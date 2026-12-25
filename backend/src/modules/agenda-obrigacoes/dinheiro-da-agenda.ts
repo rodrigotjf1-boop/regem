@@ -88,24 +88,34 @@ export const fimDoCaixa = (hoje: string): string => (dataDaObrigacao('das', mesD
 const SEMANAS_DA_MEDIA = 8;
 const MINIMO_DE_SEMANAS = 4;
 /**
- * Quanto costuma entrar na conta em cada dia da semana (domingo primeiro), nas últimas 8 semanas que o extrato cobre até `ate`. Menos de 4
- * semanas inteiras, ou com um buraco em que a loja vendeu: nulo, falta extrato.
+ * Quanto costuma entrar na conta em cada dia da semana (domingo primeiro), nas últimas 8 semanas que o extrato cobre até `ate`, ou nas que
+ * ele cobrir. Menos de 4 semanas inteiras, ou com um buraco em que a loja vendeu: nulo, falta extrato.
  */
 export function entradasPorDiaDaSemana(o: {
   ate: string; periodos: readonly PeriodoDoExtrato[]; dias: readonly { dia: string; entrouCentavos: number }[]; vendas: ReadonlySet<string>;
-}): number[] | null {
+}): { porDia: number[]; semanas: number } | null {
   const comLancamento = new Set(o.dias.map((d) => d.dia));
   for (let semanas = SEMANAS_DA_MEDIA; semanas >= MINIMO_DE_SEMANAS; semanas--) {
     const de = somarDias(o.ate, 1 - semanas * 7);
     if (!periodosCobrem(o.periodos, de, o.ate) || temBuracoComVenda(comLancamento, o.vendas, de, o.ate)) continue;
     const soma = Array<number>(7).fill(0);
     for (const d of o.dias) if (d.dia >= de && d.dia <= o.ate) soma[diaDaSemanaDe(d.dia)] += d.entrouCentavos;
-    return soma.map((s) => s / semanas);
+    return { porDia: soma.map((s) => s / semanas), semanas };
   }
   return null;
 }
 
-export type SaidaDoCaixa = { dia: string; nome: string; centavos: number; estimado: boolean; /** A obrigação da agenda; nulo na conta a pagar. */ id: string | null; folha: boolean };
+export type SaidaDoCaixa = {
+  dia: string;
+  nome: string;
+  centavos: number;
+  estimado: boolean;
+  /** As obrigações da agenda que saem aqui. Vazia na conta a pagar comum e no que já foi pago. */
+  ids: string[];
+  folha: boolean;
+  /** Já foi pago, depois do dia do extrato: o saldo do banco ainda não sabe. */
+  paga: boolean;
+};
 export type DiaDoCaixa = { dia: string; entraCentavos: number; saiCentavos: number; saldoCentavos: number; saem: SaidaDoCaixa[] };
 export type CaixaDiaADia = {
   /** Hoje, cada dia em que sai dinheiro, e o último dia da conta. */
@@ -146,6 +156,6 @@ export function caixaDiaADia(o: {
     dias,
     menor: { dia: menor.dia, centavos: menor.saldoCentavos },
     falta: primeiro ? { dia: primeiro.dia, centavos: -primeiro.saldoCentavos, folha: primeiro.saem.some((s) => s.folha) } : null,
-    naoCobre: negativos.flatMap((d) => d.saem.flatMap((s) => (s.id ? [s.id] : []))),
+    naoCobre: [...new Set(negativos.flatMap((d) => d.saem.flatMap((s) => s.ids)))],
   };
 }

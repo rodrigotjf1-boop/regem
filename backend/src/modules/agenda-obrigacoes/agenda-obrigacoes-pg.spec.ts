@@ -1,3 +1,4 @@
+import { somarDias } from '../../common/data';
 import { boletoDeTeste, codigo, contaDeConsumo, PIN, PIN_DO_GERENTE, PIN_ERRADO, URL_PG } from '../contas-a-pagar/contas-pg.teste-spec';
 import { CNPJ, HOJE, montarAgenda, pixDeCobranca, type EmpresaDaAgendaDeTeste } from './agenda-pg.teste-spec';
 
@@ -9,7 +10,7 @@ import { CNPJ, HOJE, montarAgenda, pixDeCobranca, type EmpresaDaAgendaDeTeste } 
 (URL_PG ? describe : describe.skip)('a agenda de impostos e obrigações (Postgres)', () => {
   const m = montarAgenda('agenda');
   const { q, agenda } = m;
-  const { leitura, base, obrigacoes, guias, contador } = agenda;
+  const { leitura, base, obrigacoes, guias, contador, caixa } = agenda;
   let e: EmpresaDaAgendaDeTeste;
 
   beforeAll(async () => {
@@ -776,9 +777,177 @@ import { CNPJ, HOJE, montarAgenda, pixDeCobranca, type EmpresaDaAgendaDeTeste } 
     });
   });
 
+  describe('quanto guardar para o 13º e o caixa dia a dia', () => {
+    let n: EmpresaDaAgendaDeTeste;
+    let salario: string;
+    beforeEach(async () => {
+      n = await m.empresaDaAgenda({ umaLojaSo: true });
+      salario = `salario.2026-12.${n.centro}`;
+    });
+    type DoBanco = { dia: string; centavos: number; situacao?: string; tipo?: string };
+    /** O extrato de uma loja, de outubro até 22/12, com o saldo do arquivo. */
+    const extrato = (t: string, loja: string, saldo: number, dele: DoBanco[]) =>
+      q(
+        `with c as (insert into banco_conta (tenant_id, unidade_id, final) values ($1::uuid, $2::uuid, '0000') returning id),
+              i as (insert into banco_importacao (tenant_id, unidade_id, conta_id, arquivo_hash, periodo_de, periodo_ate, saldo_centavos, saldo_em)
+                    select $1::uuid, $2::uuid, c.id, 'x', '2026-10-01', '2026-12-22', $3::bigint, '2026-12-22' from c returning id, conta_id)
+         insert into banco_lancamento (tenant_id, unidade_id, conta_id, importacao_id, chave, data, valor_centavos, descricao, descricao_hash, situacao, tipo)
+         select $1::uuid, $2::uuid, i.conta_id, i.id, gen_random_uuid()::text, x.dia, x.centavos, 'linha de teste', 'x', coalesce(x.situacao, 'so_no_banco'), x.tipo
+           from i, jsonb_to_recordset($4::jsonb) as x(dia date, centavos bigint, situacao text, tipo text)`,
+        [t, loja, saldo, JSON.stringify(dele)],
+      );
+    /** R$ 8.000,00 em cada terça, nas 8 semanas até 22/12. */
+    const TERCAS: DoBanco[] = Array.from({ length: 8 }, (_, i) => ({ dia: somarDias('2026-12-22', -7 * i), centavos: 800_000 }));
+    const titulo = async (nome: string, dia: string | null, centavos: number, o: { repete?: string; tipo?: string; status?: string; de?: EmpresaDaAgendaDeTeste } = {}): Promise<string> =>
+      (await q(
+        `insert into titulo_financeiro (tenant_id, unidade_id, tipo, descricao, valor, vencimento, recorrencia, status) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id::text as id`,
+        [(o.de ?? n).t, (o.de ?? n).centro, o.tipo ?? 'pagar', nome, centavos / 100, dia, o.repete ?? 'nenhuma', o.status ?? 'aberto'],
+      ))[0].id;
+    const pago = async (nome: string, dia: string, centavos: number, forma: string): Promise<void> => {
+      const id = await titulo(nome, dia, centavos, { status: 'pago' });
+      await q(`insert into lancamento_caixa (tenant_id, unidade_id, titulo_id, tipo, valor, data, forma) values ($1, $2, $3, 'saida', $4, $5, $6)`, [n.t, n.centro, id, centavos / 100, dia, forma]);
+    };
+    const baixa = (id: string, pagoEm: string, valorCentavos: number) => obrigacoes.darBaixa(n.paulo, null, id, { versao: '0', pagoEm, valorCentavos, pin: PIN });
+    /** O que era de novembro já foi pago: antes do dia do extrato, menos o DAS, que saiu hoje. */
+    const novembroPago = async (): Promise<void> => {
+      await baixa(`salario.2026-11.${n.centro}`, '2026-12-04', 1_900_000);
+      await baixa(`decimo_2.2026.${n.centro}`, '2026-12-18', 1_000_000);
+      for (const id of ['fgts.2026-11.empresa', 'inss_ir.2026-11.empresa', 'inss_13.2026.empresa']) await baixa(id, '2026-12-18', 100_000);
+      await baixa('das.2026-11.empresa', HOJE, 150_000);
+    };
+    const linhas = (r: any): unknown[] => r.conta.dias.map((d: any) => [d.quando, d.entraCentavos, d.saldoCentavos, d.saem.map((s: any) => `${s.nome} ${s.centavos}`)]);
+
+    it('sem o extrato e sem a folha não há conta: a resposta diz o que falta, e onde se resolve', async () => {
+      const r: any = await caixa.caixa(n.paulo);
+      expect(r).toMatchObject({ hoje: HOJE, ate: '2027-01-20', conta: null });
+      expect(r.faltam.map((f: any) => [f.oQue, f.onde?.rota ?? null, f.obrigacaoId ?? null])).toEqual([
+        ['extrato', '/financeiro/banco', null], ['folha', null, `salario.2026-11.${n.centro}`], ['folha', null, `decimo_2.2026.${n.centro}`], ['folha', null, salario],
+      ]);
+      expect(r.faltam[3].texto).toBe('Falta o valor: Salários de dezembro, para quinta, 07/01. Informe o total da folha que o contador mandou.');
+    });
+
+    it('o dia em que o caixa não cobre a folha, com cada coisa uma vez só', async () => {
+      // Transferência entre contas, dinheiro que não é da loja e o repasse que ainda não caiu não são o que costuma entrar.
+      await extrato(n.t, n.centro, 1_000_000, [
+        ...TERCAS, { dia: '2026-12-15', centavos: 5_000_000, tipo: 'transferencia_contas' }, { dia: '2026-12-08', centavos: 3_000_000, situacao: 'nao_e_da_loja' }, { dia: '2026-12-01', centavos: 900_000, situacao: 'esperado' },
+      ]);
+      await novembroPago();
+      await obrigacoes.informarFolha(n.paulo, null, salario, { versao: '0', liquidaCentavos: 3_000_000, brutaCentavos: 3_750_000 });
+      await titulo('Internet', '2026-12-15', 10_000);
+      await titulo('Gás', '2026-12-28', 20_000, { repete: 'semanal' });
+      await titulo('Folha de pagamento', '2027-01-07', 2_950_000);
+      await titulo('Aluguel', '2027-01-10', 300_000);
+      await titulo('Reforma', null, 700_000);
+      await titulo('Venda a prazo', '2027-01-05', 9_000_000, { tipo: 'receber' });
+      await titulo('Depois do fim', '2027-01-21', 9_000_000);
+      await pago('Compra no Pix', HOJE, 50_000, 'pix');
+      // O dinheiro vivo não sai do banco; o que saiu até o dia do extrato já está no saldo; e o desfeito voltou a ser conta.
+      await pago('Feira', HOJE, 30_000, 'dinheiro');
+      await pago('Compra de ontem', '2026-12-22', 40_000, 'pix');
+      const desfeita = await titulo('Contabilidade', '2026-12-30', 5_000);
+      await q(
+        `with b as (insert into lancamento_caixa (tenant_id, unidade_id, titulo_id, tipo, valor, data, forma) values ($1::uuid, $2::uuid, $3::uuid, 'saida', 50, $4::date, 'pix') returning id)
+         insert into lancamento_caixa (tenant_id, unidade_id, titulo_id, tipo, valor, data, forma, estorno_de) select $1::uuid, $2::uuid, $3::uuid, 'entrada', 50, $4::date, 'pix', b.id from b`,
+        [n.t, n.centro, desfeita, HOJE],
+      );
+      // Nada da outra empresa entra.
+      await extrato(e.t, e.centro, 9_999_999, TERCAS);
+      await titulo('Conta de outra empresa', '2026-12-28', 9_000_000, { de: e });
+
+      const r: any = await caixa.caixa(n.paulo);
+      expect(r.faltam).toEqual([]);
+      expect(linhas(r)).toEqual([
+        ['Hoje, 23/12', 0, 790_000, ['Internet 10000', 'DAS de novembro 150000', 'Compra no Pix 50000']],
+        ['segunda, 28/12', 0, 770_000, ['Gás 20000']],
+        ['quarta, 30/12', 800_000, 1_565_000, ['Contabilidade 5000']],
+        ['segunda, 04/01', 0, 1_545_000, ['Gás 20000']],
+        ['quinta, 07/01', 800_000, -655_000, ['Salários de dezembro 3000000']],
+        ['domingo, 10/01', 0, -955_000, ['Aluguel 300000']],
+        ['segunda, 11/01', 0, -975_000, ['Gás 20000']],
+        ['segunda, 18/01', 800_000, -195_000, ['Gás 20000']],
+        ['quarta, 20/01', 800_000, -95_000, ['FGTS de dezembro e do 13º 450000', 'INSS e IR descontados de dezembro 100000', 'DAS de dezembro 150000']],
+      ]);
+      expect(r.conta).toMatchObject({
+        faixa: { tom: 'critico', titulo: 'Janeiro: na quinta, 07/01, faltam R$ 6.550,00 para os salários', texto: 'O saldo não volta a ficar positivo até 20/01. O que pagar primeiro é com você.' },
+        saldo: { centavos: 1_000_000, texto: 'Saldo do extrato importado até 22/12', contas: [{ lojaId: n.centro, centavos: 1_000_000, em: '2026-12-22' }] },
+        menor: { dia: '2027-01-11', centavos: -975_000 }, falta: { dia: '2027-01-07', centavos: 655_000, folha: true },
+        naoCobre: [salario, 'fgts.2026-12.empresa', 'inss_ir.2026-12.empresa', 'das.2026-12.empresa'], semValor: [],
+      });
+      expect(r.conta.dias[0].saem.map((s: any) => s.detalhe)).toEqual(['Venceu em 15/12', 'Pago em 23/12, depois do dia do extrato', 'Pago em 23/12, depois do dia do extrato']);
+      expect(r.conta.dias.flatMap((d: any) => d.saem).filter((s: any) => s.estimado).map((s: any) => s.nome)).toEqual(['Gás', 'Gás', 'Gás', 'FGTS de dezembro e do 13º', 'INSS e IR descontados de dezembro', 'DAS de dezembro']);
+      expect(r.conta.avisos).toEqual([
+        'A conta "Folha de pagamento" parece ser Salários de dezembro: contei uma vez só, pelo valor desta agenda.',
+        'Já venceu, e a conta tira hoje: Internet. Se já foi pago, dê baixa, e sai daqui.',
+        'Sem vencimento em Contas a pagar, e fora da conta: "Reforma".',
+      ]);
+      expect(r.dica).toContain('a média das últimas 8 semanas');
+
+      // A guia lançada sai pela conta a pagar dela, uma vez só, e deixa de ser estimativa.
+      const { guia }: any = await guias.registrar(n.paulo, null, {
+        obrigacaoId: 'das.2026-12.empresa', mes: '2026-12', documento: CNPJ, quemRecebe: 'Receita Federal', vencimento: '2027-01-20',
+        linhaDigitavel: contaDeConsumo({ segmento: 5, empresa: '0328', centavos: 140_000 }).linhaDigitavel,
+      });
+      await guias.lancar(n.paulo, null, guia.id, { versao: guia.versao, pin: PIN, ...(guia.confere === 'confere' ? {} : { contadorConfirmou: true }) });
+      const depois: any = await caixa.caixa(n.paulo);
+      const doDas = depois.conta.dias[8].saem.filter((s: any) => /DAS/.test(s.nome));
+      expect(doDas).toEqual([{ nome: 'DAS de dezembro', centavos: 140_000, estimado: false, ids: ['das.2026-12.empresa'], folha: false, detalhe: null }]);
+      expect(depois.conta.dias[8].saldoCentavos).toBe(-85_000);
+      expect(depois.conta.avisos).toEqual(r.conta.avisos);
+    });
+
+    it('o 13º: sem a folha bruta, diz em que obrigação informar; com ela, quanto separar por mês até a 1ª parcela', async () => {
+      const antes: any = await caixa.decimoTerceiro(n.paulo, null);
+      expect(antes).toMatchObject({ hoje: HOJE, ano: 2027, conta: null, folhas: [], faltam: [{ oQue: 'folha', texto: 'Falta a folha bruta da Centro. Informe o total que o contador mandou em "Salários de novembro".', obrigacaoId: `salario.2026-11.${n.centro}` }] });
+      await obrigacoes.informarFolha(n.paulo, null, salario, { versao: '0', brutaCentavos: 3_750_000 });
+      const r: any = await caixa.decimoTerceiro(n.paulo, null);
+      expect(r).toMatchObject({ faltam: [], folhas: [{ loja: 'Centro', centavos: 3_750_000, de: 'da folha bruta de dezembro' }] });
+      expect(r.conta).toEqual({
+        frase: 'Separando R$ 3.681,82 por mês, de janeiro a novembro, o dinheiro está lá em 30/11/2027, quando vence a 1ª parcela.',
+        ano: 2027, folhaCentavos: 3_750_000, fgtsCentavos: 300_000, totalCentavos: 4_050_000, porMesCentavos: 368_182, de: '2027-01', ate: '2027-11', refeita: false,
+        linhas: [
+          { titulo: 'As duas parcelas', centavos: 3_750_000, detalhe: 'Da folha bruta de dezembro. Sem o reajuste da convenção.' },
+          { titulo: 'O FGTS do 13º', centavos: 300_000, detalhe: '8% da folha.' },
+          { titulo: 'Total', centavos: 4_050_000, detalhe: null },
+          { titulo: 'Por mês', centavos: 368_182, detalhe: 'Em setembro, a conta é refeita com a folha de agosto.' },
+        ],
+      });
+    });
+
+    it('com duas lojas, a conta é da empresa inteira ou da loja do seletor; sem ninguém na folha, diz onde pôr', async () => {
+      const duas = await m.empresaDaAgenda();
+      await obrigacoes.informarFolha(duas.paulo, null, `salario.2026-12.${duas.centro}`, { versao: '0', brutaCentavos: 1_000_000 });
+      const todas: any = await caixa.decimoTerceiro(duas.paulo, null);
+      expect([todas.conta, todas.faltam.map((f: any) => f.obrigacaoId)]).toEqual([null, [`salario.2026-11.${duas.praia}`]]);
+      expect(await caixa.decimoTerceiro(duas.paulo, duas.centro)).toMatchObject({ faltam: [], conta: { totalCentavos: 1_080_000 } });
+      await q(`update colaborador set vinculo = 'pj' where tenant_id = $1`, [n.t]);
+      expect(await caixa.decimoTerceiro(n.paulo, null)).toMatchObject({ conta: null, faltam: [{ oQue: 'equipe', onde: { rota: '/cadastros' } }] });
+    });
+
+    it('nada disto é do gerente, nem do que vê valores', async () => {
+      for (const quem of [e.gerson, e.greta]) {
+        await expect(caixa.caixa(quem)).rejects.toMatchObject(codigo('SO_PRESIDENTE'));
+        await expect(caixa.decimoTerceiro(quem, quem === e.greta ? e.praia : e.centro)).rejects.toMatchObject(codigo('SO_PRESIDENTE'));
+      }
+    });
+  });
+
   describe('desligada, como nasce', () => {
     afterEach(() => {
       process.env.AGENDA_OBRIGACOES = '1';
+    });
+    it('toda porta responde que não está disponível, antes de ler o corpo, e nenhum PIN se gasta', async () => {
+      const nova = await m.empresaDaAgenda({ comecouEm: null, umaLojaSo: true });
+      const [u, das, corpo] = [nova.paulo, 'das.2026-12.empresa', { campoDeFora: 1, pin: PIN_ERRADO }];
+      const portas: (() => Promise<unknown>)[] = [
+        () => leitura.abrir(u, null, das), () => obrigacoes.paginaDoPin(u), () => obrigacoes.informarFolha(u, null, das, corpo), () => obrigacoes.darBaixa(u, null, das, corpo),
+        () => obrigacoes.desfazerBaixa(u, null, das, corpo), () => obrigacoes.juntarRecibo(u, null, das, corpo), () => obrigacoes.desfazerRecibo(u, null, das, corpo), () => obrigacoes.perguntar(u, null, das, corpo),
+        () => guias.registrar(u, null, corpo), () => guias.lancar(u, null, nova.t, corpo), () => guias.descartar(u, null, nova.t, corpo),
+        () => contador.ajustes(u), () => contador.mudarAjustes(u, corpo), () => contador.mudarContador(u, corpo), () => contador.responder(u, corpo), () => contador.mes(u, '2026-12'),
+        () => contador.mandei(u, '2026-12'), () => contador.conferir(u, '2026-12', corpo), () => caixa.caixa(u), () => caixa.decimoTerceiro(u, null),
+      ];
+      delete process.env.AGENDA_OBRIGACOES;
+      for (const porta of portas) await expect((async () => porta())()).rejects.toMatchObject(codigo('AGENDA_DESLIGADA'));
+      expect(await q(`select 1 from obrigacao_ajuste where tenant_id = $1 union all select 1 from conta_pagar_pin where tenant_id = $1`, [nova.t])).toEqual([]);
     });
     it('a lista diz que não está disponível, e nada é lido nem gravado', async () => {
       const nova = await m.empresaDaAgenda({ comecouEm: null, umaLojaSo: true });

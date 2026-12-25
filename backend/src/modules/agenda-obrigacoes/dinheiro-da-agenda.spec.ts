@@ -58,7 +58,8 @@ describe('quanto guardar para o 13º', () => {
 });
 
 describe('o caixa dia a dia', () => {
-  const sai = (dia: string, centavos: number, mais: Partial<SaidaDoCaixa> = {}): SaidaDoCaixa => ({ dia, nome: 'Conta', centavos, estimado: false, id: null, folha: false, ...mais });
+  const sai = (dia: string, centavos: number, mais: Partial<SaidaDoCaixa> = {}): SaidaDoCaixa => ({ dia, nome: 'Conta', centavos, estimado: false, ids: [], folha: false, paga: false, ...mais });
+  const tudo = { temFolha: true, semValor: false };
   const conta = (saldoCentavos: number, saldoEm: string, porDia = 0) => ({ saldoCentavos, saldoEm, entradas: Array<number>(7).fill(porDia) });
 
   it('vai até o DAS do mês seguinte, mesmo quando o dia 20 não tem banco', () => {
@@ -68,7 +69,7 @@ describe('o caixa dia a dia', () => {
   it('diz o dia em que o dinheiro não dá, quanto falta e o que é: no total do mês, janeiro fecharia positivo', () => {
     const c = caixaDiaADia({
       hoje: HOJE, ate: '2027-01-20', contas: [conta(4_000_000, '2026-12-22', 200_000)],
-      saidas: [sai('2026-12-30', 3_000_000), sai('2027-01-07', 5_320_000, { id: 'salario.2026-12.x', folha: true }), sai('2027-01-20', 1_000_000, { id: 'das.2026-12.empresa' })],
+      saidas: [sai('2026-12-30', 3_000_000), sai('2027-01-07', 5_320_000, { ids: ['salario.2026-12.x'], folha: true }), sai('2027-01-20', 1_000_000, { ids: ['das.2026-12.empresa'] })],
     });
     expect(c.dias.map((d) => [d.dia, d.entraCentavos, d.saiCentavos, d.saldoCentavos])).toEqual([
       [HOJE, 0, 0, 4_000_000],
@@ -78,7 +79,7 @@ describe('o caixa dia a dia', () => {
       ['2027-01-20', 2_600_000, 1_000_000, 280_000],
     ]);
     expect(c).toMatchObject({ menor: { dia: '2027-01-07', centavos: -1_320_000 }, falta: { dia: '2027-01-07', centavos: 1_320_000, folha: true }, naoCobre: ['salario.2026-12.x'] });
-    expect(faixaDoCaixa(c, HOJE)).toEqual({
+    expect(faixaDoCaixa(c, HOJE, tudo)).toEqual({
       tom: 'critico', titulo: 'Janeiro: na quinta, 07/01, faltam R$ 13.200,00 para os salários', texto: 'O saldo volta a ficar positivo na quarta, 20/01. O que pagar primeiro é com você.',
     });
   });
@@ -86,12 +87,14 @@ describe('o caixa dia a dia', () => {
   it('o vencido sai hoje, e o que entrou depois do extrato também conta', () => {
     const c = caixaDiaADia({ hoje: HOJE, ate: '2026-12-24', contas: [conta(100_000, '2026-12-20', 10_000)], saidas: [sai('2026-12-01', 200_000), sai('2026-12-22', 5_000)] });
     expect(c.dias).toMatchObject([{ dia: HOJE, entraCentavos: 20_000, saiCentavos: 205_000, saldoCentavos: -85_000 }, { dia: '2026-12-24', saldoCentavos: -75_000 }]);
-    expect(faixaDoCaixa(c, HOJE)).toMatchObject({ titulo: 'Hoje, faltam R$ 850,00 para o que já venceu e o que vence hoje', texto: expect.stringContaining('não volta a ficar positivo até 24/12') });
+    expect(faixaDoCaixa(c, HOJE, tudo)).toMatchObject({ titulo: 'Hoje, faltam R$ 850,00 para o que já venceu e o que vence hoje', texto: expect.stringContaining('não volta a ficar positivo até 24/12') });
   });
 
-  it('quando dá, diz o menor saldo', () => {
+  it('quando dá, diz o menor saldo; e não fala da folha que não está na conta, nem dá por certo o que ainda não tem valor', () => {
     const c = caixaDiaADia({ hoje: HOJE, ate: '2027-01-20', contas: [conta(100_000, '2026-12-22')], saidas: [sai('2027-01-05', 40_000)] });
-    expect(faixaDoCaixa(c, HOJE)).toEqual({ tom: 'ok', titulo: 'O caixa cobre a folha até 20/01', texto: 'O menor saldo é de R$ 600,00, na terça, 05/01.' });
+    expect(faixaDoCaixa(c, HOJE, tudo)).toEqual({ tom: 'ok', titulo: 'O caixa cobre a folha até 20/01', texto: 'O menor saldo é de R$ 600,00, na terça, 05/01.' });
+    expect(faixaDoCaixa(c, HOJE, { temFolha: false, semValor: false }).titulo).toBe('O caixa cobre as contas até 20/01');
+    expect(faixaDoCaixa(c, HOJE, { temFolha: true, semValor: true })).toMatchObject({ tom: 'info', titulo: 'Pelo que já tem valor, o caixa cobre a folha até 20/01' });
   });
 
   it('o que costuma entrar: a média de cada dia da semana nas 8 semanas que o extrato cobre, e nunca com menos de 4', () => {
@@ -99,8 +102,9 @@ describe('o caixa dia a dia', () => {
     const dias = Array.from({ length: 56 }, (_, i) => somarDias(ate, -i)).map((dia, i) => ({ dia, entrouCentavos: i % 7 === 0 ? 80_000 : 0 }));
     const o = { ate, dias, vendas: new Set<string>() };
     // 22/12/2026 é uma terça.
-    expect(entradasPorDiaDaSemana({ ...o, periodos: [{ contaId: 'c', de: '2026-10-01', ate }] })).toEqual([0, 0, 80_000, 0, 0, 0, 0]);
-    expect(entradasPorDiaDaSemana({ ...o, periodos: [{ contaId: 'c', de: '2026-11-25', ate }] })).toEqual([0, 0, 80_000, 0, 0, 0, 0]);
+    const porDia = [0, 0, 80_000, 0, 0, 0, 0];
+    expect(entradasPorDiaDaSemana({ ...o, periodos: [{ contaId: 'c', de: '2026-10-01', ate }] })).toEqual({ porDia, semanas: 8 });
+    expect(entradasPorDiaDaSemana({ ...o, periodos: [{ contaId: 'c', de: '2026-11-25', ate }] })).toEqual({ porDia, semanas: 4 });
     expect(entradasPorDiaDaSemana({ ...o, periodos: [{ contaId: 'c', de: '2026-11-26', ate }] })).toBeNull();
     // Um buraco de 5 dias em que a loja vendeu: o arquivo veio cortado.
     const comBuraco = dias.filter((d) => d.dia < '2026-12-10' || d.dia > '2026-12-15');

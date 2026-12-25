@@ -52,10 +52,14 @@ export function faixaDaObrigacao(l: LinhaDaAgenda, presidente: boolean, prova: s
 
 // ─── O caixa e o 13º ────────────────────────────────────────────────────────────────────
 
-export function faixaDoCaixa(c: CaixaDiaADia, hoje: string): Faixa {
+/** `temFolha`: há salário ou 13º na conta. `semValor`: alguma obrigação do período ainda não tem valor, e ficou fora dela. */
+export function faixaDoCaixa(c: CaixaDiaADia, hoje: string, o: { temFolha: boolean; semValor: boolean }): Faixa {
   const ate = c.dias[c.dias.length - 1].dia;
   if (!c.falta)
-    return { tom: 'ok', titulo: `O caixa cobre a folha até ${diaCurto(ate)}`, texto: `O menor saldo é de ${emReais(c.menor.centavos)}, ${noDiaEscrito(c.menor.dia)}.` };
+    return {
+      tom: o.semValor ? 'info' : 'ok', titulo: `${o.semValor ? 'Pelo que já tem valor, o' : 'O'} caixa cobre ${o.temFolha ? 'a folha' : 'as contas'} até ${diaCurto(ate)}`,
+      texto: `O menor saldo é de ${emReais(c.menor.centavos)}, ${noDiaEscrito(c.menor.dia)}.`,
+    };
   const { dia, centavos, folha } = c.falta;
   const volta = c.dias.find((d) => d.dia > dia && d.saldoCentavos >= 0);
   const para = folha ? 'para os salários' : dia === hoje ? 'para o que já venceu e o que vence hoje' : 'para o que vence no dia';
