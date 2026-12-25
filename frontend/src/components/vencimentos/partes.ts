@@ -87,6 +87,9 @@ export function tamanhoDoArquivo(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB`;
 }
 
+/** "R$ 5.284,30". */
+export const reais = (v: number): string => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
 /** A mensagem do erro da API, ou a frase de reserva. */
 export function mensagemDoErro(e: unknown, reserva: string): string {
   return e instanceof Error && e.message ? e.message : reserva;

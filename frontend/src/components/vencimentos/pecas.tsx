@@ -55,10 +55,17 @@ export function Secao({ titulo, children }: { titulo: string; children: React.Re
   );
 }
 
-export function Faixa({ tom, titulo, children }: { tom: 'critico' | 'aviso' | 'info' | 'neutro'; titulo: string; children?: React.ReactNode }) {
-  const cor = tom === 'critico' ? 'border-destructive bg-destructive/10' : tom === 'aviso' ? 'border-warn bg-warn/10' : tom === 'info' ? 'border-info bg-info/10' : 'border-input bg-secondary';
+const COR_DA_FAIXA = {
+  critico: 'border-destructive bg-destructive/10',
+  aviso: 'border-warn bg-warn/10',
+  info: 'border-info bg-info/10',
+  ok: 'border-ok bg-ok/10',
+  neutro: 'border-input bg-secondary',
+};
+
+export function Faixa({ tom, titulo, children }: { tom: keyof typeof COR_DA_FAIXA; titulo: string; children?: React.ReactNode }) {
   return (
-    <div className={`rounded-md border-l-4 p-3 text-sm ${cor}`} role={tom === 'critico' || tom === 'aviso' ? 'alert' : 'status'}>
+    <div className={`rounded-md border-l-4 p-3 text-sm ${COR_DA_FAIXA[tom]}`} role={tom === 'critico' || tom === 'aviso' ? 'alert' : 'status'}>
       <b className="block">{titulo}</b>
       {children && <span className="block">{children}</span>}
     </div>

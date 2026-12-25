@@ -5,11 +5,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import type { OpcoesDeVencimentos } from '@/lib/api-vencimentos';
+import type { MaisDoPapel } from '@/lib/guardar-papel';
 
 // LEITOR DE DOCUMENTOS — o que não está escrito no papel: o nome que a loja dá, quem cuida, quem abre e uma observação. Tudo opcional.
-
-export type MaisDoPapel = { nome: string; quemCuidaId: string; quemAbre: 'loja' | 'presidente'; observacao: string };
-export const SEM_MAIS: MaisDoPapel = { nome: '', quemCuidaId: '', quemAbre: 'loja', observacao: '' };
 
 export function MaisSobreOPapel({ valor, aoMudar, opcoes, unidadeId, tipo }: { valor: MaisDoPapel; aoMudar: (v: MaisDoPapel) => void; opcoes: OpcoesDeVencimentos; unidadeId: string; tipo: string }) {
   const base = useId();

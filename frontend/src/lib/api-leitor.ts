@@ -267,8 +267,8 @@ export type PedidoDaConta = Partial<{
   aditivoDe: string;
 }>;
 
-/** O corpo de "Guardar" com a ficha: os campos do papel, mais o que só o leitor manda. */
-export type GuardarComFicha = Omit<CamposDoPapel, 'venceEm'> &
+/** O corpo de "Guardar": os campos do papel, mais o que só o leitor manda. Com a ficha, `venceEm` não vai: a data sai dela. */
+export type GuardarComFicha = CamposDoPapel &
   Partial<{ mandadoId: string; renovaDe: string; aditivoDe: string; suspeito: 'true'; trocarConta: 'true' | 'false' }>;
 
 export type PapelGravado = {
@@ -324,7 +324,8 @@ export const apiLeitor = {
     pedir(`/vencimentos/leitor/papeis/${id(p)}/ler`, { method: 'POST', body: corpo(q) }),
   gravarFicha: (
     p: string,
-    q: { sha256: string; versaoLida: string | null; ficha?: FichaNaTela | null; folgaDias?: number; suspeito?: true; trocarConta?: boolean },
+    /** `sha256` e `versaoLida` como vieram da leitura: o papel que mudou no meio recusa (o que não tem arquivo vai sem o resumo). */
+    q: { sha256: string | null; versaoLida: string | null; ficha?: FichaNaTela | null; folgaDias?: number; suspeito?: true; trocarConta?: boolean },
   ): Promise<PapelGravado> => pedir(`/vencimentos/leitor/papeis/${id(p)}/ficha`, { method: 'PUT', body: corpo(q) }),
   conferi: (p: string, q: { chave: string; marca: string; conferi: boolean }): Promise<{ id: string; jaEstava: boolean }> =>
     pedir(`/vencimentos/leitor/papeis/${id(p)}/conferi`, { method: 'POST', body: corpo(q) }),

@@ -138,7 +138,8 @@ export function ConferirOPapel({
   }, [foco]);
 
   const { itens, leitura, conta, recusa } = c;
-  const lida = c.inicio.leitura !== null;
+  const { base: lido } = c.inicio;
+  const lida = lido.campos.length + lido.perguntas.length > 0;
   const contando = conta === 'contando';
   const abertas = itens.filter(semResposta);
   const paginas = [...new Set(abertas.map((i) => i.pergunta?.pagina ?? null))];
@@ -243,7 +244,11 @@ export function ConferirOPapel({
           <p className="sr-only" role="status">
             {contando ? 'Refazendo a conta.' : ''}
           </p>
-          {leitura ? <ListaDeDatas datas={leitura.datas} seguro={leitura.ultimoDiaSeguro} folgaDias={leitura.folgaDias} hoje={hoje} /> : <p className={`text-sm ${texto2}`}>Preencha os campos: a conta é minha.</p>}
+          {leitura && (lida || c.ficha.campos.length > 0) ? (
+            <ListaDeDatas datas={leitura.datas} seguro={leitura.ultimoDiaSeguro} folgaDias={leitura.folgaDias} hoje={hoje} />
+          ) : (
+            <p className={`text-sm ${texto2}`}>Preencha os campos: a conta é minha.</p>
+          )}
           {folga && (leitura?.ultimoDiaSeguro || c.folga) && (
             <div className="max-w-60 space-y-1">
               <Label htmlFor={`${base}-folga`}>Quantos dias antes é seguro</Label>
