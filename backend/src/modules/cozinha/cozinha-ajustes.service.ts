@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { sql, type SQL } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { idConfigDaLoja, uuidDeChave } from '../../common/id-deterministico';
@@ -34,6 +35,8 @@ import { amostraDaRegra, NOME_DO_TIPO, textoDaNormaQueVem, textoDaRegra, textoDe
 import {
   conflito,
   cortar,
+  type CozinhaMudou,
+  EVENTO_DA_COZINHA,
   type Executor,
   linhas,
   listaPg,
@@ -85,12 +88,17 @@ export class CozinhaAjustesService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly auditoria: AuditoriaService,
+    private readonly eventos: EventEmitter2,
   ) {}
 
   async ler(u: AuthUser, unidade: string | null, q: LojaDto, agora = Date.now()) {
     this.exigirQuemMuda(u);
     const lojas = await lojasVisiveis(this.db, u, unidade);
     return this.estado(u, lojas, lojaDaTela(lojas, q.lojaId), agora);
+  }
+
+  private mudou(tenantId: string, unidadeId: string): void {
+    this.eventos.emit(EVENTO_DA_COZINHA, { tenantId, unidadeId } satisfies CozinhaMudou);
   }
 
   private exigirQuemMuda(u: AuthUser): void {
@@ -250,6 +258,7 @@ export class CozinhaAjustesService {
         });
       }),
     );
+    this.mudou(u.tenantId, loja.id);
     return this.estado(u, await lojasVisiveis(this.db, u, unidade), loja, agora);
   }
 
@@ -350,6 +359,7 @@ export class CozinhaAjustesService {
         await this.anotar(tx, u, loja.id, dto.id, 'incluiu_equipamento_da_cozinha', { nome, tipo: dto.tipo, ...proprio });
       }),
     );
+    this.mudou(u.tenantId, loja.id);
     return this.estado(u, await lojasVisiveis(this.db, u, unidade), loja, agora);
   }
 
@@ -402,6 +412,7 @@ export class CozinhaAjustesService {
         });
       }),
     );
+    this.mudou(u.tenantId, loja.id);
     return this.estado(u, lojas, loja, agora);
   }
 

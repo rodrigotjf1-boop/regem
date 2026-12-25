@@ -9,6 +9,7 @@ import {
   lerSemana,
   lerUltimasRotinas,
   type ProprioDoEquipamento,
+  type RetratoDaCozinha,
 } from './cozinha-dados';
 import { type Executor, instante } from './cozinha.comum';
 
@@ -36,14 +37,35 @@ export function rotinaEsperada(
 type Conteudo = Pick<VersaoDaRotina, 'horas' | 'limite' | 'folgas'> & ProprioDoEquipamento;
 const conteudoEmTexto = (c: Conteudo): string =>
   JSON.stringify([c.horas, c.limite, c.folgas, c.horasProprias, c.limiteProprio, c.servicoDe, c.servicoAte]);
+const conteudoDeAgora = (a: { tipo: TipoDeEquipamento; emUso: boolean }, proprio: ProprioDoEquipamento, ajustes: AjustesDaCozinha, folgas: readonly number[]): Conteudo => {
+  const { horasProprias, limiteProprio, servicoDe, servicoAte } = proprio;
+  return { ...rotinaEsperada(a, proprio, ajustes, folgas), horasProprias, limiteProprio, servicoDe, servicoAte };
+};
 
 /**
- * Grava a versão nova de cada equipamento cuja rotina mudou, e diz quantas. Quem chama já segurou a loja (`travarALoja`) ou é a rotina
- * do lado responsável. O id sai da versão de antes e do conteúdo: os dois lados fazendo a mesma mudança gravam a MESMA linha.
+ * A rotina gravada ficou para trás? Os dias em que a loja abre mudam em outra tela, e ninguém passa pelos ajustes da cozinha. O
+ * equipamento sem versão nenhuma não conta: ela pode só não ter descido ainda do outro lado, com as escolhas de quem o cadastrou.
+ */
+export const rotinaMudou = (r: Pick<RetratoDaCozinha, 'ajustes' | 'semana' | 'equipamentos'>): boolean => {
+  const folgas = folgasDaSemana(r.semana);
+  return r.equipamentos.some((e) => e.rotina !== null && conteudoEmTexto(e.rotina) !== conteudoEmTexto(conteudoDeAgora(e, e.rotina, r.ajustes, folgas)));
+};
+
+/**
+ * Grava a versão nova de cada equipamento cuja rotina mudou, e diz quantas. Quem chama já segurou a loja (`travarALoja`). O id sai da
+ * versão de antes e do conteúdo: os dois lados fazendo a mesma mudança gravam a MESMA linha. `soQuemJaTem` = quem chama é o relógio, e
+ * não uma pessoa nos ajustes: o equipamento sem versão fica como está (`rotinaMudou`).
  */
 export async function acertarRotinas(
   tx: Executor,
-  p: { tenantId: string; lojaId: string; agora: number; quem: { id: string; nome: string | null } | null; proprios?: ReadonlyMap<string, ProprioDoEquipamento> },
+  p: {
+    tenantId: string;
+    lojaId: string;
+    agora: number;
+    quem: { id: string; nome: string | null } | null;
+    proprios?: ReadonlyMap<string, ProprioDoEquipamento>;
+    soQuemJaTem?: boolean;
+  },
 ): Promise<number> {
   const aparelhos = await lerAparelhos(tx, p.tenantId, p.lojaId);
   if (!aparelhos.length) return 0;
@@ -52,9 +74,10 @@ export async function acertarRotinas(
   const ultimas = await lerUltimasRotinas(tx, p.tenantId, p.lojaId);
   const novas = aparelhos.flatMap((a) => {
     const antes = ultimas.get(a.id) ?? null;
+    if (!antes && p.soQuemJaTem) return [];
     const proprio: ProprioDoEquipamento = p.proprios?.get(a.id) ?? antes ?? SEM_ESCOLHA_PROPRIA;
-    const { horasProprias, limiteProprio, servicoDe, servicoAte } = proprio;
-    const agora: Conteudo = { ...rotinaEsperada(a, proprio, ajustes, folgas), horasProprias, limiteProprio, servicoDe, servicoAte };
+    const agora = conteudoDeAgora(a, proprio, ajustes, folgas);
+    const { horasProprias, limiteProprio, servicoDe, servicoAte } = agora;
     if (antes && conteudoEmTexto(antes) === conteudoEmTexto(agora)) return [];
     // Nunca antes da versão anterior: o relógio do outro lado pode estar adiantado.
     const desde = Math.max(p.agora, antes ? antes.desde + 1 : 0);

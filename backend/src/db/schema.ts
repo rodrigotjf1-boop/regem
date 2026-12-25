@@ -4487,6 +4487,7 @@ export const cozinhaDecisao = pgTable('cozinha_decisao', {
   nota: text('nota'),
   por: uuid('por'),
   porNome: text('por_nome'),
+  registradoPor: uuid('registrado_por'), // a pessoa da sessão: no KDS, quem decidiu é escolhido na lista
   em: timestamp('em', { withTimezone: true }).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

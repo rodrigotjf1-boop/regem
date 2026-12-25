@@ -115,6 +115,7 @@ create table if not exists cozinha_decisao (
   nota            text,
   por             uuid,
   por_nome        text,
+  registrado_por  uuid,
   em              timestamptz not null,
   created_at      timestamptz not null default clock_timestamp(),
   updated_at      timestamptz not null default now()
@@ -221,7 +222,8 @@ comment on column cozinha_medida.limite is 'O limite que valia na hora da medida
 comment on column cozinha_medida.limite_exclui is 'O próprio limite já é fora da faixa ("inferior a 5", "superior a 60")';
 comment on column cozinha_medida.lido is 'O número que a leitura da foto propôs, quando houve foto';
 comment on column cozinha_medida.hora_do_aparelho is 'A medida esperou na fila do aparelho, sem rede: a hora é a dele, acertada pelo relógio do servidor';
-comment on column cozinha_medida.registrado_por is 'A pessoa da sessão, quando não é quem mediu (a tela da cozinha é de todos)';
+comment on column cozinha_medida.registrado_por is 'A pessoa da sessão em que foi anotado: pode não ser quem mediu, porque a tela da cozinha é de todos';
+comment on column cozinha_decisao.registrado_por is 'A pessoa da sessão em que foi anotado, como em cozinha_medida';
 comment on table cozinha_decisao is
   'Medidas da cozinha (mig 622): o que a pessoa decidiu da comida quando saiu da faixa (segue, separei, descartei) e o que escreveu';
 comment on table cozinha_oleo is

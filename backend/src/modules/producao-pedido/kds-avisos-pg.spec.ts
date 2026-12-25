@@ -66,8 +66,8 @@ descrever('os avisos de cada KDS (Postgres)', () => {
   const daTela = async (id: string) => (await svc.telasDeKds(T, U)).find((t: any) => t.id === id) as any;
 
   it('sem nada salvo, cada tela recebe o padrão do tipo dela (preparo sem gestão e sem "cliente chegou")', async () => {
-    expect((await daTela(COZINHA)).avisos).toEqual({ loja: true, farol: true, pausa: true, estoque: true, chegou: false, gestao: false });
-    expect((await daTela(DESPACHO)).avisos).toEqual({ loja: true, farol: true, pausa: true, estoque: true, chegou: true, gestao: true });
+    expect((await daTela(COZINHA)).avisos).toEqual({ loja: true, farol: true, pausa: true, estoque: true, chegou: false, gestao: false, medida: true });
+    expect((await daTela(DESPACHO)).avisos).toEqual({ loja: true, farol: true, pausa: true, estoque: true, chegou: true, gestao: true, medida: true });
   });
 
   it('salvar grava só os avisos (o mapa do painel fica), audita o que mudou e avisa as telas; de novo igual não audita', async () => {

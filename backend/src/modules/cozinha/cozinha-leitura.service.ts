@@ -8,6 +8,7 @@ import {
   lerAmostras,
   lerAmostrasGuardadas,
   lerDecisoes,
+  lerEquipe,
   lerEsfriamentos,
   lerEsfriamentosAbertos,
   lerMeses,
@@ -16,6 +17,7 @@ import {
   lerRetrato,
   type RetratoDaCozinha,
 } from './cozinha-dados';
+import type { AlvoDaCozinha } from './cozinha-pedidos';
 import {
   amostraNaPlanilha,
   amostraNaTela,
@@ -23,6 +25,7 @@ import {
   type EquipamentoComEstado,
   equipamentoNaTela,
   emOrdemDeAtencao,
+  equipeNaTela,
   esfriamentoNaPlanilha,
   esfriamentoNaTela,
   faixaDaCozinha,
@@ -34,10 +37,24 @@ import {
   resumoDaPlanilha,
 } from './cozinha-tela';
 import { amostraDaRegra, mesDito, NOME_DA_SITUACAO, textoDaNormaQueVem } from './cozinha-textos';
-import { instante, linhas, type LojaDaCozinha, lojaDaTela, lojasComARotina, lojasVisiveis, naoAchei, podeMudar, recusar, TEXTOS } from './cozinha.comum';
+import {
+  instante,
+  linhas,
+  type LojaDaCozinha,
+  lojaDaTela,
+  lojasComARotina,
+  lojasVisiveis,
+  naoAchei,
+  podeMudar,
+  type QuemPede,
+  recusar,
+  TEXTOS,
+} from './cozinha.comum';
 import type { LojaDto, PlanilhaDto } from './dto/cozinha.dto';
 
 const DIA = 24 * 60 * 60_000;
+const naoAcheiAComida = () => naoAchei('Esta comida saiu da lista.', 'ESFRIAMENTO_NAO_ENCONTRADO');
+const naoAcheiOEquipamento = () => naoAchei(TEXTOS.naoAcheiEquipamento, 'EQUIPAMENTO_NAO_ENCONTRADO');
 
 /** As linhas de Tarefas e do KDS: o que pede alguém agora. */
 const PEDE_ALGUEM: readonly SituacaoDoEquipamento[] = ['fora', 'faltou', 'agora'];
@@ -107,20 +124,49 @@ export class CozinhaLeituraService {
 
   /** A gaveta de um equipamento. */
   async equipamento(u: AuthUser, unidade: string | null, id: string, agora = Date.now()) {
-    const loja = await this.lojaDoAparelho(u, unidade, id);
+    const loja = await this.lojaDono(u, unidade, 'aparelho', id);
     const r = await lerRetrato(this.db, u.tenantId, loja, agora);
     const e = r.equipamentos.find((x) => x.id === id);
-    if (!e) throw naoAchei(TEXTOS.naoAcheiEquipamento, 'EQUIPAMENTO_NAO_ENCONTRADO');
+    if (!e) throw naoAcheiOEquipamento();
     const decisoes = await lerDecisoes(this.db, u.tenantId, loja.id, r.de, sql`and d.aparelho_id = ${id}::uuid`);
     return { ...gavetaDoEquipamento(e, r, decisoes, podeCorrigir(u)), agora, ligada: r.ajustes.ligada, emUso: e.emUso, podeMudar: podeMudar(u), deNovoMinutos: r.ajustes.deNovoMinutos };
   }
 
-  /** A loja do equipamento, entre as que a pessoa vê. A de outra loja volta como a que não existe. */
-  private async lojaDoAparelho(u: AuthUser, unidade: string | null, id: string): Promise<LojaDaCozinha> {
+  /**
+   * O que o KDS abre no "Anotar" e no "Abrir": o equipamento, ou a comida que esfria, e a equipe da loja. A tela é de todos: quem mede diz
+   * quem é. `eu` é quem entrou na tela, quando está na lista; o aparelho que entra só com o código dele não tem ninguém.
+   */
+  async painel(u: QuemPede, unidade: string | null, alvo: AlvoDaCozinha, id: string, agora = Date.now()) {
+    const loja = await this.lojaDono(u, unidade, alvo, id);
+    const r = await lerRetrato(this.db, u.tenantId, loja, agora);
+    const equipe = equipeNaTela(await lerEquipe(this.db, u.tenantId, loja.id, r.relogio.turno(agora)));
+    const comum = {
+      agora,
+      loja: { id: loja.id, nome: loja.nome },
+      ligada: r.ajustes.ligada,
+      deNovoMinutos: r.ajustes.deNovoMinutos,
+      equipe,
+      eu: equipe.find((p) => p.id === u.colaboradorId)?.id ?? null,
+    };
+    if (alvo === 'esfriamento') {
+      const [x] = await lerEsfriamentos(this.db, u.tenantId, loja.id, 0, agora + 1, id);
+      if (!x) throw naoAcheiAComida();
+      return { ...comum, alvo: 'esfriamento' as const, esfriamento: esfriamentoNaTela(x, r) };
+    }
+    const e = r.equipamentos.find((x) => x.id === id);
+    if (!e) throw naoAcheiOEquipamento();
+    const decisoes = await lerDecisoes(this.db, u.tenantId, loja.id, r.de, sql`and d.aparelho_id = ${id}::uuid`);
+    const { equipamento, topo, conferir, comida } = gavetaDoEquipamento(e, r, decisoes, () => false);
+    return { ...comum, alvo: 'aparelho' as const, emUso: e.emUso, equipamento, topo, conferir, comida };
+  }
+
+  /** A loja do equipamento (ou da comida), entre as que a pessoa vê. O de outra loja volta como o que não existe. */
+  private async lojaDono(u: QuemPede, unidade: string | null, alvo: AlvoDaCozinha, id: string): Promise<LojaDaCozinha> {
     const lojas = await lojasVisiveis(this.db, u, unidade);
-    const [l] = linhas(await this.db.execute(sql`select unidade_id::text as loja from aparelho where id = ${id}::uuid and tenant_id = ${u.tenantId}::uuid`));
+    const tabela = alvo === 'aparelho' ? sql`aparelho` : sql`cozinha_esfriamento`;
+    const [l] = linhas(await this.db.execute(sql`select unidade_id::text as loja from ${tabela} where id = ${id}::uuid and tenant_id = ${u.tenantId}::uuid`));
     const loja = l && lojas.find((x) => x.id === l.loja);
-    if (!loja) throw naoAchei(TEXTOS.naoAcheiEquipamento, 'EQUIPAMENTO_NAO_ENCONTRADO');
+    if (!loja) throw alvo === 'aparelho' ? naoAcheiOEquipamento() : naoAcheiAComida();
     return loja;
   }
 

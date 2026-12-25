@@ -283,6 +283,27 @@ export interface LeituraDoVisor {
 export const ehMotivoDoVisor = (v: unknown): v is LeituraDoVisor['motivo'] => v === 'lida' || (typeof v === 'string' && Object.prototype.hasOwnProperty.call(SEM_O_NUMERO, v));
 export const textoDoVisor = ({ lido, motivo }: LeituraDoVisor): string => (lido !== null ? `Li ${grau(lido)}. É isso?` : SEM_O_NUMERO[motivo === 'lida' ? 'sem_leitura' : motivo]);
 
-/** O pedido da medida, no KDS e em Tarefas. */
+// ───────────────────────────────────────────── os avisos no KDS ───────────────────────────────────────────
+
+/** "até as 11:20", "até ontem, às 23:10". */
+export const ateQuando = (ms: number, agora: number, relogio: RelogioDaLoja): string => `até ${quandoDito(ms, agora, relogio).replace(/^às /, 'as ')}`;
+
+/** O pedido da medida: a hora marcada chegou. */
 export const tituloDoPedido = (nome: string): string => `Medir: ${nome}`;
-export const detalheDoPedido = (hora: HoraDeMedir, temDeFicar: string): string => `Medida das ${hora.hora}. Tem de ficar: ${temDeFicar.charAt(0).toLowerCase()}${temDeFicar.slice(1)}.`;
+export const detalheDoPedido = (hora: string, temDeFicar: string): string => `Medida das ${hora}. Tem de ficar: ${minuscula(temDeFicar)}.`;
+
+/** Saiu da faixa, e já é hora de medir outra vez. */
+export const tituloDeNovo = (nome: string): string => `Medir de novo: ${nome}`;
+export const detalheDeNovo = (m: Pick<Medida, 'valor' | 'em'>, temDeFicar: string, agora: number, relogio: RelogioDaLoja): string =>
+  `${maiuscula(quandoDito(m.em, agora, relogio))}, estava em ${grau(m.valor)}. Tem de ficar: ${minuscula(temDeFicar)}.`;
+
+/** Alguém mediu, e está fora da faixa: as outras telas também ficam sabendo. */
+export const tituloDeFora = (nome: string): string => `Fora da faixa: ${nome}`;
+export const detalheDeFora = (m: Pick<Medida, 'valor' | 'em'>, temDeFicar: string, agora: number, relogio: RelogioDaLoja): string =>
+  `${grau(m.valor)}, ${quandoDito(m.em, agora, relogio)}. Tem de ficar: ${minuscula(temDeFicar)}.`;
+
+/** A comida que está esfriando: medir antes de o tempo acabar; e a que passou dele. */
+export const detalheDoQueEsfria = (alvo: number, ate: number, agora: number, relogio: RelogioDaLoja): string => `Tem de chegar a ${grau(alvo)} ${ateQuando(ate, agora, relogio)}.`;
+export const tituloDoQuePassou = (nome: string): string => `Passou do tempo de esfriar: ${nome}`;
+export const detalheDoQuePassou = (alvo: number, ate: number, agora: number, relogio: RelogioDaLoja): string =>
+  `Não chegou a ${grau(alvo)} ${ateQuando(ate, agora, relogio)}. Falta dizer o que foi feito com a comida.`;

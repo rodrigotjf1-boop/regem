@@ -94,7 +94,7 @@ export class CozinhaController {
   @Post('medidas/decisao')
   @HttpCode(200)
   decidir(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() dto: any) {
-    return this.medidas.decidir(user, unidade, lerPelaPorta(DecisaoDto, dto));
+    return this.medidas.decidir(user, unidade, lerPelaPorta(DecisaoDto, dto), 'tela');
   }
 
   @Post('medidas/:id/corrigir')

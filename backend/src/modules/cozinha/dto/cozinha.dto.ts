@@ -19,6 +19,7 @@ import {
 } from 'class-validator';
 import { lerPelaPorta } from '../../convocacao/dto/oferta.dto';
 import { GRAU_MAXIMO, GRAU_MINIMO, TIPOS_DE_EQUIPAMENTO, type TipoDeEquipamento } from '../cozinha-contas';
+import type { AlvoDaCozinha } from '../cozinha-pedidos';
 import type { DestinoDaComida, TipoDoOleo } from '../cozinha-textos';
 
 // AS PORTAS DA COZINHA — V100 e V158: o corpo e a consulta chegam crus (`any`, que o pipe global não valida) e são conferidos pela classe,
@@ -43,9 +44,13 @@ import type { DestinoDaComida, TipoDoOleo } from '../cozinha-textos';
 // | POST /cozinha/medidas/:id/corrigir            | a gaveta do equipamento           | id, valor        | como acima                              |
 // |                                               |                                   | motivo           | 3 a 200 letras                          |
 // |                                               |                                   | confirmado?      | true                                    |
-// | POST /cozinha/medidas/decisao                 | a gaveta, o esfriamento           | id               | uuid                                    |
-// |                                               |                                   | medidaId? ou esfriamentoId? | uuid; um dos dois            |
+// | POST /cozinha/medidas/decisao,                | a gaveta, o esfriamento; o KDS    | id               | uuid                                    |
+// |      /kds/medidas/decisao                     |                                   | medidaId? ou esfriamentoId? | uuid; um dos dois            |
 // |                                               |                                   | destino?, nota?  | segue, separei, descartei; 2 a 200 letras |
+// |                                               | só o KDS                          | quemId?          | uuid de quem decidiu                    |
+// | GET  /kds/medidas/:alvo/:id                   | "Anotar" e "Abrir", no KDS        | (nenhum)         | alvo: aparelho ou esfriamento           |
+// | As mesmas três de /kds em                     | o KDS que entra só com o código   | quemId           | obrigatório: não há pessoa na sessão    |
+// |      /producao/aparelho/medidas               | do aparelho                       |                  |                                         |
 // | POST /cozinha/esfriamentos                    | "Anotar o que está esfriando"     | id, lojaId?      | uuid                                    |
 // |                                               |                                   | nome, saiuHora?  | 2 a 60 letras; HH:MM                    |
 // | POST /cozinha/oleo                            | o óleo da fritadeira              | id, lojaId?      | uuid                                    |
@@ -115,6 +120,7 @@ export class DecisaoDto {
   @SeVier() @IsUUID('loose', { message: 'esfriamentoId: o que esfriou vem pelo id dele.' }) esfriamentoId?: string;
   @SeVier() @IsIn(['segue', 'separei', 'descartei'], { message: 'destino: "segue", "separei" ou "descartei".' }) destino?: DestinoDaComida;
   @SeVier() @IsString({ message: 'nota: escreva o que foi feito.' }) @Length(2, 200, { message: 'nota: de 2 a 200 letras.' }) @Matches(SEM_TEXTO, { message: 'nota: escreva o que foi feito.' }) nota?: string;
+  @SeVier() @IsUUID('loose', { message: 'quemId: quem decidiu vem pelo id.' }) quemId?: string;
 }
 
 export class EsfriamentoDto extends LojaDto {
@@ -195,9 +201,16 @@ export class EquipamentoMudadoDto extends DoEquipamento {
 
 export { lerPelaPorta };
 
+const enderecoErrado = () => new BadRequestException({ message: 'O endereço pedido não existe.', code: 'CORPO_INVALIDO' });
+
 /** O id que vem no endereço. */
 export function idDaRota(id: string): string {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id ?? '')))
-    throw new BadRequestException({ message: 'O endereço pedido não existe.', code: 'CORPO_INVALIDO' });
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id ?? ''))) throw enderecoErrado();
   return id.toLowerCase();
+}
+
+/** O que o KDS abre, no endereço. */
+export function alvoDaRota(alvo: string): AlvoDaCozinha {
+  if (alvo !== 'aparelho' && alvo !== 'esfriamento') throw enderecoErrado();
+  return alvo;
 }

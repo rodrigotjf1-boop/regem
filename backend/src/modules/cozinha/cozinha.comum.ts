@@ -6,8 +6,33 @@ import { municipioValido, ufValida } from '../vencimento-regras/vencimento-regra
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// As peças que os serviços da cozinha dividem: quem está pedindo, qual loja ele vê, o estado da loja (que decide a regra) e as recusas
-// com o motivo em `code`. Nada de conta aqui (`cozinha-contas.ts`) nem de número de regra (`regras-da-cozinha.ts`).
+// As peças que os serviços da cozinha dividem: quem está pedindo, qual loja ele vê, o estado da loja (que decide a regra), o aviso de que
+// algo mudou e as recusas com o motivo em `code`. Nada de conta aqui (`cozinha-contas.ts`) nem de número de regra
+// (`regras-da-cozinha.ts`).
+
+/** Quem anota: a pessoa da tela. No KDS que entra só com o código do aparelho não há pessoa: a anotação diz quem foi. */
+export interface QuemPede {
+  tenantId: string;
+  categoria: string;
+  colaboradorId: string | null;
+  nome?: string | null;
+}
+
+/** Uma medida entrou, ou foi corrigida: o pedido dela sai das telas do KDS na hora. */
+export const EVENTO_DA_MEDIDA = 'cozinha.medida';
+export interface MedidaAnotada {
+  tenantId: string;
+  unidadeId: string;
+  aparelhoId: string | null;
+  medidaId: string;
+  fora: boolean;
+}
+/** O resto que muda o que a cozinha espera: o que se fez da comida, o que esfria, os ajustes e os equipamentos. */
+export const EVENTO_DA_COZINHA = 'cozinha.mudou';
+export interface CozinhaMudou {
+  tenantId: string;
+  unidadeId: string;
+}
 
 /** O banco, ou a transação aberta: dentro dela, tudo passa por ela (V136). */
 export type Executor = Pick<DrizzleDB, 'execute'>;

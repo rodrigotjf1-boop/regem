@@ -141,7 +141,7 @@ describe('a regra em palavras, com a fonte', () => {
     expect([vezesPorDia([]), vezesPorDia(['10:00']), vezesPorDia(['10:00', '17:00'])]).toEqual(['Sem hora marcada', '1 vez por dia', '2 vezes por dia']);
     expect([vezDita(3), vezDita(12)]).toEqual(['terceira', '12ª']);
     expect([textoDoServico(120), textoDoServico(60)]).toEqual(['Do começo ao fim do serviço, a cada 2 horas.', 'Do começo ao fim do serviço, a cada hora.']);
-    expect(detalheDoPedido({ dia: '2027-01-19', hora: '17:00', em: 0, turno: '2027-01-19' }, 'Abaixo de 5 °C')).toBe('Medida das 17:00. Tem de ficar: abaixo de 5 °C.');
+    expect(detalheDoPedido('17:00', 'Abaixo de 5 °C')).toBe('Medida das 17:00. Tem de ficar: abaixo de 5 °C.');
     const r = relogioDaLoja('America/Sao_Paulo');
     const agora = r.instante('2027-01-19', '10:40');
     expect(

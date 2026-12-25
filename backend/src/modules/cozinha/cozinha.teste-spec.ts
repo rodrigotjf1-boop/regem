@@ -12,10 +12,15 @@ import * as schema from '../../db/schema';
 import { DesperdicioService } from '../desperdicio/desperdicio.service';
 import { EstoqueService } from '../estoque/estoque.service';
 import { EtiquetaValidadeService } from '../etiqueta-validade/etiqueta-validade.service';
+import { AlertaKdsService } from '../kds/alerta-kds.service';
+import { ModuloService } from '../modulo/modulo.service';
 import { CozinhaAjustesService } from './cozinha-ajustes.service';
+import { CozinhaAparelhoController, CozinhaKdsController } from './cozinha-kds.controller';
 import { CozinhaLeituraService } from './cozinha-leitura.service';
-import { CozinhaMedidasService, EVENTO_DA_MEDIDA, type MedidaAnotada } from './cozinha-medidas.service';
+import { CozinhaMedidasService } from './cozinha-medidas.service';
+import { CozinhaPedidosService } from './cozinha-pedidos.service';
 import { CozinhaVisorService } from './cozinha-visor.service';
+import { EVENTO_DA_MEDIDA, type MedidaAnotada } from './cozinha.comum';
 import { CozinhaController } from './cozinha.controller';
 import type { TipoDeEquipamento } from './cozinha-contas';
 
@@ -75,7 +80,7 @@ export async function abrirACozinha(url: string) {
   const estoque = new EstoqueService(db, auditoria);
   const etiquetas = new EtiquetaValidadeService(db, auditoria, eventos, new DesperdicioService(db));
   const leitura = new CozinhaLeituraService(db);
-  const ajustes = new CozinhaAjustesService(db, auditoria);
+  const ajustes = new CozinhaAjustesService(db, auditoria, eventos);
   const medidas = new CozinhaMedidasService(db, auditoria, estoque, etiquetas, eventos);
 
   const q = async (texto: string, params: unknown[] = []): Promise<any[]> => (await pool.query(texto, params)).rows;
@@ -154,6 +159,68 @@ export async function abrirACozinha(url: string) {
   const mudar = async (p: Portas, mudancas: any) => p.mudarAjustes({ versao: (await p.ajustes(mudancas.lojaId ? { lojaId: mudancas.lojaId } : {})).ajustes.versao, ...mudancas });
   const ligar = (p: Portas, mais: any = {}) => mudar(p, { ligada: true, ...mais });
 
+  /**
+   * As telas do KDS, com o serviço que abre e encerra os avisos ligado aos eventos pelos decoradores dele (como o Nest liga). `tocou` = o
+   * que chegou às telas, na ordem, com o bipe ou sem ele; `saiu` = o que saiu delas, com o nome de quem respondeu.
+   */
+  const comOKds = () => {
+    const avisosDoKds = new AlertaKdsService(db, eventos);
+    const pedidos: any = new CozinhaPedidosService(db, avisosDoKds, new ModuloService(db, auditoria));
+    const andando: Promise<unknown>[] = [];
+    for (const nome of Object.getOwnPropertyNames(CozinhaPedidosService.prototype))
+      for (const { event } of Reflect.getMetadata('EVENT_LISTENER_METADATA', pedidos[nome]) ?? []) eventos.on(event, (dado) => andando.push(pedidos[nome](dado)));
+    const tocou: string[] = [];
+    const saiu: { id: string; por: string | null }[] = [];
+    eventos.on('kds.alerta.mostrar', (a: any) => tocou.push(`${a.som === false ? '' : '🔔 '}${a.titulo}`));
+    eventos.on('kds.alerta.ciente', (a: any) => saiu.push({ id: a.id, por: a.por }));
+    const ctl = new CozinhaKdsController(leitura, medidas);
+    const doAparelho = new CozinhaAparelhoController(leitura, medidas);
+    const comId = (corpo: any) => ({ id: randomUUID(), ...corpo });
+    return {
+      avisos: avisosDoKds,
+      pedidos,
+      /** O que os eventos puseram para andar e ainda não foi esperado (`quieto`). */
+      andando,
+      tocou,
+      saiu,
+      /** O que o evento da medida abriu ou encerrou já está gravado. */
+      quieto: async () => {
+        while (andando.length) await andando.shift();
+      },
+      /** A volta de cada minuto, só desta empresa. */
+      girar: (t: string): Promise<void> => pedidos.girar(t),
+      /** O que a tela recarregada mostra, na ordem do rodapé: os títulos. `inteiro` = os avisos como a tela recebe. */
+      inteiro: async (t: string, loja: string) => (await avisosDoKds.pendentes(t, loja, { tipos: ['medida'] })).reverse(),
+      nasTelas: async (t: string, loja: string): Promise<string[]> => (await avisosDoKds.pendentes(t, loja, { tipos: ['medida'] })).map((a) => a.titulo).sort(),
+      /** A tela do KDS com uma pessoa que entrou nela. */
+      daPessoa: (p: Portas) => ({
+        painel: async (alvo: string, qual: string): Promise<any> => ctl.painel(p.u, p.loja, alvo, qual, {}),
+        anotar: async (corpo: any) => ctl.anotar(p.u, p.loja, comId(corpo)),
+        decidir: async (corpo: any) => ctl.decidir(p.u, p.loja, comId(corpo)),
+      }),
+      /** A tela que entra só com o código do aparelho: a loja é a dele, e não há pessoa. */
+      doAparelho: (t: string, loja: string | null) => {
+        const kds = { tenantId: t, unidadeId: loja, equipamentoId: randomUUID(), nome: 'KDS da cozinha' };
+        return {
+          painel: async (alvo: string, qual: string): Promise<any> => doAparelho.painel(kds, alvo, qual, {}),
+          anotar: async (corpo: any) => doAparelho.anotar(kds, comId(corpo)),
+          decidir: async (corpo: any) => doAparelho.decidir(kds, comId(corpo)),
+        };
+      },
+    };
+  };
+  /** Deste ponto em diante o processo é o servidor desta loja (`null` = a nuvem). */
+  const noServidorDa = (loja: string | null): void => {
+    delete process.env.EDGE_MODE;
+    delete process.env.EDGE_UNIDADE_ID;
+    if (loja) Object.assign(process.env, { EDGE_MODE: 'true', EDGE_UNIDADE_ID: loja });
+  };
+  /** O servidor da loja deu sinal à nuvem há tantos minutos. */
+  const servidorDeuSinal = async (t: string, loja: string | null, minutosAtras = 0): Promise<void> => {
+    await q(`delete from edge_status where tenant_id = $1 and unidade_id is not distinct from $2`, [t, loja]);
+    await q(`insert into edge_status (equipamento_id, tenant_id, unidade_id, recebido_em) values ($1, $2, $3, now() - make_interval(mins => $4))`, [randomUUID(), t, loja, minutosAtras]);
+  };
+
   /** Quantas linhas cada tabela da cozinha tem nesta empresa. */
   const quantas = async (t: string): Promise<Record<string, number>> => {
     const achadas: Record<string, number> = {};
@@ -182,6 +249,9 @@ export async function abrirACozinha(url: string) {
     equipar,
     mudar,
     ligar,
+    comOKds,
+    noServidorDa,
+    servidorDeuSinal,
     quantas,
     /** Quantas consultas o pedido fez. */
     contar: async (pedido: () => Promise<unknown>): Promise<number> => {
@@ -191,7 +261,8 @@ export async function abrirACozinha(url: string) {
     },
     fechar: async () => {
       relogio.mockRestore();
-      const filhas = [...TABELAS_DA_COZINHA, 'impressao_job', 'equipamento', 'movimento_lote', 'movimento_estoque', 'comanda_item', 'comanda', 'item_estoque', 'produto', 'horario_especial', 'cardapio_config', 'fiscal_config', 'colaborador', 'unidade'];
+      noServidorDa(null);
+      const filhas = [...TABELAS_DA_COZINHA, 'alerta_kds', 'modulo_ativacao', 'edge_status', 'edge_heartbeat', 'escala_alocacao', 'turno', 'etiqueta', 'funcao', 'setor', 'impressao_job', 'equipamento', 'movimento_lote', 'movimento_estoque', 'comanda_item', 'comanda', 'item_estoque', 'produto', 'horario_especial', 'cardapio_config', 'fiscal_config', 'colaborador', 'unidade'];
       for (const t of empresas) {
         for (const tabela of filhas) await q(`delete from ${tabela} where tenant_id = $1`, [t]).catch(() => {});
         await q(`delete from empresa where id = $1`, [t]).catch(() => {});

@@ -42,6 +42,9 @@ import { amostraDaRegra, diaInteiro, quandoDito, TIPOS_DO_OLEO, type TipoDoOleo 
 import {
   conflito,
   cortar,
+  type CozinhaMudou,
+  EVENTO_DA_COZINHA,
+  EVENTO_DA_MEDIDA,
   type Executor,
   fotoDaEmpresa,
   instante,
@@ -49,9 +52,11 @@ import {
   type LojaDaCozinha,
   lojaDaEscrita,
   lojasVisiveis,
+  type MedidaAnotada,
   naoAchei,
   podeMudar,
   proibido,
+  type QuemPede,
   recusar,
   TEXTOS,
   travarALoja,
@@ -65,16 +70,6 @@ const MINUTO = 60_000;
 const FOLGA_DO_RELOGIO = 2 * MINUTO;
 /** Quem anota depois diz a que horas saiu do fogo: até 12 horas atrás. */
 const SAIU_DO_FOGO_ATE = 12 * 60 * MINUTO;
-
-/** Uma medida entrou: o pedido dela no KDS se encerra na hora. */
-export const EVENTO_DA_MEDIDA = 'cozinha.medida';
-export interface MedidaAnotada {
-  tenantId: string;
-  unidadeId: string;
-  aparelhoId: string | null;
-  medidaId: string;
-  fora: boolean;
-}
 
 /** Por onde a medida entrou. */
 export type PortaDaMedida = 'tela' | 'kds';
@@ -100,7 +95,7 @@ export class CozinhaMedidasService {
 
   // ───────────────────────────────────────────── a medida ───────────────────────────
 
-  async anotar(u: AuthUser, unidade: string | null, dto: AnotarMedidaDto, porta: PortaDaMedida, agora = Date.now()) {
+  async anotar(u: QuemPede, unidade: string | null, dto: AnotarMedidaDto, porta: PortaDaMedida, agora = Date.now()) {
     if (!dto.equipamentoId === !dto.esfriamentoId) recusar('Diga qual é o equipamento, ou o que está esfriando.', 'CORPO_INVALIDO');
     if (dto.lido !== undefined && !dto.fotoRef) recusar('O número lido vem com a foto do visor.', 'CORPO_INVALIDO');
     if ((dto.medidoEm === undefined) !== (dto.margemMs === undefined)) recusar('A hora do aparelho vem com a margem dela.', 'CORPO_INVALIDO');
@@ -118,7 +113,7 @@ export class CozinhaMedidasService {
     if (!tipo && !(await lerAjustes(this.db, u.tenantId, loja.id)).ligada) throw conflito(TEXTOS.desligada, 'COZINHA_DESLIGADA');
     const valor = this.oNumero(tipo, dto.valor, dto.confirmado);
     const foto = fotoDaEmpresa(dto.fotoRef, u.tenantId);
-    const quem = dto.quemId ? await this.quemMediu(u.tenantId, loja.id, dto.quemId) : { id: u.colaboradorId, nome: u.nome ?? null };
+    const quem = await this.quemFoi(u, loja.id, dto.quemId);
     const fora = !!tipo && !!limite && foraDaFaixa(tipo, limite, valor);
     const nova = linhas(
       await this.db.execute(sql`
@@ -139,6 +134,10 @@ export class CozinhaMedidasService {
 
   private avisar(tenantId: string, m: MedidaDaLoja): void {
     this.eventos.emit(EVENTO_DA_MEDIDA, { tenantId, unidadeId: m.lojaId, aparelhoId: m.aparelhoId, medidaId: m.id, fora: m.fora } satisfies MedidaAnotada);
+  }
+
+  private mudou(tenantId: string, unidadeId: string): void {
+    this.eventos.emit(EVENTO_DA_COZINHA, { tenantId, unidadeId } satisfies CozinhaMudou);
   }
 
   private async aMesmaMedida(tenantId: string, lojas: readonly LojaDaCozinha[], ja: MedidaDaLoja | null, dto: AnotarMedidaDto, agora: number) {
@@ -218,14 +217,15 @@ export class CozinhaMedidasService {
     return limiteDoDia(tipo, await ufDaLoja(this.db, tenantId, loja.id), relogio.dia(em), versao?.limite ?? null);
   }
 
-  /** Quem mediu, escolhido no KDS (ou guardado na fila do aparelho): alguém desta loja, ou da empresa inteira. */
-  private async quemMediu(tenantId: string, lojaId: string, quemId: string): Promise<{ id: string; nome: string }> {
+  /** Quem foi: o nome escolhido no KDS (ou guardado na fila do aparelho), desta loja ou da empresa inteira; sem escolha, quem está na tela. */
+  private async quemFoi(u: QuemPede, lojaId: string, quemId: string | undefined): Promise<{ id: string; nome: string | null }> {
+    if (!quemId) return u.colaboradorId ? { id: u.colaboradorId, nome: u.nome ?? null } : recusar('Escolha o seu nome na lista.', 'FALTA_A_PESSOA');
     const [c] = linhas(
       await this.db.execute(sql`
         select c.id::text as id, c.nome from colaborador c
-         where c.id = ${quemId}::uuid and c.tenant_id = ${tenantId}::uuid and c.deleted_at is null and (c.unidade_id = ${lojaId}::uuid or c.unidade_id is null)`),
+         where c.id = ${quemId}::uuid and c.tenant_id = ${u.tenantId}::uuid and c.deleted_at is null and (c.unidade_id = ${lojaId}::uuid or c.unidade_id is null)`),
     );
-    if (!c) recusar('Escolha de novo quem mediu.', 'PESSOA_INVALIDA');
+    if (!c) recusar('Não achei esta pessoa na loja. Escolha o nome de novo.', 'PESSOA_INVALIDA');
     return { id: String(c.id), nome: String(c.nome) };
   }
 
@@ -302,31 +302,43 @@ export class CozinhaMedidasService {
   // ───────────────────────────────────────────── a comida que ficou fora ──────────────────────
 
   /** O que a pessoa decidiu da comida (SA-6), ou o que ela fez no equipamento. O Regem guarda; quem decide é ela. */
-  async decidir(u: AuthUser, unidade: string | null, dto: DecisaoDto, agora = Date.now()) {
+  async decidir(u: QuemPede, unidade: string | null, dto: DecisaoDto, porta: PortaDaMedida, agora = Date.now()) {
     if (!dto.medidaId === !dto.esfriamentoId) recusar('Diga de qual medida, ou do que esfriou.', 'CORPO_INVALIDO');
     if (!dto.destino && !dto.nota) recusar('Escolha o que foi feito, ou escreva.', 'CORPO_INVALIDO');
+    if (dto.quemId && porta === 'tela') recusar('Quem decide é quem está na tela.', 'CORPO_INVALIDO');
     const lojas = await lojasVisiveis(this.db, u, unidade);
     const nota = dto.nota ? cortar(dto.nota, 200) : null;
-    const [ja] = linhas(
-      await this.db.execute(sql`
-        select medida_id::text as "medidaId", esfriamento_id::text as "esfriamentoId", destino, nota, unidade_id::text as loja from cozinha_decisao
-         where id = ${dto.id}::uuid and tenant_id = ${u.tenantId}::uuid`),
-    ) as (Pick<DecisaoGravada, 'medidaId' | 'esfriamentoId' | 'destino' | 'nota'> & { loja: string })[];
+    const lerJa = async () =>
+      linhas(
+        await this.db.execute(sql`
+          select medida_id::text as "medidaId", esfriamento_id::text as "esfriamentoId", destino, nota, por::text as "quemId", unidade_id::text as loja from cozinha_decisao
+           where id = ${dto.id}::uuid and tenant_id = ${u.tenantId}::uuid`),
+      )[0] as (Pick<DecisaoGravada, 'medidaId' | 'esfriamentoId' | 'destino' | 'nota' | 'quemId'> & { loja: string }) | undefined;
+    const ja = await lerJa();
     const resposta = (repetida: boolean) => ({ id: dto.id, repetida, texto: 'Anotado.' });
-    const aMesma = (l: typeof ja | undefined) =>
-      !!l && lojas.some((x) => x.id === l.loja) && l.medidaId === (dto.medidaId?.toLowerCase() ?? null) && l.esfriamentoId === (dto.esfriamentoId?.toLowerCase() ?? null) && l.destino === (dto.destino ?? null) && l.nota === nota;
+    const aMesma = (l: typeof ja) =>
+      !!l &&
+      lojas.some((x) => x.id === l.loja) &&
+      l.medidaId === (dto.medidaId?.toLowerCase() ?? null) &&
+      l.esfriamentoId === (dto.esfriamentoId?.toLowerCase() ?? null) &&
+      l.destino === (dto.destino ?? null) &&
+      l.nota === nota &&
+      (!dto.quemId || l.quemId === dto.quemId.toLowerCase());
     if (ja) {
       if (aMesma(ja)) return resposta(true);
       throw conflito(TEXTOS.outraNoLugar, 'JA_ANOTADA');
     }
     const { lojaId, aparelhoId } = dto.medidaId ? await this.aMedidaFora(u.tenantId, lojas, dto.medidaId) : await this.oQuePassouDoTempo(u.tenantId, lojas, dto.esfriamentoId!, agora);
+    const quem = await this.quemFoi(u, lojaId, dto.quemId);
     const gravou = linhas(
       await this.db.execute(sql`
-        insert into cozinha_decisao (id, tenant_id, unidade_id, aparelho_id, esfriamento_id, medida_id, destino, nota, por, por_nome, em)
+        insert into cozinha_decisao (id, tenant_id, unidade_id, aparelho_id, esfriamento_id, medida_id, destino, nota, por, por_nome, registrado_por, em)
         values (${dto.id}::uuid, ${u.tenantId}::uuid, ${lojaId}::uuid, ${aparelhoId}::uuid, ${dto.esfriamentoId ?? null}::uuid, ${dto.medidaId ?? null}::uuid, ${dto.destino ?? null}::text, ${nota}::text,
-                ${u.colaboradorId}::uuid, ${u.nome ?? null}::text, ${instante(agora)})
+                ${quem.id}::uuid, ${quem.nome}::text, ${u.colaboradorId}::uuid, ${instante(agora)})
         on conflict (id) do nothing returning id::text as id`),
     ).length;
+    if (gravou) this.mudou(u.tenantId, lojaId);
+    else if (!aMesma(await lerJa())) throw conflito(TEXTOS.outraNoLugar, 'JA_ANOTADA');
     return resposta(!gravou);
   }
 
@@ -376,7 +388,8 @@ export class CozinhaMedidasService {
                 ${numeroOuReferencia('esfriar_minutos', uf, dia).valor}::integer, ${u.colaboradorId}::uuid, ${u.nome ?? null}::text)
         on conflict (id) do nothing returning id::text as id`),
     ).length;
-    if (!gravou && !aMesma(await lerJa())) throw conflito(TEXTOS.outraNoLugar, 'JA_ANOTADA');
+    if (gravou) this.mudou(u.tenantId, loja.id);
+    else if (!aMesma(await lerJa())) throw conflito(TEXTOS.outraNoLugar, 'JA_ANOTADA');
     return resposta(!gravou);
   }
 
@@ -406,6 +419,7 @@ export class CozinhaMedidasService {
       ).length;
       if (saiu) await this.anotarNaTrilha(tx, u, loja.id, 'cancelou_esfriamento_da_cozinha', 'cozinha_esfriamento', id, { nome: x.nome });
     });
+    this.mudou(u.tenantId, loja.id);
     return { id, texto: 'Saiu da lista.' };
   }
 

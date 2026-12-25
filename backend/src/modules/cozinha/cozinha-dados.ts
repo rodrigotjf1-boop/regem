@@ -254,13 +254,14 @@ export interface DecisaoGravada extends OQueFoiFeito {
   aparelhoId: string | null;
   esfriamentoId: string | null;
   medidaId: string | null;
+  quemId: string | null;
 }
 
 export async function lerDecisoes(ex: Executor, tenantId: string, lojaId: string, de: number, filtro: SQL = sql``): Promise<DecisaoGravada[]> {
   return linhas(
     await ex.execute(sql`
       select d.id::text as id, d.aparelho_id::text as "aparelhoId", d.esfriamento_id::text as "esfriamentoId", d.medida_id::text as "medidaId",
-             d.destino, d.nota, d.por_nome as quem, ${emMs(sql`d.em`)} as em
+             d.destino, d.nota, d.por::text as "quemId", d.por_nome as quem, ${emMs(sql`d.em`)} as em
         from cozinha_decisao d
        where d.tenant_id = ${tenantId}::uuid and d.unidade_id = ${lojaId}::uuid and d.em >= ${instante(de)} ${filtro}
        order by d.em, d.created_at, d.id`),
@@ -271,6 +272,7 @@ export async function lerDecisoes(ex: Executor, tenantId: string, lojaId: string
     medidaId: l.medidaId ?? null,
     destino: ehDestino(l.destino) ? l.destino : null,
     nota: l.nota ?? null,
+    quemId: l.quemId ?? null,
     quem: l.quem ?? null,
     em: Number(l.em),
   }));
@@ -390,9 +392,36 @@ const ESPERA_A_DECISAO = 7 * DIA;
 export const esfriamentoAberto = (x: Pick<Esfriamento, 'saiuEm' | 'minutos' | 'alvo' | 'medidas' | 'decisoes'>, agora: number): boolean =>
   !x.decisoes.some((d) => d.destino) && esfriamento(x.saiuEm, x.minutos, x.alvo, x.medidas, agora).situacao !== 'chegou';
 
+/** Os de até 7 dias, os que já se resolveram também: o KDS procura neles quem respondeu ao aviso. */
+export const lerEsfriamentosRecentes = (ex: Executor, tenantId: string, lojaId: string, agora: number): Promise<Esfriamento[]> =>
+  lerEsfriamentos(ex, tenantId, lojaId, agora - ESPERA_A_DECISAO, agora + 1);
+
 /** O que está esfriando e o que passou do tempo sem decisão: a mesma lista na aba, em Tarefas, na faixa do alto e no KDS. */
 export const lerEsfriamentosAbertos = async (ex: Executor, tenantId: string, lojaId: string, agora: number): Promise<Esfriamento[]> =>
-  (await lerEsfriamentos(ex, tenantId, lojaId, agora - ESPERA_A_DECISAO, agora + 1)).filter((x) => esfriamentoAberto(x, agora));
+  (await lerEsfriamentosRecentes(ex, tenantId, lojaId, agora)).filter((x) => esfriamentoAberto(x, agora));
+
+/** Alguém que pode dizer "fui eu" numa tela que é de todos. */
+export interface PessoaDaEquipe {
+  id: string;
+  nome: string;
+  /** Está na escala do dia. */
+  noTurno: boolean;
+}
+
+/** A equipe da loja e quem é da empresa inteira, só o id e o nome: quem está na escala do dia vem primeiro. */
+export async function lerEquipe(ex: Executor, tenantId: string, lojaId: string, dia: string): Promise<PessoaDaEquipe[]> {
+  return linhas(
+    await ex.execute(sql`
+      select c.id::text as id, c.nome,
+             exists (select 1 from escala_alocacao e
+                      where e.unidade_id = ${lojaId}::uuid and e.data = ${dia}::date and e.tenant_id = c.tenant_id and e.colaborador_id = c.id
+                        and e.status = 'ativa' and e.deleted_at is null and e.presenca not like 'falta%') as "noTurno"
+        from colaborador c
+       where c.tenant_id = ${tenantId}::uuid and c.deleted_at is null and c.status = 'ativo' and (c.unidade_id = ${lojaId}::uuid or c.unidade_id is null)
+       order by 3 desc, lower(c.nome) collate "C", c.id
+       limit 300`),
+  ).map((l) => ({ id: String(l.id), nome: String(l.nome ?? ''), noTurno: l.noTurno === true }));
+}
 
 export interface InsumoDoOleo {
   id: string;
@@ -552,9 +581,15 @@ export interface RetratoDaCozinha {
 
 /**
  * A cozinha de uma loja. Sem `janela`: os últimos 35 dias e a última medida de cada equipamento que não foi medido neles. Com ela (a
- * planilha de um mês): só as medidas dali.
+ * planilha de um mês): só as medidas dali. `comAsUltimas`: numa janela que acaba agora (a dos avisos), as últimas de antes também.
  */
-export async function lerRetrato(ex: Executor, tenantId: string, loja: LojaDaCozinha, agora: number, janela?: { de: number; ate: number }): Promise<RetratoDaCozinha> {
+export async function lerRetrato(
+  ex: Executor,
+  tenantId: string,
+  loja: LojaDaCozinha,
+  agora: number,
+  janela?: { de: number; ate: number; comAsUltimas?: boolean },
+): Promise<RetratoDaCozinha> {
   const relogio = relogioDaLoja(loja.fuso);
   const { de, ate } = janela ?? { de: agora - JANELA_DAS_MEDIDAS, ate: agora + 1 };
   const uf = await ufDaLoja(ex, tenantId, loja.id);
@@ -567,7 +602,7 @@ export async function lerRetrato(ex: Executor, tenantId: string, loja: LojaDaCoz
   // Três semanas à frente: é até onde se procura a próxima hora de medir.
   const dias = await lerDias(ex, tenantId, loja.id, somarDias(relogio.dia(de), -1), somarDias(relogio.dia(Math.max(ate, agora)), 22), relogio, semana);
   const medidas = await lerMedidas(ex, tenantId, loja.id, de, ate);
-  if (!janela) {
+  if (!janela || janela.comAsUltimas) {
     const comMedida = new Set(medidas.map((m) => m.aparelhoId));
     medidas.unshift(...(await lerUltimasAntesDe(ex, tenantId, loja.id, aparelhos.filter((a) => a.emUso && !comMedida.has(a.id)).map((a) => a.id), de)));
   }

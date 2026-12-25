@@ -7,9 +7,11 @@
 //   desligados nas telas de PREPARO e ligados no despacho; o "Cliente chegou" também é do despacho e do balcão.
 // • Loja com um KDS só (nenhum KDS cadastrado, o caso mais comum): a tela é de preparo e de entrega ao mesmo tempo — sem
 //   os de gestão, com o resto.
+// • As medidas da cozinha ("Medir: geladeira dos molhos", mig 622) nascem ligadas em toda tela: quem está mais perto mede. Só
+//   existem na loja que ligou a rotina das medidas.
 // A tela (`frontend/src/lib/kds-fila.ts`) tem a MESMA regra; o check:kds compara as duas.
 
-export const TIPOS_DE_AVISO = ['loja', 'farol', 'pausa', 'estoque', 'chegou', 'gestao'] as const;
+export const TIPOS_DE_AVISO = ['loja', 'farol', 'pausa', 'estoque', 'chegou', 'gestao', 'medida'] as const;
 export type TipoDeAviso = (typeof TIPOS_DE_AVISO)[number];
 export type AvisosDoKds = Record<TipoDeAviso, boolean>;
 
@@ -28,7 +30,7 @@ export function prioridadeDoKds(p: unknown): 'danger' | 'alta' | 'info' | 'ok' {
 
 /** O padrão de cada tipo de tela: `escopo` do KDS ('producao', 'despacho', 'entrega', 'avisos'); sem KDS = loja de um KDS só. */
 export function avisosPadrao(escopo: string | null | undefined): AvisosDoKds {
-  const tudo: AvisosDoKds = { loja: true, farol: true, pausa: true, estoque: true, chegou: true, gestao: true };
+  const tudo: AvisosDoKds = { loja: true, farol: true, pausa: true, estoque: true, chegou: true, gestao: true, medida: true };
   if (escopo == null || escopo === '') return { ...tudo, gestao: false };
   if (escopo === 'producao') return { ...tudo, gestao: false, chegou: false };
   return tudo;

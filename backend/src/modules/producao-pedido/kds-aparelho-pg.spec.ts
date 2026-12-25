@@ -132,10 +132,10 @@ descrever('KDS físico pelo token do aparelho (Postgres)', () => {
     const kds = await entra(tk('cozinha'));
     const r: any = await ctrl.fila(kds, 'todos', { ip: '::ffff:192.168.1.24' });
     // o id: qual KDS é (KDS-R1-11); `abertura`: como a tela abre (mig 547) — nada configurado = o aparelho escolhe
-    expect(r.aparelho).toEqual({ id: kds.equipamentoId, nome: 'KDS cozinha', ip: '192.168.1.24', abertura: null, avisos: { loja: true, farol: true, pausa: true, estoque: true, chegou: false, gestao: false } });
+    expect(r.aparelho).toEqual({ id: kds.equipamentoId, nome: 'KDS cozinha', ip: '192.168.1.24', abertura: null, avisos: { loja: true, farol: true, pausa: true, estoque: true, chegou: false, gestao: false, medida: true } });
     // sem `req.ip` (proxy sem o cabeçalho), o endereço da conexão; nada que não seja IP vira texto na tela
     expect((await ctrl.fila(kds, 'todos', { socket: { remoteAddress: '192.168.1.30' } }) as any).aparelho.ip).toBe('192.168.1.30');
-    expect((await ctrl.fila(kds, 'todos', { ip: '<b>x</b>' }) as any).aparelho).toEqual({ id: kds.equipamentoId, nome: 'KDS cozinha', ip: null, abertura: null, avisos: { loja: true, farol: true, pausa: true, estoque: true, chegou: false, gestao: false } });
+    expect((await ctrl.fila(kds, 'todos', { ip: '<b>x</b>' }) as any).aparelho).toEqual({ id: kds.equipamentoId, nome: 'KDS cozinha', ip: null, abertura: null, avisos: { loja: true, farol: true, pausa: true, estoque: true, chegou: false, gestao: false, medida: true } });
     // a fila de sempre continua ao lado (campo aditivo)
     expect(Array.isArray(r.pedidos)).toBe(true);
     expect(r.cores).toBeDefined();
@@ -205,7 +205,7 @@ descrever('KDS físico pelo token do aparelho (Postgres)', () => {
     ]);
     try {
       const r: any = await ctrl.fila(kds, 'todos', { ip: '192.168.1.24' });
-      expect(r.aparelho.avisos).toEqual({ loja: true, farol: false, pausa: true, estoque: true, chegou: false, gestao: true });
+      expect(r.aparelho.avisos).toEqual({ loja: true, farol: false, pausa: true, estoque: true, chegou: false, gestao: true, medida: true });
       // o nome e o IP de antes, como as TV boxes leem (o campo novo é aditivo)
       expect(r.aparelho).toMatchObject({ id: kds.equipamentoId, nome: 'KDS cozinha', ip: '192.168.1.24' });
       const aviso = async (tipo: string, titulo: string) =>

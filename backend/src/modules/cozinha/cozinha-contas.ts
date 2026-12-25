@@ -429,7 +429,7 @@ export interface EstadoDoEquipamento {
   vez: VezForaDaFaixa | null;
   /** Quando medir de novo (fora da faixa). */
   deNovoEm: number | null;
-  /** A hora que ficou em branco, ou a que chegou e ainda pode ser medida. */
+  /** A hora que chegou e ninguém mediu: ainda dá para medir dentro dela, ou ficou em branco. Vem também em quem está fora da faixa. */
   hora: HoraDeMedir | null;
   proxima: HoraDeMedir | null;
 }
@@ -453,15 +453,16 @@ export function estadoDoEquipamento(p: {
   const vivas = exposto ? doTurno : ate;
   const ultima = vivas[vivas.length - 1] ?? null;
   const proxima = proximaHora(p.versoes, agora, relogio, p.dias);
-  const base = { ultima: ultima && (ultima.fora || ultima.em >= inicio) ? ultima : null, vez: null, deNovoEm: null, hora: null, proxima };
+  const passadas = horasDeMedir(p.versoes, inicio, agora + 1, relogio, p.dias);
+  const chegou = passadas[passadas.length - 1];
+  // Quem mediu depois da hora também respondeu a ela (fora da janela, a hora fica em branco, mas ninguém pede de novo).
+  const hora = chegou && !casarComAsHoras(passadas, doTurno).has(chegou.em) && !doTurno.some((m) => m.em >= chegou.em) ? chegou : null;
+  const base = { ultima: ultima && (ultima.fora || ultima.em >= inicio) ? ultima : null, vez: null, deNovoEm: null, hora, proxima };
   if (ultima?.fora) {
     const vez = vezesForaDaFaixa(vivas, exposto, relogio).pop() ?? null;
     return { ...base, situacao: 'fora', vez, deNovoEm: ultima.em + p.deNovoMin * MINUTO };
   }
-  const passadas = horasDeMedir(p.versoes, inicio, agora + 1, relogio, p.dias);
-  const hora = passadas[passadas.length - 1];
-  if (hora && !casarComAsHoras(passadas, doTurno).has(hora.em) && !doTurno.some((m) => m.em >= hora.em))
-    return { ...base, situacao: agora < hora.em + JANELA_DA_HORA_MS ? 'agora' : 'faltou', hora };
+  if (hora) return { ...base, situacao: agora < hora.em + JANELA_DA_HORA_MS ? 'agora' : 'faltou' };
   return { ...base, situacao: doTurno.length ? 'ok' : 'tarde' };
 }
 

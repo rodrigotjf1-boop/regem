@@ -24,8 +24,9 @@ import {
   type VezForaDaFaixa,
   VIRADA_DO_TURNO_MIN,
 } from './cozinha-contas';
-import type { Amostra, DecisaoGravada, EquipamentoDaLoja, Esfriamento, OleoDaLoja, RetratoDaCozinha } from './cozinha-dados';
+import type { Amostra, DecisaoGravada, EquipamentoDaLoja, Esfriamento, OleoDaLoja, PessoaDaEquipe, RetratoDaCozinha } from './cozinha-dados';
 import {
+  ateQuando,
   DESTINOS_DA_COMIDA,
   diaDito,
   ehTipoDoOleo,
@@ -143,9 +144,6 @@ const proximaRodada = (itens: readonly EquipamentoComEstado[], r: RetratoDaCozin
   return proximas.length ? `A próxima rodada é ${quandoDito(Math.min(...proximas), r.agora, r.relogio)}.` : null;
 };
 
-/** "até as 11:20", "até ontem, às 23:10". */
-const ateQuando = (ms: number, r: RetratoDaCozinha): string => `até ${quandoDito(ms, r.agora, r.relogio).replace(/^às /, 'as ')}`;
-
 /** A faixa do alto da aba: o que pede alguém agora, ou "Tudo na faixa" — só quando alguém mediu hoje. `esfriando` = a lista aberta. */
 export function faixaDaCozinha(itens: readonly EquipamentoComEstado[], esfriando: readonly Esfriamento[], r: RetratoDaCozinha): FaixaDaTela {
   const de = (s: SituacaoDoEquipamento) => itens.filter((x) => x.estado.situacao === s);
@@ -162,7 +160,7 @@ export function faixaDaCozinha(itens: readonly EquipamentoComEstado[], esfriando
       texto: null,
       linhas: [
         ...fora.map((x) => ({ nome: x.equipamento.nome, texto: `${grau(x.estado.ultima!.valor)}. ${textoDaSituacao(x.estado, r.agora, r.relogio)}.` })),
-        ...passaram.map((x) => ({ nome: x.nome, texto: `não chegou a ${grau(x.alvo)} ${ateQuando(x.saiuEm + x.minutos * MINUTO, r)}. Falta dizer o que foi feito com a comida.` })),
+        ...passaram.map((x) => ({ nome: x.nome, texto: `não chegou a ${grau(x.alvo)} ${ateQuando(x.saiuEm + x.minutos * MINUTO, r.agora, r.relogio)}. Falta dizer o que foi feito com a comida.` })),
         ...faltou.map((x) => ({ nome: x.equipamento.nome, texto: `ninguém mediu ${quandoDito(x.estado.hora!.em, r.agora, r.relogio)}.` })),
       ],
     };
@@ -367,7 +365,7 @@ export function esfriamentoNaTela(x: Esfriamento, r: RetratoDaCozinha, podeCance
   const c = esfriamento(x.saiuEm, x.minutos, x.alvo, x.medidas, r.agora);
   const dito = (ms: number) => quandoDito(ms, r.agora, r.relogio);
   const ultima = x.medidas[x.medidas.length - 1] ?? null;
-  const ate = ateQuando(c.ate, r);
+  const ate = ateQuando(c.ate, r.agora, r.relogio);
   const passou = c.situacao === 'passou';
   const faltam = Math.max(1, Math.round((c.ate - r.agora) / MINUTO));
   const resta =
@@ -398,6 +396,12 @@ export function esfriamentoNaTela(x: Esfriamento, r: RetratoDaCozinha, podeCance
     // Depois do tempo, o que falta é dizer o que foi feito: a porta também não deixa mais cancelar.
     podeCancelar: podeCancelar && c.situacao === 'esfriando',
   };
+}
+
+/** A lista de "quem mediu", no KDS: "Rafael S."; quando dois ficam iguais, o nome inteiro dos dois. */
+export function equipeNaTela(equipe: readonly PessoaDaEquipe[]): PessoaDaEquipe[] {
+  const curtos = equipe.map((p) => nomeCurto(p.nome));
+  return equipe.map((p, i) => ({ ...p, nome: curtos.filter((n) => n === curtos[i]).length > 1 ? p.nome : curtos[i] }));
 }
 
 export interface OleoNaTela {

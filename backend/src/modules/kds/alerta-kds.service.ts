@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { Interval } from '@nestjs/schedule';
 import { randomUUID } from 'node:crypto';
@@ -7,8 +7,8 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { alertaKds } from '../../db/schema';
 import { ehServidorLocal } from '../../common/modo';
 import { sqlUnidadeOuRede } from '../../common/filtro-unidade';
-import { ehTipoDeAviso, prioridadeDoKds } from '../../common/avisos-do-kds';
-import { avisoDaLinha, duracaoDoAviso, kdsDoAviso, type AvisoDaTela } from './alerta-kds';
+import { ehTipoDeAviso, prioridadeDoKds, type TipoDeAviso } from '../../common/avisos-do-kds';
+import { avisoDaLinha, duracaoDoAviso, kdsDoAviso, PEDE_A_MEDIDA, soSaiComAMedida, type AvisoDaTela } from './alerta-kds';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -22,6 +22,7 @@ const ORIGEM_DO_TIPO: Record<string, string> = {
   estoque: 'Estoque',
   chegou: 'Cliente chegou',
   gestao: 'Gestão',
+  medida: 'Medidas da cozinha',
 };
 
 /** Quantas horas o histórico olha por padrão, e o máximo (os 90 dias guardados). */
@@ -58,7 +59,26 @@ export type EntradaDoAviso = {
    * agendador reiniciado no mesmo minuto não repete).
    */
   soNovo?: boolean;
+  /** Falso = vai à faixa sem bipe: a rodada que abre vários de uma vez toca uma vez só. */
+  som?: boolean;
 };
+
+/** Um aviso guardado, como quem o abriu o acompanha (as medidas da cozinha). */
+export interface AvisoGuardado {
+  id: string;
+  ref: string | null;
+  /** O lado cujas telas o mostram. */
+  lado: 'nuvem' | 'loja';
+  /** Fica nas telas até alguém responder. */
+  espera: boolean;
+  respondido: boolean;
+}
+/** O fim de um aviso: quem respondeu e quando; sem `em`, ele só deixa de esperar (ninguém respondeu a tempo). */
+export interface FimDoAviso {
+  id: string;
+  em: number | null;
+  por: { id: string | null; nome: string | null } | null;
+}
 
 /** De quanto em quanto tempo a gravação do aviso que foi às telas SEM ficar guardado se repete (KDS-R1-47). */
 export const REGRAVAR_A_CADA_MS = 15_000;
@@ -178,7 +198,7 @@ export class AlertaKdsService {
         `aviso do KDS "${linha.titulo}" vai às telas SEM ficar guardado — a gravação se repete a cada ${REGRAVAR_A_CADA_MS / 1000} s e no "Ciente": ${e?.message ?? e}`,
       );
     }
-    const aviso = avisoDaLinha({ ...linha, criadoEm });
+    const aviso = { ...avisoDaLinha({ ...linha, criadoEm }), ...(p.som === false ? { som: false } : {}) };
     if (situacao === 'repetido' && o.soNovo) return { aviso, situacao };
     if (situacao === 'sem_gravar' && o.soGravado) return { aviso, situacao };
     // KDS-R1-47: o aviso vai às telas mesmo sem o banco, e a gravação dele fica para depois (o "Ciente" só vale gravado).
@@ -243,6 +263,54 @@ export class AlertaKdsService {
   }
 
   /**
+   * Os avisos de um tipo que esperam resposta numa loja, dos DOIS lados (a loja que perdeu ou recuperou o servidor troca de
+   * lado com eles abertos), e os de `ids` que já existem, respondidos ou não. Quem abre avisos por chave usa os três métodos
+   * daqui: vê o que está aberto, retoma o que continua valendo e encerra o que deixou de valer.
+   */
+  async doTipo(tenantId: string, unidadeId: string, tipo: TipoDeAviso, ids: readonly string[] = []): Promise<AvisoGuardado[]> {
+    const colunas = sql`a.id::text as id, a.ref, a.lado, a.fica as espera, a.ciente_em is not null as respondido`;
+    const r: any = await this.db.execute(sql`
+      select ${colunas} from alerta_kds a
+       where a.tenant_id = ${tenantId}::uuid and a.unidade_id = ${unidadeId}::uuid and a.tipo = ${tipo} and a.fica and a.ciente_em is null
+      union
+      select ${colunas} from alerta_kds a
+       where a.id = any(${`{${ids.filter((id) => UUID_RE.test(id)).join(',')}}`}::uuid[]) and a.tenant_id = ${tenantId}::uuid`);
+    return (r.rows ?? r).map((x: any) => ({
+      id: String(x.id),
+      ref: x.ref ?? null,
+      lado: x.lado === 'loja' ? 'loja' : 'nuvem',
+      espera: x.espera === true,
+      respondido: x.respondido === true,
+    }));
+  }
+
+  /** O aviso que continua valendo, mas esperava no outro lado (ou tinha saído sem resposta), passa às telas deste. Sem bipe: não é novidade. */
+  async retomar(tenantId: string, ids: readonly string[]): Promise<void> {
+    if (!ids.length) return;
+    const lado = AlertaKdsService.lado();
+    const r: any = await this.db.execute(sql`
+      update alerta_kds a set lado = ${lado}, entregar_na_loja = false, fica = true
+       where a.tenant_id = ${tenantId}::uuid and a.id = any(${`{${ids.join(',')}}`}::uuid[]) and a.ciente_em is null and (a.lado <> ${lado} or not a.fica)
+       returning a.*`);
+    for (const x of r.rows ?? r) this.mostrar(tenantId, x.unidade_id ?? null, { ...avisoDaLinha(x), som: false });
+  }
+
+  /** Tira avisos das telas, numa gravação só: o respondido guarda quem e quando, como no "Ciente"; o outro só deixa de esperar. */
+  async encerrar(tenantId: string, fins: readonly FimDoAviso[]): Promise<void> {
+    if (!fins.length) return;
+    const valores = fins.map(
+      (f) => sql`(${f.id}::uuid, ${f.em === null ? null : new Date(f.em).toISOString()}::timestamptz, ${f.por?.id ?? null}::uuid, ${f.por?.nome?.slice(0, 120) ?? null}::text)`,
+    );
+    const r: any = await this.db.execute(sql`
+      update alerta_kds a
+         set lado = ${AlertaKdsService.lado()}, entregar_na_loja = false, fica = x.em is not null, ciente_em = x.em, ciente_por_id = x.por_id, ciente_por_nome = x.por_nome
+        from (values ${sql.join(valores, sql`, `)}) as x(id, em, por_id, por_nome)
+       where a.id = x.id and a.tenant_id = ${tenantId}::uuid and a.ciente_em is null
+       returning a.id::text as id, a.unidade_id::text as "unidadeId", a.ciente_por_nome as por`);
+    for (const x of r.rows ?? r) this.events.emit('kds.alerta.ciente', { tenantId, unidadeId: x.unidadeId ?? null, id: x.id, por: x.por ?? null });
+  }
+
+  /**
    * "Ciente" numa tela: grava quem e quando e tira o aviso das outras telas. Idempotente — o segundo toque (outra tela, ou a
    * mesma de novo) responde quem deu o "Ciente" primeiro, sem gravar por cima.
    */
@@ -257,6 +325,7 @@ export class AlertaKdsService {
          set ciente_em = now(), ciente_por_id = ${ator?.id && UUID_RE.test(String(ator.id)) ? String(ator.id) : null}::uuid,
              ciente_por_nome = ${nome}, ciente_kds_id = ${kds}::uuid
        where id = ${id}::uuid and tenant_id = ${tenantId}::uuid and ciente_em is null ${daLoja}
+         and not (tipo = 'medida' and coalesce(ref, '') like ${`${PEDE_A_MEDIDA}%`})
        returning unidade_id, ciente_em, ciente_por_nome`);
     const feito = (r.rows ?? r)[0];
     if (feito) {
@@ -264,8 +333,10 @@ export class AlertaKdsService {
       return { ok: true, id, cienteEm: new Date(feito.ciente_em).toISOString(), por: feito.ciente_por_nome ?? null, jaEstava: false };
     }
     const j: any = await this.db.execute(sql`
-      select ciente_em, ciente_por_nome from alerta_kds where id = ${id}::uuid and tenant_id = ${tenantId}::uuid ${daLoja}`);
+      select ciente_em, ciente_por_nome, tipo, ref from alerta_kds where id = ${id}::uuid and tenant_id = ${tenantId}::uuid ${daLoja}`);
     const ja = (j.rows ?? j)[0];
+    if (ja && !ja.ciente_em && soSaiComAMedida(ja))
+      throw new ConflictException({ message: 'Este pedido sai da tela quando alguém anota a medida.', code: 'ANOTE_A_MEDIDA' });
     if (!ja) {
       // KDS-R1-47: o aviso foi às telas mas a gravação dele falhou — o Ciente grava o aviso AGORA e então registra a
       // confirmação pelo mesmo caminho (que avisa as outras telas). Antes respondia 404: uma tela dizia "Ciente", as outras
@@ -289,6 +360,7 @@ export class AlertaKdsService {
    * KDS-R2-07: o filtro de QUAL KDS (`kdsId`: o aviso sem lista de KDS ou com este na lista) e dos TIPOS que a tela recebe
    * (`tipos`) vem ANTES do limite — antes a tela descartava depois, e 50 avisos da Fritadeira escondiam o da Chapa.
    * Sem `kdsId`/`tipos` (tela antiga, que não manda), vale o que valia.
+   * O pedido de medida da cozinha não sai pela idade: quem o abriu o encerra (a medida, a hora que passou, a rotina desligada).
    */
   async pendentes(tenantId: string, unidadeId: string | null, o: { kdsId?: unknown; tipos?: unknown } = {}): Promise<AvisoDaTela[]> {
     const kds = typeof o.kdsId === 'string' && UUID_RE.test(o.kdsId) ? o.kdsId : null;
@@ -301,7 +373,7 @@ export class AlertaKdsService {
          ${kds ? sql`and (a.kds_ids is null or cardinality(a.kds_ids) = 0 or ${kds}::uuid = any(a.kds_ids))` : sql``}
          ${tipos ? sql`and a.tipo in (${sql.join(tipos.map((t) => sql`${t}`), sql`, `)})` : sql``}
          and a.fica and a.ciente_em is null
-         and a.criado_em > now() - make_interval(hours => ${HORAS_DO_PENDENTE})
+         and (a.criado_em > now() - make_interval(hours => ${HORAS_DO_PENDENTE}) or a.tipo = 'medida')
          and ${this.doLado()}
        order by a.criado_em desc, a.id desc
        limit 50`);
@@ -337,7 +409,8 @@ export class AlertaKdsService {
     const mostrado = sql`(${recebe} and ${doKds})`;
     const filtroDa: Record<SituacaoDoHistorico, SQL> = {
       todos: sql`true`,
-      urg: sql`(a.prioridade = 'danger' or a.fica)`,
+      // O pedido de medida da cozinha também espera na tela, mas é a rotina do dia: não entra nos urgentes.
+      urg: sql`(a.prioridade = 'danger' or (a.fica and a.tipo <> 'medida'))`,
       sem: sql`(${mostrado} and a.fica and a.ciente_em is null)`,
       nao: sql`not ${mostrado}`,
     };

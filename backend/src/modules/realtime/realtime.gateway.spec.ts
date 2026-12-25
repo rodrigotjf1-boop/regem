@@ -225,6 +225,20 @@ describe('RealtimeGateway — salas da loja, prioridade e quem manda alerta', ()
     ]);
   });
 
+  // As medidas da cozinha (mig 622): a rodada de várias geladeiras toca uma vez só, e a tela abre o teclado do equipamento certo.
+  it('alerta do sistema sem bipe chega sem bipe; o "ref" só viaja no aviso da medida da cozinha', () => {
+    const g = comBanco();
+    const server = (g as any).server;
+    g.onAlertaSistema({ tenantId: 't1', titulo: 'Medir: freezer', tipo: 'medida', som: false, ref: 'medir:aparelho:1:2' });
+    g.onAlertaSistema({ tenantId: 't1', titulo: 'Medir: geladeira', tipo: 'medida' });
+    g.onAlertaSistema({ tenantId: 't1', titulo: 'Touca', tipo: 'farol', ref: 'farol:123' });
+    expect(server.emits.map((e: any) => [e.payload.som, e.payload.ref])).toEqual([
+      [false, 'medir:aparelho:1:2'],
+      [true, undefined],
+      [true, undefined],
+    ]);
+  });
+
   it('pelo socket só presidente e gerente mandam alerta; vai para a loja de quem mandou', () => {
     const g = comBanco();
     const server = (g as any).server;

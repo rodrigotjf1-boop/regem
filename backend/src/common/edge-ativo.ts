@@ -1,5 +1,5 @@
 import { ehServidorLocal } from './modo';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -40,6 +40,19 @@ export async function edgeAtivo(
     limit 1`);
   return (r.rows ?? r).length > 0;
 }
+
+/**
+ * A pergunta do `edgeAtivo` dentro de uma consulta que percorre várias lojas (a rotina da nuvem que cuida só das que não têm o servidor
+ * ligado): a empresa e a loja são colunas, com as MESMAS duas fontes, a mesma janela e o mesmo "da loja OU sem loja" (V4). Só na nuvem: no
+ * servidor da loja estas tabelas podem nem existir, e quem chama decide antes, com `ehServidorLocal()`.
+ */
+export const sqlEdgeAtivo = (empresa: SQL, loja: SQL, janelaMin = EDGE_JANELA_MIN): SQL => sql`(
+  exists (select 1 from edge_status es
+           where es.tenant_id = ${empresa} and (es.unidade_id = ${loja} or es.unidade_id is null)
+             and es.recebido_em >= now() - make_interval(mins => ${janelaMin}))
+  or exists (select 1 from edge_heartbeat eh
+              where eh.tenant_id = ${empresa} and (eh.unidade_id = ${loja} or eh.unidade_id is null)
+                and eh.recebido_em >= now() - make_interval(mins => ${janelaMin})))`;
 
 /** As lojas com servidor da loja vivo agora — o que a tela de Equipamentos recebe para decidir por equipamento. */
 export type LojasComEdgeAtivo = { ativo: boolean; unidades: string[]; semUnidade: boolean };
