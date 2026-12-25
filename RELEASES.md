@@ -31,6 +31,11 @@
   45.8.2), com o dono. Na nuvem, sem nada a empacotar: o canal que para de enviar avisa a loja e a DMS (com e-mail à Diretoria), a
   resposta que não saiu vira caso, o caso do chat nasce com a triagem do WhatsApp, e o atendente só diz que avisou o entregador com o
   app dele ligado (ERR-1942 a ERR-1944). A ponte antiga funciona com a nuvem nova.
+- **Notas de compra pela SEFAZ, fases N1 a N3 (24/12; mig 612, só nuvem) — depois do `.exe` 1.30.23; vale na nuvem com o deploy do
+  merge, desligada até `NOTAS_SEFAZ=1` no serviço `regem-api` e a loja ligada pelo presidente; no servidor da loja não existe (a aba do
+  Estoque diz que as notas ficam na nuvem). ⚠️ Pede `.exe`: as seis tabelas novas entram no `SO_NUVEM` do
+  `backend/edge/sync-daemon.mjs` (V21).** `NOTAS_SEFAZ_AMBIENTE=2` aponta para a homologação da SEFAZ; sem ela, produção. O módulo
+  `notas-compra` fica fora do servidor da loja (`edge-manifest.ts`). Sem APK.
 
 - **A política completa da tela vale na nuvem, e a foto de outro endereço vai ao iFood pela cópia (24/12; sem migration) — depois
   do `.exe` 1.30.23; vale na nuvem com o deploy do merge.** Em `app.dmsregem.com`, o navegador barra o programa, a leitura e a

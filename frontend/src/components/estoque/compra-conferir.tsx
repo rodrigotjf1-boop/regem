@@ -12,6 +12,7 @@ import { Dialogo } from '@/components/ui/sobreposto';
 import { Selo, brl, num, texto2 } from '@/components/ui/lista';
 import { marcasDe, nomeDeApoio, nomeDeCompra, quantoFaltou, textoDaMarcaPedida } from '@/lib/produto-compra';
 import { custoDigitado, resumoDaConferencia } from '@/lib/conferencia-da-compra';
+import { numeroComPontos } from '@/lib/notas-compra';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Conferência: o que de fato chegou, por linha da compra. `recebido` é o MARCADOR — sem ele o
@@ -38,8 +39,28 @@ function RotuloDaColuna({ children }: { children: React.ReactNode }) {
 // "DE ONDE VEIO" (P2 de "Pedidos e recebimento", PR-4 e PR-5): cada item marcado diz o fornecedor ou o mercado de onde veio —
 // vem o do pedido; a lista de compras sem fornecedor escolhe item a item, com "＋ cadastrar novo" (o mercado vira fornecedor). Sai
 // uma conta a pagar por fornecedor.
-export function ConferirCompra({ lista, fornecedores = [], aoFechar, aoReceber }: { lista: any; fornecedores?: any[]; aoFechar: () => void; aoReceber: (itensComFalta: number) => void }) {
+/**
+ * "Conferir o que chegou" da nota de compra (NS-11, Estoque › Notas de compra): o MESMO recebimento, já com o que a nota diz em
+ * cada linha ligada — a quantidade e o valor na unidade do estoque, e o número da nota. Nada vem marcado: quem confere marca o que
+ * chegou de verdade e corrige o número que não bate (a nota pode cobrar a mais).
+ */
+export type ConferenciaDaNota = { numero: string | null; itens: { compraItemId: string; quantidade: number; custoUnitario: number | null }[] };
+
+export function ConferirCompra({
+  lista,
+  fornecedores = [],
+  daNota,
+  aoFechar,
+  aoReceber,
+}: {
+  lista: any;
+  fornecedores?: any[];
+  daNota?: ConferenciaDaNota;
+  aoFechar: () => void;
+  aoReceber: (itensComFalta: number) => void;
+}) {
   const itens: any[] = lista.itens ?? [];
+  const daNotaPorLinha = new Map((daNota?.itens ?? []).map((x) => [x.compraItemId, x]));
   const doPedido: string = lista.fornecedorId ?? '';
   // Os fornecedores do cadastro; o do pedido entra mesmo se a lista não o trouxer (quem não lê o cadastro).
   const [forns, setForns] = useState<{ id: string; nome: string }[]>(() => {
@@ -53,12 +74,16 @@ export function ConferirCompra({ lista, fornecedores = [], aoFechar, aoReceber }
   const [criando, setCriando] = useState(false);
   const [conf, setConf] = useState<Record<string, Conf>>(() =>
     Object.fromEntries(
-      itens.map((it) => [
+      itens.map((it) => {
+        const nota = daNotaPorLinha.get(it.id);
+        return [
         it.id,
         {
           recebido: false, // nada entra sem alguém confirmar que chegou
-          qtdRecebida: String(it.quantidade ?? ''), // parte-se do pedido; corrige quem confere
-          custoUnitario: it.custoUnitario != null ? String(Number(it.custoUnitario)) : '', // o do pedido; a nota pode trazer outro
+          // Parte-se do pedido (ou do que a nota diz, NS-11); corrige quem confere.
+          qtdRecebida: nota ? String(Number(nota.quantidade.toPrecision(12))) : String(it.quantidade ?? ''),
+          // O do pedido (ou o da nota); a nota pode trazer outro.
+          custoUnitario: nota?.custoUnitario != null ? String(nota.custoUnitario) : it.custoUnitario != null ? String(Number(it.custoUnitario)) : '',
           validade: '',
           // Memória por insumo: como ele foi conferido da última vez. A decisão continua na
           // tela para ser confirmada — só não se redigita.
@@ -68,11 +93,12 @@ export function ConferirCompra({ lista, fornecedores = [], aoFechar, aoReceber }
           marcaRecebida: it.marca ?? '', // vem a pedida; troca quem recebe, se veio a 2ª opção
           deOnde: doPedido, // vem o fornecedor do pedido; a lista de compras escolhe item a item
         },
-      ]),
+        ];
+      }),
     ),
   );
   const [vencimento, setVencimento] = useState(lista.vencimento ? String(lista.vencimento).slice(0, 10) : '');
-  const [notaRef, setNotaRef] = useState('');
+  const [notaRef, setNotaRef] = useState(daNota?.numero ?? '');
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
   const mudar = (id: string, patch: Partial<Conf>) => setConf((c) => ({ ...c, [id]: { ...c[id], ...patch } }));
@@ -209,6 +235,16 @@ export function ConferirCompra({ lista, fornecedores = [], aoFechar, aoReceber }
         </>
       }>
       <div className="space-y-3 text-sm">
+        {daNota && (
+          <p className="rounded-md border-l-4 border-info bg-info/10 px-3 py-2" role="note">
+            <b className="block">
+              {daNota.numero ? `As quantidades e os valores vêm da nota ${numeroComPontos(daNota.numero)}` : 'As quantidades e os valores vêm da nota'}
+            </b>
+            {daNota.itens.length
+              ? `${daNota.itens.length === 1 ? 'Um item veio preenchido' : `${daNota.itens.length} itens vieram preenchidos`} com o que a nota cobra. Confira o que chegou de verdade e corrija o que não bate antes de marcar.`
+              : 'Nenhum item do pedido casou com a nota: confira item a item.'}
+          </p>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className={`min-w-0 flex-1 basis-64 ${texto2}`}>
             Marque cada item que chegou. O que ficar sem marcar é registrado como <b className="text-foreground">não veio</b> e não entra no estoque.

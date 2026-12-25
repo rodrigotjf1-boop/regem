@@ -1,6 +1,9 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { getCategoria } from '@/lib/api';
+import { lerNotasDisponiveis } from '@/lib/api-notas-compra';
+import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
 
 // A faixa de abas do Estoque. É a mesma em `/operacao` (onde as abas trocam a seção) e em `/fichas`
 // (que é a aba "Fichas técnicas" morando em rota própria): quem está nas fichas continua vendo as
@@ -12,6 +15,9 @@ export const ABAS_ESTOQUE = [
   { key: 'contagem', label: 'Contagem' },
   { key: 'compras', label: 'Pedidos' }, // pedidos de compra (a chave continua `compras`: links e `?aba=`)
   { key: 'recebimento', label: 'Recebimento' },
+  // As notas de compra pela SEFAZ (NS-1): só presidente e gerente (a porta recusa os outros; o suporte entra como gerente), só na
+  // nuvem e só onde a busca existe (`/notas-compra/disponivel`).
+  { key: 'notas', label: 'Notas de compra' },
   { key: 'validades', label: 'Validades' },
   { key: 'etiquetas', label: 'Etiquetas' },
   { key: 'desperdicio', label: 'Desperdício' },
@@ -20,8 +26,27 @@ export const ABAS_ESTOQUE = [
 export type AbaEstoque = (typeof ABAS_ESTOQUE)[number]['key'];
 export const ehAbaEstoque = (v: unknown): v is AbaEstoque => ABAS_ESTOQUE.some((a) => a.key === v);
 
+/** Os perfis que veem a aba "Notas de compra" (os mesmos da porta `/notas-compra`). */
+export const VEEM_AS_NOTAS = ['presidente', 'gerente', 'suporte'];
+export const veAsNotas = (categoria: string | null) => VEEM_AS_NOTAS.includes(categoria ?? '');
+
 export function AbasEstoque({ ativa, aoEscolher }: { ativa: AbaEstoque; aoEscolher: (aba: AbaEstoque) => void }) {
   const faixa = useRef<HTMLDivElement>(null);
+  // O perfil vem do token, que só existe no navegador: lido depois de montar (o primeiro desenho é o mesmo do servidor). A aba das
+  // notas só aparece depois de o servidor dizer que a busca existe aqui — uma leitura por sessão da tela (`lerNotasDisponiveis`
+  // guarda a resposta); enquanto não leu, ou se a leitura falhou, ela não aparece. Quem abre pelo endereço vê o estado vazio.
+  const [notas, setNotas] = useState(false);
+  useEffect(() => {
+    if (NO_SERVIDOR_DA_LOJA || !veAsNotas(getCategoria())) return;
+    let viva = true;
+    lerNotasDisponiveis().then((d) => {
+      if (viva) setNotas(d);
+    });
+    return () => {
+      viva = false;
+    };
+  }, []);
+  const abas = ABAS_ESTOQUE.filter((a) => a.key !== 'notas' || notas);
   // No celular a faixa rola na horizontal: a aba ligada precisa estar à vista. Quem chega por
   // `?aba=` ou pelo atalho de outra aba cairia numa aba que não aparece. Rola só a faixa
   // (`scrollIntoView` rolaria a página junto).
@@ -33,12 +58,12 @@ export function AbasEstoque({ ativa, aoEscolher }: { ativa: AbaEstoque; aoEscolh
     const b = f.getBoundingClientRect();
     if (a.right > b.right) f.scrollLeft += a.right - b.right + 8;
     else if (a.left < b.left) f.scrollLeft -= b.left - a.left + 8;
-  }, [ativa]);
+  }, [ativa, notas]);
 
   return (
     // Quebra a linha no computador; na tela estreita desliza para o lado, sem barra de rolagem à mostra.
     <div ref={faixa} className="faixa-abas -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0" role="group" aria-label="Seções do estoque">
-      {ABAS_ESTOQUE.map((a) => {
+      {abas.map((a) => {
         const ligada = a.key === ativa;
         return (
           <button

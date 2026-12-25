@@ -145,6 +145,7 @@ import { MisterTarefasService } from './mister-tarefas.service';
 import { MisterPinFaladoService } from './mister-pin-falado.service';
 import { TEXTOS_DO_PIN_FALADO } from './mister-pin-falado';
 import { mesesCompletos, ultimosDiasDaSemana } from './mister-analises';
+import { testesDasNotasDeCompraNoMister } from './mister-notas-compra-pg.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -4867,6 +4868,8 @@ export function testesDoMisterComPostgres(): void {
         c166: { acao: 'mudar_preco', produto: 'X-Bacon', canais: ['balcao', 'cardapio'], precoNovo: 35.9 },
         // 2ª revisão, achado 4: um preço diferente em cada canal, numa proposta só.
         c167: { acao: 'mudar_preco', produto: 'X-Burger', precos: [{ canal: 'balcao', precoNovo: 30 }, { canal: 'cardapio', precoNovo: 35 }] },
+        // N3: a resposta à SEFAZ pela conversa (a do presidente; a do gerente, c170, é recusada e vale o que a resposta diz).
+        c169: { acao: 'confirmar_notas', notaDeCompra: '48213 da Frios da Serra' },
         // AG2, passo 5: os avisos da própria pessoa.
         c149: { acao: 'por_que', trecho: 'impressora' },
         c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },
@@ -20925,6 +20928,31 @@ export function testesDoMisterComPostgres(): void {
           expect((await ferramentas.executar(e, 'propor_acao', { acao: 'informar_custo_campanha', valorInformado: 10, campanha: 'NAOEXISTE' })).dados).toEqual({ erro: TEXTOS_DAS_ACOES.dadoSemCampanha });
         });
       });
+    });
+
+    // Notas de compra pela SEFAZ (fase N3), por último: o módulo registra os botões e as ações dele nos serviços daqui de cima.
+    testesDasNotasDeCompraNoMister({
+      pool,
+      db,
+      q,
+      numero,
+      modulos,
+      entrada,
+      ferramentas,
+      avisosConfig,
+      fiscal: fiscalDeMentira,
+      auditoria,
+      pessoa,
+      usuario,
+      telefone,
+      ligar,
+      mandar,
+      modulo,
+      janelaAberta,
+      esperarFechar,
+      resumoDaSenha: RESUMO_DA_SENHA,
+      criarAvisos: (p, ref, t) =>
+        new AvisosDeTeste(db, avisosConfig, numero, modulos, undefined, { emit: () => true } as any, entrada, p, undefined, undefined, undefined, ref, t),
     });
   });
 }

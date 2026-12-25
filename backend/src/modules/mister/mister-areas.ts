@@ -61,6 +61,12 @@ const DO_AVISO: Record<string, Area> = {
   // Vencimentos (V1): o último dia seguro de um papel da loja.
   vencimento_da_lei: 'Licenças e vistorias',
   vencimento_dia_seguro: 'Licenças e vistorias',
+  // Notas de compra (N3): o que chega ao gerente fica em Compras (ele não vê a área Fiscal); responder à SEFAZ é Fiscal.
+  nota_compra_prontas: 'Fiscal',
+  nota_compra_desconhecido: 'Fiscal',
+  nota_compra_diferenca: 'Compras',
+  nota_compra_faltou: 'Compras',
+  nota_compra_dia_seguro: 'Compras',
   telefone_ligado: 'Tecnologia e dados',
   acesso_encerrado: 'Tecnologia e dados',
   pin_de_aprovacao: 'Tecnologia e dados',
@@ -93,5 +99,7 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   desconsiderar_marcacao: 'Pessoas',
   regras_da_escala: 'Pessoas',
   publicar_escala: 'Pessoas',
+  confirmar_notas: 'Fiscal',
+  nao_conheco_nota: 'Fiscal',
 };
 export const areaDoProcedimento = (procedimento: unknown): Area | null => DO_PROCEDIMENTO[String(procedimento)] ?? null;

@@ -301,6 +301,8 @@ describe('Mister — o que o modelo recebe', () => {
       'lista_de_compras',
       // ERR-594: quem criou o pedido, e o cupom em aberto pela conversa.
       'pedidos_de_compra',
+      // Fase N3 das notas de compra pela SEFAZ (fora da conversa até `NOTAS_SEFAZ=1`).
+      'notas_de_compra',
       'documento_em_andamento',
       // Versão 6, M6i: o "refazer" do último gráfico.
       'refazer_grafico',

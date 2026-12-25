@@ -32766,6 +32766,284 @@
         ]
       }
     },
+    "/api/v1/notas-compra": {
+      "get": {
+        "operationId": "NotasCompraController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/situacao": {
+      "get": {
+        "operationId": "NotasCompraController_situacao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/disponivel": {
+      "get": {
+        "operationId": "NotasCompraController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/pin": {
+      "get": {
+        "operationId": "NotasCompraController_pin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/buscar-pela-chave": {
+      "post": {
+        "operationId": "NotasCompraController_buscarPelaChave",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/lojas/{unidadeId}/ligar": {
+      "post": {
+        "operationId": "NotasCompraController_ligar",
+        "parameters": [
+          {
+            "name": "unidadeId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/lojas/{unidadeId}/desligar": {
+      "post": {
+        "operationId": "NotasCompraController_desligar",
+        "parameters": [
+          {
+            "name": "unidadeId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/ciencia/autorizar": {
+      "post": {
+        "operationId": "NotasCompraController_autorizarCiencia",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/ciencia/desligar": {
+      "post": {
+        "operationId": "NotasCompraController_desligarCiencia",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/confirmar-lote": {
+      "post": {
+        "operationId": "NotasCompraController_confirmarLote",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/{id}": {
+      "get": {
+        "operationId": "NotasCompraController_detalhe",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/{id}/anotar": {
+      "post": {
+        "operationId": "NotasCompraController_anotar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/{id}/avisar-presidente": {
+      "post": {
+        "operationId": "NotasCompraController_avisarPresidente",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/{id}/responder": {
+      "post": {
+        "operationId": "NotasCompraController_responder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
     "/api/v1/admissoes/previa": {
       "post": {
         "operationId": "AdmissaoController_previa",

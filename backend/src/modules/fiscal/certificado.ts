@@ -79,6 +79,18 @@ function cnpjDoOtherName(nome: any): string {
   return FORMA_DO_CNPJ.test(c) ? c : '';
 }
 
+/**
+ * O CNPJ de um certificado em PEM pela MESMA leitura do A1 (o CN "RAZÃO:CNPJ", senão o otherName da ICP-Brasil). Serve para
+ * conferir quem assinou um XML recebido (a nota do fornecedor). Vazio quando não acha ou o PEM não abre.
+ */
+export function cnpjDoCertificadoPem(pem: string): string {
+  try {
+    return cnpjDoCertificado(forge.pki.certificateFromPem(pem));
+  } catch {
+    return '';
+  }
+}
+
 function titularDoCertificado(cert: forge.pki.Certificate): string {
   const cn = String(cert.subject.getField('CN')?.value ?? '');
   return cn.includes(':') ? cn.slice(0, cn.lastIndexOf(':')).trim() : cn.trim();
