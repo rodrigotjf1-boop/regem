@@ -6503,6 +6503,8 @@ export class CardapioService {
         statusCode: 409,
         code: 'TOTAL_MUDOU',
         message: `${motivo} O total agora é ${formatarReais(paraCentavos(grande))}: confira e envie de novo.`.trim(),
+        // A tela tira o prêmio da conta só quando foi ele que caiu; nos outros casos volta a pedir a forma de pagamento.
+        details: { premioSaiu: premioSumiu, total: grande },
       });
     }
     const trocoPara = nadaAPagar ? undefined : dto.trocoPara;

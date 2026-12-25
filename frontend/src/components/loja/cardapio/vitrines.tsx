@@ -7,6 +7,7 @@ import { EvFaixa, EvIcone, EvTopo } from '../eventos/contexto';
 import { avisoDaPausa } from '@/lib/pausa-dos-pedidos';
 import { fraseDaVolta, textosDoOutroHorario } from '@/lib/dia-especial';
 import { ComDestaque, ContadorDaPausa, MensagemComDestaque } from '@/components/delivery/pausa/aviso-da-pausa';
+import { emPontos, premioNestePedido } from '@/lib/premio-do-plano';
 import { rotuloDoCupom } from './cupom-na-tela';
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @next/next/no-img-element */
@@ -323,12 +324,27 @@ const Mesa = ({ c }: { c: Cardapio }) => (c.mesa ? <div className="p-mesa">Mesa 
 /** Linha de benefícios da loja (cupom público, cashback do cliente, plano de fidelidade). */
 function beneficiosDaLoja(c: Cardapio) {
   const cupom = (c.promosLoja?.cupons ?? [])[0] ?? null;
-  const plano = (c.fidStatus?.planos ?? []).find((p: any) => p.ativo !== false) ?? (c.promosLoja?.planos ?? [])[0] ?? null;
   const saldoCb = Number(c.cashbackInfo?.valor) || 0;
   const pctCb = (c.cashbackInfo?.planos ?? []).map((p: any) => Number(p.percentual) || 0).find((v: number) => v > 0) ?? 0;
   // O mesmo rótulo do fechamento, com o teto do percentual (PROMO-R1-50).
   const rotCupom = cupom ? rotuloDoCupom(cupom, 'frete grátis') : '';
-  return { cupom, rotCupom, plano: c.loja?.fidelidadeAtiva ? plano : null, saldoCb, pctCb, fidelidade: !!c.loja?.fidelidadeAtiva };
+  return { cupom, rotCupom, saldoCb, pctCb, ...fidelidadeNaVitrine(c) };
+}
+
+/**
+ * A fidelidade em uma linha, como o plano dá (ERR-1977): o prêmio que o cliente já tem vem antes do que falta para ele. Sem plano valendo,
+ * na mesa e no orçamento (que não pontuam), nada.
+ */
+function fidelidadeNaVitrine(c: Cardapio): { fidelidade: string | null; pontos: string | null } {
+  if (!c.loja?.fidelidadeAtiva || c.mesaDireta || c.isIndustria) return { fidelidade: null, pontos: null };
+  const naMao = (c.fidStatus?.resgates ?? []).find((r: any) => r.premio && (r.status === 'disponivel' || r.status === 'resgatado'));
+  if (naMao) return { fidelidade: `Você tem ${premioNestePedido(naMao.recompensa)}`, pontos: null };
+  const p = c.ponto;
+  if (!p) return { fidelidade: null, pontos: null };
+  return {
+    fidelidade: `Com ${emPontos(p.meta)}, você ganha ${p.recompensa}`,
+    pontos: p.pontos == null ? null : `${p.pontos}/${p.meta} pontos`,
+  };
 }
 
 /** Meta de frete grátis no topo da vitrine (Oferta): some sem meta e quando não há entrega. */
@@ -493,8 +509,8 @@ export function VitrineGaleria({ c }: { c: Cardapio }) {
       {ben.fidelidade && (
         <div className="g-fid">
           <Ic n="gift" s={18} />
-          <span>{ben.plano ? `${ben.plano.nome}: ${ben.plano.pontosMeta} pontos valem ${ben.plano.recompensa}` : 'Programa de fidelidade: cada pedido soma pontos'}</span>
-          {ben.plano?.pontos != null && <b>{ben.plano.pontos} pts</b>}
+          <span>{ben.fidelidade}</span>
+          {ben.pontos && <b>{ben.pontos}</b>}
         </div>
       )}
       {(ben.saldoCb > 0 || ben.pctCb > 0) && (
@@ -966,8 +982,7 @@ export function VitrineFluxo({ c }: { c: Cardapio }) {
           )}
           {ben.fidelidade && (
             <span className="g">
-              <Ic n="gift" s={13} />{' '}
-              {ben.plano ? (ben.plano.pontos != null ? `${ben.plano.pontos}/${ben.plano.pontosMeta} pts` : `${ben.plano.pontosMeta} pts = ${ben.plano.recompensa}`) : 'Fidelidade: some pontos'}
+              <Ic n="gift" s={13} /> {ben.pontos ?? ben.fidelidade}
             </span>
           )}
         </div>

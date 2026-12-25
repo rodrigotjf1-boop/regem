@@ -300,6 +300,7 @@ descrever('o prêmio da fidelidade como o plano dá (Postgres real)', () => {
         status: 409,
         code: 'TOTAL_MUDOU',
         message: expect.stringMatching(/^O seu prêmio não vale mais neste pedido\. O total agora é R\$\s37,00: confira e envie de novo\.$/),
+        details: { premioSaiu: true, total: 37 },
       });
       expect(await pedidos(l)).toEqual([]);
       // Ele conferiu e enviou de novo, sem o prêmio.
@@ -316,7 +317,12 @@ descrever('o prêmio da fidelidade como o plano dá (Postgres real)', () => {
       const id = await premio(l, tel);
       const comBacon = [{ produtoId: l.trio02, quantidade: 1, complementos: [l.bacon] }];
       const r = await recusaDe(pelaTela(l, tel, comBacon, { resgateId: id, premioMostrado: 35, nadaAPagar: true, formaPagamento: undefined }));
-      expect(r).toMatchObject({ status: 409, code: 'TOTAL_MUDOU', message: expect.stringMatching(/^O total agora é R\$\s6,00/) });
+      expect(r).toMatchObject({
+        status: 409,
+        code: 'TOTAL_MUDOU',
+        message: expect.stringMatching(/^O total agora é R\$\s6,00/),
+        details: { premioSaiu: false, total: 6 },
+      });
       expect(await pedidos(l)).toEqual([]);
       expect(await situacao(id)).toEqual({ status: 'resgatado', pedido_id: null });
       const ok = await pelaTela(l, tel, [{ produtoId: l.trio02, quantidade: 1 }], { resgateId: id, premioMostrado: 35, nadaAPagar: true, formaPagamento: undefined });
