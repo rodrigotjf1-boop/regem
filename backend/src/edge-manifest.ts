@@ -32,6 +32,7 @@ export const CLOUD_ONLY_MODULES = [
   'ConvocacaoModule', // o turno oferecido aos intermitentes e a página `/t/` do trabalhador (avisos e links só-nuvem, mig 590; as contagens da 589 descem)
   'ContaDoDiaModule', // a conta do dia, o pagamento lançado, o recibo e o vale do turno do intermitente (tabelas só-nuvem, mig 591)
   'NotasCompraModule', // as notas de compra pela SEFAZ: a busca no Ambiente Nacional, as respostas e o uso do certificado (tabelas só-nuvem, mig 612)
+  'ComprasProntasModule', // o pedido pronto por fornecedor, o preço de cada insumo e a leitura diária da Conab (tabelas só-nuvem, mig 623)
   'PerfilClienteModule', // o perfil do cliente: cálculo, ficha e o calendário da loja (tabelas só-nuvem, mig 459 e 461)
   'ClubeModule', // o Clube de recompra: a configuração e o catálogo de prêmios (tabelas só-nuvem, mig 471)
   'FiscalConferenciaModule', // Financeiro › Notas fiscais › Conferência: os códigos dos produtos, o contador e o PIN (tabelas só-nuvem, mig 614)

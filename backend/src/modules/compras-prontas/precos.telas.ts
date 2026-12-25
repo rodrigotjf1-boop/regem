@@ -127,10 +127,10 @@ export function naListaDosPrecos(p: PrecoOlhado, q: Quadro, parecido: ProdutoDaC
 }
 
 function colunaDoMercado(p: PrecoOlhado, estado: EstadoDoMercado, parecido: ProdutoDaConab | null): { texto: string; de: string } {
+  if (estado.motivo && p.insumo.mercado.fonte !== 'nenhum')
+    return estado.motivo === 'sem_estado' ? { texto: 'Falta o estado', de: 'o da loja' } : { texto: 'Escolha uma loja', de: 'os estados são diferentes' };
   if (parecido) return { texto: 'Falta confirmar', de: `${parecido.nome}?` };
-  if (!ligado(p.insumo)) return mercadoPorExtenso(null, null, null);
-  if (!estado.uf) return estado.motivo === 'sem_estado' ? { texto: 'Falta o estado', de: 'o da loja' } : { texto: 'Escolha uma loja', de: 'os estados são diferentes' };
-  return mercadoPorExtenso(p.mercado, p.ultimo, p.serie?.unidade ?? '');
+  return ligado(p.insumo) ? mercadoPorExtenso(p.mercado, p.ultimo, p.serie?.unidade ?? '') : mercadoPorExtenso(null, null, null);
 }
 
 export const SEM_MERCADO: Readonly<Record<'sem_estado' | 'estados_diferentes', string>> = {

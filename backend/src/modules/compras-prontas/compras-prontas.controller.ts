@@ -1,0 +1,150 @@
+import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import type { AuthUser } from '../../auth/auth-user';
+import { CurrentUser } from '../../auth/current-user.decorator';
+import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { PermissoesGuard } from '../../auth/permissoes.guard';
+import { RequirePerm } from '../../auth/require-perm.decorator';
+import { Roles } from '../../auth/roles.decorator';
+import { RolesGuard } from '../../auth/roles.guard';
+import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
+import { CloudOnly } from '../../common/cloud-only.decorator';
+import { ComprasAjustesService } from './compras-ajustes.service';
+import { PedidosProntosService } from './pedidos-prontos.service';
+import { PrecosService } from './precos.service';
+
+// COMPRAS E FORNECEDORES, fase F1 (protótipo `mockups/regem-compras-e-fornecedores.html`, CF-1 a CF-15; mig 623): o pedido pronto por
+// fornecedor, o preço de cada insumo e os ajustes. Só NUVEM: registrado em CLOUD_ONLY_IMPORTS do `app.module.ts`; no servidor da loja a
+// rota nem existe. NENHUMA rota daqui manda pedido, compra ou troca de fornecedor.
+//
+// Quem lê o Estoque lê o pedido pronto; quem cria pedido muda e abre. O preço em R$ sai do pedido de quem não vê valores, e a aba Preços
+// inteira é só de quem vê (o serviço recusa com `SEM_VALORES`). Os ajustes são do presidente; os dias de entrega, de quem edita o
+// fornecedor. Cada corpo é conferido campo a campo no serviço (`dto/compras-prontas.dto.ts`), e sem `COMPRAS_PRONTAS=1` toda rota recusa
+// com 409, menos `disponivel`.
+@Controller('compras-prontas')
+@CloudOnly()
+@UseGuards(JwtAuthGuard, RolesGuard, PermissoesGuard)
+@Roles('presidente', 'gerente', 'supervisao')
+@RequirePerm('estoque', 'ver')
+export class ComprasProntasController {
+  constructor(
+    private readonly pedidos: PedidosProntosService,
+    private readonly precos: PrecosService,
+    private readonly ajustes: ComprasAjustesService,
+  ) {}
+
+  /** Sem banco: a tela pergunta antes de mostrar qualquer coisa daqui. */
+  @Get('disponivel')
+  disponivel() {
+    return this.pedidos.disponivel();
+  }
+
+  // ── Os pedidos prontos ───────────────────────────────────────────────────────
+
+  @Get('pedidos')
+  listarPedidos(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null) {
+    return this.pedidos.listar(user, unidade);
+  }
+
+  @Post('pedidos/refazer')
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  refazer(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null) {
+    return this.pedidos.refazer(user, unidade);
+  }
+
+  @Get('pedidos/:id')
+  verPedido(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
+    return this.pedidos.ver(user, unidade, id);
+  }
+
+  @Post('pedidos/:id/quantidades')
+  @HttpCode(200)
+  @RequirePerm('estoque', 'criar')
+  @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  mudarQuantidades(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() corpo: unknown) {
+    return this.pedidos.mudarQuantidades(user, unidade, id, corpo);
+  }
+
+  @Post('pedidos/:id/voltar')
+  @HttpCode(200)
+  @RequirePerm('estoque', 'criar')
+  @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  voltarAConta(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() corpo: unknown) {
+    return this.pedidos.voltar(user, unidade, id, corpo);
+  }
+
+  @Post('pedidos/:id/abrir')
+  @HttpCode(200)
+  @RequirePerm('estoque', 'criar')
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  abrirPedido(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() corpo: unknown) {
+    return this.pedidos.abrir(user, unidade, id, corpo);
+  }
+
+  // ── O preço de cada insumo ───────────────────────────────────────────────────
+
+  @Get('precos')
+  listarPrecos(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null) {
+    return this.precos.listar(user, unidade);
+  }
+
+  @Get('precos/:itemId')
+  verPreco(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('itemId') itemId: string) {
+    return this.precos.ver(user, unidade, itemId);
+  }
+
+  @Get('precos/:itemId/mercado')
+  procurarNoMercado(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('itemId') itemId: string, @Query() consulta: unknown) {
+    return this.precos.procurarNoMercado(user, unidade, itemId, consulta);
+  }
+
+  @Post('precos/:itemId/mercado')
+  @HttpCode(200)
+  @RequirePerm('estoque', 'criar')
+  @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  ligarAoMercado(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('itemId') itemId: string, @Body() corpo: unknown) {
+    return this.precos.ligarAoMercado(user, unidade, itemId, corpo);
+  }
+
+  @Post('precos/:itemId/de-proposito')
+  @HttpCode(200)
+  @RequirePerm('estoque', 'criar')
+  @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  dizerDeProposito(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('itemId') itemId: string, @Body() corpo: unknown) {
+    return this.precos.dizerDeProposito(user, unidade, itemId, corpo);
+  }
+
+  // ── Configurações › Compras ──────────────────────────────────────────────────
+
+  @Get('ajustes')
+  @Roles('presidente')
+  lerAjustes(@CurrentUser() user: AuthUser) {
+    return this.ajustes.ler(user);
+  }
+
+  @Post('ajustes')
+  @HttpCode(200)
+  @Roles('presidente')
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  salvarAjustes(@CurrentUser() user: AuthUser, @Body() corpo: unknown) {
+    return this.ajustes.salvar(user, corpo);
+  }
+
+  // ── Cadastros › Fornecedores › "Quando entrega" ──────────────────────────────
+
+  @Get('fornecedores/:id/entrega')
+  @RequirePerm('cadastros')
+  lerEntrega(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.ajustes.lerEntrega(user, id);
+  }
+
+  @Post('fornecedores/:id/entrega')
+  @HttpCode(200)
+  @Roles('presidente', 'gerente')
+  @RequirePerm('cadastros')
+  @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  salvarEntrega(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() corpo: unknown) {
+    return this.ajustes.salvarEntrega(user, id, corpo);
+  }
+}

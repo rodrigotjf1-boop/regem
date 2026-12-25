@@ -1,19 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { sql, type SQL } from 'drizzle-orm';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { Pool } from 'pg';
+import type { Pool } from 'pg';
 import type { AuthUser } from '../../auth/auth-user';
-import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
-import * as schema from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ComprasService } from '../compras/compras.service';
 import { somarDias } from '../perfil-cliente/calendario-regra';
 import { ComprasAjustesService, DE_FABRICA } from './compras-ajustes.service';
 import type { Loja } from './compras-prontas.comum';
 import {
-  acertarOSaldo, aoMeioDia, apagarOsJogos, inserir, inserirVarias, linhaDoMovimento, receberNota, semearALojaDoPrototipo, semearOsJogos, type LojaDoPrototipo, type Movimento,
+  abrirABancada, acertarOSaldo, aoMeioDia, apagarOsJogos, inserir, inserirVarias, linhaDoMovimento, receberNota, semearALojaDoPrototipo, semearOsJogos, type Bancada,
+  type LojaDoPrototipo, type Movimento,
 } from './compras-prontas.semente.teste-spec';
 import { AGORA, DO_PEDIDO, FORNECEDORES, HOJE, INSUMOS, insumo, JOGO, type ChaveFornecedor } from './compras-prontas.teste-spec';
 import { diasParaLer, lerUso, sqlDasSaidas } from './consumo-do-insumo.leitura';
@@ -35,7 +31,6 @@ const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('compras-prontas-pg.spec: sem TEST_PG_URL — PULADO');
 jest.setTimeout(180_000);
 
-const MIG = (arq: string) => join(__dirname, '../../../../database/migrations', arq);
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 const depois = (minutos: number, de = AGORA) => new Date(de.getTime() + minutos * 60_000);
 const recusa = (p: Promise<unknown>, code: string, details?: unknown) =>
@@ -49,6 +44,7 @@ descrever('compras e fornecedores (Postgres)', () => {
   let [renata, bruna, lia, vera] = [] as unknown as AuthUser[];
   let centro: Loja;
 
+  let bancada: Bancada;
   let pool: Pool;
   let db: any;
   let conta: ContaDaLojaService;
@@ -56,32 +52,10 @@ descrever('compras e fornecedores (Postgres)', () => {
   let pedidos: PedidosProntosService;
   let ajustes: ComprasAjustesService;
   let rotina: PedidosProntosRotina;
-  const envDeAntes = Object.fromEntries(['EDGE_MODE', 'COMPRAS_PRONTAS', 'NOTAS_SEFAZ'].map((k) => [k, process.env[k]]));
 
-  const q = async (texto: string, valores: unknown[] = []) => (await pool.query(texto, valores)).rows as any[];
+  const q = (texto: string, valores: unknown[] = []) => bancada.q(texto, valores);
 
   // ─── A semente ───────────────────────────────────────────────────────────
-
-  const aplicar = (arq: string, forcar = false) =>
-    repetirNaCorridaDeCatalogo(async () => {
-      const c = await pool.connect();
-      try {
-        await c.query('begin');
-        if (forcar || !(await migrationJaCriada(c, arq))) await c.query(comTravaDaEmpresa(readFileSync(MIG(arq), 'utf8')));
-        await c.query('commit');
-      } catch (e) {
-        await c.query('rollback').catch(() => undefined);
-        throw e;
-      } finally {
-        c.release();
-      }
-    });
-
-  const pessoa = async (tenantId: string, nome: string, categoria: string, unidade: string | null, verValores = false): Promise<AuthUser> => {
-    const funcao = await inserir(q, 'funcao', { tenant_id: tenantId, nome: `${categoria} · ${nome}`, categoria });
-    const colaboradorId = await inserir(q, 'colaborador', { tenant_id: tenantId, nome, unidade_id: unidade, vinculo: 'clt', status: 'ativo', funcao_id: funcao });
-    return { tenantId, colaboradorId, categoria, nome, permissoes: verValores ? { ver_financeiro: true } : {} } as unknown as AuthUser;
-  };
 
   const semearAVizinha = async () => {
     const loja = await inserir(q, 'unidade', { tenant_id: V, nome: 'Única' });
@@ -89,20 +63,12 @@ descrever('compras e fornecedores (Postgres)', () => {
     const item = await inserir(q, 'item_estoque', { tenant_id: V, nome: 'Arroz', unidade_medida: 'kg', fornecedor_id: fornecedor });
     await inserir(q, 'produto', { tenant_id: V, nome: 'Prato sem ficha', preco_venda: 10 });
     vizinha = { loja, fornecedor, insumo: item };
-    vera = await pessoa(V, 'Vera', 'presidente', null);
+    vera = await bancada.pessoa(V, 'Vera', 'presidente', null);
   };
 
   beforeAll(async () => {
-    delete process.env.EDGE_MODE;
-    delete process.env.NOTAS_SEFAZ;
-    process.env.COMPRAS_PRONTAS = '1';
-    pool = new Pool({ connectionString: URL_PG, application_name: 'compras-prontas-pg', max: 12 });
-    db = drizzle(pool, { schema });
-    for (const arq of ['461_calendario_da_loja.sql', '470_pulso_eventos_e_clima.sql']) await aplicar(arq);
-    // Duas vezes: a segunda passa por cima do que já existe.
-    await aplicar('623_pedido_pronto_e_precos.sql');
-    await aplicar('623_pedido_pronto_e_precos.sql', true);
-
+    bancada = await abrirABancada('compras-prontas-pg');
+    ({ pool, db } = bancada);
     const auditoria = new AuditoriaService(db);
     conta = new ContaDaLojaService(db);
     compras = new ComprasService(db, { emit: () => true } as any, auditoria);
@@ -113,30 +79,20 @@ descrever('compras e fornecedores (Postgres)', () => {
     await q(`insert into empresa (id, nome) values ($1, 'Lanchonete de Teste'), ($2, 'Vizinha de Teste'), ($3, 'Loja Grande de Teste')`, [T, V, G]);
     p = await semearALojaDoPrototipo(q, T);
     centro = { id: p.centro, nome: 'Centro', fuso: null, sozinha: false };
-    renata = await pessoa(T, 'Renata', 'presidente', null);
-    bruna = await pessoa(T, 'Bruna', 'gerente', p.centro);
-    lia = await pessoa(T, 'Lia', 'gerente', p.norte, true);
+    renata = await bancada.pessoa(T, 'Renata', 'presidente', null);
+    bruna = await bancada.pessoa(T, 'Bruna', 'gerente', p.centro);
+    lia = await bancada.pessoa(T, 'Lia', 'gerente', p.norte, true);
     await semearAVizinha();
     await semearOsJogos(q);
   });
 
   afterAll(async () => {
-    for (const [k, v] of Object.entries(envDeAntes))
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    if (!pool) return;
+    if (!bancada) return;
     await apagarOsJogos(q).catch(() => undefined);
-    // A trilha da auditoria não se apaga: a empresa de teste fica, sem nada dentro.
-    for (const tabela of [
-      'compra_rascunho', 'compra_rascunho_loja', 'compra_fornecedor', 'compra_insumo', 'compra_ajuste', 'compra_item', 'compra_lista', 'movimento_estoque', 'recebimento_item',
-      'recebimento', 'produto', 'ficha_ingrediente', 'ficha_tecnica', 'item_fornecedor', 'item_conversao', 'item_estoque_unidade', 'item_estoque', 'fornecedor', 'comanda',
-      'fiscal_config', 'evento_loja', 'colaborador', 'funcao', 'unidade',
-    ])
-      await q(`delete from ${tabela} where tenant_id = any($1::uuid[])`, [[T, V, G]]).catch(() => undefined);
-    await q('delete from empresa where id = any($1::uuid[])', [[T, V, G]]).catch(() => undefined);
     // A loja grande deixa 55 mil linhas mortas na tabela que quase toda spec usa, e o plano das seguintes sairia torto (ERR-276).
+    await q('delete from movimento_estoque where tenant_id = $1', [G]).catch(() => undefined);
     await q('vacuum analyze movimento_estoque').catch(() => undefined);
-    await pool.end();
+    await bancada.fechar([T, V, G]);
   });
 
   // ─── Os passos de cada teste ─────────────────────────────────────────────

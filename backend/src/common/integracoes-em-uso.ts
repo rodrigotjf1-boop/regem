@@ -120,6 +120,15 @@ export const INTEGRACOES_EM_USO: IntegracaoEmUso[] = [
     base: 'https://www1.nfe.fazenda.gov.br',
   },
   {
+    // O preço do mercado em Estoque › Preços (fase F1 de Compras, mig 623): arquivos públicos, sem chave. Nasce desligado
+    // (`COMPRAS_PRONTAS=1`). O formato é conferido a cada leitura: se mudar, o preço guardado continua com a data dele.
+    id: 'conab',
+    nome: 'Conab · preços públicos por estado',
+    tipo: 'plataforma',
+    usamos: 'os dois arquivos abertos de preço (por semana e das Ceasas), lidos uma vez por dia para o Regem inteiro, só nos estados das lojas',
+    base: 'https://portaldeinformacoes.conab.gov.br',
+  },
+  {
     // O ponto oficial pela Secullum (fase P1, mig 588): o Regem SÓ LÊ, com o usuário que a loja criou na Secullum para isso.
     id: 'secullum',
     nome: 'Secullum · Ponto Web (integração externa)',

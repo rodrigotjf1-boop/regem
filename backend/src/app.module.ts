@@ -76,6 +76,7 @@ import { ContratacaoModule } from './modules/contratacao/contratacao.module';
 import { VencimentosModule } from './modules/vencimentos/vencimentos.module';
 import { CardapioPapelModule } from './modules/cardapio-papel/cardapio-papel.module';
 import { NotasCompraModule } from './modules/notas-compra/notas-compra.module';
+import { ComprasProntasModule } from './modules/compras-prontas/compras-prontas.module';
 import { AdmissaoModule } from './modules/admissao/admissao.module';
 import { ContratoModule } from './modules/contrato/contrato.module';
 import { EsocialModule } from './modules/esocial/esocial.module';
@@ -170,6 +171,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // As notas de compra pela SEFAZ (fase N1, mig 612): a busca no Ambiente Nacional e as respostas — tabelas só da nuvem;
       // a rotina nasce desligada (`NOTAS_SEFAZ=1`).
       NotasCompraModule,
+      // O pedido pronto por fornecedor e o preço de cada insumo (fase F1, mig 623) — tabelas só da nuvem; nasce desligado
+      // (`COMPRAS_PRONTAS=1`).
+      ComprasProntasModule,
       // A admissão, o contrato e o registro no eSocial (frente 2 da contratação, migs 582 a 585) — tabelas só da nuvem.
       AdmissaoModule,
       ContratoModule,

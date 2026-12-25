@@ -1,10 +1,18 @@
 // SÓ PARA SPECS — a loja do protótipo dentro do Postgres, com os números de `compras-prontas.teste-spec.ts`: as vendas dia a dia, as
 // notas, os dias de entrega, os jogos e o preço público. Tudo inventado; a cidade também, para os jogos daqui não aparecerem em outra spec.
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { Pool } from 'pg';
+import type { AuthUser } from '../../auth/auth-user';
+import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import * as schema from '../../db/schema';
 import { somarDias } from '../perfil-cliente/calendario-regra';
 import {
   DESDE, FORNECEDORES, HOJE, INSUMOS, insumo, JOGO, JOGOS_PASSADOS, MERCADO, NOTAS, PRATOS, type ChaveFornecedor,
 } from './compras-prontas.teste-spec';
+import { segundaDaSemana, type Fonte } from './conab';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -22,6 +30,77 @@ export async function inserir(q: Consulta, tabela: string, linha: Linha): Promis
   await inserirVarias(q, tabela, [{ ...linha, id }]);
   return id;
 }
+
+// ─── O banco de uma spec da frente ───────────────────────────────────────────
+
+const CHAVES_DO_AMBIENTE = ['EDGE_MODE', 'COMPRAS_PRONTAS', 'NOTAS_SEFAZ'];
+/** O que as specs daqui deixam em cada empresa, na ordem em que sai. */
+const TABELAS = [
+  'compra_rascunho', 'compra_rascunho_loja', 'compra_fornecedor', 'compra_insumo', 'compra_ajuste', 'compra_item', 'compra_lista', 'movimento_estoque', 'recebimento_item',
+  'recebimento', 'produto', 'ficha_ingrediente', 'ficha_tecnica', 'item_fornecedor', 'item_conversao', 'item_estoque_unidade', 'item_estoque', 'fornecedor', 'comanda',
+  'fiscal_config', 'cardapio_config', 'evento_loja', 'colaborador', 'funcao', 'unidade',
+];
+
+export type Bancada = {
+  pool: Pool;
+  db: any;
+  q: Consulta;
+  /** Quem usa o Regem numa empresa. `verValores`: a permissão "Ver valores em R$" de quem não é presidente. */
+  pessoa(tenantId: string, nome: string, categoria: string, unidade: string | null, verValores?: boolean): Promise<AuthUser>;
+  /** Apaga o que as empresas do teste deixaram e devolve o ambiente como estava. */
+  fechar(empresas: readonly string[]): Promise<void>;
+};
+
+/** O Postgres com as migrations da frente, na nuvem e com a chave ligada. */
+export async function abrirABancada(nome: string): Promise<Bancada> {
+  const antes = CHAVES_DO_AMBIENTE.map((k) => [k, process.env[k]] as const);
+  delete process.env.EDGE_MODE;
+  delete process.env.NOTAS_SEFAZ;
+  process.env.COMPRAS_PRONTAS = '1';
+  const pool = new Pool({ connectionString: process.env.TEST_PG_URL, application_name: nome, max: 12 });
+  const q: Consulta = async (texto, valores = []) => (await pool.query(texto, valores)).rows;
+  const aplicar = (arq: string, forcar = false) =>
+    repetirNaCorridaDeCatalogo(async () => {
+      const c = await pool.connect();
+      try {
+        await c.query('begin');
+        if (forcar || !(await migrationJaCriada(c, arq))) await c.query(comTravaDaEmpresa(readFileSync(join(__dirname, '../../../../database/migrations', arq), 'utf8')));
+        await c.query('commit');
+      } catch (e) {
+        await c.query('rollback').catch(() => undefined);
+        throw e;
+      } finally {
+        c.release();
+      }
+    });
+  const fechar = async (empresas: readonly string[]) => {
+    for (const [k, v] of antes)
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    // A trilha da auditoria não se apaga: a empresa de teste fica, sem nada dentro.
+    for (const tabela of TABELAS) await q(`delete from ${tabela} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => undefined);
+    await q('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => undefined);
+    await pool.end();
+  };
+  try {
+    for (const arq of ['461_calendario_da_loja.sql', '470_pulso_eventos_e_clima.sql', '623_pedido_pronto_e_precos.sql']) await aplicar(arq);
+    // De novo: a segunda passa por cima do que já existe.
+    await aplicar('623_pedido_pronto_e_precos.sql', true);
+  } catch (e) {
+    await fechar([]);
+    throw e;
+  }
+  return {
+    pool, db: drizzle(pool, { schema }), q, fechar,
+    pessoa: async (tenantId, quem, categoria, unidade, verValores = false) => {
+      const funcao = await inserir(q, 'funcao', { tenant_id: tenantId, nome: `${categoria} · ${quem}`, categoria });
+      const colaboradorId = await inserir(q, 'colaborador', { tenant_id: tenantId, nome: quem, unidade_id: unidade, vinculo: 'clt', status: 'ativo', funcao_id: funcao });
+      return { tenantId, colaboradorId, categoria, nome: quem, permissoes: verValores ? { ver_financeiro: true } : {} } as unknown as AuthUser;
+    },
+  };
+}
+
+// ─── A loja do protótipo ─────────────────────────────────────────────────────
 
 export const CIDADE = 3399990;
 const CHAVE_DO_JOGO = 'teste-compras:';
@@ -150,21 +229,33 @@ export async function semearOsJogos(q: Consulta): Promise<void> {
 }
 export const apagarOsJogos = (q: Consulta) => q(`delete from pulso_evento where chave like $1`, [`${CHAVE_DO_JOGO}%`]);
 
-/** As publicações da Conab no estado da loja, em reais por quilo ou litro. */
-export async function semearOMercado(q: Consulta): Promise<void> {
-  await inserirVarias(q, 'conab_preco', MERCADO.flatMap((m) =>
-    [m.antes, m.agora].map(([data, centavos]) => ({
-      uf: 'RJ', fonte: m.fonte, nivel: 'atacado', chave: m.produto, semana: data, data, nome: m.produto, unidade: m.fonte === 'semanal' ? 'kg' : insumo(m.chave).un, preco: centavos / 100,
-    })),
-  ));
+const CABECALHO: Record<Fonte, string> = {
+  semanal: 'produto;classificao_produto;id_produto;uf;regiao;ano;mes;data_inicial_final_semana;semana;dsc_nivel_comercializacao;valor_produto_kg',
+  ceasa: 'municipio_ceasa;cod_ibge_municipio;uf_ceasa;dsc_ceasa;dsc_produto;sig_unidade_medida;data_preco;preco_diario',
+};
+/**
+ * Os dois arquivos públicos da Conab, INVENTADOS no formato deles: as publicações do protótipo em cada estado, com o preço de lá
+ * multiplicado (`{ RJ: 1, SP: 2 }`: em São Paulo, tudo custa o dobro).
+ */
+export function arquivosDaConab(estados: Record<string, number> = { RJ: 1, SP: 2 }): Record<Fonte, string> {
+  const linha = (m: (typeof MERCADO)[number], uf: string, vezes: number) =>
+    [m.antes, m.agora].map(([dia, centavos]) => {
+      const preco = ((centavos * vezes) / 100).toFixed(2).replace('.', ',');
+      const br = (d: string, sinal: string) => d.split('-').reverse().join(sinal);
+      return m.fonte === 'semanal'
+        ? `${m.produto};;4711;${uf};REGIAO;2027;1;${br(segundaDaSemana(dia), '-')} - ${br(dia, '-')};2;ATACADO;${preco}`
+        : `CIDADE DE TESTE;${CIDADE};${uf};CEASA INVENTADA;${m.produto};${insumo(m.chave).un === 'kg' ? 'KG' : 'UN'};${br(dia, '/')};${preco}`;
+    });
+  const arquivo = (fonte: Fonte) =>
+    [CABECALHO[fonte], ...MERCADO.filter((m) => m.fonte === fonte).flatMap((m) => Object.entries(estados).flatMap(([uf, vezes]) => linha(m, uf, vezes)))].join('\r\n');
+  return { semanal: arquivo('semanal'), ceasa: arquivo('ceasa') };
 }
 
 /** Os pratos que levam muçarela, com o resto do custo num ingrediente à parte. Devolve o produto de cada um. */
 export async function semearOsPratos(q: Consulta, tenantId: string, lojaId: string, mucarela: string): Promise<Record<string, string>> {
   const produtos: Record<string, string> = {};
   for (const p of PRATOS) {
-    const resto = await inserir(q, 'item_estoque', { tenant_id: tenantId, unidade_id: lojaId, nome: `Resto do ${p.nome}`, unidade_medida: 'unidade' });
-    await receberNota(q, tenantId, lojaId, { fornecedor: null, dia: '2026-12-01', itens: [{ item: resto, quantidade: 1000, custo: p.resto / 100 }] });
+    const resto = await inserir(q, 'item_estoque', { tenant_id: tenantId, unidade_id: lojaId, nome: `Resto do ${p.nome}`, unidade_medida: 'unidade', custo_medio: p.resto / 100 });
     const ficha = await inserir(q, 'ficha_tecnica', { tenant_id: tenantId, nome: p.nome, rendimento: 1 });
     await inserirVarias(q, 'ficha_ingrediente', [
       { id: randomUUID(), tenant_id: tenantId, ficha_id: ficha, item_id: mucarela, insumo_nome: 'Muçarela', quantidade: p.mucarela / 1000, unidade: 'kg' },
