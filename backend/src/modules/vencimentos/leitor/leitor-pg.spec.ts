@@ -29,6 +29,7 @@ import { tipoDePapel } from '../vencimentos.regras';
 import { VencimentosService } from '../vencimentos.service';
 import { CaixaDoPresidenteService, MAX_ESPERANDO } from './caixa.service';
 import { dataQueVale, proximaDoPapel, type DataDoPapel } from './contas';
+import { LeitorAcoesService } from './leitor-acoes.service';
 import { LeitorConsultaService } from './leitor-consulta.service';
 import { LeitorController } from './leitor.controller';
 import { AJUSTES_PADRAO, FRASES_DO_LEITOR, familiaDoTipo, precoDaLeitura } from './leitor.regras';
@@ -71,6 +72,8 @@ async function recusa(p: Promise<unknown>, code: string): Promise<any> {
   return e.getResponse();
 }
 const semSelo = (campos: any[]) => campos.map(({ selo: _selo, ...c }) => c);
+/** A gaveta diz também que campo resolve a linha. */
+const semCampo = (linhas: any[]) => linhas.map(({ campo: _campo, ...l }) => l);
 const arquivoDe = (p: PapelDeTeste, nome = `${p.tipo}.pdf`) => ({ buffer: pdfDeTeste(p.paginas), originalname: nome });
 
 descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
@@ -125,7 +128,7 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
     const leitor = new LeitorService(banco, venc, caixa, registrar, leitura);
     const consulta = new LeitorConsultaService(banco, venc, leitor);
     const ponto = new PontoService(banco, null as any, null as any, null as any, null as any, null as any);
-    return { leitura, venc, caixa, leitor, consulta, ponto, afastamento: new AfastamentoService(banco, ponto, registrar) };
+    return { leitura, venc, caixa, leitor, consulta, ponto, acoes: new LeitorAcoesService(banco, venc, leitor), afastamento: new AfastamentoService(banco, ponto, registrar) };
   };
   let de: ReturnType<typeof servicos>;
 
@@ -357,7 +360,7 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
   });
 
   it('a 617 roda duas vezes, e a conferência dela dá certo em todas as linhas', () => {
-    expect(conferencia).toHaveLength(8);
+    expect(conferencia).toHaveLength(9);
     expect(conferencia.filter((l) => l.ok !== true)).toEqual([]);
   });
 
@@ -410,7 +413,9 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       expect(d.leitura).toMatchObject({ situacao: 'lida', suspeito: false, paginas: 2, vale: { nome: 'Último dia da defesa', dia: '2027-01-05', diaSeguro: '2026-12-31', folgaDias: 5 } });
       expect(d.leitura.ficha.campos).toEqual(lida.leitura.ficha.campos);
       expect(d.leitura.datas).toEqual(lida.leitura.datas);
-      expect(d.leitura.conferir).toEqual(lida.leitura.conferir);
+      expect(semCampo(d.leitura.conferir)).toEqual(lida.leitura.conferir);
+      expect(d).toMatchObject({ encerrado: null, leitura: { conferidas: [], mandar: lida.leitura.mandar } });
+      expect(d.leitura.mandar).toMatchObject({ para: 'advogado', texto: expect.stringContaining('Prazo da defesa no papel: 15 dias depois da ciência.') });
       expect(d.trilha.find((t: any) => t.acao === 'leu_o_papel')).toMatchObject({ frase: 'Lido uma vez pela IA da empresa. A data do prazo, duas vezes.', quem: 'Dona Exemplo' });
     });
 
@@ -1109,29 +1114,29 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
 
   // ───────────────────────────── o aditivo ─────────────────────────────
 
-  describe('o aditivo dentro do contrato', () => {
-    const noPapel = (trecho: string, partes: Record<string, string>) => ({ leitura: 'lido', pagina: '1', clausula: '', trecho, ...partes });
-    /** O papel que só traz o que muda: dos outros campos, a IA responde "não está no papel". */
-    const aditivo = (base: PapelDeTeste, linhasDoPapel: string[], ficha: Record<string, unknown>, segunda: Record<string, unknown> = {}): PapelDeTeste => {
-      const naoEsta = (campo: any) => (Array.isArray(campo) ? [] : { ...Object.fromEntries(Object.keys(campo).map((k) => [k, ''])), leitura: 'nao_tem' });
-      return { ...base, paginas: [linhasDoPapel], ficha: { ...Object.fromEntries(Object.entries(base.ficha).map(([k, v]) => [k, naoEsta(v)])), ...ficha }, segunda };
-    };
-    const MAIS_UM_ANO = aditivo(
-      ALUGUEL,
-      ['1º aditivo ao contrato de locação', 'O prazo passa a ser de 72 meses, de 01/07/2023 a 30/06/2029.'],
-      { prazo: noPapel('O prazo passa a ser de 72 meses, de 01/07/2023 a 30/06/2029.', { meses: '72', inicio: '2023-07-01', fim: '2029-06-30' }) },
-      { prazo: { leitura: 'lido', meses: '72', inicio: '2023-07-01', fim: '2029-06-30' } },
-    );
-    const SO_O_VALOR = aditivo(ALUGUEL, ['2º aditivo', 'O aluguel passa a ser de R$ 9.200,00 por mês.'], { valor: noPapel('O aluguel passa a ser de R$ 9.200,00 por mês.', { valor: '9200,00', diaDoMes: '' }) });
-    const UMA_GARANTIA = aditivo(ALUGUEL, ['3º aditivo', 'Fica só a caução de 3 aluguéis, sem fiador.', 'Na renovação valem as regras da lei.'], {
-      garant: noPapel('Fica só a caução de 3 aluguéis, sem fiador.', { fianca: 'nao', caucao: 'sim', caucaoAlugueis: '3', seguroFianca: 'nao', cessao: 'nao' }),
-      renova: noPapel('Na renovação valem as regras da lei.', { abreMao: 'nao', resumo: 'valem as regras da lei' }),
-    });
-    const NOME = 'Aditivo: Contrato do aluguel';
-    const CONTRATO_NOVO = { buffer: pdfDeTeste([['Contrato novo de locação']]), originalname: 'novo.pdf' };
-    const juntar = (p: PapelDeTeste, contratoId: string, o: Como = {}) => guardar(p, { ...o, aoLer: { aditivoDe: contratoId }, mais: { aditivoDe: contratoId, ...o.mais } });
-    const gaveta = (id: string): Promise<any> => de.leitor.detalhe(dono, lojaA, id);
+  const noPapel = (trecho: string, partes: Record<string, string>) => ({ leitura: 'lido', pagina: '1', clausula: '', trecho, ...partes });
+  /** O papel que só traz o que muda: dos outros campos, a IA responde "não está no papel". */
+  const aditivo = (base: PapelDeTeste, linhasDoPapel: string[], ficha: Record<string, unknown>, segunda: Record<string, unknown> = {}): PapelDeTeste => {
+    const naoEsta = (campo: any) => (Array.isArray(campo) ? [] : { ...Object.fromEntries(Object.keys(campo).map((k) => [k, ''])), leitura: 'nao_tem' });
+    return { ...base, paginas: [linhasDoPapel], ficha: { ...Object.fromEntries(Object.entries(base.ficha).map(([k, v]) => [k, naoEsta(v)])), ...ficha }, segunda };
+  };
+  const MAIS_UM_ANO = aditivo(
+    ALUGUEL,
+    ['1º aditivo ao contrato de locação', 'O prazo passa a ser de 72 meses, de 01/07/2023 a 30/06/2029.'],
+    { prazo: noPapel('O prazo passa a ser de 72 meses, de 01/07/2023 a 30/06/2029.', { meses: '72', inicio: '2023-07-01', fim: '2029-06-30' }) },
+    { prazo: { leitura: 'lido', meses: '72', inicio: '2023-07-01', fim: '2029-06-30' } },
+  );
+  const SO_O_VALOR = aditivo(ALUGUEL, ['2º aditivo', 'O aluguel passa a ser de R$ 9.200,00 por mês.'], { valor: noPapel('O aluguel passa a ser de R$ 9.200,00 por mês.', { valor: '9200,00', diaDoMes: '' }) });
+  const UMA_GARANTIA = aditivo(ALUGUEL, ['3º aditivo', 'Fica só a caução de 3 aluguéis, sem fiador.', 'Na renovação valem as regras da lei.'], {
+    garant: noPapel('Fica só a caução de 3 aluguéis, sem fiador.', { fianca: 'nao', caucao: 'sim', caucaoAlugueis: '3', seguroFianca: 'nao', cessao: 'nao' }),
+    renova: noPapel('Na renovação valem as regras da lei.', { abreMao: 'nao', resumo: 'valem as regras da lei' }),
+  });
+  const NOME = 'Aditivo: Contrato do aluguel';
+  const CONTRATO_NOVO = { buffer: pdfDeTeste([['Contrato novo de locação']]), originalname: 'novo.pdf' };
+  const juntar = (p: PapelDeTeste, contratoId: string, o: Como = {}) => guardar(p, { ...o, aoLer: { aditivoDe: contratoId }, mais: { aditivoDe: contratoId, ...o.mais } });
+  const gaveta = (id: string): Promise<any> => de.leitor.detalhe(dono, lojaA, id);
 
+  describe('o aditivo dentro do contrato', () => {
     it('o fim novo vale no contrato, na lista e na gaveta, e o aditivo não é uma linha à parte', async () => {
       const contrato = await guardar(ALUGUEL);
       const datasDoContrato = await datasDe(contrato.id);
@@ -1208,8 +1213,8 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       expect(lida).toMatchObject({ venceEm: null, leitura: { datas: [], conferir: [linha] } });
       expect(lida.leitura.aoGuardar).toEqual(['Fica junto de "Contrato do aluguel". Sem uma data nova, as datas continuam as mesmas.', 'O valor não muda a conta de todo mês. Só é comparado.']);
       const g = await juntar(SO_O_VALOR, contrato.id);
-      expect((await gaveta(g.id)).leitura.conferir).toEqual([linha]);
-      expect((await gaveta(contrato.id)).leitura.conferir).toContainEqual(linha);
+      expect((await gaveta(g.id)).leitura.conferir).toMatchObject([linha]);
+      expect((await gaveta(contrato.id)).leitura.conferir).toContainEqual(expect.objectContaining(linha));
       expect(await naLista(contrato.id)).toMatchObject({ venceEm: '2027-12-30', aditivos: 1 });
       expect(await q(`select valor::float as valor from titulo_financeiro where tenant_id = $1`, [T])).toEqual([{ valor: 8500 }]);
     });
@@ -1423,6 +1428,276 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
     });
   });
 
+  // ───────────────────────────── o que se resolve na gaveta (LD2) ─────────────────────────────
+
+  describe('"Já conferi"', () => {
+    /** Marca (ou desmarca) a linha como a gaveta a mostrou. */
+    const conferi = async (id: string, chave: string, o: { conferi?: boolean; quem?: any } = {}): Promise<any> => {
+      const { conferir, conferidas } = ((await de.leitor.detalhe(o.quem ?? dono, lojaA, id)) as any).leitura;
+      const linha = [...conferir, ...conferidas].find((l: any) => l.chave === chave);
+      if (!linha) throw new Error(`a gaveta não tem a linha ${chave}`);
+      return de.acoes.conferi(o.quem ?? dono, lojaA, id, { chave, marca: linha.marca, conferi: o.conferi ?? true });
+    };
+    const abertas = async (id: string): Promise<string[]> => (await gaveta(id)).leitura.conferir.map((l: any) => l.chave);
+    const frases = async (id: string): Promise<string[]> => (await gaveta(id)).trilha.map((x: any) => x.frase);
+    /** A lista (SQL) e a gaveta (TypeScript) contam a mesma história: a situação e quantas cláusulas esperam o advogado. */
+    const bate = async (id: string): Promise<string> => {
+      const [l, d] = [await naLista(id), await gaveta(id)];
+      expect([d.situacao, d.leitura.conferir.filter((c: any) => c.advogado).length]).toEqual([l.situacao, l.paraOAdvogado]);
+      return `${l.situacao} ${l.paraOAdvogado}`;
+    };
+
+    it('marcada, a linha sai da gaveta e da lista, com quem e quando; sem nenhuma, o papel volta à situação da data dele', async () => {
+      const c = await guardar(ALUGUEL);
+      expect(await bate(c.id)).toBe('para_conferir 2');
+      auditoria.length = 0;
+      expect(await conferi(c.id, 'garantias')).toEqual({ id: c.id, jaEstava: false });
+      expect(await bate(c.id)).toBe('para_conferir 1');
+      expect((await gaveta(c.id)).leitura.conferidas).toEqual([
+        { chave: 'garantias', marca: expect.stringMatching(/^[0-9a-f]{16}$/), titulo: 'Duas garantias no mesmo contrato', quem: 'Dona Exemplo', em: expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/) },
+      ]);
+      await conferi(c.id, 'renovacao');
+      expect(await bate(c.id)).toBe('em_dia 0');
+      expect(await abertas(c.id)).toEqual(['tres_anos']); // a que só informa não segura o papel
+
+      // O segundo toque não grava de novo, nem na trilha.
+      const eventos = (await contar()).vencimento_evento;
+      expect(await conferi(c.id, 'garantias')).toEqual({ id: c.id, jaEstava: true });
+      expect((await contar()).vencimento_evento).toBe(eventos);
+      expect(auditoria.map((a) => [a.acao, a.detalhe.linha, a.detalhe.conferi])).toEqual([
+        ['vencimento.conferi', 'garantias', true],
+        ['vencimento.conferi', 'renovacao', true],
+      ]);
+
+      expect(await conferi(c.id, 'garantias', { conferi: false })).toEqual({ id: c.id, jaEstava: false });
+      expect(await bate(c.id)).toBe('para_conferir 1');
+      expect(await frases(c.id)).toEqual(
+        expect.arrayContaining(['Conferiu as garantias do contrato.', 'Conferiu a cláusula da renovação.', 'Voltou a deixar para conferir: as garantias do contrato.']),
+      );
+    });
+
+    it('vale para a linha que a tela mostrou: com o papel mudado no meio, 409; o pedido torto, 400; quem não abre o papel, 404', async () => {
+      const c = await guardar(ALUGUEL);
+      const { marca } = (await gaveta(c.id)).leitura.conferir.find((l: any) => l.chave === 'garantias');
+      const pedido = { chave: 'garantias', marca, conferi: true };
+      const mandar = (dto: any, quem = dono, loja: string | null = lojaA) => de.acoes.conferi(quem, loja, c.id, dto);
+      for (const outra of [{ ...pedido, marca: '0123456789abcdef' }, { ...pedido, chave: 'comprovante' }]) await recusa(mandar(outra), 'VENCIMENTO_MUDOU');
+      for (const torto of [{ ...pedido, marca: 'x' }, { ...pedido, chave: 'Garantias!' }, { chave: 'garantias', conferi: true }, { ...pedido, quem: 'eu' }]) await recusa(mandar(torto), 'VENCIMENTO_INVALIDO');
+      await recusa(mandar({ ...pedido, conferi: 'sim' }), 'Informe "conferi" (true ou false).');
+      await recusa(mandar(pedido, gerente), 'VENCIMENTO_NAO_ENCONTRADO');
+      await recusa(mandar(pedido, donoDaOutra, lojaC), 'VENCIMENTO_NAO_ENCONTRADO');
+
+      const { ficha, sha256, versaoLida } = (await gaveta(c.id)).leitura;
+      ficha.campos.find((x: any) => x.chave === 'garant').partes.seguroFianca = true;
+      await de.leitor.gravarFicha(dono, lojaA, c.id, { sha256, versaoLida, ficha });
+      await recusa(mandar(pedido), 'VENCIMENTO_MUDOU');
+      expect(await q(`select conferidas from vencimento_ficha where papel_id = $1`, [c.id])).toEqual([{ conferidas: [] }]);
+      expect(await bate(c.id)).toBe('para_conferir 2');
+    });
+
+    it('a mesma ficha gravada de novo não pergunta outra vez; outra combinação de garantias, sim', async () => {
+      const c = await guardar(ALUGUEL);
+      await conferi(c.id, 'garantias');
+      const gravar = async (mudar?: (partes: any) => void) => {
+        const { ficha, sha256, versaoLida } = (await gaveta(c.id)).leitura;
+        mudar?.(ficha.campos.find((x: any) => x.chave === 'garant').partes);
+        await de.leitor.gravarFicha(dono, lojaA, c.id, { sha256, versaoLida, ficha });
+      };
+      await gravar();
+      expect([await bate(c.id), await abertas(c.id)]).toEqual(['para_conferir 1', ['renovacao', 'tres_anos']]);
+      await gravar((partes) => (partes.seguroFianca = true));
+      expect([await bate(c.id), await abertas(c.id)]).toEqual(['para_conferir 2', ['garantias', 'renovacao', 'tres_anos']]);
+    });
+
+    it('duas pessoas na mesma linha e uma terceira em outra, na mesma hora: nenhuma marca se perde, e a repetida não grava duas vezes', async () => {
+      const c = await guardar(ALUGUEL);
+      const linhas = (await gaveta(c.id)).leitura.conferir as any[];
+      const [garantias, renovacao] = ['garantias', 'renovacao'].map((k) => linhas.find((l) => l.chave === k));
+      const feitas = valores(
+        await aoMesmoTempo<any>(
+          (x) => x.query('select 1 from vencimento_papel where id = $1 for update', [c.id]),
+          [garantias, garantias, renovacao].map((l) => () => de.acoes.conferi(dono, lojaA, c.id, { chave: l.chave, marca: l.marca, conferi: true })),
+        ),
+      );
+      expect(feitas.filter((f) => f.jaEstava)).toHaveLength(1);
+      expect(await bate(c.id)).toBe('em_dia 0');
+      expect((await gaveta(c.id)).leitura.conferidas.map((x: any) => x.chave).sort()).toEqual(['garantias', 'renovacao']);
+      expect((await frases(c.id)).filter((f) => f.startsWith('Conferiu'))).toHaveLength(2);
+    });
+
+    it('a pergunta sem resposta e a data que falta também se marcam; a data posta à mão tira o pedido, e esvaziada ele volta', async () => {
+      troca = { segunda: (r) => ({ ...r, ciencia: { leitura: 'lido', dia: '2026-12-20' } }) };
+      const g = await guardar(AUTO);
+      const pergunta = (await gaveta(g.id)).leitura.conferir.find((l: any) => l.chave === 'pergunta_ciencia');
+      expect(pergunta).toMatchObject({ campo: 'ciencia', advogado: false, texto: expect.stringMatching(/ Uma leitura disse 21\/12\/2026; a outra, 20\/12\/2026\.$/) });
+      expect(await abertas(g.id)).toContain('data');
+      await conferi(g.id, 'pergunta_ciencia');
+      expect(await bate(g.id)).toBe('para_conferir 0');
+      await conferi(g.id, 'data');
+      expect(await bate(g.id)).toBe('em_dia 0');
+
+      await de.venc.editar(dono, lojaA, g.id, { venceEm: '2027-01-05' });
+      expect(await bate(g.id)).toBe('chegando 0');
+      expect(await abertas(g.id)).not.toContain('data');
+      // Tirada depois, é outra falta: a marca antiga não vale para ela.
+      await de.venc.editar(dono, lojaA, g.id, { venceEm: '' });
+      expect(await bate(g.id)).toBe('para_conferir 0');
+      expect(await abertas(g.id)).toContain('data');
+    });
+
+    it('com aditivos: a cláusula repetida não volta, a mudada volta, e apagar um papel não apaga a marca do outro', async () => {
+      const garantias = (n: string, partes: Record<string, string>): PapelDeTeste => {
+        const trecho = `Garantias deste contrato no ${n} aditivo.`;
+        return aditivo(ALUGUEL, [`${n} aditivo`, trecho], { garant: noPapel(trecho, { fianca: 'sim', caucao: 'sim', caucaoAlugueis: '3', seguroFianca: 'nao', cessao: 'nao', ...partes }) });
+      };
+      const c = await guardar(ALUGUEL);
+      await conferi(c.id, 'garantias');
+      await conferi(c.id, 'renovacao');
+      const repete = await juntar(garantias('1º', {}), c.id);
+      expect(await bate(c.id)).toBe('em_dia 0');
+      const muda = await juntar(garantias('2º', { seguroFianca: 'sim' }), c.id);
+      expect([await bate(c.id), await abertas(c.id)]).toEqual(['para_conferir 1', ['garantias', 'tres_anos']]);
+      await conferi(c.id, 'garantias');
+      expect(await bate(c.id)).toBe('em_dia 0');
+      // Sem o último, vale de novo o que já estava conferido.
+      await de.venc.apagar(dono, lojaA, muda.id);
+      expect(await bate(c.id)).toBe('em_dia 0');
+      // Sem o contrato, o aditivo volta a ser um papel da lista: a cláusula está conferida, e agora falta a data dele.
+      await de.venc.apagar(dono, lojaA, c.id);
+      expect([await bate(repete.id), await abertas(repete.id)]).toEqual(['para_conferir 0', ['data']]);
+      await conferi(repete.id, 'data');
+      expect(await bate(repete.id)).toBe('em_dia 0');
+    });
+
+    it('o suspeito (também o de um tipo sem ficha) e o comprovante do gerente saem de "Para conferir" do mesmo jeito', async () => {
+      const auto: any = await de.leitor.guardar(dono, lojaA, { tipo: 'auto_infracao', suspeito: 'true' }, arquivoDe(AUTO));
+      const taxa: any = await de.leitor.guardar(dono, lojaA, { tipo: 'taxa_prefeitura', suspeito: 'true' }, { buffer: jpegDeTeste(900, 1200, 1, 9), originalname: 'taxa.jpg' });
+      for (const { id } of [auto, taxa]) {
+        expect([await bate(id), await abertas(id)]).toEqual(['para_conferir 0', ['suspeito']]);
+        await conferi(id, 'suspeito');
+        expect([await bate(id), await abertas(id)]).toEqual(['em_dia 0', []]);
+      }
+      const pragas = await guardar(PRAGAS, { quem: gerente });
+      expect(await bate(pragas.id)).toBe('para_conferir 0');
+      await conferi(pragas.id, 'comprovante', { quem: gerente });
+      expect(await bate(pragas.id)).toBe('em_dia 0');
+      expect((await gaveta(pragas.id)).leitura.conferidas).toMatchObject([{ chave: 'comprovante', quem: 'Rui Gerente' }]);
+    });
+  });
+
+  describe('o auto resolvido: a defesa entregue, a multa paga e o "Desfazer"', () => {
+    const DEFESA = { como: 'defesa', dia: '2026-12-22', protocolo: '123/2026' };
+    const encerrar = (id: string, dto: any = DEFESA, quem = dono): Promise<any> => de.acoes.encerrar(quem, lojaA, id, dto);
+    const frases = async (id: string): Promise<string[]> => (await gaveta(id)).trilha.map((x: any) => x.frase);
+
+    it('sai do que pede atenção em todo lugar, com o dia, o protocolo e quem marcou; desfeito, volta como estava', async () => {
+      const g = await guardar(AUTO);
+      await de.venc.resolvendo(dono, lojaA, g.id, {});
+      const antes = await naLista(g.id);
+      expect(antes).toMatchObject({ situacao: 'andamento', encerrado: null });
+      auditoria.length = 0;
+
+      const feito = await encerrar(g.id);
+      expect(feito).toEqual({
+        id: g.id,
+        jaEstava: false,
+        encerrado: { como: 'defesa', dia: '2026-12-22', protocolo: '123/2026', quem: 'Dona Exemplo', em: expect.stringMatching(/\.\d{6}Z$/), frase: 'Defesa entregue em 22/12, protocolo 123/2026' },
+      });
+      const r: any = await de.venc.listar(dono, lojaA, {});
+      expect(r.contagens).toMatchObject({ todos: 1, em_dia: 1, andamento: 0, chegando: 0, para_conferir: 0 });
+      expect(r.itens).toMatchObject([{ id: g.id, situacao: 'em_dia', encerrado: feito.encerrado, proximaData: null, diaSeguro: null, paraOAdvogado: 0 }]);
+      const d = await gaveta(g.id);
+      expect(d).toMatchObject({ situacao: 'em_dia', encerrado: feito.encerrado, leitura: { vale: null, conferir: [], mandar: null } });
+      expect(d.leitura.datas.map((x: any) => x.dia)).toEqual(['2027-01-05', '2027-01-10']); // o papel continua com o que diz
+      expect(d.trilha.map((x: any) => x.frase)).toContain('Defesa entregue em 22/12/2026, protocolo 123/2026.');
+      expect(await de.consulta.fichas(dono, lojaA, {})).toMatchObject({ papeis: [{ papelId: g.id, jaResolvido: feito.encerrado.frase, conferir: [] }] });
+      await recusa(de.venc.resolvendo(dono, lojaA, g.id, {}), 'VENCIMENTO_ENCERRADO');
+
+      expect(await de.acoes.reabrir(dono, lojaA, g.id, { encerradoEm: feito.encerrado.em })).toEqual({ id: g.id, jaEstava: false });
+      expect(await naLista(g.id)).toEqual(antes);
+      expect(await frases(g.id)).toContain('Desfez: o auto voltou a pedir atenção.');
+      expect(auditoria.map((a) => a.acao)).toEqual(['vencimento.encerrou', 'vencimento.reabriu']);
+    });
+
+    it('os avisos do Mister param no encerramento e voltam no "Desfazer"', async () => {
+      const g = await guardar(AUTO);
+      const avisos: any = new MisterAvisosService(db, {} as any, {} as any, {} as any);
+      const noDia31 = async (): Promise<string[]> =>
+        (await avisos.vencimentosNasSituacoes((col: string) => sql`and ${sql.raw(col)} = ${T}::uuid`, new Date('2026-12-31T15:00:00Z'))).map((s: any) => s.dados.marco);
+      expect(await noDia31()).toEqual(['dia_seguro']);
+      const { encerrado } = await encerrar(g.id);
+      expect(await noDia31()).toEqual([]);
+      await de.acoes.reabrir(dono, lojaA, g.id, { encerradoEm: encerrado.em });
+      expect(await noDia31()).toEqual(['dia_seguro']);
+    });
+
+    it('a multa paga dispensa o protocolo; o auto que ninguém leu também se resolve, e a data dele deixa de valer', async () => {
+      const semLer: any = await de.venc.guardar(dono, lojaA, { tipo: 'auto_infracao', venceEm: '2026-12-20' }, arquivoDe(AUTO));
+      expect((await naLista(semLer.id)).situacao).toBe('vencido');
+      expect(await encerrar(semLer.id, { como: 'multa', dia: HOJE })).toMatchObject({ encerrado: { protocolo: null, frase: 'Multa paga em 23/12' } });
+      expect(await naLista(semLer.id)).toMatchObject({ situacao: 'em_dia', diaSeguro: null });
+      expect(await gaveta(semLer.id)).toMatchObject({ situacao: 'em_dia', encerrado: { como: 'multa' } });
+    });
+
+    it('o dia é hoje ou antes, e nunca antes de o auto chegar; a defesa pede o protocolo ou o "não tenho o número"', async () => {
+      const g = await guardar(AUTO); // recebido em 21/12
+      for (const [dto, code] of [
+        [{}, 'LEITOR_ENCERRAMENTO_INVALIDO'],
+        [{ ...DEFESA, como: 'perdida' }, 'LEITOR_ENCERRAMENTO_INVALIDO'],
+        [{ ...DEFESA, dia: '' }, 'LEITOR_ENCERRAMENTO_INVALIDO'],
+        [{ ...DEFESA, dia: '2026-12-24' }, 'LEITOR_ENCERRAMENTO_INVALIDO'],
+        [{ ...DEFESA, dia: '2026-12-20' }, 'LEITOR_ENCERRAMENTO_INVALIDO'],
+        [{ ...DEFESA, semProtocolo: true }, 'LEITOR_ENCERRAMENTO_INVALIDO'],
+        [{ como: 'defesa', dia: '2026-12-22' }, 'LEITOR_FALTA_O_PROTOCOLO'],
+        [{ ...DEFESA, protocolo: 'x'.repeat(61) }, 'VENCIMENTO_INVALIDO'],
+        [{ ...DEFESA, dia: '2026-02-30' }, 'VENCIMENTO_INVALIDO'],
+        [{ ...DEFESA, valor: '10' }, 'VENCIMENTO_INVALIDO'],
+      ] as const)
+        await recusa(encerrar(g.id, dto), code);
+      expect(await naLista(g.id)).toMatchObject({ situacao: 'chegando', encerrado: null });
+      expect(await encerrar(g.id, { como: 'defesa', dia: '2026-12-21', semProtocolo: true })).toMatchObject({ encerrado: { protocolo: null, frase: 'Defesa entregue em 21/12' } });
+      expect(await frases(g.id)).toContain('Defesa entregue em 21/12/2026, sem o número do protocolo.');
+    });
+
+    it('repetir é sem estrago; outro desfecho pede o "Desfazer" antes; e o "Desfazer" vale para o que a tela mostrou', async () => {
+      const g = await guardar(AUTO);
+      const { encerrado } = await encerrar(g.id);
+      const eventos = (await contar()).vencimento_evento;
+      expect(await encerrar(g.id)).toEqual({ id: g.id, jaEstava: true, encerrado });
+      expect(await recusa(encerrar(g.id, { como: 'multa', dia: '2026-12-22' }), 'LEITOR_JA_ENCERRADO')).toMatchObject({ encerrado, message: expect.stringContaining(encerrado.frase) });
+      await recusa(encerrar(g.id, { ...DEFESA, protocolo: '999' }), 'LEITOR_JA_ENCERRADO');
+      const desfazer = (encerradoEm: any) => de.acoes.reabrir(dono, lojaA, g.id, { encerradoEm });
+      await recusa(desfazer('2026-12-23T15:00:00.000000Z'), 'VENCIMENTO_MUDOU');
+      await recusa(desfazer('ontem'), 'VENCIMENTO_INVALIDO');
+      expect((await contar()).vencimento_evento).toBe(eventos);
+      expect(await desfazer(encerrado.em)).toMatchObject({ jaEstava: false });
+      expect(await desfazer(encerrado.em)).toMatchObject({ jaEstava: true });
+      expect(await encerrar(g.id, { como: 'multa', dia: '2026-12-22' })).toMatchObject({ jaEstava: false, encerrado: { como: 'multa' } });
+    });
+
+    it('dois desfechos ao mesmo tempo: fica um só, e o outro recebe o que já está gravado', async () => {
+      const g = await guardar(AUTO);
+      const r = await aoMesmoTempo<any>((x) => x.query('select 1 from vencimento_papel where id = $1 for update', [g.id]), [() => encerrar(g.id), () => encerrar(g.id, { como: 'multa', dia: '2026-12-22' })]);
+      expect(r.map((x) => x.status).sort()).toEqual(['fulfilled', 'rejected']);
+      const feito: any = r.find((x) => x.status === 'fulfilled');
+      const recusado: any = r.find((x) => x.status === 'rejected');
+      expect(recusado.reason.getResponse()).toMatchObject({ code: 'LEITOR_JA_ENCERRADO', encerrado: feito.value.encerrado });
+      expect((await frases(g.id)).filter((f) => /^(Defesa|Multa)/.test(f))).toHaveLength(1);
+    });
+
+    it('só o auto de verdade, em uso, e só quem o abre', async () => {
+      const g = await guardar(AUTO);
+      await recusa(encerrar(g.id, DEFESA, gerente), 'VENCIMENTO_NAO_ENCONTRADO');
+      await recusa(de.acoes.encerrar(donoDaOutra, lojaC, g.id, DEFESA), 'VENCIMENTO_NAO_ENCONTRADO');
+      const seguro = await guardar(SEGURO);
+      await recusa(encerrar(seguro.id), 'LEITOR_SEM_ENCERRAMENTO');
+      const suspeito: any = await de.leitor.guardar(dono, lojaA, { tipo: 'auto_infracao', suspeito: 'true' }, { buffer: jpegDeTeste(900, 1200, 1, 4), originalname: 'auto.jpg' });
+      await recusa(encerrar(suspeito.id), 'LEITOR_SUSPEITO_SEM_DATA');
+      await de.venc.apagar(dono, lojaA, g.id);
+      await recusa(encerrar(g.id), 'VENCIMENTO_NAO_ENCONTRADO');
+    });
+  });
+
   // ───────────────────────────── renovação e suspeito ─────────────────────────────
 
   describe('a renovação e o papel suspeito', () => {
@@ -1618,16 +1893,57 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       expect(JSON.stringify(doGerente)).not.toMatch(/5284|5\.284|4100/);
     });
 
-    it('um consumo por loja, tipo e mês: vale a conta guardada por último; a "Só presidente" não aparece ao gerente', async () => {
+    const SEGUNDA_CONTA: PapelDeTeste = {
+      ...LUZ,
+      paginas: [LUZ.paginas[0].map((l) => l.replace('5.180 kWh', '5.300 kWh'))],
+      ficha: { ...LUZ.ficha, uso: { ...(LUZ.ficha as any).uso, quanto: '5300', trecho: 'Consumo 5.300 kWh' } },
+    };
+    const consumos = () => q(`select consumo::float8 as consumo, papel_id::text as papel_id from vencimento_consumo where tenant_id = $1`, [T]);
+
+    it('a segunda conta do mesmo mês pergunta antes de trocar: sem a resposta nada é gravado; "Manter" guarda o papel e o mês fica', async () => {
+      const contaDoMes = { mes: '2026-12', frase: 'Já tem a conta de luz de dezembro de 2026. Trocar?' };
+      expect((await ler(LUZ)).leitura.contaDoMes).toBeNull();
       const primeira = await guardar(LUZ);
-      const segunda: PapelDeTeste = {
-        ...LUZ,
-        paginas: [LUZ.paginas[0].map((l) => l.replace('5.180 kWh', '5.300 kWh'))],
-        ficha: { ...LUZ.ficha, uso: { ...(LUZ.ficha as any).uso, quanto: '5300', trecho: 'Consumo 5.300 kWh' } },
-      };
-      const g = await guardar(segunda, { mais: { quemAbre: 'presidente' } });
+      const lida = await ler(SEGUNDA_CONTA);
+      expect(lida.leitura.contaDoMes).toEqual(contaDoMes);
+      const corpo = { tipo: 'conta_luz', ficha: JSON.stringify(lida.leitura.ficha) };
+      const antes = await contar();
+      expect(await recusa(de.leitor.guardar(dono, lojaA, corpo, arquivoDe(SEGUNDA_CONTA)), 'LEITOR_CONTA_DO_MES')).toMatchObject({ message: contaDoMes.frase, contaDoMes });
+      await recusa(de.leitor.guardar(dono, lojaA, { ...corpo, trocarConta: 'talvez' }, arquivoDe(SEGUNDA_CONTA)), 'Informe "trocarConta" (true ou false).');
+      expect(await contar()).toEqual(antes);
+
+      const g: any = await de.leitor.guardar(dono, lojaA, { ...corpo, trocarConta: 'false' }, arquivoDe(SEGUNDA_CONTA));
       expect(g.id).not.toBe(primeira.id);
-      expect(await q(`select consumo::float8 as consumo, papel_id::text as papel_id from vencimento_consumo where tenant_id = $1`, [T])).toEqual([{ consumo: 5300, papel_id: g.id }]);
+      expect(await consumos()).toEqual([{ consumo: 5180, papel_id: primeira.id }]);
+      // Corrigir a ficha da segunda pergunta de novo; a da primeira, que é a dona do mês, não.
+      const daGaveta = async (id: string) => {
+        const { sha256, versaoLida, ficha } = ((await de.leitor.detalhe(dono, lojaA, id)) as any).leitura;
+        return { sha256, versaoLida, ficha };
+      };
+      const segunda = await daGaveta(g.id);
+      expect((await de.leitor.conta(dono, lojaA, { papelId: g.id, ficha: segunda.ficha })).contaDoMes).toEqual(contaDoMes);
+      await recusa(de.leitor.gravarFicha(dono, lojaA, g.id, segunda), 'LEITOR_CONTA_DO_MES');
+      expect((await de.leitor.conta(dono, lojaA, { papelId: primeira.id, ficha: (await daGaveta(primeira.id)).ficha })).contaDoMes).toBeNull();
+      await de.leitor.gravarFicha(dono, lojaA, primeira.id, await daGaveta(primeira.id));
+      await de.leitor.gravarFicha(dono, lojaA, g.id, { ...segunda, trocarConta: true });
+      expect(await consumos()).toEqual([{ consumo: 5300, papel_id: g.id }]);
+    });
+
+    it('o mês que veio de uma conta que o gerente não vê não é dito a ele; a conta de outra loja não pergunta nada', async () => {
+      const doDono = await guardar(LUZ, { mais: { quemAbre: 'presidente' } });
+      const lida = await ler(SEGUNDA_CONTA, { quem: gerente });
+      expect(lida.leitura.contaDoMes).toBeNull();
+      expect(JSON.stringify(lida)).not.toContain('Já tem a conta');
+      await guardar(SEGUNDA_CONTA, { loja: lojaB });
+      expect((await consumos()).map((c) => c.consumo).sort()).toEqual([5180, 5300]);
+      expect((await consumos()).find((c) => c.consumo === 5180)).toEqual({ consumo: 5180, papel_id: doDono.id });
+    });
+
+    it('um consumo por loja, tipo e mês: trocada a conta, vale a nova; a "Só presidente" não aparece ao gerente', async () => {
+      const primeira = await guardar(LUZ);
+      const g = await guardar(SEGUNDA_CONTA, { mais: { quemAbre: 'presidente', trocarConta: 'true' } });
+      expect(g.id).not.toBe(primeira.id);
+      expect(await consumos()).toEqual([{ consumo: 5300, papel_id: g.id }]);
       expect((await de.consulta.consumo(dono, lojaA, { tipo: 'luz' })).series).toHaveLength(1);
       expect((await de.consulta.consumo(gerente, lojaA, {})).series).toEqual([]);
       // Corrigida à mão a ficha da conta, o mês acompanha.
@@ -1908,6 +2224,7 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
           { provide: VencimentosService, useValue: de.venc },
           { provide: LeitorService, useValue: de.leitor },
           { provide: LeitorConsultaService, useValue: de.consulta },
+          { provide: LeitorAcoesService, useValue: de.acoes },
         ],
       })
       class AppTeste {}
@@ -1982,6 +2299,19 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       expect((await pedir('DELETE', `leitor/mandados/${fila.corpo.itens[0].id}`, dono)).corpo).toMatchObject({ descartado: true });
     });
 
+    it('"Já conferi", "Já entreguei a defesa" e o "Desfazer", pela porta da API', async () => {
+      const g = await guardar(AUTO);
+      const [linha] = (await pedir('GET', g.id, dono)).corpo.leitura.conferir;
+      const papel = `leitor/papeis/${g.id}`;
+      expect(await pedir('POST', `${papel}/conferi`, dono, { chave: linha.chave, marca: linha.marca, conferi: true })).toEqual({ status: 200, corpo: { id: g.id, jaEstava: false } });
+      const feito = await pedir('POST', `${papel}/encerrar`, dono, { como: 'defesa', dia: HOJE, semProtocolo: true });
+      expect(feito).toMatchObject({ status: 200, corpo: { jaEstava: false, encerrado: { frase: 'Defesa entregue em 23/12' } } });
+      expect(await pedir('POST', `${papel}/encerrar`, dono, { como: 'multa', dia: HOJE })).toMatchObject({ status: 409, corpo: { code: 'LEITOR_JA_ENCERRADO', encerrado: feito.corpo.encerrado } });
+      for (const [rota, corpo] of [['conferi', { chave: linha.chave, marca: linha.marca, conferi: false }], ['encerrar', { como: 'multa', dia: HOJE }], ['reabrir', { encerradoEm: feito.corpo.encerrado.em }]] as const)
+        expect([rota, (await pedir('POST', `${papel}/${rota}`, gerente, corpo)).status]).toEqual([rota, 404]);
+      expect(await pedir('POST', `${papel}/reabrir`, dono, { encerradoEm: feito.corpo.encerrado.em })).toEqual({ status: 200, corpo: { id: g.id, jaEstava: false } });
+    });
+
     it('as fotos das páginas viram um PDF só, que a leitura aceita', async () => {
       const f = new FormData();
       for (const n of [1, 2]) f.append('fotos', new Blob([new Uint8Array(jpegDeTeste(1200, 1600, 1, n))], { type: 'image/jpeg' }), `p${n}.jpg`);
@@ -2009,6 +2339,9 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
           ['GET', 'leitor/fichas'],
           ['POST', `leitor/papeis/${g.id}/ler`, {}],
           ['PUT', `leitor/papeis/${g.id}/ficha`, {}],
+          ['POST', `leitor/papeis/${g.id}/conferi`, {}],
+          ['POST', `leitor/papeis/${g.id}/encerrar`, {}],
+          ['POST', `leitor/papeis/${g.id}/reabrir`, {}],
         ] as Array<[string, string, any?]>)
           expect([caminho, await pedir(metodo, caminho, dono, corpo)]).toMatchObject([caminho, { status: 409, corpo: { code: 'LEITOR_DESLIGADO' } }]);
         expect(await pedir('POST', 'leitor/mandar', gerente, envio(arquivoDe(AUTO), { tipo: 'auto_infracao' }))).toMatchObject({ status: 409, corpo: { code: 'LEITOR_DESLIGADO' } });

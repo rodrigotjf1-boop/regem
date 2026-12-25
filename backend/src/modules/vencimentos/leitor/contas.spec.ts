@@ -199,13 +199,11 @@ describe('para conferir, por regra fixa', () => {
   const conferir = (tipo: string, campos: CampoLido[], loja: OQueALojaTem = {}, hoje = HOJE, perguntas: string[] = []): string[] =>
     paraConferir({ tipo, campos, perguntas, datas: datasDoPapel({ tipo, campos, hoje }), hoje, loja }).map((c) => `${c.titulo} / ${c.texto}${c.advogado ? ' [advogado]' : ''}`);
 
-  it('auto: o prazo sem "úteis", o desconto que é desistir e a tabela das cidades', () => {
+  it('auto: o prazo sem "úteis" e o desconto que é desistir', () => {
     expect(conferir('auto_infracao', fichaDe(AUTO))).toEqual([
       'O papel não diz se os dias são úteis / Contei corridos, que acabam antes. O advogado confirma.',
       'Com o desconto, a multa fica em R$ 3.360,00 / Mas a loja desiste de se defender.',
-      'A tabela das cidades ainda não tem este prazo / Vale o que está escrito no papel.',
     ]);
-    expect(conferir('auto_infracao', fichaDe(AUTO), { regraDaCidade: 'dez dias' })).toContain('A tabela das cidades diz: dez dias / Vale o que está escrito no papel.');
   });
 
   it('auto: com "úteis" escrito não há o que avisar; o desconto que não fala da defesa é dito assim', () => {
@@ -215,7 +213,7 @@ describe('para conferir, por regra fixa', () => {
       campo('auto_infracao', 'multa', { valor: 333.33 }),
       campo('auto_infracao', 'desc', { porcento: 12.5, quantos: 20, unidade: 'dias', ate: null, desiste: null }),
     ];
-    expect(conferir('auto_infracao', campos).slice(0, 1)).toEqual(['Com o desconto, a multa fica em R$ 291,66 / O papel não diz se pagar com ele é desistir da defesa.']);
+    expect(conferir('auto_infracao', campos)).toEqual(['Com o desconto, a multa fica em R$ 291,66 / O papel não diz se pagar com ele é desistir da defesa.']);
   });
 
   it('aluguel: as garantias, a renovação, os 3 anos e a conta de todo mês', () => {
@@ -232,7 +230,7 @@ describe('para conferir, por regra fixa', () => {
   it('aluguel: o valor que veio de um aditivo não é o do começo do contrato', () => {
     const campos = fichaDe(ALUGUEL).map((c) => (c.chave === 'valor' ? campo('aluguel', 'valor', { valor: 9200, diaDoMes: 10 }) : c));
     const linha = paraConferir({ tipo: 'aluguel', campos, doAditivo: ['valor'], datas: [], hoje: HOJE, loja: { contaDoAluguel: 9740 } }).find((c) => c.chave === 'valor');
-    expect(linha).toEqual({ chave: 'valor', titulo: 'A conta de todo mês está em R$ 9.740,00', texto: 'O aditivo diz R$ 9.200,00.', advogado: false });
+    expect(linha).toEqual({ chave: 'valor', titulo: 'A conta de todo mês está em R$ 9.740,00', texto: 'O aditivo diz R$ 9.200,00.', advogado: false, marca: expect.stringMatching(/^[0-9a-f]{16}$/) });
   });
 
   it('aluguel: três garantias, o contrato de menos de 5 anos e o prazo que não bate com as datas', () => {

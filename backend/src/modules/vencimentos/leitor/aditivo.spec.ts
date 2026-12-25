@@ -177,7 +177,7 @@ describe('como cada um aparece', () => {
   });
 
   it('no aditivo, "Para conferir" mostra só o que sai dos campos dele', () => {
-    const linha = (chave: string) => ({ chave, titulo: chave, texto: '', advogado: false });
+    const linha = (chave: string) => ({ chave, titulo: chave, texto: '', advogado: false, marca: '' });
     const todas = ['ordem', 'paginas', 'garantias', 'renovacao', 'tres_anos', 'valor', 'cinco_anos', 'mudou'].map(linha);
     expect(soDoAditivo(todas, ['valor']).map((l) => l.chave)).toEqual(['ordem', 'paginas', 'valor']);
     expect(soDoAditivo(todas, ['garant', 'prazo']).map((l) => l.chave)).toEqual(['ordem', 'paginas', 'garantias', 'cinco_anos']);
