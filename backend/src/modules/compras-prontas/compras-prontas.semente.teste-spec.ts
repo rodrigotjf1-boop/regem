@@ -1,0 +1,176 @@
+// SÓ PARA SPECS — a loja do protótipo dentro do Postgres, com os números de `compras-prontas.teste-spec.ts`: as vendas dia a dia, as
+// notas, os dias de entrega, os jogos e o preço público. Tudo inventado; a cidade também, para os jogos daqui não aparecerem em outra spec.
+import { randomUUID } from 'node:crypto';
+import { somarDias } from '../perfil-cliente/calendario-regra';
+import {
+  DESDE, FORNECEDORES, HOJE, INSUMOS, insumo, JOGO, JOGOS_PASSADOS, MERCADO, NOTAS, PRATOS, type ChaveFornecedor,
+} from './compras-prontas.teste-spec';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+export type Consulta = (texto: string, valores?: unknown[]) => Promise<any[]>;
+type Linha = Record<string, unknown>;
+
+/** Todas as linhas num comando só: a tabela dá o tipo de cada coluna, e as que faltam ficam com o padrão dela. */
+export async function inserirVarias(q: Consulta, tabela: string, linhas: readonly Linha[]): Promise<void> {
+  if (!linhas.length) return;
+  const colunas = Object.keys(linhas[0]).join(', ');
+  await q(`insert into ${tabela} (${colunas}) select ${colunas} from jsonb_populate_recordset(null::${tabela}, $1::jsonb)`, [JSON.stringify(linhas)]);
+}
+export async function inserir(q: Consulta, tabela: string, linha: Linha): Promise<string> {
+  const id = (linha.id as string) ?? randomUUID();
+  await inserirVarias(q, tabela, [{ ...linha, id }]);
+  return id;
+}
+
+export const CIDADE = 3399990;
+const CHAVE_DO_JOGO = 'teste-compras:';
+export const aoMeioDia = (dia: string) => `${dia}T12:00:00-03:00`;
+export const diasEntreOsDois = (de: string, ate: string): string[] => {
+  const dias: string[] = [];
+  for (let d = de; d <= ate; d = somarDias(d, 1)) dias.push(d);
+  return dias;
+};
+
+/** Um movimento de estoque, com o que o serviço de verdade grava em cada caso. */
+export type Movimento = {
+  item: string;
+  tipo: 'entrada' | 'saida' | 'ajuste';
+  quantidade: number;
+  dia: string;
+  motivo?: string;
+  custo?: number;
+  ref?: [tipo: string, id: string];
+  corrige?: string;
+  loja?: string | null;
+};
+export const linhaDoMovimento = (tenantId: string, lojaId: string | null, m: Movimento): Linha & { id: string } => ({
+  id: randomUUID(), tenant_id: tenantId, unidade_id: m.loja === undefined ? lojaId : m.loja, item_id: m.item, tipo: m.tipo, quantidade: m.quantidade,
+  data: m.dia, motivo: m.motivo ?? null, custo_unitario: m.custo ?? null, ref_tipo: m.ref?.[0] ?? null, ref_id: m.ref?.[1] ?? null, corrige_id: m.corrige ?? null,
+});
+
+/** A nota recebida como o Recebimento a grava: o documento, a linha dele e a entrada no estoque. Devolve a entrada de cada linha. */
+export async function receberNota(
+  q: Consulta, tenantId: string, lojaId: string | null, n: { fornecedor: string | null; dia: string; itens: { item: string; quantidade: number; custo: number }[] },
+): Promise<string[]> {
+  const nota = await inserir(q, 'recebimento', { tenant_id: tenantId, unidade_id: lojaId, fornecedor_id: n.fornecedor, data: n.dia, status: 'conferido' });
+  const itens = n.itens.map((i) => ({ ...i, id: randomUUID() }));
+  await inserirVarias(q, 'recebimento_item', itens.map((i) => ({
+    id: i.id, tenant_id: tenantId, recebimento_id: nota, item_id: i.item, qtd_esperada: i.quantidade, qtd_recebida: i.quantidade, custo_unitario: i.custo,
+  })));
+  const movimentos = itens.map((i) =>
+    linhaDoMovimento(tenantId, lojaId, { item: i.item, tipo: 'entrada', quantidade: i.quantidade, custo: i.custo, dia: n.dia, motivo: 'recebimento', ref: ['recebimento_item', i.id] }));
+  await inserirVarias(q, 'movimento_estoque', movimentos);
+  return movimentos.map((m) => m.id);
+}
+
+export type LojaDoPrototipo = {
+  centro: string;
+  norte: string;
+  fornecedor: Record<ChaveFornecedor, string>;
+  /** O id de cada insumo, pela chave. */
+  item: Record<string, string>;
+  /** A comanda de cada dia vendido. */
+  comanda: Map<string, string>;
+};
+
+/** A loja do Centro, com tudo; a do Norte existe e não tem nada. */
+export async function semearALojaDoPrototipo(q: Consulta, tenantId: string): Promise<LojaDoPrototipo> {
+  const daqui = { tenant_id: tenantId };
+  const centro = await inserir(q, 'unidade', { ...daqui, nome: 'Centro' });
+  const norte = await inserir(q, 'unidade', { ...daqui, nome: 'Norte' });
+  await q(`insert into fiscal_config (tenant_id, unidade_id, uf, codigo_uf, codigo_municipio, municipio) values ($1, $2, 'RJ', 33, $3, 'Cidade de Teste')`, [tenantId, centro, CIDADE]);
+
+  const chaves = Object.keys(FORNECEDORES) as ChaveFornecedor[];
+  const fornecedor = Object.fromEntries(chaves.map((c) => [c, randomUUID()])) as Record<ChaveFornecedor, string>;
+  await inserirVarias(q, 'fornecedor', chaves.map((c) => ({
+    ...daqui, id: fornecedor[c], nome: FORNECEDORES[c].nome, contato: FORNECEDORES[c].contato, telefone: '(21) 90000-0000', email: `${c}@exemplo.test`,
+  })));
+  await inserirVarias(q, 'compra_fornecedor', chaves.flatMap((c) => {
+    const e = FORNECEDORES[c].entrega;
+    return e ? [{ ...daqui, fornecedor_id: fornecedor[c], dias: e.dias, entrega_as: e.entregaAs, pede_ate: e.pedeAte }] : [];
+  }));
+
+  const item = Object.fromEntries(INSUMOS.map((i) => [i.chave, randomUUID()]));
+  await inserirVarias(q, 'item_estoque', INSUMOS.map((i) => ({
+    ...daqui, id: item[i.chave], unidade_id: centro, nome: i.nome, unidade_medida: i.un, estoque_minimo: i.min, fornecedor_id: fornecedor[i.de],
+  })));
+  await inserirVarias(q, 'item_conversao', INSUMOS.map((i) => ({ ...daqui, id: randomUUID(), item_id: item[i.chave], unidade_de: i.emb, fator: i.por, unidade_para: i.un })));
+  // Dois insumos têm um segundo fornecedor no cadastro: não são "um fornecedor só".
+  await inserirVarias(q, 'item_fornecedor', ['blend', 'frango'].map((c) => ({ ...daqui, id: randomUUID(), item_id: item[c], fornecedor_id: fornecedor.queijos })));
+
+  const dias = diasEntreOsDois(DESDE, somarDias(HOJE, -1));
+  const comanda = new Map(dias.map((d) => [d, randomUUID()]));
+  await inserirVarias(q, 'comanda', dias.map((d) => ({
+    ...daqui, id: comanda.get(d), unidade_id: centro, status: 'fechada', forma: 'dinheiro', total: 100, aberta_em: aoMeioDia(d), fechada_em: aoMeioDia(d),
+  })));
+  await inserirVarias(q, 'movimento_estoque', dias.flatMap((d) =>
+    INSUMOS.map((i) =>
+      linhaDoMovimento(tenantId, centro, {
+        item: item[i.chave], tipo: 'saida', quantidade: i.usa + (JOGOS_PASSADOS.includes(d) ? (i.jogo ?? 0) : 0), dia: d, motivo: 'venda', ref: ['venda', comanda.get(d) as string],
+      }),
+    ),
+  ));
+
+  // Uma nota por fornecedor e dia, com tudo o que veio nela.
+  const notas = new Map<string, { fornecedor: string; dia: string; itens: { item: string; quantidade: number; custo: number }[] }>();
+  for (const { chave, por, veio, notas: precos } of NOTAS)
+    for (const [dia, centavos] of precos) {
+      const de = insumo(chave).de;
+      const nota = notas.get(`${de}|${dia}`) ?? { fornecedor: fornecedor[de], dia, itens: [] };
+      nota.itens.push({ item: item[chave], quantidade: veio, custo: centavos / 100 / por });
+      notas.set(`${de}|${dia}`, nota);
+    }
+  for (const n of notas.values()) await receberNota(q, tenantId, centro, n);
+
+  await acertarOSaldo(q, tenantId, centro, Object.fromEntries(INSUMOS.map((i) => [item[i.chave], i.tem])));
+  await q('insert into compra_ajuste (tenant_id, ultimo_numero) values ($1, 3)', [tenantId]);
+  return { centro, norte, fornecedor, item, comanda };
+}
+
+/** Uma contagem deixa cada insumo com o saldo dito. */
+export async function acertarOSaldo(q: Consulta, tenantId: string, lojaId: string, saldos: Record<string, number>): Promise<void> {
+  await q(
+    `insert into movimento_estoque (tenant_id, unidade_id, item_id, tipo, quantidade, motivo, data)
+     select $1::uuid, $2::uuid, t.item, 'ajuste',
+            t.tem - coalesce((select sum(case m.tipo when 'saida' then -m.quantidade else m.quantidade end) from movimento_estoque m
+                               where m.tenant_id = $1::uuid and m.unidade_id = $2::uuid and m.item_id = t.item), 0), 'contagem', $4::date
+       from jsonb_to_recordset($3::jsonb) as t(item uuid, tem numeric)`,
+    [tenantId, lojaId, JSON.stringify(Object.entries(saldos).map(([item, tem]) => ({ item, tem }))), somarDias(HOJE, -1)],
+  );
+}
+
+/** O jogo de domingo e os dois que já passaram, na base de eventos (que é de todas as empresas). */
+export async function semearOsJogos(q: Consulta): Promise<void> {
+  await apagarOsJogos(q);
+  await inserirVarias(q, 'pulso_evento', [JOGO, ...JOGOS_PASSADOS].map((dia) => ({
+    id: randomUUID(), chave: `${CHAVE_DO_JOGO}${dia}`, tipo: 'jogo', nome: 'Azulão x Estrela', dia_inteiro: false, inicio: `${dia}T19:00:00.000Z`, fuso: 'America/Sao_Paulo',
+    abrangencia: [{ nivel: 'municipio', valor: String(CIDADE) }], situacao: 'confirmado', versao: 1,
+  })));
+}
+export const apagarOsJogos = (q: Consulta) => q(`delete from pulso_evento where chave like $1`, [`${CHAVE_DO_JOGO}%`]);
+
+/** As publicações da Conab no estado da loja, em reais por quilo ou litro. */
+export async function semearOMercado(q: Consulta): Promise<void> {
+  await inserirVarias(q, 'conab_preco', MERCADO.flatMap((m) =>
+    [m.antes, m.agora].map(([data, centavos]) => ({
+      uf: 'RJ', fonte: m.fonte, nivel: 'atacado', chave: m.produto, semana: data, data, nome: m.produto, unidade: m.fonte === 'semanal' ? 'kg' : insumo(m.chave).un, preco: centavos / 100,
+    })),
+  ));
+}
+
+/** Os pratos que levam muçarela, com o resto do custo num ingrediente à parte. Devolve o produto de cada um. */
+export async function semearOsPratos(q: Consulta, tenantId: string, lojaId: string, mucarela: string): Promise<Record<string, string>> {
+  const produtos: Record<string, string> = {};
+  for (const p of PRATOS) {
+    const resto = await inserir(q, 'item_estoque', { tenant_id: tenantId, unidade_id: lojaId, nome: `Resto do ${p.nome}`, unidade_medida: 'unidade' });
+    await receberNota(q, tenantId, lojaId, { fornecedor: null, dia: '2026-12-01', itens: [{ item: resto, quantidade: 1000, custo: p.resto / 100 }] });
+    const ficha = await inserir(q, 'ficha_tecnica', { tenant_id: tenantId, nome: p.nome, rendimento: 1 });
+    await inserirVarias(q, 'ficha_ingrediente', [
+      { id: randomUUID(), tenant_id: tenantId, ficha_id: ficha, item_id: mucarela, insumo_nome: 'Muçarela', quantidade: p.mucarela / 1000, unidade: 'kg' },
+      { id: randomUUID(), tenant_id: tenantId, ficha_id: ficha, item_id: resto, insumo_nome: 'Resto', quantidade: 1, unidade: 'unidade' },
+    ]);
+    produtos[p.nome] = await inserir(q, 'produto', { tenant_id: tenantId, unidade_id: lojaId, nome: p.nome, ficha_id: ficha, preco_venda: p.venda / 100 });
+  }
+  return produtos;
+}
