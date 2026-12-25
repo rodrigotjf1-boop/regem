@@ -61,6 +61,13 @@ const DO_AVISO: Record<string, Area> = {
   // Vencimentos (V1): o último dia seguro de um papel da loja.
   vencimento_da_lei: 'Licenças e vistorias',
   vencimento_dia_seguro: 'Licenças e vistorias',
+  conta_aviso_de_corte: 'Financeiro',
+  conta_fornecedor_mudou: 'Financeiro',
+  conta_segurada: 'Financeiro',
+  conta_fornecedor_pediu: 'Financeiro',
+  conta_nao_chegou: 'Financeiro',
+  conta_no_extrato: 'Financeiro',
+  conta_golpe_do_pix: 'Financeiro',
   telefone_ligado: 'Tecnologia e dados',
   acesso_encerrado: 'Tecnologia e dados',
   pin_de_aprovacao: 'Tecnologia e dados',
@@ -93,5 +100,8 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   desconsiderar_marcacao: 'Pessoas',
   regras_da_escala: 'Pessoas',
   publicar_escala: 'Pessoas',
+  conta_lancar: 'Financeiro',
+  conta_liberar: 'Financeiro',
+  conta_baixa: 'Financeiro',
 };
 export const areaDoProcedimento = (procedimento: unknown): Area | null => DO_PROCEDIMENTO[String(procedimento)] ?? null;

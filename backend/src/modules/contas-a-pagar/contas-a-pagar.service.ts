@@ -15,11 +15,11 @@ import {
 } from './contas.comum';
 import { diaBr, situacaoDaConta, soDoPresidente, type Acao, type Categoria, type Situacao } from './contas.regras';
 import {
-  AbrirFotoDto, BaixaComPinDto, BaixaPeloExtratoDto, DescartarContaDto, LancarAMaoDto, LancarContaDto, LiberarContaDto, VersaoDto,
+  AbrirFotoDto, BaixaComPinDto, BaixaPeloExtratoDto, ContaAMaoDto, DescartarContaDto, LancarAMaoDto, LancarContaDto, LiberarContaDto, VersaoDto,
 } from './dto/contas-a-pagar.dto';
 import { hojeNaLoja, janelaDaConta, procurarNoExtrato } from './extrato-das-contas';
 import { cobrancaDe, GravacaoDasContas } from './gravacao-das-contas.service';
-import { PinDasContasService } from './pin-das-contas.service';
+import { PinDasContasService, type AlvoDoPin } from './pin-das-contas.service';
 import { textoDoMotivo } from './quem-recebe';
 import { QuemRecebeService, type Cobranca, type Conferida } from './quem-recebe.service';
 
@@ -53,6 +53,15 @@ export const cadastraFornecedor = (u: Pick<AuthUser, 'categoria' | 'permissoes'>
 
 const JA_CHEGOU = 'Esta cobrança já está nas contas a pagar.';
 
+/**
+ * O passo 7. A gaveta manda o PIN digitado, e ele é conferido aqui. Na conversa com o Mister, a pessoa digita o PIN na página dele, que
+ * confere ANTES de a proposta ser feita: quem executa a proposta entra por `…ComOPinConferido`, e nenhum controlador chama esses quatro
+ * (`nada-paga.spec.ts`).
+ */
+type PassoDoPin = (alvo: AlvoDoPin, niveis: readonly ('presidente' | 'gerente')[], lojaId: string | null) => Promise<void>;
+const JA_CONFERIDO: PassoDoPin = async () => undefined;
+type SemPin<T> = Omit<T, 'pin'>;
+
 @Injectable()
 export class ContasAPagarService {
   constructor(
@@ -70,6 +79,10 @@ export class ContasAPagarService {
     return { ok: true, id: c?.id ?? id, situacao: c && c.base !== 'fora' ? situacaoDaConta(c.base, c.vencimento, hoje) : fora, tituloId: c?.tituloId ?? null, ...mais };
   }
 
+  private digitado(user: AuthUser, pin: string): PassoDoPin {
+    return (alvo, niveis, lojaId) => this.pin.conferir(user, alvo, pin, niveis, lojaId);
+  }
+
   private textos(user: AuthUser, k: Conferida): string[] {
     return k.resultado.motivos.map((m) => textoDoMotivo(m, veValores(user)));
   }
@@ -83,6 +96,14 @@ export class ContasAPagarService {
   async lancarAMao(user: AuthUser, unidade: string | null, corpo: unknown): Promise<Saida> {
     exigirLigada();
     const d = lerPelaPorta(LancarAMaoDto, corpo);
+    return this.lancarAMaoCom(user, unidade, d, this.digitado(user, d.pin));
+  }
+  /** A conta que a pessoa ditou ao Mister, com o PIN conferido na página dele. Os campos passam pela mesma porta. */
+  async lancarAMaoComOPinConferido(user: AuthUser, unidade: string | null, conta: unknown): Promise<Saida> {
+    exigirLigada();
+    return this.lancarAMaoCom(user, unidade, lerPelaPorta(ContaAMaoDto, conta), JA_CONFERIDO);
+  }
+  private async lancarAMaoCom(user: AuthUser, unidade: string | null, d: ContaAMaoDto, conferirOPin: PassoDoPin): Promise<Saida> {
     const { tenantId } = user;
     const quem = quemFaz(user);
     const loja = await lojaDaEscrita(this.db, user, unidade, d.lojaId);
@@ -111,7 +132,7 @@ export class ContasAPagarService {
     if (c.fornecedorId && !linhas(await this.db.execute(sql`select 1 from fornecedor where id = ${c.fornecedorId}::uuid and tenant_id = ${tenantId}::uuid and deleted_at is null`)).length)
       recusar('Fornecedor não encontrado.', 'FORNECEDOR_NAO_ENCONTRADO');
     await this.exigirQueNaoChegou(user, unidade, c.codigoDeBarras);
-    await this.pin.conferir(user, 'lancar_a_mao', d.pin, ['presidente', 'gerente'], loja.id);
+    await conferirOPin('lancar_a_mao', ['presidente', 'gerente'], loja.id);
     const lugar = await this.quemRecebe.lugarDaLoja(tenantId, loja.id);
     const feito = await this.gravacao.emTransacao(async (tx, depois): Promise<{ id: string; mais: Partial<Saida> }> => {
       // Dois pedidos da mesma gaveta, juntos: o segundo espera o primeiro e devolve o que ele fez.
@@ -177,6 +198,13 @@ export class ContasAPagarService {
   async lancar(user: AuthUser, unidade: string | null, id: string, corpo: unknown): Promise<Saida> {
     exigirLigada();
     const d = lerPelaPorta(LancarContaDto, corpo);
+    return this.lancarCom(user, unidade, id, d, this.digitado(user, d.pin));
+  }
+  async lancarComOPinConferido(user: AuthUser, unidade: string | null, id: string, d: SemPin<LancarContaDto>): Promise<Saida> {
+    exigirLigada();
+    return this.lancarCom(user, unidade, id, d, JA_CONFERIDO);
+  }
+  private async lancarCom(user: AuthUser, unidade: string | null, id: string, d: SemPin<LancarContaDto>, conferirOPin: PassoDoPin): Promise<Saida> {
     const { tenantId } = user;
     const quem = quemFaz(user);
     const c = await contaDaPessoa(this.db, user, unidade, id);
@@ -188,7 +216,7 @@ export class ContasAPagarService {
     if (!c.valorCentavos) recusar('Falta o valor desta conta. Descarte e lance à mão, com o valor do papel.', 'SEM_VALOR');
     if (d.cadastrarFornecedor && !podeCadastrar(c)) recusar('Não há o nome de quem recebe para cadastrar. Cadastre em Cadastros › Fornecedores.', 'SEM_NOME_PARA_CADASTRAR');
     if (d.cadastrarFornecedor && !cadastraFornecedor(user)) throw proibido('Cadastrar fornecedor pede a permissão de cadastros.', 'SEM_CADASTROS');
-    await this.pin.conferir(user, `conta:${c.id}`, d.pin, ['presidente', 'gerente'], c.lojaId);
+    await conferirOPin(`conta:${c.id}`, ['presidente', 'gerente'], c.lojaId);
     const lugar = await this.quemRecebe.lugarDaLoja(tenantId, c.lojaId);
     const feito = await this.gravacao.emTransacao(async (tx, depois): Promise<{ mais?: Partial<Saida>; segurou?: Conferida }> => {
       const agora = await this.gravacao.travar(tx, tenantId, c);
@@ -219,6 +247,15 @@ export class ContasAPagarService {
     exigirLigada();
     exigirPresidente(user);
     const d = lerPelaPorta(LiberarContaDto, corpo);
+    return this.liberarCom(user, unidade, id, d, this.digitado(user, d.pin));
+  }
+  /** Quem chama prova que a pessoa disse ter ligado (o botão "Liguei: é dele" da conversa). */
+  async liberarComOPinConferido(user: AuthUser, unidade: string | null, id: string, d: SemPin<LiberarContaDto>): Promise<Saida> {
+    exigirLigada();
+    exigirPresidente(user);
+    return this.liberarCom(user, unidade, id, d, JA_CONFERIDO);
+  }
+  private async liberarCom(user: AuthUser, unidade: string | null, id: string, d: SemPin<LiberarContaDto>, conferirOPin: PassoDoPin): Promise<Saida> {
     const { tenantId } = user;
     const quem = quemFaz(user);
     const motivo = cortar(d.motivo, 255);
@@ -229,7 +266,7 @@ export class ContasAPagarService {
     const pode = (a: ContaAgora) => { exigirAcao(a, user, 'liberar'); exigirVersao(a, d.versao); };
     pode(c);
     if (!c.valorCentavos) recusar('Falta o valor desta conta. Descarte e lance à mão, com o valor do papel.', 'SEM_VALOR');
-    await this.pin.conferir(user, `conta:${c.id}`, d.pin, ['presidente'], c.lojaId);
+    await conferirOPin(`conta:${c.id}`, ['presidente'], c.lojaId);
     const mais = await this.gravacao.emTransacao(async (tx, depois): Promise<Partial<Saida>> => {
       const agora = await this.gravacao.travar(tx, tenantId, c);
       if (jaLiberei(agora)) return { repetido: true };
@@ -338,6 +375,14 @@ export class ContasAPagarService {
     exigirLigada();
     exigirPresidente(user);
     const d = lerPelaPorta(BaixaComPinDto, corpo);
+    return this.baixaCom(user, unidade, id, d, this.digitado(user, d.pin));
+  }
+  async baixaComOPinConferido(user: AuthUser, unidade: string | null, id: string, d: SemPin<BaixaComPinDto>): Promise<Saida> {
+    exigirLigada();
+    exigirPresidente(user);
+    return this.baixaCom(user, unidade, id, d, JA_CONFERIDO);
+  }
+  private async baixaCom(user: AuthUser, unidade: string | null, id: string, d: SemPin<BaixaComPinDto>, conferirOPin: PassoDoPin): Promise<Saida> {
     const { tenantId } = user;
     const c = await contaDaPessoa(this.db, user, unidade, id);
     const comprovanteRef = d.comprovanteRef ?? null;
@@ -356,7 +401,7 @@ export class ContasAPagarService {
     pode(c);
     if (d.pagoEm > (await hojeNaLoja(this.db, tenantId, c.lojaId))) recusar('O dia do pagamento não pode ser depois de hoje.', 'DIA_NO_FUTURO');
     fotoDaEmpresa(comprovanteRef, tenantId);
-    await this.pin.conferir(user, `conta:${c.id}`, d.pin, ['presidente'], c.lojaId);
+    await conferirOPin(`conta:${c.id}`, ['presidente'], c.lojaId);
     const r = await this.gravacao.darBaixa(quemFaz(user), c, { chave: d.chave, valorCentavos: c.saldoCentavos, pagoEm: d.pagoEm, prova: 'pin', comprovanteRef, podeAgora: (a) => { pode(a); mesmoSaldo(c, a); } });
     return this.saida(tenantId, c.tituloId as string, r.repetido ? { repetido: true } : {});
   }
@@ -412,7 +457,7 @@ function mesmoSaldo(vista: ContaAgora, agora: ContaAgora): void {
 }
 
 /** O código digitado: os dígitos verificadores têm de fechar, e o valor e o vencimento que ele traz têm de ser os da gaveta. */
-function codigoDigitado(d: LancarAMaoDto): { boleto: BoletoLido | null; vencimento: string | null } {
+function codigoDigitado(d: ContaAMaoDto): { boleto: BoletoLido | null; vencimento: string | null } {
   if (!d.linhaDigitavel) return { boleto: null, vencimento: d.vencimento ?? null };
   const b = lerBoleto(d.linhaDigitavel);
   if (!b.ok) recusar(`Confira os números do código. ${b.explicacao}`, 'CODIGO_NAO_CONFERE');

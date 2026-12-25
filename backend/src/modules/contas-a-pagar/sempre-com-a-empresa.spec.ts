@@ -9,7 +9,7 @@ import * as ts from 'typescript';
 /** O `from` e o `update` que não falam de tabela: a trava da linha, o "é diferente de" e a parte de uma data. */
 const SEM_TABELA = /\bfor\s+(?:no\s+key\s+)?update\b(?:\s+of\s+\w+(?:\s*,\s*\w+)*)?(?:\s+(?:skip\s+locked|nowait))?|\bdistinct\s+from\b|\bextract\s*\(\s*\w+\s+from\b/gi;
 /** O que vem depois de `from`/`join` e não é tabela, e o que vem depois de uma tabela e não é o apelido dela. */
-const NAO_E_TABELA = /^(set|lateral|unnest|select|generate_series)$/i;
+const NAO_E_TABELA = /^(set|lateral|unnest|select|generate_series|jsonb_array_elements)$/i;
 const NAO_E_APELIDO = /^(where|set|on|using|order|group|limit|left|join|inner|cross|values|as|for|and|returning|do|default|union|having)$/i;
 
 /** As consultas de um arquivo e as tabelas citadas sem a empresa. */
@@ -45,7 +45,8 @@ function lerConsultas(arquivo: string, texto: string): { consultas: number; semA
 
 describe('as consultas das contas a pagar', () => {
   it('toda tabela citada traz a empresa dela', () => {
-    const arquivos = readdirSync(__dirname).filter((a) => a.endsWith('.ts') && !a.endsWith('spec.ts'));
+    // Os dois do Mister que também leem as contas à mão entram na mesma régua.
+    const arquivos = [...readdirSync(__dirname).filter((a) => a.endsWith('.ts') && !a.endsWith('spec.ts')), '../mister/mister-contas.service.ts', '../mister/mister-avisos-contas.leitura.ts'];
     const lidos = arquivos.map((a) => lerConsultas(a, readFileSync(join(__dirname, a), 'utf8')));
     expect(lidos.flatMap((l) => l.semAEmpresa)).toEqual([]);
     // A varredura está mesmo achando as consultas: se o jeito de escrever mudar, ela não passa em branco.

@@ -3,8 +3,9 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { contasConferidasLigada } from '../../common/contas-conferidas';
 import { ehAvisoObrigatorio } from './mister-travas';
-import { Destino, NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, destinosAceitos, ehTipoDeAviso, regraQueVale } from './mister-avisos.regras';
+import { Destino, NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, destinosAceitos, ehTipoDeAviso, regraQueVale, tiposNaTela } from './mister-avisos.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -105,7 +106,7 @@ export class MisterAvisosConfigService {
     const salvas = await this.salvas(tenantId);
     return {
       destinos: Object.entries(NOME_DO_DESTINO).map(([id, nome]) => ({ id, nome })),
-      avisos: TIPOS_DE_AVISO.map((t) => ({
+      avisos: tiposNaTela(contasConferidasLigada()).map((t) => ({
         tipo: t.tipo,
         grupo: t.grupo,
         titulo: t.titulo,

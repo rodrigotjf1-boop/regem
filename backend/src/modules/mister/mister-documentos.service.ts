@@ -1,5 +1,6 @@
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
+import { createHash } from 'node:crypto';
 import { hojeISO, somarDias } from '../../common/data';
 import { sqlUnidade } from '../../common/filtro-unidade';
 import { cnpjLimpo } from '../../common/cnpj';
@@ -7,6 +8,7 @@ import { sqlCnpjLimpo } from '../../common/cnpj-sql';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { tipoPelosBytes } from './mister-midia.regras';
 import {
+  ComprovanteLido,
   DadosDoLancamento,
   FRASE_DA_LEITURA_CORTADA,
   FRASES_DO_DOCUMENTO,
@@ -25,8 +27,9 @@ import { MAX_BYTES_DA_FOTO, mimeDaFoto } from '../../common/foto-do-cliente';
 import { NotaNoMister, destinosDosItens } from '../../common/nota-por-foto';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
-import { NAO_CONFERI, OUTRA_FOTO_NA_SEGURADA } from '../contas-a-pagar/contas-na-conversa';
-import { ContasPeloMisterService, pixLidoParaGuardar, semOsDados } from '../contas-a-pagar/contas-pelo-mister.service';
+import type { CodigosDoTexto } from '../contas-a-pagar/codigos-do-texto';
+import { NAO_CONFERI, NOTA_E_COM_O_PRESIDENTE, OUTRA_FOTO_NA_SEGURADA } from '../contas-a-pagar/contas-na-conversa';
+import { ContasPeloMisterService, pixLidoParaGuardar, semOsDados, type PessoaDoMister, type RespostaDaCobranca } from '../contas-a-pagar/contas-pelo-mister.service';
 import { FinanceiroService } from '../financeiro/financeiro.service';
 import { AGENTE_DAS_FOTOS } from '../agentes/agentes.regras';
 import { AgentesService } from '../agentes/agentes.service';
@@ -35,6 +38,7 @@ import { MidiaDoMister, MisterEntradaService, QuemMandou, QuemTocou } from './mi
 import { MisterConversaConfigService } from './mister-conversa-config.service';
 import { MisterNotasService } from './mister-notas.service';
 import type { EscopoDoMister, ResultadoDaFerramenta } from './mister-ferramentas.service';
+import type { ContasDoMister } from './mister-contas';
 import { DOCUMENTO_ABERTO_H, lerInformado } from './mister-documento-conversa';
 import { PdfDoDocumento, gerarPdfDoDocumento, nomeDoPdf } from './documento-pdf';
 import { MisterNumeroService } from './mister-numero.service';
@@ -173,6 +177,18 @@ export class MisterDocumentosService implements OnModuleInit {
     return this.contas?.ligada() ? this.contas : null;
   }
 
+  // Quem manda conta, os botões e o comprovante (C3) moram no `MisterContasService`, que se apresenta aqui.
+  private pelaConversa: ContasDoMister | null = null;
+  registrarContas(f: ContasDoMister): void {
+    this.pelaConversa = f;
+  }
+
+  /** A pessoa pela régua das contas: o nível, a loja e se vê valores. Nulo = ela não manda conta (o gerente sem "Financeiro"). */
+  private async pessoaDasContas(p: { tenantId: string; colaboradorId: string }, nivel: string | null | undefined): Promise<PessoaDoMister | null> {
+    const v = this.conferidas ? await this.pelaConversa?.quemManda({ tenantId: p.tenantId, colaboradorId: p.colaboradorId }) : null;
+    return v ?? (nivel === 'presidente' ? { tenantId: p.tenantId, colaboradorId: p.colaboradorId } : null);
+  }
+
   /**
    * ERR-641 (rodada 7 de segurança, MIS-A-04): com a sessão com PIN ligada e o PIN desta pessoa vencido, o documento espera
    * o PIN — a foto (que mostra o valor e pode lançar sozinha) e os botões que lançam, pagam, desfazem, escolhem ou mostram o
@@ -183,7 +199,10 @@ export class MisterDocumentosService implements OnModuleInit {
     return esperaOPin(this.db, this.propostas, (t) => this.falar(telefone, { texto: t }), { tenantId, colaboradorId, telefone, texto });
   }
 
-  /** O toque num botão de documento espera o PIN? Só o presidente da empresa do documento (os outros recebem a recusa de sempre). */
+  /**
+   * O toque num botão de documento espera o PIN? O do presidente da empresa do documento e, com a conferência das contas ligada, o
+   * "Tentar de novo" do gerente que mandou a conta (os outros recebem a recusa de sempre).
+   */
   private async botaoEsperaOPin(botaoId: string, quem: QuemTocou): Promise<boolean> {
     const m = ID_DO_DOCUMENTO_NO_BOTAO.exec(botaoId);
     if (!m || m[1] === BOTAO_SEM_EFEITO || !quem.vinculos.length) return false;
@@ -193,7 +212,7 @@ export class MisterDocumentosService implements OnModuleInit {
          where id = ${m[2]}::uuid and tenant_id in (${sql.join(quem.vinculos.map((v) => sql`${v.tenantId}::uuid`), sql`, `)})`),
     );
     const v = d && quem.vinculos.find((x) => x.tenantId === d.tenantId);
-    if (!v || v.nivel !== 'presidente') return false;
+    if (!v || (v.nivel !== 'presidente' && !(this.conferidas && m[1] === 'lancar'))) return false;
     return this.esperarOPin(v.tenantId, v.colaboradorId, quem.telefone, TEXTOS_DA_SESSAO.botaoPedePin);
   }
 
@@ -251,7 +270,9 @@ export class MisterDocumentosService implements OnModuleInit {
     if (!tipo) return false;
     // A empresa desligou "Lançar boletos e notas por foto": a foto segue como antes ("só leio texto").
     if (!(await this.conversa.daEmpresa(quem.tenantId)).documentosLigado) return false;
-    if (quem.nivel !== 'presidente') {
+    // Com a conferência das contas ligada, o gerente com "Financeiro" manda a conta da loja dele; o resto continua com o presidente.
+    const pessoa = await this.pessoaDasContas(quem, quem.nivel);
+    if (!pessoa) {
       await this.falar(quem.telefone, { texto: FRASES_DO_DOCUMENTO.soPresidente });
       return true;
     }
@@ -282,7 +303,7 @@ export class MisterDocumentosService implements OnModuleInit {
         unidadeId: quem.unidadeId,
         modelo: this.modelo(),
         maxTokens: MAX_TOKENS_DO_DOCUMENTO,
-        system: instrucoesDoDocumento(cupomNaInstalacao()),
+        system: instrucoesDoDocumento(cupomNaInstalacao(), !!this.conferidas),
         messages: [{ role: 'user', content: [bloco, { type: 'text', text: 'Leia este documento.' }] }],
         prazoMs: PRAZO_DA_IA_MS,
       });
@@ -309,6 +330,13 @@ export class MisterDocumentosService implements OnModuleInit {
       await this.falar(quem.telefone, { texto: FRASES_DO_DOCUMENTO.outraFoto('ilegivel') });
       return true;
     }
+    // C3: a foto é o comprovante de um pagamento já feito. Só com a conferência ligada (é ela que pede este campo à IA).
+    if (leitura.comprovante && this.conferidas && this.pelaConversa) {
+      // Dar baixa e pedir a devolução são com o presidente: do gerente, nada é guardado.
+      const id = pessoa.nivel === 'gerente' ? '' : await this.guardarComprovante(quem, wamid, leitura.comprovante, arquivo.buffer, tipo);
+      if (id !== null) await this.falar(quem.telefone, await this.pelaConversa.comprovante(pessoa, leitura.comprovante, id));
+      return true;
+    }
     const achado = await this.fornecedorDe(quem.tenantId, leitura.cnpj, leitura.beneficiario);
     // MIS-F-06: com o CNPJ lido diferente do cadastrado, o fornecedor achado pelo nome NÃO é ligado ao documento.
     const fornecedor = achado && achado.como !== 'cnpj_diferente' ? achado.id : null;
@@ -318,19 +346,26 @@ export class MisterDocumentosService implements OnModuleInit {
     const fotoRef =
       decisao.acao === 'perguntar' || decisao.acao === 'confirmar' || decisao.acao === 'lancar' ? await this.guardarFoto(quem.tenantId, arquivo.buffer, tipo) : null;
     // Para a conferência de quem recebe: o Pix como a foto trouxe (também o que está em outro nome) e se a mensagem é de outra pessoa.
-    const mais = this.conferidas ? { ...pixLidoParaGuardar(leitura.pix), ...(midia.encaminhada ? { encaminhada: true } : {}) } : undefined;
+    const mais = this.conferidas
+      ? { ...pixLidoParaGuardar(leitura.pix), ...(midia.encaminhada ? { encaminhada: true } : {}), ...(leitura.avisoDeCorte ? { avisoDeCorte: leitura.avisoDeCorte } : {}) }
+      : undefined;
     // Com ela ligada, a foto não lança nem pergunta "Lanço?": a conta entra (se tudo confere), espera na tela ou fica segurada.
     if (this.conferidas && (decisao.acao === 'confirmar' || decisao.acao === 'lancar')) {
       const id = await this.registrar(quem, wamid, {
         tipo: decisao.dados.tipo, situacao: 'confirmar', motivo: decisao.acao === 'lancar' ? 'sozinho' : decisao.porque, dados: decisao.dados, fornecedorId: fornecedor, fotoRef, mais,
       });
-      if (id) await this.falar(quem.telefone, await this.respostaDaConta(quem, id));
+      if (id) await this.falar(quem.telefone, (await this.conferirEResponder(pessoa, id)).resposta);
       else await this.descartarFoto(fotoRef);
       return true;
     }
 
     switch (decisao.acao) {
       case 'nota':
+        if (quem.nivel !== 'presidente') {
+          await this.descartarFoto(fotoRef);
+          await this.falar(quem.telefone, { texto: NOTA_E_COM_O_PRESIDENTE });
+          return true;
+        }
         // M3b: com as notas ligadas, a leitura dos itens e a conversa (sempre pergunta antes de lançar).
         if (this.notas?.ligadas()) {
           return (await this.notas.receber(quem, wamid, bloco, this.modelo(), () => this.guardarFoto(quem.tenantId, arquivo.buffer, tipo))) ?? true;
@@ -382,27 +417,61 @@ export class MisterDocumentosService implements OnModuleInit {
     }
   }
 
+  /** O comprovante fica guardado com a foto: é a prova da baixa e, se o dinheiro foi para outro, a do pedido no banco. Nulo = já tinha sido lido. */
+  private async guardarComprovante(quem: QuemMandou, wamid: string | null, lido: ComprovanteLido, imagem: Buffer, tipo: string): Promise<string | null> {
+    const fotoRef = await this.guardarFoto(quem.tenantId, imagem, tipo);
+    const id = await this.registrar(quem, wamid, { tipo: 'outro', situacao: 'recusado', motivo: 'comprovante', fotoRef, mais: { comprovante: lido } });
+    if (!id) await this.descartarFoto(fotoRef);
+    return id;
+  }
+
   /**
-   * O que a conferência de quem recebe fez com este documento, para dizer à pessoa. Só a conta que entrou tem "Desfazer" e "Ver o PDF"; a
-   * que espera a conferência ainda aceita outra foto; a segurada não tem botão: o que a resolve está na tela, com o PIN.
+   * O que a conferência de quem recebe fez com este documento, para dizer à pessoa. Só a conta que entrou tem "Desfazer" e "Ver o PDF"; os
+   * botões da segurada e da que falta conferir são do `MisterContasService`, por quem recebe.
    */
-  private async respostaDaConta(p: { tenantId: string; colaboradorId: string }, documentoId: string): Promise<Resposta> {
+  private async conferirEResponder(p: PessoaDoMister, documentoId: string, naTela = false): Promise<{ resposta: Resposta; como: RespostaDaCobranca['como'] | 'falhou' }> {
     try {
-      const r = await this.contas!.conferirODocumento(
-        { tenantId: p.tenantId, colaboradorId: p.colaboradorId },
-        documentoId,
-        uuidDeChave('criar-titulo', p.tenantId, chaveDoDocumento(documentoId)),
-      );
-      if (r.como === 'respondido') return { texto: FRASES_DO_DOCUMENTO.jaRespondido };
+      const r = await this.contas!.conferirODocumento(p, documentoId, uuidDeChave('criar-titulo', p.tenantId, chaveDoDocumento(documentoId)));
+      if (r.como === 'respondido') return { como: r.como, resposta: { texto: FRASES_DO_DOCUMENTO.jaRespondido } };
       if (r.como === 'lancada') {
         await this.auditar(p.tenantId, p.colaboradorId, 'mister_documento_lancado', documentoId, { titulo: r.tituloId, valor: (r.valorCentavos ?? 0) / 100 });
-        return { texto: r.texto, botoes: botoesDoLancado(documentoId) };
+        return { como: r.como, resposta: { texto: r.texto, botoes: botoesDoLancado(documentoId) } };
       }
-      return r.como === 'conferir' && r.dele ? { texto: r.texto, botoes: [botao('outra', documentoId, 'Mandar outra foto')] } : { texto: r.texto };
+      if (this.pelaConversa) return { como: r.como, resposta: await this.pelaConversa.responder(p, r, documentoId, naTela) };
+      return { como: r.como, resposta: r.como === 'conferir' && r.dele ? { texto: r.texto, botoes: [botao('outra', documentoId, 'Mandar outra foto')] } : { texto: r.texto } };
     } catch (e: any) {
       this.logger.error(`documento ${documentoId}: a conferência de quem recebe falhou — ${semOsDados(e)}`);
-      return { texto: NAO_CONFERI, botoes: [botao('lancar', documentoId, 'Tentar de novo')] };
+      return { como: 'falhou', resposta: { texto: NAO_CONFERI, botoes: [botao('lancar', documentoId, 'Tentar de novo')] } };
     }
+  }
+
+  /**
+   * A cobrança que chegou ESCRITA (a mensagem colada ou encaminhada): entra pelo mesmo caminho da foto, sempre como dado de outra pessoa, e
+   * nunca vira conta sozinha. A mesma mensagem, mostrada de novo, cai no mesmo documento.
+   */
+  async cobrancaPorMensagem(
+    p: PessoaDoMister,
+    c: { lojaId: string | null; escrito: string; codigos: CodigosDoTexto; beneficiario: string | null; valorCentavos: number | null; vencimento: string | null; naTela: boolean },
+  ): Promise<{ resposta: Resposta; como: RespostaDaCobranca['como'] | 'falhou'; documentoId: string }> {
+    const { boleto, pix, cnpj } = c.codigos;
+    const marca = createHash('sha256').update([p.tenantId, p.colaboradorId, c.escrito.replace(/\s+/g, ' ').trim()].join('|')).digest('hex');
+    const wamid = `msg:${marca.slice(0, 40)}`;
+    const achado = await this.fornecedorDe(p.tenantId, cnpj, c.beneficiario);
+    const dados: DadosDoLancamento = {
+      tipo: boleto && !boleto.codigoDeBarras.startsWith('8') ? 'boleto' : 'conta',
+      valorCentavos: c.valorCentavos,
+      vencimento: c.vencimento,
+      beneficiario: c.beneficiario,
+      cnpj,
+      boleto,
+      origem: { valor: c.valorCentavos == null ? null : boleto?.valorCentavos || pix?.valorCentavos ? 'codigo' : 'ia', vencimento: c.vencimento == null ? null : boleto?.vencimento ? 'codigo' : 'ia' },
+    };
+    const novo = await this.registrar({ tenantId: p.tenantId, colaboradorId: p.colaboradorId, unidadeId: c.lojaId, telefone: null }, wamid, {
+      tipo: dados.tipo, situacao: 'confirmar', motivo: 'por_mensagem', dados, fornecedorId: achado && achado.como !== 'cnpj_diferente' ? achado.id : null,
+      mais: { ...pixLidoParaGuardar(pix?.copiaECola), encaminhada: true },
+    });
+    const documentoId = novo ?? String(linhas(await this.db.execute(sql`select id::text as id from mister_documento where wamid = ${wamid} and tenant_id = ${p.tenantId}::uuid`))[0]?.id ?? '');
+    return { ...(await this.conferirEResponder(p, documentoId, c.naTela)), documentoId };
   }
 
   // ───────────────────────────── os botões ──────────────────────────
@@ -429,7 +498,9 @@ export class MisterDocumentosService implements OnModuleInit {
     const d = await this.documentoDoBotao(b.documentoId, empresas);
     if (!d) return false;
     const v = quem.vinculos.find((x) => x.tenantId === d.tenantId)!;
-    if (v.nivel !== 'presidente') {
+    // Do gerente, só o "Tentar de novo" da conta que ele mesmo mandou.
+    const pessoa = v.nivel === 'presidente' || (b.acao === 'lancar' && d.tipo !== 'nota' && d.colaboradorId === v.colaboradorId) ? await this.pessoaDasContas(v, v.nivel) : null;
+    if (!pessoa) {
       await this.falar(quem.telefone, { texto: FRASES_DO_DOCUMENTO.soPresidente });
       return true;
     }
@@ -476,7 +547,7 @@ export class MisterDocumentosService implements OnModuleInit {
       }
       // O "Lançar" de uma mensagem de antes, ou o "Tentar de novo": com a conferência ligada, quem recebe se confere primeiro.
       if (this.conferidas) {
-        await this.falar(quem.telefone, await this.respostaDaConta({ tenantId: d.tenantId, colaboradorId: v.colaboradorId }, d.id));
+        await this.falar(quem.telefone, (await this.conferirEResponder(pessoa, d.id, !quem.wamid)).resposta);
         return true;
       }
       const titulo = await this.lancar(d.id, d.tenantId, v.colaboradorId, d.unidadeId ?? null);
@@ -594,8 +665,9 @@ export class MisterDocumentosService implements OnModuleInit {
         },
       };
     }
-    // Com a conferência ligada, completar o documento já o põe em "A conferir": só quem ainda é o presidente.
-    if (this.conferidas && e.nivel !== 'presidente') return recusa(FRASES_DO_DOCUMENTO.soPresidente);
+    // Com a conferência ligada, completar o documento já o põe em "A conferir": só quem manda conta, com o acesso de agora.
+    const pessoa = this.conferidas ? await this.pessoaDasContas(e, e.nivel) : null;
+    if (this.conferidas && !pessoa) return recusa(FRASES_DO_DOCUMENTO.soPresidente);
     const dito = lerInformado(en, hojeISO());
     if ('erro' in dito) return recusa(dito.erro);
     const valor = dito.valorCentavos ?? (d.valorCentavos != null ? Number(d.valorCentavos) : null);
@@ -629,7 +701,7 @@ export class MisterDocumentosService implements OnModuleInit {
         dados: { gravado: true, feito, falta: resta, lancado: false, siga: 'Diga em uma frase o que foi gravado e peça o que ainda falta, do jeito da conversa. Nada foi lançado.' },
       };
     }
-    if (this.conferidas)
+    if (pessoa)
       return {
         ok: true,
         dados: {
@@ -638,7 +710,7 @@ export class MisterDocumentosService implements OnModuleInit {
           lancado: false,
           siga: 'Diga em uma frase o que foi gravado. O resultado da conferência de quem recebe sai sozinho logo depois da sua resposta: não repita nem pergunte. Nada foi lançado.',
         },
-        mensagens: [{ ...(await this.respostaDaConta({ tenantId: e.tenantId, colaboradorId: e.colaboradorId }, d.id)), chave: `documento:${d.id}` }],
+        mensagens: [{ ...(await this.conferirEResponder(pessoa, d.id, e.naTela === true)).resposta, chave: `documento:${d.id}` }],
       };
     const dados: DadosDoLancamento = {
       tipo: d.tipo === 'conta' ? 'conta' : 'boleto',
@@ -998,7 +1070,7 @@ export class MisterDocumentosService implements OnModuleInit {
   protected async documentoDoBotao(documentoId: string, empresas: string[], atual: string | null = null): Promise<any | null> {
     const [d] = linhas(
       await this.db.execute(sql`
-        select id::text as id, tenant_id::text as "tenantId", unidade_id::text as "unidadeId", situacao, tipo, titulo_id::text as "tituloId",
+        select id::text as id, tenant_id::text as "tenantId", unidade_id::text as "unidadeId", colaborador_id::text as "colaboradorId", situacao, tipo, titulo_id::text as "tituloId",
                dados->'nota'->>'especie' as especie, dados->'nota'->>'comoLancar' as "comoLancar",
                dados->'nota'->'pedido'->>'resposta' = 'receber' as "peloPedido"
           from mister_documento
@@ -1109,9 +1181,9 @@ export class MisterDocumentosService implements OnModuleInit {
 
   /** Grava o documento (uma vez por foto). Devolve o id, ou null quando a mesma foto já tinha sido lida. */
   private async registrar(
-    quem: QuemMandou,
+    quem: Pick<QuemMandou, 'tenantId' | 'colaboradorId' | 'unidadeId'> & { telefone: string | null },
     wamid: string | null,
-    // `mais` = o que só a conferência de quem recebe usa (o Pix como a foto trouxe, a mensagem encaminhada).
+    // `mais` = o que só a conferência de quem recebe usa (o Pix como a foto trouxe, a mensagem encaminhada, o aviso de corte, o comprovante).
     r: { tipo: string; situacao: string; motivo: string; dados?: DadosDoLancamento; fornecedorId?: string | null; fotoRef?: string | null; mais?: Record<string, unknown> },
   ): Promise<string | null> {
     const d = r.dados;
@@ -1119,10 +1191,14 @@ export class MisterDocumentosService implements OnModuleInit {
       await this.db.execute(sql`
         insert into mister_documento (tenant_id, unidade_id, colaborador_id, telefone_final, wamid, tipo, situacao, motivo,
                                       valor_centavos, vencimento, beneficiario, fornecedor_id, linha_digitavel, codigo_barras, dados)
-        values (${quem.tenantId}::uuid, ${quem.unidadeId}::uuid, ${quem.colaboradorId}::uuid, ${quem.telefone.slice(-4)}, ${wamid},
+        values (${quem.tenantId}::uuid, ${quem.unidadeId}::uuid, ${quem.colaboradorId}::uuid, ${quem.telefone?.slice(-4) ?? null}, ${wamid},
                 ${r.tipo}, ${r.situacao}, ${r.motivo}, ${d?.valorCentavos ?? null}, ${d?.vencimento ?? null}::date, ${d?.beneficiario ?? null},
                 ${r.fornecedorId ?? null}::uuid, ${d?.boleto?.linhaDigitavel ?? null}, ${d?.boleto?.codigoDeBarras ?? null},
-                ${JSON.stringify(d ? { origem: d.origem, vencimento: d.vencimento, cnpj: d.cnpj, ...(d.pix ? { pix: d.pix } : {}), ...(r.fotoRef ? { fotoRef: r.fotoRef } : {}), ...(r.mais ?? {}) } : {})}::jsonb)
+                ${JSON.stringify({
+                  ...(d ? { origem: d.origem, vencimento: d.vencimento, cnpj: d.cnpj, ...(d.pix ? { pix: d.pix } : {}) } : {}),
+                  ...(r.fotoRef ? { fotoRef: r.fotoRef } : {}),
+                  ...(r.mais ?? {}),
+                })}::jsonb)
         on conflict (wamid) where wamid is not null do nothing
         returning id::text as id`),
     );

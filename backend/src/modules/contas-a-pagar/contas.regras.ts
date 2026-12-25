@@ -46,16 +46,16 @@ export function situacaoDaConta(base: Base, vencimento: string | null, hoje: str
 
 // ─────────────────────────────── quem faz o quê ───────────────────────────────
 
-export const ACOES = ['descartar', 'liberar', 'lancar', 'desfazer_lancamento', 'ja_paguei', 'baixa_com_pin', 'baixa_pelo_extrato', 'desfazer_ja_paguei', 'desfazer_baixa'] as const;
+export const ACOES = ['descartar', 'liberar', 'lancar', 'desfazer_lancamento', 'ja_paguei', 'baixa_com_pin', 'baixa_pelo_extrato', 'desfazer_ja_paguei', 'desfazer_baixa', 'avisar_presidente'] as const;
 export type Acao = (typeof ACOES)[number];
 
 /**
  * O que ESTA pessoa pode fazer com a conta agora — a mesma régua na gaveta (que botões aparecem) e em cada escrita (que pedido passa).
- * O presidente faz tudo (CB-3, CB-6); o gerente só lança o que está a conferir (CB-4). Com baixa, o lançamento só sai depois de a
- * baixa ser desfeita.
+ * O presidente faz tudo (CB-3, CB-6); o gerente só lança o que está a conferir (CB-4) e pede ao presidente que olhe a segurada. Com
+ * baixa, o lançamento só sai depois de a baixa ser desfeita.
  */
 export function acoesDaConta(c: { base: Base | 'fora'; temBaixa: boolean; achadaNoExtrato?: boolean }, perfil: string): Acao[] {
-  if (perfil === 'gerente') return c.base === 'conferir' ? ['lancar'] : [];
+  if (perfil === 'gerente') return c.base === 'conferir' ? ['lancar'] : c.base === 'segurada' ? ['avisar_presidente'] : [];
   if (perfil !== 'presidente') return [];
   const desfazerBaixa: Acao[] = c.temBaixa ? ['desfazer_baixa'] : [];
   const daBaixa: Acao[] = c.achadaNoExtrato ? ['baixa_com_pin', 'baixa_pelo_extrato'] : ['baixa_com_pin'];
@@ -314,7 +314,8 @@ export function tipoPeloSegmento(segmento: number | null | undefined, textos: re
 export const EXTRATO_ANTES = 3;
 export const EXTRATO_DEPOIS = 10;
 
-export interface ContaParaOExtrato { id: string; lojaId: string | null; centavos: number; de: string; ate: string; perto: string; nomes: readonly (string | null)[] }
+/** `naoSao` = as linhas que a pessoa já disse, no aviso do Mister, que não são o pagamento desta conta. */
+export interface ContaParaOExtrato { id: string; lojaId: string | null; centavos: number; de: string; ate: string; perto: string; nomes: readonly (string | null)[]; naoSao?: readonly string[] }
 export interface LinhaDoExtrato { id: string; lojaId: string | null; centavos: number; data: string; descricao: string }
 
 const palavras = (v: unknown): string[] => normalizarNome(v).split(' ').filter((p) => p.length >= 4);
@@ -336,7 +337,7 @@ export function acharNoExtrato(contas: readonly ContaParaOExtrato[], extrato: re
   for (const conta of contas) {
     const dela = new Set(conta.nomes.flatMap(palavras));
     for (const linha of porValor.get(`${conta.lojaId}|${conta.centavos}`) ?? []) {
-      if (linha.data < conta.de || linha.data > conta.ate) continue;
+      if (linha.data < conta.de || linha.data > conta.ate || conta.naoSao?.includes(linha.id)) continue;
       pares.push({ conta, linha, nome: palavras(linha.descricao).some((p) => dela.has(p)), dias: Math.abs(diasEntre(conta.perto, linha.data)) });
     }
   }

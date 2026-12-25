@@ -66,6 +66,7 @@ import { PROCEDIMENTO_DO_PLANO, RESULTADO_DO_PLANO_TROCADO, TEXTOS_DO_PLANO, bot
 import { BOTOES_DO_PEDIDO, PROCEDIMENTO_DO_PEDIDO, TEXTOS_DO_PEDIDO, quemPediu, resumoGuardado } from './mister-pedido';
 import { PROCEDIMENTO_DA_TAREFA, apresentacaoDaTarefa } from './mister-tarefas';
 import { PROCEDIMENTO_DE_PUBLICAR, PROCEDIMENTOS_DA_ESCALA, apresentacaoDaEscala, ehDaEscala } from './mister-escala';
+import { PROCEDIMENTO_DE_LANCAR, apresentacaoDasContas, ehDasContas, nomeDoPedido } from './mister-contas';
 import { TEXTOS_DO_PIN_FALADO, pinFaladoLigado } from './mister-pin-falado';
 import { IaEmpresaService } from '../ia/ia-empresa.service';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
@@ -215,6 +216,12 @@ export class MisterPropostasService implements OnModuleInit {
   private escala: ((p: { id: string; tenantId: string; procedimento: string; nivel?: string | null; parametros: any; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string }>) | null = null;
   registrarEscala(f: (p: { id: string; tenantId: string; procedimento: string; nivel?: string | null; parametros: any; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string }>): void {
     this.escala = f;
+  }
+
+  // As contas a pagar conferidas (fase C3): lançar, liberar e dar baixa, sempre com o PIN, moram no `MisterContasService`.
+  private contas: ((p: { id: string; tenantId: string; procedimento: string; nivel?: string | null; parametros: any; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string }>) | null = null;
+  registrarContas(f: (p: { id: string; tenantId: string; procedimento: string; nivel?: string | null; parametros: any; autorizadaPor: string | null }) => Promise<{ feita: boolean; texto: string }>): void {
+    this.contas = f;
   }
 
   /**
@@ -473,8 +480,8 @@ export class MisterPropostasService implements OnModuleInit {
     // Versão 10, C6b: o "Pedir ao presidente" também é de quem pediu (o gerente).
     const doPedido = p.procedimento === PROCEDIMENTO_DO_PEDIDO;
     // C4: a tarefa pelo mapa também é de quem pediu.
-    // E5: a escala também — as regras e a publicação são de quem pediu.
-    const acao = ehAcaoDoMister(p.procedimento) || plano || doPedido || p.procedimento === PROCEDIMENTO_DA_TAREFA || ehDaEscala(p.procedimento);
+    // E5: a escala também — as regras e a publicação são de quem pediu. As contas a pagar, igual.
+    const acao = ehAcaoDoMister(p.procedimento) || plano || doPedido || p.procedimento === PROCEDIMENTO_DA_TAREFA || ehDaEscala(p.procedimento) || ehDasContas(p.procedimento);
     if (acao && v.colaboradorId !== String(p.parametros?.colaboradorId ?? '')) {
       await this.falar(quem.telefone, TEXTOS_DAS_ACOES.naoDisponivel);
       return true;
@@ -648,6 +655,18 @@ export class MisterPropostasService implements OnModuleInit {
       } catch (e: any) {
         this.logger.error(`a escala da proposta ${p.id} falhou — ${e?.message ?? e}`, e?.stack);
         return this.concluir(p, false, 'não deu agora no Regem. Nada foi confirmado: confira em Escalas.');
+      }
+    }
+    // C3: lançar, liberar e dar baixa numa conta a pagar, pelos serviços da tela, como a pessoa.
+    if (ehDasContas(p.procedimento)) {
+      if (!this.contas) return this.concluir(p, false, 'as contas a pagar pelo Mister não estão disponíveis agora. Nada foi feito.');
+      try {
+        const r = await this.contas(p);
+        return this.concluir(p, r.feita, r.texto);
+      } catch (e: any) {
+        // Sem a mensagem do erro: a do banco traz a consulta e os dados da conta.
+        this.logger.error(`a conta da proposta ${p.id} falhou — ${e?.code ?? e?.cause?.code ?? e?.name ?? 'erro'}`);
+        return this.concluir(p, false, 'não deu agora no Regem. Nada foi confirmado: confira em Financeiro › Contas a pagar.');
       }
     }
     // Versão 10, C6b: o toque do gerente em "Pedir ao presidente" — a proposta da ação nasce para o presidente e vai a ele.
@@ -956,6 +975,7 @@ export class MisterPropostasService implements OnModuleInit {
       if (!quem?.telefone) continue;
       let oQue = `para ${(PROCEDIMENTOS as Record<string, { nome: string } | undefined>)[v.procedimento]?.nome ?? 'um procedimento'}`;
       if (v.procedimento === 'cancelar_pedido') oQue = TEXTOS_DO_CANCELAMENTO.doCancelamento((await this.lerPedido(v.tenantId, v.parametros?.pedidoId))?.nome ?? '');
+      if (ehDasContas(v.procedimento)) oQue = nomeDoPedido(v.parametros ?? {});
       await this.falar(quem.telefone, TEXTOS_DO_LINK.vencida(oQue.trim(), horaNoFuso(new Date(v.venceEm))));
     }
     return vencidas.length;
@@ -1087,6 +1107,7 @@ export class MisterPropostasService implements OnModuleInit {
     // C4 Onda 1: a tarefa de PIN pelo mapa mostra o "Vou fazer" montado pelo Regem.
     if (p.procedimento === PROCEDIMENTO_DA_TAREFA && p.parametros?.resumo) apresentacao = apresentacaoDaTarefa(p.parametros);
     if (p.procedimento === PROCEDIMENTO_DE_PUBLICAR) apresentacao = apresentacaoDaEscala(p.parametros ?? {});
+    if (ehDasContas(p.procedimento)) apresentacao = apresentacaoDasContas(p.procedimento, p.parametros ?? {});
     return apresentacao;
   }
 
@@ -1122,7 +1143,7 @@ export class MisterPropostasService implements OnModuleInit {
       empresa: String(p.empresa ?? ''),
       ...apresentacao,
       pin: await pinDaPagina(this.db, p.tenantId, p.linkPara, por),
-      pedidoPor: `Pedido pelo Mister às ${horaNoFuso(new Date(p.criadaEm))}, para ${nome}${p.procedimento === 'abrir_sessao' || p.procedimento === PROCEDIMENTO_DA_TAREFA || ehDaEscala(p.procedimento) || ehAcaoDoMister(p.procedimento) ? '' : ' (presidente)'}.`,
+      pedidoPor: `Pedido pelo Mister às ${horaNoFuso(new Date(p.criadaEm))}, para ${nome}${p.procedimento === 'abrir_sessao' || p.procedimento === PROCEDIMENTO_DA_TAREFA || p.procedimento === PROCEDIMENTO_DE_LANCAR || ehDaEscala(p.procedimento) || ehAcaoDoMister(p.procedimento) ? '' : ' (presidente)'}.`,
       valeAte: new Date(p.venceEm).toISOString(),
       valeAteHora: horaNoFuso(new Date(p.venceEm)),
       restam: tentativasQueRestam(p.pinErros),
@@ -1545,7 +1566,8 @@ export class MisterPropostasService implements OnModuleInit {
 /** Os procedimentos de PIN que o gerente autoriza, com o PIN dele: a sessão e as ações de PIN que ele mesmo pediu. */
 // C4 Onda 1: a tarefa de PIN pelo mapa (o gerente pode pedir; a API confere o perfil dele de novo na escrita).
 // E5: publicar a escala, com o PIN do gerente (EC-8), só na loja dele — a execução confere a loja de novo.
-const PROCEDIMENTOS_DO_GERENTE: readonly string[] = ['abrir_sessao', 'ligar_pin_falado', PROCEDIMENTO_DA_TAREFA, PROCEDIMENTO_DE_PUBLICAR, ...ACOES_DE_PIN];
+// C3: lançar uma conta que o Regem conferiu, na loja dele (CB-4); liberar e dar baixa são só do presidente.
+const PROCEDIMENTOS_DO_GERENTE: readonly string[] = ['abrir_sessao', 'ligar_pin_falado', PROCEDIMENTO_DA_TAREFA, PROCEDIMENTO_DE_PUBLICAR, PROCEDIMENTO_DE_LANCAR, ...ACOES_DE_PIN];
 /** ERR-644: a autorização que ficou parada (reinício, deploy) além disto não executa — a pessoa pede de novo. */
 const EXECUCAO_PARADA_MAX_MIN = 10;
 /** MIS-D-05 (ERR-655): a execução parada há mais que isto (acima dos 10 min da régua e de qualquer chamada normal) fecha como "não deu". */

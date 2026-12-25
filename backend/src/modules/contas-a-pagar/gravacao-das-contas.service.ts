@@ -34,7 +34,8 @@ type Coluna =
   | 'codigo_barras' | 'linha_digitavel' | 'banco' | 'recebe_nome' | 'recebe_cnpj' | 'recebe_documento' | 'recebe_pix_tipo' | 'recebe_pix' | 'recebe_pix_mascara' | 'recebe_pix_nome'
   | 'fornecedor_id' | 'achado_por' | 'quem_cobra_id' | 'todo_mes_id' | 'porque' | 'motivos' | 'comparacao' | 'conferida_em' | 'documento_id' | 'titulo_id' | 'foto_ref'
   | 'mandada_por' | 'mandada_por_nome' | 'mandada_perfil' | 'mandada_em' | 'lancada_como' | 'lancada_por' | 'lancada_por_nome' | 'lancada_em'
-  | 'liberada_por' | 'liberada_por_nome' | 'liberada_em' | 'liberada_motivo' | 'liberada_liguei' | 'saiu_por' | 'saiu_por_nome' | 'saiu_em' | 'saiu_motivo';
+  | 'liberada_por' | 'liberada_por_nome' | 'liberada_em' | 'liberada_motivo' | 'liberada_liguei' | 'saiu_por' | 'saiu_por_nome' | 'saiu_em' | 'saiu_motivo'
+  | 'corte_aviso_em' | 'corte_recebido_em' | 'corte_a_partir_de' | 'corte_ultimo_dia';
 export type Campos = Partial<Record<Coluna, SQL>>;
 
 /** O que fica para depois de confirmar a transação (a auditoria). */

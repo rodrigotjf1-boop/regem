@@ -274,13 +274,12 @@ export class ContasLeituraService {
   }
 
   /** As contas de todo mês que já deviam ter chegado e não chegaram (CB-8), nestas lojas. O Mister pergunta por elas a partir daqui. */
-  async faltando(tenantId: string, lojas: readonly Loja[]): Promise<ContaFaltando[]> {
+  async faltando(tenantId: string, lojas: readonly Loja[], agora: Date = new Date()): Promise<ContaFaltando[]> {
     const mensais = await this.deTodoMes(tenantId, lojas.map((l) => l.id));
     if (!mensais.length) return [];
     const [ajuste] = linhas(await this.db.execute(sql`select ligada_em from conta_pagar_ajuste where tenant_id = ${tenantId}::uuid`));
     if (!ajuste) return [];
     const { dias, repetem } = await this.chegadasDeTodoMes(tenantId, lojas, mensais);
-    const agora = new Date();
     const faltam: ContaFaltando[] = [];
     for (const loja of lojas) {
       const noDia = (v: string | Date) => dataNoFusoDaLoja(new Date(v), loja.fuso);

@@ -1246,14 +1246,17 @@ export class MisterNotasService implements OnModuleInit {
    */
   async ferramentaDoDocumento(e: EscopoDoMister, en: Record<string, unknown>): Promise<ResultadoDaFerramenta> {
     const recusa = (erro: string): ResultadoDaFerramenta => ({ ok: false, dados: { erro } });
-    if (e.nivel !== 'presidente') return recusa('Mexer em nota por foto, por enquanto, é só com o presidente.');
-    if (e.pinPendente) return recusa('O documento espera o PIN: o link para confirmar vai logo depois desta resposta. Diga isso em uma frase.');
     // 24/11 (o caso real): a IA chamou sem a ação, a recusa "acao precisa ser…" voltou e ela disse à pessoa que a leitura "não está
     // disponível". Chamada vazia é "ver": é o que a IA quer quando não diz.
     const acao = en.acao === undefined || en.acao === null || en.acao === '' ? 'ver' : en.acao;
+    const SEM_CONTA_ESPERANDO = 'Não há boleto nem conta esperando o valor ou o vencimento desta pessoa. Se ela quiser lançar, peça a foto.';
+    // Contas a pagar conferidas (C3): o gerente vê e completa a conta da foto DELE; a nota do fornecedor segue só do presidente.
+    if (e.nivel !== 'presidente' && this.contas?.ligada() && !e.pinPendente && (acao === 'ver' || acao === 'informar'))
+      return (await this.boleto?.(e, acao, en)) ?? recusa(SEM_CONTA_ESPERANDO);
+    if (e.nivel !== 'presidente') return recusa('Mexer em nota por foto, por enquanto, é só com o presidente.');
+    if (e.pinPendente) return recusa('O documento espera o PIN: o link para confirmar vai logo depois desta resposta. Diga isso em uma frase.');
     // Versão 10, C1a: o valor e o vencimento do boleto ou da conta que esperam (o serviço dos documentos).
-    if (acao === 'informar')
-      return (await this.boleto?.(e, 'informar', en)) ?? recusa('Não há boleto nem conta esperando o valor ou o vencimento desta pessoa. Se ela quiser lançar, peça a foto.');
+    if (acao === 'informar') return (await this.boleto?.(e, 'informar', en)) ?? recusa(SEM_CONTA_ESPERANDO);
     if (!this.ligadas()) return (acao === 'ver' && (await this.boleto?.(e, 'ver', en))) || recusa('A leitura de nota por foto não está ligada neste servidor.');
     const SEM_DOCUMENTO = `Não há cupom, nota nem boleto em aberto desta pessoa nas últimas ${DOCUMENTO_ABERTO_H} horas. Se ela quiser lançar, peça a foto.`;
     const aberto = sql`tenant_id = ${e.tenantId}::uuid and colaborador_id = ${e.colaboradorId}::uuid and tipo = 'nota' and situacao in ('falta', 'confirmar')

@@ -13,6 +13,7 @@ import { CLOUD_ONLY } from '../../common/cloud-only.decorator';
 import { contasConferidasLigada, exigirContaConferida, RECUSAS_DA_CONTA } from '../../common/contas-conferidas';
 import { ACOES, ACOES_DO_MISTER, sigaDaAcao } from '../mister/mister-acoes';
 import { FERRAMENTAS } from '../mister/mister-agente.regras';
+import { apresentacaoDasContas, PROCEDIMENTO_DA_BAIXA, PROCEDIMENTO_DE_LANCAR, PROCEDIMENTO_DE_LIBERAR } from '../mister/mister-contas';
 import { MisterDocumentosService } from '../mister/mister-documentos.service';
 import { MisterNotasService } from '../mister/mister-notas.service';
 import { MAPA_DO_REGEM } from '../mister/mapa/mapa-do-regem';
@@ -35,8 +36,8 @@ const AQUI = resolve(__dirname);
 const curto = (arq: string) => relative(SRC, arq).replace(/\\/g, '/');
 
 /** O que a rota faz. Não existe a opção "paga": se um dia precisar, a decisão é do dono, e não deste arquivo. */
-type Efeito = 'lê' | 'ajusta um cadastro' | 'lança na lista' | 'tira da lista' | 'anota que a pessoa já pagou' | 'registra um pagamento já feito' | 'desfaz um registro';
-type Rota = { rota: string; efeito: Efeito; quem: 'presidente' | 'presidente e gerente' };
+type Efeito = 'lê' | 'ajusta um cadastro' | 'lança na lista' | 'tira da lista' | 'anota que a pessoa já pagou' | 'registra um pagamento já feito' | 'desfaz um registro' | 'avisa o presidente';
+type Rota = { rota: string; efeito: Efeito; quem: 'presidente' | 'presidente e gerente' | 'gerente' };
 
 const ROTAS: Rota[] = [
   { rota: 'GET /contas-a-pagar', efeito: 'lê', quem: 'presidente e gerente' },
@@ -45,6 +46,7 @@ const ROTAS: Rota[] = [
   { rota: 'GET /contas-a-pagar/pin', efeito: 'lê', quem: 'presidente e gerente' },
   { rota: 'GET /contas-a-pagar/:id', efeito: 'lê', quem: 'presidente e gerente' },
   { rota: 'POST /contas-a-pagar/:id/abrir-foto', efeito: 'lê', quem: 'presidente e gerente' },
+  { rota: 'POST /contas-a-pagar/:id/avisar-presidente', efeito: 'avisa o presidente', quem: 'gerente' },
   { rota: 'GET /contas-a-pagar/quem-cobra', efeito: 'lê', quem: 'presidente' },
   { rota: 'POST /contas-a-pagar/quem-cobra', efeito: 'ajusta um cadastro', quem: 'presidente' },
   { rota: 'PUT /contas-a-pagar/quem-cobra/:id', efeito: 'ajusta um cadastro', quem: 'presidente' },
@@ -65,6 +67,7 @@ const ROTAS: Rota[] = [
   { rota: 'GET /fornecedores/:id/recebe', efeito: 'lê', quem: 'presidente e gerente' },
   { rota: 'PUT /fornecedores/:id/recebe', efeito: 'ajusta um cadastro', quem: 'presidente' },
   { rota: 'PUT /fornecedores/:id/contato', efeito: 'ajusta um cadastro', quem: 'presidente e gerente' },
+  { rota: 'POST /fornecedores/:id/avisar-presidente', efeito: 'avisa o presidente', quem: 'gerente' },
 ];
 
 const CONTROLADORES = [ContasAPagarController, FornecedorRecebeController];
@@ -211,11 +214,18 @@ describe('nada aqui paga (portão da AG8)', () => {
       const gravam = NOSSOS.filter((a) => /insert\s+into\s+(lancamento_caixa|titulo_financeiro)|update\s+lancamento_caixa|delete\s+from|set\s+status\s*=\s*'pago'/i.test(ler(a).texto)).map(curto);
       expect(gravam).toEqual([]);
     });
+
+    it('as portas que recebem o PIN já conferido são só do Mister, que o confere na proposta: nenhuma rota chega a elas', () => {
+      const PORTA_SEM_PIN = /\.(lancarAMao|lancar|liberar|baixa)ComOPinConferido\s*\(/;
+      const todos = (pasta: string): string[] =>
+        readdirSync(pasta, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? todos(join(pasta, d.name)) : d.name.endsWith('.ts') && !d.name.endsWith('spec.ts') ? [join(pasta, d.name)] : []));
+      expect(todos(join(SRC, 'modules')).filter((a) => PORTA_SEM_PIN.test(ler(a).texto)).map(curto).sort()).toEqual(['modules/mister/mister-contas.service.ts']);
+    });
   });
 
   describe('o Mister', () => {
-    it('no mapa do Regem, esta área é da tela: o Mister não lê nem faz nada por ela nesta fase', () => {
-      const daArea = MAPA_DO_REGEM.filter((f) => /\/contas-a-pagar(\/|$)|\/fornecedores\/(\{id\}\/(recebe|contato)|recebe\/pin)$/.test(f.rota));
+    it('no mapa do Regem, esta área é da tela: o Mister não faz nada por estas rotas (as contas têm as ferramentas delas)', () => {
+      const daArea = MAPA_DO_REGEM.filter((f) => /\/contas-a-pagar(\/|$)|\/fornecedores\/(\{id\}\/(recebe|contato|avisar-presidente)|recebe\/pin)$/.test(f.rota));
       expect(daArea.map((f) => f.rota.replace('/api/v1', '').replace(/\{id\}/g, ':id')).sort()).toEqual(ROTAS.map((r) => r.rota).sort());
       expect(daArea.filter((f) => f.marca !== 'tela').map((f) => [f.rota, f.marca])).toEqual([
         ['GET /api/v1/contas-a-pagar/pin', 'interna'],
@@ -228,8 +238,21 @@ describe('nada aqui paga (portão da AG8)', () => {
 
     it('as ferramentas que falam de conta, boleto ou fornecedor são estas, e nenhuma paga', () => {
       const nomes = FERRAMENTAS.map((f) => String(f.name));
-      expect(nomes.filter((n) => /^conta|_conta|boleto|pix|fornecedor|titulo|documento|repasse|extrato/.test(n)).sort()).toEqual(['contas_a_pagar_e_receber', 'corrigir_documento', 'documento_em_andamento']);
+      expect(nomes.filter((n) => /^conta|_conta|boleto|pix|fornecedor|titulo|documento|repasse|extrato|cobranca/.test(n)).sort()).toEqual([
+        'conferir_cobranca', // compara quem recebe com o cadastro
+        'conta_do_fornecedor_mudou', // avisa o presidente; não muda nada
+        'contas_a_pagar_e_receber',
+        'corrigir_documento',
+        'documento_em_andamento',
+        'golpe_na_cobranca', // diz como pedir a devolução; quem pede é a pessoa, no banco
+      ]);
       expect(nomes.filter((n) => /paga(?!r_e_receber)|transfer|pix|remessa/.test(n))).toEqual([]);
+    });
+
+    it('as propostas das contas são três, e a página do PIN diz que nada é pago', () => {
+      const propostas = [PROCEDIMENTO_DE_LANCAR, PROCEDIMENTO_DE_LIBERAR, PROCEDIMENTO_DA_BAIXA];
+      expect(propostas).toEqual(['conta_lancar', 'conta_liberar', 'conta_baixa']);
+      for (const p of propostas) expect([p, apresentacaoDasContas(p, {}).detalhe]).toEqual([p, expect.stringMatching(/Nada é pago/)]);
     });
 
     it('as ações do Financeiro são estas; "marcar uma conta como paga" só registra', () => {
@@ -238,8 +261,8 @@ describe('nada aqui paga (portão da AG8)', () => {
         'informar_custo_campanha', // guarda um número que a pessoa disse
         'informar_folha',
         'informar_saldo',
-        'lancar_conta', // entra na lista (com a chave ligada, o Financeiro recusa: é pela tela)
-        'pagar_conta', // registra a baixa (com a chave ligada, o Financeiro recusa: é pela tela)
+        'lancar_conta', // entra na lista (com a chave ligada, passa pela conferência de quem recebe)
+        'pagar_conta', // registra a baixa de um pagamento já feito (com a chave ligada, só o presidente)
       ]);
       expect(sigaDaAcao('pagar_conta')).toContain('O Regem só registra a baixa: nunca diga que pagou, transferiu ou fez Pix');
     });

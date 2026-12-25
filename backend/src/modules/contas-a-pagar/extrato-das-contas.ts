@@ -38,7 +38,10 @@ export function janelaDaConta(c: ContaAgora, hoje: string): ContaParaOExtrato {
   }, hoje);
 }
 
-/** A linha do extrato que pode ser o pagamento de cada conta. `linhaId` = só esta linha: a baixa confere de novo a que a pessoa viu. */
+/**
+ * A linha do extrato que pode ser o pagamento de cada conta. `linhaId` = só esta linha: a baixa confere de novo a que a pessoa viu. A
+ * linha que a pessoa já disse que não é desta conta ("Não é este") não volta a ser oferecida; a que ela escolheu agora vale.
+ */
 export async function procurarNoExtrato(ex: Executor, tenantId: string, contas: readonly ContaParaOExtrato[], linhaId: string | null = null): Promise<Map<string, LinhaDoExtrato>> {
   const procuram = contas.filter((c) => c.lojaId && c.centavos > 0);
   if (!procuram.length) return new Map();
@@ -53,7 +56,24 @@ export async function procurarNoExtrato(ex: Executor, tenantId: string, contas: 
          and not exists (select 1 from conta_pagar_baixa b where b.tenant_id = l.tenant_id and b.banco_lancamento_id = l.id and b.situacao = 'feita')
        order by l.data, l.id`),
   );
-  return acharNoExtrato(procuram, lidas.map((l) => ({ id: String(l.id), lojaId: l.lojaId ?? null, centavos: Number(l.centavos), data: String(l.data), descricao: String(l.descricao ?? '') })));
+  if (!lidas.length) return new Map();
+  const naoSao = linhaId ? new Map<string, string[]>() : await linhasRecusadas(ex, tenantId, procuram.map((c) => c.id));
+  return acharNoExtrato(
+    procuram.map((c) => (naoSao.has(c.id) ? { ...c, naoSao: naoSao.get(c.id) } : c)),
+    lidas.map((l) => ({ id: String(l.id), lojaId: l.lojaId ?? null, centavos: Number(l.centavos), data: String(l.data), descricao: String(l.descricao ?? '') })),
+  );
+}
+
+/** As linhas do banco que alguém já disse que não são o pagamento de cada conta. O que foi dito fica no que aconteceu com ela. */
+async function linhasRecusadas(ex: Executor, tenantId: string, contas: readonly string[]): Promise<Map<string, string[]>> {
+  const lidas = linhas(
+    await ex.execute(sql`
+      select e.conta_id::text as conta, array_agg(distinct e.detalhe->>'linhaId') as recusadas
+        from conta_pagar_evento e
+       where e.tenant_id = ${tenantId}::uuid and e.conta_id = any(${listaPg(contas)}::uuid[]) and e.acao = 'nao_e_este' and e.detalhe->>'linhaId' is not null
+       group by e.conta_id`),
+  );
+  return new Map(lidas.map((l) => [String(l.conta), (l.recusadas ?? []) as string[]]));
 }
 
 /** Até que dia o extrato de cada loja foi importado. A loja que não está no mapa ainda não tem extrato. */

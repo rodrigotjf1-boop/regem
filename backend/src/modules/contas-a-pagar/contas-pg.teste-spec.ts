@@ -12,9 +12,11 @@ import { hojeISO, somarDias } from '../../common/data';
 import * as schema from '../../db/schema';
 import { FinanceiroService } from '../financeiro/financeiro.service';
 import { FornecedorService } from '../fornecedor/fornecedor.service';
+import { AvisoAoPresidenteService } from './aviso-ao-presidente.service';
 import { ContasAPagarService } from './contas-a-pagar.service';
 import { ContasDeTodoMesService } from './contas-de-todo-mes.service';
 import { ContasLeituraService } from './contas-leitura.service';
+import { ContasParaAvisarService } from './contas-para-avisar.service';
 import { ContasPeloMisterService } from './contas-pelo-mister.service';
 import { FornecedorRecebeService } from './fornecedor-recebe.service';
 import { GravacaoDasContas } from './gravacao-das-contas.service';
@@ -140,6 +142,8 @@ export function montarContas(nome: string, { conexoes = 8 }: { conexoes?: number
   const deTodoMes = new ContasDeTodoMesService(db, leitura, gravacao, auditoria);
   const volta = new VoltaDasContasService(db, gravacao, quemRecebe);
   const peloMister = new ContasPeloMisterService(db, gravacao, quemRecebe, financeiro, auditoria);
+  const aviso = new AvisoAoPresidenteService(db, gravacao);
+  const paraAvisar = new ContasParaAvisarService(db, leitura);
 
   const antes = { edge: process.env.EDGE_MODE, chave: process.env.CONTAS_CONFERIDAS, segredos: process.env.SEGREDOS_CHAVE };
   const empresas: string[] = [];
@@ -163,7 +167,7 @@ export function montarContas(nome: string, { conexoes = 8 }: { conexoes?: number
 
   return {
     SCHEMA, pool, db, q, auditados, auditoria, cidades,
-    financeiro, fornecedores, quemRecebe, gravacao, pin, contas, leitura, recebe, quemCobra, deTodoMes, volta, peloMister,
+    financeiro, fornecedores, quemRecebe, gravacao, pin, contas, leitura, recebe, quemCobra, deTodoMes, volta, peloMister, aviso, paraAvisar,
     aplicar,
 
     /** No `beforeAll`: como na nuvem, com a conferência ligada e a chave dos segredos de teste. */

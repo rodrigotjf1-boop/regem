@@ -136,7 +136,7 @@ export class FornecedorRecebeService {
       oQueMudou: presidente ? [...mudancas.map(({ contaDeAntes: _, ...m }) => m), { quando: `em ${mesAno(f.desde)}`, quem: null, texto: 'O fornecedor foi cadastrado.' }] : [],
       // "A conta mudou" por mensagem costuma chegar junto com uma cobrança que não confere: a gaveta diz o que fazer e leva até ela.
       segurada: presidente ? await this.segurada(tenantId, f.id, unidade) : null,
-      acoes: presidente ? ['mudar', 'contato'] : ['contato'],
+      acoes: presidente ? ['mudar', 'contato'] : ['contato', 'avisar_presidente'],
       // O formulário de "Mudar como ele recebe": a conta e a chave nunca voltam inteiras (em branco, ficam as de antes).
       formulario: presidente
         ? { cnpj: f.cnpj ? cnpjComMascara(f.cnpj) : '', banco: f.banco ?? '', agencia: f.agencia ?? '', conta: f.contaMascara, pixTipo: f.pixTipo ?? '', pix: f.pixTipo === 'cnpj' ? null : f.pixMascara, marca: marcaDaMudanca(f.telefone) }

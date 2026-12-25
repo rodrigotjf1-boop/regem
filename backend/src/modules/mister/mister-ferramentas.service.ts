@@ -131,6 +131,7 @@ import { WhatsappGastoService } from '../whatsapp/whatsapp-gasto.service';
 import { FRANQUIA_DO_ATENDIMENTO, FRASE_DO_ESTIMADO, LinhaSomada, mesesAntes, primeiroDoMes, projecaoDoMes, resumoDasLinhas, ultimoDoMes } from '../whatsapp/whatsapp-gasto';
 import { ASSUNTOS_DO_LINK, AssuntoDoLink, TELA_DO_ASSUNTO, acharPessoa, enderecoDoApp, mensagemDoLink, resumoDaContagem } from './link-de-conferencia';
 import { FERRAMENTAS_DA_ESCALA, type FerramentaDaEscala } from './mister-escala';
+import type { FerramentaDasContas } from './mister-contas';
 import { MisterPropostasService, PropostaPendente } from './mister-propostas.service';
 import { MisterTelasService } from './mister-telas.service';
 import { MOTIVO_NAO_TEM, SIGA_DO_QUE_FALTA, comMotivo, motivoDoPerfil } from './mister-motivo';
@@ -251,6 +252,12 @@ export interface EscopoDoMister {
   horasDoPin?: number | null;
   /** AG2: a pessoa está falando pela tela do Regem (o sinal do que ela fez diz por onde). */
   naTela?: boolean;
+}
+
+/** O que o `MisterContasService` oferece aqui. `resumo` nulo = a conferência está desligada: a consulta das contas é a de sempre. */
+interface PortaDasContas {
+  atender(nome: FerramentaDasContas, e: EscopoDoMister, en: Record<string, unknown>): Promise<ResultadoDaFerramenta>;
+  resumo(e: EscopoDoMister, lojaId: string | null, busca: string): Promise<Record<string, unknown> | null>;
 }
 
 /** Versão 6, M6d: as consultas que trazem dados de pessoas — esperam o PIN quando a sessão está pendente. */
@@ -779,6 +786,10 @@ export class MisterFerramentasService {
       case 'regras_da_escala':
       case 'montar_escala':
         return this.escalaDaLoja ? this.escalaDaLoja(nome, e, en, loja) : Promise.resolve(recusa('A escala pela conversa ainda não está disponível neste servidor.'));
+      case 'conferir_cobranca':
+      case 'golpe_na_cobranca':
+      case 'conta_do_fornecedor_mudou':
+        return this.contas ? this.contas.atender(nome, e, en) : Promise.resolve(recusa('A conferência das contas a pagar ainda não está disponível neste servidor.'));
     }
   }
 
@@ -951,6 +962,11 @@ export class MisterFerramentasService {
   private escalaDaLoja: ((nome: FerramentaDaEscala, e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
   registrarEscala(f: (nome: FerramentaDaEscala, e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
     this.escalaDaLoja = f;
+  }
+  // As contas a pagar conferidas (fase C3), pelo `MisterContasService`: as três ferramentas e o que a consulta das contas ganha com elas.
+  private contas: PortaDasContas | null = null;
+  registrarContas(f: PortaDasContas): void {
+    this.contas = f;
   }
 
   /**
@@ -1699,6 +1715,13 @@ export class MisterFerramentasService {
     };
     const situacao = (v: string | null) => (!v ? 'sem data' : v < hoje ? 'vencida' : v === hoje ? 'vence hoje' : 'a vencer');
     const aPagar = doTipo('pagar');
+    // C3: o que está segurado, o que falta conferir e o que não chegou. Se essa parte falhar, a consulta responde sem ela.
+    const conferencia = this.contas
+      ? await this.contas.resumo(e, loja.atual, busca).catch((err: any) => {
+          this.logger.warn(`a conferência das contas não entrou na consulta: ${err?.code ?? err?.cause?.code ?? err?.name ?? 'erro'}`);
+          return { erro: 'Não li agora o que está segurado nem o que falta conferir: veja em Financeiro › Contas a pagar.' };
+        })
+      : null;
     return {
       ok: true,
       dados: {
@@ -1724,6 +1747,7 @@ export class MisterFerramentasService {
           ...(e.verValores && p.pix ? { pixCopiaECola: String(p.pix).slice(0, 512), pixPara: recebedorDoPix(p.pix) } : {}),
           ...(p.temFoto ? { fotoGuardada: true } : {}),
         })),
+        ...(conferencia ? { conferencia } : {}),
         ...(e.verValores ? {} : { aviso: SEM_VALORES }),
       },
     };

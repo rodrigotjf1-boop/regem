@@ -8,6 +8,7 @@
 // WhatsApp do Mister; o técnico vai ao suporte da DMS. Tudo também fica na trilha do aviso.
 
 import { ehAvisoObrigatorio } from './mister-travas';
+import { ehAvisoDasContas, type TipoDasContas } from './mister-avisos-contas';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
 import { FUSO_OPERACAO, dataNoFuso, horaNoFuso, somarDias } from '../../common/data';
 import { POLLER_ERRO_APOS_MS } from '../../common/falhas-do-poller';
@@ -21,6 +22,9 @@ import { HORAS_DO_PEDIDO_DE_PESSOA } from '../vagas/pre-entrevista/perguntas';
 import { pendenciasDoCandidato, type RespostasParaPendencias } from '../vagas/pendencias';
 import { ANTECEDENCIA_MINIMA_DIAS, APessoa, diaCurto, funcaoNaFrase, horaNoFusoDaLoja, horarioCurto } from '../convocacao/textos';
 import { listaComE } from '../contrato/textos/comum';
+
+/** Os avisos do Mister estão ligados na instalação (`MISTER_AVISOS_LIGADOS`)? Quem promete um aviso confere aqui antes. */
+export const avisosLigados = (): boolean => ['1', 'true'].includes(String(process.env.MISTER_AVISOS_LIGADOS ?? '').trim().toLowerCase());
 
 export const DESTINOS = ['presidente', 'gerente', 'tela', 'kds', 'atendimento', 'dms'] as const;
 export type Destino = (typeof DESTINOS)[number];
@@ -121,7 +125,9 @@ export type TipoDeAviso =
   // Vencimentos, fase V1 (protótipo `regem-vencimentos.html`, VD-4; `mister-avisos-vencimentos.ts`): o último dia seguro
   // de um papel da loja. O da licença, da taxa e da segurança contra incêndio é obrigatório; o dos outros papéis, não.
   | 'vencimento_da_lei'
-  | 'vencimento_dia_seguro';
+  | 'vencimento_dia_seguro'
+  // Contas a pagar, fase C3 (protótipo `regem-contas-a-pagar.html`; `mister-avisos-contas.ts`): só com `CONTAS_CONFERIDAS` ligada.
+  | TipoDasContas;
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -465,7 +471,78 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente', 'gerente']),
     jaFunciona: true,
   },
+  // Contas a pagar, fase C3 (protótipo `regem-contas-a-pagar.html`, Ajustes › Avisos; CB-6 a CB-10 e CB-13). Texto fixo, sem IA. A
+  // tela só os mostra com `CONTAS_CONFERIDAS` ligada (`tiposNaTela`).
+  {
+    tipo: 'conta_aviso_de_corte',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Aviso de corte da luz, da água, do gás ou da internet',
+    descricao: 'Quando alguém manda a foto de um aviso de corte, e de novo no último dia seguro para pagar. Vai ao presidente e ao gerente da loja. Aviso obrigatório: não desliga.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'conta_fornecedor_mudou',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'A conta de um fornecedor mudou',
+    descricao: 'Quando alguém muda o CNPJ, a conta do banco ou a chave Pix de um fornecedor. Vai a todo presidente e ao gerente da loja. Aviso obrigatório: não desliga.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'conta_segurada',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Conta segurada por suspeita',
+    descricao: 'Na hora em que quem recebe não confere com o cadastro do fornecedor, com o motivo. Vai só ao presidente, que é quem libera.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'conta_fornecedor_pediu',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Pediram para mudar a conta de um fornecedor',
+    descricao: 'Quando o gerente conta que chegou um pedido desses. Nada muda, e o número que veio não é guardado. Vai só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'conta_nao_chegou',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Conta de todo mês que não chegou',
+    descricao: 'Três dias depois do dia em que ela costuma chegar, às 9h da loja, e de novo a cada 6 dias, até ela chegar ou alguém dizer que não vem mais.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'conta_no_extrato',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'O pagamento apareceu no extrato',
+    descricao: 'Quando entra um extrato com o pagamento de uma conta que espera o comprovante. Um toque dá a baixa. Vai só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'conta_golpe_do_pix',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Devolução de um Pix que foi para a pessoa errada',
+    descricao: 'De 5 em 5 dias, até o banco responder ou passar o prazo de 80 dias. Só quando o presidente conta o caso ao Mister.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
 ];
+
+/**
+ * Os tipos como a tela os mostra: os das contas a pagar só com a conferência ligada, e com ela o aviso do vencimento deixa de ser só o do
+ * boleto da foto e o "Já paguei" deixa de dar baixa.
+ */
+export function tiposNaTela(contasConferidas: boolean): TipoDoAviso[] {
+  if (!contasConferidas) return TIPOS_DE_AVISO.filter((t) => !ehAvisoDasContas(t.tipo));
+  return TIPOS_DE_AVISO.map((t) =>
+    t.tipo === 'boleto_vencendo'
+      ? { ...t, titulo: 'Conta perto de vencer', descricao: 'Toda conta lançada em Financeiro › Contas a pagar, com a linha digitável quando há. "Já paguei" para os avisos dela e espera o pagamento aparecer no extrato. Às 9h da loja.' }
+      : t,
+  );
+}
 
 /**
  * O aviso "a senha da Secullum mudou" (parte 2 do ponto oficial). Uma vez por EPISÓDIO: a chave leva o começo dele (a 1ª
@@ -585,8 +662,12 @@ export function emReais(n: number, moeda?: string | null): string {
  */
 export const DESTINOS_DO_VENCIMENTO: Destino[] = ['presidente', 'gerente'];
 
+/** As contas a pagar: só o WhatsApp de quem cuida delas. O que tem o motivo da suspeita, o extrato ou o golpe é só do presidente. */
+const DO_GERENTE_TAMBEM: TipoDeAviso[] = ['conta_aviso_de_corte', 'conta_fornecedor_mudou', 'conta_nao_chegou'];
+
 /** Para onde este aviso pode ir. A tela mostra só estes; o servidor recusa os outros. */
 export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
+  if (ehAvisoDasContas(tipo)) return DO_GERENTE_TAMBEM.includes(tipo) ? ['presidente', 'gerente'] : ['presidente'];
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
   if (TIPOS_DO_GASTO.includes(tipo)) return [...DESTINOS_DO_GASTO];
   if (ehAvisoDoMarketing(tipo)) return [...DESTINOS_DO_MARKETING];

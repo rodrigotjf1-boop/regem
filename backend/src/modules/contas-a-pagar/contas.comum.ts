@@ -158,6 +158,7 @@ export const ACOES_DA_CONTA = [
   'chegou', 'segurada', 'conferida', 'lancada', 'lancada_sozinha', 'lancada_do_recebimento', 'liberada', 'descartada', 'desfeita', 'voltou',
   'ja_paguei', 'desfez_ja_paguei', 'baixa_extrato', 'baixa_pin', 'baixa_cupom', 'desfez_baixa', 'apareceu_no_extrato', 'abriu_a_foto', 'mudou_o_vencimento', 'adotada',
   'repetiu', 'paga_na_loja', 'mudou_na_loja',
+  'aviso_de_corte', 'nao_e_este', 'avisou_o_presidente', 'golpe_do_pix', 'provas_do_pix', 'pediu_devolucao', 'golpe_encerrado',
 ] as const;
 export type AcaoDaConta = (typeof ACOES_DA_CONTA)[number];
 

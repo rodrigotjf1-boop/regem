@@ -213,6 +213,13 @@ export function eventoNaTela(e: EventoDaConta, o: { eu: string; hoje: string; ve
       case 'adotada': return 'Lançada antes de o Regem conferir quem recebe.';
       case 'repetiu': return 'Nasceu da conta que se repete. Avisos de vencimento ligados.';
       case 'paga_na_loja': return 'A baixa entrou pelo computador da loja, sem o PIN e sem o comprovante.';
+      case 'aviso_de_corte': return `Aviso de corte lido${dia ? ` em ${dia}` : ''}. É aviso obrigatório, ao presidente e ao gerente da loja.`;
+      case 'nao_e_este': return `O pagamento do extrato${dia ? ` de ${dia}` : ''} não é o desta conta.`;
+      case 'avisou_o_presidente': return 'Pediu ao presidente que olhe esta conta.';
+      case 'golpe_do_pix': return `O Pix desta conta foi para outra pessoa. A devolução se pede no banco${dia ? `, até ${dia}` : ''}.`;
+      case 'provas_do_pix': return 'Juntou as provas do Pix num PDF.';
+      case 'pediu_devolucao': return 'Pediu a devolução do Pix no banco.';
+      case 'golpe_encerrado': return d.voltou === true ? 'O banco devolveu o Pix.' : d.voltou === false ? 'O banco não devolveu o Pix.' : 'O prazo para pedir a devolução do Pix passou.';
       case 'mudou_na_loja': return `O valor mudou no computador da loja, sem o PIN${o.veValores && d.deCentavos != null && d.paraCentavos != null ? `: de R$ ${reais(Number(d.deCentavos))} para R$ ${reais(Number(d.paraCentavos))}` : ''}.`;
       default: return 'A conta mudou.';
     }

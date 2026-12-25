@@ -55,7 +55,8 @@ import { CANAIS_DA_COBRANCA, TIPOS_DO_PIX_NO_CADASTRO, type CanalDaCobranca, typ
 // | POST /contas-a-pagar/:id/descartar                 | "Descartar"                           | motivo               | os 4 do seletor                    |
 // |                                                    |                                       | versao               | a da gaveta                        |
 // | POST /:id/ja-paguei, desfazer-ja-paguei,           | os botões da gaveta                   | versao               | a da gaveta                        |
-// |      desfazer-lancamento, desfazer-baixa           |                                       |                      |                                    |
+// |      desfazer-lancamento, desfazer-baixa,          |                                       |                      |                                    |
+// |      avisar-presidente (o gerente)                 |                                       |                      |                                    |
 // | POST /contas-a-pagar/:id/baixa-pelo-extrato        | "Dar baixa pelo extrato"              | linhaId, versao      | uuid da linha vista; a da gaveta   |
 // | POST /contas-a-pagar/:id/baixa-com-pin             | "Dar baixa com o PIN"                 | chave                | uma por diálogo aberto             |
 // |                                                    |                                       | pagoEm               | dia, até hoje na loja              |
@@ -78,6 +79,7 @@ import { CANAIS_DA_COBRANCA, TIPOS_DO_PIX_NO_CADASTRO, type CanalDaCobranca, typ
 // |                                                    |                                       | versao, pin          | como acima                         |
 // | PUT  /fornecedores/:id/contato                     | "Mudar o telefone ou o e-mail"        | telefone, email      | com DDD; e-mail (vazio = tirar)    |
 // |                                                    |                                       | versao, pin          | como acima                         |
+// | POST /fornecedores/:id/avisar-presidente           | "Avisar o presidente" (o gerente)     | (nenhum)             | o número que veio não se guarda    |
 
 export const RECORRENCIAS = ['nenhuma', 'semanal', 'quinzenal', 'mensal'] as const;
 /** Por que a pessoa descarta (o seletor do diálogo). */
@@ -134,7 +136,8 @@ export class ListarContasDto {
   pagina?: string;
 }
 
-export class LancarAMaoDto extends ComPin {
+/** Os campos da gaveta "Lançar à mão" sem o PIN: a conta ditada ao Mister entra por aqui, com o PIN já conferido na página dele. */
+export class ContaAMaoDto {
   @Matches(CHAVE, { message: 'chave: a da gaveta aberta (8 a 100 letras, números, "-", "_" ou ":").' })
   chave!: string;
 
@@ -174,6 +177,11 @@ export class LancarAMaoDto extends ComPin {
   @IsOptional()
   @Matches(/^[\d .-]{44,80}$/, { message: 'linhaDigitavel: os números do boleto ou da conta.' })
   linhaDigitavel?: string;
+}
+export class LancarAMaoDto extends ContaAMaoDto {
+  @IsString({ message: 'pin: o PIN de aprovação.' })
+  @MaxLength(12, { message: 'pin: o PIN de aprovação.' })
+  pin!: string;
 }
 
 export class LancarContaDto extends ComPinEVersao {

@@ -9,6 +9,7 @@ import { Roles } from '../../auth/roles.decorator';
 import { RolesGuard } from '../../auth/roles.guard';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { CloudOnly } from '../../common/cloud-only.decorator';
+import { AvisoAoPresidenteService } from './aviso-ao-presidente.service';
 import { ContasAPagarService } from './contas-a-pagar.service';
 import { ContasDeTodoMesService } from './contas-de-todo-mes.service';
 import { ContasLeituraService } from './contas-leitura.service';
@@ -38,6 +39,7 @@ export class ContasAPagarController {
     private readonly leitura: ContasLeituraService,
     private readonly quemCobra: QuemCobraService,
     private readonly todoMes: ContasDeTodoMesService,
+    private readonly aviso: AvisoAoPresidenteService,
   ) {}
 
   // ── ler ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -185,6 +187,14 @@ export class ContasAPagarController {
   @Roles('presidente')
   desfazerBaixa(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
     return this.contas.desfazerBaixa(user, unidade, id, dto);
+  }
+
+  // Quem libera é o presidente: o gerente pede que ele olhe.
+  @Post(':id/avisar-presidente')
+  @HttpCode(200)
+  @Roles('gerente')
+  avisarPresidente(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.aviso.pelaTela(user, unidade, id, dto);
   }
 
   // Um POST porque fica anotado quem abriu o papel.

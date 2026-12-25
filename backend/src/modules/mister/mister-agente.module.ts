@@ -31,6 +31,7 @@ import { MisterFerramentasService } from './mister-ferramentas.service';
 import { MisterTelasService } from './mister-telas.service';
 import { MisterTarefasService } from './mister-tarefas.service';
 import { MisterEscalaService } from './mister-escala.service';
+import { MisterContasService } from './mister-contas.service';
 import { MisterPinFaladoService } from './mister-pin-falado.service';
 import { MisterAprendizadoService } from './mister-aprendizado.service';
 import { MisterAprendizadoController } from './mister-aprendizado.controller';
@@ -142,6 +143,8 @@ import { MisterModule } from './mister.module';
     MisterTarefasService,
     // A escala pela conversa (fase E5): ler o período, guardar regras, montar a prévia e publicar com o PIN.
     MisterEscalaService,
+    // As contas a pagar conferidas (fase C3): a cobrança, o PIN, o golpe do Pix e os botões das contas, pelos serviços da tela.
+    MisterContasService,
     // Versão 10, C5: falar o PIN (ligar pela página do PIN; o áudio conferido pelo código, antes da fila e da IA).
     MisterPinFaladoService,
     // Versão 10, C7: aprender pela tarefa feita (os exemplos da empresa; Mister › O que aprendi).

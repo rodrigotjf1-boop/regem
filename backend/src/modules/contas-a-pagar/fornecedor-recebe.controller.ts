@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Put, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { AuthUser } from '../../auth/auth-user';
 import { CurrentUser } from '../../auth/current-user.decorator';
@@ -9,6 +9,7 @@ import { Roles } from '../../auth/roles.decorator';
 import { RolesGuard } from '../../auth/roles.guard';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { CloudOnly } from '../../common/cloud-only.decorator';
+import { AvisoAoPresidenteService } from './aviso-ao-presidente.service';
 import { FornecedorRecebeService } from './fornecedor-recebe.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -22,7 +23,10 @@ import { FornecedorRecebeService } from './fornecedor-recebe.service';
 @Roles('presidente', 'gerente')
 @RequirePerm('cadastros')
 export class FornecedorRecebeController {
-  constructor(private readonly recebe: FornecedorRecebeService) {}
+  constructor(
+    private readonly recebe: FornecedorRecebeService,
+    private readonly aviso: AvisoAoPresidenteService,
+  ) {}
 
   // Que PIN a pessoa digita aqui, com a frase secreta dela. A do Financeiro pede outra permissão, e quem cuida dos cadastros pode não a ter.
   @Get('recebe/pin')
@@ -46,5 +50,13 @@ export class FornecedorRecebeController {
   @Throttle({ default: { ttl: 60000, limit: 10 } })
   mudarContato(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
     return this.recebe.mudarContato(user, id, dto, unidade);
+  }
+
+  // "Avisar o presidente": pediram para mudar a conta deste fornecedor. Sem corpo: o número que veio no pedido não é guardado.
+  @Post(':id/avisar-presidente')
+  @HttpCode(200)
+  @Roles('gerente')
+  avisarPresidente(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.aviso.doFornecedor(user, id);
   }
 }

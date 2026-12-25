@@ -1037,6 +1037,8 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/contas-a-pagar/{id}/baixa-com-pin', marca: 'tela', frase: 'contas a pagar: registrar um pagamento já feito, com o PIN de aprovação (só o presidente)' },
   { rota: 'POST /api/v1/contas-a-pagar/{id}/desfazer-baixa', marca: 'tela', frase: 'contas a pagar: desfazer a última baixa de uma conta (só o presidente)' },
   { rota: 'POST /api/v1/contas-a-pagar/{id}/abrir-foto', marca: 'tela', frase: 'contas a pagar: abrir a foto da conta ou do comprovante (fica anotado quem abriu)' },
+  { rota: 'POST /api/v1/contas-a-pagar/{id}/avisar-presidente', marca: 'tela', frase: 'contas a pagar: o gerente pede que o presidente olhe a conta segurada' },
+  { rota: 'POST /api/v1/fornecedores/{id}/avisar-presidente', marca: 'tela', frase: 'fornecedor: o gerente avisa o presidente de que pediram para mudar a conta em que ele recebe' },
   { rota: 'POST /api/v1/contas-a-pagar/quem-cobra', marca: 'tela', frase: 'contas a pagar: incluir quem cobra a loja e por onde (só o presidente, com o PIN de aprovação)' },
   { rota: 'POST /api/v1/contas-a-pagar/de-todo-mes', marca: 'tela', frase: 'contas a pagar: incluir uma conta de todo mês (só o presidente)' },
   { rota: 'POST /api/v1/contas-a-pagar/de-todo-mes/{id}/nao-vem-mais', marca: 'tela', frase: 'contas a pagar: dizer que uma conta de todo mês não vem mais' },

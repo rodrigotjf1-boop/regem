@@ -6,6 +6,8 @@ import { fontesParaAIa } from './mister-regra';
 import { AREAS } from './mister-areas';
 import { ACOES_DOS_MEUS_AVISOS, O_QUE_CALAR } from './mister-meus-avisos';
 import { FERRAMENTA_DAS_REGRAS_DA_ESCALA, FERRAMENTA_DE_MONTAR, FERRAMENTAS_DA_ESCALA, escalaNoMister } from './mister-escala';
+import { contasConferidasLigada } from '../../common/contas-conferidas';
+import { DEFINICOES_DAS_CONTAS, FERRAMENTAS_DAS_CONTAS, type FerramentaDasContas } from './mister-contas';
 // O mesmo formatador do atendente virtual (versão 4: o Mister escreve como ele) — arquivo puro, sem serviço.
 import { Reacao, paraOWhatsapp, separarReacao } from '../whatsapp/formato-da-resposta';
 
@@ -515,6 +517,8 @@ export type NomeDaFerramenta =
   | 'escala_do_periodo'
   | 'regras_da_escala'
   | 'montar_escala'
+  // Contas a pagar, fase C3 (`mister-contas.ts`): a cobrança escrita, o golpe do Pix e "a nossa conta mudou" (com `CONTAS_CONFERIDAS=1`).
+  | FerramentaDasContas
   // Versão 10, C5: ligar e desligar o PIN falado (nasce desligado, `MISTER_PIN_FALADO=1`).
   | 'pin_falado';
 
@@ -650,6 +654,8 @@ export const FERRAMENTAS_QUE_NAO_SAO_CONSULTA: readonly string[] = [
   // E5: guardar regra e montar fazem algo (a proposta, a prévia); `escala_do_periodo` é consulta.
   FERRAMENTA_DAS_REGRAS_DA_ESCALA,
   FERRAMENTA_DE_MONTAR,
+  // C3: guardam uma cobrança, abrem um acompanhamento ou oferecem avisar; a resposta delas sai pronta, em outra mensagem.
+  ...FERRAMENTAS_DAS_CONTAS,
 ];
 // F4.2b: cancelar_pedido (de PIN) nasce da pergunta, preso ao pedido que a pessoa disse — não a um aviso.
 export const PROCEDIMENTOS_QUE_A_IA_PROPOE = ['imprimir_teste', 'consultar_nota', 'cancelar_pedido'] as const;
@@ -1734,6 +1740,7 @@ export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; i
       additionalProperties: false,
     },
   },
+  ...DEFINICOES_DAS_CONTAS,
 ];
 
 export const ehFerramenta = (n: unknown): n is NomeDaFerramenta => FERRAMENTAS.some((f) => f.name === n);
@@ -1759,6 +1766,8 @@ export const ferramentasDaConversa = (): typeof FERRAMENTAS => {
     ...(process.env.MISTER_PIN_FALADO === '1' ? [] : [FERRAMENTA_DO_PIN_FALADO]),
     // E5: a escala pela conversa, depois da avaliação de perguntas.
     ...(escalaNoMister() ? [] : FERRAMENTAS_DA_ESCALA),
+    // C3: as contas a pagar conferidas, com a mesma chave das telas.
+    ...(contasConferidasLigada() ? [] : FERRAMENTAS_DAS_CONTAS),
   ];
   return fora.length ? FERRAMENTAS.filter((f) => !fora.includes(f.name)) : FERRAMENTAS;
 };
