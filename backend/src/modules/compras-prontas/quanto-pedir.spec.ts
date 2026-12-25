@@ -1,35 +1,30 @@
 import type { Conversao } from '../../common/conversao-unidade';
 import { diaDaSemana, somarDias } from '../perfil-cliente/calendario-regra';
+import { consumo, DO_PEDIDO, FORNECEDORES, HOJE, JOGO, JOGOS_PASSADOS, RELOGIO as AGORA, type InsumoDoPrototipo } from './compras-prontas.teste-spec';
 import {
-  contaDoInsumo, embalagemDaCompra, embalagensQueCobrem, extrasDosEventos, fornecedorDeCostume, mediaDaSemana, proximaEntrega, quandoPedir, usoPorDia,
-  type Base, type Consumo, type Entrega, type Evento,
+  contaDoInsumo, embalagemDaCompra, embalagensQueCobrem, extrasDosEventos, fornecedorDeCostume, jaPedidoAte, mediaDaSemana, proximaEntrega, quandoPedir,
+  ultimosParecidos, usoPorDia, type Base, type Consumo, type Entrega, type Evento, type PedidoAberto,
 } from './quanto-pedir';
-import { acabaPorExtenso, contaPorExtenso, embalagensPorExtenso, faltasDaConta, limitePorExtenso, numero, porUnidade, unidadeCom } from './quanto-pedir.textos';
+import {
+  acabaPorExtenso, contaPorExtenso, duraPorExtenso, embalagemPorExtenso, embalagensPorExtenso, emLista, entregaPorExtenso, faltasDaConta, limitePorExtenso,
+  numero, porUnidade, quandoPorExtenso, unidadeCom,
+} from './quanto-pedir.textos';
 
-// As contas do pedido, com os números do protótipo (`mockups/regem-compras-e-fornecedores.html`, "O que pedir"): hoje é terça, 12/01/2027.
-const HOJE = '2027-01-12';
-const AGORA = { dia: HOJE, hora: '07:00' };
-const JOGO = '2027-01-17';
-const JOGOS_PASSADOS = ['2026-12-27', '2027-01-10'];
+// As contas do pedido, com os números do protótipo ("O que pedir"): hoje é terça, 12/01/2027.
 
-/** O mesmo tanto todo dia, por 14 semanas; nos dias de `mais`, a loja vendeu `quanto` a mais. */
-function consumo(porDia: number, mais: { dias: string[]; quanto: number } = { dias: [], quanto: 0 }): Consumo {
-  const m = new Map<string, number>();
-  for (let i = 1; i <= 98; i++) {
-    const d = somarDias(HOJE, -i);
-    m.set(d, porDia + (mais.dias.includes(d) ? mais.quanto : 0));
-  }
-  return { porDia: m, hoje: 0 };
-}
 const base = (comEvento: string[] = [], semanas = 4): Base => ({ hoje: HOJE, semanas, comEvento: new Set(comEvento) });
 const eventoDoJogo: Evento = { dia: JOGO, nome: 'Jogo', tipo: 'jogo', parecidos: JOGOS_PASSADOS };
 
-const LITORAL: Entrega = { dias: [3], entregaAs: '09:00', pedeAte: '15:00' };
-const HORTI: Entrega = { dias: [1, 3, 5], entregaAs: '08:00', pedeAte: '16:00' };
-const MESA: Entrega = { dias: [4], entregaAs: '10:00', pedeAte: '12:00' };
+const LITORAL = FORNECEDORES.litoral.entrega as Entrega;
+const HORTI = FORNECEDORES.horti.entrega as Entrega;
+const MESA = FORNECEDORES.mesa.entrega as Entrega;
 
-/** Um item do protótipo: o que tem, o que usa por dia, o mínimo, a embalagem e o preço dela em centavos. */
-type Item = { de: Entrega; un: string; emb: string; por: number; tem: number; usa: number; min: number; preco: number; jogo?: number };
+/** Um item do protótipo, com a entrega do fornecedor dele. */
+type Item = Omit<InsumoDoPrototipo, 'chave' | 'nome' | 'de'> & { de: Entrega };
+const item = (chave: string): Item => {
+  const i = DO_PEDIDO.find((x) => x.chave === chave) as InsumoDoPrototipo;
+  return { ...i, de: FORNECEDORES[i.de].entrega as Entrega };
+};
 function conta(i: Item, o: { jaPedido?: number; saiuHoje?: number; hora?: string } = {}) {
   const c = { ...consumo(i.usa, i.jogo ? { dias: JOGOS_PASSADOS, quanto: i.jogo } : undefined), hoje: o.saiuHoje ?? 0 };
   const b = base(JOGOS_PASSADOS);
@@ -72,26 +67,13 @@ describe('quando o fornecedor entrega', () => {
 });
 
 describe('os números do protótipo', () => {
-  const REFRI: Item = { de: LITORAL, un: 'lata', emb: 'fardo', por: 12, tem: 96, usa: 38, min: 48, preco: 3780, jogo: 40 };
+  const REFRI = item('refri');
 
-  it.each<[string, Item, { falta: number; embalagens: number; total: number; dura: number }]>([
-    ['refrigerante em lata', REFRI, { falta: 296, embalagens: 25, total: 94500, dura: 2 }],
-    ['cerveja long neck', { de: LITORAL, un: 'garrafa', emb: 'caixa', por: 24, tem: 120, usa: 22, min: 48, preco: 12720, jogo: 60 }, { falta: 164, embalagens: 7, total: 89040, dura: 5 }],
-    ['água sem gás', { de: LITORAL, un: 'garrafa', emb: 'fardo', por: 12, tem: 140, usa: 12, min: 24, preco: 1680 }, { falta: -20, embalagens: 0, total: 0, dura: 11 }],
-    ['tomate', { de: HORTI, un: 'kg', emb: 'caixa', por: 6, tem: 30, usa: 14, min: 14, preco: 4800 }, { falta: 26, embalagens: 5, total: 24000, dura: 2 }],
-    ['alface', { de: HORTI, un: 'unidade', emb: 'caixa', por: 12, tem: 18, usa: 16, min: 10, preco: 3000 }, { falta: 40, embalagens: 4, total: 12000, dura: 1 }],
-    ['cebola', { de: HORTI, un: 'kg', emb: 'saco', por: 10, tem: 11, usa: 5, min: 6, preco: 4200 }, { falta: 10, embalagens: 1, total: 4200, dura: 2 }],
-    ['limão', { de: HORTI, un: 'kg', emb: 'saco', por: 5, tem: 9, usa: 1.2, min: 2, preco: 2500 }, { falta: -3.4, embalagens: 0, total: 0, dura: 7 }],
-    ['muçarela', { de: MESA, un: 'kg', emb: 'caixa', por: 4, tem: 9, usa: 4.2, min: 8, preco: 15960 }, { falta: 36.8, embalagens: 10, total: 159600, dura: 2 }],
-    ['cheddar fatiado', { de: MESA, un: 'kg', emb: 'caixa', por: 4, tem: 6, usa: 2.1, min: 4, preco: 14800 }, { falta: 16.9, embalagens: 5, total: 74000, dura: 2 }],
-    ['bacon', { de: MESA, un: 'kg', emb: 'caixa', por: 3, tem: 14, usa: 1.6, min: 5, preco: 9600 }, { falta: 5.4, embalagens: 2, total: 19200, dura: 8 }],
-    ['óleo de fritura', { de: MESA, un: 'litro', emb: 'balde', por: 18, tem: 22, usa: 6, min: 18, preco: 13250 }, { falta: 50, embalagens: 3, total: 39750, dura: 3 }],
-    ['maionese', { de: MESA, un: 'kg', emb: 'balde', por: 3, tem: 30, usa: 1.1, min: 6, preco: 5400 }, { falta: -14.1, embalagens: 0, total: 0, dura: 27 }],
-  ])('%s', (_nome, item, esperado) => {
-    const c = conta(item);
-    expect({ falta: c.falta, embalagens: c.embalagens, total: c.totalCentavos, dura: c.dura }).toEqual(esperado);
-    expect(c.precoCentavos).toBe(item.preco);
-    expect(c.acabaEm).toBe(somarDias(HOJE, esperado.dura));
+  it.each(DO_PEDIDO.map((i) => [i.nome, i] as const))('%s', (_nome, i) => {
+    const c = conta(item(i.chave));
+    expect({ falta: c.falta, embalagens: c.embalagens, total: c.totalCentavos, dura: c.dura }).toEqual(i.esperado);
+    expect(c.precoCentavos).toBe(i.preco);
+    expect(c.acabaEm).toBe(somarDias(HOJE, i.esperado.dura));
   });
 
   it('a semana com jogo soma o que saiu a mais nos dias parecidos; a sem jogo, não', () => {
@@ -108,8 +90,13 @@ describe('os números do protótipo', () => {
     expect(acabaPorExtenso(c)).toBe('Acaba em quinta, 14/01');
     expect(limitePorExtenso(quandoPedir(LITORAL, AGORA)!, HOJE)).toBe('Mande até hoje, 15:00');
     expect(limitePorExtenso(quandoPedir(MESA, AGORA)!, HOJE)).toBe('Mande até amanhã, 13/01, 12:00');
-    const agua = conta({ de: LITORAL, un: 'garrafa', emb: 'fardo', por: 12, tem: 140, usa: 12, min: 24, preco: 1680 });
+    expect(limitePorExtenso(quandoPedir(LITORAL, AGORA)!, HOJE, true)).toBe('Era para mandar até hoje, 15:00');
+    expect(entregaPorExtenso(quandoPedir(LITORAL, AGORA)!, '09:00')).toBe('Chega em quarta, 13/01, às 09:00. A entrega seguinte é em quarta, 20/01.');
+    const agua = conta(item('agua'));
     expect(contaPorExtenso(agua, [])).toBe('usa 12 por dia, até terça, 19/01, são 96, tem 140, mínimo 24: não precisa pedir');
+    expect([duraPorExtenso(agua), duraPorExtenso({ ...agua, dura: 0 }), duraPorExtenso({ ...agua, dura: null })]).toEqual([
+      'Dura 11 dias', 'Acaba hoje', 'Dura mais de 90 dias',
+    ]);
   });
 
   it('o exemplo do pedido: 6 por dia, tem 5, mínimo 4, caixa de 12', () => {
@@ -204,7 +191,29 @@ describe('o consumo de cada dia da semana', () => {
   });
 });
 
+describe('o que já está pedido', () => {
+  const pedido = (esperado: string, quantidade = 10, daLoja = true): PedidoAberto => ({ listaId: esperado, nome: 'Pedido', quantidade, esperado, daLoja });
+
+  it('conta o que chega até a véspera da entrega seguinte, também o atrasado de poucos dias', () => {
+    const pedidos = [pedido('2027-01-06'), pedido('2027-01-13'), pedido('2027-01-19'), pedido('2027-01-20')];
+    // O de 20/01 chega junto com a entrega seguinte: não serve a esta conta, e também não é um problema.
+    expect(jaPedidoAte(pedidos, HOJE, '2027-01-20')).toEqual({ quanto: 30, naoContados: [] });
+  });
+
+  it('o atrasado há mais de uma semana e o sem loja não contam, e voltam para a pessoa resolver', () => {
+    const [velho, semLoja] = [pedido('2027-01-04'), pedido('2027-01-13', 10, false)];
+    expect(jaPedidoAte([velho, semLoja, pedido('2027-01-05')], HOJE, '2027-01-20')).toEqual({ quanto: 10, naoContados: [velho, semLoja] });
+    // Sem quantidade não há o que avisar.
+    expect(jaPedidoAte([pedido('2026-12-01', 0)], HOJE, '2027-01-20')).toEqual({ quanto: 0, naoContados: [] });
+  });
+});
+
 describe('o jogo e o feriado só entram com base suficiente', () => {
+  it('os dias parecidos que a conta olha são os quatro últimos, antes de hoje e sem repetir', () => {
+    const dias = ['2027-01-10', '2026-09-06', HOJE, '2026-12-27', '2026-11-15', '2026-12-27', '2026-10-04', JOGO];
+    expect(ultimosParecidos(dias, HOJE)).toEqual(['2026-10-04', '2026-11-15', '2026-12-27', '2027-01-10']);
+  });
+
   const extra = (c: Consumo, eventos: Evento[], dias = JOGOS_PASSADOS) => extrasDosEventos(c, usoPorDia(c, base(dias))!, eventos, base(dias));
 
   it('um dia parecido só não é base', () => {
@@ -292,6 +301,19 @@ describe('de quem se compra', () => {
 });
 
 describe('como se escreve', () => {
+  it('a hora no jeito de quem olha de hoje', () => {
+    const quando = (dia: string) => quandoPorExtenso({ dia, hora: '07:00' }, HOJE);
+    expect(['2027-01-12', '2027-01-11', '2027-01-13', '2027-01-07'].map(quando)).toEqual([
+      'hoje, às 07:00', 'ontem, às 07:00', 'amanhã, às 07:00', 'quinta, 07/01, às 07:00',
+    ]);
+  });
+
+  it('a lista e a embalagem', () => {
+    expect([[], ['a'], ['a', 'b'], ['a', 'b', 'c']].map(emLista)).toEqual(['', 'a', 'a e b', 'a, b e c']);
+    expect(embalagemPorExtenso({ unidade: 'fardo', fator: 12, origem: 'cadastro' }, 'lata')).toBe('fardo de 12 latas');
+    expect(embalagemPorExtenso({ unidade: 'kg', fator: 1, origem: 'sem' }, 'kg')).toBe('kg');
+  });
+
   it('número e unidade como a pessoa fala', () => {
     expect([numero(1234.5), numero(0.0004), numero(0), numero(33.6)]).toEqual(['1.234,5', '0,0004', '0', '33,6']);
     expect(['lata', 'porção', 'kg', 'galão', 'un'].map((u) => unidadeCom(u, 3))).toEqual(['latas', 'porções', 'kg', 'galões', 'un']);

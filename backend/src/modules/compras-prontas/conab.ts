@@ -159,7 +159,7 @@ export class LeitorDaConab {
 
   private linha(bytes: Buffer): void {
     // Os campos que decidem (estado, dia e preço) são os mesmos nas duas codificações: o texto só é decodificado se a linha interessa.
-    const crua = bytes.latin1Slice().replace(/\r$/, '');
+    const crua = bytes.toString('latin1').replace(/\r$/, '');
     if (!crua.trim()) return;
     const campos = crua.split(';');
     if (!this.coluna) {

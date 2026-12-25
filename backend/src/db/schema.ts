@@ -4418,7 +4418,8 @@ export const compraAjuste = pgTable('compra_ajuste', {
   avisarAcimaPontos: smallint('avisar_acima_pontos').notNull().default(5), // 3 | 5 | 10
   altasSeguidas: smallint('altas_seguidas').notNull().default(3), // 3 | 5 | 0 = não avisar
   outros: jsonb('outros').notNull().default({}),
-  versao: integer('versao').notNull().default(1),
+  ultimoNumero: integer('ultimo_numero').notNull().default(0), // o contador dos rascunhos da empresa: só cresce
+  versao: integer('versao').notNull().default(0), // 0 = ninguém salvou ajuste ainda
   quemId: uuid('quem_id'),
   quemNome: text('quem_nome'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

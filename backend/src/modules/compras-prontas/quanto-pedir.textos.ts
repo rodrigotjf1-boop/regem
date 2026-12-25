@@ -44,22 +44,46 @@ export function porUnidade(u: string): string {
 export const emReais = (centavos: number): string =>
   `R$ ${(centavos / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+/** "a", "a e b", "a, b e c" */
+export const emLista = (xs: readonly string[]): string => (xs.length < 2 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} e ${xs[xs.length - 1]}`);
+
+/** "fardo de 12 latas"; sem embalagem no cadastro, "kg". */
+export const embalagemPorExtenso = (e: Embalagem, unidade: string): string => (e.origem === 'cadastro' ? `${e.unidade} de ${quanto(e.fator, unidade)}` : e.unidade);
+
 /** "25 fardos de 12 latas"; sem embalagem no cadastro, "17 kg". */
 export function embalagensPorExtenso(n: number, e: Embalagem, unidade: string): string {
   return e.origem === 'cadastro' ? `${quanto(n, e.unidade)} de ${quanto(e.fator, unidade)}` : quanto(n, e.unidade);
 }
 
-/** "Mande até hoje, 15:00" · "Mande até quarta, 13/01, 12:00" */
-export function limitePorExtenso(q: Pick<Quando, 'limiteDia' | 'limiteHora'>, hoje: string): string {
-  const dia = q.limiteDia === hoje ? 'hoje' : diasEntre(hoje, q.limiteDia) === 1 ? `amanhã, ${diaBr(q.limiteDia)}` : diaPorExtenso(q.limiteDia);
-  return `Mande até ${dia}${q.limiteHora ? `, ${q.limiteHora}` : ''}`;
-}
+/** "hoje", "amanhã, 13/01", "quinta, 14/01" */
+export const diaPerto = (dia: string, hoje: string): string => (dia === hoje ? 'hoje' : diasEntre(hoje, dia) === 1 ? `amanhã, ${diaBr(dia)}` : diaPorExtenso(dia));
+
+/** "hoje, às 07:00", "ontem, às 16:20", "quinta, 07/01, às 16:20" */
+export const quandoPorExtenso = (q: { dia: string; hora: string }, hoje: string): string => {
+  const dias = diasEntre(q.dia, hoje);
+  return `${dias === 0 ? 'hoje' : dias === 1 ? 'ontem' : dias === -1 ? 'amanhã' : diaPorExtenso(q.dia)}, às ${q.hora}`;
+};
+
+/** "Mande até hoje, 15:00" · "Mande até quinta, 14/01, 12:00" · depois da hora, "Era para mandar até hoje, 15:00" */
+export const limitePorExtenso = (q: Pick<Quando, 'limiteDia' | 'limiteHora'>, hoje: string, passou = false): string =>
+  `${passou ? 'Era para mandar' : 'Mande'} até ${diaPerto(q.limiteDia, hoje)}${q.limiteHora ? `, ${q.limiteHora}` : ''}`;
+
+/** "Chega em quarta, 13/01, às 09:00. A entrega seguinte é em quarta, 20/01." */
+export const entregaPorExtenso = (q: Pick<Quando, 'chega' | 'volta'>, entregaAs: string | null): string =>
+  `Chega em ${diaPorExtenso(q.chega)}${entregaAs ? `, às ${entregaAs}` : ''}. A entrega seguinte é em ${diaPorExtenso(q.volta)}.`;
 
 /** Quando o que tem acaba, ou quanto dura. */
 export function acabaPorExtenso(c: Pick<Conta, 'acabaEm' | 'dura' | 'usaPorDia'>): string {
   if (c.usaPorDia === null) return 'Sem saída gravada';
   if (c.acabaEm === null) return `Dura mais de ${HORIZONTE} dias`;
   return c.dura === 0 ? 'Acaba hoje' : c.dura === 1 ? 'Acaba amanhã' : `Acaba em ${diaPorExtenso(c.acabaEm)}`;
+}
+
+/** Quantos dias o que tem dura: a linha do que ficou de fora do pedido. */
+export function duraPorExtenso(c: Pick<Conta, 'dura' | 'usaPorDia'>): string {
+  if (c.usaPorDia === null) return 'Sem saída gravada';
+  if (c.dura === null) return `Dura mais de ${HORIZONTE} dias`;
+  return c.dura === 0 ? 'Acaba hoje' : `Dura ${c.dura} ${c.dura === 1 ? 'dia' : 'dias'}`;
 }
 
 /** "do jogo", "do feriado"; com os dois no período, "do jogo e do feriado". */

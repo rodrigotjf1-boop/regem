@@ -2,13 +2,15 @@
 -- 623 — O PEDIDO PRONTO E O PREÇO DE CADA INSUMO (fase F1 de "Compras e fornecedores"; protótipo
 -- `mockups/regem-compras-e-fornecedores.html`, CF-1 a CF-15 na opção recomendada — a terceira peça da AG10 do plano do ecossistema
 -- de agentes). O Regem vê o que acaba antes da entrega seguinte de cada fornecedor e deixa o pedido pronto; quem manda é a pessoa. As
--- fases seguintes (mandar, cotar, cobrar o que chegou diferente) não têm migration: o que elas guardam já tem lugar aqui.
+-- fases seguintes (mandar, cotar, cobrar o que chegou diferente) usam estas mesmas tabelas.
 --
 -- O consumo, o saldo, o mínimo, as embalagens e as notas NÃO se copiam: saem dos movimentos e do cadastro na hora da conta. Aqui fica
 -- só o que a pessoa disse, o rascunho que ela viu e o preço público do mercado.
 --
--- compra_ajuste — os ajustes de Configurações › Compras, um por empresa. Sem a linha, valem os de fábrica (os `default` daqui).
--- `outros`: as chaves das fases seguintes (o teto do dia, o canal, a cotação), mescladas uma a uma.
+-- compra_ajuste — os ajustes de Configurações › Compras, um por empresa. Sem a linha, ou com `versao` 0, ninguém salvou nada ainda e
+-- valem os de fábrica (os `default` daqui). `outros`: as chaves das fases seguintes (o teto do dia, o canal, a cotação), mescladas uma a
+-- uma. `ultimo_numero`: o contador dos rascunhos da empresa. Só cresce, também quando um rascunho é apagado com o fornecedor dele: o
+-- número de uma mensagem velha nunca aponta para outro.
 --
 -- compra_fornecedor — os dias em que cada fornecedor entrega, a hora e até quando ele recebe o pedido. Fica FORA de `fornecedor`
 -- porque ele sincroniza com o servidor da loja: a coluna nova teria de existir dos dois lados e subiria vazia da loja que ainda não
@@ -17,8 +19,8 @@
 -- compra_insumo — o que a pessoa disse de cada insumo: qual produto da Conab é ele (a ligação é proposta, e sem o "é este" o mercado
 -- não entra na conta; `nenhum` = não tem preço público) e "um fornecedor só, de propósito", que volta a perguntar em `um_so_ate`.
 --
--- compra_rascunho — o pedido pronto de um fornecedor para uma loja. `numero` é da empresa inteira, em sequência, e nunca volta a ser
--- usado: é o que a pessoa digita na fase seguinte ("enviar 4"). `versao` sobe a cada mudança do que vai no pedido: quem age diz qual
+-- compra_rascunho — o pedido pronto de um fornecedor para uma loja. `numero` sai do contador da empresa e nunca volta a ser usado: é
+-- o que a pessoa digita na fase seguinte ("enviar 4"). `versao` sobe a cada mudança do que vai no pedido: quem age diz qual
 -- viu. `mexido_em`: alguém mudou as quantidades, e a conta não passa mais por cima. `situacao` do pedido: `aberto`; `virou_pedido` (foi
 -- para Estoque › Pedidos, em `compra_lista_id`); `passou` (a hora de pedir passou); `sem_itens` (a conta nova não pede nada);
 -- `descartado`. `tipo` já traz os rascunhos das fases seguintes, na mesma numeração. `dados`: o que elas guardam.
@@ -56,7 +58,8 @@ create table if not exists compra_ajuste (
   -- A partir de quantas altas seguidas; 0 = não avisar.
   altas_seguidas       smallint not null default 3,
   outros               jsonb not null default '{}'::jsonb,
-  versao               integer not null default 1,
+  ultimo_numero        integer not null default 0,
+  versao               integer not null default 0,
   quem_id              uuid,
   quem_nome            text,
   updated_at           timestamptz not null default clock_timestamp(),

@@ -115,6 +115,9 @@ export type Extra = { dia: string; nome: string; tipo: Evento['tipo']; quanto: n
 export const VEZES_PARA_CONTAR = 2;
 /** Os mais recentes dizem mais: até quatro. */
 export const PARECIDOS_OLHADOS = 4;
+/** Os dias parecidos que a conta olha, e a leitura do consumo traz. */
+export const ultimosParecidos = (parecidos: readonly string[], hoje: string): string[] =>
+  [...new Set(parecidos)].filter((d) => d < hoje).sort().slice(-PARECIDOS_OLHADOS);
 /** Abaixo disto a diferença é do dia a dia, e não do evento. */
 const ALTA_MINIMA = 0.05;
 
@@ -128,8 +131,7 @@ export function extrasDosEventos(c: Consumo, uso: Uso, eventos: readonly Evento[
   for (const e of eventos) {
     const semana = diaDaSemana(e.dia);
     if (uso.jaTemEvento.has(semana)) continue;
-    const parecidos = e.parecidos.filter((d) => d < b.hoje).sort().slice(-PARECIDOS_OLHADOS);
-    const m = medirEfeito(parecidos, c.porDia as Map<string, number>, b.comEvento as Set<string>, primeiro);
+    const m = medirEfeito(ultimosParecidos(e.parecidos, b.hoje), c.porDia as Map<string, number>, b.comEvento as Set<string>, primeiro);
     if (m.vezes < VEZES_PARA_CONTAR || m.variacao === null || m.variacao < ALTA_MINIMA) continue;
     const quanto = arred(uso.porDia[semana] * m.variacao);
     if (quanto > (doDia.get(e.dia)?.quanto ?? 0)) doDia.set(e.dia, { dia: e.dia, nome: e.nome, tipo: e.tipo, quanto, vezes: m.vezes });
@@ -177,6 +179,29 @@ export function embalagensQueCobrem(falta: number, fator: number): number {
   if (!(falta > 0) || !(fator > 0)) return 0;
   const q = falta / fator;
   return Math.max(0, Math.ceil(q - Math.max(1e-9, Math.abs(q) * 1e-12)));
+}
+
+// ─── O que já está pedido ───────────────────────────────────────────────────
+
+/** Um pedido aberto que traz o insumo. `esperado`: o dia combinado. `daLoja`: falso no pedido sem loja de uma empresa com várias. */
+export type PedidoAberto = { listaId: string; nome: string; quantidade: number; esperado: string; daLoja: boolean };
+export type JaPedido = {
+  quanto: number;
+  /** Os que a conta não usou, para a pessoa resolver: esperar por eles deixaria a loja sem o produto. */
+  naoContados: PedidoAberto[];
+};
+
+/** Um pedido atrasado há mais que isto não vem mais: alguém recebeu sem lançar, ou o fornecedor não entregou. */
+export const DIAS_DE_ATRASO = 7;
+
+/** O que chega a tempo de servir: até a véspera de `volta`. O pedido para depois dela não entra, nem precisa de aviso. */
+export function jaPedidoAte(pedidos: readonly PedidoAberto[], hoje: string, volta: string): JaPedido {
+  const velho = somarDias(hoje, -DIAS_DE_ATRASO);
+  const vale = (p: PedidoAberto) => p.daLoja && p.esperado >= velho;
+  return {
+    quanto: arred(pedidos.filter((p) => vale(p) && p.esperado < volta).reduce((n, p) => n + p.quantidade, 0)),
+    naoContados: pedidos.filter((p) => p.quantidade > 0 && !vale(p)),
+  };
 }
 
 // ─── A conta ────────────────────────────────────────────────────────────────
