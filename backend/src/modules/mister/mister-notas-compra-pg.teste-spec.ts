@@ -153,6 +153,12 @@ export function testesDasNotasDeCompraNoMister(h: ArreioDoMister): void {
       }
       throw new Error(`não saiu a mensagem com "${trecho}"`);
     };
+    /** Fechou no banco E o desfecho saiu a quem autorizou, também pela tela: atrasado, ele cairia no meio do que vem depois. */
+    const fechouEAvisou = async (id: string): Promise<string> => {
+      const situacao = await h.esperarFechar(id);
+      await esperarTexto(situacao === 'feita' ? 'Feito às' : 'Não deu:');
+      return situacao;
+    };
     const tocarEPegarOLink = async (avisoId: string) => {
       numero.pedidos.length = 0;
       await mandar(telDono, 'Confirmar', { botaoId: `ncp:conf:${avisoId}` });
@@ -356,7 +362,7 @@ export function testesDasNotasDeCompraNoMister(h: ArreioDoMister): void {
       expect((await linhaDa(n.id)).resposta).toBeNull();
       // O PIN de aprovação certo: uma resposta só, desta pessoa.
       await minhas.autorizarPeloLink(c2, PIN);
-      expect(await h.esperarFechar(props[0].id)).toBe('feita');
+      expect(await fechouEAvisou(props[0].id)).toBe('feita');
       expect(sefaz.evt.map((x) => [x.chave, x.tipo])).toEqual([[n.chave, '210200']]);
       expect(await linhaDa(n.id)).toMatchObject({ resposta: 'confirmacao', respondida_por: pessoa.ncDono });
       expect(await esperarTexto('Confirmei 1 nota na SEFAZ')).toContain('nota 101 da ATACADO DE TESTE LTDA · Loja Centro');
@@ -429,7 +435,7 @@ export function testesDasNotasDeCompraNoMister(h: ArreioDoMister): void {
       expect(await minhas.verPeloLink(c)).toMatchObject({ titulo: 'Confirmar na SEFAZ 2 notas de compra?', valor: 186 });
       await mudar(n2.id);
       await minhas.autorizarPeloLink(c, PIN);
-      expect(await h.esperarFechar((await propostasDaC())[0].id)).toBe('feita');
+      expect(await fechouEAvisou((await propostasDaC())[0].id)).toBe('feita');
       const texto = await esperarTexto('Confirmei 1 nota na SEFAZ');
       expect(texto).toContain('Ficou 1 sem confirmar');
       expect(texto).toContain(TEXTOS_DAS_NOTAS.notaMudou);
@@ -441,7 +447,7 @@ export function testesDasNotasDeCompraNoMister(h: ArreioDoMister): void {
       await mudar(n2.id);
       numero.pedidos.length = 0;
       await minhas.autorizarPeloLink(c2, PIN);
-      expect(await h.esperarFechar(r.proposta.id)).toBe('nao_deu');
+      expect(await fechouEAvisou(r.proposta.id)).toBe('nao_deu');
       expect(await esperarTexto('nenhuma nota foi confirmada na SEFAZ')).toContain(TEXTOS_DAS_NOTAS.notaMudou);
       expect(sefaz.evt).toHaveLength(1);
     });
@@ -497,7 +503,7 @@ export function testesDasNotasDeCompraNoMister(h: ArreioDoMister): void {
       const c = await tocarEPegarOLink(a.id);
       expect(await minhas.verPeloLink(c)).toMatchObject({ titulo: 'Confirmar na SEFAZ esta nota de compra?', valor: 36 });
       await minhas.autorizarPeloLink(c, PIN);
-      expect(await h.esperarFechar((await propostasDaC())[0].id)).toBe('feita');
+      expect(await fechouEAvisou((await propostasDaC())[0].id)).toBe('feita');
       expect(sefaz.evt.map((x) => x.chave)).toEqual([bateu.chave]);
       // O aviso continua aberto só com a outra, e o lembrete das 15h fala dela.
       numero.pedidos.length = 0;
@@ -581,7 +587,7 @@ export function testesDasNotasDeCompraNoMister(h: ArreioDoMister): void {
         itens: [expect.stringContaining('nota 701'), `Motivo: ${motivo}`],
       });
       await minhas.autorizarPeloLink(c, PIN);
-      expect(await h.esperarFechar(r.proposta.id)).toBe('feita');
+      expect(await fechouEAvisou(r.proposta.id)).toBe('feita');
       expect(sefaz.evt.map((x) => [x.chave, x.tipo])).toEqual([[n.chave, '210220']]);
       expect(sefaz.evt[0].xml).not.toContain('xJust');
       expect((await linhaDa(n.id)).resposta).toBe('desconhecimento');
@@ -837,7 +843,7 @@ export function testesDasNotasDeCompraNoMister(h: ArreioDoMister): void {
       expect(await paraVoce.autorizarComPin(dona, id, { versao: v.versao, pin: '2580' })).toMatchObject({ estado: 'proposta', erro: TEXTOS_DA_APROVACAO.digite });
       expect(sefaz.evt).toEqual([]);
       await paraVoce.autorizarComPin(dona, id, { versao: v.versao, pin: PIN });
-      expect(await h.esperarFechar(p.id)).toBe('feita');
+      expect(await fechouEAvisou(p.id)).toBe('feita');
       expect(sefaz.evt.map((x) => x.chave)).toEqual([n.chave]);
     });
 
