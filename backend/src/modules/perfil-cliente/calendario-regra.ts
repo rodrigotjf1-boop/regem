@@ -148,12 +148,68 @@ function comemorativas(ano: number): EventoDaRegra[] {
   ];
 }
 
+// ─── A régua do banco ──────────────────────────────────────────────────────────────────────────────────────────────
+//
+// O que se paga até um dia muda de data quando esse dia não tem banco: umas obrigações antecipam (FGTS, INSS), outras passam para o dia
+// seguinte (DAS). A régua do que é dia sem banco é uma só e mora aqui, ao lado dos feriados que ela usa. O feriado da cidade não entra:
+// não muda o prazo de tributo nem de FGTS. Fonte: Resolução CMN 4.880/2020 — art. 6º (não são dias úteis: sábado, domingo, feriado
+// nacional, segunda e terça de Carnaval e Corpus Christi) e art. 3º (sem atendimento no último dia útil do ano).
+
+const FECHA_SEM_SER_FERIADO = ['carnaval-segunda', 'carnaval-terca', 'corpus-christi'];
+const semBancoNoAno = new Map<number, ReadonlySet<string>>();
+
+/** Os dias de semana sem banco de um ano: a conta é sempre a mesma, por isso fica guardada. */
+function diasSemBanco(ano: number): ReadonlySet<string> {
+  const guardados = semBancoNoAno.get(ano);
+  if (guardados) return guardados;
+  const fecha = new Set(feriadosNacionais(ano).map((f) => f.dia));
+  for (const p of pontosFacultativos(ano)) if (FECHA_SEM_SER_FERIADO.some((id) => p.chave === `regra:ponto:${id}:${ano}`)) fecha.add(p.dia);
+  // O último dia útil do ano: 31/12 na maioria dos anos, a sexta-feira antes quando 31/12 cai no fim de semana.
+  let ultimo = iso(dataUtc(ano, 12, 31));
+  while (fimDeSemana(ultimo) || fecha.has(ultimo)) ultimo = somarDias(ultimo, -1);
+  fecha.add(ultimo);
+  semBancoNoAno.set(ano, fecha);
+  return fecha;
+}
+const fimDeSemana = (dia: string): boolean => diaDaSemana(dia) === 0 || diaDaSemana(dia) === 6;
+
+/** O dia não tem banco no país inteiro. */
+export const semBanco = (dia: string): boolean => fimDeSemana(dia) || diasSemBanco(Number(dia.slice(0, 4))).has(dia);
+
+/** A Quarta-feira de Cinzas abre ao meio-dia (art. 2º, §1º): quem paga não deve contar com ela. */
+const cinzas = (dia: string): boolean => somarDias(pascoa(Number(dia.slice(0, 4))), -46) === dia;
+
 /**
- * O 5º dia útil do mês para o salário (CLT art. 459 §1º): o sábado CONTA como dia útil (Instrução Normativa SRT 1/1989);
- * domingos e feriados não. Usa os feriados nacionais e a Sexta-feira da Paixão — o feriado municipal pode adiar um dia.
+ * O último dia com banco ATÉ `dia` (ele mesmo, se tiver): a obrigação que antecipa. Na dúvida, a data mais cedo: a Quarta-feira de
+ * Cinzas e os `feriadosDaCidade`, para o que a loja paga no banco dela, também não servem.
  */
-export function quintoDiaUtil(ano: number, mes: number): string {
-  const feriados = new Set(feriadosNacionais(ano).map((f) => f.dia));
+export function anteciparAoBanco(dia: string, feriadosDaCidade: readonly string[] = []): string {
+  let d = dia;
+  while (semBanco(d) || cinzas(d) || feriadosDaCidade.includes(d)) d = somarDias(d, -1);
+  return d;
+}
+
+/** O primeiro dia com banco A PARTIR de `dia` (ele mesmo, se tiver): a obrigação que passa para o dia seguinte. */
+export function passarAoBanco(dia: string): string {
+  let d = dia;
+  while (semBanco(d)) d = somarDias(d, 1);
+  return d;
+}
+
+/** O dia com banco ANTES do vencimento, nunca o próprio: o último dia seguro do que se paga. */
+export const diaDeBancoAntes = (dia: string, feriadosDaCidade: readonly string[] = []): string =>
+  anteciparAoBanco(somarDias(dia, -1), feriadosDaCidade);
+
+/** O último dia com banco do mês. */
+export const ultimoDiaDeBanco = (ano: number, mes: number): string => anteciparAoBanco(iso(dataUtc(ano, mes + 1, 0)));
+
+/**
+ * O 5º dia útil do mês para o salário (CLT art. 459 §1º): o sábado CONTA como dia útil (IN MTP 2/2021, art. 14);
+ * domingos e feriados não. Usa os feriados nacionais, a Sexta-feira da Paixão e os `feriadosDaCidade` de quem chama (os da loja:
+ * `feriados-da-cidade.ts`). Sem eles a data é a mais cedo: o feriado da cidade só adia.
+ */
+export function quintoDiaUtil(ano: number, mes: number, feriadosDaCidade: readonly string[] = []): string {
+  const feriados = new Set([...feriadosNacionais(ano).map((f) => f.dia), ...feriadosDaCidade]);
   let d = dataUtc(ano, mes, 1);
   let conta = 0;
   for (;;) {
@@ -164,17 +220,24 @@ export function quintoDiaUtil(ano: number, mes: number): string {
   }
 }
 
-function dinheiro(ano: number): EventoDaRegra[] {
+/**
+ * As duas parcelas do 13º: até 30/11 e até 20/12 (Lei 4.749/1965). A lei não diz o que fazer quando o dia não tem banco, e quem paga pelo
+ * banco paga antes: a data é a do último dia com banco. A mesma conta vale para o calendário da loja e para a agenda de obrigações.
+ */
+export const parcelaDoDecimoTerceiro = (ano: number, parcela: 1 | 2, feriadosDaCidade: readonly string[] = []): string =>
+  anteciparAoBanco(iso(parcela === 1 ? dataUtc(ano, 11, 30) : dataUtc(ano, 12, 20)), feriadosDaCidade);
+
+function dinheiro(ano: number, feriadosDaCidade: readonly string[]): EventoDaRegra[] {
   const out: EventoDaRegra[] = [];
   const mm = (m: number) => String(m).padStart(2, '0');
   for (let mes = 1; mes <= 12; mes++) {
     out.push({
       chave: `regra:dinheiro:salario:${ano}-${mm(mes)}`,
-      dia: quintoDiaUtil(ano, mes),
+      dia: quintoDiaUtil(ano, mes, feriadosDaCidade),
       tipo: 'dinheiro',
       grupo: 'dinheiro',
       nome: 'Salário: 5º dia útil',
-      fonte: 'CLT art. 459 §1º; o sábado conta (IN SRT 1/1989); feriado da cidade pode adiar um dia',
+      fonte: 'CLT art. 459 §1º; o sábado conta (IN MTP 2/2021, art. 14); o feriado da cidade adia um dia',
       confianca: 'lei',
     });
     out.push({
@@ -189,20 +252,20 @@ function dinheiro(ano: number): EventoDaRegra[] {
   }
   out.push({
     chave: `regra:dinheiro:13-primeira:${ano}`,
-    dia: iso(dataUtc(ano, 11, 30)),
+    dia: parcelaDoDecimoTerceiro(ano, 1, feriadosDaCidade),
     tipo: 'dinheiro',
     grupo: 'dinheiro',
     nome: '13º salário — prazo da 1ª parcela',
-    fonte: 'Lei 4.749/1965, art. 2º (até 30/11)',
+    fonte: 'Lei 4.749/1965, art. 2º (até 30/11); em dia sem banco, no último dia com banco antes',
     confianca: 'lei',
   });
   out.push({
     chave: `regra:dinheiro:13-segunda:${ano}`,
-    dia: iso(dataUtc(ano, 12, 20)),
+    dia: parcelaDoDecimoTerceiro(ano, 2, feriadosDaCidade),
     tipo: 'dinheiro',
     grupo: 'dinheiro',
     nome: '13º salário — prazo da 2ª parcela',
-    fonte: 'Lei 4.749/1965, art. 1º (até 20/12)',
+    fonte: 'Lei 4.749/1965, art. 1º (até 20/12); em dia sem banco, no último dia com banco antes',
     confianca: 'lei',
   });
   return out;
@@ -210,12 +273,16 @@ function dinheiro(ano: number): EventoDaRegra[] {
 
 const ORDEM: Record<TipoDaRegra, number> = { feriado: 0, ponto_facultativo: 1, comemorativa: 2, dinheiro: 3 };
 
-/** Os eventos da regra fixa entre `de` e `ate` (inclusive), em ordem de dia. */
-export function eventosDaRegra(de: string, ate: string): EventoDaRegra[] {
+/**
+ * Os eventos da regra fixa entre `de` e `ate` (inclusive), em ordem de dia. O salário e o 13º mudam com os `feriadosDaCidade` da loja, que
+ * precisam vir desde o dia 1º do mês de `de`: o 5º dia útil conta o mês inteiro.
+ */
+export function eventosDaRegra(de: string, ate: string, feriadosDaCidade: readonly string[] = []): EventoDaRegra[] {
   const a0 = Number(de.slice(0, 4));
   const a1 = Number(ate.slice(0, 4));
   const todos: EventoDaRegra[] = [];
-  for (let ano = a0; ano <= a1; ano++) todos.push(...feriadosNacionais(ano), ...pontosFacultativos(ano), ...comemorativas(ano), ...dinheiro(ano));
+  for (let ano = a0; ano <= a1; ano++)
+    todos.push(...feriadosNacionais(ano), ...pontosFacultativos(ano), ...comemorativas(ano), ...dinheiro(ano, feriadosDaCidade));
   return todos
     .filter((e) => e.dia >= de && e.dia <= ate)
     .sort((x, y) => (x.dia < y.dia ? -1 : x.dia > y.dia ? 1 : ORDEM[x.tipo] - ORDEM[y.tipo]));

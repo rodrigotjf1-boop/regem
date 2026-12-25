@@ -18,6 +18,7 @@ import {
   ocorrencias,
   somarDias,
 } from './calendario-regra';
+import { feriadosDaCidade } from './feriados-da-cidade';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -87,7 +88,9 @@ export class CalendarioDaLojaService {
   /** O calendário da loja (ou de todas, com `unidadeId` nulo) entre `de` e `ate`, em ordem de dia. */
   async listar(tenantId: string, unidadeId: string | null, de: string, ate: string): Promise<ItemDoCalendario[]> {
     const daLoja = unidadeId ? sql`and (x.unidade_id = ${unidadeId}::uuid or x.unidade_id is null)` : sql``;
-    const [loja, escala] = await Promise.all([
+    const [feriados, loja, escala] = await Promise.all([
+      // O 5º dia útil conta desde o dia 1º: o feriado da cidade de antes de `de` também muda a data do salário.
+      feriadosDaCidade(this.db, tenantId, `${de.slice(0, 8)}01`, ate),
       this.db.execute(sql`
         select x.id, x.nome, x.tipo, to_char(x.dia, 'YYYY-MM-DD') as dia, to_char(x.hora, 'HH24:MI') as hora, x.repete,
                x.unidade_id, u.nome as unidade_nome
@@ -101,7 +104,7 @@ export class CalendarioDaLojaService {
          where x.tenant_id = ${tenantId}::uuid and x.deleted_at is null and x.colaborador_id is null
            and x.tipo in ('feriado', 'evento') and x.data <= ${ate}::date and coalesce(x.data_fim, x.data) >= ${de}::date ${daLoja}`),
     ]);
-    return this.montar(eventosDaRegra(de, ate), this.rows(loja), this.rows(escala), de, ate, unidadeId);
+    return this.montar(eventosDaRegra(de, ate, feriados(unidadeId)), this.rows(loja), this.rows(escala), de, ate, unidadeId);
   }
 
   /**

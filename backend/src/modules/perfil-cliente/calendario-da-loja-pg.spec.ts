@@ -99,6 +99,42 @@ descrever('o calendário da loja (Postgres)', () => {
     }
   });
 
+  it('o feriado da cidade adia o salário no calendário, só na loja dele, venha de Escalas ou do calendário', async () => {
+    const c = await pool.connect();
+    try {
+      await c.query('begin');
+      const q = (s: string, p: any[] = []) => c.query(s, p).then((r) => r.rows);
+      const t = (await q(`insert into empresa (nome) values ('teste salário') returning id`))[0].id as string;
+      const lojaA = (await q(`insert into unidade (tenant_id, nome) values ($1,'Loja A') returning id`, [t]))[0].id as string;
+      const lojaB = (await q(`insert into unidade (tenant_id, nome) values ($1,'Loja B') returning id`, [t]))[0].id as string;
+      const svc = new CalendarioDaLojaService(drizzle(c as any) as any);
+      const presidente = { tenantId: t, colaboradorId: null, categoria: 'presidente' } as any;
+      const salario = async (loja: string | null, de = '2027-01-01') =>
+        (await svc.listar(t, loja, de, '2027-01-15')).find((e) => e.nome === 'Salário: 5º dia útil')?.dia;
+      const nasLojas = async () => [await salario(lojaA), await salario(lojaB), await salario(null)];
+      expect(await nasLojas()).toEqual(['2027-01-07', '2027-01-07', '2027-01-07']);
+
+      // O feriado da loja A não adia o salário da B, nem o da empresa toda: na dúvida, a data mais cedo.
+      await q(`insert into dia_especial (tenant_id, unidade_id, data, tipo, nome) values ($1,$2,'2027-01-06','feriado','Padroeira')`, [t, lojaA]);
+      expect(await nasLojas()).toEqual(['2027-01-08', '2027-01-07', '2027-01-07']);
+      // Um período que começa depois do feriado conta o mês inteiro do mesmo jeito.
+      expect(await salario(lojaA, '2027-01-07')).toBe('2027-01-08');
+
+      // O feriado municipal do calendário, de todas as lojas e de todo ano, soma ao de Escalas.
+      const { id } = await svc.criar(presidente, null, { nome: 'Aniversário da cidade', tipo: 'feriado_municipal', dia: '2026-01-05', repete: 'ano' });
+      expect(await nasLojas()).toEqual(['2027-01-09', '2027-01-08', '2027-01-08']);
+      await svc.excluir(presidente, null, id);
+      expect(await nasLojas()).toEqual(['2027-01-08', '2027-01-07', '2027-01-07']);
+
+      // Na empresa de uma loja só, o feriado dela é o da empresa.
+      await q(`update unidade set deleted_at = now() where id = $1`, [lojaB]);
+      expect(await salario(null)).toBe('2027-01-08');
+    } finally {
+      await c.query('rollback');
+      c.release();
+    }
+  });
+
   it('"mexe na sua loja?": a vez do ano passado contra o mesmo dia da semana nas semanas antes, só desta loja', async () => {
     const c = await pool.connect();
     try {
