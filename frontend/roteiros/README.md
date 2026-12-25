@@ -35,12 +35,17 @@ npm run roteiros -- --tudo       # mostra também cada conferência que passou
 npm run roteiros -- --parte=2/8  # a fatia 2 de 8 da lista
 ```
 
+O app vai **como a nuvem o serve** (`como-na-nuvem.mjs`): com a política da tela valendo (A33) — o que ela barrar (programa,
+leitura, moldura de endereço que não está no `next.config.mjs`) reprova o roteiro. Tela nova que busca algo de fora: ponha a
+origem lá, com o motivo.
+
 O comando sobe o `next start` numa porta livre, roda, para o servidor e mostra um quadro com as conferências e as falhas
 de cada roteiro. Sai com código 1 se algo falhou. O detalhe fica em `roteiros/ultimo-resultado.txt` e as fotos em
 `roteiros/fotos/` (os dois fora do git).
 
 - Sem o Chrome: usa o Edge. Outro navegador: `ROTEIRO_CHROME=<caminho do executável>`.
-- Contra um app que já está no ar: `npm run roteiros -- --base=http://localhost:3000` (não sobe outro).
+- Contra um app que já está no ar: `npm run roteiros -- --base=http://localhost:3000` (não sobe outro,
+  e a política da nuvem não vale).
 - Roteiro que abre como presidente e responde a lista de lojas (`/unidades`): `comALojaEscolhida(ctx)`, de `comum.mjs`, logo
   depois do `newContext`. No primeiro acesso sem loja escolhida, o app grava a matriz e recarrega a página uma vez, e o toque
   dado antes disso se perde — na máquina do GitHub, mais lenta, isso aparece.
@@ -102,6 +107,7 @@ de cada roteiro. Sai com código 1 se algo falhou. O detalhe fica em `roteiros/u
 | `pedir-de-novo` | `/c/[token]` | O "Peça de novo" da vitrine e o "Pedir de novo" da Sua conta (ERR-1917, 24/12/2026), com o pedido antigo no formato do servidor (o do Anota AI, do iFood e da 99 também): em cada largura (modelo "fluxo") e em quatro nos outros três modelos, o cartão só com o que dá para repetir, um toque que põe na sacola o que está pronto e abre o que pede escolha com o resto já marcado, o aviso na frente da tela do produto deixando passar o toque, e a sacola com o preço de hoje; o pedido igual (dois toques, um pedido só) até o que vai para o servidor; dois itens que pedem escolha, um por vez; nada à venda, com o motivo na Sua conta; e a recusa do servidor com a frase dele. |
 | `pedido-na-loja` | `/delivery` e `/pdv/retirada` | O aceite pela nuvem do pedido que o servidor da loja já recebeu (ERR-1921, 24/12/2026: o mesmo pedido virava duas vendas), recusado com 409 `PEDIDO_NA_LOJA`: nas larguras, o diálogo inteiro na tela, com o foco em "Esperar a loja" e sem barra; esperar e o Esc não mandam nada; "Aceitar assim mesmo" manda `mesmoNaLoja` uma vez por toque, e a recusa fica no diálogo; os marcados (um só abre o diálogo, dois viram aviso, a marca sai); o pedido que não está com a loja segue como antes; e a linha do tempo com as duas marcas do servidor da loja. |
 | `cardapio-de-papel` | `/produtos` | O "Cardápio de papel" (mig 616): em cada largura, a faixa do papel com preço antigo (duas folhas, nomes compridos) e a gaveta, sem nada para o lado nem texto esmagado e com o fundo cobrindo a tela; o pedido da folha com os campos que o servidor aceita e o arquivo com o nome certo; a lista da porta e o texto da gráfica; a faixa que baixa a folha nova com as mesmas opções e cala com "Não uso mais o papel"; os estados (primeira vez, sem produto, leitura que falha, recusa do servidor, nenhuma categoria) e o perfil Execução, que não vê o botão nem lê as folhas. |
+| `politica-da-tela` | todas | A política da tela valendo (A33, 24/12/2026), no endereço de verdade (`https://app.dmsregem.com`, respondido pelo Next do PC, com tudo de fora simulado). Os cabeçalhos que o Next manda na nuvem e no servidor da loja; todas as páginas do app sem nada barrado; o que está na lista passa e o que não está nem sai do navegador (programa, leitura, moldura, formulário, `eval`, plugin, a base dos endereços); a foto de endereço `http://` pedida por `https`; a tela recusada dentro de outro site e o cardápio aceito; "Mandar esta foto ao iFood" com a foto do armazenamento do Regem e com a de outro endereço; a janela de impressão e o PDF aberto na aba. |
 
 Protótipo de referência das quatro primeiras: `mockups/regem-kds-cozinha.html`. Do `mister`, do `mister-console` e do `mister-relatorio-link`: `mockups/regem-mister.html`. Do `mister-link`: `mockups/regem-mister-pin.html`. Do `area-entrega`: `mockups/regem-area-entrega-mapa.html`. Do `graph-clique`: `mockups/regem-graph-clique.html`.
 
