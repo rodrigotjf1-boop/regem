@@ -7,7 +7,8 @@ import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema';
 import { DeliveryService } from './delivery.service';
 import { EntregadorService } from '../entregador/entregador.service';
-import { pegarOAvisoDaVez } from './vez-do-cliente';
+import { MOTIVO_SAIU_HA_MUITO, pegarOAvisoDaVez } from './vez-do-cliente';
+import { entregadorUsaOAppNoTurno } from '../../common/app-do-entregador';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { MOTIVO_CANCELADO_TARDE, MOTIVO_ENTREGA_MARCADA_TARDE } from '../../common/entrega-marcada-tarde';
 
@@ -79,7 +80,7 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
     else delete process.env.CARDAPIO_PUBLIC_URL;
     if (antes.otp !== undefined) process.env.OTP_WEBHOOK_URL = antes.otp;
     if (empresas.length) {
-      for (const t of ['whatsapp_mensagem', 'whatsapp_template', 'pedido_envio', 'pedido_notificacao', 'pedido_aviso_vez', 'pedido_externo', 'entregador_preferencia', 'colaborador', 'cardapio_config'])
+      for (const t of ['whatsapp_mensagem', 'whatsapp_template', 'pedido_envio', 'pedido_notificacao', 'pedido_aviso_vez', 'pedido_externo', 'entregador_posicao', 'entregador_preferencia', 'colaborador', 'cardapio_config'])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
     }
@@ -395,7 +396,8 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
 
   // A VEZ DO CLIENTE (pedido do dono, 07/12/2026 — `vez-do-cliente.ts`, mig 568): o cliente só acompanha o entregador quando ele
   // está vindo até ELE. Quem saiu com outra entrega do entregador antes recebe o "já está na rua" (com o link, sem a previsão) e
-  // fica esperando; terminada a de antes, recebe "o entregador está indo até você" — uma vez só. Nunca as paradas.
+  // fica esperando; quando o ENTREGADOR conclui a de antes no app, recebe "o entregador está indo até você" — uma vez só. Nunca as
+  // paradas. A de antes fechada pela loja (o acerto, com ele no balcão) não avisa ninguém, nem 2 h depois da saída (ERR-1950).
   describe('a vez do cliente (mig 568)', () => {
     const webhooks: any[] = [];
     const entregador = new EntregadorService(db, svc, {
@@ -443,9 +445,22 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
     const linha = async (id: string): Promise<any> => (await db.select().from(schema.pedidoExterno).where(eq(schema.pedidoExterno.id, id)))[0];
     const registro = async (id: string) => (await q(`select situacao, motivo from pedido_aviso_vez where pedido_id = $1`, [id]))[0] ?? null;
     const entregue = (id: string) => q(`update pedido_externo set status = 'entregue' where id = $1`, [id]);
+    const quemLeva = async (id: string): Promise<string> => (await linha(id)).entregadorId;
+    /** O que o app do entregador que leva este pedido faz depois de concluir a entrega de antes. */
+    const naVez = async (t: string, id: string) => entregador.avisarQuemChegouAVez({ tenantId: t, entregadorId: await quemLeva(id) });
+    /** O celular de quem leva o pedido mandou a posição há `min` minutos. */
+    const celularHa = async (t: string, id: string, min: number) =>
+      q(
+        `insert into entregador_posicao (colaborador_id, tenant_id, lat, lng, atualizado_em) values ($1,$2,-22.9,-43.2, now() - make_interval(mins => $3::int))
+         on conflict (colaborador_id) do update set atualizado_em = excluded.atualizado_em`,
+        [await quemLeva(id), t, min],
+      );
     const rastreio = (token: string) => `https://app.dmsregem.com/r/${token}`;
-    const ESPERANDO =
-      '*Saiu para entrega*\nSeu pedido #72 já está na rua com o entregador! 🛵 Quando ele estiver vindo até você, avisamos por aqui e o mapa mostra onde ele está. O link do acompanhamento está pelo botão abaixo.\n🔑 Código de entrega: 4821. Informe ao entregador para liberar o pedido.';
+    const CODIGO = '\n🔑 Código de entrega: 4821. Informe ao entregador para liberar o pedido.';
+    /** O "saiu" de quem espera a vez: sem o app do entregador, nada além do que se sabe (ERR-1950). */
+    const ESPERANDO = `*Saiu para entrega*\nSeu pedido #72 já está na rua com o entregador! 🛵 Acompanhe o pedido pelo botão abaixo.${CODIGO}`;
+    /** O mesmo, com o entregador que usa o app: o segundo aviso vem, e o mapa mostra. */
+    const ESPERANDO_COM_APP = `*Saiu para entrega*\nSeu pedido #72 já está na rua com o entregador! 🛵 Quando ele estiver vindo até você, avisamos por aqui e o mapa mostra onde ele está. Acompanhe o pedido pelo botão abaixo.${CODIGO}`;
 
     it('loja oficial, na janela: a 2ª parada recebe "já está na rua" com o botão, sem previsão (nem pedida), e espera; a 1ª, o de sempre', async () => {
       const t = await loja('cloud');
@@ -472,18 +487,45 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
       expect(await registro(primeira)).toBeNull();
     });
 
-    it('a vez chegou: "o entregador está indo até você" com o botão e a previsão — uma vez só, com a rotina e o caminho rápido juntos', async () => {
+    // ERR-1950: o segundo aviso é o entregador quem dispara, no app — só se promete a quem é levado por quem usou o app neste turno.
+    it('o "saiu" de quem espera só promete o segundo aviso com o entregador que usou o app neste turno', async () => {
+      const t = await loja('cloud');
+      await conversa(t, 1);
+      const [, minha] = await saida(t, 2, 2);
+      const id = await quemLeva(minha);
+      const corpoHa = async (min: number) => {
+        await celularHa(t, minha, min);
+        saidas.length = 0;
+        await svc.enviarAvisoStatus(t, await linha(minha));
+        return saidas[0].corpo;
+      };
+      expect(await corpoHa(0)).toBe(ESPERANDO_COM_APP);
+      expect(await corpoHa(11 * 60 + 59)).toBe(ESPERANDO_COM_APP);
+      expect(await corpoHa(12 * 60 + 1)).toBe(ESPERANDO);
+      // A pergunta sozinha: o celular de outra empresa, sem entregador, o banco fora — não promete.
+      await celularHa(t, minha, 30);
+      expect(await entregadorUsaOAppNoTurno(db, t, id)).toBe(true);
+      expect(await entregadorUsaOAppNoTurno(db, await loja('cloud'), id)).toBe(false);
+      for (const sem of [null, undefined, '', 'lixo']) expect([sem, await entregadorUsaOAppNoTurno(db, t, sem)]).toEqual([sem, false]);
+      expect(await entregadorUsaOAppNoTurno({ execute: async () => Promise.reject(new Error('caiu')) }, t, id)).toBe(false);
+    });
+
+    it('a vez chegou: "o entregador está indo até você" com o botão e a previsão — uma vez só, com dois toques juntos', async () => {
       const t = await loja('cloud');
       await conversa(t, 1);
       const [antes, minha] = await saida(t, 2, 2);
       await svc.enviarAvisoStatus(t, await linha(minha));
       saidas.length = 0;
       // A de antes ainda na rua: nada.
-      expect(await entregador.avisarQuemChegouAVez({ tenantId: t })).toBe(0);
+      expect(await naVez(t, minha)).toBe(0);
       expect(saidas).toEqual([]);
       await entregue(antes);
       svc.definirPrevisaoDeChegada(async () => 9);
-      const pegos = await Promise.all([entregador.avisarQuemChegouAVez({ tenantId: t }), entregador.avisarQuemChegouAVez({ tenantId: t })]);
+      // Outro entregador da loja conclui a dele: nada a ver com este cliente. Sem saber quem foi: nada.
+      expect(await entregador.avisarQuemChegouAVez({ tenantId: t, entregadorId: randomUUID() })).toBe(0);
+      expect(await entregador.avisarQuemChegouAVez({ tenantId: t, entregadorId: null })).toBe(0);
+      expect(saidas).toEqual([]);
+      const pegos = await Promise.all([naVez(t, minha), naVez(t, minha)]);
       expect(pegos[0] + pegos[1]).toBe(1);
       const ped = await linha(minha);
       expect(saidas).toHaveLength(1);
@@ -492,10 +534,10 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
         /^\*O entregador está indo até você\*\nO entregador está indo até você com o seu pedido #72! 🛵 Chega por volta das \d\dh\d\d\. Acompanhe a chegada pelo botão abaixo\.\n🔑 Código de entrega: 4821\. Informe ao entregador para liberar o pedido\.$/,
       );
       expect(await registro(minha)).toEqual({ situacao: 'avisado', motivo: 'enviado' });
-      // Já avisado: a vez não se pega de novo, e a rotina não repete.
+      // Já avisado: a vez não se pega de novo.
       saidas.length = 0;
       expect(await pegarOAvisoDaVez(db, t, minha)).toBe(false);
-      expect(await entregador.avisarQuemChegouAVez({ tenantId: t })).toBe(0);
+      expect(await naVez(t, minha)).toBe(0);
       expect(saidas).toEqual([]);
     });
 
@@ -511,7 +553,7 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
       expect(await registro(minha)).toMatchObject({ situacao: 'aguardando' });
       saidas.length = 0;
       await entregue(antes);
-      expect(await entregador.avisarQuemChegouAVez({ tenantId: t })).toBe(1);
+      expect(await naVez(t, minha)).toBe(1);
       expect(saidas).toEqual([]);
       expect(await registro(minha)).toEqual({
         situacao: 'avisado',
@@ -523,7 +565,7 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
       await svc.enviarAvisoStatus(t, await linha(minha2));
       saidas.length = 0;
       await entregue(antes2);
-      expect(await entregador.avisarQuemChegouAVez({ tenantId: t })).toBe(1);
+      expect(await naVez(t, minha2)).toBe(1);
       const ped2 = await linha(minha2);
       expect(saidas).toEqual([{ como: 'modelo', para: '5521987654321', nome: 'pedido_indo_ate_voce', idioma: 'pt_BR', params: ['Rodrigo'], rastreio: ped2.rastreioToken }]);
       expect(await registro(minha2)).toEqual({ situacao: 'avisado', motivo: 'enviado' });
@@ -548,13 +590,28 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
       }
       expect(await registro(minha)).toEqual({ situacao: 'aguardando', motivo: null });
       await entregue(antes);
-      expect(await entregador.avisarQuemChegouAVez({ tenantId: t })).toBe(1);
+      expect(await naVez(t, minha)).toBe(1);
       const ped = await linha(minha);
       expect(webhooks).toEqual([
         { evento: 'rastreio', telefone: '21987654321', cliente: 'Rodrigo Teste', numero: ped.numero, rastreioUrl: rastreio(ped.rastreioToken), codigoEntrega: '4821' },
       ]);
       expect(await registro(minha)).toEqual({ situacao: 'avisado', motivo: 'o link do rastreio foi ao n8n da loja' });
       expect(saidas).toEqual([]);
+    });
+
+    // ERR-1950: a loja por QR manda o link do rastreio à parte. Sem o app do entregador, o aviso da vez não vem: o link vai na saída.
+    it('loja por QR, na saída de várias paradas: sem o app do entregador, o link vai já; com ele, só na vez; na oficial, o botão do "saiu" basta', async () => {
+      const linksDe = async (provedor: 'cloud' | 'evolution', celular: number | null) => {
+        const t = await loja(provedor);
+        const [, minha] = await saida(t, 2, 2);
+        if (celular !== null) await celularHa(t, minha, celular);
+        webhooks.length = 0;
+        await (entregador as any).enviarLinkNaVez(t, minha);
+        return webhooks.map((w) => [w.evento, w.telefone]);
+      };
+      expect(await linksDe('evolution', null)).toEqual([['rastreio', '21987654321']]);
+      expect(await linksDe('evolution', 5)).toEqual([]);
+      expect(await linksDe('cloud', null)).toEqual([]);
     });
 
     it('o que o servidor da loja viu vale ("aguardaAVez" no aviso que vem dela); sem o campo (versão antiga) ou com lixo, a nuvem decide', async () => {
@@ -592,7 +649,7 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
       expect(saidas[0].corpo).toContain('saiu para entrega!');
       expect(await registro(minha)).toEqual({ situacao: 'encerrado', motivo: 'saiu de novo, já na vez do cliente' });
       saidas.length = 0;
-      expect(await entregador.avisarQuemChegouAVez({ tenantId: t })).toBe(0);
+      expect(await naVez(t, minha)).toBe(0);
       expect(saidas).toEqual([]);
       // Cancelado enquanto esperava a vez: encerra sem aviso, mesmo quando a de antes termina depois.
       const [antes2, cancelada] = await saida(t, 2, 2);
@@ -600,7 +657,8 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
       await q(`update pedido_externo set status = 'cancelado' where id = $1`, [cancelada]);
       await entregue(antes2);
       saidas.length = 0;
-      expect(await entregador.avisarQuemChegouAVez({ tenantId: t })).toBe(0);
+      expect(await naVez(t, cancelada)).toBe(0);
+      await entregador.rotinaDaVezDoCliente(t);
       expect(saidas).toEqual([]);
       expect(await registro(cancelada)).toEqual({ situacao: 'encerrado', motivo: 'o pedido ficou cancelado' });
     });
@@ -612,7 +670,7 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
       await svc.enviarAvisoStatus(t, await linha(minha));
       saidas.length = 0;
       await entregue(antes);
-      await entregador.avancarSaida(t, antes);
+      await entregador.avancarSaida(t, antes, { peloEntregador: true });
       expect(saidas).toHaveLength(1);
       expect(saidas[0].corpo).toMatch(/^\*O entregador está indo até você\*/);
       expect(webhooks).toEqual([]);
@@ -621,9 +679,73 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
       saidas.length = 0;
       const [antes2, minha2] = await saida(t, 2, 2);
       await entregue(antes2);
-      await entregador.avancarSaida(t, antes2);
+      await entregador.avancarSaida(t, antes2, { peloEntregador: true });
       expect(webhooks).toEqual([expect.objectContaining({ evento: 'rastreio', rastreioUrl: rastreio((await linha(minha2)).rastreioToken) })]);
       expect(saidas).toEqual([]);
+    });
+
+    // A noite de 23/12/2026 (ERR-1950): sem o app, a loja fechava as entregas no acerto, com o entregador no balcão — e cada uma
+    // fechada mandava "o entregador está indo até você" ao cliente seguinte: 15 na noite, a maioria entre 1 e 2 da manhã.
+    it('a loja fecha a entrega de antes (o acerto): ninguém recebe "está indo", nem pela rotina, nem com o celular dele ligado', async () => {
+      const t = await loja('cloud');
+      await conversa(t, 1);
+      const [antes, minha] = await saida(t, 2, 2);
+      await svc.enviarAvisoStatus(t, await linha(minha));
+      saidas.length = 0;
+      await celularHa(t, minha, 0);
+      await entregue(antes); // o "entregue" da loja chega pelo sincronismo, sem passar pelo app
+      await entregador.rotinaDaVezDoCliente(t);
+      expect(saidas).toEqual([]);
+      expect(webhooks).toEqual([]);
+      expect(await registro(minha)).toEqual({ situacao: 'aguardando', motivo: null });
+      // A entrega dele fechada no acerto também: a espera acaba, sem aviso.
+      await entregue(minha);
+      await entregador.rotinaDaVezDoCliente(t);
+      expect(saidas).toEqual([]);
+      expect(await registro(minha)).toEqual({ situacao: 'encerrado', motivo: 'o pedido ficou entregue' });
+    });
+
+    it('mais de 2 h depois da saída, nem o entregador concluindo no app avisa; a rotina encerra a espera e diz por quê', async () => {
+      const t = await loja('cloud');
+      await conversa(t, 1);
+      const saiuHa = async (min: number) => {
+        const [antes, minha] = await saida(t, 2, 2);
+        await svc.enviarAvisoStatus(t, await linha(minha));
+        await q(`update pedido_externo set despachado_em = now() - make_interval(mins => $2::int) where id = any($1::uuid[])`, [[antes, minha], min]);
+        saidas.length = 0;
+        await entregue(antes);
+        return { antes, minha };
+      };
+      const tarde = await saiuHa(121);
+      expect(await pegarOAvisoDaVez(db, t, tarde.minha)).toBe(false);
+      await entregador.avancarSaida(t, tarde.antes, { peloEntregador: true });
+      expect(saidas).toEqual([]);
+      expect(webhooks).toEqual([]);
+      expect(await registro(tarde.minha)).toMatchObject({ situacao: 'aguardando' });
+      await entregador.rotinaDaVezDoCliente(t);
+      expect(await registro(tarde.minha)).toEqual({ situacao: 'encerrado', motivo: MOTIVO_SAIU_HA_MUITO });
+      // Um minuto antes do limite: avisa.
+      const emTempo = await saiuHa(119);
+      await entregador.rotinaDaVezDoCliente(t);
+      expect(await registro(emTempo.minha)).toMatchObject({ situacao: 'aguardando' });
+      await entregador.avancarSaida(t, emTempo.antes, { peloEntregador: true });
+      expect(saidas).toHaveLength(1);
+      expect(saidas[0].corpo).toMatch(/^\*O entregador está indo até você\*/);
+    });
+
+    it('a loja cancela a entrega de antes: o próximo só é avisado com o app do entregador ligado — é o app que o manda seguir', async () => {
+      for (const [celular, avisos] of [[null, 0], [11, 0], [0, 1]] as const) {
+        const t = await loja('cloud');
+        await conversa(t, 1);
+        const [antes, minha] = await saida(t, 2, 2);
+        await svc.enviarAvisoStatus(t, await linha(minha));
+        if (celular !== null) await celularHa(t, minha, celular);
+        saidas.length = 0;
+        await q(`update pedido_externo set status = 'cancelado' where id = $1`, [antes]);
+        await entregador.aoCancelar({ tenantId: t, pedidoId: antes });
+        expect([celular, saidas.map((s) => s.corpo.split('\n')[0])]).toEqual([celular, avisos ? ['*O entregador está indo até você*'] : []]);
+        expect([celular, (await registro(minha)).situacao]).toEqual([celular, avisos ? 'avisado' : 'aguardando']);
+      }
     });
   });
 

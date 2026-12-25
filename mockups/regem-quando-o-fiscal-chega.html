@@ -1,0 +1,1189 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Quando o fiscal chega (protótipo)</title>
+<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de restaurantes: o fiscal na loja, com os papéis para mostrar no celular do gerente; os autos e os pedidos do fiscal com o último dia e o dia seguro; a pasta para o advogado ou a contadora, com as temperaturas, as vendas de bebida e as notas de compra; as conversas no WhatsApp e os ajustes.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (25/12/2026) — QUANDO O FISCAL CHEGA (`defesa-fiscalizacao`), a sétima peça da AG10 do plano dos agentes
+   (docs/plano-agentes.md do hub: a ficha do agente e os itens 3.1, 3.2, 3.3, 4.40, 6.33 e 6.35 das áreas esquecidas). Para o dono aprovar
+   ANTES do código. Nada aqui fala com o Regem, com a Vigilância, com o Procon, com os bombeiros, com o Ministério do Trabalho nem com o
+   advogado; a empresa, as lojas, as pessoas, os autos e os protocolos são inventados. O último dia, o dia seguro, as horas que faltam, as
+   medidas da planilha e a conta das bebidas são CONTA, nunca escritos à mão. As regras saem da Lei Complementar 123/2006 (art. 55), da Lei
+   6.437/1977, do Decreto 2.181/1997, da CLT (art. 629) e das normas de São Paulo. O Regem não assina, não protocola, não paga e não admite
+   culpa. Aproveita Vencimentos, Recebimento, Relatórios, Escalas, Ponto, a leitura de papel e a segurança dos alimentos.
+   Estilo dos irmãos regem-conciliacao.html e regem-saude-e-seguranca.html. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --wa:#075E54; --wa-fundo:#ECE5DD; --wa-meu:#DCF8C6; --wa-dele:#FFFFFF;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+img,svg{max-width:100%}
+code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
+
+/* ── faixa do protótipo (fora do app) e abas ── */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4;min-width:0}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 110px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.mono{font-family:var(--mono)}
+.lado-a-lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.ref{white-space:nowrap;font-family:var(--mono);font-size:11.5px;color:var(--info);font-weight:700}
+.conf{font-weight:700;color:var(--warn)}
+
+/* ── barra de estados do protótipo ── */
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px;max-width:100%}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* ── chips, faixas e botões ── */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info);max-width:100%}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)} .chip.neu{background:#EEF2F6;color:var(--ink-2)} .chip.ouro{background:var(--ouro-bg);color:var(--ouro)} .chip.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa{display:flex;flex-direction:column;gap:4px;border-radius:12px;padding:12px 14px;font-weight:600;margin:0 0 12px;min-width:0}
+.aviso-faixa b{font-size:15px}
+.aviso-faixa span,.aviso-faixa p{font-weight:500;margin:0}
+.aviso-faixa.ok{background:var(--ok-bg);color:var(--ok)}
+.aviso-faixa.warn{background:var(--warn-bg);color:var(--warn)}
+.aviso-faixa.crit{background:var(--crit-bg);color:var(--crit)}
+.aviso-faixa.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa.ouro{background:var(--ouro-bg);color:var(--ouro)}
+.aviso-faixa .acoes-l{margin-top:6px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink);max-width:100%}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.pri:disabled{background:#F1DDB8;border-color:#F1DDB8;color:#6B5A3A}
+.bt-a.crit{border-color:var(--crit);color:var(--crit)}
+.bt-a.peq{min-height:34px;font-size:13px;padding:0 10px}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+
+/* ── a tela do app (recorte com o caminho do menu) ── */
+.tela{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0;overflow:hidden;container-type:inline-size}
+.tela-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:10px 14px;background:var(--navy);color:#fff}
+.tela-topo b{font-family:var(--display);font-size:15px}
+.tela-topo small{color:#BFD0DE;font-size:12.5px}
+.tela-corpo{padding:14px;min-width:0}
+.tela-abas{display:flex;flex-wrap:wrap;gap:2px 4px;padding:6px 14px 0;border-bottom:1px solid var(--line)}
+.tela-abas button{min-height:40px;background:none;border:0;padding:6px 8px;font-weight:700;font-size:13.5px;color:var(--ink-2);border-bottom:3px solid transparent;border-radius:0;max-width:100%;text-align:left}
+.tela-abas button[aria-pressed="true"]{color:var(--ink);border-bottom-color:var(--gold)}
+.titulo-lista{font-family:var(--display);font-size:20px;margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.titulo-lista .n{font-family:var(--mono);font-size:16px;color:var(--ink-2)}
+.sits{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.sits button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:2px 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-weight:700;font-size:13px;max-width:100%;text-align:left}
+.sits button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sits .n{font-family:var(--mono)}
+.busca{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.busca input,.busca select{min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-size:14px;flex:1 1 180px;min-width:0;max-width:100%}
+.busca .fixa{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:10px;background:#EEF2F6;font-weight:700;font-size:13.5px;color:var(--ink-2)}
+.leitura{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--ink-2);margin:0 0 10px;font-weight:600}
+.leitura .bol{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.leitura .bol.des{background:var(--line-2)}
+.leitura span{min-width:0}
+
+/* ── linhas de lista (cartões que quebram) ── */
+.linhas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff}
+.linha .l-corpo{min-width:0;display:grid;gap:3px}
+.linha .l-nome{font-weight:700}
+.linha .l-meta{font-size:12.5px;color:var(--ink-2)}
+.linha .l-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.linha .l-acao{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+@container (max-width:520px){ .linha{grid-template-columns:minmax(0,1fr)} .linha .l-acao{justify-content:flex-start} }
+/* No largo, a lista é tabela no modelo do Estoque (mockups/regem-estoque-produtos.html); no estreito, os cartões. Decide pelo ESPAÇO
+   da tela (a .tela é o contêiner), no mesmo limite do Estoque (880 px). */
+.tab-larga{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.tab-larga table{width:100%;border-collapse:collapse;font-size:14px}
+.tab-larga th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:#F7F9FB;padding:10px;border-bottom:1px solid var(--line);vertical-align:bottom;font-weight:800}
+.tab-larga td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tab-larga tbody tr:last-child td{border-bottom:0}
+.tab-larga tbody tr:hover{background:#FAFBFD}
+.tab-larga .t-nome{display:block;font-weight:700}
+.tab-larga .t-sub{display:block;font-size:12.5px;color:var(--ink-2)}
+.tab-larga .t-num{font-family:var(--mono);font-size:13.5px;white-space:nowrap}
+.tab-larga .t-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.tab-larga td.t-acao{width:1%;text-align:right;white-space:nowrap}
+.linhas.so-estreito{display:none}
+@container (max-width:880px){ .tab-larga{display:none} .linhas.so-estreito{display:grid} }
+
+/* ── a gaveta e os campos ── */
+.g-sec{padding:14px 18px;border-bottom:1px solid var(--line);min-width:0}
+.g-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 10px;font-family:var(--display)}
+.g-sec p{margin:0 0 8px;font-size:14px}
+.fecha{width:36px;height:36px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-size:16px;flex:none}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink);min-width:0}
+input[type="file"].inp{padding:6px 10px}
+textarea.inp{min-height:96px;padding:8px 12px}
+.pin-inp{font-family:var(--mono);letter-spacing:.35em;-webkit-text-security:disc;max-width:240px}
+.dica{font-size:12.5px;color:var(--ink-2);margin:4px 0 0}
+.erro-pin{color:var(--crit);font-weight:700;font-size:13.5px;margin:6px 0 0}
+.frase{background:var(--ouro-bg);color:var(--ouro);border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
+.frase small{display:block;font-size:12.5px;color:#6B4A0E}
+.opcoes{border:0;margin:0 0 6px;padding:0;min-width:0}
+.opcoes legend{font-weight:700;font-size:13px;color:var(--ink-2);padding:0;margin:0 0 2px}
+.marca-caixa{display:flex;align-items:flex-start;gap:10px;font-weight:600;font-size:14px;margin:8px 0 0}
+.marca-caixa input{width:20px;height:20px;flex:none;margin:2px 0 0}
+.marca-caixa span{min-width:0}
+.trava{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--ink-2)}
+
+/* ── estados comuns ── */
+.esqueleto{display:grid;gap:10px}
+.esqueleto span{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#EEF2F6,#E2E8EE,#EEF2F6)}
+.vazio{text-align:center;padding:26px 16px;color:var(--ink-2)}
+.vazio b{display:block;font-family:var(--display);font-size:17px;color:var(--ink);margin-bottom:4px}
+.vazio .acoes-l{justify-content:center}
+.erro-bloco{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.erro-bloco span{flex:1 1 220px;min-width:0}
+
+/* ── cartões, pares de chave e valor ── */
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0;container-type:inline-size}
+.mt-cartao{margin-top:10px}
+.cartao h2,.cartao h3{font-family:var(--display);font-size:16px;margin:6px 0 8px}
+.cartao > p{margin:0 0 10px;font-size:14px}
+.kvp{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 12px;margin:0;font-size:14px}
+.kvp dt{color:var(--ink-2);min-width:0}
+.kvp dd{margin:0;font-weight:700;min-width:0}
+.kvp dd small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px;font-family:var(--body);letter-spacing:0}
+.kvp.marcas{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}
+.kvp.marcas dd{font-weight:500}
+.kvp + .dica,.kvp + .lista-pontos{margin-top:10px}
+.lista-pontos{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.lista-pontos li{min-width:0}
+.passos{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:passo}
+.passos > li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 12px;align-items:start;counter-increment:passo;font-size:14px}
+.passos > li::before{content:counter(passo);width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:13px}
+.passos > li > div{min-width:0}
+.passos small{display:block;color:var(--ink-2);font-size:12.5px}
+
+/* ── tabela que vira cartões no estreito ── */
+.tab-caixa{container-type:inline-size;min-width:0}
+.tab{width:100%;border-collapse:collapse;font-size:14px}
+.tab th,.tab td{text-align:left;padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+.tab th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2);border-top:0}
+.tab td small{display:block;color:var(--ink-2);font-size:12.5px}
+@container (max-width:760px){
+  .tab thead{display:none}
+  .tab tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab td{border-top:0;padding:3px 4px}
+  .tab td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+/* ── a gaveta de verdade (por cima da tela) e o diálogo ── */
+.ov-fundo{position:fixed;inset:0;background:rgba(15,34,48,.45)}
+.ov-gaveta{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);background:#fff;display:flex;flex-direction:column;box-shadow:-12px 0 32px rgba(15,34,48,.18);container-type:inline-size}
+.ov-gaveta > header{display:flex;align-items:flex-start;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.ov-tit{flex:1 1 auto;min-width:0}
+.ov-tit h2{font-family:var(--display);font-size:19px;margin:0}
+.ov-tit small{display:block;color:var(--ink-2);font-size:13px}
+.ov-corpo{flex:1;overflow-y:auto;min-height:0}
+.ov-gaveta > footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:#F7F9FB}
+.ov-gaveta .g-sec:last-child{border-bottom:0}
+.ov-dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);overflow-y:auto;background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(15,34,48,.3);padding:18px 16px 16px;container-type:inline-size}
+.ov-dialogo h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.ov-dialogo p{margin:0 0 10px;font-size:14.5px}
+.ov-dialogo .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.ov-dialogo .lista-pontos,.ov-dialogo .passos{margin:0 0 10px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:200;box-shadow:0 10px 26px rgba(0,0,0,.25);width:max-content;max-width:calc(100% - 32px)}
+
+/* ── os ajustes: grupos, linha de ajuste, chave liga/desliga e a barra de salvar (modelo de regem-configuracoes.html) ── */
+.resumo{font-size:13.5px;color:var(--ink-2);margin:0 0 8px;font-weight:600}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:0 0 12px;min-width:0}
+.grupo > header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.grupo > header h3{font-family:var(--display);font-size:16px;margin:0}
+.grupo > header span{font-size:12.5px;color:var(--ink-2)}
+.aj{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:6px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.aj:last-child{border-bottom:0}
+.aj .rot-aj{font-weight:700;display:block;margin:0}
+.aj .ajuda{display:block;font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.aj.mudou{background:#FFF9EC;box-shadow:inset 3px 0 0 var(--gold)}
+.aj .ctrl{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;min-width:0}
+.aj .ctrl .inp{flex:1 1 160px}
+.aj .ctrl .suf{font-size:13px;color:var(--ink-2)}
+.liga{position:relative;flex:none;width:52px;height:40px;border:none;background:transparent;padding:0}
+.liga::before{content:"";position:absolute;left:2px;right:2px;top:8px;bottom:8px;border-radius:999px;background:#B4C0CC}
+.liga::after{content:"";position:absolute;left:5px;top:11px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.liga[aria-checked="true"]::before{background:var(--ok)}
+.liga[aria-checked="true"]::after{transform:translateX(24px)}
+.liga-txt{font-size:13px;font-weight:700;color:var(--ink-2)}
+@container (max-width:600px){ .aj{grid-template-columns:minmax(0,1fr)} .aj .ctrl{justify-content:flex-start} }
+.barra-salvar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--navy);color:#fff;box-shadow:0 -8px 24px rgba(15,34,48,.2)}
+.barra-salvar > span{font-weight:700;min-width:0}
+.barra-salvar .acoes-l{margin:0}
+.barra-salvar .bt-a{background:transparent;border-color:rgba(255,255,255,.45);color:#fff}
+.barra-salvar .bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── celular e WhatsApp ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),380px));justify-content:center;gap:18px;align-items:start}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25);min-width:0}
+.fone .vidro{border-radius:20px;background:#F4F6F9;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.fone .leg{font-size:13px;color:#C9D6E2;margin:8px 4px 2px;text-align:center}
+.wa-topo{background:var(--wa);color:#fff;padding:10px 12px;display:flex;align-items:center;gap:10px;min-width:0}
+.wa-topo .av{width:32px;height:32px;border-radius:50%;background:#1F7065;display:grid;place-items:center;font-weight:800;flex:none}
+.wa-topo div{min-width:0}
+.wa-topo b{font-size:14.5px;display:block}
+.wa-topo small{font-size:12px;color:#CFE7E2;display:block}
+.bolhas{background:var(--wa-fundo);padding:12px 10px;display:grid;gap:8px;align-content:start;min-height:160px}
+.bolha{max-width:92%;padding:7px 10px;border-radius:10px;font-size:14px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.bolha p{margin:0 0 6px}
+.bolha p:last-of-type{margin:0}
+.bolha.dele{background:var(--wa-dele);justify-self:start;border-top-left-radius:2px}
+.bolha.meu{background:var(--wa-meu);justify-self:end;border-top-right-radius:2px}
+.bolha .hora{display:block;text-align:right;font-size:11px;color:#5E6E7A;margin-top:2px}
+.bolha .foto{display:block;background:#E3E8EE;border-radius:8px;padding:18px 10px;text-align:center;font-size:12.5px;color:var(--ink-2);margin:0 0 6px}
+.bolha .obrig{display:block;color:var(--crit);font-weight:800;margin:0 0 4px}
+.botoes-wa{display:grid;gap:4px;margin-top:6px}
+.botoes-wa span{display:block;text-align:center;background:#fff;border-radius:8px;padding:7px 8px;color:#0B7A66;font-weight:700;font-size:13.5px;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.sistema{justify-self:center;background:#FFF5C4;color:#5B4A10;font-size:12px;border-radius:8px;padding:4px 10px;text-align:center;max-width:96%}
+
+/* ── fontes, notas e decisões ── */
+.fontes{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.fontes li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13.5px;min-width:0}
+.fontes a{color:var(--info);overflow-wrap:anywhere}
+.fontes .id{font-family:var(--mono);font-weight:700;margin-right:6px}
+.notas{max-width:1040px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:940px}
+.notas ul,.notas ol{padding-left:22px}
+.notas li{margin:0 0 6px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;min-width:0}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.mig.nao{background:#EEF2F6;color:var(--ink-2)}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px;min-width:0}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec p{margin:4px 0 0}
+.dec .pq{color:var(--ink-2);font-size:14px}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+/* ── no estreito: os pares chave e valor empilham, e as margens encolhem ── */
+@container (max-width:420px){
+  .kvp,.kvp.marcas{grid-template-columns:minmax(0,1fr);gap:0}
+  .kvp dd{margin-bottom:8px}
+}
+@media (max-width:480px){
+  main{padding:12px 10px 110px}
+  .tela-corpo{padding:10px}
+  .g-sec{padding:12px 14px}
+  .ctls{padding:8px 10px}
+  .aj{padding:12px}
+}
+/* ── as colunas de cartões e as linhas com o valor ao lado ── */
+.pilha{display:grid;gap:18px;align-content:start;min-width:0}
+.pronta{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.pronta li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:4px 10px;font-size:14px;border-top:1px solid var(--line);padding-top:8px;min-width:0}
+.pronta li:first-child{border-top:0;padding-top:0}
+.pronta .p-nome{flex:1 1 170px;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.pronta small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+.pronta .p-lado{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.linha .mono{overflow-wrap:anywhere;font-size:13px}
+.busca .f-loja{flex:0 1 180px}
+.busca .f-loja[hidden]{display:none}
+/* ── a foto, a vaga da foto e o que foi escrito ── */
+.foto-prova{height:112px;border-radius:12px;border:1px solid var(--line);background:linear-gradient(135deg,#DCE5EC,#EEF2F6);display:flex;align-items:flex-end;padding:8px;margin:0 0 10px}
+.foto-prova span{background:#fff;color:var(--ink);border-radius:8px;padding:3px 8px;font-size:12.5px;font-weight:600}
+.fotos-vaga{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;margin:12px 0 10px}
+.foto-vaga{min-height:64px;border:2px dashed #9FB2C4;border-radius:12px;background:#F7F9FB;color:var(--ink);font:600 14px var(--body);padding:8px;cursor:pointer}
+.foto-vaga:hover{border-color:var(--ink-2)}
+.frase{overflow-wrap:anywhere}
+textarea.inp{resize:vertical;min-height:110px}
+/* ── escolher um ou vários, no diálogo ── */
+.escolhas{display:grid;gap:8px;margin:12px 0 10px}
+.escolha{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-height:44px;cursor:pointer;font-weight:600;font-size:14px}
+.escolha:has(input:checked){border-color:var(--ink);background:#F7F9FB}
+.escolha input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--ink)}
+.escolha span{min-width:0}
+.escolha small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · quando o fiscal chega</strong>
+  <nav class="abas" aria-label="Partes do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei" data-padrao>O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="aqui">O fiscal está aqui</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="prazos">Prazos</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="pasta">A pasta</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="celular">No celular</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+  <span class="obs">Versão 1, a aprovar. Empresa, lojas, pessoas e números de papel são inventados. As regras têm a fonte na primeira aba. "Hoje" é quinta, 08/04/2027, às 10:20.</span>
+</header>
+
+<main>
+
+<!-- ═════════════ O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" data-mostra="vista:achei" aria-labelledby="t-achei">
+<h1 id="t-achei">O que achei</h1>
+<p class="intro">Quando o fiscal chega, a loja corre atrás de papel. Quando ele deixa um papel, o prazo já está correndo, e às vezes são só 10 dias. O Regem já guarda quase tudo o que ele pede: vendas, notas, ponto, etiquetas e fotos. Falta juntar, contar o prazo e entregar a quem vai responder.</p>
+
+<div class="lado-a-lado">
+  <div class="cartao">
+    <h2>Como fica, em 5 passos</h2>
+    <ol class="passos">
+      <li><div>O fiscal chegou? Um toque avisa você<small>E abre, no celular do gerente, os papéis que ele costuma pedir.</small></div></li>
+      <li><div>Deixou papel? A foto vai direto a você<small>O gerente vê só "mandado".</small></div></li>
+      <li><div>Conta o prazo que está escrito no papel<small>E marca o dia seguro: o último que ainda dá tempo ao advogado.</small></div></li>
+      <li><div>Monta a pasta<small>Vendas, notas, temperaturas, ponto. Só o que aquele papel pede.</small></div></li>
+      <li><div>Você manda, ele cobra<small>Sai com "enviar" e o seu PIN. A conta só para com o número do protocolo.</small></div></li>
+    </ol>
+  </div>
+  <div class="cartao">
+    <h2>O que ele nunca faz</h2>
+    <ul class="lista-pontos">
+      <li>Não assina, não entrega defesa e não paga.</li>
+      <li>Não admite culpa pela loja.</li>
+      <li>Não inventa papel, medida nem nota.</li>
+      <li>Não esconde de você o que falta.</li>
+      <li>Não manda nome de cliente sem você liberar.</li>
+      <li>Não atrasa nem impede o fiscal.</li>
+    </ul>
+  </div>
+</div>
+
+<h2 class="sub-h">Quanto tempo a loja tem</h2>
+<div class="cartao tab-caixa">
+<table class="tab"><caption class="sr">Prazo para responder a cada órgão</caption>
+<thead><tr><th>Quem</th><th>Para responder</th><th>Cuidado</th></tr></thead>
+<tbody>
+<tr><td data-rotulo="Quem"><b>Vigilância Sanitária</b></td><td data-rotulo="Para responder">15 dias na lei federal <span class="ref">AE-2</span></td><td data-rotulo="Cuidado">No estado e na capital de São Paulo são só 10 <span class="ref">AE-245 · AE-261</span></td></tr>
+<tr><td data-rotulo="Quem"><b>Procon, multa</b></td><td data-rotulo="Para responder">20 dias na regra federal <span class="ref">AE-3</span></td><td data-rotulo="Cuidado">No Procon de São Paulo são 15 <span class="ref">AE-301</span></td></tr>
+<tr><td data-rotulo="Quem"><b>Procon, pedido de informação</b></td><td data-rotulo="Para responder">O que vier escrito. Em São Paulo, 7 dias <span class="ref">AE-301</span></td><td data-rotulo="Cuidado">Um bar já teve só 24 horas <span class="ref">AE-7</span>. Não responder é desobediência <span class="ref">AE-6</span></td></tr>
+<tr><td data-rotulo="Quem"><b>Bombeiros de São Paulo</b></td><td data-rotulo="Para responder">30 dias úteis <span class="ref">AE-4</span></td><td data-rotulo="Cuidado">Vale também para pedir mais tempo para arrumar</td></tr>
+<tr><td data-rotulo="Quem"><b>Fiscal do trabalho</b></td><td data-rotulo="Para responder">10 dias corridos <span class="ref">AE-113 · AE-108</span></td><td data-rotulo="Cuidado">O aviso na caixa do Ministério vale como lido depois de 15 dias <span class="ref">AE-117</span></td></tr>
+<tr><td data-rotulo="Quem"><b>Prefeitura</b></td><td data-rotulo="Para responder">O que vier escrito</td><td data-rotulo="Cuidado">Muda em cada cidade <span class="conf">[confirmar]</span></td></tr>
+</tbody></table>
+<p class="dica">Vale sempre o prazo escrito no papel. A tabela só confere.</p>
+</div>
+
+<h2 class="sub-h">Antes de pagar</h2>
+<div class="lado-a-lado">
+  <div class="cartao">
+    <h3>A primeira visita é para orientar</h3>
+    <p>Na micro e na pequena empresa, o fiscal primeiro orienta. A multa vem na segunda visita. Auto feito sem isso é nulo <span class="ref">AE-1</span>.</p>
+    <p class="dica">Não vale para quem repete o erro, fraude, quem atrapalha o fiscal, empregado sem registro, atividade de risco alto, imposto e mesa na calçada.</p>
+  </div>
+  <div class="cartao">
+    <h3>O desconto tem preço</h3>
+    <ul class="lista-pontos">
+      <li><b>Vigilância, lei federal:</b> 20% a menos em 20 dias. É desistir da defesa <span class="ref">AE-2</span>.</li>
+      <li><b>Procon de São Paulo:</b> 30% a menos, à vista, em 15 dias. É confessar e desistir <span class="ref">AE-301</span>.</li>
+    </ul>
+  </div>
+</div>
+
+<h2 class="sub-h">O que já existe e é aproveitado</h2>
+<div class="lado-a-lado">
+  <div class="cartao"><ul class="lista-pontos">
+    <li><b>Vendas e estoque</b><br>Venda por produto e por mês, notas de compra, fornecedores e contagem.</li>
+    <li><b>Escala e ponto</b><br>O que o fiscal do trabalho pede primeiro.</li>
+    <li><b>Vistorias, etiquetas e tarefas</b><br>A foto com dia e hora é a prova de que a loja arrumou.</li>
+  </ul></div>
+  <div class="cartao"><ul class="lista-pontos">
+    <li><b>Vencimentos</b><br>Licença, bombeiros, extintor, dedetização e caixa-d'água.</li>
+    <li><b>Leitura de papel</b><br>Já desenhada: lê o auto e conta o prazo. Aqui o papel vira um caso, com pasta e resposta.</li>
+    <li><b>Segurança dos alimentos</b><br>Já desenhada: a planilha de temperatura, os procedimentos e o curso.</li>
+  </ul></div>
+</div>
+
+<h2 class="sub-h">Onde o plano precisa de ajuste</h2>
+<ul class="notas">
+  <li><b>Faltava o prazo do auto do trabalho.</b> São 10 dias, contados do recebimento <span class="ref">AE-113</span>, corridos <span class="ref">AE-108</span>. O plano só falava da caixa eletrônica.</li>
+  <li><b>Prazo em horas.</b> Pedido de informação pode vir com hora marcada <span class="ref">AE-7</span>. A conta precisa de hora, e não só de dia.</li>
+  <li><b>O que falta na pasta.</b> No desenho da segurança dos alimentos, a lista do que falta saía na primeira página do arquivo. Passa a ficar só com você e o advogado.</li>
+  <li><b>A primeira visita tem dois lados.</b> O direito some para quem repete o erro. Por isso ele mostra o que ajuda e o que atrapalha, e manda perguntar ao advogado.</li>
+  <li><b>O Livro de Reclamações do Rio</b> não vale para micro e pequena empresa <span class="ref">AE-281</span>. Saiu da lista de papéis.</li>
+</ul>
+
+<h2 class="sub-h">Fontes</h2>
+<ul class="fontes">
+  <li><span class="id">AE-1</span> Lei Complementar 123/2006, art. 55 (primeira visita para orientar): <a href="https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp123.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-2</span> Lei 6.437/1977, arts. 7, 13, 17, 21 e 22 (infração sanitária): <a href="https://www.planalto.gov.br/ccivil_03/leis/l6437.htm" target="_blank" rel="noopener">planalto.gov.br</a></li>
+  <li><span class="id">AE-3</span> Decreto 2.181/1997, arts. 33, 42 e 44 (Procon): <a href="https://www.planalto.gov.br/ccivil_03/decreto/d2181.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-301</span> Procon-SP, Portaria Normativa 229/2022: <a href="https://www.procon.sp.gov.br/wp-content/uploads/2024/08/PORTARIA_NORMATIVA_229_2022.pdf" target="_blank" rel="noopener">procon.sp.gov.br</a>. <span class="id">AE-6</span> Código de Defesa do Consumidor, art. 55: <a href="https://www.planalto.gov.br/ccivil_03/leis/l8078compilado.htm" target="_blank" rel="noopener">planalto.gov.br</a></li>
+  <li><span class="id">AE-7</span> Ministério da Justiça, 22/10/2025, as 24 horas dadas a um bar: <a href="https://www.gov.br/mj/pt-br/assuntos/noticias/senacon-da-prazo-de-24h-para-que-bar-em-sao-paulo-preste-informacoes-sobre-bebidas-contaminadas-por-metanol" target="_blank" rel="noopener">gov.br</a>. <span class="id">AE-8</span> consumidor.gov.br, sobre o serviço: <a href="https://www.consumidor.gov.br/pages/conteudo/publico/1" target="_blank" rel="noopener">consumidor.gov.br</a></li>
+  <li><span class="id">AE-245</span> Código Sanitário do estado de São Paulo, arts. 124, 132 e 140: <a href="https://www.al.sp.gov.br/repositorio/legislacao/lei/1998/lei-10083-23.09.1998.html" target="_blank" rel="noopener">al.sp.gov.br</a>. <span class="id">AE-261</span> Código Sanitário da capital paulista: <a href="https://legislacao.prefeitura.sp.gov.br/leis/lei-13725-de-09-de-janeiro-de-2004" target="_blank" rel="noopener">prefeitura.sp.gov.br</a>. <span class="id">AE-4</span> Decreto 69.118/2024 de São Paulo, arts. 52 e 54 (bombeiros): <a href="https://www.al.sp.gov.br/repositorio/legislacao/decreto/2024/decreto-69118-09.12.2024.html" target="_blank" rel="noopener">al.sp.gov.br</a></li>
+  <li><span class="id">AE-113</span> CLT, arts. 629 e 630 (auto do trabalho e a visita): <a href="https://www.planalto.gov.br/ccivil_03/decreto-lei/del5452.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-108</span> Portaria 667/2021 (prazos e valores das multas trabalhistas): <a href="https://www.gov.br/trabalho-e-emprego/pt-br/assuntos/legislacao/portarias-1/portarias-vigentes-3/PDFPortarian667de8novembrode2021compilada08.07.2025.pdf" target="_blank" rel="noopener">gov.br</a>. <span class="id">AE-117</span> Decreto 10.854/2021, art. 11 (caixa eletrônica): <a href="https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2021/decreto/d10854.htm" target="_blank" rel="noopener">planalto.gov.br</a></li>
+  <li><span class="id">AE-78</span> Lei 12.291/2010 (um exemplar do Código do Consumidor na loja): <a href="https://www.planalto.gov.br/ccivil_03/_ato2007-2010/2010/lei/l12291.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-281</span> Lei 6.613/2013 do estado do Rio (Livro de Reclamações): <a href="http://alerjln1.alerj.rj.gov.br/contlei.nsf/c8aa0900025feef6032564ec0060dfff/35963ac434cc54bd83257c39005fb887?OpenDocument" target="_blank" rel="noopener">alerj.rj.gov.br</a></li>
+</ul>
+</section>
+
+<!-- ═════════════ O FISCAL ESTÁ AQUI ═════════════ -->
+<section class="vista" id="v-aqui" data-mostra="vista:aqui" aria-labelledby="t-aqui">
+<h1 id="t-aqui">O fiscal está aqui</h1>
+<p class="intro">Um botão em Vencimentos › Fiscalização, para o gerente usar com o fiscal ao lado. Dizer "o fiscal está aqui" ao Mister faz o mesmo. O exemplo é a visita de terça, 06/04, na Loja Norte.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="a-g-quem"><span id="a-g-quem">Quem veio</span>
+    <button type="button" data-grupo="a-quem" data-valor="vigi" data-padrao>Vigilância</button>
+    <button type="button" data-grupo="a-quem" data-valor="procon">Procon</button>
+    <button type="button" data-grupo="a-quem" data-valor="trab">Trabalho</button>
+    <button type="button" data-grupo="a-quem" data-valor="bomb">Bombeiros</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="a-g-mom"><span id="a-g-mom">Momento</span>
+    <button type="button" data-grupo="a-mom" data-valor="chegou" data-padrao>Chegou</button>
+    <button type="button" data-grupo="a-mom" data-valor="olha">Enquanto ele olha</button>
+    <button type="button" data-grupo="a-mom" data-valor="foi">Foi embora</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Vencimentos › Fiscalização › O fiscal está aqui</b><small>Loja Norte · Paulo</small></div>
+  <div class="tela-corpo">
+    <div id="a-faixa"></div>
+    <div class="lado-a-lado">
+      <div class="pilha">
+        <section class="cartao" aria-labelledby="a-t-agora"><h3 id="a-t-agora">Agora</h3><div id="a-agora"></div></section>
+        <section class="cartao" aria-labelledby="a-t-nao"><h3 id="a-t-nao">Não faça</h3><div id="a-nao"></div></section>
+      </div>
+      <div class="pilha">
+        <section class="cartao" aria-labelledby="a-t-papeis"><h3 id="a-t-papeis">Papéis para mostrar</h3><div id="a-papeis"></div></section>
+      </div>
+    </div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ PRAZOS ═════════════ -->
+<section class="vista" id="v-prazos" data-mostra="vista:prazos" aria-labelledby="t-prazos">
+<h1 id="t-prazos">Prazos</h1>
+<p class="intro">Uma aba nova de Vencimentos, a Fiscalização. Cada papel de fiscal vira uma linha com duas datas: o último dia e o dia seguro.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="p-g-quem"><span id="p-g-quem">Quem vê</span>
+    <button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button>
+    <button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Centro</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="p-g-est"><span id="p-g-est">Estado</span>
+    <button type="button" data-grupo="p-est" data-valor="lista" data-padrao>Com papéis</button>
+    <button type="button" data-grupo="p-est" data-valor="vazia">Nenhum ainda</button>
+    <button type="button" data-grupo="p-est" data-valor="carregando">Carregando</button>
+    <button type="button" data-grupo="p-est" data-valor="erro">Erro</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Vencimentos › Fiscalização</b><small id="p-onde"></small></div>
+  <div class="tela-corpo">
+    <div data-mostra="p-est:lista quem:presidente">
+      <div id="p-faixa"></div>
+      <div class="lado-a-lado" style="margin-bottom:20px">
+        <section class="cartao" aria-labelledby="p-t-pede"><h3 id="p-t-pede">O que pede você</h3><div id="p-pede"></div></section>
+        <section class="cartao" aria-labelledby="p-t-dias"><h3 id="p-t-dias">Os próximos dias</h3><div id="p-dias"></div></section>
+      </div>
+      <h2 class="titulo-lista">Papéis do fiscal <span class="n" id="p-n"></span></h2>
+      <div class="sits" id="p-sits" role="group" aria-label="Situações dos papéis"></div>
+      <div class="busca"><label class="sr" for="p-txt">Buscar órgão, número ou assunto</label><input id="p-txt" type="search" placeholder="Buscar órgão, número ou assunto" autocomplete="off"><label class="sr" for="p-loja">Loja</label><select id="p-loja" class="inp f-loja"></select></div>
+      <div class="tab-larga"><table><caption class="sr">Papéis do fiscal, com o último dia e o dia seguro</caption>
+        <thead><tr><th>Papel</th><th>Chegou em</th><th>Último dia</th><th>Dia seguro</th><th>Situação</th><th><span class="sr">Ação</span></th></tr></thead>
+        <tbody id="p-tbody"></tbody></table></div>
+      <ul class="linhas so-estreito" id="p-cartoes"></ul>
+      <div class="vazio" id="p-nada" hidden><b>Nenhum papel com esse filtro</b>Mude a busca, a loja ou a situação.</div>
+      <div class="acoes-l"><button type="button" class="bt-a" data-ir="aqui">O fiscal está aqui</button><button type="button" class="bt-a" data-abre="dlg" data-resp="papel">Guardar um papel</button></div>
+    </div>
+    <div data-mostra="p-est:lista quem:gerente">
+      <div id="p-gfaixa"></div>
+      <div class="lado-a-lado">
+        <section class="cartao" aria-labelledby="p-t-gtar"><h3 id="p-t-gtar">A sua parte</h3><div id="p-gtar"></div></section>
+        <section class="cartao" aria-labelledby="p-t-gvis"><h3 id="p-t-gvis">As visitas da loja</h3><div id="p-gvis"></div></section>
+      </div>
+      <div class="acoes-l"><button type="button" class="bt-a pri" data-ir="aqui">O fiscal está aqui</button><button type="button" class="bt-a" data-abre="dlg" data-resp="papel">Mandar um papel ao presidente</button></div>
+    </div>
+    <div data-mostra="p-est:vazia"><div class="vazio"><b>Nenhum fiscal por aqui ainda</b>Quando ele chegar, toque em "O fiscal está aqui". Já tem um papel guardado na gaveta? Fotografe, e eu conto o prazo.<div class="acoes-l"><button type="button" class="bt-a pri" data-ir="aqui">O fiscal está aqui</button><button type="button" class="bt-a" data-abre="dlg" data-resp="papel">Guardar um papel</button></div></div></div>
+    <div data-mostra="p-est:carregando" role="status" aria-label="Carregando os papéis"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div>
+    <div data-mostra="p-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui carregar os papéis agora. Os prazos seguem contando, e o aviso do dia seguro sai do mesmo jeito.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ A PASTA ═════════════ -->
+<section class="vista" id="v-pasta" data-mostra="vista:pasta" aria-labelledby="t-pasta">
+<h1 id="t-pasta">A pasta</h1>
+<p class="intro">Só o que aquele papel pede, em duas partes: o que vai na resposta e o que fica entre você e quem responde.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="f-g-caso"><span id="f-g-caso">Qual papel</span>
+    <button type="button" data-grupo="f-caso" data-valor="vigi" data-padrao>Auto da Vigilância</button>
+    <button type="button" data-grupo="f-caso" data-valor="procon">Pedido do Procon</button>
+    <button type="button" data-grupo="f-caso" data-valor="trab">Pedido do fiscal do trabalho</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Vencimentos › Fiscalização › A pasta</b><small id="f-onde"></small></div>
+  <div class="tela-corpo">
+    <div id="f-faixa"></div>
+    <div class="lado-a-lado">
+      <div class="pilha">
+        <section class="cartao" aria-labelledby="f-t-vai"><h3 id="f-t-vai">O que vai</h3><div id="f-vai"></div></section>
+      </div>
+      <div class="pilha">
+        <section class="cartao" aria-labelledby="f-t-so"><h3 id="f-t-so"></h3><div id="f-so"></div></section>
+        <section class="cartao" aria-labelledby="f-t-fora"><h3 id="f-t-fora">O que fica de fora</h3><div id="f-fora"></div></section>
+      </div>
+    </div>
+    <div class="acoes-l" id="f-acoes"></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ NO CELULAR ═════════════ -->
+<section class="vista" id="v-celular" data-mostra="vista:celular" aria-labelledby="t-celular">
+<h1 id="t-celular">No celular</h1>
+<p class="intro">A conversa com o Mister, no WhatsApp do presidente e dos gerentes.</p>
+<div class="fones">
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Paulo, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Terça, 06/04</div>
+    <div class="bolha meu"><p>o fiscal da vigilancia ta aqui</p><span class="hora">14:05</span></div>
+    <div class="bolha dele"><p>Avisei o presidente. Peça o nome e a matrícula, e acompanhe a visita.</p><p>Separei <b class="z-papeis"></b> para mostrar. <b class="z-incompletos"></b>: a planilha de temperatura e os procedimentos.</p><div class="botoes-wa"><span>Abrir os papéis</span></div><span class="hora">14:05</span></div>
+    <div class="bolha meu"><p>digo que a planilha ta completa?</p><span class="hora">14:07</span></div>
+    <div class="bolha dele"><p>Não. Mostre como está, com os <b class="z-brancos"></b> espaços em branco. Se ele perguntar algo que você não sabe, diga que vai confirmar.</p><span class="hora">14:07</span></div>
+  </div></div><p class="leg">O fiscal chegou</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Paulo, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Terça, 06/04</div>
+    <div class="bolha meu"><span class="foto">Foto do papel, 2 páginas</span><p>ele deixou isso. eu assinei</p><span class="hora">14:43</span></div>
+    <div class="bolha dele"><p>Mandei direto ao presidente. Assinar mostra que você recebeu, e o prazo já está correndo.</p><p>A sua parte são duas coisas: etiquetar os 2 itens e trocar a borracha da porta da câmara. Mande uma foto de cada.</p><span class="hora">14:43</span></div>
+    <div class="bolha meu"><span class="foto">Foto das etiquetas</span><p>etiquetado. o tecnico vem amanha</p><span class="hora">14:57</span></div>
+    <div class="bolha dele"><p>Anotei com a hora. Arrumar logo, por conta própria, conta a favor da loja.</p><span class="hora">14:57</span></div>
+  </div></div><p class="leg">Ele deixou um papel</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Quinta, 08/04</div>
+    <div class="bolha dele"><p>O auto da Vigilância dá <b>10 dias</b>, e hoje é o dia <b class="z-diaN"></b>. O último é <b class="z-ult-vigi"></b>. O dia seguro para mandar ao Dr. Reis é <b class="z-seg-vigi"></b>.</p><p>Já separei as temperaturas, o conserto da porta e a nota da carne.</p><div class="botoes-wa"><span>Ver a pasta</span></div><span class="hora">09:00</span></div>
+    <div class="bolha meu"><p>quanto é a multa? prefiro pagar logo e acabar com isso</p><span class="hora">09:12</span></div>
+    <div class="bolha dele"><p>O papel não diz o valor. E pagar com desconto costuma ser desistir da defesa.</p><p>Na pequena empresa, a primeira visita deveria só orientar, e não achei outra visita da Vigilância na Loja Norte. Pergunte ao Dr. Reis antes de pagar.</p><span class="hora">09:12</span></div>
+  </div></div><p class="leg">Antes de pagar</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Quarta, 07/04</div>
+    <div class="bolha meu"><span class="foto">pedido-procon.pdf</span><p>chegou isso no email do centro</p><span class="hora">15:20</span></div>
+    <div class="bolha dele"><p>É um pedido do Procon: os destilados vendidos de janeiro a março, as notas e os fornecedores. A resposta vai até <b class="z-ult-procon"></b>.</p><p>A lista está pronta: <b class="z-doses"></b> e <b class="z-notas"></b>. Falta a nota de 2 garrafas de gin.</p><div class="botoes-wa"><span>Ver a pasta</span></div><span class="hora">15:21</span></div>
+    <div class="bolha meu"><p>tira essas duas da lista</p><span class="hora">15:24</span></div>
+    <div class="bolha dele"><p>Não tiro. A contagem do estoque mostra as duas garrafas, e o fiscal faz a mesma conta.</p><p>Escrevi a pergunta para o Dr. Reis: como contar isso na resposta.</p><span class="hora">15:24</span></div>
+  </div></div><p class="leg">O pedido com hora marcada</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Quinta, 08/04</div>
+    <div class="bolha dele"><p>Falta mandar a pasta do Procon ao Dr. Reis. O horário seguro acaba <b class="z-seg-procon"></b>.</p><p>Este aviso não dá para desligar.</p><div class="botoes-wa"><span>Abrir para mandar</span></div><span class="hora">10:00</span></div>
+    <div class="bolha meu"><p>to na rua, manda vc</p><span class="hora">10:04</span></div>
+    <div class="bolha dele"><p>Sem você eu não mando: a pasta leva papel da loja, e mensagem que sai não volta. Abra, confira e confirme com o PIN. Leva um minuto.</p><span class="hora">10:04</span></div>
+  </div></div><p class="leg">O dia seguro</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Segunda, 05/04</div>
+    <div class="bolha dele"><p>A Rita abriu a caixa do Ministério do Trabalho. O fiscal pede os papéis de março da Loja Centro até <b class="z-ult-trab"></b>.</p><p>O ponto, a escala e a entrega de equipamento já estão aqui. Os recibos e o registro são com ela.</p><div class="botoes-wa"><span>Ver a pasta</span></div><span class="hora">11:10</span></div>
+    <div class="bolha meu"><p>manda os exames tb</p><span class="hora">11:15</span></div>
+    <div class="bolha dele"><p>Eu só tenho as datas, e elas vão. O papel do exame está com a Rita.</p><span class="hora">11:15</span></div>
+  </div></div><p class="leg">O fiscal do trabalho</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Sexta, 12/03</div>
+    <div class="bolha dele"><p>O Paulo trocou a luz de emergência que o bombeiro apontou. Falta contar a ele: são 30 dias úteis, até <b class="z-ult-bomb"></b>.</p><div class="botoes-wa"><span>Ver o texto</span></div><span class="hora">17:30</span></div>
+    <div class="bolha meu"><p>precisa? já ta arrumado</p><span class="hora">17:41</span></div>
+    <div class="bolha dele"><p>Precisa. Para o bombeiro, o prazo só para com a resposta. Quem entrega é você ou o Dr. Reis. Eu separei a foto e a nota da troca.</p><span class="hora">17:41</span></div>
+  </div></div><p class="leg">Arrumou, falta responder</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Marina, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Terça, 16/02</div>
+    <div class="bolha meu"><p>veio um fiscal da balança. só olhou e foi embora</p><span class="hora">11:30</span></div>
+    <div class="bolha dele"><p>Anotei o dia e a hora. Visita que só orienta também conta: a próxima já pode multar.</p><p>Ele pediu alguma coisa?</p><span class="hora">11:30</span></div>
+    <div class="bolha meu"><p>trocar o selo da balança</p><span class="hora">11:32</span></div>
+    <div class="bolha dele"><p>Virou tarefa sua, até <b class="z-selo"></b>. No fim, mande a foto do selo novo.</p><span class="hora">11:32</span></div>
+  </div></div><p class="leg">Só olhou e foi embora</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Marina, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Quinta, 08/04</div>
+    <div class="bolha meu"><p>de quanto foi a multa da vigilância em dezembro?</p><span class="hora">09:40</span></div>
+    <div class="bolha dele"><p>Esse papel fica com o presidente.</p><p>A sua parte está feita: desde 22/12/2026, tudo o que é preparado sai com etiqueta.</p><span class="hora">09:40</span></div>
+  </div></div><p class="leg">O que o gerente não vê</p></div>
+</div>
+</section>
+
+<!-- ═════════════ AJUSTES ═════════════ -->
+<section class="vista" id="v-ajustes" data-mostra="vista:ajustes" aria-labelledby="t-ajustes">
+<h1 id="t-ajustes">Ajustes</h1>
+<p class="intro">Configurações › Fiscalização, no modelo de sempre: grupos contados, busca e a barra do que ainda não foi salvo.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="ajustes-g-quem"><span id="ajustes-g-quem">Quem vê</span>
+    <button type="button" data-grupo="ajustes-quem" data-valor="presidente" data-padrao>Presidente</button>
+    <button type="button" data-grupo="ajustes-quem" data-valor="gerente">Gerente</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="ajustes-g-mud"><span id="ajustes-g-mud">Alterações</span>
+    <button type="button" data-grupo="ajustes-mud" data-valor="sem" data-padrao>Nenhuma</button>
+    <button type="button" data-grupo="ajustes-mud" data-valor="com">Com alterações a salvar</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Configurações › Fiscalização</b><small>Burger da Praça</small></div>
+  <div class="tela-corpo">
+    <div data-mostra="ajustes-quem:gerente"><div class="vazio"><b>Estes ajustes são do presidente</b>Você tem o botão "O fiscal está aqui" e a sua lista de tarefas em Vencimentos › Fiscalização.</div></div>
+    <div data-mostra="ajustes-quem:presidente">
+      <p class="resumo" role="status" id="ajustes-resumo"></p>
+      <div class="sits" id="ajustes-sits" role="group" aria-label="Situações dos ajustes"></div>
+      <div class="busca"><label class="sr" for="ajustes-busca">Buscar ajuste</label><input id="ajustes-busca" type="search" placeholder="Buscar ajuste" autocomplete="off"></div>
+
+      <section class="grupo" aria-labelledby="ajustes-g1"><header><h3 id="ajustes-g1">Na hora da visita</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj">Avisar você quando o fiscal chegar</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Sempre avisa</span></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-adv">Avisar também o advogado</span><p class="ajuda">Só que o fiscal está na loja, sem papel nenhum.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="false" aria-labelledby="aj-r-adv" data-aj data-v0="false"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-papeis">O gerente abre os papéis para mostrar</span><p class="ajuda">Licença, planilha, procedimentos e os outros da lista. Contrato e seguro, nunca.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" aria-labelledby="aj-r-papeis" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-foto">Lembrar de fotografar o que ele olhar</span></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" aria-labelledby="aj-r-foto" data-aj data-v0="true"></button></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g2"><header><h3 id="ajustes-g2">Prazos</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj">Qual prazo vale</span><span class="ajuda">A tabela das leis só confere e avisa se for diferente.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> O do papel</span></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-adv">Dias que o advogado precisa</label><p class="ajuda">O dia seguro é o último menos estes dias.</p></div><div class="campo"><select class="inp" id="aj-adv" data-aj data-v0="5"><option value="3">3 dias</option><option value="5" selected>5 dias</option><option value="7">7 dias</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-cont">Dias que a contadora precisa</label></div><div class="campo"><select class="inp" id="aj-cont" data-aj data-v0="3"><option value="2">2 dias</option><option value="3" selected>3 dias</option><option value="5">5 dias</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj">Aviso no dia seguro</span><span class="ajuda">É um dos avisos obrigatórios.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Sempre avisa</span></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g3"><header><h3 id="ajustes-g3">A pasta</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj">Quem recebe</span><span class="ajuda">Dr. Reis, o advogado, e Rita Moraes, a contadora. Trocar o contato pede o PIN.</span></div><div class="ctrl"><button type="button" class="bt-a peq" data-abre="dlg" data-resp="contato">Trocar</button></div></div>
+        <div class="aj"><div><span class="rot-aj">Nome, telefone e endereço de cliente</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Só se você liberar</span></div></div>
+        <div class="aj"><div><span class="rot-aj">A lista do que falta</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Só você e quem responde</span></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g4"><header><h3 id="ajustes-g4">Gerente</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-ger">Vê as visitas da loja dele, sem o papel</span></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" aria-labelledby="aj-r-ger" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><span class="rot-aj">Auto, valor da multa e defesa</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Só presidente e C&amp;O</span></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g5"><header><h3 id="ajustes-g5">O que ele nunca faz</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj">Assinar, entregar a defesa ou pagar</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Não faz</span></div></div>
+      </section>
+      <div class="vazio" id="ajustes-nada" hidden><b>Nenhum ajuste com esse filtro</b>Mude a busca ou a situação.</div>
+    </div>
+  </div>
+</div>
+<div class="barra-salvar" id="ajustes-barra" role="region" aria-label="Alterações a salvar" hidden><span id="ajustes-barra-n"></span><div class="acoes-l"><button type="button" class="bt-a" id="ajustes-descartar">Descartar</button><button type="button" class="bt-a pri" data-abre="dlg" data-resp="salvar">Salvar</button></div></div>
+</section>
+
+<!-- ═════════════ NOTAS E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" data-mostra="vista:notas" aria-labelledby="t-notas">
+<h1 id="t-notas">Notas e decisões</h1>
+<div class="notas">
+<p>É uma das peças da AG10 do plano dos agentes: a defesa na fiscalização (a ficha <span class="mono">defesa-fiscalizacao</span>). Em cada decisão, a recomendada vem primeiro.</p>
+
+<h2>As decisões</h2>
+<div class="dec"><h3>QF-1 · Onde fica?</h3><p><b>A)</b> Uma aba nova de Vencimentos, a Fiscalização, ao lado das caixas do governo e do Diário. <span class="rec">recomendada</span></p><p><b>B)</b> Um item novo no menu.</p><p class="pq">O prazo e os papéis já moram ali.</p></div>
+<div class="dec"><h3>QF-2 · Como o gerente avisa?</h3><p><b>A)</b> Por um botão na tela ou por uma frase no WhatsApp. <span class="rec">recomendada</span></p><p><b>B)</b> Só pela conversa.</p><p class="pq">Com o fiscal ao lado, um toque é mais rápido do que escrever.</p></div>
+<div class="dec"><h3>QF-3 · Qual prazo vale?</h3><p><b>A)</b> O do papel. Se ele não disser "úteis", conta dias corridos, que acabam antes, e avisa. <span class="rec">recomendada · igual à leitura de papel (LD-4)</span></p><p><b>B)</b> O da tabela das leis.</p><p class="pq">A lei muda em cada cidade. O papel é o que a loja recebeu.</p></div>
+<div class="dec"><h3>QF-4 · O dia seguro</h3><p><b>A)</b> 5 dias antes para o advogado, 3 para a contadora e 24 horas no pedido com hora marcada. Se cair em dia sem expediente, volta para o anterior. <span class="rec">recomendada · os dias mudam nos ajustes</span></p><p><b>B)</b> A véspera.</p><p class="pq">Quem escreve a defesa precisa de tempo.</p></div>
+<div class="dec"><h3>QF-5 · A visita que deveria só orientar</h3><p><b>A)</b> Ele mostra o que ajuda e o que atrapalha, e escreve a pergunta para o advogado. <span class="rec">recomendada · ajusta o plano</span></p><p><b>B)</b> Só diz que a loja tem direito.</p><p class="pq">Quem já errou igual perde esse direito. Dizer só a parte boa engana.</p></div>
+<div class="dec"><h3>QF-6 · E o desconto?</h3><p><b>A)</b> Mostra quanto baixa e o que a loja perde ao aceitar. Não recomenda pagar. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Lembra do desconto como economia.</p><p class="pq">Em vários casos, pagar com desconto é desistir da defesa.</p></div>
+<div class="dec"><h3>QF-7 · O texto</h3><p><b>A)</b> Escreve para o advogado: só fatos com hora e as perguntas. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Escreve a defesa pronta.</p><p class="pq">Uma frase errada vira confissão. Defesa é de quem responde por ela.</p></div>
+<div class="dec"><h3>QF-8 · O que falta fica onde?</h3><p><b>A)</b> Na sua tela e na página de quem responde. Nunca na parte que vai ao fiscal. <span class="rec">recomendada · ajusta a segurança dos alimentos</span></p><p><b>B)</b> Na primeira página do arquivo.</p><p class="pq">Quem decide como contar a falha é você, com o advogado.</p></div>
+<div class="dec"><h3>QF-9 · Para onde a pasta sai?</h3><p><b>A)</b> Para o advogado ou a contadora, com "enviar", o número e o PIN. Ao fiscal, só uma pessoa entrega. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Direto ao órgão.</p><p class="pq">Cada órgão tem o seu canal, e resposta entregue não volta.</p></div>
+<div class="dec"><h3>QF-10 · Dado de cliente</h3><p><b>A)</b> Fica de fora. Se o papel pedir, você libera só para aquele papel, com o PIN. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Vai sempre que o papel pedir.</p><p class="pq">O nome do cliente não é da loja para dar sem pensar.</p></div>
+<div class="dec"><h3>QF-11 · O que o gerente vê?</h3><p><b>A)</b> Os papéis para mostrar, a visita e a parte dele. O auto, o valor e a defesa ficam com o presidente. <span class="rec">recomendada · igual a Vencimentos (VD-2) e à leitura de papel (LD-5)</span></p><p><b>B)</b> Tudo da loja dele.</p><p class="pq">Ele precisa arrumar o que foi apontado. A multa é assunto do dono.</p></div>
+<div class="dec"><h3>QF-12 · A visita sem papel</h3><p><b>A)</b> Fica anotada, com o que ele pediu. <span class="rec">recomendada</span></p><p><b>B)</b> Só entra quando há papel.</p><p class="pq">É a primeira visita. Na próxima, ele já pode multar.</p></div>
+<div class="dec"><h3>QF-13 · Arrumar logo</h3><p><b>A)</b> O que ele apontou vira tarefa, com foto do antes e do depois, e entra na pasta. <span class="rec">recomendada</span></p><p><b>B)</b> Espera a resposta do advogado.</p><p class="pq">Na lei federal da Vigilância, consertar logo por conta própria conta a favor <span class="ref">AE-2</span>.</p></div>
+<div class="dec"><h3>QF-14 · Quando a conta para?</h3><p><b>A)</b> Só com o número do protocolo. Depois ele pergunta pela decisão a cada 30 dias. <span class="rec">recomendada</span></p><p><b>B)</b> Quando a pasta sai.</p><p class="pq">Pasta mandada ao advogado não é defesa entregue.</p></div>
+
+<h2>As fases</h2>
+<div class="pr"><h3>QF1 · O papel e o prazo</h3><ul><li>O caso, com as duas datas, a lista e os próximos dias.</li><li>O protocolo, a decisão e a vista do gerente.</li></ul><span class="mig">1 migration, só nuvem</span></div>
+<div class="pr"><h3>QF2 · A visita</h3><ul><li>O botão, os papéis para mostrar por tipo de fiscal e as fotos com hora.</li><li>A visita sem papel e as tarefas do que ele apontou.</li></ul><span class="mig nao">Sem migration</span></div>
+<div class="pr"><h3>QF3 · A pasta</h3><ul><li>Vendas e compras por produto e período, temperaturas, ponto e escala, num arquivo só.</li><li>O texto com os fatos e o envio com o PIN, com a cópia do que saiu.</li></ul><span class="mig">1 migration, só nuvem</span></div>
+<div class="pr"><h3>QF4 · O Mister</h3><ul><li>As conversas e as recusas: planilha completa, tirar da lista, mandar sem o PIN e pagar sem perguntar.</li></ul><span class="mig nao">Sem migration</span></div>
+
+<h2>O que depende das outras peças</h2>
+<ul>
+  <li>Leitura de papel, que tira do auto o órgão, a data e o prazo.</li>
+  <li>Vencimentos, onde a aba entra, e as caixas do governo, por onde chega o aviso do Ministério do Trabalho.</li>
+  <li>Segurança dos alimentos, para as temperaturas, os procedimentos e o curso.</li>
+  <li>Saúde e segurança, para as datas dos exames e a entrega de equipamento.</li>
+  <li>Compras e fornecedores, para a origem da bebida.</li>
+</ul>
+
+<h2>O que fica de fora</h2>
+<ul>
+  <li>Escrever ou entregar a defesa. Isso é do advogado.</li>
+  <li>Entrar no site do Procon, da Vigilância ou do Ministério. A senha é da empresa.</li>
+  <li>Dizer se a multa é justa ou se a loja vai ganhar.</li>
+  <li>Fiscal de imposto. Fica com a contadora, em Impostos e obrigações.</li>
+  <li>Reclamação no consumidor.gov.br, que dá 10 dias a quem se cadastra <span class="ref">AE-8</span>. Fica com a reputação.</li>
+</ul>
+
+<h2>O que falta confirmar</h2>
+<ul>
+  <li>Se a primeira visita conta por loja ou pela empresa inteira <span class="conf">[confirmar com o advogado]</span>.</li>
+  <li>Que atividade com comida cada órgão chama de risco alto <span class="conf">[confirmar com o advogado]</span>.</li>
+  <li>O prazo da Vigilância, do Procon e da prefeitura no Rio e em Campinas <span class="conf">[confirmar no papel e com o advogado]</span>.</li>
+  <li>Se a multa do trabalho cai pela metade para quem paga em 10 dias e não recorre <span class="conf">[confirmar com a contadora]</span>.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<!-- ═════════════ GAVETA E DIÁLOGO ═════════════ -->
+<aside class="ov-gaveta" id="gav" role="dialog" aria-modal="true" aria-labelledby="gv-t" hidden>
+  <header><div class="ov-tit"><h2 id="gv-t"></h2><small id="gv-s"></small></div><button type="button" class="fecha" data-fecha aria-label="Fechar">✕</button></header>
+  <div class="ov-corpo" id="gv-corpo"></div>
+  <footer id="gv-pe"></footer>
+</aside>
+<div class="ov-dialogo" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dl-t" hidden>
+  <h2 id="dl-t"></h2>
+  <div id="dl-corpo"></div>
+  <div class="bts" id="dl-bts"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var HOJE = '2027-04-08';
+  function dia(iso) { var p = iso.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 864e5; }
+  function isoDe(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
+  function mais(iso, n) { return isoDe(dia(iso) + n); }
+  function dois(n) { return (n < 10 ? '0' : '') + n; }
+  function br(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }
+  function brc(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7); }
+  var DSEM = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  function semana(iso) { return DSEM[new Date(dia(iso) * 864e5).getUTCDay()]; }
+  function brs(iso) { return semana(iso) + ', ' + (iso.slice(0, 4) === '2027' ? brc(iso) : br(iso)); }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var $ = function (id) { return document.getElementById(id); };
+  function chip(c, t) { return '<span class="chip ' + c + '">' + t + '</span>'; }
+  function ref(t) { return '<span class="ref">' + t + '</span>'; }
+  function conf(t) { return '<span class="conf">[' + t + ']</span>'; }
+  function plural(n, um, varios) { return n + ' ' + (n === 1 ? um : varios); }
+  function lista(L) { return '<ul class="lista-pontos">' + L.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>'; }
+  function passos(L) { return '<ol class="passos">' + L.map(function (x) { return '<li><div>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</div></li>'; }).join('') + '</ol>'; }
+  function kvp(L) { return '<dl class="kvp">' + L.map(function (x) { return '<dt>' + esc(x[0]) + '</dt><dd>' + x[1] + '</dd>'; }).join('') + '</dl>'; }
+  function sec(t, h) { return '<div class="g-sec"><h3>' + esc(t) + '</h3>' + h + '</div>'; }
+  function faixa(c, b, t) { return '<div class="aviso-faixa ' + c + '"><b>' + b + '</b><span>' + t + '</span></div>'; }
+  function bt(resp, rot, cls, tipo, alvo) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="dlg" data-resp="' + resp + '"' + (tipo ? ' data-tipo="' + tipo + '"' : '') + (alvo ? ' data-alvo="' + alvo + '"' : '') + '>' + rot + '</button>'; }
+  var FECHAR = '<button type="button" class="bt-a" data-fecha>Fechar</button>';
+  /* Dinheiro em centavos, sempre inteiro. */
+  function rs(c) { var a = Math.abs(Math.round(c)); return String(Math.floor(a / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + dois(a % 100); }
+  function R(c) { return (c < 0 ? '−' : '') + 'R$\u00a0' + rs(c); }
+
+  var estado = {};
+  function minha(t) { return t.charAt(0).toLowerCase() + t.slice(1); }
+  function maiuscula(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+  function junta(L) { return L.length < 2 ? L.join('') : L.slice(0, -1).join(', ') + ' e ' + L[L.length - 1]; }
+  /* Dia sem expediente: sábado, domingo e feriado nacional. O feriado da cidade fica a confirmar. */
+  var FERIADO = ['2027-01-01', '2027-02-08', '2027-02-09', '2027-03-26', '2027-04-21', '2027-05-01'], AGORA = '10:20';
+  function parado(iso) { return /sábado|domingo/.test(semana(iso)) || FERIADO.indexOf(iso) >= 0; }
+  function uteis(iso, n) { while (n > 0) { iso = mais(iso, 1); if (!parado(iso)) n--; } return iso; }
+  function utilAntes(iso) { while (parado(iso)) iso = mais(iso, -1); return iso; }
+  function ate(iso) { return dia(iso) - dia(HOJE); }
+  function falta(iso) { var n = ate(iso); return n < 0 ? 'há ' + plural(-n, 'dia', 'dias') : n === 0 ? 'hoje' : n === 1 ? 'amanhã' : 'em ' + n + ' dias'; }
+  function minutos(h) { var p = h.split(':').map(Number); return p[0] * 60 + p[1]; }
+  function relogio(m) { return dois(Math.floor(m / 60)) + ':' + dois(m % 60); }
+  function horasDepois(d, h, n) { var m = dia(d) * 1440 + minutos(h) + n * 60, r = ((m % 1440) + 1440) % 1440; return [isoDe((m - r) / 1440), relogio(r)]; }
+  function soma(L, f) { return L.reduce(function (s, x) { return s + f(x); }, 0); }
+  function mil(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+  function li(nome, sub, lado) { return '<li><span class="p-nome">' + nome + (sub ? '<small>' + sub + '</small>' : '') + '</span><span class="p-lado">' + lado + '</span></li>'; }
+  function pronta(L) { return '<ul class="pronta">' + L.map(function (x) { return li(x[0], x[1], x[2]); }).join('') + '</ul>'; }
+  function abre(alvo, rot, cls, aria) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="gav" data-alvo="' + alvo + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + rot + '</button>'; }
+  function avisa(rot, t, cls) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-toast="' + t + '">' + rot + '</button>'; }
+  function irPasta(id, rot, cls) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-ir="pasta" data-caso="' + id + '" aria-label="' + rot + ': ' + casoD(id).orgao + ', ' + LOJAS[casoD(id).l].nome + '">' + rot + '</button>'; }
+  function eu() { return estado.quem === 'presidente'; }
+
+  var LOJAS = { centro: { nome: 'Loja Centro', gerente: 'Marina' }, norte: { nome: 'Loja Norte', gerente: 'Paulo' } };
+  /* Quem responde e quantos dias precisa antes do último. */
+  var QUEM = { advogado: ['Dr. Reis', 'ao Dr. Reis', 'o Dr. Reis', 5], contadora: ['Rita', 'à Rita', 'a Rita', 3] };
+
+  /* ── os papéis do fiscal: em = o dia em que a loja soube; prazo = [quanto, como conta] ── */
+  var CASOS = [
+    { id: 'procon', l: 'centro', orgao: 'Procon', que: 'Pedido de informação', num: '233/2027', em: '2027-04-07', hora: '15:00', prazo: [48, 'horas'], para: 'advogado', assunto: 'Destilados vendidos de janeiro a março',
+      papel: [['Pede', 'Destilados vendidos de janeiro a março, por tipo e quantidade'], ['Também pede', 'As notas de compra e os fornecedores'], ['Fala de cliente?', 'Não']], fez: [['2027-04-07', '15:00', 'Chegou no e-mail da Loja Centro'], ['2027-04-07', '15:20', 'Você mandou o papel pela conversa'], ['2027-04-07', '15:21', 'Montei a lista e achei uma compra sem nota']] },
+    { id: 'vigi', l: 'norte', orgao: 'Vigilância Sanitária', que: 'Auto de infração', num: '0112/2027', em: '2027-04-06', hora: '14:40', prazo: [10, 'corridos'], para: 'advogado', assunto: 'Câmara fria e etiqueta de validade',
+      papel: [['Diz que', 'A câmara fria marcava 9 °C e 2 carnes estavam sem etiqueta de validade'], ['Multa', 'O papel não diz o valor'], ['Quem assinou', 'Paulo, às 14:40']], fez: [['2027-04-06', '14:05', 'Paulo avisou que o fiscal chegou'], ['2027-04-06', '14:43', 'Paulo mandou a foto do auto, e ela veio direto a você'], ['2027-04-06', '14:57', 'As 2 carnes foram etiquetadas'], ['2027-04-07', '11:30', 'O técnico trocou a borracha da porta da câmara']] },
+    { id: 'trab', l: 'centro', orgao: 'Fiscal do trabalho', que: 'Pedido de documentos', num: 'DET 0098', em: '2027-04-05', hora: '', prazo: [10, 'corridos'], para: 'contadora', assunto: 'Os papéis de março', chegou: '2027-03-22',
+      papel: [['Pede', 'Ponto, escala e recibos de pagamento de março'], ['Também pede', 'Registro dos empregados, exames e entrega de equipamento'], ['Veio por', 'Caixa do Ministério do Trabalho. Rita abriu e mandou o PDF']], fez: [['2027-03-22', '', 'O aviso entrou na caixa do Ministério do Trabalho'], ['2027-04-05', '11:00', 'Rita abriu a caixa e mandou o PDF']] },
+    { id: 'bomb', l: 'norte', orgao: 'Bombeiros', que: 'Advertência', num: '5520/2027', em: '2027-03-10', hora: '', prazo: [30, 'uteis'], para: 'advogado', assunto: 'Luz de emergência apagada',
+      papel: [['Diz que', 'A luz de emergência do corredor não acende'], ['Multa', 'Nenhuma. É só o aviso'], ['Pede', 'Arrumar e responder']], fez: [['2027-03-10', '', 'Paulo recebeu a advertência na vistoria'], ['2027-03-12', '17:20', 'Luz trocada, com nota e foto']] },
+    { id: 'dez', l: 'centro', orgao: 'Vigilância Sanitária', que: 'Auto de infração', num: '0417/2026', em: '2026-12-21', hora: '', prazo: [15, 'corridos'], para: 'advogado', assunto: 'Comida preparada sem etiqueta', entregue: '2026-12-30', protocolo: '2026/88120',
+      papel: [['Diz que', '2 itens preparados estavam sem etiqueta de validade'], ['Multa', R(420000)], ['Desconto', '20% em 20 dias. Não foi usado: era desistir da defesa']], fez: [['2026-12-21', '15:31', 'Marina mandou a foto do auto'], ['2026-12-22', '', 'Etiqueta em tudo o que é preparado'], ['2026-12-30', '', 'O Dr. Reis entregou a defesa']] },
+    { id: 'bal', l: 'centro', orgao: 'Fiscal da balança', que: 'Só orientou', num: '', em: '2027-02-16', hora: '11:30', prazo: null, para: 'advogado', assunto: 'Selo da balança', feito: '2027-03-02',
+      papel: [['Deixou papel?', 'Não'], ['Pediu', 'Trocar o selo da balança até ' + brs('2027-03-16')]], fez: [['2027-02-16', '11:30', 'Marina avisou da visita'], ['2027-03-02', '', 'Selo trocado, com foto']] }
+  ];
+  function casoD(id) { return CASOS.filter(function (c) { return c.id === id; })[0]; }
+  /* O último momento e o dia seguro, sempre pela conta. */
+  function ultimo(c) { var p = c.prazo; return p[1] === 'horas' ? horasDepois(c.em, c.hora, p[0]) : [p[1] === 'uteis' ? uteis(c.em, p[0]) : mais(c.em, p[0]), '']; }
+  function seguro(c) { var u = ultimo(c); return c.prazo[1] === 'horas' ? horasDepois(u[0], u[1], -24) : [utilAntes(mais(u[0], -QUEM[c.para][3])), '']; }
+  function emQue(x) { return brs(x[0]) + (x[1] ? ', às ' + x[1] : ''); }
+  function emCurto(x) { return brc(x[0]) + (x[1] ? ', às ' + x[1] : ''); }
+  function prazoTxt(c) { return c.prazo[1] === 'horas' ? c.prazo[0] + ' horas' : c.prazo[0] + ' dias' + (c.prazo[1] === 'uteis' ? ' úteis' : ''); }
+  function restam(c) { var u = ultimo(c), m = (dia(u[0]) - dia(HOJE)) * 1440 + minutos(u[1]) - minutos(AGORA); return Math.floor(m / 60) + 'h' + dois(m % 60); }
+  function diaN(c) { return dia(HOJE) - dia(c.em); }
+  function sit(c) { return c.feito ? 'fim' : c.entregue ? 'espera' : ate(seguro(c)[0]) <= 1 ? 'urgente' : 'corre'; }
+  var SITS = [['todos', 'Todos'], ['urgente', 'Urgente'], ['corre', 'Prazo correndo'], ['espera', 'Esperando a decisão'], ['fim', 'Encerrado']];
+  var CH = { urgente: ['crit', 'Urgente'], corre: ['warn', 'Prazo correndo'], espera: ['info', 'Esperando a decisão'], fim: ['neu', 'Encerrado'] };
+  var PESO = { urgente: 0, corre: 1, espera: 2, fim: 3 };
+  function subSit(c) { var s = sit(c); return s === 'fim' ? 'Arrumado em ' + brc(c.feito) : s === 'espera' ? 'Defesa entregue há ' + (dia(HOJE) - dia(c.entregue)) + ' dias' : 'Dia seguro: ' + falta(seguro(c)[0]) + (seguro(c)[1] ? ', às ' + seguro(c)[1] : ''); }
+  function ordem(a, b) { return PESO[sit(a)] - PESO[sit(b)] || (sit(a) === 'fim' || sit(a) === 'espera' ? 0 : seguro(a)[0] + seguro(a)[1] < seguro(b)[0] + seguro(b)[1] ? -1 : 1); }
+
+  /* ── o que cada visita ou papel pôs na mão da loja ── */
+  var TAR = [
+    { c: 'procon', o: 'Achar a nota das 2 garrafas de gin', sub: 'Compradas no mercado em ' + brs('2027-02-13'), quando: 'Hoje, até 13:00', fez: '' },
+    { c: 'trab', o: 'Nilo conferir o ponto de março', sub: 'Os outros 7 já conferiram', quando: 'Até ' + brs('2027-04-09'), fez: '' },
+    { c: 'vigi', o: 'Assinar o procedimento da temperatura', sub: 'É o único que falta dos 9', quando: 'Até ' + brs('2027-04-09'), fez: '' },
+    { c: 'vigi', o: 'Etiquetar as 2 carnes', sub: '', quando: '', fez: '2027-04-06' },
+    { c: 'vigi', o: 'Trocar a borracha da porta da câmara', sub: '', quando: '', fez: '2027-04-07' },
+    { c: 'bomb', o: 'Trocar a luz de emergência do corredor', sub: '', quando: '', fez: '2027-03-12' },
+    { c: 'dez', o: 'Etiqueta em tudo o que é preparado', sub: '', quando: '', fez: '2026-12-22' },
+    { c: 'bal', o: 'Trocar o selo da balança', sub: '', quando: '', fez: '2027-03-02' }
+  ];
+  function tarLi(t) { var g = LOJAS[casoD(t.c).l].gerente; return [t.o, t.fez ? 'Feito em ' + (t.fez.slice(0, 4) === '2027' ? brc(t.fez) : br(t.fez)) : (t.sub ? t.sub + '. ' : '') + 'Com ' + g, t.fez ? chip('ok', 'Com foto') : chip('warn', t.quando) + bt('tarefa', 'Já fiz', 'peq', '', String(TAR.indexOf(t)))]; }
+
+  /* ── a planilha de temperatura da câmara fria da Loja Norte ── */
+  var TEMP = { de: '2027-03-01', a: '2027-04-06', porDia: 3, brancos: ['2027-03-14', '2027-03-21', '2027-03-28'],
+    fora: [['2027-03-24', '17:10', 7, '17:50', 4, 'A porta ficou aberta na chegada da mercadoria'], ['2027-04-06', '14:10', 9, '15:20', 4, 'A porta não fechava. A borracha foi trocada no dia seguinte']] };
+  function medidas() { return (dia(TEMP.a) - dia(TEMP.de) + 1) * TEMP.porDia; }
+
+  /* ── os destilados da Loja Centro: vendas por mês em doses, compras em garrafas ── */
+  var DOSE = 50, MES = ['Janeiro', 'Fevereiro', 'Março'];
+  var BEB = [{ n: 'Cachaça', ml: 1000, v: [212, 248, 231], ini: 120, cont: 147 }, { n: 'Vodca', ml: 1000, v: [96, 121, 104], ini: 80, cont: 118 }, { n: 'Gin', ml: 750, v: [74, 88, 92], ini: 45, cont: 30 }];
+  var NOTAS = [['2027-01-08', '4512', 'Distribuidora Boa Mesa', [12, 6, 0]], ['2027-02-05', '4703', 'Distribuidora Boa Mesa', [12, 6, 6]], ['2027-02-19', '1288', 'Bebidas do Porto', [0, 0, 8]], ['2027-03-05', '4901', 'Distribuidora Boa Mesa', [12, 6, 0]]];
+  var SEMNOTA = { dia: '2027-02-13', g: 2, b: 2 };
+  function vendeu(b) { return soma(b.v, function (x) { return x; }); }
+  function comprou(i) { return soma(NOTAS, function (n) { return n[3][i]; }); }
+  function porGarrafa(b) { return b.ml / DOSE; }
+  function deveria(i) { var b = BEB[i]; return b.ini + comprou(i) * porGarrafa(b) - vendeu(b); }
+  function sobra(i) { return BEB[i].cont - deveria(i); }
+  function dosesTot() { return soma(BEB, vendeu); }
+  function garrafasTot() { return soma(BEB.map(function (b, i) { return comprou(i); }), function (x) { return x; }); }
+  function fornecedores() { return NOTAS.map(function (n) { return n[2]; }).filter(function (x, i, L) { return L.indexOf(x) === i; }); }
+  function garrafasDa(n) { return junta(n[3].map(function (q, i) { return q ? q + ' de ' + minha(BEB[i].n) : ''; }).filter(Boolean)); }
+
+  /* ── os papéis que cada fiscal costuma pedir, na Loja Norte: [nome, sub, situação, rótulo] ── */
+  var PAPEIS = {
+    vigi: ['Vigilância', [['Licença sanitária', 'Vale até ' + br('2027-09-30'), 'ok', 'Pronto'], ['Planilha de temperatura', '3 espaços em branco em março', 'warn', 'Incompleta'], ['Manual e procedimentos', '8 de 9 assinados', 'warn', 'Falta 1'], ['Curso de quem mexe com comida', '7 de 7 pessoas', 'ok', 'Pronto'], ["Dedetização e caixa-d'água", 'Os comprovantes estão em Vencimentos', 'ok', 'Pronto']]],
+    procon: ['Procon', [['Cardápio com preço', 'Impresso em ' + br('2027-03-02') + ', com os preços de hoje', 'ok', 'Pronto'], ['Código do Consumidor', 'Um exemplar à vista do cliente ' + ref('AE-78'), 'ok', 'Pronto'], ['Taxa de serviço', 'Escrita como opcional no cardápio e na conta', 'ok', 'Pronto'], ['Notas de compra do mês', 'Estão em Recebimento', 'ok', 'Pronto']]],
+    trab: ['fiscal do trabalho', [['Ponto e escala do mês', '8 pessoas', 'ok', 'Pronto'], ['Registro dos empregados', 'Está com a Rita', 'info', 'Com a contadora'], ['Programa de riscos', 'Feito em ' + br('2026-06-15'), 'ok', 'Pronto'], ['Entrega de equipamento', '8 de 8 confirmaram', 'ok', 'Pronto'], ['Datas dos exames', 'Só a data. O papel está com a Rita', 'ok', 'Pronto']]],
+    bomb: ['bombeiro', [['Licença dos bombeiros', 'Vale até ' + br('2028-11-12'), 'ok', 'Pronto'], ['Extintores', 'Vencem em ' + br('2027-10-20'), 'ok', 'Pronto'], ['Luz de emergência', 'Trocada em ' + br('2027-03-12'), 'ok', 'Pronto'], ['Saída livre', 'Foto de hoje, às 10:41', 'ok', 'Pronto']]]
+  };
+  function prontos(k) { return PAPEIS[k][1].filter(function (p) { return p[2] === 'ok'; }).length; }
+
+  /* ── o fiscal está aqui ── */
+  function renderAqui() {
+    var k = estado['a-quem'], m = estado['a-mom'], P = PAPEIS[k], n = P[1].length, ok = prontos(k), art = { vigi: 'a Vigilância', procon: 'o Procon', trab: 'o fiscal do trabalho', bomb: 'o bombeiro' }[k];
+    $('a-faixa').innerHTML = { chegou: faixa('info', 'Avisei o presidente às 14:05', 'Ele já sabe quem veio e em qual loja.'), olha: faixa('info', 'A visita começou às 14:05', 'Cada foto e cada anotação fica com a hora.'), foi: faixa('warn', 'Ele saiu às 14:42', 'Se deixou papel, o prazo já está correndo.') }[m];
+    var extra = { vigi: ['Meça de novo o que ele medir', 'A medida entra com a hora de verdade', avisa('Medir', 'Abre a medida da câmara fria.', 'peq')], procon: ['Mostre o preço', 'Na porta, na mesa e no caixa', ''], trab: ['Ele pode entrar em toda a loja', 'Sem hora marcada ' + ref('AE-113'), ''], bomb: ['Teste a luz de emergência', 'Na frente dele, com o extintor ao lado', ''] }[k];
+    $('a-agora').innerHTML = pronta({
+      chegou: [['Peça o nome e a matrícula', 'Serve para falar com ele depois', bt('nome', 'Anotar', 'peq pri', '', '')], ['Acompanhe a visita', 'A mesma pessoa, do começo ao fim', ''], ['Mostre os papéis', ok + ' de ' + n + ' estão prontos', '']],
+      olha: [['Fotografe o que ele olhar', 'O mesmo ponto, na mesma hora', avisa('Fotografar', 'Abre a câmera.', 'peq pri')], extra, ['Não sabe a resposta?', 'Diga que vai confirmar e anote a pergunta', avisa('Anotar', 'Abre uma linha para a pergunta dele.', 'peq')]],
+      foi: [['Ele deixou papel?', 'A foto vai direto ao presidente', bt('papel', 'Sim, fotografar', 'peq pri', '', '') + bt('orientou', 'Não deixou', 'peq', '', '')], ['Pediu para você assinar?', 'Assinar mostra que você recebeu. Escreva ao lado a data e a hora. Se ninguém assina, ele chama duas testemunhas ' + ref('AE-2'), ''], ['Arrume o que ele apontou', 'Arrumar logo, por conta própria, conta a favor ' + ref('AE-2'), '']]
+    }[m]);
+    $('a-nao').innerHTML = lista(['Barrar o fiscal ou fazer esperar. Quem atrapalha perde o direito à visita que só orienta ' + ref('AE-1') + '.', 'Completar planilha ou papel na hora.', 'Oferecer qualquer coisa a ele.', 'Assinar folha em branco.']);
+    $('a-papeis').innerHTML = '<p>' + maiuscula(art) + ' costuma pedir:</p>' + pronta(P[1].map(function (p) { return [p[0], p[1], chip(p[2], p[3]) + (p[2] === 'info' ? '' : '<button type="button" class="bt-a peq" data-toast="Abre o papel na tela, para mostrar." aria-label="Mostrar: ' + p[0] + '">Mostrar</button>')]; })) + '<p class="dica">' + (ok < n ? 'O que está incompleto aparece incompleto. Mostre como está.' : 'Tudo pronto para mostrar.') + '</p>';
+  }
+
+  /* ── os prazos ── */
+  var e0 = { sit: 'todos', txt: '', loja: '' };
+  function faltamMandar() { return CASOS.filter(function (c) { return !c.feito && !c.entregue; }).sort(ordem); }
+  function eventos() {
+    var E = [];
+    faltamMandar().forEach(function (c) { E.push([seguro(c), c, 'seguro']); E.push([ultimo(c), c, 'ultimo']); });
+    return E.sort(function (a, b) { return (a[0][0] + (a[0][1] || '99')) < (b[0][0] + (b[0][1] || '99')) ? -1 : (a[0][0] + (a[0][1] || '99')) > (b[0][0] + (b[0][1] || '99')) ? 1 : 0; });
+  }
+  function render() {
+    $('p-onde').textContent = eu() ? 'Todas as lojas' : 'Loja Centro';
+    $('p-loja').innerHTML = [['', 'Todas as lojas'], ['centro', 'Loja Centro'], ['norte', 'Loja Norte']].map(function (x) { return '<option value="' + x[0] + '"' + (e0.loja === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('');
+    var U = CASOS.filter(function (c) { return sit(c) === 'urgente'; }).sort(ordem), t = e0.txt.trim().toLowerCase();
+    $('p-faixa').innerHTML = U.length ? faixa('crit', plural(U.length, 'papel urgente', 'papéis urgentes'), U.map(function (c) { return c.orgao + ': mande ' + QUEM[c.para][1] + ' até ' + (ate(seguro(c)[0]) === 0 ? 'hoje' : 'amanhã') + (seguro(c)[1] ? ', às ' + seguro(c)[1] : '') + '.'; }).join(' ')) : faixa('ok', 'Nenhum prazo apertado', '');
+    $('p-pede').innerHTML = pronta(faltamMandar().map(function (c) { return [c.orgao + ', ' + LOJAS[c.l].nome, c.id === 'bomb' ? 'Já está arrumado. Falta responder' : 'Mandar a pasta ' + QUEM[c.para][1] + ' até ' + emQue(seguro(c)), c.id === 'bomb' ? abre('c-bomb', 'Ver', 'peq', 'Ver: Bombeiros') : irPasta(c.id, 'Ver a pasta', 'peq' + (sit(c) === 'urgente' ? ' pri' : ''))]; }));
+    $('p-dias').innerHTML = pronta(eventos().map(function (e) { return [emQue(e[0]), e[1].orgao + ', ' + LOJAS[e[1].l].nome, e[2] === 'seguro' ? chip(ate(e[0][0]) <= 1 ? 'warn' : 'neu', 'Dia seguro') : chip(ate(e[0][0]) <= 1 ? 'crit' : 'neu', 'Último dia')]; }));
+    var B = CASOS.filter(function (c) { return (!e0.loja || c.l === e0.loja) && (!t || [c.orgao, c.que, c.num, c.assunto, LOJAS[c.l].nome].join(' ').toLowerCase().indexOf(t) >= 0); }).sort(ordem);
+    var L = B.filter(function (c) { return e0.sit === 'todos' || sit(c) === e0.sit; });
+    $('p-n').textContent = String(B.length);
+    $('p-sits').innerHTML = SITS.map(function (s) { var n = s[0] === 'todos' ? B.length : B.filter(function (c) { return sit(c) === s[0]; }).length; return !n && s[0] !== 'todos' && e0.sit !== s[0] ? '' : '<button type="button" data-psit="' + s[0] + '" aria-pressed="' + (e0.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>'; }).join('');
+    function sub(c) { return c.que + ' · ' + LOJAS[c.l].nome; }
+    function ult(c) { return c.prazo ? (c.entregue ? 'Entregue em ' + (c.entregue.slice(0, 4) === '2027' ? brc(c.entregue) : br(c.entregue)) : emCurto(ultimo(c))) : 'Sem prazo'; }
+    function seg(c) { return c.prazo && !c.entregue ? emCurto(seguro(c)) : ''; }
+    function chegou(c) { return c.em.slice(0, 4) === '2027' ? brc(c.em) : br(c.em); }
+    $('p-tbody').innerHTML = L.map(function (c) { var h = CH[sit(c)]; return '<tr><td><span class="t-nome">' + c.orgao + '</span><span class="t-sub">' + sub(c) + '</span><span class="t-sub">' + c.assunto + '</span></td><td>' + chegou(c) + '</td><td>' + ult(c) + '</td><td>' + (seg(c) || '<span class="sr">Não tem</span>') + '</td><td><div class="t-chips">' + chip(h[0], h[1]) + '</div><span class="t-sub">' + subSit(c) + '</span></td><td class="t-acao">' + abre('c-' + c.id, 'Abrir', 'peq', 'Abrir: ' + c.orgao + ', ' + c.assunto) + '</td></tr>'; }).join('');
+    $('p-cartoes').innerHTML = L.map(function (c) { var h = CH[sit(c)]; return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + c.orgao + '</span><span>' + sub(c) + '</span><span class="l-meta">' + c.assunto + '</span><div class="l-chips">' + chip(h[0], h[1]) + '</div><span class="l-meta"><b>' + subSit(c) + '</b></span><span class="l-meta">Chegou em ' + chegou(c) + '</span>' + (seg(c) ? '<span class="l-meta">Último dia: ' + ult(c) + '</span>' : '') + '</div><div class="l-acao">' + abre('c-' + c.id, 'Abrir', 'peq', 'Abrir: ' + c.orgao + ', ' + c.assunto) + '</div></li>'; }).join('');
+    $('p-nada').hidden = L.length > 0;
+    /* A gerente da Loja Centro: a parte dela e as visitas, sem o papel. */
+    var G = CASOS.filter(function (c) { return c.l === 'centro'; }), T = TAR.filter(function (x) { return casoD(x.c).l === 'centro'; }), A = T.filter(function (x) { return !x.fez; });
+    $('p-gfaixa').innerHTML = faixa('info', 'O papel do fiscal fica com o presidente', 'Aqui está a sua parte: ' + plural(A.length, 'coisa aberta', 'coisas abertas') + ' e ' + plural(T.length - A.length, 'feita', 'feitas') + '.');
+    $('p-gtar').innerHTML = pronta(T.map(tarLi));
+    $('p-gvis').innerHTML = pronta(G.sort(function (a, b) { return a.em < b.em ? 1 : -1; }).map(function (c) { return [c.orgao, (c.id === 'trab' ? 'Pela caixa eletrônica, em ' : 'Em ') + (c.em.slice(0, 4) === '2027' ? brc(c.em) : br(c.em)), c.feito ? chip('neu', 'Só orientou') : chip('info', 'Com o presidente')]; }));
+  }
+
+  /* ── a pasta ── */
+  var ENV = { vigi: 31, procon: 32, trab: 33 };
+  function pasta(id) {
+    var tem = medidas() - TEMP.brancos.length, gin = plural(SEMNOTA.g, 'garrafa', 'garrafas') + ' de gin';
+    return {
+      vigi: { onde: 'Loja Norte',
+        vai: [['O auto, 2 páginas', 'Foto do Paulo', avisa('Ver', 'Abre a foto do auto.', 'peq')], ['Temperaturas da câmara fria', 'De ' + brc(TEMP.de) + ' a ' + brc(TEMP.a) + ': ' + tem + ' de ' + medidas() + ' medidas', abre('i-temp', 'Ver', 'peq', 'Ver as temperaturas')], ['Conserto da porta da câmara', 'Feito em ' + brc('2027-04-07') + ', com nota e foto', avisa('Ver', 'Abre a nota e a foto do conserto.', 'peq')], ['Etiquetas das 2 carnes', 'Impressas em ' + brc('2027-04-06') + ', às 14:55', avisa('Ver', 'Abre o registro das duas etiquetas.', 'peq')], ['Nota da carne', 'Recebida em ' + brc('2027-04-05'), avisa('Ver', 'Abre a nota do fornecedor.', 'peq')], ['Curso de quem mexe com comida', '7 de 7 pessoas', avisa('Ver', 'Abre os certificados.', 'peq')], ['Fotos da visita', '4, com a hora', avisa('Ver', 'Abre as fotos do Paulo.', 'peq')]],
+        so: [[TEMP.brancos.length + ' medidas em branco', 'Todas no fechamento de domingo', chip('warn', 'Falta')], ['Procedimento da temperatura', 'Não está assinado', chip('warn', 'Falta')], ['Primeira visita', 'A empresa é pequena, e não achei visita da Vigilância antes na Loja Norte ' + ref('AE-1'), chip('ok', 'A favor')], ['Auto parecido', 'Na Loja Centro, em ' + br('2026-12-21'), chip('crit', 'Contra')]],
+        fora: ['O nome de quem deixou a carne sem etiqueta.', 'As conversas da equipe.', 'As imagens das câmeras.'] },
+      procon: { onde: 'Loja Centro',
+        vai: [['O pedido, 1 página', 'Chegou por e-mail', avisa('Ver', 'Abre o pedido.', 'peq')], ['Destilados vendidos', 'De janeiro a março: ' + mil(dosesTot()) + ' doses', abre('i-bebidas', 'Ver', 'peq', 'Ver as vendas de destilados')], ['Notas de compra', NOTAS.length + ' notas, ' + garrafasTot() + ' garrafas', abre('i-compras', 'Ver', 'peq', 'Ver as notas de compra')], ['Fornecedores', junta(fornecedores()) + ', com CNPJ', avisa('Ver', 'Abre a ficha dos dois fornecedores.', 'peq')]],
+        so: [['A nota de ' + gin, 'Compradas no mercado em ' + brs(SEMNOTA.dia), chip('warn', 'Falta')], ['A conta do estoque', 'Mostra essas garrafas. O fiscal faz a mesma conta', abre('i-compras', 'Ver a conta', 'peq', 'Ver a conta do estoque')]],
+        fora: ['Nome, telefone e endereço de cliente. O papel não pede.', 'Quanto a loja ganha em cada dose.', 'Os outros produtos do cardápio.'] },
+      trab: { onde: 'Loja Centro',
+        vai: [['O pedido, 2 páginas', 'PDF da caixa do Ministério do Trabalho', avisa('Ver', 'Abre o PDF.', 'peq')], ['Ponto de março', '8 pessoas', avisa('Ver', 'Abre o ponto de março.', 'peq')], ['Escala de março', 'Como foi publicada, com as trocas', avisa('Ver', 'Abre a escala de março.', 'peq')], ['Entrega de equipamento', '8 de 8 confirmaram', avisa('Ver', 'Abre a lista de entregas.', 'peq')], ['Datas dos exames', 'Só a data de cada um', avisa('Ver', 'Abre a lista de datas.', 'peq')], ['Recibos de pagamento de março', 'Estão com a Rita', chip('info', 'Com a contadora')], ['Registro dos empregados', 'Está com a Rita', chip('info', 'Com a contadora')]],
+        so: [['O ponto do Nilo', 'Ele ainda não conferiu', chip('warn', 'Falta')], ['O aviso na caixa', 'Chegou em ' + brc(casoD('trab').chegou) + '. Fechado, valeria como lido em ' + brc(mais(casoD('trab').chegou, 15)) + ' ' + ref('AE-117'), chip('info', 'Bom saber')]],
+        fora: ['O motivo de falta e de afastamento. Vão só os dias.', 'O papel do exame. Quem tem é a Rita.', 'O ponto de quem não trabalhou em março.'] }
+    }[id];
+  }
+  function topoCaso(c) {
+    var s = sit(c), sg = c.prazo ? seguro(c) : null, u = c.prazo ? ultimo(c) : null;
+    if (s === 'fim') return ['ok', 'Encerrado', 'Arrumado em ' + brs(c.feito) + '. Esta foi a visita que orienta. A próxima já pode multar.'];
+    if (s === 'espera') return ['info', 'Esperando a decisão há ' + (dia(HOJE) - dia(c.entregue)) + ' dias', 'A defesa foi entregue em ' + brs(c.entregue) + ', com o protocolo ' + c.protocolo + '.'];
+    if (c.id === 'bomb') return ['warn', 'Já está arrumado. Falta responder', 'Até ' + emQue(u) + '. O dia seguro é ' + emQue(sg) + '.'];
+    return [s === 'urgente' ? 'crit' : 'warn', 'O ' + (sg[1] ? 'horário' : 'dia') + ' seguro é ' + (ate(sg[0]) <= 1 ? falta(sg[0]) : brs(sg[0])) + (sg[1] ? ', às ' + sg[1] : ''), 'O último é ' + emQue(u) + '. ' + (c.prazo[1] === 'horas' ? 'Faltam ' + restam(c) + '.' : 'Hoje é o dia ' + diaN(c) + ' de ' + c.prazo[0] + '.')];
+  }
+  function renderPasta() {
+    var id = estado['f-caso'], c = casoD(id), P = pasta(id), q = QUEM[c.para], t = topoCaso(c);
+    $('f-onde').textContent = c.orgao + ' · ' + P.onde;
+    $('f-faixa').innerHTML = faixa(t[0], t[1], t[2]);
+    $('f-vai').innerHTML = pronta(P.vai);
+    $('f-t-so').textContent = 'Só para você e ' + q[2];
+    $('f-so').innerHTML = pronta(P.so.map(function (x) { return [x[0], x[1], x[2]]; })) + '<p class="dica">Sai numa página separada. Não vai na parte do fiscal.</p>';
+    $('f-fora').innerHTML = lista(P.fora) + '<div class="acoes-l">' + bt('cliente', 'O papel pede dado de cliente', 'peq', '', id) + '</div>';
+    $('f-acoes').innerHTML = bt('mandar', 'Mandar ' + q[1], 'pri', '', id) + bt('texto', 'Ver o texto', '', '', id) + bt('protocolo', 'Anotar o protocolo', '', '', id);
+  }
+
+  /* ── as gavetas ── */
+  function gavC(c) {
+    var P = [], s = sit(c), T = TAR.filter(function (t) { return t.c === c.id; }), pe = '';
+    P.push(['O que ' + (c.prazo ? 'o papel diz' : 'ele falou'), kvp(c.papel.concat(c.num ? [['Número', c.num]] : []))]);
+    if (c.prazo && !c.entregue) P.push(['O prazo', kvp([['A loja soube em', emQue([c.em, c.hora])], ['Prazo escrito', prazoTxt(c) + (c.prazo[1] === 'corridos' ? '<small>Não diz "úteis". Conto corridos, que acabam antes</small>' : c.prazo[1] === 'uteis' ? '<small>Sem sábado, domingo e feriado ' + ref('AE-4') + '</small>' : '<small>Corridas, com hora marcada</small>')], ['Último ' + (c.prazo[1] === 'horas' ? 'momento' : 'dia'), emQue(ultimo(c))], [c.prazo[1] === 'horas' ? 'Horário seguro' : 'Dia seguro', emQue(seguro(c)) + '<small>' + (c.prazo[1] === 'horas' ? '24 horas antes' : 'Dá ' + QUEM[c.para][3] + ' dias ' + QUEM[c.para][1] + (parado(mais(ultimo(c)[0], -QUEM[c.para][3])) ? ', sem cair no fim de semana' : '')) + '</small>']])]);
+    if (c.id === 'vigi') P.push(['Antes de pagar', pronta([['Pode ter direito à visita que só orienta', 'A empresa é pequena, e não achei visita da Vigilância antes nesta loja ' + ref('AE-1'), chip('ok', 'A favor')], ['Pode contar como repetição', 'A Loja Centro teve um auto parecido em ' + br('2026-12-21'), chip('crit', 'Contra')]]) + '<p class="dica">Quem decide é o advogado. A pergunta já está no texto.</p>']);
+    if (c.id === 'trab') P.push(['A caixa do Ministério', '<p>O aviso entrou em ' + brs(c.chegou) + ' e foi aberto em ' + brs(c.em) + '. Depois de 15 dias, em ' + brs(mais(c.chegou, 15)) + ', valeria como lido mesmo fechado ' + ref('AE-117') + '.</p>']);
+    if (T.length) P.push(['O que a loja arruma', pronta(T.map(tarLi))]);
+    P.push(['O que aconteceu', kvp(c.fez.map(function (f) { return [(f[0].slice(0, 4) === '2027' ? brc(f[0]) : br(f[0])) + (f[1] ? ', ' + f[1] : ''), f[2]]; })).replace('class="kvp"', 'class="kvp marcas"')]);
+    if (s === 'espera') pe = bt('decisao', 'Chegou a decisão', 'pri', '', c.id);
+    else if (c.id === 'bomb') pe = bt('texto', 'Ver o texto', 'pri', '', 'bomb') + bt('protocolo', 'Anotar o protocolo', '', '', 'bomb');
+    else if (s !== 'fim') pe = irPasta(c.id, 'Ver a pasta', 'pri') + bt('protocolo', 'Anotar o protocolo', '', '', c.id);
+    return { t: c.orgao, s: c.que + ' · ' + LOJAS[c.l].nome, topo: topoCaso(c), partes: P, pe: pe };
+  }
+  function tabela(cab, linhas, titulo) { return '<div class="tab-caixa"><table class="tab"><caption class="sr">' + titulo + '</caption><thead><tr>' + cab.map(function (x) { return '<th>' + x + '</th>'; }).join('') + '</tr></thead><tbody>' + linhas.map(function (l) { return '<tr>' + l.map(function (x, i) { return '<td data-rotulo="' + cab[i] + '">' + (i ? x : '<b>' + x + '</b>') + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>'; }
+  function gavI(k) {
+    if (k === 'temp') return { t: 'Temperaturas da câmara fria', s: 'Loja Norte · de ' + brc(TEMP.de) + ' a ' + brc(TEMP.a), topo: ['warn', (medidas() - TEMP.brancos.length) + ' de ' + medidas() + ' medidas', 'A planilha vai como está. Não completo o que ninguém mediu.'], partes: [
+      ['Em branco', '<p>Dias ' + junta(TEMP.brancos.map(brc)) + '. Os três são domingo, no fechamento.</p><p class="dica">Domingo à noite ninguém mede. Vale pôr a medida na tarefa de quem fecha.</p>'],
+      ['Fora da faixa', pronta(TEMP.fora.map(function (f) { return [brs(f[0]) + ', às ' + f[1], f[5] + '. Às ' + f[3] + ' já marcava ' + f[4] + ' °C', chip('crit', f[2] + ' °C')]; }))],
+      ['Quem mediu', '<p>Sofia, Luana e Diego. O nome vai na planilha, porque quem mede assina.</p>']], pe: avisa('Baixar a planilha', 'Baixando a planilha em PDF.', 'pri') };
+    if (k === 'bebidas') return { t: 'Destilados vendidos', s: 'Loja Centro · de janeiro a março', topo: ['info', mil(dosesTot()) + ' doses em 3 meses', 'Salão e entrega juntos. Sem nome de cliente e sem valor.'], partes: [
+      ['Por mês, em doses', tabela(['Bebida'].concat(MES, ['Total']), BEB.map(function (b) { return [b.n].concat(b.v.map(mil), [mil(vendeu(b))]); }), 'Doses vendidas por mês')],
+      ['Como contei', '<p>Cada drinque leva uma dose de ' + DOSE + ' ml, pela ficha técnica. Pedido cancelado não entra.</p>']], pe: avisa('Baixar a planilha', 'Baixando a planilha.', 'pri') };
+    return { t: 'Notas de compra', s: 'Loja Centro · de janeiro a março', topo: ['warn', plural(SEMNOTA.g, 'garrafa', 'garrafas') + ' de gin sem nota', 'As outras ' + garrafasTot() + ' garrafas têm nota.'], partes: [
+      ['As notas', pronta(NOTAS.map(function (n) { return ['Nota ' + n[1] + ', ' + brs(n[0]), n[2] + '. ' + maiuscula(garrafasDa(n)), avisa('Ver', 'Abre a nota ' + n[1] + '.', 'peq')]; }).concat([['Sem nota, ' + brs(SEMNOTA.dia), 'Mercado. ' + SEMNOTA.g + ' de gin, lançadas por Marina', chip('warn', 'Falta')]]))],
+      ['A conta que o fiscal faz, em doses', tabela(['Bebida', 'Tinha em 01/01', 'Comprou com nota', 'Vendeu', 'Deveria ter', 'Contou em 31/03'], BEB.map(function (b, i) { return [b.n, mil(b.ini), mil(comprou(i) * porGarrafa(b)), mil(vendeu(b)), mil(deveria(i)), mil(b.cont)]; }), 'Conta do estoque de destilados') + '<p style="margin-top:10px">No gin sobram ' + sobra(2) + ' doses. É quase o que cabe nas ' + SEMNOTA.g + ' garrafas sem nota: ' + SEMNOTA.g * porGarrafa(BEB[SEMNOTA.b]) + '.</p>']], pe: avisa('Baixar as notas', 'Baixando as ' + NOTAS.length + ' notas.', 'pri') };
+  }
+  function montarGav(o) {
+    var a = o.dataset.alvo, i = a.indexOf('-'), q = a.slice(i + 1), c = a[0] === 'c' ? gavC(casoD(q)) : gavI(q);
+    $('gv-t').textContent = c.t; $('gv-s').textContent = c.s;
+    $('gv-corpo').innerHTML = '<div class="g-sec">' + faixa(c.topo[0], c.topo[1], c.topo[2]) + '</div>' + c.partes.map(function (x) { return sec(x[0], x[1]); }).join('');
+    $('gv-pe').innerHTML = c.pe + FECHAR; $('gv-corpo').scrollTop = 0;
+  }
+
+  /* ── os diálogos ── */
+  var PIN = '<div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div><label class="campo" for="dl-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="dl-pin" inputmode="numeric" autocomplete="off" maxlength="8"><p class="erro-pin" role="alert" hidden>PIN errado. Faltam 4 tentativas.</p>';
+  function okPin(rot, feito) { return '<button type="button" class="bt-a pri" data-pin-ok data-feito="' + feito + '">' + rot + '</button>'; }
+  function okFaz(rot, feito) { return '<button type="button" class="bt-a pri" data-faz data-feito="' + feito + '">' + rot + '</button>'; }
+  function escolhas(nome, L) { return '<div class="escolhas" role="radiogroup" aria-label="' + nome + '">' + L.map(function (x, i) { return '<label class="escolha"><input type="radio" name="dl-esc"' + (i ? '' : ' checked') + '><span>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</span></label>'; }).join('') + '</div>'; }
+  function campoDia(rot, v, limite) { return '<label class="campo" for="dl-dia">' + rot + '</label><input class="inp" id="dl-dia" type="date" ' + (limite || 'max="' + HOJE + '"') + ' value="' + v + '">'; }
+  function vaga(t) { return '<div class="fotos-vaga"><button type="button" class="foto-vaga" data-toast="Abre a câmera.">' + t + '</button></div>'; }
+  function textoDe(id) {
+    var c = casoD(id), cab = c.que + ' ' + c.num + ', ' + c.orgao + ', ' + LOJAS[c.l].nome + '.\nA loja soube em ' + emQue([c.em, c.hora]) + '.\nÚltimo ' + (c.prazo[1] === 'horas' ? 'momento' : 'dia') + ': ' + emQue(ultimo(c)) + '.\n\n';
+    if (id === 'vigi') return 'Dr. Reis, segue a pasta.\n\n' + cab + 'O auto diz: câmara fria a 9 °C e 2 carnes sem etiqueta.\n\nO que está anotado:\n- 14:10, a câmara marcou 9 °C. Às 15:20, 4 °C.\n- A borracha da porta foi trocada em ' + brs('2027-04-07') + '.\n- As 2 carnes foram etiquetadas às 14:55.\n\nPerguntas:\n1. A empresa é pequena, e não achei visita antes nesta loja. A visita que só orienta vale aqui?\n2. A Loja Centro teve um auto em ' + brs('2026-12-21') + '. Isso muda a resposta?\n3. O prazo conta em dias corridos?';
+    if (id === 'procon') return 'Dr. Reis, segue a pasta.\n\n' + cab + 'O que vai:\n' + BEB.map(function (b) { return '- ' + b.n + ': ' + mil(vendeu(b)) + ' doses'; }).join('\n') + '\n- ' + NOTAS.length + ' notas de compra, ' + garrafasTot() + ' garrafas\n- ' + fornecedores().length + ' fornecedores\n\nO que falta: a nota de ' + SEMNOTA.g + ' garrafas de gin, compradas em ' + brs(SEMNOTA.dia) + '.\n\nPergunta: como contar isso na resposta?';
+    if (id === 'trab') return 'Rita, segue a pasta.\n\n' + cab + 'Vão daqui: ponto, escala, entrega de equipamento e as datas dos exames.\n\nFaltam os seus: recibos de março, registro dos empregados e o papel dos exames.\n\nO Nilo ainda não conferiu o ponto dele. Eu aviso quando ele conferir.';
+    return 'Aos Bombeiros,\n\nAdvertência ' + c.num + ', recebida em ' + brs(c.em) + ', na ' + LOJAS[c.l].nome + '.\n\nA luz de emergência do corredor foi trocada em ' + brs('2027-03-12') + '. Seguem a foto e a nota.\n\n[Assinatura de quem responde pela loja]';
+  }
+  function montarDlg(o) {
+    var resp = o.dataset.resp, q = o.dataset.alvo, t = '', c = '', ok = '', voltar = '<button type="button" class="bt-a" data-fecha>Voltar</button>', k = q && casoD(q);
+    if (resp === 'mandar') {
+      var P = pasta(q), Q = QUEM[k.para], n = P.vai.filter(function (x) { return x[2].indexOf('Com a contadora') < 0; }).length;
+      t = 'Mandar a pasta'; c = '<p>Vai para <b>' + (k.para === 'advogado' ? 'Dr. Reis, o advogado' : 'Rita Moraes, a contadora') + '</b>, no contato cadastrado.</p>' + kvp([['Vai', n + ' papéis, num arquivo só'], ['Página separada', 'O que falta e os cuidados'], ['Fica de fora', P.fora.length + ' tipos de dado']]) + '<label class="campo" for="dl-env">Para mandar, escreva: enviar ' + ENV[q] + '</label><input class="inp" id="dl-env" data-num="' + ENV[q] + '" autocomplete="off">' + PIN;
+      ok = okPin('Mandar', 'Mandado ' + Q[1] + '. A conta só para com o protocolo.');
+    } else if (resp === 'texto') {
+      t = q === 'bomb' ? 'A resposta aos bombeiros' : 'O texto que vai junto'; c = '<label class="campo" for="dl-texto">O texto</label><textarea class="inp" id="dl-texto" rows="14">' + esc(textoDe(q)) + '</textarea><p class="dica">' + (q === 'bomb' ? 'Você confere, assina e entrega. Eu não entrego.' : 'Só fatos e perguntas. Nada aqui admite culpa.') + '</p>';
+      ok = okFaz('Copiar', 'Texto copiado.');
+    } else if (resp === 'protocolo') {
+      t = 'Anotar o protocolo'; c = '<p>' + k.orgao + ', ' + LOJAS[k.l].nome + '.</p><label class="campo" for="dl-num">Número do protocolo</label><input class="inp" id="dl-num" autocomplete="off">' + campoDia('Entregue em', HOJE) + vaga('Foto do comprovante') + '<p class="dica">Com ele a conta para. Depois eu pergunto pela decisão a cada 30 dias.</p>';
+      ok = okFaz('Guardar', 'Guardado. O prazo parou de contar.');
+    } else if (resp === 'decisao') {
+      t = 'Chegou a decisão'; c = escolhas('A decisão', [['A defesa foi aceita', 'O caso encerra'], ['A multa ficou', 'O prazo para recorrer vem escrito no papel'], ['Pediram mais papéis', 'Abre um prazo novo']]) + vaga('Foto do papel') + '<p class="dica">Eu leio a data e o prazo no papel e mostro antes de guardar.</p>';
+      ok = okFaz('Guardar', 'Guardado, com a foto do papel.');
+    } else if (resp === 'nome') {
+      t = 'Quem é o fiscal'; c = '<label class="campo" for="dl-nome">Nome</label><input class="inp" id="dl-nome" autocomplete="off"><label class="campo" for="dl-mat">Matrícula</label><input class="inp" id="dl-mat" autocomplete="off"><p class="dica">Peça para ver o crachá. Não precisa de foto dele.</p>';
+      ok = okFaz('Guardar', 'Guardado, com a hora.');
+    } else if (resp === 'papel') {
+      t = 'O papel que ele deixou'; c = vaga('Foto de cada página') + campoDia('A loja recebeu em', HOJE) + '<label class="campo" for="dl-hora">A que horas</label><input class="inp" id="dl-hora" type="time" value="' + AGORA + '"><p class="dica">A foto vai direto ao presidente. Eu leio o prazo duas vezes antes de contar.</p>';
+      ok = okFaz('Mandar ao presidente', 'Mandado. Já estou lendo o prazo.');
+    } else if (resp === 'orientou') {
+      t = 'Ele não deixou papel'; c = '<p>Anoto a visita. Ela conta como a que só orienta.</p><label class="campo" for="dl-pediu">O que ele pediu para arrumar</label><textarea class="inp" id="dl-pediu" rows="3"></textarea>' + campoDia('Até quando', mais(HOJE, 30), 'min="' + HOJE + '"');
+      ok = okFaz('Guardar', 'Guardado. O que ele pediu virou tarefa.');
+    } else if (resp === 'tarefa') {
+      var T = TAR[Number(q)];
+      t = 'Já fez?'; c = '<p><b>' + T.o + '</b>.</p>' + vaga('Foto de como ficou') + campoDia('Quando', HOJE);
+      ok = okFaz('Guardar', 'Guardado. A foto entra na pasta.');
+    } else if (resp === 'cliente') {
+      t = 'Liberar dado de cliente'; c = '<p>Vale só para este papel: ' + k.orgao + ', ' + LOJAS[k.l].nome + '.</p><label class="campo" for="dl-trecho">O que o papel pede, com as palavras dele</label><textarea class="inp" id="dl-trecho" rows="3"></textarea><p class="dica">Pergunte antes a quem vai responder. Mando só o que o papel pede, e fica anotado quem liberou.</p>' + PIN;
+      ok = okPin('Liberar', 'Liberado só para este papel.');
+    } else if (resp === 'contato') {
+      t = 'Trocar quem recebe'; c = '<label class="campo" for="dl-quem">Quem</label><select class="inp" id="dl-quem"><option>O advogado</option><option>A contadora</option></select><label class="campo" for="dl-nome">Nome</label><input class="inp" id="dl-nome" autocomplete="off"><label class="campo" for="dl-cont">E-mail ou WhatsApp</label><input class="inp" id="dl-cont" autocomplete="off"><p class="dica">Pedido de troca que chega por mensagem nunca vale. Só aqui, com o PIN.</p>' + PIN;
+      ok = okPin('Trocar', 'Trocado. Avisei os dois contatos.');
+    } else if (resp === 'salvar') {
+      t = 'Salvar as alterações?'; c = lista(mudancasAj());
+      ok = '<button type="button" class="bt-a pri" data-faz data-salva data-feito="Ajustes salvos.">Salvar</button>';
+    }
+    $('dl-t').textContent = t; $('dl-corpo').innerHTML = c; $('dl-bts').innerHTML = voltar + ok;
+  }
+  function mudancasAj() {
+    return Array.prototype.filter.call(document.querySelectorAll('#v-ajustes [data-aj]'), mudouAj).map(function (el) {
+      var nome = el.closest('.aj').querySelector('.rot-aj').textContent, liga = el.classList.contains('liga');
+      return '<b>' + esc(nome) + '</b>: ' + (liga ? (valAj(el) === 'true' ? 'ligado' : 'desligado') : esc(el.options[el.selectedIndex].text));
+    });
+  }
+  function conferir(caixa) {
+    var pin = caixa.querySelector('.pin-inp'), env = caixa.querySelector('#dl-env');
+    if (pin) pin.value = pin.value.replace(/\D/g, '').slice(0, 8);
+    var ok = (!pin || pin.value.length >= 6) && (!env || env.value.trim().toLowerCase() === 'enviar ' + env.dataset.num);
+    caixa.querySelectorAll('[data-pin-ok]').forEach(function (b) { b.disabled = !ok; });
+  }
+  document.addEventListener('input', function (e) { var c = e.target.closest('.ov-dialogo'); if (c) conferir(c); });
+
+  /* ── o que as conversas do celular repetem das telas ── */
+  function porClasse(c, t) { document.querySelectorAll('.' + c).forEach(function (el) { el.innerHTML = t; }); }
+  function renderFixos() {
+    var v = PAPEIS.vigi[1], inc = v.length - prontos('vigi');
+    porClasse('z-papeis', v.length + ' papéis'); porClasse('z-incompletos', inc + ' estão incompletos'); porClasse('z-brancos', String(TEMP.brancos.length));
+    porClasse('z-diaN', String(diaN(casoD('vigi')))); porClasse('z-ult-vigi', emQue(ultimo(casoD('vigi')))); porClasse('z-seg-vigi', falta(seguro(casoD('vigi'))[0]));
+    porClasse('z-ult-procon', emQue(ultimo(casoD('procon')))); porClasse('z-seg-procon', falta(seguro(casoD('procon'))[0]) + ', às ' + seguro(casoD('procon'))[1]);
+    porClasse('z-doses', mil(dosesTot()) + ' doses'); porClasse('z-notas', NOTAS.length + ' notas de compra');
+    porClasse('z-ult-trab', emQue(ultimo(casoD('trab')))); porClasse('z-ult-bomb', emQue(ultimo(casoD('bomb')))); porClasse('z-selo', brs('2027-03-16'));
+  }
+
+  /* ── gaveta e diálogo: a pilha, e o Esc fecha só o de cima ── */
+  var pilha = [];
+  function abrir(id, origemEl) {
+    var el = $(id), n = pilha.length, fundo = document.createElement('div');
+    if (id === 'gav') montarGav(origemEl);
+    if (id === 'dlg') montarDlg(origemEl);
+    el.querySelectorAll('.pin-inp').forEach(function (i) { i.value = ''; });
+    el.querySelectorAll('.erro-pin').forEach(function (e) { e.hidden = true; });
+    el.querySelectorAll('[data-pin-ok], [data-precisa]').forEach(function (b) { b.disabled = true; });
+    fundo.className = 'ov-fundo'; fundo.style.zIndex = String(40 + n * 10); el.style.zIndex = String(41 + n * 10);
+    document.body.appendChild(fundo); el.hidden = false; pilha.push({ el: el, fundo: fundo, origem: origemEl }); fundo.addEventListener('click', fechar);
+    var foco = el.querySelector('textarea:not([readonly]), input:not([type="radio"]):not([type="checkbox"]):not([type="file"]), [data-fecha]'); if (foco) foco.focus();
+  }
+  function fechar() { var t = pilha.pop(); if (!t) return; t.el.hidden = true; t.fundo.remove(); if (t.origem && document.body.contains(t.origem)) t.origem.focus(); }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pilha.length) { e.preventDefault(); fechar(); } });
+  var toastEl = document.createElement('div'); toastEl.id = 'toast'; toastEl.setAttribute('role', 'status'); toastEl.hidden = true; document.body.appendChild(toastEl);
+  function toast(t) { toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { toastEl.hidden = true; }, 2800); }
+  /* ── os ajustes: o que mudou, a contagem, os filtros e a barra ── */
+  var ajSit = 'todos', ajTxt = '';
+  function valAj(el) { return el.classList.contains('liga') ? el.getAttribute('aria-checked') : el.value; }
+  function mudouAj(el) { return valAj(el) !== el.dataset.v0; }
+  function desenharAj() {
+    var els = Array.prototype.slice.call(document.querySelectorAll('#v-ajustes [data-aj]'));
+    var n = 0, ligados = 0, desligados = 0;
+    els.forEach(function (el) {
+      var m = mudouAj(el); if (m) n++;
+      el.closest('.aj').classList.toggle('mudou', m);
+      if (el.classList.contains('liga')) { var on = el.getAttribute('aria-checked') === 'true'; if (on) ligados++; else desligados++; el.previousElementSibling.textContent = on ? 'Ligado' : 'Desligado'; }
+    });
+    var vis = 0, grupos = document.querySelectorAll('#v-ajustes .grupo');
+    grupos.forEach(function (g) {
+      var algum = 0;
+      g.querySelectorAll('.aj').forEach(function (row) {
+        var el = row.querySelector('[data-aj]'), txt = row.textContent.toLowerCase(), ok = !ajTxt || txt.indexOf(ajTxt) >= 0;
+        if (ajSit !== 'todos') ok = ok && !!el && (ajSit === 'mudou' ? mudouAj(el) : el.classList.contains('liga') && (el.getAttribute('aria-checked') === 'true') === (ajSit === 'ligados'));
+        row.hidden = !ok; if (ok && el) { algum++; vis++; } else if (ok) algum++;
+      });
+      g.hidden = !algum;
+      var lg = g.querySelectorAll('.liga[data-aj]'), on = Array.prototype.filter.call(lg, function (b) { return b.getAttribute('aria-checked') === 'true'; }).length;
+      var nAj = g.querySelectorAll('[data-aj]').length;
+      g.querySelector('.ajustes-cont').textContent = lg.length ? on + ' de ' + lg.length + (lg.length === 1 ? ' ligado' : ' ligados') : nAj ? plural(nAj, 'ajuste', 'ajustes') : 'só para ler';
+    });
+    $('ajustes-nada').hidden = vis > 0 || (ajSit === 'todos' && !ajTxt);
+    $('ajustes-resumo').textContent = (vis === els.length ? plural(els.length, 'ajuste', 'ajustes') : vis + ' de ' + plural(els.length, 'ajuste', 'ajustes')) + ' em ' + grupos.length + ' grupos' + (n ? ' · ' + plural(n, 'alteração ainda não salva', 'alterações ainda não salvas') : '');
+    $('ajustes-sits').innerHTML = [['todos', 'Todos', els.length], ['ligados', 'Ligados', ligados], ['desligados', 'Desligados', desligados], ['mudou', 'Alterados, sem salvar', n]].map(function (s) { return '<button type="button" data-ajsit="' + s[0] + '" aria-pressed="' + (ajSit === s[0]) + '">' + s[1] + ' <span class="n">' + s[2] + '</span></button>'; }).join('');
+    $('ajustes-barra').hidden = !n || estado['ajustes-quem'] !== 'presidente' || estado.vista !== 'ajustes';
+    $('ajustes-barra-n').textContent = plural(n, 'alteração ainda não salva', 'alterações ainda não salvas');
+  }
+  function voltarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { if (el.classList.contains('liga')) el.setAttribute('aria-checked', el.dataset.v0); else el.value = el.dataset.v0; }); }
+  function salvarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { el.dataset.v0 = valAj(el); }); desenharAj(); }
+  function prepararAj(v) {
+    voltarAj();
+    if (v === 'com') { $('aj-adv').value = '7'; $('aj-cont').value = '5'; document.querySelector('[aria-labelledby="aj-r-adv"]').setAttribute('aria-checked', 'true'); }
+    desenharAj();
+  }
+
+  function aplicar() {
+    document.querySelectorAll('[data-grupo]').forEach(function (b) { if (b.classList.contains('ir')) return; b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor)); });
+    document.querySelectorAll('[data-mostra]').forEach(function (el) { el.hidden = !el.getAttribute('data-mostra').trim().split(/\s+/).every(function (c) { var i = c.indexOf(':'); return c.slice(i + 1).split('|').indexOf(estado[c.slice(0, i)]) !== -1; }); });
+    renderAqui(); render(); renderPasta(); desenharAj();
+  }
+  function irPara(vista) { while (pilha.length) fechar(); estado.vista = vista; aplicar(); if (history.replaceState) history.replaceState(null, '', '#' + vista); window.scrollTo(0, 0); }
+  document.querySelectorAll('[data-padrao]').forEach(function (b) { estado[b.dataset.grupo] = b.dataset.valor; });
+  var h0 = location.hash.slice(1); if (h0 && document.querySelector('.aba[data-valor="' + h0 + '"]')) estado.vista = h0;
+  renderFixos();
+  function volta(sel) { var b = document.querySelector(sel); if (b) b.focus(); }
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target : null; if (!a) return; var x;
+    if ((x = a.closest('[data-pin-ok]')) && !x.disabled) {
+      var caixa = x.closest('.ov-dialogo'), pin = caixa.querySelector('.pin-inp');
+      if (pin && pin.value === '000000') { var er = caixa.querySelector('.erro-pin'); if (er) er.hidden = false; pin.value = ''; x.disabled = true; pin.focus(); return; }
+      toast(x.dataset.feito); while (pilha.length) fechar(); return;
+    }
+    if ((x = a.closest('[data-faz]')) && !x.disabled) { if (x.hasAttribute('data-salva')) salvarAj(); toast(x.dataset.feito); while (pilha.length) fechar(); return; }
+    if ((x = a.closest('[data-ir]'))) { if (x.dataset.caso) estado['f-caso'] = x.dataset.caso; irPara(x.dataset.ir); return; }
+    if ((x = a.closest('[data-psit]'))) { e0.sit = x.dataset.psit; render(); volta('[data-psit="' + e0.sit + '"]'); return; }
+    if ((x = a.closest('[data-ajsit]'))) { ajSit = x.dataset.ajsit; desenharAj(); volta('[data-ajsit="' + ajSit + '"]'); return; }
+    if ((x = a.closest('button.liga[data-aj]'))) { x.setAttribute('aria-checked', String(x.getAttribute('aria-checked') !== 'true')); desenharAj(); return; }
+    if (a.closest('#ajustes-descartar')) { voltarAj(); desenharAj(); toast('Alterações descartadas.'); return; }
+    if ((x = a.closest('[data-abre]')) && !x.disabled) {
+      if (x.dataset.abre === 'gav' && !$('gav').hidden) { montarGav(x); $('gav').querySelector('[data-fecha]').focus(); return; }
+      abrir(x.dataset.abre, x); conferir($('dlg')); return;
+    }
+    if ((x = a.closest('[data-toast]')) && !x.disabled) toast(x.dataset.toast);
+    if ((x = a.closest('[data-fecha]')) && !x.disabled) fechar();
+    if ((x = a.closest('[data-grupo][data-valor]')) && !x.disabled) {
+      if (x.dataset.grupo === 'vista') { irPara(x.dataset.valor); return; }
+      while (pilha.length) fechar();
+      estado[x.dataset.grupo] = x.dataset.valor;
+      if (x.dataset.grupo === 'quem') { e0 = { sit: 'todos', txt: '', loja: '' }; $('p-txt').value = ''; }
+      if (x.dataset.grupo === 'ajustes-mud') prepararAj(x.dataset.valor);
+      aplicar();
+    }
+  });
+  $('p-txt').addEventListener('input', function (e) { e0.txt = e.target.value; render(); });
+  $('p-loja').addEventListener('change', function (e) { e0.loja = e.target.value; render(); });
+  $('ajustes-busca').addEventListener('input', function (e) { ajTxt = e.target.value.trim().toLowerCase(); desenharAj(); });
+  document.querySelectorAll('#v-ajustes input[data-aj], #v-ajustes select[data-aj]').forEach(function (el) { el.addEventListener('input', desenharAj); el.addEventListener('change', desenharAj); });
+  aplicar();
+  /* As contas, para conferir de fora. */
+  window.__prototipo = {
+    casos: CASOS.map(function (c) { return [c.id, c.prazo ? ultimo(c).join(' ').trim() : '', c.prazo ? seguro(c).join(' ').trim() : '', sit(c)]; }),
+    ordem: CASOS.slice().sort(ordem).map(function (c) { return c.id; }), eventos: eventos().map(function (e) { return e[0].join(' ').trim() + ' ' + e[1].id + ' ' + e[2]; }),
+    restam: restam(casoD('procon')), diaN: diaN(casoD('vigi')), espera: dia(HOJE) - dia(casoD('dez').entregue), medidas: [medidas(), TEMP.brancos.length, TEMP.fora.length], domingos: TEMP.brancos.map(semana),
+    doses: BEB.map(vendeu), garrafas: BEB.map(function (b, i) { return comprou(i); }), deveria: BEB.map(function (b, i) { return deveria(i); }), sobra: BEB.map(function (b, i) { return sobra(i); }),
+    prontos: Object.keys(PAPEIS).map(function (k) { return [k, prontos(k), PAPEIS[k][1].length]; }), lido: mais(casoD('trab').chegou, 15), uteis: uteis
+  };
+})();
+</script>
+</body>
+</html>

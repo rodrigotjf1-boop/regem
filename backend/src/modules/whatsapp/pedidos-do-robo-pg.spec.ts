@@ -343,7 +343,7 @@ descrever('os pedidos que o robô vê (Postgres)', () => {
       const lista: any[] = await wa.pedidosPorTelefoneBot(INST3, SENHA, CLIENTE);
       expect(lista.map((p) => String(p.displayId))).toEqual(['7301']);
       const a = lista[0].acompanhar;
-      expect(a).toMatchObject({ quemEntrega: 'loja', esperaAVez: true, chegaPorVoltaDe: null, contatoDoEntregador: null });
+      expect(a).toMatchObject({ quemEntrega: 'loja', esperaAVez: true, avisaNaVez: false, chegaPorVoltaDe: null, contatoDoEntregador: null });
       expect(a.saiuAs).toMatch(/^\d{2}h\d{2}$/);
       expect(a.aceitoAs).toMatch(/^\d{2}h\d{2}$/);
       expect(a.linkAcompanhar).toMatch(/\/r\/rastreio-do-teste$/);

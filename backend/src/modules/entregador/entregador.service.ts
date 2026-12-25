@@ -15,8 +15,10 @@ import { OnEvent } from '@nestjs/event-emitter';
 import { Interval } from '@nestjs/schedule';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ehServidorLocal } from '../../common/modo';
+import { entregadorUsaOAppNoTurno } from '../../common/app-do-entregador';
 import {
   anotarOAvisoDaVez,
+  encerrarQuemNaoEspera,
   estaNaVez,
   limparRegistrosDaVez,
   pegarOAvisoDaVez,
@@ -521,7 +523,7 @@ export class EntregadorService implements OnModuleInit {
     if (!ped) throw new NotFoundException('Pedido não encontrado.');
     // A loja cancelou o pedido com ele no roteiro (ERR-338): não há o que entregar — o roteiro anda, sem erro.
     if (ped.status === 'cancelado') {
-      await this.avancarSaida(user.tenantId, id).catch(() => {});
+      await this.avancarSaida(user.tenantId, id, { peloEntregador: true }).catch(() => {});
       return { ok: true, valid: true, cancelado: true, msg: 'Este pedido foi cancelado pela loja e saiu do seu roteiro.' };
     }
     const modo = modoEntrega(ped);
@@ -535,7 +537,7 @@ export class EntregadorService implements OnModuleInit {
     if (modo === 'propria_canal') {
       if (!cod) throw new BadRequestException(`Digite o código de entrega do ${nomeDoCanal(ped.canal)} que o cliente recebeu.`);
       const r: any = await this.delivery.confirmarEntregaComCodigo(user.tenantId, user.colaboradorId, id, cod);
-      if (r?.valid) await this.avancarSaida(user.tenantId, id).catch(() => {}); // dispara a próxima parada
+      if (r?.valid) await this.avancarSaida(user.tenantId, id, { peloEntregador: true }).catch(() => {}); // dispara a próxima parada
       return r;
     }
     // Entrega própria (cardápio/local) com código de 4 díg.: exige e valida o código do
@@ -552,7 +554,7 @@ export class EntregadorService implements OnModuleInit {
     // Marca ENTREGUE (aguarda a conferência do atendente no Painel, que finaliza → concluído).
     await this.delivery.marcarEntregue(user.tenantId, user.colaboradorId, id);
     // Regra do usuário: só agora (parada entregue) o cliente da PRÓXIMA parada recebe o link.
-    await this.avancarSaida(user.tenantId, id).catch(() => {});
+    await this.avancarSaida(user.tenantId, id, { peloEntregador: true }).catch(() => {});
     return { ok: true, valid: true };
   }
 
@@ -2072,11 +2074,13 @@ export class EntregadorService implements OnModuleInit {
     // entrega" (ou "volte à loja", sem outra parada na saída) — correção do dono no protótipo do cancelamento pelo cliente
     // (30/11/2026). Vale para todo cancelamento com ele na rua. Nunca rejeita; o roteiro anda do mesmo jeito.
     await avisarEntregadorDoCancelado(this.db, p.tenantId, p.pedidoId);
+    let entregadorId: string | null = null;
     try {
       const [ped] = await this.db
-        .select({ saidaId: pedidoExterno.saidaId, ordem: pedidoExterno.ordemParada })
+        .select({ saidaId: pedidoExterno.saidaId, ordem: pedidoExterno.ordemParada, entregadorId: pedidoExterno.entregadorId })
         .from(pedidoExterno)
         .where(and(eq(pedidoExterno.tenantId, p.tenantId), eq(pedidoExterno.id, p.pedidoId)));
+      entregadorId = ped?.entregadorId ?? null;
       if (ped?.saidaId) {
         const antes: any = await this.db.execute(sql`
           select 1 from pedido_externo
@@ -2092,8 +2096,9 @@ export class EntregadorService implements OnModuleInit {
       this.logger.warn(`[roteiro] pedido cancelado ${p.pedidoId}: o roteiro não andou — ${e?.message ?? e}`);
     }
     // O cancelado podia estar antes de outro pedido do mesmo entregador (o despacho pelo painel): quem chegou à vez é avisado
-    // agora. Só avisa quem não tem mais entrega antes — nunca um cliente antes da hora (`vez-do-cliente.ts`).
-    await this.avisarQuemChegouAVez({ tenantId: p.tenantId });
+    // agora. Só avisa quem não tem mais entrega antes — nunca um cliente antes da hora (`vez-do-cliente.ts`) — e só com o app do
+    // entregador ligado: é o app que manda ele seguir para a próxima (ERR-1950).
+    await this.avisarQuemChegouAVez({ tenantId: p.tenantId, entregadorId, comOAppLigado: true });
   }
 
   // O app pede a PRÓXIMA saída: se já há uma ativa, devolve; senão forma uma nova com os
@@ -2154,15 +2159,35 @@ export class EntregadorService implements OnModuleInit {
 
   /**
    * O link do rastreio pelo n8n da loja só a quem é a vez (`vez-do-cliente.ts`): quem saiu fora da vez ganha o registro da vez no
-   * aviso de "saiu" e recebe o link quando o entregador vier até ele (`avisarQuemChegouAVez`). Sem conseguir ler a vez, manda como
-   * sempre — a página do rastreio confere a vez de novo antes de mostrar o entregador. Nunca rejeita.
+   * aviso de "saiu" e recebe o link quando o entregador vier até ele (`avisarQuemChegouAVez`). O entregador que não usa o app não tem
+   * como dizer que está indo (ERR-1950): o link vai já na saída, ou esse cliente nunca o receberia. Sem conseguir ler a vez, manda
+   * como sempre — a página do rastreio confere a vez de novo antes de mostrar o entregador. Nunca rejeita.
    */
   private async enviarLinkNaVez(tenantId: string, pedidoId: string): Promise<void> {
     const naVez = await estaNaVez(this.db, tenantId, pedidoId).catch((e: any) => {
       this.logger.warn(`[vez-do-cliente] pedido ${pedidoId}: a vez não foi lida — o link vai como sempre (${e?.message ?? e})`);
       return true;
     });
-    if (naVez) await this.enviarLinkRastreio(tenantId, pedidoId).catch(() => {});
+    if (naVez || (await this.ninguemDiraAVez(tenantId, pedidoId))) await this.enviarLinkRastreio(tenantId, pedidoId).catch(() => {});
+  }
+
+  /**
+   * A loja que avisa pelo n8n, com um entregador que não usa o app neste turno: o aviso da vez não vai sair. Na loja da API oficial o
+   * "saiu" já leva o botão do acompanhamento, então nada muda. Não deu para ler: não (o link vai na vez). Nunca rejeita.
+   */
+  private async ninguemDiraAVez(tenantId: string, pedidoId: string): Promise<boolean> {
+    try {
+      const r: any = await this.db.execute(sql`
+        select p.entregador_id::text as entregador,
+               coalesce((select c.provedor from cardapio_config c where c.tenant_id = p.tenant_id limit 1), 'evolution') as provedor
+          from pedido_externo p
+         where p.tenant_id = ${tenantId}::uuid and p.id = ${pedidoId}::uuid`);
+      const l = (r?.rows ?? r ?? [])[0];
+      return !!l && l.provedor !== 'cloud' && !(await entregadorUsaOAppNoTurno(this.db, tenantId, l.entregador));
+    } catch (e: any) {
+      this.logger.warn(`[vez-do-cliente] pedido ${pedidoId}: não deu para saber se o entregador usa o app — o link vai na vez (${e?.message ?? e})`);
+      return false;
+    }
   }
 
   // Envia o link público de rastreio ao cliente (webhook n8n). Best-effort. true = o n8n da loja aceitou o envio (sem o pedido, o
@@ -2193,10 +2218,11 @@ export class EntregadorService implements OnModuleInit {
   // 07/12/2026 (`delivery/vez-do-cliente.ts`): o cliente só acompanha o entregador quando ele está a caminho DELE. Quem saiu fora
   // da vez recebe agora "o entregador está indo até você" (o registro da vez, mig 568); a parada de uma saída que começou antes
   // desta regra (sem o registro) recebe o link do rastreio de sempre. Era a última parada: conclui a saída. Chamado no finalizar
-  // do entregador e no cancelamento.
-  async avancarSaida(tenantId: string, pedidoId: string) {
+  // do entregador (`peloEntregador`: foi ELE quem terminou a entrega, no app — é o que diz que está indo ao próximo) e no
+  // cancelamento pela loja (aí, só com o app dele ligado — ERR-1950).
+  async avancarSaida(tenantId: string, pedidoId: string, opcoes: { peloEntregador?: boolean } = {}) {
     const [ped] = await this.db
-      .select({ saidaId: pedidoExterno.saidaId, ordem: pedidoExterno.ordemParada })
+      .select({ saidaId: pedidoExterno.saidaId, ordem: pedidoExterno.ordemParada, entregadorId: pedidoExterno.entregadorId })
       .from(pedidoExterno)
       .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.id, pedidoId)));
     if (ped?.saidaId) {
@@ -2216,22 +2242,24 @@ export class EntregadorService implements OnModuleInit {
       }
     }
     // Quem chegou à vez agora: a próxima parada da saída, ou o pedido do painel que saiu logo depois deste com o mesmo entregador.
-    await this.avisarQuemChegouAVez({ tenantId });
+    await this.avisarQuemChegouAVez({ tenantId, entregadorId: ped?.entregadorId ?? null, comOAppLigado: !opcoes.peloEntregador });
   }
 
   /**
    * A VEZ DO CLIENTE (pedido do dono, 07/12/2026 — `delivery/vez-do-cliente.ts`): avisa "o entregador está indo até você" a quem
-   * saiu fora da vez e agora não tem mais entrega antes (o entregador concluiu a de antes, ou a loja a cancelou). A vez de avisar é
-   * pega por gravação condicional — uma vez por pedido, mesmo com a rotina e o caminho rápido do "entregue" juntos. Loja da API
-   * oficial: o aviso pelo Delivery (`avisarQueEstaIndo`); as outras: o link do rastreio pelo n8n da loja, como a saída de várias
-   * paradas sempre fez. Só na nuvem. Nunca rejeita (V3). Devolve quantos pedidos tiveram a vez pega agora.
+   * saiu fora da vez com ESTE entregador e agora não tem mais entrega antes: ele concluiu a de antes no app, ou a loja a cancelou com
+   * o app dele ligado (`comOAppLigado`). A entrega de antes fechada pela loja (o painel, o acerto) não passa por aqui: ela não diz
+   * que ele está indo a lugar nenhum (ERR-1950). A vez de avisar é pega por gravação condicional — uma vez por pedido, mesmo com
+   * dois toques juntos. Loja da API oficial: o aviso pelo Delivery (`avisarQueEstaIndo`); as outras: o link do rastreio pelo n8n da
+   * loja, como a saída de várias paradas sempre fez. Só na nuvem. Nunca rejeita (V3). Devolve quantos pedidos tiveram a vez pega
+   * agora.
    */
-  async avisarQuemChegouAVez(filtro: { tenantId?: string | null } = {}): Promise<number> {
-    if (ehServidorLocal()) return 0;
+  async avisarQuemChegouAVez(filtro: { tenantId: string; entregadorId: string | null; comOAppLigado?: boolean }): Promise<number> {
+    if (ehServidorLocal() || !filtro.entregadorId) return 0;
+    const { tenantId, entregadorId, comOAppLigado } = filtro;
     let pegos = 0;
     try {
-      const prontos = await quemChegouAVez(this.db, { tenantId: filtro.tenantId ?? null, limite: 100 });
-      for (const { tenantId, pedidoId } of prontos) {
+      for (const pedidoId of await quemChegouAVez(this.db, { tenantId, entregadorId, comOAppLigado })) {
         if (!(await pegarOAvisoDaVez(this.db, tenantId, pedidoId))) continue;
         pegos++;
         const r = await this.delivery.avisarQueEstaIndo(tenantId, pedidoId);
@@ -2256,15 +2284,17 @@ export class EntregadorService implements OnModuleInit {
   private rodandoAVez = false;
   private limpezaDaVezEm = 0;
 
-  // ONDE RODA: só na nuvem — o registro da vez (`pedido_aviso_vez`, mig 568) e o WhatsApp oficial moram lá (a guarda abaixo). Pega
-  // o que o caminho rápido não viu: o "entregue" ou o cancelamento feitos no servidor da loja chegam pelo sincronismo (ERR-338).
-  @Interval(30_000)
-  async rotinaDaVezDoCliente(): Promise<void> {
+  // ONDE RODA: só na nuvem — o registro da vez (`pedido_aviso_vez`, mig 568) mora lá (a guarda abaixo). Só arruma o registro: quem foi
+  // entregue, cancelado ou saiu há mais de 2 horas deixa de esperar. NÃO avisa ninguém: o "entregue" da loja chega pelo sincronismo
+  // no acerto, com o entregador no balcão, e era daqui que saía o "está indo até você" da madrugada (ERR-1950). `soDaEmpresa`: só no
+  // teste (V32).
+  @Interval(5 * 60_000)
+  async rotinaDaVezDoCliente(soDaEmpresa?: string): Promise<void> {
     if (ehServidorLocal() || this.rodandoAVez) return;
     this.rodandoAVez = true;
     try {
-      await this.avisarQuemChegouAVez();
-      if (Date.now() - this.limpezaDaVezEm > 60 * 60_000) {
+      await encerrarQuemNaoEspera(this.db, soDaEmpresa).catch((e: any) => this.logger.warn(`[vez-do-cliente] quem não espera mais: ${e?.message ?? e}`));
+      if (!soDaEmpresa && Date.now() - this.limpezaDaVezEm > 60 * 60_000) {
         this.limpezaDaVezEm = Date.now();
         await limparRegistrosDaVez(this.db).catch((e: any) => this.logger.warn(`[vez-do-cliente] limpeza: ${e?.message ?? e}`));
       }
@@ -2428,10 +2458,13 @@ export class EntregadorService implements OnModuleInit {
           and tenant_id = ${tenantId}
           and atualizado_em >= now() - interval '10 minutes'`);
       const l = (loc.rows ?? loc)[0];
-      if (naRua && naVez && l && l.lat != null && l.lng != null) pos = { lat: Number(l.lat), lng: Number(l.lng) };
+      const vivo = l && l.lat != null && l.lng != null ? { lat: Number(l.lat), lng: Number(l.lng) } : null;
+      if (naRua && naVez) pos = vivo;
       const pref: any = await this.db.execute(sql`select compartilha_contato from entregador_preferencia where colaborador_id = ${ped.entregador_id}`);
       const compartilha = (pref.rows ?? pref)[0]?.compartilha_contato === true;
-      entregador = { pos, nome: compartilha ? ped.entregador_nome ?? null : null };
+      // `aoVivo`: o celular dele está mandando a posição agora. Sem isso, a página não promete o entregador no mapa — nem na vez deste
+      // cliente, nem quando for (ERR-1950). É só o sim ou não: onde ele está segue sem sair fora da vez.
+      entregador = { pos, nome: compartilha ? ped.entregador_nome ?? null : null, aoVivo: !!vivo };
     }
     const destino = await this.coordDoPedido(tenantId, ped);
     const eta = naRua && naVez ? await this.etaAcumulado(tenantId, ped, pos) : null;
