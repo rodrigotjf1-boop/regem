@@ -41,6 +41,8 @@ export interface PapelParaConferir {
   campos: readonly CampoLido[];
   /** As chaves que ainda são pergunta: o que não se leu não é "o que falta no papel". */
   perguntas?: readonly string[];
+  /** As chaves que vieram de um aditivo, e não do contrato. */
+  doAditivo?: readonly string[];
   datas: readonly DataDoPapel[];
   hoje: string;
   loja?: OQueALojaTem;
@@ -103,6 +105,18 @@ export function informacoesDoComprovante(campos: readonly CampoLido[]): { tem: n
   return { tem: lista.filter((x) => x.tem).length, total: lista.length, faltam: lista.filter((x) => !x.tem).map(({ campo, oque }) => ({ campo, oque })) };
 }
 
+/** De que campo sai cada linha: por ele a ficha marca o que ainda pede conferência, e o aditivo mostra só o que é dele. */
+export const CAMPO_DA_LINHA: Readonly<Record<string, string>> = {
+  garantias: 'garant',
+  renovacao: 'renova',
+  prazo: 'prazo',
+  cinco_anos: 'prazo',
+  valor: 'valor',
+  cotacao: 'vig',
+  estoque: 'cob_incendio',
+  comprovante: 'itens',
+};
+
 /** As linhas de "Para conferir", na ordem em que a tela mostra. */
 export function paraConferir(e: PapelParaConferir): ParaConferir[] {
   const saida: ParaConferir[] = [];
@@ -153,7 +167,8 @@ export function paraConferir(e: PapelParaConferir): ParaConferir[] {
       if (typeof valor === 'number' && loja.contaDoAluguel && Math.abs(loja.contaDoAluguel - valor) >= 0.01) {
         const { cadaMeses, mes } = p('reaj');
         const n = inicio && typeof cadaMeses === 'number' ? reajustesQuePassaram(inicio, cadaMeses, typeof mes === 'number' ? mes : null, e.hoje) : 0;
-        por('valor', `A conta de todo mês está em ${reais(loja.contaDoAluguel)}`, `O contrato começou em ${reais(valor)}${n ? ` e já ${n === 1 ? 'passou 1 data' : `passaram ${n} datas`} de reajuste` : ''}.`);
+        const doContrato = `O contrato começou em ${reais(valor)}${n ? ` e já ${n === 1 ? 'passou 1 data' : `passaram ${n} datas`} de reajuste` : ''}.`;
+        por('valor', `A conta de todo mês está em ${reais(loja.contaDoAluguel)}`, e.doAditivo?.includes('valor') ? `O aditivo diz ${reais(valor)}.` : doContrato);
       }
       break;
     }

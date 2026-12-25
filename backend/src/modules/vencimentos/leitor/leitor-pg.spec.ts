@@ -27,7 +27,7 @@ import { VencimentoLeituraService } from '../vencimento-leitura.service';
 import { VencimentosController } from '../vencimentos.controller';
 import { VencimentosService } from '../vencimentos.service';
 import { CaixaDoPresidenteService, MAX_ESPERANDO } from './caixa.service';
-import { dataQueVale, type DataDoPapel } from './contas';
+import { dataQueVale, proximaDoPapel, type DataDoPapel } from './contas';
 import { LeitorConsultaService } from './leitor-consulta.service';
 import { LeitorController } from './leitor.controller';
 import { AJUSTES_PADRAO, FRASES_DO_LEITOR, precoDaLeitura } from './leitor.regras';
@@ -345,11 +345,11 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       });
       expect(
         await q(
-          `select familia, versao, origem, jsonb_array_length(campos) as campos, jsonb_array_length(perguntas) as perguntas, pede_conferir, suspeito, manda_fazer, paginas, criado_por_nome
+          `select familia, versao, origem, jsonb_array_length(campos) as campos, jsonb_array_length(perguntas) as perguntas, pede_por, suspeito, manda_fazer, paginas, criado_por_nome
              from vencimento_ficha where papel_id = $1`,
           [g.id],
         ),
-      ).toEqual([{ familia: 'auto_infracao', versao: 1, origem: 'ia', campos: 7, perguntas: 0, pede_conferir: false, suspeito: false, manda_fazer: false, paginas: 2, criado_por_nome: 'Dona Exemplo' }]);
+      ).toEqual([{ familia: 'auto_infracao', versao: 1, origem: 'ia', campos: 7, perguntas: 0, pede_por: [], suspeito: false, manda_fazer: false, paginas: 2, criado_por_nome: 'Dona Exemplo' }]);
       expect(await datasDe(g.id)).toEqual([
         { chave: 'defesa', nome: 'Último dia da defesa', dia: '2027-01-05', conta: '15 dias corridos depois de 21/12/2026', folga: 5, decide: true },
         { chave: 'desconto', nome: 'Fim do desconto', dia: '2027-01-10', conta: 'Pagar com ele é desistir da defesa', folga: null, decide: false },
@@ -457,7 +457,7 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       const g: any = await de.leitor.guardar(dono, lojaA, { tipo: 'auto_infracao', ficha: JSON.stringify(lida.leitura.ficha) }, arquivoDe(AUTO));
       // A data do prazo está certa e manda na situação; a pergunta fica marcada na ficha.
       expect(await naLista(g.id)).toMatchObject({ situacao: 'chegando', venceEm: '2027-01-05' });
-      expect(await q(`select pede_conferir from vencimento_ficha where papel_id = $1`, [g.id])).toEqual([{ pede_conferir: true }]);
+      expect(await q(`select pede_por from vencimento_ficha where papel_id = $1`, [g.id])).toEqual([{ pede_por: ['multa'] }]);
     });
 
     it('a resposta cortada não é leitura, e nada fica', async () => {
@@ -776,7 +776,7 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       // Ler de novo o que já está guardado não gasta nada.
       chamadas.length = 0;
       const deNovo = await ler(AUTO);
-      expect(deNovo).toMatchObject({ situacao: 'ja_guardado', papel: { id: a.id, tipo: 'auto_infracao', aceitaAditivo: true } });
+      expect(deNovo).toMatchObject({ situacao: 'ja_guardado', papel: { id: a.id, tipo: 'auto_infracao', aceitaAditivo: false } });
       expect(deNovo.frase).toMatch(/^Este papel já está guardado: "Auto de infração"\. É o mesmo arquivo de \d\d\/\d\d\/\d{4}, na Loja Centro\.$/);
       expect(chamadas).toEqual([]);
     });
@@ -887,8 +887,8 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
         [T, lojaB, JSON.stringify(casos.map((c) => ({ ...c, categoria: categoria[c.tipo] })))],
       );
       await q(
-        `insert into vencimento_ficha (papel_id, tenant_id, familia, versao, pede_conferir)
-         select c.id, $1, c.familia, 1, c.conferir from jsonb_to_recordset($2::jsonb) as c(id uuid, familia text, conferir boolean)`,
+        `insert into vencimento_ficha (papel_id, tenant_id, familia, versao, pede_por)
+         select c.id, $1, c.familia, 1, case when c.conferir then '{prazo}'::text[] else '{}'::text[] end from jsonb_to_recordset($2::jsonb) as c(id uuid, familia text, conferir boolean)`,
         [T, JSON.stringify(casos.filter((c) => c.ficha).map((c) => ({ id: c.id, familia: familia[c.tipo], conferir: c.ficha!.pedeConferir })))],
       );
       await q(
@@ -1021,36 +1021,347 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
     });
   });
 
-  // ───────────────────────────── aditivo, renovação e suspeito ─────────────────────────────
+  // ───────────────────────────── o aditivo ─────────────────────────────
 
-  describe('o aditivo, a renovação e o papel suspeito', () => {
-    it('o aditivo fica ao lado do contrato que ele completa, na mesma loja e do mesmo tipo', async () => {
+  describe('o aditivo dentro do contrato', () => {
+    const noPapel = (trecho: string, partes: Record<string, string>) => ({ leitura: 'lido', pagina: '1', clausula: '', trecho, ...partes });
+    /** O papel que só traz o que muda: dos outros campos, a IA responde "não está no papel". */
+    const aditivo = (base: PapelDeTeste, linhasDoPapel: string[], ficha: Record<string, unknown>, segunda: Record<string, unknown> = {}): PapelDeTeste => {
+      const naoEsta = (campo: any) => (Array.isArray(campo) ? [] : { ...Object.fromEntries(Object.keys(campo).map((k) => [k, ''])), leitura: 'nao_tem' });
+      return { ...base, paginas: [linhasDoPapel], ficha: { ...Object.fromEntries(Object.entries(base.ficha).map(([k, v]) => [k, naoEsta(v)])), ...ficha }, segunda };
+    };
+    const MAIS_UM_ANO = aditivo(
+      ALUGUEL,
+      ['1º aditivo ao contrato de locação', 'O prazo passa a ser de 72 meses, de 01/07/2023 a 30/06/2029.'],
+      { prazo: noPapel('O prazo passa a ser de 72 meses, de 01/07/2023 a 30/06/2029.', { meses: '72', inicio: '2023-07-01', fim: '2029-06-30' }) },
+      { prazo: { leitura: 'lido', meses: '72', inicio: '2023-07-01', fim: '2029-06-30' } },
+    );
+    const SO_O_VALOR = aditivo(ALUGUEL, ['2º aditivo', 'O aluguel passa a ser de R$ 9.200,00 por mês.'], { valor: noPapel('O aluguel passa a ser de R$ 9.200,00 por mês.', { valor: '9200,00', diaDoMes: '' }) });
+    const UMA_GARANTIA = aditivo(ALUGUEL, ['3º aditivo', 'Fica só a caução de 3 aluguéis, sem fiador.', 'Na renovação valem as regras da lei.'], {
+      garant: noPapel('Fica só a caução de 3 aluguéis, sem fiador.', { fianca: 'nao', caucao: 'sim', caucaoAlugueis: '3', seguroFianca: 'nao', cessao: 'nao' }),
+      renova: noPapel('Na renovação valem as regras da lei.', { abreMao: 'nao', resumo: 'valem as regras da lei' }),
+    });
+    const NOME = 'Aditivo: Contrato do aluguel';
+    const CONTRATO_NOVO = { buffer: pdfDeTeste([['Contrato novo de locação']]), originalname: 'novo.pdf' };
+    const juntar = (p: PapelDeTeste, contratoId: string, o: Como = {}) => guardar(p, { ...o, aoLer: { aditivoDe: contratoId }, mais: { aditivoDe: contratoId, ...o.mais } });
+    const gaveta = (id: string): Promise<any> => de.leitor.detalhe(dono, lojaA, id);
+
+    it('o fim novo vale no contrato, na lista e na gaveta, e o aditivo não é uma linha à parte', async () => {
       const contrato = await guardar(ALUGUEL);
-      const aditivo: PapelDeTeste = {
-        ...ALUGUEL,
-        paginas: [['1º aditivo ao contrato de locação', 'O prazo passa a ser de 72 meses, de 01/07/2023 a 30/06/2029.']],
-        ficha: { prazo: { ...(ALUGUEL.ficha as any).prazo, pagina: '1', clausula: '', trecho: 'O prazo passa a ser de 72 meses, de 01/07/2023 a 30/06/2029.', meses: '72', fim: '2029-06-30' } },
-        segunda: { prazo: { leitura: 'lido', meses: '72', inicio: '2023-07-01', fim: '2029-06-30' } },
-      };
-      const g = await guardar(aditivo, { aoLer: { aditivoDe: contrato.id }, mais: { aditivoDe: contrato.id } });
-      expect(g.nome).toBe('Aditivo: Contrato do aluguel');
-      expect(await contar()).toMatchObject({ vencimento_papel: 2, vencimento_ficha: 2 });
-      expect(await naLista(g.id)).toMatchObject({ aditivoDe: contrato.id, tipo: 'aluguel' });
-      const pai: any = await de.leitor.detalhe(dono, lojaA, contrato.id);
-      expect(pai.leitura.aditivos).toEqual([{ id: g.id, nome: 'Aditivo: Contrato do aluguel', venceEm: g.venceEm }]);
-      expect(((await de.leitor.detalhe(dono, lojaA, g.id)) as any).leitura.aditivoDe).toBe(contrato.id);
+      const datasDoContrato = await datasDe(contrato.id);
+      const lida = await ler(MAIS_UM_ANO, { aoLer: { aditivoDe: contrato.id } });
+      expect(lida).toMatchObject({ situacao: 'lido', tipo: 'aluguel', venceEm: '2028-12-30', leitura: { conferir: [], ficha: { perguntas: [] } } });
+      expect(lida.leitura.aoGuardar[0]).toBe('Fica junto de "Contrato do aluguel", e as datas dele passam a ser estas.');
 
-      // O mesmo PDF pode trazer o contrato e o aditivo.
-      const mesmoPdf = await de.leitor.guardar(dono, lojaA, { aditivoDe: contrato.id }, arquivoDe(ALUGUEL)) as any;
-      expect(mesmoPdf.jaGuardado).toBeUndefined();
-      expect(await de.leitor.guardar(dono, lojaA, { aditivoDe: contrato.id }, arquivoDe(ALUGUEL))).toMatchObject({ id: mesmoPdf.id, jaGuardado: true });
+      const g = await juntar(MAIS_UM_ANO, contrato.id);
+      expect(g).toMatchObject({ nome: NOME, aditivoDe: { id: contrato.id, nome: 'Contrato do aluguel' }, venceEm: '2028-12-30' });
+      const r: any = await de.venc.listar(dono, lojaA, {});
+      expect(r.total).toBe(1);
+      expect(r.itens[0]).toMatchObject({
+        id: contrato.id,
+        situacao: 'para_conferir',
+        venceEm: '2028-12-30',
+        diaSeguro: '2028-11-30',
+        aditivos: 1,
+        proximaData: { nome: 'A janela da renovação abre', dia: '2028-06-30' },
+      });
 
-      await recusa(de.leitor.guardar(dono, lojaB, { aditivoDe: contrato.id }, arquivoDe(aditivo)), 'VENCIMENTO_NAO_ENCONTRADO');
-      await recusa(de.leitor.guardar(dono, null, { unidadeId: lojaB, aditivoDe: contrato.id }, arquivoDe(aditivo)), 'LEITOR_ADITIVO_DE_OUTRA_LOJA');
-      await recusa(de.leitor.guardar(dono, lojaA, { tipo: 'seguro', aditivoDe: contrato.id }, arquivoDe(SEGURO)), 'LEITOR_ADITIVO_DE_OUTRO_TIPO');
-      expect((await contar()).vencimento_papel).toBe(3);
+      const d = await gaveta(contrato.id);
+      expect(d).toMatchObject({
+        situacao: 'para_conferir',
+        venceEm: '2028-12-30',
+        folgaDias: 30,
+        diaSeguro: '2028-11-30',
+        deOndeVemOPrazo: `A data do aditivo "${NOME}".`,
+        aditivoDe: null,
+        datasDoAditivo: { id: g.id, nome: NOME },
+      });
+      expect(d.aditivos).toEqual([
+        {
+          id: g.id,
+          nome: NOME,
+          venceEm: '2028-12-30',
+          pedeConferir: false,
+          mudou: [{ chave: 'prazo', rotulo: 'Prazo', antes: '60 meses, de 01/07/2023 a 30/06/2028', texto: 'De 01/07/2023 a 30/06/2029', onde: 'Página 1' }],
+        },
+      ]);
+      expect(d.leitura.datas.map((x: any) => `${x.chave} ${x.dia}`)).toEqual(['abre 2028-06-30', 'fecha 2028-12-30', 'fim 2029-06-30']);
+      expect(d.trilha.map((x: any) => x.frase)).toContain(`Guardou junto o aditivo "${NOME}".`);
+      // Cada papel continua com o que está escrito nele.
+      expect(d.leitura.ficha.campos.find((c: any) => c.chave === 'prazo').texto).toBe('60 meses, de 01/07/2023 a 30/06/2028');
+      expect(await datasDe(contrato.id)).toEqual(datasDoContrato);
+      expect((await papelDe(contrato.id)).vence_em).toBe('2027-12-30');
+      expect(await gaveta(g.id)).toMatchObject({ aditivoDe: { id: contrato.id, nome: 'Contrato do aluguel' }, aditivos: [], datasDoAditivo: null, venceEm: '2028-12-30', leitura: { conferir: [] } });
     });
 
+    it('apagado o aditivo, volta o que o contrato dizia; apagado o contrato, o aditivo volta a ser um papel da lista', async () => {
+      const contrato = await guardar(ALUGUEL);
+      const prazo = await juntar(MAIS_UM_ANO, contrato.id);
+      const valor = await juntar(SO_O_VALOR, contrato.id);
+      expect(await lista()).toMatchObject([{ id: contrato.id, venceEm: '2028-12-30', aditivos: 2 }]);
+      await de.venc.apagar(dono, lojaA, prazo.id);
+      expect(await lista()).toMatchObject([{ id: contrato.id, venceEm: '2027-12-30', diaSeguro: '2027-11-30', aditivos: 1 }]);
+      const d = await gaveta(contrato.id);
+      expect(d).toMatchObject({ venceEm: '2027-12-30', datasDoAditivo: null, aditivos: [{ id: valor.id, venceEm: null, mudou: [{ chave: 'valor', antes: 'R$ 8.500,00, todo dia 10', texto: 'R$ 9.200,00, todo dia 10' }] }] });
+      expect(d.trilha.map((x: any) => x.frase)).toContain(`Apagou o aditivo "${NOME}": voltou a valer o que era antes dele.`);
+      await de.venc.apagar(dono, lojaA, contrato.id);
+      expect((await lista()).map((i) => i.id)).toEqual([valor.id]);
+      expect(await gaveta(valor.id)).toMatchObject({ aditivoDe: null, aditivos: [] });
+    });
+
+    it('só o valor muda: as datas são as do contrato, e a conta de todo mês se compara com o valor novo, sem mudar', async () => {
+      await q(
+        `insert into titulo_financeiro (tenant_id, unidade_id, tipo, descricao, categoria, valor, vencimento, recorrencia, status) values ($1, $2, 'pagar', 'Aluguel da loja', 'Ocupação', 8500, '2027-01-10', 'mensal', 'aberto')`,
+        [T, lojaA],
+      );
+      const contrato = await guardar(ALUGUEL);
+      const chavesDe = (d: any): string[] => d.leitura.conferir.map((c: any) => c.chave);
+      expect(chavesDe(await gaveta(contrato.id))).not.toContain('valor');
+      const linha = { chave: 'valor', titulo: 'A conta de todo mês está em R$ 8.500,00', texto: 'O aditivo diz R$ 9.200,00.', advogado: false };
+      const lida = await ler(SO_O_VALOR, { aoLer: { aditivoDe: contrato.id } });
+      expect(lida).toMatchObject({ venceEm: null, leitura: { datas: [], conferir: [linha] } });
+      expect(lida.leitura.aoGuardar).toEqual(['Fica junto de "Contrato do aluguel". Sem uma data nova, as datas dele não mudam.', 'O valor não muda a conta de todo mês. Só é comparado.']);
+      const g = await juntar(SO_O_VALOR, contrato.id);
+      expect((await gaveta(g.id)).leitura.conferir).toEqual([linha]);
+      expect((await gaveta(contrato.id)).leitura.conferir).toContainEqual(linha);
+      expect(await naLista(contrato.id)).toMatchObject({ venceEm: '2027-12-30', aditivos: 1 });
+      expect(await q(`select valor::float as valor from titulo_financeiro where tenant_id = $1`, [T])).toEqual([{ valor: 8500 }]);
+    });
+
+    it('o que o contrato tinha para o advogado ver sai quando o aditivo resolve, e volta sem ele', async () => {
+      const contrato = await guardar(ALUGUEL);
+      expect(await naLista(contrato.id)).toMatchObject({ situacao: 'para_conferir' });
+      const g = await juntar(UMA_GARANTIA, contrato.id);
+      expect(await naLista(contrato.id)).toMatchObject({ situacao: 'em_dia', venceEm: '2027-12-30' });
+      const d = await gaveta(contrato.id);
+      expect(d.situacao).toBe('em_dia');
+      expect(d.leitura.conferir.filter((c: any) => c.advogado)).toEqual([]);
+      expect(d.aditivos[0].mudou.map((m: any) => `${m.rotulo}: ${m.texto}`)).toEqual(['Garantias: Caução de 3 aluguéis', 'Renovação: valem as regras da lei']);
+      await de.venc.apagar(dono, lojaA, g.id);
+      expect(await naLista(contrato.id)).toMatchObject({ situacao: 'para_conferir' });
+    });
+
+    it('renovar o contrato leva os aditivos ao histórico; no aditivo, "Já renovei" e "Estou resolvendo" são do contrato', async () => {
+      const contrato = await guardar(ALUGUEL);
+      await de.venc.resolvendo(dono, lojaA, contrato.id, {});
+      const g = await juntar(MAIS_UM_ANO, contrato.id);
+      // A data nova encerra o "Estou resolvendo" da data de antes.
+      expect((await naLista(contrato.id)).situacao).not.toBe('andamento');
+      await recusa(de.venc.resolvendo(dono, lojaA, g.id, {}), 'LEITOR_RENOVA_ADITIVO');
+      await recusa(de.venc.renovar(dono, lojaA, g.id, { venceEm: '2033-06-30' }, CONTRATO_NOVO), 'LEITOR_RENOVA_ADITIVO');
+      await recusa(de.leitor.guardar(dono, lojaA, { renovaDe: g.id, tipo: 'aluguel', venceEm: '2033-06-30' }, CONTRATO_NOVO), 'LEITOR_RENOVA_ADITIVO');
+      expect(await de.venc.resolvendo(dono, lojaA, contrato.id, {})).toMatchObject({ id: contrato.id, jaEstava: false });
+
+      const novo: any = await de.venc.renovar(dono, lojaA, contrato.id, { venceEm: '2033-06-30' }, CONTRATO_NOVO);
+      expect(await lista()).toMatchObject([{ id: novo.id, aditivos: 0 }]);
+      expect(await papelDe(g.id)).toMatchObject({ substituido: true, apagado: false });
+      // No histórico, o contrato antigo continua com os aditivos dele.
+      expect(await gaveta(contrato.id)).toMatchObject({ situacao: null, aditivos: [{ id: g.id }] });
+      expect(await gaveta(g.id)).toMatchObject({ situacao: null, aditivoDe: { id: contrato.id } });
+      await recusa(ler(SO_O_VALOR, { aoLer: { aditivoDe: contrato.id } }), 'VENCIMENTO_RENOVADO');
+    });
+
+    it('a data do contrato se muda no aditivo que manda nela; o resto se edita como sempre', async () => {
+      const contrato = await guardar(ALUGUEL);
+      const g = await juntar(MAIS_UM_ANO, contrato.id);
+      for (const dto of [{ venceEm: '2028-01-15' }, { venceEm: '' }, { folgaDias: '45' }]) await recusa(de.venc.editar(dono, lojaA, contrato.id, dto), 'LEITOR_DATA_DO_ADITIVO');
+      // A gaveta devolve a data que ela mostrou, e no contrato só a observação muda.
+      await de.venc.editar(dono, lojaA, contrato.id, { venceEm: '2028-12-30', folgaDias: '30', observacao: 'Chave com a imobiliária' });
+      expect(await papelDe(contrato.id)).toMatchObject({ vence_em: '2027-12-30', folga_dias: 30 });
+      await de.venc.editar(dono, lojaA, g.id, { venceEm: '2028-11-30' });
+      expect(await naLista(contrato.id)).toMatchObject({ venceEm: '2028-11-30', diaSeguro: '2028-10-31' });
+      // O arquivo trocado levaria a ficha do aditivo, e com ela a ligação com o contrato.
+      await recusa(de.venc.editar(dono, lojaA, g.id, {}, arquivoDe(ALUGUEL)), 'LEITOR_ARQUIVO_DO_ADITIVO');
+      expect((await contar()).vencimento_ficha).toBe(2);
+    });
+
+    it('a ficha do aditivo se corrige na gaveta dele, com a conta feita antes, e o contrato acompanha', async () => {
+      const contrato = await guardar(ALUGUEL, { mais: { folgaDias: '45' } });
+      const g = await juntar(MAIS_UM_ANO, contrato.id);
+      // A folga que a loja escolheu no contrato vale também na data do aditivo.
+      expect(g).toMatchObject({ venceEm: '2028-12-30', folgaDias: 45, diaSeguro: '2028-11-15' });
+      const { ficha, sha256, versaoLida } = (await gaveta(g.id)).leitura;
+      ficha.campos.find((c: any) => c.chave === 'prazo').partes.fim = '2030-06-30';
+      const conta: any = await de.leitor.conta(dono, lojaA, { papelId: g.id, ficha });
+      expect(conta).toMatchObject({ ultimoDiaSeguro: '2029-11-15', folgaDias: 45 });
+      expect(conta.aoGuardar[0]).toBe('Fica junto de "Contrato do aluguel", e as datas dele passam a ser estas.');
+      await recusa(de.leitor.conta(dono, lojaA, { papelId: g.id, aditivoDe: contrato.id, ficha }), 'VENCIMENTO_INVALIDO');
+      await de.leitor.gravarFicha(dono, lojaA, g.id, { sha256, versaoLida, ficha });
+      expect(await naLista(contrato.id)).toMatchObject({ venceEm: '2029-12-30', diaSeguro: '2029-11-15', aditivos: 1 });
+      // A mesma conta, antes de guardar um aditivo novo.
+      const { ficha: nova } = (await ler(SO_O_VALOR, { aoLer: { aditivoDe: contrato.id } })).leitura;
+      expect(await de.leitor.conta(dono, lojaA, { aditivoDe: contrato.id, ficha: nova })).toMatchObject({ datas: [], aoGuardar: [expect.stringContaining('Fica junto de "Contrato do aluguel"'), expect.any(String)] });
+    });
+
+    it('o mesmo PDF pode trazer os dois; o aditivo de um aditivo entra no contrato; e só na mesma loja e do mesmo tipo', async () => {
+      const contrato = await guardar(ALUGUEL);
+      const mesmoPdf: any = await de.leitor.guardar(dono, lojaA, { aditivoDe: contrato.id }, arquivoDe(ALUGUEL));
+      expect(mesmoPdf.jaGuardado).toBeUndefined();
+      expect(await de.leitor.guardar(dono, lojaA, { aditivoDe: contrato.id }, arquivoDe(ALUGUEL))).toMatchObject({ id: mesmoPdf.id, jaGuardado: true });
+      const outro = await juntar(MAIS_UM_ANO, mesmoPdf.id);
+      expect(outro).toMatchObject({ nome: NOME, aditivoDe: { id: contrato.id } });
+      expect((await gaveta(contrato.id)).aditivos.map((a: any) => a.id)).toEqual([mesmoPdf.id, outro.id]);
+
+      const papel = arquivoDe(SO_O_VALOR);
+      await recusa(de.leitor.guardar(dono, lojaB, { aditivoDe: contrato.id }, papel), 'VENCIMENTO_NAO_ENCONTRADO');
+      await recusa(de.leitor.guardar(dono, null, { unidadeId: lojaB, aditivoDe: contrato.id }, papel), 'LEITOR_ADITIVO_DE_OUTRA_LOJA');
+      await recusa(de.leitor.guardar(dono, lojaA, { tipo: 'seguro', aditivoDe: contrato.id }, arquivoDe(SEGURO)), 'LEITOR_ADITIVO_DE_OUTRO_TIPO');
+      const pragas = await guardar(PRAGAS);
+      await recusa(ler(SO_O_VALOR, { aoLer: { aditivoDe: pragas.id } }), 'LEITOR_SEM_ADITIVO');
+      // Quem não abre o contrato não junta nada a ele.
+      await recusa(ler(SO_O_VALOR, { quem: gerente, aoLer: { aditivoDe: contrato.id } }), 'VENCIMENTO_NAO_ENCONTRADO');
+      expect((await contar()).vencimento_papel).toBe(4);
+    });
+
+    it('os avisos do Mister são do contrato, com a data nova; a janela de antes não avisa mais', async () => {
+      const contrato = await guardar(ALUGUEL);
+      const avisos: any = new MisterAvisosService(db, {} as any, {} as any, {} as any);
+      const daVolta = async (dia: string): Promise<string[]> =>
+        (await avisos.vencimentosNasSituacoes((col: string) => sql`and ${sql.raw(col)} = ${T}::uuid`, new Date(`${dia}T15:00:00Z`))).map((s: any) => `${s.chave} ${s.dados.marco}`);
+      expect(await daVolta('2026-12-31')).toEqual([`papel:${contrato.id}:renovacao_18:2028-06-30 meses_18`]);
+      await juntar(MAIS_UM_ANO, contrato.id);
+      // O aditivo com a data escolhida à mão entra pelo caminho de uma data só: também avisa pelo contrato.
+      expect(await daVolta('2026-12-31')).toEqual([]);
+      expect(await daVolta('2027-12-31')).toEqual([`papel:${contrato.id}:renovacao_18:2029-06-30 meses_18`]);
+    });
+
+    it('a pergunta responde com o que vale agora, dizendo de que papel veio', async () => {
+      const contrato = await guardar(ALUGUEL);
+      const g = await juntar(MAIS_UM_ANO, contrato.id);
+      const r: any = await de.consulta.fichas(dono, lojaA, {});
+      expect(r).toMatchObject({
+        quantos: 1,
+        papeis: [{ papelId: contrato.id, aditivos: [{ papel: NOME, mudou: [{ rotulo: 'Prazo', antes: '60 meses, de 01/07/2023 a 30/06/2028', agora: 'De 01/07/2023 a 30/06/2029' }] }] }],
+      });
+      const [doContrato] = r.papeis;
+      expect(doContrato.leu.find((l: any) => l.rotulo === 'Prazo')).toEqual({ rotulo: 'Prazo', texto: 'De 01/07/2023 a 30/06/2029', onde: `Página 1 de "${NOME}"` });
+      expect(doContrato.leu.find((l: any) => l.rotulo === 'Aluguel no contrato')).toMatchObject({ onde: 'Página 3' });
+      expect(doContrato.datas.map((x: any) => x.dia)).toEqual(['30/06/2028', '30/12/2028', '30/06/2029']);
+      // Pelo que está escrito só no aditivo, quem responde é o contrato.
+      expect((await de.consulta.fichas(dono, lojaA, { busca: '72 meses' })).papeis.map((p: any) => p.papelId)).toEqual([contrato.id]);
+      expect(await de.consulta.fichas(dono, lojaA, { papelId: g.id })).toMatchObject({
+        quantos: 1,
+        papeis: [{ papel: NOME, aditivoDe: 'Contrato do aluguel', leu: [{ rotulo: 'Prazo', texto: '72 meses, de 01/07/2023 a 30/06/2029', onde: 'Página 1' }] }],
+      });
+    });
+
+    it('o contrato que ninguém leu ainda já mostra as datas do aditivo', async () => {
+      const contrato: any = await de.venc.guardar(dono, lojaA, { tipo: 'aluguel', venceEm: '2027-12-30' }, arquivoDe(ALUGUEL));
+      await juntar(MAIS_UM_ANO, contrato.id);
+      expect(await naLista(contrato.id)).toMatchObject({ situacao: 'sem_ler', venceEm: '2028-12-30', aditivos: 1 });
+      expect(await gaveta(contrato.id)).toMatchObject({ situacao: 'sem_ler', venceEm: '2028-12-30', leitura: { situacao: 'sem_ler', vale: { dia: '2028-12-30' }, datas: [{}, {}, {}] } });
+      const r: any = await de.consulta.fichas(dono, lojaA, {});
+      expect(r).toMatchObject({ papeis: [{ papelId: contrato.id }], aindaSemLer: [{ papelId: contrato.id }] });
+    });
+
+    it('guardado na hora em que o contrato é renovado, o aditivo vai junto ao histórico ou é recusado', async () => {
+      const contrato = await guardar(ALUGUEL);
+      const lida = await ler(MAIS_UM_ANO, { aoLer: { aditivoDe: contrato.id } });
+      const [doAditivo, renovou] = await aoMesmoTempo<any>(
+        (c) => c.query('select 1 from vencimento_papel where id = $1 for update', [contrato.id]),
+        [
+          () => de.leitor.guardar(dono, lojaA, { aditivoDe: contrato.id, ficha: JSON.stringify(lida.leitura.ficha) }, arquivoDe(MAIS_UM_ANO)),
+          () => de.venc.renovar(dono, lojaA, contrato.id, { venceEm: '2033-06-30' }, CONTRATO_NOVO),
+        ],
+      );
+      expect(renovou.status).toBe('fulfilled');
+      if (doAditivo.status === 'rejected') expect(doAditivo.reason.getResponse().code).toBe('VENCIMENTO_RENOVADO');
+      // Nenhum aditivo em uso ficou ligado a um contrato que saiu.
+      const orfaos = await q(
+        `select a.id from vencimento_ficha f join vencimento_papel a on a.id = f.papel_id join vencimento_papel c on c.id = f.aditivo_de
+          where a.tenant_id = $1 and a.substituido_em is null and a.apagado_em is null and c.substituido_em is not null`,
+        [T],
+      );
+      expect(orfaos).toEqual([]);
+      expect(await lista()).toHaveLength(1);
+    });
+
+    it('a lista (SQL) mostra o mesmo que a gaveta (TypeScript) em qualquer combinação de contrato e aditivos', async () => {
+      // Sorteio com semente fixa: a mesma lista em toda volta.
+      let semente = 20261225;
+      const sorteio = (n: number): number => {
+        semente = (Math.imul(semente, 1103515245) + 12345) >>> 0;
+        return (semente >>> 8) % n;
+      };
+      const um = <V,>(l: readonly V[]): V => l[sorteio(l.length)];
+      const alguns = (l: readonly string[]): string[] => l.filter(() => sorteio(3) === 0);
+      const papeis: any[] = [];
+      const datas: any[] = [];
+      const contratos: string[] = [];
+      for (let k = 0; k < 140; k++) {
+        const contrato = randomUUID();
+        contratos.push(contrato);
+        const quantos = sorteio(4);
+        // Dois aditivos podem ter a mesma hora: aí quem desempata é o id, dos dois lados.
+        const hora = sorteio(4) === 0 ? 1 : 0;
+        for (let i = 0; i <= quantos; i++) {
+          const id = i ? randomUUID() : contrato;
+          const daqui = um([null, null, -40, -1, 0, 3, 20, 31, 200]);
+          const vence = daqui === null ? null : somarDias(HOJE, daqui);
+          const comFicha = i > 0 || sorteio(8) > 0;
+          papeis.push({
+            id,
+            vence,
+            folga: um([30, 5]),
+            minuto: i && hora ? 1 : i,
+            apagado: i > 0 && sorteio(6) === 0,
+            andamento: !i && sorteio(6) === 0,
+            contrato: i ? contrato : null,
+            comFicha,
+            campos: alguns(['prazo', 'valor', 'garant', 'multa']).map((chave) => ({ chave, rotulo: chave, texto: `${chave} ${i}`, partes: {}, pagina: null, clausula: null, onde: null })),
+            pedem: alguns(['prazo', 'valor', 'garant', 'data', ...(sorteio(5) === 0 ? ['suspeito'] : [])]),
+          });
+          if (!comFicha) continue;
+          const base = vence ?? HOJE;
+          // A data mudada à mão numa ficha que não tinha nenhuma fica só no papel, sem linha.
+          if (vence && sorteio(6) > 0) datas.push({ papel: id, chave: 'fim', dia: vence, folga: papeis[papeis.length - 1].folga, decide: true });
+          if (sorteio(3) === 0) datas.push({ papel: id, chave: 'fecha', dia: somarDias(base, um([-10, 45])), folga: 7, decide: false });
+          if (sorteio(3) === 0) datas.push({ papel: id, chave: 'abre', dia: somarDias(base, um([-5, 9])), folga: null, decide: false });
+          if (sorteio(3) === 0) datas.push({ papel: id, chave: um(['parcela', 'data_base']), dia: somarDias(HOJE, um([-3, 2, 15, 60])), folga: null, decide: false });
+        }
+      }
+      await q(
+        `insert into vencimento_papel (id, tenant_id, unidade_id, tipo, categoria, nome, vence_em, folga_dias, quem_abre, andamento_desde, criado_em, arquivo, arquivo_nome, arquivo_mime, arquivo_bytes, arquivo_sha256)
+         select c.id, $1, $2, 'aluguel', 'contrato_seguro', 'Papel', c.vence, c.folga, 'presidente', case when c.andamento then now() end,
+                timestamptz '2026-12-01 12:00+00' + c.minuto * interval '1 minute', '\\x25'::bytea, 'x.pdf', 'application/pdf', 1, c.id::text
+           from jsonb_to_recordset($3::jsonb) as c(id uuid, vence date, folga int, andamento boolean, minuto int)`,
+        [T, lojaB, JSON.stringify(papeis)],
+      );
+      await q(
+        `insert into vencimento_ficha (papel_id, tenant_id, familia, versao, campos, pede_por, aditivo_de)
+         select c.id, $1, 'aluguel', 1, c.campos, array(select jsonb_array_elements_text(c.pedem)), c.contrato
+           from jsonb_to_recordset($2::jsonb) as c(id uuid, campos jsonb, pedem jsonb, contrato uuid, "comFicha" boolean) where c."comFicha"`,
+        [T, JSON.stringify(papeis)],
+      );
+      await q(
+        `insert into vencimento_data (tenant_id, papel_id, chave, nome, dia, folga_dias, decide)
+         select $1, d.papel, d.chave, d.chave, d.dia, d.folga, d.decide from jsonb_to_recordset($2::jsonb) as d(papel uuid, chave text, dia date, folga int, decide boolean)`,
+        [T, JSON.stringify(datas)],
+      );
+      // Apagados depois, como na vida: o gatilho leva a ficha deles.
+      await q(`update vencimento_papel set apagado_em = now() where id = any($1::uuid[])`, [papeis.filter((p) => p.apagado).map((p) => p.id)]);
+
+      const r: any = await de.venc.listar(dono, lojaB, { limite: '200' });
+      expect(r.total).toBe(contratos.length);
+      const naTela = (r.itens as any[]).map((i) => [i.id, i.situacao, i.venceEm, i.diaSeguro, i.proximaData?.dia ?? null, i.aditivos]);
+      const naGaveta: any[] = [];
+      for (const i of r.itens as any[]) {
+        const d: any = await de.leitor.detalhe(dono, lojaB, i.id);
+        const { vale, datas: asDatas } = d.leitura;
+        const proximas = [...asDatas, ...(d.venceEm ? [{ dia: d.venceEm }] : [])];
+        naGaveta.push([d.id, d.situacao, vale?.dia ?? d.venceEm, vale ? vale.diaSeguro : d.diaSeguro, proximaDoPapel(proximas as DataDoPapel[], HOJE)?.dia ?? null, d.aditivos.length]);
+      }
+      expect(naTela).toEqual(naGaveta);
+      // O sorteio passou por tudo o que interessa.
+      expect(Object.keys(Object.groupBy(naTela, (x: any) => x[1])).sort()).toEqual(['andamento', 'chegando', 'em_dia', 'para_conferir', 'passou', 'sem_ler', 'vencido']);
+      const comAditivoQueManda = naGaveta.filter((x, k) => x[5] > 0 && k >= 0);
+      expect(comAditivoQueManda.length).toBeGreaterThan(50);
+    });
+  });
+
+  // ───────────────────────────── renovação e suspeito ─────────────────────────────
+
+  describe('a renovação e o papel suspeito', () => {
     it('a renovação dá baixa no papel anterior com o papel novo já lido', async () => {
       const velha = await guardar(SEGURO, { mais: { observacao: 'Corretora Exemplo' } });
       const NOVA: PapelDeTeste = {
@@ -1296,8 +1607,26 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       expect(doGerente.papeis.map((p: any) => p.papelId)).toEqual([pragas.id]);
       expect(JSON.stringify(doGerente)).not.toMatch(/aluguel|Monte Azul|8\.500/i);
       expect(await de.consulta.fichas(gerente, lojaA, { busca: 'aluguel' })).toMatchObject({ quantos: 0 });
-      // Sem acento e pelo que está escrito no papel.
-      expect((await de.consulta.fichas(dono, lojaA, { busca: 'CONTROLE EXEMPLO' })).papeis.map((p: any) => p.papelId)).toEqual([pragas.id]);
+    });
+
+    it('a busca é por palavras, sem acento, também no que foi lido do papel e no nome do tipo', async () => {
+      const aluguel = await guardar(ALUGUEL);
+      const pragas = await guardar(PRAGAS);
+      const convencao = await guardar(CONVENCAO);
+      const auto = await guardar(AUTO);
+      const achou = async (busca: string, quem = dono): Promise<string[]> => (await de.consulta.fichas(quem, lojaA, { busca })).papeis.map((p: any) => p.papelId);
+      expect(await achou('CONTROLE EXEMPLO')).toEqual([pragas.id]);
+      expect(await achou('garcom')).toEqual([convencao.id]);
+      expect(await achou('qual é o piso do garçom?')).toEqual([]); // "qual" não está em papel nenhum: a pergunta vai em palavras-chave
+      expect(await achou('piso do garçom')).toEqual([convencao.id]);
+      expect(await achou('reajuste do aluguel')).toEqual([aluguel.id]);
+      expect(await achou('0417/2026')).toEqual([auto.id]);
+      expect(await achou('INFRACAO etiqueta')).toEqual([auto.id]);
+      expect(await achou("caixa-d'água")).toEqual([]);
+      expect(await achou("' or 1=1 --")).toEqual([]);
+      // Quem não abre o papel não sabe que ele existe.
+      expect(await achou('garcom', gerente)).toEqual([]);
+      expect(await achou('baratas', gerente)).toEqual([pragas.id]);
     });
 
     it('o papel que ainda não foi lido aparece à parte, e a convenção responde pela função', async () => {

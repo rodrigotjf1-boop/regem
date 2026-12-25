@@ -4,9 +4,10 @@
 -- tabela que sincroniza ganha coluna. ⚠️ NUVEM antes do merge.
 --
 -- `vencimento_ficha`: o que o Regem leu de um papel, em campos fechados por tipo (LD-2), cada um com a página e o trecho. Uma
---   por papel. `versao` é a do formato em que ela foi escrita; `perguntas` é o que ficou sem ler; `pede_conferir` põe o papel em
+--   por papel. `versao` é a do formato em que ela foi escrita; `perguntas` é o que ficou sem ler; `pede_por` põe o papel em
 --   "Para conferir" (as linhas saem de regra fixa a cada abertura, com o dia e o cadastro de agora). O papel sem linha aqui está
---   "Ainda sem ler".
+--   "Ainda sem ler". O aditivo (`aditivo_de`) fica dentro do contrato que ele completa: cada papel guarda só o que está escrito
+--   nele, e o que vale se junta na leitura.
 -- `vencimento_data`: as datas de cada papel, com a conta de onde cada uma saiu. A que decide (`decide`) é a mesma de
 --   `vencimento_papel.vence_em` e `folga_dias`: quem só lê aquela tabela continua certo. Papel sem linha aqui tem a data única
 --   de sempre.
@@ -29,8 +30,10 @@ create table if not exists vencimento_ficha (
   versao integer not null,
   campos jsonb not null default '[]'::jsonb,
   perguntas jsonb not null default '[]'::jsonb,
-  -- Há o que conferir: uma linha para o advogado, um item que falta no comprovante, uma pergunta sem resposta, ou suspeita.
-  pede_conferir boolean not null default false,
+  -- O que ainda pede conferência, pela chave do campo: uma linha para o advogado, um item que falta no comprovante, uma pergunta
+  -- sem resposta; 'data' quando falta a data que decide; 'suspeito'. No contrato com aditivo, o que um aditivo mais novo trouxe
+  -- deixa de pedir.
+  pede_por text[] not null default '{}'::text[],
   -- "Guardar como suspeito": o papel que diz ser de órgão público e pede Pix para uma pessoa. Sem data e sem conta.
   suspeito boolean not null default false,
   -- O papel traz uma frase que manda fazer alguma coisa: a gaveta avisa que ela foi tratada como texto.
@@ -194,10 +197,16 @@ create unique index if not exists uq_ponto_afastamento_dia on ponto_afastamento 
 
 -- A ficha segue o papel, venha a mudança de onde vier (a gaveta de hoje, a conversa do Mister, a retenção):
 --   • o papel apagado, ou com outro arquivo no lugar, perde o que foi lido do arquivo anterior;
---   • a data mudada à mão muda também a data que decide, para a lista e os avisos não olharem a antiga.
+--   • a data mudada à mão muda também a data que decide, para a lista e os avisos não olharem a antiga;
+--   • o contrato renovado leva os aditivos dele para o histórico, no mesmo instante.
 create or replace function vencimento_papel_leva_a_ficha() returns trigger
 language plpgsql as $$
 begin
+  if new.substituido_em is not null and old.substituido_em is null then
+    update vencimento_papel a set substituido_em = new.substituido_em, atualizado_em = clock_timestamp()
+      from vencimento_ficha f
+     where f.aditivo_de = new.id and a.id = f.papel_id and a.substituido_em is null and a.apagado_em is null;
+  end if;
   if (new.apagado_em is not null and old.apagado_em is null)
      or (old.arquivo_sha256 is not null and new.arquivo_sha256 is distinct from old.arquivo_sha256) then
     delete from vencimento_ficha where papel_id = new.id;
@@ -216,9 +225,10 @@ end;
 $$;
 
 create or replace trigger trg_vencimento_papel_leva_a_ficha
-  after update of apagado_em, arquivo_sha256, vence_em, folga_dias on vencimento_papel
+  after update of apagado_em, arquivo_sha256, vence_em, folga_dias, substituido_em on vencimento_papel
   for each row
   when (old.apagado_em is distinct from new.apagado_em or old.arquivo_sha256 is distinct from new.arquivo_sha256
+        or old.substituido_em is distinct from new.substituido_em
         or old.vence_em is distinct from new.vence_em or old.folga_dias is distinct from new.folga_dias)
   execute function vencimento_papel_leva_a_ficha();
 

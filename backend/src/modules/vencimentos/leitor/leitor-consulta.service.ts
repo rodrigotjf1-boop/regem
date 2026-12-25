@@ -5,11 +5,13 @@ import { AuthUser } from '../../../auth/auth-user';
 import { somarMeses } from '../../vencimento-regras/vencimento-regras';
 import { dataNaTela, tipoDePapel } from '../vencimentos.regras';
 import { VencimentosService, erro, idOpcional, linhas, soOsCampos, sqlQuemVe, type Loja } from '../vencimentos.service';
+import { oQueVale } from './aditivo';
 import { ajustesDoLeitor } from './ajustes-do-leitor';
 import { mudancaPorDia, type ConsumoDoMes } from './contas';
-import { mesEmTexto, quantidadeEmTexto } from './ficha';
-import { COLUNAS_DA_FICHA, LeitorService, datasGuardadas, fichaGuardada } from './leitor.service';
+import { mesEmTexto, quantidadeEmTexto, type CampoLido } from './ficha';
+import { LeitorService } from './leitor.service';
 import { TIPOS_COM_FICHA, TIPOS_DE_CONSUMO, type TipoDeConsumo } from './leitor.regras';
+import { semOsAditivos } from './leitor.sql';
 import { COLUNAS_DO_CONSUMO, linhaDoConsumo, mudancaDaVenda, soDoPapelQueVe } from './o-que-a-loja-tem';
 import { vendaFalada } from './para-conferir';
 
@@ -58,7 +60,32 @@ export interface SerieDeConsumo {
 }
 
 const minuscula = (t: string): string => t.charAt(0).toLowerCase() + t.slice(1);
-const semAcento = (t: string): string => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const semAcento = (t: string): string => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/['’]/g, '').toLowerCase();
+/** As palavras da pergunta, sem acento: as de 3 letras ou mais e as que têm número ("0417/2026" fica inteira). */
+export function palavrasDaBusca(v: unknown): string[] {
+  const t = typeof v === 'string' ? semAcento(v.trim().slice(0, 80)) : '';
+  const todas = [...new Set(t.split(/[\s,;:!?"()]+/).filter(Boolean))];
+  const boas = todas.filter((p) => p.length >= 3 || /\d/.test(p)).slice(0, 8);
+  return boas.length ? boas : t ? [t] : [];
+}
+
+const COM_ACENTO = 'áàâãäéèêëíìîïóòôõöúùûüçñ';
+const SEM_ACENTO = 'aaaaaeeeeiiiiooooouuuucn';
+const aspas = (t: string): string => `'${t.replace(/'/g, "''")}'`;
+const NOME_DO_TIPO = `case p.tipo ${TIPOS_COM_FICHA.map((t) => `when '${t}' then ${aspas(tipoDePapel(t)?.nome ?? t)}`).join(' ')} end`;
+/**
+ * Tudo o que se procura num papel: o nome, o número, quem emitiu, que papel é e o que foi lido dele e dos aditivos dele. Sem
+ * acento pelo `translate`: em locale C, o `lower` do banco não baixa letra acentuada.
+ */
+const TEXTO_DO_PAPEL = sql.raw(`
+  cross join lateral (
+    select lower(translate(concat_ws(' ', p.nome, p.numero, p.orgao, ${NOME_DO_TIPO}, (
+             select string_agg(concat_ws(' ', px.nome, c->>'rotulo', c->>'texto', c->>'trecho'), ' ')
+               from vencimento_ficha x join vencimento_papel px on px.id = x.papel_id and px.tenant_id = p.tenant_id and px.apagado_em is null
+               cross join lateral jsonb_array_elements(x.campos) c
+              where x.papel_id = p.id or x.aditivo_de = p.id)),
+             ${aspas(`${COM_ACENTO}${COM_ACENTO.toUpperCase()}'’`)}, '${SEM_ACENTO}${SEM_ACENTO}')) as texto
+    offset 0) t`);
 
 /** A frase do último mês. */
 export function fraseDoConsumo(agora: Pick<ConsumoDoMes, 'mes'>, antes: Pick<ConsumoDoMes, 'mes'> | null, mudou: number | null, venda: number | null): string | null {
@@ -153,32 +180,30 @@ export class LeitorConsultaService {
     const d = soOsCampos(q, ['tipo', 'busca', 'papelId']);
     const papelId = idOpcional(d.papelId, 'Papel');
     if (d.tipo && !TIPOS_COM_FICHA.includes(String(d.tipo))) throw erro(`Só estes papéis têm campos para consultar: ${TIPOS_COM_FICHA.join(', ')}.`, 'VENCIMENTO_TIPO_INVALIDO');
-    const busca = typeof d.busca === 'string' ? d.busca.trim().slice(0, 80).toLowerCase() : '';
+    const palavras = palavrasDaBusca(d.busca);
+    const tipos: readonly string[] = d.tipo ? [String(d.tipo)] : TIPOS_COM_FICHA;
     const lojas = await this.vencimentos.lojasDe(user, unidade);
     if (!lojas.length) return { quantos: 0, papeis: [], aindaSemLer: [] };
-    // "aluguel" acha o contrato mesmo que a loja tenha dado outro nome a ele.
-    const pelaBusca = busca ? TIPOS_COM_FICHA.filter((t) => semAcento(tipoDePapel(t)?.nome ?? '').includes(semAcento(busca))) : [];
-    const lista = (l: readonly string[]) =>
-      sql.join(
-        l.map((x) => sql`${x}`),
-        sql`, `,
-      );
     const achados = linhas(
       await this.db.execute(sql`
-        select p.id::text as id, p.unidade_id::text as "unidadeId", p.tipo, p.nome, f.papel_id is not null as "temFicha", ${COLUNAS_DA_FICHA},
-               count(*) over ()::int as quantos
-          from vencimento_papel p left join vencimento_ficha f on f.papel_id = p.id
+        select p.id::text as id, p.unidade_id::text as "unidadeId", p.tipo, p.nome, f.papel_id is not null as "temFicha", count(*) over ()::int as quantos
+          from vencimento_papel p left join vencimento_ficha f on f.papel_id = p.id ${palavras.length ? TEXTO_DO_PAPEL : sql``}
          where p.tenant_id = ${user.tenantId}::uuid and p.apagado_em is null and p.substituido_em is null and p.situacao = 'guardado'
            and p.unidade_id in (${sql.join(
              lojas.map((l) => sql`${l.id}::uuid`),
              sql`, `,
            )})
-           and p.tipo in (${lista(d.tipo ? [String(d.tipo)] : TIPOS_COM_FICHA)}) ${sqlQuemVe(user)}
-           ${papelId ? sql`and p.id = ${papelId}::uuid` : sql``}
+           and p.tipo in (${sql.join(
+             tipos.map((t) => sql`${t}`),
+             sql`, `,
+           )}) ${sqlQuemVe(user)}
+           ${papelId ? sql`and p.id = ${papelId}::uuid` : semOsAditivos}
            ${
-             busca
-               ? sql`and (position(${busca} in lower(p.nome)) > 0 or position(${busca} in lower(coalesce(p.numero, ''))) > 0
-                      or position(${busca} in lower(coalesce(p.orgao, ''))) > 0 ${pelaBusca.length ? sql`or p.tipo in (${lista(pelaBusca)})` : sql``})`
+             palavras.length
+               ? sql`and ${sql.join(
+                   palavras.map((w) => sql`position(${w} in t.texto) > 0`),
+                   sql` and `,
+                 )}`
                : sql``
            }
          order by (f.papel_id is not null) desc, p.criado_em desc, p.id
@@ -189,18 +214,33 @@ export class LeitorConsultaService {
     const ajustes = await ajustesDoLeitor(this.db, user.tenantId);
     const regras = await this.vencimentos.regrasDasLojas(user, lojas);
     const papeis: any[] = [];
-    for (const l of achados.filter((x) => x.temFicha)) {
+    for (const l of achados) {
       const loja = lojas.find((x) => x.id === l.unidadeId)!;
-      const g = fichaGuardada(l, datasGuardadas(l.datas));
+      const conjunto = await this.leitor.conjunto(user, l.id);
+      const i = conjunto.findIndex((x) => x.id === l.id);
+      // O contrato responde já com o que os aditivos mudaram; o aditivo perguntado pelo id, só com o que é dele.
+      const juntos = i > 0 ? [conjunto[i]] : conjunto;
+      if (i < 0 || !juntos.some((x) => x.temFicha)) continue;
+      const vale = oQueVale(l.tipo, juntos);
+      const onde = (c: CampoLido): string | null => {
+        const aditivo = vale.de.get(c.chave)?.nome;
+        if (c.origem !== 'papel') return aditivo ? `Preenchido pela loja em "${aditivo}"` : 'Preenchido pela loja';
+        return aditivo ? (c.onde ? `${c.onde} de "${aditivo}"` : `Em "${aditivo}"`) : c.onde;
+      };
+      const aditivos = i ? [] : conjunto.slice(1);
       papeis.push({
         papelId: l.id,
         papel: l.nome,
         tipo: nomeDoTipo(l.tipo),
         loja: loja.nome,
-        leu: g.campos.map((c) => ({ rotulo: c.rotulo, texto: c.texto, onde: c.origem === 'papel' ? c.onde : 'Preenchido pela loja' })),
-        semResposta: g.perguntas.map((p) => ({ rotulo: p.rotulo, texto: p.texto })),
-        datas: g.datas.map((x) => ({ nome: x.nome, dia: dataNaTela(x.dia), conta: x.conta, ultimoDiaSeguro: x.diaSeguro ? dataNaTela(x.diaSeguro) : null })),
-        conferir: (await this.leitor.conferirGuardado(user, loja, l.tipo, g, ajustes, regras.de(loja, l.tipo).regra?.prazo ?? null)).map((c) => ({
+        ...(i ? { aditivoDe: conjunto[0].nome } : {}),
+        leu: vale.campos.map((c) => ({ rotulo: c.rotulo, texto: c.texto, onde: onde(c) })),
+        semResposta: vale.perguntas.map((p) => ({ rotulo: p.rotulo, texto: p.texto })),
+        datas: vale.datas.map((x) => ({ nome: x.nome, dia: dataNaTela(x.dia), conta: x.conta, ultimoDiaSeguro: x.diaSeguro ? dataNaTela(x.diaSeguro) : null })),
+        ...(aditivos.length
+          ? { aditivos: aditivos.map((a) => ({ papel: a.nome, mudou: (vale.mudou.get(a.id) ?? []).map((m) => ({ rotulo: m.rotulo, antes: m.antes, agora: m.texto })) })) }
+          : {}),
+        conferir: (await this.leitor.oQueConferir(user, loja, l.tipo, conjunto, i, ajustes, regras.de(loja, l.tipo).regra?.prazo ?? null)).map((c) => ({
           titulo: c.titulo,
           texto: c.texto,
           paraOAdvogado: c.advogado,

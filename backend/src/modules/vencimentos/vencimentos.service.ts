@@ -15,7 +15,7 @@ import { VencimentoRegrasService, temRegra } from '../vencimento-regras/vencimen
 import { mimeDoPapel, nomeDoArquivoDoPapel, sha256, type MimeDoPapel } from './arquivo-do-papel';
 import { FRASES_DA_LEITURA } from './leitura-do-papel';
 import { leitorLigado } from './leitor/leitor.regras';
-import { FOLGA, VENCE, juntarALeitura, sqlOrdemComLeitura, sqlSituacaoComLeitura, type SituacaoDoLeitor } from './leitor/leitor.sql';
+import { FOLGA, VENCE, juntarALeitura, juntarOAditivo, semOsAditivos, sqlOrdemComLeitura, sqlSituacaoComLeitura, type SituacaoDoLeitor } from './leitor/leitor.sql';
 import { type ResultadoDaLeitura, VencimentoLeituraService } from './vencimento-leitura.service';
 import {
   CATEGORIAS,
@@ -290,14 +290,18 @@ export class VencimentosService {
   async guardadoDoTipo(user: AuthUser, unidade: string | null, lojaId: string, tipo: string): Promise<{ id: string; nome: string; venceEm: string; folgaDias: number } | null> {
     const lojas = await this.lojasDe(user, unidade);
     if (!lojas.some((l) => l.id === lojaId)) return null;
+    // Com o leitor ligado, o aditivo não é um papel à parte: vale o contrato, com a data que o aditivo mudou.
+    const comLeitura = leitorLigado();
+    const vence = sql.raw(comLeitura ? 'coalesce(ad.vence_em, p.vence_em)' : 'p.vence_em');
+    const folga = sql.raw(comLeitura ? 'coalesce(ad.folga_dias, p.folga_dias)' : 'p.folga_dias');
     const [p] = linhas(
       await this.db.execute(sql`
-        select p.id::text as id, p.nome, p.vence_em::text as "venceEm", p.folga_dias as "folgaDias"
-          from vencimento_papel p
+        select p.id::text as id, p.nome, ${vence}::text as "venceEm", ${folga} as "folgaDias"
+          from vencimento_papel p ${comLeitura ? juntarOAditivo : sql``}
          where p.tenant_id = ${user.tenantId}::uuid and p.unidade_id = ${lojaId}::uuid and p.tipo = ${tipo}
-           and p.situacao = 'guardado' and p.vence_em is not null and p.apagado_em is null and p.substituido_em is null
-           ${sqlQuemVe(user)}
-         order by p.vence_em desc, p.id
+           and p.situacao = 'guardado' and ${vence} is not null and p.apagado_em is null and p.substituido_em is null
+           ${sqlQuemVe(user)} ${comLeitura ? semOsAditivos : sql``}
+         order by ${vence} desc, p.id
          limit 1`),
     );
     return p ? { id: p.id, nome: String(p.nome), venceEm: p.venceEm, folgaDias: Number(p.folgaDias) || 0 } : null;
@@ -349,7 +353,7 @@ export class VencimentosService {
       sql`, `,
     )}) as h(unidade_id, hoje, loja)`;
     const filtros = sql`p.tenant_id = ${user.tenantId}::uuid and p.apagado_em is null and p.substituido_em is null
-      and p.situacao in ('guardado', 'faltando') ${sqlQuemVe(user)}
+      and p.situacao in ('guardado', 'faltando') ${sqlQuemVe(user)} ${comLeitura ? semOsAditivos : sql``}
       ${lojaFiltro ? sql`and p.unidade_id = ${lojaFiltro}::uuid` : sql``}
       ${categoria ? sql`and p.categoria = ${categoria}` : sql``}
       ${
@@ -376,8 +380,10 @@ export class VencimentosService {
                s.situacao, p.quem_abre as "quemAbre", p.quem_cuida_id::text as "quemCuidaId", qc.nome as "quemCuida",
                ${
                  comLeitura
-                   ? sql`p.vence_em::text as "venceNoPapel", n.nome as "proximaNome", n.dia::text as "proximaDia", coalesce(f.suspeito, false) as suspeito,
-                         f.papel_id is not null as "temFicha", f.aditivo_de::text as "aditivoDe",`
+                   ? sql`coalesce(ad.vence_em, p.vence_em)::text as "venceNoPapel", n.nome as "proximaNome", n.dia::text as "proximaDia",
+                         coalesce(f.suspeito, false) as suspeito, f.papel_id is not null as "temFicha",
+                         (select count(*)::int from vencimento_ficha fa join vencimento_papel pa on pa.id = fa.papel_id and pa.tenant_id = p.tenant_id
+                           where fa.aditivo_de = p.id and pa.apagado_em is null) as aditivos,`
                    : sql``
                }
                p.colaborador_id::text as "colaboradorId", col.nome as pessoa,
@@ -420,11 +426,11 @@ export class VencimentosService {
   }
 
   /** O que a linha ganha com o leitor ligado. A próxima data: a da ficha ou, sem ficha, a do papel, enquanto não passou. */
-  private leituraDaLinha(i: any): { proximaData: { nome: string; dia: string } | null; temFicha: boolean; suspeito: boolean; aditivoDe: string | null } {
+  private leituraDaLinha(i: any): { proximaData: { nome: string; dia: string } | null; temFicha: boolean; suspeito: boolean; aditivos: number } {
     const daFicha = i.proximaDia ? { nome: String(i.proximaNome), dia: String(i.proximaDia) } : null;
     const doPapel = i.venceNoPapel && i.venceNoPapel >= i.hoje ? { nome: 'Vencimento', dia: String(i.venceNoPapel) } : null;
     const proximaData = daFicha && doPapel ? (doPapel.dia < daFicha.dia ? doPapel : daFicha) : (daFicha ?? doPapel);
-    return { proximaData, temFicha: !!i.temFicha, suspeito: !!i.suspeito, aditivoDe: i.aditivoDe ?? null };
+    return { proximaData, temFicha: !!i.temFicha, suspeito: !!i.suspeito, aditivos: Number(i.aditivos) || 0 };
   }
 
   // ───────────────────────────── as opções da gaveta ─────────────────────────────
@@ -751,6 +757,24 @@ export class VencimentosService {
     return p ? { ...p, folgaDias: Number(p.folgaDias) || 0 } : null;
   }
 
+  /** O lugar do papel entre um contrato e os aditivos dele (mig 617): o contrato que ele completa (o id) e o aditivo de onde saem as datas dele. Com o leitor desligado, nada é lido. */
+  private async aditivoDoPapel(user: AuthUser, papelId: string): Promise<{ contrato: string | null; manda: { nome: string; venceEm: string; folgaDias: number } | null }> {
+    if (!leitorLigado()) return { contrato: null, manda: null };
+    const [l] = linhas(
+      await this.db.execute(sql`
+        select c.id::text as contrato, ad.nome as aditivo, ad.vence_em::text as "venceEm", ad.folga_dias as "folgaDias"
+          from vencimento_papel p ${juntarOAditivo}
+          left join vencimento_ficha f on f.papel_id = p.id
+          left join vencimento_papel c on c.id = f.aditivo_de and c.tenant_id = p.tenant_id and c.apagado_em is null
+         where p.id = ${papelId}::uuid and p.tenant_id = ${user.tenantId}::uuid`),
+    );
+    return { contrato: l?.contrato ?? null, manda: l?.venceEm ? { nome: String(l.aditivo), venceEm: l.venceEm, folgaDias: Number(l.folgaDias) || 0 } : null };
+  }
+
+  private ehAditivo() {
+    return new ConflictException({ message: 'Este é um aditivo: dê baixa no contrato que ele completa.', code: 'LEITOR_RENOVA_ADITIVO' });
+  }
+
   /** Editar o papel (a gaveta): só o que mudou; o arquivo novo, quando vier, troca o anterior. */
   async editar(user: AuthUser, unidade: string | null, id: string, dtoCru: any, arquivo?: ArquivoEnviado) {
     const dto = soOsCampos(dtoCru, CAMPOS_DO_PAPEL);
@@ -759,6 +783,9 @@ export class VencimentosService {
     if (atual.substituidoEm) throw new ConflictException({ message: 'Este papel já foi renovado: edite o papel novo.', code: 'VENCIMENTO_RENOVADO' });
     if (atual.situacao !== 'guardado') throw new ConflictException({ message: 'Guarde o papel antes de editar.', code: 'VENCIMENTO_NAO_GUARDADO' });
     const c = await this.conferirPapel(user, { ...dto }, arquivo, { tipo: atual.tipo, edicao: true });
+    const { contrato, manda } = await this.aditivoDoPapel(user, atual.id);
+    // O arquivo trocado leva a ficha embora, e com ela a ligação com o contrato.
+    if (contrato && c.doArquivo) throw new ConflictException({ message: 'Este é um aditivo: para trocar o arquivo, apague e guarde de novo.', code: 'LEITOR_ARQUIVO_DO_ADITIVO' });
     // Ausente mantém (V16): só o campo que veio muda.
     const novo = {
       nome: c.saude ? atual.nome : dto.nome !== undefined ? (c.nomeDito ?? c.t.nome) : atual.nome,
@@ -772,6 +799,14 @@ export class VencimentosService {
       colaboradorId: dto.colaboradorId !== undefined ? c.colaboradorId : atual.colaboradorId,
       quemAbre: dto.quemAbre !== undefined ? c.quemAbre : atual.quemAbre,
     };
+    if (manda) {
+      // A gaveta mostra a data do aditivo: devolvida igual, nada muda no contrato; outra data se muda no aditivo.
+      const outraData = dto.venceEm !== undefined && ![manda.venceEm, atual.venceEm].includes(c.venceEm);
+      const outraFolga = c.folgaDita !== null && ![manda.folgaDias, atual.folgaDias].includes(c.folgaDita);
+      if (outraData || outraFolga) throw new ConflictException({ message: `A data deste papel vem do aditivo "${manda.nome}": mude a data nele.`, code: 'LEITOR_DATA_DO_ADITIVO' });
+      novo.venceEm = atual.venceEm;
+      novo.folgaDias = atual.folgaDias;
+    }
     if (c.saude && !novo.venceEm) throw erro('Escolha a data em que o papel de saúde vence.', 'VENCIMENTO_SAUDE_DATA');
     if (!novo.venceEm && !c.doArquivo && !atual.arquivoBytes) throw erro('Anote a data do papel ou mande a foto.', 'VENCIMENTO_SEM_DATA');
     const campos: string[] = (
@@ -817,8 +852,11 @@ export class VencimentosService {
   async resolvendo(user: AuthUser, unidade: string | null, id: string, dtoCru: any) {
     soOsCampos(dtoCru, CAMPOS_DO_RESOLVENDO);
     const p = await this.papelVisivel(user, unidade, id);
-    if (p.substituidoEm || p.situacao !== 'guardado' || !p.venceEm)
-      throw new ConflictException({ message: 'Este papel não está esperando renovação.', code: 'VENCIMENTO_SEM_PRAZO' });
+    const semPrazo = () => new ConflictException({ message: 'Este papel não está esperando renovação.', code: 'VENCIMENTO_SEM_PRAZO' });
+    if (p.substituidoEm || p.situacao !== 'guardado') throw semPrazo();
+    const { contrato, manda } = await this.aditivoDoPapel(user, p.id);
+    if (contrato) throw this.ehAditivo();
+    if (!(manda?.venceEm ?? p.venceEm)) throw semPrazo();
     if (p.andamentoDesde) return { id: p.id, andamentoDesde: p.andamentoDesde, jaEstava: true };
     const marcado = await this.db.transaction(async (tx: any) => {
       const r = linhas(
@@ -855,6 +893,7 @@ export class VencimentosService {
     const dto = soOsCampos(dtoCru, CAMPOS_DA_RENOVACAO);
     const lojas = await this.lojasDe(user, unidade);
     const p = await this.papelVisivel(user, unidade, id, undefined, false, lojas);
+    if (!p.substituidoEm && (await this.aditivoDoPapel(user, p.id)).contrato) throw this.ehAditivo();
     const saude = p.categoria === 'saude';
     const venceEm = dataOpcional(dto.venceEm, 'Vence em');
     if (!venceEm) throw erro('Escolha a data em que o papel novo vence.', 'VENCIMENTO_SEM_DATA');
@@ -944,6 +983,7 @@ export class VencimentosService {
     if (user.categoria !== 'presidente')
       throw new ForbiddenException({ message: 'Só o presidente apaga um papel guardado.', code: 'VENCIMENTO_SO_PRESIDENTE' });
     const p = await this.papelVisivel(user, unidade, id);
+    const { contrato } = await this.aditivoDoPapel(user, p.id);
     await this.db.transaction(async (tx: any) => {
       const r = linhas(
         await tx.execute(sql`
@@ -952,7 +992,9 @@ export class VencimentosService {
                  atualizado_em = clock_timestamp()
            where id = ${p.id}::uuid and tenant_id = ${user.tenantId}::uuid and apagado_em is null returning id`),
       );
-      if (r.length) await this.anotar(tx, user, p.id, 'apagou', {});
+      if (!r.length) return;
+      await this.anotar(tx, user, p.id, 'apagou', {});
+      if (contrato) await this.anotar(tx, user, contrato, 'perdeu_aditivo', { aditivo: p.nome });
     });
     await this.auditar(user, p.unidadeId, 'vencimento.apagar', p.id, { tipo: p.tipo });
     return { id: p.id, apagado: true };

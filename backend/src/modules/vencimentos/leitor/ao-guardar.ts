@@ -18,6 +18,8 @@ export interface PapelAGuardar {
   hoje: string;
   /** O nome da loja. */
   loja: string;
+  /** O nome do contrato que este aditivo completa. */
+  aditivoDe?: string | null;
   ajustes: Pick<AjustesDoLeitor, 'avisoAluguelMeses'>;
 }
 
@@ -108,6 +110,15 @@ const SEM_A_DATA = 'Falta a data que decide o prazo: sem ela, o papel fica em "P
 export function aoGuardar(p: PapelAGuardar): string[] {
   const decide = p.datas.find((d) => d.decide);
   const familia = familiaDoTipo(p.tipo);
+  if (p.aditivoDe) {
+    const junto = `Fica junto de "${p.aditivoDe}"`;
+    const semDecidir = p.datas.some((d) => d.chave === 'parcela') ? `${junto}: muda só a data da última parcela.` : `${junto}. Sem uma data nova, as datas dele não mudam.`;
+    return [
+      decide ? `${junto}, e as datas dele passam a ser estas.` : semDecidir,
+      ...(decide && familia === 'aluguel' ? avisoDoAluguel(p) : []),
+      familia === 'aluguel' ? 'O valor não muda a conta de todo mês. Só é comparado.' : familia === 'convencao' ? 'O Regem não muda salário nenhum: só mostra a cláusula.' : 'Aqui nada é pago nem lançado.',
+    ];
+  }
   switch (familia) {
     case 'auto_infracao': {
       const seguro = decide?.diaSeguro;

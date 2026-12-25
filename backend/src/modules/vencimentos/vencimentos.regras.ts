@@ -157,7 +157,9 @@ export type AcaoDaTrilha =
   // O leitor de documentos (fase LD1, mig 617).
   | 'leu_o_papel'
   | 'guardou_suspeito'
-  | 'veio_da_loja';
+  | 'veio_da_loja'
+  | 'ganhou_aditivo'
+  | 'perdeu_aditivo';
 
 /** A frase de cada linha da trilha ("O que aconteceu"). */
 export function fraseDaTrilha(acao: string, detalhe: Record<string, any> | null | undefined): string {
@@ -191,6 +193,10 @@ export function fraseDaTrilha(acao: string, detalhe: Record<string, any> | null 
       return 'Guardou como suspeito: sem data e sem conta.';
     case 'veio_da_loja':
       return d.quem ? `Veio da loja: ${d.quem} mandou.` : 'Veio da loja.';
+    case 'ganhou_aditivo':
+      return d.aditivo ? `Guardou junto o aditivo "${d.aditivo}".` : 'Guardou junto um aditivo.';
+    case 'perdeu_aditivo':
+      return `Apagou ${d.aditivo ? `o aditivo "${d.aditivo}"` : 'um aditivo'}: voltou a valer o que era antes dele.`;
     default:
       return 'Registro.';
   }

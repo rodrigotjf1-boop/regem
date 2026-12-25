@@ -1,15 +1,46 @@
 import { sql } from 'drizzle-orm';
 import { CHEGANDO_DIAS, situacaoDoPapel, type SituacaoDoPapel } from '../vencimentos.regras';
-import { TIPOS_COM_FICHA, consumoDoTipo } from './leitor.regras';
+import { DATAS_QUE_SEGUEM, TIPOS_COM_FICHA, consumoDoTipo } from './leitor.regras';
 
 // LEITOR DE DOCUMENTOS (LD1) — A LISTA COM MAIS DE UMA DATA POR PAPEL (mig 617). Só entra na consulta com o leitor ligado. Nas
-// três peças, `p` é o papel, `h.hoje` o dia da loja dele, `f` a ficha, `e` a data que vale e `n` a próxima. O papel sem linha em
-// `vencimento_data` continua pela data única de sempre (`p.vence_em`).
+// três peças, `p` é o papel, `h.hoje` o dia da loja dele, `f` a ficha, `ad` o aditivo que manda nas datas, `e` a data que vale e
+// `n` a próxima. O papel sem linha em `vencimento_data` continua pela data única de sempre (`p.vence_em`).
+//
+// O ADITIVO fica dentro do contrato que ele completa: cada papel guarda só o que está escrito nele, e o que vale se junta na
+// leitura. São as mesmas regras de `oQueVale` (`aditivo.ts`): a spec com Postgres compara as duas.
 
-/** A data que vale, a MESMA regra de `dataQueVale` (`contas.ts`): a spec com Postgres compara as duas. */
+const lista = (valores: readonly string[]): string => valores.map((v) => `'${v}'`).join(', ');
+
+const JUNTAR_O_ADITIVO = `
+  left join lateral (
+    select pa.id, pa.nome, pa.vence_em, pa.folga_dias
+      from vencimento_ficha fa join vencimento_papel pa on pa.id = fa.papel_id and pa.tenant_id = p.tenant_id
+     where fa.aditivo_de = p.id and pa.apagado_em is null and pa.vence_em is not null
+     order by pa.criado_em desc, pa.id desc
+     limit 1) ad on true`;
+/** `ad`: o aditivo que manda nas datas do papel `p` — o guardado por último que tem data. */
+export const juntarOAditivo = sql.raw(JUNTAR_O_ADITIVO);
+/** Enquanto o contrato existir, o aditivo dele não é linha, conta nem aviso à parte. */
+export const semOsAditivos = sql.raw(`and not exists (
+  select 1 from vencimento_ficha fa join vencimento_papel pai on pai.id = fa.aditivo_de and pai.tenant_id = p.tenant_id
+   where fa.papel_id = p.id and pai.apagado_em is null)`);
+
+/** O papel `p` e os aditivos dele, cada um como `px`. */
+const CONJUNTO = `(select p.id as id union all select fa.papel_id from vencimento_ficha fa where fa.aditivo_de = p.id) c
+      join vencimento_papel px on px.id = c.id and px.tenant_id = p.tenant_id and px.apagado_em is null`;
+const DATAS_QUE_VALEM = `
+    select distinct on (d.chave) d.chave, d.nome, d.dia, d.conta, d.folga_dias, d.decide
+      from ${CONJUNTO}
+      join vencimento_data d on d.papel_id = px.id
+     where px.id = coalesce(ad.id, p.id) or d.chave in (${lista(DATAS_QUE_SEGUEM)})
+     order by d.chave, px.criado_em desc, px.id desc`;
+/** As datas que valem para `p` (com `ad` já ligado), uma por chave. */
+export const datasQueValem = sql.raw(DATAS_QUE_VALEM);
+
+/** A data que vale, a MESMA regra de `dataQueVale` (`contas.ts`). As datas que seguem o conjunto só informam: não entram aqui. */
 const DATA_QUE_VALE = `
   select d.dia, d.folga_dias from vencimento_data d
-   where d.papel_id = p.id and d.folga_dias is not null
+   where d.papel_id = coalesce(ad.id, p.id) and d.folga_dias is not null
    order by case when d.dia >= h.hoje then 0 else 1 end,
             case when d.dia >= h.hoje and d.decide then 0 else 1 end,
             case when d.dia >= h.hoje then d.dia end,
@@ -17,16 +48,25 @@ const DATA_QUE_VALE = `
    limit 1`;
 
 export const juntarALeitura = sql.raw(`
-  left join vencimento_ficha f on f.papel_id = p.id
+  left join vencimento_ficha f on f.papel_id = p.id ${JUNTAR_O_ADITIVO}
   left join lateral (${DATA_QUE_VALE}) e on true
   left join lateral (
-    select d.nome, d.dia from vencimento_data d
-     where d.papel_id = p.id and d.dia >= h.hoje
+    select d.nome, d.dia from (${DATAS_QUE_VALEM}) d
+     where d.dia >= h.hoje
      order by d.dia, d.chave
      limit 1) n on true`);
 
-export const VENCE = 'coalesce(e.dia, p.vence_em)';
-export const FOLGA = 'coalesce(e.folga_dias, p.folga_dias)';
+export const VENCE = 'coalesce(e.dia, ad.vence_em, p.vence_em)';
+export const FOLGA = 'coalesce(e.folga_dias, ad.folga_dias, p.folga_dias)';
+
+/** Algum papel do conjunto pede conferência num campo que nenhum aditivo mais novo trouxe. */
+const PEDE_CONFERIR = `exists (
+      select 1 from ${CONJUNTO}
+        join vencimento_ficha x on x.papel_id = px.id cross join unnest(x.pede_por) as k(chave)
+       where not exists (
+         select 1 from vencimento_ficha y join vencimento_papel py on py.id = y.papel_id and py.tenant_id = p.tenant_id and py.apagado_em is null
+          where y.aditivo_de = p.id and (py.criado_em, py.id) > (px.criado_em, px.id)
+            and case when k.chave = 'data' then py.vence_em is not null else y.campos @> jsonb_build_array(jsonb_build_object('chave', k.chave)) end))`;
 
 // ─────────────── a situação ───────────────
 
@@ -35,12 +75,11 @@ export type SituacaoDoLeitor = SituacaoDoPapel | 'para_conferir' | 'sem_ler';
 export const SITUACOES_DO_LEITOR = ['para_conferir', 'sem_ler'] as const;
 
 const TIPOS_DE_CONTA = TIPOS_COM_FICHA.filter((t) => consumoDoTipo(t));
-const lista = (tipos: readonly string[]): string => tipos.map((t) => `'${t}'`).join(', ');
 
 // O que não tem prazo apertando: ainda sem ler, para conferir ou em dia.
 const SEM_PRAZO = `case
     when f.papel_id is null then case when p.tipo in (${lista(TIPOS_COM_FICHA)}) and p.arquivo_bytes is not null then 'sem_ler' else 'em_dia' end
-    when f.pede_conferir then 'para_conferir'
+    when ${PEDE_CONFERIR} then 'para_conferir'
     else 'em_dia' end`;
 
 /** A situação da lista com o leitor ligado: a MESMA regra de `situacaoComLeitura` (a spec com Postgres compara as duas). */

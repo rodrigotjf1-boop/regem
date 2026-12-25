@@ -132,6 +132,7 @@ import { PontoService } from '../ponto/ponto.service';
 import { lerRotinaDaLoja } from './mister-rotina-da-loja.leitura';
 import { MAIOR_ANTECEDENCIA_DIAS, TIPOS_DE_VENCIMENTO, situacaoDoVencimento, situacoesDasDatas, vencimentoPodeIrA, type PapelComDatas } from './mister-avisos-vencimentos';
 import { AJUSTES_PADRAO, TIPOS_COM_FICHA, consumoDoTipo, leitorLigado } from '../vencimentos/leitor/leitor.regras';
+import { datasQueValem, juntarOAditivo, semOsAditivos } from '../vencimentos/leitor/leitor.sql';
 import { botoesDoVencimento } from './mister-acoes-vencimentos';
 import { marcoDoConsignado, semanaDoDet, situacaoDoConsignado, situacaoDoDet } from './mister-lembretes-do-trabalho';
 import {
@@ -919,16 +920,24 @@ export class MisterAvisosService implements OnModuleInit {
   private async vencimentosNasSituacoes(so: (col: string) => ReturnType<typeof sql>, agora: Date): Promise<Situacao[]> {
     try {
       const comDatas = leitorLigado() ? await this.papeisComVariasDatas(so, agora) : null;
+      // O aditivo não avisa à parte: quem avisa é o contrato, com a data que o aditivo mudou.
+      const vence = sql.raw(comDatas ? 'coalesce(ad.vence_em, p.vence_em)' : 'p.vence_em');
+      const folga = sql.raw(comDatas ? 'coalesce(ad.folga_dias, p.folga_dias)' : 'p.folga_dias');
       const papeis = linhas(
         await this.db.execute(sql`
           select p.tenant_id::text as "tenantId", p.unidade_id::text as "unidadeId", p.id::text as "papelId", p.nome, p.categoria,
-                 p.quem_abre as "quemAbre", p.vence_em::text as "venceEm", p.folga_dias as "folgaDias", u.nome as loja, u.timezone as fuso
+                 p.quem_abre as "quemAbre", ${vence}::text as "venceEm", ${folga} as "folgaDias", u.nome as loja, u.timezone as fuso
             from vencimento_papel p
             join empresa emp on emp.id = p.tenant_id and emp.deleted_at is null
             join unidade u on u.id = p.unidade_id and u.tenant_id = p.tenant_id and u.deleted_at is null
-           where p.situacao = 'guardado' and p.vence_em is not null and p.apagado_em is null and p.substituido_em is null
-             and p.vence_em - p.folga_dias <= ${somarDias(dataNoFuso(agora), 1)}::date
-             ${comDatas ? sql`and not exists (select 1 from vencimento_data d where d.papel_id = p.id and d.folga_dias is not null)` : sql``}
+            ${comDatas ? juntarOAditivo : sql``}
+           where p.situacao = 'guardado' and ${vence} is not null and p.apagado_em is null and p.substituido_em is null
+             and ${vence} - ${folga} <= ${somarDias(dataNoFuso(agora), 1)}::date
+             ${
+               comDatas
+                 ? sql`and not exists (select 1 from vencimento_data d where d.papel_id = coalesce(ad.id, p.id) and d.folga_dias is not null) ${semOsAditivos}`
+                 : sql``
+             }
              ${so('p.tenant_id')}`),
       );
       const fora: Situacao[] = (comDatas ?? []).flatMap((p) => situacoesDasDatas(p, agora));
@@ -969,15 +978,16 @@ export class MisterAvisosService implements OnModuleInit {
             from vencimento_papel p
             join empresa emp on emp.id = p.tenant_id and emp.deleted_at is null
             join unidade u on u.id = p.unidade_id and u.tenant_id = p.tenant_id and u.deleted_at is null
+            ${juntarOAditivo}
             cross join lateral (
               select jsonb_agg(jsonb_build_object('chave', x.chave, 'nome', x.nome, 'dia', to_char(x.dia, 'YYYY-MM-DD'), 'conta', x.conta,
                                                   'folgaDias', x.folga_dias, 'decide', x.decide) order by x.dia, x.chave) as datas,
                      bool_or(x.dia - coalesce(x.folga_dias, 0) <= ${somarDias(hoje, 1 + MAIOR_ANTECEDENCIA_DIAS)}::date) as perto,
                      max(x.dia) as ultima
-                from vencimento_data x where x.papel_id = p.id) d
+                from (${datasQueValem}) x) d
             left join vencimento_leitura_ajuste a on a.tenant_id = p.tenant_id
            where p.situacao = 'guardado' and p.apagado_em is null and p.substituido_em is null
-             and d.datas is not null and (d.perto or p.tipo = 'aluguel')
+             and d.datas is not null and (d.perto or p.tipo = 'aluguel') ${semOsAditivos}
              and (p.tipo not in (${contas}) or d.ultima >= ${somarDias(hoje, -1)}::date)
              ${so('p.tenant_id')}`),
       ).map((p) => ({ ...p, loja: String(p.loja ?? ''), avisoAluguelMeses: Number(p.avisoAluguelMeses), avisoSeguroDias: Number(p.avisoSeguroDias) }) as PapelComDatas);

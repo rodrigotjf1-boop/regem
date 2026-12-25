@@ -4403,7 +4403,7 @@ export const vencimentoFicha = pgTable('vencimento_ficha', {
   versao: integer('versao').notNull(),
   campos: jsonb('campos').notNull().default([]),
   perguntas: jsonb('perguntas').notNull().default([]),
-  pedeConferir: boolean('pede_conferir').notNull().default(false),
+  pedePor: text('pede_por').array().notNull().default([]),
   suspeito: boolean('suspeito').notNull().default(false),
   mandaFazer: boolean('manda_fazer').notNull().default(false),
   paginas: integer('paginas'),

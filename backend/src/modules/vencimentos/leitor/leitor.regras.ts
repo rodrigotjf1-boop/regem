@@ -40,6 +40,11 @@ export const familiaDoTipo = (tipo: unknown): Familia | null =>
 /** O auto de infração se responde e a conta se paga: não há "papel novo" a pedir, como na licença que se renova. */
 export const semPapelNovo = (tipo: unknown): boolean => familiaDoTipo(tipo) === 'auto_infracao' || familiaDoTipo(tipo) === 'conta';
 
+/** O contrato, o seguro e a convenção mudam por aditivo (termo, endosso): ele fica DENTRO do papel que completa. */
+export const aceitaAditivo = (tipo: unknown): boolean => ['aluguel', 'seguro', 'convencao'].includes(familiaDoTipo(tipo) ?? '');
+/** As datas que não saem do fim do contrato: com um aditivo mandando nas outras, vale a do papel mais novo que a diz. */
+export const DATAS_QUE_SEGUEM: readonly string[] = ['parcela', 'data_base', 'procurar_valores'];
+
 /** O que a conta mede (o histórico do consumo): o tipo do papel e a medida que ele costuma trazer. */
 export type TipoDeConsumo = 'luz' | 'agua' | 'gas';
 export const TIPOS_DE_CONSUMO: readonly TipoDeConsumo[] = ['luz', 'agua', 'gas'];
