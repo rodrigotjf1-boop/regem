@@ -24,8 +24,8 @@ describe('o texto para mandar', () => {
         'Olá. Recebemos na Loja Centro, em 21/12/2026, um auto de infração.',
         'Quem emitiu: Vigilância Sanitária. Número: 0417/2026.',
         'O que ele diz: alimento preparado guardado sem etiqueta de validade, 2 itens.',
-        'Multa: R$ 4.200,00. Desconto para pagar: 20% até 20 dias, com desistência da defesa.',
-        'Prazo da defesa no papel: 15 dias depois da ciência.',
+        'Multa: R$ 4.200,00. Desconto para pagar: 20%, em até 20 dias, desistindo da defesa.',
+        'Prazo da defesa no papel: 15 dias.',
         'Contei até 05/01/2027: 15 dias corridos depois de 21/12/2026.',
         'Pode confirmar o prazo e dizer se vale defender?',
       ].join('\n'),
@@ -42,9 +42,9 @@ describe('o texto para mandar', () => {
     const t = doPapel(ALUGUEL)!;
     expect(t.para).toBe('advogado');
     expect(t.texto).toContain('Olá. Segue o contrato do aluguel da Loja Centro, que acaba em 30/06/2028.');
-    expect(t.texto).toContain('A janela da renovação na Justiça, pela minha conta, vai de 01/07/2027 a 30/12/2027.');
-    expect(t.texto).toMatch(/- Garantias?: .*\(página 5\)\./);
-    expect(t.texto).toMatch(/- Renovação.*: .*\(página 9\)\./);
+    expect(t.texto).toContain('A janela da renovação na Justiça, pela minha conta, vai de 30/06/2027 a 30/12/2027.');
+    expect(t.texto).toContain('- Garantias: fiança e caução de 3 aluguéis (página 5).');
+    expect(t.texto).toContain('- Renovação: diz que a loja abre mão da renovação na Justiça (página 9).');
     expect(t.texto).toMatch(/Pode confirmar as datas e dizer o que a loja precisa fazer\?$/);
   });
 

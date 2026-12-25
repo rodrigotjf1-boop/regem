@@ -57,7 +57,7 @@ export function textoParaMandar(p: PapelParaMandar): TextoParaMandar | null {
       const recebido = parte('ciencia', 'dia');
       const oque = dito('oque');
       return pronto('advogado', [
-        `Olá. Recebemos ${naLoja(p.loja)}${recebido ? `, em ${dataNaTela(recebido)}` : ''}, um auto de infração.`,
+        `Olá. Recebemos ${naLoja(p.loja)}${recebido ? `, em ${dataNaTela(recebido)},` : ''} um auto de infração.`,
         [dito('orgao') && `Quem emitiu: ${dito('orgao')}.`, dito('num') && `Número: ${dito('num')}.`].filter(Boolean).join(' '),
         oque && `O que ele diz: ${minuscula(oque).replace(/\.$/, '')}.`,
         [dito('multa') && `Multa: ${dito('multa')}.`, dito('desc') && `Desconto para pagar: ${dito('desc')}.`].filter(Boolean).join(' '),
@@ -79,9 +79,10 @@ export function textoParaMandar(p: PapelParaMandar): TextoParaMandar | null {
     case 'seguro': {
       const fim = dia('fim');
       const aviso = dia('aviso');
-      const seg = campo('seg');
+      const apolice = parte('seg', 'apolice');
+      const qual = [parte('seg', 'nome'), apolice && `apólice ${apolice}`].filter(Boolean).join(', ');
       return pronto('corretor', [
-        `Olá. O seguro ${daLoja(p.loja)}${seg ? ` (${seg.texto})` : ''}${fim ? ` acaba em ${fim}` : ' precisa ser renovado'}.`,
+        `Olá. O seguro ${daLoja(p.loja)}${qual ? ` (${qual})` : ''}${fim ? ` acaba em ${fim}` : ' precisa ser renovado'}.`,
         'Pode mandar a renovação e mais duas cotações com as mesmas coberturas?',
         aviso && `Se a seguradora for mudar alguma condição, me avise até ${aviso}.`,
       ]);

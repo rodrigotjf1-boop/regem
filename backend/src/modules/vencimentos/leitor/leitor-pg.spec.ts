@@ -415,7 +415,7 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       expect(d.leitura.datas).toEqual(lida.leitura.datas);
       expect(semCampo(d.leitura.conferir)).toEqual(lida.leitura.conferir);
       expect(d).toMatchObject({ encerrado: null, leitura: { conferidas: [], mandar: lida.leitura.mandar } });
-      expect(d.leitura.mandar).toMatchObject({ para: 'advogado', texto: expect.stringContaining('Prazo da defesa no papel: 15 dias depois da ciência.') });
+      expect(d.leitura.mandar).toMatchObject({ para: 'advogado', texto: expect.stringContaining('Contei até 05/01/2027: 15 dias corridos depois de 21/12/2026.') });
       expect(d.trilha.find((t: any) => t.acao === 'leu_o_papel')).toMatchObject({ frase: 'Lido uma vez pela IA da empresa. A data do prazo, duas vezes.', quem: 'Dona Exemplo' });
     });
 
@@ -1650,7 +1650,7 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
         [{ ...DEFESA, semProtocolo: true }, 'LEITOR_ENCERRAMENTO_INVALIDO'],
         [{ como: 'defesa', dia: '2026-12-22' }, 'LEITOR_FALTA_O_PROTOCOLO'],
         [{ ...DEFESA, protocolo: 'x'.repeat(61) }, 'VENCIMENTO_INVALIDO'],
-        [{ ...DEFESA, dia: '2026-02-30' }, 'VENCIMENTO_INVALIDO'],
+        [{ ...DEFESA, dia: '2026-02-30' }, 'VENCIMENTO_DATA_INVALIDA'],
         [{ ...DEFESA, valor: '10' }, 'VENCIMENTO_INVALIDO'],
       ] as const)
         await recusa(encerrar(g.id, dto), code);
