@@ -209,8 +209,8 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     grupo: 'Na loja',
     titulo: 'iFood ou 99 desconectado',
     descricao:
-      'A loja parou de receber pedidos de um canal, o chat do iFood ficou sem ninguém respondendo (a ponte do chat sem login ou sem sinal), ' +
-      'ou as mensagens do Regem pararam de sair pelo chat do iFood ou da 99.',
+      'A loja parou de receber pedidos de um canal, um canal pausado continua recebendo pedidos, o chat do iFood ficou sem ninguém respondendo ' +
+      '(a ponte do chat sem login ou sem sinal), ou as mensagens do Regem pararam de sair pelo chat do iFood ou da 99.',
     padrao: regra(['gerente', 'tela']),
     jaFunciona: true,
   },

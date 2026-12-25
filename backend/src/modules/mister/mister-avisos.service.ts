@@ -138,6 +138,7 @@ import { pessoaVale } from './mister-vinculo.service';
 import { botoesDoPlanoAcabando } from './mister-pedido-plano';
 import { PontoService } from '../ponto/ponto.service';
 import { lerRotinaDaLoja } from './mister-rotina-da-loja.leitura';
+import { reabrirCalados, situacoesDoCanalPausado } from './mister-canal-pausado';
 import { TIPOS_DE_VENCIMENTO, situacaoDoVencimento, vencimentoPodeIrA } from './mister-avisos-vencimentos';
 import { ContasParaAvisarService } from '../contas-a-pagar/contas-para-avisar.service';
 import { TIPOS_DAS_CONTAS, botoesDoAvisoDasContas, contaPelaConexao, contaPodeIrA, ehAvisoDasContas, ehDeUmaConta, paraEstaPessoa, pixDaConta } from './mister-avisos-contas';
@@ -306,6 +307,8 @@ interface AvisoAberto {
   escaladoEm: Date | null;
   entregas: Entrega[];
   dados?: Record<string, unknown>;
+  /** ERR-1939: fecha calado, sem o "Resolvido" (a marca de `dados`, trazida na leitura dos abertos). */
+  semResolvido?: boolean | null;
 }
 
 export interface ResultadoDaVoltaDosAvisos {
@@ -847,7 +850,6 @@ export class MisterAvisosService implements OnModuleInit {
         if (c.pedidos > 0 || jaAbertos.has(`${s.tenantId}|${s.chave}`)) fora.push(s);
       }
     }
-
     // 6c) O chat do iFood ou da 99 que parou de ENVIAR (ERR-1942): a ponte ligada e logada, e nada do que o Regem manda sai. À
     //     DMS sempre — quando a plataforma muda a tela, quem conserta é ela. À loja, com o que fazer; menos quando o iFood já
     //     está sem ninguém respondendo (6b): a causa é essa, e o que fazer é outro.
@@ -856,6 +858,8 @@ export class MisterAvisosService implements OnModuleInit {
       const semNinguem = c.canal === 'ifood' && chats.some((x) => x.tenantId === c.tenantId && x.unidadeId === c.unidadeId);
       if (c.lojaAvisada || !semNinguem) fora.push(situacaoDoChatMudo(c));
     }
+    // 6d) O canal pausado (ou a loja fechada por dia especial) que continua recebendo pedidos (ERR-1939).
+    fora.push(...(await situacoesDoCanalPausado(this.db, so, agora)));
 
     // 7) O pedido parado. Nasce DESLIGADO: só nas empresas que ligaram, com o tempo que escolheram.
     fora.push(...(await this.pedidosParados(so)));
@@ -2127,6 +2131,8 @@ export class MisterAvisosService implements OnModuleInit {
     //    estava (`marcoAnterior`, lido da linha ANTES da troca): marco novo num aviso aberto vira lembrete — e, como a linha
     //    fica travada na renovação, a réplica a mais já lê o marco novo e não lembra de novo.
     if (valendo.length) {
+      // ERR-1939: o aviso sem "resolvido" que fechou e voltou (a mesma pausa) reabre, em vez de mandar outra mensagem.
+      await reabrirCalados(this.db, valendo.map((v) => v.s), agora);
       const gravados = linhas(
         await this.db.execute(sql`
           insert into mister_aviso (tenant_id, unidade_id, tipo, chave, titulo, detalhe, dados)
@@ -2187,7 +2193,7 @@ export class MisterAvisosService implements OnModuleInit {
     const abertos = linhas(
       await this.db.execute(sql`
         select id::text as id, tenant_id::text as "tenantId", unidade_id::text as "unidadeId", tipo, chave, titulo, detalhe,
-               aberto_em as "abertoEm", escalado_em as "escaladoEm", entregas
+               aberto_em as "abertoEm", escalado_em as "escaladoEm", entregas, dados -> 'semResolvido' as "semResolvido"
           from mister_aviso
          where situacao = 'aberto' ${soEmpresas?.length ? sql`and tenant_id in (${sql.join(soEmpresas.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``}`),
     ) as AvisoAberto[];
@@ -2212,7 +2218,8 @@ export class MisterAvisosService implements OnModuleInit {
           // O arquivo do ponto do mês que saiu (mandado à contabilidade, ou passou o dia 5), o gasto do WhatsApp e a
           // franquia (G2: fecham na virada do mês): também sem "resolvido".
           // O chat mudo (ERR-1942): só com uma mensagem que saiu.
-          if (!SEM_RESOLVIDO.includes(a.tipo) && (await this.voltouDeVerdade(a))) res.entregas += await this.desfecho(a, agora);
+          // ERR-1939: a pausa que acabou e o dia fechado que passou não têm "voltou" — só eles, não o tipo inteiro (`dados.semResolvido`).
+          if (!SEM_RESOLVIDO.includes(a.tipo) && a.semResolvido !== true && (await this.voltouDeVerdade(a))) res.entregas += await this.desfecho(a, agora);
         }
         await this.fecharCasos(a);
       } catch (e: any) {

@@ -1,4 +1,4 @@
-import { chaveDoParcial, lerCancelamentoParcial, mensagemDoParcial } from './food99-parcial';
+import { chaveDoParcial, esperaOAceiteNa99, lerCancelamentoParcial, mensagemDoParcial } from './food99-parcial';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -19,6 +19,23 @@ const detalhe = (itens: any[], extra: Record<string, unknown> = {}) => ({
   order_items: itens,
   price: { refund_price: 0 },
   ...extra,
+});
+
+describe('o pedido que ainda espera o aceite na 99 (ERR-1939)', () => {
+  const feitoEm = 1_798_000_000;
+  it.each<[string, any, boolean]>([
+    ['por aceitar, sem a hora do aceite', { status: 100 }, true],
+    ['por aceitar, com a hora do aceite zerada', { status: 100, shop_confirm_time: 0 }, true],
+    ['por aceitar, em texto e dentro do `order_info`', { order_info: { status: '100', shop_confirm_time: '0' } }, true],
+    ['aceito no app da 99 (200, com a hora do aceite)', { status: 200, shop_confirm_time: feitoEm }, false],
+    ['a hora do aceite já veio, com a situação ainda em 100', { status: 100, shop_confirm_time: feitoEm }, false],
+    ['a caminho do cliente', { status: 400, shop_confirm_time: feitoEm }, false],
+    ['cancelado pela 99', { status: 921 }, false],
+    ['sem a situação', { shop_confirm_time: 0 }, false],
+    ['sem o detalhe', null, false],
+  ])('%s', (_nome, pedido, espera) => {
+    expect(esperaOAceiteNa99(pedido)).toBe(espera);
+  });
 });
 
 describe('o cancelamento parcial lido do detalhe da 99', () => {

@@ -4,6 +4,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { Food99Service } from '../integracoes/food99/food99.service';
 import { OrzuniPausaService } from '../orzuni/orzuni-pausa.service';
 import { situacaoVelha } from '../integracoes/food99/situacao-99';
+import { externoDaLinha, pausaReabertaPelaEquipe } from '../../common/pausa-do-canal';
 import {
   type AplicativoPerguntado,
   type LeituraDoAplicativo,
@@ -99,11 +100,14 @@ export class SituacaoNoAplicativoService {
       if (l) return l;
     }
     const r: any = await this.db.execute(sql`
-      select ate, motivo from pausa_canal
+      select ate, motivo, externo_situacao, externo_erro from pausa_canal
        where tenant_id = ${tenantId}::uuid and canal = 'ifood' and ate > ${agora.toISOString()}::timestamptz
          and (unidade_id is null or unidade_id = ${unidadeId}::uuid) and coalesce(externo_situacao, '') <> 'erro'
-       order by ate desc limit 1`);
-    return leituraDaPausaDoRegem(((r?.rows ?? r ?? []) as any[])[0] ?? null, agora);
+       order by ate desc`);
+    // ERR-1939: a pausa que a conferência achou com problema no iFood (outro horário, a loja aberta lá, sem confirmação), ou que a
+    // equipe desfez no Gestor de Pedidos, não deixa dizer "pausada até…" ao cliente — sem outra leitura, a resposta é "não sei".
+    const seguraOIfood = (p: any) => !externoDaLinha(p).problema && !pausaReabertaPelaEquipe(p);
+    return leituraDaPausaDoRegem(((r?.rows ?? r ?? []) as any[]).find(seguraOIfood) ?? null, agora);
   }
 
   /** O cardápio da empresa sem loja: a loja ligada ao Orzuni, se for uma só (com mais de uma, não adivinha). */

@@ -30,6 +30,7 @@ import { ouvirComoGestor } from '@/lib/rt';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { LEITURAS_DO_EVENTO, leiturasDoPainel, lerPainel, veLoteDoEntregador } from '@/lib/leituras-do-painel';
 import { usePausas } from '@/components/delivery/pausa/use-pausas';
+import { canalSeguePausado } from '@/lib/pausa-dos-pedidos';
 import { DialogoPausa } from '@/components/delivery/pausa/dialogo-pausa';
 import { FaixasDaPausa } from '@/components/delivery/pausa/faixas-da-pausa';
 import { useTempoAgora } from '@/components/delivery/tempo/use-tempo-agora';
@@ -185,7 +186,8 @@ export default function DeliveryPage() {
   // A pausa dos pedidos por canal (mig 392): as faixas e o "⏸ Pausar" leem daqui.
   const pausas = usePausas(true);
   const [pausarOpen, setPausarOpen] = useState(false);
-  const canaisPausados = (pausas.estado?.canais ?? []).filter((c) => c.pausa).length;
+  // O canal que reabriu no aplicativo dele antes do fim não conta (ERR-1939): a faixa dele diz o que houve.
+  const canaisPausados = (pausas.estado?.canais ?? []).filter((c) => canalSeguePausado(c.pausa)).length;
   // O tempo estimado automático (F2b, mig 561): a faixa "Tempo agora", a chuva e os episódios da cozinha.
   const tempo = useTempoAgora(true);
   const [configOpen, setConfigOpen] = useState(false);

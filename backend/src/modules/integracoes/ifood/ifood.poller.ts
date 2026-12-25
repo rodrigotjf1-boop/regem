@@ -2,7 +2,7 @@ import { ehServidorLocal } from '../../../common/modo';
 import { Injectable, Logger } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { FalhasDoPoller } from '../../../common/falhas-do-poller';
-import { DeliveryService } from '../../delivery/delivery.service';
+import { DeliveryService, semRecusaSaindo } from '../../delivery/delivery.service';
 import { agendamentoIfood } from '../../delivery/adapters';
 import { IfoodService, IntegIfood } from './ifood.service';
 import { lerDisputa } from './ifood-disputa';
@@ -51,6 +51,12 @@ export async function porEmpresaComLimite<T extends { tenantId: string }>(itens:
   if (erros.length) throw erros[0];
 }
 
+/** O código do aviso: o iFood manda o curto ("PLC") ou o por extenso ("PLACED"). */
+const codigoDoAviso = (ev: any) => String(ev.code ?? ev.fullCode ?? '').toUpperCase();
+
+/** Os avisos de que o pedido já foi DECIDIDO no iFood: aceito, pronto, a caminho, concluído ou cancelado. */
+const AVISOS_DE_DECIDIDO = new Set(['CFM', 'CONFIRMED', 'RTP', 'READY_TO_PICKUP', 'DSP', 'DISPATCHED', 'CON', 'CONCLUDED', 'CAN', 'CANCELLED']);
+
 // Poller da nuvem: a cada 30s consulta os eventos de cada loja iFood ativa,
 // ingere os pedidos novos (código PLC) e reconhece TODOS os eventos (senão o
 // iFood repete). Não roda no EDGE. Idempotente por externalId no delivery.ingest.
@@ -96,9 +102,10 @@ export class IfoodPoller {
             this.falhas.falhou(ig.id, `poller iFood loja ${ig.tenantId}`, e, agora);
           }
         }
-        // Blindagem: reenvia cancelamentos que não chegaram ao iFood (não perde o cancel).
+        // Blindagem: reenvia cancelamentos que não chegaram ao iFood (não perde o cancel). Menos a recusa do dia fechado que ainda
+        // está saindo pela entrada do pedido (ERR-1939).
         try {
-          const n = await this.ifood.reconciliarCancels(ig);
+          const n = await this.ifood.reconciliarCancels(semRecusaSaindo(ig, agora));
           if (n) this.logger.log(`loja ${ig.tenantId}: ${n} cancelamento(s) reconciliado(s)`);
         } catch (e: any) {
           this.logger.warn(`loja ${ig.tenantId} reconciliarCancels: ${e?.message ?? e}`);
@@ -139,7 +146,7 @@ export class IfoodPoller {
     // O aceite do iFood no pedido, pelo MESMO serviço em todo caminho (o CFM e o aceite guardado que o PLC aplica — INT-R1-44).
     const materializar = (orderId: string) => this.delivery.materializarSeNovoExterno(ig.tenantId, 'ifood', orderId);
     for (const ev of eventos) {
-      const code = String(ev.code ?? ev.fullCode ?? '').toUpperCase();
+      const code = codigoDoAviso(ev);
       try {
         if (code === 'PLC' || code === 'PLACED') {
           // Pedido novo: busca os detalhes e ingere (idempotente por externalId).
@@ -162,6 +169,12 @@ export class IfoodPoller {
             // Pedido agendado: guarda a janela p/ não despachar antes da hora.
             agendamento: agendamentoIfood(raw) ?? undefined,
             antesDoAceite: async () => (encerrado = await aplicarDesfechoAntesDoPedido(pendencias, aplicar, orderId)),
+            // Perguntado só no pedido que a loja recusaria pelo dia fechado (ERR-1939): o iFood já o decidiu — outro aviso dele nesta
+            // mesma leitura, ou guardado de uma anterior? O que alguém aceitou no Gestor de Pedidos não se recusa.
+            canalJaDecidiu: async () =>
+              eventos.some((e: any) => String(e?.orderId) === orderId && AVISOS_DE_DECIDIDO.has(codigoDoAviso(e))) ||
+              (await pendencias.tem(orderId)) ||
+              (await this.ifood.aceitesAntesDoPedido(ig).tem(orderId)),
           });
           // O pedido que JÁ existia (a repetição do PLC) não passa pelo `antesDoAceite`: a guarda é conferida aqui. Não aplicou →
           // lança: sem ACK, volta.
