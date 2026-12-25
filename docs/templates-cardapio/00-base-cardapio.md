@@ -46,7 +46,7 @@ Levantados nas telas da Mister Burguer em produção. As correções 3.1 a 3.5 v
 | 3.2 | No produto, os grupos aparecem na ordem do cadastro: no Trio 08, 10 adicionais vêm antes de Batata e Bebida, que são obrigatórios. | Ordenar **obrigatórios primeiro** (mantendo a ordem relativa do cadastro dentro de cada bloco). |
 | 3.3 | "Fazer pedido" fica desbotado sem dizer o que falta. | Toda etapa tem `falta()` (seção 5.3); o template mostra o motivo. |
 | 3.4 | O resumo mostra frete **Grátis** antes do endereço (`taxa` cai em `?? 0`). | Novo estado `taxaPendente`: com entrega e sem bairro (ou sem localização no modo raio), mostrar **"a calcular"**. O total exibido não soma frete enquanto pendente, e o botão final não habilita. |
-| 3.5 | Checkout mostra "+29 pts"; a confirmação diz "Você tem 0 pontos". | Confirmação mostra **"29 pontos a caminho · entram no saldo quando o pedido for concluído"** e, se houver, o saldo atual separado. |
+| 3.5 | Checkout mostra "+29 pts"; a confirmação diz "Você tem 0 pontos". | Confirmação mostra o que o servidor somou: **"Este pedido somou 1 ponto na fidelidade"** ou, com o plano completo, o prêmio ganho e onde ele está. Cada pedido soma 1 ponto, seja qual for o valor (ERR-1979, 25/12/2026: até aí a tela prometia 1 ponto por real; o protótipo interativo ainda mostra a conta antiga). |
 | 3.6 | O aviso pede CEP, mas não há campo de CEP. | Ordem: bairro (com a taxa na própria opção) → rua → número → complemento. No modo raio, "Usar minha localização" vem antes da rua. O texto do aviso acompanha o modo. |
 | 3.7 | Cupom e "Peça também" disputam espaço com o formulário. | Sugestões na etapa Sacola; cupom na Sacola ou recolhido no Pagamento (cada template diz onde). |
 | 3.8 | Depois de adicionar, abre a pergunta "continuar comprando ou finalizar" (`perguntaAdd`). | Nos templates novos: toast curto + "bump" na barra da sacola. Sem modal. |
@@ -152,7 +152,7 @@ O **conteúdo** de cada etapa (itens, endereço, pagamento…) é um componente 
 | **Sacola** | itens (foto, nome, complementos em linha pequena, total da linha, quantidade/lixeira), "Adicionar mais itens", barra de frete grátis (se o template usa), peça também, cupom (se o template põe aqui), subtotal | há itens (e subtotal ≥ `pedidoMinimo`, **se o dono aprovar barrar**: hoje o mínimo é só informativo — 05 §3, item 1) |
 | **Entrega** | Entrega/Retirada/Consumir no local (conforme `tipos` e `abertoPorTipo`), endereço (salvo ou novo), quando (agora/agendar, encomenda, recorrência) | endereço completo para entrega; horário escolhido se agendar |
 | **Dados** | nome, WhatsApp, telefone 2 (opcional), **caixinha de promoções pelo WhatsApp** (05 §2.2), CNPJ (indústria), profissional (serviços) | nome e telefone com DDD válidos (a caixinha nunca bloqueia) |
-| **Pagamento** | forma (online primeiro: Pix, cartão online; depois na entrega: dinheiro, maquininha + bandeira, VR), "em até Nx" (`parcelasMax`), troco, CPF/CNPJ na nota (só se `emiteNota`), prêmio, cashback, cupom (se o template põe aqui), resumo completo, pontos previstos, **aviso de origem do anúncio** logo acima do botão (05 §2.3) | forma escolhida; documento válido se marcou nota; sem `taxaPendente` |
+| **Pagamento** | forma (online primeiro: Pix, cartão online; depois na entrega: dinheiro, maquininha + bandeira, VR), "em até Nx" (`parcelasMax`), troco, CPF/CNPJ na nota (só se `emiteNota`), prêmio, cashback, cupom (se o template põe aqui), resumo completo, o ponto deste pedido, **aviso de origem do anúncio** logo acima do botão (05 §2.3) | forma escolhida; documento válido se marcou nota; sem `taxaPendente` |
 
 ### 5.2 Etapas ativas
 
@@ -210,15 +210,15 @@ Os três são **opcionais por loja**. Quando a loja não usa um deles, nada dele
 |---|---|---|---|
 | **Cupom** | a loja tem cupom ativo (`cardapioCupons`/`cuponsDisponiveis` não vazio) | `cardapioCuponsDisponiveis(telefone, subtotal)`; validação em `cardapioCupomValidar` | campo/sugestões no lugar que cada template define; o primeiro cupom disponível para o cliente aparece pronto para aplicar; cupom de primeira compra não aparece para cliente reconhecido; sem cupom ativo, **sem campo de cupom** |
 | **Cashback** | a loja tem plano de cashback ativo | `cardapioCashback` (`valor`, `pontos`, `vales`, `planos` com `percentual`) | vitrine: "X% de volta" (ou o saldo do cliente); pagamento: "Usar meu cashback · R$ X disponível" (marcado por padrão, como hoje) e "Você recebe R$ Y de cashback"; resumo: linha "Cashback usado"; confirmação: "R$ Y de cashback a caminho" |
-| **Fidelidade** | `loja.fidelidadeAtiva` | `cardapioPontos` (`planos` com `nome`, `pontosMeta`, saldo do cliente) e `cardapioFidelidadePremios` (prêmios prontos, abate automático como hoje) | vitrine: nome do plano e saldo/meta; pagamento: barra de progresso do saldo atual + os pontos deste pedido, com "Faltam N para {prêmio}" ou "Com este pedido você completa e ganha {prêmio}"; prêmio pronto aparece aplicado com opção de não usar; confirmação: "N pontos a caminho" |
+| **Fidelidade** | `loja.fidelidadeAtiva`; na mesa e no orçamento, nada | `cardapioPromos` (os planos: `pontosMeta`, `recompensa`, `produtosDoPremio` e `pontua`, o que faz o pedido contar), `cardapioPontos` (o saldo do cliente, os prêmios dele e `proximoPontoEm`) e `cardapioFidelidadePremios` (prêmios prontos, abate automático) | **1 ponto por pedido que conta, seja qual for o valor**; as contas são as do servidor (`lib/premio-do-plano.ts`). Vitrine: o prêmio que o cliente já tem ("Você tem 1 trio à sua escolha, por nossa conta"), senão o saldo/meta ou "Com N pontos, você ganha {prêmio}"; sacola: o prêmio ganho com "Usar agora", os produtos dele para escolher com um toque ou quanto falta para o mínimo da entrega; pagamento: a barra de progresso com o ponto deste pedido e o motivo quando ele não soma, o prêmio pronto já aplicado com a opção de não usar, e "Nada a pagar" quando ele cobre tudo; confirmação: o ponto que o servidor somou ou o prêmio ganho, só com o pedido garantido |
 
-Cálculo de exibição (o servidor recalcula tudo no pedido): `total = subtotal + frete − cupom − prêmio − cashbackUsado`; pontos previstos sobre o total; cashback a ganhar sobre `subtotal − descontos` × `percentual`. Os templates agrupam esses itens num bloco **"Seus benefícios"** no pagamento (componente `Beneficios`).
+Cálculo de exibição (o servidor recalcula tudo no pedido): `total = (subtotal − cupom − prêmio − cashbackUsado, nunca abaixo de zero) + frete`; o ponto da fidelidade é um por pedido, sem conta sobre o total; cashback a ganhar sobre `subtotal − descontos` × `percentual`. Os templates agrupam esses itens num bloco **"Seus benefícios"** no pagamento (componente `Beneficios`).
 
 ### 5.7 Confirmação
 
 Na tela de pedido enviado (e em `/c/[token]/pedido/[id]`):
 - Pix pendente: título **"Falta só o Pix"**, ícone de relógio na cor da loja (não o check verde), copia e cola com botão Copiar e contador de expiração; a linha do tempo começa em "Aguardando o Pix".
-- Previsão de horário em destaque, linha do tempo do status, pontos a caminho (3.5), WhatsApp da loja como texto selecionável, **Fazer outro pedido**.
+- Previsão de horário em destaque, linha do tempo do status, o ponto deste pedido (3.5), WhatsApp da loja como texto selecionável, **Fazer outro pedido**.
 
 ## 6. Componentes comuns (`components/loja/checkout/`)
 
@@ -230,7 +230,7 @@ Na tela de pedido enviado (e em `/c/[token]/pedido/[id]`):
 | `CupomBox` | input + Aplicar + chips de `cuponsSugeridos` + mensagem; variante `sugerido` (cartão com o 1º cupom disponível + "Tenho outro código"); não renderiza sem cupom ativo |
 | `AvisoLoja` | aviso do topo da vitrine conforme 5.5 (só retirada / fechada) |
 | `Beneficios` | bloco "Seus benefícios": `CupomBox`, usar cashback, `ProgressoFidelidade`, cashback a ganhar (5.6) |
-| `ProgressoFidelidade` | barra com saldo atual + pontos deste pedido e o texto do prêmio |
+| `ProgressoFidelidade` | barra com o saldo atual + o ponto deste pedido e o texto do prêmio (hoje `ponto-no-fechamento.tsx`; o prêmio, `premio-no-fechamento.tsx`) |
 | `TipoRecebimento` | segmentado Entrega/Retirada/Local com o tempo de cada um |
 | `Endereco` | salvo (cartão com Trocar) ou novo: bairro (com taxa na opção) ou localização (raio) → rua → número → complemento |
 | `Quando` | agora/agendar, encomenda (min/max), **aviso do sinal** (valor, percentual e prazo de cancelamento), recorrência; sempre `datetime-local` nativo |

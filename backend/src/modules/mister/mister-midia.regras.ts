@@ -195,6 +195,9 @@ export type OQueViu = {
 const VISTO_DE_SAUDE: OQueViu = { resumo: 'um papel de saúde', descricao: 'papel de saúde (nada foi copiado)', financeiro: false, saude: true };
 /** Os papéis da loja com validade, pelo nome que o Graph dá ao documento (a leitura de reserva diz pelo TIPO). */
 const DE_PAPEL_DA_LOJA = /\b(alvara|licenca (sanitaria|de funcionamento|ambiental)|avcb|clcb|corpo de bombeiros|auto de vistoria|dedetizacao|controle de pragas|caixa d.?agua|extintor(es)?|pmoc|apolice|ecad)\b/;
+/** Só com o leitor de documentos ligado: o papel com prazo que não vence como um alvará. */
+const DE_PAPEL_DO_LEITOR =
+  /\b(auto de (infracao|multa|imposicao|penalidade)|multa|intimacao|notificacao (extrajudicial|(de|da|do) \w+)|contrato|convencao coletiva|acordo coletivo|limpeza da coifa)\b/;
 
 const normal = (t: unknown): string => String(t ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const textoDe = (v: unknown): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
@@ -235,7 +238,7 @@ function primeiraFrase(t: string, max: number): string {
  * de uma nota): é o que a pessoa quer que o Mister leia. Nunca o dado pessoal (`semDadoPessoal`: e-mail e sequência de 9
  * dígitos ou mais — telefone, CPF, CNPJ, conta, a linha digitável).
  */
-export function oQueOGraphViu(dados: unknown, comContas = false): OQueViu | null {
+export function oQueOGraphViu(dados: unknown, comContas = false, comLeitor = false): OQueViu | null {
   if (!dados || typeof dados !== 'object' || Array.isArray(dados)) return null;
   const d = dados as Record<string, unknown>;
   if (!Array.isArray(d.resultados)) return null;
@@ -250,7 +253,7 @@ export function oQueOGraphViu(dados: unknown, comContas = false): OQueViu | null
   for (const doc of docs.slice(0, 3)) {
     const capa = [textoDe(doc.tipo), textoDe(doc.titulo)].filter(Boolean).join(' · ');
     if (DE_FINANCEIRO.test(normal(capa)) || (comContas && DE_CONTAS.test(normal(capa)))) financeiro = true;
-    else if (DE_PAPEL_DA_LOJA.test(normal(capa))) papel = true;
+    else if (DE_PAPEL_DA_LOJA.test(normal(capa)) || (comLeitor && DE_PAPEL_DO_LEITOR.test(normal(capa)))) papel = true;
     const secoes = (Array.isArray(doc.secoes) ? (doc.secoes as unknown[]) : [])
       .map((s) => (s && typeof s === 'object' ? textoDe((s as Record<string, unknown>).texto) : ''))
       .filter(Boolean);
@@ -277,18 +280,22 @@ export function oQueOGraphViu(dados: unknown, comContas = false): OQueViu | null
 
 /**
  * As instruções da leitura de reserva (a IA da empresa). O formato é fixo: o código lê as três linhas. `comContas`: a conta de
- * consumo, a guia, o aviso de corte e o comprovante também têm nome (as contas a pagar conferidas, C3).
+ * consumo, a guia, o aviso de corte e o comprovante também têm nome (as contas a pagar conferidas, C3). `comLeitor`: o papel com prazo
+ * (auto, notificação, contrato, convenção) também é `papel`, mesmo pedindo pagamento: quem confere é o leitor de documentos.
  */
-export function instrucoesDaFotoDoMister(comContas = false): string {
+export function instrucoesDaFotoDoMister(comContas = false, comLeitor = false): string {
   const TIPOS = comContas ? 'boleto | nota | comprovante | papel | saude | outro' : 'boleto | nota | papel | saude | outro';
   const DE_PAGAR = comContas
     ? 'boleto bancário, conta de luz, água, gás, internet ou telefone, guia de imposto ou taxa e aviso de corte = boleto; comprovante de um pagamento, uma transferência ou um Pix JÁ feito = comprovante'
     : 'boleto bancário = boleto';
+  const DE_PAPEL = comLeitor
+    ? "papel da loja com validade ou prazo — alvará, licença, AVCB dos bombeiros, certificado de dedetização, de limpeza da caixa-d'água ou da coifa ou de recarga de extintores, apólice, contrato, convenção coletiva, e o auto de infração, a multa, a notificação ou a intimação que se diz de um órgão público, mesmo pedindo pagamento ou Pix — = papel"
+    : "documento da loja com validade — alvará, licença, AVCB dos bombeiros, certificado de dedetização, de limpeza da caixa-d'água ou de recarga de extintores, apólice, contrato — = papel";
   return [
     'Você descreve fotos e arquivos para o Mister, o administrador virtual de um restaurante. Quem mandou é o dono ou o gerente.',
     'Responda SÓ neste formato, em português, sem nada antes nem depois:',
     'RESUMO: <uma frase curta: o que é a imagem e o que ela mostra>',
-    `TIPO: ${TIPOS}   (${DE_PAGAR}; nota fiscal de fornecedor = nota; documento da loja com validade — alvará, licença, AVCB dos bombeiros, certificado de dedetização, de limpeza da caixa-d'água ou de recarga de extintores, apólice, contrato — = papel; exame, atestado, ASO, receita ou qualquer papel de saúde de uma pessoa = saude; o resto = outro)`,
+    `TIPO: ${TIPOS}   (${DE_PAGAR}; nota fiscal de fornecedor = nota; ${DE_PAPEL}; exame, atestado, ASO, receita ou qualquer papel de saúde de uma pessoa = saude; o resto = outro)`,
     'Se o TIPO for saude, não copie nada do papel: RESUMO: papel de saúde, e DESCRICAO vazia.',
     'DESCRICAO: <o que aparece e TODOS os textos e números legíveis, linha por linha e na ordem, sem resumir e sem inventar>',
     'Onde não der para ler com certeza, não chute: escreva [ilegível] no lugar, ou [dúvida: 2 ou 7] com as opções que você enxerga.',

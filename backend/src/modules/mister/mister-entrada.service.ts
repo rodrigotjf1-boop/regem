@@ -174,9 +174,19 @@ export type TratarDocumento = (quem: QuemMandou, midia: MidiaDoMister, wamid: st
  * O que a leitura da foto (versão 5, M5a) fez: `null` = não é com ela (desligada, outro tipo: segue como antes);
  * `'sem_graph'` = a empresa não tem o DMS Graph (segue como antes, e o "só leio texto" diz como ligar); `'tratada'` = já
  * respondeu (não conseguiu ver); a pergunta = o que a foto mostra, para a fila — `documento` = é boleto ou nota (os
- * documentos tentam primeiro; não tratando, vira a pergunta); `'parada'` = o leitor de fotos está parado.
+ * documentos tentam primeiro; não tratando, vira a pergunta); `'parada'` = o leitor de fotos está parado; `'respondida'` = era um
+ * papel da loja, e o leitor de documentos já respondeu com o cartão dele.
  */
-export type ResultadoDaMidia = null | 'sem_graph' | 'tratada' | 'parada' | { pergunta: string; documento: boolean };
+export type ResultadoDaMidia = null | 'sem_graph' | 'tratada' | 'respondida' | 'parada' | FotoLida;
+export interface FotoLida {
+  pergunta: string;
+  documento: boolean;
+  /**
+   * A conta de luz, água ou gás, com o leitor de documentos ligado. `true` = os documentos já trataram dela: sai também o consumo do mês.
+   * `false` = ninguém tratou: o leitor responde (`true`), diz o que perguntar no lugar (o texto) ou deixa seguir como foto (`false`).
+   */
+  depois?: (tratada: boolean) => Promise<boolean | string>;
+}
 /** Quem diz que as fotos estão paradas (`mister-fotos-paradas.service.ts`): uma vez por pessoa em cada parada, ou `sempre`. */
 export type DizerFotosParadas = (quem: Pick<QuemMandou, 'tenantId' | 'telefone'>, wamid: string | null, sempre?: boolean) => Promise<void>;
 export type TratarMidia = (quem: QuemMandou, midia: MidiaDoMister, wamid: string | null) => Promise<ResultadoDaMidia>;
@@ -897,7 +907,7 @@ export class MisterEntradaService {
     const quem: QuemMandou = { telefone: tel, tenantId: v.tenantId, colaboradorId: v.colaboradorId, unidadeId: v.unidadeId ?? null, nivel: v.nivel, nome: v.nome };
     // Versão 5, M5a: com a leitura de mídia ligada, a foto passa primeiro pelo DMS Graph (a IA da empresa de reserva). O
     // que ela mostra vira a pergunta; boleto ou nota tenta os documentos antes. Desligada ou outro tipo: como antes.
-    let daFoto: { pergunta: string; documento: boolean } | null = null;
+    let daFoto: FotoLida | null = null;
     let semGraph = false;
     // Versão 10, C5: o áudio pode ser o PIN falado — conferido pelo código ANTES da leitura da mídia, da fila e da IA.
     if (midia?.tipo === 'audio' && this.pinFalado) {
@@ -926,6 +936,7 @@ export class MisterEntradaService {
         return null;
       });
       if (r === 'tratada') return { desfecho: 'midia_nao_lida', tenantId: v.tenantId };
+      if (r === 'respondida') return { desfecho: 'documento', tenantId: v.tenantId };
       if (r === 'parada') return this.fotoParada(quem, wamid);
       if (r === 'sem_graph') semGraph = true;
       else if (r) daFoto = r;
@@ -946,11 +957,16 @@ export class MisterEntradaService {
         return false;
       });
       if (tratou === 'parada') return this.fotoParada(quem, wamid);
-      if (tratou) return { desfecho: 'documento', tenantId: v.tenantId };
+      if (tratou) {
+        await this.oPapelDepois(daFoto, true);
+        return { desfecho: 'documento', tenantId: v.tenantId };
+      }
     }
     // A foto lida vira a pergunta: não é comando (PARAR/VOLTAR) nem o texto que completa um documento.
     if (daFoto) {
-      const nova = await this.fila.enfileirar({ tenantId: v.tenantId, colaboradorId: v.colaboradorId, unidadeId: v.unidadeId ?? null, nivel: v.nivel, telefone: tel }, daFoto.pergunta, chave, wamid, cita);
+      const doLeitor = await this.oPapelDepois(daFoto, false);
+      if (doLeitor === true) return { desfecho: 'documento', tenantId: v.tenantId };
+      const nova = await this.fila.enfileirar({ tenantId: v.tenantId, colaboradorId: v.colaboradorId, unidadeId: v.unidadeId ?? null, nivel: v.nivel, telefone: tel }, doLeitor || daFoto.pergunta, chave, wamid, cita);
       return { desfecho: nova ? 'pergunta' : 'repetida', tenantId: v.tenantId };
     }
     const comando = await this.comandoDosAvisos(tel, v, texto, 'whatsapp');
@@ -977,6 +993,15 @@ export class MisterEntradaService {
     // H3 (mig 574): a resposta que CITA uma mensagem do Mister leva o id da citada — o agente busca o texto que foi mandado.
     const nova = await this.fila.enfileirar({ tenantId: v.tenantId, colaboradorId: v.colaboradorId, unidadeId: v.unidadeId ?? null, nivel: v.nivel, telefone: tel }, texto, chave, wamid, cita);
     return { desfecho: nova ? 'pergunta' : 'repetida', tenantId: v.tenantId };
+  }
+
+  /** A conta de consumo, depois dos documentos (`FotoLida.depois`). A falha não impede a resposta: a foto segue como foto. */
+  private async oPapelDepois(foto: FotoLida | null, tratada: boolean): Promise<boolean | string> {
+    if (!foto?.depois) return false;
+    return foto.depois(tratada).catch((err: any) => {
+      this.logger.error(`mister: a conta de consumo da foto não foi lida — ${String(err?.code ?? err?.name ?? 'erro')}`, err?.stack);
+      return false;
+    });
   }
 
   /** O leitor de fotos parado: a frase sai uma vez por pessoa em cada parada, e a mensagem fica marcada para a volta. */

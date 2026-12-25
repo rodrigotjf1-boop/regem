@@ -4895,6 +4895,16 @@ export function testesDoMisterComPostgres(): void {
         c180: { quem_cobra: 'Vigilância Sanitária', valor: 'R$ 1.250,00' },
         c181: { de_quem: 'Boa Vista' },
         c182: { fornecedor: 'Frios da Serra' },
+        // LD3: os papéis da loja. A correção do c192 leva o número que a pessoa disse; ao gerente, c189, o papel não vem, e vale o que a resposta diz.
+        c186: { papel: 'contrato do aluguel', loja: '' },
+        c187: { papel: 'contrato do aluguel', loja: '' },
+        c188: { acao: 'texto', papel: 'contrato do aluguel', loja: '', campo: '', partes: [] },
+        c189: { papel: 'contrato do aluguel', loja: '' },
+        c190: { papel: 'seguro', loja: '' },
+        c191: { papel: 'o papel que o Gabriel mandou', loja: '' },
+        c192: { acao: 'corrigir', papel: 'auto do Gabriel', loja: '', campo: 'prazo', partes: [{ parte: 'quantos', valor: '20' }] },
+        c193: { papel: 'conta de luz', loja: '' },
+        c194: { papel: 'convenção coletiva', loja: '' },
         // AG2, passo 5: os avisos da própria pessoa.
         c149: { acao: 'por_que', trecho: 'impressora' },
         c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },

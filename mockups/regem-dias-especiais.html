@@ -243,7 +243,7 @@ a{color:var(--info);text-underline-offset:2px}
     <button class="aba" data-aba="mister" aria-pressed="false">No Mister</button>
     <button class="aba" data-aba="notas" aria-pressed="false">Notas e decisões</button>
   </nav>
-  <span class="nota">Protótipo para aprovação · versão 1 (27/11/2026) · item 3 do plano das leituras do Mister para o atendente · dados inventados</span>
+  <span class="nota">Versão 1 (aprovada em 27/11/2026), com a loja de dois horários (25/12/2026) · item 3 do plano das leituras do Mister para o atendente · dados inventados</span>
 </header>
 <main id="conteudo">
 
@@ -260,6 +260,7 @@ a{color:var(--info);text-underline-offset:2px}
         <thead><tr><th>Onde</th><th>Hoje</th><th>Como fica</th></tr></thead>
         <tbody>
           <tr><td data-rot="Onde">Horário da loja</td><td data-rot="Hoje">Só por dia da semana, em Delivery › Configurações › Horários</td><td data-rot="Como fica">"Dias especiais" na mesma tela: fechada, outro horário ou horário normal confirmado, num dia ou num período (de 12/01 a 14/01)</td></tr>
+          <tr><td data-rot="Onde">Loja com um horário para o delivery e outro para a retirada <span class="selo info">25/12/2026</span></td><td data-rot="Hoje">A tela dizia só o normal do delivery: o dia especial salvo com o horário dele cortava a retirada, que ia até mais tarde, sem ninguém ver</td><td data-rot="Como fica">O normal dos dois, o aviso do que o dia muda em cada um, o selo "encurta a retirada" na lista e, para horas diferentes, um dia especial para cada</td></tr>
           <tr><td data-rot="Onde">Cardápio online</td><td data-rot="Hoje">Aberto pelo horário da semana, mesmo no Natal</td><td data-rot="Como fica">"Fechado hoje · Natal. Voltamos sábado, 26/12, às 18:00"; o aviso aparece 3 dias antes; no dia de outro horário, "hoje abrimos das 18:00 às 21:00"</td></tr>
           <tr><td data-rot="Onde">Pedido agendado</td><td data-rot="Hoje">As janelas saem do horário da semana: dá para agendar para o Natal com a loja fechada</td><td data-rot="Como fica">O dia fechado não oferece janela; o dia de outro horário, só as janelas dele</td></tr>
           <tr><td data-rot="Onde">Atendente do WhatsApp</td><td data-rot="Hoje">Recebe só o horário da semana: "abre no Natal?" vira "sexta abrimos às 18:00"</td><td data-rot="Como fica">Recebe os dias especiais dos próximos 30 dias e responde com a data e quando a loja volta</td></tr>
@@ -290,7 +291,7 @@ a{color:var(--info);text-underline-offset:2px}
       <p class="sub">Delivery › Configurações › Horários ganha os dias especiais, no modelo das listas de hoje (situações que filtram, ações na linha, editar em gaveta, excluir em diálogo). Quem pode mudar: quem já muda o horário da semana.</p>
     </div>
     <div class="ctls" role="group" aria-label="Qual tela ver">
-      Ver: <button class="ctl" data-tela="lista" aria-pressed="true">Horários</button><button class="ctl" data-tela="gaveta" aria-pressed="false">Dia especial (gaveta)</button><button class="ctl" data-tela="agendados" aria-pressed="false">Agendados no dia</button><button class="ctl" data-tela="excluir" aria-pressed="false">Excluir</button><button class="ctl" data-tela="vazio" aria-pressed="false">Sem dias especiais</button>
+      Ver: <button class="ctl" data-tela="lista" aria-pressed="true">Horários</button><button class="ctl" data-tela="gaveta" aria-pressed="false">Dia especial (gaveta)</button><button class="ctl" data-tela="agendados" aria-pressed="false">Agendados no dia</button><button class="ctl" data-tela="excluir" aria-pressed="false">Excluir</button><button class="ctl" data-tela="vazio" aria-pressed="false">Sem dias especiais</button><button class="ctl" data-tela="dois" aria-pressed="false">Dois horários</button><button class="ctl" data-tela="dois-gaveta" aria-pressed="false">Dois horários (gaveta)</button>
     </div>
     <div class="app">
       <aside class="lado" aria-label="Menu do app"><div class="marca">Regem</div><ul><li>Painel</li><li>Estoque</li><li class="atual">Delivery</li><li>Financeiro</li><li>Mister</li><li>Configurações</li></ul></aside>
@@ -397,6 +398,59 @@ a{color:var(--info);text-underline-offset:2px}
             <div class="vazio"><b>Nenhum dia especial</b>A loja segue o horário da semana todos os dias. Os próximos feriados aparecem aqui 60 dias antes para você dizer como a loja fica.<br><button class="btn" data-ir="gaveta">Adicionar dia especial</button></div>
           </div>
 
+          <!-- 25/12/2026: a loja com um horário para o delivery e outro para a retirada — a lista -->
+          <div data-t="dois" hidden>
+            <h2 style="margin-bottom:6px">Horário da semana</h2>
+            <p class="sub peq">Um horário para o delivery e outro para a retirada ("Mesmo horário para delivery e retirada/consumo no local" desmarcado).</p>
+            <div class="semana" aria-label="Horário da semana, do delivery e da retirada">
+              <div><span>Sexta e sábado · delivery</span><b>18:00–00:00</b></div>
+              <div><span>Sexta e sábado · retirada</span><b>18:00–02:00</b></div>
+              <div><span>Os outros dias · delivery</span><b>18:00–23:00</b></div>
+              <div><span>Os outros dias · retirada</span><b>18:00–02:00</b></div>
+            </div>
+            <div class="bloco-dias">
+              <div class="lista-cab"><h2>Dias especiais <span class="mono">3</span></h2><button class="btn pri" data-ir="dois-gaveta">＋ Adicionar dia especial</button></div>
+              <div class="linhas">
+                <div class="linha"><div><div class="t">Quinta, 24/12 · Véspera de Natal</div><div class="d">Das 18:00 às 21:00 · o normal é das 18:00 às 23:00 no delivery e das 18:00 às 02:00 na retirada · delivery e retirada</div><div class="meta"><span class="selo warn">outro horário</span></div></div><div class="ac"><button class="btn peq" data-ir="dois-gaveta">Editar</button><button class="btn peq perigo">Excluir</button></div></div>
+                <div class="linha"><div><div class="t">Sexta, 25/12 · Natal</div><div class="d">Das 18:00 às 00:00 do dia seguinte · o normal é das 18:00 às 00:00 no delivery e das 18:00 às 02:00 na retirada · delivery e retirada</div><div class="meta"><span class="selo warn">outro horário</span><span class="selo warn">encurta a retirada</span></div></div><div class="ac"><button class="btn peq" data-ir="dois-gaveta">Editar</button><button class="btn peq perigo">Excluir</button></div></div>
+                <div class="linha"><div><div class="t">Quarta, 30/12 · Obra no balcão</div><div class="d">Fechada o dia todo · só a retirada</div><div class="meta"><span class="selo crit">fechada</span></div></div><div class="ac"><button class="btn peq" data-ir="dois-gaveta">Editar</button><button class="btn peq perigo">Excluir</button></div></div>
+              </div>
+              <p class="sub peq" style="margin-top:10px">O selo "encurta a retirada" (ou "encurta o delivery") aparece quando o outro horário tira hora de só um dos dois: é o sinal de que alguém pode ter salvado sem ver. O dia que muda os dois (o de quinta) não leva o selo.</p>
+            </div>
+          </div>
+
+          <!-- 25/12/2026: a gaveta da loja com dois horários -->
+          <div data-t="dois-gaveta" hidden>
+            <div class="gaveta-falsa" role="dialog" aria-labelledby="g2-tit">
+              <div class="gaveta-cab"><div><h2 id="g2-tit">Dia especial</h2><span class="sub peq">Sexta, 25/12 · Natal</span></div><button class="fechar" aria-label="Fechar" data-ir="dois">×</button></div>
+              <div class="gaveta-corpo">
+                <div class="dois">
+                  <div class="campo"><label for="g2-dia">Dia</label><input id="g2-dia" type="date" value="2026-12-25"></div>
+                  <div class="campo"><label for="g2-ate">Até (para um período)</label><input id="g2-ate" type="date"><span class="ajuda">Vazio = só este dia.</span></div>
+                </div>
+                <div class="campo"><label for="g2-nome">Nome que o cliente vê</label><input id="g2-nome" type="text" value="Natal" maxlength="40"></div>
+                <fieldset class="opcoes">
+                  <legend>Como a loja fica</legend>
+                  <label class="opcao"><input type="radio" name="g2-como"><span><b>Fechada o dia todo</b><small>O cardápio não aceita pedido nesse dia e o agendado não oferece horário.</small></span></label>
+                  <label class="opcao"><input type="radio" name="g2-como" checked><span><b>Outro horário</b><small>O normal de sexta é das 18:00 às 00:00 no delivery e das 18:00 às 02:00 na retirada.</small>
+                    <span class="horas"><span class="campo"><label for="g2-abre">Abre</label><input id="g2-abre" type="time" value="18:00"></span><span class="campo"><label for="g2-fecha">Fecha</label><input id="g2-fecha" type="time" value="00:00"></span></span></span></label>
+                  <div class="faixa warn" style="margin:0" role="status"><b>Nesse dia, a retirada fecha às 00:00 (o normal é 02:00).</b> O delivery não muda. Se a loja abre como sempre, marque "Horário normal".</div>
+                  <label class="opcao"><input type="radio" name="g2-como"><span><b>Horário normal</b><small>Só confirma: nesse dia vale o horário da semana, e o Regem para de perguntar sobre o feriado.</small></span></label>
+                </fieldset>
+                <fieldset class="opcoes">
+                  <legend>Vale para</legend>
+                  <label class="opcao"><input type="radio" name="g2-vale" checked><span><b>Delivery e retirada</b></span></label>
+                  <label class="opcao"><input type="radio" name="g2-vale"><span><b>Só o delivery</b></span></label>
+                  <label class="opcao"><input type="radio" name="g2-vale"><span><b>Só a retirada</b></span></label>
+                  <span class="sub peq">Horas diferentes para cada um? Salve um dia especial para o delivery e outro para a retirada.</span>
+                </fieldset>
+                <div class="previa"><div><b>O cliente vê no cardápio, no dia</b>Hoje abrimos das 18:00 às 00:00 do dia seguinte · Horário especial de Natal.</div></div>
+              </div>
+              <div class="gaveta-rod"><button class="btn perigo esq">Excluir dia</button><button class="btn" data-ir="dois">Cancelar</button><button class="btn pri" data-ir="dois">Salvar dia</button></div>
+            </div>
+            <p class="sub peq" style="margin-top:10px">A gaveta abre com o horário do delivery já preenchido, como sempre. O aviso aparece na hora, porque salvar assim fecha a retirada mais cedo. Com "Só o delivery" ou "Só a retirada" ele some: a pessoa já escolheu.</p>
+          </div>
+
         </div>
       </div>
     </div>
@@ -413,7 +467,7 @@ a{color:var(--info);text-underline-offset:2px}
     </div>
 
     <h2 class="secao">No cardápio</h2>
-    <p class="secao-sub">Os quatro momentos do Natal e do dia de outro horário.</p>
+    <p class="secao-sub">Os momentos do Natal e do dia de outro horário e, no fim, a loja com um horário para o delivery e outro para a retirada.</p>
     <div class="celulares">
       <div class="caso">
         <h3>Três dias antes</h3>
@@ -458,6 +512,24 @@ a{color:var(--info);text-underline-offset:2px}
             <div class="janelas"><span>18:30</span><span>18:45</span><span>19:00</span><span>…</span><span>20:30</span><span>20:45</span></div>
           </div></div>
       </div>
+      <div class="caso">
+        <h3>Só a entrega fechada</h3>
+        <p class="sub">Sexta, 25/12, 17:10. A retirada ainda abre hoje: nunca "Fechado hoje".</p>
+        <div class="tel"><div class="tel-capa"><span class="logo">MB</span><span><b>Mister Burger</b><span>Fechada agora · retirada às 18:00</span></span></div>
+          <div class="tel-corpo">
+            <div class="estado-loja fech"><b>Hoje sem entrega · Natal</b>A retirada abre às 18:00. A entrega volta sáb às 18:00.</div>
+            <div class="prod"><span><b>X-Bacon da casa</b><span>Pão brioche, 160 g, bacon e cheddar</span><br><span class="mono">R$ 32,90</span></span><i aria-hidden="true"></i></div>
+          </div></div>
+      </div>
+      <div class="caso">
+        <h3>Um horário para cada</h3>
+        <p class="sub">Quinta, 24/12, 19:20. Um dia especial para o delivery e outro para a retirada.</p>
+        <div class="tel"><div class="tel-capa"><span class="logo">MB</span><span><b>Mister Burger</b><span>Aberta até 21:00</span></span></div>
+          <div class="tel-corpo">
+            <div class="estado-loja esp"><b>Hoje entregamos das 18:00 às 21:00</b>A retirada é das 18:00 às 23:00. Horário especial de Véspera de Natal.</div>
+            <div class="prod"><span><b>X-Bacon da casa</b><span>Pão brioche, 160 g, bacon e cheddar</span><br><span class="mono">R$ 32,90</span></span><i aria-hidden="true"></i></div>
+          </div></div>
+      </div>
     </div>
 
     <h2 class="secao">No WhatsApp, com o atendente</h2>
@@ -499,6 +571,15 @@ a{color:var(--info);text-underline-offset:2px}
             <div class="bolha dele">Na quarta, 20/01, abrimos das 18:00 às 23:00 😊<span class="hora">19:48</span></div>
           </div></div>
       </div>
+      <div class="caso">
+        <h3>Só a entrega fechada</h3>
+        <p class="sub">Quem quer retirar não é mandado embora.</p>
+        <div class="cel"><div class="cel-topo"><span class="foto">MB</span><span><b>Mister Burger</b><span>conta comercial</span></span></div>
+          <div class="conv">
+            <div class="bolha meu">hj da pra buscar ai?<span class="hora">17:12</span></div>
+            <div class="bolha dele">Dá sim 😊 Hoje não temos entrega, por ser Natal, mas a retirada na loja abre às 18:00.<span class="hora">17:12</span></div>
+          </div></div>
+      </div>
     </div>
   </div>
 </section>
@@ -526,7 +607,7 @@ a{color:var(--info);text-underline-offset:2px}
       </div>
       <div class="caso">
         <h3>Pela conversa</h3>
-        <p class="sub">A pessoa diz do jeito dela; o Mister mostra o que vai gravar.</p>
+        <p class="sub">A pessoa diz do jeito dela; o Mister mostra o que vai gravar, sempre com o "vale para".</p>
         <div class="cel"><div class="cel-topo"><span class="foto">M</span><span><b>Mister</b><span>Mister Burger</span></span></div>
           <div class="conv">
             <div class="bolha meu">dia 31 a gente fecha às 21h<span class="hora">11:20</span></div>
@@ -615,6 +696,19 @@ a{color:var(--info);text-underline-offset:2px}
         <li>Não grava nada (o feriado continuaria aparecendo).</li></ol></div>
     </div>
 
+    <div class="cartao">
+      <h2>25/12/2026 · A loja com um horário para o delivery e outro para a retirada</h2>
+      <p>No Natal, a loja-piloto tinha salvado "outro horário" com as horas do delivery, valendo para os dois. A retirada vai até mais tarde, e o dia especial a fecharia junto com a entrega. Nenhuma tela dizia isso.</p>
+      <ul class="lista-ok">
+        <li><b>O normal do dia sai com os dois horários</b> quando eles são diferentes: na lista, na gaveta, no excluir, na faixa do feriado e na pergunta do Mister.</li>
+        <li><b>A gaveta diz o que o dia muda em cada um</b>, na hora, e a saída quando só um muda ("Horário normal").</li>
+        <li><b>O dia que já estava salvo não muda sozinho</b>: ganha o selo "encurta a retirada" na lista, e quem decide é a loja.</li>
+        <li><b>O dia especial de só um dos dois diz qual é</b>, no cardápio, no aviso de 3 dias antes e no atendente: "Hoje sem entrega", nunca "Fechado hoje", com a retirada abrindo.</li>
+        <li><b>No Mister</b>, o "Vou fazer" do dia especial novo diz sempre para quem vale: "Vale para: delivery e retirada".</li>
+      </ul>
+      <p class="sub peq">Sem migration e sem ajuste novo. A loja com um horário só para tudo não vê diferença.</p>
+    </div>
+
     <div class="dois-lados">
       <div class="cartao">
         <h2>O que não muda</h2>
@@ -651,6 +745,8 @@ a{color:var(--info);text-underline-offset:2px}
   const mostrar = (t) => {
     telas.forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.tela === t)));
     document.querySelectorAll('[data-t]').forEach((d) => { d.hidden = d.dataset.t !== t; });
+    // Nas telas da loja com dois horários o Natal já está respondido: a faixa do topo não aparece.
+    document.querySelector('.faixa-tela').hidden = t.startsWith('dois');
   };
   telas.forEach((b) => b.addEventListener('click', () => mostrar(b.dataset.tela)));
   document.querySelectorAll('[data-ir]').forEach((b) => b.addEventListener('click', () => mostrar(b.dataset.ir)));

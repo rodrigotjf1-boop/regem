@@ -5,6 +5,7 @@
 // Calendário de eventos, `evento_loja` tipo feriado_municipal). Um feriado sai da lista quando a loja responde: qualquer dia
 // especial que cobre a data — "Horário normal" também conta (decisão 9: grava a resposta e ninguém é perguntado de novo).
 // Sem resposta, vale o horário da semana (decisão 3). Funções puras: testáveis sem banco.
+import { aberturasDoDia, type Abertura } from '../../common/horario-da-data';
 
 export type OrigemDoFeriado = 'escala' | 'calendario' | 'lei' | 'ponto_facultativo';
 
@@ -17,9 +18,32 @@ export type FeriadoSugerido = {
 };
 
 export type FeriadoSemResposta = FeriadoSugerido & {
-  /** O horário da semana daquele dia (o que vale até alguém responder): "18:00 às 00:00", ou `null` (fechada). */
+  /**
+   * O horário da semana daquele dia (o que vale até alguém responder): "18:00 às 00:00", os dois quando o delivery e a retirada
+   * têm horários diferentes ("19:00 às 23:00 no delivery e 19:00 às 01:00 na retirada"), ou `null` (fechada).
+   */
   normal: string | null;
 };
+
+/** Os horários da semana como o cadastro guarda: um só, ou um para o delivery e outro para a retirada (`horarioUnico` falso). */
+export type SemanaDaLoja = { horarios?: readonly unknown[] | null; horariosRetirada?: readonly unknown[] | null; horarioUnico?: boolean | null };
+
+const emTexto = (a: Abertura[] | 'dia_inteiro'): string | null =>
+  a === 'dia_inteiro' ? 'o dia inteiro' : a.length ? a.map((x) => `${x.abre} às ${x.fecha}`).join(' e ') : null;
+
+/**
+ * O normal do dia no feriado sem resposta. Dizia só o horário do delivery: a loja com a retirada até mais tarde respondia
+ * "outro horário" com ele e cortava a retirada (ERR-1980).
+ */
+export function normalDaSemana(s: SemanaDaLoja, data: string): string | null {
+  const entrega = emTexto(aberturasDoDia(s.horarios, [], data));
+  // A mesma escolha do cardápio (`horariosDoTipo`): sem o horário separado, a retirada segue o do delivery.
+  const retirada = s.horarioUnico === false ? emTexto(aberturasDoDia(s.horariosRetirada, [], data)) : entrega;
+  if (entrega === retirada) return entrega;
+  if (!retirada) return `${entrega} no delivery, sem retirada`;
+  if (!entrega) return `${retirada} na retirada, sem delivery`;
+  return `${entrega} no delivery e ${retirada} na retirada`;
+}
 
 /** O que já responde por uma data: um dia especial (qualquer como-fica) ou a chave do feriado gravada nele. */
 export type RespostaDaLoja = { data: string; dataFim: string | null; feriadoChave: string | null };

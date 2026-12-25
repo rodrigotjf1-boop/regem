@@ -6,6 +6,7 @@ import {
   Param,
   Post,
   Query,
+  Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
@@ -23,6 +24,8 @@ import { PontoService } from './ponto.service';
 import { MarcarPontoDto } from './dto/marcar-ponto.dto';
 import { IncluirMarcacaoDto } from './dto/incluir-marcacao.dto';
 import { CriarAjusteDto } from './dto/criar-ajuste.dto';
+import { recusarFotoDoAtestado } from './afastamento';
+import { idDoAutor } from '../../common/autor-da-acao';
 import { hojeISO } from '../../common/data';
 
 const GESTOR = ['presidente', 'gerente', 'supervisao'];
@@ -103,7 +106,7 @@ export class PontoController {
     return this.service.pessoas(user.tenantId, data ?? hojeISO(), atual);
   }
 
-  // Gestão de ponto: incluir marcação esquecida (permissão ponto.criar).
+  // Gestão de ponto: incluir marcação esquecida (permissão ponto.criar), de quem está ao alcance da loja em uso.
   @Post('marcacao-manual')
   @RequirePerm('ponto', 'criar')
   incluirMarcacao(
@@ -113,22 +116,30 @@ export class PontoController {
   ) {
     return this.service.incluirMarcacao(
       user.tenantId,
-      user.colaboradorId,
+      idDoAutor(user),
       user.categoria,
       dto,
       atual,
     );
   }
 
-  // Gestão de ponto: ajuste (desconsideração / abono / atestado / justificativa).
+  // Gestão de ponto: ajuste (desconsideração / abono / atestado / justificativa), de quem está ao alcance da loja em uso. A foto
+  // do atestado não entra mais (LD-9): o pipe da API descartaria o campo calado, por isso o corpo cru é conferido aqui.
   @Post('ajuste')
   @RequirePerm('ponto', 'editar')
-  criarAjuste(@CurrentUser() user: AuthUser, @Body() dto: CriarAjusteDto) {
+  criarAjuste(
+    @CurrentUser() user: AuthUser,
+    @UnidadeAtual() atual: string | null,
+    @Body() dto: CriarAjusteDto,
+    @Req() req: { body?: unknown },
+  ) {
+    recusarFotoDoAtestado(req.body);
     return this.service.criarAjuste(
       user.tenantId,
-      user.colaboradorId,
+      idDoAutor(user),
       user.categoria,
       dto,
+      atual,
     );
   }
 

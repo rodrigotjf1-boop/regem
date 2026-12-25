@@ -22,6 +22,33 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **A marcação que a gestão lança segue a régua do ajuste do ponto (25/12; ERR-1987) — depois do `.exe` 1.30.23; vale na nuvem com
+  o deploy do merge.** Em "Incluir marcação" (Pessoas › Gerenciamento de ponto), a pessoa é a da loja em uso ou quem trabalhou nela
+  naquele dia, e a loja informada é da empresa; quem bate o ponto por outra pessoa segue podendo ser de outra filial. Sem migration.
+  **O `.zip` acrescenta, no servidor da loja:** a mesma conferência. Sem `.exe` e sem APK.
+- **O leitor de documentos, fases LD1 a LD4 (25/12; mig 617, só nuvem; ERR-1947, ERR-1948, ERR-1953 e ERR-1963) — depois do `.exe`
+  1.30.23; vale na nuvem com o deploy do merge, desligado até `LEITOR_DE_PAPEIS=1` no serviço `regem-api`. ⚠️ Pede `.exe`: as seis
+  tabelas novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21).** O papel lido em campos com a página, as datas dele em
+  Vencimentos, a caixa do presidente, os avisos e as conversas do Mister só existem na nuvem e só com a chave; o dono liga depois do
+  teste com 5 papéis de cada tipo (LD-12). **Já valem com o deploy, sem a chave:** "Anotar um afastamento" em Pessoas (quem, o primeiro
+  dia e quantos dias; sem o papel e sem o motivo) e o ajuste do ponto sem a foto do atestado, com a pessoa conferida na empresa e na
+  loja. **O `.zip` acrescenta, no servidor da loja:** o mesmo ajuste do ponto. O afastamento se anota na nuvem (a tela de lá diz isso), e
+  o abono dele desce pelo sync de sempre. Sem APK.
+- **O prêmio da fidelidade dito e cobrado como o plano dá (25/12; sem migration; ERR-1977 a ERR-1979) — depois do `.exe` 1.30.23; vale
+  na nuvem com o deploy do merge.** O plano de 100% em produtos passa a ser "1 trio à sua escolha, por nossa conta" no cardápio e no
+  atendente, com a lista para escolher, e a conta tira UM: o mais caro dos marcados, com os adicionais pagos cobrados (antes zerava
+  todos). O fechamento diz o ponto que o pedido soma, 1 por pedido, e o pedido que o prêmio cobriu inteiro entra sem pedir Pix. O
+  cardápio, o atendente e a pontuação são sempre da nuvem. Só `backend/` e `frontend/`. **O `.zip` acrescenta**, em Delivery ›
+  Configurações › Plano de fidelidade do servidor da loja, o prêmio em palavras e a recusa do plano sem valor, acima de 100% ou sem
+  produto. Sem `.exe`, sem APK. Junto, duas correções do atendente, só da nuvem: o link certo para quem pergunta pelo pedido (ERR-1984) e
+  a hora da entrega no agendado do iFood (ERR-1985).
+
+- **O dia especial na loja com um horário para o delivery e outro para a retirada (25/12; sem migration; ERR-1980 e ERR-1981) —
+  depois do `.exe` 1.30.23; vale na nuvem com o deploy do merge.** Delivery › Configurações › Horários mostra o normal dos dois, avisa o
+  que o "outro horário" tira de cada um e marca na lista o dia já salvo que "encurta a retirada". No cardápio e no atendente, que são
+  sempre da nuvem, o dia especial só da entrega deixa de sair como "Fechado hoje". Só `backend/` e `frontend/`. **O `.zip`
+  acrescenta** a mesma tela no servidor da loja; até lá, a dele diz só o normal do delivery. Sem `.exe`, sem APK.
+
 - **O app do entregador sem as opções trabalhistas, e o km das saídas só com a Contratação ligada (25/12; sem migration; ERR-1976) —
   depois do `.exe` 1.30.23; o km vale na nuvem com o deploy do merge. NÃO pede `.zip` nem `.exe`.** Decisão do dono: o recurso
   ainda não foi liberado para uso. A tela do MEI prestador fica fora do app gerado (`app-entregador/lib/recursos.dart`), no

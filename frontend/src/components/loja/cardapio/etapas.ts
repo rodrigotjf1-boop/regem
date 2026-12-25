@@ -77,6 +77,8 @@ export type EstadoFalta = {
   tipoDisponivel: boolean;
   pagamentos: string[];
   formasCartao: string[];
+  /** Nada a pagar (o prêmio da fidelidade cobriu o pedido — ERR-1978): a forma de pagamento não é pedida. */
+  nadaAPagar?: boolean;
 };
 
 const umaCasa = (n: number) => (Math.round(n * 10) / 10).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
@@ -177,8 +179,10 @@ function faltaEntrega(s: EstadoFalta): Falta {
 
 function faltaPagamento(s: EstadoFalta): Falta {
   const c = s.chk;
-  if (!s.isIndustria && s.pagamentos.length > 0 && !c.forma) return { campo: 'forma', mensagem: 'Escolha como vai pagar' };
-  if (c.forma === 'cartao' && s.formasCartao.length > 0 && !c.bandeira) return { campo: 'bandeira', mensagem: 'Escolha o cartão' };
+  if (!s.nadaAPagar) {
+    if (!s.isIndustria && s.pagamentos.length > 0 && !c.forma) return { campo: 'forma', mensagem: 'Escolha como vai pagar' };
+    if (c.forma === 'cartao' && s.formasCartao.length > 0 && !c.bandeira) return { campo: 'bandeira', mensagem: 'Escolha o cartão' };
+  }
   // O CNPJ com letras (alfanumérico) que confere: a nota fiscal ainda não sai com ele — o servidor recusa pela mesma regra
   // (`cnpjComLetras`) e com o mesmo motivo. Letra que não forma esse CNPJ segue para a conferência dos números, como lá.
   if (c.cupomFiscal && cnpjComLetras(String(c.cpf ?? ''))) return { campo: 'cpf', mensagem: 'A nota ainda não sai com CNPJ com letras: informe o CPF' };

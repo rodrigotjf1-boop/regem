@@ -4437,6 +4437,15 @@ const SO_NUVEM = new Set([
   'nota_compra_evento',
   'nota_compra_ciencia',
   'fiscal_certificado_uso',
+  // Leitor de documentos (fase LD1, mig 617): a ficha e as datas de cada papel, a caixa do presidente, o consumo por mês, os
+  // ajustes da leitura e o afastamento anotado. Só a nuvem grava e lê (LD-13). O abono dos dias escalados desce ao servidor da
+  // loja pelo `ponto_ajuste`, como os de sempre.
+  'vencimento_ficha',
+  'vencimento_data',
+  'vencimento_mandado',
+  'vencimento_consumo',
+  'vencimento_leitura_ajuste',
+  'ponto_afastamento',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que

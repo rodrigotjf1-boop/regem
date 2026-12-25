@@ -7,6 +7,7 @@ import {
   especiaisDoTipo,
   especialDaData,
   somarDias,
+  type ConjuntoEspecial,
   type DiaEspecialDoHorario,
   type FuncionamentoEspecial,
 } from '../../common/horario-da-data';
@@ -86,20 +87,51 @@ export const diaPorExtenso = (dia: string) => `${NOME_LONGO[diaDaSemanaDe(dia)]}
 /** "das 18:00 às 21:00" (o que vira a meia-noite: "das 18:00 às 02:00 do dia seguinte"). */
 export const faixaDeHoras = (abre: string, fecha: string) => `das ${abre} às ${fecha}${fecha <= abre ? ' do dia seguinte' : ''}`;
 
+/** O que muda no dia, dito ao cliente. O dia especial de um horário só diz qual: a loja que só não entrega não está fechada. */
+function oQueMuda(e: DiaEspecialDoHorario): string {
+  const horas = e.funcionamento === 'fechada' ? null : faixaDeHoras(String(e.abre), String(e.fecha));
+  if (e.conjunto === 'entrega') return horas ? `entregaremos ${horas}` : 'não teremos entrega';
+  if (e.conjunto === 'retirada') return horas ? `a retirada na loja será ${horas}` : 'não teremos retirada na loja';
+  return horas ? `abriremos ${horas}` : 'estaremos fechados';
+}
+
 /**
  * O aviso ao cliente sobre um dia especial que vem aí (decisão 6: 3 dias antes): "Sexta, 25/12, estaremos fechados
  * (Natal)." ou "Quinta, 24/12, abriremos das 18:00 às 21:00 (Véspera de Natal)." O período: "De 12/01 a 14/01, estaremos
- * fechados (Reforma da cozinha)."
+ * fechados (Reforma da cozinha)." `outro` = o da retirada na mesma data, quando a loja salvou um para cada: "Sexta, 25/12,
+ * não teremos entrega e a retirada na loja será das 18:00 às 21:00 (Natal)."
  */
-export function textoDoAviso(e: DiaEspecialDoHorario): string {
+export function textoDoAviso(e: DiaEspecialDoHorario, outro: DiaEspecialDoHorario | null = null): string {
   const quando = e.dataFim && e.dataFim !== e.data ? `De ${diaCurto(e.data)} a ${diaCurto(e.dataFim)}` : diaPorExtenso(e.data);
-  if (e.funcionamento === 'fechada') return `${quando}, estaremos fechados (${e.nome}).`;
-  return `${quando}, abriremos ${faixaDeHoras(String(e.abre), String(e.fecha))} (${e.nome}).`;
+  return `${quando}, ${[e, outro].filter((x) => !!x).map((x) => oQueMuda(x!)).join(' e ')} (${e.nome}).`;
 }
 
+const mesmoEfeito = (a: DiaEspecialDoHorario, b: DiaEspecialDoHorario) =>
+  a.funcionamento === b.funcionamento && (a.funcionamento === 'fechada' || (a.abre === b.abre && a.fecha === b.fecha));
+
+/**
+ * O dia especial como o cliente o vê, a partir do da entrega e do da retirada da mesma data: um só para os dois (ou dois
+ * iguais) vale para a loja toda; diferentes, o da entrega vai na frente e o da retirada junto; só um, o dele.
+ */
+function juntos(entrega: DiaEspecialDoHorario | null, retirada: DiaEspecialDoHorario | null): { e: DiaEspecialDoHorario; outro: DiaEspecialDoHorario | null } | null {
+  if (entrega && retirada) {
+    if (mesmoEfeito(entrega, retirada)) return { e: { ...entrega, conjunto: 'todos' }, outro: null };
+    return { e: { ...entrega, conjunto: 'entrega' }, outro: { ...retirada, conjunto: 'retirada' } };
+  }
+  const e = entrega ?? retirada;
+  return e ? { e, outro: null } : null;
+}
+
+/** O que a loja oferece: o dia especial da entrega numa loja que só entrega é o da loja toda. */
+export type OQueALojaOferece = { entrega: boolean; retirada: boolean };
+type DiaEspecialDeHoje = { nome: string; funcionamento: FuncionamentoEspecial; abre: string | null; fecha: string | null };
+
 export type SituacaoDosDiasEspeciais = {
-  /** O dia especial de hoje (o da entrega, ou o da empresa toda). */
-  hoje: { nome: string; funcionamento: FuncionamentoEspecial; abre: string | null; fecha: string | null } | null;
+  /**
+   * O dia especial de hoje e a que horário ele vale: a loja toda (`todos`), só a entrega ou só a retirada. `retirada` = o dela,
+   * quando a loja salvou um para cada na mesma data.
+   */
+  hoje: (DiaEspecialDeHoje & { conjunto: ConjuntoEspecial; retirada?: DiaEspecialDeHoje }) | null;
   /** O aviso dos próximos `DIAS_DO_AVISO` dias (o primeiro com o aviso ligado), já com o texto. */
   aviso: { data: string; nome: string; texto: string } | null;
   /** Os próximos 30 dias, para o atendente e o "Para quando?". O "horário normal" não entra: não muda nada para o cliente. */
@@ -107,20 +139,49 @@ export type SituacaoDosDiasEspeciais = {
 };
 
 /** O que o cardápio público e o atendente recebem dos dias especiais da loja. */
-export function situacaoDosDiasEspeciais(especiais: readonly DiaEspecialDoHorario[], agora: Date = new Date()): SituacaoDosDiasEspeciais {
+export function situacaoDosDiasEspeciais(
+  especiais: readonly DiaEspecialDoHorario[],
+  agora: Date = new Date(),
+  oferece: OQueALojaOferece = { entrega: true, retirada: true },
+): SituacaoDosDiasEspeciais {
   const { dia } = agoraEmSaoPaulo(agora);
-  const valem = especiais.filter((e) => e.funcionamento !== 'normal');
-  const hojeE = especialDaData(especiaisDoTipo(valem, 'entrega'), dia) ?? especialDaData(valem, dia);
+  // A loja de um jeito só (só entrega, ou só retirada): o dia especial desse jeito é o da loja toda ("Fechado hoje"), e o do
+  // jeito que ela não oferece não muda nada para o cliente.
+  const deUmSo = oferece.entrega !== oferece.retirada ? (oferece.entrega ? 'entrega' : 'retirada') : null;
+  const valem = especiais
+    .filter((e) => e.funcionamento !== 'normal' && (!deUmSo || e.conjunto === 'todos' || e.conjunto === deUmSo))
+    .map((e) => (deUmSo ? { ...e, conjunto: 'todos' as const } : e));
+  const daEntrega = especiaisDoTipo(valem, 'entrega');
+  const daRetirada = especiaisDoTipo(valem, 'retirada');
+  const campos = (e: DiaEspecialDoHorario): DiaEspecialDeHoje => ({ nome: e.nome, funcionamento: e.funcionamento, abre: e.abre, fecha: e.fecha });
+  const hoje = juntos(especialDaData(daEntrega, dia), especialDaData(daRetirada, dia));
   const limite = somarDias(dia, DIAS_DO_AVISO);
-  const avisoE = valem.find((e) => e.avisoAntes !== false && e.data > dia && e.data <= limite) ?? null;
+  const comAviso = valem.filter((e) => e.avisoAntes !== false && e.data > dia && e.data <= limite);
+  const primeiro = comAviso[0] ?? null;
+  // Um para cada na mesma data (e período): um aviso só, com os dois.
+  const doPar = (c: 'entrega' | 'retirada') =>
+    comAviso.find((e) => e.data === primeiro!.data && e.dataFim === primeiro!.dataFim && (e.conjunto === 'todos' || e.conjunto === c)) ?? null;
+  const aviso = primeiro ? juntos(doPar('entrega'), doPar('retirada')) : null;
   const ate30 = somarDias(dia, 30);
   return {
-    hoje: hojeE ? { nome: hojeE.nome, funcionamento: hojeE.funcionamento, abre: hojeE.abre, fecha: hojeE.fecha } : null,
-    aviso: avisoE ? { data: avisoE.data, nome: avisoE.nome, texto: textoDoAviso(avisoE) } : null,
+    hoje: hoje ? { ...campos(hoje.e), conjunto: hoje.e.conjunto, ...(hoje.outro ? { retirada: campos(hoje.outro) } : {}) } : null,
+    aviso: aviso ? { data: aviso.e.data, nome: aviso.e.nome, texto: textoDoAviso(aviso.e, aviso.outro) } : null,
     proximos: valem
       .filter((e) => (e.dataFim ?? e.data) >= dia && e.data <= ate30)
       .map((e) => ({ data: e.data, dataFim: e.dataFim, nome: e.nome, funcionamento: e.funcionamento, abre: e.abre, fecha: e.fecha, conjunto: e.conjunto })),
   };
+}
+
+/**
+ * O dia especial de HOJE para o atendente: a loja toda ("a loja não abre hoje") ou só um dos horários ("hoje não há entrega; a
+ * retirada segue o horário dela") — sem isso, ele dizia "a loja não abre hoje" a quem ia retirar (ERR-1981).
+ */
+export function comoFicaHoje(h: NonNullable<SituacaoDosDiasEspeciais['hoje']>): string {
+  const horas = (x: DiaEspecialDeHoje) => faixaDeHoras(String(x.abre), String(x.fecha));
+  const de = (qual: 'entrega' | 'retirada', x: DiaEspecialDeHoje) => (x.funcionamento === 'fechada' ? `hoje não há ${qual}` : `a ${qual} hoje é ${horas(x)}`);
+  if (h.conjunto === 'entrega') return `${de('entrega', h)}; ${h.retirada ? de('retirada', h.retirada) : 'a retirada segue o horário dela'}`;
+  if (h.conjunto === 'retirada') return `${de('retirada', h)}; a entrega segue o horário dela`;
+  return h.funcionamento === 'fechada' ? 'a loja não abre hoje' : `a loja abre ${horas(h)}`;
 }
 
 /** Uma linha do atendente: "sex 25/12 (Natal) — fechada" ou "qui 24/12 (Véspera de Natal) — das 18:00 às 21:00". */

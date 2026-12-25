@@ -3,6 +3,7 @@
 // em uso no `X-Unidade-Id`, a sessão expirada (401) que volta ao "Entrar", o 429 em português (ERR-514), o 413 do arquivo e o
 // erro com o `code` do servidor. Só nuvem (VD-8).
 import { ApiError, MSG_MUITAS_CHAMADAS, apiBase, clearToken, getJwt, getUnidadeAtual } from './api';
+import type { AditivoDoPapel, Encerrado, FichaDoPapel, OpcoesDoLeitor } from './api-leitor';
 
 function sessaoExpirou() {
   clearToken();
@@ -11,7 +12,15 @@ function sessaoExpirou() {
   }
 }
 
-async function pedir(caminho: string, opcoes: RequestInit = {}, comoArquivo = false): Promise<any> {
+/** O que a recusa traz além da mensagem e do código (a conta do mês que já existe, o desfecho que já está anotado). */
+function doErro(corpo: any): unknown {
+  if (corpo?.details !== undefined) return corpo.details;
+  const { message: _mensagem, code: _codigo, statusCode: _status, error: _erro, requestId: _pedido, ...resto } = corpo ?? {};
+  return Object.keys(resto).length ? resto : undefined;
+}
+
+/** Uma chamada à API. O leitor de documentos e o afastamento (`api-leitor.ts`, `api-afastamento.ts`) usam a mesma. */
+export async function pedir(caminho: string, opcoes: RequestInit = {}, comoArquivo = false): Promise<any> {
   const token = getJwt();
   const ehFormulario = typeof FormData !== 'undefined' && opcoes.body instanceof FormData;
   let res: Response;
@@ -41,13 +50,14 @@ async function pedir(caminho: string, opcoes: RequestInit = {}, comoArquivo = fa
       throw new ApiError({ status: 413, code: 'VENCIMENTO_ARQUIVO_GRANDE', message: 'O arquivo passa de 10 MB. Tire a foto de novo ou mande um PDF menor.' });
     }
     const msg = Array.isArray(corpo?.message) ? corpo.message.join('; ') : corpo?.message;
-    throw new ApiError({ status: res.status, message: msg || `Erro ${res.status}`, code: corpo?.code, details: corpo?.details });
+    throw new ApiError({ status: res.status, message: msg || `Erro ${res.status}`, code: corpo?.code, details: doErro(corpo) });
   }
   if (comoArquivo) return res.blob();
   return res.status === 204 ? null : res.json();
 }
 
-export type SituacaoDoPapel = 'vencido' | 'passou' | 'chegando' | 'andamento' | 'faltando' | 'em_dia';
+/** As duas últimas só existem com o leitor de documentos ligado (LEITOR_DE_PAPEIS). */
+export type SituacaoDoPapel = 'vencido' | 'passou' | 'chegando' | 'andamento' | 'faltando' | 'em_dia' | 'para_conferir' | 'sem_ler';
 
 export type PapelDaLista = {
   id: string;
@@ -72,12 +82,23 @@ export type PapelDaLista = {
   temArquivo: boolean;
   /** O "hoje" da loja do papel (o fuso dela). */
   hoje: string;
+  // Com o leitor de documentos ligado:
+  /** A próxima data que sai do papel, e não só o vencimento. */
+  proximaData?: { nome: string; dia: string } | null;
+  temFicha?: boolean;
+  suspeito?: boolean;
+  /** Quantos aditivos este papel tem (cada um mora dentro dele). */
+  aditivos?: number;
+  /** Quantas cláusulas esperam o advogado. */
+  paraOAdvogado?: number;
+  /** O auto de infração já resolvido: a defesa entregue ou a multa paga. */
+  encerrado?: Encerrado | null;
 };
 
 export type ListaDePapeis = {
   itens: PapelDaLista[];
   total: number;
-  contagens: Record<SituacaoDoPapel | 'todos', number>;
+  contagens: Record<'todos', number> & Partial<Record<SituacaoDoPapel, number>>;
   lojas: { id: string; nome: string }[];
 };
 
@@ -106,6 +127,8 @@ export type OpcoesDeVencimentos = {
   categorias: { id: string; nome: string }[];
   pessoas: { id: string; nome: string; unidadeId: string | null }[];
   limiteDoArquivo: number;
+  /** Só com o leitor de documentos ligado: sem ele, a tela é a de antes. */
+  leitor?: OpcoesDoLeitor;
 };
 
 export type PapelDetalhe = {
@@ -143,6 +166,15 @@ export type PapelDetalhe = {
   semRegra?: string | null;
   historico: { id: string; venceEm: string | null; substituidoEm: string | null; temArquivo: boolean; apagado: boolean }[];
   trilha: { acao: string; frase: string; quem: string | null; em: string }[];
+  // Com o leitor de documentos ligado:
+  encerrado?: Encerrado | null;
+  /** Este papel é um aditivo: o contrato que ele completa. */
+  aditivoDe?: { id: string; nome: string } | null;
+  /** As datas deste contrato são as que o aditivo escreveu. */
+  datasDoAditivo?: { id: string; nome: string } | null;
+  aditivos?: AditivoDoPapel[];
+  /** `null` = papel sem campos próprios, sem arquivo ou renovado. */
+  leitura?: FichaDoPapel | null;
 };
 
 export type ItemQueAPrecisa = {
@@ -195,7 +227,7 @@ export type PapelLido =
   | { situacao: 'nao_e_papel'; motivo: string | null }
   | { situacao: 'sem_leitura'; motivo: string };
 
-function formulario(campos: Record<string, string | undefined>, arquivo?: File | null): FormData {
+export function formulario(campos: Record<string, string | undefined>, arquivo?: File | null): FormData {
   const f = new FormData();
   for (const [k, v] of Object.entries(campos)) if (v !== undefined) f.append(k, v);
   if (arquivo) f.append('arquivo', arquivo);
