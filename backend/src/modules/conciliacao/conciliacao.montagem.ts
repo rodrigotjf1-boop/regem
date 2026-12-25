@@ -434,9 +434,10 @@ export function montar(d: Dados): Montado {
     const e = esperados.get(cas.chave);
     const c = daqui.get(cas.lancamentoId);
     if (!e || !c) continue;
-    const golpe = cas.chave.startsWith('golpe:');
-    if (golpe) e.r.caiu = [creditoDe(c, 'marcado')];
-    else e.r.caiu.push(creditoDe(c, 'mao'));
+    if (!cas.chave.startsWith('golpe:')) e.r.caiu.push(creditoDe(c, 'mao'));
+    // No golpe, o débito é a linha do extrato em que o Pix saiu: ela toma o lugar do que a pessoa só tinha marcado.
+    else if (c.centavos < 0) e.r.caiu = [creditoDe(c, 'marcado'), ...e.r.caiu.filter((x) => x.lancamentoId)];
+    else voltouDaContestacao(e.r, creditoDe(c, 'mao'));
     usados.add(c.id);
   }
   // 2. O repasse da 99 que Banco e repasses já casou.
@@ -829,6 +830,19 @@ export function montar(d: Dados): Montado {
     }
     return [...m].map(([loja, [c, n]]) => [loja, c, n]);
   }
+}
+
+/** A contestação deu certo e o dinheiro voltou: o crédito abate o golpe. Voltou tudo, a linha bate; voltou parte, o resto continua. */
+function voltouDaContestacao(r: Recebivel, credito: Caiu): void {
+  r.caiu.push(credito);
+  let voltou = credito.centavos;
+  for (const d of r.debitos) {
+    if (d.tipo !== 'golpe') continue;
+    const abate = Math.min(voltou, d.centavos);
+    d.centavos -= abate;
+    voltou -= abate;
+  }
+  r.debitos = r.debitos.filter((d) => d.centavos !== 0);
 }
 
 function agrupar<T>(m: Map<string, T[]>, k: string, x: T): void {

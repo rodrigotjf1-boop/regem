@@ -515,7 +515,10 @@ export interface Mudanca {
   agora: { situacao: Situacao; deviaCentavos: number | null; caiuCentavos: number } | null;
 }
 
-/** A comparação de um mês fechado com o que a conta daria hoje. Só mostra: nada do que está fechado muda sem reabrir. */
+/**
+ * A comparação de um mês fechado com o que a conta daria hoje. Só mostra: nada do que está fechado muda sem reabrir. O que estava "a
+ * caminho" e não está mais aqui passou para o mês seguinte (`mesEmQueAparece`), como tinha de ser: não é mudança.
+ */
 export function oQueMudaria(
   copia: readonly { chave: string; situacao: Situacao; deviaCentavos: number | null; caiuCentavos: number }[],
   agora: readonly Linha[],
@@ -526,8 +529,9 @@ export function oQueMudaria(
   const out: Mudanca[] = [];
   for (const c of copia) {
     const l = hoje.get(c.chave);
-    if (!l) out.push({ chave: c.chave, motivo: 'saiu', antes: resumo(c), agora: null });
-    else if (l.situacao !== c.situacao || l.deviaCentavos !== c.deviaCentavos || l.caiuCentavos !== c.caiuCentavos)
+    if (!l) {
+      if (c.situacao !== 'caminho') out.push({ chave: c.chave, motivo: 'saiu', antes: resumo(c), agora: null });
+    } else if (l.situacao !== c.situacao || l.deviaCentavos !== c.deviaCentavos || l.caiuCentavos !== c.caiuCentavos)
       out.push({ chave: c.chave, motivo: 'mudou', antes: resumo(c), agora: resumo(l) });
   }
   for (const l of agora) if (!antes.has(l.recebivel.chave)) out.push({ chave: l.recebivel.chave, motivo: 'novo', antes: null, agora: resumo(l) });

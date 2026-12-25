@@ -285,6 +285,20 @@ describe('o que a pessoa decide e o que sobra sem dono', () => {
     expect(uma(dados({ marcas, lancamentos: [saida], casamentos: [{ chave: 'golpe:p1', lancamentoId: saida.id }] })).recebivel.caiu).toEqual([expect.objectContaining({ lancamentoId: saida.id, centavos: -8_650 })]);
   });
 
+  it('a contestação que deu certo: o crédito que voltou abate o golpe', () => {
+    const marcas = new Map([['golpe:p1', [marca({ pedidoId: 'p1', pedido: '1187', centavos: 8_650, devolvidoEm: '2026-12-19', unidadeId: CENTRO })]]]);
+    const saida = credito('2026-12-19', -8_650);
+    const casados = (...cs: Lancamento[]) => uma(dados({ marcas, lancamentos: cs, casamentos: cs.map((c) => ({ chave: 'golpe:p1', lancamentoId: c.id })) }));
+    // Voltou tudo: saiu e entrou o mesmo valor. A ordem em que a pessoa casou não muda nada, nem ter ou não a linha do débito.
+    const tudo = credito('2026-12-22', 8_650);
+    for (const l of [casados(saida, tudo), casados(tudo, saida), casados(tudo)])
+      expect(l).toMatchObject({ situacao: 'bateu', caiuCentavos: 0, diferencaCentavos: 0, recebivel: { debitos: [] } });
+    // Voltou uma parte: o resto continua devolvido por golpe, e a conta fecha ao centavo.
+    const parte = casados(saida, credito('2026-12-22', 5_000));
+    expect(parte).toMatchObject({ situacao: 'golpe', caiuCentavos: -3_650, diferencaCentavos: -3_650 });
+    expect(parte.recebivel.debitos).toEqual([expect.objectContaining({ tipo: 'golpe', centavos: 3_650 })]);
+  });
+
   it('casado à mão entra na linha escolhida; se ela não existe mais, o crédito volta à procura', () => {
     const c = credito('2026-12-20', 119_000, { situacao: 'casado' });
     const semanas99 = [semana99(120_689, [venda], { saqueEm: '2026-12-09' })];

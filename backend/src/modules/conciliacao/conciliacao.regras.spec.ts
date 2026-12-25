@@ -309,6 +309,8 @@ describe('os meses do banco', () => {
       { chave: 'n99a', situacao: 'bateu' as const, deviaCentavos: 162_646, caiuCentavos: 162_646 },
       { chave: 'maqcr', situacao: 'faltadado' as const, deviaCentavos: null, caiuCentavos: 1_788_664 },
       { chave: 'sumiu', situacao: 'bateu' as const, deviaCentavos: 10, caiuCentavos: 10 },
+      // Estava a caminho e passou para o mês seguinte: não é mudança.
+      { chave: 'passou', situacao: 'caminho' as const, deviaCentavos: 10, caiuCentavos: 0 },
     ];
     expect(oQueMudaria(copia, agora).map((m) => [m.chave, m.motivo])).toEqual([['dep', 'novo'], ['maqcr', 'mudou'], ['sumiu', 'saiu']]);
     expect(oQueMudaria(copia.slice(0, 1), agora.slice(0, 1))).toEqual([]);
