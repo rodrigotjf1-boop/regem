@@ -179,10 +179,17 @@ export const relogioEm = (ctx, instante) =>
 /** As duas conferências que se repetem em cada largura. */
 export function conferencias(ok) {
   return {
-    /** A peça ABERTA na hora da medida (ERR-347), sem barra para o lado, sem vazar e sem esmagar. */
+    /**
+     * A peça ABERTA na hora da medida (ERR-347), sem barra para o lado, sem vazar e sem esmagar. A tela se arruma um instante depois de abrir
+     * ou de mudar de tamanho (a lista vira cartões quando mede o espaço novo): reprova o que CONTINUA errado, não o que estava a caminho.
+     */
     async conferir(page, rotulo, peca, sel = PAINEIS) {
       const aberta = await ate(() => peca.isVisible(), 3000);
-      const achados = [...(await medir(page)), ...(await esmagados(page, sel)), ...(await camposCortados(page, sel))];
+      let achados = [];
+      await ate(async () => {
+        achados = [...(await medir(page)), ...(await esmagados(page, sel)), ...(await camposCortados(page, sel))];
+        return !achados.length;
+      }, 3000);
       ok(aberta && !achados.length, `${rotulo}: aberta e inteira (${aberta ? '' : 'NÃO está aberta; '}${umaLinha(achados.join('; '), 420)})`);
     },
     /** O Esc fecha o painel de cima, e o de baixo continua (ERR-275). */
