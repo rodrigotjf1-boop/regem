@@ -5,6 +5,7 @@ import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import * as edge from '../../common/edge-ativo';
 import { TelemetriaExceptionFilter } from '../../common/telemetria-exception.filter';
 import { DRIZZLE } from '../../db/drizzle.module';
 import * as schema from '../../db/schema';
@@ -26,6 +27,7 @@ import * as foraDeVenda from './fora-de-venda-no-totem';
 // Pedido do dono (24/12/2026): "não quero ter mais transtornos com clientes". O pior deles foi o de 21/12: o totem cobrou
 // R$ 103,00 e só depois o Regem recusou a venda. Aqui se prova que:
 //  • a conferência responde, sem gravar nada, o mesmo que a venda responderia;
+//  • com o servidor da loja parado o totem não cobra: a venda entraria, e a cozinha só saberia dela na volta;
 //  • a venda repetida depois de uma queda da API chega à cozinha com os adicionais, e a chave de um pagamento que não
 //    passou nunca é respondida como venda;
 //  • o pedido pago no caixa, repetido pela fila do totem, é o MESMO, com a senha que está no papel do cliente, e a cozinha
@@ -54,15 +56,16 @@ descrever('o totem antes de cobrar (Postgres real)', () => {
 
   beforeAll(async () => {
     delete process.env.EDGE_MODE; // como NUVEM: é com ela que o totem fala
-    for (const t of ['edge_status', 'edge_heartbeat'])
-      await pool
-        .query(
-          `create table if not exists ${t} (id uuid primary key default gen_random_uuid(),
-             tenant_id uuid, unidade_id uuid, recebido_em timestamptz not null default now())`,
-        )
-        .catch((e: any) => {
-          if (!['23505', '42P07'].includes(e?.code)) throw e;
-        });
+    for (const tabela of [
+      `edge_status (equipamento_id uuid primary key, tenant_id uuid not null, unidade_id uuid, versao text, estado text,
+         ultimo_sync timestamptz, disco_livre_mb integer, clientes integer, fingerprint text, saude jsonb, erro text,
+         recebido_em timestamptz not null default now())`,
+      `edge_heartbeat (id uuid primary key default gen_random_uuid(), tenant_id uuid, unidade_id uuid,
+         recebido_em timestamptz not null default now())`,
+    ])
+      await pool.query(`create table if not exists ${tabela}`).catch((e: any) => {
+        if (!['23505', '42P07'].includes(e?.code)) throw e;
+      });
   });
   afterEach(() => jest.restoreAllMocks());
   afterAll(async () => {
@@ -70,7 +73,7 @@ descrever('o totem antes de cobrar (Postgres real)', () => {
     if (empresas.length) {
       for (const t of ['pedido_envio', 'pedido_notificacao', 'impressao_job', 'producao_pedido', 'pedido_externo', 'lancamento_caixa', 'movimento_estoque', 'comanda',
         'caixa_sessao', 'produto_pausa_estoque', 'complemento_opcao', 'complemento_grupo', 'produto_complemento', 'complemento_item', 'complemento', 'opcao',
-        'produto', 'categoria_produto', 'equipamento', 'colaborador', 'funcao', 'unidade'])
+        'produto', 'categoria_produto', 'edge_status', 'equipamento', 'colaborador', 'funcao', 'unidade'])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
     }
@@ -151,6 +154,20 @@ descrever('o totem antes de cobrar (Postgres real)', () => {
     };
   }
   const NADA = { vendas: 0, pedidos: 0, senhas: 0, cozinha: 0, impressos: 0, caixa: 0, estoque: 0 };
+  /** O servidor da loja, com a última batida e desde quando o sincronismo dele falha (em minutos atrás). */
+  async function servidor(l: Loja, s: { batidaHa: number; falhandoHa?: number; erro?: string; unidade?: string | null }) {
+    const u = s.unidade === undefined ? l.u : s.unidade;
+    const id = (await q(`insert into equipamento (tenant_id, unidade_id, tipo, nome, token, ativo) values ($1,$2,'servidor_local','Servidor de teste',$3,true) returning id`, [l.t, u, randomUUID()]))[0].id as string;
+    const falhando = s.falhandoHa == null ? null : new Date(Date.now() - s.falhandoHa * 60_000).toISOString();
+    await q(
+      `insert into edge_status (equipamento_id, tenant_id, unidade_id, saude, erro, recebido_em) values ($1,$2,$3,$4::jsonb,$5, now() - make_interval(secs => $6))`,
+      [id, l.t, u, JSON.stringify({ syncFalhandoDesde: falhando }), s.erro ?? null, s.batidaHa * 60],
+    );
+    return {
+      revogar: () => q(`update equipamento set ativo = false where id = $1`, [id]),
+      batidaHa: (min: number) => q(`update edge_status set recebido_em = now() - make_interval(secs => $2) where equipamento_id = $1`, [id, min * 60]),
+    };
+  }
   /** O que a cozinha recebe de uma venda: o cartão do KDS, os itens dele e as vias impressas. */
   async function naCozinha(comandaId: string) {
     const cartoes = await q(`select id, consumo, senha, senha_prefixo as prefixo from producao_pedido where comanda_id = $1`, [comandaId]);
@@ -276,6 +293,81 @@ descrever('o totem antes de cobrar (Postgres real)', () => {
     expect(await conferir(l, [linha('LT1')], 2000)).toEqual({ confere: true, totalCentavos: 2000, pausados: [] });
     jest.spyOn(vendas, 'itensDoTotem').mockRejectedValueOnce(new Error('banco fora'));
     await expect(conferir(l, [linha('LT1')], 2000)).rejects.toThrow('banco fora');
+  });
+
+  // ── o servidor da loja parado ───────────────────────────────────────────────────────────────
+  // Em 40 dias, ele ficou mais de 10 minutos sem sinal ao menos seis vezes no horário de venda, três delas por mais de uma hora.
+  // A venda entra na nuvem do mesmo jeito, e o papel da cozinha só sai quando ele volta: o cliente paga e fica esperando.
+  const LT1 = [linha('LT1')];
+  const confere = { confere: true, totalCentavos: 2000, pausados: [] };
+
+  it('com o servidor da loja parado, não cobra: 503 com o motivo, e nada é gravado', async () => {
+    const l = await loja();
+    const s = await servidor(l, { batidaHa: 12 });
+    expect(await recusaDe(conferir(l, LT1, 2000))).toEqual({
+      status: 503,
+      corpo: {
+        statusCode: 503,
+        error: 'Service Unavailable',
+        message:
+          'O servidor da loja não recebe há 12 min: o pedido pago agora só chegaria à cozinha quando ele voltasse. Nada foi cobrado. Se a loja já trabalha sem ele, use "Revogar" em Configurações › Equipamentos.',
+      },
+    });
+    expect(await gravado(l)).toEqual(NADA);
+
+    // Quem já pagou não é recusado; e o carrinho que nunca entraria diz por quê, em vez de "tente de novo".
+    expect((await vender(l, LT1, 2000)).total).toBe(20);
+    expect(await conferir(l, LT1, 1900)).toMatchObject({ confere: false, code: 'TOTAL_DIFERENTE_DO_COBRADO' });
+
+    await s.batidaHa(0);
+    expect(await conferir(l, LT1, 2000)).toEqual(confere);
+  });
+
+  const HORA = 60;
+  const DIA = 24 * HORA;
+  it.each([
+    ['bate a cada minuto', { batidaHa: 1 }, null],
+    ['uma volta falhou', { batidaHa: 4 }, null],
+    ['duas voltas falharam', { batidaHa: 6 }, 6],
+    ['desligado desde ontem', { batidaHa: 25 * HORA }, 25 * HORA],
+    ['a loja deixou de usar', { batidaHa: 8 * DIA }, null],
+    ['de toda a empresa (sem loja)', { batidaHa: 12, unidade: null }, 12],
+    ['bate, mas não recebe há 20 min', { batidaHa: 1, falhandoHa: 20, erro: 'pull HTTP 500: falhou' }, 20],
+    ['bate, e a falha começou agora', { batidaHa: 1, falhandoHa: 3, erro: 'fetch failed' }, null],
+    ['bate e recebe: o que falha é o envio', { batidaHa: 1, falhandoHa: 200, erro: 'push HTTP 502: falhou' }, null],
+    ['bate e recebe: o envio está adiado', { batidaHa: 1, falhandoHa: 200, erro: 'envio adiado 30 ciclos seguidos — comanda: em curso' }, null],
+    ['o envio falhava e o servidor parou', { batidaHa: 12, falhandoHa: 200, erro: 'push HTTP 502: falhou' }, 12],
+  ])('servidor da loja: %s', async (_caso, situacao, paradoHa) => {
+    const l = await loja();
+    await servidor(l, situacao);
+    expect(await edge.servidorDaLojaParadoHa(db, l.t, l.u)).toBe(paradoHa);
+    if (paradoHa == null) expect(await conferir(l, LT1, 2000)).toEqual(confere);
+    else expect((await recusaDe(conferir(l, LT1, 2000))).status).toBe(503);
+  });
+
+  it('o servidor de outra loja e o revogado não contam; com dois, basta um recebendo', async () => {
+    const l = await loja();
+    await servidor(l, { batidaHa: 12, unidade: await l.unidade('Outra loja') });
+    expect(await conferir(l, LT1, 2000)).toEqual(confere);
+
+    const antigo = await servidor(l, { batidaHa: 12 });
+    expect((await recusaDe(conferir(l, LT1, 2000))).status).toBe(503);
+    const novo = await servidor(l, { batidaHa: 1 });
+    expect(await conferir(l, LT1, 2000)).toEqual(confere);
+
+    await novo.batidaHa(7); // os dois parados: vale o que recebeu por último
+    expect(await edge.servidorDaLojaParadoHa(db, l.t, l.u)).toBe(7);
+    await novo.revogar();
+    expect(await edge.servidorDaLojaParadoHa(db, l.t, l.u)).toBe(12);
+    await antigo.revogar();
+    expect(await conferir(l, LT1, 2000)).toEqual(confere);
+  });
+
+  it('sem conseguir ler a situação do servidor, confere: falha nossa não segura a venda', async () => {
+    const l = await loja();
+    await servidor(l, { batidaHa: 12 });
+    jest.spyOn(edge, 'servidorDaLojaParadoHa').mockRejectedValueOnce(new Error('banco fora'));
+    expect(await conferir(l, LT1, 2000)).toEqual(confere);
   });
 
   // ── a venda repetida ────────────────────────────────────────────────────────────────────────
@@ -472,6 +564,16 @@ descrever('o totem antes de cobrar (Postgres real)', () => {
       const nao = await chamar('externa-pdv/conferir', { itens: [linha('LT1'), linha('AD1')], totalCentavos: 2000 });
       expect(nao.status).toBe(200);
       expect(nao.corpo).toEqual({ confere: false, code: 'TOTAL_DIFERENTE_DO_COBRADO', message: expect.stringContaining('R$ 23,00') });
+    });
+
+    it('servidor da loja parado: 503 no formato que o GoGeM lê como "o Regem não atende agora"', async () => {
+      const s = await servidor(l, { batidaHa: 3 * HORA + 40 });
+      expect(await chamar('externa-pdv/conferir', { itens: [linha('LT1')], totalCentavos: 2000 })).toEqual({
+        status: 503,
+        corpo: expect.objectContaining({ statusCode: 503, message: expect.stringContaining('não recebe há 3 h:') }),
+      });
+      await s.revogar();
+      expect((await chamar('externa-pdv/conferir', { itens: [linha('LT1')], totalCentavos: 2000 })).status).toBe(200);
     });
 
     it('sem a credencial, 401; corpo errado, 400', async () => {

@@ -38,6 +38,16 @@ export function recusaDosItens(e: unknown): RecusaDoTotem | null {
   return typeof code === 'string' && DOS_ITENS.includes(code) ? { code, message: e.message } : null;
 }
 
+/**
+ * O servidor da loja parou de receber: a venda entraria na nuvem, e a cozinha só saberia dela quando ele voltasse. Não é
+ * recusa (daqui a pouco pode dar certo): sai como 503, e o totem pede para tentar de novo ou ir ao balcão. Este texto é para
+ * a DMS, que é avisada pelo GoGeM; o cliente lê o do totem.
+ */
+export function textoDoServidorParado(minutos: number): string {
+  const ha = minutos < 60 ? `${minutos} min` : `${Math.floor(minutos / 60)} h`;
+  return `O servidor da loja não recebe há ${ha}: o pedido pago agora só chegaria à cozinha quando ele voltasse. Nada foi cobrado. Se a loja já trabalha sem ele, use "Revogar" em Configurações › Equipamentos.`;
+}
+
 /** O total da venda do totem: a MESMA conta na conferência e na gravação da venda. */
 export function contaDoTotem(
   itens: { precoUnitario: number; quantidade: number }[],

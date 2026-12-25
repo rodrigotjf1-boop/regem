@@ -102,10 +102,13 @@ import {
   contaDoTotem,
   emReais,
   recusaDosItens,
+  textoDoServidorParado,
   type ConferenciaDoTotem,
   type RecusaDoTotem,
 } from './conferencia-do-totem';
 import { foraDeVendaNoTotem } from '../totem/fora-de-venda-no-totem';
+import { servidorDaLojaParadoHa } from '../../common/edge-ativo';
+import { TerceiroIndisponivelException } from '../../common/errors/terceiro-indisponivel';
 import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { paraCentavos } from '../../util/dinheiro';
 import { pedidoDeliveryEmAndamento } from './pedido-delivery-da-venda';
@@ -2360,8 +2363,10 @@ export class VendasService {
   }
 
   /**
-   * A VENDA DO TOTEM CONFERIDA ANTES DE COBRAR: estes itens, com este total, virariam venda agora? Não grava nada — nem
-   * comanda, nem senha, nem estoque. Ver `conferencia-do-totem.ts`.
+   * A VENDA DO TOTEM CONFERIDA ANTES DE COBRAR: estes itens, com este total, virariam venda agora — e a cozinha saberia
+   * dela? Não grava nada — nem comanda, nem senha, nem estoque. Ver `conferencia-do-totem.ts`.
+   *
+   * O servidor da loja parado é 503, só aqui: a venda que chega já foi paga e é aceita de qualquer jeito.
    */
   async conferirVendaTotem(
     tenantId: string,
@@ -2383,6 +2388,11 @@ export class VendasService {
       );
       return { confere: false, ...recusa };
     }
+    const paradoHa = await servidorDaLojaParadoHa(this.db, tenantId, ctx.unidadeId ?? null).catch((e: any) => {
+      this.logger.warn(`conferência do totem: não li a situação do servidor da loja (${e?.message ?? e})`);
+      return null;
+    });
+    if (paradoHa != null) throw new TerceiroIndisponivelException(textoDoServidorParado(paradoHa), 'servidor da loja');
     let pausados: string[] = [];
     try {
       pausados = await foraDeVendaNoTotem(this.db, tenantId, ctx.unidadeId ?? null, itens);

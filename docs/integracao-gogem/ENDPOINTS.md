@@ -196,7 +196,12 @@ pedido. A conferência usa as mesmas regras da venda (os itens, o total e, na lo
 - `pausados` são os códigos desta venda que a loja tirou do totem (acabou, pausado, fora do cardápio, opção esgotada). É
   aviso, nunca recusa: a loja pode manter o item à venda pelo painel do GoGeM.
 - `message` é para o registro e o suporte; o texto do cliente é do totem.
-- Falha nossa ao conferir é erro HTTP, nunca `confere: false`: sem saber, o totem segue como antes.
+- **503** com `{ "statusCode": 503, "message": "…" }` é "agora não": o servidor da loja parou de receber (sem sinal há mais de 5
+  minutos, ou batendo sem conseguir receber há mais de 10). A venda paga entraria na nuvem, e a cozinha só saberia dela
+  quando ele voltasse. O totem não cobra cartão nem PIX e tenta de novo; o pedido pago no caixa segue. Só a conferência
+  responde assim: a venda que chega já foi paga e é aceita. Não entram na regra a loja sem servidor, o servidor revogado em
+  Configurações › Equipamentos e o que está calado há mais de 7 dias.
+- Outra falha ao conferir também é erro HTTP, nunca `confere: false`: sem saber, o totem segue como antes.
 - O que só a SEFAZ responde (rejeição, silêncio) e o preço que muda entre a conferência e o fim do pagamento ainda aparecem
   depois da cobrança.
 
