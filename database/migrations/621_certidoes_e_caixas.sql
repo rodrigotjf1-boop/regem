@@ -11,7 +11,8 @@
 -- `modo` nulo = o dos ajustes (CG-4); a federal e a trabalhista ficam sempre em dia. `liberada_em` = o presidente liberou ao gerente
 -- (CG-12). `andamento_*` = "estou tirando", com até quando. A situação é calculada na leitura (`certidoes.regras.ts`).
 --
--- certidao_documento — cada PDF guardado, com a emissão e a validade ESCRITAS nele. A de agora é a de emissão mais nova.
+-- certidao_documento — cada PDF guardado, com a emissão e a validade ESCRITAS nele. A de agora é a de emissão mais nova. `resultado` é o que
+-- ela diz (a "positiva com efeito de negativa" vale como a negativa); a positiva não entra: não prova que está em dia.
 --
 -- certidao_pendencia — "não saiu": o dia e o motivo que a PESSOA escreveu. Enquanto houver uma aberta, a certidão está com pendência; a
 -- do FGTS segura a da empresa toda, e `unidade_id` diz qual loja segurou. `chave` é a da tentativa da tela (V149).
@@ -78,6 +79,7 @@ create table if not exists certidao_documento (
   emitida_em      date not null,
   vale_ate        date not null,
   numero          text check (length(numero) between 1 and 80),
+  resultado       text check (resultado in ('negativa', 'efeito_negativa')),
   cnpj_conferido  boolean not null default false,
   arquivo         bytea not null,
   arquivo_nome    text not null,

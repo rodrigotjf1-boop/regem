@@ -80,6 +80,15 @@ export class GovernoController {
     return new StreamableFile(a.bytes, { type: a.mime, disposition: disposicaoDoArquivo(a.nome), length: a.bytes.length });
   }
 
+  // O arquivo escolhido em "Enviar a certidão": a IA da empresa lê, a tela preenche os campos, e nada se grava aqui.
+  @Post('certidoes/ler')
+  @HttpCode(200)
+  @Throttle(POUCAS)
+  @UseInterceptors(...ENVIO_DO_PAPEL)
+  lerCertidao(@CurrentUser() user: AuthUser, @Body() dto: any, @UploadedFile() arquivo?: ArquivoEnviado) {
+    return this.certidoes.ler(user, dto, arquivo);
+  }
+
   // "Enviar a certidão" (multipart, campo `arquivo`): a que a PESSOA tirou no site oficial. O multer para nos 10 MB.
   @Post('certidoes/:id/enviar')
   @HttpCode(200)

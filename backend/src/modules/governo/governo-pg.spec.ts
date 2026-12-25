@@ -11,6 +11,9 @@ import { dataNoFuso, somarDias } from '../../common/data';
 import * as schema from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
+import { pdfDeTeste } from '../vencimentos/leitor/papeis.teste-spec';
+import { PdfMinimo } from '../vencimentos/leitor/pdf-minimo';
+import { VencimentoLeituraService } from '../vencimentos/vencimento-leitura.service';
 import { CaixasService } from './caixas.service';
 import { idDaCertidao } from './certidoes.leitura';
 import type { TipoDeCertidao } from './certidoes.regras';
@@ -60,7 +63,7 @@ descrever('certidões e caixas do governo (Postgres)', () => {
   const T = randomUUID();
   /** A vizinha, de uma loja só. */
   const V = randomUUID();
-  const loja: Record<string, string> = {};
+  let loja: Record<string, string> = {};
   let [paula, pedro, pilar, pablo, gil, nara, solto, vera, suporte] = [] as unknown as AuthUser[];
 
   let pool: Pool;
@@ -118,43 +121,63 @@ descrever('certidões e caixas do governo (Postgres)', () => {
   const enviar = (id: string, corpo: Record<string, unknown>, marca: string, quando = AGORA, u = paula) =>
     certidoes.enviar(u, id, { chave: randomUUID(), ...corpo }, pdf(marca), quando);
   const ver = (id: string, u = paula) => certidoes.detalhe(u, u.unidadeId ?? null, id, AGORA);
-  const versaoDe = async (id: string) => (await ver(id)).versao;
+  const versaoDe = async (id: string, u = paula) => (await ver(id, u)).versao;
   const versaoDosAjustes = async () => (await ajustes.ler(paula)).versao;
 
-  /** O protótipo, passo a passo, cada um no seu dia. */
+  /** A IA da empresa é o teste: devolve o que está aqui, e o que lhe pediram fica anotado. */
+  let naIa: Record<string, unknown> | string = {};
+  const pedidosDaIa: any[] = [];
+  const ia: any = {
+    temAcesso: async () => true,
+    pedir: async (tenantId: string, p: any) => {
+      pedidosDaIa.push({ tenantId, ...p });
+      return { texto: typeof naIa === 'string' ? naIa : JSON.stringify(naIa), parou: 'end_turn', recusou: false };
+    },
+  };
+
+  /** A empresa do protótipo, passo a passo, cada um no seu dia. */
+  const empresaDoPrototipo = async (t: string) => {
+    await q(`insert into empresa (id, nome) values ($1, 'Burger da Praça')`, [t]);
+    const [centro, norte] = [await inserir('unidade', { tenant_id: t, nome: 'Loja Centro', tipo: 'matriz' }), await inserir('unidade', { tenant_id: t, nome: 'Loja Norte' })];
+    const dona = await pessoa(t, 'Paula', 'presidente', null);
+    const gerente = await pessoa(t, 'Gil', 'gerente', centro);
+    await inserir('contador', { tenant_id: t, nome: 'Contabilidade Exemplo', whatsapp: '(11) 99999-0001' });
+    const fiscal = { tenant_id: t, razao_social: 'Praça Exemplo Alimentos Ltda.', nome_fantasia: 'Burger da Praça', uf: 'SP', codigo_municipio: 3550308, municipio: 'São Paulo' };
+    await inserir('fiscal_config', { ...fiscal, unidade_id: centro, cnpj: MATRIZ });
+    await inserir('fiscal_config', { ...fiscal, unidade_id: norte, cnpj: FILIAL });
+
+    const id = (tipo: TipoDeCertidao, unidadeId: string | null = null) => idDe(tipo, unidadeId, t);
+    const guardar = (qual: string, corpo: Record<string, unknown>, marca: string) => enviar(qual, corpo, marca, no(String(corpo.emitidaEm)), dona);
+    await guardar(id('federal'), { emitidaEm: '2026-07-10', numero: 'A1B2.C3D4', resultado: 'negativa' }, 'federal');
+    await guardar(id('trabalhista'), { emitidaEm: '2026-08-20' }, 'trabalhista');
+    await guardar(id('fgts'), { emitidaEm: '2026-11-12' }, 'fgts');
+    await guardar(id('estado', norte), { emitidaEm: '2026-04-03', valeAte: '2026-09-30' }, 'estado-norte');
+    await guardar(id('estado', centro), { emitidaEm: '2026-06-22', valeAte: '2026-12-20', resultado: 'efeito_negativa' }, 'estado-centro');
+    await guardar(id('cidade', centro), { emitidaEm: '2026-11-02', valeAte: '2027-05-01' }, 'cidade-centro');
+    await certidoes.criarDependencia(
+      dona, { chave: randomUUID(), nome: 'Pedido de crédito no banco', ate: '2027-01-15', certidoes: [id('estado', centro), id('fgts'), id('federal'), id('trabalhista')] }, no('2026-12-14'),
+    );
+    await q(`update certidao_dependencia set criado_em = $2 where tenant_id = $1`, [t, no('2026-12-14')]);
+    await certidoes.naoSaiu(dona, id('fgts'), { chave: randomUUID(), dia: '2026-12-21', motivo: MOTIVO, unidadeId: norte }, no('2026-12-21'));
+    await certidoes.tirando(dona, id('estado', centro), { versao: await versaoDe(id('estado', centro), dona), ate: '2026-12-28' }, no('2026-12-22'));
+    await certidoes.liberar(dona, id('cidade', centro), { versao: await versaoDe(id('cidade', centro), dona), liberar: true }, no('2026-12-22'));
+    for (const [caixa, dia, quem] of [['receita', '2026-12-18'], ['simples', '2026-12-10', 'contador'], ['justica', '2026-12-21'], ['trabalho', '2026-12-14']])
+      await caixas.olhada(dona, caixa, { chave: randomUUID(), resultado: 'nada', ...(quem ? { quem } : {}) }, no(dia));
+    return { dona, gerente, centro, norte };
+  };
+
   const semear = async () => {
-    await q(`insert into empresa (id, nome) values ($1, 'Burger da Praça'), ($2, 'Vizinha de Teste')`, [T, V]);
-    loja.centro = await inserir('unidade', { tenant_id: T, nome: 'Loja Centro', tipo: 'matriz' });
-    loja.norte = await inserir('unidade', { tenant_id: T, nome: 'Loja Norte' });
-    loja.vizinha = await inserir('unidade', { tenant_id: V, nome: 'Loja Única' });
-    paula = await pessoa(T, 'Paula', 'presidente', null);
+    const e = await empresaDoPrototipo(T);
+    [paula, gil] = [e.dona, e.gerente];
+    await q(`insert into empresa (id, nome) values ($1, 'Vizinha de Teste')`, [V]);
+    loja = { centro: e.centro, norte: e.norte, vizinha: await inserir('unidade', { tenant_id: V, nome: 'Loja Única' }) };
     pedro = await pessoa(T, 'Pedro', 'presidente', null, false);
     pilar = await pessoa(T, 'Pilar', 'presidente', null);
     pablo = await pessoa(T, 'Pablo', 'presidente', null);
-    gil = await pessoa(T, 'Gil', 'gerente', loja.centro);
     nara = await pessoa(T, 'Nara', 'gerente', loja.norte);
     solto = await pessoa(T, 'Solto', 'gerente', null);
     vera = await pessoa(V, 'Vera', 'presidente', null);
     suporte = { tenantId: T, colaboradorId: `sup:${randomUUID()}`, categoria: 'suporte', nome: 'Suporte', unidadeId: null, suporte: true } as unknown as AuthUser;
-    await inserir('contador', { tenant_id: T, nome: 'Contabilidade Exemplo', whatsapp: '(11) 99999-0001' });
-    const fiscal = { tenant_id: T, razao_social: 'Praça Exemplo Alimentos Ltda.', nome_fantasia: 'Burger da Praça', uf: 'SP', codigo_municipio: 3550308, municipio: 'São Paulo' };
-    await inserir('fiscal_config', { ...fiscal, unidade_id: loja.centro, cnpj: MATRIZ });
-    await inserir('fiscal_config', { ...fiscal, unidade_id: loja.norte, cnpj: FILIAL });
-
-    await enviar(idDe('federal'), { emitidaEm: '2026-07-10', numero: 'A1B2.C3D4' }, 'federal', no('2026-07-10'));
-    await enviar(idDe('trabalhista'), { emitidaEm: '2026-08-20' }, 'trabalhista', no('2026-08-20'));
-    await enviar(idDe('fgts'), { emitidaEm: '2026-11-12' }, 'fgts', no('2026-11-12'));
-    await enviar(idDe('estado', loja.norte), { emitidaEm: '2026-04-03', valeAte: '2026-09-30' }, 'estado-norte', no('2026-04-03'));
-    await enviar(idDe('estado', loja.centro), { emitidaEm: '2026-06-22', valeAte: '2026-12-20' }, 'estado-centro', no('2026-06-22'));
-    await enviar(idDe('cidade', loja.centro), { emitidaEm: '2026-11-02', valeAte: '2027-05-01' }, 'cidade-centro', no('2026-11-02'));
-    await certidoes.criarDependencia(
-      paula, { chave: randomUUID(), nome: 'Pedido de crédito no banco', ate: '2027-01-15', certidoes: [idDe('estado', loja.centro), idDe('fgts'), idDe('federal'), idDe('trabalhista')] }, no('2026-12-14'),
-    );
-    await certidoes.naoSaiu(paula, idDe('fgts'), { chave: randomUUID(), dia: '2026-12-21', motivo: MOTIVO, unidadeId: loja.norte }, no('2026-12-21'));
-    await certidoes.tirando(paula, idDe('estado', loja.centro), { versao: await versaoDe(idDe('estado', loja.centro)), ate: '2026-12-28' }, no('2026-12-22'));
-    await certidoes.liberar(paula, idDe('cidade', loja.centro), { versao: await versaoDe(idDe('cidade', loja.centro)), liberar: true }, no('2026-12-22'));
-    for (const [caixa, dia, quem] of [['receita', '2026-12-18'], ['simples', '2026-12-10', 'contador'], ['justica', '2026-12-21'], ['trabalho', '2026-12-14']])
-      await caixas.olhada(paula, caixa, { chave: randomUUID(), resultado: 'nada', ...(quem ? { quem } : {}) }, no(dia));
   };
 
   let conferencia: any[] = [];
@@ -171,7 +194,7 @@ descrever('certidões e caixas do governo (Postgres)', () => {
     conferencia = await aplicar('621_certidoes_e_caixas.sql', true);
 
     auditoria = new AuditoriaService(db);
-    certidoes = new CertidoesService(db, auditoria, new VencimentoRegrasService(db));
+    certidoes = new CertidoesService(db, auditoria, new VencimentoRegrasService(db), new VencimentoLeituraService(db, ia));
     caixas = new CaixasService(db, auditoria);
     pins = new GovernoPinService(db, auditoria);
     ajustes = new GovernoAjustesService(db, auditoria, pins);
@@ -228,7 +251,9 @@ descrever('certidões e caixas do governo (Postgres)', () => {
         ['Certidão trabalhista', 'O último dia seguro é sexta, 15/01/2027, em 23 dias.'],
         ['Certidão da cidade', 'Ninguém guardou ainda.'],
       ]);
-      expect(r.dependencias).toEqual([expect.objectContaining({ nome: 'Pedido de crédito no banco', ate: '2027-01-15', versao: 0 })]);
+      expect(r.dependencias).toEqual([
+        expect.objectContaining({ nome: 'Pedido de crédito no banco', ate: '2027-01-15', versao: 0, marcadaEm: '2026-12-14', marcadaPor: 'Paula' }),
+      ]);
       expect(r.dependencias[0].itens.map((i) => [i.nome, i.situacao])).toEqual([
         ['Certidão federal', 'vence_antes'], ['Certidão trabalhista', 'vale'], ['Certidão do FGTS', 'nao_saiu'], ['Certidão do estado', 'andamento'],
       ]);
@@ -320,6 +345,69 @@ descrever('certidões e caixas do governo (Postgres)', () => {
       const { certidao } = await certidoes.apagarArquivo(paula, id, documento!.id, { versao: agora }, AGORA);
       expect(certidao).toMatchObject({ venceEm: '2026-09-30', anteriores: [], historico: [{ frase: 'Apagou o arquivo da que foi tirada em 20/12/2026.' }, {}, {}] });
       await recusa(certidoes.apagarArquivo(paula, id, documento!.id, { versao: certidao.versao }, AGORA), 'ARQUIVO_NAO_ENCONTRADO');
+    });
+
+    it('ler o arquivo: acha a certidão pelo tipo e pelo CNPJ, confere como a gravação, e nada se grava antes do "Guardar"', async () => {
+      const daCidade = {
+        especie: 'certidao', tipo: 'cidade', resultado: 'efeito_negativa', cnpj: '12.345.678/0002-76', emitidaEm: '2026-12-22', valeAte: '2027-06-20', numero: '77/2026', motivo: '',
+      };
+      const norte = idDe('cidade', loja.norte);
+      const ler = (resposta: Record<string, unknown> | string, corpo = {}, arquivo = pdf(randomUUID())) => {
+        naIa = resposta;
+        return certidoes.ler(paula, corpo, arquivo, AGORA);
+      };
+      const antes = [await contar('certidao_documento'), await contar('governo_evento'), await versaoDe(norte)];
+
+      const arquivo = pdf('cidade-norte');
+      const lida = await ler(daCidade, {}, arquivo);
+      expect(lida).toEqual({
+        situacao: 'lida', motivo: null, dia: null, certidao: { id: norte, tipo: 'cidade', nome: 'Certidão da cidade', loja: 'Loja Norte' }, outra: null,
+        leitura: {
+          tipo: 'cidade', tipoNome: 'Certidão da cidade', resultado: 'efeito_negativa', cnpj: '12.345.678/0002-76', emitidaEm: '2026-12-22', valeAte: '2027-06-20', numero: '77/2026',
+        },
+        confere: ['certidao', 'resultado', 'cnpj', 'validade'].map((oQue) => ({ oQue, estado: 'ok', frase: expect.any(String), code: null })),
+      });
+      expect(pedidosDaIa.at(-1)).toMatchObject({ tenantId: T, recurso: 'vencimento_papel', formato: { additionalProperties: false } });
+
+      // Aberta na gaveta do FGTS, o arquivo é da cidade: diz que é de outra, e de qual.
+      const naOutra = await ler(daCidade, { certidaoId: idDe('fgts') });
+      expect(naOutra).toMatchObject({ certidao: { id: idDe('fgts') }, outra: { id: norte }, confere: [{ oQue: 'certidao', estado: 'recusa', code: 'OUTRA_CERTIDAO' }] });
+      // Sem o CNPJ, não dá para saber de qual loja é: a pessoa escolhe.
+      expect(await ler({ ...daCidade, cnpj: '' })).toMatchObject({ situacao: 'lida', certidao: null, confere: [] });
+      // O que a leitura recusa, a gravação recusa com o mesmo motivo.
+      const deFora = await ler({ ...daCidade, cnpj: DE_OUTRA }, { certidaoId: norte });
+      expect(deFora.confere.find((l) => l.oQue === 'cnpj')).toMatchObject({ estado: 'recusa', code: 'CNPJ_NAO_BATE' });
+      await recusa(enviar(norte, { emitidaEm: '2026-12-22', valeAte: '2027-06-20', cnpj: DE_OUTRA }, 'de-fora'), 'CNPJ_NAO_BATE');
+      const positiva = await ler({ ...daCidade, resultado: 'positiva' });
+      expect(positiva.confere.find((l) => l.oQue === 'resultado')).toMatchObject({ estado: 'recusa', code: 'CERTIDAO_POSITIVA' });
+      await recusa(enviar(norte, { emitidaEm: '2026-12-22', valeAte: '2027-06-20', resultado: 'positiva' }, 'positiva'), 'CERTIDAO_POSITIVA');
+
+      // A foto da tela que diz que não saiu: o motivo é o que ela escreve, ou nenhum.
+      const tela = { ...daCidade, especie: 'nao_saiu', tipo: 'fgts', cnpj: '12.345.678/0001-95', valeAte: '', numero: '' };
+      expect(await ler(tela)).toMatchObject({
+        situacao: 'nao_saiu', motivo: null, dia: '2026-12-22', certidao: { id: idDe('fgts') }, confere: [{ oQue: 'certidao', estado: 'ok' }, { oQue: 'cnpj', estado: 'ok' }],
+      });
+      expect(await ler({ ...daCidade, especie: 'outro', motivo: 'um cardápio' })).toMatchObject({ situacao: 'nao_e_certidao', leitura: null, motivo: expect.stringContaining('um cardápio') });
+      expect(await ler('não é JSON')).toMatchObject({ situacao: 'sem_leitura', motivo: expect.stringContaining('Preencha os campos') });
+
+      // Só as duas primeiras páginas vão para a leitura; o atestado para antes dela; o arquivo já guardado não paga outra.
+      const quantas = () => pedidosDaIa.length;
+      await ler(daCidade, {}, { buffer: pdfDeTeste([['Certidão'], ['Continua'], ['Anexo'], ['Anexo']]), originalname: 'c.pdf' } as any);
+      expect(PdfMinimo.abrir(Buffer.from(pedidosDaIa.at(-1).messages[0].content[0].source.data, 'base64')).paginas).toBe(2);
+      const feitas = quantas();
+      expect(await ler(daCidade, {}, { buffer: pdfDeTeste([['ATESTADO MÉDICO', 'Repouso por 3 dias.']]), originalname: 'a.pdf' } as any)).toMatchObject({ situacao: 'nao_e_certidao', leitura: null });
+      await recusa(ler(daCidade, {}, pdf('federal')), 'JA_GUARDADA', { certidaoId: idDe('federal') });
+      await recusa(ler(daCidade, {}, { buffer: Buffer.from('MZ programa') } as any), 'ARQUIVO_INVALIDO');
+      expect(quantas()).toBe(feitas);
+      expect([await contar('certidao_documento'), await contar('governo_evento'), await versaoDe(norte)]).toEqual(antes);
+
+      // Guardada com o que foi lido, ela diz o que é; e sai, para a loja voltar a ser a do protótipo.
+      const { certidao } = await certidoes.enviar(
+        paula, norte, { chave: randomUUID(), emitidaEm: '2026-12-22', valeAte: '2027-06-20', numero: '77/2026', tipo: 'cidade', cnpj: '12.345.678/0002-76', resultado: 'efeito_negativa' }, arquivo, AGORA,
+      );
+      expect(certidao).toMatchObject({ situacao: 'em_dia', documento: { resultado: 'efeito_negativa', cnpjConferido: true } });
+      await recusa(ler(daCidade, {}, arquivo), 'JA_GUARDADA', { certidaoId: norte });
+      await certidoes.apagarArquivo(paula, norte, certidao.documento!.id, { versao: certidao.versao }, AGORA);
     });
 
     it('a federal sai no CNPJ da matriz ou no de uma filial; a nova resolve a pendência e apaga o arquivo de mais de 5 anos', async () => {

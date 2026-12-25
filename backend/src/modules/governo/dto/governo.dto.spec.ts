@@ -1,8 +1,8 @@
 // AS PORTAS DAS CERTIDÕES, DAS CAIXAS E DO DIÁRIO (V100, V158): o corpo certo passa, e cada campo errado, faltando ou a mais volta 400 com o nome.
 import { lerPelaPorta } from '../../convocacao/dto/oferta.dto';
 import {
-  AjustesDto, DaEmpresaDto, DependenciaDto, EnviarCertidaoDto, FeitaDto, lerItensDoRelatorio, LiberarDto, ListarCaixasDto, ListarCertidoesDto,
-  ListarDiarioDto, MAX_ITENS_DO_RELATORIO, ModoDto, nadaNoCorpo, NaoEDto, OlhadaDto, PendenciaDto, PrecisaDto, RelatorioDto, SoAVersaoDto, TirandoDto,
+  AjustesDto, DaEmpresaDto, DependenciaDto, EnviarCertidaoDto, FeitaDto, LerCertidaoDto, lerItensDoRelatorio, LiberarDto, ListarCaixasDto,
+  ListarCertidoesDto, ListarDiarioDto, MAX_ITENS_DO_RELATORIO, ModoDto, nadaNoCorpo, NaoEDto, OlhadaDto, PendenciaDto, PrecisaDto, RelatorioDto, SoAVersaoDto, TirandoDto,
 } from './governo.dto';
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -23,9 +23,12 @@ const PORTAS: Porta[] = [
   ['a lista das certidões', ListarCertidoesDto, { situacao: 'pendencia', busca: 'fgts', loja: 'empresa' }, [
     { situacao: 'pendente' }, { situacao: ['pendencia'] }, { busca: x(81) }, { busca: ['a'] }, { loja: 'todas' }, { loja: '1' },
   ]],
-  ['enviar a certidão', EnviarCertidaoDto, { chave: uuid(9), emitidaEm: '2026-07-10', valeAte: '2027-01-06', numero: 'A1', tipo: 'federal', cnpj: '12.345.678/0001-95' }, [
+  ['ler o arquivo', LerCertidaoDto, { certidaoId: uuid(1) }, [{ certidaoId: '1' }, { certidaoId: '' }, { certidaoId: 5 }]],
+  ['enviar a certidão', EnviarCertidaoDto, {
+    chave: uuid(9), emitidaEm: '2026-07-10', valeAte: '2027-01-06', numero: 'A1', tipo: 'federal', cnpj: '12.345.678/0001-95', resultado: 'efeito_negativa',
+  }, [
     { chave: '9' }, { chave: undefined }, { emitidaEm: '10/07/2026' }, { emitidaEm: '2026-02-30' }, { emitidaEm: undefined }, { valeAte: 'janeiro' },
-    { numero: '' }, { numero: x(81) }, { tipo: 'estadual' }, { cnpj: '' }, { cnpj: 12345678000195 },
+    { numero: '' }, { numero: x(81) }, { tipo: 'estadual' }, { cnpj: '' }, { cnpj: 12345678000195 }, { resultado: 'regular' },
   ]],
   ['só a versão', SoAVersaoDto, { versao: 0 }, [{ versao: '0' }, { versao: -1 }, { versao: 1.5 }, { versao: null }, { versao: undefined }]],
   ['estou tirando', TirandoDto, { versao: 1, ate: '2026-12-28' }, [{ ate: undefined }, { ate: '' }, { ate: '2026-12-32' }, { ate: false }, { versao: undefined }]],

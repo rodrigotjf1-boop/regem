@@ -1,35 +1,41 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
-import { cnpjComMascara, cnpjDoCampo, raizDoCnpj } from '../../common/cnpj';
+import { cnpjComMascara, cnpjDoCampo } from '../../common/cnpj';
 import { somarDias } from '../../common/data';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import { diasEntre, NOME_DA_UF, somarMeses } from '../vencimento-regras/vencimento-regras';
 import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
-import { mimeDoPapel, nomeDoArquivoDoPapel, sha256 } from '../vencimentos/arquivo-do-papel';
+import { mimeDoPapel, nomeDoArquivoDoPapel, sha256, type MimeDoPapel } from '../vencimentos/arquivo-do-papel';
+import { medirOPapel } from '../vencimentos/leitor/leitura-em-passos';
+import { VencimentoLeituraService } from '../vencimentos/vencimento-leitura.service';
 import { RETENCAO_ANOS } from '../vencimentos/vencimentos.regras';
 import type { ArquivoEnviado } from '../vencimentos/vencimentos.service';
-import { cadastroDaEmpresa } from './cadastro-da-empresa';
+import { cadastroDaEmpresa, type CadastroDaEmpresa } from './cadastro-da-empresa';
 import { O_SITE_E_SEU } from './caixas.regras';
 import {
   carregarCertidoes, COLUNAS_DO_DOCUMENTO, documentoDe, ORDEM_DOS_DOCUMENTOS, paraAFrase, type Certidao, type CertidoesDeAgora,
 } from './certidoes.leitura';
 import {
-  conferirValidade, ehDaEmpresa, faixaDaCertidao, fichaDaCertidao, fraseDoPedido, modoTravado, ordemDaCertidao, pedeAPessoa, situacaoDoQueDepende,
-  SITUACOES_DA_CERTIDAO, type FichaDaCertidao, type SituacaoDaCertidao,
+  faixaDaCertidao, fichaDaCertidao, fraseDoPedido, modoTravado, ordemDaCertidao, pedeAPessoa, situacaoDoQueDepende, SITUACOES_DA_CERTIDAO,
+  type FichaDaCertidao, type SituacaoDaCertidao, type TipoDeCertidao,
 } from './certidoes.regras';
+import {
+  conferirACertidao, nomeDaCertidao as nomeDe, tituloDaCertidao, type AOndeVai, type OQueFoiLido, type ResultadoGuardado,
+} from './conferencia-da-certidao';
 import { nomeParaComparar } from './diario.regras';
 import {
-  DependenciaDto, EnviarCertidaoDto, LiberarDto, ListarCertidoesDto, ModoDto, nadaNoCorpo, PendenciaDto, PrecisaDto, SoAVersaoDto, TirandoDto,
+  DependenciaDto, EnviarCertidaoDto, LerCertidaoDto, LiberarDto, ListarCertidoesDto, ModoDto, nadaNoCorpo, PendenciaDto, PrecisaDto, SoAVersaoDto, TirandoDto,
 } from './dto/governo.dto';
 import {
   anotar, auditar, conflito, contadorNaTela, ehPresidente, empresaEContador, exigirDisponivel, exigirPresidente, exigirPresidenteOuGerente,
   instante, linhas, listaPg, mensagemPronta, mudou, naoAchei, naVezDaEmpresa, quemFaz, recusa, semContador, trilhaDe, UUID, type Executor,
 } from './governo.comum';
-import { daPessoa, deFora, diaBr, noMeio } from './governo.textos';
+import { daPessoa, deFora, diaBr } from './governo.textos';
 import { emFrases } from './governo.trilha';
+import { lerACertidao, NAO_E_CERTIDAO, pedidoDaCertidao, semLeitura } from './leitura-da-certidao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -43,8 +49,6 @@ type Mudanca = { muda: SQL | null; tambem?: SQL; acao: string; detalhe?: Record<
 
 const naoAcheiACertidao = () => naoAchei('Certidão não encontrada.', 'CERTIDAO_NAO_ENCONTRADA');
 const naoAcheiOArquivo = () => naoAchei('Este arquivo não está guardado.', 'ARQUIVO_NAO_ENCONTRADO');
-/** No meio da frase: "certidão do FGTS". */
-const nomeDe = (tipo: Certidao['tipo']): string => noMeio(fichaDaCertidao(tipo, { cnpj: null, estado: null, cidade: null }).nome);
 const tirouEm = (d: { emitidaEm: string }) => `tirada em ${diaBr(d.emitidaEm)}`;
 
 /**
@@ -56,10 +60,13 @@ const tirouEm = (d: { emitidaEm: string }) => `tirada em ${diaBr(d.emitidaEm)}`;
  */
 @Injectable()
 export class CertidoesService {
+  private readonly logger = new Logger(CertidoesService.name);
+
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly auditoria: AuditoriaService,
     private readonly regrasPorCidade: VencimentoRegrasService,
+    private readonly leitura: VencimentoLeituraService,
   ) {}
 
   // ─── A lista ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -156,6 +163,8 @@ export class CertidoesService {
       nome: d.nome,
       ate: d.ate,
       versao: d.versao,
+      marcadaEm: d.marcadaEm,
+      marcadaPor: d.marcadaPor,
       // Na ordem de sempre: as da empresa toda, depois as de cada loja. A de uma loja que fechou depois sai daqui: não há mais o que tirar.
       itens: de.certidoes
         .filter((c) => d.certidoes.includes(c.id))
@@ -269,6 +278,102 @@ export class CertidoesService {
     return { bytes: Buffer.isBuffer(a.arquivo) ? a.arquivo : Buffer.from(a.arquivo), nome: String(a.nome), mime: String(a.mime) };
   }
 
+  // ─── Ler o arquivo, antes de guardar ─────────────────────────────────────────────────────────────────────────────────
+
+  /** O tipo sai dos bytes (V127): o que a pessoa ou o navegador disse não conta. */
+  private abrirOArquivo(arquivo: ArquivoEnviado | undefined): { bytes: Buffer; mime: MimeDoPapel } {
+    const bytes = arquivo?.buffer;
+    if (!bytes?.length) throw recusa('Escolha o PDF ou a foto da certidão.', 'FALTA_O_ARQUIVO');
+    const mime = mimeDoPapel(bytes);
+    if (!mime) throw recusa('O arquivo não é PDF nem foto (JPG, PNG ou WebP).', 'ARQUIVO_INVALIDO');
+    return { bytes, mime };
+  }
+
+  /**
+   * O que está escrito no arquivo, para preencher os campos, com a mesma conferência da gravação (V74). Nada se grava, e o arquivo não
+   * fica: quem guarda é a pessoa. Sem `certidaoId`, a certidão é a do tipo e do CNPJ lidos. A foto da tela que diz "não foi emitida" volta
+   * como `nao_saiu`, com o motivo que ela escreve, ou nenhum.
+   */
+  async ler(u: AuthUser, corpo: unknown, arquivo: ArquivoEnviado | undefined, agora = new Date(), opcoes = { conferirTeto: true }) {
+    exigirDisponivel();
+    exigirPresidente(u);
+    const { certidaoId } = lerPelaPorta(LerCertidaoDto, corpo);
+    const { bytes, mime } = this.abrirOArquivo(arquivo);
+    const de = await carregarCertidoes(this.db, u, null, agora);
+    const alvo = certidaoId ? this.achar(de, certidaoId) : null;
+    // O arquivo que já está guardado não paga outra leitura.
+    const [igual] = linhas(await this.db.execute(sql`
+      select c.id::text as id, c.tipo, d.emitida_em::text as "emitidaEm", d.vale_ate::text as "valeAte"
+        from certidao_documento d join certidao c on c.id = d.certidao_id and c.tenant_id = d.tenant_id
+       where d.tenant_id = ${u.tenantId}::uuid and d.arquivo_sha256 = ${sha256(bytes)} ${alvo ? sql`and c.id = ${alvo.id}::uuid` : sql``}
+       order by d.criado_em desc limit 1`));
+    if (igual)
+      throw conflito(
+        `Este arquivo já está guardado na ${nomeDe(igual.tipo)}: ${tirouEm(igual)}, vale até ${diaBr(igual.valeAte)}. Não precisa enviar de novo.`,
+        'JA_GUARDADA', { certidaoId: igual.id },
+      );
+
+    const naTela = (c: Certidao | null) => c && { id: c.id, tipo: c.tipo, nome: tituloDaCertidao(c.tipo), loja: c.loja?.nome ?? null };
+    const parou = (situacao: 'nao_e_certidao' | 'sem_leitura', motivo: string) => ({
+      situacao, motivo, dia: null, leitura: null, certidao: naTela(alvo), outra: null, confere: [],
+    });
+
+    // Papel de saúde para aqui, sem IA nenhuma, como em Vencimentos.
+    const medido = medirOPapel(bytes, mime);
+    if (medido.saude) return parou('nao_e_certidao', NAO_E_CERTIDAO.saude);
+    if (medido.problema === 'cifrado') return parou('sem_leitura', semLeitura('cifrado'));
+    // A certidão cabe em duas páginas: o que vier depois não se paga para ler.
+    const comeco = medido.pdf && medido.paginas > 2 ? medido.pdf.soAsPaginas([1, 2]) : bytes;
+    const r = comeco
+      ? await this.leitura.chamar({ tenantId: u.tenantId, unidadeId: alvo?.loja?.id ?? null }, pedidoDaCertidao(comeco, mime, this.leitura.prazoMs), opcoes)
+      : { motivo: '' };
+    if ('motivo' in r) return parou('sem_leitura', semLeitura(r.motivo));
+    const lida = lerACertidao(r.texto);
+    if (!lida) {
+      this.logger.warn('a leitura da certidão voltou fora do formato');
+      return parou('sem_leitura', semLeitura());
+    }
+    if (lida.especie === 'saude') return parou('nao_e_certidao', NAO_E_CERTIDAO.saude);
+    if (lida.especie === 'outro') return parou('nao_e_certidao', NAO_E_CERTIDAO.outro(lida.motivo));
+
+    const cadastro = await cadastroDaEmpresa(this.db, u.tenantId);
+    const dona = lida.tipo ? this.donaDoArquivo(de, lida.tipo, lida.cnpj, cadastro) : null;
+    const certidao = alvo ?? dona;
+    const saiu = lida.especie === 'certidao';
+    const lido = {
+      tipo: lida.tipo, resultado: saiu ? lida.resultado : null, cnpj: lida.cnpj, emitidaEm: saiu ? lida.emitidaEm : null,
+      valeAte: saiu ? lida.valeAte : null, numero: saiu ? lida.numero : null,
+    };
+    const confere = certidao ? conferirACertidao(lido, this.aOndeVai(certidao, cadastro)).linhas : [];
+    return {
+      situacao: saiu ? ('lida' as const) : ('nao_saiu' as const),
+      /** Em "não saiu": o que a tela do órgão escreve. Nulo = ela não diz o motivo. */
+      motivo: saiu ? null : lida.motivo,
+      /** Em "não saiu": o dia da consulta, quando está escrito. */
+      dia: saiu ? null : lida.dia,
+      leitura: { ...lido, tipoNome: lida.tipo && tituloDaCertidao(lida.tipo) },
+      certidao: naTela(certidao),
+      /** Abriu na gaveta de uma, e o arquivo é de outra: a tela oferece guardar no lugar certo. */
+      outra: alvo && dona && dona.id !== alvo.id ? naTela(dona) : null,
+      // Da que não saiu, só há a conferir de quem ela é.
+      confere: confere.filter((l) => saiu || l.oQue === 'certidao' || l.oQue === 'cnpj').map(({ oQue, estado, frase, code }) => ({ oQue, estado, frase, code })),
+    };
+  }
+
+  /** De qual certidão é o arquivo: a do tipo lido e, entre as de cada loja, a do CNPJ. Sem ter certeza, nenhuma: a pessoa escolhe. */
+  private donaDoArquivo(de: CertidoesDeAgora, tipo: TipoDeCertidao, cnpj: string | null, cadastro: CadastroDaEmpresa): Certidao | null {
+    const doTipo = de.certidoes.filter((c) => c.tipo === tipo);
+    if (doTipo.length === 1) return doTipo[0];
+    const lido = cnpj && cnpjDoCampo(cnpj);
+    return (lido && doTipo.find((c) => c.loja && cadastro.cnpjDaLoja(c.loja.id) === lido)) || null;
+  }
+
+  private aOndeVai(c: Certidao, cadastro: CadastroDaEmpresa): AOndeVai {
+    return {
+      tipo: c.tipo, loja: c.loja?.nome ?? null, hoje: c.hoje, cnpj: c.loja ? cadastro.cnpjDaLoja(c.loja.id) : cadastro.cnpj, guardadaDe: c.documento?.emitidaEm ?? null,
+    };
+  }
+
   // ─── Guardar a certidão ──────────────────────────────────────────────────────────────────────────────────────────────
 
   /**
@@ -279,10 +384,7 @@ export class CertidoesService {
     exigirDisponivel();
     exigirPresidente(u);
     const d = lerPelaPorta(EnviarCertidaoDto, corpo);
-    const bytes = arquivo?.buffer;
-    if (!bytes?.length) throw recusa('Escolha o PDF ou a foto da certidão.', 'FALTA_O_ARQUIVO');
-    const mime = mimeDoPapel(bytes);
-    if (!mime) throw recusa('O arquivo não é PDF nem foto (JPG, PNG ou WebP).', 'ARQUIVO_INVALIDO');
+    const { bytes, mime } = this.abrirOArquivo(arquivo);
     const hash = sha256(bytes);
     const chave = d.chave.toLowerCase();
     const numero = deFora(d.numero, 80) || null;
@@ -290,34 +392,33 @@ export class CertidoesService {
     const repetido = await naVezDaEmpresa(this.db, u.tenantId, async (tx) => {
       const c = this.achar(await carregarCertidoes(tx, u, null, agora), id);
       const [igual] = linhas(await tx.execute(sql`
-        select certidao_id::text as "certidaoId", arquivo_sha256 as hash, emitida_em::text as "emitidaEm", vale_ate::text as "valeAte", numero
+        select certidao_id::text as "certidaoId", arquivo_sha256 as hash, emitida_em::text as "emitidaEm", vale_ate::text as "valeAte", numero, resultado
           from certidao_documento
          where tenant_id = ${u.tenantId}::uuid and (chave = ${chave}::uuid or (certidao_id = ${c.id}::uuid and arquivo_sha256 = ${hash}))
          order by (chave = ${chave}::uuid) desc limit 1`));
       if (igual) {
         if (igual.certidaoId !== c.id || igual.hash !== hash)
           throw conflito('Este envio já foi usado para outro arquivo. Feche, abra de novo e envie.', 'CHAVE_USADA');
-        if (igual.emitidaEm === d.emitidaEm && [igual.valeAte, undefined].includes(d.valeAte) && [igual.numero, null].includes(numero)) return true;
+        const iguais = igual.emitidaEm === d.emitidaEm && [igual.valeAte, undefined].includes(d.valeAte) && [igual.numero, null].includes(numero);
+        if (iguais && (c.tipo === 'fgts' || [igual.resultado, undefined].includes(d.resultado))) return true;
         throw conflito(
           `Este arquivo já está guardado: tirada em ${diaBr(igual.emitidaEm)}, vale até ${diaBr(igual.valeAte)}. Para mudar, apague o arquivo e envie de novo.`,
           'JA_GUARDADA',
         );
       }
 
-      if (d.tipo && d.tipo !== c.tipo)
-        throw recusa(`Este arquivo é da ${nomeDe(d.tipo)}, e aqui é a ${nomeDe(c.tipo)}. Envie no lugar dela.`, 'OUTRA_CERTIDAO', { tipo: d.tipo });
-      const cnpjConferido = this.conferirCnpj(c, d.cnpj, await this.cnpjDe(tx, u.tenantId, c));
-      const validade = conferirValidade(c.tipo, d.emitidaEm, d.valeAte ?? null, c.hoje);
-      if (!validade.ok) throw recusa(validade.message, validade.code);
-      if (c.documento && d.emitidaEm < c.documento.emitidaEm)
-        throw conflito(`Já está guardada uma mais nova, ${tirouEm(c.documento)}. Esta foi ${tirouEm(d)}.`, 'JA_TEM_MAIS_NOVA');
+      const lido: OQueFoiLido = { tipo: d.tipo ?? null, resultado: d.resultado ?? null, cnpj: d.cnpj ?? null, emitidaEm: d.emitidaEm, valeAte: d.valeAte ?? null };
+      const { linhas: conferidas, valeAte, cnpjConferido } = conferirACertidao(lido, this.aOndeVai(c, await cadastroDaEmpresa(tx, u.tenantId)));
+      const contra = conferidas.find((l) => l.estado === 'recusa');
+      if (contra) throw (contra.oQue === 'mais_nova' ? conflito : recusa)(contra.frase, contra.code!, contra.details);
 
       await this.garantirLinha(tx, u.tenantId, c);
       const quem = quemFaz(u);
+      const resultado = c.tipo === 'fgts' ? null : ((d.resultado ?? null) as ResultadoGuardado | null);
       const [novo] = linhas(await tx.execute(sql`
-        insert into certidao_documento (tenant_id, certidao_id, chave, emitida_em, vale_ate, numero, cnpj_conferido, arquivo, arquivo_nome,
+        insert into certidao_documento (tenant_id, certidao_id, chave, emitida_em, vale_ate, numero, resultado, cnpj_conferido, arquivo, arquivo_nome,
                                         arquivo_mime, arquivo_sha256, por_id, por_nome)
-        values (${u.tenantId}::uuid, ${c.id}::uuid, ${chave}::uuid, ${d.emitidaEm}::date, ${validade.valeAte}::date, ${numero},
+        values (${u.tenantId}::uuid, ${c.id}::uuid, ${chave}::uuid, ${d.emitidaEm}::date, ${valeAte}::date, ${numero}, ${resultado},
                 ${cnpjConferido}, ${bytes}, ${nomeDoArquivoDoPapel(arquivo?.originalname, mime)}, ${mime}, ${hash}, ${quem.id}::uuid, ${quem.nome})
         returning id::text as id`));
       // A certidão saiu: o que segurava até o dia dela se resolveu, e ninguém está mais tirando.
@@ -329,26 +430,10 @@ export class CertidoesService {
         delete from certidao_documento
          where tenant_id = ${u.tenantId}::uuid and certidao_id = ${c.id}::uuid and id <> ${novo.id}::uuid
            and vale_ate < ${somarMeses(c.hoje, -12 * RETENCAO_ANOS)}::date`);
-      await anotar(tx, u, 'certidao', c.id, 'guardou', { emitidaEm: d.emitidaEm, valeAte: validade.valeAte, cnpjConferido });
+      await anotar(tx, u, 'certidao', c.id, 'guardou', { emitidaEm: d.emitidaEm, valeAte, cnpjConferido });
       return false;
     });
     return this.depoisDeGravar(u, id, repetido, agora);
-  }
-
-  /** Só confere quando os dois lados existem: o CNPJ lido no arquivo e o do cadastro. Devolve se conferiu. */
-  private conferirCnpj(c: Certidao, escrito: string | undefined, doCadastro: string | null): boolean {
-    if (!escrito) return false;
-    const lido = cnpjDoCampo(escrito);
-    if (!lido) throw recusa('O CNPJ lido no arquivo não está completo. Confira na certidão.', 'CNPJ_NAO_BATE');
-    if (!doCadastro) return false;
-    // As da empresa toda saem no CNPJ da matriz ou no de uma filial: o que vale é a raiz.
-    const bate = ehDaEmpresa(c.tipo) ? raizDoCnpj(lido) === raizDoCnpj(doCadastro) : lido === doCadastro;
-    if (!bate)
-      throw recusa(
-        `O CNPJ da certidão é ${cnpjComMascara(lido)}, e o ${c.loja ? `da ${c.loja.nome}` : 'da empresa'} é ${cnpjComMascara(doCadastro)}. Nada foi guardado.`,
-        'CNPJ_NAO_BATE',
-      );
-    return true;
   }
 
   /** O arquivo errado, ou guardado com a data errada: sai, e vale o que havia antes. O presidente também apaga os papéis (VD-7). */

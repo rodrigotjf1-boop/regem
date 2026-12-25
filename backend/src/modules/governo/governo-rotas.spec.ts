@@ -61,7 +61,7 @@ describe('as rotas das certidões, das caixas e do Diário', () => {
       'POST banco-central/relatorio', 'POST caixas/:caixa/olhada', 'POST caixas/:caixa/perguntar', 'POST certidoes/:id/contador',
       'POST certidoes/:id/documentos/:docId/apagar', 'POST certidoes/:id/enviar', 'POST certidoes/:id/liberar', 'POST certidoes/:id/modo',
       'POST certidoes/:id/pendencia', 'POST certidoes/:id/pendencia/:pendenciaId/resolvida', 'POST certidoes/:id/precisa',
-      'POST certidoes/:id/tirando', 'POST dependencias', 'POST dependencias/:id/encerrar', 'POST diario/:id/advogado',
+      'POST certidoes/:id/tirando', 'POST certidoes/ler', 'POST dependencias', 'POST dependencias/:id/encerrar', 'POST diario/:id/advogado',
       'POST diario/:id/da-empresa', 'POST diario/:id/nao-e', 'POST diario/:id/perguntar-de-novo', 'POST tarefas/:id/feita',
     ]);
     expect(doPresidente.every((r) => r.papeis.join() === 'presidente')).toBe(true);
@@ -69,7 +69,7 @@ describe('as rotas das certidões, das caixas e do Diário', () => {
 
   it('toda gravação tem limite por minuto', () => {
     const gravacoes = ROTAS.filter((r) => r.rota.startsWith('POST'));
-    expect(gravacoes).toHaveLength(20);
+    expect(gravacoes).toHaveLength(21);
     expect(gravacoes.filter((r) => r.porMinuto === undefined || r.porMinuto > 10)).toEqual([]);
   });
 });
@@ -147,7 +147,7 @@ describe('a chave de ligar', () => {
     const nada = null as any;
     const pins = new GovernoPinService(nada, nada);
     const porta: any = new GovernoController(
-      new CertidoesService(nada, nada, nada), new CaixasService(nada, nada), new DiarioService(nada, nada), new GovernoTarefasService(nada, nada),
+      new CertidoesService(nada, nada, nada, nada), new CaixasService(nada, nada), new DiarioService(nada, nada), new GovernoTarefasService(nada, nada),
       new GovernoAjustesService(nada, nada, pins), pins,
     );
     const quem = { tenantId: 'empresa', colaboradorId: 'pessoa', categoria: 'presidente', nome: 'Paula' };

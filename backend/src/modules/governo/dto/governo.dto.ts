@@ -5,6 +5,7 @@ import {
 import { ehDia } from '../../../common/regras-escala';
 import { SITUACOES_DA_CAIXA, type QuemOlha, type ResultadoDaOlhada, type SituacaoDaCaixa } from '../caixas.regras';
 import { SITUACOES_DA_CERTIDAO, TIPOS_DE_CERTIDAO, type Modo, type SituacaoDaCertidao, type TipoDeCertidao } from '../certidoes.regras';
+import type { ResultadoLido } from '../conferencia-da-certidao';
 import { recusa } from '../governo.comum';
 import { daPessoa } from '../governo.textos';
 
@@ -17,11 +18,14 @@ import { daPessoa } from '../governo.textos';
 // | GET  /certidoes (consulta)                | a lista de certidões                | situacao?         | uma das 8                               |
 // |                                           |                                     | busca?            | texto até 80                            |
 // |                                           |                                     | loja?             | "empresa" ou o id da loja               |
+// | POST /certidoes/ler (multipart)           | "Enviar a certidão", ao escolher o  | certidaoId?       | a da gaveta; sem ela, acha pelo arquivo |
+// |                                           | `arquivo` (nada se grava)           |                   |                                         |
 // | POST /certidoes/:id/enviar (multipart)    | "Enviar a certidão" (+ `arquivo`)   | chave             | uuid da tentativa                       |
 // |                                           |                                     | emitidaEm         | AAAA-MM-DD, até hoje                    |
 // |                                           |                                     | valeAte?          | AAAA-MM-DD, a escrita no papel          |
 // |                                           |                                     | numero?           | 1 a 80                                  |
 // |                                           |                                     | tipo?, cnpj?      | o que foi lido no arquivo, para conferir|
+// |                                           |                                     | resultado?        | negativa, efeito_negativa ou positiva   |
 // | POST …/documentos/:docId/apagar           | "Apagar este arquivo"               | versao            | a que a tela mostrou                    |
 // | POST /certidoes/:id/tirando               | "Estou tirando"                     | versao, ate       | o dia, ou nulo (desfazer)               |
 // | POST /certidoes/:id/modo                  | "Mudar o modo"                      | versao, modo      | sempre ou pedir                         |
@@ -95,6 +99,14 @@ export class ListarCertidoesDto extends ComBuscaDto {
   loja?: string;
 }
 
+export class LerCertidaoDto {
+  @IsOptional()
+  @IsUUID('loose', { message: 'certidaoId: a certidão vem pelo id dela.' })
+  certidaoId?: string;
+}
+
+const RESULTADOS: readonly ResultadoLido[] = ['negativa', 'efeito_negativa', 'positiva'];
+
 export class EnviarCertidaoDto extends ComChaveDto {
   @Dia('emitidaEm')
   emitidaEm!: string;
@@ -116,6 +128,11 @@ export class EnviarCertidaoDto extends ComChaveDto {
   @IsString({ message: 'cnpj: o CNPJ escrito na certidão.' })
   @Length(1, 40, { message: 'cnpj: o CNPJ escrito na certidão.' })
   cnpj?: string;
+
+  /** A positiva chega aqui para ser recusada com o motivo dela. */
+  @IsOptional()
+  @IsIn(lista(RESULTADOS), { message: `resultado: um destes: ${RESULTADOS.join(', ')}.` })
+  resultado?: ResultadoLido;
 }
 
 export class TirandoDto extends ComVersaoDto {

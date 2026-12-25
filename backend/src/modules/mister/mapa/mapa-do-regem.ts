@@ -1644,6 +1644,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/vigia/voltas', marca: 'interna', frase: 'vigia de codigo: entrega da volta (chave do vigia)' },
   { rota: 'POST /api/v1/vendas', marca: 'interna', frase: 'totem vendas: vender' },
   { rota: 'POST /api/v1/vendas/{id}/cancelar', marca: 'interna', frase: 'totem vendas: cancelar' },
+  { rota: 'POST /api/v1/governo/certidoes/ler', marca: 'tela', frase: 'certidões: ler o arquivo escolhido para preencher os campos; nada se grava, e a leitura usa a IA da empresa (só o presidente)' },
   { rota: 'POST /api/v1/governo/certidoes/{id}/enviar', marca: 'tela', frase: 'certidões: guardar o PDF ou a foto da certidão que a pessoa tirou no site oficial (só o presidente)' },
   { rota: 'POST /api/v1/governo/certidoes/{id}/documentos/{docId}/apagar', marca: 'tela', frase: 'certidões: apagar um arquivo guardado (só o presidente)' },
   { rota: 'POST /api/v1/governo/certidoes/{id}/tirando', marca: 'tela', frase: 'certidões: marcar "Estou tirando", até um dia (só o presidente)' },
