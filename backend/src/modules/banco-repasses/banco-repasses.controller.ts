@@ -12,7 +12,7 @@ import { ClassificarLancamentoDto } from './dto/classificar-lancamento.dto';
 import { ImportarExtratoDto } from './dto/importar-extrato.dto';
 import { LIMITE_DE_BYTES } from './ofx';
 
-const NO_ENVIO = { limits: { fileSize: LIMITE_DE_BYTES + 1, files: 1 } };
+const NO_ENVIO = { defParamCharset: 'utf8', limits: { fileSize: LIMITE_DE_BYTES + 1, files: 1 } };
 
 // FINANCEIRO › BANCO E REPASSES (R1 da versão 8 do Mister, mig 499). SÓ O PRESIDENTE (V8-2) em TODA rota, recusado aqui no
 // servidor: o gerente não recebe nem a contagem. Só na nuvem: as tabelas não vão ao servidor da loja.

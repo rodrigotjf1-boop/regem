@@ -50,8 +50,11 @@ export class ArquivoGrandeEmPortugues implements NestInterceptor {
   }
 }
 
-/** Os interceptadores do envio (a tradução por fora, o multer com o limite por dentro) — os mesmos na rota e no teste. */
+/**
+ * Os interceptadores do envio (a tradução por fora, o multer com o limite por dentro) — os mesmos na rota e no teste. O navegador manda o
+ * nome do arquivo em UTF-8 e o multer, sem dizer nada, o lê como latin1: "adesão.pdf" ficaria gravado "adesÃ£o.pdf".
+ */
 export const ENVIO_DO_ACORDO = [
   ArquivoGrandeEmPortugues,
-  FileInterceptor('file', { limits: { fileSize: LIMITE_DO_ACORDO, files: 1, fields: 10, fieldSize: 1024 } }),
+  FileInterceptor('file', { defParamCharset: 'utf8', limits: { fileSize: LIMITE_DO_ACORDO, files: 1, fields: 10, fieldSize: 1024 } }),
 ] as const;
