@@ -17,11 +17,12 @@ import { VencimentosService, type ArquivoEnviado, type Loja } from '../venciment
 import { enderecoDoApp } from './link-de-conferencia';
 import { TEXTOS_DAS_ACOES } from './mister-acoes';
 import { PRAZO_DO_PAPEL_LIDO_MIN } from './mister-acoes-vencimentos';
-import { semValoresNoTexto } from './mister-agente.regras';
+import { semLinksNoTexto, semValoresNoTexto } from './mister-agente.regras';
 import { MisterEntradaService, type QuemMandou, type QuemTocou } from './mister-entrada.service';
 import { MisterFerramentasService, type EscopoDoMister } from './mister-ferramentas.service';
 import {
   PREFIXO_DO_PAPEL,
+  SEM_CONTA,
   SEM_ID,
   TEXTOS_DO_PAPEL as T,
   botoesDaLoja,
@@ -49,6 +50,7 @@ import {
   textoDoSuspeito,
   type Botao,
   type FonteDoPapel,
+  type Limpar,
   type PapelNaConversa,
   type ToqueNoPapel,
   type VisaoDoPapel,
@@ -111,6 +113,14 @@ export interface PapelConferido {
   p: PapelNaConversa;
   v: VisaoDoPapel;
   hoje: string;
+}
+/** O último papel que a pessoa mandou. `recusado` = ela tocou no outro botão ("Corrigir", "Agora não", "Descartar"). */
+export interface PapelEmConversa {
+  id: string;
+  p: PapelNaConversa;
+  recusado: boolean;
+  em: Date;
+  resumo: string;
 }
 export type BotaoDoPapel = { acao: ToqueNoPapel; id: string; resto: string | null };
 interface PropostaDoPapel {
@@ -279,7 +289,7 @@ export class MisterLeitorService implements OnModuleInit {
       case 'suspeito':
         return this.cartao(user, e, comALeitura(p, lida)!);
       case 'ja_guardado':
-        return this.jaGuardado(user, e, p, lida);
+        return this.jaGuardado(user, e, lida);
       case 'mandado':
         return { resposta: { texto: [lida.aviso, lida.repetido ? T.jaMandado : (await this.oPresidenteRecebe(e, p.lojaId)) ? T.mandado : T.mandadoSemAviso].filter(Boolean).join('\n\n') } };
       case 'saude':
@@ -299,12 +309,17 @@ export class MisterLeitorService implements OnModuleInit {
   }
 
   /** O mesmo arquivo já está em Vencimentos. Se os campos dele nunca foram lidos, oferece ler. */
-  private async jaGuardado(user: PessoaDoLeitor, e: EscopoDoMister, p: PapelNaConversa, lida: Extract<LeituraDaTela, { situacao: 'ja_guardado' }>): Promise<RespostaDoPapel> {
+  private async jaGuardado(user: PessoaDoLeitor, e: EscopoDoMister, lida: Extract<LeituraDaTela, { situacao: 'ja_guardado' }>): Promise<RespostaDoPapel> {
     const { papel, frase } = lida;
-    const l = (await this.leitor!.detalhe(user, e.presa ?? null, papel.id)).leitura;
-    if (l?.situacao !== 'sem_ler' || !l.podeLer || !l.preco) return { resposta: { texto: T.jaGuardado(frase) } };
-    const fonte: FonteDoPapel = { de: 'guardado', papelId: papel.id, hash: l.sha256, versaoLida: l.versaoLida };
-    return this.cartao(user, e, { ...papelVazio(fonte), fase: 'preco', lojaId: p.lojaId, loja: p.loja, tipo: papel.tipo, paginas: l.paginas, aLer: l.paginas, preco: l.preco }, `${frase} Os campos dele ainda não foram lidos.`);
+    return (await this.lerOGuardado(user, e, papel.id, `${frase} Os campos dele ainda não foram lidos.`)) ?? { resposta: { texto: T.jaGuardado(frase) } };
+  }
+
+  /** O papel que está em Vencimentos sem os campos lidos: sai o preço, com o "Ler". `null` = já foi lido, ou não dá para ler por aqui. */
+  async lerOGuardado(user: PessoaDoLeitor, e: EscopoDoMister, papelId: string, antes = ''): Promise<RespostaDoPapel | null> {
+    const { leitura: l, ...papel } = await this.leitor!.detalhe(user, e.presa ?? null, papelId);
+    if (l?.situacao !== 'sem_ler' || !l.podeLer || !l.preco) return null;
+    const fonte: FonteDoPapel = { de: 'guardado', papelId, hash: l.sha256, versaoLida: l.versaoLida };
+    return this.cartao(user, e, { ...papelVazio(fonte), fase: 'preco', lojaId: papel.unidadeId, loja: papel.loja, tipo: papel.tipo, paginas: l.paginas, aLer: l.paginas, preco: l.preco }, antes);
   }
 
   /** O presidente recebe o aviso do papel que foi para a caixa? Sem conseguir ler, a frase não promete. */
@@ -336,13 +351,13 @@ export class MisterLeitorService implements OnModuleInit {
     } else if (p.fase === 'preco') {
       [texto, botoes, resumo] = [textoDoPreco(p), botoesDoPreco(SEM_ID, p), resumoDoPapelLido(p)];
     } else if (p.fase === 'suspeito') {
-      [texto, botoes, resumo] = [textoDoSuspeito(p.aviso?.titulo ?? 'Não pague por este papel ainda', p.aviso?.linhas ?? []), botoesDoSuspeito(SEM_ID), resumoDoPapelLido(p)];
+      [texto, botoes, resumo] = [this.limpar(e)(textoDoSuspeito(p.aviso?.titulo ?? 'Não pague por este papel ainda', p.aviso?.linhas ?? [])), botoesDoSuspeito(SEM_ID), resumoDoPapelLido(p)];
     } else {
       const c = await this.conferido(user, e, await this.comOQueJaExiste(user, e, p));
       if ('resposta' in c) return c;
       p = c.p;
       botoes = botoesDoPapelLido(SEM_ID, p, c.v, await this.outraPagina(e, p));
-      texto = this.semOsValores(e, cartaoDoPapel(p, c.v, c.hoje));
+      texto = cartaoDoPapel(p, c.v, c.hoje, this.limpar(e));
       resumo = resumoDoPapelLido(p, c.v.datas);
     }
     const id = await this.gravar(e, p, botoes, resumo);
@@ -401,15 +416,18 @@ export class MisterLeitorService implements OnModuleInit {
       );
       return { datas, conferir, contaDoMes, mandar, ficha };
     }
-    const vazia = { datas: [], conferir: [], contaDoMes: null, mandar: null, ficha: null };
+    const vazia = { ...SEM_CONTA, ficha: null };
     if (!p.venceEm) return vazia;
     const folgaDias = folga ?? (await this.vencimentos!.lojaEFolga(user, unidade, p.lojaId, p.tipo ?? 'outro')).folgaDias;
     return { ...vazia, datas: [{ chave: 'vencimento', nome: 'Vencimento', dia: p.venceEm, conta: 'Escrito no papel', folgaDias, diaSeguro: diaSeguro(p.venceEm, folgaDias), decide: true }] };
   }
 
-  /** Quem não vê valores não os vê aqui, nem com o PIN da conversa vencido. */
-  semOsValores(e: EscopoDoMister, texto: string): string {
-    return e.verValores ? texto : semValoresNoTexto(texto);
+  /**
+   * O que veio do papel, como esta pessoa pode receber na conversa: nunca com link (escrito num papel, ele viraria um toque) e, sem "Ver
+   * valores em R$" ou com o PIN da conversa vencido, sem o dinheiro.
+   */
+  limpar(e: EscopoDoMister): Limpar {
+    return (texto) => (e.verValores ? semLinksNoTexto(texto) : semValoresNoTexto(semLinksNoTexto(texto)));
   }
 
   /** A foto que chegou logo antes, ainda à espera, e que pode ser outra página deste papel. */
@@ -549,7 +567,7 @@ export class MisterLeitorService implements OnModuleInit {
       await this.propostas.responder(idDoBotao(id, true), quem);
       return;
     }
-    return this.mandar(e, quem.telefone, { resposta: { texto: this.semOsValores(e, cartaoDoPapel(c.p, c.v, c.hoje)), botoes: comOId(botoes, id) }, cartao: { id, resumo, lojaId: c.p.lojaId } });
+    return this.mandar(e, quem.telefone, { resposta: { texto: cartaoDoPapel(c.p, c.v, c.hoje, this.limpar(e)), botoes: comOId(botoes, id) }, cartao: { id, resumo, lojaId: c.p.lojaId } });
   }
 
   /** O texto para o advogado, o corretor, a empresa ou a contabilidade: sai para a pessoa copiar. Vale também depois de guardado. */
@@ -571,7 +589,7 @@ export class MisterLeitorService implements OnModuleInit {
     if (!mandar) return this.falar(telefone, T.semTexto);
     await this.falar(telefone, T.oTexto(mandar.para));
     // Sozinho na mensagem: é só encaminhar.
-    await this.numero.enviar(telefone, { texto: this.semOsValores(e, mandar.texto) }, { tenantId: e.tenantId, unidadeId: e.presa ?? null, colaboradorId: e.colaboradorId, tipo: 'resposta', texto: T.oTextoNaMemoria(mandar.para) });
+    await this.numero.enviar(telefone, { texto: this.limpar(e)(mandar.texto) }, { tenantId: e.tenantId, unidadeId: e.presa ?? null, colaboradorId: e.colaboradorId, tipo: 'resposta', texto: T.oTextoNaMemoria(mandar.para) });
   }
 
   // ───────────────────────────── ler depois do toque ─────────────────────────────
@@ -671,17 +689,31 @@ export class MisterLeitorService implements OnModuleInit {
   }
 
   /** O papel que esta pessoa mandou por último e ainda está em conversa (ou que ela pediu para corrigir). */
-  async emConversa(e: EscopoDoMister): Promise<{ id: string; p: PapelNaConversa } | null> {
+  async emConversa(e: EscopoDoMister): Promise<PapelEmConversa | null> {
     const [p] = linhas(
       await this.db.execute(sql`
-        select id::text as id, parametros from mister_proposta
+        select id::text as id, situacao, parametros, to_char(criada_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as em from mister_proposta
          where tenant_id = ${e.tenantId}::uuid and procedimento = 'guardar_papel' and situacao in ('proposta', 'recusada')
            and parametros ->> 'colaboradorId' = ${e.colaboradorId} and parametros -> 'lido' is not null
            and criada_em > clock_timestamp() - make_interval(mins => ${PRAZO_DO_PAPEL_LIDO_MIN}::int)
          order by criada_em desc, id desc limit 1`),
     );
     const papel = p ? lerPapelNaConversa(p.parametros) : null;
-    return papel ? { id: p.id, p: papel } : null;
+    return papel ? { id: p.id, p: papel, recusado: p.situacao === 'recusada', em: new Date(p.em), resumo: String(p.parametros.resumoDaAcao ?? '') } : null;
+  }
+
+  /** O papel que esta pessoa acabou de guardar pela conversa: "e quanto é a multa?", logo depois do "Guardar", é sobre ele. */
+  async guardadoAgora(e: EscopoDoMister): Promise<{ papelId: string; lojaId: string | null; em: Date } | null> {
+    const [p] = linhas(
+      await this.db.execute(sql`
+        select parametros ->> 'papelGuardado' as "papelId", unidade_id::text as "lojaId", to_char(concluida_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as em
+          from mister_proposta
+         where tenant_id = ${e.tenantId}::uuid and procedimento = 'guardar_papel' and situacao = 'feita'
+           and parametros ->> 'colaboradorId' = ${e.colaboradorId} and parametros ->> 'papelGuardado' is not null
+           and concluida_em > clock_timestamp() - make_interval(mins => ${PRAZO_DO_PAPEL_LIDO_MIN}::int)
+         order by concluida_em desc, id desc limit 1`),
+    );
+    return p ? { papelId: p.papelId, lojaId: p.lojaId ?? null, em: new Date(p.em) } : null;
   }
 
   private async pegarAVez(tenantId: string, id: string): Promise<boolean> {

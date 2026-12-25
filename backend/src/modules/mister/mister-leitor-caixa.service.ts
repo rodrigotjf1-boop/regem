@@ -17,6 +17,7 @@ import { contaPelaConexao } from './mister-avisos-contas';
 import type { QuemTocou } from './mister-entrada.service';
 import { MisterFerramentasService, type EscopoDoMister } from './mister-ferramentas.service';
 import {
+  SEM_CONTA,
   SEM_ID,
   TEXTOS_DO_PAPEL as T,
   botaoDeDescartarMesmo,
@@ -52,7 +53,6 @@ const linhas = (r: any): any[] => r?.rows ?? r ?? [];
 const semTabela = (e: any): boolean => ['42P01', '42703'].includes(e?.code) || ['42P01', '42703'].includes(e?.cause?.code);
 /** Quantas leituras ao mesmo tempo neste processo. Cada uma leva até um minuto e meio. */
 const LEITURAS_AO_MESMO_TEMPO = 6;
-const SEM_CONTA: VisaoDoPapel = { datas: [], conferir: [], contaDoMes: null, mandar: null };
 
 /** Quem lê é o Mister, não uma pessoa: na trilha fica o nome, sem o id de ninguém. */
 const comoMister = (tenantId: string): AuthUser & { porOnde: 'whatsapp' } => ({
@@ -75,6 +75,19 @@ const semCartao = (lida: Record<string, any> | null): string => {
 export interface AvisoDoPapel {
   titulo: string;
   dados?: any;
+}
+
+/** O papel da caixa como está agora: o que se leu dele, com a conta refeita, ou por que não há o que mostrar. */
+export interface PapelDaCaixa {
+  /** Que papel é, de que loja e quem mandou: o que se sabe mesmo sem `p`. */
+  base: PapelNaConversa;
+  /** O papel lido, com o preço de ler ou o aviso do suspeito. `null` = vale o `motivo`. */
+  p: PapelNaConversa | null;
+  v: VisaoDoPapel;
+  hoje: string;
+  motivo: string | null;
+  /** A da leitura mostrada: mudou, o "Guardar" daquela mensagem não guarda. */
+  versao: string;
 }
 
 @Injectable()
@@ -190,21 +203,41 @@ export class MisterLeitorCaixaService implements OnModuleInit {
     return e?.nivel === 'presidente' ? this.montar(e, id, a.titulo, abertura) : null;
   }
 
-  private async montar(e: EscopoDoMister, id: string, titulo: string, abertura: string | null): Promise<{ resposta: Resposta; memoria: string } | null> {
+  /**
+   * O mesmo cartão, quando a pessoa pede o papel de novo na conversa. Sem o endereço da caixa no texto: quem manda a resposta o põe à
+   * parte. Só para o presidente, que é de quem é a caixa.
+   */
+  mensagemDe(e: EscopoDoMister, id: string): Promise<{ resposta: Resposta; memoria: string } | null> {
+    return this.montar(e, id, 'Mostrei de novo um papel que espera na caixa do presidente.', null, null);
+  }
+
+  /** O papel que espera, com o que se leu dele. `null` = já saiu da caixa. Não gasta da IA. */
+  async papel(e: EscopoDoMister, id: string): Promise<PapelDaCaixa | null> {
     const user = pessoaDoLeitor(e);
     const achado = await this.leitor!.mandadoLido(user, id);
     if (!achado) return null;
     const base = papelDaCaixa(achado.papel, achado.loja);
-    let p = achado.lida && comALeitura(base, achado.lida as any);
-    let [v, hoje, motivo] = [SEM_CONTA, achado.loja.hoje, p ? null : semCartao(achado.lida)];
-    if (p?.fase === 'lido') {
-      const c = await this.conversa.conferido(user, e, p);
-      if ('resposta' in c) motivo = c.resposta.texto;
-      else [p, v, hoje] = [c.p, c.v, c.hoje];
-    }
-    const texto = this.conversa.semOsValores(e, mensagemDaCaixa(p ?? base, v, hoje, { abertura, verEm: `${enderecoDoApp()}/vencimentos?caixa=1`, motivo }));
-    const { texto: dito, botoes } = contaPelaConexao(texto, botoesDaCaixa(id, motivo ? null : p, v.mandar?.para ?? null, achado.papel.versao ?? ''), await this.numero.semJanela());
-    return { resposta: { texto: dito, ...(botoes.length ? { botoes } : {}) }, memoria: motivo || !p ? titulo : cartaoNaMemoria(resumoDoPapelLido(p, v.datas)) };
+    const p = achado.lida && comALeitura(base, achado.lida as any);
+    const pronto = { base, p: null, v: SEM_CONTA, hoje: achado.loja.hoje, motivo: null, versao: achado.papel.versao ?? '' };
+    if (!p) return { ...pronto, motivo: semCartao(achado.lida) };
+    if (p.fase !== 'lido') return { ...pronto, p };
+    const c = await this.conversa.conferido(user, e, p);
+    return 'resposta' in c ? { ...pronto, base: p, motivo: c.resposta.texto } : { ...pronto, base: c.p, p: c.p, v: c.v, hoje: c.hoje };
+  }
+
+  private async montar(
+    e: EscopoDoMister,
+    id: string,
+    titulo: string,
+    abertura: string | null,
+    verEm: string | null = `${enderecoDoApp()}/vencimentos?caixa=1`,
+  ): Promise<{ resposta: Resposta; memoria: string } | null> {
+    const a = await this.papel(e, id);
+    if (!a) return null;
+    const { base, p, v, hoje, motivo, versao } = a;
+    const texto = mensagemDaCaixa(p ?? base, v, hoje, this.conversa.limpar(e), { abertura, verEm, motivo });
+    const { texto: dito, botoes } = contaPelaConexao(texto, botoesDaCaixa(id, p, v.mandar?.para ?? null, versao), !e.naTela && (await this.numero.semJanela()));
+    return { resposta: { texto: dito, ...(botoes.length ? { botoes } : {}) }, memoria: p ? cartaoNaMemoria(resumoDoPapelLido(p, v.datas)) : titulo };
   }
 
   // ───────────────────────────── os toques ─────────────────────────────

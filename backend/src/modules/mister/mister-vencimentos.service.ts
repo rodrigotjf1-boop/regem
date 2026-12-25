@@ -33,7 +33,8 @@ import {
 } from './mister-acoes-vencimentos';
 import { MisterEntradaService, QuemMandou, QuemTocou } from './mister-entrada.service';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
-import { FERRAMENTA_DO_PAPEL, lerPapelNaConversa } from './mister-leitor';
+import { lerPapelNaConversa } from './mister-leitor';
+import { FERRAMENTA_DO_PAPEL } from './mister-leitor-ferramentas';
 import { MisterLeitorService } from './mister-leitor.service';
 import { MisterNumeroService } from './mister-numero.service';
 import { MisterPropostasService } from './mister-propostas.service';
