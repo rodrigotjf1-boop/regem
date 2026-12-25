@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { dataNoFuso, horaNoFuso, somarDias, FUSO_OPERACAO } from './data';
-import { aberturaDeAgora, aberturasDoDia, agoraEmSaoPaulo, type Abertura } from './horario-da-data';
+import { diaFechadoDoMomento } from './dia-fechado';
+import { aberturaDeAgora, aberturasDoDia, agoraEmSaoPaulo, type Abertura, type DiaEspecialDoHorario } from './horario-da-data';
 
 // A PAUSA DOS PEDIDOS POR CANAL (mig 392; pedido do dono de 10/11/2026, protótipo `mockups/regem-pausa.html`).
 //
@@ -545,23 +546,38 @@ export const VINCULO_DA_99_MUDOU_NA_REABERTURA =
  * A recusa da 99 ao pausar ou reabrir (errno da doc 1949), em português, e se repetir mais tarde pode dar certo (rede,
  * sistema, limite de chamadas, token). Loja fechada no app da 99 (56101) não muda pela API: só abrindo lá. Fora do horário
  * (58001) é recusa só ao PAUSAR — ao reabrir, a rotina trata como reaberta (`ERRNO_FORA_DO_HORARIO_DA_99`).
+ *
+ * A falha que se repete diz o CÓDIGO que a 99 deu (ERR-1939): na noite de 24/12/2026 foram mais de 4 horas de "não respondeu
+ * agora" sem ninguém saber o que a 99 dizia. Sem resposta nenhuma (−1, a rede) não há código.
  */
 export const PAUSA_ESPERA_A_99_ABRIR =
   'A 99 está fora do horário de funcionamento agora (código 58001): o Regem pausa a 99 assim que ela abrir.';
+/**
+ * Onde a equipe fecha a loja na 99, e como ela volta: fechada pelo app, só abre por lá (a regra da 99, o 56101). Quem manda fechar
+ * diz isso junto (ERR-1939): a loja fechada assim numa noite segue fechada no dia seguinte, sem vender e sem ninguém saber.
+ */
+export const ONDE_FECHAR_NA_99 = 'no app da 99 (para voltar a vender, abra a loja por lá: o Regem não reabre)';
+/**
+ * O 56101: alguém fechou a loja no app da 99. A pausa não entra — e pedido também não (`problemaDaPausaNoCanal`). Em minúscula
+ * porque a faixa do painel escreve antes "Não pausou na 99:". Nunca "abra a loja e pause de novo": num dia fechado, abrir é vender.
+ */
+export const PAUSA_COM_A_LOJA_FECHADA_NA_99 =
+  'a loja já está FECHADA no app da 99, e não entram pedidos por lá. Para voltar a vender, abra a loja no app da 99: o Regem não reabre.';
 
 export function recusaDa99(errno: number, errmsg?: string | null): { repetir: boolean; erro: string } {
   switch (errno) {
     case -1:
+      return { repetir: true, erro: 'A 99 não respondeu agora — o Regem tenta de novo.' };
     case 10001:
     case 10005:
     case 10100:
     case 10102:
     case 11044:
-      return { repetir: true, erro: 'A 99 não respondeu agora — o Regem tenta de novo.' };
+      return { repetir: true, erro: `A 99 não confirmou agora (código ${errno}) — o Regem tenta de novo.` };
     case -2:
       return { repetir: false, erro: 'A 99 não está conectada a esta empresa (Delivery › Integrações).' };
     case 56101:
-      return { repetir: false, erro: 'A 99 não aceitou: a loja está FECHADA no app da 99 — abra a loja lá e pause de novo.' };
+      return { repetir: false, erro: PAUSA_COM_A_LOJA_FECHADA_NA_99 };
     case 90041:
     case 11053:
       return { repetir: false, erro: 'A 99 não achou esta loja — confira a integração em Delivery › Integrações.' };
@@ -575,17 +591,238 @@ export function recusaDa99(errno: number, errmsg?: string | null): { repetir: bo
   }
 }
 
-/** A pausa no CANAL (iFood e 99), como a tela mostra: pedida ao canal, pausada lá, ou o erro. */
-export type ExternoDaPausa = { situacao: 'pausando' | 'aplicada' | 'erro'; erro: string | null };
+// ── ERR-1939: a conferência da pausa no canal ──────────────────────────────────────────────────────────────────────
+//
+// "Aplicada" queria dizer só que o canal respondeu "ok". Em 24/12/2026 o iFood aceitou a pausa das 18:00 e a guardou para as
+// 21:00 (o relógio trocado): o painel dizia "Pausado no iFood pelo Regem" e três pedidos entraram. Na mesma noite a 99 ficou
+// mais de 4 horas sem confirmar a pausa, e ninguém foi avisado. O Regem passa a ler de volta o que ficou no canal, e o que não
+// bate fica ESCRITO na linha (`externo_erro`), que é de onde a tela e o aviso à equipe leem:
+//  • a pausa aceita com problema segue `aplicada` (só ela é reaberta no fim) e leva o texto do problema;
+//  • a que o canal não confirma segue sem situação (a rotina repete) e, passados 10 minutos, leva o `textoSemConfirmacao`;
+//  • "não li" não escreve nada: não vira aberta, nem fechada, nem apaga o problema já escrito (V37, V153).
+// Não há coluna para a causa: quem a diz é o COMEÇO de cada texto (`causaDoProblema`). Mudou o começo de um texto, muda a tabela
+// `COMECOS_DA_CONFERENCIA` junto; a linha já gravada com o começo antigo deixa de ser reconhecida.
+
+/** Há quantos minutos o canal não confirma a pausa para isso virar problema (o número entra no texto). */
+export const MINUTOS_SEM_CONFIRMACAO = 10;
+
+/** A pausa que ficou no iFood com outro começo ou outro fim. A ponta que não deu para ler fica fora do texto. */
+export function textoDaPausaComOutraHora({ inicio, fim, ate }: { inicio: Date | null; fim: Date | null; ate: Date }): string {
+  const hora = (d: Date | null) => (d && !isNaN(d.getTime()) ? horaNoFuso(d) : null);
+  const de = hora(inicio);
+  const a = hora(fim);
+  const la = de && a ? `das ${de} às ${a}; ` : de ? `a partir das ${de}; ` : a ? `até ${a}; ` : '';
+  return `A pausa ficou no iFood com outro horário (${la}o certo é até ${horaNoFuso(ate)}): a loja pode estar recebendo pedidos lá. Feche a loja no Gestor de Pedidos do iFood.`;
+}
+
+/** O horário ficou certo, mas a loja segue aberta no iFood. */
+export const PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD =
+  'O iFood aceitou a pausa, mas a loja continua ABERTA lá: feche a loja no Gestor de Pedidos do iFood.';
+
+/** A pausa sumiu da lista do iFood antes do fim: a equipe reabriu a loja. Não é problema, e o Regem não pausa de novo (V25). */
+export const PAUSA_SAIU_DO_IFOOD = 'A pausa do Regem não está mais no iFood: alguém reabriu a loja no Gestor de Pedidos.';
+/**
+ * A 99 avisou que a loja ABRIU com a pausa do Regem ainda valendo aqui (`anotarAberturaNa99`): a equipe a abriu no app, ou a pausa de
+ * lá acabou antes — a 99 conta os 10, 20 ou 30 minutos de quando ACEITA, e arredonda o que falta. Por isso o texto não diz quem abriu.
+ */
+export const PAUSA_SAIU_DA_99 = 'A pausa do Regem não está mais na 99: a loja voltou a abrir lá.';
+/** O mesmo, quando a 99 tinha recusado a pausa com a loja fechada no app (56101). Em minúscula, como a recusa que ela troca. */
+export const LOJA_ABERTA_DE_NOVO_NA_99 =
+  'a loja foi aberta de novo no app da 99 depois desta pausa. Para parar os pedidos de lá, pause de novo.';
+/** Os textos da loja que reabriu no aplicativo antes do fim da pausa (a causa `saiu_do_canal`), para quem filtra em SQL. */
+export const TEXTOS_DA_LOJA_REABERTA: readonly string[] = [PAUSA_SAIU_DO_IFOOD, PAUSA_SAIU_DA_99, LOJA_ABERTA_DE_NOVO_NA_99];
+
+/** " (código 10102)": só o código que o canal deu — 0 é "deu certo", e os negativos são do Regem (−1 = sem resposta). */
+const codigoNoTexto = (codigo: number | null | undefined): string => (Number.isInteger(codigo) && Number(codigo) > 0 ? ` (código ${codigo})` : '');
+
+/** O canal não confirmou a pausa, mas a loja está parada lá: não há pedido entrando, então não é problema nem vira aviso. */
+const semConfirmarMasParada = (quem: 'O iFood' | 'A 99', codigo: number | null | undefined, comoMostra: string): string =>
+  `${quem} não confirmou a pausa${codigoNoTexto(codigo)}, mas mostra a loja ${comoMostra}: não entram pedidos por lá agora. O Regem tenta de novo.`;
+
+/**
+ * O canal não confirma a pausa há mais de 10 minutos. `aberta` é o que ele MOSTRA da loja agora: aberta, o texto diz; não deu
+ * para ler (null), a loja PODE estar recebendo pedidos. Fechada (false), o texto é o de `semConfirmarMasParada`: não é
+ * problema (`causaDoProblema` = null) — e volta a ser quando o canal mostrar a loja aberta.
+ */
+export function textoSemConfirmacao(canal: 'ifood' | 'food99', detalhe: { codigo?: number | null; aberta?: boolean | null }): string {
+  const quem = canal === 'ifood' ? 'O iFood' : 'A 99';
+  if (detalhe.aberta === false) return semConfirmarMasParada(quem, detalhe.codigo, 'fechada');
+  const onde = canal === 'ifood' ? 'no Gestor de Pedidos do iFood' : ONDE_FECHAR_NA_99;
+  const comeco = `${quem} não confirmou a pausa há mais de ${MINUTOS_SEM_CONFIRMACAO} minutos${codigoNoTexto(detalhe.codigo)}`;
+  return detalhe.aberta
+    ? `${comeco} e mostra a loja ABERTA: feche a loja ${onde}.`
+    : `${comeco}: a loja pode estar recebendo pedidos lá. Feche a loja ${onde}.`;
+}
+
+/** Como a 99 mostra a loja que não recebe pedidos: os estados de `situacao-99.ts`, um a um (V20). */
+const LOJA_PARADA_NA_99: ReadonlyMap<string, string> = new Map([
+  ['pausada', 'pausada'],
+  ['fechada', 'fechada'],
+  ['fora_do_horario', 'fora do horário'],
+  ['desconectada', 'desconectada'],
+  ['bloqueada', 'bloqueada'],
+  ['sem_entregador', 'sem entregador'],
+]);
+
+/**
+ * A 99 não confirmou a pausa, mas mostra a loja parada (`estado` de `situacao-99.ts`). A loja `aberta`, ou um estado que esta
+ * versão não conhece, não permite dizer que não entram pedidos: aí o texto é o de `textoSemConfirmacao`.
+ */
+export function textoDa99SemConfirmarMasFechada(codigo: number | null, estado: string): string {
+  const comoMostra = LOJA_PARADA_NA_99.get(estado);
+  if (!comoMostra) return textoSemConfirmacao('food99', { codigo, aberta: estado === 'aberta' ? true : null });
+  return semConfirmarMasParada('A 99', codigo, comoMostra);
+}
+
+const COMECO_DA_PAUSA_DE_FORA = 'o iFood já está pausado até';
+
+/**
+ * A pausa feita FORA do Regem que já vai até o fim da nossa, ou além: o iFood não aceita duas ao mesmo tempo, e a loja já está
+ * pausada lá. Em minúscula porque a faixa do painel escreve antes "Não pausou no iFood:". A de fora pode durar dias (a do Regem
+ * não passa de 12 horas): depois de amanhã, o texto leva a data.
+ */
+export function textoDaPausaDeForaQueCobre(ate: Date, agora: Date): string {
+  const hora = horaNoFuso(ate);
+  const dia = dataNoFuso(ate);
+  const hoje = dataNoFuso(agora);
+  const quando = dia === hoje ? hora : dia === somarDias(hoje, 1) ? `amanhã às ${hora}` : `${dia.slice(8, 10)}/${dia.slice(5, 7)} às ${hora}`;
+  return `${COMECO_DA_PAUSA_DE_FORA} ${quando} por uma pausa feita fora do Regem; para reabrir antes, use o Gestor de Pedidos do iFood.`;
+}
+
+export type CausaDoProblema = 'outra_hora' | 'aberta_no_canal' | 'saiu_do_canal' | 'sem_confirmacao';
+
+/** O começo fixo de cada texto da conferência e a causa que ele diz. */
+const COMECOS_DA_CONFERENCIA: ReadonlyArray<readonly [string, CausaDoProblema]> = [
+  ['A pausa ficou no iFood com outro horário', 'outra_hora'],
+  ['O iFood aceitou a pausa, mas a loja continua ABERTA', 'aberta_no_canal'],
+  ['A pausa do Regem não está mais no iFood', 'saiu_do_canal'],
+  ['A pausa do Regem não está mais na 99', 'saiu_do_canal'],
+  ['a loja foi aberta de novo no app da 99', 'saiu_do_canal'],
+  ['A 99 não confirmou a pausa há mais de', 'sem_confirmacao'],
+  ['O iFood não confirmou a pausa há mais de', 'sem_confirmacao'],
+];
+
+/** A causa que o texto da linha diz, pelo começo dele; null = não é texto da conferência (a falha de agora, a recusa, nada). */
+export function causaDoProblema(texto: unknown): CausaDoProblema | null {
+  if (typeof texto !== 'string') return null;
+  return COMECOS_DA_CONFERENCIA.find(([comeco]) => texto.startsWith(comeco))?.[1] ?? null;
+}
+
+/** O texto fala da PAUSA (algum problema dela, ou o canal que não a confirmou mas mostra a loja fechada), não da reabertura? */
+const ehTextoDaConferencia = (texto: unknown): boolean =>
+  causaDoProblema(texto) !== null || (typeof texto === 'string' && /^(A 99|O iFood) não confirmou a pausa/.test(texto));
+
+/**
+ * O problema que o texto da linha já diz sozinho: a loja pode estar recebendo pedidos no canal. A MESMA regra para o destaque
+ * da tela (`externoDaLinha`) e para o aviso (`problemaDaPausaNoCanal`), V74. A recusa fica fora: na tela ela já é erro, e o
+ * aviso dela espera 2 minutos.
+ */
+function problemaNoTexto(situacao: unknown, texto: unknown): 'outra_hora' | 'aberta_no_canal' | 'sem_confirmacao' | null {
+  const causa = causaDoProblema(texto);
+  if (situacao === 'aplicada') return causa === 'outra_hora' || causa === 'aberta_no_canal' ? causa : null;
+  if (situacao == null) return causa === 'sem_confirmacao' ? causa : null;
+  return null;
+}
+
+const RECUSA_SEM_MOTIVO = 'O canal não aceitou a pausa.';
+
+/** O canal recusou a pausa, mas a loja já está fechada lá: pela equipe, no app da 99 (56101), ou por uma pausa de fora. */
+const recusaComALojaFechada = (texto: unknown): boolean =>
+  typeof texto === 'string' && (texto === PAUSA_COM_A_LOJA_FECHADA_NA_99 || texto.startsWith(COMECO_DA_PAUSA_DE_FORA));
+
+/** Quanto a recusa espera antes de virar aviso: quem acabou de pausar está vendo o erro na tela e pode tentar de novo. */
+export const ESPERA_DA_RECUSA_MS = 2 * 60_000;
+
+export type ProblemaDaPausa = { causa: 'outra_hora' | 'aberta_no_canal' | 'sem_confirmacao' | 'recusada'; texto: string };
+
+/**
+ * A pausa do iFood ou da 99 que vale agora no Regem, com a loja podendo receber pedidos no canal: é o que vira aviso à equipe.
+ * Null para o que não pede nada de ninguém: a loja que reabriu no aplicativo (`pausaReabertaPelaEquipe`), a falha de agora (a
+ * rotina repete), a 99 que ainda não abriu (`PAUSA_ESPERA_A_99_ABRIR`), o canal que não confirmou mas mostra a loja fechada, e a
+ * recusa com a loja já fechada lá. Aceita a linha com os nomes do banco ou do Drizzle.
+ */
+export function problemaDaPausaNoCanal(row: any, agora: Date): ProblemaDaPausa | null {
+  if (!row || (row.canal !== 'ifood' && row.canal !== 'food99') || !linhaVigente(row, agora)) return null;
+  const s = row.externo_situacao ?? row.externoSituacao ?? null;
+  const texto = row.externo_erro ?? row.externoErro ?? null;
+  const causa = problemaNoTexto(s, texto);
+  if (causa) return { causa, texto };
+  if (s !== 'erro' || recusaComALojaFechada(texto) || pausaReabertaPelaEquipe(row)) return null;
+  // Sem o `pausado_em`, ou com ele adiante do relógio de cá (a hora vem do servidor da loja), não há espera a contar: a recusa é
+  // de verdade e o canal pode estar aberto.
+  const passou = agora.getTime() - new Date((row.pausado_em ?? row.pausadoEm ?? NaN) as any).getTime();
+  return passou >= 0 && passou < ESPERA_DA_RECUSA_MS ? null : { causa: 'recusada', texto: texto || RECUSA_SEM_MOTIVO };
+}
+
+/**
+ * A loja reabriu no aplicativo antes de a pausa do Regem acabar: no Gestor de Pedidos do iFood (a pausa saiu da lista) ou no app da 99
+ * (ela avisou — também depois de recusar a pausa com a loja fechada lá). O Regem não pausa de novo (V25).
+ */
+export function pausaReabertaPelaEquipe(row: any): boolean {
+  const s = row?.externo_situacao ?? row?.externoSituacao ?? null;
+  return (s === 'aplicada' || s === 'erro') && causaDoProblema(row?.externo_erro ?? row?.externoErro) === 'saiu_do_canal';
+}
+
+/**
+ * O canal recusou a pausa porque a loja JÁ estava fechada lá — no app da 99, ou por uma pausa de fora no iFood. O pedido desse mesmo
+ * canal que chega enquanto a linha diz isso é a prova de que a equipe abriu a loja por lá, como o texto da linha manda (ERR-1939).
+ */
+export function pausaRecusadaComALojaFechada(row: any): boolean {
+  const s = row?.externo_situacao ?? row?.externoSituacao ?? null;
+  return s === 'erro' && recusaComALojaFechada(row?.externo_erro ?? row?.externoErro);
+}
+
+/**
+ * O que a LINHA da pausa diz agora: a equipe reabriu o canal NAQUELE dia fechado (ERR-1939)? Ou tirou à mão a pausa feita no dia (`ate`
+ * nulo; o `pausado_em` fica — a mesma régua da rotina que pausa no dia especial, que não pausa de novo), ou a loja reabriu no
+ * aplicativo (`pausaReabertaPelaEquipe`). A pausa que só terminou guarda o `ate` no passado: não é reabertura. A linha é uma só por loja
+ * e canal: a pausa seguinte apaga o que ela dizia, e a memória do dia é a auditoria (`reabertura-do-canal.ts`).
+ * Uma regra só (V74) para quem recusa o pedido do dia fechado e para quem avisa. `dia` é o dia fechado; `momento`, a hora do pedido
+ * (a marcada, no agendado); `semana` e `especiais`, os da loja para o tipo dele.
+ */
+export function equipeReabriuNoDia(
+  p: { ate: Date | null; pausadoEm: Date | null; externoSituacao: string | null; externoErro: string | null },
+  dia: string,
+  momento: Date,
+  semana: readonly any[],
+  especiais: readonly DiaEspecialDoHorario[],
+): boolean {
+  const feitaNoDia = !!p.pausadoEm && diaFechadoDoMomento(semana, especiais, p.pausadoEm)?.dia === dia;
+  if (!p.ate) return feitaNoDia;
+  return pausaReabertaPelaEquipe(p) && (feitaNoDia || p.ate > momento);
+}
+
+/**
+ * A pausa no CANAL (iFood e 99), como a tela mostra: pedida ao canal, pausada lá, ou o erro. Na `aplicada`, o `erro` é o texto da
+ * conferência (ERR-1939): a pausa está lá, e algo não bate — ou a loja reabriu por lá. Outro texto que tenha ficado na linha não é
+ * dela e não aparece. Cada marca só vem quando é `true`, e nunca duas juntas:
+ *  • `problema`: a loja pode estar recebendo pedidos no canal com a pausa do Regem ligada;
+ *  • `reaberto`: a loja reabriu no aplicativo antes do fim — a pausa não segura mais o canal, e ninguém deve contá-lo como pausado;
+ *  • `parado`: a pausa do Regem não entrou, mas a loja já está fechada lá (no app da 99, ou por uma pausa de fora no iFood).
+ */
+export type ExternoDaPausa = { situacao: 'pausando' | 'aplicada' | 'erro'; erro: string | null; problema?: boolean; reaberto?: boolean; parado?: boolean };
 
 /** `externo_situacao` nula = ainda vai ao canal (o erro, se veio, é de uma tentativa que se repete). */
 export function externoDaLinha(row: any): ExternoDaPausa {
   const s = row?.externo_situacao ?? row?.externoSituacao ?? null;
   const erro = row?.externo_erro ?? row?.externoErro ?? null;
-  if (s === 'aplicada') return { situacao: 'aplicada', erro: null };
-  if (s === 'erro') return { situacao: 'erro', erro: erro ?? 'O canal não aceitou a pausa.' };
-  return { situacao: 'pausando', erro };
+  const marca = pausaReabertaPelaEquipe(row)
+    ? { reaberto: true }
+    : pausaRecusadaComALojaFechada(row)
+      ? { parado: true }
+      : problemaNoTexto(s, erro)
+        ? { problema: true }
+        : {};
+  if (s === 'erro') return { situacao: 'erro', erro: erro ?? RECUSA_SEM_MOTIVO, ...marca };
+  if (s === 'aplicada') return { situacao: 'aplicada', erro: causaDoProblema(erro) ? erro : null, ...marca };
+  return { situacao: 'pausando', erro, ...marca };
 }
+
+/**
+ * O canal está pausado para quem CONTA ou MOSTRA os canais parados (o KDS, o Mister, o vigia)? A pausa do Regem vale aqui e a loja não
+ * reabriu no aplicativo. A que não entrou lá continua contando: quem mostra lê o `externo` e diz o que houve.
+ */
+export const canalSeguePausado = (pausa: { externo?: ExternoDaPausa } | null | undefined): boolean => !!pausa && pausa.externo?.reaberto !== true;
 
 /**
  * A REABERTURA no canal (iFood e 99), depois que a pausa do painel acabou — reaberta à mão ou pelo fim do tempo (INT-R4-07,
@@ -608,7 +845,10 @@ export function reaberturaDaLinha(row: any, agora: Date = new Date()): Reabertur
   if (!row || (row.canal !== 'ifood' && row.canal !== 'food99') || linhaVigente(row, agora)) return null;
   const s = row.externo_situacao ?? row.externoSituacao ?? null;
   const id = row.externo_id ?? row.externoId ?? null;
-  const erro = row.externo_erro ?? row.externoErro ?? null;
+  const escrito = row.externo_erro ?? row.externoErro ?? null;
+  // ERR-1939: o texto da conferência é da PAUSA que acabou ("feche a loja no Gestor de Pedidos"), não da reabertura — aqui ele
+  // mandaria a equipe fazer o contrário. Ele fica na linha até a rotina reabrir o canal e escrever o resultado dela.
+  const erro = s === 'aplicada' || ehTextoDaConferencia(escrito) ? null : escrito;
   if (s === 'reaberta') {
     const em = new Date((row.updated_at ?? row.updatedAt ?? 0) as any).getTime();
     return Number.isFinite(em) && agora.getTime() - em <= CONFIRMACAO_DA_REABERTURA_MS ? { situacao: 'reaberta', erro: null } : null;

@@ -13291,6 +13291,160 @@
         ]
       }
     },
+    "/api/v1/pagamentos/pix/{id}/cancelar": {
+      "get": {
+        "operationId": "TotemNuvemController_repassar_get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "TotemNuvem"
+        ]
+      },
+      "post": {
+        "operationId": "TotemNuvemController_repassar_post",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "TotemNuvem"
+        ]
+      },
+      "put": {
+        "operationId": "TotemNuvemController_repassar_put",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "TotemNuvem"
+        ]
+      },
+      "delete": {
+        "operationId": "TotemNuvemController_repassar_delete",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "TotemNuvem"
+        ]
+      },
+      "patch": {
+        "operationId": "TotemNuvemController_repassar_patch",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "TotemNuvem"
+        ]
+      },
+      "options": {
+        "operationId": "TotemNuvemController_repassar_options",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "TotemNuvem"
+        ]
+      },
+      "head": {
+        "operationId": "TotemNuvemController_repassar_head",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "TotemNuvem"
+        ]
+      },
+      "search": {
+        "operationId": "TotemNuvemController_repassar_search",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "TotemNuvem"
+        ]
+      }
+    },
     "/api/v1/pagamentos/point": {
       "get": {
         "operationId": "TotemNuvemController_repassar_get",
@@ -14689,6 +14843,37 @@
         },
         "responses": {
           "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "VendasExterna"
+        ]
+      }
+    },
+    "/api/v1/vendas/externa-pdv/conferir": {
+      "post": {
+        "operationId": "VendasExternaController_conferirTotem",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VendaExternaConferirDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
             "description": "",
             "content": {
               "application/json": {
@@ -41212,6 +41397,29 @@
           "idempotencyKey",
           "itens",
           "pagamentos"
+        ]
+      },
+      "VendaExternaConferirDto": {
+        "type": "object",
+        "properties": {
+          "itens": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VendaExternaPdvItemDto"
+            }
+          },
+          "totalCentavos": {
+            "type": "number",
+            "minimum": 0
+          },
+          "taxaServicoPct": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "itens",
+          "totalCentavos"
         ]
       },
       "VendaExternaFalhaItemDto": {

@@ -165,7 +165,7 @@ export function FaixasDoTempo({
 
   const lento = episodioLento(t);
   const pouco = episodioPouco(t);
-  const ifood = pausaDoIfood(canais);
+  const ifood = pausaDoIfood(canais, Date.now());
   const causaDoLento = lento ? (causas[lento.id] ?? lento.causa) : null;
 
   async function pausarIfood() {
@@ -174,7 +174,8 @@ export function FaixasDoTempo({
       const novo = (await api.deliveryPausar(corpoDaPausaDoIfood())) as EstadoDasPausas;
       aoPausar(novo);
       const volta = novo.canais.find((c) => c.canal === 'ifood')?.pausa?.volta.hora;
-      toast.success(volta ? `iFood pausado até ${volta}. Ele reabre sozinho.` : 'iFood pausado. Ele reabre sozinho.');
+      // A pausa foi PEDIDA: quem diz "pausado" é a faixa do painel, depois de conferir no iFood (ERR-1939).
+      toast.success(volta ? `Pausa do iFood pedida até ${volta}. Ele reabre sozinho.` : 'Pausa do iFood pedida. Ele reabre sozinho.');
       setPausarAberto(null);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Não deu para pausar o iFood agora.');
@@ -210,10 +211,10 @@ export function FaixasDoTempo({
                   type="button"
                   size="sm"
                   aria-haspopup="dialog"
-                  disabled={!!ifood.pausadoAte}
+                  disabled={!!ifood.impedido}
                   onClick={() => setPausarAberto(hhmm(new Date(Date.now() + 15 * 60000).toISOString()))}
                 >
-                  {ifood.pausadoAte ? `iFood pausado até ${ifood.pausadoAte}` : 'Pausar o iFood 15 min?'}
+                  {ifood.impedido ?? 'Pausar o iFood 15 min?'}
                 </Button>
               )}
             </div>

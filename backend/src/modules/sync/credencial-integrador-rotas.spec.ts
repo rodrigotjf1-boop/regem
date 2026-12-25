@@ -47,10 +47,11 @@ const servidorDaLoja = { id: 'e-loja', tenantId: 't1', unidadeId: 'u1', tipo: 's
 const credencialGogem = { id: 'e-gogem', tenantId: 't1', unidadeId: 'u1', tipo: 'servidor_local', integrador: 'gogem' };
 const credencialSemMarca = { id: 'e-novo', tenantId: 't1', unidadeId: 'u1', tipo: 'servidor_local', integrador: null };
 
-// As cinco rotas que a nuvem do GoGeM chama (clientes do Regem no GoGeM, `origin/main` a77bfaa).
+// As seis rotas que a nuvem do GoGeM chama (clientes do Regem no GoGeM, `origin/main` 536ec83).
 const ROTAS_DO_GOGEM: Array<[any, string]> = [
   [CatalogoSyncController, 'catalogo'], // GET /sync/catalogo
   [CatalogoSyncController, 'pausar'], // POST /sync/produtos/pausa
+  [VendasExternaController, 'conferirTotem'], // POST /vendas/externa-pdv/conferir
   [VendasExternaController, 'venderTotem'], // POST /vendas/externa-pdv
   [VendasExternaController, 'falhaTotem'], // POST /vendas/externa-pdv/falha
   [DeliveryController, 'totemDinheiro'], // POST /delivery/totem-dinheiro
@@ -71,7 +72,7 @@ describe('credencial de integrador (GoGeM): só as rotas dela', () => {
     }
   });
 
-  it('na nuvem, a credencial do GoGeM passa nas cinco rotas dele', async () => {
+  it('na nuvem, a credencial do GoGeM passa nas seis rotas dele', async () => {
     NUVEM();
     for (const [controller, metodo] of ROTAS_DO_GOGEM) {
       const { ctx, req } = contexto(controller, metodo);

@@ -3,6 +3,7 @@ import { BadRequestException } from '@nestjs/common';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
+import { codigoDoDia } from '../../common/numero-do-dia.teste-spec';
 import { CashbackService } from '../cashback/cashback.service';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
 import { FiscalService } from '../fiscal/fiscal.service';
@@ -52,6 +53,7 @@ descrever('pedido agendado (Postgres)', () => {
     return { ...row, status: 'confirmado' };
   };
   // A gravação do pedido como a do Delivery grava o que o agendado usa (agendamento e retirada_tipo).
+  const codigoNovo = codigoDoDia();
   const delivery = {
     ingest: async (tenantId: string, unidadeId: string | null, canal: string, n: any, x: any) => {
       const row = (
@@ -59,10 +61,10 @@ descrever('pedido agendado (Postgres)', () => {
           `insert into pedido_externo (tenant_id, unidade_id, canal, client_ref, display_id, cliente_nome, cliente_telefone, tipo, itens, total,
              forma_pagamento, status, status_pagamento, agendamento, retirada_tipo)
            values ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,'novo',$12,$13,$14) returning *`,
-          [tenantId, unidadeId, canal, x.clientRef ?? randomUUID(), n.displayId, n.cliente, n.clienteTelefone, n.tipo, JSON.stringify(n.itens), n.total,
+          [tenantId, unidadeId, canal, x.clientRef ?? randomUUID(), codigoNovo(tenantId, n.displayId), n.cliente, n.clienteTelefone, n.tipo, JSON.stringify(n.itens), n.total,
             n.formaPagamento, x.statusPagamento ?? null, x.agendamento ? new Date(x.agendamento) : null, x.retiradaTipo ?? null],
         )
-      ).map((r: any) => ({ ...r, id: r.id, status: r.status, unidadeId: r.unidade_id }))[0];
+      ).map((r: any) => ({ ...r, id: r.id, displayId: r.display_id, status: r.status, unidadeId: r.unidade_id }))[0];
       return x?.naoAutoAceitar ? row : aceitarComoODelivery(row);
     },
     aceitarSeAutomatico: async (_t: string, _u: any, row: any) => aceitarComoODelivery(row),

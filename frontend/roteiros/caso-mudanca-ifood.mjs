@@ -4,9 +4,10 @@
 //  • o que o cliente pediu e se a cozinha já sabe, linha a linha;
 //  • a conversa do pedido dentro do caso, com quem fica com ela;
 //  • nenhuma barra para o lado, nada esmagado nem fora da janela.
-// Numa largura só: responder manda o texto pelo caso; depois de pego, a frase de quem fica com a conversa sai e a conversa fica; ela
-// aparece também sem a situação da ponte (a fila do servidor da loja); a mudança pedida pelo WhatsApp não ganha o chat da
-// plataforma; e o relógio dos outros casos segue com a frase de antes.
+// Numa largura só: responder manda o texto pelo caso; depois de pego, a frase de quem fica com a conversa sai e a conversa fica; o caso
+// que a integração abre só traz essa frase com a chave da conversa (ERR-1974); a conversa aparece também sem a situação da ponte (a
+// fila do servidor da loja); a mudança pedida pelo WhatsApp não ganha o chat da plataforma; e o relógio dos outros casos segue com a
+// frase de antes.
 import { responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Ana' });
@@ -206,6 +207,28 @@ export default async function roteiroCasoMudancaIfood({ nav, base, ok, foto: arq
     await page.getByRole('button', { name: 'Pegar para mim' }).click();
     const saiu = await quemPega.waitFor({ state: 'detached', timeout: 10000 }).then(() => true, () => false);
     ok(saiu && (await chat.count()) === 1, 'depois de pego: a frase de quem fica com a conversa sai, e a conversa continua no caso');
+    await ctx.close();
+  }
+  // O caso que a INTEGRAÇÃO abre (aqui, o iFood tirou um item): a conversa aparece nele, e a frase de quem fica com ela só com a chave
+  // guardada no caso — sem ela o robô não se cala para quem o pega (o caso de antes do ERR-1974).
+  for (const [como, chat, diz] of [
+    ['com a chave da conversa', { chave: 'ext:ped-ifood-1', pedidoExterno: 'ped-ifood-1' }, true],
+    ['sem a chave, aberto antes da correção', null, false],
+  ]) {
+    const { ctx, chat: bloco, oQueEle, quemPega } = await abrir(1280, 900, {
+      caso: {
+        mensagem: 'O iFood alterou o pedido.\nSaiu: 1× Batata média.\nSubtotal no iFood agora: R$ 32,00.\nAvise a cozinha e quem embala para não mandar o que saiu. A venda no Regem não muda sozinha.',
+        prazoEm: null,
+        detalhe: {
+          plataforma: 'ifood',
+          alteradoIfood: { pedidoExterno: 'ped-ifood-1', tipos: ['DELETE_ITEMS'], tirados: [{ id: 'b', nome: 'Batata média', quantidade: 1, pedido: 1 }], subtotal: 32, incompleto: null },
+          ...(chat ? { chat } : {}),
+        },
+      },
+    });
+    await oQueEle.getByText('O iFood alterou o pedido.').waitFor({ timeout: 15000 });
+    await bloco.getByText(PEDIU, { exact: true }).waitFor({ timeout: 15000 });
+    ok((await quemPega.count()) === (diz ? 1 : 0), `o caso aberto pela integração, ${como}: ${diz ? 'diz' : 'não diz'} que quem o pega fica com a conversa`);
     await ctx.close();
   }
   // A fila do servidor da loja não traz a situação da ponte: a conversa aparece do mesmo jeito.

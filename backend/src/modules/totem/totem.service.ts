@@ -75,12 +75,13 @@ export class TotemService {
   ) {
     const pedido: any = await this.delivery.criarPedidoTotemRetido(
       ctx.tenantId,
-      { unidadeId: ctx.unidadeId },
+      { unidadeId: ctx.unidadeId, equipamentoId: ctx.equipamentoId },
       { ...paraPedidoDinheiro(dto), formaPagamento: dto.formaPagamento ?? 'cartao' },
     );
     return {
       pedidoId: pedido.id,
       senha: pedido.senha ?? null,
+      senhaPrefixo: pedido.senhaPrefixo ?? null,
       total: Number(pedido.total) || 0,
     };
   }

@@ -32,7 +32,8 @@ import { MAPA_SEM_RESPOSTA, SEM_PONTO_DA_LOJA } from './saidas-do-entregador';
 
 // O MOTOFRETE E O MEI PRESTADOR (contratação, frente 5, fase 11; migs 594 e 596) contra Postgres de verdade: o vínculo `mei`, a Escala
 // que recusa o prestador em cada porta, a pasta com o arquivo cifrado, o substituto, a NFS-e que libera o pagamento (com dois
-// pagamentos ao mesmo tempo — V72), o km medido pelo mapa (um mapa falso, em HTTP) e o isolamento entre lojas e empresas. As rotas
+// pagamentos ao mesmo tempo — V72), o km medido pelo mapa (um mapa falso, em HTTP) só com a Contratação ligada na loja, e o
+// isolamento entre lojas e empresas. As rotas
 // passam pelo controlador de verdade, com os guardas de perfil e de permissão; só a leitura do token é do teste.
 //
 // As tabelas só da nuvem entram como na `conta-do-dia-pg.spec.ts`: cada cadeia só se falta a tabela, com a trava da empresa.
@@ -212,6 +213,15 @@ descrever('o motofrete e o MEI prestador · Postgres', () => {
          from entregador_km where colaborador_id = $1 order by saiu_em, chave`,
       [entregador],
     );
+  /** A Contratação ligada ou desligada na empresa (sem a loja) ou numa loja, `ha` esse tempo. */
+  const contratacao = async (ativo: boolean, ha: string, o: { loja?: string; t?: string } = {}) => {
+    await semContratacao(o);
+    await q(`insert into modulo_ativacao (tenant_id, unidade_id, modulo, ativo, updated_at) values ($1, $2, 'contratacao', $3, now() - $4::interval)`, [
+      o.t ?? T, o.loja ?? null, ativo, ha,
+    ]);
+  };
+  const semContratacao = (o: { loja?: string; t?: string } = {}) =>
+    q(`delete from modulo_ativacao where tenant_id = $1 and unidade_id is not distinct from $2::uuid and modulo = 'contratacao'`, [o.t ?? T, o.loja ?? null]);
 
   // ── A Escala ──
   let vagas = 0;
@@ -799,6 +809,10 @@ descrever('o motofrete e o MEI prestador · Postgres', () => {
   // ─────────────────────────────── o km ───────────────────────────────
 
   describe('o km de cada saída', () => {
+    // O km é da Contratação: ligada nas duas empresas bem antes das saídas do teste.
+    beforeAll(async () => {
+      for (const t of [T, T2]) await contratacao(true, '60 days', { t });
+    });
     const daSaida = async (p: string) =>
       (await q(`insert into entregador_saida (tenant_id, colaborador_id, status, total_paradas, concluida_em) values ($1, $2, 'concluida', 2, now() - interval '15 minutes') returning id::text as id`, [T, p]))[0].id as string;
 
@@ -911,6 +925,68 @@ descrever('o motofrete e o MEI prestador · Postgres', () => {
       expect(new Set(caminhos).size).toBe(12);
       expect((await kmDe(p)).every((k) => k.metros === 5500 && k.tentativas === 1)).toBe(true);
       expect(await new KmDasSaidasService(db, ent).umaVolta(T2)).toEqual({ novas: 0, medidas: 0, semMedida: 0 });
+    });
+
+    describe('só com a Contratação ligada na loja (V130)', () => {
+      const naLista = async (p: string) => (await http('GET', '', 'gerente')).corpo.entregadores.find((e: any) => e.colaboradorId === p);
+      afterEach(async () => {
+        await semContratacao({ loja: lojaA });
+        await contratacao(true, '60 days');
+      });
+
+      it('23a: desligada, nada é anotado nem medido, e a tela diz; ligada de novo, só a saída que começou depois', async () => {
+        const p = await pessoa('Ney', 'clt');
+        const comEla = await saiu(p, { saiu: '300 minutes' });
+        respostaDoMapa = () => ({ status: 500, corpo: {} });
+        expect(await km.umaVolta(T)).toEqual({ novas: 1, medidas: 0, semMedida: 1 });
+        await q(`update entregador_km set proxima_em = now() where colaborador_id = $1`, [p]);
+        respostaDoMapa = () => ({ status: 200, corpo: { code: 'Ok', routes: [{ distance: 5500.4 }] } });
+        caminhos.length = 0;
+
+        await contratacao(false, '250 minutes');
+        await saiu(p, { saiu: '200 minutes' }); // a do tempo desligado: nunca entra
+        expect(await km.umaVolta(T)).toEqual({ novas: 0, medidas: 0, semMedida: 0 });
+        expect(caminhos).toEqual([]);
+        expect((await kmDe(p)).map((k) => [k.pedidos, k.tentativas])).toEqual([[[comEla], 1]]);
+        // O dia gravado antes de desligar continua na gaveta, e não vira "último turno" na lista.
+        expect(await naLista(p)).toMatchObject({ kmMedido: false, ultimoTurno: null });
+        expect((await http('GET', `/${p}`, 'gerente')).corpo).toMatchObject({ kmMedido: false, dias: [expect.objectContaining({ pendentes: 1 })] });
+
+        await contratacao(true, '100 minutes');
+        const depois = await saiu(p, { saiu: '50 minutes' });
+        expect(await km.umaVolta(T)).toEqual({ novas: 1, medidas: 2, semMedida: 0 });
+        expect((await kmDe(p)).map((k) => [k.pedidos, k.metros])).toEqual([[[comEla], 5500], [[depois], 5500]]);
+        expect(await naLista(p)).toMatchObject({ kmMedido: true, ultimoTurno: expect.objectContaining({ pendentes: 0 }) });
+        expect((await http('GET', `/${p}`, 'gerente')).corpo.kmMedido).toBe(true);
+      });
+
+      it('23b: a linha da loja vence a da empresa, nos dois sentidos, e o pedido sem loja segue a da empresa; quem nunca ligou fica de fora', async () => {
+        const daA = await pessoa('Olga', 'clt');
+        const daB = await pessoa('Pedro', 'clt', { loja: lojaB });
+        const daRede = await pessoa('Rita', 'clt', { loja: null });
+        const semLoja = async () => q(`update pedido_externo set unidade_id = null where id = $1`, [await saiu(daRede, { saiu: '50 minutes' })]);
+        const anotadas = async () => [(await kmDe(daA)).length, (await kmDe(daB)).length, (await kmDe(daRede)).length];
+
+        await contratacao(false, '3 hours', { loja: lojaA });
+        await saiu(daA, { saiu: '50 minutes' });
+        await saiu(daB, { saiu: '50 minutes', loja: lojaB });
+        await semLoja();
+        expect((await km.umaVolta(T)).novas).toBe(2);
+        expect(await anotadas()).toEqual([0, 1, 1]);
+        expect((await naLista(daA)).kmMedido).toBe(false);
+
+        await contratacao(true, '3 hours', { loja: lojaA });
+        await contratacao(false, '3 hours');
+        await saiu(daB, { saiu: '40 minutes', loja: lojaB });
+        await semLoja();
+        expect((await km.umaVolta(T)).novas).toBe(1);
+        expect(await anotadas()).toEqual([1, 1, 1]);
+
+        await semContratacao();
+        await semContratacao({ loja: lojaA });
+        await saiu(daA, { saiu: '30 minutes' });
+        expect(await km.umaVolta(T)).toEqual({ novas: 0, medidas: 0, semMedida: 0 });
+      });
     });
   });
 

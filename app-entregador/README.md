@@ -34,6 +34,27 @@ flutter build apk --release
 O APK sai em `build/app/outputs/flutter-apk/app-release.apk`.
 Publicação no Google Play sob a conta de **organização** (DUNS).
 
+## Opções trabalhistas: fora do app por enquanto (decisão do dono, 25/12/2026)
+
+O recurso ainda não foi liberado para uso. A tela do MEI prestador da frente 5 da contratação ("Disponível para pedidos", o
+pedido oferecido com "Aceitar" e "Recusar", "Quem vai no meu lugar") está no código e nos testes, mas **não vai no app gerado**.
+Quem decide é a chave `OPCOES_TRABALHISTAS` na hora de gerar (`lib/recursos.dart`), nunca uma resposta do servidor: a
+Apple não aceita recurso escondido no app. Todos os entregadores usam a fila; quem estiver no cadastro como MEI vê "A fila não está
+liberada para o seu cadastro" e leva o pedido pelo cupom.
+
+A prova, no app gerado: `ci/sem-opcoes-trabalhistas.sh` procura os textos dessa tela no código compilado. No iPhone, roda sozinha
+a cada compilação no GitHub. No Android, antes de mandar o `.aab` à Play:
+
+```bash
+unzip -p build/app/outputs/bundle/release/app-release.aab base/lib/arm64-v8a/libapp.so > <pasta de rascunho>/libapp.so
+bash ci/sem-opcoes-trabalhistas.sh <pasta de rascunho>/libapp.so
+```
+
+Para pôr de volta, **só com o "sim" do dono**: (1) `--dart-define=OPCOES_TRABALHISTAS=true` em cada lugar que gera o app (o
+`flutter build` do Android, o "compilar" do workflow do iPhone e o `ios/ci/enviar-testflight.sh`); (2) tirar o passo 4 do
+`ios/ci/conferir-o-app.sh` e o teste que o cobra; (3) declarar na "Segurança dos dados" da Play e na "Privacidade do app" da Apple
+o nome de quem o MEI indica; (4) número novo no `pubspec.yaml`.
+
 ## Capturas da Google Play
 
 As imagens da página da Play saem das telas reais do app (o código de `lib/`), com dados de demonstração — nada vem do

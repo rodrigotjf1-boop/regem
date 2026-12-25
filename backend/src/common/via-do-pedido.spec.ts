@@ -1,4 +1,6 @@
 import {
+  canalNaVia,
+  codigoDoCanal,
   ehDoTotem,
   enderecoDoPedido,
   linhaDoPedido,
@@ -24,6 +26,47 @@ describe('via do pedido — dados do pedido de canal no papel', () => {
     expect(pedidoNoCanal('cardapio', '#12')).toBe('Regem 12'); // o "#" que vier no código sai
     expect(pedidoNoCanal('anotaai', null)).toBe('Anota Aí');
     expect(pedidoNoCanal(null, null)).toBeUndefined();
+  });
+
+  // Pedido do dono (24/12/2026): "no delivery o NUMERO DO PEDIDO … ja se torna a SENHA DO DELIVERY … nao tem logica ter dois
+  // numeros. o numero externo … e para associar e ficar facil a localização no outro sistema que esta vindo o pedido".
+  it('o pedido feito no Regem tem um número só: o código que é o próprio número não sai ao lado dele', () => {
+    // O canal como o pedido grava ("cardapio") e como o cartão da cozinha guarda ("Cardápio").
+    for (const canal of ['cardapio', 'Cardápio', 'manual', 'n8n', 'balcao']) {
+      expect({ canal, codigo: codigoDoCanal(canal, '46', 46) }).toEqual({ canal, codigo: null });
+      expect({ canal, codigo: codigoDoCanal(canal, '#46', '#46') }).toEqual({ canal, codigo: null });
+    }
+    expect(pedidoNoCanal('cardapio', '46', 46)).toBe('Regem');
+    // O pedido de antes de 25/12/2026 tem outro código (a senha própria que o cardápio dava): o cliente recebeu ela, e continua.
+    expect(codigoDoCanal('cardapio', '252', 46)).toBe('252');
+    expect(pedidoNoCanal('cardapio', '252', 46)).toBe('Regem 252');
+    // Sem código não há o que mostrar; sem o número do pedido não há com que comparar: sai o código.
+    for (const vazio of [null, undefined, '', '  ', '#']) expect(codigoDoCanal('cardapio', vazio, 46)).toBeNull();
+    expect(codigoDoCanal('cardapio', '46', null)).toBe('46');
+  });
+
+  it('o código de outra plataforma e o do totem são de lá: continuam, mesmo quando calham de ser iguais ao número', () => {
+    expect(codigoDoCanal('ifood', '6214', 284)).toBe('6214');
+    expect(pedidoNoCanal('ifood', '6214', 284)).toBe('iFood 6214');
+    for (const canal of ['ifood', '99food', 'keeta', 'anotaai', 'cardapio_web', 'rappi', 'iFood', 'totem', 'gogem', 'Totem', 'GoGeM Totem'])
+      expect({ canal, codigo: codigoDoCanal(canal, '46', 46) }).toEqual({ canal, codigo: '46' });
+    // O "#46" é o Regem que grava, quando a plataforma não manda código: é o número do pedido de novo, não um código de lá.
+    expect(codigoDoCanal('ifood', '#46', 46)).toBeNull();
+    expect(pedidoNoCanal('ifood', '#46', 46)).toBe('iFood');
+    expect(codigoDoCanal('ifood', '#1234', 46)).toBe('1234'); // outro número: é de lá
+  });
+
+  it('o canal na via: sem o número repetido e, para o modelo que não mostra número nenhum, com ele', () => {
+    expect(canalNaVia('cardapio', '46', 46)).toEqual({ plataforma: 'Regem', plataformaComNumero: 'Regem 46' });
+    // O cartão da cozinha guarda só o código que é de fora: no pedido do Regem ele vem vazio, e o número sai do pedido.
+    expect(canalNaVia('Cardápio', null, 46)).toEqual({ plataforma: 'Regem', plataformaComNumero: 'Regem 46' });
+    expect(canalNaVia('cardapio', '252', 46)).toEqual({ plataforma: 'Regem 252', plataformaComNumero: 'Regem 252' });
+    expect(canalNaVia('ifood', '6214', 284)).toEqual({ plataforma: 'iFood 6214', plataformaComNumero: 'iFood 6214' });
+    // A plataforma que não mandou código: na via do cliente ele está gravado "#46"; no cartão da cozinha, vazio. As duas iguais.
+    for (const semCodigo of ['#46', null]) expect(canalNaVia('ifood', semCodigo, 46)).toEqual({ plataforma: 'iFood', plataformaComNumero: 'iFood 46' });
+    expect(canalNaVia('GoGeM Totem', '12', 12)).toEqual({ plataforma: 'GoGeM Totem 12', plataformaComNumero: 'GoGeM Totem 12' });
+    // Venda de mesa ou do balcão não tem canal: nada, mesmo com um número por perto.
+    expect(canalNaVia(null, null, 12)).toEqual({ plataforma: undefined, plataformaComNumero: undefined });
   });
 
   it('"PEDIDO #10": o número do pedido no Regem, o mesmo do painel do delivery', () => {

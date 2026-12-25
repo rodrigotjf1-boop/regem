@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { BoletoLido } from '../../common/boleto';
 import { cnpjComMascara } from '../../common/cnpj';
 import { somarDias } from '../../common/data';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import {
   boletoDeTeste, cnpjDeTeste, contaDeConsumo, DIA, emDias, montarContas, PIN, PIN_DO_GERENTE, PIN_ERRADO, pixDeTeste, URL_PG, type ContasDeTeste, type EmpresaDeTeste,
 } from './contas-pg.teste-spec';
@@ -97,7 +98,7 @@ descrever('Contas a pagar — os cadastros que a conferência usa (Postgres)', (
       // O gerente vê que está cadastrada, sem os números, sem a trilha e sem o formulário.
       const doGerente = await b.recebe.ver(e.gerson, id);
       expect(doGerente).toMatchObject({ recebe: { cnpj: cnpjComMascara(cnpj), conta: 'Cadastrada', pix: 'Cadastrada', contaDeAntes: null }, oQueMudou: [], formulario: null, acoes: ['contato', 'avisar_presidente'] });
-      expect(JSON.stringify(doGerente)).not.toMatch(/45-6|f\*\*\*@/);
+      expect(semSorteio(doGerente)).not.toMatch(/45-6|f\*\*\*@/);
       // Outra empresa não o acha.
       const outra = await b.novaEmpresa();
       expect(await fim(b.recebe.ver(outra.paulo, id))).toBe('FORNECEDOR_NAO_ENCONTRADO');

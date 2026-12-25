@@ -9,14 +9,14 @@
 // caminho antigo (`POST /sync/regem/pedido-cancelado` com o `X-Sync-Token`, PR #136 do GoGeM) não é mais chamado.
 //   { idempotencyKey, regemComandaId?, motivo?, canceladoPor } (limites do DTO: 120 / 120 / 500)
 //   (`canceladoPor` 'pessoa' | 'agente' desde o GoGeM #154, 13/11/2026 — F5-10: 'agente' volta 422)
-//   200 → { status:'cancelado', pedidoId, estorno:{ feito, meio, valorCentavos, refundId?, mensagem } }
+//   200 → { status:'cancelado', pedidoId, estorno:{ feito, situacao?, meio, valorCentavos, refundId?, mensagem } }
 //
-// Duas sutilezas que decidem se o aviso está ENTREGUE ou tem de sair de novo:
+// O que decide se o aviso está ENTREGUE ou tem de sair de novo:
 //  • `feito:false` com meio `dinheiro`/`desconhecido` = nada eletrônico a estornar → entregue (o
 //    dinheiro devolve-se no balcão);
-//  • `feito:false` com meio ELETRÔNICO = o Mercado Pago falhou naquela hora. O GoGeM responde 200,
-//    marca o pedido cancelado e, quando o aviso chega de novo, TENTA O ESTORNO DE NOVO (o
-//    `X-Idempotency-Key` do refund impede estorno em dobro) → para nós é "reenviar", não "entregue".
+//  • `feito:false` com meio ELETRÔNICO = o Mercado Pago recusou. Quem tenta de novo é o GoGeM; o aviso
+//    que sai outra vez só pergunta em que pé está (`situacao:'processando'`) → "reenviar". Quando ele
+//    desiste (`situacao:'negado'`), quem devolve é o balcão → "recusado", e o aviso para de sair.
 //
 // O REGISTRO: o aviso assinado sai para o endereço e com o segredo que o GoGeM registrou por loja
 // (`registroDoGogem`, mig 304). Só a NUVEM fala com o GoGeM: o servidor da loja nunca tem o registro
@@ -147,6 +147,8 @@ export type EstornoGogem = { situacao: SituacaoEstornoGogem; mensagem: string };
 
 export type EstornoRespondido = {
   feito: boolean;
+  /** Com `feito:false`: `processando` = o GoGeM ainda tenta; `negado` = não tenta mais, o balcão devolve. */
+  situacao?: string;
   meio: string;
   valorCentavos: number;
   refundId?: string;
@@ -333,6 +335,7 @@ export function lerRespostaGogem(http: number | null, corpo: any, rotaAssinada =
       };
     const estorno: EstornoRespondido = {
       feito: e.feito === true,
+      ...(e.situacao ? { situacao: String(e.situacao) } : {}),
       meio: String(e.meio ?? 'desconhecido'),
       valorCentavos: Number(e.valorCentavos) || 0,
       ...(e.refundId ? { refundId: String(e.refundId) } : {}),
@@ -360,8 +363,28 @@ export function lerRespostaGogem(http: number | null, corpo: any, rotaAssinada =
             (estorno.mensagem ? ` (GoGeM: ${estorno.mensagem})` : ''),
         },
       };
-    // Pagamento eletrônico existe e o estorno FALHOU no Mercado Pago: o GoGeM tenta de novo
-    // quando o aviso chegar outra vez — então o aviso volta para a fila.
+    // O GoGeM não tenta mais: dizer "o Regem pede de novo" deixaria o cliente sem o dinheiro.
+    if (estorno.situacao === 'negado')
+      return {
+        status: 'recusado',
+        estorno,
+        paraOperador: {
+          situacao: 'recusado',
+          mensagem: `O Mercado Pago recusou devolver ${reais(estorno.valorCentavos)} — devolva ao cliente por outro meio.`,
+        },
+      };
+    if (estorno.situacao === 'processando')
+      return {
+        status: 'pendente',
+        estorno,
+        paraOperador: {
+          situacao: 'pendente',
+          mensagem:
+            `O Mercado Pago ainda não aceitou devolver ${reais(estorno.valorCentavos)}. O GoGeM continua tentando ` +
+            'sozinho: não devolva no caixa. O resultado aparece em Cupons.',
+        },
+      };
+    // Sem dizer em que pé está: o aviso volta para a fila e pergunta outra vez.
     return {
       status: 'pendente',
       estorno,

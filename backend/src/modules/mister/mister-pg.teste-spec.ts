@@ -17,6 +17,7 @@ import { diaComSemana } from './mister-acoes-loja';
 import { idEntitlement, uuidDeChave } from '../../common/id-deterministico';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { PausaDoCanalService } from '../delivery/pausa-do-canal.service';
+import { PAUSA_SAIU_DO_IFOOD } from '../../common/pausa-do-canal';
 import { DashboardService } from '../dashboard/dashboard.service';
 import { EstoqueService } from '../estoque/estoque.service';
 import { ComprasService } from '../compras/compras.service';
@@ -139,6 +140,7 @@ import { TarefaDefService } from '../tarefa/tarefa-def.service';
 import { ProdutoService } from '../produto/produto.service';
 import { TEXTOS_DAS_ACOES } from './mister-acoes';
 import { recusaDaPromocaoNoCardapio } from '../../common/preco-do-canal';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { excluidosAntesDeLancar, soExcluidosNaContagem } from './mister-acoes-contagem';
 import { PROCEDIMENTO_DO_PEDIDO, TEXTOS_DO_PEDIDO } from './mister-pedido';
 import { PROCEDIMENTO_DA_TAREFA, TEXTOS_DAS_TAREFAS } from './mister-tarefas';
@@ -3183,6 +3185,16 @@ export function testesDoMisterComPostgres(): void {
           ultimasRecusadas: [{ numero: '7-2', motivo: 'Rejeição: NCM inexistente', quando: expect.any(String) }],
         });
 
+        // ERR-1939: a loja que reabriu no Gestor de Pedidos do iFood não está mais pausada, e a resposta diz o que houve.
+        await q(
+          `insert into pausa_canal (id, tenant_id, unidade_id, canal, ate, motivo, pausado_em, externo_situacao, externo_erro)
+           values (gen_random_uuid(), $1, null, 'ifood', now() + interval '40 minutes', 'pedidos', now(), 'aplicada', $2)`,
+          [A, PAUSA_SAIU_DO_IFOOD],
+        );
+        const reaberto = await comCanais.executar(e, 'canais_e_integracoes', {});
+        expect((reaberto.dados.canais as any[]).map((c) => c.pausa.pausado)).toEqual([true, false, false]);
+        expect((reaberto.dados.canais as any[])[1].pausa).toEqual({ pausado: false, noApp: PAUSA_SAIU_DO_IFOOD });
+
         // Conectado e com o login em dia; a empresa sem a 99 não traz o login.
         estadoDoWhatsapp = 'open';
         loginDa99 = { conectado: true, autenticado: true };
@@ -5672,6 +5684,14 @@ export function testesDoMisterComPostgres(): void {
         expect(await vigia.volta(new Date(), [A])).toMatchObject({ mudancas: 1 });
         expect(textos()).toEqual([expect.stringMatching(/^✅ O iFood voltou: a pausa acabou às \d\d:\d\d\.$/)]);
         expect((await vigiasDe()).find((v: any) => v.alvo === 'canal')).toMatchObject({ situacao: 'feito', estado: 'aberto' });
+        // ERR-1939: a loja que reabriu no Gestor de Pedidos, com a pausa do Regem ainda valendo aqui, já voltou.
+        await q(`update pausa_canal set ate = now() + interval '40 minutes', externo_situacao = 'aplicada', externo_erro = null where tenant_id = $1 and canal = 'ifood'`, [A]);
+        expect(await olhar('canal', 'ifood')).toMatchObject({ ok: true, dados: { combinado: true } });
+        await q(`update pausa_canal set externo_erro = $2 where tenant_id = $1 and canal = 'ifood'`, [A, PAUSA_SAIU_DO_IFOOD]);
+        numero.pedidos.length = 0;
+        expect(await vigia.volta(new Date(), [A])).toMatchObject({ mudancas: 1 });
+        expect(textos()).toEqual([expect.stringMatching(/^✅ O iFood voltou: a pausa acabou às \d\d:\d\d\.$/)]);
+        expect((await olhar('canal', 'iFood')).dados.erro).toContain('não está pausado');
 
         // A impressora (só onde a tabela do vigia existe — o banco de loja do CI não a tem): parada, olha até voltar.
         const [{ tem }] = await q(`select to_regclass('vigia_incidente') is not null as tem`);
@@ -9654,9 +9674,8 @@ export function testesDoMisterComPostgres(): void {
       expect((await links.autorizarPeloLink(c1, '0000')).erro).toBe('O PIN não confere. Restam 4 tentativas.');
       const errado2 = await links.autorizarPeloLink(c1, '9999');
       expect(errado2).toMatchObject({ estado: 'proposta', restam: 3, erro: 'O PIN não confere. Restam 3 tentativas.' });
-      // O PIN não vai à trilha. Procura com bordas e sem os ids (um UUID aleatório pode conter "0000" — o teste caía ao
-      // acaso no CI, achado de outra sessão em 20/11).
-      expect(JSON.stringify(auditados).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>')).not.toMatch(/\b(0000|9999|2580)\b/);
+      // O PIN não vai à trilha.
+      expect(semSorteio(auditados)).not.toMatch(/\b(0000|9999|2580)\b/);
 
       // ── O PIN certo: autoriza UMA vez (a tentativa reservada volta), avisa na conversa e executa sozinho.
       numero.pedidos.length = 0;
@@ -14324,7 +14343,7 @@ export function testesDoMisterComPostgres(): void {
           expect(numero.enviadas.map((m) => m.texto)).toEqual([TEXTOS_DO_PIN_FALADO.pareceUmPin]);
         }
         expect((await perguntasDe('ana')).length).toBe(antes);
-        expect(JSON.stringify(await q(`select pergunta from mister_pergunta where tenant_id = $1`, [A]))).not.toContain('2580');
+        expect(semSorteio(await q(`select pergunta from mister_pergunta where tenant_id = $1`, [A]))).not.toContain('2580');
         // A pergunta com um número no meio segue como sempre.
         graph.resposta = { ...OUVIDO, transcricao: 'Quanto vendi de 2580 até agora?' };
         expect(await audio(telAna, novoAudio())).toBe('pergunta');

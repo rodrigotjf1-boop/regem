@@ -1578,7 +1578,7 @@ document.addEventListener('click', (ev) => {
     case 'ja-liguei': PN[el.dataset.k] = true; redesenhar('.faixa.tempo .mini'); avisar('Anotado: Modo Ocupado ligado. Quando a cozinha esvaziar, o Regem avisa para desligar.'); return;
     case 'anotar': gavetaCausaAgora(); return;
     case 'pausar-ifood': dialogoPausar(); return;
-    case 'pausa-confirma': PN.ifoodPausa = true; desenhar(); fecharPainel(false, '[data-a="reabrir-ifood"]'); avisar('iFood pausado até 21:25. Ele reabre sozinho.'); return;
+    case 'pausa-confirma': PN.ifoodPausa = true; desenhar(); fecharPainel(false, '[data-a="reabrir-ifood"]'); avisar('Pausa do iFood pedida até 21:25. Ele reabre sozinho.'); return;
     case 'reabrir-ifood': PN.ifoodPausa = false; redesenhar('[data-a="pausar-ifood"]'); avisar('iFood reaberto.'); return;
     case 'pouco-ciente': PN.poucoCiente = true; desenhar(); focarNaVista(); avisar('Ciente: a faixa sai só para você; o aviso continua no ⚠ do topo até se resolver.'); return;
     case 'ver-canais': avisar('Agora: cardápio aberto · iFood aberto · 99 pausada pelo app desde 18:40 · Anota Aí aberto.'); return;

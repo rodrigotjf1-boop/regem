@@ -3,6 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
+import { CardapioService } from '../cardapio/cardapio.service';
+import { CashbackService } from '../cashback/cashback.service';
+import { FidelidadeService } from '../fidelidade/fidelidade.service';
+import { FiscalService } from '../fiscal/fiscal.service';
+import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
+import { VendasService } from '../vendas/vendas.service';
 import { DeliveryService } from './delivery.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -25,7 +31,7 @@ descrever('o número do dia do pedido (INT-R1-81)', () => {
   let db: any;
   const empresas: string[] = [];
   const q = async (s: string, p: any[] = []) => (await pool.query(s, p)).rows;
-  const antesEdge = process.env.EDGE_MODE;
+  const antes = { edge: process.env.EDGE_MODE, segredo: process.env.CLIENTE_TOKEN_SECRET };
   const silencio = { log() {}, warn() {}, error() {}, debug() {} };
 
   const servico = () => {
@@ -58,15 +64,26 @@ descrever('o número do dia do pedido (INT-R1-81)', () => {
 
   beforeAll(async () => {
     delete process.env.EDGE_MODE;
+    // O fechamento do cardápio assina o token do cliente (o CI não tem JWT_SECRET) — um valor de teste.
+    if (!process.env.JWT_SECRET && !antes.segredo) process.env.CLIENTE_TOKEN_SECRET = `teste-${randomUUID()}`;
     pool = new Pool({ connectionString: URL_PG });
     db = drizzle(pool, { schema });
+    // As tabelas só da nuvem que o fechamento lê, no banco de loja do CI (V44).
+    for (const t of ['edge_status', 'edge_heartbeat'])
+      await pool
+        .query(`create table if not exists ${t} (id uuid primary key default gen_random_uuid(), tenant_id uuid, unidade_id uuid, recebido_em timestamptz not null default now())`)
+        .catch((e: any) => {
+          if (!['23505', '42P07'].includes(e?.code)) throw e;
+        });
   });
   afterAll(async () => {
-    if (antesEdge === undefined) delete process.env.EDGE_MODE;
-    else process.env.EDGE_MODE = antesEdge;
+    for (const [nome, valor] of [['EDGE_MODE', antes.edge], ['CLIENTE_TOKEN_SECRET', antes.segredo]] as const) {
+      if (valor === undefined) delete process.env[nome];
+      else process.env[nome] = valor;
+    }
     for (const t of empresas) {
-      await q(`delete from pedido_externo where tenant_id = $1`, [t]).catch(() => undefined);
-      await q(`delete from unidade where tenant_id = $1`, [t]).catch(() => undefined);
+      for (const tabela of ['pedido_externo', 'cardapio_senha_seq', 'cardapio_config', 'produto', 'unidade'])
+        await q(`delete from ${tabela} where tenant_id = $1`, [t]).catch(() => undefined);
       await q(`delete from empresa where id = $1`, [t]).catch(() => undefined);
     }
     await pool.end();
@@ -101,6 +118,70 @@ descrever('o número do dia do pedido (INT-R1-81)', () => {
     expect({ id: deNovo.id, numero: deNovo.numero }).toEqual({ id: a.id, numero: a.numero });
     const gravados = await q(`select numero from pedido_externo where tenant_id = $1 order by numero`, [t]);
     expect(gravados.map((r) => r.numero)).toEqual([1, 2, 3]);
+  });
+
+  // Pedido do dono (24/12/2026): "no delivery o NUMERO DO PEDIDO … ja se torna a SENHA DO DELIVERY como pedidos nao tem numeros
+  // iguais nao tem logica ter dois numeros". O cliente do cardápio recebia um terceiro número, de um contador só do cardápio.
+  it('o pedido feito no Regem tem um número só: o código gravado é o número do dia; o de outra plataforma continua com o de lá', async () => {
+    const { t, u } = await empresa();
+    const d = servico();
+    const doRegem = () => ({
+      id: randomUUID(),
+      clienteNome: 'Cliente',
+      itens: [{ descricao: 'X-Burger', quantidade: 1, precoUnitario: 30 }],
+      total: 30,
+      formaPagamento: 'pix',
+    });
+    const entradas: [string, any][] = [
+      ['cardapio', doRegem()],
+      ['manual', doRegem()],
+      ['cardapio_web', raw('8141')],
+      ['cardapio_web', { ...raw('8142'), display_id: 1570 }],
+    ];
+    for (const [canal, pedido] of entradas) await d.ingest(t, u, canal, pedido);
+    expect(await q(`select canal, numero, display_id as codigo from pedido_externo where tenant_id = $1 order by numero`, [t])).toEqual([
+      { canal: 'cardapio', numero: 1, codigo: '1' },
+      { canal: 'manual', numero: 2, codigo: '2' },
+      { canal: 'cardapio_web', numero: 3, codigo: '#3' }, // a plataforma não mandou o código dela: o "#" diz que o número é nosso
+      { canal: 'cardapio_web', numero: 4, codigo: '1570' },
+    ]);
+  });
+
+  it('o fechamento do cardápio devolve ao cliente o número do pedido; o contador que era só do cardápio fica sem uso', async () => {
+    const { t, u } = await empresa();
+    const d = servico();
+    const eventos = { emit: () => true } as any;
+    const auditoria = { registrar: async () => undefined } as any;
+    const vendas = new VendasService(db, auditoria, eventos, new ProducaoPedidoService(db, auditoria, eventos), new FiscalService(db, auditoria), {} as any);
+    const cardapio = new CardapioService(db, vendas, d, {} as any, new FidelidadeService(db), new CashbackService(db), eventos, {} as any);
+    const token = `tk-${randomUUID()}`;
+    await q(
+      `insert into cardapio_config (tenant_id, unidade_id, token, ativo, modo, pagamentos) values ($1,$2,$3,true,'retirada','["entrega"]'::jsonb)`,
+      [t, u, token],
+    );
+    const [{ id: produtoId }] = await q(
+      `insert into produto (tenant_id, nome, preco_venda, vai_para_producao, controla_estoque) values ($1,'X-Burger',30,false,false) returning id`,
+      [t],
+    );
+    await d.ingest(t, u, 'cardapio_web', raw('8151')); // o nº 1 do dia é de outro canal
+    const pedir = (clientRef: string): Promise<any> =>
+      cardapio.receberPedido(token, {
+        tipo: 'retirada',
+        cliente: 'Cliente de teste',
+        telefone: '21999990000',
+        formaPagamento: 'entrega',
+        confirmarRepetido: true,
+        clientRef,
+        itens: [{ produtoId, quantidade: 1 }],
+      } as any);
+    const ref = randomUUID();
+    const r = await pedir(ref);
+    const [p] = await q(`select numero, display_id as codigo from pedido_externo where tenant_id = $1 and canal = 'cardapio'`, [t]);
+    expect({ oCliente: r.displayId, ...p }).toEqual({ oCliente: '2', numero: 2, codigo: '2' });
+    // O mesmo envio de novo (a internet caiu na volta): o mesmo pedido, com o mesmo número.
+    expect(await pedir(ref)).toMatchObject({ pedidoId: r.pedidoId, displayId: '2' });
+    expect(await pedir(randomUUID())).toMatchObject({ displayId: '3' });
+    expect(await q(`select ultimo from cardapio_senha_seq where tenant_id = $1`, [t])).toEqual([]);
   });
 
   it('a numeração de cada empresa é dela: outra empresa ao mesmo tempo começa no 1 e não espera a trava da primeira', async () => {

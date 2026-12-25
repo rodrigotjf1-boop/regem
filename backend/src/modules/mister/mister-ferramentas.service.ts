@@ -15,7 +15,7 @@ import { lerEstacoes } from '../../common/fluxo-kds';
 import { FUSO_SQL, noFuso, noPeriodo } from '../../common/fuso-sql';
 import { idadeDoTurno } from '../../common/turno';
 import { DashboardService } from '../dashboard/dashboard.service';
-import { CANAIS_DA_PAUSA, NOME_DO_CANAL } from '../../common/pausa-do-canal';
+import { CANAIS_DA_PAUSA, canalSeguePausado, NOME_DO_CANAL } from '../../common/pausa-do-canal';
 import { AtendimentoService } from '../atendimento/atendimento.service';
 import { ConferenciaService } from '../conferencia/conferencia.service';
 import { DeliveryService } from '../delivery/delivery.service';
@@ -158,6 +158,7 @@ import {
   lojaPedida,
   numeroDoPedido,
   ondeDemorou,
+  pausaDoCanalNaResposta,
   pedidoComoNoQuadro,
   periodoAnterior,
   periodoDaFerramenta,
@@ -376,7 +377,6 @@ const lidoAgora = (): string => {
 const CANAL_DO_PEDIDO: Record<(typeof CANAIS_DA_PAUSA)[number], string> = { cardapio: 'cardapio', ifood: 'ifood', food99: '99food' };
 /** No máximo estas lojas na resposta dos canais sem loja escolhida (uma leitura da pausa por loja). */
 const MAX_LOJAS_NOS_CANAIS = 10;
-const SITUACAO_DA_PAUSA_NO_APP = { pausando: 'ainda indo para o app', aplicada: 'pausado no app também', erro: 'o app não aceitou a pausa' } as const;
 /** No máximo estes casos do Atendimento na resposta (as contagens são de todos). */
 const CASOS_DO_ATENDIMENTO = 10;
 /** A situação e o porquê de uma linha da conferência do cardápio, em português (os códigos são os da tela). */
@@ -1230,7 +1230,7 @@ export class MisterFerramentasService {
     if (!this.pausa) return recusa('Não consigo ler a pausa dos canais agora.');
     const estado: any = await this.pausa.estado(e.tenantId, loja.atual);
     const nome = NOME_DO_CANAL[canal as keyof typeof NOME_DO_CANAL] ?? canal;
-    if (!estado?.canais?.find((c: any) => c.canal === canal)?.pausa) return recusa(`O ${nome} não está pausado agora em ${loja.nome}: não há o que olhar.`);
+    if (!canalSeguePausado(estado?.canais?.find((c: any) => c.canal === canal)?.pausa)) return recusa(`O ${nome} não está pausado agora em ${loja.nome}: não há o que olhar.`);
     const r = await this.vigia!.olhar({ tenantId: e.tenantId, colaboradorId: e.colaboradorId }, { alvo: 'canal', referencia: referenciaDoCanal(canal, loja.atual), rotulo: nome, estado: 'pausado' });
     return r.ok ? this.combinado(r, 'ele reabrir') : recusa(r.erro);
   }
@@ -2198,20 +2198,9 @@ export class MisterFerramentasService {
     const canais = CANAIS_DA_PAUSA.map((c) => {
       const noPainel = estado?.canais?.find((x: any) => x.canal === c);
       const p = doPedido(CANAL_DO_PEDIDO[c]);
-      const pz = noPainel?.pausa;
       return {
         canal: NOME_DO_CANAL[c],
-        pausa: !estado
-          ? { aviso: 'Não consegui ler a pausa agora.' }
-          : pz
-            ? {
-                pausado: true,
-                volta: String(pz.volta?.texto ?? ''),
-                motivo: String(pz.rotulo ?? ''),
-                ...(pz.pausadoPorNome ? { pausadoPor: primeiroNome(String(pz.pausadoPorNome)) } : {}),
-                ...(pz.externo ? { noApp: SITUACAO_DA_PAUSA_NO_APP[pz.externo.situacao as keyof typeof SITUACAO_DA_PAUSA_NO_APP] ?? null } : {}),
-              }
-            : { pausado: false },
+        pausa: !estado ? { aviso: 'Não consegui ler a pausa agora.' } : pausaDoCanalNaResposta(noPainel?.pausa),
         ultimoPedido: p ? String(p.ultimo) : null,
         ultimoPedidoHaMinutos: p ? inteiro(p.ha_min) : null,
         pedidosHoje: p ? inteiro(p.hoje) : 0,

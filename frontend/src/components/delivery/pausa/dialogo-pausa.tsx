@@ -9,10 +9,12 @@ import { Dialogo } from '@/components/ui/sobreposto';
 import {
   DESCRICAO_DO_CANAL,
   alternarTodos,
+  avisoDePausado,
   canaisSemPoder,
   fimDaPrevia,
   listaDeNomes,
   rotuloDoPausar,
+  situacaoNoCartao,
   todosMarcados,
   fraseDaPrevia,
   montarMensagemDaPausa,
@@ -144,10 +146,7 @@ export function DialogoPausa({
         ...(comTempoLivre ? { tempo } : {}),
         ...(canais.has('food99') ? { tempo99 } : {}),
       })) as EstadoDasPausas;
-      const p = novo.canais.find((c) => canais.has(c.canal))?.pausa;
-      const destino = canais.has('ifood') && canais.has('food99') ? 'ao iFood e à 99' : canais.has('ifood') ? 'ao iFood' : 'à 99';
-      const fora = comExterno ? ` · o pedido de pausa vai ${destino} em instantes` : '';
-      toast.success(p ? `Pausado até ${p.volta.amanha ? 'amanhã às ' : ''}${p.volta.hora} · motivo registrado${fora}` : `Pausado · motivo registrado${fora}`);
+      toast.success(avisoDePausado(canais, novo.canais.find((c) => canais.has(c.canal))?.pausa?.volta));
       aoPausar(novo);
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não deu para pausar.');
@@ -184,6 +183,7 @@ export function DialogoPausa({
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {disponiveis.map((c, i) => {
               const marcado = canais.has(c.canal);
+              const situacao = situacaoNoCartao(c.canal, c.pausa);
               return (
                 <button
                   key={c.canal}
@@ -218,8 +218,14 @@ export function DialogoPausa({
                   <span className="mt-1 block text-xs text-muted-foreground">{DESCRICAO_DO_CANAL[c.canal] ?? ''}</span>
                   {/* A cor fica na bolinha: o laranja e o verde como letra pequena não chegam a 4,5:1 no branco. */}
                   <span className="mt-1 flex items-center gap-1.5 text-xs font-semibold">
-                    <span aria-hidden="true" className={cn('h-2 w-2 shrink-0 rounded-full', c.pausa ? 'bg-warn' : 'bg-ok')} />
-                    {c.pausa ? `pausado até ${c.pausa.volta.amanha ? 'amanhã às ' : ''}${c.pausa.volta.hora}` : c.canal === 'food99' ? 'aberta agora' : 'aberto agora'}
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'h-2 w-2 shrink-0 rounded-full',
+                        situacao.tom === 'erro' ? 'bg-destructive' : situacao.tom === 'pausado' ? 'bg-warn' : 'bg-ok',
+                      )}
+                    />
+                    {situacao.texto}
                   </span>
                 </button>
               );
@@ -387,7 +393,7 @@ export function DialogoPausa({
         )}
         {disponiveis.some((c) => c.pausa && canais.has(c.canal)) && (
           <p className="text-xs text-muted-foreground">
-            Já pausado ({disponiveis
+            Já há uma pausa do Regem ({disponiveis
               .filter((c) => c.pausa && canais.has(c.canal))
               .map((c) => `${c.nome}, desde ${hora(c.pausa!.pausadoEm)}`)
               .join('; ')}): pausar de novo troca o motivo e a hora de reabrir.

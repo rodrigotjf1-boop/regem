@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { centavosDevidosNaPorta, todasPrePagas } from './valor-na-porta';
+import { horarioMarcado } from '../../common/hora-do-canal';
 import { instanteDoRelogio } from '../../common/relogio-no-fuso';
 import { contatoDa99 } from '../../common/telefone-da-99';
 import { cnpjComLetras, cnpjLimpo } from '../../common/cnpj';
@@ -461,24 +462,11 @@ export function adaptarIfood(raw: any): PedidoNormalizado {
 
 // Retorna o INÍCIO da janela de entrega quando o pedido do iFood é AGENDADO
 // (orderTiming === 'SCHEDULED'); null se for imediato. Usado para NÃO despachar
-// antes da hora marcada (regra do iFood p/ pedidos agendados). Lê os vários
-// caminhos possíveis do payload (schedule.deliveryDateTimeStart etc.).
+// antes da hora marcada (regra do iFood p/ pedidos agendados). Os campos e o
+// relógio são os de `horarioMarcado` (ERR-1939): o texto sem fuso é a hora da
+// loja — com `new Date`, a nuvem (em UTC) o leria 3 horas antes.
 export function agendamentoIfood(raw: any): Date | null {
-  const timing = String(raw?.orderTiming ?? raw?.timing ?? '').toUpperCase();
-  // O iFood expõe a janela do agendado em `schedule` e/ou `scheduling` (ex.:
-  // scheduling.from / .to). Só é agendado quando orderTiming === 'SCHEDULED'.
-  const sched = raw?.schedule ?? raw?.scheduling ?? raw?.scheduled ?? {};
-  const inicio =
-    sched?.deliveryDateTimeStart ??
-    sched?.deliveryDateTimeStartLocal ??
-    sched?.from ??
-    sched?.deliveryDateTime ??
-    raw?.delivery?.deliveryDateTime ??
-    null;
-  if (timing !== 'SCHEDULED') return null;
-  if (!inicio) return null;
-  const d = new Date(inicio);
-  return isNaN(d.getTime()) ? null : d;
+  return horarioMarcado('ifood', raw).para;
 }
 
 // Canal genérico: já recebe no formato interno (ou próximo dele).

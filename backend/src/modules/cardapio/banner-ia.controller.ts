@@ -46,7 +46,7 @@ export class BannerIaController {
   @Throttle({ default: { ttl: 60000, limit: 10 } })
   @Roles('presidente', 'gerente')
   @RequirePerm('loja')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: FOTO_DO_BANNER_MAX_BYTES } }))
+  @UseInterceptors(FileInterceptor('file', { defParamCharset: 'utf8', limits: { fileSize: FOTO_DO_BANNER_MAX_BYTES } }))
   criar(@CurrentUser() user: AuthUser, @Body() corpo: any, @UploadedFile() foto?: { buffer?: Buffer; size?: number }) {
     return this.service.criar(user, corpo, foto);
   }

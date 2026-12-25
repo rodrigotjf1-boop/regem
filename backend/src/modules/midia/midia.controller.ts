@@ -21,7 +21,7 @@ export class MidiaController {
   @UseGuards(JwtAuthGuard)
   // Corta no Multer antes de bufferizar arquivo gigante (defesa em profundidade;
   // o service ainda valida os magic bytes de imagem).
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 8 * 1024 * 1024 } }))
+  @UseInterceptors(FileInterceptor('file', { defParamCharset: 'utf8', limits: { fileSize: 8 * 1024 * 1024 } }))
   upload(
     @CurrentUser() user: AuthUser,
     @UploadedFile() file: UploadedFileLike,
@@ -33,7 +33,7 @@ export class MidiaController {
   // Supabase (a service key fica só na nuvem — o edge nunca a tem). tenant vem do token.
   @Post('edge/upload')
   @UseGuards(SyncTokenGuard)
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 8 * 1024 * 1024 } }))
+  @UseInterceptors(FileInterceptor('file', { defParamCharset: 'utf8', limits: { fileSize: 8 * 1024 * 1024 } }))
   uploadEdge(@SyncCtx() ctx: SyncCtxData, @UploadedFile() file: UploadedFileLike) {
     return this.service.uploadBuffer(ctx.tenantId, file?.buffer);
   }

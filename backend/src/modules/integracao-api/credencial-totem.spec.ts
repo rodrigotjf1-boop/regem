@@ -10,6 +10,8 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Reflector } from '@nestjs/core';
 import { UnauthorizedException } from '@nestjs/common';
 import { apagarEsquemaDeTeste, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { TerceiroIndisponivelException } from '../../common/errors/terceiro-indisponivel';
+import { LIMITE_INTEGRACAO_POR_MINUTO } from '../../common/integracao-limite';
 import { esquecerRetiradaLida } from '../../common/retirada-credencial';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { EquipamentoService } from '../equipamento/equipamento.service';
@@ -26,10 +28,10 @@ import { ProblemaException } from './problema';
 
 // A CREDENCIAL PRÓPRIA DO GOGEM (fase 1, mig 323) — contra o Postgres real.
 //
-// O GoGeM passa a chamar as cinco rotas do totem com um token da API de integração (`rgm_it_…`, um por
+// O GoGeM passa a chamar as seis rotas do totem com um token da API de integração (`rgm_it_…`, um por
 // loja, só o resumo guardado), no lugar do token de equipamento `servidor_local` (mig 290). Prova-se:
 //   • só o cliente `gogem` recebe os três escopos do totem, e sempre de UMA loja;
-//   • o token passa nas cinco rotas, cada uma com o seu escopo; o contexto é o da loja do token, com o
+//   • o token passa nas seis rotas, cada uma com o seu escopo; o contexto é o da loja do token, com o
 //     equipamento que já representava o GoGeM (a venda sai igual) — nunca o de outra loja;
 //   • sem o escopo: 403; token de outro cliente (Farol): 403; revogado: 401, e NÃO cai para o token antigo;
 //   • sem token novo, o `X-Sync-Token` antigo segue valendo (transição); no servidor da loja só ele vale;
@@ -94,10 +96,11 @@ async function subirDmsIdFalso(): Promise<DmsIdFalso> {
   };
 }
 
-// As cinco rotas do totem e o escopo de cada uma.
+// As seis rotas do totem e o escopo de cada uma.
 const ROTAS: Array<[any, string, string]> = [
   [CatalogoSyncController, 'catalogo', 'totem.catalogo.ler'],
   [CatalogoSyncController, 'pausar', 'totem.produtos.pausar'],
+  [VendasExternaController, 'conferirTotem', 'totem.vendas.lancar'],
   [VendasExternaController, 'venderTotem', 'totem.vendas.lancar'],
   [VendasExternaController, 'falhaTotem', 'totem.vendas.lancar'],
   [DeliveryController, 'totemDinheiro', 'totem.vendas.lancar'],
@@ -220,7 +223,7 @@ descrever('credencial própria do GoGeM — token de integração nas rotas do t
     expect(t).toEqual({ cliente: 'gogem', escopos: ESCOPOS_TOTEM, unidade_id: e.lojas[0], so_resumo: true });
   });
 
-  it('o token do GoGeM passa nas cinco rotas, com a loja do token e o equipamento que já o representava', async () => {
+  it('o token do GoGeM passa nas seis rotas, com a loja do token e o equipamento que já o representava', async () => {
     const e = await empresa();
     const antigo = await credencialAntiga(e, e.lojas[0]);
     const novo = await emitir(e, e.lojas[0], 'gogem', ESCOPOS_TOTEM);
@@ -314,7 +317,7 @@ descrever('credencial própria do GoGeM — token de integração nas rotas do t
   }
   const pelaLigacao = (ligacao: string, token = dmsId.emitir()) => ({ authorization: `Bearer ${token}`, 'dms-ligacao': ligacao });
 
-  it('pela ligação (token do DMS ID + DMS-Ligacao): passa nas cinco rotas, com a loja da ligação e o equipamento do GoGeM, sem X-Sync-Token', async () => {
+  it('pela ligação (token do DMS ID + DMS-Ligacao): passa nas seis rotas, com a loja da ligação e o equipamento do GoGeM, sem X-Sync-Token', async () => {
     const e = await empresa();
     const antigo = await credencialAntiga(e, e.lojas[0]);
     const acesso = await emitir(e, e.lojas[0], 'gogem', ESCOPOS_TOTEM);
@@ -349,6 +352,35 @@ descrever('credencial própria do GoGeM — token de integração nas rotas do t
     await tokensSvc.revogarPeloConsole(acesso.id, 'teste de revogação', dist);
     const revogada = contexto(VendasExternaController, 'venderTotem', { ...pelaLigacao(ligacao), 'x-sync-token': antigo.token });
     expect(await recusa(guard.canActivate(revogada.ctx))).toBe(401);
+  });
+
+  it('sem as chaves do DMS ID (o Regem acabou de subir e a busca falhou): 503 com Retry-After, nunca 401 — o totem não toma por credencial recusada', async () => {
+    const e = await empresa();
+    const ligacao = await ligacaoDe(await emitir(e, e.lojas[0], 'gogem', ESCOPOS_TOTEM), e.tenant);
+    const foraDoAr = createServer((req) => void req.socket.destroy());
+    await new Promise<void>((pronto) => foraDoAr.listen(0, '127.0.0.1', pronto));
+    process.env.DMS_ID_EMISSOR = `http://127.0.0.1:${(foraDoAr.address() as AddressInfo).port}/oidc`;
+    try {
+      const erro = await guard.canActivate(contexto(VendasExternaController, 'venderTotem', pelaLigacao(ligacao)).ctx).catch((x: unknown) => x);
+      expect(erro).toBeInstanceOf(TerceiroIndisponivelException); // no log do filtro geral é aviso, não defeito do Regem
+      expect((erro as TerceiroIndisponivelException).getStatus()).toBe(503);
+      expect(await cabecalhosDaResposta(guard, VendasExternaController, 'venderTotem', pelaLigacao(ligacao))).toEqual({ 'Retry-After': '5' });
+    } finally {
+      process.env.DMS_ID_EMISSOR = dmsId.emissor;
+      foraDoAr.close();
+    }
+    expect(await recusa(guard.canActivate(contexto(VendasExternaController, 'venderTotem', pelaLigacao(ligacao)).ctx))).toBe('passou');
+  });
+
+  it('passou do limite de chamadas do minuto: 429 dizendo quanto esperar (o GoGeM, sem o Retry-After, esperava 60 s)', async () => {
+    const e = await empresa();
+    const ligacao = await ligacaoDe(await emitir(e, e.lojas[0], 'gogem', ESCOPOS_TOTEM), e.tenant);
+    const chamar = () => recusa(guard.canActivate(contexto(CatalogoSyncController, 'catalogo', pelaLigacao(ligacao)).ctx));
+    for (let i = 0; i < LIMITE_INTEGRACAO_POR_MINUTO; i++) expect(await chamar()).toBe('passou');
+    expect(await chamar()).toBe(429);
+    const espera = Number((await cabecalhosDaResposta(guard, CatalogoSyncController, 'catalogo', pelaLigacao(ligacao)))['Retry-After']);
+    expect(espera).toBeGreaterThanOrEqual(1);
+    expect(espera).toBeLessThanOrEqual(60);
   });
 
   it('a ligação de outro cliente (o Farol, pela ligação dele) não abre as rotas do totem', async () => {

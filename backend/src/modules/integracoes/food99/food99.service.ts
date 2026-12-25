@@ -8,7 +8,8 @@ import {
   lerPedidoDoCliente,
   registrarPedidoDoCliente,
 } from './food99-pedido-cliente';
-import { lerCancelamentoParcial, registrarCancelamentoParcial, situacaoFinal99 } from './food99-parcial';
+import { abrirCasoDoCancelamentoNa99 } from './food99-cancelamento';
+import { esperaOAceiteNa99, lerCancelamentoParcial, registrarCancelamentoParcial, situacaoFinal99 } from './food99-parcial';
 import { situacaoDa99, situacaoVelha, type SituacaoNoCanal } from './situacao-99';
 import {
   conciliarPausaDa99,
@@ -30,11 +31,13 @@ import { and, eq, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { foraDaEmpresa } from '../../../db/pool-com-empresa';
 import { integracao } from '../../../db/schema';
-import { DeliveryService } from '../../delivery/delivery.service';
+import { DeliveryService, semRecusaSaindo } from '../../delivery/delivery.service';
 import { fetchExterno } from '../../../common/fetch-externo';
 import { precosNa99Ligado } from '../../../common/precos-na-99';
 import { ehServidorLocal } from '../../../common/modo';
 import { lojaDa99NaMarca } from '../../../common/pausa-do-canal';
+import { anotarAberturaNa99 } from '../../../common/reabertura-do-canal';
+import { AuditoriaService } from '../../auditoria/auditoria.service';
 import { marcarCancelPendente as marcarCancelPendenteNoBanco, tirarCancelPendente } from '../cancel-pendente';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
 import {
@@ -63,7 +66,7 @@ import {
 // Guardamos por integração (canal '99food'):
 //   clientId = app_id · clientSecret = app_secret · merchantId = app_shop_id
 //   token = auth_token (cache) · config.tokenExp = validade (ms)
-//   config.pendingCancels = { [orderId]: { reasonId, reason, attempts } }  (blindagem)
+//   config.pendingCancels = { [orderId]: { reasonId, reason, attempts, naoAntesDe? } }  (blindagem)
 const CANAL = '99food';
 // Domínio migrado didi-food.com → 99food.com (changelog 29/04/2026; o antigo morreu
 // em 29/05/2026). Env FOOD99_BASE_URL sobrepõe se precisar.
@@ -117,6 +120,22 @@ export interface IntegFood99 {
   config: any;
 }
 
+/** O que `situacaoDaLoja` pede à 99: pausar, reabrir ou só ler como a loja está lá. */
+type PedidoDaSituacao = { pausar: { pauseTime: number; motivo: number } } | { reabrir: true } | { ler: true };
+/** O que a 99 respondeu, ou por que nada saiu. */
+type RespostaDaSituacao = {
+  ok: boolean;
+  errno: number;
+  errmsg: string | null;
+  semIntegracao?: true;
+  vinculoMudou?: true;
+  venceu?: true;
+  mudou?: true;
+  enviado?: true;
+  situacao?: SituacaoNoCanal | null;
+  loja99?: string;
+};
+
 @Injectable()
 export class Food99Service {
   private readonly logger = new Logger('99Food');
@@ -129,6 +148,8 @@ export class Food99Service {
     private readonly delivery: DeliveryService,
     // O aviso em tempo real do caso novo (pedido do cliente) — opcional: os testes montam o serviço sem ele.
     @Optional() private readonly events?: EventEmitter2,
+    // A loja que abriu na 99 com a pausa do Regem valendo aqui (ERR-1939) — opcional pelo mesmo motivo.
+    @Optional() private readonly auditoria?: AuditoriaService,
   ) {}
 
   // App de PRODUÇÃO: app_id/app_secret são GLOBAIS (1 app da SISTER p/ TODAS as
@@ -316,7 +337,11 @@ export class Food99Service {
     return gravou;
   }
 
-  /** O aviso `shopStatus` (já com a assinatura conferida): a hora é a do aviso; corpo que não se lê é só registrado. */
+  /**
+   * O aviso `shopStatus` (já com a assinatura conferida): a hora é a do aviso; corpo que não se lê é só registrado. "A loja abriu" com
+   * uma pausa do Regem ainda valendo aqui muda a linha da pausa (`anotarAberturaNa99`, ERR-1939): só pelo AVISO, que tem a hora da
+   * abertura — a leitura do detalhe diz como a loja está, não desde quando. A gravação que falhou sobe: a 99 reenvia.
+   */
   private async guardarSituacaoDoAviso(ig: IntegFood99, raw: string): Promise<void> {
     let corpo: any = null;
     try {
@@ -335,6 +360,11 @@ export class Food99Service {
     }
     const gravou = await this.gravarSituacao(ig, s);
     this.logger.log(`shopStatus da loja ${ig.appShopId}: ${s.estado}${s.motivo ? ` (${s.motivo})` : ''}${gravou ? '' : ' — mais velho que o guardado'}`);
+    if (s.estado !== 'aberta') return;
+    // Também com o aviso repetido (`gravou` falso): a primeira entrega pode ter guardado a situação e caído antes daqui.
+    const onde = { tenantId: ig.tenantId, integracaoId: ig.id, loja99: lojaDa99NaMarca(ig.appShopId), em };
+    const pausas = await anotarAberturaNa99(this.db, onde, this.auditoria);
+    if (pausas) this.logger.warn(`a loja ${ig.appShopId} abriu na 99 com a pausa do Regem ainda valendo: a pausa não segura mais o canal`);
   }
 
   /**
@@ -712,25 +742,18 @@ export class Food99Service {
    * `{ ler: true }` lê o detalhe da loja (doc 1943 `GET /v1/shop/shop/detail`, o mesmo `auth_token` do envio) com as mesmas
    * conferências do vínculo: é por ele que a reabertura confere se a pausa cuja resposta se perdeu ficou lá (`situacao`;
    * nula = não deu para ler).
+   *
+   * ERR-1939: a 99 pode deixar de aceitar o `auth_token` guardado antes do prazo dele (errno 10102), e a pausa, a reabertura e a
+   * leitura repetiam com o mesmo até o prazo acabar. Aqui também se pega um novo e se tenta UMA vez mais, como o `comToken` faz com
+   * o cardápio — com o prazo e a tentativa conferidos antes de cada envio.
    */
   async situacaoDaLoja(
     tenantId: string,
-    pedido: { pausar: { pauseTime: number; motivo: number } } | { reabrir: true } | { ler: true },
+    pedido: PedidoDaSituacao,
     vinculo?: { unidadeId: string | null; loja99?: string | null; lojaDaIntencao?: string | null },
     prazo?: { ate: Date; relogio: () => Date },
     antesDoEnvio?: (loja99: string) => Promise<boolean>,
-  ): Promise<{
-    ok: boolean;
-    errno: number;
-    errmsg: string | null;
-    semIntegracao?: true;
-    vinculoMudou?: true;
-    venceu?: true;
-    mudou?: true;
-    enviado?: true;
-    situacao?: SituacaoNoCanal | null;
-    loja99?: string;
-  }> {
+  ): Promise<RespostaDaSituacao> {
     let ig: IntegFood99 | null;
     try {
       ig = await this.integracaoDoTenant(tenantId);
@@ -750,6 +773,24 @@ export class Food99Service {
     }
     const tk = await this.authToken(ig).catch(() => null);
     if (!tk) return { ok: false, errno: 10100, errmsg: null };
+    const r = await this.situacaoComOToken(ig, tk, loja99, pedido, prazo, antesDoEnvio);
+    if (r.errno !== 10102) return r;
+    const novo = await this.authToken({ ...ig, token: null, config: { ...ig.config, tokenExp: 0 } }).catch(() => null); // config-em-memoria
+    if (!novo || novo === tk) return r;
+    const outra = await this.situacaoComOToken(ig, novo, loja99, pedido, prazo, antesDoEnvio);
+    // A pausa acabou enquanto o token novo vinha: vale a 1ª resposta, e a volta seguinte reconcilia pela marca da tentativa.
+    return outra.venceu ? r : outra;
+  }
+
+  /** A ida de `situacaoDaLoja` à 99 com este `auth_token` (as conferências do vínculo já passaram). */
+  private async situacaoComOToken(
+    ig: IntegFood99,
+    tk: string,
+    loja99: string,
+    pedido: PedidoDaSituacao,
+    prazo?: { ate: Date; relogio: () => Date },
+    antesDoEnvio?: (loja99: string) => Promise<boolean>,
+  ): Promise<RespostaDaSituacao> {
     if ('ler' in pedido) {
       const q = new URLSearchParams({ auth_token: tk }).toString();
       const res = await fetchExterno(`${BASE}/v1/shop/shop/detail?${q}`, { method: 'GET' }).catch(() => null);
@@ -1675,10 +1716,11 @@ export class Food99Service {
     return feitos;
   }
 
-  // Reenvia os cancelamentos pendentes de uma loja (chamado pelo poller). Desiste
-  // após 20 tentativas (log), pra não reenviar eternamente.
-  async reconciliarCancels(ig: IntegFood99): Promise<number> {
-    const pend = { ...(ig.config?.pendingCancels ?? {}) };
+  // Reenvia os cancelamentos pendentes de uma loja (chamado pelo poller). Desiste após 20 tentativas, pra não reenviar
+  // eternamente — e a desistência vira caso na central ANTES de o pendente sair (`desistirDoCancelamento`, V147). A recusa do dia
+  // fechado que ainda está saindo pela entrada do pedido espera a vez dela (`semRecusaSaindo`, ERR-1939).
+  async reconciliarCancels(ig: IntegFood99, relogio: number = Date.now()): Promise<number> {
+    const pend = { ...(semRecusaSaindo(ig, relogio).config?.pendingCancels ?? {}) };
     const ids = Object.keys(pend);
     if (!ids.length) return 0;
     let feitos = 0;
@@ -1687,8 +1729,9 @@ export class Food99Service {
       const p = pend[orderId] ?? {};
       let agora: Record<string, any> | null;
       if ((p.attempts ?? 0) >= 20) {
+        // O caso não gravou: o pendente fica e a próxima volta tenta de novo (sem somar tentativa).
+        if (!(await this.desistirDoCancelamento(ig, orderId, Number(p.attempts) || 20))) continue;
         agora = await tirarCancelPendente(this.db, ig.id, orderId);
-        this.logger.warn(`cancel ${orderId} DESISTIDO após 20 tentativas`);
       } else if ((await this.cancelarApi(ig, orderId, p.reasonId ?? CANCEL_REASON_PADRAO, p.reason)).ok) {
         agora = await tirarCancelPendente(this.db, ig.id, orderId);
         feitos++;
@@ -1698,6 +1741,27 @@ export class Food99Service {
       if (agora) ig.config = { ...(ig.config ?? {}), pendingCancels: agora };
     }
     return feitos;
+  }
+
+  /**
+   * Vinte tentativas e a 99 não aceitou cancelar. Se ela já encerrou o pedido (o detalhe diz), não há mais o que pedir; senão, o caso na
+   * central (`food99-cancelamento.ts`). `true` = o pendente pode sair; `false` = o caso não gravou (V147).
+   */
+  private async desistirDoCancelamento(ig: IntegFood99, orderId: string, tentativas: number): Promise<boolean> {
+    try {
+      const fim = situacaoFinal99(await this.pedido(ig, orderId));
+      if (fim) {
+        this.logger.log(`cancel ${orderId}: a 99 já mostra o pedido ${fim} — sai da fila sem caso`);
+        return true;
+      }
+      const r = await abrirCasoDoCancelamentoNa99(this.db, (e, p) => this.events?.emit(e, p), ig, orderId, tentativas);
+      const caso = !r.achou ? 'o pedido não está no Regem, sem caso' : r.aberto ? 'caso na central' : 'o caso já existia';
+      this.logger.warn(`cancel ${orderId} DESISTIDO após ${tentativas} tentativas — ${caso}`);
+      return true;
+    } catch (e: any) {
+      this.logger.warn(`cancel ${orderId}: o caso da desistência não gravou — ${e?.message ?? e} — fica pendente`);
+      return false;
+    }
   }
 
   // Verificação da assinatura do webhook: didi-header-sign = MD5(corpo_cru + app_secret).
@@ -1871,7 +1935,13 @@ export class Food99Service {
       unidadeId,
       CANAL,
       { ...order, order_id: orderId }, // externalId string (bigint-safe)
-      { taxaEntrega: (Number(order?.price?.delivery_price) || 0) / 100, ...(fim ? { naoAutoAceitar: true } : {}) },
+      {
+        taxaEntrega: (Number(order?.price?.delivery_price) || 0) / 100,
+        ...(fim ? { naoAutoAceitar: true } : {}),
+        // Perguntado só no pedido que a loja recusaria pelo dia fechado (ERR-1939): só se recusa o que ainda espera o aceite na 99 — o
+        // que alguém aceitou no app dela, ou já saiu para o cliente, entra como sempre (o que a 99 já encerrou é o `fim` acima).
+        canalJaDecidiu: async () => !esperaOAceiteNa99(order),
+      },
     );
     if (fim) {
       this.logger.warn(`orderNew ${orderId}: o detalhe da 99 já diz ${fim} — aplicando no Regem`);
@@ -2309,6 +2379,7 @@ export class Food99Service {
     if (!detail) return { ok: false };
     await this.delivery.ingest(tenantId, unidadeId, CANAL, { ...detail, order_id: orderId }, {
       taxaEntrega: (Number(detail?.price?.delivery_price) || 0) / 100,
+      canalJaDecidiu: async () => true, // alguém pediu ESTE pedido à mão: ele entra, mesmo no dia fechado (ERR-1939)
     });
     return { ok: true };
   }

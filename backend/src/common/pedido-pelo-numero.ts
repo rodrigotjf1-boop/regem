@@ -12,7 +12,8 @@ import { sqlCanalDeOutraPlataforma } from './grupo-do-canal';
 // não achou nada:
 //  1. A NUMERAÇÃO DO REGEM: o número do Regem (`numero`, o "#284" que o quadro mostra primeiro — todo pedido tem, de qualquer
 //     canal) ou o código do pedido feito NO Regem (`display_id` do cardápio, do pedido manual e do totem: a senha que a página
-//     do pedido, o resumo do atendente e o comprovante mostram ao cliente do Regem — `displayId ?? numero`).
+//     do pedido, o resumo do atendente e o comprovante mostram ao cliente do Regem — `displayId ?? numero`). Desde 25/12/2026 o
+//     código do cardápio e do pedido manual É o número (um só, pedido do dono de 24/12); os pedidos de antes têm outro.
 //  2. O CÓDIGO DA OUTRA PLATAFORMA: o `display_id` do pedido do iFood, da 99, do Anota AI… (`sqlCanalDeOutraPlataforma`).
 // A conversa que veio da PONTE do iFood ou da 99 não passa por aqui: a conversa é o pedido (`pedidoDaConversaDoChat`), e a
 // ponte liga a mensagem pelo código da plataforma no canal da conversa (`ponte-chat.service`) — ali o cliente é do pedido
@@ -51,8 +52,9 @@ export interface ColunasDoPedido {
 /**
  * O número do Regem RECOMEÇA todo dia (`reservarNumeroDoDia`): o "22" de dez dias atrás não é o pedido de que o cliente fala.
  * Ele só vale nos últimos 3 dias — a janela do chamado e da história do pedido; sem ela, o robô do WhatsApp (que não tem
- * janela) acharia um pedido antigo do mesmo cliente com aquele número no lugar do pedido de hoje. A senha do cardápio e o
- * código da plataforma não se repetem assim e seguem a janela do chamador.
+ * janela) acharia um pedido antigo do mesmo cliente com aquele número no lugar do pedido de hoje. Vale também para o CÓDIGO
+ * que é o próprio número (o cardápio e o pedido manual, desde 25/12/2026). A senha própria que o cardápio dava antes (o "252")
+ * e o código da plataforma não recomeçam todo dia e seguem a janela do chamador.
  */
 const JANELA_DO_NUMERO_DO_DIA = sql`interval '3 days'`;
 
@@ -67,10 +69,16 @@ export function sqlNumeroDoDia(n: NumeroProcurado, c: ColunasDoPedido): SQL | nu
   return n.doRegem !== null ? sql`(${c.numero} = ${n.doRegem} and ${c.criadoEm} > now() - ${JANELA_DO_NUMERO_DO_DIA})` : null;
 }
 
-/** O código do pedido feito NO Regem (`display_id` do cardápio, do pedido manual e do totem — o do resumo e da página). */
+/**
+ * O código do pedido feito NO Regem (`display_id` do cardápio, do pedido manual e do totem — o do resumo e da página). O código
+ * que é o próprio número do dia recomeça com ele: tem a mesma janela de 3 dias (sem ela, o "22" de dez dias atrás do cliente
+ * voltaria a ganhar do pedido de hoje, que a janela do `sqlNumeroDoDia` já resolvia).
+ */
 export function sqlCodigoDoRegem(n: NumeroProcurado, c: ColunasDoPedido): SQL | null {
   const doCodigo = sqlDoCodigo(n, c.codigo);
-  return doCodigo ? sql`(not ${sqlCanalDeOutraPlataforma(c.canal)} and ${doCodigo})` : null;
+  if (!doCodigo) return null;
+  const aindaVale = sql`(${c.codigo} is distinct from ${c.numero}::text or ${c.criadoEm} > now() - ${JANELA_DO_NUMERO_DO_DIA})`;
+  return sql`(not ${sqlCanalDeOutraPlataforma(c.canal)} and ${doCodigo} and ${aindaVale})`;
 }
 
 /** 1ª etapa: o número do Regem de qualquer pedido, ou o código do pedido feito no Regem (cardápio, manual, totem). */

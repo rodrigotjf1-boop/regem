@@ -16,10 +16,11 @@ const ha = (min) => new Date(Date.now() - min * 60_000).toISOString();
 
 const MENSAGEM =
   'Este pedido já está no servidor da loja (desde 00:03). A loja está sem sinal com a nuvem: lá o pedido segue normal, e aparece aceito aqui quando o sinal voltar. Se você aceitar por aqui, o mesmo pedido pode virar duas vendas.';
-// Como no banco: o nº do Regem (`numero`) é um, e o que o cliente recebeu (`displayId`, sem "#") é outro. O Painel chama o pedido pelo
-// primeiro; a Retirada, pelo segundo — e o título do diálogo segue a tela.
+// Como no banco: o nº do Regem (`numero`) é um, e o que o cliente recebeu da plataforma (`displayId`, sem "#") é outro — por isso o
+// Anota Aí: no pedido do cardápio, desde 25/12/2026, os dois são o mesmo. O Painel chama o pedido pelo primeiro; a Retirada, pelo
+// segundo — e o título do diálogo segue a tela.
 const pedido = (id, numero, doCliente, extra = {}) => ({
-  id, numero, displayId: String(doCliente), canal: 'cardapio', grupoCanal: 'regem', tipo: 'retirada', retiradaTipo: 'retirada', status: 'novo', pago: true,
+  id, numero, displayId: String(doCliente), canal: 'anotaai', grupoCanal: 'integrado', tipo: 'retirada', retiradaTipo: 'retirada', status: 'novo', pago: true,
   criadoEm: ha(12), total: 44.5, clienteNome: `Cliente de teste ${doCliente}`, clientePedidosCount: 1, itens: [], ...extra,
 });
 // 227 e 228 já estão com a loja; o 229 não (aceita como sempre).
@@ -101,7 +102,7 @@ export default async function roteiroPedidoNaLoja({ nav, base, ok, foto, largura
           ],
         });
       if (p === '/delivery/pedidos') return responder(route, PEDIDOS);
-      if (p === '/delivery/retirada') return responder(route, { pedidos: PEDIDOS, origensEmUso: { regem: true } });
+      if (p === '/delivery/retirada') return responder(route, { pedidos: PEDIDOS, origensEmUso: { integrado: true } });
       if (p === '/delivery/config') return responder(route, { prepBalcaoMax: 25, prepDeliveryMax: 55 });
       if (p === '/financeiro/caixa') return responder(route, null);
       if (p === '/financeiro/formas-pagamento' || p === '/delivery/entregadores' || p === '/atendimento' || p === '/delivery/integracoes') return responder(route, []);

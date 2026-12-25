@@ -57,5 +57,5 @@ export class ArquivoDoPapelGrande implements NestInterceptor {
 /** Os interceptadores do envio (a tradução por fora, o multer com o limite por dentro) — os mesmos na rota e no teste. */
 export const ENVIO_DO_PAPEL = [
   ArquivoDoPapelGrande,
-  FileInterceptor('arquivo', { limits: { fileSize: LIMITE_DO_PAPEL, files: 1, fields: 20, fieldSize: 4096 } }),
+  FileInterceptor('arquivo', { defParamCharset: 'utf8', limits: { fileSize: LIMITE_DO_PAPEL, files: 1, fields: 20, fieldSize: 4096 } }),
 ] as const;

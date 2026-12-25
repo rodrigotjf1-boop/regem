@@ -79,6 +79,7 @@ export const ROTAS_ABERTAS: readonly GrupoDeRotasAbertas[] = [
       'ALL /api/v1/pagamentos/estorno',
       'ALL /api/v1/pagamentos/pix',
       'ALL /api/v1/pagamentos/pix/{id}',
+      'ALL /api/v1/pagamentos/pix/{id}/cancelar',
       'ALL /api/v1/pagamentos/point',
       'ALL /api/v1/pagamentos/point/{id}',
       'ALL /api/v1/pagamentos/point/{id}/cancelar',

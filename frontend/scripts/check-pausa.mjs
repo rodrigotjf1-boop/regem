@@ -1,6 +1,8 @@
 // Confere as regras puras da tela da pausa dos pedidos (mig 392; `src/lib/pausa-dos-pedidos.ts`): a frase da prévia (a
 // mesma conta do servidor para o "Outro motivo"), o destaque do WhatsApp em negrito, o aviso do cardápio online e o fim
-// da pausa escolhido no diálogo. Transpila com o TypeScript do projeto e roda asserts do Node.  Uso: npm run check:pausa
+// da pausa escolhido no diálogo. O que a tela diz de cada situação no iFood e na 99 é conferido com o que as regras DE VERDADE do
+// servidor mandam (`backend/src/common/pausa-do-canal.ts`, V74).
+// Transpila com o TypeScript do projeto e roda asserts do Node.  Uso: npm run check:pausa
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,12 +18,33 @@ const caso = (nome, fn) => {
   n++;
   console.log('  ✓', nome);
 };
-try {
-  const js = ts.transpileModule(readFileSync(join(src, 'lib', 'pausa-dos-pedidos.ts'), 'utf8'), {
+/** Transpila um arquivo para esta pasta temporária, com os imports trocados pelos arquivos dela. */
+const gravar = (arquivo, nome, trocas = []) => {
+  let js = ts.transpileModule(readFileSync(arquivo, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
   }).outputText;
-  writeFileSync(join(tmp, 'pausa.mjs'), js);
+  for (const [de, para] of trocas) js = js.split(`'${de}'`).join(`'${para}'`);
+  writeFileSync(join(tmp, nome), js);
+};
+try {
+  gravar(join(src, 'lib', 'pausa-dos-pedidos.ts'), 'pausa.mjs');
   const p = await import(pathToFileURL(join(tmp, 'pausa.mjs')).href);
+
+  // As regras da pausa do SERVIDOR. O que é do Nest e do banco não entra nelas: uma imitação basta.
+  const comum = join(src, '..', '..', 'backend', 'src', 'common');
+  writeFileSync(join(tmp, 'nest.mjs'), 'export class Logger { log() {} warn() {} error() {} }\n');
+  writeFileSync(join(tmp, 'drizzle.mjs'), 'export const sql = () => null;\n');
+  gravar(join(comum, 'data.ts'), 'data.mjs');
+  gravar(join(comum, 'horario-da-data.ts'), 'horario-da-data.mjs');
+  gravar(join(comum, 'dia-fechado.ts'), 'dia-fechado.mjs', [['./horario-da-data', './horario-da-data.mjs']]);
+  gravar(join(comum, 'pausa-do-canal.ts'), 'servidor.mjs', [
+    ['@nestjs/common', './nest.mjs'],
+    ['drizzle-orm', './drizzle.mjs'],
+    ['./data', './data.mjs'],
+    ['./dia-fechado', './dia-fechado.mjs'],
+    ['./horario-da-data', './horario-da-data.mjs'],
+  ]);
+  const s = await import(pathToFileURL(join(tmp, 'servidor.mjs')).href);
 
   caso('a frase da prévia: a pronta, ou o "Outro motivo" com maiúscula, em destaque e sem asterisco solto', () => {
     assert.equal(p.fraseDaPrevia('Estamos com *muitos pedidos agora*', 'ignorado'), 'Estamos com *muitos pedidos agora*');
@@ -106,6 +129,146 @@ try {
       'Pedindo a pausa à 99… (A 99 não respondeu agora — o Regem tenta de novo.)',
     );
     assert.deepEqual(p.situacaoNoCanal('ifood', { situacao: 'erro', erro: 'sem permissão' }), { texto: 'Não pausou no iFood: sem permissão', tom: 'erro' });
+  });
+
+  caso('ERR-1939: aceita não é valendo — o que a conferência achou no canal entra no lugar de "Pausado no iFood pelo Regem", com o tom de erro', () => {
+    const outraHora =
+      'A pausa ficou no iFood com outro horário (das 21:00 às 23:00; o certo é até 20:00): a loja pode estar recebendo pedidos lá. Feche a loja no Gestor de Pedidos do iFood.';
+    assert.deepEqual(p.situacaoNoCanal('ifood', { situacao: 'aplicada', erro: outraHora, problema: true }), { texto: outraHora, tom: 'erro' });
+    // Mais de 10 minutos sem o canal confirmar: deixa de ser "Pedindo a pausa…".
+    const semConfirmar =
+      'A 99 não confirmou a pausa há mais de 10 minutos (código 10102): a loja pode estar recebendo pedidos lá. Feche a loja no app da 99 (para voltar a vender, abra a loja por lá: o Regem não reabre).';
+    assert.deepEqual(p.situacaoNoCanal('food99', { situacao: 'pausando', erro: semConfirmar, problema: true }), { texto: semConfirmar, tom: 'erro' });
+    // A falha recente, e a 99 que não confirma mas mostra a loja fechada (sem `problema`): o pedido continua indo, como antes.
+    const fechada = 'A 99 não confirmou a pausa (código 10102), mas mostra a loja fechada: não entram pedidos por lá agora. O Regem tenta de novo.';
+    assert.deepEqual(p.situacaoNoCanal('food99', { situacao: 'pausando', erro: fechada }), { texto: `Pedindo a pausa à 99… (${fechada})`, tom: 'espera' });
+    // `problema` sem o texto: diz onde conferir. O servidor antigo (sem o campo): os textos de sempre.
+    assert.deepEqual(p.situacaoNoCanal('ifood', { situacao: 'aplicada', erro: null, problema: true }), {
+      texto: 'A pausa pode não estar valendo no iFood: confira no Gestor de Pedidos do iFood se a loja está fechada.',
+      tom: 'erro',
+    });
+    assert.equal(
+      p.situacaoNoCanal('food99', { situacao: 'pausando', erro: null, problema: true }).texto,
+      'A pausa pode não estar valendo na 99: confira no app da 99 se a loja está fechada.',
+    );
+    assert.equal(p.situacaoNoCanal('ifood', { situacao: 'aplicada', erro: null, problema: false }).texto, 'Pausado no iFood pelo Regem');
+    assert.equal(p.situacaoNoCanal('ifood', { situacao: 'aplicada', erro: '' }).texto, 'Pausado no iFood pelo Regem');
+    // A recusa do canal continua com a frase dela, mesmo com `problema`.
+    assert.equal(p.situacaoNoCanal('ifood', { situacao: 'erro', erro: 'sem permissão', problema: true }).texto, 'Não pausou no iFood: sem permissão');
+  });
+
+  caso('ERR-1939: o cartão do "⏸ Pausar" só diz "pausado até…" da pausa que a faixa não mostra como erro', () => {
+    const pausa = (externo, amanha = false) => ({ volta: { hora: amanha ? '00:30' : '20:00', amanha, texto: '' }, externo });
+    assert.deepEqual(p.situacaoNoCartao('cardapio', null), { texto: 'aberto agora', tom: 'aberto' });
+    assert.deepEqual(p.situacaoNoCartao('food99', null), { texto: 'aberta agora', tom: 'aberto' });
+    // O cardápio digital (sem `externo`), a aceita sem problema, a que ainda vai ao canal e a falha de agora: a hora, como antes.
+    const semProblema = [
+      undefined,
+      { situacao: 'aplicada', erro: null },
+      { situacao: 'pausando', erro: null },
+      { situacao: 'pausando', erro: 'A 99 não respondeu agora — o Regem tenta de novo.' },
+    ];
+    for (const externo of semProblema) assert.deepEqual(p.situacaoNoCartao('ifood', pausa(externo)), { texto: 'pausado até 20:00', tom: 'pausado' });
+    assert.equal(p.situacaoNoCartao('ifood', pausa(undefined, true)).texto, 'pausado até amanhã às 00:30');
+    // O que a faixa mostra como erro, o cartão não chama de pausado.
+    const comProblema = [
+      ['ifood', { situacao: 'erro', erro: 'sem permissão' }, 'a pausa não entrou'],
+      ['ifood', { situacao: 'aplicada', erro: 'A pausa ficou no iFood com outro horário…', problema: true }, 'a pausa não está valendo'],
+      ['food99', { situacao: 'pausando', erro: 'A 99 não confirmou a pausa há mais de 10 minutos…', problema: true }, 'a pausa não foi confirmada'],
+    ];
+    for (const [canal, externo, texto] of comProblema) {
+      assert.equal(p.situacaoNoCanal(canal, externo).tom, 'erro', texto);
+      assert.deepEqual(p.situacaoNoCartao(canal, pausa(externo)), { texto, tom: 'erro' });
+    }
+    const dialogo = readFileSync(join(src, 'components', 'delivery', 'pausa', 'dialogo-pausa.tsx'), 'utf8');
+    assert.match(dialogo, /situacaoNoCartao\(c\.canal, c\.pausa\)/);
+    assert.doesNotMatch(dialogo, /pausado até|Já pausado/i); // quem diz "pausado" é o cartão; o rodapé só diz que já há uma pausa
+  });
+
+  caso('ERR-1939: o que o SERVIDOR escreve na linha da pausa e o que a tela diz dela — o canal que reabriu no aplicativo não é "pausado"', () => {
+    const agora = new Date('2026-12-25T23:00:00Z'); // 20:00 na loja
+    const hora = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
+    const daLinha = (canal, externo_situacao, externo_erro) =>
+      s.pausaDaLinha(
+        {
+          canal,
+          unidade_id: 'u1',
+          ate: '2026-12-26T02:00:00Z',
+          motivo: 'pedidos',
+          motivo_texto: null,
+          pausado_em: '2026-12-25T22:00:00Z',
+          pausado_por_nome: 'Ana',
+          externo_situacao,
+          externo_erro,
+        },
+        agora,
+      );
+    const PAUSADO = 'Pausado · Muitos pedidos agora';
+    const ate = new Date('2026-12-26T02:00:00Z');
+    const outraHora = s.textoDaPausaComOutraHora({ inicio: ate, fim: null, ate });
+    const semConfirmar = s.textoSemConfirmacao('food99', { codigo: 10102 });
+    const deFora = s.textoDaPausaDeForaQueCobre(new Date('2026-12-26T02:30:00Z'), agora);
+    const fechada99 = s.PAUSA_COM_A_LOJA_FECHADA_NA_99;
+    const casos = [
+      // [canal, o que está na linha: situação e texto, conta como pausado?, o cartão, a cor dele, o título da faixa, o que ela diz]
+      ['ifood', 'aplicada', null, true, 'pausado até 23:00', 'pausado', PAUSADO, 'Pausado no iFood pelo Regem'],
+      ['ifood', 'aplicada', outraHora, true, 'a pausa não está valendo', 'erro', PAUSADO, outraHora],
+      ['ifood', 'aplicada', s.PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD, true, 'a pausa não está valendo', 'erro', PAUSADO, s.PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD],
+      ['ifood', 'aplicada', s.PAUSA_SAIU_DO_IFOOD, false, 'reaberto pela equipe', 'aberto', 'Reaberto antes da hora', s.PAUSA_SAIU_DO_IFOOD],
+      ['ifood', 'erro', deFora, true, 'pausado por fora do Regem', 'pausado', PAUSADO, `Não pausou no iFood: ${deFora}`],
+      ['ifood', 'erro', 'sem permissão', true, 'a pausa não entrou', 'erro', PAUSADO, 'Não pausou no iFood: sem permissão'],
+      ['food99', null, semConfirmar, true, 'a pausa não foi confirmada', 'erro', PAUSADO, semConfirmar],
+      ['food99', 'aplicada', s.PAUSA_SAIU_DA_99, false, 'aberta de novo na 99', 'aberto', 'Reaberta antes da hora', s.PAUSA_SAIU_DA_99],
+      ['food99', 'erro', fechada99, true, 'fechada no app da 99', 'pausado', PAUSADO, `Não pausou na 99: ${fechada99}`],
+      // a recusa que virou reabertura: a frase começa com maiúscula, sem o "Não pausou na 99:" na frente
+      [
+        'food99',
+        'erro',
+        s.LOJA_ABERTA_DE_NOVO_NA_99,
+        false,
+        'aberta de novo na 99',
+        'aberto',
+        'Reaberta antes da hora',
+        'A loja foi aberta de novo no app da 99 depois desta pausa. Para parar os pedidos de lá, pause de novo.',
+      ],
+    ];
+    for (const [canal, situacao, texto, conta, cartao, cor, titulo, diz] of casos) {
+      const pausa = daLinha(canal, situacao, texto);
+      const caso = `${canal} ${situacao}: ${texto}`;
+      assert.equal(p.canalSeguePausado(pausa), conta, caso);
+      assert.equal(s.canalSeguePausado(pausa), conta, caso); // a régua do KDS, do Mister e do vigia
+      assert.deepEqual(p.situacaoNoCartao(canal, pausa), { texto: cartao, tom: cor }, caso);
+      assert.equal(p.textoDaFaixa(canal, pausa, hora).titulo, titulo, caso);
+      const naFaixa = p.situacaoNoCanal(canal, pausa.externo);
+      assert.equal(naFaixa.texto, diz, caso);
+      // Quem reabriu não errou nada: a faixa informa, sem o vermelho nem a leitura urgente do leitor de tela.
+      if (!conta) assert.equal(naFaixa.tom, 'espera', caso);
+    }
+    // O detalhe da faixa: a que vale diz a que horas reabre; a que não vale mais, de que pausa está falando e até quando ela ia.
+    assert.equal(
+      p.textoDaFaixa('ifood', daLinha('ifood', 'aplicada', null), hora).detalhe,
+      'A loja fica "fechada temporariamente" no iFood · pausado às 19:00 por Ana · reabre às 23:00',
+    );
+    assert.equal(
+      p.textoDaFaixa('ifood', daLinha('ifood', 'aplicada', s.PAUSA_SAIU_DO_IFOOD), hora).detalhe,
+      'motivo da pausa: Muitos pedidos agora · pausado às 19:00 por Ana · a pausa ia até às 23:00',
+    );
+    assert.equal(p.canalSeguePausado(null), false);
+    assert.equal(p.canalSeguePausado(daLinha('cardapio', null, null)), true); // o cardápio digital não tem situação de fora
+    // Quem conta e quem avisa usam a régua: o botão do topo e o som da faixa.
+    assert.match(readFileSync(join(src, 'app', 'delivery', 'page.tsx'), 'utf8'), /canaisPausados = \(pausas\.estado\?\.canais \?\? \[\]\)\.filter\(\(c\) => canalSeguePausado\(c\.pausa\)\)\.length/);
+    assert.match(readFileSync(join(src, 'components', 'delivery', 'pausa', 'faixas-da-pausa.tsx'), 'utf8'), /if \(canalSeguePausado\(c\.pausa\) && naHoraDoAviso\(/);
+  });
+
+  caso('ERR-1939: depois do "⏸ Pausar", o iFood e a 99 são "Pausa pedida" (a faixa é que diz o que o canal respondeu)', () => {
+    const as20 = { hora: '20:00', amanha: false };
+    const aviso = (canais, volta = as20) => p.avisoDePausado(new Set(canais), volta);
+    assert.equal(aviso(['cardapio']), 'Pausado até 20:00 · motivo registrado');
+    assert.equal(aviso(['cardapio'], { hora: '00:30', amanha: true }), 'Pausado até amanhã às 00:30 · motivo registrado');
+    assert.equal(aviso(['ifood']), 'Pausa pedida até 20:00 · motivo registrado · o pedido vai ao iFood em instantes');
+    assert.equal(aviso(['cardapio', 'food99']), 'Pausa pedida até 20:00 · motivo registrado · o pedido vai à 99 em instantes');
+    assert.equal(aviso(['cardapio', 'ifood', 'food99']), 'Pausa pedida até 20:00 · motivo registrado · o pedido vai ao iFood e à 99 em instantes');
+    assert.equal(aviso(['ifood'], null), 'Pausa pedida · motivo registrado · o pedido vai ao iFood em instantes');
   });
 
   caso('INT-R4-07: a reabertura no canal depois da pausa — pedindo, a recusa (a loja continua fechada lá); a confirmação não ganha faixa', () => {

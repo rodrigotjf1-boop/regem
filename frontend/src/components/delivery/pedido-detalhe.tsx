@@ -22,6 +22,7 @@ import { MudarHorarioGaveta } from './mudar-horario-gaveta';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 import { canalDoPedidoDoDelivery } from '@/lib/preco-do-canal';
+import { numerosDoCartao } from '@/lib/numero-do-pedido';
 
 // Os canais em que quem manda no pedido é a plataforma: o Regem não altera (a mesma lista do servidor,
 // `CANAIS_SEM_ALTERACAO` em `backend/src/modules/pedido-alterado/pedido-alterado.ts`).
@@ -378,7 +379,9 @@ export function PedidoDetalhe({
       <Card className="my-6 max-h-[90vh] w-full max-w-2xl overflow-y-auto p-5 sm:p-6" onClick={(e) => e.stopPropagation()}>
         {/* Cabeçalho */}
         <div className="flex items-center gap-2">
-          <h3 className="font-display text-base font-bold">{p.displayId ?? 'Pedido'}</h3>
+          <h3 className="font-display text-base font-bold">
+            {p.grupoCanal === 'totem' ? `Senha ${numerosDoCartao(p).principal}` : (p.displayId ?? 'Pedido')}
+          </h3>
           {p.alterado && <span className="rounded bg-warn/15 px-1.5 py-0.5 text-[11px] font-bold text-warn">ALTERADO</span>}
           <span className="ml-auto font-mono text-sm font-bold">{brl(Number(p.total))}</span>
         </div>

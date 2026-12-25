@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { FUSO_SQL } from '../../common/fuso-sql';
 import { ehServidorLocal } from '../../common/modo';
+import { canalSeguePausado } from '../../common/pausa-do-canal';
 import { podeAcessar } from '../../auth/permissoes';
 import { ModuloService } from '../modulo/modulo.service';
 import { dentroDaJanelaDoWhatsapp } from './mister-avisos.regras';
@@ -386,7 +387,10 @@ export class MisterVigiaService implements OnModuleInit {
     }
   }
 
-  /** O canal pausado: pela MESMA regra do "Pausar" do Delivery (uma leitura por empresa e loja nesta volta). */
+  /**
+   * O canal pausado: pela MESMA regra do "Pausar" do Delivery (uma leitura por empresa e loja nesta volta). A loja que reabriu no
+   * aplicativo antes do fim da pausa já voltou, e é disso que a pessoa pediu para saber (ERR-1939).
+   */
   private async canaisOlhados(so: ReturnType<typeof sql>, agora: Date): Promise<Olhado[]> {
     const rows = linhas(
       await this.db.execute(sql`
@@ -405,7 +409,7 @@ export class MisterVigiaService implements OnModuleInit {
       const chave = `${l.tenantId}:${ref.unidadeId ?? 'rede'}`;
       if (!lidos.has(chave)) lidos.set(chave, this.pausa ? await this.pausa.estado(l.tenantId, ref.unidadeId, agora).catch(() => null) : null);
       const estado = lidos.get(chave);
-      const agoraDoCanal = estado ? (estado.canais?.find((c: any) => c.canal === ref.canal)?.pausa ? 'pausado' : 'aberto') : null;
+      const agoraDoCanal = estado ? (canalSeguePausado(estado.canais?.find((c: any) => c.canal === ref.canal)?.pausa) ? 'pausado' : 'aberto') : null;
       fora.push({ ...l, alvo: 'canal', sumiu: false, agora: agoraDoCanal, hora: agoraDoCanal ? horaNoFuso(agora) : null, unidadeId: ref.unidadeId ?? null });
     }
     return fora;

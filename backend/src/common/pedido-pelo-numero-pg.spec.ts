@@ -72,14 +72,19 @@ descrever('o pedido pelo número — o do Regem primeiro, o código da outra pla
   }
 
   /** A consulta de um chamador: a empresa, o telefone (pela chave crua — basta para o teste) e o mais recente primeiro. */
-  const doCliente = (telefone: string, n: NumeroProcurado) =>
-    procurarPeloNumero(n, colunasDoApelido('pe'), async (onde: SQL) => {
-      const r: any = await db.execute(sql`
-        select pe.id::text as id from pedido_externo pe
-         where pe.tenant_id = ${T}::uuid and pe.cliente_telefone = ${telefone} and ${onde}
-         order by pe.criado_em desc limit 6`);
-      return (r.rows ?? r).map((x: any) => x.id as string);
-    });
+  const doCliente = (telefone: string, n: NumeroProcurado, opcoes: { codigoPrimeiro?: boolean } = {}) =>
+    procurarPeloNumero(
+      n,
+      colunasDoApelido('pe'),
+      async (onde: SQL) => {
+        const r: any = await db.execute(sql`
+          select pe.id::text as id from pedido_externo pe
+           where pe.tenant_id = ${T}::uuid and pe.cliente_telefone = ${telefone} and ${onde}
+           order by pe.criado_em desc limit 6`);
+        return (r.rows ?? r).map((x: any) => x.id as string);
+      },
+      opcoes,
+    );
 
   const ids: Record<string, string> = {};
 
@@ -105,6 +110,10 @@ descrever('o pedido pelo número — o do Regem primeiro, o código da outra pla
     // mais novo, o pedido de senha 98 do mesmo cliente.
     ids.codigo98 = await pedido({ canal: 'cardapio', numero: 34, display: '98', telefone: CLIENTE_DO_RESUMO, minutos: 20 });
     ids.senha98 = await pedido({ canal: 'cardapio', numero: 98, display: '410', telefone: CLIENTE_DO_RESUMO, minutos: 2 });
+    // Desde 25/12/2026 o código do cardápio É o número do dia: o 31 de dez dias atrás, o código 31 do Anota AI de hoje e o 32 de ontem.
+    ids.umSo31antigo = await pedido({ canal: 'cardapio', numero: 31, display: '31', telefone: CLIENTE, dias: 10 });
+    ids.anota31 = await pedido({ canal: 'anotaai', numero: 29, display: '31', telefone: CLIENTE, minutos: 1 });
+    ids.umSo32 = await pedido({ canal: 'cardapio', numero: 32, display: '32', telefone: CLIENTE, dias: 1 });
   });
   afterAll(async () => {
     await q('delete from pedido_externo where tenant_id = any($1::uuid[])', [empresas]).catch(() => {});
@@ -138,6 +147,15 @@ descrever('o pedido pelo número — o do Regem primeiro, o código da outra pla
     expect(await doCliente(CLIENTE, numeroProcurado('77'))).toEqual({ etapa: 'outra_plataforma', linhas: [ids.anota77] });
     // A senha do cardápio antigo (9001) continua achando o pedido: só o número do dia tem a janela.
     expect(await doCliente(CLIENTE, numeroProcurado('9001'))).toEqual({ etapa: 'regem', linhas: [ids.regem77antigo] });
+  });
+
+  // 25/12/2026 (um número só no pedido do cardápio): o código que é o próprio número recomeça com ele. Sem a janela no código, o 31 de
+  // dez dias atrás do cliente ganharia do pedido de hoje — o que a janela do número do dia já tinha resolvido.
+  it('o código que é o próprio número do dia recomeça com ele: o 31 antigo não segura o de hoje, e o 32 de ontem é achado', async () => {
+    for (const codigoPrimeiro of [false, true]) {
+      expect(await doCliente(CLIENTE, numeroProcurado('31'), { codigoPrimeiro })).toEqual({ etapa: 'outra_plataforma', linhas: [ids.anota31] });
+      expect(await doCliente(CLIENTE, numeroProcurado('32'), { codigoPrimeiro })).toEqual({ etapa: 'regem', linhas: [ids.umSo32] });
+    }
   });
 
   it('o código com letra casa sem diferença de caixa só quando pedido; a letra nunca vira o número do dia', async () => {
