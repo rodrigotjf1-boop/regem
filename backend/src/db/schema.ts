@@ -4387,3 +4387,20 @@ export const vencimentoEvento = pgTable('vencimento_evento', {
   detalhe: jsonb('detalhe').notNull().default({}),
   criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// O cardápio de papel (mig 616): cada folha que a loja baixou, com as opções e os preços que ela escreveu. Só nuvem.
+export const cardapioPapel = pgTable('cardapio_papel', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  tipo: text('tipo').notNull(),
+  chave: text('chave').notNull(),
+  opcoes: jsonb('opcoes').notNull(),
+  precos: jsonb('precos').notNull(),
+  geradoPor: uuid('gerado_por'),
+  geradoPorNome: text('gerado_por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+  dispensadoEm: timestamp('dispensado_em', { withTimezone: true }),
+  dispensadoPor: uuid('dispensado_por'),
+});

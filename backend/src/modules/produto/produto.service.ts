@@ -2737,6 +2737,39 @@ export class ProdutoService {
     }
   }
 
+  /**
+   * O SETOR DO PRODUTO NOVO (pedido do dono, 24/12/2026: "ainda vou cadastrar produtos, deixe a opção dele default para quando
+   * houver novos cadastros ja fique com a config similar a dos novos"). O produto criado sem o "Setor de produção (KDS)" — o que
+   * chega pela planilha, pelo Mister ou pela porta sem o campo — nasce como os outros da MESMA categoria estão: o setor que a
+   * maioria dos produtos ativos dela usa, e "sem setor" também conta (a categoria das bebidas que não vão à cozinha continua sem
+   * setor); a categoria ainda sem produto segue a maioria da loja inteira. No empate, um setor vence o "sem setor" e, entre
+   * setores, o de menor id. O setor apagado conta como "sem setor". A tela abre o cadastro novo com o mesmo setor já escolhido
+   * (`lib/setor-do-produto-novo.ts`, a mesma régua; o `check:setor-do-produto-novo` compara) e manda `null` quando a pessoa
+   * escolhe "nenhum". A loja sem produto nenhum: sem setor, como antes.
+   */
+  private async setorDosOutrosProdutos(tenantId: string, categoriaId: string | null | undefined): Promise<string | null> {
+    const cat = typeof categoriaId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(categoriaId) ? categoriaId : null;
+    const r: any = await this.db.execute(sql`
+      with ativos as (
+        select p.categoria_id, s.id as setor
+          from produto p
+          left join setor s on s.id = p.setor_producao_id and s.tenant_id = p.tenant_id and s.deleted_at is null
+         where p.tenant_id = ${tenantId}
+           and p.deleted_at is null
+           and p.ativo is not false
+      ), base as (
+        select setor from ativos where categoria_id = ${cat}::uuid
+        union all
+        select setor from ativos where not exists (select 1 from ativos where categoria_id = ${cat}::uuid)
+      )
+      select setor::text as id
+        from base
+       group by setor
+       order by count(*) desc, setor nulls last
+       limit 1`);
+    return ((r?.rows ?? r ?? [])[0]?.id as string | undefined) ?? null;
+  }
+
   async criar(
     tenantId: string,
     atorId: string,
@@ -2766,6 +2799,11 @@ export class ProdutoService {
     }
     const recusaDoPar = recusaDaPromocaoNoCardapio(dto.precoVenda, precoCardapio, promocional);
     if (recusaDoPar) throw new BadRequestException(recusaDoPar);
+    // Sem o setor (o campo AUSENTE — `null` é "nenhum", escolhido), o produto que vai para a produção nasce no setor dos outros.
+    const setorProducaoId =
+      dto.setorProducaoId !== undefined || dto.vaiParaProducao === false
+        ? dto.setorProducaoId
+        : await this.setorDosOutrosProdutos(tenantId, dto.categoriaId);
     const row = await this.db.transaction(async (tx) => {
       const [p] = await tx
         .insert(produto)
@@ -2791,7 +2829,7 @@ export class ProdutoService {
           validadeFechadoDias: dto.validadeFechadoDias,
           validadeAbertoDias: dto.validadeAbertoDias,
           vaiParaProducao: dto.vaiParaProducao ?? true,
-          setorProducaoId: dto.setorProducaoId,
+          setorProducaoId,
           tempoPreparoMin: dto.tempoPreparoMin,
           ncm: dto.ncm,
           cfop: dto.cfop,

@@ -759,6 +759,10 @@ export class MisterFerramentasService {
         return this.lista ? this.lista(e, en) : Promise.resolve(recusa('A lista de compras ainda não está disponível neste servidor.'));
       case 'pedidos_de_compra':
         return this.pedidosDeCompra(e, en, loja);
+      case 'notas_de_compra':
+        // N3: a lista e a nota aberta de Estoque › Notas de compra, pelo `MisterNotasCompraService` (a MESMA régua da tela).
+        if (e.nivel !== 'presidente' && e.nivel !== 'gerente') return Promise.resolve(recusa(SEM_PERMISSAO));
+        return this.notasDeCompra ? this.notasDeCompra(e, en, loja) : Promise.resolve(recusa('As notas de compra ainda não estão disponíveis neste servidor.'));
       case 'documento_em_andamento':
         return this.documento ? this.documento(e, en) : Promise.resolve(recusa('O cupom pela conversa ainda não está disponível neste servidor.'));
       case 'refazer_grafico':
@@ -948,6 +952,11 @@ export class MisterFerramentasService {
     | null = null;
   registrarPapeis(f: (e: EscopoDoMister, loja: { atual: string | null; nome: string }) => Promise<{ dados: Record<string, unknown>; atencao: string[] } | null>): void {
     this.papeis = f;
+  }
+  // Notas de compra, fase N3: a consulta `notas_de_compra`, pelo `MisterNotasCompraService` (o serviço da tela por `ModuleRef`).
+  private notasDeCompra: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarNotasDeCompra(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.notasDeCompra = f;
   }
   // Versão 10, C4: a tarefa pelo mapa (a porta `fazer_no_regem`), pelo `MisterTarefasService`.
   private tarefas: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;

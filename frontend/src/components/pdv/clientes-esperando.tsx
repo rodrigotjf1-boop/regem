@@ -1,6 +1,7 @@
 'use client';
 
 import { Button } from '@/components/ui/button';
+import { numeroDoCliente } from '@/lib/numero-do-pedido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -62,7 +63,7 @@ export function ClientesEsperando({
             <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-card px-3 py-2">
               <button type="button" onClick={() => onAbrir(p)} className="min-w-0 flex-1 basis-56 text-left" title="Ver detalhes do pedido">
                 <b className="block break-words">
-                  Pedido #{p.displayId ?? p.numero ?? '—'} · {p.clienteNome || 'Cliente'}
+                  Pedido #{numeroDoCliente(p) || '—'} · {p.clienteNome || 'Cliente'}
                 </b>
                 <span className="block break-words text-xs text-muted-foreground">
                   {ondeDaChegada(c)} · {pronto ? '✓ Pronto' : p.status === 'novo' ? 'Ainda não aceito' : 'Em preparo · a cozinha foi avisada'}

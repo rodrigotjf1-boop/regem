@@ -31,6 +31,7 @@ export const CLOUD_ONLY_MODULES = [
   'EsocialModule', // o S-2190 e o S-2200 pelo e-CNPJ da DMS por procuração, e a aba do console (tabelas só-nuvem, mig 585)
   'ConvocacaoModule', // o turno oferecido aos intermitentes e a página `/t/` do trabalhador (avisos e links só-nuvem, mig 590; as contagens da 589 descem)
   'ContaDoDiaModule', // a conta do dia, o pagamento lançado, o recibo e o vale do turno do intermitente (tabelas só-nuvem, mig 591)
+  'NotasCompraModule', // as notas de compra pela SEFAZ: a busca no Ambiente Nacional, as respostas e o uso do certificado (tabelas só-nuvem, mig 612)
   'PerfilClienteModule', // o perfil do cliente: cálculo, ficha e o calendário da loja (tabelas só-nuvem, mig 459 e 461)
   'ClubeModule', // o Clube de recompra: a configuração e o catálogo de prêmios (tabelas só-nuvem, mig 471)
   'FiscalConferenciaModule', // Financeiro › Notas fiscais › Conferência: os códigos dos produtos, o contador e o PIN (tabelas só-nuvem, mig 614)
@@ -42,6 +43,7 @@ export const CLOUD_ONLY_MODULES = [
   'PulsoModule', // a base de eventos e o clima: só a nuvem lê o Pulso (tabelas só-nuvem, mig 470)
   'BancoRepassesModule', // Financeiro › Banco e repasses: o extrato do banco, só do presidente (tabelas só-nuvem, mig 499)
   'TempoEstimadoModule', // o tempo estimado automático: a rotina que mede cada loja em modo sombra (tabelas só-nuvem, mig 560)
+  'CardapioPapelModule', // o cardápio de papel: a folha da mesa, a lista da porta e o texto da gráfica de braile (tabela só-nuvem, mig 616)
   'RelatoDaTelaModule', // os relatos da política de segurança da tela: só a contagem do que sairia dela (tabela só-nuvem, mig 587)
 ] as const;
 

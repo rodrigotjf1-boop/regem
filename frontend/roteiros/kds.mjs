@@ -86,7 +86,7 @@ function historicoAvisos() {
 }
 
 // ── o estado do "servidor" simulado ──
-const S = { pedidos: [], filaFalha: false, nuvem: false, semSocket: false, fila: [], esperaAvancar: 700, vistos: [], pendentes: [], historicoAvisos: historicoAvisos(), cientes: [], aparelho: [], comLogin: [], aberturaK1: null, liberacoes: [], codigos: null, avancos: [], despacho: null };
+const S = { pedidos: [], filaFalha: false, nuvem: false, semSocket: false, fila: [], esperaAvancar: 700, vistos: [], pendentes: [], historicoAvisos: historicoAvisos(), cientes: [], aparelho: [], comLogin: [], aberturaK1: null, liberacoes: [], codigos: null, avancos: [], lados: [], despacho: null };
 const TOKEN_APARELHO = 'tk-kds-da-cozinha';
 const APARELHO_NOME = 'KDS tvbox 2';
 const APARELHO_IP = '192.168.1.24';
@@ -153,11 +153,13 @@ async function rotas(page) {
     }
     let m = caminho.match(/^\/producao\/pedidos\/([^/]+)\/avancar$/);
     if (m) {
+      const corpo = JSON.parse(req.postData() || '{}');
       S.avancos.push(m[1]);
+      // De que metade da tela dividida o cartão saiu; a tela inteira não manda `lado` nenhum.
+      S.lados.push(`${m[1]}:${'lado' in corpo ? corpo.lado : 'tela inteira'}`);
       await new Promise((r) => setTimeout(r, S.esperaAvancar));
       const p = S.pedidos.find((x) => x.id === m[1]);
       if (!p) return responder(route, { message: 'Pedido não encontrado.' }, 404);
-      const corpo = JSON.parse(req.postData() || '{}');
       if (corpo.de && corpo.de !== p.status) return responder(route, { message: 'O cartão já mudou de etapa.' }, 409);
       const prox = { recebido: 'preparo', preparo: 'pronto', pronto: 'entregue' }[p.status];
       if (prox === 'entregue') S.pedidos = S.pedidos.filter((x) => x.id !== p.id);
@@ -1039,9 +1041,18 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
     for (const t of texto) await page.keyboard.press(t);
     await page.keyboard.press('Enter');
   };
+  // Fechar o ⚙ devolve o foco ao botão que o abriu, num `setTimeout` de 0 ms. Quem digita logo em seguida espera essa
+  // volta: na máquina apertada o relógio chegava DEPOIS do Enter e levava o foco embora do campo da senha (ERR-1951).
+  const fecharOAjuste = async (page) => {
+    await page.click('button[aria-label="Fechar"]');
+    ok(
+      await focoChega(page, () => document.activeElement?.getAttribute('aria-label') === 'Configurar este KDS'),
+      'fechar o ⚙ devolve o foco a ele',
+    );
+  };
   const PARES = ['b12', 'b14', 'd250', 'd244'];
   const IMPARES = ['d241', 'm7', 'b15', 'd243', 'm3', 'd245'];
-  Object.assign(S, { pedidos: pedidosIniciais(), pausas: [], semSocket: false, nuvem: false, filaFalha: false, codigos: null, avancos: [], esperaAvancar: 50 });
+  Object.assign(S, { pedidos: pedidosIniciais(), pausas: [], semSocket: false, nuvem: false, filaFalha: false, codigos: null, avancos: [], lados: [], esperaAvancar: 50 });
   {
     const { ctx, page, erros } = await abrir({ w: 1280, h: 800 });
     ok(!(await dividida(page)), 'de fábrica a tela abre inteira');
@@ -1065,6 +1076,7 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
     await page.click('[data-kds-cartao="b14"] .k-avancar');
     await page.waitForFunction(() => /Pronto/i.test(document.querySelector('[data-kds-cartao="b14"] .k-avancar')?.textContent ?? ''), null, { timeout: 8000 });
     ok((await lados(page)).par.ids.includes('b14') && S.avancos.join() === 'b14', 'o toque no cartão avança o pedido, no lado dele');
+    ok(S.lados.join() === 'b14:par', `e diz ao servidor de que lado ele estava (${S.lados})`);
     // de novo: desliga
     await digitar(page, '5555');
     await page.waitForSelector('[data-kds-dividida]', { state: 'detached' });
@@ -1079,16 +1091,23 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
     await page.waitForSelector('[data-kds-dividida]');
     ok((await som.getAttribute('aria-pressed')) === mudo, 'com o botão do som em foco, 5555 + Enter divide a tela e não mexe no som');
     S.avancos = [];
+    S.lados = [];
     await som.focus();
     await digitar(page, '12');
     await page.waitForTimeout(400);
     ok(S.avancos.join() === 'b12' && (await som.getAttribute('aria-pressed')) === mudo, `e a senha digitada avança o pedido, não aperta o botão (${S.avancos})`);
+    // a senha digitada também leva o lado: o ouvinte do teclado não acompanha cada desenho da tela
+    await som.focus();
+    await digitar(page, '241');
+    await page.waitForTimeout(400);
+    ok(S.lados.join() === 'b12:par,d241:impar', `a senha digitada na tela dividida diz o lado do pedido (${S.lados})`);
     await som.focus();
     await page.keyboard.press('Enter');
     ok((await som.getAttribute('aria-pressed')) !== mudo, 'sem número digitado, o Enter continua do botão');
 
     // o pedido de senha igual ao código: o código vence; com a série, é o pedido
     S.avancos = [];
+    S.lados = [];
     S.pedidos = [...S.pedidos, { id: 'd5555', status: 'recebido', criadoEm: ha(1), senha: 5555, senhaPrefixo: 'D', origem: 'delivery', plataforma: 'iFood', itens: [{ id: 'i90', quantidade: 1, descricao: 'X-Burger' }] }];
     S.fila.push(['kds:telas', { em: new Date().toISOString() }]);
     await page.waitForSelector('[data-kds-cartao="d5555"]', { timeout: 15000 });
@@ -1099,6 +1118,7 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
     await digitar(page, 'D-5555');
     await page.waitForTimeout(400);
     ok(S.avancos.join() === 'd5555' && !(await dividida(page)), `"D-5555" avança o pedido (${S.avancos})`);
+    ok(S.lados.join() === 'd5555:tela inteira', `com a tela inteira de novo, o toque não manda lado nenhum (${S.lados})`);
 
     // o presidente trocou os códigos: chegam na hora pelo aviso das telas
     S.codigos = { dividir: '4321', porItem: '2222', somar: '3333', resumo: '6666', som: '7777', escuro: '8888' };
@@ -1112,7 +1132,7 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
     // o ⚙ também divide, sem código
     await page.click('[aria-label="Dividir a tela"] button:has-text("Pares e ímpares")');
     ok(await dividida(page), 'o ⚙ divide a tela pelo toque');
-    await page.click('button[aria-label="Fechar"]');
+    await fecharOAjuste(page);
     await digitar(page, '5555'); // o código antigo virou uma senha qualquer — a do pedido D-5555, que já foi ao preparo
     await page.waitForTimeout(300);
     ok(await dividida(page), 'o código antigo não desliga mais');
@@ -1178,13 +1198,14 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
       ok((await bt.getAttribute('aria-disabled')) === 'true', 'travada: o ⚙ diz que a opção está presa');
       await bt.click({ force: true });
       ok((await dividida(page)) && /presidente configurou/.test(await toast(page)), 'travada: o toque explica e não muda');
-      await page.click('button[aria-label="Fechar"]');
       // forma de uso TECLADO: fechar o ⚙ devolve o foco ao botão que o abriu (como sempre foi); os números são da senha mesmo
-      // assim, e o Enter trata o código uma vez só — a conferência abaixo prova o efeito e o foco de volta no campo.
+      // assim, e o Enter trata o código uma vez só — as conferências abaixo provam o efeito e o foco de volta no campo.
+      await fecharOAjuste(page);
       await digitar(page, '5555');
       await page.waitForSelector('[data-kds-dividida]', { state: 'detached' });
       await page.waitForTimeout(200);
-      ok(!(await dividida(page)) && (await focoChega(page, () => document.activeElement?.id === 'kds-senha')), 'o código vale na tela travada, uma vez por Enter, e o foco volta ao campo');
+      ok(!(await dividida(page)), 'o código vale na tela travada, uma vez por Enter');
+      ok(await focoChega(page, () => document.activeElement?.id === 'kds-senha'), 'depois do código, o foco volta ao campo da senha');
       ok(erros.length === 0, `sem erro na página (travada): ${erros.join(' | ')}`);
     } finally {
       await ctx.close();

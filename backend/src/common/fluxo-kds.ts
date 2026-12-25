@@ -11,8 +11,15 @@ import { equipamento } from '../db/schema';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Uma passagem do cartão por uma estação (`producao_pedido.estacoes`, mig 334). */
-export type PassagemKds = { kds: string; pronto: string; forcado?: boolean };
+/** De que lado da tela dividida o cartão estava quando a cozinha tocou em "Pronto" (pares à esquerda, ímpares à direita). */
+export type LadoDaTela = 'par' | 'impar';
+export const ehLadoDaTela = (v: unknown): v is LadoDaTela => v === 'par' || v === 'impar';
+
+/**
+ * Uma passagem do cartão por uma estação (`producao_pedido.estacoes`, mig 334). `lado` (23/12/2026): só quando a tela do
+ * "Pronto" estava dividida em pares e ímpares — cada metade é uma bancada, e quem filma uma delas (o Farol) precisa saber qual.
+ */
+export type PassagemKds = { kds: string; pronto: string; forcado?: boolean; lado?: LadoDaTela };
 
 /** As passagens gravadas no cartão (coluna nula, de antes da mig 334 ou torta → nenhuma). */
 export function lerEstacoes(valor: unknown): PassagemKds[] {

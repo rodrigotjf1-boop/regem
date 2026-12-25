@@ -37,6 +37,8 @@ const NAO_VIRAM_EXEMPLO = [
   'corrigir_fiscal', 'corrigir_confirmados', 'mandar_ao_contador',
   'informar_saldo', 'informar_folha', 'informar_custo_campanha', 'criar_imagem', 'classificar_banco',
   'incluir_marcacao', 'desconsiderar_marcacao', 'trocar_turno', 'folga_na_escala', 'pagar_entregador',
+  // Notas de compra (N3): a resposta à SEFAZ é de uma nota só, e o resumo leva o nome que o fornecedor escreveu (texto de fora).
+  'confirmar_notas', 'nao_conheco_nota',
 ];
 
 /** O texto que fica guardado: sem dado pessoal (e-mail, 9 dígitos), uma linha, cortado. */

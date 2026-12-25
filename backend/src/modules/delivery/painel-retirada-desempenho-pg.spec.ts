@@ -291,9 +291,10 @@ descrever('quadro do Delivery e hub de Retirada — desempenho (Postgres real)',
     const hubAntigo = todos.filter((r) => r.tipo === 'retirada' || r.agendamento != null);
     expect(hubAntigo).toHaveLength(22 + 4);
     const hub: any = await delivery.listarRetirada(t, l);
-    expect(hub.pedidos.map(({ chegada, grupoCanal, codigoRetirada, retiradaTipo, ...resto }: any) => resto)).toEqual(
-      hubAntigo.map(({ retiradaTipo, ...resto }) => resto),
-    );
+    // A senha da venda (24/12/2026) é acréscimo do hub, como a chegada e o grupo do canal.
+    expect(
+      hub.pedidos.map(({ chegada, grupoCanal, codigoRetirada, retiradaTipo, senha, senhaPrefixo, ...resto }: any) => resto),
+    ).toEqual(hubAntigo.map(({ retiradaTipo, ...resto }) => resto));
     // O painel antigo: os 200 e o filtro da retirada em memória (a entrega com horário continua no painel).
     const painelAntigo = todos.filter((r) => r.tipo !== 'retirada');
     expect(await delivery.listar(t, l, { excluirRetirada: true })).toEqual(painelAntigo);
@@ -361,5 +362,43 @@ descrever('quadro do Delivery e hub de Retirada — desempenho (Postgres real)',
     const painel: any[] = await delivery.listar(t, l, { excluirRetirada: true });
     // Antes: [] — os 200 mais novos eram todos retiradas do totem, tiradas em memória. A encomenda de ENTREGA segue no painel.
     expect(painel.map((p) => p.id)).toEqual(entregas.map((x: any) => x.id));
+  });
+
+  // O PEDIDO PELO NÚMERO (pedido do dono, 24/12/2026: o cliente chega com o nº do app e o papel e o KDS mostram a senha): cada
+  // pedido do hub traz a senha da venda dele, lida da comanda numa consulta só para a lista inteira e só da própria empresa.
+  it('a senha da venda: cada retirada traz a senha e a letra da comanda dela; sem venda, nada; a venda de outra empresa não vaza', async () => {
+    const t = await empresa();
+    const l = await loja(t);
+    const outra = await empresa();
+    const lo = await loja(outra);
+    const venda = async (tenant: string, unidade: string, senha: number, letra: string) =>
+      (
+        await q(
+          `insert into comanda (tenant_id, unidade_id, status, total, senha, senha_prefixo)
+           values ($1, $2, 'aberta', 30, $3, $4) returning id::text as id`,
+          [tenant, unidade, senha, letra],
+        )
+      )[0].id as string;
+    const minha = await venda(t, l, 43, 'D');
+    const daOutra = await venda(outra, lo, 7, 'D');
+    const pedido = async (comandaId: string | null, display: string, minutos: number) =>
+      (
+        await q(
+          `insert into pedido_externo (tenant_id, unidade_id, canal, tipo, status, total, display_id, comanda_id, criado_em)
+           values ($1, $2, 'anotaai', 'retirada', 'confirmado', 30, $3, $4, now() - ($5 || ' minutes')::interval)
+           returning id::text as id`,
+          [t, l, display, comandaId, String(minutos)],
+        )
+      )[0].id as string;
+    const comSenha = await pedido(minha, '321', 1);
+    const semVenda = await pedido(null, '322', 2);
+    const vendaAlheia = await pedido(daOutra, '323', 3);
+    const { r: hub, lidas } = await medir(() => delivery.listarRetirada(t, l));
+    const porId = new Map<string, any>(hub.pedidos.map((p: any) => [p.id, p]));
+    expect([porId.get(comSenha)?.senha, porId.get(comSenha)?.senhaPrefixo]).toEqual([43, 'D']);
+    expect([porId.get(semVenda)?.senha, porId.get(semVenda)?.senhaPrefixo]).toEqual([null, null]);
+    expect([porId.get(vendaAlheia)?.senha, porId.get(vendaAlheia)?.senhaPrefixo]).toEqual([null, null]);
+    // Uma consulta só à comanda para a lista inteira (nunca uma por cartão).
+    expect(lidas.filter((c) => /from\s+comanda\b/i.test(c.texto) && c.texto.includes('senha_prefixo'))).toHaveLength(1);
   });
 });

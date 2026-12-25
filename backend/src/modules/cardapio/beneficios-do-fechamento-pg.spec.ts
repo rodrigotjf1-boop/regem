@@ -187,7 +187,8 @@ descrever('o motor de benefícios no fechamento (Postgres real)', () => {
     return { t, u, token, lanche, bairro };
   }
   type Loja = Awaited<ReturnType<typeof loja>>;
-  const telefone = () => `55219${Math.floor(10000000 + Math.random() * 89999999)}`;
+  // Na forma do cadastro (sem o 55): é nela que o saldo e os vales moram (ERR-1916).
+  const telefone = () => `219${Math.floor(10000000 + Math.random() * 89999999)}`;
   const cupomNovo = async (l: Loja, c: { codigo: string; tipo?: string; valor: number; maxUsos?: number | null }) =>
     (await q(`insert into cupom (tenant_id, codigo, tipo, valor, max_usos) values ($1,$2,$3,$4,$5) returning id`, [l.t, c.codigo, c.tipo ?? 'valor', c.valor, c.maxUsos ?? null]))[0]
       .id as string;

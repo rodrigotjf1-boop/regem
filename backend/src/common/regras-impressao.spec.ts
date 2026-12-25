@@ -1,5 +1,6 @@
 import {
-  alvosDoDocumento, comOCaixaDaRede, conferirRegras, documentoDoCancelamento, lojaDaRegra, normalizarRegras, VIAS_MAX,
+  acrescentarNasRegras, alvosDoDocumento, comOCaixaDaRede, conferirRegras, documentoDoCancelamento, lojaDaRegra, normalizarRegras,
+  viaDaRetiradaNaEntrega, VIAS_MAX,
 } from './regras-impressao';
 
 // Onde cada documento sai (mig 327) — a parte sem banco: o formato guardado e para onde vai cada
@@ -73,6 +74,28 @@ describe('alvosDoDocumento', () => {
     expect(alvosDoDocumento(r, 'delivery', null)).toEqual([{ id: A, vias: 1 }]);
     expect(alvosDoDocumento(r, 'entregador', null)).toEqual([{ id: A, vias: 1 }]);
     expect(normalizarRegras({ retirada: {} })).toEqual({ retirada: { mesmasDoDelivery: true, impressoras: [] } });
+  });
+
+  // Pedido do dono (24/12/2026): "a via só sai depois que o atendente de qualquer PDV clica em entregue ou recebe o pagamento".
+  // A escolha "Quando sai: na entrega" guarda `naEntrega: true` — só ligado e só o `true` de verdade (V15: nada de `!!`).
+  it('retirada "na entrega": guarda só o true; ausente, falso ou lixo = na chegada, como sempre', () => {
+    expect(normalizarRegras({ retirada: { naEntrega: true } })).toEqual({ retirada: { mesmasDoDelivery: true, impressoras: [], naEntrega: true } });
+    for (const lixo of [false, 'true', 1, null, undefined, {}])
+      expect(normalizarRegras({ retirada: { naEntrega: lixo } })).toEqual({ retirada: { mesmasDoDelivery: true, impressoras: [] } });
+    expect(viaDaRetiradaNaEntrega(normalizarRegras({ retirada: { mesmasDoDelivery: false, impressoras: [{ id: B }], naEntrega: true } }))).toBe(true);
+    expect(viaDaRetiradaNaEntrega(normalizarRegras({ retirada: { naEntrega: 'sim' } }))).toBe(false);
+    expect(viaDaRetiradaNaEntrega(normalizarRegras({ delivery: { impressoras: [{ id: A }] } }))).toBe(false); // sem a retirada
+    expect(viaDaRetiradaNaEntrega({})).toBe(false);
+    // A lista da retirada continua valendo para a reimpressão e para o documento (quem lê decide se usa).
+    const r = normalizarRegras({ retirada: { mesmasDoDelivery: false, impressoras: [{ id: B, vias: 2 }], naEntrega: true } });
+    expect(alvosDoDocumento(r, 'retirada', null)).toEqual([{ id: B, vias: 2 }]);
+  });
+
+  it('o assistente "Novo PC com impressora" acrescenta impressoras e nunca muda QUANDO a via da retirada sai', () => {
+    const comEntrega = acrescentarNasRegras({ retirada: { mesmasDoDelivery: false, impressoras: [{ id: A, vias: 1 }], naEntrega: true } }, { retirada: [B] });
+    expect(comEntrega.retirada).toEqual({ mesmasDoDelivery: false, impressoras: [{ id: A, vias: 1 }, { id: B, vias: 1 }], naEntrega: true });
+    const naChegada = acrescentarNasRegras({ retirada: { mesmasDoDelivery: false, impressoras: [{ id: A, vias: 1 }] } }, { retirada: [B] });
+    expect(naChegada.retirada).toEqual({ mesmasDoDelivery: false, impressoras: [{ id: A, vias: 1 }, { id: B, vias: 1 }] });
   });
 
   // Pedido do dono (22/12/2026): o papel do caixa do delivery (cancelamento, fechamento, sangria, suprimento, acerto do

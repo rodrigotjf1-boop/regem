@@ -4,8 +4,9 @@
 // nenhuma senha some.
 import { responder } from './comum.mjs';
 
+// As três séries (turno de 23/12/2026: o totem ganhou a letra T, separada da B do PDV).
 const senhas = (n, base = 300) =>
-  Array.from({ length: n }, (_, i) => ({ id: `p${i}`, senha: base - i, prefixo: i % 3 === 0 ? 'D' : 'B', prontoEm: new Date(Date.now() - i * 30_000).toISOString(), saiEm: null }));
+  Array.from({ length: n }, (_, i) => ({ id: `p${i}`, senha: base - i, prefixo: i % 3 === 0 ? 'D' : i % 3 === 1 ? 'T' : 'B', prontoEm: new Date(Date.now() - i * 30_000).toISOString(), saiEm: null }));
 
 const medir = (page) =>
   page.evaluate(() => {
@@ -32,6 +33,11 @@ const medir = (page) =>
       primeira: pronto.querySelector('[data-senha] .sr-only')?.textContent,
       temCqi: /cqi/.test(css),
       pagina: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+      legenda: (document.querySelector('.tv-pe')?.textContent ?? '').replace(/\s+/g, ' ').trim(),
+      peTransborda: (() => {
+        const pe = document.querySelector('.tv-pe');
+        return !pe || pe.scrollWidth > pe.clientWidth + 1 || [...pe.children].some((c) => c.scrollWidth > c.clientWidth + 1);
+      })(),
     };
   });
 
@@ -71,6 +77,9 @@ export default async function roteiroTv({ nav, base, ok, foto }) {
     ok(m.fit === '1.00' && Math.abs(m.fonte - esperado) < 0.6, `${w}×${h} 8 senhas: letra a 100% (${m.fonte.toFixed(1)} px ≈ ${esperado.toFixed(1)} px)`);
     ok(m.paginas === 1 && m.visiveis === 8 && !m.transborda, `${w}×${h} 8 senhas: todas à vista`);
     ok(!m.pagina, `${w}×${h}: sem rolagem lateral`);
+    // A legenda das séries no pé, com a do totem (T), sem passar da largura da TV.
+    ok(/B balcão · D retirada · T totem$/.test(m.legenda), `${w}×${h}: a legenda traz as três séries ("${m.legenda}")`);
+    ok(!m.peTransborda, `${w}×${h}: o pé da TV cabe na largura`);
     if (w === 1280) await a.page.screenshot({ path: foto(`${w}-8.png`) });
     ok(a.erros.length === 0, `${w}×${h}: sem erro (${a.erros.join(' | ')})`);
     await a.ctx.close();

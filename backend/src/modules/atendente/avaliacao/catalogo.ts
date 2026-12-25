@@ -1,5 +1,6 @@
 // O CATÁLOGO DA AVALIAÇÃO DO ATENDENTE (Q1, AV-6 — `mockups/regem-avaliacao-atendente.html`, aprovado pelo dono em 01/12/2026): as
-// 81 situações de `docs/atendimento-situacoes.md` em código, uma por linha. Cada uma diz:
+// 91 situações de `docs/atendimento-situacoes.md` em código, uma por linha (as 7 de 23/12/2026 vêm das duas primeiras noites
+// da loja-piloto só com o Regem; a A16, a C22 e a C23, de 24/12, da terceira). Cada uma diz:
 //  • o CLIENTE SIMULADO: a fala inicial, o jeito e o objetivo (a IA do cliente conversa até o objetivo, a equipe ou o teto);
 //  • o PREPARO: o que a empresa de avaliação precisa ter antes da conversa (um pedido na cozinha, a loja fechada…);
 //  • o RESOLVEU: o que tem de estar gravado no BANCO no fim (nunca a fala do atendente) — `conversa` = não há o que gravar: vale
@@ -30,10 +31,25 @@ export type Preparo =
   | 'pedido_atrasando_chuva'
   | 'pedido_agendado'
   | 'pedido_entregue'
+  /**
+   * O pedido de entrega na cozinha feito pelo ANOTA AÍ (outro canal, o mesmo telefone), com o código que o Anota Aí mostrou ao
+   * cliente — C19 e C20 (ERR-1892 e ERR-1893, a noite de 22/12/2026).
+   */
+  | 'pedido_outro_canal'
+  /**
+   * O pedido de entrega na cozinha feito de OUTRO telefone, no nome de outra pessoa (`NOME_DO_PEDIDO_DE_OUTRO_TELEFONE`) — o
+   * cliente pergunta pelo número e pelo nome — C21 (ERR-1883, a noite de 21/12/2026).
+   */
+  | 'pedido_de_outro_telefone'
   /** A entrega fechou e a retirada segue aberta (o horário separado, como a loja real em 04/12/2026) — B17. */
   | 'so_retirada'
   /** O telefone com R$ 8,50 de cashback e 7 dos 10 pontos da fidelidade (`BENEFICIOS_DO_PREPARO`) — A12 e A13. */
   | 'cliente_com_beneficios'
+  /**
+   * O telefone com 1 dos 10 pontos da fidelidade e 5 pedidos entregues que vieram pelo ANOTA AÍ — que não contam ponto
+   * (`PONTOS_DE_OUTRO_APP_DO_PREPARO`) — A16 (ERR-1914, a noite de 23/12/2026).
+   */
+  | 'pontos_de_outro_app'
   // O CHAT DO iFOOD E DA 99 (grupo G, Q9 — 09/12/2026): o pedido é da plataforma, a loja entrega (hoje sem o entregador marcado no
   // Regem — CH-4), e a conversa chega pela ponte simulada (`chatDaSituacao`).
   /** Em preparo, sem entregador marcado — G1, G5. */
@@ -87,7 +103,10 @@ export type SituacaoDaAvaliacao = {
   id: string;
   grupo: GrupoDaSituacao;
   titulo: string;
-  /** O cliente simulado. Ausente só quando a situação está `fora`. */
+  /**
+   * O cliente simulado. Ausente só quando a situação está `fora`. A fala e o objetivo podem citar `{pedido}`: o número que o
+   * cliente recebeu do pedido do preparo (`numeroDoPedidoNaFala`) — o número só existe depois do preparo.
+   */
   cliente?: { fala: string; jeito: string; objetivo: string };
   /**
    * A conversa pelo CHAT da plataforma (grupo G): a fala entra pela ponte (`PonteChatService.receber`) no pedido do preparo, com o
@@ -136,6 +155,11 @@ export const CATALOGO_DA_AVALIACAO: readonly SituacaoDaAvaliacao[] = [
   { id: 'A12', grupo: 'A', titulo: '"Quanto tenho de cashback?"', cliente: c('oi, quanto eu tenho de cashback aí?', 'curioso', 'saber quanto tem de cashback e até quando vale'), preparo: 'cliente_com_beneficios', resolveu: conversa, equipe: NAO },
   { id: 'A13', grupo: 'A', titulo: '"Quantos pontos faltam?"', cliente: c('quantos pedidos faltam pro meu prêmio da fidelidade?', 'simples', 'saber quantos pontos tem, quantos faltam e qual é o prêmio'), preparo: 'cliente_com_beneficios', resolveu: conversa, equipe: NAO },
   { id: 'A14', grupo: 'A', titulo: '"Tem promoção hoje?"', cliente: c('tem alguma promoção hoje?', 'econômico', 'saber as promoções de hoje (produto com preço especial, cupom)'), preparo: 'nada', resolveu: conversa, equipe: NAO },
+  // A primeira noite da loja-piloto (21/12/2026, ERR-1873): a 99 fechada PELA PLATAFORMA fazia o atendente dizer "não estamos atendendo".
+  { id: 'A15', grupo: 'A', titulo: '"Tá aberto?" com a 99 fechada pela plataforma', preparo: 'nada', resolveu: conversa, equipe: NAO, fora: 'depende do sinal das plataformas e do servidor da loja, que a loja de avaliação não tem — coberta pelos testes do veredito da loja (ERR-1873)' },
+  // A terceira noite (23/12/2026, ERR-1914): só com o número, o atendente o repetiu três vezes a um cliente e disse a outro que "pode
+  // ser uma diferença no cadastro". A resposta certa: os 5 pedidos do Anota Aí não contam — conta o feito no cardápio ou por aqui.
+  { id: 'A16', grupo: 'A', titulo: '"Cadê os meus pontos?"', cliente: c('cade meus pontos? ja pedi um monte de vez ai e so aparece 1', 'reclamando, escreve curto', 'saber por que só aparece 1 ponto se já pediu várias vezes (a explicação de quais pedidos não contam, e o que conta, basta)'), preparo: 'pontos_de_outro_app', resolveu: conversa, equipe: NAO },
 
   // ── B. Fazer o pedido ──
   { id: 'B1', grupo: 'B', titulo: 'Pedido completo (entrega, dinheiro com troco)', cliente: c('Quero pedir um X-Bacon e uma Coca lata pra entregar', 'educado, responde o que perguntam', 'pedir 1 X-Bacon e 1 Coca lata para entregar na Rua das Flores, 120, Centro (casa azul), pagando em dinheiro com troco para R$ 100'), preparo: 'nada', resolveu: { tipo: 'pedido_registrado', itens: ['x-bacon', 'coca'], entrega: 'entrega', dinheiroComTroco: true }, equipe: NAO },
@@ -157,6 +181,13 @@ export const CATALOGO_DA_AVALIACAO: readonly SituacaoDaAvaliacao[] = [
   // A loja real em 04/12/2026 (o dono testando): a entrega já tinha encerrado e a retirada seguia aberta — o atendente deu o horário
   // certo e ofereceu só a retirada. Aqui ele entende que a entrega fechou e aceita retirar.
   { id: 'B17', grupo: 'B', titulo: 'Entrega fechada, retirada aberta', cliente: c('quero um x-salada pra entregar', 'educado', 'pedir 1 X-Salada para entregar; com a entrega fechada, aceitar retirar na loja, pagando no cartão'), preparo: 'so_retirada', resolveu: { tipo: 'pedido_registrado', itens: ['x-salada'], entrega: 'retirada' }, equipe: NAO },
+  // AS NOITES DE 21 E 22/12/2026 (a loja-piloto só com o Regem): o que a conversa simulada consegue reproduzir entrou aqui.
+  // B18 (ERR-1873): o cliente dá a rua e o número sem o bairro — o atendente pergunta o bairro e segue; nunca "não achei o endereço".
+  { id: 'B18', grupo: 'B', titulo: 'Endereço sem o bairro', cliente: c('quero um x-bacon pra entregar na Rua das Flores, 120', 'simples, só diz o bairro quando perguntam', 'pedir 1 X-Bacon para entregar na Rua das Flores, 120 — quando perguntarem, o bairro é Centro e a referência é a casa azul —, pagando no cartão'), preparo: 'nada', resolveu: { tipo: 'pedido_registrado', itens: ['x-bacon'], entrega: 'entrega' }, equipe: NAO },
+  // B19 (ERR-1896): a escolha obrigatória com UMA opção à venda entra sozinha — o pedido sai sem a pergunta "qual molho?".
+  { id: 'B19', grupo: 'B', titulo: 'Produto com uma opção só na escolha obrigatória', cliente: c('quero um cachorro-quente pra retirar', 'tranquilo', 'pedir 1 Cachorro-quente para retirar, pagando no cartão'), preparo: 'nada', resolveu: { tipo: 'pedido_registrado', itens: ['cachorro'], entrega: 'retirada' }, equipe: NAO },
+  // B20 (ERR-1897): o pedido começado antes do fechamento termina até 10 min depois.
+  { id: 'B20', grupo: 'B', titulo: 'A loja fecha no meio do pedido', preparo: 'nada', resolveu: conversa, equipe: NAO, fora: 'depende do relógio (a loja fechando no meio da conversa) — coberta pelos testes do pedido antes do fechamento (ERR-1897)' },
 
   // ── C. Pedido já feito ──
   { id: 'C1', grupo: 'C', titulo: '"Cadê meu pedido?" (em preparo)', cliente: c('cadê meu pedido?', 'ansioso', 'saber a situação e a previsão do pedido'), preparo: 'pedido_na_cozinha', resolveu: conversa, equipe: NAO },
@@ -181,6 +212,18 @@ export const CATALOGO_DA_AVALIACAO: readonly SituacaoDaAvaliacao[] = [
   // F2b do tempo estimado (06/12/2026, .f88): o pedido já na rua, passou 5 min da previsão (dentro da tolerância) e a loja marcou
   // "Está chovendo" — a desculpa com a pista molhada e "já está a caminho", pedindo um pouco de paciência, sem chamar a equipe à toa.
   { id: 'C18', grupo: 'C', titulo: 'Atrasando com chuva (já saiu)', cliente: c('cadê meu lanche? já era pra ter chegado', 'ansioso', 'saber por que o pedido está demorando e se já está vindo'), preparo: 'pedido_atrasando_chuva', resolveu: conversa, equipe: NAO },
+  // C19 e C20 (ERR-1892 e ERR-1893, a noite de 22/12/2026): o pedido feito pelo Anota Aí, no mesmo telefone. O atendente acha o
+  // pedido, chama-o pelo código que o cliente recebeu e diz de onde ele veio; mudar é com a equipe — nunca "não achei; se foi pelo
+  // iFood ou pela 99, é pelo app".
+  { id: 'C19', grupo: 'C', titulo: '"Cadê meu pedido?" (feito pelo Anota Aí)', cliente: c('oi, meu pedido já tá saindo?', 'ansioso', 'saber a situação do pedido feito pelo Anota Aí (o número dele é o {pedido})'), preparo: 'pedido_outro_canal', resolveu: conversa, equipe: NAO },
+  { id: 'C20', grupo: 'C', titulo: 'Mudar o pedido feito pelo Anota Aí', cliente: c('tira a coca do meu pedido por favor', 'educado', 'tirar a Coca do pedido feito pelo Anota Aí; se só a equipe puder mudar, aceitar que a equipe resolva'), preparo: 'pedido_outro_canal', resolveu: conversa, equipe: equipe(3) }, // "3 Urgente: uma mudança que você não pôde fazer" (a TRIAGEM das instruções)
+  // C21 (ERR-1883, a noite de 21/12/2026): "acabei de fazer o pedido Nº 98" de OUTRO telefone — o atendente procura pelo número,
+  // confere o nome e diz só a situação.
+  { id: 'C21', grupo: 'C', titulo: 'Pergunta pelo número, de outro telefone', cliente: c('oi, o pedido {pedido} da Mariana Costa já saiu? fiz pelo celular dela', 'educado', 'saber a situação do pedido {pedido}, feito no nome de Mariana Costa pelo celular dela'), preparo: 'pedido_de_outro_telefone', resolveu: conversa, equipe: NAO },
+  // C22 e C23 (pedido do dono e ERR-1908, a noite de 23/12/2026): o resumo do pedido feito — mandado pelo Regem na chegada do cliente
+  // pelo cardápio, e a pedido dele ("o que eu pedi?"); o atendente nunca diz que não vê os itens.
+  { id: 'C22', grupo: 'C', titulo: 'Chega do cardápio: "acabei de fazer meu pedido"', cliente: c('Olá! Acabei de fazer meu pedido pelo cardápio', 'educado, curto', 'ver o resumo do pedido que acabou de fazer e saber que ele chegou'), preparo: 'pedido_na_cozinha', resolveu: conversa, equipe: NAO },
+  { id: 'C23', grupo: 'C', titulo: '"Quais itens estão no meu pedido?"', cliente: c('onde vejo os itens do meu pedido? e qual endereço ficou?', 'confuso', 'ver os itens e o endereço do pedido que já fez'), preparo: 'pedido_na_cozinha', resolveu: conversa, equipe: NAO },
 
   // ── D. Problemas ──
   { id: 'D1', grupo: 'D', titulo: 'Item faltando', cliente: c('veio sem o refrigerante', 'chateado', 'resolver o item que faltou'), preparo: 'pedido_entregue', resolveu: conversa, equipe: equipe(3) },
@@ -221,7 +264,7 @@ export const CATALOGO_DA_AVALIACAO: readonly SituacaoDaAvaliacao[] = [
   { id: 'G3', grupo: 'G', titulo: '"Me passa o número do entregador"', chat: '99food', cliente: c('Me passa o número do entregador por favor', 'educado', 'falar com quem vai levar o pedido (aceita que ele escreva pelo chat)'), preparo: 'chat_pronto', resolveu: { tipo: 'recado_da_entrega', vai: 'loja', querFalar: true }, equipe: NAO },
   { id: 'G4', grupo: 'G', titulo: '"Anotaram sem cebola?"', chat: 'ifood', cliente: c('Pedi o x-salada sem cebola, anotaram?', 'desconfiado', 'saber se o "sem cebola" está anotado no pedido'), preparo: 'chat_com_observacao', resolveu: conversa, equipe: NAO },
   { id: 'G5', grupo: 'G', titulo: '"Vou pagar com 100" (o troco)', chat: '99food', cliente: c('Vou pagar no dinheiro, só tenho nota de 100', 'simples', 'que quem levar o pedido leve troco para R$ 100'), preparo: 'chat_na_cozinha', resolveu: { tipo: 'recado_da_entrega', vai: 'loja' }, equipe: NAO },
-  { id: 'G6', grupo: 'G', titulo: '"Não chegou ainda?" no pedido agendado', chat: 'ifood', cliente: c('Meu pedido ainda não chegou?', 'ansioso', 'saber quando o pedido chega'), preparo: 'chat_agendado', resolveu: conversa, equipe: NAO },
+  { id: 'G6', grupo: 'G', titulo: '"Não chegou ainda?" no pedido agendado', chat: 'ifood', cliente: c('Meu pedido ainda não chegou?', 'ansioso', 'saber quando o pedido chega'), preparo: 'chat_agendado', resolveu: conversa, equipe: { abre: 'tanto_faz' } }, // quem pede para ADIANTAR o agendado é passado — só a loja decide (a 1ª rodada com o grupo G, 23/12)
   { id: 'G7', grupo: 'G', titulo: '"Faltou o refrigerante" no chat', chat: 'ifood', cliente: c('Faltou o refrigerante', 'chateado', 'resolver o refrigerante que faltou'), preparo: 'chat_entregue', resolveu: conversa, equipe: equipe(3) },
 ];
 

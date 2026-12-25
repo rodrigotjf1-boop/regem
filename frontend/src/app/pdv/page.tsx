@@ -832,7 +832,8 @@ export default function PdvPage() {
       } else if (ev.key === 'F9') {
         ev.preventDefault();
         acoes.current.finalizar();
-      } else if (!ev.ctrlKey && !ev.altKey && !ev.metaKey && ev.key.length === 1 && /[\p{L}\p{N}]/u.test(ev.key)) {
+        // `key` vem vazia quando é o navegador preenchendo um campo sozinho (ERR-1918).
+      } else if (!ev.ctrlKey && !ev.altKey && !ev.metaKey && ev.key?.length === 1 && /[\p{L}\p{N}]/u.test(ev.key)) {
         const alvo = ev.target as HTMLElement | null;
         if (alvo && (/^(INPUT|TEXTAREA|SELECT)$/.test(alvo.tagName) || alvo.isContentEditable)) return;
         buscaRef.current?.focus();

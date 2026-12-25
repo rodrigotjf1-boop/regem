@@ -5,6 +5,7 @@ import {
   pedidoNoCanal,
   perfilDeProducao,
   rotuloDoCanal,
+  senhaEhONumeroDoPedido,
   tipoDoPedido,
   tipoNaProducao,
 } from './via-do-pedido';
@@ -30,6 +31,21 @@ describe('via do pedido — dados do pedido de canal no papel', () => {
     expect(linhaDoPedido('#284')).toBe('PEDIDO #284'); // sem "##"
     expect(linhaDoPedido(null)).toBeUndefined();
     expect(linhaDoPedido('')).toBeUndefined();
+  });
+
+  it('a senha do delivery É o número do pedido (24/12/2026): só a série D (ou sem série) e o mesmo número', () => {
+    expect(senhaEhONumeroDoPedido(21, 'D', 21)).toBe(true);
+    expect(senhaEhONumeroDoPedido('21', 'd', '#21')).toBe(true);
+    expect(senhaEhONumeroDoPedido(21, null, '21')).toBe(true);
+    expect(senhaEhONumeroDoPedido('021', 'D', 21)).toBe(true); // o mesmo número com o zero na frente
+    // Outra série, outro número, ou falta um dos dois: não é o mesmo — cada um sai como sempre.
+    expect(senhaEhONumeroDoPedido(12, 'T', 12)).toBe(false);
+    expect(senhaEhONumeroDoPedido(12, 'B', 12)).toBe(false);
+    expect(senhaEhONumeroDoPedido(21, 'D', 22)).toBe(false);
+    expect(senhaEhONumeroDoPedido(null, 'D', 21)).toBe(false);
+    expect(senhaEhONumeroDoPedido(21, 'D', null)).toBe(false);
+    expect(senhaEhONumeroDoPedido('', 'D', '')).toBe(false);
+    expect(senhaEhONumeroDoPedido('21A', 'D', '21')).toBe(false);
   });
 
   it('endereço pelos campos separados, uma informação por linha e sem repetir', () => {

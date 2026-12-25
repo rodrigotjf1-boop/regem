@@ -9,8 +9,10 @@
 
 import { ehAvisoObrigatorio } from './mister-travas';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
+import { NOTAS_SO_DO_PRESIDENTE, ehAvisoDeNotaDeCompra } from './mister-avisos-notas-compra';
 import { FUSO_OPERACAO, dataNoFuso, horaNoFuso, somarDias } from '../../common/data';
 import { POLLER_ERRO_APOS_MS } from '../../common/falhas-do-poller';
+import { type EmailPronto, escaparHtml } from '../../common/email-a-diretoria';
 import { recebedorDoPix } from '../../common/documento-por-foto';
 import { diasParaVencer } from '../fiscal/certificado';
 import { ehAvisoDoFiscal } from './mister-avisos-fiscal';
@@ -22,6 +24,8 @@ import { HORAS_DO_PEDIDO_DE_PESSOA } from '../vagas/pre-entrevista/perguntas';
 import { pendenciasDoCandidato, type RespostasParaPendencias } from '../vagas/pendencias';
 import { ANTECEDENCIA_MINIMA_DIAS, APessoa, diaCurto, funcaoNaFrase, horaNoFusoDaLoja, horarioCurto } from '../convocacao/textos';
 import { listaComE } from '../contrato/textos/comum';
+import { type ChatMudo, caixaNaFrente, chaveDoMudo } from '../ponte-chat/canal-mudo';
+import { TELA_DA_PLATAFORMA, doChat } from '../ponte-chat/robo-do-chat';
 
 /** O Mister manda avisos por conta própria neste servidor? (a chave da distribuição) */
 export const avisosLigados = (): boolean => ['1', 'true'].includes(String(process.env.MISTER_AVISOS_LIGADOS ?? '').trim().toLowerCase());
@@ -130,7 +134,15 @@ export type TipoDeAviso =
   // Vencimentos, fase V1 (protótipo `regem-vencimentos.html`, VD-4; `mister-avisos-vencimentos.ts`): o último dia seguro
   // de um papel da loja. O da licença, da taxa e da segurança contra incêndio é obrigatório; o dos outros papéis, não.
   | 'vencimento_da_lei'
-  | 'vencimento_dia_seguro';
+  | 'vencimento_dia_seguro'
+  // Notas de compra pela SEFAZ, fase N3 (protótipo `regem-notas-de-compra-sefaz.html`, "No celular", NS-4 a NS-8;
+  // `mister-avisos-notas-compra.ts`): as que bateram e o fornecedor fora do cadastro (ao presidente), a diferença (ao
+  // gerente), o "não chegou" do gerente (ao presidente) e o último dia seguro para responder — obrigatório.
+  | 'nota_compra_prontas'
+  | 'nota_compra_diferenca'
+  | 'nota_compra_faltou'
+  | 'nota_compra_desconhecido'
+  | 'nota_compra_dia_seguro';
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -193,7 +205,9 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     tipo: 'canal_desconectado',
     grupo: 'Na loja',
     titulo: 'iFood ou 99 desconectado',
-    descricao: 'A loja parou de receber pedidos de um canal, ou o chat do iFood ficou sem ninguém respondendo (a ponte do chat sem login ou sem sinal).',
+    descricao:
+      'A loja parou de receber pedidos de um canal, o chat do iFood ficou sem ninguém respondendo (a ponte do chat sem login ou sem sinal), ' +
+      'ou as mensagens do Regem pararam de sair pelo chat do iFood ou da 99.',
     padrao: regra(['gerente', 'tela']),
     jaFunciona: true,
   },
@@ -503,7 +517,57 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente', 'gerente']),
     jaFunciona: true,
   },
+  // Notas de compra pela SEFAZ, fase N3 (protótipo `regem-notas-de-compra-sefaz.html`, NS-4 a NS-8): só com a busca das notas
+  // ligada na loja. Responder à SEFAZ é do presidente, sempre com o PIN de aprovação; texto fixo, sem IA.
+  {
+    tipo: 'nota_compra_prontas',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Notas de compra que bateram com o pedido',
+    descricao:
+      'As notas que a SEFAZ entregou e que bateram com o pedido e com o que chegou: um aviso por dia, a partir das 9:00 da loja, com "Confirmar" (pede o PIN de aprovação), "Agora não" (volta no último dia seguro) e "Ver as notas". Também quando o gerente pede para avisar. Só ao presidente: responder à SEFAZ é dele.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'nota_compra_diferenca',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Nota de compra que cobra mais do que chegou',
+    descricao:
+      'A nota que cobra mais do que o recebimento conferiu: uma pergunta por nota, das 9:00 às 21:00 da loja — "Contei errado" ou "Não chegou". A resposta fica anotada, e o "Não chegou" vai ao presidente antes de ele responder à SEFAZ. Não diz valor em reais.',
+    padrao: regra(['gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'nota_compra_faltou',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Recado do gerente sobre uma nota de compra',
+    descricao:
+      'Quando o gerente responde "Não chegou" a uma nota de compra, para o presidente falar com o fornecedor antes de confirmar; e quando ele toca em "Avisar o presidente" numa nota que ainda não bateu.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'nota_compra_desconhecido',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Nota de compra de um fornecedor fora do cadastro',
+    descricao:
+      'A nota de um fornecedor que não está em Cadastros › Fornecedores: "Conheço" ou "Não conheço" (o motivo e o PIN de aprovação). Uma pergunta por nota, das 9:00 às 21:00 da loja. O recado que o fornecedor escreve na nota é dado: o Mister não segue recado de nota.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'nota_compra_dia_seguro',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Último dia seguro para responder a uma nota de compra',
+    descricao:
+      'No último dia seguro para responder à SEFAZ (o prazo menos a folga), a partir das 9:00 da loja, e um lembrete 6 horas depois. As notas do mesmo dia vão num aviso só por loja. Aviso obrigatório: não desliga. O gerente da loja recebe sem os botões de responder. Fecha quando as notas são respondidas.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
 ];
+
+/** Notas de compra (N3): para onde cada aviso pode ir — o que é só do presidente (`NOTAS_SO_DO_PRESIDENTE`) e o resto ao gerente também. */
+const destinosDaNotaDeCompra = (tipo: TipoDeAviso): Destino[] => ((NOTAS_SO_DO_PRESIDENTE as readonly string[]).includes(tipo) ? ['presidente'] : ['presidente', 'gerente']);
 
 /**
  * O aviso "a senha da Secullum mudou" (parte 2 do ponto oficial). Uma vez por EPISÓDIO: a chave leva o começo dele (a 1ª
@@ -626,6 +690,7 @@ export const DESTINOS_DO_VENCIMENTO: Destino[] = ['presidente', 'gerente'];
 /** Para onde este aviso pode ir. A tela mostra só estes; o servidor recusa os outros. */
 export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
+  if (ehAvisoDeNotaDeCompra(tipo)) return destinosDaNotaDeCompra(tipo);
   if (TIPOS_DO_GASTO.includes(tipo)) return [...DESTINOS_DO_GASTO];
   if (ehAvisoDoMarketing(tipo)) return [...DESTINOS_DO_MARKETING];
   if (ehAvisoDeCandidato(tipo)) return [...DESTINOS_DE_CANDIDATO];
@@ -665,7 +730,8 @@ function regraSalvaOuPadrao(tipo: TipoDeAviso, salva: Partial<RegraDoAviso> | nu
     // AG5: a venda do dia e o fechamento do caixa, também.
     destinos: so(salva.destinos, destinosAceitos(tipo)),
     escalaMin: salva.escalaMin ?? null,
-    escalaPara: so(salva.escalaPara, DESTINOS_DA_ESCALA),
+    // Notas de compra (N3): o que é só do presidente não escala ao gerente, nem com uma regra salva de outro jeito.
+    escalaPara: so(salva.escalaPara, ehAvisoDeNotaDeCompra(tipo) ? destinosDaNotaDeCompra(tipo) : DESTINOS_DA_ESCALA),
     parametro:
       tipo === 'pedido_parado'
         ? (salva.parametro ?? p.parametro)
@@ -761,6 +827,14 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // Vencimentos (V1, VD-2): o papel da loja (contrato e seguro incluídos) não vai à tela do salão, ao KDS nem ao Atendimento.
     if (ehAvisoDeVencimento(tipo) && destinos.some((d) => !(DESTINOS_DO_VENCIMENTO as string[]).includes(d)))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente ou do gerente da loja.` };
+    // Notas de compra (N3): responder à SEFAZ é do presidente — nada vai à tela, ao KDS ou ao Atendimento, e o que é só dele
+    // não vai ao gerente, nem no "se ninguém resolver".
+    if (ehAvisoDeNotaDeCompra(tipo) && [...destinos, ...(escalaMin === null ? [] : escalaPara)].some((d) => !(destinosDaNotaDeCompra(tipo) as string[]).includes(d)))
+      return {
+        erro: (NOTAS_SO_DO_PRESIDENTE as readonly string[]).includes(tipo)
+          ? `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente: responder à SEFAZ é dele.`
+          : `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente ou do gerente da loja.`,
+      };
     saida.push({
       tipo,
       regra: { ligado: r.ligado, destinos: destinos as Destino[], escalaMin, escalaPara: escalaMin === null ? [] : (escalaPara as Destino[]), parametro, ...(valores ? { valores } : {}) },
@@ -817,11 +891,16 @@ export interface Situacao {
 // O teto contra enxurrada (mig 592): alguém de uma empresa passou de 12 avisos numa hora ou de 40 em 24 horas. É sinal de
 // defeito ou de ataque, e quem resolve é a DMS.
 
-export type TipoDaDistribuicao = 'segredo_na_resposta' | 'relatorio_nao_saiu' | 'enxurrada_de_avisos';
+// O chat do iFood ou da 99 que parou de ENVIAR (ERR-1942): quando a plataforma muda a tela dela, quem conserta é a DMS, no
+// programa da ponte. Em 09/12/2026 o iFood trocou a tela do pedido e nada saiu por 15 noites sem ninguém saber. Este vai também
+// por e-mail à Diretoria: o console só avisa quem o abre. A loja recebe o dela (`canal_desconectado`), com o que fazer.
+
+export type TipoDaDistribuicao = 'segredo_na_resposta' | 'relatorio_nao_saiu' | 'enxurrada_de_avisos' | 'chat_nao_envia';
 export const AVISOS_DA_DISTRIBUICAO: Record<TipoDaDistribuicao, RegraDoAviso> = {
   segredo_na_resposta: regra(['dms']),
   relatorio_nao_saiu: regra(['dms']),
   enxurrada_de_avisos: regra(['dms']),
+  chat_nao_envia: regra(['dms']),
 };
 export const TIPOS_DA_DISTRIBUICAO = Object.keys(AVISOS_DA_DISTRIBUICAO) as TipoDaDistribuicao[];
 export const ehAvisoDaDistribuicao = (t: unknown): t is TipoDaDistribuicao => typeof t === 'string' && t in AVISOS_DA_DISTRIBUICAO;
@@ -909,6 +988,54 @@ export function situacaoDaEnxurrada(e: { tenantId: string; segurados: number; pe
       'Os obrigatórios saíram. Procure o que está repetindo: uma regra, um aparelho que liga e desliga, ou uma tentativa de ataque.',
     dados: { segurados, pessoas, assuntos: e.assuntos.slice(0, 6) },
   };
+}
+
+/**
+ * O canal que parou de enviar, para a DMS. O título diz tudo (o Console › Avisos mostra só ele): o canal, desde quando, o motivo
+ * que a ponte deu e a versão dela. O motivo nunca leva texto de cliente (é a frase do programa da ponte).
+ */
+export function situacaoDoChatQueNaoEnvia(c: ChatMudo): Situacao {
+  // " · " é o separador da lista do console; o motivo da 99 pode trazer os botões da caixa.
+  const curto = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t);
+  const motivo = curto(String(c.erro ?? '').replace(/\s*·\s*/g, ', ').trim(), 120) || 'a ponte está ligada e logada, mas não pega a fila';
+  const versao = c.versao ? ` (ponte ${c.versao})` : '';
+  const quando = `${diaMesNoFuso(c.desde)} às ${horaNoFuso(c.desde)}`;
+  return {
+    tenantId: c.tenantId,
+    unidadeId: c.unidadeId,
+    tipo: 'chat_nao_envia',
+    chave: chaveDoMudo(c),
+    titulo: `Chat ${doChat(c.canal)} sem enviar desde ${quando}: ${motivo}${versao}`,
+    detalhe:
+      `${c.falhas} mensagens do Regem não saíram desde a última que saiu${c.ponte ? `, pelo PC da ponte "${c.ponte}"` : ''}. ` +
+      `Confira se a tela ${c.canal === 'ifood' ? 'do Gestor de Pedidos' : 'do portal da 99'} mudou (o programa é a pasta ponte-chat do Regem) ou se há algo aberto na frente. ` +
+      'Os clientes estão sendo passados para a equipe da loja.',
+    dados: { canal: c.canal, empresa: c.empresa, loja: c.loja, falhas: c.falhas, versao: c.versao, motivo: c.erro },
+  };
+}
+
+/** O e-mail à Diretoria com os chats que pararam de enviar (um e-mail por volta, com todos os que abriram). */
+export function emailDoChatQueNaoEnvia(avisos: readonly { titulo: string; detalhe: string | null; dados?: Record<string, unknown> }[], link: string): EmailPronto {
+  const onde = (a: { dados?: Record<string, unknown> }): string => {
+    const empresa = String(a.dados?.empresa ?? '').trim();
+    const loja = String(a.dados?.loja ?? '').trim();
+    return !loja || loja === empresa ? empresa || 'empresa sem nome' : empresa ? `${empresa} (${loja})` : loja;
+  };
+  const canal = (a: { dados?: Record<string, unknown> }): string => `o chat ${doChat(String(a.dados?.canal ?? ''))}`;
+  const um = avisos.length === 1 ? avisos[0] : null;
+  const assunto = um ? `Regem: ${canal(um)} parou de enviar em ${onde(um)}` : `Regem: ${avisos.length} chats de iFood e 99 pararam de enviar`;
+  const abertura = 'O programa da ponte está ligado e lê o que o cliente escreve, mas nada do que o Regem manda chega a ele.';
+  const fim = [
+    'Enquanto isso, o robô não responde por esse chat: a conversa vai para o Atendimento da loja, que também foi avisada.',
+    'Sai um e-mail por episódio. Quando uma mensagem voltar a sair, o aviso fecha sozinho no console.',
+  ];
+  const texto = [abertura, ...avisos.flatMap((a) => ['', `• ${onde(a)}`, `  ${a.titulo}`, ...(a.detalhe ? [`  ${a.detalhe}`] : [])]), '', ...fim, '', `Abrir o console: ${link}`].join('\n');
+  const html =
+    `<p>${escaparHtml(abertura)}</p>` +
+    avisos.map((a) => `<p><strong>${escaparHtml(onde(a))}</strong><br>${escaparHtml(a.titulo)}${a.detalhe ? `<br>${escaparHtml(a.detalhe)}` : ''}</p>`).join('') +
+    fim.map((p) => `<p>${escaparHtml(p)}</p>`).join('') +
+    `<p><a href="${escaparHtml(link)}">Abrir o console</a></p>`;
+  return { assunto, html, texto };
 }
 
 // ───────────────────────────── os avisos de SEGURANÇA (versão 6, M6a) ─────────────────────────────
@@ -1198,29 +1325,38 @@ export function marcoDoCertificado(dias: number): string | null {
 const diaMesNoFuso = (d: Date): string => d.toLocaleDateString('pt-BR', { timeZone: FUSO_OPERACAO, day: '2-digit', month: '2-digit' });
 
 /**
- * O certificado digital da nota perto de vencer (ou vencido), numa loja com a emissão ligada. A chave é a do certificado —
- * a troca de marco não abre outro episódio: vira um lembrete (`dados.marco`). O título leva a DATA, não os dias, para não
- * mudar todo dia (o desfecho repete o título).
+ * O certificado digital da nota perto de vencer (ou vencido), numa loja com a emissão ligada ou com a busca das notas de compra
+ * pela SEFAZ ligada (mig 612 — o mesmo certificado; `usos` diz o que ele faz). A chave é a do certificado — a troca de marco não
+ * abre outro episódio: vira um lembrete (`dados.marco`). O título leva a DATA, não os dias, para não mudar todo dia (o desfecho
+ * repete o título); o que muda com o uso é só o detalhe.
  */
 export function situacaoDoCertificadoDaLoja(
   c: { tenantId: string; unidadeId: string | null; credencialId: string; validoAte: Date },
   loja: string,
   agora: Date,
+  usos: { emite: boolean; buscaNotas: boolean } = { emite: true, buscaNotas: false },
 ): Situacao | null {
+  if (!usos.emite && !usos.buscaNotas) return null;
   const dias = diasParaVencer(c.validoAte, agora);
   const marco = marcoDoCertificado(dias);
   if (!marco) return null;
   const data = diaMesNoFuso(c.validoAte);
   const falta = dias === 0 ? 'Vence hoje.' : dias === 1 ? 'Vence amanhã.' : `Faltam ${dias} dias.`;
+  const vencido = marco === 'vencido';
+  const efeito = usos.emite
+    ? vencido
+      ? `Nenhuma nota fiscal sai, nem em contingência${usos.buscaNotas ? ', e o Regem não busca as notas de compra na SEFAZ' : ''}, até o certificado novo. `
+      : `${falta} Sem certificado válido, nenhuma nota fiscal sai, nem em contingência${usos.buscaNotas ? ', e o Regem não busca as notas de compra na SEFAZ' : ''}. `
+    : vencido
+      ? 'O Regem não busca as notas de compra na SEFAZ nem responde a elas até o certificado novo. '
+      : `${falta} Sem certificado válido, o Regem não busca as notas de compra na SEFAZ nem responde a elas. `;
   return {
     tenantId: c.tenantId,
     unidadeId: c.unidadeId,
     tipo: 'certificado',
     chave: `certificado:${c.credencialId}`,
-    titulo: marco === 'vencido' ? `${loja} · certificado digital da nota venceu em ${data}` : `${loja} · certificado digital da nota vence em ${data}`,
-    detalhe:
-      (marco === 'vencido' ? 'Nenhuma nota fiscal sai, nem em contingência, até o certificado novo. ' : `${falta} Sem certificado válido, nenhuma nota fiscal sai, nem em contingência. `) +
-      `Renove com a certificadora e envie o novo ${noGuia('configurar-nota', 'Certificado A1 (.pfx)')}.`,
+    titulo: vencido ? `${loja} · certificado digital da nota venceu em ${data}` : `${loja} · certificado digital da nota vence em ${data}`,
+    detalhe: efeito + `Renove com a certificadora e envie o novo ${noGuia('configurar-nota', 'Certificado A1 (.pfx)')}.`,
     dados: { marco, dias, venceEm: data },
   };
 }
@@ -1306,6 +1442,7 @@ export function situacaoDa99SemLogin(
 /** Os nomes que o aviso do chat cita, como estão no programa da ponte e no instalador (a spec confere nos dois — V65). */
 export const PONTE_ICONE = 'Regem · Ponte do chat';
 export const PONTE_MENU_ABRIR_IFOOD = 'Abrir o Gestor do iFood';
+export const PONTE_MENU_ABRIR_99 = 'Abrir a 99 (conta principal)';
 export const PONTE_ATALHO = 'Regem Ponte do chat';
 
 /**
@@ -1338,6 +1475,33 @@ export function situacaoDoChatSemResposta(
       ? `No computador da ponte${onde}, clique no ícone "${PONTE_ICONE}", perto do relógio, depois em "${PONTE_MENU_ABRIR_IFOOD}", e entre com o login da loja nessa janela (o login feito em outro navegador não vale). ${enquanto}${pedidos}`
       : `O computador da ponte${onde} está desligado, sem internet ou com o programa fechado. Ligue o computador e abra o "${PONTE_ATALHO}" pelo atalho da Área de trabalho. ${enquanto}${pedidos}`,
     dados: { canal: 'ifood', chat: true, motivo: c.motivo, pedidos: c.pedidos },
+  };
+}
+
+/**
+ * O CHAT que parou de ENVIAR (24/12/2026, ERR-1942; a regra em `ponte-chat/canal-mudo.ts`), para a loja: a ponte está ligada e
+ * logada, lê o que o cliente escreve, e nada do que o Regem manda sai. O que a loja faz: responder pela tela da plataforma e, na
+ * 99, fechar a caixa que ficou aberta na frente do chat — quando é isso, ela mesma resolve. O título não leva hora nem
+ * contagem, para não mudar enquanto dura; o porquê técnico vai só à DMS (`situacaoDoChatQueNaoEnvia`).
+ */
+export function situacaoDoChatMudo(c: ChatMudo): Situacao {
+  const caixa = c.canal === '99food' ? caixaNaFrente(c.erro) : null;
+  const onde = c.maquina ? ` (${c.maquina})` : '';
+  const fechar =
+    caixa === null
+      ? ''
+      : `Há uma janela da 99 aberta na frente do chat${caixa ? ` ("${caixa}")` : ''}: no computador da ponte${onde}, clique no ícone "${PONTE_ICONE}", ` +
+        `perto do relógio, depois em "${PONTE_MENU_ABRIR_99}", e feche essa janela. `;
+  return {
+    tenantId: c.tenantId,
+    unidadeId: c.unidadeId,
+    tipo: 'canal_desconectado',
+    chave: chaveDoMudo(c),
+    titulo: `${c.loja} · chat ${doChat(c.canal)} parou de enviar as mensagens do Regem`,
+    detalhe:
+      `${fechar}${fechar ? 'Até lá, responda' : 'Responda'} os clientes pelo ${TELA_DA_PLATAFORMA[c.canal]}: o que o robô e os avisos automáticos escrevem não sai, ` +
+      'e as conversas sem resposta entram em Atendimento. Volta sozinho quando uma mensagem sair. O suporte da DMS também recebeu este aviso.',
+    dados: { canal: c.canal, chat: true, motivo: 'mudo', falhas: c.falhas },
   };
 }
 
@@ -1954,6 +2118,11 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   consignado_do_mes: '📅',
   // AG5: a venda bem abaixo do normal.
   venda_abaixo: '📉',
+  // Notas de compra (N3): as que bateram, a diferença e o "não chegou", o fornecedor fora do cadastro. O último dia seguro é alerta (⚠️).
+  nota_compra_prontas: '🧾',
+  nota_compra_diferenca: '📦',
+  nota_compra_faltou: '📦',
+  nota_compra_desconhecido: '❓',
 };
 
 /** A mensagem do lembrete (o aviso continua aberto e chegou a outro marco, como o certificado a 7 dias). */

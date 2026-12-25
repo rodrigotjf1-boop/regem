@@ -1022,8 +1022,10 @@ descrever('API de integração — Farol (catálogo e fichas, sem preço nem cus
     // Do cliente e de quem cancelou: nada disto pode aparecer na resposta.
     const DO_CLIENTE = ['Maria Cliente', '12345678901', 'Mesa 12', 'IF-8842', 'desistiu'];
     const NOME_DO_CLIENTE = /cliente|cpf|telefone|email|endere|mesa|senha|motivo|^obs$/i;
+    const passou = { chapa: ha(7), montagem: ha(6), antigo: ha(5) };
     const semHoras = (corpo: unknown) => JSON.stringify(corpo).replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '');
     const pp: Record<string, string> = {};
+    const kds: Record<string, string> = {};
     let ci1 = '';
     let kA2 = ''; // o token da filial emitido AQUI: o do começo da spec foi trocado pelo teste da página de autorização
 
@@ -1042,6 +1044,32 @@ descrever('API de integração — Farol (catálogo e fichas, sem preço nem cus
       const t = A.tenant;
       const [a1, a2] = A.lojas;
       kA2 = (await emitir(A, a2, 'farol', ESCOPOS_FAROL)).token;
+      // Os KDS: os da matriz (dois já desligados, cada um de um jeito), o da rede (sem loja) e o da filial.
+      const equipamento = (loja: string | null, nome: string, linha: Record<string, unknown> = {}) =>
+        ins('equipamento', { tenant_id: t, unidade_id: loja, nome, token: `tk-${randomUUID()}`, tipo: 'kds', ...linha });
+      kds.antigo = await equipamento(a1, 'Antigo', { revogado_em: ha(60) });
+      kds.rede = await equipamento(null, 'Bancada da rede');
+      kds.chapa = await equipamento(a1, 'Chapa', { ativo: false });
+      kds.despacho = await equipamento(a1, 'Despacho', { escopo: 'despacho' });
+      kds.montagem = await equipamento(a1, 'Montagem');
+      kds.filial = await equipamento(a2, 'Filial');
+      // …e os que não recebem pedido: a tela só de avisos, a só de senhas e a impressora.
+      await equipamento(a1, 'Avisos', { escopo: 'avisos' });
+      const senhas = await equipamento(a1, 'Senhas', { escopo: 'entrega' });
+      await equipamento(a1, 'Impressora da cozinha', { tipo: 'impressora' });
+      // O caminho: Chapa → Montagem → Antigo (desligado: é pulado) → Despacho; a tela de senhas não recebe pedido em andamento.
+      // O da rede manda para a Montagem na matriz (o cadastro) e para a Filial na filial (o ajuste dela).
+      for (const [de, para] of [['chapa', 'montagem'], ['montagem', 'antigo'], ['antigo', 'despacho'], ['rede', 'montagem']])
+        await q(`update equipamento set proximo_kds_id = $2 where id = $1`, [kds[de], kds[para]]);
+      await q(`update equipamento set proximo_kds_id = $2 where id = $1`, [kds.filial, senhas]);
+      await q(
+        `insert into kds_cor_config (tenant_id, unidade_id, rota) values ($1, null, $2::jsonb)`,
+        [t, JSON.stringify({ [`vai:${a2}`]: { [kds.rede]: kds.filial } })],
+      );
+      // O canal de cada um, como a gaveta do KDS grava: "todos" e o que ninguém escolheu valem os dois.
+      for (const [k, canal] of [['montagem', 'balcao'], ['antigo', 'delivery'], ['rede', 'todos']])
+        await q(`insert into kds_tela_ajuste (id, tenant_id, abertura) values ($1, $2, $3::jsonb)`, [kds[k], t, JSON.stringify({ canal })]);
+      await q(`insert into kds_tela_ajuste (id, tenant_id, abertura) values ($1, $2, '{"tema":"escuro"}')`, [kds.despacho, t]);
       // A venda (a comanda fica com o cliente, a mesa e o total: nada disso é lido pela rota).
       const comanda = await ins('comanda', {
         tenant_id: t, unidade_id: a1, status: 'aberta', mesa: 'Mesa 12', cliente: 'Maria Cliente', cpf: '12345678901', total: '123.45',
@@ -1069,6 +1097,15 @@ descrever('API de integração — Farol (catálogo e fichas, sem preço nem cus
           // (sem `comanda_id`: no banco ele aponta para a `comanda` de verdade, e a deste teste é a cópia; a rota não o lê)
           numero: 41, origem: 'mesa', mesa: 'Mesa 12', senha: 7, consumo: 'local', status: 'preparo', setor_id: id.setorMontagem,
           tempo_preparo_min: 12, criado_em: ha(10), iniciado_em: ha(8), updated_at: ha(8),
+          // Está no despacho: passou pela chapa (tela inteira), pela montagem (dividida, do lado dos ímpares) e por um KDS que o
+          // despacho liberou. No meio, uma passagem de hora torta e um lado que não existe.
+          destino_equipamento_id: kds.despacho,
+          estacoes: JSON.stringify([
+            { kds: kds.chapa, pronto: passou.chapa },
+            { kds: kds.montagem, pronto: passou.montagem, lado: 'impar' },
+            { kds: kds.montagem, pronto: 'sem hora', lado: 'par' },
+            { kds: kds.antigo, pronto: passou.antigo, lado: 'meio', forcado: true },
+          ]),
         },
         [
           { comanda_item_id: ci1, descricao: 'X-Burger · Duplo', quantidade: '2', complementos_texto: '+ 2x Bacon · + Ovo · sem Sem cebola', observacao: 'bem passado' },
@@ -1135,7 +1172,12 @@ descrever('API de integração — Farol (catálogo e fichas, sem preço nem cus
       expect({ ...p, itens: undefined, criado_em: typeof p.criado_em, iniciado_em: typeof p.iniciado_em }).toEqual({
         id: pp.preparo, numero: 41, origem: 'mesa', canal: null, consumo: 'local', status: 'preparo', setor_id: id.setorMontagem,
         tempo_preparo_min: 12, alterado: false, criado_em: 'string', iniciado_em: 'string', pronto_em: null, entregue_em: null,
-        cancelado_em: null, itens: undefined,
+        cancelado_em: null, itens: undefined, kds_id: kds.despacho,
+        passagens: [
+          { kds_id: kds.chapa, pronto_em: passou.chapa, lado: null, forcado: false },
+          { kds_id: kds.montagem, pronto_em: passou.montagem, lado: 'impar', forcado: false },
+          { kds_id: kds.antigo, pronto_em: passou.antigo, lado: null, forcado: true },
+        ],
       });
       expect(new Date(p.iniciado_em).getTime()).toBeGreaterThan(new Date(p.criado_em).getTime());
       expect(p.itens).toHaveLength(2);
@@ -1165,6 +1207,21 @@ descrever('API de integração — Farol (catálogo e fichas, sem preço nem cus
         id: 'x', produto_id: id.pSoA1, ficha_id: null, variacao: null, descricao: 'Só da matriz', quantidade: 1, observacao: null,
         removido: false, adicionais_texto: null, adicionais: [],
       });
+    });
+
+    it('os KDS da loja, pelo nome: os de produção e de despacho, com o desligado dito, o canal de cada um e para onde ele manda o pedido', async () => {
+      const corpo = (await ler('/integracao/producao', tA1)).corpo;
+      expect(corpo.kds).toEqual([
+        { id: kds.antigo, nome: 'Antigo', ativo: false, canal: 'delivery', vai_para: kds.despacho },
+        { id: kds.rede, nome: 'Bancada da rede', ativo: true, canal: null, vai_para: kds.montagem },
+        { id: kds.chapa, nome: 'Chapa', ativo: false, canal: null, vai_para: kds.montagem },
+        { id: kds.despacho, nome: 'Despacho', ativo: true, canal: null, vai_para: null },
+        // O Antigo, desligado, está no meio do caminho: quem recebe de verdade é o Despacho.
+        { id: kds.montagem, nome: 'Montagem', ativo: true, canal: 'balcao', vai_para: kds.despacho },
+      ]);
+      // O pedido do canal que não separa a cozinha em estações: sem KDS e sem passagem (é o canal dos KDS que diz de quem ele é).
+      const doCanal = corpo.pedidos.find((x: any) => x.id === pp.pronto);
+      expect([doCanal.kds_id, doCanal.passagens]).toEqual([null, []]);
     });
 
     it('pedido do canal, alterado: o item que saiu da venda fica dito como removido; o item sem par na venda sai só com o texto', async () => {
@@ -1209,10 +1266,12 @@ descrever('API de integração — Farol (catálogo e fichas, sem preço nem cus
       const filial = (await ler('/integracao/producao', kA2)).corpo;
       expect([filial.loja_id, filial.pedidos.map((p: any) => p.id)]).toEqual([A.lojas[1], [pp.filial, pp.semLoja]]);
       expect(filial.pedidos[0].itens.map((i: any) => i.descricao)).toEqual(['Só da filial']);
+      // O mesmo KDS da rede manda para outro lugar na filial; o dela aponta para a tela de senhas, que não recebe pedido.
+      expect(filial.kds.map((k: any) => [k.id, k.vai_para])).toEqual([[kds.rede, kds.filial], [kds.filial, null]]);
 
       for (const rota of ['/integracao/producao', `/integracao/producao?unidade_id=${A.lojas[0]}&loja_id=${A.lojas[0]}&tenant_id=${A.tenant}`]) {
         const { status, corpo } = await ler(rota, tB1);
-        expect([status, corpo.loja_id, corpo.pedidos]).toEqual([200, B.lojas[0], []]);
+        expect([status, corpo.loja_id, corpo.pedidos, corpo.kds]).toEqual([200, B.lojas[0], [], []]);
       }
       const unica = (await ler('/integracao/producao', tD1)).corpo;
       expect(unica.pedidos.map((p: any) => p.id)).toEqual([pp.dComLoja, pp.dSemLoja]);
@@ -1254,6 +1313,22 @@ descrever('API de integração — Farol (catálogo e fichas, sem preço nem cus
         await q(`update comanda_item_complemento set preco_delta = 9.87 where comanda_item_id = $1 and nome = 'Bacon'`, [ci1]);
       }
       expect((await ler('/integracao/producao', tA1)).corpo.versao).toBe(primeiro.versao);
+
+      // Passou de um KDS para o outro: a etapa volta à mesma, e mesmo assim é mudança — a hora da bancada está na passagem.
+      const [antes] = await q(`select estacoes, destino_equipamento_id from producao_pedido where id = $1`, [pp.semLoja]);
+      await q(`update producao_pedido set destino_equipamento_id = $2, estacoes = $3::jsonb where id = $1`, [
+        pp.semLoja, kds.despacho, JSON.stringify([{ kds: kds.montagem, pronto: ha(1), lado: 'par' }]),
+      ]);
+      try {
+        const passado = (await ler(`/integracao/producao?versao=${primeiro.versao}`, tA1)).corpo;
+        const p = passado.pedidos.find((x: any) => x.id === pp.semLoja);
+        expect([p.status, p.kds_id, p.passagens.map((x: any) => [x.kds_id, x.lado])]).toEqual(['recebido', kds.despacho, [[kds.montagem, 'par']]]);
+      } finally {
+        await q(`update producao_pedido set destino_equipamento_id = $2, estacoes = $3::jsonb where id = $1`, [
+          pp.semLoja, antes.destino_equipamento_id, JSON.stringify(antes.estacoes),
+        ]);
+      }
+      expect((await ler('/integracao/producao', tA1)).corpo.versao).toBe(primeiro.versao);
       // A versão do catálogo não serve aqui, nem a de outra loja.
       for (const v of ['lixo', (await ler('/integracao/catalogo', tA1)).corpo.versao, (await ler('/integracao/producao', kA2)).corpo.versao]) {
         expect((await ler(`/integracao/producao?versao=${v}`, tA1)).corpo.atualizado).toBe(true);
@@ -1275,16 +1350,16 @@ descrever('API de integração — Farol (catálogo e fichas, sem preço nem cus
       }
     });
 
-    it('escala: três consultas — com 5 pedidos ou com 300 pedidos, 1.200 itens e 2.400 escolhas', async () => {
+    it('escala: seis consultas — com 5 pedidos ou com 300 pedidos, 1.200 itens e 2.400 escolhas', async () => {
       let consultas = 0;
-      // As três leituras rodam numa transação de leitura (o mesmo retrato, INT-R1-33): conta as consultas DENTRO dela.
+      // As seis leituras rodam numa transação de leitura (o mesmo retrato, INT-R1-33): conta as consultas DENTRO dela.
       const contador = {
         execute: (x: any) => (consultas++, db.execute(x)),
         transaction: (fn: any, cfg: any) => db.transaction((tx: any) => fn({ execute: (x: any) => (consultas++, tx.execute(x)) }), cfg),
       };
       const svc = new ProducaoIntegracaoService(contador as any);
       const pequeno: any = await svc.producao(ctxDe(A, A.lojas[0]));
-      expect([pequeno.pedidos.length, consultas]).toEqual([5, 3]);
+      expect([pequeno.pedidos.length, consultas]).toEqual([5, 6]);
 
       const F = await empresa('Empresa F', ['F1']);
       const comanda = await ins('comanda', { tenant_id: F.tenant, unidade_id: F.lojas[0], status: 'aberta' });
@@ -1315,7 +1390,7 @@ descrever('API de integração — Farol (catálogo e fichas, sem preço nem cus
       const grande: any = await svc.producao(ctxDe(F, F.lojas[0], true));
       const itens = grande.pedidos.reduce((n: number, p: any) => n + p.itens.length, 0);
       const escolhas = grande.pedidos.reduce((n: number, p: any) => n + p.itens.reduce((m: number, i: any) => m + i.adicionais.length, 0), 0);
-      expect([grande.pedidos.length, itens, escolhas, consultas]).toEqual([300, 1200, 2400, 3]);
+      expect([grande.pedidos.length, itens, escolhas, consultas]).toEqual([300, 1200, 2400, 6]);
     });
   });
 });

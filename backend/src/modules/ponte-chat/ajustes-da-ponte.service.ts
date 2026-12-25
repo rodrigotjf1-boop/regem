@@ -1,9 +1,10 @@
-import { BadRequestException, Inject, Injectable, Optional } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { exigirBooleano } from '../../common/exigir';
+import { caixaNaFrente, chatsMudos } from './canal-mudo';
 import { CANAIS, CanalDaPonte, quemResponde, type PonteCandidata, VIVA_POR_MS } from './lideranca';
 import { MotivoDoAviso, TEXTO_MAX, TEXTO_PADRAO, temContatoProibido } from './texto-do-chat';
 import { MODOS_DO_ROBO_NO_CHAT, type ModoDoRoboNoChat, modoDaLinha } from './robo-do-chat';
@@ -101,6 +102,8 @@ const linhas = (r: any): any[] => (r?.rows ?? r) as any[];
 
 @Injectable()
 export class AjustesDaPonteService {
+  private readonly logger = new Logger('AjustesDaPonte');
+
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     // Quem mudou o ajuste fica na auditoria. Opcional: os testes montam o serviço sem ela.
@@ -254,6 +257,28 @@ export class AjustesDaPonteService {
   }
 
   /**
+   * Os canais que pararam de ENVIAR (ERR-1942 — a mesma regra do aviso ao gerente e do robô): um por canal, com o mais antigo
+   * (em "Todas as lojas" podem ser várias). `caixa`: a janela que a 99 deixou aberta na frente do chat ('' = sem o nome dela;
+   * null = o motivo é outro). A falha desta leitura não derruba a fila nem a faixa: vira log, e a faixa fica sem esta linha.
+   */
+  private async mudos(tenantId: string, unidade: string | null): Promise<{ canal: CanalDaPonte; desde: string; caixa: string | null }[]> {
+    try {
+      const porCanal = new Map<CanalDaPonte, { canal: CanalDaPonte; desde: string; caixa: string | null }>();
+      for (const c of await chatsMudos(this.db, { empresas: [tenantId] })) {
+        if (unidade && c.unidadeId && c.unidadeId !== unidade) continue;
+        const antes = porCanal.get(c.canal);
+        const desde = c.desde.toISOString();
+        const caixa = c.canal === '99food' ? caixaNaFrente(c.erro) : null;
+        porCanal.set(c.canal, { canal: c.canal, desde: antes && antes.desde < desde ? antes.desde : desde, caixa: antes?.caixa ?? caixa });
+      }
+      return [...porCanal.values()];
+    } catch (e: any) {
+      this.logger.warn(`não li se o chat do iFood e da 99 está enviando — ${String(e?.message ?? e).slice(0, 200)}`);
+      return [];
+    }
+  }
+
+  /**
    * A FAIXA da tela Atendimento: a ponte está ligada? Por canal conectado (iFood, 99): qual PC responde agora (a regra
    * única de `quemResponde`) e os NOMES das que ficam de reserva (vivas e logadas no canal — a faixa diz "reserva:
    * Servidor da loja"); quando chegou a última mensagem do chat. A ponte PAUSADA no PC (mig 368) não responde nem é
@@ -307,6 +332,7 @@ export class AjustesDaPonteService {
       canais,
       pausadas,
       chat99SemAbrir: Number(semAbrir?.conversas ?? 0),
+      mudos: await this.mudos(tenantId, unidade),
       ultimaMensagemEm: ult?.em ?? null,
     };
   }

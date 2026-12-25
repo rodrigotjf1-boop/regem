@@ -1528,7 +1528,7 @@ function renderTv() {
   tv.innerHTML = `<div class="tv-topo"><span class="tv-loja"><span class="tv-logo" aria-hidden="true">BE</span><span class="tv-nome">Burger da Esquina</span></span><span class="tv-hora">${hm(agora())}</span></div>
     <div class="tv-cols"><section class="tv-col prep" aria-label="Preparando"><h3>Preparando <small id="tvPrepInfo"></small></h3><div class="tv-senhas" id="tvPrep"></div></section>
     <section class="tv-col pronto" aria-label="Pronto"><h3>Pronto <small id="tvProntoInfo"></small></h3><div class="tv-senhas" id="tvPronto" aria-live="polite"></div></section></div>
-    <div class="tv-pe"><span>Retire no balcão quando o seu número aparecer em <b>PRONTO</b></span><span>B balcão · D retirada</span></div>`;
+    <div class="tv-pe"><span>Retire no balcão quando o seu número aparecer em <b>PRONTO</b></span><span>B balcão · D retirada · T totem</span></div>`;
   const a = caber($('#tvPrep'), prep, w * 0.034, $('#tvPrepInfo'));
   const b = caber($('#tvPronto'), prontas, w * 0.052, $('#tvProntoInfo'));
   $('#tvLeg').innerHTML = `<b>Pronto:</b> ${S.tvN} senhas → letra a ${b.pct}% do tamanho dos ajustes${b.paginas > 1 ? `, em <b>${b.paginas} páginas</b> que alternam a cada 8 s (nenhuma some)` : ', todas na tela'}. <b>Preparando:</b> ${prep.length} senhas a ${a.pct}%.`;

@@ -90,13 +90,13 @@ describe('as marcas de cache do pedido do Mister', () => {
 });
 
 /**
- * O retrato do que vai em TODO pedido do Mister (medido em 11/12/2026; de novo em 20/12/2026, com a `meus_avisos` do AG2; em 22/12/2026, com os dois preços do Regem da mig 609; e em 25/12/2026, com a conferência fiscal, que só vai ao modelo com `FISCAL_CONFERENCIA=1`). Tolerância de 2% para baixo e para cima: um ajuste
+ * O retrato do que vai em TODO pedido do Mister (medido em 11/12/2026; de novo em 20/12/2026, com a `meus_avisos` do AG2; em 22/12/2026, com os dois preços do Regem da mig 609; em 24/12/2026, com as notas de compra pela SEFAZ, fase N3; e em 25/12/2026, com a conferência fiscal, que só vai ao modelo com `FISCAL_CONFERENCIA=1`). Tolerância de 2% para baixo e para cima: um ajuste
  * pequeno passa; uma ferramenta nova ou um parágrafo novo pede atualizar o número aqui, no mesmo PR.
  */
 const RETRATO = {
-  letrasDasInstrucoes: 51_532,
-  letrasDasFerramentas: 116_451,
-  ferramentas: 67,
+  letrasDasInstrucoes: 52_488,
+  letrasDasFerramentas: 118_222,
+  ferramentas: 68,
   ferramentasDaConversa: 56,
 };
 

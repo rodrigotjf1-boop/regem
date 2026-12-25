@@ -271,6 +271,13 @@ export default function CuponsPage() {
                   )}
                 </div>
               ))}
+              {/* A taxa que está dentro do total: sem esta linha, a soma dos itens não fecha com ele. */}
+              {sel.taxaNaVia && (
+                <div className="flex justify-between text-sm text-muted-foreground">
+                  <span>Taxa de serviço {Number(sel.taxaNaVia.pct).toLocaleString('pt-BR')}% (opcional)</span>
+                  <span className="font-mono">{brl(Number(sel.taxaNaVia.valor))}</span>
+                </div>
+              )}
             </div>
 
             <div className="mb-3 grid grid-cols-1 sm:grid-cols-2 gap-2">

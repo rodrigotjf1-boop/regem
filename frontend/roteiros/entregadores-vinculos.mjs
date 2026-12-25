@@ -18,7 +18,7 @@
 //    e confirma) e `MEI_COM_ESCALA` (sem saída).
 // Uma parte só, ou algumas: `ROTEIRO_SO=painel,kds npm run roteiros -- entregadores-vinculos`.
 // Nenhuma tela conta recusa do MEI; nenhuma resposta 401/429 (V47); nenhum erro de página.
-import { responder, tokenFalso, umaLinha } from './comum.mjs';
+import { comALojaEscolhida, responder, tokenFalso, umaLinha } from './comum.mjs';
 import { chega, medir } from './contratacao-admissoes.mjs';
 import { esmagadosPeloTexto } from './contratacao-trabalhador.mjs';
 
@@ -243,6 +243,7 @@ export default async function roteiroEntregadoresVinculos({ nav, base, ok, foto,
       },
       [token, kds],
     );
+    if (token === PRESIDENTE) await comALojaEscolhida(ctx);
     const page = await ctx.newPage();
     const erros = [];
     const S = {

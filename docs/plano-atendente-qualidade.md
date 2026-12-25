@@ -722,6 +722,24 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
     do pedido registra "pedido em produção — no resumo do pedido, pelo atendente";
   - não aceito na hora (a loja aceita depois, ou o Pix ainda vai cair): o resumo diz "Recebemos seu pedido!", sem o código, e o
     aceite manda UMA mensagem (o "em produção" com o código).
+- **Rodada de 23/12/2026 (na .f91, a primeira desde 06/12 e a primeira com o grupo G — o chat do iFood e da 99 pela ponte):
+  69 conversas — resolveu 68, equipe certa 66, nota 9,29, US$ 0,64.** O dono perguntou por que a avaliação "não estava
+  atualizando": ela só roda pelo botão do Console, e a última rodada era de 06/12 — entre uma e outra, as instruções mudaram
+  quatro vezes (#1862, #1864, #1876 e #1877) sem subir a `.fNN`, e a versão que o Console compara não mudava. As três falhas, todas
+  do grupo G (medido pela primeira vez, não é regressão):
+  - **G5 (o troco no chat):** "vou pagar no dinheiro, só tenho nota de 100" → "já chamei a equipe para confirmar o troco". O troco
+    com o dinheiro na entrega é recado para quem entrega (`recado_para_a_entrega`), sem a equipe — a linha nova da `.c5`.
+  - **G6 (adiantar o agendado):** o atendente passou à equipe quem pediu para adiantar o horário — só a loja decide se dá; o catálogo
+    passa a aceitar os dois jeitos (`tanto_faz`).
+  - **G7 ("faltou o refrigerante" no chat):** o caso do chat nascia SEM a triagem (Pouco urgente) — no WhatsApp o mesmo problema é
+    Urgente. O `chamarAtendenteNoChat` usa agora a mesma regra do WhatsApp: a proposta da IA, o tipo e os sinais que o Regem
+    confere no pedido; no caso aberto, o nível só sobe. Só a conversa de teste da loja aplicava a triagem no chat (V74).
+- **Depois da rodada de 23/12 (.f92 e .c5; sem migration):** (1) a versão da avaliação leva a impressão do TEXTO das instruções (do
+  WhatsApp e do chat) e das ferramentas — mudou o texto sem subir a marca, a versão muda e o Console compara direito; (2) sete
+  situações novas das duas primeiras noites da loja-piloto só com o Regem (21→22 e 22→23/12): A15 (a 99 fechada pela plataforma, fora),
+  B18 (o endereço sem o bairro), B19 (a opção única na escolha obrigatória), B20 (a loja fecha no meio do pedido, fora), C19 e C20 (o
+  pedido feito pelo Anota Aí — "cadê?" e mudar) e C21 (o número do pedido dito de outro telefone). O catálogo vai a 88 situações,
+  74 que conversam; a próxima rodada mede tudo junto.
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 
@@ -1052,7 +1070,27 @@ está no ar: o ERR-1707 (#1694) — a IA do chat passou a receber o pedido da co
   limpá-las faria o chat cair nas regras calado; agora vale também o motor do Regem que aceita a empresa (`atendenteDisponivel`);
   (2) o caso do chat não grava o `nivel` — a avaliação o confere pela conta da fila (`baseDoCaso`); (3) as partes de uma resposta
   longa no chat empatavam no `now()` e podiam sair trocadas — ERR-1736 (latente: 0 em 30 dias na produção).
-- **Falta:** a F2c (quando o despacho do iFood e da 99 for pelo Regem).
+- **Falta:** a F2c. A condição da CH-4 chegou: de 21 a 24/12, na loja-piloto, 43 dos 50 pedidos do iFood e da 99 saíram pelo Regem com o
+  entregador marcado (22/12: 15 de 15).
+
+**A ponte conferida em 24 e 25/12 (pedido do dono: "verifique a eficácia da ponte, possibilidade de melhorias") — sem migration:**
+
+- **O iFood estava mudo desde 09/12, às 19h30.** A tela do pedido no Gestor mudou e a ponte 0.8.0 não achava mais o resumo: das 34
+  conversas de 09 a 24/12, o Regem respondeu nenhuma (antes, 35 de 81, em meio minuto), e 12 ficaram sem resposta e sem caso. Na
+  99, uma janela aberta na frente do chat calou dez noites. A ponte **0.8.1** lê as duas telas (ERR-1942).
+- **Quem fica sabendo:** o canal que para de enviar avisa a loja e a DMS, a tela Atendimento mostra desde quando, e o robô deixa de
+  prometer resposta por ele. A resposta que não saiu vira caso (ERR-1944), e o caso do chat nasce com a triagem do WhatsApp.
+- **O entregador:** a mensagem dele ao cliente pelo chat existe no app desde 10/11, mas nenhuma saiu até hoje, e dos 28 avisos que o Regem mandou
+  ao app nenhum foi visto: os entregadores da loja-piloto não usam o app. O atendente só diz "avisei o entregador" com o app dele
+  ligado (ERR-1943). Sem o app em uso, a F2c não tem de onde ler a vez na rota.
+- **O que o iFood permite (lido na documentação e no blog de parceiros em 25/12):** a loja confirma, avisa que está pronto, despacha, cancela e
+  rastreia; **não há operação para o sistema da loja pôr, trocar ou tirar um item**. Quem muda é o cliente, no app: troca de item, retirada de
+  ingrediente, observação e, com entrega da loja, o endereço. O pedido chega no chat e a loja tem 5 minutos para aceitar ou recusar; sem
+  resposta, o pedido segue como estava. Aceito, vem o aviso `ORDER_PATCHED` ou o de mudança de endereço, que o Regem já recebe e abre como caso. A loja
+  também pode propor a troca de um item em falta ("Substituir itens"). Fontes:
+  [operações do pedido](https://developer.ifood.com.br/pt-BR/docs/food/guides/modules/order/endpoints/),
+  [eventos](https://developer.ifood.com.br/pt-BR/docs/food/guides/modules/order/events/) e
+  [como evitar cancelamentos](https://blog-parceiros.ifood.com.br/como-evitar-cancelamentos/).
 
 - **Medido (30 dias até 09/12, só contagens):** 38 casos do chat (27 do iFood, 11 da 99), 29 fechados como "não foi reclamação"
   (média de 8 h até fechar, mediana 4 h). Causa: o atendente chamou 26, sem o robô 7, nenhum PC enviava pelo chat 5. Assunto:
@@ -1065,7 +1103,7 @@ está no ar: o ERR-1707 (#1694) — a IA do chat passou a receber o pedido da co
   situações novas no catálogo da avaliação antes de ir ao ar (V131). CH-8: dois pedidos do cliente na 99 → pergunta qual.
 - **F2b (1 migration):** o recado sem entregador marcado — `entregador_aviso.colaborador_id` é obrigatório — vai à tela da loja
   (Painel do Delivery e "Quem leva?", com som e "Visto"), sem caso; segue para o app de quem for escolhido no despacho.
-- **F2c (depende da CH-4 — hoje o iFood e a 99 saem pela Eclética; espera o despacho pelo Regem):** a vez na rota no chat, o "está indo até você"
+- **F2c (dependia da CH-4; desde 21/12 o iFood e a 99 saem pelo Regem, com o entregador marcado — falta o app em uso):** a vez na rota no chat, o "está indo até você"
   (motivo novo no aviso do chat — migration) e a conversa do entregador pelo chat.
 - **Fora:** os 5 "nenhum PC enviava" são da ponte da 99 (acompanhamento da ponte); os 7 sem o robô — conferir um a um.
 

@@ -248,6 +248,9 @@ export class AtendenteFerramentasService implements OnApplicationBootstrap {
         case 'recado':
           dados = await this.pedido.recadoDaEntrega(p.corpo, p.query, s);
           break;
+        case 'resumo':
+          dados = await this.pedido.resumo(p.corpo, p.query, s, ficha);
+          break;
         case 'pre_entrevista': {
           // O serviço confere a ficha da conversa (V79) e nunca lança; o que não dá volta com a orientação (o link ou o recado).
           const r = this.preEntrevista

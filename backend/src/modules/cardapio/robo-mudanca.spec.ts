@@ -126,6 +126,23 @@ describe('quando o robô muda o pedido', () => {
     expect(m('qualquer_outra')).toMatchObject({ motivo: 'situacao', chamaEquipe: true });
   });
 
+  it('ERR-1921: o "novo" que está na loja, com a loja sem sinal, é com a equipe — nos itens, no endereço, na forma e no Pix', () => {
+    const naLoja = (o: Partial<PedidoFeito> = {}) => pedido({ status: 'novo', lojaSemSinal: true, cobraNoPix: true, ...o });
+    const comAEquipe = {
+      motivo: 'loja_sem_sinal',
+      chamaEquipe: true,
+      mensagem: 'O pedido nº 57 já está com a loja, mas o sistema dela está sem conexão agora: a mudança não chega lá por aqui. Precisa de alguém da equipe.',
+    };
+    expect(motivoParaNaoMudar(naLoja())).toEqual(comAEquipe);
+    expect(motivoParaNaoMudar(naLoja(), por)).toEqual(comAEquipe);
+    expect(motivoParaNaoMudar(naLoja(), paraOJardim)).toEqual(comAEquipe);
+    expect(motivoParaNaoMudar(naLoja(), null, 'forma')).toEqual(comAEquipe);
+    expect(motivoDoPixAgora(naLoja())).toEqual(comAEquipe);
+    // Quem tem hora para resolver continua sem a equipe: o aceite que está subindo (ERR-1909) e o Pix que ainda não caiu.
+    expect(motivoParaNaoMudar(naLoja({ aceitoNaLoja: true }))).toMatchObject({ motivo: 'registrando', chamaEquipe: false });
+    expect(motivoParaNaoMudar(naLoja({ pixAguardando: true }))).toMatchObject({ motivo: 'pix_esperando', chamaEquipe: false });
+  });
+
   it('desligado na loja e dois pedidos em andamento: a equipe; uma mudança com a loja: esperar (C15: sem limite por pedido)', () => {
     expect(motivoParaNaoMudar(pedido({ desligado: true }))).toMatchObject({ motivo: 'desligado', chamaEquipe: true });
     expect(motivoParaNaoMudar(pedido({ outroEmAndamento: true }))).toMatchObject({ motivo: 'dois_pedidos', chamaEquipe: true });

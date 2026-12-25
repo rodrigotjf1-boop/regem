@@ -173,7 +173,13 @@ descrever('ponte do chat (Postgres)', () => {
     expect(await svc.estado(d, logada(true))).toEqual({ ligada: true, canais: { ifood: 'responde', '99food': 'fora' } });
     expect(await svc.estado(s, logada(true))).toEqual({ ligada: true, canais: { ifood: 'reserva', '99food': 'fora' } });
     const [cp] = await q(`select plataformas, versao, maquina, unidade_id from chat_ponte where equipamento_id = $1`, [delivery.id]);
-    expect(cp).toEqual({ plataformas: { ifood: { logado: true }, '99food': { logado: false } }, versao: '1.0.0', maquina: 'CX-DELIVERY', unidade_id: lojaA });
+    // `desde`: desde quando ela responde pelo canal sem parar (a regra do canal mudo, ERR-1942)
+    expect(cp).toEqual({
+      plataformas: { ifood: { logado: true, desde: expect.any(String) }, '99food': { logado: false } },
+      versao: '1.0.0',
+      maquina: 'CX-DELIVERY',
+      unidade_id: lojaA,
+    });
     // a principal escolhida nos ajustes passa a responder
     await q(`update chat_ponte set papel = 'principal' where equipamento_id = $1`, [servidor.id]);
     expect((await svc.estado(s, logada(true))).canais.ifood).toBe('responde');
@@ -186,7 +192,7 @@ descrever('ponte do chat (Postgres)', () => {
     expect((await q(`select plataformas from chat_ponte where equipamento_id = $1`, [delivery.id]))[0].plataformas['99food']).toEqual({ logado: false, lendo: true });
     expect(await svc.quemRespondePeloCanal(T, lojaA, '99food')).toBeNull();
     await svc.estado(d, { ...lendo, plataformas: { ifood: { logado: true }, '99food': { logado: true, lendo: true } } });
-    expect((await q(`select plataformas from chat_ponte where equipamento_id = $1`, [delivery.id]))[0].plataformas['99food']).toEqual({ logado: true });
+    expect((await q(`select plataformas from chat_ponte where equipamento_id = $1`, [delivery.id]))[0].plataformas['99food']).toEqual({ logado: true, desde: expect.any(String) });
     // a loja B é outra conta: a ponte dela responde pela loja dela
     expect((await svc.estado(await entrar(pdvB), logada(true))).canais.ifood).toBe('responde');
     // desligada nos ajustes: a ponte sabe
@@ -326,7 +332,7 @@ descrever('ponte do chat (Postgres)', () => {
     expect(await svc.estado(d, { ...logada(true, true), pausada: true })).toEqual({ ligada: true, canais: { ifood: 'fora', '99food': 'fora' } });
     const [p1] = await q(`select pausada_em, plataformas from chat_ponte where equipamento_id = $1`, [delivery.id]);
     expect(p1.pausada_em).toBeTruthy();
-    expect(p1.plataformas.ifood).toEqual({ logado: true });
+    expect(p1.plataformas.ifood).toEqual({ logado: true, desde: expect.any(String) });
     // a reserva passa a responder e pega a fila; a pausada não pega nada
     expect((await svc.estado(s, logada(true))).canais.ifood).toBe('responde');
     const id = await saida(lojaA);

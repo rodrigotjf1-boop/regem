@@ -1,6 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { sql, SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { sqlCanalDoKds } from '../../common/canal-do-kds';
+import { proximoEfetivo } from '../../common/fluxo-kds';
+import { correnteDosKds } from '../../common/vai-da-loja';
 import type { IntegracaoCtxData } from './integracao-token.guard';
 import { ConsultaComVersao, daLojaDoToken, responderComVersao } from './leitura-na-hora';
 import { HORAS_DOS_ABERTOS, HORAS_DOS_CONCLUIDOS, montarProducao } from './producao-integracao';
@@ -14,8 +17,8 @@ import { HORAS_DOS_ABERTOS, HORAS_DOS_CONCLUIDOS, montarProducao } from './produ
 // concluídos (pronto ou entregue) ou cancelados nas últimas 2 horas. É a fila que a cozinha vê
 // (`destino_tipo = 'kds'`), sem o histórico.
 //
-// ESCALA: três consultas, QUALQUER que seja o número de pedidos — os pedidos, os itens e as
-// escolhas, cada tabela lida uma vez. O recorte no tempo usa `updated_at` (índice
+// ESCALA: seis consultas, QUALQUER que seja o número de pedidos — os pedidos, os itens, as escolhas,
+// os KDS da loja e a corrente deles (o cadastro e a rota). O recorte no tempo usa `updated_at` (índice
 // `idx_sync_producao_pedido`): o pedido que entra na janela foi criado ou mudou de etapa dentro
 // dela, então a leitura nunca percorre o histórico da empresa.
 //
@@ -37,9 +40,9 @@ export class ProducaoIntegracaoService {
   /**
    * `GET /integracao/producao`: a fila da cozinha da loja do token.
    *
-   * UM RETRATO SÓ (INT-R1-33, auditoria de Integrações, 28/11/2026): as três leituras rodam numa transação de leitura
-   * REPEATABLE READ — o mesmo instantâneo do banco e o mesmo `now()` (o da transação) para a janela. Antes eram três
-   * comandos soltos: o pedido entrava na 1ª leitura e, se a janela de 24 h passasse (ou ele mudasse) antes da 2ª, o Farol
+   * UM RETRATO SÓ (INT-R1-33, auditoria de Integrações, 28/11/2026): as leituras rodam numa transação de leitura
+   * REPEATABLE READ — o mesmo instantâneo do banco e o mesmo `now()` (o da transação) para a janela. Antes eram comandos
+   * soltos: o pedido entrava na 1ª leitura e, se a janela de 24 h passasse (ou ele mudasse) antes da 2ª, o Farol
    * recebia o cabeçalho sem nenhum item.
    */
   async producao(ctx: IntegracaoCtxData, q: ConsultaComVersao = {}) {
@@ -64,7 +67,8 @@ export class ProducaoIntegracaoService {
     const pedidos = await this.rows(sql`
       select pp.id::text as id, pp.numero, pp.origem, pp.plataforma, pp.consumo, pp.status,
              pp.setor_id::text as setor_id, pp.tempo_preparo_min, (pp.obs = 'ALTERADO') as alterado,
-             pp.criado_em, pp.iniciado_em, pp.pronto_em, pp.entregue_em, pp.cancelado_em
+             pp.criado_em, pp.iniciado_em, pp.pronto_em, pp.entregue_em, pp.cancelado_em,
+             pp.destino_equipamento_id::text as kds_id, pp.estacoes
         from producao_pedido pp
        where ${naJanela}
        order by pp.criado_em, pp.id`, tx);
@@ -108,6 +112,24 @@ export class ProducaoIntegracaoService {
             where i.tenant_id = ${tenant} and i.comanda_item_id is not null and ${naJanela})
        order by c.comanda_item_id, c.created_at, c.id`, tx);
 
-    return responderComVersao(montarProducao(ctx.unidadeId, { pedidos, itens, escolhas }), q);
+    // Os KDS por onde os pedidos passam (os de produção e os de despacho), com o nome que a loja deu: é por ele que quem
+    // confere pela câmera diz qual KDS é o da bancada filmada. O desligado vem também — um pedido da janela pode ter passado
+    // por ele —, dito como `ativo: false`. O canal é o da tela dele (o mesmo que decide para onde o pedido vai).
+    const kds = await this.rows(sql`
+      select e.id::text as id, e.nome, (e.ativo and e.revogado_em is null) as ativo,
+             ${sqlCanalDoKds(sql`e.id`, sql`e.tenant_id`)} as canal
+        from equipamento e
+       where e.tenant_id = ${tenant}
+         and e.tipo = 'kds'
+         and coalesce(e.escopo, 'producao') in ('producao', 'despacho')
+         and ${daLojaDoToken(sql`e.unidade_id`, ctx)}
+       order by e.nome, e.id`, tx);
+
+    // Para onde cada um manda o pedido pronto NESTA loja: a corrente de verdade, a mesma do "Pronto" do KDS (V74) — pula o
+    // desligado no meio e segue o ajuste da filial no KDS da rede.
+    const corrente = await correnteDosKds(tx, ctx.tenantId, ctx.unidadeId ?? null);
+    for (const k of kds) k.vai_para = proximoEfetivo(corrente, k.id, ctx.unidadeId ?? null);
+
+    return responderComVersao(montarProducao(ctx.unidadeId, { kds, pedidos, itens, escolhas }), q);
   }
 }

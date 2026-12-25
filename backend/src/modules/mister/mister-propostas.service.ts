@@ -68,6 +68,7 @@ import { PROCEDIMENTO_DO_PLANO, RESULTADO_DO_PLANO_TROCADO, TEXTOS_DO_PLANO, bot
 import { BOTOES_DO_PEDIDO, PROCEDIMENTO_DO_PEDIDO, TEXTOS_DO_PEDIDO, quemPediu, resumoGuardado } from './mister-pedido';
 import { PROCEDIMENTO_DA_TAREFA, apresentacaoDaTarefa } from './mister-tarefas';
 import { PROCEDIMENTO_DE_PUBLICAR, PROCEDIMENTOS_DA_ESCALA, apresentacaoDaEscala, ehDaEscala } from './mister-escala';
+import { apresentacaoDaNota, ehAcaoDaNota } from './mister-acoes-notas-compra';
 import { TEXTOS_DO_PIN_FALADO, pinFaladoLigado } from './mister-pin-falado';
 import { IaEmpresaService } from '../ia/ia-empresa.service';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
@@ -585,9 +586,10 @@ export class MisterPropostasService implements OnModuleInit {
            and v.ligado_em is not null and v.telefone is not null and ${pessoaVale()}`),
     );
     if (!v) return 'quem autorizou não fala mais com o Mister. Nada foi feito.';
-    // O gerente decide só o que é dele (a ação, o plano, o pedido, a tarefa, a sessão, o PIN falado); o resto é do presidente.
-    // Corrigir o código fiscal e mandar ao contador são só do presidente (FR-3).
+    // O gerente decide só o que é dele (a ação, o plano, o pedido, a tarefa, a sessão, o PIN falado); o resto é do presidente —
+    // e a resposta à SEFAZ e as do fiscal (corrigir o código e mandar ao contador, FR-3) também, mesmo sendo ações.
     const doGerente =
+      !ehAcaoDaNota(p.procedimento) &&
       !ehAcaoFiscal(p.procedimento) &&
       (ehAcaoDoMister(p.procedimento) ||
         ([PROCEDIMENTO_DO_PLANO, PROCEDIMENTO_DO_PEDIDO, PROCEDIMENTO_DA_TAREFA, ...PROCEDIMENTOS_DA_ESCALA] as readonly string[]).includes(p.procedimento) ||
@@ -895,9 +897,12 @@ export class MisterPropostasService implements OnModuleInit {
              where tenant_id = ${p.tenantId}::uuid and colaborador_id = ${p.autorizadaPor}::uuid and ligado_em is not null and telefone is not null`),
         )
       : [];
-    const fixo = textoDoDesfecho(feita, resultado, horaNoFuso(new Date(fechou.concluidaEm)));
-    // O do fiscal vai como está: ele leva o nome do produto, que vem do cadastro e não vai à IA que reescreve.
-    if (quem?.telefone) await this.falar(quem.telefone, ehAcaoFiscal(p.procedimento) ? fixo : await this.escreverDesfecho(p, fixo));
+    if (quem?.telefone) {
+      const fixo = textoDoDesfecho(feita, resultado, horaNoFuso(new Date(fechou.concluidaEm)));
+      // A resposta à SEFAZ e as do fiscal saem sempre com a frase do Regem: elas trazem o nome que o fornecedor escreveu na nota ou o do
+      // produto no cadastro, e esse texto não vai à IA que reescreve.
+      await this.falar(quem.telefone, ehAcaoDaNota(p.procedimento) || ehAcaoFiscal(p.procedimento) ? fixo : await this.escreverDesfecho(p, fixo));
+    }
     // C6b: a ação era um pedido do gerente — ele recebe o desfecho também.
     await this.avisarQuemPediu(p.tenantId, p.parametros, (nome) => (feita ? TEXTOS_DO_PEDIDO.presidenteFez(nome, resultado) : TEXTOS_DO_PEDIDO.presidenteNaoDeu(nome, resultado)), p.autorizadaPor);
     return situacao;
@@ -1096,6 +1101,8 @@ export class MisterPropostasService implements OnModuleInit {
     // C4 Onda 1: a tarefa de PIN pelo mapa mostra o "Vou fazer" montado pelo Regem.
     if (p.procedimento === PROCEDIMENTO_DA_TAREFA && p.parametros?.resumo) apresentacao = apresentacaoDaTarefa(p.parametros);
     if (p.procedimento === PROCEDIMENTO_DE_PUBLICAR) apresentacao = apresentacaoDaEscala(p.parametros ?? {});
+    // Notas de compra (N3): as notas e o motivo como a mensagem mostrou (guardados na proposta, nunca relidos de fora).
+    apresentacao = apresentacaoDaNota(p) ?? apresentacao;
     return apresentacao;
   }
 
@@ -1449,6 +1456,7 @@ export class MisterPropostasService implements OnModuleInit {
     // D-AG-63: o áudio com números demais ou de menos para o PIN desta pessoa não é um PIN errado: não gasta a tentativa.
     const porOnde = porDoPin(p.procedimento, 'voz');
     const qual = await pinDaPagina(this.db, tenantId, colaboradorId, porOnde);
+    // A resposta à SEFAZ e a correção fiscal, sem o PIN de aprovação criado: o do dia a dia, falado, não responde.
     if (qual.tipo === 'criar') return { r: 'sem_proposta' };
     if (qual.tipo === 'aprovacao' ? !ehPinDeAprovacao(pin) : !ehPinValido(pin)) return { r: 'outro_tamanho' };
     const [nivel] = linhas(
@@ -1560,12 +1568,16 @@ export class MisterPropostasService implements OnModuleInit {
 /** Os procedimentos de PIN que o gerente autoriza, com o PIN dele: a sessão e as ações de PIN que ele mesmo pediu. */
 // C4 Onda 1: a tarefa de PIN pelo mapa (o gerente pode pedir; a API confere o perfil dele de novo na escrita).
 // E5: publicar a escala, com o PIN do gerente (EC-8), só na loja dele — a execução confere a loja de novo.
-// Fiscal do restaurante: corrigir o código é só do presidente.
+// A resposta a uma nota de compra à SEFAZ (NS-5) e a correção do código fiscal (FR-3) são só do presidente, mesmo sendo ações de PIN.
 const PROCEDIMENTOS_DO_GERENTE: readonly string[] = [
-  'abrir_sessao', 'ligar_pin_falado', PROCEDIMENTO_DA_TAREFA, PROCEDIMENTO_DE_PUBLICAR, ...ACOES_DE_PIN.filter((a) => !ehAcaoFiscal(a)),
+  'abrir_sessao', 'ligar_pin_falado', PROCEDIMENTO_DA_TAREFA, PROCEDIMENTO_DE_PUBLICAR, ...ACOES_DE_PIN.filter((a) => !ehAcaoDaNota(a) && !ehAcaoFiscal(a)),
 ];
-/** Corrigir o código fiscal pede sempre o PIN de APROVAÇÃO, como na tela: o do dia a dia não vale nem pelo link nem pela voz (V169). */
-const porDoPin = (procedimento: string, por: PorOndeConfirma): PorOndeConfirma => (ehAcaoFiscal(procedimento) ? 'tela' : por);
+
+/**
+ * A resposta à SEFAZ e a correção do código fiscal saem só com o PIN de APROVAÇÃO, em qualquer lugar em que a pessoa confirme (NS-2 e
+ * V169; a mesma régua das telas delas): no link e na voz, quem ainda não criou o dele não passa com o do dia a dia.
+ */
+const porDoPin = (procedimento: string, por: PorOndeConfirma): PorOndeConfirma => (ehAcaoDaNota(procedimento) || ehAcaoFiscal(procedimento) ? 'tela' : por);
 /** ERR-644: a autorização que ficou parada (reinício, deploy) além disto não executa — a pessoa pede de novo. */
 const EXECUCAO_PARADA_MAX_MIN = 10;
 /** MIS-D-05 (ERR-655): a execução parada há mais que isto (acima dos 10 min da régua e de qualquer chamada normal) fecha como "não deu". */

@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>99 de mentira (testes da ponte)</title>
+<!--
+  A 99 DE MENTIRA dos testes da ponte: a lista de pedidos, a busca, o resumo com o botão do chat (que só abre com clique de
+  MOUSE de verdade, como no portal) e a gaveta da conversa, com as classes que os roteiros procuram. Nomes e números inventados.
+    ?caixa=pesquisa   a pesquisa de opinião da versão nova na frente do botão do chat (`.new-version-feedback-dialog`)
+    ?caixa=aviso      uma caixa de aviso com um botão só ("Entendi")
+    ?caixa=abrirloja  uma caixa com um botão só que MUDA a loja ("Abrir a loja")
+    ?caixa=decisao    uma caixa com duas escolhas ("Recusar" / "Aceitar") e o X
+    ?caixa=formulario  uma caixa que alguém abriu, com um campo e um "OK"
+    ?caixa=semx        a pesquisa de opinião sem o X, só com "Agora não" e "Enviar opinião"
+    ?caixa=notificacao  a notificação "verifique sua conexão" (`.pb-notification`)
+-->
+<style>
+  body { font: 14px sans-serif; margin: 0; }
+  .order-container { display: flex; }
+  .order-list { width: 420px; padding: 8px; }
+  main.order-container__detail { flex: 1; padding: 8px; }
+  .receiver-info__chat-action { display: inline-block; width: 40px; height: 40px; background: #fc0; }
+  .pb-message-box__wrapper, .pb-dialog__wrapper { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; }
+  .pb-message-box, .pb-dialog { background: #fff; padding: 16px; width: 360px; }
+  .pb-notification { position: fixed; top: 0; right: 0; left: 420px; height: 300px; background: #eee; }
+  .pb-drawer__container { position: fixed; inset: 0; pointer-events: none; }
+  .pb-drawer.rtl { position: absolute; top: 0; right: 0; bottom: 0; width: 420px; background: #fff; pointer-events: auto; }
+  .im-chat-items-icon-back { display: inline-block; width: 24px; height: 24px; background: #999; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<nav><span class="order-primary-tabs"><span class="order-primary-tabs__item order-primary-tabs__item--active">Preparando (1)</span> <span class="order-primary-tabs__item">Entregando (0)</span></span></nav>
+<div class="order-container">
+  <section class="order-list">
+    <div class="order-search-bar"><input placeholder="Nº pedido/índice do pedido"></div>
+    <div class="order-search-empty" hidden>Nenhum pedido encontrado</div>
+    <div class="order-card-item" hidden><span class="order-card-item__num"></span> Cliente Exemplo</div>
+  </section>
+  <main class="order-container__detail">
+    <div class="resumo" hidden>
+      <span class="index-number"></span> Cliente Exemplo <span class="receiver-info__chat-action"></span>
+      <footer><button class="pb-button pb-button--primary im-chat-window-edit-btn">Cheguei</button></footer>
+    </div>
+  </main>
+</div>
+<div class="pb-drawer__container" hidden><div class="pb-drawer rtl">
+  <div class="im-chat-items-container"><span class="im-chat-items-icon-back"></span> <span class="im-order-id"></span></div>
+  <textarea class="im-chat-window-edit-content" maxlength="500"></textarea>
+  <button class="im-chat-window-edit-btn is-disabled" disabled>Enviar</button>
+</div></div>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const $ = (s) => document.querySelector(s);
+  const PEDIDOS = ['900003', '900004'];
+  window.__prova = { enviadas: [], cheguei: 0, apertou: [] };
+  const busca = $('.order-search-bar input');
+  const mostrar = (numero) => {
+    const achou = PEDIDOS.includes(numero);
+    $('.order-search-empty').hidden = !numero || achou;
+    for (const s of ['.order-card-item', '.resumo']) $(s).hidden = !achou;
+    if (achou) for (const s of ['.order-card-item__num', '.index-number']) $(s).textContent = `#${numero}`;
+  };
+  busca.addEventListener('keydown', (e) => e.key === 'Enter' && setTimeout(() => mostrar(busca.value), 60));
+  // o balão do chat só abre com clique de mouse de verdade (o `click()` do roteiro não abre)
+  $('.receiver-info__chat-action').addEventListener('click', (e) => {
+    if (!e.isTrusted) return;
+    setTimeout(() => {
+      $('.im-order-id').textContent = $('.index-number').textContent;
+      const g = $('.pb-drawer__container');
+      g.hidden = false;
+      g.classList.add('pb-drawer__open');
+    }, 40);
+  });
+  const campo = $('.im-chat-window-edit-content');
+  const enviar = $('.pb-drawer .im-chat-window-edit-btn');
+  const ligar = () => { enviar.disabled = campo.value.trim() === ''; enviar.classList.toggle('is-disabled', enviar.disabled); };
+  campo.addEventListener('input', ligar);
+  enviar.addEventListener('click', () => { window.__prova.enviadas.push({ numero: $('.im-order-id').textContent, texto: campo.value }); campo.value = ''; ligar(); });
+  $('.resumo footer button').addEventListener('click', () => window.__prova.cheguei++);
+  $('.im-chat-items-icon-back').addEventListener('click', () => { const g = $('.pb-drawer__container'); g.hidden = true; g.classList.remove('pb-drawer__open'); });
+
+  // ---- o que aparece na frente ----
+  const botao = (texto, classe = 'pb-button') => {
+    const b = document.createElement('button');
+    b.className = classe;
+    if (texto) b.textContent = texto;
+    return b;
+  };
+  const caixa = (classe, peca, titulo, mensagem, escolhas, comX) => {
+    const fora = document.createElement('div');
+    fora.className = classe;
+    const dentro = document.createElement('div');
+    dentro.className = peca;
+    const topo = document.createElement('div');
+    topo.className = `${peca}__header`;
+    topo.innerHTML = `<div class="${peca}__title"><span></span></div>`;
+    topo.querySelector('span').textContent = titulo;
+    const sair = (como) => { window.__prova.apertou.push(como); fora.remove(); };
+    if (comX) {
+      const x = botao('', `${peca}__headerbtn`);
+      x.setAttribute('aria-label', 'Close');
+      x.innerHTML = '<i style="display:inline-block;width:12px;height:12px"></i>';
+      x.addEventListener('click', () => sair('x'));
+      topo.append(x);
+    }
+    const corpo = document.createElement('div');
+    corpo.className = `${peca}__content`;
+    corpo.textContent = mensagem;
+    const pe = document.createElement('div');
+    pe.className = `${peca}__btns`;
+    // o portal guarda o "Cancelar" escondido na caixa de um botão só
+    const escondido = botao('Cancelar');
+    escondido.style.display = 'none';
+    if (escolhas.length === 1) pe.append(escondido);
+    for (const e of escolhas) { const b = botao(e); b.addEventListener('click', () => sair(e)); pe.append(b); }
+    dentro.append(topo, corpo, pe);
+    fora.append(dentro);
+    document.body.append(fora);
+  };
+  const tipo = q.get('caixa');
+  if (tipo === 'pesquisa') caixa('pb-dialog__wrapper new-version-feedback-dialog is-br', 'pb-dialog', 'O que achou da nova versão?', 'Sua opinião ajuda.', ['Enviar opinião'], true);
+  if (tipo === 'aviso') caixa('pb-message-box__wrapper', 'pb-message-box', 'Aviso 2026', 'O pedido de Cliente Exemplo mudou.', ['Entendi'], false);
+  if (tipo === 'abrirloja') caixa('pb-message-box__wrapper', 'pb-message-box', 'Loja fechada', 'Sua loja está fechada.', ['Abrir a loja'], false);
+  if (tipo === 'decisao') caixa('pb-message-box__wrapper', 'pb-message-box', 'Pedido 900003', 'Cliente Exemplo pediu o cancelamento.', ['Recusar', 'Aceitar'], true);
+  if (tipo === 'semx') caixa('pb-dialog__wrapper new-version-feedback-dialog is-br', 'pb-dialog', 'O que achou da nova versão?', 'Sua opinião ajuda.', ['Agora não', 'Enviar opinião'], false);
+  if (tipo === 'formulario') {
+    caixa('pb-dialog__wrapper', 'pb-dialog', 'Horário da loja', '', ['OK'], true);
+    const campo = document.createElement('input');
+    campo.value = '19:00';
+    document.querySelector('.pb-dialog__content').append(campo);
+  }
+  if (tipo === 'notificacao') {
+    const n = document.createElement('div');
+    n.className = 'pb-notification right';
+    const f = document.createElement('div');
+    f.className = 'pb-notification__closeBtn';
+    f.textContent = 'x';
+    f.addEventListener('click', () => { window.__prova.apertou.push('notificacao'); n.remove(); });
+    n.append('Verifique sua conexão de internet', f);
+    document.body.append(n);
+  }
+})();
+</script>
+</body>
+</html>

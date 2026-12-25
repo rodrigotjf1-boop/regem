@@ -38,4 +38,12 @@ describe('o chat da 99 que não abre', () => {
     const tela = readFileSync(join(raiz, 'frontend/src/lib/ponte-do-chat.ts'), 'utf8');
     for (const frase of [ERRO_CHAT_INDISPONIVEL, ERRO_CHAT_FORA_30_MIN, ERRO_A_LOJA_JA_FALOU]) expect(tela).toContain(`'${frase}'`);
   });
+
+  it('a janela da 99 na frente do chat (ERR-1942): a tela manda ao item do menu com o nome que ele tem no programa', () => {
+    const tela = readFileSync(join(raiz, 'frontend/src/lib/ponte-do-chat.ts'), 'utf8');
+    const frase = /COMO_FECHAR_A_JANELA_DA_99 = '([^']+)'/.exec(tela)?.[1] ?? '';
+    const item = /› ([^›,]+), e feche/.exec(frase)?.[1] ?? '';
+    expect(item).toBe('Abrir a 99 (conta principal)');
+    expect(readFileSync(join(raiz, 'ponte-chat/src/main.js'), 'utf8')).toContain(`{ label: '${item}', click: () => abrir99()`);
+  });
 });

@@ -69,10 +69,15 @@ descrever('o total da venda é um número só (Postgres)', () => {
     caixa = await equip('pdv', 'Caixa');
     salao = await equip('salao', 'Salão', caixa);
     totem = await equip('totem', 'Totem');
+    await q(
+      `insert into equipamento (tenant_id, unidade_id, tipo, nome, token, ativo, conexao, host, faz_cupom)
+       values ($1, $2, 'impressora', 'Caixa de teste', $3, true, 'rede', '10.0.0.21', true)`,
+      [T, loja, randomUUID()],
+    );
     await financeiro.abrirSessao(T, ator, { terminalId: caixa, valorAbertura: 0 });
   });
   afterAll(async () => {
-    for (const t of ['producao_pedido', 'acerto_subpdv', 'comanda_pagamento', 'comanda_item_complemento', 'comanda_item', 'lancamento_caixa',
+    for (const t of ['impressao_job', 'producao_pedido', 'acerto_subpdv', 'comanda_pagamento', 'comanda_item_complemento', 'comanda_item', 'lancamento_caixa',
       'movimento_estoque', 'comanda', 'caixa_sessao', 'equipamento', 'produto', 'colaborador', 'funcao', 'unidade'])
       await q(`delete from ${t} where tenant_id = $1`, [T]).catch(() => undefined);
     await q(`delete from empresa where id = $1`, [T]).catch(() => undefined);
@@ -109,6 +114,43 @@ descrever('o total da venda é um número só (Postgres)', () => {
     await vendas.fecharComanda(T, ator, P, c.id, { forma: 'dinheiro' }, caixa);
     expect((await comandaDe(c.id)).total).toBe('10.00');
     expect(await entradasDe(c.id)).toEqual(['10.00']);
+  });
+
+  // A TAXA DE SERVIÇO NO PAPEL (24/12/2026): a via do cliente somava os 10% calada — "Subtotal" e "TOTAL" com o mesmo número.
+  describe('a via do cliente mostra a taxa de serviço à parte e diz que é opcional', () => {
+    /** As linhas de valor do papel gravado na fila, sem as marcas de estilo da térmica. */
+    const valoresDoPapel = async (comandaId: string) => {
+      const vias = await q(`select conteudo from impressao_job where comanda_id = $1 and via = 'cliente' order by criado_em`, [comandaId]);
+      return vias.map((v) =>
+        String(v.conteudo)
+          .split('\n')
+          .map((l) => l.replace(/^@[A-Z0-9]+ /, '').replace(/\u00a0/g, ' '))
+          .filter((l) => /^(Subtotal|Taxa|TOTAL)/.test(l)),
+      );
+    };
+    const COM_TAXA = ['Subtotal: R$ 10,95', 'Taxa de servico 10% (opcional): R$ 1,10', 'TOTAL: R$ 12,05'];
+
+    it('balcão, reimpressão e o cupom aberto na tela', async () => {
+      const r: any = await vendas.vendaBalcao(T, ator, P, { itens: [{ produtoId: lanche, quantidade: 1 }], taxaServicoPct: 10, forma: 'dinheiro', unidadeId: loja } as any, caixa);
+      expect(await valoresDoPapel(r.comandaId)).toEqual([COM_TAXA]);
+      await vendas.reimprimirCupom(T, ator, r.comandaId, null);
+      expect(await valoresDoPapel(r.comandaId)).toEqual([COM_TAXA, COM_TAXA]);
+      const cupom: any = await vendas.getCupom(T, r.comandaId);
+      expect(cupom.taxaNaVia).toMatchObject({ pct: 10, subtotal: 10.95, valor: 1.1 });
+    });
+
+    it('a comanda da mesa fechada com a taxa', async () => {
+      const c: any = await vendas.abrirComanda(T, ator, { unidadeId: loja });
+      await vendas.adicionarItem(T, ator, c.id, { produtoId: lanche, quantidade: 1 }, caixa);
+      await vendas.fecharComanda(T, ator, P, c.id, { forma: 'dinheiro', taxaServicoPct: 10 }, caixa);
+      expect(await valoresDoPapel(c.id)).toEqual([COM_TAXA]);
+    });
+
+    it('sem a taxa, o papel é o de sempre', async () => {
+      const r: any = await vendas.vendaBalcao(T, ator, P, { itens: [{ produtoId: lanche, quantidade: 1 }], forma: 'dinheiro', unidadeId: loja } as any, caixa);
+      expect(await valoresDoPapel(r.comandaId)).toEqual([['Subtotal: R$ 10,95', 'TOTAL: R$ 10,95']]);
+      expect(((await vendas.getCupom(T, r.comandaId)) as any).taxaNaVia).toBeNull();
+    });
   });
 
   const venderNoTotem = (itens: any[], pagamentos: any[], extra: any = {}) =>

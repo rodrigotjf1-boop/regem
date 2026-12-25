@@ -58,6 +58,8 @@ export const PRODUTOS_DA_LOJA: readonly ProdutoDaLoja[] = [
   { chave: 'batata', codigo: 'AV-BT', nome: 'Batata', categoria: 'Acompanhamentos', preco: 12, cozinha: true, descricao: 'Porção de batata frita, 300 g.' },
   { chave: 'coca', codigo: 'AV-CC', nome: 'Coca lata', categoria: 'Bebidas', preco: 6, cozinha: false, descricao: 'Lata de 350 ml.' },
   { chave: 'guarana', codigo: 'AV-GL', nome: 'Guaraná lata', categoria: 'Bebidas', preco: 6, cozinha: false, descricao: 'Lata de 350 ml.' },
+  // B19 (ERR-1896, a noite de 22/12/2026): a escolha obrigatória com UMA opção ("Molho", só o da casa) entra sozinha.
+  { chave: 'cachorro', codigo: 'AV-CQ', nome: 'Cachorro-quente', categoria: 'Lanches', preco: 16.9, cozinha: true, descricao: 'Pão, duas salsichas, purê de batata, milho, batata palha e o molho da casa.' },
 ];
 export const BAIRROS_DA_LOJA = [
   { nome: 'Centro', taxa: 5 },
@@ -147,10 +149,12 @@ export async function garantirEmpresaDeAvaliacao(db: DrizzleDB): Promise<void> {
         values (${idDoProduto(p.chave)}::uuid, ${t}::uuid, ${p.codigo}, ${p.nome}, ${id('categoria', p.categoria)}::uuid, ${p.preco.toFixed(2)}::numeric,
                 ${p.cozinha}, false, true, ${p.descricao})
         on conflict (id) do nothing`);
-    // Os grupos de opções: o refri OBRIGATÓRIO do trio (B3) e os adicionais do X-Bacon (B2).
+    // Os grupos de opções: o refri OBRIGATÓRIO do trio (B3), os adicionais do X-Bacon (B2) e o molho OBRIGATÓRIO com uma opção só
+    // do Cachorro-quente (B19 — a opção única entra sozinha, ERR-1896).
     const grupos = [
       { chave: 'trio-refri', produto: 'trio', nome: 'Escolha o refrigerante', min: 1, max: 1, obrigatorio: true, opcoes: [['Coca lata', 0], ['Guaraná lata', 0]] },
       { chave: 'xbacon-adicionais', produto: 'x-bacon', nome: 'Adicionais', min: 0, max: 3, obrigatorio: false, opcoes: [['Bacon extra', 4], ['Cheddar', 3]] },
+      { chave: 'cachorro-molho', produto: 'cachorro', nome: 'Molho', min: 1, max: 1, obrigatorio: true, opcoes: [['Molho da casa', 0]] },
     ] as const;
     for (const g of grupos) {
       await tx.execute(sql`

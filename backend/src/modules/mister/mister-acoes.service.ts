@@ -120,6 +120,8 @@ import { BOTOES_DO_CONTADOR, TEXTOS_DO_FISCAL_NO_MISTER, ehAcaoFiscal, type Para
 import { MisterFiscalService } from './mister-fiscal.service';
 import { BOTOES_DO_PAPEL, TEXTOS_DO_VENCIMENTO, ehAcaoDoPapel, type ParametrosDoPapel } from './mister-acoes-vencimentos';
 import { MisterVencimentosService } from './mister-vencimentos.service';
+import { TEXTOS_DA_NOTA_NO_MISTER, ehAcaoDaNota, type ParametrosDaNota } from './mister-acoes-notas-compra';
+import { MisterNotasCompraService } from './mister-notas-compra.service';
 import { GraphImagemService } from '../graph/graph-imagem.service';
 import { EstoqueService } from '../estoque/estoque.service';
 import { FinanceiroService } from '../financeiro/financeiro.service';
@@ -216,6 +218,8 @@ export class MisterAcoesService implements OnModuleInit {
     @Optional() private readonly travas?: MisterTravasService, // o teto contra enxurrada (mig 592)
     // Vencimentos, fase V2: guardar o papel da foto e o "Estou resolvendo" pelo MESMO serviço da tela.
     @Optional() private readonly papeis?: MisterVencimentosService,
+    // Notas de compra, fase N3: responder à SEFAZ (só o presidente, com o PIN) pelo MESMO serviço da tela.
+    @Optional() private readonly notas?: MisterNotasCompraService,
     // Fiscal do restaurante, fase FR4: corrigir e mandar ao contador pelos MESMOS serviços da tela.
     @Optional() private readonly fiscal?: MisterFiscalService,
   ) {}
@@ -235,6 +239,15 @@ export class MisterAcoesService implements OnModuleInit {
     try {
       const pronta = await this.preparar(e, en, loja);
       if ('erro' in pronta) {
+        // Notas de compra (N3): o gerente não responde à SEFAZ — o Mister diz que é do presidente e oferece avisá-lo de que a nota
+        // está pronta ("Pode avisar" / "Deixa"). Não passa pelo pedido ao presidente (C6b): a resposta continua sendo dele, com o PIN.
+        if (pronta.motivo?.motivo === 'perfil' && e.nivel === 'gerente' && ehAcaoDaNota(en.acao) && this.notas) {
+          const oferta = await this.notas.ofertaAoGerente(e, en, loja).catch((err: any) => {
+            this.logger.warn(`o aviso ao presidente da nota não foi oferecido — ${String(err?.message ?? err).slice(0, 200)}`);
+            return null;
+          });
+          return { ...(pronta.motivo ? comMotivo(pronta.erro, pronta.motivo) : recusa(pronta.erro)), ...(oferta ? { mensagens: [oferta] } : {}) };
+        }
         // Fiscal do restaurante (FR4): o gerente pediu a correção. Quem corrige é o presidente, e a oferta é a da tela ("Pedir ao
         // presidente", com o produto e o que falta), não o pedido da ação inteira (C6b).
         if (pronta.motivo?.motivo === 'perfil' && e.nivel === 'gerente' && ehAcaoFiscal(en.acao)) {
@@ -589,6 +602,17 @@ export class MisterAcoesService implements OnModuleInit {
         // nome no "Estou resolvendo". A régua do que cada um vê (VD-2) é a do serviço da tela.
         if (!this.papeis) return recusa('Os vencimentos ainda não estão disponíveis neste servidor.');
         const r = await this.papeis.preparar(e, c.parametros as ParametrosDoPapel, loja, origemDe(en.__origem).falas);
+        if ('erro' in r) return recusa(r.erro);
+        Object.assign(parametros, r.parametros);
+        resumo = r.resumo;
+        alvo = r.alvo;
+        unidadeId = r.unidadeId;
+      }
+      if (ehAcaoDaNota(c.parametros.acao)) {
+        // Notas de compra (N3): a nota pelo número, entre as que ainda pedem resposta (a régua da tela); confirmar só a que bateu;
+        // o motivo do "Não conheço" é o que a PESSOA disse (V132). Quem responde à SEFAZ é o serviço da tela, com esta proposta.
+        if (!this.notas) return recusa(TEXTOS_DA_NOTA_NO_MISTER.indisponivel);
+        const r = await this.notas.preparar(e, c.parametros as ParametrosDaNota, loja, origemDe(en.__origem).falas);
         if ('erro' in r) return recusa(r.erro);
         Object.assign(parametros, r.parametros);
         resumo = r.resumo;
@@ -2655,7 +2679,7 @@ export class MisterAcoesService implements OnModuleInit {
     if (def.soPresidente && (!e || e.nivel !== 'presidente' || e.presa)) return { feita: false, texto: 'só o presidente da empresa guarda esse dado. Nada foi gravado.' };
     if (ehAcaoFiscal(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: 'corrigir os códigos fiscais e mandar ao contador é só do presidente. Nada foi feito.' };
     if (!e || !podeFazer(e, def)) {
-      const a = def.id === 'mudar_horario' ? 'às configurações da loja' : def.id === 'pagar_conta' ? 'ao Financeiro' : def.pedeVerValores ? 'à mudança de preço' : def.permissao === 'meu_dia' ? 'às Tarefas' : def.permissao === 'loja' ? 'ao cadastro dos produtos' : def.permissao === 'estoque' ? 'ao lançamento do estoque' : def.permissao === 'vencimentos' ? 'a Vencimentos' : 'ao Delivery';
+      const a = def.id === 'mudar_horario' ? 'às configurações da loja' : def.id === 'pagar_conta' ? 'ao Financeiro' : def.pedeVerValores ? 'à mudança de preço' : def.permissao === 'meu_dia' ? 'às Tarefas' : def.permissao === 'loja' ? 'ao cadastro dos produtos' : def.permissao === 'estoque' ? 'ao lançamento do estoque' : def.permissao === 'vencimentos' ? 'a Vencimentos' : def.permissao === 'notas_compra' ? 'à resposta à SEFAZ (é só do presidente)' : 'ao Delivery';
       return { feita: false, texto: `o seu perfil não dá mais acesso ${a}. Nada foi feito.` };
     }
     // Rodada 7, MIS-D-09 (ERR-655): a LOJA também é conferida de novo. O gerente que mudou de loja (ou ficou sem loja) entre a
@@ -2688,6 +2712,11 @@ export class MisterAcoesService implements OnModuleInit {
     if (ehAcaoDoPapel(parametros.acao)) {
       if (!this.papeis) return { feita: false, texto: 'os vencimentos não estão disponíveis agora. Nada foi feito.' };
       return this.papeis.executar(p, e);
+    }
+    // Notas de compra (N3): a resposta à SEFAZ pelo MESMO serviço da tela, que confere de novo a proposta autorizada e a versão.
+    if (ehAcaoDaNota(parametros.acao)) {
+      if (!this.notas) return { feita: false, texto: 'as notas de compra não estão disponíveis agora. Nada foi enviado à SEFAZ.' };
+      return this.notas.executar(p, e);
     }
     if (ehCadastro(parametros.acao)) return this.aplicarCadastro(p, parametros as any, e, quem);
     if (ehDaLoja(parametros.acao)) return this.aplicarDaLoja(p, parametros as any, e, quem);

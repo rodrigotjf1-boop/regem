@@ -1,4 +1,5 @@
 import { ACOES, type AcaoDoMister, ehAcaoDoMister, ehDadoInformado } from './mister-acoes';
+import { ehAcaoDaNota } from './mister-acoes-notas-compra';
 import { ehAcaoFiscal } from './mister-acoes-fiscal';
 import { botoesDaProposta } from './mister-procedimentos';
 
@@ -62,6 +63,8 @@ export function lerPassos(bruto: unknown): { passos: Record<string, unknown>[] }
     if (ehDadoInformado(passo.acao)) return { erro: `Passo ${i + 1}: saldo, folha e custo de campanha vão num pedido à parte, com o botão "Guardar". Proponha os outros passos sem ele.` };
     // Vencimentos (fase V2): o papel da foto tem pergunta própria ("Guardar" e "Corrigir a data"), conferida com o papel na mão.
     if (passo.acao === 'guardar_papel') return { erro: `Passo ${i + 1}: o papel da foto vai num pedido à parte, com o botão "Guardar". Proponha os outros passos sem ele.` };
+    // Notas de compra (N3): a resposta à SEFAZ não tem volta, e a página do PIN mostra a nota e o que acontece depois dela.
+    if (ehAcaoDaNota(passo.acao)) return { erro: `Passo ${i + 1}: responder à SEFAZ vai num pedido à parte, com o PIN de aprovação. Proponha os outros passos sem ele.` };
     // Fiscal do restaurante (FR4): a mensagem mostra os códigos, ou o texto ao contador, antes do PIN ou do toque.
     if (ehAcaoFiscal(passo.acao)) return { erro: `Passo ${i + 1}: o fiscal vai num pedido à parte, com a confirmação dele. Proponha os outros passos sem ele.` };
     // A loja é uma só para o plano inteiro: um passo não escolhe outra.

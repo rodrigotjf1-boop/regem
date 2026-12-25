@@ -70,6 +70,7 @@ import { MisterDecisaoService } from './mister-decisao.service';
 import { MisterGuardadosService } from './mister-guardados.service';
 import { MisterMeusAvisosService } from './mister-meus-avisos.service';
 import { MisterVencimentosService } from './mister-vencimentos.service';
+import { MisterNotasCompraService } from './mister-notas-compra.service';
 import { MisterFiscalAvisosService } from './mister-fiscal-avisos.service';
 import { MisterFiscalService } from './mister-fiscal.service';
 import { VencimentosModule } from '../vencimentos/vencimentos.module';
@@ -195,6 +196,9 @@ import { MisterModule } from './mister.module';
     MisterPedidoPlanoService,
     // Vencimentos, fase V2: o papel da foto (a proposta "Guardar"), os botões do aviso do último dia seguro e a consulta.
     MisterVencimentosService,
+    // Notas de compra pela SEFAZ, fase N3: a consulta, as duas ações com o PIN (confirmar e "não conheço") e os botões dos avisos.
+    // O serviço da tela é achado na hora pelo ModuleRef (o módulo das notas é só da nuvem — ERR-321).
+    MisterNotasCompraService,
     // Fiscal do restaurante, fase FR4: a consulta, as três ações com os botões, e os avisos. Os dois acham a conferência na hora
     // (`ModuleRef`): o módulo dela é só da nuvem e não entra aqui.
     MisterFiscalService,

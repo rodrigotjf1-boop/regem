@@ -6,7 +6,9 @@
 > **v1** (11/10/2026): o catálogo e as fichas. **v2** (11/10/2026): a fila de produção (§6) — só
 > acrescenta; nada da v1 mudou. **v2.1** (21/10/2026): §6 — na loja em estações, um pedido por KDS
 > (mesmo `numero`) e, entre KDS, o `status` volta a `recebido`; os campos não mudaram. **03/12/2026**: §6 — o pedido numa
-> etapa que a loja desligou anda para a próxima ligada (antes ficava preso); os campos não mudaram.
+> etapa que a loja desligou anda para a próxima ligada (antes ficava preso); os campos não mudaram. **v2.2** (23/12/2026):
+> §6 — por qual KDS cada pedido passou e quando (`kds`, `kds_id` e `passagens`, com o lado da tela dividida) — só
+> acrescenta.
 
 O Farol confere, pela câmera da bancada, se o lanche foi montado como a ficha manda. Para isso ele
 precisa saber **o que a loja vende, do que cada produto é feito e o que a cozinha tem para fazer
@@ -225,6 +227,10 @@ A fila da cozinha da loja do token — o que o KDS mostra, sem o histórico.
   "atualizado": true,
   "gerado_em": "2026-10-11T12:40:05.000Z",
   "loja_id": "l1…",
+  "kds": [
+    { "id": "k2…", "nome": "Despacho", "ativo": true, "canal": "balcao", "vai_para": null },
+    { "id": "k1…", "nome": "Montagem", "ativo": true, "canal": "balcao", "vai_para": "k2…" }
+  ],
   "pedidos": [
     {
       "id": "pp1…",
@@ -241,6 +247,10 @@ A fila da cozinha da loja do token — o que o KDS mostra, sem o histórico.
       "pronto_em": null,
       "entregue_em": null,
       "cancelado_em": null,
+      "kds_id": "k2…",
+      "passagens": [
+        { "kds_id": "k1…", "pronto_em": "2026-10-11T12:38:10.000Z", "lado": "impar", "forcado": false }
+      ],
       "itens": [
         {
           "id": "ppi1…",
@@ -355,6 +365,29 @@ A fila da cozinha da loja do token — o que o KDS mostra, sem o histórico.
   quando divide, nasce um pedido novo com o mesmo `numero`; o item que passou a outro pedido aparece `removido: true` no de
   antes, e o que o canal novo não tem em KDS sai do retrato (vai ao papel). Quem soma os pedidos de uma venda agrupa pelo
   `numero` e não conta o `cancelado` como cancelamento de comida. O formato do retrato não muda.
+- **Por onde o pedido passou** (desde 23/12/2026; pedido do dono: a câmera filma **uma** bancada, e quem confere por ela
+  precisa saber quais pedidos foram feitos ali). Três campos novos; nada do que já existia mudou:
+  - `kds`: os KDS de produção e de despacho da loja (os da rede, sem loja, também), com o nome que a loja deu. O desligado
+    vem com `ativo: false`, porque um pedido da janela pode ter passado por ele. A tela só de avisos e a só de senhas não vêm.
+    De cada um: `canal`, os pedidos que ele recebe (`delivery` = os de `origem` "delivery"; `balcao` = todos os outros, com a
+    retirada; `null` = os dois), e `vai_para`, o KDS para onde o pedido segue quando fica pronto ali (`null` = termina ali; o
+    KDS desligado no meio do caminho já vem pulado).
+  - `pedidos[].kds_id`: o KDS em que o pedido está agora (ou em que terminou). `null` = o pedido **não foi mandado a um KDS
+    só**: no canal que não separa a cozinha em estações, ele aparece em todos os KDS daquele canal, e o primeiro que tocar em
+    "Pronto" o termina. O Regem não grava qual foi. (Uma loja pode ter o balcão em estações e o delivery não: os pedidos da
+    entrega vêm todos com `null`.)
+  - `pedidos[].passagens`: os KDS que já ficaram para trás, na ordem, cada um com a hora do **"Pronto" daquele KDS**
+    (`pronto_em`). É a hora de quem montou: o `pronto_em` do pedido só chega no último KDS do caminho (com Montagem →
+    Despacho, é a do despacho, minutos depois). **O último KDS não aparece aqui** — a hora dele é o `pronto_em` do pedido.
+    Então, para saber quando o KDS X terminou o pedido, nesta ordem: a passagem com `kds_id` = X; o `pronto_em` do pedido, se o
+    `kds_id` dele for X; e, com o `kds_id` nulo, o `pronto_em` do pedido se X atende o canal dele e termina ali (`vai_para`
+    nulo) — aí é a melhor hora que existe, sem a certeza de que foi naquele KDS. O KDS que manda para outro sempre deixa
+    passagem: o pedido sem ela não ficou pronto nele.
+  - `passagens[].lado`: `par` ou `impar` quando a tela daquele KDS estava **dividida** em pares e ímpares no toque (a loja
+    divide quando mais gente monta: cada metade é uma bancada). `null` = a tela estava inteira, quem tocou foi outra parte do
+    sistema (ex.: "Finalizar todos"), ou o servidor da loja ainda não tem a versão que grava o lado (1.30.23). O pedido que
+    termina no próprio KDS, sem seguir para outro, não tem passagem, e por isso também não tem lado.
+  - `passagens[].forcado: true`: quem liberou foi o despacho, sem o "Pronto" do KDS. A hora não é a de quem montou.
 - `origem`: `balcao`, `mesa`, `comanda`, `delivery` ou `totem`. `canal`: de onde veio o pedido de
   fora ("iFood", "Cardápio", "Totem"…), ou `null`. `consumo`: `local`, `viagem` ou `null`.
 - `numero`: o número do pedido na fila da loja, no dia.

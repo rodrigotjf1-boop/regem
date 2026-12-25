@@ -3,6 +3,8 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
+import { ehAvisoDeNotaDeCompra } from './mister-avisos-notas-compra';
 import { conferenciaFiscalDisponivel } from '../fiscal-conferencia/fiscal-conferencia.comum';
 import { ehAvisoDoFiscal } from './mister-avisos-fiscal';
 import { ehAvisoObrigatorio } from './mister-travas';
@@ -107,8 +109,11 @@ export class MisterAvisosConfigService {
     const salvas = await this.salvas(tenantId);
     return {
       destinos: Object.entries(NOME_DO_DESTINO).map(([id, nome]) => ({ id, nome })),
-      // Os três do fiscal só aparecem com a conferência fiscal ligada (`FISCAL_CONFERENCIA`).
-      avisos: TIPOS_DE_AVISO.filter((t) => !ehAvisoDoFiscal(t.tipo) || conferenciaFiscalDisponivel()).map((t) => ({
+      // Notas de compra (N3) e fiscal do restaurante (FR4): os avisos de cada um só aparecem com a chave dele ligada (`NOTAS_SEFAZ` e
+      // `FISCAL_CONFERENCIA`).
+      avisos: TIPOS_DE_AVISO.filter(
+        (t) => (!ehAvisoDeNotaDeCompra(t.tipo) || notasSefazDisponivel()) && (!ehAvisoDoFiscal(t.tipo) || conferenciaFiscalDisponivel()),
+      ).map((t) => ({
         tipo: t.tipo,
         grupo: t.grupo,
         titulo: t.titulo,

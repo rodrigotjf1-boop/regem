@@ -6,13 +6,14 @@ import { Pool } from 'pg';
 import { rootCertificates } from 'node:tls';
 import * as schema from './schema';
 import { SUPABASE_CA } from './supabase-ca';
-import { PoolComEmpresa, empresaNoBanco } from './pool-com-empresa';
+import { PAPEL_DA_BARREIRA, PoolComEmpresa, conferirBarreira, empresaNoBanco } from './pool-com-empresa';
+import { caminhoLigado } from './tenant-context';
 
 export const DRIZZLE = Symbol('DRIZZLE');
 export type DrizzleDB = NodePgDatabase<typeof schema>;
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-// A separação por empresa dentro do banco (AG0, A18, E1; docs/rls-multitenant.md). Com `DATABASE_URL_RLS`, o db
+// A separação por empresa dentro do banco (AG0, A18, E1 e E3; docs/rls-multitenant.md). Com empresa em `RLS_EMPRESAS`, o db
 // injetado vira um PROXY: o pedido que está no caminho com a empresa (o `RlsInterceptor` pôs a empresa no contexto)
 // usa o db do papel sem bypass (`PoolComEmpresa`, uma transação curta por consulta); todo o resto (rotinas, console,
 // sync, webhooks, aparelhos, guardas) usa o db de sempre. Assim NENHUM serviço muda: `this.db.select()` vai pelo
@@ -81,15 +82,24 @@ export function resolverSsl(connStr?: string): SslOpt {
           );
         });
         const realDb = drizzle(pool, { schema });
-        // Sem `DATABASE_URL_RLS` (o padrão, e sempre no servidor da loja): o db de sempre, caminho idêntico ao de antes.
-        const urlRls = config.get<string>('DATABASE_URL_RLS')?.trim();
-        if (!urlRls) return realDb;
-        const sslRls = resolverSsl(urlRls);
-        const poolRls = new PoolComEmpresa({ connectionString: urlRls, ...(sslRls ? { ssl: sslRls } : {}) });
+        // Sem empresa em `RLS_EMPRESAS` (o padrão, e sempre no servidor da loja): o db de sempre, caminho idêntico ao de antes.
+        if (!caminhoLigado()) return realDb;
+        const poolRls = new PoolComEmpresa({ connectionString, ...(ssl ? { ssl } : {}) });
         poolRls.on('error', (err: any) => {
           new Logger('DrizzleModule').warn(`Pool com a empresa: conexão ociosa caiu (${err?.code ?? err?.message ?? err}) — descartada; app segue no ar.`);
         });
-        new Logger('DrizzleModule').log('Separação por empresa no banco: caminho pronto (vale para as empresas de RLS_EMPRESAS).');
+        // A conferência não segura o boot: o que faltar aparece no log, e a consulta sem o papel ou sem a regra é recusada pelo banco.
+        void conferirBarreira(pool).then(
+          (b) => {
+            const log = new Logger('DrizzleModule');
+            if (!b.existe || !b.pode) {
+              log.error(`Separação por empresa no banco: o papel ${PAPEL_DA_BARREIRA} ${b.existe ? 'não pode ser assumido pela API' : 'não existe'} (falta a migration 615). Os pedidos das empresas de RLS_EMPRESAS vão falhar: esvazie a variável ou aplique a migration.`);
+            } else if (b.semRegra.length) {
+              log.warn(`Separação por empresa no banco: ${b.semRegra.length} tabela(s) sem a regra (${b.semRegra.join(', ')}). Rode select * from public.barreira_por_empresa().`);
+            } else log.log('Separação por empresa no banco: caminho pronto (vale para as empresas de RLS_EMPRESAS).');
+          },
+          (e: any) => new Logger('DrizzleModule').warn(`Separação por empresa no banco: não consegui conferir as regras (${e?.message ?? e}).`),
+        );
         return comCaminhoPorEmpresa(realDb, drizzle(poolRls, { schema }));
       },
     },

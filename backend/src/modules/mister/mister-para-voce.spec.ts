@@ -4,6 +4,7 @@ import {
   FAZ_PELOS_AVISOS,
   FAZ_PELOS_RELATORIOS,
   OBRIGATORIOS_NA_TELA,
+  OBRIGATORIO_DAS_NOTAS,
   areaDaProposta,
   contaDoMes,
   contar,
@@ -147,8 +148,10 @@ describe('"o que o Mister faz por você"', () => {
     expect(FAZ_PELOS_RELATORIOS.map((r) => r.tipo)).toEqual(['resumo_dia', 'resumo_semana']);
   });
   it('a lista dos obrigatórios tem a mesma conta do código, e os que furam o silêncio também', () => {
-    expect(OBRIGATORIOS_NA_TELA).toHaveLength(AVISOS_OBRIGATORIOS.length);
-    expect(OBRIGATORIOS_NA_TELA.filter((o) => o.aQualquerHora)).toHaveLength(FURAM_O_SILENCIO.length);
+    // O da nota de compra (N3) entra na lista da tela só com as notas pela SEFAZ ligadas: aqui, contado junto.
+    const todos = [...OBRIGATORIOS_NA_TELA, OBRIGATORIO_DAS_NOTAS];
+    expect(todos).toHaveLength(AVISOS_OBRIGATORIOS.length);
+    expect(todos.filter((o) => o.aQualquerHora)).toHaveLength(FURAM_O_SILENCIO.length);
   });
   it('a conta do mês diz o zero e o um', () => {
     expect(contaDoMes(0, 0)).toBe('Neste mês: nenhum aviso.');

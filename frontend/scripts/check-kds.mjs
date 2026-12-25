@@ -1148,13 +1148,28 @@ try {
     assert.equal(k.revisaoDoCartao({ alteradoEm: 'lixo' }), null, 'data inválida não derruba o toque');
     const tela = readFileSync(join(raiz, '..', 'app', 'kds', 'page.tsx'), 'utf8');
     assert.match(tela, /const revisao = revisaoDoCartao\(p\);/);
-    assert.match(tela, /api\.kdsAparelhoAvancar\(aparelho, id, de, revisao\)/, 'o KDS físico manda a revisão');
-    assert.match(tela, /api\.producaoAvancar\(id, kdsSel \|\| undefined, de, modoEntrega \? 'entrega' : undefined, revisao\)/, 'o KDS com login manda a revisão');
+    assert.match(tela, /api\.kdsAparelhoAvancar\(\s*aparelho,\s*id,\s*de,\s*revisao,\s*lado\s*\)/, 'o KDS físico manda a revisão');
+    assert.match(
+      tela,
+      /api\.producaoAvancar\(\s*id,\s*kdsSel \|\| undefined,\s*de,\s*modoEntrega \? 'entrega' : undefined,\s*revisao,\s*lado\s*\)/,
+      'o KDS com login manda a revisão',
+    );
     // (Em várias linhas desde o "Quem leva?" do acerto do entregador, AE-8: o corpo leva também quem leva.)
     assert.match(tela, /api\.kdsDespachoAcao\(kdsSel, \{\s*comandaId: p\.comandaId,\s*acao,\s*\.\.\.revisao,/, 'o despacho manda a revisão do pedido');
     const api = readFileSync(join(raiz, 'api.ts'), 'utf8');
-    assert.match(api, /JSON\.stringify\(\{ equipamentoId, de, escopo, \.\.\.\(revisao !== undefined \? \{ revisao \} : \{\}\) \}\)/);
-    assert.match(api, /JSON\.stringify\(\{ de, \.\.\.\(revisao !== undefined \? \{ revisao \} : \{\}\) \}\)/);
+    assert.match(api, /JSON\.stringify\(\{\s*equipamentoId,\s*de,\s*escopo,\s*\.\.\.\(revisao !== undefined \? \{ revisao \} : \{\}\),/);
+    assert.match(api, /JSON\.stringify\(\{\s*de,\s*\.\.\.\(revisao !== undefined \? \{ revisao \} : \{\}\),/);
+  });
+
+  // 23/12/2026: cada metade da tela dividida é uma bancada, e o Farol filma uma delas. O toque leva o lado em que o cartão
+  // estava; a tela inteira não manda nada. O lado sai da MESMA função que desenha as metades, e a divisão, de um ref: a senha +
+  // Enter chega pelo ouvinte do teclado, que não acompanha cada desenho da tela.
+  caso('a tela dividida: o toque leva o lado do cartão, nas duas portas (com login e pelo aparelho)', () => {
+    const tela = readFileSync(join(raiz, '..', 'app', 'kds', 'page.tsx'), 'utf8');
+    assert.match(tela, /const lado = divididaRef\.current \? ladoDaSenha\(p\) : undefined;/);
+    assert.match(tela, /divididaRef\.current = dividir;/, 'o ref acompanha a divisão a cada desenho');
+    const api = readFileSync(join(raiz, 'api.ts'), 'utf8');
+    assert.equal((api.match(/\.\.\.\(lado \? \{ lado \} : \{\}\)/g) ?? []).length, 2, 'só vai no corpo quando existe');
   });
 
   // KDS-R1-47 (auditoria do KDS, rodada 1 de 03/12/2026): o aviso "até o Ciente" foi a duas telas com a gravação inicial

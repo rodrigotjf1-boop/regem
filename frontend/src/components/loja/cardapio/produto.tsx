@@ -1,22 +1,20 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { CartItem } from '@/components/loja/tipos';
 import { OPCOES_TEMPLATE, type TemplateChave } from './tipos-template';
 import { brl, extrasDe, Foto, Ic, irAoCampo, pctDesconto, Preco, Qtd, selosDe } from './partes';
 import { AlergenosDoProduto } from './alergenos-do-produto';
 import { precoNaTela } from './preco-anunciado';
+import { ehObrigatorio, etapaAtendida, linhaDaSacola, marcadasDeFabrica, permiteRepetir, quantasNaEtapa, type Escolhas } from './escolhas-do-produto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // TELA DO PRODUTO dos quatro templates. A regra é a de sempre (variação obrigatória,
 // grupos com mínimo e máximo, repetição, opção informativa, pré-marcadas, observação, quantidade) e
-// o item sai para a sacola com a MESMA chave e os mesmos campos. Muda a apresentação: obrigatórios
+// o item sai para a sacola pela conta comum (`escolhas-do-produto.ts`). Muda a apresentação: obrigatórios
 // primeiro (base §3.2), pílula `n/máx`, e — no Regem Fluxo — grupos numerados, adicionais
 // recolhidos e o botão que diz o que falta.
-
-const permiteRepetir = (g: any) => g.regra === 'varias_com_repeticao';
-const ehObrigatorio = (g: any) => !!(g.obrigatorio || g.min);
 
 export function ProdutoTela({
   sel,
@@ -32,46 +30,33 @@ export function ProdutoTela({
   onAdd: (item: CartItem) => void;
 }) {
   const op = OPCOES_TEMPLATE[template];
-  const [pickVar, setPickVar] = useState<string | undefined>();
-  const [pickOpc, setPickOpc] = useState<string[]>([]);
-  const [obs, setObs] = useState('');
-  const [obsAberta, setObsAberta] = useState(false);
-  const [qtd, setQtd] = useState(1);
+  // No "Pedir de novo" a tela abre com as escolhas do pedido antigo; senão, com as que o cadastro já traz marcadas (mig 126).
+  const inicial: Escolhas = sel.inicial ?? { complementos: marcadasDeFabrica(sel.grupos), obs: '', qtd: 1 };
+  const [pickVar, setPickVar] = useState(inicial.variacaoId);
+  const [pickOpc, setPickOpc] = useState(inicial.complementos);
+  const [obs, setObs] = useState(inicial.obs);
+  const [obsAberta, setObsAberta] = useState(!!inicial.obs);
+  const [qtd, setQtd] = useState(inicial.qtd);
   const [opcAbertos, setOpcAbertos] = useState(false);
   const corpo = useRef<HTMLDivElement>(null);
 
   const grupos: any[] = useMemo(() => sel?.grupos ?? [], [sel]);
   const variacoes: any[] = useMemo(() => sel?.variacoes ?? [], [sel]);
-  const opcoes = useMemo(() => grupos.flatMap((g: any) => (g.opcoes ?? []).map((o: any) => ({ ...o }))), [grupos]);
   // Obrigatórios primeiro, mantendo a ordem do cadastro dentro de cada bloco.
   const ordenados = useMemo(() => [...grupos.filter(ehObrigatorio), ...grupos.filter((g) => !ehObrigatorio(g))], [grupos]);
   const temObrigatorio = variacoes.length > 0 || grupos.some(ehObrigatorio);
 
-  // Opções marcadas por padrão (mig 126) — ex.: "Talheres? Sim" já vem selecionado.
-  // Respeita o max do grupo (não pré-marca além do permitido).
-  useEffect(() => {
-    const padrao = grupos.flatMap((g: any) => {
-      const marcadas = (g.opcoes ?? []).filter((o: any) => o.padraoMarcada).map((o: any) => o.id);
-      return g.max != null ? marcadas.slice(0, g.max) : marcadas;
-    });
-    setPickOpc(padrao);
-  }, [grupos]);
-
   const variacao = variacoes.find((v: any) => v.id === pickVar);
   // O preço do topo e o da sacola saem da MESMA conta (PROMO-R1-33): com variação, o dela, sem "de".
   const anunciado = precoNaTela(sel, variacao);
-  const base = anunciado.precoVenda;
-  const extra = pickOpc.reduce((s, id) => s + (opcoes.find((o: any) => o.id === id)?.precoDelta ?? 0), 0);
-  const precoUnit = base + extra;
+  const linha = linhaDaSacola(sel, { variacaoId: pickVar, complementos: pickOpc, obs, qtd });
 
-  const qtdNoGrupo = (s: string[], g: any) => s.filter((x) => (g.opcoes ?? []).some((o: any) => o.id === x)).length;
-  const grupoOk = (g: any) => !ehObrigatorio(g) || qtdNoGrupo(pickOpc, g) >= (g.min || 1);
   // O que falta escolher, na ordem em que aparece na tela.
   const falta: { campo: string; rotulo: string } | null =
     variacoes.length && !pickVar
       ? { campo: 'g-variacao', rotulo: 'Escolha uma opção' }
       : (() => {
-          const g = ordenados.find((x) => !grupoOk(x));
+          const g = ordenados.find((x) => !etapaAtendida(x, pickOpc));
           return g ? { campo: `g-${g.id}`, rotulo: `Escolha: ${g.nome}` } : null;
         })();
   const valido = !falta;
@@ -83,12 +68,12 @@ export function ProdutoTela({
         const outros = (g.opcoes ?? []).map((o: any) => o.id);
         return [...s.filter((x) => !outros.includes(x)), id];
       }
-      if (g.max && qtdNoGrupo(s, g) >= g.max) return s;
+      if (g.max && quantasNaEtapa(g, s) >= g.max) return s;
       return [...s, id];
     });
   }
   function addOpc(g: any, id: string) {
-    setPickOpc((s) => (g.max && qtdNoGrupo(s, g) >= g.max ? s : [...s, id]));
+    setPickOpc((s) => (g.max && quantasNaEtapa(g, s) >= g.max ? s : [...s, id]));
   }
   function removeOpc(id: string) {
     setPickOpc((s) => {
@@ -105,26 +90,7 @@ export function ProdutoTela({
       if (falta) irAoCampo(corpo.current, falta.campo);
       return;
     }
-    const partes: string[] = [];
-    if (variacao) partes.push(variacao.nome);
-    const contagem = new Map<string, number>();
-    pickOpc.forEach((id) => contagem.set(id, (contagem.get(id) ?? 0) + 1));
-    for (const [id, q] of contagem) {
-      const o = opcoes.find((x: any) => x.id === id);
-      if (o) partes.push(q > 1 ? `${q}x ${o.nome}` : o.nome);
-    }
-    const key = `${sel.id}:${pickVar ?? ''}:${[...pickOpc].sort().join(',')}:${obs}`;
-    onAdd({
-      key,
-      produtoId: sel.id,
-      variacaoId: pickVar,
-      complementos: pickOpc,
-      nome: sel.nome,
-      sub: partes.join(' · '),
-      preco: precoUnit,
-      obs: obs.trim(),
-      qtd,
-    });
+    onAdd(linha);
   }
 
   // ───────── grupos ─────────
@@ -163,7 +129,7 @@ export function ProdutoTela({
     const obr = ehObrigatorio(g);
     const radio = g.max === 1;
     const rep = permiteRepetir(g);
-    const n = qtdNoGrupo(pickOpc, g);
+    const n = quantasNaEtapa(g, pickOpc);
     const ok = obr ? n >= (g.min || 1) : n > 0;
     const meta = g.max || g.min || 0;
     const num = op.produtoGuiado && obr ? ++numero : 0;
@@ -312,7 +278,7 @@ export function ProdutoTela({
       ) : (
         <button type="button" className="p-btn" onClick={adicionar} disabled={!valido}>
           <span>{valido ? 'Adicionar' : 'Escolha as opções'}</span>
-          {valido && <span className="n">{brl(precoUnit * qtd)}</span>}
+          {valido && <span className="n">{brl(linha.preco * qtd)}</span>}
         </button>
       )}
     </div>

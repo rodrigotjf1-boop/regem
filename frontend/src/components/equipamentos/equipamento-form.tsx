@@ -14,7 +14,7 @@ import { Gaveta } from '@/components/ui/sobreposto';
 import { texto2 } from '@/components/ui/lista';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
 import { ESCOPOS, ETAPAS, TIPOS, TIPOS_SO_DO_PRESIDENTE, daLoja, ehGogem, ondeSeConfigura, podeCadastrarTipo, type PresencaLida } from './equipamento';
-import { impressoraServeAoDocumento } from '@/lib/documento-da-impressora';
+import { impressoraRecebeProducao, impressoraServeAoDocumento } from '@/lib/documento-da-impressora';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -130,6 +130,10 @@ export function EquipamentoForm({
   // E só as que imprimem a via de produção (IMP-R6-07, rodada 6): a etiquetadora ZPL/EPL recebia a ficha em ESC/POS — o servidor
   // recusa com a mesma regra (`documento-da-impressora.ts`); a já gravada que não serve aparece "fora da lista".
   const impressoras = ativos.filter((e) => e.tipo === 'impressora' && daUnidade(e) && impressoraServeAoDocumento('producao', e.linguagemEtiqueta));
+  // E só as de produção (pedido do dono, 24/12/2026): a ficha do KDS é a via de produção, e a impressora do caixa não a recebe —
+  // a mesma regra do servidor (`impressoraRecebeProducao`); a loja sem nenhuma de produção oferece todas, como antes.
+  const lojaTemProducao = ativos.some((e) => e.tipo === 'impressora' && daUnidade(e) && e.fazProducao === true);
+  const impressorasDeProducao = impressoras.filter((e) => impressoraRecebeProducao(e.fazProducao, lojaTemProducao));
   // O KDS de entrega (só senhas) não recebe pedido em andamento — o servidor recusa (auditoria do KDS, 11/11/2026).
   const outrosKds = ativos.filter((e) => e.tipo === 'kds' && e.escopo !== 'entrega' && daUnidade(e));
   const alternarSetor = (id: string) => muda({ setoresAtendidos: f.setoresAtendidos.includes(id) ? f.setoresAtendidos.filter((s) => s !== id) : [...f.setoresAtendidos, id] });
@@ -406,8 +410,8 @@ export function EquipamentoForm({
                   <Label htmlFor="eq-imp-destino">Impressora de destino</Label>
                   <Select id="eq-imp-destino" value={f.impressoraDestinoId} onChange={(e) => muda({ impressoraDestinoId: e.target.value })}>
                     <option value="">— padrão do setor —</option>
-                    {impressoras.map((i) => <option key={i.id} value={i.id}>{i.nome}</option>)}
-                    {foraDaLista(f.impressoraDestinoId, impressoras, 'impressora atual (fora da lista)')}
+                    {impressorasDeProducao.map((i) => <option key={i.id} value={i.id}>{i.nome}</option>)}
+                    {foraDaLista(f.impressoraDestinoId, impressorasDeProducao, 'impressora atual (fora da lista)')}
                   </Select>
                 </div>
               </div>

@@ -24,6 +24,7 @@ import { conferirCardapio, type ParametrosDoCardapio } from './mister-acoes-card
 import { conferirCampanha, type ParametrosDaCampanha } from './mister-acoes-campanha';
 import { conferirFiscal, ehAcaoFiscal, PRAZO_DA_MENSAGEM_MIN, SIGA_DO_CONTADOR, type ParametrosFiscais } from './mister-acoes-fiscal';
 import { conferirPapel, ehAcaoDoPapel, type ParametrosDoPapel } from './mister-acoes-vencimentos';
+import { conferirNota, ehAcaoDaNota, type ParametrosDaNota } from './mister-acoes-notas-compra';
 import { pareceDadoPessoalNaImagem } from './mister-imagem-numeros';
 import { NOMES_DOS_DIAS, ehHoraDoDia, horasDaJanela, lerDiaDaSemana, textoDaJanela, type JanelaDoDia } from '../../common/horarios-da-loja';
 
@@ -106,6 +107,9 @@ export const ACOES_DO_MISTER = [
   // Vencimentos, fase V2 (21/12): guardar o papel pela foto (ou dar baixa nele) e marcar "Estou resolvendo".
   'guardar_papel',
   'papel_resolvendo',
+  // Notas de compra pela SEFAZ, fase N3 (23/12): responder à SEFAZ — só o presidente, com o PIN de aprovação (NS-3, NS-4, NS-8).
+  'confirmar_notas',
+  'nao_conheco_nota',
 ] as const;
 export type AcaoDoMister = (typeof ACOES_DO_MISTER)[number];
 export const ehAcaoDoMister = (p: unknown): p is AcaoDoMister => (ACOES_DO_MISTER as readonly string[]).includes(String(p));
@@ -121,7 +125,7 @@ export interface DefinicaoDaAcao {
   /** O tamanho do risco (decisão do plano): o botão de quem pediu, ou o PIN pelo link para preço, horário e dinheiro. */
   nivel: 'botao' | 'pin';
   /** A permissão do perfil — a MESMA da rota da tela. O presidente pode tudo. */
-  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos' | 'conferencia_fiscal';
+  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos' | 'notas_compra' | 'conferencia_fiscal';
   /** Por quanto tempo a pergunta vale. */
   prazoMin: number;
   /** O nome curto, para a auditoria e o histórico das propostas. */
@@ -214,6 +218,10 @@ export const ACOES: Record<AcaoDoMister, DefinicaoDaAcao> = {
   // (a pessoa confere com o papel na mão); o "Estou resolvendo" só marca: botão, com os 10 minutos dos outros botões.
   guardar_papel: { id: 'guardar_papel', nivel: 'botao', permissao: 'vencimentos', prazoMin: 72 * 60, nome: 'guardar um papel em Vencimentos' },
   papel_resolvendo: { id: 'papel_resolvendo', nivel: 'botao', permissao: 'vencimentos', prazoMin: 10, nome: 'marcar um papel como em andamento' },
+  // Notas de compra (fase N3): responder à SEFAZ é só do presidente (a rota `@Roles('presidente')`), sempre com o PIN de
+  // aprovação pela página do link — o serviço da tela confere de novo a proposta autorizada e a versão de cada nota.
+  confirmar_notas: { id: 'confirmar_notas', nivel: 'pin', permissao: 'notas_compra', prazoMin: 15, nome: 'confirmar notas de compra na SEFAZ' },
+  nao_conheco_nota: { id: 'nao_conheco_nota', nivel: 'pin', permissao: 'notas_compra', prazoMin: 15, nome: 'dizer à SEFAZ que a loja não conhece uma compra' },
 };
 
 /** As ações de PIN: o link vai a quem pediu (o presidente ou o gerente com a permissão), e o PIN é o dessa pessoa. */
@@ -738,7 +746,8 @@ export type ParametrosDaAcao =
   | ParametrosDaCampanha
   | ParametrosDaValidade
   | ParametrosDaPrevisao
-  | ParametrosDoPapel;
+  | ParametrosDoPapel
+  | ParametrosDaNota;
 
 const TEMPOS_TEXTO = `cardápio digital e iFood: ${TEMPOS_DO_CARDAPIO.join(', ')} min ou "até HH:MM"; 99: ${TEMPOS_DA_99.join(', ')} min ou até o fim do dia`;
 
@@ -760,6 +769,7 @@ export function conferirAcao(acao: unknown, en: Record<string, unknown>, agora: 
   if (acao === 'informar_validade') return conferirValidadeInformada(en);
   if (acao === 'mudar_previsao') return conferirPrevisao(en, dataNoFuso(agora));
   if (ehAcaoDoPapel(acao)) return conferirPapel(acao, en);
+  if (ehAcaoDaNota(acao)) return conferirNota(acao, en);
   if (acao === 'criar_categoria' || acao === 'criar_produto' || acao === 'promocao_do_produto') return conferirCardapio(acao, en);
   if (acao === 'pausar_campanha' || acao === 'repetir_campanha') return conferirCampanha(acao, en);
   if (acao === 'pausar_canal' || acao === 'reabrir_canal') {
@@ -1046,6 +1056,7 @@ export const TEXTOS_DAS_ACOES = {
   entregadorIndisponivel: 'O acerto dos entregadores não está disponível agora. Nada foi feito.',
   semPermissaoPonto: 'O seu perfil no Regem não permite ajustar o ponto: essa ação não sai por aqui. Quem muda o perfil é o presidente.',
   semPermissaoVencimentos: 'Vencimentos é do presidente e do gerente: essa ação não sai por aqui.',
+  semPermissaoNotas: 'Responder à SEFAZ é só do presidente, com o PIN de aprovação: essa ação não sai por aqui.',
   pontoIndisponivel: 'O ajuste de ponto não está disponível agora. Nada foi feito.',
   pessoaDoPontoNaoAchada: (nome: string) => `Não achei "${nome}" entre as pessoas ativas das lojas desta conversa. Diga o nome como está no cadastro.`,
   pessoasDoPonto: (lista: string) => `Há mais de uma pessoa com esse nome: ${lista}. Diga o nome inteiro.`,

@@ -56,6 +56,13 @@ export const FERRAMENTAS_DO_ATENDENTE = [
       ['nome', 'Em nome de quem o pedido foi feito, se o cliente disse (o pedido feito por outro telefone só aparece com o nome). Vazio se ele não disse', 'string'],
     ],
   ),
+  // 24/12/2026 (o dono: "assim que o cliente faz o pedido e vem para o whatsapp, enviar o resumo do pedido dele"): o Regem manda
+  // o resumo do pedido GRAVADO deste telefone — a IA nunca diz que não vê os itens ou o endereço (a noite de 23/12).
+  ferramenta(
+    'resumo_do_pedido',
+    'O Regem manda ao cliente, por escrito, o resumo do pedido JÁ FEITO deste telefone: os itens com as escolhas, o total, a entrega ou retirada com o endereço, o pagamento e a situação. Use quando o cliente chegar dizendo que acabou de fazer um pedido (sem aviso do sistema de que o resumo já foi), perguntar o que pediu, quais itens estão no pedido, qual endereço ou forma de pagamento está no pedido, ou pedir o resumo. Não use para o pedido feito no iFood ou na 99 (não se acha por este telefone). ok = true: já mandou (siga a orientacao). ok = false: siga a mensagem.',
+    [['numero', 'O número do pedido que o cliente citou (ex.: 98, 0189). Vazio para o pedido mais recente dele', 'string']],
+  ),
   ferramenta('link_personalizado', 'Link do cardápio online já com os dados deste cliente (para ele montar o pedido). Devolve { url }.'),
   ferramenta(
     'chamar_atendente',
@@ -222,6 +229,7 @@ export type PedidoDaFerramenta =
   | { rota: 'atendimento'; corpo: Record<string, unknown> }
   | { rota: 'ver_pedido' | 'promocoes'; query: Record<string, string> }
   | { rota: 'recado'; query: Record<string, string>; corpo: Record<string, unknown> }
+  | { rota: 'resumo'; query: Record<string, string>; corpo: Record<string, unknown> }
   | { rota: 'pre_entrevista' }
   | { rota: 'itens' | 'entrega' | 'nome' | 'pagamento' | 'registrar' | 'cancelar'; query: Record<string, string>; corpo: Record<string, unknown> };
 
@@ -251,6 +259,9 @@ export function pedidoDaFerramenta(nome: unknown, entrada: unknown, c: ConversaD
           nomeDoPerfil: String(c.nome ?? '').trim().slice(0, 80),
         },
       };
+    case 'resumo_do_pedido':
+      // `chegada` só vem da mensagem pronta do cardápio (o atendente, antes da IA): o mesmo resumo não sai de novo em 10 minutos.
+      return { rota: 'resumo', query: loja, corpo: { numero: texto(i.numero).trim().slice(0, 30), ...(i.chegada === true ? { chegada: true } : {}) } };
     case 'link_personalizado':
       return { rota: 'link', corpo: { telefone: c.de, nome: c.nome || '' } };
     case 'chamar_atendente':

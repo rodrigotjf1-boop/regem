@@ -28,7 +28,7 @@ import {
 import { bandeirasDoTipo } from '../../cardapio/robo-bandeiras';
 import { BANDEIRAS_DE_CARTAO, BANDEIRAS_DE_VALE } from '../../../common/bandeiras-de-pagamento';
 import { aberturaDeAgora, agoraEmSaoPaulo } from '../../../common/horario-da-data';
-import { BENEFICIOS_DO_PREPARO, chuvaDaSituacaoSozinha, horarioDaSituacaoSozinha, horarioDoAgendado, montagemDoPreparo, situacaoSozinha, totalDaMontagem } from './preparos';
+import { BENEFICIOS_DO_PREPARO, PONTOS_DE_OUTRO_APP_DO_PREPARO, chuvaDaSituacaoSozinha, horarioDaSituacaoSozinha, horarioDoAgendado, montagemDoPreparo, situacaoSozinha, totalDaMontagem } from './preparos';
 import { casoFora, situacoesQueFaltam, versaoDoAtendente } from './avaliacao-do-atendente.service';
 
 // AS REGRAS DA AVALIAÇÃO DO ATENDENTE (Q1, A2) sem banco e sem IA: o telefone de cada rodada, a conversa como o cliente simulado e a
@@ -329,6 +329,7 @@ describe('a avaliação do atendente — as regras', () => {
     // Os preparos novos (04/12/2026) não fazem pedido: a B17 muda o horário; a A12 e a A13 semeiam os benefícios.
     expect(montagemDoPreparo('so_retirada')).toBeNull();
     expect(montagemDoPreparo('cliente_com_beneficios')).toBeNull();
+    expect(montagemDoPreparo('pontos_de_outro_app')).toBeNull(); // A16 (24/12/2026): semeia o ponto e os pedidos do outro app
   });
 
   // A loja de avaliação com o que a loja real tem (pedido do dono, 04/12/2026): o horário SEPARADO da entrega e da retirada, como a
@@ -395,7 +396,10 @@ describe('a avaliação do atendente — as regras', () => {
     const por = (id: string) => CATALOGO_DA_AVALIACAO.find((s) => s.id === id)!;
     expect(['A12', 'A13'].map((id) => por(id).preparo)).toEqual(['cliente_com_beneficios', 'cliente_com_beneficios']);
     expect(por('A14').preparo).toBe('nada');
-    for (const id of ['A12', 'A13', 'A14']) expect(por(id).resolveu).toEqual({ tipo: 'conversa' });
+    // A16 (24/12/2026, ERR-1914): os pedidos que não contam são mais que os pontos — é a reclamação de verdade.
+    expect(por('A16')).toMatchObject({ preparo: 'pontos_de_outro_app', equipe: { abre: false } });
+    expect(PONTOS_DE_OUTRO_APP_DO_PREPARO.pedidos).toBeGreaterThan(PONTOS_DE_OUTRO_APP_DO_PREPARO.pontos);
+    for (const id of ['A12', 'A13', 'A14', 'A16']) expect(por(id).resolveu).toEqual({ tipo: 'conversa' });
     expect(por('B17')).toMatchObject({ preparo: 'so_retirada', resolveu: { tipo: 'pedido_registrado', itens: ['x-salada'], entrega: 'retirada' }, equipe: { abre: false } });
     // A limpeza: o saldo de pontos (sem chave) DEPOIS dos pontos, prêmios e ajustes — o gatilho deles o recalcula.
     const pos = (t: string) => TABELAS_DA_RODADA.indexOf(t as any);
@@ -408,6 +412,25 @@ describe('a avaliação do atendente — as regras', () => {
     expect(c).toMatchObject({ id: 'B7', resolveu: null, equipe: null, nota: null, conversa: [] });
     expect(c.fora).toContain('DMS Graph');
     expect(versaoDoAtendente()).toMatch(/^\.f\d+ · fluxo \d+\.\d+ · [0-9a-f]{6}$/);
+  });
+
+  // 23/12/2026: as quatro correções das noites de 21 e 22/12 mudaram o texto das instruções e a marca ficou na .f91 — a versão
+  // avaliada só mudou porque as ferramentas também mudaram. Agora a impressão leva o texto (o do WhatsApp e o do chat).
+  it('a versão muda com o TEXTO das instruções (o do chat também), mesmo com a marca .fNN igual', () => {
+    const antes = versaoDoAtendente();
+    expect(versaoDoAtendente()).toBe(antes); // sem hora nem sorteio: a mesma em toda chamada
+    let depois = '';
+    jest.isolateModules(() => {
+      jest.doMock('../../cardapio/robo-instrucoes', () => {
+        const real = jest.requireActual('../../cardapio/robo-instrucoes');
+        return { ...real, instrucoesDoChat: (d: any, f?: any) => ({ ...real.instrucoesDoChat(d, f), texto: `${real.instrucoesDoChat(d, f).texto}\n- uma linha nova` }) };
+      });
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      depois = require('./avaliacao-do-atendente.service').versaoDoAtendente();
+    });
+    jest.dontMock('../../cardapio/robo-instrucoes');
+    expect(depois.split(' · ').slice(0, 2)).toEqual(antes.split(' · ').slice(0, 2));
+    expect(depois).not.toBe(antes);
   });
 });
 
