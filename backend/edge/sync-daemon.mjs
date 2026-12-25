@@ -354,6 +354,15 @@ const PUSH_TABLES = [
   { tabela: 'vistoria', cursor: 'updated_at' },
   { tabela: 'ocorrencia', cursor: 'updated_at' },
   { tabela: 'pedido_manutencao', cursor: 'updated_at' },
+  // As medidas da cozinha (mig 622): anotadas aqui, com ou sem internet, sobem com a hora delas; o id vem de quem anotou.
+  { tabela: 'aparelho', cursor: 'updated_at' },
+  { tabela: 'cozinha_config', cursor: 'updated_at' },
+  { tabela: 'cozinha_rotina', cursor: 'updated_at' },
+  { tabela: 'cozinha_esfriamento', cursor: 'updated_at' },
+  { tabela: 'cozinha_medida', cursor: 'updated_at' },
+  { tabela: 'cozinha_decisao', cursor: 'updated_at' },
+  { tabela: 'cozinha_oleo', cursor: 'updated_at' },
+  { tabela: 'cozinha_amostra', cursor: 'updated_at' },
   { tabela: 'atendimento_chamado', cursor: 'atualizado_em' },
   // O "São dois pedidos" do pedido igual (mig 360): confirmado aqui, sobe; a linha tem o id pela chave do pedido.
   { tabela: 'pedido_repetido_ok', cursor: 'updated_at' },

@@ -41,7 +41,7 @@ export const idFiscalSerie = (tenantId: string, unidadeId: string | null, origem
 // criam cada um do seu lado: com id aleatório, as duas linhas da mesma chave se recusavam no sincronismo para sempre
 // (23505 no índice único da chave) — o cabeçalho e o rodapé salvos na nuvem não chegavam à impressora da loja (fase 3,
 // 23/10/2026). A tabela entra na conta para o id de uma não coincidir com o de outra. Mesma conta da migration 339.
-export type TabelaConfigDaLoja = 'delivery_config' | 'tef_config' | 'kds_cor_config';
+export type TabelaConfigDaLoja = 'delivery_config' | 'tef_config' | 'kds_cor_config' | 'cozinha_config';
 export const idConfigDaLoja = (tabela: TabelaConfigDaLoja, tenantId: string, unidadeId: string | null | undefined) =>
   uuidDeChave(tabela, tenantId, unidadeId ?? null);
 
