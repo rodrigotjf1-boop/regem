@@ -39,7 +39,8 @@ export interface AjustesDaTela {
 /**
  * OS AJUSTES DA CONCILIAÇÃO, da empresa inteira e só do presidente. O repasse retido avisa sempre e não tem ajuste. Ligar o resumo do mês
  * fechado à contabilidade pede o PIN (CN-18): é o único dado daqui que sai para outra pessoa, e só com os totais. O gerente também muda o
- * cadastro do contador: por isso o endereço que vale é o que o presidente viu e confirmou, e não o do cadastro no dia do envio.
+ * cadastro do contador: por isso o endereço que vale é o que o presidente viu e confirmou, e não o do cadastro no dia do envio. Com o
+ * resumo já ligado, trocar o endereço é a mesma confirmação; até lá, o resumo continua indo ao de antes.
  */
 @Injectable()
 export class ConciliacaoAjustesService {
@@ -56,35 +57,37 @@ export class ConciliacaoAjustesService {
   }
 
   private async daTela(tenantId: string): Promise<AjustesDaTela> {
-    const [ajustes, contador] = await Promise.all([lerAjustes(this.db, tenantId), lerContador(this.db, tenantId)]);
-    const [c] = ajustes.resumoContadora ? linhasDe(await this.db.execute(sql`select resumo_email from conciliacao_config where tenant_id = ${tenantId}::uuid`)) : [];
-    return {
-      ajustes,
-      deFabrica: { ...AJUSTES_DE_FABRICA },
-      contador: { nome: contador?.nome ?? null, email: contador?.email ?? null, onde: CADASTRO_DO_CONTADOR, resumoVaiPara: c?.resumo_email ?? null },
-    };
+    const [ajustes, contador, resumoVaiPara] = await Promise.all([lerAjustes(this.db, tenantId), lerContador(this.db, tenantId), this.resumoVaiPara(tenantId)]);
+    return { ajustes, deFabrica: { ...AJUSTES_DE_FABRICA }, contador: { nome: contador?.nome ?? null, email: contador?.email ?? null, onde: CADASTRO_DO_CONTADOR, resumoVaiPara } };
   }
 
-  /** Grava só o que veio (V16). O PIN só é pedido, e só é conferido, para ligar o resumo à contabilidade. */
+  /** O endereço confirmado, para onde o resumo vai hoje. Desligado, nenhum. */
+  private async resumoVaiPara(tenantId: string): Promise<string | null> {
+    const [c] = linhasDe(await this.db.execute(sql`select resumo_email from conciliacao_config where tenant_id = ${tenantId}::uuid and resumo_contadora`));
+    return c?.resumo_email ?? null;
+  }
+
+  /** Grava só o que veio (V16). O PIN só é pedido, e só é conferido, para dizer a quem o resumo vai: ao ligar e ao trocar o endereço. */
   async salvar(user: AuthUser, c: SalvarAjustesDto): Promise<AjustesDaTela & { feito: string }> {
     exigirDisponivel();
     exigirPresidente(user);
     const { tenantId } = user;
     const vieram = AJUSTES.filter((k) => c[k] !== undefined);
+    if (c.resumoPara !== undefined && c.resumoContadora !== true) throw recusa('resumoPara: vai só com o resumo à contabilidade ligado.', 'CORPO_INVALIDO');
     if (!vieram.length) throw recusa('Nenhum ajuste veio para salvar.', 'NADA_A_SALVAR');
 
-    const antes = await lerAjustes(this.db, tenantId);
+    const [antes, iaPara] = await Promise.all([lerAjustes(this.db, tenantId), this.resumoVaiPara(tenantId)]);
     const mudam = vieram.filter((k) => c[k] !== antes[k]);
-    const ligaOResumo = mudam.includes('resumoContadora') && c.resumoContadora === true;
-    if (ligaOResumo) {
+    const confirma = c.resumoContadora === true && (!antes.resumoContadora || (c.resumoPara !== undefined && c.resumoPara !== iaPara));
+    if (confirma) {
       const email = (await lerContador(this.db, tenantId))?.email ?? null;
       if (!email) throw recusa(`Falta o e-mail da contabilidade. Cadastre em ${CADASTRO_DO_CONTADOR.texto}.`, 'SEM_EMAIL_DO_CONTADOR');
-      if (c.resumoPara !== email) throw conflito('O e-mail da contabilidade mudou desde que você abriu. Confira de novo antes de ligar.', 'MUDOU');
+      if (c.resumoPara !== email) throw conflito('O e-mail da contabilidade mudou desde que você abriu. Confira o endereço de novo.', 'MUDOU');
       if (c.pin === undefined) throw recusa('Para mandar o resumo à contabilidade, digite o seu PIN de aprovação.', 'PIN_NECESSARIO');
       await this.pins.conferir(user, 'resumo', c.pin);
     }
-    if (mudam.length) {
-      await this.gravar(user, mudam, c, ligaOResumo);
+    if (mudam.length || confirma) {
+      await this.gravar(user, mudam, c, confirma);
       await this.auditoria.registrar({
         tenantId,
         atorId: user.colaboradorId,
@@ -92,16 +95,20 @@ export class ConciliacaoAjustesService {
         tipo: 'financeiro',
         acao: 'conciliacao_ajustes',
         entidadeTipo: 'conciliacao',
-        detalhe: { mudou: Object.fromEntries(mudam.map((k) => [k, { de: antes[k], para: c[k] }])), ...(ligaOResumo ? { resumoPara: c.resumoPara } : {}) },
+        detalhe: { mudou: Object.fromEntries(mudam.map((k) => [k, { de: antes[k], para: c[k] }])), ...(confirma ? { resumoPara: { de: iaPara, para: c.resumoPara } } : {}) },
       });
     }
-    return { ...(await this.daTela(tenantId)), feito: ligaOResumo ? 'Salvo com o PIN.' : 'Salvo.' };
+    return { ...(await this.daTela(tenantId)), feito: confirma ? 'Salvo com o PIN.' : 'Salvo.' };
   }
 
-  /** Uma instrução só: a coluna que não veio fica como está, mesmo que outra pessoa a tenha mudado agora. */
-  private async gravar(user: AuthUser, mudam: readonly (keyof AjustesDaEmpresa)[], c: SalvarAjustesDto, ligaOResumo: boolean): Promise<void> {
-    const campos: { coluna: SQL; valor: SQL }[] = mudam.map((k) => ({ coluna: sql.raw(COLUNAS[k]), valor: sql`${c[k] as string | number | boolean | null}` }));
-    if (ligaOResumo)
+  /**
+   * Uma instrução só: a coluna que não veio fica como está, mesmo que outra pessoa a tenha mudado agora. O endereço confirmado vai junto do
+   * "ligado", também quando ele já estava ligado: se alguém desligou no meio, vale o que esta pessoa confirmou com o PIN.
+   */
+  private async gravar(user: AuthUser, mudam: readonly (keyof AjustesDaEmpresa)[], c: SalvarAjustesDto, confirma: boolean): Promise<void> {
+    const chaves = confirma ? [...new Set([...mudam, 'resumoContadora' as const])] : mudam;
+    const campos: { coluna: SQL; valor: SQL }[] = chaves.map((k) => ({ coluna: sql.raw(COLUNAS[k]), valor: sql`${c[k] as string | number | boolean | null}` }));
+    if (confirma)
       campos.push(
         { coluna: sql.raw('resumo_email'), valor: sql`${c.resumoPara!}` },
         { coluna: sql.raw('resumo_ligado_por'), valor: sql`${user.colaboradorId}::uuid` },

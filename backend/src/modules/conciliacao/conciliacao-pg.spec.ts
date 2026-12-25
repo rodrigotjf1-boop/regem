@@ -1134,6 +1134,9 @@ descrever('a conciliação contra o Postgres', () => {
 
       doRoteiro('salvar ajustes', await ajustes.salvar(c.paulo, { diasDeEspera: 7 }));
       doRoteiro('salvar ajustes · com o PIN', await ajustes.salvar(c.paulo, { diasDeEspera: 5, resumoContadora: true, resumoPara: 'contato@escritorio-modelo.example', pin: PIN }));
+      await c.contador('Escritório Modelo', 'novo@escritorio-modelo.example');
+      doRoteiro('ajustes · o endereço mudou', await ajustes.ler(c.paulo));
+      doRoteiro('salvar ajustes · o endereço novo', await ajustes.salvar(c.paulo, { resumoContadora: true, resumoPara: 'novo@escritorio-modelo.example', pin: PIN }));
       const { formas } = await taxas.doMes(c.paulo, null, { mes });
       const { versao } = formas.find((f) => f.forma === 'debito')!.porLoja.find((l) => l.unidadeId === c.centro)!;
       doRoteiro('salvar taxa', await taxas.salvar(c.paulo, { unidadeId: c.centro, forma: 'debito', quemCobra: 'Maquininha A', taxaCentesimos: '110', prazoDias: '1', valeDesde: '2026-12-01', versao, pin: PIN }));
@@ -1248,13 +1251,49 @@ descrever('a conciliação contra o Postgres', () => {
     expect(await guardado()).toEqual({ dias: 7, resumo: false, por: null, em: false });
     expect((await ligar()).feito).toBe('Salvo com o PIN.');
     expect(await guardado()).toEqual({ dias: 7, resumo: true, por: c.paulo.colaboradorId, em: true });
+    expect((await ajustes.ler(outra.paulo)).ajustes).toEqual(AJUSTES_DE_FABRICA);
+
     // O cadastro muda pelas mãos da gerência: o resumo continua indo só a quem o presidente confirmou.
     await c.contador('Escritório C', 'troquei@escritorio.example');
-    expect((await ajustes.ler(c.paulo)).contador).toEqual({ nome: 'Escritório C', email: 'troquei@escritorio.example', onde, resumoVaiPara: 'contato@escritorio.example' });
+    const noDeAntes = { nome: 'Escritório C', email: 'troquei@escritorio.example', onde, resumoVaiPara: 'contato@escritorio.example' };
+    expect((await ajustes.ler(c.paulo)).contador).toEqual(noDeAntes);
+    // Confirmar o endereço novo é a mesma confirmação de ligar: o do cadastro de agora, e com o PIN. Sem isso, nada muda.
+    const trocar = (x: Record<string, unknown> = {}) => ajustes.salvar(paula, { resumoContadora: true, resumoPara: 'troquei@escritorio.example', pin: PIN, ...x });
+    await expect(trocar({ resumoPara: 'velho@escritorio.example' })).rejects.toMatchObject(codigo('MUDOU'));
+    await expect(trocar({ pin: undefined })).rejects.toMatchObject(codigo('PIN_NECESSARIO'));
+    await expect(trocar({ pin: PIN_ERRADO })).rejects.toMatchObject(codigo('PIN_ERRADO'));
+    await expect(trocar({ resumoContadora: undefined })).rejects.toMatchObject(codigo('CORPO_INVALIDO'));
+    expect((await ajustes.ler(c.paulo)).contador).toEqual(noDeAntes);
+    // O endereço que já vale não pede PIN, nem com outro ajuste junto; o resumo ligado sem endereço também não mexe nele.
+    expect(await ajustes.salvar(paula, { resumoContadora: true, resumoPara: 'contato@escritorio.example', avisarGolpe: false })).toMatchObject({ feito: 'Salvo.', contador: noDeAntes });
+    expect((await ajustes.salvar(paula, { resumoContadora: true })).feito).toBe('Salvo.');
+    expect(await trocar()).toMatchObject({ feito: 'Salvo com o PIN.', contador: { resumoVaiPara: 'troquei@escritorio.example' } });
+    expect(await guardado()).toEqual({ dias: 7, resumo: true, por: paula.colaboradorId, em: true });
+    // Cadastro sem e-mail que sirva: fica no endereço confirmado, e não há o que confirmar.
+    await c.contador('Escritório D', 'sem endereço');
+    expect((await ajustes.ler(c.paulo)).contador).toMatchObject({ email: null, resumoVaiPara: 'troquei@escritorio.example' });
+    await expect(trocar({ resumoPara: 'contato@escritorio.example' })).rejects.toMatchObject(codigo('SEM_EMAIL_DO_CONTADOR'));
+
     expect(await ajustes.salvar(paula, { resumoContadora: false })).toMatchObject({ feito: 'Salvo.', ajustes: { resumoContadora: false }, contador: { resumoVaiPara: null } });
-    expect(auditou(c.t, 'conciliacao_ajustes').map((a) => a.detalhe.mudou)).toEqual([
-      { diasDeEspera: { de: 5, para: 7 } }, { avisarTaxa: { de: true, para: false }, lembrarFecharDia: { de: 5, para: null } }, { resumoContadora: { de: false, para: true } }, { resumoContadora: { de: true, para: false } },
+    expect(auditou(c.t, 'conciliacao_ajustes').map((a) => a.detalhe)).toEqual([
+      { mudou: { diasDeEspera: { de: 5, para: 7 } } },
+      { mudou: { avisarTaxa: { de: true, para: false }, lembrarFecharDia: { de: 5, para: null } } },
+      { mudou: { resumoContadora: { de: false, para: true } }, resumoPara: { de: null, para: 'contato@escritorio.example' } },
+      { mudou: { avisarGolpe: { de: true, para: false } } },
+      { mudou: {}, resumoPara: { de: 'contato@escritorio.example', para: 'troquei@escritorio.example' } },
+      { mudou: { resumoContadora: { de: true, para: false } } },
     ]);
-    expect((await ajustes.ler(outra.paulo)).ajustes).toEqual(AJUSTES_DE_FABRICA);
+  });
+
+  it('confirmar o endereço novo enquanto outra pessoa desliga o resumo: o "ligado" vai junto do endereço, e não fica um sem o outro', async () => {
+    const c = await novaEmpresa({ extrato: false });
+    await c.contador('Escritório A', 'contato@escritorio.example');
+    await ajustes.salvar(c.paulo, { resumoContadora: true, resumoPara: 'contato@escritorio.example', pin: PIN });
+    await c.contador('Escritório B', 'novo@escritorio.example');
+    const [r] = await cruzar(
+      (x) => x.query('update conciliacao_config set resumo_contadora = false where tenant_id = $1', [c.t]),
+      [() => ajustes.salvar(c.paulo, { resumoContadora: true, resumoPara: 'novo@escritorio.example', pin: PIN })],
+    );
+    expect(r).toMatchObject({ status: 'fulfilled', value: { feito: 'Salvo com o PIN.', ajustes: { resumoContadora: true }, contador: { resumoVaiPara: 'novo@escritorio.example' } } });
   });
 });

@@ -35,7 +35,7 @@ import { CANAIS, FORMAS_COMBINADAS, SITUACOES, type Canal, type FormaCombinada, 
 // | POST /conciliacao/golpe/desfazer      | "Desmarcar"                         | mes, chave      |                                   |
 // | POST /conciliacao/meses/:mes/fechar   | "Fechar o mês" (CN-12)              | versao, pin     | a do mês que a tela mostrou       |
 // | POST /conciliacao/meses/:mes/reabrir  | "Reabrir" (CN-12)                   | motivo, pin     |                                   |
-// | PUT  /conciliacao/ajustes             | a aba Ajustes (só o que mudou)      | os 9 ajustes, resumoPara?, pin? | os dois últimos só para ligar o resumo: o e-mail que a tela mostrou e o PIN |
+// | PUT  /conciliacao/ajustes             | a aba Ajustes (só o que mudou)      | os 9 ajustes, resumoPara?, pin? | os dois últimos só para ligar o resumo ou trocar o endereço dele: o e-mail que a tela mostrou e o PIN |
 
 const MES = /^20\d{2}-(0[1-9]|1[0-2])$/;
 const DIA = /^20\d{2}-\d{2}-\d{2}$/;
@@ -152,6 +152,7 @@ export class SalvarAjustesDto {
   @SeVier() @IsBoolean({ message: 'resumoContadora: verdadeiro ou falso.' }) resumoContadora?: boolean;
   /** Nulo = não lembrar. */
   @SeVier() @IsIn([5, 10, null], { message: 'lembrarFecharDia: 5, 10 ou vazio (não lembrar).' }) lembrarFecharDia?: 5 | 10 | null;
+  /** A quem o resumo passa a ir. Vai com `resumoContadora: true`, ao ligar e ao confirmar o endereço novo do cadastro. */
   @SeVier() @IsString({ message: 'resumoPara: o e-mail que a tela mostrou.' }) @MaxLength(200, { message: 'resumoPara: o e-mail que a tela mostrou.' }) resumoPara?: string;
   @SeVier() @IsString({ message: 'pin: o seu PIN de aprovação.' }) @MaxLength(12, { message: 'pin: o seu PIN de aprovação.' }) pin?: string;
 }
