@@ -460,11 +460,13 @@ export default async function roteiroMedidasNoKds({ nav, base, ok, foto, largura
     const { page, S } = t;
     await tocar(page, 'Anotar: Freezer da batata');
     let q = painel(page, 'Anotar: freezer da batata');
-    // o teclado de verdade: o sinal pode vir depois do número
+    // o teclado de verdade, com o quadro já aberto: o sinal pode vir depois do número
+    const marca = (v) => ate(async () => (await visor(q).inputValue()) === v, 3000);
+    ok(await comOFoco(visor(q)), 'o quadro que se abre pelo rodapé também põe o foco no número');
     await page.keyboard.type('18-');
-    ok((await visor(q).inputValue()) === '-18', 'no teclado de verdade, o menos depois do número também vale');
+    ok(await marca('-18'), 'no teclado de verdade, o menos depois do número também vale');
     await page.keyboard.press('+');
-    ok((await visor(q).inputValue()) === '18', 'e o mais tira');
+    ok(await marca('18'), 'e o mais tira');
     await botao(q, 'É 18 °C mesmo').click();
     await mostra(q, ['Fora da faixa'], 'o freezer que parou: a pessoa confirma');
     await page.keyboard.press('Escape');
@@ -587,7 +589,7 @@ export default async function roteiroMedidasNoKds({ nav, base, ok, foto, largura
     const q = painel(page, 'Anotar: molho da casa');
     ok(await comOFoco(visor(q)), 'no uso "teclado", o quadro toma o foco do campo da senha');
     await page.keyboard.type('14');
-    ok((await visor(q).inputValue()) === '14', 'e os números vão para a medida');
+    ok(await ate(async () => (await visor(q).inputValue()) === '14', 3000), 'e os números vão para a medida');
     await page.keyboard.press('Escape');
     ok((await sumiu(q)) && !S.envios.length, 'o Esc fecha sem mandar');
     await page.keyboard.type('12');
