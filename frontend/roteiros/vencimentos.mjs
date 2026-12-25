@@ -255,7 +255,7 @@ function opcoesDoServidor(S) {
 
 // ── as medidas (V45) — as mesmas do `ponto-oficial.mjs` ──────────────────────────────────────────────────────────────
 /** Nenhuma barra lateral, nada fora da janela, nenhum texto vazando da própria caixa (ERR-1748), na `main` e nos painéis. */
-const medir = (page) =>
+export const medir = (page) =>
   page.evaluate(() => {
     const achados = [];
     const doc = document.documentElement;
@@ -295,7 +295,7 @@ const medir = (page) =>
  * Texto esmagado (ERR-1822, LIC-958): (a) a palavra de letras partida em duas linhas; (b) 3 linhas ou mais com até 2 palavras
  * por linha — as linhas contadas pelos topos dos retângulos de um `Range` sobre o TEXTO, nunca pela altura da caixa.
  */
-const esmagados = (page, sel) =>
+export const esmagados = (page, sel) =>
   page.evaluate((s) => {
     const achados = [];
     for (const raiz of document.querySelectorAll(s)) {
@@ -341,7 +341,7 @@ const esmagados = (page, sel) =>
  * ERR-227: a data e o número carregados do banco cabem inteiros no campo — a largura do texto mostrado (a data como o
  * navegador a escreve, dd/mm/aaaa) com o preenchimento, a borda e o ícone do calendário ou as setas do número.
  */
-const camposCortados = (page, sel) =>
+export const camposCortados = (page, sel) =>
   page.evaluate((s) => {
     const achados = [];
     const c = document.createElement('canvas').getContext('2d');
@@ -358,7 +358,7 @@ const camposCortados = (page, sel) =>
   }, sel);
 
 /** O texto (uma linha) até ter todos os trechos, ou o prazo. */
-async function chega(loc, trechos, prazo = 8000) {
+export async function chega(loc, trechos, prazo = 8000) {
   const fim = Date.now() + prazo;
   let t = '';
   for (;;) {
@@ -370,7 +370,7 @@ async function chega(loc, trechos, prazo = 8000) {
   }
 }
 /** Espera uma condição sobre o servidor simulado (o pedido que a tela tem de fazer). */
-async function chegaNoServidor(cond, prazo = 6000) {
+export async function chegaNoServidor(cond, prazo = 6000) {
   const fim = Date.now() + prazo;
   while (Date.now() < fim) {
     if (cond()) return true;

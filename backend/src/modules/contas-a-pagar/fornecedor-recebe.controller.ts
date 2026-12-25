@@ -7,6 +7,7 @@ import { PermissoesGuard } from '../../auth/permissoes.guard';
 import { RequirePerm } from '../../auth/require-perm.decorator';
 import { Roles } from '../../auth/roles.decorator';
 import { RolesGuard } from '../../auth/roles.guard';
+import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { CloudOnly } from '../../common/cloud-only.decorator';
 import { FornecedorRecebeService } from './fornecedor-recebe.service';
 
@@ -30,20 +31,20 @@ export class FornecedorRecebeController {
   }
 
   @Get(':id/recebe')
-  ver(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.recebe.ver(user, id);
+  ver(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
+    return this.recebe.ver(user, id, unidade);
   }
 
   @Put(':id/recebe')
   @Roles('presidente')
   @Throttle({ default: { ttl: 60000, limit: 10 } })
-  mudar(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
-    return this.recebe.mudar(user, id, dto);
+  mudar(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.recebe.mudar(user, id, dto, unidade);
   }
 
   @Put(':id/contato')
   @Throttle({ default: { ttl: 60000, limit: 10 } })
-  mudarContato(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
-    return this.recebe.mudarContato(user, id, dto);
+  mudarContato(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.recebe.mudarContato(user, id, dto, unidade);
   }
 }

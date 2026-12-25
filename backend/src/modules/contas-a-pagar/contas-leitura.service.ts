@@ -19,7 +19,7 @@ import {
   ordenarContas, ORIGEM_CURTA, ROTULO_DA_SITUACAO, situacaoDaConta, soDoPresidente, todoMesDaConta, VENCE_LOGO_DIAS,
   type Base, type Categoria, type ContaDaLista, type TipoDeTodoMes,
 } from './contas.regras';
-import { podeCadastrar } from './contas-a-pagar.service';
+import { cadastraFornecedor, podeCadastrar } from './contas-a-pagar.service';
 import { ListarContasDto } from './dto/contas-a-pagar.dto';
 import { extratoAte, extratosDasLojas, hojeNaLoja, janelaDaConta, janelaDoPagamento, procurarNoExtrato } from './extrato-das-contas';
 import { textoDoMotivo, type Motivo } from './quem-recebe';
@@ -307,6 +307,9 @@ export class ContasLeituraService {
         titulo: `${c.nome} · ${c.loja}`,
         texto: `${c.empresa ? `${c.empresa} · ` : ''}costuma chegar até o dia ${c.ate} · já são ${c.dias} dias`,
         dias: c.dias,
+        // Com o que "Enviar a conta" já abre preenchida.
+        nome: c.empresa ?? c.nome,
+        categoria: categoriaDe(c.nome),
       })),
     };
   }
@@ -375,7 +378,7 @@ export class ContasLeituraService {
       deOndeVeio: { texto: `${deOndeVeio(c, eu, hoje)}.`, foto: c.fotoRef && valores ? (c.origem === 'mensagem' ? 'Ver a mensagem' : 'Ver a foto') : null },
       oQueAconteceu: await this.oQueAconteceu(tenantId, c, baixas, { eu, hoje, veValores: valores }),
       acoes,
-      lancar: acoes.includes('lancar') ? { cadastra: podeCadastrar(c), semValor: !c.valorCentavos } : null,
+      lancar: acoes.includes('lancar') ? { cadastra: podeCadastrar(c) && cadastraFornecedor(user), semValor: !c.valorCentavos } : null,
       liberar: acoes.includes('liberar') ? { telefone, marca: marcaDoLiguei(telefone), temCadastro: !!c.fornecedorId, semValor: !c.valorCentavos } : null,
       // Quem cobra é um órgão da tabela "Quem cobra de verdade": o descarte já vem como golpe.
       ehDeOrgao: !!c.quemCobraId && !c.fornecedorId,

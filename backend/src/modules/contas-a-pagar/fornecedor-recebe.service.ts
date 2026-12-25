@@ -105,8 +105,11 @@ export class FornecedorRecebeService {
     };
   }
 
-  /** A parte "Como ele recebe" da gaveta do fornecedor. O gerente vê o CNPJ e que a conta e o Pix estão cadastrados, sem os números. */
-  async ver(user: AuthUser, id: string) {
+  /**
+   * A parte "Como ele recebe" da gaveta do fornecedor. O gerente vê o CNPJ e que a conta e o Pix estão cadastrados, sem os números.
+   * `unidade`: a loja em uso, para o presidente abrir daqui a cobrança segurada dele.
+   */
+  async ver(user: AuthUser, id: string, unidade: string | null = null) {
     exigirLigada();
     const { tenantId, colaboradorId: eu } = user;
     const f = await this.doCadastro(this.db, tenantId, id);
@@ -131,12 +134,26 @@ export class FornecedorRecebeService {
       // O que mudou no cadastro por outro caminho: não vale enquanto ninguém confirmar com o PIN.
       mudouSemPin: f.semPin.map((s) => ({ campo: s.campo, texto: mudouSemOPin(s) })),
       oQueMudou: presidente ? [...mudancas.map(({ contaDeAntes: _, ...m }) => m), { quando: `em ${mesAno(f.desde)}`, quem: null, texto: 'O fornecedor foi cadastrado.' }] : [],
+      // "A conta mudou" por mensagem costuma chegar junto com uma cobrança que não confere: a gaveta diz o que fazer e leva até ela.
+      segurada: presidente ? await this.segurada(tenantId, f.id, unidade) : null,
       acoes: presidente ? ['mudar', 'contato'] : ['contato'],
       // O formulário de "Mudar como ele recebe": a conta e a chave nunca voltam inteiras (em branco, ficam as de antes).
       formulario: presidente
         ? { cnpj: f.cnpj ? cnpjComMascara(f.cnpj) : '', banco: f.banco ?? '', agencia: f.agencia ?? '', conta: f.contaMascara, pixTipo: f.pixTipo ?? '', pix: f.pixTipo === 'cnpj' ? null : f.pixMascara, marca: marcaDaMudanca(f.telefone) }
         : null,
     };
+  }
+
+  /** A cobrança mais nova dele que está segurada, na loja em uso (ou em qualquer uma): o id que a tela das contas abre. */
+  private async segurada(tenantId: string, id: string, unidade: string | null): Promise<string | null> {
+    const daLoja = unidade ? sql`and ${lojaOuUnica(sql`c.unidade_id`, tenantId)} = ${UUID.test(unidade) ? unidade : null}::uuid` : sql``;
+    const [c] = linhas(
+      await this.db.execute(sql`
+        select c.id::text as id from conta_pagar c left join titulo_financeiro t on t.id = c.titulo_id and t.tenant_id = c.tenant_id
+         where c.tenant_id = ${tenantId}::uuid and c.fornecedor_id = ${id}::uuid and c.situacao = 'segurada' and t.status is distinct from 'cancelado' ${daLoja}
+         order by c.criado_em desc, c.id desc limit 1`),
+    );
+    return c ? String(c.id) : null;
   }
 
   private async trilha(tenantId: string, id: string, eu: string) {
@@ -155,7 +172,7 @@ export class FornecedorRecebeService {
    * O CNPJ, a conta e o Pix (portão da AG8). Os boletos abertos com os dados de antes voltam para "A conferir", já comparados com o
    * cadastro novo — e o que não confere com ele fica segurado. `voltaram` conta os dois.
    */
-  async mudar(user: AuthUser, id: string, corpo: unknown) {
+  async mudar(user: AuthUser, id: string, corpo: unknown, unidade: string | null = null) {
     exigirLigada();
     exigirPresidente(user);
     const d = lerPelaPorta(ComoRecebeDto, corpo);
@@ -165,7 +182,7 @@ export class FornecedorRecebeService {
     if (falouCom.length < 3) recusar('falouCom: com quem você falou (de 3 a 80 letras).', 'CORPO_INVALIDO');
     const pedido = lerOPedido(d);
     const antes = await this.doCadastro(this.db, tenantId, id);
-    if (await this.jaMudei(this.db, user, antes, d.versao, 'recebe', igualAoPedido(antes, pedido), falouCom)) return { ...(await this.ver(user, id)), voltaram: 0, repetido: true };
+    if (await this.jaMudei(this.db, user, antes, d.versao, 'recebe', igualAoPedido(antes, pedido), falouCom)) return { ...(await this.ver(user, id, unidade)), voltaram: 0, repetido: true };
     exigirAMesma(antes, d.versao);
     comoFica(antes, pedido);
     await this.pin.conferir(user, `fornecedor:${antes.id}`, d.pin, ['presidente']);
@@ -191,7 +208,7 @@ export class FornecedorRecebeService {
       } as any));
       return n;
     });
-    return { ...(await this.ver(user, id)), voltaram: voltaram ?? 0, ...(voltaram === null ? { repetido: true } : {}) };
+    return { ...(await this.ver(user, id, unidade)), voltaram: voltaram ?? 0, ...(voltaram === null ? { repetido: true } : {}) };
   }
 
   /** As contas abertas dele que foram comparadas com o que acabou de mudar, com o título travado (sempre na mesma ordem). */
@@ -226,7 +243,7 @@ export class FornecedorRecebeService {
   // ── mudar o telefone e o e-mail: o presidente ou o gerente ────────────────────────────────────────────────────────────────
 
   /** Quem troca o telefone por um falso faz a conferência cair no golpista: por isso ele também pede o PIN de aprovação. */
-  async mudarContato(user: AuthUser, id: string, corpo: unknown) {
+  async mudarContato(user: AuthUser, id: string, corpo: unknown, unidade: string | null = null) {
     exigirLigada();
     const d = lerPelaPorta(ContatoDoFornecedorDto, corpo);
     const { tenantId } = user;
@@ -234,7 +251,7 @@ export class FornecedorRecebeService {
     const pedido = { telefone: d.telefone.trim() || null, email: d.email.trim() || null };
     const igual = (f: Cadastro) => digitos(f.telefone) === digitos(pedido.telefone) && minusculo(f.email) === minusculo(pedido.email) && !f.semPin.some((s) => s.campo !== 'cnpj');
     const antes = await this.doCadastro(this.db, tenantId, id);
-    if (await this.jaMudei(this.db, user, antes, d.versao, 'contato', igual(antes), null)) return { ...(await this.ver(user, id)), repetido: true };
+    if (await this.jaMudei(this.db, user, antes, d.versao, 'contato', igual(antes), null)) return { ...(await this.ver(user, id, unidade)), repetido: true };
     exigirAMesma(antes, d.versao);
     await this.pin.conferir(user, `fornecedor:${antes.id}`, d.pin, ['presidente', 'gerente']);
     const feito = await this.gravacao.emTransacao(async (tx, depois): Promise<boolean> => {
@@ -259,7 +276,7 @@ export class FornecedorRecebeService {
       } as any));
       return true;
     });
-    return { ...(await this.ver(user, id)), ...(feito ? {} : { repetido: true }) };
+    return { ...(await this.ver(user, id, unidade)), ...(feito ? {} : { repetido: true }) };
   }
 
   // ── as peças das duas portas ──────────────────────────────────────────────────────────────────────────────────────────────

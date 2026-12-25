@@ -171,6 +171,9 @@ descrever('Contas a pagar — os cadastros que a conferência usa (Postgres)', (
       expect(tipos(doNovo.conta)).toEqual(['cnpj_diferente']);
       expect(doNovo.resposta.texto).toContain(FONE);
       expect(doNovo.resposta.texto).not.toContain(OUTRO_FONE);
+      // A gaveta do fornecedor leva o presidente até a cobrança segurada, na loja em uso; ao gerente, não.
+      const [aqui, naPraia, doGerente] = [await b.recebe.ver(e.paulo, id), await b.recebe.ver(e.paulo, id, e.praia), await b.recebe.ver(e.gerson, id, e.centro)];
+      expect([vista.segurada, aqui.segurada, naPraia.segurada, doGerente.segurada]).toEqual([null, doNovo.conta.id, null, null]);
       // Confirmado com o PIN, passa a valer.
       await b.recebe.mudar(e.paulo, id, { cnpj: novo, banco: '', agencia: '', pixTipo: '', liguei: true, falouCom: 'Marina', versao: vista.versao, pin: PIN });
       expect((await b.recebe.ver(e.paulo, id)).mudouSemPin.map((m) => m.campo)).toEqual(['telefone']);
@@ -347,7 +350,7 @@ descrever('Contas a pagar — os cadastros que a conferência usa (Postgres)', (
       // Há 10 dias: o ciclo do mês passado é de antes, e não se cobra.
       await valeHa(e, 10);
       const dia = diaDoMes(emDias(-5));
-      const faltaALuz = { id: luz.id, lojaId: e.centro, titulo: 'Luz · Centro', texto: `costuma chegar até o dia ${dia} · já são 5 dias`, dias: 5 };
+      const faltaALuz = { id: luz.id, lojaId: e.centro, titulo: 'Luz · Centro', texto: `costuma chegar até o dia ${dia} · já são 5 dias`, dias: 5, nome: 'Luz', categoria: 'luz' };
       expect(await b.leitura.naoChegaram(e.paulo, null)).toEqual({ contas: [faltaALuz] });
       expect(await b.leitura.naoChegaram(e.gerson, e.centro)).toEqual({ contas: [faltaALuz] });
       expect(await b.leitura.naoChegaram(e.greta, e.praia)).toEqual({ contas: [] });

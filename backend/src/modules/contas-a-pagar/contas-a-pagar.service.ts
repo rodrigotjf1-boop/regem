@@ -48,6 +48,8 @@ export interface Saida {
 /** Só o que chegou como fornecedor novo, com o nome de quem recebe escrito, pode ser cadastrado junto. */
 export const podeCadastrar = (c: Pick<ContaAgora, 'base' | 'porque' | 'fornecedorId' | 'recebeNome'>): boolean =>
   c.base === 'conferir' && c.porque === 'fornecedor_novo' && !c.fornecedorId && !!c.recebeNome;
+/** E só quem mexe nos cadastros. A mesma régua na gaveta (que botão mostrar) e na gravação. */
+export const cadastraFornecedor = (u: Pick<AuthUser, 'categoria' | 'permissoes'>): boolean => ehPresidente(u) || podeAcessar(u.permissoes, 'cadastros');
 
 const JA_CHEGOU = 'Esta cobrança já está nas contas a pagar.';
 
@@ -185,7 +187,7 @@ export class ContasAPagarService {
     this.exigirCategoria(user, d.categoria);
     if (!c.valorCentavos) recusar('Falta o valor desta conta. Descarte e lance à mão, com o valor do papel.', 'SEM_VALOR');
     if (d.cadastrarFornecedor && !podeCadastrar(c)) recusar('Não há o nome de quem recebe para cadastrar. Cadastre em Cadastros › Fornecedores.', 'SEM_NOME_PARA_CADASTRAR');
-    if (d.cadastrarFornecedor && !ehPresidente(user) && !podeAcessar(user.permissoes, 'cadastros')) throw proibido('Cadastrar fornecedor pede a permissão de cadastros.', 'SEM_CADASTROS');
+    if (d.cadastrarFornecedor && !cadastraFornecedor(user)) throw proibido('Cadastrar fornecedor pede a permissão de cadastros.', 'SEM_CADASTROS');
     await this.pin.conferir(user, `conta:${c.id}`, d.pin, ['presidente', 'gerente'], c.lojaId);
     const lugar = await this.quemRecebe.lugarDaLoja(tenantId, c.lojaId);
     const feito = await this.gravacao.emTransacao(async (tx, depois): Promise<{ mais?: Partial<Saida>; segurou?: Conferida }> => {

@@ -309,7 +309,7 @@ descrever('Contas a pagar — conferir quem recebe antes de lançar (Postgres)',
 
     // O gerente do Centro vê a conta, sem o valor nem o código, e só pode lançar.
     const doGerente = await b.leitura.ver(e.gerson, e.centro, id);
-    expect(doGerente).toMatchObject({ situacao: 'conferir', veValores: false, valorCentavos: null, acoes: ['lancar'], lancar: { cadastra: true, semValor: false }, liberar: null, deOndeVeio: { foto: null } });
+    expect(doGerente).toMatchObject({ situacao: 'conferir', veValores: false, valorCentavos: null, acoes: ['lancar'], lancar: { cadastra: false, semValor: false }, liberar: null, deOndeVeio: { foto: null } });
     const textoDele = JSON.stringify([doGerente, await b.leitura.listar(e.gerson, e.centro, {}), await b.leitura.primeiro(e.gerson, e.centro)]);
     for (const escondido of ['640,00', boleto.linhaDigitavel, boleto.codigoDeBarras]) expect(textoDele).not.toContain(escondido);
     const lancada = await b.contas.lancar(e.gerson, e.centro, id, { categoria: 'fornecedor', versao: doGerente.versao, pin: PIN_DO_GERENTE });
@@ -371,6 +371,11 @@ descrever('Contas a pagar — conferir quem recebe antes de lançar (Postgres)',
     const { id } = await aConferir(e, { centavos: 12_300 });
     const versao = await b.versao(e.gerson, id, e.centro);
     const corpo = { categoria: 'fornecedor', cadastrarFornecedor: true, versao };
+    // A gaveta oferece "Cadastrar e lançar" pela mesma régua da gravação: quem não mexe nos cadastros só vê "Lançar".
+    const oferece = async (u: AuthUser, loja: string | null) => (await b.leitura.ver(u, loja, id)).lancar;
+    expect(await oferece(e.gerson, e.centro)).toEqual({ cadastra: false, semValor: false });
+    expect(await oferece({ ...e.gerson, permissoes: { cadastros: { ver: true } } } as unknown as AuthUser, e.centro)).toEqual({ cadastra: true, semValor: false });
+    expect(await oferece(e.paulo, null)).toEqual({ cadastra: true, semValor: false });
     expect(await fim(b.contas.lancar(e.gerson, e.centro, id, { ...corpo, pin: PIN_DO_GERENTE }))).toBe('SEM_CADASTROS');
     expect(await b.contas.lancar(e.paulo, null, id, { ...corpo, pin: PIN })).toMatchObject({ situacao: 'vencelogo' });
     const [f] = await b.q(`select id::text as id, nome, regexp_replace(cnpj, '\\D', '', 'g') as cnpj from fornecedor where tenant_id = $1`, [e.t]);
