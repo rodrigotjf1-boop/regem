@@ -21,7 +21,7 @@ import {
 } from './contas.regras';
 import { podeCadastrar } from './contas-a-pagar.service';
 import { ListarContasDto } from './dto/contas-a-pagar.dto';
-import { extratoAte, hojeNaLoja, janelaDaConta, janelaDoPagamento, procurarNoExtrato } from './extrato-das-contas';
+import { extratoAte, extratosDasLojas, hojeNaLoja, janelaDaConta, janelaDoPagamento, procurarNoExtrato } from './extrato-das-contas';
 import { textoDoMotivo, type Motivo } from './quem-recebe';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -80,12 +80,19 @@ export class ContasLeituraService {
       veValores: valores,
       lojas: r.lojas.map((l) => ({ id: l.id, nome: l.nome })),
       categorias: CATEGORIAS.filter((c) => ehPresidente(user) || !soDoPresidente(c)).map((c) => ({ id: c, nome: NOME_DA_CATEGORIA[c] })),
+      extrato: ehPresidente(user) ? await this.extratoDoRecorte(user.tenantId, r.alvo) : null,
       filtros: FILTROS.map((f) => ({ ...f, n: contagens[f.situacao] })),
       total: itens.length,
       pagina,
       porPagina: POR_PAGINA,
       itens: itens.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA).map((c) => naLista(c, valores, r.hojeDe(c.lojaId))),
     };
+  }
+
+  /** Até quando o extrato está importado: o da loja mais atrasada, e que lojas não têm nenhum. É com ele que a baixa fecha. */
+  private async extratoDoRecorte(tenantId: string, lojas: readonly Loja[]) {
+    const porLoja = await extratosDasLojas(this.db, tenantId, lojas.map((l) => l.id));
+    return { ate: [...porLoja.values()].sort()[0] ?? null, semExtrato: lojas.filter((l) => !porLoja.has(l.id)).map((l) => l.nome) };
   }
 
   /** "O que paga primeiro": as vencidas e as dos próximos 7 dias, com o que corta a loja na frente. */

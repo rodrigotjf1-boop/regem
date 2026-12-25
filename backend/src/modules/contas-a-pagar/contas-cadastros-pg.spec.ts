@@ -194,6 +194,14 @@ descrever('Contas a pagar — os cadastros que a conferência usa (Postgres)', (
       expect((await b.recebe.ver(e.paulo, id)).recebe.cnpj).toBe(cnpjComMascara(cnpj));
     });
 
+    it('que PIN a tela pede: a frase secreta de quem já criou, e o aviso para quem ainda não criou', async () => {
+      const e = await b.novaEmpresa();
+      expect(await b.recebe.paginaDoPin(e.gerson)).toEqual({ tipo: 'aprovacao', frase: 'frase de teste' });
+      expect(await b.recebe.paginaDoPin(e.pia)).toEqual({ tipo: 'criar', frase: null });
+      delete process.env.CONTAS_CONFERIDAS;
+      expect(await fim(Promise.resolve().then(() => b.recebe.paginaDoPin(e.paulo)))).toBe('CONTAS_DESLIGADAS');
+    });
+
     it('sem a chave dos segredos nada é guardado; o CNPJ e o banco sozinhos não precisam dela', async () => {
       const e = await b.novaEmpresa();
       const { id, cnpj } = await cadastro(e, 8);

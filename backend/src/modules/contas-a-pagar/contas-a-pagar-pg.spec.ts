@@ -531,6 +531,22 @@ descrever('Contas a pagar — conferir quem recebe antes de lançar (Postgres)',
     expect(await b.leitura.listar(e.gerson, null, {})).toMatchObject({ total: 0, itens: [] });
   });
 
+  it('a lista diz até quando vai o extrato: o da loja mais atrasada, as lojas sem nenhum, e só ao presidente', async () => {
+    const e = await b.novaEmpresa();
+    const extrato = async (u: AuthUser, unidade: string | null, consulta: object = {}) => ((await b.leitura.listar(u, unidade, consulta)) as any).extrato;
+    expect(await extrato(e.paulo, null)).toEqual({ ate: null, semExtrato: ['Centro', 'Praia'] });
+    await b.extrato(e, e.centro, [], emDias(-4));
+    await b.extrato(e, e.centro, [], emDias(-1));
+    expect(await extrato(e.paulo, null)).toEqual({ ate: emDias(-1), semExtrato: ['Praia'] });
+    await b.extrato(e, e.praia, [], emDias(-9));
+    expect(await extrato(e.paulo, null)).toEqual({ ate: emDias(-9), semExtrato: [] });
+    expect(await extrato(e.paulo, null, { unidadeId: e.centro })).toEqual({ ate: emDias(-1), semExtrato: [] });
+    expect(await extrato(e.gerson, e.centro)).toBeNull();
+    // O extrato de outra empresa não conta.
+    const outra = await b.novaEmpresa();
+    expect((await extrato(outra.paulo, null)).ate).toBeNull();
+  });
+
   it('a conta de antes da conferência continua na lista, sem prova que julgue o passado', async () => {
     const e = await b.novaEmpresa({ comecada: false });
     delete process.env.CONTAS_CONFERIDAS;

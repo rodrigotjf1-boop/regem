@@ -56,9 +56,20 @@ export async function procurarNoExtrato(ex: Executor, tenantId: string, contas: 
   return acharNoExtrato(procuram, lidas.map((l) => ({ id: String(l.id), lojaId: l.lojaId ?? null, centavos: Number(l.centavos), data: String(l.data), descricao: String(l.descricao ?? '') })));
 }
 
+/** Até que dia o extrato de cada loja foi importado. A loja que não está no mapa ainda não tem extrato. */
+export async function extratosDasLojas(ex: Executor, tenantId: string, lojas: readonly string[]): Promise<Map<string, string>> {
+  if (!lojas.length) return new Map();
+  const lidas = linhas(
+    await ex.execute(sql`
+      select unidade_id::text as loja, to_char(max(periodo_ate), 'YYYY-MM-DD') as ate
+        from banco_importacao
+       where tenant_id = ${tenantId}::uuid and unidade_id = any(${listaPg(lojas)}::uuid[]) and periodo_ate is not null
+       group by unidade_id`),
+  );
+  return new Map(lidas.map((l) => [String(l.loja), String(l.ate)]));
+}
+
 /** Até que dia o extrato da loja foi importado. `null` = ainda não há extrato. */
 export async function extratoAte(ex: Executor, tenantId: string, lojaId: string | null): Promise<string | null> {
-  if (!lojaId) return null;
-  const [l] = linhas(await ex.execute(sql`select to_char(max(periodo_ate), 'YYYY-MM-DD') as ate from banco_importacao where tenant_id = ${tenantId}::uuid and unidade_id = ${lojaId}::uuid`));
-  return l?.ate ?? null;
+  return lojaId ? ((await extratosDasLojas(ex, tenantId, [lojaId])).get(lojaId) ?? null) : null;
 }

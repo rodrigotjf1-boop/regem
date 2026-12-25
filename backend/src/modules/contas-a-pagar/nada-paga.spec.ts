@@ -61,6 +61,7 @@ const ROTAS: Rota[] = [
   { rota: 'POST /contas-a-pagar/:id/baixa-pelo-extrato', efeito: 'registra um pagamento já feito', quem: 'presidente' },
   { rota: 'POST /contas-a-pagar/:id/baixa-com-pin', efeito: 'registra um pagamento já feito', quem: 'presidente' },
   { rota: 'POST /contas-a-pagar/:id/desfazer-baixa', efeito: 'desfaz um registro', quem: 'presidente' },
+  { rota: 'GET /fornecedores/recebe/pin', efeito: 'lê', quem: 'presidente e gerente' },
   { rota: 'GET /fornecedores/:id/recebe', efeito: 'lê', quem: 'presidente e gerente' },
   { rota: 'PUT /fornecedores/:id/recebe', efeito: 'ajusta um cadastro', quem: 'presidente' },
   { rota: 'PUT /fornecedores/:id/contato', efeito: 'ajusta um cadastro', quem: 'presidente e gerente' },
@@ -214,9 +215,12 @@ describe('nada aqui paga (portão da AG8)', () => {
 
   describe('o Mister', () => {
     it('no mapa do Regem, esta área é da tela: o Mister não lê nem faz nada por ela nesta fase', () => {
-      const daArea = MAPA_DO_REGEM.filter((f) => /\/contas-a-pagar(\/|$)|\/fornecedores\/\{id\}\/(recebe|contato)$/.test(f.rota));
+      const daArea = MAPA_DO_REGEM.filter((f) => /\/contas-a-pagar(\/|$)|\/fornecedores\/(\{id\}\/(recebe|contato)|recebe\/pin)$/.test(f.rota));
       expect(daArea.map((f) => f.rota.replace('/api/v1', '').replace(/\{id\}/g, ':id')).sort()).toEqual(ROTAS.map((r) => r.rota).sort());
-      expect(daArea.filter((f) => f.marca !== 'tela').map((f) => [f.rota, f.marca])).toEqual([['GET /api/v1/contas-a-pagar/pin', 'interna']]);
+      expect(daArea.filter((f) => f.marca !== 'tela').map((f) => [f.rota, f.marca])).toEqual([
+        ['GET /api/v1/contas-a-pagar/pin', 'interna'],
+        ['GET /api/v1/fornecedores/recebe/pin', 'interna'],
+      ]);
       expect(TAREFAS_ABERTAS.filter((t) => daArea.some((f) => f.rota === t.rota))).toEqual([]);
       // A frase que ele lê ao procurar também não promete pagar.
       expect(daArea.filter((f) => /\b(pagar um|paga o|fazer o pagamento|transferir|mandar o pix)\b/i.test(f.frase))).toEqual([]);

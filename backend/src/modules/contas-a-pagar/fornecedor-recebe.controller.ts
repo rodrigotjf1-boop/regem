@@ -23,6 +23,12 @@ import { FornecedorRecebeService } from './fornecedor-recebe.service';
 export class FornecedorRecebeController {
   constructor(private readonly recebe: FornecedorRecebeService) {}
 
+  // Que PIN a pessoa digita aqui, com a frase secreta dela. A do Financeiro pede outra permissão, e quem cuida dos cadastros pode não a ter.
+  @Get('recebe/pin')
+  paginaDoPin(@CurrentUser() user: AuthUser) {
+    return this.recebe.paginaDoPin(user);
+  }
+
   @Get(':id/recebe')
   ver(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.recebe.ver(user, id);

@@ -70,6 +70,12 @@ export class FornecedorRecebeService {
 
   // ── ler ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+  /** Que PIN esta pessoa digita aqui. Nunca o PIN. */
+  paginaDoPin(user: AuthUser) {
+    exigirLigada();
+    return this.pin.pagina(user);
+  }
+
   /** O cadastro como vale agora. `travar` = na transação que vai mudar: quem muda o mesmo fornecedor espera. */
   private async doCadastro(ex: Executor, tenantId: string, id: string, travar = false): Promise<Cadastro> {
     const [l] = UUID.test(id)

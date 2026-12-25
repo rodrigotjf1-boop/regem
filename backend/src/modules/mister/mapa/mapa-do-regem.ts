@@ -496,6 +496,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/food99/loja/envios', marca: 'interna', frase: 'food99 loja: envios' },
   { rota: 'GET /api/v1/fornecedores', marca: 'le', frase: 'Fornecedores cadastrados' },
   { rota: 'GET /api/v1/fornecedores/pendencias', marca: 'le', frase: 'Pendências com fornecedores (pedidos atrasados, itens que faltaram)' },
+  { rota: 'GET /api/v1/fornecedores/recebe/pin', marca: 'interna', frase: 'fornecedor: qual PIN o diálogo pede' },
   { rota: 'GET /api/v1/fornecedores/{id}/recebe', marca: 'tela', frase: 'fornecedor: como ele recebe (o CNPJ, a conta do banco e a chave Pix, mascarados) e o que mudou' },
   { rota: 'GET /api/v1/funcoes', marca: 'le', frase: 'As funções cadastradas (cargos), com o setor de cada uma' },
   { rota: 'GET /api/v1/graph/clique/situacao', marca: 'interna', frase: 'graph clique: situacao' },
