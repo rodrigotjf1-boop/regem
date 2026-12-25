@@ -53,7 +53,7 @@
 | Destino por opção/complemento | Tabelas `opcao_destino_producao` / `complemento_destino_producao` + função `destinosDaOpcao` (mig 127). |
 | KDS | `tipo='kds'`, `escopo`, `setor_id`; cadeia `proximo_kds_id` (mig 159); impressão na etapa `imprime_ao_avancar`+`imprime_no_status`+`impressora_destino_id` (mig 129). |
 | Vias | `equipamento.vias` (replicado pelo worker). |
-| Senha | `senha_contador` da unidade com `FOR UPDATE`; `cardapio_senha_seq` por canal. |
+| Senha | `senha_contador` da unidade com `FOR UPDATE`; no delivery, o nº do pedido (`pedido_externo.numero`), desde 24/12/2026. `cardapio_senha_seq` por canal: sem uso para pedido novo desde 25/12/2026. |
 | RBAC | Catálogo configurável; chaves `producao_kds` e `servidor`; realm **separado** da distribuição (frota/licença/telemetria). |
 | Nuvem×Edge | `EDGE_MODE`/`NEXT_PUBLIC_EDGE`, indicador de modo, detecção de edge por **heartbeat**; ponte `/impressao/pendentes` + `print-agent.mjs`. |
 
@@ -157,7 +157,8 @@
   servidor; **não duplicar senha**.
 - **Back:** ponto de venda-PDV para totem (cai em `caixa_sessao` do servidor); opção de suprimir via do cliente no
   PDV p/ totem; **lock** no `proximoNumero`; coordenar `senha_contador`×`cardapio_senha_seq` (sequência única
-  lógica por unidade).
+  lógica por unidade) — resolvido em 24 e 25/12/2026: no delivery, a senha do papel e o número que o cliente do cardápio recebe
+  são o nº do pedido.
 - **Migration (verificar):** provável coluna de origem/flag no fluxo de venda; confirmar `producao_pedido`
   (já tem `plataforma`, `senha_plataforma`) e `caixa_sessao` (já tem `terminal_id`) antes de qualquer ALTER.
 - **Ligações:** GoGeM (docs `integracao-gogem/ENDPOINTS.md`, lacuna L-VEN-1); `cardapio.receberPedido`; delivery
@@ -222,7 +223,8 @@
 
 - ⚠️ **destino por opção/complemento não chamado** em `criarPedidos` → **Fase 1**.
 - ⚠️ **`proximoNumero` sem lock** (corrida sob concorrência) → **Fase 7**.
-- ⚠️ **Contadores de senha não unificados** (`senha_contador` × `cardapio_senha_seq`) → **Fase 7**.
+- ✅ **Contadores de senha não unificados** (`senha_contador` × `cardapio_senha_seq`) — resolvido em 24 e 25/12/2026: no delivery vale um
+  número só, o do pedido (`pedido_externo.numero`).
 - ⚠️ **Totem não cai em `caixa_sessao`** (`sessaoId=null`) → **Fase 7**.
 - ℹ️ **`cardapio.receberPedido` (L1406)** é 2º consumidor da via/produção → cada fase valida **os dois** caminhos
   (venda balcão/externo **e** cardápio web).

@@ -10,6 +10,7 @@ import type { Pool, PoolClient } from 'pg';
 import { PACOTE_SUPORTE_TOTAL } from '../../auth/permissoes';
 import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { hojeISO, somarDias } from '../../common/data';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { lerXlsx } from '../cliente/ler-xlsx';
 import { FiscalConferenciaContadorService } from '../fiscal-conferencia/fiscal-conferencia-contador.service';
 import { FiscalConferenciaCorrecaoService } from '../fiscal-conferencia/fiscal-conferencia-correcao.service';
@@ -610,7 +611,7 @@ export function testesDoFiscalNoMister(h: ArreioDoFiscal): void {
       const r = await ferramentas.executar(gil, 'conferencia_fiscal', { assuntoFiscal: 'produto', produtoFiscal: 'cerveja puro malte' });
       expect(r.ok).toBe(true);
       expect(JSON.stringify(r.dados)).toMatch(/5405/);
-      expect(JSON.stringify(r)).not.toMatch(/R\$|1234|1\.234|123456/);
+      expect(semSorteio(r)).not.toMatch(/R\$|1234|1\.234|123456/);
       const oferta = [{ id: `fisc:pedir:${id.puro}`, titulo: 'Pedir ao presidente' }, { id: `fisc:deixa:${id.puro}`, titulo: 'Deixa' }];
       expect(r.mensagens).toEqual([expect.objectContaining({ botoes: oferta })]);
       for (const assuntoFiscal of ['bebida', 'conta']) expect((await ferramentas.executar(gil, 'conferencia_fiscal', { assuntoFiscal })).ok).toBe(false);
@@ -674,7 +675,7 @@ export function testesDoFiscalNoMister(h: ArreioDoFiscal): void {
       };
       const visto = await telas.produto(suporte, centro, id.puro);
       expect([visto.situacao, visto.acoes]).toEqual(['trava', []]);
-      expect(JSON.stringify([visto, await telas.lista(suporte, centro, {}), await telas.lojas(suporte, centro)])).not.toMatch(/R\$|1234|123456/);
+      expect(semSorteio([visto, await telas.lista(suporte, centro, {}), await telas.lojas(suporte, centro)])).not.toMatch(/R\$|1234|123456/);
       expect((await telas.produto(usuario('frGil', C, 'gerente'), centro, id.puro)).acoes.map((a) => a.chave)).toEqual(['pedir']);
       await expect(pedido.pedir(suporte, centro, id.puro, { versao: visto.versao })).rejects.toMatchObject({ response: { code: 'SO_GERENTE' } });
       expect(await q(`select 1 from mister_aviso where tenant_id = $1 and chave like 'pedido:%'`, [C])).toEqual([]);

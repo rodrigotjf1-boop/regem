@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
+import { codigoDoDia } from '../../common/numero-do-dia.teste-spec';
 import { CashbackService } from '../cashback/cashback.service';
 import { cashbackDoPedido } from '../cashback/vales-do-pedido';
 import { FiscalService } from '../fiscal/fiscal.service';
@@ -121,6 +122,7 @@ descrever('o motor de benefícios no fechamento (Postgres real)', () => {
   const producao = new ProducaoPedidoService(db, auditoria, eventos);
   const vendas = new VendasService(db, auditoria, eventos, producao, fiscal, {} as any);
   const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
+  const codigoNovo = codigoDoDia();
   const delivery = {
     ingest: async (tenantId: string, _u: any, canal: string, n: any, x: any) => {
       const [row] = await q(
@@ -128,7 +130,7 @@ descrever('o motor de benefícios no fechamento (Postgres real)', () => {
                                      status_pagamento, desconto, taxa_entrega, cupom)
          values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,'novo',$11,$12,$13,$14) returning *`,
         [
-          tenantId, canal, x.clientRef ?? randomUUID(), n.displayId, n.cliente, n.clienteTelefone, n.tipo, JSON.stringify(n.itens), n.total,
+          tenantId, canal, x.clientRef ?? randomUUID(), codigoNovo(tenantId, n.displayId), n.cliente, n.clienteTelefone, n.tipo, JSON.stringify(n.itens), n.total,
           n.formaPagamento, x.statusPagamento, x.desconto ?? 0, x.taxaEntrega ?? 0, x.cupom ?? null,
         ],
       );

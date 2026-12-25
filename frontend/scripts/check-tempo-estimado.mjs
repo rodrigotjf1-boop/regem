@@ -188,11 +188,55 @@ caso('"Pausar o iFood 15 min": o motivo pronto e o tempo que a pausa do servidor
   const tempos = pausa.match(/TEMPOS_DO_CARDAPIO = \[([^\]]+)\]/)?.[1].split(',').map(Number) ?? [];
   assert.ok(tempos.includes(corpo.tempo.minutos), String(tempos));
   // Quando o botão aparece: só com o iFood ligado nesta loja; pausado, desligado com a hora.
-  assert.deepEqual(t.pausaDoIfood(null), { mostrar: false });
-  assert.deepEqual(t.pausaDoIfood([{ canal: 'cardapio', nome: 'Cardápio digital', disponivel: true, pausa: null }]), { mostrar: false });
-  assert.deepEqual(t.pausaDoIfood([{ canal: 'ifood', nome: 'iFood', disponivel: false, pausa: null }]), { mostrar: false });
-  assert.deepEqual(t.pausaDoIfood([{ canal: 'ifood', nome: 'iFood', disponivel: true, pausa: null }]), { mostrar: true, pausadoAte: null });
-  assert.deepEqual(t.pausaDoIfood([{ canal: 'ifood', nome: 'iFood', disponivel: true, pausa: { volta: { hora: '21:25' } } }]), { mostrar: true, pausadoAte: '21:25' });
+  const as21h = Date.parse('2026-12-25T21:00:00-03:00');
+  const ate = '2026-12-25T21:25:00-03:00';
+  assert.deepEqual(t.pausaDoIfood(null, as21h), { mostrar: false });
+  assert.deepEqual(t.pausaDoIfood([{ canal: 'cardapio', nome: 'Cardápio digital', disponivel: true, pausa: null }], as21h), { mostrar: false });
+  assert.deepEqual(t.pausaDoIfood([{ canal: 'ifood', nome: 'iFood', disponivel: false, pausa: null }], as21h), { mostrar: false });
+  assert.deepEqual(t.pausaDoIfood([{ canal: 'ifood', nome: 'iFood', disponivel: true, pausa: null }], as21h), { mostrar: true, impedido: null });
+  assert.deepEqual(t.pausaDoIfood([{ canal: 'ifood', nome: 'iFood', disponivel: true, pausa: { ate, volta: { hora: '21:25' } } }], as21h), {
+    mostrar: true,
+    impedido: 'iFood pausado até 21:25',
+  });
+});
+
+caso('ERR-1939: o botão dos 15 min e "Ver os canais" pelo que está valendo no iFood — sem encurtar a pausa longa que não pegou', () => {
+  const hora = (hhmm) => Date.parse(`2026-12-25T${hhmm}:00-03:00`);
+  const canal = (externo, disponivel = true) => [
+    { canal: 'ifood', nome: 'iFood', disponivel, pausa: { ate: '2026-12-25T21:25:00-03:00', volta: { hora: '21:25' }, externo } },
+  ];
+  const oferece = { mostrar: true, impedido: null };
+  const pausado = { mostrar: true, impedido: 'iFood pausado até 21:25' };
+  const naoPegou = { mostrar: true, impedido: 'iFood: a pausa não pegou lá' };
+  const porFora = { mostrar: true, impedido: 'iFood já pausado por fora' };
+  const casos = [
+    // [o que a API manda, o botão às 20:00 (a pausa ainda vai longe), o botão às 21:15 (acaba antes dos 15 min), "Ver os canais"]
+    [{ situacao: 'aplicada', erro: null }, pausado, pausado, 'iFood pausado pelo Regem até 21:25'],
+    [{ situacao: 'pausando', erro: null }, pausado, pausado, 'iFood pausado pelo Regem até 21:25'],
+    [{ situacao: 'pausando', erro: 'O iFood não respondeu agora.' }, pausado, pausado, 'iFood pausado pelo Regem até 21:25'],
+    [{ situacao: 'aplicada', erro: 'O iFood aceitou a pausa, mas a loja continua ABERTA lá', problema: true }, naoPegou, oferece, 'iFood: a pausa do Regem até 21:25 não pegou lá'],
+    [{ situacao: 'pausando', erro: 'O iFood não confirmou a pausa há mais de 10 minutos', problema: true }, naoPegou, oferece, 'iFood: a pausa do Regem até 21:25 não pegou lá'],
+    [{ situacao: 'erro', erro: 'O canal não aceitou a pausa.' }, naoPegou, oferece, 'iFood: a pausa do Regem até 21:25 não pegou lá'],
+    // a equipe reabriu lá: os 15 min são uma pausa nova; já parado por fora: o Regem não tem o que pausar
+    [{ situacao: 'aplicada', erro: 'A pausa do Regem não está mais no iFood', reaberto: true }, oferece, oferece, 'iFood reaberto pela equipe no Gestor de Pedidos'],
+    [{ situacao: 'erro', erro: 'o iFood já está pausado até 23:30 por uma pausa feita fora do Regem', parado: true }, porFora, porFora, 'iFood pausado por fora do Regem'],
+  ];
+  for (const [externo, longe, perto, texto] of casos) {
+    assert.deepEqual(t.pausaDoIfood(canal(externo), hora('20:00')), longe, JSON.stringify(externo));
+    assert.deepEqual(t.pausaDoIfood(canal(externo), hora('21:15')), perto, JSON.stringify(externo));
+    assert.equal(t.textoDosCanais(canal(externo)), `Agora: ${texto}. Confira também no app de cada canal se a loja está aberta lá.`);
+  }
+  // Os 15 min em ponto não encurtam nada; um minuto a mais de pausa, sim.
+  const recusada = { situacao: 'erro', erro: 'O canal não aceitou a pausa.' };
+  assert.deepEqual(t.pausaDoIfood(canal(recusada), hora('21:10')), oferece);
+  assert.deepEqual(t.pausaDoIfood(canal(recusada), hora('21:09')), naoPegou);
+  // A 99 tem o app dela: nem "Gestor de Pedidos", nem "não pegou" com a loja fechada lá.
+  const na99 = (externo) => [{ canal: 'food99', nome: '99', disponivel: true, pausa: { ate: '2026-12-25T21:25:00-03:00', volta: { hora: '21:25' }, externo } }];
+  assert.match(t.textoDosCanais(na99({ situacao: 'erro', erro: 'a loja já está FECHADA no app da 99', parado: true })), /^Agora: 99 fechada no app dela\. /);
+  assert.match(t.textoDosCanais(na99({ situacao: 'aplicada', erro: 'A pausa do Regem não está mais na 99', reaberto: true })), /^Agora: 99 aberta de novo no app dela\. /);
+  // Com o iFood indisponível agora (sem a nuvem, sem a loja escolhida), não há o que oferecer: a pausa boa continua com a hora.
+  assert.deepEqual(t.pausaDoIfood(canal(recusada, false), hora('21:15')), { mostrar: false });
+  assert.deepEqual(t.pausaDoIfood(canal({ situacao: 'aplicada', erro: null }, false), hora('20:00')), pausado);
 });
 
 caso('os níveis da tela são as medidas do servidor, com as réguas dele no texto', () => {

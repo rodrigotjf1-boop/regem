@@ -571,6 +571,8 @@ describe('Mister — os avisos, parte 2: o canal desconectado', () => {
     const descricao = TIPOS_DE_AVISO.find((t) => t.tipo === 'canal_desconectado')?.descricao;
     expect(descricao).toContain('o chat do iFood ficou sem ninguém respondendo');
     expect(descricao).toContain('as mensagens do Regem pararam de sair pelo chat do iFood ou da 99');
+    // … e do canal pausado que continua recebendo pedidos (ERR-1939)
+    expect(descricao).toContain('um canal pausado continua recebendo pedidos');
   });
 
   // ERR-1942 (24/12/2026): a ponte ligada e logada, e nada do que o Regem manda sai — 15 noites sem ninguém saber.

@@ -19,6 +19,8 @@ import {
   ASSUNTO_DO_CASO,
   CANAL_NA_TELA,
   SITUACAO_DO_CASO,
+  noAppDaPausa,
+  pausaDoCanalNaResposta,
   pedidoComoNoQuadro,
   periodoAnterior,
   variacaoPct,
@@ -49,6 +51,16 @@ import {
   podeRodarJunto,
 } from './mister-agente.regras';
 import { PERFIS_DO_ATENDENTE } from '../cardapio/perfis-do-atendente';
+import {
+  LOJA_ABERTA_DE_NOVO_NA_99,
+  PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD,
+  PAUSA_SAIU_DA_99,
+  PAUSA_SAIU_DO_IFOOD,
+  externoDaLinha,
+  pausaDaLinha,
+  textoDaPausaComOutraHora,
+  textoSemConfirmacao,
+} from '../../common/pausa-do-canal';
 
 describe('Mister — o jeito da empresa (versão 4, M4a)', () => {
   it('todo perfil do atendente (menos "Como hoje") tem o texto do Mister, sem falar de cliente', () => {
@@ -488,6 +500,43 @@ describe('Mister — o atraso na cozinha (a mesma regra do KDS) e a história do
   });
 });
 
+describe('Mister — a pausa no app, pela mesma leitura da faixa do painel (ERR-1939)', () => {
+  const noApp = (externo_situacao: string | null, externo_erro: string | null = null) => noAppDaPausa(externoDaLinha({ externo_situacao, externo_erro }));
+  it('sem nada escrito na linha, a frase curta de sempre', () => {
+    expect(noApp('aplicada')).toBe('pausado no app também');
+    expect(noApp(null)).toBe('ainda indo para o app');
+  });
+  it('a pausa que a conferência achou com problema nunca sai como "pausado no app também": sai o texto da tela', () => {
+    const outraHora = textoDaPausaComOutraHora({ inicio: new Date('2026-12-25T00:00:01Z'), fim: new Date('2026-12-25T03:30:00Z'), ate: new Date('2026-12-25T00:30:00Z') });
+    for (const texto of [outraHora, PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD, PAUSA_SAIU_DO_IFOOD]) expect(noApp('aplicada', texto)).toBe(texto);
+  });
+  it('a pausa que ainda não foi aceita e a recusada levam o porquê junto', () => {
+    const sem = textoSemConfirmacao('food99', { codigo: 10102, aberta: null });
+    expect(noApp(null, sem)).toBe(`ainda indo para o app: ${sem}`);
+    expect(noApp('erro', 'A 99 não aceitou: a loja está fora do horário.')).toBe('o app não aceitou a pausa: A 99 não aceitou: a loja está fora do horário.');
+    // A recusa sem motivo gravado também não fica muda.
+    expect(noApp('erro')).toBe('o app não aceitou a pausa: O canal não aceitou a pausa.');
+  });
+  it('uma situação que esta versão não conhece sai só com o texto dela, ou com nada', () => {
+    expect(noAppDaPausa({ situacao: 'nova', erro: 'algo' })).toBe('algo');
+    expect(noAppDaPausa({ situacao: 'nova', erro: null })).toBeNull();
+  });
+  it('a loja que reabriu no aplicativo não sai como pausada, e o porquê vai junto; a pausa que não pegou lá continua sendo pausa', () => {
+    const naResposta = (canal: string, externo_situacao: string | null, externo_erro: string | null = null) =>
+      pausaDoCanalNaResposta(
+        pausaDaLinha({ canal, ate: new Date('2026-12-24T22:00:00-03:00'), motivo: 'pedidos', pausado_por_nome: 'Ana Gerente', externo_situacao, externo_erro }, new Date('2026-12-24T20:00:00-03:00')),
+      );
+    const pausada = { pausado: true, volta: 'às 22:00', motivo: 'Muitos pedidos agora', pausadoPor: 'Ana' };
+    expect(naResposta('ifood', 'aplicada')).toEqual({ ...pausada, noApp: 'pausado no app também' });
+    expect(naResposta('ifood', 'aplicada', PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD)).toEqual({ ...pausada, noApp: PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD });
+    expect(naResposta('cardapio', null)).toEqual(pausada);
+    expect(naResposta('ifood', 'aplicada', PAUSA_SAIU_DO_IFOOD)).toEqual({ pausado: false, noApp: PAUSA_SAIU_DO_IFOOD });
+    expect(naResposta('food99', 'aplicada', PAUSA_SAIU_DA_99)).toEqual({ pausado: false, noApp: PAUSA_SAIU_DA_99 });
+    expect(naResposta('food99', 'erro', LOJA_ABERTA_DE_NOVO_NA_99)).toEqual({ pausado: false, noApp: `o app não aceitou a pausa: ${LOJA_ABERTA_DE_NOVO_NA_99}` });
+    expect([pausaDoCanalNaResposta(null), pausaDoCanalNaResposta(undefined)]).toEqual([{ pausado: false }, { pausado: false }]);
+  });
+});
+
 describe('Mister — o pedido como aparece no quadro do Delivery (pedido do dono, 14/11)', () => {
   it('o número do dia em destaque, o canal e o número dele ao lado — nunca só a senha da cozinha', () => {
     expect(pedidoComoNoQuadro({ canal: 'ifood', numero: 284, displayId: '4821' })).toBe('#284 · iFood 4821');
@@ -497,6 +546,16 @@ describe('Mister — o pedido como aparece no quadro do Delivery (pedido do dono
     expect(pedidoComoNoQuadro({})).toBe('pedido sem número');
     expect(INSTRUCOES_DO_MISTER).toContain('use como ele aparece no quadro do Delivery');
     expect(INSTRUCOES_DO_MISTER).toContain('A senha da cozinha (D17) vai só entre parênteses');
+  });
+  // Pedido do dono (24/12/2026): "nao tem logica ter dois numeros". O código do pedido do cardápio passou a ser o próprio número.
+  it('o pedido feito no Regem tem um número só: o código igual não se repete ao lado do canal; o de fora continua', () => {
+    expect(pedidoComoNoQuadro({ canal: 'cardapio', numero: 46, displayId: '46' })).toBe('#46 · Cardápio');
+    expect(pedidoComoNoQuadro({ canal: 'manual', numero: 47, displayId: '#47' })).toBe('#47 · Manual');
+    expect(pedidoComoNoQuadro({ canal: 'cardapio', numero: 46, displayId: '252' })).toBe('#46 · Cardápio 252'); // o de antes: o cliente recebeu o 252
+    expect(pedidoComoNoQuadro({ canal: 'cardapio', numero: null, displayId: '46' })).toBe('Cardápio 46'); // o caso do Atendimento só traz o código
+    // O código do Anota Aí que calha de ser o mesmo número é de lá; o "#46" é o Regem que grava, quando a plataforma não manda o dela.
+    expect(pedidoComoNoQuadro({ canal: 'anotaai', numero: 46, displayId: '46' })).toBe('#46 · Anota Aí 46');
+    expect(pedidoComoNoQuadro({ canal: 'ifood', numero: 46, displayId: '#46' })).toBe('#46 · iFood');
   });
   it('os assuntos dos casos são os da tela do Atendimento; toda situação da fila (menos resolvido) tem a sua frase', () => {
     const tela = readFileSync(join(__dirname, '../../../../frontend/src/lib/atendimento.ts'), 'utf8');

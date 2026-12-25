@@ -9,6 +9,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { hojeISO } from '../../common/data';
 import { repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { PermissoesGuard } from '../../auth/permissoes.guard';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { EntregadorController } from '../entregador/entregador.controller';
@@ -741,7 +742,7 @@ descrever('o acerto do entregador, o "Quem leva?" e os pedidos do dia (Postgres 
       expect(gaveta.soma.total).toEqual({ comandas: 3, vendas: 183.5, troco: 65, apresentar: 248.5 });
       expect(gaveta.caixaAberto).toBe(true);
       // O código do cliente nunca vai à tela (V169).
-      expect(JSON.stringify(gaveta.comandas)).not.toContain('4821');
+      expect(semSorteio(gaveta.comandas)).not.toContain('4821');
       const v = new Map(gaveta.comandas.map((c) => [c.pedidoId, c.versao] as const));
       const comandas = [marcada(din.id, v), marcada(div.id, v), marcada(rota.id, v, '4821')];
 

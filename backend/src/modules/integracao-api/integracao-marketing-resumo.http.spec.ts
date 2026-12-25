@@ -24,6 +24,7 @@ import { apagarEsquemaDeTeste, repetirNaCorridaDeCatalogo } from '../../common/c
 import { CfThrottlerGuard } from '../../common/cf-throttler.guard';
 import { CloudOnlyGuard } from '../../common/cloud-only.guard';
 import { enviarEmail } from '../../common/mailer';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { AutorizacaoLojaModule } from './autorizacao-loja.module';
 import { AUTORIZACAO_LOJA } from './escopos';
 import { IntegracaoTokenService } from './integracao-token.service';
@@ -866,7 +867,7 @@ descrever('o resumo do marketing pela porta (PC11a)', () => {
       expect(lojas.map((x) => x.loja)).toEqual(['M Centro']);
       expect(lojas[0].semana).not.toHaveProperty('vendas');
       expect(lojas[0].semana).not.toHaveProperty('campanhas');
-      expect(JSON.stringify(r.dados)).not.toContain('672');
+      expect(semSorteio(r.dados)).not.toContain('672');
       expect(r.dados.semDinheiro).toMatch(/presidente/);
       // A outra loja, pedida pelo nome: recusa (a régua das consultas).
       const outra = await ferramentas.executar(gerente, 'marketing_da_loja', { loja: 'M Tijuca' });

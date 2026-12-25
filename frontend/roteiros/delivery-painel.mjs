@@ -13,13 +13,14 @@ const ha = (min) => new Date(Date.now() - min * 60_000).toISOString();
 const PEDIDOS = [
   { id: 'p1', numero: 281, displayId: '4821', canal: 'ifood', tipo: 'delivery', status: 'novo', criadoEm: ha(3), clienteNome: 'Mariana Albuquerque de Souza Prado', clientePedidosCount: 1, endereco: 'Rua Coronel Albuquerque Maranhão, 1234, apto 1102, bloco B — Jardim Botânico', enderecoBairro: 'Jardim Botânico', observacao: 'sem cebola' },
   { id: 'p2', numero: 282, displayId: '77102', canal: '99food', tipo: 'delivery', status: 'confirmado', criadoEm: ha(18), clienteNome: 'Bruno', clientePedidosCount: 7, endereco: 'Av. Brasil, 500 — Penha', enderecoBairro: 'Penha' },
-  { id: 'p3', numero: 283, displayId: null, canal: 'cardapio', tipo: 'retirada', status: 'pronto', criadoEm: ha(31), clienteNome: 'Ana Lúcia', clientePedidosCount: 3 },
+  // O pedido do cardápio tem um número só (25/12/2026): o que o cliente recebe (`displayId`) é o próprio nº do pedido.
+  { id: 'p3', numero: 283, displayId: '283', canal: 'cardapio', tipo: 'retirada', status: 'pronto', criadoEm: ha(31), clienteNome: 'Ana Lúcia', clientePedidosCount: 3 },
   { id: 'p4', numero: 284, displayId: 'AN-5530', canal: 'anotaai', tipo: 'delivery', status: 'confirmado', criadoEm: ha(70), clienteNome: 'Carlos Eduardo', clientePedidosCount: 2, endereco: 'Rua das Laranjeiras, 77 — Laranjeiras', enderecoBairro: 'Laranjeiras', alterado: true },
   { id: 'p5', numero: 285, displayId: '4830', canal: 'ifood', tipo: 'delivery', status: 'novo', criadoEm: ha(1), clienteNome: 'Zé', clientePedidosCount: 0, endereco: 'Travessa Um, 2 — Centro' },
   { id: 'p6', numero: 279, displayId: '4810', canal: 'ifood', tipo: 'delivery', status: 'despachado', criadoEm: ha(40), clienteNome: 'Patrícia Mendes', clientePedidosCount: 4, endereco: 'Rua A, 10', entregadorNome: 'Rogério Santos' },
   { id: 'p7', numero: 280, displayId: '77090', canal: '99food', tipo: 'delivery', status: 'entregue', criadoEm: ha(55), clienteNome: 'Fernanda Lima Barbosa', clientePedidosCount: 1, endereco: 'Rua B, 20', entregadorNome: 'Juca' },
   // A entrega da loja em rota que pede o código do cliente (07/12/2026): o servidor diz `pedeCodigoNaEntrega` e não manda o código.
-  { id: 'p8', numero: 286, displayId: null, canal: 'cardapio', tipo: 'delivery', status: 'despachado', criadoEm: ha(25), clienteNome: 'Rita Cordeiro', clientePedidosCount: 2, endereco: 'Rua C, 30', entregadorNome: null, pago: true, pedeCodigoNaEntrega: true },
+  { id: 'p8', numero: 286, displayId: '286', canal: 'cardapio', tipo: 'delivery', status: 'despachado', criadoEm: ha(25), clienteNome: 'Rita Cordeiro', clientePedidosCount: 2, endereco: 'Rua C, 30', entregadorNome: null, pago: true, pedeCodigoNaEntrega: true },
 ];
 const TOKEN_PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', perm: { delivery: { ver: true, editar: true }, pedidos: { ver: true } } });
 
@@ -127,6 +128,81 @@ export default async function roteiroDeliveryPainel({ nav, base, ok, foto, largu
   }
   ok(vistos.has('cartoes') && (vistos.has('tabela') || vistos.has('compacta')), `os degraus aparecem conforme o espaço (${[...vistos].join(', ')})`);
 
+  // ── A PAUSA QUE NÃO SEGURA MAIS O CANAL (ERR-1939): o cardápio pausado, o iFood que a equipe reabriu no Gestor de Pedidos e a 99
+  // que não confirmou. As três acabam em 3 minutos: o aviso de "faltam 3 min" sai só do canal que segue pausado. ──
+  for (const w of [320, 375, 768, 1280]) {
+    const ate = new Date(Date.now() + 3 * 60_000).toISOString();
+    const pausa = (canal, externo) => ({
+      canal,
+      unidadeId: 'loja-1',
+      ate,
+      motivo: 'pedidos',
+      motivoTexto: null,
+      rotulo: 'Muitos pedidos agora',
+      frase: 'Estamos com *muitos pedidos agora*',
+      volta: { hora: horaNaLoja(ate), amanha: false, texto: `às ${horaNaLoja(ate)}` },
+      pausadoEm: ha(57),
+      pausadoPorNome: 'Ana',
+      ...(externo ? { externo } : {}),
+    });
+    const REABRIU = 'A pausa do Regem não está mais no iFood: alguém reabriu a loja no Gestor de Pedidos.';
+    const SEM_CONFIRMAR =
+      'A 99 não confirmou a pausa há mais de 10 minutos (código 10102): a loja pode estar recebendo pedidos lá. Feche a loja no app da 99 (para voltar a vender, abra a loja por lá: o Regem não reabre).';
+    const estado = {
+      ...pausas(),
+      minutosParaEstender: [10, 30],
+      canais: [
+        { canal: 'cardapio', nome: 'Cardápio digital', disponivel: true, pausa: pausa('cardapio') },
+        { canal: 'ifood', nome: 'iFood', disponivel: true, pausa: pausa('ifood', { situacao: 'aplicada', erro: REABRIU, reaberto: true }) },
+        { canal: 'food99', nome: '99', disponivel: true, pausa: pausa('food99', { situacao: 'pausando', erro: SEM_CONFIRMAR, problema: true }) },
+      ],
+    };
+    const reabertos = [];
+    const { ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900, {
+      rotas: async (route, p) => {
+        if (p !== '/delivery/pausas' && p !== '/delivery/pausas/reabrir') return false;
+        if (p === '/delivery/pausas/reabrir') {
+          const { canal } = route.request().postDataJSON();
+          reabertos.push(canal);
+          estado.canais = estado.canais.map((c) => (c.canal === canal ? { ...c, pausa: null } : c));
+        }
+        await responder(route, estado);
+        return true;
+      },
+    });
+    const faixa = (canal) => page.locator(`[data-faixa-da-pausa="${canal}"]`);
+    await faixa('ifood').waitFor({ timeout: 5000 });
+    const [cardapio, ifood, a99] = await Promise.all(['cardapio', 'ifood', 'food99'].map(async (c) => umaLinha(await faixa(c).innerText(), 900)));
+    ok(/Pausado · Muitos pedidos agora/.test(cardapio) && /até reabrir/.test(cardapio) && /para reabrir o cardápio digital/.test(cardapio), `${w}: o cardápio pausado conta o tempo e avisa (${cardapio.slice(0, 160)})`);
+    ok(ifood.includes('Reaberto antes da hora') && ifood.includes(`a pausa ia até às ${horaNaLoja(ate)}`) && ifood.includes(REABRIU), `${w}: o iFood reaberto no Gestor diz o que houve (${ifood.slice(0, 160)})`);
+    ok(!/até reabrir|para reabrir|\+10 min|Reabrir agora|Pausado ·/.test(ifood) && /Encerrar a pausa/.test(ifood), `${w}: sem o contador, o aviso e o estender (${ifood.slice(-90)})`);
+    ok(a99.includes('A 99 não confirmou a pausa') && /até reabrir/.test(a99), `${w}: a 99 com problema segue com o tempo e diz o que fazer`);
+    ok((await page.locator('button:has-text("⏸ Pausados · 2") >> visible=true').count()) === 1, `${w}: o botão do topo conta só os dois que seguem pausados`);
+    const barras = await procurarBarras(page);
+    ok(barras.length === 0, `${w}: as faixas da pausa sem barra lateral ${barras.slice(0, 3).join(' | ')}`);
+    if (w === 375 || w === 1280) await page.screenshot({ path: foto(`${w}-pausa-reaberta.png`), fullPage: true });
+
+    // O "⏸ Pausar" com as três: cada cartão diz como o canal está, e o rodapé não chama de pausado o que não está.
+    await page.locator('button:has-text("⏸ Pausados · 2") >> visible=true').click();
+    const dialogo = page.getByRole('dialog');
+    await dialogo.waitFor();
+    await dialogo.locator('button:has-text("iFood")').first().click();
+    const d = umaLinha(await dialogo.innerText(), 3000);
+    ok(d.includes('reaberto pela equipe') && d.includes('a pausa não foi confirmada') && d.includes(`pausado até ${horaNaLoja(ate)}`), `${w}: os três cartões do "⏸ Pausar"`);
+    ok(/Já há uma pausa do Regem \(Cardápio digital, desde \d{2}:\d{2}; iFood, desde/.test(d) && !d.includes('Já pausado'), `${w}: o rodapé diz que já há uma pausa (${d.slice(-170)})`);
+    const noDialogo = await procurarBarras(page);
+    ok(noDialogo.length === 0, `${w}: o diálogo sem barra lateral ${noDialogo.slice(0, 3).join(' | ')}`);
+    await page.keyboard.press('Escape');
+    await dialogo.waitFor({ state: 'detached' });
+
+    // "Encerrar a pausa" tira a faixa do iFood; as outras duas ficam.
+    await faixa('ifood').getByRole('button', { name: 'Encerrar a pausa' }).click();
+    await faixa('ifood').waitFor({ state: 'detached', timeout: 5000 });
+    ok(reabertos.join() === 'ifood' && (await faixa('cardapio').count()) === 1 && (await faixa('food99').count()) === 1, `${w}: "Encerrar a pausa" tira só a do iFood (${reabertos.join()})`);
+    ok(erros.length === 0, `${w}: a pausa sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
   // ── M3d: a imagem do "como faço" de pausar um canal — 1: Delivery › Painel no menu; 2: "⏸ Pausar" (só com GERAR_COMO_FACO=1) ──
   {
     const { ctx, page, erros } = await abrir(1280, 800);
@@ -189,6 +265,42 @@ export default async function roteiroDeliveryPainel({ nav, base, ok, foto, largu
     await tab.locator('tbody tr').nth(1).locator('input[type=checkbox]').check();
     ok(await page.locator('text=1 selecionado(s)').first().isVisible(), 'tabela: a caixa marca');
     ok(erros.length === 0, `tabela: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
+  // ── O CÓDIGO DE FORA (pedido do dono, 24/12/2026: "nao tem logica ter dois numeros"): a coluna "Cód. ext." e a prévia mostram o
+  // código da plataforma; o pedido do cardápio, que tem um número só, fica com "—" e a prévia só com o canal. Numa tela bem larga,
+  // para a tabela inteira caber nas duas listas. ──
+  {
+    const { ctx, page, erros } = await abrir(2560, 1200);
+    const d = await degraus(page);
+    ok(d.every((x) => x === 'tabela'), `código de fora: em 2560 as duas listas são a tabela inteira (${d.join(', ')})`);
+    const linhaDe = (cliente) => page.locator('main table tbody tr[aria-selected]', { hasText: cliente }).first();
+    const codigoDe = async (cliente) => umaLinha(await linhaDe(cliente).locator('td').nth(2).innerText());
+    const ESPERADO = { Mariana: '4821', Bruno: '77102', 'Carlos Eduardo': 'AN-5530', 'Ana Lúcia': '—', 'Patrícia Mendes': '4810', 'Rita Cordeiro': '—' };
+    const lidos = {};
+    for (const cliente of Object.keys(ESPERADO)) lidos[cliente] = await codigoDe(cliente);
+    ok(JSON.stringify(lidos) === JSON.stringify(ESPERADO), `código de fora: a coluna só com o código da plataforma, e "—" no pedido do cardápio (${JSON.stringify(lidos)})`);
+    // Ordenar por ele: o sem código primeiro.
+    const pendentes = page.locator('main table').first();
+    const coluna = async () => (await pendentes.locator('tbody tr[aria-selected] td:nth-child(3)').allInnerTexts()).map((x) => umaLinha(x));
+    await pendentes.locator('th button[aria-label="Ordenar por Cód. ext."]').click();
+    const subindo = await coluna();
+    ok(subindo[0] === '—' && JSON.stringify(subindo.slice(1)) === JSON.stringify([...subindo.slice(1)].sort()), `código de fora: ordena por ele, o sem código primeiro (${subindo.join(', ')})`);
+    // O alto da prévia ao lado: o canal com o código no pedido da plataforma; só o canal no do cardápio.
+    const altoDaPrevia = async (cliente, numero) => {
+      await linhaDe(cliente).click();
+      const alto = page.locator('main span.text-base', { hasText: new RegExp(`^#${numero}$`) }).first().locator('xpath=..');
+      return umaLinha(await alto.innerText({ timeout: 5000 }).catch(() => 'a prévia não abriu'));
+    };
+    const doIfood = await altoDaPrevia('Mariana', 281);
+    ok(doIfood.includes('/ iFood · #4821 /'), `código de fora: a prévia do iFood mostra o canal e o código de lá (${doIfood})`);
+    const doCardapio = await altoDaPrevia('Ana Lúcia', 283);
+    ok(doCardapio.includes('/ Cardápio /') && doCardapio.split('283').length === 2, `código de fora: a prévia do cardápio mostra o número uma vez só (${doCardapio})`);
+    const m = await procurarBarras(page);
+    ok(m.length === 0, `código de fora: sem barra lateral ${m.slice(0, 3).join(' | ')}`);
+    await page.screenshot({ path: foto('2560-codigo-de-fora.png') });
+    ok(erros.length === 0, `código de fora: sem erro (${erros.join(' | ')})`);
     await ctx.close();
   }
 

@@ -20,7 +20,23 @@ export type PausaDoCanal = {
   externo?: ExternoDaPausa;
 };
 
-export type ExternoDaPausa = { situacao: 'pausando' | 'aplicada' | 'erro'; erro: string | null };
+/**
+ * O `erro` com a pausa "aplicada" (ERR-1939) é o que a conferência achou DEPOIS de o canal aceitar. As marcas são do servidor
+ * (`externoDaLinha`): só vêm quando valem, e nunca duas juntas:
+ *  • `problema`: a loja pode estar recebendo pedidos lá com a pausa do Regem ligada;
+ *  • `reaberto`: a loja reabriu no aplicativo antes do fim — não está mais pausada;
+ *  • `parado`: a pausa do Regem não entrou, mas a loja já está fechada lá (no app da 99, ou por uma pausa feita fora do Regem).
+ */
+export type ExternoDaPausa = {
+  situacao: 'pausando' | 'aplicada' | 'erro';
+  erro: string | null;
+  problema?: boolean;
+  reaberto?: boolean;
+  parado?: boolean;
+};
+
+/** O canal conta como pausado? A MESMA régua do servidor (`canalSeguePausado`): o que reabriu no aplicativo antes do fim, não. */
+export const canalSeguePausado = (pausa: Pick<PausaDoCanal, 'externo'> | null | undefined): boolean => !!pausa && pausa.externo?.reaberto !== true;
 
 /**
  * A reabertura no iFood e na 99 depois que a pausa acabou (INT-R4-07): pedida ao canal, recusada por ele (a pausa do Regem
@@ -81,14 +97,68 @@ export type EstadoDasPausas = {
 /**
  * A pausa no canal (iFood e 99 — F5), como a faixa diz: pedida (a rotina da nuvem leva ao canal em segundos), pausada lá,
  * ou o erro que o canal deu. `tom` escolhe a cor (a da bolinha; o texto fica em tinta, pelo contraste).
+ * Aceita não é valendo (ERR-1939): a faixa dizia "Pausado no iFood pelo Regem" enquanto os pedidos do iFood entravam. Com
+ * `problema`, ela diz o que está errado lá — também na que o canal não confirma há 10 minutos. A loja que reabriu no aplicativo não
+ * é erro: não há o que consertar.
  */
 export function situacaoNoCanal(canal: string, e: ExternoDaPausa): { texto: string; tom: 'ok' | 'espera' | 'erro' } {
   const ao = canal === 'food99' ? 'à 99' : 'ao iFood';
   const no = canal === 'food99' ? 'na 99' : 'no iFood';
+  // Um dos textos vem em minúscula (o servidor da loja de versão antiga o escreve depois de "Não pausou na 99:").
+  if (e.reaberto)
+    return { texto: e.erro ? e.erro.charAt(0).toLocaleUpperCase('pt-BR') + e.erro.slice(1) : `A loja voltou a abrir ${no} antes do fim da pausa.`, tom: 'espera' };
+  if (e.situacao === 'erro') return { texto: `Não pausou ${no}: ${e.erro ?? 'o canal recusou.'}`, tom: 'erro' };
+  if (e.problema) {
+    const onde = canal === 'food99' ? 'no app da 99' : 'no Gestor de Pedidos do iFood';
+    return { texto: e.erro || `A pausa pode não estar valendo ${no}: confira ${onde} se a loja está fechada.`, tom: 'erro' };
+  }
   if (e.situacao === 'aplicada')
     return { texto: canal === 'food99' ? 'Pausada na 99 pelo Regem (a 99 confirma em instantes)' : 'Pausado no iFood pelo Regem', tom: 'ok' };
-  if (e.situacao === 'erro') return { texto: `Não pausou ${no}: ${e.erro ?? 'o canal recusou.'}`, tom: 'erro' };
   return { texto: `Pedindo a pausa ${ao}…${e.erro ? ` (${e.erro})` : ''}`, tom: 'espera' };
+}
+
+/**
+ * O que o cartão do canal diz no "⏸ Pausar" (ERR-1939): a pausa que não entrou, que o canal não confirma ou que não vale lá não é
+ * "pausado até…". O que está errado sai da MESMA régua da faixa (`situacaoNoCanal`), que traz a frase inteira e o que fazer. A loja
+ * que reabriu no aplicativo é loja aberta; a que já estava fechada por lá continua parada.
+ */
+export function situacaoNoCartao(
+  canal: string,
+  pausa: Pick<PausaDoCanal, 'volta' | 'externo'> | null,
+): { texto: string; tom: 'aberto' | 'pausado' | 'erro' } {
+  const na99 = canal === 'food99';
+  if (!pausa) return { texto: na99 ? 'aberta agora' : 'aberto agora', tom: 'aberto' };
+  const e = pausa.externo;
+  if (e?.reaberto) return { texto: na99 ? 'aberta de novo na 99' : 'reaberto pela equipe', tom: 'aberto' };
+  if (e?.parado) return { texto: na99 ? 'fechada no app da 99' : 'pausado por fora do Regem', tom: 'pausado' };
+  if (e && situacaoNoCanal(canal, e).tom === 'erro') {
+    if (e.situacao === 'erro') return { texto: 'a pausa não entrou', tom: 'erro' };
+    return { texto: e.situacao === 'pausando' ? 'a pausa não foi confirmada' : 'a pausa não está valendo', tom: 'erro' };
+  }
+  return { texto: `pausado até ${pausa.volta.amanha ? 'amanhã às ' : ''}${pausa.volta.hora}`, tom: 'pausado' };
+}
+
+/**
+ * O título e o detalhe da faixa de um canal. O que reabriu no aplicativo antes do fim (ERR-1939) não é "Pausado · reabre às 23:00": a
+ * faixa diz que reabriu, de que pausa está falando e até quando ela ia. `hora` escreve o instante no relógio da tela.
+ */
+export function textoDaFaixa(canal: string, p: PausaDoCanal, hora: (iso: string | null) => string): { titulo: string; detalhe: string } {
+  const quem = [p.pausadoEm && `pausado às ${hora(p.pausadoEm)}`, p.pausadoPorNome && `por ${p.pausadoPorNome}`].filter(Boolean).join(' ');
+  const [titulo, antes, fim] = canalSeguePausado(p)
+    ? [`Pausado · ${p.rotulo}`, DESCRICAO_DO_CANAL[canal], `reabre ${p.volta.texto}`]
+    : [canal === 'food99' ? 'Reaberta antes da hora' : 'Reaberto antes da hora', `motivo da pausa: ${p.rotulo}`, `a pausa ia até ${p.volta.texto}`];
+  return { titulo, detalhe: [antes, quem, fim].filter(Boolean).join(' · ') };
+}
+
+/**
+ * O aviso depois de confirmar o "⏸ Pausar". No iFood e na 99 a pausa foi PEDIDA: quem diz "pausado" é a faixa, com a resposta do canal
+ * (ERR-1939).
+ */
+export function avisoDePausado(canais: ReadonlySet<string>, volta: Pick<VoltaDaPausa, 'hora' | 'amanha'> | null | undefined): string {
+  const [ifood, a99] = [canais.has('ifood'), canais.has('food99')];
+  const ate = volta ? ` até ${volta.amanha ? 'amanhã às ' : ''}${volta.hora}` : '';
+  if (!ifood && !a99) return `Pausado${ate} · motivo registrado`;
+  return `Pausa pedida${ate} · motivo registrado · o pedido vai ${ifood && a99 ? 'ao iFood e à 99' : ifood ? 'ao iFood' : 'à 99'} em instantes`;
 }
 
 /**

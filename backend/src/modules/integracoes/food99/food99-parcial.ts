@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
+import { conversaDoPedido } from '../../ponte-chat/casos-do-chat';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -58,6 +59,16 @@ export function situacaoFinal99(detalhe: any): 'cancelado' | 'concluido' | null 
   if (s >= 900 && s < 1000) return 'cancelado';
   if (s === 600) return 'concluido';
   return null;
+}
+
+/**
+ * A loja AINDA não aceitou o pedido na 99? Só com a situação 100 e sem a hora do aceite (`shop_confirm_time`, em segundos; 0 = não
+ * aceitou): aceito, no app dela ou por outro sistema, ele vem em 200 e com a hora (conferido nos pedidos reais em 25/12/2026). Outra
+ * situação, ou nenhuma, é "não": quem pergunta é a recusa do dia fechado (ERR-1939), que cancela o pedido do cliente e não tem volta.
+ */
+export function esperaOAceiteNa99(detalhe: any): boolean {
+  const campo = (nome: string) => detalhe?.order_info?.[nome] ?? detalhe?.[nome];
+  return Number(campo('status')) === 100 && !(Number(campo('shop_confirm_time')) > 0);
 }
 
 /** O cancelamento parcial lido do DETALHE do pedido (a resposta do `order/detail`, com ou sem o `order_info`). */
@@ -134,7 +145,8 @@ const NA_LOJA = ['novo', 'confirmado', 'pronto'];
 /**
  * Abre o caso "Mudança no pedido" (canal '99food') do cancelamento parcial, uma vez só por pedido e por "o que saiu" —
  * índice único por empresa, canal e `externo_id` (mig 351). Urgente enquanto o pedido está na loja. `achou = false`: o
- * pedido ainda não chegou ao Regem — a 99 reenvia o aviso (ERR-061).
+ * pedido ainda não chegou ao Regem — a 99 reenvia o aviso (ERR-061). A conversa do pedido vai junto (`detalhe.chat`): quem pega
+ * o caso responde por ele, e o robô do chat se cala até resolver (`estaComAConversaSql`).
  */
 export async function registrarCancelamentoParcial(
   db: any,
@@ -152,7 +164,11 @@ export async function registrarCancelamentoParcial(
   ).rows ?? [])[0];
   if (!ped) return { achou: false, aberto: false, id: null };
   const prioridade = NA_LOJA.includes(String(ped.status)) ? 'urgente' : 'normal';
-  const detalhe = { plataforma: '99food', parcial99: { pedidoExterno, tirados: c.tirados, devolvido: c.devolvido } };
+  const detalhe = {
+    plataforma: '99food',
+    parcial99: { pedidoExterno, tirados: c.tirados, devolvido: c.devolvido },
+    chat: conversaDoPedido(pedidoExterno),
+  };
   const r: any = await db.execute(sql`
     insert into atendimento_chamado (tenant_id, unidade_id, tipo, canal, cliente, pedido_id, pedido_numero, mensagem,
                                      prioridade, externo_id, detalhe, status)

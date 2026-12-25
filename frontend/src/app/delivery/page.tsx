@@ -30,6 +30,7 @@ import { ouvirComoGestor } from '@/lib/rt';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { LEITURAS_DO_EVENTO, leiturasDoPainel, lerPainel, veLoteDoEntregador } from '@/lib/leituras-do-painel';
 import { usePausas } from '@/components/delivery/pausa/use-pausas';
+import { canalSeguePausado } from '@/lib/pausa-dos-pedidos';
 import { DialogoPausa } from '@/components/delivery/pausa/dialogo-pausa';
 import { FaixasDaPausa } from '@/components/delivery/pausa/faixas-da-pausa';
 import { useTempoAgora } from '@/components/delivery/tempo/use-tempo-agora';
@@ -55,6 +56,7 @@ import {
 } from '@/lib/recado-da-entrega';
 import { ofertaNoPedido, type Oferta } from '@/lib/oferta-ao-prestador';
 import { entregaDaPlataforma, jaTemQuemLeva, numeroDoPedido, type RespostaDoDespachoDeVarios } from '@/lib/acerto-entregador';
+import { codigoExterno } from '@/lib/numero-do-pedido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -185,7 +187,8 @@ export default function DeliveryPage() {
   // A pausa dos pedidos por canal (mig 392): as faixas e o "⏸ Pausar" leem daqui.
   const pausas = usePausas(true);
   const [pausarOpen, setPausarOpen] = useState(false);
-  const canaisPausados = (pausas.estado?.canais ?? []).filter((c) => c.pausa).length;
+  // O canal que reabriu no aplicativo dele antes do fim não conta (ERR-1939): a faixa dele diz o que houve.
+  const canaisPausados = (pausas.estado?.canais ?? []).filter((c) => canalSeguePausado(c.pausa)).length;
   // O tempo estimado automático (F2b, mig 561): a faixa "Tempo agora", a chuva e os episódios da cozinha.
   const tempo = useTempoAgora(true);
   const [configOpen, setConfigOpen] = useState(false);
@@ -1363,6 +1366,7 @@ function ListaPedidos({
     if (k === 'numero') return Number(p.numero) || 0;
     if (k === 'criadoEm') return new Date(p.criadoEm).getTime() || 0;
     if (k === 'endereco') return String(p.endereco || p.enderecoBairro || '').toLowerCase();
+    if (k === 'displayId') return codigoExterno(p).toLowerCase();
     const v = p[k];
     return typeof v === 'string' ? v.toLowerCase() : v ?? '';
   };
@@ -1627,7 +1631,7 @@ function ListaPedidos({
                     <td className="whitespace-nowrap px-3">{numero(p)}</td>
                     {!compacta && (
                       <td className="px-2 py-2 font-mono text-xs text-muted-foreground">
-                        <div className={`${W_COD_EXTERNO} truncate`} title={p.displayId ?? ''}>{p.displayId ?? '—'}</div>
+                        <div className={`${W_COD_EXTERNO} truncate`} title={codigoExterno(p)}>{codigoExterno(p) || '—'}</div>
                       </td>
                     )}
                     <td className="whitespace-nowrap px-2 py-2">{canal(p)}</td>
@@ -1696,7 +1700,7 @@ function PreviewPedido({ pedido: p, onAbrirDetalhe, className }: { pedido: any; 
       <div className="flex flex-none items-center gap-2 border-b border-border px-3 py-2">
         <span className="font-mono text-base font-bold">#{p.numero ?? '—'}</span>
         <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium">{p.tipo === 'retirada' ? '🏪 Retirada' : '🛵 Delivery'}</span>
-        <span className="text-xs text-muted-foreground">{CANAL_LABEL[p.canal] ?? p.canal}{p.displayId ? ` · #${p.displayId}` : ''}</span>
+        <span className="text-xs text-muted-foreground">{CANAL_LABEL[p.canal] ?? p.canal}{codigoExterno(p) ? ` · #${codigoExterno(p)}` : ''}</span>
         <span className={`ml-auto rounded-full px-2 py-0.5 text-[11px] font-bold ${sv.cls}`}>{sv.label}</span>
       </div>
       <div className="scroll-fino max-h-[50vh] flex-1 space-y-2 overflow-y-auto px-3 py-2.5 text-sm lg:max-h-none lg:min-h-0">
@@ -1871,7 +1875,7 @@ function RodapeDelivery({
                     }}
                   >
                     <span className="font-mono font-bold">#{p.numero ?? '—'}</span>
-                    <span className="text-muted-foreground">{CANAL_LABEL[p.canal] ?? p.canal}{p.displayId ? ` ${p.displayId}` : ''}</span>
+                    <span className="text-muted-foreground">{CANAL_LABEL[p.canal] ?? p.canal}{codigoExterno(p) ? ` ${codigoExterno(p)}` : ''}</span>
                     <span className="min-w-0 flex-1 truncate">{p.clienteNome ?? 'Cliente'}</span>
                     {pendente && <span className="rounded-full bg-warn/15 px-2 py-0.5 text-[11px] font-bold text-foreground">perda a registrar</span>}
                   </button>
