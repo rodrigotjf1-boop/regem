@@ -116,6 +116,8 @@ import { BOTOES_DO_PEDIDO, PRAZO_DO_PEDIDO_MIN, PRAZO_DO_PRESIDENTE_MIN, PROCEDI
 import { botoesDaProposta } from './mister-procedimentos';
 import { MisterPropostasService, type PropostaPendente } from './mister-propostas.service';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
+import { BOTOES_DO_CONTADOR, TEXTOS_DO_FISCAL_NO_MISTER, ehAcaoFiscal, type ParametrosFiscais } from './mister-acoes-fiscal';
+import { MisterFiscalService } from './mister-fiscal.service';
 import { BOTOES_DO_PAPEL, TEXTOS_DO_VENCIMENTO, ehAcaoDoPapel, type ParametrosDoPapel } from './mister-acoes-vencimentos';
 import { MisterVencimentosService } from './mister-vencimentos.service';
 import { TEXTOS_DA_NOTA_NO_MISTER, ehAcaoDaNota, type ParametrosDaNota } from './mister-acoes-notas-compra';
@@ -218,6 +220,8 @@ export class MisterAcoesService implements OnModuleInit {
     @Optional() private readonly papeis?: MisterVencimentosService,
     // Notas de compra, fase N3: responder à SEFAZ (só o presidente, com o PIN) pelo MESMO serviço da tela.
     @Optional() private readonly notas?: MisterNotasCompraService,
+    // Fiscal do restaurante, fase FR4: corrigir e mandar ao contador pelos MESMOS serviços da tela.
+    @Optional() private readonly fiscal?: MisterFiscalService,
   ) {}
 
   onModuleInit(): void {
@@ -243,6 +247,15 @@ export class MisterAcoesService implements OnModuleInit {
             return null;
           });
           return { ...(pronta.motivo ? comMotivo(pronta.erro, pronta.motivo) : recusa(pronta.erro)), ...(oferta ? { mensagens: [oferta] } : {}) };
+        }
+        // Fiscal do restaurante (FR4): o gerente pediu a correção. Quem corrige é o presidente, e a oferta é a da tela ("Pedir ao
+        // presidente", com o produto e o que falta), não o pedido da ação inteira (C6b).
+        if (pronta.motivo?.motivo === 'perfil' && e.nivel === 'gerente' && ehAcaoFiscal(en.acao)) {
+          const oferta = await this.fiscal?.ofertaAoGerente(e, en, loja).catch((err: any) => {
+            this.logger.warn(`o pedido de correção fiscal não foi oferecido — ${String(err?.message ?? err).slice(0, 200)}`);
+            return null;
+          });
+          return { ...comMotivo(pronta.erro, pronta.motivo), ...(oferta ? { mensagens: [oferta] } : {}) };
         }
         // Versão 10, C6b: o gerente pediu o que o perfil dele não faz — se a MESMA ação passa como o presidente, o pedido a ele
         // vai junto da recusa ("Pedir ao presidente" e "Agora não", depois da resposta). Nasce desligado.
@@ -301,7 +314,10 @@ export class MisterAcoesService implements OnModuleInit {
       if (c.parametros.acao === 'criar_imagem' && !(await this.imagemNaEmpresa(e.tenantId))) return recusa(TEXTOS_DAS_ACOES.imagemDesligadaNaEmpresa);
       // A de PIN vai pelo link, que também sai pela conexão por QR Code (escrito na mensagem).
       if (def.nivel === 'botao' && this.numero && (await this.numero.ler()).provedor === 'evolution')
-        return { erro: ehDadoInformado(def.id) ? TEXTOS_DAS_ACOES.dadoSemBotao : TEXTOS_DAS_ACOES.semBotao, motivo: MOTIVO_DO_QR };
+        return {
+          erro: ehAcaoFiscal(def.id) ? TEXTOS_DO_FISCAL_NO_MISTER.semBotao : ehDadoInformado(def.id) ? TEXTOS_DAS_ACOES.dadoSemBotao : TEXTOS_DAS_ACOES.semBotao,
+          motivo: MOTIVO_DO_QR,
+        };
       // A loja: a da conversa (o gerente, a dele); a empresa de uma loja só, ela.
       const lojas = loja.atual ? [loja.atual] : e.lojas.map((l) => l.id);
       if (!lojas.length && !e.lojaUnica) return recusa(TEXTOS_DAS_ACOES.semPermissao);
@@ -569,6 +585,17 @@ export class MisterAcoesService implements OnModuleInit {
         parametros.campanhaId = campanhaId;
         parametros.toque = randomUUID();
         alvo = `${d.acao}:${d.centavos}:${d.dia}:${campanhaId ?? ''}`;
+      }
+      if (ehAcaoFiscal(c.parametros.acao)) {
+        // Fiscal do restaurante (FR4): o produto, os confirmados e a mensagem como a tela os mostra AGORA, com as recusas da gravação.
+        // Código, número e texto só com origem: a pessoa disse, ou a consulta desta pergunta trouxe (V132).
+        if (!this.fiscal) return recusa(TEXTOS_DO_FISCAL_NO_MISTER.indisponivel);
+        const r = await this.fiscal.preparar(e, c.parametros as ParametrosFiscais, loja, origemDe(en.__origem));
+        if ('erro' in r) return recusa(r.erro);
+        Object.assign(parametros, r.parametros);
+        resumo = r.resumo;
+        alvo = r.alvo;
+        unidadeId = r.unidadeId;
       }
       if (ehAcaoDoPapel(c.parametros.acao)) {
         // Vencimentos, fase V2: o papel lido da foto desta pessoa (72 horas) com a correção que ELA disse (V132), ou o papel pelo
@@ -1923,6 +1950,8 @@ export class MisterAcoesService implements OnModuleInit {
         ? { texto: TEXTOS_DAS_ACOES.perguntaDoDado(resumo, prazoMin), botoes: botoesDaProposta(id, BOTOES_DO_DADO) }
         : acao === 'guardar_papel'
           ? { texto: TEXTOS_DO_VENCIMENTO.pergunta(resumo), botoes: botoesDaProposta(id, BOTOES_DO_PAPEL) }
+        : acao === 'mandar_ao_contador'
+          ? { texto: resumo, botoes: botoesDaProposta(id, BOTOES_DO_CONTADOR) }
           : { texto: TEXTOS_DAS_ACOES.pergunta(resumo, prazoMin), botoes: botoesDaProposta(id) };
   }
 
@@ -2648,6 +2677,7 @@ export class MisterAcoesService implements OnModuleInit {
     const def = ACOES[p.procedimento];
     // V7f: o perfil pode ter mudado entre a pergunta e o toque.
     if (def.soPresidente && (!e || e.nivel !== 'presidente' || e.presa)) return { feita: false, texto: 'só o presidente da empresa guarda esse dado. Nada foi gravado.' };
+    if (ehAcaoFiscal(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: 'corrigir os códigos fiscais e mandar ao contador é só do presidente. Nada foi feito.' };
     if (!e || !podeFazer(e, def)) {
       const a = def.id === 'mudar_horario' ? 'às configurações da loja' : def.id === 'pagar_conta' ? 'ao Financeiro' : def.pedeVerValores ? 'à mudança de preço' : def.permissao === 'meu_dia' ? 'às Tarefas' : def.permissao === 'loja' ? 'ao cadastro dos produtos' : def.permissao === 'estoque' ? 'ao lançamento do estoque' : def.permissao === 'vencimentos' ? 'a Vencimentos' : def.permissao === 'notas_compra' ? 'à resposta à SEFAZ (é só do presidente)' : 'ao Delivery';
       return { feita: false, texto: `o seu perfil não dá mais acesso ${a}. Nada foi feito.` };
@@ -2673,6 +2703,11 @@ export class MisterAcoesService implements OnModuleInit {
     if (parametros.acao === 'mudar_horario') return this.aplicarHorario(p, parametros as any, { id: quem, perfil: e.nivel });
     if (parametros.acao === 'pagar_conta') return this.aplicarBaixa(p, parametros as any, e, quem);
     if (ehDadoInformado(parametros.acao)) return this.guardarDado(p, parametros as any, e.nivel, quem);
+    // Fiscal do restaurante (FR4): o serviço da tela lê a proposta autorizada e faz só o que ela mostrou.
+    if (ehAcaoFiscal(parametros.acao)) {
+      if (!this.fiscal) return { feita: false, texto: 'a conferência fiscal não está disponível agora. Nada foi feito.' };
+      return this.fiscal.executar(p, e);
+    }
     // Vencimentos, fase V2: o papel da foto e o "Estou resolvendo", pelo MESMO serviço da tela (a régua do VD-2 fica lá).
     if (ehAcaoDoPapel(parametros.acao)) {
       if (!this.papeis) return { feita: false, texto: 'os vencimentos não estão disponíveis agora. Nada foi feito.' };

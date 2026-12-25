@@ -93,6 +93,7 @@ begin
             ('quem_cobra',             'barreira_da_distribuicao', 'select', 'tenant_id is null',                null,                               'select'),
             ('clima_municipio_dia',    'barreira_so_leitura',      'select', 'true',                             null,                               'select'),
             ('edge_release',           'barreira_so_leitura',      'select', 'true',                             null,                               'select'),
+            ('fiscal_ncm',             'barreira_so_leitura',      'select', 'true',                             null,                               'select'),
             ('mister_instrucao_troca', 'barreira_so_leitura',      'select', 'true',                             null,                               'select'),
             ('pulso_boletim',          'barreira_so_leitura',      'select', 'true',                             null,                               'select'),
             ('pulso_evento',           'barreira_so_leitura',      'select', 'true',                             null,                               'select'),

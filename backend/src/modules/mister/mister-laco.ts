@@ -1,6 +1,6 @@
 import { FalhaDaIa, PedidoDeIa, RespostaDaIa } from '../ia/ia-empresa.service';
 import { PRECOS_POR_MILHAO } from '../ia/ia.regras';
-import { FERRAMENTAS, FERRAMENTAS_DA_ANALISE, INSTRUCOES_DO_MISTER, MODELO_DAS_ANALISES, MODELO_DAS_PERGUNTAS, MotivoSemResposta, RECURSO_DAS_PERGUNTAS, TETOS, TrocaDaMemoria, ehFerramenta, entradaParaATrilha, ferramentasDaConversa, perguntaDaMemoria, podeRodarJunto } from './mister-agente.regras';
+import { FERRAMENTAS, FERRAMENTAS_DA_ANALISE, INSTRUCOES_DO_MISTER, MODELO_DAS_ANALISES, MODELO_DAS_PERGUNTAS, MotivoSemResposta, RECURSO_DAS_PERGUNTAS, TETOS, TrocaDaMemoria, ehFerramenta, entradaParaATrilha, ferramentasDaConversa, instrucoesDaConversa, perguntaDaMemoria, podeRodarJunto } from './mister-agente.regras';
 
 /** O modelo das perguntas: o da distribuição (`MISTER_MODELO_PERGUNTAS`), se estiver na tabela de preços; senão o padrão. */
 export function modeloDasPerguntas(): string {
@@ -174,8 +174,9 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
   // por isso só aqui, nunca nas mensagens). E a ÚLTIMA mensagem leva a marca de 5 min: a volta seguinte do laço lê do
   // cache a conversa que a anterior mandou, em vez de pagar a entrada inteira de novo. A de 1 hora vem antes (a doc:
   // "cache entries with longer TTL must appear before shorter TTLs") — as instruções estão antes das mensagens.
+  const instrucoes = portas.instrucoes ?? INSTRUCOES_DO_MISTER;
   const system = [
-    { type: 'text', text: portas.instrucoes ?? INSTRUCOES_DO_MISTER, cache_control: portas.cacheLongo ? MARCA_1_HORA : MARCA_5_MIN },
+    { type: 'text', text: portas.todasAsFerramentas ? instrucoes : instrucoesDaConversa(instrucoes), cache_control: portas.cacheLongo ? MARCA_1_HORA : MARCA_5_MIN },
     { type: 'text', text: portas.conversa },
   ];
   const guarda = new GuardaDaRepeticao();

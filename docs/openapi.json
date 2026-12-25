@@ -24442,8 +24442,8 @@
             "schema": {
               "enum": [
                 "pausar",
-                "cancelar",
-                "retomar"
+                "retomar",
+                "cancelar"
               ],
               "type": "string"
             }
@@ -32449,6 +32449,459 @@
         },
         "tags": [
           "Contratacao"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia": {
+      "get": {
+        "operationId": "FiscalConferenciaController_lista",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/disponivel": {
+      "get": {
+        "operationId": "FiscalConferenciaController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/lojas": {
+      "get": {
+        "operationId": "FiscalConferenciaController_lojas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/lojas/{id}/nota-de-teste": {
+      "get": {
+        "operationId": "FiscalConferenciaController_notaDeTeste",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      },
+      "post": {
+        "operationId": "FiscalConferenciaController_fazerNotaDeTeste",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/bebidas": {
+      "get": {
+        "operationId": "FiscalConferenciaController_bebidas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/bebidas/planilha": {
+      "get": {
+        "operationId": "FiscalConferenciaController_planilhaDasBebidas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/dentro-ou-fora": {
+      "get": {
+        "operationId": "FiscalConferenciaController_dentroOuFora",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/dentro-ou-fora/planilha": {
+      "get": {
+        "operationId": "FiscalConferenciaController_planilhaDaConta",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/ncm": {
+      "get": {
+        "operationId": "FiscalConferenciaController_ncm",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/regras": {
+      "get": {
+        "operationId": "FiscalConferenciaController_regras",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/pin": {
+      "get": {
+        "operationId": "FiscalConferenciaController_pin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/ajustes": {
+      "get": {
+        "operationId": "FiscalConferenciaController_ajustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      },
+      "post": {
+        "operationId": "FiscalConferenciaController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/produtos/{id}": {
+      "get": {
+        "operationId": "FiscalConferenciaController_produto",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/produtos/{id}/pedir": {
+      "post": {
+        "operationId": "FiscalConferenciaController_pedir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/contador/planilha": {
+      "post": {
+        "operationId": "FiscalConferenciaController_planilha",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/contador/mandar": {
+      "post": {
+        "operationId": "FiscalConferenciaController_mandar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/contador/listas/{id}/planilha": {
+      "get": {
+        "operationId": "FiscalConferenciaController_planilhaDaLista",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/contador/resposta": {
+      "post": {
+        "operationId": "FiscalConferenciaController_responder",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/produtos/{id}/nao-se-aplica": {
+      "post": {
+        "operationId": "FiscalConferenciaController_naoSeAplica",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/produtos/{id}/voltar": {
+      "post": {
+        "operationId": "FiscalConferenciaController_voltar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/produtos/{id}/corrigir": {
+      "post": {
+        "operationId": "FiscalConferenciaController_corrigir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
+        ]
+      }
+    },
+    "/api/v1/fiscal/conferencia/corrigir-varios": {
+      "post": {
+        "operationId": "FiscalConferenciaController_corrigirVarios",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FiscalConferencia"
         ]
       }
     },
