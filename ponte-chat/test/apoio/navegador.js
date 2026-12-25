@@ -17,6 +17,9 @@ const path = require('node:path');
 
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Quanto o Chrome tem para abrir. Nas máquinas do GitHub ele leva de 3 a 13 s, e com 15 a bateria caía à toa (ERR-1995). */
+const PRAZO_PARA_ABRIR = 60_000;
+
 function acharChrome() {
   const lugares = [
     process.env.CHROME_PATH,
@@ -123,13 +126,14 @@ async function abrirNavegador() {
     const marca = path.join(dados, 'DevToolsActivePort');
     let porta = null;
     let caminho = null;
-    for (let i = 0; i < 150 && !porta; i++) {
+    const limite = performance.now() + PRAZO_PARA_ABRIR;
+    while (!porta) {
       if (processo.exitCode !== null) throw new Error(`o Chrome fechou ao abrir (código ${processo.exitCode})`);
       const linhas = fs.existsSync(marca) ? fs.readFileSync(marca, 'utf8').trim().split('\n') : [];
       if (linhas.length >= 2) [porta, caminho] = linhas;
+      else if (performance.now() > limite) throw new Error(`o Chrome não abriu o depurador em ${PRAZO_PARA_ABRIR / 1000} s`);
       else await esperar(100);
     }
-    if (!porta) throw new Error('o Chrome não abriu o depurador em 15 s');
     const nav = await ligar(`ws://127.0.0.1:${porta}${caminho}`);
 
     /** Uma página nova neste endereço de `test/paginas` (cada teste a sua). */
