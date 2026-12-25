@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { ImagePlus, Loader2, X } from 'lucide-react';
+import { FileText, ImagePlus, Loader2, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
@@ -31,6 +31,19 @@ async function reduzirImagem(file: File, maxDim: number): Promise<File> {
   } catch {
     return file;
   }
+}
+
+/** O campo que já vem com um PDF guardado por outro caminho (a guia da agenda de impostos): sem miniatura, com o que ele é. */
+function Miniatura({ url, alt }: { url: string; alt: string }) {
+  if (/\.pdf$/i.test(url))
+    return (
+      <span className="flex flex-col items-center gap-1 text-xs font-semibold text-foreground">
+        <FileText className="h-6 w-6" aria-hidden />
+        PDF
+      </span>
+    );
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={url} alt={alt} className="absolute inset-0 h-full w-full object-cover" />;
 }
 
 export function ImageUpload({
@@ -144,8 +157,7 @@ export function ImageUpload({
           )}
         >
           {value ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={value} alt={alt} className="absolute inset-0 h-full w-full object-cover" />
+            <Miniatura url={value} alt={alt} />
           ) : (
             <span className="flex flex-col items-center gap-1">
               <ImagePlus className="h-6 w-6" />

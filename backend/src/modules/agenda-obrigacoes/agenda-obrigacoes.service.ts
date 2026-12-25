@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { diasEntre } from '../../common/regras-escala';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
-import { cortar, exigirPresidente, fotoDaEmpresa, quemFaz, recusar } from '../contas-a-pagar/contas.comum';
+import { cortar, documentoDaEmpresa, exigirPresidente, quemFaz, recusar } from '../contas-a-pagar/contas.comum';
 import { PinDasContasService } from '../contas-a-pagar/pin-das-contas.service';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import { anotarNaAgenda, exigirAgenda, nomeDeQuem } from './agenda.comum';
@@ -86,7 +86,7 @@ export class AgendaObrigacoesService {
     exigirPresidente(user);
     const d = lerPelaPorta(BaixaDto, corpo);
     const quem = quemFaz(user);
-    const foto = fotoDaEmpresa(d.comprovanteRef, quem.tenantId);
+    const foto = documentoDaEmpresa(d.comprovanteRef, quem.tenantId);
     return this.gravacao.mexer(user, unidade, id, {
       jaEsta: ({ linha }) =>
         linha?.pagaEm === d.pagoEm && (d.valorCentavos === undefined || linha.pagaCentavos === d.valorCentavos) && (foto === null || linha.comprovanteRef === foto),
@@ -136,7 +136,7 @@ export class AgendaObrigacoesService {
     exigirPresidente(user);
     const d = lerPelaPorta(ReciboDto, corpo);
     const quem = quemFaz(user);
-    const foto = fotoDaEmpresa(d.reciboRef, quem.tenantId);
+    const foto = documentoDaEmpresa(d.reciboRef, quem.tenantId);
     const recibo = cortar(d.recibo, 60) || null;
     if (!recibo && !foto) recusar('Falta o recibo: escreva o número dele ou junte a foto.', 'FALTA_O_RECIBO');
     return this.gravacao.mexer(user, unidade, id, {

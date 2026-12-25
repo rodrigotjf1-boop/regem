@@ -6,7 +6,7 @@ import type { AuthUser } from '../../auth/auth-user';
 import { chaveSegredosDisponivel, cifrar } from '../../common/cifra-segredo';
 import type { Depois } from '../../common/transacao-com-depois';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
-import { conflito, cortar, exigirPresidente, fotoDaEmpresa, linhas, naoAchei, quemFaz, recusar, repetiuChave, UUID, type QuemFaz } from '../contas-a-pagar/contas.comum';
+import { conflito, cortar, documentoDaEmpresa, exigirPresidente, linhas, naoAchei, quemFaz, recusar, repetiuChave, UUID, type QuemFaz } from '../contas-a-pagar/contas.comum';
 import { GuiaNasContasService, type GuiaAprovada, type GuiaNaConta } from '../contas-a-pagar/guia-nas-contas.service';
 import { PinDasContasService } from '../contas-a-pagar/pin-das-contas.service';
 import type { Lugar } from '../contas-a-pagar/quem-recebe.service';
@@ -17,12 +17,11 @@ import { anotarNaAgenda, exigirAgenda, nomeDeQuem, TEXTOS_DA_AGENDA } from './ag
 import { acabou, idDaObrigacao, type Identidade } from './agenda.regras';
 import type { AcaoDaAgenda } from './agenda.textos';
 import { BaseDaAgenda, type Vista } from './base-da-agenda.service';
-import { EMPRESA_TODA } from './cadastro-da-agenda';
 import { GuiaDto, LancarGuiaDto, VersaoDto } from './dto/agenda-obrigacoes.dto';
 import { GravacaoDaAgenda, tocar, travar, type SaidaDaAgenda, type Travada } from './gravacao-da-agenda.service';
 import { ehAMesmaDivida, identidadeDaGuia, juntarAsGuias, lerGuia, type GuiaLida } from './guia.regras';
 import { lerGuias, type GuiaNaAgenda } from './guias-da-agenda';
-import { montarObrigacao, nasContas, type GuiaConferida, type Obrigacao } from './obrigacao-da-agenda';
+import { montarObrigacao, nasContas, nomeCompleto, type GuiaConferida, type Obrigacao } from './obrigacao-da-agenda';
 import { OBRIGACOES } from './obrigacoes';
 
 // A GUIA QUE CHEGOU — registrar, lançar em Contas a pagar e descartar (AO-5). O que vem na guia é dado de fora, nunca ordem: ela só vira
@@ -47,19 +46,14 @@ type Origem = GuiaNaAgenda['origem'];
 type Nova = { lida: GuiaLida; origem: Origem; fotoRef: string | null };
 type Guardada = { g: GuiaConferida; guardada: boolean; jaEstava: boolean };
 
-/** "DAS de novembro de 2026", "Parcelamento do Simples, a parcela de novembro de 2026". A empresa só entra quando há mais de uma. */
-export function descricaoDaConta(o: Pick<Obrigacao, 'tipo' | 'competencia' | 'nome' | 'sub' | 'lojaId' | 'escopo'>): string {
-  const ano = o.competencia.slice(0, 4);
-  const nome = o.tipo === 'parcelamento' ? `${o.nome}, ${o.sub.charAt(0).toLowerCase()}${o.sub.slice(1)}` : o.nome;
-  const deQuem = o.lojaId === null && o.escopo !== EMPRESA_TODA ? ` (${o.escopo})` : '';
-  return cortar(`${nome}${nome.includes(ano) ? '' : ` de ${ano}`}${deQuem}`, 120);
-}
+/** De onde a guia veio: o PDF é o arquivo do contador, a imagem é a foto, e sem nenhum dos dois a pessoa digitou. Sai do que está guardado. */
+const origemDaGuia = (arquivo: string | null): Origem => (!arquivo ? 'digitada' : /\.pdf$/i.test(arquivo) ? 'arquivo' : 'foto');
 
 /** A guia aprovada, como Contas a pagar a recebe. O dia sem banco da regra vira o dia que vale; outro dia fica como está escrito. */
 export function paraAsContas(o: Obrigacao, g: GuiaConferida): GuiaAprovada {
   const { lida } = g;
   return {
-    id: g.id, lojaId: o.lojaId, categoria: OBRIGACOES[o.tipo].area === 'taxa' ? 'taxa' : 'imposto', descricao: descricaoDaConta(o),
+    id: g.id, lojaId: o.lojaId, categoria: OBRIGACOES[o.tipo].area === 'taxa' ? 'taxa' : 'imposto', descricao: cortar(nomeCompleto(o), 120),
     valorCentavos: lida.valorCentavos as number,
     vencimento: !lida.vencimento ? o.vence : lida.vencimento === o.daRegra.naRegra ? o.daRegra.vence : lida.vencimento,
     quemRecebe: lida.quemRecebe, codigoDeBarras: lida.codigoDeBarras, linhaDigitavel: lida.linhaDigitavel, segmento: lida.segmento === 'banco' ? null : lida.segmento,
@@ -80,15 +74,16 @@ export class GuiasDaAgendaService {
     private readonly contas: GuiaNasContasService,
   ) {}
 
-  /** "Enviar a guia": o que foi lido dela entra na agenda já conferido. A foto e o PDF passam por aqui depois de lidos, com a origem deles. */
-  async registrar(user: AuthUser, unidade: string | null, corpo: unknown, origem: Origem = 'digitada'): Promise<GuiaMandada> {
+  /** "Enviar a guia": o que a pessoa conferiu entra na agenda já comparado com ela, venha da mão, da foto ou do PDF lidos. */
+  async registrar(user: AuthUser, unidade: string | null, corpo: unknown): Promise<GuiaMandada> {
     exigirAgenda();
     exigirPresidente(user);
     const d = lerPelaPorta(GuiaDto, corpo);
     const l = lerGuia(d);
     if (!l.ok) recusar(l.motivo, l.code);
     const quem = quemFaz(user);
-    const nova: Nova = { lida: l.guia, origem, fotoRef: fotoDaEmpresa(d.fotoRef, quem.tenantId) };
+    const fotoRef = documentoDaEmpresa(d.fotoRef, quem.tenantId);
+    const nova: Nova = { lida: l.guia, origem: origemDaGuia(fotoRef), fotoRef };
     const { v, o } = await this.base.achar(user, unidade, d.obrigacaoId);
     if (!OBRIGACOES[o.tipo].guia) recusar('Esta obrigação não tem guia para enviar.', 'SEM_GUIA');
     if (nova.lida.pix && !chaveSegredosDisponivel())

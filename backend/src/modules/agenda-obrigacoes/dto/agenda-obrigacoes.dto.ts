@@ -35,12 +35,15 @@ import { PERGUNTAS, QUEM_CURTO, type Pergunta, type QuemFazAObrigacao } from '..
 // | POST /mes/:mes/mandei                 | "Mandar ao contador"                 | (nenhum)                      |                                                |
 // | POST /mes/:mes/conferir               | "O contador conferiu"                | itens[]: id, disse, data?     | confere, outra_data (com o dia), nao_tem       |
 // |                                       |                                      | versao                        | a da leitura                                   |
+// | POST /guias/ler (multipart)           | "Enviar a guia", ao escolher o arquivo | arquivo                     | foto ou PDF até 8 MB, pelos bytes; nada é guardado |
+// |                                       |                                      | obrigacaoId?                  | o da gaveta de onde a pessoa mandou            |
+// | POST /arquivos (multipart)            | ao guardar a guia, o comprovante ou o recibo | arquivo               | foto ou PDF até 8 MB, pelos bytes              |
 // | POST /guias                           | "Enviar a guia"                      | obrigacaoId                   | o id da linha da agenda                        |
 // |                                       |                                      | mes?                          | AAAA-MM, ou AAAA                               |
 // |                                       |                                      | documento?, quemRecebe?       | como estão na guia                             |
 // |                                       |                                      | vencimento?, valorCentavos?   | dia do calendário; maior que zero              |
 // |                                       |                                      | linhaDigitavel?, pixCopiaECola? | o código e o Pix, inteiros                   |
-// |                                       |                                      | fotoRef?                      | a referência da foto                           |
+// |                                       |                                      | fotoRef?                      | a referência que `POST /arquivos` devolveu     |
 // | POST /guias/:guiaId/lancar            | "Lançar com o PIN"                   | contadorConfirmou?            | true: ele confirmou o que não batia            |
 // |                                       |                                      | versao, pin                   | a da guia; o PIN de aprovação                  |
 // | POST /guias/:guiaId/descartar         | "Descartar"                          | versao                        | a da guia                                      |
@@ -227,6 +230,14 @@ export class ConferirMesDto extends VersaoDto {
 }
 
 // ─── A guia ─────────────────────────────────────────────────────────────────────────────────────────
+
+/** O que vai junto do arquivo, para ler. */
+export class LerGuiaDto {
+  @IsOptional()
+  @IsString({ message: 'obrigacaoId: o da linha da agenda.' })
+  @MaxLength(80, { message: 'obrigacaoId: o da linha da agenda.' })
+  obrigacaoId?: string;
+}
 
 export class GuiaDto {
   @IsString({ message: 'obrigacaoId: o da linha da agenda.' })

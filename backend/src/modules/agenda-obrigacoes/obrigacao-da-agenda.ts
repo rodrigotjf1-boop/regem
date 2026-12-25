@@ -1,7 +1,7 @@
 import {
   idDaObrigacao, situacaoDaObrigacao, TIPOS_DA_LISTA, type GuiaParada, type Identidade, type LinhaDaAgenda,
 } from './agenda.regras';
-import { aEmpresaTem, aLojaTem, disseSim, type Cadastro, type EmpresaDaAgenda, type LojaDaAgenda, type Respostas } from './cadastro-da-agenda';
+import { aEmpresaTem, aLojaTem, disseSim, EMPRESA_TODA, type Cadastro, type EmpresaDaAgenda, type LojaDaAgenda, type Respostas } from './cadastro-da-agenda';
 import { dataDaObrigacao, guiaEsperadaAte, mesDoDia, mesEscrito, queVencem, ultimoDiaSeguro, type DataDaObrigacao } from './datas-das-obrigacoes';
 import { conferirGuia, type Esperado, type ResultadoDaGuia } from './guia.regras';
 import { temMarca, type GuiaNaAgenda, type LinhaGravada } from './guias-da-agenda';
@@ -46,6 +46,14 @@ export type Obrigacao = Prevista & LinhaDaAgenda & {
 };
 
 export const nasContas = (g: GuiaNaAgenda): boolean => g.agora !== 'chegou' && g.agora !== 'descartada';
+
+/** "DAS de novembro de 2026", "Parcelamento do Simples, a parcela de novembro de 2026". A empresa só entra quando há mais de uma. */
+export function nomeCompleto(o: Pick<Obrigacao, 'tipo' | 'competencia' | 'nome' | 'sub' | 'lojaId' | 'escopo'>): string {
+  const ano = o.competencia.slice(0, 4);
+  const nome = o.tipo === 'parcelamento' ? `${o.nome}, ${o.sub.charAt(0).toLowerCase()}${o.sub.slice(1)}` : o.nome;
+  const deQuem = o.lojaId === null && o.escopo !== EMPRESA_TODA ? ` (${o.escopo})` : '';
+  return `${nome}${nome.includes(ano) ? '' : ` de ${ano}`}${deQuem}`;
+}
 
 export function montarObrigacao(p: Prevista, linha: LinhaGravada | null, gravadas: readonly GuiaNaAgenda[]): Obrigacao {
   const { especie } = OBRIGACOES[p.tipo];

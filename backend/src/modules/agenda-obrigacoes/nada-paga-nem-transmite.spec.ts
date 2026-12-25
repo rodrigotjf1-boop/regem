@@ -20,6 +20,7 @@ import { ACOES_DO_MISTER } from '../mister/mister-acoes';
 import { AgendaLeituraService } from './agenda-leitura.service';
 import { AgendaObrigacoesController } from './agenda-obrigacoes.controller';
 import { AgendaObrigacoesService } from './agenda-obrigacoes.service';
+import { ArquivosDaAgendaService } from './arquivos-da-agenda.service';
 import { BaseDaAgenda } from './base-da-agenda.service';
 import { CaixaDaAgendaService } from './caixa-da-agenda.service';
 import { ContadorDaAgendaService } from './contador-da-agenda.service';
@@ -36,7 +37,7 @@ import { GuiasDaAgendaService } from './guias.service';
 
 /** O que a rota faz. Não existem as opções "paga" e "transmite": se um dia precisar, a decisão é do dono, e não deste arquivo. */
 type Efeito =
-  | 'lê' | 'ajusta' | 'anota o que a pessoa disse' | 'anota o que o contador disse' | 'guarda a guia' | 'tira a guia' | 'lança em Contas a pagar'
+  | 'lê' | 'ajusta' | 'anota o que a pessoa disse' | 'anota o que o contador disse' | 'guarda o arquivo' | 'guarda a guia' | 'tira a guia' | 'lança em Contas a pagar'
   | 'registra um pagamento já feito' | 'registra uma entrega já feita' | 'desfaz um registro' | 'escreve a pergunta para a pessoa mandar';
 type Rota = { rota: string; efeito: Efeito; quem: 'presidente' | 'presidente e gerente'; pin?: true };
 
@@ -54,6 +55,8 @@ const ROTAS: Rota[] = [
   { rota: 'PUT /agenda-obrigacoes/:id/folha', efeito: 'anota o que a pessoa disse', quem: 'presidente' },
   { rota: 'POST /agenda-obrigacoes/mes/:mes/mandei', efeito: 'anota o que a pessoa disse', quem: 'presidente' },
   { rota: 'POST /agenda-obrigacoes/mes/:mes/conferir', efeito: 'anota o que o contador disse', quem: 'presidente' },
+  { rota: 'POST /agenda-obrigacoes/guias/ler', efeito: 'lê', quem: 'presidente' },
+  { rota: 'POST /agenda-obrigacoes/arquivos', efeito: 'guarda o arquivo', quem: 'presidente' },
   { rota: 'POST /agenda-obrigacoes/guias', efeito: 'guarda a guia', quem: 'presidente' },
   { rota: 'POST /agenda-obrigacoes/guias/:guiaId/descartar', efeito: 'tira a guia', quem: 'presidente' },
   { rota: 'POST /agenda-obrigacoes/guias/:guiaId/lancar', efeito: 'lança em Contas a pagar', quem: 'presidente', pin: true },
@@ -143,10 +146,19 @@ describe('nada aqui paga nem transmite (portão da AG8)', () => {
       expect(achados.map((a) => alcancados.get(join(SRC, a)))).toEqual([]);
     });
 
-    it('nenhum arquivo daqui fala com a rede, nem carrega direto quem fala', () => {
+    it('nenhum arquivo daqui fala com a rede; só o que lê e guarda a guia carrega quem fala, e é a mídia da empresa', () => {
       const falam = NOSSOS.filter((a) => FALA_COM_A_REDE.test(ler(a).texto)).map(curto);
       const carregam = NOSSOS.flatMap((a) => ler(a).imports.filter((b) => FALA_COM_A_REDE.test(ler(b).texto)).map((b) => `${curto(a)} → ${curto(b)}`));
-      expect({ falam, carregam }).toEqual({ falam: [], carregam: [] });
+      expect({ falam, carregam: carregam.sort() }).toEqual({
+        falam: [],
+        carregam: [
+          'modules/agenda-obrigacoes/arquivo-da-agenda.ts → modules/midia/midia.service.ts',
+          'modules/agenda-obrigacoes/arquivos-da-agenda.service.ts → modules/midia/midia.service.ts',
+        ],
+      });
+      // Da mídia, a agenda só guarda o arquivo; da IA, só pede a leitura.
+      const chamadas = (quem: string) => [...new Set(NOSSOS.flatMap((a) => [...ler(a).texto.matchAll(new RegExp(`this\\.${quem}\\??\\s*\\.\\s*(\\w+)`, 'g'))].map((m) => m[1])))].sort();
+      expect([chamadas('midia'), chamadas('ia')]).toEqual([['uploadDocumento'], ['pedir', 'temAcesso']]);
     });
 
     it('grava só nas tabelas da agenda e no cadastro do contador, e não apaga nada', () => {
@@ -208,7 +220,7 @@ describe('nada aqui paga nem transmite (portão da AG8)', () => {
       const gravacao = new GravacaoDaAgenda(nada, base, leitura, nada);
       const porta: any = new AgendaObrigacoesController(
         leitura, new AgendaObrigacoesService(nada, base, gravacao, nada), new GuiasDaAgendaService(nada, base, gravacao, nada, nada),
-        new ContadorDaAgendaService(nada, base, gravacao, nada), new CaixaDaAgendaService(nada, base, nada),
+        new ContadorDaAgendaService(nada, base, gravacao, nada), new CaixaDaAgendaService(nada, base, nada), new ArquivosDaAgendaService(nada, base, nada),
       );
       const paulo = { tenantId: 'empresa', colaboradorId: 'pessoa', categoria: 'presidente', nome: 'Paulo' };
       for (const env of [{}, { AGENDA_OBRIGACOES: '1', EDGE_MODE: 'true' }]) {
@@ -269,6 +281,7 @@ describe('nada aqui paga nem transmite (portão da AG8)', () => {
           { provide: GuiasDaAgendaService, useValue: falso('registrar', 'lancar', 'descartar') },
           { provide: ContadorDaAgendaService, useValue: falso('ajustes', 'mudarAjustes', 'mudarContador', 'responder', 'mes', 'mandei', 'conferir') },
           { provide: CaixaDaAgendaService, useValue: falso('decimoTerceiro', 'caixa') },
+          { provide: ArquivosDaAgendaService, useValue: falso('paraATela', 'guardar') },
         ],
       })
       class ModuloDoTeste {}
@@ -292,6 +305,8 @@ describe('nada aqui paga nem transmite (portão da AG8)', () => {
       ['GET /agenda-obrigacoes/mes/:mes', 'mes', ['2027-01']],
       ['POST /agenda-obrigacoes/mes/:mes/mandei', 'mandei', ['2027-01']],
       ['POST /agenda-obrigacoes/mes/:mes/conferir', 'conferir', ['2027-01', corpo]],
+      ['POST /agenda-obrigacoes/guias/ler', 'paraATela', [LOJA, corpo, undefined]],
+      ['POST /agenda-obrigacoes/arquivos', 'guardar', [undefined]],
       ['POST /agenda-obrigacoes/guias', 'registrar', [LOJA, corpo]],
       ['POST /agenda-obrigacoes/guias/:guiaId/lancar', 'lancar', [LOJA, GUIA, corpo]],
       ['POST /agenda-obrigacoes/guias/:guiaId/descartar', 'descartar', [LOJA, GUIA, corpo]],
@@ -319,6 +334,22 @@ describe('nada aqui paga nem transmite (portão da AG8)', () => {
       });
       expect([r.status, await r.json()]).toEqual([200, { chegou: metodo }]);
       expect(chamadas).toEqual([[metodo, paulo, ...args]]);
+    });
+
+    it('o arquivo chega inteiro, com o acento no nome e o campo que veio junto; acima de 8 MB, a recusa em português antes de o serviço ver', async () => {
+      const mandar = async (caminho: string, tamanho: number) => {
+        chamadas.length = 0;
+        const f = new FormData();
+        f.append('obrigacaoId', DAS);
+        f.append('arquivo', new Blob([Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(tamanho - 9, 1)])], { type: 'application/pdf' }), 'guia de contribuição.pdf');
+        const r = await fetch(`${base}/agenda-obrigacoes/${caminho}`, { method: 'POST', headers: { 'x-unidade-id': LOJA }, body: f });
+        return [r.status, (await r.json()).code ?? null];
+      };
+      expect(await mandar('guias/ler', 300)).toEqual([200, null]);
+      expect(chamadas).toEqual([['paraATela', paulo, LOJA, expect.objectContaining({ obrigacaoId: DAS }), expect.objectContaining({ originalname: 'guia de contribuição.pdf', size: 300 })]]);
+      expect(await mandar('arquivos', 8 * 1024 * 1024)).toEqual([200, null]);
+      expect(chamadas).toEqual([['guardar', paulo, expect.objectContaining({ size: 8 * 1024 * 1024 })]]);
+      for (const caminho of ['guias/ler', 'arquivos']) expect([await mandar(caminho, 8 * 1024 * 1024 + 1), chamadas]).toEqual([[413, 'ARQUIVO_GRANDE'], []]);
     });
   });
 });

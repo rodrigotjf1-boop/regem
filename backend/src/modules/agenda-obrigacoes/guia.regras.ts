@@ -146,7 +146,7 @@ export type ResultadoDaGuia = {
 
 /** "novembro de 2026", ou "2026" */
 export const mesDaGuia = (mes: string): string => (mes.length === 4 ? mes : `${mesEscrito(mes)} de ${mes.slice(0, 4)}`);
-const doMesmoMes = (mes: string, competencia: string): boolean => (competencia.length === 4 ? mes.startsWith(competencia) : mes === competencia);
+export const doMesmoMes = (mes: string, competencia: string): boolean => (competencia.length === 4 ? mes.startsWith(competencia) : mes === competencia);
 /** "+4,6%" */
 function diferenca(valor: number, esperado: number): string {
   const decimos = Math.round(((valor - esperado) * 1000) / esperado);

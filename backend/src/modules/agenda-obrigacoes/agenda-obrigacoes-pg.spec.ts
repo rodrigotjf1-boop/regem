@@ -54,6 +54,20 @@ jest.setTimeout(60_000);
       expect(r.filtros.map((f: any) => f.situacao)).toEqual(['todas', 'atrasada', 'semguia', 'lancada', 'vencelogo', 'prevista', 'paga']);
     });
 
+    it('"De qual obrigação é": as que esperam uma guia, com qualquer filtro na lista; o gerente não recebe nenhuma', async () => {
+      const { comGuia } = await lista(e.paulo);
+      expect(comGuia.map((o: any) => [o.id.replace(e.centro, 'CENTRO').replace(e.praia, 'PRAIA'), o.nome, o.escopo]).sort()).toEqual([
+        ['das.2026-11.empresa', 'DAS de novembro de 2026', 'Empresa toda'], ['das.2026-12.empresa', 'DAS de dezembro de 2026', 'Empresa toda'],
+        ['fgts.2026-11.empresa', 'FGTS de novembro de 2026', 'Empresa toda'], ['fgts.2026-12.empresa', 'FGTS de dezembro e do 13º de 2026', 'Empresa toda'],
+        ['inss_13.2026.empresa', 'INSS descontado do 13º de 2026', 'Empresa toda'],
+        ['inss_ir.2026-11.empresa', 'INSS e IR descontados de novembro de 2026', 'Empresa toda'], ['inss_ir.2026-12.empresa', 'INSS e IR descontados de dezembro de 2026', 'Empresa toda'],
+        ['taxa_prefeitura.2027.CENTRO', 'Taxa da prefeitura de 2027', 'Centro'], ['taxa_prefeitura.2027.PRAIA', 'Taxa da prefeitura de 2027', 'Praia'],
+      ]);
+      const filtrada = await lista(e.paulo, null, { situacao: 'paga', busca: 'nada disto' });
+      expect([filtrada.total, filtrada.comGuia]).toEqual([0, comGuia]);
+      expect((await lista(e.gerson, e.centro)).comGuia).toEqual([]);
+    });
+
     it('a gaveta do que a pessoa não vê responde como a que não existe', async () => {
       const naoAchei = codigo('OBRIGACAO_NAO_ENCONTRADA');
       await expect(leitura.abrir(e.gerson, e.centro, 'das.2026-11.empresa')).rejects.toMatchObject(naoAchei);
@@ -254,11 +268,14 @@ jest.setTimeout(60_000);
       expect(await obrigacoes.juntarRecibo(n.paulo, null, esocial, { versao: '0', entregueEm: '2026-12-15', reciboRef })).toMatchObject({ obrigacao: { situacao: 'entregue', reciboRef } });
     });
 
-    it('a foto do comprovante e a do recibo só entram se vieram pelo Regem, desta empresa', async () => {
-      const daOutra = `https://fotos.exemplo/m/${e.t}/00000000-0000-4000-8000-000000000001.jpg`;
-      await expect(obrigacoes.darBaixa(n.paulo, null, atrasado, { versao: '0', pagoEm: '2026-12-07', pin: PIN, comprovanteRef: daOutra })).rejects.toMatchObject(codigo('FOTO_INVALIDA'));
-      await expect(obrigacoes.juntarRecibo(n.paulo, null, 'esocial.2026-11.empresa', { versao: '0', entregueEm: '2026-12-15', reciboRef: 'javascript:1' })).rejects.toMatchObject(codigo('FOTO_INVALIDA'));
+    it('o comprovante e o recibo, em foto ou em PDF, só entram se vieram pelo Regem, desta empresa', async () => {
+      const daOutra = `https://fotos.exemplo/m/${e.t}/00000000-0000-4000-8000-000000000001.pdf`;
       const daqui = daOutra.replace(e.t, n.t);
+      const esocial = 'esocial.2026-11.empresa';
+      for (const comprovanteRef of [daOutra, daqui.replace('.pdf', '.html')])
+        await expect(obrigacoes.darBaixa(n.paulo, null, atrasado, { versao: '0', pagoEm: '2026-12-07', pin: PIN, comprovanteRef })).rejects.toMatchObject(codigo('FOTO_INVALIDA'));
+      await expect(obrigacoes.juntarRecibo(n.paulo, null, esocial, { versao: '0', entregueEm: '2026-12-15', reciboRef: 'javascript:1' })).rejects.toMatchObject(codigo('FOTO_INVALIDA'));
+      expect(await obrigacoes.juntarRecibo(n.paulo, null, esocial, { versao: '0', entregueEm: '2026-12-15', reciboRef: daqui })).toMatchObject({ obrigacao: { situacao: 'entregue', reciboRef: daqui } });
       const r: any = await obrigacoes.darBaixa(n.paulo, null, atrasado, { versao: '0', pagoEm: '2026-12-07', pin: PIN, comprovanteRef: daqui });
       expect(r.obrigacao.comprovanteRef).toBe(daqui);
       expect(((await leitura.abrir(n.gerson, n.centro, atrasado)) as any).comprovanteRef).toBeNull();
@@ -372,6 +389,17 @@ jest.setTimeout(60_000);
       const comPix = await mandar({ ...digitada, pixCopiaECola: pixDeCobranca('pix.exemplo.com.br/cobranca/9', 1_486_235, 'OUTRO NOME') });
       expect(comPix.guia).toMatchObject({ id: um.guia.id, temPix: false, quemRecebe: 'Receita Federal', versao: tres.guia.versao });
       expect((await daAgenda()).length).toBe(1);
+    });
+
+    it('de onde ela veio sai do arquivo guardado, e o PDF segue com ela para Contas a pagar', async () => {
+      const arquivo = (nome: string): string => `https://fotos.exemplo/m/${n.t}/00000000-0000-4000-8000-00000000000${nome}`;
+      const digitada = await mandar({ obrigacaoId: DEZEMBRO, mes: '2026-12', valorCentavos: 100 });
+      const daFoto = await mandar(doDas({ obrigacaoId: DEZEMBRO, mes: '2026-12', vencimento: '2027-01-20', fotoRef: arquivo('4.jpg') }));
+      const doPdf = await mandar(doDas({ linhaDigitavel: codigoDoDas(1_486_236), fotoRef: arquivo('5.pdf') }));
+      expect([digitada, daFoto, doPdf].map((r) => r.guia.origem)).toEqual(['digitada', 'foto', 'arquivo']);
+      expect(doPdf.guia).toMatchObject({ confere: 'confere', fotoRef: arquivo('5.pdf') });
+      const { conta } = await lancar(doPdf.guia);
+      expect(await m.contaDoTitulo((await m.titulos(n.t))[0].id)).toMatchObject({ id: conta.id, foto_ref: arquivo('5.pdf'), origem: 'foto' });
     });
 
     it('a descartada não aparece mais, e mandada de novo reabre a mesma linha', async () => {

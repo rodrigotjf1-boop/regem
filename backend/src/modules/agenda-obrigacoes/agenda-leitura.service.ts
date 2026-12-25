@@ -16,7 +16,7 @@ import { disseSim, perguntasDaAgenda } from './cadastro-da-agenda';
 import { estadoDoContato, lerContador, lerMes, paraQuemVai } from './contador-e-mes';
 import { mesDoDia } from './datas-das-obrigacoes';
 import { ListarAgendaDto } from './dto/agenda-obrigacoes.dto';
-import type { Obrigacao } from './obrigacao-da-agenda';
+import { nomeCompleto, type Obrigacao } from './obrigacao-da-agenda';
 
 const POR_PAGINA = 50;
 /** O que cabe numa pergunta ao contador: o mesmo teto do que a pessoa pode mandar. */
@@ -66,6 +66,8 @@ export class AgendaLeituraService {
       porPagina: POR_PAGINA,
       /** O que a empresa precisa dizer uma vez. A do regime é do contador, e fica nos ajustes. */
       perguntas: this.semResposta(v),
+      /** "De qual obrigação é", em "Enviar a guia": as que esperam uma, com qualquer filtro na lista. */
+      comGuia: ordenarObrigacoes(vivas).filter((o) => acoesDaObrigacao(o, presidente).includes('enviar_guia')).map((o) => ({ id: o.id, nome: nomeCompleto(o), escopo: o.escopo })),
       faltam: oQueFalta({ empresas, varias, lojas, temContador: !!contador && estadoDoContato(contador, ajuste.contador) !== 'falta' }),
     };
   }

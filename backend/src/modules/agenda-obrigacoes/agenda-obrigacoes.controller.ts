@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Put, Query, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { AuthUser } from '../../auth/auth-user';
 import { CurrentUser } from '../../auth/current-user.decorator';
@@ -9,8 +9,11 @@ import { Roles } from '../../auth/roles.decorator';
 import { RolesGuard } from '../../auth/roles.guard';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { CloudOnly } from '../../common/cloud-only.decorator';
+import type { UploadedFileLike } from '../midia/midia.service';
 import { AgendaLeituraService } from './agenda-leitura.service';
 import { AgendaObrigacoesService } from './agenda-obrigacoes.service';
+import { ENVIO_DO_ARQUIVO } from './arquivo-da-agenda';
+import { ArquivosDaAgendaService } from './arquivos-da-agenda.service';
 import { CaixaDaAgendaService } from './caixa-da-agenda.service';
 import { ContadorDaAgendaService } from './contador-da-agenda.service';
 import { GuiasDaAgendaService } from './guias.service';
@@ -18,7 +21,7 @@ import { GuiasDaAgendaService } from './guias.service';
 /** O freio das portas que pedem o PIN; quem conta as tentativas erradas é o banco (`contas-a-pagar/pin-das-contas.service.ts`). */
 const COM_PIN = { default: { ttl: 60000, limit: 10 } };
 
-// Financeiro › Impostos e obrigações (fase O1; protótipo `mockups/regem-agenda-obrigacoes.html`, AO-1 a AO-16; mig 620). Só NUVEM (AO-16):
+// Financeiro › Impostos e obrigações (protótipo `mockups/regem-agenda-obrigacoes.html`, AO-1 a AO-16; mig 620). Só NUVEM (AO-16):
 // registrado em CLOUD_ONLY_IMPORTS do `app.module.ts`, e no servidor da loja a rota nem existe.
 //
 //  • O gerente só lê, com a permissão "financeiro", e só o salário, o 13º e a taxa da loja dele (AO-15; a régua é da `BaseDaAgenda`). Tudo o
@@ -39,6 +42,7 @@ export class AgendaObrigacoesController {
     private readonly guias: GuiasDaAgendaService,
     private readonly contador: ContadorDaAgendaService,
     private readonly dinheiro: CaixaDaAgendaService,
+    private readonly arquivos: ArquivosDaAgendaService,
   ) {}
 
   @Get()
@@ -120,6 +124,24 @@ export class AgendaObrigacoesController {
   }
 
   // ── a guia que chegou ──────────────────────────────────────────────────────────────
+
+  // Lê a foto ou o PDF da guia para preencher os campos. Nada é guardado: a tela manda o arquivo de novo, depois de a pessoa conferir.
+  @Post('guias/ler')
+  @HttpCode(200)
+  @Roles('presidente')
+  @UseInterceptors(...ENVIO_DO_ARQUIVO)
+  lerGuia(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() corpo: unknown, @UploadedFile() arquivo?: UploadedFileLike) {
+    return this.arquivos.paraATela(user, unidade, corpo, arquivo);
+  }
+
+  // O arquivo da guia, do comprovante ou do recibo, já conferido pela pessoa.
+  @Post('arquivos')
+  @HttpCode(200)
+  @Roles('presidente')
+  @UseInterceptors(...ENVIO_DO_ARQUIVO)
+  guardarArquivo(@CurrentUser() user: AuthUser, @UploadedFile() arquivo?: UploadedFileLike) {
+    return this.arquivos.guardar(user, arquivo);
+  }
 
   @Post('guias')
   @HttpCode(200)
