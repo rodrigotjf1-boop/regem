@@ -18,10 +18,10 @@ const CNPJ = '12345678000195';
 const [CENTRO, NORTE] = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
 
 const loja = (o: Partial<LojaDaAgenda> = {}): LojaDaAgenda => ({
-  id: CENTRO, nome: 'Loja Centro', hoje: HOJE, empresa: EMPRESA, cnpj: CNPJ, pessoas: 7, empregados: 7, folhaDasAdmissoes: null, feriados: [], taxa: { datas: [], falta: 'falta a data' }, ...o,
+  id: CENTRO, nome: 'Loja Centro', fuso: null, hoje: HOJE, empresa: EMPRESA, cnpj: CNPJ, pessoas: 7, empregados: 7, folhaDasAdmissoes: null, feriados: [], taxa: { datas: [], papel: null, falta: 'falta a data' }, ...o,
 });
 const empresa = (lojas: LojaDaAgenda[], o: Partial<EmpresaDaAgenda> = {}): EmpresaDaAgenda => ({
-  lugar: EMPRESA, escopo: 'Empresa toda', cnpj: CNPJ, regime: regimeDaEmpresa([1]), hoje: HOJE, empregados: lojas.reduce((s, l) => s + l.empregados, 0), lojas, ...o,
+  lugar: EMPRESA, escopo: 'Empresa toda', cnpj: CNPJ, regime: regimeDaEmpresa([1]), fuso: null, hoje: HOJE, empregados: lojas.reduce((s, l) => s + l.empregados, 0), lojas, ...o,
 });
 const cadastro = (lojas: LojaDaAgenda[], o: Partial<EmpresaDaAgenda> = {}): Cadastro => ({ lojas, empresas: [empresa(lojas, o)] });
 const sim = (...L: [string, string][]): Respostas => new Map(L.map(([lugar, p]) => [`${lugar}.${p}`, { resposta: 'sim', em: '2026-12-01T12:00:00Z', contadorEm: null }]));
@@ -45,12 +45,12 @@ describe('a data da taxa da prefeitura (AO-13)', () => {
   const regra = (prazo: object): RegraEscolhida => ({ regra: prazo, motivo: null }) as RegraEscolhida;
   const JULHO = regra({ prazoTipo: 'dia_fixo', prazoDia: 10, prazoMes: 7 });
   it('o papel diz a do ano dele, e a regra da cidade, as dos anos seguintes', () => {
-    expect(datasDaTaxa({ situacao: 'guardado', vence: '2027-07-12' }, JULHO, '2026-12-01', '2028-12-31').datas).toEqual(['2027-07-12', '2028-07-10']);
+    expect(datasDaTaxa({ situacao: 'guardado', vence: '2027-07-12' }, JULHO, '2026-12-01', '2028-12-31')).toEqual({ datas: ['2027-07-12', '2028-07-10'], papel: '2027-07-12', falta: null });
   });
   it('sem o papel, vale a regra; sem os dois, a tela diz o que falta; a loja que não paga não tem', () => {
-    expect(datasDaTaxa(null, JULHO, '2026-12-01', '2027-12-31')).toEqual({ datas: ['2026-07-10', '2027-07-10'], falta: null });
-    expect(datasDaTaxa({ situacao: 'pedido', vence: '2027-07-12' }, { regra: null, motivo: 'sem_regra' }, '2026-12-01', '2027-12-31')).toEqual({ datas: [], falta: expect.stringMatching(/\.$/) });
-    expect(datasDaTaxa({ situacao: 'nao_se_aplica', vence: null }, JULHO, '2026-12-01', '2027-12-31')).toEqual({ datas: [], falta: null });
+    expect(datasDaTaxa(null, JULHO, '2026-12-01', '2027-12-31')).toEqual({ datas: ['2026-07-10', '2027-07-10'], papel: null, falta: null });
+    expect(datasDaTaxa({ situacao: 'pedido', vence: '2027-07-12' }, { regra: null, motivo: 'sem_regra' }, '2026-12-01', '2027-12-31')).toEqual({ datas: [], papel: null, falta: expect.stringMatching(/\.$/) });
+    expect(datasDaTaxa({ situacao: 'nao_se_aplica', vence: null }, JULHO, '2026-12-01', '2027-12-31')).toEqual({ datas: [], papel: null, falta: null });
     // Uma regra em meses conta da emissão do papel: sem ele, não há data para dizer.
     expect(datasDaTaxa(null, regra({ prazoTipo: 'meses', prazoMeses: 12 }), '2026-12-01', '2027-12-31').datas).toEqual([]);
   });
@@ -68,7 +68,7 @@ describe('o que a empresa tem', () => {
   });
 
   it('fora do Simples, nenhuma data de imposto aparece: só a folha e a taxa', () => {
-    const lojas = [loja({ taxa: { datas: ['2027-07-10'], falta: null } })];
+    const lojas = [loja({ taxa: { datas: ['2027-07-10'], papel: null, falta: null } })];
     const c = cadastro(lojas, { regime: regimeDaEmpresa([3]) });
     const tipos = quaisExistem(c, sim([EMPRESA, 'destda']), { de: '2026-12-01', ateDoMes: '2027-01-31', ateDoAno: '2027-12-31' }, []).map((x) => x.o.tipo);
     expect([...new Set(tipos)].sort()).toEqual(['decimo_2', 'salario', 'taxa_prefeitura']);
@@ -269,7 +269,7 @@ describe('quais existem', () => {
   const ids = (c: Cadastro, r: Respostas = NENHUMA, gravadas: Gravada[] = []): string[] => quaisExistem(c, r, janela, gravadas).map((x) => idDaObrigacao(x.o));
 
   it('o que venceu antes de a agenda começar não aparece; as de uma vez por ano, até um ano à frente', () => {
-    const L = ids(cadastro([loja({ taxa: { datas: ['2027-07-10'], falta: null } })]));
+    const L = ids(cadastro([loja({ taxa: { datas: ['2027-07-10'], papel: null, falta: null } })]));
     expect(L).toEqual(expect.arrayContaining(['das.2026-11.empresa', 'das.2026-12.empresa', 'defis.2026.empresa', 'janela_ibs_cbs.2027.empresa', `taxa_prefeitura.2027.${CENTRO}`]));
     // Os salários de novembro venceram em 05/12, e a 1ª parcela do 13º, em 30/11.
     expect(L.filter((id) => /^(salario\.2026-11|decimo_1)/.test(id))).toEqual([]);

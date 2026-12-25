@@ -21,7 +21,8 @@ export type Prevista = Identidade & {
   sub: string;
   escopo: string;
   oQueE: string;
-  /** O dia de hoje na loja (ou na empresa) dela. */
+  /** O fuso e o dia de hoje na loja (ou na empresa) dela. */
+  fuso: string | null;
   hoje: string;
   daRegra: DataDaObrigacao;
   feriados: readonly string[];
@@ -164,7 +165,7 @@ export function prever(
   { o, daRegra, dona: d }: { o: Identidade; daRegra: DataDaObrigacao; dona: Dona }, r: Respostas, h: DeOndeVem, diaDaGuia: number,
 ): Prevista {
   const { loja, empresa } = d;
-  const hoje = loja?.hoje ?? empresa.hoje;
+  const { hoje, fuso } = loja ?? empresa;
   const doMes = o.competencia.length > 4;
   const consignado = disseSim(r, empresa.lugar, 'consignado');
   const contexto: Contexto = {
@@ -182,6 +183,7 @@ export function prever(
     sub: t.sub(contexto),
     oQueE: t.oQueE(contexto),
     escopo: loja?.nome ?? empresa.escopo,
+    fuso,
     hoje,
     daRegra,
     feriados: loja?.feriados ?? [],

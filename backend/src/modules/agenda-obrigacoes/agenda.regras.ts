@@ -172,7 +172,7 @@ export function acoesDaObrigacao(l: Pick<LinhaDaAgenda, 'tipo' | 'situacao' | 'p
 
 const texto = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 /** A situação primeiro, o vencimento depois; o id desempata (a ordem é sempre a mesma). */
-export const ordenarObrigacoes = (L: readonly LinhaDaAgenda[]): LinhaDaAgenda[] =>
+export const ordenarObrigacoes = <T extends LinhaDaAgenda>(L: readonly T[]): T[] =>
   [...L].sort((a, b) => SITUACOES.indexOf(a.situacao) - SITUACOES.indexOf(b.situacao) || texto(a.vence, b.vence) || texto(a.id, b.id));
 
 /** "em 3 dias", "paga em 18/12", "abre em 68 dias", "fechou em 31/03" */
@@ -214,7 +214,7 @@ export function casaComABusca(l: LinhaDaAgenda, busca: string | undefined): bool
 }
 
 /** Tudo menos a situação: é sobre este conjunto que as situações se contam. */
-export const filtrarObrigacoes = (L: readonly LinhaDaAgenda[], f: FiltroDaAgenda, hoje: string): LinhaDaAgenda[] =>
+export const filtrarObrigacoes = <T extends LinhaDaAgenda>(L: readonly T[], f: FiltroDaAgenda, hoje: string): T[] =>
   L.filter((l) =>
     casaComOPeriodo(l, f.periodo ?? '', hoje)
     && casaComABusca(l, f.busca)

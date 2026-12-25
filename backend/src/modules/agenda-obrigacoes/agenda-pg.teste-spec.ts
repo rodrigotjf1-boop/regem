@@ -1,6 +1,14 @@
 import { crc16Pix } from '../../common/boleto';
+import { montarContas, type EmpresaDeTeste } from '../contas-a-pagar/contas-pg.teste-spec';
+import { RelatoriosService } from '../relatorios/relatorios.service';
+import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
+import { AgendaLeituraService } from './agenda-leitura.service';
+import { BaseDaAgenda } from './base-da-agenda.service';
 
-// SÓ PARA AS SPECS da agenda de impostos e obrigações (não roda sozinho: o jest pega só `.spec.ts`).
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// SÓ PARA AS SPECS da agenda de impostos e obrigações (não roda sozinho: o jest pega só `.spec.ts`). A montagem é a de Contas a pagar, com as
+// tabelas que a agenda lê e grava por cima, no mesmo schema de teste. Tudo aqui é inventado.
 
 /** O texto do QR Code de uma cobrança: no lugar da chave solta, o endereço dela. */
 export function pixDeCobranca(endereco: string, centavos: number, nome = 'RECEITA FEDERAL'): string {
@@ -8,4 +16,82 @@ export function pixDeCobranca(endereco: string, centavos: number, nome = 'RECEIT
   const conta = c('26', c('00', 'br.gov.bcb.pix') + c('25', endereco));
   const corpo = `${c('00', '01')}${conta}${c('52', '0000')}${c('53', '986')}${c('54', (centavos / 100).toFixed(2))}${c('58', 'BR')}${c('59', nome)}${c('60', 'BRASILIA')}6304`;
   return `${corpo}${crc16Pix(corpo)}`;
+}
+
+/** "Hoje" é o do protótipo: quarta, 23/12/2026, de manhã. */
+export const HOJE = '2026-12-23';
+/** O CNPJ de exemplo da casa, e a filial dele. */
+export const CNPJ = '12345678000195';
+export const FILIAL = '12345678000276';
+const SAO_PAULO = 3550308;
+
+const DA_AGENDA = [
+  '461_calendario_da_loja.sql', '492_mister_dado_informado.sql', '389_vagas_e_candidatos.sql', '580_pre_entrevista.sql', '581_vaga_clt.sql', '576_colaborador_dados_pessoais.sql',
+  '583_admissao.sql', '602_vencimentos.sql', '605_vencimento_regra_cidade.sql', '614_fiscal_conferencia.sql', '620_agenda_obrigacoes.sql',
+];
+/** Do banco de teste, que é de todas as specs: saem antes das lojas e das pessoas. */
+const DE_FORA_DO_SCHEMA = ['comanda', 'contador', 'fiscal_config'];
+
+class BaseComRelogio extends BaseDaAgenda {
+  relogio = new Date(`${HOJE}T13:00:00Z`);
+  agora(): Date {
+    return this.relogio;
+  }
+}
+
+export type EmpresaDaAgendaDeTeste = EmpresaDeTeste & { contador: string };
+
+export function montarAgenda(nome: string, o: { conexoes?: number } = {}) {
+  const contas = montarContas(nome, o);
+  const { db, q } = contas;
+  const regras = new VencimentoRegrasService(db);
+  const base = new BaseComRelogio(db, regras, new RelatoriosService(db, {} as any));
+  const leitura = new AgendaLeituraService(db, base);
+  const antes = process.env.AGENDA_OBRIGACOES;
+  const empresas: string[] = [];
+
+  return {
+    ...contas,
+    agenda: { base, leitura },
+
+    async subir(): Promise<void> {
+      await contas.subir();
+      process.env.AGENDA_OBRIGACOES = '1';
+      await contas.aplicar(DA_AGENDA);
+      // Na carga, a regra da taxa de São Paulo espera a conferência da DMS: aqui, ela já foi feita.
+      await q(`update vencimento_regra set conferida_em = '2026-12-14' where tipo = 'taxa_prefeitura' and uf = 'SP'`);
+    },
+
+    async descer(): Promise<void> {
+      if (antes === undefined) delete process.env.AGENDA_OBRIGACOES;
+      else process.env.AGENDA_OBRIGACOES = antes;
+      if (empresas.length) for (const tabela of DE_FORA_DO_SCHEMA) await q(`delete from ${tabela} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
+      await contas.descer();
+    },
+
+    /**
+     * Uma empresa do Simples em São Paulo, com duas lojas do mesmo CNPJ, um gerente de carteira assinada em cada uma e o contador. A agenda
+     * dela começou em 01/12/2026 (`comecouEm: null`: ninguém abriu ainda). `crt: null` é a empresa sem a configuração fiscal.
+     */
+    async empresaDaAgenda(e: { umaLojaSo?: boolean; crt?: number | null; comecouEm?: string | null; semContador?: boolean } = {}): Promise<EmpresaDaAgendaDeTeste> {
+      const nova = await contas.novaEmpresa({ umaLojaSo: e.umaLojaSo });
+      empresas.push(nova.t);
+      const comConfiguracao = e.crt === null ? [] : e.umaLojaSo ? [[nova.centro, CNPJ]] : [[nova.centro, CNPJ], [nova.praia, FILIAL]];
+      for (const [loja, cnpj] of comConfiguracao)
+        await q(
+          `insert into fiscal_config (tenant_id, unidade_id, ativo, ambiente, crt, cnpj, uf, municipio, codigo_municipio) values ($1, $2, true, '1', $3, $4, 'SP', 'São Paulo', $5)`,
+          [nova.t, loja, e.crt ?? 1, cnpj, SAO_PAULO],
+        );
+      const comecouEm = e.comecouEm === undefined ? '2026-12-01' : e.comecouEm;
+      if (comecouEm) await q(`insert into obrigacao_ajuste (tenant_id, comecou_em) values ($1, $2)`, [nova.t, comecouEm]);
+      const [c] = e.semContador ? [{ id: '' }] : await q(`insert into contador (tenant_id, nome, whatsapp) values ($1, 'Contábil de Teste', '11900000000') returning id::text as id`, [nova.t]);
+      return { ...nova, contador: c.id };
+    },
+
+    /** Uma venda de balcão, fechada ao meio-dia. */
+    venda: (e: EmpresaDeTeste, loja: string, dia: string, reais: number) =>
+      q(`insert into comanda (tenant_id, unidade_id, status, total, fechada_em) values ($1, $2, 'fechada', $3, $4)`, [e.t, loja, reais, `${dia}T15:00:00Z`]),
+
+    eventos: async (t: string): Promise<string[]> => (await q(`select acao from obrigacao_evento where tenant_id = $1 order by criado_em, id`, [t])).map((l) => l.acao),
+  };
 }

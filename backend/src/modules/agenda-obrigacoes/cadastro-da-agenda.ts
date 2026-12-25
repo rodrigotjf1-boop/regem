@@ -20,10 +20,11 @@ import { OBRIGACOES, TEXTO_DA_PERGUNTA, type Pergunta, type Tipo } from './obrig
 // prefeitura, os ajustes e o que se perguntou uma vez. Nada disto é digitado aqui: vem da configuração fiscal, dos colaboradores, das
 // admissões e de Vencimentos, pelas mesmas leituras das outras telas.
 
-export type LojaLida = { id: string; nome: string; hoje: string; saiu: boolean };
+export type LojaLida = { id: string; nome: string; fuso: string | null; hoje: string; saiu: boolean };
 export type LojaDaAgenda = {
   id: string;
   nome: string;
+  fuso: string | null;
   /** O dia de hoje no fuso dela. */
   hoje: string;
   /** De que empresa ela é: `empresa` ou a raiz do CNPJ. */
@@ -44,6 +45,8 @@ export type EmpresaDaAgenda = {
   escopo: string;
   cnpj: string | null;
   regime: Regime;
+  /** O dela é o da loja mais antiga. */
+  fuso: string | null;
   hoje: string;
   /** Com quem não está em loja nenhuma. */
   empregados: number;
@@ -56,7 +59,7 @@ export async function lerLojas(ex: Executor, tenantId: string, agora: Date): Pro
   return linhas(
     await ex.execute(sql`
       select id::text as id, nome, timezone as fuso, deleted_at is not null as saiu from unidade where tenant_id = ${tenantId}::uuid order by created_at, id`),
-  ).map((l) => ({ id: l.id, nome: String(l.nome ?? ''), hoje: dataNoFusoDaLoja(agora, l.fuso), saiu: !!l.saiu }));
+  ).map((l) => ({ id: l.id, nome: String(l.nome ?? ''), fuso: l.fuso ?? null, hoje: dataNoFusoDaLoja(agora, l.fuso), saiu: !!l.saiu }));
 }
 
 /**
@@ -68,13 +71,19 @@ export function empresaDeCadaLoja(lojas: readonly { id: string; cnpj: string | n
   return new Map(lojas.map((l) => [l.id, l.cnpj && raizDoCnpj(l.cnpj) !== principal ? raizDoCnpj(l.cnpj) : EMPRESA]));
 }
 
-export type DatasDaTaxa = { datas: string[]; /** Por que não há data nenhuma. Nulo: há, ou a loja não paga esta taxa. */ falta: string | null };
+export type DatasDaTaxa = {
+  datas: string[];
+  /** A data escrita no papel guardado em Vencimentos; as outras são da regra da cidade. */
+  papel: string | null;
+  /** Por que não há data nenhuma. Nulo: há, ou a loja não paga esta taxa. */
+  falta: string | null;
+};
 /**
  * AO-13: o papel da loja em Vencimentos diz a data do ano dele, e quem o renovou já resolveu os anos de antes. Os anos seguintes, e a loja
  * sem o papel, seguem a regra da cidade.
  */
 export function datasDaTaxa(papel: { situacao: string; vence: string | null } | null, escolhida: RegraEscolhida, de: string, ate: string): DatasDaTaxa {
-  if (papel?.situacao === 'nao_se_aplica') return { datas: [], falta: null };
+  if (papel?.situacao === 'nao_se_aplica') return { datas: [], papel: null, falta: null };
   const doPapel = papel?.situacao === 'guardado' ? papel.vence : null;
   const { regra } = escolhida;
   const datas = doPapel ? [doPapel] : [];
@@ -83,7 +92,7 @@ export function datasDaTaxa(papel: { situacao: string; vence: string | null } | 
       const dia = proximaData(regra, `${ano - 1}-12-31`);
       if (dia) datas.push(dia);
     }
-  return { datas, falta: datas.length ? null : FRASE_SEM_REGRA[escolhida.motivo ?? 'sem_regra'] };
+  return { datas, papel: doPapel, falta: datas.length ? null : FRASE_SEM_REGRA[escolhida.motivo ?? 'sem_regra'] };
 }
 
 type Equipe = { loja: string | null; pessoas: number; empregados: number; admissoes: number | null };
@@ -139,6 +148,7 @@ export async function lerCadastro(
     return {
       id: l.id,
       nome: l.nome,
+      fuso: l.fuso,
       hoje: l.hoje,
       empresa: empresaDe.get(l.id) ?? EMPRESA,
       cnpj: fiscal.get(l.id)?.cnpj ?? null,
@@ -160,6 +170,7 @@ export async function lerCadastro(
         escopo: lugaresDaEmpresa.length === 1 ? 'Empresa toda' : `Empresa de ${lojasEscritas(dela.map((l) => l.nome))}`,
         cnpj: dela.find((l) => l.cnpj)?.cnpj ?? null,
         regime: regimeDaEmpresa(dela.map((l) => fiscal.get(l.id)?.crt ?? null)),
+        fuso: dela[0].fuso,
         hoje: dela[0].hoje,
         empregados: dela.reduce((s, l) => s + l.empregados, 0) + (lugar === EMPRESA ? semLoja : 0),
         lojas: dela,
@@ -205,6 +216,8 @@ export type PerguntaDaAgenda = {
   escopo: string;
   pergunta: Pergunta | 'regime';
   texto: string;
+  /** Como ela vai na mensagem ao contador. */
+  aoContador: string;
   explica: string;
   /** Nula: ninguém respondeu ainda. */
   resposta: string | null;
@@ -216,7 +229,7 @@ export function perguntasDaAgenda(c: Cadastro, r: Respostas): PerguntaDaAgenda[]
   const por = (lugar: string, escopo: string, pergunta: Pergunta): void => {
     const dita = r.get(chaveDaPergunta(lugar, pergunta));
     const { pergunta: texto, explica } = TEXTO_DA_PERGUNTA[pergunta];
-    L.push({ lugar, escopo, pergunta, texto, explica, resposta: dita?.resposta ?? null, contadorConfirmou: !!dita?.contadorEm });
+    L.push({ lugar, escopo, pergunta, texto, aoContador: texto, explica, resposta: dita?.resposta ?? null, contadorConfirmou: !!dita?.contadorEm });
   };
   for (const e of c.empresas) {
     if (!e.regime.cobre) continue;
@@ -224,6 +237,7 @@ export function perguntasDaAgenda(c: Cadastro, r: Respostas): PerguntaDaAgenda[]
     const vale = dita?.resposta === e.regime.codigo;
     L.push({
       lugar: e.lugar, escopo: e.escopo, pergunta: 'regime', texto: `O contador confirma? ${e.regime.frase}.`,
+      aoContador: `${e.regime.frase}: está certo?`,
       explica: 'É do regime que saem as datas dos impostos. Ele fica em Financeiro › Configuração.',
       resposta: vale ? e.regime.codigo : null, contadorConfirmou: vale && !!dita?.contadorEm,
     });

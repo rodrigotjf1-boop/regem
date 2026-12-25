@@ -1,0 +1,95 @@
+import { sql } from 'drizzle-orm';
+import { diasEntre } from '../../common/regras-escala';
+import { linkDoWhatsapp, telefoneParaWhatsapp } from '../compras/pedido-texto';
+import { micros } from '../contas-a-pagar/conta-agora';
+import { linhas, type Executor } from '../contas-a-pagar/contas.comum';
+import type { Ajuste, PerguntaDaAgenda } from './cadastro-da-agenda';
+import { dataPlausivel, diaEscrito, mesDoDia, mesSeguinte } from './datas-das-obrigacoes';
+import type { Autor } from './guias-da-agenda';
+import type { Obrigacao } from './obrigacao-da-agenda';
+
+// O CONTADOR E O MÊS QUE ELE CONFERE (AO-4 e AO-12): quem ele é, se o contato é o que o presidente confirmou, e o que ele respondeu de cada
+// data. O cadastro é o de sempre (a tabela `contador`, a mesma do desligamento e da conferência fiscal): vale o ativo mais novo.
+
+export type ContadorDaEmpresa = {
+  empresa: string;
+  id: string | null;
+  nome: string | null;
+  /** Com o 55, pronto para o WhatsApp. Nulo: não há, ou o que está gravado não é um telefone. */
+  whatsapp: string | null;
+  email: string | null;
+  versao: string;
+};
+export async function lerContador(ex: Executor, tenantId: string, travar = false): Promise<ContadorDaEmpresa> {
+  const [e] = linhas(await ex.execute(sql`select nome from empresa where id = ${tenantId}::uuid`));
+  const [c] = linhas(
+    await ex.execute(sql`
+      select c.id::text as id, c.nome, c.whatsapp, c.email, ${micros(sql`c.updated_at`)} as versao from contador c
+       where c.tenant_id = ${tenantId}::uuid and c.ativo order by c.created_at desc, c.id limit 1 ${travar ? sql`for update` : sql``}`),
+  );
+  return {
+    empresa: String(e?.nome ?? '').trim(),
+    id: c?.id ?? null, nome: String(c?.nome ?? '').trim() || null, whatsapp: telefoneParaWhatsapp(c?.whatsapp), email: emailLimpo(c?.email), versao: c ? String(c.versao) : '0',
+  };
+}
+export const emailLimpo = (v: unknown): string | null => String(v ?? '').trim().toLowerCase() || null;
+
+/**
+ * AO-4: as perguntas e os números da loja só vão para o contato que o presidente confirmou com o PIN. `mudou`: alguém trocou por outra tela
+ * ou no servidor da loja depois da confirmação; é o golpe do contato novo, e nada sai até confirmar de novo.
+ */
+export type EstadoDoContato = 'falta' | 'nao_confirmado' | 'confirmado' | 'mudou';
+export function estadoDoContato(c: ContadorDaEmpresa, confirmado: Ajuste['contador']): EstadoDoContato {
+  if (confirmado.em) return mesmoContato(c, confirmado) ? 'confirmado' : 'mudou';
+  return c.whatsapp ? 'nao_confirmado' : 'falta';
+}
+export const mesmoContato = (a: Pick<ContadorDaEmpresa, 'id' | 'whatsapp' | 'email'>, b: Pick<ContadorDaEmpresa, 'id' | 'whatsapp' | 'email'>): boolean =>
+  a.id === b.id && a.whatsapp === b.whatsapp && a.email === b.email;
+
+/** Sem o telefone, o WhatsApp abre com o texto pronto e a pessoa escolhe para quem mandar. */
+export const linkParaPerguntar = (c: ContadorDaEmpresa, texto: string): string =>
+  c.whatsapp ? linkDoWhatsapp(c.whatsapp, texto) : `https://wa.me/?text=${encodeURIComponent(texto)}`;
+
+// ─── O mês ────────────────────────────────────────────────────────────────────────────────────────
+
+export type MesGravado = { mandada: Autor | null; conferida: Autor | null; versao: string };
+export async function lerMes(ex: Executor, tenantId: string, mes: string, travar = false): Promise<MesGravado> {
+  const [m] = linhas(
+    await ex.execute(sql`
+      select m.mandada_em as "mandadaEm", m.mandada_por_nome as "mandadaPor", m.conferida_em as "conferidaEm", m.conferida_por_nome as "conferidaPor", ${micros(sql`m.updated_at`)} as versao
+        from obrigacao_mes m where m.tenant_id = ${tenantId}::uuid and m.mes = ${mes} ${travar ? sql`for update` : sql``}`),
+  );
+  const autor = (nome: unknown, em: unknown): Autor | null => (em ? { nome: nome == null ? null : String(nome), em: new Date(em as string).toISOString() } : null);
+  return { mandada: autor(m?.mandadaPor, m?.mandadaEm), conferida: autor(m?.conferidaPor, m?.conferidaEm), versao: m ? String(m.versao) : '0' };
+}
+
+/** Dá para conferir do mês em que a agenda começou até o que vem, que é até onde ela olha. */
+export const mesesParaConferir = (comecouEm: string, hoje: string): { de: string; ate: string } => ({ de: mesDoDia(comecouEm), ate: mesSeguinte(mesDoDia(hoje)) });
+
+/** As do mês, pela data da REGRA: a que ele passou para outro mês continua aqui, com a correção à vista. */
+export const doMes = (L: readonly Obrigacao[], mes: string): Obrigacao[] =>
+  L.filter((o) => mesDoDia(o.daRegra.vence) === mes).sort((a, b) => (a.daRegra.vence < b.daRegra.vence ? -1 : a.daRegra.vence > b.daRegra.vence ? 1 : a.id < b.id ? -1 : 1));
+export const semResposta = (L: readonly Obrigacao[]): Obrigacao[] => L.filter((o) => !o.linha?.disse);
+
+export type RespostaDoContador = { id: string; disse: 'confere' | 'outra_data' | 'nao_tem'; data?: string };
+/** O que se grava de uma resposta. A mesma data da regra é "confere", por qualquer botão que ela venha. */
+export type RespostaLida = { disse: 'confere' | 'outra_data' | 'nao_tem'; data: string | null };
+export function lerResposta(o: Obrigacao, r: RespostaDoContador): { ok: true; resposta: RespostaLida } | { ok: false; code: string; motivo: string } {
+  if (r.disse === 'nao_tem')
+    return o.linha?.pagaEm || o.linha?.entregueEm || o.guias.length
+      ? { ok: false, code: 'TEM_MOVIMENTO', motivo: `${o.nome} já tem guia, pagamento ou recibo aqui. Desfaça antes de dizer que a empresa não tem.` }
+      : { ok: true, resposta: { disse: 'nao_tem', data: null } };
+  if (r.disse === 'confere' || r.data === o.daRegra.vence) return { ok: true, resposta: { disse: 'confere', data: null } };
+  const data = r.data as string;
+  if (!dataPlausivel(data, o.daRegra.vence) || (o.daRegra.abre && data < o.daRegra.abre))
+    return { ok: false, code: 'DATA_LONGE', motivo: `${o.nome}: ${diaEscrito(data)} está longe da data da regra, ${diaEscrito(o.daRegra.vence)}. Confira o dia.` };
+  return { ok: true, resposta: { disse: 'outra_data', data } };
+}
+export const jaRespondeu = (o: Obrigacao, r: RespostaLida): boolean => o.linha?.disse === r.disse && (o.linha.contadorData ?? null) === r.data;
+
+/** O que ele ainda precisa dizer da empresa, na mesma mensagem do mês. */
+export const perguntasParaOContador = (L: readonly PerguntaDaAgenda[], varias: boolean): string[] =>
+  L.filter((p) => !p.contadorConfirmou && p.pergunta !== 'parte_variavel').map((p) => `${varias ? `${p.escopo}: ` : ''}${p.aoContador}`);
+
+/** O dia de um pagamento ou de um recibo: até hoje, e não de outro ano. */
+export const diaPassadoPlausivel = (dia: string, vence: string, hoje: string): boolean => dia <= hoje && diasEntre(dia, vence) <= 120;
