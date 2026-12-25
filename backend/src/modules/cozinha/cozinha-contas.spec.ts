@@ -47,7 +47,7 @@ const linha = (em: number, valor: number, p: Partial<LinhaDaMedida> = {}): Linha
   em,
   gravadaEm: p.gravadaEm ?? em,
   valor,
-  limite: 5,
+  limite: { valor: 5, exclui: true },
   fora: false,
   quem: 'Rafael',
   corrigeId: null,
@@ -141,10 +141,13 @@ describe('as contas das medidas são as do protótipo', () => {
     estadoDoEquipamento({ tipo: e.tipo, versoes: e.versoes, medidas: e.medidas, agora: AGORA, relogio: SP, dias: FECHADA, deNovoMin: 30 });
   const planilha = (l: 'centro' | 'norte') => planilhaDoMes({ mes: '2027-01', agora: AGORA, relogio: SP, dias: FECHADA, equipamentos: equipamentos.filter((e) => e.l === l) });
   const P = doPrototipo();
+  // O QUE DIVERGE DO DESENHO, de propósito: ele escreve "Até 5 °C" e "60 °C ou mais" onde a letra da RDC é "inferior a 5" e "superior
+  // a 60". A tela segue a letra; a loja que apertou para 4 °C continua com "Até 4 °C".
+  const PELA_LETRA: Record<string, string> = { 'Até 5 °C': 'Abaixo de 5 °C', '60 °C ou mais': 'Acima de 60 °C' };
 
   it('a faixa, a situação e o que vem agora de cada equipamento', () => {
     expect(equipamentos.map((e) => [e.id, temDeFicar(e.tipo, e.limite), estado(e).situacao, textoDaSituacao(estado(e), AGORA, SP)])).toEqual(
-      P.equipamentos.map((x: string[]) => [...x]),
+      P.equipamentos.map((x: string[]) => [x[0], PELA_LETRA[x[1]] ?? x[1], ...x.slice(2)]),
     );
     expect(P.equipamentos).toHaveLength(10);
   });
@@ -316,33 +319,61 @@ describe('a medida atrasada, a corrigida e a da meia-noite', () => {
 
 describe('a faixa da regra e a da loja', () => {
   it('a regra de São Paulo entra sozinha em 01/02/2027, e nada muda antes dela', () => {
-    expect(limiteDoDia('frio', 'SP', '2027-01-31', null)).toBe(5);
-    expect(limiteDoDia('frio', 'SP', '2027-02-01', null)).toBe(4);
-    expect(limiteDoDia('frio', 'RJ', '2027-02-01', null)).toBe(5);
-    expect(limiteDoDia('frio', null, '2027-02-01', null)).toBe(5);
-    // A loja que escolheu "até 5" quando podia: em fevereiro vale a regra, que é mais apertada.
-    expect(limiteDoDia('frio', 'SP', '2027-02-01', 5)).toBe(4);
-    expect(limiteDoDia('frio', 'SP', '2027-02-01', 2)).toBe(2);
+    expect(limiteDoDia('frio', 'SP', '2027-01-31', null)).toEqual({ valor: 5, exclui: true });
+    expect(limiteDoDia('frio', 'SP', '2027-02-01', null)).toEqual({ valor: 4, exclui: false });
+    expect(limiteDoDia('frio', 'RJ', '2027-02-01', null)).toEqual({ valor: 5, exclui: true });
+    expect(limiteDoDia('frio', null, '2027-02-01', null)).toEqual({ valor: 5, exclui: true });
+    // A loja que escolheu 4,5 quando podia: em fevereiro vale a regra, que é mais apertada.
+    expect(limiteDoDia('frio', 'SP', '2027-02-01', 4.5)).toEqual({ valor: 4, exclui: false });
+    expect(limiteDoDia('frio', 'SP', '2027-02-01', 2)).toEqual({ valor: 2, exclui: false });
+    // No mesmo número, vale o que o deixa de fora.
+    expect(limiteDoDia('frio', 'RJ', '2027-02-01', 5)).toEqual({ valor: 5, exclui: true });
     expect([normaDoEstado('SP', '2027-01-31'), normaDoEstado('SP', '2027-02-01')?.id, normaDoEstado('RJ', '2027-02-01')]).toEqual([null, 'cvs_3_2026', null]);
     expect(normaQueVem('SP', '2027-02-01')).toBeNull();
   });
 
   it('a loja aperta e não afrouxa', () => {
     expect(recusaDaFaixa('frio', 'RJ', '2027-01-19', 4)).toBeNull();
-    expect(recusaDaFaixa('frio', 'RJ', '2027-01-19', 5)).toBeNull();
-    expect(recusaDaFaixa('frio', 'RJ', '2027-01-19', 6)).toBe('A regra pede até 5 °C. Você pode apertar, e não afrouxar.');
+    expect(recusaDaFaixa('frio', 'RJ', '2027-01-19', 4.9)).toBeNull();
+    // "Até 5 °C" é mais frouxo do que "abaixo de 5 °C": deixaria o próprio 5 dentro.
+    expect(recusaDaFaixa('frio', 'RJ', '2027-01-19', 5)).toBe('A regra pede abaixo de 5 °C. Você pode apertar, e não afrouxar.');
+    expect(recusaDaFaixa('frio', 'RJ', '2027-01-19', 6)).toBe('A regra pede abaixo de 5 °C. Você pode apertar, e não afrouxar.');
     expect(recusaDaFaixa('frio', 'SP', '2027-02-01', 5)).toBe('A regra pede até 4 °C. Você pode apertar, e não afrouxar.');
+    expect(recusaDaFaixa('frio', 'SP', '2027-02-01', 4)).toBeNull();
     expect(recusaDaFaixa('gelo', null, '2027-01-19', -15)).toBe('A regra pede −18 °C ou menos. Você pode apertar, e não afrouxar.');
-    expect(recusaDaFaixa('gelo', null, '2027-01-19', -20)).toBeNull();
-    expect(recusaDaFaixa('quente', null, '2027-01-19', 55)).toBe('A regra pede 60 °C ou mais. Você pode apertar, e não afrouxar.');
+    expect([recusaDaFaixa('gelo', null, '2027-01-19', -18), recusaDaFaixa('gelo', null, '2027-01-19', -20)]).toEqual([null, null]);
+    expect(recusaDaFaixa('quente', null, '2027-01-19', 55)).toBe('A regra pede acima de 60 °C. Você pode apertar, e não afrouxar.');
+    expect(recusaDaFaixa('quente', null, '2027-01-19', 60)).toBe('A regra pede acima de 60 °C. Você pode apertar, e não afrouxar.');
+    expect(recusaDaFaixa('quente', 'SP', '2027-02-01', 60)).toBeNull();
     expect(recusaDaFaixa('quente', null, '2027-01-19', 65)).toBeNull();
     expect(recusaDaFaixa('quente', null, '2027-01-19', 95)).toMatch(/mais do que este equipamento precisa/);
     expect(recusaDaFaixa('frio', null, '2027-01-19', -2)).toMatch(/Confira a faixa/);
   });
 
-  it('no limite está na faixa; a conta é em décimos', () => {
-    expect([foraDaFaixa('frio', 5, 5), foraDaFaixa('frio', 5, 5.1), foraDaFaixa('gelo', -18, -18), foraDaFaixa('gelo', -18, -17.9)]).toEqual([false, true, false, true]);
-    expect([foraDaFaixa('quente', 60, 60), foraDaFaixa('quente', 60, 59.9), foraDaFaixa('frio', 4.1 + 0.9, 5)]).toEqual([false, true, false]);
+  it('na fronteira: a letra da nacional deixa o próprio número de fora; a de São Paulo o deixa dentro', () => {
+    const fora = (tipo: TipoDeEquipamento, uf: string | null, dia: string, valores: number[], daLoja: number | null = null) =>
+      valores.map((v) => foraDaFaixa(tipo, limiteDoDia(tipo, uf, dia, daLoja), v));
+    const frase = (tipo: TipoDeEquipamento, uf: string | null, dia: string, daLoja: number | null = null) => temDeFicar(tipo, limiteDoDia(tipo, uf, dia, daLoja));
+    const VESPERA = '2027-01-31';
+    const DEPOIS = '2027-02-01';
+    // No Rio, "inferior a 5" e "superior a 60", antes e depois de fevereiro. Em São Paulo, a conferência é pela nacional até 31/01.
+    for (const [uf, dia] of [['RJ', VESPERA], ['RJ', DEPOIS], ['SP', VESPERA], [null, DEPOIS]] as const) {
+      expect([uf, dia, fora('frio', uf, dia, [4.9, 5, 5.1]), frase('frio', uf, dia)]).toEqual([uf, dia, [false, true, true], 'Abaixo de 5 °C']);
+      expect([uf, dia, fora('quente', uf, dia, [59.9, 60, 60.1]), frase('quente', uf, dia)]).toEqual([uf, dia, [true, true, false], 'Acima de 60 °C']);
+    }
+    // Em São Paulo, de 01/02/2027 em diante: "máximo 4" (art. 44) e "mínima de 60" (art. 60).
+    expect([fora('frio', 'SP', DEPOIS, [3.9, 4, 4.1, 4.9, 5, 5.1]), frase('frio', 'SP', DEPOIS)]).toEqual([[false, false, true, true, true, true], 'Até 4 °C']);
+    expect([fora('quente', 'SP', DEPOIS, [59.9, 60, 60.1]), frase('quente', 'SP', DEPOIS)]).toEqual([[true, false, false], '60 °C ou mais']);
+    // O congelado é "igual ou inferior a −18" nas duas; o balcão frio, "até 10" na de São Paulo.
+    for (const uf of ['RJ', 'SP']) expect([fora('gelo', uf, DEPOIS, [-18.1, -18, -17.9]), frase('gelo', uf, DEPOIS)]).toEqual([[false, false, true], '−18 °C ou menos']);
+    expect([fora('balcao_frio', 'SP', DEPOIS, [9.9, 10, 10.1]), frase('balcao_frio', 'SP', DEPOIS)]).toEqual([[false, false, true], 'Até 10 °C']);
+    // O que a loja aperta tem o número dentro.
+    expect([fora('frio', 'RJ', DEPOIS, [3.9, 4, 4.1], 4), frase('frio', 'RJ', DEPOIS, 4)]).toEqual([[false, false, true], 'Até 4 °C']);
+    expect([fora('quente', 'RJ', DEPOIS, [64.9, 65, 65.1], 65), frase('quente', 'RJ', DEPOIS, 65)]).toEqual([[true, false, false], '65 °C ou mais']);
+  });
+
+  it('a conta é em décimos: 4,1 + 0,8 não vira 4,8999', () => {
+    expect([foraDaFaixa('frio', { valor: 4.1 + 0.8, exclui: false }, 4.9), foraDaFaixa('frio', { valor: 4.1 + 0.8, exclui: true }, 4.9)]).toEqual([false, true]);
   });
 
   it('o balcão frio: a regra nacional não dá o número, e o de São Paulo entra como referência', () => {
@@ -359,6 +390,9 @@ describe('os números da regra têm fonte', () => {
         expect([assunto, typeof l.valor, /^(item|art\.) \d/.test(l.onde)]).toEqual([assunto, 'number', true]);
         expect([assunto, l.norma === 'cvs_3_2026' ? l.pagina! >= 12 && l.pagina! <= 34 : l.pagina === null]).toEqual([assunto, true]);
       }
+    // A letra "inferior a" / "superior a" está em duas linhas da nacional, e em nenhuma das usadas de São Paulo.
+    const deixamDeFora = Object.entries(NUMEROS_DA_REGRA).flatMap(([assunto, linhas]) => linhas.filter((l) => l.exclui).map((l) => `${assunto} ${l.norma}`));
+    expect(deixamDeFora).toEqual(['frio_max rdc_216_2004', 'quente_min rdc_216_2004']);
     for (const n of Object.values(NORMAS) as Norma[]) {
       expect([n.desde, n.lidaEm].every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))).toBe(true);
       expect(n.endereco).toMatch(/^https:\/\//);

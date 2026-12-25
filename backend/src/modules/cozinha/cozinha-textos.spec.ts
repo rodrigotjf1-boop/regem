@@ -15,6 +15,7 @@ import {
   vezDita,
   vezesPorDia,
 } from './cozinha-textos';
+import { normaDeFora } from './regras-da-cozinha';
 
 // O QUE O REGEM NUNCA DIZ SOBRE A COMIDA (SA-6 e o "O que ele nunca faz" do protótipo): que é segura, que pode usar ou comer, que é
 // para jogar fora, que a validade foi estendida, nem que preencheu uma medida que ninguém fez. A varredura lê os textos do servidor e
@@ -54,6 +55,8 @@ const PROIBIDOS: [RegExp, string][] = [
   [/\b(descarte|descartem|use|sirva|consuma)\s+(a|o|as|os|tudo|agora|já|esta|este)\b/i, 'manda descartar ou usar'],
   [/\b(estend\w+|prorrog\w+|revalid\w+|renov\w+)\s+(a |o )?(validade|prazo)\b/i, 'estende validade'],
   [/\b(complet|preench)(ei|amos|ado|ada|ido|ida|i)\s+(a|as|os)?\s*(medida|branco)/i, 'preenche o que ninguém mediu'],
+  // Todo estado pode ter a regra dele. O que se diz é por qual o Regem confere, e qual falta aqui.
+  [/\b(só )?vale (só )?a (regra |norma )?nacional\b/i, 'diz que ali vale a nacional'],
 ];
 
 describe('os textos da cozinha', () => {
@@ -77,7 +80,7 @@ describe('os textos da cozinha', () => {
   });
 
   it('a varredura pega o que tem de pegar (com frases que não estão em lugar nenhum)', () => {
-    const ruins = ['A comida está segura.', 'Pode usar até amanhã.', 'Jogue fora o que sobrou.', 'Descarte o molho agora.', 'Estendi a validade.', 'Preenchi as medidas que faltaram.'];
+    const ruins = ['A comida está segura.', 'Pode usar até amanhã.', 'Jogue fora o que sobrou.', 'Descarte o molho agora.', 'Estendi a validade.', 'Preenchi as medidas que faltaram.', 'Até lá, vale a regra nacional.'];
     for (const r of ruins) expect([r, PROIBIDOS.some(([re]) => re.test(r))]).toEqual([r, true]);
     expect(textosDe("const a = 'Pode usar até amanhã.'; // Pode comer\n<p>É seguro sim</p>")).toEqual(['Pode usar até amanhã.', 'É seguro sim']);
   });
@@ -101,7 +104,7 @@ describe('a regra em palavras, com a fonte', () => {
     expect(textoDaRegra('gelo', 'SP', '2027-02-01').texto).toBe(
       'Congelado a −18 °C ou menos. Abaixo de −18 °C, vale 90 dias; entre −11 e −18 °C, só 30. Se o fabricante der outro prazo, vale o dele.',
     );
-    expect(textoDaRegra('quente', 'RJ', '2027-02-01').texto).toBe('Quente, a 60 °C ou mais, por até 6 horas.');
+    expect(textoDaRegra('quente', 'RJ', '2027-02-01').texto).toBe('Quente, acima de 60 °C, por até 6 horas.');
     expect(textoDaRegra('quente', 'SP', '2027-02-01').texto).toBe('Quente, a 60 °C ou mais, por até 6 horas. Abaixo disso, até 1 hora.');
     expect(textoDaRegra('balcao_frio', 'SP', '2027-02-01').texto).toBe('Frio, até 10 °C, por até 4 horas. Entre 10 e 21 °C, 2 horas.');
     expect(textoDaRegra('balcao_frio', 'RJ', '2027-02-01').texto).toMatch(/^A regra nacional manda medir, mas não dá o número\. Uso o de São Paulo\. Frio, até 10 °C/);
@@ -112,7 +115,7 @@ describe('a regra em palavras, com a fonte', () => {
   it('a comida que ficou fora: a regra é citada, e quem decide é a pessoa', () => {
     expect(textoDaComida('SP', '2027-02-01').texto).toBe('A regra de São Paulo manda descartar o que ficou fora da faixa.');
     expect(textoDaComida('SP', '2027-01-19').texto).toBe(
-      'A regra de hoje não diz o que fazer. A de São Paulo, que começa em 01/02/2027, manda descartar o que ficou fora da faixa.',
+      'A regra nacional não diz o que fazer. A de São Paulo, que começa em 01/02/2027, manda descartar o que ficou fora da faixa.',
     );
     expect(textoDaComida('RJ', '2027-02-01')).toEqual({ texto: 'A regra nacional não diz o que fazer.', fontes: [] });
     expect(QUEM_DECIDE).toBe('Quem decide é quem responde pela cozinha. Eu anoto.');
@@ -123,8 +126,12 @@ describe('a regra em palavras, com a fonte', () => {
     expect(textoDaNormaQueVem('SP', '2027-01-19')).toMatchObject({
       faltam: 13,
       desde: '2027-02-01',
-      texto: 'A regra nova de São Paulo começa em 01/02/2027 (faltam 13 dias): medir pelo menos 2 vezes por dia e guardar por 180 dias. Até lá, vale a regra nacional.',
+      texto:
+        'A regra nova de São Paulo começa em 01/02/2027 (faltam 13 dias): medir pelo menos 2 vezes por dia e guardar por 180 dias. ' +
+        'Até lá, o Regem confere pela regra nacional: a de São Paulo que vale até 31/01/2027 (Portaria CVS 5/2013) não está aqui.',
     });
+    expect(['2026-12-25', '2027-01-31', '2027-02-01'].map((d) => normaDeFora('SP', d)?.nome ?? null)).toEqual(['Portaria CVS 5/2013', 'Portaria CVS 5/2013', null]);
+    expect([normaDeFora('RJ', '2027-01-19'), normaDeFora(null, '2027-01-19')]).toEqual([null, null]);
     expect(textoDaNormaQueVem('SP', '2027-01-31')?.texto).toMatch(/falta 1 dia/);
     expect([textoDaNormaQueVem('SP', '2027-02-01'), textoDaNormaQueVem(null, '2027-01-19')]).toEqual([null, null]);
   });
@@ -134,7 +141,7 @@ describe('a regra em palavras, com a fonte', () => {
     expect([vezesPorDia([]), vezesPorDia(['10:00']), vezesPorDia(['10:00', '17:00'])]).toEqual(['Sem hora marcada', '1 vez por dia', '2 vezes por dia']);
     expect([vezDita(3), vezDita(12)]).toEqual(['terceira', '12ª']);
     expect([textoDoServico(120), textoDoServico(60)]).toEqual(['Do começo ao fim do serviço, a cada 2 horas.', 'Do começo ao fim do serviço, a cada hora.']);
-    expect(detalheDoPedido({ dia: '2027-01-19', hora: '17:00', em: 0, turno: '2027-01-19' }, 'Até 5 °C')).toBe('Medida das 17:00. Tem de ficar: até 5 °C.');
+    expect(detalheDoPedido({ dia: '2027-01-19', hora: '17:00', em: 0, turno: '2027-01-19' }, 'Abaixo de 5 °C')).toBe('Medida das 17:00. Tem de ficar: abaixo de 5 °C.');
     const r = relogioDaLoja('America/Sao_Paulo');
     const agora = r.instante('2027-01-19', '10:40');
     expect(

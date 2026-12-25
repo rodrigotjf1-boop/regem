@@ -6,11 +6,13 @@ import {
   type HoraDeMedir,
   limiteDaRegra,
   type LinhaDaMedida,
+  minuscula,
   type RelogioDaLoja,
+  temDeFicar,
   type TipoDeEquipamento,
   type VezForaDaFaixa,
 } from './cozinha-contas';
-import { citarNorma, normaDoEstado, normaQueVem, numeroDaRegra, numeroOuReferencia, type NumeroDaRegra } from './regras-da-cozinha';
+import { citarNorma, normaDeFora, normaDoEstado, normaQueVem, numeroDaRegra, numeroOuReferencia, type NumeroDaRegra } from './regras-da-cozinha';
 
 // OS TEXTOS DAS MEDIDAS DA COZINHA, num lugar só: a tela, o KDS, o PDF e (na S5) o Mister dizem a mesma coisa. Todo número que
 // aparece aqui sai da tabela da regra (`regras-da-cozinha.ts`), nunca escrito à mão.
@@ -96,7 +98,9 @@ export function textoDaRegra(tipo: TipoDeEquipamento, uf: string | null, dia: st
   const doEstado = normaDoEstado(uf, dia) !== null;
   if (tipo === 'frio')
     return comFontes(
-      doEstado ? `Comida pronta, até ${grau(limite.valor)}. A geladeira segue o item mais exigente que estiver nela.` : `Refrigerado abaixo de ${grau(limite.valor)}.`,
+      doEstado
+        ? `Comida pronta, ${minuscula(temDeFicar(tipo, limite))}. A geladeira segue o item mais exigente que estiver nela.`
+        : `Refrigerado ${minuscula(temDeFicar(tipo, limite))}.`,
       [limite],
     );
   if (tipo === 'gelo') {
@@ -114,14 +118,14 @@ export function textoDaRegra(tipo: TipoDeEquipamento, uf: string | null, dia: st
     const horas = numeroOuReferencia('quente_horas', uf, dia);
     const abaixo = numeroDaRegra('quente_abaixo_horas', uf, dia);
     return comFontes(
-      `Quente, a ${grau(limite.valor)} ou mais, por até ${horas.valor} horas.${abaixo ? ` Abaixo disso, até ${abaixo.valor} hora.` : ''}`,
+      `Quente, ${limite.exclui ? '' : 'a '}${minuscula(temDeFicar(tipo, limite))}, por até ${horas.valor} horas.${abaixo ? ` Abaixo disso, até ${abaixo.valor} hora.` : ''}`,
       [limite, abaixo],
     );
   }
   const horas = numeroOuReferencia('balcao_frio_horas', uf, dia);
   const acima = numeroOuReferencia('balcao_frio_acima_max', uf, dia);
   const acimaHoras = numeroOuReferencia('balcao_frio_acima_horas', uf, dia);
-  const frase = `Frio, até ${grau(limite.valor)}, por até ${horas.valor} horas. Entre ${numero(limite.valor)} e ${grau(acima.valor)}, ${acimaHoras.valor} horas.`;
+  const frase = `Frio, ${minuscula(temDeFicar(tipo, limite))}, por até ${horas.valor} horas. Entre ${numero(limite.valor)} e ${grau(acima.valor)}, ${acimaHoras.valor} horas.`;
   return comFontes(limite.referencia ? `A regra nacional manda medir, mas não dá o número. Uso o de São Paulo. ${frase}` : frase, [limite]);
 }
 
@@ -129,10 +133,9 @@ export function textoDaRegra(tipo: TipoDeEquipamento, uf: string | null, dia: st
 export function textoDaRegraQueVem(tipo: TipoDeEquipamento, uf: string | null, dia: string): string | null {
   const vem = normaQueVem(uf, dia);
   if (!vem) return null;
-  const hoje = limiteDaRegra(tipo, uf, dia).valor;
-  const depois = limiteDaRegra(tipo, uf, vem.norma.desde).valor;
-  if (hoje === depois) return null;
-  return `A partir de ${diaInteiro(vem.norma.desde)}, a regra de São Paulo pede até ${grau(depois)}.`;
+  const depois = limiteDaRegra(tipo, uf, vem.norma.desde);
+  if (limiteDaRegra(tipo, uf, dia).valor === depois.valor) return null;
+  return `A partir de ${diaInteiro(vem.norma.desde)}, a regra de São Paulo pede ${minuscula(temDeFicar(tipo, depois))}.`;
 }
 
 /** O que a regra diz da comida que ficou fora da faixa. Só o que está escrito nela: quem decide é a pessoa. */
@@ -142,7 +145,7 @@ export function textoDaComida(uf: string | null, dia: string): TextoComFonte {
   const vem = normaQueVem(uf, dia);
   const depois = vem ? numeroDaRegra('descartar_fora', uf, vem.norma.desde) : null;
   if (vem && depois)
-    return comFontes(`A regra de hoje não diz o que fazer. A de São Paulo, que começa em ${diaInteiro(vem.norma.desde)}, manda descartar o que ficou fora da faixa.`, [depois]);
+    return comFontes(`A regra nacional não diz o que fazer. A de São Paulo, que começa em ${diaInteiro(vem.norma.desde)}, manda descartar o que ficou fora da faixa.`, [depois]);
   return comFontes('A regra nacional não diz o que fazer.', []);
 }
 export const QUEM_DECIDE = 'Quem decide é quem responde pela cozinha. Eu anoto.';
@@ -153,8 +156,10 @@ export function textoDaNormaQueVem(uf: string | null, dia: string): { texto: str
   if (!vem) return null;
   const vezes = numeroDaRegra('medir_vezes_por_dia', uf, vem.norma.desde)?.valor;
   const guardar = numeroDaRegra('guardar_dias', uf, vem.norma.desde)?.valor;
+  const deFora = normaDeFora(uf, dia);
+  const ateLa = `Até lá, o Regem confere pela regra nacional${deFora ? `: a de São Paulo que vale até ${diaInteiro(deFora.ate)} (${deFora.nome}) não está aqui` : ''}.`;
   return {
-    texto: `A regra nova de São Paulo começa em ${diaInteiro(vem.norma.desde)} (${vem.faltam === 1 ? 'falta 1 dia' : `faltam ${vem.faltam} dias`}): medir pelo menos ${vezes} vezes por dia e guardar por ${guardar} dias. Até lá, vale a regra nacional.`,
+    texto: `A regra nova de São Paulo começa em ${diaInteiro(vem.norma.desde)} (${vem.faltam === 1 ? 'falta 1 dia' : `faltam ${vem.faltam} dias`}): medir pelo menos ${vezes} vezes por dia e guardar por ${guardar} dias. ${ateLa}`,
     desde: vem.norma.desde,
     faltam: vem.faltam,
     norma: vem.norma.nome,

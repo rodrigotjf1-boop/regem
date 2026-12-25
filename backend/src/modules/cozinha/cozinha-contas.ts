@@ -12,6 +12,8 @@ import { type AssuntoDaRegra, type NumeroDaRegra, numeroOuReferencia } from './r
 //    as 10:00 continuam em branco.
 //  • FORA DA FAIXA dura até uma medida na faixa. As medidas fora seguidas são UMA ocorrência (a "terceira vez" conta ocorrências).
 //  • CORRIGIR é uma medida nova que aponta a de antes: vale a última, na hora da primeira, e a de antes continua à vista.
+//  • O PRÓPRIO NÚMERO DO LIMITE segue a letra da norma: "inferior a 5" deixa 5,0 de fora; "máximo 4" deixa 4,0 dentro. O que a loja
+//    aperta é "até 4 °C", com o número dentro.
 //  • O DIA DO TURNO começa às 05:00: a medida das 00:30 é do turno da véspera, e a loja que fechou na véspera não deve essa hora.
 
 /** Os tipos de equipamento que a cozinha mede. O cadastro (`aparelho.tipo`) é aberto: a Manutenção guarda outros nele. */
@@ -96,6 +98,12 @@ const ASSUNTO_DO_LIMITE: Record<TipoDeEquipamento, AssuntoDaRegra> = {
   quente: 'quente_min',
   balcao_frio: 'balcao_frio_max',
 };
+/** O limite de uma medida. `exclui` = o próprio número já está fora ("inferior a 5", "superior a 60"). */
+export interface Limite {
+  valor: number;
+  exclui: boolean;
+}
+
 /** Até onde a loja pode apertar (°C): mais que isso é engano de digitação, e não cuidado. */
 const APERTO_MAXIMO: Record<TipoDeEquipamento, number> = { frio: 0, gelo: -40, quente: 90, balcao_frio: 0 };
 
@@ -103,30 +111,47 @@ const APERTO_MAXIMO: Record<TipoDeEquipamento, number> = { frio: 0, gelo: -40, q
 export const limiteDaRegra = (tipo: TipoDeEquipamento, uf: string | null, dia: string): NumeroDaRegra & { referencia: boolean } =>
   numeroOuReferencia(ASSUNTO_DO_LIMITE[tipo], uf, dia);
 
-const maisApertado = (tipo: TipoDeEquipamento, a: number, b: number): number => (tipo === 'quente' ? Math.max(a, b) : Math.min(a, b));
+/** O que a loja escolhe é sempre "até 4 °C" (ou "65 °C ou mais"): o número está dentro. */
+const escolhaDaLoja = (valor: number): Limite => ({ valor, exclui: false });
+
+/** O mais apertado dos dois; no mesmo número, o que o deixa de fora. */
+function maisApertado(tipo: TipoDeEquipamento, a: Limite, b: Limite): Limite {
+  const d = decimos(a.valor) - decimos(b.valor);
+  if (d === 0) return a.exclui ? a : b;
+  return (tipo === 'quente' ? d > 0 : d < 0) ? a : b;
+}
 
 /** O limite que vale no dia: o mais apertado entre a regra e o que a loja escolheu. */
-export function limiteDoDia(tipo: TipoDeEquipamento, uf: string | null, dia: string, daLoja: number | null | undefined): number {
-  const regra = limiteDaRegra(tipo, uf, dia).valor;
-  return daLoja === null || daLoja === undefined ? regra : maisApertado(tipo, regra, daLoja);
+export function limiteDoDia(tipo: TipoDeEquipamento, uf: string | null, dia: string, daLoja: number | null | undefined): Limite {
+  const { valor, exclui } = limiteDaRegra(tipo, uf, dia);
+  const regra: Limite = { valor, exclui };
+  return daLoja === null || daLoja === undefined ? regra : maisApertado(tipo, regra, escolhaDaLoja(daLoja));
 }
 
 /** A faixa que a loja quer é aceita? A regra só se APERTA: a mais frouxa volta com o motivo. `null` = aceita. */
 export function recusaDaFaixa(tipo: TipoDeEquipamento, uf: string | null, dia: string, daLoja: number): string | null {
-  const regra = limiteDaRegra(tipo, uf, dia).valor;
-  if (decimos(maisApertado(tipo, regra, daLoja)) !== decimos(daLoja))
-    return `A regra pede ${minuscula(temDeFicar(tipo, regra))}. Você pode apertar, e não afrouxar.`;
-  if (decimos(maisApertado(tipo, APERTO_MAXIMO[tipo], daLoja)) !== decimos(APERTO_MAXIMO[tipo]))
-    return `Confira a faixa: ${minuscula(temDeFicar(tipo, daLoja))} é mais do que este equipamento precisa.`;
+  const regra = limiteDoDia(tipo, uf, dia, null);
+  const loja = escolhaDaLoja(daLoja);
+  if (maisApertado(tipo, regra, loja) !== loja) return `A regra pede ${minuscula(temDeFicar(tipo, regra))}. Você pode apertar, e não afrouxar.`;
+  const teto = decimos(APERTO_MAXIMO[tipo]);
+  if (tipo === 'quente' ? decimos(daLoja) > teto : decimos(daLoja) < teto)
+    return `Confira a faixa: ${minuscula(temDeFicar(tipo, loja))} é mais do que este equipamento precisa.`;
   return null;
 }
 
-export const foraDaFaixa = (tipo: TipoDeEquipamento, limite: number, valor: number): boolean =>
-  tipo === 'quente' ? decimos(valor) < decimos(limite) : decimos(valor) > decimos(limite);
+export function foraDaFaixa(tipo: TipoDeEquipamento, limite: Limite, valor: number): boolean {
+  const d = decimos(valor) - decimos(limite.valor);
+  if (d === 0) return limite.exclui;
+  return tipo === 'quente' ? d < 0 : d > 0;
+}
 
-/** "Até 5 °C", "−18 °C ou menos", "60 °C ou mais". */
-export const temDeFicar = (tipo: TipoDeEquipamento, limite: number): string =>
-  tipo === 'quente' ? `${grau(limite)} ou mais` : tipo === 'gelo' ? `${grau(limite)} ou menos` : `Até ${grau(limite)}`;
+/** "Abaixo de 5 °C", "Até 4 °C", "−18 °C ou menos", "Acima de 60 °C", "60 °C ou mais". */
+export function temDeFicar(tipo: TipoDeEquipamento, limite: Limite): string {
+  const g = grau(limite.valor);
+  if (tipo === 'quente') return limite.exclui ? `Acima de ${g}` : `${g} ou mais`;
+  if (limite.exclui) return `Abaixo de ${g}`;
+  return tipo === 'gelo' ? `${g} ou menos` : `Até ${g}`;
+}
 
 export const minuscula = (t: string): string => t.charAt(0).toLowerCase() + t.slice(1);
 
@@ -225,7 +250,7 @@ export interface VersaoDaRotina {
   desde: number;
   /** As horas em que se mede, "HH:MM". Vazia = não se mede (rotina desligada, equipamento fora de uso). */
   horas: readonly string[];
-  /** A faixa da loja (°C), quando é mais apertada que a regra; nula = a da regra. */
+  /** A faixa que a loja escolheu (°C, com o número dentro), mais apertada que a regra; nula = a da regra. */
   limite: number | null;
   /** Os dias da semana em que a loja não abre (0 = domingo), como estavam nesta versão. */
   folgas: readonly number[];
@@ -299,7 +324,8 @@ export interface LinhaDaMedida {
   /** Quando entrou no Regem (ms): decide qual correção é a última. */
   gravadaEm: number;
   valor: number;
-  limite: number | null;
+  /** O limite que valia na hora. */
+  limite: Limite | null;
   fora: boolean;
   quemId?: string | null;
   quem: string | null;

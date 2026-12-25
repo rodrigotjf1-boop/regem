@@ -5,6 +5,9 @@
 // norma, o item ou o artigo, a página do PDF e o dia em que o texto oficial foi lido. Nada de número solto na tela nem no serviço:
 // a tela mostra o que sai daqui, com a fonte.
 //
+// O NÚMERO ESTÁ DENTRO OU FORA? A letra de cada norma decide: "inferior a 5" e "superior a 60" (a nacional) deixam o próprio número
+// de fora; "máximo 4", "mínima de 60" e "até 10" (a de São Paulo) o deixam dentro. Quem muda uma linha confere a letra e marca `exclui`.
+//
 // COMO A REGRA É ESCOLHIDA: assunto por assunto, vale a norma do ESTADO da loja que está em vigor no dia; sem ela, a nacional. É
 // assim que a regra de São Paulo entra sozinha em 01/02/2027, sem ninguém mexer em nada, e sem mudar o que já foi medido (a linha
 // da medida guarda o limite do dia dela). Sem saber o estado da loja, vale a nacional, e a tela diz que não sabe.
@@ -61,10 +64,13 @@ interface LinhaDaRegra {
   /** A página do PDF; nula quando o texto oficial é uma página da internet, sem número de página. */
   pagina: number | null;
   valor: number;
+  /** A letra da norma deixa o próprio número de fora ("inferior a", "superior a"). */
+  exclui: boolean;
 }
 
-const rdc = (onde: string, valor: number): LinhaDaRegra => ({ norma: 'rdc_216_2004', onde, pagina: null, valor });
-const cvs = (onde: string, pagina: number, valor: number): LinhaDaRegra => ({ norma: 'cvs_3_2026', onde, pagina, valor });
+const FORA_O_PROPRIO_NUMERO = true;
+const rdc = (onde: string, valor: number, exclui = false): LinhaDaRegra => ({ norma: 'rdc_216_2004', onde, pagina: null, valor, exclui });
+const cvs = (onde: string, pagina: number, valor: number, exclui = false): LinhaDaRegra => ({ norma: 'cvs_3_2026', onde, pagina, valor, exclui });
 
 /**
  * Os números, assunto por assunto. Graus em °C. O assunto sem linha nacional é o que a RDC não diz (ela manda medir, mas não dá o
@@ -72,17 +78,18 @@ const cvs = (onde: string, pagina: number, valor: number): LinhaDaRegra => ({ no
  */
 export const NUMEROS_DA_REGRA = {
   /** Geladeira: o máximo. A nacional diz "inferior a 5"; a de São Paulo, "máximo 4" para o alimento depois de cozido. */
-  frio_max: [rdc('item 4.8.16', 5), cvs('art. 44, II', 13, 4)],
+  frio_max: [rdc('item 4.8.16', 5, FORA_O_PROPRIO_NUMERO), cvs('art. 44, II', 13, 4)],
   /** O item mais exigente que pode estar na geladeira: o pescado. Só São Paulo dá o número. */
   frio_max_pescado: [cvs('art. 44, II', 13, 2)],
-  /** Freezer: o máximo. */
+  /** Freezer: o máximo ("igual ou inferior", nas duas). */
   gelo_max: [rdc('item 4.8.16', -18), cvs('art. 67, § 2º', 17, -18)],
   /** Quanto o congelado dura abaixo de −18 °C e entre −11 e −18 °C, na falta do que diz o fabricante. */
   congelado_dias: [cvs('art. 44, I', 13, 90)],
   congelado_dias_menos_frio: [cvs('art. 44, I', 13, 30)],
   congelado_menos_frio_de: [cvs('art. 44, I', 13, -11)],
-  /** Comida quente exposta: o mínimo, por quantas horas, e por quantas horas abaixo do mínimo. */
-  quente_min: [rdc('item 4.8.15', 60), cvs('art. 60', 15, 60)],
+  /** Comida quente exposta: o mínimo ("superior a 60" na nacional; "mínima de 60" na de São Paulo), por quantas horas, e por quantas
+   *  horas abaixo do mínimo. */
+  quente_min: [rdc('item 4.8.15', 60, FORA_O_PROPRIO_NUMERO), cvs('art. 60', 15, 60)],
   quente_horas: [rdc('item 4.8.15', 6), cvs('art. 60', 15, 6)],
   quente_abaixo_horas: [cvs('art. 60', 15, 1)],
   /** Comida fria exposta: a RDC manda medir (item 4.10.3) e não dá número. */
@@ -117,13 +124,15 @@ export type AssuntoDaRegra = keyof typeof NUMEROS_DA_REGRA;
 /** O número que vale, com a fonte. */
 export interface NumeroDaRegra {
   valor: number;
+  /** O próprio número já está fora ("inferior a 5"). */
+  exclui: boolean;
   norma: Norma;
   onde: string;
   pagina: number | null;
 }
 
 const vale = (n: Norma, dia: string): boolean => n.desde <= dia && (n.ate === null || dia <= n.ate);
-const comNorma = (l: LinhaDaRegra): NumeroDaRegra => ({ valor: l.valor, norma: NORMAS[l.norma], onde: l.onde, pagina: l.pagina });
+const comNorma = (l: LinhaDaRegra): NumeroDaRegra => ({ valor: l.valor, exclui: l.exclui, norma: NORMAS[l.norma], onde: l.onde, pagina: l.pagina });
 
 /**
  * O número do assunto para o estado (`uf`, ou nulo se não se sabe) no dia: o da norma do estado em vigor, senão o da nacional.
@@ -157,6 +166,14 @@ export function normaDoEstado(uf: string | null, dia: string): Norma | null {
   if (!uf) return null;
   return (Object.values(NORMAS) as Norma[]).find((n) => n.uf === uf && vale(n, dia)) ?? null;
 }
+
+/**
+ * A norma de estado que vale hoje e que NÃO está nesta tabela: a tela diz isso, para ninguém achar que lá só vale a nacional. Quando
+ * os números dela entrarem em `NORMAS`, o aviso some sozinho.
+ */
+const NORMAS_DE_FORA: readonly { nome: string; uf: string; ate: string }[] = [{ nome: 'Portaria CVS 5/2013', uf: 'SP', ate: '2027-01-31' }];
+export const normaDeFora = (uf: string | null, dia: string): { nome: string; ate: string } | null =>
+  (uf && !normaDoEstado(uf, dia) && NORMAS_DE_FORA.find((n) => n.uf === uf && dia <= n.ate)) || null;
 
 /** "RDC 216/2004, da Anvisa, item 4.8.16" ou "Portaria CVS 3/2026, de São Paulo, art. 48, página 13". */
 export function citarNorma(n: Pick<NumeroDaRegra, 'norma' | 'onde' | 'pagina'>): string {
