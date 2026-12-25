@@ -22,6 +22,9 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **A taxa de serviço em linha própria na via do cliente, com "(opcional)" (24/12; sem migration) — depois do `.exe` 1.30.23.
+  ⚠️ Pede `.zip`: o papel sai do servidor da loja.** Na nuvem, vale com o deploy do merge. Sem APK.
+
 - **A ponte do chat 0.8.1, o chat que para de enviar e o entregador sem o app aberto (25/12; sem migration) — depois do `.exe` 1.30.23;
   a parte da nuvem vale com o deploy do merge; a ponte nova só chega ao PC da loja com o próximo `.exe`.** Desde 09/12, às 19h30, nada
   do que o Regem escreve sai pelo chat do iFood: a tela do pedido no Gestor mudou, e a ponte 0.8.0 não acha mais o resumo (552

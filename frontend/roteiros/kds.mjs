@@ -1041,6 +1041,15 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
     for (const t of texto) await page.keyboard.press(t);
     await page.keyboard.press('Enter');
   };
+  // Fechar o ⚙ devolve o foco ao botão que o abriu, num `setTimeout` de 0 ms. Quem digita logo em seguida espera essa
+  // volta: na máquina apertada o relógio chegava DEPOIS do Enter e levava o foco embora do campo da senha (ERR-1951).
+  const fecharOAjuste = async (page) => {
+    await page.click('button[aria-label="Fechar"]');
+    ok(
+      await focoChega(page, () => document.activeElement?.getAttribute('aria-label') === 'Configurar este KDS'),
+      'fechar o ⚙ devolve o foco a ele',
+    );
+  };
   const PARES = ['b12', 'b14', 'd250', 'd244'];
   const IMPARES = ['d241', 'm7', 'b15', 'd243', 'm3', 'd245'];
   Object.assign(S, { pedidos: pedidosIniciais(), pausas: [], semSocket: false, nuvem: false, filaFalha: false, codigos: null, avancos: [], lados: [], esperaAvancar: 50 });
@@ -1123,7 +1132,7 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
     // o ⚙ também divide, sem código
     await page.click('[aria-label="Dividir a tela"] button:has-text("Pares e ímpares")');
     ok(await dividida(page), 'o ⚙ divide a tela pelo toque');
-    await page.click('button[aria-label="Fechar"]');
+    await fecharOAjuste(page);
     await digitar(page, '5555'); // o código antigo virou uma senha qualquer — a do pedido D-5555, que já foi ao preparo
     await page.waitForTimeout(300);
     ok(await dividida(page), 'o código antigo não desliga mais');
@@ -1189,13 +1198,14 @@ export default async function roteiroKds({ nav, base, ok, foto, larguras, rapido
       ok((await bt.getAttribute('aria-disabled')) === 'true', 'travada: o ⚙ diz que a opção está presa');
       await bt.click({ force: true });
       ok((await dividida(page)) && /presidente configurou/.test(await toast(page)), 'travada: o toque explica e não muda');
-      await page.click('button[aria-label="Fechar"]');
       // forma de uso TECLADO: fechar o ⚙ devolve o foco ao botão que o abriu (como sempre foi); os números são da senha mesmo
-      // assim, e o Enter trata o código uma vez só — a conferência abaixo prova o efeito e o foco de volta no campo.
+      // assim, e o Enter trata o código uma vez só — as conferências abaixo provam o efeito e o foco de volta no campo.
+      await fecharOAjuste(page);
       await digitar(page, '5555');
       await page.waitForSelector('[data-kds-dividida]', { state: 'detached' });
       await page.waitForTimeout(200);
-      ok(!(await dividida(page)) && (await focoChega(page, () => document.activeElement?.id === 'kds-senha')), 'o código vale na tela travada, uma vez por Enter, e o foco volta ao campo');
+      ok(!(await dividida(page)), 'o código vale na tela travada, uma vez por Enter');
+      ok(await focoChega(page, () => document.activeElement?.id === 'kds-senha'), 'depois do código, o foco volta ao campo da senha');
       ok(erros.length === 0, `sem erro na página (travada): ${erros.join(' | ')}`);
     } finally {
       await ctx.close();
