@@ -22,6 +22,18 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **A política completa da tela vale na nuvem, e a foto de outro endereço vai ao iFood pela cópia (24/12; sem migration) — depois
+  do `.exe` 1.30.23; vale na nuvem com o deploy do merge.** Em `app.dmsregem.com`, o navegador barra o programa, a leitura e a
+  moldura de endereço fora da lista do `next.config.mjs` (até aqui a política só relatava). No servidor da loja os cabeçalhos não
+  mudam: com o próximo `.zip`, só o botão "Mandar esta foto ao iFood" (Delivery › Gestão do catálogo) passa a ler a foto de fora do
+  armazenamento do Regem pela própria imagem e a mandar a cópia enquadrada. O `check:cabecalhos` confere também as leituras e as
+  molduras, e os roteiros de tela rodam com a política valendo.
+
+- **O cardápio de papel (24/12; mig 616, só nuvem; `mockups/regem-cardapio-de-papel.html`) — depois do `.exe` 1.30.23; vale na nuvem
+  com o deploy do merge.** A folha da mesa, a lista de preços da porta e o texto para a gráfica de braile saem de Cadastros › Cardápio, na
+  nuvem. No servidor da loja o botão aparece e aponta o endereço da nuvem (com o `.zip`). A tabela nova (`cardapio_papel`) é
+  `@cloud-only` e entra no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21): **pede o `.zip` e o próximo `.exe`**, só por essa linha.
+
 - **O pedido que está na loja é aceito por ela (24/12; mig 618, só nuvem) — depois do `.exe` 1.30.23; só na nuvem, com o deploy do merge:
   o `.zip` não muda nada na loja.** A marca de que o pedido já desceu é gravada e lida só pela nuvem; no servidor da loja o código novo
   sai na primeira linha, e o diálogo "já está com a loja" nunca abre lá (ERR-1921). A mig 618 desfaz as oito vendas que já tinham
