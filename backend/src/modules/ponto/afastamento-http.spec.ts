@@ -5,6 +5,7 @@ import { APP_GUARD, NestFactory } from '@nestjs/core';
 import { JwtModule, JwtService } from '@nestjs/jwt';
 import { perfilPadrao } from '../../auth/permissoes';
 import { CloudOnlyGuard } from '../../common/cloud-only.guard';
+import { hojeISO, somarDias } from '../../common/data';
 import { DRIZZLE } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { AfastamentoController } from './afastamento.controller';
@@ -98,7 +99,7 @@ describe('ponto/afastamentos e ponto/ajuste — as rotas de verdade', () => {
     });
     return { status: r.status, corpo: (await r.json()) as any };
   };
-  const pedido = (mais: any = {}) => ({ colaboradorId: PESSOA, primeiroDia: new Date(Date.now() - 86_400_000).toISOString().slice(0, 10), dias: 3, ...mais });
+  const pedido = (mais: any = {}) => ({ colaboradorId: PESSOA, primeiroDia: somarDias(hojeISO(), -1), dias: 3, ...mais });
   const daPrevia = (mais: any = {}) => `afastamentos/previa?${new URLSearchParams({ ...pedido(mais), dias: String(mais.dias ?? 3) })}`;
 
   describe('a foto do atestado saiu do ajuste do ponto', () => {
