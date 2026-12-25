@@ -1,4 +1,6 @@
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength } from 'class-validator';
+import {
+  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, ValidateIf,
+} from 'class-validator';
 import { CHAVES_DOS_CAMPOS, codigosDoCadastro, type CampoFiscal, type Codigos } from '../../../common/codigos-fiscais';
 import { ehDia } from '../../../common/regras-escala';
 import { CCLASSTRIB_ACEITOS } from '../../fiscal/ibscbs-classificacao';
@@ -36,6 +38,9 @@ import { CAMPOS, FILTROS_DE_SITUACAO, type FiltroDeSituacao } from '../fiscal-co
 // |                                      |                                     | confirmacao   | "enviar N", digitado                      |
 // |                                      |                                     | itens         | os N confirmados { id, versao }           |
 // |                                      |                                     | pin           | o PIN de aprovação                        |
+// | POST /ajustes                        | a aba "Ajustes", só o que mudou     | avisarTrava?, avisarNaoCombina?, contaDentroFora? | ligado ou desligado |
+// |                                      |                                     | lembrarContadorDias? | 3, 5 ou nulo (não lembrar)         |
+// |                                      |                                     | lembrarMarco? | semana, mes ou nao                        |
 
 /** Quantos produtos cabem num pedido: folga sobre o maior cardápio, e o corpo não passa do teto da API. */
 export const MAX_ITENS = 3000;
@@ -146,6 +151,35 @@ export class CorrigirVariosDto extends ComPinDto {
   @ArrayMinSize(1, { message: 'itens: a lista dos produtos confirmados.' })
   @ArrayMaxSize(MAX_ITENS, { message: `itens: até ${MAX_ITENS} de uma vez.` })
   itens!: unknown[];
+}
+
+export const LEMBRAR_CONTADOR = [3, 5] as const;
+export const LEMBRAR_MARCO = ['semana', 'mes', 'nao'] as const;
+
+/** Veio no corpo: o que não veio fica como está (V16), e o nulo não passa por "não veio". */
+const veio = (_: unknown, valor: unknown) => valor !== undefined;
+
+export class AjustesDto {
+  @ValidateIf(veio)
+  @IsBoolean({ message: 'avisarTrava: ligado ou desligado.' })
+  avisarTrava?: boolean;
+
+  @ValidateIf(veio)
+  @IsBoolean({ message: 'avisarNaoCombina: ligado ou desligado.' })
+  avisarNaoCombina?: boolean;
+
+  /** Nulo = não lembrar. */
+  @IsOptional()
+  @IsIn([...LEMBRAR_CONTADOR], { message: 'lembrarContadorDias: 3, 5 ou nulo (não lembrar).' })
+  lembrarContadorDias?: (typeof LEMBRAR_CONTADOR)[number] | null;
+
+  @ValidateIf(veio)
+  @IsIn([...LEMBRAR_MARCO], { message: `lembrarMarco: um destes — ${LEMBRAR_MARCO.join(', ')}.` })
+  lembrarMarco?: (typeof LEMBRAR_MARCO)[number];
+
+  @ValidateIf(veio)
+  @IsBoolean({ message: 'contaDentroFora: ligado ou desligado.' })
+  contaDentroFora?: boolean;
 }
 
 // ─── O que a classe não alcança: os elementos de uma lista e os códigos ──────────────────────────────────────────────────

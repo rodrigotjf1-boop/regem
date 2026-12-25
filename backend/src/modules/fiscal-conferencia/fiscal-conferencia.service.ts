@@ -27,7 +27,7 @@ import {
   confirmadosParaCorrigir, doFiltro, filtrarLista, linhaDaLista, mensagemAoContador, mudancasDoProduto, produtoAberto, resumoDaConferencia,
   type EventoGravado,
 } from './fiscal-conferencia.telas';
-import { emReais } from './fiscal-conferencia.textos';
+import { CADASTRO_DO_CONTADOR, emReais } from './fiscal-conferencia.textos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -35,8 +35,6 @@ import { emReais } from './fiscal-conferencia.textos';
 export const POR_PAGINA = 50;
 
 const VAI_JUNTO = 'A planilha: produto, código de hoje, proposto e a regra. Sem os valores de venda.';
-/** Onde o contador é cadastrado hoje: o cartão "Contador", ao lado do desligamento (`components/pessoas/desligamento-card.tsx`). */
-const CADASTRO_DO_CONTADOR = { texto: 'Pessoas › Gerenciamento de ponto › Desligamento de colaborador', rota: '/pessoas' };
 
 const dataOuNada = (v: unknown): Date | null => (v ? new Date(v as string) : null);
 

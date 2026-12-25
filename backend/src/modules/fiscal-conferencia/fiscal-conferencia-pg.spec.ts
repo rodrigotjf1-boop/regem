@@ -18,12 +18,14 @@ import { gravarDescricoesDoNcm, gravarTabelaIbpt } from '../fiscal/ibpt/ibpt-tab
 import { competenciaNaUf } from '../fiscal/ibscbs-simples';
 import { ProdutoService } from '../produto/produto.service';
 import { RelatoriosService } from '../relatorios/relatorios.service';
+import { DE_FABRICA, FiscalConferenciaAjustesService, lerAjustes } from './fiscal-conferencia-ajustes.service';
 import { FiscalConferenciaContadorService } from './fiscal-conferencia-contador.service';
 import { FiscalConferenciaCorrecaoService } from './fiscal-conferencia-correcao.service';
 import { FiscalConferenciaPinService } from './fiscal-conferencia-pin.service';
 import { periodoDaVenda } from './fiscal-conferencia.bebida';
 import { FiscalConferenciaService } from './fiscal-conferencia.service';
 import { filtrarLista, linhaDaLista } from './fiscal-conferencia.telas';
+import { CADASTRO_DO_CONTADOR } from './fiscal-conferencia.textos';
 import { CASOS, CONTADOR, daLojaDoPrototipo, POR_QUE_FICA, vendasDoPrototipo, type Caso } from './fiscal-conferencia.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -79,6 +81,7 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
   let conferencia: FiscalConferenciaService;
   let contador: FiscalConferenciaContadorService;
   let correcao: FiscalConferenciaCorrecaoService;
+  let ajustes: FiscalConferenciaAjustesService;
   /** O que cada correção mandou descer às lojas. */
   const flash: string[][] = [];
   const envDeAntes = { EDGE_MODE: process.env.EDGE_MODE, FISCAL_CONFERENCIA: process.env.FISCAL_CONFERENCIA, FISCAL_SIMULADO: process.env.FISCAL_SIMULADO };
@@ -268,6 +271,7 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
     conferencia = new FiscalConferenciaService(db, relatorios);
     contador = new FiscalConferenciaContadorService(db, auditoria);
     correcao = new FiscalConferenciaCorrecaoService(db, auditoria, produtos, new FiscalConferenciaPinService(db, auditoria));
+    ajustes = new FiscalConferenciaAjustesService(db, auditoria);
 
     await q(`insert into empresa (id, nome) values ($1, 'Lanchonete de Teste'), ($2, 'Vizinha de Teste')`, [T, V]);
     await semearALojaDoPrototipo();
@@ -282,8 +286,8 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
     await apagarATabelaDeTeste().catch(() => undefined);
     // A trilha da auditoria não se apaga: a empresa de teste fica, sem nada dentro.
     for (const tabela of [
-      'fiscal_conferencia_evento', 'fiscal_conferencia_lote', 'fiscal_conferencia_pin', 'fiscal_conferencia_loja', 'nota_fiscal', 'fiscal_serie',
-      'fiscal_credencial', 'fiscal_config', 'integracao', 'pedido_externo', 'comanda_item', 'comanda', 'produto', 'item_estoque', 'ficha_tecnica',
+      'fiscal_conferencia_evento', 'fiscal_conferencia_lote', 'fiscal_conferencia_pin', 'fiscal_conferencia_ajuste', 'fiscal_conferencia_loja',
+      'nota_fiscal', 'fiscal_serie', 'fiscal_credencial', 'fiscal_config', 'integracao', 'pedido_externo', 'comanda_item', 'comanda', 'produto', 'item_estoque', 'ficha_tecnica',
       'categoria_produto', 'contador', 'mister_aprovacao', 'colaborador', 'funcao', 'unidade',
     ])
       await q(`delete from ${tabela} where tenant_id = any($1::uuid[])`, [[T, V]]).catch(() => undefined);
@@ -296,7 +300,7 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
   let marca = 0;
   /** O cadastro de volta ao começo, sem nenhuma decisão guardada. A trilha fica: `trilha()` lê só a do teste. */
   const recomecar = async () => {
-    for (const tabela of ['fiscal_conferencia_evento', 'fiscal_conferencia_lote', 'fiscal_conferencia_pin'])
+    for (const tabela of ['fiscal_conferencia_evento', 'fiscal_conferencia_lote', 'fiscal_conferencia_pin', 'fiscal_conferencia_ajuste'])
       await q(`delete from ${tabela} where tenant_id = any($1::uuid[])`, [[T, V]]);
     await q(
       `update produto p set nome = v.nome, ncm = v.ncm, cfop = v.cfop, csosn = v.csosn, ibscbs_cclass_trib = v.ibscbs_cclass_trib,
@@ -920,6 +924,51 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
         return consultas;
       };
       expect(await quantas(paulo)).toBe(await quantas(tadeu));
+    });
+
+    // ─── Os ajustes ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    it('os ajustes nascem com o que a migration diz, e o contador é o do cadastro da empresa', async () => {
+      expect(await ajustes.ler(paulo)).toEqual({
+        valores: DE_FABRICA, contador: { nome: CONTADOR, onde: CADASTRO_DO_CONTADOR }, marco: { texto: '01/03/2027', jaVale: hoje() >= '2027-03-01' },
+      });
+      expect((await ajustes.ler(tadeu)).contador).toEqual({ nome: null, onde: CADASTRO_DO_CONTADOR });
+      await q('insert into fiscal_conferencia_ajuste (tenant_id) values ($1)', [T]);
+      expect(await lerAjustes(db, T)).toEqual(DE_FABRICA);
+    });
+
+    it('salvar muda só o que veio, diz quem mudou e o quê, e não toca na outra empresa', async () => {
+      const guardados = (t: string) => q('select quem_nome, updated_at from fiscal_conferencia_ajuste where tenant_id = $1', [t]);
+      expect((await ajustes.salvar(paulo, { avisarTrava: true, lembrarContadorDias: 5 })).valores).toEqual(DE_FABRICA);
+      expect([await guardados(T), await trilha()]).toEqual([[], []]); // igual ao que já valia: nada gravado
+
+      await ajustes.salvar(paulo, { avisarNaoCombina: false, avisarTrava: true });
+      const { valores } = await ajustes.salvar(pedro, { lembrarContadorDias: null, lembrarMarco: 'mes' });
+      expect(valores).toEqual({ ...DE_FABRICA, avisarNaoCombina: false, lembrarContadorDias: null, lembrarMarco: 'mes' });
+      expect((await ajustes.ler(paulo)).valores).toEqual(valores);
+      expect((await trilha()).map((l) => [l.acao, l.actor_id, l.detalhe])).toEqual([
+        ['conferencia_ajustes', paulo.colaboradorId, { de: { avisarNaoCombina: true }, para: { avisarNaoCombina: false } }],
+        ['conferencia_ajustes', pedro.colaboradorId, { de: { lembrarContadorDias: 5, lembrarMarco: 'semana' }, para: { lembrarContadorDias: null, lembrarMarco: 'mes' } }],
+      ]);
+      expect([(await guardados(T)).map((g) => g.quem_nome), await guardados(V)]).toEqual([['Pedro'], []]);
+      expect((await ajustes.ler(tadeu)).valores).toEqual(DE_FABRICA);
+    });
+
+    it('dois presidentes salvando ao mesmo tempo: fica o que cada um mudou', async () => {
+      const feitos = await cruzar(A_VEZ, daT, [
+        () => ajustes.salvar(paulo, { contaDentroFora: false }),
+        () => ajustes.salvar(pedro, { lembrarMarco: 'nao' }),
+      ]);
+      expect(feitos.map(codigoDaRecusa)).toEqual(['fez', 'fez']);
+      expect((await ajustes.ler(paulo)).valores).toEqual({ ...DE_FABRICA, contaDentroFora: false, lembrarMarco: 'nao' });
+    });
+
+    it('o ajuste errado e o gerente não gravam nada', async () => {
+      for (const corpo of [{}, null, { avisarTrava: null }, { avisarTrava: 'nao' }, { lembrarContadorDias: 4 }, { lembrarMarco: null }, { lembrarMarco: 'dia' }, { avisarNorma: true }, { avisarTrava: false, tenantId: V }])
+        await recusa(ajustes.salvar(paulo, corpo), 'CORPO_INVALIDO');
+      await recusa(ajustes.ler(gerson), 'SO_PRESIDENTE');
+      await recusa(ajustes.salvar(gerson, { avisarTrava: false }), 'SO_PRESIDENTE');
+      expect([await q('select 1 from fiscal_conferencia_ajuste where tenant_id = any($1::uuid[])', [[T, V]]), await trilha()]).toEqual([[], []]);
     });
 
     it('nada do que a conferência fez emitiu nota, gastou número ou mudou a configuração fiscal', async () => {

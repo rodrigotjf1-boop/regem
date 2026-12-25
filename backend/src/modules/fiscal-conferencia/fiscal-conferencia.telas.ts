@@ -302,6 +302,8 @@ export function produtoAberto(
     id: p.id, codigo: p.codigo, nome: p.nome, categoria: p.categoria, aVenda: p.aVenda,
     situacao: p.situacao, rotulo: rotuloDaSituacao(p.situacao), andamento: p.andamento, trava: p.trava,
     versao: p.versao,
+    /** O que não confere agora: é sobre isto que o contador responde, também quando a tabela mostra o que ele já confirmou. */
+    proposta: p.achados.map((a) => naTela(a.campo, a.de, a.para)),
     topo: topoDoProduto(p, quem.presidente, hoje),
     cabecalhos: corrigido ? { antes: 'Antes', depois: 'Depois' } : { antes: 'Hoje', depois: 'Proposto' },
     codigos: CAMPOS.map((c) => {

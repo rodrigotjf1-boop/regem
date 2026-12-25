@@ -11,6 +11,7 @@ import { CLOUD_ONLY } from '../../common/cloud-only.decorator';
 import { CLOUD_ONLY_MODULES } from '../../edge-manifest';
 import { conferenciaFiscalDisponivel } from './fiscal-conferencia.comum';
 import { FiscalConferenciaController } from './fiscal-conferencia.controller';
+import { FiscalConferenciaAjustesService } from './fiscal-conferencia-ajustes.service';
 import { FiscalConferenciaContadorService } from './fiscal-conferencia-contador.service';
 import { FiscalConferenciaCorrecaoService } from './fiscal-conferencia-correcao.service';
 import { FiscalConferenciaPinService } from './fiscal-conferencia-pin.service';
@@ -47,8 +48,8 @@ describe('as rotas da conferência fiscal', () => {
     expect(doGerente.sort()).toEqual(['GET /', 'GET disponivel', 'GET lojas', 'GET ncm', 'GET produtos/:id', 'GET regras']);
     const doPresidente = ROTAS.filter((r) => !r.papeis.includes('gerente'));
     expect(doPresidente.map((r) => r.rota).sort()).toEqual([
-      'GET bebidas', 'GET bebidas/planilha', 'GET contador/listas/:id/planilha', 'GET pin',
-      'POST contador/mandar', 'POST contador/planilha', 'POST contador/resposta', 'POST corrigir-varios',
+      'GET ajustes', 'GET bebidas', 'GET bebidas/planilha', 'GET contador/listas/:id/planilha', 'GET pin',
+      'POST ajustes', 'POST contador/mandar', 'POST contador/planilha', 'POST contador/resposta', 'POST corrigir-varios',
       'POST produtos/:id/corrigir', 'POST produtos/:id/nao-se-aplica', 'POST produtos/:id/voltar',
     ]);
     expect(doPresidente.every((r) => r.papeis.join() === 'presidente')).toBe(true);
@@ -96,7 +97,7 @@ describe('a chave de ligar', () => {
     const pins = new FiscalConferenciaPinService(nada, nada);
     const porta: any = new FiscalConferenciaController(
       new FiscalConferenciaService(nada, nada), new FiscalConferenciaContadorService(nada, nada),
-      new FiscalConferenciaCorrecaoService(nada, nada, nada, pins), pins,
+      new FiscalConferenciaCorrecaoService(nada, nada, nada, pins), pins, new FiscalConferenciaAjustesService(nada, nada),
     );
     const quem = { tenantId: 'empresa', colaboradorId: 'pessoa', categoria: 'presidente', nome: 'Paulo' };
     for (const { metodo } of ROTAS.filter((r) => r.metodo !== 'disponivel')) {

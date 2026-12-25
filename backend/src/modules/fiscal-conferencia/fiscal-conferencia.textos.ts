@@ -35,6 +35,12 @@ export function nomes(lista: readonly string[], ate = 4): string {
   return `${partes.slice(0, -1).join(', ')} e ${partes[partes.length - 1]}`;
 }
 
+/** O caminho do menu, como a pessoa lê, e a rota dele. Quem confere contra o menu de verdade é o check da tela (V65). */
+export type OndeFica = { texto: string; rota: string };
+export const CONFIGURACAO: OndeFica = { texto: 'Financeiro › Configuração', rota: '/fiscal-config' };
+/** O contador é cadastrado no cartão "Contador", ao lado do desligamento (`components/pessoas/desligamento-card.tsx`). */
+export const CADASTRO_DO_CONTADOR: OndeFica = { texto: 'Pessoas › Gerenciamento de ponto › Desligamento de colaborador', rota: '/pessoas' };
+
 /** R$ 1.234,56, dos centavos. */
 export const emReais = (centavos: number): string =>
   `R$ ${(centavos / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

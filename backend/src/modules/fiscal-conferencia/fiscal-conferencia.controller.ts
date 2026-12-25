@@ -11,6 +11,7 @@ import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { CloudOnly } from '../../common/cloud-only.decorator';
 import { exigirDisponivel } from './fiscal-conferencia.comum';
 import type { Anexo } from './fiscal-conferencia.planilha';
+import { FiscalConferenciaAjustesService } from './fiscal-conferencia-ajustes.service';
 import { FiscalConferenciaContadorService } from './fiscal-conferencia-contador.service';
 import { FiscalConferenciaCorrecaoService } from './fiscal-conferencia-correcao.service';
 import { FiscalConferenciaPinService } from './fiscal-conferencia-pin.service';
@@ -44,6 +45,7 @@ export class FiscalConferenciaController {
     private readonly contador: FiscalConferenciaContadorService,
     private readonly correcao: FiscalConferenciaCorrecaoService,
     private readonly pins: FiscalConferenciaPinService,
+    private readonly ajustesDaEmpresa: FiscalConferenciaAjustesService,
   ) {}
 
   // ─── Ler ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -103,6 +105,23 @@ export class FiscalConferenciaController {
   pin(@CurrentUser() user: AuthUser) {
     exigirDisponivel();
     return this.pins.pagina(user);
+  }
+
+  // Os ajustes: o que o Mister avisa e lembra, e o contador que recebe a lista.
+  @Get('ajustes')
+  @Roles('presidente')
+  @Header('Cache-Control', 'no-store')
+  ajustes(@CurrentUser() user: AuthUser) {
+    return this.ajustesDaEmpresa.ler(user);
+  }
+
+  // Só o que mudou vem no corpo.
+  @Post('ajustes')
+  @HttpCode(200)
+  @Roles('presidente')
+  @Throttle(POUCAS)
+  salvarAjustes(@CurrentUser() user: AuthUser, @Body() dto: any) {
+    return this.ajustesDaEmpresa.salvar(user, dto);
   }
 
   // O produto aberto: hoje × proposto, por quê, a norma e o que aconteceu.

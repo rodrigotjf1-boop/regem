@@ -205,6 +205,18 @@ describe('o produto aberto', () => {
     expect(a.correcao).toMatchObject({ para: { ncm: '22042911', cClassTrib: '000001' }, escolher: [] });
   });
 
+  it('o contador responde sobre o que não confere, mesmo quando a tabela já mostra o código que ele deu', () => {
+    const oQueNaoConfere = (a: ReturnType<typeof aberto>) => a.proposta.map((m) => [m.campo, m.de, m.para]);
+    const vinho = com('vinho');
+    expect(oQueNaoConfere(aberto(vinho))).toEqual(vinho.achados.map((x) => [x.campo, x.de, x.para]));
+    const respondido = com('vinho', { acao: 'respondeu', resposta: 'outro', confirmado: { ...vinho.codigos, ncm: '22042911', cClassTrib: '000001' }, respondidoEm: RESPONDEU_EM });
+    expect(aberto(respondido).codigos.filter((c) => c.muda).map((c) => c.campo)).toEqual(['ncm', 'cClassTrib']);
+    expect(oQueNaoConfere(aberto(respondido))).toEqual(oQueNaoConfere(aberto(vinho)));
+    // Sem o NCM, a proposta diz o campo e que alguém escolhe; do corrigido, não há mais nada a perguntar.
+    expect(oQueNaoConfere(aberto(conferido(caso('smash'))))).toEqual([['ncm', null, null]]);
+    expect(oQueNaoConfere(aberto(conferido(caso('chope'))))).toEqual([]);
+  });
+
   it('o que trava e está com o contador diz as duas coisas', () => {
     expect(aberto(com('puro', { acao: 'enviado', dia: FOI_EM })).topo.texto).toMatch(/Está com o contador desde sexta, 18\/12\.$/);
     const confirmado = com('puro', { acao: 'respondeu', resposta: 'certo', confirmado: com('puro').codigos, respondidoEm: RESPONDEU_EM });

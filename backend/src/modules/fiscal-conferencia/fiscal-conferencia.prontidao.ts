@@ -16,7 +16,7 @@ import { regrasDaUf } from '../fiscal/regras-uf';
 import { qrVersaoNfce } from '../fiscal/sefaz/webservices';
 import { linhaTaxaServico, TaxaServicoBloqueada } from '../fiscal/taxa-servico';
 import type { Avaliacao, Contexto, FiltroDeSituacao } from './fiscal-conferencia.regras';
-import { comMaiuscula, competenciaBr, diaBr, nomes, plural } from './fiscal-conferencia.textos';
+import { comMaiuscula, competenciaBr, CONFIGURACAO, diaBr, nomes, plural, type OndeFica } from './fiscal-conferencia.textos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -38,12 +38,10 @@ export type ItemDaProntidao = {
   /** Sem isto, a nota da loja é recusada (na tela, a etiqueta vermelha). */
   trava: boolean;
   /** Onde se resolve, pelo caminho do menu. */
-  onde: { texto: string; rota: string } | null;
+  onde: OndeFica | null;
   /** Os produtos deste item, na lista da conferência. */
   lista: { situacao: FiltroDeSituacao; campo: CampoFiscal | null } | null;
 };
-
-const CONFIGURACAO = { texto: 'Financeiro › Configuração', rota: '/fiscal-config' } as const;
 
 export type ConfigDaLoja = Record<string, any>;
 

@@ -496,6 +496,8 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/fiscal/conferencia/ncm', marca: 'tela', frase: 'conferência fiscal: procurar o NCM na tabela oficial e nos produtos da casa' },
   { rota: 'GET /api/v1/fiscal/conferencia/regras', marca: 'tela', frase: 'conferência fiscal: as regras, com a norma e o dia em que foram lidas' },
   { rota: 'GET /api/v1/fiscal/conferencia/pin', marca: 'interna', frase: 'conferência fiscal: qual PIN o diálogo de corrigir pede' },
+  { rota: 'GET /api/v1/fiscal/conferencia/ajustes', marca: 'tela', frase: 'conferência fiscal: os ajustes, o que avisar, de quanto em quanto lembrar e o contador (só o presidente)' },
+  { rota: 'POST /api/v1/fiscal/conferencia/ajustes', marca: 'tela', frase: 'conferência fiscal: mudar os ajustes dos avisos e dos lembretes (só o presidente)' },
   { rota: 'GET /api/v1/fiscal/conferencia/produtos/{id}', marca: 'tela', frase: 'conferência fiscal: o produto aberto, com o código de hoje, o proposto, por quê e o que aconteceu' },
   { rota: 'GET /api/v1/fiscal/conferencia/contador/listas/{id}/planilha', marca: 'tela', frase: 'conferência fiscal: a planilha de uma lista já mandada ao contador (só o presidente)' },
   { rota: 'POST /api/v1/fiscal/conferencia/contador/planilha', marca: 'tela', frase: 'conferência fiscal: baixar a planilha dos produtos antes de mandar ao contador (só o presidente)' },
