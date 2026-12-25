@@ -13,7 +13,7 @@ import { Cron, Interval } from '@nestjs/schedule';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { and, desc, eq, inArray, is, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { PgTransaction } from 'drizzle-orm/pg-core';
-import { origemDoCartaoPeloTipo } from '../pedido-alterado/pedido-alterado';
+import { linhasDoRecadoNaCozinha, origemDoCartaoPeloTipo } from '../pedido-alterado/pedido-alterado';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { PREFIXO_BALCAO, rotuloSenha, senhaNaVia } from '../../common/senha-origem';
 import {
@@ -40,6 +40,15 @@ import { ehCanceladoPeloCliente } from '../../common/cancelamento-pelo-cliente';
 import { textoDaObservacao } from '../../common/observacao-do-pedido';
 import { taxaNaVia } from '../../common/taxa-na-via';
 import { caixaAltaNaVia, textoNaVia } from '../../common/texto-na-via';
+import {
+  MARCA_DO_RECADO,
+  comAsNotas,
+  itensDoRecado,
+  notaDoRecado,
+  notasDoRecado,
+  type RecadoNaCozinha,
+  type RecadoParaACozinha,
+} from '../../common/recado-a-cozinha';
 import {
   equipamento,
   produtoDestinoProducao,
@@ -88,7 +97,7 @@ import { fichaNaoGravada, gravarFichasDaEtapa } from './fichas-da-etapa';
 import { VERSAO_DO_TRABALHO, ehDeEtiqueta, etiquetaDeTeste, listaDeFilasDoWindows, versaoVista } from './fila-impressao-regras';
 import { RETRATO_DO_PAINEL, lerFilaRecente, lerTotaisDaFila } from './fila-do-painel';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
-import { dataHoraNoFuso, hojeISO } from '../../common/data';
+import { dataHoraNoFuso, hojeISO, horaNoFuso } from '../../common/data';
 import { ehServidorLocal } from '../../common/modo';
 import { FUSO_SQL, instanteDe } from '../../common/fuso-sql';
 import { SONS_DO_ALTERADO, SOM_DO_ALTERADO_PADRAO, type SomDoAlterado } from '../pedido-alterado/pedido-alterado';
@@ -1464,6 +1473,28 @@ export class ProducaoPedidoService {
         opcaoIds: comps.map((s) => s.opcaoId).filter(Boolean) as string[],
         escolhas,
       });
+    }
+    // O recado do cliente pelo chat do iFood e da 99 (CH-9) mora só no item do CARTÃO: a venda é do servidor da loja, e a nuvem
+    // não escreve nela. A via refeita leva as notas — ela manda "Descarte TODAS as vias anteriores", e a anterior era a única que
+    // as tinha. Toda nota marca o cartão como alterado: sem cartão alterado, nenhuma leitura a mais.
+    if (cartoes.some((c) => c.alteradoEm)) {
+      const comNota = await this.db
+        .select({ comandaItemId: producaoPedidoItem.comandaItemId, observacao: producaoPedidoItem.observacao })
+        .from(producaoPedidoItem)
+        .where(
+          and(
+            eq(producaoPedidoItem.tenantId, tenantId),
+            inArray(
+              producaoPedidoItem.pedidoId,
+              cartoes.map((c) => c.id),
+            ),
+            sql`${producaoPedidoItem.observacao} like ${`%${MARCA_DO_RECADO} %`}`,
+          ),
+        )
+        .orderBy(producaoPedidoItem.id);
+      for (const n of comNota)
+        for (const it of daProducao)
+          if (n.comandaItemId && it.comandaItemId === n.comandaItemId) it.observacao = comAsNotas(it.observacao, notasDoRecado(n.observacao));
     }
     // O nome do cliente vem da venda (o canal e o totem gravam; a venda do PDV não tem).
     const [venda] = await this.db
@@ -4702,12 +4733,13 @@ export class ProducaoPedidoService {
   /**
    * As vias de produção da venda COMO ESTÁ AGORA, com o destaque do pedido alterado no alto e o "<< NOVO" nos itens que
    * entraram — uma por impressora, pelo mesmo roteamento da venda (via completa + direcionadas). Não grava: quem chama
-   * escolhe as impressoras (as que já imprimiram o pedido e as que agora têm item novo — decisão 5A).
+   * escolhe as impressoras (as que já imprimiram o pedido e as que agora têm item novo — decisão 5A). `semAsQueEsperamOKds`: a
+   * via direcionada que só sai quando o cartão avança no KDS fica de fora — é ele que a imprime, com o que estiver no cartão.
    */
   async viasDaAlteracao(
     tenantId: string,
     comandaId: string,
-    o: { alterado: string; novos: Set<string> },
+    o: { alterado: string; novos: Set<string>; semAsQueEsperamOKds?: boolean },
   ): Promise<{ equipamentoId: string; conteudo: string; temNovo: boolean; completa: boolean }[]> {
     const c = await this.contextoDaComanda(tenantId, comandaId);
     if (!c) return [];
@@ -4727,15 +4759,223 @@ export class ProducaoPedidoService {
     const completas = (await this.completaDaRetiradaEsperaOKds(db, tenantId, ctx.unidadeId ?? null, ctx, estacoes))
       ? []
       : await this.viasCompletas(db, tenantId, ctx.unidadeId ?? null, daProducao, resto, ctx, numero, ppProd);
-    const direcionadas = (await this.viasDeProducao(db, tenantId, daProducao, rota, ctx, numero, ppProd)).filter(
-      (v) => !completas.some((x) => x.equipamentoId === v.equipamentoId),
-    );
+    const esperamOKds =
+      !!o.semAsQueEsperamOKds &&
+      (await this.producaoAdiadaAteOKds(db, tenantId, ctx.unidadeId ?? null, estacoes, cfgCupom.adiarProducao, ctx.origem ?? null));
+    const direcionadas = esperamOKds
+      ? []
+      : (await this.viasDeProducao(db, tenantId, daProducao, rota, ctx, numero, ppProd)).filter(
+          (v) => !completas.some((x) => x.equipamentoId === v.equipamentoId),
+        );
     const temNovo = (equipamentoId: string, completa: boolean) =>
       completa ? daProducao.some((it) => it.novo) : [...(rota.impressoras.get(equipamentoId) ?? [])].some((it) => it.novo);
     return [
       ...completas.map((v) => ({ ...v, temNovo: temNovo(v.equipamentoId, true), completa: true })),
       ...direcionadas.map((v) => ({ ...v, temNovo: temNovo(v.equipamentoId, false), completa: false })),
     ];
+  }
+
+  /**
+   * O RECADO DO CLIENTE À COZINHA (CH-9; o porquê de cada regra em `common/recado-a-cozinha.ts`): o que ele pediu pelo chat do
+   * iFood ou da 99 sem mudar preço nem item ("sem cebola", "manda ketchup"), com o pedido ainda sendo feito.
+   *
+   *  1. numa transação: `gravar` (o recado na tela da loja; `false` = já estava lá, e nada se repete) e, nos cartões em produção,
+   *     a nota no item e o aviso de pedido alterado, com o som e o "Visto" de sempre;
+   *  2. depois dela, a via nova em cada impressora que recebe o pedido, com a nota. O papel vem depois de propósito: se ele falhar,
+   *     o recado já está gravado, e `papel` diz o que houve.
+   *
+   * `onde: 'cozinha'` só quando a cozinha tem como ver: um KDS ligado na loja ou o papel mandado. Sem cartão em produção (tudo
+   * pronto, ou a venda ainda não nasceu), o recado fica na tela da loja — a frase ao cliente é outra.
+   */
+  async recadoDoClienteNaCozinha(o: RecadoParaACozinha): Promise<RecadoNaCozinha> {
+    const { tenantId, comandaId } = o;
+    if (!comandaId) return { onde: 'loja', jaEstava: !(await o.gravar(this.db)), papel: 'sem_impressora' };
+    const hora = horaNoFuso(o.agora);
+    const feito = await repetirNoImpasse(() =>
+      this.db.transaction(async (tx: any) => {
+        if (!(await o.gravar(tx))) return { jaEstava: true, cartoes: [] as any[], itens: [] as { descricao: string }[], pedidoTodo: true, texto: o.texto };
+        // Os cartões PRESOS na ordem de sempre (KDS-R6-01 e 02): o "Pronto" que chegar agora espera e confere a revisão nova (409);
+        // o que já gravou aparece pronto aqui, e o recado fica na tela da loja.
+        const cartoes: any[] = await tx
+          .select({
+            id: producaoPedido.id,
+            status: producaoPedido.status,
+            unidadeId: producaoPedido.unidadeId,
+            setorId: producaoPedido.setorId,
+            destinoEquipamentoId: producaoPedido.destinoEquipamentoId,
+          })
+          .from(producaoPedido)
+          .where(and(eq(producaoPedido.tenantId, tenantId), eq(producaoPedido.comandaId, comandaId)))
+          .orderBy(producaoPedido.criadoEm, producaoPedido.id)
+          .for('update');
+        const emProducao = cartoes.filter((c) => c.status === 'recebido' || c.status === 'preparo');
+        const itens: { id: string; cartaoId: string; descricao: string }[] = emProducao.length
+          ? await tx
+              .select({ id: producaoPedidoItem.id, cartaoId: producaoPedidoItem.pedidoId, descricao: producaoPedidoItem.descricao })
+              .from(producaoPedidoItem)
+              .where(
+                and(
+                  eq(producaoPedidoItem.tenantId, tenantId),
+                  inArray(
+                    producaoPedidoItem.pedidoId,
+                    emProducao.map((c) => c.id),
+                  ),
+                  ne(producaoPedidoItem.status, 'removido'),
+                ),
+              )
+              .orderBy(producaoPedidoItem.id)
+          : [];
+        const alvo = itensDoRecado(itens, o.item);
+        // O item que não está em nenhum cartão em produção vai escrito no recado: a cozinha lê o que o cliente disse.
+        const doItem = alvo.pedidoTodo ? textoNaVia(o.item ?? '') : '';
+        const texto = doItem ? `${doItem}: ${o.texto}` : o.texto;
+        if (alvo.itens.length) {
+          const nota = notaDoRecado({ hora, texto, pedidoTodo: alvo.pedidoTodo });
+          await tx
+            .update(producaoPedidoItem)
+            .set({
+              observacao: sql`case when coalesce(btrim(${producaoPedidoItem.observacao}), '') = '' then ${nota}::text
+                                  else btrim(${producaoPedidoItem.observacao}) || '; ' || ${nota}::text end`,
+            })
+            .where(
+              and(
+                eq(producaoPedidoItem.tenantId, tenantId),
+                inArray(
+                  producaoPedidoItem.id,
+                  alvo.itens.map((i) => i.id),
+                ),
+              ),
+            );
+        }
+        const tocados = emProducao.filter((c) => alvo.itens.some((i) => i.cartaoId === c.id));
+        if (tocados.length)
+          await tx
+            .update(producaoPedido)
+            .set({
+              obs: 'ALTERADO',
+              // Nunca antes da alteração que já está no cartão (o relógio de quem a gravou pode estar adiantado): o aviso volta.
+              alteradoEm: sql`greatest(${o.agora.toISOString()}::timestamptz,
+                                       coalesce(${producaoPedido.alteradoEm}, '-infinity'::timestamptz) + interval '1 millisecond')`,
+            })
+            .where(
+              and(
+                eq(producaoPedido.tenantId, tenantId),
+                inArray(
+                  producaoPedido.id,
+                  tocados.map((c) => c.id),
+                ),
+              ),
+            );
+        return { jaEstava: false, cartoes: tocados, itens: alvo.itens, pedidoTodo: alvo.pedidoTodo, texto };
+      }),
+    );
+    if (feito.jaEstava) return { onde: (await this.cozinhaTemORecado(tenantId, comandaId, o.texto)) ? 'cozinha' : 'loja', jaEstava: true, papel: 'sem_impressora' };
+    if (!feito.cartoes.length) return { onde: 'loja', jaEstava: false, papel: 'sem_impressora' };
+    for (const c of feito.cartoes)
+      this.events?.emit('producao.evento', {
+        tenantId,
+        unidadeId: c.unidadeId,
+        setorId: c.setorId,
+        destinoEquipamentoId: c.destinoEquipamentoId,
+        pedidoId: c.id,
+        tipo: 'atualizado',
+      });
+    const unidadeId: string | null = feito.cartoes[0].unidadeId ?? null;
+    let papel: RecadoNaCozinha['papel'];
+    try {
+      papel = await this.papelDoRecado(tenantId, comandaId, unidadeId, linhasDoRecadoNaCozinha({ hora, texto: feito.texto, itens: feito.itens.map((i) => i.descricao), pedidoTodo: feito.pedidoTodo }));
+    } catch (e: any) {
+      papel = 'nao_saiu';
+      new Logger('ProducaoPedido').warn(`o recado do cliente está no cartão, mas a via não foi mandada (venda ${comandaId}): ${e?.message ?? e}`);
+    }
+    const temQuemVeja = papel === 'enviado' || (await this.temKdsLigado(tenantId, unidadeId));
+    return { onde: temQuemVeja ? 'cozinha' : 'loja', jaEstava: false, papel };
+  }
+
+  /** O recado repetido: a primeira vez pôs a nota num cartão da venda, ou ela ficou só na tela da loja? */
+  private async cozinhaTemORecado(tenantId: string, comandaId: string, texto: string): Promise<boolean> {
+    const [ja] = await this.db
+      .select({ id: producaoPedidoItem.id })
+      .from(producaoPedidoItem)
+      .innerJoin(producaoPedido, and(eq(producaoPedido.id, producaoPedidoItem.pedidoId), eq(producaoPedido.tenantId, tenantId)))
+      .where(
+        and(
+          eq(producaoPedidoItem.tenantId, tenantId),
+          eq(producaoPedido.comandaId, comandaId),
+          sql`position(${texto}::text in coalesce(${producaoPedidoItem.observacao}, '')) > 0`,
+        ),
+      )
+      .limit(1);
+    return !!ja;
+  }
+
+  /** Algum KDS que a loja usa (módulo ligado e uma tela ativa, da loja ou da rede)? */
+  private async temKdsLigado(tenantId: string, unidadeId: string | null): Promise<boolean> {
+    const [kds] = await this.db
+      .select({ id: equipamento.id })
+      .from(equipamento)
+      .where(
+        and(
+          eq(equipamento.tenantId, tenantId),
+          eq(equipamento.tipo, 'kds'),
+          eq(equipamento.ativo, true),
+          unidadeId ? or(eq(equipamento.unidadeId, unidadeId), isNull(equipamento.unidadeId))! : sql`true`,
+        ),
+      )
+      .limit(1);
+    return !!kds && (await this.kdsLigadoNaLoja(tenantId, unidadeId));
+  }
+
+  /**
+   * A via nova do pedido, com o recado, em cada impressora que o recebe na produção. Feita na nuvem: a impressora de loja com
+   * servidor ligado recebe por comando, a UM servidor (`destinoDoPapel` e `servidorDoPapel`, a regra do papel do caixa); a de loja sem
+   * servidor, na fila da nuvem. Ou vão todas, ou nenhuma.
+   */
+  private async papelDoRecado(tenantId: string, comandaId: string, unidadeId: string | null, alterado: string): Promise<RecadoNaCozinha['papel']> {
+    const vias = await this.viasDaAlteracao(tenantId, comandaId, { alterado, novos: new Set(), semAsQueEsperamOKds: true });
+    if (!vias.length) return 'sem_impressora';
+    const impressoras = await this.db
+      .select({ id: equipamento.id, unidadeId: equipamento.unidadeId })
+      .from(equipamento)
+      .where(
+        and(
+          eq(equipamento.tenantId, tenantId),
+          eq(equipamento.ativo, true),
+          inArray(
+            equipamento.id,
+            vias.map((v) => v.equipamentoId),
+          ),
+        ),
+      );
+    const vivos = await lojasComEdgeAtivo(this.db, tenantId);
+    // null = a fila da nuvem (a loja sem servidor ligado); a impressora sem loja, com servidor em mais de uma, não tem para onde ir.
+    const servidorDe = new Map<string, string | null>();
+    for (const p of impressoras) {
+      const destino = destinoDoPapel(p.unidadeId, unidadeId, vivos);
+      if (destino && 'ambigua' in destino) continue;
+      servidorDe.set(p.id, destino ? await servidorDoPapel(this.db, tenantId, destino.loja) : null);
+    }
+    const envios = vias.filter((v) => servidorDe.has(v.equipamentoId));
+    if (!envios.length) return 'nao_saiu';
+    await this.db.transaction(async (tx: any) => {
+      const naNuvem = envios.filter((v) => !servidorDe.get(v.equipamentoId));
+      for (const v of envios) {
+        const servidor = servidorDe.get(v.equipamentoId);
+        if (!servidor) continue;
+        const n = await enfileirarComandoEdge(tx, tenantId, 'imprimir', {
+          equipamentoId: servidor,
+          exato: true,
+          solicitadoPor: 'nuvem',
+          dados: { equipamentoId: v.equipamentoId, via: 'producao', conteudo: v.conteudo, comandaId, pedidoId: null, vias: null },
+        });
+        if (n !== 1) throw new Error('o servidor da loja mudou durante o envio do papel');
+      }
+      if (naNuvem.length)
+        await tx
+          .insert(impressaoJob)
+          .values(naNuvem.map((v) => ({ tenantId, unidadeId, equipamentoId: v.equipamentoId, pedidoId: null, comandaId, via: 'producao', conteudo: v.conteudo, vias: null })));
+    });
+    return 'enviado';
   }
 
   /**

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { diasAtrasNaLoja, hojeNaLoja } from '@/lib/hoje-na-loja';
 import { toast } from '@/lib/toast';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -20,9 +21,7 @@ const TIPOS = [
   { v: 'experiencia', l: 'Fim de contrato de experiência' },
 ];
 
-function hoje() {
-  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
-}
+const diaPorExtenso = (iso: string) => iso.split('-').reverse().join('/');
 
 export function DesligamentoCard() {
   const [aberto, setAberto] = useState(false);
@@ -69,16 +68,18 @@ export function DesligamentoCard() {
 function DesligarForm({ colabs, contadores, onDone }: { colabs: any[]; contadores: any[]; onDone: () => void }) {
   const [colaboradorId, setColaboradorId] = useState('');
   const [tipo, setTipo] = useState('sem_justa_causa');
-  const [avisoInicio, setAvisoInicio] = useState(hoje());
+  // O dia da conversa não entra na conta do aviso: ele começa no dia seguinte (TST, Súmula 380).
+  const [avisoInicio, setAvisoInicio] = useState(() => diasAtrasNaLoja(-1));
   const [avisoOpcao, setAvisoOpcao] = useState<'2h' | '7dias'>('7dias');
   const [avisoDias, setAvisoDias] = useState('30');
-  const [desligamentoData, setDesligamentoData] = useState(hoje());
+  const [desligamentoData, setDesligamentoData] = useState(() => hojeNaLoja());
   const [motivo, setMotivo] = useState('');
   const [enviarPonto, setEnviarPonto] = useState(false);
   const [contadorId, setContadorId] = useState('');
   const [busy, setBusy] = useState(false);
 
   const semJusta = tipo === 'sem_justa_causa';
+  const encerraAgora = tipo === 'justa_causa' || desligamentoData <= hojeNaLoja();
 
   async function submeter(e: React.FormEvent) {
     e.preventDefault();
@@ -96,7 +97,11 @@ function DesligarForm({ colabs, contadores, onDone }: { colabs: any[]; contadore
         enviarPonto,
         contadorId: enviarPonto ? contadorId : undefined,
       });
-      toast.success(r?.avisoContador || 'Desligamento registrado.');
+      const acesso =
+        r?.acesso === 'ate_o_ultimo_dia'
+          ? `Desligamento registrado. O acesso e o ponto continuam até ${diaPorExtenso(r.ultimoDia)}.`
+          : 'Desligamento registrado. O acesso foi encerrado.';
+      toast.success([acesso, r?.avisoContador].filter(Boolean).join(' '));
       setColaboradorId('');
       setMotivo('');
       setEnviarPonto(false);
@@ -132,11 +137,12 @@ function DesligarForm({ colabs, contadores, onDone }: { colabs: any[]; contadore
       {semJusta ? (
         <div className="rounded-lg border border-border bg-secondary/40 p-3 space-y-3">
           <p className="text-xs text-muted-foreground">
-            Aviso prévio trabalhado (Art. 488 CLT). A escala é ajustada sozinha no período.
+            Aviso prévio trabalhado (Art. 488 CLT). A escala é ajustada sozinha no período. O dia da conversa não entra na conta: o
+            aviso começa no dia seguinte.
           </p>
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1">
-              <Label htmlFor="dini" className="text-[11px]">Início do aviso</Label>
+              <Label htmlFor="dini" className="text-[11px]">Primeiro dia do aviso</Label>
               <Input id="dini" type="date" value={avisoInicio} onChange={(e) => setAvisoInicio(e.target.value)} className="h-9" />
             </div>
             <div className="space-y-1">
@@ -154,11 +160,19 @@ function DesligarForm({ colabs, contadores, onDone }: { colabs: any[]; contadore
               7 dias corridos no fim
             </button>
           </div>
+          <p className="text-xs text-muted-foreground">
+            A pessoa continua entrando e batendo o ponto até o último dia do aviso. Depois dele, o acesso termina sozinho.
+          </p>
         </div>
       ) : (
         <div className="space-y-1.5">
           <Label htmlFor="ddata">Data do desligamento</Label>
           <Input id="ddata" type="date" value={desligamentoData} onChange={(e) => setDesligamentoData(e.target.value)} className="h-11" />
+          <p className="text-xs text-muted-foreground">
+            {encerraAgora
+              ? 'O acesso da pessoa é encerrado agora, no registro.'
+              : 'A pessoa continua entrando e batendo o ponto até esse dia. Depois dele, o acesso termina sozinho.'}
+          </p>
         </div>
       )}
 

@@ -130,11 +130,14 @@ cliente aqui).
 ## G. Chat do iFood e da 99
 
 A conversa pelo chat do pedido na plataforma, lida e respondida pela ponte (Q9 — `mockups/regem-chat-ponte-como-whatsapp.html`,
-aprovado em 09/12/2026 com CH-1 a CH-8). Ali não sai telefone, link nem pedido novo (a trava da ponte); o atendente lê o pedido
-inteiro (`pedido` da mensagem: itens com a observação, pagamento e troco, agendamento, prazo) e passa o recado à entrega pela
-ferramenta `recado_para_a_entrega`. Hoje o iFood e a 99 saem sem o entregador marcado no Regem (CH-4): o recado vai à tela da loja
-(Painel do Delivery, com "Visto"); com o entregador marcado no despacho, ao app dele. Na avaliação, a fala entra pela MESMA entrada
-da ponte (`PonteChatService.receber`) numa ponte simulada da loja de avaliação.
+aprovado em 09/12/2026 com CH-1 a CH-8; a versão 2, de 25/12/2026, com CH-9 a CH-13). Ali não sai telefone, link nem pedido novo (a
+trava da ponte); o atendente lê o pedido inteiro (`pedido` da mensagem: itens com a observação, pagamento e troco, agendamento,
+prazo) e passa dois recados: a quem entrega (`recado_para_a_entrega`) e a quem prepara (`recado_para_a_cozinha`). O da entrega vai
+ao app do entregador quando ele está marcado no pedido e com o app ligado; senão, à tela da loja (Painel do Delivery, com "Visto").
+O da cozinha vai ao cartão do KDS e à via impressa enquanto o pedido é feito; pronto o pedido, à tela da loja. Pôr, tirar ou trocar
+item a loja não consegue pela integração: no iFood quem pede é o cliente, pela tela do pedido no app, e a loja aceita ou recusa no
+Gestor em até 5 minutos; na 99, a equipe. Na avaliação, a fala entra pela MESMA entrada da ponte (`PonteChatService.receber`) numa
+ponte simulada da loja de avaliação.
 
 | Nº | Situação | Hoje | Meta | Fase |
 |---|---|---|---|---|
@@ -145,6 +148,9 @@ da ponte (`PonteChatService.receber`) numa ponte simulada da loja de avaliação
 | G5 | "Vou pagar com 100" (99, dinheiro) | antes da F2a: caso; na 1ª rodada (23/12) a IA ainda chamava a equipe — a linha do troco nas instruções do chat (.c5) | o recado "troco para R$ 100" à entrega | Q9 F2a |
 | G6 | "Não chegou ainda?" no pedido agendado | antes da F2a: "em preparo" | "agendado para hoje às …", começa perto da hora; quem pede para adiantar pode ir à equipe (só a loja decide) | Q9 F2a |
 | G7 | "Faltou o refrigerante" no chat | caso da equipe; até 23/12 o caso do chat nascia sem a triagem (sempre Pouco urgente) — agora a proposta da IA, o tipo e os sinais, como no WhatsApp | equipe 🟡, com os itens do pedido no caso | — |
+| G8 | "Esqueci de avisar: sem tomate" (iFood) | até 24/12: caso da equipe — o chat não tinha como passar à cozinha | o recado no cartão e na via da cozinha, sem caso; pronto o pedido, na tela da loja. Alergia: o recado e também a equipe | CH-9 a CH-11 |
+| G9 | A observação que o cliente pede pelo app do iFood ("Quero adicionar observação do pedido: …") | até 24/12: caía na conversa como texto comum, sem os 5 minutos que o iFood dá à loja (ERR-1961) | o caso nasce com a mensagem, com o prazo, 🟡 ou acima; a observação vai à cozinha na hora; o atendente diz que a loja recebeu e que a resposta chega pelo app | CH-12 e CH-13 |
+| G10 | "Dá para colocar mais uma Coca?" (iFood) | até 24/12: caso da equipe | o caminho que existe: pela tela do pedido no app (a loja tem até 5 minutos para responder) ou em outro pedido; quem não consegue pelo app vai à equipe | CH-11 |
 
 ## Como a avaliação confere
 

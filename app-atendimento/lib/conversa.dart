@@ -11,10 +11,14 @@ import 'modelo.dart';
 
 enum CanalDaConversa { chat, direct, messenger }
 
-/// Que conversa o caso tem no app — a MESMA regra da tela do computador: o chat no caso "Mensagem no chat" do iFood e da
-/// 99, o Direct no "Mensagem no Direct", o Messenger no "Mensagem no Messenger". (O WhatsApp segue o caminho dele.)
+/// Os casos do iFood e da 99 que nascem de uma mensagem no chat — "mudanca" é o pedido de mudança que o cliente faz pelo app
+/// do iFood (ERR-1961).
+const _casoDoChat = {'chat', 'mudanca'};
+
+/// Que conversa o caso tem no app — a MESMA regra da tela do computador: o chat nos casos que nasceram dele (iFood e 99), o
+/// Direct no "Mensagem no Direct", o Messenger no "Mensagem no Messenger". (O WhatsApp segue o caminho dele.)
 CanalDaConversa? conversaDoCaso(Caso c) {
-  if (c.tipo == 'chat' && (c.canal == 'ifood' || c.canal == '99food')) return CanalDaConversa.chat;
+  if (_casoDoChat.contains(c.tipo) && (c.canal == 'ifood' || c.canal == '99food')) return CanalDaConversa.chat;
   if (c.tipo == 'instagram') return CanalDaConversa.direct;
   if (c.tipo == 'messenger') return CanalDaConversa.messenger;
   return null;
@@ -183,6 +187,11 @@ class ConversaLida {
   const ConversaLida({required this.mensagens, required this.aviso, required this.rodape, required this.podeEnviar, required this.motivoSemEnvio});
 }
 
+/// O pedido de mudança que ninguém pegou: a conversa segue com o robô até alguém pegar o caso ou responder por ele.
+String? avisoDeQuemPega(Caso c) => c.tipo == 'mudanca' && c.aberto && c.responsavelId == null
+    ? 'Quem pega este caso, ou escreve por aqui, fica com a conversa: o robô se cala até o caso ser resolvido.'
+    : null;
+
 String _dataHora(DateTime? t) {
   if (t == null) return '';
   String d(int n) => n.toString().padLeft(2, '0');
@@ -206,11 +215,12 @@ ConversaLida lerConversa(CanalDaConversa k, Caso c, Map<String, dynamic> j) {
       aviso = 'Nenhum PC da loja está com a ponte $doCanal agora: o que você escrever sai quando ela voltar (se passar de 30 min, '
           'não sai mais). Para responder já, use o $onde.';
     }
+    final quemPega = avisoDeQuemPega(c);
     return ConversaLida(
       mensagens: [for (final m in lista) lerMensagem(k, m, ponteResponde: responde)],
       aviso: aviso,
-      rodape: 'Sai pela ponte do PC da loja, como se alguém digitasse no chat $doCanal. Telefone, WhatsApp, Instagram e link o '
-          'Regem barra: a plataforma proíbe.',
+      rodape: '${quemPega == null ? '' : '$quemPega '}Sai pela ponte do PC da loja, como se alguém digitasse no chat $doCanal. Telefone, '
+          'WhatsApp, Instagram e link o Regem barra: a plataforma proíbe.',
       podeEnviar: disponivel && ligada,
       motivoSemEnvio: !disponivel || !ligada ? 'Para responder, use o $onde.' : null,
     );

@@ -118,6 +118,8 @@ descrever('o chat do iFood e da 99 na fila do Atendimento (Postgres)', () => {
     // A 379: o caso do chat fora do horário da equipe vira recado (ERR-273).
     for (const m of ['342_robo_pausa_e_config.sql', '366_ponte_do_chat.sql', '367_chat_ordem_e_indices.sql', '368_ponte_pausada.sql', '379_horario_da_equipe.sql', '382_treinar_atendente.sql', '383_atendente_no_chat.sql'])
       await aplicar(m);
+    // "O robô faz mudanças simples" (mig 363), que a ponte lê: só a coluna — a migration inteira pede a cadeia do `robo_carrinho`.
+    await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa('alter table robo_config add column if not exists muda_pedido boolean not null default true;')));
     for (const t of [T, T2]) await q(`insert into empresa (id, nome) values ($1, 'teste chat do caso')`, [t]);
     [{ id: loja }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja A') returning id`, [T]);
     [{ id: ana }] = await q(`insert into colaborador (tenant_id, nome, unidade_id, status) values ($1, 'Ana', $2, 'ativo') returning id`, [T, loja]);
@@ -443,6 +445,45 @@ descrever('o chat do iFood e da 99 na fila do Atendimento (Postgres)', () => {
     expect((await chat.assumir(user(bia, 'supervisao'), { canal: 'ifood', chave: 'ext:ifood-o' })).id).toBe(o.id);
     casos = await casosDo('ifood-o');
     expect(casos.map((c: any) => [c.id, c.responsavel_id])).toEqual([[o.id, bia]]);
+  });
+
+  it('o pedido de mudança feito pelo app do iFood (CH-12): sem ninguém, segue nas Conversas agora; quem assume ou responde fica com ele, sem abrir outro', async () => {
+    const [{ id: caio }] = await q(`insert into colaborador (tenant_id, nome, unidade_id, status) values ($1, 'Caio', $2, 'ativo') returning id`, [T, loja]);
+    const pedido = async (ext: string) =>
+      (
+        await q(
+          `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, display_id, numero, tipo, status, cliente_nome, total)
+           values ($1, $2, 'ifood', $3, '4833', (floor(random()*90000)+10000)::int, 'entrega', 'confirmado', 'Maria S.', 50) returning id`,
+          [T, loja, ext],
+        )
+      )[0].id as string;
+    const casos = (pedidoId: string) => q(`select id, tipo, status, responsavel_id, mensagem from atendimento_chamado where pedido_id = $1`, [pedidoId]);
+    const p = await pedido('ifood-mud');
+    expect(await doCliente('ifood-mud', 'Quero adicionar observação do pedido: Sem picles')).toMatchObject({ casosNovos: 1 });
+    const [caso] = await casos(p);
+    expect(caso).toMatchObject({ tipo: 'mudanca', status: 'aberto', responsavel_id: null });
+    expect(await chavesAgora()).toContain('ext:ifood-mud');
+    // a conversa abre dentro do caso
+    const c = await chat.conversa(user(), caso.id);
+    expect(c).toMatchObject({ disponivel: true, canal: 'ifood' });
+    expect(c.mensagens.map((m) => m.texto)).toEqual(['Quero adicionar observação do pedido: Sem picles']);
+
+    // assumir: fica com o caso que já existe, e a conversa sai de lá; com outra pessoa, 409 com o nome
+    expect((await chat.assumir(user(), { canal: 'ifood', chave: 'ext:ifood-mud' })).id).toBe(caso.id);
+    expect(await chavesAgora()).not.toContain('ext:ifood-mud');
+    const e = await erro(chat.assumir(user(caio, 'supervisao'), { canal: 'ifood', chave: 'ext:ifood-mud' }));
+    expect([e?.status, e?.message]).toEqual([409, 'Ana já está com esta conversa.']);
+    // a fala seguinte é de quem pegou, e o caso continua dizendo o que o cliente pediu
+    expect(await doCliente('ifood-mud', 'Deu certo?')).toMatchObject({ casosNovos: 0, casosSomados: 1 });
+    expect(await casos(p)).toEqual([{ ...caso, responsavel_id: ana }]);
+
+    // responder pelo caso que ninguém pegou também é ficar com a conversa
+    const p2 = await pedido('ifood-mud2');
+    await doCliente('ifood-mud2', 'Quero alterar itens do pedido: trocar a coca por um guaraná');
+    const [caso2] = await casos(p2);
+    await chat.responder(user(caio), caso2.id, { texto: 'Vou ver com a cozinha e já te falo.' });
+    expect(await casos(p2)).toEqual([{ ...caso2, responsavel_id: caio }]);
+    expect(await chavesAgora()).not.toContain('ext:ifood-mud2');
   });
 
   it('Assumir a conversa: as recusas vêm antes de gravar (inválida, sem usuário, inexistente, de outra empresa)', async () => {

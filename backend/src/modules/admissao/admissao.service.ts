@@ -16,6 +16,7 @@ import { sqlUnidade } from '../../common/filtro-unidade';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ColaboradorService } from '../colaborador/colaborador.service';
+import { exigirAcimaDaPessoa } from '../colaborador/nivel-do-colaborador';
 import { ContratoService } from '../contrato/contrato.service';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
@@ -200,7 +201,7 @@ export class AdmissaoService {
     if (!UUID.test(String(id))) throw new NotFoundException('Admissão não encontrada.');
     const [a] = linhas(
       await conn.execute(sql`
-        select a.*, c.nome as colaborador_nome, c.telefone
+        select a.*, c.nome as colaborador_nome, c.telefone, c.perfil_acesso_id as pessoa_perfil_id, c.funcao_id as pessoa_funcao_id
           from admissao a join colaborador c on c.id = a.colaborador_id and c.tenant_id = a.tenant_id
          where a.id = ${id}::uuid and a.tenant_id = ${user.tenantId}::uuid ${sqlUnidade('a.unidade_id', unidade)}
         ${travar ? sql`for update of a` : sql``}`),
@@ -523,6 +524,13 @@ export class AdmissaoService {
     const r = await repetirNoImpasse(() =>
       this.db.transaction(async (tx: any) => {
         const a = await this.daLoja(tx, user, unidade, id, true);
+        // Encerrar deixa a pessoa inativa: vale a régua de quem tira o acesso de alguém (V96).
+        await exigirAcimaDaPessoa(
+          tx,
+          user,
+          { id: String(a.colaborador_id), perfilAcessoId: a.pessoa_perfil_id, funcaoId: a.pessoa_funcao_id },
+          { aSiMesmo: 'Você não pode encerrar a sua própria admissão.', oQue: 'encerrar a admissão de' },
+        );
         if (a.situacao === 'encerrada') throw new ConflictException('A admissão já foi encerrada.');
         await tx.execute(sql`
           update admissao

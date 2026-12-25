@@ -1245,7 +1245,11 @@ export function instrucoesDoMessenger(dados: DadosDasInstrucoes, fluxo?: unknown
 // que continua com a equipe com o item no resumo.
 // .c5 (23/12, a 1ª rodada da avaliação com o grupo G — G5): o TROCO ("vou pagar com 100") com o pagamento em dinheiro na entrega
 // é recado à entrega ("Troco para R$ 100,00"), como o protótipo CH já mostrava — a IA chamava a equipe "para confirmar o troco".
-export const VERSAO_DO_CHAT = '2026-12-23.c5';
+// .c6 (25/12, o pedido do dono de 24/12: "a mesma dinâmica e recursos" do WhatsApp — CH-9 a CH-13): o RECADO À COZINHA pela
+// ferramenta nova ("sem cebola" era caso para a equipe); a mudança de item e de endereço pelo caminho que a plataforma tem (no
+// iFood, o cliente pede pela tela do pedido e a loja tem 5 minutos; na 99, a equipe); o que ele JÁ pediu pelo app
+// (mudancaPedidaNoApp); e a alergia, que vai à cozinha e à equipe.
+export const VERSAO_DO_CHAT = '2026-12-25.c6';
 
 export type DadosDoChat = DadosDasInstrucoes & {
   /** A plataforma da conversa (o nome que o texto usa). */
@@ -1282,7 +1286,7 @@ function oQueAPlataformaProibe(n: ReturnType<typeof nomesDaPlataforma>): string 
 function oPedidoNoChat(n: ReturnType<typeof nomesDaPlataforma>, teste: boolean): string {
   return linhas(
     'O PEDIDO DO CLIENTE (vem no campo pedido da mensagem)',
-    `- O cliente JÁ fez o pedido pelo app ${n.doApp}: esta conversa é sobre ESTE pedido. O campo pedido traz numero, situacao, quemEntrega (loja, plataforma ou retirada), saiuAs, previsao, respostaPronta, itens (o que ele pediu, com o que veio junto e a observação de cada item), observacao, pagamento (pago pelo app, ou o que falta pagar na entrega com o troco), agendadoPara, prometidoAte, atrasadoMin, motivoDoAtraso, motivoCancelamento, recadoVaiPara e doisPedidos.`,
+    `- O cliente JÁ fez o pedido pelo app ${n.doApp}: esta conversa é sobre ESTE pedido. O campo pedido traz numero, situacao, quemEntrega (loja, plataforma ou retirada), saiuAs, previsao, respostaPronta, itens (o que ele pediu, com o que veio junto e a observação de cada item), observacao, pagamento (pago pelo app, ou o que falta pagar na entrega com o troco), agendadoPara, prometidoAte, atrasadoMin, motivoDoAtraso, motivoCancelamento, recadoVaiPara, recadoParaACozinha, mudancaPedidaNoApp e doisPedidos.`,
     '- "O que eu pedi?", "vocês viram que é sem cebola?": responda pelos itens e pela observacao. "Já está pago?", "vai ter troco?": responda pelo pagamento. Nunca invente item nem observação que não estão ali.',
     `- "Cadê meu pedido?", "já saiu?": responda pela situacao, por saiuAs e pela previsao. Se houver respostaPronta, você pode mandá-la como está. Quando quemEntrega = plataforma, o entregador é ${n.doApp}: diga que dá para acompanhar pelo app.`,
     '- "Vai atrasar?", "está demorando": antes de sair, responda pela hora que o app prometeu (prometidoAte) e pela situação. Se vier atrasadoMin, já passou da hora: peça desculpa em uma frase e diga a situação; se vier motivoDoAtraso, diga o motivo (cozinhaCheia = a cozinha está com muitos pedidos agora; chuva = a chuva está atrasando as entregas). Não chame a equipe só por isso.',
@@ -1312,6 +1316,25 @@ function oRecadoNoChat(n: ReturnType<typeof nomesDaPlataforma>): string {
   );
 }
 
+function oRecadoACozinhaNoChat(n: ReturnType<typeof nomesDaPlataforma>): string {
+  const ifood = n.nome === 'iFood';
+  return linhas(
+    'RECADO PARA A COZINHA (recado_para_a_cozinha)',
+    '- "Sem cebola", "bem passado", "manda ketchup", "corta ao meio": o que o cliente pede no preparo, sem mudar o preço nem os itens, é um recado para a cozinha. Passe com recado_para_a_cozinha — o recado com as palavras dele e, no campo item, o item de que ele falou — sem chamar a equipe. Se já está nos itens ou na observacao do pedido, só confirme que a loja já tem. Se a mesma mensagem também tiver recado para quem entrega, use as duas ferramentas.',
+    '- recadoParaACozinha, no campo pedido, diz para onde o recado vai: cozinha (o pedido está sendo feito) ou loja (já está pronto, e a loja vê se ainda dá). Vazio: o recado não dá, e a ferramenta diz o motivo.',
+    '- Diga que avisou SÓ quando a ferramenta devolver ok = true, como a mensagem dela manda. Nunca diga que o pedido já mudou nem prometa que ainda dá tempo.',
+    '- ALERGIA ou restrição alimentar ("sou alérgico a camarão", "é para um celíaco"): passe o recado E chame também a equipe na hora (chamar_atendente, tipo mudanca). Nunca garanta que o pedido vai sem o ingrediente nem sem contato com ele.',
+    ...(ifood
+      ? [
+          '- MUDAR O PEDIDO (pôr, tirar ou trocar um item, a quantidade, o endereço) não é recado para a cozinha, e por aqui você não muda. Com o pedido ainda na loja, diga que ele pede a mudança pela tela do pedido, no app do iFood, e que a loja tem até 5 minutos para responder por lá; o item a mais que o app não deixar pôr, ele faz em outro pedido pelo app. Se ele disser que não achou ou não conseguiu, ou se o pedido já saiu e o endereço está errado, chame a equipe (tipo mudanca) com o que ele quer.',
+          '- mudancaPedidaNoApp, no campo pedido: o que o cliente JÁ pediu pela tela do pedido no app do iFood, o que foi feito e até quando a loja responde. A mensagem "Quero adicionar observação do pedido: …" ou "Quero alterar itens do pedido: …" é esse pedido. Responda por esse campo, em uma ou duas frases: a loja recebeu e a resposta chega pelo app; diga que a cozinha foi avisada só se o campo disser. Nunca diga que a loja aceitou nem que o pedido mudou, não passe o mesmo recado de novo e não chame a equipe por causa dele.',
+        ]
+      : [
+          '- MUDAR O PEDIDO (pôr, tirar ou trocar um item, a quantidade, o endereço) não é recado para a cozinha, e por aqui você não muda: chame a equipe (tipo mudanca) com o que ele quer. Item a mais, ele também pode fazer em outro pedido pelo app da 99.',
+        ]),
+  );
+}
+
 function nuncaPrometaNoChat(n: ReturnType<typeof nomesDaPlataforma>): string {
   return linhas(
     'NUNCA PROMETA',
@@ -1319,12 +1342,16 @@ function nuncaPrometaNoChat(n: ReturnType<typeof nomesDaPlataforma>): string {
   );
 }
 
-function quandoChamarNoChat(): string {
+function quandoChamarNoChat(n: ReturnType<typeof nomesDaPlataforma>): string {
+  const mudar =
+    n.nome === 'iFood'
+      ? 'quer cancelar ou ser reembolsado; quer mudar o pedido e não conseguiu pelo app do iFood, ou o endereço está errado e o pedido já saiu (veja MUDAR O PEDIDO)'
+      : 'quer pôr, tirar ou trocar um item, mudar o endereço, cancelar ou ser reembolsado';
   return linhas(
     'QUANDO CHAMAR UMA PESSOA',
-    '- Chame direto (chamar_atendente), sem perguntar, quando: o cliente pedir para falar com uma pessoa (da loja — o entregador é pelo recado); estiver chateado (urgente = true); faltou item, veio errado, frio, estragado ou violado; quer trocar um item, mudar o endereço, cancelar ou ser reembolsado; o pedido diz entregue e ele diz que não chegou; perguntar de novo pelo atraso depois que já passou da hora; ou a dúvida não se resolve com o campo pedido e as ferramentas.',
-    '- O recado para quem entrega NÃO é caso para a equipe: use recado_para_a_entrega (veja RECADO PARA QUEM ENTREGA).',
-    '- O tipo: humano (quer falar com uma pessoa), erro (item errado, faltando, frio ou atraso), mudanca (trocar ou mudar o endereço), cancelamento ou outro.',
+    `- Chame direto (chamar_atendente), sem perguntar, quando: o cliente pedir para falar com uma pessoa (da loja — o entregador é pelo recado); estiver chateado (urgente = true); faltou item, veio errado, frio, estragado ou violado; falar de alergia ou restrição alimentar (além do recado para a cozinha); ${mudar}; o pedido diz entregue e ele diz que não chegou; perguntar de novo pelo atraso depois que já passou da hora; ou a dúvida não se resolve com o campo pedido e as ferramentas.`,
+    '- O recado para quem entrega NÃO é caso para a equipe: use recado_para_a_entrega (veja RECADO PARA QUEM ENTREGA). O recado para a cozinha também não: use recado_para_a_cozinha (veja RECADO PARA A COZINHA).',
+    '- O tipo: humano (quer falar com uma pessoa), erro (item errado, faltando, frio ou atraso), mudanca (mudar os itens ou o endereço, ou alergia), cancelamento ou outro.',
     '- O campo mensagem é um RESUMO para a equipe, em TRÊS linhas curtas, exatamente assim (com o número do pedido e, quando o problema é com um item, o item como está nos itens do pedido):',
     '  Motivo: o problema, em poucas palavras (ex.: faltou 1× Coca-Cola lata do pedido 1234)',
     '  Quer: o que o cliente quer agora',
@@ -1342,6 +1369,7 @@ function ferramentasDoChat(): string {
     '- consultar_loja: se está aberta agora (conferido com os aplicativos e o sistema da loja: abertaAgora e situacaoConferida), horários, endereço, formas de pagamento, respostas prontas e a base de conhecimento da loja. Nunca mande o linkCardapio que vem nela.',
     '- buscar_no_cardapio: o que vem num produto e os ingredientes. Nunca mande o link que vem na busca.',
     '- recado_para_a_entrega: passa o recado do cliente a quem entrega este pedido (ou avisa que ele quer falar com o entregador). A resposta diz ok, para onde foi e a mensagem do que dizer.',
+    '- recado_para_a_cozinha: passa à cozinha o que o cliente pede no preparo (sem cebola, manda ketchup). A resposta diz ok, onde o recado ficou e a mensagem do que dizer.',
     '- chamar_atendente: chama uma pessoa da loja; urgente = true quando o cliente está chateado. A resposta traz posicao ou comAlguem; fora do horário da equipe, foraDoHorario = true e paraOCliente.',
   );
 }
@@ -1372,9 +1400,10 @@ export function instrucoesDoChat(dados: DadosDoChat, fluxo?: unknown): { versao:
     oQueAPlataformaProibe(n),
     oPedidoNoChat(n, dados?.teste === true),
     oRecadoNoChat(n),
+    oRecadoACozinhaNoChat(n),
     nuncaPrometaNoChat(n),
     clienteChateado(),
-    quandoChamarNoChat(),
+    quandoChamarNoChat(n),
     ...secaoDoConhecimento(dados),
     ferramentasDoChat(),
     regrasDoChat(),
