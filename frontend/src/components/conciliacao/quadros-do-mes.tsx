@@ -45,9 +45,10 @@ export function ContaDoMes({ m }: M) {
   return (
     <Bloco titulo={tituloDoMes(m)}>
       <p className={`break-words text-sm ${texto2}`}>{fraseDaConta(m)}</p>
-      <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-2">
+      {/* A caixa cabe "−R$ 1.234.567,89" inteiro; sem espaço para as três, a que sobra desce e ocupa a linha. */}
+      <dl className="flex flex-wrap gap-2">
         {numeros.map(([rotulo, valor]) => (
-          <div key={rotulo} className="min-w-0 rounded-lg border border-border px-3 py-2">
+          <div key={rotulo} className="min-w-0 flex-[1_1_11.5rem] rounded-lg border border-border px-3 py-2">
             <dt className={`text-xs ${texto2}`}>{rotulo}</dt>
             <dd className="whitespace-nowrap font-mono font-bold">{emReais(valor)}</dd>
           </div>
