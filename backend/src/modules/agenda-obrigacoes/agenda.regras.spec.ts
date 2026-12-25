@@ -1,5 +1,5 @@
 import {
-  acoesDaObrigacao, casaComABusca, chipsDaObrigacao, contarObrigacoes, filtrarObrigacoes, idDaObrigacao, lerId, oQuePedeVoce, ordenarObrigacoes, pedeVoce, periodosDaAgenda, quandoDaObrigacao,
+  acoesDaObrigacao, casaComABusca, chipsDaObrigacao, contarObrigacoes, filtrarObrigacoes, idDaObrigacao, oQuePedeVoce, ordenarObrigacoes, pedeVoce, periodosDaAgenda, quandoDaObrigacao,
   regimeDaEmpresa, situacaoDaObrigacao, type Fatos, type LinhaDaAgenda,
 } from './agenda.regras';
 import { eventoNaTela, faixaDaObrigacao, mensagemDoMes, paraQuemLe, perguntaAoContador, saudacao } from './agenda.textos';
@@ -19,14 +19,10 @@ const linha = (mais: Partial<LinhaDaAgenda>): LinhaDaAgenda => {
 };
 
 describe('agenda de impostos e obrigações: a lista', () => {
-  it('o id diz qual é a obrigação, e o que não é uma não passa', () => {
-    expect(lerId('das.2026-11.empresa')).toEqual({ tipo: 'das', competencia: '2026-11', lugar: 'empresa' });
-    expect(lerId(`salario.2026-12.${LOJA}`)).toEqual({ tipo: 'salario', competencia: '2026-12', lugar: LOJA });
-    expect(lerId('defis.2026.12345678')).toMatchObject({ lugar: '12345678' });
-    for (const ruim of [
-      'das.2026.empresa', 'defis.2026-03.empresa', 'das.2026-13.empresa', `das.2026-11.${LOJA}`, 'salario.2026-12.empresa', 'consignado.2026-11.empresa', 'multa.2026-11.empresa', 'das.2026-11.empresa.x', 'das.2026-11', '', null,
-    ])
-      expect(lerId(ruim)).toBeNull();
+  it('o id diz qual é a obrigação: o que é, o mês (ou o ano) e de quem ela é', () => {
+    expect(idDaObrigacao({ tipo: 'das', competencia: '2026-11', lugar: 'empresa' })).toBe('das.2026-11.empresa');
+    expect(idDaObrigacao({ tipo: 'salario', competencia: '2026-12', lugar: LOJA })).toBe(`salario.2026-12.${LOJA}`);
+    expect(idDaObrigacao({ tipo: 'defis', competencia: '2026', lugar: '12345678' })).toBe('defis.2026.12345678');
   });
 
   it('a situação de cada obrigação, a mesma em todo lugar', () => {

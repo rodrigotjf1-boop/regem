@@ -1,5 +1,5 @@
 import {
-  EMPRESA, idDaObrigacao, situacaoDaObrigacao, TIPOS_DA_LISTA, type GuiaParada, type Identidade, type LinhaDaAgenda,
+  idDaObrigacao, situacaoDaObrigacao, TIPOS_DA_LISTA, type GuiaParada, type Identidade, type LinhaDaAgenda,
 } from './agenda.regras';
 import { aEmpresaTem, aLojaTem, disseSim, type Cadastro, type EmpresaDaAgenda, type LojaDaAgenda, type Respostas } from './cadastro-da-agenda';
 import { dataDaObrigacao, guiaEsperadaAte, mesDoDia, mesEscrito, queVencem, ultimoDiaSeguro, type DataDaObrigacao } from './datas-das-obrigacoes';
@@ -194,7 +194,3 @@ export function prever(
     podeVirAcima: podeVirAcima(o, consignado),
   };
 }
-
-/** A obrigação é da empresa toda (sem loja)? O filtro "Empresa toda" e a conta sem loja usam a mesma resposta. */
-export const daEmpresaToda = (o: Pick<Prevista, 'lojaId'>): boolean => o.lojaId === null;
-export const lugarDaEmpresa = (c: Cadastro, lojaId: string): string => c.lojas.find((l) => l.id === lojaId)?.empresa ?? EMPRESA;

@@ -89,7 +89,6 @@ export const TIPOS = [
   'dctfweb_13', 'inss_13', 'decimo_1', 'decimo_2', 'decimo_variavel', 'defis', 'janela_ibs_cbs', 'janela_simples', 'taxa_prefeitura',
 ] as const;
 export type Tipo = (typeof TIPOS)[number];
-export const ehTipo = (v: unknown): v is Tipo => TIPOS.includes(v as Tipo);
 
 /** O que se faz com ela: pagar, entregar uma declaração, ou escolher numa janela. */
 export type Especie = 'pagar' | 'declarar' | 'escolher';

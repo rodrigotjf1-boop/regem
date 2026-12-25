@@ -1,8 +1,8 @@
 import { normalizarNome } from '../contas-a-pagar/quem-recebe';
 import { diasEntre } from '../../common/regras-escala';
 import { diaBr, quandoVence } from '../contas-a-pagar/contas.regras';
-import { competenciaServe, diaEscrito, mesEscrito, mesSeguinte } from './datas-das-obrigacoes';
-import { ehTipo, OBRIGACOES, TIPOS, type QuemFazAObrigacao, type Tipo } from './obrigacoes';
+import { diaEscrito, mesEscrito, mesSeguinte } from './datas-das-obrigacoes';
+import { OBRIGACOES, TIPOS, type QuemFazAObrigacao, type Tipo } from './obrigacoes';
 
 // AS REGRAS DA LISTA — a situação de cada obrigação, as contagens, os filtros, a ordem e "O que pede você". Funções puras: o serviço lê o
 // banco, e a lista, a gaveta, a contagem e o aviso usam a MESMA função para dizer a situação.
@@ -11,19 +11,13 @@ import { ehTipo, OBRIGACOES, TIPOS, type QuemFazAObrigacao, type Tipo } from './
 
 /** O imposto e a declaração são da empresa (o CNPJ inteiro); o salário, o 13º e a taxa, de cada loja. */
 export const EMPRESA = 'empresa';
+/** O `lugar` da obrigação de uma loja é o id dela; o da empresa, `empresa` ou, na segunda empresa do mesmo dono, a raiz do CNPJ. */
 export type Identidade = { tipo: Tipo; competencia: string; lugar: string };
 
 /** "das.2026-11.empresa": diz qual é a obrigação antes de haver qualquer linha gravada dela. */
 export const idDaObrigacao = (o: Identidade): string => `${o.tipo}.${o.competencia}.${o.lugar}`;
-/** O lugar da obrigação de uma loja é o id dela; o da empresa, `empresa` ou, na segunda empresa do mesmo dono, a raiz do CNPJ. */
-const LUGAR = { loja: /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/, empresa: /^(empresa|[0-9A-Z]{8})$/ } as const;
 /** O consignado não é uma linha: vai na guia do FGTS. */
 export const TIPOS_DA_LISTA: readonly Tipo[] = TIPOS.filter((t) => t !== 'consignado');
-export function lerId(id: unknown): Identidade | null {
-  const [tipo, competencia, lugar, ...resto] = String(id ?? '').split('.');
-  if (resto.length || !ehTipo(tipo) || !TIPOS_DA_LISTA.includes(tipo) || !competenciaServe(tipo, competencia ?? '')) return null;
-  return LUGAR[OBRIGACOES[tipo].deQuem].test(lugar ?? '') ? { tipo, competencia, lugar } : null;
-}
 
 // ─── O regime da empresa ──────────────────────────────────────────────────────────────────────────────────────────
 

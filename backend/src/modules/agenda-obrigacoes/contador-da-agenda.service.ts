@@ -367,7 +367,3 @@ export class ContadorDaAgendaService {
 
 /** Só o que veio com valor: ausente ou nulo é "não mexa". */
 const informados = (o: object): Record<string, unknown> => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null));
-
-/** Os corpos exatos das respostas. */
-export type AjustesDaAgenda = Awaited<ReturnType<ContadorDaAgendaService['ajustes']>>;
-export type MesDaAgenda = Awaited<ReturnType<ContadorDaAgendaService['mes']>>;

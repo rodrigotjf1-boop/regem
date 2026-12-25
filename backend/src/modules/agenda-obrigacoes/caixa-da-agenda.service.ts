@@ -156,7 +156,3 @@ export class CaixaDaAgendaService {
     );
   }
 }
-
-/** Os corpos exatos do 13º e do caixa. */
-export type DecimoNaTela = Awaited<ReturnType<CaixaDaAgendaService['decimoTerceiro']>>;
-export type CaixaNaTela = Awaited<ReturnType<CaixaDaAgendaService['caixa']>>;
