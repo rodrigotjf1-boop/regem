@@ -3,7 +3,8 @@
 //   1) a regra pura `src/lib/rastreio-do-cliente.ts`: a legenda só com o que está no mapa, e o texto que não promete o
 //      entregador que não vai aparecer (saiu sem entregador no app = "saiu para entrega"); a VEZ DO CLIENTE (o dono, 07/12/2026:
 //      "o link só fica ativo e mostrando o entregador quando ele for na direção do cliente") — com outra entrega antes, o texto
-//      diz só que o pedido está na rua, nunca as paradas;
+//      diz só que o pedido está na rua, nunca as paradas; e o entregador que não manda a posição (`aoVivo` false, ERR-1950)
+//      nunca é prometido no mapa;
 //   2) a página do rastreio usa a regra e desenha a LOJA no mapa;
 //   3) o painel do Delivery: o Finalizar do pedido em rota que pede o código abre o diálogo do código; sem o código, o
 //      presidente finaliza direto e os outros só com a senha de um gerente (`entregue-sem-codigo`) — nunca mais o
@@ -68,6 +69,14 @@ assert.equal(
   textoDoMapa({ ...naFila, naVez: undefined }),
   'O entregador já saiu — a posição dele aparece aqui assim que o celular dele mandar o sinal.',
 );
+// Sem o sinal do entregador (ERR-1950: ele não usa o app da loja, ou o celular parou de mandar): nada prometido, na vez ou não.
+const semSinal = { pos: null, nome: 'Rogério', aoVivo: false };
+assert.equal(textoDoMapa({ ...naFila, entregador: semSinal }), 'O entregador já está na rua com o seu pedido.');
+assert.equal(textoDoMapa({ ...n22, naVez: true, entregador: semSinal }), 'Seu pedido saiu para entrega e está a caminho.');
+for (const naVez of [true, false, undefined])
+  assert.doesNotMatch(textoDoMapa({ ...n22, naVez, entregador: semSinal }), /mapa|aparece aqui|avisamos/, 'sem o sinal, a página não promete o entregador');
+// Com o sinal, esperando a vez: a promessa se cumpre (o mapa mostra quando ele vier).
+assert.equal(textoDoMapa({ ...naFila, entregador: { ...semSinal, aoVivo: true } }), textoDoMapa(naFila));
 // Fora da rua, `naVez` não muda nada.
 assert.equal(textoDoMapa({ status: 'confirmado', destino: ponto, naVez: false }), 'Quando o pedido sair para entrega, você acompanha por aqui.');
 
@@ -78,6 +87,7 @@ assert.match(rastreio, /title="Loja"/, 'rastreio: a loja não é desenhada no ma
 assert.match(rastreio, /if \(dados\.loja\) \{[\s\S]*?pts\.push\(pos\)/, 'rastreio: a loja não entra no enquadramento do mapa');
 assert.doesNotMatch(rastreio, /Assim que o entregador sair para o seu endereço/, 'rastreio: o texto antigo que prometia o entregador voltou');
 assert.match(rastreio, /naVez\?: boolean/, 'rastreio: a página não lê a vez do cliente');
+assert.match(rastreio, /aoVivo\?: boolean/, 'rastreio: a página não lê se o entregador está mandando a posição');
 assert.doesNotMatch(rastreio, /dados\.parada|parada: \{ x: number/, 'rastreio: a "parada X de Y" voltou');
 
 // ── 3) o painel do Delivery ─────────────────────────────────────────────────────────────────────────────────────

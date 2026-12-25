@@ -160,6 +160,18 @@ describe('instruções do robô', () => {
     }
   });
 
+  // .f94 (25/12/2026, ERR-1950): o aviso da vez só sai com o app do entregador ligado — sem a avisaNaVez, nada de prometer o aviso
+  // nem o mapa. Nos dois fluxos.
+  it('.f94: esperando a vez, o aviso e o mapa só com avisaNaVez = true; sem ela, a situação e a equipe', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-25.f94').toBe(true);
+    for (const fluxo of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;
+      expect(t).toContain('Com avisaNaVez = true, diga também que, quando ele estiver vindo até o cliente, chega um aviso aqui');
+      expect(t).toContain('com avisaNaVez = false, nunca prometa esse aviso nem o entregador no mapa');
+      expect(t).toContain('com avisaNaVez = false, não prometa o aviso e ofereça chamar alguém da loja (chamar_atendente)');
+    }
+  });
+
   // .f91 (11/12/2026, pedido do dono — o cardápio em PNG para quem tem pouca internet; PC-4: "quando cliente pede e diz que não
   // abre"): a seção CARDÁPIO EM IMAGEM nos dois fluxos do WhatsApp, logo depois de ONDE FICA A LOJA; no fluxo 2 o pedido pela
   // conversa depois das imagens, no fluxo 1 a equipe. O Direct não tem (lá o sistema não manda as folhas).
