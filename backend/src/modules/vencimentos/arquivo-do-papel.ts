@@ -1,5 +1,5 @@
 import { CallHandler, ExecutionContext, Injectable, NestInterceptor, PayloadTooLargeException } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import { createHash } from 'node:crypto';
 import { catchError, throwError, type Observable } from 'rxjs';
 import { tipoPelosBytes } from '../admissao/arquivo-da-admissao';
@@ -58,4 +58,43 @@ export class ArquivoDoPapelGrande implements NestInterceptor {
 export const ENVIO_DO_PAPEL = [
   ArquivoDoPapelGrande,
   FileInterceptor('arquivo', { defParamCharset: 'utf8', limits: { fileSize: LIMITE_DO_PAPEL, files: 1, fields: 20, fieldSize: 4096 } }),
+] as const;
+
+/** O envio com a ficha do leitor de documentos (LD1): o mesmo arquivo, e os campos conferidos num texto JSON (até 64 KB). */
+export const ENVIO_COM_FICHA = [
+  ArquivoDoPapelGrande,
+  FileInterceptor('arquivo', { defParamCharset: 'utf8', limits: { fileSize: LIMITE_DO_PAPEL, files: 1, fields: 20, fieldSize: 64 * 1024 } }),
+] as const;
+
+/** As fotos de um papel só: até 20, e o limite do papel vale para a SOMA delas — a conta para de receber no byte seguinte. */
+export const FOTOS_DO_PAPEL = 20;
+const somaDasFotos = new WeakMap<object, number>();
+const fotosNaMemoria = {
+  _handleFile(req: object, file: { stream: NodeJS.ReadableStream }, pronto: (e: unknown, dados?: { buffer: Buffer; size: number }) => void): void {
+    const pedacos: Buffer[] = [];
+    let parou = false;
+    file.stream.on('data', (b: Buffer) => {
+      if (parou) return;
+      const soma = (somaDasFotos.get(req) ?? 0) + b.length;
+      somaDasFotos.set(req, soma);
+      if (soma > LIMITE_DO_PAPEL) {
+        parou = true;
+        pedacos.length = 0;
+        pronto(new PayloadTooLargeException());
+      } else pedacos.push(b);
+    });
+    file.stream.on('end', () => {
+      if (parou) return;
+      const buffer = Buffer.concat(pedacos);
+      pronto(null, { buffer, size: buffer.length });
+    });
+  },
+  _removeFile(_req: object, file: { buffer?: Buffer }, pronto: (e: Error | null) => void): void {
+    delete file.buffer;
+    pronto(null);
+  },
+};
+export const ENVIO_DAS_FOTOS = [
+  ArquivoDoPapelGrande,
+  FilesInterceptor('fotos', FOTOS_DO_PAPEL, { defParamCharset: 'utf8', storage: fotosNaMemoria, limits: { fileSize: LIMITE_DO_PAPEL, fields: 5, fieldSize: 4096 } }),
 ] as const;
