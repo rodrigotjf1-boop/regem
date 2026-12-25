@@ -3,6 +3,13 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { idPausaDoCanal } from '../../common/id-deterministico';
+import {
+  LOJA_ABERTA_DE_NOVO_NA_99,
+  PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD,
+  PAUSA_COM_A_LOJA_FECHADA_NA_99,
+  PAUSA_SAIU_DA_99,
+  PAUSA_SAIU_DO_IFOOD,
+} from '../../common/pausa-do-canal';
 import { CardapioService } from '../cardapio/cardapio.service';
 import { resumoDaLoja } from '../cardapio/robo-consultas';
 import { PausaDoCanalService } from './pausa-do-canal.service';
@@ -137,6 +144,31 @@ descrever('pausa por canal (Postgres)', () => {
     await comEventos.reabrir(gestor, null, 'cardapio');
     expect((await comEventos.paraOKds(t, null)).canais).toEqual([]);
     expect(eventos).toHaveLength(2);
+  });
+
+  it('a faixa do KDS tira o canal que reabriu no aplicativo antes do fim (os pedidos de lá já entram); o que não pegou lá e o que já estava fechado continuam (ERR-1939)', async () => {
+    const { t } = await loja();
+    const naFaixa = async (canal: 'ifood' | 'food99', situacao: string | null, erro: string | null) => {
+      await q(
+        `insert into pausa_canal (id, tenant_id, unidade_id, canal, ate, motivo, pausado_em, externo_situacao, externo_erro)
+         values ($1, $2, null, $3, now() + interval '40 minutes', 'pedidos', now(), $4, $5)
+         on conflict (id) do update set externo_situacao = excluded.externo_situacao, externo_erro = excluded.externo_erro`,
+        [idPausaDoCanal(t, null, canal), t, canal, situacao, erro],
+      );
+      return (await pausas.paraOKds(t, null)).canais.map((c) => c.canal);
+    };
+    expect(await naFaixa('ifood', 'aplicada', null)).toEqual(['ifood']);
+    expect(await naFaixa('food99', 'erro', PAUSA_COM_A_LOJA_FECHADA_NA_99)).toEqual(['ifood', 'food99']);
+    expect(await naFaixa('ifood', 'aplicada', PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD)).toEqual(['ifood', 'food99']);
+    expect(await naFaixa('ifood', 'aplicada', PAUSA_SAIU_DO_IFOOD)).toEqual(['food99']);
+    expect(await naFaixa('food99', 'erro', LOJA_ABERTA_DE_NOVO_NA_99)).toEqual([]);
+    expect(await naFaixa('food99', 'aplicada', PAUSA_SAIU_DA_99)).toEqual([]);
+    // No painel a pausa continua aparecendo, com a marca: é lá que a pessoa vê o que houve e pode pausar de novo.
+    expect((await pausas.estado(t, null)).canais.map((c) => [c.canal, c.pausa?.externo?.reaberto ?? null])).toEqual([
+      ['cardapio', null],
+      ['ifood', true],
+      ['food99', true],
+    ]);
   });
 
   it('uma linha por empresa, loja e canal, com o id da chave (o mesmo md5 do Postgres); pausar de novo troca o motivo', async () => {

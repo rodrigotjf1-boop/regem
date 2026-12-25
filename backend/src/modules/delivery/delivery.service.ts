@@ -38,6 +38,23 @@ import { type CpfNaNota, type MotivoDaEquipe, documentoEscondido, passoDaNota } 
 import { gravarAvisoCancelamentoTotem, resultadoDoAviso } from '../gogem/aviso-gogem';
 import { GogemAvisoService } from '../gogem/gogem-aviso.service';
 import { ehServidorLocal } from '../../common/modo';
+// O pedido do aplicativo que cai num dia especial "Fechada" (ERR-1939): a regra, a hora em que o canal diz que ele nasceu, o horário
+// da loja e o canal que a equipe reabriu.
+import {
+  CANAIS_QUE_RECUSAM,
+  CODIGO_NA_99_DO_DIA_FECHADO,
+  MOTIVO_DO_DIA_FECHADO,
+  lojaRecusaNoDiaFechado,
+  recusaDoDiaFechado,
+  recusadoNoDiaFechado,
+} from '../../common/dia-fechado';
+import { horaDoPedidoNoCanal, horarioMarcado } from '../../common/hora-do-canal';
+import { agoraEmSaoPaulo, especiaisDoTipo, somarDias } from '../../common/horario-da-data';
+import { horarioDaSemanaDaLoja } from '../../common/pausa-do-canal';
+import { canalReabertoNoDia } from './canal-reaberto-no-dia';
+import { OrzuniPausaService } from '../orzuni/orzuni-pausa.service';
+import { lerDiasEspeciais } from '../cardapio/dias-especiais';
+import { marcarCancelPendente } from '../integracoes/cancel-pendente';
 import {
   MOTIVO_CANCELADO_TARDE,
   MOTIVO_ENTREGA_MARCADA_TARDE,
@@ -309,6 +326,31 @@ function quemLevaComoLido(lido: string | null, escolhido: string | null): SQL {
   return escolhido ? (or(comoLido, eq(pedidoExterno.entregadorId, escolhido)) as SQL) : comoLido;
 }
 
+// ===== A RECUSA DO PEDIDO QUE CAI NUM DIA FECHADO (ERR-1939, 24/12/2026) =====
+// Com a loja fechada pelo dia especial, três pedidos do iFood entraram e foram aceitos sozinhos. A loja que LIGA a recusa
+// (`RECUSAR_PEDIDO_EM_DIA_FECHADO` — nenhuma, de fábrica) não recebe mais esse pedido: ele NASCE cancelado na gravação do `ingest`.
+
+/** O dia fechado em que o pedido caiu e a integração do canal, onde a recusa fica guardada até o aplicativo aceitar. */
+type RecusaNoDiaFechado = { dia: string; nome: string; integracaoId: string };
+
+/**
+ * O tempo que o envio de agora tem para responder antes de alguém mandar a recusa de novo. O cancelamento do iFood são até quatro
+ * chamadas de 10 s (o acesso, o detalhe, os motivos e o pedido de cancelar): passou disso, quem ia mandar caiu.
+ */
+const TEMPO_DO_ENVIO_DA_RECUSA_MS = 60_000;
+
+/**
+ * A rotina que reenvia os cancelamentos (iFood e 99, a cada 30 s) não manda a recusa que AINDA ESTÁ SAINDO: a pendência dela nasce
+ * com o pedido, antes do primeiro envio, com o `naoAntesDe`. Sem isto, os dois mandariam juntos, o canal responderia "já cancelado"
+ * a um deles e a recusa certa viraria falha (no iFood, um caso falso no Atendimento). Sem pendência assim, devolve a própria `ig`.
+ */
+export function semRecusaSaindo<T extends { config?: any }>(ig: T, agora: number = Date.now()): T {
+  const pendentes = Object.entries((ig.config?.pendingCancels ?? {}) as Record<string, any>);
+  const vao = pendentes.filter(([, p]) => !(Number(p?.naoAntesDe) > agora));
+  if (vao.length === pendentes.length) return ig;
+  return { ...ig, config: { ...ig.config, pendingCancels: Object.fromEntries(vao) } };
+}
+
 @Injectable()
 export class DeliveryService {
   private readonly logger = new Logger('Delivery');
@@ -349,6 +391,8 @@ export class DeliveryService {
     // C14/E4, P1c (o CPF na nota pelo atendente): a nota da venda e a troca dela. Opcional: sem ele, a loja conta como "não emite
     // pelo Regem" (o CPF fica no pedido e a equipe é avisada).
     @Optional() private readonly fiscal?: FiscalService,
+    // A loja no iFood agora, na recusa do dia fechado (ERR-1939). Opcional: sem ele, a pausa que está no iFood não se confere, e o pedido entra.
+    @Optional() private readonly orzuni?: OrzuniPausaService,
   ) {}
 
   private chegadaLocal?: ChegadaService;
@@ -574,8 +618,9 @@ export class DeliveryService {
       if (!food99) return SEM_CREDENCIAL();
       const id = String(row.externalId);
       if (acao === 'cancel') {
-        // Blindagem: reenfileira até o 99food aceitar (não fire-and-forget).
-        return food99.cancelarComBlindagem(tenantId, id, row.motivoCancelamento ?? undefined);
+        // Blindagem: reenfileira até o 99food aceitar (não fire-and-forget). A recusa do dia fechado leva o código dela (ERR-1939).
+        const codigo = recusadoNoDiaFechado(row) ? CODIGO_NA_99_DO_DIA_FECHADO : undefined;
+        return food99.cancelarComBlindagem(tenantId, id, row.motivoCancelamento ?? undefined, codigo);
       }
       const ig = await food99.integracaoDoTenant(tenantId);
       if (!ig) return SEM_CREDENCIAL();
@@ -1156,6 +1201,9 @@ export class DeliveryService {
       // DEPOIS de gravar e ANTES do aceite automático; `true` = o desfecho guardado foi aplicado (o pedido não é aceito). Lança
       // = o desfecho não foi aplicado agora: o pedido fica gravado e 'novo', sem aceite, e o evento volta ao canal.
       antesDoAceite?: (row: typeof pedidoExterno.$inferSelect) => Promise<boolean>;
+      // O CANAL JÁ DECIDIU ESTE PEDIDO — aceito lá, a caminho, encerrado (ERR-1939)? Perguntado só quando a recusa do dia fechado
+      // valeria: o pedido que alguém já aceitou no aplicativo não é recusado, entra como sempre.
+      canalJaDecidiu?: () => Promise<boolean>;
     },
   ) {
     const norm: PedidoNormalizado = adaptar(canal, raw);
@@ -1189,6 +1237,12 @@ export class DeliveryService {
       // idempotente: webhook duplicado — e o pagamento online que o canal confirmou depois sai daqui (INT-R1-70)
       if (ja) return this.pagamentoConfirmadoPeloCanal(tenantId, unidadeId, ja, norm, extra);
     }
+    // O PEDIDO QUE CAI NUM DIA FECHADO (ERR-1939): na loja que LIGOU a recusa ele nasce cancelado na gravação abaixo — o servidor da
+    // loja nunca o vê como "novo". Desligada (de fábrica), nada é lido e nada muda.
+    const recusa =
+      unidadeId && !ehServidorLocal() && lojaRecusaNoDiaFechado(unidadeId)
+        ? await this.recusaPeloDiaFechado(tenantId, unidadeId, canal, raw, norm, extra)
+        : null;
     // O Nº do dia (o "#284" do card) é reservado NA TRANSAÇÃO que grava o pedido (`reservarNumeroDoDia`, INT-R1-81).
     // PEDIDO IGUAL EM ATÉ 30 MIN (mig 360, decisão 2A do dono): nos canais de fora o Regem não conversa com o cliente —
     // o pedido entra MARCADO e o painel, o KDS e a via avisam a equipe. A marca nasce NESTA gravação (nunca num update
@@ -1196,7 +1250,7 @@ export class DeliveryService {
     // achado antes de gravar pela mesma regra do vínculo (no iFood, pelo id do cliente na plataforma — o telefone é 0800).
     let clienteDoPedido: string | null = null;
     let repetidoDe: string | null = null;
-    if (!extra?.repetidoConferido && !extra?.agendamento) {
+    if (!recusa && !extra?.repetidoConferido && !extra?.agendamento) {
       try {
         clienteDoPedido = await this.resolverCliente(tenantId, {
           canal,
@@ -1220,7 +1274,7 @@ export class DeliveryService {
       // commit — dois pedidos que chegam juntos (o iFood e a Anota Aí da mesma loja, a 5 s um do outro) não leem o mesmo máximo.
       [row] = await this.db.transaction(async (tx) => {
         const numero = await this.reservarNumeroDoDia(tx, tenantId);
-        return tx
+        const gravado = await tx
       .insert(pedidoExterno)
       .values({
         tenantId,
@@ -1239,7 +1293,9 @@ export class DeliveryService {
         itens: norm.itens as any,
         total: String(norm.total.toFixed(2)),
         formaPagamento: norm.formaPagamento,
-        status: 'novo',
+        status: recusa ? 'cancelado' : 'novo',
+        // Os carimbos de um cancelamento, na hora da própria entrada: `now()` é a hora da transação, a mesma do `criado_em`.
+        ...(recusa ? { canceladoEm: sql`now()`, motivoCancelamento: MOTIVO_DO_DIA_FECHADO } : {}),
         taxaEntrega: String(Number(extra?.taxaEntrega ?? 0).toFixed(2)),
         cupom: extra?.cupom ?? null,
         desconto: String(Number(extra?.desconto ?? 0).toFixed(2)),
@@ -1279,6 +1335,8 @@ export class DeliveryService {
         raw: raw as any,
       })
       .returning();
+        if (recusa) await this.guardarARecusa(tx, gravado[0], recusa);
+        return gravado;
       });
     } catch (e: any) {
       // CORRIDA. A checagem "já existe?" lá em cima não protege nada sozinha: entre ela e este
@@ -1323,6 +1381,15 @@ export class DeliveryService {
     // recalcula os agregados. Todos os canais passam por aqui. Best-effort.
     await this.vincularCliente(tenantId, row);
 
+    // RECUSADO NO DIA FECHADO: o canal fica sabendo pelo caminho de sempre, ANTES de quem chamou confirmar a leitura do evento, e é
+    // ele quem avisa o cliente. Sem venda, cozinha, via nem mensagem da loja. O que não sair agora já está guardado
+    // (`guardarARecusa`): por isso o evento repetido, que acha o pedido lá em cima, não manda nada.
+    if (recusa) {
+      this.logger.warn(`pedido ${row.id} (${canal}) recusado: ${recusa.dia} é dia fechado (${recusa.nome})`);
+      await this.statusBackPorAcao(tenantId, row, 'cancel');
+      return row;
+    }
+
     if (extra?.naoAutoAceitar) return row;
     // A conferência do desfecho do canal fica ENTRE a gravação e o aceite (INT-R4-01): o cancelamento que outra instância
     // guardou e confirmou enquanto este pedido esperava o detalhe é visto aqui — antes a guarda era lida ANTES do detalhe,
@@ -1333,6 +1400,110 @@ export class DeliveryService {
       return agora ?? row;
     }
     return this.aceitarSeAutomatico(tenantId, unidadeId, row);
+  }
+
+  /**
+   * O PEDIDO QUE ESTÁ ENTRANDO CAI NUM DIA FECHADO (ERR-1939)? A regra é a de `common/dia-fechado.ts`; aqui só se lê o que ela pede,
+   * e só na loja que ligou a recusa. NUNCA rejeita e, na dúvida, NÃO recusa — cancelar o pedido do cliente não tem volta: a leitura
+   * que falhou, a hora que o canal não mandou, o pedido que alguém já aceitou no aplicativo, o de antes de o dia ser marcado e o do canal
+   * que a equipe reabriu entram como sempre, com o porquê no log.
+   */
+  private async recusaPeloDiaFechado(
+    tenantId: string,
+    unidadeId: string,
+    canal: string,
+    raw: any,
+    norm: PedidoNormalizado,
+    extra?: { naoAutoAceitar?: boolean; canalJaDecidiu?: () => Promise<boolean> },
+  ): Promise<RecusaNoDiaFechado | null> {
+    // `naoAutoAceitar`: o canal já encerrou o pedido, ou quem chama decide o aceite — não há o que recusar.
+    if (!(CANAIS_QUE_RECUSAM as readonly string[]).includes(canal) || !norm.externalId || extra?.naoAutoAceitar) return null;
+    const entraComoSempre = (porque: string): null => {
+      this.logger.warn(`dia fechado: o pedido ${String(norm.externalId).slice(0, 8)} (${canal}) entra como sempre — ${porque}`);
+      return null;
+    };
+    try {
+      const nasceuEm = horaDoPedidoNoCanal(canal, raw);
+      if (!nasceuEm) return entraComoSempre('o canal não disse a hora em que ele foi feito');
+      const { agendado, para: agendadoPara } = horarioMarcado(canal, raw);
+      if (agendado && !agendadoPara) return entraComoSempre('é agendado e o horário marcado não deu para ler');
+      const momento = agendadoPara ?? nasceuEm;
+      // Primeiro só os dias especiais (o do momento e a véspera, pela madrugada): no dia comum, é a única leitura.
+      const { dia } = agoraEmSaoPaulo(momento);
+      const especiais = especiaisDoTipo(await lerDiasEspeciais(this.db, tenantId, unidadeId, somarDias(dia, -1), dia), norm.tipo);
+      if (!especiais.some((e) => e.funcionamento === 'fechada')) return null;
+      const semana = await this.semanaDoTipo(tenantId, unidadeId, norm.tipo);
+      const pedido = { canal, pago: norm.pago, nasceuEm, agendadoPara, agendado, semana, especiais };
+      const fechado = recusaDoDiaFechado(pedido);
+      if (!fechado) return null;
+      const marcadoEm = await this.diaMarcadoEm(tenantId, fechado.id);
+      if (!recusaDoDiaFechado({ ...pedido, marcadoEm })) return entraComoSempre('ele foi feito antes de o dia ser marcado como fechado');
+      if (await extra?.canalJaDecidiu?.()) return entraComoSempre('ele já foi aceito ou encerrado no aplicativo');
+      // A recusa pendente fica guardada na integração do canal: sem ela não há como avisar o aplicativo, e quem decide é a equipe.
+      const doCanal = canal === 'ifood' ? this.ifood : canal === '99food' ? this.food99 : this.anotaai;
+      const ig = await doCanal?.integracaoDoTenant(tenantId);
+      if (!ig) return entraComoSempre('a loja não está ligada a este canal');
+      // Por último: é a única pergunta que pode ir ao aplicativo.
+      const aplicativos = { orzuni: this.orzuni, food99: this.food99 };
+      const reabriu = await canalReabertoNoDia(this.db, aplicativos, { tenantId, unidadeId, canal, nasceuEm, momento, dia: fechado.dia, semana, especiais });
+      return reabriu ? entraComoSempre(reabriu) : { ...fechado, integracaoId: ig.id };
+    } catch (e: any) {
+      return entraComoSempre(`não deu para conferir: ${e?.message ?? e}`);
+    }
+  }
+
+  /** Quando o dia especial ficou como está (a última mudança dele): o pedido de antes disso entrou com a loja aberta. */
+  private async diaMarcadoEm(tenantId: string, id: string | undefined): Promise<Date | null> {
+    if (!id) return null;
+    const r: any = await this.db.execute(sql`
+      select to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as em
+        from horario_especial where tenant_id = ${tenantId}::uuid and id = ${id}::uuid`);
+    const em = (r.rows ?? r)[0]?.em;
+    return em ? new Date(em) : null;
+  }
+
+  /** O horário da semana que vale para o tipo do pedido, como no cardápio: a retirada só tem o dela com "um horário só" desligado. */
+  private async semanaDoTipo(tenantId: string, unidadeId: string, tipo: string | null | undefined): Promise<any[]> {
+    if (tipo === 'retirada' || tipo === 'local') {
+      const r: any = await this.db.execute(sql`
+        select c.horario_unico, c.horarios_retirada
+          from cardapio_config c
+         where c.tenant_id = ${tenantId}::uuid and (c.unidade_id = ${unidadeId}::uuid or c.unidade_id is null)
+         order by (c.unidade_id is null), c.id
+         limit 1`);
+      const cfg = (r.rows ?? r)[0];
+      if (cfg?.horario_unico === false) return Array.isArray(cfg.horarios_retirada) ? cfg.horarios_retirada : [];
+    }
+    return horarioDaSemanaDaLoja(this.db, tenantId, unidadeId);
+  }
+
+  /**
+   * A MEMÓRIA DA RECUSA, na mesma transação do pedido (V147): o cancelamento pendente no canal e a auditoria. O processo que cair
+   * entre gravar e mandar não a perde — a rotina do iFood e da 99 (`reconciliarCancels`) e a da Anota AI mandam por ele. Falhou aqui:
+   * nada é gravado e o aviso do canal volta; o pedido cancelado no Regem sem a pendência seguiria vivo no aplicativo.
+   */
+  private async guardarARecusa(tx: any, row: typeof pedidoExterno.$inferSelect, recusa: RecusaNoDiaFechado): Promise<void> {
+    const pedido = String(row.externalId);
+    const pendentes = await marcarCancelPendente(tx, recusa.integracaoId, pedido, {
+      motivo: MOTIVO_DO_DIA_FECHADO, // é por este nome que a rotina do iFood lê o motivo…
+      reason: MOTIVO_DO_DIA_FECHADO, // …e por este, a da 99, com o código dela
+      ...(row.canal === '99food' ? { reasonId: CODIGO_NA_99_DO_DIA_FECHADO } : {}),
+      naoAntesDe: Date.now() + TEMPO_DO_ENVIO_DA_RECUSA_MS,
+    });
+    if (!pendentes[pedido]) throw new Error(`a recusa do pedido ${pedido.slice(0, 8)} não foi guardada (integração não achada)`);
+    // Por último: a corrente da auditoria fica presa até o fim da transação.
+    await this.auditoria?.registrarNaTransacao(tx, {
+      tenantId: row.tenantId,
+      unidadeId: row.unidadeId,
+      atorId: null,
+      atorPerfil: 'sistema',
+      tipo: 'delivery',
+      acao: 'recusou_pedido_de_dia_fechado',
+      entidadeTipo: 'pedido_externo',
+      entidadeId: row.id,
+      detalhe: { canal: row.canal, numero: row.numero, dia: recusa.dia, nome: recusa.nome },
+      origem: 'sistema',
+    });
   }
 
   /**

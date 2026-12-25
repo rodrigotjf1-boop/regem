@@ -1,4 +1,5 @@
 import { FUSO_OPERACAO, somarDias } from '../../common/data';
+import { canalSeguePausado } from '../../common/pausa-do-canal';
 import { CHAVES_DE_TIPO } from '../banco-repasses/banco-repasses.regras';
 import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
 import { diasParaVencer } from '../fiscal/certificado';
@@ -7,6 +8,7 @@ import { ASSUNTOS_AO_CONTADOR, LETRAS_AO_CONTADOR } from '../fiscal-conferencia/
 import { ASSUNTOS_DO_LINK } from './link-de-conferencia';
 import { fontesParaAIa } from './mister-regra';
 import { ACOES_DO_FISCAL } from './mister-acoes-fiscal';
+import { primeiroNome } from './mister.regras';
 import { AREAS } from './mister-areas';
 import { ACOES_DOS_MEUS_AVISOS, O_QUE_CALAR } from './mister-meus-avisos';
 import { FERRAMENTA_DAS_REGRAS_DA_ESCALA, FERRAMENTA_DE_MONTAR, FERRAMENTAS_DA_ESCALA, escalaNoMister } from './mister-escala';
@@ -1959,6 +1961,38 @@ export const CANAL_NA_TELA: Record<string, string> = {
   whatsapp: 'WhatsApp',
   manual: 'Manual',
 };
+
+const SITUACAO_DA_PAUSA_NO_APP: Record<string, string> = {
+  pausando: 'ainda indo para o app',
+  aplicada: 'pausado no app também',
+  erro: 'o app não aceitou a pausa',
+};
+/**
+ * Como está no app (iFood e 99) a pausa feita no Regem, pela MESMA leitura da faixa do painel (`externoDaLinha`, V74): a pausa
+ * que a conferência achou com problema lá, ou que a equipe desfez no Gestor de Pedidos, nunca sai como "pausado no app também"
+ * — com a loja aberta no iFood, essa resposta deixava os pedidos entrarem sem ninguém saber (ERR-1939).
+ */
+export function noAppDaPausa(externo: { situacao: string; erro: string | null }): string | null {
+  const situacao = SITUACAO_DA_PAUSA_NO_APP[externo.situacao] ?? null;
+  if (!externo.erro) return situacao;
+  return externo.situacao === 'aplicada' || !situacao ? externo.erro : `${situacao}: ${externo.erro}`;
+}
+
+/**
+ * A pausa de um canal (`PausaVigente`, ou nada) como vai na resposta do Mister. A loja que reabriu no aplicativo antes do fim não
+ * está pausada, e o `noApp` diz o porquê (ERR-1939): com "pausado: true" ele responderia "o iFood volta às 22h" com pedidos entrando.
+ */
+export function pausaDoCanalNaResposta(pausa: any): Record<string, unknown> {
+  const noApp = pausa?.externo ? { noApp: noAppDaPausa(pausa.externo) } : {};
+  if (!canalSeguePausado(pausa)) return { pausado: false, ...noApp };
+  return {
+    pausado: true,
+    volta: String(pausa.volta?.texto ?? ''),
+    motivo: String(pausa.rotulo ?? ''),
+    ...(pausa.pausadoPorNome ? { pausadoPor: primeiroNome(String(pausa.pausadoPorNome)) } : {}),
+    ...noApp,
+  };
+}
 
 /** "#284 · iFood 4821" — o pedido como o quadro do Delivery o mostra. */
 export function pedidoComoNoQuadro(p: { canal?: unknown; numero?: unknown; displayId?: unknown }): string {

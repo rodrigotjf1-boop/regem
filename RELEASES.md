@@ -22,6 +22,16 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **A pausa do iFood passa a ser conferida lá, e o que não bate aparece na tela; o aviso do pedido que entra num dia fechado; e a
+  recusa desse pedido, desligada (25/12; sem migration) — depois do `.exe` 1.30.23; vale na nuvem com o deploy do merge. Pede o Orzuni
+  com a porta 1.4.0, no ar desde 25/12.** Quem leva a pausa ao iFood e à 99, confere, avisa e recusa é sempre a nuvem: nada disso espera
+  o `.zip`. **O `.zip` acrescenta, no servidor da loja:** a faixa da pausa no Painel do Delivery e o cartão do canal no "Pausar pedidos"
+  com o que não bateu ("a pausa ficou no iFood com outro horário", "a loja continua aberta lá", "reaberto pela equipe"), e a conta do
+  "⏸ Pausados" e a faixa do KDS sem o canal que reabriu no aplicativo. Até lá, com a pausa valendo, a loja segue lendo "Pausado no iFood
+  pelo Regem", e o problema chega pelo aviso na tela e pelo Mister; a pausa que o canal não confirma já aparece com o texto novo. **Um
+  cuidado até o `.zip`:** quando a pausa acaba, a faixa "Pedindo a reabertura ao iFood…" pode trazer, por cerca de um minuto, o texto do
+  problema da pausa ("Feche a loja no Gestor de Pedidos"): não é para fechar, a loja está reabrindo (ERR-1939). Sem `.exe`, sem APK.
+
 - **Contas a pagar com a conferência de quem recebe, fases C1 a C3 (25/12; mig 613, só nuvem) — depois do `.exe` 1.30.23; vale na
   nuvem com o deploy do merge, desligada até `CONTAS_CONFERIDAS=1` no serviço `regem-api`; no servidor da loja não existe (a conta
   que nasce lá é conferida quando sobe). ⚠️ Pede `.exe`: as tabelas novas entram no `SO_NUVEM` do
@@ -1767,8 +1777,13 @@ e 615, são só da nuvem; a 191, esvaziada no #1887, também). As tabelas só da
 (602) e da escala pela conversa (604 e 606) estão no `SO_NUVEM` do `sync-daemon.mjs`, o "Também aparece em" (610) sobe pelo
 `PUSH_TABLES` dele e a ponte do chat vai só no instalador — por isso o `.exe`. **Defeito conhecido que vai nele:** a ponte do
 chat (0.8.0) não envia mensagem pelo iFood desde 09/12, porque o Gestor de Pedidos trocou a tela do pedido; já era assim na
-1.30.22, e a correção (0.8.1) vem em PR própria. **Instalação na loja piloto:** a fazer; o resultado entra na próxima PR que
-mexer neste arquivo.
+1.30.22, e a correção (0.8.1) vem em PR própria. **✅ INSTALADA na loja piloto em 24/12
+23:30–23:34**, com a loja fechada. O `.exe` foi conferido no servidor pelo SHA antes de abrir, e o dono seguiu o assistente
+e fez o login do C&O. Reinstalação limpa: os dados locais conferidos na nuvem (3 linhas de função de colaborador que
+o envio normal tinha pulado subiram ali), a cópia cifrada de antes, o banco novo e as migrations 601, 609,
+610 e 611 `OK`. Resultado: `/ping` 1.30.23 com o banco, os 5 serviços no ar, as 3 tarefas prontas, `edge_status` 1.30.23
+`sync_ok` e a 1ª carga com 83.081 linhas; a ponte 0.8.0 e o ícone abriram sozinhos. Depois dela, pela tela: Via da retirada ›
+"Quando sai" em "Na entrega ao cliente", que o servidor antigo ignorava.
 
 ## Release anterior: `1.30.22` — gerada em 20/12/2026 da `origin/main` `2dfa01b19` (depois do #1824), **SÓ `.exe` COMPILADO**
 

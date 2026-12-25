@@ -127,6 +127,81 @@ export default async function roteiroDeliveryPainel({ nav, base, ok, foto, largu
   }
   ok(vistos.has('cartoes') && (vistos.has('tabela') || vistos.has('compacta')), `os degraus aparecem conforme o espaço (${[...vistos].join(', ')})`);
 
+  // ── A PAUSA QUE NÃO SEGURA MAIS O CANAL (ERR-1939): o cardápio pausado, o iFood que a equipe reabriu no Gestor de Pedidos e a 99
+  // que não confirmou. As três acabam em 3 minutos: o aviso de "faltam 3 min" sai só do canal que segue pausado. ──
+  for (const w of [320, 375, 768, 1280]) {
+    const ate = new Date(Date.now() + 3 * 60_000).toISOString();
+    const pausa = (canal, externo) => ({
+      canal,
+      unidadeId: 'loja-1',
+      ate,
+      motivo: 'pedidos',
+      motivoTexto: null,
+      rotulo: 'Muitos pedidos agora',
+      frase: 'Estamos com *muitos pedidos agora*',
+      volta: { hora: horaNaLoja(ate), amanha: false, texto: `às ${horaNaLoja(ate)}` },
+      pausadoEm: ha(57),
+      pausadoPorNome: 'Ana',
+      ...(externo ? { externo } : {}),
+    });
+    const REABRIU = 'A pausa do Regem não está mais no iFood: alguém reabriu a loja no Gestor de Pedidos.';
+    const SEM_CONFIRMAR =
+      'A 99 não confirmou a pausa há mais de 10 minutos (código 10102): a loja pode estar recebendo pedidos lá. Feche a loja no app da 99 (para voltar a vender, abra a loja por lá: o Regem não reabre).';
+    const estado = {
+      ...pausas(),
+      minutosParaEstender: [10, 30],
+      canais: [
+        { canal: 'cardapio', nome: 'Cardápio digital', disponivel: true, pausa: pausa('cardapio') },
+        { canal: 'ifood', nome: 'iFood', disponivel: true, pausa: pausa('ifood', { situacao: 'aplicada', erro: REABRIU, reaberto: true }) },
+        { canal: 'food99', nome: '99', disponivel: true, pausa: pausa('food99', { situacao: 'pausando', erro: SEM_CONFIRMAR, problema: true }) },
+      ],
+    };
+    const reabertos = [];
+    const { ctx, page, erros } = await abrir(w, w < 700 ? 820 : 900, {
+      rotas: async (route, p) => {
+        if (p !== '/delivery/pausas' && p !== '/delivery/pausas/reabrir') return false;
+        if (p === '/delivery/pausas/reabrir') {
+          const { canal } = route.request().postDataJSON();
+          reabertos.push(canal);
+          estado.canais = estado.canais.map((c) => (c.canal === canal ? { ...c, pausa: null } : c));
+        }
+        await responder(route, estado);
+        return true;
+      },
+    });
+    const faixa = (canal) => page.locator(`[data-faixa-da-pausa="${canal}"]`);
+    await faixa('ifood').waitFor({ timeout: 5000 });
+    const [cardapio, ifood, a99] = await Promise.all(['cardapio', 'ifood', 'food99'].map(async (c) => umaLinha(await faixa(c).innerText(), 900)));
+    ok(/Pausado · Muitos pedidos agora/.test(cardapio) && /até reabrir/.test(cardapio) && /para reabrir o cardápio digital/.test(cardapio), `${w}: o cardápio pausado conta o tempo e avisa (${cardapio.slice(0, 160)})`);
+    ok(ifood.includes('Reaberto antes da hora') && ifood.includes(`a pausa ia até às ${horaNaLoja(ate)}`) && ifood.includes(REABRIU), `${w}: o iFood reaberto no Gestor diz o que houve (${ifood.slice(0, 160)})`);
+    ok(!/até reabrir|para reabrir|\+10 min|Reabrir agora|Pausado ·/.test(ifood) && /Encerrar a pausa/.test(ifood), `${w}: sem o contador, o aviso e o estender (${ifood.slice(-90)})`);
+    ok(a99.includes('A 99 não confirmou a pausa') && /até reabrir/.test(a99), `${w}: a 99 com problema segue com o tempo e diz o que fazer`);
+    ok((await page.locator('button:has-text("⏸ Pausados · 2") >> visible=true').count()) === 1, `${w}: o botão do topo conta só os dois que seguem pausados`);
+    const barras = await procurarBarras(page);
+    ok(barras.length === 0, `${w}: as faixas da pausa sem barra lateral ${barras.slice(0, 3).join(' | ')}`);
+    if (w === 375 || w === 1280) await page.screenshot({ path: foto(`${w}-pausa-reaberta.png`), fullPage: true });
+
+    // O "⏸ Pausar" com as três: cada cartão diz como o canal está, e o rodapé não chama de pausado o que não está.
+    await page.locator('button:has-text("⏸ Pausados · 2") >> visible=true').click();
+    const dialogo = page.getByRole('dialog');
+    await dialogo.waitFor();
+    await dialogo.locator('button:has-text("iFood")').first().click();
+    const d = umaLinha(await dialogo.innerText(), 3000);
+    ok(d.includes('reaberto pela equipe') && d.includes('a pausa não foi confirmada') && d.includes(`pausado até ${horaNaLoja(ate)}`), `${w}: os três cartões do "⏸ Pausar"`);
+    ok(/Já há uma pausa do Regem \(Cardápio digital, desde \d{2}:\d{2}; iFood, desde/.test(d) && !d.includes('Já pausado'), `${w}: o rodapé diz que já há uma pausa (${d.slice(-170)})`);
+    const noDialogo = await procurarBarras(page);
+    ok(noDialogo.length === 0, `${w}: o diálogo sem barra lateral ${noDialogo.slice(0, 3).join(' | ')}`);
+    await page.keyboard.press('Escape');
+    await dialogo.waitFor({ state: 'detached' });
+
+    // "Encerrar a pausa" tira a faixa do iFood; as outras duas ficam.
+    await faixa('ifood').getByRole('button', { name: 'Encerrar a pausa' }).click();
+    await faixa('ifood').waitFor({ state: 'detached', timeout: 5000 });
+    ok(reabertos.join() === 'ifood' && (await faixa('cardapio').count()) === 1 && (await faixa('food99').count()) === 1, `${w}: "Encerrar a pausa" tira só a do iFood (${reabertos.join()})`);
+    ok(erros.length === 0, `${w}: a pausa sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
   // ── M3d: a imagem do "como faço" de pausar um canal — 1: Delivery › Painel no menu; 2: "⏸ Pausar" (só com GERAR_COMO_FACO=1) ──
   {
     const { ctx, page, erros } = await abrir(1280, 800);
