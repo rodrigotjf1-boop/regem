@@ -36,6 +36,7 @@ export function linhaDaSacola(produto: any, { variacaoId, complementos, obs, qtd
 
   const partes: string[] = variacao ? [variacao.nome] : [];
   let preco = precoNaTela(produto, variacao).precoVenda;
+  const precoSemExtras = preco;
   for (const [id, n] of vezes) {
     const o = opcoes.find((x) => x.id === id);
     if (!o) continue;
@@ -51,6 +52,7 @@ export function linhaDaSacola(produto: any, { variacaoId, complementos, obs, qtd
     nome: produto.nome,
     sub: partes.join(' · '),
     preco,
+    precoSemExtras,
     obs: observacao,
     qtd,
   };

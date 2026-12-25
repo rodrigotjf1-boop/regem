@@ -44,7 +44,7 @@ Regras de cor: a **cor da loja aparece só na ação principal** (botões, sele�
    - Frete: "Entrega R$ X · grátis acima de R$ Y" (só com entrega).
    - **Cupom** (só se houver cupom ativo): código e benefício do 1º cupom disponível, na cor suave da loja.
    - **Cashback** (só se ativo): "X% de volta" ou o saldo do cliente.
-   - **Fidelidade** (só se ativa): "saldo/meta pts" ou "meta pts = {prêmio}".
+   - **Fidelidade** (só se ativa): "Você tem {prêmio}", "saldo/meta pontos" ou "Com N pontos, você ganha {prêmio}".
 4. **Peça de novo** (com `ultimoPedido`): cartão com contorno, foto 52, "PEÇA DE NOVO", nome e complementos, botão escuro "Adicionar" → `reordenarUltimo()`, sem modal.
 5. **Mais pedidos:** carrossel compacto de cards 152 px (foto 116, nome, preço).
 6. **Abas de texto** fixas, ativa em navy com sublinhado de 2 px, scroll-spy.
@@ -85,7 +85,7 @@ Para cada linha de lanche (categoria com combo vinculado) que ainda não é trio
 
 ## 6. Confirmação
 
-Base §5.7, com Archivo no título e horário em mono 24. Pedido agendado: "Agendado para HH:MM" e linha do tempo começando em "Pedido agendado". Pix pendente: "Falta só o Pix". Fidelidade: "N pontos a caminho" (dourado), só se ativa. Cashback: "R$ X de cashback a caminho" (verde), só se ativo.
+Base §5.7, com Archivo no título e horário em mono 24. Pedido agendado: "Agendado para HH:MM" e linha do tempo começando em "Pedido agendado". Pix pendente: "Falta só o Pix". Fidelidade: "Este pedido somou 1 ponto na fidelidade" ou o prêmio ganho (dourado), só se ativa. Cashback: "R$ X de cashback a caminho" (verde), só se ativo.
 
 ## 7. Checklist de aceite
 
