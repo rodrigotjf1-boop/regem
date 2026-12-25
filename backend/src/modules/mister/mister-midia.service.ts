@@ -11,6 +11,8 @@ import { hojeISO } from '../../common/data';
 import { TEXTOS_DO_PIN_FALADO, pareceSoUmPin } from './mister-pin-falado';
 import { FERRAMENTA_OUVIR, MOTIVO_ARGUMENTO_RECUSADO } from '../graph/graph.regras';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
+import { ehDeConsumo } from './mister-leitor';
+import { MisterLeitorService, type FotoDoPapel, type RespostaDoLeitor } from './mister-leitor.service';
 import { MisterVencimentosService } from './mister-vencimentos.service';
 import { FRASES_DO_PAPEL_DE_SAUDE } from '../vencimentos/leitura-do-papel';
 import { ListaLida, NOTA_DA_LISTA_INCOMPLETA, instrucoesDaListaLida, lerListaLida, notaDaListaLida, pareceListaDeCompras } from './mister-lista';
@@ -79,6 +81,8 @@ async function dentroDoPrazo<T>(promessa: Promise<T>, ms: number): Promise<T | n
  *  • com a ligação: baixa a mídia, a IA da empresa (Anthropic) lê e, se ela não ler (sem acesso, prazo, resposta cortada), o
  *    Graph lê no que sobrar do prazo total (V106). Nenhum dos dois: "não consegui ver a foto";
  *  • boleto ou nota: vai aos documentos (que leem e lançam como sempre); se eles não estiverem ligados, vira pergunta;
+ *  • com o leitor de documentos ligado, o papel da loja é com o `MisterLeitorService`: ele lê e responde com o cartão. O PDF comprido vai
+ *    a ele antes da leitura geral, que sairia cara; e a conta de luz, água ou gás, depois dos documentos;
  *  • o resto: vira a pergunta (o que a foto mostra + a legenda), que a entrada põe na fila do agente.
  * A foto não fica guardada em lugar nenhum. Nunca lança: a falha fica no registro, com o motivo e sem o conteúdo (V11).
  */
@@ -104,6 +108,8 @@ export class MisterMidiaService implements OnModuleInit {
     @Optional() private readonly agentes?: AgentesService,
     // Vencimentos, fase V2: o papel da loja pela foto (a proposta de guardar). Sem ele, a foto segue como foto comum.
     @Optional() private readonly papeis?: MisterVencimentosService,
+    // O leitor de documentos (fase LD3). Sem ele, ou desligado, o papel segue pelo caminho da fase V2.
+    @Optional() private readonly leitor?: MisterLeitorService,
   ) {}
 
   /** A foto chega pela entrada do WhatsApp, que mora no módulo de baixo. */
@@ -204,6 +210,9 @@ export class MisterMidiaService implements OnModuleInit {
     if (midia.tipo === 'audio') return this.ouvir(quem, midia, wamid);
     // Figurinha, planilha: não é com a mídia.
     if (!tipoAceito(midia.mime, MIMES_DO_MISTER_NA_IA) && midia.tipo !== 'imagem') return null;
+    // A hora em que a foto chegou, antes de baixar: é a ordem das páginas de um papel.
+    const em = new Date();
+    const leitor = this.leitor?.ligado() ? this.leitor : null;
     try {
       const lig = await this.graph.ligacaoParaFoto(quem.tenantId);
       if (!lig) return 'sem_graph';
@@ -211,6 +220,9 @@ export class MisterMidiaService implements OnModuleInit {
       if (await this.agentes?.parado(AGENTE_DAS_FOTOS, quem)) return 'parada';
       const arquivo = await this.numero.baixarMidia(midia.id);
       const mime = tipoAceito(arquivo?.mime ?? midia.mime, MIMES_DO_MISTER_NA_IA);
+      const foto: FotoDoPapel | null = arquivo?.buffer?.length ? { id: midia.id, buffer: arquivo.buffer, em, legenda: midia.legenda ?? null, encaminhada: midia.encaminhada === true } : null;
+      const comprido = foto && leitor ? await leitor.antesDeLer(quem, foto) : null;
+      if (comprido) return this.oQueOLeitorFez(comprido, midia);
       if (!arquivo?.buffer?.length || arquivo.buffer.length > MAX_BYTES_DA_MIDIA || !mime) {
         this.logger.log(`foto do Mister não lida (${arquivo?.buffer?.length ? `${arquivo.buffer.length} bytes, ${String(arquivo?.mime ?? midia.mime).slice(0, 40)}` : 'não baixou'})`);
         await this.falar(quem.telefone, TEXTOS_DA_MIDIA.naoViu);
@@ -233,7 +245,7 @@ export class MisterMidiaService implements OnModuleInit {
           lig,
           { buffer: arquivo.buffer, mime, mensagemId: wamid ?? undefined },
           Math.min(this.prazos.graphMs, fim - Date.now()),
-          (dados) => oQueOGraphViu(dados, contasConferidasLigada()),
+          (dados) => oQueOGraphViu(dados, contasConferidasLigada(), !!leitor),
           { mimes: MIMES_DO_MISTER_NO_GRAPH, prefixoDaChave: PREFIXO_DA_CHAVE_DO_MISTER },
         );
       }
@@ -245,12 +257,18 @@ export class MisterMidiaService implements OnModuleInit {
       if (await this.agentes?.parado(AGENTE_DAS_FOTOS, quem)) return 'parada';
       // VD-9: o papel de saúde nunca entra — a leitura para aí, a pergunta não nasce e a foto não fica guardada.
       if (visto.saude) {
+        if (leitor) return await leitor.responderSaude(quem);
         await this.falar(quem.telefone, FRASES_DO_PAPEL_DE_SAUDE.conversa);
         return 'tratada';
       }
+      const deConsumo = !!leitor && ehDeConsumo(visto);
+      if (leitor && !visto.financeiro && (visto.papel || deConsumo)) {
+        const r = await leitor.daFoto(quem, foto!);
+        if (r) return this.oQueOLeitorFez(r, midia);
+      }
       // Vencimentos (fase V2): o papel da loja com validade — os campos lidos viram a PROPOSTA de guardar (nada se grava antes
       // do "Guardar"), e a nota do que foi lido vai à IA como dado.
-      const doPapel = visto.papel && !visto.financeiro && this.papeis ? await this.papeis.daFoto(quem, arquivo.buffer, midia.id) : null;
+      const doPapel = visto.papel && !visto.financeiro && this.papeis && !leitor ? await this.papeis.daFoto(quem, arquivo.buffer, midia.id) : null;
       if (doPapel && 'saude' in doPapel) {
         await this.falar(quem.telefone, FRASES_DO_PAPEL_DE_SAUDE.conversa);
         return 'tratada';
@@ -258,7 +276,12 @@ export class MisterMidiaService implements OnModuleInit {
       // VD-2: o papel reservado (contrato, seguro, auto, sócio) que o gerente fotografou não leva o texto dele à conversa.
       if (doPapel?.reservado) visto = { ...visto, resumo: 'um papel que fica com o presidente', descricao: 'papel reservado ao presidente e ao C&O (nada foi copiado)', transcricao: undefined };
       const notaDaLista = doPapel ? doPapel.nota : await this.notaDaLista(quem, arquivo.buffer, mime, visto, midia.legenda);
-      return { pergunta: perguntaComFoto(visto, midia.legenda, via, notaDaLista, midia.encaminhada === true), documento: visto.financeiro };
+      return {
+        pergunta: perguntaComFoto(visto, midia.legenda, via, notaDaLista, midia.encaminhada === true),
+        documento: visto.financeiro,
+        // A conta de luz, água ou gás: os documentos lançam primeiro, e o consumo do mês sai daqui.
+        ...(leitor && deConsumo && visto.financeiro ? { depois: (tratada: boolean) => this.aContaDeConsumo(leitor, quem, foto!, midia, tratada) } : {}),
+      };
     } catch (e: any) {
       if (e instanceof FalhaDaIa && e.motivo === 'agente_parado') return 'parada';
       const motivo = e instanceof FalhaDaIa ? `IA: ${e.motivo}` : String(e?.code ?? e?.name ?? e?.message ?? e).slice(0, 120);
@@ -266,6 +289,22 @@ export class MisterMidiaService implements OnModuleInit {
       await this.falar(quem.telefone, TEXTOS_DA_MIDIA.naoViu);
       return 'tratada';
     }
+  }
+
+  /** O leitor de papéis já respondeu à foto. Se a pessoa escreveu mais alguma coisa junto, ela vai à IA, sem o texto do papel. */
+  private oQueOLeitorFez(r: NonNullable<RespostaDoLeitor>, midia: MidiaDoMister): ResultadoDaMidia {
+    return r === 'tratada' ? 'respondida' : { pergunta: perguntaComFoto(r.visto, midia.legenda, 'ia', r.nota, midia.encaminhada === true), documento: false };
+  }
+
+  /** A conta de consumo depois dos documentos: `true` = nada mais a responder; o texto = o que perguntar; `false` = segue como foto. */
+  private async aContaDeConsumo(leitor: MisterLeitorService, quem: QuemMandou, foto: FotoDoPapel, midia: MidiaDoMister, tratada: boolean): Promise<boolean | string> {
+    if (tratada) {
+      await leitor.oConsumoDaConta(quem, foto);
+      return true;
+    }
+    const r = await leitor.daFoto(quem, foto);
+    const feito = r ? this.oQueOLeitorFez(r, midia) : null;
+    return feito && typeof feito === 'object' ? feito.pergunta : feito === 'respondida';
   }
 
   /**
@@ -368,7 +407,7 @@ export class MisterMidiaService implements OnModuleInit {
         unidadeId,
         modelo: this.modelo(),
         maxTokens: MAX_TOKENS_DA_FOTO,
-        system: instrucoesDaFotoDoMister(comContas),
+        system: instrucoesDaFotoDoMister(comContas, this.leitor?.ligado() === true),
         messages: [{ role: 'user', content: [bloco, { type: 'text', text: 'Descreva esta imagem no formato pedido.' }] }],
         prazoMs: resta,
       }),

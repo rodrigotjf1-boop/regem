@@ -33,6 +33,8 @@ import {
 } from './mister-acoes-vencimentos';
 import { MisterEntradaService, QuemMandou, QuemTocou } from './mister-entrada.service';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
+import { FERRAMENTA_DO_PAPEL, lerPapelNaConversa } from './mister-leitor';
+import { MisterLeitorService } from './mister-leitor.service';
 import { MisterNumeroService } from './mister-numero.service';
 import { MisterPropostasService } from './mister-propostas.service';
 
@@ -49,8 +51,8 @@ import { MisterPropostasService } from './mister-propostas.service';
 //    folga só vale com o que a PESSOA disse (V132).
 //  • Os botões do aviso do último dia seguro: "Estou resolvendo", "Já renovei" (marca "em andamento" e pede a foto — VD-3:
 //    a baixa só com o papel novo) e "Ver o papel" (o link da tela).
-//  • Com o leitor de documentos ligado (LD1), a conversa continua guardando pelo tipo e pela validade; muda só o papel
-//    reservado do gerente, que vai para a caixa do presidente (LD-5). A ficha pela conversa é da LD3.
+//  • Com o leitor de documentos ligado (LD3), a foto do papel é com o `MisterLeitorService`: ele lê, responde e guarda. A proposta é a
+//    mesma `guardar_papel`, com o papel em `lido`, e a execução dela passa por lá.
 
 /** A pessoa como o serviço da tela a vê, com a origem da conversa (a auditoria anota "whatsapp"). */
 type PessoaDoPapel = AuthUser & { porOnde: 'whatsapp' };
@@ -73,6 +75,7 @@ export class MisterVencimentosService implements OnModuleInit {
     @Optional() private readonly leitura?: VencimentoLeituraService,
     @Optional() private readonly entrada?: MisterEntradaService,
     @Optional() private readonly caixa?: CaixaDoPresidenteService,
+    @Optional() private readonly leitor?: MisterLeitorService,
   ) {}
 
   onModuleInit(): void {
@@ -230,6 +233,7 @@ export class MisterVencimentosService implements OnModuleInit {
     if (!lida) return { erro: 'Não tenho papel lido para guardar nas últimas 72 horas: peça a foto do papel.' };
     if (lida.situacao === 'feita') return { erro: 'Esse papel já foi guardado. Para outro, peça a foto dele.' };
     if (lida.situacao === 'autorizada' || lida.situacao === 'executando') return { erro: 'Esse papel está sendo guardado agora; o resultado chega na conversa.' };
+    if (lerPapelNaConversa(lida.parametros)) return { erro: `Esse papel já tem o cartão com os botões na conversa. Para mandar o cartão de novo, corrigir um campo ou dizer a loja, use ${FERRAMENTA_DO_PAPEL}.` };
     const ant = soOPapel(lida.parametros ?? {});
     // A data e a folga que já estão na proposta não são correção (a IA repetiu o que leu).
     const novaData = c.venceEm && c.venceEm !== ant.venceEm ? c.venceEm : null;
@@ -271,6 +275,7 @@ export class MisterVencimentosService implements OnModuleInit {
   /** A execução depois do toque de quem pediu: pelo serviço da tela, com o efeito conferido no banco antes do "feito". */
   async executar(p: { id: string; tenantId: string; procedimento: string; parametros: any }, e: EscopoDoMister): Promise<{ feita: boolean; texto: string }> {
     if (!this.vencimentos) return { feita: false, texto: 'os vencimentos não estão disponíveis agora. Nada foi feito.' };
+    if (p.procedimento === 'guardar_papel' && p.parametros?.lido) return this.leitor ? this.leitor.executar(p, e) : { feita: false, texto: 'a leitura de papéis não está disponível agora. Nada foi guardado.' };
     const user = this.pessoa(e);
     const unidade = e.presa ?? null;
     const par = p.parametros ?? {};
