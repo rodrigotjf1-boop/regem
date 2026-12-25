@@ -81,11 +81,11 @@ export default function DashboardPage() {
     carregar();
   }, [carregar, router]);
 
-  const dataLabel = new Date(data + 'T00:00').toLocaleDateString('pt-BR', {
-    weekday: 'long',
-    day: '2-digit',
-    month: 'long',
-  });
+  // V35: o HTML desta página nasce na montagem do app, em outro dia (ERR-1990, o mesmo de Tarefas). A data entra depois de a tela montar.
+  const [dataLabel, setDataLabel] = useState('');
+  useEffect(() => {
+    setDataLabel(new Date(data + 'T00:00').toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' }));
+  }, [data]);
 
   const atencao = tarefas.filter(
     (t: any) =>

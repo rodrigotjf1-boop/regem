@@ -22,6 +22,19 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **As medidas da cozinha: a temperatura com hora marcada, o pedido no KDS e a planilha do mês (25/12; mig 622, das duas pontas,
+  sincroniza nos dois sentidos) — depois do `.exe` 1.30.23; PEDE `.zip` E `.exe`.** Nasce desligada em toda loja (Configurações ›
+  Cozinha e alimentos): desligada, nada muda. Na nuvem vale com o deploy do merge (a mig 622 aplicada antes). No servidor da loja: o
+  `.zip` leva a parte "Cozinha" de Checklist & registros, o bloco em Tarefas, o pedido no KDS com o teclado de números e a migration;
+  o `.exe` leva o `sync-daemon` com as oito tabelas no envio (`PUSH_TABLES`). **⚠️ Sem o `.exe`, a medida anotada NO servidor da loja
+  não sobe à nuvem, e a planilha vista de fora mostra em branco o que foi medido lá: só ligar a rotina de uma loja com servidor depois
+  do `.exe`.** O que já houver na nuvem desce inteiro (`TABELAS_DESDE_ZERO`). Loja com o servidor ainda na versão antiga e a rotina
+  ligada pela nuvem: a tela e a planilha funcionam pela nuvem, e o pedido no KDS só começa com a atualização (com o servidor ligado,
+  quem pede é ele). A foto do visor é lida só na nuvem, pelo DMS Graph, na mesma franquia das fotos dos clientes; sem internet, a foto
+  fica guardada e a pessoa digita. Sem variável nova no serviço. Sem APK.
+  O procedimento de recebimento que o assistente por ramo sugere também muda, nos dois lados: os −12 °C ou menos do congelado passam a
+  ser só os da chegada, e entra o passo "Guardar logo o que é do frio: na loja, o congelado fica a -18 °C ou menos."
+
 - **A marcação que a gestão lança segue a régua do ajuste do ponto (25/12; ERR-1987) — depois do `.exe` 1.30.23; vale na nuvem com
   o deploy do merge.** Em "Incluir marcação" (Pessoas › Gerenciamento de ponto), a pessoa é a da loja em uso ou quem trabalhou nela
   naquele dia, e a loja informada é da empresa; quem bate o ponto por outra pessoa segue podendo ser de outra filial. Sem migration.
