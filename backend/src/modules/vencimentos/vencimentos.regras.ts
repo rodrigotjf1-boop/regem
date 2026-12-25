@@ -105,6 +105,8 @@ export function diaSeguro(venceEm: string | null | undefined, folga: number): st
 export function situacaoDoPapel(
   p: { situacao: string; venceEm: string | null; folgaDias: number; emAndamento: boolean },
   hoje: string,
+  // A certidão que vale só 30 dias (mig 621) começa a chegar uma semana antes, não um mês. Os papéis daqui não passam nada.
+  chegandoDias = CHEGANDO_DIAS,
 ): SituacaoDoPapel {
   if (p.situacao === 'faltando') return 'faltando';
   if (!p.venceEm) return 'em_dia';
@@ -112,7 +114,7 @@ export function situacaoDoPapel(
   if (p.venceEm < hoje) return 'vencido';
   const seguro = diaSeguro(p.venceEm, p.folgaDias)!;
   if (seguro < hoje) return 'passou';
-  if (seguro <= somarDias(hoje, CHEGANDO_DIAS)) return 'chegando';
+  if (seguro <= somarDias(hoje, chegandoDias)) return 'chegando';
   return 'em_dia';
 }
 
