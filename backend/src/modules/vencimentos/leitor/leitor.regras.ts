@@ -120,7 +120,7 @@ export interface AjustesDoLeitor {
   avisoAluguelMeses: 18 | 13;
   /** "Renovação do seguro": o primeiro aviso, em dias antes do fim. */
   avisoSeguroDias: 60 | 30;
-  /** "Consumo fora do normal": por cento a mais por dia, contra o mesmo mês do ano passado (null = não avisar). */
+  /** "Consumo fora do normal": por cento a mais por dia, contra o normal da loja, `consumo.ts` (null = não avisar). */
   consumoAcima: 15 | 25 | null;
   /** "O papel que o gerente recebe vai direto ao presidente" (LD-5). */
   gerenteManda: boolean;

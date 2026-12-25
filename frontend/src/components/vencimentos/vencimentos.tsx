@@ -172,6 +172,13 @@ export function Vencimentos() {
   }, [lerLista, situacao, categoria, loja, buscaAplicada, recarga]);
 
   const leitor = opcoes?.leitor;
+  // O aviso do papel que a gerência mandou traz o presidente direto à caixa dele: `/vencimentos?caixa=1`. Para o gerente, e com o leitor
+  // desligado, a caixa não existe.
+  const temCaixa = typeof leitor?.mandados === 'number';
+  useEffect(() => {
+    if (temCaixa && new URLSearchParams(window.location.search).get('caixa') === '1') setCaixa(true);
+  }, [temCaixa]);
+
   const recarregar = () => {
     lerLista.invalidar();
     setRecarga((n) => n + 1);

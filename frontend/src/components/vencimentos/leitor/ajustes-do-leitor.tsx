@@ -68,7 +68,7 @@ function gruposDe({ opcoes, limites }: RespostaDosAjustes): GrupoDeAjustes[] {
         {
           id: 'consumoAcima',
           rotulo: 'Consumo fora do normal',
-          ajuda: 'Luz, água e gás, por dia, contra o mesmo mês do ano passado.',
+          ajuda: 'Luz, água e gás, por dia, contra o mesmo mês do ano passado. Sem ele, contra a média dos últimos meses, com pelo menos 3.',
           palavras: 'conta',
           tipo: 'selecao',
           opcoes: opcoesDoAjuste('consumoAcima', opcoes),
