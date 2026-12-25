@@ -52,6 +52,7 @@ const FECHADAS: Record<string, string[]> = {
   sync_fila: ['modules/sync/edge-flash-sync.service.ts'],
   sync_push_lock: ['modules/sync/sync.service.ts'],
   usuario_distribuicao: [
+    'common/email-a-diretoria.ts',
     'modules/dependencias/dependencias.service.ts',
     'modules/distribuicao/distribuicao.service.ts',
     'modules/integracoes/anotaai/anotaai.service.ts',
@@ -67,7 +68,11 @@ const FECHADAS: Record<string, string[]> = {
 };
 
 /** Quem compara com OUTRA empresa sem precisar da saída: roda só no console ou em rotina, que seguem na conexão de sempre. */
-const COMPARA_FORA_DO_PEDIDO = ['modules/atendimento/desempenho-do-atendente.ts', 'modules/vigia-codigo/vigias-no-hub.service.ts'];
+const COMPARA_FORA_DO_PEDIDO = [
+  'modules/atendimento/desempenho-do-atendente.ts',
+  'modules/ponte-chat/resposta-que-nao-saiu.ts', // só a rotina de cada minuto (`AtendenteNoChatProcessor`)
+  'modules/vigia-codigo/vigias-no-hub.service.ts',
+];
 
 function arquivosDoCodigo(): { arq: string; texto: string }[] {
   const achados: { arq: string; texto: string }[] = [];

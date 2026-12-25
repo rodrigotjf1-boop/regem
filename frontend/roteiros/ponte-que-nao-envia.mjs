@@ -53,8 +53,10 @@ const PONTE = {
   chat99SemAbrir: 0,
   ultimaMensagemEm: em(-4),
 };
-const MUDO_IFOOD = { canal: 'ifood', desde: em(-95), caixa: null };
-const MUDO_99 = { canal: '99food', desde: em(-12), caixa: 'Avisos importantes da 99' };
+// O "há 12 min" da faixa conta do instante em que a página abre (a rodada inteira passa de dois minutos); o meio minuto é a folga.
+const desdeHa = (min) => new Date(Date.now() - (min + 0.5) * 60_000).toISOString();
+const mudoIfood = () => ({ canal: 'ifood', desde: desdeHa(95), caixa: null });
+const mudo99 = (caixa = 'Avisos importantes da 99') => ({ canal: '99food', desde: desdeHa(12), caixa });
 const ENTREGADOR = {
   entregador: { id: 'e1', nome: 'Caio Prado' },
   appLigado: false,
@@ -65,6 +67,18 @@ const ENTREGADOR = {
     { valor: 'outro', rotulo: 'Outro recado' },
   ],
   avisos: [],
+};
+
+// A conversa do caso como o serviço devolve (`ChatDoCasoService.conversaDaEmpresa`): a pergunta do cliente e a resposta que não saiu.
+const mensagem = (o) => ({ erro: null, motivo: null, quem: null, enviadoEm: null, roboIa: false, ...o });
+const CONVERSA = {
+  disponivel: true,
+  canal: 'ifood',
+  ponte: { ligada: true, responde: true },
+  mensagens: [
+    mensagem({ id: 'm1', direcao: 'entrada', autor: 'cliente', texto: 'Oi, cadê o meu pedido?', estado: 'recebida', em: em(-8) }),
+    mensagem({ id: 'm2', direcao: 'saida', autor: 'robo', texto: 'Ele já saiu para a entrega.', estado: 'falhou', erro: 'o resumo do pedido não abriu', em: em(-7), roboIa: true }),
+  ],
 };
 
 const NO_PC = 'no PC da ponte: ícone da ponte perto do relógio › Abrir a 99 (conta principal), e feche a janela que ficou aberta';
@@ -107,7 +121,7 @@ export default async function roteiroPonteQueNaoEnvia({ nav, base, ok, foto: arq
     const page = await ctx.newPage();
     const erros = [];
     page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
-    const ponte = { ...PONTE, ...(o.ponte ?? { mudos: [MUDO_IFOOD, MUDO_99] }) };
+    const ponte = { ...PONTE, ...(o.ponte ?? { mudos: [mudoIfood(), mudo99()] }) };
     const entregador = { ...ENTREGADOR, ...(o.entregador ?? {}) };
     await page.route('**/socket.io/**', (r) => r.abort());
     await page.route('**/api/v1/**', async (route) => {
@@ -119,7 +133,7 @@ export default async function roteiroPonteQueNaoEnvia({ nav, base, ok, foto: arq
         avisos.push(JSON.parse(req.postData() || '{}'));
         return responder(route, { ok: true, appLigado: entregador.appLigado });
       }
-      if (p === '/atendimento/c-chat/chat') return responder(route, { mensagens: [], podeResponder: true });
+      if (p === '/atendimento/c-chat/chat') return responder(route, CONVERSA);
       if (p === '/atendimento/conversas-agora') return responder(route, { conversas: [], roboResponde: false });
       return responder(route, {});
     });
@@ -157,7 +171,7 @@ export default async function roteiroPonteQueNaoEnvia({ nav, base, ok, foto: arq
   // O canal sem PC respondendo: a causa é essa, e a faixa dele já diz o que fazer — a de "não está enviando" fica só com o outro.
   {
     const { ctx, page, mudo } = await abrir(1280, 900, {
-      ponte: { canais: { ifood: { responde: null, reservas: [], lendo: [] }, '99food': PONTE.canais['99food'] }, mudos: [MUDO_IFOOD, MUDO_99] },
+      ponte: { canais: { ifood: { responde: null, reservas: [], lendo: [] }, '99food': PONTE.canais['99food'] }, mudos: [mudoIfood(), mudo99()] },
     });
     await page.locator('[data-ponte="sem-sinal"]').waitFor({ timeout: 15000 });
     ok((await mudo('ifood').count()) === 0 && (await mudo('99food').count()) === 1, 'sem PC respondendo no iFood: só a faixa "sem sinal" dele, e a da 99 que não envia');
@@ -172,7 +186,7 @@ export default async function roteiroPonteQueNaoEnvia({ nav, base, ok, foto: arq
   }
   // A janela da 99 sem o nome dela: a frase sem os parênteses.
   {
-    const { ctx, mudo } = await abrir(1280, 900, { ponte: { mudos: [{ ...MUDO_99, caixa: '' }] } });
+    const { ctx, mudo } = await abrir(1280, 900, { ponte: { mudos: [mudo99('')] } });
     await mudo('99food').waitFor({ timeout: 15000 });
     const dito = limpo(await mudo('99food').innerText());
     ok(dito.endsWith(`Há uma janela da 99 aberta na frente do chat. Para voltar, ${NO_PC}.`), `a janela sem nome: a frase sem os parênteses (${umaLinha(dito, 400)})`);

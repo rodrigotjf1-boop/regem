@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { foraDaEmpresa } from '../db/pool-com-empresa';
 import { enviarEmail } from './mailer';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -25,7 +26,10 @@ export async function emailADiretoria(db: any, e: EmailPronto, enviar: typeof en
   if (!process.env.RESEND_API_KEY?.trim()) return 'sem_chave';
   let destinos: string[];
   try {
-    const r = await db.execute(sql`select email from usuario_distribuicao where ativo = true and perfil = 'diretoria' and email is not null order by email`);
+    // Quem recebe é da distribuição, nunca de uma loja: a leitura sai da empresa do pedido, se houver uma (mig 615).
+    const r: any = await foraDaEmpresa(db, db, (c: any) =>
+      c.execute(sql`select email from usuario_distribuicao where ativo = true and perfil = 'diretoria' and email is not null order by email`),
+    );
     destinos = ((r?.rows ?? r ?? []) as any[]).map((x) => String(x.email));
   } catch {
     return 'falhou';
