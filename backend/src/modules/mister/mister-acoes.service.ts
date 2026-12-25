@@ -1102,7 +1102,7 @@ export class MisterAcoesService implements OnModuleInit {
       }
       const alvo = doDia.find((m) => m.id === x.marcacaoAlvo);
       if (!alvo || alvo.desconsiderada) return { feita: false, texto: TEXTOS_DAS_ACOES.pontoMudou };
-      await ponto.criarAjuste(p.tenantId, quem, e.nivel, { colaboradorId: x.colaboradorAlvo, data: x.dia, tipo: 'desconsideracao', marcacaoId: x.marcacaoAlvo, justificativa: `${x.motivo} (pelo Mister)` });
+      await ponto.criarAjuste(p.tenantId, quem, e.nivel, { colaboradorId: x.colaboradorAlvo, data: x.dia, tipo: 'desconsideracao', marcacaoId: x.marcacaoAlvo, justificativa: `${x.motivo} (pelo Mister)` }, p.unidadeId);
       const [a] = linhas(await this.db.execute(sql`select 1 as ok from ponto_ajuste where tenant_id = ${p.tenantId}::uuid and marcacao_id = ${x.marcacaoAlvo}::uuid and tipo = 'desconsideracao' limit 1`));
       if (!a) return { feita: false, texto: 'o ajuste não apareceu no ponto. Confira em Pessoas › Gerenciamento de ponto.' };
       return { feita: true, texto: `Desconsiderei a ${nome} de ${x.nomeDaPessoa} de ${quando}. Ela continua no registro do ponto; só deixou de contar no espelho.` };

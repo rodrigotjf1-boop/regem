@@ -90,10 +90,10 @@ describe('ponto/afastamentos e ponto/ajuste — as rotas de verdade', () => {
   const token = (cat: string, permissoes: any = {}) =>
     jwt.sign({ sub: randomUUID(), tenant: randomUUID(), cat, perm: { ...perfilPadrao(cat).permissoes, ...permissoes }, uni: cat === 'presidente' ? undefined : LOJA, nome: `Pessoa ${cat}` });
   const tokenDoSuporte = () => jwt.sign({ sub: `sup:${randomUUID()}`, tenant: randomUUID(), cat: 'suporte', sessao: randomUUID(), impBy: randomUUID(), nome: 'Téc. Lima' });
-  const chamar = async (metodo: 'GET' | 'POST', caminho: string, quem: string | null, corpo?: unknown, onde = base) => {
+  const chamar = async (metodo: 'GET' | 'POST', caminho: string, quem: string | null, corpo?: unknown, onde = base, cabecalho: Record<string, string> = {}) => {
     const r = await fetch(`${onde}/api/v1/ponto/${caminho}`, {
       method: metodo,
-      headers: { 'content-type': 'application/json', ...(quem ? { authorization: `Bearer ${quem}` } : {}) },
+      headers: { 'content-type': 'application/json', ...(quem ? { authorization: `Bearer ${quem}` } : {}), ...cabecalho },
       ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }),
     });
     return { status: r.status, corpo: (await r.json()) as any };
@@ -116,6 +116,29 @@ describe('ponto/afastamentos e ponto/ajuste — as rotas de verdade', () => {
       expect(r).toMatchObject({ status: 201, corpo: { id: 'gravado' } });
       expect(ajustes).toHaveLength(1);
       expect({ ...ajustes[0][3] }).toEqual(ajuste);
+    });
+
+    it('com o ajuste vão quem fez e a loja em uso: a que o presidente escolheu, nenhuma em "Todas", e a do gerente, com qualquer cabeçalho', async () => {
+      const escolhida = randomUUID();
+      const casos: [string, Record<string, string>, string | null][] = [
+        [token('presidente'), {}, null],
+        [token('presidente'), { 'x-unidade-id': 'todas' }, null],
+        [token('presidente'), { 'x-unidade-id': escolhida }, escolhida],
+        [token('gerente'), { 'x-unidade-id': escolhida }, LOJA],
+      ];
+      for (const [quem, cabecalho] of casos) expect((await chamar('POST', 'ajuste', quem, ajuste, base, cabecalho)).status).toBe(201);
+      expect(ajustes.map(([empresa, autor, perfil, , loja]) => [empresa, autor, perfil, loja])).toEqual(
+        casos.map(([quem, , loja]) => {
+          const { tenant, sub, cat } = jwt.decode(quem) as any;
+          return [tenant, sub, cat, loja];
+        }),
+      );
+    });
+
+    it('o técnico da DMS com o acesso total ajusta sem o id de colaborador, que ele não tem', async () => {
+      acessoTotal = true;
+      expect((await chamar('POST', 'ajuste', tokenDoSuporte(), ajuste)).status).toBe(201);
+      expect(ajustes[0].slice(1, 3)).toEqual([null, 'suporte']);
     });
   });
 

@@ -14,6 +14,7 @@ import {
 import { MarcarPontoDto } from './dto/marcar-ponto.dto';
 import { IncluirMarcacaoDto } from './dto/incluir-marcacao.dto';
 import { CriarAjusteDto } from './dto/criar-ajuste.dto';
+import { exigirAlcanceDoAjuste } from './alcance-do-ajuste';
 import { sqlUnidade } from '../../common/filtro-unidade';
 import { dataNoFuso, somarDias } from '../../common/data';
 import { FUSO_SQL, noPeriodoDeDias } from '../../common/fuso-sql';
@@ -391,12 +392,15 @@ export class PontoService {
     return comp;
   }
 
+  /** `atorId` nulo: quem ajustou foi o suporte da DMS (`idDoAutor`). `atual` é a loja em uso, e decide de quem se ajusta o ponto. */
   async criarAjuste(
     tenantId: string,
-    atorId: string,
+    atorId: string | null,
     atorPerfil: string,
     dto: CriarAjusteDto,
+    atual: string | null = null,
   ) {
+    await exigirAlcanceDoAjuste(this.db, tenantId, atual, dto);
     const [row] = await this.db
       .insert(pontoAjuste)
       .values({
