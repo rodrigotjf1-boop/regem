@@ -5,9 +5,23 @@ login de verdade), tocam na tela como a pessoa tocaria e conferem o resultado. T
 (320 a 1920), com a gaveta e cada diálogo abertos: nenhuma barra de rolagem horizontal, nada cortado, nada fora da janela
 e toque grande o bastante.
 
-**Não rodam no CI** (para não gastar a cota do GitHub Actions): rodam no PC, antes do PR que mexe nessas telas.
+Rodam antes do PR que mexe nessas telas, no PC ou **no GitHub, a pedido** (nunca a cada envio).
 
-## Rodar
+## No GitHub
+
+O workflow `.github/workflows/roteiros.yml` monta o app uma vez e roda a lista em até oito partes ao mesmo tempo, sem ocupar
+o PC. O repositório é público, então a máquina padrão do GitHub não gasta cota.
+
+```sh
+gh workflow run roteiros.yml --ref <ramo>                         # todos, nas 16 larguras
+gh workflow run roteiros.yml --ref <ramo> -f roteiros="kds tv"    # só esses
+gh workflow run roteiros.yml --ref <ramo> -f rapido=true          # 5 larguras em vez de 16
+```
+
+O quadro de cada parte sai no resumo da rodada; as fotos e o detalhe ficam 3 dias nos artefatos (`fotos-1`, `fotos-2`…).
+Lá o Chrome é o do Linux: a letra é a mesma (a do app), e só o desenho dos emojis muda.
+
+## No PC
 
 Dentro de `frontend/`:
 
@@ -18,6 +32,7 @@ npm run roteiros                 # todos
 npm run roteiros -- kds tv       # só esses
 npm run roteiros -- --rapido     # 5 larguras em vez de 16
 npm run roteiros -- --tudo       # mostra também cada conferência que passou
+npm run roteiros -- --parte=2/8  # a fatia 2 de 8 da lista
 ```
 
 O comando sobe o `next start` numa porta livre, roda, para o servidor e mostra um quadro com as conferências e as falhas
@@ -26,6 +41,9 @@ de cada roteiro. Sai com código 1 se algo falhou. O detalhe fica em `roteiros/u
 
 - Sem o Chrome: usa o Edge. Outro navegador: `ROTEIRO_CHROME=<caminho do executável>`.
 - Contra um app que já está no ar: `npm run roteiros -- --base=http://localhost:3000` (não sobe outro).
+- Roteiro que abre como presidente e responde a lista de lojas (`/unidades`): `comALojaEscolhida(ctx)`, de `comum.mjs`, logo
+  depois do `newContext`. No primeiro acesso sem loja escolhida, o app grava a matriz e recarrega a página uma vez, e o toque
+  dado antes disso se perde — na máquina do GitHub, mais lenta, isso aparece.
 
 ## Os roteiros
 

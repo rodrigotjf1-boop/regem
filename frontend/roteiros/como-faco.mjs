@@ -6,7 +6,7 @@
 // só confere. O assunto do guia (`mister-guia-de-uso.ts`) diz em `imagem` o que cada número marca.
 //
 // Fora daqui por enquanto: "Relatórios de vendas" (cai com a resposta genérica — as 11 abas leem formatos próprios).
-import { fotoDoComoFaco, responder, tokenFalso, umaLinha } from './comum.mjs';
+import { comALojaEscolhida, fotoDoComoFaco, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const TUDO = { ver: true, criar: true, editar: true, excluir: true };
 // O azulejo do mapa simulado (1×1 transparente), o mesmo do roteiro da área de entrega.
@@ -1000,6 +1000,7 @@ export default async function roteiroComoFaco({ nav, base, ok, foto }) {
   for (const t of TELAS) {
     const ctx = await nav.newContext({ viewport: { width: 1280, height: 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo' });
     await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), TOKEN);
+    await comALojaEscolhida(ctx);
     const page = await ctx.newPage();
     const erros = [];
     page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
