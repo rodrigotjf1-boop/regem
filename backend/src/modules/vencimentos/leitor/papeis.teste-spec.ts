@@ -1,4 +1,5 @@
 import { deflateSync } from 'node:zlib';
+import { conferirNoArquivo, juntarASegunda, lerAFicha, lerASegunda, type CampoLido } from './ficha';
 
 // Os papéis das specs do leitor: um escritor de PDF pequeno (as formas em que os PDFs de verdade guardam o texto) e os papéis do
 // protótipo `mockups/regem-leitor-de-documentos.html`. Tudo inventado: nenhuma loja, empresa ou pessoa de verdade.
@@ -268,3 +269,9 @@ export const CONVENCAO: PapelDeTeste = {
 export const PAPEIS = { AUTO, ALUGUEL, SEGURO, LUZ, PRAGAS, CONVENCAO };
 /** O dia de "hoje" do protótipo. */
 export const HOJE_DO_PROTOTIPO = '2026-12-23';
+
+/** A ficha do papel como a leitura a entrega, com a data já lida duas vezes. */
+export function fichaDe(p: PapelDeTeste, hoje = HOJE_DO_PROTOTIPO): CampoLido[] {
+  const primeira = conferirNoArquivo(p.tipo, lerAFicha(JSON.stringify(p.ficha), p.tipo, hoje)!, { pdf: null, paginas: p.paginas.map((_, i) => i + 1) });
+  return juntarASegunda(p.tipo, primeira, lerASegunda(JSON.stringify(p.segunda), p.tipo, Object.keys(p.segunda), hoje)).campos;
+}

@@ -1,16 +1,11 @@
 import { consumoDaConta, dataQueVale, datasDoPapel, mudancaPorDia, proximaDoPapel, somarDiasUteis, type DataDoPapel } from './contas';
-import { campoPronto, conferirNoArquivo, juntarASegunda, lerAFicha, lerASegunda, type CampoLido, type Partes } from './ficha';
+import { campoPronto, type CampoLido, type Partes } from './ficha';
 import { informacoesDoComprovante, paraConferir, type OQueALojaTem } from './para-conferir';
-import { ALUGUEL, AUTO, CONVENCAO, HOJE_DO_PROTOTIPO as HOJE, LUZ, PRAGAS, SEGURO, type PapelDeTeste } from './papeis.teste-spec';
+import { ALUGUEL, AUTO, CONVENCAO, HOJE_DO_PROTOTIPO as HOJE, LUZ, PRAGAS, SEGURO, fichaDe, type PapelDeTeste } from './papeis.teste-spec';
 
 // As contas do papel (LD-3, LD-4 e LD-6) e o que conferir: cada data do protótipo com a conta ao lado, as viradas de mês, de ano e
 // de ano bissexto, e as linhas de "Para conferir" por regra fixa. Os papéis são os do protótipo, inventados.
 
-/** A ficha do papel como a leitura a entrega. */
-function fichaDe(p: PapelDeTeste): CampoLido[] {
-  const primeira = conferirNoArquivo(p.tipo, lerAFicha(JSON.stringify(p.ficha), p.tipo, HOJE)!, { pdf: null, paginas: p.paginas.map((_, i) => i + 1) });
-  return juntarASegunda(p.tipo, primeira, lerASegunda(JSON.stringify(p.segunda), p.tipo, Object.keys(p.segunda), HOJE)).campos;
-}
 /** Um campo escrito na página 2, com estas partes (as que faltam são vazias). */
 const campo = (tipo: string, chave: string, partes: Partes, mais: Partial<CampoLido> = {}): CampoLido =>
   campoPronto(tipo, chave, partes, { pagina: 2, clausula: null, trecho: null, duasVezes: true, origem: 'papel', noArquivo: null, ...mais })!;
