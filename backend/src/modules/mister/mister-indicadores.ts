@@ -1,3 +1,4 @@
+import { contasConferidasLigada } from '../../common/contas-conferidas';
 import { somarDias } from '../../common/data';
 import { linhaEntra, type CanalDaFicha } from '../../common/embalagem-da-ficha';
 import { custoDaLinhaDaFicha } from '../../common/regras-negocio';
@@ -37,6 +38,11 @@ export const ONDE_CRIAR_FICHA = 'Estoque › aba "Fichas técnicas", botão "Nov
 export const ONDE_PRECO_DE_CUSTO = 'Cadastros › Cardápio, no produto, em "Override manual (avançado)" do custo';
 export const ONDE_CONTAS_A_RECEBER = 'Financeiro › Contas a pagar, no filtro "A receber"';
 export const ONDE_LANCAR_CONTA = 'Financeiro › Contas a pagar, em "Nova conta" (Tipo "A pagar" ou "A receber"), botão "Cadastrar conta"';
+// Com as contas conferidas ligadas (`CONTAS_CONFERIDAS`), a de pagar entra pelo boleto ou à mão, e o formulário fica só com a de receber.
+export const ONDE_LANCAR_A_PAGAR = 'Financeiro › Contas a pagar, em "Enviar boleto" ou "Lançar à mão"';
+export const ONDE_LANCAR_A_RECEBER = 'Financeiro › Contas a pagar, no filtro "A receber", em "Nova conta a receber", botão "Cadastrar conta"';
+export const ondeLancarConta = (tipo: 'pagar' | 'receber'): string =>
+  !contasConferidasLigada() ? ONDE_LANCAR_CONTA : tipo === 'pagar' ? ONDE_LANCAR_A_PAGAR : ONDE_LANCAR_A_RECEBER;
 export const ONDE_CAMPANHAS = 'Delivery › Marketing, aba "Campanhas"';
 
 const reais = (centavos: number): number => Math.round(centavos) / 100;
@@ -425,7 +431,7 @@ export interface LeituraDoReceber {
 export function indicadorDeInadimplencia(l: LeituraDoReceber, hoje: string, verValores: boolean): Record<string, unknown> {
   const ondeVer = `Os nomes ficam em ${ONDE_CONTAS_A_RECEBER}. Dado de cliente não sai por aqui.`;
   if (!l.abertas)
-    return { semDados: true, contasEmAberto: 0, oQueFalta: [`Não há conta a receber em aberto lançada: não dá para medir a inadimplência. Para lançar: ${ONDE_LANCAR_CONTA}.`], ondeVer };
+    return { semDados: true, contasEmAberto: 0, oQueFalta: [`Não há conta a receber em aberto lançada: não dá para medir a inadimplência. Para lançar: ${ondeLancarConta('receber')}.`], ondeVer };
   return {
     contasEmAberto: l.abertas,
     contasVencidas: l.vencidas,
@@ -448,7 +454,7 @@ export interface LeituraDoPrazo {
 
 export function indicadorDePrazo(atual: LeituraDoPrazo, anterior: (LeituraDoPrazo & { rotulo: string }) | null): Record<string, unknown> {
   if (!atual.titulos || atual.mediaDias === null)
-    return { semDados: true, titulosPagos: 0, oQueFalta: [`Não há conta a pagar paga neste período: não dá para medir o prazo. Para lançar: ${ONDE_LANCAR_CONTA}.`] };
+    return { semDados: true, titulosPagos: 0, oQueFalta: [`Não há conta a pagar paga neste período: não dá para medir o prazo. Para lançar: ${ondeLancarConta('pagar')}.`] };
   const pouco = atual.titulos < MINIMO_DE_TITULOS_PAGOS;
   const comparavel = !pouco && !!anterior && anterior.titulos >= MINIMO_DE_TITULOS_PAGOS && anterior.mediaDias !== null;
   return {
@@ -521,8 +527,8 @@ export function indicadorDeCaixa(o: EntradaDoCaixa): Record<string, unknown> {
     const c = semAcentoMinusculo(x.categoria).replace(/[_-]+/g, ' ');
     return x.centavos > 0 && !SAIDAS_QUE_NAO_SAO_DESPESA.has(c) && !CATEGORIA_DE_FOLHA.test(c) && c !== 'pagamento entregador';
   });
-  if (s.despesasCentavos <= 0 && !s.folhaLancadaCentavos) oQueFalta.push(`Nenhuma saída de despesa lançada em ${o.mes.nome}. Para lançar: ${ONDE_LANCAR_CONTA}.`);
-  else if (!temContaDaLoja) oQueFalta.push(`Em ${o.mes.nome} só há entregador ou folha lançados: fornecedor, aluguel e as outras contas não estão no Regem, e a conta diria mais dias do que o saldo aguenta. Para lançar: ${ONDE_LANCAR_CONTA}.`);
+  if (s.despesasCentavos <= 0 && !s.folhaLancadaCentavos) oQueFalta.push(`Nenhuma saída de despesa lançada em ${o.mes.nome}. Para lançar: ${ondeLancarConta('pagar')}.`);
+  else if (!temContaDaLoja) oQueFalta.push(`Em ${o.mes.nome} só há entregador ou folha lançados: fornecedor, aluguel e as outras contas não estão no Regem, e a conta diria mais dias do que o saldo aguenta. Para lançar: ${ondeLancarConta('pagar')}.`);
 
   // A folha informada vale no lugar da folha lançada: as duas juntas contariam o mesmo dinheiro duas vezes.
   const folha = o.folha ? o.folha.centavos : null;

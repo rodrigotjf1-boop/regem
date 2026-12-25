@@ -42,6 +42,7 @@ export const CLOUD_ONLY_MODULES = [
   'GraphModule', // o DMS Graph: a ligação da empresa (segredo cifrado) e a leitura da foto do cliente (tabelas só-nuvem, mig 450)
   'PulsoModule', // a base de eventos e o clima: só a nuvem lê o Pulso (tabelas só-nuvem, mig 470)
   'BancoRepassesModule', // Financeiro › Banco e repasses: o extrato do banco, só do presidente (tabelas só-nuvem, mig 499)
+  'ContasAPagarModule', // Financeiro › Contas a pagar com a conferência de quem recebe, e como cada fornecedor recebe (tabelas só-nuvem, mig 613)
   'TempoEstimadoModule', // o tempo estimado automático: a rotina que mede cada loja em modo sombra (tabelas só-nuvem, mig 560)
   'CardapioPapelModule', // o cardápio de papel: a folha da mesa, a lista da porta e o texto da gráfica de braile (tabela só-nuvem, mig 616)
   'RelatoDaTelaModule', // os relatos da política de segurança da tela: só a contagem do que sairia dela (tabela só-nuvem, mig 587)

@@ -51,6 +51,9 @@ export const AVISOS_OBRIGATORIOS = [
   'certificado',
   'chave_ia',
   'vencimento_da_lei',
+  // Contas a pagar (C3; CB-7 e CB-10).
+  'conta_aviso_de_corte',
+  'conta_fornecedor_mudou',
   'nota_compra_dia_seguro',
 ] as const;
 export const ehAvisoObrigatorio = (tipo: unknown): boolean => (AVISOS_OBRIGATORIOS as readonly string[]).includes(String(tipo));

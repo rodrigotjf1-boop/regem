@@ -200,6 +200,12 @@ const normal = (t: unknown): string => String(t ?? '').normalize('NFD').replace(
 const textoDe = (v: unknown): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
 /** Boleto ou nota fiscal: o que o Mister já lê e lança pelos documentos (M3a e M3b). */
 const DE_FINANCEIRO = /\b(boleto|ficha de compensacao|nota fiscal|danfe|nf-?e|duplicata)\b/;
+/**
+ * Contas a pagar conferidas (C3): a conta de consumo, a guia, o aviso de corte e o comprovante também vão aos documentos, onde
+ * alguém confere quem recebe. Só com a chave ligada: sem ela, a leitura é a de sempre.
+ */
+const DE_CONTAS =
+  /\b((conta|fatura) de (luz|energia|agua|esgoto|gas|internet|telefone|telefonia|consumo)|aviso de (corte|suspensao|debito)|guia de (recolhimento|arrecadacao|pagamento)|darf|documento de arrecadacao|comprovante de (pagamento|transferencia|pix)|comprovante (do )?pix)\b/;
 const DESCRICAO_MAX = 5000;
 const DESCRICAO_COM_LISTA_MAX = 1200;
 const RESUMO_MAX = 160;
@@ -229,7 +235,7 @@ function primeiraFrase(t: string, max: number): string {
  * de uma nota): é o que a pessoa quer que o Mister leia. Nunca o dado pessoal (`semDadoPessoal`: e-mail e sequência de 9
  * dígitos ou mais — telefone, CPF, CNPJ, conta, a linha digitável).
  */
-export function oQueOGraphViu(dados: unknown): OQueViu | null {
+export function oQueOGraphViu(dados: unknown, comContas = false): OQueViu | null {
   if (!dados || typeof dados !== 'object' || Array.isArray(dados)) return null;
   const d = dados as Record<string, unknown>;
   if (!Array.isArray(d.resultados)) return null;
@@ -243,7 +249,7 @@ export function oQueOGraphViu(dados: unknown): OQueViu | null {
   const todasAsLinhas: string[] = [];
   for (const doc of docs.slice(0, 3)) {
     const capa = [textoDe(doc.tipo), textoDe(doc.titulo)].filter(Boolean).join(' · ');
-    if (DE_FINANCEIRO.test(normal(capa))) financeiro = true;
+    if (DE_FINANCEIRO.test(normal(capa)) || (comContas && DE_CONTAS.test(normal(capa)))) financeiro = true;
     else if (DE_PAPEL_DA_LOJA.test(normal(capa))) papel = true;
     const secoes = (Array.isArray(doc.secoes) ? (doc.secoes as unknown[]) : [])
       .map((s) => (s && typeof s === 'object' ? textoDe((s as Record<string, unknown>).texto) : ''))
@@ -269,13 +275,20 @@ export function oQueOGraphViu(dados: unknown): OQueViu | null {
   };
 }
 
-/** As instruções da leitura de reserva (a IA da empresa). O formato é fixo: o código lê as três linhas. */
-export function instrucoesDaFotoDoMister(): string {
+/**
+ * As instruções da leitura de reserva (a IA da empresa). O formato é fixo: o código lê as três linhas. `comContas`: a conta de
+ * consumo, a guia, o aviso de corte e o comprovante também têm nome (as contas a pagar conferidas, C3).
+ */
+export function instrucoesDaFotoDoMister(comContas = false): string {
+  const TIPOS = comContas ? 'boleto | nota | comprovante | papel | saude | outro' : 'boleto | nota | papel | saude | outro';
+  const DE_PAGAR = comContas
+    ? 'boleto bancário, conta de luz, água, gás, internet ou telefone, guia de imposto ou taxa e aviso de corte = boleto; comprovante de um pagamento, uma transferência ou um Pix JÁ feito = comprovante'
+    : 'boleto bancário = boleto';
   return [
     'Você descreve fotos e arquivos para o Mister, o administrador virtual de um restaurante. Quem mandou é o dono ou o gerente.',
     'Responda SÓ neste formato, em português, sem nada antes nem depois:',
     'RESUMO: <uma frase curta: o que é a imagem e o que ela mostra>',
-    'TIPO: boleto | nota | papel | saude | outro   (boleto bancário = boleto; nota fiscal de fornecedor = nota; documento da loja com validade — alvará, licença, AVCB dos bombeiros, certificado de dedetização, de limpeza da caixa-d\'água ou de recarga de extintores, apólice, contrato — = papel; exame, atestado, ASO, receita ou qualquer papel de saúde de uma pessoa = saude; o resto = outro)',
+    `TIPO: ${TIPOS}   (${DE_PAGAR}; nota fiscal de fornecedor = nota; documento da loja com validade — alvará, licença, AVCB dos bombeiros, certificado de dedetização, de limpeza da caixa-d'água ou de recarga de extintores, apólice, contrato — = papel; exame, atestado, ASO, receita ou qualquer papel de saúde de uma pessoa = saude; o resto = outro)`,
     'Se o TIPO for saude, não copie nada do papel: RESUMO: papel de saúde, e DESCRICAO vazia.',
     'DESCRICAO: <o que aparece e TODOS os textos e números legíveis, linha por linha e na ordem, sem resumir e sem inventar>',
     'Onde não der para ler com certeza, não chute: escreva [ilegível] no lugar, ou [dúvida: 2 ou 7] com as opções que você enxerga.',
@@ -285,7 +298,7 @@ export function instrucoesDaFotoDoMister(): string {
 }
 
 /** A resposta da leitura de reserva → o que a foto mostra, ou null (fora do formato). */
-export function lerOQueAIaViu(texto: unknown): OQueViu | null {
+export function lerOQueAIaViu(texto: unknown, comContas = false): OQueViu | null {
   const t = String(texto ?? '');
   const resumo = /^\s*RESUMO:\s*(.+)$/im.exec(t)?.[1]?.trim() ?? '';
   if (!resumo) return null;
@@ -294,7 +307,7 @@ export function lerOQueAIaViu(texto: unknown): OQueViu | null {
   // VD-9: o papel de saúde (pelo TIPO ou pelo resumo) para aqui — nada do texto dele segue para a conversa.
   if (/^saude\b/.test(tipo) || pareceSaude(resumo)) return { ...VISTO_DE_SAUDE };
   if (/^ilegivel\b/.test(normal(resumo))) return { resumo: 'uma imagem que não deu para ler', descricao: 'imagem ilegível', financeiro: false };
-  const financeiro = /^(boleto|nota)\b/.test(tipo);
+  const financeiro = /^(boleto|nota)\b/.test(tipo) || (comContas && /^comprovante\b/.test(tipo));
   return {
     resumo: primeiraFrase(semDadoPessoal(resumo), RESUMO_MAX),
     descricao: cortar(semDadoPessoal(desc.replace(/\s*\n\s*/g, ' / ')), DESCRICAO_MAX) || primeiraFrase(semDadoPessoal(resumo), RESUMO_MAX),

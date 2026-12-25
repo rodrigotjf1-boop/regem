@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -73,6 +73,11 @@ export function EntityForm({
 
   const regraBr = (f: FieldDef) => CAMPOS_BR[f.type as CampoBr];
 
+  // O de adicionar e o de editar ficam abertos na mesma tela, com os mesmos campos: cada formulário tem os seus identificadores,
+  // senão o rótulo de um aponta para o campo do outro.
+  const base = useId();
+  const idDe = (f: FieldDef) => `${base}-${f.name}`;
+
   function set(name: string, v: string) {
     setValues((s) => ({ ...s, [name]: v }));
     if (erroCampo[name]) setErroCampo((e) => ({ ...e, [name]: '' })); // some ao corrigir
@@ -139,11 +144,13 @@ export function EntityForm({
     <form onSubmit={submit} className="space-y-3">
       {fields.filter((f) => !f.showIf || f.showIf(values)).map((f) => (
         <div key={f.name} className="space-y-1.5">
-          <Label htmlFor={f.name}>{f.label}</Label>
+          <Label id={`${idDe(f)}-rotulo`} htmlFor={f.type === 'multiselect' ? undefined : idDe(f)}>
+            {f.label}
+          </Label>
 
           {f.type === 'image' ? (
             <ImageUpload
-              id={f.name}
+              id={idDe(f)}
               value={values[f.name] ?? ''}
               onChange={(url) => set(f.name, url)}
             />
@@ -151,7 +158,7 @@ export function EntityForm({
             <div className="flex items-center gap-2">
               <input
                 type="color"
-                id={f.name}
+                id={idDe(f)}
                 aria-label={f.label}
                 value={values[f.name] || '#94a3b8'}
                 onChange={(e) => set(f.name, e.target.value)}
@@ -162,7 +169,7 @@ export function EntityForm({
               </span>
             </div>
           ) : f.type === 'multiselect' ? (
-            <div className="flex flex-wrap gap-1.5">
+            <div role="group" aria-labelledby={`${idDe(f)}-rotulo`} className="flex flex-wrap gap-1.5">
               {(opts[f.name] ?? []).map((o) => {
                 const sel = (values[f.name] ?? '').split(',').filter(Boolean);
                 const on = sel.includes(o.value);
@@ -196,10 +203,10 @@ export function EntityForm({
           ) : f.type === 'select' ? (
             <>
               <Select
-                id={f.name}
+                id={idDe(f)}
                 value={values[f.name] ?? ''}
                 required={f.required}
-                aria-describedby={f.ajuda?.length ? `${f.name}-ajuda` : undefined}
+                aria-describedby={f.ajuda?.length ? `${idDe(f)}-ajuda` : undefined}
                 onChange={(e) => {
                   const v = e.target.value;
                   if (v === NOVO) setCriando(f.name);
@@ -248,7 +255,7 @@ export function EntityForm({
             </>
           ) : (
             <Input
-              id={f.name}
+              id={idDe(f)}
               type={regraBr(f) ? 'text' : f.type === 'text' ? 'text' : f.type}
               inputMode={regraBr(f)?.modo as any}
               value={values[f.name] ?? ''}
@@ -261,7 +268,7 @@ export function EntityForm({
                 if (msg) setErroCampo((x) => ({ ...x, [f.name]: msg }));
               }}
               aria-invalid={erroCampo[f.name] ? 'true' : undefined}
-              aria-describedby={f.ajuda?.length ? `${f.name}-ajuda` : undefined}
+              aria-describedby={f.ajuda?.length ? `${idDe(f)}-ajuda` : undefined}
               className={erroCampo[f.name] ? 'border-destructive' : undefined}
               placeholder={f.placeholder}
               required={f.required}
@@ -275,7 +282,7 @@ export function EntityForm({
             </p>
           )}
           {!!f.ajuda?.length && (
-            <div id={`${f.name}-ajuda`} className="space-y-1 text-xs text-muted-foreground">
+            <div id={`${idDe(f)}-ajuda`} className="space-y-1 text-xs text-muted-foreground">
               {f.ajuda.map((a, i) => (
                 <p key={i} className="m-0 break-words">
                   {a.titulo && <b className="block text-foreground">{a.titulo}</b>}

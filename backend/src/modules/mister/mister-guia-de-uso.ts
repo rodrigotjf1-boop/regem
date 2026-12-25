@@ -1,4 +1,5 @@
 import { CATALOGO_PERMISSOES, Permissoes } from '../../auth/permissoes';
+import { contasConferidasLigada } from '../../common/contas-conferidas';
 import { MODULOS } from '../modulo/modulo.service';
 import { semAcento } from './mister-agente.regras';
 
@@ -1636,3 +1637,37 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
     notas: ['Só o presidente vê esta tela; o gerente não recebe estes números.', 'Os módulos só mudam pelo Regem na internet. O Mister nasce desligado e se liga aqui.'],
   },
 ];
+
+/**
+ * A mesma seção com as contas conferidas ligadas (`CONTAS_CONFERIDAS`): a conta entra e se baixa de outro jeito, e os botões são
+ * outros. Sem imagem: a que existe é da tela de antes, e mostraria botões que a pessoa não acha.
+ */
+export const CONTA_A_PAGAR_CONFERIDA: SecaoDoGuia = {
+  id: 'conta-a-pagar',
+  titulo: 'Lançar uma conta a pagar (boleto, aluguel, fornecedor) e dar baixa',
+  caminho: ['Financeiro', 'Contas a pagar'],
+  rota: '/financeiro',
+  perm: 'financeiro',
+  palavras: ['contas a pagar', 'conta a pagar', 'boleto', 'pagar conta', 'pagar boleto', 'lançar conta', 'despesa', 'aluguel', 'vencimento', 'contas a receber', 'conta segurada', 'boleto falso'],
+  passos: [
+    'Mande a foto ou o PDF da conta ao Mister, no WhatsApp. Na tela, use "Enviar boleto"; para a conta sem boleto, "Lançar à mão".',
+    'O Regem confere quem recebe com o cadastro do fornecedor. A que falta olhar fica em "A conferir"; a que não bate fica em "Segurada por suspeita", com o motivo.',
+    'Abra a conta na lista. Lançar pede o PIN de aprovação. A segurada só o presidente libera, em "Liberar e lançar".',
+    'Pague no aplicativo do banco e clique em "Já paguei": os avisos param, e a conta fica em "Esperando o comprovante".',
+    'A conta fecha com o pagamento do extrato, em "Dar baixa pelo extrato", ou com o PIN, em "Dar baixa com o PIN". Se foi engano, use "Desfazer a baixa".',
+  ],
+  botoes: [
+    'Enviar boleto', 'Lançar à mão', 'A conferir', 'Segurada por suspeita', 'Liberar e lançar', 'Já paguei', 'Esperando o comprovante',
+    'Dar baixa pelo extrato', 'Dar baixa com o PIN', 'Desfazer a baixa', 'Avisar o presidente', 'A receber', 'Nova conta a receber',
+  ],
+  notas: [
+    'O Regem não paga nada: quem paga é a pessoa, no aplicativo do banco.',
+    'Só o presidente libera e dá baixa. O gerente lança a conta da loja dele e, na segurada, usa "Avisar o presidente".',
+    'O que a loja tem a receber fica no filtro "A receber", em "Nova conta a receber".',
+  ],
+  veja: ['compra-e-recebimento'],
+};
+
+/** O guia de agora: o de sempre, com a seção das contas a pagar no jeito que a tela está. */
+export const guiaDeUso = (): SecaoDoGuia[] =>
+  contasConferidasLigada() ? GUIA_DE_USO.map((s) => (s.id === CONTA_A_PAGAR_CONFERIDA.id ? CONTA_A_PAGAR_CONFERIDA : s)) : GUIA_DE_USO;

@@ -1764,7 +1764,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     await g.waitFor();
     const tg = await g.innerText();
     ok(/Valor[\s\S]*R\$\s?1\.284,90[\s\S]*código/.test(tg) && /Fornecedor[\s\S]*Distribuidora Sabor[\s\S]*cadastro/.test(tg) && /Linha digitável/.test(tg), 'gaveta: os campos com a origem de cada um (código, cadastro) e a linha');
-    ok(/A foto não fica guardada/.test(tg), 'gaveta: diz que a foto não fica guardada');
+    ok(/A foto lida fica guardada com o lançamento/.test(tg), 'gaveta: diz que a foto lida fica guardada');
     ok((await g.locator('a:has-text("Ver nas contas a pagar")').getAttribute('href')) === '/financeiro', 'gaveta: "Ver nas contas a pagar" abre o Financeiro');
     // M3a parte 4b: "Ver o PDF" pede o PDF do documento (com o login) e abre.
     const [popup] = await Promise.all([

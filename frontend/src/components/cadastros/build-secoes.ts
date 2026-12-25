@@ -40,6 +40,9 @@ export type Secao = {
   // Colaboradores (mig 576): a parte "Dados pessoais" (CPF, sexo, nascimento) na edição e logo depois de cadastrar — com
   // botão e gravação próprios (`components/cadastros/dados-pessoais.tsx`); só o presidente e o gerente a veem.
   dadosPessoais?: boolean;
+  // Fornecedores (mig 613): "Como ele recebe" em cada linha (`components/cadastros/como-ele-recebe.tsx`), com o CNPJ, o telefone e
+  // o e-mail mudando só ali, com o PIN de aprovação. Só com as contas conferidas ligadas; sem elas, a parte fica como sempre foi.
+  comoRecebe?: boolean;
 };
 
 // Monta as seções de cadastro (ordem de dependência) a partir das listas
@@ -361,6 +364,7 @@ export function buildSecoes({
     {
       key: 'fornecedor',
       titulo: 'Fornecedores',
+      comoRecebe: true,
       itens: L.fornecedores.map((f: any) => f.nome),
       fields: [
         {

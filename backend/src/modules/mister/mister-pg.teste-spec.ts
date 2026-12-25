@@ -4879,6 +4879,10 @@ export function testesDoMisterComPostgres(): void {
         c177: { produtoFiscal: 'Combo do dia' },
         c178: { assuntoFiscal: 'bebida' },
         c179: { assuntoFiscal: 'marco' },
+        // C3: a cobrança escrita, o golpe e a conta do fornecedor que mudou (a do gerente, c183, é recusada e vale o que a resposta diz).
+        c180: { quem_cobra: 'Vigilância Sanitária', valor: 'R$ 1.250,00' },
+        c181: { de_quem: 'Boa Vista' },
+        c182: { fornecedor: 'Frios da Serra' },
         // AG2, passo 5: os avisos da própria pessoa.
         c149: { acao: 'por_que', trecho: 'impressora' },
         c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },

@@ -268,6 +268,25 @@ describe('inadimplência e prazo', () => {
     expect(r.inadimplenciaPct).toBeUndefined();
     expect(r.oQueFalta[0]).toContain('Cadastrar conta');
   });
+  it('contas a pagar conferidas (`CONTAS_CONFERIDAS`): o caminho diz os botões que a tela tem, e só com a chave ligada', () => {
+    const antes = process.env.CONTAS_CONFERIDAS;
+    const semConta = () => [
+      (indicadorDeInadimplencia({ abertas: 0, totalCentavos: 0, vencidas: 0, vencidoCentavos: 0, maisAntiga: null }, '2026-11-22', true) as any).oQueFalta[0],
+      (indicadorDePrazo({ titulos: 0, mediaDias: null }, null) as any).oQueFalta[0],
+    ];
+    try {
+      delete process.env.CONTAS_CONFERIDAS;
+      for (const t of semConta()) expect(t).toContain('em "Nova conta" (Tipo "A pagar" ou "A receber"), botão "Cadastrar conta"');
+      process.env.CONTAS_CONFERIDAS = '1';
+      const [receber, pagar] = semConta();
+      expect(receber).toContain('no filtro "A receber", em "Nova conta a receber", botão "Cadastrar conta"');
+      expect(pagar).toContain('em "Enviar boleto" ou "Lançar à mão"');
+      expect(pagar).not.toContain('Nova conta');
+    } finally {
+      if (antes === undefined) delete process.env.CONTAS_CONFERIDAS;
+      else process.env.CONTAS_CONFERIDAS = antes;
+    }
+  });
   it('prazo: com menos de 3 contas pagas, é pouco para concluir e não compara', () => {
     const r: any = indicadorDePrazo({ titulos: 2, mediaDias: 10 }, { titulos: 5, mediaDias: 20, rotulo: 'antes' });
     expect(r.prazoMedioDias).toBe(10);
