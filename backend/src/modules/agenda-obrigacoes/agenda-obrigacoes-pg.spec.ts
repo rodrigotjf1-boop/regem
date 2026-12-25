@@ -1,4 +1,4 @@
-import { codigo, URL_PG } from '../contas-a-pagar/contas-pg.teste-spec';
+import { codigo, PIN, PIN_DO_GERENTE, PIN_ERRADO, URL_PG } from '../contas-a-pagar/contas-pg.teste-spec';
 import { CNPJ, HOJE, montarAgenda, type EmpresaDaAgendaDeTeste } from './agenda-pg.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -9,7 +9,7 @@ import { CNPJ, HOJE, montarAgenda, type EmpresaDaAgendaDeTeste } from './agenda-
 (URL_PG ? describe : describe.skip)('a agenda de impostos e obrigações (Postgres)', () => {
   const m = montarAgenda('agenda');
   const { q, agenda } = m;
-  const { leitura, base } = agenda;
+  const { leitura, base, obrigacoes } = agenda;
   let e: EmpresaDaAgendaDeTeste;
 
   beforeAll(async () => {
@@ -140,6 +140,147 @@ import { CNPJ, HOJE, montarAgenda, type EmpresaDaAgendaDeTeste } from './agenda-
       } finally {
         await q(`update vencimento_regra set conferida_em = '2026-12-14' where tipo = 'taxa_prefeitura' and uf = 'SP'`);
       }
+    });
+  });
+
+  describe('a folha, a baixa, o recibo e a pergunta', () => {
+    let n: EmpresaDaAgendaDeTeste;
+    let salario: string;
+    let atrasado: string;
+    beforeEach(async () => {
+      n = await m.empresaDaAgenda({ umaLojaSo: true });
+      salario = `salario.2026-12.${n.centro}`;
+      atrasado = `salario.2026-11.${n.centro}`;
+    });
+    const abrir = async (id: string): Promise<any> => leitura.abrir(n.paulo, null, id);
+    const DAS = 'das.2026-11.empresa';
+
+    it('o total da folha: o que veio muda, o ausente fica, o nulo tira, e o mesmo pedido outra vez não grava de novo', async () => {
+      expect(await abrir(salario)).toMatchObject({
+        versao: '0', semValor: 'falta', folha: { liquidaCentavos: null, brutaCentavos: null, soOTotal: false }, acoes: ['informar_folha', 'dar_baixa', 'perguntar'],
+      });
+      const um: any = await obrigacoes.informarFolha(n.paulo, null, salario, { versao: '0', liquidaCentavos: 320_000, brutaCentavos: 400_000 });
+      expect(um).toMatchObject({ ok: true, obrigacao: { valorCentavos: 320_000, estimado: false, quanto: { de: 'Da folha que o contador mandou.' }, folha: { liquidaCentavos: 320_000, brutaCentavos: 400_000 } } });
+      expect(um.repetido).toBeUndefined();
+      expect(await obrigacoes.informarFolha(n.pedro, null, salario, { versao: '0', liquidaCentavos: 320_000, brutaCentavos: 400_000 })).toMatchObject({ repetido: true });
+      await expect(obrigacoes.informarFolha(n.pedro, null, salario, { versao: '0', liquidaCentavos: 1 })).rejects.toMatchObject(codigo('OBRIGACAO_MUDOU'));
+      const dois: any = await obrigacoes.informarFolha(n.paulo, null, salario, { versao: um.obrigacao.versao, liquidaCentavos: 330_000 });
+      expect(dois.obrigacao.folha).toMatchObject({ liquidaCentavos: 330_000, brutaCentavos: 400_000 });
+      const tres: any = await obrigacoes.informarFolha(n.paulo, null, salario, { versao: dois.obrigacao.versao, liquidaCentavos: null, brutaCentavos: null });
+      expect(tres.obrigacao).toMatchObject({ semValor: 'falta', folha: { liquidaCentavos: null, brutaCentavos: null } });
+      expect(tres.obrigacao.oQueAconteceu.map((x: any) => x.texto.replace(/^[\d/]+: /, ''))).toEqual([
+        'o total da folha chegou, R$ 3.200,00 (você).', 'o total da folha chegou, R$ 3.300,00 (você).', 'o total da folha foi tirado (você).',
+      ]);
+    });
+
+    it('a folha que não fecha é recusada antes de gravar', async () => {
+      const recusas: [string, object, string][] = [
+        [salario, { versao: '0' }, 'CORPO_INVALIDO'],
+        [salario, { versao: '0', liquidaCentavos: 10.5 }, 'CORPO_INVALIDO'],
+        [salario, { versao: '0', liquidaCentavos: 100, valor: 1 }, 'CORPO_INVALIDO'],
+        [salario, { versao: '0', liquidaCentavos: 500, brutaCentavos: 400 }, 'FOLHA_NAO_FECHA'],
+        [`decimo_2.2026.${n.centro}`, { versao: '0', brutaCentavos: 400 }, 'SO_O_TOTAL'],
+        [DAS, { versao: '0', liquidaCentavos: 400 }, 'NAO_DA_AGORA'],
+        [`salario.2026-12.${e.centro}`, { versao: '0', liquidaCentavos: 400 }, 'OBRIGACAO_NAO_ENCONTRADA'],
+      ];
+      for (const [id, corpo, code] of recusas) await expect(obrigacoes.informarFolha(n.paulo, null, id, corpo)).rejects.toMatchObject(codigo(code));
+      expect(await q(`select 1 from obrigacao where tenant_id = $1`, [n.t])).toEqual([]);
+    });
+
+    it('a baixa: o PIN errado conta a tentativa e não grava; o certo grava uma vez, com quem declarou', async () => {
+      const corpo = { versao: '0', pagoEm: '2026-12-07' };
+      const erros = async (): Promise<number[]> => (await q(`select erros from conta_pagar_pin where tenant_id = $1 and alvo = $2`, [n.t, `obrigacao:${atrasado}`])).map((l) => l.erros);
+      await expect(obrigacoes.darBaixa(n.paulo, null, atrasado, { ...corpo, pin: PIN_ERRADO })).rejects.toMatchObject(codigo('PIN_ERRADO'));
+      expect([await erros(), await m.eventos(n.t), await q(`select 1 from obrigacao where tenant_id = $1`, [n.t])]).toEqual([[1], [], []]);
+      const r: any = await obrigacoes.darBaixa(n.paulo, null, atrasado, { ...corpo, pin: PIN });
+      expect(r.obrigacao).toMatchObject({
+        situacao: 'paga', acoes: ['desfazer_baixa'], valorCentavos: null, quanto: { de: 'A baixa foi dada sem o valor.' }, faixa: { titulo: 'Paga em 07/12/2026', texto: 'Baixa com o PIN por Paulo.' },
+      });
+      // O mesmo pedido outra vez devolve o que está feito, sem pedir nem gastar PIN; outro dia é outro pedido.
+      expect(await obrigacoes.darBaixa(n.pedro, null, atrasado, { ...corpo, pin: PIN_ERRADO })).toMatchObject({ repetido: true });
+      await expect(obrigacoes.darBaixa(n.pedro, null, atrasado, { ...corpo, pagoEm: '2026-12-08', pin: PIN })).rejects.toMatchObject(codigo('JA_PAGA'));
+      expect([await erros(), await m.eventos(n.t)]).toEqual([[1], ['baixa']]);
+    });
+
+    it('a baixa sem o valor leva o da folha que se sabe; o dia que não pode ser é recusado sem gastar o PIN', async () => {
+      const { obrigacao }: any = await obrigacoes.informarFolha(n.paulo, null, atrasado, { versao: '0', liquidaCentavos: 250_000 });
+      for (const pagoEm of ['2026-12-24', '2025-12-07']) await expect(obrigacoes.darBaixa(n.paulo, null, atrasado, { versao: obrigacao.versao, pagoEm, pin: PIN_ERRADO })).rejects.toMatchObject(codigo('DIA_INVALIDO'));
+      await expect(obrigacoes.darBaixa(n.paulo, null, atrasado, { versao: obrigacao.versao, pagoEm: '2026-02-30', pin: PIN })).rejects.toMatchObject(codigo('CORPO_INVALIDO'));
+      expect(await q(`select 1 from conta_pagar_pin where tenant_id = $1`, [n.t])).toEqual([]);
+      const r: any = await obrigacoes.darBaixa(n.paulo, null, atrasado, { versao: obrigacao.versao, pagoEm: '2026-12-05', pin: PIN });
+      expect(r.obrigacao).toMatchObject({ situacao: 'paga', valorCentavos: 250_000, estimado: false });
+    });
+
+    it('dois presidentes dão a mesma baixa juntos: uma grava, a outra recebe o que está feito', async () => {
+      const corpo = { versao: '0', pagoEm: '2026-12-07', pin: PIN };
+      const r = await m.juntos(...m.vez(n.t), [() => obrigacoes.darBaixa(n.paulo, null, atrasado, corpo), () => obrigacoes.darBaixa(n.pedro, null, atrasado, corpo)]);
+      expect(r.map((x: any) => x.value?.repetido ?? false).sort()).toEqual([false, true]);
+      expect(await m.eventos(n.t)).toEqual(['baixa']);
+    });
+
+    it('desfeita a baixa, a obrigação volta a cobrar, e o que aconteceu continua escrito', async () => {
+      const paga: any = await obrigacoes.darBaixa(n.paulo, null, atrasado, { versao: '0', pagoEm: '2026-12-07', valorCentavos: 9_900, pin: PIN });
+      await expect(obrigacoes.desfazerBaixa(n.paulo, null, atrasado, { versao: '0' })).rejects.toMatchObject(codigo('OBRIGACAO_MUDOU'));
+      const r: any = await obrigacoes.desfazerBaixa(n.paulo, null, atrasado, { versao: paga.obrigacao.versao });
+      expect(r.obrigacao).toMatchObject({ situacao: 'atrasada', valorCentavos: null, comprovanteRef: null, acoes: ['informar_folha', 'dar_baixa', 'perguntar'] });
+      expect(await obrigacoes.desfazerBaixa(n.paulo, null, atrasado, { versao: paga.obrigacao.versao })).toMatchObject({ repetido: true });
+      expect(await m.eventos(n.t)).toEqual(['baixa', 'baixa_desfeita']);
+      await expect(q(`update obrigacao_evento set acao = 'recibo' where tenant_id = $1`, [n.t])).rejects.toThrow(/a trilha não muda/);
+    });
+
+    it('o recibo fecha a declaração, e tirá-lo a abre de novo; a declaração não se paga, e o que se paga não tem recibo', async () => {
+      const esocial = 'esocial.2026-11.empresa';
+      await expect(obrigacoes.darBaixa(n.paulo, null, esocial, { versao: '0', pagoEm: '2026-12-15', pin: PIN })).rejects.toMatchObject(codigo('NAO_DA_AGORA'));
+      await expect(obrigacoes.juntarRecibo(n.paulo, null, DAS, { versao: '0', entregueEm: '2026-12-15' })).rejects.toMatchObject(codigo('NAO_DA_AGORA'));
+      const r: any = await obrigacoes.juntarRecibo(n.paulo, null, esocial, { versao: '0', entregueEm: '2026-12-15', recibo: ' 1.2.202611.0000001 ' });
+      expect(r.obrigacao).toMatchObject({ situacao: 'entregue', faixa: { titulo: 'Entregue pelo contador em 15/12/2026', texto: 'Recibo 1.2.202611.0000001.' }, acoes: ['desfazer_recibo'] });
+      await expect(obrigacoes.juntarRecibo(n.paulo, null, esocial, { versao: r.obrigacao.versao, entregueEm: '2026-12-16' })).rejects.toMatchObject(codigo('JA_ENTREGUE'));
+      const volta: any = await obrigacoes.desfazerRecibo(n.paulo, null, esocial, { versao: r.obrigacao.versao });
+      expect(volta.obrigacao).toMatchObject({ situacao: 'atrasada', acoes: ['juntar_recibo', 'perguntar'] });
+      expect(await m.eventos(n.t)).toEqual(['recibo', 'recibo_desfeito']);
+    });
+
+    it('a foto do comprovante e a do recibo só entram se vieram pelo Regem, desta empresa', async () => {
+      const daOutra = `https://fotos.exemplo/m/${e.t}/00000000-0000-4000-8000-000000000001.jpg`;
+      await expect(obrigacoes.darBaixa(n.paulo, null, atrasado, { versao: '0', pagoEm: '2026-12-07', pin: PIN, comprovanteRef: daOutra })).rejects.toMatchObject(codigo('FOTO_INVALIDA'));
+      await expect(obrigacoes.juntarRecibo(n.paulo, null, 'esocial.2026-11.empresa', { versao: '0', entregueEm: '2026-12-15', reciboRef: 'javascript:1' })).rejects.toMatchObject(codigo('FOTO_INVALIDA'));
+      const daqui = daOutra.replace(e.t, n.t);
+      const r: any = await obrigacoes.darBaixa(n.paulo, null, atrasado, { versao: '0', pagoEm: '2026-12-07', pin: PIN, comprovanteRef: daqui });
+      expect(r.obrigacao.comprovanteRef).toBe(daqui);
+      expect(((await leitura.abrir(n.gerson, n.centro, atrasado)) as any).comprovanteRef).toBeNull();
+    });
+
+    it('a pergunta abre o WhatsApp do contador com o texto da pessoa; o segundo toque não vira outro evento', async () => {
+      const r: any = await obrigacoes.perguntar(n.paulo, null, DAS, { texto: ' O DAS já saiu? ' });
+      expect(r).toMatchObject({ ok: true, contato: 'nao_confirmado', link: 'https://wa.me/5511900000000?text=O%20DAS%20j%C3%A1%20saiu%3F' });
+      expect(r.obrigacao.versao).toBe('0');
+      expect(await obrigacoes.perguntar(n.paulo, null, DAS, { texto: 'O DAS já saiu?' })).toMatchObject({ repetido: true, link: expect.stringContaining('wa.me/5511900000000') });
+      await obrigacoes.perguntar(n.pedro, null, DAS, { texto: 'E então?' });
+      expect(await m.eventos(n.t)).toEqual(['perguntou', 'perguntou']);
+      await expect(obrigacoes.perguntar(n.paulo, null, DAS, { texto: '   ' })).rejects.toMatchObject(codigo('CORPO_INVALIDO'));
+    });
+
+    it('o contato que mudou depois de confirmado não recebe nada', async () => {
+      await q(`update obrigacao_ajuste set contador_id = $2, contador_whatsapp = '5511900000000', contador_confirmado_em = now() where tenant_id = $1`, [n.t, n.contador]);
+      expect(await obrigacoes.perguntar(n.paulo, null, DAS, { texto: 'O DAS já saiu?' })).toMatchObject({ contato: 'confirmado' });
+      await q(`update contador set whatsapp = '11911111111' where id = $1`, [n.contador]);
+      await expect(obrigacoes.perguntar(n.pedro, null, DAS, { texto: 'O DAS já saiu?' })).rejects.toMatchObject(codigo('CONTATO_MUDOU'));
+      expect(await abrir(DAS)).toMatchObject({ pergunta: { contato: 'mudou' } });
+      expect(await m.eventos(n.t)).toEqual(['perguntou']);
+    });
+
+    it('nada disto é do gerente, nem dentro da loja dele', async () => {
+      const portas: (() => Promise<unknown>)[] = [
+        () => obrigacoes.informarFolha(n.gerson, n.centro, salario, { versao: '0', liquidaCentavos: 100 }),
+        () => obrigacoes.darBaixa(n.gerson, n.centro, atrasado, { versao: '0', pagoEm: '2026-12-07', pin: PIN_DO_GERENTE }),
+        () => obrigacoes.desfazerBaixa(n.gerson, n.centro, atrasado, { versao: '0' }),
+        () => obrigacoes.juntarRecibo(n.gerson, n.centro, 'esocial.2026-11.empresa', { versao: '0', entregueEm: '2026-12-15' }),
+        () => obrigacoes.desfazerRecibo(n.gerson, n.centro, 'esocial.2026-11.empresa', { versao: '0' }),
+        () => obrigacoes.perguntar(n.gerson, n.centro, salario, { texto: 'Oi' }),
+        async () => obrigacoes.paginaDoPin(n.gerson),
+      ];
+      for (const porta of portas) await expect(porta()).rejects.toMatchObject(codigo('SO_PRESIDENTE'));
+      expect(await q(`select 1 from obrigacao where tenant_id = $1`, [n.t])).toEqual([]);
     });
   });
 

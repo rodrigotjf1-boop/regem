@@ -3,7 +3,9 @@ import { montarContas, type EmpresaDeTeste } from '../contas-a-pagar/contas-pg.t
 import { RelatoriosService } from '../relatorios/relatorios.service';
 import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
 import { AgendaLeituraService } from './agenda-leitura.service';
+import { AgendaObrigacoesService } from './agenda-obrigacoes.service';
 import { BaseDaAgenda } from './base-da-agenda.service';
+import { GravacaoDaAgenda } from './gravacao-da-agenda.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -47,12 +49,14 @@ export function montarAgenda(nome: string, o: { conexoes?: number } = {}) {
   const regras = new VencimentoRegrasService(db);
   const base = new BaseComRelogio(db, regras, new RelatoriosService(db, {} as any));
   const leitura = new AgendaLeituraService(db, base);
+  const gravacao = new GravacaoDaAgenda(db, base, leitura, contas.auditoria);
+  const obrigacoes = new AgendaObrigacoesService(db, base, gravacao, contas.pin);
   const antes = process.env.AGENDA_OBRIGACOES;
   const empresas: string[] = [];
 
   return {
     ...contas,
-    agenda: { base, leitura },
+    agenda: { base, leitura, obrigacoes },
 
     async subir(): Promise<void> {
       await contas.subir();
@@ -92,6 +96,10 @@ export function montarAgenda(nome: string, o: { conexoes?: number } = {}) {
     venda: (e: EmpresaDeTeste, loja: string, dia: string, reais: number) =>
       q(`insert into comanda (tenant_id, unidade_id, status, total, fechada_em) values ($1, $2, 'fechada', $3, $4)`, [e.t, loja, reais, `${dia}T15:00:00Z`]),
 
+    /** O que aconteceu na agenda da empresa, na ordem. A que nasceu com `comecouEm` não tem o "comecou". */
     eventos: async (t: string): Promise<string[]> => (await q(`select acao from obrigacao_evento where tenant_id = $1 order by criado_em, id`, [t])).map((l) => l.acao),
+
+    /** A trava da empresa: com ela na mão do teste, as gravações da agenda chegam e ficam esperando juntas (`juntos`). */
+    vez: (t: string): [string, unknown[]] => [`select pg_advisory_xact_lock(hashtextextended($1, 0))`, [`agenda-obrigacoes:${t}`]],
   };
 }

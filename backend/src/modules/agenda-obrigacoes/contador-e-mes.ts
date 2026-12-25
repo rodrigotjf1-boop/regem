@@ -1,8 +1,7 @@
 import { sql } from 'drizzle-orm';
-import { diasEntre } from '../../common/regras-escala';
 import { linkDoWhatsapp, telefoneParaWhatsapp } from '../compras/pedido-texto';
 import { micros } from '../contas-a-pagar/conta-agora';
-import { linhas, type Executor } from '../contas-a-pagar/contas.comum';
+import { conflito, linhas, type Executor, type QuemFaz } from '../contas-a-pagar/contas.comum';
 import type { Ajuste, PerguntaDaAgenda } from './cadastro-da-agenda';
 import { dataPlausivel, diaEscrito, mesDoDia, mesSeguinte } from './datas-das-obrigacoes';
 import type { Autor } from './guias-da-agenda';
@@ -50,6 +49,21 @@ export const mesmoContato = (a: Pick<ContadorDaEmpresa, 'id' | 'whatsapp' | 'ema
 export const linkParaPerguntar = (c: ContadorDaEmpresa, texto: string): string =>
   c.whatsapp ? linkDoWhatsapp(c.whatsapp, texto) : `https://wa.me/?text=${encodeURIComponent(texto)}`;
 
+/** AO-4: o golpe do contato novo. */
+export function exigirContatoDeAntes(contato: EstadoDoContato): void {
+  if (contato === 'mudou')
+    throw conflito('O contato do contador mudou fora da agenda. Confirme quem é nos ajustes da agenda, com o PIN, antes de mandar.', 'CONTATO_MUDOU');
+}
+
+/** Um segundo toque da mesma pessoa em dois minutos é a mesma mensagem: não vira outro evento. A hora é a do banco, que gravou o primeiro. */
+export async function acabouDeMandar(ex: Executor, quem: QuemFaz, qual: { obrigacaoId: string } | { mes: string }): Promise<boolean> {
+  const dela = 'mes' in qual ? sql`e.acao = 'mes_mandado' and e.mes = ${qual.mes}` : sql`e.acao = 'perguntou' and e.obrigacao_id = ${qual.obrigacaoId}::uuid`;
+  const r = await ex.execute(sql`
+    select 1 from obrigacao_evento e
+     where e.tenant_id = ${quem.tenantId}::uuid and e.quem_id = ${quem.colaboradorId}::uuid and ${dela} and e.criado_em > clock_timestamp() - interval '2 minutes' limit 1`);
+  return linhas(r).length > 0;
+}
+
 // ─── O mês ────────────────────────────────────────────────────────────────────────────────────────
 
 export type MesGravado = { mandada: Autor | null; conferida: Autor | null; versao: string };
@@ -90,6 +104,3 @@ export const jaRespondeu = (o: Obrigacao, r: RespostaLida): boolean => o.linha?.
 /** O que ele ainda precisa dizer da empresa, na mesma mensagem do mês. */
 export const perguntasParaOContador = (L: readonly PerguntaDaAgenda[], varias: boolean): string[] =>
   L.filter((p) => !p.contadorConfirmou && p.pergunta !== 'parte_variavel').map((p) => `${varias ? `${p.escopo}: ` : ''}${p.aoContador}`);
-
-/** O dia de um pagamento ou de um recibo: até hoje, e não de outro ano. */
-export const diaPassadoPlausivel = (dia: string, vence: string, hoje: string): boolean => dia <= hoje && diasEntre(dia, vence) <= 120;

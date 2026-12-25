@@ -1,0 +1,119 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { sql } from 'drizzle-orm';
+import type { AuthUser } from '../../auth/auth-user';
+import { transacaoComDepois, type Depois } from '../../common/transacao-com-depois';
+import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { AuditoriaService } from '../auditoria/auditoria.service';
+import { conflito, type QuemFaz } from '../contas-a-pagar/contas.comum';
+import { diaBr } from '../contas-a-pagar/contas.regras';
+import { AgendaLeituraService, type GavetaDaAgenda } from './agenda-leitura.service';
+import { pegarAVez, TEXTOS_DA_AGENDA } from './agenda.comum';
+import { acoesDaObrigacao, type Acao } from './agenda.regras';
+import { BaseDaAgenda } from './base-da-agenda.service';
+import { lerGuias, lerLinhas, type LinhaGravada } from './guias-da-agenda';
+import { montarObrigacao, type Obrigacao } from './obrigacao-da-agenda';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// A GRAVAÇÃO DA AGENDA — cada escrita na MESMA ordem:
+//   1. a chave ligada e o papel;  2. o corpo pela porta (`lerPelaPorta`);  3. a obrigação que a pessoa vê;
+//   4. já está como ela pediu? devolve o que está feito (V149);  5. dá para fazer agora, e é a obrigação que ela viu?;
+//   6. o PIN, quando pede;  7. a transação: uma por vez na empresa, a linha travada, 4 e 5 de novo, e só então grava.
+// O PIN vem depois de tudo o que já impede: a tentativa não se gasta à toa. Nenhuma escrita daqui paga nada.
+
+/** A obrigação como está AGORA, com a linha dela travada até o fim da transação. */
+export type Travada = Obrigacao & { linha: LinhaGravada };
+
+export type Mexida = {
+  /** Já está do jeito pedido: um segundo toque, ou outra pessoa fez o mesmo. */
+  jaEsta: (o: Obrigacao) => boolean;
+  /** Tudo o que impede, com a recusa. Roda antes do PIN e, outra vez, com a linha travada. */
+  pode: (o: Obrigacao) => void;
+  pin?: (o: Obrigacao) => Promise<void>;
+  gravar: (tx: DrizzleDB, o: Travada, depois: Depois) => Promise<void>;
+};
+
+/** A resposta de toda escrita numa obrigação: a gaveta como ficou. Nula: ela saiu da agenda. */
+export type SaidaDaAgenda = { ok: true; /** O mesmo pedido outra vez: nada foi feito de novo. */ repetido?: true; obrigacao: GavetaDaAgenda | null };
+
+/** A linha nasce quando há o que gravar, com a versão "0" (`criado_em = updated_at`); quem chama pegou a vez da empresa. */
+export async function travar(tx: DrizzleDB, tenantId: string, o: Obrigacao): Promise<Travada> {
+  await tx.execute(sql`
+    insert into obrigacao (tenant_id, unidade_id, tipo, competencia, lugar, criado_em, updated_at)
+    values (${tenantId}::uuid, ${o.lojaId}::uuid, ${o.tipo}, ${o.competencia}, ${o.lugar}, now(), now()) on conflict (tenant_id, tipo, competencia, lugar) do nothing`);
+  const [linha] = await lerLinhas(tx, tenantId, { so: o, travar: true });
+  return montarObrigacao(o, linha, await lerGuias(tx, tenantId, { obrigacoes: [linha.id] })) as Travada;
+}
+
+export function exigirVersao(o: Obrigacao, versao: string): void {
+  if ((o.linha?.versao ?? '0') !== versao) throw conflito(TEXTOS_DA_AGENDA.mudou, 'OBRIGACAO_MUDOU', { situacao: o.situacao });
+}
+
+/** Pela mesma função que mostra o botão. A recusa diz por que, e onde se faz. */
+export function exigirAcao(o: Obrigacao, acao: Acao): void {
+  if (acoesDaObrigacao(o, true).includes(acao)) return;
+  const nasContas = acao === 'perguntar' ? undefined : o.guias.find((g) => g.agora !== 'chegou');
+  if (nasContas) throw conflito('A guia desta obrigação está em Contas a pagar. É lá que se dá baixa, se libera e se desfaz.', 'NAS_CONTAS', { contaId: nasContas.contaId ?? nasContas.tituloId });
+  if (o.situacao === 'paga' || o.situacao === 'confirmada')
+    throw conflito(`${o.nome} já consta como paga${o.pagaEm ? ` em ${diaBr(o.pagaEm)}` : ''}. Para mudar, desfaça a baixa antes.`, 'JA_PAGA', { pagaEm: o.pagaEm });
+  if (o.situacao === 'entregue') throw conflito(`${o.nome} já está entregue. Para mudar, tire o recibo antes.`, 'JA_ENTREGUE', { entregueEm: o.entregueEm });
+  throw conflito('Isto não se faz nesta obrigação agora. Veja como ela está.', 'NAO_DA_AGORA', { situacao: o.situacao });
+}
+
+@Injectable()
+export class GravacaoDaAgenda {
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDB,
+    private readonly base: BaseDaAgenda,
+    private readonly leitura: AgendaLeituraService,
+    private readonly auditoria: AuditoriaService,
+  ) {}
+
+  /** Toda gravação da agenda passa por aqui: a vez da empresa é a primeira instrução, e o que não é do banco sai depois de confirmar. */
+  naVez<T>(tenantId: string, fn: (tx: DrizzleDB, depois: Depois) => Promise<T>): Promise<T> {
+    return transacaoComDepois(this.db, async (tx, depois) => {
+      await pegarAVez(tx, tenantId);
+      return fn(tx, depois);
+    });
+  }
+
+  /** Os passos 3 a 7 de uma escrita numa obrigação só. */
+  async mexer(user: AuthUser, unidade: string | null, id: string, m: Mexida): Promise<SaidaDaAgenda> {
+    const { o } = await this.base.achar(user, unidade, id);
+    if (m.jaEsta(o)) return this.saida(user, unidade, id, true);
+    m.pode(o);
+    await m.pin?.(o);
+    const repetido = await this.naVez(user.tenantId, async (tx, depois) => {
+      const agora = await travar(tx, user.tenantId, o);
+      if (m.jaEsta(agora)) return true;
+      m.pode(agora);
+      await m.gravar(tx, agora, depois);
+      return false;
+    });
+    return this.saida(user, unidade, id, repetido);
+  }
+
+  /** Como a obrigação ficou, lida depois de confirmar. */
+  async saida(user: AuthUser, unidade: string | null, id: string, repetido = false): Promise<SaidaDaAgenda> {
+    return { ok: true, ...(repetido ? { repetido: true as const } : {}), obrigacao: await this.gaveta(user, unidade, id) };
+  }
+  async gaveta(user: AuthUser, unidade: string | null, id: string): Promise<GavetaDaAgenda | null> {
+    try {
+      return await this.leitura.abrir(user, unidade, id);
+    } catch (e: any) {
+      // A regra não a tem mais, e a marca que a mantinha na lista acabou de sair: está feito, e não há gaveta para mostrar.
+      if (e?.response?.code === 'OBRIGACAO_NAO_ENCONTRADA') return null;
+      throw e;
+    }
+  }
+
+  /** Quem fez o quê. Nenhum valor: a auditoria da empresa é lida também por quem não vê o imposto. */
+  auditar(quem: QuemFaz, acao: string, o: { obrigacao?: Travada; detalhe?: Record<string, unknown> } = {}): Promise<unknown> {
+    return this.auditoria.registrar({
+      tenantId: quem.tenantId, atorId: quem.colaboradorId, atorPerfil: quem.categoria, tipo: 'financeiro', acao: `agenda_${acao}`, unidadeId: o.obrigacao?.lojaId ?? undefined,
+      ...(o.obrigacao ? { entidadeTipo: 'obrigacao', entidadeId: o.obrigacao.linha.id } : {}),
+      detalhe: { ...(o.obrigacao ? { obrigacao: o.obrigacao.id } : {}), ...o.detalhe },
+    });
+  }
+}
+

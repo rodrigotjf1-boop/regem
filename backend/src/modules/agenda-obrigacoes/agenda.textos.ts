@@ -131,7 +131,7 @@ export function eventoNaTela(e: EventoDaAgenda, o: { eu: string; veValores: bool
     guia_descartada: () => 'a guia foi descartada',
     guia_lancada: () => `a guia foi lançada em Contas a pagar com o PIN${d.contadorConfirmou ? ', com a confirmação do contador' : ''}`,
     guia_na_conferencia: () => 'a guia foi para Contas a pagar e ficou segurada lá, na conferência de quem recebe',
-    folha: () => `o total da folha chegou${valor(d.liquidaCentavos ?? d.brutaCentavos)}`,
+    folha: () => (d.liquidaCentavos ?? d.brutaCentavos ? `o total da folha chegou${valor(d.liquidaCentavos ?? d.brutaCentavos)}` : 'o total da folha foi tirado'),
     baixa: () => `paga em ${dia(d.pagoEm)}${valor(d.valorCentavos)}, declarado com o PIN`,
     baixa_desfeita: () => 'a baixa foi desfeita, e a obrigação voltou para a agenda',
     recibo: () => `o contador entregou em ${dia(d.entregueEm)}, e o recibo foi anotado`,
