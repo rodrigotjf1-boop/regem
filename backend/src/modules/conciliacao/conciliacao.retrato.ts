@@ -37,6 +37,8 @@ export interface MesDoAviso {
   caiuCentavos: number;
   /** Quantas diferenças a pessoa aceitou nele. */
   aceitos: number;
+  /** Quantos ficaram fora da conta porque falta o dado de quem paga. */
+  semDado: number;
 }
 
 export interface RetratoDaConciliacao {
@@ -103,7 +105,8 @@ export function montarRetrato(x: Lido): RetratoDaConciliacao {
     const falta = oQueFaltaParaFechar(mes, x.hoje, linhas, x.lojas, x.trechos);
     if (!conta.recebiveis || falta.some((f) => f.codigo !== 'FALTA_DECIDIR')) return [];
     const { recebiveis: quantos, deviaCentavos, caiuCentavos } = conta;
-    return [{ mes, pedem: linhas.filter(pedeAPessoa).length, recebiveis: quantos, deviaCentavos, caiuCentavos, aceitos: aceitosEm(linhas) }];
+    const semDado = linhas.filter((l) => l.situacao === 'faltadado').length;
+    return [{ mes, pedem: linhas.filter(pedeAPessoa).length, recebiveis: quantos, deviaCentavos, caiuCentavos, aceitos: aceitosEm(linhas), semDado }];
   });
   const extratos = ativas.flatMap((l) => {
     const ate = ateDa(l.id);

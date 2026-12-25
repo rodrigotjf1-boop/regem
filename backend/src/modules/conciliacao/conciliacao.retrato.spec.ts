@@ -75,8 +75,10 @@ describe('o retrato da empresa', () => {
   it('o mês que dá para fechar: acabou, o extrato cobre e há o que fechar; o que ainda pede a pessoa sai contado', () => {
     const novembro = (linhas: Linha[], trechos = lido().trechos) => montarRetrato(lido({ trechos, abertos: [{ mes: '2026-11', linhas }] })).meses;
     const aceito: AjusteDePe = { id: 'aj', tipo: 'taxa', centavos: 5_520, motivo: 'Combinei de novo', dia: '2026-12-20', por: null };
-    expect(novembro([linha('n99a'), linha('maqcr', {}, [aceito])])).toEqual([{ mes: '2026-11', pedem: 0, recebiveis: 2, deviaCentavos: 1_956_830, caiuCentavos: 1_951_310, aceitos: 1 }]);
+    expect(novembro([linha('n99a'), linha('maqcr', {}, [aceito])])).toEqual([{ mes: '2026-11', pedem: 0, recebiveis: 2, deviaCentavos: 1_956_830, caiuCentavos: 1_951_310, aceitos: 1, semDado: 0 }]);
     expect(novembro([linha('n99a'), linha('maqcr')])).toMatchObject([{ pedem: 1, aceitos: 0 }]);
+    // O que não deu para conferir não some: sai contado à parte.
+    expect(novembro([linha('n99a'), linha('maqln'), linha('anota')])).toMatchObject([{ pedem: 0, recebiveis: 1, semDado: 2 }]);
     // Sem o extrato até o fim do mês, sem nada na conta, ou com o mês ainda correndo, não é hora de falar em fechar.
     expect(novembro([linha('n99a')], new Map([[CENTRO, ate('2026-11-20')]]))).toEqual([]);
     expect(novembro([linha('maqln')])).toEqual([]);

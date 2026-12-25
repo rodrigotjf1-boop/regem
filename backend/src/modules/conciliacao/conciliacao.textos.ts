@@ -64,6 +64,8 @@ const QUEM: Partial<Record<Canal, QuemPaga>> = {
 };
 export const quemPaga = (c: Canal): QuemPaga => QUEM[c] ?? { nome: 'canal', ele: 'o canal', dele: 'do canal', porEle: 'pelo canal' };
 const ele = (c: Canal) => quemPaga(c).ele;
+/** Onde se informa a taxa combinada com quem paga, como no menu. */
+export const ondeEOCombinado = (c: Canal): string => (c === 'ifood' || c === '99' ? 'Delivery › Gestão do catálogo › Taxas e margem' : 'Financeiro › Formas de pagamento');
 export const comMaiuscula = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** O rótulo de uma parte da diferença do mês. O retido diz por quem, quando é um canal só. */

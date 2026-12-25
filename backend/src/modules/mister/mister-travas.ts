@@ -41,7 +41,8 @@ export const GUARDADO_COM_O_MISTER_PARADO = 'guardado: o Mister estava parado';
  * Os avisos obrigatórios que já existem, pelo tipo. Os que faltam (nota parada, acesso suspeito) entram aqui. O prazo da lei
  * entrou com Vencimentos (V1, VD-4, decisão do dono de 21/12/2026): o último dia seguro da licença, da taxa e da segurança
  * contra incêndio (`vencimento_da_lei`). O das notas de compra pela SEFAZ (N3, NS-7): o último dia seguro para responder a uma
- * nota (`nota_compra_dia_seguro`) — depois do prazo, a compra passa a valer como feita.
+ * nota (`nota_compra_dia_seguro`) — depois do prazo, a compra passa a valer como feita. O repasse retido da conciliação (CN5): o
+ * protótipo aprovado diz que ele sempre avisa (CN-11).
  */
 export const AVISOS_OBRIGATORIOS = [
   'servidor_sem_sinal',
@@ -55,6 +56,7 @@ export const AVISOS_OBRIGATORIOS = [
   'conta_aviso_de_corte',
   'conta_fornecedor_mudou',
   'nota_compra_dia_seguro',
+  'conciliacao_retido',
 ] as const;
 export const ehAvisoObrigatorio = (tipo: unknown): boolean => (AVISOS_OBRIGATORIOS as readonly string[]).includes(String(tipo));
 

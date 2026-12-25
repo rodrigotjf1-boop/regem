@@ -154,6 +154,13 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'conta_nao_chegou',
       'conta_no_extrato',
       'conta_golpe_do_pix',
+      // Conciliação, fase CN5 (25/12): só ao presidente, e o repasse retido é obrigatório; a tela só os mostra com `CONCILIACAO`.
+      'conciliacao_nao_caiu',
+      'conciliacao_taxa',
+      'conciliacao_golpe',
+      'conciliacao_retido',
+      'conciliacao_mes',
+      'conciliacao_lembrete',
     ]);
     // CB-3, CB-5 e CB-13: liberar, dar baixa e o golpe são só do presidente; o corte, a conta que mudou e a que não chegou, também do gerente.
     for (const t of ['conta_aviso_de_corte', 'conta_fornecedor_mudou', 'conta_nao_chegou'])

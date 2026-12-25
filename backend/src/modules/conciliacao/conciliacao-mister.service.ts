@@ -13,7 +13,9 @@ import { ConciliacaoService } from './conciliacao.service';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 /** Quantas empresas são calculadas de novo a cada volta. As outras esperam a seguinte: a volta é de um minuto. */
-const EMPRESAS_POR_VOLTA = 10;
+export const EMPRESAS_POR_VOLTA = 10;
+/** A empresa cujo cálculo falhou espera isto antes de tentar outra vez, mesmo que algo nela mude no meio. */
+export const ESPERA_DA_FALHA_MS = 10 * 60_000;
 /** O extrato de até quantos dias atrás muda o que se avisa: os meses olhados e a folga dos créditos que chegam antes. */
 const DIAS_DO_EXTRATO = 140;
 
@@ -28,6 +30,8 @@ export class ConciliacaoMisterService {
   private readonly logger = new Logger('Conciliacao');
   /** Memória deste processo: some no reinício, e a volta seguinte calcula de novo. */
   private readonly retratos = new Map<string, Guardado>();
+  /** A fila: quando cada empresa foi tentada por último, da mais antiga à mais nova, e se deu certo. */
+  private readonly tentativas = new Map<string, { em: number; falhou: boolean }>();
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
@@ -45,23 +49,29 @@ export class ConciliacaoMisterService {
     if (!conciliacaoDisponivel()) return { retratos: [], naoLidas: [] };
     const hoje = dataNoFuso(agora);
     const empresas = await this.impressoes(soEmpresas, hoje);
-    if (!soEmpresas) for (const id of this.retratos.keys()) if (!empresas.some((e) => e.id === id)) this.retratos.delete(id);
+    if (!soEmpresas) for (const memoria of [this.retratos, this.tentativas]) for (const id of memoria.keys()) if (!empresas.some((e) => e.id === id)) memoria.delete(id);
 
     const emDia = (e: { id: string; impressao: string }): boolean => {
       const g = this.retratos.get(e.id);
       return g?.impressao === e.impressao && g.dia === hoje;
     };
-    // Quem nunca foi calculada, ou foi há mais tempo, primeiro: a empresa que muda toda hora não segura a fila das outras (V84).
-    const ordem = [...this.retratos.keys()];
-    const aLer = empresas.filter((e) => !emDia(e)).sort((a, b) => ordem.indexOf(a.id) - ordem.indexOf(b.id)).slice(0, EMPRESAS_POR_VOLTA);
+    const esperando = (id: string): boolean => {
+      const t = this.tentativas.get(id);
+      return !!t?.falhou && agora.getTime() - t.em < ESPERA_DA_FALHA_MS;
+    };
+    // Quem nunca foi tentada, ou foi há mais tempo, primeiro: nem a empresa que muda toda hora nem a que falha sempre segura as outras (V84).
+    const ordem = [...this.tentativas.keys()];
+    const aLer = empresas.filter((e) => !emDia(e) && !esperando(e.id)).sort((a, b) => ordem.indexOf(a.id) - ordem.indexOf(b.id)).slice(0, EMPRESAS_POR_VOLTA);
     for (const e of aLer) {
+      let falhou = false;
       try {
-        const retrato = await this.ler(e.id, hoje);
-        this.retratos.delete(e.id);
-        this.retratos.set(e.id, { impressao: e.impressao, dia: hoje, retrato });
+        this.retratos.set(e.id, { impressao: e.impressao, dia: hoje, retrato: await this.ler(e.id, hoje) });
       } catch (erro: any) {
+        falhou = true;
         this.logger.warn(`a conciliação da empresa ${e.id} para os avisos falhou — ${erro?.message ?? erro}`);
       }
+      this.tentativas.delete(e.id);
+      this.tentativas.set(e.id, { em: agora.getTime(), falhou });
     }
     return {
       retratos: empresas.filter(emDia).map((e) => this.retratos.get(e.id)!.retrato),
