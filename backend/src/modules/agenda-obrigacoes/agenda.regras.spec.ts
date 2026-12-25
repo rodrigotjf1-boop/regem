@@ -1,0 +1,137 @@
+import {
+  casaComABusca, chipsDaObrigacao, contarObrigacoes, filtrarObrigacoes, idDaObrigacao, lerId, oQuePedeVoce, ordenarObrigacoes, pedeVoce, periodosDaAgenda, quandoDaObrigacao,
+  regimeDaEmpresa, situacaoDaObrigacao, type Fatos, type LinhaDaAgenda,
+} from './agenda.regras';
+import { eventoNaTela, faixaDaObrigacao, mensagemDoMes, paraQuemLe, perguntaAoContador, saudacao } from './agenda.textos';
+import { quemFazAObrigacao } from './obrigacoes';
+
+const HOJE = '2026-12-23';
+const LOJA = '0a1b2c3d-0000-4000-8000-000000000001';
+const fatos = (mais: Partial<Fatos>): Fatos => ({ vence: '2027-01-20', guiaAte: null, guiaChegou: false, lancada: false, pagaEm: null, entregueEm: null, confirmadaEm: null, ...mais });
+const linha = (mais: Partial<LinhaDaAgenda>): LinhaDaAgenda => {
+  const tipo = mais.tipo ?? 'das';
+  const l = {
+    tipo, competencia: '2026-12', lugar: 'empresa', lojaId: null, nome: 'DAS de dezembro', sub: 'A guia única do Simples', escopo: 'Empresa toda', situacao: 'prevista' as const, parada: null,
+    abre: null, vence: '2027-01-20', ultimoDiaSeguro: '2027-01-19', pagaEm: null, entregueEm: null, quemFaz: quemFazAObrigacao(tipo), valorCentavos: 2_130_000, estimado: true, podeVirMaior: false, ...mais,
+  };
+  return { ...l, id: idDaObrigacao(l) };
+};
+
+describe('agenda de impostos e obrigações: a lista', () => {
+  it('o id diz qual é a obrigação, e o que não é uma não passa', () => {
+    expect(lerId('das.2026-11.empresa')).toEqual({ tipo: 'das', competencia: '2026-11', lugar: 'empresa' });
+    expect(lerId(`salario.2026-12.${LOJA}`)).toEqual({ tipo: 'salario', competencia: '2026-12', lugar: LOJA });
+    expect(lerId('defis.2026.12345678')).toMatchObject({ lugar: '12345678' });
+    for (const ruim of [
+      'das.2026.empresa', 'defis.2026-03.empresa', 'das.2026-13.empresa', `das.2026-11.${LOJA}`, 'salario.2026-12.empresa', 'consignado.2026-11.empresa', 'multa.2026-11.empresa', 'das.2026-11.empresa.x', 'das.2026-11', '', null,
+    ])
+      expect(lerId(ruim)).toBeNull();
+  });
+
+  it('a situação de cada obrigação, a mesma em todo lugar', () => {
+    const de = (tipo: LinhaDaAgenda['tipo'], f: Partial<Fatos>) => situacaoDaObrigacao(tipo, fatos(f), HOJE);
+    // O que se paga.
+    expect(de('das', {})).toBe('prevista');
+    expect(de('das', { vence: '2026-12-30' })).toBe('vencelogo');
+    expect(de('das', { vence: '2026-12-31' })).toBe('prevista');
+    expect(de('das', { vence: '2026-12-22' })).toBe('atrasada');
+    expect(de('fgts', { guiaAte: '2026-12-23' })).toBe('semguia');
+    expect(de('fgts', { guiaAte: '2026-12-24' })).toBe('prevista');
+    expect(de('fgts', { guiaAte: '2026-12-23', guiaChegou: true })).toBe('prevista');
+    expect(de('fgts', { guiaAte: '2026-12-23', guiaChegou: true, lancada: true })).toBe('lancada');
+    // Lançada e vencida é atrasada: lançar não paga.
+    expect(de('fgts', { vence: '2026-12-22', guiaChegou: true, lancada: true })).toBe('atrasada');
+    expect(de('fgts', { vence: '2026-12-22', pagaEm: '2026-12-21' })).toBe('paga');
+    expect(de('das', { pagaEm: '2026-12-21', confirmadaEm: '2026-12-23' })).toBe('confirmada');
+    // A declaração fecha com o recibo; a janela nunca atrasa.
+    expect(de('dctfweb', { vence: '2026-12-22' })).toBe('atrasada');
+    expect(de('dctfweb', { vence: '2026-12-22', entregueEm: '2026-12-20' })).toBe('entregue');
+    expect(de('janela_ibs_cbs', { vence: '2027-03-31' })).toBe('prevista');
+  });
+
+  it('o que pede você: a declaração que vence logo é com o contador, e a guia parada pede sempre', () => {
+    expect([pedeVoce('das', 'vencelogo', null), pedeVoce('dctfweb', 'vencelogo', null), pedeVoce('dctfweb', 'atrasada', null)]).toEqual([true, false, true]);
+    expect([pedeVoce('das', 'prevista', null), pedeVoce('das', 'prevista', 'para_lancar'), pedeVoce('das', 'paga', 'segurada')]).toEqual([false, true, false]);
+    const L = [
+      linha({ tipo: 'dctfweb', competencia: '2026-11', nome: 'DCTFWeb de novembro', vence: '2026-12-30', situacao: 'vencelogo', valorCentavos: null }),
+      linha({ tipo: 'fgts', nome: 'FGTS de dezembro e do 13º', situacao: 'semguia', guiaAte: undefined } as Partial<LinhaDaAgenda>),
+      linha({ tipo: 'parcelamento', nome: 'Parcelamento do Simples', vence: '2026-12-30', situacao: 'lancada', valorCentavos: 128_640, estimado: false }),
+      linha({}),
+    ];
+    const p = oQuePedeVoce(L);
+    expect(p.frase).toBe('2 coisas pedem você. E 1 do contador vence logo: peça o recibo a ele.');
+    expect(p.itens.map((i) => i.porque)).toEqual(['A guia não chegou · vence quarta, 20/01 · último dia seguro terça, 19/01', 'Lançada · vence quarta, 30/12']);
+    expect(oQuePedeVoce([linha({})]).frase).toBe('Nada pede você agora.');
+  });
+
+  it('os filtros, as contagens e a ordem', () => {
+    const L = [
+      linha({ tipo: 'das', competencia: '2026-11', nome: 'DAS de novembro', vence: '2026-12-21', situacao: 'paga', pagaEm: '2026-12-18', valorCentavos: 1_486_235 }),
+      linha({ tipo: 'salario', lugar: LOJA, lojaId: LOJA, escopo: 'Loja Centro', nome: 'Salários de dezembro', vence: '2027-01-07', valorCentavos: 3_184_000 }),
+      linha({ tipo: 'dctfweb', competencia: '2026-10', nome: 'DCTFWeb de outubro', vence: '2026-11-30', situacao: 'atrasada', valorCentavos: null }),
+      linha({ tipo: 'janela_ibs_cbs', competencia: '2027', nome: 'IBS e CBS dentro ou fora do Simples', abre: '2027-03-01', vence: '2027-03-31', valorCentavos: null }),
+      linha({}),
+    ];
+    const ids = (f: Parameters<typeof filtrarObrigacoes>[1]) => filtrarObrigacoes(L, f, HOJE).map((l) => l.tipo);
+    // Sem período: o mês atual, os próximos, e o que ficou aberto de antes.
+    expect(ids({})).toHaveLength(5);
+    expect(ids({ periodo: '2026-12' })).toEqual(['das']);
+    expect(ids({ periodo: 'depois' })).toEqual(['janela_ibs_cbs']);
+    expect(ids({ loja: LOJA })).toEqual(['salario']);
+    expect(ids({ loja: 'empresa' })).not.toContain('salario');
+    expect(ids({ quem: 'contador' })).toEqual(['dctfweb']);
+    expect([ids({ busca: 'salarios' }), ids({ busca: '31.840' }), ids({ busca: '07/01' }), ids({ busca: 'centro' }), ids({ busca: '14.862,35' })]).toEqual([['salario'], ['salario'], ['salario'], ['salario'], ['das']]);
+    // Quem não vê valores não descobre um valor pela busca.
+    expect(casaComABusca(linha({ valorCentavos: null }), '21300')).toBe(false);
+    expect(contarObrigacoes(L)).toMatchObject({ todas: 5, atrasada: 1, prevista: 3, paga: 1, semguia: 0 });
+    expect(ordenarObrigacoes(L).map((l) => l.situacao)).toEqual(['atrasada', 'prevista', 'prevista', 'prevista', 'paga']);
+    expect(L.map((l) => quandoDaObrigacao(l, HOJE))).toEqual(['paga em 18/12', 'em 15 dias', expect.stringContaining('23 dias'), expect.stringMatching(/^abre /), 'em 28 dias']);
+  });
+
+  it('os períodos que a tela oferece começam quando a agenda começou', () => {
+    expect(periodosDaAgenda('2026-11-10', HOJE)).toEqual([
+      { valor: '', nome: 'Dezembro e próximos' }, { valor: '2026-12', nome: 'Dezembro de 2026' }, { valor: '2027-01', nome: 'Janeiro de 2027' },
+      { valor: 'depois', nome: 'Depois de janeiro' }, { valor: '2026-11', nome: 'Novembro de 2026' },
+    ]);
+  });
+
+  it('só o Simples tem as datas: outro regime, ou nenhum, diz o motivo', () => {
+    expect([regimeDaEmpresa([1, 1]).cobre, regimeDaEmpresa([1, null]).codigo, regimeDaEmpresa([1, 2]).codigo]).toEqual([true, 'simples', 'simples_sem_icms']);
+    expect([[3], [4], [1, 3], [null], []].map((c) => regimeDaEmpresa(c))).toEqual([
+      expect.objectContaining({ codigo: 'normal', cobre: false }), expect.objectContaining({ codigo: 'mei', cobre: false }), expect.objectContaining({ codigo: 'misturado', cobre: false }),
+      expect.objectContaining({ codigo: 'falta', cobre: false }), expect.objectContaining({ codigo: 'falta', cobre: false }),
+    ]);
+    for (const c of [[2], [3], [4], [1, 3], []]) expect(regimeDaEmpresa(c).pede).toBeTruthy();
+  });
+});
+
+describe('agenda de impostos e obrigações: as frases', () => {
+  it('a faixa diz a mesma coisa que a situação', () => {
+    expect(faixaDaObrigacao(linha({ situacao: 'semguia' }), true)).toMatchObject({ tom: 'atencao', titulo: 'A guia não chegou', texto: expect.stringContaining('último dia seguro é terça, 19/01') });
+    expect(faixaDaObrigacao(linha({ situacao: 'atrasada', vence: '2026-12-21' }), true).titulo).toBe('Venceu segunda, 21/12 e não foi paga');
+    expect(faixaDaObrigacao(linha({ tipo: 'dctfweb', situacao: 'atrasada', vence: '2026-12-21' }), true).titulo).toBe('Venceu segunda, 21/12 e falta o recibo');
+    expect(faixaDaObrigacao(linha({ parada: 'segurada' }), true).titulo).toBe('A guia chegou e ficou segurada');
+    expect(faixaDaObrigacao(linha({ tipo: 'salario', situacao: 'vencelogo' }), false).texto).toBe('O presidente paga, no banco.');
+    expect(paraQuemLe('O contador gera o DARF; você paga.', false)).toBe('O contador gera o DARF; o presidente paga.');
+    expect(chipsDaObrigacao(linha({ podeVirMaior: true, parada: 'segurada' })).map((c) => c.nome)).toEqual(['Pode vir maior', 'Guia segurada']);
+  });
+
+  it('a mensagem ao contador nunca leva um valor da loja', () => {
+    const inicio = saudacao('Alex', 'Lanchonete Modelo');
+    expect(perguntaAoContador(linha({}), inicio)).toBe('Olá, Alex! Aqui é da Lanchonete Modelo. Sobre: DAS de dezembro, que vence quarta, 20/01. Já saiu a guia?');
+    expect(perguntaAoContador(linha({ tipo: 'dctfweb', situacao: 'atrasada', nome: 'DCTFWeb de outubro', vence: '2026-11-30' }), inicio)).toContain('que venceu segunda, 30/11. Já foi entregue?');
+    expect(perguntaAoContador(linha({ tipo: 'janela_ibs_cbs', nome: 'IBS e CBS', abre: '2027-03-01', vence: '2027-03-31' }), inicio).split('\n')).toHaveLength(5);
+    const mes = mensagemDoMes('2027-01', [linha({}), linha({ tipo: 'salario', nome: 'Salários de dezembro', escopo: 'Loja Centro', vence: '2027-01-07' })], ['A empresa entrega a DeSTDA?'], inicio);
+    expect(mes).toBe([
+      'Olá, Alex! Aqui é da Lanchonete Modelo. Esta é a nossa agenda de janeiro de 2027. Confere data por data?',
+      '1. DAS de dezembro (Empresa toda): quarta, 20/01', '2. Salários de dezembro (Loja Centro): quinta, 07/01', 'E me confirma, por favor:', '- A empresa entrega a DeSTDA?',
+    ].join('\n'));
+    expect(mes).not.toContain('R$');
+  });
+
+  it('o que aconteceu: quem não vê valores lê o fato sem o valor', () => {
+    const e = { acao: 'baixa' as const, quemId: 'eu', quemNome: 'Alex', detalhe: { pagoEm: '2026-12-18', valorCentavos: 1_512_000 }, em: '2026-12-18T15:00:00.000Z', dia: '2026-12-18' };
+    expect(eventoNaTela(e, { eu: 'eu', veValores: true }).texto).toBe('18/12/2026: paga em 18/12/2026, R$ 15.120,00, declarado com o PIN (você).');
+    expect(eventoNaTela(e, { eu: 'outra', veValores: false }).texto).toBe('18/12/2026: paga em 18/12/2026, declarado com o PIN (Alex).');
+  });
+});

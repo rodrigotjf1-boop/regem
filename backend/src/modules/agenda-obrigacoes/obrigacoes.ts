@@ -286,7 +286,7 @@ export const OBRIGACOES: Readonly<Record<Tipo, TipoDeObrigacao>> = {
     especie: 'escolher', area: 'janela', deQuem: 'empresa', quando: { cada: 'ano', janelaDe: 3, depois: 0 }, semBanco: 'ja_util',
     nome: () => 'IBS e CBS dentro ou fora do Simples', sub: (c) => `A escolha para julho a dezembro de ${c.ano}`,
     oQueE: () => 'A empresa pode escolher pagar o IBS e a CBS por fora do DAS, no regime regular, de julho a dezembro. A escolha continua até ser cancelada numa janela.',
-    regra: 'De 01 a 31 de março.', quem: 'Você decide com o contador. O Regem leva as perguntas e os números da loja.', guia: null, fontes: ['BR-67', 'AE-126'],
+    regra: 'De 01 a 31 de março.', quem: 'Você decide com o contador. O Regem leva as perguntas.', guia: null, fontes: ['BR-67', 'AE-126'],
   },
   janela_simples: {
     especie: 'escolher', area: 'janela', deQuem: 'empresa', quando: { cada: 'ano', janelaDe: 9, depois: -1 }, semBanco: 'ja_util',
