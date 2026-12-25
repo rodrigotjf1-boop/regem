@@ -187,10 +187,15 @@ class ConversaLida {
   const ConversaLida({required this.mensagens, required this.aviso, required this.rodape, required this.podeEnviar, required this.motivoSemEnvio});
 }
 
-/// O pedido de mudança que ninguém pegou: a conversa segue com o robô até alguém pegar o caso ou responder por ele.
-String? avisoDeQuemPega(Caso c) => c.tipo == 'mudanca' && c.aberto && c.responsavelId == null
-    ? 'Quem pega este caso, ou escreve por aqui, fica com a conversa: o robô se cala até o caso ser resolvido.'
-    : null;
+/// O pedido de mudança que ninguém pegou: a conversa segue com o robô até alguém pegar o caso ou responder por ele. A frase só vale
+/// no caso que traz a conversa (`detalhe.chat.chave`): sem ela, o robô não se cala para quem o pega (ERR-1974).
+String? avisoDeQuemPega(Caso c) {
+  final chat = c.detalhe['chat'];
+  final comAConversa = chat is Map && chat['chave'] != null;
+  return c.tipo == 'mudanca' && c.aberto && c.responsavelId == null && comAConversa
+      ? 'Quem pega este caso, ou escreve por aqui, fica com a conversa: o robô se cala até o caso ser resolvido.'
+      : null;
+}
 
 String _dataHora(DateTime? t) {
   if (t == null) return '';
