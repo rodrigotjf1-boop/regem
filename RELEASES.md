@@ -22,6 +22,68 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **O leitor de documentos, fases LD1 a LD4 (25/12; mig 617, só nuvem; ERR-1947, ERR-1948, ERR-1953 e ERR-1963) — depois do `.exe`
+  1.30.23; vale na nuvem com o deploy do merge, desligado até `LEITOR_DE_PAPEIS=1` no serviço `regem-api`. ⚠️ Pede `.exe`: as seis
+  tabelas novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21).** O papel lido em campos com a página, as datas dele em
+  Vencimentos, a caixa do presidente, os avisos e as conversas do Mister só existem na nuvem e só com a chave; o dono liga depois do
+  teste com 5 papéis de cada tipo (LD-12). **Já valem com o deploy, sem a chave:** "Anotar um afastamento" em Pessoas (quem, o primeiro
+  dia e quantos dias; sem o papel e sem o motivo) e o ajuste do ponto sem a foto do atestado, com a pessoa conferida na empresa e na
+  loja. **O `.zip` acrescenta, no servidor da loja:** o mesmo ajuste do ponto. O afastamento se anota na nuvem (a tela de lá diz isso), e
+  o abono dele desce pelo sync de sempre. Sem APK.
+- **O prêmio da fidelidade dito e cobrado como o plano dá (25/12; sem migration; ERR-1977 a ERR-1979) — depois do `.exe` 1.30.23; vale
+  na nuvem com o deploy do merge.** O plano de 100% em produtos passa a ser "1 trio à sua escolha, por nossa conta" no cardápio e no
+  atendente, com a lista para escolher, e a conta tira UM: o mais caro dos marcados, com os adicionais pagos cobrados (antes zerava
+  todos). O fechamento diz o ponto que o pedido soma, 1 por pedido, e o pedido que o prêmio cobriu inteiro entra sem pedir Pix. O
+  cardápio, o atendente e a pontuação são sempre da nuvem. Só `backend/` e `frontend/`. **O `.zip` acrescenta**, em Delivery ›
+  Configurações › Plano de fidelidade do servidor da loja, o prêmio em palavras e a recusa do plano sem valor, acima de 100% ou sem
+  produto. Sem `.exe`, sem APK. Junto, duas correções do atendente, só da nuvem: o link certo para quem pergunta pelo pedido (ERR-1984) e
+  a hora da entrega no agendado do iFood (ERR-1985).
+
+- **O dia especial na loja com um horário para o delivery e outro para a retirada (25/12; sem migration; ERR-1980 e ERR-1981) —
+  depois do `.exe` 1.30.23; vale na nuvem com o deploy do merge.** Delivery › Configurações › Horários mostra o normal dos dois, avisa o
+  que o "outro horário" tira de cada um e marca na lista o dia já salvo que "encurta a retirada". No cardápio e no atendente, que são
+  sempre da nuvem, o dia especial só da entrega deixa de sair como "Fechado hoje". Só `backend/` e `frontend/`. **O `.zip`
+  acrescenta** a mesma tela no servidor da loja; até lá, a dele diz só o normal do delivery. Sem `.exe`, sem APK.
+
+- **O app do entregador sem as opções trabalhistas, e o km das saídas só com a Contratação ligada (25/12; sem migration; ERR-1976) —
+  depois do `.exe` 1.30.23; o km vale na nuvem com o deploy do merge. NÃO pede `.zip` nem `.exe`.** Decisão do dono: o recurso
+  ainda não foi liberado para uso. A tela do MEI prestador fica fora do app gerado (`app-entregador/lib/recursos.dart`), no
+  Android e no iPhone. **O `.aab` 0.1.0+23 que está na Play é de 12/12, antes dessa tela: já não a tem e pode seguir.** O próximo
+  `.aab` (0.1.0+24) passa pelo `ci/sem-opcoes-trabalhistas.sh` antes de ir à Play. A rotina do km e a tela Delivery › Entregadores só
+  existem na nuvem.
+
+- **O pedido do cardápio digital com um número só, o do Regem (25/12; sem migration) — depois do `.exe` 1.30.23; vale na nuvem com o
+  deploy do merge.** O número que o cliente recebe na página do pedido e no WhatsApp passa a ser o do papel, do KDS e do Painel (antes o
+  cardápio dava outro: "252" para o pedido 46). No Painel do Delivery, a coluna "Cód. ext." e a prévia mostram só o código do pedido que
+  veio de outra plataforma. Só `backend/` e `frontend/`. **O `.zip` acrescenta, no servidor da loja:** a via, o cartão do KDS e o Painel
+  dele sem o número repetido ao lado do canal ("Regem 46" junto de "PEDIDO #46" vira "Regem"). Até lá a repetição sai no papel sem
+  atrapalhar: é o mesmo número. Sem `.exe`, sem APK.
+
+- **O nome do arquivo enviado com acento chega certo (25/12; sem migration; ERR-1973) — depois do `.exe` 1.30.23; vale na nuvem com
+  o deploy do merge.** "contrato de adesão.pdf" ficava gravado com as letras trocadas em todo envio de arquivo (Vencimentos, convenção
+  coletiva, contrato assinado, comprovantes, planilhas de clientes e do estoque, fotos). Só `backend/`. A loja com servidor próprio
+  recebe com o próximo `.zip` ou `.exe`.
+
+- **A pausa do iFood passa a ser conferida lá, e o que não bate aparece na tela; o aviso do pedido que entra num dia fechado; e a
+  recusa desse pedido, desligada (25/12; sem migration) — depois do `.exe` 1.30.23; vale na nuvem com o deploy do merge. Pede o Orzuni
+  com a porta 1.4.0, no ar desde 25/12.** Quem leva a pausa ao iFood e à 99, confere, avisa e recusa é sempre a nuvem: nada disso espera
+  o `.zip`. **O `.zip` acrescenta, no servidor da loja:** a faixa da pausa no Painel do Delivery e o cartão do canal no "Pausar pedidos"
+  com o que não bateu ("a pausa ficou no iFood com outro horário", "a loja continua aberta lá", "reaberto pela equipe"), e a conta do
+  "⏸ Pausados" e a faixa do KDS sem o canal que reabriu no aplicativo. Até lá, com a pausa valendo, a loja segue lendo "Pausado no iFood
+  pelo Regem", e o problema chega pelo aviso na tela e pelo Mister; a pausa que o canal não confirma já aparece com o texto novo. **Um
+  cuidado até o `.zip`:** quando a pausa acaba, a faixa "Pedindo a reabertura ao iFood…" pode trazer, por cerca de um minuto, o texto do
+  problema da pausa ("Feche a loja no Gestor de Pedidos"): não é para fechar, a loja está reabrindo (ERR-1939). Sem `.exe`, sem APK.
+
+- **Contas a pagar com a conferência de quem recebe, fases C1 a C3 (25/12; mig 613, só nuvem) — depois do `.exe` 1.30.23; vale na
+  nuvem com o deploy do merge, desligada até `CONTAS_CONFERIDAS=1` no serviço `regem-api`; no servidor da loja não existe (a conta
+  que nasce lá é conferida quando sobe). ⚠️ Pede `.exe`: as tabelas novas entram no `SO_NUVEM` do
+  `backend/edge/sync-daemon.mjs` (V21).** Sem APK.
+
+- **Desligamento: o acesso vai até o último dia de trabalho e termina sozinho (25/12; sem migration) — depois do `.exe` 1.30.23.**
+  No aviso trabalhado e na saída com data por vir, a pessoa segue entrando e batendo o ponto até o último dia; ao meio-dia
+  seguinte a rotina encerra o acesso (no servidor da loja e na nuvem). A justa causa e a saída de hoje encerram no registro. O
+  registro segue a régua de pessoas dos Cadastros, ajusta a escala uma vez só e recusa a data ou o aviso que não servem. Na tela, o
+  aviso começa no dia seguinte ao da conversa. Pede `.zip` (a rotina também roda na loja); sem APK.
 - **Fiscal do restaurante, fases FR1 a FR4 (25/12; mig 614, só nuvem) — depois do `.exe` 1.30.23; vale na nuvem com o deploy do
   merge, desligada até `FISCAL_CONFERENCIA=1` no serviço `regem-api`; no servidor da loja não existe. ⚠️ Pede `.exe`: as tabelas
   novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21). ⚠️ E pede `.zip`: a emissão passa a recusar o NCM
@@ -31,10 +93,21 @@
 - **O recado do cliente à cozinha pelo chat do iFood e da 99, e o pedido de mudança feito pelo app do iFood (25/12; sem migration) —
   depois do `.exe` 1.30.23; vale na nuvem com o deploy do merge, sem nada a instalar.** "Sem cebola", dito no chat, vai ao cartão da
   cozinha, a uma via "PEDIDO ALTERADO" e ao Painel; o pedido de mudança que o cliente faz pela tela do pedido no app do iFood vira caso
-  com o relógio dos 5 minutos (ERR-1961). O servidor 1.30.23 já mostra o aviso no KDS e já imprime a via que a nuvem manda. **O
+  com o relógio dos 5 minutos (ERR-1961). Quem pega qualquer "Mudança no pedido" do iFood ou da 99 fica com a conversa, também o que a
+  integração abre sozinha (ERR-1974). O servidor 1.30.23 já mostra o aviso no KDS e já imprime a via que a nuvem manda. **O
   `.zip` acrescenta:** a via "PEDIDO ALTERADO" que o próprio servidor da loja monta passa a levar as notas do cliente (até lá, elas
   ficam no cartão e na via da nuvem), e a Central aberta pelo servidor da loja mostra a conversa dentro do caso. **App de
   atendimento:** a conversa dentro do caso de mudança entra com o próximo APK; até lá, o caso aparece com o texto e o prazo.
+
+- **O totem confere a venda antes de cobrar, e a senha dele aparece com a letra (25/12; sem migration) — depois do `.exe` 1.30.23.
+  ⚠️ Pede `.zip`: o papel da cozinha e as telas do PDV saem do servidor da loja.** Vale na nuvem com o deploy do merge: a
+  repetição do pedido do caixa mantém a senha, a venda refeita leva os adicionais à cozinha, a devolução que o Mercado Pago
+  recusa diz quem devolve (o GoGeM ainda tenta × devolva por outro meio) e o Regem responde à pergunta que o totem faz antes de
+  cobrar (`POST /vendas/externa-pdv/conferir`: item sem cadastro, total diferente, nota que não sairia, item que acabou, servidor
+  da loja parado). ⚠️ Quem pergunta é o APK do totem **0.6.13 (44)**, do projeto GoGeM: com o anterior, ele ainda cobra sem
+  perguntar. Com o `.zip`: MESA ou VIAGEM na comanda do pedido do totem **pago no caixa**, e "T-12" no lugar de "12" em PDV ›
+  Retirada e na gaveta do pedido. Sem `.exe`.
+
 - **A taxa de serviço em linha própria na via do cliente, com "(opcional)" (24/12; sem migration) — depois do `.exe` 1.30.23.
   ⚠️ Pede `.zip`: o papel sai do servidor da loja.** Na nuvem, vale com o deploy do merge. Sem APK.
 
@@ -581,15 +654,17 @@
   `@cloud-only` e estão no `SO_NUVEM` (`contratacao_ajuste`, `admissao`, `conta_do_dia`), e o `ContaDoDiaModule` não sobe no
   servidor da loja (`edge-manifest.ts`). Vale com o deploy do merge.
 - **Contratação, frente 5: o entregador intermitente e o MEI prestador (20/12; mig 596 nos dois lados e mig 594 só nuvem) —
-  depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe` e o `.aab` novo do entregador.** A 596 põe
+  depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe` (o `.aab` novo do entregador, não mais: desde
+  25/12 a tela do MEI fica fora do app).** A 596 põe
   o valor `mei` no vínculo (desce à loja); como o intermitente, o MEI só é gravado com todos os servidores de loja da empresa na
   1.30.22. As seis tabelas da 594 (`entregador_cadastro`, `entregador_substituto`, `entregador_documento`, `entregador_km`,
   `entregador_oferta`, `entregador_nfse`) são `@cloud-only` e entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21 — por isso
   o `.exe`). No servidor da loja mudam a Escala, o ponto (o MEI fica fora dos dois) e o despacho (o pedido é oferecido ao MEI pela
   nuvem; sem internet, a tela diz). **No app do entregador:** "Disponível para pedidos", o pedido oferecido com "Aceitar" e
-  "Recusar", e o substituto (versão 0.1.0+24). O app antigo continua funcionando para quem não é MEI; o MEI precisa do novo. Na
-  "Segurança dos dados" da Play entra o nome de quem o MEI indica. Sem efeito até alguém ser cadastrado como MEI ou intermitente,
-  menos o km: no app novo ele é medido também para o entregador CLT e o horista. **Vale já no deploy, para todos:** o relatório por entregador sai em ordem alfabética, com "Dias com entrega", e o
+  "Recusar", e o substituto (versão 0.1.0+24) — **fora do app gerado desde 25/12, por decisão do dono** (a entrada do topo): enquanto
+  for assim, não cadastrar entregador como MEI. Quando voltar, na "Segurança dos dados" da Play entra o nome de quem o MEI indica.
+  Sem efeito até alguém ser cadastrado como MEI ou intermitente, menos o km, que mede também o entregador CLT e o horista (desde
+  25/12, só com a Contratação ligada na loja). **Vale já no deploy, para todos:** o relatório por entregador sai em ordem alfabética, com "Dias com entrega", e o
   perfil de pagamento só se grava para pessoa da própria empresa (ERR-1837).
 - **Contratação, frente 3: o turno oferecido aos intermitentes e a convocação (19/12; mig 589 nos dois lados e mig 590 só
   nuvem) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe`.** A 589 cria a
@@ -1757,8 +1832,13 @@ e 615, são só da nuvem; a 191, esvaziada no #1887, também). As tabelas só da
 (602) e da escala pela conversa (604 e 606) estão no `SO_NUVEM` do `sync-daemon.mjs`, o "Também aparece em" (610) sobe pelo
 `PUSH_TABLES` dele e a ponte do chat vai só no instalador — por isso o `.exe`. **Defeito conhecido que vai nele:** a ponte do
 chat (0.8.0) não envia mensagem pelo iFood desde 09/12, porque o Gestor de Pedidos trocou a tela do pedido; já era assim na
-1.30.22, e a correção (0.8.1) vem em PR própria. **Instalação na loja piloto:** a fazer; o resultado entra na próxima PR que
-mexer neste arquivo.
+1.30.22, e a correção (0.8.1) vem em PR própria. **✅ INSTALADA na loja piloto em 24/12
+23:30–23:34**, com a loja fechada. O `.exe` foi conferido no servidor pelo SHA antes de abrir, e o dono seguiu o assistente
+e fez o login do C&O. Reinstalação limpa: os dados locais conferidos na nuvem (3 linhas de função de colaborador que
+o envio normal tinha pulado subiram ali), a cópia cifrada de antes, o banco novo e as migrations 601, 609,
+610 e 611 `OK`. Resultado: `/ping` 1.30.23 com o banco, os 5 serviços no ar, as 3 tarefas prontas, `edge_status` 1.30.23
+`sync_ok` e a 1ª carga com 83.081 linhas; a ponte 0.8.0 e o ícone abriram sozinhos. Depois dela, pela tela: Via da retirada ›
+"Quando sai" em "Na entrega ao cliente", que o servidor antigo ignorava.
 
 ## Release anterior: `1.30.22` — gerada em 20/12/2026 da `origin/main` `2dfa01b19` (depois do #1824), **SÓ `.exe` COMPILADO**
 

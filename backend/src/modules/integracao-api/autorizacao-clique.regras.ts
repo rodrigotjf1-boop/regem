@@ -181,7 +181,8 @@ export const PERMISSAO_NA_TELA: Partial<
   },
   // GoGeM (F6 do hub, 15/11/2026): o totem lê o cardápio, pausa no canal dele e LANÇA a venda — a primeira escrita de
   // venda pelo clique. Cada frase diz o que a rota faz: `GET /sync/catalogo`, `POST /sync/produtos/pausa` (pelo acesso de
-  // integração, só o canal do totem), `POST /vendas/externa-pdv`, `/externa-pdv/falha` e `POST /delivery/totem-dinheiro`.
+  // integração, só o canal do totem), `POST /vendas/externa-pdv`, `/externa-pdv/falha` e `POST /delivery/totem-dinheiro`;
+  // e, sem gravar nada, `POST /vendas/externa-pdv/conferir` (o totem pergunta antes de cobrar se a venda entraria).
   'totem.catalogo.ler': {
     rotulo: 'Cardápio do totem',
     frase: 'Os produtos da loja, com preço de venda, categoria, foto, descrição e os adicionais de cada um.',

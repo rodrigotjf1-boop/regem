@@ -93,5 +93,9 @@ describe('Mister · ações (lote 10) — marcar a conta como paga', () => {
     expect(feito).toContain('A próxima vence em 10/01/2027.');
     expect(feito).toContain('"Estornar" em Financeiro › Contas a pagar');
     expect(textoDaBaixaFeita(base, null)).not.toContain('próxima');
+    // Com as contas conferidas, o botão da tela tem outro nome: a frase aponta o que está lá.
+    const conferida = textoDaBaixaFeita(base, null, 'Desfazer a baixa');
+    expect(conferida).toContain('Para desfazer, use "Desfazer a baixa" em Financeiro › Contas a pagar.');
+    expect(conferida).not.toContain('Estornar');
   });
 });

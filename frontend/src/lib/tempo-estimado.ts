@@ -386,25 +386,67 @@ export const porcento = (n: number | null | undefined) => (n == null ? '—' : `
 // ── o painel do Delivery ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** O canal da pausa, como o "⏸ Pausar" lê (`GET /delivery/pausas`): só o que a faixa precisa. */
-export type CanalParaPausar = { canal: string; nome: string; disponivel: boolean; pausa: { volta: { hora: string } } | null };
+export type CanalParaPausar = {
+  canal: string;
+  nome: string;
+  disponivel: boolean;
+  pausa: {
+    ate: string;
+    volta: { hora: string };
+    externo?: { situacao: string; erro: string | null; problema?: boolean; reaberto?: boolean; parado?: boolean };
+  } | null;
+};
 
 /**
- * O "Pausar o iFood 15 min?" da faixa da cozinha lenta: só com o iFood ligado nesta loja e sem pausa. Com ele já pausado, o
- * botão fica desligado e diz até quando; sem o iFood (ou sem ter lido as pausas), o botão não aparece.
+ * A pausa do Regem vale no app (ERR-1939)? `reaberto`: a loja reabriu lá antes do fim; `parado`: a pausa não entrou, mas a loja já está
+ * fechada lá; `nao`: o canal não a aceitou, ou a conferência achou problema (a loja pode estar recebendo pedidos); `sim`: o resto,
+ * inclusive a que ainda está indo.
  */
-export function pausaDoIfood(canais: readonly CanalParaPausar[] | null | undefined): { mostrar: false } | { mostrar: true; pausadoAte: string | null } {
+function valeNoApp(pausa: NonNullable<CanalParaPausar['pausa']>): 'sim' | 'nao' | 'reaberto' | 'parado' {
+  const x = pausa.externo;
+  if (x?.reaberto) return 'reaberto';
+  if (x?.parado) return 'parado';
+  return x && (x.problema || x.situacao === 'erro') ? 'nao' : 'sim';
+}
+
+/** Os minutos da pausa que a faixa da cozinha lenta sugere. */
+const MINUTOS_DA_SUGESTAO = 15;
+
+/**
+ * O "Pausar o iFood 15 min?" da faixa da cozinha lenta: só com o iFood ligado nesta loja e aberto. Já pausado, o botão fica desligado e
+ * `impedido` diz por quê. A pausa que não pegou lá e ainda vai longe também o desliga: a de 15 min entra no lugar dela, e a loja que
+ * ficaria pausada até 23:00 reabriria às 20:15 (a faixa da pausa já diz para fechar a loja no Gestor). Sem o iFood (ou sem ter lido
+ * as pausas), o botão não aparece.
+ */
+export function pausaDoIfood(canais: readonly CanalParaPausar[] | null | undefined, agora: number): { mostrar: false } | { mostrar: true; impedido: string | null } {
   const c = (canais ?? []).find((x) => x.canal === 'ifood');
   if (!c) return { mostrar: false };
-  if (c.pausa) return { mostrar: true, pausadoAte: c.pausa.volta.hora };
-  return c.disponivel ? { mostrar: true, pausadoAte: null } : { mostrar: false };
+  const vale = c.pausa && valeNoApp(c.pausa);
+  if (vale === 'sim') return { mostrar: true, impedido: `iFood pausado até ${c.pausa!.volta.hora}` };
+  if (vale === 'parado') return { mostrar: true, impedido: 'iFood já pausado por fora' };
+  if (vale === 'nao' && Date.parse(c.pausa!.ate) > agora + MINUTOS_DA_SUGESTAO * 60_000) return { mostrar: true, impedido: 'iFood: a pausa não pegou lá' };
+  return c.disponivel ? { mostrar: true, impedido: null } : { mostrar: false };
 }
 
 /** O corpo do "Pausar o iFood 15 min": a MESMA pausa do "⏸ Pausar" (o motivo pronto da cozinha, 15 min — o servidor aceita 15/30/60). */
-export const corpoDaPausaDoIfood = () => ({ canais: ['ifood'], motivo: 'cozinha', tempo: { minutos: 15 } });
+export const corpoDaPausaDoIfood = () => ({ canais: ['ifood'], motivo: 'cozinha', tempo: { minutos: MINUTOS_DA_SUGESTAO } });
 
 /** "Ver os canais" da faixa do pouco pedido: o que o Regem sabe de cada canal agora (a pausa dele), sem inventar o resto. */
 export function textoDosCanais(canais: readonly CanalParaPausar[] | null | undefined): string {
-  const lista = (canais ?? []).map((c) => (c.pausa ? `${c.nome} pausado pelo Regem até ${c.pausa.volta.hora}` : `${c.nome} sem pausa do Regem`));
+  const lista = (canais ?? []).map((c) => {
+    if (!c.pausa) return `${c.nome} sem pausa do Regem`;
+    const na99 = c.canal === 'food99';
+    switch (valeNoApp(c.pausa)) {
+      case 'reaberto':
+        return na99 ? `${c.nome} aberta de novo no app dela` : `${c.nome} reaberto pela equipe no Gestor de Pedidos`;
+      case 'parado':
+        return na99 ? `${c.nome} fechada no app dela` : `${c.nome} pausado por fora do Regem`;
+      case 'nao':
+        return `${c.nome}: a pausa do Regem até ${c.pausa.volta.hora} não pegou lá`;
+      default:
+        return `${c.nome} pausado pelo Regem até ${c.pausa.volta.hora}`;
+    }
+  });
   if (!lista.length) return 'Não deu para ler os canais agora. Confira no app de cada um.';
   return `Agora: ${lista.join(' · ')}. Confira também no app de cada canal se a loja está aberta lá.`;
 }

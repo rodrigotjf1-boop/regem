@@ -553,6 +553,14 @@ farmácia — `sponsorshipLiability` `OWN`/`PARTNER`), que não é o nosso ramo.
     com taxa é recusada** — a codificação é decisão do contador, não do sistema.
 - **A VENDA DO TOTEM — a compra só termina com o cupom fiscal na mão do cliente** (sem migration;
   contrato em `fiscal/nfce-totem.ts`, pedido pelo lado do GoGeM em 24/09/2026):
+  - **Antes de cobrar** (25/12/2026): o totem pergunta se a venda entraria (`POST
+    /vendas/externa-pdv/conferir`; no servidor da loja, a conferência é feita antes de reter o
+    pedido), e o que o pré-voo recusaria barra a **cobrança**, não a venda paga: certificado,
+    configuração, IBS/CBS exigido, cadastro fiscal dos itens. `conferirParaTotem` chama as MESMAS
+    funções da emissão (`itensFiscais`, `configDaEmissao`, `provaDaEmissao`,
+    `exigirCadastroDosItens`), sem reservar número nem gravar. Código `NOTA_FISCAL_NAO_SAIRIA`. O
+    pedido pago no caixa não passa por aqui: a nota dele sai no caixa. **Fora da conferência:** o que
+    só a SEFAZ responde e o limite de valor da nota sem CPF, que seguem recusados na emissão.
   - O `emitirSeAtivo` (PDV, balcão, delivery) segue **best-effort**: falhou, `null`, e a venda
     anda. O totem tem caminho **próprio** (`emitirParaTotem`), porque o pagamento já foi aprovado
     na maquininha e, sem nota, ele precisa estornar. O `nfce` da venda do totem é um de quatro:
@@ -780,6 +788,7 @@ por inutilização — nunca reusado.
 
 | Data | O que mudou |
 |---|---|
+| 25/12/2026 | **A nota do totem conferida antes de cobrar** (sem migration). O pré-voo da emissão e o cadastro fiscal dos itens respondem ao totem antes do pagamento (`conferirParaTotem`, código `NOTA_FISCAL_NAO_SAIRIA`): o problema da loja não vira mais venda paga, desfeita e estornada. As funções são as da emissão, e a frase da recusa é a mesma. |
 | 21/12/2026 | **IBS e CBS na NFC-e do Simples sem o regime regular (CRT 1)** — fases 1 a 4 do plano IB-1 a IB-5 (§6, "IBS e CBS na nota do Simples"; mig 601). Esquemas no `PL_010i` v1.02; `cAtivSN`, `IBSCBS`/`gTribSN`, `vItem`, `IBSCBSTot` e `vNFTot` no XML; o `cClassTrib` do produto (sugestão pela família, ajustável); regime, atividade e RBT12 do PGDAS-D na Configuração fiscal; a alíquota do Anexo I calculada na nuvem pela RBT12 (PGDAS-D da competência ou as vendas do Regem) e descida à loja na `fiscal_config`; em produção, a partir de 01/03/2027 no fuso da UF, a nota do CRT 1 sem o grupo completo é recusada antes do número. Fontes: NT 2026.005 v1.01 (item e tabela 2.3), NT 2025.002-RTC v1.61, pacote PL_010i v1.02, LC 123/2006 (art. 18 e Anexo I) com a LC 214/2025. O que falta confirmar: P29; o que ficou de fora: D8; da loja: B7. |
 | 20/12/2026 | **O subsídio do iFood vira desconto na nota nos pedidos feitos a partir de 01/01/2027** (§4.4, pendência B6). O tradutor do pedido marca a linha (`naNota`) e a nota a soma ao `vDesc`; indústria, rede e taxa de entrega continuam fora, e o faturamento e o repasse não mudam. A data é um ajuste da distribuição (`IFOOD_SUBSIDIO_NA_NOTA_DESDE`). Feito pelo comunicado oficial; a página de Restaurantes do portal do iFood ainda precisa ser conferida por uma pessoa. Sem migration. |
 | 20/12/2026 | **Duas datas do calendário corrigidas** (§4). O IBS e a CBS na nota do Simples são obrigação legal a partir de **01/03/2027**, sem data para a rejeição automática. O benefício de ICMS de bar e restaurante foi prorrogado até **31/12/2028** pelo Conv. ICMS 131/2026; falta o ato de cada estado (P25). |

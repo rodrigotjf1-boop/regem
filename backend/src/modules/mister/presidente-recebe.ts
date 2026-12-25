@@ -1,0 +1,35 @@
+import { sql } from 'drizzle-orm';
+import type { DrizzleDB } from '../../db/drizzle.module';
+import type { ModuloService } from '../modulo/modulo.service';
+import { avisosLigados, regraQueVale, type RegraDoAviso, type TipoDeAviso } from './mister-avisos.regras';
+import { ehAvisoObrigatorio } from './mister-travas';
+import { pessoaVale } from './mister-vinculo.service';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+const linhas = (r: any): any[] => r?.rows ?? r ?? [];
+
+/**
+ * Algum presidente recebe este aviso pelo Mister agora? É a régua da entrega: os avisos ligados, o módulo na loja, a regra da empresa
+ * com o presidente no destino e alguém com o WhatsApp ligado (em pausa, só o obrigatório sai). Serve para a frase a quem mandou não
+ * prometer um aviso que não sai. O que não deu para ler, lança: quem chama decide o que dizer.
+ */
+export async function presidenteRecebe(db: DrizzleDB, modulos: ModuloService | null | undefined, tenantId: string, lojaId: string | null, tipo: TipoDeAviso): Promise<boolean> {
+  if (!avisosLigados()) return false;
+  if (modulos && !(await modulos.ativo(tenantId, lojaId, 'mister'))) return false;
+  const [salva] = linhas(await db.execute(sql`select ligado, destinos from mister_aviso_regra where tenant_id = ${tenantId}::uuid and tipo = ${tipo}`));
+  const regra = regraQueVale(tipo, (salva ?? null) as Partial<RegraDoAviso> | null);
+  if (!regra.ligado || !regra.destinos.includes('presidente')) return false;
+  const alguem = linhas(
+    await db.execute(sql`
+      select 1 from mister_vinculo g
+        join colaborador c on c.id = g.colaborador_id and c.tenant_id = g.tenant_id
+        left join funcao f on f.id = c.funcao_id and f.tenant_id = c.tenant_id
+        left join perfil_acesso p on p.id = c.perfil_acesso_id and p.tenant_id = c.tenant_id
+        join empresa emp on emp.id = g.tenant_id
+       where g.tenant_id = ${tenantId}::uuid and g.ligado_em is not null and g.telefone is not null and (${ehAvisoObrigatorio(tipo)}::boolean or g.pausado_em is null)
+         and coalesce(p.nivel, f.categoria::text) = 'presidente' and ${pessoaVale()}
+       limit 1`),
+  );
+  return alguem.length > 0;
+}

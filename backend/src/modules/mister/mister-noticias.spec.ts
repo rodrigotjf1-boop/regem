@@ -30,11 +30,17 @@ describe('as notícias do ramo no Mister', () => {
   const antesDaEscala = process.env.MISTER_ESCALA;
   const antesDaConferencia = process.env.FISCAL_CONFERENCIA;
   const antesDasNotas = process.env.NOTAS_SEFAZ;
+  const antesDasContas = process.env.CONTAS_CONFERIDAS;
+  const antesDoLeitor = process.env.LEITOR_DE_PAPEIS;
   afterEach(() => {
+    if (antesDoLeitor === undefined) delete process.env.LEITOR_DE_PAPEIS;
+    else process.env.LEITOR_DE_PAPEIS = antesDoLeitor;
     if (antesDaConferencia === undefined) delete process.env.FISCAL_CONFERENCIA;
     else process.env.FISCAL_CONFERENCIA = antesDaConferencia;
     if (antesDasNotas === undefined) delete process.env.NOTAS_SEFAZ;
     else process.env.NOTAS_SEFAZ = antesDasNotas;
+    if (antesDasContas === undefined) delete process.env.CONTAS_CONFERIDAS;
+    else process.env.CONTAS_CONFERIDAS = antesDasContas;
     if (antesDaEscala === undefined) delete process.env.MISTER_ESCALA;
     else process.env.MISTER_ESCALA = antesDaEscala;
     if (antesDoMarketing === undefined) delete process.env.MISTER_MARKETING;
@@ -60,7 +66,9 @@ describe('as notícias do ramo no Mister', () => {
     process.env.MISTER_MARKETING = '1';
     process.env.MISTER_ESCALA = '1';
     process.env.NOTAS_SEFAZ = '1';
+    process.env.CONTAS_CONFERIDAS = '1';
     process.env.FISCAL_CONFERENCIA = '1';
+    process.env.LEITOR_DE_PAPEIS = '1';
     expect(noticiasNoMister()).toBe(false);
     expect(ferramentasDaConversa().map((f) => f.name)).not.toContain('noticias_do_ramo');
     expect(FERRAMENTAS.map((f) => f.name)).toContain('noticias_do_ramo');

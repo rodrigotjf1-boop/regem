@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { semSorteio } from '../../../common/sem-sorteio.teste-spec';
 import { anotarEventoNaoTratado, deveAnotar, formaDoEvento } from './ifood-eventos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -26,7 +27,7 @@ describe('iFood — eventos que o Regem ainda não trata (regras)', () => {
     expect(f.code).toBe('DAR');
     expect(f.campos).toEqual(['address', 'address.streetName', 'address.complement', 'address.coordinates', 'changes', 'changes[].changeType', 'changes[].items']);
     expect(f.mudancas).toEqual(['ADD_ITEMS']);
-    expect(JSON.stringify(f)).not.toMatch(/Secreta|apto|22\.8/);
+    expect(semSorteio(f)).not.toMatch(/Secreta|apto|22\.8/);
     expect(formaDoEvento({ code: 'X', metadata: 'texto' })).toEqual({ code: 'X', fullCode: '', campos: [], mudancas: [] });
   });
 

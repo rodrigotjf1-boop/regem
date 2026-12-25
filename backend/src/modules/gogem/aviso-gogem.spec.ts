@@ -156,7 +156,35 @@ describe('o que a resposta do GoGeM quer dizer', () => {
     expect(d.paraOperador.mensagem).toMatch(/devolva o valor ao cliente no balcão/);
   });
 
-  it('200, feito:false, meio ELETRÔNICO: o Mercado Pago falhou — volta para a fila (o GoGeM tenta de novo)', () => {
+  it('o Mercado Pago recusou e o GoGeM ainda tenta: volta para a fila, e o operador ouve que NÃO é para devolver', () => {
+    const d = lerRespostaGogem(200, {
+      estorno: { feito: false, situacao: 'processando', meio: 'credito', valorCentavos: 10300, mensagem: 'sem saldo' },
+    });
+    expect(d.status).toBe('pendente');
+    expect(d.estorno).toMatchObject({ feito: false, situacao: 'processando' });
+    expect(d.paraOperador.situacao).toBe('pendente');
+    expect(d.paraOperador.mensagem).toMatch(/103,00.*não devolva no caixa/);
+    expect(d.paraOperador.mensagem).not.toMatch(/outro meio|Regem pede de novo/);
+  });
+
+  it('o GoGeM desistiu de devolver: o aviso para de sair, e o operador ouve que é com ele', () => {
+    const d = lerRespostaGogem(200, {
+      estorno: { feito: false, situacao: 'negado', meio: 'credito', valorCentavos: 10300, mensagem: 'sem saldo' },
+    });
+    expect(d.status).toBe('recusado');
+    expect(d.paraOperador.situacao).toBe('recusado');
+    expect(d.paraOperador.mensagem).toMatch(/103,00.*devolva ao cliente por outro meio/);
+    expect(d.paraOperador.mensagem).not.toMatch(/de novo|sozinho/);
+  });
+
+  it('a situação só pesa quando nada voltou: aceito e em andamento é estorno pedido', () => {
+    const d = lerRespostaGogem(200, {
+      estorno: { feito: true, situacao: 'processando', meio: 'pix', valorCentavos: 2000, mensagem: '' },
+    });
+    expect(d).toMatchObject({ status: 'entregue', paraOperador: { situacao: 'solicitado' } });
+  });
+
+  it('200, feito:false, meio ELETRÔNICO, sem dizer em que pé está: volta para a fila', () => {
     const d = lerRespostaGogem(200, {
       estorno: { feito: false, meio: 'pix', valorCentavos: 2000, mensagem: 'Cancelado, mas o estorno eletrônico falhou: timeout' },
     });

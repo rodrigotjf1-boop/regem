@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { REGRA_COM_REPETICAO } from '../../common/adicionais';
+import { contaDoPremio, produtosDoPremio, type LinhaDoPremio, type PremioDoPlano } from '../fidelidade/premio-do-plano';
 import { GRUPOS, formas, nomeJunto, palavrasComNumero, palavrasDe } from './robo-busca';
 import { normalizar, reais } from './robo-consultas';
 
@@ -816,6 +817,16 @@ export type Falta = {
   linha?: number;
 };
 
+/** Um prêmio da fidelidade que o cliente pode usar, como o atendente o explica (ERR-1977). */
+export type PremioNaConducao = {
+  /** O que ele dá ("1 trio à sua escolha, por nossa conta"). */
+  nome: string;
+  /** O que ele dá NESTE pedido ("o TRIO 05 sai por conta da loja (−R$ 29,90)"); vazio = nenhum produto dele está no pedido. */
+  neste?: string | null;
+  /** Os produtos entre os quais o cliente escolhe, à venda agora (vazio quando o prêmio é desconto). */
+  escolhaEntre?: string[];
+};
+
 export type EstadoDaConducao = {
   linhas: { linha: number; produto: string; faltaEscolher: { grupo: string; opcoes: string[] }[]; extrasPendentes: boolean; adicionais: string[] }[];
   itensFechados: boolean;
@@ -846,7 +857,11 @@ export type EstadoDaConducao = {
    * Bloco 1b (31/10/2026): os benefícios que o cliente TEM e ainda não decidiu — os prêmios da fidelidade e o cashback
    * que dá para usar neste pedido (com o total que fica). Só os que existem viram pergunta; nenhum = nada a perguntar.
    */
-  beneficios?: { premios: { nome: string }[]; cashbackParaUsar: number; totalComCashback: number } | null;
+  beneficios?: { premios: PremioNaConducao[]; cashbackParaUsar: number; totalComCashback: number } | null;
+  /** O cliente quis usar o prêmio e o produto dele ainda não está no pedido (ERR-1977): entre quais ele escolhe (vazio = todos esgotados). */
+  premioSemProduto?: { recompensa: string; opcoes: string[] } | null;
+  /** O desconto cobriu o pedido inteiro, com a entrega já calculada (ERR-1978): não há forma de pagamento nem troco a perguntar. */
+  nadaAPagar?: boolean;
   /**
    * Pedido agendado (D4c, G4): com a loja FECHADA agora, aceitando agendamento e o pedido ainda sem horário — os horários
    * livres mais perto ("Hoje 19:30", "Amanhã 12:00") para o robô oferecer. Nada = a loja fechada não oferece agendar.
@@ -874,15 +889,80 @@ export function itemQueCompletaOMinimo(produtos: ProdutoParaOMinimo[], faltaCent
   return p ? { nome: String(p.nome), preco: cent(p) / 100 } : null;
 }
 
+/** Os nomes para citar numa frase: todos até quatro; acima disso, três e quantos sobram. */
+const algunsNomes = (nomes: string[]): string => (nomes.length > 4 ? `${nomes.slice(0, 3).join(', ')} e mais ${nomes.length - 3}` : nomes.join(', '));
+
+/**
+ * Os prêmios do cliente como a pergunta "quer usar?" os diz: quanto cada um tira DESTE pedido, pela mesma conta do desconto
+ * (`contaDoPremio`, V74), e os produtos dele que não esgotaram. O prêmio com todos os produtos esgotados não se oferece agora: ele
+ * continua guardado.
+ */
+export function premiosParaPerguntar(
+  premios: { nome: string; escolhaEntre: string[]; conta: PremioDoPlano | null }[],
+  itens: LinhaDoPremio[],
+  subtotal: number,
+  produtosDoMenu: { id: string; nome: string; esgotado?: boolean }[],
+): PremioNaConducao[] {
+  const nomes = new Map(produtosDoMenu.map((p) => [p.id, String(p.nome).trim()]));
+  const temAgora = new Set(produtosDoMenu.filter((p) => !p.esgotado).map((p) => String(p.nome).trim()));
+  return premios.flatMap((p) => {
+    const { desconto, linha } = p.conta ? contaDoPremio(p.conta, itens, subtotal) : { desconto: 0, linha: null };
+    const produto = linha == null ? null : nomes.get(itens[linha].produtoId);
+    const neste = !(desconto > 0) ? null : produto ? `o ${produto} sai por conta da loja (−${reais(desconto)})` : `são ${reais(desconto)} de desconto`;
+    const escolhaEntre = p.escolhaEntre.filter((nome) => temAgora.has(nome));
+    const deProduto = !!p.conta && produtosDoPremio(p.conta).length > 0;
+    return deProduto && !neste && !escolhaEntre.length ? [] : [{ nome: p.nome, neste, escolhaEntre }];
+  });
+}
+
+/** O prêmio na pergunta "quer usar?": o que ele dá e o que muda neste pedido (ERR-1977 — antes ia só o nome dele). */
+const premioNaPergunta = (p: PremioNaConducao): string =>
+  p.nome +
+  (p.neste
+    ? ` (neste pedido, ${p.neste})`
+    : p.escolhaEntre?.length
+      ? ` (nenhum deles está no pedido ainda: se quiser usar, ele escolhe um — ${algunsNomes(p.escolhaEntre)})`
+      : '');
+
+/** O prêmio escolhido é de um produto que ainda não está no pedido: qual deles o cliente quer. */
+function perguntaDoProdutoDoPremio(p: { recompensa: string; opcoes: string[] }): Falta {
+  if (!p.opcoes.length)
+    return {
+      campo: 'premio_produto',
+      pergunta: `O cliente quer usar o prêmio (${p.recompensa}), mas nenhum dos produtos dele está à venda agora: diga isso, que o prêmio continua guardado, e siga com o pedido.`,
+      comoResponder: 'antes de seguir: mexer_no_pedido com acao = guardar_premio',
+    };
+  // Um produto só não é escolha (ERR-1896): entra direto.
+  if (p.opcoes.length === 1)
+    return {
+      campo: 'premio_produto',
+      pergunta: `O cliente quer usar o prêmio (${p.recompensa}) e falta pôr o produto no pedido. É um só: não pergunte qual, ponha agora. Ele sai por conta da loja; adicional pago nele continua cobrado.`,
+      comoResponder: `mexer_no_pedido com acao = adicionar, produto = ${p.opcoes[0]} e quantidade = 1; se o cliente desistir do prêmio: acao = guardar_premio`,
+    };
+  return {
+    campo: 'premio_produto',
+    pergunta: `O cliente quer usar o prêmio (${p.recompensa}) e falta pôr o produto no pedido: pergunte qual ele quer. O escolhido sai por conta da loja; adicional pago nele continua cobrado.`,
+    opcoes: [...p.opcoes, 'Deixar para depois'],
+    comoResponder:
+      'o escolhido: mexer_no_pedido com acao = adicionar, produto = o nome e quantidade = 1 (se o cliente já disse qual quer, mande direto, sem perguntar); "Deixar para depois": mexer_no_pedido com acao = guardar_premio',
+  };
+}
+
 /**
  * O que ainda falta, na ORDEM em que o robô pergunta (o primeiro é a próxima pergunta). Pedido do dono (31/10/2026):
- * escolhas obrigatórias do item → adicionais e observação do item → "mais alguma coisa?" → entrega no último endereço,
- * outro endereço ou retirada (uma pergunta, três botões) → complemento e referência → mínimo → nome → prêmio da
- * fidelidade e cashback (só os que o cliente tem — Bloco 1b) → pagamento → dinheiro ou cartão → troco.
+ * escolhas obrigatórias do item → adicionais e observação do item → o produto do prêmio que o cliente quis usar → "mais
+ * alguma coisa?" → entrega no último endereço, outro endereço ou retirada (uma pergunta, três botões) → complemento e
+ * referência → mínimo → nome → prêmio da fidelidade e cashback (só os que o cliente tem — Bloco 1b) → pagamento →
+ * dinheiro ou cartão → troco (os três últimos só quando há o que pagar).
  */
 export function conducaoDoPedido(e: EstadoDaConducao): Falta[] {
   const f: Falta[] = [];
-  if (!e.linhas.length) f.push({ campo: 'itens', pergunta: 'O que o cliente quer pedir.', comoResponder: 'mexer_no_pedido com acao = adicionar, o produto e a quantidade' });
+  const produtoDoPremio = e.premioSemProduto ? perguntaDoProdutoDoPremio(e.premioSemProduto) : null;
+  if (!e.linhas.length) {
+    // "Quero usar o meu prêmio" antes de qualquer item: a pergunta já é qual dos produtos dele.
+    if (produtoDoPremio) f.push(produtoDoPremio);
+    f.push({ campo: 'itens', pergunta: 'O que o cliente quer pedir.', comoResponder: 'mexer_no_pedido com acao = adicionar, o produto e a quantidade' });
+  }
   for (const l of e.linhas) {
     for (const g of l.faltaEscolher)
       f.push({
@@ -909,6 +989,8 @@ export function conducaoDoPedido(e: EstadoDaConducao): Falta[] {
         comoResponder: `adicional: mexer_no_pedido com acao = escolher, linha = ${l.linha} e adicionais = o nome (mais de um: com a quantidade, ex.: "2 ovos"); "Pôr observação": pergunte qual e use acao = alterar, linha = ${l.linha} e observacao = o texto; "Não, obrigado": acao = concluir, linha = ${l.linha}`,
       });
   }
+
+  if (e.linhas.length && produtoDoPremio) f.push(produtoDoPremio);
 
   const itensProntos = e.linhas.length > 0 && e.linhas.every((l) => !l.faltaEscolher.length && !l.extrasPendentes);
   // Mesmo com a entrega já dita (o cliente falou o endereço logo de cara), o "mais alguma coisa?" vem antes de fechar.
@@ -1012,7 +1094,7 @@ export function conducaoDoPedido(e: EstadoDaConducao): Falta[] {
     const varios = ben.premios.length > 1;
     f.push({
       campo: 'premio',
-      pergunta: `O cliente tem ${varios ? 'prêmios' : 'um prêmio'} da fidelidade para usar: ${ben.premios.map((p) => p.nome).join('; ')}. Pergunte se quer usar neste pedido.`,
+      pergunta: `O cliente tem ${varios ? 'prêmios' : 'um prêmio'} da fidelidade para usar: ${ben.premios.map(premioNaPergunta).join('; ')}. Diga o que o prêmio dá, com essas palavras, e pergunte se quer usar neste pedido.`,
       opcoes: [
         ...ben.premios.slice(0, 3).map((p, i) => opcaoComDetalhe(varios ? `Usar o prêmio ${i + 1}` : 'Usar o prêmio', p.nome)),
         'Deixar para depois',
@@ -1027,6 +1109,7 @@ export function conducaoDoPedido(e: EstadoDaConducao): Falta[] {
       opcoes: [opcaoComDetalhe('Usar meu cashback', `−${reais(ben.cashbackParaUsar)}`), 'Guardar para depois'],
       comoResponder: '"Usar meu cashback": mexer_no_pedido com acao = usar_cashback; "Guardar para depois": mexer_no_pedido com acao = guardar_cashback',
     });
+  if (e.nadaAPagar) return f;
   if (!e.pagamento || !e.pagamentoServe)
     f.push({ campo: 'pagamento', pergunta: 'Pergunte a forma de pagamento.', opcoes: e.opcoesDePagamento, comoResponder: 'definir_pagamento com forma = a opção escolhida' });
   else if (precisaDoMeio(e.pagamento))

@@ -44,6 +44,8 @@ export type TipoProblema =
   | 'ligacao-suspensa'
   // A parada (Hub DMS, F3 A2): a lista do hub ou a chave própria `ACEITAR_INTEGRACOES` — 503 com `Retry-After`.
   | 'integracao-parada'
+  // O Regem não conseguiu buscar as chaves do DMS ID para conferir o token — 503 com `Retry-After`: não é recusa dele.
+  | 'dms-id-indisponivel'
   // O resumo do marketing (mig 541, PC11a): a loja não liberou ou tirou a permissão (403, D-PC-48); o corpo fora do formato
   // (422); a versão do formato que o Regem não conhece (422); o corpo acima de 64 KB (413); o mesmo resumo, com a mesma hora
   // de geração e outro conteúdo (409).
@@ -78,6 +80,7 @@ const TITULO: Record<TipoProblema, string> = {
   'ligacao-invalida': 'Ligação inválida',
   'ligacao-suspensa': 'Ligação suspensa',
   'integracao-parada': 'Integração parada',
+  'dms-id-indisponivel': 'DMS ID indisponível',
   'permissao-retirada': 'Permissão retirada',
   'formato-invalido': 'Formato inválido',
   'formato-nao-suportado': 'Formato não suportado',
@@ -134,6 +137,9 @@ function tipoPeloStatus(status: number): TipoProblema {
 
 const log = new Logger('Integracao 5xx');
 
+/** Os 503 esperados: a frase sai inteira e não viram erro no log (a falha do DMS ID já é avisada por quem busca as chaves). */
+const ESPERADOS_5XX: ReadonlySet<string> = new Set<TipoProblema>(['integracao-parada', 'dms-id-indisponivel']);
+
 /** O nome do problema do pacote comum (`ErroProblema`, Hub DMS) que o Regem conhece; o resto, pelo status. */
 function tipoDoPacote(e: ErroProblema): TipoProblema {
   return Object.prototype.hasOwnProperty.call(TITULO, e.tipo) ? (e.tipo as TipoProblema) : tipoPeloStatus(e.status);
@@ -145,8 +151,8 @@ export function problemaDe(exception: unknown, requestId?: string | null) {
   const status = exception instanceof HttpException ? exception.getStatus() : doPacote ? doPacote.status : HttpStatus.INTERNAL_SERVER_ERROR;
   const tipo = exception instanceof ProblemaException ? exception.tipo : doPacote ? tipoDoPacote(doPacote) : tipoPeloStatus(status);
   let detalhe = 'Erro interno. Tente de novo em instantes.';
-  // A parada (503) é recusa esperada, com a frase do pacote — não é erro a mascarar.
-  const esperado = status < 500 || tipo === 'integracao-parada';
+  // A parada e o DMS ID fora (503) são recusas esperadas, com a frase pronta — não são erro a mascarar.
+  const esperado = status < 500 || ESPERADOS_5XX.has(tipo);
   if (esperado && exception instanceof HttpException) {
     const raw: any = exception.getResponse();
     const msg = typeof raw === 'string' ? raw : raw?.message;
@@ -178,7 +184,7 @@ export class ProblemaFilter implements ExceptionFilter {
     // O registro do hub (Hub DMS, F3 A2): o problema de toda recusa e, no erro inesperado, o motivo. A limpeza (credencial
     // do Regem e dado pessoal) é na porta de saída para o hub (`HubDmsService.erro`), um lugar só.
     anotarChamada({ problema: tipo });
-    if (status >= 500 && tipo !== 'integracao-parada') {
+    if (status >= 500 && !ESPERADOS_5XX.has(tipo)) {
       const err = exception as any;
       log.error(
         `${req?.method ?? '?'} ${urlParaLog(req?.originalUrl ?? req?.url) || '?'} → ${status}` +

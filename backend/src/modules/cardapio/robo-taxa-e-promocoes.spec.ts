@@ -198,6 +198,25 @@ describe('as promoções quando o cliente pergunta (item 5)', () => {
     expect(r.comoResponder).toContain('nunca chame a equipe para confirmar um cupom');
   });
 
+  // ERR-1977 (25/12/2026, o dono: "ideal era informar que ganha 100% de desconto ou informar que ele tem uma lista de trios para
+  // selecionar um por nossa conta"): o prêmio como o plano dá, com os produtos entre os quais o cliente escolhe.
+  it('o prêmio de produto leva os produtos para escolher, e o atendente o conta como veio, nunca em reais', () => {
+    const trios = ['TRIO 01', 'TRIO 02', 'TRIO 10'];
+    const r = promocoesParaOCliente([], {
+      ativa: true,
+      planos: [
+        { nome: 'A cada 10 pedidos com combo', pontosMeta: 10, recompensa: '1 trio à sua escolha, por nossa conta', produtosDoPremio: trios },
+        { nome: 'Cartão', pontosMeta: 5, recompensa: 'R$ 5,00 de desconto no próximo pedido', produtosDoPremio: [] },
+      ],
+    });
+    expect(r.fidelidade).toEqual([
+      { nome: 'A cada 10 pedidos com combo', pontosMeta: 10, recompensa: '1 trio à sua escolha, por nossa conta', escolhaEntre: trios },
+      { nome: 'Cartão', pontosMeta: 5, recompensa: 'R$ 5,00 de desconto no próximo pedido' },
+    ]);
+    expect(r.comoResponder).toContain('nunca virado em um valor em reais');
+    expect(r.comoResponder).toContain('escolhaEntre');
+  });
+
   it('nada para este cliente: diz que não há, sem prometer; a fidelidade desligada não aparece', () => {
     const r = promocoesParaOCliente([], { ativa: false, planos: [{ nome: 'x' }] });
     expect(r).toMatchObject({ cupons: [], fidelidade: [] });

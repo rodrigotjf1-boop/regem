@@ -943,8 +943,12 @@ export const FRASES_DA_NOTA = {
   perguntaDaLoja: (n: NotaNoMister): string =>
     `Cada loja tem o próprio estoque: em qual loja ${n.especie === 'cupom' ? 'entrou a compra deste cupom' : 'entrou a mercadoria desta nota'}?\n` +
     `${(n.lojas ?? []).map((l, i) => `${i + 1}. ${l.nome}`).join('\n')}\n\nResponda o nome ou o número da loja.`,
-  lancada: (n: NotaNoMister, contas: number, custos: string[] = [], onde = 'Estoque › Recebimento'): string =>
-    `Lancei em ${onde} e nas contas a pagar${contas > 1 ? ` (${contas} parcelas)` : ''}: ${n.itens.filter((x) => x.estado === 'ligado').length} itens no estoque.` +
+  /** `seguradas` = as parcelas que a conferência das contas não deixou entrar (o valor acima do dobro da média do fornecedor). */
+  lancada: (n: NotaNoMister, contas: number, custos: string[] = [], onde = 'Estoque › Recebimento', seguradas = 0): string =>
+    `Lancei em ${onde}${seguradas && !contas ? '' : ` e nas contas a pagar${contas > 1 ? ` (${contas} parcelas)` : ''}`}: ${n.itens.filter((x) => x.estado === 'ligado').length} itens no estoque.` +
+    (seguradas
+      ? `\n\n⚠️ ${seguradas === 1 ? (contas ? '1 parcela ficou segurada e não entrou' : 'A conta ficou segurada e não entrou') : `${seguradas} parcelas ficaram seguradas e não entraram`}: o valor está bem acima do comum deste fornecedor. Veja em Financeiro › Contas a pagar.`
+      : '') +
     (custos.length ? `\n\n${custos.join('\n')}` : ''),
 
   // ── o cupom fiscal de compra (M6h) ──

@@ -28,6 +28,7 @@ import {
   SONS_DA_PAUSA,
   type AvisoDaPausa,
   CANAIS_DA_PAUSA,
+  canalSeguePausado,
   ehCanalDaPausa,
   lerMotivo,
   lojaDa99Lida,
@@ -310,10 +311,11 @@ export class PausaDoCanalService {
   async paraOKds(tenantId: string, unidadeAtual: string | null, agora: Date = new Date()) {
     const e = await this.estado(tenantId, unidadeAtual, agora);
     return {
-      // Toda pausa vigente aparece — também a do canal que agora não dá para pausar daqui (servidor da loja sem a nuvem):
-      // o canal continua parado, e a cozinha precisa saber.
+      // Toda pausa que segura o canal aparece — também a do canal que agora não dá para pausar daqui (servidor da loja sem a
+      // nuvem): ele continua parado, e a cozinha precisa saber. A loja que reabriu no aplicativo antes do fim sai da faixa: os
+      // pedidos de lá já entram, e a cozinha contaria com um canal parado que não está (ERR-1939).
       canais: e.canais
-        .filter((c) => c.pausa)
+        .filter((c) => canalSeguePausado(c.pausa))
         .map((c) => ({
           canal: c.canal,
           nome: c.nome,
@@ -479,6 +481,7 @@ export class PausaDoCanalService {
         entidadeId: id,
         detalhe: {
           canal,
+          em: agora.toISOString(), // no dia fechado, é a prova de que a equipe reabriu o canal (`lerReaberturas`)
           eraAte: antes.era_ate ? new Date(antes.era_ate).toISOString() : null,
           motivo: antes.motivo ?? null,
           motivoTexto: antes.motivo_texto ?? null,

@@ -113,7 +113,7 @@ describe('os caminhos que chamam o endereço da loja', () => {
     expect(await (cli as any).dispararWebhook(`${PUBLICO}/webhook/otp`, { evento: 'otp' })).toBe(true);
 
     const consulta = { select: () => ({ from: () => ({ where: async () => [{ ativo: true, merchantId: `${PUBLICO}/webhook/ponto`, clientSecret: null }] }) }) };
-    const des = new DesligamentoService(consulta as any, {} as any, {} as any);
+    const des = new DesligamentoService(consulta as any, {} as any);
     expect(await (des as any).enviarPontoContador('t1', { whatsapp: '21999999999', nome: 'Contador' }, { id: 'c1', nome: 'Ana' }, '2026-10-01', '2026-10-15')).toBe(true);
 
     expect(vistos).toEqual(['POST', 'POST']);
@@ -122,7 +122,7 @@ describe('os caminhos que chamam o endereço da loja', () => {
 
   it('aviso ao contador: n8n com endereço interno não é chamado', async () => {
     const consulta = { select: () => ({ from: () => ({ where: async () => [{ ativo: true, merchantId: `${urlInterna}/webhook/ponto`, clientSecret: null }] }) }) };
-    const des = new DesligamentoService(consulta as any, {} as any, {} as any);
+    const des = new DesligamentoService(consulta as any, {} as any);
     expect(await (des as any).enviarPontoContador('t1', { whatsapp: '21999999999', nome: 'Contador' }, { id: 'c1', nome: 'Ana' }, '2026-10-01', '2026-10-15')).toBe(false);
     expect(acessos).toBe(0);
   });

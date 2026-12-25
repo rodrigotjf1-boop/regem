@@ -154,6 +154,10 @@ try {
   caso('pagamento: forma, bandeira do cartão e documento da nota', () => {
     assert.equal(falta('pagamento', est({}, { forma: '' })).campo, 'forma');
     assert.equal(falta('pagamento', est({ pagamentos: [] }, { forma: '' })), null);
+    // Nada a pagar (o prêmio cobriu o pedido — ERR-1978): a forma e o cartão não são pedidos; o CPF da nota continua conferido.
+    assert.equal(falta('pagamento', est({ nadaAPagar: true }, { forma: '' })), null);
+    assert.equal(falta('pagamento', est({ nadaAPagar: true }, { forma: 'cartao', bandeira: '' })), null);
+    assert.equal(falta('pagamento', est({ nadaAPagar: true }, { forma: '', cupomFiscal: true, cpf: '' }))?.campo, 'cpf');
     assert.equal(falta('pagamento', est({ isIndustria: true }, { forma: '' })), null);
     assert.equal(falta('pagamento', est({}, { forma: 'cartao' })).campo, 'bandeira');
     assert.equal(falta('pagamento', est({ formasCartao: [] }, { forma: 'cartao' })), null);

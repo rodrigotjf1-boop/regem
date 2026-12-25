@@ -403,7 +403,9 @@ describe('via do delivery — as linhas entre a entrega e o total fecham no que 
 describe('a senha do delivery é o nº do pedido: cada via mostra o número uma vez (24/12/2026)', () => {
   const servico = new ProducaoPedidoService({} as any, {} as any, {} as any);
   const its = [{ quantidade: 1, descricao: 'X-Bacon', precoUnitario: 30 }];
-  const comONumero = (ls: string[], n: number) => ls.filter((l) => new RegExp(`(^|[^0-9])${n}([^0-9]|$)`).test(l));
+  // A data e a hora da impressão saem antes: às 09:46 o "46" estaria nelas também, e o teste ficava vermelho pelo relógio.
+  const semAHora = (l: string) => l.replace(/\d{2}\/\d{2}\/\d{4},? \d{2}:\d{2}(:\d{2})?/g, '');
+  const comONumero = (ls: string[], n: number) => ls.filter((l) => new RegExp(`(^|[^0-9])${n}([^0-9]|$)`).test(semAHora(l)));
   const linhas = (perfil: any, dados: any) => servico.renderCupomPerfil(perfil, { itens: its, ...dados }).replace(/ /g, ' ').split('\n');
   const dados = { senha: 284, senhaPrefixo: 'D', plataforma: 'iFood 6214', pedidoRegem: '#284', tipoPedido: 'DELIVERY', ticket: 57 };
 
@@ -471,5 +473,63 @@ describe('a senha do delivery é o nº do pedido: cada via mostra o número uma 
     const l = (servico as any).renderTicket(ctx, its, 57, null).split('\n');
     expect(l.slice(0, 6)).toEqual(['*** PRODUCAO ***', '@CBD PEDIDO #284', '@C iFood 6214', '@B DELIVERY', '@B Ana', '--------------------------------']);
     expect(comONumero(l, 284)).toEqual(['@CBD PEDIDO #284']);
+  });
+
+  // 25/12/2026: o cliente do cardápio recebia um terceiro número (a senha própria do cardápio, "252"), e o papel dizia "Regem 252"
+  // e "PEDIDO #46". Agora o código do pedido do cardápio É o número do pedido: o canal sai "Regem", sem repetir o 46.
+  describe('o pedido do cardápio tem um número só, em toda via (25/12/2026)', () => {
+    const doCardapio = (extra: any = {}) =>
+      ({ canal: 'cardapio', displayId: '46', numero: 46, tipo: 'entrega', clienteNome: 'Cliente Fictício', total: '30.00', valorPagoCliente: '30.00', ...extra }) as any;
+    const daVia = (perfil: any, p: any = doCardapio(), senha: number | null = 46) =>
+      servico
+        .renderCupomPerfil(perfil, dadosDaViaDoDelivery(p, its, { senha, senhaPrefixo: 'D' }))
+        .replace(/ /g, ' ')
+        .split('\n');
+    /** O texto sem a marca de estilo do começo da linha ("@CB PEDIDO #46" → "PEDIDO #46"). */
+    const semEstilo = (ls: string[]) => ls.map((x) => x.replace(/^@\S+ /, ''));
+    /** O cartão da cozinha, como o aceite grava: o código vai vazio quando é o próprio número (`codigoDoCanal`). */
+    const doCartao = { origem: 'delivery', plataforma: 'Cardápio', senhaPlataforma: null, senha: 46, senhaPrefixo: 'D', cliente: 'Cliente Fictício', pedidoNumero: 46 };
+
+    it('a via do cliente no padrão do Regem: a senha grande no alto e "Regem" embaixo dela', () => {
+      const l = daVia(perfilEfetivo('entregador', null));
+      expect(l.slice(0, 2)).toEqual(['@CBD 46 - DELIVERY', '@CBD Regem']);
+      expect(comONumero(l, 46)).toEqual(['@CBD 46 - DELIVERY']);
+    });
+
+    it('a via de produção, com e sem o modelo da loja: "PEDIDO #46" e o canal sem o número', () => {
+      const semModelo = (servico as any).renderTicket(doCartao, its, 57, null).split('\n');
+      expect(semModelo.slice(0, 5)).toEqual(['*** PRODUCAO ***', '@CBD PEDIDO #46', '@C Regem', '@B DELIVERY', '@B Cliente Fictício']);
+      expect(comONumero(semModelo, 46)).toEqual(['@CBD PEDIDO #46']);
+      const comModelo = (servico as any).renderTicket(doCartao, its, 57, { perfil: perfilEfetivo('producao_delivery', null) }).split('\n');
+      expect(comONumero(comModelo, 46)).toHaveLength(1);
+      expect(comONumero(comModelo, 46)[0]).toMatch(/PEDIDO #46$/);
+      expect(comModelo.some((x: string) => /(^| )Regem$/.test(x))).toBe(true);
+    });
+
+    it('a loja que tirou do modelo a senha e o "PEDIDO #": o número fica ao lado do canal — a via nunca sai sem ele', () => {
+      const soOCanal = (id: string) =>
+        perfilEfetivo(id, {
+          campos: [{ key: 'senha', visivel: false }, { key: 'pedidoRegem', visivel: false }, { key: 'plataforma', visivel: true }, { key: 'itens', visivel: true }],
+        } as any);
+      const oNumero = (ls: string[]) => semEstilo(comONumero(ls, 46));
+      expect(oNumero(daVia(soOCanal('entregador')))).toEqual(['Regem 46']);
+      expect(oNumero((servico as any).renderTicket(doCartao, its, 57, { perfil: soOCanal('producao_delivery') }).split('\n'))).toEqual(['Regem 46']);
+      // Com um dos dois de volta, o canal sai sem o número.
+      const comOPedido = perfilEfetivo('entregador', {
+        campos: [{ key: 'senha', visivel: false }, { key: 'pedidoRegem', visivel: true }, { key: 'plataforma', visivel: true }, { key: 'itens', visivel: true }],
+      } as any);
+      expect(oNumero(daVia(comOPedido))).toEqual(['PEDIDO #46']);
+      const comASenha = perfilEfetivo('entregador', {
+        campos: [{ key: 'senha', visivel: true }, { key: 'pedidoRegem', visivel: false }, { key: 'plataforma', visivel: true }, { key: 'itens', visivel: true }],
+      } as any);
+      expect(oNumero(daVia(comASenha))).toEqual(['46 - DELIVERY']);
+      // A senha à vista mas de OUTRO número (venda antiga): ela não diz o do pedido, então ele fica ao lado do canal.
+      expect(semEstilo(daVia(comASenha, doCardapio(), 5))).toEqual(expect.arrayContaining(['5 - DELIVERY', 'Regem 46']));
+    });
+
+    it('o pedido de antes (o cliente recebeu "252") e o de outra plataforma continuam com o código ao lado do canal', () => {
+      expect(daVia(perfilEfetivo('entregador', null), doCardapio({ displayId: '252' })).slice(0, 2)).toEqual(['@CBD 46 - DELIVERY', '@CBD Regem 252']);
+      expect(daVia(perfilEfetivo('entregador', null), doCardapio({ canal: 'anotaai', displayId: '46' })).slice(0, 2)).toEqual(['@CBD 46 - DELIVERY', '@CBD Anota Aí 46']);
+    });
   });
 });

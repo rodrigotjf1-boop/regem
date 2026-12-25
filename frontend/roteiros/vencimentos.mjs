@@ -255,7 +255,7 @@ function opcoesDoServidor(S) {
 
 // ── as medidas (V45) — as mesmas do `ponto-oficial.mjs` ──────────────────────────────────────────────────────────────
 /** Nenhuma barra lateral, nada fora da janela, nenhum texto vazando da própria caixa (ERR-1748), na `main` e nos painéis. */
-const medir = (page) =>
+export const medir = (page) =>
   page.evaluate(() => {
     const achados = [];
     const doc = document.documentElement;
@@ -292,10 +292,11 @@ const medir = (page) =>
   });
 
 /**
- * Texto esmagado (ERR-1822, LIC-958): (a) a palavra de letras partida em duas linhas; (b) 3 linhas ou mais com até 2 palavras
+ * Texto esmagado (ERR-1822, LIC-958): (a) a palavra de letras partida em duas linhas — cada pedaço entre hífens: depois do hífen
+ * de "e-mail" a quebra é a comum do navegador, como no `conferencia-fiscal.mjs`; (b) 3 linhas ou mais com até 2 palavras
  * por linha — as linhas contadas pelos topos dos retângulos de um `Range` sobre o TEXTO, nunca pela altura da caixa.
  */
-const esmagados = (page, sel) =>
+export const esmagados = (page, sel) =>
   page.evaluate((s) => {
     const achados = [];
     for (const raiz of document.querySelectorAll(s)) {
@@ -320,11 +321,13 @@ const esmagados = (page, sel) =>
             const limpo = m[0].replace(/^[("“'«]+|[)"”'».,;:!?]+$/g, '');
             if (!/^[A-Za-zÀ-ÿ-]{4,}$/.test(limpo)) continue;
             const ini = m.index + m[0].indexOf(limpo);
-            const rr = document.createRange();
-            rr.setStart(t, ini);
-            rr.setEnd(t, ini + limpo.length);
-            const tops = [...rr.getClientRects()].filter((c) => c.width > 0).map((c) => Math.round(c.top));
-            if (new Set(tops).size > 1) achados.push(`palavra partida "${limpo}"`);
+            for (const pedaco of limpo.matchAll(/[^-]{2,}/g)) {
+              const rr = document.createRange();
+              rr.setStart(t, ini + pedaco.index);
+              rr.setEnd(t, ini + pedaco.index + pedaco[0].length);
+              const tops = [...rr.getClientRects()].filter((c) => c.width > 0).map((c) => Math.round(c.top));
+              if (new Set(tops).size > 1) achados.push(`palavra partida "${limpo}"`);
+            }
           }
         }
         const altura = parseFloat(getComputedStyle(el).lineHeight) || 18;
@@ -341,7 +344,7 @@ const esmagados = (page, sel) =>
  * ERR-227: a data e o número carregados do banco cabem inteiros no campo — a largura do texto mostrado (a data como o
  * navegador a escreve, dd/mm/aaaa) com o preenchimento, a borda e o ícone do calendário ou as setas do número.
  */
-const camposCortados = (page, sel) =>
+export const camposCortados = (page, sel) =>
   page.evaluate((s) => {
     const achados = [];
     const c = document.createElement('canvas').getContext('2d');
@@ -358,7 +361,7 @@ const camposCortados = (page, sel) =>
   }, sel);
 
 /** O texto (uma linha) até ter todos os trechos, ou o prazo. */
-async function chega(loc, trechos, prazo = 8000) {
+export async function chega(loc, trechos, prazo = 8000) {
   const fim = Date.now() + prazo;
   let t = '';
   for (;;) {
@@ -370,7 +373,7 @@ async function chega(loc, trechos, prazo = 8000) {
   }
 }
 /** Espera uma condição sobre o servidor simulado (o pedido que a tela tem de fazer). */
-async function chegaNoServidor(cond, prazo = 6000) {
+export async function chegaNoServidor(cond, prazo = 6000) {
   const fim = Date.now() + prazo;
   while (Date.now() < fim) {
     if (cond()) return true;

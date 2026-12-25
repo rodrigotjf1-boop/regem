@@ -5380,6 +5380,74 @@
         ]
       }
     },
+    "/api/v1/ponto/afastamentos": {
+      "get": {
+        "operationId": "AfastamentoController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Afastamento"
+        ]
+      },
+      "post": {
+        "operationId": "AfastamentoController_anotar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Afastamento"
+        ]
+      }
+    },
+    "/api/v1/ponto/afastamentos/pessoas": {
+      "get": {
+        "operationId": "AfastamentoController_pessoas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Afastamento"
+        ]
+      }
+    },
+    "/api/v1/ponto/afastamentos/previa": {
+      "get": {
+        "operationId": "AfastamentoController_previa",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Afastamento"
+        ]
+      }
+    },
     "/api/v1/ponto/marcar": {
       "post": {
         "operationId": "PontoController_marcar",
@@ -13291,6 +13359,160 @@
         ]
       }
     },
+    "/api/v1/pagamentos/pix/{id}/cancelar": {
+      "get": {
+        "operationId": "TotemNuvemController_repassar_get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "TotemNuvem"
+        ]
+      },
+      "post": {
+        "operationId": "TotemNuvemController_repassar_post",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "TotemNuvem"
+        ]
+      },
+      "put": {
+        "operationId": "TotemNuvemController_repassar_put",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "TotemNuvem"
+        ]
+      },
+      "delete": {
+        "operationId": "TotemNuvemController_repassar_delete",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "TotemNuvem"
+        ]
+      },
+      "patch": {
+        "operationId": "TotemNuvemController_repassar_patch",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "TotemNuvem"
+        ]
+      },
+      "options": {
+        "operationId": "TotemNuvemController_repassar_options",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "TotemNuvem"
+        ]
+      },
+      "head": {
+        "operationId": "TotemNuvemController_repassar_head",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "TotemNuvem"
+        ]
+      },
+      "search": {
+        "operationId": "TotemNuvemController_repassar_search",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "TotemNuvem"
+        ]
+      }
+    },
     "/api/v1/pagamentos/point": {
       "get": {
         "operationId": "TotemNuvemController_repassar_get",
@@ -14689,6 +14911,37 @@
         },
         "responses": {
           "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "VendasExterna"
+        ]
+      }
+    },
+    "/api/v1/vendas/externa-pdv/conferir": {
+      "post": {
+        "operationId": "VendasExternaController_conferirTotem",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VendaExternaConferirDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
             "description": "",
             "content": {
               "application/json": {
@@ -24442,8 +24695,8 @@
             "schema": {
               "enum": [
                 "pausar",
-                "retomar",
-                "cancelar"
+                "cancelar",
+                "retomar"
               ],
               "type": "string"
             }
@@ -32935,6 +33188,349 @@
         ]
       }
     },
+    "/api/v1/vencimentos/leitor/ajustes": {
+      "get": {
+        "operationId": "LeitorController_ajustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      },
+      "put": {
+        "operationId": "LeitorController_mudarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/conta": {
+      "post": {
+        "operationId": "LeitorController_conta",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/juntar": {
+      "post": {
+        "operationId": "LeitorController_juntar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/guardar": {
+      "post": {
+        "operationId": "LeitorController_guardar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/mandar": {
+      "post": {
+        "operationId": "LeitorController_mandar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/mandados": {
+      "get": {
+        "operationId": "LeitorController_mandados",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/mandados/{id}/arquivo": {
+      "get": {
+        "operationId": "LeitorController_arquivoDoMandado",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/mandados/{id}/ler": {
+      "post": {
+        "operationId": "LeitorController_lerMandado",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/mandados/{id}": {
+      "delete": {
+        "operationId": "LeitorController_descartarMandado",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/consumo": {
+      "get": {
+        "operationId": "LeitorController_consumo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/fichas": {
+      "get": {
+        "operationId": "LeitorController_fichas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/papeis/{id}/ler": {
+      "post": {
+        "operationId": "LeitorController_lerPapel",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/papeis/{id}/ficha": {
+      "put": {
+        "operationId": "LeitorController_gravarFicha",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/papeis/{id}/conferi": {
+      "post": {
+        "operationId": "LeitorController_conferi",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/papeis/{id}/encerrar": {
+      "post": {
+        "operationId": "LeitorController_encerrar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/papeis/{id}/reabrir": {
+      "post": {
+        "operationId": "LeitorController_reabrir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
     "/api/v1/vencimentos": {
       "get": {
         "operationId": "VencimentosController_listar",
@@ -32953,7 +33549,14 @@
         "parameters": [],
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -36342,6 +36945,659 @@
         ]
       }
     },
+    "/api/v1/contas-a-pagar": {
+      "get": {
+        "operationId": "ContasAPagarController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/primeiro": {
+      "get": {
+        "operationId": "ContasAPagarController_primeiro",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/nao-chegaram": {
+      "get": {
+        "operationId": "ContasAPagarController_naoChegaram",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/pin": {
+      "get": {
+        "operationId": "ContasAPagarController_pin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/quem-cobra": {
+      "get": {
+        "operationId": "ContasAPagarController_listarQuemCobra",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      },
+      "post": {
+        "operationId": "ContasAPagarController_incluirQuemCobra",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/quem-cobra/{id}": {
+      "put": {
+        "operationId": "ContasAPagarController_mudarQuemCobra",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/de-todo-mes": {
+      "get": {
+        "operationId": "ContasAPagarController_listarDeTodoMes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      },
+      "post": {
+        "operationId": "ContasAPagarController_incluirDeTodoMes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/de-todo-mes/{id}/nao-vem-mais": {
+      "post": {
+        "operationId": "ContasAPagarController_naoVemMais",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/lancar-a-mao": {
+      "post": {
+        "operationId": "ContasAPagarController_lancarAMao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}": {
+      "get": {
+        "operationId": "ContasAPagarController_ver",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/lancar": {
+      "post": {
+        "operationId": "ContasAPagarController_lancar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/liberar": {
+      "post": {
+        "operationId": "ContasAPagarController_liberar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/descartar": {
+      "post": {
+        "operationId": "ContasAPagarController_descartar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/desfazer-lancamento": {
+      "post": {
+        "operationId": "ContasAPagarController_desfazerLancamento",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/ja-paguei": {
+      "post": {
+        "operationId": "ContasAPagarController_jaPaguei",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/desfazer-ja-paguei": {
+      "post": {
+        "operationId": "ContasAPagarController_desfazerJaPaguei",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/baixa-pelo-extrato": {
+      "post": {
+        "operationId": "ContasAPagarController_baixaPeloExtrato",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/baixa-com-pin": {
+      "post": {
+        "operationId": "ContasAPagarController_baixaComPin",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/desfazer-baixa": {
+      "post": {
+        "operationId": "ContasAPagarController_desfazerBaixa",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/avisar-presidente": {
+      "post": {
+        "operationId": "ContasAPagarController_avisarPresidente",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/abrir-foto": {
+      "post": {
+        "operationId": "ContasAPagarController_abrirFoto",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/fornecedores/recebe/pin": {
+      "get": {
+        "operationId": "FornecedorRecebeController_paginaDoPin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FornecedorRecebe"
+        ]
+      }
+    },
+    "/api/v1/fornecedores/{id}/recebe": {
+      "get": {
+        "operationId": "FornecedorRecebeController_ver",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FornecedorRecebe"
+        ]
+      },
+      "put": {
+        "operationId": "FornecedorRecebeController_mudar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FornecedorRecebe"
+        ]
+      }
+    },
+    "/api/v1/fornecedores/{id}/contato": {
+      "put": {
+        "operationId": "FornecedorRecebeController_mudarContato",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FornecedorRecebe"
+        ]
+      }
+    },
+    "/api/v1/fornecedores/{id}/avisar-presidente": {
+      "post": {
+        "operationId": "FornecedorRecebeController_avisarPresidente",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FornecedorRecebe"
+        ]
+      }
+    },
     "/api/v1/publico/mister/link/{codigo}": {
       "get": {
         "operationId": "MisterLinkController_ver",
@@ -39655,9 +40911,6 @@
           "justificativa": {
             "type": "string",
             "minLength": 3
-          },
-          "atestadoRef": {
-            "type": "string"
           }
         },
         "required": [
@@ -40559,6 +41812,29 @@
           "idempotencyKey",
           "itens",
           "pagamentos"
+        ]
+      },
+      "VendaExternaConferirDto": {
+        "type": "object",
+        "properties": {
+          "itens": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VendaExternaPdvItemDto"
+            }
+          },
+          "totalCentavos": {
+            "type": "number",
+            "minimum": 0
+          },
+          "taxaServicoPct": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "itens",
+          "totalCentavos"
         ]
       },
       "VendaExternaFalhaItemDto": {

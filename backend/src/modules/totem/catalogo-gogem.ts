@@ -12,6 +12,11 @@ import { paraCentavos } from '../../util/dinheiro';
 /** Canais que, pausados no Regem, tiram o item do totem. */
 const CANAIS_DO_TOTEM = ['gogem', 'totem'];
 
+/** O produto está pausado no canal do totem? (`produto.canais_pausados`) */
+export function pausadoNoTotem(canaisPausados: unknown): boolean {
+  return Array.isArray(canaisPausados) && canaisPausados.some((c) => CANAIS_DO_TOTEM.includes(String(c).toLowerCase()));
+}
+
 export type CatalogoRegem = {
   geradoEm?: string;
   categorias: any[];
@@ -89,9 +94,6 @@ export function catalogoParaGogem(
       return !!codigo && p?.ativo !== false && p?.disponivelBalcao !== false;
     })
     .map((p) => {
-      const pausados = Array.isArray(p.canaisPausados)
-        ? p.canaisPausados.map((c: unknown) => String(c).toLowerCase())
-        : [];
       const grupos = (p.grupos ?? []).map((g: any) => {
         // A opção fora de venda no Regem (`disponivel:false` do catálogo) nem vai: o app do
         // totem não lê a disponibilidade da opção e a mostraria. A foto vai quando o
@@ -123,7 +125,7 @@ export function catalogoParaGogem(
       );
       const disponivel =
         p.pausadoEstoque !== true &&
-        !pausados.some((c: string) => CANAIS_DO_TOTEM.includes(c)) &&
+        !pausadoNoTotem(p.canaisPausados) &&
         !etapaSemOpcao;
       return {
         id: String(p.id),

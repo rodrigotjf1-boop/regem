@@ -77,8 +77,9 @@ export function resumoDoCupom(p: Extract<ParametrosDaLoja, { acao: 'criar_cupom'
   return `Criar o cupom ${p.codigo}${p.nome ? ` ("${p.nome}")` : ''}: ${partes.join(', ')}. Ele passa a valer no cardápio e no balcão (PDV · Balcão › Cupons).`;
 }
 
-export function resumoDaConta(p: Extract<ParametrosDaLoja, { acao: 'lancar_conta' }>, fornecedor: string | null): string {
-  return `Lançar a conta a pagar "${p.descricao}" de ${reaisBr(p.valor)}, vencendo em ${dataBr(p.vencimento)}${fornecedor ? `, do fornecedor ${fornecedor}` : ''}${p.categoria ? `, na categoria ${p.categoria}` : ''}. Ela fica em aberto em Financeiro › Contas a pagar.`;
+/** `loja`: só com a conferência das contas ligada e mais de uma loja — é nela que a conta entra. */
+export function resumoDaConta(p: Extract<ParametrosDaLoja, { acao: 'lancar_conta' }>, fornecedor: string | null, loja: string | null = null): string {
+  return `Lançar a conta a pagar "${p.descricao}"${loja ? ` (${loja})` : ''} de ${reaisBr(p.valor)}, vencendo em ${dataBr(p.vencimento)}${fornecedor ? `, do fornecedor ${fornecedor}` : ''}${p.categoria ? `, na categoria ${p.categoria}` : ''}. Ela fica em aberto em Financeiro › Contas a pagar.`;
 }
 
 /** O que a página do PIN mostra (a mesma forma do preço, do horário e da baixa). */
@@ -92,10 +93,10 @@ export function apresentacaoDoCupom(p: Extract<ParametrosDaLoja, { acao: 'criar_
   };
 }
 
-export function apresentacaoDaConta(p: Extract<ParametrosDaLoja, { acao: 'lancar_conta' }> & { nomeDoFornecedor?: string | null }): { titulo: string; itens: string[]; detalhe: string | null; valor: number | null; botao: string } {
+export function apresentacaoDaConta(p: Extract<ParametrosDaLoja, { acao: 'lancar_conta' }> & { nomeDoFornecedor?: string | null; nomeDaLoja?: string | null }): { titulo: string; itens: string[]; detalhe: string | null; valor: number | null; botao: string } {
   return {
     titulo: `Lançar a conta "${p.descricao}"`,
-    itens: [`Vence em ${dataBr(p.vencimento)}`, ...(p.nomeDoFornecedor ? [`Fornecedor: ${p.nomeDoFornecedor}`] : []), ...(p.categoria ? [`Categoria: ${p.categoria}`] : [])],
+    itens: [`Vence em ${dataBr(p.vencimento)}`, ...(p.nomeDaLoja ? [`Loja: ${p.nomeDaLoja}`] : []), ...(p.nomeDoFornecedor ? [`Fornecedor: ${p.nomeDoFornecedor}`] : []), ...(p.categoria ? [`Categoria: ${p.categoria}`] : [])],
     detalhe: 'Ela fica em aberto em Financeiro › Contas a pagar. Nada é pago.',
     valor: p.valor,
     botao: 'Lançar a conta',

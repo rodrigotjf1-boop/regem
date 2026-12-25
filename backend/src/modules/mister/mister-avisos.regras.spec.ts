@@ -24,6 +24,7 @@ import {
   PONTE_MENU_ABRIR_IFOOD,
   TIPO_DA_REGRA_DO_VIGIA,
   conferirRegras,
+  destinosAceitos,
   dentroDaJanelaDoWhatsapp,
   deveEscalar,
   marcoDoCertificado,
@@ -146,7 +147,26 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'nota_compra_faltou',
       'nota_compra_desconhecido',
       'nota_compra_dia_seguro',
+      // Contas a pagar, fase C3 (25/12): o corte e a conta do fornecedor que mudou são obrigatórios; a tela só os mostra com `CONTAS_CONFERIDAS`.
+      'conta_aviso_de_corte',
+      'conta_fornecedor_mudou',
+      'conta_segurada',
+      'conta_fornecedor_pediu',
+      'conta_nao_chegou',
+      'conta_no_extrato',
+      'conta_golpe_do_pix',
+      // Leitor de documentos, LD3 e LD4 (25/12): o papel que espera na caixa do presidente e o consumo; a tela só os mostra com `LEITOR_DE_PAPEIS`.
+      'papel_mandado',
+      'consumo_fora_do_normal',
     ]);
+    // LD-6 e LD-8: o papel mandado é só do presidente; o consumo vai também ao gerente. Nenhum é obrigatório.
+    for (const [t, destinos] of [['papel_mandado', ['presidente']], ['consumo_fora_do_normal', ['presidente', 'gerente']]] as const)
+      expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Documentos e dinheiro', padrao: { ligado: true, destinos, escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
+    // CB-3, CB-5 e CB-13: liberar, dar baixa e o golpe são só do presidente; o corte, a conta que mudou e a que não chegou, também do gerente.
+    for (const t of ['conta_aviso_de_corte', 'conta_fornecedor_mudou', 'conta_nao_chegou'])
+      expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Documentos e dinheiro', padrao: { ligado: true, destinos: ['presidente', 'gerente'], escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
+    for (const t of ['conta_segurada', 'conta_fornecedor_pediu', 'conta_no_extrato', 'conta_golpe_do_pix'])
+      expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Documentos e dinheiro', padrao: { ligado: true, destinos: ['presidente'], escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
     expect(TIPOS_DE_AVISO.find((x) => x.tipo === 'ponto_oficial_parou')).toMatchObject({
       grupo: 'Pessoas e ponto',
       titulo: 'A senha da Secullum mudou',
@@ -272,6 +292,18 @@ describe('Mister — os avisos: o que a tela manda salvar', () => {
     expect(erro([{ ...ok, escalaPara: [] }])).toBe('Escolha quem fica sabendo se ninguém resolver.');
     expect(erro([{ tipo: 'pedido_parado', ligado: true, destinos: ['kds'], escalaMin: null, escalaPara: [], parametro: 25 }])).toContain('15, 20 ou 30');
     expect(conferirRegras(null)).toEqual({ erro: 'Nada para salvar.' });
+  });
+  it('os do leitor de papéis só vão a quem abre o papel, e não passam a outra pessoa', () => {
+    const regra = { ligado: true, destinos: ['presidente'], escalaMin: null, escalaPara: [], parametro: null };
+    const salva = (tipo: string, x: Record<string, unknown> = {}) => conferirRegras({ regras: [{ tipo, ...regra, ...x }] }) as any;
+    expect(salva('papel_mandado')).toEqual([{ tipo: 'papel_mandado', regra }]);
+    expect(salva('consumo_fora_do_normal', { destinos: ['presidente', 'gerente'] })).not.toHaveProperty('erro');
+    expect(salva('papel_mandado', { destinos: ['presidente', 'gerente'] }).erro).toBe('"Papel que o gerente mandou a você" vai só pelo WhatsApp do presidente, sem "se ninguém resolver".');
+    expect(salva('consumo_fora_do_normal', { destinos: ['tela'] }).erro).toContain('vai só pelo WhatsApp do presidente ou do gerente da loja');
+    expect(salva('papel_mandado', { escalaMin: 15, escalaPara: ['presidente'] }).erro).toContain('sem "se ninguém resolver"');
+    // Desligar é uma escolha da loja.
+    expect(salva('papel_mandado', { ligado: false, destinos: [] })).not.toHaveProperty('erro');
+    expect([destinosAceitos('papel_mandado'), destinosAceitos('consumo_fora_do_normal')]).toEqual([['presidente'], ['presidente', 'gerente']]);
   });
 });
 
@@ -558,6 +590,8 @@ describe('Mister — os avisos, parte 2: o canal desconectado', () => {
     const descricao = TIPOS_DE_AVISO.find((t) => t.tipo === 'canal_desconectado')?.descricao;
     expect(descricao).toContain('o chat do iFood ficou sem ninguém respondendo');
     expect(descricao).toContain('as mensagens do Regem pararam de sair pelo chat do iFood ou da 99');
+    // … e do canal pausado que continua recebendo pedidos (ERR-1939)
+    expect(descricao).toContain('um canal pausado continua recebendo pedidos');
   });
 
   // ERR-1942 (24/12/2026): a ponte ligada e logada, e nada do que o Regem manda sai — 15 noites sem ninguém saber.

@@ -6,6 +6,7 @@
 
 export type PedidoTotemAPagar = {
   id: string;
+  /** Como está no papel do cliente: "T-12" — o balcão também tem a senha 12, e é a letra que separa as duas. */
   senha: string | null;
   clienteNome: string | null;
   total: number;
@@ -22,6 +23,14 @@ export type DadosTotemAPagar = { pedidos: PedidoTotemAPagar[]; aposPagamento: bo
 export const TELAS_DO_TOTEM = ['/pdv', '/mesas'];
 export const naTelaDoTotem = (path: string) => TELAS_DO_TOTEM.some((t) => path === t || path.startsWith(t + '/'));
 
+/** A senha com a letra da série; sem a letra (servidor antigo, pedido sem senha numérica), como veio. */
+function senhaComLetra(senha: unknown, prefixo: unknown): string | null {
+  const s = senha == null ? '' : String(senha).trim();
+  if (!s) return null;
+  const letra = prefixo == null ? '' : String(prefixo).trim();
+  return letra ? `${letra}-${s}` : s;
+}
+
 /** A resposta da rota como a tela usa. O servidor antigo só mandava pedidos com a loja em "após pagamento" (`ativo`). */
 export function lerTotemAPagar(r: any): DadosTotemAPagar {
   const minutos = Number(r?.minutos) > 0 ? Number(r.minutos) : 8;
@@ -33,7 +42,7 @@ export function lerTotemAPagar(r: any): DadosTotemAPagar {
       const pronto = p.pronto === true || p.status === 'pronto';
       return {
         id: p.id,
-        senha: p.senha != null && String(p.senha).trim() ? String(p.senha) : null,
+        senha: senhaComLetra(p.senha, p.senhaPrefixo),
         clienteNome: p.clienteNome ?? null,
         total: Number(p.total) || 0,
         minutos: min,

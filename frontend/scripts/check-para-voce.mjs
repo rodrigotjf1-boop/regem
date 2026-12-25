@@ -77,6 +77,13 @@ try {
   // As situações da tela são as do servidor, na mesma ordem.
   const doServidor = /SITUACOES = \[([^\]]+)\]/.exec(readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'mister', 'mister-para-voce.ts'), 'utf8'))[1].match(/'([^']+)'/g).map((x) => x.slice(1, -1));
   assert.deepEqual(p.SITUACOES.map((s) => s.v), doServidor);
+  // E de onde vem cada cartão, também: a fonte que a tela não conhece passaria calada.
+  const fontes = (arquivo, antes) => new RegExp(`${antes}([^;]+);`).exec(readFileSync(arquivo, 'utf8'))[1].match(/'([^']+)'/g).join(' ');
+  assert.equal(
+    fontes(join(front, 'lib', 'para-voce.ts'), '\\n  fonte:'),
+    fontes(join(aqui, '..', '..', 'backend', 'src', 'modules', 'mister', 'mister-para-voce.ts'), 'export type FonteDoCartao ='),
+    'as fontes do cartão são as do servidor',
+  );
   // ── A conversa com o Mister na tela ──
   gravar(join(front, 'lib', 'conversa-do-mister.ts'), 'conversa.mjs', [["'./hoje-na-loja'", "'./hoje-na-loja.mjs'"], ["'./para-voce'", "'./para-voce.mjs'"]]);
   const c = await import(pathToFileURL(join(tmp, 'conversa.mjs')).href);

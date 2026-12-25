@@ -9,7 +9,10 @@ import { EntityForm, type FieldDef } from '@/components/cadastros/entity-form';
 import { type Secao } from '@/components/cadastros/build-secoes';
 import { useConfirmarMei } from '@/components/cadastros/confirmar-mei';
 import { DadosPessoais, veDadosPessoais } from '@/components/cadastros/dados-pessoais';
+import { ComoEleRecebe } from '@/components/cadastros/como-ele-recebe';
+import { usePortaDoFornecedor } from '@/components/cadastros/porta-do-fornecedor';
 import { cnpjComMascara } from '@/lib/br';
+import { cn } from '@/lib/utils';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -27,6 +30,9 @@ function toDefault(field: FieldDef, row: any): string {
   if (field.type === 'cnpj') return cnpjComMascara(s);
   return s;
 }
+
+// Fornecedores com as contas conferidas (mig 613): estes três são o que confere uma cobrança, e mudam em "Como ele recebe", com o PIN.
+const COM_O_PIN = ['cnpj', 'telefone', 'email'];
 
 // Detalhe de uma seção: cadastro + lista dos itens já cadastrados (editar/excluir).
 export function SecaoDetalhe({
@@ -47,6 +53,9 @@ export function SecaoDetalhe({
   const [recemCriado, setRecemCriado] = useState<{ id: string; nome?: string } | null>(null);
   // Colaboradores (mig 596): o empregado que passa a MEI pede a confirmação da loja; as outras recusas ficam no formulário.
   const { comConfirmacao, dialogo: dialogoDoMei } = useConfirmarMei();
+  const { porta, tentar } = usePortaDoFornecedor(!!sec.comoRecebe);
+  const comoRecebe = porta.tipo === 'ligada';
+  const [recebendo, setRecebendo] = useState<{ id: string; nome: string } | null>(null);
   const rows: any[] = sec.rows ?? [];
   const label = sec.rowLabel ?? ((r: any) => r.nome ?? r.id);
   const podeEditar = !!sec.update;
@@ -76,7 +85,7 @@ export function SecaoDetalhe({
 
   function editFields(row: any): FieldDef[] {
     return sec.fields
-      .filter((f) => !(sec.editHide ?? []).includes(f.name))
+      .filter((f) => !(sec.editHide ?? []).includes(f.name) && !(comoRecebe && COM_O_PIN.includes(f.name)))
       .map((f) => ({ ...f, defaultValue: toDefault(f, row), ...(f.optionsFromRow ? { options: f.optionsFromRow(row) } : {}), ...(f.requiredFromRow ? { required: f.requiredFromRow(row) } : {}) }));
   }
 
@@ -123,6 +132,15 @@ export function SecaoDetalhe({
         </p>
       )}
 
+      {porta.tipo === 'erro' && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="min-w-0 flex-1 basis-60 break-words">Não consegui ver como os fornecedores recebem. {porta.msg}</span>
+          <Button type="button" variant="outline" size="sm" onClick={tentar}>
+            Tentar de novo
+          </Button>
+        </div>
+      )}
+
       {rows.length > 0 && (
         <Card className="p-4">
           <p className="mb-3 text-sm font-medium text-muted-foreground">
@@ -157,13 +175,23 @@ export function SecaoDetalhe({
                         toast.success('Alterações salvas.');
                       }}
                     />
+                    {comoRecebe && (
+                      <p className="break-words text-xs text-muted-foreground">
+                        O CNPJ, o telefone e o e-mail mudam em &quot;Como ele recebe&quot;, com o PIN de aprovação: é com eles que o Regem confere cada cobrança.
+                      </p>
+                    )}
                     {/* Fora do formulário acima: botão e gravação próprios (só o presidente e o gerente veem). */}
                     {sec.dadosPessoais && <DadosPessoais colaboradorId={r.id} nome={r.nome} />}
                   </div>
                 ) : (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="min-w-0 truncate text-sm">{label(r)}</span>
+                  <div className={cn('flex items-center justify-between gap-2', comoRecebe && 'flex-wrap')}>
+                    <span className={cn('min-w-0 text-sm', comoRecebe ? 'flex-1 basis-40 break-words' : 'truncate')}>{label(r)}</span>
                     <div className="flex flex-none items-center gap-1">
+                      {comoRecebe && (
+                        <Button type="button" variant="outline" size="sm" aria-label={`Como ele recebe: ${label(r)}`} onClick={() => setRecebendo({ id: String(r.id), nome: label(r) })}>
+                          Como ele recebe
+                        </Button>
+                      )}
                       {podeEditar && (
                         <Button
                           variant="ghost"
@@ -203,6 +231,7 @@ export function SecaoDetalhe({
         </Card>
       )}
       {dialogoDoMei}
+      {recebendo && <ComoEleRecebe key={`recebe-${recebendo.id}`} id={recebendo.id} nome={recebendo.nome} aoFechar={() => setRecebendo(null)} aoMudar={() => void reload()} />}
     </div>
   );
 }

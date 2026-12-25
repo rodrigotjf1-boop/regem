@@ -56,7 +56,7 @@ O amarelo é só para promoção (selo de %, faixa de frete grátis, pílula do 
 - [ ] Pílulas fixas com scroll-spy; etiquetas COMBO/TRIO/selo nos cards.
 - [ ] "Transforme em trio" só com combo vinculado; ligar exige a bebida e soma o extra.
 - [ ] Passos numerados no checkout; cupom e frete grátis na sacola.
-- [ ] Frete "a calcular" sem bairro; confirmação com Pix pendente e pontos a caminho.
+- [ ] Frete "a calcular" sem bairro; confirmação com o ponto que o pedido somou e, com o Pix pendente, sem prometê-lo.
 - [ ] Situação da loja conforme a base §5.5 (aviso no topo; só retirada bloqueia a entrega com o horário; fechada só agenda e o botão final vira "Agendar pedido").
 - [ ] Benefícios conforme a base §5.6: cupom, cashback e fidelidade só aparecem quando ativos, no bloco "Seus benefícios" do pagamento.
 - [ ] Recursos comuns do `05-recursos-integrados.md` §4: conta do cliente, promoções pelo WhatsApp, origem do anúncio, sinal da encomenda, pós-pedido completo, erro visível, mesa e ramos.

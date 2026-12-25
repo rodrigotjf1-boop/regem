@@ -31,6 +31,7 @@ import { MisterFerramentasService } from './mister-ferramentas.service';
 import { MisterTelasService } from './mister-telas.service';
 import { MisterTarefasService } from './mister-tarefas.service';
 import { MisterEscalaService } from './mister-escala.service';
+import { MisterContasService } from './mister-contas.service';
 import { MisterPinFaladoService } from './mister-pin-falado.service';
 import { MisterAprendizadoService } from './mister-aprendizado.service';
 import { MisterAprendizadoController } from './mister-aprendizado.controller';
@@ -70,6 +71,9 @@ import { MisterDecisaoService } from './mister-decisao.service';
 import { MisterGuardadosService } from './mister-guardados.service';
 import { MisterMeusAvisosService } from './mister-meus-avisos.service';
 import { MisterVencimentosService } from './mister-vencimentos.service';
+import { MisterLeitorService } from './mister-leitor.service';
+import { MisterLeitorCaixaService } from './mister-leitor-caixa.service';
+import { MisterLeitorConsultaService } from './mister-leitor-consulta.service';
 import { MisterNotasCompraService } from './mister-notas-compra.service';
 import { MisterFiscalAvisosService } from './mister-fiscal-avisos.service';
 import { MisterFiscalService } from './mister-fiscal.service';
@@ -145,6 +149,8 @@ import { MisterModule } from './mister.module';
     MisterTarefasService,
     // A escala pela conversa (fase E5): ler o período, guardar regras, montar a prévia e publicar com o PIN.
     MisterEscalaService,
+    // As contas a pagar conferidas (fase C3): a cobrança, o PIN, o golpe do Pix e os botões das contas, pelos serviços da tela.
+    MisterContasService,
     // Versão 10, C5: falar o PIN (ligar pela página do PIN; o áudio conferido pelo código, antes da fila e da IA).
     MisterPinFaladoService,
     // Versão 10, C7: aprender pela tarefa feita (os exemplos da empresa; Mister › O que aprendi).
@@ -196,6 +202,11 @@ import { MisterModule } from './mister.module';
     MisterPedidoPlanoService,
     // Vencimentos, fase V2: o papel da foto (a proposta "Guardar"), os botões do aviso do último dia seguro e a consulta.
     MisterVencimentosService,
+    // Leitor de documentos, fase LD3: o papel lido na conversa, o que espera na caixa do presidente e a pergunta sobre o que está escrito.
+    // Só com `LEITOR_DE_PAPEIS` ligada.
+    MisterLeitorService,
+    MisterLeitorCaixaService,
+    MisterLeitorConsultaService,
     // Notas de compra pela SEFAZ, fase N3: a consulta, as duas ações com o PIN (confirmar e "não conheço") e os botões dos avisos.
     // O serviço da tela é achado na hora pelo ModuleRef (o módulo das notas é só da nuvem — ERR-321).
     MisterNotasCompraService,

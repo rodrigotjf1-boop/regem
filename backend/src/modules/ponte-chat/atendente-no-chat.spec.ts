@@ -369,6 +369,13 @@ describe('as instruções do chat do iFood e da 99', () => {
     expect(t).toContain('nunca que está em preparo');
   });
 
+  it('.c7 — a hora do agendado é a da entrega: quem pergunta que horas chega ouve a hora marcada (G6 da rodada de 25/12, ERR-1985)', () => {
+    expect(VERSAO_DO_CHAT >= '2026-12-25.c7').toBe(true);
+    const t = texto();
+    expect(t).toContain('agendadoPara: a hora marcada da entrega (ou da retirada)');
+    expect(t).toContain('nem que não há previsão: quem pergunta a que horas chega ouve a hora marcada');
+  });
+
   it('.c4 — o recado à entrega pela ferramenta, sem caso; "avisei" só com ok; sem telefone; dois pedidos pergunta qual (CH-2, CH-3, CH-8)', () => {
     const t = texto();
     expect(t).toContain('RECADO PARA QUEM ENTREGA (recado_para_a_entrega)');

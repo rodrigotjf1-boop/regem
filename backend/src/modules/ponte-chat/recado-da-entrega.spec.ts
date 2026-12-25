@@ -101,9 +101,13 @@ describe('Q9 — o pedido inteiro que a IA lê (CH-1, CH-5, CH-6)', () => {
     expect(agendadoAindaPorVir({ status: 'pronto', agendadoPara: as1930 }, agora)).toBeNull(); // já começou
     expect(agendadoAindaPorVir({ status: 'novo', agendadoPara: new Date('2026-12-09T19:00:00Z') }, agora)).toBeNull(); // passou
     const p: PedidoDoRobo = { status: 'confirmado', despachadoEm: null, modo: 'propria_canal', cliente: 'Ana Souza', canal: 'ifood', agendadoPara: as1930 };
-    expect(respostaDoRobo(p, '19h50', agora)).toBe('Oi, Ana! Seu pedido está agendado para hoje às 19:30. A loja começa a preparar perto da hora.');
+    // ERR-1985: a hora marcada é a da entrega (ou da retirada) — a frase diz isso, e não só que a loja começa perto dela.
+    expect(respostaDoRobo(p, '19h50', agora)).toBe('Oi, Ana! Seu pedido está agendado: a entrega está marcada para hoje às 19:30. A loja começa a preparar mais perto da hora.');
     const a = pedidoParaOAtendente(p, '1234', '19h50', {}, agora);
-    expect(a.situacao).toBe('agendado para hoje às 19:30 — a loja começa a preparar perto da hora');
+    expect(a.situacao).toBe('agendado: a entrega está marcada para hoje às 19:30 (a loja começa a preparar mais perto da hora)');
+    const naLoja: PedidoDoRobo = { ...p, modo: 'retirada' };
+    expect(respostaDoRobo(naLoja, null, agora)).toBe('Oi, Ana! Seu pedido está agendado: a retirada está marcada para hoje às 19:30. A loja começa a preparar mais perto da hora.');
+    expect(pedidoParaOAtendente(naLoja, '1234', null, {}, agora).situacao).toBe('agendado: a retirada está marcada para hoje às 19:30 (a loja começa a preparar mais perto da hora)');
     expect(a.agendadoPara).toBe('hoje às 19:30');
     expect(a.prometidoAte).toBeNull(); // o agendado não tem "vai atrasar?" pela hora da entrada
   });

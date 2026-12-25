@@ -4,6 +4,7 @@ import {
   centavosDoTexto,
   decidirDocumento,
   diaComSemana,
+  instrucoesDoDocumento,
   lerLeituraDaFoto,
   lerRespostaDoQueFaltou,
   pixDoBeneficiario,
@@ -88,6 +89,38 @@ describe('o que a IA devolve', () => {
     expect(centavosDoTexto('480')).toBe(48000);
     expect(centavosDoTexto('0,00')).toBeNull();
     expect(centavosDoTexto('')).toBeNull();
+  });
+});
+
+describe('com as contas a pagar conferidas: o aviso de corte e o comprovante', () => {
+  const ler = (o: Record<string, unknown>) => lerLeituraDaFoto(JSON.stringify({ tipo: 'outro', ...o }))!;
+
+  it('sem a conferência, nem se pede nem se lê: o pedido é o de sempre, e o resultado não ganha campo', () => {
+    for (const comCupom of [false, true]) {
+      const deSempre = instrucoesDoDocumento(comCupom).split('\n');
+      expect(deSempre.join('\n')).not.toMatch(/avisoDeCorte|comprovante/i);
+      // Com ela, só se acrescenta: as linhas de sempre continuam, na mesma ordem.
+      const comContas = instrucoesDoDocumento(comCupom, true).split('\n');
+      expect(comContas.filter((l) => !/avisoDeCorte|comprovante/.test(l)).map((l) => l.replace(/"pixCopiaECola": string\|null,$/, '"pixCopiaECola": string|null}'))).toEqual(deSempre);
+    }
+    expect(Object.keys(ler({ tipo: 'boleto' })).sort()).toEqual(['beneficiario', 'cnpj', 'legivel', 'linhaDigitavel', 'pix', 'tipo', 'valorCentavos', 'vencimento']);
+  });
+
+  it('o aviso de corte: só as datas de verdade ficam', () => {
+    expect(ler({ tipo: 'conta', avisoDeCorte: { em: '2026-12-17', aPartirDe: null } }).avisoDeCorte).toEqual({ em: '2026-12-17', aPartirDe: null });
+    expect(ler({ tipo: 'conta', avisoDeCorte: { em: 'ontem', aPartirDe: '2026-02-30' } }).avisoDeCorte).toEqual({ em: null, aPartirDe: null });
+    for (const v of [null, 'sim', true, []]) expect(ler({ tipo: 'conta', avisoDeCorte: v }).avisoDeCorte).toBeUndefined();
+  });
+
+  it('o comprovante: para quem foi, com o CNPJ inteiro e o CPF nunca', () => {
+    const c = (o: Record<string, unknown>) => ler({ comprovante: { forma: 'Pix', valor: 'R$ 1.250,00', data: '2026-12-21', recebedorNome: '  Fulano   de Tal ', ...o } }).comprovante;
+    expect(c({ recebedorDocumento: '12.345.678/0001-95' })).toEqual({ forma: 'pix', valorCentavos: 125000, data: '2026-12-21', recebedorNome: 'Fulano de Tal', recebedorDocumento: '12345678000195' });
+    expect(c({ recebedorDocumento: '123.456.789-09' })!.recebedorDocumento).toBe('***.456.789-**');
+    expect(c({ recebedorDocumento: '***.456.789-**' })!.recebedorDocumento).toBe('***.456.789-**');
+    expect(c({ recebedorDocumento: 'agência 1234 conta 56789-0' })!.recebedorDocumento).toBeNull();
+    expect(c({ forma: 'cheque', data: 'hoje' })).toMatchObject({ forma: 'outro', data: null });
+    // Sem o valor e sem quem recebeu, não é um comprovante que sirva.
+    expect(ler({ comprovante: { forma: 'pix', valor: '', recebedorNome: '' } }).comprovante).toBeUndefined();
   });
 });
 

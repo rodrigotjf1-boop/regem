@@ -3,16 +3,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Pencil, Trash2 } from 'lucide-react';
-import { api, getToken, podePerm } from '@/lib/api';
+import { api, getCategoria, getToken, podePerm, podeVerFinanceiro } from '@/lib/api';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
 import { FormasPagamentoCard } from '@/components/financeiro/formas-pagamento-card';
+import { GavetaDaConta } from '@/components/financeiro/contas/gaveta-da-conta';
+import { usePortaDasContas } from '@/components/financeiro/contas/porta';
+import { SecaoDasContas } from '@/components/financeiro/contas/secao-das-contas';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { EntityForm, type FieldDef } from '@/components/cadastros/entity-form';
+import { Partes } from '@/components/ui/partes';
 import { ResponsiveTable, type Column } from '@/components/ui/responsive-table';
 import { NO_SERVIDOR_DA_LOJA, SoPelaNuvem } from '@/components/ui/so-pela-nuvem';
 import { lerValorDigitado } from '@/lib/valor-digitado';
+import type { ListaDeContas } from '@/lib/contas-a-pagar';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { janelaLida, opcoesDaJanela, podeSalvarJanela, situacaoDaJanela, JANELA_PADRAO } from '@/lib/janela-do-espelho';
 import { chavesAteDarCerto } from '@/lib/intencao-do-caixa';
@@ -41,7 +46,7 @@ const FILTROS = [
 
 /** Contas por página (FIN-R3-13): a lista para em 100 e o "Carregar mais" traz as seguintes — antes, a 301ª nunca aparecia. */
 const PAGINA = 100;
-const daAba = (f: string): [string | undefined, string] => (f === 'pago' ? [undefined, 'pago'] : [f, 'aberto']);
+const daAba = (f: string, soRecebidos = false): [string | undefined, string] => (f === 'pago' ? [soRecebidos ? 'receber' : undefined, 'pago'] : [f, 'aberto']);
 
 export default function FinanceiroPage() {
   const router = useRouter();
@@ -50,7 +55,20 @@ export default function FinanceiroPage() {
   // V35 (ERR-513, ERR-547): a permissão vem do token do navegador — o servidor desenha sem token. Em estado, lida depois
   // do primeiro desenho (`null` = ainda não leu: nem o aviso do gerente nem os quadros aparecem até lá).
   const [isPresidente, setIsPresidente] = useState<boolean | null>(null);
-  useEffect(() => setIsPresidente(podePerm('financeiro')), []);
+  const [presidente, setPresidente] = useState(false);
+  const [verValores, setVerValores] = useState(false);
+  useEffect(() => {
+    setIsPresidente(podePerm('financeiro'));
+    setPresidente(getCategoria() === 'presidente');
+    setVerValores(podeVerFinanceiro());
+  }, []);
+  // As contas a pagar com a conferência de quem recebe (fase C2): quem diz qual tela mostrar é o servidor. Desligada, a de sempre.
+  const { porta, tentar } = usePortaDasContas(isPresidente === true);
+  const ligada = porta.tipo === 'ligada';
+  // Com ela, quem não tem "Ver valores em R$" fica só com a lista das contas a pagar, que já vem do servidor sem os valores; e o
+  // gerente vê só os recebidos: as contas pagas de aluguel e de seguro são do presidente.
+  const comValores = porta.tipo === 'desligada' || presidente || verValores;
+  const soRecebidos = ligada && !presidente;
   const [resumo, setResumo] = useState<any>(null);
   const [fluxo, setFluxo] = useState<any>(null);
   const [dre, setDre] = useState<any>(null);
@@ -83,6 +101,8 @@ export default function FinanceiroPage() {
     forma: string;
   }>(null);
   const [pagandoOcupado, setPagandoOcupado] = useState(false);
+  /** A conta paga que está aberta na gaveta das contas conferidas. */
+  const [contaPaga, setContaPaga] = useState<string | null>(null);
   const chavesDoEstorno = useRef(chavesAteDarCerto(uuid));
   // Uma chave por formulário de conta nova (FIN-R3-06): o "Cadastrar conta" de novo depois de a resposta se perder devolve a
   // conta já criada, em vez de criar outra. Troca a cada cadastro feito.
@@ -100,21 +120,22 @@ export default function FinanceiroPage() {
   // deixava a lista de contas EM ABERTO, com o botão "Pagar", embaixo da aba "Pagos".
   const ler = useRef(soAMaisNova()).current;
   const carregar = useCallback(async (f: string, quantas = PAGINA) => {
-    // Gerente não acessa dados financeiros — só as formas de pagamento (card próprio).
-    if (!isPresidente) return;
+    // Gerente não acessa dados financeiros — só as formas de pagamento (card próprio). E espera o servidor dizer qual tela é.
+    if (!isPresidente || porta.tipo === 'lendo') return;
     setErro('');
     const limite = Math.min(500, Math.max(PAGINA, quantas));
     await ler(
       async () => {
         const [res, forn, flx, dr, emp] = await Promise.all([
-          api.financeiroResumo(),
+          comValores ? api.financeiroResumo() : null,
           api.fornecedores(),
-          api.financeiroFluxo(30),
-          api.financeiroDre(),
+          comValores ? api.financeiroFluxo(30) : null,
+          comValores ? api.financeiroDre() : null,
           api.empresaMinha(),
         ]);
-        const [tipo, status] = daAba(f);
-        const t = (await api.financeiroTitulos(tipo, status, { limite })) as any[];
+        const [tipo, status] = daAba(f, soRecebidos);
+        // As contas a pagar conferidas têm a lista delas (`SecaoDasContas`): a de sempre só existe com a chave desligada.
+        const t = porta.tipo !== 'desligada' && f === 'pagar' ? [] : ((await api.financeiroTitulos(tipo, status, { limite })) as any[]);
         return { res, forn, flx, dr, emp, t };
       },
       ({ res, forn, flx, dr, emp, t }) => {
@@ -137,7 +158,7 @@ export default function FinanceiroPage() {
         setMirrorSemValor(true);
       },
     );
-  }, [isPresidente, ler]);
+  }, [isPresidente, ler, porta.tipo, comValores, soRecebidos]);
   // Recarrega a aba de agora mantendo quantas contas a pessoa já tinha aberto na lista.
   const recarregar = () => carregar(filtroAtual.current, titulosDe === filtroAtual.current ? titulos?.length ?? PAGINA : PAGINA);
 
@@ -148,7 +169,7 @@ export default function FinanceiroPage() {
     const geracao = geracaoDaLista.current;
     setCarregandoMais(true);
     try {
-      const [tipo, status] = daAba(f);
+      const [tipo, status] = daAba(f, soRecebidos);
       const mais = (await api.financeiroTitulos(tipo, status, { limite: PAGINA, apos: ultima.posicao })) as any[];
       if (geracao !== geracaoDaLista.current || filtroAtual.current !== f) return;
       setTitulos((atuais) => {
@@ -324,6 +345,278 @@ export default function FinanceiroPage() {
   // A lista só aparece sob a aba de onde veio; enquanto a da aba nova não chega, o esqueleto (FIN-R2-31).
   const listaDaAba = titulosDe === filtro ? titulos : null;
 
+  // Os blocos da página, com nome: a ordem deles muda com a chave das contas conferidas.
+  const totais = (
+    <>
+      {/* Resumo */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Kpi label="A pagar (aberto)" value={resumo ? brl(resumo.aPagar) : '—'} tone="warn" />
+        <Kpi label="A receber (aberto)" value={resumo ? brl(resumo.aReceber) : '—'} tone="ok" />
+        <Kpi label="Saldo de caixa" value={resumo ? brl(resumo.saldoCaixa) : '—'} />
+      </div>
+
+      {erro && (!ligada || filtro === 'pagar') && <p className="text-destructive">{erro}</p>}
+
+      {/* Fluxo de caixa projetado (H2) */}
+      {fluxo && fluxo.projecao?.length > 0 && (
+        <ResponsiveTable<any>
+          caption="Projeção de caixa por vencimento"
+          title="Fluxo de caixa projetado"
+          subtitle={`próximos ${fluxo.horizonteDias} dias · saldo final ${brl(fluxo.saldoFinal)}`}
+          variant="scroll-sticky"
+          rows={fluxo.projecao}
+          rowKey={(p) => p.data}
+          columns={[
+            { key: 'data', header: 'Data', mono: true, sticky: true },
+            {
+              key: 'aReceber',
+              header: 'A receber',
+              mono: true,
+              align: 'right',
+              render: (p) => (
+                <span className="text-muted-foreground">
+                  {p.aReceber > 0 ? brl(p.aReceber) : '—'}
+                </span>
+              ),
+            },
+            {
+              key: 'aPagar',
+              header: 'A pagar',
+              mono: true,
+              align: 'right',
+              render: (p) => (
+                <span className="text-muted-foreground">
+                  {p.aPagar > 0 ? brl(p.aPagar) : '—'}
+                </span>
+              ),
+            },
+            {
+              key: 'saldoProjetado',
+              header: 'Saldo projetado',
+              mono: true,
+              align: 'right',
+              render: (p) => (
+                <span
+                  className="font-bold"
+                  style={{ color: p.negativo ? 'hsl(var(--destructive))' : undefined }}
+                >
+                  {brl(p.saldoProjetado)}
+                </span>
+              ),
+            },
+          ] as Column<any>[]}
+        />
+      )}
+
+      {/* DRE gerencial — regime de caixa (H3) */}
+      {dre && (
+        <Card className="p-5">
+          <div className="mb-3 flex flex-wrap items-baseline gap-x-3">
+            <h2 className="font-display text-lg font-semibold">Resultado do mês</h2>
+            <span className="text-xs text-muted-foreground">regime de caixa · {dre.periodo?.inicio} a {dre.periodo?.fim}</span>
+          </div>
+          <div className="space-y-1.5 text-sm">
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Receitas (entradas)</span>
+              <span className="font-mono" style={{ color: 'hsl(var(--ok))' }}>{brl(dre.receitas)}</span>
+            </div>
+            {dre.despesas?.map((d: any) => (
+              <div key={d.categoria} className="flex justify-between">
+                <span className="text-muted-foreground capitalize">− {d.categoria}</span>
+                <span className="font-mono text-muted-foreground">{brl(d.valor)}</span>
+              </div>
+            ))}
+            <div className="mt-2 flex justify-between border-t border-border pt-2 font-semibold">
+              <span>Resultado</span>
+              <span
+                className="font-mono"
+                style={{ color: dre.resultado < 0 ? 'hsl(var(--destructive))' : 'hsl(var(--ok))' }}
+              >
+                {brl(dre.resultado)}
+              </span>
+            </div>
+          </div>
+          <p className="mt-3 text-xs text-muted-foreground">
+            Valor pleno (receita de vendas, CMV, folha) chega com o PDV e a folha de pessoal.
+          </p>
+        </Card>
+      )}
+    </>
+  );
+  const formulario = (
+    <Card className="p-4">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h2 className="font-display text-lg font-semibold">
+          {editId ? 'Editar conta' : ligada ? 'Nova conta a receber' : 'Nova conta'}
+        </h2>
+        {editId && (
+          <Button type="button" variant="ghost" size="sm" onClick={cancelarEdicao}>
+            Cancelar edição
+          </Button>
+        )}
+      </div>
+      <EntityForm
+        key={`tit-${ver}`}
+        fields={ligada ? campos.filter((c) => c.name !== 'tipo') : campos}
+        submitLabel={editId ? 'Salvar alterações' : 'Cadastrar conta'}
+        onSubmit={async (v) => {
+          // FIN-R1-03: "1.200,50" virava R$ 0,00 com `Number(texto.replace(',', '.')) || 0`. O leitor comum entende o
+          // valor em reais; o que não é valor recusa com aviso, nunca vira zero.
+          const valor = lerValorDigitado(v.valor);
+          if (valor === null || !Number.isFinite(valor) || valor <= 0) {
+            throw new Error('Confira o valor: digite em reais, como 1.200,50.');
+          }
+          const body = {
+            tipo: ligada ? 'receber' : v.tipo,
+            descricao: v.descricao,
+            categoria: v.categoria || undefined,
+            valor,
+            vencimento: v.vencimento || undefined,
+            recorrencia: v.recorrencia || 'nenhuma',
+            fornecedorId: v.fornecedorId || undefined,
+            fotoRef: v.fotoRef || undefined,
+          };
+          if (editId) {
+            const r: any = await api.atualizarTitulo(editId, body);
+            cancelarEdicao();
+            // "Não repete" (achado 2 da FIN3-B): a próxima da série que estava livre saiu junto; a que já tinha baixa ficou.
+            if (r?.proximaMantida?.aviso) toast.info(r.proximaMantida.aviso);
+            else if (r?.proximaCancelada) toast.success('A conta não repete mais — a próxima da série, que ainda não tinha baixa, saiu junto.');
+            // Religou a recorrência (FIN-R4-05): a próxima que o "Não repete" tinha tirado voltou.
+            else if (r?.proximaReaberta) toast.success(`A conta voltou a repetir — a próxima (vence ${r.proximaReaberta.vencimento}) voltou para a lista.`);
+          } else {
+            try {
+              await api.criarTitulo({ ...body, chave: chaveDoCadastro.current });
+            } catch (e) {
+              // Esta chave já cadastrou a conta com outro conteúdo: o aviso diz o que ficou gravado, a lista recarrega e
+              // o próximo "Cadastrar" é uma conta nova.
+              if ((e as any)?.code === 'CONTA_JA_CADASTRADA') {
+                chaveDoCadastro.current = uuid();
+                void recarregar();
+              }
+              throw e;
+            }
+            chaveDoCadastro.current = uuid();
+            setVer((n) => n + 1);
+          }
+          await recarregar();
+        }}
+      />
+    </Card>
+  );
+  const filtros = (
+    <div className="flex flex-wrap gap-2">
+      {FILTROS.map((f) => (
+        <button
+          key={f.valor}
+          type="button"
+          aria-pressed={filtro === f.valor}
+          onClick={() => setFiltro(f.valor)}
+          className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${
+            filtro === f.valor
+              ? 'border-primary bg-primary/15 text-primary'
+              : 'border-border bg-card text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          {f.label}
+        </button>
+      ))}
+    </div>
+  );
+  const lista = (
+    <div className="space-y-2">
+      {listaDaAba === null && <SkeletonList rows={4} />}
+      {listaDaAba?.length === 0 && (
+        <Card className="p-8 text-center text-sm text-muted-foreground">
+          Nenhuma conta {filtro === 'pago' ? 'paga' : 'em aberto'} aqui.
+        </Card>
+      )}
+      {listaDaAba?.map((t) => (
+        <Card key={t.id} className="flex items-center gap-3 p-4">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <p className="font-medium">{t.descricao}</p>
+              {t.categoria && (
+                <span className="rounded bg-secondary px-1.5 py-0.5 text-xs text-muted-foreground">
+                  {t.categoria}
+                </span>
+              )}
+              {t.recorrencia && t.recorrencia !== 'nenhuma' && (
+                <span className="rounded bg-info/10 px-1.5 py-0.5 text-xs text-info">
+                  {RECORR[t.recorrencia]}
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {t.fornecedorNome ? `${t.fornecedorNome} · ` : ''}
+              {t.vencimento ? `vence ${t.vencimento}` : 'sem vencimento'}
+              {t.origem === 'recebimento' ? ' · do recebimento' : t.origem === 'compra' ? ' · da compra' : ''}
+            </p>
+          </div>
+          <p
+            className="font-mono text-sm font-bold"
+            style={{ color: t.tipo === 'pagar' ? 'hsl(var(--warn))' : 'hsl(var(--ok))' }}
+          >
+            {brl(t.status === 'aberto' && t.saldo != null ? Number(t.saldo) : Number(t.valor))}
+            {/* Baixa parcial: o que falta e o valor cheio da conta (FIN-R1-02). */}
+            {t.status === 'aberto' && t.saldo != null && Number(t.saldo) !== Number(t.valor) && (
+              <span className="block text-xs font-normal text-muted-foreground">falta de {brl(Number(t.valor))}</span>
+            )}
+          </p>
+          {t.status === 'aberto' ? (
+            <div className="flex flex-wrap items-center justify-end gap-1">
+              <Button type="button" size="sm" onClick={() => abrirPagar(t)}>
+                {t.tipo === 'pagar' ? 'Pagar' : 'Receber'}
+              </Button>
+              {/* Com baixa parcial a conta segue aberta: o estorno da baixa fica aqui (para excluir, estorne antes — FIN-R2-21). */}
+              {t.saldo != null && Number(t.saldo) < Number(t.valor) && (
+                <Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={() => estornar(t.id)}>
+                  Estornar
+                </Button>
+              )}
+              <Button type="button" variant="ghost" size="icon" aria-label="Editar" onClick={() => editar(t)}>
+                <Pencil className="h-4 w-4" />
+              </Button>
+              <Button type="button" variant="ghost" size="icon" aria-label="Excluir" onClick={() => excluir(t.id)}>
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            </div>
+          ) : ligada && t.tipo === 'pagar' ? (
+            // Com a conferência, a baixa se desfaz na gaveta da conta, que mostra como ela foi paga.
+            <Button type="button" size="sm" variant="outline" aria-label={`Abrir: ${t.descricao}`} onClick={() => setContaPaga(t.id)}>
+              Abrir
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="text-muted-foreground"
+              onClick={() => estornar(t.id)}
+            >
+              Estornar
+            </Button>
+          )}
+        </Card>
+      ))}
+      {listaDaAba && listaDaAba.length > 0 && temMais && (
+        <div className="flex justify-center pt-1">
+          <Button type="button" variant="outline" size="sm" onClick={() => void carregarMais()} disabled={carregandoMais}>
+            {carregandoMais ? 'Carregando…' : `Carregar mais (mostrando ${listaDaAba.length})`}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+
+  // A lista que a porta já leu, uma vez só: voltar para "A pagar" depois lê de novo.
+  const usada = useRef<ListaDeContas | null>(null);
+  const primeira = () => {
+    if (porta.tipo !== 'ligada' || usada.current === porta.primeira) return null;
+    usada.current = porta.primeira;
+    return porta.primeira;
+  };
+
   return (
     <Shell eyebrow="Gestão · financeiro" title="Financeiro">
       <div className="space-y-5">
@@ -337,261 +630,59 @@ export default function FinanceiroPage() {
           </Card>
         )}
 
-        {isPresidente && (
+        {isPresidente && porta.tipo === 'lendo' && <SkeletonList rows={6} />}
+
+        {isPresidente && porta.tipo !== 'lendo' && (
         <>
-        {/* Resumo */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <Kpi label="A pagar (aberto)" value={resumo ? brl(resumo.aPagar) : '—'} tone="warn" />
-          <Kpi label="A receber (aberto)" value={resumo ? brl(resumo.aReceber) : '—'} tone="ok" />
-          <Kpi label="Saldo de caixa" value={resumo ? brl(resumo.saldoCaixa) : '—'} />
-        </div>
-
-        {erro && <p className="text-destructive">{erro}</p>}
-
-        {/* Fluxo de caixa projetado (H2) */}
-        {fluxo && fluxo.projecao?.length > 0 && (
-          <ResponsiveTable<any>
-            caption="Projeção de caixa por vencimento"
-            title="Fluxo de caixa projetado"
-            subtitle={`próximos ${fluxo.horizonteDias} dias · saldo final ${brl(fluxo.saldoFinal)}`}
-            variant="scroll-sticky"
-            rows={fluxo.projecao}
-            rowKey={(p) => p.data}
-            columns={[
-              { key: 'data', header: 'Data', mono: true, sticky: true },
-              {
-                key: 'aReceber',
-                header: 'A receber',
-                mono: true,
-                align: 'right',
-                render: (p) => (
-                  <span className="text-muted-foreground">
-                    {p.aReceber > 0 ? brl(p.aReceber) : '—'}
-                  </span>
-                ),
-              },
-              {
-                key: 'aPagar',
-                header: 'A pagar',
-                mono: true,
-                align: 'right',
-                render: (p) => (
-                  <span className="text-muted-foreground">
-                    {p.aPagar > 0 ? brl(p.aPagar) : '—'}
-                  </span>
-                ),
-              },
-              {
-                key: 'saldoProjetado',
-                header: 'Saldo projetado',
-                mono: true,
-                align: 'right',
-                render: (p) => (
-                  <span
-                    className="font-bold"
-                    style={{ color: p.negativo ? 'hsl(var(--destructive))' : undefined }}
-                  >
-                    {brl(p.saldoProjetado)}
-                  </span>
-                ),
-              },
-            ] as Column<any>[]}
-          />
+        {porta.tipo === 'desligada' && (
+          <>
+            {totais}
+            {formulario}
+            {filtros}
+            {lista}
+          </>
         )}
-
-        {/* DRE gerencial — regime de caixa (H3) */}
-        {dre && (
-          <Card className="p-5">
-            <div className="mb-3 flex flex-wrap items-baseline gap-x-3">
-              <h2 className="font-display text-lg font-semibold">Resultado do mês</h2>
-              <span className="text-xs text-muted-foreground">regime de caixa · {dre.periodo?.inicio} a {dre.periodo?.fim}</span>
-            </div>
-            <div className="space-y-1.5 text-sm">
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Receitas (entradas)</span>
-                <span className="font-mono" style={{ color: 'hsl(var(--ok))' }}>{brl(dre.receitas)}</span>
-              </div>
-              {dre.despesas?.map((d: any) => (
-                <div key={d.categoria} className="flex justify-between">
-                  <span className="text-muted-foreground capitalize">− {d.categoria}</span>
-                  <span className="font-mono text-muted-foreground">{brl(d.valor)}</span>
-                </div>
-              ))}
-              <div className="mt-2 flex justify-between border-t border-border pt-2 font-semibold">
-                <span>Resultado</span>
-                <span
-                  className="font-mono"
-                  style={{ color: dre.resultado < 0 ? 'hsl(var(--destructive))' : 'hsl(var(--ok))' }}
-                >
-                  {brl(dre.resultado)}
-                </span>
-              </div>
-            </div>
-            <p className="mt-3 text-xs text-muted-foreground">
-              Valor pleno (receita de vendas, CMV, folha) chega com o PDV e a folha de pessoal.
-            </p>
+        {porta.tipo === 'erro' && (
+          <Card className="flex flex-wrap items-center gap-3 p-4 text-sm" role="alert">
+            <span className="min-w-0 flex-1 basis-60 break-words">{porta.msg}</span>
+            <Button type="button" variant="outline" size="sm" onClick={tentar}>
+              Tentar de novo
+            </Button>
           </Card>
         )}
-
-        {/* Novo/editar título */}
-        <Card className="p-4">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <h2 className="font-display text-lg font-semibold">
-              {editId ? 'Editar conta' : 'Nova conta'}
-            </h2>
-            {editId && (
-              <Button type="button" variant="ghost" size="sm" onClick={cancelarEdicao}>
-                Cancelar edição
-              </Button>
+        {porta.tipo === 'ligada' && (
+          <>
+            {comValores && (
+              <Partes
+                rotulo="Partes do Financeiro"
+                partes={FILTROS.map((f) => ({ key: f.valor, label: f.valor === 'pago' && soRecebidos ? 'Recebidos' : f.label }))}
+                ativa={filtro}
+                aoEscolher={setFiltro}
+              />
             )}
-          </div>
-          <EntityForm
-            key={`tit-${ver}`}
-            fields={campos}
-            submitLabel={editId ? 'Salvar alterações' : 'Cadastrar conta'}
-            onSubmit={async (v) => {
-              // FIN-R1-03: "1.200,50" virava R$ 0,00 com `Number(texto.replace(',', '.')) || 0`. O leitor comum entende o
-              // valor em reais; o que não é valor recusa com aviso, nunca vira zero.
-              const valor = lerValorDigitado(v.valor);
-              if (valor === null || !Number.isFinite(valor) || valor <= 0) {
-                throw new Error('Confira o valor: digite em reais, como 1.200,50.');
-              }
-              const body = {
-                tipo: v.tipo,
-                descricao: v.descricao,
-                categoria: v.categoria || undefined,
-                valor,
-                vencimento: v.vencimento || undefined,
-                recorrencia: v.recorrencia || 'nenhuma',
-                fornecedorId: v.fornecedorId || undefined,
-                fotoRef: v.fotoRef || undefined,
-              };
-              if (editId) {
-                const r: any = await api.atualizarTitulo(editId, body);
-                cancelarEdicao();
-                // "Não repete" (achado 2 da FIN3-B): a próxima da série que estava livre saiu junto; a que já tinha baixa ficou.
-                if (r?.proximaMantida?.aviso) toast.info(r.proximaMantida.aviso);
-                else if (r?.proximaCancelada) toast.success('A conta não repete mais — a próxima da série, que ainda não tinha baixa, saiu junto.');
-                // Religou a recorrência (FIN-R4-05): a próxima que o "Não repete" tinha tirado voltou.
-                else if (r?.proximaReaberta) toast.success(`A conta voltou a repetir — a próxima (vence ${r.proximaReaberta.vencimento}) voltou para a lista.`);
-              } else {
-                try {
-                  await api.criarTitulo({ ...body, chave: chaveDoCadastro.current });
-                } catch (e) {
-                  // Esta chave já cadastrou a conta com outro conteúdo: o aviso diz o que ficou gravado, a lista recarrega e
-                  // o próximo "Cadastrar" é uma conta nova.
-                  if ((e as any)?.code === 'CONTA_JA_CADASTRADA') {
-                    chaveDoCadastro.current = uuid();
-                    void recarregar();
-                  }
-                  throw e;
-                }
-                chaveDoCadastro.current = uuid();
-                setVer((n) => n + 1);
-              }
-              await recarregar();
-            }}
-          />
-        </Card>
-
-        {/* Filtros */}
-        <div className="flex flex-wrap gap-2">
-          {FILTROS.map((f) => (
-            <button
-              key={f.valor}
-              type="button"
-              aria-pressed={filtro === f.valor}
-              onClick={() => setFiltro(f.valor)}
-              className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${
-                filtro === f.valor
-                  ? 'border-primary bg-primary/15 text-primary'
-                  : 'border-border bg-card text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Lista */}
-        <div className="space-y-2">
-          {listaDaAba === null && <SkeletonList rows={4} />}
-          {listaDaAba?.length === 0 && (
-            <Card className="p-8 text-center text-sm text-muted-foreground">
-              Nenhuma conta {filtro === 'pago' ? 'paga' : 'em aberto'} aqui.
-            </Card>
-          )}
-          {listaDaAba?.map((t) => (
-            <Card key={t.id} className="flex items-center gap-3 p-4">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <p className="font-medium">{t.descricao}</p>
-                  {t.categoria && (
-                    <span className="rounded bg-secondary px-1.5 py-0.5 text-xs text-muted-foreground">
-                      {t.categoria}
-                    </span>
-                  )}
-                  {t.recorrencia && t.recorrencia !== 'nenhuma' && (
-                    <span className="rounded bg-info/10 px-1.5 py-0.5 text-xs text-info">
-                      {RECORR[t.recorrencia]}
-                    </span>
-                  )}
-                </div>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  {t.fornecedorNome ? `${t.fornecedorNome} · ` : ''}
-                  {t.vencimento ? `vence ${t.vencimento}` : 'sem vencimento'}
-                  {t.origem === 'recebimento' ? ' · do recebimento' : t.origem === 'compra' ? ' · da compra' : ''}
-                </p>
-              </div>
-              <p
-                className="font-mono text-sm font-bold"
-                style={{ color: t.tipo === 'pagar' ? 'hsl(var(--warn))' : 'hsl(var(--ok))' }}
-              >
-                {brl(t.status === 'aberto' && t.saldo != null ? Number(t.saldo) : Number(t.valor))}
-                {/* Baixa parcial: o que falta e o valor cheio da conta (FIN-R1-02). */}
-                {t.status === 'aberto' && t.saldo != null && Number(t.saldo) !== Number(t.valor) && (
-                  <span className="block text-xs font-normal text-muted-foreground">falta de {brl(Number(t.valor))}</span>
-                )}
-              </p>
-              {t.status === 'aberto' ? (
-                <div className="flex flex-wrap items-center justify-end gap-1">
-                  <Button type="button" size="sm" onClick={() => abrirPagar(t)}>
-                    {t.tipo === 'pagar' ? 'Pagar' : 'Receber'}
-                  </Button>
-                  {/* Com baixa parcial a conta segue aberta: o estorno da baixa fica aqui (para excluir, estorne antes — FIN-R2-21). */}
-                  {t.saldo != null && Number(t.saldo) < Number(t.valor) && (
-                    <Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={() => estornar(t.id)}>
-                      Estornar
-                    </Button>
-                  )}
-                  <Button type="button" variant="ghost" size="icon" aria-label="Editar" onClick={() => editar(t)}>
-                    <Pencil className="h-4 w-4" />
-                  </Button>
-                  <Button type="button" variant="ghost" size="icon" aria-label="Excluir" onClick={() => excluir(t.id)}>
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </div>
-              ) : (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="text-muted-foreground"
-                  onClick={() => estornar(t.id)}
-                >
-                  Estornar
-                </Button>
-              )}
-            </Card>
-          ))}
-          {listaDaAba && listaDaAba.length > 0 && temMais && (
-            <div className="flex justify-center pt-1">
-              <Button type="button" variant="outline" size="sm" onClick={() => void carregarMais()} disabled={carregandoMais}>
-                {carregandoMais ? 'Carregando…' : `Carregar mais (mostrando ${listaDaAba.length})`}
-              </Button>
-            </div>
-          )}
-        </div>
+            {filtro === 'pagar' ? (
+              <SecaoDasContas primeira={primeira} presidente={presidente} aoMudar={() => void recarregar()} aoDesligar={tentar} />
+            ) : (
+              <>
+                {filtro === 'receber' && formulario}
+                {erro && <p role="alert" className="text-destructive">{erro}</p>}
+                {lista}
+              </>
+            )}
+            {contaPaga && (
+              <GavetaDaConta
+                key={contaPaga}
+                id={contaPaga}
+                presidente={presidente}
+                categorias={porta.primeira.categorias}
+                aoFechar={() => setContaPaga(null)}
+                aoMudar={() => void recarregar()}
+                aoLerDeNovo={setContaPaga}
+              />
+            )}
+          </>
+        )}
+        {porta.tipo !== 'desligada' && (comValores ? totais : erro && <p className="text-destructive">{erro}</p>)}
 
         {/* Pagar/receber: o valor desta baixa (o saldo, ou menos = parcial) e a forma. */}
         {pagando && (

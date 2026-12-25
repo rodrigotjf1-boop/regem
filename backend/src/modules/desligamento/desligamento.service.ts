@@ -4,28 +4,53 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { colaborador, contador, integracao } from '../../db/schema';
 import { EscalaService } from '../escala/escala.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { AuthUser } from '../../auth/auth-user';
+import { ehIdDeColaborador } from '../colaborador/dados-pessoais';
+import { exigirAcimaDaPessoa } from '../colaborador/nivel-do-colaborador';
 
 import { hojeISO } from '../../common/data';
+import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { fetchNoIpConferido, urlPublicaSegura } from '../../common/ssrf-guard';
+import { encerraNoRegistro, lerDesligamento, type PedidoDeDesligamento } from './desligamento.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const addDays = (iso: string, d: number) => {
-  const dt = new Date(iso + 'T00:00:00');
-  dt.setDate(dt.getDate() + d);
-  return dt.toISOString().slice(0, 10);
+
+// O que o desligamento devolve da pessoa: só o que a tela mostra (o resumo da senha e o do PIN nunca saem da API).
+const COLUNAS = {
+  id: colaborador.id,
+  nome: colaborador.nome,
+  unidadeId: colaborador.unidadeId,
+  status: colaborador.status,
+  desligamentoTipo: colaborador.desligamentoTipo,
+  desligamentoMotivo: colaborador.desligamentoMotivo,
+  desligamentoData: colaborador.desligamentoData,
+  avisoInicio: colaborador.avisoInicio,
+  avisoOpcao: colaborador.avisoOpcao,
+  avisoFim: colaborador.avisoFim,
+  desligadoEm: colaborador.desligadoEm,
+  pontoEnviadoEm: colaborador.pontoEnviadoEm,
 };
 
+/** O registro que a pessoa já tem é este mesmo (o toque repetido, a rede que tentou de novo)? O motivo fica de fora. */
+function mesmoDesligamento(atual: any, p: PedidoDeDesligamento): boolean {
+  return (
+    atual.desligamentoTipo === p.tipo &&
+    atual.desligamentoData === p.ultimoDia &&
+    (atual.avisoInicio ?? null) === (p.aviso?.inicio ?? null) &&
+    (atual.avisoFim ?? null) === (p.aviso?.fim ?? null) &&
+    (atual.avisoOpcao ?? null) === (p.aviso?.opcao ?? null)
+  );
+}
 
 @Injectable()
 export class DesligamentoService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
-    private readonly escala: EscalaService,
     private readonly auditoria: AuditoriaService,
   ) {}
 
@@ -67,102 +92,124 @@ export class DesligamentoService {
   }
 
   // ===== Desligamento =====
-  async desligar(
-    tenantId: string,
-    atorId: string,
-    atorPerfil: string,
-    colaboradorId: string,
-    dto: {
-      tipo: string; // sem_justa_causa | justa_causa | pedido_demissao | acordo | experiencia
-      motivo?: string;
-      avisoInicio?: string; // YYYY-MM-DD (só sem_justa_causa)
-      avisoOpcao?: '2h' | '7dias';
-      avisoDias?: number; // 30 + proporcional (teto 90)
-      desligamentoData?: string; // justa causa / imediato
-      enviarPonto?: boolean;
-      contadorId?: string;
-      pontoInicio?: string;
-      pontoFim?: string;
-    },
-  ) {
-    const [colab] = await this.db
-      .select()
+
+  /**
+   * A pessoa a desligar: da empresa do token, não excluída e, com a loja em uso, dessa loja; e pela régua de quem tira o acesso
+   * de alguém (`exigirAcimaDaPessoa`). A linha fica presa até o fim da transação: dois toques não aplicam o aviso duas vezes.
+   */
+  private async alvo(tx: any, ator: AuthUser, loja: string | null, id: string) {
+    if (!ehIdDeColaborador(id)) throw new NotFoundException('Colaborador não encontrado.');
+    const [c] = await tx
+      .select({ ...COLUNAS, perfilAcessoId: colaborador.perfilAcessoId, funcaoId: colaborador.funcaoId })
       .from(colaborador)
-      .where(and(eq(colaborador.id, colaboradorId), eq(colaborador.tenantId, tenantId)));
-    if (!colab) throw new NotFoundException('Colaborador não encontrado.');
+      .where(
+        and(
+          eq(colaborador.id, id),
+          eq(colaborador.tenantId, ator.tenantId),
+          isNull(colaborador.deletedAt),
+          ...(loja ? [eq(colaborador.unidadeId, loja)] : []),
+        ),
+      )
+      .for('no key update');
+    if (!c) throw new NotFoundException('Colaborador não encontrado.');
+    await exigirAcimaDaPessoa(tx, ator, c, { aSiMesmo: 'Você não pode registrar o seu próprio desligamento.', oQue: 'desligar' });
+    return c;
+  }
 
-    const patch: any = {
-      desligamentoTipo: dto.tipo,
-      desligamentoMotivo: dto.motivo ?? null,
-      desligamentoPorId: atorId,
-      updatedAt: new Date(),
-    };
+  /**
+   * Registra o desligamento: ajusta a escala, grava a data e diz até quando vale o acesso (`desligamento.regras.ts`). Toda
+   * recusa vem antes da primeira gravação; a escala, a pessoa e a trilha entram juntas ou nenhuma entra. O ponto vai ao
+   * contador só depois do commit: a rede nunca fica dentro da transação (V167).
+   */
+  async desligar(ator: AuthUser, loja: string | null, colaboradorId: string, corpo: unknown) {
+    const { tenantId } = ator;
+    const hoje = hojeISO();
+    const pedido = lerDesligamento(corpo, hoje);
+    const destino = pedido.enviarPonto ? await this.contadorDoPedido(tenantId, pedido.contadorId) : null;
 
-    const comAviso = dto.tipo === 'sem_justa_causa' && dto.avisoInicio && dto.avisoOpcao;
-    if (comAviso) {
-      // Aviso prévio trabalhado (Art. 488): 30 + proporcional (teto 90).
-      const dias = Math.min(90, Math.max(30, Number(dto.avisoDias) || 30));
-      const fim = addDays(dto.avisoInicio as string, dias - 1);
-      patch.avisoInicio = dto.avisoInicio;
-      patch.avisoOpcao = dto.avisoOpcao;
-      patch.avisoFim = fim;
-      patch.desligamentoData = fim;
-      // Escala muda sozinha no período do aviso.
-      await this.escala.aplicarAvisoPrevio(
-        tenantId,
-        colaboradorId,
-        dto.avisoInicio as string,
-        fim,
-        dto.avisoOpcao as '2h' | '7dias',
-      );
-      // Segue trabalhando o aviso: status permanece ativo até a data final.
-    } else {
-      // Justa causa / imediato / pedido de demissão: encerra já.
-      const data = dto.desligamentoData || hojeISO();
-      patch.desligamentoData = data;
-      patch.desligadoEm = new Date();
-      patch.status = 'bloqueado'; // corta o acesso imediatamente
-      await this.escala.encerrarEscala(tenantId, colaboradorId, data);
-    }
+    const { linha, jaRegistrado } = await repetirNoImpasse(() =>
+      this.db.transaction(async (tx: any) => {
+        const atual = await this.alvo(tx, ator, loja, colaboradorId);
+        const mesmo = mesmoDesligamento(atual, pedido);
+        if (mesmo && (atual.desligamentoMotivo ?? null) === pedido.motivo) return { linha: atual, jaRegistrado: true };
 
-    // Envio do relatório de ponto ao contador (via WhatsApp/n8n).
+        // A escala é a de sempre (`EscalaService`), pela conexão desta transação. Só o motivo mudou: ela já está certa.
+        if (!mesmo) {
+          const escala = new EscalaService(tx);
+          if (pedido.aviso) await escala.aplicarAvisoPrevio(tenantId, colaboradorId, pedido.aviso.inicio, pedido.aviso.fim, pedido.aviso.opcao);
+          else await escala.encerrarEscala(tenantId, colaboradorId, pedido.ultimoDia);
+        }
+
+        const agora = new Date();
+        const encerra = encerraNoRegistro(pedido, hoje);
+        const [row] = await tx
+          .update(colaborador)
+          .set({
+            desligamentoTipo: pedido.tipo,
+            desligamentoMotivo: pedido.motivo,
+            desligamentoPorId: ator.colaboradorId ?? null,
+            desligamentoData: pedido.ultimoDia,
+            avisoInicio: pedido.aviso?.inicio ?? null,
+            avisoOpcao: pedido.aviso?.opcao ?? null,
+            avisoFim: pedido.aviso?.fim ?? null,
+            // Com o último dia por vir, a pessoa continua entrando e batendo o ponto; a rotina encerra depois dele. O
+            // `desligadoEm` de uma saída antiga (a pessoa voltou) sai, para a rotina enxergar esta.
+            ...(encerra ? { status: 'bloqueado', desligadoEm: agora } : { desligadoEm: null }),
+            updatedAt: agora,
+          })
+          .where(and(eq(colaborador.id, colaboradorId), eq(colaborador.tenantId, tenantId)))
+          .returning(COLUNAS);
+
+        await this.auditoria.registrarNaTransacao(tx, {
+          tenantId,
+          atorId: ator.colaboradorId,
+          atorPerfil: ator.categoria,
+          tipo: 'colaborador',
+          acao: 'desligou_colaborador',
+          entidadeTipo: 'colaborador',
+          entidadeId: colaboradorId,
+          detalhe: {
+            tipo: pedido.tipo,
+            avisoOpcao: pedido.aviso?.opcao ?? null,
+            desligamentoData: pedido.ultimoDia,
+            acesso: encerra ? 'encerrado' : 'ate_o_ultimo_dia',
+          },
+        });
+        return { linha: row, jaRegistrado: false };
+      }),
+    );
+
+    // O relatório de ponto ao contador (WhatsApp/n8n). O registro repetido não manda o mesmo ponto de novo.
     let avisoContador: string | null = null;
-    if (dto.enviarPonto) {
-      if (!dto.contadorId)
-        throw new BadRequestException('Selecione o contador (ou cadastre um) para enviar o ponto.');
-      const [ct] = await this.db
-        .select()
-        .from(contador)
-        .where(and(eq(contador.id, dto.contadorId), eq(contador.tenantId, tenantId)));
-      if (!ct) throw new NotFoundException('Contador não encontrado.');
-      const inicio = dto.pontoInicio || addDays(hojeISO(), -90);
-      const fim = dto.pontoFim || hojeISO();
-      const enviado = await this.enviarPontoContador(tenantId, ct, colab, inicio, fim);
-      patch.pontoEnviadoEm = new Date();
-      patch.pontoEnviadoContadorId = ct.id;
+    if (destino && !(jaRegistrado && linha.pontoEnviadoEm)) {
+      const enviado = await this.enviarPontoContador(tenantId, destino, linha, pedido.pontoInicio, pedido.pontoFim);
+      if (enviado)
+        await this.db
+          .update(colaborador)
+          .set({ pontoEnviadoEm: new Date(), pontoEnviadoContadorId: destino.id, updatedAt: new Date() })
+          .where(and(eq(colaborador.id, colaboradorId), eq(colaborador.tenantId, tenantId)));
       avisoContador = enviado
-        ? `Relatório de ponto enviado ao contador ${ct.nome}.`
-        : `Sem robô (n8n) ativo: cadastre a integração para enviar ao contador ${ct.nome}.`;
+        ? `Relatório de ponto enviado ao contador ${destino.nome}.`
+        : `Sem robô (n8n) ativo: cadastre a integração para enviar ao contador ${destino.nome}.`;
     }
 
-    const [row] = await this.db
-      .update(colaborador)
-      .set(patch)
-      .where(eq(colaborador.id, colaboradorId))
-      .returning();
+    return {
+      ok: true,
+      colaborador: Object.fromEntries(Object.keys(COLUNAS).map((c) => [c, linha[c]])), // nem o perfil nem a função, que a trava leu
+      ultimoDia: pedido.ultimoDia,
+      acesso: linha.status === 'bloqueado' ? 'encerrado' : 'ate_o_ultimo_dia',
+      jaRegistrado,
+      avisoContador,
+    };
+  }
 
-    await this.auditoria.registrar({
-      tenantId,
-      atorId,
-      atorPerfil,
-      tipo: 'colaborador',
-      acao: 'desligou_colaborador',
-      entidadeTipo: 'colaborador',
-      entidadeId: colaboradorId,
-      detalhe: { tipo: dto.tipo, avisoOpcao: dto.avisoOpcao ?? null, desligamentoData: patch.desligamentoData },
-    });
-
-    return { ok: true, colaborador: row, avisoContador };
+  /** O contador da empresa que vai receber o ponto; sem ele, a recusa vem antes de mexer na escala ou na pessoa. */
+  private async contadorDoPedido(tenantId: string, id: string | null) {
+    const [ct] = ehIdDeColaborador(id)
+      ? await this.db.select().from(contador).where(and(eq(contador.id, id), eq(contador.tenantId, tenantId)))
+      : [];
+    if (!ct) throw new NotFoundException('Contador não encontrado.');
+    return ct;
   }
 
   // Dispara o relatório de ponto (link do espelho) ao WhatsApp do contador via n8n.

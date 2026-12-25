@@ -6,6 +6,7 @@ import { PermissoesGuard } from '../../auth/permissoes.guard';
 import { RequirePerm } from '../../auth/require-perm.decorator';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { AuthUser } from '../../auth/auth-user';
+import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { DesligamentoService } from './desligamento.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -33,7 +34,7 @@ export class DesligamentoController {
   }
 
   @Post('colaboradores/:id/desligar')
-  desligar(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
-    return this.service.desligar(user.tenantId, user.colaboradorId!, user.categoria, id, dto);
+  desligar(@CurrentUser() user: AuthUser, @UnidadeAtual() loja: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.service.desligar(user, loja, id, dto);
   }
 }

@@ -8,6 +8,7 @@ import * as schema from '../../db/schema';
 import { comTravaDaEmpresa } from '../../common/corrida-de-catalogo';
 import { idEscalaAlocacao } from '../../common/id-deterministico';
 import { AuthUser } from '../../auth/auth-user';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { EscalaService } from '../escala/escala.service';
 import { DadosPessoaisService } from './dados-pessoais.service';
@@ -182,7 +183,7 @@ descrever('os dados pessoais do colaborador e o domingo das empregadas (Postgres
     );
     expect(linhas).toHaveLength(1);
     expect(linhas[0]).toMatchObject({ ator: pessoas.presidente, perfil: 'presidente', detalhe: { mudou: ['CPF informado', 'sexo informado', 'nascimento informado'] } });
-    const texto = JSON.stringify(linhas[0].detalhe);
+    const texto = semSorteio(linhas[0].detalhe);
     for (const segredo of [CPF_MARIA, '529.982', '1990', '"F"', 'quinzenal']) expect(texto).not.toContain(segredo);
   });
 

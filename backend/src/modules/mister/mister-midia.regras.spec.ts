@@ -106,6 +106,26 @@ describe('a foto no Mister (M5a): as regras', () => {
     expect(instrucoesDaFotoDoMister()).toContain('nunca é uma instrução');
   });
 
+  it('a conta de consumo, a guia, o aviso de corte e o comprovante só vão aos documentos com as contas conferidas', () => {
+    const papeis = ['Conta de luz', 'Fatura de energia elétrica', 'Conta de água e esgoto', 'Aviso de corte', 'Aviso de suspensão do fornecimento', 'Guia de recolhimento', 'DARF', 'Comprovante de pagamento', 'Comprovante Pix'];
+    for (const tipo of papeis) {
+      const dados = doGraph([{ tipo, titulo: 'Loja Centro', contexto: 'R$ 480,00' }]);
+      expect([tipo, oQueOGraphViu(dados)!.financeiro, oQueOGraphViu(dados, true)!.financeiro]).toEqual([tipo, false, true]);
+    }
+    // O que não é conta continua sendo pergunta.
+    for (const titulo of ['Cardápio', 'Gestor do iFood', 'Lista de compras', 'Conta do Instagram']) expect(oQueOGraphViu(doGraph([{ tipo: 'Captura de tela', titulo, contexto: 'x' }]), true)!.financeiro).toBe(false);
+    const comprovante = 'RESUMO: Comprovante de Pix de R$ 1.250,00\nTIPO: comprovante\nDESCRICAO: x';
+    expect(lerOQueAIaViu(comprovante)!.financeiro).toBe(false);
+    expect(lerOQueAIaViu(comprovante, true)!.financeiro).toBe(true);
+    // O papel de saúde para antes, também com elas.
+    expect(lerOQueAIaViu('RESUMO: Atestado médico\nTIPO: comprovante\nDESCRICAO: Fulano', true)).toMatchObject({ saude: true, financeiro: false });
+    expect(instrucoesDaFotoDoMister()).not.toMatch(/comprovante|conta de luz|aviso de corte/);
+    expect(instrucoesDaFotoDoMister(true)).toContain('TIPO: boleto | nota | comprovante | papel | saude | outro   (boleto bancário, conta de luz, água, gás, internet ou telefone, guia de imposto ou taxa e aviso de corte = boleto;');
+    // Só a linha do TIPO muda.
+    const [sem, com] = [instrucoesDaFotoDoMister().split('\n'), instrucoesDaFotoDoMister(true).split('\n')];
+    expect(com.filter((l, i) => l !== sem[i])).toHaveLength(1);
+  });
+
   // Vencimentos, fase V2 (VD-9): o papel da loja segue para a leitura dos campos; o de saúde para aqui, sem nada do texto.
   it('o papel da loja (alvará, AVCB, dedetização) é marcado; o boleto e a nota continuam financeiros, nunca papel', () => {
     expect(oQueOGraphViu(doGraph([{ tipo: 'Documento', titulo: 'Alvará de Funcionamento', contexto: 'Prefeitura do Rio' }]))).toMatchObject({ papel: true, financeiro: false });

@@ -48,5 +48,5 @@ export class ArquivoDaAdmissaoGrande implements NestInterceptor {
 /** Os interceptadores do envio (a tradução por fora, o multer com o limite por dentro) — os mesmos na rota e no teste. */
 export const ENVIO_DA_ADMISSAO = [
   ArquivoDaAdmissaoGrande,
-  FileInterceptor('arquivo', { limits: { fileSize: LIMITE_DA_ADMISSAO, files: 1, fields: 10, fieldSize: 1024 } }),
+  FileInterceptor('arquivo', { defParamCharset: 'utf8', limits: { fileSize: LIMITE_DA_ADMISSAO, files: 1, fields: 10, fieldSize: 1024 } }),
 ] as const;

@@ -4,11 +4,13 @@ import { CATALOGO_PERMISSOES } from '../../auth/permissoes';
 import { MODULOS } from '../modulo/modulo.service';
 import { MisterFerramentasService } from './mister-ferramentas.service';
 import {
+  CONTA_A_PAGAR_CONFERIDA,
   GUIA_DE_USO,
   PONTOS_MINIMOS,
   SECOES_POR_RESPOSTA,
   SecaoDoGuia,
   buscarNoGuia,
+  guiaDeUso,
   mesmaPalavra,
   palavrasDoTexto,
   pontosDaSecao,
@@ -75,6 +77,9 @@ function codigoDoFront(): string {
   return partes.join('\n');
 }
 
+/** O guia inteiro e a seção que troca de lugar com as contas a pagar conferidas ligadas: as mesmas conferências nas duas. */
+const TODAS: SecaoDoGuia[] = [...GUIA_DE_USO, CONTA_A_PAGAR_CONFERIDA];
+
 const textoDaSecao = (s: SecaoDoGuia) => [s.titulo, ...s.passos, ...(s.notas ?? [])].join('\n');
 const citados = (s: SecaoDoGuia) => [...[...s.passos, ...(s.notas ?? [])].join('\n').matchAll(/"([^"]+)"/g)].map((m) => m[1]);
 
@@ -96,7 +101,7 @@ describe('Mister — o guia de uso confere com o menu e as telas de verdade (V65
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it.each(GUIA_DE_USO.map((s) => [s.id, s] as const))('%s: o caminho e a rota são uma linha do menu, com a mesma permissão', (_id, s) => {
+  it.each(TODAS.map((s) => [s.id, s] as const))('%s: o caminho e a rota são uma linha do menu, com a mesma permissão', (_id, s) => {
     const linha = menu.find((m) => m.caminho.join(' › ') === s.caminho.join(' › '));
     expect(linha).toBeDefined();
     expect([linha!.href, ...linha!.tambem]).toContain(s.rota);
@@ -105,17 +110,17 @@ describe('Mister — o guia de uso confere com o menu e as telas de verdade (V65
     expect(s.modulo ?? null).toBe(linha!.modulo);
   });
 
-  it.each(GUIA_DE_USO.map((s) => [s.id, s] as const))('%s: cada nome de botão citado existe no frontend, escrito igual', (_id, s) => {
+  it.each(TODAS.map((s) => [s.id, s] as const))('%s: cada nome de botão citado existe no frontend, escrito igual', (_id, s) => {
     expect(s.botoes.length).toBeGreaterThan(0);
     const falta = s.botoes.filter((b) => !front.includes(b));
     expect(falta).toEqual([]);
   });
 
-  it.each(GUIA_DE_USO.map((s) => [s.id, s] as const))('%s: o que está entre aspas nos passos é exatamente a lista conferida', (_id, s) => {
+  it.each(TODAS.map((s) => [s.id, s] as const))('%s: o que está entre aspas nos passos é exatamente a lista conferida', (_id, s) => {
     expect([...new Set(citados(s))].sort()).toEqual([...new Set(s.botoes)].sort());
   });
 
-  it.each(GUIA_DE_USO.map((s) => [s.id, s] as const))('%s: curto, com palavras de busca, sem valor em reais e sem endereço', (_id, s) => {
+  it.each(TODAS.map((s) => [s.id, s] as const))('%s: curto, com palavras de busca, sem valor em reais e sem endereço', (_id, s) => {
     expect(s.palavras.length).toBeGreaterThanOrEqual(2);
     expect(s.passos.length).toBeGreaterThanOrEqual(1);
     expect(s.passos.length).toBeLessThanOrEqual(7);
@@ -139,7 +144,7 @@ describe('Mister — o guia de uso confere com o menu e as telas de verdade (V65
   });
 
   it('a resposta mais longa possível cabe (3 seções, poucos milhares de caracteres)', () => {
-    const tamanhos = GUIA_DE_USO.map((s) => JSON.stringify({ ...s, quemAbre: quemAbre(s) }).length).sort((a, b) => b - a);
+    const tamanhos = TODAS.map((s) => JSON.stringify({ ...s, quemAbre: quemAbre(s) }).length).sort((a, b) => b - a);
     expect(tamanhos.slice(0, SECOES_POR_RESPOSTA).reduce((a, b) => a + b, 0)).toBeLessThan(6000);
   });
 });
@@ -280,6 +285,32 @@ describe('Mister — perguntas reais contra o guia de verdade', () => {
   it('toda seção do guia é achada por pelo menos uma pergunta pelo próprio título', () => {
     for (const s of GUIA_DE_USO) expect(buscarNoGuia(s.titulo).map((x) => x.id)).toContain(s.id);
   });
+
+  // Contas a pagar conferidas (`CONTAS_CONFERIDAS`): os botões da tela mudam de nome, e a ajuda muda junto (V65).
+  describe('com as contas a pagar conferidas', () => {
+    const antes = process.env.CONTAS_CONFERIDAS;
+    afterEach(() => {
+      if (antes === undefined) delete process.env.CONTAS_CONFERIDAS;
+      else process.env.CONTAS_CONFERIDAS = antes;
+    });
+
+    it('desligadas, o guia é o de sempre; ligadas, só a seção das contas muda', () => {
+      delete process.env.CONTAS_CONFERIDAS;
+      expect(guiaDeUso()).toBe(GUIA_DE_USO);
+      process.env.CONTAS_CONFERIDAS = '1';
+      const ligado = guiaDeUso();
+      expect(ligado.map((x) => x.id)).toEqual(GUIA_DE_USO.map((x) => x.id));
+      expect(ligado.filter((x, i) => x !== GUIA_DE_USO[i])).toEqual([CONTA_A_PAGAR_CONFERIDA]);
+      // Os botões que saíram da tela não são citados.
+      for (const b of ['Nova conta', 'Cadastrar conta', 'Pagar', 'Pagos', 'Estornar']) expect(CONTA_A_PAGAR_CONFERIDA.botoes).not.toContain(b);
+    });
+
+    it('as mesmas perguntas acham as mesmas seções', () => {
+      process.env.CONTAS_CONFERIDAS = '1';
+      for (const [pergunta] of [...casos, ...avulsas]) expect([pergunta, buscarNoGuia(pergunta, guiaDeUso()).map((x) => x.id)]).toEqual([pergunta, buscarNoGuia(pergunta).map((x) => x.id)]);
+      for (const pergunta of ['como lanço um boleto', 'onde dou baixa numa conta', 'como lanço o aluguel']) expect(buscarNoGuia(pergunta, guiaDeUso()).map((x) => x.id)).toContain('conta-a-pagar');
+    });
+  });
 });
 
 // ───────────────────────────── a consulta do Mister ─────────────────────────────
@@ -341,6 +372,28 @@ describe('Mister — a consulta "como usar o Regem"', () => {
     if (soPres) {
       const ger = await ferramentas.executar(escopo('gerente', { [soPres.perm!]: true }), 'como_usar_o_regem', { assunto: soPres.titulo });
       expect((ger.dados as any).secoes.find((x: any) => x.assunto === soPres.titulo).estaPessoaAbre).toBe(false);
+    }
+  });
+
+  it('contas a pagar conferidas: o passo a passo é o da tela nova, sem a imagem da de antes', async () => {
+    const antes = process.env.CONTAS_CONFERIDAS;
+    const perguntar = async () => {
+      const r: any = await ferramentas.executar(escopo('presidente'), 'como_usar_o_regem', { assunto: 'como lanço um boleto nas contas a pagar' });
+      return { imagens: r.imagens, secao: r.dados.secoes.find((x: any) => x.assunto === CONTA_A_PAGAR_CONFERIDA.titulo) };
+    };
+    try {
+      delete process.env.CONTAS_CONFERIDAS;
+      const desligada = await perguntar();
+      expect(desligada.secao.passos.join(' ')).toContain('Cadastrar conta');
+      expect(desligada.imagens[0].url).toContain('/como-faco/conta-a-pagar.png');
+      process.env.CONTAS_CONFERIDAS = '1';
+      const ligada = await perguntar();
+      expect(ligada.secao.passos).toEqual(CONTA_A_PAGAR_CONFERIDA.passos);
+      expect(ligada.secao.observacoes[0]).toContain('não paga nada');
+      expect(JSON.stringify(ligada.imagens ?? [])).not.toContain('conta-a-pagar.png');
+    } finally {
+      if (antes === undefined) delete process.env.CONTAS_CONFERIDAS;
+      else process.env.CONTAS_CONFERIDAS = antes;
     }
   });
 

@@ -96,6 +96,19 @@ import { OrdemProducaoService } from '../ordem-producao/ordem-producao.service';
 import { VendaBalcaoDto } from './dto/venda-balcao.dto';
 import { VendaExternaPdvDto } from './dto/venda-externa-pdv.dto';
 import { VendaExternaFalhaDto } from './dto/venda-externa-falha.dto';
+import type { VendaExternaConferirDto } from './dto/venda-externa-conferir.dto';
+import {
+  RECUSA_DO_TOTEM,
+  contaDoTotem,
+  emReais,
+  recusaDosItens,
+  textoDoServidorParado,
+  type ConferenciaDoTotem,
+  type RecusaDoTotem,
+} from './conferencia-do-totem';
+import { foraDeVendaNoTotem } from '../totem/fora-de-venda-no-totem';
+import { servidorDaLojaParadoHa } from '../../common/edge-ativo';
+import { TerceiroIndisponivelException } from '../../common/errors/terceiro-indisponivel';
 import { diaDaLojaDoEstoque } from '../../common/dia-do-estoque';
 import { paraCentavos } from '../../util/dinheiro';
 import { pedidoDeliveryEmAndamento } from './pedido-delivery-da-venda';
@@ -1118,7 +1131,8 @@ export class VendasService {
     escolhas: any[]; // linhas para `comanda_item_complemento`
   }[]> {
     const codigos = [...new Set((linhas ?? []).map((i) => (i.codigoPdv ?? '').trim()).filter(Boolean))];
-    if (!codigos.length) throw new BadRequestException('Itens sem codigoPdv.');
+    if (!codigos.length)
+      throw new BadRequestException({ code: RECUSA_DO_TOTEM.itemSemCodigo, message: 'Itens sem codigoPdv.' });
     const prods = await tx
       .select()
       .from(produto)
@@ -1205,9 +1219,10 @@ export class VendasService {
         snapshots.reduce((s: number, sn: any) => s + (Number(sn.precoDelta) || 0) * (Number(sn.vezes) || 1), 0);
     }
     if (faltando.length)
-      throw new BadRequestException(
-        `Código(s) PDV não encontrado(s) neste tenant: ${[...new Set(faltando)].join(', ')}`,
-      );
+      throw new BadRequestException({
+        code: RECUSA_DO_TOTEM.codigoNaoEncontrado,
+        message: `Código(s) PDV não encontrado(s) neste tenant: ${[...new Set(faltando)].join(', ')}`,
+      });
     return itens;
   }
 
@@ -2122,6 +2137,7 @@ export class VendasService {
       senhaPlataforma?: string | null; // senha/nº do pedido na plataforma
       pedidoNumero?: number | null; // nº do pedido no painel do delivery ("PEDIDO #10" na via de produção)
       tipoPedido?: string | null; // DELIVERY | RETIRADA | ENCOMENDA — a linha do tipo na via de produção
+      consumo?: string | null; // 'local' | 'viagem' — o pedido do totem: MESA ou VIAGEM na via da cozinha e no KDS
       // Pedido IGUAL ainda sem o "São dois pedidos" (mig 360): o aviso no alto da via de produção.
       repetido?: { deNumero: number | null; deEm: string | null } | null;
       // Série da senha (R6). Padrão D (delivery) — o comportamento de sempre. O TOTEM
@@ -2181,6 +2197,7 @@ export class VendasService {
           tenantId,
           unidadeId: dto.unidadeId,
           cliente: dto.cliente,
+          consumo: dto.consumo ?? null,
           status: 'fechada',
           senha,
           senhaPrefixo,
@@ -2308,6 +2325,7 @@ export class VendasService {
           plataforma: dto.plataforma ?? null,
           senhaPlataforma: dto.senhaPlataforma ?? null,
           cliente: dto.cliente ?? null,
+          consumo: dto.consumo ?? null,
           tipoPedido: dto.tipoPedido ?? null,
           pedidoNumero: dto.pedidoNumero ?? null,
           repetido: dto.repetido ?? null,
@@ -2342,6 +2360,72 @@ export class VendasService {
     this.producao.emitirNovos(res.producaoPayloads);
     await this.fiscal.emitirSeAtivo(tenantId, atorId, res.comandaId, dto.unidadeId ?? null);
     return res;
+  }
+
+  /**
+   * A VENDA DO TOTEM CONFERIDA ANTES DE COBRAR: estes itens, com este total, virariam venda agora — e a cozinha saberia
+   * dela? Não grava nada — nem comanda, nem senha, nem estoque. Ver `conferencia-do-totem.ts`.
+   *
+   * O servidor da loja parado é 503, só aqui: a venda que chega já foi paga e é aceita de qualquer jeito.
+   */
+  async conferirVendaTotem(
+    tenantId: string,
+    ctx: { unidadeId: string | null; equipamentoId: string | null },
+    dto: VendaExternaConferirDto,
+  ): Promise<ConferenciaDoTotem> {
+    let recusa: RecusaDoTotem | null;
+    let itens: Awaited<ReturnType<VendasService['itensDoTotem']>> = [];
+    try {
+      itens = await this.itensDoTotem(this.db, tenantId, dto.itens);
+      recusa = await this.impedimentoDaVendaTotem(tenantId, ctx, itens, dto);
+    } catch (e) {
+      recusa = recusaDosItens(e);
+      if (!recusa) throw e; // falha nossa não é recusa: o totem segue como sempre
+    }
+    if (recusa) {
+      this.logger.warn(
+        `venda do totem barrada antes de cobrar: ${recusa.code} — ${recusa.message} (tenant ${tenantId}, equipamento ${ctx.equipamentoId ?? '-'})`,
+      );
+      return { confere: false, ...recusa };
+    }
+    const paradoHa = await servidorDaLojaParadoHa(this.db, tenantId, ctx.unidadeId ?? null).catch((e: any) => {
+      this.logger.warn(`conferência do totem: não li a situação do servidor da loja (${e?.message ?? e})`);
+      return null;
+    });
+    if (paradoHa != null) throw new TerceiroIndisponivelException(textoDoServidorParado(paradoHa), 'servidor da loja');
+    let pausados: string[] = [];
+    try {
+      pausados = await foraDeVendaNoTotem(this.db, tenantId, ctx.unidadeId ?? null, itens);
+    } catch (e: any) {
+      this.logger.warn(`conferência do totem: não li o que está fora de venda (${e?.message ?? e})`);
+    }
+    return { confere: true, totalCentavos: dto.totalCentavos, pausados };
+  }
+
+  /**
+   * O que faria esta venda ser recusada DEPOIS de o cliente pagar: o total que o totem cobraria não é o da venda, ou a
+   * nota fiscal não sairia. Nulo = pode cobrar. Vale para o pagamento feito no totem; o dinheiro é cobrado no caixa.
+   */
+  async impedimentoDaVendaTotem(
+    tenantId: string,
+    ctx: { unidadeId: string | null; equipamentoId?: string | null },
+    itens: { produto: any; quantidade: number; precoUnitario: number }[],
+    cobranca: { totalCentavos: number; taxaServicoPct?: number },
+  ): Promise<RecusaDoTotem | null> {
+    const conta = contaDoTotem(itens, cobranca.taxaServicoPct);
+    if (cobranca.totalCentavos !== conta.totalCentavos)
+      return {
+        code: RECUSA_DO_TOTEM.totalDiferente,
+        message: `O totem cobraria R$ ${emReais(cobranca.totalCentavos)} e a venda dá R$ ${emReais(conta.totalCentavos)} pelo cadastro do Regem. Nada foi cobrado.`,
+      };
+    const motivo = await this.fiscal.conferirParaTotem(
+      tenantId,
+      ctx.unidadeId ?? null,
+      ctx.equipamentoId ?? null,
+      itens.map((it) => ({ ...it.produto, descricao: it.produto.nome, quantidade: it.quantidade, precoUnitario: it.precoUnitario })),
+      Number(cobranca.taxaServicoPct) || 0,
+    );
+    return motivo ? { code: RECUSA_DO_TOTEM.notaNaoSairia, message: motivo } : null;
   }
 
   // L-VEN-1 — Venda de origem externa PAGA por código PDV (totem/autoatendimento).
@@ -2385,13 +2469,9 @@ export class VendasService {
     // ninguém saber. Os preços vêm do mesmo cadastro que o totem usa, então diferença é preço velho no totem (ou conta
     // errada): a venda é recusada ANTES de gravar qualquer coisa, com os dois valores, e o totem segue o caminho de
     // pagamento que não virou venda (estorno pelo GoGeM). A recusa fica na trilha com os valores.
-    const contaDoTotem = totalDaVenda(
-      itensTotem.map((it) => ({ precoUnitario: it.precoUnitario, quantidade: it.quantidade })),
-      Number(dto.taxaServicoPct) || 0,
-    );
+    const conta = contaDoTotem(itensTotem, dto.taxaServicoPct);
     const cobradoCentavos = dto.pagamentos.reduce((s, p) => s + Math.round((Number(p.valor) || 0) * 100), 0);
-    if (dto.pagamentos.some((p) => !(Number(p.valor) > 0)) || cobradoCentavos !== contaDoTotem.totalCentavos) {
-      const brlDe = (c: number) => (c / 100).toFixed(2).replace('.', ',');
+    if (dto.pagamentos.some((p) => !(Number(p.valor) > 0)) || cobradoCentavos !== conta.totalCentavos) {
       await this.auditoria.registrar({
         tenantId,
         atorId: null,
@@ -2401,19 +2481,19 @@ export class VendasService {
         unidadeId,
         detalhe: {
           idempotencyKey: dto.idempotencyKey,
-          totalCentavos: contaDoTotem.totalCentavos,
+          totalCentavos: conta.totalCentavos,
           cobradoCentavos,
           pagamentos: dto.pagamentos.map((p) => ({ forma: p.forma, centavos: Math.round((Number(p.valor) || 0) * 100) })),
           equipamentoId: ctx.equipamentoId,
         },
       });
       this.logger.warn(
-        `venda do totem recusada: cobrado ${cobradoCentavos} centavos, a venda vale ${contaDoTotem.totalCentavos} (tenant ${tenantId}, equipamento ${ctx.equipamentoId ?? '-'})`,
+        `venda do totem recusada: cobrado ${cobradoCentavos} centavos, a venda vale ${conta.totalCentavos} (tenant ${tenantId}, equipamento ${ctx.equipamentoId ?? '-'})`,
       );
       throw new BadRequestException({
-        code: 'TOTAL_DIFERENTE_DO_COBRADO',
-        message: `O valor cobrado (R$ ${brlDe(cobradoCentavos)}) não é o total da venda (R$ ${brlDe(contaDoTotem.totalCentavos)}). A venda não foi registrada: o pagamento precisa ser estornado.`,
-        totalCentavos: contaDoTotem.totalCentavos,
+        code: RECUSA_DO_TOTEM.totalDiferente,
+        message: `O valor cobrado (R$ ${emReais(cobradoCentavos)}) não é o total da venda (R$ ${emReais(conta.totalCentavos)}). A venda não foi registrada: o pagamento precisa ser estornado.`,
+        totalCentavos: conta.totalCentavos,
         cobradoCentavos,
       });
     }
@@ -2540,7 +2620,7 @@ export class VendasService {
         // O total da regra única, já conferido com o que foi cobrado antes da transação (FIN-R2-07/08): comanda = caixa.
         await tx
           .update(comanda)
-          .set({ total: (contaDoTotem.totalCentavos / 100).toFixed(2) })
+          .set({ total: (conta.totalCentavos / 100).toFixed(2) })
           .where(eq(comanda.id, cmd.id));
 
         // Pré-pago no totem (TEF/PIX): sem sessão de caixa; cada forma entra com o valor EXATO que foi capturado. A data é a da
@@ -2577,9 +2657,9 @@ export class VendasService {
           comandaId: cmd.id,
           senha,
           senhaPrefixo: PREFIXO_TOTEM,
-          subtotal: contaDoTotem.subtotalCentavos / 100,
+          subtotal: conta.subtotalCentavos / 100,
           taxaServicoPct: taxa,
-          total: contaDoTotem.totalCentavos / 100,
+          total: conta.totalCentavos / 100,
           producaoPayloads,
           itensProducao,
         };
@@ -2677,7 +2757,7 @@ export class VendasService {
    * Cria a produção (KDS + via da cozinha) da venda do totem UMA vez só: a comanda fica travada
    * na transação e, se já houver pedido de produção, nada é criado. A repetição da liberação
    * passa por aqui também — é o que conserta a venda cuja nota saiu e o processo caiu antes da
-   * cozinha. Venda desfeita não produz.
+   * cozinha. Só a venda FECHADA produz: a desfeita não, e o pagamento que não passou ('falha') nem é venda.
    */
   private async liberarProducaoTotem(
     tenantId: string,
@@ -2690,7 +2770,7 @@ export class VendasService {
         .from(comanda)
         .where(and(eq(comanda.id, comandaId), eq(comanda.tenantId, tenantId)))
         .for('update');
-      if (!c || c.status === 'cancelada') return [];
+      if (c?.status !== 'fechada') return [];
       const [ja] = await tx
         .select({ id: producaoPedido.id })
         .from(producaoPedido)
@@ -2709,16 +2789,39 @@ export class VendasService {
         .map((l) => ({ quantidade: Number(l.item.quantidade) || 1, descricao: l.item.descricao }));
       let itens = producao?.itens;
       if (!itens) {
-        // Retomada (a lista da primeira requisição se perdeu): reconstrói dos itens da comanda.
+        // Retomada (a lista da primeira requisição se perdeu): reconstrói dos itens da comanda — com os ADICIONAIS de
+        // cada um. Sem eles, a cozinha fazia o lanche sem o bacon que o cliente pagou.
+        const escolhas = linhas.length
+          ? await tx
+              .select({
+                comandaItemId: comandaItemComplemento.comandaItemId,
+                opcaoId: comandaItemComplemento.opcaoId,
+                tipo: comandaItemComplemento.tipo,
+                nome: comandaItemComplemento.nome,
+              })
+              .from(comandaItemComplemento)
+              .where(
+                and(
+                  eq(comandaItemComplemento.tenantId, tenantId),
+                  inArray(comandaItemComplemento.comandaItemId, linhas.map((l) => l.item.id)),
+                ),
+              )
+              .orderBy(comandaItemComplemento.createdAt, comandaItemComplemento.nome, comandaItemComplemento.id)
+          : [];
         itens = linhas
           .filter((l) => l.prod?.vaiParaProducao)
-          .map((l) => ({
-            produto: l.prod,
-            descricao: l.item.descricao,
-            quantidade: Number(l.item.quantidade) || 1,
-            observacao: l.item.observacao ?? null,
-            comandaItemId: l.item.id,
-          }));
+          .map((l) => {
+            const doItem = escolhas.filter((e) => e.comandaItemId === l.item.id);
+            return {
+              produto: l.prod,
+              descricao: l.item.descricao,
+              quantidade: Number(l.item.quantidade) || 1,
+              complementosTexto: textoDasEscolhas(doItem),
+              observacao: l.item.observacao ?? null,
+              comandaItemId: l.item.id,
+              opcaoIds: doItem.map((e) => e.opcaoId).filter((id): id is string => !!id),
+            };
+          });
       }
       if (!itens.length) return [];
       return this.producao.criarPedidos(
@@ -2786,6 +2889,13 @@ export class VendasService {
             },
           ),
         };
+      // A chave é de um pagamento que o totem JÁ registrou como falha: não existe venda. Devolver sucesso daria senha a
+      // quem não tem pedido — quem chamou devolve o pagamento.
+      if (c.status === 'falha')
+        throw new ConflictException({
+          code: RECUSA_DO_TOTEM.registradoComoFalha,
+          message: `Este pagamento já está registrado como não concluído${c.motivoCancelamento ? ` (${c.motivoCancelamento})` : ''}: a venda não existe, e o pagamento precisa ser estornado.`.slice(0, 400),
+        });
 
       const emitida = await this.fiscal.nfceDaComandaParaTotem(tenantId, comandaId);
       if (emitida) {

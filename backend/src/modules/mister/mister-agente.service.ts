@@ -142,7 +142,8 @@ export class MisterAgenteService implements OnModuleInit {
   private async andamentoDaConversa(escopo: EscopoDoMister): Promise<{ andamento: string[]; tarefaAberta: boolean }> {
     try {
       const a = await this.fila.andamento(escopo.tenantId, escopo.colaboradorId);
-      return { andamento: linhasDoAndamento(a.documentos, a.listas, escopo.verValores && !escopo.pinPendente), tarefaAberta: temTarefaAberta(a.documentos, a.listas) };
+      const papeis = (await this.ferramentas.papeisEmAndamento?.(escopo)) ?? [];
+      return { andamento: linhasDoAndamento(a.documentos, a.listas, escopo.verValores && !escopo.pinPendente, papeis), tarefaAberta: temTarefaAberta(a.documentos, a.listas) };
     } catch (e: any) {
       this.logger.warn(`mister: o trabalho em andamento não foi lido, a resposta vai sem ele — ${e?.message ?? e}`);
       return { andamento: [], tarefaAberta: false };
@@ -387,7 +388,8 @@ export class MisterAgenteService implements OnModuleInit {
       // da resposta, como a proposta. Falhou o envio: fica no log (a lista espera e vence sozinha).
       for (const m of fim.mensagens) {
         try {
-          await this.numero.enviar(ultima.telefone, m.botoes?.length ? { texto: semLinksNoTexto(m.texto), botoes: m.botoes } : { texto: semLinksNoTexto(m.texto) }, guardar);
+          const texto = semLinksNoTexto(m.texto);
+          await this.numero.enviar(ultima.telefone, m.botoes?.length ? { texto, botoes: m.botoes } : { texto }, m.memoria ? { ...guardar, texto: m.memoria } : guardar);
         } catch (e: any) {
           this.logger.warn(`mister: a mensagem da ação não saiu para ${mascarar(ultima.telefone)} (${e instanceof FalhaDoEnvioDoMister ? e.motivo : (e?.message ?? e)})`);
         }
@@ -468,7 +470,7 @@ export class MisterAgenteService implements OnModuleInit {
       links: { url: string; vence: Date }[];
       abrir: LinkParaAbrir[];
       graficos: PlanoDoGrafico[];
-      mensagens: { texto: string; botoes?: { id: string; titulo: string }[] }[];
+      mensagens: { texto: string; botoes?: { id: string; titulo: string }[]; memoria?: string }[];
     }
   > {
     // O laço é o de `mister-laco.ts` (o mesmo da avaliação de regressão): aqui as portas são a IA da empresa, com o
@@ -492,7 +494,7 @@ export class MisterAgenteService implements OnModuleInit {
     // Versão 5, M5d.2: os gráficos que `mostrar_grafico` montou (não vão ao modelo; a imagem vai antes do texto).
     const graficos: PlanoDoGrafico[] = [];
     // Versão 6, M6g: as mensagens que uma ação manda depois da resposta (não vão ao modelo).
-    const mensagens: { texto: string; botoes?: { id: string; titulo: string }[]; chave?: string }[] = [];
+    const mensagens: { texto: string; botoes?: { id: string; titulo: string }[]; chave?: string; memoria?: string }[] = [];
     // M2b: o texto no ar. A leitura que falha não segura a resposta: vai o texto do código (e o log diz por quê).
     const instrucoes = this.instrucoes
       ? await this.instrucoes.noAr().then(

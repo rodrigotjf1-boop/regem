@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
+import { codigoDoDia } from '../../common/numero-do-dia.teste-spec';
 import { CashbackService } from '../cashback/cashback.service';
 import { ClienteService } from '../cliente/cliente.service';
 import { assinarCliente } from '../cliente/cliente-token';
@@ -71,14 +72,16 @@ descrever('"Peça de novo": o pedido antigo ligado ao cardápio de hoje (Postgre
   const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
   const novo = async (s: string, p: any[]) => (await q(`${s} returning id`, p))[0].id as string;
   // A entrada do pedido, reduzida ao que o teste lê (como no `pedido-publico-prova-pg.spec`): grava a linha.
+  const codigoNovo = codigoDoDia();
   const delivery = {
     ingest: async (tenantId: string, unidadeId: string | null, canal: string, n: any) => {
+      const displayId = codigoNovo(tenantId, n.displayId);
       const id = await novo(
         `insert into pedido_externo (tenant_id, unidade_id, canal, display_id, cliente_nome, cliente_telefone, tipo, itens, total, status)
          values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,'novo')`,
-        [tenantId, unidadeId, canal, n.displayId, n.cliente, n.clienteTelefone, n.tipo, JSON.stringify(n.itens), n.total],
+        [tenantId, unidadeId, canal, displayId, n.cliente, n.clienteTelefone, n.tipo, JSON.stringify(n.itens), n.total],
       );
-      return { id, displayId: n.displayId, status: 'novo', unidadeId };
+      return { id, displayId, status: 'novo', unidadeId };
     },
     aceitarSeAutomatico: async (_t: string, _u: any, ped: any) => ped,
   } as any;

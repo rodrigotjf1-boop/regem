@@ -23,6 +23,7 @@ import { VendasIntegracaoService } from './vendas-integracao.service';
 import { CarimbadorIntegracaoService } from './carimbador-integracao.service';
 import { manifestoDaPorta } from './manifesto-integracao';
 import { BASE_TIPO_PROBLEMA } from './problema';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { errosClienteAnonimizado, errosPagina, errosPedidoRegem } from './contrato-liame.teste-spec';
 import { gravarOrigemPedido, medicaoDeAnuncios } from '../cardapio/origem-pedido';
 import { OrigemPedidoService } from '../cardapio/origem-pedido.service';
@@ -1316,7 +1317,7 @@ descrever('API de integração — vendas (GET /pedidos e /clientes/anonimizados
     });
 
     it('nunca sai cliente, telefone, rua, número ou CEP — nem o nome do bairro de "outros"', async () => {
-      const texto = await (await bairros(tP)).text();
+      const texto = semSorteio(await (await bairros(tP)).text());
       for (const proibido of ['Rua Que Nunca Sai', '4321', '21099000', 'Olaria', 'Vila da Penha', 'telefone', 'cliente', 'rua', 'cep']) {
         expect(texto).not.toContain(proibido);
       }

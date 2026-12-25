@@ -207,6 +207,12 @@ try {
     assert.equal(r.pedidos.length, 2); // o sem id não entra
     assert.deepEqual(r.pedidos[0], { id: 'a', senha: 'B12', clienteNome: null, total: 25.5, minutos: 9, status: 'pronto', pronto: true, atrasado: true });
     assert.equal(r.pedidos[1].senha, null); // senha vazia = sem senha
+    // a letra da série, como no papel do cliente: a senha 12 do balcão é de outra pessoa
+    const comLetra = tt.lerTotemAPagar({ ativo: true, minutos: 8, pedidos: [
+      { id: 't', senha: '12', senhaPrefixo: 'T' }, { id: 'u', senha: '7', senhaPrefixo: null }, { id: 'v', senha: '', senhaPrefixo: 'T' },
+    ] }).pedidos;
+    assert.deepEqual(comLetra.map((p) => p.senha), ['T-12', '7', null]);
+    assert.equal(tt.senhaDoTotem(comLetra[0]), 'Senha T-12');
     assert.equal(r.pedidos[1].status, 'novo'); // servidor antigo: sem status = esperando
     // servidor antigo: só "atrasado" pelos minutos; e com a loja fora do "após pagamento" (ativo falso), nada
     assert.equal(tt.lerTotemAPagar({ ativo: true, minutos: 8, pedidos: [{ id: 'c', minutos: 8 }] }).pedidos[0].atrasado, true);

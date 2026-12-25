@@ -7,8 +7,10 @@ import { foraDaEmpresa } from '../../../db/pool-com-empresa';
 import { integracao, pedidoExterno, atendimentoChamado } from '../../../db/schema';
 import { DeliveryService } from '../../delivery/delivery.service';
 import { agendamentoAnotaAi, idDoPedidoAnotaAi } from '../../delivery/adapters';
+import { recusadoNoDiaFechado } from '../../../common/dia-fechado';
 import { fetchExterno } from '../../../common/fetch-externo';
 import { ehFalhaPassageira, RespostaRecusadaDoCanal } from '../../../common/falhas-do-poller';
+import { tirarCancelPendente, VALIDADE_DO_CANCELADO_ANTES_MS } from '../cancel-pendente';
 import { mesclarNoConfigDaIntegracao } from '../config-da-integracao';
 import { atrasoDoStatus } from './anotaai-atraso';
 import { desfechoDoAnotaAi, mensagemDoAnotaAi, recusouNoCorpo, type AcaoDoAnotaAi } from './anotaai-desfecho';
@@ -305,7 +307,7 @@ export class AnotaAiService {
   // Idempotente: usa config.seen (últimos ~500 ids) pra não re-processar. Pedidos
   // cancelados/negados (check 4/5) refletem localmente. Pedido de mesa agrupado
   // (from='table-merged') é ignorado por ora (as ações exigem o orderId original).
-  async sincronizar(tenantId: string): Promise<number> {
+  async sincronizar(tenantId: string, agora: number = Date.now()): Promise<number> {
     const ig = await this.integracaoDoTenant(tenantId);
     if (!ig) return 0;
     const unidadeId = await this.unidadeDestino(tenantId, ig.unidadeId);
@@ -326,6 +328,9 @@ export class AnotaAiService {
     const naoGravados: Array<{ orderId: string; motivo: string }> = [];
     // A solicitação de cancelamento (6) cujo caso não foi aberto agora (INT-R1-85): pendente, a volta não é "completa".
     const semCaso: Array<{ orderId: string; motivo: string }> = [];
+    // Os pedidos que a loja RECUSOU no dia fechado e que a Anota Aí ainda não mostrou encerrados (ERR-1939): nenhum dos dois aceites
+    // abaixo vale para eles. Vêm com a integração (sem consulta a mais) e valem mesmo com a recusa desligada depois.
+    const recusas: Record<string, any> = ig.config?.pendingCancels ?? {};
     let n = 0;
     for (const d of docs) {
       const orderId = String(d._id ?? d.id ?? '');
@@ -374,14 +379,19 @@ export class AnotaAiService {
             taxaEntrega: Number(raw?.deliveryFee) || 0,
             agendamento: agendamentoAnotaAi(raw) ?? undefined,
             ...(encerrado ? { naoAutoAceitar: true } : {}),
+            // Perguntado só no pedido que a loja recusaria pelo dia fechado (ERR-1939): só se recusa o que ainda espera o aceite.
+            canalJaDecidiu: async () => check !== 0 && check !== -2,
           });
           // Só aceita e marca como visto o MESMO pedido que a gravação confirmou (INT-R1-65): sem a linha gravada com este id,
           // é falha da gravação — não vira visto e volta no próximo ciclo.
           if (String(gravado?.externalId ?? '') !== orderId)
             throw new Error(`a gravação não confirmou o pedido ${orderId.slice(0, 8)} (gravou ${String(gravado?.externalId ?? 'nada').slice(0, 8)})`);
           seenSet.add(orderId);
-          if (check === 0 || check === -2) await this.aceitar(ig, orderId);
+          // O recusado no dia fechado nunca é aceito: o `ingest` já mandou, ou deixou guardado, o cancelamento dele (ERR-1939).
+          if ((check === 0 || check === -2) && !recusadoNoDiaFechado(gravado)) await this.aceitar(ig, orderId);
           n++;
+        } else if (recusas[orderId]) {
+          await this.seguirARecusa(ig, orderId, recusas[orderId], check, agora);
         } else if (check === 0 || check === -2) {
           // JÁ GRAVADO e a Anota Aí ainda o mostra EM ANÁLISE: o aceite de antes não pegou (rede, 5xx). INT-R1-15 (auditoria
           // de Integrações, 28/11/2026): o "visto" era a deduplicação do pedido E da confirmação — depois da 1ª falha o
@@ -433,6 +443,11 @@ export class AnotaAiService {
         if (eraNovo && !seenSet.has(orderId)) naoGravados.push({ orderId, motivo: String(e?.message ?? e).slice(0, 120) });
       }
     }
+    // A recusa que a lista não traz mais há 2 dias sai: não há o que mandar de novo, nem o que aceitar por engano.
+    for (const [id, recusa] of Object.entries(recusas)) {
+      if (Number(recusa?.naoAntesDe) > agora - VALIDADE_DO_CANCELADO_ANTES_MS || docs.some((d) => String(d._id ?? d.id ?? '') === id)) continue;
+      await tirarCancelPendente(this.db, ig.id, id).catch((e: any) => this.logger.warn(`recusa antiga ${id.slice(0, 8)} não saiu da fila: ${e?.message ?? e}`));
+    }
     // Persiste os últimos 500 ids vistos.
     const novoSeen = Array.from(seenSet).slice(-500);
     const incompleta = semDetalhe.length + naoGravados.length + semCaso.length > 0;
@@ -460,6 +475,26 @@ export class AnotaAiService {
     if (semCaso.length) throw new SolicitacaoSemCasoDoAnotaAi(semCaso, semDetalhe.length);
     if (semDetalhe.length) throw new LeituraIncompletaDoAnotaAi(semDetalhe);
     return n;
+  }
+
+  /**
+   * O PEDIDO QUE A LOJA RECUSOU NO DIA FECHADO (ERR-1939) e a Anota Aí ainda traz na lista. No Regem ele nasceu cancelado; enquanto
+   * ela o mostrar por decidir, o cancelamento vai de novo a cada ciclo, como o aceite pendente — a Anota Aí responde "já foi
+   * cancelado" ao repetido. A guarda só sai quando a LISTA mostra o fim: tirada no "cancelou" da resposta, a lista atrasada (0)
+   * levaria ao aceite do pedido recusado. O que alguém aceitou lá antes de a recusa chegar não é cancelado: quem decide é a equipe.
+   */
+  private async seguirARecusa(ig: IntegAnota, orderId: string, recusa: any, check: number, agora: number): Promise<void> {
+    if (!CHECKS_CONHECIDOS.has(check)) return; // a lista não disse a situação: não se sabe, espera a próxima
+    if (check === 0 || check === -2 || check === 6) {
+      if (Number(recusa?.naoAntesDe) > agora) return; // a entrada do pedido ainda está mandando
+      const r = await this.cancelar(ig, orderId, recusa?.motivo);
+      if (r !== true && !(r instanceof DesfechoNoCanal && r.resultado === 'enviado'))
+        this.logger.warn(`pedido ${orderId.slice(0, 8)}: a recusa do dia fechado ainda não chegou à Anota Aí — tenta no próximo ciclo`);
+      return;
+    }
+    await tirarCancelPendente(this.db, ig.id, orderId);
+    if (!CHECK_ENCERRADO.has(check))
+      this.logger.warn(`pedido ${orderId.slice(0, 8)}: recusado no Regem pelo dia fechado, mas a Anota Aí o mostra aceito (situação ${check}) — conferir com a loja`);
   }
 
   /**

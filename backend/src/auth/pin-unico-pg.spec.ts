@@ -9,6 +9,7 @@ import { AuditoriaService } from '../modules/auditoria/auditoria.service';
 import { ColaboradorService } from '../modules/colaborador/colaborador.service';
 import { OrdemProducaoService } from '../modules/ordem-producao/ordem-producao.service';
 import { ProducaoService } from '../modules/producao/producao.service';
+import { semSorteio } from '../common/sem-sorteio.teste-spec';
 import { AuthService } from './auth.service';
 import { PIN_DE_OUTRA_PESSOA, PIN_IGUAL_AO_DE_OUTRA } from './pin-da-empresa';
 
@@ -133,7 +134,7 @@ descrever('o PIN é único por pessoa na empresa (Postgres real)', () => {
     expect(repetidos).toHaveLength(2);
     for (const r of repetidos) {
       expect(r.detalhe.pessoas.map((p: any) => p.id).sort()).toEqual([duda, edu].sort());
-      expect(JSON.stringify(r.detalhe)).not.toContain('4444');
+      expect(semSorteio(r.detalhe)).not.toContain('4444');
     }
     expect(await auditadas('pin_falhou')).toHaveLength(falhasAntes);
 

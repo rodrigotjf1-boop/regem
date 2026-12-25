@@ -82,9 +82,17 @@ export interface ResumoDoPedidoRecebido {
   chegaDepois?: { nome: string; itens: string[]; para: string | null };
   /** C1b: o que foi cancelado (não volta a ser pedido). */
   cancelados?: string[];
-  /** C1b-2: o que veio de outro lugar, com a conta (paga, ou que não entrou). */
-  deOutroLugar?: Array<{ item: string; fornecedor: string; valorCentavos: number; pago: boolean }>;
+  /** C1b-2: o que veio de outro lugar, com a conta (paga, ou que não entrou). `situacao` só vem com a conferência das contas ligada. */
+  deOutroLugar?: Array<{ item: string; fornecedor: string; valorCentavos: number; pago: boolean; situacao?: 'esperando' | 'segurada' | 'aberta' }>;
 }
+
+/** O que houve com a conta do que veio de outro lugar. A palavra da pessoa não é prova: a conferida espera o extrato ou o PIN. */
+const aContaDeOutroLugar = (x: { pago: boolean; situacao?: 'esperando' | 'segurada' | 'aberta' }): string => {
+  if (x.situacao === 'esperando') return 'a conta entrou e espera o comprovante, em Financeiro › Contas a pagar';
+  if (x.situacao === 'segurada') return 'a conta ficou segurada, porque o valor está bem acima do comum dele. Veja em Financeiro › Contas a pagar';
+  if (x.situacao === 'aberta') return 'a conta entrou em Financeiro › Contas a pagar, ainda sem a baixa';
+  return x.pago ? 'a conta entrou já paga' : 'a conta NÃO entrou, lance em Financeiro › Contas a pagar';
+};
 
 export const FRASES_DO_PEDIDO_DA_NOTA = {
   /** A nota lida que bate com um pedido aberto (o protótipo: "Temos a lista de pedido … que bate com este cupom"). */
@@ -136,7 +144,7 @@ export const FRASES_DO_PEDIDO_DA_NOTA = {
     `${r.cancelados?.length ? ` ${r.cancelados.length === 1 ? 'Cancelado' : 'Cancelados'}: ${r.cancelados.join(', ')} (não ${r.cancelados.length === 1 ? 'volta' : 'voltam'} a ser pedido).` : ''}` +
     // C1b-2: o que veio de outro lugar.
     (r.deOutroLugar ?? [])
-      .map((x) => ` ${x.item} veio de ${x.fornecedor}, R$ ${reais(x.valorCentavos)}: ${x.pago ? 'a conta entrou já paga' : 'a conta NÃO entrou, lance em Financeiro › Contas a pagar'}.`)
+      .map((x) => ` ${x.item} veio de ${x.fornecedor}, R$ ${reais(x.valorCentavos)}: ${aContaDeOutroLugar(x)}.`)
       .join('') +
     `${r.pendentes.length ? ` A validade de ${r.pendentes.join(', ')} ficou pendente: responda a data quando souber.` : ''}`
     );

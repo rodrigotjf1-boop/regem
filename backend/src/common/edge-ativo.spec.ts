@@ -1,4 +1,6 @@
-import { edgeAtivo } from './edge-ativo';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { edgeAtivo, servidorDaLojaParadoHa } from './edge-ativo';
 
 // F2: edgeAtivo é a fonte única de "a loja tem edge vivo agora?". Testa o contrato
 // observável (true/false pela existência de heartbeat na janela) + a guarda EDGE_MODE
@@ -64,5 +66,41 @@ describe('edgeAtivo — F2 (por unidade)', () => {
     let q: any;
     await edgeAtivo(fakeDb([], (x) => (q = x)) as any, 't1');
     expect(achatar(q)).not.toContain('unidade_id');
+  });
+});
+
+// A regra inteira é a consulta: os casos com servidor parado estão em `totem/totem-antes-de-cobrar-pg.spec.ts`, no Postgres.
+describe('servidorDaLojaParadoHa', () => {
+  const ORIG = process.env.EDGE_MODE;
+  beforeEach(() => {
+    delete process.env.EDGE_MODE;
+  });
+  afterEach(() => {
+    if (ORIG === undefined) delete process.env.EDGE_MODE;
+    else process.env.EDGE_MODE = ORIG;
+  });
+
+  it('no próprio servidor da loja, e sem empresa, nem consulta', async () => {
+    let consultas = 0;
+    const db = fakeDb([{ minutos: 12, recebendo: false }], () => consultas++) as any;
+    expect(await servidorDaLojaParadoHa(db, '', 'u1')).toBeNull();
+    process.env.EDGE_MODE = 'true';
+    expect(await servidorDaLojaParadoHa(db, 't1', 'u1')).toBeNull();
+    expect(consultas).toBe(0);
+  });
+
+  // A regra lê o motivo que o programa da loja manda: "push…" ou "envio adiado…" = a falha é do envio, e o recebimento daquele
+  // ciclo já tinha rodado. Mudou a ordem ou o começo do texto lá, muda aqui.
+  it('o programa da loja recebe antes de enviar, e a falha do envio começa com o texto que a regra lê', () => {
+    const daemon = readFileSync(join(__dirname, '../../edge/sync-daemon.mjs'), 'utf8').replace(/\r\n/g, '\n');
+    const ciclo = daemon.slice(daemon.indexOf('async function ciclo()'), daemon.indexOf('// Hora/dia locais no fuso do Brasil'));
+    const [recebe, envia] = [ciclo.indexOf('p = await pull();'), ciclo.indexOf('u = await push();')];
+    expect(recebe).toBeGreaterThan(0);
+    expect(envia).toBeGreaterThan(recebe);
+    expect(ciclo).toContain('erro = e.message;');
+    expect(ciclo).toContain('throw new Error(`envio adiado ${adiamentosSeguidos} ciclos seguidos');
+    expect(daemon).toContain('new Error(`push HTTP ${res.status}');
+    expect(daemon).toContain('new Error(`push: o cursor de ');
+    expect(daemon).toContain('new Error(`pull HTTP ${res.status}');
   });
 });

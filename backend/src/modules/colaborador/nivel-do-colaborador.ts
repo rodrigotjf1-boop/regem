@@ -1,5 +1,8 @@
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import { funcao, perfilAcesso } from '../../db/schema';
+import { AuthUser } from '../../auth/auth-user';
+import { podeEditarNivel } from '../../auth/permissoes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -29,4 +32,21 @@ export async function nivelDoColaborador(
     if (f?.categoria) return f.categoria as string;
   }
   return 'execucao';
+}
+
+/**
+ * A régua de toda operação que TIRA o acesso de alguém (desligar, encerrar a admissão), a mesma do editar e do excluir de
+ * Cadastros (V96): quem age está ACIMA do nível que vale da pessoa — o presidente também sobre o presidente, que é sociedade —
+ * e nunca é ela mesma. `common/quem-muda-a-pessoa.spec.ts` reprova a porta nova que grava no cadastro sem se classificar.
+ */
+export async function exigirAcimaDaPessoa(
+  db: any,
+  ator: Pick<AuthUser, 'tenantId' | 'categoria' | 'colaboradorId'>,
+  pessoa: { id: string; perfilAcessoId?: string | null; funcaoId?: string | null },
+  frases: { aSiMesmo: string; oQue: string },
+): Promise<void> {
+  if (ator.colaboradorId && ator.colaboradorId === pessoa.id) throw new BadRequestException(frases.aSiMesmo);
+  const nivel = await nivelDoColaborador(db, ator.tenantId, pessoa.perfilAcessoId, pessoa.funcaoId);
+  if (!podeEditarNivel(ator.categoria, nivel))
+    throw new ForbiddenException(`Seu perfil não pode ${frases.oQue} um colaborador de nível igual ou superior ao seu.`);
 }

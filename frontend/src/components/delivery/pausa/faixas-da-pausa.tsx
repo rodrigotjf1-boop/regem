@@ -6,8 +6,8 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import {
-  DESCRICAO_DO_CANAL,
   NOME_NA_FRASE,
+  canalSeguePausado,
   daPraEstender,
   faltamTexto,
   naHoraDoAviso,
@@ -15,6 +15,7 @@ import {
   segundosAte,
   situacaoDaReabertura,
   situacaoNoCanal,
+  textoDaFaixa,
   type EstadoDasPausas,
   type ExternoDaPausa,
 } from '@/lib/pausa-dos-pedidos';
@@ -41,6 +42,8 @@ function SituacaoNoCanal({ canal, externo }: { canal: string; externo: ExternoDa
  * pausou e quando, a hora de reabrir e — F2, mig 393 — o CONTADOR REGRESSIVO até a reabertura. Quando faltar o tempo do
  * aviso (Ajustes › Atendimento › "Pausa dos pedidos", padrão 5 min), a faixa fica vermelha e o painel toca o som UMA vez
  * por pausa (com o "🔔 Som" ligado). O gestor reabre na hora ou estende (+10 / +30 min). No fim do tempo a faixa some.
+ * O canal que reabriu no aplicativo dele antes do fim (ERR-1939) já está vendendo: a faixa fica neutra e diz isso, sem o contador, sem
+ * o som e sem estender — só dá para encerrar a pausa daqui.
  */
 export function FaixasDaPausa({
   estado,
@@ -79,7 +82,7 @@ export function FaixasDaPausa({
     for (const c of pausados) {
       const chave = `${c.canal}|${c.pausa!.ate}`;
       const seg = segundosAte(c.pausa!.ate, agora);
-      if (naHoraDoAviso(seg, avisoMin) && !avisadas.current.has(chave)) {
+      if (canalSeguePausado(c.pausa) && naHoraDoAviso(seg, avisoMin) && !avisadas.current.has(chave)) {
         avisadas.current.set(chave, aoAvisar ? aoAvisar(estado?.aviso?.som ?? 'bipe') : false);
       }
       if (seg === 0 && !acabadas.current.has(chave)) {
@@ -109,45 +112,58 @@ export function FaixasDaPausa({
       {pausados.map((c) => {
         const p = c.pausa!;
         const seg = segundosAte(p.ate, agora);
-        const logo = naHoraDoAviso(seg, avisoMin);
+        const segue = canalSeguePausado(p);
+        const logo = segue && naHoraDoAviso(seg, avisoMin);
         const tocou = avisadas.current.get(`${c.canal}|${p.ate}`) === true;
-        const quem = [p.pausadoEm && `pausado às ${hora(p.pausadoEm)}`, p.pausadoPorNome && `por ${p.pausadoPorNome}`].filter(Boolean).join(' ');
+        const { titulo, detalhe } = textoDaFaixa(c.canal, p, hora);
         return (
           <div
             key={c.canal}
+            data-faixa-da-pausa={c.canal}
             className={cn(
               'flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border px-4 py-2',
-              logo ? 'border-destructive bg-destructive/10' : 'border-warn/50 bg-warn/10',
+              !segue ? 'border-border bg-card' : logo ? 'border-destructive bg-destructive/10' : 'border-warn/50 bg-warn/10',
             )}
           >
             <div className="min-w-0 flex-1 basis-56">
               <p className="text-sm font-bold">
                 {/* Tinta sobre o laranja: 4,7:1 (o branco ficava em 3,3:1). */}
-                <span className="mr-2 rounded bg-warn px-1.5 py-0.5 text-xs font-bold text-foreground">⏸ {c.nome}</span>
-                Pausado · {p.rotulo}
+                <span
+                  className={cn(
+                    'mr-2 rounded px-1.5 py-0.5 text-xs font-bold text-foreground',
+                    segue ? 'bg-warn' : 'border border-border bg-secondary',
+                  )}
+                >
+                  {segue && '⏸ '}
+                  {c.nome}
+                </span>
+                {titulo}
               </p>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {[DESCRICAO_DO_CANAL[c.canal], quem, `reabre ${p.volta.texto}`].filter(Boolean).join(' · ')}
-              </p>
+              <p className="mt-0.5 text-xs text-muted-foreground">{detalhe}</p>
               {p.externo && <SituacaoNoCanal canal={c.canal} externo={p.externo} />}
             </div>
-            <div className="text-center">
-              <span className="block font-mono text-2xl font-bold leading-none tabular-nums" aria-label={`tempo até reabrir: ${relogioDaPausa(seg)}`}>
-                {relogioDaPausa(seg)}
-              </span>
-              <small className="text-xs text-muted-foreground">até reabrir</small>
-            </div>
+            {segue && (
+              <div className="text-center">
+                <span className="block font-mono text-2xl font-bold leading-none tabular-nums" aria-label={`tempo até reabrir: ${relogioDaPausa(seg)}`}>
+                  {relogioDaPausa(seg)}
+                </span>
+                <small className="text-xs text-muted-foreground">até reabrir</small>
+              </div>
+            )}
             {podeReabrir && (
               <div className="flex flex-wrap gap-2">
                 <Button
                   type="button"
                   size="sm"
+                  variant={segue ? 'default' : 'outline'}
                   disabled={ocupado === c.canal}
-                  onClick={() => agir(c.canal, () => api.deliveryReabrir(c.canal), 'Reaberto: o canal voltou a receber pedidos')}
+                  onClick={() =>
+                    agir(c.canal, () => api.deliveryReabrir(c.canal), segue ? 'Reaberto: o canal voltou a receber pedidos' : 'Pausa encerrada')
+                  }
                 >
-                  {ocupado === c.canal ? 'Aguarde…' : 'Reabrir agora'}
+                  {ocupado === c.canal ? 'Aguarde…' : segue ? 'Reabrir agora' : 'Encerrar a pausa'}
                 </Button>
-                {(daPraEstender(c.canal, seg) ? estender : []).map((m) => (
+                {(segue && daPraEstender(c.canal, seg) ? estender : []).map((m) => (
                   <Button
                     key={m}
                     type="button"

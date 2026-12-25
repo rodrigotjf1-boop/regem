@@ -5,8 +5,9 @@ import type { Cardapio } from './use-cardapio';
 import { brl, extrasDe, Foto, Ic, Logo, pctDesconto, Preco, seloDe } from './partes';
 import { EvFaixa, EvIcone, EvTopo } from '../eventos/contexto';
 import { avisoDaPausa } from '@/lib/pausa-dos-pedidos';
-import { fraseDaVolta, textosDoOutroHorario } from '@/lib/dia-especial';
+import { quandoAbre, textosDoDiaFechado, textosDoOutroHorario, type ConjuntoDoDia, type DiaDeHoje } from '@/lib/dia-especial';
 import { ComDestaque, ContadorDaPausa, MensagemComDestaque } from '@/components/delivery/pausa/aviso-da-pausa';
+import { emPontos, premioNestePedido } from '@/lib/premio-do-plano';
 import { rotuloDoCupom } from './cupom-na-tela';
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @next/next/no-img-element */
@@ -25,9 +26,15 @@ function statusLoja(c: Cardapio): string {
   if (c.situacao === 'so_entrega') return `Só entrega · retirada${volta(c.proximaAbertura.retirada)}`;
   // Pedidos pausados no painel (mig 392): "Pedidos pausados até 21:40" sem o "Fechada agora" na frente.
   if (c.situacao === 'fechada' && c.menu?.pausa && rot) return rot;
-  // O dia especial fechado (H1b, mig 512): "Fechado hoje · Natal".
+  // O dia especial fechado (H1b, mig 512): "Fechado hoje · Natal". Só a entrega (ou só a retirada) fechada: a loja ainda abre
+  // para a outra — diz quando (ERR-1981).
   const hoje = diaEspecialDeHoje(c);
-  if (c.situacao === 'fechada' && hoje?.funcionamento === 'fechada') return `Fechado hoje · ${hoje.nome}`;
+  if (c.situacao === 'fechada' && hoje?.funcionamento === 'fechada') {
+    if (hoje.conjunto === 'todos') return `Fechado hoje · ${hoje.nome}`;
+    const outra = hoje.conjunto === 'entrega' ? 'retirada' : 'entrega';
+    const abre = c.proximaAbertura[outra];
+    if (abre) return `Fechada agora · ${outra} ${quandoAbre(abre)}`;
+  }
   if (c.situacao === 'fechada') return rot && rot !== 'Fechada' ? `Fechada agora · ${rot.charAt(0).toLowerCase()}${rot.slice(1)}` : 'Fechada agora';
   return rot ?? 'Aberta';
 }
@@ -68,10 +75,12 @@ const classeSituacao = (c: Cardapio) => (c.situacao === 'fechada' ? 'fechada' : 
 
 // ── os dias especiais do horário (H1b, mig 512; protótipo `regem-dias-especiais.html`, "Para o cliente") ─────────────
 // O servidor manda em `menu.diasEspeciais` o dia especial de hoje e o aviso dos próximos 3 dias (`situacaoDosDiasEspeciais`).
-type DiaEspecialDeHoje = { nome: string; funcionamento: 'fechada' | 'horario'; abre: string | null; fecha: string | null };
+// `conjunto` = a que horário ele vale (sem ele, a API de antes: a loja toda); `retirada` = o dela, quando a loja salvou um para cada.
+type DiaEspecialDeHoje = { nome: string; funcionamento: 'fechada' | 'horario'; abre: string | null; fecha: string | null; conjunto: ConjuntoDoDia; retirada: DiaDeHoje | null };
 function diaEspecialDeHoje(c: Cardapio): DiaEspecialDeHoje | null {
   const h = c.menu?.diasEspeciais?.hoje;
-  return h && typeof h.nome === 'string' && (h.funcionamento === 'fechada' || h.funcionamento === 'horario') ? h : null;
+  if (!h || typeof h.nome !== 'string' || (h.funcionamento !== 'fechada' && h.funcionamento !== 'horario')) return null;
+  return { ...h, conjunto: h.conjunto === 'entrega' || h.conjunto === 'retirada' ? h.conjunto : 'todos', retirada: h.retirada ?? null };
 }
 
 /** O aviso de um dia especial que vem aí (3 dias antes): "Sexta, 25/12, estaremos fechados (Natal)." */
@@ -90,7 +99,7 @@ function AvisoDoDiaQueVem({ c }: { c: Cardapio }) {
 
 /** O dia de hoje com outro horário: "Hoje abrimos das 18:00 às 21:00 · Horário especial de Véspera de Natal." */
 function AvisoDoOutroHorario({ c, hoje }: { c: Cardapio; hoje: DiaEspecialDeHoje }) {
-  const t = textosDoOutroHorario(hoje.nome, String(hoje.abre), String(hoje.fecha));
+  const t = textosDoOutroHorario(hoje.nome, String(hoje.abre), String(hoje.fecha), hoje.conjunto, hoje.retirada);
   const fechada = c.situacao === 'fechada';
   return (
     <div className={`p-aviso ${fechada ? 'fechada' : ''}`} role="status">
@@ -113,15 +122,15 @@ function AvisoLoja({ c }: { c: Cardapio }) {
   const hoje = diaEspecialDeHoje(c);
   if (hoje?.funcionamento === 'horario' && hoje.abre && hoje.fecha && (c.situacao === 'aberta' || c.situacao === 'fechada')) return <AvisoDoOutroHorario c={c} hoje={hoje} />;
   if (c.situacao === 'fechada' && hoje?.funcionamento === 'fechada') {
-    const volta = c.proximaAbertura.entrega ?? c.proximaAbertura.retirada;
+    const t = textosDoDiaFechado(hoje.nome, hoje.conjunto, c.proximaAbertura);
     return (
       <div className="p-aviso fechada" role="status">
         <Ic n="clock" s={18} />
         <div>
-          <b>Fechado hoje · {hoje.nome}</b>
+          <b>{t.titulo}</b>
           <span>
-            {volta ? fraseDaVolta(volta) : ''}
-            {c.soAgendado ? `${volta ? ' ' : ''}Monte seu pedido e agende o horário.` : ''}
+            {t.texto}
+            {c.soAgendado ? `${t.texto ? ' ' : ''}Monte seu pedido e agende o horário.` : ''}
           </span>
         </div>
       </div>
@@ -323,12 +332,27 @@ const Mesa = ({ c }: { c: Cardapio }) => (c.mesa ? <div className="p-mesa">Mesa 
 /** Linha de benefícios da loja (cupom público, cashback do cliente, plano de fidelidade). */
 function beneficiosDaLoja(c: Cardapio) {
   const cupom = (c.promosLoja?.cupons ?? [])[0] ?? null;
-  const plano = (c.fidStatus?.planos ?? []).find((p: any) => p.ativo !== false) ?? (c.promosLoja?.planos ?? [])[0] ?? null;
   const saldoCb = Number(c.cashbackInfo?.valor) || 0;
   const pctCb = (c.cashbackInfo?.planos ?? []).map((p: any) => Number(p.percentual) || 0).find((v: number) => v > 0) ?? 0;
   // O mesmo rótulo do fechamento, com o teto do percentual (PROMO-R1-50).
   const rotCupom = cupom ? rotuloDoCupom(cupom, 'frete grátis') : '';
-  return { cupom, rotCupom, plano: c.loja?.fidelidadeAtiva ? plano : null, saldoCb, pctCb, fidelidade: !!c.loja?.fidelidadeAtiva };
+  return { cupom, rotCupom, saldoCb, pctCb, ...fidelidadeNaVitrine(c) };
+}
+
+/**
+ * A fidelidade em uma linha, como o plano dá (ERR-1977): o prêmio que o cliente já tem vem antes do que falta para ele. Sem plano valendo,
+ * na mesa e no orçamento (que não pontuam), nada.
+ */
+function fidelidadeNaVitrine(c: Cardapio): { fidelidade: string | null; pontos: string | null } {
+  if (!c.loja?.fidelidadeAtiva || c.mesaDireta || c.isIndustria) return { fidelidade: null, pontos: null };
+  const naMao = (c.fidStatus?.resgates ?? []).find((r: any) => r.premio && (r.status === 'disponivel' || r.status === 'resgatado'));
+  if (naMao) return { fidelidade: `Você tem ${premioNestePedido(naMao.recompensa)}`, pontos: null };
+  const p = c.ponto;
+  if (!p) return { fidelidade: null, pontos: null };
+  return {
+    fidelidade: `Com ${emPontos(p.meta)}, você ganha ${p.recompensa}`,
+    pontos: p.pontos == null ? null : `${p.pontos}/${p.meta} pontos`,
+  };
 }
 
 /** Meta de frete grátis no topo da vitrine (Oferta): some sem meta e quando não há entrega. */
@@ -493,8 +517,8 @@ export function VitrineGaleria({ c }: { c: Cardapio }) {
       {ben.fidelidade && (
         <div className="g-fid">
           <Ic n="gift" s={18} />
-          <span>{ben.plano ? `${ben.plano.nome}: ${ben.plano.pontosMeta} pontos valem ${ben.plano.recompensa}` : 'Programa de fidelidade: cada pedido soma pontos'}</span>
-          {ben.plano?.pontos != null && <b>{ben.plano.pontos} pts</b>}
+          <span>{ben.fidelidade}</span>
+          {ben.pontos && <b>{ben.pontos}</b>}
         </div>
       )}
       {(ben.saldoCb > 0 || ben.pctCb > 0) && (
@@ -966,8 +990,7 @@ export function VitrineFluxo({ c }: { c: Cardapio }) {
           )}
           {ben.fidelidade && (
             <span className="g">
-              <Ic n="gift" s={13} />{' '}
-              {ben.plano ? (ben.plano.pontos != null ? `${ben.plano.pontos}/${ben.plano.pontosMeta} pts` : `${ben.plano.pontosMeta} pts = ${ben.plano.recompensa}`) : 'Fidelidade: some pontos'}
+              <Ic n="gift" s={13} /> {ben.pontos ?? ben.fidelidade}
             </span>
           )}
         </div>

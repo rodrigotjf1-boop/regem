@@ -50,6 +50,9 @@ describe('Mister — os avisos obrigatórios', () => {
       'acesso_encerrado',
       'certificado',
       'chave_ia',
+      // Contas a pagar (CB-10 e CB-7): o último dia seguro antes do corte, e a conta de um fornecedor que mudou no cadastro.
+      'conta_aviso_de_corte',
+      'conta_fornecedor_mudou',
       // Notas de compra (NS-7): o último dia seguro para responder à SEFAZ; depois de respondida, não volta.
       'nota_compra_dia_seguro',
       'pin_de_aprovacao',

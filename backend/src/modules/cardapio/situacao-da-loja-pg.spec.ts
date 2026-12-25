@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
+import { PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD, PAUSA_SAIU_DO_IFOOD, textoDaPausaComOutraHora, textoSemConfirmacao } from '../../common/pausa-do-canal';
 import { Food99Service } from '../integracoes/food99/food99.service';
 import { CardapioService } from './cardapio.service';
 import { RoboConsultasController } from './robo-consultas.controller';
@@ -21,6 +22,7 @@ jest.setTimeout(120_000);
 const LOJA99 = `loja-${randomUUID().slice(0, 8)}`;
 const SENHA = 'senha-do-robo-de-teste';
 const PID = `PID-CONF-${randomUUID().slice(0, 8)}`;
+const horaDaLoja = (d: Date) => new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d);
 const aviso = (data: Record<string, unknown>, ts: number) =>
   JSON.stringify({ app_id: 123, app_shop_id: LOJA99, type: 'shopStatus', timestamp: ts, data });
 
@@ -146,6 +148,43 @@ descrever('a loja está atendendo agora? (Postgres)', () => {
     expect(((await new RoboConsultasController(cardapio).loja(undefined, PID, undefined, SENHA, '', '99')) as any).noAplicativo.situacao).toBe('nao_sei');
   });
 
+  // ERR-1939 (24/12, a véspera de Natal): a pausa "aplicada" que não valia no iFood fazia o atendente dizer "pausada até…" com a
+  // loja aberta lá. Com o problema escrito pela conferência, ou desfeita pela equipe no Gestor de Pedidos, a resposta é "não sei".
+  it('a pausa do iFood com problema lá, ou desfeita pela equipe, não vira "pausada até…" (ERR-1939)', async () => {
+    const naHora = { situacaoAgora: jest.fn(async () => null) };
+    // Uma instância por leitura: a resposta "pausada" fica guardada por um minuto.
+    const noIfood = async () => {
+      const rota = new RoboConsultasController(cardapio, new SituacaoNoAplicativoService(db, naHora as any, undefined));
+      return ((await rota.loja(undefined, PID, undefined, SENHA, '', 'ifood')) as any).noAplicativo;
+    };
+    const ate = new Date(Date.now() + 20 * 60_000);
+    await q(`insert into pausa_canal (id, tenant_id, unidade_id, canal, ate, motivo, externo_situacao) values (gen_random_uuid(),$1,$2,'ifood',$3,'energia','aplicada')`, [T, U, ate.toISOString()]);
+    expect(await noIfood()).toMatchObject({ aplicativo: 'iFood', situacao: 'pausada' });
+
+    const outraHora = textoDaPausaComOutraHora({ inicio: new Date(Date.now() + 180 * 60_000), fim: new Date(ate.getTime() + 180 * 60_000), ate });
+    const semConfirmacao = textoSemConfirmacao('ifood', { codigo: null, aberta: null });
+    for (const [situacao, texto] of [
+      ['aplicada', outraHora],
+      ['aplicada', PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD],
+      ['aplicada', PAUSA_SAIU_DO_IFOOD],
+      [null, semConfirmacao],
+    ]) {
+      await q(`update pausa_canal set externo_situacao = $2, externo_erro = $3 where tenant_id = $1`, [T, situacao, texto]);
+      expect((await noIfood()).situacao).toBe('nao_sei');
+    }
+    // A pausa que ainda está indo, com a falha de agora que a rotina repete, continua como antes.
+    await q(`update pausa_canal set externo_situacao = null, externo_erro = 'O iFood não respondeu agora — o Regem tenta de novo.' where tenant_id = $1`, [T]);
+    expect((await noIfood()).situacao).toBe('pausada');
+
+    // Duas pausas valendo (a da empresa inteira, desfeita, e a desta loja, que vale lá): vale a que segura o iFood.
+    await q(`update pausa_canal set externo_situacao = 'aplicada', externo_erro = null where tenant_id = $1`, [T]);
+    await q(
+      `insert into pausa_canal (id, tenant_id, unidade_id, canal, ate, motivo, externo_situacao, externo_erro) values (gen_random_uuid(),$1,null,'ifood',$2,'cozinha','aplicada',$3)`,
+      [T, new Date(Date.now() + 90 * 60_000).toISOString(), PAUSA_SAIU_DO_IFOOD],
+    );
+    expect(await noIfood()).toMatchObject({ situacao: 'pausada', ate: expect.stringContaining(horaDaLoja(ate)) });
+  });
+
   // As bandeiras (protótipo `regem-bandeiras-pagamento.html`, aprovado em 03/12/2026): o que a loja marca em Cadastros › Formas
   // de pagamento chega ao consultar_loja em cada tipo de pedido — o vale alimentação junto do vale refeição (os dois do tipo Vale).
   it('pela rota do consultar_loja: as bandeiras de cada forma e a resposta para a perguntada (cartão e os dois vales)', async () => {
@@ -245,6 +284,22 @@ descrever('a loja está atendendo agora? (Postgres)', () => {
     await food99.processarWebhook(aviso({ biz_status: 1, sub_biz_status: 1 }, Math.floor(Date.now() / 1000)));
     s = await cardapio.situacaoConferida(token, true);
     expect(s.veredito).toBe('aberta');
+  });
+
+  // ERR-1939: o veredito é da LOJA. A pausa que não pegou no iFood continua fechando (quem pausou quis parar de vender); a que a
+  // equipe desfez no Gestor de Pedidos não é mais pausa.
+  it('a pausa que não pegou no iFood continua fechando a loja; a que a equipe desfez lá, não (ERR-1939)', async () => {
+    const ate = new Date(Date.now() + 20 * 60_000).toISOString();
+    await batida(1);
+    await q(
+      `insert into pausa_canal (id, tenant_id, unidade_id, canal, ate, motivo, externo_situacao, externo_erro) values (gen_random_uuid(),$1,$2,'ifood',$3,'energia','aplicada',$4)`,
+      [T, U, ate, PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD],
+    );
+    expect(await cardapio.situacaoConferida(token, true)).toMatchObject({ veredito: 'fechada', motivo: 'Sem energia ou internet' });
+    await q(`update pausa_canal set externo_erro = $2 where tenant_id = $1`, [T, PAUSA_SAIU_DO_IFOOD]);
+    const s = await cardapio.situacaoConferida(token, true);
+    expect(s.veredito).toBe('aberta');
+    expect(s.canais).toEqual([]);
   });
 
   // ERR-1476 (sábado 05/12, 21:16): a 99 pausada era o único aplicativo que diz a situação e fechava o veredito, com a loja

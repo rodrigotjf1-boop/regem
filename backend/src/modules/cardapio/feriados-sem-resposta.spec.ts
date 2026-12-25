@@ -1,4 +1,4 @@
-import { diasDoPeriodo, feriadosSemResposta, type FeriadoSugerido } from './feriados-sem-resposta';
+import { diasDoPeriodo, feriadosSemResposta, normalDaSemana, type FeriadoSugerido } from './feriados-sem-resposta';
 import { somarDias } from '../../common/horario-da-data';
 import { eventosDaRegra } from '../perfil-cliente/calendario-regra';
 
@@ -53,6 +53,26 @@ describe('feriados sem resposta', () => {
       normalDoDia: normal,
     });
     expect(r).toEqual([{ chave: 'escala:e2:2026-12-28', data: '2026-12-28', nome: 'Folga da cidade', origem: 'escala', normal: null }]);
+  });
+
+  // ERR-1980: a pergunta do feriado dizia só o normal do delivery.
+  it('o normal do dia diz os dois horários quando o delivery e a retirada são diferentes', () => {
+    const h = (dia: number, abre: string, fecha: string) => ({ dia, abre, fecha, ativo: true });
+    // 25/12/2026 é sexta (5); 26/12, sábado (6); 27/12, domingo (0); 28/12, segunda (1); 29/12, terça (2).
+    const s = {
+      horarios: [h(5, '18:00', '23:00'), h(6, '18:00', '23:00'), h(0, '18:00', '22:00')],
+      horariosRetirada: [h(5, '18:00', '01:00'), h(0, '18:00', '22:00'), h(1, '11:00', '14:00'), h(1, '18:00', '20:00')],
+      horarioUnico: false,
+    };
+    expect(normalDaSemana(s, '2026-12-25')).toBe('18:00 às 23:00 no delivery e 18:00 às 01:00 na retirada');
+    expect(normalDaSemana(s, '2026-12-26')).toBe('18:00 às 23:00 no delivery, sem retirada');
+    expect(normalDaSemana(s, '2026-12-27')).toBe('18:00 às 22:00'); // iguais: um só
+    expect(normalDaSemana(s, '2026-12-28')).toBe('11:00 às 14:00 e 18:00 às 20:00 na retirada, sem delivery');
+    expect(normalDaSemana(s, '2026-12-29')).toBeNull();
+    // O horário único vale para os dois, mesmo com um da retirada guardado de antes; sem horário cadastrado, o dia inteiro.
+    expect(normalDaSemana({ ...s, horarioUnico: true }, '2026-12-25')).toBe('18:00 às 23:00');
+    expect(normalDaSemana({ ...s, horariosRetirada: [] }, '2026-12-25')).toBe('18:00 às 23:00 no delivery e o dia inteiro na retirada');
+    expect(normalDaSemana({ horarios: null, horariosRetirada: null, horarioUnico: null }, '2026-12-25')).toBe('o dia inteiro');
   });
 
   it('os dias do período do feriado da Escala, com teto', () => {

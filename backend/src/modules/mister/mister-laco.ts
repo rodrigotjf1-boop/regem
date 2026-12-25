@@ -29,6 +29,8 @@ import { GuardaDaRepeticao, respostaDaBarrada } from './mister-repeticao';
 import { MARCA_1_HORA, MARCA_5_MIN, comMarcaNaUltima } from '../ia/marca-de-cache';
 import type { ResultadoDaFerramenta } from './mister-ferramentas.service';
 import type { Trilha } from './mister-fila.service';
+import { FERRAMENTA_DE_CONFERIR } from './mister-contas';
+import { FERRAMENTA_DO_PAPEL } from './mister-leitor-ferramentas';
 import { falaDaPessoa } from './mister-midia.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -255,7 +257,16 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
       // em `__origem` é sobrescrito. A trilha guarda a entrada do modelo, sem isto.
       // Rodada 7, MIS-E-09 (ERR-656): da pergunta com foto, só o que a pessoa escreveu vale como fala (o texto da foto, não).
       const falas = [falaDaPessoa(pergunta), ...memoria.map((m) => falaDaPessoa(m.pergunta))];
-      const entradaDe = (p: any) => ((p.name === 'propor_acao' || p.name === 'grafico_livre' || p.name === 'fazer_no_regem' || p.name === 'regras_da_escala') && p.input && typeof p.input === 'object' ? { ...p.input, __origem: { resultados: [...resultados], falas } } : p.input);
+      // C3: a cobrança escrita se confere no texto como ele chegou (a mensagem encaminhada, que não é fala da pessoa, entra aqui como
+      // dado): a de agora e as anteriores, da mais nova para a mais velha.
+      const textos = [pergunta, ...memoria.map((m) => m.pergunta).reverse()];
+      const entradaDe = (p: any) => {
+        if (!p.input || typeof p.input !== 'object') return p.input;
+        if (p.name === FERRAMENTA_DE_CONFERIR) return { ...p.input, __origem: { textos } };
+        // LD3: a correção de um papel só vale com o que a pessoa disse.
+        const comOrigem = ['propor_acao', 'grafico_livre', 'fazer_no_regem', 'regras_da_escala', FERRAMENTA_DO_PAPEL].includes(p.name);
+        return comOrigem ? { ...p.input, __origem: { resultados: [...resultados], falas } } : p.input;
+      };
       const rodados = await rodarNaOrdem(
         aRodar.map(({ p }) => async () => {
           // Entre uma ferramenta e outra: parou no meio, a próxima não roda (a que já começou termina).

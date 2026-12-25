@@ -13,7 +13,7 @@ import { hashTokenIntegracao } from './token-integracao';
 // A VALIDAÇÃO do token de integração e o "último uso", fora do `IntegracaoTokenService` (14/10/2026).
 //
 // O serviço vive no `IntegracaoApiModule`, que é SÓ NUVEM (`edge-manifest.ts`): o servidor da loja nem o
-// sobe. As cinco rotas do totem (GoGeM, mig 323) moram em módulos que rodam na loja (venda, delivery,
+// sobe. As seis rotas do totem (GoGeM, mig 323) moram em módulos que rodam na loja (venda, delivery,
 // produto) e também aceitam o token de integração — o guard delas (`credencial-totem.guard.ts`) usa estas
 // funções sem importar o módulo da nuvem. O serviço usa as mesmas: uma regra só.
 //

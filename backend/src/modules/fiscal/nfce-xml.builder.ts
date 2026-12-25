@@ -6,7 +6,7 @@
 
 import { ratearReais } from '../../common/rateio';
 import { cnpjValido, cpfValido } from '../../common/validadores-br';
-import { CadastroFiscalIncompativel, problemasDosItens, regrasDaUf } from './regras-uf';
+import { CadastroFiscalIncompativel, exigirCadastroDosItens, regrasDaUf } from './regras-uf';
 import { cnpjDaNfce } from './cnpj-na-nfce';
 import {
   TabelaIbptDaNota,
@@ -460,11 +460,7 @@ export function montarNfceXml(inp: NfceInput): string {
   // CSOSN e CFOP de cada item, pelas regras nacionais e pelas listas fechadas da UF. Cadastro
   // errado aqui é rejeição certa (383, 386) ou "dado incorreto" — no RJ, multa de 3% do valor
   // da operação (RICMS, art. 62-C, XI). Melhor a venda saber agora qual produto está errado.
-  const probsItens = problemasDosItens(c.uf, crt, inp.itens);
-  if (probsItens.length)
-    throw new CadastroFiscalIncompativel(
-      `Cadastro fiscal do produto incompativel com a NFC-e: ${probsItens.join('; ')}.`,
-    );
+  exigirCadastroDosItens(c.uf, crt, inp.itens);
 
   const indPres = inp.indPres === 4 ? 4 : 1;
   // Contingência: ou vêm os DOIS campos, ou a nota é normal. Meio grupo é rejeição 557.
