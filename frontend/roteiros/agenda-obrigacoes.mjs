@@ -263,6 +263,12 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
   /** O corpo de um envio, campo a campo. */
   const foi = (veio, esperado, rotulo) => ok(igual(semOrdem(veio), semOrdem(esperado)), `${rotulo}${igual(semOrdem(veio), semOrdem(esperado)) ? '' : ` (foi: ${umaLinha(JSON.stringify(veio), 420)})`}`);
 
+  /** O último envio da rota, com o prazo dele: o pedido sai um instante depois do que se vê na tela (ERR-1988). */
+  const levou = async (S, rota, esperado, rotulo) => {
+    await ate(() => igual(semOrdem(envios(S, rota).at(-1)), semOrdem(esperado)));
+    foi(envios(S, rota).at(-1), esperado, rotulo);
+  };
+
   // ── o servidor simulado é fiel ao gravado ──
   for (const nome of ['lista', 'lista · começo', 'lista · gerente', 'lista · outro regime']) foi(listar(R[nome], new URLSearchParams()), R[nome], `a "${nome}", sem filtro, conta como a gravada`);
   foi(listar(R.lista, new URLSearchParams('situacao=paga')), R['lista · pagas'], 'e o filtro da situação devolve o mesmo que o servidor');
@@ -541,13 +547,13 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     await mostra(g, [ATRASADO.faixa.titulo], 'o que falta para o 13º abre a obrigação em que se informa');
     await esc(page, g, null, 'o que falta para o 13º');
     await botao(regiao(page, 'O que pede você'), `Mostrar as ${R['lista · começo'].pede.itens.length}`).click();
-    ok((await regiao(page, 'O que pede você').getByRole('listitem').count()) === R['lista · começo'].pede.itens.length, '"Mostrar as 10" mostra todas');
+    ok(await ate(async () => (await regiao(page, 'O que pede você').getByRole('listitem').count()) === R['lista · começo'].pede.itens.length), '"Mostrar as 10" mostra todas');
 
     // a pergunta respondida uma vez só
     const consignado = page.getByRole('group', { name: /consignado descontado do salário/ });
     await botao(consignado, 'Sim').click();
     ok(await avisou(page, 'Anotado. A agenda já mudou.'), 'responder uma pergunta avisa que a agenda mudou');
-    foi(envios(S, RESPONDER).at(-1), R['pergunta · consignado'].corpo, 'a resposta vai com a pergunta, o lugar e quem respondeu');
+    await levou(S, RESPONDER, R['pergunta · consignado'].corpo, 'a resposta vai com a pergunta, o lugar e quem respondeu');
     ok(await sumiu(consignado), 'e a pergunta sai da tela quando a lista volta');
     await semAvisos(page);
 
@@ -559,15 +565,15 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     await oPin(d).fill(PIN_ERRADO);
     await botao(d, 'Confirmar com o PIN').click();
     await mostra(d, [R['recusa · PIN errado'].resposta.message], 'o PIN errado aparece no campo, com o que resta');
-    ok((await oPin(d).inputValue()) === '', 'e o campo se apaga');
+    ok(await ate(async () => (await oPin(d).inputValue()) === ''), 'e o campo se apaga');
     await oPin(d).fill(PIN);
     await botao(d, 'Confirmar com o PIN').click();
     ok(await sumiu(d), 'com o PIN certo, o contato fica confirmado');
-    foi(envios(S, MUDAR_CONTADOR).at(-1), R['contador · confirmar'].corpo, 'confirmar leva o contato que estava à vista, a versão e o PIN');
-    ok(!(await main.getByText('Confirme o contato do contador', { exact: true }).count()), 'e a faixa sai');
+    await levou(S, MUDAR_CONTADOR, R['contador · confirmar'].corpo, 'confirmar leva o contato que estava à vista, a versão e o PIN');
+    ok(await sumiu(main.getByText('Confirme o contato do contador', { exact: true })), 'e a faixa sai');
     await semAvisos(page);
     await botao(page.getByRole('group', { name: 'Regime de imposto', exact: true }), 'Está certo').click();
-    foi((await ate(() => envios(S, RESPONDER).length === 2), envios(S, RESPONDER).at(-1)), R['pergunta · regime'].corpo, 'o regime confirmado é anotado como resposta do contador');
+    await levou(S, RESPONDER, R['pergunta · regime'].corpo, 'o regime confirmado é anotado como resposta do contador');
     await semAvisos(page);
     await page.getByLabel('Quem atende', { exact: true }).fill('Rita');
     await page.getByLabel('E-mail', { exact: true }).fill(R['contador · com a Rita'].corpo.email);
@@ -576,7 +582,7 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     await oPin(d).fill(PIN);
     await botao(d, 'Salvar com o PIN').click();
     ok(await avisou(page, 'Salvo com o PIN.'), 'mudar o e-mail do contador pede o PIN');
-    foi(envios(S, MUDAR_CONTADOR).at(-1), R['contador · com a Rita'].corpo, 'e vai com a versão que a confirmação devolveu');
+    await levou(S, MUDAR_CONTADOR, R['contador · com a Rita'].corpo, 'e vai com a versão que a confirmação devolveu');
     await semAvisos(page);
 
     // os outros ajustes: a recusa de quem chegou depois e o que foi salvo
@@ -594,7 +600,7 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     await botao(page, 'Salvar alterações').click();
     await botao(painel(page, 'Salvar 3 alterações?'), 'Salvar').click();
     ok(await avisou(page, 'Ajustes salvos.'), 'salva sem o PIN o que não é o contato');
-    foi(envios(S, MUDAR_AJUSTES).at(-1), R['ajustes · salvar'].corpo, 'e só vai o que mudou');
+    await levou(S, MUDAR_AJUSTES, R['ajustes · salvar'].corpo, 'e só vai o que mudou');
     await semAvisos(page);
 
     // o contato mudado por fora: nada sai para ele até confirmar
@@ -613,13 +619,13 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     ok(!(await d.getByLabel('A mensagem', { exact: true }).count()), 'nem a pergunta: ela leva aos ajustes');
     await botao(d, 'Ir aos ajustes').click();
     await botao(page, 'Voltar ao de antes').click();
-    ok((await page.getByLabel('Telefone do WhatsApp', { exact: true }).inputValue()) === '(11) 90000-0000', '"Voltar ao de antes" põe o número confirmado');
+    ok(await ate(async () => (await page.getByLabel('Telefone do WhatsApp', { exact: true }).inputValue()) === '(11) 90000-0000'), '"Voltar ao de antes" põe o número confirmado');
     await botao(page, 'Salvar alterações').click();
     d = painel(page, 'Salvar 1 alteração?');
     await oPin(d).fill(PIN);
     await oPin(d).press('Enter');
     ok(await avisou(page, 'Salvo com o PIN.'), 'com o PIN, pelo Enter');
-    foi(envios(S, MUDAR_CONTADOR).at(-1), R['contador · voltar ao de antes'].corpo, 'volta o contato que estava confirmado');
+    await levou(S, MUDAR_CONTADOR, R['contador · voltar ao de antes'].corpo, 'volta o contato que estava confirmado');
     ok(t.zaps.length === 0, 'e nenhum WhatsApp abriu no caminho');
     await fim(t, 'o contador e os ajustes');
   }
@@ -652,7 +658,7 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     ok((await resposta('das.2026-11.empresa').inputValue()) === 'confere', 'e o que a pessoa marcou continua marcado');
     await botao(g, 'Guardar as 3 respostas').click();
     ok(await avisou(page, 'Anotado. Faltam 9 respostas.'), 'guardar diz quantas ainda faltam');
-    foi(envios(S, CONFERIR).at(-1), R['mês · conferir'].corpo, 'só as três respostas vão, com a versão do mês');
+    await levou(S, CONFERIR, R['mês · conferir'].corpo, 'só as três respostas vão, com a versão do mês');
     ok(await botao(g, 'Guardar a resposta').isDisabled(), 'sem resposta nova, não há o que guardar');
     await botao(g, 'Ele disse que as 9 datas conferem').click();
     ok(await botao(g, 'Guardar as 9 respostas').isEnabled(), '"as 9 datas conferem" marca só as que faltavam');
@@ -675,7 +681,7 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     g = painel(page, 'Enviar a guia');
     await escolherArquivo(g, 'das.pdf');
     await passo(g, 'campos');
-    foi(envios(S, LER).at(-1), { obrigacaoId: DAS.id, arquivo: 'das.pdf' }, 'a leitura leva o arquivo e a obrigação de onde a pessoa veio');
+    await levou(S, LER, { obrigacaoId: DAS.id, arquivo: 'das.pdf' }, 'a leitura leva o arquivo e a obrigação de onde a pessoa veio');
     ok(!envios(S, GUARDAR).length, 'ler não guarda o arquivo');
     const codigo = g.getByLabel('Código de barras', { exact: true });
     await codigo.fill(R['recusa · código'].corpo.linhaDigitavel);
@@ -683,7 +689,7 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     await mostra(g, [R['recusa · código'].resposta.message], 'o número errado do código é dito, com a guia na tela');
     await codigo.fill(R['guia · bate'].corpo.linhaDigitavel);
     await conferirGuia(g);
-    foi(envios(S, GUIAS).at(-1), R['guia · bate'].corpo, 'a guia vai com os campos conferidos e o arquivo guardado');
+    await levou(S, GUIAS, R['guia · bate'].corpo, 'a guia vai com os campos conferidos e o arquivo guardado');
     ok(envios(S, GUARDAR).length === 1, 'e o arquivo foi guardado uma vez só, nas duas tentativas');
     await botao(g, 'Lançar com o PIN').click();
     let d = painel(page, 'Lançar a guia?');
@@ -703,7 +709,7 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     await semAvisos(page);
     await botao(g, 'Ver em Contas a pagar').click();
     await mostra(painel(page, 'Receita Federal do Brasil'), ['R$ 14.862,35'], '"Ver em Contas a pagar" abre a conta dela');
-    ok(new URL(page.url()).searchParams.get('conta') === contaId, 'pelo endereço da conta');
+    ok(await ate(() => new URL(page.url()).searchParams.get('conta') === contaId), 'pelo endereço da conta');
     await page.keyboard.press('Escape');
     await aAba(page).click();
     await page.locator('#agenda-titulo').waitFor({ state: 'visible', timeout: 8000 });
@@ -718,7 +724,7 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     ok(!(await g.getByRole('button', { name: /lançar/i }).count()), 'a guia de outra obrigação não tem o botão de lançar');
     await botao(g, `É de ${certa.nome}: conferir lá`).click();
     await mostra(g, ['Bate com a agenda'], 'e vai para a certa com um toque');
-    foi(envios(S, GUIAS).at(-1), { ...R['guia · de outra obrigação'].corpo, obrigacaoId: certa.id }, 'é a mesma guia, com o id que o servidor disse');
+    await levou(S, GUIAS, { ...R['guia · de outra obrigação'].corpo, obrigacaoId: certa.id }, 'é a mesma guia, com o id que o servidor disse');
     await botao(g, 'Agora não').click();
     await sumiu(g);
 
@@ -732,7 +738,7 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     ok(!(await oPin(d).count()), 'descartar não pede o PIN');
     await botao(d, 'Descartar').click();
     ok(await avisou(page, 'Guia descartada: não virou conta.'), 'a guia de outro mês é descartada');
-    foi(envios(S, DESCARTAR).at(-1), R['guia · descartar'].corpo, 'com a versão dela');
+    await levou(S, DESCARTAR, R['guia · descartar'].corpo, 'com a versão dela');
     await semAvisos(page);
     await esc(page, painel(page, daResposta('guia · descartar').nome), null, 'a obrigação, depois de descartar');
 
@@ -746,14 +752,14 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     await d.getByLabel('Falei com o contador, e ele confirmou esta guia.', { exact: true }).check();
     await botao(d, 'Lançar').click();
     ok(await avisou(page, 'Lançada. Os avisos de vencimento estão ligados.'), 'com a marca e o PIN, lança');
-    foi(envios(S, LANCAR).at(-1), R['guia · lançar com o contador'].corpo, 'dizendo que o contador confirmou');
+    await levou(S, LANCAR, R['guia · lançar com o contador'].corpo, 'dizendo que o contador confirmou');
     await semAvisos(page);
     await esc(page, painel(page, daResposta('guia · lançar com o contador').nome), null, 'a segurada, já lançada');
 
     // o FGTS: só por Pix, e a conferência de quem recebe que segura na hora de lançar
     g = await enviarGuia(page, 'fgts.pdf');
     await conferirGuia(g);
-    foi(envios(S, GUIAS).at(-1), R['guia · FGTS'].corpo, 'o FGTS vai com o Pix copia e cola que veio nele');
+    await levou(S, GUIAS, R['guia · FGTS'].corpo, 'o FGTS vai com o Pix copia e cola que veio nele');
     await mostra(g, ['Só Pix'], 'e a tela diz que ele só se paga por Pix');
     S.recusas[LANCAR] = [R['recusa · segurada nas contas'].resposta];
     S.abertas.set(R['fgts · segurado nas contas'].id, R['fgts · segurado nas contas']);
@@ -823,7 +829,7 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     await d.getByLabel('O que cai na conta das pessoas', { exact: true }).fill('30000,00');
     await botao(d, 'Salvar').click();
     ok(await avisou(page, 'Total guardado. O caixa e os avisos já contam com ele.'), 'o total da folha fica guardado');
-    foi(envios(S, FOLHA).at(-1), R['folha · informar'].corpo, 'em centavos, com a versão da obrigação');
+    await levou(S, FOLHA, R['folha · informar'].corpo, 'em centavos, com a versão da obrigação');
     await mostra(g, ['R$ 30.000,00', 'Folha bruta', 'R$ 37.500,00', 'Mudar o total da folha'], 'e a obrigação já mostra o valor');
     await semAvisos(page);
     await esc(page, g, null, 'o salário');
@@ -837,13 +843,13 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     await oPin(d).fill(PIN);
     await botao(d, 'Dar a baixa').click();
     ok(await avisou(page, 'Baixa feita, com o seu PIN.'), 'a baixa sai com o PIN');
-    foi(envios(S, BAIXA).at(-1), R['baixa · dar'].corpo, 'com o dia, o valor, a versão e o PIN');
+    await levou(S, BAIXA, R['baixa · dar'].corpo, 'com o dia, o valor, a versão e o PIN');
     await mostra(g, ['Paga em 07/12/2026', 'Declarada com o PIN por Paulo'], 'e a obrigação diz quem declarou');
     await semAvisos(page);
     await botao(g, 'Desfazer a baixa').click();
     await botao(painel(page, 'Desfazer a baixa?'), 'Desfazer a baixa').click();
     ok(await avisou(page, 'Baixa desfeita. A obrigação voltou para a agenda.'), 'e dá para desfazer');
-    foi(envios(S, DESFAZER_BAIXA).at(-1), R['baixa · desfazer'].corpo, 'com a versão que a baixa devolveu');
+    await levou(S, DESFAZER_BAIXA, R['baixa · desfazer'].corpo, 'com a versão que a baixa devolveu');
     await semAvisos(page);
     await esc(page, g, null, 'o salário atrasado');
 
@@ -866,12 +872,12 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     await d.getByLabel('Número do recibo', { exact: true }).fill(R['recibo · juntar'].corpo.recibo);
     await botao(d, 'Juntar o recibo').click();
     ok(await avisou(page, 'Recibo guardado. A declaração ficou como entregue.'), 'com o número, a declaração fica entregue');
-    foi(envios(S, RECIBO).at(-1), R['recibo · juntar'].corpo, 'o recibo vai com o dia, o número e a versão');
+    await levou(S, RECIBO, R['recibo · juntar'].corpo, 'o recibo vai com o dia, o número e a versão');
     await semAvisos(page);
     await botao(g, 'Tirar o recibo').click();
     await botao(painel(page, 'Tirar o recibo?'), 'Tirar o recibo').click();
     ok(await avisou(page, 'Recibo tirado. A declaração voltou para a agenda.'), 'e dá para tirar');
-    foi(envios(S, DESFAZER_RECIBO).at(-1), R['recibo · desfazer'].corpo, 'com a versão de agora');
+    await levou(S, DESFAZER_RECIBO, R['recibo · desfazer'].corpo, 'com a versão de agora');
     await fim(t, 'a folha, a baixa e o recibo');
   }
 
@@ -887,7 +893,7 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     await d.getByLabel('A mensagem', { exact: true }).fill(R['pergunta · mandar'].corpo.texto);
     await botao(d, 'Abrir o WhatsApp').click();
     ok(await avisou(page, 'O texto está pronto no WhatsApp. Falta você enviar.'), 'perguntar abre o WhatsApp com o texto');
-    foi(envios(S, PERGUNTAR).at(-1), R['pergunta · mandar'].corpo, 'e o texto que a pessoa deixou é o que fica anotado');
+    await levou(S, PERGUNTAR, R['pergunta · mandar'].corpo, 'e o texto que a pessoa deixou é o que fica anotado');
     ok(await ate(() => decodeURIComponent(t.zaps.at(-1) ?? '') === decodeURIComponent(R['pergunta · mandar'].resposta.link)), 'pelo link que o servidor montou');
     await semAvisos(page);
     await esc(page, g, null, 'a declaração do contador');
@@ -928,7 +934,7 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     await mostra(main.getByRole('navigation', { name: 'Páginas da agenda' }), ['Página 2 de 3'], 'e a próxima vem do servidor');
     await situacao(page, 'Pagas').click();
     ok(await ate(async () => (await linhas()) === 5), 'a situação filtra e volta à primeira página');
-    foi(consultas(S).at(-1), { situacao: 'paga' }, 'pela consulta');
+    ok(await ate(() => igual(consultas(S).at(-1), { situacao: 'paga' })), 'pela consulta');
     await main.getByLabel('Quem faz', { exact: true }).selectOption('contador');
     await mostra(main, ['Nenhuma obrigação nesta situação', 'Limpar os filtros'], 'sem nada, diz o que mudar');
     ok((await situacao(page, 'Atrasadas').textContent()).includes('1'), 'e as contagens das outras situações continuam');

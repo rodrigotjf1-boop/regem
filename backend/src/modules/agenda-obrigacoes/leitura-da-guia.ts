@@ -195,6 +195,10 @@ export const SEM_LEITURA = {
   tipo: 'A leitura aceita foto (JPG, PNG, WebP) ou PDF.',
 } as const;
 
+/** Uma guia tem uma ou duas páginas. O PDF mais comprido que isto não vai à IA: não é guia, e a leitura dele inteiro custaria à empresa. */
+export const MAX_PAGINAS_DA_GUIA = 10;
+export const paginasDemais = (paginas: number): string => `Este PDF tem ${paginas} páginas, e uma guia tem uma ou duas. Mande só a página da guia, ou preencha os campos.`;
+
 /** O que chegou não é uma guia para pagar. */
 export const NAO_E_GUIA: Record<Exclude<(typeof ESPECIES)[number], 'guia'>, { titulo: string; texto: string }> = {
   recibo: { titulo: 'Este é o recibo de uma declaração', texto: 'Não é uma guia para pagar. Abra a declaração na agenda e use "Juntar o recibo".' },

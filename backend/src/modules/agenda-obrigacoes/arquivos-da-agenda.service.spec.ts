@@ -3,8 +3,9 @@ import { leiturasDeMidiaHoje as contador } from '../../common/leituras-de-midia'
 import { agenteDoRecurso, AGENTE_DAS_FOTOS } from '../agentes/agentes.regras';
 import { contaDeConsumo } from '../contas-a-pagar/contas-pg.teste-spec';
 import { FalhaDaIa } from '../ia/ia-empresa.service';
+import { pdfDeTeste } from '../vencimentos/leitor/papeis.teste-spec';
 import { ArquivosDaAgendaService } from './arquivos-da-agenda.service';
-import { NAO_E_GUIA, SEM_LEITURA } from './leitura-da-guia';
+import { MAX_PAGINAS_DA_GUIA, NAO_E_GUIA, SEM_LEITURA } from './leitura-da-guia';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -79,6 +80,29 @@ describe('ler a guia', () => {
     expect(await s.ler(ONDE, JPG, { conferirTeto: false })).toMatchObject({ especie: 'guia' });
     leiturasDeMidiaHoje.mockResolvedValue(149);
     expect(await s.ler(ONDE, JPG, { conferirTeto: true })).toMatchObject({ especie: 'guia' });
+  });
+
+  it('o exame pelo título do PDF e o PDF comprido param antes do teto e da IA; o PDF que não abre aqui segue para a leitura', async () => {
+    const paginas = (n: number) => pdfDeTeste(Array.from({ length: n }, (_, i) => [`Contrato de prestação de serviços, página ${i + 1}`]));
+    const parados: [Buffer, object][] = [
+      [pdfDeTeste([['RESULTADO DE EXAMES', 'Hemograma completo']]), { especie: 'saude' }],
+      [paginas(MAX_PAGINAS_DA_GUIA + 1), { especie: 'sem_leitura', motivo: 'Este PDF tem 11 páginas, e uma guia tem uma ou duas. Mande só a página da guia, ou preencha os campos.' }],
+    ];
+    for (const [bytes, resultado] of parados) {
+      for (const conferirTeto of [true, false]) {
+        const { s, ia, agentes } = montar();
+        expect(await s.ler(ONDE, bytes, { conferirTeto })).toEqual(resultado);
+        expect([ia.pedir.mock.calls.length, ia.temAcesso.mock.calls.length, agentes.parado.mock.calls.length, leiturasDeMidiaHoje.mock.calls.length]).toEqual([0, 0, 0, 0]);
+      }
+    }
+    // Mesmo sem a IA ligada, o exame é reconhecido: a tela não oferece mandar o arquivo junto.
+    expect(await new ArquivosDaAgendaService({} as never, {} as never, {} as never).ler(ONDE, parados[0][0], { conferirTeto: true })).toEqual({ especie: 'saude' });
+    // No limite, lê; e o que não abre aqui a IA pode conseguir.
+    for (const bytes of [paginas(MAX_PAGINAS_DA_GUIA), Buffer.from('%PDF-1.7\nquebrado de propósito\n%%EOF\n')]) {
+      const { s, ia } = montar();
+      expect(await s.ler(ONDE, bytes, { conferirTeto: true })).toMatchObject({ especie: 'guia', tipo: 'das' });
+      expect(ia.pedir).toHaveBeenCalledTimes(1);
+    }
   });
 
   it('a resposta cortada, a recusa, o fora do formato e a falha da IA não são leitura, cada um com o motivo', async () => {

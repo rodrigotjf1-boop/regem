@@ -12,13 +12,14 @@ import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import { FalhaDaIa, IaEmpresaService } from '../ia/ia-empresa.service';
 import { MidiaService, type UploadedFileLike } from '../midia/midia.service';
 import { TETOS } from '../mister/mister-agente.regras';
+import { medirOPapel } from '../vencimentos/leitor/leitura-em-passos';
 import { exigirAgenda } from './agenda.comum';
 import { exigirOArquivo } from './arquivo-da-agenda';
 import { BaseDaAgenda } from './base-da-agenda.service';
 import { LerGuiaDto } from './dto/agenda-obrigacoes.dto';
 import {
-  deQualObrigacao, FORMATO_DA_LEITURA, instrucoesDaLeitura, lerALeitura, MAX_TOKENS_DA_LEITURA, MODELO_DA_LEITURA_DA_GUIA, NAO_E_GUIA, NOME_DO_DOCUMENTO, PRAZO_DA_LEITURA_MS,
-  SEM_LEITURA, type CamposDaGuia, type GuiaDoArquivo, type LeituraDoArquivo,
+  deQualObrigacao, FORMATO_DA_LEITURA, instrucoesDaLeitura, lerALeitura, MAX_PAGINAS_DA_GUIA, MAX_TOKENS_DA_LEITURA, MODELO_DA_LEITURA_DA_GUIA, NAO_E_GUIA, NOME_DO_DOCUMENTO, paginasDemais,
+  PRAZO_DA_LEITURA_MS, SEM_LEITURA, type CamposDaGuia, type GuiaDoArquivo, type LeituraDoArquivo,
 } from './leitura-da-guia';
 import { nomeCompleto, type Obrigacao } from './obrigacao-da-agenda';
 
@@ -87,6 +88,10 @@ export class ArquivosDaAgendaService {
   async ler(onde: { tenantId: string; unidadeId: string | null }, bytes: Buffer, o: { conferirTeto: boolean }): Promise<ResultadoDaLeitura> {
     const mime = tipoPelosBytes(bytes);
     if (!mime) return semLeitura(SEM_LEITURA.tipo);
+    // Sem IA e sem gastar: o exame para pelo título do PDF, e o PDF comprido não é guia. O que não abre aqui segue: a IA pode conseguir.
+    const medido = medirOPapel(bytes, mime);
+    if (medido.saude) return { especie: 'saude' };
+    if (medido.paginas > MAX_PAGINAS_DA_GUIA) return semLeitura(paginasDemais(medido.paginas));
     if (!this.ia) return semLeitura(SEM_LEITURA.semIa);
     if (await this.agentes?.parado(AGENTE_DAS_FOTOS, onde)) return semLeitura(SEM_LEITURA.parada);
     if (o.conferirTeto && (await leiturasDeMidiaHoje(this.db, onde.tenantId)) >= TETOS.leiturasDeMidiaPorEmpresaNoDia) return semLeitura(SEM_LEITURA.teto);
