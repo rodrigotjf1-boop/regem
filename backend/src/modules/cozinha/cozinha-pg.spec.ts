@@ -2,6 +2,7 @@
 // a rotina que nasce desligada, a medida e quem a vê, a correção com a de antes à vista, a faixa que só aperta, a regra de São Paulo que
 // entra sozinha em 01/02/2027, a planilha com os brancos, o que esfria, o óleo e a amostra. O relógio de cada teste é parado (`agora`).
 import { randomUUID } from 'node:crypto';
+import { PedidoManutencaoService } from '../pedido-manutencao/pedido-manutencao.service';
 import { TEXTOS } from './cozinha.comum';
 import { abrirACozinha, type CozinhaDeTeste, recusa, TABELAS_DA_COZINHA } from './cozinha.teste-spec';
 
@@ -290,8 +291,10 @@ descrever('as medidas da cozinha (Postgres)', () => {
       expect((await rafael.gaveta(geladeira)).comida).toBeNull();
     });
 
-    it('na terceira vez no mês, a gaveta oferece o pedido de manutenção já escrito', async () => {
-      const { rafael, geladeira } = await comARotina();
+    /** Três vezes fora da faixa em janeiro: a gaveta fala de conserto. */
+    async function naTerceiraVez() {
+      const e = await comARotina();
+      const { rafael, geladeira } = e;
       for (const [ruim, boa] of [['2027-01-13 10:05', '2027-01-13 11:00'], ['2027-01-16 10:05', '2027-01-16 11:00']]) {
         c.agora(ruim);
         await rafael.anotar({ equipamentoId: geladeira, valor: '9,1' });
@@ -301,10 +304,64 @@ descrever('as medidas da cozinha (Postgres)', () => {
       }
       c.agora('2027-01-19 10:35');
       await rafael.anotar({ equipamentoId: geladeira, valor: '8,4' });
+      return e;
+    }
+
+    it('na terceira vez no mês, a gaveta oferece o pedido de manutenção já escrito', async () => {
+      const { rafael, geladeira } = await naTerceiraVez();
       const gaveta = await rafael.gaveta(geladeira);
-      expect(gaveta.conserto).toMatchObject({ titulo: 'A terceira vez', pedido: { titulo: 'Geladeira dos molhos: fora da faixa', equipamentoRef: 'Geladeira dos molhos' } });
+      expect(gaveta.conserto).toMatchObject({
+        titulo: 'A terceira vez',
+        texto: 'Conferir não resolveu. Chame quem conserta.',
+        aberto: null,
+        pedido: { titulo: 'Geladeira dos molhos: fora da faixa', equipamentoRef: 'Geladeira dos molhos' },
+      });
       expect(gaveta.conserto?.pedido.descricao).toContain('Saiu da faixa 3 vezes neste mês.');
       expect(gaveta.antes.map((a) => a.grau)).toEqual(['9,1 °C', '9,1 °C']);
+    });
+
+    const pedidosDeManutencao = () => new PedidoManutencaoService(c.db, { emit: () => true } as any, { registrar: async () => undefined } as any);
+
+    it('com um pedido de conserto aberto para ele, a gaveta diz desde quando em vez de oferecer outro', async () => {
+      const { t, loja, rafael, geladeira } = await naTerceiraVez();
+      const manutencao = pedidosDeManutencao();
+      const noDia = (id: string, quando: string) => c.q(`update pedido_manutencao set created_at = $2::timestamptz where id = $1`, [id, quando]);
+      const conserto = async () => (await rafael.gaveta(geladeira)).conserto;
+      const pedido = (await conserto())!.pedido;
+      const passar = (id: string, status: string) => manutencao.mudarStatus(t, rafael.u.colaboradorId!, 'gerente', id, status);
+
+      // O pedido nasce do que a gaveta escreveu. Na empresa de uma loja só, ele nasce sem a loja.
+      const deAntes = await manutencao.criar(t, rafael.u.colaboradorId, pedido, null);
+      await noDia(deAntes.id, '2026-12-23T17:00:00Z');
+      const deHoje = await manutencao.criar(t, rafael.u.colaboradorId, pedido, loja);
+      await noDia(deHoje.id, '2027-01-19T13:20:00Z');
+      expect(await conserto()).toMatchObject({ texto: 'Conferir não resolveu.', aberto: 'Já há um pedido aberto desde 23/12/2026', pedido });
+      // O que está em andamento, ou pronto só em parte, continua aberto; o cancelado e o concluído, não.
+      await passar(deAntes.id, 'concluido_parcial');
+      expect((await conserto())?.aberto).toBe('Já há um pedido aberto desde 23/12/2026');
+      await passar(deAntes.id, 'cancelado');
+      expect((await conserto())?.aberto).toBe('Já há um pedido aberto desde hoje, às 10:20');
+      await noDia(deHoje.id, '2027-01-16T02:30:00Z'); // 23:30 do dia 15, na hora da loja
+      expect((await conserto())?.aberto).toBe('Já há um pedido aberto desde 15/01');
+      await passar(deHoje.id, 'concluido');
+      expect(await conserto()).toMatchObject({ aberto: null, texto: 'Conferir não resolveu. Chame quem conserta.' });
+
+      // O de outro equipamento, o excluído, o de outra loja e o que não diz a loja (já com duas) não são deste.
+      await manutencao.criar(t, rafael.u.colaboradorId, { ...pedido, equipamentoRef: 'Freezer da batata' }, loja);
+      const excluido = await manutencao.criar(t, rafael.u.colaboradorId, pedido, loja);
+      await manutencao.excluir(t, rafael.u.colaboradorId!, 'gerente', excluido.id, 'Aberto em dobro');
+      const [norte] = await c.q(`insert into unidade (tenant_id, nome) values ($1, 'Loja Norte') returning id`, [t]);
+      await manutencao.criar(t, rafael.u.colaboradorId, pedido, norte.id);
+      await manutencao.criar(t, rafael.u.colaboradorId, pedido, null);
+      expect((await conserto())?.aberto).toBeNull();
+    });
+
+    it('sem conseguir ler os pedidos de manutenção, a gaveta abre e continua oferecendo o conserto', async () => {
+      const { t, loja, rafael, geladeira } = await naTerceiraVez();
+      await pedidosDeManutencao().criar(t, rafael.u.colaboradorId, (await rafael.gaveta(geladeira)).conserto!.pedido, loja);
+      expect((await rafael.gaveta(geladeira)).conserto?.aberto).toContain('Já há um pedido aberto');
+      const semResposta = await c.semLer('pedido_manutencao', () => rafael.gaveta(geladeira));
+      expect(semResposta.conserto).toMatchObject({ titulo: 'A terceira vez', texto: 'Conferir não resolveu. Chame quem conserta.', aberto: null });
     });
 
     describe('o que ficou guardado no aparelho sem conexão', () => {

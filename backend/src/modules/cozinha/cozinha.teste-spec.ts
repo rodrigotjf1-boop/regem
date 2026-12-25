@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { HttpException, StreamableFile } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { Pool } from 'pg';
 import type { AuthUser } from '../../auth/auth-user';
 import * as schema from '../../db/schema';
@@ -53,12 +54,16 @@ export async function abrirACozinha(url: string) {
       if (!['23505', '42P07'].includes(e?.code)) throw e; // outra spec criou no mesmo instante
     });
   let consultas = 0;
+  let caida: string | null = null;
+  const dialeto = new PgDialect();
   const cru: any = drizzle(pool, { schema });
   const db = new Proxy(cru, {
     get(alvo: any, nome) {
       if (nome !== 'execute') return alvo[nome];
       return (...a: any[]) => {
         consultas++;
+        if (caida && dialeto.sqlToQuery(a[0].getSQL()).sql.includes(caida))
+          return Promise.reject(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }));
         return alvo.execute(...a);
       };
     },
@@ -261,6 +266,15 @@ export async function abrirACozinha(url: string) {
       consultas = 0;
       await pedido();
       return consultas;
+    },
+    /** Enquanto o pedido corre, a consulta que toca nesta tabela cai (as de dentro de uma transação, não). */
+    semLer: async <T>(tabela: string, pedido: () => Promise<T>): Promise<T> => {
+      caida = tabela;
+      try {
+        return await pedido();
+      } finally {
+        caida = null;
+      }
     },
     fechar: async () => {
       relogio.mockRestore();

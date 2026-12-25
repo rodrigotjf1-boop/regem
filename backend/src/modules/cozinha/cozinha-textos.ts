@@ -52,6 +52,13 @@ export function quandoDito(em: number, agora: number, relogio: RelogioDaLoja): s
   return `${diaDito(dia, hoje)}, ${hora}`;
 }
 
+/** "Já há um pedido aberto desde 23/12": no lugar de oferecer outro pedido de conserto. */
+export function textoDoPedidoAberto(desde: number, agora: number, relogio: RelogioDaLoja): string {
+  const [dia, hoje] = [relogio.dia(desde), relogio.dia(agora)];
+  const quando = dia === hoje ? `hoje, às ${relogio.hora(desde)}` : dia.slice(0, 4) === hoje.slice(0, 4) ? diaCurto(dia) : diaInteiro(dia);
+  return `Já há um pedido aberto desde ${quando}`;
+}
+
 const ORDINAIS = ['', 'primeira', 'segunda', 'terceira', 'quarta', 'quinta', 'sexta', 'sétima', 'oitava', 'nona', 'décima'];
 /** "terceira" (vez no mês); depois da décima, "11ª". */
 export const vezDita = (n: number): string => ORDINAIS[n] ?? `${n}ª`;

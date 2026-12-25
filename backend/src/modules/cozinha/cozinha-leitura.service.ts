@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
@@ -14,6 +14,7 @@ import {
   lerMeses,
   lerOleo,
   lerOleoDoPeriodo,
+  lerPedidoAberto,
   lerRetrato,
   type RetratoDaCozinha,
 } from './cozinha-dados';
@@ -22,6 +23,7 @@ import {
   amostraNaPlanilha,
   amostraNaTela,
   avisoDaRotina,
+  comPedidoAberto,
   type EquipamentoComEstado,
   equipamentoNaTela,
   emOrdemDeAtencao,
@@ -73,6 +75,8 @@ export const podeCorrigir = (u: Pick<AuthUser, 'categoria' | 'colaboradorId'>) =
  */
 @Injectable()
 export class CozinhaLeituraService {
+  private readonly log = new Logger(CozinhaLeituraService.name);
+
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
   /** Checklist & registros › Cozinha, uma loja por vez. Com a rotina desligada, só a planilha do que já foi medido. */
@@ -139,8 +143,11 @@ export class CozinhaLeituraService {
     const e = r.equipamentos.find((x) => x.id === id);
     if (!e) throw naoAcheiOEquipamento();
     const decisoes = await lerDecisoes(this.db, u.tenantId, loja.id, r.de, sql`and d.aparelho_id = ${id}::uuid`);
+    const gaveta = gavetaDoEquipamento(e, r, decisoes, podeCorrigir(u));
+    const desde = gaveta.conserto && (await this.pedidoAberto(u.tenantId, loja.id, e.nome));
     return {
-      ...gavetaDoEquipamento(e, r, decisoes, podeCorrigir(u)),
+      ...gaveta,
+      conserto: gaveta.conserto && desde ? comPedidoAberto(gaveta.conserto, desde, r) : gaveta.conserto,
       agora,
       fuso: r.relogio.fuso,
       ligada: r.ajustes.ligada,
@@ -148,6 +155,17 @@ export class CozinhaLeituraService {
       podeMudar: podeMudar(u),
       deNovoMinutos: r.ajustes.deNovoMinutos,
     };
+  }
+
+  /** O conserto já foi pedido? A leitura que falha não tira o botão da gaveta, nem a derruba. */
+  private async pedidoAberto(tenantId: string, lojaId: string, nome: string): Promise<number | null> {
+    try {
+      return await lerPedidoAberto(this.db, tenantId, lojaId, nome);
+    } catch (e) {
+      const causa: any = (e as any)?.cause ?? e;
+      this.log.warn(`gaveta da cozinha: não li os pedidos de manutenção (${causa?.code ?? causa?.name})`);
+      return null;
+    }
   }
 
   /**

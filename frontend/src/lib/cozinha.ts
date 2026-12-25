@@ -69,7 +69,7 @@ export interface GavetaDoEquipamento {
   topo: { tom: Tom; titulo: string; texto: string | null };
   conferir: readonly string[];
   comida: (Comida & { medidaId: string; feito: string | null }) | null;
-  conserto: { titulo: string; texto: string; pedido: { titulo: string; descricao: string; equipamentoRef: string } } | null;
+  conserto: { titulo: string; texto: string; aberto: string | null; pedido: { titulo: string; descricao: string; equipamentoRef: string } } | null;
   hoje: LinhaDeHoje[];
   antes: { id: string; quando: string; grau: string; texto: string }[];
   regra: TextoComFonte & { vem: string | null };
@@ -565,9 +565,13 @@ export const dosCampos = (versao: string, v: Readonly<Record<string, unknown>>):
   oleoInsumoId: v.oleoInsumoId ? String(v.oleoInsumoId) : null,
   amostra: v.amostra === true,
 });
-/** Chegou leitura nova com alteração na tela: o que a pessoa mexeu fica, e o resto passa a ser o de agora. */
+/** Chegou leitura nova com alteração na tela, ou a resposta do que foi salvo: o que a pessoa mexeu fica, e o resto passa a ser o de agora. */
 export const juntarCampos = <T extends Readonly<Record<string, unknown>>>(naTela: T, antes: T, agora: T): T =>
   Object.fromEntries(Object.keys(agora).map((k) => [k, naTela[k] === antes[k] ? agora[k] : naTela[k]])) as T;
+
+/** O nome do que foi escolhido no cadastro: o que a pessoa acabou de escolher vem antes do que já estava gravado. Nunca em branco. */
+export const nomeDoEscolhido = (id: string, escolhidos: readonly Nomeado[], gravados: readonly Nomeado[], semNome: string): string =>
+  [...escolhidos].reverse().concat(gravados).find((x) => x.id === id && x.nome)?.nome ?? semNome;
 
 /** "10:00, 15:00 e 20:00". */
 export const horasDitas = (horas: readonly string[]): string => (horas.length < 2 ? (horas[0] ?? '') : `${horas.slice(0, -1).join(', ')} e ${horas[horas.length - 1]}`);

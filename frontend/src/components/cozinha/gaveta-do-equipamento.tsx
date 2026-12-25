@@ -113,7 +113,7 @@ function Conteudo({ d, onde, aoMudar, aoCorrigir, aoVerFoto }: { d: EquipamentoA
       )}
       {d.conserto && (
         <Secao titulo={d.conserto.titulo}>
-          <Conserto conserto={d.conserto} lojaId={onde.loja.id} />
+          <Conserto conserto={d.conserto} lojaId={onde.loja.id} aoMudar={aoMudar} />
         </Secao>
       )}
       <Secao titulo="Hoje">
@@ -180,8 +180,8 @@ function Linha({ x, aoCorrigir, aoVerFoto }: { x: LinhaDeHoje; aoCorrigir: (l: L
   );
 }
 
-/** O pedido nasce em Tarefas › Pedidos de manutenção, com as medidas escritas, na loja do equipamento. */
-function Conserto({ conserto, lojaId }: { conserto: NonNullable<EquipamentoAberto['conserto']>; lojaId: string }) {
+/** O pedido nasce em Tarefas › Pedidos de manutenção, com as medidas escritas, na loja do equipamento. Se já há um aberto, não se oferece outro. */
+function Conserto({ conserto, lojaId, aoMudar }: { conserto: NonNullable<EquipamentoAberto['conserto']>; lojaId: string; aoMudar: () => void }) {
   const [estado, setEstado] = useState<'parado' | 'abrindo' | 'aberto' | 'duvida'>('parado');
   const [erro, setErro] = useState('');
   async function abrir() {
@@ -191,16 +191,27 @@ function Conserto({ conserto, lojaId }: { conserto: NonNullable<EquipamentoAbert
       await abrirConserto(lojaId, conserto.pedido);
       setEstado('aberto');
     } catch (e) {
-      // Este pedido não tem chave de repetição: sem resposta, ele pode ter entrado. A pessoa confere antes de abrir outro.
+      // Este pedido não tem chave de repetição: sem resposta, ele pode ter entrado. A gaveta relê, e só a pessoa abre outro.
       const semSaber = e instanceof ApiError && e.status === 0;
       setEstado(semSaber ? 'duvida' : 'parado');
-      if (!semSaber) setErro(handleApiError(e, 'Não consegui abrir o pedido agora. Tente de novo.'));
+      if (semSaber) aoMudar();
+      else setErro(handleApiError(e, 'Não consegui abrir o pedido agora. Tente de novo.'));
     }
   }
+  const acompanha = temPermissao('manutencao');
+  if (conserto.aberto && estado !== 'aberto')
+    return (
+      <div className="space-y-2 text-sm">
+        <p className="break-words">{conserto.texto}</p>
+        <Faixa tom="info" aoVivo={estado === 'duvida'} titulo={conserto.aberto}>
+          {acompanha && 'Acompanhe em Tarefas › Pedidos de manutenção.'}
+        </Faixa>
+      </div>
+    );
   return (
     <div className="space-y-2 text-sm">
       <p className="break-words">{conserto.texto}</p>
-      {temPermissao('manutencao') && (estado === 'parado' || estado === 'abrindo') && (
+      {acompanha && (estado === 'parado' || estado === 'abrindo') && (
         <Button type="button" variant="outline" className={BOTAO_DO_PE} disabled={estado === 'abrindo'} onClick={() => void abrir()}>
           {estado === 'abrindo' ? 'Um instante…' : 'Abrir pedido de manutenção'}
         </Button>

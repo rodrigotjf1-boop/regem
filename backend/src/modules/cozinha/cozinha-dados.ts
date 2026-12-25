@@ -278,6 +278,26 @@ export async function lerDecisoes(ex: Executor, tenantId: string, lojaId: string
   }));
 }
 
+/**
+ * Desde quando há um pedido de manutenção aberto para este equipamento (o mais antigo), ou nulo. O que liga um ao outro é o nome, como a gaveta
+ * o escreve no pedido. A loja é a mesma da lista de Tarefas › Pedidos de manutenção: na empresa de uma loja só, o pedido nasce sem ela.
+ */
+export async function lerPedidoAberto(ex: Executor, tenantId: string, lojaId: string, nome: string): Promise<number | null> {
+  const [l] = linhas(
+    await ex.execute(sql`
+      select ${emMs(sql`p.created_at`)} as desde
+        from pedido_manutencao p
+       where p.tenant_id = ${tenantId}::uuid and p.deleted_at is null and p.status not in ('concluido', 'cancelado')
+         and lower(btrim(p.equipamento_ref)) = lower(btrim(${nome}::text))
+         and (p.unidade_id = ${lojaId}::uuid
+              or (p.unidade_id is null
+                  and not exists (select 1 from unidade u where u.tenant_id = ${tenantId}::uuid and u.id <> ${lojaId}::uuid and u.deleted_at is null)))
+       order by p.created_at, p.id
+       limit 1`),
+  );
+  return l ? Number(l.desde) : null;
+}
+
 // ───────────────────────────────────────────── quando a loja abre ─────────────────────────────
 
 /** O horário da semana no cadastro da loja: o da entrega e o da retirada (que só é outro com "horário único" desligado). */

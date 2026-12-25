@@ -50,6 +50,7 @@ import {
   textoDaSituacao,
   textoDaVez,
   textoDeGuardar,
+  textoDoPedidoAberto,
   textoDoServico,
   type TextoComFonte,
   TIPOS_DO_OLEO,
@@ -207,8 +208,8 @@ export interface GavetaDoEquipamento {
   conferir: readonly string[];
   /** Só fora da faixa: a comida que estava dentro (SA-6). */
   comida: { medidaId: string; regra: TextoComFonte; quemDecide: string; destinos: { id: string; nome: string }[]; feito: string | null } | null;
-  /** Da terceira vez no mês em diante: chamar quem conserta, com o texto do pedido já pronto. */
-  conserto: { titulo: string; texto: string; pedido: { titulo: string; descricao: string; equipamentoRef: string } } | null;
+  /** Da terceira vez no mês em diante: chamar quem conserta, com o texto do pedido já pronto. `aberto`: o que já foi pedido, e desde quando. */
+  conserto: { titulo: string; texto: string; aberto: string | null; pedido: { titulo: string; descricao: string; equipamentoRef: string } } | null;
   hoje: LinhaDeHoje[];
   antes: { id: string; quando: string; grau: string; texto: string }[];
   regra: TextoComFonte & { vem: string | null };
@@ -319,6 +320,7 @@ export function gavetaDoEquipamento(e: EquipamentoDaLoja, r: RetratoDaCozinha, d
         ? {
             titulo: `A ${vezDita(doMes.length)} vez`,
             texto: 'Conferir não resolveu. Chame quem conserta.',
+            aberto: null,
             pedido: {
               titulo: `${e.nome}: fora da faixa`,
               descricao: [
@@ -339,6 +341,13 @@ export function gavetaDoEquipamento(e: EquipamentoDaLoja, r: RetratoDaCozinha, d
     regra: { ...textoDaRegra(e.tipo, r.uf, r.hoje), vem: textoDaRegraQueVem(e.tipo, r.uf, r.hoje) },
   };
 }
+
+/** Alguém já pediu o conserto: a gaveta diz desde quando, no lugar do botão. */
+export const comPedidoAberto = (conserto: NonNullable<GavetaDoEquipamento['conserto']>, desde: number, r: Pick<RetratoDaCozinha, 'agora' | 'relogio'>): GavetaDoEquipamento['conserto'] => ({
+  ...conserto,
+  texto: 'Conferir não resolveu.',
+  aberto: textoDoPedidoAberto(desde, r.agora, r.relogio),
+});
 
 // ───────────────────────────────────────────── o que está na cozinha agora ─────────────────────────
 

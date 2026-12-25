@@ -622,6 +622,18 @@ export const getUnidadeFixa = () => globalThis.lojaFixa ?? null;`,
   const juntos = c.juntarCampos({ ...deAntes, guardarDias: '365' }, deAntes, c.nosCampos({ ...ajustes, ligada: true, guardarDias: 1825 }));
   assert.equal(juntos.guardarDias, '365', 'o que a pessoa mexeu fica');
   assert.equal(juntos.ligada, true, 'o que ela não mexeu é o de agora');
+  // O que a pessoa mexe enquanto salva não some com a resposta: fica na tela, como alteração, e é só isso que vai no salvar seguinte.
+  const enviados = { ...deAntes, guardarDias: '365', horasFrio: '["11:00"]' };
+  const respondido = { ...c.dosCampos('8', enviados), deNovoMinutos: 60 };
+  const naVolta = c.juntarCampos({ ...enviados, horasFrio: '["12:00"]', ligada: true }, enviados, c.nosCampos(respondido));
+  assert.deepEqual(c.corpoDosAjustes('l1', respondido, c.dosCampos('8', naVolta)), { versao: '8', lojaId: 'l1', ligada: true, horasFrio: ['12:00'] });
+  assert.deepEqual([naVolta.guardarDias, naVolta.deNovoMinutos], ['365', '60'], 'o que foi salvo, e o que mudou no servidor');
+  // Escolher de novo o mesmo óleo não apaga o nome dele.
+  const [soja, algodao] = [{ id: 'i1', nome: 'Óleo de soja' }, { id: 'i2', nome: 'Óleo de algodão' }];
+  assert.equal(c.nomeDoEscolhido('i1', [], [soja], 'saiu'), 'Óleo de soja');
+  assert.equal(c.nomeDoEscolhido('i1', [{ id: 'i1', nome: '' }], [soja], 'saiu'), 'Óleo de soja', 'o que veio sem nome não vale');
+  assert.equal(c.nomeDoEscolhido('i2', [soja, algodao], [soja], 'saiu'), 'Óleo de algodão');
+  assert.equal(c.nomeDoEscolhido('i3', [soja, algodao], [soja], 'saiu'), 'saiu');
   assert.equal(c.horasDitas(['10:00', '15:00', '20:00']), '10:00, 15:00 e 20:00');
   assert.equal(c.horasDitas(['10:00']), '10:00');
   assert.deepEqual(c.corpoDosAjustes('l1', { ...ajustes, frioMax: 4 }, ajustes), { versao: '7', lojaId: 'l1', frioMax: null }, 'voltar ao da regra é nulo, e vai');

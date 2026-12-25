@@ -21,6 +21,7 @@ import {
   juntarCampos,
   lerLista,
   mesmasHoras,
+  nomeDoEscolhido,
   nosCampos,
   problemaDasHoras,
   type AjustesNaTela,
@@ -237,7 +238,8 @@ function Rotina({ d, aoMudar, aoReler, aoMudarPendentes }: { d: AjustesNaTela; a
   const problema = problemaDasHoras(horas, mexeuNasHoras || vaiLigar ? opcoes.minimoDeVezes : null);
   const temEquipamento = d.equipamentos.some((e) => e.emUso);
   const daGeladeira = opcoes.geladeira.find((o) => (o.valor === null ? '' : String(o.valor)) === valores.frioMax);
-  const nomeDo = (id: string) => [...escolhidos, ...d.oleo.produtos].find((x) => x.id === id)?.nome ?? 'Produto fora do cardápio';
+  const nomeDo = (id: string) => nomeDoEscolhido(id, escolhidos, d.oleo.produtos, 'Produto fora do cardápio');
+  const nomeDoOleo = (id: string) => nomeDoEscolhido(id, escolhidos, d.oleo.insumo ? [d.oleo.insumo] : [], 'O óleo escolhido saiu do estoque');
   const mudar = (chave: string, valor: Valores[string]) => {
     setErro('');
     setValores((v) => ({ ...v, [chave]: valor }));
@@ -357,7 +359,7 @@ function Rotina({ d, aoMudar, aoReler, aoMudarPendentes }: { d: AjustesNaTela; a
           desenhar: (v) => (
             <div className="flex flex-wrap items-center gap-2">
               <span className="min-w-0 flex-1 basis-40 break-words text-sm font-semibold">
-                {v ? ([...escolhidos].reverse().find((x) => x.id === v)?.nome ?? d.oleo.insumo?.nome ?? 'O óleo escolhido saiu do estoque') : 'Nenhum: a troca não mexe no estoque'}
+                {v ? nomeDoOleo(String(v)) : 'Nenhum: a troca não mexe no estoque'}
               </span>
               <Button type="button" variant="outline" size="sm" aria-label={v ? 'Trocar o óleo do estoque' : 'Escolher o óleo do estoque'} onClick={() => setEscolhendo('insumo')}>
                 {v ? 'Trocar' : 'Escolher'}
@@ -415,16 +417,19 @@ function Rotina({ d, aoMudar, aoReler, aoMudarPendentes }: { d: AjustesNaTela; a
     if (salvando || problema) return;
     const corpo = corpoDosAjustes(d.loja.id, ajustes, dosCampos(ajustes.versao, valores));
     if (!corpo) return descartar();
+    const [enviados, comOutrasHoras, foco] = [valores, outrasHoras, document.activeElement];
     setSalvando(true);
     setErro('');
     try {
       const novo = await apiCozinha.mudarAjustes(corpo);
-      antes.current = nosCampos(novo.ajustes);
-      setValores(antes.current);
-      setOutrasHoras(false);
+      // O que a pessoa mexeu enquanto salvava continua na tela, como alteração ainda não salva.
+      const gravado = nosCampos(novo.ajustes);
+      antes.current = gravado;
+      setValores((v) => juntarCampos(v, enviados, gravado));
+      setOutrasHoras((o) => (o === comOutrasHoras ? false : o));
       aoMudar(novo);
       toast.success(corpo.ligada === true ? 'Rotina ligada. As medidas aparecem em Checklist & registros › Cozinha.' : 'Ajustes salvos.', 7000);
-      noTitulo();
+      if (document.activeElement === foco || document.activeElement === document.body) noTitulo();
     } catch (e) {
       const mudaram = e instanceof ApiError && e.code === 'AJUSTES_MUDARAM';
       setErro(mudaram ? 'alguém mudou os ajustes enquanto você estava aqui. O que você mexeu continua na tela: confira e salve de novo.' : handleApiError(e, 'tente de novo.'));
@@ -474,7 +479,7 @@ function Rotina({ d, aoMudar, aoReler, aoMudarPendentes }: { d: AjustesNaTela; a
           titulo="O óleo no estoque"
           rotulo="Insumo"
           lojaId={d.loja.id}
-          marcados={valores.oleoInsumoId ? [{ id: String(valores.oleoInsumoId), nome: '' }] : []}
+          marcados={valores.oleoInsumoId ? [{ id: String(valores.oleoInsumoId), nome: nomeDoOleo(String(valores.oleoInsumoId)) }] : []}
           aoFechar={() => setEscolhendo(null)}
           aoEscolher={([x]) => {
             setEscolhidos((e) => [...e, x]);
