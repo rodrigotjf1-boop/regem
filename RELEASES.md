@@ -22,6 +22,19 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **O dia especial na loja com um horário para o delivery e outro para a retirada (25/12; sem migration; ERR-1980 e ERR-1981) —
+  depois do `.exe` 1.30.23; vale na nuvem com o deploy do merge.** Delivery › Configurações › Horários mostra o normal dos dois, avisa o
+  que o "outro horário" tira de cada um e marca na lista o dia já salvo que "encurta a retirada". No cardápio e no atendente, que são
+  sempre da nuvem, o dia especial só da entrega deixa de sair como "Fechado hoje". Só `backend/` e `frontend/`. **O `.zip`
+  acrescenta** a mesma tela no servidor da loja; até lá, a dele diz só o normal do delivery. Sem `.exe`, sem APK.
+
+- **O app do entregador sem as opções trabalhistas, e o km das saídas só com a Contratação ligada (25/12; sem migration; ERR-1976) —
+  depois do `.exe` 1.30.23; o km vale na nuvem com o deploy do merge. NÃO pede `.zip` nem `.exe`.** Decisão do dono: o recurso
+  ainda não foi liberado para uso. A tela do MEI prestador fica fora do app gerado (`app-entregador/lib/recursos.dart`), no
+  Android e no iPhone. **O `.aab` 0.1.0+23 que está na Play é de 12/12, antes dessa tela: já não a tem e pode seguir.** O próximo
+  `.aab` (0.1.0+24) passa pelo `ci/sem-opcoes-trabalhistas.sh` antes de ir à Play. A rotina do km e a tela Delivery › Entregadores só
+  existem na nuvem.
+
 - **O pedido do cardápio digital com um número só, o do Regem (25/12; sem migration) — depois do `.exe` 1.30.23; vale na nuvem com o
   deploy do merge.** O número que o cliente recebe na página do pedido e no WhatsApp passa a ser o do papel, do KDS e do Painel (antes o
   cardápio dava outro: "252" para o pedido 46). No Painel do Delivery, a coluna "Cód. ext." e a prévia mostram só o código do pedido que
@@ -624,15 +637,17 @@
   `@cloud-only` e estão no `SO_NUVEM` (`contratacao_ajuste`, `admissao`, `conta_do_dia`), e o `ContaDoDiaModule` não sobe no
   servidor da loja (`edge-manifest.ts`). Vale com o deploy do merge.
 - **Contratação, frente 5: o entregador intermitente e o MEI prestador (20/12; mig 596 nos dois lados e mig 594 só nuvem) —
-  depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe` e o `.aab` novo do entregador.** A 596 põe
+  depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe` (o `.aab` novo do entregador, não mais: desde
+  25/12 a tela do MEI fica fora do app).** A 596 põe
   o valor `mei` no vínculo (desce à loja); como o intermitente, o MEI só é gravado com todos os servidores de loja da empresa na
   1.30.22. As seis tabelas da 594 (`entregador_cadastro`, `entregador_substituto`, `entregador_documento`, `entregador_km`,
   `entregador_oferta`, `entregador_nfse`) são `@cloud-only` e entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21 — por isso
   o `.exe`). No servidor da loja mudam a Escala, o ponto (o MEI fica fora dos dois) e o despacho (o pedido é oferecido ao MEI pela
   nuvem; sem internet, a tela diz). **No app do entregador:** "Disponível para pedidos", o pedido oferecido com "Aceitar" e
-  "Recusar", e o substituto (versão 0.1.0+24). O app antigo continua funcionando para quem não é MEI; o MEI precisa do novo. Na
-  "Segurança dos dados" da Play entra o nome de quem o MEI indica. Sem efeito até alguém ser cadastrado como MEI ou intermitente,
-  menos o km: no app novo ele é medido também para o entregador CLT e o horista. **Vale já no deploy, para todos:** o relatório por entregador sai em ordem alfabética, com "Dias com entrega", e o
+  "Recusar", e o substituto (versão 0.1.0+24) — **fora do app gerado desde 25/12, por decisão do dono** (a entrada do topo): enquanto
+  for assim, não cadastrar entregador como MEI. Quando voltar, na "Segurança dos dados" da Play entra o nome de quem o MEI indica.
+  Sem efeito até alguém ser cadastrado como MEI ou intermitente, menos o km, que mede também o entregador CLT e o horista (desde
+  25/12, só com a Contratação ligada na loja). **Vale já no deploy, para todos:** o relatório por entregador sai em ordem alfabética, com "Dias com entrega", e o
   perfil de pagamento só se grava para pessoa da própria empresa (ERR-1837).
 - **Contratação, frente 3: o turno oferecido aos intermitentes e a convocação (19/12; mig 589 nos dois lados e mig 590 só
   nuvem) — depois do `.exe` 1.30.21; vale na nuvem com o deploy do merge; PEDE `.zip` + `.exe`.** A 589 cria a

@@ -758,7 +758,7 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     let menu: any = await cardapio.menu(l.token);
     expect(menu.abertaAgora).toBe(false);
     expect(menu.abertoPorTipo).toEqual({ entrega: false, retirada: false, local: false });
-    expect(menu.diasEspeciais.hoje).toEqual({ nome: 'Natal de teste', funcionamento: 'fechada', abre: null, fecha: null });
+    expect(menu.diasEspeciais.hoje).toEqual({ nome: 'Natal de teste', funcionamento: 'fechada', abre: null, fecha: null, conjunto: 'todos' });
     expect(menu.diasEspeciais.proximos.map((p: any) => p.nome)).toEqual(['Natal de teste']);
     // o robô recusa a retirada pela mesma regra (a recusa traz o pedido como está)
     await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'Coca lata', quantidade: 1 });
@@ -775,11 +775,21 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     menu = await cardapio.menu(l.token);
     expect(menu.abertoPorTipo.retirada).toBe(true);
     expect(menu.fechaAs).toEqual({ entrega: '23:59', retirada: '23:59' });
+    // só a entrega fechada (ERR-1981): a retirada segue aberta, e o cardápio diz a que horário o dia vale
+    await dias.editar(quem, criado.id, { funcionamento: 'fechada', conjunto: 'entrega' });
+    menu = await cardapio.menu(l.token);
+    expect(menu.tipos).toMatchObject({ delivery: true, retirada: true });
+    expect(menu.abertoPorTipo).toMatchObject({ entrega: false, retirada: true });
+    expect(menu.diasEspeciais.hoje).toEqual({ nome: 'Natal de teste', funcionamento: 'fechada', abre: null, fecha: null, conjunto: 'entrega' });
+    // a mesma loja sem retirada: o dia da entrega é o da loja toda
+    await q(`update cardapio_config set tipo_retirada = false, tipo_local = false where tenant_id = $1`, [l.t]);
+    expect(((await cardapio.menu(l.token)) as any).diasEspeciais.hoje).toMatchObject({ conjunto: 'todos' });
+    await q(`update cardapio_config set tipo_retirada = true where tenant_id = $1`, [l.t]);
     await dias.excluir(quem, criado.id);
     expect(((await cardapio.menu(l.token)) as any).diasEspeciais).toEqual({ hoje: null, aviso: null, proximos: [] });
     expect((await robo.definirEntrega(c, { tipo: 'retirada' })) as any).toMatchObject({ ok: true });
     const acoes = (await q(`select acao from audit_log where tenant_id = $1 and entidade_tipo = 'horario_especial' order by seq`, [l.t])).map((x: any) => x.acao);
-    expect(acoes).toEqual(['dia_especial_criado', 'dia_especial_alterado', 'dia_especial_excluido']);
+    expect(acoes).toEqual(['dia_especial_criado', 'dia_especial_alterado', 'dia_especial_alterado', 'dia_especial_excluido']);
   });
 
   // H2b: o Mister (C4) muda o dia especial mandando só o que muda — o serviço mantém o resto (V16): o período, a pausa, o
@@ -835,6 +845,10 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
       `${d20} Feriado longe de teste escala`,
     ]);
     expect(daLoja(r)[temCalendario ? 1 : 0]).toMatchObject({ normal: 'o dia inteiro' }); // a loja de teste não tem horário da semana
+    // um horário para o delivery e outro para a retirada (ERR-1980): a pergunta diz os dois
+    const todoDia = (abre: string, fecha: string) => JSON.stringify([0, 1, 2, 3, 4, 5, 6].map((d) => ({ dia: d, abre, fecha, ativo: true })));
+    await q(`update cardapio_config set horarios = $2::jsonb, horarios_retirada = $3::jsonb, horario_unico = false where tenant_id = $1`, [l.t, todoDia('18:00', '23:00'), todoDia('18:00', '01:00')]);
+    expect(daLoja(await dias.semResposta(l.t, l.u))[temCalendario ? 1 : 0]).toMatchObject({ normal: '18:00 às 23:00 no delivery e 18:00 às 01:00 na retirada' });
     // a janela da faixa (10 dias) não traz o de 20
     r = await dias.semResposta(l.t, l.u, 10);
     expect(daLoja(r).map((f: any) => f.data)).not.toContain(d20);

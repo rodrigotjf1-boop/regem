@@ -4,11 +4,11 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
 import { AuditoriaService } from '../auditoria/auditoria.service';
-import { aberturasDoDia, agoraEmSaoPaulo, diaCurto, somarDias } from '../../common/horario-da-data';
+import { agoraEmSaoPaulo, diaCurto, somarDias } from '../../common/horario-da-data';
 import { instanteDeSaoPaulo } from '../../common/pedido-agendado';
 import { eventosDaRegra, ocorrencias } from '../perfil-cliente/calendario-regra';
 import { conferirDiaEspecial, deLinha, DIAS_A_FRENTE, type DiaEspecialConferido } from './dias-especiais';
-import { diasDoPeriodo, feriadosSemResposta, type FeriadoSugerido, type RespostaDaLoja } from './feriados-sem-resposta';
+import { diasDoPeriodo, feriadosSemResposta, normalDaSemana, type FeriadoSugerido, type RespostaDaLoja } from './feriados-sem-resposta';
 import { pausasDoDiaEspecial } from './pausa-do-dia-especial';
 import { ehServidorLocal } from '../../common/modo';
 
@@ -158,17 +158,14 @@ export class DiasEspeciaisService {
          and coalesce(data_fim, data) >= ${hoje}::date and data <= ${ate}::date
        limit 500`);
     const respostas: RespostaDaLoja[] = linhas(resp).map((x) => ({ data: x.data, dataFim: x.data_fim ?? null, feriadoChave: x.feriado_chave ?? null }));
-    // O horário da semana (o da entrega — o mesmo do "Aberta até" do cardápio): o que vale até alguém responder.
+    // O horário da semana, o do delivery e o da retirada quando são diferentes: o que vale até alguém responder.
     const cfg: any = await this.db.execute(sql`
-      select horarios from cardapio_config
+      select horarios, horarios_retirada, horario_unico from cardapio_config
        where tenant_id = ${tenantId}::uuid and unidade_id is not distinct from ${unidadeId}::uuid
        limit 1`);
-    const semana = linhas(cfg)[0]?.horarios ?? [];
-    const normalDoDia = (data: string): string | null => {
-      const ab = aberturasDoDia(semana, [], data);
-      if (ab === 'dia_inteiro') return 'o dia inteiro';
-      return ab.length ? ab.map((a) => `${a.abre} às ${a.fecha}`).join(' e ') : null;
-    };
+    const c = linhas(cfg)[0];
+    const semana = { horarios: c?.horarios, horariosRetirada: c?.horarios_retirada, horarioUnico: c?.horario_unico };
+    const normalDoDia = (data: string): string | null => normalDaSemana(semana, data);
     return { hoje, ate, fontes: { calendario }, itens: feriadosSemResposta({ hoje, ate, candidatos, respostas, normalDoDia }) };
   }
 

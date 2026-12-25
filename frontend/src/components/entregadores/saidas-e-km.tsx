@@ -7,7 +7,8 @@ import { reais } from '@/lib/api-convocacao';
 import { comASemana, horaEscrita, km, paradas, saidas } from './textos';
 
 // AS SAÍDAS DE CADA DIA E O KM (protótipo, aba "Entregadores"): o dia mais novo aberto e os outros recolhidos. O km é medido pelas
-// ruas depois da entrega; a saída sem a medida diz por quê e nunca entra como zero no total (V37).
+// ruas depois da entrega; a saída sem a medida diz por quê e nunca entra como zero no total (V37). Com a Contratação desligada na loja,
+// nada é medido: a seção diz isso e mostra só os dias que já estavam gravados.
 
 const aHora = (s: SaidaDoEntregador): string => {
   const saiu = horaEscrita(s.saiuEm);
@@ -42,11 +43,17 @@ function Dia({ d }: { d: DiaDeSaidas }) {
   );
 }
 
-export function SaidasEKm({ dias }: { dias: DiaDeSaidas[] }) {
+export function SaidasEKm({ dias, medido }: { dias: DiaDeSaidas[]; medido: boolean }) {
   const [ultimo, ...outros] = dias;
   return (
     <Secao id="saidas-e-km" titulo={ultimo ? `Saídas de ${comASemana(ultimo.data)} e o km` : 'Saídas e o km'}>
-      {ultimo ? <Dia d={ultimo} /> : <p className="m-0 break-words">Nenhuma saída medida ainda. O km entra aqui depois que a entrega termina.</p>}
+      {!medido && (
+        <p className="m-0 break-words">
+          O km das saídas não é medido agora: a Contratação está desligada nesta loja. Quem liga é o presidente, em Visão C&amp;O › Módulos do produto; vale
+          para as saídas dali em diante.
+        </p>
+      )}
+      {ultimo ? <Dia d={ultimo} /> : medido && <p className="m-0 break-words">Nenhuma saída medida ainda. O km entra aqui depois que a entrega termina.</p>}
       {outros.map((d) => (
         <details key={d.data} className="rounded-md border border-border px-3 py-2">
           <summary className="cursor-pointer rounded font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">

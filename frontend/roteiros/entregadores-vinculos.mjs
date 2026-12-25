@@ -10,6 +10,7 @@
 //  • /kds (despacho), nos dois temas: o MEI desligado, com onde oferecer.
 //  • /cadastros › Colaboradores: o vínculo "MEI" e o diálogo de quem era empregado.
 //  • /contratacao: a linha da periculosidade na conta do dia e no recibo; a pasta do motofrete nas conferências da convocação.
+//  • Com a Contratação desligada na loja: a lista e a gaveta dizem que o km não é medido, sem o último turno de antes de desligar.
 //  • Os blocos: carregando, erro, vazio e a releitura que falha (guarda a lista); as situações, a busca e o vínculo; a supervisão
 //    sem "Abrir"; a pasta (conferir, a validade que falta, trocar, tirar; vencida, só avisando e travando); o cadastro (só o que
 //    mudou); o substituto; a NFS-e (o que falta, o valor que mudou, anexar, tirar, pagar, ver a guardada); o ajuste dos
@@ -64,7 +65,7 @@ const lista = (S) => ({
           : []),
         {
           colaboradorId: DIEGO, nome: 'Diego Alves', vinculo: 'intermitente', veiculo: 'moto', veiculoInformado: true, horaDiaCentavos: S.podeEditar ? 5000 : null, periculosidadePct: 30, pasta: naLista(pastaDoDiego(S)),
-          ultimoTurno: { data: '2027-01-23', inicio: '18:00', fim: '23:00', saidas: 4, metros: 24500, pendentes: 0 }, nfse: 'nao_se_aplica',
+          kmMedido: !S.kmDesligado, ultimoTurno: S.kmDesligado ? null : { data: '2027-01-23', inicio: '18:00', fim: '23:00', saidas: 4, metros: 24500, pendentes: 0 }, nfse: 'nao_se_aplica',
         },
         {
           colaboradorId: ELIAS, nome: 'Elias Costa', vinculo: 'mei', veiculo: 'moto', veiculoInformado: true, horaDiaCentavos: null, periculosidadePct: 0, pasta: naLista(PASTA_DO_ELIAS()), ultimoTurno: null,
@@ -74,9 +75,10 @@ const lista = (S) => ({
 });
 const saida = (id, saiu, voltou, paradas, metros, motivo = null) => ({ id, saiuEm: `2027-01-${saiu}:00.000Z`, voltouEm: `2027-01-${voltou}:00.000Z`, paradas, metros, motivo });
 const diegoAberto = (S) => ({
+  kmMedido: !S.kmDesligado,
   colaboradorId: DIEGO, nome: 'Diego Alves', sexo: 'M', funcao: 'Entregador', vinculo: 'intermitente', veiculo: 'moto', veiculoInformado: true, periculosidadePct: 30, hoje: HOJE, documentosTravam: S.travam,
   horaDiaCentavos: 5000, kmCentavos: S.kmCentavos, cnpjMascarado: null, modeloDePagamento: 'so_taxas', pasta: pastaDoDiego(S), substituto: null, diasComEntrega: { mes: '2027-01', dias: ['2027-01-09', '2027-01-16', '2027-01-23'] },
-  dias: [
+  dias: S.semDias ? [] : [
     {
       data: '2027-01-23', metros: 24500, pendentes: 0, ressarcirCentavos: 2450, contaId: 'cd1',
       saidas: [saida('s1', '23T21:32', '23T21:58', 2, 6400), saida('s2', '23T22:41', '23T23:17', 3, 9100), saida('s3', '24T00:05', '24T00:24', 1, 3800), saida('s4', '24T01:20', '24T01:46', 2, 5200)],
@@ -518,6 +520,25 @@ export default async function roteiroEntregadoresVinculos({ nav, base, ok, foto,
       ok(corposDe(S, 'POST /entregador/pagamento/fechar').length === 0, `${w}: fechar o aviso não paga ninguém`);
       ok(S.corpos.length === 0, `${w}: abrir e fechar cada peça não grava nada (${S.corpos.map((c) => c.rota).join(' | ')})`);
       await fim(ctx, S, erros, `${w}: entregadores`);
+    }
+  });
+
+  // ══ 1b. Com a Contratação desligada na loja, o km não é medido: a tela diz, e o dia já gravado continua na gaveta ══════
+  await parte('km-desligado', async () => {
+    for (const w of [320, 375, 768, 1440]) {
+      const { ctx, page, erros, S } = await abrir(w, '/delivery/entregadores', { ...ENTREGADORES, inicio: { kmDesligado: true } });
+      const t = await temTexto(main(page), ['Diego Alves', 'O km das saídas não é medido: Contratação desligada', 'Fora da Escala e do ponto · aceita ou recusa cada pedido oferecido'], `km desligado ${w}: a lista diz`);
+      ok(!t.includes('Último turno') && !t.includes('Nenhuma saída medida ainda'), `km desligado ${w}: a lista não traz o último turno de antes nem promete a medida`);
+      await medirAberto(page, w, 'lista com o km desligado', 'main', 'km-desligado-lista');
+      const NAO_MEDE = 'O km das saídas não é medido agora: a Contratação está desligada nesta loja. Quem liga é o presidente, em Visão C&O › Módulos do produto; vale para as saídas dali em diante.';
+      const g = await abrirEntregador(page, 'Diego Alves');
+      await confere(page, w, g, 'gaveta com o km desligado', ['Saídas de sáb., 23/01 e o km', NAO_MEDE, 'Total do dia: 24,5 km'], 'km-desligado-gaveta');
+      await escFecha(page, w, g, main(page), 'a gaveta');
+      S.semDias = true;
+      const semDias = await abrirEntregador(page, 'Diego Alves');
+      const s = await temTexto(semDias, ['Saídas e o km', NAO_MEDE], `km desligado ${w}: sem dia gravado, a gaveta diz o mesmo`);
+      ok(!s.includes('Nenhuma saída medida ainda'), `km desligado ${w}: e não promete a medida`);
+      await fim(ctx, S, erros, `${w}: km desligado`);
     }
   });
 

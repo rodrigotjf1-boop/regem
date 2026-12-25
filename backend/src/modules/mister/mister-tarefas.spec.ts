@@ -335,7 +335,7 @@ describe('H2b · o dia especial do horário pela conversa', () => {
       LOJA,
     ) as any;
     expect([p.metodo, p.caminho]).toEqual(['POST', '/api/v1/cardapio/dias-especiais']);
-    expect(p.corpo).toEqual({ data: '2026-12-31', nome: 'Véspera de Ano-novo', funcionamento: 'horario', abre: '18:00', fecha: '21:00' });
+    expect(p.corpo).toEqual({ data: '2026-12-31', nome: 'Véspera de Ano-novo', funcionamento: 'horario', abre: '18:00', fecha: '21:00', conjunto: 'todos' });
     expect(p.corpo).not.toHaveProperty('unidadeId');
     expect(p.resumo).toContain('Como a loja fica: outro horário');
     expect(p.resumo).toContain('Fecha às: 21:00');
@@ -343,12 +343,44 @@ describe('H2b · o dia especial do horário pela conversa', () => {
     expect(pedidoDaTarefa({ rota: 'POST /api/v1/cardapio/dias-especiais', campos: { data: '2026-12-25', funcionamento: 'fechada' } }, LOJA)).toHaveProperty('erro', expect.stringContaining('Nome'));
     // A resposta ao feriado da lista leva a chave dele (sai dos "sem resposta").
     const f = pedidoDaTarefa({ rota: 'POST /api/v1/cardapio/dias-especiais', campos: { data: '2026-12-25', nome: 'Natal', funcionamento: 'fechada', feriadoChave: 'regra:feriado:natal:2026' } }, LOJA) as any;
-    expect(f.corpo).toEqual({ data: '2026-12-25', nome: 'Natal', funcionamento: 'fechada', feriadoChave: 'regra:feriado:natal:2026' });
+    expect(f.corpo).toEqual({ data: '2026-12-25', nome: 'Natal', funcionamento: 'fechada', conjunto: 'todos', feriadoChave: 'regra:feriado:natal:2026' });
+  });
+
+  // ERR-1980: o dia especial criado pela conversa valia para o delivery e a retirada, e o "Vou fazer" não dizia — na loja em que
+  // a retirada fecha mais tarde, a pessoa autorizava sem ver que o balcão fechava antes.
+  it('criar diz sempre para quem vale: sem ninguém dizer, o delivery e a retirada; dito, o que a pessoa disse', () => {
+    const rota = 'POST /api/v1/cardapio/dias-especiais';
+    const dia = { data: '2026-12-25', nome: 'Natal', funcionamento: 'horario', abre: '19:00', fecha: '23:00' };
+    for (const vazio of [{}, { conjunto: '' }, { conjunto: null }]) {
+      const p = pedidoDaTarefa({ rota, campos: { ...dia, ...vazio } }, LOJA) as any;
+      expect([vazio, p.corpo.conjunto]).toEqual([vazio, 'todos']);
+      expect(p.resumo).toContain('• Vale para: delivery e retirada');
+    }
+    const so = pedidoDaTarefa({ rota, campos: { ...dia, conjunto: 'retirada' } }, LOJA) as any;
+    expect(so.corpo.conjunto).toBe('retirada');
+    expect(so.resumo).toContain('• Vale para: só a retirada');
+    expect(so.resumo).not.toContain('delivery e retirada');
+    expect(pedidoDaTarefa({ rota, campos: { ...dia, conjunto: 'salao' } }, LOJA)).toHaveProperty('erro', expect.stringContaining('todos, entrega, retirada'));
+    // A IA sabe o que vale quando ela não manda o campo.
+    expect(camposParaAIa(TAREFAS_ABERTAS.find((t) => t.rota === rota)!).find((c) => c.nome === 'conjunto')).toEqual({
+      nome: 'conjunto',
+      tipo: 'opcao',
+      rotulo: 'Vale para',
+      opcoes: ['todos', 'entrega', 'retirada'],
+      padrao: 'todos',
+    });
+  });
+
+  it('o padrão de um campo é sempre uma das opções dele', () => {
+    const comPadrao = TAREFAS_ABERTAS.flatMap((t) => t.campos.filter((c) => c.padrao !== undefined).map((c) => ({ rota: t.rota, nome: c.nome, vale: !!c.opcoes && c.padrao! in c.opcoes })));
+    expect(comPadrao).toEqual([{ rota: 'POST /api/v1/cardapio/dias-especiais', nome: 'conjunto', vale: true }]);
   });
 
   it('mudar manda só o que muda (o serviço mantém o resto); excluir vai com o corpo vazio', () => {
     const m = pedidoDaTarefa({ rota: 'PATCH /api/v1/cardapio/dias-especiais/{id}', parametros: { id: ID }, campos: { fecha: '22:00' } }, LOJA) as any;
     expect([m.metodo, m.caminho, m.corpo]).toEqual(['PATCH', `/api/v1/cardapio/dias-especiais/${ID}`, { fecha: '22:00' }]);
+    // Sem o "vale para": mudar a hora de um dia só da retirada não pode levá-lo ao delivery (ERR-1980).
+    expect(m.resumo).not.toContain('Vale para');
     const d = pedidoDaTarefa({ rota: 'DELETE /api/v1/cardapio/dias-especiais/{id}', parametros: { id: ID } }, LOJA) as any;
     expect([d.metodo, d.caminho, d.corpo]).toEqual(['DELETE', `/api/v1/cardapio/dias-especiais/${ID}`, {}]);
   });
