@@ -740,7 +740,7 @@ export default async function roteiroLeitorDeDocumentos({ nav, base, ok, foto, l
     ok(!(await g.getByLabel('Quem abre o arquivo', { exact: true }).count()), 'o papel reservado não pergunta quem abre');
     const [listas, opcoes] = [consultas(S, LISTA).length, consultas(S, OPCOES).length];
     await botao(g, 'Guardar').click();
-    await mostra(g, ['Auto de infração: guardado', 'Se ninguém resolver, o aviso sai em 31/12/2026.'], 'guardado, com o dia do aviso');
+    await mostra(g, ['Guardado em Vencimentos: Auto de infração', 'Se ninguém resolver, o aviso sai em 31/12/2026.'], 'guardado, com o dia do aviso');
     foi(
       envios(S, GUARDAR),
       [{ unidadeId: CENTRO.id, tipo: 'auto_infracao', nome: 'Auto da cozinha', quemCuidaId: quem.id, observacao: 'Falar com o advogado', folgaDias: '8', ficha: AUTO.leitura.ficha, arquivo: 'auto.pdf' }],
@@ -859,14 +859,14 @@ export default async function roteiroLeitorDeDocumentos({ nav, base, ok, foto, l
     await pergunta().waitFor({ state: 'visible' });
     ok(!envios(S, GUARDAR).length, 'a pergunta vem antes de mandar');
     await botao(pergunta(), 'Trocar').click();
-    await mostra(g, ['Conta de luz: guardado'], 'trocada');
+    await mostra(g, ['Guardado em Vencimentos: Conta de luz'], 'trocada');
     S.recusas[GUARDAR] = [R['recusa · conta do mês']];
     await botao(g, 'Guardar outro').click();
     await escolher(page, botao(g, 'Escolher arquivo'), [pdf('luz.pdf')]);
     await botao(g, 'Guardar').click();
     await mostra(pergunta(), [R['recusa · conta do mês'].message], 'a conta que entrou no meio também pergunta');
     await botao(pergunta(), 'Manter a que está').click();
-    await mostra(g, ['Conta de luz: guardado'], 'guardada, com a de antes no histórico');
+    await mostra(g, ['Guardado em Vencimentos: Conta de luz'], 'guardada, com a de antes no histórico');
     foi(envios(S, GUARDAR).map((c) => [c.arquivo, c.trocarConta]), [['luz-repetida.pdf', 'true'], ['luz.pdf', undefined], ['luz.pdf', 'false']], 'a resposta vai em cada envio, e sem pergunta nada é dito');
     await fim(t, 'a conta do mês');
   }
@@ -929,7 +929,7 @@ export default async function roteiroLeitorDeDocumentos({ nav, base, ok, foto, l
     await mostra(datasQueSaem(g), ['05/01/2027'], 'preenchidos, a conta sai');
     ok(await ate(async () => botao(g, 'Guardar').isEnabled()), 'e dá para guardar');
     await botao(g, 'Guardar').click();
-    await mostra(g, ['Auto de infração: guardado'], 'guardado à mão');
+    await mostra(g, ['Guardado em Vencimentos: Auto de infração'], 'guardado à mão');
     const [aMao] = envios(S, GUARDAR);
     foi(
       Object.fromEntries(aMao.ficha.campos.map((c) => [c.chave, c])),
@@ -964,7 +964,7 @@ export default async function roteiroLeitorDeDocumentos({ nav, base, ok, foto, l
     await mostra(g, ['Lido: PDF, 2 páginas', '05/01/2027'], 'o papel da caixa lido');
     foi(envios(S, LER_O_MANDADO), [{ tipo: 'auto_infracao' }], 'a leitura só leva o tipo que o gerente viu');
     await botao(g, 'Guardar').click();
-    await mostra(g, ['Auto de infração: guardado'], 'guardado da caixa');
+    await mostra(g, ['Guardado em Vencimentos: Auto de infração'], 'guardado da caixa');
     foi(envios(S, GUARDAR), [{ mandadoId: R.mandados.itens[0].id, tipo: 'auto_infracao', ficha: R['mandado · lido'].leitura.ficha }], 'sem mandar a loja nem o arquivo de novo');
     await botao(g, 'Fechar').last().click();
     await mostra(main, ['A gerência mandou um papel para você'], 'a faixa conta um a menos');
