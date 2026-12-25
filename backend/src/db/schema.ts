@@ -1064,6 +1064,7 @@ export const pontoAjuste = pgTable('ponto_ajuste', {
   marcacaoId: uuid('marcacao_id'),
   minutos: integer('minutos'),
   justificativa: text('justificativa').notNull(),
+  // Ninguém grava mais aqui desde o leitor de documentos (LD-9): a foto do atestado não entra. A coluna fica pelo histórico.
   atestadoRef: text('atestado_ref'),
   autorId: uuid('autor_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -4385,5 +4386,127 @@ export const vencimentoEvento = pgTable('vencimento_evento', {
   quemNome: text('quem_nome'),
   perfil: text('perfil'),
   detalhe: jsonb('detalhe').notNull().default({}),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ===== Leitor de documentos (mig 617, @cloud-only; protótipo `mockups/regem-leitor-de-documentos.html`, 24/12/2026) =====
+// O que o Regem leu de cada papel (a ficha), as datas com a conta de cada uma, a caixa do presidente, o consumo por mês e os
+// ajustes da leitura. O arquivo que espera na caixa (bytea) só pelo SQL do serviço (`modules/vencimentos/leitor`).
+export const vencimentoFicha = pgTable('vencimento_ficha', {
+  papelId: uuid('papel_id')
+    .primaryKey()
+    .references(() => vencimentoPapel.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  familia: text('familia'),
+  versao: integer('versao').notNull(),
+  campos: jsonb('campos').notNull().default([]),
+  perguntas: jsonb('perguntas').notNull().default([]),
+  pedeConferir: boolean('pede_conferir').notNull().default(false),
+  suspeito: boolean('suspeito').notNull().default(false),
+  mandaFazer: boolean('manda_fazer').notNull().default(false),
+  paginas: integer('paginas'),
+  paginasLidas: integer('paginas_lidas').array(),
+  origem: text('origem').notNull().default('ia'),
+  aditivoDe: uuid('aditivo_de').references(() => vencimentoPapel.id, { onDelete: 'set null' }),
+  criadoPor: uuid('criado_por'),
+  criadoPorNome: text('criado_por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+  atualizadoEm: timestamp('atualizado_em', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const vencimentoData = pgTable('vencimento_data', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  papelId: uuid('papel_id')
+    .notNull()
+    .references(() => vencimentoPapel.id, { onDelete: 'cascade' }),
+  chave: text('chave').notNull(),
+  nome: text('nome').notNull(),
+  dia: date('dia').notNull(),
+  conta: text('conta'),
+  folgaDias: integer('folga_dias'),
+  decide: boolean('decide').notNull().default(false),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const vencimentoMandado = pgTable('vencimento_mandado', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  tipo: text('tipo'),
+  arquivoNome: text('arquivo_nome'),
+  arquivoMime: text('arquivo_mime'),
+  arquivoBytes: integer('arquivo_bytes'),
+  arquivoSha256: text('arquivo_sha256').notNull(),
+  situacao: text('situacao').notNull().default('esperando'),
+  papelId: uuid('papel_id').references(() => vencimentoPapel.id, { onDelete: 'set null' }),
+  porOnde: text('por_onde').notNull().default('web'),
+  mandadoPor: uuid('mandado_por'),
+  mandadoPorNome: text('mandado_por_nome'),
+  resolvidoEm: timestamp('resolvido_em', { withTimezone: true }),
+  resolvidoPor: uuid('resolvido_por'),
+  resolvidoPorNome: text('resolvido_por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const vencimentoConsumo = pgTable('vencimento_consumo', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  tipo: text('tipo').notNull(),
+  mes: date('mes').notNull(),
+  dias: integer('dias').notNull(),
+  leituraDe: date('leitura_de'),
+  leituraAte: date('leitura_ate'),
+  consumo: numeric('consumo', { precision: 14, scale: 3 }).notNull(),
+  medida: text('medida').notNull(),
+  valor: numeric('valor', { precision: 12, scale: 2 }),
+  papelId: uuid('papel_id').references(() => vencimentoPapel.id, { onDelete: 'set null' }),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+  atualizadoEm: timestamp('atualizado_em', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const vencimentoLeituraAjuste = pgTable('vencimento_leitura_ajuste', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  lerInteiro: boolean('ler_inteiro').notNull().default(true),
+  precoAcima: integer('preco_acima').notNull().default(10),
+  avisoAluguelMeses: integer('aviso_aluguel_meses').notNull().default(18),
+  avisoSeguroDias: integer('aviso_seguro_dias').notNull().default(60),
+  consumoAcima: integer('consumo_acima').default(15),
+  gerenteManda: boolean('gerente_manda').notNull().default(true),
+  atualizadoEm: timestamp('atualizado_em', { withTimezone: true }).notNull().defaultNow(),
+  atualizadoPor: uuid('atualizado_por'),
+  atualizadoPorNome: text('atualizado_por_nome'),
+});
+
+// O afastamento de uma pessoa (LD-9, a mesma 617): quem, o primeiro dia e quantos dias — nunca o motivo nem a foto do papel.
+export const pontoAfastamento = pgTable('ponto_afastamento', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').references(() => unidade.id, { onDelete: 'set null' }),
+  colaboradorId: uuid('colaborador_id')
+    .notNull()
+    .references(() => colaborador.id, { onDelete: 'cascade' }),
+  primeiroDia: date('primeiro_dia').notNull(),
+  dias: integer('dias').notNull(),
+  diasAbonados: integer('dias_abonados').notNull().default(0),
+  anotadoPor: uuid('anotado_por'),
+  anotadoPorNome: text('anotado_por_nome'),
   criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
 });

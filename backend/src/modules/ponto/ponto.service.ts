@@ -407,7 +407,6 @@ export class PontoService {
         marcacaoId: dto.marcacaoId,
         minutos: dto.minutos,
         justificativa: dto.justificativa,
-        atestadoRef: dto.atestadoRef,
         autorId: atorId,
       })
       .returning();
@@ -452,8 +451,9 @@ export class PontoService {
     colaboradorId: string | null,
     inicio: string,
     fim: string,
+    exec: any = this.db,
   ): Promise<Array<TurnoPrevisto & { colaboradorId: string; inicio: string; fim: string }>> {
-    const r: any = await this.db.execute(sql`
+    const r: any = await exec.execute(sql`
       select h.colaborador_id::text as "colaboradorId", h.data::text as "data", h.ini::text as "inicio", h.fim::text as "fim",
         ((h.data + h.ini) at time zone ${FUSO_SQL}) as "inicioEm",
         ((h.data + h.fim + case when h.fim <= h.ini then interval '1 day' else interval '0' end) at time zone ${FUSO_SQL}) as "fimEm"
@@ -469,19 +469,21 @@ export class PontoService {
     return r.rows ?? r;
   }
 
+  /** `exec`: o banco, ou a transação de quem grava em cima do que leu (o afastamento, V136). */
   async espelho(
     tenantId: string,
     colaboradorId: string,
     inicio: string,
     fim: string,
     atual: string | null = null,
+    exec: any = this.db,
   ) {
     // O dia da JORNADA (`jornadas.ts`, ERR-1827): a saída da madrugada é do dia em que a pessoa entrou — também na borda do
     // período (a saída do dia 1º é do último dia do mês anterior), por isso a leitura leva uma margem dos dois lados.
     const de = somarDias(inicio, -MARGEM_DE_DIAS);
     const ate = somarDias(fim, MARGEM_DE_DIAS);
     const noPeriodo = (dia: string) => dia >= inicio && dia <= fim;
-    const ms: any = await this.db.execute(sql`
+    const ms: any = await exec.execute(sql`
       select id, tipo, nsr, origem, marcado_em as "marcadoEm",
         (marcado_em at time zone ${FUSO_SQL})::date::text as "dataLocal"
       from ponto_marcacao
@@ -489,8 +491,8 @@ export class PontoService {
         and ${noPeriodoDeDias(sql`marcado_em`, de, ate)} ${sqlUnidade('unidade_id', atual)}
       order by marcado_em asc, nsr asc
     `);
-    const turnos = await this.turnosDaEscala(tenantId, colaboradorId, de, ate);
-    const aj: any = await this.db.execute(sql`
+    const turnos = await this.turnosDaEscala(tenantId, colaboradorId, de, ate, exec);
+    const aj: any = await exec.execute(sql`
       select id, data::text as "data", tipo, marcacao_id as "marcacaoId",
         minutos, justificativa, atestado_ref as "atestadoRef"
       from ponto_ajuste
@@ -498,7 +500,7 @@ export class PontoService {
         and data between ${de}::date and ${ate}::date
       order by created_at asc
     `);
-    const fe: any = await this.db.execute(sql`
+    const fe: any = await exec.execute(sql`
       select data::text as "data" from feriado
       where tenant_id = ${tenantId} and data between ${inicio} and ${fim}
     `);

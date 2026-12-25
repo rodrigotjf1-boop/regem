@@ -72,7 +72,21 @@ export const TIPOS_DE_PAPEL: readonly TipoDePapel[] = [
   { tipo: 'outro', nome: 'Outro papel', categoria: 'outro', folga: 30 },
 ];
 
-export const tipoDePapel = (t: unknown): TipoDePapel | undefined => TIPOS_DE_PAPEL.find((x) => x.tipo === t);
+/**
+ * Os tipos que só o leitor de documentos usa (fase LD1, mig 617; `leitor/leitor.regras.ts`). Ficam fora da tabela de cima de
+ * propósito: com o leitor desligado, a gaveta não os oferece, a leitura não os procura e guardar um deles é recusado. A
+ * convenção abre como contrato (só presidente e C&O); a conta de luz, água ou gás, como papel comum da loja.
+ */
+export const TIPOS_DO_LEITOR: readonly TipoDePapel[] = [
+  { tipo: 'convencao', nome: 'Convenção coletiva', categoria: 'contrato_seguro', folga: 60 },
+  { tipo: 'conta_luz', nome: 'Conta de luz', categoria: 'outro', folga: 3 },
+  { tipo: 'conta_agua', nome: 'Conta de água', categoria: 'outro', folga: 3 },
+  { tipo: 'conta_gas', nome: 'Conta de gás', categoria: 'outro', folga: 3 },
+];
+export const ehTipoDoLeitor = (t: unknown): boolean => TIPOS_DO_LEITOR.some((x) => x.tipo === t);
+
+/** O tipo pelo código — também os do leitor: o papel guardado com ele ligado continua com o nome e a categoria certos. */
+export const tipoDePapel = (t: unknown): TipoDePapel | undefined => TIPOS_DE_PAPEL.find((x) => x.tipo === t) ?? TIPOS_DO_LEITOR.find((x) => x.tipo === t);
 
 /** Os tipos de "O que esta loja precisa ter", na ordem do protótipo. */
 export const TIPOS_QUE_A_LOJA_PRECISA: readonly TipoDePapel[] = TIPOS_DE_PAPEL.filter((t) => !!t.precisa);
@@ -139,7 +153,11 @@ export type AcaoDaTrilha =
   | 'apagou'
   | 'precisa_ter'
   | 'nao_se_aplica'
-  | 'guardou_a_marca';
+  | 'guardou_a_marca'
+  // O leitor de documentos (fase LD1, mig 617).
+  | 'leu_o_papel'
+  | 'guardou_suspeito'
+  | 'veio_da_loja';
 
 /** A frase de cada linha da trilha ("O que aconteceu"). */
 export function fraseDaTrilha(acao: string, detalhe: Record<string, any> | null | undefined): string {
@@ -165,6 +183,14 @@ export function fraseDaTrilha(acao: string, detalhe: Record<string, any> | null 
       return 'Marcou que a loja precisa ter.';
     case 'nao_se_aplica':
       return 'Marcou que não se aplica a esta loja.';
+    case 'leu_o_papel':
+      return d.origem === 'pessoa'
+        ? 'Preencheu os campos do papel à mão.'
+        : `Lido uma vez pela IA da empresa.${d.duasVezes ? ' A data do prazo, duas vezes.' : ''}${Array.isArray(d.mudados) && d.mudados.length ? ` Mudou à mão: ${d.mudados.join(', ')}.` : ''}`;
+    case 'guardou_suspeito':
+      return 'Guardou como suspeito: sem data e sem conta.';
+    case 'veio_da_loja':
+      return d.quem ? `Veio da loja: ${d.quem} mandou.` : 'Veio da loja.';
     default:
       return 'Registro.';
   }

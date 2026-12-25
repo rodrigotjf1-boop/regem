@@ -1,0 +1,217 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { sql } from 'drizzle-orm';
+import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
+import { AuthUser } from '../../../auth/auth-user';
+import { somarMeses } from '../../vencimento-regras/vencimento-regras';
+import { dataNaTela, tipoDePapel } from '../vencimentos.regras';
+import { VencimentosService, erro, idOpcional, linhas, soOsCampos, sqlQuemVe, type Loja } from '../vencimentos.service';
+import { ajustesDoLeitor } from './ajustes-do-leitor';
+import { mudancaPorDia, type ConsumoDoMes } from './contas';
+import { mesEmTexto, quantidadeEmTexto } from './ficha';
+import { COLUNAS_DA_FICHA, LeitorService, datasGuardadas, fichaGuardada } from './leitor.service';
+import { TIPOS_COM_FICHA, TIPOS_DE_CONSUMO, type TipoDeConsumo } from './leitor.regras';
+import { COLUNAS_DO_CONSUMO, linhaDoConsumo, mudancaDaVenda, soDoPapelQueVe } from './o-que-a-loja-tem';
+import { vendaFalada } from './para-conferir';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// LEITOR DE DOCUMENTOS (LD1) — AS DUAS CONSULTAS, só leitura:
+//   • o consumo da loja, mês a mês (LD-8): por DIA de leitura, porque os meses têm tamanhos diferentes, contra o mesmo mês do
+//     ano anterior;
+//   • a pergunta ao papel (LD-11): o que está na ficha, com a página. O Mister responde por aqui, e o que não está na ficha ele
+//     não sabe — por isso a resposta diz também o que ficou sem ler e os papéis que ninguém leu ainda (V37).
+// As duas seguem quem abre cada papel (VD-2); o valor em reais do consumo, "Ver valores em R$".
+
+/** O mês de agora e o mesmo do ano passado cabem na primeira vista. */
+const MESES_NA_TELA = 13;
+const MAX_MESES = 24;
+/** Um papel tem até uns 20 campos: três por vez cabem inteiros na conversa. */
+const FICHAS_POR_VEZ = 3;
+const NOME_DO_CONSUMO: Record<TipoDeConsumo, string> = { luz: 'Luz', agua: 'Água', gas: 'Gás' };
+
+export interface MesDeConsumo {
+  /** "2026-12". */
+  mes: string;
+  nome: string;
+  dias: number;
+  de: string | null;
+  ate: string | null;
+  consumo: number;
+  medida: string;
+  consumoEmTexto: string;
+  porDia: number;
+  porDiaEmTexto: string;
+  valor: number | null;
+  /** Quanto por cento por dia, contra o mesmo mês do ano anterior. `null` = sem o que comparar. */
+  mudou: number | null;
+  papelId: string | null;
+}
+export interface SerieDeConsumo {
+  unidadeId: string;
+  loja: string;
+  tipo: TipoDeConsumo;
+  nome: string;
+  meses: MesDeConsumo[];
+  /** Do último mês lido: "Dezembro de 2026 gastou 19% a mais por dia que dezembro de 2025. A venda subiu 4%." */
+  frase: string | null;
+  acimaDoNormal: boolean;
+}
+
+const minuscula = (t: string): string => t.charAt(0).toLowerCase() + t.slice(1);
+const semAcento = (t: string): string => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/** A frase do último mês. */
+export function fraseDoConsumo(agora: Pick<ConsumoDoMes, 'mes'>, antes: Pick<ConsumoDoMes, 'mes'> | null, mudou: number | null, venda: number | null): string | null {
+  if (!antes || mudou === null) return null;
+  const quanto = mudou === 0 ? 'o mesmo por dia' : `${Math.abs(mudou)}% a ${mudou > 0 ? 'mais' : 'menos'} por dia`;
+  return `${mesEmTexto(agora.mes)} gastou ${quanto} que ${minuscula(mesEmTexto(antes.mes))}.${venda === null ? '' : ` A venda ${vendaFalada(venda)}.`}`;
+}
+
+@Injectable()
+export class LeitorConsultaService {
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDB,
+    private readonly vencimentos: VencimentosService,
+    private readonly leitor: LeitorService,
+  ) {}
+
+  // ───────────────────────────── o consumo por mês ─────────────────────────────
+
+  async consumo(user: AuthUser, unidade: string | null, q: any): Promise<{ meses: number; series: SerieDeConsumo[] }> {
+    this.leitor.exigirLigado();
+    const d = soOsCampos(q, ['tipo', 'meses']);
+    const tipo = TIPOS_DE_CONSUMO.find((t) => t === d.tipo) ?? null;
+    if (d.tipo && !tipo) throw erro('O consumo é de luz, agua ou gas.', 'VENCIMENTO_INVALIDO');
+    const meses = d.meses === undefined || d.meses === '' ? MESES_NA_TELA : Number(d.meses);
+    if (!Number.isInteger(meses) || meses < 1 || meses > MAX_MESES) throw erro(`Escolha de 1 a ${MAX_MESES} meses.`, 'VENCIMENTO_INVALIDO');
+    const lojas = await this.vencimentos.lojasDe(user, unidade);
+    if (!lojas.length) return { meses, series: [] };
+
+    const primeiroMes = (l: Loja): string => somarMeses(`${l.hoje.slice(0, 7)}-01`, 1 - meses);
+    // Um ano a mais do que a tela mostra: é com ele que cada mês se compara.
+    const desde = somarMeses(lojas.map(primeiroMes).sort()[0], -12);
+    const lidas = linhas(
+      await this.db.execute(sql`
+        select c.unidade_id::text as "unidadeId", c.papel_id::text as "papelId", ${COLUNAS_DO_CONSUMO}
+          from vencimento_consumo c
+         where c.tenant_id = ${user.tenantId}::uuid and c.mes >= ${desde}::date
+           and c.unidade_id in (${sql.join(
+             lojas.map((l) => sql`${l.id}::uuid`),
+             sql`, `,
+           )})
+           ${tipo ? sql`and c.tipo = ${tipo}` : sql``} ${soDoPapelQueVe(sqlQuemVe(user))}
+         order by c.unidade_id, c.tipo, c.mes`),
+    );
+    const { consumoAcima } = await ajustesDoLeitor(this.db, user.tenantId);
+    const verValores = user.categoria === 'presidente' || !!user.permissoes?.ver_financeiro;
+    const series: SerieDeConsumo[] = [];
+    for (const loja of lojas)
+      for (const t of TIPOS_DE_CONSUMO) {
+        const todos = lidas.filter((l) => l.unidadeId === loja.id && l.tipo === t).map((l) => ({ ...linhaDoConsumo(l), papelId: (l.papelId ?? null) as string | null }));
+        const doAnoAntes = (c: ConsumoDoMes): ConsumoDoMes | null => todos.find((x) => x.mes === somarMeses(c.mes, -12)) ?? null;
+        const naTela = todos.filter((c) => c.mes >= primeiroMes(loja));
+        const ultimo = naTela[naTela.length - 1];
+        if (!ultimo) continue;
+        const antes = doAnoAntes(ultimo);
+        const mudou = mudancaPorDia(ultimo, antes);
+        // A venda dos dois períodos só com uma loja na tela: em "Todas as lojas" seriam duas somas por loja e por conta.
+        const venda = antes && mudou !== null && verValores && lojas.length === 1 ? await mudancaDaVenda(this.db, user.tenantId, loja.id, ultimo, antes) : null;
+        series.push({
+          unidadeId: loja.id,
+          loja: loja.nome,
+          tipo: t,
+          nome: NOME_DO_CONSUMO[t],
+          meses: naTela.map((c) => {
+            const porDia = Math.round((c.consumo / c.dias) * 10) / 10;
+            return {
+              mes: c.mes.slice(0, 7),
+              nome: mesEmTexto(c.mes),
+              dias: c.dias,
+              de: c.de,
+              ate: c.ate,
+              consumo: c.consumo,
+              medida: c.medida,
+              consumoEmTexto: quantidadeEmTexto(c.consumo, c.medida),
+              porDia,
+              porDiaEmTexto: quantidadeEmTexto(porDia, c.medida),
+              valor: verValores ? c.valor : null,
+              mudou: mudancaPorDia(c, doAnoAntes(c)),
+              papelId: c.papelId,
+            };
+          }),
+          frase: fraseDoConsumo(ultimo, antes, mudou, venda),
+          acimaDoNormal: mudou !== null && consumoAcima !== null && mudou >= consumoAcima,
+        });
+      }
+    return { meses, series };
+  }
+
+  // ───────────────────────────── a pergunta ao papel ─────────────────────────────
+
+  async fichas(user: AuthUser, unidade: string | null, q: any) {
+    this.leitor.exigirLigado();
+    const d = soOsCampos(q, ['tipo', 'busca', 'papelId']);
+    const papelId = idOpcional(d.papelId, 'Papel');
+    if (d.tipo && !TIPOS_COM_FICHA.includes(String(d.tipo))) throw erro(`Só estes papéis têm campos para consultar: ${TIPOS_COM_FICHA.join(', ')}.`, 'VENCIMENTO_TIPO_INVALIDO');
+    const busca = typeof d.busca === 'string' ? d.busca.trim().slice(0, 80).toLowerCase() : '';
+    const lojas = await this.vencimentos.lojasDe(user, unidade);
+    if (!lojas.length) return { quantos: 0, papeis: [], aindaSemLer: [] };
+    // "aluguel" acha o contrato mesmo que a loja tenha dado outro nome a ele.
+    const pelaBusca = busca ? TIPOS_COM_FICHA.filter((t) => semAcento(tipoDePapel(t)?.nome ?? '').includes(semAcento(busca))) : [];
+    const lista = (l: readonly string[]) =>
+      sql.join(
+        l.map((x) => sql`${x}`),
+        sql`, `,
+      );
+    const achados = linhas(
+      await this.db.execute(sql`
+        select p.id::text as id, p.unidade_id::text as "unidadeId", p.tipo, p.nome, f.papel_id is not null as "temFicha", ${COLUNAS_DA_FICHA},
+               count(*) over ()::int as quantos
+          from vencimento_papel p left join vencimento_ficha f on f.papel_id = p.id
+         where p.tenant_id = ${user.tenantId}::uuid and p.apagado_em is null and p.substituido_em is null and p.situacao = 'guardado'
+           and p.unidade_id in (${sql.join(
+             lojas.map((l) => sql`${l.id}::uuid`),
+             sql`, `,
+           )})
+           and p.tipo in (${lista(d.tipo ? [String(d.tipo)] : TIPOS_COM_FICHA)}) ${sqlQuemVe(user)}
+           ${papelId ? sql`and p.id = ${papelId}::uuid` : sql``}
+           ${
+             busca
+               ? sql`and (position(${busca} in lower(p.nome)) > 0 or position(${busca} in lower(coalesce(p.numero, ''))) > 0
+                      or position(${busca} in lower(coalesce(p.orgao, ''))) > 0 ${pelaBusca.length ? sql`or p.tipo in (${lista(pelaBusca)})` : sql``})`
+               : sql``
+           }
+         order by (f.papel_id is not null) desc, p.criado_em desc, p.id
+         limit ${FICHAS_POR_VEZ}`),
+    );
+    const nomeDaLoja = (id: string): string => lojas.find((l) => l.id === id)!.nome;
+    const nomeDoTipo = (t: string): string => tipoDePapel(t)?.nome ?? t;
+    const ajustes = await ajustesDoLeitor(this.db, user.tenantId);
+    const regras = await this.vencimentos.regrasDasLojas(user, lojas);
+    const papeis: any[] = [];
+    for (const l of achados.filter((x) => x.temFicha)) {
+      const loja = lojas.find((x) => x.id === l.unidadeId)!;
+      const g = fichaGuardada(l, datasGuardadas(l.datas));
+      papeis.push({
+        papelId: l.id,
+        papel: l.nome,
+        tipo: nomeDoTipo(l.tipo),
+        loja: loja.nome,
+        leu: g.campos.map((c) => ({ rotulo: c.rotulo, texto: c.texto, onde: c.origem === 'papel' ? c.onde : 'Preenchido pela loja' })),
+        semResposta: g.perguntas.map((p) => ({ rotulo: p.rotulo, texto: p.texto })),
+        datas: g.datas.map((x) => ({ nome: x.nome, dia: dataNaTela(x.dia), conta: x.conta, ultimoDiaSeguro: x.diaSeguro ? dataNaTela(x.diaSeguro) : null })),
+        conferir: (await this.leitor.conferirGuardado(user, loja, l.tipo, g, ajustes, regras.de(loja, l.tipo).regra?.prazo ?? null)).map((c) => ({
+          titulo: c.titulo,
+          texto: c.texto,
+          paraOAdvogado: c.advogado,
+        })),
+      });
+    }
+    return {
+      /** Quantos papéis a pergunta achou; aqui vêm os `FICHAS_POR_VEZ` primeiros. */
+      quantos: Number(achados[0]?.quantos ?? 0),
+      papeis,
+      aindaSemLer: achados.filter((x) => !x.temFicha).map((l) => ({ papelId: l.id, papel: l.nome, tipo: nomeDoTipo(l.tipo), loja: nomeDaLoja(l.unidadeId) })),
+    };
+  }
+}

@@ -1,5 +1,8 @@
 import { dataNoFusoDaLoja, somarDias } from '../../common/data';
 import { fusoValido } from '../../common/dia-util';
+import { somarMeses } from '../vencimento-regras/vencimento-regras';
+import { dataQueVale } from '../vencimentos/leitor/contas';
+import { AVISO_PERTO_DIAS, LEMBRETES_DO_ALUGUEL, familiaDoTipo, semPapelNovo, type Familia } from '../vencimentos/leitor/leitor.regras';
 import { dataNaTela, diaSeguro, ehDaLei, ehReservada } from '../vencimentos/vencimentos.regras';
 import type { Situacao } from './mister-avisos.regras';
 
@@ -74,6 +77,146 @@ export function situacaoDoVencimento(p: PapelPertoDoPrazo, agora: Date): Situaca
       soPresidente: ehReservada(p.categoria) || p.quemAbre === 'presidente',
     },
   };
+}
+
+// ───────────────────────────── o papel com várias datas (leitor de documentos, fase LD1) ─────────────────────────────
+// Só com o leitor ligado (`LEITOR_DE_PAPEIS=1`) e só para o papel que tem linhas em `vencimento_data` (mig 617). O aviso olha a
+// data que VALE hoje (`dataQueVale`), com a mesma chave de sempre: o papel que ganhou ficha sem mudar de data continua no mesmo
+// episódio. Cada outra data que pede atenção é um episódio curto, que fecha sozinho; a que só informa ("pedir cotação") não
+// abre aviso: ela já está no detalhe do papel.
+
+/** Uma data do papel. Sem folga, ela só informa. */
+export interface DataNoAviso {
+  chave: string;
+  nome: string;
+  dia: string;
+  conta: string | null;
+  folgaDias: number | null;
+  decide: boolean;
+}
+
+export interface PapelComDatas extends Omit<PapelPertoDoPrazo, 'venceEm' | 'folgaDias'> {
+  tipo: string;
+  datas: readonly DataNoAviso[];
+  /** O primeiro aviso da renovação do aluguel, em meses antes do fim (18 ou 13). */
+  avisoAluguelMeses: number;
+  /** O primeiro aviso da renovação do seguro, em dias antes do fim (60 ou 30). */
+  avisoSeguroDias: number;
+}
+
+/** O maior tempo antes de uma data em que ela já pode avisar, para a consulta não trazer o papel que está longe. */
+export const MAIOR_ANTECEDENCIA_DIAS = 60;
+const ULTIMOS_DIAS_DO_SEGURO = 15;
+const DATA_BASE_DIAS = 30;
+
+const O_QUE_FAZER: Partial<Record<Familia, string>> = {
+  auto_infracao: 'Em Vencimentos, abra o papel para ver a conta do prazo. Com a defesa andando, use "Estou resolvendo".',
+  aluguel: 'Em Vencimentos, abra o papel para ver as datas e o que mostrar ao advogado. Com ele cuidando, use "Estou resolvendo".',
+  conta: 'Em Vencimentos, abra a conta para ver o valor e o consumo.',
+};
+const DAR_BAIXA = 'Em Vencimentos, use "Estou resolvendo" ou dê baixa com o papel novo em "Já renovei".';
+
+/** Os avisos deste papel neste instante: o da data que vale e os das outras datas que estão perto. */
+export function situacoesDasDatas(p: PapelComDatas, agora: Date): Situacao[] {
+  const dia = diaDoAvisoDaLoja(agora, p.fuso);
+  const familia = familiaDoTipo(p.tipo);
+  const fora: Situacao[] = [];
+  const data = (chave: string): DataNoAviso | undefined => p.datas.find((d) => d.chave === chave);
+  const por = (d: DataNoAviso, a: { chave: string; marco: string; titulo: string; detalhe: string; tipo: TipoDeVencimento; dados?: Record<string, unknown> }): void => {
+    fora.push({
+      tenantId: p.tenantId,
+      unidadeId: p.unidadeId,
+      tipo: a.tipo,
+      chave: `papel:${p.papelId}:${a.chave}`,
+      titulo: `${p.nome} · ${p.loja}: ${a.titulo}`,
+      detalhe: a.detalhe,
+      dados: { marco: a.marco, papelId: p.papelId, venceEm: d.dia, data: d.nome, soPresidente: ehReservada(p.categoria) || p.quemAbre === 'presidente', ...a.dados },
+    });
+  };
+
+  const vale = dataQueVale(p.datas, dia);
+  // A conta que passou não vira "vencida": o Regem não sabe por aqui se ela foi paga.
+  if (vale && !(familia === 'conta' && vale.dia < dia)) {
+    const seguro = diaSeguro(vale.dia, vale.folgaDias ?? 0)!;
+    const maisCedo = familia === 'auto_infracao' ? somarDias(seguro, -AVISO_PERTO_DIAS) : familia === 'seguro' ? somarDias(vale.dia, -p.avisoSeguroDias) : seguro;
+    // O marco é o último que já chegou: cada troca lembra de novo, no mesmo aviso.
+    const marcos: Array<readonly [marco: string, desde: string]> = [
+      ['antes', maisCedo < seguro ? maisCedo : seguro],
+      ['dia_seguro', seguro],
+      ...(familia === 'seguro' ? [['ultimos_dias', somarDias(vale.dia, -ULTIMOS_DIAS_DO_SEGURO)] as const] : []),
+      ...(semPapelNovo(p.tipo) ? [['no_dia', vale.dia] as const] : []),
+      ['vencido', somarDias(vale.dia, 1)],
+    ];
+    const chegaram = marcos.filter(([, desde]) => desde <= dia).sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
+    const marco = chegaram[chegaram.length - 1]?.[0];
+    if (marco) {
+      const defesa = vale.chave === 'defesa';
+      const titulo =
+        vale.dia < dia
+          ? `${defesa ? 'o prazo da defesa acabou' : 'venceu'} em ${dataNaTela(vale.dia)}`
+          : vale.dia === dia
+            ? defesa || vale.chave === 'fecha'
+              ? 'o prazo acaba hoje'
+              : 'vence hoje'
+            : seguro < dia
+              ? `passou do último dia seguro (${dataNaTela(seguro)})`
+              : seguro === dia
+                ? 'hoje é o último dia seguro'
+                : `o último dia seguro é ${dataNaTela(seguro)}`;
+      por(vale, {
+        chave: vale.dia,
+        marco,
+        titulo,
+        detalhe: `${vale.nome}: ${dataNaTela(vale.dia)}. ${(familia && O_QUE_FAZER[familia]) ?? DAR_BAIXA}`,
+        tipo: ehDaLei(p.categoria) ? 'vencimento_da_lei' : 'vencimento_dia_seguro',
+        dados: { diaSeguro: seguro, ...(semPapelNovo(p.tipo) ? { semBaixa: true } : {}) },
+      });
+    }
+  }
+
+  const perto = (chave: string, antes: number, titulo: (quando: string) => string, detalhe: (d: DataNoAviso) => string): void => {
+    const d = data(chave);
+    if (!d || d === vale || d.dia < dia || somarDias(d.dia, -antes) > dia) return;
+    por(d, {
+      chave: `${chave}:${d.dia}`,
+      marco: d.dia === dia ? 'no_dia' : 'antes',
+      titulo: titulo(d.dia === dia ? 'hoje' : `em ${dataNaTela(d.dia)}`),
+      detalhe: detalhe(d),
+      tipo: 'vencimento_dia_seguro',
+      dados: { soVer: true },
+    });
+  };
+  if (familia === 'auto_infracao') perto('desconto', AVISO_PERTO_DIAS, (q) => `o desconto da multa acaba ${q}`, (d) => (d.conta ? `${d.conta}.` : 'Confira no papel se pagar com ele é desistir da defesa.'));
+  if (familia === 'seguro') perto('parcela', AVISO_PERTO_DIAS, (q) => `a última parcela vence ${q}`, () => 'Não pode atrasar.');
+  if (familia === 'convencao') perto('data_base', DATA_BASE_DIAS, (q) => `a data-base é ${q}`, () => 'É quando o piso costuma mudar. Procure os valores novos.');
+
+  const [fim, abre, fecha] = [data('fim'), data('abre'), data('fecha')];
+  if (familia === 'aluguel' && fim && abre && fecha && fecha.dia >= dia) {
+    for (const [meses, dura] of LEMBRETES_DO_ALUGUEL) {
+      const desde = somarMeses(fim.dia, -meses);
+      if (meses > p.avisoAluguelMeses || desde > dia || somarDias(desde, dura) <= dia) continue;
+      por(meses === 12 ? fecha : abre, {
+        chave: `renovacao_${meses}:${fim.dia}`,
+        marco: `meses_${meses}`,
+        titulo: meses === 12 ? 'a janela da renovação abriu' : `faltam ${meses} meses para o fim`,
+        detalhe: `A janela da renovação vai de ${dataNaTela(abre.dia)} a ${dataNaTela(fecha.dia)}. Depois, o direito acaba.`,
+        tipo: 'vencimento_dia_seguro',
+        dados: { soVer: true },
+      });
+    }
+  }
+  return fora;
+}
+
+/** "Se ninguém responder", no papel com várias datas: o que o Regem faz de verdade com este aviso. `null` = o papel de uma data. */
+export function semRespostaDasDatas(dados: unknown): string | null {
+  const d = (dados ?? {}) as Record<string, unknown>;
+  if (typeof d.data !== 'string' || typeof d.venceEm !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d.venceEm)) return null;
+  if (d.soVer === true) return 'é só um lembrete: ele fecha sozinho';
+  const quando = dataNaTela(d.venceEm);
+  return d.marco === 'vencido'
+    ? `${d.data}: ${quando}. A data já passou, e o aviso continua aberto até ela mudar ou o papel sair de Vencimentos`
+    : `${d.data}: ${quando}. O aviso continua aberto`;
 }
 
 /**

@@ -4,7 +4,10 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import type { AuthUser } from '../../auth/auth-user';
 import { dataNoFuso } from '../../common/data';
 import { uuidDeChave } from '../../common/id-deterministico';
-import { sha256 } from '../vencimentos/arquivo-do-papel';
+import { mimeDoPapel, nomeDoArquivoDoPapel, sha256 } from '../vencimentos/arquivo-do-papel';
+import { ajustesDoLeitor } from '../vencimentos/leitor/ajustes-do-leitor';
+import { CaixaDoPresidenteService } from '../vencimentos/leitor/caixa.service';
+import { leitorLigado, semPapelNovo } from '../vencimentos/leitor/leitor.regras';
 import { VencimentoLeituraService } from '../vencimentos/vencimento-leitura.service';
 import { VencimentosService } from '../vencimentos/vencimentos.service';
 import { dataNaTela, ehReservada, tipoDePapel } from '../vencimentos/vencimentos.regras';
@@ -21,6 +24,7 @@ import {
   mesmoPapelJaGuardado,
   notaDoPapelJaGuardado,
   notaDoPapelLido,
+  notaDoPapelMandado,
   notaDoPapelNaoLido,
   numerosDitos,
   resumoDoPapel,
@@ -44,6 +48,8 @@ import { MisterPropostasService } from './mister-propostas.service';
 //    folga só vale com o que a PESSOA disse (V132).
 //  • Os botões do aviso do último dia seguro: "Estou resolvendo", "Já renovei" (marca "em andamento" e pede a foto — VD-3:
 //    a baixa só com o papel novo) e "Ver o papel" (o link da tela).
+//  • Com o leitor de documentos ligado (LD1), a conversa continua guardando pelo tipo e pela validade; muda só o papel
+//    reservado do gerente, que vai para a caixa do presidente (LD-5). A ficha pela conversa é da LD3.
 
 /** A pessoa como o serviço da tela a vê, com a origem da conversa (a auditoria anota "whatsapp"). */
 type PessoaDoPapel = AuthUser & { porOnde: 'whatsapp' };
@@ -65,6 +71,7 @@ export class MisterVencimentosService implements OnModuleInit {
     @Optional() private readonly vencimentos?: VencimentosService,
     @Optional() private readonly leitura?: VencimentoLeituraService,
     @Optional() private readonly entrada?: MisterEntradaService,
+    @Optional() private readonly caixa?: CaixaDoPresidenteService,
   ) {}
 
   onModuleInit(): void {
@@ -94,7 +101,7 @@ export class MisterVencimentosService implements OnModuleInit {
       if (r.especie === 'outro') return null;
       if (r.especie === 'sem_leitura') return { nota: notaDoPapelNaoLido(r.motivo) };
       const user = this.pessoa(e);
-      if (e.nivel !== 'presidente' && ehReservada(tipoDePapel(r.tipo)?.categoria)) return { nota: NOTA_DO_PAPEL_RESERVADO, reservado: true };
+      if (e.nivel !== 'presidente' && ehReservada(tipoDePapel(r.tipo)?.categoria)) return { nota: await this.aoPresidente(user, e, r.tipo, buffer), reservado: true };
       const loja = await this.lojaDoPapel(user, e, null, r.tipo);
       if ('fora' in loja) return null;
       const existente = loja.lojaId && r.tipo !== 'outro' ? await this.papelDoTipo(user, e, loja.lojaId, r.tipo) : null;
@@ -129,6 +136,27 @@ export class MisterVencimentosService implements OnModuleInit {
     } catch (err: any) {
       this.logger.error(`o papel da foto não foi lido para Vencimentos — ${String(err?.message ?? err).slice(0, 200)}`, err?.stack);
       return null;
+    }
+  }
+
+  /**
+   * LD-5: com o leitor de documentos ligado, o papel reservado que o gerente fotografou vai para a caixa do presidente, a mesma
+   * da tela, e ele recebe só "mandado". O que não dá (o ajuste desligado, a loja que falta dizer, a caixa cheia) volta à nota de
+   * sempre, com o motivo no log: o papel nunca segue como foto comum, que levaria o texto dele à conversa.
+   */
+  private async aoPresidente(user: PessoaDoPapel, e: EscopoDoMister, tipo: string, buffer: Buffer): Promise<string> {
+    if (!leitorLigado() || !this.caixa) return NOTA_DO_PAPEL_RESERVADO;
+    try {
+      const mime = mimeDoPapel(buffer);
+      const { gerenteManda } = await ajustesDoLeitor(this.db, e.tenantId);
+      const loja = await this.lojaDoPapel(user, e, null, tipo);
+      if (!mime || !gerenteManda || 'fora' in loja || !loja.lojaId) return NOTA_DO_PAPEL_RESERVADO;
+      const arquivo = { bytes: buffer, mime, nome: nomeDoArquivoDoPapel('papel-pelo-mister', mime), hash: sha256(buffer) };
+      const { repetido } = await this.caixa.guardarNaCaixa(user, loja.lojaId, arquivo, tipo, 'whatsapp');
+      return notaDoPapelMandado(repetido);
+    } catch (err: any) {
+      this.logger.warn(`o papel do gerente não foi para a caixa do presidente — ${String(err?.response?.code ?? err?.message ?? err).slice(0, 200)}`);
+      return NOTA_DO_PAPEL_RESERVADO;
     }
   }
 
@@ -273,6 +301,8 @@ export class MisterVencimentosService implements OnModuleInit {
       if (par.folgaDias !== null && par.folgaDias !== undefined) dto.folgaDias = String(par.folgaDias);
       const r: any = await this.vencimentos.guardar(user, unidade, dto, arq);
       if (!(await this.gravado(p.tenantId, r.id, par.hash, r.venceEm ?? null))) return { feita: false, texto: 'não consegui conferir o papel no Regem. Confira em Vencimentos antes de mandar de novo.' };
+      // Com o leitor ligado, o mesmo arquivo não vira outro papel: já estava lá (guardado pela tela, ou por esta mesma foto).
+      if (r.jaGuardado) return { feita: true, texto: `Esse papel já estava em Vencimentos: "${r.nome}" da ${par.loja}${r.venceEm ? `, que vence em ${dataNaTela(r.venceEm)}` : ''}. Nada mudou.` };
       return {
         feita: true,
         texto: `Guardado em Vencimentos: "${r.nome}" da ${par.loja}${
@@ -343,8 +373,9 @@ export class MisterVencimentosService implements OnModuleInit {
       }
       const r: any = await this.vencimentos.resolvendo(user, unidade, b.papelId, {});
       const desde = r.andamentoDesde ? dataNaTela(dataNoFuso(new Date(r.andamentoDesde))) : null;
+      const semNovo = leitorLigado() && semPapelNovo(d.tipo);
       if (b.acao === 'renovei') await this.falar(quem.telefone, TEXTOS_DO_VENCIMENTO.renovei);
-      else await this.falar(quem.telefone, r.jaEstava ? TEXTOS_DO_VENCIMENTO.jaEstava(nome, desde) : TEXTOS_DO_VENCIMENTO.resolvendo(nome, desde ?? 'hoje'));
+      else await this.falar(quem.telefone, r.jaEstava ? TEXTOS_DO_VENCIMENTO.jaEstava(nome, desde, semNovo) : TEXTOS_DO_VENCIMENTO.resolvendo(nome, desde ?? 'hoje', semNovo));
       return true;
     } catch (err: any) {
       const code = err?.response?.code;
@@ -371,21 +402,29 @@ export class MisterVencimentosService implements OnModuleInit {
       andamento: 'em andamento',
       faltando: 'faltando (a loja precisa ter e ninguém guardou)',
       em_dia: 'em dia',
+      // As duas do leitor de documentos (LD1).
+      para_conferir: 'tem o que conferir no papel',
+      sem_ler: 'guardado, ainda sem ler os campos',
     };
     const itens = (r.itens as any[]).map((i) => ({
       papel: i.nome,
       loja: i.loja,
       venceEm: i.venceEm ? dataNaTela(i.venceEm) : null,
       ultimoDiaSeguro: i.diaSeguro ? dataNaTela(i.diaSeguro) : null,
+      // O papel com várias datas (leitor ligado): o que a próxima é — a janela da renovação não é o fim do contrato.
+      ...(i.proximaData ? { proximaData: `${i.proximaData.nome}: ${dataNaTela(i.proximaData.dia)}` } : {}),
       situacao: NOME[i.situacao] ?? i.situacao,
       ...(i.emAndamento ? { emAndamento: true } : {}),
     }));
+    const semNovo = (i: any): boolean => leitorLigado() && semPapelNovo(i.tipo);
     const atencao = (r.itens as any[])
       .filter((i) => i.situacao === 'vencido' || i.situacao === 'passou')
       .slice(0, 8)
       .map((i) =>
         i.situacao === 'vencido'
-          ? `${i.nome} (${i.loja}) venceu em ${dataNaTela(i.venceEm)}: dê baixa com o papel novo em Vencimentos.`
+          ? semNovo(i)
+            ? `${i.nome} (${i.loja}): o prazo acabou em ${dataNaTela(i.venceEm)}. Confira em Vencimentos.`
+            : `${i.nome} (${i.loja}) venceu em ${dataNaTela(i.venceEm)}: dê baixa com o papel novo em Vencimentos.`
           : `${i.nome} (${i.loja}) passou do último dia seguro (${dataNaTela(i.diaSeguro)}); vence em ${dataNaTela(i.venceEm)}.`,
       );
     return {

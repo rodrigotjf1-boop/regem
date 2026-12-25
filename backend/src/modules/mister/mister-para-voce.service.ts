@@ -33,7 +33,7 @@ import {
 } from './mister-para-voce';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { recebeOAvisoDoMarketing } from './mister-avisos-marketing';
-import { ehAvisoDeVencimento, vencimentoPodeIrA } from './mister-avisos-vencimentos';
+import { ehAvisoDeVencimento, semRespostaDasDatas, vencimentoPodeIrA } from './mister-avisos-vencimentos';
 import { dataNaTela } from '../vencimentos/vencimentos.regras';
 import { trilhaDoAviso } from './mister-avisos-historico.service';
 import { NOME_DO_DESTINO, RegraDoAviso, TIPOS_DA_DISTRIBUICAO, TipoDeAviso, ehAvisoDeSeguranca, ehAvisoDoMarketing, ehTipoDeAviso, tipoDoAviso } from './mister-avisos.regras';
@@ -350,6 +350,8 @@ export class MisterParaVoceService {
     }
     // Vencimentos (fase V2): o prazo do papel é a proposta — o que acontece sem resposta é o vencimento dele.
     if (ehAvisoDeVencimento(a.tipo) && typeof a.dados?.venceEm === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(a.dados.venceEm)) {
+      const dasDatas = semRespostaDasDatas(a.dados);
+      if (dasDatas) return dasDatas;
       return a.dados.marco === 'vencido'
         ? 'o papel já venceu: o aviso continua aberto até a baixa com o papel novo'
         : `o papel vence em ${dataNaTela(a.dados.venceEm)}; o aviso continua aberto até a baixa com o papel novo`;

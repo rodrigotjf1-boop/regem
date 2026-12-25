@@ -6,6 +6,7 @@ import {
   Param,
   Post,
   Query,
+  Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
@@ -23,6 +24,7 @@ import { PontoService } from './ponto.service';
 import { MarcarPontoDto } from './dto/marcar-ponto.dto';
 import { IncluirMarcacaoDto } from './dto/incluir-marcacao.dto';
 import { CriarAjusteDto } from './dto/criar-ajuste.dto';
+import { recusarFotoDoAtestado } from './afastamento';
 import { hojeISO } from '../../common/data';
 
 const GESTOR = ['presidente', 'gerente', 'supervisao'];
@@ -120,10 +122,12 @@ export class PontoController {
     );
   }
 
-  // Gestão de ponto: ajuste (desconsideração / abono / atestado / justificativa).
+  // Gestão de ponto: ajuste (desconsideração / abono / atestado / justificativa). A foto do atestado não entra mais (LD-9): o
+  // pipe da API descartaria o campo calado, por isso o corpo cru é conferido aqui.
   @Post('ajuste')
   @RequirePerm('ponto', 'editar')
-  criarAjuste(@CurrentUser() user: AuthUser, @Body() dto: CriarAjusteDto) {
+  criarAjuste(@CurrentUser() user: AuthUser, @Body() dto: CriarAjusteDto, @Req() req: { body?: unknown }) {
+    recusarFotoDoAtestado(req.body);
     return this.service.criarAjuste(
       user.tenantId,
       user.colaboradorId,

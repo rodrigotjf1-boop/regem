@@ -130,7 +130,8 @@ import { pessoaVale } from './mister-vinculo.service';
 import { botoesDoPlanoAcabando } from './mister-pedido-plano';
 import { PontoService } from '../ponto/ponto.service';
 import { lerRotinaDaLoja } from './mister-rotina-da-loja.leitura';
-import { TIPOS_DE_VENCIMENTO, situacaoDoVencimento, vencimentoPodeIrA } from './mister-avisos-vencimentos';
+import { MAIOR_ANTECEDENCIA_DIAS, TIPOS_DE_VENCIMENTO, situacaoDoVencimento, situacoesDasDatas, vencimentoPodeIrA, type PapelComDatas } from './mister-avisos-vencimentos';
+import { AJUSTES_PADRAO, TIPOS_COM_FICHA, consumoDoTipo, leitorLigado } from '../vencimentos/leitor/leitor.regras';
 import { botoesDoVencimento } from './mister-acoes-vencimentos';
 import { marcoDoConsignado, semanaDoDet, situacaoDoConsignado, situacaoDoDet } from './mister-lembretes-do-trabalho';
 import {
@@ -544,7 +545,7 @@ export class MisterAvisosService implements OnModuleInit {
       // Vencimentos (fase V2): "Estou resolvendo", "Já renovei" e "Ver o papel" — quem toca é conferido de novo (VD-2).
       case 'vencimento_da_lei':
       case 'vencimento_dia_seguro':
-        return typeof a.dados?.papelId === 'string' ? botoesDoVencimento(a.dados.papelId) : [];
+        return typeof a.dados?.papelId === 'string' ? botoesDoVencimento(a.dados.papelId, a.dados) : [];
       case 'marketing_plano_acabando':
         return botoesDoPlanoAcabando(a.id, nivel);
       default:
@@ -911,9 +912,13 @@ export class MisterAvisosService implements OnModuleInit {
    * Vencimentos (V1): os papéis vivos com data cujo último dia seguro já chegou. Uma consulta para todas as empresas; o
    * "hoje" de cada loja (o fuso dela, virando às 9h) é conferido em `situacaoDoVencimento`. A leitura que falha não fecha o
    * que está aberto (V37): os avisos abertos destes tipos continuam como estão nesta volta.
+   *
+   * Com o leitor ligado (LD1), o papel com várias datas sai daqui e vai por `papeisComVariasDatas`: o aviso é o da data que
+   * vale. O papel de uma data só, ou só com datas que informam, continua pelo `vence_em` dele.
    */
   private async vencimentosNasSituacoes(so: (col: string) => ReturnType<typeof sql>, agora: Date): Promise<Situacao[]> {
     try {
+      const comDatas = leitorLigado() ? await this.papeisComVariasDatas(so, agora) : null;
       const papeis = linhas(
         await this.db.execute(sql`
           select p.tenant_id::text as "tenantId", p.unidade_id::text as "unidadeId", p.id::text as "papelId", p.nome, p.categoria,
@@ -923,9 +928,10 @@ export class MisterAvisosService implements OnModuleInit {
             join unidade u on u.id = p.unidade_id and u.tenant_id = p.tenant_id and u.deleted_at is null
            where p.situacao = 'guardado' and p.vence_em is not null and p.apagado_em is null and p.substituido_em is null
              and p.vence_em - p.folga_dias <= ${somarDias(dataNoFuso(agora), 1)}::date
+             ${comDatas ? sql`and not exists (select 1 from vencimento_data d where d.papel_id = p.id and d.folga_dias is not null)` : sql``}
              ${so('p.tenant_id')}`),
       );
-      const fora: Situacao[] = [];
+      const fora: Situacao[] = (comDatas ?? []).flatMap((p) => situacoesDasDatas(p, agora));
       for (const p of papeis) {
         const s = situacaoDoVencimento({ ...p, folgaDias: Number(p.folgaDias) || 0, loja: String(p.loja ?? '') }, agora);
         if (s) fora.push(s);
@@ -942,6 +948,42 @@ export class MisterAvisosService implements OnModuleInit {
            where situacao = 'aberto' and tipo in (${sql.join(TIPOS_DE_VENCIMENTO.map((t) => sql`${t}`), sql`, `)}) ${so('tenant_id')}`),
       );
       return abertos.map((a) => ({ ...a, unidadeId: a.unidadeId ?? null }) as Situacao);
+    }
+  }
+
+  /**
+   * Os papéis lidos que têm várias datas (leitor de documentos, LD1; mig 617), com as datas e os dois ajustes de "avisar antes".
+   * O filtro só tira o que está longe; quem decide é o `situacoesDasDatas`, com o dia de cada loja. A conta de luz, água ou gás
+   * que já venceu fica de fora: há uma por mês e o Regem não sabe por aqui se ela foi paga. `null` = banco sem a 617.
+   */
+  private async papeisComVariasDatas(so: (col: string) => ReturnType<typeof sql>, agora: Date): Promise<PapelComDatas[] | null> {
+    const hoje = dataNoFuso(agora);
+    const contas = sql.join(TIPOS_COM_FICHA.filter((t) => consumoDoTipo(t)).map((t) => sql`${t}`), sql`, `);
+    try {
+      return linhas(
+        await this.db.execute(sql`
+          select p.tenant_id::text as "tenantId", p.unidade_id::text as "unidadeId", p.id::text as "papelId", p.tipo, p.nome, p.categoria,
+                 p.quem_abre as "quemAbre", u.nome as loja, u.timezone as fuso, d.datas,
+                 coalesce(a.aviso_aluguel_meses, ${AJUSTES_PADRAO.avisoAluguelMeses}::int)::int as "avisoAluguelMeses",
+                 coalesce(a.aviso_seguro_dias, ${AJUSTES_PADRAO.avisoSeguroDias}::int)::int as "avisoSeguroDias"
+            from vencimento_papel p
+            join empresa emp on emp.id = p.tenant_id and emp.deleted_at is null
+            join unidade u on u.id = p.unidade_id and u.tenant_id = p.tenant_id and u.deleted_at is null
+            cross join lateral (
+              select jsonb_agg(jsonb_build_object('chave', x.chave, 'nome', x.nome, 'dia', to_char(x.dia, 'YYYY-MM-DD'), 'conta', x.conta,
+                                                  'folgaDias', x.folga_dias, 'decide', x.decide) order by x.dia, x.chave) as datas,
+                     bool_or(x.dia - coalesce(x.folga_dias, 0) <= ${somarDias(hoje, 1 + MAIOR_ANTECEDENCIA_DIAS)}::date) as perto,
+                     max(x.dia) as ultima
+                from vencimento_data x where x.papel_id = p.id) d
+            left join vencimento_leitura_ajuste a on a.tenant_id = p.tenant_id
+           where p.situacao = 'guardado' and p.apagado_em is null and p.substituido_em is null
+             and d.datas is not null and (d.perto or p.tipo = 'aluguel')
+             and (p.tipo not in (${contas}) or d.ultima >= ${somarDias(hoje, -1)}::date)
+             ${so('p.tenant_id')}`),
+      ).map((p) => ({ ...p, loja: String(p.loja ?? ''), avisoAluguelMeses: Number(p.avisoAluguelMeses), avisoSeguroDias: Number(p.avisoSeguroDias) }) as PapelComDatas);
+    } catch (e: any) {
+      if (semTabela(e)) return null;
+      throw e;
     }
   }
 
