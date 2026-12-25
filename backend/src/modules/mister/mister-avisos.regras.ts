@@ -1377,7 +1377,7 @@ export function situacaoDoChatMudo(c: ChatMudo): Situacao {
     unidadeId: c.unidadeId,
     tipo: 'canal_desconectado',
     chave: chaveDoMudo(c),
-    titulo: `${c.loja} · chat ${doChat(c.canal)}: as mensagens do Regem não estão chegando ao cliente`,
+    titulo: `${c.loja} · chat ${doChat(c.canal)} parou de enviar as mensagens do Regem`,
     detalhe:
       `${fechar}${fechar ? 'Até lá, responda' : 'Responda'} os clientes pelo ${TELA_DA_PLATAFORMA[c.canal]}: o que o robô e os avisos automáticos escrevem não sai, ` +
       'e as conversas sem resposta entram em Atendimento. Volta sozinho quando uma mensagem sair. O suporte da DMS também recebeu este aviso.',

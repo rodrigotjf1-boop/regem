@@ -155,6 +155,7 @@ descrever('ponte do chat — avisos, ajustes e faixa (Postgres)', () => {
     const p = await pedido({ minDespacho: 1 });
     const fim = await pedido({ status: 'concluido', minDespacho: 15, minConcluido: 5 });
     const fimVelho = await pedido({ status: 'concluido', minDespacho: 200, minConcluido: 120 }); // concluído há 2 h
+    const fimDa99 = await pedido({ canal: '99food', status: 'concluido', minDespacho: 15, minConcluido: 5 });
     await q(`update robo_config set chat_ponte_ligada = false where tenant_id = $1`, [T]);
     await avisos.enfileirarDaVolta();
     expect(await avisosDe(p)).toEqual([]);
@@ -166,6 +167,9 @@ descrever('ponte do chat — avisos, ajustes e faixa (Postgres)', () => {
     await avisos.enfileirarDaVolta();
     expect(await avisosDe(fim)).toEqual([expect.objectContaining({ motivo: 'obrigado', texto: 'Obrigado pelo pedido, Maria! Bom apetite.' })]);
     expect(await avisosDe(fimVelho)).toEqual([]); // ligar o "obrigado" não agradece o que foi entregue há horas
+    // Na 99, nunca (ERR-1942): a busca do portal só acha pedido em andamento — de 07 a 24/12 saiu 1 de 155, e o resto contava
+    // como falha do canal.
+    expect(await avisosDe(fimDa99)).toEqual([]);
   });
 
   it(`a lista não trava (LIC-527): pedidos que não podem receber (${POR_VOLTA + 10} do cardápio e ${POR_VOLTA + 10} que já receberam), mais antigos, não tomam a vez`, async () => {
@@ -380,5 +384,41 @@ descrever('ponte do chat — avisos, ajustes e faixa (Postgres)', () => {
     await esperando(lojaA, '436016', { erro: 'esperando a tela da 99' }); // outra causa
     expect(await ajustes.situacao(T, lojaA)).toMatchObject({ chat99SemAbrir: 2 });
     expect(await ajustes.situacao(T, null)).toMatchObject({ chat99SemAbrir: 3 });
+  });
+
+  it('a faixa: o canal que parou de ENVIAR (ERR-1942), desde quando, e a janela da 99 na frente; o da outra loja não aparece', async () => {
+    const saida = (unidade: string, canal: string, conversa: string, minAtras: number, o: { erro?: string; saiu?: boolean } = {}) =>
+      q(
+        `insert into chat_plataforma_msg (tenant_id, unidade_id, canal, pedido_externo, direcao, autor, texto, estado, erro, criado_em, enviado_em)
+         values ($1,$2,$3,$4,'saida','robo','Oi',$5,$6, now() - make_interval(mins => $7::int), case when $5 = 'enviada' then now() end)`,
+        [T, unidade, canal, conversa, o.saiu ? 'enviada' : 'falhou', o.saiu ? null : (o.erro ?? 'o resumo do pedido não abriu'), minAtras],
+      );
+    /** Três mensagens de duas conversas que não saíram: a mais antiga há `ha` minutos. */
+    const emudecer = async (unidade: string, canal: string, ha: number, erro?: string) => {
+      await saida(unidade, canal, `${unidade}-${canal}-1`, ha, { erro });
+      await saida(unidade, canal, `${unidade}-${canal}-1`, ha - 1, { erro });
+      await saida(unidade, canal, `${unidade}-${canal}-2`, ha - 2, { erro });
+    };
+    const mudos = async (unidade: string | null) => ((await ajustes.situacao(T, unidade)) as any).mudos as { canal: string; desde: string; caixa: string | null }[];
+    const minutosDesde = (m: { desde: string }) => Math.round((Date.now() - new Date(m.desde).getTime()) / 60_000);
+    expect(await mudos(lojaA)).toEqual([]);
+    await emudecer(lojaA, 'ifood', 40);
+    const [ifood, ...resto] = await mudos(lojaA);
+    expect(resto).toEqual([]);
+    expect(ifood).toEqual({ canal: 'ifood', desde: expect.stringMatching(/^\d{4}-\d\d-\d\dT.+Z$/), caixa: null });
+    expect(minutosDesde(ifood)).toBe(40);
+    // A Loja B não tem nada; em "Todas as lojas" o canal vem uma vez, com o mais antigo.
+    expect(await mudos(lojaB)).toEqual([]);
+    await emudecer(lojaB, 'ifood', 70);
+    expect((await mudos(lojaA)).map(minutosDesde)).toEqual([40]);
+    expect((await mudos(null)).map((m) => [m.canal, minutosDesde(m)])).toEqual([['ifood', 70]]);
+    // A 99 com uma janela na frente do chat: com o nome dela (a ponte 0.8.1), ou sem (a de antes).
+    await emudecer(lojaA, '99food', 20, 'há uma caixa da 99 aberta na frente do botão do chat: "Novidades" [Fechar]');
+    expect((await mudos(lojaA)).find((m) => m.canal === '99food')).toMatchObject({ caixa: 'Novidades' });
+    await saida(lojaA, '99food', 'outra', 5, { erro: 'há algo na frente do botão do chat (DIV.modal): não cliquei' });
+    expect((await mudos(lojaA)).find((m) => m.canal === '99food')).toMatchObject({ caixa: '' });
+    // Uma mensagem que sai: aquele canal voltou; o outro continua.
+    await saida(lojaA, 'ifood', 'voltou', 1, { saiu: true });
+    expect((await mudos(lojaA)).map((m) => m.canal)).toEqual(['99food']);
   });
 });

@@ -4,6 +4,7 @@ import { uuidDeChave } from '../../common/id-deterministico';
 import { ehServidorLocal } from '../../common/modo';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { situacoesPorLoja } from '../atendimento/horario-da-equipe';
+import type { ResumoDoRobo } from '../atendimento/resumo-do-robo';
 import { type ConversaDaChave, type Emitir, casoDaConversa, iaDizer, textoNormal } from './atendente-no-chat';
 import { ficouNaFilaSql, naoSaiuSql } from './canal-mudo';
 import { chaveSql, ehSoAgradecimento } from './casos-do-chat';
@@ -75,7 +76,13 @@ const respostaPerdidaSql = (a: string): SQL => {
 };
 
 /** O resumo do caso: o que não saiu, o que o cliente quer e o que ia ser dito (quem responder aproveita). */
-export function resumoDaRespostaPerdida(l: { canal: 'ifood' | '99food'; autor: string; texto: string; erro: string | null; fala: string | null }) {
+export function resumoDaRespostaPerdida(l: {
+  canal: 'ifood' | '99food';
+  autor: string;
+  texto: string;
+  erro: string | null;
+  fala: string | null;
+}): { urgente: boolean; resumo: ResumoDoRobo } {
   const chateado = ehChateado(l.fala);
   // "Envio incerto": a ponte digitou e a plataforma não confirmou. Pode ter chegado — não dizer que não chegou.
   const incerto = /^envio incerto/i.test(l.erro ?? '');

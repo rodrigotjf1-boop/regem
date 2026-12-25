@@ -271,7 +271,8 @@ interface AvisoAberto {
   id: string;
   tenantId: string;
   unidadeId: string | null;
-  tipo: TipoDeAviso;
+  // Também os da distribuição e os de segurança: a linha do banco traz qualquer um.
+  tipo: Situacao['tipo'];
   chave: string;
   titulo: string;
   detalhe: string | null;

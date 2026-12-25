@@ -20,6 +20,7 @@ import {
   lerBotaoDoPedidoAtrasado,
   PONTE_ATALHO,
   PONTE_ICONE,
+  PONTE_MENU_ABRIR_99,
   PONTE_MENU_ABRIR_IFOOD,
   TIPO_DA_REGRA_DO_VIGIA,
   conferirRegras,
@@ -33,6 +34,9 @@ import {
   situacaoDaNotaSemResposta,
   situacaoDoCaixa,
   situacaoDoCertificadoDaLoja,
+  emailDoChatQueNaoEnvia,
+  situacaoDoChatMudo,
+  situacaoDoChatQueNaoEnvia,
   situacaoDoChatSemResposta,
   situacaoDoIfoodSemResposta,
   situacaoDoPedidoParado,
@@ -78,6 +82,7 @@ import {
 import { REGRAS_DO_VIGIA } from '../vigia/vigia.regras';
 import { diasParaVencer } from '../fiscal/certificado';
 import { POLLER_ERRO_APOS_MS } from '../../common/falhas-do-poller';
+import type { ChatMudo } from '../ponte-chat/canal-mudo';
 import { GUIA_DE_USO } from './mister-guia-de-uso';
 
 // Os avisos do Mister (mig 419): o padrão aprovado pelo dono em 14/11/2026, a conferência do que a tela salva, de onde vem
@@ -521,11 +526,114 @@ describe('Mister — os avisos, parte 2: o canal desconectado', () => {
     const raiz = join(__dirname, '..', '..', '..', '..');
     const ponte = readFileSync(join(raiz, 'ponte-chat', 'src', 'main.js'), 'utf8');
     expect(ponte).toContain(`{ label: '${PONTE_MENU_ABRIR_IFOOD}', click: () => abrirGestor() }`);
+    expect(ponte).toContain(`{ label: '${PONTE_MENU_ABRIR_99}', click: () => abrir99()`);
     expect(ponte).toContain(`bandeja.setToolTip(\`${PONTE_ICONE}\\n`);
     const instalador = readFileSync(join(raiz, 'backend', 'edge', 'regem-edge.iss'), 'utf8');
     expect(instalador).toContain(`Name: "{commondesktop}\\${PONTE_ATALHO}"`);
     // e a descrição do tipo, na tela Mister › Avisos, fala do chat
-    expect(TIPOS_DE_AVISO.find((t) => t.tipo === 'canal_desconectado')?.descricao).toContain('o chat do iFood ficou sem ninguém respondendo');
+    const descricao = TIPOS_DE_AVISO.find((t) => t.tipo === 'canal_desconectado')?.descricao;
+    expect(descricao).toContain('o chat do iFood ficou sem ninguém respondendo');
+    expect(descricao).toContain('as mensagens do Regem pararam de sair pelo chat do iFood ou da 99');
+  });
+
+  // ERR-1942 (24/12/2026): a ponte ligada e logada, e nada do que o Regem manda sai — 15 noites sem ninguém saber.
+  const MUDO: ChatMudo = {
+    tenantId: 't1',
+    unidadeId: 'u1',
+    canal: 'ifood',
+    falhas: 32,
+    desde: new Date('2026-12-09T22:41:00Z'), // 19:41 em Brasília
+    erro: 'o resumo do pedido não abriu',
+    empresa: 'Burger do Zé',
+    loja: 'Loja Centro',
+    ponte: 'Servidor com ponte',
+    maquina: 'DESKTOP-SERVIDOR',
+    versao: '0.8.0',
+    lojaAvisada: false,
+  };
+
+  it('o chat que parou de ENVIAR, para a loja: o que está acontecendo no título (sem hora nem contagem) e o que fazer no detalhe', () => {
+    const s = situacaoDoChatMudo(MUDO);
+    expect(s).toEqual({
+      tenantId: 't1',
+      unidadeId: 'u1',
+      tipo: 'canal_desconectado',
+      chave: 'chat-mudo:ifood:u1',
+      titulo: 'Loja Centro · chat do iFood parou de enviar as mensagens do Regem',
+      detalhe:
+        'Responda os clientes pelo Gestor de Pedidos do iFood: o que o robô e os avisos automáticos escrevem não sai, e as conversas sem resposta entram em Atendimento. ' +
+        'Volta sozinho quando uma mensagem sair. O suporte da DMS também recebeu este aviso.',
+      dados: { canal: 'ifood', chat: true, motivo: 'mudo', falhas: 32 },
+    });
+    // o título não muda enquanto dura, e o porquê técnico não vai à loja
+    expect(s.titulo).not.toMatch(/\d/);
+    expect(situacaoDoChatMudo({ ...MUDO, falhas: 570, desde: new Date(), erro: null }).titulo).toBe(s.titulo);
+    expect(JSON.stringify(s)).not.toContain('o resumo do pedido não abriu');
+    expect(situacaoDoChatMudo({ ...MUDO, unidadeId: null, loja: 'Burger do Zé' })).toMatchObject({ unidadeId: null, chave: 'chat-mudo:ifood:empresa' });
+  });
+
+  it('na 99 com uma janela aberta na frente do chat, a loja mesma resolve: qual janela, em que PC e por onde fechar', () => {
+    const comTitulo = situacaoDoChatMudo({ ...MUDO, canal: '99food', erro: 'há uma caixa da 99 aberta na frente do botão do chat: "Como foi a sua semana?" [Enviar | Fechar]' });
+    expect(comTitulo.titulo).toBe('Loja Centro · chat da 99 parou de enviar as mensagens do Regem');
+    expect(comTitulo.detalhe).toBe(
+      'Há uma janela da 99 aberta na frente do chat ("Como foi a sua semana?"): no computador da ponte (DESKTOP-SERVIDOR), clique no ícone "Regem · Ponte do chat", perto do relógio, ' +
+        'depois em "Abrir a 99 (conta principal)", e feche essa janela. Até lá, responda os clientes pelo portal da 99: o que o robô e os avisos automáticos escrevem não sai, ' +
+        'e as conversas sem resposta entram em Atendimento. Volta sozinho quando uma mensagem sair. O suporte da DMS também recebeu este aviso.',
+    );
+    // a ponte antiga (0.8.0) só diz que há algo na frente; sem o nome do PC, o texto não deixa buraco
+    const semTitulo = situacaoDoChatMudo({ ...MUDO, canal: '99food', maquina: null, erro: 'há algo na frente do botão do chat (div.modal)' });
+    expect(semTitulo.detalhe).toMatch(/^Há uma janela da 99 aberta na frente do chat: no computador da ponte, clique no ícone/);
+    // outro motivo na 99: nada de mandar fechar janela
+    expect(situacaoDoChatMudo({ ...MUDO, canal: '99food', erro: 'a ponte não confirmou o envio' }).detalhe).toMatch(/^Responda os clientes pelo portal da 99:/);
+    // e no iFood a janela da 99 não existe
+    expect(situacaoDoChatMudo({ ...MUDO, erro: 'há algo na frente do botão do chat (div.modal)' }).detalhe).toMatch(/^Responda os clientes pelo Gestor de Pedidos do iFood:/);
+  });
+
+  it('para a DMS: o título diz tudo (canal, desde quando, o motivo da ponte e a versão), sem o separador da lista do console', () => {
+    const s = situacaoDoChatQueNaoEnvia(MUDO);
+    expect(s).toMatchObject({
+      tenantId: 't1',
+      unidadeId: 'u1',
+      tipo: 'chat_nao_envia',
+      chave: 'chat-mudo:ifood:u1',
+      titulo: 'Chat do iFood sem enviar desde 09/12 às 19:41: o resumo do pedido não abriu (ponte 0.8.0)',
+      dados: { canal: 'ifood', empresa: 'Burger do Zé', loja: 'Loja Centro', falhas: 32, versao: '0.8.0', motivo: 'o resumo do pedido não abriu' },
+    });
+    expect(s.detalhe).toBe(
+      '32 mensagens do Regem não saíram desde a última que saiu, pelo PC da ponte "Servidor com ponte". Confira se a tela do Gestor de Pedidos mudou ' +
+        '(o programa é a pasta ponte-chat do Regem) ou se há algo aberto na frente. Os clientes estão sendo passados para a equipe da loja.',
+    );
+    // o motivo com o separador, e comprido demais: curto e sem " · "
+    const longo = situacaoDoChatQueNaoEnvia({ ...MUDO, canal: '99food', erro: `há uma caixa da 99 aberta na frente do botão do chat: "Aviso · novidade" [${'botão | '.repeat(40)}]` });
+    expect(longo.titulo).not.toContain(' · ');
+    expect(longo.titulo).toContain('"Aviso, novidade"');
+    expect(longo.titulo.length).toBeLessThan(200);
+    expect(longo.detalhe).toContain('Confira se a tela do portal da 99 mudou');
+    // sem motivo nenhum: a ponte nem pegou a fila; sem ponte nem versão, o texto não deixa buraco
+    const semPegar = situacaoDoChatQueNaoEnvia({ ...MUDO, erro: null, versao: null, ponte: '' });
+    expect(semPegar.titulo).toBe('Chat do iFood sem enviar desde 09/12 às 19:41: a ponte está ligada e logada, mas não pega a fila');
+    expect(semPegar.detalhe).toMatch(/^32 mensagens do Regem não saíram desde a última que saiu\. Confira/);
+  });
+
+  it('o e-mail à Diretoria: a empresa e a loja no assunto, um para todos os que abriram, o texto escapado e o link do console', () => {
+    const link = 'https://app.exemplo.com/distribuicao';
+    const um = emailDoChatQueNaoEnvia([situacaoDoChatQueNaoEnvia({ ...MUDO, empresa: 'Zé & Filhos <Burger>' })], link);
+    expect(um.assunto).toBe('Regem: o chat do iFood parou de enviar em Zé & Filhos <Burger> (Loja Centro)');
+    expect(um.html).toContain('<strong>Zé &amp; Filhos &lt;Burger&gt; (Loja Centro)</strong>');
+    expect(um.html).not.toContain('<Burger>');
+    expect(um.html).toContain(`<a href="${link}">Abrir o console</a>`);
+    expect(um.texto).toContain('Chat do iFood sem enviar desde 09/12 às 19:41: o resumo do pedido não abriu (ponte 0.8.0)');
+    expect(um.texto).toContain(`Abrir o console: ${link}`);
+    // a loja com o nome da empresa não repete; sem nome nenhum, não deixa buraco
+    expect(emailDoChatQueNaoEnvia([situacaoDoChatQueNaoEnvia({ ...MUDO, loja: 'Burger do Zé' })], link).assunto).toBe('Regem: o chat do iFood parou de enviar em Burger do Zé');
+    expect(emailDoChatQueNaoEnvia([situacaoDoChatQueNaoEnvia({ ...MUDO, empresa: '', loja: '' })], link).assunto).toBe('Regem: o chat do iFood parou de enviar em empresa sem nome');
+    // vários na mesma volta: um e-mail, com todos
+    const dois = emailDoChatQueNaoEnvia([situacaoDoChatQueNaoEnvia(MUDO), situacaoDoChatQueNaoEnvia({ ...MUDO, canal: '99food', empresa: 'Pizzaria da Bia', loja: 'Matriz' })], link);
+    expect(dois.assunto).toBe('Regem: 2 chats de iFood e 99 pararam de enviar');
+    for (const onde of ['Burger do Zé (Loja Centro)', 'Pizzaria da Bia (Matriz)']) {
+      expect(dois.html).toContain(`<strong>${onde}</strong>`);
+      expect(dois.texto).toContain(`• ${onde}`);
+    }
   });
 });
 
@@ -561,8 +669,11 @@ describe('Mister — o pedido parado', () => {
 
 describe('os avisos SÓ DA DISTRIBUIÇÃO (decisão 4 do protótipo Sentinela e Mentor)', () => {
   it('o segredo tirado vai só ao suporte da DMS, com a regra fixa, e não é um tipo que a loja configura', () => {
-    expect(TIPOS_DA_DISTRIBUICAO).toEqual(['segredo_na_resposta', 'relatorio_nao_saiu', 'enxurrada_de_avisos']);
+    expect(TIPOS_DA_DISTRIBUICAO).toEqual(['segredo_na_resposta', 'relatorio_nao_saiu', 'enxurrada_de_avisos', 'chat_nao_envia']);
     expect(AVISOS_DA_DISTRIBUICAO.enxurrada_de_avisos.destinos).toEqual(['dms']);
+    // ERR-1942: o chat que parou de enviar — o porquê técnico vai só à DMS (a loja recebe o dela, com o que fazer)
+    expect(AVISOS_DA_DISTRIBUICAO.chat_nao_envia).toEqual({ ligado: true, destinos: ['dms'], escalaMin: null, escalaPara: [], parametro: null });
+    expect(TIPOS_DE_AVISO.map((t) => t.tipo)).not.toContain('chat_nao_envia');
     expect(AVISOS_DA_DISTRIBUICAO.segredo_na_resposta).toEqual({ ligado: true, destinos: ['dms'], escalaMin: null, escalaPara: [], parametro: null });
     expect(TIPOS_DE_AVISO.map((t) => t.tipo)).not.toContain('segredo_na_resposta');
     expect(ehAvisoDaDistribuicao('segredo_na_resposta')).toBe(true);
