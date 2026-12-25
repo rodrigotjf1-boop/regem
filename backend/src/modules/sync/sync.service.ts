@@ -44,6 +44,7 @@ import {
   separarMarcacoesDaSecullum,
 } from '../../common/ponto-na-secullum';
 import type { SyncCtxData } from './sync-token.guard';
+import { registrarNaLoja } from '../delivery/pedido-na-loja';
 
 /** As situações com desfecho da ordem de produção — as `ENCERRADAS` do `OrdemProducaoService` (o ordem-encerrada.spec
  *  confere que são as mesmas, e as mesmas do `ESTADOS_TERMINAIS` do sync-daemon). */
@@ -441,7 +442,30 @@ export class SyncService {
     // a restauração por arquivo, que é o nosso "recomeçar limpo" (e não perde o que é local:
     // o push sobe antes).
     if (await this.precisaReinicializar(desde, cursores, equipamentoId)) saida.reinicializar = true;
+    // Por ÚLTIMO: a resposta sai daqui direto para a loja.
+    saida.tabelas.pedido_externo = await this.pedidosParaALoja(tenantId, saida.tabelas.pedido_externo, unidadeId);
     return saida;
+  }
+
+  /**
+   * OS PEDIDOS QUE VÃO À LOJA AGORA ficam marcados como "no servidor da loja" (ERR-1921, `delivery/pedido-na-loja.ts`): daqui em
+   * diante quem aceita é ele, com o sinal de pé ou caído. O que mudou entre a leitura e a marca (a nuvem acabou de aceitar, o
+   * cliente cancelou) é RELIDO: com a linha velha, "novo", a loja aceitaria o que a nuvem já aceitou. O que ainda mudar na 3ª
+   * leitura não vai nesta resposta — a conferência rápida o pede pelo id em segundos. Devolve as linhas como vão para a loja;
+   * `comVersao` = com o `__v` da conferência rápida.
+   */
+  private async pedidosParaALoja(tenantId: string, linhas: any[] | undefined, unidadeId?: string | null, comVersao = false): Promise<any[]> {
+    let vao: any[] = linhas ?? [];
+    for (let leitura = 1; ; leitura++) {
+      const mudaram = new Set(await registrarNaLoja(this.db, tenantId, vao, { unidadeDoServidor: unidadeId }));
+      if (!mudaram.size) return vao;
+      if (leitura === 3) return vao.filter((p) => !mudaram.has(String(p.id)));
+      const r: any = await this.db.execute(sql`
+        select *${comVersao ? sql`, updated_at::text as __v` : sql``} from pedido_externo
+         where tenant_id = ${tenantId} and id in (${sql.join([...mudaram].map((id) => sql`${id}::uuid`), sql`, `)})`);
+      const agora = new Map<string, any>(semSegredos('pedido_externo', r.rows ?? r).map((p: any) => [String(p.id), p]));
+      vao = vao.flatMap((p) => (!mudaram.has(String(p.id)) ? [p] : agora.has(String(p.id)) ? [agora.get(String(p.id))] : []));
+    }
   }
 
   // Cursor velho não é servidor parado: tabela de cadastro que ninguém mexe há 30 dias fica com
@@ -595,12 +619,14 @@ export class SyncService {
     const colunas = await this.colunasDe('pedido_externo');
     const porLoja = filtroLoja('pedido_externo', colunas, await this.lojaDoEdge(tenantId, unidadeId));
     const linhas = (r: any): any[] => r.rows ?? r;
-    const pedidos = linhas(
+    const lidos = linhas(
       await this.db.execute(sql`
         select *, updated_at::text as __v from pedido_externo
          where tenant_id = ${tenantId}${porLoja}
            and id in (${sql.join(validos.map((id) => sql`${id}::uuid`), sql`, `)})`),
     );
+    // Antes de ler os pagamentos e os clientes: eles acompanham o pedido como ele vai (ERR-1921).
+    const pedidos = await this.pedidosParaALoja(tenantId, lidos, unidadeId, true);
     if (!pedidos.length) return vazio;
     const idsPedidos = pedidos.map((p) => sql`${String(p.id)}::uuid`);
     const idsClientes = [...new Set(pedidos.map((p) => p.cliente_id).filter(Boolean).map(String))];
@@ -784,7 +810,9 @@ export class SyncService {
   // Mesma mecânica do pull, outra whitelist (TABELAS_RESTORE). O edge faz UPSERT
   // por id (aditivo). Autenticado pelo mesmo sync token (tenant forçado).
   async restore(tenantId: string, desde?: string, unidadeId?: string | null) {
-    return this.deltas(tenantId, TABELAS_RESTORE, desde, undefined, await this.lojaDoEdge(tenantId, unidadeId));
+    const saida = await this.deltas(tenantId, TABELAS_RESTORE, desde, undefined, await this.lojaDoEdge(tenantId, unidadeId));
+    saida.tabelas.pedido_externo = await this.pedidosParaALoja(tenantId, saida.tabelas.pedido_externo, unidadeId); // ERR-1921
+    return saida;
   }
 
   // ===== SNAPSHOT (Trilha A) — restore por ARQUIVO, robusto =====
@@ -852,6 +880,13 @@ export class SyncService {
       // as páginas e tabelas são lidas na MESMA transação REPEATABLE READ só de leitura (o mesmo instante, o mesmo `now()` da
       // janela): o cursor que sai do arquivo nunca passa de uma mudança que ficou fora dele.
       let total = 0;
+      // Os pedidos "novos" que vão no arquivo também estão na loja (ERR-1921): quem os aceita é ela, quando terminar a carga. São
+      // marcados ANTES do retrato — o arquivo leva minutos, e a nuvem aceitaria no meio o que ele já leva como "novo" — e de novo
+      // depois dele, para o que chegou entre uma coisa e outra.
+      const esperando: any = await this.db.execute(sql`
+        select * from pedido_externo where tenant_id = ${tenantId} and status = 'novo' and comanda_id is null and deleted_at is null`);
+      await registrarNaLoja(this.db, tenantId, esperando.rows ?? esperando, { unidadeDoServidor: unidadeId });
+      const novosNoArquivo: any[] = [];
       await this.db.transaction(async (tx) => {
         for (const { t, colunas } of tabelas) {
           // A janela e a exceção do registro aberto (com os dependentes) — a mesma regra dos deltas (EDGE-R1-83).
@@ -867,6 +902,7 @@ export class SyncService {
             const rows = (r.rows ?? r) as any[];
             if (!rows.length) break;
             for (const row of rows) {
+              if (t.tabela === 'pedido_externo' && row.status === 'novo' && !row.comanda_id) novosNoArquivo.push(row);
               await escrever(row);
               total++;
             }
@@ -875,6 +911,7 @@ export class SyncService {
           }
         }
       }, RETRATO_DO_ARQUIVO);
+      await registrarNaLoja(this.db, tenantId, novosNoArquivo, { unidadeDoServidor: unidadeId });
       await escrever({ __fim: true, linhas: total });
       this.logger.log(`snapshot: loja ${tenantId} → ${total} linha(s)`);
     } catch (e: any) {
@@ -1776,6 +1813,8 @@ export class SyncService {
             pedidoId: c.id,
             tipo: 'cancelado',
           });
+        // O pedido que subiu da loja ainda "novo" está lá, esperando o aceite dela: a nuvem não aceita (ERR-1921). Depois do commit.
+        if (lote.tabela === 'pedido_externo') await registrarNaLoja(this.db, tenantId, linhas, { unidadeDoServidor: ctx.unidadeId, nasceuLa: true });
       }
       // Soma: a mesma tabela pode vir em mais de um sublote (ou em dois lotes).
       const ja = resultado[lote.tabela];

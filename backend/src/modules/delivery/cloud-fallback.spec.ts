@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ConflictException } from '@nestjs/common';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
@@ -262,6 +263,98 @@ descrever('resgate da nuvem de pedido online preso', () => {
     p.lote = 1;
     for (let i = 0; i < 3; i++) await p.processar([t]);
     expect(chamados).toEqual([maisVelhoDeHoje, novo, antigo]);
+  });
+
+  // ── o pedido que JÁ ESTÁ no servidor da loja (ERR-1921): a nuvem nunca o aceita; avisa em nome dela, uma vez ──
+  const marca = (t: string, u: string, id: string, acao: 'na_loja' | 'avisado_pela_loja') =>
+    q(`insert into pedido_envio (tenant_id, unidade_id, pedido_id, destino, acao, resultado, servidor)
+       values ($1,$2,$3,'servidor_da_loja',$4,'enviado','nuvem')`, [t, u, id, acao]);
+  /** O processo com o aviso em nome da loja. `responde` = o desfecho; o que não falhou leva a marca, como no serviço de verdade. */
+  const processoComAviso = (t: string, u: string, responde: () => 'avisado' | 'falhou' = () => 'avisado') => {
+    const resgatados: string[] = [];
+    const avisados: string[] = [];
+    const p = new CloudFallbackProcessor(drizzle(pool, { schema }) as any, {
+      aceitar: async (_t: string, _a: any, id: string) => {
+        resgatados.push(id);
+        await q("update pedido_externo set status = 'confirmado' where id = $1", [id]);
+      },
+      avisarAceitePelaLoja: async (_t: string, id: string) => {
+        avisados.push(id);
+        const r = responde();
+        if (r !== 'falhou') await marca(t, u, id, 'avisado_pela_loja');
+        return r;
+      },
+      totemAposPagamento: async () => true,
+    } as any);
+    (p as any).logger = { warn: () => undefined, log: () => undefined };
+    return { p, resgatados, avisados };
+  };
+
+  it('ERR-1921: a loja sem sinal que JÁ recebeu o pedido — a nuvem não aceita e avisa uma vez; o que ela não recebeu é resgatado', async () => {
+    const { t, u } = await lojaCaida();
+    const naLoja = await pedidoDeHa(t, u, '7 minutes');
+    await marca(t, u, naLoja, 'na_loja');
+    const nuncaDesceu = await pedidoDeHa(t, u, '6 minutes');
+    const { p, resgatados, avisados } = processoComAviso(t, u);
+    for (let i = 0; i < 3; i++) await p.processar([t]);
+    expect(avisados).toEqual([naLoja]);
+    expect(resgatados).toEqual([nuncaDesceu]);
+    expect((await q(`select status, comanda_id from pedido_externo where id = $1`, [naLoja])).rows[0]).toEqual({ status: 'novo', comanda_id: null });
+  });
+
+  it('ERR-1921: os que esperam a loja voltar (já avisados, ou passou da hora de avisar) não tomam o lote do pedido que ela não recebeu', async () => {
+    const { t, u } = await lojaCaida();
+    for (const ha of ['50 minutes', '40 minutes']) {
+      const id = await pedidoDeHa(t, u, ha);
+      await marca(t, u, id, 'na_loja');
+      await marca(t, u, id, 'avisado_pela_loja');
+    }
+    await marca(t, u, await pedidoDeHa(t, u, '61 minutes'), 'na_loja'); // "pedido aceito" uma hora depois só confunde
+    const nuncaDesceu = await pedidoDeHa(t, u, '6 minutes');
+    const { p, resgatados, avisados } = processoComAviso(t, u);
+    p.lote = 1; // com qualquer um dos três na leitura, o pedido bom não caberia
+    await p.processar([t]);
+    expect(resgatados).toEqual([nuncaDesceu]);
+    expect(avisados).toEqual([]);
+  });
+
+  it('ERR-1921: o aviso que o canal não recebeu é mandado de novo no ciclo seguinte; na 3ª falha ele espera, como o resgate', async () => {
+    const { t, u } = await lojaCaida();
+    const id = await pedidoDeHa(t, u, '6 minutes');
+    await marca(t, u, id, 'na_loja');
+    let falha = true;
+    const um = processoComAviso(t, u, () => (falha ? 'falhou' : 'avisado'));
+    await um.p.processar([t]);
+    falha = false; // o canal voltou
+    await um.p.processar([t]);
+    await um.p.processar([t]); // já avisado
+    expect(um.avisados).toEqual([id, id]);
+
+    const sempre = await pedidoDeHa(t, u, '6 minutes');
+    await marca(t, u, sempre, 'na_loja');
+    const outro = processoComAviso(t, u, () => 'falhou');
+    for (let i = 0; i < 5; i++) await outro.p.processar([t]);
+    expect(outro.avisados).toEqual([sempre, sempre, sempre]);
+    expect([...um.resgatados, ...outro.resgatados]).toEqual([]);
+  });
+
+  it('ERR-1921: a loja recebeu o pedido entre a leitura do resgate e o aceite — a recusa não conta como falha do resgate', async () => {
+    const { t, u } = await lojaCaida();
+    const id = await pedidoDeHa(t, u, '6 minutes');
+    let chamadas = 0;
+    const avisos: string[] = [];
+    const p = new CloudFallbackProcessor(drizzle(pool, { schema }) as any, {
+      aceitar: async () => {
+        chamadas++;
+        throw new ConflictException({ statusCode: 409, code: 'PEDIDO_NA_LOJA', message: 'Este pedido já está no servidor da loja.' });
+      },
+      totemAposPagamento: async () => true,
+    } as any);
+    (p as any).logger = { warn: (m: string) => avisos.push(m), log: () => undefined };
+    for (let i = 0; i < 4; i++) await p.processar([t]);
+    expect(chamadas).toBe(4); // como falha, sairia da leitura na 3ª
+    expect(avisos).toEqual([]);
+    expect((await q(`select status from pedido_externo where id = $1`, [id])).rows[0].status).toBe('novo');
   });
 });
 
