@@ -9,7 +9,7 @@
 //  • a gaveta do pedido: "Sem custo: nada a cobrar" e o desconto com o nome que o dono deu, "Desconto plano fidelidade";
 //  • o Painel: a prévia com "Sem custo" e o nome do desconto; o "FINALIZAR" dos marcados conclui sem a conferência; com um recusado, a
 //    tela diz quantos finalizaram e qual não, com o motivo;
-//  • nenhum erro de script.
+//  • nenhum erro de script, nem a tela "Algo deu errado" do app (a mensagem diz que leitura ficou sem resposta simulada).
 import { comALojaEscolhida, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const TOKEN = tokenFalso({ cat: 'gerente', perfil: 'gerente', perm: { delivery: { ver: true, editar: true }, pedidos: { ver: true } } });
@@ -86,6 +86,7 @@ export default async function roteiroPedidoSemCusto({ nav, base, ok, foto, largu
     await comALojaEscolhida(ctx);
     const page = await ctx.newPage();
     const erros = [];
+    const semResposta = new Set();
     page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
     await page.route('**/socket.io/**', (r) => r.abort());
     await page.route('**/api/v1/**', async (route) => {
@@ -101,6 +102,9 @@ export default async function roteiroPedidoSemCusto({ nav, base, ok, foto, largu
         return responder(route, { ...dele, status: 'concluido', pago: true, statusPagamento: 'aprovado' });
       }
       if (/^\/delivery\/pedidos\/[^/]+\/linha-do-tempo$/.test(p)) return responder(route, { pedido: { criadoEm: ha(18) }, envios: [] });
+      // O pedido que nunca foi alterado, como `alteracoesDoPedido` o devolve: o detalhe lê o histórico para saber se há algo esperando.
+      if (/^\/delivery\/pedidos\/[^/]+\/alteracoes$/.test(p))
+        return responder(route, { alteracoes: [], impressoras: {}, cozinha: { pendente: false, vistoEm: null, vistoPor: null }, devolucoes: {} });
       if (p === '/delivery/pedidos') return responder(route, DO_PAINEL.filter((x) => !saiu.has(x.id)));
       if (p === '/delivery/retirada')
         return responder(route, {
@@ -113,10 +117,16 @@ export default async function roteiroPedidoSemCusto({ nav, base, ok, foto, largu
       if (p === '/delivery/entregadores-ao-vivo/fila') return responder(route, { entregadores: [] });
       if (p === '/cardapio/config') return responder(route, { ativo: true, roboAtivo: false });
       if (p === '/delivery/recados-da-entrega') return responder(route, { lido: true, recados: [] });
+      semResposta.add(p);
       return responder(route, {});
     });
     await page.goto(base + caminho);
-    return { ctx, page, erros };
+    /** O que quebrou, ou nada: os erros de script e a tela de erro do app (ela pega o erro, e o `pageerror` não vê). */
+    const quebrou = async () => {
+      const telaDeErro = (await page.getByRole('heading', { name: 'Algo deu errado' }).count()) > 0;
+      return telaDeErro ? [...erros, `a tela "Algo deu errado"; sem resposta simulada: ${[...semResposta].join(' ')}`] : erros;
+    };
+    return { ctx, page, quebrou };
   }
   const aviso = (page, texto) =>
     page
@@ -133,7 +143,7 @@ export default async function roteiroPedidoSemCusto({ nav, base, ok, foto, largu
   // ── a Retirada (PDV · Balcão) ──────────────────────────────────────────────────────────────────────────────────────────
   for (const w of larguras) {
     const S = {};
-    const { ctx, page, erros } = await abrir('/pdv/retirada', w, S);
+    const { ctx, page, quebrou } = await abrir('/pdv/retirada', w, S);
     await cartao(page, DE_GRACA).waitFor({ timeout: 20000 });
     const gratis = await textoDo(cartao(page, DE_GRACA));
     ok(/R\$ 0,00 Sem custo/.test(gratis), `retirada ${w}: o pedido que o prêmio cobriu diz "Sem custo" (${gratis.slice(0, 160)})`);
@@ -151,6 +161,8 @@ export default async function roteiroPedidoSemCusto({ nav, base, ok, foto, largu
     await cartao(page, DE_GRACA).getByText(DE_GRACA).click();
     const nada = page.getByText('Sem custo: nada a cobrar');
     await nada.waitFor({ timeout: 8000 }).catch(() => {});
+    const noDetalhe = await quebrou();
+    ok(noDetalhe.length === 0, `retirada ${w}: o detalhe abre sem erro (${noDetalhe.join(' | ')})`);
     ok(await nada.isVisible(), `retirada ${w}: o detalhe diz "Sem custo: nada a cobrar"`);
     const linha = page.locator('div', { hasText: new RegExp(`^${PREMIO}- R\\$\\s42,90$`) }).first();
     ok(await linha.isVisible().catch(() => false), `retirada ${w}: o detalhe chama o desconto de "${PREMIO}"`);
@@ -165,13 +177,14 @@ export default async function roteiroPedidoSemCusto({ nav, base, ok, foto, largu
     ok(await aviso(page, 'Pedido entregue.'), `retirada ${w}: com o caixa fechado, o pedido sem custo é entregue`);
     ok((await cobrancaAberta(page)) === 0, `retirada ${w}: nenhuma cobrança abriu`);
     ok(JSON.stringify(S.chamadas) === '[["r1","entregar",{}]]', `retirada ${w}: uma chamada só, sem forma nenhuma (${JSON.stringify(S.chamadas)})`);
+    const erros = await quebrou();
     ok(erros.length === 0, `retirada ${w}: sem erro (${erros.join(' | ')})`);
     await ctx.close();
   }
 
   for (const w of [375, 1280]) {
     const S = {};
-    const { ctx, page, erros } = await abrir('/pdv/retirada', w, S);
+    const { ctx, page, quebrou } = await abrir('/pdv/retirada', w, S);
     const quadro = page.locator('section[aria-labelledby="t-clientes-esperando"]');
     await quadro.waitFor({ timeout: 20000 });
     await quadro.getByRole('button', { name: 'Entregar ao cliente' }).click();
@@ -181,6 +194,7 @@ export default async function roteiroPedidoSemCusto({ nav, base, ok, foto, largu
     await cartao(page, A_PAGAR).getByRole('button', { name: 'Cobrar e entregar' }).click();
     await page.getByText(/^Cobrar retirada/).first().waitFor({ timeout: 6000 }).catch(() => {});
     ok((await cobrancaAberta(page)) > 0 && S.chamadas.length === 1, `esperando ${w}: com algo à parte, a cobrança abre antes de entregar`);
+    const erros = await quebrou();
     ok(erros.length === 0, `esperando ${w}: sem erro (${erros.join(' | ')})`);
     await ctx.close();
   }
@@ -193,7 +207,7 @@ export default async function roteiroPedidoSemCusto({ nav, base, ok, foto, largu
   };
   for (const w of [320, 375, 1280, 1920]) {
     const S = {};
-    const { ctx, page, erros } = await abrir('/delivery', w, S);
+    const { ctx, page, quebrou } = await abrir('/delivery', w, S);
     await page.getByText('Davi Grátis de Teste').first().waitFor({ timeout: 20000 });
     await noPainel(page, w, 'Davi Grátis de Teste');
     // A prévia: a situação do pagamento e o nome do desconto.
@@ -213,6 +227,7 @@ export default async function roteiroPedidoSemCusto({ nav, base, ok, foto, largu
     const m = await medir(page);
     ok(m.length === 0, `painel ${w}: nada rola para o lado e nenhum texto vaza ${m.slice(0, 3).join(' | ')}`);
     if (w === 375 || w === 1280) await page.screenshot({ path: foto(`painel-${w}.png`), fullPage: true });
+    const erros = await quebrou();
     ok(erros.length === 0, `painel ${w}: sem erro (${erros.join(' | ')})`);
     await ctx.close();
   }
