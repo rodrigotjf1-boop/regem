@@ -63,6 +63,7 @@ function campoParaAIa(c: CampoDaTarefa): Record<string, unknown> {
     rotulo: c.rotulo,
     ...(c.obrigatorio ? { obrigatorio: true } : {}),
     ...(c.opcoes ? { opcoes: Object.keys(c.opcoes) } : {}),
+    ...(c.padrao !== undefined ? { padrao: c.padrao } : {}),
     ...(c.min !== undefined ? { min: c.min } : {}),
     ...(c.max !== undefined ? { max: c.max } : {}),
     ...(c.tipo === 'lista' && c.itens ? { itens: c.itens.filter((x) => x.tipo !== 'loja').map(campoParaAIa) } : {}),
@@ -253,7 +254,9 @@ function conferirCampos(
       else if (c.obrigatorio) return { erro: TEXTOS_DAS_TAREFAS.semLoja };
       continue;
     }
-    const v = dados[c.nome];
+    const dito = dados[c.nome];
+    // O campo com padrão que ninguém disse vale o padrão, no corpo e no "Vou fazer" (ERR-1980).
+    const v = dito === undefined || dito === null || dito === '' ? c.padrao : dito;
     if (v === undefined || v === null || v === '') {
       if (c.obrigatorio) return { erro: `Falta "${c.rotulo}" (${c.nome}).` };
       continue;

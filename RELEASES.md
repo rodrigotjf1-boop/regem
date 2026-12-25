@@ -22,6 +22,12 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **O dia especial na loja com um horário para o delivery e outro para a retirada (25/12; sem migration; ERR-1980 e ERR-1981) —
+  depois do `.exe` 1.30.23; vale na nuvem com o deploy do merge.** Delivery › Configurações › Horários mostra o normal dos dois, avisa o
+  que o "outro horário" tira de cada um e marca na lista o dia já salvo que "encurta a retirada". No cardápio e no atendente, que são
+  sempre da nuvem, o dia especial só da entrega deixa de sair como "Fechado hoje". Só `backend/` e `frontend/`. **O `.zip`
+  acrescenta** a mesma tela no servidor da loja; até lá, a dele diz só o normal do delivery. Sem `.exe`, sem APK.
+
 - **O app do entregador sem as opções trabalhistas, e o km das saídas só com a Contratação ligada (25/12; sem migration; ERR-1976) —
   depois do `.exe` 1.30.23; o km vale na nuvem com o deploy do merge. NÃO pede `.zip` nem `.exe`.** Decisão do dono: o recurso
   ainda não foi liberado para uso. A tela do MEI prestador fica fora do app gerado (`app-entregador/lib/recursos.dart`), no
