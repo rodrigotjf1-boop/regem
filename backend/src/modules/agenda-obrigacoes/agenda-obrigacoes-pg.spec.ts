@@ -9,7 +9,7 @@ import { CNPJ, HOJE, montarAgenda, pixDeCobranca, type EmpresaDaAgendaDeTeste } 
 (URL_PG ? describe : describe.skip)('a agenda de impostos e obrigações (Postgres)', () => {
   const m = montarAgenda('agenda');
   const { q, agenda } = m;
-  const { leitura, base, obrigacoes, guias } = agenda;
+  const { leitura, base, obrigacoes, guias, contador } = agenda;
   let e: EmpresaDaAgendaDeTeste;
 
   beforeAll(async () => {
@@ -544,6 +544,235 @@ import { CNPJ, HOJE, montarAgenda, pixDeCobranca, type EmpresaDaAgendaDeTeste } 
       await expect(lancar(guia, { versao: '1' })).rejects.toMatchObject(codigo('GUIA_MUDOU'));
       await expect(lancar(guia, { pin: undefined })).rejects.toMatchObject(codigo('CORPO_INVALIDO'));
       expect([await m.titulos(n.t), await q(`select 1 from conta_pagar_pin where tenant_id = $1`, [n.t])]).toEqual([[], []]);
+    });
+  });
+
+  describe('o contador, os ajustes, as perguntas e o mês que ele confere', () => {
+    let n: EmpresaDaAgendaDeTeste;
+    beforeEach(async () => {
+      n = await m.empresaDaAgenda({ umaLojaSo: true });
+    });
+    const ajustes = async (): Promise<any> => contador.ajustes(n.paulo);
+    const noCadastro = () => q(`select id::text as id, nome, whatsapp, email from contador where tenant_id = $1 order by created_at`, [n.t]);
+    const erros = async (): Promise<number> => (await q(`select coalesce(sum(erros), 0)::int as n from conta_pagar_pin where tenant_id = $1 and alvo = 'contador'`, [n.t]))[0].n;
+    const ESCRITORIO = { nome: 'Contábil de Teste', whatsapp: '(11) 90000-0000' };
+    /** O contato confirmado com o PIN, como nos ajustes. */
+    const confirmar = async (mais: object = {}): Promise<any> => contador.mudarContador(n.paulo, { ...ESCRITORIO, versao: (await ajustes()).contador.versao, pin: PIN, ...mais });
+
+    it('o telefone e o e-mail do contador só mudam com o PIN; quem atende muda sem ele, e o mesmo pedido outra vez não gasta nada', async () => {
+      const antes = await ajustes();
+      expect(antes.contador).toMatchObject({ nome: 'Contábil de Teste', quem: null, numero: '(11) 90000-0000', email: null, contato: 'nao_confirmado', antes: null });
+      const novo = { nome: ' Contábil  de Teste ', quem: 'Rita', whatsapp: '11 91111-1111', email: 'Fiscal@Escritorio.exemplo', versao: antes.contador.versao };
+      await expect(contador.mudarContador(n.paulo, novo)).rejects.toMatchObject(codigo('FALTA_O_PIN'));
+      await expect(contador.mudarContador(n.paulo, { ...novo, pin: PIN_ERRADO })).rejects.toMatchObject(codigo('PIN_ERRADO'));
+      expect([await noCadastro(), await erros(), await m.eventos(n.t)]).toEqual([[{ id: n.contador, nome: 'Contábil de Teste', whatsapp: '11900000000', email: null }], 1, []]);
+
+      const feito: any = await contador.mudarContador(n.paulo, { ...novo, pin: PIN });
+      expect(feito).toMatchObject({
+        ok: true,
+        ajustes: { contador: { nome: 'Contábil de Teste', quem: 'Rita', numero: '(11) 91111-1111', email: 'fiscal@escritorio.exemplo', contato: 'confirmado', texto: expect.stringMatching(/^Confirmado com o PIN em .*, por Paulo\.$/) } },
+      });
+      expect(feito.repetido).toBeUndefined();
+      // A mesma linha do cadastro, com o telefone como a outra tela o guarda.
+      expect(await noCadastro()).toEqual([{ id: n.contador, nome: 'Contábil de Teste', whatsapp: '11911111111', email: 'fiscal@escritorio.exemplo' }]);
+
+      expect(await contador.mudarContador(n.pedro, { ...novo, pin: PIN_ERRADO })).toMatchObject({ repetido: true });
+      await expect(contador.mudarContador(n.pedro, { ...novo, quem: 'Bia', pin: PIN_ERRADO })).rejects.toMatchObject(codigo('AJUSTES_MUDARAM'));
+      const semPin: any = await contador.mudarContador(n.pedro, { ...novo, quem: 'Bia', versao: feito.ajustes.contador.versao });
+      expect(semPin.ajustes.contador).toMatchObject({ quem: 'Bia', contato: 'confirmado' });
+      expect([await erros(), await m.eventos(n.t)]).toEqual([1, ['contador_mudou', 'ajustes_mudaram']]);
+      expect(semPin.ajustes.oQueAconteceu.map((x: any) => x.texto.replace(/^[\d/]+: /, ''))).toEqual(['o contato do contador foi confirmado com o PIN (Paulo).', 'os dados do contador foram acertados (você).']);
+      expect(JSON.stringify(m.auditados.filter((a) => a.tenantId === n.t))).not.toMatch(/9111|escritorio/i);
+    });
+
+    it('o contato trocado fora da agenda aparece com o de antes; voltar ao confirmado não pede PIN, ficar com o novo pede', async () => {
+      await confirmar();
+      await q(`update contador set whatsapp = '11922222222', updated_at = clock_timestamp() where id = $1`, [n.contador]);
+      const trocado = (await ajustes()).contador;
+      expect(trocado).toMatchObject({ contato: 'mudou', numero: '(11) 92222-2222', antes: { numero: '(11) 90000-0000', email: null } });
+      await expect(contador.mandei(n.paulo, '2027-01')).rejects.toMatchObject(codigo('CONTATO_MUDOU'));
+      expect(await contador.mes(n.paulo, '2027-01')).toMatchObject({ contato: 'mudou', link: null });
+      await expect(contador.mudarContador(n.paulo, { ...ESCRITORIO, whatsapp: '11922222222', versao: trocado.versao })).rejects.toMatchObject(codigo('FALTA_O_PIN'));
+      const volta: any = await contador.mudarContador(n.paulo, { ...ESCRITORIO, versao: trocado.versao });
+      expect(volta.ajustes.contador).toMatchObject({ contato: 'confirmado', numero: '(11) 90000-0000', antes: null });
+      expect((await noCadastro())[0].whatsapp).toBe('11900000000');
+    });
+
+    it('sem contador no cadastro, ele nasce daqui; com outro mais novo, o confirmado deixa de valer', async () => {
+      await q(`delete from contador where tenant_id = $1`, [n.t]);
+      expect((await ajustes()).contador).toMatchObject({ nome: null, numero: null, contato: 'falta', versao: expect.stringMatching(/^0\.\d+$/) });
+      expect(await confirmar({ email: '' })).toMatchObject({ ajustes: { contador: { contato: 'confirmado', nome: 'Contábil de Teste' } } });
+      expect(await noCadastro()).toMatchObject([{ nome: 'Contábil de Teste', whatsapp: '11900000000', email: null }]);
+      await q(`insert into contador (tenant_id, nome, whatsapp) values ($1, 'Outro escritório', '11933333333')`, [n.t]);
+      expect((await ajustes()).contador).toMatchObject({ nome: 'Outro escritório', contato: 'mudou', antes: { numero: '(11) 90000-0000' } });
+    });
+
+    it('dois presidentes confirmam contatos diferentes juntos: um grava, o outro relê', async () => {
+      const { versao } = (await ajustes()).contador;
+      const com = (whatsapp: string, quem = n.paulo) => () => contador.mudarContador(quem, { nome: 'Contábil de Teste', whatsapp, versao, pin: PIN });
+      const r = await m.juntos(...m.vez(n.t), [com('11911111111'), com('11922222222', n.pedro)]);
+      expect(r.map((x: any) => x.reason?.response?.code ?? 'gravou').sort()).toEqual(['AJUSTES_MUDARAM', 'gravou']);
+      expect([(await noCadastro()).length, await m.eventos(n.t)]).toEqual([1, ['contador_mudou']]);
+    });
+
+    it('os ajustes: só o que veio muda, os avisos se juntam aos de antes, e o valor de fora da lista não entra', async () => {
+      const um = await ajustes();
+      expect(um).toMatchObject({
+        hoje: HOJE, diaDaGuia: 15, conferirComContador: true, misterPergunta: true, regime: [{ frase: 'Empresa no Simples Nacional', cobre: true, confirmadoEm: null }],
+        meses: [{ mes: '2026-12', texto: 'ainda não foi mandado' }, { mes: '2027-01', texto: 'ainda não foi mandado' }], taxa: { onde: { rota: '/vencimentos' }, lojas: [{ datas: ['2027-07-10'], papel: null, falta: null }] },
+      });
+      const valores = (a: any) => Object.fromEntries(a.avisos.map((x: any) => [x.chave, x.valor]));
+      expect(valores(um)).toEqual({ das: '10-15-18', fgtsInss: 5, salario: 5, semGuia: 2, janelas: 'antes', decimo: true, caixa: true });
+
+      const dois: any = await contador.mudarAjustes(n.paulo, { versao: um.versao, avisos: { das: '18' } });
+      const tres: any = await contador.mudarAjustes(n.paulo, { versao: dois.ajustes.versao, diaDaGuia: 10, avisos: { caixa: false } });
+      expect(tres.ajustes).toMatchObject({ diaDaGuia: 10, conferirComContador: true, misterPergunta: true });
+      expect(valores(tres.ajustes)).toMatchObject({ das: '18', caixa: false, salario: 5 });
+      // O dia em que a guia era esperada mudou na mesma hora.
+      expect(((await leitura.abrir(n.paulo, null, 'das.2026-12.empresa')) as any).guia.texto).toBe('Esperada até 10/01/2027.');
+
+      expect(await contador.mudarAjustes(n.pedro, { versao: um.versao, diaDaGuia: 10, avisos: { das: '18' } })).toMatchObject({ repetido: true });
+      await expect(contador.mudarAjustes(n.pedro, { versao: um.versao, diaDaGuia: 18 })).rejects.toMatchObject(codigo('AJUSTES_MUDARAM'));
+      const { versao } = tres.ajustes;
+      for (const corpo of [{ versao }, { versao, avisos: {} }, { versao, diaDaGuia: 12 }, { versao, avisos: { das: 'nunca' } }, { versao, avisos: { ferias: true } }, { versao, conferirComContador: 'false' }])
+        await expect(contador.mudarAjustes(n.paulo, corpo)).rejects.toMatchObject(codigo('CORPO_INVALIDO'));
+      expect((await ajustes()).versao).toBe(versao);
+      expect(await m.eventos(n.t)).toEqual(['ajustes_mudaram', 'ajustes_mudaram']);
+    });
+
+    it('a resposta põe e tira a obrigação na hora; a que já tem movimento fica, e mudar a resposta tira a confirmação do contador', async () => {
+      const parcelas = async (): Promise<string[]> => (await lista(n.paulo)).itens.map((i: any) => i.id).filter((id: string) => id.startsWith('parcelamento')).sort();
+      const dizer = async (resposta: string, contadorConfirmou = false): Promise<any> => contador.responder(n.paulo, { lugar: 'empresa', pergunta: 'parcelamento', resposta, contadorConfirmou });
+      const dita = (r: any) => r.perguntas.find((p: any) => p.pergunta === 'parcelamento');
+      expect(await parcelas()).toEqual([]);
+      expect(dita(await dizer('sim', true))).toMatchObject({ resposta: 'sim', contadorConfirmou: true, opcoes: [{ valor: 'sim', nome: 'Sim' }, { valor: 'nao', nome: 'Não' }] });
+      expect(await dizer('sim', true)).toMatchObject({ repetido: true });
+      const [dezembro, ...resto] = await parcelas();
+      expect([dezembro, resto.length > 0]).toEqual(['parcelamento.2026-12.empresa', true]);
+      const paga: any = await obrigacoes.darBaixa(n.paulo, null, dezembro, { versao: '0', pagoEm: '2026-12-22', valorCentavos: 45_000, pin: PIN });
+      expect(dita(await dizer('nao'))).toMatchObject({ resposta: 'nao', contadorConfirmou: false });
+      expect(await parcelas()).toEqual([dezembro]);
+      // Desfeita a baixa, não sobra nada que a segure na agenda.
+      expect(await obrigacoes.desfazerBaixa(n.paulo, null, dezembro, { versao: paga.obrigacao.versao })).toEqual({ ok: true, obrigacao: null });
+      expect(await parcelas()).toEqual([]);
+      expect((await ajustes()).oQueAconteceu.map((x: any) => x.texto.replace(/^[\d/]+: /, ''))).toEqual([
+        'a resposta sobre o parcelamento ficou "sim", confirmada pelo contador (você).', 'a resposta sobre o parcelamento ficou "não" (você).',
+      ]);
+    });
+
+    it('o regime se confirma com o contador, e a confirmação vale só para o regime de agora; a pergunta que não cabe é recusada', async () => {
+      const regime = (await ajustes()).perguntas.find((p: any) => p.pergunta === 'regime');
+      expect(regime).toMatchObject({ lugar: 'empresa', opcoes: [{ valor: 'simples', nome: 'Está certo' }], contadorConfirmou: false });
+      await contador.responder(n.paulo, { lugar: 'empresa', pergunta: 'regime', resposta: 'simples', contadorConfirmou: true });
+      expect((await ajustes()).regime).toMatchObject([{ confirmadoEm: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) }]);
+      await q(`update fiscal_config set crt = 2 where tenant_id = $1`, [n.t]);
+      expect((await ajustes()).regime).toMatchObject([{ confirmadoEm: null }]);
+      const recusas: [object, string][] = [
+        [{ lugar: 'empresa', pergunta: 'regime', resposta: 'normal' }, 'CORPO_INVALIDO'],
+        [{ lugar: 'empresa', pergunta: 'destda', resposta: 'talvez' }, 'CORPO_INVALIDO'],
+        [{ lugar: 'empresa', pergunta: 'parte_variavel', resposta: 'sim' }, 'PERGUNTA_NAO_ENCONTRADA'],
+        [{ lugar: e.centro, pergunta: 'parte_variavel', resposta: 'sim' }, 'PERGUNTA_NAO_ENCONTRADA'],
+      ];
+      for (const [corpo, code] of recusas) await expect(contador.responder(n.paulo, { ...corpo, contadorConfirmou: false })).rejects.toMatchObject(codigo(code));
+    });
+
+    it('o mês vai ao contador com o texto pronto e sem nenhum valor; o segundo toque não vira outro evento, e a versão não muda', async () => {
+      await obrigacoes.informarFolha(n.paulo, null, `salario.2026-12.${n.centro}`, { versao: '0', liquidaCentavos: 320_000 });
+      const r: any = await contador.mes(n.paulo, '2027-01');
+      expect(r).toMatchObject({ nome: 'janeiro de 2027', versao: '0', mandada: null, conferida: null, texto: 'ainda não foi mandado', para: 'Contábil de Teste', numero: '(11) 90000-0000', contato: 'nao_confirmado' });
+      expect(r.itens.map((i: any) => [i.id.split('.')[0], i.vence])).toEqual([
+        ['salario', '2027-01-07'], ['esocial', '2027-01-15'], ['das', '2027-01-20'], ['fgts', '2027-01-20'], ['inss_ir', '2027-01-20'], ['dctfweb', '2027-01-29'],
+      ]);
+      expect(r.faltam).toBe(r.itens.length);
+      expect(r.mensagem.split('\n')).toEqual([
+        expect.stringMatching(/^Olá, Contábil de Teste! Aqui é da teste contas .*\. Esta é a nossa agenda de janeiro de 2027\. Confere data por data\?$/),
+        ...r.itens.map((i: any, k: number) => `${k + 1}. ${i.nome} (${i.escopo}): ${i.quando}`),
+        'E me confirma, por favor:', ...['Empresa no Simples Nacional: está certo?', 'A empresa entrega a DeSTDA?', 'A empresa tem parcelamento do Simples?'].map((p) => `- ${p}`), expect.stringMatching(/^- .*consignado/),
+      ]);
+      expect(r.mensagem).not.toMatch(/R\$|3\.200/);
+      expect(r.link).toBe(`https://wa.me/5511900000000?text=${encodeURIComponent(r.mensagem)}`);
+
+      const mandado: any = await contador.mandei(n.paulo, '2027-01');
+      expect(mandado).toMatchObject({ ok: true, versao: '0', mandada: { nome: 'Paulo' }, texto: expect.stringMatching(/^espera a resposta desde /) });
+      expect(await contador.mandei(n.paulo, '2027-01')).toMatchObject({ repetido: true });
+      expect(await m.eventos(n.t)).toEqual(['folha', 'mes_mandado']);
+    });
+
+    it('ele responde em partes: cada resposta já muda a agenda, e o mês só fica conferido quando não falta nenhuma', async () => {
+      const um: any = await contador.mes(n.paulo, '2027-01');
+      const id = (tipo: string): string => um.itens.find((i: any) => i.id.startsWith(`${tipo}.`)).id;
+      const partes: any = await contador.conferir(n.paulo, '2027-01', {
+        versao: um.versao, itens: [{ id: id('salario'), disse: 'outra_data', data: '2027-01-06' }, { id: id('esocial'), disse: 'nao_tem' }, { id: id('das'), disse: 'outra_data', data: '2027-01-20' }],
+      });
+      expect(partes).toMatchObject({ ok: true, concluida: false, faltam: um.itens.length - 3, conferida: null, texto: `faltam ${um.itens.length - 3} respostas` });
+      // A mesma data da regra é "confere", por qualquer botão que venha.
+      expect(partes.itens.filter((i: any) => i.disse).map((i: any) => [i.id.split('.')[0], i.disse, i.data]).sort()).toEqual([['das', 'confere', null], ['esocial', 'nao_tem', null], ['salario', 'outra_data', '2027-01-06']]);
+      expect(partes.mensagem).toContain('quarta, 06/01');
+      expect(partes.mensagem).not.toContain('eSocial');
+      const agenda = await lista(n.paulo);
+      expect(agenda.itens.find((i: any) => i.id === id('salario')).vence).toBe('2027-01-06');
+      expect(agenda.itens.some((i: any) => i.id === id('esocial'))).toBe(false);
+      expect(await leitura.abrir(n.paulo, null, id('salario'))).toMatchObject({ data: { contadorDisse: expect.stringContaining('quarta, 06/01') }, deOnde: { contador: { texto: expect.stringContaining('corrigiu para 06/01/2027') } } });
+
+      const resto = partes.itens.filter((i: any) => !i.disse).map((i: any) => ({ id: i.id, disse: 'confere' }));
+      await expect(contador.conferir(n.pedro, '2027-01', { versao: um.versao, itens: resto })).rejects.toMatchObject(codigo('MES_MUDOU'));
+      const todo: any = await contador.conferir(n.pedro, '2027-01', { versao: partes.versao, itens: resto });
+      expect(todo).toMatchObject({ concluida: true, faltam: 0, conferida: { nome: 'Pedro' }, texto: expect.stringMatching(/^conferido em /) });
+      expect(await contador.conferir(n.paulo, '2027-01', { versao: '0', itens: resto })).toMatchObject({ repetido: true, concluida: true });
+      // Ele muda de ideia: a obrigação volta, e o mês segue conferido, sem outro evento de conferência.
+      const volta: any = await contador.conferir(n.paulo, '2027-01', { versao: todo.versao, itens: [{ id: id('esocial'), disse: 'confere' }] });
+      expect([volta.concluida, volta.conferida.nome, (await lista(n.paulo)).itens.some((i: any) => i.id === id('esocial'))]).toEqual([true, 'Pedro', true]);
+      expect((await m.eventos(n.t)).filter((a) => a === 'mes_conferido')).toHaveLength(1);
+    });
+
+    it('o mês de agora conferido ganha a marca no alto da agenda', async () => {
+      const r: any = await contador.mes(n.paulo, '2026-12');
+      await contador.conferir(n.paulo, '2026-12', { versao: r.versao, itens: r.itens.map((i: any) => ({ id: i.id, disse: 'confere' })) });
+      expect((await lista(n.paulo)).cabecalho[2]).toMatch(/^dezembro conferido com o contador em \d{2}\/\d{2}\/\d{4}$/);
+    });
+
+    it('o que não pode ser é recusado inteiro, antes de gravar: outro mês, data longe, a que já foi paga, linha repetida', async () => {
+      const dezembro: any = await contador.mes(n.paulo, '2026-12');
+      const das = 'das.2026-11.empresa';
+      await obrigacoes.darBaixa(n.paulo, null, das, { versao: '0', pagoEm: '2026-12-21', pin: PIN });
+      const certo = { id: 'fgts.2026-11.empresa', disse: 'confere' };
+      const recusas: [string, unknown[], string, string?][] = [
+        ['2026-12', [certo, { id: das, disse: 'nao_tem' }], 'TEM_MOVIMENTO'],
+        ['2026-12', [certo, { id: das, disse: 'outra_data', data: '2027-03-01' }], 'DATA_LONGE'],
+        ['2026-12', [certo, { id: das, disse: 'outra_data' }], 'CORPO_INVALIDO'],
+        ['2026-12', [certo, { id: das, disse: 'confere', data: '2026-12-21' }], 'CORPO_INVALIDO'],
+        ['2026-12', [certo, certo], 'CORPO_INVALIDO'],
+        ['2026-12', [], 'CORPO_INVALIDO'],
+        ['2026-12', [certo, { id: 'das.2026-12.empresa', disse: 'confere' }], 'MES_MUDOU'],
+        ['2026-12', [certo], 'MES_MUDOU', '123'],
+        ['2026-11', [certo], 'MES_FORA'],
+        ['2027-02', [certo], 'MES_FORA'],
+        ['2026-13', [certo], 'MES_FORA'],
+      ];
+      for (const [mes, itens, code, versao] of recusas) await expect(contador.conferir(n.paulo, mes, { versao: versao ?? dezembro.versao, itens })).rejects.toMatchObject(codigo(code));
+      expect([await m.eventos(n.t), await q(`select 1 from obrigacao_mes where tenant_id = $1`, [n.t])]).toEqual([['baixa'], []]);
+    });
+
+    it('dois presidentes anotam o mesmo mês juntos: a mesma resposta é uma só, e a diferente relê', async () => {
+      const r: any = await contador.mes(n.paulo, '2027-01');
+      const das = r.itens.find((i: any) => i.id.startsWith('das.')).id;
+      const anotar = (quem: any, item: object) => () => contador.conferir(quem, '2027-01', { versao: r.versao, itens: [{ id: das, ...item }] });
+      const iguais = await m.juntos(...m.vez(n.t), [anotar(n.paulo, { disse: 'confere' }), anotar(n.pedro, { disse: 'confere' })]);
+      expect(iguais.map((x: any) => x.value?.repetido ?? false).sort()).toEqual([false, true]);
+      await expect(anotar(n.pedro, { disse: 'nao_tem' })()).rejects.toMatchObject(codigo('MES_MUDOU'));
+      expect(await m.eventos(n.t)).toEqual(['contador_confere']);
+    });
+
+    it('nada disto é do gerente, nem de quem é de outra empresa', async () => {
+      const portas: ((u: any) => Promise<unknown>)[] = [
+        (u) => contador.ajustes(u), (u) => contador.mudarAjustes(u, { versao: '0', diaDaGuia: 10 }), (u) => contador.mudarContador(u, { ...ESCRITORIO, versao: '0.0', pin: PIN_DO_GERENTE }),
+        (u) => contador.responder(u, { lugar: 'empresa', pergunta: 'destda', resposta: 'sim', contadorConfirmou: false }), (u) => contador.mes(u, '2027-01'), (u) => contador.mandei(u, '2027-01'),
+        (u) => contador.conferir(u, '2027-01', { versao: '0', itens: [{ id: 'das.2026-12.empresa', disse: 'confere' }] }),
+      ];
+      for (const porta of portas) await expect(porta(n.gerson)).rejects.toMatchObject(codigo('SO_PRESIDENTE'));
+      await contador.responder(n.paulo, { lugar: n.centro, pergunta: 'parte_variavel', resposta: 'sim', contadorConfirmou: false });
+      await expect(contador.responder(e.paulo, { lugar: n.centro, pergunta: 'parte_variavel', resposta: 'nao', contadorConfirmou: false })).rejects.toMatchObject(codigo('PERGUNTA_NAO_ENCONTRADA'));
+      expect(await q(`select lugar, resposta from obrigacao_pergunta where tenant_id = any($1::uuid[])`, [[n.t, e.t]])).toEqual([{ lugar: n.centro, resposta: 'sim' }]);
     });
   });
 

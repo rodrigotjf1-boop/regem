@@ -3,6 +3,7 @@ import { linkDoWhatsapp, telefoneParaWhatsapp } from '../compras/pedido-texto';
 import { micros } from '../contas-a-pagar/conta-agora';
 import { conflito, linhas, type Executor, type QuemFaz } from '../contas-a-pagar/contas.comum';
 import { telefoneComMascara } from '../contrato/textos/comum';
+import { deFora } from '../fiscal-conferencia/fiscal-conferencia.textos';
 import type { Ajuste, PerguntaDaAgenda } from './cadastro-da-agenda';
 import { dataPlausivel, diaEscrito, mesDoDia, mesSeguinte } from './datas-das-obrigacoes';
 import type { Autor } from './guias-da-agenda';
@@ -45,6 +46,16 @@ export function estadoDoContato(c: ContadorDaEmpresa, confirmado: Ajuste['contad
 }
 export const mesmoContato = (a: Pick<ContadorDaEmpresa, 'id' | 'whatsapp' | 'email'>, b: Pick<ContadorDaEmpresa, 'id' | 'whatsapp' | 'email'>): boolean =>
   a.id === b.id && a.whatsapp === b.whatsapp && a.email === b.email;
+/** O nome e quem atende mudam sem PIN; o telefone e o e-mail, só com ele. Voltar ao contato já confirmado não pede: aquele já foi. */
+export const contatoPedePin = (confirmado: Ajuste['contador'], pedido: Pick<ContadorDaEmpresa, 'whatsapp' | 'email'>): boolean =>
+  !confirmado.em || pedido.whatsapp !== confirmado.whatsapp || pedido.email !== confirmado.email;
+/** Como o contato está, para quem abre os ajustes. `dia`: o do calendário da empresa. */
+export function fraseDoContato(contato: EstadoDoContato, confirmado: Ajuste['contador'], dia: (em: string) => string): string {
+  if (contato === 'falta') return 'Falta o contato do contador. Com ele, as perguntas saem prontas daqui.';
+  if (contato === 'nao_confirmado') return 'Ninguém confirmou este contato ainda. Confira o número e confirme com o PIN.';
+  if (contato === 'mudou') return 'O contato mudou fora da agenda depois de confirmado. Nada sai para ele até você confirmar de novo.';
+  return `Confirmado com o PIN em ${dia(confirmado.em as string)}${confirmado.por ? `, por ${deFora(confirmado.por, 40)}` : ''}.`;
+}
 
 /**
  * Para quem vai, com o número escrito: a pessoa lê isto ANTES de mandar, porque o contato que ninguém confirmou ainda também recebe.
@@ -87,13 +98,25 @@ export async function lerMes(ex: Executor, tenantId: string, mes: string, travar
   return { mandada: autor(m?.mandadaPor, m?.mandadaEm), conferida: autor(m?.conferidaPor, m?.conferidaEm), versao: m ? String(m.versao) : '0' };
 }
 
-/** Dá para conferir do mês em que a agenda começou até o que vem, que é até onde ela olha. */
-export const mesesParaConferir = (comecouEm: string, hoje: string): { de: string; ate: string } => ({ de: mesDoDia(comecouEm), ate: mesSeguinte(mesDoDia(hoje)) });
+/** Dá para conferir do mês em que a agenda começou, até um ano para trás, ao mês que vem: é até onde ela olha. */
+export const mesesParaConferir = (comecouEm: string, hoje: string): { de: string; ate: string } => {
+  const [comecou, umAnoAntes] = [mesDoDia(comecouEm), mesSeguinte(mesDoDia(hoje), -12)];
+  return { de: comecou > umAnoAntes ? comecou : umAnoAntes, ate: mesSeguinte(mesDoDia(hoje)) };
+};
 
 /** As do mês, pela data da REGRA: a que ele passou para outro mês continua aqui, com a correção à vista. */
 export const doMes = (L: readonly Obrigacao[], mes: string): Obrigacao[] =>
   L.filter((o) => mesDoDia(o.daRegra.vence) === mes).sort((a, b) => (a.daRegra.vence < b.daRegra.vence ? -1 : a.daRegra.vence > b.daRegra.vence ? 1 : a.id < b.id ? -1 : 1));
 export const semResposta = (L: readonly Obrigacao[]): Obrigacao[] => L.filter((o) => !o.linha?.disse);
+
+
+/** "conferido em 10/12/2026", "espera a resposta desde 01/01/2027", "faltam 3 respostas". `dia`: o do calendário da empresa. */
+export function comoEstaOMes(m: Pick<MesGravado, 'mandada' | 'conferida'>, n: { total: number; faltam: number }, dia: (em: string) => string): string {
+  if (!n.total) return 'nada vence nele';
+  if (!n.faltam) return m.conferida ? `conferido em ${dia(m.conferida.em)}` : 'conferido';
+  if (n.faltam < n.total) return n.faltam === 1 ? 'falta 1 resposta' : `faltam ${n.faltam} respostas`;
+  return m.mandada ? `espera a resposta desde ${dia(m.mandada.em)}` : 'ainda não foi mandado';
+}
 
 export type RespostaDoContador = { id: string; disse: 'confere' | 'outra_data' | 'nao_tem'; data?: string };
 /** O que se grava de uma resposta. A mesma data da regra é "confere", por qualquer botão que ela venha. */

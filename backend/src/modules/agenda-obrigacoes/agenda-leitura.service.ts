@@ -1,18 +1,16 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { agendaObrigacoesLigada } from '../../common/agenda-obrigacoes';
 import { dataNoFusoDaLoja } from '../../common/data';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
-import { linhas } from '../contas-a-pagar/contas.comum';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import {
   cabecalhoDaAgenda, dataNaTela, deOndeNaTela, extrasNaTela, FILTRO_DE_QUEM, filtroDeLoja, filtrosPara, folhaNaTela, guiasNaTela, legendaPara, naLista, oQueENaTela, oQueFalta, pagamentoNaTela,
   provaDaObrigacao, quantoNaTela, seAtrasarNaTela,
 } from './agenda-na-tela';
-import { exigirAgenda } from './agenda.comum';
+import { exigirAgenda, lerATrilha } from './agenda.comum';
 import { acoesDaObrigacao, contarObrigacoes, filtrarObrigacoes, oQuePedeVoce, ordenarObrigacoes, periodosDaAgenda } from './agenda.regras';
-import { eventoNaTela, faixaDaObrigacao, perguntaAoContador, saudacao } from './agenda.textos';
+import { faixaDaObrigacao, perguntaAoContador, saudacao } from './agenda.textos';
 import { BaseDaAgenda, type Vista } from './base-da-agenda.service';
 import { disseSim, perguntasDaAgenda } from './cadastro-da-agenda';
 import { estadoDoContato, lerContador, lerMes, paraQuemVai } from './contador-e-mes';
@@ -102,7 +100,7 @@ export class AgendaLeituraService {
       comprovanteRef: presidente ? (o.linha?.comprovanteRef ?? null) : null,
       reciboRef: presidente ? (o.linha?.reciboRef ?? null) : null,
       pergunta: acoes.includes('perguntar') ? await this.pergunta(user.tenantId, v, o) : null,
-      oQueAconteceu: await this.oQueAconteceu(user, v, o),
+      oQueAconteceu: o.linha ? await lerATrilha(this.db, user, { obrigacaoId: o.linha.id }, { fuso: o.fuso, veValores: v.veValores }) : [],
       acoes,
     };
   }
@@ -115,19 +113,6 @@ export class AgendaLeituraService {
       texto: perguntaAoContador(o, saudacao(v.ajuste.contador.quem ?? contador.nome, contador.empresa), naoBate).slice(0, LETRAS_DA_PERGUNTA),
       ...paraQuemVai(contador, v.ajuste.contador),
     };
-  }
-
-  private async oQueAconteceu(user: AuthUser, v: Vista, o: Obrigacao) {
-    if (!o.linha) return [];
-    const r = linhas(
-      await this.db.execute(sql`
-        select acao, quem_id::text as "quemId", quem_nome as "quemNome", detalhe, criado_em as em from obrigacao_evento
-         where tenant_id = ${user.tenantId}::uuid and obrigacao_id = ${o.linha.id}::uuid order by criado_em, id`),
-    );
-    return r.map((e) => {
-      const em = new Date(e.em);
-      return eventoNaTela({ ...e, detalhe: e.detalhe ?? {}, em: em.toISOString(), dia: dataNoFusoDaLoja(em, o.fuso) }, { eu: user.colaboradorId, veValores: v.veValores });
-    });
   }
 }
 

@@ -222,17 +222,20 @@ export type PerguntaDaAgenda = {
   /** Como ela vai na mensagem ao contador. */
   aoContador: string;
   explica: string;
+  /** As respostas que valem. No regime é uma só, a de agora: quem discorda muda a configuração fiscal. */
+  opcoes: { valor: string; nome: string }[];
   /** Nula: ninguém respondeu ainda. */
   resposta: string | null;
   contadorConfirmou: boolean;
 };
+const SIM_OU_NAO = [{ valor: 'sim', nome: 'Sim' }, { valor: 'nao', nome: 'Não' }];
 /** As perguntas que cabem a esta empresa, respondidas ou não. A confirmação do regime vale para o regime de agora: se ele mudar, volta. */
 export function perguntasDaAgenda(c: Cadastro, r: Respostas): PerguntaDaAgenda[] {
   const L: PerguntaDaAgenda[] = [];
   const por = (lugar: string, escopo: string, pergunta: Pergunta): void => {
     const dita = r.get(chaveDaPergunta(lugar, pergunta));
     const { pergunta: texto, explica } = TEXTO_DA_PERGUNTA[pergunta];
-    L.push({ lugar, escopo, pergunta, texto, aoContador: texto, explica, resposta: dita?.resposta ?? null, contadorConfirmou: !!dita?.contadorEm });
+    L.push({ lugar, escopo, pergunta, texto, aoContador: texto, explica, opcoes: SIM_OU_NAO, resposta: dita?.resposta ?? null, contadorConfirmou: !!dita?.contadorEm });
   };
   for (const e of c.empresas) {
     if (!e.regime.cobre) continue;
@@ -242,7 +245,7 @@ export function perguntasDaAgenda(c: Cadastro, r: Respostas): PerguntaDaAgenda[]
       lugar: e.lugar, escopo: e.escopo, pergunta: 'regime', texto: `O contador confirma? ${e.regime.frase}.`,
       aoContador: `${e.regime.frase}: está certo?`,
       explica: 'É do regime que saem as datas dos impostos. Ele fica em Financeiro › Configuração.',
-      resposta: vale ? e.regime.codigo : null, contadorConfirmou: vale && !!dita?.contadorEm,
+      opcoes: [{ valor: e.regime.codigo, nome: 'Está certo' }], resposta: vale ? e.regime.codigo : null, contadorConfirmou: vale && !!dita?.contadorEm,
     });
     por(e.lugar, e.escopo, 'destda');
     por(e.lugar, e.escopo, 'parcelamento');

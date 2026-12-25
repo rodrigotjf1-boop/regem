@@ -4,11 +4,11 @@ import type { AuthUser } from '../../auth/auth-user';
 import { transacaoComDepois, type Depois } from '../../common/transacao-com-depois';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
-import { conflito, type QuemFaz } from '../contas-a-pagar/contas.comum';
+import { conflito, listaPg, type QuemFaz } from '../contas-a-pagar/contas.comum';
 import { diaBr } from '../contas-a-pagar/contas.regras';
 import { AgendaLeituraService, type GavetaDaAgenda } from './agenda-leitura.service';
 import { pegarAVez, TEXTOS_DA_AGENDA } from './agenda.comum';
-import { acoesDaObrigacao, type Acao } from './agenda.regras';
+import { acoesDaObrigacao, idDaObrigacao, type Acao } from './agenda.regras';
 import { BaseDaAgenda } from './base-da-agenda.service';
 import { lerGuias, lerLinhas, type LinhaGravada } from './guias-da-agenda';
 import { montarObrigacao, type Obrigacao } from './obrigacao-da-agenda';
@@ -37,14 +37,23 @@ export type Mexida<T> = {
 /** A resposta de toda escrita numa obrigação: a gaveta como ficou. Nula: ela saiu da agenda. */
 export type SaidaDaAgenda = { ok: true; /** O mesmo pedido outra vez: nada foi feito de novo. */ repetido?: true; obrigacao: GavetaDaAgenda | null };
 
-/** A linha nasce quando há o que gravar, com a versão "0" (`criado_em = updated_at`); quem chama pegou a vez da empresa. */
-export async function travar(tx: DrizzleDB, tenantId: string, o: Obrigacao): Promise<Travada> {
+/** Na ordem em que vieram. A linha nasce quando há o que gravar, com a versão "0" (`criado_em = updated_at`); quem chama pegou a vez da empresa. */
+export async function travarVarias(tx: DrizzleDB, tenantId: string, L: readonly Obrigacao[]): Promise<Travada[]> {
   await tx.execute(sql`
     insert into obrigacao (tenant_id, unidade_id, tipo, competencia, lugar, criado_em, updated_at)
-    values (${tenantId}::uuid, ${o.lojaId}::uuid, ${o.tipo}, ${o.competencia}, ${o.lugar}, now(), now()) on conflict (tenant_id, tipo, competencia, lugar) do nothing`);
-  const [linha] = await lerLinhas(tx, tenantId, { so: o, travar: true });
-  return montarObrigacao(o, linha, await lerGuias(tx, tenantId, { obrigacoes: [linha.id] })) as Travada;
+    select ${tenantId}::uuid, x.loja, x.tipo, x.competencia, x.lugar, now(), now()
+      from unnest(${listaPg(L.map((o) => o.lojaId ?? 'NULL'))}::uuid[], ${listaPg(L.map((o) => o.tipo))}::text[], ${listaPg(L.map((o) => o.competencia))}::text[],
+                  ${listaPg(L.map((o) => o.lugar))}::text[]) as x(loja, tipo, competencia, lugar)
+    on conflict (tenant_id, tipo, competencia, lugar) do nothing`);
+  const linhas = await lerLinhas(tx, tenantId, { estas: L, travar: true });
+  const guias = await lerGuias(tx, tenantId, { obrigacoes: linhas.map((l) => l.id) });
+  const porId = new Map(linhas.map((l) => [idDaObrigacao(l), l]));
+  return L.map((o) => {
+    const linha = porId.get(o.id) as LinhaGravada;
+    return montarObrigacao(o, linha, guias.filter((g) => g.obrigacaoId === linha.id)) as Travada;
+  });
 }
+export const travar = async (tx: DrizzleDB, tenantId: string, o: Obrigacao): Promise<Travada> => (await travarVarias(tx, tenantId, [o]))[0];
 
 /** O que muda numa guia dela muda a obrigação: quem estava com a gaveta aberta grava pela versão de agora, ou recebe o 409. */
 export async function tocar(tx: DrizzleDB, tenantId: string, obrigacaoId: string): Promise<void> {

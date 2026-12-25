@@ -143,9 +143,13 @@ export function eventoNaTela(e: EventoDaAgenda, o: { eu: string; veValores: bool
     comecou: () => 'a agenda começou',
     mes_mandado: () => `a agenda de ${mesEscrito(String(d.mes ?? ''))} foi para o contador conferir`,
     mes_conferido: () => `a agenda de ${mesEscrito(String(d.mes ?? ''))} foi conferida com o contador`,
-    contador_mudou: () => 'o contato do contador mudou, com o PIN',
-    ajustes_mudaram: () => 'os ajustes da agenda mudaram',
-    respondeu: () => 'uma pergunta sobre a empresa foi respondida',
+    contador_mudou: () => (d.primeira ? 'o contato do contador foi confirmado com o PIN' : 'o contato do contador mudou, com o PIN'),
+    ajustes_mudaram: () => (d.contador ? 'os dados do contador foram acertados' : 'os ajustes da agenda mudaram'),
+    respondeu: () => {
+      if (d.pergunta === 'regime') return d.contadorConfirmou ? 'o contador confirmou o regime da empresa' : 'a confirmação do regime da empresa foi tirada';
+      const sobre = { destda: 'a DeSTDA', parcelamento: 'o parcelamento', consignado: 'o empréstimo consignado', parte_variavel: 'a parte variável do 13º' }[String(d.pergunta)] ?? 'a empresa';
+      return `a resposta sobre ${sobre}${d.pergunta === 'parte_variavel' ? ` da ${deFora(d.escopo as string, 40)}` : ''} ficou "${d.resposta === 'sim' ? 'sim' : 'não'}"${d.contadorConfirmou ? ', confirmada pelo contador' : ''}`;
+    },
   };
   const quem = e.quemId === o.eu ? 'você' : e.quemNome ? deFora(e.quemNome, 40) : null;
   return { em: e.em, texto: `${diaBr(e.dia)}: ${FRASE[e.acao]()}${quem ? ` (${quem})` : ''}.` };

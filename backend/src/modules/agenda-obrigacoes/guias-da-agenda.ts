@@ -38,10 +38,11 @@ export type LinhaGravada = Identidade & {
   confirmadaEm: string | null;
 };
 
-/** As da empresa a partir de um ano, ou uma só. */
-export async function lerLinhas(ex: Executor, tenantId: string, quais: { desdeOAno: number } | { so: Identidade; travar?: boolean }): Promise<LinhaGravada[]> {
-  const filtro = 'so' in quais
-    ? sql`and o.tipo = ${quais.so.tipo} and o.competencia = ${quais.so.competencia} and o.lugar = ${quais.so.lugar}`
+/** As da empresa a partir de um ano, ou só estas. */
+export async function lerLinhas(ex: Executor, tenantId: string, quais: { desdeOAno: number } | { estas: readonly Identidade[]; travar?: boolean }): Promise<LinhaGravada[]> {
+  const de = (k: keyof Identidade): string => listaPg('estas' in quais ? quais.estas.map((o) => o[k]) : []);
+  const filtro = 'estas' in quais
+    ? sql`and (o.tipo, o.competencia, o.lugar) in (select * from unnest(${de('tipo')}::text[], ${de('competencia')}::text[], ${de('lugar')}::text[]))`
     : sql`and o.competencia >= ${String(quais.desdeOAno)}`;
   const r = linhas(
     await ex.execute(sql`
