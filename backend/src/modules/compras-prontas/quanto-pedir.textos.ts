@@ -1,4 +1,4 @@
-import { chaveUnidade } from '../../common/conversao-unidade';
+import { chaveUnidade, proporcaoFixa } from '../../common/conversao-unidade';
 import { diaDaSemana, diasEntre } from '../perfil-cliente/calendario-regra';
 import { HORIZONTE, type Conta, type Embalagem, type Extra, type Quando } from './quanto-pedir';
 
@@ -33,6 +33,15 @@ export function unidadeCom(u: string, n: number): string {
 }
 /** "38 latas", "4,2 kg" */
 export const quanto = (n: number, unidade: string): string => `${numero(n)} ${unidadeCom(unidade, n)}`;
+
+/** "120 g", "90 ml", "1,5 kg", "2 fatias": a quantidade de um prato, na medida em que a pessoa a diz. */
+export function quantoNoPrato(n: number, unidade: string): string {
+  const grama = proporcaoFixa(unidade, 'grama');
+  const menor = grama ?? proporcaoFixa(unidade, 'ml');
+  if (menor === null) return quanto(n, unidade);
+  const total = n * menor;
+  return total < 1000 ? `${numero(total)} ${grama ? 'g' : 'ml'}` : quanto(total / 1000, grama ? 'kg' : 'litro');
+}
 
 /** "o kg", "a caixa", "o fardo": a medida de um preço. */
 export function porUnidade(u: string): string {

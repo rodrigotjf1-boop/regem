@@ -23,6 +23,8 @@ export type OQueLer = {
   /** A janela da média, em semanas (o ajuste da empresa). */
   semanas: number;
   eventos: readonly Evento[];
+  /** Só este insumo. */
+  item?: string;
 };
 
 /**
@@ -39,15 +41,18 @@ export function diasParaLer(o: OQueLer): string[] {
   return [...dias].sort();
 }
 
+/** A loja; nula, a empresa inteira. */
+type Onde = Pick<Loja, 'id' | 'sozinha'> | null;
+
 /**
- * As saídas da loja nos dias pedidos, somadas por insumo e dia. Pelo índice `ix_movimento_saida_da_loja` (mig 623): só as linhas
- * desses dias são tocadas. Na empresa de uma loja só, o movimento sem loja é dela.
+ * As saídas nos dias pedidos, somadas por insumo e dia. Pelo índice `ix_movimento_saida_da_loja` (mig 623): só as linhas desses dias
+ * são tocadas. Na empresa de uma loja só, o movimento sem loja é dela. Da empresa inteira só se lê um insumo por vez.
  */
-export function sqlDasSaidas(tenantId: string, loja: Pick<Loja, 'id' | 'sozinha'>, dias: readonly string[]): SQL {
+export function sqlDasSaidas(tenantId: string, loja: Onde, dias: readonly string[], item?: string): SQL {
   const naLoja = (onde: SQL) => sql`
       select m.item_id, m.data, m.ref_tipo, m.ref_id, m.quantidade
         from movimento_estoque m
-       where m.tenant_id = ${tenantId}::uuid and ${onde} and m.tipo = 'saida'
+       where m.tenant_id = ${tenantId}::uuid and ${onde} and m.tipo = 'saida' ${item ? sql`and m.item_id = ${item}::uuid` : sql``}
          and m.data = any(${listaPg(dias)}::date[]) and m.ref_tipo in ('venda', 'producao', 'desperdicio')`;
   return sql`
     with canceladas as materialized (
@@ -55,8 +60,8 @@ export function sqlDasSaidas(tenantId: string, loja: Pick<Loja, 'id' | 'sozinha'
        where c.tenant_id = ${tenantId}::uuid and c.status = 'cancelada'
          and (c.cancelada_em is null or c.cancelada_em >= ${dias[0]}::date - 2)
     ), saidas as (
-      ${naLoja(sql`m.unidade_id = ${loja.id}::uuid`)}
-      ${loja.sozinha ? sql`union all ${naLoja(sql`m.unidade_id is null`)}` : sql``}
+      ${naLoja(loja ? sql`m.unidade_id = ${loja.id}::uuid` : sql`true`)}
+      ${loja?.sozinha ? sql`union all ${naLoja(sql`m.unidade_id is null`)}` : sql``}
     )
     select s.item_id::text as item, to_char(s.data, 'YYYY-MM-DD') as dia,
            coalesce(sum(s.quantidade) filter (where s.ref_tipo = 'venda'), 0)::float8 as venda,
@@ -69,8 +74,8 @@ export function sqlDasSaidas(tenantId: string, loja: Pick<Loja, 'id' | 'sozinha'
 }
 
 /** O uso de cada insumo que saiu nos dias pedidos. Quem não está no mapa não saiu nenhuma vez. */
-export async function lerUso(ex: Executor, tenantId: string, loja: Pick<Loja, 'id' | 'sozinha'>, o: OQueLer): Promise<Map<string, UsoLido>> {
-  const lidas = linhas(await ex.execute(sqlDasSaidas(tenantId, loja, diasParaLer(o))));
+export async function lerUso(ex: Executor, tenantId: string, loja: Onde, o: OQueLer): Promise<Map<string, UsoLido>> {
+  const lidas = linhas(await ex.execute(sqlDasSaidas(tenantId, loja, diasParaLer(o), o.item)));
   const inicio = somarDias(o.hoje, -7 * o.semanas);
   const porInsumo = new Map<string, { porDia: Map<string, number>; hoje: number; venda: number; producao: number; perda: number }>();
   for (const l of lidas) {

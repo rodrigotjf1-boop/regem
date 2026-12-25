@@ -1,5 +1,6 @@
+import { proporcaoFixa } from '../../common/conversao-unidade';
 import { somarDias } from '../perfil-cliente/calendario-regra';
-import { arred } from './quanto-pedir';
+import { arred, type Embalagem } from './quanto-pedir';
 
 // O PREÇO DE CADA INSUMO (CF-6 e CF-7): a última nota contra a anterior, as altas seguidas e o mercado. Só contas, sem banco: quem lê
 // as notas é `precos-do-insumo.leitura.ts`; o mercado vem do arquivo público da Conab (`conab.ts`).
@@ -42,6 +43,28 @@ export function mudancaDoPreco(notas: readonly Pick<Nota, 'preco'>[]): Mudanca |
   while (seguidas < u && p[u - seguidas] / p[u - seguidas - 1] - 1 > MESMO_PRECO) seguidas++;
   const muda = contra(u - 1);
   return { muda: Math.abs(muda) > MESMO_PRECO ? muda : 0, seguidas, total: seguidas ? contra(u - seguidas) : 0 };
+}
+
+/** Contra qual nota o que mudou é contado: a anterior; na alta aos poucos, a de antes de ela começar. Nulo com uma nota só. */
+export const notaDeAntes = (m: Mudanca | null, situacao: Situacao, quantas: number): number | null =>
+  m ? quantas - 1 - (situacao === 'aos_poucos' ? m.seguidas : 1) : null;
+
+// ─── A medida em que o preço aparece ────────────────────────────────────────
+
+/** `unidade`: como a pessoa a lê. `fator`: quantas unidades do estoque ela tem; o preço dela é o da unidade vezes ele. */
+export type Medida = { unidade: string; fator: number; embalagem: boolean };
+
+/**
+ * O preço por quilo, no que se guarda por peso: é nele que se compara um fornecedor com o outro. No resto, o preço da embalagem em que
+ * se compra. A segunda medida é a que falta das duas. O preço de uma grama ou de um ml não diz nada a ninguém.
+ */
+export function medidasDoPreco(unidadeDoEstoque: string, e: Embalagem): [Medida, Medida?] {
+  const quilo = proporcaoFixa('kg', unidadeDoEstoque);
+  const litro = proporcaoFixa('litro', unidadeDoEstoque);
+  const solta: Medida = { unidade: quilo ? 'kg' : litro ? 'litro' : unidadeDoEstoque, fator: quilo ?? litro ?? 1, embalagem: false };
+  if (e.origem !== 'cadastro') return [solta];
+  const inteira: Medida = { unidade: e.unidade, fator: e.fator, embalagem: true };
+  return quilo ? [solta, inteira] : [inteira, solta];
 }
 
 // ─── O mercado ──────────────────────────────────────────────────────────────

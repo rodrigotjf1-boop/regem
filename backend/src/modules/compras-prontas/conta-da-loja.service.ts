@@ -5,7 +5,7 @@ import { lerAjuste, type Ajuste } from './compras-ajustes.service';
 import { agoraNaLoja, instanteNaLoja, linhas, naVezDaLoja, semOsDados, sqlInstante, type Executor, type Loja } from './compras-prontas.comum';
 import { lerUso, type UsoLido } from './consumo-do-insumo.leitura';
 import { lerEventosDaLoja, SEM_EVENTOS, type EventosDaLoja } from './eventos-da-loja.leitura';
-import { lerEstoqueEPedidos, lerQuemEntrega, type InsumoDaLoja } from './insumos-da-loja.leitura';
+import { lerEstoqueEPedidos, lerIdsDosInsumos, lerQuemEntrega, type InsumoDaLoja } from './insumos-da-loja.leitura';
 import { planejar, proximaConta, type InsumoDaConta } from './pedidos-prontos';
 import { lerNotas, type NotaLida } from './precos-do-insumo.leitura';
 import { embalagemDaCompra, fornecedorDeCostume, usoPorDia, type Base, type PedidoAberto } from './quanto-pedir';
@@ -61,7 +61,7 @@ export class ContaDaLojaService {
   private async lerForaDaVez(tenantId: string, loja: Loja, agora: Date): Promise<Lido> {
     const { dia: hoje } = agoraNaLoja(loja.fuso, agora);
     const ajuste = await lerAjuste(this.db, tenantId);
-    const itens = linhas(await this.db.execute(sql`select id::text as id from item_estoque where tenant_id = ${tenantId}::uuid and deleted_at is null`)).map((i) => String(i.id));
+    const itens = await lerIdsDosInsumos(this.db, tenantId);
     const eventos = ajuste.contarEventos ? await lerEventosDaLoja(this.db, tenantId, loja, hoje) : SEM_EVENTOS;
     const [uso, notas] = await Promise.all([
       lerUso(this.db, tenantId, loja, { hoje, semanas: ajuste.janelaSemanas, eventos: eventos.proximos }),

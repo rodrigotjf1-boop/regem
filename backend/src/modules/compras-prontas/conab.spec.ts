@@ -1,5 +1,5 @@
 import {
-  ArquivoInesperado, diaLido, LeitorDaConab, nivelLido, parecidosNaConab, precoLido, segundaDaSemana, type Fonte, type ProdutoDaConab,
+  ArquivoInesperado, diaLido, LeitorDaConab, nivelLido, parecidosNaConab, precoLido, procurarNaConab, segundaDaSemana, type Fonte, type ProdutoDaConab,
 } from './conab';
 
 // O leitor do arquivo da Conab, com arquivos INVENTADOS nos mesmos formatos. Nada aqui vai à rede.
@@ -128,7 +128,8 @@ describe('qual produto da Conab é o insumo', () => {
     de('Queijo mussarela, peça'), de('Queijo prato'), de('Carne bovina, patinho'), de('Carne bovina, acém'), de('Óleo de soja'), de('Tomate', 'ceasa'),
     de('Tomate, longa vida'), de('Frango, peito'), de('Ovos, brancos'), de('Limão, tahiti', 'ceasa'),
   ];
-  const nomes = (...n: (string | null)[]) => parecidosNaConab(n, CATALOGO).map((p) => p.nome);
+  const parecidos = parecidosNaConab(CATALOGO);
+  const nomes = (...n: string[]) => parecidos(n).map((p) => p.nome);
 
   it('o mais parecido primeiro, por qualquer um dos nomes', () => {
     expect(nomes('Muçarela')).toEqual(['Queijo mussarela, peça']);
@@ -141,5 +142,14 @@ describe('qual produto da Conab é o insumo', () => {
 
   it('o que só leva o ingrediente no nome não é ele, e bebida e embalagem não têm preço público', () => {
     for (const n of ['Molho de tomate', 'Refrigerante em lata', 'Caixa para hambúrguer', 'Queijo', '']) expect(nomes(n)).toEqual([]);
+    expect(nomes()).toEqual([]);
+  });
+
+  it('a busca que a pessoa escreve: todas as palavras, com ou sem acento, em qualquer ordem', () => {
+    const achados = (busca: string) => procurarNaConab(CATALOGO, busca).map((p) => p.nome);
+    expect(achados('oleo')).toEqual(['Óleo de soja']);
+    expect(achados('PATINHO carne')).toEqual(['Carne bovina, patinho']);
+    expect(achados('queijo')).toEqual(['Queijo mussarela, peça', 'Queijo prato']);
+    expect([achados('  '), achados('gin')]).toEqual([[], []]);
   });
 });

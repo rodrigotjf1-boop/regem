@@ -2,7 +2,8 @@ import { sql, type SQL } from 'drizzle-orm';
 import type { Conversao } from '../../common/conversao-unidade';
 import { sqlLojasDoItem, sqlMinimoDaLoja, sqlSaldoDaLoja } from '../../common/custo-loja';
 import { fusoValido } from '../../common/dia-util';
-import { linhas, listaPg, type Executor, type Loja } from './compras-prontas.comum';
+import { linhas, listaPg, sqlInstante, type Executor, type Loja } from './compras-prontas.comum';
+import type { Fonte } from './conab';
 import type { Entrega, PedidoAberto } from './quanto-pedir';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -26,6 +27,11 @@ export type InsumoDaLoja = {
 
 export const marcasDe = (v: unknown): string[] => (Array.isArray(v) ? v.map((m) => String(m ?? '').trim()).filter(Boolean) : []);
 
+/** As embalagens do cadastro. O insumo é o `i` da consulta de fora. */
+const sqlConversoes = (tenantId: string): SQL => sql`
+             coalesce((select jsonb_agg(jsonb_build_object('unidadeDe', c.unidade_de, 'fator', c.fator, 'unidadePara', c.unidade_para) order by c.created_at, c.id)
+                         from item_conversao c where c.tenant_id = ${tenantId}::uuid and c.item_id = i.id), '[]'::jsonb)`;
+
 /** Com `so`, só estes. Na empresa de uma loja só, o que ficou sem loja é dela. */
 function sqlDosInsumos(tenantId: string, loja: Pick<Loja, 'id' | 'sozinha'>, so?: readonly string[]): SQL {
   const atual = loja.sozinha ? null : loja.id;
@@ -42,8 +48,7 @@ function sqlDosInsumos(tenantId: string, loja: Pick<Loja, 'id' | 'sozinha'>, so?
          group by i.id
       )
       select i.id::text as id, i.nome, i.unidade_medida as unidade, i.marcas, i.saldo, i.minimo, p.id::text as principal,
-             coalesce((select jsonb_agg(jsonb_build_object('unidadeDe', c.unidade_de, 'fator', c.fator, 'unidadePara', c.unidade_para) order by c.created_at, c.id)
-                         from item_conversao c where c.tenant_id = ${tenantId}::uuid and c.item_id = i.id), '[]'::jsonb) as conversoes,
+             ${sqlConversoes(tenantId)} as conversoes,
              coalesce((select jsonb_agg(distinct l.fornecedor_id::text)
                          from item_fornecedor l join fornecedor f on f.id = l.fornecedor_id and f.tenant_id = l.tenant_id and f.deleted_at is null
                         where l.tenant_id = ${tenantId}::uuid and l.item_id = i.id), '[]'::jsonb) as ligados
@@ -64,6 +69,55 @@ const montarInsumo = (l: any): InsumoDaLoja => ({
 
 export async function lerInsumos(ex: Executor, tenantId: string, loja: Pick<Loja, 'id' | 'sozinha'>, so?: readonly string[]): Promise<InsumoDaLoja[]> {
   return linhas(await ex.execute(sqlDosInsumos(tenantId, loja, so))).map(montarInsumo);
+}
+
+// ─── Só o cadastro, para o preço ─────────────────────────────────────────────
+
+/** O produto da Conab que a pessoa confirmou. `nenhum`: ela disse que ele não tem preço público. Nulo: ninguém disse nada. */
+export type EscolhaDoMercado = { fonte: Fonte | 'nenhum' | null; chave: string | null; nome: string | null; quem: string | null; em: string | null };
+export type InsumoDoPreco = Pick<InsumoDaLoja, 'id' | 'nome' | 'unidade' | 'conversoes'> & {
+  /** O nome comercial e o da ficha: o produto da Conab pode casar com qualquer um. */
+  nomes: string[];
+  /** De quem se pode comprar, pelo cadastro. */
+  vendem: { id: string; nome: string }[];
+  mercado: EscolhaDoMercado;
+  /** "É de propósito": um fornecedor só, e até quando não se pergunta de novo. */
+  umSo: { ate: string; quem: string | null; em: string | null } | null;
+};
+
+/** O cadastro sem o saldo, que é o que custa caro e o preço não usa. `loja` nula: a empresa inteira. */
+export async function lerInsumosDoPreco(ex: Executor, tenantId: string, loja: Pick<Loja, 'id' | 'sozinha'> | null, so?: readonly string[]): Promise<InsumoDoPreco[]> {
+  const lidos = linhas(
+    await ex.execute(sql`
+      select i.id::text as id, nullif(btrim(i.nome_comercial), '') as comercial, i.nome, i.unidade_medida as unidade, ${sqlConversoes(tenantId)} as conversoes,
+             coalesce((select jsonb_agg(jsonb_build_object('id', f.id::text, 'nome', f.nome) order by lower(f.nome), f.id)
+                         from fornecedor f
+                        where f.tenant_id = ${tenantId}::uuid and f.deleted_at is null
+                          and f.id in (select i.fornecedor_id union select l.fornecedor_id from item_fornecedor l where l.tenant_id = ${tenantId}::uuid and l.item_id = i.id)),
+                      '[]'::jsonb) as vendem,
+             c.mercado_fonte, c.mercado_chave, c.mercado_nome, c.mercado_por_nome, ${sqlInstante(sql`c.mercado_em`)} as mercado_em,
+             to_char(c.um_so_ate, 'YYYY-MM-DD') as um_so_ate, c.um_so_por_nome, ${sqlInstante(sql`c.um_so_em`)} as um_so_em
+        from item_estoque i
+        left join compra_insumo c on c.item_id = i.id and c.tenant_id = i.tenant_id
+       where i.tenant_id = ${tenantId}::uuid and i.deleted_at is null
+         ${loja && !loja.sozinha ? sql`and (i.unidade_id = ${loja.id}::uuid or i.unidade_id is null)` : sql``}
+         ${so ? sql`and i.id = any(${listaPg(so)}::uuid[])` : sql``}`),
+  );
+  return lidos.map((l: any) => ({
+    id: String(l.id),
+    nome: String(l.comercial ?? l.nome ?? ''),
+    nomes: [l.comercial, l.nome].filter(Boolean).map(String),
+    unidade: String(l.unidade ?? ''),
+    conversoes: (l.conversoes ?? []) as Conversao[],
+    vendem: (l.vendem ?? []) as { id: string; nome: string }[],
+    mercado: { fonte: l.mercado_fonte ?? null, chave: l.mercado_chave ?? null, nome: l.mercado_nome ?? null, quem: l.mercado_por_nome ?? null, em: l.mercado_em ?? null },
+    umSo: l.um_so_ate ? { ate: l.um_so_ate, quem: l.um_so_por_nome ?? null, em: l.um_so_em ?? null } : null,
+  }));
+}
+
+/** Os insumos vivos da empresa. */
+export async function lerIdsDosInsumos(ex: Executor, tenantId: string): Promise<string[]> {
+  return linhas(await ex.execute(sql`select id::text as id from item_estoque where tenant_id = ${tenantId}::uuid and deleted_at is null`)).map((i) => String(i.id));
 }
 
 // ─── Os dias de entrega ──────────────────────────────────────────────────────

@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { CanalDaFicha } from '../../common/embalagem-da-ficha';
+import { sqlPrecoDoCardapio } from '../../common/preco-do-canal';
 import { custoTotalFicha, fichaComCustoCompleto, type FichaCusto } from '../../common/regras-negocio';
 import type { DrizzleDB } from '../../db/drizzle.module';
 import { fichaCustoDe, type carregarEstruturaDasFichas } from './fichas-carga';
@@ -73,8 +74,9 @@ export type Prato = FeitoDe & {
   variacaoId: string | null;
   /** "Batata com queijo"; com variação, "Batata com queijo, grande". */
   nome: string;
-  /** O preço no balcão, em centavos. */
+  /** O preço no balcão e o do cardápio digital, em centavos, sem a promoção. */
   precoCentavos: number;
+  cardapioCentavos: number;
   /** A loja do produto; nula, ele é de todas. */
   unidadeId: string | null;
 };
@@ -87,7 +89,9 @@ export async function lerPratos(db: Pick<DrizzleDB, 'execute'>, tenantId: string
   const r: any = await db.execute(sql`
     select p.id::text as produto, v.id::text as variacao, p.nome, v.nome as da_variacao, p.ficha_id::text as ficha, p.item_id::text as item,
            (coalesce(v.fator_ficha, 1) * case when p.ficha_id is null then coalesce(nullif(p.item_fator, 0), 1) else 1 end)::float8 as fator,
-           round(coalesce(v.preco_venda, p.preco_venda) * 100)::float8 as preco, p.unidade_id::text as loja
+           round(case when v.id is null then p.preco_venda else v.preco_venda end * 100)::float8 as preco,
+           round(case when v.id is null then ${sqlPrecoDoCardapio('p')} else ${sqlPrecoDoCardapio('v')} end * 100)::float8 as cardapio,
+           p.unidade_id::text as loja
       from produto p
       left join produto_variacao v on v.produto_id = p.id and v.tenant_id = p.tenant_id and v.ativo and v.deleted_at is null
      where p.tenant_id = ${tenantId}::uuid and p.deleted_at is null and p.ativo and p.tipo <> 'combo'
@@ -102,6 +106,7 @@ export async function lerPratos(db: Pick<DrizzleDB, 'execute'>, tenantId: string
     itemId: l.ficha ? null : (l.item ?? null),
     fator: Number(l.fator),
     precoCentavos: Number(l.preco),
+    cardapioCentavos: Number(l.cardapio),
     unidadeId: l.loja ?? null,
   }));
 }

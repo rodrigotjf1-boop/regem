@@ -97,6 +97,11 @@ const comoFrase = (t: string): string => {
 };
 const chaveDe = (t: string): string => semAcento(t).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
+/** A medida abreviada das Ceasas, por extenso. A que não está aqui sai como veio. */
+const MEDIDA_DA_CEASA: Readonly<Record<string, string>> = {
+  un: 'unidade', und: 'unidade', dz: 'dúzia', mc: 'maço', cx: 'caixa', sc: 'saco', lt: 'litro', l: 'litro', pc: 'pacote', bj: 'bandeja',
+};
+
 // ─── A leitura em pedaços ───────────────────────────────────────────────────
 
 const FIM_DE_LINHA = 10;
@@ -197,7 +202,8 @@ export class LeitorDaConab {
       return;
     }
     if (this.series.size >= SERIES_MAXIMAS) throw new ArquivoInesperado('formato');
-    const unidade = (campo('unidade', textos) || 'kg').toLowerCase().slice(0, 20);
+    const escrita = (campo('unidade', textos) || 'kg').toLowerCase().slice(0, 20);
+    const unidade = MEDIDA_DA_CEASA[chaveDe(escrita)] ?? escrita;
     this.series.set(id, { uf, nivel, chave, nome, unidade, semana, data, soma: preco, dias: 1 });
   }
 
@@ -236,29 +242,49 @@ function palavras(t: string): string[] {
     .filter((p) => !COMUNS.has(p));
 }
 
+/** Quantos se propõem para um insumo. */
+export const PROPOSTAS = 5;
+
 /**
- * Os produtos da Conab que podem ser este insumo, o mais parecido primeiro. É PROPOSTA: a pessoa confirma, e sem a confirmação o
- * mercado não entra na conta. A primeira palavra que distingue o insumo tem de estar no produto ("Molho de tomate" não é tomate).
+ * Os produtos da Conab que podem ser um insumo, o mais parecido primeiro. É PROPOSTA: a pessoa confirma, e sem a confirmação o mercado
+ * não entra na conta. A primeira palavra que distingue o insumo tem de estar no produto ("Molho de tomate" não é tomate).
+ *
+ * O catálogo se prepara uma vez e responde por todos os insumos da loja: a lista pergunta por centenas deles.
  */
-export function parecidosNaConab(nomes: readonly (string | null)[], catalogo: readonly ProdutoDaConab[], quantos = 5): ProdutoDaConab[] {
-  const doInsumo = nomes.map((n) => palavras(n ?? '')).filter((p) => p.length);
-  if (!doInsumo.length) return [];
+export function parecidosNaConab<P extends ProdutoDaConab>(catalogo: readonly P[]): (nomes: readonly string[]) => P[] {
+  type Preparado = { produto: P; principal: string[]; todas: Set<string> };
+  const comAPalavra = new Map<string, Preparado[]>();
+  for (const produto of catalogo) {
+    const [principal, ...resto] = produto.nome.split(',').map(palavras);
+    const p: Preparado = { produto, principal, todas: new Set([...principal, ...resto.flat()]) };
+    for (const palavra of p.todas) {
+      const lista = comAPalavra.get(palavra);
+      if (lista) lista.push(p);
+      else comAPalavra.set(palavra, [p]);
+    }
+  }
+  return (nomes) => {
+    const notas = new Map<Preparado, number>();
+    for (const doInsumo of nomes.map(palavras)) {
+      for (const p of comAPalavra.get(doInsumo[0] ?? '') ?? []) {
+        const iguais = [...p.todas].filter((x) => doInsumo.includes(x)).length;
+        // Tudo o que o nome do produto diz está no insumo? Depois, quanto do resto (a classificação) também está.
+        const nota = (p.principal.every((x) => doInsumo.includes(x)) ? 1 : 0) + iguais / p.todas.size;
+        if (nota > (notas.get(p) ?? 0)) notas.set(p, nota);
+      }
+    }
+    return [...notas]
+      .sort(([a, na], [b, nb]) => nb - na || (a.produto.chave + a.produto.fonte < b.produto.chave + b.produto.fonte ? -1 : 1))
+      .slice(0, PROPOSTAS)
+      .map(([p]) => p.produto);
+  };
+}
+
+/** A busca que a pessoa escreve: os que têm todas as palavras dela, pelo nome. */
+export function procurarNaConab<P extends ProdutoDaConab>(catalogo: readonly P[], busca: string): P[] {
+  const pedacos = chaveDe(busca).split(' ').filter(Boolean);
+  if (!pedacos.length) return [];
   return catalogo
-    .map((produto) => {
-      const [principal, ...resto] = produto.nome.split(',').map(palavras);
-      const doProduto = new Set([...principal, ...resto.flat()]);
-      const nota = Math.max(
-        ...doInsumo.map((ps) => {
-          if (!doProduto.has(ps[0])) return 0;
-          const iguais = [...doProduto].filter((p) => ps.includes(p)).length;
-          // Tudo o que o nome do produto diz está no insumo? Depois, quanto do resto (a classificação) também está.
-          return (principal.every((p) => ps.includes(p)) ? 1 : 0) + iguais / doProduto.size;
-        }),
-      );
-      return { produto, nota };
-    })
-    .filter((x) => x.nota > 0)
-    .sort((a, b) => b.nota - a.nota || (a.produto.chave < b.produto.chave ? -1 : 1))
-    .slice(0, quantos)
-    .map((x) => x.produto);
+    .filter((p) => pedacos.every((x) => chaveDe(p.nome).includes(x)))
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR') || (a.fonte < b.fonte ? -1 : 1));
 }

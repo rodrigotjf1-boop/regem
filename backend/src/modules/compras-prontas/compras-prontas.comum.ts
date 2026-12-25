@@ -75,6 +75,9 @@ export function exigirPresidente(u: Pick<AuthUser, 'categoria'>): void {
 }
 /** Os valores só para quem vê valores ("Ver valores em R$" do perfil); o presidente sempre vê. */
 export const veValores = (u: Pick<AuthUser, 'categoria' | 'permissoes'>): boolean => ehPresidente(u) || !!u.permissoes?.ver_financeiro;
+export function exigirValores(u: Pick<AuthUser, 'categoria' | 'permissoes'>): void {
+  if (!veValores(u)) throw proibido('Os preços aparecem só para quem vê os valores em R$.', 'SEM_VALORES');
+}
 
 export type Loja = {
   id: string;
@@ -101,13 +104,19 @@ export async function lojasDaEmpresa(ex: Executor, tenantId: string): Promise<Lo
   return lidas.map((l) => ({ id: String(l.id), nome: String(l.nome ?? ''), fuso: l.fuso ?? null, sozinha: lidas.length === 1 }));
 }
 
-/** A loja de quem age. Sem nenhuma à vista, a recusa diz o motivo; com várias e nenhuma escolhida, a pessoa escolhe. */
-export async function lojaEmUso(ex: Executor, u: Pick<AuthUser, 'tenantId' | 'categoria'>, unidade: string | null): Promise<Loja> {
+/** As lojas de quem olha. Sem nenhuma à vista, a recusa diz o motivo. */
+export async function exigirLojas(ex: Executor, u: Pick<AuthUser, 'tenantId' | 'categoria'>, unidade: string | null): Promise<Loja[]> {
   const lojas = await lojasVisiveis(ex, u, unidade);
-  if (lojas.length === 1) return lojas[0];
-  if (lojas.length) throw recusa('Escolha a loja.', 'ESCOLHA_A_LOJA');
+  if (lojas.length) return lojas;
   if (ehPresidente(u)) throw naoAchei('Loja não encontrada.', 'LOJA_NAO_ENCONTRADA');
   throw proibido('O seu acesso não está ligado a uma loja. Peça ao presidente para ligar.', 'SEM_LOJA');
+}
+
+/** A loja de quem age: com várias e nenhuma escolhida, a pessoa escolhe. */
+export async function lojaEmUso(ex: Executor, u: Pick<AuthUser, 'tenantId' | 'categoria'>, unidade: string | null): Promise<Loja> {
+  const lojas = await exigirLojas(ex, u, unidade);
+  if (lojas.length > 1) throw recusa('Escolha a loja.', 'ESCOLHA_A_LOJA');
+  return lojas[0];
 }
 
 // ─── O relógio da loja ───────────────────────────────────────────────────────

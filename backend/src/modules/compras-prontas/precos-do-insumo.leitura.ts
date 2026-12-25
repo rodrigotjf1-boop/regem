@@ -6,9 +6,10 @@ import type { DrizzleDB } from '../../db/drizzle.module';
 import { casarDaEmpresa } from '../notas-compra/leitura-do-casamento';
 import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
 import { somarDias } from '../perfil-cliente/calendario-regra';
+import { ufValida } from '../vencimento-regras/vencimento-regras';
 import { linhas, listaPg, semTabela, type Executor, type Loja } from './compras-prontas.comum';
-import type { Fonte, Nivel } from './conab';
-import type { Nota, Publicado } from './preco-do-insumo';
+import { segundaDaSemana, type Fonte, type Nivel, type ProdutoDaConab } from './conab';
+import { VALIDADE_DO_MERCADO, type Nota, type Publicado } from './preco-do-insumo';
 import { arred } from './quanto-pedir';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -176,14 +177,44 @@ export async function lerGastoDoMes(ex: Executor, tenantId: string, loja: Onde, 
 
 // ─── O mercado ───────────────────────────────────────────────────────────────
 
-/** O estado de cada loja, pela configuração fiscal: o dela ou o da empresa. */
-export async function lerUfs(ex: Executor, tenantId: string, lojas: readonly Pick<Loja, 'id'>[]): Promise<Map<string, string | null>> {
-  const lidas = linhas(await ex.execute(sql`select unidade_id::text as loja, upper(btrim(uf)) as uf from fiscal_config where tenant_id = ${tenantId}::uuid and uf is not null`));
-  const vale = (v: unknown): string | null => (/^[A-Z]{2}$/.test(String(v ?? '')) ? String(v) : null);
-  const daEmpresa = vale(lidas.find((l) => l.loja === null)?.uf);
-  // Uma loja só: a configuração dela pode estar gravada com ou sem a loja.
-  const unica = lojas.length === 1 && lidas.length === 1 ? vale(lidas[0].uf) : null;
-  return new Map(lojas.map((l) => [l.id, vale(lidas.find((x) => x.loja === l.id)?.uf) ?? daEmpresa ?? unica]));
+/**
+ * O estado de cada loja, na ordem da cidade dos Vencimentos (`lugaresDasLojas`): a configuração fiscal dela; depois, o endereço do
+ * cardápio dela. O cadastro da empresa inteira (sem loja) só serve à empresa de uma loja só: com duas, não se sabe de qual ele fala.
+ */
+export async function lerUfs(ex: Executor, tenantId: string, lojas: readonly Pick<Loja, 'id' | 'sozinha'>[]): Promise<(string | null)[]> {
+  const lidas = linhas(
+    await ex.execute(sql`
+      select 'fiscal' as de, unidade_id::text as loja, uf from fiscal_config where tenant_id = ${tenantId}::uuid
+      union all
+      select 'cardapio', unidade_id::text, end_estado from cardapio_config where tenant_id = ${tenantId}::uuid`),
+  );
+  const uf = (de: string, loja: string | null) => ufValida(lidas.find((l) => l.de === de && (l.loja ?? null) === loja && ufValida(l.uf))?.uf);
+  return lojas.map((l) => {
+    const daqui = (de: string) => uf(de, l.id) ?? (l.sozinha ? uf(de, null) : null);
+    return daqui('fiscal') ?? daqui('cardapio');
+  });
+}
+
+/** Em que estado se compara o preço: em todas as lojas, só quando ele é um só. */
+export type EstadoDoMercado = { uf: string; motivo: null } | { uf: null; motivo: 'sem_estado' | 'estados_diferentes' };
+export function estadoDoMercado(ufs: readonly (string | null)[]): EstadoDoMercado {
+  const deles = [...new Set(ufs.filter((u): u is string => !!u))];
+  return deles.length === 1 ? { uf: deles[0], motivo: null } : { uf: null, motivo: deles.length ? 'estados_diferentes' : 'sem_estado' };
+}
+
+/** Um produto que a Conab publica hoje no estado, com o preço mais novo. */
+export type ProdutoPublicado = ProdutoDaConab & Publicado & { unidade: string };
+
+/** O que se pode ligar a um insumo: só o que teve publicação dentro da validade. */
+export async function lerCatalogo(ex: Executor, uf: string, hoje: string): Promise<ProdutoPublicado[]> {
+  const lidos = linhas(
+    await ex.execute(sql`
+      select distinct on (fonte, chave) fonte, chave, nome, unidade, to_char(data, 'YYYY-MM-DD') as data, preco::float8 as preco
+        from conab_preco
+       where uf = ${uf} and semana >= ${segundaDaSemana(somarDias(hoje, -VALIDADE_DO_MERCADO))}::date
+       order by fonte, chave, semana desc, (nivel = 'atacado') desc`),
+  );
+  return lidos.map((l) => ({ fonte: l.fonte as Fonte, chave: String(l.chave), nome: String(l.nome), unidade: String(l.unidade), data: l.data, preco: Number(l.preco) }));
 }
 
 export type ProdutoDoMercado = { fonte: Fonte; chave: string };
