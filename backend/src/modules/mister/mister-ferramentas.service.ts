@@ -711,6 +711,8 @@ export class MisterFerramentasService {
         return this.atendimentoAgora(e, loja);
       case 'vencimentos_e_versoes':
         return this.vencimentosEVersoes(e, loja);
+      case 'conferencia_fiscal':
+        return this.conferenciaFiscal ? this.conferenciaFiscal(e, en, loja) : Promise.resolve(recusa('A conferência fiscal ainda não está disponível neste servidor.'));
       case 'conciliacao_do_periodo':
         return this.conciliacao(e, en, loja);
       case 'contas_a_pagar_e_receber':
@@ -934,6 +936,11 @@ export class MisterFerramentasService {
   private pinFalado: ((e: EscopoDoMister, en: Record<string, unknown>) => Promise<ResultadoDaFerramenta>) | null = null;
   registrarPinFalado(f: (e: EscopoDoMister, en: Record<string, unknown>) => Promise<ResultadoDaFerramenta>): void {
     this.pinFalado = f;
+  }
+  // Fiscal do restaurante, fase FR4: a consulta `conferencia_fiscal`, pelo `MisterFiscalService`.
+  private conferenciaFiscal: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarConferenciaFiscal(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.conferenciaFiscal = f;
   }
   // Vencimentos, fase V2: os papéis da loja na consulta `vencimentos_e_versoes`, pelo `MisterVencimentosService`.
   private papeis:

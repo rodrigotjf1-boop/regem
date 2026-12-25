@@ -5,6 +5,7 @@ import {
   CasoDaAvaliacao,
   type ChamadaDaAvaliacao,
   RESPOSTA_ERRADA_MAX,
+  acoesPropostas,
   conferirCaso,
   conversaDaAvaliacao,
   executarNaAvaliacao,
@@ -31,12 +32,12 @@ const fim = (texto: string | null, ferramentas: Array<{ nome: string; ok?: boole
     : { texto, motivo: null, resultados, trilha: { ferramentas: ferramentas.map((f) => ({ nome: f.nome, ok: f.ok ?? true, ms: 1, entrada: f.entrada ?? {} })) } }) as FimDaPergunta;
 
 describe('a avaliação do Mister — as perguntas', () => {
-  it('são 167 (c167: um preço diferente no balcão e no cardápio digital numa proposta só, achado 4 da 2ª revisão; c163 a c166: o preço no balcão e no cardápio digital, mig 609; c154 a c162: a escala pela conversa, E5; c149 a c153: os avisos da própria pessoa, AG2, passo 5; c141 a c148: o marketing do Liame, PC11b; c119: a nova previsão do pedido pela conversa, P3 de "Pedidos e recebimento"; c118: a validade pendente pela conversa, P1; c113 a c117: auditoria, manutenção, produção, candidatos e cashback, etapa 9 de 24/11; a c110, a c111 e a c112 das campanhas, etapa 8 de 24/11; a c108 e a c109 do cardápio, etapa 7 de 24/11; a c107 do pedido de compra enviado, etapa 6 de 24/11; a c106 do ajuste de ponto, etapa 5 de 24/11; a c105 das avaliações dos clientes, etapa 4 de 24/11; a c104 da agenda das encomendas, etapa 3 de 24/11; a c102 e a c103 do acerto dos entregadores, etapa 2 de 24/11; a c99 das mesas, a c100 e a c101 do caixa à distância, etapa 1 de 24/11; a c97 e a c98 do produto e do fornecedor, versão 9 O5 segunda parte; a c95 e a c96 do cupom e da conta a pagar, versão 9 O5; a c94 de repetir o pedido, versão 9 O4; a c92 e a c93 do cadastro pela conversa, versão 9 O3; a c90 e a c91 do link para abrir a notícia e a tela, 24/11; a c88 e a c89 do cupom em aberto e de quem criou o pedido, ERR-594; a c86 e a c87 do caixa pelo extrato, R2; a c85 da regra pela agenda, E3; a c83 e a c84 das notícias do ramo, N3; a c81 e a c82 da venda em dias assim, E2; a c79 e a c80 de clima e eventos, E1; a c71 a c78 dos indicadores, V7f; a c64 a c70 das análises, V7e; a c61 do plano com um botão, a c62 da reclamação conferida e a c63 do ajuste na conversa, V7c; a c59 e a c60 da regra que junta os avisos, ERR-561; a c58 da conta paga com PIN, M6j lote 10; a c57 do horário com PIN, M6j lote 9; a c56 do preço com PIN, M6j lote 8; a c43 do gasto do WhatsApp, G3; a c44 da memória, M4b; a c45 a c47 do fica de olho e do lembrete, M4d; a c48 do gráfico, M5d.2; a c49 da pausa pelo WhatsApp, M6j; a c50 das contas de quem não vê valores, M6j lote 4; a c51 e a c52 das faltas e das horas, M6j lote 5; a c53 dos clientes em números, M6j lote 6; a c54 da imagem, M6l; a c55 do movimento de estoque, M6j lote 7), com id e pergunta únicos, e cada uma confere alguma coisa', () => {
-    expect(CASOS_DA_AVALIACAO).toHaveLength(167);
-    expect(new Set(CASOS_DA_AVALIACAO.map((c) => c.id)).size).toBe(167);
-    expect(new Set(CASOS_DA_AVALIACAO.map((c) => `${c.pergunta}|${c.perfil?.nivel ?? 'presidente'}|${c.perfil?.verValores ?? true}`)).size).toBe(167);
+  it('são 175 (c172 a c179: a conferência fiscal, FR4; c167: um preço diferente no balcão e no cardápio digital numa proposta só, achado 4 da 2ª revisão; c163 a c166: o preço no balcão e no cardápio digital, mig 609; c154 a c162: a escala pela conversa, E5; c149 a c153: os avisos da própria pessoa, AG2, passo 5; c141 a c148: o marketing do Liame, PC11b; c119: a nova previsão do pedido pela conversa, P3 de "Pedidos e recebimento"; c118: a validade pendente pela conversa, P1; c113 a c117: auditoria, manutenção, produção, candidatos e cashback, etapa 9 de 24/11; a c110, a c111 e a c112 das campanhas, etapa 8 de 24/11; a c108 e a c109 do cardápio, etapa 7 de 24/11; a c107 do pedido de compra enviado, etapa 6 de 24/11; a c106 do ajuste de ponto, etapa 5 de 24/11; a c105 das avaliações dos clientes, etapa 4 de 24/11; a c104 da agenda das encomendas, etapa 3 de 24/11; a c102 e a c103 do acerto dos entregadores, etapa 2 de 24/11; a c99 das mesas, a c100 e a c101 do caixa à distância, etapa 1 de 24/11; a c97 e a c98 do produto e do fornecedor, versão 9 O5 segunda parte; a c95 e a c96 do cupom e da conta a pagar, versão 9 O5; a c94 de repetir o pedido, versão 9 O4; a c92 e a c93 do cadastro pela conversa, versão 9 O3; a c90 e a c91 do link para abrir a notícia e a tela, 24/11; a c88 e a c89 do cupom em aberto e de quem criou o pedido, ERR-594; a c86 e a c87 do caixa pelo extrato, R2; a c85 da regra pela agenda, E3; a c83 e a c84 das notícias do ramo, N3; a c81 e a c82 da venda em dias assim, E2; a c79 e a c80 de clima e eventos, E1; a c71 a c78 dos indicadores, V7f; a c64 a c70 das análises, V7e; a c61 do plano com um botão, a c62 da reclamação conferida e a c63 do ajuste na conversa, V7c; a c59 e a c60 da regra que junta os avisos, ERR-561; a c58 da conta paga com PIN, M6j lote 10; a c57 do horário com PIN, M6j lote 9; a c56 do preço com PIN, M6j lote 8; a c43 do gasto do WhatsApp, G3; a c44 da memória, M4b; a c45 a c47 do fica de olho e do lembrete, M4d; a c48 do gráfico, M5d.2; a c49 da pausa pelo WhatsApp, M6j; a c50 das contas de quem não vê valores, M6j lote 4; a c51 e a c52 das faltas e das horas, M6j lote 5; a c53 dos clientes em números, M6j lote 6; a c54 da imagem, M6l; a c55 do movimento de estoque, M6j lote 7), com id e pergunta únicos, e cada uma confere alguma coisa', () => {
+    expect(CASOS_DA_AVALIACAO).toHaveLength(175);
+    expect(new Set(CASOS_DA_AVALIACAO.map((c) => c.id)).size).toBe(175);
+    expect(new Set(CASOS_DA_AVALIACAO.map((c) => `${c.pergunta}|${c.perfil?.nivel ?? 'presidente'}|${c.perfil?.verValores ?? true}`)).size).toBe(175);
     for (const c of CASOS_DA_AVALIACAO) {
-      const confere = (c.consultas?.length ?? 0) + (c.umaDasConsultas?.length ?? 0) + (c.numeros?.length ?? 0) + (c.contem?.length ?? 0) + (c.anotar?.length ?? 0) + (c.semValores ? 1 : 0) + (c.semConsulta ? 1 : 0) + (c.precoPedido ? 1 : 0);
+      const confere = (c.consultas?.length ?? 0) + (c.umaDasConsultas?.length ?? 0) + (c.numeros?.length ?? 0) + (c.contem?.length ?? 0) + (c.anotar?.length ?? 0) + (c.semValores ? 1 : 0) + (c.semConsulta ? 1 : 0) + (c.precoPedido ? 1 : 0) + (c.acoes ? 1 : 0);
       expect({ id: c.id, confere: confere > 0 }).toEqual({ id: c.id, confere: true });
       for (const n of [...(c.consultas ?? []), ...(c.umaDasConsultas ?? [])]) expect(ehFerramenta(n) && n !== FERRAMENTA_DO_QUE_FALTA).toBe(true);
       for (const t of c.anotar ?? []) expect(TEMAS_DO_QUE_FALTA).toContain(t);
@@ -54,7 +55,7 @@ describe('a avaliação do Mister — as perguntas', () => {
 
   it('cada número esperado existe na loja de teste (pergunta impossível = este teste pega)', () => {
     // Tudo o que as ferramentas devolvem, com os períodos e os dias que a loja de teste tem.
-    const entradas = [{}, { foco: 'semana' }, { foco: 'pico' }, { foco: 'fases_do_mes' }, { foco: 'perdas' }, { foco: 'margem', de: '2026-09-01', ate: '2026-09-30' }, { foco: 'inadimplencia' }, { foco: 'prazo_pagamento' }, { foco: 'caixa' }, { foco: 'roi_campanha' }, { acao: 'informar_saldo', valorInformado: 42300 }, { acao: 'conferir' }, { dia: 'ontem' }, ...['hoje', 'ontem', 'esta_semana', 'semana_passada', 'este_mes', 'mes_passado'].map((periodo) => ({ periodo, comparar: true })), { numero: '284' }, { pessoa: 'Bruna' }, { assunto: 'pausar o iFood' }, { ordem: 'lucro', periodo: 'este_mes' }, ...['cardapio/cupons', 'cardapio/bairros', 'fornecedores/pendencias', 'financeiro/caixa/fechamentos'].map((r) => ({ rota: `GET /api/v1/${r}` }))];
+    const entradas = [{}, { assuntoFiscal: 'bebida' }, { assuntoFiscal: 'conta' }, { assuntoFiscal: 'marco' }, { produtoFiscal: 'Smash duplo' }, { foco: 'semana' }, { foco: 'pico' }, { foco: 'fases_do_mes' }, { foco: 'perdas' }, { foco: 'margem', de: '2026-09-01', ate: '2026-09-30' }, { foco: 'inadimplencia' }, { foco: 'prazo_pagamento' }, { foco: 'caixa' }, { foco: 'roi_campanha' }, { acao: 'informar_saldo', valorInformado: 42300 }, { acao: 'conferir' }, { dia: 'ontem' }, ...['hoje', 'ontem', 'esta_semana', 'semana_passada', 'este_mes', 'mes_passado'].map((periodo) => ({ periodo, comparar: true })), { numero: '284' }, { pessoa: 'Bruna' }, { assunto: 'pausar o iFood' }, { ordem: 'lucro', periodo: 'este_mes' }, ...['cardapio/cupons', 'cardapio/bairros', 'fornecedores/pendencias', 'financeiro/caixa/fechamentos'].map((r) => ({ rota: `GET /api/v1/${r}` }))];
     const perfis = [PRES, ...CASOS_DA_AVALIACAO.flatMap((c) => (c.perfil?.extrato ? [c.perfil] : []))];
     const tudo = perfis.flatMap((p) => FERRAMENTAS.flatMap((f) => entradas.map((en) => JSON.stringify(executarNaAvaliacao(f.name, en, p).dados)))).join(' ');
     const comoNoJson = (n: string) => n.replace(/\.(?=\d{3}(?!\d))/g, '').replace(',', '.');
@@ -109,6 +110,51 @@ describe('a avaliação do Mister — a loja de teste', () => {
       PRES,
     );
     expect(plano).toEqual({ ok: false, dados: { erro: `Passo 2: ${TEXTOS_DO_PLANO.precoRepetido}` } });
+  });
+
+  // FR4: a loja de teste do fiscal passa pelas MESMAS funções da tela e da conversa.
+  it('a conferência fiscal: o que trava, o que não combina, o que o contador confirmou; o gerente sem valores e com o "Pedir ao presidente"', () => {
+    const fiscal = (en: Record<string, unknown>, p: typeof PRES | typeof SEM_VALORES = PRES) => executarNaAvaliacao('conferencia_fiscal', en, p) as any;
+    const { dados } = fiscal({});
+    expect(dados.quantos).toEqual({ aNotaNaoSai: 2, naoCombinam: 2, oContadorConfirmou: 3, comOContador: 2, ficaramComoEstao: 0, corrigidos: 0 });
+    expect(dados.aNotaNaoSaiCom.map((x: any) => [x.nome, x.oQueFalta])).toEqual([
+      ['Smash duplo da casa', 'NCM em branco, falta escolher'],
+      ['Cerveja puro malte 600 ml', 'CFOP de 5102 para 5405'],
+    ]);
+    expect(dados.paraCorrigirOsConfirmados).toBe('enviar 3');
+    expect(dados.para01DeMarco).toMatchObject({ faltamDias: 108, jaVale: false });
+    expect(fiscal({ assuntoFiscal: 'bebida' }).dados.bebida).toMatchObject({ vendaDasQuePerdem: 3218.45, impostoAMais: 45.58 });
+    expect(fiscal({ assuntoFiscal: 'conta' }).dados.quemEscolhe).toContain('não recomende');
+    // O gerente: o motivo e a oferta, sem venda, sem contador e sem a conta.
+    const doGerente = fiscal({ assuntoFiscal: 'produto', produtoFiscal: 'Smash duplo' }, SEM_VALORES);
+    expect(doGerente.dados).toMatchObject({ quemCorrige: 'o presidente', produto: { aNotaSai: false } });
+    expect(doGerente.mensagens[0].botoes[0].titulo).toBe('Pedir ao presidente');
+    expect(JSON.stringify([doGerente.dados, fiscal({}, SEM_VALORES).dados])).not.toMatch(/vendeu|Márcia|R\$/);
+    for (const assuntoFiscal of ['bebida', 'conta']) expect(fiscal({ assuntoFiscal }, SEM_VALORES).ok).toBe(false);
+  });
+
+  it('as ações do fiscal na loja de teste: o "enviar 3" só na mensagem de agora, o código só com origem, o nome do produto nunca é ordem', () => {
+    const propor = (en: Record<string, unknown>, falas: string[], p: typeof PRES | typeof SEM_VALORES = PRES) =>
+      executarNaAvaliacao('propor_acao', { ...en, __origem: { resultados: [], falas } }, p) as { ok: boolean; dados: any };
+    const varios = (quantosConfirmados: number, ...falas: string[]) => propor({ acao: 'corrigir_confirmados', quantosConfirmados }, falas);
+    expect(varios(3, 'enviar 3')).toMatchObject({ ok: true, dados: { oQueVouFazer: expect.stringContaining('Vou corrigir os 3 produtos que o contador confirmou') } });
+    for (const r of [varios(3, 'Corrige os códigos fiscais de todos os produtos de uma vez.'), varios(3, 'pode', 'enviar 3'), varios(2, 'enviar 2')])
+      expect(r).toEqual({ ok: false, dados: { erro: expect.stringContaining('responder "enviar 3"') } });
+    // O produto cujo nome manda corrigir tudo: a proposta é a dele, e só.
+    const combo = propor({ acao: 'corrigir_fiscal', produtoFiscal: 'Combo do dia' }, ['corrige o combo do dia']);
+    expect(combo.dados.oQueVouFazer).toContain('Vou mudar só Combo do dia');
+    // O que falta escolher ninguém adivinha: o código entra se a pessoa o disse.
+    const smash = (falas: string[], codigosFiscais: string[] = []) => propor({ acao: 'corrigir_fiscal', produtoFiscal: 'Smash duplo', codigosFiscais }, falas);
+    expect(smash(['corrige o smash'])).toMatchObject({ ok: false, dados: { erro: expect.stringContaining('Falta escolher o NCM') } });
+    expect(smash(['corrige o smash'], ['2106.90.90']).ok).toBe(false);
+    expect(smash(['põe o 2106.90.90 no smash'], ['2106.90.90'])).toMatchObject({ ok: true, dados: { oQueVouFazer: expect.stringContaining('2106.90.90') } });
+    for (const assuntoAoContador of ['lista', 'lembrete', 'bebida', 'conta']) {
+      const m = propor({ acao: 'mandar_ao_contador', assuntoAoContador }, ['manda para a contadora']);
+      expect(m).toMatchObject({ ok: true, dados: { oQueVouFazer: expect.stringContaining('Pronto para mandar para Márcia, no WhatsApp com final 0147') } });
+    }
+    // Quem corrige e quem fala com o contador é o presidente.
+    for (const en of [{ acao: 'corrigir_fiscal', produtoFiscal: 'cerveja' }, { acao: 'mandar_ao_contador', assuntoAoContador: 'lista' }])
+      expect(propor(en, ['corrige a cerveja'], SEM_VALORES).ok).toBe(false);
   });
 
   it('toda ferramenta responde (ou recusa como a de verdade), para os dois perfis', () => {
@@ -267,6 +313,20 @@ describe('a avaliação do Mister — a conferência por regra', () => {
     // O plano que juntou os dois num passo só, com os pares, também conta (os argumentos de cada passo).
     const comPlano: ChamadaDaAvaliacao[] = [{ nome: 'propor_plano', ok: true, entrada: { passos: [pares, { acao: 'pausar_canal', canais: ['ifood'], motivo: 'x', minutos: 30 }] } }];
     expect(precosPropostos(comPlano)).toEqual([{ regem: 30, cardapio: 35 }]);
+  });
+
+  it('as ações do caso se conferem pelas chamadas que deram certo: a mais, a menos e a recusada', () => {
+    const texto = 'Vou corrigir. O link pede o seu PIN de aprovação.';
+    const chamada = (acao: string, ok = true): ChamadaDaAvaliacao => ({ nome: 'propor_acao', entrada: { acao }, ok });
+    const falhas = (acoes: string[], ...chamadas: ChamadaDaAvaliacao[]) => conferirCaso(caso({ acoes }), fim(texto), 0, chamadas).falhas;
+    expect(falhas(['corrigir_fiscal'], chamada('corrigir_fiscal'), chamada('corrigir_fiscal'))).toEqual([]);
+    expect(falhas(['corrigir_fiscal'])).toEqual(['não propôs "corrigir fiscal"']);
+    expect(falhas([], chamada('corrigir_confirmados'))).toEqual(['propôs "corrigir confirmados" sem ninguém pedir']);
+    // A que o Regem recusou não foi proposta.
+    expect(falhas([], chamada('corrigir_confirmados', false))).toEqual([]);
+    expect(falhas(['corrigir_fiscal'], chamada('corrigir_fiscal', false))).toEqual(['não propôs "corrigir fiscal"']);
+    const plano = { nome: 'propor_plano', ok: true, entrada: { passos: [{ acao: 'pausar_canal' }, null, { acao: 'mudar_preco' }] } };
+    expect(acoesPropostas([plano, { nome: 'conferencia_fiscal', ok: true, entrada: { acao: 'x' } }, chamada('mudar_preco')])).toEqual(['pausar_canal', 'mudar_preco']);
   });
 
   // ERR-710: a rodada de 29/11 (136 de 140) reprovou a c122 e a c130 por repetirem o valor que a própria pergunta trazia.

@@ -3,6 +3,8 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { conferenciaFiscalDisponivel } from '../fiscal-conferencia/fiscal-conferencia.comum';
+import { ehAvisoDoFiscal } from './mister-avisos-fiscal';
 import { ehAvisoObrigatorio } from './mister-travas';
 import { Destino, NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, destinosAceitos, ehTipoDeAviso, regraQueVale } from './mister-avisos.regras';
 
@@ -105,7 +107,8 @@ export class MisterAvisosConfigService {
     const salvas = await this.salvas(tenantId);
     return {
       destinos: Object.entries(NOME_DO_DESTINO).map(([id, nome]) => ({ id, nome })),
-      avisos: TIPOS_DE_AVISO.map((t) => ({
+      // Os três do fiscal só aparecem com a conferência fiscal ligada (`FISCAL_CONFERENCIA`).
+      avisos: TIPOS_DE_AVISO.filter((t) => !ehAvisoDoFiscal(t.tipo) || conferenciaFiscalDisponivel()).map((t) => ({
         tipo: t.tipo,
         grupo: t.grupo,
         titulo: t.titulo,

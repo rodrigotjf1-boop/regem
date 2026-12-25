@@ -1,5 +1,5 @@
 import { ConflictException, ForbiddenException, HttpException, HttpStatus, NotFoundException } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { podeAcessar } from '../../auth/permissoes';
 import { ehServidorLocal } from '../../common/modo';
@@ -48,6 +48,8 @@ export type QuemFaz = { id: string; nome: string | null; perfil: string };
 export const quemFaz = (u: AuthUser): QuemFaz => ({ id: u.colaboradorId, nome: u.nome ?? null, perfil: u.categoria });
 
 export const ehPresidente = (u: Pick<AuthUser, 'categoria'>): boolean => u.categoria === 'presidente';
+/** A sessão de suporte da DMS passa pelo papel da rota como gerente: ela lê, e não pede ao presidente em nome dele. */
+export const ehGerente = (u: Pick<AuthUser, 'categoria'>): boolean => u.categoria === 'gerente';
 
 /** FR-3 e FR-12: quem manda ao contador, marca a resposta e corrige é só o presidente. O papel da rota já recusa; aqui, de novo. */
 export function exigirPresidente(u: Pick<AuthUser, 'categoria'>): void {
@@ -77,6 +79,10 @@ export async function lojasVisiveis(ex: Executor, u: AuthUser, unidade: string |
   if (ehPresidente(u)) throw naoAchei('Loja não encontrada.', 'LOJA_NAO_ENCONTRADA');
   throw proibido('O seu acesso não está ligado a uma loja. Peça ao presidente para ligar.', 'SEM_LOJA');
 }
+
+/** A empresa emite nota com valor fiscal? É só a elas que o Mister avisa por conta própria: as outras ainda estão se preparando. */
+export const emiteDeVerdade = (tenantId: SQL): SQL =>
+  sql`exists (select 1 from fiscal_config fc where fc.tenant_id = ${tenantId} and fc.ativo and fc.ambiente = '1')`;
 
 // ─── O contador ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 

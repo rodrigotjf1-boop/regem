@@ -38,9 +38,10 @@ describe('o catálogo das propostas do Mister', () => {
     for (const p of Object.values(PROCEDIMENTOS)) {
       // M6d: a sessão com PIN também é de PIN, vale 15 minutos e nasce da conversa.
       // Versão 10, C5: ligar o PIN falado também (o PIN digitado uma vez, pela página).
-      if (p.id === 'cancelar_pedido' || p.id === 'abrir_sessao' || p.id === 'ligar_pin_falado' || p.id === 'mudar_preco' || p.id === 'mudar_horario' || p.id === 'pagar_conta' || p.id === 'criar_cupom' || p.id === 'lancar_conta' || p.id === 'classificar_banco' || p.id === 'fechar_caixa' || p.id === 'sangria' || p.id === 'pagar_entregador' || p.id === 'incluir_marcacao' || p.id === 'desconsiderar_marcacao' || p.id === 'promocao_do_produto' || p.id === 'repetir_campanha') expect(p).toMatchObject({ nivel: 'pin', prazoMin: 15, tipoDoAviso: null });
+      if (p.id === 'cancelar_pedido' || p.id === 'abrir_sessao' || p.id === 'ligar_pin_falado' || p.id === 'mudar_preco' || p.id === 'mudar_horario' || p.id === 'pagar_conta' || p.id === 'criar_cupom' || p.id === 'lancar_conta' || p.id === 'classificar_banco' || p.id === 'fechar_caixa' || p.id === 'sangria' || p.id === 'pagar_entregador' || p.id === 'incluir_marcacao' || p.id === 'desconsiderar_marcacao' || p.id === 'promocao_do_produto' || p.id === 'repetir_campanha' || p.id === 'corrigir_fiscal' || p.id === 'corrigir_confirmados') expect(p).toMatchObject({ nivel: 'pin', prazoMin: 15, tipoDoAviso: null });
       // Vencimentos (V2): o papel lido pela foto vale 72 horas — a pessoa confere a data com o papel na mão.
-      else expect(p).toMatchObject({ nivel: 'botao', prazoMin: p.id === 'criar_imagem' ? 30 : p.id === 'guardar_papel' ? 72 * 60 : 10 });
+      // Fiscal do restaurante: a mensagem ao contador espera o dia inteiro — a pessoa lê com calma antes de mandar.
+      else expect(p).toMatchObject({ nivel: 'botao', prazoMin: p.id === 'criar_imagem' ? 30 : p.id === 'guardar_papel' ? 72 * 60 : p.id === 'mandar_ao_contador' ? 24 * 60 : 10 });
       // M6j: as ações da porta `propor_acao` são de botão e nascem da conversa (de quem pediu), não de um aviso.
       if (p.nivel === 'botao') expect(p.tipoDoAviso === null).toBe(ehAcaoDoMister(p.id));
       expect(p.conferirMin).toBeGreaterThan(0);
@@ -52,6 +53,8 @@ describe('o catálogo das propostas do Mister', () => {
     expect(TEXTOS_DA_PROPOSTA.autorizada('pausar_canal')).toBe('Autorizado. Fazendo agora…');
     expect(TEXTOS_DA_PROPOSTA.autorizada('criar_imagem')).toBe('Gerando a imagem. Pode levar até um minuto, e ela chega aqui.');
     expect(TEXTOS_DA_PROPOSTA.autorizada('consultar_nota')).toBe('Autorizado. Consultando a SEFAZ…');
+    expect(TEXTOS_DA_PROPOSTA.autorizada('mandar_ao_contador')).toBe('Mandando…');
+    expect(TEXTOS_DA_PROPOSTA.autorizada('corrigir_fiscal')).toBe('Autorizado. Fazendo agora…');
     expect(TEXTOS_DA_PROPOSTA.recusadaAcao).toBe('Certo, não faço nada.');
   });
 

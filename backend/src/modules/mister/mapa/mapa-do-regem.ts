@@ -509,6 +509,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/fiscal/conferencia/contador/resposta', marca: 'tela', frase: 'conferência fiscal: marcar o que o contador respondeu, produto por produto (só o presidente)' },
   { rota: 'POST /api/v1/fiscal/conferencia/produtos/{id}/nao-se-aplica', marca: 'tela', frase: 'conferência fiscal: deixar o produto como está, com o motivo (só o presidente)' },
   { rota: 'POST /api/v1/fiscal/conferencia/produtos/{id}/voltar', marca: 'tela', frase: 'conferência fiscal: voltar a conferir um produto (só o presidente)' },
+  { rota: 'POST /api/v1/fiscal/conferencia/produtos/{id}/pedir', marca: 'tela', frase: 'conferência fiscal: o gerente pede ao presidente para corrigir um produto; o pedido chega ao presidente pelo Mister' },
   { rota: 'POST /api/v1/fiscal/conferencia/produtos/{id}/corrigir', marca: 'pin', frase: 'conferência fiscal: corrigir os códigos de um produto para as próximas notas (só o presidente, com o PIN de aprovação)' },
   { rota: 'POST /api/v1/fiscal/conferencia/corrigir-varios', marca: 'pin', frase: 'conferência fiscal: corrigir de uma vez os que o contador confirmou, com "enviar N" (só o presidente, com o PIN de aprovação)' },
   { rota: 'GET /api/v1/food99/loja/envios', marca: 'interna', frase: 'food99 loja: envios' },

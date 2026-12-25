@@ -106,6 +106,26 @@ export const linhaDaLista = (p: ProdutoConferido, mudancas: MudancaNaTela[], ven
   ...(vendas ? { vendeuNoMes: vendas.get(p.id) ?? 0 } : {}),
 });
 
+/**
+ * De que produto a pessoa fala, pelo nome ou pelo código: o que é igual vem sozinho; senão, os que têm todas as palavras, com o que está
+ * à venda e o que faz a nota ser recusada na frente. O produto certo entra: a resposta é que os códigos dele não são o motivo.
+ */
+export function acharProdutos(produtos: ProdutoConferido[], termo: string): ProdutoConferido[] {
+  const procurado = normalizarBusca(termo).replace(/\s+/g, ' ').trim();
+  if (!procurado) return [];
+  const comNome = produtos.map((p) => ({ p, nome: normalizarBusca(p.nome).replace(/\s+/g, ' ').trim() }));
+  const iguais = comNome.filter((x) => x.nome === procurado || normalizarBusca(x.p.codigo ?? '').trim() === procurado);
+  const palavras = procurado.split(' ');
+  const achados = iguais.length ? iguais : comNome.filter((x) => palavras.every((w) => x.nome.includes(w)));
+  return achados
+    .sort(
+      (a, b) =>
+        Number(b.p.aVenda) - Number(a.p.aVenda) || ORDEM_DA_SITUACAO[a.p.situacao] - ORDEM_DA_SITUACAO[b.p.situacao] ||
+        (a.nome < b.nome ? -1 : a.nome > b.nome ? 1 : a.p.id < b.p.id ? -1 : 1),
+    )
+    .map((x) => x.p);
+}
+
 // ─── "O que pede você" ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 export type ItemDoResumo = {
@@ -150,6 +170,12 @@ export function resumoDaConferencia(produtos: ProdutoConferido[], quem: { presid
 
 // ─── A mensagem ao contador ──────────────────────────────────────────────────────────────────────────────────────────────
 
+/** O que o Mister manda ao contador: a lista a conferir, a pergunta da bebida, a conta por dentro × por fora e o lembrete da lista. */
+export const ASSUNTOS_AO_CONTADOR = ['lista', 'bebida', 'conta', 'lembrete'] as const;
+export type AssuntoAoContador = (typeof ASSUNTOS_AO_CONTADOR)[number];
+/** Até quantas letras a mensagem dele tem: ela aparece inteira na pergunta com botões, que cabe em 1.024. */
+export const LETRAS_AO_CONTADOR = 700;
+
 const PARECE_ESCRITORIO = /cont[aá]b|contador(es|ia)|assessoria|escrit[oó]rio|consultoria|associados|\bltda\b|\beireli\b|\bs\.?\/?a\.?$/i;
 
 /** Como a mensagem chama quem recebe: o primeiro nome da pessoa, ou o nome inteiro do escritório. */
@@ -161,13 +187,76 @@ export function comoChamar(nome: string | null | undefined): string | null {
   return pessoa.replace(/^(sra?|dra?)\.?\s+/i, '').split(' ')[0];
 }
 
-export function mensagemAoContador(para: { empresa: string; contador: { nome: string } | null }, produtos: string[]): string {
+export type ParaQuem = { empresa: string; contador: { nome: string } | null };
+const FIM_DA_MENSAGEM = 'Pode responder na própria planilha: certo, ou qual é o código.';
+
+export function saudacao(para: ParaQuem): string {
   const quem = comoChamar(para.contador?.nome);
-  const oi = quem ? `Olá, ${quem}.` : 'Olá.';
-  const fim = 'Pode responder na própria planilha: certo, ou qual é o código.';
+  return quem ? `Olá, ${quem}.` : 'Olá.';
+}
+
+/** `ate`: quantos nomes a mensagem diz antes do "mais N". A planilha leva todos. */
+export function mensagemAoContador(para: ParaQuem, produtos: string[], ate = 10): string {
+  const oi = saudacao(para);
   if (produtos.length === 1)
-    return `${oi} Segue um produto da empresa ${para.empresa} para conferir os códigos fiscais: ${produtos[0]}. Na planilha vão o código de hoje, o proposto e a regra. ${fim}`;
-  return `${oi} Segue a lista de códigos fiscais da empresa ${para.empresa} para conferir: ${nomes(produtos, 10)}. Em cada um, o código de hoje, o proposto e a regra. ${fim}`;
+    return `${oi} Segue um produto da empresa ${para.empresa} para conferir os códigos fiscais: ${produtos[0]}. Na planilha vão o código de hoje, o proposto e a regra. ${FIM_DA_MENSAGEM}`;
+  return `${oi} Segue a lista de códigos fiscais da empresa ${para.empresa} para conferir: ${nomes(produtos, ate)}. Em cada um, o código de hoje, o proposto e a regra. ${FIM_DA_MENSAGEM}`;
+}
+
+/** O lembrete de uma lista: de quando ela é, e só o que ainda falta responder. */
+export function mensagemDeLembrete(para: ParaQuem, lista: { dia: string; faltam: string[] }, hoje: string, ate = 10): string {
+  const { dia, faltam } = lista;
+  return (
+    `${saudacao(para)} Passando para lembrar da lista de códigos fiscais da empresa ${para.empresa}, que foi ${noDia(dia, hoje)}. ` +
+    `Falta a resposta de ${plural(faltam.length, 'produto', 'produtos')}: ${nomes(faltam, ate)}. ${FIM_DA_MENSAGEM}`
+  );
+}
+
+/** O que vai ao contador: a mensagem e, em palavras, o arquivo que vai junto. */
+export type MensagemPronta = { texto: string; vaiJunto: string };
+
+/** Com quantos nomes couberem: ela aparece inteira na conversa antes de sair. */
+function comOsNomesQueCabem(montar: (ate: number) => string): string {
+  for (let ate = 10; ate > 2; ate--) if (montar(ate).length <= LETRAS_AO_CONTADOR) return montar(ate);
+  return montar(2);
+}
+
+export const envioDaLista = (para: ParaQuem, produtos: string[]): MensagemPronta => ({
+  texto: comOsNomesQueCabem((ate) => mensagemAoContador(para, produtos, ate)),
+  vaiJunto: `a planilha com ${plural(produtos.length, 'produto', 'produtos')}: o código de hoje, o proposto e a regra, sem os valores de venda`,
+});
+export const envioDoLembrete = (para: ParaQuem, lista: { dia: string; faltam: string[] }, hoje: string): MensagemPronta => ({
+  texto: comOsNomesQueCabem((ate) => mensagemDeLembrete(para, lista, hoje, ate)), vaiJunto: 'a mesma planilha da lista',
+});
+export const envioDaBebida = (para: ParaQuem, b: { pergunta: string; periodo: { texto: string } }): MensagemPronta => ({
+  texto: `${saudacao(para)} Aqui é da empresa ${para.empresa}. ${b.pergunta}`,
+  vaiJunto: `a planilha com a venda de cada bebida, ${b.periodo.texto}`,
+});
+export const envioDaConta = (c: { mensagem: string }): MensagemPronta => ({
+  texto: c.mensagem, vaiJunto: 'a planilha com os números da loja, as duas contas e as fontes',
+});
+
+/** O que vai na lista ao contador, na ordem da tela: o que ainda não foi perguntado. O produto escolhido que já está com ele pode ir de novo. */
+export const aPerguntar = (produtos: ProdutoConferido[], escolhidos: boolean): ProdutoConferido[] =>
+  filtrarLista(escolhidos ? produtos : produtos.filter((p) => p.aVenda), { situacao: 'todos', campo: null, busca: '' }, null)
+    .itens.map((x) => x.p)
+    .filter((p) => podeIrAoContador(p) || (escolhidos && p.andamento === 'contador'));
+export const nadaAPerguntar = (escolhidos: boolean): string =>
+  `${escolhidos ? 'Este produto não' : 'Nenhum produto'} tem o que perguntar ao contador agora.`;
+
+export type ListaEsperando = { id: string; dia: string; faltam: ProdutoConferido[] };
+
+/** As listas que o contador ainda não respondeu inteiras, da mais antiga à mais nova, com o que falta em cada uma. */
+export function listasEsperando(produtos: ProdutoConferido[]): ListaEsperando[] {
+  const listas = new Map<string, ListaEsperando>();
+  for (const p of doFiltro(produtos.filter((x) => x.aVenda), 'contador')) {
+    const { loteId, dia } = p.ultimo!;
+    if (!loteId) continue;
+    const lista = listas.get(loteId) ?? { id: loteId, dia, faltam: [] };
+    lista.faltam.push(p);
+    listas.set(loteId, lista);
+  }
+  return [...listas.values()].sort((a, b) => (a.dia < b.dia ? -1 : a.dia > b.dia ? 1 : a.id < b.id ? -1 : 1));
 }
 
 // ─── O produto aberto ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -227,15 +316,22 @@ function quandoEmBranco(p: ProdutoConferido, campo: CampoFiscal): string | null 
 }
 
 export type AcaoDoProduto = {
-  chave: 'corrigir' | 'mandar' | 'responder' | 'nao_se_aplica' | 'voltar';
+  chave: 'corrigir' | 'mandar' | 'responder' | 'nao_se_aplica' | 'voltar' | 'pedir';
   rotulo: string;
   dica: string | null;
 };
 
-/** O que dá para fazer agora. Só o presidente age (FR-3, FR-12): ao gerente a lista vai vazia. */
-export function acoesDoProduto(p: ProdutoConferido, presidente: boolean): AcaoDoProduto[] {
-  if (!presidente || p.situacao === 'certo' || p.situacao === 'corrigido') return [];
+/** À venda e ainda sem ir a ninguém: é só isto que o gerente pede ao presidente, e só isto que o aviso dele mostra. */
+export const podeSerPedido = (p: Pick<ProdutoConferido, 'situacao' | 'aVenda'>): boolean => p.aVenda && (p.situacao === 'trava' || p.situacao === 'combina');
+
+/**
+ * O que dá para fazer agora. Só o presidente age (FR-3, FR-12). O gerente pede a ele, e só quando o recado chega (`podePedir`): sem isso, a
+ * lista dele vai vazia.
+ */
+export function acoesDoProduto(p: ProdutoConferido, presidente: boolean, podePedir = false): AcaoDoProduto[] {
   const acao = (chave: AcaoDoProduto['chave'], rotulo: string, dica: string | null = null): AcaoDoProduto => ({ chave, rotulo, dica });
+  if (!presidente) return podePedir && podeSerPedido(p) ? [acao('pedir', 'Pedir ao presidente')] : [];
+  if (p.situacao === 'certo' || p.situacao === 'corrigido') return [];
   if (p.situacao === 'naplica') return [acao('voltar', 'Voltar a conferir', 'O produto volta à lista, com o que não combina.')];
   return [
     acao('corrigir', 'Corrigir com o PIN',
@@ -285,7 +381,7 @@ const nasLojas = (n: number) => (n <= 1 ? '' : n === 2 ? ', nas duas lojas' : `,
 export function produtoAberto(
   p: ProdutoConferido,
   historico: EventoGravado[],
-  quem: { id: string; presidente: boolean; lojas: number },
+  quem: { id: string; presidente: boolean; lojas: number; podePedir?: boolean },
   contextos: Contexto[],
   hoje: string,
 ) {
@@ -296,7 +392,7 @@ export function produtoAberto(
   const achados = corrigido ? p.ultimo?.proposta ?? [] : p.achados;
   const regras = achados.map((a) => ({ a, r: regraNoEstado(a.regra, a.ufs[0]) }));
   const destino = p.andamento === 'confirmou' && p.ultimo?.confirmado ? p.ultimo.confirmado : comAsPropostas(p.codigos, p.achados);
-  const acoes = acoesDoProduto(p, quem.presidente);
+  const acoes = acoesDoProduto(p, quem.presidente, quem.podePedir);
 
   return {
     id: p.id, codigo: p.codigo, nome: p.nome, categoria: p.categoria, aVenda: p.aVenda,

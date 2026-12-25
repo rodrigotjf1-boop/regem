@@ -33,6 +33,8 @@ export function podeAprender(procedimento: string): boolean {
  * entregador): o resumo delas leva o nome, o dia e o motivo (às vezes de saúde, "atestado") — dado de pessoa não vira exemplo.
  */
 const NAO_VIRAM_EXEMPLO = [
+  // Fiscal do restaurante (FR4): o código é de um produto só, e o número do "enviar N", daquele dia.
+  'corrigir_fiscal', 'corrigir_confirmados', 'mandar_ao_contador',
   'informar_saldo', 'informar_folha', 'informar_custo_campanha', 'criar_imagem', 'classificar_banco',
   'incluir_marcacao', 'desconsiderar_marcacao', 'trocar_turno', 'folga_na_escala', 'pagar_entregador',
 ];

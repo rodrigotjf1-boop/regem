@@ -263,14 +263,17 @@ function Conteudo({
           />
           <CaixaDeFiltros>
             <FiltroBusca id="conferencia-busca" valor={digitada} aoMudar={aoDigitar} placeholder="Produto ou código" />
-            <FiltroSelect
-              id="conferencia-campo"
-              rotulo="O que não confere"
-              todos="Tudo o que não confere"
-              opcoes={geral.campos.map((c) => ({ v: c.chave, rotulo: c.rotulo }))}
-              valor={filtros.campo}
-              aoMudar={(v) => aoFiltrar({ campo: v as Campo | '' })}
-            />
+            {/* Um filtro só: no celular ele fica com a linha inteira, senão a opção aparece cortada. */}
+            <div className="col-span-2 min-w-0 md:col-span-1">
+              <FiltroSelect
+                id="conferencia-campo"
+                rotulo="O que não confere"
+                todos="Tudo o que não confere"
+                opcoes={geral.campos.map((c) => ({ v: c.chave, rotulo: c.rotulo }))}
+                valor={filtros.campo}
+                aoMudar={(v) => aoFiltrar({ campo: v as Campo | '' })}
+              />
+            </div>
           </CaixaDeFiltros>
           {dados ? (
             <ListaDaConferencia dados={dados} aoAbrir={aoAbrir} aoLimpar={limpar} aoMudarPagina={aoMudarPagina} />

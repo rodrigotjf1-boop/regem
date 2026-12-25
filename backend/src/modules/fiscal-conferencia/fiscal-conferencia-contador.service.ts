@@ -33,9 +33,10 @@ const AINDA_TRAVA = 'Assim a nota com este produto não sai';
 /**
  * A CONVERSA COM O CONTADOR (FR-5): mandar a lista, marcar o que ele respondeu e dizer que um produto fica como está. Só o presidente.
  *
- * O Regem não manda a mensagem: monta a planilha e o texto, e o WhatsApp abre no aparelho de quem clica. O que se guarda é a decisão —
- * com a versão do que a pessoa viu: mudou o produto ou a proposta depois, ela deixa de valer sozinha. Nenhum código do cadastro muda
- * aqui; quem corrige é `FiscalConferenciaCorrecaoService`.
+ * Pela tela, o Regem não manda a mensagem: monta a planilha e o texto, e o WhatsApp abre no aparelho de quem clica (pela conversa do
+ * Mister, quem manda é `FiscalConferenciaEnvioService`). O que se guarda é a decisão — com a versão do que a pessoa viu: mudou o produto
+ * ou a proposta depois, ela deixa de valer sozinha. Nenhum código do cadastro muda aqui; quem corrige é
+ * `FiscalConferenciaCorrecaoService`.
  */
 @Injectable()
 export class FiscalConferenciaContadorService {
@@ -73,27 +74,10 @@ export class FiscalConferenciaContadorService {
       const feito = await loteDaChave(tx, u.tenantId, 'contador', dto.chave, pedido);
       if (feito) return { repetido: true, id: feito.id, em: feito.em, dia: feito.dia, quantos: feito.quantos, mensagem: String(feito.resultado.mensagem) };
 
-      const lida = await lerConferencia(tx, u.tenantId, agora, { ids: vistos.map((v) => v.id) });
-      const produtos = exigirOsVistos(lida, vistos);
-      const semPergunta = produtos.filter((p) => !podeIrAoContador(p) && p.andamento !== 'contador');
-      if (semPergunta.length)
-        throw conflito(
-          semPergunta.length === 1
-            ? `${semPergunta[0].nome} não tem o que perguntar ao contador agora. Atualize a lista.`
-            : `${semPergunta.length} produtos não têm o que perguntar ao contador agora. Atualize a lista.`,
-          'NADA_A_PERGUNTAR', { produtos: semPergunta.map((p) => ({ id: p.id, nome: p.nome, situacao: p.situacao })) },
-        );
-
-      const quem = quemFaz(u);
+      const { lida, produtos } = await this.lerParaMandar(tx, u.tenantId, vistos, agora);
       const contador = para.contador?.nome ?? null;
       const mensagem = mensagemAoContador(para, produtos.map((p) => p.nome));
-      const { id, em } = await gravarLote(tx, {
-        tenantId: u.tenantId, tipo: 'contador', chave: dto.chave, pedido, resultado: { mensagem }, quantos: produtos.length, contador, quem,
-      });
-      await gravarEventos(
-        tx, { tenantId: u.tenantId, acao: 'enviado', quem, loteId: id, contador }, produtos.map((produto) => ({ produto, proposta: produto.achados })),
-      );
-      await anotar(this.auditoria, tx, u, 'mandou_ao_contador', { por: dto.por, contador, ...nomesNaTrilha(produtos) }, produtos.length === 1 ? produtos[0].id : undefined);
+      const { id, em } = await this.registrarOEnvio(tx, u, { chave: dto.chave, pedido, por: dto.por as PortaDeEnvio, mensagem, contador, produtos });
       return { repetido: false, id, em, dia: lida.hoje, quantos: produtos.length, mensagem };
     });
 
@@ -104,6 +88,41 @@ export class FiscalConferenciaContadorService {
       mensagem: r.mensagem,
       whatsapp: linkParaOContador(para.contador, r.mensagem),
     };
+  }
+
+  /** Os produtos de uma lista ao contador, ainda como a pessoa viu e com o que perguntar. O que já está com ele pode ir de novo. */
+  async lerParaMandar(ex: Executor, tenantId: string, vistos: Visto[], agora: Date): Promise<{ lida: ConferenciaLida; produtos: ProdutoConferido[] }> {
+    const lida = await lerConferencia(ex, tenantId, agora, { ids: vistos.map((v) => v.id) });
+    const produtos = exigirOsVistos(lida, vistos);
+    const semPergunta = produtos.filter((p) => !podeIrAoContador(p) && p.andamento !== 'contador');
+    if (semPergunta.length)
+      throw conflito(
+        semPergunta.length === 1
+          ? `${semPergunta[0].nome} não tem o que perguntar ao contador agora. Atualize a lista.`
+          : `${semPergunta.length} produtos não têm o que perguntar ao contador agora. Atualize a lista.`,
+        'NADA_A_PERGUNTAR', { produtos: semPergunta.map((p) => ({ id: p.id, nome: p.nome, situacao: p.situacao })) },
+      );
+    return { lida, produtos };
+  }
+
+  /** A lista foi: a tentativa, o histórico de cada produto e a auditoria. Na transação de quem chama, já na vez da empresa. */
+  async registrarOEnvio(
+    tx: Executor, u: AuthUser,
+    e: { chave: string; pedido: unknown; por: PortaDeEnvio; mensagem: string; contador: string | null; produtos: ProdutoConferido[]; proposta?: string },
+  ): Promise<{ id: string; em: string }> {
+    const quem = quemFaz(u);
+    const { produtos, contador } = e;
+    const { id, em } = await gravarLote(tx, {
+      tenantId: u.tenantId, tipo: 'contador', chave: e.chave, pedido: e.pedido, resultado: { mensagem: e.mensagem }, quantos: produtos.length, contador, quem,
+    });
+    await gravarEventos(
+      tx, { tenantId: u.tenantId, acao: 'enviado', quem, loteId: id, contador }, produtos.map((produto) => ({ produto, proposta: produto.achados })),
+    );
+    await anotar(
+      this.auditoria, tx, u, 'mandou_ao_contador', { por: e.por, contador, ...(e.proposta ? { proposta: e.proposta } : {}), ...nomesNaTrilha(produtos) },
+      produtos.length === 1 ? produtos[0].id : undefined,
+    );
+    return { id, em };
   }
 
   /** A planilha de uma lista já mandada: os códigos e as propostas daquele dia, não os de agora. */

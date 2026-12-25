@@ -36,6 +36,7 @@ export function ListaDaConferencia({ dados, aoAbrir, aoLimpar, aoMudarPagina }: 
           { titulo: 'Situação', celula: (i) => <Situacao i={i} /> },
           {
             titulo: 'Hoje → proposto',
+            inteira: true,
             celula: (i) => (
               <>
                 {i.mudancas.length ? <DePara mudancas={i.mudancas} /> : '—'}

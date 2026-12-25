@@ -16,6 +16,7 @@ import { FiscalConferenciaContadorService } from './fiscal-conferencia-contador.
 import { FiscalConferenciaCorrecaoService } from './fiscal-conferencia-correcao.service';
 import { FiscalConferenciaDentroForaService } from './fiscal-conferencia-dentro-fora.service';
 import { FiscalConferenciaNotaTesteService } from './fiscal-conferencia-nota-teste.service';
+import { FiscalConferenciaPedidoService } from './fiscal-conferencia-pedido.service';
 import { FiscalConferenciaPinService } from './fiscal-conferencia-pin.service';
 import { FiscalConferenciaService } from './fiscal-conferencia.service';
 
@@ -45,9 +46,9 @@ describe('as rotas da conferência fiscal', () => {
     expect(Reflect.getMetadata(REQUIRE_PERM, FiscalConferenciaController)).toEqual({ modulo: 'fiscal' });
   });
 
-  it('o gerente só lê, e nenhuma rota de dinheiro é dele', () => {
+  it('o gerente só lê e pede ao presidente, e nenhuma rota de dinheiro é dele', () => {
     const doGerente = ROTAS.filter((r) => r.papeis.includes('gerente')).map((r) => r.rota);
-    expect(doGerente.sort()).toEqual(['GET /', 'GET disponivel', 'GET lojas', 'GET ncm', 'GET produtos/:id', 'GET regras']);
+    expect(doGerente.sort()).toEqual(['GET /', 'GET disponivel', 'GET lojas', 'GET ncm', 'GET produtos/:id', 'GET regras', 'POST produtos/:id/pedir']);
     const doPresidente = ROTAS.filter((r) => !r.papeis.includes('gerente'));
     expect(doPresidente.map((r) => r.rota).sort()).toEqual([
       'GET ajustes', 'GET bebidas', 'GET bebidas/planilha', 'GET contador/listas/:id/planilha', 'GET dentro-ou-fora',
@@ -105,10 +106,11 @@ describe('a chave de ligar', () => {
     // Sem banco nenhum por trás: quem passasse da chave quebraria com outro erro.
     const nada = null as any;
     const pins = new FiscalConferenciaPinService(nada, nada);
+    const pedidos = new FiscalConferenciaPedidoService(nada, nada, nada);
     const porta: any = new FiscalConferenciaController(
-      new FiscalConferenciaService(nada, nada), new FiscalConferenciaContadorService(nada, nada),
+      new FiscalConferenciaService(nada, nada, pedidos), new FiscalConferenciaContadorService(nada, nada),
       new FiscalConferenciaCorrecaoService(nada, nada, nada, pins), pins, new FiscalConferenciaAjustesService(nada, nada),
-      new FiscalConferenciaNotaTesteService(nada, nada, nada, nada), new FiscalConferenciaDentroForaService(nada, nada),
+      new FiscalConferenciaNotaTesteService(nada, nada, nada, nada), new FiscalConferenciaDentroForaService(nada, nada), pedidos,
     );
     const quem = { tenantId: 'empresa', colaboradorId: 'pessoa', categoria: 'presidente', nome: 'Paulo' };
     for (const { metodo } of ROTAS.filter((r) => r.metodo !== 'disponivel')) {

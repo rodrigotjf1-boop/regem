@@ -5,6 +5,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { dataNoFuso, horaNoFuso, somarDias } from '../../common/data';
 import { ehServidorLocal } from '../../common/modo';
 import { areaDoAviso, ehArea } from './mister-areas';
+import { fiscalPelaConexao } from './mister-avisos-fiscal';
 import { Destino, dentroDaJanelaDoWhatsapp, textoDoAviso } from './mister-avisos.regras';
 import { Entrega, avisosLigados, MisterAvisosService } from './mister-avisos.service';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
@@ -322,8 +323,11 @@ export class MisterGuardadosService implements OnModuleInit {
       if (!vez.pode) entrega.motivo = MOTIVO_NA_TRILHA[vez.motivo];
       else if (await this.naJanela(p, agora)) {
         const proposta = e.nivel === 'presidente' ? await this.propostas?.propor({ id: a.id, tenantId: p.tenantId, unidadeId: a.unidadeId, tipo: a.tipo, chave: a.chave }) : null;
-        const texto = `Você pediu para eu voltar a falar disto:\n\n${textoDoAviso(a)}${proposta ? `\n\n${proposta.pergunta}` : ''}`;
-        const botoes = proposta ? proposta.botoes : this.avisos.botoesDoAviso(a, e.nivel);
+        const mensagem = {
+          texto: `Você pediu para eu voltar a falar disto:\n\n${textoDoAviso(a)}${proposta ? `\n\n${proposta.pergunta}` : ''}`,
+          botoes: proposta ? proposta.botoes : this.avisos.botoesDoAviso(a, e.nivel),
+        };
+        const { texto, botoes } = fiscalPelaConexao(a, mensagem, await this.numero.semJanela());
         await this.numero.enviar(p.telefone, botoes.length ? { texto, botoes } : { texto }, guardar);
         entrega.ok = true;
       } else {

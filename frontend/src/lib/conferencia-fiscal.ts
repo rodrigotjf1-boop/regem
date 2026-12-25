@@ -95,7 +95,7 @@ export type Conferencia = {
 
 export type Fonte = { id: string; nome: string; url: string | null };
 
-export type ChaveDaAcao = 'corrigir' | 'mandar' | 'responder' | 'nao_se_aplica' | 'voltar';
+export type ChaveDaAcao = 'corrigir' | 'mandar' | 'responder' | 'nao_se_aplica' | 'voltar' | 'pedir';
 
 export type CodigoDoProduto = {
   campo: Campo;

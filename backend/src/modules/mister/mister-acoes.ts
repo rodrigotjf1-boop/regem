@@ -22,6 +22,7 @@ import { conferirPonto, type ParametrosDoPonto } from './mister-acoes-ponto';
 import { conferirEnvio, conferirPrevisao, conferirValidadeInformada, type ParametrosDaPrevisao, type ParametrosDaValidade, type ParametrosDoEnvio } from './mister-acoes-compra';
 import { conferirCardapio, type ParametrosDoCardapio } from './mister-acoes-cardapio';
 import { conferirCampanha, type ParametrosDaCampanha } from './mister-acoes-campanha';
+import { conferirFiscal, ehAcaoFiscal, PRAZO_DA_MENSAGEM_MIN, SIGA_DO_CONTADOR, type ParametrosFiscais } from './mister-acoes-fiscal';
 import { conferirPapel, ehAcaoDoPapel, type ParametrosDoPapel } from './mister-acoes-vencimentos';
 import { pareceDadoPessoalNaImagem } from './mister-imagem-numeros';
 import { NOMES_DOS_DIAS, ehHoraDoDia, horasDaJanela, lerDiaDaSemana, textoDaJanela, type JanelaDoDia } from '../../common/horarios-da-loja';
@@ -98,6 +99,10 @@ export const ACOES_DO_MISTER = [
   'informar_validade',
   // P3 de "Pedidos e recebimento" (25/11): a nova previsão de recebimento ("Mudar a previsão" do aviso do pedido atrasado).
   'mudar_previsao',
+  // Fiscal do restaurante, fase FR4 (24/12): corrigir um produto, corrigir os que o contador confirmou e mandar a mensagem a ele.
+  'corrigir_fiscal',
+  'corrigir_confirmados',
+  'mandar_ao_contador',
   // Vencimentos, fase V2 (21/12): guardar o papel pela foto (ou dar baixa nele) e marcar "Estou resolvendo".
   'guardar_papel',
   'papel_resolvendo',
@@ -116,7 +121,7 @@ export interface DefinicaoDaAcao {
   /** O tamanho do risco (decisão do plano): o botão de quem pediu, ou o PIN pelo link para preço, horário e dinheiro. */
   nivel: 'botao' | 'pin';
   /** A permissão do perfil — a MESMA da rota da tela. O presidente pode tudo. */
-  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos';
+  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos' | 'conferencia_fiscal';
   /** Por quanto tempo a pergunta vale. */
   prazoMin: number;
   /** O nome curto, para a auditoria e o histórico das propostas. */
@@ -200,6 +205,11 @@ export const ACOES: Record<AcaoDoMister, DefinicaoDaAcao> = {
   classificar_banco: { id: 'classificar_banco', nivel: 'pin', permissao: 'financeiro', prazoMin: 15, nome: 'classificar um lançamento do banco', pedeVerValores: true },
   excluir_pedido_compra: { id: 'excluir_pedido_compra', nivel: 'botao', permissao: 'estoque', crud: 'excluir', prazoMin: 10, nome: 'excluir um pedido de compra' },
   informar_custo_campanha: { id: 'informar_custo_campanha', nivel: 'botao', permissao: 'financeiro', prazoMin: 10, nome: 'guardar o custo de uma campanha', pedeVerValores: true, soPresidente: true },
+  // Fiscal do restaurante (FR4): as três são só do presidente (`mister-acoes-perfil.ts`). Corrigir pede o PIN de APROVAÇÃO, como na
+  // tela; a mensagem ao contador sai no botão de quem pediu, e a pergunta vale o dia inteiro.
+  corrigir_fiscal: { id: 'corrigir_fiscal', nivel: 'pin', permissao: 'conferencia_fiscal', prazoMin: 15, nome: 'corrigir os códigos fiscais de um produto' },
+  corrigir_confirmados: { id: 'corrigir_confirmados', nivel: 'pin', permissao: 'conferencia_fiscal', prazoMin: 15, nome: 'corrigir os produtos que o contador confirmou' },
+  mandar_ao_contador: { id: 'mandar_ao_contador', nivel: 'botao', permissao: 'conferencia_fiscal', prazoMin: PRAZO_DA_MENSAGEM_MIN, nome: 'mandar uma mensagem ao contador' },
   // Vencimentos (fase V2): a tela é do presidente e do gerente (a régua do VD-2 fica no serviço). O papel lido vale 72 horas
   // (a pessoa confere com o papel na mão); o "Estou resolvendo" só marca: botão, com os 10 minutos dos outros botões.
   guardar_papel: { id: 'guardar_papel', nivel: 'botao', permissao: 'vencimentos', prazoMin: 72 * 60, nome: 'guardar um papel em Vencimentos' },
@@ -226,6 +236,8 @@ export const sigaDaAcao = (acao: AcaoDoMister): string =>
     ? 'Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN. O Regem só registra a baixa: nunca diga que pagou, transferiu ou fez Pix, e nunca peça o PIN na conversa.'
     : ACOES[acao].nivel === 'pin'
     ? 'Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN. Nada muda sem o PIN; nunca peça o PIN na conversa. Não diga que mudou.'
+    : acao === 'mandar_ao_contador'
+    ? SIGA_DO_CONTADOR
     : acao === 'criar_imagem'
     ? 'Mostre o "oQueVouFazer" como veio, entre aspas, e diga que os botões "Gerar" e "Mudar" chegam logo abaixo e que usa 1 da franquia de imagens do mês. Nada é gerado sem o "Gerar". Não diga que gerou.'
     : acao === 'guardar_papel'
@@ -714,6 +726,7 @@ export type ParametrosDaAcao =
   | { acao: 'pagar_conta'; conta: string; venceEm: string | null; forma: FormaDaBaixa; pagoEm: string | null; valorPago: number | null }
   | { acao: AcaoDeDadoInformado; centavos: number; dia: string; campanha: string | null }
   | ParametrosDeCadastro
+  | ParametrosFiscais
   | ParametrosDaLoja
   | ParametrosDaClassificacao
   | ParametrosDaContagem
@@ -739,6 +752,7 @@ export function conferirAcao(acao: unknown, en: Record<string, unknown>, agora: 
   if (ehDaLoja(acao)) return conferirAcaoDaLoja(acao, en, dataNoFuso(agora));
   if (acao === 'classificar_banco') return conferirClassificacao(en, dataNoFuso(agora));
   if (acao === 'contar_estoque') return conferirContagem(en);
+  if (ehAcaoFiscal(acao)) return conferirFiscal(acao, en);
   if (acao === 'fechar_caixa' || acao === 'sangria') return conferirCaixa(acao, en);
   if (acao === 'pagar_entregador') return conferirEntregador(en);
   if (acao === 'incluir_marcacao' || acao === 'desconsiderar_marcacao') return conferirPonto(acao, en);

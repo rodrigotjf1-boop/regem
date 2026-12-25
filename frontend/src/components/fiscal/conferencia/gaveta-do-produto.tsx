@@ -14,6 +14,7 @@ import { DePara } from './de-para';
 import { DialogoCorrigir } from './dialogo-corrigir';
 import { DialogoDeixar, DialogoVoltar } from './dialogo-deixar';
 import { DialogoMandar } from './dialogo-mandar';
+import { DialogoPedir } from './dialogo-pedir';
 import { DialogoResposta } from './dialogo-resposta';
 import { Faixa, type TomDaFaixa } from './faixa';
 import { Fontes } from './fontes';
@@ -61,7 +62,7 @@ export function GavetaDoProduto({ id, nome, contador, recarga, aoFechar, aoMudar
               <Button
                 key={a.chave}
                 type="button"
-                variant={a.chave === 'corrigir' ? 'default' : 'outline'}
+                variant={a.chave === 'corrigir' || a.chave === 'pedir' ? 'default' : 'outline'}
                 className="h-auto min-h-11 whitespace-normal"
                 onClick={() => setDialogo({ acao: a.chave, p })}
               >
@@ -114,6 +115,8 @@ function DialogoDaAcao({ acao, p, contador, ...comum }: {
       return <DialogoDeixar produto={p} explicacao={explicacao} {...comum} />;
     case 'voltar':
       return <DialogoVoltar produto={p} explicacao={explicacao} {...comum} />;
+    case 'pedir':
+      return <DialogoPedir produto={p} {...comum} />;
   }
 }
 
@@ -125,7 +128,7 @@ function Corpo({ p }: { p: ProdutoAberto }) {
       {apoio && <p className={`break-words ${texto2}`}>{apoio}</p>}
       <Faixa id={TOPO} tom={TOM_DO_TOPO[p.situacao]} titulo={p.topo.titulo} texto={p.topo.texto} />
       {!p.aVenda && <p>Este produto não está à venda agora. Ele fica fora da lista até voltar.</p>}
-      {conferir && !p.acoes.length && <p>Quem corrige é o presidente.</p>}
+      {conferir && !p.acoes.some((a) => a.chave !== 'pedir') && <p>Quem corrige é o presidente.</p>}
 
       <CodigosDoProduto codigos={p.codigos} cabecalhos={p.cabecalhos} />
 

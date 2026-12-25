@@ -30,6 +30,7 @@ import { FiscalConferenciaPinService } from './fiscal-conferencia-pin.service';
 import { periodoDaVenda } from './fiscal-conferencia.bebida';
 import { CHEIA, DE_RESTAURANTE, impostoPorFora, naMediaDoMes, periodoDaConta } from './fiscal-conferencia.dentro-fora';
 import { EM_CURSO } from './fiscal-conferencia.nota-teste';
+import { doRoteiro } from './fiscal-conferencia.respostas.teste-spec';
 import { FiscalConferenciaService } from './fiscal-conferencia.service';
 import { filtrarLista, linhaDaLista } from './fiscal-conferencia.telas';
 import { CADASTRO_DO_CONTADOR, CONFIGURACAO } from './fiscal-conferencia.textos';
@@ -68,6 +69,8 @@ const noBanco = (c: Caso) => {
   return { ncm: ncm || null, cfop, csosn, ibscbs_cclass_trib: cClassTrib || null };
 };
 const comDecisao = (d: Caso['decisao']) => CASOS.filter((c) => c.decisao === d).map((c) => c.chave);
+/** O pedido do gerente mora no Mister, e este banco não tem as tabelas dele: quem o prova é a `mister-fiscal-pg.teste-spec.ts`. */
+const SEM_O_MISTER = { presidenteRecebe: async () => false } as any;
 
 descrever('a conferência fiscal dos produtos (Postgres)', () => {
   /** A loja do protótipo: Rio de Janeiro, duas lojas com a mesma configuração. */
@@ -279,7 +282,7 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
     const auditoria = new AuditoriaService(db);
     const produtos = new ProdutoService(db, auditoria, { flashProdutos: (ids: string[]) => void flash.push(ids) } as any, {} as any);
     relatorios = new RelatoriosService(db, { custoEfetivoMapa: async () => ({}) } as any);
-    conferencia = new FiscalConferenciaService(db, relatorios);
+    conferencia = new FiscalConferenciaService(db, relatorios, SEM_O_MISTER);
     contador = new FiscalConferenciaContadorService(db, auditoria);
     correcao = new FiscalConferenciaCorrecaoService(db, auditoria, produtos, new FiscalConferenciaPinService(db, auditoria));
     ajustes = new FiscalConferenciaAjustesService(db, auditoria);
@@ -928,7 +931,7 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
 
       let consultas = 0;
       const contado: any = drizzle(pool, { schema, logger: { logQuery: () => void consultas++ } });
-      const mesma = new FiscalConferenciaService(contado, new RelatoriosService(contado, { custoEfetivoMapa: async () => ({}) } as any));
+      const mesma = new FiscalConferenciaService(contado, new RelatoriosService(contado, { custoEfetivoMapa: async () => ({}) } as any), SEM_O_MISTER);
       const quantas = async (u: AuthUser) => {
         consultas = 0;
         await mesma.lista(u, null, {});
@@ -980,6 +983,47 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
       await recusa(ajustes.ler(gerson), 'SO_PRESIDENTE');
       await recusa(ajustes.salvar(gerson, { avisarTrava: false }), 'SO_PRESIDENTE');
       expect([await q('select 1 from fiscal_conferencia_ajuste where tenant_id = any($1::uuid[])', [[T, V]]), await trilha()]).toEqual([[], []]);
+    });
+
+    // ─── O roteiro de tela ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    it('o roteiro de tela responde com o que estes serviços devolvem', async () => {
+      const recusado = (p: Promise<unknown>) =>
+        p.then(() => Promise.reject(new Error('não recusou')), (e) => ({ status: e.getStatus(), ...e.getResponse() }));
+      await montarALojaDoPrototipo();
+      doRoteiro('hoje', hoje());
+      doRoteiro('lista', await conferencia.lista(paulo, null, {}));
+      for (const chave of ['puro', 'smash', 'caipi', 'long', 'xburger', 'combo', 'chope']) doRoteiro(`produto · ${chave}`, await aberto(chave));
+      doRoteiro('lojas', await conferencia.lojas(paulo, null));
+      doRoteiro('bebidas', await conferencia.bebidas(paulo, null));
+      doRoteiro('bebidas · fora do Simples', await conferencia.bebidas(tadeu, loja.maceio));
+      doRoteiro('ncm', await conferencia.ncm(tadeu, {}));
+      doRoteiro('ncm · busca', await conferencia.ncm(tadeu, { busca: 'zenite' }));
+      doRoteiro('regras', await conferencia.regras(paulo));
+      doRoteiro('ajustes', await ajustes.ler(paulo));
+      // O gerente, com o pedido ao presidente chegando pelo Mister.
+      const comOMister = new FiscalConferenciaService(db, relatorios, { presidenteRecebe: async () => true } as any);
+      doRoteiro('lista · gerente', await comOMister.lista(gerson, loja.centro, { busca: 'cerveja' }));
+      doRoteiro('produto · gerente', await comOMister.produto(gerson, loja.centro, id.puro));
+      doRoteiro('lojas · gerente', await comOMister.lojas(gerson, loja.centro));
+
+      // O que cada toque devolve, e as recusas que a tela trata de um jeito só delas.
+      const [combo, vinho] = await naTela(['combo', 'vinho']);
+      const deixar = (versao: string) => contador.naoSeAplica(paulo, vinho.id, { versao, motivo: 'O contador conhece este caso.' });
+      doRoteiro('recusa · PIN errado', await recusado(corrigir('puro', { pin: ERRADO })));
+      await q(`update produto set cfop = '5101' where id = $1`, [vinho.id]);
+      doRoteiro('recusa · o produto mudou', await recusado(deixar(vinho.versao)));
+      doRoteiro('não se aplica', await deixar((await naTela(['vinho']))[0].versao));
+      doRoteiro('voltar a conferir', await contador.voltar(paulo, combo.id, { versao: combo.versao }));
+      doRoteiro('mandar ao contador', await mandar(['caipi']));
+      doRoteiro('a resposta do contador', await responder(['caipi']));
+      doRoteiro('corrigir', await corrigir('puro'));
+      const { total, itens } = (await conferencia.lista(paulo, null, {})).corrigirJunto!;
+      const juntos = { chave: randomUUID(), itens: itens.map(({ id: produtoId, versao }) => ({ id: produtoId, versao })), pin: PIN };
+      doRoteiro('recusa · o número mudou', await recusado(correcao.corrigirVarios(paulo, { ...juntos, confirmacao: `enviar ${total - 1}` })));
+      doRoteiro('corrigir vários', await correcao.corrigirVarios(paulo, { ...juntos, confirmacao: `enviar ${total}` }));
+      await q('update produto set disponivel_cardapio = false, disponivel_balcao = false where tenant_id = $1 and id <> $2', [T, id.certo]);
+      doRoteiro('lista · tudo certo', await conferencia.lista(paulo, null, {}));
     });
 
     it('nada do que a conferência fez emitiu nota, gastou número ou mudou a configuração fiscal', async () => {
@@ -1127,6 +1171,7 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
       expect(t.aliquota.map((a) => a.valor)).toEqual(['R$ 1.440.000,00', '4ª, no Anexo I', '9,1375%', '1,4008%', '0,0155%']);
       expect([await guardado(), sefaz.mock.calls.length, await trilha()]).toEqual([{}, 0, []]);
       expect(await etiquetas()).toEqual({ Barra: 'Falta', Centro: 'Falta' });
+      doRoteiro('teste · nunca', t);
     });
 
     it('autorizada e com a conta conferida: passou, e nada da emissão de verdade mudou', async () => {
@@ -1149,6 +1194,7 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
       ]]);
       expect(await etiquetas()).toEqual({ Barra: 'Falta', Centro: 'Passou' });
       expect(await noCentro()).toEqual(t);
+      doRoteiro('teste · passou', t);
     });
 
     it('cada loja tem a série de teste dela, e larga a que uma nota de verdade passou a usar', async () => {
@@ -1201,7 +1247,9 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
 
     it('o produto que a SEFAZ recusaria para a nota no Regem, sem gastar número; corrigido, ela sai', async () => {
       await q(`update produto set ncm = '2106' where id = $1`, [id.xburger]);
-      expect((await fazer()).ultima).toMatchObject({
+      const parou = await fazer();
+      doRoteiro('teste · parou', parou);
+      expect(parou.ultima).toMatchObject({
         estado: 'parou', titulo: 'O Regem parou antes de mandar', produto: { id: id.xburger, nome: 'X-burger da casa' }, onde: null,
         texto: 'X-burger da casa está com o NCM incompleto: a SEFAZ recusaria. Corrija o produto e teste de novo.',
       });
@@ -1214,12 +1262,15 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
 
     it('a recusa da SEFAZ aponta o produto, o silêncio nunca vira "passou", e o número usado não volta', async () => {
       sefaz.mockImplementationOnce(async ({ corpoXml }: any) => respondeu('999', 'Rejeicao: codigo invalido [nItem:2]', corpoXml));
-      expect((await fazer()).ultima).toMatchObject({ estado: 'recusada', produto: { id: id.energ, nome: 'Energético 250 ml' }, texto: expect.stringContaining('codigo invalido') });
+      const recusada = await fazer();
+      doRoteiro('teste · recusada', recusada);
+      expect(recusada.ultima).toMatchObject({ estado: 'recusada', produto: { id: id.energ, nome: 'Energético 250 ml' }, texto: expect.stringContaining('codigo invalido') });
       expect(await guardado()).toEqual({ Centro: ['recusada', 889, 1, false] });
       sefaz.mockImplementationOnce(async () => {
         throw new SefazInalcancavel('tempo esgotado');
       });
       const calada = await fazer();
+      doRoteiro('teste · sem resposta', calada);
       expect(calada.ultima).toMatchObject({ estado: 'sem_resposta', titulo: 'A SEFAZ não respondeu', produto: null });
       expect(calada.linhas.every((l) => l.cbsCentavos === null && l.igual === null)).toBe(true);
       expect(await etiquetas()).toMatchObject({ Centro: 'Sem resposta' });
@@ -1231,6 +1282,7 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
       const avisos = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       await configurar({ ibscbs_aliquota: { ...aliquota('RJ', '9.1375'), pCBSSN: '1.5000' } });
       const t = await fazer();
+      doRoteiro('teste · a conta não bate', t);
       expect(t.ultima).toMatchObject({ estado: 'conta_nao_bate', titulo: 'A SEFAZ aceitou, mas a conta não bate' });
       expect(t.linhas.map((l) => l.igual)).toEqual([false, false, false, false]);
       expect(avisos.mock.calls.map(([m]) => /^NOTA DE TESTE: a SEFAZ aceitou e a conta não é/.test(String(m)))).toEqual([true]);
@@ -1249,13 +1301,17 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
     it('mudou a receita dos 12 meses: a nota de teste pede para ser refeita', async () => {
       await fazer();
       await configurar({ ibscbs_aliquota: { ...aliquota('RJ', '9.1375'), rbt12: '1500000.00' } });
-      expect((await noCentro()).ultima).toMatchObject({ estado: 'passou', vencida: true, titulo: 'Refaça a nota de teste', texto: expect.stringMatching(/mudou a receita dos 12 meses\.$/) });
+      const vencida = await noCentro();
+      doRoteiro('teste · vencida', vencida);
+      expect(vencida.ultima).toMatchObject({ estado: 'passou', vencida: true, titulo: 'Refaça a nota de teste', texto: expect.stringMatching(/mudou a receita dos 12 meses\.$/) });
       expect(await etiquetas()).toMatchObject({ Centro: 'Refaça' });
     });
 
     it('o que impede aparece antes do toque, e a porta recusa com a mesma frase', async () => {
       await configurar({ ibscbs_aliquota: null });
-      const { impede } = await noCentro();
+      const impedida = await noCentro();
+      doRoteiro('teste · impedida', impedida);
+      const { impede } = impedida;
       expect(impede).toEqual({ texto: expect.stringMatching(/^Falta a receita dos 12 meses/), onde: CONFIGURACAO });
       await expect(fazer()).rejects.toMatchObject({ response: { code: 'TESTE_IMPEDIDO', message: impede!.texto } });
       await expect(fazer(tadeu, loja.maceio)).rejects.toMatchObject({ response: { code: 'TESTE_IMPEDIDO', message: 'O teste é da nota do Simples Nacional.' } });
@@ -1336,6 +1392,20 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
       for (const tentar of [() => conta.ler(gerson, loja.centro), () => conta.planilha(gerson, loja.centro)]) await recusa(tentar(), 'SO_PRESIDENTE');
     });
 
+    it('sem a receita dos 12 meses a conta não sai, e a tela diz onde informar', async () => {
+      const comAReceita = (await q('select id, ibscbs_aliquota as aliquota from fiscal_config where tenant_id = $1', [T]))[0];
+      const gravar = (valor: unknown) => q('update fiscal_config set ibscbs_aliquota = $2 where id = $1', [comAReceita.id, valor]);
+      await gravar(null);
+      try {
+        const d = await conta.ler(paulo, null);
+        doRoteiro('conta · falta a receita', d);
+        expect(d).toMatchObject({ situacao: 'falta_receita', onde: CONFIGURACAO });
+      } finally {
+        await gravar(comAReceita.aliquota);
+      }
+      await pronta();
+    });
+
     it('as compras: o que foi recebido, com a correção da nota, e só até ontem', async () => {
       const item_id = await inserir('item_estoque', { tenant_id: T, nome: 'Farinha de teste', unidade_medida: 'kg', custo_medio: 7 });
       await inserir('item_estoque_unidade', { id: randomUUID(), tenant_id: T, item_id, unidade_id: loja.centro, custo_medio: 2 });
@@ -1352,6 +1422,8 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
         const d = await pronta();
         expect(numero(d, 'compras').centavos).toBe(noMes(4_000));
         expect(d.fora.todas.linhas.at(-1).centavos).toBe(-impostoPorFora(noMes(4_000), CHEIA));
+        await entrou({ quantidade: 7_000, custo_unitario: 4 }); // uma compra do tamanho da venda: na tela, cada crédito dá um total
+        doRoteiro('conta', await pronta());
       } finally {
         for (const tabela of ['movimento_estoque', 'item_estoque_unidade']) await q(`delete from ${tabela} where item_id = $1`, [item_id]);
         await q('delete from item_estoque where id = $1', [item_id]);

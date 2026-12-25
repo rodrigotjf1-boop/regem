@@ -35,6 +35,20 @@ export function nomes(lista: readonly string[], ate = 4): string {
   return `${partes.slice(0, -1).join(', ')} e ${partes[partes.length - 1]}`;
 }
 
+const CONTROLE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
+const ENDERECO = /(?:https?:\/\/|www\.)\S+|\S+@\S+\.\S+/gi;
+
+/**
+ * O nome de um cadastro dentro de uma mensagem do WhatsApp: uma linha, sem formatação e sem nada que vire link ("promo.com" ganha um
+ * espaço). O "·" separa as partes do aviso no modelo da Meta: vira traço.
+ */
+export function deFora(texto: string | null | undefined, max = 60): string {
+  const limpo = String(texto ?? '')
+    .replace(CONTROLE, ' ').replace(ENDERECO, '[endereço tirado]').replace(/[*_~`]/g, '').replace(/·/g, '-')
+    .replace(/\.(?=\p{L}{2})/gu, '. ').replace(/\s+/g, ' ').trim();
+  return limpo.length > max ? `${limpo.slice(0, max - 1).trimEnd()}…` : limpo;
+}
+
 /** O caminho do menu, como a pessoa lê, e a rota dele. Quem confere contra o menu de verdade é o check da tela (V65). */
 export type OndeFica = { texto: string; rota: string };
 export const CONFIGURACAO: OndeFica = { texto: 'Financeiro › Configuração', rota: '/fiscal-config' };

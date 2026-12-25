@@ -30,6 +30,7 @@ import { CAMPOS, FILTROS_DE_SITUACAO, type FiltroDeSituacao } from '../fiscal-co
 // | POST /produtos/:id/nao-se-aplica     | "Não se aplica"                     | versao        | a que a tela mostrou                      |
 // |                                      |                                     | motivo        | 3 a 500                                   |
 // | POST /produtos/:id/voltar            | "Voltar a conferir"                 | versao        | a que a tela mostrou                      |
+// | POST /produtos/:id/pedir             | "Pedir ao presidente" (o gerente)   | versao        | a que a tela mostrou                      |
 // | POST /produtos/:id/corrigir          | "Corrigir com o PIN"                | chave         | uuid da tentativa                         |
 // |                                      |                                     | de            | os 4 códigos que a tela mostrou           |
 // |                                      |                                     | para          | só os que mudam, 1 a 4                    |
@@ -118,6 +119,8 @@ export class VoltarDto {
   @Matches(VERSAO, { message: 'versao: a que a tela mostrou.' })
   versao!: string;
 }
+
+export class PedirDto extends VoltarDto {}
 
 export class NaoSeAplicaDto extends VoltarDto {
   @IsString({ message: 'motivo: diga por quê.' })

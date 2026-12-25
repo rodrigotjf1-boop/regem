@@ -34,6 +34,7 @@ import {
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { recebeOAvisoDoMarketing } from './mister-avisos-marketing';
 import { ehAvisoDeVencimento, vencimentoPodeIrA } from './mister-avisos-vencimentos';
+import { ehAvisoDoFiscal, fiscalPodeIrA, prazoDoFiscal, semRespostaNoFiscal, soDaConversaNoFiscal } from './mister-avisos-fiscal';
 import { dataNaTela } from '../vencimentos/vencimentos.regras';
 import { trilhaDoAviso } from './mister-avisos-historico.service';
 import { NOME_DO_DESTINO, RegraDoAviso, TIPOS_DA_DISTRIBUICAO, TipoDeAviso, ehAvisoDeSeguranca, ehAvisoDoMarketing, ehTipoDeAviso, tipoDoAviso } from './mister-avisos.regras';
@@ -288,6 +289,8 @@ export class MisterParaVoceService {
     if (ehAvisoDoMarketing(a.tipo) && !recebeOAvisoDoMarketing(a.tipo as any, e.nivel, marketingDoGerente)) return false;
     // Vencimentos (V1, VD-2): o papel reservado só para o presidente, nem pela trilha.
     if (!vencimentoPodeIrA(a, e.nivel)) return false;
+    // O fiscal, só o presidente — nem pela trilha de quem mudou de perfil.
+    if (!fiscalPodeIrA(a, e.nivel)) return false;
     if (ehAvisoDeSeguranca(a.tipo)) return e.nivel === 'presidente';
     if (a.barrou || a.entregas.some((x) => x.colaboradorId === e.colaboradorId)) return true;
     const r = ehTipoDeAviso(a.tipo) ? regras.get(a.tipo) : undefined;
@@ -310,7 +313,9 @@ export class MisterParaVoceService {
     const esperando = situacao === 'espera';
     // Os botões do WhatsApp e, para o presidente, os da proposta que ainda vale (a de um aviso é sempre de um toque).
     const pendente = p && p.situacao === 'proposta' && new Date(p.venceEm).getTime() > agora.getTime() ? p : undefined;
-    const botoes = !a.aberto || situacao === 'guardado' ? [] : pendente ? pendente.botoes : a.tipo === 'ponto_oficial_parou' ? [] : this.avisos.botoesDoAviso(a, e.nivel);
+    const doAviso = !a.aberto || situacao === 'guardado' ? [] : pendente ? pendente.botoes : a.tipo === 'ponto_oficial_parou' ? [] : this.avisos.botoesDoAviso(a, e.nivel);
+    // O "Agora não" do fiscal é da conversa: a tela já tem o dela.
+    const botoes = doAviso.filter((b) => !soDaConversaNoFiscal(b.id));
     const adiado = situacao === 'andamento' && !lido.ciente ? ordens.calados.find((c) => c.escopo === 'caso' && c.alvo === a.id) : undefined;
     return {
       id: `aviso:${a.id}`,
@@ -354,7 +359,7 @@ export class MisterParaVoceService {
         ? 'o papel já venceu: o aviso continua aberto até a baixa com o papel novo'
         : `o papel vence em ${dataNaTela(a.dados.venceEm)}; o aviso continua aberto até a baixa com o papel novo`;
     }
-    return 'continua aberto até se resolver';
+    return (ehAvisoDoFiscal(a.tipo) && semRespostaNoFiscal(a.dados)) || 'continua aberto até se resolver';
   }
 
   // ───────────────────────────── as autorizações, os documentos e as sugestões ─────────────────────────────
@@ -851,7 +856,7 @@ const frase = (t: string | null): string => {
 };
 /** O dia até quando faz diferença responder, quando o aviso tem um. */
 function diaDoPrazo(a: AvisoDoBanco): string | null {
-  const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' ? a.dados?.data : null;
+  const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' ? a.dados?.data : prazoDoFiscal(a);
   return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
 }
 /** O nome do aviso como "Avisos e relatórios" mostra; a sugestão não tem um. */

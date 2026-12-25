@@ -95,6 +95,10 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'servidor_tecnico',
       'nota_sem_resposta',
       'certificado',
+      // Fiscal do restaurante, FR4: ao presidente, no grupo "Fiscal".
+      'fiscal_trava',
+      'fiscal_contador',
+      'fiscal_datas',
       'chave_ia',
       'boleto_vencendo',
       'ponto_esquecido',

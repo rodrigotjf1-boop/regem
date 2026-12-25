@@ -141,6 +141,8 @@ export const apiConferenciaFiscal = {
   naoSeAplica: (p: Visto, motivo: string): Promise<{ mensagem: string }> =>
     postar(`/produtos/${id(p.id)}/nao-se-aplica`, { versao: p.versao, motivo }),
   voltar: (p: Visto): Promise<{ mensagem: string }> => postar(`/produtos/${id(p.id)}/voltar`, { versao: p.versao }),
+  /** Do gerente ao presidente, pelo Mister. `avisado` falso: ninguém recebeu, e a mensagem diz o que fazer. */
+  pedir: (p: Visto): Promise<{ avisado: boolean; mensagem: string }> => postar(`/produtos/${id(p.id)}/pedir`, { versao: p.versao }),
   corrigir: (produtoId: string, c: { chave: string; de: Codigos; para: CodigosNovos; pin: string }): Promise<Corrigidos> =>
     postar(`/produtos/${id(produtoId)}/corrigir`, { chave: c.chave, de: c.de, para: c.para, pin: c.pin }),
   corrigirVarios: (c: { chave: string; confirmacao: string; itens: readonly Visto[]; pin: string }): Promise<Corrigidos> =>

@@ -1043,14 +1043,15 @@ export class WhatsappService {
     return { pdf, arquivo, legenda: `Cardápio · ${cfg.nome || ''}`.trim(), itens: categorias.reduce((n, c) => n + c.itens.length, 0) };
   }
 
-  // Envia um documento (PDF) já montado por WhatsApp. Reuso genérico do sendMedia
-  // (ex.: espelho de ponto para o RH — Épico #2).
+  // Envia um documento já montado (PDF, se não disser outro tipo) por WhatsApp. Reuso genérico do sendMedia
+  // (ex.: espelho de ponto para o RH — Épico #2; a planilha da conferência fiscal ao contador).
   async enviarDocumento(
     tenantId: string,
     numero: string,
     base64: string,
     fileName: string,
     caption = '',
+    mimetype = 'application/pdf',
   ) {
     const { instancia } = await this.instanciaDe(tenantId);
     const number = this.soNumero(numero);
@@ -1060,7 +1061,7 @@ export class WhatsappService {
       body: JSON.stringify({
         number,
         mediatype: 'document',
-        mimetype: 'application/pdf',
+        mimetype,
         media: base64,
         fileName,
         filename: fileName,

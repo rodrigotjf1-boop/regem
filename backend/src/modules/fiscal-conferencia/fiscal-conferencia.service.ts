@@ -9,13 +9,14 @@ import { RelatoriosService } from '../relatorios/relatorios.service';
 import { BuscarNcmDto, ListarConferenciaDto } from './dto/fiscal-conferencia.dto';
 import { contaDaBebida, periodoDaVenda, type ProdutoDaBebida, type VendaDoGrupo } from './fiscal-conferencia.bebida';
 import {
-  conferenciaFiscalDisponivel, ehPresidente, empresaEContador, exigirDisponivel, exigirPresidente, linhas, linkParaOContador, listaPg,
-  lojasVisiveis, naoAchei, podeConfigurar, UUID,
+  conferenciaFiscalDisponivel, ehGerente, ehPresidente, empresaEContador, exigirDisponivel, exigirPresidente, linhas, linkParaOContador,
+  listaPg, lojasVisiveis, naoAchei, podeConfigurar, UUID,
 } from './fiscal-conferencia.comum';
 import {
   dadosDaLoja, daLojaOuDaEmpresa, lerConferencia, lerContextos, lerDadosDasLojas, naRegraDaLoja, type ProdutoConferido,
 } from './fiscal-conferencia.leitura';
 import { buscarNcm } from './fiscal-conferencia.ncm';
+import { FiscalConferenciaPedidoService } from './fiscal-conferencia-pedido.service';
 import { planilhaDaBebida } from './fiscal-conferencia.planilha';
 import {
   aliquotaDaLoja, contarNaLoja, contextoNoMarco, faltaParaOMarco, prontidaoDaLoja,
@@ -26,8 +27,8 @@ import {
   type Contexto,
 } from './fiscal-conferencia.regras';
 import {
-  confirmadosParaCorrigir, doFiltro, filtrarLista, linhaDaLista, mensagemAoContador, mudancasDoProduto, produtoAberto, resumoDaConferencia,
-  type EventoGravado,
+  acharProdutos, confirmadosParaCorrigir, doFiltro, filtrarLista, linhaDaLista, mensagemAoContador, mudancasDoProduto, podeSerPedido,
+  produtoAberto, resumoDaConferencia, rotuloDaSituacao, type EventoGravado,
 } from './fiscal-conferencia.telas';
 import { CADASTRO_DO_CONTADOR, emReais } from './fiscal-conferencia.textos';
 
@@ -49,6 +50,7 @@ export class FiscalConferenciaService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly relatorios: RelatoriosService,
+    private readonly pedidos: FiscalConferenciaPedidoService,
   ) {}
 
   /** Sem banco: a aba só aparece com a conferência ligada neste ambiente. */
@@ -142,9 +144,10 @@ export class FiscalConferenciaService {
     // De outra empresa, excluído ou que nunca existiu: a mesma resposta.
     if (!lida || !p) throw naoAchei('Produto não encontrado.', 'PRODUTO_NAO_ENCONTRADO');
     const presidente = ehPresidente(u);
+    const podePedir = ehGerente(u) && podeSerPedido(p) && (await this.pedidos.presidenteRecebe(u.tenantId));
     const aberto = produtoAberto(
       p, await this.historico(u.tenantId, p.id),
-      { id: u.colaboradorId, presidente, lojas: presidente ? lida.lojas.length : 1 }, lida.contextos, lida.hoje,
+      { id: u.colaboradorId, presidente, lojas: presidente ? lida.lojas.length : 1, podePedir }, lida.contextos, lida.hoje,
     );
     if (!presidente) return aberto;
 
@@ -157,6 +160,15 @@ export class FiscalConferenciaService {
       /** A mensagem do "Mandar ao contador" só com este produto. */
       mandar: podeMandar ? { mensagem: mensagemAoContador(await empresaEContador(this.db, u.tenantId), [p.nome]) } : null,
     };
+  }
+
+  /** De que produto a pessoa fala, pelo nome ou pelo código (a conversa do Mister). Os certos entram: ela pergunta por que a nota não sai. */
+  async procurar(u: AuthUser, unidade: string | null, termo: string, agora = new Date()) {
+    exigirDisponivel();
+    const { produtos } = await this.conferencia(u, unidade, agora);
+    return acharProdutos(produtos, termo).map((p) => ({
+      id: p.id, nome: p.nome, codigo: p.codigo, aVenda: p.aVenda, situacao: p.situacao, rotulo: rotuloDaSituacao(p.situacao),
+    }));
   }
 
   /** Tudo o que aconteceu com o produto, do mais antigo ao mais novo. Só pessoas gravam aqui: são poucas linhas por produto. */

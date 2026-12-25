@@ -80,27 +80,30 @@ function Lojas({ d, aoFiltrar, aoAbrirTeste }: Acoes & { d: NotaDeMarco }) {
 function Item({ i, aoFiltrar, aoAbrir }: { i: ItemDaLoja; aoFiltrar: (f: Filtros) => void; aoAbrir: (() => void) | null }) {
   const lista = i.lista;
   return (
-    <li className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 py-2" data-item-da-loja={i.chave}>
-      <span className="min-w-0 flex-1 basis-44">
-        <b className="block break-words">{i.titulo}</b>
-        {i.detalhe && <span className={`block break-words ${texto2}`}>{i.detalhe}</span>}
-        {i.onde && (
-          <Link href={i.onde.rota} className="inline-flex min-h-10 items-center rounded font-semibold underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            {i.onde.texto}
-          </Link>
-        )}
-        {lista && (
-          <Button type="button" variant="outline" size="sm" className="mt-1" onClick={() => aoFiltrar({ situacao: lista.situacao, campo: lista.campo ?? '', busca: '' })}>
-            Ver os produtos
-          </Button>
-        )}
-        {aoAbrir && (
-          <Button type="button" variant="outline" size="sm" className="mt-1" onClick={aoAbrir}>
-            Abrir a nota de teste
-          </Button>
-        )}
+    <li className="py-2" data-item-da-loja={i.chave}>
+      {/* A situação fica ao lado do título em toda largura: embaixo do botão, ela parecia ser do item seguinte. */}
+      <span className="flex items-start justify-between gap-x-3">
+        <b className="min-w-0 break-words">{i.titulo}</b>
+        <span className="flex-none">
+          <Selo tom={tomDoItem(i)}>{i.rotulo}</Selo>
+        </span>
       </span>
-      <Selo tom={tomDoItem(i)}>{i.rotulo}</Selo>
+      {i.detalhe && <span className={`block break-words ${texto2}`}>{i.detalhe}</span>}
+      {i.onde && (
+        <Link href={i.onde.rota} className="inline-flex min-h-10 items-center rounded font-semibold underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          {i.onde.texto}
+        </Link>
+      )}
+      {lista && (
+        <Button type="button" variant="outline" size="sm" className="mt-1" onClick={() => aoFiltrar({ situacao: lista.situacao, campo: lista.campo ?? '', busca: '' })}>
+          Ver os produtos
+        </Button>
+      )}
+      {aoAbrir && (
+        <Button type="button" variant="outline" size="sm" className="mt-1" onClick={aoAbrir}>
+          Abrir a nota de teste
+        </Button>
+      )}
     </li>
   );
 }

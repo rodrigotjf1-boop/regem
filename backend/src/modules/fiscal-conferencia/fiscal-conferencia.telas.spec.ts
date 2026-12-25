@@ -3,12 +3,13 @@ import { comAsPropostas, type FiltroDeSituacao } from './fiscal-conferencia.regr
 import { conferirProduto, type EventoLido, type ProdutoConferido } from './fiscal-conferencia.leitura';
 import { planilhaDoContador } from './fiscal-conferencia.planilha';
 import {
-  comoChamar, confirmadosParaCorrigir, filtrarLista, linhaDaLista, mensagemAoContador, mudancasDoProduto, produtoAberto, resumoDaConferencia,
+  acharProdutos, aPerguntar, comoChamar, confirmadosParaCorrigir, envioDaBebida, envioDaConta, envioDaLista, envioDoLembrete, filtrarLista,
+  LETRAS_AO_CONTADOR, linhaDaLista, listasEsperando, mensagemAoContador, mudancasDoProduto, podeSerPedido, produtoAberto, resumoDaConferencia,
   type EventoGravado, type Filtros,
 } from './fiscal-conferencia.telas';
 import { codigoEscrito, diaComSemana, emReais, ncmComPontos, noDia, nomes, plural } from './fiscal-conferencia.textos';
 import {
-  caso, CASOS, conferido, CONTADOR, daLojaDoPrototipo, evento, FOI_EM, HOJE, POR_QUE_FICA, propostas, RESPONDEU_EM, RIO, vendasDoPrototipo,
+  caso, CASOS, conferido, CONTADOR, daLojaDoPrototipo, evento, FOI_EM, HOJE, POR_QUE_FICA, propostas, RESPONDEU_EM, RIO, uuid, vendasDoPrototipo,
 } from './fiscal-conferencia.teste-spec';
 import { lerXlsx } from '../cliente/ler-xlsx';
 
@@ -19,7 +20,7 @@ const lista = (f: Partial<Filtros> = {}, vendas: Map<string, number> | null = ve
 const linhasDe = (l: ReturnType<typeof lista>) => chaves(l.itens.map((x) => x.p));
 const totais = (l: { chave: string; total: number }[]) => Object.fromEntries(l.map((x) => [x.chave, x.total]));
 
-const PRESIDENTE = { id: 'eu', presidente: true, lojas: 2 };
+const PRESIDENTE: Parameters<typeof produtoAberto>[2] = { id: 'eu', presidente: true, lojas: 2 };
 const GERENTE = { id: 'eu', presidente: false, lojas: 1 };
 const aberto = (p: ProdutoConferido, historico: EventoGravado[] = [], quem = PRESIDENTE) => produtoAberto(p, historico, quem, [RIO], HOJE);
 const gravado = (e: EventoLido, mais: Partial<EventoGravado> = {}): EventoGravado => ({ ...e, quemId: 'eu', quemNome: 'Ana Dona', quantos: null, por: null, ...mais });
@@ -105,6 +106,27 @@ describe('a lista', () => {
   });
 });
 
+describe('de que produto a pessoa fala', () => {
+  const achar = (termo: string, produtos = daLojaDoPrototipo()) => chaves(acharProdutos(produtos, termo));
+
+  it('o nome inteiro ou o código vem sozinho; senão, todas as palavras, sem ordem, acento nem caixa', () => {
+    expect(achar('  BROWNIE ')).toEqual(['brownie']);
+    expect(achar('energ')).toEqual(['energ']); // o código PDV
+    expect(achar('limao caipirinha')).toEqual(['caipi']);
+    expect(achar('refrigerante')).toEqual(['dois', 'lata']);
+    // "Cerveja" também é o nome inteiro de outro produto: vale ele.
+    const cerveja = { ...conferido(caso('puro')), id: caso('combo').id, nome: 'Cerveja' };
+    expect(achar('cerveja')).toEqual(['puro', 'long']);
+    expect(achar('cerveja', [...daLojaDoPrototipo().filter((p) => p.id !== cerveja.id), cerveja])).toEqual(['combo']);
+    for (const termo of ['', '   ', 'lasanha', 'cerveja de limão']) expect([termo, achar(termo)]).toEqual([termo, []]);
+  });
+
+  it('o que está à venda vem antes, e depois o que faz a nota ser recusada', () => {
+    const fora = daLojaDoPrototipo().map((p) => (p.id === caso('puro').id ? { ...p, aVenda: false } : p));
+    expect(achar('cerveja', fora)).toEqual(['long', 'puro']);
+  });
+});
+
 describe('"O que pede você"', () => {
   it('o que faz a nota ser recusada primeiro, com os números da lista', () => {
     expect(resumoDaConferencia(daLojaDoPrototipo(), { presidente: true }, HOJE)).toEqual({
@@ -161,6 +183,17 @@ describe('o produto aberto', () => {
     expect(!!a.correcao).toBe(acoes.includes('corrigir'));
     // Só o presidente age (FR-3, FR-12).
     expect(aberto(conferido(caso(chave)), [], GERENTE)).toMatchObject({ acoes: [], correcao: null });
+  });
+
+  it('o gerente só pede o que ainda não foi a ninguém, e só quando o recado chega ao presidente', () => {
+    const acoes = (chave: string, quem: typeof PRESIDENTE) => aberto(conferido(caso(chave)), [], quem).acoes.map((x) => x.chave);
+    for (const c of ['puro', 'smash', 'vinho']) {
+      expect([c, acoes(c, { ...GERENTE, podePedir: true })]).toEqual([c, ['pedir']]);
+      expect([c, acoes(c, { ...GERENTE, podePedir: false })]).toEqual([c, []]);
+      expect(acoes(c, { ...PRESIDENTE, podePedir: true })).not.toContain('pedir');
+    }
+    for (const c of ['long', 'xburger', 'combo', 'chope']) expect([c, acoes(c, { ...GERENTE, podePedir: true })]).toEqual([c, []]);
+    expect(podeSerPedido({ situacao: 'trava', aVenda: false })).toBe(false);
   });
 
   it('hoje × proposto nos quatro códigos, por quê, a norma e o que muda', () => {
@@ -286,6 +319,55 @@ describe('ao contador', () => {
     );
     expect(mensagemAoContador({ ...para, contador: null }, ['Vinho tinto, taça'])).toMatch(/^Olá\. Segue um produto da empresa Burger da Praça/);
     expect(mensagemAoContador(para, Array.from({ length: 30 }, (_, i) => `Produto ${i + 1}`))).toMatch(/Produto 9 e mais 21\. Em cada um/);
+  });
+
+  const PARA = { empresa: 'Burger da Praça', contador: { nome: 'Rita Moraes, Contábil Horizonte' } };
+
+  it('o lembrete diz de quando é a lista e só o que falta responder', () => {
+    expect(envioDoLembrete(PARA, { dia: FOI_EM, faltam: ['X-burger da casa', 'Batata frita média'] }, HOJE)).toEqual({
+      texto:
+        'Olá, Rita. Passando para lembrar da lista de códigos fiscais da empresa Burger da Praça, que foi na sexta, 18/12. ' +
+        'Falta a resposta de 2 produtos: X-burger da casa e Batata frita média. Pode responder na própria planilha: certo, ou qual é o código.',
+      vaiJunto: 'a mesma planilha da lista',
+    });
+    expect(envioDoLembrete(PARA, { dia: FOI_EM, faltam: ['Combo'] }, HOJE).texto).toContain('Falta a resposta de 1 produto: Combo.');
+  });
+
+  it('com nomes compridos, a mensagem diz menos nomes e cabe inteira na pergunta; a planilha leva todos', () => {
+    const compridos = Array.from({ length: 40 }, (_, i) => `Combo família ${i + 1} com refrigerante, batata grande e sobremesa`);
+    for (const m of [envioDaLista(PARA, compridos), envioDoLembrete(PARA, { dia: FOI_EM, faltam: compridos }, HOJE)]) {
+      expect(m.texto.length).toBeLessThanOrEqual(LETRAS_AO_CONTADOR);
+      expect(m.texto).toMatch(/ e mais 3\d\. .*Pode responder na própria planilha: certo, ou qual é o código\.$/);
+    }
+    expect(envioDaLista(PARA, compridos).vaiJunto).toBe('a planilha com 40 produtos: o código de hoje, o proposto e a regra, sem os valores de venda');
+    expect(envioDaLista(PARA, ['Combo']).vaiJunto).toMatch(/^a planilha com 1 produto:/);
+  });
+
+  it('a pergunta da bebida e a conta vão com o texto da tela', () => {
+    const bebida = envioDaBebida(PARA, { pergunta: 'Como fica a bebida em janeiro?', periodo: { texto: 'de 01 a 21/12' } });
+    expect(bebida).toEqual({ texto: 'Olá, Rita. Aqui é da empresa Burger da Praça. Como fica a bebida em janeiro?', vaiJunto: 'a planilha com a venda de cada bebida, de 01 a 21/12' });
+    expect(envioDaConta({ mensagem: 'A mensagem da tela.' }).texto).toBe('A mensagem da tela.');
+  });
+
+  it('a lista leva o que ninguém perguntou ainda; escolhido, também o que já está com ele', () => {
+    const produtos = daLojaDoPrototipo();
+    expect(chaves(aPerguntar(produtos, false)).sort()).toEqual(['cafe', 'caipi', 'energ', 'molho', 'puro', 'smash', 'suco', 'vinho']);
+    const escolhido = (chave: string) => chaves(aPerguntar([conferido(caso(chave))], true));
+    expect([escolhido('xburger'), escolhido('puro')]).toEqual([['xburger'], ['puro']]);
+    for (const c of ['long', 'combo', 'chope']) expect([c, escolhido(c)]).toEqual([c, []]);
+    expect(aPerguntar(produtos.map((p) => ({ ...p, aVenda: false })), false)).toEqual([]);
+  });
+
+  it('as listas que esperam, da mais antiga à mais nova, cada uma com o que ainda falta nela', () => {
+    const enviado = (chave: string, lista: number, dia: string) => com(chave, { acao: 'enviado', loteId: uuid(lista), dia });
+    const esperam = listasEsperando([
+      enviado('xburger', 2, '2026-12-18'), enviado('vinho', 1, '2026-12-14'), enviado('xsalada', 2, '2026-12-18'),
+      { ...enviado('caipi', 1, '2026-12-14'), aVenda: false }, conferido(caso('long')), enviado('batata', 0, '2026-12-01'),
+    ].map((p) => (p.id === caso('batata').id ? { ...p, ultimo: { ...p.ultimo!, loteId: null } } : p)));
+    expect(esperam.map((l) => [l.id, l.dia, chaves(l.faltam)])).toEqual([
+      [uuid(1), '2026-12-14', ['vinho']],
+      [uuid(2), '2026-12-18', ['xburger', 'xsalada']],
+    ]);
   });
 
   it('a planilha: uma linha por código, na ordem do nome, com a coluna da resposta em branco e sem a venda', () => {

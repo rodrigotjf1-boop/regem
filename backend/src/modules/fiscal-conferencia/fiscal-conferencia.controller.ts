@@ -16,6 +16,7 @@ import { FiscalConferenciaContadorService } from './fiscal-conferencia-contador.
 import { FiscalConferenciaCorrecaoService } from './fiscal-conferencia-correcao.service';
 import { FiscalConferenciaDentroForaService } from './fiscal-conferencia-dentro-fora.service';
 import { FiscalConferenciaNotaTesteService } from './fiscal-conferencia-nota-teste.service';
+import { FiscalConferenciaPedidoService } from './fiscal-conferencia-pedido.service';
 import { FiscalConferenciaPinService } from './fiscal-conferencia-pin.service';
 import { FiscalConferenciaService } from './fiscal-conferencia.service';
 
@@ -33,9 +34,9 @@ const POUCAS = { default: { ttl: 60000, limit: 10 } };
 // FR-14; mig 614). Só NUVEM (FR-14): registrado em CLOUD_ONLY_IMPORTS do `app.module.ts` — no servidor da loja a rota nem existe.
 //
 // O presidente e o gerente com a permissão "Notas fiscais" leem; o gerente, só a loja dele e sem nenhum valor. Só o presidente manda ao
-// contador, marca a resposta e corrige (o `@Roles` do método vence o da classe, e o serviço confere de novo). A consulta e o corpo chegam
-// crus e são conferidos campo a campo pela porta (`dto/fiscal-conferencia.dto.ts`, V100/V158). Sem `FISCAL_CONFERENCIA=1` todas respondem
-// 409 `CONFERENCIA_INDISPONIVEL`, menos a `disponivel`. As rotas fixas vêm antes das de `:id`.
+// contador, marca a resposta e corrige (o `@Roles` do método vence o da classe, e o serviço confere de novo); o gerente pede a ele. A
+// consulta e o corpo chegam crus e são conferidos campo a campo pela porta (`dto/fiscal-conferencia.dto.ts`, V100/V158). Sem
+// `FISCAL_CONFERENCIA=1` todas respondem 409 `CONFERENCIA_INDISPONIVEL`, menos a `disponivel`. As rotas fixas vêm antes das de `:id`.
 @Controller('fiscal/conferencia')
 @CloudOnly()
 @UseGuards(JwtAuthGuard, RolesGuard, PermissoesGuard)
@@ -50,6 +51,7 @@ export class FiscalConferenciaController {
     private readonly ajustesDaEmpresa: FiscalConferenciaAjustesService,
     private readonly teste: FiscalConferenciaNotaTesteService,
     private readonly dentroFora: FiscalConferenciaDentroForaService,
+    private readonly pedidos: FiscalConferenciaPedidoService,
   ) {}
 
   // ─── Ler ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -166,6 +168,15 @@ export class FiscalConferenciaController {
   @Header('Cache-Control', 'no-store')
   produto(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
     return this.conferencia.produto(user, unidade, id);
+  }
+
+  // "Pedir ao presidente", do gerente: o pedido vai pela caixa "Para você" do Mister. Nada muda no produto.
+  @Post('produtos/:id/pedir')
+  @HttpCode(200)
+  @Roles('gerente')
+  @Throttle(POUCAS)
+  pedir(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.pedidos.pedir(user, unidade, id, dto);
   }
 
   // ─── O contador ────────────────────────────────────────────────────────────────────────────────────────────────────────

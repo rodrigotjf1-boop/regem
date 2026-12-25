@@ -10,12 +10,13 @@ import { CorrigirDto, CorrigirVariosDto, lerCodigosNovos, lerCodigosVistos, lerC
 import {
   conflito, exigirDisponivel, exigirPresidente, linhas, listaPg, naoAchei, pegarAVez, quemFaz, recusa, UUID, type Executor,
 } from './fiscal-conferencia.comum';
-import { anotar, emOrdemDeId, gravarEventos, gravarLote, loteDaChave } from './fiscal-conferencia.gravacao';
+import { anotar, emOrdemDeId, gravarEventos, gravarLote, loteDaChave, type Visto } from './fiscal-conferencia.gravacao';
 import { lerConferencia, type ProdutoConferido } from './fiscal-conferencia.leitura';
 import { exigirNcmDaTabela, ncmsNovos } from './fiscal-conferencia.ncm';
 import { FiscalConferenciaPinService, type AlvoDoPin } from './fiscal-conferencia-pin.service';
+import { lerPropostaAutorizada } from './fiscal-conferencia.proposta';
 import { avaliar, mudancasEntre, type Contexto } from './fiscal-conferencia.regras';
-import { confirmadosParaCorrigir, mudancasDaCorrecao, type MudancaNaTela } from './fiscal-conferencia.telas';
+import { confirmadosParaCorrigir, filtrarLista, mudancasDaCorrecao, type MudancaNaTela } from './fiscal-conferencia.telas';
 import { plural } from './fiscal-conferencia.textos';
 
 /** Um produto e só os códigos que mudam nele. */
@@ -29,6 +30,9 @@ export type ProdutoCorrigido = {
   aindaNaoConfere: boolean;
 };
 type Resultado = { corrigidos: ProdutoCorrigido[] };
+
+/** O sim do presidente: o PIN digitado na tela, ou a proposta que ele já autorizou com o PIN, na página do Mister. */
+type Autorizacao = { pin: string } | { proposta: string };
 
 /** O que muda de verdade: o código que já é o do cadastro não entra na correção nem no histórico. */
 function alvo(p: ProdutoConferido, novos: Partial<Codigos>): Alvo {
@@ -46,6 +50,9 @@ const depoisDe = (a: Alvo): Codigos => ({ ...a.p.codigos, ...a.para });
  * A ordem é sempre esta: a chave da tentativa (a repetição devolve o que a primeira fez) → tudo o que recusa → o PIN → a gravação. Quem
  * grava é o serviço do cadastro (`ProdutoService.corrigirCodigosFiscais`), que confere o "de" com os produtos travados; o histórico, a
  * tentativa e a auditoria entram na mesma transação.
+ *
+ * Pela conversa do Mister (`corrigirPelaProposta`), o miolo é o mesmo: o que muda é de onde vem o pedido — a proposta gravada, com o
+ * que a mensagem mostrou — e que o PIN já foi conferido na página dela.
  */
 @Injectable()
 export class FiscalConferenciaCorrecaoService {
@@ -63,23 +70,33 @@ export class FiscalConferenciaCorrecaoService {
     exigirPresidente(u);
     if (!UUID.test(id)) throw naoAchei('Produto não encontrado.', 'PRODUTO_NAO_ENCONTRADO');
     const dto = lerPelaPorta(CorrigirDto, corpo);
-    const produtoId = id.toLowerCase();
-    const de = lerCodigosVistos(dto.de);
-    const novos = lerCodigosNovos(dto.para, 'para');
-    const pedido = { alvo: 'um', id: produtoId, de, para: novos };
-    const feito = await loteDaChave(this.db, u.tenantId, 'correcao', dto.chave, pedido);
-    if (feito) return this.resposta(feito.resultado, true);
+    const pedido = { id, de: lerCodigosVistos(dto.de), para: lerCodigosNovos(dto.para, 'para'), chave: dto.chave };
+    return this.corrigirUm(u, pedido, { pin: dto.pin }, agora);
+  }
 
-    const lida = await lerConferencia(this.db, u.tenantId, agora, { ids: [produtoId] });
+  private async corrigirUm(
+    u: AuthUser, c: { id: string; de: Codigos; para: Partial<Codigos>; chave: string }, sim: Autorizacao, agora: Date,
+  ) {
+    const id = c.id.toLowerCase();
+    const pedido = { alvo: 'um', id, de: c.de, para: c.para };
+    const feito = await loteDaChave(this.db, u.tenantId, 'correcao', c.chave, pedido);
+    if (feito) return this.resposta(feito.resultado, true);
+    const a = await this.alvoDeUm(u.tenantId, { id, de: c.de, para: c.para }, agora);
+    return this.gravar(u, { chave: c.chave, pedido, alvos: [a], sim, onde: `produto:${id}`, agora });
+  }
+
+  /** O produto de agora com o que muda nele, ou o motivo de não corrigir. `de` nulo: valem os códigos que ele tem agora. */
+  private async alvoDeUm(tenantId: string, c: { id: string; de: Codigos | null; para: Partial<Codigos> }, agora: Date): Promise<Alvo> {
+    const lida = await lerConferencia(this.db, tenantId, agora, { ids: [c.id] });
     const [p] = lida.produtos;
     if (!p) throw naoAchei('Produto não encontrado.', 'PRODUTO_NAO_ENCONTRADO');
-    if (!mesmosCodigos(p.codigos, de)) throw this.mudou([p]);
+    if (c.de && !mesmosCodigos(p.codigos, c.de)) throw this.mudou([p]);
     if (p.situacao === 'naplica') throw conflito('Este produto ficou como está. Volte a conferir antes de corrigir.', 'NAO_SE_APLICA');
     if (p.situacao === 'certo' || p.situacao === 'corrigido') throw conflito('Este produto não tem nada a corrigir.', 'NADA_A_CORRIGIR');
-    const a = alvo(p, novos);
+    const a = alvo(p, c.para);
     if (!Object.keys(a.para).length) throw recusa('Estes já são os códigos do produto.', 'NADA_MUDA');
     await this.exigirQueSaia([a], lida.contextos, agora);
-    return this.gravar(u, { chave: dto.chave, pedido, alvos: [a], pin: dto.pin, onde: `produto:${produtoId}`, agora });
+    return a;
   }
 
   // ─── Vários: só os que o contador confirmou ────────────────────────────────────────────────────────────────────────────
@@ -92,10 +109,17 @@ export class FiscalConferenciaCorrecaoService {
     exigirDisponivel();
     exigirPresidente(u);
     const dto = lerPelaPorta(CorrigirVariosDto, corpo);
-    const digitado = lerConfirmacao(dto.confirmacao);
-    const vistos = emOrdemDeId(lerVistos(dto.itens));
+    const pedido = { quantos: lerConfirmacao(dto.confirmacao), itens: lerVistos(dto.itens), chave: dto.chave };
+    return this.corrigirOsConfirmados(u, pedido, { pin: dto.pin }, agora);
+  }
+
+  private async corrigirOsConfirmados(
+    u: AuthUser, c: { quantos: number; itens: Visto[]; chave: string }, sim: Autorizacao, agora: Date,
+  ) {
+    const digitado = c.quantos;
+    const vistos = emOrdemDeId(c.itens);
     const pedido = { alvo: 'varios', quantos: digitado, itens: vistos };
-    const feito = await loteDaChave(this.db, u.tenantId, 'correcao', dto.chave, pedido);
+    const feito = await loteDaChave(this.db, u.tenantId, 'correcao', c.chave, pedido);
     if (feito) return this.resposta(feito.resultado, true);
 
     const lida = await lerConferencia(this.db, u.tenantId, agora);
@@ -110,7 +134,45 @@ export class FiscalConferenciaCorrecaoService {
       });
     const alvos = confirmados.map((p) => alvo(p, p.ultimo!.confirmado!));
     await this.exigirQueSaia(alvos, lida.contextos, agora);
-    return this.gravar(u, { chave: dto.chave, pedido, alvos, pin: dto.pin, onde: 'varios', agora });
+    return this.gravar(u, { chave: c.chave, pedido, alvos, sim, onde: 'varios', agora });
+  }
+
+  // ─── Pela conversa do Mister ───────────────────────────────────────────────────────────────────────────────────────────
+
+  /** O que a mensagem mostra antes do PIN: o que vai ser gravado, com as mesmas recusas. Não pede o PIN e não grava. */
+  async mostrarUm(u: AuthUser, id: string, para: Partial<Codigos>, agora = new Date()) {
+    exigirDisponivel();
+    exigirPresidente(u);
+    const a = await this.alvoDeUm(u.tenantId, { id: id.toLowerCase(), de: null, para }, agora);
+    return { id: a.p.id, nome: a.p.nome, versao: a.p.versao, de: a.p.codigos, para: a.para, mudancas: mudancasDaCorrecao(a), andamento: a.p.andamento };
+  }
+
+  /** Os que o contador confirmou, como estão agora, na ordem da tela. Vazio: nenhum. */
+  async mostrarOsConfirmados(u: AuthUser, agora = new Date()) {
+    exigirDisponivel();
+    exigirPresidente(u);
+    const lida = await lerConferencia(this.db, u.tenantId, agora);
+    const { itens } = filtrarLista(confirmadosParaCorrigir(lida.produtos), { situacao: 'todos', campo: null, busca: '' }, null);
+    const alvos = itens.map(({ p }) => alvo(p, p.ultimo!.confirmado!));
+    await this.exigirQueSaia(alvos, lida.contextos, agora);
+    return alvos.map((a) => ({ id: a.p.id, versao: a.p.versao, nome: a.p.nome, mudancas: mudancasDaCorrecao(a) }));
+  }
+
+  /**
+   * O que o presidente autorizou com o PIN na página do Mister. Só vai o ID da proposta: o produto, os códigos e a contagem são os
+   * gravados nela, os mesmos que a mensagem mostrou. O id também é a chave da tentativa: a execução repetida devolve o que a primeira fez.
+   */
+  async corrigirPelaProposta(u: AuthUser, propostaId: string, agora = new Date()) {
+    exigirDisponivel();
+    exigirPresidente(u);
+    const p = await lerPropostaAutorizada(this.db, u, propostaId, ['corrigir_fiscal', 'corrigir_confirmados']);
+    const sim = { proposta: p.id };
+    if (p.procedimento === 'corrigir_confirmados')
+      return this.corrigirOsConfirmados(u, { quantos: Number(p.parametros.quantos), itens: lerVistos(p.parametros.itens), chave: p.id }, sim, agora);
+    const id = String(p.parametros.produtoId ?? '');
+    if (!UUID.test(id)) throw naoAchei('Produto não encontrado.', 'PRODUTO_NAO_ENCONTRADO');
+    const pedido = { id, de: lerCodigosVistos(p.parametros.de), para: lerCodigosNovos(p.parametros.para, 'para'), chave: p.id };
+    return this.corrigirUm(u, pedido, sim, agora);
   }
 
   // ─── De dentro ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -135,9 +197,10 @@ export class FiscalConferenciaCorrecaoService {
   }
 
   private async gravar(
-    u: AuthUser, g: { chave: string; pedido: unknown; alvos: Alvo[]; pin: string; onde: AlvoDoPin; agora: Date },
+    u: AuthUser, g: { chave: string; pedido: unknown; alvos: Alvo[]; sim: Autorizacao; onde: AlvoDoPin; agora: Date },
   ) {
-    await this.pin.conferir(u, g.onde, g.pin);
+    if ('pin' in g.sim) await this.pin.conferir(u, g.onde, g.sim.pin);
+    const daConversa = 'proposta' in g.sim ? { proposta: g.sim.proposta } : {};
 
     const { alvos } = g;
     const ids = alvos.map((a) => a.p.id);
@@ -175,7 +238,10 @@ export class FiscalConferenciaCorrecaoService {
           );
           await anotar(
             this.auditoria, tx, u, 'corrigiu',
-            { quantos: alvos.length, produtos: corrigidos.map(({ a, confirmado }) => ({ id: a.p.id, nome: a.p.nome, de: a.de, para: a.para, contadorConfirmou: !!confirmado })) },
+            {
+              quantos: alvos.length, ...daConversa,
+              produtos: corrigidos.map(({ a, confirmado }) => ({ id: a.p.id, nome: a.p.nome, de: a.de, para: a.para, contadorConfirmou: !!confirmado })),
+            },
             alvos.length === 1 ? ids[0] : undefined,
           );
           return resultado;

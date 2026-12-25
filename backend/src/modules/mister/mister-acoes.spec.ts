@@ -60,11 +60,17 @@ describe('Mister · ações — o catálogo e os canais', () => {
       'informar_validade',
       // P3 de "Pedidos e recebimento" (25/11): a nova previsão do pedido.
       'mudar_previsao',
+      // Fiscal do restaurante, fase FR4 (24/12): só o presidente.
+      'corrigir_fiscal',
+      'corrigir_confirmados',
+      'mandar_ao_contador',
       // Vencimentos, fase V2 (21/12): o papel da foto e o "Estou resolvendo".
       'guardar_papel',
       'papel_resolvendo',
     ]);
     expect(ACOES.criar_tarefa).toMatchObject({ nivel: 'botao', permissao: 'checklist' });
+    for (const a of ['corrigir_fiscal', 'corrigir_confirmados'] as const) expect(ACOES[a]).toMatchObject({ nivel: 'pin', permissao: 'conferencia_fiscal', prazoMin: 15 });
+    expect(ACOES.mandar_ao_contador).toMatchObject({ nivel: 'botao', permissao: 'conferencia_fiscal', prazoMin: 24 * 60 });
     for (const a of ['pausar_canal', 'reabrir_canal', 'aceitar_pedido', 'pedido_pronto', 'despachar_pedido'] as const)
       expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'delivery' });
     expect(ACOES.concluir_tarefa).toMatchObject({ nivel: 'botao', permissao: 'meu_dia' });

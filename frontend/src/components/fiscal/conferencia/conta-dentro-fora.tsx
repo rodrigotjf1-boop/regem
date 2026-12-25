@@ -119,8 +119,8 @@ function Pronta({ d }: { d: ContaPronta }) {
             colunas={[
               { titulo: 'Número', celula: (n) => <b className="break-words">{n.titulo}</b> },
               { titulo: 'Valor', celula: (n) => <span className="font-mono">{n.centavos == null ? '—' : brl(n.centavos / 100)}</span> },
-              { titulo: 'De onde vem', celula: (n) => n.deOnde },
-              { titulo: 'Por fora, o que acontece', celula: (n) => n.porFora },
+              { titulo: 'De onde vem', inteira: true, celula: (n) => n.deOnde },
+              { titulo: 'Por fora, o que acontece', inteira: true, celula: (n) => n.porFora },
             ]}
           />
           <Fontes fontes={d.fontes} />

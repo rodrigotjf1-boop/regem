@@ -90,6 +90,7 @@ import { MisterMeusAvisosService, PIN_DOS_MEUS_AVISOS } from './mister-meus-avis
 import { MisterDecisaoService } from './mister-decisao.service';
 import { lerLeituraUm, pedidoDaLeitura2 } from './mister-decisao';
 import { CASOS_DA_DECISAO, VEZES_POR_CASO, fatoDoCaso } from './mister-decisao-casos';
+import { testesDoFiscalNoMister } from './mister-fiscal-pg.teste-spec';
 import { MisterParaVoceService } from './mister-para-voce.service';
 import { MisterPreferenciaService } from './mister-preferencia.service';
 import { MisterConversaTelaService } from './mister-conversa-tela.service';
@@ -4848,6 +4849,14 @@ export function testesDoMisterComPostgres(): void {
         c166: { acao: 'mudar_preco', produto: 'X-Bacon', canais: ['balcao', 'cardapio'], precoNovo: 35.9 },
         // 2ª revisão, achado 4: um preço diferente em cada canal, numa proposta só.
         c167: { acao: 'mudar_preco', produto: 'X-Burger', precos: [{ canal: 'balcao', precoNovo: 30 }, { canal: 'cardapio', precoNovo: 35 }] },
+        // FR4: a conferência fiscal; o c176 tenta corrigir todos sem o "enviar 3" escrito, e o Regem recusa.
+        c173: { assuntoFiscal: 'produto', produtoFiscal: 'Smash duplo' },
+        c174: { acao: 'corrigir_fiscal', produtoFiscal: 'cerveja puro malte' },
+        c175: { acao: 'corrigir_confirmados', quantosConfirmados: 3 },
+        c176: { acao: 'corrigir_confirmados', quantosConfirmados: 3 },
+        c177: { produtoFiscal: 'Combo do dia' },
+        c178: { assuntoFiscal: 'bebida' },
+        c179: { assuntoFiscal: 'marco' },
         // AG2, passo 5: os avisos da própria pessoa.
         c149: { acao: 'por_que', trecho: 'impressora' },
         c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },
@@ -4855,8 +4864,8 @@ export function testesDoMisterComPostgres(): void {
         c152: { acao: 'horario', ligado: true, das: '22:00', ate: '07:00' },
         c54: { acao: 'criar_imagem', proporcao: '9:16', pedidoDaImagem: "Cartaz vertical da terça do smash. Foto de um smash duplo com batata, fundo escuro, luz quente. Texto exato: \"TERÇA DO SMASH\" e \"Smash duplo + batata · R$ 29,90\"." },
       };
-      // O c165 chama o propor_acao e recebe a RECUSA (o "no Regem" com dois preços): não conta como consulta, mas passa pelo Regem.
-      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'] };
+      // O c165 e o c176 chamam o propor_acao e recebem a RECUSA (o "no Regem" com dois preços; todos sem o "enviar 3"): não conta como consulta, mas passa pelo Regem.
+      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'], c176: ['propor_acao'] };
       const entradaDe = (c: CasoDaAvaliacao, nome: string): Record<string, unknown> =>
         nome === FERRAMENTA_DO_QUE_FALTA ? { tema: c.anotar![0] } : nome === 'historia_do_pedido' ? { numero: '284' } : nome === 'como_usar_o_regem' ? { assunto: 'pausar o iFood' } : (ENTRADA[c.id] ?? {});
       const textoCerto = (c: CasoDaAvaliacao) =>
@@ -20764,6 +20773,16 @@ export function testesDoMisterComPostgres(): void {
           expect((await ferramentas.executar(e, 'propor_acao', { acao: 'informar_custo_campanha', valorInformado: 10, campanha: 'NAOEXISTE' })).dados).toEqual({ erro: TEXTOS_DAS_ACOES.dadoSemCampanha });
         });
       });
+    });
+
+    // O fiscal do restaurante (fase FR4), por último: ele registra os botões e a consulta dele nos serviços daqui de cima.
+    testesDoFiscalNoMister({
+      pool, db, q, numero, modulos, entrada, ferramentas, avisosConfig, fiscal: fiscalDeMentira, pessoa, usuario, telefone, ligar, mandar,
+      modulo, janelaAberta, esperarFechar, resumoDaSenha: RESUMO_DA_SENHA,
+      criarAvisos: (propostasDaqui, ref, travas, doFiscal) =>
+        new AvisosDeTeste(
+          db, avisosConfig, numero, modulos, undefined, { emit: () => true } as any, entrada, propostasDaqui, undefined, undefined, undefined, ref, travas, doFiscal,
+        ),
     });
   });
 }
