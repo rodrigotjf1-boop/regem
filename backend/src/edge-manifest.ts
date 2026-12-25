@@ -58,6 +58,7 @@ export const EDGE_CORE_MODULES = [
   'EquipamentoModule', 'DashboardModule', 'MuralModule', 'PedidoManutencaoModule',
   'DesligamentoModule', 'EtiquetaModule', 'EtiquetaValidadeModule',
   'TelaSenhasModule', // a TV de senhas (mig 337): mostra a cozinha do servidor da loja, na hora
+  'CozinhaModule', // as medidas da cozinha (mig 622): anotadas na loja, também sem internet; só a leitura da foto do visor vai à nuvem
   'AvisosNaTelaModule', // os avisos do Mister na tela da loja (F1.4): no servidor da loja, pede à nuvem (a tabela é de lá)
   'NoticiasRamoModule', // Relatórios › Notícias do ramo (mig 494): no servidor da loja, pede à nuvem (a cópia é de lá)
   'AvaliacaoPedidoModule', // Delivery › Avaliações (mig 453): no servidor da loja, pede à nuvem; a página do pedido é @CloudOnly

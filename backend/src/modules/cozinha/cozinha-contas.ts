@@ -364,7 +364,10 @@ export function medidasQueValem(linhas: readonly LinhaDaMedida[]): Medida[] {
   for (const [raiz, g] of grupos) {
     const ordem = [...g].sort((a, b) => Number(a.id !== raiz) - Number(b.id !== raiz) || a.gravadaEm - b.gravadaEm || (a.id < b.id ? -1 : 1));
     const ultima = ordem[ordem.length - 1];
-    saida.push({ ...ultima, em: ordem[0].em, antes: ordem.slice(0, -1) });
+    const antes = ordem.slice(0, -1);
+    // A correção não repete a foto: ela continua sendo a da medida de antes.
+    const foto = ultima.foto ?? [...antes].reverse().find((l) => l.foto)?.foto;
+    saida.push({ ...ultima, ...(foto ? { foto } : {}), em: ordem[0].em, antes });
   }
   return saida.sort((a, b) => a.em - b.em || a.gravadaEm - b.gravadaEm || (a.id < b.id ? -1 : 1));
 }

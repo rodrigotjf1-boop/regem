@@ -495,6 +495,29 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/fiscal/notas/{id}', marca: 'le', frase: 'fiscal: nota', pessoal: true },
   { rota: 'GET /api/v1/fiscal/terminais', marca: 'le', frase: 'Quais caixas (terminais) emitem nota fiscal' },
   { rota: 'GET /api/v1/fiscal/tributos-aprox', marca: 'le', frase: 'A tabela de tributos aproximados (IBPT, Lei 12.741): de quando é e até quando vale', consulta: ['unidadeId'] },
+  // Checklist & registros › Cozinha e Configurações › Cozinha e alimentos (Segurança dos alimentos, fase S1, mig 622), num bloco só. Tudo
+  // `tela`: a medida pela conversa chega na fase S5, por uma consulta e uma tarefa próprias, com a mesma pergunta "é isso?" da foto.
+  { rota: 'GET /api/v1/cozinha/medidas', marca: 'tela', frase: 'medidas da cozinha: a temperatura de cada equipamento hoje, o que está fora da faixa, o que ninguém mediu e o que está esfriando' },
+  { rota: 'GET /api/v1/cozinha/medidas/turno', marca: 'tela', frase: 'medidas da cozinha: o que pede uma medida agora (o bloco de Tarefas)' },
+  { rota: 'GET /api/v1/cozinha/medidas/planilha', marca: 'tela', frase: 'medidas da cozinha: a planilha do mês, com os brancos e o que saiu da faixa' },
+  { rota: 'GET /api/v1/cozinha/medidas/planilha.pdf', marca: 'tela', frase: 'medidas da cozinha: baixar a planilha do mês em PDF' },
+  { rota: 'GET /api/v1/cozinha/medidas/equipamentos/{id}', marca: 'tela', frase: 'medidas da cozinha: um equipamento aberto, com as medidas de hoje, o que conferir e a regra' },
+  { rota: 'POST /api/v1/cozinha/medidas', marca: 'tela', frase: 'medidas da cozinha: anotar a temperatura de um equipamento ou do que está esfriando' },
+  { rota: 'POST /api/v1/cozinha/medidas/decisao', marca: 'tela', frase: 'medidas da cozinha: anotar o que a pessoa decidiu da comida que ficou fora da faixa' },
+  { rota: 'POST /api/v1/cozinha/medidas/{id}/corrigir', marca: 'tela', frase: 'medidas da cozinha: corrigir uma medida, com o motivo (a de antes continua à vista)' },
+  { rota: 'POST /api/v1/cozinha/visor', marca: 'tela', frase: 'medidas da cozinha: guardar a foto do visor e propor o número' },
+  { rota: 'POST /api/v1/cozinha/visor/da-loja', marca: 'interna', frase: 'medidas da cozinha: a leitura da foto pedida pelo servidor da loja' },
+  { rota: 'POST /api/v1/cozinha/esfriamentos', marca: 'tela', frase: 'medidas da cozinha: anotar uma comida que está esfriando' },
+  { rota: 'POST /api/v1/cozinha/esfriamentos/{id}/cancelar', marca: 'tela', frase: 'medidas da cozinha: tirar da lista a comida anotada por engano' },
+  { rota: 'POST /api/v1/cozinha/oleo', marca: 'tela', frase: 'medidas da cozinha: anotar a troca, a filtragem ou a olhada no óleo da fritadeira' },
+  { rota: 'POST /api/v1/cozinha/amostras', marca: 'tela', frase: 'medidas da cozinha: anotar as amostras do almoço por quilo' },
+  { rota: 'POST /api/v1/cozinha/amostras/{id}/descartar', marca: 'tela', frase: 'medidas da cozinha: anotar que a amostra foi descartada, depois do tempo de guardar' },
+  { rota: 'POST /api/v1/cozinha/amostras/{id}/etiquetas', marca: 'tela', frase: 'medidas da cozinha: imprimir as etiquetas das amostras' },
+  { rota: 'GET /api/v1/cozinha/ajustes', marca: 'tela', frase: 'ajustes da cozinha: a rotina das medidas, as faixas e os equipamentos de uma loja (gerente e presidente)' },
+  { rota: 'GET /api/v1/cozinha/ajustes/procurar', marca: 'tela', frase: 'ajustes da cozinha: procurar os produtos da fritadeira e o óleo do estoque' },
+  { rota: 'PUT /api/v1/cozinha/ajustes', marca: 'tela', frase: 'ajustes da cozinha: ligar a rotina e mudar as horas, a faixa e o tempo de guardar' },
+  { rota: 'POST /api/v1/cozinha/equipamentos', marca: 'tela', frase: 'ajustes da cozinha: incluir um equipamento para medir' },
+  { rota: 'PUT /api/v1/cozinha/equipamentos/{id}', marca: 'tela', frase: 'ajustes da cozinha: mudar um equipamento, as horas e a faixa dele, ou tirar de uso' },
   // Financeiro › Notas fiscais › Conferência (fase FR1, mig 614), num bloco só. As leituras ficam `tela`: na conversa, quem
   // responde é a consulta `conferencia_fiscal` (FR4), pelo mesmo serviço. O que corrige o cadastro é `pin` e fica fora das tarefas
   // abertas: a conversa corrige por `corrigir_fiscal` e `corrigir_confirmados`, com as recusas da tela.

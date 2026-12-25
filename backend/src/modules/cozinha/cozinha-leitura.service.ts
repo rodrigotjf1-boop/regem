@@ -1,0 +1,179 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { sql } from 'drizzle-orm';
+import type { AuthUser } from '../../auth/auth-user';
+import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
+import { type Medida, planilhaDoMes, type PlanilhaDoMes, pontasDoMes, relogioDaLoja, type SituacaoDoEquipamento } from './cozinha-contas';
+import {
+  lerAmostras,
+  lerAmostrasGuardadas,
+  lerDecisoes,
+  lerEsfriamentos,
+  lerMeses,
+  lerOleo,
+  lerOleoDoPeriodo,
+  lerRetrato,
+  type RetratoDaCozinha,
+} from './cozinha-dados';
+import {
+  amostraNaPlanilha,
+  amostraNaTela,
+  avisoDaRotina,
+  type EquipamentoComEstado,
+  equipamentoNaTela,
+  emOrdemDeAtencao,
+  esfriamentoAberto,
+  esfriamentoNaPlanilha,
+  esfriamentoNaTela,
+  faixaDaCozinha,
+  gavetaDoEquipamento,
+  oleoNaPlanilha,
+  oleoNaTela,
+  ORDEM_DAS_SITUACOES,
+  planilhaNaTela,
+  resumoDaPlanilha,
+} from './cozinha-tela';
+import { amostraDaRegra, mesDito, NOME_DA_SITUACAO, textoDaNormaQueVem } from './cozinha-textos';
+import { instante, linhas, type LojaDaCozinha, lojaDaTela, lojasComARotina, lojasVisiveis, naoAchei, podeMudar, recusar, TEXTOS } from './cozinha.comum';
+import type { LojaDto, PlanilhaDto } from './dto/cozinha.dto';
+
+const HORA = 60 * 60_000;
+/** O que esfria aparece por um dia: a regra dá 2 horas, e o que passou delas espera a decisão. */
+const DIA = 24 * HORA;
+
+/** As linhas de Tarefas e do KDS: o que pede alguém agora. */
+const PEDE_ALGUEM: readonly SituacaoDoEquipamento[] = ['fora', 'faltou', 'agora'];
+
+/** Quem pode corrigir uma medida: quem leu o visor, o gerente da loja e o presidente. */
+export const podeCorrigir = (u: Pick<AuthUser, 'categoria' | 'colaboradorId'>) => (m: Pick<Medida, 'quemId' | 'antes'>): boolean =>
+  podeMudar(u) || (m.antes[0]?.quemId ?? m.quemId) === u.colaboradorId;
+
+/**
+ * A LEITURA DA COZINHA: a aba, a gaveta do equipamento, a planilha do mês e o bloco de Tarefas. Só lê, na nuvem e no servidor da loja. As
+ * contas são puras (`cozinha-contas.ts`) e as frases são de `cozinha-tela.ts`; aqui fica quem vê o quê e o que se busca para cada tela.
+ */
+@Injectable()
+export class CozinhaLeituraService {
+  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
+
+  /** Checklist & registros › Cozinha, uma loja por vez. Com a rotina desligada, só a planilha do que já foi medido. */
+  async aba(u: AuthUser, unidade: string | null, q: LojaDto, agora = Date.now()) {
+    const lojas = await lojasVisiveis(this.db, u, unidade);
+    const loja = lojaDaTela(lojas, q.lojaId);
+    const r = await lerRetrato(this.db, u.tenantId, loja, agora);
+    const meses = await lerMeses(this.db, u.tenantId, loja.id, r.relogio, agora);
+    const itens = r.ajustes.ligada ? emOrdemDeAtencao(r) : [];
+    const quantos = (s: SituacaoDoEquipamento) => itens.filter((x) => x.estado.situacao === s).length;
+    return {
+      agora,
+      hoje: r.hoje,
+      loja: { id: loja.id, nome: loja.nome },
+      lojas: lojas.map(({ id, nome }) => ({ id, nome })),
+      ligada: r.ajustes.ligada,
+      podeMudar: podeMudar(u),
+      deNovoMinutos: r.ajustes.deNovoMinutos,
+      aviso: textoDaNormaQueVem(r.uf, r.hoje),
+      avisoDaRotina: avisoDaRotina(r),
+      faixa: r.ajustes.ligada ? faixaDaCozinha(itens, r) : null,
+      situacoes: [
+        { id: 'todos' as const, nome: 'Todos', quantos: itens.length },
+        ...ORDEM_DAS_SITUACOES.filter((s) => quantos(s) > 0).map((s) => ({ id: s, nome: NOME_DA_SITUACAO[s], quantos: quantos(s) })),
+      ],
+      equipamentos: itens.map((x) => equipamentoNaTela(x.equipamento, r, x.estado)),
+      naCozinha: r.ajustes.ligada ? await this.naCozinha(u, r) : null,
+      planilha: meses.length ? resumoDaPlanilha(this.planilhaDe(r, r.hoje.slice(0, 7)), r) : null,
+    };
+  }
+
+  private async naCozinha(u: AuthUser, r: RetratoDaCozinha) {
+    const [t, l] = [u.tenantId, r.loja.id];
+    const esfriando = (await lerEsfriamentos(this.db, t, l, r.agora - DIA, r.agora + 1)).filter((x) => esfriamentoAberto(x, r.agora));
+    const oleo = await lerOleo(this.db, t, l, r.ajustes, r.agora);
+    const amostras = await lerAmostrasGuardadas(this.db, t, l, r.agora);
+    return {
+      esfriando: esfriando.map((x) => esfriamentoNaTela(x, r, podeMudar(u) || x.porId === u.colaboradorId)),
+      oleo: oleo ? oleoNaTela(oleo, r) : null,
+      amostras: amostras.map((a) => amostraNaTela(a, r)),
+      /** A loja serve por quilo e a regra do estado pede a amostra: as gramas e as horas dela. */
+      amostra: r.ajustes.amostra ? amostraDaRegra(r.uf, r.hoje) : null,
+    };
+  }
+
+  private planilhaDe(r: RetratoDaCozinha, mes: string): PlanilhaDoMes {
+    return planilhaDoMes({ mes, agora: r.agora, relogio: r.relogio, dias: r.dias, equipamentos: r.equipamentos });
+  }
+
+  /** A gaveta de um equipamento. */
+  async equipamento(u: AuthUser, unidade: string | null, id: string, agora = Date.now()) {
+    const loja = await this.lojaDoAparelho(u, unidade, id);
+    const r = await lerRetrato(this.db, u.tenantId, loja, agora);
+    const e = r.equipamentos.find((x) => x.id === id);
+    if (!e) throw naoAchei(TEXTOS.naoAcheiEquipamento, 'EQUIPAMENTO_NAO_ENCONTRADO');
+    const decisoes = await lerDecisoes(this.db, u.tenantId, loja.id, r.de, sql`and d.aparelho_id = ${id}::uuid`);
+    return { ...gavetaDoEquipamento(e, r, decisoes, podeCorrigir(u)), agora, ligada: r.ajustes.ligada, emUso: e.emUso, podeMudar: podeMudar(u), deNovoMinutos: r.ajustes.deNovoMinutos };
+  }
+
+  /** A loja do equipamento, entre as que a pessoa vê. A de outra loja volta como a que não existe. */
+  private async lojaDoAparelho(u: AuthUser, unidade: string | null, id: string): Promise<LojaDaCozinha> {
+    const lojas = await lojasVisiveis(this.db, u, unidade);
+    const [l] = linhas(await this.db.execute(sql`select unidade_id::text as loja from aparelho where id = ${id}::uuid and tenant_id = ${u.tenantId}::uuid`));
+    const loja = l && lojas.find((x) => x.id === l.loja);
+    if (!loja) throw naoAchei(TEXTOS.naoAcheiEquipamento, 'EQUIPAMENTO_NAO_ENCONTRADO');
+    return loja;
+  }
+
+  /** A planilha de um mês: os brancos, o que saiu da faixa e o que mais se anotou. */
+  async planilha(u: AuthUser, unidade: string | null, q: PlanilhaDto, agora = Date.now()) {
+    const { r, p, ...resto } = await this.mes(u, unidade, q, agora);
+    return { ...planilhaNaTela(p, r, resto.decisoes), hoje: r.hoje, lojaId: r.loja.id, meses: resto.meses, registros: resto.registros };
+  }
+
+  /** O mês lido inteiro, para a gaveta e para o PDF. */
+  async mes(u: AuthUser, unidade: string | null, q: PlanilhaDto, agora = Date.now()) {
+    const loja = lojaDaTela(await lojasVisiveis(this.db, u, unidade), q.lojaId);
+    const relogio = relogioDaLoja(loja.fuso);
+    const mesDeAgora = relogio.dia(agora).slice(0, 7);
+    const mes = q.mes ?? mesDeAgora;
+    if (mes > mesDeAgora) recusar('Este mês ainda não começou.', 'MES_INVALIDO');
+    const { de, ate } = pontasDoMes(mes, relogio);
+    const r = await lerRetrato(this.db, u.tenantId, loja, agora, { de: de - DIA, ate: ate + DIA });
+    const decisoes = await lerDecisoes(this.db, u.tenantId, loja.id, de);
+    const esfriaram = await lerEsfriamentos(this.db, u.tenantId, loja.id, de, ate);
+    const oleo = await lerOleoDoPeriodo(this.db, u.tenantId, loja.id, de, ate);
+    const amostras = await lerAmostras(this.db, u.tenantId, loja.id, sql`and a.colhida_em >= ${instante(de)} and a.colhida_em < ${instante(ate)}`);
+    const meses = await lerMeses(this.db, u.tenantId, loja.id, r.relogio, agora);
+    return {
+      r,
+      p: this.planilhaDe(r, mes),
+      decisoes,
+      registros: {
+        esfriaram: [...esfriaram].reverse().map((x) => esfriamentoNaPlanilha(x, r)),
+        oleo: oleo.map((o) => oleoNaPlanilha(o, r)),
+        amostras: amostras.map((a) => amostraNaPlanilha(a, r)),
+      },
+      meses: meses.map((m) => ({ id: m, nome: mesDito(m, r.hoje) })),
+    };
+  }
+
+  /**
+   * O bloco de Tarefas: o que pede alguém agora na loja em uso. Rotina desligada = `{ ligada: false }`, e a tela fica como sempre foi. Quem
+   * olha todas as lojas vê o bloco quando só uma delas mede; com duas, escolhe a loja no alto.
+   */
+  async turno(u: AuthUser, unidade: string | null, agora = Date.now()) {
+    const ligadas = await lojasComARotina(this.db, u.tenantId, await lojasVisiveis(this.db, u, unidade));
+    if (!ligadas.length) return { ligada: false as const };
+    if (ligadas.length > 1) return { ligada: true as const, escolhaALoja: true as const, lojas: ligadas.map((l) => l.nome) };
+    const r = await lerRetrato(this.db, u.tenantId, ligadas[0], agora);
+    const itens = emOrdemDeAtencao(r);
+    const pedem = itens.filter((x) => PEDE_ALGUEM.includes(x.estado.situacao));
+    return {
+      ligada: true as const,
+      escolhaALoja: false as const,
+      agora,
+      loja: { id: r.loja.id, nome: r.loja.nome },
+      deNovoMinutos: r.ajustes.deNovoMinutos,
+      equipamentos: pedem.map((x: EquipamentoComEstado) => equipamentoNaTela(x.equipamento, r, x.estado)),
+      /** Quando nada pede ninguém: "Tudo na faixa", "A próxima rodada é às 17:00". */
+      faixa: pedem.length ? null : faixaDaCozinha(itens, r),
+    };
+  }
+}

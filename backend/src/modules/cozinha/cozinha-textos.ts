@@ -1,4 +1,5 @@
 import { somarDias } from '../../common/data';
+import { nomeCurto } from '../etiqueta-validade/etiqueta-conteudo';
 import {
   dura,
   type EstadoDoEquipamento,
@@ -6,8 +7,10 @@ import {
   type HoraDeMedir,
   limiteDaRegra,
   type LinhaDaMedida,
+  type Medida,
   minuscula,
   type RelogioDaLoja,
+  type SituacaoDoEquipamento,
   temDeFicar,
   type TipoDeEquipamento,
   type VezForaDaFaixa,
@@ -59,6 +62,18 @@ export const NOME_DO_TIPO: Record<TipoDeEquipamento, string> = {
   quente: 'Estufa ou balcão quente',
   balcao_frio: 'Balcão frio',
 };
+
+/** O nome de cada situação, no filtro da lista e na marca da linha. */
+export const NOME_DA_SITUACAO: Record<SituacaoDoEquipamento, string> = {
+  fora: 'Fora da faixa',
+  faltou: 'Faltou medir',
+  agora: 'Medir agora',
+  ok: 'Na faixa',
+  tarde: 'Mais tarde',
+};
+
+/** O número de exemplo do campo de anotar. */
+export const EXEMPLO_DO_VISOR: Record<TipoDeEquipamento, string> = { frio: '3,8', gelo: '-18,5', quente: '64', balcao_frio: '7,5' };
 
 /** O que olhar quando saiu da faixa. */
 export const O_QUE_CONFERIR: Record<TipoDeEquipamento, readonly string[]> = {
@@ -200,16 +215,73 @@ export function textoDaVez(vez: VezForaDaFaixa, feito: readonly OQueFoiFeito[], 
 export const ORIGENS_DA_MEDIDA = { tela: 'Digitada', kds: 'No KDS', foto: 'Pela foto do visor', mister: 'Pelo Mister' } as const;
 export type OrigemDaMedida = keyof typeof ORIGENS_DA_MEDIDA;
 
-/** O que se diz de uma medida além do número: corrigida (com o motivo), hora do aparelho. */
+/** Quem leu o visor: na corrigida, quem mediu da primeira vez. Curto na tela ("Rafael S."), inteiro na planilha. */
+export const quemMediu = (m: Medida): string | null => m.antes[0]?.quem ?? m.quem;
+/** "Rafael S., às 10:35". */
+export const medidaDita = (m: Medida, agora: number, relogio: RelogioDaLoja): string => `${nomeCurto(quemMediu(m)) || 'Alguém da equipe'}, ${quandoDito(m.em, agora, relogio)}`;
+export const NINGUEM_MEDIU = 'Ninguém mediu ainda';
+
+/** O que se diz de uma medida além do número: corrigida (por quem e o motivo), hora do aparelho. */
 export function notaDaMedida(m: LinhaDaMedida & { antes: readonly LinhaDaMedida[] }): string | null {
   const partes: string[] = [];
-  if (m.antes.length) partes.push(`Corrigida: antes, ${grau(m.antes[0].valor)}.${m.motivo ? ` Motivo: ${m.motivo}${/[.!?]$/.test(m.motivo) ? '' : '.'}` : ''}`);
+  if (m.antes.length)
+    partes.push(`Corrigida${m.quem ? ` por ${nomeCurto(m.quem)}` : ''}: antes, ${grau(m.antes[0].valor)}.${m.motivo ? ` Motivo: ${m.motivo}${/[.!?]$/.test(m.motivo) ? '' : '.'}` : ''}`);
   if (m.horaDoAparelho) partes.push('Hora do aparelho, que estava sem rede.');
   return partes.length ? partes.join(' ') : null;
 }
 
 /** O balcão: "Do começo ao fim do serviço, a cada 2 horas." */
 export const textoDoServico = (intervaloMin: number): string => `Do começo ao fim do serviço, a cada ${intervaloMin === 60 ? 'hora' : dura(intervaloMin).replace(/h$/, ' horas')}.`;
+
+// ───────────────────────────────────────────── a planilha, o óleo e a amostra ────────────────────────────
+
+/** Por quanto tempo a planilha fica guardada, e o que a regra pede. */
+export function textoDeGuardar(dias: number, uf: string | null, dia: string): { tempo: string; regra: string } {
+  const tempo = dias % 365 === 0 ? (dias === 365 ? '1 ano' : `${dias / 365} anos`) : `${dias} dias`;
+  const pede = numeroDaRegra('guardar_dias', uf, dia);
+  const doEstado = normaDoEstado(uf, dia) !== null;
+  const vem = normaQueVem(uf, dia);
+  const depois = vem ? numeroDaRegra('guardar_dias', uf, vem.norma.desde) : null;
+  const agora = pede ? (doEstado ? `A regra de São Paulo pede ${pede.valor} dias.` : `A regra nacional pede ${pede.valor} dias.`) : '';
+  return { tempo, regra: `${agora}${vem && depois ? ` A de São Paulo, a partir de ${diaInteiro(vem.norma.desde)}, pede ${depois.valor}.` : ''}`.trim() };
+}
+
+export const O_EM_BRANCO_FICA = 'O que ficou em branco continua em branco, também no PDF.';
+
+/** Os sinais de que o óleo passou do ponto, como a regra os descreve. */
+export const SINAIS_DO_OLEO = 'Mudou a cor, o cheiro ou o gosto? Faz espuma ou fumaça?';
+export const TIPOS_DO_OLEO = { trocou: 'Troquei', filtrou: 'Filtrei', nada: 'Não mudou nada' } as const;
+export type TipoDoOleo = keyof typeof TIPOS_DO_OLEO;
+export const ehTipoDoOleo = (v: unknown): v is TipoDoOleo => typeof v === 'string' && Object.prototype.hasOwnProperty.call(TIPOS_DO_OLEO, v);
+
+/** A amostra que a regra do estado pede de quem serve por quilo (ou vai pedir, quando a norma já tem data). Nula = a dali não fala dela. */
+export function amostraDaRegra(uf: string | null, dia: string): (TextoComFonte & { gramas: number; horas: number }) | null {
+  const emVigor = numeroDaRegra('amostra_gramas', uf, dia) ? dia : (normaQueVem(uf, dia)?.norma.desde ?? null);
+  if (!emVigor) return null;
+  const gramas = numeroDaRegra('amostra_gramas', uf, emVigor);
+  const horas = numeroDaRegra('amostra_horas', uf, emVigor);
+  const min = numeroDaRegra('amostra_min', uf, emVigor);
+  const max = numeroDaRegra('amostra_max', uf, emVigor);
+  if (!gramas || !horas || !min || !max) return null;
+  const texto = `Pelo menos ${gramas.valor} gramas da amostra de cada prato, colhidas no último terço do serviço, guardadas por ${horas.valor} horas entre ${numero(min.valor)} e ${grau(max.valor)}. A amostra líquida fica na geladeira, até ${grau(max.valor)}.`;
+  return { gramas: gramas.valor, horas: horas.valor, ...comFontes(`${emVigor > dia ? `A partir de ${diaInteiro(emVigor)}, a regra de São Paulo pede: ` : ''}${emVigor > dia ? minuscula(texto) : texto}`, [gramas, horas]) };
+}
+
+/** "1 prato", "8 pratos". */
+export const plural = (n: number, um: string, muitos: string): string => `${n} ${n === 1 ? um : muitos}`;
+
+const SEM_O_NUMERO = {
+  sem_numero: 'Não achei o número nesta foto. Escreva o que o visor marca.',
+  sem_leitura: 'A foto ficou guardada. Escreva o que o visor marca.',
+  demorou: 'A leitura demorou. A foto ficou guardada: escreva o que o visor marca.',
+} as const;
+/** O que a leitura da foto do visor propôs, ou por que não propôs nada. */
+export interface LeituraDoVisor {
+  lido: number | null;
+  motivo: 'lida' | keyof typeof SEM_O_NUMERO;
+}
+export const ehMotivoDoVisor = (v: unknown): v is LeituraDoVisor['motivo'] => v === 'lida' || (typeof v === 'string' && Object.prototype.hasOwnProperty.call(SEM_O_NUMERO, v));
+export const textoDoVisor = ({ lido, motivo }: LeituraDoVisor): string => (lido !== null ? `Li ${grau(lido)}. É isso?` : SEM_O_NUMERO[motivo === 'lida' ? 'sem_leitura' : motivo]);
 
 /** O pedido da medida, no KDS e em Tarefas. */
 export const tituloDoPedido = (nome: string): string => `Medir: ${nome}`;
