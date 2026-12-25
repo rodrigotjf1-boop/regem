@@ -226,6 +226,8 @@ export const TEXTOS_DO_VENCIMENTO = {
   ver: (nome: string, link: string) => `${nome} está em Vencimentos: ${link}`,
   naoAchado: 'Não achei esse papel. Ele pode ter sido renovado ou apagado: confira em Vencimentos.',
   semPrazo: 'Esse papel não está esperando renovação: confira em Vencimentos.',
+  /** O auto com a defesa entregue ou a multa paga (leitor de documentos). */
+  jaResolvido: (nome: string, frase: string) => `${nome} já está resolvido: ${frase.charAt(0).toLowerCase()}${frase.slice(1)}. Para mudar, abra o papel em Vencimentos.`,
   soGestao: 'Vencimentos é do presidente e do gerente.',
   falhou: 'Não consegui marcar agora. Tente de novo ou use a tela de Vencimentos.',
   saude: FRASES_DO_PAPEL_DE_SAUDE.conversa,

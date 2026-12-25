@@ -14,8 +14,9 @@ import { AJUDA_DA_CIDADE, FRASE_SEM_REGRA, type RegraParaALoja, regraDoLugar, re
 import { VencimentoRegrasService, temRegra } from '../vencimento-regras/vencimento-regras.service';
 import { mimeDoPapel, nomeDoArquivoDoPapel, sha256, type MimeDoPapel } from './arquivo-do-papel';
 import { FRASES_DA_LEITURA } from './leitura-do-papel';
+import { encerramentoNaTela, sqlEncerramento } from './leitor/encerramento';
 import { leitorLigado } from './leitor/leitor.regras';
-import { FOLGA, VENCE, juntarALeitura, juntarOAditivo, semOsAditivos, sqlOrdemComLeitura, sqlSituacaoComLeitura, type SituacaoDoLeitor } from './leitor/leitor.sql';
+import { FOLGA, VENCE, juntarALeitura, juntarOAditivo, semOsAditivos, sqlOrdemComLeitura, sqlParaOAdvogado, sqlSituacaoComLeitura, type SituacaoDoLeitor } from './leitor/leitor.sql';
 import { type ResultadoDaLeitura, VencimentoLeituraService } from './vencimento-leitura.service';
 import {
   CATEGORIAS,
@@ -381,7 +382,8 @@ export class VencimentosService {
                ${
                  comLeitura
                    ? sql`coalesce(ad.vence_em, p.vence_em)::text as "venceNoPapel", n.nome as "proximaNome", n.dia::text as "proximaDia",
-                         coalesce(f.suspeito, false) as suspeito, f.papel_id is not null as "temFicha", cardinality(ad.ids) as aditivos,`
+                         coalesce(f.suspeito, false) as suspeito, f.papel_id is not null as "temFicha", cardinality(ad.ids) as aditivos,
+                         ${sqlParaOAdvogado} as "paraOAdvogado", ${sqlEncerramento} as encerrado,`
                    : sql``
                }
                p.colaborador_id::text as "colaboradorId", col.nome as pessoa,
@@ -423,12 +425,25 @@ export class VencimentosService {
     };
   }
 
-  /** O que a linha ganha com o leitor ligado. A próxima data: a da ficha ou, sem ficha, a do papel, enquanto não passou. */
-  private leituraDaLinha(i: any): { proximaData: { nome: string; dia: string } | null; temFicha: boolean; suspeito: boolean; aditivos: number } {
+  /**
+   * O que a linha ganha com o leitor ligado. A próxima data: a da ficha ou, sem ficha, a do papel, enquanto não passou. O auto
+   * com a defesa entregue ou a multa paga não tem mais prazo nenhum.
+   */
+  private leituraDaLinha(i: any) {
+    const encerrado = encerramentoNaTela(i.encerrado, i.hoje);
     const daFicha = i.proximaDia ? { nome: String(i.proximaNome), dia: String(i.proximaDia) } : null;
     const doPapel = i.venceNoPapel && i.venceNoPapel >= i.hoje ? { nome: 'Vencimento', dia: String(i.venceNoPapel) } : null;
     const proximaData = daFicha && doPapel ? (doPapel.dia < daFicha.dia ? doPapel : daFicha) : (daFicha ?? doPapel);
-    return { proximaData, temFicha: !!i.temFicha, suspeito: !!i.suspeito, aditivos: Number(i.aditivos) || 0 };
+    return {
+      proximaData: encerrado ? null : proximaData,
+      temFicha: !!i.temFicha,
+      suspeito: !!i.suspeito,
+      aditivos: Number(i.aditivos) || 0,
+      /** Quantas cláusulas esperam o advogado, em qualquer situação. */
+      paraOAdvogado: Number(i.paraOAdvogado) || 0,
+      encerrado,
+      ...(encerrado ? { diaSeguro: null } : {}),
+    };
   }
 
   // ───────────────────────────── as opções da gaveta ─────────────────────────────
@@ -755,18 +770,21 @@ export class VencimentosService {
     return p ? { ...p, folgaDias: Number(p.folgaDias) || 0 } : null;
   }
 
-  /** O lugar do papel entre um contrato e os aditivos dele (mig 617): o contrato que ele completa (o id) e o aditivo de onde saem as datas dele. Com o leitor desligado, nada é lido. */
-  private async aditivoDoPapel(user: AuthUser, papelId: string): Promise<{ contrato: string | null; manda: { nome: string; venceEm: string; folgaDias: number } | null }> {
-    if (!leitorLigado()) return { contrato: null, manda: null };
+  /**
+   * O que a mig 617 diz do papel: o contrato que ele completa (o id), o aditivo de onde saem as datas dele e se é um auto já
+   * resolvido. Com o leitor desligado, nada é lido.
+   */
+  private async aditivoDoPapel(user: AuthUser, papelId: string): Promise<{ contrato: string | null; manda: { nome: string; venceEm: string; folgaDias: number } | null; encerrado: boolean }> {
+    if (!leitorLigado()) return { contrato: null, manda: null, encerrado: false };
     const [l] = linhas(
       await this.db.execute(sql`
-        select c.id::text as contrato, ad.nome as aditivo, ad.vence_em::text as "venceEm", ad.folga_dias as "folgaDias"
+        select c.id::text as contrato, ad.nome as aditivo, ad.vence_em::text as "venceEm", ad.folga_dias as "folgaDias", p.encerrado_em is not null as encerrado
           from vencimento_papel p ${juntarOAditivo}
           left join vencimento_ficha f on f.papel_id = p.id
           left join vencimento_papel c on c.id = f.aditivo_de and c.tenant_id = p.tenant_id and c.apagado_em is null
          where p.id = ${papelId}::uuid and p.tenant_id = ${user.tenantId}::uuid`),
     );
-    return { contrato: l?.contrato ?? null, manda: l?.venceEm ? { nome: String(l.aditivo), venceEm: l.venceEm, folgaDias: Number(l.folgaDias) || 0 } : null };
+    return { contrato: l?.contrato ?? null, manda: l?.venceEm ? { nome: String(l.aditivo), venceEm: l.venceEm, folgaDias: Number(l.folgaDias) || 0 } : null, encerrado: !!l?.encerrado };
   }
 
   private ehAditivo() {
@@ -852,8 +870,9 @@ export class VencimentosService {
     const p = await this.papelVisivel(user, unidade, id);
     const semPrazo = () => new ConflictException({ message: 'Este papel não está esperando renovação.', code: 'VENCIMENTO_SEM_PRAZO' });
     if (p.substituidoEm || p.situacao !== 'guardado') throw semPrazo();
-    const { contrato, manda } = await this.aditivoDoPapel(user, p.id);
+    const { contrato, manda, encerrado } = await this.aditivoDoPapel(user, p.id);
     if (contrato) throw this.ehAditivo();
+    if (encerrado) throw new ConflictException({ message: 'Este auto já está resolvido.', code: 'VENCIMENTO_ENCERRADO' });
     if (!(manda?.venceEm ?? p.venceEm)) throw semPrazo();
     if (p.andamentoDesde) return { id: p.id, andamentoDesde: p.andamentoDesde, jaEstava: true };
     const marcado = await this.db.transaction(async (tx: any) => {

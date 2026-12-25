@@ -7,6 +7,7 @@ import { dataNaTela, tipoDePapel } from '../vencimentos.regras';
 import { VencimentosService, erro, idOpcional, linhas, soOsCampos, sqlQuemVe, type Loja } from '../vencimentos.service';
 import { oQueVale } from './aditivo';
 import { ajustesDoLeitor } from './ajustes-do-leitor';
+import { ehPergunta } from './conferidas';
 import { mudancaPorDia, type ConsumoDoMes } from './contas';
 import { mesEmTexto, quantidadeEmTexto, type CampoLido } from './ficha';
 import { LeitorService } from './leitor.service';
@@ -216,11 +217,10 @@ export class LeitorConsultaService {
     const nomeDaLoja = (id: string): string => lojas.find((l) => l.id === id)!.nome;
     const nomeDoTipo = (t: string): string => tipoDePapel(t)?.nome ?? t;
     const ajustes = await ajustesDoLeitor(this.db, user.tenantId);
-    const regras = await this.vencimentos.regrasDasLojas(user, lojas);
     const papeis: any[] = [];
     for (const l of achados) {
       const loja = lojas.find((x) => x.id === l.unidadeId)!;
-      const conjunto = await this.leitor.conjunto(user, l.id);
+      const conjunto = await this.leitor.conjunto(user, l.id, loja.hoje);
       const i = conjunto.findIndex((x) => x.id === l.id);
       // O contrato responde já com o que os aditivos mudaram; o aditivo perguntado pelo id, só com o que é dele.
       const juntos = i > 0 ? [conjunto[i]] : conjunto;
@@ -232,23 +232,24 @@ export class LeitorConsultaService {
         return aditivo ? (c.onde ? `${c.onde} de "${aditivo}"` : `Em "${aditivo}"`) : c.onde;
       };
       const aditivos = i ? [] : conjunto.slice(1);
+      const { encerrado } = conjunto[i];
       papeis.push({
         papelId: l.id,
         papel: l.nome,
         tipo: nomeDoTipo(l.tipo),
         loja: loja.nome,
         ...(i ? { aditivoDe: conjunto[0].nome } : {}),
+        ...(encerrado ? { jaResolvido: encerrado.frase } : {}),
         leu: vale.campos.map((c) => ({ rotulo: c.rotulo, texto: c.texto, onde: onde(c) })),
         semResposta: vale.perguntas.map((p) => ({ rotulo: p.rotulo, texto: p.texto })),
         datas: vale.datas.map((x) => ({ nome: x.nome, dia: dataNaTela(x.dia), conta: x.conta, ultimoDiaSeguro: x.diaSeguro ? dataNaTela(x.diaSeguro) : null })),
         ...(aditivos.length
           ? { aditivos: aditivos.map((a) => ({ papel: a.nome, mudou: (vale.mudou.get(a.id) ?? []).map((m) => ({ rotulo: m.rotulo, antes: m.antes, agora: m.texto })) })) }
           : {}),
-        conferir: (await this.leitor.oQueConferir(user, loja, l.tipo, conjunto, i, ajustes, regras.de(loja, l.tipo).regra?.prazo ?? null)).map((c) => ({
-          titulo: c.titulo,
-          texto: c.texto,
-          paraOAdvogado: c.advogado,
-        })),
+        // O que alguém já conferiu não volta como pendência, e a pergunta sem resposta já está em `semResposta`.
+        conferir: (await this.leitor.linhasDaGavetaDe(user, loja, l.tipo, conjunto, i, ajustes))
+          .filter(({ linha, quem }) => !quem && !ehPergunta(linha.chave))
+          .map(({ linha }) => ({ titulo: linha.titulo, texto: linha.texto, paraOAdvogado: linha.advogado })),
       });
     }
     return {

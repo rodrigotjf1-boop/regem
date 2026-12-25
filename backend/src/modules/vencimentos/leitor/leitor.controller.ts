@@ -9,6 +9,7 @@ import { UnidadeAtual } from '../../../auth/unidade-atual.decorator';
 import { disposicaoDoArquivo } from '../../contratacao/contratacao.controller';
 import { ENVIO_COM_FICHA, ENVIO_DAS_FOTOS, ENVIO_DO_PAPEL } from '../arquivo-do-papel';
 import type { ArquivoEnviado } from '../vencimentos.service';
+import { LeitorAcoesService } from './leitor-acoes.service';
 import { LeitorConsultaService } from './leitor-consulta.service';
 import { LeitorService } from './leitor.service';
 
@@ -26,6 +27,7 @@ export class LeitorController {
   constructor(
     private readonly leitor: LeitorService,
     private readonly consultas: LeitorConsultaService,
+    private readonly acoes: LeitorAcoesService,
   ) {}
 
   @Get('ajustes')
@@ -117,5 +119,26 @@ export class LeitorController {
   @Put('papeis/:id/ficha')
   gravarFicha(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
     return this.leitor.gravarFicha(user, unidade, id, dto);
+  }
+
+  // "Já conferi" numa linha de "Para conferir" (e o desfazer): { chave, marca, conferi }, como a tela a mostrou.
+  @Post('papeis/:id/conferi')
+  @HttpCode(200)
+  conferi(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.acoes.conferi(user, unidade, id, dto);
+  }
+
+  // O auto de infração com a defesa entregue ou a multa paga: { como, dia, protocolo | semProtocolo }.
+  @Post('papeis/:id/encerrar')
+  @HttpCode(200)
+  encerrar(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.acoes.encerrar(user, unidade, id, dto);
+  }
+
+  // Desfaz o encerramento que a tela mostrou: { encerradoEm }.
+  @Post('papeis/:id/reabrir')
+  @HttpCode(200)
+  reabrir(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.acoes.reabrir(user, unidade, id, dto);
   }
 }

@@ -38,6 +38,7 @@ import { aoGuardar, contaAConferir, naLoja, numeroEOrgao, type ContaAConferir } 
 import { CaixaDoPresidenteService, type PapelMandado } from './caixa.service';
 import { FOLGA_DA_JANELA, consumoDaConta, dataQueVale, datasDoPapel, type DataDoPapel } from './contas';
 import { semDadoDePessoa } from './dado-de-pessoa';
+import { encerramentoNaTela, sqlEncerramento, type EncerramentoNaTela } from './encerramento';
 import { VERSAO_DA_FICHA, catalogoDoTipo, type CampoLido, type Pergunta } from './ficha';
 import { lerFichaRecebida, type FichaNaTela, type FichaRecebida } from './ficha-recebida';
 import { lerEmPassos, medirOPapel, type LeituraEmPassos } from './leitura-em-passos';
@@ -151,6 +152,10 @@ export type PapelLidoDoConjunto = FichaGuardada & {
   pedePor: string[];
   temFicha: boolean;
   conferidas: Conferida[];
+  /** O auto com a defesa entregue ou a multa paga. */
+  encerrado: EncerramentoNaTela | null;
+  /** Já foi renovado: é história. */
+  renovado: boolean;
   paginas: number | null;
   sha256: string | null;
   versaoLida: string;
@@ -310,6 +315,7 @@ export class LeitorService {
   /** "Para conferir" do papel `i` do conjunto (0 = o contrato, com o que os aditivos mudaram). O suspeito tem uma linha só: ele não tem ficha. */
   private async oQueConferir(user: AuthUser, loja: Loja, tipo: string, conjunto: readonly PapelLidoDoConjunto[], i: number, ajustes: AjustesDoLeitor): Promise<ParaConferir[]> {
     const este = conjunto[i];
+    if (este.encerrado || conjunto[0].renovado) return [];
     if (este.suspeito) return [LINHA_DO_SUSPEITO];
     if (i) return this.conferirOAditivo(user, loja, tipo, conjunto.slice(0, i), este, este.datas, ajustes);
     const vale = oQueVale(tipo, conjunto);
@@ -318,10 +324,12 @@ export class LeitorService {
 
   /**
    * As linhas de "Para conferir" na gaveta do papel `i`, cada uma com quem já a conferiu: as da regra fixa, as perguntas sem
-   * resposta e a data que falta. É daqui que saem a gaveta, o "Já conferi" e a consulta do Mister.
+   * resposta e a data que falta. É daqui que saem a gaveta, o "Já conferi" e a consulta do Mister. O auto encerrado e o papel
+   * renovado não têm mais o que conferir.
    */
   async linhasDaGavetaDe(user: AuthUser, loja: Loja, tipo: string, conjunto: readonly PapelLidoDoConjunto[], i: number, ajustes: AjustesDoLeitor): Promise<Array<{ linha: LinhaDaGaveta; quem: Conferida | null }>> {
     const este = conjunto[i];
+    if (!este.temFicha || este.encerrado || conjunto[0].renovado) return [];
     const vale = i ? null : oQueVale(tipo, conjunto);
     return linhasDaGaveta(await this.oQueConferir(user, loja, tipo, conjunto, i, ajustes), este.suspeito ? [] : (vale?.perguntas ?? este.perguntas), !!vale && !este.suspeito && !vale.venceEm).map((linha) => ({
       linha,
@@ -474,7 +482,7 @@ export class LeitorService {
     if (p.unidadeId !== loja.id) throw erro('O contrato que este completa é de outra loja.', 'LEITOR_ADITIVO_DE_OUTRA_LOJA');
     if (!aceitaAditivo(p.tipo)) throw erro('Só contrato, seguro e convenção têm aditivo.', 'LEITOR_SEM_ADITIVO');
     if (veio(tipoDito) && tipoDito !== p.tipo) throw erro('O aditivo é do mesmo tipo do contrato que ele completa.', 'LEITOR_ADITIVO_DE_OUTRO_TIPO');
-    const conjunto = await this.conjunto(user, p.id);
+    const conjunto = await this.conjunto(user, p.id, loja.hoje);
     if (!conjunto.length) throw this.naoAchei();
     return this.comoContrato(user, p, conjunto);
   }
@@ -694,13 +702,13 @@ export class LeitorService {
 
   /** O contrato de um aditivo já guardado, com os aditivos anteriores a ele. `null` = o papel não é aditivo. */
   private async contratoDe(user: AuthUser, p: { id: string; tipo: string; loja: Loja }): Promise<ContratoDoAditivo | null> {
-    const todos = await this.conjunto(user, p.id);
+    const todos = await this.conjunto(user, p.id, p.loja.hoje);
     const i = todos.findIndex((x) => x.id === p.id);
     return i > 0 ? this.comoContrato(user, p, todos.slice(0, i)) : null;
   }
 
   /** O papel e os que andam com ele: o contrato primeiro, depois os aditivos, do mais antigo para o mais novo. Vazio = não existe para esta pessoa. */
-  async conjunto(user: AuthUser, papelId: string, tx?: any): Promise<PapelLidoDoConjunto[]> {
+  async conjunto(user: AuthUser, papelId: string, hoje: string, tx?: any): Promise<PapelLidoDoConjunto[]> {
     const [contrato, ...aditivos] = linhas(
       await (tx ?? this.db).execute(sql`
         with raiz as (
@@ -709,7 +717,7 @@ export class LeitorService {
            where p.id = ${papelId}::uuid and p.tenant_id = ${user.tenantId}::uuid)
         select p.id::text as id, p.nome, p.vence_em::text as "venceEm", p.folga_dias as "folgaDias", p.arquivo_sha256 as sha256,
                f.papel_id is not null as "temFicha", f.paginas, coalesce(f.pede_por, '{}') as "pedePor", coalesce(f.conferidas, '[]'::jsonb) as conferidas,
-               ${VERSAO_LIDA} as "versaoLida", ${COLUNAS_DA_FICHA}
+               ${sqlEncerramento} as encerrado, p.substituido_em is not null as renovado, ${VERSAO_LIDA} as "versaoLida", ${COLUNAS_DA_FICHA}
           from (select id from raiz union all select fa.papel_id from vencimento_ficha fa join raiz on fa.aditivo_de = raiz.id) c
           join vencimento_papel p on p.id = c.id left join vencimento_ficha f on f.papel_id = p.id
          where p.tenant_id = ${user.tenantId}::uuid and p.apagado_em is null ${sqlQuemVe(user)}
@@ -725,6 +733,8 @@ export class LeitorService {
         pedePor: l.pedePor ?? [],
         temFicha: !!l.temFicha,
         conferidas: Array.isArray(l.conferidas) ? l.conferidas : [],
+        encerrado: encerramentoNaTela(l.encerrado, hoje),
+        renovado: !!l.renovado,
         paginas: l.paginas ?? null,
         sha256: l.sha256 ?? null,
         versaoLida: String(l.versaoLida),
@@ -1026,7 +1036,7 @@ export class LeitorService {
     if (g.suspeito) await this.vencimentos.anotar(tx, user, papelId, 'guardou_suspeito', {});
     else if (f && (f.campos.length || f.perguntas.length))
       await this.vencimentos.anotar(tx, user, papelId, 'leu_o_papel', { origem: f.origem, duasVezes: f.campos.some((c) => c.duasVezes), mudados: f.mudados.map((m) => m.rotulo) });
-    await this.acertarOQuePede(tx, user, g.tipo, loja.hoje, await this.conjunto(user, papelId, tx));
+    await this.acertarOQuePede(tx, user, g.tipo, loja.hoje, await this.conjunto(user, papelId, loja.hoje, tx));
   }
 
   // ───────────────────────────── a caixa do presidente ─────────────────────────────
@@ -1107,7 +1117,7 @@ export class LeitorService {
   /** A gaveta do papel, com o que foi lido dele, as datas e o que conferir — ou o preço de ler agora. O contrato vem com o que os aditivos mudaram. */
   async detalhe(user: AuthUser, unidade: string | null, id: string) {
     const d = await this.vencimentos.detalhe(user, unidade, id);
-    const conjunto = await this.conjunto(user, d.id);
+    const conjunto = await this.conjunto(user, d.id, d.hoje);
     const i = conjunto.findIndex((x) => x.id === d.id);
     if (i < 0) throw this.naoAchei();
     const este = conjunto[i];
@@ -1124,6 +1134,7 @@ export class LeitorService {
               folgaDias: daVez?.folgaDias ?? vale.folgaDias,
               emAndamento: !!d.andamentoDesde,
               temArquivo: !!d.arquivo,
+              encerrado: !!este.encerrado,
               ficha: este.temFicha ? { pedeConferir: vale.quemPede.size > 0 } : null,
             },
             d.hoje,
@@ -1131,6 +1142,7 @@ export class LeitorService {
     return {
       ...d,
       situacao,
+      encerrado: este.encerrado,
       venceEm: vale.venceEm,
       folgaDias: vale.folgaDias,
       diaSeguro: diaSeguro(vale.venceEm, vale.folgaDias),
@@ -1140,13 +1152,16 @@ export class LeitorService {
       /** O aditivo de onde saem as datas deste contrato. */
       datasDoAditivo: vale.manda ? { id: vale.manda.id, nome: vale.manda.nome } : null,
       aditivos: i ? [] : conjunto.slice(1).map((a) => ({ id: a.id, nome: a.nome, venceEm: a.venceEm, pedeConferir: vale.quemPede.has(a.id), mudou: vale.mudou.get(a.id) ?? [] })),
-      leitura: este.temFicha ? await this.fichaDoDetalhe(user, unidade, d, conjunto, i, vale, daVez) : await this.aindaSemLer(user, d, este, vale, daVez),
+      leitura: este.temFicha ? await this.fichaDoDetalhe(user, unidade, d, conjunto, i, vale, este.encerrado ? null : daVez) : await this.aindaSemLer(user, d, este, vale, este.encerrado ? null : daVez),
     };
   }
 
   private async fichaDoDetalhe(user: AuthUser, unidade: string | null, d: any, conjunto: readonly PapelLidoDoConjunto[], i: number, vale: OQueVale, daVez: DataDoPapel | null) {
     const loja = (await this.vencimentos.lojasDe(user, unidade)).find((l) => l.id === d.unidadeId)!;
     const este = conjunto[i];
+    const daGaveta = await this.linhasDaGavetaDe(user, loja, d.tipo, conjunto, i, await ajustesDoLeitor(this.db, user.tenantId));
+    const abertas = daGaveta.filter((x) => !x.quem).map((x) => x.linha);
+    const semTexto = i || este.suspeito || este.encerrado || conjunto[0].renovado;
     return {
       situacao: 'lida' as const,
       sha256: este.sha256,
@@ -1163,7 +1178,10 @@ export class LeitorService {
           }
         : null,
       ...datasDaGaveta(vale, daVez),
-      conferir: await this.oQueConferir(user, loja, d.tipo, conjunto, i, await ajustesDoLeitor(this.db, user.tenantId), d.regra?.prazo ?? null),
+      conferir: abertas.map(({ chave, titulo, texto, advogado, marca, campo }) => ({ chave, titulo, texto, advogado, marca, campo })),
+      /** O que já se conferiu, com quem e quando: a linha volta a pedir se a pessoa desfizer. */
+      conferidas: daGaveta.flatMap(({ linha, quem }) => (quem ? [{ chave: linha.chave, marca: linha.marca, titulo: linha.titulo, quem: quem.porNome, em: quem.em }] : [])),
+      mandar: semTexto ? null : textoParaMandar({ tipo: d.tipo, loja: loja.nome, campos: semAPaginaDoAditivo(vale), datas: vale.datas, conferir: abertas }),
       paginas: este.paginas,
     };
   }

@@ -1056,7 +1056,8 @@ export class MisterAvisosService implements OnModuleInit {
              and ${vence} - ${folga} <= ${somarDias(dataNoFuso(agora), 1)}::date
              ${
                comDatas
-                 ? sql`and (select count(*) from vencimento_data d where d.papel_id = coalesce(ad.id, p.id) and d.folga_dias is not null) = 0 ${semOsAditivos}`
+                 ? sql`and (select count(*) from vencimento_data d where d.papel_id = coalesce(ad.id, p.id) and d.folga_dias is not null) = 0
+                       and p.encerrado_em is null ${semOsAditivos}`
                  : sql``
              }
              ${so('p.tenant_id')}`),
@@ -1084,7 +1085,8 @@ export class MisterAvisosService implements OnModuleInit {
   /**
    * Os papéis lidos que têm várias datas (leitor de documentos, LD1; mig 617), com as datas e os dois ajustes de "avisar antes".
    * O filtro só tira o que está longe; quem decide é o `situacoesDasDatas`, com o dia de cada loja. A conta de luz, água ou gás
-   * que já venceu fica de fora: há uma por mês e o Regem não sabe por aqui se ela foi paga. `null` = banco sem a 617.
+   * que já venceu fica de fora: há uma por mês e o Regem não sabe por aqui se ela foi paga. O auto com a defesa entregue ou a
+   * multa paga também: não há mais o que avisar. `null` = banco sem a 617.
    */
   private async papeisComVariasDatas(so: (col: string) => ReturnType<typeof sql>, agora: Date): Promise<PapelComDatas[] | null> {
     const hoje = dataNoFuso(agora);
@@ -1107,7 +1109,7 @@ export class MisterAvisosService implements OnModuleInit {
                      max(x.dia) as ultima
                 from (${datasQueValem}) x) d
             left join vencimento_leitura_ajuste a on a.tenant_id = p.tenant_id
-           where p.situacao = 'guardado' and p.apagado_em is null and p.substituido_em is null
+           where p.situacao = 'guardado' and p.apagado_em is null and p.substituido_em is null and p.encerrado_em is null
              and d.datas is not null and (d.perto or p.tipo = 'aluguel') ${semOsAditivos}
              and (p.tipo not in (${contas}) or d.ultima >= ${somarDias(hoje, -1)}::date)
              ${so('p.tenant_id')}`),

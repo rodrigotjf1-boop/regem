@@ -6,6 +6,7 @@ import { VencimentoLeituraService } from './vencimento-leitura.service';
 import { VencimentosService } from './vencimentos.service';
 import { IaModule } from '../ia/ia.module';
 import { CaixaDoPresidenteService } from './leitor/caixa.service';
+import { LeitorAcoesService } from './leitor/leitor-acoes.service';
 import { LeitorConsultaService } from './leitor/leitor-consulta.service';
 import { LeitorController } from './leitor/leitor.controller';
 import { LeitorService } from './leitor/leitor.service';
@@ -19,7 +20,7 @@ import { LeitorService } from './leitor/leitor.service';
 @Module({
   imports: [PedidoManutencaoModule, VencimentoRegrasModule, IaModule],
   controllers: [LeitorController, VencimentosController],
-  providers: [VencimentosService, VencimentoLeituraService, CaixaDoPresidenteService, LeitorService, LeitorConsultaService],
+  providers: [VencimentosService, VencimentoLeituraService, CaixaDoPresidenteService, LeitorService, LeitorConsultaService, LeitorAcoesService],
   exports: [VencimentosService, VencimentoLeituraService, CaixaDoPresidenteService],
 })
 export class VencimentosModule {}

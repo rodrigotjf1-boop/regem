@@ -7,6 +7,7 @@ import { uuidDeChave } from '../../common/id-deterministico';
 import { mimeDoPapel, nomeDoArquivoDoPapel, sha256 } from '../vencimentos/arquivo-do-papel';
 import { ajustesDoLeitor } from '../vencimentos/leitor/ajustes-do-leitor';
 import { CaixaDoPresidenteService } from '../vencimentos/leitor/caixa.service';
+import { encerramentoNaTela, sqlEncerramento } from '../vencimentos/leitor/encerramento';
 import { leitorLigado, semPapelNovo } from '../vencimentos/leitor/leitor.regras';
 import { VencimentoLeituraService } from '../vencimentos/vencimento-leitura.service';
 import { VencimentosService } from '../vencimentos/vencimentos.service';
@@ -371,6 +372,11 @@ export class MisterVencimentosService implements OnModuleInit {
         await this.falar(quem.telefone, TEXTOS_DO_VENCIMENTO.ver(nome, `${enderecoDoApp()}/vencimentos?papel=${b.papelId}`));
         return true;
       }
+      const jaResolvido = await this.encerrado(v.tenantId, b.papelId, d.hoje);
+      if (jaResolvido) {
+        await this.falar(quem.telefone, TEXTOS_DO_VENCIMENTO.jaResolvido(nome, jaResolvido));
+        return true;
+      }
       const r: any = await this.vencimentos.resolvendo(user, unidade, b.papelId, {});
       const desde = r.andamentoDesde ? dataNaTela(dataNoFuso(new Date(r.andamentoDesde))) : null;
       const semNovo = leitorLigado() && semPapelNovo(d.tipo);
@@ -384,6 +390,13 @@ export class MisterVencimentosService implements OnModuleInit {
       await this.falar(quem.telefone, texto);
       return true;
     }
+  }
+
+  /** "Defesa entregue em 14/01, protocolo 123", do auto já resolvido na gaveta. Com o leitor desligado, nada da mig 617 é lido. */
+  private async encerrado(tenantId: string, papelId: string, hoje: string): Promise<string | null> {
+    if (!leitorLigado()) return null;
+    const [l] = linhas(await this.db.execute(sql`select ${sqlEncerramento} as e from vencimento_papel p where p.id = ${papelId}::uuid and p.tenant_id = ${tenantId}::uuid`));
+    return encerramentoNaTela(l?.e, hoje)?.frase ?? null;
   }
 
   // ───────────────────────────── a consulta ─────────────────────────────
@@ -413,7 +426,7 @@ export class MisterVencimentosService implements OnModuleInit {
       ultimoDiaSeguro: i.diaSeguro ? dataNaTela(i.diaSeguro) : null,
       // O papel com várias datas (leitor ligado): o que a próxima é — a janela da renovação não é o fim do contrato.
       ...(i.proximaData ? { proximaData: `${i.proximaData.nome}: ${dataNaTela(i.proximaData.dia)}` } : {}),
-      situacao: NOME[i.situacao] ?? i.situacao,
+      situacao: i.encerrado ? `resolvido: ${i.encerrado.frase}` : (NOME[i.situacao] ?? i.situacao),
       ...(i.emAndamento ? { emAndamento: true } : {}),
     }));
     const semNovo = (i: any): boolean => leitorLigado() && semPapelNovo(i.tipo);
