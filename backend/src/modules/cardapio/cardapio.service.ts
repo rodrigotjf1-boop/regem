@@ -71,7 +71,7 @@ import { cnpjComLetras } from '../../common/cnpj';
 import { verificarCliente, assinarCliente } from '../cliente/cliente-token';
 import { RECUSA_DA_QUANTIDADE, quantidadeDoCardapio } from './quantidade-do-cardapio';
 import { RECUSA_DO_ITEM_SEM_PRODUTO, ehUuid, itensParaPedirDeNovo } from './pedir-de-novo';
-import { paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
+import { formatarReais, paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
 import {
   canalDoCardapio,
   mesaInformada,
@@ -3291,6 +3291,9 @@ export class CardapioService {
         tempoEntregaMin: cfg.tempoEntregaMin,
         tempoRetiradaMin: cfg.tempoRetiradaMin,
         pedidoMinimo: cfg.pedidoMinimo != null ? Number(cfg.pedidoMinimo) : null,
+        // Nesta loja o cupom não soma com o prêmio da fidelidade (a regra do `descontosDoPedido`): o checkout avisa e mostra o
+        // total sem o cupom, em vez de o cliente descobrir depois do pedido feito (ERR-1977).
+        cupomNaoSomaComPremio: cfg.cupomBloqueiaComResgate === true,
         // Pedido agendado (mig 455, D4): o "Para quando?" com o dia e as janelas de 15 min (lidas em
         // `GET publico/cardapio/:token/agendado/janelas`). Só ligado e fora dos serviços; `pixObrigatorio` = G5.
         agendado:
@@ -3435,6 +3438,8 @@ export class CardapioService {
           // abertas do "Também aparece em" (mig 610) — o mesmo produto em cada seção.
           categoriaId: ondeAparece.get(String(p.id))?.categoriaId ?? p.categoriaId,
           categoriasExtras: ondeAparece.get(String(p.id))?.categoriasExtras ?? [],
+          // A principal, só quando ela está fechada e o produto aparece por outra: é por ela que a fidelidade conta o ponto (ERR-1979).
+          ...(p.categoriaId && ondeAparece.get(String(p.id))?.categoriaId !== p.categoriaId ? { categoriaPrincipalId: p.categoriaId } : {}),
           imagemRef: p.imagemRef,
           selos: selosSemContradicao(p.selos, alergs.get(String(p.id))),
           // Alérgenos (mig 454, A4): só o produto "informado"; null = a página fica como é hoje.
@@ -5967,8 +5972,8 @@ export class CardapioService {
       if (total < minimo) {
         premio = { desconto: 0 };
         avisos.push(
-          `O resgate da fidelidade exige pedido mínimo de R$ ${minimo.toFixed(2)} em itens ` +
-            `(a taxa de entrega não conta). Complete o mínimo para usar o resgate.`,
+          `Na entrega, o prêmio da fidelidade pede ${formatarReais(paraCentavos(minimo))} em itens (a taxa de entrega não conta). ` +
+            'O prêmio continua guardado para outro pedido.',
         );
       }
     }
@@ -5997,8 +6002,9 @@ export class CardapioService {
     const semEfeito = cup.valido && cup.freteGratis ? cupomDeFreteSemEfeito(frete.tipo, frete.taxa) : null;
     if (semEfeito) cup = { valido: false, desconto: 0, freteGratis: false, motivo: semEfeito };
     if (cup.valido && cfg.cupomBloqueiaComResgate && temResgate) {
-      avisos.push('Cupom não pode ser usado em pedido com resgate de fidelidade.');
-      cup = { valido: false, desconto: 0, freteGratis: false, motivo: 'Cupom não pode ser usado em pedido com resgate de fidelidade.' };
+      const motivo = 'O cupom não soma com o prêmio da fidelidade: este pedido usa o prêmio.';
+      avisos.push(motivo);
+      cup = { valido: false, desconto: 0, freteGratis: false, motivo };
     }
     const cupomCentDe = (c: any) => (c.valido ? paraCentavos(c.desconto || 0) : 0);
     let cb = await cashbackSobre(cupomCentDe(cup));
@@ -6170,6 +6176,11 @@ export class CardapioService {
       trocoPara?: number;
       cupom?: string;
       resgateId?: string; // prêmio de fidelidade a abater no pedido
+      // O que a TELA mostrou antes do "Enviar pedido" (ERR-1977): quanto o prêmio tirava, em reais, e se não havia nada a pagar
+      // (nesse caso ela nem pediu a forma). O servidor não acredita: refaz a conta e, se ela não se confirma, recusa com 409
+      // `TOTAL_MUDOU` antes de gravar. Ausentes = página de antes desta versão, que segue como era.
+      premioMostrado?: unknown;
+      nadaAPagar?: unknown;
       usarCashback?: boolean; // false = não usar o saldo de cashback
       agendamento?: string; // serviços: data/hora
       // Pedido agendado (mig 455, D4): 'agendado' = o pedido comum com hora marcada numa janela de 15 min (o agendamento
@@ -6481,6 +6492,19 @@ export class CardapioService {
     // esperando um pagamento de R$ 0,00 que nenhum gateway gera, não ia à cozinha e a rotina do Pix não pago o cancelava. Entra como
     // o "pagar na entrega", sem troco e sem sinal.
     const nadaAPagar = !orcamento && grande <= 0;
+    // O TOTAL QUE O CLIENTE VIU (ERR-1977): a tela descontou o prêmio, ou disse "nada a pagar", e aqui a conta deu outra (o prêmio
+    // venceu ou foi usado em outro aparelho, o pedido mínimo mudou, o cupom acabou). Antes, o pedido entrava pelo preço cheio e o
+    // cliente lia o motivo depois. Agora nada é gravado: ele confere o total novo e pede de novo. O atendente do WhatsApp não passa
+    // por aqui — ele mostra o resumo do servidor antes de registrar.
+    const premioSumiu = paraCentavos(Number(dto.premioMostrado)) > 0 && !d.temResgate;
+    if (interno.telefoneVerificado !== true && (premioSumiu || (dto.nadaAPagar === true && !orcamento && !nadaAPagar))) {
+      const motivo = premioSumiu ? (avisos.find((a) => /fidelidade/i.test(a)) ?? 'O seu prêmio não vale mais neste pedido.') : (avisos[0] ?? '');
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'TOTAL_MUDOU',
+        message: `${motivo} O total agora é ${formatarReais(paraCentavos(grande))}: confira e envie de novo.`.trim(),
+      });
+    }
     const trocoPara = nadaAPagar ? undefined : dto.trocoPara;
     // Sem forma escolhida = "pagar na entrega, a combinar" (NÃO 'entrega', que é o
     // tipo de entrega e vazava no campo de pagamento).
@@ -6965,7 +6989,7 @@ export class CardapioService {
     if (!cfg.fidelidadeAtiva) return { ativo: false, planos: [], resgates: [] };
     const telefone = await this.telefoneDoTokenCliente(cfg.tenantId, clienteToken);
     if (!telefone) return { ativo: true, planos: [], resgates: [] };
-    return { ativo: true, ...(await this.fidelidade.statusCliente(cfg.tenantId, telefone)) };
+    return { ativo: true, ...(await this.fidelidade.statusCliente(cfg.tenantId, telefone, cfg.fidelidadeIntervaloHoras ?? 3)) };
   }
 
   // Público: resgata um prêmio de fidelidade — só o DONO do token (não por telefone).

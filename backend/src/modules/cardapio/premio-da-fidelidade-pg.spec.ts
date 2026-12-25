@@ -19,7 +19,11 @@ import { CardapioService } from './cardapio.service';
 //   trios saía inteiro de graça, com os adicionais pagos junto. Agora: "1 trio à sua escolha, por nossa conta", a lista dos trios,
 //   e no pedido UM trio, o mais caro, com o adicional cobrado;
 // · ERR-1978 — o prêmio cobria o pedido inteiro e o cliente tinha escolhido o Pix: nascia esperando o pagamento de R$ 0,00 que
-//   nenhum gateway gera, não ia à cozinha e a rotina do Pix não pago o cancelava.
+//   nenhum gateway gera, não ia à cozinha e a rotina do Pix não pago o cancelava;
+// · ERR-1977 — a tela mostrava o prêmio descontado e o pedido entrava pelo preço cheio quando ele não valia mais: o cliente só lia o
+//   motivo depois. Agora a conta que não se confirma é recusada antes de gravar;
+// · ERR-1979 — o fechamento prometia pontos pelo valor ("35 pontos a caminho"), e cada pedido soma UM, com o intervalo da loja entre
+//   um que conta e o outro. O servidor diz à tela quando o próximo pedido volta a somar.
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('premio-da-fidelidade-pg.spec: sem TEST_PG_URL — PULADO');
@@ -77,7 +81,8 @@ descrever('o prêmio da fidelidade como o plano dá (Postgres real)', () => {
     if (empresas.length) {
       for (const t of [
         'fidelidade_resgate', 'fidelidade_ponto', 'fidelidade_ajuste', 'fidelidade_cliente', 'fidelidade_plano', 'pedido_externo', 'cliente', 'integracao',
-        'cardapio_senha_seq', 'cardapio_config', 'complemento_opcao', 'complemento_grupo', 'produto', 'categoria_produto', 'unidade',
+        'cardapio_senha_seq', 'cardapio_bairro', 'cupom_uso', 'cupom', 'cardapio_config', 'complemento_opcao', 'complemento_grupo', 'produto', 'categoria_produto',
+        'unidade',
       ])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
@@ -270,6 +275,123 @@ descrever('o prêmio da fidelidade como o plano dá (Postgres real)', () => {
       const r = await pedir(l, tel, [{ produtoId: l.trio02, quantidade: 1, complementos: [l.bacon] }], { resgateId: id, formaPagamento: 'pix' });
       expect(r).toMatchObject({ total: 6, pagamentoOnline: true });
       expect((await q(`select status_pagamento from pedido_externo where id = $1`, [r.pedidoId]))[0].status_pagamento).toBe('aguardando');
+    });
+  });
+
+  describe('o total que o cliente viu (ERR-1977)', () => {
+    /** O mesmo pedido, pelo cardápio online: ninguém provou o telefone, e a tela diz o que mostrou. */
+    const pelaTela = (l: Loja, tel: string, itens: any[], extra: any = {}) =>
+      cardapio.receberPedido(l.token, {
+        tipo: 'retirada', cliente: 'Cliente de teste', telefone: tel, formaPagamento: 'entrega', confirmarRepetido: true, itens, ...extra,
+      } as any) as Promise<any>;
+    const recusaDe = async (p: Promise<any>) => {
+      const e = await p.then(() => null, (x: any) => x);
+      return e ? { status: e.getStatus?.(), ...e.getResponse?.() } : null;
+    };
+    const pedidos = async (l: Loja) => (await q(`select total, forma_pagamento from pedido_externo where tenant_id = $1 order by criado_em`, [l.t])).map((p) => ({ ...p, total: Number(p.total) }));
+
+    it('o prêmio que venceu (ou saiu em outro aparelho) depois de a tela mostrar o desconto: recusa com o total novo, e nada é gravado', async () => {
+      const l = await loja();
+      const tel = telefone();
+      const id = await premio(l, tel);
+      const itens = [{ produtoId: l.trio01, quantidade: 1 }, { produtoId: l.coca, quantidade: 1 }];
+      await q(`update fidelidade_resgate set prazo_em = now() - interval '3 days' where id = $1`, [id]);
+      expect(await recusaDe(pelaTela(l, tel, itens, { resgateId: id, premioMostrado: 30 }))).toMatchObject({
+        status: 409,
+        code: 'TOTAL_MUDOU',
+        message: expect.stringMatching(/^O seu prêmio não vale mais neste pedido\. O total agora é R\$\s37,00: confira e envie de novo\.$/),
+      });
+      expect(await pedidos(l)).toEqual([]);
+      // Ele conferiu e enviou de novo, sem o prêmio.
+      await expect(pelaTela(l, tel, itens)).resolves.toMatchObject({ ok: true, total: 37, desconto: 0 });
+      // A página aberta antes desta versão não diz o que mostrou: segue como era. E o prêmio que vale continua valendo.
+      await expect(pelaTela(l, tel, itens, { resgateId: id })).resolves.toMatchObject({ ok: true, total: 37 });
+      const outro = await premio(l, tel);
+      await expect(pelaTela(l, tel, itens, { resgateId: outro, premioMostrado: 30 })).resolves.toMatchObject({ ok: true, total: 7, desconto: 30 });
+    });
+
+    it('a tela disse "nada a pagar" e não pediu a forma: com algo a pagar, recusa antes de gravar; de graça mesmo, entra', async () => {
+      const l = await loja();
+      const tel = telefone();
+      const id = await premio(l, tel);
+      const comBacon = [{ produtoId: l.trio02, quantidade: 1, complementos: [l.bacon] }];
+      const r = await recusaDe(pelaTela(l, tel, comBacon, { resgateId: id, premioMostrado: 35, nadaAPagar: true, formaPagamento: undefined }));
+      expect(r).toMatchObject({ status: 409, code: 'TOTAL_MUDOU', message: expect.stringMatching(/^O total agora é R\$\s6,00/) });
+      expect(await pedidos(l)).toEqual([]);
+      expect(await situacao(id)).toEqual({ status: 'resgatado', pedido_id: null });
+      const ok = await pelaTela(l, tel, [{ produtoId: l.trio02, quantidade: 1 }], { resgateId: id, premioMostrado: 35, nadaAPagar: true, formaPagamento: undefined });
+      expect(ok).toMatchObject({ ok: true, total: 0, pagamentoOnline: false });
+      expect(await pedidos(l)).toEqual([{ total: 0, forma_pagamento: 'a_combinar' }]);
+    });
+
+    it('na entrega abaixo do pedido mínimo o prêmio não entra: a recusa diz a regra em reais; o atendente segue pelo resumo dele', async () => {
+      const l = await loja();
+      await q(`update cardapio_config set pedido_minimo = 50 where tenant_id = $1`, [l.t]);
+      const bairro = await um(`insert into cardapio_bairro (tenant_id, unidade_id, nome, taxa, ativo) values ($1,$2,'Centro',5,true) returning id`, [l.t, l.u]);
+      const tel = telefone();
+      const id = await premio(l, tel);
+      const entrega = { tipo: 'entrega', bairroId: bairro, rua: 'Rua do Teste', numero: '10', referencia: 'portão azul', resgateId: id };
+      const itens = [{ produtoId: l.trio01, quantidade: 1 }];
+      const r = await recusaDe(pelaTela(l, tel, itens, { ...entrega, premioMostrado: 30 }));
+      expect(r).toMatchObject({ status: 409, code: 'TOTAL_MUDOU' });
+      expect(r!.message).toMatch(/^Na entrega, o prêmio da fidelidade pede R\$\s50,00 em itens \(a taxa de entrega não conta\)\. O prêmio continua guardado para outro pedido\. O total agora é R\$\s35,00/);
+      expect(await pedidos(l)).toEqual([]);
+      // O atendente já mostrou ao cliente o resumo com o motivo e o total: registra, e o prêmio continua com o cliente.
+      const pelo = await pedir(l, tel, itens, { ...entrega, premioMostrado: 30 });
+      expect(pelo).toMatchObject({ ok: true, total: 35, desconto: 0 });
+      expect(pelo.avisos).toContainEqual(expect.stringContaining('O prêmio continua guardado'));
+      expect(await situacao(id)).toEqual({ status: 'resgatado', pedido_id: null });
+      // Na retirada não há mínimo.
+      await expect(pelaTela(l, tel, itens, { resgateId: id, premioMostrado: 30 })).resolves.toMatchObject({ ok: true, total: 0 });
+    });
+
+    it('a loja em que o cupom não soma com o prêmio diz isso ao cardápio, e o pedido usa só o prêmio', async () => {
+      const l = await loja();
+      expect(((await cardapio.menu(l.token)) as any).loja.cupomNaoSomaComPremio).toBe(false);
+      await q(`update cardapio_config set cupom_bloqueia_com_resgate = true where tenant_id = $1`, [l.t]);
+      expect(((await cardapio.menu(l.token)) as any).loja.cupomNaoSomaComPremio).toBe(true);
+      await q(`insert into cupom (tenant_id, codigo, tipo, valor, ativo) values ($1,'DEZ','valor',10,true)`, [l.t]);
+      const tel = telefone();
+      const id = await premio(l, tel);
+      const r = await pelaTela(l, tel, [{ produtoId: l.trio01, quantidade: 1 }, { produtoId: l.trio02, quantidade: 1 }], { resgateId: id, premioMostrado: 35, cupom: 'DEZ' });
+      expect(r).toMatchObject({ ok: true, desconto: 35, total: 30 });
+      expect(r.avisos).toContain('O cupom não soma com o prêmio da fidelidade: este pedido usa o prêmio.');
+    });
+  });
+
+  describe('o ponto que a tela promete (ERR-1979)', () => {
+    it('um pedido, um ponto; dentro do intervalo da loja, "Sua conta" diz quando volta a somar — e a gravação barra igual', async () => {
+      const l = await loja();
+      const tel = telefone();
+      const itens = [{ produtoId: l.trio01, quantidade: 1 }];
+      expect(((await fidelidade.statusCliente(l.t, tel, 3)) as any).proximoPontoEm).toBeNull(); // nunca pediu: já pode somar
+      const primeiro = await pedir(l, tel, itens);
+      expect(primeiro.pontos).toBe(1);
+      const conta = async () => (await cardapio.pontosPublico(l.token, primeiro.clienteToken)) as any;
+      const depois = await conta();
+      expect(depois.planos[0]).toMatchObject({ pontos: 1, pontosMeta: 10 });
+      // O ponto de agora mais as 3 horas da loja (com folga para a demora do teste).
+      expect(Math.abs(depois.proximoPontoEm.getTime() - (Date.now() + 3 * 3_600_000))).toBeLessThan(60_000);
+      const segundo = await pedir(l, tel, itens);
+      expect(segundo.pontos).toBe(0);
+      expect(segundo.avisos).toContainEqual(expect.stringContaining('aguarde ao menos 3h'));
+      // Passadas as 3 horas, os dois lados voltam a somar.
+      await q(`update fidelidade_ponto set criado_em = criado_em - interval '4 hours' where tenant_id = $1`, [l.t]);
+      expect((await conta()).proximoPontoEm).toBeNull();
+      expect((await pedir(l, tel, itens)).pontos).toBe(1);
+      expect((await conta()).planos[0].pontos).toBe(2);
+    });
+
+    it('com a categoria principal fechada e o combo aparecendo por outra, o ponto conta pela principal — e o cardápio diz qual é', async () => {
+      const l = await loja();
+      const almoco = await um(`insert into categoria_produto (tenant_id, nome) values ($1,'Almoço') returning id`, [l.t]);
+      const noMenu = async () => ((await cardapio.menu(l.token)) as any).produtos.find((p: any) => p.id === l.trio01);
+      expect(await noMenu()).toMatchObject({ categoriaId: l.combos });
+      expect((await noMenu()).categoriaPrincipalId).toBeUndefined(); // é a mesma: nada a dizer
+      await q(`insert into produto_categoria_extra (id, tenant_id, produto_id, categoria_id) values (gen_random_uuid(),$1,$2,$3)`, [l.t, l.trio01, almoco]);
+      await q(`update categoria_produto set ativo = false where id = $1`, [l.combos]);
+      expect(await noMenu()).toMatchObject({ categoriaId: almoco, categoriaPrincipalId: l.combos });
+      expect((await pedir(l, telefone(), [{ produtoId: l.trio01, quantidade: 1 }])).pontos).toBe(1);
     });
   });
 

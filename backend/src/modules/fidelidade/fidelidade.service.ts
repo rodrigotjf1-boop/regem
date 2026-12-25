@@ -815,9 +815,26 @@ export class FidelidadeService {
     }));
   }
 
-  async statusCliente(tenantId: string, telefone: string) {
+  /**
+   * Quando o pedido deste telefone volta a somar ponto: a hora do último ponto de pé mais o intervalo da loja. `null` = já pode. A
+   * sacola do cardápio não promete o ponto antes disso (ERR-1979): a régua é a do `pontuouPerto`, que barra na gravação.
+   */
+  private async voltaAPontuarEm(tenantId: string, tel: string, horas: number): Promise<Date | null> {
+    if (!(horas > 0)) return null;
+    const r: any = await this.db.execute(sql`
+      select extract(epoch from max(pt.criado_em) + ${horas}::float8 * interval '1 hour')::float8 as em
+        from fidelidade_plano pl
+        join fidelidade_ponto pt on pt.tenant_id = pl.tenant_id and pt.plano_id = pl.id and pt.telefone = ${tel} and pt.estornado = false
+       where pl.tenant_id = ${tenantId}::uuid
+         and pt.criado_em > now() - ${horas}::float8 * interval '1 hour'`);
+    const em = Number((r.rows ?? r)[0]?.em) || 0;
+    return em > 0 ? new Date(em * 1000) : null;
+  }
+
+  /** O saldo do cliente em cada plano e os prêmios dele. `intervaloHoras`: com ele, diz também quando um pedido volta a somar ponto. */
+  async statusCliente(tenantId: string, telefone: string, intervaloHoras = 0) {
     const tel = telefoneCadastro(telefone);
-    if (!tel) return { planos: [], resgates: [] };
+    if (!tel) return { planos: [], resgates: [], proximoPontoEm: null };
     await this.expirarVencidos(tenantId, tel);
     const planos = await this.db
       .select()
@@ -842,6 +859,7 @@ export class FidelidadeService {
     const planoById = new Map(planos.map((p) => [p.id, p]));
     const premios = await this.descreverPremios(tenantId, planos);
     return {
+      proximoPontoEm: await this.voltaAPontuarEm(tenantId, tel, intervaloHoras),
       planos: planos
         .filter((p) => planoValendo(p) || (saldoPorPlano.get(p.id) ?? 0) > 0)
         .map((p) => ({
