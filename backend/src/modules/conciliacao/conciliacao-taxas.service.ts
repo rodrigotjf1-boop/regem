@@ -78,8 +78,16 @@ export class ConciliacaoTaxasService {
               recebivel: presidente ? t.recebivel : null,
             }))
           : minhas.map((t) => ({ ...semOsValores(t), situacaoRotulo: ROTULO_DA_TAXA[t.situacao] })),
-        /** As formas que têm o combinado aqui, para informar a que ainda não aparece na lista. */
-        formas: presidente ? FORMAS_COMBINADAS.map((f) => ({ forma: f, nome: NOME_DA_FORMA[f] })) : [],
+        /** As formas que têm o combinado aqui, para informar a que ainda não aparece na lista: o "Salvar" leva a versão da loja escolhida. */
+        formas: presidente
+          ? FORMAS_COMBINADAS.map((forma) => ({
+              forma,
+              nome: NOME_DA_FORMA[forma],
+              porLoja: escopo.lojas
+                .filter((l) => l.ativa)
+                .map((l) => ({ unidadeId: l.id, versao: versaoDoCombinado(taxas, l.id, forma), proximo: proximoCombinado(taxas, { unidadeId: l.id, forma }, diaDasTaxas(mes, hoje)) })),
+            }))
+          : [],
         /** Até onde cada fonte foi lida. O número da conta e o que há nela não vêm: o extrato é só do presidente. */
         leitura: {
           extratoAte: escopo.lojas.map((l) => ({ unidadeId: l.id, loja: l.nome, ate: fontes.contas.filter((c) => c.unidadeId === l.id && c.ate).map((c) => c.ate!).sort().pop() ?? null })),

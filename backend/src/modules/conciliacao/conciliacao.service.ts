@@ -5,9 +5,9 @@ import { dataNoFuso, hojeISO, somarDias } from '../../common/data';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ROTULO_DO_GRUPO, type GrupoDaForma } from '../delivery/acerto-entregador';
 import { escopoDe, exigirDisponivel, exigirPresidente, naoAchei, noRetrato, recusa, type Escopo } from './conciliacao.comum';
-import { acharPedidosDoPix, golpesMarcados, lerFontes, lerLojas, lerProva, lerSaidas, lerTrechos, linhasDe, somarPorForma, type Executor } from './conciliacao.fontes';
+import { acharPedidosDoPix, calcularMes, golpesMarcados, lerFontes, lerLojas, lerProva, lerSaidas, lerTrechos, linhasDe, somarPorForma, type Executor, type MesCalculado } from './conciliacao.fontes';
 import { lerHistorico } from './conciliacao.historico';
-import { abrirMes, acoesDe, candidatosACasar, fraseDoFechado, mesPedido, nomeDoMes, oQueFaltaParaFechar, versaoDoMes, type MesLido } from './conciliacao.mes';
+import { abrirMes, acoesDe, candidatosACasar, fraseDoFechado, mesesDoCredito, mesPedido, nomeDoMes, oQueFaltaParaFechar, versaoDoMes, type MesLido } from './conciliacao.mes';
 import type { Lancamento } from './conciliacao.montagem';
 import {
   contaDoMes,
@@ -178,6 +178,7 @@ export class ConciliacaoService {
       const acoes = acoesDe(l, { mesAberto: !m.fechamento, temPergunta: !!pergunta });
       const historico = await lerHistorico(ex, user.tenantId, l, user.colaboradorId);
       const prova = await lerProva(ex, user.tenantId, r, m.calc.dados);
+      const creditos = acoes.casar ? await this.creditosParaCasar(ex, user.tenantId, m.calc, l, hoje) : [];
       return {
         mes,
         mesAberto: !m.fechamento,
@@ -204,7 +205,7 @@ export class ConciliacaoService {
         pergunta,
         contestar: r.extra?.contestarAte && r.extra.devolvidoEm ? { ate: r.extra.contestarAte, texto: prazoParaContestar(r.extra.devolvidoEm), passou: r.extra.contestarAte < hoje } : null,
         acoes,
-        creditos: acoes.casar ? candidatosACasar(m.calc, l, CANDIDATOS).map(creditoDaTela) : [],
+        creditos: creditos.map(creditoDaTela),
         desfazer: m.fechamento ? [] : historico.desfazer,
         desmarcarGolpe: !m.fechamento && historico.desmarcarGolpe,
         aconteceu: historico.aconteceu,
@@ -285,6 +286,12 @@ export class ConciliacaoService {
         })),
       };
     });
+  }
+
+  private async creditosParaCasar(ex: Executor, tenantId: string, calc: MesCalculado, l: Linha, hoje: string): Promise<Lancamento[]> {
+    const contas = [calc];
+    for (const mes of mesesDoCredito(calc.dados.mes, hoje).slice(1)) contas.push(await calcularMes(ex, tenantId, mes, hoje));
+    return candidatosACasar(contas, l, CANDIDATOS);
   }
 
   private faltas(loja: string, trechos: readonly Trecho[], de: string, ate: string) {

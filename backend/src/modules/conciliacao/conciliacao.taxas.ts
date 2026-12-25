@@ -138,7 +138,7 @@ export function faixaDaTaxa(t: LinhaDeTaxa): Faixa {
     case 'falta':
       return { tom: 'info', titulo: 'Falta o dado', texto: `Falta ${t.falta}.` };
     default:
-      return { tom: 'ok', titulo: 'Igual ao combinado', texto: !cob?.prazo || !comb?.prazoDias ? 'A taxa confere.' : !cob.taxa ? 'O prazo confere.' : 'A taxa e o prazo conferem.' };
+      return { tom: 'ok', titulo: 'Igual ao combinado', texto: cob?.prazo == null || comb?.prazoDias == null ? 'A taxa confere.' : cob.taxa === null ? 'O prazo confere.' : 'A taxa e o prazo conferem.' };
   }
 }
 

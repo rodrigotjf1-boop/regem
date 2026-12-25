@@ -254,12 +254,26 @@ export function porQueNaoServe(c: Lancamento, l: Linha, usados: ReadonlySet<stri
   return null;
 }
 
-/** Os créditos que a pessoa pode casar com a linha, os de valor mais perto primeiro. */
-export function candidatosACasar(calc: Pick<MesCalculado, 'brutos' | 'dados'>, l: Linha, limite: number): Lancamento[] {
-  const usados = creditosUsados(calc);
+/** Quantos meses depois do da linha se procura o crédito que atrasou. */
+export const MESES_DE_ATRASO = 2;
+
+/** O mês da linha e os seguintes, até hoje: o dinheiro atrasado costuma cair no mês de depois. */
+export function mesesDoCredito(mes: string, hoje: string): string[] {
+  const out = [mes];
+  for (let m = mesSeguinte(mes); m <= mesDe(hoje) && out.length <= MESES_DE_ATRASO; m = mesSeguinte(m)) out.push(m);
+  return out;
+}
+
+/**
+ * Os créditos que a pessoa pode casar com a linha, os de valor mais perto primeiro. `contas` são as de cada mês de `mesesDoCredito`: o que
+ * já tem dono em qualquer um deles fica de fora, e o de um mês fechado também — a gravação os recusaria.
+ */
+export function candidatosACasar(contas: readonly Pick<MesCalculado, 'brutos' | 'dados' | 'fechados'>[], l: Linha, limite: number): Lancamento[] {
+  const usados = new Set(contas.flatMap((c) => [...creditosUsados(c)]));
+  const fechado = (c: Lancamento) => contas.some((x) => x.fechados.has(mesDe(c.dia)));
   const longe = (c: Lancamento) => Math.abs(c.centavos - esperadoNoExtrato(l));
-  return calc.dados.lancamentos
-    .filter((c) => !porQueNaoServe(c, l, usados))
+  return [...new Map(contas.flatMap((x) => x.dados.lancamentos).map((c) => [c.id, c])).values()]
+    .filter((c) => !fechado(c) && !porQueNaoServe(c, l, usados))
     .sort((a, b) => longe(a) - longe(b) || (a.dia !== b.dia ? (a.dia < b.dia ? -1 : 1) : a.id < b.id ? -1 : 1))
     .slice(0, limite);
 }

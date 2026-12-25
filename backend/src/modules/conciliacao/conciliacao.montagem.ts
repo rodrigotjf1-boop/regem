@@ -510,8 +510,9 @@ export function montar(d: Dados): Montado {
   function semanaSemDado(chave: string, canal: 'ifood' | '99', loja: string | null, segunda: string, centavos: number, pedidos: number): Esperado {
     const domingo = somarDias(segunda, 6);
     const de = canal === 'ifood' ? 'o que o iFood informa de cada repasse' : 'o que a 99 informa do repasse desta semana';
-    const r = novo(chave, canal, loja, canal === 'ifood' ? 'Repasse do iFood' : 'Repasse da 99', `semana de ${periodo(segunda, domingo)} · ${quantos(pedidos, 'pedido', 'pedidos')}`, {
-      pedidos,
+    // A linha que nasce só do crédito não tem pedido nenhum a contar.
+    const r = novo(chave, canal, loja, canal === 'ifood' ? 'Repasse do iFood' : 'Repasse da 99', `semana de ${periodo(segunda, domingo)}${pedidos ? ` · ${quantos(pedidos, 'pedido', 'pedidos')}` : ''}`, {
+      pedidos: pedidos || null,
       de: segunda,
       ate: domingo,
       // O iFood paga a semana de segunda a domingo na quarta seguinte.
