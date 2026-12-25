@@ -340,8 +340,12 @@ descrever('os avisos ao entregador (Postgres)', () => {
       const antes = await pedido({ tel: '21900001111' });
       await q(`update pedido_externo set despachado_em = now() - interval '15 minutes' where id = $1`, [antes]);
       const naoEAVez = await acompanhar();
-      expect(naoEAVez.a).toMatchObject({ esperaAVez: true, contatoDoEntregador: null, chegaPorVoltaDe: null, entregadorAvisado: true });
+      expect(naoEAVez.a).toMatchObject({ esperaAVez: true, avisaNaVez: true, contatoDoEntregador: null, chegaPorVoltaDe: null, entregadorAvisado: true });
       expect(naoEAVez.json).not.toContain('77776666');
+      // ERR-1950: com o app dele fechado, o "está indo até você" não vai sair — o atendente fica sabendo para não prometer.
+      await appHa(carlos, 11);
+      expect((await acompanhar()).a).toMatchObject({ esperaAVez: true, avisaNaVez: false });
+      await appHa(carlos, 0);
       await q(`update pedido_externo set status = 'entregue', entregue_em = now() where id = $1`, [antes]);
       expect((await acompanhar()).a).toMatchObject({ esperaAVez: false, contatoDoEntregador: { nome: 'Carlos Moto', telefone: '(21) 97777-6666' } });
 

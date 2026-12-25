@@ -8,12 +8,16 @@
  * A VEZ DO CLIENTE (pedido do dono, 07/12/2026): com outra entrega do entregador antes desta, o servidor manda `naVez = false`
  * e nada dele (posição, rota, previsão). A página diz só que o pedido está na rua e que o mapa mostra o entregador quando ele
  * estiver vindo até o cliente — nunca as paradas nem quantas entregas há antes.
+ *
+ * SEM O SINAL DO ENTREGADOR (25/12/2026, ERR-1950): o servidor diz se o celular dele está mandando a posição agora (`aoVivo`). Sem
+ * isso — ele não usa o app da loja, ou está sem sinal —, a página não promete o entregador no mapa, nem agora nem depois.
  */
 export type MapaDoRastreio = {
   status: string;
   loja?: { lat: number; lng: number } | null;
   destino?: { lat: number; lng: number } | null;
-  entregador?: { pos: { lat: number; lng: number } | null; nome: string | null } | null;
+  /** `aoVivo` false = o celular dele não está mandando a posição. Ausente (servidor antigo) = como antes. */
+  entregador?: { pos: { lat: number; lng: number } | null; nome: string | null; aoVivo?: boolean } | null;
   /** false = na rua, mas o entregador ainda não vem até este endereço. Ausente (servidor antigo) = como antes. */
   naVez?: boolean;
 };
@@ -21,6 +25,9 @@ export type MapaDoRastreio = {
 /** O texto do pedido na rua esperando a vez do cliente (o mesmo do aviso de "saiu" que o cliente recebeu). */
 export const TEXTO_ESPERANDO_A_VEZ =
   'O entregador já está na rua com o seu pedido. Quando ele estiver vindo até você, o mapa mostra onde ele está.';
+
+/** O mesmo, com o entregador que não está mandando a posição: só o que se sabe. */
+export const TEXTO_ESPERANDO_SEM_SINAL = 'O entregador já está na rua com o seu pedido.';
 
 /** O que está no mapa: só os marcadores que aparecem agora. */
 export function legendaDoMapa(d: MapaDoRastreio): string {
@@ -31,11 +38,12 @@ export function legendaDoMapa(d: MapaDoRastreio): string {
 
 /** O texto embaixo do mapa. */
 export function textoDoMapa(d: MapaDoRastreio): string {
-  if (d.status === 'despachado' && d.naVez === false) return TEXTO_ESPERANDO_A_VEZ;
+  const semSinal = d.entregador?.aoVivo === false;
+  if (d.status === 'despachado' && d.naVez === false) return semSinal ? TEXTO_ESPERANDO_SEM_SINAL : TEXTO_ESPERANDO_A_VEZ;
   if (d.entregador?.pos)
     return `${d.entregador.nome ? `${d.entregador.nome} está` : 'O entregador está'} a caminho — a posição atualiza sozinha.`;
   if (d.status === 'despachado')
-    return d.entregador
+    return d.entregador && !semSinal
       ? 'O entregador já saiu — a posição dele aparece aqui assim que o celular dele mandar o sinal.'
       : 'Seu pedido saiu para entrega e está a caminho.';
   return 'Quando o pedido sair para entrega, você acompanha por aqui.';

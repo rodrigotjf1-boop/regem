@@ -55,7 +55,7 @@ type Dados = {
   numero: number | null;
   status: string;
   statusLabel: string;
-  entregador: { pos: { lat: number; lng: number } | null; nome: string | null } | null;
+  entregador: { pos: { lat: number; lng: number } | null; nome: string | null; aoVivo?: boolean } | null;
   // De onde o pedido sai: o "Ponto da loja no mapa" (07/12/2026). Servidor antigo não manda.
   loja?: { lat: number; lng: number } | null;
   destino: { lat: number; lng: number } | null;

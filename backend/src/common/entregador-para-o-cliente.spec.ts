@@ -86,7 +86,7 @@ describe('o contato do entregador para o cliente (Q6)', () => {
         // o texto da consulta: os pedaços fixos do `sql` do drizzle (os valores ficam de fora)
         const texto = (q?.queryChunks ?? []).map((c: any) => (Array.isArray(c?.value) ? c.value.join('') : '')).join('');
         chamadas.push(texto.includes('entregador_aviso') ? 'aviso' : 'telefone');
-        if (texto.includes('entregador_aviso')) return { rows: [{ id: P2 }] };
+        if (texto.includes('entregador_aviso')) return { rows: [{ id: P1, app: true, avisado: false }, { id: P2, app: false, avisado: true }] };
         return { rows: [{ id: LOJA_B, telefone: '21988887777' }] };
       },
     } as any;
@@ -97,8 +97,8 @@ describe('o contato do entregador para o cliente (Q6)', () => {
       { id: '77777777-7777-4777-8777-777777777777', status: 'despachado', entregadorId: null, entregadorNome: 'Entregador iFood' },
     ]);
     expect(Object.fromEntries(m)).toEqual({
-      [P1]: { contatoDoEntregador: { nome: 'Bruna', telefone: '(21) 98888-7777' }, entregadorAvisado: false },
-      [P2]: { contatoDoEntregador: null, entregadorAvisado: true },
+      [P1]: { contatoDoEntregador: { nome: 'Bruna', telefone: '(21) 98888-7777' }, entregadorAvisado: false, appLigado: true },
+      [P2]: { contatoDoEntregador: null, entregadorAvisado: true, appLigado: false },
     });
     expect(chamadas.sort()).toEqual(['aviso', 'telefone']); // duas consultas para a lista toda
     // nenhum pedido que saiu com o entregador da loja: nenhuma consulta
@@ -108,6 +108,6 @@ describe('o contato do entregador para o cliente (Q6)', () => {
     // o banco caiu: nada, sem rejeitar (o acompanhar segue sem — o atendente não promete)
     const caiu = { execute: async () => Promise.reject(Object.assign(new Error('caiu'), { code: '57P01' })) } as any;
     const sem = await entregadorParaOAcompanhar(caiu, T, [{ id: P1, status: 'despachado', entregadorId: LOJA_B, entregadorNome: 'Bruna' }]);
-    expect(sem.get(P1)).toEqual({ contatoDoEntregador: null, entregadorAvisado: false });
+    expect(sem.get(P1)).toEqual({ contatoDoEntregador: null, entregadorAvisado: false, appLigado: false });
   });
 });
