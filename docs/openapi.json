@@ -32710,6 +32710,62 @@
         ]
       }
     },
+    "/api/v1/cardapio-papel": {
+      "get": {
+        "operationId": "CardapioPapelController_situacao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CardapioPapel"
+        ]
+      }
+    },
+    "/api/v1/cardapio-papel/opcoes": {
+      "get": {
+        "operationId": "CardapioPapelController_opcoes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CardapioPapel"
+        ]
+      }
+    },
+    "/api/v1/cardapio-papel/folha": {
+      "post": {
+        "operationId": "CardapioPapelController_folha",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CardapioPapel"
+        ]
+      }
+    },
+    "/api/v1/cardapio-papel/dispensar": {
+      "post": {
+        "operationId": "CardapioPapelController_dispensar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CardapioPapel"
+        ]
+      }
+    },
     "/api/v1/admissoes/previa": {
       "post": {
         "operationId": "AdmissaoController_previa",

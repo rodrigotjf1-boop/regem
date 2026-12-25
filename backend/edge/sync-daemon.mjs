@@ -4399,6 +4399,9 @@ const SO_NUVEM = new Set([
   // Só a nuvem grava e lê (VD-8): no servidor da loja a tela diz que precisa de internet.
   'vencimento_papel',
   'vencimento_evento',
+  // O cardápio de papel (mig 616): cada folha que a loja baixou, com os preços que ela escreveu. Só a nuvem grava e lê: no
+  // servidor da loja a tela aponta o endereço da nuvem.
+  'cardapio_papel',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que
