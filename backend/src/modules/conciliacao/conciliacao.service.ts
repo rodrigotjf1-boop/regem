@@ -7,7 +7,7 @@ import { ROTULO_DO_GRUPO, type GrupoDaForma } from '../delivery/acerto-entregado
 import { escopoDe, exigirDisponivel, exigirPresidente, naoAchei, noRetrato, recusa, type Escopo } from './conciliacao.comum';
 import { acharPedidosDoPix, calcularMes, golpesMarcados, lerFontes, lerLojas, lerProva, lerSaidas, lerTrechos, linhasDe, somarPorForma, type Executor, type MesCalculado } from './conciliacao.fontes';
 import { lerHistorico } from './conciliacao.historico';
-import { abrirMes, acoesDe, candidatosACasar, fraseDoFechado, mesesDoCredito, mesPedido, nomeDoMes, oQueFaltaParaFechar, versaoDoMes, type MesLido } from './conciliacao.mes';
+import { abrirMes, acoesDe, candidatosACasar, fraseDaReabertura, fraseDoFechado, mesesDoCredito, mesPedido, nomeDoMes, oQueFaltaParaFechar, versaoDoMes, type MesLido } from './conciliacao.mes';
 import type { Lancamento } from './conciliacao.montagem';
 import {
   contaDoMes,
@@ -232,7 +232,8 @@ export class ConciliacaoService {
       );
       const saque = linhasDe(await ex.execute(sql`select min(saque_em)::text as dia from repasse_99_semana where tenant_id = ${tenantId}`))[0]?.dia as string | null;
       const primeiro = [...[...trechos.values()].flatMap((ts) => ts.map((t) => mesDe(t.de))), ...fechamentos.map((f) => f.mes as string), ...(saque ? [mesDe(saque)] : []), mesDe(hoje)].sort()[0];
-      const quem = (id: unknown, nome: unknown) => (id === user.colaboradorId ? 'você' : String(nome ?? '').trim() || 'o presidente');
+      const quem = (id: unknown, nome: unknown) => ({ porId: (id as string) ?? null, por: String(nome ?? '').trim() || null });
+      const dia = (instante: unknown) => dataNoFuso(new Date(instante as string));
 
       const pedidos: string[] = [];
       for (let mes = mesDe(hoje); mes >= primeiro && pedidos.length < MESES_NA_LISTA; mes = mesAnterior(mes)) pedidos.push(mes);
@@ -242,24 +243,28 @@ export class ConciliacaoService {
         // Do mês em curso só se cobra o extrato até ontem: o de hoje ainda não existe.
         const ate = ultimoDiaDoMes(mes) < hoje ? ultimoDiaDoMes(mes) : somarDias(hoje, -1);
         const faltam = deUmaVez || ate < primeiroDiaDoMes(mes) ? [] : lojas.filter((l) => l.ativa && trechos.has(l.id)).flatMap((l) => this.faltas(l.nome, trechos.get(l.id)!, primeiroDiaDoMes(mes), ate));
+        const conta = deUmaVez ? { recebiveis: Number(deUmaVez.recebiveis), deviaCentavos: Number(deUmaVez.devia_centavos), caiuCentavos: Number(deUmaVez.caiu_centavos), ajustes: Number(deUmaVez.ajustes) } : null;
         return {
           mes,
           nome: nomeDoMes(mes),
           situacao: deUmaVez ? ('fechado' as const) : ('aberto' as const),
           faltaExtrato: faltam,
-          fechamento: deUmaVez
-            ? {
-                em: new Date(deUmaVez.fechado_em).toISOString(),
-                por: quem(deUmaVez.fechado_por, deUmaVez.fechado_por_nome),
-                recebiveis: Number(deUmaVez.recebiveis),
-                deviaCentavos: Number(deUmaVez.devia_centavos),
-                caiuCentavos: Number(deUmaVez.caiu_centavos),
-                ajustes: Number(deUmaVez.ajustes),
-              }
-            : null,
+          fechamento: conta && {
+            em: new Date(deUmaVez.fechado_em).toISOString(),
+            ...conta,
+            texto: fraseDoFechado({ ...conta, ...quem(deUmaVez.fechado_por, deUmaVez.fechado_por_nome) }, dia(deUmaVez.fechado_em), user.colaboradorId),
+          },
           reaberturas: vezes
             .filter((f) => f.reaberto_em)
-            .map((f) => ({ fechadoEm: new Date(f.fechado_em).toISOString(), em: new Date(f.reaberto_em).toISOString(), por: quem(f.reaberto_por, f.reaberto_por_nome), motivo: String(f.reaberto_motivo ?? '') })),
+            .map((f) => {
+              const motivo = String(f.reaberto_motivo ?? '');
+              return {
+                fechadoEm: new Date(f.fechado_em).toISOString(),
+                em: new Date(f.reaberto_em).toISOString(),
+                motivo,
+                texto: fraseDaReabertura({ ...quem(f.reaberto_por, f.reaberto_por_nome), motivo }, dia(f.reaberto_em), user.colaboradorId),
+              };
+            }),
         };
       });
       return { hoje, meses };
@@ -300,8 +305,8 @@ export class ConciliacaoService {
 
   private fechamentoDaTela(m: MesLido, user: AuthUser) {
     const f = m.fechamento!;
-    const { taxas: _taxas, porId, ...resto } = f;
-    return { ...resto, por: porId === user.colaboradorId ? 'você' : (f.por ?? 'o presidente'), texto: fraseDoFechado(f, dataNoFuso(new Date(f.em)), user.colaboradorId) };
+    const { taxas: _taxas, porId: _porId, por: _por, ...resto } = f;
+    return { ...resto, texto: fraseDoFechado(f, dataNoFuso(new Date(f.em)), user.colaboradorId) };
   }
 
   private mudancasDaTela(m: MesLido, escopo: Escopo) {

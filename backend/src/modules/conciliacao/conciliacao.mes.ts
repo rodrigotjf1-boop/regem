@@ -148,16 +148,21 @@ export function oQueFaltaParaFechar(mes: string, hoje: string, linhas: readonly 
   return out;
 }
 
-const EH_MESMA_PESSOA = (f: Pick<FechamentoDoMes, 'porId'>, leitor: string) => !!f.porId && f.porId === leitor;
+/** Quem fez, no meio da frase: "por você", "por Paula" ou, sem o nome, "pelo presidente". */
+const porQuem = (q: { porId: string | null; por: string | null }, leitor: string): string => (q.porId && q.porId === leitor ? 'por você' : q.por ? `por ${q.por}` : 'pelo presidente');
 
 /** A frase do mês fechado, como no protótipo. `dia` é o dia do fechamento na operação. */
-export function fraseDoFechado(f: FechamentoDoMes, dia: string, leitor: string): string {
+export function fraseDoFechado(f: Pick<FechamentoDoMes, 'recebiveis' | 'deviaCentavos' | 'caiuCentavos' | 'ajustes' | 'porId' | 'por'>, dia: string, leitor: string): string {
   const dif = f.caiuCentavos - f.deviaCentavos;
-  const quem = EH_MESMA_PESSOA(f, leitor) ? 'você' : (f.por ?? 'o presidente');
   const conta = `${quantos(f.recebiveis, 'recebível', 'recebíveis')}, ${reais(f.deviaCentavos)} deviam cair e ${reais(f.caiuCentavos)} caíram.`;
-  const aceitos = f.ajustes ? ` A diferença de ${reais(dif)} tem ${quantos(f.ajustes, 'ajuste aceito', 'ajustes aceitos')}.` : dif ? ` A diferença é de ${reais(dif)}, com a explicação de cada parte.` : ' Bateu.';
-  return `Fechado por ${quem}, ${diaEscrito(dia)}, com o PIN: ${conta}${aceitos}`;
+  const aceitos = f.ajustes ? quantos(f.ajustes, 'ajuste aceito', 'ajustes aceitos') : null;
+  const fim = !dif ? `Bateu${aceitos ? `, com ${aceitos}` : ''}.` : aceitos ? `A diferença de ${reais(dif)} tem ${aceitos}.` : `A diferença é de ${reais(dif)}, com a explicação de cada parte.`;
+  return `Fechado ${porQuem(f, leitor)}, ${diaEscrito(dia)}, com o PIN: ${conta} ${fim}`;
 }
+
+/** A frase de cada vez que o mês foi reaberto. */
+export const fraseDaReabertura = (r: { porId: string | null; por: string | null; motivo: string }, dia: string, leitor: string): string =>
+  `Reaberto ${porQuem(r, leitor)}, ${diaEscrito(dia)}, com o PIN: "${r.motivo}".`;
 
 // ── o que dá para fazer com cada linha ──────────────────────────────────────────────────────────────────────────────────────────
 

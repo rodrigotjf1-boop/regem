@@ -236,6 +236,9 @@ describe('o que a pessoa aceita', () => {
     expect(pedeAPessoa(avaliar(r, [], CONTEXTO))).toBe(true);
     const ciente = avaliar({ ...r, marcas: [{ tipo: 'ciente_prazo', em: '2026-12-23', por: null }] }, [], CONTEXTO);
     expect([ciente.situacao, pedeAPessoa(ciente)]).toEqual(['acima', false]);
+    // Ela disse que sabia dos 19 dias. Outro lote que leve 25 é outro atraso, e volta a pedir.
+    const comDias = (real: number) => pedeAPessoa(avaliar({ ...r, prazo: { combinado: 15, real, passou: true }, marcas: [{ tipo: 'ciente_prazo', em: '2026-12-23', por: null, dados: { dias: 19 } }] }, [], CONTEXTO));
+    expect([19, 25].map(comDias)).toEqual([false, true]);
     // A taxa acima não some com o "ciente": é dinheiro.
     const taxa = CASOS.find((c) => c.id === 'maqcr')!.r;
     expect(pedeAPessoa(avaliar({ ...taxa, marcas: [{ tipo: 'ciente_prazo', em: '2026-12-23', por: null }] }, [], CONTEXTO))).toBe(true);
@@ -298,6 +301,10 @@ describe('os meses do banco', () => {
     // A caminho em dezembro e em janeiro, os dois fechados: segue para fevereiro.
     const dois = new Map([['2026-12', new Map([item(l)])], ['2027-01', new Map([item(l)])]]);
     expect(mesEmQueAparece(l, dois)).toBe('2027-02');
+    // Janeiro fechou antes de dezembro, sem ela: fica em dezembro enquanto ele está aberto, e fechado ele pula janeiro, que não recebe nada.
+    const janeiroSemEla: [string, Map<string, ItemDoFechado>] = ['2027-01', new Map()];
+    expect(mesEmQueAparece(l, new Map([janeiroSemEla]))).toBe('2026-12');
+    expect(mesEmQueAparece(l, new Map([janeiroSemEla, ['2026-12', new Map([item(l)])]]))).toBe('2027-02');
     // As sangrias sem depósito não passam de mês.
     const dep = avaliar({ ...CASOS.find((c) => c.id === 'dep')!.r, caiu: [] }, [], CONTEXTO);
     expect(mesEmQueAparece(dep, new Map([['2026-12', new Map([item(dep)])]]))).toBe('2026-12');

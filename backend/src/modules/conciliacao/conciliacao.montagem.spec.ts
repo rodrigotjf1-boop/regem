@@ -1,59 +1,9 @@
-import { avaliar, contaDoMes, type AjusteDePe, type Contexto, type Linha, type MarcaDaPessoa, type TaxaCombinada } from './conciliacao.regras';
-import { conferirTaxa, diaDeBanco, montar, semDono, semVenda, type Dados, type Informado, type Lancamento, type Linha99, type Semana99 } from './conciliacao.montagem';
+import { avaliar, contaDoMes, type AjusteDePe, type Linha, type MarcaDaPessoa } from './conciliacao.regras';
+import { conferirTaxa, diaDeBanco, montar, semDono, semVenda, type Dados, type Informado, type Lancamento } from './conciliacao.montagem';
+import { CENTRO, NORTE, combinada, credito, dados, informado, linha99, linhas, semana99 } from './conciliacao.teste-spec';
 
 // Dos dados crus aos recebíveis. Tudo inventado; dezembro de 2026, com "hoje" na quarta, 23/12, e o extrato até 22/12.
 
-const CENTRO = 'aaaaaaaa-0000-4000-8000-000000000001';
-const NORTE = 'aaaaaaaa-0000-4000-8000-000000000002';
-const CTX: Contexto = { diasDeEspera: 5, trechos: () => [{ de: '2026-11-01', ate: '2026-12-22' }] };
-
-const dados = (x: Partial<Dados> = {}): Dados => ({
-  hoje: '2026-12-23',
-  mes: '2026-12',
-  lojas: [
-    { id: CENTRO, nome: 'Loja Centro', ativa: true },
-    { id: NORTE, nome: 'Loja Norte', ativa: true },
-  ],
-  ctx: CTX,
-  lancamentos: [],
-  vendasPorForma: [],
-  vendasPorCanal: [],
-  semanas99: [],
-  comissao99: new Map(),
-  pixDoCardapio: [],
-  sangrias: [],
-  informados: [],
-  taxas: [],
-  casamentos: [],
-  ajustes: new Map(),
-  marcas: new Map(),
-  usadosEmOutroMes: new Set(),
-  ...x,
-});
-
-let n = 0;
-const credito = (dia: string, centavos: number, x: Partial<Lancamento> = {}): Lancamento => ({
-  id: `c${++n}`, unidadeId: CENTRO, conta: '4821', dia, centavos, descricao: 'CRED', fonte: 'banco', situacao: 'so_no_banco', tipo: null, ...x,
-});
-const zero: Linha99['partes'] = {
-  vendas: 0, entrega_cliente: 0, gorjeta: 0, promocao_loja: 0, promocao_99: 0, entrega_gratis_loja: 0, entrega_gratis_99: 0, comissao: 0, logistica: 0, taxa_pagamento: 0, pedido_minimo: 0,
-};
-const linha99 = (partes: Partial<Linha99['partes']>, x: Partial<Linha99> = {}): Linha99 => ({
-  tipo: 1, entrega: 2, taxaComissao: null, comissaoBase: 0, comissaoSubsidio: 0, pedido: null, dia: '2026-12-08', vale: true,
-  repasse: Object.values(partes).reduce((s, v) => s + v, 0), partes: { ...zero, ...partes }, ...x,
-});
-const semana99 = (valorCentavos: number, linhas: Linha99[], x: Partial<Semana99> = {}): Semana99 => ({
-  id: 'sem1', unidadeId: CENTRO, saqueEm: '2026-12-16', de: '2026-12-07', ate: '2026-12-13', valorCentavos, cercCentavos: 0, lancamentoId: null, lidoEm: null, pedidos: 31, linhas, ...x,
-});
-const informado = (x: Partial<Informado>): Informado => ({
-  id: `i${++n}`, unidadeId: CENTRO, canal: 'maq', modalidade: 'credito', quemCobra: null, de: null, ate: null, previsto: null, pedidos: null, brutoCentavos: 0, valorCentavos: 0,
-  retidoCentavos: 0, retidoMotivo: null, taxaCentesimos: null, partes: [], origem: 'arquivo', arquivo: 'relatorio.csv', lidoEm: null, itens: [], ...x,
-});
-const combinada = (forma: TaxaCombinada['forma'], centesimos: number, prazoDias: number, x: Partial<TaxaCombinada> = {}): TaxaCombinada => ({
-  id: `t${++n}`, unidadeId: CENTRO, forma, quemCobra: 'Operadora de vale A', centesimos, prazoDias, valeDesde: '2026-08-01', temContrato: false, ...x,
-});
-
-const linhas = (d: Dados): Linha[] => montar(d).recebiveis.map((r) => avaliar(r, d.ajustes.get(r.chave) ?? [], d.ctx));
 const uma = (d: Dados): Linha => {
   const ls = linhas(d);
   expect(ls).toHaveLength(1);
@@ -119,7 +69,11 @@ describe('o repasse da 99, pela fatura de cada pedido', () => {
     expect(uma(dados({ semanas99: [semana99(162_646, [venda], { lancamentoId: c.id })], lancamentos: [c] })).situacao).toBe('bateu');
     const sem = uma(dados({ vendasPorCanal: [{ unidadeId: CENTRO, dia: '2026-12-08', plataforma: '99food', centavos: 194_000, pedidos: 31, onlineCentavos: 0, onlinePedidos: 0 }] }));
     expect(sem).toMatchObject({ situacao: 'faltadado', deviaCentavos: null, conta: false });
-    expect(sem.recebivel).toMatchObject({ vendCentavos: 194_000, partes: [] });
+    expect(sem.recebivel).toMatchObject({ vendCentavos: 194_000, partes: [], detalhe: 'semana de 07 a 13/12 · 31 pedidos' });
+    // Só o crédito, sem venda conhecida na semana: a linha aparece, e não inventa "0 pedidos".
+    const soCredito = uma(dados({ lancamentos: [credito('2026-12-16', 90_000, { fonte: '99' })] }));
+    expect(soCredito).toMatchObject({ situacao: 'faltadado', deviaCentavos: null, caiuCentavos: 90_000 });
+    expect(soCredito.recebivel).toMatchObject({ canal: '99', pedidos: null, detalhe: 'semana de 07 a 13/12' });
   });
 });
 

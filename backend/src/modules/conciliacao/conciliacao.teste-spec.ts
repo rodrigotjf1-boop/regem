@@ -1,4 +1,6 @@
-import type { Caiu, Canal, Contexto, Debito, Parte, ParteDoMes, Recebivel, Situacao } from './conciliacao.regras';
+import type { MesCalculado } from './conciliacao.fontes';
+import { montar, type Dados, type Informado, type Lancamento, type Linha99, type Semana99 } from './conciliacao.montagem';
+import { avaliar, mesEmQueAparece, type Caiu, type Canal, type Contexto, type Debito, type Linha, type Parte, type ParteDoMes, type Recebivel, type Situacao, type TaxaCombinada } from './conciliacao.regras';
 
 // OS 16 RECEBÍVEIS DO PROTÓTIPO (`mockups/regem-conciliacao.html`, dezembro de 2026; tudo inventado) como tabela de casos: o que
 // entra e o que tem de sair, em centavos. Usado pelas specs das regras; não é código da API.
@@ -119,3 +121,70 @@ export const DEZEMBRO_SEM_O_IFOOD: typeof DEZEMBRO = {
 
 export const semOIfood = (r: Recebivel): Recebivel =>
   r.canal === 'ifood' ? { ...r, partes: [], debitos: [], falta: 'o que o iFood informa de cada repasse' } : r;
+
+// ── os dados crus, para as specs da montagem, do mês e das taxas: "hoje" é a quarta, 23/12, e o extrato vai até 22/12 ──
+
+export const CTX: Contexto = { diasDeEspera: 5, trechos: () => [{ de: '2026-11-01', ate: '2026-12-22' }] };
+
+export const dados = (x: Partial<Dados> = {}): Dados => ({
+  hoje: '2026-12-23',
+  mes: '2026-12',
+  lojas: [
+    { id: CENTRO, nome: 'Loja Centro', ativa: true },
+    { id: NORTE, nome: 'Loja Norte', ativa: true },
+  ],
+  ctx: CTX,
+  lancamentos: [],
+  vendasPorForma: [],
+  vendasPorCanal: [],
+  semanas99: [],
+  comissao99: new Map(),
+  pixDoCardapio: [],
+  sangrias: [],
+  informados: [],
+  taxas: [],
+  casamentos: [],
+  ajustes: new Map(),
+  marcas: new Map(),
+  usadosEmOutroMes: new Set(),
+  ...x,
+});
+
+export const credito = (dia: string, centavos: number, x: Partial<Lancamento> = {}): Lancamento => ({
+  id: `c${++n}`, unidadeId: CENTRO, conta: '4821', dia, centavos, descricao: 'CRED', fonte: 'banco', situacao: 'so_no_banco', tipo: null, ...x,
+});
+const zero: Linha99['partes'] = {
+  vendas: 0, entrega_cliente: 0, gorjeta: 0, promocao_loja: 0, promocao_99: 0, entrega_gratis_loja: 0, entrega_gratis_99: 0, comissao: 0, logistica: 0, taxa_pagamento: 0, pedido_minimo: 0,
+};
+export const linha99 = (partes: Partial<Linha99['partes']>, x: Partial<Linha99> = {}): Linha99 => ({
+  tipo: 1, entrega: 2, taxaComissao: null, comissaoBase: 0, comissaoSubsidio: 0, pedido: null, dia: '2026-12-08', vale: true,
+  repasse: Object.values(partes).reduce((s, v) => s + v, 0), partes: { ...zero, ...partes }, ...x,
+});
+export const semana99 = (valorCentavos: number, linhas: Linha99[], x: Partial<Semana99> = {}): Semana99 => ({
+  id: 'sem1', unidadeId: CENTRO, saqueEm: '2026-12-16', de: '2026-12-07', ate: '2026-12-13', valorCentavos, cercCentavos: 0, lancamentoId: null, lidoEm: null, pedidos: 31, linhas, ...x,
+});
+export const informado = (x: Partial<Informado>): Informado => ({
+  id: `i${++n}`, unidadeId: CENTRO, canal: 'maq', modalidade: 'credito', quemCobra: null, de: null, ate: null, previsto: null, pedidos: null, brutoCentavos: 0, valorCentavos: 0,
+  retidoCentavos: 0, retidoMotivo: null, taxaCentesimos: null, partes: [], origem: 'arquivo', arquivo: 'relatorio.csv', lidoEm: null, itens: [], ...x,
+});
+export const combinada = (forma: TaxaCombinada['forma'], centesimos: number, prazoDias: number, x: Partial<TaxaCombinada> = {}): TaxaCombinada => ({
+  id: `t${++n}`, unidadeId: CENTRO, forma, quemCobra: 'Operadora de vale A', centesimos, prazoDias, valeDesde: '2026-08-01', temContrato: false, ...x,
+});
+
+export const linhas = (d: Dados): Linha[] => montar(d).recebiveis.map((r) => avaliar(r, d.ajustes.get(r.chave) ?? [], d.ctx));
+
+/** O mês como `calcularMes` o devolve, sem o banco. */
+export function calculado(x: Partial<Dados> = {}, o: Partial<Pick<MesCalculado, 'margem' | 'fechados'>> = {}): MesCalculado {
+  const d = dados(x);
+  const fechados: MesCalculado['fechados'] = o.fechados ?? new Map();
+  const { recebiveis, livres } = montar(d);
+  return {
+    dados: d,
+    livres,
+    fechados,
+    trechos: new Map(),
+    margem: o.margem ?? new Map(),
+    brutos: new Map(recebiveis.map((r) => [r.chave, r])),
+    linhas: linhas(d).filter((l) => mesEmQueAparece(l, fechados) === d.mes),
+  };
+}

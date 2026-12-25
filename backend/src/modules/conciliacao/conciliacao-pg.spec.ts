@@ -920,6 +920,7 @@ descrever('a conciliação contra o Postgres', () => {
       expect([m.versao, m.conta, m.canais, m.lista]).toEqual([guardado.versao, guardado.conta, guardado.canais, guardado.lista]);
       expect(m.fechamento).toMatchObject({ recebiveis: guardado.conta.recebiveis, extratoAte: '2026-12-22', texto: expect.stringMatching(/^Fechado por (você|Paula), .*, com o PIN: /) });
       expect(await taxasDeNovembro()).toEqual(taxasGuardadas);
+      expect((await leituras.meses(c.paulo)).meses.find((x) => x.mes === mes)).toMatchObject({ situacao: 'fechado', faltaExtrato: [], fechamento: { texto: m.fechamento!.texto }, reaberturas: [] });
       guardado = m;
     });
 
@@ -1003,7 +1004,7 @@ descrever('a conciliação contra o Postgres', () => {
       expect([da99.linha.situacao, da99.acoes.casar, da99.creditos[0].centavos]).toEqual(['naocaiu', true, 90_000]);
       await expect(decisoes.fechar(c.paulo, mes, { versao: m.versao, pin: PIN })).rejects.toMatchObject(codigo('AINDA_NAO_FECHA'));
       const { meses } = await leituras.meses(c.paulo);
-      expect(meses.find((x) => x.mes === mes)).toMatchObject({ situacao: 'aberto', fechamento: null, reaberturas: [{ motivo, por: expect.stringMatching(/^(você|Paula)$/) }] });
+      expect(meses.find((x) => x.mes === mes)).toMatchObject({ situacao: 'aberto', fechamento: null, reaberturas: [{ motivo, texto: expect.stringMatching(/^Reaberto por (você|Paula), .+, com o PIN: "O banco corrigiu o extrato"\.$/) }] });
     });
   });
 
