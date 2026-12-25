@@ -44,11 +44,6 @@ de cada roteiro. Sai com código 1 se algo falhou. O detalhe fica em `roteiros/u
 `roteiros/fotos/` (os dois fora do git).
 
 - Sem o Chrome: usa o Edge. Outro navegador: `ROTEIRO_CHROME=<caminho do executável>`.
-- Roteiro que abre como presidente e responde a lista de lojas (`/unidades`): `comALojaEscolhida(ctx)`, de `comum.mjs`, logo
-  depois do `newContext`. No primeiro acesso sem loja escolhida, o app grava a matriz e recarrega a página uma vez, e o toque
-  dado antes disso se perde — na máquina do GitHub, mais lenta, isso aparece.
-- Contra um app que já está no ar: `npm run roteiros -- --base=http://localhost:3000` (não sobe outro,
-  e a política da nuvem não vale).
 - Contra um app que já está no ar: `npm run roteiros -- --base=http://localhost:3000` (não sobe outro,
   e a política da nuvem não vale).
 - Roteiro que abre como presidente e responde a lista de lojas (`/unidades`): `comALojaEscolhida(ctx)`, de `comum.mjs`, logo
