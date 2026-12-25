@@ -219,6 +219,35 @@ export async function acertarOSaldo(q: Consulta, tenantId: string, lojaId: strin
   );
 }
 
+/** Os outros quatro pedidos da tela do protótipo: um atrasado, um a caminho, um que veio com falta e um que veio certo. */
+export async function semearOsOutrosPedidos(q: Consulta, tenantId: string, p: LojaDoPrototipo): Promise<void> {
+  const daqui = { tenant_id: tenantId, unidade_id: p.centro };
+  const novo = (nome: string) => inserir(q, 'item_estoque', { ...daqui, nome, unidade_medida: 'unidade' });
+  const [caixa, saco] = [await novo('Caixa de hambúrguer'), await novo('Saco de papel')];
+  type Leva = [item: string, pediu: number, custo: number, veio?: number];
+  const pedidos: { nome: string; de: ChaveFornecedor; enviado: string; por: string; dia: string; chegou?: string; leva: Leva[] }[] = [
+    { nome: 'Embalagens de janeiro', de: 'claro', enviado: '2027-01-07T16:20', por: 'email', dia: '2027-01-11', leva: [[caixa, 200, 1.32], [saco, 150, 1.48]] },
+    { nome: 'Carne para sexta', de: 'serra', enviado: '2027-01-11T10:05', por: 'whatsapp', dia: '2027-01-15', leva: [[p.item.blend, 40, 33.7], [p.item.frango, 30, 21.5]] },
+    {
+      nome: 'Verdura de segunda', de: 'horti', enviado: '2027-01-08T15:10', por: 'whatsapp', dia: '2027-01-11', chegou: '2027-01-11T09:35',
+      leva: [[p.item.tomate, 60, 8, 48], [p.item.alface, 36, 2.5, 36], [p.item.cebola, 20, 4.2, 20]],
+    },
+    {
+      nome: 'Queijo da semana', de: 'mesa', enviado: '2027-01-06T11:02', por: 'email', dia: '2027-01-07', chegou: '2027-01-07T10:00',
+      leva: [[p.item.mucarela, 32, 39.9, 32], [p.item.cheddar, 20, 37, 20]],
+    },
+  ];
+  for (const x of pedidos) {
+    const lista = await inserir(q, 'compra_lista', {
+      ...daqui, nome: x.nome, fornecedor_id: p.fornecedor[x.de], data_recebimento: x.dia, status: x.chegou ? 'recebida' : 'aberta',
+      recebida_em: x.chegou ? `${x.chegou}:00-03:00` : null, enviado_em: `${x.enviado}:00-03:00`, enviado_canal: x.por, created_at: `${x.enviado}:00-03:00`,
+    });
+    await inserirVarias(q, 'compra_item', x.leva.map(([item, pediu, custo, veio]) => ({
+      id: randomUUID(), tenant_id: tenantId, lista_id: lista, item_id: item, quantidade: pediu, custo_unitario: custo, qtd_recebida: veio ?? null, divergencia: (veio ?? pediu) < pediu ? 'parcial' : 'ok',
+    })));
+  }
+}
+
 /** O jogo de domingo e os dois que já passaram, na base de eventos (que é de todas as empresas). */
 export async function semearOsJogos(q: Consulta): Promise<void> {
   await apagarOsJogos(q);

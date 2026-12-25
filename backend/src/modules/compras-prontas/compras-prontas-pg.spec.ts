@@ -2,14 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { sql, type SQL } from 'drizzle-orm';
 import type { Pool } from 'pg';
 import type { AuthUser } from '../../auth/auth-user';
+import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ComprasService } from '../compras/compras.service';
+import { FornecedorService } from '../fornecedor/fornecedor.service';
+import { ModuloService } from '../modulo/modulo.service';
 import { somarDias } from '../perfil-cliente/calendario-regra';
 import { ComprasAjustesService, DE_FABRICA } from './compras-ajustes.service';
 import type { Loja } from './compras-prontas.comum';
 import {
-  abrirABancada, acertarOSaldo, aoMeioDia, apagarOsJogos, inserir, inserirVarias, linhaDoMovimento, receberNota, semearALojaDoPrototipo, semearOsJogos, type Bancada,
-  type LojaDoPrototipo, type Movimento,
+  abrirABancada, acertarOSaldo, aoMeioDia, apagarOsJogos, inserir, inserirVarias, linhaDoMovimento, receberNota, semearALojaDoPrototipo, semearOsJogos,
+  semearOsOutrosPedidos, type Bancada, type LojaDoPrototipo, type Movimento,
 } from './compras-prontas.semente.teste-spec';
 import { AGORA, DO_PEDIDO, FORNECEDORES, HOJE, INSUMOS, insumo, JOGO, type ChaveFornecedor } from './compras-prontas.teste-spec';
 import { diasParaLer, lerUso, sqlDasSaidas } from './consumo-do-insumo.leitura';
@@ -25,7 +28,9 @@ import { lerNotas, sqlDasNotas } from './precos-do-insumo.leitura';
 // COMPRAS E FORNECEDORES (F1) contra Postgres de verdade (mig 623, só nuvem). A loja do protótipo entra no banco com as vendas dia a dia e
 // as notas, e os pedidos prontos saem iguais aos desenhados. Depois: uma loja e uma empresa não alcançam a outra; a venda cancelada não é
 // consumo; o que a pessoa mudou não é refeito; duas contas ao mesmo tempo dão uma; o pedido que vira pedido de sempre; os ajustes; a
-// rotina; desligada, nada muda; e a prova do plano numa loja grande (V166). Tudo inventado.
+// rotina; desligada, nada muda; e a prova do plano numa loja grande (V166). Daqui saem também as respostas que o roteiro de tela usa.
+// Tudo inventado.
+const doRoteiro = respostasDoRoteiro('pedidos-prontos-respostas.json');
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('compras-prontas-pg.spec: sem TEST_PG_URL — PULADO');
@@ -638,7 +643,11 @@ descrever('compras e fornecedores (Postgres)', () => {
 
   it('desligada (sem COMPRAS_PRONTAS), nenhuma porta responde e a rotina nem olha o banco', async () => {
     const g = await pronto('litoral');
+    // O menu pergunta junto com os módulos: é o que põe Configurações › Compras na lista.
+    const noMenu = async () => (await new ModuloService(db, new AuditoriaService(db)).meus(renata)).compras_prontas;
+    expect(await noMenu()).toBe(true);
     delete process.env.COMPRAS_PRONTAS;
+    expect(await noMenu()).toBe(false);
     expect(pedidos.disponivel()).toEqual({ ligado: false });
     for (const tentar of [
       () => pedidos.listar(renata, p.centro), () => pedidos.refazer(renata, p.centro), () => pedidos.ver(renata, p.centro, g.id),
@@ -657,6 +666,79 @@ descrever('compras e fornecedores (Postgres)', () => {
     } finally {
       delete process.env.EDGE_MODE;
     }
+  });
+
+  // ─── O roteiro de tela ───────────────────────────────────────────────────
+
+  it('as respostas de verdade que o roteiro de tela usa no lugar do servidor', async () => {
+    const recusado = (feito: Promise<unknown>) =>
+      feito.then(() => Promise.reject(new Error('não recusou')), (e: any) => ({ status: e.getStatus(), ...e.getResponse() }));
+    const tudo = { inicio: null, fim: null };
+    await semearOsOutrosPedidos(q, T, p);
+
+    // Terça, às 7h: os três prontos e os outros quatro pedidos do protótipo.
+    const lista = await pedidos.listar(renata, p.centro, AGORA);
+    const [litoral, horti, mesa] = lista.pedidos.map((x) => x.id);
+    const ver = (id: string, minuto = 0, quem = renata) => pedidos.ver(quem, p.centro, id, depois(minuto));
+    const mudar = (id: string, versao: number, embalagens: Record<string, number>, minuto: number, quem = renata) =>
+      pedidos.mudarQuantidades(quem, p.centro, id, { versao, itens: Object.entries(embalagens).map(([chave, n]) => ({ itemId: p.item[chave], embalagens: n })) }, depois(minuto));
+    doRoteiro('lista', lista);
+    doRoteiro('lista · gerente', await pedidos.listar(bruna, p.centro, AGORA));
+    doRoteiro('lista · todas as lojas', await pedidos.listar(renata, null, AGORA));
+    doRoteiro('lista · primeira vez', await pedidos.listar(vera, null, AGORA));
+    doRoteiro('listas', await compras.listListas(T, p.centro, tudo, true));
+    doRoteiro('listas · gerente', await compras.listListas(T, p.centro, tudo, false));
+    doRoteiro('pedido · litoral', await ver(litoral));
+    doRoteiro('pedido · litoral · gerente', await ver(litoral, 0, bruna));
+    doRoteiro('pedido · horti', await ver(horti));
+    doRoteiro('pedido · mesa', await ver(mesa));
+
+    // A conta que não saiu, e a de novo.
+    jest.spyOn((conta as any).log, 'error').mockImplementation(() => undefined);
+    const queda = jest.spyOn(conta, 'refazer').mockRejectedValue(new Error('queda'));
+    doRoteiro('lista · a conta falhou', await pedidos.listar(renata, p.centro, depois(31)));
+    queda.mockRestore();
+    doRoteiro('lista · refeita', await pedidos.refazer(renata, p.centro, depois(32)));
+
+    // Produto com duas marcas, e nenhuma compra que diga qual.
+    await mudarColuna('item_estoque', 'id', p.item.refri, 'marcas', JSON.stringify(['Azul', 'Verde']));
+    doRoteiro('pedido · com marcas', await ver(litoral));
+    doRoteiro('recusa · marca', await recusado(pedidos.abrir(renata, p.centro, litoral, { versao: 1 }, AGORA)));
+    await desfazer.pop()!();
+
+    // Renata muda e volta atrás; Bruna muda, e a tela de Renata ficou velha.
+    doRoteiro('pedido · mudado', await mudar(litoral, 1, { refri: 30 }, 33));
+    doRoteiro('pedido · de volta à conta', await pedidos.voltar(renata, p.centro, litoral, { versao: 2 }, depois(34)));
+    await mudar(litoral, 3, { refri: 28 }, 35, bruna);
+    doRoteiro('recusa · mudou', await recusado(mudar(litoral, 3, { refri: 20 }, 36)));
+
+    // Abrir, no caminho de sempre. O banco carimba o pedido novo com o relógio dele; a tela do roteiro está em 12/01.
+    const aberto = await pedidos.abrir(renata, p.centro, litoral, { versao: 4 }, depois(38));
+    await q('update compra_lista set created_at = $2 where id = $1', [aberto.listaId, depois(38)]);
+    doRoteiro('abrir', aberto);
+    doRoteiro('pedido para enviar', await compras.pedidoParaEnviar(T, aberto.listaId, p.centro));
+    doRoteiro('pedido · virou pedido', await ver(litoral, 39));
+    doRoteiro('lista · depois de abrir', await pedidos.listar(renata, p.centro, depois(39)));
+    doRoteiro('listas · depois de abrir', await compras.listListas(T, p.centro, tudo, true));
+
+    // Não pedir desta vez.
+    doRoteiro('pedido · não pede', await mudar(horti, 1, { tomate: 0, alface: 0, cebola: 0 }, 40));
+    await mudar(mesa, 1, { mucarela: 0, cheddar: 0, bacon: 0, oleo: 0 }, 41);
+    const nada = await pedidos.listar(renata, p.centro, depois(42));
+    expect(nada.pedidos).toEqual([]);
+    doRoteiro('lista · nada a pedir', nada);
+
+    // Os ajustes e os dias de entrega.
+    const adega = p.fornecedor.adega;
+    desfazer.push(() => q('delete from compra_fornecedor where fornecedor_id = $1', [adega]));
+    doRoteiro('ajustes', await ajustes.ler(renata));
+    doRoteiro('ajustes · salvos', await ajustes.salvar(renata, { janelaSemanas: 8, avisarAcimaPontos: 10 }, depois(43)));
+    doRoteiro('fornecedores', await new FornecedorService(db).findAll(T, {}));
+    doRoteiro('entrega', await ajustes.lerEntrega(renata, p.fornecedor.litoral));
+    doRoteiro('entrega · vazia', await ajustes.lerEntrega(renata, adega));
+    const dias = { versao: 0, dias: [3, 5], entregaAs: '09:30', pedeAte: null };
+    doRoteiro('entrega · guardada', await ajustes.salvarEntrega(renata, adega, dias, depois(44)));
+    doRoteiro('recusa · entrega mudou', await recusado(ajustes.salvarEntrega(bruna, adega, { ...dias, dias: [1] }, depois(45))));
   });
 
   // ─── A loja grande ───────────────────────────────────────────────────────

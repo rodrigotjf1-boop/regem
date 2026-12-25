@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
+import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { somarDias } from '../perfil-cliente/calendario-regra';
 import { ComprasAjustesService } from './compras-ajustes.service';
@@ -16,7 +17,9 @@ import type { ListaDosPrecos } from './precos.telas';
 
 // ESTOQUE › PREÇOS (F1) contra Postgres de verdade (mig 623, só nuvem). Os arquivos da Conab são inventados e entram pela rotina de
 // verdade, com a rede simulada: uma leitura por dia para o Regem inteiro, só os estados das lojas, e o arquivo ruim que não muda nada.
-// Depois, a tela: as situações do protótipo, o produto que a pessoa confirma, o prato que perdeu margem, quem vê o quê. Tudo inventado.
+// Depois, a tela: as situações do protótipo, o produto que a pessoa confirma, o prato que perdeu margem, quem vê o quê. Daqui saem
+// também as respostas que o roteiro de tela usa. Tudo inventado.
+const doRoteiro = respostasDoRoteiro('precos-respostas.json');
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('precos-pg.spec: sem TEST_PG_URL — PULADO');
@@ -391,14 +394,42 @@ descrever('o preço de cada insumo (Postgres)', () => {
       ]);
     });
 
-    it('a Conab sem publicar há um mês: a faixa diz de quando é o último, e a comparação fica com as notas', async () => {
-      const [umMes, dia] = [depois(24 * 31), somarDias(HOJE, 31)];
-      const ids = await receberNota(q, T, p.centro, { fornecedor: p.fornecedor.mesa, dia, itens: [{ item: p.item.mucarela, quantidade: 8, custo: 44.5 }] });
+    /** Um mês depois, com uma nota nova da muçarela e nenhuma publicação da Conab. */
+    const passarUmMes = async () => {
+      const ids = await receberNota(q, T, p.centro, {
+        fornecedor: p.fornecedor.mesa, dia: somarDias(HOJE, 31), itens: [{ item: p.item.mucarela, quantidade: 8, custo: 44.5 }],
+      });
       desfazer.push(() => q('delete from movimento_estoque where id = any($1::uuid[])', [ids]));
+      return depois(24 * 31);
+    };
+
+    it('a Conab sem publicar há um mês: a faixa diz de quando é o último, e a comparação fica com as notas', async () => {
+      const umMes = await passarUmMes();
       const lista = await precos.listar(renata, p.centro, umMes);
       expect(lista.semPrecoNovo).toBe('O último é de 11/01. Até sair outro, comparo só com as suas notas e aviso a partir de 10%.');
       expect(linha(lista, 'mucarela')).toMatchObject({ mudou: { texto: 'Subiu 12%' }, mercado: { texto: 'Sem dado novo' } });
       expect((await precos.ver(renata, p.centro, p.item.mucarela, umMes)).mercado).toMatchObject({ agora: null, dica: expect.stringContaining('Sem dado novo. O último é de 08/01') });
+    });
+
+    it('as respostas de verdade que o roteiro de tela usa no lugar do servidor', async () => {
+      const ver = (chave: string) => precos.ver(renata, p.centro, p.item[chave], AGORA);
+      const procurar = (busca: string) => precos.procurarNoMercado(renata, p.centro, p.item.mucarela, { busca }, AGORA);
+      const deProposito = (vale: boolean) => precos.dizerDeProposito(renata, p.centro, p.item.mucarela, { vale }, AGORA);
+      doRoteiro('lista', await precos.listar(renata, p.centro, AGORA));
+      for (const chave of ['mucarela', 'oleo', 'gin', 'alface', 'agua']) doRoteiro(`insumo · ${chave}`, await ver(chave));
+      doRoteiro('insumo · de propósito', await deProposito(true));
+      await deProposito(false);
+      // Ainda sem a escolha da pessoa; o que ela diz que não tem preço público; e a procura.
+      doRoteiro('insumo · sem preço público', await ligar('mucarela', { fonte: 'nenhum' }));
+      doRoteiro('insumo · a confirmar', await ligar('mucarela', { fonte: null }));
+      doRoteiro('lista · a confirmar', await precos.listar(renata, p.centro, AGORA));
+      doRoteiro('procura', await procurar('carne'));
+      doRoteiro('procura · nada', await procurar('caviar'));
+      // A loja sem nenhuma nota com preço, a loja sem o estado e a Conab parada.
+      doRoteiro('lista · vazia', await precos.listar(lia, p.norte, AGORA));
+      doRoteiro('lista · sem estado', await precos.listar(vera, null, AGORA));
+      doRoteiro('insumo · sem estado', await precos.ver(vera, null, vizinha.insumo, AGORA));
+      doRoteiro('lista · sem preço novo', await precos.listar(renata, p.centro, await passarUmMes()));
     });
 
     it('a lista faz as mesmas consultas com um insumo ou com quinze (V166)', async () => {
