@@ -4,10 +4,12 @@ import type { AuthUser } from '../../auth/auth-user';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { type Medida, planilhaDoMes, type PlanilhaDoMes, pontasDoMes, relogioDaLoja, type SituacaoDoEquipamento } from './cozinha-contas';
 import {
+  type Esfriamento,
   lerAmostras,
   lerAmostrasGuardadas,
   lerDecisoes,
   lerEsfriamentos,
+  lerEsfriamentosAbertos,
   lerMeses,
   lerOleo,
   lerOleoDoPeriodo,
@@ -21,7 +23,6 @@ import {
   type EquipamentoComEstado,
   equipamentoNaTela,
   emOrdemDeAtencao,
-  esfriamentoAberto,
   esfriamentoNaPlanilha,
   esfriamentoNaTela,
   faixaDaCozinha,
@@ -36,9 +37,7 @@ import { amostraDaRegra, mesDito, NOME_DA_SITUACAO, textoDaNormaQueVem } from '.
 import { instante, linhas, type LojaDaCozinha, lojaDaTela, lojasComARotina, lojasVisiveis, naoAchei, podeMudar, recusar, TEXTOS } from './cozinha.comum';
 import type { LojaDto, PlanilhaDto } from './dto/cozinha.dto';
 
-const HORA = 60 * 60_000;
-/** O que esfria aparece por um dia: a regra dá 2 horas, e o que passou delas espera a decisão. */
-const DIA = 24 * HORA;
+const DIA = 24 * 60 * 60_000;
 
 /** As linhas de Tarefas e do KDS: o que pede alguém agora. */
 const PEDE_ALGUEM: readonly SituacaoDoEquipamento[] = ['fora', 'faltou', 'agora'];
@@ -62,6 +61,7 @@ export class CozinhaLeituraService {
     const r = await lerRetrato(this.db, u.tenantId, loja, agora);
     const meses = await lerMeses(this.db, u.tenantId, loja.id, r.relogio, agora);
     const itens = r.ajustes.ligada ? emOrdemDeAtencao(r) : [];
+    const esfriando = r.ajustes.ligada ? await lerEsfriamentosAbertos(this.db, u.tenantId, loja.id, agora) : [];
     const quantos = (s: SituacaoDoEquipamento) => itens.filter((x) => x.estado.situacao === s).length;
     return {
       agora,
@@ -73,24 +73,27 @@ export class CozinhaLeituraService {
       deNovoMinutos: r.ajustes.deNovoMinutos,
       aviso: textoDaNormaQueVem(r.uf, r.hoje),
       avisoDaRotina: avisoDaRotina(r),
-      faixa: r.ajustes.ligada ? faixaDaCozinha(itens, r) : null,
+      faixa: r.ajustes.ligada ? faixaDaCozinha(itens, esfriando, r) : null,
       situacoes: [
         { id: 'todos' as const, nome: 'Todos', quantos: itens.length },
         ...ORDEM_DAS_SITUACOES.filter((s) => quantos(s) > 0).map((s) => ({ id: s, nome: NOME_DA_SITUACAO[s], quantos: quantos(s) })),
       ],
       equipamentos: itens.map((x) => equipamentoNaTela(x.equipamento, r, x.estado)),
-      naCozinha: r.ajustes.ligada ? await this.naCozinha(u, r) : null,
+      naCozinha: r.ajustes.ligada ? await this.naCozinha(u, r, esfriando) : null,
       planilha: meses.length ? resumoDaPlanilha(this.planilhaDe(r, r.hoje.slice(0, 7)), r) : null,
     };
   }
 
-  private async naCozinha(u: AuthUser, r: RetratoDaCozinha) {
+  private naLista(u: AuthUser, r: RetratoDaCozinha, esfriando: readonly Esfriamento[]) {
+    return esfriando.map((x) => esfriamentoNaTela(x, r, podeMudar(u) || x.porId === u.colaboradorId));
+  }
+
+  private async naCozinha(u: AuthUser, r: RetratoDaCozinha, esfriando: readonly Esfriamento[]) {
     const [t, l] = [u.tenantId, r.loja.id];
-    const esfriando = (await lerEsfriamentos(this.db, t, l, r.agora - DIA, r.agora + 1)).filter((x) => esfriamentoAberto(x, r.agora));
     const oleo = await lerOleo(this.db, t, l, r.ajustes, r.agora);
     const amostras = await lerAmostrasGuardadas(this.db, t, l, r.agora);
     return {
-      esfriando: esfriando.map((x) => esfriamentoNaTela(x, r, podeMudar(u) || x.porId === u.colaboradorId)),
+      esfriando: this.naLista(u, r, esfriando),
       oleo: oleo ? oleoNaTela(oleo, r) : null,
       amostras: amostras.map((a) => amostraNaTela(a, r)),
       /** A loja serve por quilo e a regra do estado pede a amostra: as gramas e as horas dela. */
@@ -165,6 +168,7 @@ export class CozinhaLeituraService {
     const r = await lerRetrato(this.db, u.tenantId, ligadas[0], agora);
     const itens = emOrdemDeAtencao(r);
     const pedem = itens.filter((x) => PEDE_ALGUEM.includes(x.estado.situacao));
+    const esfriando = await lerEsfriamentosAbertos(this.db, u.tenantId, r.loja.id, agora);
     return {
       ligada: true as const,
       escolhaALoja: false as const,
@@ -172,8 +176,9 @@ export class CozinhaLeituraService {
       loja: { id: r.loja.id, nome: r.loja.nome },
       deNovoMinutos: r.ajustes.deNovoMinutos,
       equipamentos: pedem.map((x: EquipamentoComEstado) => equipamentoNaTela(x.equipamento, r, x.estado)),
+      esfriando: this.naLista(u, r, esfriando),
       /** Quando nada pede ninguém: "Tudo na faixa", "A próxima rodada é às 17:00". */
-      faixa: pedem.length ? null : faixaDaCozinha(itens, r),
+      faixa: pedem.length || esfriando.length ? null : faixaDaCozinha(itens, esfriando, r),
     };
   }
 }

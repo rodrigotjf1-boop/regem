@@ -1,13 +1,15 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { FormData } from 'undici';
 import type { AuthUser } from '../../auth/auth-user';
-import { causaDeRede } from '../../common/causa-de-rede';
 import { hojeISO } from '../../common/data';
 import { ehServidorLocal } from '../../common/modo';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { AGENTE_DAS_FOTOS } from '../agentes/agentes.regras';
 import { AgentesService } from '../agentes/agentes.service';
+import { chamarANuvem, type Transporte } from '../edge/chamada-a-nuvem';
 import { GraphFotoService } from '../graph/graph-foto.service';
 import { MidiaService, type UploadedFileLike } from '../midia/midia.service';
+import { CABECALHO_EMPRESA_DA_LOJA } from '../whatsapp/whatsapp-da-loja.controller';
 import { GRAU_MAXIMO, GRAU_MINIMO, lerGrau } from './cozinha-contas';
 import { ehMotivoDoVisor, type LeituraDoVisor, textoDoVisor } from './cozinha-textos';
 import { conflito, lojasComARotina, lojasVisiveis, TEXTOS } from './cozinha.comum';
@@ -28,6 +30,8 @@ export class CozinhaVisorService {
   private readonly log = new Logger(CozinhaVisorService.name);
   /** Quem espera é uma pessoa em frente à geladeira. O da loja cobre a ida, a leitura e a volta. */
   prazos = { graphMs: 10_000, nuvemMs: 14_000 };
+  /** Quem leva a foto à nuvem (as specs trocam). */
+  protected transporteDaNuvem?: Transporte;
   private readonly hoje = new Map<string, { dia: string; lidas: number }>();
 
   constructor(
@@ -43,7 +47,7 @@ export class CozinhaVisorService {
     if (!lojas.length) throw conflito(TEXTOS.desligada, 'COZINHA_DESLIGADA');
     const { url, mime } = await this.midia.upload(u.tenantId, foto);
     const bytes = foto!.buffer;
-    const leitura = ehServidorLocal() ? await this.pelaNuvem(bytes, mime) : await this.pelaLeitura(u.tenantId, lojas.length === 1 ? lojas[0].id : null, bytes, mime);
+    const leitura = ehServidorLocal() ? await this.pelaNuvem(u.tenantId, bytes, mime) : await this.pelaLeitura(u.tenantId, lojas.length === 1 ? lojas[0].id : null, bytes, mime);
     return { fotoRef: url, ...leitura, texto: textoDoVisor(leitura) };
   }
 
@@ -77,15 +81,24 @@ export class CozinhaVisorService {
     return true;
   }
 
-  /** No servidor da loja: a nuvem lê. Sem internet é o caso esperado, e a pessoa escreve o número. Nunca rejeita. */
-  private async pelaNuvem(bytes: Buffer, mime: string): Promise<LeituraDoVisor> {
+  /**
+   * No servidor da loja: a nuvem lê, pela política de rede dele (V121: a conexão que não abre tenta de novo na hora, dentro do prazo
+   * total). Sem internet é o caso esperado, e a pessoa escreve o número. Nunca rejeita.
+   */
+  private async pelaNuvem(tenantId: string, bytes: Buffer, mime: string): Promise<LeituraDoVisor> {
     const nuvem = String(process.env.CLOUD_API ?? '').replace(/\/$/, '');
     const token = process.env.SYNC_TOKEN ?? '';
     if (!nuvem || !token) return SEM_LEITURA;
     try {
       const corpo = new FormData();
       corpo.append('file', new Blob([new Uint8Array(bytes)], { type: mime }), 'visor');
-      const r = await fetch(`${nuvem}/cozinha/visor/da-loja`, { method: 'POST', headers: { 'x-sync-token': token }, body: corpo, signal: AbortSignal.timeout(this.prazos.nuvemMs) });
+      const { resposta: r } = await chamarANuvem(`${nuvem}/cozinha/visor/da-loja`, {
+        metodo: 'POST',
+        headers: { 'x-sync-token': token, [CABECALHO_EMPRESA_DA_LOJA]: tenantId },
+        corpo,
+        prazoTotalMs: this.prazos.nuvemMs,
+        transporte: this.transporteDaNuvem,
+      });
       if (!r.ok) {
         this.log.warn(`foto do visor: a nuvem respondeu ${r.status}; a pessoa escreve o número`);
         return SEM_LEITURA;
@@ -95,8 +108,9 @@ export class CozinhaVisorService {
       if (lido !== null && lido >= GRAU_MINIMO && lido <= GRAU_MAXIMO) return { lido, motivo: 'lida' };
       return { lido: null, motivo: ehMotivoDoVisor(j?.motivo) && j.motivo !== 'lida' ? j.motivo : 'sem_leitura' };
     } catch (e) {
-      this.log.warn(`foto do visor sem a nuvem (${causaDeRede(e)}): a pessoa escreve o número`);
-      return { lido: null, motivo: (e as Error)?.name === 'TimeoutError' ? 'demorou' : 'sem_leitura' };
+      const causa = (e as Error)?.message ?? 'sem resposta';
+      this.log.warn(`foto do visor sem a nuvem (${causa.slice(0, 200)}): a pessoa escreve o número`);
+      return { lido: null, motivo: /prazo total esgotado/.test(causa) ? 'demorou' : 'sem_leitura' };
     }
   }
 }

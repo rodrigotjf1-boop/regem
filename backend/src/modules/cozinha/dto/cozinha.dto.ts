@@ -83,8 +83,11 @@ export class ProcurarDto extends LojaDto {
   @SeVier() @IsString({ message: 'busca: escreva o nome.' }) @MaxLength(60, { message: 'busca: até 60 letras.' }) busca?: string;
 }
 
-/** As rotas sem corpo: qualquer campo volta recusado. */
-export class NadaDto {}
+/** As rotas sem corpo: qualquer campo volta recusado. (Sem classe: a que não tem campo nenhum reprova até o pedido vazio.) */
+export function semCampos(corpo: unknown): void {
+  const [campo] = corpo && typeof corpo === 'object' ? Object.keys(corpo) : [];
+  if (campo !== undefined) throw new BadRequestException({ message: `Campo que a tela não manda: "${campo.slice(0, 40)}".`, code: 'CORPO_INVALIDO' });
+}
 
 export class AnotarMedidaDto {
   @IsUUID('loose', UM_ID) id!: string;

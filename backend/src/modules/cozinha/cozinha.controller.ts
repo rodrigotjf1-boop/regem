@@ -12,6 +12,7 @@ import { CloudOnly } from '../../common/cloud-only.decorator';
 import { disposicaoDoArquivo } from '../contratacao/contratacao.controller';
 import type { UploadedFileLike } from '../midia/midia.service';
 import { SyncCtx, SyncCtxData, SyncTokenGuard } from '../sync/sync-token.guard';
+import { EmpresaDaLojaGuard } from '../whatsapp/whatsapp-da-loja.controller';
 import { CozinhaAjustesService } from './cozinha-ajustes.service';
 import { CozinhaLeituraService } from './cozinha-leitura.service';
 import { CozinhaMedidasService } from './cozinha-medidas.service';
@@ -29,18 +30,16 @@ import {
   idDaRota,
   lerPelaPorta,
   LojaDto,
-  NadaDto,
   OleoDto,
   PlanilhaDto,
   ProcurarDto,
+  semCampos,
 } from './dto/cozinha.dto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 /** Uma foto por vez, até 8 MB (o teto do envio de mídia); o nome chega em UTF-8. */
 const FOTO_DO_VISOR = FileInterceptor('file', { defParamCharset: 'utf8', limits: { files: 1, fileSize: 8 * 1024 * 1024 } });
-/** Os botões que não mandam nada: qualquer campo volta recusado. */
-const semCorpo = (dto: any) => lerPelaPorta(NadaDto, dto ?? {});
 
 // AS MEDIDAS DA COZINHA (fase S1 da Segurança dos alimentos; protótipo `mockups/regem-seguranca-dos-alimentos.html`; mig 622), na nuvem e no
 // servidor da loja. Mede quem está no turno (a permissão "Checklist & registros"); equipamento, hora e faixa são do gerente da loja e do
@@ -65,7 +64,7 @@ export class CozinhaController {
   /** O bloco de Tarefas. */
   @Get('medidas/turno')
   turno(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Query() q: any) {
-    semCorpo(q);
+    semCampos(q);
     return this.leitura.turno(user, unidade);
   }
 
@@ -109,7 +108,7 @@ export class CozinhaController {
   @HttpCode(200)
   @UseInterceptors(FOTO_DO_VISOR)
   lerOVisor(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() dto: any, @UploadedFile() foto?: UploadedFileLike) {
-    semCorpo(dto);
+    semCampos(dto);
     return this.visor.ler(user, unidade, foto);
   }
 
@@ -122,7 +121,7 @@ export class CozinhaController {
   @Post('esfriamentos/:id/cancelar')
   @HttpCode(200)
   cancelarEsfriamento(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
-    semCorpo(dto);
+    semCampos(dto);
     return this.medidas.cancelarEsfriamento(user, unidade, idDaRota(id));
   }
 
@@ -141,14 +140,14 @@ export class CozinhaController {
   @Post('amostras/:id/descartar')
   @HttpCode(200)
   descartarAmostra(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
-    semCorpo(dto);
+    semCampos(dto);
     return this.medidas.descartarAmostra(user, unidade, idDaRota(id));
   }
 
   @Post('amostras/:id/etiquetas')
   @HttpCode(200)
   etiquetasDaAmostra(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
-    semCorpo(dto);
+    semCampos(dto);
     return this.medidas.etiquetasDaAmostra(user, unidade, idDaRota(id));
   }
 
@@ -185,10 +184,11 @@ export class CozinhaController {
   }
 }
 
-// O pedido do servidor da loja, na nuvem: a empresa vem da credencial dele, nunca do pedido. Só lê a foto; quem a guarda é a loja.
+// O pedido do servidor da loja, na nuvem: a empresa vem da credencial dele e tem de ser a de quem está logado lá (o servidor
+// reaproveitado de outra loja mandaria a foto de uma empresa para a conta da outra). Só lê a foto; quem a guarda é a loja.
 @Controller('cozinha/visor')
 @CloudOnly()
-@UseGuards(SyncTokenGuard)
+@UseGuards(SyncTokenGuard, EmpresaDaLojaGuard)
 export class CozinhaVisorDaLojaController {
   constructor(private readonly visor: CozinhaVisorService) {}
 

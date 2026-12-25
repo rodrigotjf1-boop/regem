@@ -7,6 +7,7 @@ import {
   type DiasDiferentes,
   ehHora,
   ehTipoDeEquipamento,
+  esfriamento,
   type LinhaDaMedida,
   type Medida,
   medidasQueValem,
@@ -381,6 +382,17 @@ export async function lerEsfriamentos(ex: Executor, tenantId: string, lojaId: st
     decisoes: decisoes.filter((d) => d.esfriamentoId === l.id),
   }));
 }
+
+/** Quem não decidiu na hora decide depois: a comida que passou do tempo espera por até 7 dias (a loja que fecha amanhã também a vê). */
+const ESPERA_A_DECISAO = 7 * DIA;
+
+/** Continua na lista até chegar ao alvo a tempo, ou até alguém dizer o que fez com a comida. */
+export const esfriamentoAberto = (x: Pick<Esfriamento, 'saiuEm' | 'minutos' | 'alvo' | 'medidas' | 'decisoes'>, agora: number): boolean =>
+  !x.decisoes.some((d) => d.destino) && esfriamento(x.saiuEm, x.minutos, x.alvo, x.medidas, agora).situacao !== 'chegou';
+
+/** O que está esfriando e o que passou do tempo sem decisão: a mesma lista na aba, em Tarefas, na faixa do alto e no KDS. */
+export const lerEsfriamentosAbertos = async (ex: Executor, tenantId: string, lojaId: string, agora: number): Promise<Esfriamento[]> =>
+  (await lerEsfriamentos(ex, tenantId, lojaId, agora - ESPERA_A_DECISAO, agora + 1)).filter((x) => esfriamentoAberto(x, agora));
 
 export interface InsumoDoOleo {
   id: string;

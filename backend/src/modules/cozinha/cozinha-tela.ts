@@ -143,22 +143,31 @@ const proximaRodada = (itens: readonly EquipamentoComEstado[], r: RetratoDaCozin
   return proximas.length ? `A próxima rodada é ${quandoDito(Math.min(...proximas), r.agora, r.relogio)}.` : null;
 };
 
-/** A faixa do alto da aba: o que pede alguém agora, ou "Tudo na faixa" — só quando alguém mediu hoje. */
-export function faixaDaCozinha(itens: readonly EquipamentoComEstado[], r: RetratoDaCozinha): FaixaDaTela {
+/** "até as 11:20", "até ontem, às 23:10". */
+const ateQuando = (ms: number, r: RetratoDaCozinha): string => `até ${quandoDito(ms, r.agora, r.relogio).replace(/^às /, 'as ')}`;
+
+/** A faixa do alto da aba: o que pede alguém agora, ou "Tudo na faixa" — só quando alguém mediu hoje. `esfriando` = a lista aberta. */
+export function faixaDaCozinha(itens: readonly EquipamentoComEstado[], esfriando: readonly Esfriamento[], r: RetratoDaCozinha): FaixaDaTela {
   const de = (s: SituacaoDoEquipamento) => itens.filter((x) => x.estado.situacao === s);
   const [fora, faltou, agora] = [de('fora'), de('faltou'), de('agora')];
-  if (!itens.length)
-    return { tom: 'info', titulo: 'Nenhum equipamento em uso', texto: 'O cadastro fica em Configurações › Cozinha e alimentos.', linhas: [] };
-  if (fora.length || faltou.length)
+  const passaram = esfriando.filter((x) => esfriamento(x.saiuEm, x.minutos, x.alvo, x.medidas, r.agora).situacao === 'passou');
+  const graves = [
+    ...(fora.length ? [plural(fora.length, 'equipamento fora da faixa', 'equipamentos fora da faixa')] : []),
+    ...(passaram.length ? [plural(passaram.length, 'comida fora do tempo de esfriar', 'comidas fora do tempo de esfriar')] : []),
+  ];
+  if (graves.length || faltou.length)
     return {
-      tom: fora.length ? 'crit' : 'warn',
-      titulo: fora.length ? plural(fora.length, 'equipamento fora da faixa', 'equipamentos fora da faixa') : plural(faltou.length, 'medida em branco', 'medidas em branco'),
+      tom: graves.length ? 'crit' : 'warn',
+      titulo: graves.length ? graves.join(' e ') : plural(faltou.length, 'medida em branco', 'medidas em branco'),
       texto: null,
       linhas: [
         ...fora.map((x) => ({ nome: x.equipamento.nome, texto: `${grau(x.estado.ultima!.valor)}. ${textoDaSituacao(x.estado, r.agora, r.relogio)}.` })),
+        ...passaram.map((x) => ({ nome: x.nome, texto: `não chegou a ${grau(x.alvo)} ${ateQuando(x.saiuEm + x.minutos * MINUTO, r)}. Falta dizer o que foi feito com a comida.` })),
         ...faltou.map((x) => ({ nome: x.equipamento.nome, texto: `ninguém mediu ${quandoDito(x.estado.hora!.em, r.agora, r.relogio)}.` })),
       ],
     };
+  if (!itens.length)
+    return { tom: 'info', titulo: 'Nenhum equipamento em uso', texto: 'O cadastro fica em Configurações › Cozinha e alimentos.', linhas: [] };
   if (agora.length)
     return { tom: 'info', titulo: 'É a hora de medir', texto: null, linhas: agora.map((x) => ({ nome: x.equipamento.nome, texto: `${minuscula(temDeFicar(x.equipamento.tipo, limiteDeAgora(x.equipamento, r)))}.` })) };
   if (de('ok').length) return { tom: 'ok', titulo: 'Tudo na faixa', texto: proximaRodada(itens, r), linhas: [] };
@@ -341,7 +350,7 @@ export interface EsfriamentoNaTela {
   situacao: SituacaoDoEsfriamento;
   /** "Saiu do fogo às 09:20. Às 10:20, 27 °C." */
   texto: string;
-  /** "Tem de chegar a 10 °C até 11:20". */
+  /** "Tem de chegar a 10 °C até as 11:20"; passou, "Tinha de chegar a 10 °C até ontem, às 23:10". */
   alvo: string;
   /** "Faltam 40 min", "Passou do tempo". */
   resta: string;
@@ -358,7 +367,8 @@ export function esfriamentoNaTela(x: Esfriamento, r: RetratoDaCozinha, podeCance
   const c = esfriamento(x.saiuEm, x.minutos, x.alvo, x.medidas, r.agora);
   const dito = (ms: number) => quandoDito(ms, r.agora, r.relogio);
   const ultima = x.medidas[x.medidas.length - 1] ?? null;
-  const ate = r.relogio.hora(c.ate);
+  const ate = ateQuando(c.ate, r);
+  const passou = c.situacao === 'passou';
   const faltam = Math.max(1, Math.round((c.ate - r.agora) / MINUTO));
   const resta =
     c.situacao === 'esfriando'
@@ -373,25 +383,22 @@ export function esfriamentoNaTela(x: Esfriamento, r: RetratoDaCozinha, podeCance
     nome: x.nome,
     situacao: c.situacao,
     texto: `Saiu do fogo ${dito(x.saiuEm)}.${ultima ? ` ${maiuscula(dito(ultima.em))}, ${grau(ultima.valor)}.` : ''}`,
-    alvo: `Tem de chegar a ${grau(x.alvo)} até ${ate}`,
+    alvo: `${passou ? 'Tinha' : 'Tem'} de chegar a ${grau(x.alvo)} ${ate}`,
     resta,
     linhas: [
       { nome: 'Saiu do fogo', valor: maiuscula(dito(x.saiuEm)) },
-      { nome: 'Tem de chegar', valor: `A ${grau(x.alvo)} até ${ate}` },
+      { nome: passou ? 'Tinha de chegar' : 'Tem de chegar', valor: `A ${grau(x.alvo)} ${ate}` },
       ...(ultima ? [{ nome: maiuscula(dito(ultima.em)), valor: grau(ultima.valor) }] : []),
     ],
-    dica: `Se passar das ${ate} sem chegar, aviso. O que fazer com a comida é decisão de vocês.`,
+    dica: `${passou ? '' : `Se passar das ${r.relogio.hora(c.ate)} sem chegar, aviso. `}O que fazer com a comida é decisão de vocês.`,
     comida:
-      c.situacao === 'passou'
+      passou
         ? { regra: textoDaComida(r.uf, r.hoje), quemDecide: QUEM_DECIDE, destinos: Object.entries(DESTINOS_DA_COMIDA).map(([id, nome]) => ({ id, nome })) }
         : null,
-    podeCancelar,
+    // Depois do tempo, o que falta é dizer o que foi feito: a porta também não deixa mais cancelar.
+    podeCancelar: podeCancelar && c.situacao === 'esfriando',
   };
 }
-
-/** Continua na lista até chegar ao alvo a tempo, ou até alguém decidir o que fez com a comida. */
-export const esfriamentoAberto = (x: Esfriamento, agora: number): boolean =>
-  !x.decisoes.some((d) => d.destino) && esfriamento(x.saiuEm, x.minutos, x.alvo, x.medidas, agora).situacao !== 'chegou';
 
 export interface OleoNaTela {
   texto: string;
