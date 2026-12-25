@@ -377,6 +377,7 @@ export function ListaDados<T>({
     const lista = acoes?.(r) ?? [];
     if (!lista.length) return null;
     return (
+      // No cartão, cada botão parte da largura do próprio texto e desce de linha quando não cabe (ERR-1986).
       <div className={cn('flex gap-1', noCartao ? 'flex-wrap' : 'justify-end')}>
         {lista.map((a) => {
           const Icone = a.icone;
@@ -389,8 +390,8 @@ export function ListaDados<T>({
                 : `${noCartao ? 'border-input' : 'border-transparent'} ${texto2} hover:border-input hover:bg-secondary hover:text-foreground`;
           return (
             <button key={a.rotulo} type="button" title={a.rotulo} aria-label={`${a.rotulo}: ${nome(r)}`} disabled={a.ocupada?.(r)}
-              className={cn(base, cor, noCartao && 'flex-1')} onClick={() => a.aoClicar(r)}>
-              <Icone className="h-4 w-4" aria-hidden="true" />
+              className={cn(base, cor, noCartao && 'flex-auto whitespace-normal')} onClick={() => a.aoClicar(r)}>
+              <Icone className="h-4 w-4 shrink-0" aria-hidden="true" />
               {/* Na tabela, a ação secundária mostra o texto só na tela bem larga — e some antes de a
                   tabela precisar virar cartões (modo 1); a primária mostra sempre. */}
               <span className={noCartao || a.tom === 'primaria' ? '' : modo === 1 ? 'hidden' : 'hidden 2xl:inline'}>{a.rotulo}</span>
