@@ -51,7 +51,7 @@ import {
 } from './mister-procedimentos';
 import { estadoDaSessao } from './mister-sessao';
 import { PinDaPagina, TEXTOS_DA_APROVACAO, ehPinDeAprovacao } from './mister-aprovacao';
-import { conferirPinDoMister, pinDaPagina, pinTravadoNoDia } from './mister-aprovacao.service';
+import { conferirPinDoMister, pinDaPagina, pinTravadoNoDia, type PorOndeConfirma } from './mister-aprovacao.service';
 import { oQueFoiAutorizado } from './mister-pin-falado';
 import { apresentacaoDaConta, apresentacaoDoCupom } from './mister-acoes-loja';
 import { apresentacaoDaClassificacao } from './mister-acoes-banco';
@@ -66,6 +66,7 @@ import { PROCEDIMENTO_DO_PLANO, RESULTADO_DO_PLANO_TROCADO, TEXTOS_DO_PLANO, bot
 import { BOTOES_DO_PEDIDO, PROCEDIMENTO_DO_PEDIDO, TEXTOS_DO_PEDIDO, quemPediu, resumoGuardado } from './mister-pedido';
 import { PROCEDIMENTO_DA_TAREFA, apresentacaoDaTarefa } from './mister-tarefas';
 import { PROCEDIMENTO_DE_PUBLICAR, PROCEDIMENTOS_DA_ESCALA, apresentacaoDaEscala, ehDaEscala } from './mister-escala';
+import { apresentacaoDaNota, ehAcaoDaNota } from './mister-acoes-notas-compra';
 import { TEXTOS_DO_PIN_FALADO, pinFaladoLigado } from './mister-pin-falado';
 import { IaEmpresaService } from '../ia/ia-empresa.service';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
@@ -581,11 +582,13 @@ export class MisterPropostasService implements OnModuleInit {
            and v.ligado_em is not null and v.telefone is not null and ${pessoaVale()}`),
     );
     if (!v) return 'quem autorizou não fala mais com o Mister. Nada foi feito.';
-    // O gerente decide só o que é dele (a ação, o plano, o pedido, a tarefa, a sessão, o PIN falado); o resto é do presidente.
+    // O gerente decide só o que é dele (a ação, o plano, o pedido, a tarefa, a sessão, o PIN falado); o resto é do presidente —
+    // e a resposta à SEFAZ também, mesmo sendo uma ação.
     const doGerente =
-      ehAcaoDoMister(p.procedimento) ||
-      ([PROCEDIMENTO_DO_PLANO, PROCEDIMENTO_DO_PEDIDO, PROCEDIMENTO_DA_TAREFA, ...PROCEDIMENTOS_DA_ESCALA] as readonly string[]).includes(p.procedimento) ||
-      PROCEDIMENTOS_DO_GERENTE.includes(p.procedimento);
+      !ehAcaoDaNota(p.procedimento) &&
+      (ehAcaoDoMister(p.procedimento) ||
+        ([PROCEDIMENTO_DO_PLANO, PROCEDIMENTO_DO_PEDIDO, PROCEDIMENTO_DA_TAREFA, ...PROCEDIMENTOS_DA_ESCALA] as readonly string[]).includes(p.procedimento) ||
+        PROCEDIMENTOS_DO_GERENTE.includes(p.procedimento));
     if (v.nivel !== 'presidente' && !(v.nivel === 'gerente' && doGerente)) return 'quem autorizou não pode mais fazer isto pelo Mister. Nada foi feito.';
     if (this.modulos && !(await this.modulos.ativo(p.tenantId, p.unidadeId ?? null, 'mister'))) return 'o Mister foi desligado nesta loja. Nada foi feito.';
     return null;
@@ -889,7 +892,11 @@ export class MisterPropostasService implements OnModuleInit {
              where tenant_id = ${p.tenantId}::uuid and colaborador_id = ${p.autorizadaPor}::uuid and ligado_em is not null and telefone is not null`),
         )
       : [];
-    if (quem?.telefone) await this.falar(quem.telefone, await this.escreverDesfecho(p, textoDoDesfecho(feita, resultado, horaNoFuso(new Date(fechou.concluidaEm)))));
+    if (quem?.telefone) {
+      const fixo = textoDoDesfecho(feita, resultado, horaNoFuso(new Date(fechou.concluidaEm)));
+      // A resposta à SEFAZ sai sempre com a frase do Regem: ela traz o nome que o fornecedor escreveu na nota, e esse texto não vai à IA.
+      await this.falar(quem.telefone, ehAcaoDaNota(p.procedimento) ? fixo : await this.escreverDesfecho(p, fixo));
+    }
     // C6b: a ação era um pedido do gerente — ele recebe o desfecho também.
     await this.avisarQuemPediu(p.tenantId, p.parametros, (nome) => (feita ? TEXTOS_DO_PEDIDO.presidenteFez(nome, resultado) : TEXTOS_DO_PEDIDO.presidenteNaoDeu(nome, resultado)), p.autorizadaPor);
     return situacao;
@@ -1087,6 +1094,8 @@ export class MisterPropostasService implements OnModuleInit {
     // C4 Onda 1: a tarefa de PIN pelo mapa mostra o "Vou fazer" montado pelo Regem.
     if (p.procedimento === PROCEDIMENTO_DA_TAREFA && p.parametros?.resumo) apresentacao = apresentacaoDaTarefa(p.parametros);
     if (p.procedimento === PROCEDIMENTO_DE_PUBLICAR) apresentacao = apresentacaoDaEscala(p.parametros ?? {});
+    // Notas de compra (N3): as notas e o motivo como a mensagem mostrou (guardados na proposta, nunca relidos de fora).
+    apresentacao = apresentacaoDaNota(p) ?? apresentacao;
     return apresentacao;
   }
 
@@ -1121,7 +1130,7 @@ export class MisterPropostasService implements OnModuleInit {
       estado,
       empresa: String(p.empresa ?? ''),
       ...apresentacao,
-      pin: await pinDaPagina(this.db, p.tenantId, p.linkPara, por),
+      pin: await pinDaPagina(this.db, p.tenantId, p.linkPara, porDoPin(p.procedimento, por)),
       pedidoPor: `Pedido pelo Mister às ${horaNoFuso(new Date(p.criadaEm))}, para ${nome}${p.procedimento === 'abrir_sessao' || p.procedimento === PROCEDIMENTO_DA_TAREFA || ehDaEscala(p.procedimento) || ehAcaoDoMister(p.procedimento) ? '' : ' (presidente)'}.`,
       valeAte: new Date(p.venceEm).toISOString(),
       valeAteHora: horaNoFuso(new Date(p.venceEm)),
@@ -1165,7 +1174,8 @@ export class MisterPropostasService implements OnModuleInit {
     if (p.situacao === 'proposta' && (await this.agentes?.parado(AGENTE_MISTER, p))) return this.vistaDoLink(p, por, FRASE_DO_MISTER_PARADO);
     // D-AG-63: quem criou o PIN de aprovação só passa com ele. O do dia a dia digitado aqui (a página aberta antes de a pessoa
     // criar o dela) volta com a frase na tela e sem gastar a tentativa: o formato já diz que é outro número.
-    const qual = await pinDaPagina(this.db, p.tenantId, p.linkPara, por);
+    const porOnde = porDoPin(p.procedimento, por);
+    const qual = await pinDaPagina(this.db, p.tenantId, p.linkPara, porOnde);
     if (qual.tipo === 'criar') throw new ConflictException(TEXTOS_DA_APROVACAO.crieAntes);
     if (qual.tipo === 'aprovacao' && !ehPinDeAprovacao(pin)) return this.vistaDoLink(p, por, TEXTOS_DA_APROVACAO.digite);
     if (qual.tipo === 'dia_a_dia' && !ehPinValido(pin)) throw new BadRequestException(TEXTOS_DO_LINK.pinFormato);
@@ -1181,7 +1191,7 @@ export class MisterPropostasService implements OnModuleInit {
     if (!reservada) return this.vistaDoLink(await this.linhaPeloHash(hashDoLink), por);
     try {
       // M6d e M6j: a sessão e as ações de PIN são da própria pessoa — o gerente também confirma as dele.
-      await conferirPinDoMister(this.db, p.tenantId, p.linkPara, pin as string, PROCEDIMENTOS_DO_GERENTE.includes(p.procedimento) ? ['presidente', 'gerente'] : ['presidente'], por);
+      await conferirPinDoMister(this.db, p.tenantId, p.linkPara, pin as string, PROCEDIMENTOS_DO_GERENTE.includes(p.procedimento) ? ['presidente', 'gerente'] : ['presidente'], porOnde);
     } catch (e: any) {
       if (e?.message !== PIN_INVALIDO) {
         // Não foi o PIN (o acesso mudou entre a leitura e a conferência): a tentativa volta — só para ESTA emissão (MIS-D-04) —
@@ -1434,7 +1444,10 @@ export class MisterPropostasService implements OnModuleInit {
     if (!p) return { r: 'sem_proposta' };
     if (await this.pinTravadoNoDia(tenantId, colaboradorId)) return { r: 'travado_no_dia' };
     // D-AG-63: o áudio com números demais ou de menos para o PIN desta pessoa não é um PIN errado: não gasta a tentativa.
-    const qual = await pinDaPagina(this.db, tenantId, colaboradorId, 'voz');
+    const porOnde = porDoPin(p.procedimento, 'voz');
+    const qual = await pinDaPagina(this.db, tenantId, colaboradorId, porOnde);
+    // A resposta à SEFAZ sem o PIN de aprovação criado: o do dia a dia, falado, não responde.
+    if (qual.tipo === 'criar') return { r: 'sem_proposta' };
     if (qual.tipo === 'aprovacao' ? !ehPinDeAprovacao(pin) : !ehPinValido(pin)) return { r: 'outro_tamanho' };
     const [nivel] = linhas(
       await this.db.execute(sql`
@@ -1450,7 +1463,7 @@ export class MisterPropostasService implements OnModuleInit {
     );
     if (!reservada) return { r: 'sem_proposta' };
     try {
-      await conferirPinDoMister(this.db, tenantId, colaboradorId, pin, PROCEDIMENTOS_DO_GERENTE.includes(p.procedimento) ? ['presidente', 'gerente'] : ['presidente'], 'voz');
+      await conferirPinDoMister(this.db, tenantId, colaboradorId, pin, PROCEDIMENTOS_DO_GERENTE.includes(p.procedimento) ? ['presidente', 'gerente'] : ['presidente'], porOnde);
     } catch (e: any) {
       if (e?.message !== PIN_INVALIDO) {
         // A tentativa volta só para a emissão que a reservou (MIS-D-04).
@@ -1545,7 +1558,14 @@ export class MisterPropostasService implements OnModuleInit {
 /** Os procedimentos de PIN que o gerente autoriza, com o PIN dele: a sessão e as ações de PIN que ele mesmo pediu. */
 // C4 Onda 1: a tarefa de PIN pelo mapa (o gerente pode pedir; a API confere o perfil dele de novo na escrita).
 // E5: publicar a escala, com o PIN do gerente (EC-8), só na loja dele — a execução confere a loja de novo.
-const PROCEDIMENTOS_DO_GERENTE: readonly string[] = ['abrir_sessao', 'ligar_pin_falado', PROCEDIMENTO_DA_TAREFA, PROCEDIMENTO_DE_PUBLICAR, ...ACOES_DE_PIN];
+// A resposta a uma nota de compra à SEFAZ (NS-5) é só do presidente, mesmo sendo uma ação de PIN.
+const PROCEDIMENTOS_DO_GERENTE: readonly string[] = ['abrir_sessao', 'ligar_pin_falado', PROCEDIMENTO_DA_TAREFA, PROCEDIMENTO_DE_PUBLICAR, ...ACOES_DE_PIN.filter((a) => !ehAcaoDaNota(a))];
+
+/**
+ * A resposta à SEFAZ sai só com o PIN de APROVAÇÃO, em qualquer lugar em que a pessoa confirme (NS-2; a mesma régua da tela das
+ * notas): no link e na voz, quem ainda não criou o dele não passa com o do dia a dia.
+ */
+const porDoPin = (procedimento: string, por: PorOndeConfirma): PorOndeConfirma => (ehAcaoDaNota(procedimento) ? 'tela' : por);
 /** ERR-644: a autorização que ficou parada (reinício, deploy) além disto não executa — a pessoa pede de novo. */
 const EXECUCAO_PARADA_MAX_MIN = 10;
 /** MIS-D-05 (ERR-655): a execução parada há mais que isto (acima dos 10 min da régua e de qualquer chamada normal) fecha como "não deu". */

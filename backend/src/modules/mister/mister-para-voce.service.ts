@@ -18,6 +18,7 @@ import {
   NOTA_DO_SEGURADO,
   NivelDoBotao,
   OBRIGATORIOS_NA_TELA,
+  OBRIGATORIO_DAS_NOTAS,
   SituacaoDaProposta,
   areaDaProposta,
   areasDe,
@@ -33,7 +34,9 @@ import {
 } from './mister-para-voce';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { recebeOAvisoDoMarketing } from './mister-avisos-marketing';
+import { adiarAteODiaSeguro, botaoSoDaConversa, ehAvisoDeNotaDeCompra, notaPodeIrA, notasDoAviso } from './mister-avisos-notas-compra';
 import { ehAvisoDeVencimento, vencimentoPodeIrA } from './mister-avisos-vencimentos';
+import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
 import { dataNaTela } from '../vencimentos/vencimentos.regras';
 import { trilhaDoAviso } from './mister-avisos-historico.service';
 import { NOME_DO_DESTINO, RegraDoAviso, TIPOS_DA_DISTRIBUICAO, TipoDeAviso, ehAvisoDeSeguranca, ehAvisoDoMarketing, ehTipoDeAviso, tipoDoAviso } from './mister-avisos.regras';
@@ -288,6 +291,8 @@ export class MisterParaVoceService {
     if (ehAvisoDoMarketing(a.tipo) && !recebeOAvisoDoMarketing(a.tipo as any, e.nivel, marketingDoGerente)) return false;
     // Vencimentos (V1, VD-2): o papel reservado só para o presidente, nem pela trilha.
     if (!vencimentoPodeIrA(a, e.nivel)) return false;
+    // Notas de compra (N3): as que bateram, o "não chegou" e o fornecedor fora do cadastro, também.
+    if (!notaPodeIrA(a, e.nivel)) return false;
     if (ehAvisoDeSeguranca(a.tipo)) return e.nivel === 'presidente';
     if (a.barrou || a.entregas.some((x) => x.colaboradorId === e.colaboradorId)) return true;
     const r = ehTipoDeAviso(a.tipo) ? regras.get(a.tipo) : undefined;
@@ -310,8 +315,12 @@ export class MisterParaVoceService {
     const esperando = situacao === 'espera';
     // Os botões do WhatsApp e, para o presidente, os da proposta que ainda vale (a de um aviso é sempre de um toque).
     const pendente = p && p.situacao === 'proposta' && new Date(p.venceEm).getTime() > agora.getTime() ? p : undefined;
-    const botoes = !a.aberto || situacao === 'guardado' ? [] : pendente ? pendente.botoes : a.tipo === 'ponto_oficial_parou' ? [] : this.avisos.botoesDoAviso(a, e.nivel);
+    // Notas de compra (N3): o "Não conheço" (a IA pergunta o motivo) e o "Agora não" (a tela tem o dela) só valem na conversa.
+    const doAviso = a.tipo === 'ponto_oficial_parou' ? [] : this.avisos.botoesDoAviso(a, e.nivel).filter((b) => !ehAvisoDeNotaDeCompra(a.tipo) || !botaoSoDaConversa(b.id));
+    const botoes = !a.aberto || situacao === 'guardado' ? [] : pendente ? pendente.botoes : doAviso;
     const adiado = situacao === 'andamento' && !lido.ciente ? ordens.calados.find((c) => c.escopo === 'caso' && c.alvo === a.id) : undefined;
+    // A nota adiada até depois do último dia seguro: quem volta a falar dela, naquele dia, é o aviso obrigatório.
+    const falaDaNota = adiado?.ate && ehAvisoDeNotaDeCompra(a.tipo) ? adiarAteODiaSeguro(a.dados)?.fala : undefined;
     return {
       id: `aviso:${a.id}`,
       fonte: 'aviso',
@@ -327,7 +336,9 @@ export class MisterParaVoceService {
       ate: pendente ? pendente.venceEm : diaDoPrazo(a),
       semResposta: esperando ? this.seNinguemResponder(a, regra) : null,
       nota: adiado?.ate
-        ? `Volto a falar disto em ${diaEHora(new Date(adiado.ate as any))}.`
+        ? falaDaNota && dataNoFuso(new Date(adiado.ate as any)) > falaDaNota
+          ? `Volto a falar disto em ${dataNaTela(falaDaNota)}, o último dia seguro.`
+          : `Volto a falar disto em ${diaEHora(new Date(adiado.ate as any))}.`
         : situacao === 'guardado' && a.aberto
           ? 'Você pediu para não mandar isso. Ainda está aberto.'
           : lido.segurou && !lido.chegou
@@ -353,6 +364,16 @@ export class MisterParaVoceService {
       return a.dados.marco === 'vencido'
         ? 'o papel já venceu: o aviso continua aberto até a baixa com o papel novo'
         : `o papel vence em ${dataNaTela(a.dados.venceEm)}; o aviso continua aberto até a baixa com o papel novo`;
+    }
+    // Notas de compra (N3): sem resposta, nada vai à SEFAZ — até o prazo, quando a compra passa a valer como feita (NS-7).
+    if (ehAvisoDeNotaDeCompra(a.tipo)) {
+      if (a.tipo === 'nota_compra_dia_seguro') {
+        const varias = notasDoAviso(a.dados).length > 1;
+        if (typeof a.dados?.prazo !== 'string') return `continua aberto até ${varias ? 'as notas serem respondidas' : 'a nota ser respondida'}`;
+        return varias ? `a partir de ${dataNaTela(a.dados.prazo)} as compras passam a valer como feitas` : `em ${dataNaTela(a.dados.prazo)} a compra passa a valer como feita`;
+      }
+      const volta = adiarAteODiaSeguro(a.dados);
+      return volta ? `nada vai à SEFAZ, e eu volto a falar em ${dataNaTela(volta.fala)}, o último dia seguro` : 'nada vai à SEFAZ; continua aberto até a nota ser respondida';
     }
     return 'continua aberto até se resolver';
   }
@@ -649,10 +670,13 @@ export class MisterParaVoceService {
     else if (quando === 'amanha') dia = somarDias(hojeISO(), 1);
     else if (quando === 'ultimo_dia' && c.ate?.length === 10 && c.ate > somarDias(hojeISO(), 1)) dia = c.ate;
     else throw new BadRequestException('Escolha quando eu volto a falar disto.');
-    const ate = dia ? await this.instante(`${dia}T${HORA_DE_VOLTAR}:00`) : null;
+    // Notas de compra (N3, NS-4): no último dia seguro quem fala é o aviso obrigatório das 9h; este fica calado até o dia seguinte.
+    const daNota = quando === 'ultimo_dia' && ehAvisoDeNotaDeCompra(c.tipo) ? adiarAteODiaSeguro((await this.lerAvisos(e, uuid))[0]?.dados) : null;
+    const ate = dia ? await this.instante(`${daNota?.ate ?? dia}T${HORA_DE_VOLTAR}:00`) : null;
     await this.preferencia.calar(e, { escopo: 'caso', alvo: uuid, motivo: 'agora_nao', ate });
     await this.preferencia.anotar(e, { sinal: 'adiou', onde: 'tela', assunto: c.tipo, ref: uuid });
-    return { volta: ate ? ate.toISOString() : null };
+    const volta = daNota ? await this.instante(`${daNota.fala}T09:00:00`) : ate;
+    return { volta: volta ? volta.toISOString() : null };
   }
 
   /** "Não me mande isso": só hoje (este tipo), só este caso, ou a área inteira. Continua na tela. */
@@ -812,7 +836,8 @@ export class MisterParaVoceService {
           return r ? [{ id: `relatorio:${f.tipo}`, titulo: f.titulo, detalhe: r.regra.ligado ? `Às ${r.regra.hora}, em uma mensagem só.` : 'Desligado. Usa a IA da sua empresa.', ligado: r.regra.ligado }] : [];
         }),
       ],
-      obrigatorios: OBRIGATORIOS_NA_TELA,
+      // Notas de compra (N3): o último dia seguro da nota só entra na lista com as notas pela SEFAZ ligadas.
+      obrigatorios: notasSefazDisponivel() ? [...OBRIGATORIOS_NA_TELA, OBRIGATORIO_DAS_NOTAS] : OBRIGATORIOS_NA_TELA,
       // O que o Mister gastou da chave de IA da empresa no mês, pela tabela de preços (o mesmo número de "IA e uso").
       iaDoMesUsd: ia.itens.filter((i) => i.origem === 'lojista' && i.recurso.startsWith('mister')).reduce((s, i) => s + (i.custoEstimadoUsd ?? 0), 0),
     };
@@ -851,7 +876,7 @@ const frase = (t: string | null): string => {
 };
 /** O dia até quando faz diferença responder, quando o aviso tem um. */
 function diaDoPrazo(a: AvisoDoBanco): string | null {
-  const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' ? a.dados?.data : null;
+  const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : null;
   return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
 }
 /** O nome do aviso como "Avisos e relatórios" mostra; a sugestão não tem um. */
