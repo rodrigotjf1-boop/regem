@@ -775,6 +775,7 @@ export const getUnidadeFixa = () => globalThis.lojaFixa ?? null;`,
   const respostas = join(aqui, '..', 'roteiros', 'cozinha-respostas.json');
   assert.ok(existsSync(respostas), 'as respostas gravadas pela spec da cozinha');
   const gravadas = JSON.parse(ler(respostas));
+  const DO_KDS = '{ id: string; titulo: string; detalhe: string | null; prioridade: string; duracaoSeg: number; som: boolean; tipo: string; kds: string[] | null; fica: boolean; em: string; origem: string | null; ref: string | null }';
   const FORMA_DE = [
     [/^aba/, 'T.AbaDaCozinha'],
     [/^turno/, 'T.TurnoDaCozinha'],
@@ -787,6 +788,12 @@ export const getUnidadeFixa = () => globalThis.lojaFixa ?? null;`,
     [/^(decidida|esfriou|amostra)/, 'T.Anotado'],
     [/^oleo/, 'T.OleoAnotado'],
     [/^foto/, 'T.LeituraDaFoto'],
+    [/^(descartada|tirada)/, '{ id: string; texto: string }'],
+    [/^etiquetas/, '{ id: string; etiquetas: number; texto: string }'],
+    [/^recusa/, '{ status: number; code: string; message: string; details?: { confirmavel: boolean } }'],
+    [/^lojas/, '{ agora: number; lojas: string[] }'],
+    [/^avisos/, `${DO_KDS}[]`],
+    [/^historico/, `{ horas: number; situacao: string; contagem: Record<'todos' | 'urg' | 'sem' | 'nao', number>; proximo: string | null; avisos: (${DO_KDS} & { ciente: { em: string; por: string | null; kdsId: string | null } | null })[] }`],
   ];
   const nomes = Object.keys(gravadas);
   const linhas = nomes.map((nome) => {

@@ -148,7 +148,14 @@ export function quemRespondeu(ref: RefDoAviso, r: RetratoDaCozinha, esfriamentos
     // A correção da medida que abriu o aviso (anotaram 84, era 8,4) responde na hora em que foi feita.
     return [{ em: m.antes.length && m.em === ref.desde - 1 ? m.gravadaEm : m.em, por }];
   });
-  const pelaDecisao = ref.espera === 'medir' ? [] : feitas.filter((d) => d.destino).map((d): RespostaDoAviso => ({ em: d.em, por: { id: d.quemId, nome: d.quem } }));
+  // O que se decidiu da medida que abriu o aviso responde a ele, mesmo com o relógio de um lado um pouco atrás do outro.
+  const daQueAbriu = new Set(medidas.filter((m) => m.em === ref.desde - 1).flatMap((m) => [m.id, ...m.antes.map((a) => a.id)]));
+  const pelaDecisao =
+    ref.espera === 'medir'
+      ? []
+      : feitas
+          .filter((d) => d.destino)
+          .map((d): RespostaDoAviso => ({ em: d.medidaId && daQueAbriu.has(d.medidaId) ? Math.max(d.em, ref.desde) : d.em, por: { id: d.quemId, nome: d.quem } }));
   return [...pelaMedida, ...pelaDecisao].filter((a) => a.em >= ref.desde).sort((a, b) => a.em - b.em).pop() ?? null;
 }
 

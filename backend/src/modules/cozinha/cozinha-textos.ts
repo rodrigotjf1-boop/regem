@@ -26,6 +26,8 @@ import { citarNorma, normaDeFora, normaDoEstado, normaQueVem, numeroDaRegra, num
 const NOMES_DOS_DIAS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
 const numero = (n: number): string => String(n).replace('.', ',').replace('-', '−');
 const maiuscula = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
+/** Fecha a frase com um ponto só: o nome curto ("Rafael S.") e o que a pessoa escreveu podem já trazer o deles. */
+export const comPonto = (t: string): string => (/[.!?]$/.test(t) ? t : `${t}.`);
 /** "19/01". */
 export const diaCurto = (dia: string): string => `${dia.slice(8, 10)}/${dia.slice(5, 7)}`;
 /** "19/01/2027". */
@@ -210,7 +212,7 @@ export function textoDaVez(vez: VezForaDaFaixa, feito: readonly OQueFoiFeito[], 
   const partes: string[] = [];
   const destino = [...feito].reverse().find((f) => f.destino)?.destino;
   if (destino) partes.push(`Comida: ${DESTINOS_DA_COMIDA[destino].toLowerCase()}.`);
-  for (const f of feito) if (f.nota) partes.push(/[.!?]$/.test(f.nota) ? f.nota : `${f.nota}.`);
+  for (const f of feito) if (f.nota) partes.push(comPonto(f.nota));
   if (vez.medidas.length > 1) partes.push(`${maiuscula(quandoDito(ultima.em, vez.medidas[0].em, relogio).replace(/^amanhã/, 'no dia seguinte'))}, ${grau(ultima.valor)}.`);
   if (vez.depois) partes.push(`Depois, ${grau(vez.depois.valor)}.`);
   else if (aberta) partes.push(vez.medidas.length > 1 ? 'Continua fora.' : 'Ainda falta medir de novo.');
@@ -232,7 +234,7 @@ export const NINGUEM_MEDIU = 'Ninguém mediu ainda';
 export function notaDaMedida(m: LinhaDaMedida & { antes: readonly LinhaDaMedida[] }): string | null {
   const partes: string[] = [];
   if (m.antes.length)
-    partes.push(`Corrigida${m.quem ? ` por ${nomeCurto(m.quem)}` : ''}: antes, ${grau(m.antes[0].valor)}.${m.motivo ? ` Motivo: ${m.motivo}${/[.!?]$/.test(m.motivo) ? '' : '.'}` : ''}`);
+    partes.push(`Corrigida${m.quem ? ` por ${nomeCurto(m.quem)}` : ''}: antes, ${grau(m.antes[0].valor)}.${m.motivo ? ` Motivo: ${comPonto(m.motivo)}` : ''}`);
   if (m.horaDoAparelho) partes.push('Hora do aparelho, que estava sem rede.');
   return partes.length ? partes.join(' ') : null;
 }

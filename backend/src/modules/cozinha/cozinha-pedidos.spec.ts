@@ -181,6 +181,11 @@ describe('quem respondeu', () => {
     const separei = decisao('2027-01-19 10:12', { medidaId: fora.id, destino: 'separei' });
     expect(as('2027-01-19 10:13', [fora], [separei])).toEqual({ em: ms('2027-01-19 10:12'), por: MARINA });
     expect(as('2027-01-19 10:13', [fora], [decisao('2027-01-19 10:12', { medidaId: fora.id, nota: 'Fechei a porta' })])).toBeNull();
+    // A decisão feita do outro lado, com o relógio dele um minuto atrás, é da medida que abriu o aviso: responde a ele.
+    const doOutroLado = decisao('2027-01-19 10:04', { medidaId: fora.id, destino: 'separei' });
+    expect(as('2027-01-19 10:13', [fora], [doOutroLado])).toEqual({ em: ms('2027-01-19 10:05') + 1, por: MARINA });
+    // A decisão de antes, de outra medida, não.
+    expect(as('2027-01-19 10:13', [medida('2027-01-18 17:00', 7), fora], [decisao('2027-01-18 17:05', { medidaId: randomUUID(), destino: 'separei' })])).toBeNull();
   });
 
   it('a correção de uma medida antiga não responde ao pedido de agora', () => {

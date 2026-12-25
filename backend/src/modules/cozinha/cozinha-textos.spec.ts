@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { relogioDaLoja, TIPOS_DE_EQUIPAMENTO } from './cozinha-contas';
 import {
+  comPonto,
   DESTINOS_DA_COMIDA,
   detalheDoPedido,
   O_QUE_CONFERIR,
@@ -144,6 +145,7 @@ describe('a regra em palavras, com a fonte', () => {
     for (const t of TIPOS_DE_EQUIPAMENTO) expect(O_QUE_CONFERIR[t]).toHaveLength(3);
     expect([vezesPorDia([]), vezesPorDia(['10:00']), vezesPorDia(['10:00', '17:00'])]).toEqual(['Sem hora marcada', '1 vez por dia', '2 vezes por dia']);
     expect([vezDita(3), vezDita(12)]).toEqual(['terceira', '12ª']);
+    expect(['Rafael S.', 'Téo', 'A porta ficou aberta', 'Fechei!'].map(comPonto)).toEqual(['Rafael S.', 'Téo.', 'A porta ficou aberta.', 'Fechei!']);
     expect([textoDoServico(120), textoDoServico(60)]).toEqual(['Do começo ao fim do serviço, a cada 2 horas.', 'Do começo ao fim do serviço, a cada hora.']);
     expect(detalheDoPedido('17:00', 'Abaixo de 5 °C')).toBe('Medida das 17:00. Tem de ficar: abaixo de 5 °C.');
     const r = relogioDaLoja('America/Sao_Paulo');

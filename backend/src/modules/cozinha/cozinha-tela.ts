@@ -27,6 +27,7 @@ import {
 import type { Amostra, DecisaoGravada, EquipamentoDaLoja, Esfriamento, OleoDaLoja, PessoaDaEquipe, RetratoDaCozinha } from './cozinha-dados';
 import {
   ateQuando,
+  comPonto,
   DESTINOS_DA_COMIDA,
   diaDito,
   ehTipoDoOleo,
@@ -500,7 +501,7 @@ export interface RegistroNaPlanilha {
 }
 
 const noMes = (em: number, r: RetratoDaCozinha): string => `${diaDito(r.relogio.dia(em), r.hoje)}, às ${r.relogio.hora(em)}`;
-const porQuem = (nome: string | null): string => (nome ? ` ${nomeCurto(nome)}.` : '');
+const porQuem = (nome: string | null): string => (nome ? ` ${comPonto(nomeCurto(nome))}` : '');
 
 export function esfriamentoNaPlanilha(x: Esfriamento, r: RetratoDaCozinha): RegistroNaPlanilha {
   const c = esfriamento(x.saiuEm, x.minutos, x.alvo, x.medidas, r.agora);
@@ -511,7 +512,7 @@ export function esfriamentoNaPlanilha(x: Esfriamento, r: RetratoDaCozinha): Regi
     c.chegouEm !== null ? chegou(c.situacao === 'chegou' ? 'dentro do tempo' : 'depois do tempo') : c.situacao === 'passou' ? 'Passou do tempo.' : 'Ainda está esfriando.',
     ...(c.chegouEm === null ? [ultima ? `A última medida, ${quandoDito(ultima.em, x.saiuEm, r.relogio)}: ${grau(ultima.valor)}.` : 'Ninguém mediu.'] : []),
     ...(destino ? [`Comida: ${DESTINOS_DA_COMIDA[destino].toLowerCase()}.`] : []),
-    ...x.decisoes.flatMap((d) => (d.nota ? [/[.!?]$/.test(d.nota) ? d.nota : `${d.nota}.`] : [])),
+    ...x.decisoes.flatMap((d) => (d.nota ? [comPonto(d.nota)] : [])),
   ];
   return { id: x.id, nome: x.nome, quando: noMes(x.saiuEm, r), texto: partes.join(' ') };
 }
