@@ -127,7 +127,11 @@ describe('o mapa dos dados de pessoa', () => {
     antes('cashback_movimento', 'cashback_saldo');
     for (const extrato of ['fidelidade_ponto', 'fidelidade_ajuste', 'fidelidade_resgate']) antes(extrato, 'fidelidade_cliente');
     expect(ordem[ordem.length - 1]).toBe('cliente');
-    expect(linhasDaLimpeza('candidato').map((l) => l.tabela).pop()).toBe('candidato');
+    const soAFicha = linhasDaLimpeza('candidato').map((l) => l.tabela);
+    expect(soAFicha.slice(0, 2)).toEqual(['dados_arquivo', 'dados_pedido']);
+    expect(soAFicha[soAFicha.length - 1]).toBe('candidato');
+    expect(soAFicha).not.toContain('whatsapp_mensagem');
+    expect(linhasDaLimpeza('cliente', 'candidato').map((l) => l.tabela)).toEqual([...ordem, ...soAFicha.slice(2)]);
   });
 
   it('a nota fiscal, a exclusão da lista de promoção, o ponto e a trilha nunca saem', () => {

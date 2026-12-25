@@ -4437,6 +4437,15 @@ const SO_NUVEM = new Set([
   'vencimento_consumo',
   'vencimento_leitura_ajuste',
   'ponto_afastamento',
+  // Dados pessoais e câmeras da loja (fase CD1, mig 624): os ajustes, o pedido de cada pessoa com a prova, o que aconteceu, o código
+  // no telefone do cadastro, a cópia cifrada e o teto do PIN. Só a nuvem grava e lê; a limpeza dos dados desce à loja pelas tabelas
+  // de sempre.
+  'dados_ajuste',
+  'dados_pedido',
+  'dados_pedido_evento',
+  'dados_codigo',
+  'dados_arquivo',
+  'dados_pin',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que
