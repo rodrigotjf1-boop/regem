@@ -34,6 +34,10 @@
   fica guardada e a pessoa digita. Sem variável nova no serviço. Sem APK.
   O procedimento de recebimento que o assistente por ramo sugere também muda, nos dois lados: os −12 °C ou menos do congelado passam a
   ser só os da chegada, e entra o passo "Guardar logo o que é do frio: na loja, o congelado fica a -18 °C ou menos."
+- **As listas no celular: os botões do cartão descem de linha (25/12; ERR-1986) — depois do `.exe` 1.30.23; vale na nuvem com o
+  deploy do merge.** Com três ações ou mais, ou um rótulo comprido, o texto de um botão ficava por cima do outro em tela estreita
+  (Estoque › Pedidos e as outras listas em cartões). Só tela. **O `.zip` acrescenta, no servidor da loja:** o mesmo. Sem migration, sem
+  `.exe` e sem APK.
 
 - **Conciliação de vendas, taxas e banco, fases CN1, CN2 e CN5 (25/12; mig 619, só nuvem; ERR-1973 e ERR-1994) — depois do `.exe`
   1.30.23; vale na nuvem com o deploy do merge, desligada até `CONCILIACAO=1` no serviço `regem-api`; no servidor da loja não existe.
