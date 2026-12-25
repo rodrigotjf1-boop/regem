@@ -125,7 +125,7 @@ describe('a varredura da separação por empresa no banco (A18, E3)', () => {
 
   it('a tabela fechada não ganhou regra na migration, e a de regra especial não está na lista das fechadas', () => {
     const comRegra = new Set([...MIGRATION.matchAll(/^\s*\('([a-z_]+)',\s+'barreira_/gm)].map((m) => m[1]));
-    expect(comRegra.size).toBe(13);
+    expect(comRegra.size).toBe(14);
     for (const t of Object.keys(FECHADAS)) expect(comRegra.has(t)).toBe(false);
   });
 

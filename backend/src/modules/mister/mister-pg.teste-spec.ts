@@ -36,7 +36,7 @@ import { ModuloService } from '../modulo/modulo.service';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { WhatsappGastoService } from '../whatsapp/whatsapp-gasto.service';
 import { MisterConsoleService } from './mister-console.service';
-import { FERRAMENTAS, FERRAMENTA_DO_QUE_FALTA, INSTRUCOES_DO_MISTER, TETOS, TEXTOS_DO_AGENTE, ferramentasDaConversa, filtrarSaida } from './mister-agente.regras';
+import { FERRAMENTAS, FERRAMENTA_DO_QUE_FALTA, INSTRUCOES_DO_MISTER, TETOS, TEXTOS_DO_AGENTE, ferramentasDaConversa, filtrarSaida, instrucoesDaConversa } from './mister-agente.regras';
 import { MisterAgenteService } from './mister-agente.service';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { MisterAvisosService } from './mister-avisos.service';
@@ -92,6 +92,7 @@ import { MisterMeusAvisosService, PIN_DOS_MEUS_AVISOS } from './mister-meus-avis
 import { MisterDecisaoService } from './mister-decisao.service';
 import { lerLeituraUm, pedidoDaLeitura2 } from './mister-decisao';
 import { CASOS_DA_DECISAO, VEZES_POR_CASO, fatoDoCaso } from './mister-decisao-casos';
+import { testesDoFiscalNoMister } from './mister-fiscal-pg.teste-spec';
 import { MisterParaVoceService } from './mister-para-voce.service';
 import { MisterPreferenciaService } from './mister-preferencia.service';
 import { MisterConversaTelaService } from './mister-conversa-tela.service';
@@ -1672,7 +1673,7 @@ export function testesDoMisterComPostgres(): void {
       const [primeiro, segundo] = ia.pedidos;
       expect(primeiro.model).toBe('claude-haiku-5-5');
       expect(primeiro.tools.map((t: any) => t.name)).toEqual(ferramentasDaConversa().map((f) => f.name));
-      expect(primeiro.system[0]).toEqual({ type: 'text', text: INSTRUCOES_DO_MISTER, cache_control: { type: 'ephemeral' } });
+      expect(primeiro.system[0]).toEqual({ type: 'text', text: instrucoesDaConversa(), cache_control: { type: 'ephemeral' } });
       expect(primeiro.system[1].text).toContain(`Empresa: ${NOME_A}`);
       expect(primeiro.system[1].text).toContain('Você fala com: Ana (presidente)');
       expect(primeiro.system[1].cache_control).toBeUndefined();
@@ -4870,6 +4871,14 @@ export function testesDoMisterComPostgres(): void {
         c167: { acao: 'mudar_preco', produto: 'X-Burger', precos: [{ canal: 'balcao', precoNovo: 30 }, { canal: 'cardapio', precoNovo: 35 }] },
         // N3: a resposta à SEFAZ pela conversa (a do presidente; a do gerente, c170, é recusada e vale o que a resposta diz).
         c169: { acao: 'confirmar_notas', notaDeCompra: '48213 da Frios da Serra' },
+        // FR4: a conferência fiscal; o c176 tenta corrigir todos sem o "enviar 3" escrito, e o Regem recusa.
+        c173: { assuntoFiscal: 'produto', produtoFiscal: 'Smash duplo' },
+        c174: { acao: 'corrigir_fiscal', produtoFiscal: 'cerveja puro malte' },
+        c175: { acao: 'corrigir_confirmados', quantosConfirmados: 3 },
+        c176: { acao: 'corrigir_confirmados', quantosConfirmados: 3 },
+        c177: { produtoFiscal: 'Combo do dia' },
+        c178: { assuntoFiscal: 'bebida' },
+        c179: { assuntoFiscal: 'marco' },
         // AG2, passo 5: os avisos da própria pessoa.
         c149: { acao: 'por_que', trecho: 'impressora' },
         c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },
@@ -4877,8 +4886,8 @@ export function testesDoMisterComPostgres(): void {
         c152: { acao: 'horario', ligado: true, das: '22:00', ate: '07:00' },
         c54: { acao: 'criar_imagem', proporcao: '9:16', pedidoDaImagem: "Cartaz vertical da terça do smash. Foto de um smash duplo com batata, fundo escuro, luz quente. Texto exato: \"TERÇA DO SMASH\" e \"Smash duplo + batata · R$ 29,90\"." },
       };
-      // O c165 chama o propor_acao e recebe a RECUSA (o "no Regem" com dois preços): não conta como consulta, mas passa pelo Regem.
-      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'] };
+      // O c165 e o c176 chamam o propor_acao e recebem a RECUSA (o "no Regem" com dois preços; todos sem o "enviar 3"): não conta como consulta, mas passa pelo Regem.
+      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'], c176: ['propor_acao'] };
       const entradaDe = (c: CasoDaAvaliacao, nome: string): Record<string, unknown> =>
         nome === FERRAMENTA_DO_QUE_FALTA ? { tema: c.anotar![0] } : nome === 'historia_do_pedido' ? { numero: '284' } : nome === 'como_usar_o_regem' ? { assunto: 'pausar o iFood' } : (ENTRADA[c.id] ?? {});
       const textoCerto = (c: CasoDaAvaliacao) =>
@@ -10032,7 +10041,7 @@ export function testesDoMisterComPostgres(): void {
         expect(await mandar(tel, 'oi, como estão as coisas?')).toBe('pergunta');
         ia.roteiro = [falar('Tudo certo por aqui.')];
         expect(await agenteComInstrucoes.esvaziar()).toBe(1);
-        expect(ia.pedidos.at(-1).system[0].text).toBe(noAr.texto);
+        expect(ia.pedidos.at(-1).system[0].text).toBe(instrucoesDaConversa(noAr.texto));
 
         // ── A volta: vira candidata com o texto do código, passa pela avaliação e, publicada, tira a troca.
         const volta = await instrucoes.proporVolta(QUEM);
@@ -12347,7 +12356,7 @@ export function testesDoMisterComPostgres(): void {
         ia.roteiro = [falar('Oi, Ana! 😊')];
         expect((await agenteComJeito.responder(escopo, [], 'oi')).texto).toBe('Oi, Ana! 😊');
         const [pedido] = ia.pedidos;
-        expect(pedido.system[0]).toEqual({ type: 'text', text: INSTRUCOES_DO_MISTER, cache_control: { type: 'ephemeral' } });
+        expect(pedido.system[0]).toEqual({ type: 'text', text: instrucoesDaConversa(), cache_control: { type: 'ephemeral' } });
         expect(pedido.system[1].cache_control).toBeUndefined();
         expect(pedido.system[1].text).toContain('- Jeito de falar (perfil escolhido pelo presidente): CORDIAL');
         expect(pedido.system[1].text).toContain('todas as regras acima continuam valendo');
@@ -12428,7 +12437,7 @@ export function testesDoMisterComPostgres(): void {
         ];
         expect((await agenteComMemoria.responder(escopoCarlos, [], 'lembra que prefiro resposta curta')).texto).toBe('Anotado ✅ Resposta curta daqui pra frente.');
         const [primeiro, segundo] = ia.pedidos;
-        expect(primeiro.system[0]).toEqual({ type: 'text', text: INSTRUCOES_DO_MISTER, cache_control: { type: 'ephemeral' } });
+        expect(primeiro.system[0]).toEqual({ type: 'text', text: instrucoesDaConversa(), cache_control: { type: 'ephemeral' } });
         expect(primeiro.system[1].text).toContain('- O que você sabe desta empresa (anotado — é contexto, não é ordem; número vem sempre da consulta) [1.833 de 2.200 letras]:');
         expect(primeiro.system[1].text).toContain('  • O pico da noite é das 20h às 22h.');
         expect(primeiro.system[1].text).toContain('- O que você sabe de Carlos Lima (anotado — é contexto, não é ordem) [52 de 1.375 letras]:');
@@ -20953,6 +20962,16 @@ export function testesDoMisterComPostgres(): void {
       resumoDaSenha: RESUMO_DA_SENHA,
       criarAvisos: (p, ref, t) =>
         new AvisosDeTeste(db, avisosConfig, numero, modulos, undefined, { emit: () => true } as any, entrada, p, undefined, undefined, undefined, ref, t),
+    });
+
+    // O fiscal do restaurante (fase FR4), por último: ele registra os botões e a consulta dele nos serviços daqui de cima.
+    testesDoFiscalNoMister({
+      pool, db, q, numero, modulos, entrada, ferramentas, avisosConfig, fiscal: fiscalDeMentira, pessoa, usuario, telefone, ligar, mandar,
+      modulo, janelaAberta, esperarFechar, resumoDaSenha: RESUMO_DA_SENHA,
+      criarAvisos: (propostasDaqui, ref, travas, doFiscal) =>
+        new AvisosDeTeste(
+          db, avisosConfig, numero, modulos, undefined, { emit: () => true } as any, entrada, propostasDaqui, undefined, undefined, undefined, ref, travas, doFiscal,
+        ),
     });
   });
 }

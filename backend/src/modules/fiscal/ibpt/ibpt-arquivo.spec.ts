@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
-import { ArquivoIbptInvalido, lerArquivosIbpt, lerCsvIbpt, lerZip } from './ibpt-arquivo';
+import { ArquivoIbptInvalido, descricaoLimpa, lerArquivosIbpt, lerCsvIbpt, lerZip } from './ibpt-arquivo';
 
 // Leitura da tabela do IBPT como ela vem do site: um CSV por UF (Windows-1252, `;`, descrição
 // entre aspas), normalmente dentro de um ZIP. Formato conferido nos arquivos reais (base da skill
@@ -103,6 +103,27 @@ describe('arquivo da tabela do IBPT', () => {
       ncm: '21069090', ex: '', nacionalFederal: 13.45, importadosFederal: 36.08, estadual: 20, municipal: 0,
     });
     expect(t.linhas.filter((l) => l.ncm === '19059090').map((l) => l.ex).sort()).toEqual(['', '01']);
+  });
+
+  it('a descrição de cada NCM sai do mesmo arquivo: a da linha sem exceção, com os sinais trocados, uma vez só no envio', () => {
+    const descricoes = new Map<string, string>();
+    const outraUf = csv(['21069090;;0;"Descrição repetida em outra UF";1.00;1.00;1.00;0.00'], { chave: 'A906AF' });
+    lerArquivosIbpt(
+      [
+        { nome: 'TabelaIBPTaxRJ26.2.B.csv', dados: csv(LINHAS) },
+        { nome: 'TabelaIBPTaxSP26.2.B.csv', dados: outraUf },
+      ],
+      1,
+      descricoes,
+    );
+    expect([...descricoes].sort()).toEqual([
+      ['19059090', 'Outros produtos de padaria'],
+      ['21069090', 'Preparações alimentícias; outras…'],
+      ['22021000', 'Águas, incluídas as águas minerais'],
+    ]);
+    // O sinal do Windows que o leitor vê como controle, a quebra e o espaço dobrado não chegam à tela.
+    expect(descricaoLimpa('Carnes \u0093cruas\u0094\t e  outras\u0007 ')).toBe('Carnes "cruas" e outras');
+    expect(descricaoLimpa('x'.repeat(400))).toHaveLength(300);
   });
 
   it('recusa o que não é a tabela como veio: nome, cabeçalho, versões misturadas, NCM torto, arquivo cortado', () => {

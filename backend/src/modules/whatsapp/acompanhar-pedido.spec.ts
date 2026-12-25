@@ -33,6 +33,7 @@ describe('o acompanhamento do pedido para o atendente', () => {
       saiuAs: '20h05',
       chegaPorVoltaDe: '20h35',
       esperaAVez: false,
+      avisaNaVez: false,
       agendadoPara: null,
       linkAcompanhar: 'https://app.dmsregem.com/r/tok123',
       acompanhaPeloApp: null,
@@ -271,6 +272,20 @@ describe('o acompanhamento do pedido para o atendente', () => {
       expect([p, acompanharPedido(p, { basePublica: BASE, esperaAVez: true })!.esperaAVez]).toEqual([p, false]);
     // Sem o campo (o caminho que não lê a vez): como sempre.
     expect(acompanharPedido(naRua, { basePublica: BASE, chegaPorVoltaDe: '20h35' })).toMatchObject({ esperaAVez: false, chegaPorVoltaDe: '20h35' });
+  });
+
+  // ERR-1950: quem faz sair o "está indo até você" é o entregador, no app. Com o app dele fechado (ou sem saber), o atendente não promete.
+  it('esperando a vez: o aviso da vez só é prometido com o app do entregador ligado; fora da espera, nunca', () => {
+    const naRua = { status: 'despachado', tipo: 'entrega', canal: 'cardapio', despachadoEm: as('20:05'), rastreioToken: 'tok' };
+    const promete = (p: any, extra: any) => acompanharPedido(p, { basePublica: BASE, ...extra })!.avisaNaVez;
+    expect([
+      promete(naRua, { esperaAVez: true, appLigado: true }),
+      promete(naRua, { esperaAVez: true, appLigado: false }),
+      promete(naRua, { esperaAVez: true }),
+      promete(naRua, { esperaAVez: false, appLigado: true }),
+      promete({ ...naRua, status: 'confirmado' }, { esperaAVez: true, appLigado: true }),
+      promete({ ...naRua, tipo: 'retirada' }, { esperaAVez: true, appLigado: true }),
+    ]).toEqual([true, false, false, false, false, false]);
   });
 
   it('em preparo: sem "saiu" e sem previsão (mesmo que alguém mande)', () => {

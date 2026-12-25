@@ -4070,6 +4070,11 @@ const SO_NUVEM = new Set([
   // entrega à loja, cifrada com a chave DELA, é a etapa seguinte do P2. Apagar a cópia local
   // numa reinstalação não perde nada — a mestra está na nuvem.
   'fiscal_credencial',
+  // A conferência fiscal dos produtos (mig 614, @cloud-only): a lista mandada ao contador, o que ele respondeu, o PIN de quem
+  // corrige, os ajustes e a nota de teste de cada loja. O código corrigido desce como qualquer mudança do cadastro (a tabela
+  // `produto`); a conferência em si só existe na nuvem. A `fiscal_ncm` (a descrição de cada NCM) nem empresa tem.
+  'fiscal_conferencia_lote', 'fiscal_conferencia_evento', 'fiscal_conferencia_pin', 'fiscal_conferencia_ajuste',
+  'fiscal_conferencia_loja', 'fiscal_ncm',
   // Robô de WhatsApp (mig 342, @cloud-only): a pausa do robô numa conversa e o ajuste da loja. O robô e a caixa de
   // conversas só existem na nuvem (a loja usa a caixa repassando para ela) — a loja não tem estas tabelas.
   'robo_pausa', 'robo_config',

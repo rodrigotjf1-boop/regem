@@ -141,11 +141,29 @@ function pct(v: string, arquivo: string, n: number): number {
   return x;
 }
 
-/** Uma tabela de UF a partir do CSV. `nome` é o nome do arquivo — é dele que sai a UF. */
+// Os sinais do Windows-1252 que o latin1 lê como caractere de controle (0x80 a 0x9F): só aparecem na descrição.
+const SINAIS_DO_1252: Record<string, string> = {
+  '\u0085': '…', '\u0091': "'", '\u0092': "'", '\u0093': '"', '\u0094': '"', '\u0096': '-', '\u0097': '-',
+};
+
+/** A descrição do NCM pronta para a tela: os sinais trocados, sem caractere de controle, um espaço só entre as palavras. */
+export function descricaoLimpa(v: string): string {
+  return v
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, (c) => SINAIS_DO_1252[c] ?? ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 300);
+}
+
+/**
+ * Uma tabela de UF a partir do CSV. `nome` é o nome do arquivo — é dele que sai a UF. `descricoes`, quando vem, recebe a
+ * descrição de cada NCM (a mesma em todas as UFs: uma lista só para o envio inteiro) — é a busca do NCM da conferência fiscal.
+ */
 export function lerCsvIbpt(
   nome: string,
   dados: Buffer,
   minimoNcm = MINIMO_NCM_POR_UF,
+  descricoes?: Map<string, string>,
 ): TabelaIbptUf {
   const arquivo = nome.split(/[\\/]/).pop() ?? nome;
   const m = NOME_TABELA.exec(arquivo);
@@ -155,8 +173,8 @@ export function lerCsvIbpt(
     );
   const uf = m[1].toUpperCase();
   if (!UFS.has(uf)) throw new ArquivoIbptInvalido(`${arquivo}: "${uf}" não é uma UF.`);
-  // Windows-1252 (latin1 cobre tudo o que lemos: números, datas, chave, versão, fonte — a
-  // descrição é descartada). Se um dia vier em UTF-8 com BOM, o BOM é tirado.
+  // Windows-1252 (latin1 cobre números, datas, chave, versão, fonte e os acentos; os sinais que ele
+  // não tem, na descrição, são trocados em `descricaoLimpa`). Se um dia vier em UTF-8 com BOM, o BOM é tirado.
   const texto =
     dados[0] === 0xef && dados[1] === 0xbb && dados[2] === 0xbf
       ? dados.subarray(3).toString('utf8')
@@ -176,7 +194,7 @@ export function lerCsvIbpt(
     const f = campos(bruta);
     if (f.length !== CABECALHO.length)
       throw new ArquivoIbptInvalido(`${arquivo}, linha ${i + 1}: ${f.length} campos (esperados ${CABECALHO.length}).`);
-    const [codigo, ex, tipo, , nf, imf, est, mun, vini, vfim, chave, versao, fonte] = f;
+    const [codigo, ex, tipo, descricao, nf, imf, est, mun, vini, vfim, chave, versao, fonte] = f;
     const atual = { versao, chave, fonte, ini: vini, fim: vfim };
     if (!meta) meta = atual;
     else if (meta.versao !== versao || meta.chave !== chave || meta.ini !== vini || meta.fim !== vfim)
@@ -185,6 +203,11 @@ export function lerCsvIbpt(
     if (!/^\d{8}$/.test(codigo))
       throw new ArquivoIbptInvalido(`${arquivo}, linha ${i + 1}: NCM "${codigo}" não tem 8 dígitos.`);
     const exNorm = /^\d{1,3}$/.test(ex) ? ex.padStart(2, '0') : '';
+    // A descrição do NCM é a da linha sem exceção (a da exceção fala só dela).
+    if (descricoes && !exNorm && !descricoes.has(codigo)) {
+      const limpa = descricaoLimpa(descricao);
+      if (limpa) descricoes.set(codigo, limpa);
+    }
     porNcm.set(`${codigo}|${exNorm}`, {
       ncm: codigo,
       ex: exNorm,
@@ -227,6 +250,7 @@ export function lerCsvIbpt(
 export function lerArquivosIbpt(
   arquivos: { nome: string; dados: Buffer }[],
   minimoNcm = MINIMO_NCM_POR_UF,
+  descricoes?: Map<string, string>,
 ): TabelaIbptUf[] {
   const tabelas: TabelaIbptUf[] = [];
   const visitar = (nome: string, dados: Buffer, nivel: number) => {
@@ -234,7 +258,7 @@ export function lerArquivosIbpt(
     if (/\.zip$/i.test(base) || (dados[0] === 0x50 && dados[1] === 0x4b && !/\.csv$/i.test(base))) {
       if (nivel > 2) return;
       for (const e of lerZip(dados)) visitar(e.nome, e.dados, nivel + 1);
-    } else if (NOME_TABELA.test(base)) tabelas.push(lerCsvIbpt(base, dados, minimoNcm));
+    } else if (NOME_TABELA.test(base)) tabelas.push(lerCsvIbpt(base, dados, minimoNcm, descricoes));
   };
   for (const a of arquivos) visitar(a.nome, a.dados, 0);
   if (!tabelas.length)

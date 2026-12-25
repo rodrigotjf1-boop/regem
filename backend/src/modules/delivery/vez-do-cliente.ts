@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { sql } from 'drizzle-orm';
+import { appDoEntregadorLigadoSql } from '../../common/app-do-entregador';
+import { ENTREGA_MARCADA_TARDE_MIN } from '../../common/entrega-marcada-tarde';
 
 // A VEZ DO CLIENTE NA ENTREGA (pedido do dono, 07/12/2026): "quando o entregador sai com mais de um pedido… o cliente não deve
 // ficar ciente de paradas, para evitar reclamações por ter passado em outros pontos antes. Ideal é só conseguir acompanhar o
@@ -19,6 +21,13 @@ import { sql } from 'drizzle-orm';
 // Roda nos DOIS lados (só lê `pedido_externo`, que existe na loja e na nuvem — mig 212): a loja diz à nuvem, no aviso de
 // "saiu", se o pedido espera a vez (`encaminharAvisoParaNuvem`); a nuvem decide o aviso de quem chegou à vez
 // (`EntregadorService.avisarQuemChegouAVez`, com o registro `pedido_aviso_vez` da mig 568, só da nuvem).
+//
+// QUEM DIZ QUE O ENTREGADOR ESTÁ INDO É ELE (25/12/2026, ERR-1950). O aviso saía quando a entrega de antes era fechada, por quem quer
+// que fosse. Com os entregadores sem o app, quem fecha é a loja, no acerto, com ele já no balcão: na noite de 23/12, 15 clientes
+// receberam "o entregador está indo até você", metade mais de 1 h 55 depois da saída e a maioria entre 1 e 2 da manhã. Agora ele só
+// sai quando o ENTREGADOR conclui a entrega de antes no app, ou quando a loja a cancela com o app dele ligado (o app manda seguir
+// para a próxima) — e nunca mais de 2 horas depois da saída (a régua da entrega marcada tarde, ERR-1891). A entrega de antes fechada
+// pela loja não avisa ninguém. Quem é a vez, na página do rastreio e no atendente, não muda: lá aparece a posição ao vivo, se houver.
 
 /** Pedidos do mesmo entregador despachados até estes minutos antes "saíram juntos" (a mesma viagem). */
 export const SAIRAM_JUNTOS_MIN = 20;
@@ -109,36 +118,58 @@ export async function temRegistroDaVez(db: any, tenantId: string, pedidoId: stri
   }
 }
 
+/** O motivo do registro de quem saiu há mais de 2 horas sem a vez chegar (ERR-1950). */
+export const MOTIVO_SAIU_HA_MUITO = 'saiu há mais de 2 h — o aviso "está indo até você" não sai tão tarde';
+
 /**
- * NUVEM: encerra quem não espera mais (o pedido foi entregue, concluído ou cancelado — sem aviso) e devolve quem chegou à vez,
- * do mais antigo ao mais novo. A condição da vez fica no `where`, antes do `limit` (V84): quem ainda espera nunca ocupa o lugar
- * de quem já pode ser avisado. Pedido que voltou para a loja continua esperando (saindo de novo, o registro reabre).
+ * O pedido `p`, com o registro da vez `v`, saiu há no máximo 2 horas (a régua da entrega marcada tarde, ERR-1891)? Sem a hora da
+ * saída, vale a do registro, gravado logo depois do "saiu". Os apelidos são fixos, como em `TEM_ENTREGA_ANTES`.
  */
-export async function quemChegouAVez(
-  db: any,
-  filtro: { tenantId?: string | null; limite?: number } = {},
-): Promise<Array<{ tenantId: string; pedidoId: string }>> {
-  const daEmpresa = filtro.tenantId ? sql`and v.tenant_id = ${filtro.tenantId}::uuid` : sql``;
-  await db.execute(sql`
+const SAIU_HA_POUCO = sql`coalesce(p.despachado_em, v.criado_em) >= now() - make_interval(mins => ${ENTREGA_MARCADA_TARDE_MIN})`;
+
+/**
+ * NUVEM: encerra, sem aviso, quem não espera mais — o pedido foi entregue, concluído ou cancelado, ou saiu há mais de 2 horas.
+ * Devolve quantos. O pedido que voltou para a loja continua esperando (saindo de novo, o registro reabre).
+ */
+export async function encerrarQuemNaoEspera(db: any, tenantId?: string | null): Promise<number> {
+  const daEmpresa = tenantId ? sql`and v.tenant_id = ${tenantId}::uuid` : sql``;
+  const r: any = await db.execute(sql`
     update pedido_aviso_vez v
-       set situacao = 'encerrado', resolvido_em = clock_timestamp(), motivo = 'o pedido ficou ' || p.status
+       set situacao = 'encerrado', resolvido_em = clock_timestamp(),
+           motivo = case when p.status = 'despachado' then ${MOTIVO_SAIU_HA_MUITO}::text else 'o pedido ficou ' || p.status end
       from pedido_externo p
      where v.situacao = 'aguardando' and p.id = v.pedido_id and p.tenant_id = v.tenant_id
-       and p.status in ('entregue', 'concluido', 'cancelado') ${daEmpresa}`);
-  const limite = Math.max(1, Math.min(500, Math.trunc(Number(filtro.limite) || 100)));
-  const r: any = await db.execute(sql`
-    select v.tenant_id::text as "tenantId", v.pedido_id::text as "pedidoId"
-      from pedido_aviso_vez v
-      join pedido_externo p on p.id = v.pedido_id and p.tenant_id = v.tenant_id
-     where v.situacao = 'aguardando' and p.status = 'despachado' and not ${TEM_ENTREGA_ANTES} ${daEmpresa}
-     order by v.criado_em, v.pedido_id
-     limit ${limite}`);
-  return (r?.rows ?? r ?? []).map((l: any) => ({ tenantId: String(l.tenantId), pedidoId: String(l.pedidoId) }));
+       and (p.status in ('entregue', 'concluido', 'cancelado') or (p.status = 'despachado' and not (${SAIU_HA_POUCO}))) ${daEmpresa}
+    returning v.pedido_id`);
+  return (r?.rows ?? r ?? []).length;
 }
 
 /**
- * NUVEM: pega a vez de avisar — uma só vez por pedido, conferindo NA MESMA instrução que ele ainda espera, continua na rua e não
- * tem outra entrega antes (a rotina e o caminho rápido do "entregue" correm juntos sem avisar duas vezes). true = este chamador avisa.
+ * NUVEM: os pedidos DESTE entregador que chegaram à vez, do mais antigo ao mais novo — esperam o aviso, seguem na rua, saíram há no
+ * máximo 2 horas e não têm mais entrega antes. `comOAppLigado`: quem mexeu no roteiro foi a loja, então só com o app dele ligado
+ * agora. Tudo no `where`, antes do `limit` (V84): quem ainda espera nunca ocupa o lugar de quem já pode ser avisado.
+ */
+export async function quemChegouAVez(
+  db: any,
+  filtro: { tenantId: string; entregadorId: string; comOAppLigado?: boolean },
+): Promise<string[]> {
+  if (!UUID.test(String(filtro.tenantId ?? '')) || !UUID.test(String(filtro.entregadorId ?? ''))) return [];
+  const peloApp = filtro.comOAppLigado ? sql`and ${appDoEntregadorLigadoSql(filtro.tenantId, sql`p.entregador_id`)}` : sql``;
+  const r: any = await db.execute(sql`
+    select v.pedido_id::text as id
+      from pedido_aviso_vez v
+      join pedido_externo p on p.id = v.pedido_id and p.tenant_id = v.tenant_id
+     where v.situacao = 'aguardando' and v.tenant_id = ${filtro.tenantId}::uuid
+       and p.entregador_id = ${filtro.entregadorId}::uuid and p.status = 'despachado'
+       and ${SAIU_HA_POUCO} and not ${TEM_ENTREGA_ANTES} ${peloApp}
+     order by v.criado_em, v.pedido_id
+     limit 50`);
+  return (r?.rows ?? r ?? []).map((l: any) => String(l.id));
+}
+
+/**
+ * NUVEM: pega a vez de avisar — uma só vez por pedido, conferindo NA MESMA instrução que ele ainda espera, continua na rua, saiu há no
+ * máximo 2 horas e não tem outra entrega antes (dois toques juntos no "entregue" não avisam duas vezes). true = este chamador avisa.
  */
 export async function pegarOAvisoDaVez(db: any, tenantId: string, pedidoId: string): Promise<boolean> {
   const r: any = await db.execute(sql`
@@ -147,7 +178,8 @@ export async function pegarOAvisoDaVez(db: any, tenantId: string, pedidoId: stri
      where v.pedido_id = ${pedidoId}::uuid and v.tenant_id = ${tenantId}::uuid and v.situacao = 'aguardando'
        and exists (
          select 1 from pedido_externo p
-          where p.id = v.pedido_id and p.tenant_id = v.tenant_id and p.status = 'despachado' and not ${TEM_ENTREGA_ANTES})
+          where p.id = v.pedido_id and p.tenant_id = v.tenant_id and p.status = 'despachado'
+            and ${SAIU_HA_POUCO} and not ${TEM_ENTREGA_ANTES})
     returning v.pedido_id`);
   return (r?.rows ?? r ?? []).length === 1;
 }

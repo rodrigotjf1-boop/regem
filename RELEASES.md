@@ -22,6 +22,12 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **Fiscal do restaurante, fases FR1 a FR4 (25/12; mig 614, só nuvem) — depois do `.exe` 1.30.23; vale na nuvem com o deploy do
+  merge, desligada até `FISCAL_CONFERENCIA=1` no serviço `regem-api`; no servidor da loja não existe. ⚠️ Pede `.exe`: as tabelas
+  novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21). ⚠️ E pede `.zip`: a emissão passa a recusar o NCM
+  incompleto antes de gastar número (ERR-1925), e quem emite na loja é o servidor dela.** Depois do deploy, enviar de novo o ZIP do
+  IBPT no Console (enche a descrição da tabela do NCM) e rodar a avaliação do Mister no Console (8 casos novos). Sem APK.
+
 - **A taxa de serviço em linha própria na via do cliente, com "(opcional)" (24/12; sem migration) — depois do `.exe` 1.30.23.
   ⚠️ Pede `.zip`: o papel sai do servidor da loja.** Na nuvem, vale com o deploy do merge. Sem APK.
 

@@ -183,7 +183,7 @@ descrever('o ponto da loja no rastreio do cliente (Postgres real)', () => {
         status: 'despachado',
         naVez: false,
         statusLabel: 'na rua com o entregador',
-        entregador: { pos: null },
+        entregador: { pos: null, aoVivo: true },
         loja: { lat: -22.8, lng: -47.0 },
         destino: { lat: -22.93, lng: -47.05 },
         etaMin: null,
@@ -198,8 +198,13 @@ descrever('o ponto da loja no rastreio do cliente (Postgres real)', () => {
       // Entregue a 1ª: a 2ª passa a ver o entregador.
       await q(`update pedido_externo set status = 'entregue' where id = $1`, [primeira]);
       const agora: any = await entregador.rastreioPublico(tk2);
-      expect(agora).toMatchObject({ naVez: true, statusLabel: 'a caminho', entregador: { pos: { lat: -22.905, lng: -47.06 } } });
+      expect(agora).toMatchObject({ naVez: true, statusLabel: 'a caminho', entregador: { pos: { lat: -22.905, lng: -47.06 }, aoVivo: true } });
       expect(agora.etaMin).toEqual(expect.any(Number));
+      // O celular dele parou de mandar a posição (ou ele nem usa o app): a página fica sabendo, para não prometer (ERR-1950).
+      await q(`update entregador_posicao set atualizado_em = now() - interval '11 minutes' where colaborador_id = $1`, [entregadorId]);
+      expect(((await entregador.rastreioPublico(tk2)) as any).entregador).toEqual({ pos: null, nome: null, aoVivo: false });
+      await q(`delete from entregador_posicao where colaborador_id = $1`, [entregadorId]);
+      expect(((await entregador.rastreioPublico(tk2)) as any).entregador).toEqual({ pos: null, nome: null, aoVivo: false });
     } finally {
       delete sem.rotaComCache;
       delete sem.duracaoRotaOsrm;

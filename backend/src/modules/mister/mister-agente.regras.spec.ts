@@ -279,6 +279,8 @@ describe('Mister — o que o modelo recebe', () => {
       'faltas_e_horas',
       'clientes_em_numeros',
       'vencimentos_e_versoes',
+      // Fiscal do restaurante, fase FR4 (fora da conversa até `FISCAL_CONFERENCIA=1`).
+      'conferencia_fiscal',
       'como_usar_o_regem',
       'conversas_anteriores',
       'anotar_o_que_falta',

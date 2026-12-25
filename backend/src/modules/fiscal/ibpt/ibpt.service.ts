@@ -26,6 +26,7 @@ import {
   StatusIbptUf,
   VersaoIbpt,
   apagarTabelasProprias,
+  gravarDescricoesDoNcm,
   gravarTabelaIbpt,
   hojeNaUf,
   ncmsFaltando,
@@ -127,8 +128,9 @@ export class IbptService implements OnApplicationBootstrap {
       throw new ForbiddenException('A tabela do IBPT é enviada no console da distribuição, na nuvem.');
     if (!arquivos.length) throw new BadRequestException('Envie o arquivo baixado no site do IBPT.');
     let tabelas;
+    const descricoes = new Map<string, string>();
     try {
-      tabelas = lerArquivosIbpt(arquivos);
+      tabelas = lerArquivosIbpt(arquivos, undefined, descricoes);
     } catch (e) {
       if (e instanceof ArquivoIbptInvalido) throw new BadRequestException(e.message);
       throw e;
@@ -146,6 +148,12 @@ export class IbptService implements OnApplicationBootstrap {
         linhas: t.linhas.length,
         nova,
       });
+    }
+    // A descrição dos NCM serve só à busca da conferência fiscal: a falha dela não desfaz nem recusa a tabela, que já entrou.
+    try {
+      await gravarDescricoesDoNcm(this.db, descricoes, tabelas[0]);
+    } catch (e: any) {
+      this.log.warn(`As descrições dos NCM não foram gravadas (a busca da conferência fica com as de antes): ${e?.message ?? e}`);
     }
     this.log.log(
       `Tabela do IBPT importada por ${por ?? '?'}: ${importadas.map((i) => `${i.uf} ${i.versao}`).join(', ')}`,
