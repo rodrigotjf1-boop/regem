@@ -258,6 +258,8 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       taxa?: number;
       /** Os descontos do pedido (o frete grátis vem como a linha de origem "frete"). */
       descontos?: any[];
+      /** Aceito, e o aviso "pedido aceito" ainda não passou por aqui (nenhuma linha dele em `pedido_envio`). */
+      semAviso?: boolean;
     } = {},
   ) {
     const sucos = o.sucos ?? 1;
@@ -292,11 +294,11 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     if (tipo === 'entrega')
       await q(`update pedido_externo set endereco_rua = 'Rua das Flores', endereco_numero = '120', endereco_bairro = 'Centro' where id = $1`, [ped.id]);
     if (o.pagoOnline) await q(`update pedido_externo set pago_online = true, status_pagamento = 'aprovado' where id = $1`, [ped.id]);
-    const r: any = await delivery.aceitar(l.t, l.gestor, ped.id);
+    // O aceite dispara o aviso SEM esperar: apagar a linha dele depois era uma corrida (no CI ela entrava depois da limpeza).
+    const aviso = o.semAviso ? jest.spyOn(delivery as any, 'dispararWebhook').mockResolvedValue(undefined) : null;
+    const r: any = await delivery.aceitar(l.t, l.gestor, ped.id).finally(() => aviso?.mockRestore());
     return { id: ped.id as string, comandaId: r.comandaId as string };
   }
-  /** O `pedidoAceito` aceita de verdade, e o aceite já grava o aviso "pedido aceito": sai, para o teste começar antes dele. */
-  const semAvisoDoAceite = (pedidoId: string) => q(`delete from pedido_envio where pedido_id = $1`, [pedidoId]);
   const alteracoes = (pedidoId: string) => q(`select * from pedido_alteracao where pedido_id = $1 order by created_at`, [pedidoId]);
   // Os itens da venda nascem juntos (o mesmo instante): a lista do teste vai pelo instante e pelo nome.
   const daVenda = (comandaId: string) =>
@@ -691,10 +693,9 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
 
   it('ERR-1909: o "novo" que o servidor da loja já aceitou não está "chegando à loja" — está entrando no sistema, sem a equipe', async () => {
     const l = await loja();
-    const p = await pedidoAceito(l, { troco: 100 });
+    const p = await pedidoAceito(l, { troco: 100, semAviso: true });
     // Como na noite de 23/12/2026: aceito na loja, o aviso "pedido aceito" já saiu pela nuvem, e a situação aqui ainda é "novo".
     await q(`update pedido_externo set status = 'novo' where id = $1`, [p.id]);
-    await semAvisoDoAceite(p.id);
     const c = await l.ctx();
     const visao = async () => ((await robo.ver(c)) as any).pedidoFeito;
     // Sem o aviso do aceite: "está chegando", como antes.
@@ -726,9 +727,8 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
   // quem pede para mudar ouviria "em 1 minuto dá para mudar por aqui" até o sinal voltar.
   it('ERR-1921: o "novo" que está no servidor da loja, com a loja sem sinal, é com a equipe; o sinal volta e muda por aqui', async () => {
     const l = await loja();
-    const p = await pedidoAceito(l, { troco: 100 });
+    const p = await pedidoAceito(l, { troco: 100, semAviso: true });
     await q(`update pedido_externo set status = 'novo' where id = $1`, [p.id]);
-    await semAvisoDoAceite(p.id);
     const envio = (destino: string, acao: string) =>
       q(`insert into pedido_envio (tenant_id, unidade_id, pedido_id, destino, acao, resultado) values ($1,$2,$3,$4,$5,'enviado')`, [l.t, l.u, p.id, destino, acao]);
     const c = await l.ctx();
