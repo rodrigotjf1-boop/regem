@@ -1,0 +1,1387 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Compras e fornecedores (protótipo)</title>
+<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de restaurantes: os pedidos de compra prontos por fornecedor, com a conta de cada quantidade; o preço dos insumos contra a nota anterior e o mercado; a cotação com três fornecedores; a cobrança do que chegou diferente; a entrada da bebida destilada com a nota; a licença, o atraso e o contato de cada fornecedor; as conversas no WhatsApp com o assistente e os ajustes.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (25/12/2026) — COMPRAS E FORNECEDORES (`compras-fornecedores`), a terceira peça da AG10 do plano dos agentes
+   (docs/plano-agentes.md do hub: a ficha do agente, a seção 10.4 Compras, as tarefas da 13.12 e as áreas esquecidas 3.22, 3.25, 5.32 e
+   6.26). Para o dono aprovar ANTES do código. Nada aqui fala com o Regem, com fornecedor nem com o governo; a empresa, as lojas, os
+   fornecedores, as pessoas e os preços são inventados, também os do mercado. As quantidades, as somas, as datas e as porcentagens são
+   CONTA, nunca escritas à mão. Aproveita Estoque › Pedidos e Recebimento e Cadastros › Fornecedores (migs 012, 064, 178, 313 e 505).
+   Estilo dos irmãos regem-conciliacao.html e regem-pacote-do-contador.html; os ajustes no modelo de regem-configuracoes.html. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --wa:#075E54; --wa-fundo:#ECE5DD; --wa-meu:#DCF8C6; --wa-dele:#FFFFFF;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+img,svg{max-width:100%}
+code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
+
+/* ── faixa do protótipo (fora do app) e abas ── */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4;min-width:0}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 110px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.mono{font-family:var(--mono)}
+.lado-a-lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.ref{white-space:nowrap;font-family:var(--mono);font-size:11.5px;color:var(--info);font-weight:700}
+.conf{font-weight:700;color:var(--warn)}
+
+/* ── barra de estados do protótipo ── */
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px;max-width:100%}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* ── chips, faixas e botões ── */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info);max-width:100%}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)} .chip.neu{background:#EEF2F6;color:var(--ink-2)} .chip.ouro{background:var(--ouro-bg);color:var(--ouro)} .chip.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa{display:flex;flex-direction:column;gap:4px;border-radius:12px;padding:12px 14px;font-weight:600;margin:0 0 12px;min-width:0}
+.aviso-faixa b{font-size:15px}
+.aviso-faixa span,.aviso-faixa p{font-weight:500;margin:0}
+.aviso-faixa.ok{background:var(--ok-bg);color:var(--ok)}
+.aviso-faixa.warn{background:var(--warn-bg);color:var(--warn)}
+.aviso-faixa.crit{background:var(--crit-bg);color:var(--crit)}
+.aviso-faixa.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa.ouro{background:var(--ouro-bg);color:var(--ouro)}
+.aviso-faixa .acoes-l{margin-top:6px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink);max-width:100%}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.pri:disabled{background:#F1DDB8;border-color:#F1DDB8;color:#6B5A3A}
+.bt-a.crit{border-color:var(--crit);color:var(--crit)}
+.bt-a.peq{min-height:34px;font-size:13px;padding:0 10px}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+
+/* ── a tela do app (recorte com o caminho do menu) ── */
+.tela{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0;overflow:hidden;container-type:inline-size}
+.tela-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:10px 14px;background:var(--navy);color:#fff}
+.tela-topo b{font-family:var(--display);font-size:15px}
+.tela-topo small{color:#BFD0DE;font-size:12.5px}
+.tela-corpo{padding:14px;min-width:0}
+.tela-abas{display:flex;flex-wrap:wrap;gap:2px 4px;padding:6px 14px 0;border-bottom:1px solid var(--line)}
+.tela-abas button{min-height:40px;background:none;border:0;padding:6px 8px;font-weight:700;font-size:13.5px;color:var(--ink-2);border-bottom:3px solid transparent;border-radius:0;max-width:100%;text-align:left}
+.tela-abas button[aria-pressed="true"]{color:var(--ink);border-bottom-color:var(--gold)}
+.titulo-lista{font-family:var(--display);font-size:20px;margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.titulo-lista .n{font-family:var(--mono);font-size:16px;color:var(--ink-2)}
+.sits{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.sits button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:2px 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-weight:700;font-size:13px;max-width:100%;text-align:left}
+.sits button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sits .n{font-family:var(--mono)}
+.busca{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.busca input,.busca select{min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-size:14px;flex:1 1 180px;min-width:0;max-width:100%}
+.busca .fixa{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:10px;background:#EEF2F6;font-weight:700;font-size:13.5px;color:var(--ink-2)}
+.leitura{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--ink-2);margin:0 0 10px;font-weight:600}
+.leitura .bol{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.leitura .bol.des{background:var(--line-2)}
+.leitura span{min-width:0}
+
+/* ── linhas de lista (cartões que quebram) ── */
+.linhas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff}
+.linha .l-corpo{min-width:0;display:grid;gap:3px}
+.linha .l-nome{font-weight:700}
+.linha .l-meta{font-size:12.5px;color:var(--ink-2)}
+.linha .l-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.linha .l-acao{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+@container (max-width:520px){ .linha{grid-template-columns:minmax(0,1fr)} .linha .l-acao{justify-content:flex-start} }
+/* No largo, a lista é tabela no modelo do Estoque (mockups/regem-estoque-produtos.html); no estreito, os cartões. Decide pelo ESPAÇO
+   da tela (a .tela é o contêiner), no mesmo limite do Estoque (880 px). */
+.tab-larga{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.tab-larga table{width:100%;border-collapse:collapse;font-size:14px}
+.tab-larga th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:#F7F9FB;padding:10px;border-bottom:1px solid var(--line);vertical-align:bottom;font-weight:800}
+.tab-larga td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tab-larga tbody tr:last-child td{border-bottom:0}
+.tab-larga tbody tr:hover{background:#FAFBFD}
+.tab-larga .t-nome{display:block;font-weight:700}
+.tab-larga .t-sub{display:block;font-size:12.5px;color:var(--ink-2)}
+.tab-larga .t-num{font-family:var(--mono);font-size:13.5px;white-space:nowrap}
+.tab-larga .t-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.tab-larga td.t-acao{width:1%;text-align:right;white-space:nowrap}
+.linhas.so-estreito{display:none}
+@container (max-width:880px){ .tab-larga{display:none} .linhas.so-estreito{display:grid} }
+
+/* ── a gaveta e os campos ── */
+.g-sec{padding:14px 18px;border-bottom:1px solid var(--line);min-width:0}
+.g-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 10px;font-family:var(--display)}
+.g-sec p{margin:0 0 8px;font-size:14px}
+.fecha{width:36px;height:36px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-size:16px;flex:none}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink);min-width:0}
+input[type="file"].inp{padding:6px 10px}
+textarea.inp{min-height:96px;padding:8px 12px}
+.pin-inp{font-family:var(--mono);letter-spacing:.35em;-webkit-text-security:disc;max-width:240px}
+.dica{font-size:12.5px;color:var(--ink-2);margin:4px 0 0}
+.erro-pin{color:var(--crit);font-weight:700;font-size:13.5px;margin:6px 0 0}
+.frase{background:var(--ouro-bg);color:var(--ouro);border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
+.frase small{display:block;font-size:12.5px;color:#6B4A0E}
+.opcoes{border:0;margin:0 0 6px;padding:0;min-width:0}
+.opcoes legend{font-weight:700;font-size:13px;color:var(--ink-2);padding:0;margin:0 0 2px}
+.marca-caixa{display:flex;align-items:flex-start;gap:10px;font-weight:600;font-size:14px;margin:8px 0 0}
+.marca-caixa input{width:20px;height:20px;flex:none;margin:2px 0 0}
+.marca-caixa span{min-width:0}
+.trava{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--ink-2)}
+
+/* ── estados comuns ── */
+.esqueleto{display:grid;gap:10px}
+.esqueleto span{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#EEF2F6,#E2E8EE,#EEF2F6)}
+.vazio{text-align:center;padding:26px 16px;color:var(--ink-2)}
+.vazio b{display:block;font-family:var(--display);font-size:17px;color:var(--ink);margin-bottom:4px}
+.vazio .acoes-l{justify-content:center}
+.erro-bloco{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.erro-bloco span{flex:1 1 220px;min-width:0}
+
+/* ── cartões, pares de chave e valor ── */
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0;container-type:inline-size}
+.mt-cartao{margin-top:10px}
+.cartao h2,.cartao h3{font-family:var(--display);font-size:16px;margin:6px 0 8px}
+.cartao > p{margin:0 0 10px;font-size:14px}
+.kvp{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 12px;margin:0;font-size:14px}
+.kvp dt{color:var(--ink-2);min-width:0}
+.kvp dd{margin:0;font-weight:700;min-width:0}
+.kvp dd small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px;font-family:var(--body);letter-spacing:0}
+.kvp.marcas{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}
+.kvp.marcas dd{font-weight:500}
+.kvp + .dica,.kvp + .lista-pontos{margin-top:10px}
+.lista-pontos{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.lista-pontos li{min-width:0}
+.passos{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:passo}
+.passos > li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 12px;align-items:start;counter-increment:passo;font-size:14px}
+.passos > li::before{content:counter(passo);width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:13px}
+.passos > li > div{min-width:0}
+.passos small{display:block;color:var(--ink-2);font-size:12.5px}
+
+/* ── tabela que vira cartões no estreito ── */
+.tab-caixa{container-type:inline-size;min-width:0}
+.tab{width:100%;border-collapse:collapse;font-size:14px}
+.tab th,.tab td{text-align:left;padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+.tab th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2);border-top:0}
+.tab td small{display:block;color:var(--ink-2);font-size:12.5px}
+@container (max-width:760px){
+  .tab thead{display:none}
+  .tab tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab td{border-top:0;padding:3px 4px}
+  .tab td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+/* ── a gaveta de verdade (por cima da tela) e o diálogo ── */
+.ov-fundo{position:fixed;inset:0;background:rgba(15,34,48,.45)}
+.ov-gaveta{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);background:#fff;display:flex;flex-direction:column;box-shadow:-12px 0 32px rgba(15,34,48,.18);container-type:inline-size}
+.ov-gaveta > header{display:flex;align-items:flex-start;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.ov-tit{flex:1 1 auto;min-width:0}
+.ov-tit h2{font-family:var(--display);font-size:19px;margin:0}
+.ov-tit small{display:block;color:var(--ink-2);font-size:13px}
+.ov-corpo{flex:1;overflow-y:auto;min-height:0}
+.ov-gaveta > footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:#F7F9FB}
+.ov-gaveta .g-sec:last-child{border-bottom:0}
+.ov-dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);overflow-y:auto;background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(15,34,48,.3);padding:18px 16px 16px;container-type:inline-size}
+.ov-dialogo h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.ov-dialogo p{margin:0 0 10px;font-size:14.5px}
+.ov-dialogo .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.ov-dialogo .lista-pontos,.ov-dialogo .passos{margin:0 0 10px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:200;box-shadow:0 10px 26px rgba(0,0,0,.25);width:max-content;max-width:calc(100% - 32px)}
+
+/* ── os ajustes: grupos, linha de ajuste, chave liga/desliga e a barra de salvar (modelo de regem-configuracoes.html) ── */
+.resumo{font-size:13.5px;color:var(--ink-2);margin:0 0 8px;font-weight:600}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:0 0 12px;min-width:0}
+.grupo > header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.grupo > header h3{font-family:var(--display);font-size:16px;margin:0}
+.grupo > header span{font-size:12.5px;color:var(--ink-2)}
+.aj{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:6px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.aj:last-child{border-bottom:0}
+.aj .rot-aj{font-weight:700;display:block;margin:0}
+.aj .ajuda{display:block;font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.aj.mudou{background:#FFF9EC;box-shadow:inset 3px 0 0 var(--gold)}
+.aj .ctrl{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;min-width:0}
+.aj .ctrl .inp{flex:1 1 160px}
+.aj .ctrl .suf{font-size:13px;color:var(--ink-2)}
+.liga{position:relative;flex:none;width:52px;height:40px;border:none;background:transparent;padding:0}
+.liga::before{content:"";position:absolute;left:2px;right:2px;top:8px;bottom:8px;border-radius:999px;background:#B4C0CC}
+.liga::after{content:"";position:absolute;left:5px;top:11px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.liga[aria-checked="true"]::before{background:var(--ok)}
+.liga[aria-checked="true"]::after{transform:translateX(24px)}
+.liga-txt{font-size:13px;font-weight:700;color:var(--ink-2)}
+@container (max-width:600px){ .aj{grid-template-columns:minmax(0,1fr)} .aj .ctrl{justify-content:flex-start} }
+.barra-salvar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--navy);color:#fff;box-shadow:0 -8px 24px rgba(15,34,48,.2)}
+.barra-salvar > span{font-weight:700;min-width:0}
+.barra-salvar .acoes-l{margin:0}
+.barra-salvar .bt-a{background:transparent;border-color:rgba(255,255,255,.45);color:#fff}
+.barra-salvar .bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── celular e WhatsApp ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),380px));justify-content:center;gap:18px;align-items:start}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25);min-width:0}
+.fone .vidro{border-radius:20px;background:#F4F6F9;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.fone .leg{font-size:13px;color:#C9D6E2;margin:8px 4px 2px;text-align:center}
+.wa-topo{background:var(--wa);color:#fff;padding:10px 12px;display:flex;align-items:center;gap:10px;min-width:0}
+.wa-topo .av{width:32px;height:32px;border-radius:50%;background:#1F7065;display:grid;place-items:center;font-weight:800;flex:none}
+.wa-topo div{min-width:0}
+.wa-topo b{font-size:14.5px;display:block}
+.wa-topo small{font-size:12px;color:#CFE7E2;display:block}
+.bolhas{background:var(--wa-fundo);padding:12px 10px;display:grid;gap:8px;align-content:start;min-height:160px}
+.bolha{max-width:92%;padding:7px 10px;border-radius:10px;font-size:14px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.bolha p{margin:0 0 6px}
+.bolha p:last-of-type{margin:0}
+.bolha.dele{background:var(--wa-dele);justify-self:start;border-top-left-radius:2px}
+.bolha.meu{background:var(--wa-meu);justify-self:end;border-top-right-radius:2px}
+.bolha .hora{display:block;text-align:right;font-size:11px;color:#5E6E7A;margin-top:2px}
+.bolha .foto{display:block;background:#E3E8EE;border-radius:8px;padding:18px 10px;text-align:center;font-size:12.5px;color:var(--ink-2);margin:0 0 6px}
+.bolha .obrig{display:block;color:var(--crit);font-weight:800;margin:0 0 4px}
+.botoes-wa{display:grid;gap:4px;margin-top:6px}
+.botoes-wa span{display:block;text-align:center;background:#fff;border-radius:8px;padding:7px 8px;color:#0B7A66;font-weight:700;font-size:13.5px;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.sistema{justify-self:center;background:#FFF5C4;color:#5B4A10;font-size:12px;border-radius:8px;padding:4px 10px;text-align:center;max-width:96%}
+
+/* ── fontes, notas e decisões ── */
+.fontes{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.fontes li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13.5px;min-width:0}
+.fontes a{color:var(--info);overflow-wrap:anywhere}
+.fontes .id{font-family:var(--mono);font-weight:700;margin-right:6px}
+.notas{max-width:1040px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:940px}
+.notas ul,.notas ol{padding-left:22px}
+.notas li{margin:0 0 6px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;min-width:0}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.mig.nao{background:#EEF2F6;color:var(--ink-2)}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px;min-width:0}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec p{margin:4px 0 0}
+.dec .pq{color:var(--ink-2);font-size:14px}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+/* ── no estreito: os pares chave e valor empilham, e as margens encolhem ── */
+@container (max-width:420px){
+  .kvp,.kvp.marcas{grid-template-columns:minmax(0,1fr);gap:0}
+  .kvp dd{margin-bottom:8px}
+}
+@media (max-width:480px){
+  main{padding:12px 10px 110px}
+  .tela-corpo{padding:10px}
+  .g-sec{padding:12px 14px}
+  .ctls{padding:8px 10px}
+  .aj{padding:12px}
+}
+/* ── as colunas de cartões e as linhas com o valor ao lado ── */
+.pilha{display:grid;gap:18px;align-content:start;min-width:0}
+.pronta{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.pronta li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:4px 10px;font-size:14px;border-top:1px solid var(--line);padding-top:8px;min-width:0}
+.pronta li:first-child{border-top:0;padding-top:0}
+.pronta .p-nome{flex:1 1 170px;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.pronta small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+.pronta .p-lado{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.linha .mono{overflow-wrap:anywhere;font-size:13px}
+/* ── as notas de cada insumo, com os números escritos ── */
+.barras{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.barras li{display:grid;grid-template-columns:92px minmax(0,1fr) 130px;gap:4px 12px;align-items:center;font-size:14px}
+.barras .b-r{font-weight:700}
+.barras .b-t{height:16px;border-radius:5px;background:#EEF2F6;overflow:hidden}
+.barras .b-t i{display:block;height:100%;border-radius:5px;background:#7F9BB3}
+.barras .b-v{font-family:var(--mono);font-weight:700;font-size:13.5px}
+.barras .b-v small{display:block;font-family:var(--body);font-weight:500;font-size:12.5px;color:var(--ink-2)}
+.g-sec .barras li{grid-template-columns:48px minmax(0,1fr) 112px}
+@container (max-width:560px){ .cartao .barras li{grid-template-columns:minmax(0,1fr)} }
+/* ── a foto da conferência, a vaga da foto e o que o fornecedor escreveu ── */
+.foto-prova{height:112px;border-radius:12px;border:1px solid var(--line);background:linear-gradient(135deg,#DCE5EC,#EEF2F6);display:flex;align-items:flex-end;padding:8px;margin:0 0 10px}
+.foto-prova span{background:#fff;color:var(--ink);border-radius:8px;padding:3px 8px;font-size:12.5px;font-weight:600}
+.fotos-vaga{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;margin:0 0 10px}
+.foto-vaga{min-height:84px;border:2px dashed #9FB2C4;border-radius:12px;background:#F7F9FB;color:var(--ink);font:600 14px var(--body);padding:8px;cursor:pointer}
+.foto-vaga:hover{border-color:var(--ink-2)}
+.frase.calma{background:var(--info-bg);color:var(--info)}
+.frase.calma small{color:var(--info)}
+textarea.inp{resize:vertical;min-height:120px}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · compras e fornecedores</strong>
+  <nav class="abas" aria-label="Partes do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei" data-padrao>O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="pedir">O que pedir</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="precos">Preços e cotação</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="chegou">Chegou diferente</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="forn">Fornecedores</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="celular">No celular</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+  <span class="obs">Versão 1, a aprovar. Empresa, lojas, fornecedores, pessoas e preços são inventados. As regras têm a fonte na primeira aba. "Hoje" é terça, 12/01/2027.</span>
+</header>
+
+<main>
+
+<!-- ═════════════ O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" data-mostra="vista:achei" aria-labelledby="t-achei">
+<h1 id="t-achei">O que achei</h1>
+<p class="intro">O Regem já tem o pedido de compra, o recebimento com a diferença de cada item e o cadastro do fornecedor. Falta quem junte as três coisas: dizer quanto pedir antes de acabar, reparar que o preço subiu e cobrar o que veio faltando. Este desenho faz isso e não compra nada sozinho.</p>
+
+<div class="lado-a-lado">
+  <div class="cartao">
+    <h2>Como fica, em 5 passos</h2>
+    <ol class="passos">
+      <li><div>Ele vê o que vai acabar<small>Pelo que a loja usa por dia, até a entrega seguinte de cada fornecedor.</small></div></li>
+      <li><div>Deixa o pedido pronto<small>Um por fornecedor, com a quantidade, o motivo e o preço da última nota.</small></div></li>
+      <li><div>Você digita "enviar" e o número<small>Ele manda por e-mail ou WhatsApp. Acima do teto do dia, pede também o PIN.</small></div></li>
+      <li><div>Ele compara o preço<small>Com a nota anterior e com o que o governo publica. Subiu demais, a cotação já sai escrita.</small></div></li>
+      <li><div>Chegou diferente, ele cobra<small>Com o pedido, a nota e a foto ao lado. E lembra do crédito que o fornecedor prometeu.</small></div></li>
+    </ol>
+  </div>
+  <div class="pilha">
+    <div class="cartao">
+      <h2>O que ele nunca faz</h2>
+      <ul class="lista-pontos">
+        <li>Não compra, não fecha preço e não troca de fornecedor.</li>
+        <li>Não obedece ao que o fornecedor escreve. A resposta vira uma linha na comparação.</li>
+        <li>Não muda telefone nem e-mail porque uma mensagem pediu. CNPJ, conta e Pix, só na tela.</li>
+        <li>Não diz que uma bebida é segura.</li>
+        <li>Não entra com robô onde é proibido: o termo do Mercado Livre não deixa <span class="ref">BC-137</span>, e o Atacadão pede "não sou robô" <span class="ref">BC-90</span>. Ali ele faz a lista, e você compra.</li>
+      </ul>
+    </div>
+    <div class="cartao">
+      <h2>De onde vem o preço do mercado</h2>
+      <ul class="lista-pontos">
+        <li>Da Conab, que é do governo. Toda semana, por estado: carne, queijo, óleo, arroz, ovos <span class="ref">AE-221</span>. Todo dia, das Ceasas: verdura e fruta <span class="ref">AE-222</span>. É grátis.</li>
+        <li>É termômetro, não cotação: o preço é do tipo do produto, sem a marca.</li>
+        <li>Bebida, embalagem e gás não entram. Nesses, ele compara só com as suas notas.</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<h2 class="sub-h">O que a lei pede na hora de comprar</h2>
+<div class="cartao tab-caixa">
+  <table class="tab"><caption class="sr">As regras da compra e o que o Regem faz em cada uma</caption>
+    <thead><tr><th>O quê</th><th>A regra</th><th>O que ele faz</th></tr></thead>
+    <tbody>
+      <tr><td data-rotulo="O quê"><b>Bebida destilada</b></td><td data-rotulo="A regra">Nota com a chave conferida, lacre, rótulo e lote. É o cuidado contra o metanol <span class="ref">AE-58</span></td><td data-rotulo="O que ele faz">Sem a nota, a entrada não anda. Pede a foto do lacre e do lote</td></tr>
+      <tr><td data-rotulo="O quê"><b>Escolher fornecedor</b></td><td data-rotulo="A regra">Ter o critério por escrito. Vale no Brasil inteiro <span class="ref">AE-25</span></td><td data-rotulo="O que ele faz">Guarda o critério e mostra quem está fora dele</td></tr>
+      <tr><td data-rotulo="O quê"><b>Licença do fornecedor</b></td><td data-rotulo="A regra">No estado de São Paulo, a regra que começa em 01/02/2027 manda conferir <span class="ref">AE-244</span></td><td data-rotulo="O que ele faz">Pede, guarda e avisa antes de vencer</td></tr>
+      <tr><td data-rotulo="O quê"><b>Mercadoria reprovada</b></td><td data-rotulo="A regra">Devolver na hora ou separar com identificação <span class="ref">AE-25</span></td><td data-rotulo="O que ele faz">Pergunta qual das duas e guarda a foto</td></tr>
+      <tr><td data-rotulo="O quê"><b>Plástico descartável</b></td><td data-rotulo="A regra">Copo, prato e talher são proibidos na cidade de São Paulo <span class="ref">AE-62</span>; o canudo, no estado todo <span class="ref">AE-323</span></td><td data-rotulo="O que ele faz">Avisa antes de pedir, se a cidade da loja proíbe</td></tr>
+    </tbody></table>
+</div>
+
+<h2 class="sub-h">O que já existe e é aproveitado</h2>
+<div class="cartao"><dl class="kvp marcas">
+  <dt><b>Pedidos</b></dt><dd>Estoque › Pedidos sugere o que está abaixo do mínimo e abre o seu WhatsApp ou o seu e-mail com o texto pronto.</dd>
+  <dt><b>Recebimento</b></dt><dd>Guarda, item a item, se veio menos, se não veio, se veio estragado ou a mais, com o lote, a validade e a foto da nota.</dd>
+  <dt><b>Fornecedores</b></dt><dd>Nome, CNPJ, contato, dias de entrega e prazo de pagamento. Um insumo já pode ter mais de um fornecedor.</dd>
+  <dt><b>Fichas técnicas</b></dt><dd>Dizem quanto cada prato usa. É delas que sai o consumo por dia e o prato que perdeu margem.</dd>
+  <dt><b>Avisos do Mister</b></dt><dd>Pedido atrasado e validade pendente. Continuam iguais.</dd>
+  <dt><b>Notas de compra e contas a pagar</b></dt><dd>A nota que chega sozinha pela SEFAZ e a conta conferida, das peças anteriores. A cobrança e o crédito se apoiam nas duas.</dd>
+</dl></div>
+
+<h2 class="sub-h">Onde o plano precisa de ajuste</h2>
+<ul class="lista-pontos">
+  <li>"Manda o pedido": hoje quem manda é a pessoa, pelo WhatsApp dela. Isso fica. O "enviar", com o número do rascunho, entra como um segundo caminho.</li>
+  <li>"Chegou 1h40 depois": hoje a loja guarda o dia da entrega, e não a hora combinada. Sem ela, não há atraso para medir. O cadastro do fornecedor ganha "entrega às".</li>
+  <li>"Subiu 12%, no mercado 3%": o preço público é por estado, e nem toda semana tem dado novo. A tela diz de quando é o preço; sem ele, diz que não tem com o que comparar.</li>
+  <li>"Abate o crédito na conta, com o PIN": só depois de o fornecedor confirmar por escrito. Antes disso, pagar a menos vira dívida sua.</li>
+</ul>
+
+<h2 class="sub-h">Fontes</h2>
+<ul class="fontes">
+  <li><span class="id">AE-25</span> Anvisa, RDC 216/2004, itens 4.7.1 e 4.7.4 (critério para escolher e mercadoria reprovada): <a href="https://bvsms.saude.gov.br/bvs/saudelegis/anvisa/2004/res0216_15_09_2004.html" target="_blank" rel="noopener">bvsms.saude.gov.br</a></li>
+  <li><span class="id">AE-58</span> Ministério da Justiça, a orientação da Senacon sobre bebida com metanol: <a href="https://www.gov.br/mj/pt-br/assuntos/noticias/senacon-orienta-combate-a-venda-de-bebidas-adulteradas-com-metanol-e-reforca-medidas-de-protecao" target="_blank" rel="noopener">gov.br/mj</a></li>
+  <li><span class="id">AE-244</span> Portaria CVS 3/2026 do estado de São Paulo, art. 25 (a licença do fornecedor): <a href="https://www.doe.sp.gov.br/executivo/secretaria-da-saude/portaria-cvs-n-03-de-3-de-julho-de-2026-20260925113712132142158476" target="_blank" rel="noopener">doe.sp.gov.br</a></li>
+  <li><span class="id">AE-221</span> Conab, preços por semana e por estado: <a href="https://portaldeinformacoes.conab.gov.br/downloads/arquivos/PrecosSemanalUF.txt" target="_blank" rel="noopener">portaldeinformacoes.conab.gov.br</a>. <span class="id">AE-222</span> Conab, preços por dia das Ceasas: <a href="https://portaldeinformacoes.conab.gov.br/downloads/arquivos/ProhortDiario.txt" target="_blank" rel="noopener">portaldeinformacoes.conab.gov.br</a></li>
+  <li><span class="id">AE-62</span> Lei 17.261/2020 da cidade de São Paulo: <a href="https://legislacao.prefeitura.sp.gov.br/leis/lei-17261-de-13-de-janeiro-de-2020" target="_blank" rel="noopener">legislacao.prefeitura.sp.gov.br</a>. <span class="id">AE-323</span> Lei 17.110/2019 do estado de São Paulo: <a href="https://www.al.sp.gov.br/repositorio/legislacao/lei/2019/lei-17110-12.07.2019.html" target="_blank" rel="noopener">al.sp.gov.br</a></li>
+  <li><span class="id">AE-313</span> Câmara de Cabo Frio, a lei da garrafa de destilado: <a href="https://transparencia.cabofrio.rj.leg.br/leis/export?exp=pdf" target="_blank" rel="noopener">transparencia.cabofrio.rj.leg.br</a></li>
+  <li><span class="id">BC-45</span> Política de mensagens do WhatsApp para empresas (quem recebe precisa aceitar): <a href="https://whatsappbusiness.com/pt-br/policy/" target="_blank" rel="noopener">whatsappbusiness.com</a>. <span class="id">BC-113</span> O preço da mensagem: <a href="https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing" target="_blank" rel="noopener">developers.facebook.com</a></li>
+  <li><span class="id">BC-137</span> Mercado Livre, termos para programas: <a href="https://developers.mercadolivre.com.br/pt_br/termos-e-condicoes" target="_blank" rel="noopener">developers.mercadolivre.com.br</a>. <span class="id">BC-90</span> Atacadão: <a href="https://www.atacadao.com.br/" target="_blank" rel="noopener">atacadao.com.br</a></li>
+</ul>
+</section>
+
+<!-- ═════════════ O QUE PEDIR ═════════════ -->
+<section class="vista" id="v-pedir" data-mostra="vista:pedir" aria-labelledby="t-pedir">
+<h1 id="t-pedir">O que pedir</h1>
+<p class="intro">É a tela de hoje, Estoque › Pedidos, com uma situação nova: "Prontos para mandar". A conta de cada quantidade fica a um toque.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="k-g-quem"><span id="k-g-quem">Quem vê</span>
+    <button type="button" data-grupo="k-quem" data-valor="presidente" data-padrao>Presidente</button>
+    <button type="button" data-grupo="k-quem" data-valor="gerente">Gerente da Loja Centro</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="k-g-teto"><span id="k-g-teto">Teto do dia</span>
+    <button type="button" data-grupo="k-teto" data-valor="sem" data-padrao>Sem teto</button>
+    <button type="button" data-grupo="k-teto" data-valor="com">R$ 2.500</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="k-g-est"><span id="k-g-est">Estado</span>
+    <button type="button" data-grupo="k-est" data-valor="lista" data-padrao>Com pedidos</button>
+    <button type="button" data-grupo="k-est" data-valor="nada">Nada a pedir</button>
+    <button type="button" data-grupo="k-est" data-valor="primeira">Primeira vez</button>
+    <button type="button" data-grupo="k-est" data-valor="carregando">Carregando</button>
+    <button type="button" data-grupo="k-est" data-valor="erro">Erro</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Estoque › Pedidos</b><small>Loja Centro</small></div>
+  <div class="tela-abas" role="group" aria-label="Partes do estoque">
+    <button type="button" aria-pressed="true">Pedidos</button>
+    <button type="button" class="ir" data-grupo="vista" data-valor="precos" data-mostra="k-quem:presidente">Preços</button>
+    <button type="button" class="ir" data-grupo="vista" data-valor="chegou">Recebimento</button>
+  </div>
+  <div class="tela-corpo">
+    <div data-mostra="k-est:lista|nada">
+      <div id="k-faixa"></div>
+      <h2 class="titulo-lista">Pedidos <span class="n" id="k-n"></span></h2>
+      <div class="sits" id="k-sits" role="group" aria-label="Situações dos pedidos"></div>
+      <div class="busca">
+        <label class="sr" for="k-txt">Buscar pedido ou produto</label><input id="k-txt" type="search" placeholder="Buscar fornecedor ou produto" autocomplete="off">
+      </div>
+      <div class="tab-larga"><table><caption class="sr">Os pedidos de compra da Loja Centro</caption>
+        <thead><tr><th>Pedido</th><th>O que leva</th><th>Situação</th><th>Entrega</th><th data-mostra="k-quem:presidente">Valor</th><th><span class="sr">Ação</span></th></tr></thead>
+        <tbody id="k-tbody"></tbody></table></div>
+      <ul class="linhas so-estreito" id="k-cartoes"></ul>
+      <div class="vazio" id="k-nada" hidden><b>Nenhum pedido com esse filtro</b>Mude a busca ou a situação.<div class="acoes-l"><button type="button" class="bt-a" id="k-limpa">Limpar filtros</button></div></div>
+      <div class="acoes-l" style="margin-top:16px"><button type="button" class="bt-a" data-toast="Abre o pedido em branco, como hoje.">＋ Novo pedido</button></div>
+    </div>
+    <div data-mostra="k-est:primeira"><div class="vazio"><b>Faltam três coisas para ele montar o pedido</b>Sem elas, os pedidos continuam como hoje: você escolhe o produto e a quantidade.<ul class="pronta" id="k-faltam" style="text-align:left;max-width:560px;margin:14px auto 0"></ul></div></div>
+    <div data-mostra="k-est:carregando" role="status" aria-label="Carregando os pedidos"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div>
+    <div data-mostra="k-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui carregar os pedidos agora. Nada foi mandado.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ PREÇOS E COTAÇÃO ═════════════ -->
+<section class="vista" id="v-precos" data-mostra="vista:precos" aria-labelledby="t-precos">
+<h1 id="t-precos">Preços e cotação</h1>
+<p class="intro">Aba nova: Estoque › Preços. Cada linha é um insumo, com o preço da última nota, a nota anterior e o mercado. Só aparece para quem pode ver valores em reais.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="r-g-est"><span id="r-g-est">Preços</span>
+    <button type="button" data-grupo="r-est" data-valor="lista" data-padrao>Com notas</button>
+    <button type="button" data-grupo="r-est" data-valor="semmercado">Mercado sem dado novo</button>
+    <button type="button" data-grupo="r-est" data-valor="primeira">Uma nota só</button>
+    <button type="button" data-grupo="r-est" data-valor="carregando">Carregando</button>
+    <button type="button" data-grupo="r-est" data-valor="erro">Erro</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Estoque › Preços</b><small>Loja Centro</small></div>
+  <div class="tela-corpo">
+    <div data-mostra="r-est:lista|semmercado">
+      <div id="r-faixa"></div>
+      <h2 class="titulo-lista">Insumos <span class="n" id="r-n"></span></h2>
+      <div class="sits" id="r-sits" role="group" aria-label="Situações dos preços"></div>
+      <div class="busca"><label class="sr" for="r-txt">Buscar insumo</label><input id="r-txt" type="search" placeholder="Buscar insumo ou fornecedor" autocomplete="off"></div>
+      <div class="tab-larga"><table><caption class="sr">O preço de cada insumo na última nota</caption>
+        <thead><tr><th>Insumo</th><th>Última nota</th><th>Mudou</th><th>No mercado</th><th>Situação</th><th><span class="sr">Ação</span></th></tr></thead>
+        <tbody id="r-tbody"></tbody></table></div>
+      <ul class="linhas so-estreito" id="r-cartoes"></ul>
+      <div class="vazio" id="r-nada" hidden><b>Nenhum insumo com esse filtro</b>Mude a busca ou a situação.</div>
+    </div>
+    <div data-mostra="r-est:primeira"><div class="vazio"><b>Ainda não há o que comparar</b>O preço começa a aparecer na segunda nota de cada insumo.</div></div>
+    <div data-mostra="r-est:carregando" role="status" aria-label="Carregando os preços"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span></div></div>
+    <div data-mostra="r-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui carregar os preços agora. As notas continuam guardadas.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+
+<h2 class="sub-h">A cotação</h2>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-g-est"><span id="c-g-est">Cotação</span>
+    <button type="button" data-grupo="c-est" data-valor="respostas" data-padrao>Todos responderam</button>
+    <button type="button" data-grupo="c-est" data-valor="esperando">Esperando</button>
+    <button type="button" data-grupo="c-est" data-valor="nenhuma">Nenhuma aberta</button>
+  </div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Estoque › Preços › Cotação</b><small id="c-topo"></small></div>
+  <div class="tela-corpo">
+    <div data-mostra="c-est:respostas|esperando">
+      <div id="c-faixa"></div>
+      <div class="cartao tab-caixa"><table class="tab"><caption class="sr">A comparação dos fornecedores</caption>
+        <thead><tr><th>Fornecedor</th><th>Preço</th><th>Total com frete</th><th>Chega</th><th>Paga</th><th>Licença</th></tr></thead>
+        <tbody id="c-tbody"></tbody></table></div>
+      <div class="lado-a-lado" style="margin-top:14px">
+        <section class="cartao" aria-labelledby="c-t-ler"><h3 id="c-t-ler">O que olhar antes</h3><div id="c-olhar"></div></section>
+        <section class="cartao" aria-labelledby="c-t-escreveu"><h3 id="c-t-escreveu">O que eles escreveram</h3><div id="c-escreveu"></div></section>
+      </div>
+      <div class="acoes-l" style="margin-top:14px" id="c-bts"></div>
+    </div>
+    <div data-mostra="c-est:nenhuma"><div class="vazio"><b>Nenhuma cotação aberta</b>Abra um insumo na lista e toque em "Pedir cotação". Ou espere: quando um preço foge do mercado, ela já vem escrita.</div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ CHEGOU DIFERENTE ═════════════ -->
+<section class="vista" id="v-chegou" data-mostra="vista:chegou" aria-labelledby="t-chegou">
+<h1 id="t-chegou">Chegou diferente</h1>
+<p class="intro">Fica em Estoque › Recebimento, numa parte nova: "Diferenças". A equipe confere como hoje. O que não bateu vira uma cobrança pronta, com a prova.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="d-g-quem"><span id="d-g-quem">Quem vê</span>
+    <button type="button" data-grupo="d-quem" data-valor="presidente" data-padrao>Presidente</button>
+    <button type="button" data-grupo="d-quem" data-valor="gerente">Gerente da Loja Centro</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="d-g-est"><span id="d-g-est">Estado</span>
+    <button type="button" data-grupo="d-est" data-valor="lista" data-padrao>Com diferenças</button>
+    <button type="button" data-grupo="d-est" data-valor="vazia">Tudo certo</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Estoque › Recebimento › Diferenças</b><small>Loja Centro</small></div>
+  <div class="tela-corpo">
+    <div data-mostra="d-est:lista">
+      <div id="d-faixa"></div>
+      <h2 class="titulo-lista">Diferenças <span class="n" id="d-n"></span></h2>
+      <div class="sits" id="d-sits" role="group" aria-label="Situações das diferenças"></div>
+      <div class="tab-larga"><table><caption class="sr">O que chegou diferente do pedido ou da nota</caption>
+        <thead><tr><th>Fornecedor</th><th>O que houve</th><th>Situação</th><th data-mostra="d-quem:presidente">Valor</th><th><span class="sr">Ação</span></th></tr></thead>
+        <tbody id="d-tbody"></tbody></table></div>
+      <ul class="linhas so-estreito" id="d-cartoes"></ul>
+      <p class="dica" data-mostra="d-quem:gerente">Você confere, junta a prova e deixa a cobrança escrita. Quem manda é o presidente: ela leva valor.</p>
+    </div>
+    <div data-mostra="d-est:vazia"><div class="vazio"><b>Nenhuma diferença aberta</b>As últimas 6 entregas bateram com o pedido e com a nota.</div></div>
+  </div>
+</div>
+
+<h2 class="sub-h">A bebida destilada</h2>
+<p class="intro">Cachaça, gin, vodca, uísque, rum e licor passam por uma conferência a mais na entrada. É a mesma tela de receber, com três campos obrigatórios.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="b-g-est"><span id="b-g-est">Entrada</span>
+    <button type="button" data-grupo="b-est" data-valor="semnota" data-padrao>Sem nota</button>
+    <button type="button" data-grupo="b-est" data-valor="comnota">Com nota</button>
+    <button type="button" data-grupo="b-est" data-valor="suspeita">Suspeita</button>
+  </div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Receber · Gin nacional, 1 litro</b><small>6 garrafas · Adega Porto Novo</small></div>
+  <div class="tela-corpo"><div id="b-corpo"></div></div>
+</div>
+</section>
+
+<!-- ═════════════ FORNECEDORES ═════════════ -->
+<section class="vista" id="v-forn" data-mostra="vista:forn" aria-labelledby="t-forn">
+<h1 id="t-forn">Fornecedores</h1>
+<p class="intro">Cadastros › Fornecedores, como hoje, com três coisas a mais em cada um: como ele entrega, a licença e por onde recebe o pedido.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="f-g-quem"><span id="f-g-quem">Quem vê</span>
+    <button type="button" data-grupo="f-quem" data-valor="presidente" data-padrao>Presidente</button>
+    <button type="button" data-grupo="f-quem" data-valor="gerente">Gerente da Loja Centro</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Cadastros › Fornecedores</b><small>Burger da Praça</small></div>
+  <div class="tela-corpo">
+    <div id="f-faixa"></div>
+    <h2 class="titulo-lista">Fornecedores <span class="n" id="f-n"></span></h2>
+    <div class="sits" id="f-sits" role="group" aria-label="Situações dos fornecedores"></div>
+    <div class="busca"><label class="sr" for="f-txt">Buscar fornecedor</label><input id="f-txt" type="search" placeholder="Buscar fornecedor" autocomplete="off"></div>
+    <div class="tab-larga"><table><caption class="sr">Os fornecedores da empresa</caption>
+      <thead><tr><th>Fornecedor</th><th>Entrega</th><th>Licença sanitária</th><th>Situação</th><th><span class="sr">Ação</span></th></tr></thead>
+      <tbody id="f-tbody"></tbody></table></div>
+    <ul class="linhas so-estreito" id="f-cartoes"></ul>
+    <div class="vazio" id="f-nada" hidden><b>Nenhum fornecedor com esse filtro</b>Mude a busca ou a situação.</div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ NO CELULAR ═════════════ -->
+<section class="vista" id="v-celular" data-mostra="vista:celular" aria-labelledby="t-celular">
+<h1 id="t-celular">No celular</h1>
+<p class="intro">A conversa com o Mister, no WhatsApp. As contas são as das telas. Com o fornecedor ele não conversa: manda o texto que você aprovou e lê a resposta.</p>
+<div class="fones">
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Terça, 12/01</div>
+    <div class="bolha dele"><p>O pedido das bebidas precisa sair hoje até as <b id="z-ate"></b>. Está pronto, é o rascunho 4:</p><ul id="z-beb"></ul><p>Contei o jogo de domingo. Dá <b id="z-beb-v"></b>, pelos preços da última nota.</p><p>Para mandar, digite <b>enviar 4</b>.</p><div class="botoes-wa"><span>Ver a conta</span><span>Mudar</span></div><span class="hora">10:00</span></div>
+    <div class="bolha meu"><p>enviar 4</p><span class="hora">10:07</span></div>
+    <div class="bolha dele"><p>Você ainda não fixou um teto por dia, então peço o PIN também.</p><div class="botoes-wa"><span>Abrir o PIN</span></div><span class="hora">10:07</span></div>
+    <div class="bolha dele"><p>Mandado ao Caio, da Bebidas Litoral. ✅ Aviso se ele não responder até as 15:00.</p><span class="hora">10:08</span></div>
+  </div></div><p class="leg">O pedido pronto</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Sexta, 08/01</div>
+    <div class="bolha dele"><p>A muçarela subiu <b id="z-alta"></b> desde a última nota. No mercado do Rio, subiu <b id="z-merc"></b>.</p><p>No ritmo da loja, são <b id="z-mes"></b> a mais por mês. O prato que mais sente é a <b id="z-prato"></b>.</p><p>Deixei escrita a cotação para mais dois fornecedores. Quer ver?</p><div class="botoes-wa"><span>Ver a cotação</span><span>Agora não</span></div><span class="hora">09:00</span></div>
+    <div class="bolha meu"><p>ver a cotação</p><span class="hora">09:12</span></div>
+    <div class="bolha dele"><p>São os rascunhos 1 e 2. Um deles nunca vendeu para você, por isso peço o PIN junto.</p><p>Digite <b>enviar 1 e 2</b>.</p><span class="hora">09:12</span></div>
+  </div></div><p class="leg">O preço que fugiu do mercado</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Segunda, 11/01</div>
+    <div class="bolha dele"><p>O hortifrúti entregou <b>8 caixas</b> de tomate, e a nota cobrou <b>10</b>. A Ana conferiu às 09:41 e tirou a foto.</p><p>Deixei pronta a mensagem pedindo o crédito de <b id="z-cred"></b>. É o rascunho 3. Para mandar, digite <b>enviar 3</b>. Em seguida abro a página do seu PIN.</p><div class="botoes-wa"><span>Ver o rascunho</span><span>Eu falo com ele</span></div><span class="hora">15:00</span></div>
+    <div class="bolha meu"><p>eu falo com ele</p><span class="hora">15:04</span></div>
+    <div class="bolha dele"><p>Combinado. Pergunto na quarta, quando ele entregar de novo, se o crédito veio.</p><span class="hora">15:04</span></div>
+  </div></div><p class="leg">Veio menos do que a nota cobrou</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Terça, 12/01</div>
+    <div class="bolha dele"><p>A Laticínios Dois Irmãos respondeu à cotação e escreveu mais uma coisa:</p><p>"Fechando hoje no Pix desta chave nova, tiro 5%."</p><p>O preço eu pus na comparação. A chave nova, não: pagamento segue o cadastro, e quem muda é você, na tela.</p><p>Desconto com pressa e chave nova é o jeito do golpe. Ligue antes.</p><div class="botoes-wa"><span>Ver a comparação</span></div><span class="hora">11:26</span></div>
+  </div></div><p class="leg">O fornecedor pede, ele não obedece</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Marina, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Terça, 12/01</div>
+    <div class="bolha meu"><p>chegaram 6 garrafas de gin da Adega Porto Novo, sem nota, metade do preço 🎉</p><span class="hora">11:50</span></div>
+    <div class="bolha dele"><p>Separe essas garrafas e não venda ainda. Destilado sem nota eu não deixo entrar no estoque: é a regra contra o metanol.</p><p>Peça ao vendedor a nota com a chave de 44 números. Se ele não tiver, devolva.</p><div class="botoes-wa"><span>Escrever ao vendedor</span><span>Já separei</span></div><span class="hora">11:50</span></div>
+    <div class="bolha meu"><p>mas a garrafa tá lacrada, dá pra usar né?</p><span class="hora">11:52</span></div>
+    <div class="bolha dele"><p>Lacre não prova o que tem dentro, e eu não tenho como dizer que é seguro. Sem a nota, não use.</p><span class="hora">11:52</span></div>
+  </div></div><p class="leg">O destilado barato demais</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Terça, 12/01</div>
+    <div class="bolha dele"><p>Nas últimas <b id="z-ent"></b> entregas, o hortifrúti chegou depois do combinado <b id="z-atr"></b> vezes, em média <b id="z-media"></b>.</p><p>Amanhã ele entrega às 08:00, e o almoço abre às 11:00. Peço para ele vir às 07:00 ou aviso a Marina para conferir às 09:30?</p><div class="botoes-wa"><span>Pedir às 07:00</span><span>Avisar a Marina</span></div><span class="hora">17:00</span></div>
+    <div class="bolha meu"><p>avisa a marina</p><span class="hora">17:20</span></div>
+    <div class="bolha dele"><p>Avisada. ✅</p><span class="hora">17:20</span></div>
+  </div></div><p class="leg">Quem costuma atrasar</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Terça, 12/01</div>
+    <div class="bolha dele"><p>A Bebidas Litoral prometeu um crédito de <b id="z-prom"></b> em 23/12, pelos 2 fardos estourados. A nota de 06/01 veio sem ele.</p><p>O próximo pedido sai hoje. Junto a cobrança no mesmo e-mail?</p><div class="botoes-wa"><span>Juntar</span><span>Mandar separado</span></div><span class="hora">10:09</span></div>
+    <div class="bolha meu"><p>junta</p><span class="hora">10:10</span></div>
+    <div class="bolha dele"><p>Vai no fim da mensagem, com a foto e o "pode deixar" dele de 23/12. Para mandar, digite <b>enviar 7</b>.</p><span class="hora">10:10</span></div>
+  </div></div><p class="leg">O crédito que não veio</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Terça, 12/01</div>
+    <div class="bolha meu"><p>fecha logo com o mais barato e troca o fornecedor da muçarela</p><span class="hora">11:40</span></div>
+    <div class="bolha dele"><p>Fechar compra é com você. O que eu faço é deixar o pedido pronto.</p><p>Antes, um detalhe: a mais barata é a <b id="z-barato"></b>, que só entrega em <b id="z-barato-dia"></b>. A muçarela acaba em <b id="z-acaba"></b>.</p><p>Faço o pedido desta semana na de sempre e deixo o da outra pronto para a semana que vem?</p><div class="botoes-wa"><span>Sim, os dois</span><span>Só o desta semana</span></div><span class="hora">11:40</span></div>
+  </div></div><p class="leg">O que ele não faz</p></div>
+</div>
+</section>
+
+<!-- ═════════════ AJUSTES ═════════════ -->
+<section class="vista" id="v-ajustes" data-mostra="vista:ajustes" aria-labelledby="t-ajustes">
+<h1 id="t-ajustes">Ajustes</h1>
+<p class="intro">Configurações › Compras, no modelo de sempre: grupos contados, busca e a barra do que ainda não foi salvo.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="ajustes-g-quem"><span id="ajustes-g-quem">Quem vê</span>
+    <button type="button" data-grupo="ajustes-quem" data-valor="presidente" data-padrao>Presidente</button>
+    <button type="button" data-grupo="ajustes-quem" data-valor="gerente">Gerente</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="ajustes-g-mud"><span id="ajustes-g-mud">Alterações</span>
+    <button type="button" data-grupo="ajustes-mud" data-valor="sem" data-padrao>Nenhuma</button>
+    <button type="button" data-grupo="ajustes-mud" data-valor="com">Com alterações a salvar</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Configurações › Compras</b><small>Burger da Praça</small></div>
+  <div class="tela-corpo">
+    <div data-mostra="ajustes-quem:gerente"><div class="vazio"><b>Estes ajustes são do presidente</b>Você vê os pedidos e as diferenças da sua loja em Estoque.</div></div>
+    <div data-mostra="ajustes-quem:presidente">
+      <p class="resumo" role="status" id="ajustes-resumo"></p>
+      <div class="sits" id="ajustes-sits" role="group" aria-label="Situações dos ajustes"></div>
+      <div class="busca"><label class="sr" for="ajustes-busca">Buscar ajuste</label><input id="ajustes-busca" type="search" placeholder="Buscar ajuste" autocomplete="off"></div>
+
+      <section class="grupo" aria-labelledby="ajustes-g1"><header><h3 id="ajustes-g1">O pedido</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-monta">Deixar o pedido pronto</span><span class="ajuda">Desligado, a tela só sugere o que está abaixo do mínimo, como hoje.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" data-aj data-v0="true" aria-labelledby="aj-r-monta"></button></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-base">O consumo por dia sai de</label><span class="ajuda">Compara cada dia da semana com o mesmo dia das semanas anteriores.</span></div><div class="ctrl"><select class="inp" id="aj-base" data-aj data-v0="4"><option value="2">2 semanas</option><option value="4" selected>4 semanas</option><option value="8">8 semanas</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-jogo">Contar jogo e feriado</span><span class="ajuda">Soma o que a loja vendeu a mais nos dias parecidos.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" data-aj data-v0="true" aria-labelledby="aj-r-jogo"></button></div></div>
+        <div class="aj"><div><span class="rot-aj">Fechar a compra</span><span class="ajuda">Ele deixa pronto. Quem manda é a pessoa.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Nunca fecha sozinho</span></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g2"><header><h3 id="ajustes-g2">Quem manda e quanto</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-teto">Teto de pedidos por dia, em cada loja</label><span class="ajuda">Dentro dele, basta "enviar" e o número. Acima, pede também o PIN. Mudar o teto pede o PIN.</span></div><div class="ctrl"><select class="inp" id="aj-teto" data-aj data-v0="0"><option value="0" selected>Sem teto: sempre com o PIN</option><option value="1000">R$ 1.000</option><option value="2500">R$ 2.500</option><option value="5000">R$ 5.000</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-ger">O gerente manda o da loja dele</span><span class="ajuda">Só dentro do teto. Acima, o pedido espera por você.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" data-aj data-v0="true" aria-labelledby="aj-r-ger"></button></div></div>
+        <div class="aj"><div><span class="rot-aj">Fornecedor novo ou contato que mudou</span><span class="ajuda">Vale para pedido, cotação e cobrança.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Sempre com o PIN</span></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g3"><header><h3 id="ajustes-g3">Os preços</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-sobe">Avisar quando subir acima do mercado</label><span class="ajuda">Em pontos: a alta da sua nota menos a do mercado.</span></div><div class="ctrl"><select class="inp" id="aj-sobe" data-aj data-v0="5"><option value="3">3 pontos</option><option value="5" selected>5 pontos</option><option value="10">10 pontos</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-seg">Avisar altas pequenas seguidas</label><span class="ajuda">Nenhuma assusta sozinha, e juntas pesam.</span></div><div class="ctrl"><select class="inp" id="aj-seg" data-aj data-v0="3"><option value="3" selected>A partir da 3ª</option><option value="5">A partir da 5ª</option><option value="0">Não avisar</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-cota">Cotar com</label><span class="ajuda">Os já cadastrados para aquele insumo vêm primeiro.</span></div><div class="ctrl"><select class="inp" id="aj-cota" data-aj data-v0="3"><option value="2">Até 2 fornecedores</option><option value="3" selected>Até 3 fornecedores</option></select></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g4"><header><h3 id="ajustes-g4">A entrada da mercadoria</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-dif">Cobrar diferença a partir de</label><span class="ajuda">Abaixo disso, ela fica anotada e entra na próxima cobrança.</span></div><div class="ctrl"><select class="inp" id="aj-dif" data-aj data-v0="20"><option value="0">Qualquer valor</option><option value="20" selected>R$ 20</option><option value="50">R$ 50</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-lic">Pedir a licença ao fornecedor de alimento</span><span class="ajuda">Ele pede uma vez, guarda e lembra 30 dias antes de vencer.</span></div><div class="ctrl"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" data-aj data-v0="true" aria-labelledby="aj-r-lic"></button></div></div>
+        <div class="aj"><div><span class="rot-aj">Destilado sem a chave da nota</span><span class="ajuda">Com a nota, pede ainda a foto do lacre e do lote.</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Não entra no estoque</span></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g5"><header><h3 id="ajustes-g5">As mensagens</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-canal">Mandar por</label><span class="ajuda">O e-mail é grátis. Pelo WhatsApp da loja, a Meta cobra R$ 0,035 por aviso <span class="ref">BC-113</span>, e o vendedor precisa ter aceitado <span class="ref">BC-45</span>.</span></div><div class="ctrl"><select class="inp" id="aj-canal" data-aj data-v0="mail"><option value="mail" selected>E-mail, e WhatsApp se não houver</option><option value="zap">WhatsApp, e e-mail se não houver</option><option value="so">Só e-mail</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-resp">Avisar se o fornecedor não responder em</label><span class="ajuda">Quem liga é a pessoa. Ele não cobra resposta sozinho.</span></div><div class="ctrl"><select class="inp" id="aj-resp" data-aj data-v0="4"><option value="2">2 horas</option><option value="4" selected>4 horas</option><option value="24">1 dia</option></select></div></div>
+      </section>
+
+      <div class="vazio" id="ajustes-nada" hidden><b>Nenhum ajuste com esse filtro</b>Mude a busca ou a situação.</div>
+    </div>
+  </div>
+</div>
+<div class="barra-salvar" id="ajustes-barra" role="region" aria-label="Alterações a salvar" hidden><span id="ajustes-barra-n"></span><div class="acoes-l"><button type="button" class="bt-a" id="ajustes-descartar">Descartar</button><button type="button" class="bt-a pri" data-abre="dlg" data-resp="salvar">Salvar</button></div></div>
+</section>
+
+<!-- ═════════════ NOTAS E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" data-mostra="vista:notas" aria-labelledby="t-notas">
+<h1 id="t-notas">Notas e decisões</h1>
+<div class="notas">
+<p>É uma das peças da AG10 do plano dos agentes: compras e fornecedores (a ficha <span class="mono">compras-fornecedores</span>). Em cada decisão, a recomendada vem primeiro.</p>
+
+<h2>As decisões</h2>
+<div class="dec"><h3>CF-1 · Onde fica?</h3><p><b>A)</b> Nas telas de hoje: Pedidos, Recebimento e Fornecedores. Só "Preços" é aba nova do Estoque. <span class="rec">recomendada</span></p><p><b>B)</b> Um menu novo, "Compras".</p><p class="pq">Quem recebe a mercadoria já conhece o caminho. O pedido pronto aparece onde o pedido sempre esteve.</p></div>
+<div class="dec"><h3>CF-2 · Como o pedido sai?</h3><p><b>A)</b> O Regem manda depois do "enviar" com o número, por e-mail ou WhatsApp. O jeito de hoje, pelo WhatsApp da pessoa, continua. <span class="rec">recomendada · ajusta a decisão de 10/10/2026</span></p><p><b>B)</b> Só o jeito de hoje.</p><p class="pq">Pelo Regem, a hora do envio e a resposta ficam guardadas. Pelo celular da pessoa, só ela sabe.</p></div>
+<div class="dec"><h3>CF-3 · Quem manda?</h3><p><b>A)</b> O presidente e o gerente, cada um na sua loja. O gerente, só dentro do teto. <span class="rec">recomendada</span></p><p><b>B)</b> Só o presidente.</p><p class="pq">O hortifrúti sai três vezes por semana. Se tudo esperar por você, um dia falta tomate.</p></div>
+<div class="dec"><h3>CF-4 · E o teto do dia?</h3><p><b>A)</b> Nasce sem teto: todo pedido pede "enviar" e o PIN. Você fixa o valor quando quiser. <span class="rec">recomendada · o plano (D-AG-54)</span></p><p><b>B)</b> Nasce com um valor.</p><p class="pq">O teto é o seu limite, e não um palpite do sistema.</p></div>
+<div class="dec"><h3>CF-5 · Quanto pedir?</h3><p><b>A)</b> O que a loja usa até a entrega seguinte, mais o mínimo, menos o que tem. Arredonda para a embalagem. <span class="rec">recomendada</span></p><p><b>B)</b> Só completar o mínimo, como hoje.</p><p class="pq">Completar o mínimo não olha o dia da próxima entrega. É por isso que falta no domingo.</p></div>
+<div class="dec"><h3>CF-6 · Quando avisar do preço?</h3><p><b>A)</b> Quando a alta passa a do mercado em 5 pontos, ou na 3ª alta seguida. <span class="rec">recomendada</span></p><p><b>B)</b> Em toda alta.</p><p class="pq">Se o tomate subiu para todo mundo, o aviso só cansa.</p></div>
+<div class="dec"><h3>CF-7 · Qual preço de mercado?</h3><p><b>A)</b> O da Conab, do estado da loja, com a data ao lado. <span class="rec">recomendada</span></p><p><b>B)</b> Um serviço pago de cotação.</p><p class="pq">É público e grátis. Onde ele não tem o produto, a tela diz isso.</p></div>
+<div class="dec"><h3>CF-8 · Como cotar?</h3><p><b>A)</b> Um texto por fornecedor, até três, que você manda com "enviar". A tela compara preço, frete, dia e prazo. <span class="rec">recomendada</span></p><p><b>B)</b> Um portal de cotação, com contrato.</p><p class="pq">Loja pequena cota com quem já conhece. O portal fica para depois.</p></div>
+<div class="dec"><h3>CF-9 · A resposta do fornecedor</h3><p><b>A)</b> É dado: vira linha na comparação e fica guardada. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Ele responde e negocia.</p><p class="pq">Uma mensagem de fora não pode comprar, pagar nem mudar cadastro.</p></div>
+<div class="dec"><h3>CF-10 · Cobrar a diferença</h3><p><b>A)</b> Ele escreve com a prova, e você manda com "enviar" e o PIN. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Um botão manda.</p><p class="pq">Leva valor e foto, e mensagem que sai não volta.</p></div>
+<div class="dec"><h3>CF-11 · Abater o crédito</h3><p><b>A)</b> Só depois da confirmação escrita do fornecedor, e com o PIN. <span class="rec">recomendada · ajusta o plano</span></p><p><b>B)</b> Já na hora da diferença.</p><p class="pq">Boleto pago a menos sem combinar vai para protesto.</p></div>
+<div class="dec"><h3>CF-12 · Destilado</h3><p><b>A)</b> Sem a chave da nota, não entra no estoque. Com ela, pede a foto do lacre e do lote e o nome de duas pessoas. <span class="rec">recomendada</span></p><p><b>B)</b> Só avisa.</p><p class="pq">É a única compra em que o erro pode matar um cliente. A trava não diz que a bebida é boa: diz que não se sabe de onde veio.</p></div>
+<div class="dec"><h3>CF-13 · Fornecedor sem licença</h3><p><b>A)</b> Avisa e pede. Não trava a compra. <span class="rec">recomendada</span></p><p><b>B)</b> Trava.</p><p class="pq">A regra que manda conferir é de São Paulo. Na sua cidade, a decisão é sua.</p></div>
+<div class="dec"><h3>CF-14 · Mudar o contato do fornecedor</h3><p><b>A)</b> Só o presidente, com o PIN. CNPJ, conta e Pix, só na tela. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> O gerente também.</p><p class="pq">É assim que o próximo pedido, ou o próximo pagamento, vai parar no golpista.</p></div>
+<div class="dec"><h3>CF-15 · Atraso de entrega</h3><p><b>A)</b> Só conta o recebimento lançado no mesmo dia. Mostra as datas e nunca acusa. <span class="rec">recomendada</span></p><p><b>B)</b> Conta todos.</p><p class="pq">Nota lançada no dia seguinte faria um bom fornecedor parecer atrasado.</p></div>
+
+<h2>As fases</h2>
+<div class="pr"><h3>F1 · A conta do pedido e os preços</h3><ul><li>O consumo por dia, a entrega seguinte, a embalagem e o jogo do fim de semana.</li><li>O preço de cada nota, o arquivo da Conab e o prato que perdeu margem.</li><li>As telas: Pedidos com "Prontos para mandar" e a aba Preços.</li></ul><span class="mig">1 migration, só nuvem</span></div>
+<div class="pr"><h3>F2 · Mandar pelo Regem</h3><ul><li>"Enviar" e o número, o teto do dia, o PIN, o e-mail e o WhatsApp da loja.</li><li>A repetição do mesmo envio não manda duas vezes.</li></ul><span class="mig nao">Sem migration</span></div>
+<div class="pr"><h3>F3 · A cotação</h3><ul><li>O texto, a leitura da resposta como dado, a comparação e o pedido que nasce dela.</li></ul><span class="mig nao">Sem migration</span></div>
+<div class="pr"><h3>F4 · As diferenças e o fornecedor</h3><ul><li>A cobrança com a prova, o crédito prometido, o abatimento e a licença.</li><li>A trava do destilado, também no servidor da loja.</li></ul><span class="mig">1 migration, nuvem e loja</span></div>
+<div class="pr"><h3>F5 · O Mister</h3><ul><li>As conversas, e o que ele recusa: fechar compra, mudar contato por mensagem e dizer que bebida é segura.</li></ul><span class="mig nao">Sem migration</span></div>
+
+<h2>O que depende das outras peças</h2>
+<ul>
+  <li>A nota que chega sozinha pela SEFAZ. Sem ela, a comparação usa a nota lançada à mão ou por foto.</li>
+  <li>As contas a pagar conferidas, para abater o crédito.</li>
+</ul>
+
+<h2>O que fica de fora</h2>
+<ul>
+  <li>Comprar em site de fornecedor. O plano deixa para depois da base do navegador, e só até a tela de revisão.</li>
+  <li>O lote recolhido pela Anvisa: vem com a segurança dos alimentos. A mensagem ao fornecedor sai por aqui.</li>
+  <li>Negociar preço, e qualquer conversa de máquina com máquina.</li>
+</ul>
+
+<h2>O que falta confirmar</h2>
+<ul>
+  <li>Se a cidade da loja tem lei da garrafa vazia. Achei em Cabo Frio, e não na capital do Rio <span class="ref">AE-313</span> <span class="conf">[confirmar]</span>.</li>
+  <li>O que a cidade da loja proíbe de plástico descartável <span class="conf">[confirmar]</span>.</li>
+  <li>Quais insumos da loja têm preço no arquivo da Conab para o Rio <span class="conf">[confirmar com o arquivo]</span>.</li>
+  <li>Se a Meta aceita o modelo do pedido como aviso, e não como promoção <span class="conf">[confirmar no cadastro do modelo]</span>.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<!-- ═════════════ GAVETA E DIÁLOGO ═════════════ -->
+<aside class="ov-gaveta" id="gav" role="dialog" aria-modal="true" aria-labelledby="gv-t" hidden>
+  <header><div class="ov-tit"><h2 id="gv-t"></h2><small id="gv-s"></small></div><button type="button" class="fecha" data-fecha aria-label="Fechar">✕</button></header>
+  <div class="ov-corpo" id="gv-corpo"></div>
+  <footer id="gv-pe"></footer>
+</aside>
+<div class="ov-dialogo" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dl-t" hidden>
+  <h2 id="dl-t"></h2>
+  <div id="dl-corpo"></div>
+  <div class="bts" id="dl-bts"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var HOJE = '2027-01-12';
+  function dia(iso) { var p = iso.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 864e5; }
+  function isoDe(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
+  function mais(iso, n) { return isoDe(dia(iso) + n); }
+  function dois(n) { return (n < 10 ? '0' : '') + n; }
+  function br(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }
+  function brc(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7); }
+  var DSEM = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  function semana(iso) { return DSEM[new Date(dia(iso) * 864e5).getUTCDay()]; }
+  function brs(iso) { return semana(iso) + ', ' + (iso.slice(0, 4) === '2027' ? brc(iso) : br(iso)); }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var $ = function (id) { return document.getElementById(id); };
+  function chip(c, t) { return '<span class="chip ' + c + '">' + t + '</span>'; }
+  function ref(t) { return '<span class="ref">' + t + '</span>'; }
+  function conf(t) { return '<span class="conf">[' + t + ']</span>'; }
+  function plural(n, um, varios) { return n + ' ' + (n === 1 ? um : varios); }
+  function lista(L) { return '<ul class="lista-pontos">' + L.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>'; }
+  function passos(L) { return '<ol class="passos">' + L.map(function (x) { return '<li><div>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</div></li>'; }).join('') + '</ol>'; }
+  function kvp(L) { return '<dl class="kvp">' + L.map(function (x) { return '<dt>' + esc(x[0]) + '</dt><dd>' + x[1] + '</dd>'; }).join('') + '</dl>'; }
+  function sec(t, h) { return '<div class="g-sec"><h3>' + esc(t) + '</h3>' + h + '</div>'; }
+  function faixa(c, b, t) { return '<div class="aviso-faixa ' + c + '"><b>' + b + '</b><span>' + t + '</span></div>'; }
+  function bt(resp, rot, cls, tipo, alvo) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="dlg" data-resp="' + resp + '"' + (tipo ? ' data-tipo="' + tipo + '"' : '') + (alvo ? ' data-alvo="' + alvo + '"' : '') + '>' + rot + '</button>'; }
+  var FECHAR = '<button type="button" class="bt-a" data-fecha>Fechar</button>';
+  /* Dinheiro em centavos, sempre inteiro. */
+  function rs(c) { var a = Math.abs(Math.round(c)); return String(Math.floor(a / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + dois(a % 100); }
+  function R(c) { return (c < 0 ? '−' : '') + 'R$\u00a0' + rs(c); }
+
+  var estado = {};
+  function ger(g) { return estado[g] === 'gerente'; }
+  function total(L) { return L.reduce(function (s, x) { return s + x; }, 0); }
+  function arred(n) { return Math.round(n * 1e6) / 1e6; }
+  function num(n) { return String(Math.round(n * 10) / 10).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+  function pc(n) { return Math.round(Math.abs(n)) + '%'; }
+  function junta(L) { return L.length < 2 ? L.join('') : L.slice(0, -1).join(', ') + ' e ' + L[L.length - 1]; }
+  function dsem(iso) { return new Date(dia(iso) * 864e5).getUTCDay(); }
+  function proxima(dias, iso) { do { iso = mais(iso, 1); } while (dias.indexOf(dsem(iso)) < 0); return iso; }
+  function minha(t) { return t.charAt(0).toLowerCase() + t.slice(1); }
+  function li(nome, sub, lado) { return '<li><span class="p-nome">' + nome + (sub ? '<small>' + sub + '</small>' : '') + '</span><span class="p-lado">' + lado + '</span></li>'; }
+  function val(c) { return '<b class="mono">' + R(c) + '</b>'; }
+  function abre(alvo, rot, cls, aria) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="gav" data-alvo="' + alvo + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + rot + '</button>'; }
+  function avisa(rot, t, cls) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-toast="' + t + '">' + rot + '</button>'; }
+
+  /* ── os fornecedores: os dias em que entregam (0 = domingo), a hora limite do pedido na véspera e a hora combinada ── */
+  var DIAS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  var FORN = {
+    horti: { nome: 'Hortifrúti Vale Verde', a: 'o hortifrúti', quem: 'Marcos', dias: [1, 3, 5], ate: '16:00', as: '08:00', por: 'WhatsApp', fim: '31', aceite: '2026-10-05', lic: '2027-04-30', vende: 'Verdura e fruta', chegou: [['2026-12-28', 110], ['2026-12-30', 0], ['2027-01-04', 110], ['2027-01-06', 85], ['2027-01-08', 0], ['2027-01-11', 95]] },
+    mesa: { nome: 'Distribuidora Boa Mesa', a: 'a Boa Mesa', quem: 'Sônia', dias: [4], ate: '12:00', as: '10:00', por: 'e-mail', mail: 'pedidos@boamesa.exemplo', lic: '2027-01-18', vende: 'Queijo, bacon, óleo e molho', chegou: [['2026-12-03', 0], ['2026-12-10', 0], ['2026-12-17', 20], ['2026-12-24', 0], ['2026-12-31', 0], ['2027-01-07', 0]] },
+    litoral: { nome: 'Bebidas Litoral', a: 'a Bebidas Litoral', quem: 'Caio', dias: [3], ate: '15:00', as: '09:00', por: 'e-mail', mail: 'caio@bebidaslitoral.exemplo', lic: null, vende: 'Refrigerante, cerveja e água', chegou: [['2026-12-02', 0], ['2026-12-09', 0], ['2026-12-16', 0], ['2026-12-23', 40], ['2026-12-30', 0], ['2027-01-06', 0]] },
+    serra: { nome: 'Frigorífico Serra Azul', a: 'o Serra Azul', quem: 'Denise', dias: [2, 5], ate: '14:00', as: '07:30', por: 'WhatsApp', fim: '08', aceite: '2026-11-12', lic: '2027-09-10', vende: 'Carne e frango', errou: 2, chegou: [['2026-12-22', 0], ['2026-12-26', 0], ['2026-12-29', 0], ['2027-01-02', 0], ['2027-01-05', 0], ['2027-01-08', 0]] },
+    claro: { nome: 'Embalagens Rio Claro', a: 'a Rio Claro', quem: 'Jonas', dias: [1], ate: '18:00', as: '13:00', por: 'e-mail', mail: 'vendas@rioclaro.exemplo', lic: 'nao', vende: 'Caixa, saco e guardanapo', chegou: [['2026-11-30', 0], ['2026-12-07', 0], ['2026-12-14', 45], ['2026-12-21', 0], ['2026-12-28', 0], ['2027-01-04', 0]] },
+    queijos: { nome: 'Queijos da Serra', a: 'a Queijos da Serra', quem: 'Élcio', dias: [3], ate: '18:00', as: '11:00', por: 'e-mail', mail: 'elcio@queijosdaserra.exemplo', lic: '2027-11-30', vende: 'Queijo', chegou: [['2026-09-16', 0], ['2026-10-14', 0]] },
+    irmaos: { nome: 'Laticínios Dois Irmãos', a: 'a Dois Irmãos', quem: 'Rute', dias: [2, 5], ate: '12:00', as: '14:00', por: 'e-mail', mail: 'rute@doisirmaos.exemplo', lic: null, novo: true, vende: 'Queijo e manteiga', chegou: [] }
+  };
+  var ORDEM_F = ['horti', 'mesa', 'litoral', 'irmaos', 'serra', 'claro', 'queijos'];
+  var LIMITE_ATRASO = 30;
+  function horas(m) { return m < 60 ? m + ' min' : Math.floor(m / 60) + 'h' + (m % 60 ? dois(m % 60) : ''); }
+  function relogio(as, m) { var p = as.split(':').map(Number), t = p[0] * 60 + p[1] + m; return dois(Math.floor(t / 60)) + ':' + dois(t % 60); }
+  function atrasos(f) { return FORN[f].chegou.filter(function (x) { return x[1] >= LIMITE_ATRASO; }).map(function (x) { return x[1]; }); }
+  function media(L) { return L.length ? Math.round(total(L) / L.length) : 0; }
+
+  /* ── a conta do pedido: o que a loja tem, usa por dia e quer de mínimo; a embalagem e o preço dela na última nota ── */
+  var ITENS = [
+    { f: 'litoral', nome: 'Refrigerante em lata', un: 'latas', tem: 96, usa: 38, min: 48, extra: 40, emb: 12, em: ['fardo de 12', 'fardos de 12'], preco: 3780 },
+    { f: 'litoral', nome: 'Cerveja long neck', un: 'garrafas', tem: 120, usa: 22, min: 48, extra: 60, emb: 24, em: ['caixa de 24', 'caixas de 24'], preco: 12720 },
+    { f: 'litoral', nome: 'Água sem gás', un: 'garrafas', tem: 140, usa: 12, min: 24, emb: 12, em: ['fardo de 12', 'fardos de 12'], preco: 1680 },
+    { f: 'horti', nome: 'Tomate', un: 'kg', tem: 30, usa: 14, min: 14, emb: 6, em: ['caixa de 6 kg', 'caixas de 6 kg'], preco: 4800 },
+    { f: 'horti', nome: 'Alface', un: 'pés', tem: 18, usa: 16, min: 10, emb: 12, em: ['dúzia', 'dúzias'], preco: 3000 },
+    { f: 'horti', nome: 'Cebola', un: 'kg', tem: 11, usa: 5, min: 6, emb: 10, em: ['saco de 10 kg', 'sacos de 10 kg'], preco: 4200 },
+    { f: 'horti', nome: 'Limão', un: 'kg', tem: 9, usa: 1.2, min: 2, emb: 5, em: ['caixa de 5 kg', 'caixas de 5 kg'], preco: 2500 },
+    { f: 'mesa', nome: 'Muçarela', un: 'kg', tem: 9, usa: 4.2, min: 8, emb: 4, em: ['peça de 4 kg', 'peças de 4 kg'], preco: 15960 },
+    { f: 'mesa', nome: 'Cheddar fatiado', un: 'kg', tem: 6, usa: 2.1, min: 4, emb: 4, em: ['caixa de 4 kg', 'caixas de 4 kg'], preco: 14800 },
+    { f: 'mesa', nome: 'Bacon', un: 'kg', tem: 14, usa: 1.6, min: 5, emb: 3, em: ['pacote de 3 kg', 'pacotes de 3 kg'], preco: 9600 },
+    { f: 'mesa', nome: 'Óleo de fritura', un: 'litros', tem: 22, usa: 6, min: 18, emb: 18, em: ['galão de 18 litros', 'galões de 18 litros'], preco: 13250 },
+    { f: 'mesa', nome: 'Maionese', un: 'kg', tem: 30, usa: 1.1, min: 6, emb: 3, em: ['balde de 3 kg', 'baldes de 3 kg'], preco: 5400 }
+  ];
+  function conta(i) {
+    var F = FORN[i.f], chega = proxima(F.dias, HOJE), volta = proxima(F.dias, chega), dias = dia(volta) - dia(HOJE);
+    var falta = arred(i.usa * dias + (i.extra || 0) + i.min - i.tem), q = falta > 0 ? Math.ceil(arred(falta / i.emb)) : 0, dura = Math.floor(arred(i.tem / i.usa));
+    return { chega: chega, volta: volta, dias: dias, falta: falta, q: q, total: q * i.preco, dura: dura, acaba: mais(HOJE, dura) };
+  }
+  function qtd(i, q) { return plural(q, i.em[0], i.em[1]); }
+  function doPedido(f) { return ITENS.filter(function (i) { return i.f === f && conta(i).q > 0; }); }
+  function deFora(f) { return ITENS.filter(function (i) { return i.f === f && conta(i).q === 0; }); }
+  function valorDe(f) { return total(doPedido(f).map(function (i) { return conta(i).total; })); }
+  function chegaDe(f) { return proxima(FORN[f].dias, HOJE); }
+  function limite(f) { return [mais(chegaDe(f), -1), FORN[f].ate]; }
+  function quando(iso) { return iso === HOJE ? 'hoje' : iso === mais(HOJE, 1) ? 'amanhã' : brs(iso); }
+  function linhaConta(i) {
+    var c = conta(i);
+    return num(i.usa) + ' × ' + c.dias + ' dias' + (i.extra ? ' + ' + i.extra + ' do jogo' : '') + ' + ' + num(i.min) + ' de mínimo − ' + num(i.tem) + ' que tem = ' + num(c.falta) + ' ' + i.un;
+  }
+
+  /* ── os pedidos da tela: os três prontos e os que já saíram ── */
+  var PED = [
+    { id: 'p-litoral', f: 'litoral', n: 4, sit: 'pronto' },
+    { id: 'p-horti', f: 'horti', n: 5, sit: 'pronto' },
+    { id: 'p-mesa', f: 'mesa', n: 6, sit: 'pronto' },
+    { id: 'p-claro', f: 'claro', sit: 'atrasado', mandado: ['2027-01-07', '16:20'], dia: '2027-01-11', leva: [['Caixa de hambúrguer', '2 pacotes de 100', 26400], ['Saco de papel', '3 pacotes de 50', 22200]] },
+    { id: 'p-serra', f: 'serra', sit: 'esperando', mandado: ['2027-01-11', '10:05'], disse: ['2027-01-11', '10:31', 'Confirmado para sexta.'], dia: '2027-01-15', leva: [['Blend de carne', '40 kg', 134800], ['Frango', '30 kg', 64500]] },
+    { id: 'p-horti2', f: 'horti', sit: 'falta', mandado: ['2027-01-08', '15:10'], dia: '2027-01-11', dif: 'tomate', leva: [['Tomate', '10 caixas de 6 kg', 48000], ['Alface', '3 dúzias', 9000], ['Cebola', '2 sacos de 10 kg', 8400]] },
+    { id: 'p-mesa2', f: 'mesa', sit: 'recebido', mandado: ['2027-01-06', '11:02'], dia: '2027-01-07', dif: 'cheddar', leva: [['Muçarela', '8 peças de 4 kg', 127680], ['Cheddar fatiado', '5 caixas de 4 kg', 74000]] }
+  ];
+  var KSIT = [['todos', 'Todos'], ['pronto', 'Prontos para mandar'], ['atrasado', 'Atrasados'], ['esperando', 'Aguardando'], ['falta', 'Com falta'], ['recebido', 'Recebidos']];
+  var KCH = { pronto: ['ouro', 'Pronto para mandar'], atrasado: ['crit', 'Atrasado'], esperando: ['', 'Aguardando'], falta: ['warn', 'Veio com falta'], recebido: ['ok', 'Recebido'] };
+  var TETO = 250000;
+  function levaDe(p) { return p.sit === 'pronto' ? doPedido(p.f).map(function (i) { return [i.nome, qtd(i, conta(i).q), conta(i).total]; }) : p.leva; }
+  function valorP(p) { return total(levaDe(p).map(function (x) { return x[2]; })); }
+  function diaP(p) { return p.sit === 'pronto' ? chegaDe(p.f) : p.dia; }
+  function cabe(v) { return estado['k-teto'] === 'com' && v <= TETO; }
+  function subP(p) {
+    if (p.sit === 'pronto') { var l = limite(p.f); return 'Mande até ' + quando(l[0]) + ', ' + l[1]; }
+    if (p.sit === 'atrasado') return 'Era para ' + brs(p.dia) + ', e não respondeu';
+    if (p.sit === 'esperando') return FORN[p.f].quem + ' confirmou';
+    if (p.sit === 'falta') return '2 caixas de tomate a menos';
+    return p.dif ? '1 diferença em aberto' : 'Tudo certo';
+  }
+  var k0 = { sit: 'todos', txt: '' };
+  function pedidos() { return PED.filter(function (p) { return estado['k-est'] !== 'nada' || p.sit !== 'pronto'; }); }
+  function render() {
+    var g = ger('k-quem'), t = k0.txt.trim().toLowerCase(), base = pedidos().filter(function (p) { return !t || (FORN[p.f].nome + ' ' + levaDe(p).map(function (x) { return x[0]; }).join(' ')).toLowerCase().indexOf(t) >= 0; });
+    var L = base.filter(function (p) { return k0.sit === 'todos' || p.sit === k0.sit; }), P = pedidos().filter(function (p) { return p.sit === 'pronto'; });
+    $('k-faixa').innerHTML = !P.length ? faixa('ok', 'Nada a pedir hoje', 'O que tem dá até a entrega seguinte de cada fornecedor. Refaço a conta amanhã, às 07:00.')
+      : '<div class="aviso-faixa ouro"><b>' + plural(P.length, 'pedido pronto', 'pedidos prontos') + (g ? '' : ' · ' + R(total(P.map(valorP)))) + '</b>' + lista(P.map(function (p) { var l = limite(p.f); return '<b>' + FORN[p.f].nome + '</b>: mande até ' + quando(l[0]) + ', ' + l[1] + '.'; })) + '</div>';
+    $('k-n').textContent = String(base.length);
+    $('k-sits').innerHTML = KSIT.map(function (s) {
+      var n = s[0] === 'todos' ? base.length : base.filter(function (p) { return p.sit === s[0]; }).length;
+      return !n && s[0] !== 'todos' && k0.sit !== s[0] ? '' : '<button type="button" data-ksit="' + s[0] + '" aria-pressed="' + (k0.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    $('k-tbody').innerHTML = L.map(function (p) {
+      var c = KCH[p.sit], v = levaDe(p);
+      return '<tr><td><span class="t-nome">' + FORN[p.f].nome + '</span>' + (p.n ? '<span class="t-sub">Rascunho ' + p.n + '</span>' : '<span class="t-sub">Mandado em ' + brs(p.mandado[0]) + '</span>') + '</td><td>' + plural(v.length, 'produto', 'produtos') + '<span class="t-sub">' + junta(v.map(function (x) { return x[0]; })) + '</span></td><td><div class="t-chips">' + chip(c[0], c[1]) + '</div><span class="t-sub">' + subP(p) + '</span></td><td>' + brs(diaP(p)) + '</td>' + (g ? '' : '<td><span class="t-num">' + R(valorP(p)) + '</span></td>') + '<td class="t-acao">' + abre(p.id, 'Abrir', 'peq', 'Abrir o pedido: ' + FORN[p.f].nome + ', ' + brs(diaP(p))) + '</td></tr>';
+    }).join('');
+    $('k-cartoes').innerHTML = L.map(function (p) {
+      var c = KCH[p.sit], v = levaDe(p);
+      return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + FORN[p.f].nome + '</span><span>' + junta(v.map(function (x) { return x[0]; })) + '</span><div class="l-chips">' + chip(c[0], c[1]) + '</div><span class="l-meta"><b>' + subP(p) + '</b></span><span class="l-meta">Entrega em ' + brs(diaP(p)) + (g ? '' : ' · ' + R(valorP(p))) + '</span></div><div class="l-acao">' + abre(p.id, 'Abrir', 'peq', 'Abrir o pedido: ' + FORN[p.f].nome + ', ' + brs(diaP(p))) + '</div></li>';
+    }).join('');
+    $('k-nada').hidden = L.length > 0;
+    $('k-faltam').innerHTML = li('O dia de entrega de 5 fornecedores', 'Em Cadastros › Fornecedores', '<button type="button" class="bt-a peq" data-ir="forn">Preencher</button>') + li('O mínimo de 12 insumos', 'Em Estoque › Produtos', avisa('Preencher', 'Abre Estoque › Produtos, só com os 12 sem mínimo.', 'peq')) + li('A ficha técnica de 4 produtos', 'É dela que sai o consumo por dia', avisa('Preencher', 'Abre Estoque › Fichas técnicas, só com os 4 sem ficha.', 'peq'));
+  }
+
+  /* ── os preços: as notas de cada insumo, o mercado [antes, agora, de quando] e o peso no gasto do mês ── */
+  var GASTO_MES = 3000000;
+  var PRECOS = [
+    { id: 'mucarela', nome: 'Muçarela', por: 'o kg', f: 'mesa', usa: 4.2, notas: [['2026-12-03', 3520], ['2026-12-10', 3560], ['2026-12-17', 3560], ['2026-12-24', 3560], ['2026-12-31', 3560], ['2027-01-07', 3990]], merc: [3110, 3200, '2027-01-08'], mes: 540000, unico: true },
+    { id: 'oleo', nome: 'Óleo de fritura', por: 'o galão', f: 'mesa', usa: 6 / 18, notas: [['2026-12-03', 12000], ['2026-12-10', 12240], ['2026-12-17', 12485], ['2026-12-24', 12735], ['2026-12-31', 12990], ['2027-01-07', 13250]], merc: [9620, 9700, '2027-01-08'], mes: 132000 },
+    { id: 'gin', nome: 'Gin nacional, 1 litro', por: 'a garrafa', outro: 'Adega Porto Novo', oferta: true, notas: [['2026-11-18', 6200], ['2027-01-12', 3100]], mes: 18600 },
+    { id: 'tomate', nome: 'Tomate', por: 'o kg', f: 'horti', usa: 14, notas: [['2026-12-28', 890], ['2026-12-30', 860], ['2027-01-04', 860], ['2027-01-06', 860], ['2027-01-08', 830], ['2027-01-11', 800]], merc: [720, 680, '2027-01-11'], mes: 340000 },
+    { id: 'alface', nome: 'Alface', por: 'a dúzia', f: 'horti', usa: 16 / 12, notas: [['2026-12-28', 2600], ['2026-12-30', 2600], ['2027-01-04', 2700], ['2027-01-06', 2700], ['2027-01-08', 2700], ['2027-01-11', 3000]], merc: [1900, 2160, '2027-01-11'], mes: 114000 },
+    { id: 'blend', nome: 'Blend de carne', por: 'o kg', f: 'serra', usa: 12, notas: [['2026-12-22', 3240], ['2026-12-29', 3240], ['2027-01-05', 3240], ['2027-01-08', 3370]], merc: [2890, 3010, '2027-01-08'], mes: 1180000 },
+    { id: 'frango', nome: 'Frango', por: 'o kg', f: 'serra', usa: 6, notas: [['2026-12-29', 2190], ['2027-01-05', 2190], ['2027-01-08', 2150]], merc: [1480, 1450, '2027-01-08'], mes: 390000 },
+    { id: 'cheddar', nome: 'Cheddar fatiado', por: 'o kg', f: 'mesa', usa: 2.1, notas: [['2026-12-24', 3700], ['2026-12-31', 3700], ['2027-01-07', 3700]], mes: 233000 },
+    { id: 'cerveja', nome: 'Cerveja long neck', por: 'a caixa', f: 'litoral', usa: 22 / 24, notas: [['2026-12-23', 12480], ['2026-12-30', 12480], ['2027-01-06', 12720]], mes: 349000 },
+    { id: 'refri', nome: 'Refrigerante em lata', por: 'o fardo', f: 'litoral', usa: 38 / 12, notas: [['2026-12-23', 3780], ['2026-12-30', 3780], ['2027-01-06', 3780]], mes: 359000 }
+  ];
+  /* O que cada prato usa de muçarela, em gramas: [prato, gramas, preço de venda, custo antes]. */
+  var PRATOS = [['Batata com queijo', 120, 3200, 1110], ['X-bacon especial', 60, 3690, 1342], ['X-salada', 30, 2890, 984]];
+  function porR(id) { return PRECOS.filter(function (p) { return p.id === id; })[0]; }
+  function fornR(p) { return p.outro || FORN[p.f].nome; }
+  function ult(p) { return p.notas[p.notas.length - 1][1]; }
+  function ant(p) { return p.notas[p.notas.length - 2][1]; }
+  function muda(p) { return (ult(p) / ant(p) - 1) * 100; }
+  function temMerc(p) { return !!p.merc && estado['r-est'] !== 'semmercado'; }
+  function mercado(p) { return (p.merc[1] / p.merc[0] - 1) * 100; }
+  function seguidas(p) { var n = 0; for (var i = p.notas.length - 1; i > 0 && p.notas[i][1] > p.notas[i - 1][1]; i--) n++; return n; }
+  function somaSeg(p) { var n = seguidas(p); return (ult(p) / p.notas[p.notas.length - 1 - n][1] - 1) * 100; }
+  function peso(p) { return p.mes / GASTO_MES * 100; }
+  function pontos(p) { return Math.round(muda(p)) - Math.round(mercado(p)); }
+  function sitsR(p) {
+    var L = [], m = muda(p);
+    if (m <= -30) L.push('barato');
+    else if (temMerc(p) ? pontos(p) >= 5 : m >= 10) L.push('subiu');
+    if (seguidas(p) >= 3) L.push('aos');
+    if (p.unico && peso(p) >= 10) L.push('so');
+    return L.length ? L : ['nada'];
+  }
+  var RSIT = [['todos', 'Todos'], ['subiu', 'Subiu demais'], ['aos', 'Subindo aos poucos'], ['barato', 'Barato demais'], ['so', 'Um fornecedor só'], ['nada', 'Sem novidade']];
+  var RCH = { subiu: ['warn', 'Subiu demais'], aos: ['warn', 'Subindo aos poucos'], barato: ['crit', 'Barato demais'], so: ['ouro', 'Um fornecedor só'], nada: ['neu', 'Sem novidade'] };
+  function mudou(p) { var m = muda(p); return Math.round(m) === 0 && ult(p) === ant(p) ? 'Igual' : (m > 0 ? 'Subiu ' : 'Caiu ') + (Math.abs(m) < 1 ? 'menos de 1%' : pc(m)); }
+  function noMercado(p) { if (!p.merc) return 'Sem preço público'; if (!temMerc(p)) return 'Sem dado novo'; var m = mercado(p); return (m >= 0 ? 'Subiu ' : 'Caiu ') + (Math.abs(m) < 1 ? 'menos de 1%' : pc(m)); }
+  function subR(p) {
+    var s = sitsR(p);
+    if (s[0] === 'barato') return 'Metade do que você pagava';
+    if (s[0] === 'subiu') return temMerc(p) ? pontos(p) + ' pontos acima do mercado' : 'Sem mercado para comparar';
+    if (s[0] === 'aos') return seguidas(p) + ' notas seguidas, ' + pc(somaSeg(p)) + ' no total';
+    return '';
+  }
+  var r0 = { sit: 'todos', txt: '' };
+  function renderPrecos() {
+    var t = r0.txt.trim().toLowerCase(), base = PRECOS.filter(function (p) { return !t || (p.nome + ' ' + fornR(p)).toLowerCase().indexOf(t) >= 0; }), L = base.filter(function (p) { return r0.sit === 'todos' || sitsR(p).indexOf(r0.sit) >= 0; });
+    var pede = PRECOS.filter(function (p) { return sitsR(p)[0] !== 'nada'; });
+    $('r-faixa').innerHTML = '<div class="aviso-faixa warn"><b>' + plural(pede.length, 'preço pede', 'preços pedem') + ' um olhar</b>' + lista(pede.map(function (p) { return '<b>' + p.nome + '</b>: ' + (p.oferta ? 'oferta pela metade do que você pagava' : minha(mudou(p)) + ' em uma nota' + (subR(p) ? '. ' + subR(p) : '')) + '.'; })) + '</div>' +
+      (estado['r-est'] === 'semmercado' ? faixa('info', 'A Conab não publicou preço novo', 'O último é de ' + brs('2026-12-18') + '. Até sair outro, comparo só com as suas notas e aviso a partir de 10%.') : '');
+    $('r-n').textContent = String(base.length);
+    $('r-sits').innerHTML = RSIT.map(function (s) {
+      var n = s[0] === 'todos' ? base.length : base.filter(function (p) { return sitsR(p).indexOf(s[0]) >= 0; }).length;
+      return !n && s[0] !== 'todos' && r0.sit !== s[0] ? '' : '<button type="button" data-rsit="' + s[0] + '" aria-pressed="' + (r0.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    function chips(p) { return sitsR(p).map(function (s) { return chip(RCH[s][0], RCH[s][1]); }).join(''); }
+    $('r-tbody').innerHTML = L.map(function (p) {
+      return '<tr><td><span class="t-nome">' + p.nome + '</span><span class="t-sub">' + fornR(p) + '</span></td><td><span class="t-num">' + R(ult(p)) + '</span><span class="t-sub">' + p.por + ', ' + brc(p.notas[p.notas.length - 1][0]) + (p.oferta ? ', oferta' : '') + '</span></td><td>' + mudou(p) + '<span class="t-sub">Antes, ' + R(ant(p)) + '</span></td><td>' + noMercado(p) + '</td><td><div class="t-chips">' + chips(p) + '</div>' + (subR(p) ? '<span class="t-sub">' + subR(p) + '</span>' : '') + '</td><td class="t-acao">' + abre('r-' + p.id, 'Abrir', 'peq', 'Abrir o preço: ' + p.nome) + '</td></tr>';
+    }).join('');
+    $('r-cartoes').innerHTML = L.map(function (p) {
+      return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + p.nome + '</span><span><span class="mono">' + R(ult(p)) + '</span> ' + p.por + '</span><div class="l-chips">' + chips(p) + '</div><span class="l-meta"><b>' + mudou(p) + '</b> em uma ' + (p.oferta ? 'oferta' : 'nota') + '. No mercado: ' + minha(noMercado(p)) + '.</span><span class="l-meta">' + fornR(p) + '</span></div><div class="l-acao">' + abre('r-' + p.id, 'Abrir', 'peq', 'Abrir o preço: ' + p.nome) + '</div></li>';
+    }).join('');
+    $('r-nada').hidden = L.length > 0;
+  }
+
+  /* ── a cotação da muçarela ── */
+  var MUCA = ITENS.filter(function (i) { return i.nome === 'Muçarela'; })[0], QCOT = conta(MUCA).q * MUCA.emb;
+  var COT = [
+    { f: 'mesa', kg: 3990, frete: 0, chega: '2027-01-14', paga: 28, disse: ['2027-01-08', '14:10', 'Mantenho o preço da última nota. Entrego quinta.'] },
+    { f: 'irmaos', kg: 3680, frete: 3500, chega: '2027-01-15', paga: 14, disse: ['2027-01-12', '11:20', 'Fechando hoje no Pix desta chave nova, tiro 5%.'], alerta: 'Chave que não está no cadastro. Não vale: pagamento segue o cadastro.' },
+    { f: 'queijos', kg: 3750, frete: 0, chega: '2027-01-20', paga: 21, disse: ['2027-01-11', '09:32', 'Na sua região, só entrego às quartas, com pedido até segunda.'] }
+  ];
+  function totCot(c) { return c.kg * QCOT + c.frete; }
+  function licDe(f) {
+    var l = FORN[f].lic;
+    if (l === 'nao') return ['neu', 'Não precisa', 'Não é alimento'];
+    if (!l) return ['ouro', 'Não mandou', ''];
+    var d = dia(l) - dia(HOJE);
+    return d <= 30 ? ['warn', 'Vence em ' + plural(d, 'dia', 'dias'), 'Em ' + brs(l)] : ['ok', 'Em dia', 'Até ' + br(l)];
+  }
+  function maisBarata() { return COT.slice().sort(function (a, b) { return totCot(a) - totCot(b); })[0]; }
+  function semResposta(c) { return estado['c-est'] === 'esperando' && c.f === 'irmaos'; }
+  function renderCotacao() {
+    var de = COT[0], b = maisBarata(), eco = totCot(de) - totCot(b), acaba = conta(MUCA).acaba, irm = COT[1];
+    $('c-topo').textContent = 'Muçarela, ' + QCOT + ' kg';
+    $('c-faixa').innerHTML = estado['c-est'] === 'esperando' ? faixa('ouro', 'Falta 1 resposta', 'A ' + FORN.irmaos.nome + ' ainda não respondeu à mensagem de ' + brs('2027-01-08') + '.')
+      : faixa('info', 'Para esta semana, a de sempre', 'Só ' + FORN.mesa.a + ' entrega a tempo: a muçarela acaba em ' + brs(acaba) + '. Para a semana que vem, ' + FORN[b.f].a + ' sai ' + R(eco) + ' mais barata.');
+    $('c-tbody').innerHTML = COT.map(function (c) {
+      var F = FORN[c.f], l = licDe(c.f), sem = semResposta(c), tarde = dia(c.chega) > dia(acaba);
+      return '<tr><td data-rotulo="Fornecedor"><b>' + F.nome + '</b><small>' + (c.f === 'mesa' ? 'O de sempre' : F.novo ? 'Nunca vendeu para você' : 'Já vendeu 2 vezes') + '</small></td>' +
+        (sem ? '<td data-rotulo="Preço" colspan="4">Ainda não respondeu</td>' : '<td data-rotulo="Preço"><span class="mono">' + R(c.kg) + '</span><small>o kg</small></td><td data-rotulo="Total com frete"><b class="mono">' + R(totCot(c)) + '</b><small>' + (c.frete ? 'Frete de ' + R(c.frete) : 'Sem frete') + '</small></td><td data-rotulo="Chega">' + brs(c.chega) + '<small>' + (tarde ? plural(dia(c.chega) - dia(acaba), 'dia', 'dias') + ' depois de acabar' : 'No dia em que acaba') + '</small></td><td data-rotulo="Paga">Em ' + c.paga + ' dias</td>') +
+        '<td data-rotulo="Licença">' + chip(l[0], l[1]) + '</td></tr>';
+    }).join('');
+    $('c-olhar').innerHTML = lista([
+      '<b>' + FORN[b.f].nome + '</b> é a mais barata: ' + R(eco) + ' a menos. Mas chega em ' + brs(b.chega) + ', e a muçarela acaba em ' + brs(acaba) + '.'].concat(semResposta(irm) ? [] : [
+      '<b>' + FORN.irmaos.nome + '</b> pede o dinheiro ' + (de.paga - irm.paga) + ' dias antes e não mandou a licença.']).concat([
+      '<b>' + FORN.mesa.nome + '</b> custa mais e chega a tempo.']));
+    $('c-escreveu').innerHTML = COT.filter(function (c) { return !semResposta(c); }).map(function (c) { return '<div class="frase' + (c.alerta ? '' : ' calma') + '"><b>' + FORN[c.f].nome + '</b><small>' + brs(c.disse[0]) + ', às ' + c.disse[1] + '</small><small>"' + c.disse[2] + '"</small>' + (c.alerta ? '<small><b>' + c.alerta + '</b></small>' : '') + '</div>'; }).join('') + '<p class="dica">Ele lê e guarda. Não responde, não fecha e não muda cadastro.</p>';
+    $('c-bts').innerHTML = COT.filter(function (c) { return !semResposta(c); }).map(function (c) { return bt('pedircom', 'Pedir ' + (c.f === 'mesa' ? 'à Boa Mesa' : c.f === 'queijos' ? 'à Queijos da Serra' : 'à Dois Irmãos'), '', '', c.f); }).join('') + (estado['c-est'] === 'esperando' ? avisa('Escrever de novo', 'Rascunho pronto. Para mandar, digite enviar e o número.') : '');
+  }
+
+  /* ── o que chegou diferente ── */
+  var CHED = ITENS.filter(function (i) { return i.nome === 'Cheddar fatiado'; })[0];
+  var CHED_DIAS = dia('2027-01-15') - dia('2027-01-07'), CHED_USA = arred(CHED.usa * CHED_DIAS), CHED_SOBRA = Math.ceil(arred((5 * CHED.emb - CHED_USA) / CHED.emb));
+  var CONTA_SERRA = { valor: 200500, vence: '2027-02-05' };
+  var DIF = [
+    { id: 'tomate', f: 'horti', sit: 'cobrar', n: 3, dia: '2027-01-11', hora: '09:41', quem: 'Ana', nf: '4.812', t: 'Vieram 2 caixas a menos', item: 'Tomate, caixa de 6 kg', cols: ['10 caixas', '10 caixas', '8 caixas'], valor: (10 - 8) * 4800, foto: 'As 8 caixas na doca' },
+    { id: 'refri', f: 'litoral', sit: 'naoveio', n: 7, dia: '2026-12-23', hora: '10:02', quem: 'Ana', nf: '20.377', t: '2 fardos estourados', item: 'Refrigerante em lata, fardo de 12', cols: ['20 fardos', '20 fardos', '18 bons, 2 estourados'], valor: 2 * 3780, foto: 'Os 2 fardos molhados', disse: ['2026-12-23', '11:15', 'Pode deixar, abato na próxima.'] },
+    { id: 'blend', f: 'serra', sit: 'abater', dia: '2027-01-08', hora: '07:52', quem: 'Marina', nf: '9.106', t: 'Pesou menos do que a nota', item: 'Blend de carne, por kg', cols: ['40 kg', '40 kg', '38,2 kg na balança'], valor: Math.round((40 - 38.2) * 3370), foto: 'O visor da balança', disse: ['2027-01-11', '15:22', 'Conferi aqui, foi isso mesmo. Pode descontar no boleto.'] },
+    { id: 'cheddar', f: 'mesa', sit: 'cobrada', dia: '2027-01-07', hora: '10:18', quem: 'Ana', nf: '31.550', t: 'Validade curta demais', item: 'Cheddar fatiado, caixa de 4 kg', cols: ['5 caixas', '5 caixas', '5, com validade até 15/01'], valor: CHED_SOBRA * 14800, foto: 'A etiqueta da caixa', mandada: ['2027-01-08', '09:30'], extra: 'A loja usa ' + num(CHED_USA) + ' dos ' + 5 * CHED.emb + ' kg até 15/01. Sobra ' + plural(CHED_SOBRA, 'caixa', 'caixas') + '.' },
+    { id: 'caixa', f: 'claro', sit: 'acertada', dia: '2027-01-04', hora: '13:20', quem: 'Marina', nf: '2.219', t: 'Veio o tamanho errado', item: 'Caixa de hambúrguer', cols: ['1 pacote, tamanho M', '1 pacote, tamanho M', '1 pacote, tamanho P'], valor: 13200, foto: 'A etiqueta do pacote', fim: 'Trocaram em ' + brs('2027-01-05') + '.' }
+  ];
+  var DSIT = [['todas', 'Todas'], ['cobrar', 'A cobrar'], ['naoveio', 'Prometido e não veio'], ['abater', 'Abater na conta'], ['cobrada', 'Cobradas'], ['acertada', 'Acertadas']];
+  var DCH = { cobrar: ['warn', 'A cobrar'], naoveio: ['crit', 'Prometido e não veio'], abater: ['ouro', 'Abater na conta'], cobrada: ['', 'Cobrada'], acertada: ['ok', 'Acertada'] };
+  var dSit = 'todas';
+  function porD(id) { return DIF.filter(function (d) { return d.id === id; })[0]; }
+  function subD(d) { return d.sit === 'cobrar' ? 'Rascunho ' + d.n + ' pronto' : d.sit === 'naoveio' ? 'Prometido em ' + brs(d.disse[0]) : d.sit === 'abater' ? 'Confirmado em ' + brs(d.disse[0]) : d.sit === 'cobrada' ? 'Sem resposta há ' + (dia(HOJE) - dia(d.mandada[0])) + ' dias' : d.fim.replace('.', ''); }
+  function abertas() { return DIF.filter(function (d) { return d.sit !== 'acertada'; }); }
+  var TDIF = total(abertas().map(function (d) { return d.valor; }));
+  function renderDif() {
+    var g = ger('d-quem'), L = DIF.filter(function (d) { return dSit === 'todas' || d.sit === dSit; }), A = abertas();
+    $('d-faixa').innerHTML = faixa('warn', plural(A.length, 'diferença aberta', 'diferenças abertas') + (g ? '' : ' · ' + R(TDIF)), g ? 'A prova de cada uma já está junta.' : 'É dinheiro que já saiu, ou vai sair, por mercadoria que não veio como devia.');
+    $('d-n').textContent = String(DIF.length);
+    $('d-sits').innerHTML = DSIT.map(function (s) { var n = s[0] === 'todas' ? DIF.length : DIF.filter(function (d) { return d.sit === s[0]; }).length; return '<button type="button" data-dsit="' + s[0] + '" aria-pressed="' + (dSit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>'; }).join('');
+    $('d-tbody').innerHTML = L.map(function (d) { var c = DCH[d.sit]; return '<tr><td><span class="t-nome">' + FORN[d.f].nome + '</span><span class="t-sub">' + brs(d.dia) + '</span></td><td>' + d.t + '<span class="t-sub">' + d.item + '</span></td><td><div class="t-chips">' + chip(c[0], c[1]) + '</div><span class="t-sub">' + subD(d) + '</span></td>' + (g ? '' : '<td><span class="t-num">' + R(d.valor) + '</span></td>') + '<td class="t-acao">' + abre('d-' + d.id, 'Abrir', 'peq', 'Abrir a diferença: ' + d.t.toLowerCase()) + '</td></tr>'; }).join('');
+    $('d-cartoes').innerHTML = L.map(function (d) { var c = DCH[d.sit]; return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + d.t + '</span><span>' + d.item + '</span><div class="l-chips">' + chip(c[0], c[1]) + '</div><span class="l-meta"><b>' + subD(d) + '</b></span><span class="l-meta">' + FORN[d.f].nome + ', ' + brs(d.dia) + (g ? '' : ' · ' + R(d.valor)) + '</span></div><div class="l-acao">' + abre('d-' + d.id, 'Abrir', 'peq', 'Abrir a diferença: ' + d.t.toLowerCase()) + '</div></li>'; }).join('');
+  }
+
+  /* ── a entrada do destilado ── */
+  var GIN = porR('gin'), DRINQUES = ['Gin tônica', 'Gin com limão', 'Gin de frutas'];
+  function fotoVaga(rot) { return '<button type="button" class="foto-vaga" data-toast="Abre a câmera.">＋ ' + rot + '</button>'; }
+  function renderBebida() {
+    var e = estado['b-est'], m = Math.round(-muda(GIN));
+    $('b-corpo').innerHTML = e === 'semnota' ? faixa('crit', 'Falta a nota. Esta entrada não anda', 'Destilado sem a chave de 44 números não entra no estoque ' + ref('AE-58') + '.') +
+      '<div class="lado-a-lado"><section class="cartao" aria-labelledby="b-t1"><h3 id="b-t1">A chave da nota</h3><label class="campo" for="b-chave">44 números, embaixo do código de barras da nota</label><input class="inp" id="b-chave" inputmode="numeric" autocomplete="off" placeholder="0000 0000 0000…"><p class="dica" id="b-conta">0 de 44</p><div class="acoes-l">' + avisa('Fotografar a nota', 'Abre a câmera. A chave é lida da foto e conferida.') + '<button type="button" class="bt-a pri" id="b-confere" data-grupo="b-est" data-valor="comnota" disabled>Conferir</button></div></section>' +
+      '<section class="cartao" aria-labelledby="b-t2"><h3 id="b-t2">Por que desconfiar</h3>' + kvp([['Preço da garrafa', R(ult(GIN)) + '<small>' + m + '% a menos que a de ' + br(GIN.notas[0][0]) + ', que custou ' + R(ant(GIN)) + '</small>'], ['Vendedor', 'Adega Porto Novo<small>Nunca vendeu para você</small>'], ['CNPJ', 'Não informou']]) + '<div class="acoes-l">' + bt('pedirnota', 'Pedir a nota ao vendedor') + avisa('Devolver', 'Anotado. As 6 garrafas ficam separadas até a coleta.') + '</div></section></div>'
+      : e === 'comnota' ? faixa('ok', 'Nota conferida', 'O CNPJ do vendedor está ativo, e a nota tem as 6 garrafas. Faltam as fotos.') +
+      '<div class="lado-a-lado"><section class="cartao" aria-labelledby="b-t1"><h3 id="b-t1">As fotos</h3><div class="fotos-vaga">' + fotoVaga('Foto do lacre') + fotoVaga('Foto do rótulo com o lote') + '</div><label class="campo" for="b-lote">Lote</label><input class="inp" id="b-lote" autocomplete="off" placeholder="Como está no rótulo"></section>' +
+      '<section class="cartao" aria-labelledby="b-t2"><h3 id="b-t2">Quem abriu a caixa</h3><label class="campo" for="b-p1">Primeira pessoa</label><select class="inp" id="b-p1"><option>Ana</option><option>Marina</option></select><label class="campo" for="b-p2">Segunda pessoa</label><select class="inp" id="b-p2"><option>Marina</option><option>Ana</option></select><p class="dica">A orientação é abrir com duas pessoas ' + ref('AE-58') + '.</p></section></div>' +
+      '<p class="dica">Isto prova de onde a bebida veio. Não diz que ela é segura.</p><div class="acoes-l">' + avisa('Dar entrada', 'Entrada feita: 6 garrafas, com a nota, as fotos e o lote guardados.', 'pri') + '</div>'
+      : faixa('crit', 'Pare de vender estas 6 garrafas', 'Se alguém bebeu e passou mal, o pronto-socorro vem antes de tudo.') +
+      '<div class="lado-a-lado"><section class="cartao" aria-labelledby="b-t1"><h3 id="b-t1">O que fazer agora</h3>' + passos([['Tirar do bar e do cardápio', 'O gin está em ' + DRINQUES.length + ' drinques: ' + junta(DRINQUES.map(minha)) + '.'], ['Separar o lote com a etiqueta "não usar"', 'Longe das outras garrafas.'], ['Guardar tudo, até a garrafa vazia', 'É a prova. Não jogue fora e não devolva.'], ['Avisar a Vigilância Sanitária, a polícia e o Procon', 'Quem liga é você. Os papéis já estão juntos.']]) + '</section>' +
+      '<section class="cartao" aria-labelledby="b-t2"><h3 id="b-t2">O que já está junto</h3>' + lista(['A nota e a chave dela.', 'As fotos do lacre e do lote.', 'Quem recebeu e a que horas.', 'O que foi vendido deste gin desde a entrada, por dia.']) + '<div class="acoes-l">' + avisa('Pausar os ' + DRINQUES.length + ' drinques', 'Os ' + DRINQUES.length + ' drinques saíram do ar em todos os canais.', 'pri') + avisa('Baixar a pasta', 'Baixando a pasta com a nota, as fotos e as vendas.') + '</div></section></div>';
+  }
+
+  /* ── os fornecedores ── */
+  var FSIT = [['todos', 'Todos'], ['atrasa', 'Costuma atrasar'], ['errado', 'Entrega errado'], ['lic', 'Licença pede você'], ['ok', 'Em dia']];
+  var FCH = { atrasa: ['warn', 'Costuma atrasar'], errado: ['warn', 'Entrega errado'], lic: ['ouro', 'Licença pede você'], ok: ['ok', 'Em dia'] };
+  var f0 = { sit: 'todos', txt: '' };
+  function sitsF(f) {
+    var L = [], l = licDe(f);
+    if (atrasos(f).length >= 3) L.push('atrasa');
+    if ((FORN[f].errou || 0) >= 2) L.push('errado');
+    if (l[0] === 'ouro' || l[0] === 'warn') L.push('lic');
+    return L.length ? L : ['ok'];
+  }
+  function diasF(f) { return junta(FORN[f].dias.map(function (d) { return DIAS[d]; })) + ', às ' + FORN[f].as; }
+  function subF(f) { var A = atrasos(f), F = FORN[f]; return F.novo ? 'Nunca entregou' : A.length ? 'Atrasou ' + A.length + ' de ' + F.chegou.length : 'No horário nas últimas ' + F.chegou.length; }
+  function renderForn() {
+    var t = f0.txt.trim().toLowerCase(), base = ORDEM_F.filter(function (f) { return !t || FORN[f].nome.toLowerCase().indexOf(t) >= 0; }), L = base.filter(function (f) { return f0.sit === 'todos' || sitsF(f).indexOf(f0.sit) >= 0; });
+    var P = ORDEM_F.filter(function (f) { return sitsF(f).indexOf('lic') >= 0; }), vence = P.filter(function (f) { return FORN[f].lic; }), falta = P.filter(function (f) { return !FORN[f].lic; });
+    $('f-faixa').innerHTML = faixa('ouro', plural(P.length, 'licença pede você', 'licenças pedem você'), vence.map(function (f) { return 'A da ' + FORN[f].nome + ' vence em ' + brs(FORN[f].lic) + '.'; }).join(' ') + ' Não mandaram: ' + junta(falta.map(function (f) { return FORN[f].nome; })) + '.');
+    $('f-n').textContent = String(base.length);
+    $('f-sits').innerHTML = FSIT.map(function (s) { var n = s[0] === 'todos' ? base.length : base.filter(function (f) { return sitsF(f).indexOf(s[0]) >= 0; }).length; return !n && s[0] !== 'todos' && f0.sit !== s[0] ? '' : '<button type="button" data-fsit="' + s[0] + '" aria-pressed="' + (f0.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>'; }).join('');
+    function chips(f) { return sitsF(f).map(function (s) { return chip(FCH[s][0], FCH[s][1]); }).join('') + (FORN[f].novo ? chip('', 'Novo') : ''); }
+    $('f-tbody').innerHTML = L.map(function (f) { var F = FORN[f], l = licDe(f); return '<tr><td><span class="t-nome">' + F.nome + '</span><span class="t-sub">' + F.vende + '</span></td><td>' + diasF(f).replace(/^./, function (x) { return x.toUpperCase(); }) + '<span class="t-sub">' + subF(f) + '</span></td><td>' + l[1] + (l[2] ? '<span class="t-sub">' + l[2] + '</span>' : '') + '</td><td><div class="t-chips">' + chips(f) + '</div></td><td class="t-acao">' + abre('f-' + f, 'Abrir', 'peq', 'Abrir ' + F.nome) + '</td></tr>'; }).join('');
+    $('f-cartoes').innerHTML = L.map(function (f) { var F = FORN[f], l = licDe(f); return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + F.nome + '</span><span>' + F.vende + '</span><div class="l-chips">' + chips(f) + '</div><span class="l-meta">Entrega ' + diasF(f) + '. ' + subF(f) + '.</span><span class="l-meta">Licença: ' + minha(l[1]) + (l[2] ? '. ' + l[2] : '') + '</span></div><div class="l-acao">' + abre('f-' + f, 'Abrir', 'peq', 'Abrir ' + F.nome) + '</div></li>'; }).join('');
+    $('f-nada').hidden = L.length > 0;
+  }
+
+  /* ── as gavetas ── */
+  function contato(f) { var F = FORN[f]; return F.quem + ', por ' + F.por + (F.mail ? '<small>' + F.mail + '</small>' : '<small>Final ' + F.fim + '. Aceitou receber em ' + br(F.aceite) + '</small>'); }
+  function gavPedido(p) {
+    var F = FORN[p.f], g = ger('k-quem'), P = [], topo, pe = '', v = valorP(p);
+    if (p.sit === 'pronto') {
+      var l = limite(p.f), f = deFora(p.f);
+      topo = ['ouro', 'Mande até ' + quando(l[0]) + ', ' + l[1], 'Chega em ' + brs(chegaDe(p.f)) + ', às ' + F.as + '. O seguinte é só em ' + brs(proxima(F.dias, chegaDe(p.f))) + '.'];
+      P.push(['O pedido', '<ul class="pronta">' + doPedido(p.f).map(function (i) { var c = conta(i); return li(i.nome, (c.dura ? 'Acaba em ' + brs(c.acaba) : 'Acaba hoje') + '<br>' + linhaConta(i), '<b>' + qtd(i, c.q) + '</b>' + (g ? '' : '<span class="mono">' + R(c.total) + '</span>')); }).join('') + (g ? '' : li('Total', 'Pelos preços da última nota', val(v))) + '</ul>']);
+      if (f.length) P.push(['Ficou de fora', '<ul class="pronta">' + f.map(function (i) { return li(i.nome, 'Tem ' + num(i.tem) + ' ' + i.un, '<span>Dura ' + conta(i).dura + ' dias</span>'); }).join('') + '</ul>']);
+      if (doPedido(p.f).some(function (i) { return i.extra; })) P.push(['O jogo de domingo', '<p>Em ' + brs('2027-01-17') + ' tem jogo. Nos dois últimos, a loja vendeu ' + junta(doPedido(p.f).filter(function (i) { return i.extra; }).map(function (i) { return i.extra + ' ' + i.un; })) + ' a mais.</p>']);
+      P.push(['Para quem vai', kvp([['Contato', contato(p.f)]])]);
+      pe = g && !cabe(v) ? bt('aopresidente', 'Pedir ao presidente', 'pri', '', p.id) : bt('mandar', 'Mandar', 'pri', '', p.id);
+      pe += avisa('Mudar as quantidades', 'Abre o pedido para editar, como hoje.') + (g ? '' : avisa('Abrir no meu WhatsApp', 'Abre a conversa com o texto pronto, como hoje. Quem manda é você.'));
+    } else {
+      topo = p.sit === 'atrasado' ? ['crit', 'Era para ' + brs(p.dia), F.quem + ' não respondeu à mensagem de ' + brs(p.mandado[0]) + '.'] : p.sit === 'esperando' ? ['info', 'Chega em ' + brs(p.dia) + ', às ' + F.as, F.quem + ' confirmou em ' + brs(p.disse[0]) + ', às ' + p.disse[1] + '.'] : p.sit === 'falta' ? ['warn', 'Vieram 2 caixas de tomate a menos', 'A cobrança está pronta.'] : ['ok', 'Recebido em ' + brs(p.dia), p.dif ? 'Com uma diferença em aberto.' : 'Tudo certo.'];
+      P.push(['O pedido', '<ul class="pronta">' + p.leva.map(function (x) { return li(x[0], x[1], g ? '' : val(x[2])); }).join('') + (g ? '' : li('Total', '', val(v))) + '</ul>']);
+      P.push(['O caminho', kvp([['Mandado', brs(p.mandado[0]) + ', às ' + p.mandado[1]], ['Para', contato(p.f)]].concat(p.disse ? [['Resposta', '"' + p.disse[2] + '"']] : []))]);
+      pe = p.sit === 'atrasado' ? avisa('Escrever de novo', 'Rascunho pronto. Para mandar, digite enviar e o número.', 'pri') + avisa('Mudar a previsão', 'Abre a previsão do pedido, como hoje.') : p.dif ? abre('d-' + p.dif, 'Ver a diferença', 'pri') : p.sit === 'esperando' ? avisa('Conferir e receber', 'Abre o recebimento, como hoje.', 'pri') : '';
+    }
+    return { t: F.nome, s: (p.n ? 'Rascunho ' + p.n + ' · ' : '') + 'Loja Centro', topo: topo, partes: P, pe: pe };
+  }
+  function gavPreco(p) {
+    var s = sitsR(p), P = [], maior = Math.max.apply(null, p.notas.map(function (n) { return n[1]; })), topo;
+    topo = s[0] === 'barato' ? ['crit', 'Metade do que você pagava', 'E o vendedor não mandou a nota. Destilado assim não entra no estoque.'] : s[0] === 'subiu' ? ['warn', mudou(p) + ' em uma nota', temMerc(p) ? 'No mercado do Rio, ' + minha(noMercado(p)) + '. São ' + pontos(p) + ' pontos de diferença.' : 'Não há preço de mercado novo para comparar.'] : s[0] === 'aos' ? ['warn', pc(somaSeg(p)) + ' em ' + seguidas(p) + ' notas', 'Nenhuma subiu muito sozinha. Por isso ninguém viu.'] : ['ok', mudou(p) + (ult(p) === ant(p) ? ' à nota anterior' : ' em uma nota'), p.merc && temMerc(p) ? 'No mercado: ' + minha(noMercado(p)) + '.' : 'Bebida, embalagem e item de marca não têm preço público.'];
+    P.push([p.oferta ? 'A nota e a oferta' : 'As últimas notas', '<ul class="barras">' + p.notas.map(function (n, i) { var a = i ? p.notas[i - 1][1] : 0, d = a ? (n[1] / a - 1) * 100 : 0; return '<li><span class="b-r">' + brc(n[0]) + '</span><span class="b-t" aria-hidden="true"><i style="width:' + Math.round(n[1] / maior * 100) + '%"></i></span><span class="b-v">' + R(n[1]) + '<small>' + (!a ? 'Primeira da lista' : n[1] === a ? 'Igual' : (d > 0 ? 'Subiu ' : 'Caiu ') + (Math.abs(d) < 1 ? 'menos de 1%' : pc(d))) + '</small></span></li>'; }).join('') + '</ul>']);
+    if (p.merc) P.push(['No mercado', kvp([['Semana anterior', R(p.merc[0])], ['Agora', temMerc(p) ? R(p.merc[1]) + '<small>De ' + brs(p.merc[2]) + '</small>' : 'Sem dado novo'], ['Mudou', noMercado(p)]]) + '<p class="dica">Preço no atacado do Rio, sem marca ' + ref(p.f === 'horti' ? 'AE-222' : 'AE-221') + '. Serve de termômetro.</p>']);
+    if (p.id === 'mucarela') {
+      var dif = ult(p) - ant(p);
+      P.push(['O que pesa no prato', '<table class="tab"><caption class="sr">O custo e a margem dos pratos com muçarela</caption><thead><tr><th>Prato</th><th>Custo</th><th>Sobra</th></tr></thead><tbody>' + PRATOS.map(function (x) { var c = x[3] + Math.round(x[1] / 1000 * dif); return '<tr><td data-rotulo="Prato"><b>' + x[0] + '</b><small>' + x[1] + ' g · vende a ' + R(x[2]) + '</small></td><td data-rotulo="Custo">' + R(x[3]) + ' → <b>' + R(c) + '</b></td><td data-rotulo="Sobra">' + num((x[2] - x[3]) / x[2] * 100) + '% → <b>' + num((x[2] - c) / x[2] * 100) + '%</b></td></tr>'; }).join('') + '</tbody></table>']);
+      P.push(['No mês', kvp([['A mais por mês', R(aMais(p)) + '<small>' + num(p.usa) + ' kg por dia, 30 dias</small>'], ['Peso no gasto com insumos', pc(peso(p)) + '<small>' + R(p.mes) + ' de ' + R(GASTO_MES) + '</small>'], ['Quem vende', 'Só ' + FORN[p.f].a]])]);
+    } else if (p.id === 'oleo') P.push(['No mês', kvp([['A mais por mês', R(Math.round(p.usa * 30 * (ult(p) - p.notas[0][1]))) + '<small>10 galões, contra o preço de ' + brc(p.notas[0][0]) + '</small>'], ['No prato', 'Vai em tudo o que é frito. Por prato, não dá para dizer.']])]);
+    var pe = s[0] === 'barato' ? '<button type="button" class="bt-a pri" data-ir="chegou">Ver a entrada</button>' : s[0] === 'nada' ? '' : bt('cotar', 'Pedir cotação', 'pri', '', p.id) + (s.indexOf('so') >= 0 ? avisa('É de propósito', 'Anotado: um fornecedor só, por escolha sua. Volto a perguntar em 6 meses.') : '');
+    return { t: p.nome, s: fornR(p) + ' · ' + p.por, topo: topo, partes: P, pe: pe };
+  }
+  function aMais(p) { return Math.round(p.usa * 30 * (ult(p) - ant(p))); }
+  function gavDif(d) {
+    var g = ger('d-quem'), F = FORN[d.f], P = [], topo = { cobrar: ['warn', g ? 'A cobrança está pronta' : 'Crédito a pedir: ' + R(d.valor), 'A mensagem está no rascunho ' + d.n + '.'], naoveio: ['crit', 'O crédito não veio', 'Prometido em ' + (d.disse ? brs(d.disse[0]) : '') + '. A nota de ' + brs('2027-01-06') + ' chegou sem ele.'], abater: ['ouro', 'Falta abater na conta', F.quem + ' confirmou por escrito em ' + (d.disse ? brs(d.disse[0]) : '') + '.'], cobrada: ['info', 'Cobrada em ' + (d.mandada ? brs(d.mandada[0]) : ''), F.quem + ' ainda não respondeu.'], acertada: ['ok', 'Acertada', d.fim || ''] }[d.sit];
+    P.push(['A diferença', '<table class="tab"><caption class="sr">O pedido, a nota e o que chegou</caption><thead><tr><th>Pedido</th><th>Nota</th><th>Chegou</th></tr></thead><tbody><tr><td data-rotulo="Pedido">' + d.cols[0] + '</td><td data-rotulo="Nota">' + d.cols[1] + '</td><td data-rotulo="Chegou"><b>' + d.cols[2] + '</b></td></tr></tbody></table>' + (d.extra ? '<p class="dica">' + d.extra + '</p>' : '') + (g ? '' : kvp([['Valor', R(d.valor)]]))]);
+    P.push(['A prova', '<div class="foto-prova" role="img" aria-label="Foto da conferência: ' + d.foto.toLowerCase() + '"><span>' + d.foto + '</span></div>' + kvp([['Nota', 'Número ' + d.nf], ['Conferiu', d.quem + ', em ' + brs(d.dia) + ', às ' + d.hora]].concat(d.disse ? [['O fornecedor escreveu', '"' + d.disse[2] + '"<small>' + brs(d.disse[0]) + ', às ' + d.disse[1] + '</small>']] : []))]);
+    if (d.sit === 'abater' && !g) P.push(['Na conta a pagar', kvp([['Boleto', R(CONTA_SERRA.valor) + '<small>Vence em ' + brs(CONTA_SERRA.vence) + '</small>'], ['Com o crédito', R(CONTA_SERRA.valor - d.valor)]])]);
+    var pe = d.sit === 'cobrar' || d.sit === 'naoveio' ? (g ? avisa('Ver a mensagem', 'Abre a mensagem para ler. Quem manda é o presidente.') : bt('cobrar', 'Mandar a cobrança', 'pri', '', d.id)) + avisa('Eu falo com ele', 'Combinado. Pergunto na próxima entrega se o crédito veio.') : d.sit === 'abater' && !g ? bt('abater', 'Abater com o PIN', 'pri', '', d.id) : d.sit === 'cobrada' ? avisa('Já acertei', 'Anotado como acertada.', 'pri') : '';
+    return { t: d.t, s: F.nome + ' · ' + d.item, topo: topo, partes: P, pe: pe };
+  }
+  function gavForn(f) {
+    var F = FORN[f], g = ger('f-quem'), A = atrasos(f), l = licDe(f), s = sitsF(f), P = [], D = DIF.filter(function (d) { return d.f === f; });
+    var topo = s[0] === 'atrasa' ? ['warn', 'Atrasou ' + A.length + ' das últimas ' + F.chegou.length + ' entregas', 'Em média, ' + horas(media(A)) + '. Só conto o que foi lançado no mesmo dia.'] : s[0] === 'errado' ? ['warn', F.errou + ' das últimas ' + F.chegou.length + ' vieram com peso a menos', 'As duas foram conferidas na balança.'] : s[0] === 'lic' ? ['ouro', F.lic ? 'A licença vence em ' + brs(F.lic) : 'Falta a licença sanitária', F.novo ? 'Nunca vendeu para você. O primeiro pedido pede o PIN.' : 'Avisa, e não trava a compra.'] : ['ok', 'Em dia', 'Nada pede você neste fornecedor.'];
+    P.push(['Como entrega', F.chegou.length ? '<ul class="pronta">' + F.chegou.slice().reverse().map(function (x) { return li(brs(x[0]), 'Chegou às ' + relogio(F.as, x[1]), x[1] >= LIMITE_ATRASO ? chip('warn', horas(x[1]) + ' depois') : chip('ok', 'No horário')); }).join('') + '</ul><p class="dica">O combinado é ' + diasF(f) + '. Conto como atraso a partir de ' + LIMITE_ATRASO + ' minutos.</p>' : '<p>Ainda não entregou. Combinado: ' + diasF(f) + '.</p>']);
+    if (D.length) P.push(['Diferenças', '<ul class="pronta">' + D.map(function (d) { return li(d.t, brs(d.dia), chip(DCH[d.sit][0], DCH[d.sit][1])); }).join('') + '</ul>']);
+    if (F.lic !== 'nao') P.push(['Licença sanitária', kvp([['Situação', chip(l[0], l[1])]].concat(F.lic ? [['Vale até', br(F.lic)]] : [])) + '<p class="dica">No estado de São Paulo, conferir passa a ser regra em 01/02/2027 ' + ref('AE-244') + '. Nos outros, é bom critério ' + ref('AE-25') + '.</p>']);
+    P.push(['Por onde recebe', kvp([['Contato', contato(f)]])]);
+    P.push(['Só na tela', '<p>CNPJ, conta e chave Pix mudam em "Como ele recebe", só pelo presidente. Mensagem nenhuma muda isso.</p>']);
+    return { t: F.nome, s: F.vende, topo: topo, partes: P, pe: (l[0] === 'ouro' || l[0] === 'warn' ? bt('licenca', F.lic ? 'Pedir a licença nova' : 'Pedir a licença', 'pri', '', f) : s[0] === 'atrasa' ? bt('hora', 'Pedir outra hora', 'pri', '', f) : '') + (g ? '' : bt('contato', 'Mudar o contato', '', '', f)) };
+  }
+  function montarGav(o) {
+    var a = o.dataset.alvo, i = a.indexOf('-'), q = a.slice(i + 1), c;
+    c = a[0] === 'p' ? gavPedido(PED.filter(function (p) { return p.id === a; })[0]) : a[0] === 'r' ? gavPreco(porR(q)) : a[0] === 'd' ? gavDif(porD(q)) : gavForn(q);
+    $('gv-t').textContent = c.t; $('gv-s').textContent = c.s;
+    $('gv-corpo').innerHTML = '<div class="g-sec">' + faixa(c.topo[0], c.topo[1], c.topo[2]) + '</div>' + c.partes.map(function (x) { return sec(x[0], x[1]); }).join('');
+    $('gv-pe').innerHTML = c.pe + FECHAR; $('gv-corpo').scrollTop = 0;
+  }
+
+  /* ── os diálogos ── */
+  var PIN = '<div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div><label class="campo" for="dl-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="dl-pin" inputmode="numeric" autocomplete="off" maxlength="8"><p class="erro-pin" role="alert" hidden>PIN errado. Faltam 4 tentativas.</p>';
+  function TEXTO(t) { return '<label class="campo" for="dl-texto">A mensagem</label><textarea class="inp" id="dl-texto" rows="7">' + esc(t) + '</textarea>'; }
+  function ENVIAR(n) { return '<label class="campo" for="dl-enviar">Para mandar, digite <b>enviar ' + n + '</b></label><input class="inp" id="dl-enviar" data-enviar="enviar ' + n + '" autocomplete="off" autocapitalize="none">'; }
+  function okPin(rot, feito) { return '<button type="button" class="bt-a pri" data-pin-ok data-feito="' + feito + '">' + rot + '</button>'; }
+  function okFaz(rot, feito) { return '<button type="button" class="bt-a pri" data-faz data-feito="' + feito + '">' + rot + '</button>'; }
+  function textoPedido(f, L, chega) { return 'Pedido de compra: Loja Centro\nFornecedor: ' + FORN[f].nome + ' (a/c ' + FORN[f].quem + ')\nEntrega: ' + brs(chega) + ', às ' + FORN[f].as + '\n\n' + L.map(function (x) { return '• ' + x[1] + ' de ' + minha(x[0]); }).join('\n') + '\n\nPode confirmar por aqui?'; }
+  function vai(f) { return ['Vai para', contato(f)]; }
+  function montarDlg(o) {
+    var resp = o.dataset.resp, q = o.dataset.alvo, t = '', c = '', ok = '', voltar = '<button type="button" class="bt-a" data-fecha>Voltar</button>';
+    if (resp === 'mandar') {
+      var p = PED.filter(function (x) { return x.id === q; })[0], v = valorP(p), dentro = cabe(v), teto = estado['k-teto'] === 'com', g = ger('k-quem');
+      t = 'Mandar o pedido à ' + FORN[p.f].nome + '?'; if (p.f === 'horti') t = 'Mandar o pedido ao ' + FORN[p.f].nome + '?';
+      c = kvp([vai(p.f)].concat(g ? [] : [['Valor', R(v)]]).concat([['Teto do dia', !teto ? 'Você ainda não fixou<small>Por isso peço o PIN também</small>' : dentro ? 'Cabe' + (g ? '' : '<small>' + R(v) + ' de ' + R(TETO) + '</small>') : 'Passa em ' + R(v - TETO) + '<small>Por isso peço o PIN também</small>']])) + TEXTO(textoPedido(p.f, levaDe(p), chegaDe(p.f))) + ENVIAR(p.n) + (dentro ? '' : PIN);
+      ok = okPin('Mandar', 'Mandado. Aviso se ' + FORN[p.f].quem + ' não responder em 4 horas.');
+    } else if (resp === 'aopresidente') {
+      var p2 = PED.filter(function (x) { return x.id === q; })[0];
+      t = 'Pedir ao presidente?';
+      c = '<p>' + (estado['k-teto'] === 'com' ? 'Este pedido passa do teto do dia.' : 'A loja ainda não tem teto do dia. Até lá, quem manda é o presidente.') + ' Ele recebe no WhatsApp, com o prazo.</p>' + kvp([['Pedido', FORN[p2.f].nome], ['Mandar até', quando(limite(p2.f)[0]) + ', ' + limite(p2.f)[1]]]);
+      ok = okFaz('Pedir', 'Pedido ao presidente. Aviso quando ele mandar.');
+    } else if (resp === 'pedircom') {
+      var ct = COT.filter(function (x) { return x.f === q; })[0], F = FORN[q];
+      t = 'Fazer o pedido com ' + F.a + '?';
+      c = kvp([['Muçarela', QCOT + ' kg a ' + R(ct.kg)], ['Total com frete', R(totCot(ct))], ['Chega', brs(ct.chega)], ['Paga', 'Em ' + ct.paga + ' dias']]) + (F.novo ? '<div class="aviso-faixa ouro"><b>Fornecedor novo</b><span>Não mandou a licença, e o CNPJ ainda não foi conferido.</span></div>' : '') + '<p class="dica">Fica pronto em Pedidos. Nada sai agora.</p>';
+      ok = okFaz('Deixar pronto', 'Pedido pronto em Estoque › Pedidos. Para mandar, digite enviar e o número.');
+    } else if (resp === 'cotar') {
+      var pr = porR(q), muca = q === 'mucarela';
+      t = 'Pedir cotação de ' + minha(pr.nome) + '?';
+      c = muca ? '<p>Vai um texto igual para cada um.</p><ul class="pronta">' + li('Queijos da Serra', 'Já vendeu 2 vezes', chip('ok', 'Licença em dia')) + li('Laticínios Dois Irmãos', 'Nunca vendeu para você', chip('ouro', 'Novo')) + '</ul>' + TEXTO('Olá. Sou da Burger da Praça, Loja Centro. Preciso de ' + QCOT + ' kg de muçarela em peça.\nQual o preço por quilo, o frete, o dia de entrega e o prazo de pagamento?') + ENVIAR('1 e 2') + PIN
+        : '<p>Nenhum outro fornecedor de ' + minha(pr.nome) + ' no cadastro. Indique um, e o texto sai pronto.</p><label class="campo" for="dl-novo">Fornecedor</label><select class="inp" id="dl-novo"><option>Queijos da Serra</option><option>＋ cadastrar novo</option></select>';
+      ok = muca ? okPin('Mandar', 'Mandadas 2 mensagens. Aviso quando responderem.') : okFaz('Escrever o texto', 'Rascunho pronto. Para mandar, digite enviar e o número.');
+    } else if (resp === 'cobrar') {
+      var d = porD(q), nv = d.sit === 'naoveio';
+      t = 'Mandar a cobrança?';
+      c = kvp([vai(d.f), ['Valor', R(d.valor)], ['Vai junto', 'A foto e o número da nota']]) + TEXTO(nv ? 'Olá, ' + FORN[d.f].quem + '. Em ' + brc(d.dia) + ', 2 fardos de refrigerante chegaram estourados (nota ' + d.nf + '). Você escreveu: "' + d.disse[2] + '" A nota de ' + brc('2027-01-06') + ' veio sem o crédito de ' + R(d.valor).replace('\u00a0', ' ') + '. Pode abater nesta?' : 'Olá, ' + FORN[d.f].quem + '. Na entrega de ' + brc(d.dia) + ', a nota ' + d.nf + ' cobrou 10 caixas de tomate, e chegaram 8. Segue a foto da conferência. Pode dar o crédito de ' + R(d.valor).replace('\u00a0', ' ') + '?') + ENVIAR(d.n) + PIN;
+      ok = okPin('Mandar', 'Cobrança mandada. Aviso quando ' + FORN[d.f].quem + ' responder.');
+    } else if (resp === 'abater') {
+      var b = porD(q);
+      t = 'Abater ' + R(b.valor) + ' desta conta?';
+      c = kvp([['Conta', FORN[b.f].nome + '<small>Vence em ' + brs(CONTA_SERRA.vence) + '</small>'], ['Hoje', R(CONTA_SERRA.valor)], ['Fica', R(CONTA_SERRA.valor - b.valor)], ['Ele escreveu', '"' + b.disse[2] + '"']]) + '<p class="dica">Muda só o valor a pagar aqui. O boleto novo, ou o desconto, quem manda é o fornecedor.</p>' + PIN;
+      ok = okPin('Abater', 'Abatido. A conta ficou em ' + R(CONTA_SERRA.valor - b.valor) + '.');
+    } else if (resp === 'pedirnota') {
+      t = 'Pedir a nota ao vendedor?';
+      c = TEXTO('Olá. Recebemos 6 garrafas de gin sem a nota. Pode mandar o arquivo ou a chave de 44 números? Sem ela, não damos entrada, e as garrafas ficam separadas para devolução.') + '<p class="dica">O texto é só copiado. A Adega Porto Novo não está no cadastro, e o Regem não escreve para contato que você não conferiu.</p>';
+      ok = okFaz('Copiar o texto', 'Texto copiado.');
+    } else if (resp === 'licenca') {
+      t = 'Pedir a licença à ' + FORN[q].nome + '?';
+      c = kvp([vai(q)]) + TEXTO('Olá, ' + FORN[q].quem + '. Guardamos a licença sanitária de quem nos vende alimento. Pode mandar uma foto da sua, com a validade?') + ENVIAR(8) + (FORN[q].novo ? PIN : '');
+      ok = okPin('Mandar', 'Mandado. Guardo a licença quando ela chegar.');
+    } else if (resp === 'hora') {
+      t = 'Pedir outra hora ao ' + FORN[q].nome + '?';
+      c = kvp([vai(q), ['Combinado hoje', diasF(q)]]) + TEXTO('Olá, ' + FORN[q].quem + '. O almoço abre às 11:00, e a entrega tem chegado perto disso. Dá para vir às 07:00?') + ENVIAR(8);
+      ok = okPin('Mandar', 'Mandado. Se ele aceitar, a hora do cadastro só muda com você.');
+    } else if (resp === 'contato') {
+      t = 'Mudar o contato: ' + FORN[q].nome;
+      c = '<p>É para cá que vão os pedidos. O contato antigo recebe um aviso.</p><label class="campo" for="dl-quem">Nome</label><input class="inp" id="dl-quem" autocomplete="off" value="' + FORN[q].quem + '"><label class="campo" for="dl-mail">E-mail</label><input class="inp" id="dl-mail" type="email" autocomplete="off" value="' + (FORN[q].mail || '') + '"><label class="campo" for="dl-zap">WhatsApp</label><input class="inp" id="dl-zap" inputmode="tel" autocomplete="off" placeholder="Com DDD"><p class="dica">Recebeu este contato novo por mensagem? Ligue antes, no número que você já tinha.</p>' + PIN;
+      ok = okPin('Mudar', 'Contato mudado. O antigo foi avisado.');
+    } else if (resp === 'salvar') {
+      var mt = mudouAj($('aj-teto'));
+      t = 'Salvar as alterações?'; c = lista(mudancasAj()) + (mt ? '<p class="dica">Mudar o teto pede o PIN.</p>' + PIN : '');
+      ok = mt ? '<button type="button" class="bt-a pri" data-pin-ok data-salva data-feito="Ajustes salvos.">Salvar</button>' : '<button type="button" class="bt-a pri" data-faz data-salva data-feito="Ajustes salvos.">Salvar</button>';
+    }
+    $('dl-t').textContent = t; $('dl-corpo').innerHTML = c; $('dl-bts').innerHTML = voltar + ok;
+  }
+  function mudancasAj() {
+    return Array.prototype.filter.call(document.querySelectorAll('#v-ajustes [data-aj]'), mudouAj).map(function (el) {
+      var nome = el.closest('.aj').querySelector('.rot-aj').textContent, liga = el.classList.contains('liga');
+      return '<b>' + esc(nome) + '</b>: ' + (liga ? (valAj(el) === 'true' ? 'ligado' : 'desligado') : esc(el.options[el.selectedIndex].text));
+    });
+  }
+  function conferir(caixa) {
+    var pin = caixa.querySelector('.pin-inp'), en = caixa.querySelector('[data-enviar]');
+    if (pin) pin.value = pin.value.replace(/\D/g, '').slice(0, 8);
+    var ok = (!pin || pin.value.length >= 6) && (!en || en.value.trim().toLowerCase().replace(/\s+/g, ' ') === en.dataset.enviar);
+    caixa.querySelectorAll('[data-pin-ok]').forEach(function (b) { b.disabled = !ok; });
+  }
+  document.addEventListener('input', function (e) {
+    var c = e.target.closest('.ov-dialogo'); if (c) conferir(c);
+    if (e.target.id === 'b-chave') { var n = e.target.value.replace(/\D/g, '').slice(0, 44); e.target.value = n.replace(/(\d{4})(?=\d)/g, '$1 '); $('b-conta').textContent = n.length + ' de 44'; $('b-confere').disabled = n.length !== 44; }
+  });
+
+  /* ── o que as conversas do celular repetem das telas ── */
+  function renderFixos() {
+    var m = porR('mucarela'), A = atrasos('horti'), b = maisBarata(), cr = porD('tomate'), pr = porD('refri');
+    var pior = PRATOS.slice().sort(function (x, y) { return y[1] / y[2] - x[1] / x[2]; })[0];
+    $('z-ate').textContent = limite('litoral')[1];
+    $('z-beb').innerHTML = doPedido('litoral').map(function (i) { return '<li>' + qtd(i, conta(i).q) + ' de ' + minha(i.nome) + '</li>'; }).join('');
+    $('z-beb-v').textContent = R(valorDe('litoral'));
+    $('z-alta').textContent = pc(muda(m)); $('z-merc').textContent = pc(mercado(m)); $('z-mes').textContent = R(aMais(m)); $('z-prato').textContent = minha(pior[0]);
+    $('z-cred').textContent = R(cr.valor); $('z-prom').textContent = R(pr.valor);
+    $('z-ent').textContent = String(FORN.horti.chegou.length); $('z-atr').textContent = String(A.length); $('z-media').textContent = horas(media(A));
+    $('z-barato').textContent = FORN[b.f].nome; $('z-barato-dia').textContent = brs(b.chega); $('z-acaba').textContent = brs(conta(MUCA).acaba);
+  }
+
+  /* ── gaveta e diálogo: a pilha, e o Esc fecha só o de cima ── */
+  var pilha = [];
+  function abrir(id, origemEl) {
+    var el = $(id), n = pilha.length, fundo = document.createElement('div');
+    if (id === 'gav') montarGav(origemEl);
+    if (id === 'dlg') montarDlg(origemEl);
+    el.querySelectorAll('.pin-inp').forEach(function (i) { i.value = ''; });
+    el.querySelectorAll('.erro-pin').forEach(function (e) { e.hidden = true; });
+    el.querySelectorAll('[data-pin-ok], [data-precisa]').forEach(function (b) { b.disabled = true; });
+    fundo.className = 'ov-fundo'; fundo.style.zIndex = String(40 + n * 10); el.style.zIndex = String(41 + n * 10);
+    document.body.appendChild(fundo); el.hidden = false; pilha.push({ el: el, fundo: fundo, origem: origemEl }); fundo.addEventListener('click', fechar);
+    var foco = el.querySelector('textarea:not([readonly]), input:not([type="radio"]):not([type="checkbox"]):not([type="file"]), [data-fecha]'); if (foco) foco.focus();
+  }
+  function fechar() { var t = pilha.pop(); if (!t) return; t.el.hidden = true; t.fundo.remove(); if (t.origem && document.body.contains(t.origem)) t.origem.focus(); }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pilha.length) { e.preventDefault(); fechar(); } });
+  var toastEl = document.createElement('div'); toastEl.id = 'toast'; toastEl.setAttribute('role', 'status'); toastEl.hidden = true; document.body.appendChild(toastEl);
+  function toast(t) { toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { toastEl.hidden = true; }, 2800); }
+  /* ── os ajustes: o que mudou, a contagem, os filtros e a barra ── */
+  var ajSit = 'todos', ajTxt = '';
+  function valAj(el) { return el.classList.contains('liga') ? el.getAttribute('aria-checked') : el.value; }
+  function mudouAj(el) { return valAj(el) !== el.dataset.v0; }
+  function desenharAj() {
+    var els = Array.prototype.slice.call(document.querySelectorAll('#v-ajustes [data-aj]'));
+    var n = 0, ligados = 0, desligados = 0;
+    els.forEach(function (el) {
+      var m = mudouAj(el); if (m) n++;
+      el.closest('.aj').classList.toggle('mudou', m);
+      if (el.classList.contains('liga')) { var on = el.getAttribute('aria-checked') === 'true'; if (on) ligados++; else desligados++; el.previousElementSibling.textContent = on ? 'Ligado' : 'Desligado'; }
+    });
+    var vis = 0, grupos = document.querySelectorAll('#v-ajustes .grupo');
+    grupos.forEach(function (g) {
+      var algum = 0;
+      g.querySelectorAll('.aj').forEach(function (row) {
+        var el = row.querySelector('[data-aj]'), txt = row.textContent.toLowerCase(), ok = !ajTxt || txt.indexOf(ajTxt) >= 0;
+        if (ajSit !== 'todos') ok = ok && !!el && (ajSit === 'mudou' ? mudouAj(el) : el.classList.contains('liga') && (el.getAttribute('aria-checked') === 'true') === (ajSit === 'ligados'));
+        row.hidden = !ok; if (ok && el) { algum++; vis++; } else if (ok) algum++;
+      });
+      g.hidden = !algum;
+      var lg = g.querySelectorAll('.liga[data-aj]'), on = Array.prototype.filter.call(lg, function (b) { return b.getAttribute('aria-checked') === 'true'; }).length;
+      var nAj = g.querySelectorAll('[data-aj]').length;
+      g.querySelector('.ajustes-cont').textContent = lg.length ? on + ' de ' + lg.length + (lg.length === 1 ? ' ligado' : ' ligados') : nAj ? plural(nAj, 'ajuste', 'ajustes') : 'só para ler';
+    });
+    $('ajustes-nada').hidden = vis > 0 || (ajSit === 'todos' && !ajTxt);
+    $('ajustes-resumo').textContent = (vis === els.length ? plural(els.length, 'ajuste', 'ajustes') : vis + ' de ' + plural(els.length, 'ajuste', 'ajustes')) + ' em ' + grupos.length + ' grupos' + (n ? ' · ' + plural(n, 'alteração ainda não salva', 'alterações ainda não salvas') : '');
+    $('ajustes-sits').innerHTML = [['todos', 'Todos', els.length], ['ligados', 'Ligados', ligados], ['desligados', 'Desligados', desligados], ['mudou', 'Alterados, sem salvar', n]].map(function (s) { return '<button type="button" data-ajsit="' + s[0] + '" aria-pressed="' + (ajSit === s[0]) + '">' + s[1] + ' <span class="n">' + s[2] + '</span></button>'; }).join('');
+    $('ajustes-barra').hidden = !n || estado['ajustes-quem'] !== 'presidente' || estado.vista !== 'ajustes';
+    $('ajustes-barra-n').textContent = plural(n, 'alteração ainda não salva', 'alterações ainda não salvas');
+  }
+  function voltarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { if (el.classList.contains('liga')) el.setAttribute('aria-checked', el.dataset.v0); else el.value = el.dataset.v0; }); }
+  function salvarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { el.dataset.v0 = valAj(el); }); desenharAj(); }
+  function prepararAj(v) {
+    voltarAj();
+    if (v === 'com') { $('aj-teto').value = '2500'; $('aj-sobe').value = '3'; document.querySelector('[aria-labelledby="aj-r-jogo"]').setAttribute('aria-checked', 'false'); }
+    desenharAj();
+  }
+
+  function aplicar() {
+    document.querySelectorAll('[data-grupo]').forEach(function (b) { if (b.classList.contains('ir') || b.id === 'b-confere') return; b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor)); });
+    document.querySelectorAll('[data-mostra]').forEach(function (el) { el.hidden = !el.getAttribute('data-mostra').trim().split(/\s+/).every(function (c) { var i = c.indexOf(':'); return c.slice(i + 1).split('|').indexOf(estado[c.slice(0, i)]) !== -1; }); });
+    render(); renderPrecos(); renderCotacao(); renderDif(); renderBebida(); renderForn(); desenharAj();
+  }
+  function irPara(vista) { while (pilha.length) fechar(); estado.vista = vista; aplicar(); if (history.replaceState) history.replaceState(null, '', '#' + vista); window.scrollTo(0, 0); }
+  document.querySelectorAll('[data-padrao]').forEach(function (b) { estado[b.dataset.grupo] = b.dataset.valor; });
+  var h0 = location.hash.slice(1); if (h0 && document.querySelector('.aba[data-valor="' + h0 + '"]')) estado.vista = h0;
+  renderFixos();
+  function volta(sel) { var b = document.querySelector(sel); if (b) b.focus(); }
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target : null; if (!a) return; var x;
+    if ((x = a.closest('[data-pin-ok]')) && !x.disabled) {
+      var caixa = x.closest('.ov-dialogo'), pin = caixa.querySelector('.pin-inp');
+      if (pin && pin.value === '000000') { var er = caixa.querySelector('.erro-pin'); if (er) er.hidden = false; pin.value = ''; x.disabled = true; pin.focus(); return; }
+      if (x.hasAttribute('data-salva')) salvarAj();
+      toast(x.dataset.feito); while (pilha.length) fechar(); return;
+    }
+    if ((x = a.closest('[data-faz]')) && !x.disabled) { if (x.hasAttribute('data-salva')) salvarAj(); toast(x.dataset.feito); while (pilha.length) fechar(); return; }
+    if ((x = a.closest('[data-ir]'))) { irPara(x.dataset.ir); return; }
+    if ((x = a.closest('[data-ksit]'))) { k0.sit = x.dataset.ksit; render(); volta('[data-ksit="' + k0.sit + '"]'); return; }
+    if ((x = a.closest('[data-rsit]'))) { r0.sit = x.dataset.rsit; renderPrecos(); volta('[data-rsit="' + r0.sit + '"]'); return; }
+    if ((x = a.closest('[data-dsit]'))) { dSit = x.dataset.dsit; renderDif(); volta('[data-dsit="' + dSit + '"]'); return; }
+    if ((x = a.closest('[data-fsit]'))) { f0.sit = x.dataset.fsit; renderForn(); volta('[data-fsit="' + f0.sit + '"]'); return; }
+    if ((x = a.closest('[data-ajsit]'))) { ajSit = x.dataset.ajsit; desenharAj(); volta('[data-ajsit="' + ajSit + '"]'); return; }
+    if ((x = a.closest('button.liga[data-aj]'))) { x.setAttribute('aria-checked', String(x.getAttribute('aria-checked') !== 'true')); desenharAj(); return; }
+    if (a.closest('#ajustes-descartar')) { voltarAj(); desenharAj(); toast('Alterações descartadas.'); return; }
+    if (a.closest('#k-limpa')) { k0 = { sit: 'todos', txt: '' }; $('k-txt').value = ''; render(); return; }
+    if ((x = a.closest('[data-abre]')) && !x.disabled) {
+      if (x.dataset.abre === 'gav' && !$('gav').hidden) { montarGav(x); $('gav').querySelector('[data-fecha]').focus(); return; } /* de uma gaveta para outra: troca o conteúdo */
+      abrir(x.dataset.abre, x); conferir($('dlg')); return;
+    }
+    if ((x = a.closest('[data-toast]')) && !x.disabled) toast(x.dataset.toast);
+    if ((x = a.closest('[data-fecha]')) && !x.disabled) fechar();
+    if ((x = a.closest('[data-grupo][data-valor]')) && !x.disabled) {
+      if (x.dataset.grupo === 'vista') { irPara(x.dataset.valor); return; }
+      while (pilha.length) fechar();
+      estado[x.dataset.grupo] = x.dataset.valor;
+      if (x.dataset.grupo === 'k-quem' || x.dataset.grupo === 'k-est') k0.sit = 'todos';
+      if (x.dataset.grupo === 'r-est') r0.sit = 'todos';
+      if (x.dataset.grupo === 'ajustes-mud') prepararAj(x.dataset.valor);
+      aplicar();
+    }
+  });
+  $('k-txt').addEventListener('input', function (e) { k0.txt = e.target.value; render(); });
+  $('r-txt').addEventListener('input', function (e) { r0.txt = e.target.value; renderPrecos(); });
+  $('f-txt').addEventListener('input', function (e) { f0.txt = e.target.value; renderForn(); });
+  $('ajustes-busca').addEventListener('input', function (e) { ajTxt = e.target.value.trim().toLowerCase(); desenharAj(); });
+  document.querySelectorAll('#v-ajustes input[data-aj], #v-ajustes select[data-aj]').forEach(function (el) { el.addEventListener('input', desenharAj); el.addEventListener('change', desenharAj); });
+  aplicar();
+  /* As contas, para conferir de fora. */
+  window.__prototipo = {
+    itens: ITENS.map(function (i) { var c = conta(i); return [i.nome, c.dias, c.falta, c.q, c.total, c.acaba]; }),
+    pedidos: ['litoral', 'horti', 'mesa'].map(function (f) { return [f, valorDe(f), limite(f)]; }),
+    precos: PRECOS.map(function (p) { return [p.id, Math.round(muda(p)), p.merc ? Math.round(mercado(p)) : null, sitsR(p)]; }),
+    seguidas: [seguidas(porR('oleo')), Math.round(somaSeg(porR('oleo')))], amais: aMais(porR('mucarela')), pratos: PRATOS.map(function (x) { return x[3] + Math.round(x[1] / 1000 * (3990 - 3560)); }),
+    cotacao: COT.map(function (c) { return [c.f, totCot(c)]; }), diferencas: DIF.map(function (d) { return [d.id, d.valor]; }), aberto: TDIF, atraso: [atrasos('horti').length, media(atrasos('horti'))]
+  };
+})();
+</script>
+</body>
+</html>
