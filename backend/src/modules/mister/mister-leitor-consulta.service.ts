@@ -3,13 +3,10 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { pilhaSemOsDados, semOsDados } from '../contas-a-pagar/contas-pelo-mister.service';
 import { daLoja } from '../vencimentos/leitor/ao-guardar';
-import { ehPergunta } from '../vencimentos/leitor/conferidas';
-import { VALE_OLHAR } from '../vencimentos/leitor/consumo';
-import { LeitorConsultaService } from '../vencimentos/leitor/leitor-consulta.service';
+import { LeitorConsultaService, type SerieDeConsumo } from '../vencimentos/leitor/leitor-consulta.service';
 import { consumoDoTipo, type TipoDeConsumo } from '../vencimentos/leitor/leitor.regras';
 import { LeitorService } from '../vencimentos/leitor/leitor.service';
 import type { TextoParaMandar } from '../vencimentos/leitor/texto-para-mandar';
-import { dataNaTela, ehReservada, tipoDePapel } from '../vencimentos/vencimentos.regras';
 import { VencimentosService } from '../vencimentos/vencimentos.service';
 import { enderecoDoApp } from './link-de-conferencia';
 import { ROTULO_DO_LINK_MAX, type LinkParaAbrir } from './mister-abrir';
@@ -21,7 +18,6 @@ import {
   TEXTOS_DO_PAPEL as T,
   cartaoNaMemoria,
   comACorrecao,
-  comoCorrigir,
   dizQuePapel,
   ehDestePapel,
   linhaDaCaixa,
@@ -31,20 +27,20 @@ import {
   papelQueEspera,
   perguntaDaLoja,
   tipoDito,
-  type Limpar,
   type PapelNaConversa,
 } from './mister-leitor';
 import { MisterLeitorCaixaService, type PapelDaCaixa } from './mister-leitor-caixa.service';
-import { ACOES_NO_PAPEL, FERRAMENTA_DA_FICHA, NAO_DEU_NO_PAPEL as NAO, SIGA_DO_PAPEL as SIGA, SITUACAO_DO_PAPEL, SITUACAO_DO_RECUSADO, type FerramentaDoLeitor } from './mister-leitor-ferramentas';
+import { ACOES_NO_PAPEL, FERRAMENTA_DA_FICHA, NAO_DEU_NO_PAPEL as NAO, SIGA_DO_PAPEL as SIGA, SITUACAO_DO_PAPEL, type FerramentaDoLeitor } from './mister-leitor-ferramentas';
 import { MisterLeitorService, pessoaDoLeitor, type RespostaDoPapel } from './mister-leitor.service';
+import { consumoFalado, correcaoPedida, limparTudo, nadaAchado, nomesDosPapeis, osQueRespondem, papeisGuardados, papelPedido, papelQueChegou, type FichasAchadas } from './mister-leitor-respostas';
 import { motivoDaTela } from './mister-motivo';
 import { MisterNumeroService } from './mister-numero.service';
-import { primeiroNome } from './mister.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // O QUE ESTÁ ESCRITO NOS PAPÉIS, PELA CONVERSA (leitor de documentos, fase LD3; LD-11). Atende as duas ferramentas do leitor no Mister (a
-// descrição e a regra delas em `mister-leitor-ferramentas.ts`), como a pessoa: a loja dela, os papéis que ela abre e "Ver valores em R$".
+// descrição e a regra delas em `mister-leitor-ferramentas.ts`; a forma da resposta em `mister-leitor-respostas.ts`), como a pessoa: a loja
+// dela, os papéis que ela abre e "Ver valores em R$".
 //
 //  • `ficha_do_papel` só lê: o papel que acabou de chegar (na conversa ou na caixa do presidente) e os guardados, cada campo com a página ou
 //    a cláusula. O que não está na ficha o Mister não sabe, e a resposta diz também o que ninguém leu ainda.
@@ -68,53 +64,10 @@ interface ComFala {
 type DaConversa = ComFala & { de: 'conversa'; p: PapelNaConversa; recusado: boolean };
 type AindaSemGuardar = DaConversa | (ComFala & { de: 'caixa' });
 type NaMao = AindaSemGuardar | (ComFala & { de: 'guardado' });
-type Fichas = Awaited<ReturnType<LeitorConsultaService['fichas']>>;
 
 /** Dois ou mais da caixa, e nenhum mais novo na conversa: só a pessoa sabe de qual está falando. */
 const qualDeles = (l: readonly NaMao[]): NaMao | null => (l.length && (l[0].de !== 'caixa' || l.filter((m) => m.de === 'caixa').length === 1) ? l[0] : null);
 
-const doTexto = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
-const partesDe = (v: unknown): { parte: string; valor: string }[] =>
-  (Array.isArray(v) ? v : [])
-    .slice(0, 8)
-    .filter((x) => x && typeof x === 'object')
-    .map((x: any) => ({ parte: doTexto(x.parte, 40), valor: doTexto(x.valor, 300) }));
-
-/** O que vai à IA, limpo como o cartão que vai à pessoa. */
-const limpo = (v: unknown, limpar: Limpar): unknown => {
-  if (typeof v === 'string') return limpar(v);
-  if (Array.isArray(v)) return v.map((x) => limpo(x, limpar));
-  return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, limpo(x, limpar)])) : v;
-};
-
-/** O papel que ainda não está guardado, como a IA o recebe: em que pé está, o que ele diz e o que a pessoa pode corrigir. */
-function oQueDiz({ base, p, v, motivo }: PapelDaCaixa, recusado: boolean): Record<string, unknown> {
-  const x = p ?? base;
-  const soltos = [
-    { campo: 'numero', rotulo: 'Número', texto: x.numero },
-    { campo: 'orgao', rotulo: 'Quem emitiu', texto: x.orgao },
-    { campo: 'data', rotulo: 'Vencimento', texto: x.venceEm && dataNaTela(x.venceEm) },
-  ].filter((c) => c.texto);
-  return {
-    papel: papelFalado(x.tipo),
-    loja: x.loja ?? 'ainda não se sabe',
-    ...(x.mandadoPor ? { quemMandou: primeiroNome(x.mandadoPor) } : {}),
-    situacao: motivo ?? (recusado ? SITUACAO_DO_RECUSADO : SITUACAO_DO_PAPEL[x.fase]),
-    ...(x.fase === 'preco' ? { paginas: x.paginas ?? x.aLer } : {}),
-    ...(x.fase === 'suspeito' && x.aviso ? { porque: x.aviso.linhas } : {}),
-    ...(x.fase === 'lido'
-      ? {
-          leu: x.ficha ? x.ficha.campos.map((c) => ({ campo: c.chave, rotulo: c.rotulo, texto: c.texto, onde: c.origem === 'papel' ? c.onde : 'preenchido à mão' })) : soltos,
-          semResposta: (x.ficha?.perguntas ?? []).map((q) => ({ campo: q.chave, rotulo: q.rotulo, texto: q.texto, ...(q.leituras.length ? { leituras: q.leituras.map((l) => l.texto) } : {}) })),
-          datas: v.datas.map((d) => ({ nome: d.nome, dia: dataNaTela(d.dia), conta: d.conta, ultimoDiaSeguro: d.diaSeguro ? dataNaTela(d.diaSeguro) : null })),
-          conferir: v.conferir.filter((c) => !ehPergunta(c.chave)).map((c) => ({ titulo: c.titulo, texto: c.texto, paraOAdvogado: c.advogado })),
-          ...(p ? { paraCorrigir: comoCorrigir(p) } : {}),
-        }
-      : {}),
-  };
-}
-
-const nomes = (l: readonly { papel: string; loja: string }[]): string[] => l.map((p) => `${p.papel} · ${p.loja}`);
 const naCaixa = (): LinkParaAbrir => ({ rotulo: 'Vencimentos · a caixa do presidente', url: `${enderecoDoApp()}/vencimentos?caixa=1` });
 
 @Injectable()
@@ -144,7 +97,7 @@ export class MisterLeitorConsultaService implements OnModuleInit {
   async atender(nome: FerramentaDoLeitor, e: EscopoDoMister, en: Record<string, unknown>, loja: LojaDaPergunta): Promise<ResultadoDaFerramenta> {
     if (!this.ligado()) return recusa(T.desligado);
     if (e.pinPendente) return recusa(DOCUMENTO_PEDE_PIN);
-    const papel = doTexto(en.papel, 120);
+    const papel = papelPedido(en);
     try {
       return nome === FERRAMENTA_DA_FICHA ? await this.ficha(e, papel, loja) : await this.mexer(e, en, papel, loja);
     } catch (err) {
@@ -186,7 +139,7 @@ export class MisterLeitorConsultaService implements OnModuleInit {
   }
 
   /** Os papéis guardados que a pessoa abre: pelo tipo que ela disse e, se vieram de mais ou nenhum, pelas palavras dela. */
-  private async guardados(e: EscopoDoMister, papel: string, lojaId: string | null, papelId: string | null = null): Promise<Fichas> {
+  private async guardados(e: EscopoDoMister, papel: string, lojaId: string | null, papelId: string | null = null): Promise<FichasAchadas> {
     const user = pessoaDoLeitor(e);
     const onde = lojaId ?? e.presa ?? null;
     if (papelId) return this.consulta!.fichas(user, onde, { papelId });
@@ -213,56 +166,34 @@ export class MisterLeitorConsultaService implements OnModuleInit {
       siga = SIGA.qual;
     } else if (daVez && daVez.de !== 'guardado') {
       const a = await this.aberto(e, daVez);
-      if (a) dados.papelQueChegou = oQueDiz(a, daVez.de === 'conversa' && daVez.recusado);
+      if (a) dados.papelQueChegou = papelQueChegou(a, daVez.de === 'conversa' && daVez.recusado);
       if (a?.base.fonte.de === 'caixa') abrir.push(naCaixa());
     }
     const guardado = daVez?.de === 'guardado' ? daVez.id : null;
     if (disse || guardado || !naMao.length) {
       const g = await this.guardados(e, papel, loja.atual, guardado);
       const consumo = consumoDoTipo(tipoDito(papel));
-      // Da conta de consumo, a mais nova: os outros meses vêm somados, em `consumo`.
-      const papeis = consumo ? g.papeis.slice(0, 1) : g.papeis;
-      if (!disse && !guardado) {
-        if (g.quantos) Object.assign(dados, { papeisGuardados: [...nomes(g.papeis), ...nomes(g.aindaSemLer).map((n) => `${n} (ainda sem ler)`)], quantosGuardados: g.quantos });
-        siga = SIGA.qual;
-      } else {
-        if (papeis.length) dados.papeis = papeis.map(({ papelId: _id, ...p }) => p);
-        if (g.aindaSemLer.length) dados.aindaSemLer = nomes(g.aindaSemLer);
-        if (!consumo && g.quantos > g.papeis.length + g.aindaSemLer.length) dados.quantosAchados = g.quantos;
-        const series = consumo ? await this.oConsumo(e, consumo, loja.atual) : [];
-        if (series.length) dados.consumo = series;
-        for (const p of papeis.slice(0, 2)) abrir.push({ rotulo: this.conversa.limpar(e)(`${p.papel} · ${p.loja}`).slice(0, ROTULO_DO_LINK_MAX), url: `${enderecoDoApp()}/vencimentos?papel=${p.papelId}` });
+      const daPergunta = disse || !!guardado;
+      Object.assign(dados, papeisGuardados(g, daPergunta, consumo));
+      if (!daPergunta) siga = SIGA.qual;
+      else {
+        if (consumo) Object.assign(dados, consumoFalado(await this.series(e, consumo, loja.atual)));
+        for (const p of osQueRespondem(g, consumo).slice(0, 2)) abrir.push({ rotulo: this.conversa.limpar(e)(nomesDosPapeis([p])[0]).slice(0, ROTULO_DO_LINK_MAX), url: `${enderecoDoApp()}/vencimentos?papel=${p.papelId}` });
       }
     }
-    if (!Object.keys(dados).length) return { ok: true, dados: { nada: this.nadaAchado(e, papel) } };
-    return { ok: true, dados: { ...(limpo(dados, this.conversa.limpar(e)) as Record<string, unknown>), siga }, ...(abrir.length ? { abrir } : {}) };
+    if (!Object.keys(dados).length) return { ok: true, dados: { nada: nadaAchado(e.nivel, papel) } };
+    return { ok: true, dados: { ...(limparTudo(dados, this.conversa.limpar(e)) as Record<string, unknown>), siga }, ...(abrir.length ? { abrir } : {}) };
   }
 
-  /** Ao gerente que pergunta por um papel que é só do presidente, nem sim nem não: só quem vê. */
-  private nadaAchado(e: EscopoDoMister, papel: string): string {
-    const tipo = tipoDito(papel);
-    if (e.nivel === 'presidente' || (tipo && !ehReservada(tipoDePapel(tipo)?.categoria))) return NAO.nada;
-    return tipo ? NAO.soDoPresidente : `${NAO.nada} ${NAO.soDoPresidente}`;
-  }
-
-  /** O consumo por dia: treze meses de uma loja, ou os três últimos de cada uma. */
-  private async oConsumo(e: EscopoDoMister, tipo: TipoDeConsumo, lojaId: string | null): Promise<Record<string, unknown>[]> {
-    const { series } = await this.consulta!.consumo(pessoaDoLeitor(e), lojaId ?? e.presa ?? null, { tipo });
-    return series.map((s) => ({
-      loja: s.loja,
-      conta: s.nome,
-      comparado: s.frase,
-      acimaDoNormal: s.acimaDoNormal,
-      ...(s.acimaDoNormal ? { oQueOlhar: VALE_OLHAR[tipo] } : {}),
-      porMes: s.meses.slice(series.length > 1 ? -3 : -13).map((m) => ({ mes: m.nome, dias: m.dias, consumo: m.consumoEmTexto, porDia: m.porDiaEmTexto, valorEmReais: m.valor, contraOAnoAntes: m.mudou === null ? null : `${m.mudou}%` })),
-    }));
+  private async series(e: EscopoDoMister, tipo: TipoDeConsumo, lojaId: string | null): Promise<SerieDeConsumo[]> {
+    return (await this.consulta!.consumo(pessoaDoLeitor(e), lojaId ?? e.presa ?? null, { tipo })).series;
   }
 
   // ───────────────────────────── o que a pessoa pediu sobre o papel ─────────────────────────────
 
   private async mexer(e: EscopoDoMister, en: Record<string, unknown>, papel: string, loja: LojaDaPergunta): Promise<ResultadoDaFerramenta> {
     const acao = ACOES_NO_PAPEL.find((a) => a === en.acao);
-    if (!acao) return recusa(`A acao é uma destas: ${ACOES_NO_PAPEL.join(', ')}.`);
+    if (!acao) return recusa(NAO.acao);
     const naMao = await this.naMao(e, papel, loja.atual, acao !== 'guardar' && !dizQuePapel(papel));
     const m = qualDeles(naMao);
     if (naMao.length && !m) return { ok: true, dados: { esperamNaCaixa: naMao.map((x) => this.conversa.limpar(e)(x.fala)), siga: SIGA.qual } };
@@ -273,8 +204,8 @@ export class MisterLeitorConsultaService implements OnModuleInit {
     if (acao === 'guardar') return recusa(NAO.nadaParaGuardar);
     // "Lê o contrato que está guardado": sai o preço, com o botão.
     const g = await this.guardados(e, papel, loja.atual, m?.id ?? null);
-    if (g.aindaSemLer.length > 1) return { ok: true, dados: { aindaSemLer: nomes(g.aindaSemLer).map(this.conversa.limpar(e)), siga: SIGA.qual } };
-    if (!g.aindaSemLer.length) return recusa(g.papeis.length ? NAO.jaLido : this.nadaAchado(e, papel));
+    if (g.aindaSemLer.length > 1) return { ok: true, dados: { aindaSemLer: nomesDosPapeis(g.aindaSemLer).map(this.conversa.limpar(e)), siga: SIGA.qual } };
+    if (!g.aindaSemLer.length) return recusa(g.papeis.length ? NAO.jaLido : nadaAchado(e.nivel, papel));
     const r = await this.conversa.lerOGuardado(pessoaDoLeitor(e), e, g.aindaSemLer[0].papelId);
     return r ? this.comCartao(e, r, SIGA.cartao) : recusa(NAO.naoDaParaLer);
   }
@@ -290,8 +221,8 @@ export class MisterLeitorConsultaService implements OnModuleInit {
     } else {
       const g = await this.guardados(e, papel, lojaId, m?.id ?? null);
       const todos = [...g.papeis, ...g.aindaSemLer];
-      if (!todos.length) return recusa(this.nadaAchado(e, papel));
-      if (g.quantos > 1) return { ok: true, dados: { papeisGuardados: nomes(todos).map(this.conversa.limpar(e)), quantosGuardados: g.quantos, siga: SIGA.qual } };
+      if (!todos.length) return recusa(nadaAchado(e.nivel, papel));
+      if (g.quantos > 1) return { ok: true, dados: { papeisGuardados: nomesDosPapeis(todos).map(this.conversa.limpar(e)), quantosGuardados: g.quantos, siga: SIGA.qual } };
       if (!g.papeis.length) return recusa(NAO.semLer);
       const { leitura } = await this.leitor!.detalhe(pessoaDoLeitor(e), e.presa ?? null, g.papeis[0].papelId);
       mandar = leitura?.situacao === 'lida' ? leitura.mandar : null;
@@ -311,7 +242,7 @@ export class MisterLeitorConsultaService implements OnModuleInit {
     const lojas = await this.vencimentos!.lojasDe(user, e.presa ?? null);
     const hoje = lojas.find((l) => l.id === p.lojaId)?.hoje;
     if (!hoje) return recusa(T.semAcesso);
-    const novo = comACorrecao(p, { campo: doTexto(en.campo, 60), partes: partesDe(en.partes) }, { falas: origemDe(en.__origem).falas, hoje, lojas });
+    const novo = comACorrecao(p, correcaoPedida(en), { falas: origemDe(en.__origem).falas, hoje, lojas });
     return 'erro' in novo ? recusa(novo.erro) : this.comCartao(e, await this.conversa.cartao(user, e, novo.p), SIGA.corrigido);
   }
 

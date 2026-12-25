@@ -3,14 +3,14 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { AuthUser } from '../../../auth/auth-user';
 import { somarMeses } from '../../vencimento-regras/vencimento-regras';
-import { dataNaTela, tipoDePapel } from '../vencimentos.regras';
+import { tipoDePapel } from '../vencimentos.regras';
 import { VencimentosService, erro, idOpcional, linhas, soOsCampos, sqlQuemVe, type Loja } from '../vencimentos.service';
 import { oQueVale } from './aditivo';
 import { ajustesDoLeitor } from './ajustes-do-leitor';
-import { ehPergunta } from './conferidas';
-import { MESES_DA_BASE, NOME_DO_CONSUMO, acimaDoNormal, baseDoConsumo, fraseDoConsumo } from './consumo';
-import { mudancaPorDia, type ConsumoDoMes } from './contas';
-import { mesEmTexto, quantidadeEmTexto, type CampoLido } from './ficha';
+import { MESES_DA_BASE, NOME_DO_CONSUMO, acimaDoNormal, baseDoConsumo, fraseDoConsumo, mesesDoConsumo, type MesDeConsumo } from './consumo';
+import { mudancaPorDia } from './contas';
+import type { CampoLido } from './ficha';
+import { conferirFalado, datasFaladas, lugarFalado, semRespostaFalada } from './ficha-falada';
 import { LeitorService } from './leitor.service';
 import { TIPOS_COM_FICHA, TIPOS_DE_CONSUMO, type TipoDeConsumo } from './leitor.regras';
 import { juntarAFicha, semOsAditivos } from './leitor.sql';
@@ -31,23 +31,6 @@ const MAX_MESES = 24;
 /** Um papel tem até uns 20 campos: três por vez cabem inteiros na conversa. */
 const FICHAS_POR_VEZ = 3;
 
-export interface MesDeConsumo {
-  /** "2026-12". */
-  mes: string;
-  nome: string;
-  dias: number;
-  de: string | null;
-  ate: string | null;
-  consumo: number;
-  medida: string;
-  consumoEmTexto: string;
-  porDia: number;
-  porDiaEmTexto: string;
-  valor: number | null;
-  /** Quanto por cento por dia, contra o mesmo mês do ano anterior. `null` = sem o que comparar. */
-  mudou: number | null;
-  papelId: string | null;
-}
 export interface SerieDeConsumo {
   unidadeId: string;
   loja: string;
@@ -131,7 +114,6 @@ export class LeitorConsultaService {
     for (const loja of lojas)
       for (const t of TIPOS_DE_CONSUMO) {
         const todos = lidas.filter((l) => l.unidadeId === loja.id && l.tipo === t).map((l) => ({ ...linhaDoConsumo(l), papelId: (l.papelId ?? null) as string | null }));
-        const doAnoAntes = (c: ConsumoDoMes): ConsumoDoMes | null => todos.find((x) => x.mes === somarMeses(c.mes, -MESES_DA_BASE)) ?? null;
         const naTela = todos.filter((c) => c.mes >= primeiroMes(loja));
         const ultimo = naTela[naTela.length - 1];
         if (!ultimo) continue;
@@ -144,24 +126,7 @@ export class LeitorConsultaService {
           loja: loja.nome,
           tipo: t,
           nome: NOME_DO_CONSUMO[t],
-          meses: naTela.map((c) => {
-            const porDia = Math.round((c.consumo / c.dias) * 10) / 10;
-            return {
-              mes: c.mes.slice(0, 7),
-              nome: mesEmTexto(c.mes),
-              dias: c.dias,
-              de: c.de,
-              ate: c.ate,
-              consumo: c.consumo,
-              medida: c.medida,
-              consumoEmTexto: quantidadeEmTexto(c.consumo, c.medida),
-              porDia,
-              porDiaEmTexto: quantidadeEmTexto(porDia, c.medida),
-              valor: verValores ? c.valor : null,
-              mudou: mudancaPorDia(c, doAnoAntes(c)),
-              papelId: c.papelId,
-            };
-          }),
+          meses: mesesDoConsumo(naTela, todos, verValores),
           frase: fraseDoConsumo(ultimo, antes, mudou, venda),
           acimaDoNormal: acimaDoNormal(mudou, consumoAcima),
         });
@@ -220,7 +185,8 @@ export class LeitorConsultaService {
       const onde = (c: CampoLido): string | null => {
         const aditivo = vale.de.get(c.chave)?.nome;
         if (c.origem !== 'papel') return aditivo ? `Preenchido pela loja em "${aditivo}"` : 'Preenchido pela loja';
-        return aditivo ? (c.onde ? `${c.onde} de "${aditivo}"` : `Em "${aditivo}"`) : c.onde;
+        const lugar = lugarFalado(c);
+        return aditivo ? (lugar ? `${lugar} de "${aditivo}"` : `Em "${aditivo}"`) : lugar;
       };
       const aditivos = i ? [] : conjunto.slice(1);
       const { encerrado } = conjunto[i];
@@ -232,15 +198,13 @@ export class LeitorConsultaService {
         ...(i ? { aditivoDe: conjunto[0].nome } : {}),
         ...(encerrado ? { jaResolvido: encerrado.frase } : {}),
         leu: vale.campos.map((c) => ({ rotulo: c.rotulo, texto: c.texto, onde: onde(c) })),
-        semResposta: vale.perguntas.map((p) => ({ rotulo: p.rotulo, texto: p.texto })),
-        datas: vale.datas.map((x) => ({ nome: x.nome, dia: dataNaTela(x.dia), conta: x.conta, ultimoDiaSeguro: x.diaSeguro ? dataNaTela(x.diaSeguro) : null })),
+        semResposta: semRespostaFalada(vale.perguntas),
+        datas: datasFaladas(vale.datas),
         ...(aditivos.length
           ? { aditivos: aditivos.map((a) => ({ papel: a.nome, mudou: (vale.mudou.get(a.id) ?? []).map((m) => ({ rotulo: m.rotulo, antes: m.antes, agora: m.texto })) })) }
           : {}),
-        // O que alguém já conferiu não volta como pendência, e a pergunta sem resposta já está em `semResposta`.
-        conferir: (await this.leitor.linhasDaGavetaDe(user, loja, l.tipo, conjunto, i, ajustes))
-          .filter(({ linha, quem }) => !quem && !ehPergunta(linha.chave))
-          .map(({ linha }) => ({ titulo: linha.titulo, texto: linha.texto, paraOAdvogado: linha.advogado })),
+        // O que alguém já conferiu não volta como pendência.
+        conferir: conferirFalado((await this.leitor.linhasDaGavetaDe(user, loja, l.tipo, conjunto, i, ajustes)).filter(({ quem }) => !quem).map(({ linha }) => linha)),
       });
     }
     return {

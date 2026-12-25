@@ -1,6 +1,6 @@
 import { somarMeses } from '../../vencimento-regras/vencimento-regras';
-import type { ConsumoDoMes } from './contas';
-import { mesEmTexto } from './ficha';
+import { mudancaPorDia, type ConsumoDoMes } from './contas';
+import { mesEmTexto, quantidadeEmTexto } from './ficha';
 import type { TipoDeConsumo } from './leitor.regras';
 
 // LEITOR DE DOCUMENTOS (LD4) — O CONSUMO CONTRA O NORMAL DA LOJA (LD-8). O normal é o mesmo mês do ano passado; sem ele, a média por
@@ -48,6 +48,49 @@ export function baseDoConsumo(agora: ConsumoDoMes, guardados: readonly ConsumoDo
     valor: null,
     media: perto.length,
   };
+}
+
+/** Um mês, como a tela e a conversa mostram. */
+export interface MesDeConsumo {
+  /** "2026-12". */
+  mes: string;
+  nome: string;
+  dias: number;
+  de: string | null;
+  ate: string | null;
+  consumo: number;
+  medida: string;
+  consumoEmTexto: string;
+  porDia: number;
+  porDiaEmTexto: string;
+  valor: number | null;
+  /** Quanto por cento por dia, contra o mesmo mês do ano anterior. `null` = sem o que comparar. */
+  mudou: number | null;
+  papelId: string | null;
+}
+/** Os meses que se mostram, cada um contra o mesmo mês do ano anterior, entre todos os guardados desta conta. */
+export function mesesDoConsumo(mostrar: readonly (ConsumoDoMes & { papelId: string | null })[], todos: readonly ConsumoDoMes[], verValores: boolean): MesDeConsumo[] {
+  return mostrar.map((c) => {
+    const porDia = Math.round((c.consumo / c.dias) * 10) / 10;
+    return {
+      mes: c.mes.slice(0, 7),
+      nome: mesEmTexto(c.mes),
+      dias: c.dias,
+      de: c.de,
+      ate: c.ate,
+      consumo: c.consumo,
+      medida: c.medida,
+      consumoEmTexto: quantidadeEmTexto(c.consumo, c.medida),
+      porDia,
+      porDiaEmTexto: quantidadeEmTexto(porDia, c.medida),
+      valor: verValores ? c.valor : null,
+      mudou: mudancaPorDia(
+        c,
+        todos.find((x) => x.mes === somarMeses(c.mes, -MESES_DA_BASE)),
+      ),
+      papelId: c.papelId,
+    };
+  });
 }
 
 /** Passou do ajuste "Consumo fora do normal" ("quando subir mais de 15%")? */

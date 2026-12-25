@@ -17,7 +17,6 @@ import { VencimentosService, type ArquivoEnviado, type Loja } from '../venciment
 import { enderecoDoApp } from './link-de-conferencia';
 import { TEXTOS_DAS_ACOES } from './mister-acoes';
 import { PRAZO_DO_PAPEL_LIDO_MIN } from './mister-acoes-vencimentos';
-import { semLinksNoTexto, semValoresNoTexto } from './mister-agente.regras';
 import { MisterEntradaService, type QuemMandou, type QuemTocou } from './mister-entrada.service';
 import { MisterFerramentasService, type EscopoDoMister } from './mister-ferramentas.service';
 import {
@@ -55,6 +54,7 @@ import {
   type ToqueNoPapel,
   type VisaoDoPapel,
 } from './mister-leitor';
+import { limparPara } from './mister-leitor-respostas';
 import type { OQueViu } from './mister-midia.regras';
 import { motivoDaTela } from './mister-motivo';
 import { MisterNumeroService } from './mister-numero.service';
@@ -427,7 +427,7 @@ export class MisterLeitorService implements OnModuleInit {
    * valores em R$" ou com o PIN da conversa vencido, sem o dinheiro.
    */
   limpar(e: EscopoDoMister): Limpar {
-    return (texto) => (e.verValores ? semLinksNoTexto(texto) : semValoresNoTexto(semLinksNoTexto(texto)));
+    return limparPara(e.verValores);
   }
 
   /** A foto que chegou logo antes, ainda à espera, e que pode ser outra página deste papel. */

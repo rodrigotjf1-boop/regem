@@ -84,6 +84,7 @@ export const SIGA_DO_PAPEL = {
 } as const;
 /** O que a ferramenta diz à IA quando não há o que trazer ou o que mudar. */
 export const NAO_DEU_NO_PAPEL = {
+  acao: `A acao é uma destas: ${ACOES_NO_PAPEL.join(', ')}.`,
   nada: 'Não há papel com esse nome entre os que esta pessoa abre. Diga isso. O papel que ainda não está no Regem chega pela foto ou pelo PDF, aqui na conversa. Se ela só quer saber quando um papel vence: vencimentos_e_versoes.',
   soDoPresidente: 'Contrato, seguro, auto de infração e convenção: quem vê é o presidente.',
   semLer: 'Este papel ainda não foi lido. Diga isso e ofereça ler: mexer_no_papel com acao ler.',
