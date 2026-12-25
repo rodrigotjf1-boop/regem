@@ -81,10 +81,37 @@ const PEDIDO_NA_BUSCA = (numero) => `(() => {
 })()`;
 
 /**
+ * (0.8.1 — 24/12) A CAIXA da 99 por cima da página inteira (`.pb-message-box__wrapper`, `.pb-dialog__wrapper`). Uma delas
+ * aberta calava a ponte a noite toda: de 01 a 23/12/2026 foram dez noites sem nenhum aviso pela 99, por uma caixa de aviso ou
+ * pela pesquisa de opinião da versão nova (`new-version-feedback-dialog`). O programa fecha sozinho só o que não decide nada:
+ *   • a pesquisa de opinião, pelo X (ou pelo botão neutro dela) — nunca a responde;
+ *   • a caixa sem nenhum campo e com UM botão só, de rótulo neutro ("Entendi", "OK"…), ou só com o X.
+ * Com escolha ("Recusar" / "Aceitar"), com campo ou com um botão que pode mudar a loja ("Abrir a loja"), ela fica como está:
+ * quem resolve é uma pessoa, e o motivo da falha leva o título e os botões dela (sem dígitos; nunca o texto do meio).
+ */
+const CAIXA_DA_99 = `(topo) => {
+  const caixa = topo && topo.closest ? topo.closest('.pb-message-box__wrapper, .pb-dialog__wrapper') : null;
+  if (!caixa) return null;
+  const classes = (el) => String((el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className) || '');
+  const rotulo = (el) => ((el.innerText || '').trim() || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+  const neutro = (el) => /^(ok|okay|entendi|entendido|certo|fechar|close|got it|agora não|depois|mais tarde|lembrar depois|dispensar|pular|ignorar)[.!]?$/i.test(rotulo(el));
+  const ehX = (el) => /headerbtn|closebtn|__close|icon-close/i.test(classes(el)) || /^(x|×|close|fechar)$/i.test(el.getAttribute('aria-label') || '');
+  const x = [...caixa.querySelectorAll('button, [role=button], i, svg, span, div')].filter(vis).find(ehX) || null;
+  const botoes = [...caixa.querySelectorAll('button, [role=button]')].filter((b) => vis(b) && !ehX(b));
+  const campos = [...caixa.querySelectorAll('input, textarea, select')].filter(vis);
+  const pesquisa = caixa.classList.contains('new-version-feedback-dialog');
+  const sai = pesquisa ? x || botoes.find(neutro) || null : campos.length ? null : botoes.length === 0 ? x : botoes.length === 1 && neutro(botoes[0]) ? botoes[0] : null;
+  const curto = (t, n) => String(t || '').replace(/\\d/g, '0').slice(0, n);
+  const titulo = [...caixa.querySelectorAll('[class*="__title"]')].filter(vis).map(rotulo).find(Boolean) || '';
+  return { sai, titulo: curto(titulo, 50), botoes: botoes.slice(0, 4).map((b) => curto(rotulo(b), 20) || '(sem rótulo)') };
+}`;
+
+/**
  * Onde clicar no balão do chat do resumo (o centro, conferido pelo que está pintado ali). Fora da vista: rola até ele.
  * Uma NOTIFICAÇÃO da própria 99 na frente (`.pb-notification` — a "verifique sua conexão de internet" fica fixa no canto
  * de cima, por cima do resumo: era ela que travava o envio pela 99, 06–09/11) é só aviso: fecha no X dela e confere de
- * novo. Qualquer outra coisa na frente: não clica, e o motivo diz QUAL peça (só a tag e as classes, nunca texto).
+ * novo. A CAIXA por cima de tudo segue a regra de `CAIXA_DA_99`. Qualquer outra coisa na frente: não clica, e o motivo diz
+ * QUAL peça (só a tag e as classes, nunca texto).
  */
 const BALAO = (numero) => `(() => {
   ${VIS}
@@ -99,7 +126,15 @@ const BALAO = (numero) => `(() => {
     const aviso = topo && topo.closest ? topo.closest('.pb-notification') : null;
     const fechar = aviso ? aviso.querySelector('.pb-notification__closeBtn') : null;
     if (fechar) { fechar.click(); return { ok: false, fechouAviso: true, motivo: 'fechei uma notificação da 99 que estava na frente do botão do chat' }; }
+    const caixa = (${CAIXA_DA_99})(topo);
+    if (caixa && caixa.sai) {
+      const s = caixa.sai;
+      if (typeof s.click === 'function') s.click();
+      else s.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      return { ok: false, fechouAviso: true, motivo: 'fechei uma caixa da 99 que estava na frente do botão do chat ("' + caixa.titulo + '")' };
+    }
     const peca = topo ? (topo.tagName.toLowerCase() + '.' + String(topo.className || '').split(/\\s+/).filter(Boolean).slice(0, 3).join('.')).slice(0, 80) : 'nada';
+    if (caixa) return { ok: false, caixa: true, motivo: 'há uma caixa da 99 aberta na frente do botão do chat: "' + caixa.titulo + '" [' + caixa.botoes.join(' | ') + ']' };
     return { ok: false, motivo: 'há algo na frente do botão do chat (' + peca + ')' };
   }
   return { ok: true, x: c.x, y: c.y };
@@ -252,6 +287,7 @@ async function abrirConversa(ctx, { numero }, { buscaMs = BUSCA_MS, gavetaMs = G
     const balao = await ate(
       async () => {
         const b = await pagina.executeJavaScript(BALAO(numero));
+        if (b && b.fechouAviso) etapas.push(`• ${b.motivo}`);
         if (b && b.rolou) {
           await esperar(400);
           return pagina.executeJavaScript(BALAO(numero));

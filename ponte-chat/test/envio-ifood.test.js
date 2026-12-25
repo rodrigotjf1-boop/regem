@@ -67,7 +67,7 @@ function gestorDeMentira({ topo = '3118', canal = CANAL(PEDIDO), cartoes = 1, bo
       }
       if (s === R.APERTAR_ENVIAR) return (rodados.push('ENVIAR'), true);
       if (s === R.FECHAR_CONVERSA('3118')) return (rodados.push('FECHAR_CONVERSA'), { ok: true });
-      if (s === R.FECHAR_RESUMO) return (rodados.push('FECHAR_RESUMO'), { ok: true });
+      if (s === R.FECHAR_RESUMO('3118')) return (rodados.push('FECHAR_RESUMO'), { ok: true });
       throw new Error('roteiro desconhecido');
     },
   };
@@ -304,10 +304,10 @@ test('05/11: o resumo deste pedido não aparece → para antes de clicar no chat
 });
 
 test('05/11: os "X" do Gestor de hoje — o do resumo é "Fechar detalhes"; o da conversa, o ícone close-icon sem rótulo', () => {
-  assert.match(R.FECHAR_RESUMO, /\^\(fechar\|close\|fechar detalhes\)\$/);
+  assert.match(R.FECHAR_RESUMO('3118'), /\^\(fechar\|close\|fechar detalhes\)\$/);
   assert.match(R.FECHAR_CONVERSA('3118'), /\[data-testid="close-icon"\]/);
   // "fechar" solto continua fora (no Gestor há "Fechar a loja" e "Fechar pedido")
-  assert.ok(!/fechar pedido|fechar a loja/i.test(R.FECHAR_RESUMO + R.FECHAR_CONVERSA('3118')));
+  assert.ok(!/fechar pedido|fechar a loja/i.test(R.FECHAR_RESUMO('3118') + R.FECHAR_CONVERSA('3118')));
 });
 
 test('os roteiros da página compilam — também com aspas, barra e quebra de linha no texto', () => {
@@ -317,4 +317,12 @@ test('os roteiros da página compilam — também com aspas, barra e quebra de l
     assert.doesNotThrow(() => new Function(`return ${s};`), nome);
   }
   assert.equal(textoDoRoteiro(R.ESCREVER_NO_CAMPO(textoDificil), 'definir.call(c[0], '), textoDificil);
+});
+
+test('0.8.1: o diário diz se fechou, se não havia o que fechar ou se não conseguiu — "nada" nunca passa por "fechou"', () => {
+  const { comoVoltou } = require('../src/envio-ifood');
+  assert.equal(comoVoltou({ ok: true }), 'fechou');
+  assert.equal(comoVoltou({ ok: true, nada: true }), 'nada');
+  assert.equal(comoVoltou({ ok: false, motivo: 'x' }), 'não');
+  assert.equal(comoVoltou(null), 'não');
 });

@@ -20,6 +20,7 @@ class Diagnostico {
     this.maxBytes = maxBytes;
     this.gravar = gravar;
     this.ultimos = []; // os últimos registros (o teste lê daqui)
+    this.paradas = new Set(); // as telas em que o envio parou e já foram anotadas (desde que o programa abriu)
   }
 
   marca(v) {
@@ -129,6 +130,24 @@ class Diagnostico {
     if (cancelada) linha.cancelada = true;
     if (bloqueio) linha.bloqueio = String(bloqueio).slice(0, 60);
     this.anotar(linha);
+  }
+
+  /**
+   * O envio que parou antes de apertar (0.8.1): a etapa e a forma da tela (só a estrutura), UMA vez por tela — a mesma tela
+   * desconhecida volta a cada mensagem, a noite inteira. De 09 a 24/12/2026 o Gestor novo recusou 552 mensagens e o diário
+   * só dizia "resumo": ninguém tinha como ver em que tela o programa estava. Tela ocupada e envio já apertado não entram.
+   */
+  anotarParada(canal, r) {
+    if (!r || r.ok !== false || r.adiar || r.apertou) return false;
+    const etapa = String((r.etapas || []).at(-1) || '').replace(/\d/g, '0').slice(0, 300);
+    const codigo = r.codigo || null;
+    const detalhes = r.detalhes || null;
+    const tela = JSON.stringify([canal, codigo, etapa, detalhes]);
+    if (this.paradas.has(tela)) return false;
+    if (this.paradas.size >= 200) this.paradas.clear();
+    this.paradas.add(tela);
+    this.anotar({ ev: 'envio_parou', canal, codigo, etapa, detalhes });
+    return true;
   }
 
   anotar(obj) {

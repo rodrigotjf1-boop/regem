@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Gestor de mentira (testes da ponte)</title>
+<!--
+  O GESTOR DE MENTIRA dos testes da ponte: as peças que os roteiros procuram, com a mesma estrutura, os mesmos rótulos e os
+  mesmos comportamentos do Gestor de verdade. Nomes, números e textos são inventados.
+    ?tela=antiga  a tela do pedido até 08/12/2026: `.OrderDetails__content > header`, o botão do chat SEM rótulo dentro de um
+                  balão, "Fechar detalhes"
+    ?tela=nova    a tela do pedido desde 09/12/2026 (lida no diagnóstico da loja-piloto): o cabeçalho com o número num
+                  "headerOrderCodePill", o botão do chat com o rótulo "Enviar mensagem" — o MESMO rótulo do enviar da
+                  conversa, e antes dele na página — ou "Você tem N mensagens não lidas", e o "Fechar"
+  Chaves: naolidas=N · cedo=ms (o clique no chat antes disso se perde) · lenta=ms (a conversa demora a abrir) · semchat ·
+  semx (a conversa sem o X) · outro (o aviso de outro pedido na tela) · sufixo (o fim das classes, que muda a cada versão
+  do Gestor) · classesnovas (os nomes das classes do cabeçalho trocados por inteiro) · rascunho=texto.
+-->
+<style>
+  body { font: 14px sans-serif; margin: 0; }
+  .topo, .quadro, .resumo, .App { padding: 8px; }
+  .quadro { display: flex; gap: 8px; }
+  .kanban-column { width: 260px; min-height: 60px; background: #eee; }
+  .kanban-column button { display: block; width: 100%; margin: 4px 0; }
+  [data-testid="close-icon"] { display: inline-block; width: 16px; height: 16px; background: #999; }
+  .bolinha { display: inline-block; width: 20px; height: 20px; background: #ccc; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const nova = q.get('tela') !== 'antiga';
+  const naoLidas = Number(q.get('naolidas') || 0);
+  const cedo = Number(q.get('cedo') || 0);
+  const lenta = Number(q.get('lenta') || 60);
+  const s = q.get('sufixo') || 'a1B2c3';
+  const trocadas = q.has('classesnovas');
+  const root = document.getElementById('root');
+  // o que o teste confere no fim: o que saiu, os cliques em cada peça, os fechar
+  window.__prova = { enviadas: [], cliquesNoChat: 0, cliquesNoTopo: 0, fechouResumo: 0, fechouConversa: 0, outros: [] };
+  const PEDIDOS = { 3118: 'Cliente Exemplo', 4052: 'Pessoa Teste', 7426: 'Fulana Modelo' };
+
+  const el = (tag, classe, filhos = [], atributos = {}) => {
+    const e = document.createElement(tag);
+    if (classe) e.className = classe;
+    for (const [k, v] of Object.entries(atributos)) e.setAttribute(k, v);
+    for (const f of [].concat(filhos)) e.append(f);
+    return e;
+  };
+  const balao = (dentro) => el('div', '_tooltip-wrapper_pek5h_1', el('div', '_tooltip-reference_18cl9_1', dentro));
+  const acao = (rotulo, texto = '') => el('button', '_action-button_1moao_1 _sm_1moao_207', texto, { 'data-testid': 'action-button', 'aria-label': rotulo, title: rotulo });
+  const rotuloNaoLidas = (vazio) => (naoLidas ? `Você tem ${naoLidas} ${naoLidas === 1 ? 'mensagem não lida' : 'mensagens não lidas'}` : vazio);
+
+  // ---- o topo da página: "Conversas com clientes" também vira "Você tem N mensagens não lidas" ----
+  const conversas = acao(rotuloNaoLidas('Conversas com clientes'), naoLidas ? String(naoLidas) : '');
+  conversas.addEventListener('click', () => window.__prova.cliquesNoTopo++);
+  root.append(el('div', 'topo _header_1cj2n_1', [balao(conversas), 'Loja Modelo ']));
+  const fecharLoja = el('button', '', 'Fechar a loja');
+  fecharLoja.addEventListener('click', () => window.__prova.outros.push('fechar a loja'));
+  root.append(fecharLoja);
+
+  // ---- o quadro "Pedidos" ----
+  const quadro = el('div', 'quadro');
+  root.append(quadro);
+  const coluna = el('div', `sc-${s} kanban-column`);
+  for (const [numero, nome] of Object.entries(PEDIDOS)) {
+    const cartao = el('button', `sc-jrb${s}`, [el('span', '', numero), ` ${nome} · entregar às 21h40`]);
+    cartao.addEventListener('click', () => abrirResumo(numero));
+    coluna.append(cartao);
+  }
+  quadro.append(coluna, el('div', `sc-${s} kanban-column`));
+
+  // ---- o resumo do pedido ----
+  let resumo = null;
+  function abrirResumo(numero) {
+    if (resumo) resumo.remove();
+    const nascido = Date.now();
+    const abrirChat = () => {
+      window.__prova.cliquesNoChat++;
+      if (Date.now() - nascido < cedo) return; // o clique cedo demais se perde
+      setTimeout(() => abrirConversa(numero), lenta);
+    };
+    const fecharResumo = () => {
+      window.__prova.fechouResumo++;
+      resumo.remove();
+      resumo = null;
+    };
+    const fecharPedido = el('button', '', 'Fechar pedido');
+    fecharPedido.addEventListener('click', () => window.__prova.outros.push('fechar pedido'));
+    if (nova) {
+      const c = (nome) => (trocadas ? `xz-${s}` : `${nome}-${s}`);
+      const esquerda = el('div', c('headerActionsLeft'));
+      if (!q.has('semchat')) {
+        const chat = acao(rotuloNaoLidas('Enviar mensagem'), naoLidas ? String(naoLidas) : '');
+        chat.addEventListener('click', abrirChat);
+        esquerda.append(balao(chat));
+      }
+      const imprimir = acao('Imprimir');
+      imprimir.addEventListener('click', () => window.__prova.outros.push('imprimir'));
+      const fechar = acao('Fechar');
+      fechar.addEventListener('click', fecharResumo);
+      resumo = el('div', 'resumo', [
+        el('div', c('header'), el('div', c('header'), [
+          el('div', c('headerLeftContent'), el('div', c('headerOrderCodePill'), balao(el('div', '_flex_gsar4_1', numero)))),
+          el('div', c('headerActions'), [esquerda, balao(imprimir), balao(fechar)]),
+        ])),
+        el('div', '', [`Pedido de ${PEDIDOS[numero]}`, fecharPedido]),
+      ]);
+    } else {
+      // o botão do chat da tela antiga não tinha rótulo: um [role=button] num balão
+      const chat = el('div', `sc-${s}`, el('span', 'bolinha'), { role: 'button', tabindex: '0' });
+      chat.addEventListener('click', abrirChat);
+      const fechar = el('button', `sc-ew${s}`, 'x', { 'aria-label': 'Fechar detalhes' });
+      fechar.addEventListener('click', fecharResumo);
+      const cab = el('header', `sc-dg${s}`, [`Pedido #${numero} `, el('div', `TooltipWrapper-${s}`, q.has('semchat') ? [] : chat), fechar]);
+      resumo = el('div', 'resumo OrderDetails__wrapper', el('div', 'OrderDetails__content', [cab, fecharPedido]));
+    }
+    // a peça da página onde o resumo mora vem ANTES da conversa (é o que faz o 1º "Enviar mensagem" da página ser o dele)
+    setTimeout(() => quadro.after(resumo), 120);
+  }
+
+  // ---- a conversa (a mesma nas duas telas) ----
+  let conversa = null;
+  function abrirConversa(numero) {
+    if (conversa) conversa.remove();
+    const campo = el('textarea', `sc-jf${s}`, q.get('rascunho') || '', { 'aria-label': 'Campo de mensagem', placeholder: 'Digite sua mensagem' });
+    const anexar = el('button', `sc-an${s}`, el('span', 'bolinha'));
+    const enviar = el('button', `sc-ci${s}`, el('span', 'bolinha'), { 'aria-label': 'Enviar mensagem' });
+    const ligar = () => (enviar.disabled = campo.value.trim() === '');
+    ligar();
+    campo.addEventListener('input', ligar);
+    enviar.addEventListener('click', () => {
+      window.__prova.enviadas.push({ numero, texto: campo.value });
+      campo.value = '';
+      ligar();
+    });
+    const topo = el('div', `Flex-${s}`, [el('h1', '', el('div', '', el('button', '', el('span', '', `#${numero} ${PEDIDOS[numero]}`))))]);
+    if (!q.has('semx')) {
+      // um desenho (SVG), sem rótulo: não tem `click()`, e o roteiro tem de saber clicar nele
+      const x = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      x.setAttribute('data-testid', 'close-icon');
+      x.addEventListener('click', () => {
+        window.__prova.fechouConversa++;
+        conversa.remove();
+        conversa = null;
+      });
+      topo.append(x);
+    }
+    const painel = el('div', `Flex-${s}`, [
+      topo,
+      el('div', '', [el('button', '', 'Pedido saiu para entrega'), el('button', '', 'Pedido vai demorar mais')]),
+      el('div', `Flex-${s}`, [el('div', '', [campo, anexar]), el('div', '', enviar)]),
+    ]);
+    conversa = el('div', 'App', el('div', 'App__content', el('div', 'sendbird-channel-list undefined', painel)));
+    root.append(conversa);
+    window.__prova.canal = `sendbird_gc_cm_${numero.toString().padStart(8, '0')}-1111-4222-8333-444444444444_0`;
+    window.__prova.canalEm = Date.now();
+  }
+
+  // o aviso de OUTRO pedido por cima da página (o "nova mensagem de #7426")
+  if (q.has('outro')) root.append(el('div', 'aviso', el('h3', '', 'Mensagem do #7426 Fulana Modelo')));
+})();
+</script>
+</body>
+</html>
