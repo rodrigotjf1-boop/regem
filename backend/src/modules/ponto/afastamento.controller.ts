@@ -30,6 +30,12 @@ export class AfastamentoController {
     return this.afastamentos.listar(user, atual, consulta);
   }
 
+  // Quem a tela oferece em "Quem", pela mesma régua da prévia e da gravação.
+  @Get('pessoas')
+  pessoas(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null) {
+    return this.afastamentos.pessoas(user, atual);
+  }
+
   // O que vai acontecer, sem gravar: as datas, a soma dos 60 dias e os dias da escala que saem abonados.
   @Get('previa')
   previa(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Query() consulta: any) {

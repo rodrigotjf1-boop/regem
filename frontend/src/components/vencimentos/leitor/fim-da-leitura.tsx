@@ -35,7 +35,7 @@ export function PapelDeSaude({ guardado, aoAnotarExame }: { guardado: boolean; a
           : 'Papel de saúde não fica no Regem: a leitura parou aí e a foto não foi guardada. Anote só os dias.'}
       </Faixa>
       <div className="flex flex-wrap gap-2">
-        {podePerm('ponto_gerencial') && (
+        {podePerm('ponto_gerencial') && podePerm('ponto', 'editar') && (
           <Link href="/pessoas?afastamento=1" className={buttonVariants({ variant: 'outline' })}>
             Anotar um afastamento
           </Link>

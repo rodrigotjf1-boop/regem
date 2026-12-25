@@ -147,7 +147,7 @@ describe('ponto/afastamentos e ponto/ajuste — as rotas de verdade', () => {
       expect((await chamar('GET', 'afastamentos', null)).status).toBe(401);
       for (const cat of ['execucao', 'supervisao']) {
         const quem = token(cat, { ponto_gerencial: true, ponto: { ver: true, criar: true, editar: true, excluir: true } });
-        for (const [metodo, caminho, corpo] of [['GET', 'afastamentos'], ['GET', daPrevia()], ['POST', 'afastamentos', pedido()]] as const) {
+        for (const [metodo, caminho, corpo] of [['GET', 'afastamentos'], ['GET', 'afastamentos/pessoas'], ['GET', daPrevia()], ['POST', 'afastamentos', pedido()]] as const) {
           expect([cat, caminho, (await chamar(metodo, caminho, quem, corpo)).status]).toEqual([cat, caminho, 403]);
         }
       }
@@ -157,6 +157,7 @@ describe('ponto/afastamentos e ponto/ajuste — as rotas de verdade', () => {
     it('o presidente e o gerente passam: chegam à pessoa que o banco não achou', async () => {
       for (const quem of [token('presidente'), token('gerente')]) {
         expect(await chamar('GET', 'afastamentos', quem)).toMatchObject({ status: 200, corpo: { quantos: 0, itens: [] } });
+        expect(await chamar('GET', 'afastamentos/pessoas', quem)).toEqual({ status: 200, corpo: { pessoas: [] } });
         for (const r of [await chamar('GET', daPrevia(), quem), await chamar('POST', 'afastamentos', quem, pedido())]) {
           expect(r).toMatchObject({ status: 404, corpo: { code: 'AFASTAMENTO_SEM_PESSOA', message: 'Não achei essa pessoa nesta loja.' } });
         }
@@ -167,6 +168,7 @@ describe('ponto/afastamentos e ponto/ajuste — as rotas de verdade', () => {
     it('o gerente sem "Gerenciamento de ponto" não vê; sem "editar" no ponto, não anota', async () => {
       const semArea = token('gerente', { ponto_gerencial: false });
       expect((await chamar('GET', 'afastamentos', semArea)).status).toBe(403);
+      expect((await chamar('GET', 'afastamentos/pessoas', semArea)).status).toBe(403);
       expect((await chamar('GET', daPrevia(), semArea)).status).toBe(403);
       const soVe = token('gerente', { ponto: { ver: true, criar: false, editar: false, excluir: false } });
       expect((await chamar('GET', 'afastamentos', soVe)).status).toBe(200);
@@ -176,7 +178,7 @@ describe('ponto/afastamentos e ponto/ajuste — as rotas de verdade', () => {
     it('o técnico da DMS: só com o acesso total que o presidente liberou', async () => {
       acessoTotal = false;
       const minimo = tokenDoSuporte();
-      for (const r of [await chamar('GET', 'afastamentos', minimo), await chamar('GET', daPrevia(), minimo), await chamar('POST', 'afastamentos', minimo, pedido())]) {
+      for (const r of [await chamar('GET', 'afastamentos', minimo), await chamar('GET', 'afastamentos/pessoas', minimo), await chamar('GET', daPrevia(), minimo), await chamar('POST', 'afastamentos', minimo, pedido())]) {
         expect(r.status).toBe(403);
         expect(r.corpo.message).toContain('Só o presidente e a gerência da loja veem os afastamentos.');
       }

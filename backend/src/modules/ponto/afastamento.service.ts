@@ -8,7 +8,7 @@ import { idDoAutor, nomeDoAutor } from '../../common/autor-da-acao';
 import { hojeISO, somarDias } from '../../common/data';
 import { sqlUnidadeOuRede } from '../../common/filtro-unidade';
 import { pontoNaLoja } from '../../common/ponto-na-secullum';
-import { CODIGO_PRESTADOR_FORA_DO_PONTO, ehPrestador, MSG_PRESTADOR_FORA_DO_PONTO } from '../../common/prestador';
+import { CODIGO_PRESTADOR_FORA_DO_PONTO, ehPrestador, MSG_PRESTADOR_FORA_DO_PONTO, VINCULO_PRESTADOR } from '../../common/prestador';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { PontoService } from './ponto.service';
@@ -132,6 +132,22 @@ export class AfastamentoService {
         detalhe: { colaboradorId: p.colaboradorId, primeiroDia: p.primeiroDia, dias: p.dias, abonados: feito.abonados },
       } as any);
     return { ...feito.tela, id: feito.id, jaAnotado: feito.jaAnotado, abonados: feito.abonados, aviso: avisoDeAnotado(p, feito.abonados, feito.jaAnotado) };
+  }
+
+  /** Quem a tela oferece em "Quem": as pessoas da loja em uso ou sem loja que ainda trabalham nela, menos o MEI prestador. */
+  async pessoas(user: AuthUser, atual: string | null) {
+    this.exigirDaLoja(user);
+    const r = linhas(
+      await this.db.execute(sql`
+        select c.id::text as id, c.nome, f.nome as funcao, u.nome as loja
+          from colaborador c
+          left join funcao f on f.id = c.funcao_id and f.tenant_id = c.tenant_id
+          left join unidade u on u.id = c.unidade_id and u.tenant_id = c.tenant_id
+         where c.tenant_id = ${user.tenantId}::uuid and c.deleted_at is null and c.desligado_em is null
+           and c.vinculo::text is distinct from ${VINCULO_PRESTADOR} ${this.daLoja(atual)}
+         order by c.nome, c.id`),
+    );
+    return { pessoas: r.map((l) => ({ id: l.id as string, nome: l.nome as string, funcao: (l.funcao ?? null) as string | null, loja: (l.loja ?? null) as string | null })) };
   }
 
   /** Os afastamentos anotados da loja em uso (o presidente em "Todas": da empresa), do mais novo ao mais antigo. */

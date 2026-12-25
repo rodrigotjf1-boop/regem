@@ -830,6 +830,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/vencimentos/leitor/papeis/{id}/encerrar', marca: 'tela', frase: 'vencimentos: anotar que a defesa de um auto de infração foi entregue ou que a multa foi paga' },
   { rota: 'POST /api/v1/vencimentos/leitor/papeis/{id}/reabrir', marca: 'tela', frase: 'vencimentos: desfazer a defesa entregue ou a multa paga de um auto de infração' },
   { rota: 'GET /api/v1/ponto/afastamentos', marca: 'le', frase: 'ponto: os afastamentos anotados, com o primeiro dia, quantos dias e quando a pessoa volta', pessoal: true },
+  { rota: 'GET /api/v1/ponto/afastamentos/pessoas', marca: 'le', frase: 'ponto: de quem dá para anotar um afastamento na loja (o nome e a função)', pessoal: true },
   { rota: 'GET /api/v1/ponto/afastamentos/previa', marca: 'le', frase: 'ponto: o que acontece ao anotar um afastamento (a volta, a soma dos últimos 60 dias e os dias escalados que saem abonados)', pessoal: true },
   { rota: 'POST /api/v1/ponto/afastamentos', marca: 'tela', frase: 'ponto: anotar um afastamento (quem, o primeiro dia e quantos dias) e abonar os dias escalados' },
   { rota: 'GET /api/v1/vigia/erros', marca: 'interna', frase: 'vigia de codigo: os erros abertos da telemetria, sem dado de loja (chave do vigia)' },

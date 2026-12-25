@@ -2174,6 +2174,29 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       expect(await de.afastamento.anotar(dono, null, pedido(daNorte, '2026-12-22', 2))).toMatchObject({ nome: 'Davi da Norte' });
     });
 
+    it('em "Quem", só quem a gravação aceita: a loja em uso ou sem loja, sem o prestador, sem quem saiu e sem outra empresa', async () => {
+      const semLoja = await pessoa(T, 'Fábio Sem Loja', null);
+      const saiu = await pessoa(T, 'Gil Que Saiu', lojaA);
+      const excluida = await pessoa(T, 'Helena Excluída', lojaA);
+      await q(`update colaborador set desligado_em = now(), status = 'desligado' where id = $1`, [saiu]);
+      await q(`update colaborador set deleted_at = now() where id = $1`, [excluida]);
+      try {
+        const daLoja = (await de.afastamento.pessoas(gerente, lojaA)).pessoas;
+        const ids = daLoja.map((p) => p.id);
+        expect(ids).toEqual(expect.arrayContaining([ana, bia, semLoja]));
+        for (const fora of [mei, daNorte, daOutra, saiu, excluida]) expect(ids).not.toContain(fora);
+        expect(daLoja.find((p) => p.id === ana)).toEqual({ id: ana, nome: 'Ana Exemplo', funcao: 'Função de Ana Exemplo', loja: 'Loja Centro' });
+        // Quem está na lista passa na prévia.
+        for (const id of ids) expect((await de.afastamento.previa(gerente, lojaA, pedido(id, '2026-12-22', 1))).podeAnotar).toBe(true);
+        const daEmpresa = (await de.afastamento.pessoas(dono, null)).pessoas.map((p) => p.id);
+        expect(daEmpresa).toEqual(expect.arrayContaining([ana, bia, semLoja, daNorte]));
+        expect(daEmpresa).not.toContain(daOutra);
+        expect((await de.afastamento.pessoas(donoDaOutra, null)).pessoas.map((p) => p.id)).not.toContain(ana);
+      } finally {
+        await q(`delete from colaborador where id = any($1::uuid[])`, [[semLoja, saiu, excluida]]);
+      }
+    });
+
     it('a lista da loja: quem está fora, quem ainda vai e quem já voltou; a loja com o ponto na Secullum avisa', async () => {
       await de.afastamento.anotar(gerente, lojaA, pedido(ana, '2026-12-22', 3));
       await de.afastamento.anotar(gerente, lojaA, pedido(ana, '2026-12-28', 2));
