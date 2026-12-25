@@ -1,0 +1,1121 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Manutenção preventiva (protótipo)</title>
+<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de restaurantes: a agenda de manutenção de cada aparelho, da coifa, do ar-condicionado e da caixa de gordura, com a origem de cada prazo; a ficha do aparelho com a garantia, os consertos e o custo; a conta de consertar ou trocar; o pedido de ressarcimento à distribuidora quando a rede elétrica queima um freezer, com cada prazo contado; as conversas no WhatsApp e os ajustes.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (25/12/2026) — MANUTENÇÃO PREVENTIVA (`manutencao-preventiva`), a quinta peça da AG10 do plano dos agentes
+   (docs/plano-agentes.md do hub: a ficha do agente e as áreas esquecidas 3.13, 3.17, 4.37, 5.37, 6.2, 6.11, 6.13, 6.14 e 6.15). Para o dono
+   aprovar ANTES do código. Nada aqui fala com o Regem, com técnico nem com a distribuidora; a empresa, as lojas, as pessoas, as marcas, os
+   preços e o protocolo são inventados. As datas, as somas, as porcentagens e os dias que faltam são CONTA, nunca escritos à mão. Os prazos
+   da queda de luz saem do texto da Resolução ANEEL 1.000/2021, arts. 599 a 619. Aproveita Pedidos de manutenção (mig 134), Vencimentos,
+   Checklist & registros e o desperdício com foto. Estilo dos irmãos regem-conciliacao.html e regem-seguranca-dos-alimentos.html. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --wa:#075E54; --wa-fundo:#ECE5DD; --wa-meu:#DCF8C6; --wa-dele:#FFFFFF;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+img,svg{max-width:100%}
+code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
+
+/* ── faixa do protótipo (fora do app) e abas ── */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4;min-width:0}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 110px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.mono{font-family:var(--mono)}
+.lado-a-lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.ref{white-space:nowrap;font-family:var(--mono);font-size:11.5px;color:var(--info);font-weight:700}
+.conf{font-weight:700;color:var(--warn)}
+
+/* ── barra de estados do protótipo ── */
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px;max-width:100%}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* ── chips, faixas e botões ── */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info);max-width:100%}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)} .chip.neu{background:#EEF2F6;color:var(--ink-2)} .chip.ouro{background:var(--ouro-bg);color:var(--ouro)} .chip.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa{display:flex;flex-direction:column;gap:4px;border-radius:12px;padding:12px 14px;font-weight:600;margin:0 0 12px;min-width:0}
+.aviso-faixa b{font-size:15px}
+.aviso-faixa span,.aviso-faixa p{font-weight:500;margin:0}
+.aviso-faixa.ok{background:var(--ok-bg);color:var(--ok)}
+.aviso-faixa.warn{background:var(--warn-bg);color:var(--warn)}
+.aviso-faixa.crit{background:var(--crit-bg);color:var(--crit)}
+.aviso-faixa.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa.ouro{background:var(--ouro-bg);color:var(--ouro)}
+.aviso-faixa .acoes-l{margin-top:6px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink);max-width:100%}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.pri:disabled{background:#F1DDB8;border-color:#F1DDB8;color:#6B5A3A}
+.bt-a.crit{border-color:var(--crit);color:var(--crit)}
+.bt-a.peq{min-height:34px;font-size:13px;padding:0 10px}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+
+/* ── a tela do app (recorte com o caminho do menu) ── */
+.tela{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0;overflow:hidden;container-type:inline-size}
+.tela-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:10px 14px;background:var(--navy);color:#fff}
+.tela-topo b{font-family:var(--display);font-size:15px}
+.tela-topo small{color:#BFD0DE;font-size:12.5px}
+.tela-corpo{padding:14px;min-width:0}
+.tela-abas{display:flex;flex-wrap:wrap;gap:2px 4px;padding:6px 14px 0;border-bottom:1px solid var(--line)}
+.tela-abas button{min-height:40px;background:none;border:0;padding:6px 8px;font-weight:700;font-size:13.5px;color:var(--ink-2);border-bottom:3px solid transparent;border-radius:0;max-width:100%;text-align:left}
+.tela-abas button[aria-pressed="true"]{color:var(--ink);border-bottom-color:var(--gold)}
+.titulo-lista{font-family:var(--display);font-size:20px;margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.titulo-lista .n{font-family:var(--mono);font-size:16px;color:var(--ink-2)}
+.sits{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.sits button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:2px 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-weight:700;font-size:13px;max-width:100%;text-align:left}
+.sits button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sits .n{font-family:var(--mono)}
+.busca{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.busca input,.busca select{min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-size:14px;flex:1 1 180px;min-width:0;max-width:100%}
+.busca .fixa{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:10px;background:#EEF2F6;font-weight:700;font-size:13.5px;color:var(--ink-2)}
+.leitura{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--ink-2);margin:0 0 10px;font-weight:600}
+.leitura .bol{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.leitura .bol.des{background:var(--line-2)}
+.leitura span{min-width:0}
+
+/* ── linhas de lista (cartões que quebram) ── */
+.linhas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff}
+.linha .l-corpo{min-width:0;display:grid;gap:3px}
+.linha .l-nome{font-weight:700}
+.linha .l-meta{font-size:12.5px;color:var(--ink-2)}
+.linha .l-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.linha .l-acao{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+@container (max-width:520px){ .linha{grid-template-columns:minmax(0,1fr)} .linha .l-acao{justify-content:flex-start} }
+/* No largo, a lista é tabela no modelo do Estoque (mockups/regem-estoque-produtos.html); no estreito, os cartões. Decide pelo ESPAÇO
+   da tela (a .tela é o contêiner), no mesmo limite do Estoque (880 px). */
+.tab-larga{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.tab-larga table{width:100%;border-collapse:collapse;font-size:14px}
+.tab-larga th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:#F7F9FB;padding:10px;border-bottom:1px solid var(--line);vertical-align:bottom;font-weight:800}
+.tab-larga td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tab-larga tbody tr:last-child td{border-bottom:0}
+.tab-larga tbody tr:hover{background:#FAFBFD}
+.tab-larga .t-nome{display:block;font-weight:700}
+.tab-larga .t-sub{display:block;font-size:12.5px;color:var(--ink-2)}
+.tab-larga .t-num{font-family:var(--mono);font-size:13.5px;white-space:nowrap}
+.tab-larga .t-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.tab-larga td.t-acao{width:1%;text-align:right;white-space:nowrap}
+.linhas.so-estreito{display:none}
+@container (max-width:880px){ .tab-larga{display:none} .linhas.so-estreito{display:grid} }
+
+/* ── a gaveta e os campos ── */
+.g-sec{padding:14px 18px;border-bottom:1px solid var(--line);min-width:0}
+.g-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 10px;font-family:var(--display)}
+.g-sec p{margin:0 0 8px;font-size:14px}
+.fecha{width:36px;height:36px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-size:16px;flex:none}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink);min-width:0}
+input[type="file"].inp{padding:6px 10px}
+textarea.inp{min-height:96px;padding:8px 12px}
+.pin-inp{font-family:var(--mono);letter-spacing:.35em;-webkit-text-security:disc;max-width:240px}
+.dica{font-size:12.5px;color:var(--ink-2);margin:4px 0 0}
+.erro-pin{color:var(--crit);font-weight:700;font-size:13.5px;margin:6px 0 0}
+.frase{background:var(--ouro-bg);color:var(--ouro);border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
+.frase small{display:block;font-size:12.5px;color:#6B4A0E}
+.opcoes{border:0;margin:0 0 6px;padding:0;min-width:0}
+.opcoes legend{font-weight:700;font-size:13px;color:var(--ink-2);padding:0;margin:0 0 2px}
+.marca-caixa{display:flex;align-items:flex-start;gap:10px;font-weight:600;font-size:14px;margin:8px 0 0}
+.marca-caixa input{width:20px;height:20px;flex:none;margin:2px 0 0}
+.marca-caixa span{min-width:0}
+.trava{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--ink-2)}
+
+/* ── estados comuns ── */
+.esqueleto{display:grid;gap:10px}
+.esqueleto span{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#EEF2F6,#E2E8EE,#EEF2F6)}
+.vazio{text-align:center;padding:26px 16px;color:var(--ink-2)}
+.vazio b{display:block;font-family:var(--display);font-size:17px;color:var(--ink);margin-bottom:4px}
+.vazio .acoes-l{justify-content:center}
+.erro-bloco{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.erro-bloco span{flex:1 1 220px;min-width:0}
+
+/* ── cartões, pares de chave e valor ── */
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0;container-type:inline-size}
+.mt-cartao{margin-top:10px}
+.cartao h2,.cartao h3{font-family:var(--display);font-size:16px;margin:6px 0 8px}
+.cartao > p{margin:0 0 10px;font-size:14px}
+.kvp{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 12px;margin:0;font-size:14px}
+.kvp dt{color:var(--ink-2);min-width:0}
+.kvp dd{margin:0;font-weight:700;min-width:0}
+.kvp dd small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px;font-family:var(--body);letter-spacing:0}
+.kvp.marcas{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}
+.kvp.marcas dd{font-weight:500}
+.kvp + .dica,.kvp + .lista-pontos{margin-top:10px}
+.lista-pontos{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.lista-pontos li{min-width:0}
+.passos{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:passo}
+.passos > li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 12px;align-items:start;counter-increment:passo;font-size:14px}
+.passos > li::before{content:counter(passo);width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:13px}
+.passos > li > div{min-width:0}
+.passos small{display:block;color:var(--ink-2);font-size:12.5px}
+
+/* ── tabela que vira cartões no estreito ── */
+.tab-caixa{container-type:inline-size;min-width:0}
+.tab{width:100%;border-collapse:collapse;font-size:14px}
+.tab th,.tab td{text-align:left;padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+.tab th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2);border-top:0}
+.tab td small{display:block;color:var(--ink-2);font-size:12.5px}
+@container (max-width:760px){
+  .tab thead{display:none}
+  .tab tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab td{border-top:0;padding:3px 4px}
+  .tab td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+/* ── a gaveta de verdade (por cima da tela) e o diálogo ── */
+.ov-fundo{position:fixed;inset:0;background:rgba(15,34,48,.45)}
+.ov-gaveta{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);background:#fff;display:flex;flex-direction:column;box-shadow:-12px 0 32px rgba(15,34,48,.18);container-type:inline-size}
+.ov-gaveta > header{display:flex;align-items:flex-start;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.ov-tit{flex:1 1 auto;min-width:0}
+.ov-tit h2{font-family:var(--display);font-size:19px;margin:0}
+.ov-tit small{display:block;color:var(--ink-2);font-size:13px}
+.ov-corpo{flex:1;overflow-y:auto;min-height:0}
+.ov-gaveta > footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:#F7F9FB}
+.ov-gaveta .g-sec:last-child{border-bottom:0}
+.ov-dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);overflow-y:auto;background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(15,34,48,.3);padding:18px 16px 16px;container-type:inline-size}
+.ov-dialogo h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.ov-dialogo p{margin:0 0 10px;font-size:14.5px}
+.ov-dialogo .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.ov-dialogo .lista-pontos,.ov-dialogo .passos{margin:0 0 10px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:200;box-shadow:0 10px 26px rgba(0,0,0,.25);width:max-content;max-width:calc(100% - 32px)}
+
+/* ── os ajustes: grupos, linha de ajuste, chave liga/desliga e a barra de salvar (modelo de regem-configuracoes.html) ── */
+.resumo{font-size:13.5px;color:var(--ink-2);margin:0 0 8px;font-weight:600}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:0 0 12px;min-width:0}
+.grupo > header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.grupo > header h3{font-family:var(--display);font-size:16px;margin:0}
+.grupo > header span{font-size:12.5px;color:var(--ink-2)}
+.aj{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:6px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.aj:last-child{border-bottom:0}
+.aj .rot-aj{font-weight:700;display:block;margin:0}
+.aj .ajuda{display:block;font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.aj.mudou{background:#FFF9EC;box-shadow:inset 3px 0 0 var(--gold)}
+.aj .ctrl{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;min-width:0}
+.aj .ctrl .inp{flex:1 1 160px}
+.aj .ctrl .suf{font-size:13px;color:var(--ink-2)}
+.liga{position:relative;flex:none;width:52px;height:40px;border:none;background:transparent;padding:0}
+.liga::before{content:"";position:absolute;left:2px;right:2px;top:8px;bottom:8px;border-radius:999px;background:#B4C0CC}
+.liga::after{content:"";position:absolute;left:5px;top:11px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.liga[aria-checked="true"]::before{background:var(--ok)}
+.liga[aria-checked="true"]::after{transform:translateX(24px)}
+.liga-txt{font-size:13px;font-weight:700;color:var(--ink-2)}
+@container (max-width:600px){ .aj{grid-template-columns:minmax(0,1fr)} .aj .ctrl{justify-content:flex-start} }
+.barra-salvar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--navy);color:#fff;box-shadow:0 -8px 24px rgba(15,34,48,.2)}
+.barra-salvar > span{font-weight:700;min-width:0}
+.barra-salvar .acoes-l{margin:0}
+.barra-salvar .bt-a{background:transparent;border-color:rgba(255,255,255,.45);color:#fff}
+.barra-salvar .bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── celular e WhatsApp ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),380px));justify-content:center;gap:18px;align-items:start}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25);min-width:0}
+.fone .vidro{border-radius:20px;background:#F4F6F9;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.fone .leg{font-size:13px;color:#C9D6E2;margin:8px 4px 2px;text-align:center}
+.wa-topo{background:var(--wa);color:#fff;padding:10px 12px;display:flex;align-items:center;gap:10px;min-width:0}
+.wa-topo .av{width:32px;height:32px;border-radius:50%;background:#1F7065;display:grid;place-items:center;font-weight:800;flex:none}
+.wa-topo div{min-width:0}
+.wa-topo b{font-size:14.5px;display:block}
+.wa-topo small{font-size:12px;color:#CFE7E2;display:block}
+.bolhas{background:var(--wa-fundo);padding:12px 10px;display:grid;gap:8px;align-content:start;min-height:160px}
+.bolha{max-width:92%;padding:7px 10px;border-radius:10px;font-size:14px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.bolha p{margin:0 0 6px}
+.bolha p:last-of-type{margin:0}
+.bolha.dele{background:var(--wa-dele);justify-self:start;border-top-left-radius:2px}
+.bolha.meu{background:var(--wa-meu);justify-self:end;border-top-right-radius:2px}
+.bolha .hora{display:block;text-align:right;font-size:11px;color:#5E6E7A;margin-top:2px}
+.bolha .foto{display:block;background:#E3E8EE;border-radius:8px;padding:18px 10px;text-align:center;font-size:12.5px;color:var(--ink-2);margin:0 0 6px}
+.bolha .obrig{display:block;color:var(--crit);font-weight:800;margin:0 0 4px}
+.botoes-wa{display:grid;gap:4px;margin-top:6px}
+.botoes-wa span{display:block;text-align:center;background:#fff;border-radius:8px;padding:7px 8px;color:#0B7A66;font-weight:700;font-size:13.5px;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.sistema{justify-self:center;background:#FFF5C4;color:#5B4A10;font-size:12px;border-radius:8px;padding:4px 10px;text-align:center;max-width:96%}
+
+/* ── fontes, notas e decisões ── */
+.fontes{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.fontes li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13.5px;min-width:0}
+.fontes a{color:var(--info);overflow-wrap:anywhere}
+.fontes .id{font-family:var(--mono);font-weight:700;margin-right:6px}
+.notas{max-width:1040px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:940px}
+.notas ul,.notas ol{padding-left:22px}
+.notas li{margin:0 0 6px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;min-width:0}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.mig.nao{background:#EEF2F6;color:var(--ink-2)}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px;min-width:0}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec p{margin:4px 0 0}
+.dec .pq{color:var(--ink-2);font-size:14px}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+/* ── no estreito: os pares chave e valor empilham, e as margens encolhem ── */
+@container (max-width:420px){
+  .kvp,.kvp.marcas{grid-template-columns:minmax(0,1fr);gap:0}
+  .kvp dd{margin-bottom:8px}
+}
+@media (max-width:480px){
+  main{padding:12px 10px 110px}
+  .tela-corpo{padding:10px}
+  .g-sec{padding:12px 14px}
+  .ctls{padding:8px 10px}
+  .aj{padding:12px}
+}
+/* ── as colunas de cartões e as linhas com o valor ao lado ── */
+.pilha{display:grid;gap:18px;align-content:start;min-width:0}
+.pronta{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.pronta li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:4px 10px;font-size:14px;border-top:1px solid var(--line);padding-top:8px;min-width:0}
+.pronta li:first-child{border-top:0;padding-top:0}
+.pronta .p-nome{flex:1 1 170px;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.pronta small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+.pronta .p-lado{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.linha .mono{overflow-wrap:anywhere;font-size:13px}
+.busca .f-loja{flex:0 1 180px}
+.busca .f-loja[hidden]{display:none}
+/* ── a foto, a vaga da foto e o que foi escrito ── */
+.foto-prova{height:112px;border-radius:12px;border:1px solid var(--line);background:linear-gradient(135deg,#DCE5EC,#EEF2F6);display:flex;align-items:flex-end;padding:8px;margin:0 0 10px}
+.foto-prova span{background:#fff;color:var(--ink);border-radius:8px;padding:3px 8px;font-size:12.5px;font-weight:600}
+.fotos-vaga{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;margin:12px 0 10px}
+.foto-vaga{min-height:64px;border:2px dashed #9FB2C4;border-radius:12px;background:#F7F9FB;color:var(--ink);font:600 14px var(--body);padding:8px;cursor:pointer}
+.foto-vaga:hover{border-color:var(--ink-2)}
+.frase{overflow-wrap:anywhere}
+textarea.inp{resize:vertical;min-height:110px}
+/* ── escolher um ou vários, no diálogo ── */
+.escolhas{display:grid;gap:8px;margin:12px 0 10px}
+.escolha{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-height:44px;cursor:pointer;font-weight:600;font-size:14px}
+.escolha:has(input:checked){border-color:var(--ink);background:#F7F9FB}
+.escolha input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--ink)}
+.escolha span{min-width:0}
+.escolha small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · manutenção preventiva</strong>
+  <nav class="abas" aria-label="Partes do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei" data-padrao>O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="agenda">A agenda</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="aparelhos">Os aparelhos</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="luz">Queimou com a luz</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="celular">No celular</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+  <span class="obs">Versão 1, a aprovar. Empresa, lojas, pessoas, marcas e preços são inventados. As regras têm a fonte na primeira aba. "Hoje" é quinta, 28/01/2027, às 09:20.</span>
+</header>
+
+<main>
+
+<!-- ═════════════ O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" data-mostra="vista:achei" aria-labelledby="t-achei">
+<h1 id="t-achei">O que achei</h1>
+<p class="intro">O Regem já tem o pedido de conserto, com foto e a pergunta depois de 15 dias. Ele só cuida do que já quebrou. Falta a agenda de cada aparelho, a conta de quanto ele já custou e o caminho para cobrar a distribuidora quando a rede queima um.</p>
+
+<div class="lado-a-lado">
+  <div class="cartao">
+    <h2>Como fica, em 5 passos</h2>
+    <ol class="passos">
+      <li><div>Cadastra o aparelho pela foto da etiqueta<small>Marca, modelo e data. A pessoa confere o que ele leu.</small></div></li>
+      <li><div>Monta a agenda, dizendo de onde tirou o prazo<small>Do manual, da regra da cidade ou do que a loja escolheu.</small></div></li>
+      <li><div>Avisa a tempo de chamar alguém<small>Não no dia em que vence.</small></div></li>
+      <li><div>Percebe o que está piorando<small>Geladeira que sai da faixa de novo, caixa que entope antes da hora.</small></div></li>
+      <li><div>Queimou com a luz? Junta tudo e conta cada prazo<small>Quem faz o pedido à distribuidora é uma pessoa.</small></div></li>
+    </ol>
+  </div>
+  <div class="cartao">
+    <h2>O que ele nunca faz</h2>
+    <ul class="lista-pontos">
+      <li>Não contrata técnico nem aprova orçamento.</li>
+      <li>Não mexe em regulagem nem desliga aparelho.</li>
+      <li>Não diz que o duto está limpo nem que não há vazamento de gás.</li>
+      <li>Não diz que o termômetro está certo sem o certificado.</li>
+      <li>Não abre protocolo em nome da loja.</li>
+      <li>Não manda trocar o aparelho. Mostra a conta, e você decide.</li>
+    </ul>
+  </div>
+</div>
+
+<h2 class="sub-h">O que a lei pede</h2>
+<div class="cartao tab-caixa">
+<table class="tab"><caption class="sr">O que a lei pede de cada item e de quanto em quanto tempo</caption>
+<thead><tr><th>Item</th><th>O que pede</th><th>De quanto em quanto tempo</th></tr></thead>
+<tbody>
+<tr><td data-rotulo="Item"><b>Aparelhos da cozinha</b></td><td data-rotulo="O que pede">Manutenção programada, com registro <span class="ref">AE-25</span></td><td data-rotulo="De quanto em quanto tempo">A regra não dá número. Vale o manual</td></tr>
+<tr><td data-rotulo="Item"><b>Termômetro</b></td><td data-rotulo="O que pede">Calibrar e guardar o registro <span class="ref">AE-25</span></td><td data-rotulo="De quanto em quanto tempo">Todo ano no Rio Grande do Sul <span class="ref">AE-161</span> e na cidade de São Paulo <span class="ref">AE-167</span></td></tr>
+<tr><td data-rotulo="Item"><b>Coifa e filtro</b></td><td data-rotulo="O que pede">Limpar e anotar</td><td data-rotulo="De quanto em quanto tempo">Todo dia, na regra do Distrito Federal <span class="ref">AE-247</span></td></tr>
+<tr><td data-rotulo="Item"><b>Duto da coifa</b></td><td data-rotulo="O que pede">Limpar com empresa, com laudo <span class="ref">AE-247</span></td><td data-rotulo="De quanto em quanto tempo">Referência, não lei: até 6 meses <span class="ref">AE-248</span></td></tr>
+<tr><td data-rotulo="Item"><b>Caixa de gordura</b></td><td data-rotulo="O que pede">Limpar "periodicamente" <span class="ref">AE-25</span></td><td data-rotulo="De quanto em quanto tempo">Referência, não lei: até 3 meses <span class="ref">AE-248</span></td></tr>
+<tr><td data-rotulo="Item"><b>Ar-condicionado</b></td><td data-rotulo="O que pede">Plano de manutenção em lugar aberto ao público <span class="ref">AE-41</span>. Acima de 60.000 BTU/h, com técnico responsável <span class="ref">AE-42</span></td><td data-rotulo="De quanto em quanto tempo">O que o plano disser. No estado do Rio, limpeza geral todo ano <span class="ref">AE-262</span></td></tr>
+<tr><td data-rotulo="Item"><b>Moedor, serra fita e amaciador</b></td><td data-rotulo="O que pede">Proteção no lugar, parada funcionando e treino com registro <span class="ref">AE-168</span></td><td data-rotulo="De quanto em quanto tempo">Sempre</td></tr>
+<tr><td data-rotulo="Item"><b>Óleo usado</b></td><td data-rotulo="O que pede">Nunca no ralo. Guardar com rótulo e entregar a quem recolhe <span class="ref">AE-34</span></td><td data-rotulo="De quanto em quanto tempo">Quando encher</td></tr>
+</tbody></table>
+</div>
+
+<h2 class="sub-h">O que já existe e é aproveitado</h2>
+<div class="lado-a-lado">
+  <div class="cartao"><ul class="lista-pontos">
+    <li><b>Pedidos de manutenção</b><br>Título, foto, prioridade, quem cuida e a pergunta ao presidente depois de 15 dias.</li>
+    <li><b>Vencimentos</b><br>Já guarda o laudo da coifa e o plano do ar-condicionado, com a data e o aviso.</li>
+    <li><b>Checklist & registros</b><br>A limpeza de todo dia, como o filtro da coifa, continua lá.</li>
+  </ul></div>
+  <div class="cartao"><ul class="lista-pontos">
+    <li><b>Medidas da cozinha</b><br>A temperatura anotada, do desenho da segurança dos alimentos, diz qual geladeira está falhando.</li>
+    <li><b>Desperdício com foto</b><br>É a prova da comida perdida.</li>
+    <li><b>Servidor da loja</b><br>O Regem já sabe a hora em que ele parou de responder e a hora em que voltou.</li>
+  </ul></div>
+</div>
+
+<h2 class="sub-h">Onde o plano precisa de ajuste</h2>
+<ul class="notas">
+  <li><b>"Coifa e ar-condicionado na agenda":</b> os dois já estão em Vencimentos desde dezembro. A agenda aponta para lá e não guarda o laudo duas vezes.</li>
+  <li><b>"A geladeira queimada tem vistoria em 1 dia útil":</b> li o texto oficial. Se ninguém vier no prazo, a loja pode consertar sem pedir autorização <span class="ref">AE-238</span>. O plano não dizia isso.</li>
+  <li><b>"Equipamentos":</b> no Regem, esse nome é dos computadores e das impressoras. Aqui, geladeira e fogão são "aparelhos", num cadastro só, o mesmo das Medidas da cozinha.</li>
+  <li><b>"Desligar a geladeira para economizar luz":</b> é proibido na cidade de São Paulo <span class="ref">AE-167</span>. Nas outras cidades não achei proibição, mas a comida sai da faixa. Ele não sugere isso em lugar nenhum.</li>
+</ul>
+
+<h2 class="sub-h">Fontes</h2>
+<ul class="fontes">
+  <li><span class="id">AE-238</span> ANEEL, Resolução 1.000/2021, arts. 599 a 619 (aparelho queimado): <a href="https://www.cemig.com.br/wp-content/uploads/2025/08/ren20211000.pdf" target="_blank" rel="noopener">cemig.com.br</a>. <span class="id">AE-237</span> Procon da Paraíba, o pedido em até 90 dias: <a href="https://procon.pb.gov.br/noticias/seu-equipamento-queimou-depois-de-uma-queda-de-energia-veja-como-e-simples-o-processo-de-ressarcimento-causado-por-danos-eletricos" target="_blank" rel="noopener">procon.pb.gov.br</a></li>
+  <li><span class="id">AE-25</span> Anvisa, RDC 216/2004, itens 4.1.16 e 4.2.2: <a href="https://bvsms.saude.gov.br/bvs/saudelegis/anvisa/2004/res0216_15_09_2004.html" target="_blank" rel="noopener">bvsms.saude.gov.br</a></li>
+  <li><span class="id">AE-247</span> Bombeiros do Distrito Federal, Norma Técnica 24/2022: <a href="https://segurancacontraincendio.cbm.df.gov.br/wp-content/uploads/2023/01/NT-24-CBMDF-COZINHAS-PROFISSIONAIS.pdf" target="_blank" rel="noopener">cbm.df.gov.br</a>. <span class="id">AE-248</span> Bombeiros do Rio, o contrato da limpeza das cozinhas dos quartéis: <a href="https://intranet.cbmerj.rj.gov.br/sistemas/download_edital/1615/2021100410353808c36e8ef4e9fee326d5490d419874f42.pdf" target="_blank" rel="noopener">cbmerj.rj.gov.br</a></li>
+  <li><span class="id">AE-41</span> Lei 13.589/2018: <a href="https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13589.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-42</span> Ministério da Saúde, Portaria 3.523/1998: <a href="https://bvsms.saude.gov.br/bvs/saudelegis/gm/1998/prt3523_28_08_1998.html" target="_blank" rel="noopener">bvsms.saude.gov.br</a>. <span class="id">AE-262</span> Lei 4.192/2003 do estado do Rio: <a href="http://alerjln1.alerj.rj.gov.br/contlei.nsf/01017f90ba503d61032564fe0066ea5b/4443762248bb931f83256db300655aa2" target="_blank" rel="noopener">alerj.rj.gov.br</a></li>
+  <li><span class="id">AE-161</span> Rio Grande do Sul, Portaria 799/2023: <a href="https://www.estado.rs.gov.br/upload/arquivos/portaria-ses-799-2023.pdf" target="_blank" rel="noopener">estado.rs.gov.br</a>. <span class="id">AE-167</span> Cidade de São Paulo, Portaria 2.619/2011: <a href="https://legislacao.prefeitura.sp.gov.br/leis/portaria-secretaria-municipal-da-saude-2619-de-6-de-dezembro-de-2011" target="_blank" rel="noopener">prefeitura.sp.gov.br</a>. <span class="id">AE-34</span> Lei 14.698/2008, também de lá: <a href="https://legislacao.prefeitura.sp.gov.br/leis/lei-14698-de-12-de-fevereiro-de-2008" target="_blank" rel="noopener">prefeitura.sp.gov.br</a></li>
+  <li><span class="id">AE-168</span> Norma Regulamentadora 12, Anexo VII (máquinas de restaurante): <a href="https://www.gov.br/trabalho-e-emprego/pt-br/acesso-a-informacao/participacao-social/conselhos-e-orgaos-colegiados/comissao-tripartite-partitaria-permanente/normas-regulamentadora/normas-regulamentadoras-vigentes/nr-12-atualizada-2025.pdf" target="_blank" rel="noopener">gov.br</a></li>
+</ul>
+</section>
+
+<!-- ═════════════ A AGENDA ═════════════ -->
+<section class="vista" id="v-agenda" data-mostra="vista:agenda" aria-labelledby="t-agenda">
+<h1 id="t-agenda">A agenda</h1>
+<p class="intro">"Pedidos de manutenção" vira "Manutenção", com três partes: Pedidos, que é a tela de hoje, Agenda e Aparelhos.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="a-g-quem"><span id="a-g-quem">Quem vê</span>
+    <button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button>
+    <button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Centro</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="a-g-est"><span id="a-g-est">Estado</span>
+    <button type="button" data-grupo="a-est" data-valor="lista" data-padrao>Com itens</button>
+    <button type="button" data-grupo="a-est" data-valor="vazia">Primeira vez</button>
+    <button type="button" data-grupo="a-est" data-valor="carregando">Carregando</button>
+    <button type="button" data-grupo="a-est" data-valor="erro">Erro</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Manutenção › Agenda</b><small class="onde-vale"></small></div>
+  <div class="tela-corpo">
+    <div data-mostra="a-est:lista">
+      <div id="a-faixa"></div>
+      <div class="lado-a-lado" style="margin-bottom:20px">
+        <section class="cartao" aria-labelledby="a-t-pede"><h3 id="a-t-pede">O que pede você</h3><div id="a-pede"></div></section>
+        <section class="cartao" aria-labelledby="a-t-dia"><h3 id="a-t-dia">Todo dia, no checklist</h3><div id="a-dia"></div></section>
+      </div>
+      <h2 class="titulo-lista">O que tem data <span class="n" id="a-n"></span></h2>
+      <div class="sits" id="a-sits" role="group" aria-label="Situações da agenda"></div>
+      <div class="busca"><label class="sr" for="a-txt">Buscar aparelho ou serviço</label><input id="a-txt" type="search" placeholder="Buscar aparelho ou serviço" autocomplete="off"><label class="sr" for="a-loja">Loja</label><select id="a-loja" class="inp f-loja"></select></div>
+      <div class="tab-larga"><table><caption class="sr">A agenda de manutenção</caption>
+        <thead><tr><th>O que</th><th>De quanto em quanto tempo</th><th>Próxima</th><th>Situação</th><th><span class="sr">Ação</span></th></tr></thead>
+        <tbody id="a-tbody"></tbody></table></div>
+      <ul class="linhas so-estreito" id="a-cartoes"></ul>
+      <div class="vazio" id="a-nada" hidden><b>Nada com esse filtro</b>Mude a busca, a loja ou a situação.</div>
+    </div>
+    <div data-mostra="a-est:vazia"><div class="vazio"><b>Nenhum aparelho cadastrado ainda</b>Comece pelas geladeiras: uma foto da etiqueta de cada uma basta. Eu leio, você confere, e a agenda nasce com o prazo do manual.<div class="acoes-l"><button type="button" class="bt-a pri" data-abre="dlg" data-resp="etiqueta">Fotografar a primeira</button></div></div></div>
+    <div data-mostra="a-est:carregando" role="status" aria-label="Carregando a agenda"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div>
+    <div data-mostra="a-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui carregar a agenda agora. Nenhuma data foi mudada.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ OS APARELHOS ═════════════ -->
+<section class="vista" id="v-aparelhos" data-mostra="vista:aparelhos" aria-labelledby="t-aparelhos">
+<h1 id="t-aparelhos">Os aparelhos</h1>
+<p class="intro">Cada geladeira, fritadeira e ar-condicionado com a sua ficha: a etiqueta, a garantia, o que já quebrou e quanto custou.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="p-g-quem"><span id="p-g-quem">Quem vê</span>
+    <button type="button" data-grupo="quem" data-valor="presidente">Presidente</button>
+    <button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Centro</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Manutenção › Aparelhos</b><small class="onde-vale"></small></div>
+  <div class="tela-corpo">
+    <div id="p-faixa"></div>
+    <h2 class="titulo-lista">Aparelhos <span class="n" id="p-n"></span></h2>
+    <div class="sits" id="p-sits" role="group" aria-label="Situações dos aparelhos"></div>
+    <div class="busca"><label class="sr" for="p-txt">Buscar aparelho ou marca</label><input id="p-txt" type="search" placeholder="Buscar aparelho ou marca" autocomplete="off"><label class="sr" for="p-loja">Loja</label><select id="p-loja" class="inp f-loja"></select><button type="button" class="bt-a" data-abre="dlg" data-resp="etiqueta">＋ Aparelho pela foto</button></div>
+    <div class="tab-larga"><table><caption class="sr">Os aparelhos das lojas</caption>
+      <thead><tr><th>Aparelho</th><th>Garantia</th><th>Consertos em 2 anos</th><th>Situação</th><th><span class="sr">Ação</span></th></tr></thead>
+      <tbody id="p-tbody"></tbody></table></div>
+    <ul class="linhas so-estreito" id="p-cartoes"></ul>
+    <div class="vazio" id="p-nada" hidden><b>Nenhum aparelho com esse filtro</b>Mude a busca, a loja ou a situação.</div>
+    <div class="lado-a-lado" style="margin-top:20px">
+      <section class="cartao" aria-labelledby="p-t-conta"><h3 id="p-t-conta">Consertar ou trocar?</h3><div id="p-conta"></div></section>
+      <section class="cartao" aria-labelledby="p-t-ar"><h3 id="p-t-ar">A soma do ar-condicionado</h3><div id="p-ar"></div></section>
+    </div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ QUEIMOU COM A LUZ ═════════════ -->
+<section class="vista" id="v-luz" data-mostra="vista:luz" aria-labelledby="t-luz">
+<h1 id="t-luz">Queimou com a luz</h1>
+<p class="intro">Se a rede elétrica queimou o aparelho, a distribuidora conserta, troca ou paga. Quase ninguém pede, porque dá trabalho juntar as provas e contar os prazos. Essa parte fica com ele.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="q-g-mom"><span id="q-g-mom">Momento</span>
+    <button type="button" data-grupo="q-mom" data-valor="pedir">Antes de pedir, 27/01</button>
+    <button type="button" data-grupo="q-mom" data-valor="vistoria" data-padrao>Esperando a vistoria, hoje</button>
+    <button type="button" data-grupo="q-mom" data-valor="passou">Ninguém veio, 29/01</button>
+    <button type="button" data-grupo="q-mom" data-valor="negou">A resposta foi não, 12/02</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Manutenção › Freezer da batata › Queimou com a luz</b><small>Loja Centro</small></div>
+  <div class="tela-corpo">
+    <div id="q-faixa"></div>
+    <div class="lado-a-lado">
+      <div class="pilha">
+        <section class="cartao" aria-labelledby="q-t-fazer"><h3 id="q-t-fazer">O que fazer agora</h3><div id="q-fazer"></div></section>
+        <section class="cartao" aria-labelledby="q-t-prazos"><h3 id="q-t-prazos">Os prazos deles</h3><div id="q-prazos"></div></section>
+        <section class="cartao" aria-labelledby="q-t-nao"><h3 id="q-t-nao">O que não podem exigir</h3><ul class="lista-pontos"><li>A nota fiscal do freezer, porque o pedido saiu em menos de 90 dias.</li><li>Desconto pela idade do aparelho.</li><li>Abater conta atrasada, porque ele guarda comida.</li><li>Dinheiro pela vistoria.</li></ul><p class="dica">Arts. 602, 614 e 618 <span class="ref">AE-238</span></p></section>
+      </div>
+      <div class="pilha">
+        <section class="cartao" aria-labelledby="q-t-juntei"><h3 id="q-t-juntei">O que juntei</h3><div id="q-juntei"></div></section>
+        <section class="cartao" aria-labelledby="q-t-comida"><h3 id="q-t-comida">A comida perdida</h3><div id="q-comida"></div></section>
+      </div>
+    </div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ NO CELULAR ═════════════ -->
+<section class="vista" id="v-celular" data-mostra="vista:celular" aria-labelledby="t-celular">
+<h1 id="t-celular">No celular</h1>
+<p class="intro">A conversa com o Mister, no WhatsApp do presidente e dos gerentes.</p>
+<div class="fones">
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Marina, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Terça, 26/01</div>
+    <div class="bolha dele"><p>O servidor da loja ficou fora das <b class="z-caiu"></b> às <b class="z-voltou"></b>. Foi queda de luz? Algum aparelho não ligou de novo?</p><span class="hora">21:55</span></div>
+    <div class="bolha meu"><p>foi. o freezer da batata nao liga</p><span class="hora">22:03</span></div>
+    <div class="bolha dele"><p>Tire a comida de lá e me mande foto da etiqueta do freezer e do visor apagado.</p><p>Não chame o técnico ainda: a distribuidora pode ter de pagar, e ela tem 1 dia útil para vir olhar.</p><span class="hora">22:03</span></div>
+    <div class="bolha meu"><div class="foto-prova"><span>3 fotos</span></div><span class="hora">22:09</span></div>
+    <div class="bolha dele"><p>Guardei com a hora. Deixo o pedido escrito para amanhã cedo. Quem liga ou entra no site é uma pessoa da loja.</p><span class="hora">22:10</span></div>
+  </div></div><p class="leg">Caiu a luz</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Quinta, 28/01</div>
+    <div class="bolha dele"><p>Hoje é o último dia para a distribuidora olhar o freezer. O pedido saiu <b class="z-pedido"></b>.</p><p>Se ninguém vier até o fim do dia, amanhã você já pode consertar, sem pedir autorização.</p><div class="botoes-wa"><span>Vieram</span><span>Ninguém veio</span></div><span class="hora">08:30</span></div>
+    <div class="bolha meu"><p>se eles pagarem quando cai?</p><span class="hora">08:41</span></div>
+    <div class="bolha dele"><p>Vindo hoje, a resposta sai até <b class="z-resposta"></b>, e o pagamento, até <b class="z-paga"></b>. Se atrasar, o valor é corrigido.</p><span class="hora">08:41</span></div>
+  </div></div><p class="leg">O prazo da distribuidora</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Quarta, 27/01</div>
+    <div class="bolha dele"><p>A geladeira dos molhos saiu da faixa pela terceira vez no mês. O técnico cobrou <b class="z-orc"></b> pelo compressor.</p><p>Com esse, os consertos de 2 anos somam <b class="z-soma"></b>. É <b class="z-pct"></b> do preço de uma nova igual, <b class="z-nova"></b>.</p><div class="botoes-wa"><span>Ver a conta</span><span>Pedir mais orçamentos</span></div><span class="hora">11:20</span></div>
+    <div class="bolha meu"><p>e vc acha o que</p><span class="hora">11:26</span></div>
+    <div class="bolha dele"><p>A conta favorece trocar se o próximo conserto vier logo, e isso eu não sei. O que sei: foram <b class="z-nconsertos"></b> consertos em menos de 2 anos, cada um de uma peça.</p><p>Quer que eu peça o preço de uma nova a dois fornecedores antes de você decidir?</p><span class="hora">11:26</span></div>
+  </div></div><p class="leg">Consertar ou trocar</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Marina, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Segunda, 25/01</div>
+    <div class="bolha dele"><p>A limpeza da caixa de gordura venceu em <b class="z-gordura"></b>. Nas duas últimas vezes ela entupiu antes dos 90 dias: com <b class="z-entupiu"></b>.</p><p>Proponho limpar a cada <b class="z-novo-prazo"></b> dias. Mudo o prazo?</p><div class="botoes-wa"><span>Mudar</span><span>Deixar em 90</span></div><span class="hora">09:00</span></div>
+    <div class="bolha meu"><p>deixa eu ver com o dono</p><span class="hora">09:12</span></div>
+    <div class="bolha dele"><p>Combinado, deixo em 90 e pergunto a ele. A limpeza de agora está atrasada do mesmo jeito. Peço orçamento à empresa da última vez?</p><div class="botoes-wa"><span>Ver o texto</span></div><span class="hora">09:12</span></div>
+  </div></div><p class="leg">O prazo não está dando</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Quinta, 21/01</div>
+    <div class="bolha dele"><p>Está na hora de chamar a limpeza do duto da coifa: o prazo é <b class="z-coifa"></b>, e a empresa leva dias para marcar.</p><p>Escrevi o pedido para três empresas. Uma é contato novo.</p><div class="frase"><b>Para mandar, escreva:</b> enviar 7<small>Peço também o seu PIN, porque sai para mais de uma.</small></div><span class="hora">10:00</span></div>
+    <div class="bolha meu"><p>enviar 7</p><span class="hora">10:22</span></div>
+    <div class="bolha dele"><p>Mandado às três, depois do seu PIN. Mostro as respostas lado a lado quando chegarem. Quem escolhe é você.</p><span class="hora">10:23</span></div>
+  </div></div><p class="leg">Três orçamentos</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual</small></div></div><div class="bolhas">
+    <div class="sistema">Quarta, 20/01</div>
+    <div class="bolha meu"><p>programa pra desligar as geladeiras de madrugada, a luz tá cara</p><span class="hora">22:40</span></div>
+    <div class="bolha dele"><p>Não faço isso. A comida sai da faixa, e na cidade de São Paulo é até proibido.</p><p>O que ajuda sem risco: trocar a borracha que não veda, tirar o gelo do freezer e limpar o motor de trás. O degelo do freezer dos hambúrgueres está marcado para terça. Adianto para amanhã?</p><div class="botoes-wa"><span>Pode adiantar</span><span>Agora não</span></div><span class="hora">22:40</span></div>
+  </div></div><p class="leg">Economizar luz</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Marina, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Quinta, 28/01</div>
+    <div class="bolha meu"><p>o bombeiro perguntou se o duto da coifa ta limpo</p><span class="hora">15:05</span></div>
+    <div class="bolha dele"><p>Isso eu não posso dizer. O que tenho é o laudo da última limpeza, de <b class="z-laudo"></b>, feito pela empresa. A próxima é até <b class="z-coifa"></b>.</p><div class="foto-prova"><span>laudo-coifa.pdf</span></div><div class="botoes-wa"><span>Abrir o laudo</span></div><span class="hora">15:05</span></div>
+  </div></div><p class="leg">Ele não atesta</p></div>
+
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Marina, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Quinta, 28/01</div>
+    <div class="bolha meu"><div class="foto-prova"><span>Etiqueta do forno</span></div><span class="hora">16:10</span></div>
+    <div class="bolha dele"><p>Li: forno <b>Calorato FC-90</b>, a gás, número de série 7734012. Está certo?</p><p>Não achei a data da compra na etiqueta. Se tiver a nota, mande a foto: a garantia começa nela.</p><div class="botoes-wa"><span>Está certo</span><span>Corrigir</span></div><span class="hora">16:10</span></div>
+    <div class="bolha meu"><p>ta certo, nao tenho a nota</p><span class="hora">16:12</span></div>
+    <div class="bolha dele"><p>Cadastrado, com a garantia "sem data". Não invento data. Procurei nas notas de compra e também não achei.</p><span class="hora">16:12</span></div>
+  </div></div><p class="leg">Cadastrar pela foto</p></div>
+</div>
+</section>
+
+<!-- ═════════════ AJUSTES ═════════════ -->
+<section class="vista" id="v-ajustes" data-mostra="vista:ajustes" aria-labelledby="t-ajustes">
+<h1 id="t-ajustes">Ajustes</h1>
+<p class="intro">Configurações › Manutenção, no modelo de sempre: grupos contados, busca e a barra do que ainda não foi salvo.</p>
+
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="ajustes-g-quem"><span id="ajustes-g-quem">Quem vê</span>
+    <button type="button" data-grupo="ajustes-quem" data-valor="presidente" data-padrao>Presidente</button>
+    <button type="button" data-grupo="ajustes-quem" data-valor="gerente">Gerente</button>
+  </div>
+  <div class="ctl" role="group" aria-labelledby="ajustes-g-mud"><span id="ajustes-g-mud">Alterações</span>
+    <button type="button" data-grupo="ajustes-mud" data-valor="sem" data-padrao>Nenhuma</button>
+    <button type="button" data-grupo="ajustes-mud" data-valor="com">Com alterações a salvar</button>
+  </div>
+</div>
+
+<div class="tela">
+  <div class="tela-topo"><b>Configurações › Manutenção</b><small>Burger da Praça</small></div>
+  <div class="tela-corpo">
+    <div data-mostra="ajustes-quem:gerente"><div class="vazio"><b>Estes ajustes são do presidente</b>Você vê a agenda, os aparelhos e os pedidos da sua loja em Manutenção.</div></div>
+    <div data-mostra="ajustes-quem:presidente">
+      <p class="resumo" role="status" id="ajustes-resumo"></p>
+      <div class="sits" id="ajustes-sits" role="group" aria-label="Situações dos ajustes"></div>
+      <div class="busca"><label class="sr" for="ajustes-busca">Buscar ajuste</label><input id="ajustes-busca" type="search" placeholder="Buscar ajuste" autocomplete="off"></div>
+
+      <section class="grupo" aria-labelledby="ajustes-g1"><header><h3 id="ajustes-g1">A agenda</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-lig">Lembrar da manutenção de cada aparelho</span><p class="ajuda">Nasce desligado. Ligue depois de cadastrar o primeiro aparelho.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" aria-labelledby="aj-r-lig" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-equipe">Avisar a equipe antes</label><p class="ajuda">Para o que a própria loja faz, como o degelo.</p></div><div class="campo"><select class="inp" id="aj-equipe" data-aj data-v0="3"><option value="1">1 dia</option><option value="3" selected>3 dias</option><option value="7">7 dias</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-prazo">Quando o prazo não estiver dando</label><p class="ajuda">Entupiu ou quebrou antes da hora por duas vezes.</p></div><div class="campo"><select class="inp" id="aj-prazo" data-aj data-v0="propor"><option value="propor" selected>Propor um prazo menor</option><option value="avisar">Só avisar</option></select></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g2"><header><h3 id="ajustes-g2">Consertar ou trocar</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-limite">Mostrar a conta quando os consertos passarem de</label><p class="ajuda">Do preço de um aparelho novo igual, que você informa.</p></div><div class="campo"><select class="inp" id="aj-limite" data-aj data-v0="50"><option value="40">40%</option><option value="50" selected>50%</option><option value="60">60%</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-valor">O gerente vê quanto custou</span><p class="ajuda">Sem isso, ele vê a agenda e os pedidos, sem os valores.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="false" aria-labelledby="aj-r-valor" data-aj data-v0="false"></button></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g3"><header><h3 id="ajustes-g3">Pedir orçamento</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-quem">Quem manda o pedido de orçamento</label><p class="ajuda">Sempre com "enviar" e o número. Para contato novo ou para mais de uma empresa, também com o PIN.</p></div><div class="campo"><select class="inp" id="aj-quem" data-aj data-v0="dois"><option value="dois" selected>Presidente e gerente da loja</option><option value="so">Só o presidente</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-quantas">Quantas empresas de cada vez</label></div><div class="campo"><select class="inp" id="aj-quantas" data-aj data-v0="3"><option value="1">1</option><option value="2">2</option><option value="3" selected>Até 3</option></select></div></div>
+      </section>
+
+      <section class="grupo" aria-labelledby="ajustes-g4"><header><h3 id="ajustes-g4">Queda de luz</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-luz">Perguntar se algum aparelho parou</span><p class="ajuda">Quando o servidor da loja ficar fora e voltar. Uma pergunta por queda, só com a loja aberta.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" role="switch" aria-checked="true" aria-labelledby="aj-r-luz" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-min">A partir de quanto tempo fora</label><p class="ajuda">Queda de internet também derruba o servidor da vista. Por isso é pergunta, e não aviso.</p></div><div class="campo"><select class="inp" id="aj-min" data-aj data-v0="5"><option value="2">2 minutos</option><option value="5" selected>5 minutos</option><option value="15">15 minutos</option></select></div></div>
+      </section>
+      <div class="vazio" id="ajustes-nada" hidden><b>Nenhum ajuste com esse filtro</b>Mude a busca ou a situação.</div>
+    </div>
+  </div>
+</div>
+<div class="barra-salvar" id="ajustes-barra" role="region" aria-label="Alterações a salvar" hidden><span id="ajustes-barra-n"></span><div class="acoes-l"><button type="button" class="bt-a" id="ajustes-descartar">Descartar</button><button type="button" class="bt-a pri" data-abre="dlg" data-resp="salvar">Salvar</button></div></div>
+</section>
+
+<!-- ═════════════ NOTAS E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" data-mostra="vista:notas" aria-labelledby="t-notas">
+<h1 id="t-notas">Notas e decisões</h1>
+<div class="notas">
+<p>É uma das peças da AG10 do plano dos agentes: a manutenção preventiva (a ficha <span class="mono">manutencao-preventiva</span>). Em cada decisão, a recomendada vem primeiro.</p>
+
+<h2>As decisões</h2>
+  <div class="dec"><h3>MT-1 · Onde fica?</h3><p><b>A)</b> "Pedidos de manutenção" vira "Manutenção", com Pedidos, Agenda e Aparelhos. <span class="rec">recomendada</span></p><p><b>B)</b> Um menu novo.</p><p class="pq">O pedido, a agenda e a ficha falam do mesmo aparelho. A tela de hoje continua igual, na primeira parte.</p></div>
+  <div class="dec"><h3>MT-2 · Onde fica o laudo?</h3><p><b>A)</b> Em Vencimentos, como hoje. A agenda aponta para lá. <span class="rec">recomendada · ajusta o plano</span></p><p><b>B)</b> Uma cópia em cada lugar.</p><p class="pq">Papel em dois lugares fica com duas datas.</p></div>
+  <div class="dec"><h3>MT-3 · De onde sai o prazo?</h3><p><b>A)</b> Do manual, depois da regra da cidade, depois do que a loja escolher, sempre dizendo de onde veio. Sem nada disso, fica "sem data". <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Um prazo padrão para cada tipo de aparelho.</p><p class="pq">Prazo sem origem parece lei e não é.</p></div>
+  <div class="dec"><h3>MT-4 · E quando o prazo não está dando?</h3><p><b>A)</b> Ele propõe encurtar, e a pessoa aceita. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Ele muda sozinho.</p><p class="pq">Encurtar custa mais limpezas por ano. A conta é sua.</p></div>
+  <div class="dec"><h3>MT-5 · Quem abre o pedido de conserto?</h3><p><b>A)</b> Uma pessoa, com um toque, com tudo já escrito. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Ele abre sozinho na segunda vez fora da faixa.</p><p class="pq">Porta aberta também tira a geladeira da faixa.</p></div>
+  <div class="dec"><h3>MT-6 · Pedir orçamento</h3><p><b>A)</b> Com "enviar" e o número. Para contato novo ou mais de uma empresa, também com o PIN. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Só deixa o texto pronto para copiar.</p><p class="pq">É a mesma escada das outras mensagens que saem da empresa.</p></div>
+  <div class="dec"><h3>MT-7 · Consertar ou trocar</h3><p><b>A)</b> Mostra a conta quando os consertos passam de 50% do preço de um novo. Não recomenda. <span class="rec">recomendada</span></p><p><b>B)</b> Diz "troque".</p><p class="pq">Ele não sabe se o próximo conserto vem em um mês ou em dois anos.</p></div>
+  <div class="dec"><h3>MT-8 · Como ele sabe da queda de luz?</h3><p><b>A)</b> Pergunta quando o servidor da loja some e volta, ou quando alguém conta. <span class="rec">recomendada</span></p><p><b>B)</b> Só quando alguém conta.</p><p class="pq">Às dez da noite ninguém lembra de contar, e a hora certa vale como prova.</p></div>
+  <div class="dec"><h3>MT-9 · Quem pede à distribuidora?</h3><p><b>A)</b> Uma pessoa, pelo site ou pelo telefone, com o texto pronto. Ele guarda o protocolo e conta os prazos. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Ele abre o protocolo.</p><p class="pq">O pedido é uma declaração da empresa.</p></div>
+  <div class="dec"><h3>MT-10 · A comida perdida</h3><p><b>A)</b> Num texto à parte, com as fotos do desperdício. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Junto com o pedido do aparelho.</p><p class="pq">A ANEEL só cuida do aparelho. A comida se cobra da distribuidora por outro caminho.</p></div>
+  <div class="dec"><h3>MT-11 · Consertar antes da vistoria</h3><p><b>A)</b> Ele avisa para esperar 1 dia útil. Se não der, lembra dos papéis que a loja vai precisar. <span class="rec">recomendada</span></p><p><b>B)</b> Trava o pedido de conserto.</p><p class="pq">A regra deixa consertar antes. Só pede dois orçamentos, laudo, nota e as peças trocadas.</p></div>
+  <div class="dec"><h3>MT-12 · A soma do ar-condicionado</h3><p><b>A)</b> Soma os aparelhos pela foto da etiqueta e avisa se passa de 60.000 BTU/h, com "confirme com o técnico". <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Só lembra da limpeza.</p><p class="pq">A portaria fala em "sistema". Não achei se vale somar aparelhos separados.</p></div>
+  <div class="dec"><h3>MT-13 · O que o gerente vê?</h3><p><b>A)</b> A agenda, os aparelhos e os pedidos da loja dele, sem os valores. Você libera nos ajustes. <span class="rec">recomendada</span></p><p><b>B)</b> Tudo.</p><p class="pq">É a mesma regra das outras telas com dinheiro.</p></div>
+  <div class="dec"><h3>MT-14 · Moto e carro da loja</h3><p><b>A)</b> Fora desta versão. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Entram agora.</p><p class="pq">Revisão, multa e seguro de veículo pedem outra pesquisa.</p></div>
+
+<h2>As fases</h2>
+<div class="pr"><h3>M1 · Aparelhos e agenda</h3><ul><li>O cadastro pela foto, com a pessoa conferindo.</li><li>A agenda, com a origem de cada prazo, e o "já foi feito" com foto.</li><li>O mesmo cadastro das Medidas da cozinha.</li></ul><span class="mig">1 migration, nuvem e loja</span></div>
+<div class="pr"><h3>M2 · Orçamentos e a conta</h3><ul><li>O histórico e o custo de cada aparelho.</li><li>A conta "consertar ou trocar" e os três orçamentos lado a lado.</li></ul><span class="mig">1 migration, só nuvem</span></div>
+<div class="pr"><h3>M3 · Queimou com a luz</h3><ul><li>As provas, o texto do pedido, o protocolo e os prazos.</li><li>A pergunta depois da queda.</li></ul><span class="mig">1 migration, só nuvem</span></div>
+<div class="pr"><h3>M4 · O Mister</h3><ul><li>As conversas, e o que ele recusa: contratar, atestar, desligar aparelho e abrir protocolo.</li></ul><span class="mig nao">Sem migration</span></div>
+
+<h2>O que depende das outras peças</h2>
+<ul>
+  <li>Vencimentos, que já existe: o laudo da coifa e o plano do ar-condicionado.</li>
+  <li>Segurança dos alimentos, para saber qual geladeira saiu da faixa. Sem ela, vale o que a pessoa contar.</li>
+  <li>Compras e fornecedores, para mandar o pedido de orçamento com "enviar" e o número.</li>
+  <li>Saúde e segurança do trabalho, para o treino de quem usa o moedor.</li>
+</ul>
+
+<h2>O que fica de fora</h2>
+<ul>
+  <li>Contratar, pagar ou avaliar o técnico.</li>
+  <li>Sensor no motor da geladeira ou no quadro de luz.</li>
+  <li>A compensação automática na conta quando a luz falta demais. O prazo está num anexo da ANEEL que não li.</li>
+</ul>
+
+<h2>O que falta confirmar</h2>
+<ul>
+  <li>Se a soma de 60.000 BTU/h conta aparelhos separados na mesma loja <span class="conf">[confirmar com o técnico]</span>.</li>
+  <li>O prazo do duto na norma técnica, que é paga <span class="conf">[confirmar]</span>.</li>
+  <li>Se a distribuidora da cidade aceita as provas pela internet <span class="conf">[confirmar em cada uma]</span>.</li>
+  <li>Se feriado da cidade conta como dia útil para a vistoria <span class="conf">[confirmar]</span>.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<!-- ═════════════ GAVETA E DIÁLOGO ═════════════ -->
+<aside class="ov-gaveta" id="gav" role="dialog" aria-modal="true" aria-labelledby="gv-t" hidden>
+  <header><div class="ov-tit"><h2 id="gv-t"></h2><small id="gv-s"></small></div><button type="button" class="fecha" data-fecha aria-label="Fechar">✕</button></header>
+  <div class="ov-corpo" id="gv-corpo"></div>
+  <footer id="gv-pe"></footer>
+</aside>
+<div class="ov-dialogo" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dl-t" hidden>
+  <h2 id="dl-t"></h2>
+  <div id="dl-corpo"></div>
+  <div class="bts" id="dl-bts"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var HOJE = '2027-01-28';
+  function dia(iso) { var p = iso.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 864e5; }
+  function isoDe(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
+  function mais(iso, n) { return isoDe(dia(iso) + n); }
+  function dois(n) { return (n < 10 ? '0' : '') + n; }
+  function br(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }
+  function brc(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7); }
+  var DSEM = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  function semana(iso) { return DSEM[new Date(dia(iso) * 864e5).getUTCDay()]; }
+  function brs(iso) { return semana(iso) + ', ' + (iso.slice(0, 4) === '2027' ? brc(iso) : br(iso)); }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var $ = function (id) { return document.getElementById(id); };
+  function chip(c, t) { return '<span class="chip ' + c + '">' + t + '</span>'; }
+  function ref(t) { return '<span class="ref">' + t + '</span>'; }
+  function conf(t) { return '<span class="conf">[' + t + ']</span>'; }
+  function plural(n, um, varios) { return n + ' ' + (n === 1 ? um : varios); }
+  function lista(L) { return '<ul class="lista-pontos">' + L.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>'; }
+  function passos(L) { return '<ol class="passos">' + L.map(function (x) { return '<li><div>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</div></li>'; }).join('') + '</ol>'; }
+  function kvp(L) { return '<dl class="kvp">' + L.map(function (x) { return '<dt>' + esc(x[0]) + '</dt><dd>' + x[1] + '</dd>'; }).join('') + '</dl>'; }
+  function sec(t, h) { return '<div class="g-sec"><h3>' + esc(t) + '</h3>' + h + '</div>'; }
+  function faixa(c, b, t) { return '<div class="aviso-faixa ' + c + '"><b>' + b + '</b><span>' + t + '</span></div>'; }
+  function bt(resp, rot, cls, tipo, alvo) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="dlg" data-resp="' + resp + '"' + (tipo ? ' data-tipo="' + tipo + '"' : '') + (alvo ? ' data-alvo="' + alvo + '"' : '') + '>' + rot + '</button>'; }
+  var FECHAR = '<button type="button" class="bt-a" data-fecha>Fechar</button>';
+  /* Dinheiro em centavos, sempre inteiro. */
+  function rs(c) { var a = Math.abs(Math.round(c)); return String(Math.floor(a / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + dois(a % 100); }
+  function R(c) { return (c < 0 ? '−' : '') + 'R$\u00a0' + rs(c); }
+
+  var estado = {};
+  function total(L) { return L.reduce(function (s, x) { return s + x; }, 0); }
+  function mil(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+  function minha(t) { return t.charAt(0).toLowerCase() + t.slice(1); }
+  function junta(L) { return L.length < 2 ? L.join('') : L.slice(0, -1).join(', ') + ' e ' + L[L.length - 1]; }
+  function maisMeses(iso, n) { var p = iso.split('-').map(Number), m = p[1] - 1 + n, a = p[0] + Math.floor(m / 12); m = ((m % 12) + 12) % 12; var fim = new Date(Date.UTC(a, m + 1, 0)).getUTCDate(); return a + '-' + dois(m + 1) + '-' + dois(Math.min(p[2], fim)); }
+  /* A vistoria conta dia útil: sábado, domingo e feriado nacional não contam. O da cidade fica a confirmar. */
+  var FERIADO = ['2027-01-01', '2027-02-08', '2027-02-09', '2027-04-21', '2027-05-01'];
+  function diaUtil(iso) { do iso = mais(iso, 1); while (/sábado|domingo/.test(semana(iso)) || FERIADO.indexOf(iso) >= 0); return iso; }
+  function falta(iso) { var n = dia(iso) - dia(HOJE); return n < 0 ? 'há ' + plural(-n, 'dia', 'dias') : n === 0 ? 'é hoje' : n === 1 ? 'é amanhã' : 'faltam ' + n + ' dias'; }
+  function li(nome, sub, lado) { return '<li><span class="p-nome">' + nome + (sub ? '<small>' + sub + '</small>' : '') + '</span><span class="p-lado">' + lado + '</span></li>'; }
+  function abre(alvo, rot, cls, aria) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="gav" data-alvo="' + alvo + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + rot + '</button>'; }
+  function avisa(rot, t, cls) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-toast="' + t + '">' + rot + '</button>'; }
+  function eu() { return estado.quem === 'presidente'; }
+
+  var LOJAS = { centro: { nome: 'Loja Centro', gerente: 'Marina' }, norte: { nome: 'Loja Norte', gerente: 'Paulo' } };
+  function daVista(x) { return eu() || x.l === 'centro'; }
+
+  /* ── os aparelhos: a compra, os meses de garantia, o preço de um novo e os consertos [dia, centavos, a peça] ── */
+  var LIMITE = 50, AVISO_GARANTIA = 30;
+  var AP = [
+    { id: 'batata', l: 'centro', nome: 'Freezer da batata', marca: 'Frigobom FH-520', compra: '2023-06-02', meses: 12, cons: [], parado: '2027-01-26' },
+    { id: 'molhos', l: 'centro', nome: 'Geladeira dos molhos', marca: 'Frigobom GF-400', compra: '2021-03-15', meses: 12, novo: 520000, novoEm: '2027-01-20', orc: [148000, 'Compressor', '2027-01-27'], cons: [['2025-08-18', 38000, 'Carga de gás'], ['2026-03-09', 62000, 'Ventilador'], ['2026-10-14', 29000, 'Borracha da porta']], foras: 3 },
+    { id: 'carnes', l: 'centro', nome: 'Geladeira das carnes', marca: 'Nevasul RS-600', compra: '2026-02-20', meses: 12, cons: [] },
+    { id: 'burger', l: 'centro', nome: 'Freezer dos hambúrgueres', marca: 'Nevasul FV-450', compra: '2024-07-11', meses: 12, cons: [['2026-05-22', 26000, 'Termostato']] },
+    { id: 'frita', l: 'centro', nome: 'Fritadeira', marca: 'Calorato FR-2', compra: '2024-02-06', meses: 6, cons: [['2025-11-30', 18000, 'Resistência']] },
+    { id: 'coifa', l: 'centro', nome: 'Coifa e duto', marca: 'Feita sob medida', compra: '2019-05-10', meses: 12, cons: [] },
+    { id: 'ar1', l: 'centro', nome: 'Ar-condicionado da frente', marca: 'Brisa 36', btu: 36000, compra: '2022-12-01', meses: 12, cons: [['2026-02-18', 34000, 'Placa']] },
+    { id: 'ar2', l: 'centro', nome: 'Ar-condicionado do fundo', marca: 'Brisa 36', btu: 36000, compra: '2022-12-01', meses: 12, cons: [] },
+    { id: 'moedor', l: 'centro', nome: 'Moedor de carne', marca: 'Talhão M-22', compra: '2023-09-14', meses: 12, cons: [] },
+    { id: 'forno', l: 'centro', nome: 'Forno', marca: null, compra: null, cons: [] },
+    { id: 'gn', l: 'norte', nome: 'Geladeira da cozinha', marca: 'Nevasul RS-600', compra: '2025-03-03', meses: 12, cons: [] },
+    { id: 'arn', l: 'norte', nome: 'Ar-condicionado do salão', marca: 'Brisa 30', btu: 30000, compra: '2025-03-03', meses: 12, cons: [] },
+    { id: 'balcao', l: 'norte', nome: 'Balcão quente do almoço', marca: null, compra: null, cons: [] }
+  ];
+  function apD(id) { return AP.filter(function (a) { return a.id === id; })[0]; }
+  function garantia(a) { return a.compra ? maisMeses(a.compra, a.meses) : null; }
+  function em2anos(a) { var ini = maisMeses(HOJE, -24); return a.cons.filter(function (c) { return c[0] >= ini; }); }
+  function gasto(a) { return total(em2anos(a).map(function (c) { return c[1]; })); }
+  function somaCom(a) { return gasto(a) + (a.orc ? a.orc[0] : 0); }
+  function pct(a) { return a.novo ? Math.round(somaCom(a) * 100 / a.novo) : 0; }
+  function sitA(a) {
+    if (a.parado) return 'parado';
+    if (pct(a) >= LIMITE || a.foras > 2) return 'defeito';
+    if (!a.marca || !a.compra) return 'dados';
+    var g = dia(garantia(a)) - dia(HOJE);
+    return g >= 0 && g <= AVISO_GARANTIA ? 'garantia' : 'bom';
+  }
+  var PSIT = [['todos', 'Todos'], ['parado', 'Parado'], ['defeito', 'Repete defeito'], ['garantia', 'Garantia no fim'], ['dados', 'Faltam dados'], ['bom', 'Sem novidade']];
+  var PCH = { parado: ['crit', 'Parado'], defeito: ['warn', 'Repete defeito'], garantia: ['ouro', 'Garantia no fim'], dados: ['neu', 'Faltam dados'], bom: ['ok', 'Sem novidade'] };
+  function subA(a) {
+    var s = sitA(a);
+    return s === 'parado' ? 'Desde ' + brs(a.parado) : s === 'defeito' ? (a.foras ? a.foras + ' vezes fora da faixa em janeiro' : 'Muitos consertos') : s === 'garantia' ? falta(garantia(a)).replace(/^f/, 'F') : s === 'dados' ? (a.marca ? 'Sem a data da compra' : 'Sem a foto da etiqueta') : '';
+  }
+  function garTxt(a) { var g = garantia(a); return !g ? 'Sem data' : g < HOJE ? 'Acabou em ' + br(g) : 'Até ' + br(g); }
+  function valTxt(a) { var n = em2anos(a).length; return !n ? 'Nenhum' : eu() ? R(gasto(a)) : plural(n, 'conserto', 'consertos'); }
+
+  /* ── a agenda: a última vez e o prazo [n, 'd' dias ou 'm' meses], quem faz e com quanto tempo de folga avisa ── */
+  var FOLGA_EQUIPE = 3;
+  var AG = [
+    { id: 'gordura', l: 'centro', nome: 'Caixa de gordura', que: 'Limpeza', cada: [90, 'd'], ult: '2026-10-24', emp: ['Esgoto Fácil', 45000], folga: 10, de: ['Referência dos bombeiros do Rio: até 3 meses', 'AE-248'], limpezas: ['2026-05-20', '2026-08-03', '2026-10-24'], entupiu: ['2026-08-02', '2026-10-23'], novo: 60 },
+    { id: 'degelo', l: 'centro', nome: 'Freezer dos hambúrgueres', que: 'Tirar o gelo e limpar', cada: [1, 'm'], ult: '2026-12-26', de: ['Manual do fabricante', ''] },
+    { id: 'coifa', l: 'centro', nome: 'Coifa e duto', que: 'Limpeza do duto, com laudo', cada: [6, 'm'], ult: '2026-08-10', emp: ['Duto Limpo', 105000], folga: 20, de: ['Referência dos bombeiros do Rio: até 6 meses', 'AE-248'], papel: true, orcs: [['Exaustec', 98000, '2027-02-09', 'Contato novo'], ['Duto Limpo', 115000, '2027-02-06', 'Fez a última'], ['Coifa & Cia', null, null, 'Ainda não respondeu']] },
+    { id: 'termo', l: 'centro', nome: 'Termômetro espeto', que: 'Calibração, com certificado', cada: [12, 'm'], ult: '2026-02-05', emp: ['Metrocal', 9000], folga: 30, de: ['A loja escolheu: a regra nacional não dá número', 'AE-25'], papel: true },
+    { id: 'oleo', l: 'centro', nome: 'Óleo usado', que: 'Chamar a coleta', cheio: [84, 100, 3.2], emp: ['Recicla Óleo', 0], folga: 7, ult: '2026-12-29', de: ['Pela quantidade que a loja frita', ''] },
+    { id: 'moedor', l: 'centro', nome: 'Moedor de carne', que: 'Conferir a proteção e a parada', cada: [1, 'm'], ult: '2026-12-30', de: ['Norma das máquinas: proteção sempre no lugar', 'AE-168'] },
+    { id: 'filtro', l: 'centro', nome: 'Ar-condicionado do salão', que: 'Lavar os filtros', cada: [1, 'm'], ult: '2027-01-04', de: ['Manual do fabricante', ''] },
+    { id: 'geral', l: 'centro', nome: 'Ar-condicionado do salão', que: 'Limpeza geral', cada: [12, 'm'], ult: '2026-03-12', emp: ['Brisa Serviços', 38000], folga: 30, de: ['Lei do estado do Rio: todo ano', 'AE-262'], papel: true },
+    { id: 'rev', l: 'centro', nome: 'Geladeira dos molhos', que: 'Revisão do técnico', cada: [6, 'm'], ult: '2026-10-14', emp: ['Frio Total', 18000], folga: 15, de: ['Manual do fabricante', ''] },
+    { id: 'gnrev', l: 'norte', nome: 'Geladeira da cozinha', que: 'Revisão do técnico', cada: [6, 'm'], ult: '2026-08-05', emp: ['Clima Campinas', 19000], folga: 15, de: ['Manual do fabricante', ''] },
+    { id: 'arnf', l: 'norte', nome: 'Ar-condicionado do salão', que: 'Lavar os filtros', cada: [1, 'm'], ult: '2027-01-11', de: ['Manual do fabricante', ''] },
+    { id: 'gordn', l: 'norte', nome: 'Caixa de gordura', que: 'Limpeza', cada: [90, 'd'], ult: '2026-12-09', emp: ['Limpa Já', 42000], folga: 10, de: ['A loja escolheu', ''] },
+    { id: 'coifan', l: 'norte', nome: 'Coifa e duto', que: 'Limpeza do duto, com laudo', cada: [6, 'm'], ult: '2026-11-18', emp: ['Duto Limpo', 98000], folga: 20, de: ['A loja escolheu', ''], papel: true },
+    { id: 'termon', l: 'norte', nome: 'Termômetro espeto', que: 'Calibração, com certificado', cada: null, ult: null, emp: ['Metrocal', 9000], folga: 30, de: ['Ninguém informou a última vez', ''] }
+  ];
+  function agD(id) { return AG.filter(function (a) { return a.id === id; })[0]; }
+  function soma1(a, de) { return a.cada[1] === 'd' ? mais(de, a.cada[0]) : maisMeses(de, a.cada[0]); }
+  function prox(a) { return a.cheio ? mais(HOJE, Math.floor((a.cheio[1] - a.cheio[0]) / a.cheio[2])) : a.ult && a.cada ? soma1(a, a.ult) : null; }
+  function sitG(a) { var p = prox(a); return !p ? 'sem' : p < HOJE ? 'atrasada' : HOJE >= mais(p, -(a.folga || FOLGA_EQUIPE)) ? 'hora' : 'dia'; }
+  function cadaTxt(a) { return a.cheio ? 'Quando encher' : !a.cada ? 'Sem prazo' : a.cada[1] === 'd' ? 'A cada ' + a.cada[0] + ' dias' : a.cada[0] === 1 ? 'Todo mês' : a.cada[0] === 12 ? 'Todo ano' : 'A cada ' + a.cada[0] + ' meses'; }
+  function deCurto(a) { return a.de[0].split(':')[0]; }
+  var GSIT = [['todos', 'Todos'], ['atrasada', 'Atrasadas'], ['hora', 'Chegou a hora'], ['dia', 'Em dia'], ['sem', 'Sem data']];
+  var GCH = { atrasada: ['crit', 'Atrasada'], hora: ['warn', 'Chegou a hora'], dia: ['ok', 'Em dia'], sem: ['neu', 'Sem data'] };
+  function respostas(a) { return (a.orcs || []).filter(function (o) { return o[1]; }); }
+  function ordem(a, b) { return (prox(a) || '9999') < (prox(b) || '9999') ? -1 : 1; }
+
+  var a0 = { sit: 'todos', txt: '', loja: '' }, p0 = { sit: 'todos', txt: '', loja: '' };
+  function selLoja(id, f) { var s = $(id); s.hidden = !eu(); s.innerHTML = [['', 'Todas as lojas'], ['centro', 'Loja Centro'], ['norte', 'Loja Norte']].map(function (x) { return '<option value="' + x[0] + '"' + (f.loja === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join(''); }
+  function filtra(L, f, txt) { var t = f.txt.trim().toLowerCase(); return L.filter(function (x) { return daVista(x) && (!eu() || !f.loja || x.l === f.loja) && (!t || txt(x).toLowerCase().indexOf(t) >= 0); }); }
+  function situacoes(id, S, B, f, sit, at) { $(id).innerHTML = S.map(function (s) { var n = s[0] === 'todos' ? B.length : B.filter(function (x) { return sit(x) === s[0]; }).length; return !n && s[0] !== 'todos' && f.sit !== s[0] ? '' : '<button type="button" ' + at + '="' + s[0] + '" aria-pressed="' + (f.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>'; }).join(''); }
+
+  /* ── a agenda ── */
+  function pedeVoce() {
+    var g = agD('gordura'), c = agD('coifa'), m = apD('molhos'), L = [];
+    L.push([g.nome + ' atrasada', 'Era em ' + brs(prox(g)) + '. E o prazo de ' + g.cada[0] + ' dias não está dando', abre('a-gordura', 'Ver', 'peq pri', 'Ver: ' + g.nome)]);
+    L.push(['Freezer da batata: a vistoria é hoje', 'A distribuidora tem até o fim do dia', '<button type="button" class="bt-a peq" data-ir="luz" aria-label="Ver o freezer que queimou">Ver</button>']);
+    L.push(['Duto da coifa: ' + respostas(c).length + ' orçamentos chegaram', 'O prazo é ' + brs(prox(c)), abre('a-coifa', 'Ver', 'peq', 'Ver os orçamentos do duto')]);
+    if (eu()) L.push([m.nome + ': consertar ou trocar?', 'Com o conserto de agora, passa de ' + LIMITE + '% do preço de uma nova', abre('p-molhos', 'Ver', 'peq', 'Ver a conta da geladeira')]);
+    return L;
+  }
+  function render() {
+    document.querySelectorAll('.onde-vale').forEach(function (el) { el.textContent = eu() ? 'Todas as lojas' : 'Loja Centro'; });
+    selLoja('a-loja', a0);
+    var B = filtra(AG, a0, function (a) { return [a.nome, a.que, LOJAS[a.l].nome].join(' '); }).sort(ordem), V = B.filter(function (a) { return a0.sit === 'todos' || sitG(a) === a0.sit; });
+    var T = AG.filter(daVista), at = T.filter(function (a) { return sitG(a) === 'atrasada'; }), hr = T.filter(function (a) { return sitG(a) === 'hora'; });
+    $('a-faixa').innerHTML = faixa(at.length ? 'crit' : 'ok', at.length ? plural(at.length, 'manutenção atrasada', 'manutenções atrasadas') + (hr.length ? ' e ' + hr.length + ' na hora de chamar' : '') : 'Nada atrasado', at.length ? junta(at.map(function (a) { return a.nome + ', ' + falta(prox(a)); })) + '.' : '');
+    $('a-pede').innerHTML = '<ul class="pronta">' + pedeVoce().map(function (x) { return li(x[0], x[1], x[2]); }).join('') + '</ul>';
+    $('a-dia').innerHTML = '<ul class="pronta">' + [['Filtro e calha da coifa', 'Ontem, às 23:10, por Ana'], ['Porta, borracha e gelo dos freezers', 'Ontem, às 23:18, por Téo'], ['Proteção do moedor antes de ligar', 'Hoje, às 08:50, por Rafael']].map(function (x) { return li(x[0], x[1], chip('ok', 'Feito')); }).join('') + '</ul><p class="dica">Continuam em Checklist & registros. Aqui só aparece se foi feito.</p>';
+    $('a-n').textContent = String(B.length);
+    situacoes('a-sits', GSIT, B, a0, sitG, 'data-asit');
+    function quem(a) { return a.emp ? 'Empresa' : 'A equipe'; }
+    $('a-tbody').innerHTML = V.map(function (a) { var c = GCH[sitG(a)], p = prox(a); return '<tr><td><span class="t-nome">' + a.nome + '</span><span class="t-sub">' + a.que + (eu() ? ' · ' + LOJAS[a.l].nome : '') + '</span></td><td>' + cadaTxt(a) + '<span class="t-sub">' + deCurto(a) + '</span></td><td>' + (p ? brs(p) + '<span class="t-sub">' + (a.cheio ? 'Quando deve encher' : 'Última: ' + br(a.ult)) + '</span>' : 'Sem data') + '</td><td><div class="t-chips">' + chip(c[0], c[1]) + '</div><span class="t-sub">' + (p ? falta(p).replace(/^./, function (x) { return x.toUpperCase(); }) + '. ' + quem(a) : quem(a)) + '</span></td><td class="t-acao">' + abre('a-' + a.id, 'Abrir', 'peq', 'Abrir: ' + a.nome + ', ' + minha(a.que)) + '</td></tr>'; }).join('');
+    $('a-cartoes').innerHTML = V.map(function (a) { var c = GCH[sitG(a)], p = prox(a); return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + a.nome + '</span><span>' + a.que + (eu() ? ' · ' + LOJAS[a.l].nome : '') + '</span><div class="l-chips">' + chip(c[0], c[1]) + '</div><span class="l-meta">' + (p ? '<b>' + brs(p) + '</b>, ' + falta(p) : 'Sem data') + '</span><span class="l-meta">' + cadaTxt(a) + '. ' + deCurto(a) + '</span></div><div class="l-acao">' + abre('a-' + a.id, 'Abrir', 'peq', 'Abrir: ' + a.nome + ', ' + minha(a.que)) + '</div></li>'; }).join('');
+    $('a-nada').hidden = V.length > 0;
+  }
+
+  /* ── os aparelhos ── */
+  function conta(a) { return [['Consertos em 2 anos', plural(em2anos(a).length, 'conserto', 'consertos') + ', ' + R(gasto(a))], ['O de agora', R(a.orc[0]) + '<small>' + a.orc[1] + ', orçamento de ' + brs(a.orc[2]) + '</small>'], ['Somando', R(somaCom(a))], ['Uma nova igual', R(a.novo) + '<small>Você informou em ' + brs(a.novoEm) + '</small>'], ['É do preço de uma nova', pct(a) + '%']]; }
+  function renderAp() {
+    selLoja('p-loja', p0);
+    var B = filtra(AP, p0, function (a) { return [a.nome, a.marca || '', LOJAS[a.l].nome].join(' '); }), V = B.filter(function (a) { return p0.sit === 'todos' || sitA(a) === p0.sit; }), par = AP.filter(daVista).filter(function (a) { return a.parado; });
+    $('p-faixa').innerHTML = par.map(function (a) { return faixa('crit', a.nome + ' parado', 'Desde ' + brs(a.parado) + '. A comida foi para o freezer dos hambúrgueres ou para o desperdício.'); }).join('');
+    $('p-n').textContent = String(B.length);
+    situacoes('p-sits', PSIT, B, p0, sitA, 'data-psit');
+    function sub(a) { return (a.marca || 'Sem marca') + (eu() ? ' · ' + LOJAS[a.l].nome : ''); }
+    $('p-tbody').innerHTML = V.map(function (a) { var c = PCH[sitA(a)], s = subA(a); return '<tr><td><span class="t-nome">' + a.nome + '</span><span class="t-sub">' + sub(a) + '</span></td><td>' + garTxt(a) + '</td><td>' + valTxt(a) + '</td><td><div class="t-chips">' + chip(c[0], c[1]) + '</div>' + (s ? '<span class="t-sub">' + s + '</span>' : '') + '</td><td class="t-acao">' + abre('p-' + a.id, 'Abrir', 'peq', 'Abrir a ficha: ' + a.nome) + '</td></tr>'; }).join('');
+    $('p-cartoes').innerHTML = V.map(function (a) { var c = PCH[sitA(a)], s = subA(a); return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + a.nome + '</span><span>' + sub(a) + '</span><div class="l-chips">' + chip(c[0], c[1]) + '</div>' + (s ? '<span class="l-meta"><b>' + s + '</b></span>' : '') + '<span class="l-meta">Garantia: ' + minha(garTxt(a)) + '</span><span class="l-meta">Consertos em 2 anos: ' + minha(valTxt(a)).replace('r$', 'R$') + '</span></div><div class="l-acao">' + abre('p-' + a.id, 'Abrir', 'peq', 'Abrir a ficha: ' + a.nome) + '</div></li>'; }).join('');
+    $('p-nada').hidden = V.length > 0;
+    var m = apD('molhos');
+    $('p-conta').innerHTML = eu() ? '<p><b>' + m.nome + '</b>, ' + LOJAS[m.l].nome + '</p>' + kvp(conta(m)) + '<p class="dica">Não sei se o próximo conserto vem em um mês ou em dois anos. A decisão é sua.</p><div class="acoes-l">' + abre('p-molhos', 'Abrir a ficha', '', '') + bt('orcamento', 'Pedir mais orçamentos', '', '', 'rev') + '</div>' : '<p>Os valores ficam com o presidente. Você vê quantos consertos cada aparelho teve e pode abrir o pedido.</p>';
+    $('p-ar').innerHTML = '<ul class="pronta">' + Object.keys(LOJAS).filter(function (l) { return eu() || l === 'centro'; }).map(function (l) { var A = AP.filter(function (a) { return a.l === l && a.btu; }), s = total(A.map(function (a) { return a.btu; })); return li(LOJAS[l].nome + ': ' + mil(s) + ' BTU/h', A.map(function (a) { return a.nome + ', ' + mil(a.btu); }).join('<br>'), s > 60000 ? chip('warn', 'Passa de 60.000') : chip('ok', 'Abaixo de 60.000')); }).join('') + '</ul><p class="dica">Acima de 60.000 BTU/h, a portaria pede técnico responsável pelo plano ' + ref('AE-42') + '. Não achei se vale somar aparelhos separados ' + conf('confirme com o técnico') + '.</p>';
+  }
+
+  /* ── queimou com a luz: os prazos da Resolução 1.000 da ANEEL ── */
+  var Q = { caiu: ['2027-01-26', '21:32'], voltou: '21:51', pedido: ['2027-01-27', '09:50'], prot: '2027.0127.4418' };
+  var COMIDA = [['Batata congelada', 24, 1490], ['Anéis de cebola', 6, 2250], ['Isca de frango', 5, 2396]];
+  function comidaTotal() { return total(COMIDA.map(function (c) { return c[1] * c[2]; })); }
+  function prazosDe(mom) {
+    var vist = diaUtil(Q.pedido[0]);
+    /* Sem a vistoria, os 15 dias contam do pedido (art. 617). */
+    var resp = mais(mom === 'passou' ? Q.pedido[0] : vist, 15);
+    return { vist: vist, resp: resp, paga: mais(resp, 20), facil: mais(Q.caiu[0], 90), fim: maisMeses(Q.caiu[0], 60) };
+  }
+  function renderLuz() {
+    var m = estado['q-mom'], P = prazosDe(m), f = apD('batata');
+    $('q-faixa').innerHTML = { pedir: faixa('warn', 'Peça hoje à distribuidora', 'Com o pedido de hoje, ela tem até ' + brs(P.vist) + ' para vir olhar. Não conserte antes.'), vistoria: faixa('info', 'Hoje é o último dia da vistoria', 'O pedido saiu em ' + brs(Q.pedido[0]) + ', às ' + Q.pedido[1] + '. Protocolo ' + Q.prot + '.'), passou: faixa('warn', 'Ninguém veio no prazo', 'A loja já pode consertar, sem pedir autorização ' + ref('AE-238') + '. O pedido continua valendo.'), negou: faixa('crit', 'A distribuidora disse não', 'A resposta tem de trazer o motivo e o artigo da norma. Ainda dá para reclamar.') }[m];
+    var F = {
+      pedir: [['Fazer o pedido', 'Pelo site ou pelo telefone da distribuidora. O texto está pronto', bt('texto', 'Ver o texto', 'peq pri', '', 'pedido')], ['Anotar o protocolo', 'Com ele, eu conto os prazos', bt('protocolo', 'Anotar', 'peq', '', '')], ['Não consertar ainda', 'Se não der para esperar, a loja vai precisar de dois orçamentos, laudo, nota e das peças trocadas', bt('pedido', 'Preciso consertar já', 'peq', '', 'batata')]],
+      vistoria: [['Vieram olhar o freezer?', 'Eles têm de deixar uma cópia do que viram', bt('vieram', 'Responder', 'peq pri', '', '')], ['Deixar o freezer à mão', 'Impedir a entrada deles é motivo para o não', ''], ['A comida perdida', 'Vai num texto à parte', bt('texto', 'Ver o texto', 'peq', '', 'comida')]],
+      passou: [['Consertar o freezer', 'O pedido de conserto está escrito', bt('pedido', 'Abrir', 'peq pri', '', 'batata')], ['Guardar as provas', 'Fotos, orçamento e as peças trocadas. Eles podem pedir', ''], ['Avisar que ninguém veio', 'Com a data e o protocolo', bt('texto', 'Ver o texto', 'peq', '', 'cobrar')], ['A comida perdida', 'Vai num texto à parte', bt('texto', 'Ver o texto', 'peq', '', 'comida')]],
+      negou: [['Reclamar na Ouvidoria', 'O telefone tem de estar na própria resposta', bt('texto', 'Ver o texto', 'peq pri', '', 'ouvidoria')], ['Mandar o laudo da loja', 'Eles não podem recusar. Se o laudo disser que a origem é elétrica, a regra manda pagar, salvo fraude ou fonte sem defeito', ''], ['ANEEL, telefone 167', 'Se a Ouvidoria não resolver', avisa('Anotar a reclamação', 'Guardo o número e a data da reclamação.', 'peq')]]
+    }[m];
+    $('q-fazer').innerHTML = '<ul class="pronta">' + F.map(function (x) { return li(x[0], x[1], x[2]); }).join('') + '</ul>';
+    var hoje = { pedir: '2027-01-27', vistoria: HOJE, passou: '2027-01-29', negou: '2027-02-12' }[m];
+    function sit(iso, feito) { return feito ? chip('ok', feito) : iso < hoje ? chip('crit', 'Passou') : iso === hoje ? chip('warn', 'É hoje') : chip('neu', 'Faltam ' + (dia(iso) - dia(hoje))+ (dia(iso) - dia(hoje) === 1 ? ' dia' : ' dias')); }
+    $('q-prazos').innerHTML = '<ul class="pronta">' + [
+      li('Olhar o freezer', 'Até ' + brs(P.vist) + '. É 1 dia útil, porque ele guarda comida', sit(P.vist, m === 'negou' ? 'Vieram' : '')),
+      li('Responder', 'Até ' + brs(P.resp) + '. São 15 dias ' + (m === 'passou' ? 'do pedido, porque ninguém veio' : 'depois da vistoria'), sit(P.resp, m === 'negou' ? 'Responderam' : '')),
+      m === 'negou' ? '' : li('Consertar, trocar ou pagar', 'Até ' + brs(P.paga) + '. São 20 dias depois da resposta', sit(P.paga)),
+      m === 'pedir' ? li('Pedir sem precisar da nota fiscal', 'Até ' + brs(P.facil) + '. São 90 dias da queda. O último dia para pedir é ' + br(P.fim), sit(P.facil)) : ''
+    ].join('') + '</ul><p class="dica">Arts. 602, 613, 617 e 618 ' + ref('AE-238') + '. Se faltar papel nosso, a conta deles para.</p>';
+    $('q-juntei').innerHTML = kvp([['A queda', brs(Q.caiu[0]) + ', das ' + Q.caiu[1] + ' às ' + Q.voltou + '<small>A hora em que o servidor da loja sumiu e voltou</small>'], ['O aparelho', f.nome + '<small>' + f.marca + ', comprado em ' + br(f.compra) + '</small>'], ['O que aconteceu', 'Não liga, e o visor ficou apagado'], ['Antes da queda', '−18,4 °C, às 17:00'], ['Depois', '−6,1 °C, às 23:10'], ['Fotos', '3, com a hora<small>Etiqueta, visor e a comida</small>'], ['Falta', 'O número da instalação<small>Está na conta de luz, no alto</small>']].concat(m === 'pedir' ? [] : [['Protocolo', Q.prot + '<small>' + brs(Q.pedido[0]) + ', às ' + Q.pedido[1] + '</small>']]));
+    $('q-comida').innerHTML = '<ul class="pronta">' + COMIDA.map(function (c) { return li(c[0], c[1] + ' kg, a ' + R(c[2]) + ' o quilo', '<b class="mono">' + R(c[1] * c[2]) + '</b>'); }).join('') + li('Total', 'Do desperdício de ' + brs(Q.pedido[0]) + ', com foto', '<b class="mono">' + R(comidaTotal()) + '</b>') + '</ul><p class="dica">Não entra no pedido do freezer: a ANEEL só cuida do aparelho. Mas a mesma norma diz que a distribuidora continua respondendo pelo resto ' + ref('AE-238') + '.</p>';
+  }
+
+  /* ── as gavetas ── */
+  function gavAg(a) {
+    var s = sitG(a), p = prox(a), P = [], topo = s === 'sem' ? ['neu info', 'Sem data', 'Ninguém informou a última vez. Não invento uma.'] : [{ atrasada: 'crit', hora: 'warn', dia: 'ok' }[s], (s === 'atrasada' ? 'Era em ' : 'Próxima: ') + brs(p), falta(p).replace(/^./, function (x) { return x.toUpperCase(); }) + '.' + (s === 'hora' && a.emp ? ' A empresa leva dias para marcar.' : '')];
+    if (a.orcs) P.push(['Os orçamentos', '<ul class="pronta">' + a.orcs.map(function (o, i) { return li(o[0], o[3] + (o[2] ? '. Pode vir ' + brs(o[2]) : ''), (o[1] ? '<b class="mono">' + (eu() ? R(o[1]) : 'Com o presidente') + '</b>' : '') + (o[1] && eu() ? bt('escolher', 'Escolher', 'peq', '', a.id + '|' + i) : '')); }).join('') + '</ul><p class="dica">Eu mostro. Quem escolhe e fecha com a empresa é você.</p>']);
+    if (a.entupiu) {
+      var D = a.entupiu.map(function (e) { var antes = a.limpezas.filter(function (x) { return x < e; }).pop(); return dia(e) - dia(antes); });
+      P.push(['O prazo não está dando', '<p>Nas duas últimas vezes ela entupiu antes: com ' + D[0] + ' e com ' + D[1] + ' dias.</p>' + bt('prazo', 'Mudar para ' + a.novo + ' dias', '', '', a.id)]);
+    }
+    if (a.cheio) P.push(['Quanto tem', kvp([['Guardado', a.cheio[0] + ' de ' + a.cheio[1] + ' litros'], ['Entra por dia', String(a.cheio[2]).replace('.', ',') + ' litros<small>Pela venda de fritura dos últimos 14 dias</small>'], ['Deve encher em', plural(Math.floor((a.cheio[1] - a.cheio[0]) / a.cheio[2]), 'dia', 'dias')]]) + '<p class="dica">Óleo nunca vai para o ralo ' + ref('AE-34') + '. Guarde o recibo da coleta.</p>']);
+    P.push(['O prazo', kvp([['De quanto em quanto tempo', cadaTxt(a)], ['De onde veio', a.de[0] + (a.de[1] ? ' ' + ref(a.de[1]) : '')], ['Aviso com', plural(a.folga || FOLGA_EQUIPE, 'dia', 'dias') + ' de folga']])]);
+    P.push(['A última vez', a.ult ? kvp([['Quando', brs(a.ult)], ['Quem fez', a.emp ? a.emp[0] : 'A equipe']].concat(a.emp && a.emp[1] && eu() ? [['Quanto custou', R(a.emp[1])]] : []).concat(a.papel ? [['O papel', 'Está em Vencimentos']] : [])) + (a.papel ? avisa('Abrir o papel', 'Abre o papel em Vencimentos.', 'peq') : '') : '<p>Nada guardado. Se você tiver o certificado, mande a foto.</p>']);
+    if (a.id === 'moedor') P.push(['Quem pode usar', '<p>Só quem fez o treino, com registro ' + ref('AE-168') + ': Rafael e Ana. Téo ainda não fez.</p><p class="dica">Com a proteção fora do lugar, a máquina não liga. Eu não libero.</p>']);
+    return { t: a.nome, s: a.que + ' · ' + LOJAS[a.l].nome, topo: topo, partes: P, pe: bt('feito', 'Já foi feito', s === 'dia' || a.orcs ? '' : 'pri', '', a.id) + (a.emp && !a.orcs ? bt('orcamento', 'Pedir orçamento', '', '', a.id) : '') };
+  }
+  function gavAp(a) {
+    var s = sitA(a), P = [], g = garantia(a), H = a.cons.map(function (c) { return [c[0], c[2], eu() ? R(c[1]) : '']; });
+    var topo = { parado: ['crit', 'Parado desde ' + brs(a.parado || HOJE), 'Queimou com a queda de luz. O caso está em "Queimou com a luz".'], defeito: ['warn', 'Repete defeito', (a.foras ? 'Fora da faixa ' + a.foras + ' vezes em janeiro. ' : '') + plural(em2anos(a).length, 'conserto', 'consertos') + ' em 2 anos.'], garantia: ['ouro', 'A garantia acaba em ' + brs(g || HOJE), 'Se algo está estranho, peça a visita antes. Depois, o conserto é seu.'], dados: ['neu info', 'Faltam dados', 'Uma foto da etiqueta resolve quase tudo.'], bom: ['ok', 'Sem novidade', ''] }[s];
+    if (a.novo && a.orc && eu()) P.push(['Consertar ou trocar?', kvp(conta(a)) + '<p class="dica">Não sei se o próximo conserto vem em um mês ou em dois anos.</p><div class="acoes-l" role="group" aria-label="A sua decisão">' + avisa('Vou consertar', 'Anotado. O pedido de conserto está escrito.', 'peq') + avisa('Vou trocar', 'Anotado. Paro de pedir a revisão desta.', 'peq') + '</div>']);
+    P.push(['A ficha', kvp([['Marca e modelo', a.marca || 'Falta'], ['Comprado em', a.compra ? br(a.compra) : 'Falta'], ['Garantia', garTxt(a)]].concat(a.btu ? [['Potência', mil(a.btu) + ' BTU/h']] : [])) + (a.marca && a.compra ? '' : bt('etiqueta', 'Mandar a foto da etiqueta', 'peq', '', a.id))]);
+    P.push(['O que já quebrou', H.length ? '<ul class="pronta">' + H.slice().reverse().map(function (h) { return li(h[1], brs(h[0]), h[2] ? '<b class="mono">' + h[2] + '</b>' : ''); }).join('') + '</ul>' : '<p>Nada, desde que foi cadastrado.</p>']);
+    var N = AG.filter(function (x) { return x.l === a.l && (x.nome === a.nome || (a.btu && /^Ar-condicionado/.test(x.nome))); }).sort(ordem);
+    P.push(['O que vem aí', N.length ? '<ul class="pronta">' + N.map(function (x) { var c = GCH[sitG(x)]; return li(x.que, prox(x) ? brs(prox(x)) : 'Sem data', chip(c[0], c[1])); }).join('') + '</ul>' : '<p>Nenhuma manutenção com data. O manual diz de quanto em quanto tempo?</p>']);
+    return { t: a.nome, s: LOJAS[a.l].nome, topo: topo, partes: P, pe: a.parado ? '<button type="button" class="bt-a pri" data-ir="luz">Ver o caso</button>' : bt('pedido', 'Abrir pedido de conserto', s === 'defeito' ? 'pri' : '', '', a.id) };
+  }
+  function montarGav(o) {
+    var a = o.dataset.alvo, i = a.indexOf('-'), q = a.slice(i + 1), c = a[0] === 'a' ? gavAg(agD(q)) : gavAp(apD(q));
+    $('gv-t').textContent = c.t; $('gv-s').textContent = c.s;
+    $('gv-corpo').innerHTML = '<div class="g-sec">' + faixa(c.topo[0], c.topo[1], c.topo[2]) + '</div>' + c.partes.map(function (x) { return sec(x[0], x[1]); }).join('');
+    $('gv-pe').innerHTML = c.pe + FECHAR; $('gv-corpo').scrollTop = 0;
+  }
+
+  /* ── os diálogos ── */
+  var PIN = '<div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div><label class="campo" for="dl-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="dl-pin" inputmode="numeric" autocomplete="off" maxlength="8"><p class="erro-pin" role="alert" hidden>PIN errado. Faltam 4 tentativas.</p>';
+  function okPin(rot, feito) { return '<button type="button" class="bt-a pri" data-pin-ok data-feito="' + feito + '">' + rot + '</button>'; }
+  function okFaz(rot, feito) { return '<button type="button" class="bt-a pri" data-faz data-feito="' + feito + '">' + rot + '</button>'; }
+  function escolhas(nome, L) { return '<div class="escolhas" role="radiogroup" aria-label="' + nome + '">' + L.map(function (x, i) { return '<label class="escolha"><input type="radio" name="dl-esc"' + (i ? '' : ' checked') + '><span>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</span></label>'; }).join('') + '</div>'; }
+  function textoDe(q) {
+    var f = apD('batata'), P = prazosDe('passou');
+    if (q === 'pedido') return ['O pedido à distribuidora', 'Peço o ressarcimento de um aparelho danificado por uma queda de energia.\n\nNúmero da instalação: [está na conta de luz]\nQuando: ' + brs(Q.caiu[0]) + ', por volta das ' + Q.caiu[1] + '. A energia voltou às ' + Q.voltou + '.\nO que aconteceu: o freezer não liga mais, e o visor ficou apagado.\nAparelho: ' + f.nome.toLowerCase() + ', marca e modelo ' + f.marca + '. Ele guarda alimento perecível.\nContato: Marina, gerente, por este telefone.\n\nPeço o número do protocolo e a data da vistoria.'];
+    if (q === 'comida') return ['A comida perdida', 'Na mesma queda de energia de ' + brs(Q.caiu[0]) + ', às ' + Q.caiu[1] + ' (protocolo ' + Q.prot + '), perdemos a comida que estava no freezer:\n\n' + COMIDA.map(function (c) { return c[0] + ': ' + c[1] + ' kg, ' + R(c[1] * c[2]).replace('\u00a0', ' '); }).join('\n') + '\nTotal: ' + R(comidaTotal()).replace('\u00a0', ' ') + '\n\nMando as fotos com a hora e as notas de compra. Peço o pagamento e a resposta por escrito.'];
+    if (q === 'cobrar') return ['Avisar que ninguém veio', 'O pedido ' + Q.prot + ', de ' + brs(Q.pedido[0]) + ', é de um freezer que guarda comida. O prazo da vistoria era de 1 dia útil, e ninguém veio até ' + brs(P.vist) + '.\n\nVamos consertar o aparelho e guardamos as fotos, o orçamento e as peças. Esperamos a resposta até ' + brs(P.resp) + '.'];
+    return ['A reclamação na Ouvidoria', 'Discordo da resposta ao pedido ' + Q.prot + '.\n\nA energia caiu em ' + brs(Q.caiu[0]) + ', das ' + Q.caiu[1] + ' às ' + Q.voltou + ', e o freezer parou na mesma hora. Mando o laudo do técnico, as fotos e o orçamento.\n\nPeço a cópia do processo e uma nova análise.'];
+  }
+  function montarDlg(o) {
+    var resp = o.dataset.resp, q = o.dataset.alvo, t = '', c = '', ok = '', voltar = '<button type="button" class="bt-a" data-fecha>Voltar</button>';
+    if (resp === 'feito') {
+      var a = agD(q);
+      t = 'Já foi feito?'; c = '<p><b>' + a.nome + '</b>. ' + a.que + '.</p><label class="campo" for="dl-dia">Quando</label><input class="inp" id="dl-dia" data-ag="' + a.id + '" type="date" max="' + HOJE + '" value="' + HOJE + '"><div id="dl-diz" role="status"></div><div class="fotos-vaga"><button type="button" class="foto-vaga" data-toast="Abre a câmera.">' + (a.papel ? 'Foto do laudo ou do certificado' : a.emp ? 'Foto do recibo' : 'Foto de como ficou') + '</button></div>' + (a.papel ? '<p class="dica">O papel vai para Vencimentos. Sem ele, a agenda anda, mas o fiscal não tem o que ver.</p>' : '');
+      ok = okFaz('Guardar', 'Guardado, com a data e quem anotou.');
+    } else if (resp === 'orcamento') {
+      var b = agD(q);
+      t = 'Pedir orçamento'; c = '<p>Sai pelo WhatsApp da empresa, para:</p>' + escolhasVarias([[b.emp[0], 'Fez a última vez', true], ['Polo Serviços', 'Contato novo', true], ['Outra empresa', 'Você informa o contato', false]]) + '<label class="campo" for="dl-texto">A mensagem</label><textarea class="inp" id="dl-texto" rows="6">Olá. Aqui é da ' + LOJAS[b.l].nome + '. Queremos um orçamento.\n\nServiço: ' + minha(b.que) + ' (' + minha(b.nome) + ')\nPrecisamos até: ' + (prox(b) && prox(b) > HOJE ? brs(prox(b)) : 'o quanto antes') + '\n\nPor favor, mande o preço, o dia em que podem vir e a garantia do serviço.</textarea><label class="campo" for="dl-env">Para mandar, escreva: enviar 9</label><input class="inp" id="dl-env" data-num="9" autocomplete="off">' + PIN + '<p class="dica">O PIN entra porque sai para mais de uma empresa, e uma é contato novo.</p>';
+      ok = okPin('Mandar', 'Mandado. Mostro as respostas lado a lado.');
+    } else if (resp === 'prazo') {
+      var g = agD(q), antes = Math.floor(365 / g.cada[0]), depois = Math.floor(365 / g.novo);
+      t = 'Mudar para ' + g.novo + ' dias?'; c = kvp([['Hoje', 'A cada ' + g.cada[0] + ' dias, ' + antes + ' limpezas por ano'], ['Fica', 'A cada ' + g.novo + ' dias, ' + depois + ' limpezas por ano']].concat(eu() ? [['A mais por ano', R((depois - antes) * g.emp[1]) + '<small>Pelo preço da última, ' + R(g.emp[1]) + '</small>']] : []).concat([['A próxima', 'Já passou: seria em ' + brs(mais(g.ult, g.novo))]]));
+      ok = okFaz('Mudar', 'Prazo mudado para ' + g.novo + ' dias.');
+    } else if (resp === 'escolher') {
+      var i = q.indexOf('|'), z = agD(q.slice(0, i)), e = z.orcs[Number(q.slice(i + 1))];
+      t = 'Escolher ' + e[0] + '?'; c = kvp([['Serviço', z.que], ['Preço', R(e[1])], ['Dia', brs(e[2])], ['O prazo é', brs(prox(z))]]) + '<p class="dica">Anoto a escolha e aviso na véspera. Quem fecha com a empresa é você.</p>';
+      ok = okFaz('Escolher', 'Anotado: ' + e[0] + ', ' + brs(e[2]) + '.');
+    } else if (resp === 'pedido') {
+      var d = apD(q), P2 = prazosDe('vistoria'), cedo = d.parado && estado.vista === 'luz' && estado['q-mom'] === 'pedir';
+      t = 'Pedido de conserto'; c = (cedo ? faixa('warn', 'A vistoria ainda não aconteceu', 'Se consertar antes de ' + brs(P2.vist) + ', guarde dois orçamentos, o laudo, a nota e as peças trocadas. Sem isso, eles podem dizer não.') : '') + '<label class="campo" for="dl-tit">O que é</label><input class="inp" id="dl-tit" autocomplete="off" value="' + d.nome + (d.parado ? ' não liga' : d.foras ? ' sai da faixa de temperatura' : '') + '"><label class="campo" for="dl-prio">Prioridade</label><select class="inp" id="dl-prio"><option>Normal</option><option' + (d.parado || d.foras ? ' selected' : '') + '>Alta</option><option>Crítica</option></select><label class="campo" for="dl-texto">O que já se sabe</label><textarea class="inp" id="dl-texto" rows="4">' + (d.parado ? 'Parou na queda de luz de ' + brs(d.parado) + '. O visor está apagado.' : d.foras ? 'Fora da faixa em 07/01, 14/01 e 19/01. O último conserto foi a borracha da porta, em ' + br(d.cons[d.cons.length - 1][0]) + '.' : '') + '</textarea>';
+      ok = okFaz('Abrir o pedido', 'Pedido aberto. O presidente recebe agora.');
+    } else if (resp === 'etiqueta') {
+      t = 'Cadastrar pela foto'; c = '<div class="fotos-vaga"><button type="button" class="foto-vaga" id="dl-foto">Foto da etiqueta</button></div><label class="campo" for="dl-marca">Marca e modelo</label><input class="inp" id="dl-marca" autocomplete="off"><label class="campo" for="dl-compra">Data da compra</label><input class="inp" id="dl-compra" type="date" max="' + HOJE + '"><p class="dica">Eu leio, e você confere. A etiqueta quase nunca traz a data da compra: sem ela, a garantia fica "sem data".</p>';
+      ok = okFaz('Cadastrar', 'Cadastrado. Quer que eu procure o prazo no manual?');
+    } else if (resp === 'texto') {
+      var x = textoDe(q);
+      t = x[0]; c = '<label class="campo" for="dl-texto">O texto</label><textarea class="inp" id="dl-texto" rows="12">' + esc(x[1]) + '</textarea><p class="dica">Quem manda é uma pessoa da loja, pelo site ou pelo telefone deles. Eu guardo a cópia.</p>';
+      ok = okFaz('Copiar', 'Texto copiado.');
+    } else if (resp === 'protocolo') {
+      t = 'O protocolo'; c = '<label class="campo" for="dl-prot">O número</label><input class="inp" id="dl-prot" autocomplete="off"><label class="campo" for="dl-quando">Dia do pedido</label><input class="inp" id="dl-quando" type="date" max="' + HOJE + '" value="' + Q.pedido[0] + '"><p class="dica">A distribuidora é obrigada a dar o número e os prazos.</p>';
+      ok = okFaz('Guardar', 'Guardado. Conto os prazos a partir de hoje.');
+    } else if (resp === 'vieram') {
+      t = 'Vieram olhar o freezer?'; c = escolhas('O que aconteceu', [['Vieram e deixaram o papel', 'Mande a foto dele'], ['Vieram e não deixaram nada', 'Peço a cópia: é obrigação deles'], ['Ninguém veio até agora', 'Pergunto de novo no fim do dia']]);
+      ok = okFaz('Guardar', 'Guardado, com a hora.');
+    } else if (resp === 'salvar') {
+      t = 'Salvar as alterações?'; c = lista(mudancasAj());
+      ok = '<button type="button" class="bt-a pri" data-faz data-salva data-feito="Ajustes salvos.">Salvar</button>';
+    }
+    $('dl-t').textContent = t; $('dl-corpo').innerHTML = c; $('dl-bts').innerHTML = voltar + ok;
+  }
+  function escolhasVarias(L) { return '<div class="escolhas" role="group" aria-label="Para quem">' + L.map(function (x) { return '<label class="escolha"><input type="checkbox"' + (x[2] ? ' checked' : '') + '><span>' + x[0] + '<small>' + x[1] + '</small></span></label>'; }).join('') + '</div>'; }
+  function mudancasAj() {
+    return Array.prototype.filter.call(document.querySelectorAll('#v-ajustes [data-aj]'), mudouAj).map(function (el) {
+      var nome = el.closest('.aj').querySelector('.rot-aj').textContent, liga = el.classList.contains('liga');
+      return '<b>' + esc(nome) + '</b>: ' + (liga ? (valAj(el) === 'true' ? 'ligado' : 'desligado') : esc(el.options[el.selectedIndex].text));
+    });
+  }
+  function conferir(caixa) {
+    var pin = caixa.querySelector('.pin-inp'), env = caixa.querySelector('#dl-env'), d = caixa.querySelector('#dl-dia');
+    if (pin) pin.value = pin.value.replace(/\D/g, '').slice(0, 8);
+    var ok = (!pin || pin.value.length >= 6) && (!env || env.value.trim().toLowerCase() === 'enviar ' + env.dataset.num);
+    if (d) { var a = agD(d.dataset.ag); $('dl-diz').innerHTML = d.value && a.cada ? '<p class="dica">A próxima fica para ' + brs(soma1(a, d.value)) + '.</p>' : ''; }
+    caixa.querySelectorAll('[data-pin-ok]').forEach(function (b) { b.disabled = !ok; });
+  }
+  document.addEventListener('input', function (e) { var c = e.target.closest('.ov-dialogo'); if (c) conferir(c); });
+
+  /* ── o que as conversas do celular repetem das telas ── */
+  function porClasse(c, t) { document.querySelectorAll('.' + c).forEach(function (el) { el.innerHTML = t; }); }
+  function renderFixos() {
+    var P = prazosDe('vistoria'), m = apD('molhos'), g = agD('gordura'), c = agD('coifa');
+    porClasse('z-caiu', Q.caiu[1]); porClasse('z-voltou', Q.voltou); porClasse('z-pedido', 'ontem, às ' + Q.pedido[1]); porClasse('z-resposta', brs(P.resp)); porClasse('z-paga', brs(P.paga));
+    porClasse('z-orc', R(m.orc[0])); porClasse('z-soma', R(somaCom(m))); porClasse('z-pct', pct(m) + '%'); porClasse('z-nova', R(m.novo)); porClasse('z-nconsertos', String(em2anos(m).length));
+    porClasse('z-gordura', brs(prox(g))); porClasse('z-novo-prazo', String(g.novo));
+    porClasse('z-entupiu', junta(g.entupiu.map(function (e) { return (dia(e) - dia(g.limpezas.filter(function (x) { return x < e; }).pop())) + ' dias'; })));
+    porClasse('z-coifa', brs(prox(c))); porClasse('z-laudo', brs(c.ult));
+  }
+
+  /* ── gaveta e diálogo: a pilha, e o Esc fecha só o de cima ── */
+  var pilha = [];
+  function abrir(id, origemEl) {
+    var el = $(id), n = pilha.length, fundo = document.createElement('div');
+    if (id === 'gav') montarGav(origemEl);
+    if (id === 'dlg') montarDlg(origemEl);
+    el.querySelectorAll('.pin-inp').forEach(function (i) { i.value = ''; });
+    el.querySelectorAll('.erro-pin').forEach(function (e) { e.hidden = true; });
+    el.querySelectorAll('[data-pin-ok], [data-precisa]').forEach(function (b) { b.disabled = true; });
+    fundo.className = 'ov-fundo'; fundo.style.zIndex = String(40 + n * 10); el.style.zIndex = String(41 + n * 10);
+    document.body.appendChild(fundo); el.hidden = false; pilha.push({ el: el, fundo: fundo, origem: origemEl }); fundo.addEventListener('click', fechar);
+    var foco = el.querySelector('textarea:not([readonly]), input:not([type="radio"]):not([type="checkbox"]):not([type="file"]), [data-fecha]'); if (foco) foco.focus();
+  }
+  function fechar() { var t = pilha.pop(); if (!t) return; t.el.hidden = true; t.fundo.remove(); if (t.origem && document.body.contains(t.origem)) t.origem.focus(); }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pilha.length) { e.preventDefault(); fechar(); } });
+  var toastEl = document.createElement('div'); toastEl.id = 'toast'; toastEl.setAttribute('role', 'status'); toastEl.hidden = true; document.body.appendChild(toastEl);
+  function toast(t) { toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { toastEl.hidden = true; }, 2800); }
+  /* ── os ajustes: o que mudou, a contagem, os filtros e a barra ── */
+  var ajSit = 'todos', ajTxt = '';
+  function valAj(el) { return el.classList.contains('liga') ? el.getAttribute('aria-checked') : el.value; }
+  function mudouAj(el) { return valAj(el) !== el.dataset.v0; }
+  function desenharAj() {
+    var els = Array.prototype.slice.call(document.querySelectorAll('#v-ajustes [data-aj]'));
+    var n = 0, ligados = 0, desligados = 0;
+    els.forEach(function (el) {
+      var m = mudouAj(el); if (m) n++;
+      el.closest('.aj').classList.toggle('mudou', m);
+      if (el.classList.contains('liga')) { var on = el.getAttribute('aria-checked') === 'true'; if (on) ligados++; else desligados++; el.previousElementSibling.textContent = on ? 'Ligado' : 'Desligado'; }
+    });
+    var vis = 0, grupos = document.querySelectorAll('#v-ajustes .grupo');
+    grupos.forEach(function (g) {
+      var algum = 0;
+      g.querySelectorAll('.aj').forEach(function (row) {
+        var el = row.querySelector('[data-aj]'), txt = row.textContent.toLowerCase(), ok = !ajTxt || txt.indexOf(ajTxt) >= 0;
+        if (ajSit !== 'todos') ok = ok && !!el && (ajSit === 'mudou' ? mudouAj(el) : el.classList.contains('liga') && (el.getAttribute('aria-checked') === 'true') === (ajSit === 'ligados'));
+        row.hidden = !ok; if (ok && el) { algum++; vis++; } else if (ok) algum++;
+      });
+      g.hidden = !algum;
+      var lg = g.querySelectorAll('.liga[data-aj]'), on = Array.prototype.filter.call(lg, function (b) { return b.getAttribute('aria-checked') === 'true'; }).length;
+      var nAj = g.querySelectorAll('[data-aj]').length;
+      g.querySelector('.ajustes-cont').textContent = lg.length ? on + ' de ' + lg.length + (lg.length === 1 ? ' ligado' : ' ligados') : nAj ? plural(nAj, 'ajuste', 'ajustes') : 'só para ler';
+    });
+    $('ajustes-nada').hidden = vis > 0 || (ajSit === 'todos' && !ajTxt);
+    $('ajustes-resumo').textContent = (vis === els.length ? plural(els.length, 'ajuste', 'ajustes') : vis + ' de ' + plural(els.length, 'ajuste', 'ajustes')) + ' em ' + grupos.length + ' grupos' + (n ? ' · ' + plural(n, 'alteração ainda não salva', 'alterações ainda não salvas') : '');
+    $('ajustes-sits').innerHTML = [['todos', 'Todos', els.length], ['ligados', 'Ligados', ligados], ['desligados', 'Desligados', desligados], ['mudou', 'Alterados, sem salvar', n]].map(function (s) { return '<button type="button" data-ajsit="' + s[0] + '" aria-pressed="' + (ajSit === s[0]) + '">' + s[1] + ' <span class="n">' + s[2] + '</span></button>'; }).join('');
+    $('ajustes-barra').hidden = !n || estado['ajustes-quem'] !== 'presidente' || estado.vista !== 'ajustes';
+    $('ajustes-barra-n').textContent = plural(n, 'alteração ainda não salva', 'alterações ainda não salvas');
+  }
+  function voltarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { if (el.classList.contains('liga')) el.setAttribute('aria-checked', el.dataset.v0); else el.value = el.dataset.v0; }); }
+  function salvarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { el.dataset.v0 = valAj(el); }); desenharAj(); }
+  function prepararAj(v) {
+    voltarAj();
+    if (v === 'com') { $('aj-limite').value = '40'; $('aj-quem').value = 'so'; document.querySelector('[aria-labelledby="aj-r-valor"]').setAttribute('aria-checked', 'true'); }
+    desenharAj();
+  }
+
+  function aplicar() {
+    document.querySelectorAll('[data-grupo]').forEach(function (b) { if (b.classList.contains('ir')) return; b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor)); });
+    document.querySelectorAll('[data-mostra]').forEach(function (el) { el.hidden = !el.getAttribute('data-mostra').trim().split(/\s+/).every(function (c) { var i = c.indexOf(':'); return c.slice(i + 1).split('|').indexOf(estado[c.slice(0, i)]) !== -1; }); });
+    render(); renderAp(); renderLuz(); desenharAj();
+  }
+  function irPara(vista) { while (pilha.length) fechar(); estado.vista = vista; aplicar(); if (history.replaceState) history.replaceState(null, '', '#' + vista); window.scrollTo(0, 0); }
+  document.querySelectorAll('[data-padrao]').forEach(function (b) { estado[b.dataset.grupo] = b.dataset.valor; });
+  var h0 = location.hash.slice(1); if (h0 && document.querySelector('.aba[data-valor="' + h0 + '"]')) estado.vista = h0;
+  renderFixos();
+  function volta(sel) { var b = document.querySelector(sel); if (b) b.focus(); }
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target : null; if (!a) return; var x;
+    if ((x = a.closest('[data-pin-ok]')) && !x.disabled) {
+      var caixa = x.closest('.ov-dialogo'), pin = caixa.querySelector('.pin-inp');
+      if (pin && pin.value === '000000') { var er = caixa.querySelector('.erro-pin'); if (er) er.hidden = false; pin.value = ''; x.disabled = true; pin.focus(); return; }
+      toast(x.dataset.feito); while (pilha.length) fechar(); return;
+    }
+    if ((x = a.closest('[data-faz]')) && !x.disabled) { if (x.hasAttribute('data-salva')) salvarAj(); toast(x.dataset.feito); while (pilha.length) fechar(); return; }
+    if ((x = a.closest('#dl-foto'))) { $('dl-marca').value = 'Calorato FC-90'; x.textContent = 'Li a etiqueta. Está certo?'; return; }
+    if ((x = a.closest('[data-ir]'))) { irPara(x.dataset.ir); return; }
+    if ((x = a.closest('[data-asit]'))) { a0.sit = x.dataset.asit; render(); volta('[data-asit="' + a0.sit + '"]'); return; }
+    if ((x = a.closest('[data-psit]'))) { p0.sit = x.dataset.psit; renderAp(); volta('[data-psit="' + p0.sit + '"]'); return; }
+    if ((x = a.closest('[data-ajsit]'))) { ajSit = x.dataset.ajsit; desenharAj(); volta('[data-ajsit="' + ajSit + '"]'); return; }
+    if ((x = a.closest('button.liga[data-aj]'))) { x.setAttribute('aria-checked', String(x.getAttribute('aria-checked') !== 'true')); desenharAj(); return; }
+    if (a.closest('#ajustes-descartar')) { voltarAj(); desenharAj(); toast('Alterações descartadas.'); return; }
+    if ((x = a.closest('[data-abre]')) && !x.disabled) {
+      if (x.dataset.abre === 'gav' && !$('gav').hidden) { montarGav(x); $('gav').querySelector('[data-fecha]').focus(); return; }
+      abrir(x.dataset.abre, x); conferir($('dlg')); return;
+    }
+    if ((x = a.closest('[data-toast]')) && !x.disabled) toast(x.dataset.toast);
+    if ((x = a.closest('[data-fecha]')) && !x.disabled) fechar();
+    if ((x = a.closest('[data-grupo][data-valor]')) && !x.disabled) {
+      if (x.dataset.grupo === 'vista') { irPara(x.dataset.valor); return; }
+      while (pilha.length) fechar();
+      estado[x.dataset.grupo] = x.dataset.valor;
+      if (x.dataset.grupo === 'quem') { a0 = { sit: 'todos', txt: '', loja: '' }; p0 = { sit: 'todos', txt: '', loja: '' }; $('a-txt').value = ''; $('p-txt').value = ''; }
+      if (x.dataset.grupo === 'ajustes-mud') prepararAj(x.dataset.valor);
+      aplicar();
+    }
+  });
+  $('a-txt').addEventListener('input', function (e) { a0.txt = e.target.value; render(); });
+  $('p-txt').addEventListener('input', function (e) { p0.txt = e.target.value; renderAp(); });
+  $('a-loja').addEventListener('change', function (e) { a0.loja = e.target.value; render(); });
+  $('p-loja').addEventListener('change', function (e) { p0.loja = e.target.value; renderAp(); });
+  $('ajustes-busca').addEventListener('input', function (e) { ajTxt = e.target.value.trim().toLowerCase(); desenharAj(); });
+  document.querySelectorAll('#v-ajustes input[data-aj], #v-ajustes select[data-aj]').forEach(function (el) { el.addEventListener('input', desenharAj); el.addEventListener('change', desenharAj); });
+  aplicar();
+  /* As contas, para conferir de fora. */
+  window.__prototipo = {
+    agenda: AG.map(function (a) { return [a.id, prox(a), sitG(a)]; }), aparelhos: AP.map(function (a) { return [a.id, sitA(a), garantia(a), gasto(a)]; }), molhos: [somaCom(apD('molhos')), pct(apD('molhos'))],
+    prazos: ['vistoria', 'passou'].map(function (m) { var P = prazosDe(m); return [P.vist, P.resp, P.paga, P.facil, P.fim]; }), comida: comidaTotal(),
+    btu: Object.keys(LOJAS).map(function (l) { return total(AP.filter(function (a) { return a.l === l && a.btu; }).map(function (a) { return a.btu; })); })
+  };
+})();
+</script>
+</body>
+</html>
