@@ -27,7 +27,8 @@ import {
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { CamposDeHora } from './campos-de-hora';
-import { Escolha, RegraComFonte, useAberto } from './pecas';
+import { useAberto } from './ganchos';
+import { Escolha, RegraComFonte } from './pecas';
 
 // INCLUIR OU MUDAR UM EQUIPAMENTO DA COZINHA: o nome, o tipo, as horas e a faixa. As horas são as da loja e a faixa é a da regra, a não ser
 // que ele tenha as próprias. A faixa própria só aperta: quem confere é o servidor. Mudar as horas vale daqui para a frente.

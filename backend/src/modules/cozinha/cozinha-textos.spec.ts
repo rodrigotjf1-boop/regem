@@ -27,7 +27,10 @@ const SOLTOS = [
   'frontend/src/lib/api-cozinha.ts',
   'frontend/src/lib/cozinha.ts',
   'frontend/src/lib/fila-do-aparelho.ts',
+  'frontend/src/lib/kds-medidas.ts',
+  'frontend/src/components/kds/medidas-guardadas.tsx',
   'frontend/src/components/kds/pedido-de-medida.tsx',
+  'frontend/src/components/kds/use-medidas-do-kds.ts',
   'frontend/src/components/tarefa/medidas-do-turno.tsx',
   'frontend/src/app/config/cozinha/page.tsx',
 ];

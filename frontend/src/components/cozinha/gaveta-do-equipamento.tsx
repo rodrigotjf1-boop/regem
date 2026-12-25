@@ -12,9 +12,9 @@ import { ApiError, handleApiError } from '@/lib/api';
 import { abrirConserto, apiCozinha, fotoNaTela } from '@/lib/api-cozinha';
 import { TOM_DA_FAIXA, TOM_DA_LINHA, emFrase, noCampo, type EquipamentoAberto, type EquipamentoNaTela, type LinhaDeHoje } from '@/lib/cozinha';
 import type { EstadoDaFila } from '@/lib/fila-do-aparelho';
-import { CampoDoVisor, useGrau } from './campo-do-visor';
+import { CampoDoVisor } from './campo-do-visor';
 import { OQueFoiFeito } from './comida';
-import { grauGuardado, quandoFoi } from './fila-guardada';
+import { grauGuardado, quandoFoi, useGrau } from './ganchos';
 import { Quadro, RegraComFonte, temPermissao, useEnvio, type OndeSeMede } from './pecas';
 
 // A GAVETA DO EQUIPAMENTO (protótipo `mockups/regem-seguranca-dos-alimentos.html`): como ele está agora, o que conferir, o que foi feito da

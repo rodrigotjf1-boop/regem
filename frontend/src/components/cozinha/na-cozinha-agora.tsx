@@ -7,13 +7,12 @@ import { Card } from '@/components/ui/card';
 import { Selo, texto2, type Tom } from '@/components/ui/lista';
 import { ApiError, handleApiError } from '@/lib/api';
 import { apiCozinha } from '@/lib/api-cozinha';
-import { TOM_DO_QUE_ESFRIA, emFrase, type AbaDaCozinha, type AmostraNaTela, type Comida, type EsfriamentoNaTela } from '@/lib/cozinha';
+import { TOM_DO_QUE_ESFRIA, emFrase, medirOQueEsfria, type AbaDaCozinha, type AlvoDeMedir, type AmostraNaTela, type Comida, type EsfriamentoNaTela } from '@/lib/cozinha';
 import type { EstadoDaFila } from '@/lib/fila-do-aparelho';
 import { toast } from '@/lib/toast';
 import { DialogoDaComida } from './comida';
-import { medirOQueEsfria, type AlvoDeMedir } from './dialogo-medir';
 import { DialogoDasAmostras, DialogoDescartar, DialogoDoOleo, DialogoEsfriar, DialogoTirarDaLista } from './dialogos-da-cozinha';
-import { grauGuardado, quandoFoi } from './fila-guardada';
+import { grauGuardado, quandoFoi } from './ganchos';
 import type { OndeSeMede } from './pecas';
 
 // NA COZINHA AGORA (protótipo `mockups/regem-seguranca-dos-alimentos.html`): a comida que está esfriando, com o tempo que falta, o óleo da

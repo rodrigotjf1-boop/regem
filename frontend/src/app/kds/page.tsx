@@ -19,8 +19,12 @@ import { KdsLados } from '@/components/kds/kds-lados';
 import { KdsResumoItens } from '@/components/kds/kds-resumo-itens';
 import { KdsProdutosGaveta } from '@/components/kds/kds-produtos-gaveta';
 import { KdsDespacho, type KdsDespachoUi, type QuemLevaNoKds, type ResultadoNoDespacho } from '@/components/kds/kds-despacho';
+import { MedidasGuardadas } from '@/components/kds/medidas-guardadas';
+import { PedidoDeMedida } from '@/components/kds/pedido-de-medida';
+import { avisoNaTela, useMedidasDoKds } from '@/components/kds/use-medidas-do-kds';
 import { kdsPerguntaQuemLeva } from '@/lib/acerto-entregador';
 import { ACAO_KDS, TEMAS_KDS, variaveisDoKds, type TemaKds } from '@/lib/kds-tema';
+import { botaoDoAviso, lerRefDoAviso, nomeDoAviso } from '@/lib/kds-medidas';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
 import { criarReleituraAgrupada } from '@/lib/releitura-agrupada';
 import {
@@ -126,6 +130,8 @@ type Alerta = {
   servidor?: boolean;
   // O tipo do aviso guardado (loja, farol, gestão…): a tela que deixou de receber o tipo o tira do rodapé (KDS-R1-49).
   tipo?: string;
+  // Só o das medidas da cozinha (mig 622): o que ele espera e de qual equipamento, ou comida. Abre o quadro de anotar.
+  ref?: string;
 };
 
 // ── Fase C: filtros ricos (aninhados por canal) ──────────────────────────────
@@ -192,6 +198,7 @@ const ORIGEM_DO_AVISO: Record<string, string> = {
   gestao: 'Aviso de gestão',
   farol: 'Farol',
   pausa: 'Pausa dos canais',
+  medida: 'Medidas da cozinha',
 };
 
 // O aviso que veio do servidor (`kds:alerta` ao vivo, ou o pendente recuperado — mig 412) → o aviso do rodapé. O urgente
@@ -210,6 +217,7 @@ function alertaDoServidor(a: any): Alerta {
     origem: ORIGEM_DO_AVISO[String(a.tipo)] ?? 'Alertas da loja',
     servidor: true,
     tipo: typeof a.tipo === 'string' && a.tipo ? a.tipo : 'loja',
+    ref: typeof a.ref === 'string' ? a.ref : undefined,
   };
 }
 
@@ -700,6 +708,9 @@ export default function KdsPage() {
         .map(alertaDoServidor);
       const agora = Date.now();
       for (const a of doServidor) if (!chegouEmRef.current.has(a.id)) chegouEmRef.current.set(a.id, agora);
+      // O pedido de medida que saiu sem resposta volta com o mesmo id quando volta a valer (as medidas religadas, o equipamento
+      // de volta ao uso): a marca de "resolvido" de antes desta leitura não o esconde.
+      for (const a of doServidor) if (a.tipo === 'medida' && (confirmadosRef.current.get(a.id) ?? inicioMs) < inicioMs) confirmadosRef.current.delete(a.id);
       setAlertas((prev) =>
         conciliarPendentes(prev, doServidor, {
           inicioMs,
@@ -1111,6 +1122,8 @@ export default function KdsPage() {
       }
       if (destino === 'ignorar') return;
       const novo = alertaDoServidor(a);
+      // O pedido de medida que o servidor manda de novo voltou a valer (ele não repete o que foi respondido).
+      if (novo.tipo === 'medida') confirmadosRef.current.delete(novo.id);
       if (confirmadosRef.current.has(novo.id)) return; // já levou "Ciente" (KDS-R1-23)
       chegouEmRef.current.set(novo.id, Date.now()); // a leitura dos pendentes que começou antes dele não o tira
       setAlertas((prev) => [novo, ...prev.filter((x) => x.id !== novo.id)]);
@@ -1124,6 +1137,7 @@ export default function KdsPage() {
     socket.on('kds:aviso-ciente', (p: any) => {
       if (!p?.id) return;
       marcarConfirmado(String(p.id));
+      alertasEsperandoRef.current = alertasEsperandoRef.current.filter((x) => String(x?.id) !== String(p.id));
       setAlertas((prev) => prev.filter((x) => x.id !== String(p.id)));
       // O Ciente de outra tela também abre lugar na leitura cheia: a mesma reposição (uma por sequência — KDS-R3-05).
       reporPendentes();
@@ -1337,11 +1351,30 @@ export default function KdsPage() {
 
   // Um segundo do rodapé: só o aviso mostrado conta; o que fica até o "Ciente" não conta (regra em `passarUmSegundo`).
   useEffect(() => {
-    const t = setInterval(() => setAlertas((prev) => passarUmSegundo(prev)), 1000);
+    const t = setInterval(() => setAlertas((prev) => passarUmSegundo(prev, avisoNaTela)), 1000);
     return () => clearInterval(t);
   }, []);
 
-  const mostrado = escolherAlertaDoRodape(alertas);
+  // AS MEDIDAS DA COZINHA (mig 622): o "Anotar" e o "Abrir" do rodapé, o quadro com o teclado de números e as medidas que ficaram
+  // guardadas nesta tela. O pedido já respondido aqui, com a medida esperando a conexão, não aparece no rodapé (`naTela`).
+  const tirarAvisos = useCallback((sai: (a: Alerta) => boolean) => setAlertas((prev) => (prev.some(sai) ? prev.filter((x) => !sai(x)) : prev)), []);
+  const medidas = useMedidasDoKds({ alertas, conectado, tirar: tirarAvisos });
+  const { naTela: avisosNaTela, aberto: medidaAberta, fechar: fecharMedida } = medidas;
+  /** O botão do aviso: "Anotar" ou "Abrir" no das medidas, "Visto" no pedido alterado, "Ciente" nos outros. */
+  const acaoDoAviso = (a: Alerta) => {
+    const ref = lerRefDoAviso(a.ref);
+    return ref ? { rotulo: botaoDoAviso(ref), nome: `${botaoDoAviso(ref)}: ${nomeDoAviso(a.titulo)}` } : { rotulo: a.cartaoId ? 'Visto' : 'Ciente', nome: undefined };
+  };
+  function responderAviso(a: Alerta) {
+    if (!lerRefDoAviso(a.ref)) return void ciente(a);
+    if (listaAberta) {
+      setListaAberta(false);
+      maisBtRef.current?.focus({ preventScroll: true }); // a lista fecha: é para cá que o foco volta depois do quadro
+    }
+    medidas.abrir(a);
+  }
+
+  const mostrado = escolherAlertaDoRodape(avisosNaTela);
   // O "agora" de toda conta de tempo do cartão é o do SERVIDOR (KDS-R1-20): a TV 30 min adiantada marcava o agendado como
   // atrasado. Sem amostra ainda (antes da 1ª leitura), o relógio do aparelho.
   const nowMs = (now ? now.getTime() : Date.now()) + (relogioRef.current?.desvio ?? 0);
@@ -1678,12 +1711,13 @@ export default function KdsPage() {
   //    número só leva o foco para o campo.
   //  · forma de uso TOQUE — como sempre foi: número solto cai na senha; Enter num botão é do botão.
   // Esc fecha só o que está por cima: o diálogo, depois a lista de avisos, depois a gaveta.
-  const painelAberto = !!gaveta || dialogoFinalizar || produtosAberto || dialogoDespacho || pedindoSenha;
+  const painelAberto = !!gaveta || dialogoFinalizar || produtosAberto || dialogoDespacho || pedindoSenha || !!medidaAberta;
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         // O diálogo da senha abre por cima da gaveta ⚙: o Esc fecha só ele (ERR-275).
         if (pedindoSenha) return fecharPedidoDeSenha();
+        if (medidaAberta) return fecharMedida();
         if (dialogoFinalizar) return fecharDialogo();
         if (listaAberta) {
           setListaAberta(false);
@@ -1711,7 +1745,7 @@ export default function KdsPage() {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uso, painelAberto, pedirTelaCheia, mostrarMapa, temSessao, dialogoFinalizar, listaAberta, gaveta, fecharDialogo, fecharGaveta, pedindoSenha, fecharPedidoDeSenha]);
+  }, [uso, painelAberto, pedirTelaCheia, mostrarMapa, temSessao, dialogoFinalizar, listaAberta, gaveta, fecharDialogo, fecharGaveta, pedindoSenha, fecharPedidoDeSenha, medidaAberta, fecharMedida]);
 
   // Forma de uso TECLADO: o campo da senha é o dono do foco — ao abrir a tela, ao fechar um
   // painel, ao voltar para a janela e depois de QUALQUER clique (botão, filtro, cartão, fundo).
@@ -1801,10 +1835,10 @@ export default function KdsPage() {
     const el = letreiroRef.current;
     setCortado(!!el && el.scrollHeight > el.clientHeight + 1);
   }, [mostrado?.id, mostrado?.titulo, mostrado?.detalhe, larguraTick, esc]);
-  const ordenados = ordenarAlertas(alertas);
+  const ordenados = ordenarAlertas(avisosNaTela);
   useEffect(() => {
-    if (!alertas.length) setListaAberta(false);
-  }, [alertas.length]);
+    if (!avisosNaTela.length) setListaAberta(false);
+  }, [avisosNaTela.length]);
 
   const nomeDaTela = kdsAtual?.nome ?? 'KDS da loja';
   const tipoDaTela = kdsAtual ? (modoDespacho ? 'Despacho' : modoEntrega ? 'Entrega' : 'KDS') : 'todos';
@@ -2006,6 +2040,7 @@ export default function KdsPage() {
             </span>
           </div>
         )}
+        <MedidasGuardadas fila={medidas.fila} />
         {!semConexao && falhaDaFila && (
           <div className="k-faixa" role="alert">
             <span className="k-ic" aria-hidden="true">
@@ -2159,29 +2194,29 @@ export default function KdsPage() {
               </span>
             </div>
             {(mostrado.ciente || mostrado.cartaoId) && (
-              <button type="button" className="k-ciente" onClick={() => ciente(mostrado)}>
-                {mostrado.cartaoId ? 'Visto' : 'Ciente'}
+              <button type="button" className="k-ciente" aria-label={acaoDoAviso(mostrado).nome} onClick={() => responderAviso(mostrado)}>
+                {acaoDoAviso(mostrado).rotulo}
               </button>
             )}
-            {(alertas.length > 1 || cortado) && (
+            {(avisosNaTela.length > 1 || cortado) && (
               <button
                 ref={maisBtRef}
                 type="button"
                 className="k-mais"
                 aria-expanded={listaAberta}
                 aria-controls="kds-avisos"
-                aria-label={alertas.length > 1 ? `${alertas.length} avisos na tela: abrir a lista` : 'Ver o aviso inteiro'}
+                aria-label={avisosNaTela.length > 1 ? `${avisosNaTela.length} avisos na tela: abrir a lista` : 'Ver o aviso inteiro'}
                 onClick={() => setListaAberta((v) => !v)}
               >
-                {alertas.length > 1 ? `${alertas.length} avisos` : 'Ver tudo'}
+                {avisosNaTela.length > 1 ? `${avisosNaTela.length} avisos` : 'Ver tudo'}
               </button>
             )}
           </footer>
         )}
-        {listaAberta && alertas.length > 0 && (
+        {listaAberta && avisosNaTela.length > 0 && (
           <div className="k-lista" id="kds-avisos" role="dialog" aria-label="Avisos na tela">
             <header>
-              <span>Avisos na tela ({alertas.length})</span>
+              <span>Avisos na tela ({avisosNaTela.length})</span>
               <button
                 type="button"
                 className="k-x"
@@ -2205,8 +2240,8 @@ export default function KdsPage() {
                       <span className="pri">{rotuloDaPrioridade(a.prioridade)}</span> · {a.origem} · {hm(new Date(a.em))}
                     </span>
                     {a.ciente || a.cartaoId ? (
-                      <button type="button" onClick={() => ciente(a)}>
-                        {a.cartaoId ? 'Visto' : 'Ciente'}
+                      <button type="button" aria-label={acaoDoAviso(a).nome} onClick={() => responderAviso(a)}>
+                        {acaoDoAviso(a).rotulo}
                       </button>
                     ) : (
                       <span>sai sozinho em {a.restanteSeg} s</span>
@@ -2636,6 +2671,11 @@ export default function KdsPage() {
 
       {/* "Liberar com a senha do gerente" (mig 547): por cima da gaveta ⚙; o Esc fecha só ele. */}
       {pedindoSenha && <KdsLiberarTela aoFechar={fecharPedidoDeSenha} aoLiberar={liberarTela} />}
+
+      {/* A medida da cozinha, com o teclado de números da tela. O Esc fecha; tocar fora, não. */}
+      {medidaAberta && (
+        <PedidoDeMedida key={medidaAberta.aviso.id} aberto={medidaAberta} m={medidas} aoCiente={ciente} aoMudar={() => void recuperarPendentes()} avisar={mostrarToque} />
+      )}
 
       {/* Atalho abriu com ?full=1 → oferece tela cheia (o navegador exige um clique). */}
       {pedirTelaCheia && (

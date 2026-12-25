@@ -1,14 +1,15 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { BOTAO_DO_PE, Faixa } from '@/components/financeiro/contas/pecas';
 import { Button } from '@/components/ui/button';
 import { texto2 } from '@/components/ui/lista';
 import { Dialogo } from '@/components/ui/sobreposto';
-import { ApiError, getCategoria, handleApiError, podePerm } from '@/lib/api';
+import { getCategoria, handleApiError, podePerm } from '@/lib/api';
 import { TOM_DA_FAIXA, type FaixaDaTela, type LojaNaTela, type Quem, type TextoComFonte } from '@/lib/cozinha';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
+import { pedeReler, useAberto } from './ganchos';
 
 // AS PEÇAS DAS MEDIDAS DA COZINHA (protótipo `mockups/regem-seguranca-dos-alimentos.html`): a faixa com a lista de nomes, a regra com a
 // norma de onde ela saiu, e o quadro dos diálogos, com o envio que trata cada resposta do servidor. O resto vem das peças comuns.
@@ -52,35 +53,6 @@ export function RegraComFonte({ regra }: { regra: TextoComFonte }) {
       ))}
     </div>
   );
-}
-
-/** O que mudou enquanto a pessoa olhava: a tela relê, e o diálogo fecha com o motivo. */
-const PEDE_RELER: ReadonlySet<string> = new Set([
-  'JA_ANOTADA',
-  'COZINHA_DESLIGADA',
-  'FORA_DE_USO',
-  'EQUIPAMENTO_NAO_ENCONTRADO',
-  'ESFRIAMENTO_NAO_ENCONTRADO',
-  'ESFRIAMENTO_CANCELADO',
-  'MEDIDA_NAO_ENCONTRADA',
-  'JA_CORRIGIDA',
-  'MEDIDA_MUDOU',
-  'MEDIDA_NA_FAIXA',
-  'AINDA_NO_TEMPO',
-  'JA_PASSOU',
-  'AMOSTRA_DESLIGADA',
-  'AMOSTRA_NAO_ENCONTRADA',
-]);
-export const pedeReler = (e: unknown): boolean => e instanceof ApiError && !!e.code && PEDE_RELER.has(e.code);
-
-/** O quadro ainda está na tela? A resposta que chega depois de a pessoa fechar não fecha, nem abre, o que veio no lugar dele. */
-export function useAberto(): { readonly current: boolean } {
-  const aberto = useRef(true);
-  useEffect(() => {
-    aberto.current = true;
-    return () => void (aberto.current = false);
-  }, []);
-  return aberto;
 }
 
 /**

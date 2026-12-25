@@ -199,10 +199,13 @@ export function fotoNaTela(endereco: string): string {
 
 // ───────────────────────────────────────────── a fila deste aparelho ─────────────────────────────────────────────
 
+/** Esta tela tem com o que entrar? No KDS sem ninguém e sem código, a pergunta ao servidor levaria a tela ao login. */
+const podeMandar = (porta: PortaDaMedida): boolean => (porta === 'aparelho' ? !!codigoDoAparelho() : !!getToken());
+
 export const filaDaCozinha = criarFila({
   armazem: armazemDoNavegador(),
   enviar: (m, corpo) => apiCozinha.anotar(m.porta, corpo, m.loja.id),
-  podeMandar: (porta) => (porta === 'aparelho' ? !!codigoDoAparelho() : !!getToken()),
+  podeMandar,
   acerto: acertoDoRelogio,
   agora: () => Date.now(),
 });
@@ -224,7 +227,7 @@ export function ligarAFila(): () => void {
     const porta = portaDestaTela();
     const fixa = porta === 'aparelho' ? null : getUnidadeFixa();
     const tentar = async () => {
-      if (!perguntei && (await filaDaCozinha.temDeOutraLoja())) {
+      if (!perguntei && podeMandar(porta) && (await filaDaCozinha.temDeOutraLoja())) {
         const lidas = await apiCozinha.lojas(porta).catch(() => null);
         if (!aberta) return;
         perguntei = lidas !== null;

@@ -1,57 +1,44 @@
 'use client';
 
-import { useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import { Faixa } from '@/components/financeiro/contas/pecas';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialogo } from '@/components/ui/sobreposto';
-import { handleApiError } from '@/lib/api';
-import { apiCozinha } from '@/lib/api-cozinha';
-import { corpoDaDecisao, emFrase, type Comida, type DestinoDaComida, type EsfriamentoNaTela } from '@/lib/cozinha';
+import { emFrase, type Comida, type DestinoDaComida, type EsfriamentoNaTela } from '@/lib/cozinha';
 import { toast } from '@/lib/toast';
-import { uuid } from '@/lib/uuid';
-import { RegraComFonte, pedeReler, useAberto } from './pecas';
+import { useAberto, useDecisao, type ComidaDe } from './ganchos';
+import { RegraComFonte } from './pecas';
 
 // O QUE FOI FEITO COM A COMIDA (SA-6): o Regem diz o que a regra manda e anota o que a pessoa decidiu. Ele não manda usar nem jogar nada
 // fora, e não diz que a comida está boa.
 
-type De = { medidaId: string } | { esfriamentoId: string };
-
-export function OQueFoiFeito({ comida, de, feito, aoMudar, aoAnotar }: { comida: Comida; de: De; feito: string | null; aoMudar: () => void; aoAnotar?: () => void }) {
+export function OQueFoiFeito({ comida, de, feito, aoMudar, aoAnotar }: { comida: Comida; de: ComidaDe; feito: string | null; aoMudar: () => void; aoAnotar?: () => void }) {
   const campo = useId();
   const [nota, setNota] = useState('');
-  const [enviando, setEnviando] = useState<string | null>(null);
   const [erro, setErro] = useState('');
   const aberto = useAberto();
-  // Um id por resposta, até o servidor confirmar: sem conexão, repetir a mesma não a grava duas vezes, e trocar de ideia é outra anotação.
-  const ids = useRef(new Map<string, string>()).current;
+  const { enviando, decidir } = useDecisao('tela', de);
 
-  async function anotar(destino: DestinoDaComida | null) {
+  async function anotar(destino?: DestinoDaComida) {
     const escrito = nota.trim();
     if (enviando) return;
     if (escrito.length === 1) return setErro('Escreva o que foi feito com pelo menos 2 letras, ou deixe em branco.');
-    const chave = `${destino ?? ''}|${escrito}`;
-    const id = ids.get(chave) ?? uuid();
-    ids.set(chave, id);
-    setEnviando(destino ?? 'nota');
     setErro('');
-    try {
-      const r = await apiCozinha.decidir('tela', corpoDaDecisao({ id, ...de, ...(destino ? { destino } : {}), nota: escrito }));
-      ids.delete(chave);
-      toast.success(r.texto || 'Anotado.');
-      aoMudar();
-      if (!aberto.current) return;
-      setNota('');
-      aoAnotar?.();
-    } catch (e) {
-      const motivo = handleApiError(e, 'Não consegui anotar agora. Tente de novo.');
-      if (pedeReler(e)) aoMudar();
-      if (aberto.current) setErro(motivo);
-      else toast.error(motivo, 9000);
-    } finally {
-      setEnviando(null);
+    const r = await decidir({ destino, nota: escrito });
+    if (!r) return;
+    if ('motivo' in r) {
+      if (r.releia) aoMudar();
+      if (aberto.current) setErro(r.motivo);
+      else toast.error(r.motivo, 9000);
+      return;
     }
+    toast.success(r.texto);
+    aoMudar();
+    if (!aberto.current) return;
+    setNota('');
+    aoAnotar?.();
   }
 
   return (
@@ -74,7 +61,7 @@ export function OQueFoiFeito({ comida, de, feito, aoMudar, aoAnotar }: { comida:
         <Label htmlFor={campo}>O que mais foi feito (opcional)</Label>
         <div className="flex flex-wrap gap-2">
           <Input id={campo} className="min-w-0 flex-1 basis-52" maxLength={200} autoComplete="off" value={nota} placeholder="Exemplo: passei para a outra geladeira" onChange={(e) => setNota(e.target.value)} />
-          <Button type="button" variant="outline" disabled={nota.trim().length < 2 || !!enviando} onClick={() => void anotar(null)}>
+          <Button type="button" variant="outline" disabled={nota.trim().length < 2 || !!enviando} onClick={() => void anotar()}>
             {enviando === 'nota' ? 'Um instante…' : 'Anotar'}
           </Button>
         </div>

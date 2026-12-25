@@ -602,6 +602,11 @@ export const getUnidadeFixa = () => globalThis.lojaFixa ?? null;`,
   globalThis.window.location = { pathname: '/kds', search: '?token=codigo-do-kds', href: 'https://app.exemplo.invalid/kds?token=codigo-do-kds' };
   armazem.tabela.set('k', { ...guardada, id: 'k', porta: 'aparelho' });
   assert.deepEqual(await naTela(), [['GET /producao/aparelho/medidas/lojas', 'POST /producao/aparelho/medidas pelo código'], [], []]);
+  // O KDS sem ninguém e sem código, com medida no disco, não pergunta nada: a recusa do servidor levaria a tela ao login.
+  globalThis.window.location = { pathname: '/kds', search: '', href: 'https://app.exemplo.invalid/kds' };
+  guardarNoDisco(['a', 'l1']);
+  assert.deepEqual(await naTela(), [[], [], ['a']]);
+  armazem.tabela.clear();
   delete globalThis.semPessoa;
 
   // Sem nenhum acerto do relógio, a margem é a maior que a porta aceita; o acerto que chegou depois serve.
@@ -669,13 +674,65 @@ export const getUnidadeFixa = () => globalThis.lojaFixa ?? null;`,
   assert.equal(c.problemaDosPratos(['Arroz']), null);
   assert.deepEqual(['', '7,2', '7.25', '0', '-1', 'dois', '1,2345'].map(c.lerQuantidade), [undefined, 7.2, 7.25, null, null, null, null]);
 
+  // ───────────────────────────── o pedido da medida no KDS ─────────────────────────────
+  // O que a tela lê do aviso é o que o servidor escreve nele: o `ref` e o nome que vem depois do que ele pede.
+  for (const a of ['common/id-deterministico', 'common/avisos-do-kds', 'modules/kds/alerta-kds', 'modules/etiqueta-validade/etiqueta-conteudo', 'modules/cozinha/cozinha-textos', 'modules/cozinha/cozinha-tela', 'modules/cozinha/cozinha-pedidos'])
+    preparar(join(back, ...`${a}.ts`.split('/')), `${a}.mjs`);
+  preparar(join(front, 'lib', 'kds-medidas.ts'), 'lib/kds-medidas.mjs');
+  const P = await carregar('modules/cozinha/cozinha-pedidos.mjs');
+  const X = await carregar('modules/cozinha/cozinha-textos.mjs');
+  const M = await carregar('lib/kds-medidas.mjs');
+  const UM = '0b5f1c2e-1111-4222-8333-444455556666';
+  const HORA = 1_800_000_000_000;
+  const refDe = (espera, alvo = 'aparelho', desde = HORA) => `${espera}:${alvo}:${UM}:${desde}`;
+  const REFS = [refDe('medir'), refDe('fora'), refDe('medir', 'esfriamento'), refDe('passou', 'esfriamento')];
+  for (const ref of [...REFS, refDe('olhar'), refDe('medir', 'fogao'), `medir:aparelho:x:${HORA}`, `medir:aparelho:${UM}`, '', null]) assert.deepEqual(M.lerRefDoAviso(ref), P.lerRefDoAviso(ref), `o ref "${ref}"`);
+  assert.deepEqual(REFS.map((ref) => M.botaoDoAviso(M.lerRefDoAviso(ref))), ['Anotar', 'Abrir', 'Anotar', 'Abrir']);
+  for (const titulo of [X.tituloDoPedido, X.tituloDeNovo, X.tituloDeFora, X.tituloDoQuePassou]) assert.equal(M.nomeDoAviso(titulo('Molho: da casa')), 'Molho: da casa');
+  assert.equal(M.nomeDoAviso('Freezer da batata'), 'Freezer da batata');
+  const deste = { alvo: 'aparelho', id: UM };
+  assert.deepEqual([...REFS, undefined].map((ref) => M.pedeEstaMedida(ref, deste)), [true, false, false, false, false]);
+
+  // A medida guardada nesta tela esconde o pedido que ela responde, e só ele; a recusada o devolve.
+  const daqui = { ...guardada, alvoId: UM, em: HORA, acerto: { desvio: 0, incerteza: 0 } };
+  const responde = (mais, ref = REFS[0]) => M.respondidoAqui(M.lerRefDoAviso(ref), [{ ...daqui, ...mais }], null);
+  assert.equal(responde({}), true);
+  assert.deepEqual([responde({ em: HORA - 2_000 }), responde({ em: HORA - 2_001 })], [true, false], 'a folga do relógio conta a favor de quem mediu, e a medida de antes não responde');
+  assert.equal(responde({ recusa: { status: 409, code: null, message: 'Não deu.' } }), false);
+  assert.deepEqual([responde({ alvoId: 'outro' }), responde({ alvo: 'esfriamento' }), responde({}, REFS[1])], [false, false, false], 'a comida espera a resposta dela, que não fica guardada');
+
+  // Por que o quadro não mede: mudou alguma coisa depois do aviso. A comida que já passou do tempo ainda se mede.
+  const noQuadro = (mais) => M.porQueNaoMede({ ligada: true, alvo: 'aparelho', emUso: true, ...mais });
+  const esfriando = (situacao) => ({ alvo: 'esfriamento', esfriamento: { situacao, resta: 'Chegou a tempo' } });
+  assert.deepEqual([noQuadro({}), noQuadro(esfriando('esfriando')), noQuadro(esfriando('passou'))], [null, null, null]);
+  assert.match(noQuadro({ ligada: false }), /desligadas nesta loja/);
+  assert.match(noQuadro({ emUso: false }), /saiu de uso/);
+  assert.equal(noQuadro(esfriando('chegou')), 'Chegou a tempo.');
+
+  // Quem mediu: ninguém vem escolhido, além de quem acabou de dizer quem é nesta tela.
+  const gente = (n, noTurno) => Array.from({ length: n }, (_, i) => ({ id: `${noTurno ? 't' : 'p'}${i}`, nome: `Pessoa ${i}`, noTurno }));
+  const equipe = [...gente(2, true), ...gente(2, false)];
+  const daVez = (ultima, agora) => M.pessoaDaVez(equipe, ultima, agora);
+  assert.deepEqual([daVez(null, 0), daVez({ id: 'p1', em: 0 }, M.LEMBRA_QUEM_MS - 1), daVez({ id: 'p1', em: 0 }, M.LEMBRA_QUEM_MS), daVez({ id: 'saiu', em: 0 }, 1)], [null, 'p1', null, null]);
+  const mostradas = (e, eu) => Object.values(M.quemMostrar(e, eu)).map((l) => l.map((p) => p.id).join(' '));
+  assert.deepEqual(mostradas(equipe, null), ['t0 t1', 'p0 p1'], 'em botões, quem está no turno');
+  assert.deepEqual(mostradas(equipe, 'p1'), ['t0 t1 p1', 'p0'], 'e quem entrou nesta tela');
+  assert.deepEqual(mostradas(gente(3, false), null), ['p0 p1 p2', ''], 'ninguém na escala: a equipe toda, se couber');
+  assert.deepEqual(mostradas(gente(9, false), 'p8'), ['p8', 'p0 p1 p2 p3 p4 p5 p6 p7']);
+  assert.deepEqual(mostradas(gente(9, true), null), ['t0 t1 t2 t3 t4 t5 t6 t7', 't8']);
+
+  // As teclas da tela.
+  const digitado = (...teclas) => teclas.reduce(M.apertar, '');
+  assert.deepEqual([digitado('3', ',', '8'), digitado(',', '5'), digitado('sinal', '1', '8'), digitado('1', '8', 'sinal'), digitado('1', 'sinal', 'sinal'), digitado('sinal', ',', '5')], ['3,8', '0,5', '-18', '-18', '1', '-0,5']);
+  assert.equal(new Set(M.TECLAS.map((t) => t.dito ?? t.rotulo)).size, 12, 'cada tecla tem o seu nome');
+
   // ───────────────────────────── os arquivos das telas ─────────────────────────────
   const daPasta = (...p) => readdirSync(join(front, ...p)).map((a) => join(front, ...p, a));
   const telas = [
-    ...['cozinha.ts', 'fila-do-aparelho.ts', 'api-cozinha.ts'].map((a) => join(front, 'lib', a)),
+    ...['cozinha.ts', 'fila-do-aparelho.ts', 'api-cozinha.ts', 'kds-medidas.ts'].map((a) => join(front, 'lib', a)),
     ...daPasta('components', 'cozinha'),
     join(front, 'components', 'tarefa', 'medidas-do-turno.tsx'),
-    join(front, 'components', 'kds', 'pedido-de-medida.tsx'),
+    ...['pedido-de-medida.tsx', 'medidas-guardadas.tsx', 'use-medidas-do-kds.ts'].map((a) => join(front, 'components', 'kds', a)),
     join(front, 'app', 'config', 'cozinha', 'page.tsx'),
   ];
   const servidor = [

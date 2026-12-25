@@ -12,13 +12,14 @@ import { FiltroSelect, ListaDados, NomeComApoio, Selo, SituacoesContadas, Titulo
 import { SkeletonList } from '@/components/ui/skeleton';
 import { handleApiError } from '@/lib/api';
 import { apiCozinha } from '@/lib/api-cozinha';
-import { TOM_DA_SITUACAO, type AbaDaCozinha, type EquipamentoNaTela, type Nomeado, type ResumoDaPlanilha } from '@/lib/cozinha';
+import { TOM_DA_SITUACAO, medirEquipamento, type AbaDaCozinha, type AlvoDeMedir, type EquipamentoNaTela, type Nomeado, type ResumoDaPlanilha } from '@/lib/cozinha';
 import { semResposta, type EstadoDaFila } from '@/lib/fila-do-aparelho';
 import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { cn } from '@/lib/utils';
-import { DialogoMedir, medirEquipamento, type AlvoDeMedir, type OQueFoiAnotado } from './dialogo-medir';
-import { FaixaDaFila, grauGuardado, quandoFoi, useFilaDaCozinha } from './fila-guardada';
+import { DialogoMedir, type OQueFoiAnotado } from './dialogo-medir';
+import { FaixaDaFila } from './fila-guardada';
+import { grauGuardado, quandoFoi, useFilaDaCozinha } from './ganchos';
 import { GavetaDaPlanilha, useBaixarPlanilha } from './gaveta-da-planilha';
 import { GavetaDoEquipamento } from './gaveta-do-equipamento';
 import { NaCozinhaAgora } from './na-cozinha-agora';

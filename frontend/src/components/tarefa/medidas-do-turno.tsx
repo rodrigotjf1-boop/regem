@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { DialogoDaComida } from '@/components/cozinha/comida';
-import { DialogoMedir, medirEquipamento, medirOQueEsfria, type AlvoDeMedir } from '@/components/cozinha/dialogo-medir';
-import { FaixaDaFila, grauGuardado, quandoFoi, useFilaDaCozinha } from '@/components/cozinha/fila-guardada';
+import { DialogoMedir } from '@/components/cozinha/dialogo-medir';
+import { FaixaDaFila } from '@/components/cozinha/fila-guardada';
+import { grauGuardado, quandoFoi, useFilaDaCozinha } from '@/components/cozinha/ganchos';
 import { GavetaDoEquipamento } from '@/components/cozinha/gaveta-do-equipamento';
 import { FaixaDaCozinha, type OndeSeMede } from '@/components/cozinha/pecas';
 import { Falhou } from '@/components/financeiro/contas/leitura';
@@ -13,7 +14,18 @@ import { Card } from '@/components/ui/card';
 import { Selo, texto2, type Tom } from '@/components/ui/lista';
 import { handleApiError } from '@/lib/api';
 import { apiCozinha } from '@/lib/api-cozinha';
-import { TOM_DA_SITUACAO, TOM_DO_QUE_ESFRIA, type AlvoDaMedida, type Comida, type EsfriamentoNaTela, type Nomeado, type TurnoDaCozinha } from '@/lib/cozinha';
+import {
+  TOM_DA_SITUACAO,
+  TOM_DO_QUE_ESFRIA,
+  medirEquipamento,
+  medirOQueEsfria,
+  type AlvoDaMedida,
+  type AlvoDeMedir,
+  type Comida,
+  type EsfriamentoNaTela,
+  type Nomeado,
+  type TurnoDaCozinha,
+} from '@/lib/cozinha';
 import { semResposta, type EstadoDaFila } from '@/lib/fila-do-aparelho';
 import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';

@@ -235,7 +235,7 @@ export interface AjustesNaTela {
     tipos: { id: TipoDeEquipamento; nome: string; exposto: boolean; temDeFicar: string; regra: TextoComFonte }[];
   };
   equipamentos: EquipamentoNoCadastro[];
-  oleo: { produtos: Nomeado[]; insumo: { nome: string; unidade: string } | null };
+  oleo: { produtos: Nomeado[]; insumo: (Nomeado & { unidade: string }) | null };
 }
 export interface Achado extends Nomeado {
   nota: string | null;
@@ -348,6 +348,46 @@ export function aoDigitar(e: Pick<EquipamentoNaTela, 'tipo' | 'limite'>, valor: 
     ? { tom: 'critico', titulo: 'Fora da faixa', texto: `Anoto assim mesmo e peço outra medida às ${deNovoAs}.` }
     : { tom: 'ok', titulo: 'Na faixa', texto: null };
 }
+/** A medida que ficou neste aparelho. `deNovoAs` = ela está fora da faixa: sem o servidor, quem diz a hora de medir de novo é a tela. */
+export const aoGuardar = (deNovoAs: string | null): string =>
+  `Guardado neste aparelho, com a hora de agora. Sobe sozinho quando a conexão voltar.${deNovoAs ? ` Está fora da faixa: meça de novo às ${deNovoAs}.` : ''}`;
+
+// ───────────────────────────────────────────── o que se mede ─────────────────────────────────────────────
+
+export interface AlvoDeMedir {
+  alvo: AlvoDaMedida;
+  id: string;
+  nome: string;
+  /** Nulos na comida que está esfriando: ela não tem faixa, tem o tempo. */
+  tipo: TipoDeEquipamento | null;
+  limite: Limite | null;
+  pergunta: string;
+  exemplo: string;
+  linhas: { nome: string; valor: string }[];
+  dica: string | null;
+}
+export const medirEquipamento = (e: EquipamentoNaTela): AlvoDeMedir => ({
+  alvo: 'aparelho',
+  id: e.id,
+  nome: e.nome,
+  tipo: e.tipo,
+  limite: e.limite,
+  pergunta: 'Quanto marca o visor?',
+  exemplo: e.exemplo,
+  linhas: [{ nome: 'Tem de ficar', valor: e.temDeFicar }],
+  dica: null,
+});
+export const medirOQueEsfria = (x: EsfriamentoNaTela): AlvoDeMedir => ({
+  alvo: 'esfriamento',
+  id: x.id,
+  nome: x.nome,
+  tipo: null,
+  limite: null,
+  pergunta: 'Quanto marca agora?',
+  exemplo: '14',
+  linhas: x.linhas,
+  dica: x.dica,
+});
 
 // ───────────────────────────────────────────── os corpos ─────────────────────────────────────────────
 

@@ -1,48 +1,14 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useId } from 'react';
 import { Faixa } from '@/components/financeiro/contas/pecas';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ApiError } from '@/lib/api';
-import { conferirGrau, grau, lerGrau, limparGrau, noCampo, trocarOSinal, type TipoDeEquipamento } from '@/lib/cozinha';
+import { grau, lerGrau, limparGrau, noCampo, trocarOSinal } from '@/lib/cozinha';
+import type { CampoDoGrau } from './ganchos';
 
-// O NÚMERO DO VISOR: o campo e a pergunta do que parece engano. O freezer que marca 18 °C pode ter parado, ou a pessoa esqueceu o sinal de
-// menos: quem sabe é ela, que está na frente do visor. Enquanto a pergunta não tem resposta, a medida não vai.
-
-type Pergunta = { code: string; message: string };
-
-/** `tipo` nulo = a comida que está esfriando, que não tem o que perguntar. */
-export function useGrau(tipo: TipoDeEquipamento | null, inicial = '') {
-  const [texto, setTexto] = useState(inicial);
-  /** O texto que a pessoa confirmou: se ela escrever outro número, a pergunta volta. */
-  const [certo, setCerto] = useState<string | null>(null);
-  /** O servidor também pergunta: o cadastro do equipamento pode ter mudado depois que a tela abriu. */
-  const [doServidor, setDoServidor] = useState<(Pergunta & { texto: string }) | null>(null);
-  const confirmado = certo !== null && certo === texto;
-  const lida = conferirGrau(tipo, texto, confirmado);
-  const recusa = 'recusa' in lida ? lida.recusa : null;
-  const pergunta: Pergunta | null = recusa?.confirmavel ? recusa : !recusa && !confirmado && doServidor?.texto === texto ? doServidor : null;
-  return {
-    texto,
-    setTexto,
-    confirmado,
-    /** O número que pode ir; nulo = em branco, incompleto ou com a pergunta em aberto. */
-    valor: 'valor' in lida && !pergunta ? lida.valor : null,
-    pergunta,
-    impossivel: recusa?.code === 'GRAU_IMPOSSIVEL' ? recusa.message : null,
-    confirmar: () => setCerto(texto),
-    /** A recusa que é uma pergunta fica no campo. Falso = a recusa é outra. */
-    perguntou(e: unknown): boolean {
-      if (!(e instanceof ApiError) || !(e.details as { confirmavel?: unknown } | undefined)?.confirmavel) return false;
-      setDoServidor({ texto, code: e.code ?? '', message: e.message });
-      return true;
-    },
-  };
-}
-export type CampoDoGrau = ReturnType<typeof useGrau>;
-
+/** O número do visor, com a pergunta do que parece engano embaixo dele (`useGrau`). */
 export function CampoDoVisor({ campo, rotulo, exemplo, children }: { campo: CampoDoGrau; rotulo: string; exemplo: string; children?: React.ReactNode }) {
   const id = useId();
   const { texto, pergunta, impossivel } = campo;
