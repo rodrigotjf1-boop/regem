@@ -330,10 +330,17 @@ descrever('certidões e caixas do governo (Postgres)', () => {
       await inserir('certidao_documento', { ...velho, chave: randomUUID(), emitida_em: '2021-06-01', vale_ate: '2021-11-28', arquivo_sha256: 'a' });
       await inserir('certidao_documento', { ...velho, chave: randomUUID(), emitida_em: '2022-01-01', vale_ate: '2022-06-30', arquivo_sha256: 'b' });
       const nota = { chave: randomUUID(), dia: HOJE, motivo: 'O site pediu para voltar amanhã.' };
-      expect((await certidoes.naoSaiu(paula, id, nota, AGORA)).certidao.situacao).toBe('pendencia');
-      expect((await certidoes.naoSaiu(paula, id, nota, AGORA)).repetido).toBe(true);
+      const [pendencia] = (await certidoes.naoSaiu(paula, id, nota, AGORA)).certidao.pendencias;
+      expect(await certidoes.naoSaiu(paula, id, nota, AGORA)).toMatchObject({ repetido: true, certidao: { situacao: 'pendencia' } });
+      // "Resolvida" volta a contar pela data dela; a que fica aberta, a certidão nova resolve.
+      expect(await certidoes.resolvida(paula, id, pendencia.id, {}, AGORA)).toMatchObject({
+        repetido: false, certidao: { situacao: 'chegando', pendencia: null, pendencias: [{ id: pendencia.id, resolvidaComo: 'resolvida' }] },
+      });
+      expect((await certidoes.resolvida(paula, id, pendencia.id, {}, AGORA)).repetido).toBe(true);
+      await certidoes.naoSaiu(paula, id, { ...nota, chave: randomUUID() }, AGORA);
       const { certidao } = await enviar(id, { emitidaEm: HOJE, cnpj: FILIAL }, 'trabalhista-nova');
-      expect(certidao).toMatchObject({ situacao: 'em_dia', venceEm: '2027-06-21', pendencia: null, pendencias: [{ resolvidaComo: 'saiu' }] });
+      expect(certidao).toMatchObject({ situacao: 'em_dia', venceEm: '2027-06-21', pendencia: null });
+      expect(certidao.pendencias.map((p) => p.resolvidaComo).sort()).toEqual(['resolvida', 'saiu']);
       expect(certidao.anteriores.map((d) => d.emitidaEm)).toEqual(['2026-08-20', '2022-01-01']);
     });
 
@@ -343,6 +350,13 @@ descrever('certidões e caixas do governo (Postgres)', () => {
       await recusa(certidoes.marcarPrecisa(paula, fgts, { versao: await versaoDe(fgts), precisa: false }, AGORA), 'ALGUEM_DEPENDE');
       await recusa(certidoes.mudarModo(paula, idDe('federal'), { versao: await versaoDe(idDe('federal')), modo: 'pedir' }, AGORA), 'MODO_TRAVADO');
       await recusa(certidoes.naoSaiu(paula, norte, { chave: randomUUID(), dia: HOJE, motivo: 'Falta uma taxa.', unidadeId: loja.norte }, AGORA), 'LOJA_NAO_CABE');
+
+      // A que venceu e ninguém pediu: "sempre em dia" ela aparece vencida; "só quando pedirem", deixa de cobrar.
+      const estado = idDe('estado', loja.norte);
+      const { certidao: sempre } = await certidoes.mudarModo(paula, estado, { versao: await versaoDe(estado), modo: 'sempre' }, AGORA);
+      expect(sempre).toMatchObject({ modo: 'sempre', situacao: 'vencido' });
+      expect((await certidoes.mudarModo(paula, estado, { versao: sempre.versao, modo: 'sempre' }, AGORA)).repetido).toBe(true);
+      expect((await certidoes.mudarModo(paula, estado, { versao: sempre.versao, modo: 'pedir' }, AGORA)).certidao).toMatchObject({ modo: 'pedir', situacao: 'pedir' });
 
       // A que a empresa não precisa ter sai da lista, e quem depende dela a põe de volta.
       await certidoes.marcarPrecisa(paula, norte, { versao: await versaoDe(norte), precisa: false }, AGORA);
@@ -396,6 +410,16 @@ descrever('certidões e caixas do governo (Postgres)', () => {
       ]);
       expect(r).toMatchObject({ contagens: { todos: 5, chegou: 0, pede: 3, falta_procuracao: 1, em_dia: 1 }, chegou: [], procuracao: false, advogado: null });
       expect(await caixas.listar(paula, { quem: 'contador' }, AGORA)).toMatchObject({ total: 1, contagens: { todos: 1, em_dia: 1 } });
+    });
+
+    it('a gaveta: o caminho para a pessoa olhar, o que o Regem não sabe e por que ele não abre', async () => {
+      const receita = await caixas.detalhe(paula, 'receita', AGORA);
+      expect(receita).toMatchObject({
+        faixa: { titulo: 'Falta a procuração' }, comoOlhar: { endereco: 'https://cav.receita.fazenda.gov.br/autenticacao/login' }, resultados: ['nada', 'abri', 'outro_abre'],
+        outroAbre: { quem: 'contador', nome: 'Contabilidade Exemplo' }, tarefas: [], historico: [{ quem: 'Paula' }], bancoCentral: null,
+      });
+      expect(receita.porQueNaoAbre).toContain('O Regem não abre mensagem do governo, nem com o PIN');
+      await recusa(caixas.detalhe(paula, 'banco', AGORA), 'CAIXA_NAO_ENCONTRADA');
     });
 
     it('"Já olhei": a mesma tentativa conta uma vez; a mensagem com prazo vira tarefa; a que falta abrir vai para o alto', async () => {
@@ -475,6 +499,11 @@ descrever('certidões e caixas do governo (Postgres)', () => {
       expect(await tentativas(paula)).toBe(1);
       // O mesmo contato, escrito de outro jeito: nada muda, e ninguém pede o PIN.
       expect((await ajustes.salvar(paula, { versao: versao + 1, whatsapp: '+55 11 98888 0002' })).versao).toBe(versao + 1);
+      // Tirar o contato também pede o PIN.
+      const tirar = { escritorio: null, whatsapp: null, email: null };
+      await recusa(ajustes.salvar(paula, { versao: versao + 1, ...tirar }), 'FALTA_PIN');
+      expect((await ajustes.salvar(paula, { versao: versao + 1, ...tirar, pin: PIN })).advogado).toBeNull();
+      expect((await ajustes.salvar(paula, { versao: versao + 2, ...CONTATO, pin: PIN })).advogado).toEqual(com.advogado);
       // A caixa da Justiça mostra o escritório, sem o número.
       expect(await caixas.listar(paula, {}, AGORA)).toMatchObject({ advogado: { nome: 'Escritório Exemplo', temWhatsapp: true } });
     });
@@ -482,6 +511,7 @@ descrever('certidões e caixas do governo (Postgres)', () => {
     it('sem PIN criado, a tentativa volta; oito errados juntos param no quinto; dez no dia, em qualquer tela, travam o certo', async () => {
       const versao = await versaoDosAjustes();
       const trocar = (u: AuthUser, pin: string) => codigoDaRecusa(ajustes.salvar(u, { versao, whatsapp: '(11) 97777-0003', pin }));
+      expect(await pins.pagina(pedro)).toEqual({ tipo: 'criar', frase: null });
       expect(await trocar(pedro, PIN)).toBe('SEM_PIN');
       expect([await tentativas(pedro), await errados(pedro)]).toEqual([0, 0]);
 
@@ -626,6 +656,7 @@ descrever('certidões e caixas do governo (Postgres)', () => {
       expect(sim.advogado!.mensagem).toContain(`Processo: ${A}`);
       expect(sim.advogado!.mensagem).toContain('Trecho: "Fica intimada BURGER DA PRACA LANCHES. Prazo de 8 dias."');
       expect(sim.advogado!.link.startsWith('https://wa.me/5511988880002?text=')).toBe(true);
+      expect(await diario.aoAdvogado(paula, a.id, {})).toEqual(sim.advogado);
       // A resposta se perdeu no caminho: o mesmo pedido devolve a mesma coisa, e nada se repete.
       expect(await diario.daEmpresa(paula, a.id, { versao: a.versao, mandarAoAdvogado: true })).toMatchObject({ repetido: true, advogado: sim.advogado });
       expect(await contar('governo_tarefa', `origem = 'publicacao'`)).toBe(1);
@@ -823,7 +854,11 @@ descrever('certidões e caixas do governo (Postgres)', () => {
       // A mesma publicação, nas duas empresas: cada uma tem a sua, com a sua resposta.
       await ajustes.salvar(vera, { versao: 0, outroNome: FANTASIA });
       expect(await ler({ [FANTASIA]: achou([publicacao(900002, B, ['BURGER DA PRACA'], DIA)]) }, undefined, V)).toEqual({ tenantId: V, novas: 1, falha: null });
-      expect((await diario.listar(vera, {})).itens).toMatchObject([{ processo: B, situacao: 'a_confirmar', conhecida: false }]);
+      const [dela] = (await diario.listar(vera, {})).itens;
+      expect(dela).toMatchObject({ processo: B, situacao: 'a_confirmar', conhecida: false });
+      // Sem advogado no cadastro, a resposta vale do mesmo jeito, e a tela diz o que falta.
+      expect(await diario.daEmpresa(vera, dela.id, { versao: dela.versao, mandarAoAdvogado: true })).toMatchObject({ repetido: false, advogado: null, faltaAdvogado: true });
+      await recusa(diario.aoAdvogado(vera, dela.id, {}), 'SEM_ADVOGADO');
       expect((await doProcesso(B))[0].situacao).toBe('da_empresa');
     });
   });
