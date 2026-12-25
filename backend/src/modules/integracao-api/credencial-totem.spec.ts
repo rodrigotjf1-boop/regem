@@ -10,6 +10,8 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Reflector } from '@nestjs/core';
 import { UnauthorizedException } from '@nestjs/common';
 import { apagarEsquemaDeTeste, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { TerceiroIndisponivelException } from '../../common/errors/terceiro-indisponivel';
+import { LIMITE_INTEGRACAO_POR_MINUTO } from '../../common/integracao-limite';
 import { esquecerRetiradaLida } from '../../common/retirada-credencial';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { EquipamentoService } from '../equipamento/equipamento.service';
@@ -350,6 +352,35 @@ descrever('credencial própria do GoGeM — token de integração nas rotas do t
     await tokensSvc.revogarPeloConsole(acesso.id, 'teste de revogação', dist);
     const revogada = contexto(VendasExternaController, 'venderTotem', { ...pelaLigacao(ligacao), 'x-sync-token': antigo.token });
     expect(await recusa(guard.canActivate(revogada.ctx))).toBe(401);
+  });
+
+  it('sem as chaves do DMS ID (o Regem acabou de subir e a busca falhou): 503 com Retry-After, nunca 401 — o totem não toma por credencial recusada', async () => {
+    const e = await empresa();
+    const ligacao = await ligacaoDe(await emitir(e, e.lojas[0], 'gogem', ESCOPOS_TOTEM), e.tenant);
+    const foraDoAr = createServer((req) => void req.socket.destroy());
+    await new Promise<void>((pronto) => foraDoAr.listen(0, '127.0.0.1', pronto));
+    process.env.DMS_ID_EMISSOR = `http://127.0.0.1:${(foraDoAr.address() as AddressInfo).port}/oidc`;
+    try {
+      const erro = await guard.canActivate(contexto(VendasExternaController, 'venderTotem', pelaLigacao(ligacao)).ctx).catch((x: unknown) => x);
+      expect(erro).toBeInstanceOf(TerceiroIndisponivelException); // no log do filtro geral é aviso, não defeito do Regem
+      expect((erro as TerceiroIndisponivelException).getStatus()).toBe(503);
+      expect(await cabecalhosDaResposta(guard, VendasExternaController, 'venderTotem', pelaLigacao(ligacao))).toEqual({ 'Retry-After': '5' });
+    } finally {
+      process.env.DMS_ID_EMISSOR = dmsId.emissor;
+      foraDoAr.close();
+    }
+    expect(await recusa(guard.canActivate(contexto(VendasExternaController, 'venderTotem', pelaLigacao(ligacao)).ctx))).toBe('passou');
+  });
+
+  it('passou do limite de chamadas do minuto: 429 dizendo quanto esperar (o GoGeM, sem o Retry-After, esperava 60 s)', async () => {
+    const e = await empresa();
+    const ligacao = await ligacaoDe(await emitir(e, e.lojas[0], 'gogem', ESCOPOS_TOTEM), e.tenant);
+    const chamar = () => recusa(guard.canActivate(contexto(CatalogoSyncController, 'catalogo', pelaLigacao(ligacao)).ctx));
+    for (let i = 0; i < LIMITE_INTEGRACAO_POR_MINUTO; i++) expect(await chamar()).toBe('passou');
+    expect(await chamar()).toBe(429);
+    const espera = Number((await cabecalhosDaResposta(guard, CatalogoSyncController, 'catalogo', pelaLigacao(ligacao)))['Retry-After']);
+    expect(espera).toBeGreaterThanOrEqual(1);
+    expect(espera).toBeLessThanOrEqual(60);
   });
 
   it('a ligação de outro cliente (o Farol, pela ligação dele) não abre as rotas do totem', async () => {

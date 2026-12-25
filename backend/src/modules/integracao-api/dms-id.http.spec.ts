@@ -24,6 +24,7 @@ import { CloudOnlyGuard } from '../../common/cloud-only.guard';
 import { LIMITE_INTEGRACAO_POR_MINUTO } from '../../common/integracao-limite';
 import { enviarEmail } from '../../common/mailer';
 import { gerarChave } from '../../dms/integracao-dms';
+import { DMS_ID_NAO_RESPONDEU } from './dms-id.service';
 import { ESCOPOS_INTEGRACAO } from './escopos';
 import { IntegracaoApiModule } from './integracao-api.module';
 import { IntegracaoTokenService } from './integracao-token.service';
@@ -543,6 +544,26 @@ descrever('API de integração — a via do DMS ID (Hub DMS, F3)', () => {
       expect(((await r.json()) as any).type).toBe(`${BASE_TIPO_PROBLEMA}escopo-insuficiente`);
       expect(r.headers.get('www-authenticate')).toContain(`error="insufficient_scope", scope="${ESCOPOS_INTEGRACAO.join(' ')}"`);
     }
+  });
+
+  it('sem as chaves do DMS ID (a busca falhou): 503 dms-id-indisponivel com Retry-After, sem o desafio — não é recusa do token nem da loja', async () => {
+    const { ligacao, token } = await ligada(A.tenant, A.lojas[0], presA, ['pedidos.ler']);
+    const foraDoAr = createServer((req) => void req.socket.destroy());
+    await new Promise<void>((pronto) => foraDoAr.listen(0, '127.0.0.1', pronto));
+    process.env.DMS_ID_EMISSOR = `http://127.0.0.1:${(foraDoAr.address() as AddressInfo).port}/oidc`;
+    try {
+      for (const r of [await chamar('/api/v1/integracao/loja', { token: dmsId.emitir(), ligacao }), await trocar(dmsId.emitir(), token.token)]) {
+        expect(r.status).toBe(503);
+        expect(r.headers.get('retry-after')).toBe('5');
+        expect(r.headers.get('www-authenticate')).toBeNull();
+        expect(await r.json()).toMatchObject({ type: `${BASE_TIPO_PROBLEMA}dms-id-indisponivel`, detail: DMS_ID_NAO_RESPONDEU });
+      }
+    } finally {
+      process.env.DMS_ID_EMISSOR = dmsId.emissor;
+      foraDoAr.close();
+    }
+    // De volta, a mesma ligação vale: nada foi girado nem revogado.
+    expect((await chamar('/api/v1/integracao/loja', { token: dmsId.emitir(), ligacao })).status).toBe(200);
   });
 
   it('a ligação que não vale → 401 ligacao-invalida, a MESMA resposta para todo motivo', async () => {
