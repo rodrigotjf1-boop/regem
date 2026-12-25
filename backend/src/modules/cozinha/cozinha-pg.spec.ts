@@ -3,6 +3,7 @@
 // entra sozinha em 01/02/2027, a planilha com os brancos, o que esfria, o óleo e a amostra. O relógio de cada teste é parado (`agora`).
 import { randomUUID } from 'node:crypto';
 import { PedidoManutencaoService } from '../pedido-manutencao/pedido-manutencao.service';
+import { SyncService } from '../sync/sync.service';
 import { TEXTOS } from './cozinha.comum';
 import { abrirACozinha, type CozinhaDeTeste, recusa, TABELAS_DA_COZINHA } from './cozinha.teste-spec';
 
@@ -848,6 +849,74 @@ descrever('as medidas da cozinha (Postgres)', () => {
       expect(chamadas).toHaveLength(LEITURAS_DO_VISOR_POR_DIA);
       expect(await p.foto(FOTO)).toMatchObject({ lido: null, motivo: 'sem_leitura' });
       expect(chamadas).toHaveLength(LEITURAS_DO_VISOR_POR_DIA);
+    });
+  });
+
+  describe('a loja sem internet: o que foi anotado lá entra na nuvem depois', () => {
+    /** Uma loja com a rotina ligada desde ontem, e o envio do servidor dela como ele é: a linha inteira, em JSON, pelo `push` da nuvem. */
+    async function comOServidorDaLoja() {
+      c.agora('2027-01-18 08:00');
+      const { t, loja, marina, rafael } = await c.lojaNoRio();
+      const geladeira = await c.equipar(marina, 'Geladeira dos molhos', 'frio');
+      await c.ligar(marina);
+      c.agora('2027-01-19 10:40');
+      const servidor = randomUUID();
+      await c.q(`insert into equipamento (id, tenant_id, tipo, nome, token) values ($1, $2, 'servidor_local', 'Servidor', $3)`, [servidor, t, `tok-${servidor}`]);
+      const lidas = async (tabela: string, ids: string[]): Promise<any[]> =>
+        JSON.parse(JSON.stringify(await c.q(`select * from ${tabela} where id = any($1::uuid[]) order by updated_at, id`, [ids])));
+      return {
+        t, loja, marina, rafael, geladeira, lidas,
+        /** O que a nuvem ainda não recebeu: sai daqui sem contar como exclusão. */
+        aindaNaoChegou: (tabela: string, ids: string[]) =>
+          c.q(`begin; select set_config('regem.sync', 'on', true); delete from ${tabela} where id in (${ids.map((id) => `'${id}'`).join(', ')}); commit;`),
+        subir: async (tabela: string, linhas: any[]) =>
+          (await new SyncService(c.db as any).push({ tenantId: t, unidadeId: loja, equipamentoId: servidor, token: `tok-${servidor}` } as any, [{ tabela, linhas }] as any)).resultado,
+      };
+    }
+
+    it('a medida entra com a hora em que foi feita, também a que esperou num aparelho sem rede, e mandar de novo não a repete', async () => {
+      const e = await comOServidorDaLoja();
+      c.noServidorDa(e.loja);
+      const { id: daTela } = await e.rafael.anotar({ equipamentoId: e.geladeira, valor: '3,8' });
+      const { id: doTablet } = await e.rafael.anotar({ equipamentoId: e.geladeira, valor: '7,2', medidoEm: '2027-01-19T13:12:00.000Z', margemMs: 2000 });
+      const { id: decisao } = await e.rafael.decidir({ medidaId: doTablet, destino: 'separei' });
+      const medidas = await e.lidas('cozinha_medida', [daTela, doTablet]);
+      const decisoes = await e.lidas('cozinha_decisao', [decisao]);
+      await e.aindaNaoChegou('cozinha_medida', [daTela, doTablet]);
+      await e.aindaNaoChegou('cozinha_decisao', [decisao]);
+
+      // Na nuvem, às 15:00: a internet da loja ainda não voltou.
+      c.noServidorDa(null);
+      c.agora('2027-01-19 15:00');
+      expect(linha(await e.marina.aba(), 'Geladeira dos molhos')).toMatchObject({ grau: null, situacao: 'faltou' });
+
+      expect(await e.subir('cozinha_medida', medidas)).toMatchObject({ cozinha_medida: { aplicadas: 2, ignoradas: 0 } });
+      expect(await e.subir('cozinha_decisao', decisoes)).toMatchObject({ cozinha_decisao: { aplicadas: 1, ignoradas: 0 } });
+      expect(await e.lidas('cozinha_medida', [daTela, doTablet])).toEqual(medidas);
+      expect(await c.q(`select ${EM_UTC} as em, valor::text as valor, hora_do_aparelho from cozinha_medida where tenant_id = $1 order by medido_em`, [e.t])).toEqual([
+        { em: '2027-01-19 13:12', valor: '7.2', hora_do_aparelho: true },
+        { em: '2027-01-19 13:40', valor: '3.8', hora_do_aparelho: false },
+      ]);
+      expect(linha(await e.marina.aba(), 'Geladeira dos molhos')).toMatchObject({ grau: '3,8 °C', situacao: 'ok', quem: 'Rafael S., às 10:40' });
+      const planilha: any = await e.marina.planilha({});
+
+      await e.subir('cozinha_medida', medidas);
+      expect(await c.quantas(e.t)).toMatchObject({ cozinha_medida: 2, cozinha_decisao: 1 });
+      expect(await e.marina.planilha({})).toEqual(planilha);
+    });
+
+    it('os dois lados mudaram o mesmo equipamento: fica a última gravação', async () => {
+      const e = await comOServidorDaLoja();
+      const [daLoja] = await e.lidas('aparelho', [e.geladeira]);
+      await e.marina.mudarEquipamento(e.geladeira, { versao: (await e.marina.ajustes()).equipamentos[0].versao, nome: 'Geladeira do fundo' });
+      const nome = async () => (await e.marina.ajustes()).equipamentos[0].nome;
+      // A da loja é de antes desta mudança: não passa por cima.
+      await e.subir('aparelho', [{ ...daLoja, nome: 'Geladeira velha' }]);
+      expect(await nome()).toBe('Geladeira do fundo');
+      // Esta a loja gravou depois.
+      const depois = new Date(Date.parse((await e.lidas('aparelho', [e.geladeira]))[0].updated_at) + 1000).toISOString();
+      await e.subir('aparelho', [{ ...daLoja, nome: 'Geladeira da entrada', updated_at: depois }]);
+      expect(await nome()).toBe('Geladeira da entrada');
     });
   });
 

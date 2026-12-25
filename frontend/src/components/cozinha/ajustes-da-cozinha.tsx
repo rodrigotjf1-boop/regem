@@ -361,14 +361,16 @@ function Rotina({ d, aoMudar, aoReler, aoMudarPendentes }: { d: AjustesNaTela; a
               <span className="min-w-0 flex-1 basis-40 break-words text-sm font-semibold">
                 {v ? nomeDoOleo(String(v)) : 'Nenhum: a troca não mexe no estoque'}
               </span>
-              <Button type="button" variant="outline" size="sm" aria-label={v ? 'Trocar o óleo do estoque' : 'Escolher o óleo do estoque'} onClick={() => setEscolhendo('insumo')}>
-                {v ? 'Trocar' : 'Escolher'}
-              </Button>
-              {v && (
-                <Button type="button" variant="outline" size="sm" aria-label="Tirar o óleo do estoque" onClick={() => mudar('oleoInsumoId', '')}>
-                  Tirar
+              <span className="flex gap-2">
+                <Button type="button" variant="outline" size="sm" aria-label={v ? 'Trocar o óleo do estoque' : 'Escolher o óleo do estoque'} onClick={() => setEscolhendo('insumo')}>
+                  {v ? 'Trocar' : 'Escolher'}
                 </Button>
-              )}
+                {v && (
+                  <Button type="button" variant="outline" size="sm" aria-label="Tirar o óleo do estoque" onClick={() => mudar('oleoInsumoId', '')}>
+                    Tirar
+                  </Button>
+                )}
+              </span>
             </div>
           ),
         },
@@ -518,7 +520,7 @@ function HorasDaLoja({
       >
         {opcoes.map((o) => (
           <option key={o.vezes} value={String(o.vezes)} disabled={minimo !== null && o.vezes < minimo}>
-            {`${o.nome}: ${horasDitas(o.horas)}`}
+            {`${o.vezes} ${o.vezes === 1 ? 'vez' : 'vezes'}: ${horasDitas(o.horas)}`}
           </option>
         ))}
         <option value="outras">Outras horas</option>

@@ -183,6 +183,6 @@ export function ditoDaFila(fila: EstadoDaFila, lojaId?: string) {
     recusadas: fila.itens.flatMap((m) => (m.recusa ? [{ id: m.id, nome: m.nome, titulo: `Esta medida não entrou. ${m.nome}: ${linha(m)}`, motivo: m.recusa.message }] : [])),
     esperam: esperam.map((m) => ({ id: m.id, nome: m.nome, texto: linha(m) })),
     titulo: esperam.length === 1 ? '1 medida guardada neste aparelho' : `${esperam.length} medidas guardadas neste aparelho`,
-    rodape: fila.subindo ? 'Mandando agora…' : 'Sobem sozinhas quando a conexão voltar.',
+    rodape: fila.subindo ? 'Mandando agora…' : `${esperam.length === 1 ? 'Sobe sozinha' : 'Sobem sozinhas'} quando a conexão voltar.`,
   };
 }

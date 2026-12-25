@@ -93,11 +93,12 @@ export default function MeuDiaPage() {
     api.politicaFotoTarefa().then((p: any) => p && setPolitica(p)).catch(() => {});
   }, []);
 
-  const dataLabel = new Date(data + 'T00:00').toLocaleDateString('pt-BR', {
-    weekday: 'long',
-    day: '2-digit',
-    month: 'long',
-  });
+  // V35: o HTML desta página nasce na montagem do app, em outro dia. A data entra depois de a tela montar: no primeiro desenho, o texto
+  // não batia com o do HTML e o React jogava a página fora para fazer de novo (#418), a cada carga.
+  const [dataLabel, setDataLabel] = useState('');
+  useEffect(() => {
+    setDataLabel(new Date(data + 'T00:00').toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' }));
+  }, [data]);
 
   return (
     <Shell
@@ -117,7 +118,7 @@ export default function MeuDiaPage() {
         </Button>
       }
     >
-      <p className="mb-4 text-sm capitalize text-muted-foreground">{dataLabel}</p>
+      <p className="mb-4 min-h-5 text-sm capitalize text-muted-foreground">{dataLabel}</p>
       {/* A temperatura que alguém tem de medir agora. Com a rotina das medidas desligada, nada aparece aqui. */}
       {temPermissao('checklist') && <MedidasDoTurno />}
       {erro && (

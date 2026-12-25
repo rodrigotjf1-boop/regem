@@ -1638,6 +1638,11 @@
   font-size: 17px;
   overflow-wrap: anywhere;
 }
+.k-medida .k-bt:disabled {
+  border-color: var(--k-line);
+  background: var(--k-panel-2);
+  color: var(--k-muted);
+}
 .k-mede {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1691,6 +1696,14 @@
   color: var(--k-ink);
   font: 800 40px var(--fm);
   text-align: right;
+}
+/* a moldura do foco fica em volta do visor inteiro, e não só do pedaço em que se escreve */
+.k-visor:focus-within {
+  outline: 3px solid #2f7fd8;
+  outline-offset: 2px;
+}
+.k-visor input:focus-visible {
+  outline: 0;
 }
 .k-visor > span {
   align-self: center;
