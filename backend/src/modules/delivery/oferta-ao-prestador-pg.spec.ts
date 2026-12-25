@@ -43,6 +43,8 @@ const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('oferta-ao-prestador-pg.spec: sem TEST_PG_URL — PULADO');
 jest.setTimeout(120_000);
 const MIG = (arq: string) => join(__dirname, '../../../../database/migrations', arq);
+/** O nome das conexões DESTE arquivo: no CI os arquivos dividem o banco, e a fila atrás da trava só conta as daqui (ERR-1946). */
+const APP = 'oferta-ao-prestador-pg';
 
 descrever('o pedido oferecido ao MEI prestador (Postgres real)', () => {
   let pool: Pool;
@@ -59,6 +61,8 @@ descrever('o pedido oferecido ao MEI prestador (Postgres real)', () => {
   const saidas: string[] = [];
   /** O que o servidor da loja mandou à nuvem na hora. */
   const enviados: string[][] = [];
+  /** As linhas que o teste prende e ainda não soltou. */
+  const presas = new Set<PoolClient>();
 
   const q = async (s: string, p: any[] = []) => (await repetirNaCorridaDeCatalogo(() => pool.query(s, p))).rows as any[];
   const existe = async (tabela: string) => (await q(`select to_regclass(current_schema() || '.' || $1) is not null as ok`, [tabela]))[0].ok === true;
@@ -81,7 +85,7 @@ descrever('o pedido oferecido ao MEI prestador (Postgres real)', () => {
 
   beforeAll(async () => {
     delete process.env.EDGE_MODE; // a NUVEM (V44)
-    pool = new Pool({ connectionString: URL_PG, max: 12 });
+    pool = new Pool({ connectionString: URL_PG, max: 12, application_name: APP });
     db = drizzle(pool, { schema });
     // A convocação e a conta do dia (a 594 põe colunas nelas), como na `convocacao-pg.spec.ts`.
     if (!(await existe('admissao')))
@@ -128,7 +132,13 @@ descrever('o pedido oferecido ao MEI prestador (Postgres real)', () => {
     app = new (EntregadorService as any)(db, delivery, { enviarEventoWebhook: async () => undefined }, auditoria, undefined, undefined, travas, undefined, ofertas);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // A conferência que reprova com a linha presa não segura a trava: ela derrubaria os outros arquivos do CI (ERR-1946).
+    for (const c of presas) {
+      await c.query('rollback').catch(() => undefined);
+      c.release();
+    }
+    presas.clear();
     delete process.env.EDGE_MODE;
     delete process.env.CLOUD_API;
     delete process.env.SYNC_TOKEN;
@@ -231,8 +241,10 @@ descrever('o pedido oferecido ao MEI prestador (Postgres real)', () => {
   const mexe = (id: string, sql: string) => q(`update entregador_oferta set ${sql} where id = $1`, [id]);
 
   // ── O cruzamento forçado: a linha presa pelo teste, e cada um na fila atrás dela ──
+  // Só as conexões deste arquivo (V72): a migration que outro arquivo aplica no mesmo banco também espera atrás desta trava.
   async function preso(sqlDaLinha: string, id: string): Promise<{ c: PoolClient; fila: (n: number) => Promise<void>; soltar: () => Promise<void> }> {
     const c = await pool.connect();
+    presas.add(c);
     await c.query('begin');
     await c.query(sqlDaLinha, [id]);
     const [{ pid }] = (await c.query('select pg_backend_pid() as pid')).rows;
@@ -240,11 +252,11 @@ descrever('o pedido oferecido ao MEI prestador (Postgres real)', () => {
       for (let i = 0; i < 600; i++) {
         const [{ quantas }] = await q(
           `with recursive presas(p) as (
-             select a.pid from pg_stat_activity a where $1 = any(pg_blocking_pids(a.pid))
+             select a.pid from pg_stat_activity a where a.application_name = $2 and $1 = any(pg_blocking_pids(a.pid))
              union
-             select a.pid from pg_stat_activity a join presas on presas.p = any(pg_blocking_pids(a.pid)))
+             select a.pid from pg_stat_activity a join presas on presas.p = any(pg_blocking_pids(a.pid)) where a.application_name = $2)
            select count(*)::int as quantas from presas`,
-          [pid],
+          [pid, APP],
         );
         if (quantas >= n) return;
         await new Promise((r) => setTimeout(r, 25));
@@ -252,6 +264,7 @@ descrever('o pedido oferecido ao MEI prestador (Postgres real)', () => {
       throw new Error(`não juntou ${n} sessão(ões) na espera`);
     };
     const soltar = async () => {
+      if (!presas.delete(c)) return;
       await c.query('commit');
       c.release();
     };

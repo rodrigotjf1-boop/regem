@@ -1,7 +1,7 @@
 // Roteiro de tela do cadastro de alertas do KDS (/kds/alertas — auditoria do KDS, K1, A9, A7, A10): a API simulada.
 // Confere o zoom livre (a tela não herda o quiosque do KDS), a loja e os KDS de cada alerta, "até o Ciente", a validação,
 // a prévia da faixa, o "Testar" e as larguras com a gaveta e o diálogo abertos, sem barra lateral.
-import { responder, tokenFalso, umaLinha } from './comum.mjs';
+import { comALojaEscolhida, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const TOKEN = tokenFalso({ cat: 'presidente', perfil: 'presidente', perm: { producao_kds: { ver: true } } });
 const ALERTAS = [
@@ -28,6 +28,7 @@ export default async function roteiroAlertas({ nav, base, ok, foto, larguras }) 
   async function abrir(w, h) {
     const ctx = await nav.newContext({ viewport: { width: w, height: h }, locale: 'pt-BR', hasTouch: w < 900 });
     await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), TOKEN);
+    await comALojaEscolhida(ctx);
     const page = await ctx.newPage();
     const erros = [];
     page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));

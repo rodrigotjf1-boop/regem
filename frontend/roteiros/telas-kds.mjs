@@ -6,7 +6,7 @@
 // lateral, sem corte, nada esmagado e toque ≥ 44 px na gaveta (pedido do dono: "uma gaveta boa, sem comprimir").
 // E os "Códigos do teclado" nos Ajustes do KDS (dono, 20/12/2026; mig 599): quem vê, o 5555 de fábrica, o erro em cada campo,
 // só o que mudou vai ao servidor e a recusa aparece.
-import { focoChega, responder, tokenFalso, umaLinha } from './comum.mjs';
+import { comALojaEscolhida, focoChega, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', perm: { producao_kds: true } });
 const GERENTE_SEM = tokenFalso({ cat: 'gerente', perfil: 'gerente', perm: { producao_kds: true } });
@@ -73,6 +73,7 @@ export default async function roteiroTelasKds({ nav, base, ok, foto, larguras })
     Object.assign(S, { codigos: { ...CODIGOS }, codigosPut: [], codigosGet: 0, recusarCodigos: null });
     const ctx = await nav.newContext({ viewport: { width: w, height: h }, locale: 'pt-BR', hasTouch: w < 900 });
     await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), token);
+    if (token === PRESIDENTE) await comALojaEscolhida(ctx);
     const page = await ctx.newPage();
     const erros = [];
     page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
