@@ -66,6 +66,24 @@ export const AREA_DE_TEXTO =
 /** Os botões do pé quebram a linha no celular em vez de cortar o texto. */
 export const BOTAO_DO_PE = 'h-auto min-h-11 whitespace-normal';
 
+const TELEFONE = /(\(\d{2}\) \d{4,5}-\d{4})/;
+/** O telefone da frase não quebra no hífen: é o número para o qual a pessoa vai ligar. */
+export function ComTelefone({ texto }: { texto: string }) {
+  return (
+    <>
+      {texto.split(TELEFONE).map((parte, i) =>
+        i % 2 ? (
+          <span key={i} className="whitespace-nowrap">
+            {parte}
+          </span>
+        ) : (
+          parte
+        ),
+      )}
+    </>
+  );
+}
+
 /** Uma marca com o texto inteiro clicável ("Liguei para o fornecedor…"). */
 export function Marca({ id, marcada, aoMudar, children }: { id: string; marcada: boolean; aoMudar: (v: boolean) => void; children: React.ReactNode }) {
   return (

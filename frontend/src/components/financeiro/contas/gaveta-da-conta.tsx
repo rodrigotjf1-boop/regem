@@ -78,9 +78,10 @@ function QuemRecebe({ c }: { c: ContaAberta }) {
           { titulo: 'O quê', celula: (l) => <span className="font-semibold">{l.oQue}</span> },
           {
             titulo: c.codigo.titulo === 'Linha digitável' ? 'No boleto' : 'Na cobrança',
+            inteira: true,
             celula: (l) => <span className={cn('break-words', l.grave && 'rounded bg-destructive/15 px-1 font-bold')}>{l.naCobranca ?? '—'}</span>,
           },
-          { titulo: q.coluna, celula: (l) => <span className="break-words">{l.comoDeveSer}</span> },
+          { titulo: q.coluna, inteira: true, celula: (l) => <span className="break-words">{l.comoDeveSer}</span> },
           {
             titulo: 'Confere?',
             celula: (l) => (

@@ -21,7 +21,7 @@ import { Label } from '@/components/ui/label';
 import { texto2 } from '@/components/ui/lista';
 import { Select } from '@/components/ui/select';
 import { Dialogo } from '@/components/ui/sobreposto';
-import { BOTAO_DO_PE, Faixa, Marca } from '@/components/financeiro/contas/pecas';
+import { BOTAO_DO_PE, ComTelefone, Faixa, Marca } from '@/components/financeiro/contas/pecas';
 import { BlocoDoPin, usePin, type PinAberto } from '@/components/financeiro/contas/pin';
 import { GavetaDoPinDeAprovacao } from '@/components/mister/pin-de-aprovacao';
 
@@ -137,7 +137,7 @@ function LigueAntes({ f }: { f: ComoRecebe }) {
   const nunca = 'Nunca no número da mensagem, do e-mail ou do boleto que pediu a mudança: "a conta mudou" é o jeito mais comum do golpe com fornecedor.';
   return telefone ? (
     <Faixa tom="aviso" titulo="Antes de mudar, ligue para ele no número que já está aqui">
-      {telefone}
+      <ComTelefone texto={telefone} />
       {quemAtende ? `, de ${quemAtende}` : ''}. {nunca}
     </Faixa>
   ) : (
@@ -213,7 +213,7 @@ export function DialogoDeMudarComoRecebe(props: Props) {
         </div>
       )}
       <Marca id="recebe-liguei" marcada={v.liguei} aoMudar={(liguei) => mudar({ liguei })}>
-        {antes.marca}
+        <ComTelefone texto={antes.marca} />
       </Marca>
       <div className="space-y-1">
         <Label htmlFor="recebe-falou">Com quem você falou</Label>

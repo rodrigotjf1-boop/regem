@@ -29,7 +29,7 @@ import { texto2 } from '@/components/ui/lista';
 import { Select } from '@/components/ui/select';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { GavetaDoPinDeAprovacao } from '@/components/mister/pin-de-aprovacao';
-import { AREA_DE_TEXTO, BOTAO_DO_PE, Faixa, Marca, Par, Pares } from './pecas';
+import { AREA_DE_TEXTO, BOTAO_DO_PE, ComTelefone, Faixa, Marca, Par, Pares } from './pecas';
 import { BlocoDoPin, usePin, type PinAberto } from './pin';
 
 // AS AÇÕES DE UMA CONTA, cada uma em diálogo (protótipo `mockups/regem-contas-a-pagar.html`): lançar, liberar a segurada, descartar,
@@ -234,7 +234,7 @@ function Liberar(props: Props) {
           : 'O "sim" vale só para esta cobrança. O cadastro não muda.'}
       </p>
       <Marca id="liberar-liguei" marcada={liguei} aoMudar={setLiguei}>
-        {l?.marca ?? 'Conferi esta cobrança com quem cobra'}
+        <ComTelefone texto={l?.marca ?? 'Conferi esta cobrança com quem cobra'} />
       </Marca>
       <div className="space-y-1">
         <Label htmlFor="liberar-motivo">O motivo</Label>

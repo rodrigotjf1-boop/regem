@@ -292,7 +292,8 @@ export const medir = (page) =>
   });
 
 /**
- * Texto esmagado (ERR-1822, LIC-958): (a) a palavra de letras partida em duas linhas; (b) 3 linhas ou mais com até 2 palavras
+ * Texto esmagado (ERR-1822, LIC-958): (a) a palavra de letras partida em duas linhas — cada pedaço entre hífens: depois do hífen
+ * de "e-mail" a quebra é a comum do navegador, como no `conferencia-fiscal.mjs`; (b) 3 linhas ou mais com até 2 palavras
  * por linha — as linhas contadas pelos topos dos retângulos de um `Range` sobre o TEXTO, nunca pela altura da caixa.
  */
 export const esmagados = (page, sel) =>
@@ -320,11 +321,13 @@ export const esmagados = (page, sel) =>
             const limpo = m[0].replace(/^[("“'«]+|[)"”'».,;:!?]+$/g, '');
             if (!/^[A-Za-zÀ-ÿ-]{4,}$/.test(limpo)) continue;
             const ini = m.index + m[0].indexOf(limpo);
-            const rr = document.createRange();
-            rr.setStart(t, ini);
-            rr.setEnd(t, ini + limpo.length);
-            const tops = [...rr.getClientRects()].filter((c) => c.width > 0).map((c) => Math.round(c.top));
-            if (new Set(tops).size > 1) achados.push(`palavra partida "${limpo}"`);
+            for (const pedaco of limpo.matchAll(/[^-]{2,}/g)) {
+              const rr = document.createRange();
+              rr.setStart(t, ini + pedaco.index);
+              rr.setEnd(t, ini + pedaco.index + pedaco[0].length);
+              const tops = [...rr.getClientRects()].filter((c) => c.width > 0).map((c) => Math.round(c.top));
+              if (new Set(tops).size > 1) achados.push(`palavra partida "${limpo}"`);
+            }
           }
         }
         const altura = parseFloat(getComputedStyle(el).lineHeight) || 18;

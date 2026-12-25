@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Pencil, Trash2 } from 'lucide-react';
-import { api, handleApiError } from '@/lib/api';
+import { ApiError, api, handleApiError } from '@/lib/api';
 import { apiContas } from '@/lib/api-contas-a-pagar';
 import type { ContaDeTodoMes, LinhaDeQuemCobra, Nomeado } from '@/lib/contas-a-pagar';
 import { toast } from '@/lib/toast';
@@ -30,7 +30,11 @@ function conferirAFoto(r: unknown): AjusteDaFoto {
   if (!(r as AjusteDaFoto | null)?.conversa) throw new Error('');
   return r as AjusteDaFoto;
 }
-const lerAFoto = async () => conferirAFoto(await api.get('/mister/conversa'));
+/** A falha do servidor sem o código do serviço ("Internal server error") não vai à tela: a frase é a daqui, como nas outras leituras. */
+const semOTextoCru = (e: unknown): never => {
+  throw e instanceof ApiError && e.status >= 500 && !e.code ? new Error('') : e;
+};
+const lerAFoto = async () => conferirAFoto(await api.get('/mister/conversa').catch(semOTextoCru));
 
 const ID = 'contas-ajustes';
 const FOTO = 'foto';
@@ -105,6 +109,7 @@ export function AjustesDasContas({ aoVoltar }: { aoVoltar: () => void }) {
                     { titulo: 'Quem', celula: (l) => <NomeComApoio nome={l.nome} /> },
                     {
                       titulo: 'Como cobra de verdade',
+                      inteira: true,
                       celula: (l) => (
                         <span className="block min-w-0 break-words">
                           {l.comoCobra}
@@ -112,7 +117,7 @@ export function AjustesDasContas({ aoVoltar }: { aoVoltar: () => void }) {
                         </span>
                       ),
                     },
-                    { titulo: 'De onde', celula: (l) => <DeOnde l={l} /> },
+                    { titulo: 'De onde', inteira: true, celula: (l) => <DeOnde l={l} /> },
                   ]}
                   acoes={(l) => (l.daDms ? [] : [{ rotulo: 'Mudar', icone: Pencil, aoClicar: (x) => setMudarQuem(x) }])}
                 />
@@ -158,7 +163,7 @@ export function AjustesDasContas({ aoVoltar }: { aoVoltar: () => void }) {
                     colunas={[
                       { titulo: 'Conta', celula: (c) => <NomeComApoio nome={c.nome} apoio={c.empresa} /> },
                       { titulo: 'Loja', celula: (c) => <span className="break-words">{c.loja ?? '—'}</span> },
-                      { titulo: 'Costuma chegar até', celula: (c) => <span className="break-words">{c.quando}</span> },
+                      { titulo: 'Costuma chegar até', inteira: true, celula: (c) => <span className="break-words">{c.quando}</span> },
                       { titulo: 'Corta a loja', celula: (c) => (c.corta ? 'Sim' : 'Não') },
                     ]}
                     acoes={() => [
@@ -215,7 +220,7 @@ export function AjustesDasContas({ aoVoltar }: { aoVoltar: () => void }) {
     setErro('');
     try {
       // Só o campo que esta tela muda: os outros ajustes da conversa ficam como estão (V16).
-      foto.trocar(conferirAFoto(await api.patch('/mister/conversa', { documentosModo: valores[FOTO] ? 'sozinho' : 'perguntar' })));
+      foto.trocar(conferirAFoto(await api.patch('/mister/conversa', { documentosModo: valores[FOTO] ? 'sozinho' : 'perguntar' }).catch(semOTextoCru)));
       setSozinho(null);
       toast.success('Ajuste salvo.');
     } catch (e) {

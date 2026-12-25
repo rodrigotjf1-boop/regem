@@ -585,7 +585,7 @@ async function osAjustes({ abrir, ok }) {
   await aparece(d);
   await d.locator('#mes-nome').fill('Dedetização');
   await d.locator('#mes-loja').selectOption(AVENIDA);
-  await d.locator('#mes-dia').fill('10');
+  await d.locator('#mes-dia').selectOption('10');
   await botao(d, 'Incluir').click();
   ok(await aviso(page, 'Incluída. O Regem passa a esperar por ela todo mês.'), `${r}: inclui a conta de todo mês`);
   ok(iguais(doPost(S, 'POST /contas-a-pagar/de-todo-mes').at(-1)?.corpo, { nome: 'Dedetização', corta: false, lojaId: AVENIDA, dia: 10 }), `${r}: com a loja e o dia — ${JSON.stringify(doPost(S, 'POST /contas-a-pagar/de-todo-mes').at(-1)?.corpo)}`);
@@ -593,7 +593,7 @@ async function osAjustes({ abrir, ok }) {
   d = painel(page, 'Mudar: Luz · Loja Centro');
   await aparece(d);
   ok((await d.locator('#mes-dia').inputValue()) === '12', `${r}: mudar abre com o dia gravado`);
-  await d.locator('#mes-dia').fill('14');
+  await d.locator('#mes-dia').selectOption('14');
   await botao(d, 'Salvar').click();
   ok(await aparece(main.getByText('Dia 14')), `${r}: e a lista mostra o dia novo`);
   await botao(main, 'Tirar: Gás, Loja Centro').click();
@@ -625,12 +625,12 @@ async function abrirFornecedores(abrir, w, opcoes = {}) {
   await aparece(x.page.locator('main').getByText('Distribuidora Exemplo').first());
   return x;
 }
-/** Os três campos que conferem uma cobrança, no "Editar" da lista (o formulário de incluir, no alto, tem sempre os dele). */
-const camposDoEditar = async (main) => {
-  let n = 0;
-  for (const nome of ['CNPJ', 'Telefone', 'E-mail']) n += await main.locator('li').getByLabel(nome, { exact: true }).count();
-  return n;
-};
+/**
+ * Os três campos que conferem uma cobrança, no "Editar" da lista (o formulário de incluir, no alto, tem sempre os dele). Pelo TEXTO do
+ * rótulo: os dois formulários dão o mesmo `id` a cada campo, e o rótulo de baixo aponta para o campo de cima.
+ */
+const rotuloDoEditar = (main, nome) => main.locator('li label').filter({ hasText: nome });
+const camposDoEditar = (main) => rotuloDoEditar(main, /^(CNPJ|Telefone|E-mail)$/).count();
 async function oFornecedor({ abrir, ok }) {
   const { ctx, page, S, erros } = await abrirFornecedores(abrir, 1280);
   const r = '1280px fornecedor';
@@ -692,7 +692,7 @@ async function oFornecedor({ abrir, ok }) {
   // "Editar" fica sem os três campos que conferem uma cobrança
   await main.getByRole('button', { name: /^Editar/ }).first().click();
   ok(await aparece(main.getByText('mudam em "Como ele recebe", com o PIN de aprovação')), `${r}: "Editar" diz onde mudam o CNPJ, o telefone e o e-mail`);
-  ok((await camposDoEditar(main)) === 0, `${r}: e fica sem os três campos`);
+  ok((await camposDoEditar(main)) === 0 && (await rotuloDoEditar(main, /^Nome$/).count()) === 1, `${r}: e fica sem os três campos, só com os outros`);
   ok(!erros.length, `${r}: sem erro na página${erros.length ? ` — ${umaLinha(erros[0])}` : ''}`);
   await ctx.close();
 
@@ -715,6 +715,7 @@ async function oFornecedor({ abrir, ok }) {
   const D = await abrirFornecedores(abrir, 1280, { S: servidor({ ligada: false }) });
   const doD = D.page.locator('main');
   await doD.getByRole('button', { name: /^Editar/ }).first().click();
+  await aparece(rotuloDoEditar(doD, /^E-mail$/));
   ok((await camposDoEditar(doD)) === 3, `${r}: desligada, o "Editar" continua com o CNPJ, o telefone e o e-mail — ${await camposDoEditar(doD)}`);
   ok((await doD.getByRole('button', { name: /^Como ele recebe/ }).count()) === 0 && (await doD.getByText('Como ele recebe').count()) === 0, `${r}: e nada fala em "Como ele recebe"`);
   ok(!D.erros.length, `${r}: desligada, sem erro na página${D.erros.length ? ` — ${umaLinha(D.erros[0])}` : ''}`);
@@ -875,6 +876,27 @@ const PECAS = [
   { conta: 'Gelo Exemplo', dialogos: [['Ver o comprovante', 'O comprovante']] },
 ];
 
+/** O telefone para o qual a pessoa vai ligar fica numa linha só: partido no hífen, ele se lê errado. */
+const telefonesPartidos = (page, sel) =>
+  page.evaluate((s) => {
+    const achados = [];
+    for (const raiz of document.querySelectorAll(s)) {
+      const w = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT);
+      while (w.nextNode()) {
+        const t = w.currentNode;
+        if (!t.parentElement?.getClientRects().length || t.parentElement.closest('.sr-only')) continue;
+        for (const m of t.textContent.matchAll(/\(\d{2}\) \d{4,5}-\d{4}/g)) {
+          const r = document.createRange();
+          r.setStart(t, m.index);
+          r.setEnd(t, m.index + m[0].length);
+          const tops = [...r.getClientRects()].filter((c) => c.width > 0).map((c) => Math.round(c.top));
+          if (new Set(tops).size > 1) achados.push(`telefone partido em "${t.textContent.trim().slice(0, 60)}"`);
+        }
+      }
+    }
+    return [...new Set(achados)];
+  }, sel);
+
 async function oLayout({ abrir, ok, foto, larguras }) {
   /** Nada rola para o lado, nada vaza, nada esmagado e a data cabe — com a peça de verdade na tela (ERR-347). */
   const conferir = async (page, rotulo, sel, peca) => {
@@ -882,12 +904,12 @@ async function oLayout({ abrir, ok, foto, larguras }) {
     const largo = await medir(page);
     const curto = await esmagados(page, sel);
     const data = await camposCortados(page, `:is(${sel})`);
-    const achados = [...largo, ...curto, ...data];
+    const achados = [...largo, ...curto, ...data, ...(await telefonesPartidos(page, sel))];
     ok(!achados.length, `${rotulo}: nada rola para o lado, vaza, esmaga ou corta${achados.length ? ` — ${achados.slice(0, 5).join('; ')}` : ''}`);
   };
   const guardar = async (page, w, nome) => FOTOS.includes(w) && page.screenshot({ path: foto(`${nome}-${w}.png`) }).catch(() => {});
 
-  for (const w of larguras) {
+  const naLargura = async (w) => {
     const { ctx, page, S, erros } = await abrir(w);
     await chega(resumo(page), ['10 contas']);
     await chega(quadro(page, 'O que paga primeiro'), ['Luz · Energia Alfa']);
@@ -1006,7 +1028,8 @@ async function oLayout({ abrir, ok, foto, larguras }) {
     await aparece(v.page.getByText('Não consegui abrir as contas agora.').first());
     await conferir(v.page, `${w}px com erro`, 'main');
     await v.ctx.close();
-  }
+  };
+  for (const w of larguras) await naLargura(w).catch((e) => ok(false, `${w}px: a largura parou — ${umaLinha(e?.message ?? e, 420)}`));
 
   // trocar de largura com o diálogo aberto não o fecha (ERR-347)
   const { ctx, page, erros } = await abrir(1440);
@@ -1048,16 +1071,8 @@ export default async function roteiroContasAPagar({ nav, base, ok, foto, largura
     return { ctx, page, S, erros };
   }
   const pecas = { abrir, ok, foto, larguras };
-  await aLista(pecas);
-  await aSegurada(pecas);
-  await lancarEDescartar(pecas);
-  await oPagamento(pecas);
-  await noMeio(pecas);
-  await semPin(pecas);
-  await mandarContas(pecas);
-  await osAjustes(pecas);
-  await oFornecedor(pecas);
-  await oGerente(pecas);
-  await aPorta(pecas);
-  await oLayout(pecas);
+  // O bloco que para vira falha dele e não esconde os outros.
+  for (const bloco of [aLista, aSegurada, lancarEDescartar, oPagamento, noMeio, semPin, mandarContas, osAjustes, oFornecedor, oGerente, aPorta, oLayout]) {
+    await bloco(pecas).catch((e) => ok(false, `${bloco.name}: o bloco parou — ${umaLinha(e?.message ?? e, 420)}`));
+  }
 }

@@ -12,7 +12,7 @@ import { texto2 } from '@/components/ui/lista';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { useAvisarOPresidente } from '@/components/financeiro/contas/avisar';
-import { BOTAO_DO_PE, Faixa, Historico, Par, Pares, Secao } from '@/components/financeiro/contas/pecas';
+import { BOTAO_DO_PE, ComTelefone, Faixa, Historico, Par, Pares, Secao } from '@/components/financeiro/contas/pecas';
 import { DialogoDeMudarComoRecebe, DialogoDeMudarOContato } from './como-ele-recebe-dialogos';
 
 // CADASTROS › FORNECEDORES › "COMO ELE RECEBE" (CB-7; protótipo `mockups/regem-contas-a-pagar.html`, aba "Fornecedor"): o contato para
@@ -31,7 +31,10 @@ function TemUmaSegurada({ f }: { f: ComoRecebe }) {
         <li>
           {telefone ? (
             <>
-              <b>Ligue para ele no {telefone}.</b> É o número que já está aqui, nunca o da mensagem.
+              <b>
+                <ComTelefone texto={`Ligue para ele no ${telefone}.`} />
+              </b>{' '}
+              É o número que já está aqui, nunca o da mensagem.
             </>
           ) : (
             <>
