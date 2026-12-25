@@ -40,7 +40,7 @@ import { Feito, PapelDeSaude, Suspeito, type ComoGuardou } from './fim-da-leitur
 import { MaisSobreOPapel } from './mais-do-papel';
 import type { PapelNaTela } from './o-papel';
 import { useConferencia } from './usar-conferencia';
-import { useOPapel, type Paginas } from './usar-o-papel';
+import { useOPapel } from './usar-o-papel';
 
 // LEITOR DE DOCUMENTOS — "Guardar um papel" com a leitura por inteiro (protótipo `mockups/regem-leitor-de-documentos.html`, "Ler um
 // papel"). A mesma gaveta serve ao papel novo, ao "Já renovei", ao aditivo, ao que a gerência mandou e ao "Ler agora" do que já está
@@ -193,10 +193,9 @@ export function GavetaDoLeitor({
 
   /** Os campos de sempre: o papel que não tem campos próprios, só a data ou guardar sem ler. */
   const aosCampos = (o: OrigemDaLeitura, q: Pick<Chegou, 'tipo' | 'lido' | 'faixa'>) => {
-    const paginas = o.de === 'novo' ? papel.paginas : null;
     const mandado = o.de === 'mandado' ? { id: o.mandado.id, arquivo: o.mandado.arquivo.nome } : undefined;
     void pedir(
-      async () => (paginas ? await papel.arquivo(paginas) : null),
+      async () => (o.de === 'novo' ? papel.arquivo() : null),
       (arquivo) => setEtapa({ e: 'campos', chegou: { titulo: tituloDa(o), unidadeId, arquivo, mandado, ...q } }),
       (e) => toast.error(mensagemDoErro(e, 'Não deu para abrir o arquivo agora. Tente de novo.')),
     );
@@ -279,13 +278,10 @@ export function GavetaDoLeitor({
     setEtapa({ e: 'papel' });
   };
 
-  const ler = (q: QualLeitura = {}, com: { origem?: OrigemDaLeitura; paginas?: Paginas } = {}) => {
-    const o = com.origem ?? origem;
-    const paginas = com.paginas ?? papel.paginas;
-    if (!semArquivoAqui(o) && !paginas) return;
+  const ler = (q: QualLeitura = {}, o: OrigemDaLeitura = origem) => {
     setEtapa({ e: 'lendo' });
     void pedir(
-      async () => pedirALeitura(o, unidadeId, q, semArquivoAqui(o) ? null : await papel.arquivo(paginas!)),
+      async () => pedirALeitura(o, unidadeId, q, semArquivoAqui(o) ? null : await papel.arquivo()),
       (r) => chegou(r, o, q),
       (e) => naoLeu(e, o, q),
     );
@@ -335,16 +331,16 @@ export function GavetaDoLeitor({
     if (!lista?.length) return;
     const paginas = await papel.receber([...lista], troca?.pagina ?? null);
     if (!paginas) return;
-    if ('pdf' in paginas) return ler({}, { paginas });
+    if ('pdf' in paginas) return ler();
     if (troca?.relerComo) {
       if (c) preenchidas.current = { tipo: troca.relerComo, edicoes: c.edicoes };
-      ler({ tipo: troca.relerComo }, { paginas });
+      ler({ tipo: troca.relerComo });
     }
   };
 
   // ───────────── guardar ─────────────
 
-  const arquivoQueVai = async (): Promise<File | null> => (semArquivoAqui(origem) || !papel.paginas ? null : papel.arquivo(papel.paginas));
+  const arquivoQueVai = async (): Promise<File | null> => (semArquivoAqui(origem) ? null : papel.arquivo());
 
   const gravar = async (fazer: () => Promise<void>) => {
     if (enviando) return;
@@ -577,7 +573,7 @@ export function GavetaDoLeitor({
             botao('É um aditivo dele', () => {
               const o: OrigemDaLeitura = { de: 'aditivo', papel: outro };
               setOrigem(o);
-              ler({}, { origem: o });
+              ler({}, o);
             })}
           {botao('Abrir o que já está', () => aoVer(r.papel.id), 'default')}
         </>
@@ -680,7 +676,7 @@ export function GavetaDoLeitor({
               ? { fotos: [], abrir: (p) => void abrirArquivo(origem.papel.id, origem.papel.nome, p) }
               : null
             : papel.paginas
-              ? { fotos: papel.fotos.map((f) => f.url), abrir: (p) => void abrirEmOutraAba(() => papel.arquivo(papel.paginas!), 'papel', p) }
+              ? { fotos: papel.fotos.map((f) => f.url), abrir: (p) => void abrirEmOutraAba(async () => (await papel.arquivo())!, 'papel', p) }
               : null;
       larga = !!aoLado;
       const mime = origem.de === 'mandado' ? origem.mandado.arquivo.mime : origem.de === 'papel' ? origem.papel.mime : null;

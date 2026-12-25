@@ -12,20 +12,25 @@ import { GRANDE_DEMAIS, LIMITE_DO_ARQUIVO, MAX_FOTOS, ehPdf, juntarAsFotos, nova
 export type Paginas = { fotos: FotoDoPapel[] } | { pdf: File };
 
 export type OPapelNaMao = {
-  fotos: FotoDoPapel[];
-  pdf: File | null;
   /** `null` = nada escolhido ainda. */
   paginas: Paginas | null;
+  fotos: FotoDoPapel[];
+  pdf: File | null;
   /** A foto ainda está sendo aberta. */
   abrindo: boolean;
   /** Recebe o que a pessoa escolheu; com `trocar`, no lugar daquela página. Devolve como ficou, ou `null` se nada entrou. */
   receber: (lista: File[], trocar: number | null) => Promise<Paginas | null>;
   tirar: (pagina: number) => void;
   limpar: () => void;
-  arquivo: (p: Paginas) => Promise<File>;
+  /**
+   * O arquivo do que está na mão AGORA. Quem escolhe o PDF já começa a ler, antes de a tela se desenhar com ele: o que vem depois da
+   * leitura não pode depender do que a tela via antes.
+   */
+  arquivo: () => Promise<File | null>;
 };
 
 const soltar = (f: FotoDoPapel) => URL.revokeObjectURL(f.url);
+const asFotos = (p: Paginas | null): FotoDoPapel[] => (p && 'fotos' in p ? p.fotos : []);
 
 function recusa(lista: File[], jaTem: number, trocar: number | null): string | null {
   if (lista.some(ehPdf)) {
@@ -37,69 +42,80 @@ function recusa(lista: File[], jaTem: number, trocar: number | null): string | n
 }
 
 export function useOPapel(): OPapelNaMao {
-  const [fotos, setFotos] = useState<FotoDoPapel[]>([]);
-  const [pdf, setPdf] = useState<File | null>(null);
+  const [paginas, setPaginas] = useState<Paginas | null>(null);
   const [abrindo, setAbrindo] = useState(false);
-  const agora = useRef(fotos);
-  agora.current = fotos;
+  const agora = useRef<Paginas | null>(null);
   const aqui = useRef(true);
   const junto = useRef<{ de: unknown; arquivo: File } | null>(null);
   useEffect(() => {
     aqui.current = true;
     return () => {
       aqui.current = false;
-      agora.current.forEach(soltar);
+      asFotos(agora.current).forEach(soltar);
     };
   }, []);
 
-  const receber = useCallback(async (lista: File[], trocar: number | null): Promise<Paginas | null> => {
-    const erro = recusa(lista, agora.current.length, trocar);
-    if (erro) {
-      toast.error(erro);
-      return null;
-    }
-    if (ehPdf(lista[0])) {
-      setPdf(lista[0]);
-      return { pdf: lista[0] };
-    }
-    const novas: FotoDoPapel[] = [];
-    setAbrindo(true);
-    try {
-      for (const a of trocar === null ? lista : lista.slice(0, 1)) novas.push(await novaFoto(a));
-    } catch (e) {
-      novas.forEach(soltar);
-      if (aqui.current) toast.error(mensagemDoErro(e, FOTO_NAO_ABRIU));
-      return null;
-    } finally {
-      setAbrindo(false);
-    }
-    // A gaveta fechou enquanto a foto abria.
-    if (!aqui.current) {
-      novas.forEach(soltar);
-      return null;
-    }
-    const de = agora.current;
-    const ficam = trocar === null ? [...de, ...novas] : de.map((f, i) => (i === trocar - 1 ? novas[0] : f));
-    if (trocar !== null && de[trocar - 1]) soltar(de[trocar - 1]);
-    setPdf(null);
-    setFotos(ficam);
-    return { fotos: ficam };
+  const por = useCallback((p: Paginas | null) => {
+    agora.current = p;
+    setPaginas(p);
   }, []);
 
-  const tirar = useCallback((pagina: number) => {
-    const f = agora.current[pagina - 1];
-    if (f) soltar(f);
-    setFotos(agora.current.filter((_, i) => i !== pagina - 1));
-  }, []);
+  const receber = useCallback(
+    async (lista: File[], trocar: number | null): Promise<Paginas | null> => {
+      const erro = recusa(lista, asFotos(agora.current).length, trocar);
+      if (erro) {
+        toast.error(erro);
+        return null;
+      }
+      if (ehPdf(lista[0])) {
+        const p = { pdf: lista[0] };
+        por(p);
+        return p;
+      }
+      const novas: FotoDoPapel[] = [];
+      setAbrindo(true);
+      try {
+        for (const a of trocar === null ? lista : lista.slice(0, 1)) novas.push(await novaFoto(a));
+      } catch (e) {
+        novas.forEach(soltar);
+        if (aqui.current) toast.error(mensagemDoErro(e, FOTO_NAO_ABRIU));
+        return null;
+      } finally {
+        setAbrindo(false);
+      }
+      // A gaveta fechou enquanto a foto abria.
+      if (!aqui.current) {
+        novas.forEach(soltar);
+        return null;
+      }
+      const de = asFotos(agora.current);
+      const p = { fotos: trocar === null ? [...de, ...novas] : de.map((f, i) => (i === trocar - 1 ? novas[0] : f)) };
+      if (trocar !== null && de[trocar - 1]) soltar(de[trocar - 1]);
+      por(p);
+      return p;
+    },
+    [por],
+  );
+
+  const tirar = useCallback(
+    (pagina: number) => {
+      const de = asFotos(agora.current);
+      if (de[pagina - 1]) soltar(de[pagina - 1]);
+      const fotos = de.filter((_, i) => i !== pagina - 1);
+      por(fotos.length ? { fotos } : null);
+    },
+    [por],
+  );
 
   const limpar = useCallback(() => {
-    agora.current.forEach(soltar);
+    asFotos(agora.current).forEach(soltar);
     junto.current = null;
-    setFotos([]);
-    setPdf(null);
-  }, []);
+    por(null);
+  }, [por]);
 
-  const arquivo = useCallback(async (p: Paginas): Promise<File> => {
+  const arquivo = useCallback(async (): Promise<File | null> => {
+    const p = agora.current;
+    if (!p) return null;
     const de = 'pdf' in p ? p.pdf : p.fotos;
     if (junto.current?.de === de) return junto.current.arquivo;
     const pronto = 'pdf' in p ? p.pdf : await juntarAsFotos(p.fotos);
@@ -107,5 +123,5 @@ export function useOPapel(): OPapelNaMao {
     return pronto;
   }, []);
 
-  return { fotos, pdf, paginas: pdf ? { pdf } : fotos.length ? { fotos } : null, abrindo, receber, tirar, limpar, arquivo };
+  return { paginas, fotos: asFotos(paginas), pdf: paginas && 'pdf' in paginas ? paginas.pdf : null, abrindo, receber, tirar, limpar, arquivo };
 }
