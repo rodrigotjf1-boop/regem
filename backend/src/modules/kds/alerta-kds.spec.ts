@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { avisoDaLinha, avisoDoFarol, duracaoDoAviso, kdsDoAviso } from './alerta-kds';
+import { avisoDaLinha, avisoDoFarol, duracaoDoAviso, kdsDoAviso, soSaiComAMedida } from './alerta-kds';
 import { FarolAlertasService } from './farol-alertas.service';
 import { AlertaKdsService } from './alerta-kds.service';
 
@@ -84,6 +84,15 @@ describe('a linha guardada → o aviso da tela', () => {
     });
     const camel = avisoDaLinha({ id: 'a2', titulo: 'X', prioridade: 'danger', duracaoSeg: 10, tipo: 'farol', kdsIds: null, fica: false, criadoEm: em });
     expect(camel).toMatchObject({ prioridade: 'danger', duracaoSeg: 10, tipo: 'farol', kds: null, fica: false });
+  });
+
+  it('o "ref" vai à tela só no aviso da medida da cozinha; o pedido de medir não sai com o "Ciente"', () => {
+    const linha = { id: 'a3', titulo: 'X', prioridade: 'info', criado_em: new Date('2026-11-12T01:00:00.000Z') };
+    expect(avisoDaLinha({ ...linha, tipo: 'medida', ref: 'medir:aparelho:1:2' })).toMatchObject({ tipo: 'medida', ref: 'medir:aparelho:1:2' });
+    expect(avisoDaLinha({ ...linha, tipo: 'farol', ref: 'farol:123' })).not.toHaveProperty('ref');
+    expect(avisoDaLinha({ ...linha, tipo: 'medida', ref: null })).not.toHaveProperty('ref');
+    expect(soSaiComAMedida({ tipo: 'medida', ref: 'medir:aparelho:1:2' })).toBe(true);
+    for (const a of [{ tipo: 'medida', ref: 'fora:aparelho:1:2' }, { tipo: 'loja', ref: 'medir:aparelho:1:2' }, { tipo: 'medida' }, {}]) expect(soSaiComAMedida(a)).toBe(false);
   });
 
   it('os KDS e a duração ficam nos limites', () => {

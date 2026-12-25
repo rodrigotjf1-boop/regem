@@ -18115,6 +18115,635 @@
         ]
       }
     },
+    "/api/v1/cozinha/medidas": {
+      "get": {
+        "operationId": "CozinhaController_aba",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      },
+      "post": {
+        "operationId": "CozinhaController_anotar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      }
+    },
+    "/api/v1/cozinha/medidas/lojas": {
+      "get": {
+        "operationId": "CozinhaController_lojas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      }
+    },
+    "/api/v1/cozinha/medidas/turno": {
+      "get": {
+        "operationId": "CozinhaController_turno",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      }
+    },
+    "/api/v1/cozinha/medidas/planilha": {
+      "get": {
+        "operationId": "CozinhaController_planilha",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      }
+    },
+    "/api/v1/cozinha/medidas/planilha.pdf": {
+      "get": {
+        "operationId": "CozinhaController_planilhaEmPdf",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      }
+    },
+    "/api/v1/cozinha/medidas/equipamentos/{id}": {
+      "get": {
+        "operationId": "CozinhaController_equipamento",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      }
+    },
+    "/api/v1/cozinha/medidas/decisao": {
+      "post": {
+        "operationId": "CozinhaController_decidir",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      }
+    },
+    "/api/v1/cozinha/medidas/{id}/corrigir": {
+      "post": {
+        "operationId": "CozinhaController_corrigir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      }
+    },
+    "/api/v1/cozinha/visor": {
+      "post": {
+        "operationId": "CozinhaController_lerOVisor",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      }
+    },
+    "/api/v1/cozinha/esfriamentos": {
+      "post": {
+        "operationId": "CozinhaController_esfriar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      }
+    },
+    "/api/v1/cozinha/esfriamentos/{id}/cancelar": {
+      "post": {
+        "operationId": "CozinhaController_cancelarEsfriamento",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      }
+    },
+    "/api/v1/cozinha/oleo": {
+      "post": {
+        "operationId": "CozinhaController_anotarOleo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      }
+    },
+    "/api/v1/cozinha/amostras": {
+      "post": {
+        "operationId": "CozinhaController_anotarAmostra",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      }
+    },
+    "/api/v1/cozinha/amostras/{id}/descartar": {
+      "post": {
+        "operationId": "CozinhaController_descartarAmostra",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      }
+    },
+    "/api/v1/cozinha/amostras/{id}/etiquetas": {
+      "post": {
+        "operationId": "CozinhaController_etiquetasDaAmostra",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      }
+    },
+    "/api/v1/cozinha/ajustes": {
+      "get": {
+        "operationId": "CozinhaController_lerAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      },
+      "put": {
+        "operationId": "CozinhaController_mudarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      }
+    },
+    "/api/v1/cozinha/ajustes/procurar": {
+      "get": {
+        "operationId": "CozinhaController_procurar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      }
+    },
+    "/api/v1/cozinha/equipamentos": {
+      "post": {
+        "operationId": "CozinhaController_incluirEquipamento",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      }
+    },
+    "/api/v1/cozinha/equipamentos/{id}": {
+      "put": {
+        "operationId": "CozinhaController_mudarEquipamento",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Cozinha"
+        ]
+      }
+    },
+    "/api/v1/cozinha/visor/da-loja": {
+      "post": {
+        "operationId": "CozinhaVisorDaLojaController_daLoja",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "CozinhaVisorDaLoja"
+        ]
+      }
+    },
+    "/api/v1/kds/medidas/lojas": {
+      "get": {
+        "operationId": "CozinhaKdsController_lojas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CozinhaKds"
+        ]
+      }
+    },
+    "/api/v1/kds/medidas/{alvo}/{id}": {
+      "get": {
+        "operationId": "CozinhaKdsController_painel",
+        "parameters": [
+          {
+            "name": "alvo",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "CozinhaKds"
+        ]
+      }
+    },
+    "/api/v1/kds/medidas": {
+      "post": {
+        "operationId": "CozinhaKdsController_anotar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CozinhaKds"
+        ]
+      }
+    },
+    "/api/v1/kds/medidas/decisao": {
+      "post": {
+        "operationId": "CozinhaKdsController_decidir",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CozinhaKds"
+        ]
+      }
+    },
+    "/api/v1/producao/aparelho/medidas/lojas": {
+      "get": {
+        "operationId": "CozinhaAparelhoController_lojas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CozinhaAparelho"
+        ]
+      }
+    },
+    "/api/v1/producao/aparelho/medidas/{alvo}/{id}": {
+      "get": {
+        "operationId": "CozinhaAparelhoController_painel",
+        "parameters": [
+          {
+            "name": "alvo",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "CozinhaAparelho"
+        ]
+      }
+    },
+    "/api/v1/producao/aparelho/medidas": {
+      "post": {
+        "operationId": "CozinhaAparelhoController_anotar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CozinhaAparelho"
+        ]
+      }
+    },
+    "/api/v1/producao/aparelho/medidas/decisao": {
+      "post": {
+        "operationId": "CozinhaAparelhoController_decidir",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CozinhaAparelho"
+        ]
+      }
+    },
+    "/api/v1/graph/clique/situacao": {
+      "get": {
+        "operationId": "GraphCliqueController_situacao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "GraphClique"
+        ]
+      }
+    },
+    "/api/v1/graph/clique/iniciar": {
+      "post": {
+        "operationId": "GraphCliqueController_iniciar",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IniciarGraphDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "GraphClique"
+        ]
+      }
+    },
+    "/api/v1/graph/clique/concluir": {
+      "post": {
+        "operationId": "GraphCliqueController_concluir",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConcluirGraphDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "GraphClique"
+        ]
+      }
+    },
+    "/api/v1/graph/clique/desligar": {
+      "post": {
+        "operationId": "GraphCliqueController_desligar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "GraphClique"
+        ]
+      }
+    },
     "/api/v1/mister/avisos/abertos": {
       "get": {
         "operationId": "AvisosNaTelaController_abertos",
@@ -25958,96 +26587,6 @@
         },
         "tags": [
           "RoboVoz"
-        ]
-      }
-    },
-    "/api/v1/graph/clique/situacao": {
-      "get": {
-        "operationId": "GraphCliqueController_situacao",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "GraphClique"
-        ]
-      }
-    },
-    "/api/v1/graph/clique/iniciar": {
-      "post": {
-        "operationId": "GraphCliqueController_iniciar",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/IniciarGraphDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "GraphClique"
-        ]
-      }
-    },
-    "/api/v1/graph/clique/concluir": {
-      "post": {
-        "operationId": "GraphCliqueController_concluir",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConcluirGraphDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "GraphClique"
-        ]
-      }
-    },
-    "/api/v1/graph/clique/desligar": {
-      "post": {
-        "operationId": "GraphCliqueController_desligar",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "GraphClique"
         ]
       }
     },
@@ -42283,6 +42822,40 @@
         "type": "object",
         "properties": {}
       },
+      "IniciarGraphDto": {
+        "type": "object",
+        "properties": {
+          "pedir": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 40
+            }
+          }
+        }
+      },
+      "ConcluirGraphDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "state": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "iss": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "error": {
+            "type": "string",
+            "maxLength": 400
+          }
+        }
+      },
       "CreateComunicadoDto": {
         "type": "object",
         "properties": {
@@ -42498,40 +43071,6 @@
         "required": [
           "unidadeId"
         ]
-      },
-      "IniciarGraphDto": {
-        "type": "object",
-        "properties": {
-          "pedir": {
-            "maxItems": 10,
-            "type": "array",
-            "items": {
-              "type": "string",
-              "maxLength": 40
-            }
-          }
-        }
-      },
-      "ConcluirGraphDto": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "type": "string",
-            "maxLength": 400
-          },
-          "state": {
-            "type": "string",
-            "maxLength": 400
-          },
-          "iss": {
-            "type": "string",
-            "maxLength": 400
-          },
-          "error": {
-            "type": "string",
-            "maxLength": 400
-          }
-        }
       },
       "CreateRegraDto": {
         "type": "object",
