@@ -45,6 +45,7 @@ export const CLOUD_ONLY_MODULES = [
   'TempoEstimadoModule', // o tempo estimado automático: a rotina que mede cada loja em modo sombra (tabelas só-nuvem, mig 560)
   'CardapioPapelModule', // o cardápio de papel: a folha da mesa, a lista da porta e o texto da gráfica de braile (tabela só-nuvem, mig 616)
   'RelatoDaTelaModule', // os relatos da política de segurança da tela: só a contagem do que sairia dela (tabela só-nuvem, mig 587)
+  'ConciliacaoModule', // Financeiro › Banco e repasses › Conciliação: a venda, a taxa e o banco, e as taxas combinadas (tabelas só-nuvem, mig 619)
 ] as const;
 
 // Operacional — roda LOCAL (fonte da verdade da loja). Entra no bundle do edge.

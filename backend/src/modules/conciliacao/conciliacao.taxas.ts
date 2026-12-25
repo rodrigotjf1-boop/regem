@@ -16,7 +16,7 @@ import {
   type TaxaCombinada,
   type TaxaEPrazo,
 } from './conciliacao.regras';
-import { prazoEmTexto, taxaEmTexto } from './conciliacao.textos';
+import { prazoEmTexto, reais, taxaEmTexto, type Faixa } from './conciliacao.textos';
 
 // AS "TAXAS DO MÊS" (CN-4 e CN-13) — contas puras. Uma linha por forma e loja: o que a loja combinou, o que foi COBRADO (lido do que cada
 // um informou, nunca calculado pela tabela) e a situação. O "a mais" é a soma dos recebíveis do mês antes dos ajustes: aceitar a
@@ -108,6 +108,40 @@ export const versaoDoCombinado = (taxas: readonly TaxaCombinada[], unidadeId: st
     .digest('hex')
     .slice(0, 16);
 
+/** O dia em que se olha o combinado de um mês: o último dele ou, no mês em curso, hoje. */
+export const diaDasTaxas = (mes: string, hoje: string): string => (ultimoDiaDoMes(mes) < hoje ? ultimoDiaDoMes(mes) : hoje);
+
+/** O combinado que já foi salvo e só começa depois do dia: a tela diz quando a taxa muda. */
+export function proximoCombinado(taxas: readonly TaxaCombinada[], t: Pick<LinhaDeTaxa, 'unidadeId' | 'forma'>, dia: string): { taxa: string; prazo: string; desde: string } | null {
+  const p = taxas.filter((x) => x.unidadeId === t.unidadeId && x.forma === t.forma && x.valeDesde > dia).sort((a, b) => (a.valeDesde < b.valeDesde ? -1 : 1))[0];
+  return p ? { taxa: taxaEmTexto(p.centesimos), prazo: prazoEmTexto(p.prazoDias), desde: p.valeDesde } : null;
+}
+
+/** A faixa do alto da gaveta da taxa: o que o combinado e o cobrado dizem juntos. */
+export function faixaDaTaxa(t: LinhaDeTaxa): Faixa {
+  const { combinado: comb, cobrado: cob } = t;
+  switch (t.situacao) {
+    case 'acima':
+      return {
+        tom: 'warn',
+        titulo: 'Acima do combinado',
+        texto: comb && cob?.taxa ? `${cob.taxa} no lugar de ${comb.taxa}: ${reais(t.aMaisCentavos)} a mais em ${reais(t.baseCentavos)}.` : `${reais(t.aMaisCentavos)} a mais do que o combinado.`,
+      };
+    case 'prazo':
+      return { tom: 'warn', titulo: 'Prazo acima do combinado', texto: comb && cob?.prazo ? `Caiu ${cob.prazo}; o combinado é ${comb.prazo}.` : 'O dinheiro caiu depois do prazo combinado.' };
+    case 'semcomb':
+      return {
+        tom: 'info',
+        titulo: 'Sem o combinado',
+        texto: t.ondeMuda === 'taxas_e_margem' ? 'Ninguém salvou a taxa em Delivery › Gestão do catálogo › Taxas e margem.' : 'Ninguém informou o contrato desta forma.',
+      };
+    case 'falta':
+      return { tom: 'info', titulo: 'Falta o dado', texto: `Falta ${t.falta}.` };
+    default:
+      return { tom: 'ok', titulo: 'Igual ao combinado', texto: !cob?.prazo || !comb?.prazoDias ? 'A taxa confere.' : !cob.taxa ? 'O prazo confere.' : 'A taxa e o prazo conferem.' };
+  }
+}
+
 /** De que forma é cada recebível que diz o que foi cobrado. A linha sem relatório não diz a forma nem a taxa. */
 function formaDe(r: Recebivel): FormaDaTela | null {
   if (r.canal === '99' || r.canal === 'ifood') return r.canal;
@@ -173,7 +207,7 @@ function cobradoNoMes(rs: readonly Recebivel[], combinado: TaxaEPrazo | null): {
 /** As taxas do mês de todas as lojas. A forma aparece quando tem combinado, venda no mês ou recebível no mês. */
 export function taxasDoMes(calc: MesCalculado, mes: string, hoje: string): LinhaDeTaxa[] {
   const { dados } = calc;
-  const fim = ultimoDiaDoMes(mes) < hoje ? ultimoDiaDoMes(mes) : hoje;
+  const fim = diaDasTaxas(mes, hoje);
   const ativas = dados.lojas.filter((l) => l.ativa);
   const lojaDe = (u: string | null) => u ?? (ativas.length === 1 ? ativas[0].id : null);
   // Os recebíveis do mês ANTES dos ajustes da pessoa: o que foi cobrado a mais não some porque ela aceitou.

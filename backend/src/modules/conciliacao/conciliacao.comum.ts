@@ -48,12 +48,12 @@ export interface Escopo {
 }
 
 /**
- * A loja do pedido, conferida na empresa (V130). A do seletor do alto (`@UnidadeAtual`) vence a do filtro da tela. Sem nenhuma, "todas"
- * é só do presidente; ao gerente a loja sempre vem no pedido, e só não vem quando a empresa tem uma loja só.
+ * A loja do pedido, conferida na empresa (V130). A do seletor do alto (`@UnidadeAtual`) vence a do filtro da tela, que só o presidente
+ * tem. Sem nenhuma, "todas" é só dele; ao gerente a loja sempre vem no pedido, e só não vem quando a empresa tem uma loja só.
  */
 export function escopoDe(u: Pick<AuthUser, 'categoria'>, lojas: readonly Loja[], unidade: string | null, loja: string | null = null): Escopo {
   const ativas = lojas.filter((l) => l.ativa);
-  const escolhida = unidade ?? loja;
+  const escolhida = (unidade ?? (ehPresidente(u) ? loja : null))?.toLowerCase() ?? null;
   if (escolhida !== null) {
     // A loja apagada continua podendo ser vista por quem a escolhe: os meses dela existem.
     const l = lojas.find((x) => x.id === escolhida);
