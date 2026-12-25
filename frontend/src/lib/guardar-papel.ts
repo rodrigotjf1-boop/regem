@@ -12,12 +12,21 @@ export type PapelDeOrigem = { id: string; nome: string; tipo: string; unidadeId:
 export type OrigemDaLeitura =
   /** "Guardar um papel": a loja do filtro ou o item de "O que esta loja precisa ter". */
   | { de: 'novo'; unidadeId?: string; tipo?: string }
-  /** "Já renovei" (o papel novo toma o lugar deste) e o aditivo, que mora dentro do contrato. */
-  | { de: 'renova' | 'aditivo'; papel: PapelDeOrigem }
+  /** "Já renovei": o papel novo toma o lugar deste. */
+  | { de: 'renova'; papel: PapelDeOrigem }
+  /** O aditivo, que mora dentro do contrato. */
+  | { de: 'aditivo'; papel: PapelDeOrigem }
   /** O que a gerência mandou ao presidente. */
   | { de: 'mandado'; mandado: PapelMandado }
   /** "Ler agora" e, com `corrigir`, só mudar os campos do papel que já está aqui. */
   | { de: 'papel'; papel: PapelDeOrigem; leitura: FichaDoPapel; corrigir: boolean };
+
+// As mesmas listas do servidor (`leitor.regras.ts`), para a gaveta do papel saber que caminhos ele tem.
+const CONTAS_DE_CONSUMO = ['conta_luz', 'conta_agua', 'conta_gas'];
+export const ehContaDeConsumo = (tipo: string): boolean => CONTAS_DE_CONSUMO.includes(tipo);
+/** O auto se resolve e a conta é do mês: nenhum dos dois tem papel novo no lugar. */
+export const semPapelNovo = (tipo: string): boolean => tipo === 'auto_infracao' || ehContaDeConsumo(tipo);
+export const aceitaAditivo = (tipo: string): boolean => ['aluguel', 'seguro', 'convencao'].includes(tipo);
 
 /** O que não está escrito no papel. */
 export type MaisDoPapel = { nome: string; quemCuidaId: string; quemAbre: 'loja' | 'presidente'; observacao: string };

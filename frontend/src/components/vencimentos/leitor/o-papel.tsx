@@ -62,7 +62,11 @@ export function OPapel({ ficha, papel, marcado, aoVoltar }: { ficha: FichaNaTela
           Abrir o arquivo
         </Button>
       )}
-      {paginas.length === 0 && <p className={`text-sm ${texto2}`}>Nenhum trecho citado. Confira os campos com o papel na mão.</p>}
+      {paginas.length === 0 && (
+        <p className={`text-sm ${texto2}`}>
+          {ficha.campos.length ? 'Nenhum trecho citado. Confira os campos com o papel na mão.' : papel.abrir ? 'Abra o arquivo para ler enquanto preenche.' : 'Preencha com o papel na mão.'}
+        </p>
+      )}
       {paginas.map((p) => {
         const daPagina = !!marcado && 'pagina' in marcado && marcado.pagina === p.pagina;
         const foto = p.pagina ? papel.fotos[p.pagina - 1] : undefined;

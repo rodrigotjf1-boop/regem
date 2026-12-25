@@ -188,12 +188,13 @@ export function GavetaDoLeitor({
     setEtapa({ e: 'conferir', doc });
   };
 
-  /** Os campos de sempre: o papel que não tem campos próprios, só a data ou guardar sem ler. O papel de saúde vai sem o arquivo. */
+  /** Os campos de sempre: o papel que não tem campos próprios, só a data ou guardar sem ler. */
   const aosCampos = (o: OrigemDaLeitura, q: Pick<Chegou, 'tipo' | 'lido' | 'faixa'>) => {
-    const paginas = o.de === 'novo' && opcoes.tipos.find((t) => t.tipo === q.tipo)?.categoria !== 'saude' ? papel.paginas : null;
+    const paginas = o.de === 'novo' ? papel.paginas : null;
+    const mandado = o.de === 'mandado' ? { id: o.mandado.id, arquivo: o.mandado.arquivo.nome } : undefined;
     void pedir(
       async () => (paginas ? await papel.arquivo(paginas) : null),
-      (arquivo) => setEtapa({ e: 'campos', chegou: { unidadeId, arquivo, ...q, ...(o.de === 'mandado' ? { mandado: { id: o.mandado.id, arquivo: o.mandado.arquivo.nome } } : {}) } }),
+      (arquivo) => setEtapa({ e: 'campos', chegou: { titulo: tituloDa(o), unidadeId, arquivo, mandado, ...q } }),
       (e) => toast.error(mensagemDoErro(e, 'Não deu para abrir o arquivo agora. Tente de novo.')),
     );
   };
@@ -450,7 +451,7 @@ export function GavetaDoLeitor({
       <GavetaGuardar
         opcoes={opcoes}
         chegou={etapa.chegou}
-        aoVoltarAoLeitor={origem.de === 'mandado' ? aoFechar : recomecar}
+        aoVoltarAoLeitor={origem.de === 'mandado' ? aoFechar : (outroPapel) => (outroPapel ? recomecar() : voltarAsFotos())}
         aoFechar={aoFechar}
         aoGuardar={aoMudar}
         aoVerNaLista={aoVer}
@@ -604,7 +605,7 @@ export function GavetaDoLeitor({
             origem.de !== 'papel' && opcoes.tipos.some((t) => t.tipo === 'saude')
               ? () => {
                   setOrigem({ de: 'novo', unidadeId });
-                  setEtapa({ e: 'campos', chegou: { unidadeId, arquivo: null, tipo: 'saude' } });
+                  setEtapa({ e: 'campos', chegou: { titulo: 'Guardar um papel', unidadeId, arquivo: null, tipo: 'saude' } });
                 }
               : null
           }
@@ -767,8 +768,9 @@ export function GavetaDoLeitor({
     encerrar();
     preencher(origem, tipo, null);
   }
-  /** A pessoa disse que é papel de saúde: o arquivo sai da tela sem passar por mais nada. */
+  /** A pessoa disse que é papel de saúde: o arquivo sai daqui sem passar por mais nada. O da caixa, quem tira é o servidor. */
   function paraSaude() {
+    if (origem.de === 'mandado') return ler({ tipo: 'saude' });
     encerrar();
     papel.limpar();
     setEtapa({ e: 'saude' });
