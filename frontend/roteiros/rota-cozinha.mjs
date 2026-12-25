@@ -3,7 +3,7 @@
 // (antes, depois, junto, incluir, renomear, arrastar), a recusa do despacho fora do fim, o diálogo de salvar e o corpo
 // que vai ao servidor, o simulador, a gaveta do KDS, a loja com servidor (só mostra) e as larguras com a edição, o diálogo
 // e a gaveta abertos: sem barra lateral, sem corte e toque ≥ 44 px.
-import { focoChega, fotoDoComoFaco, responder, tokenFalso, umaLinha } from './comum.mjs';
+import { comALojaEscolhida, focoChega, fotoDoComoFaco, responder, tokenFalso, umaLinha } from './comum.mjs';
 
 const TOKEN = tokenFalso({ cat: 'presidente', perfil: 'presidente', perm: { producao_kds: { ver: true } } });
 const K = (id, nome, o = {}) => ({ id, nome, escopo: 'producao', ativo: true, proximoKdsId: null, unidadeId: 'u1', imprimeAoAvancar: false, imprimeNoStatus: 'pronto', impressoraDestinoId: null, impressora: null, produtos: 0, ...o });
@@ -62,6 +62,7 @@ export default async function roteiroRotaCozinha({ nav, base, ok, foto, larguras
     S.rota = mexer(rotaInicial());
     const ctx = await nav.newContext({ viewport: { width: w, height: h }, locale: 'pt-BR', hasTouch: w < 900 });
     await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), TOKEN);
+    await comALojaEscolhida(ctx);
     const page = await ctx.newPage();
     const erros = [];
     page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));

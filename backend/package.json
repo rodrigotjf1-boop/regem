@@ -10,6 +10,7 @@
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main.js",
     "test": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js",
+    "test:rapido": "npm test -- --config jest.rapido.config.js --runInBand",
     "openapi": "node scripts/gen-openapi.js",
     "impressora:fake": "node edge/impressora-fake.mjs",
     "impressao:worker": "node edge/impressao-daemon.mjs"

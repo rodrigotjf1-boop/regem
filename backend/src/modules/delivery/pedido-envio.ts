@@ -5,6 +5,7 @@ import type { Observacao } from '../../common/chamadas-externas';
 import { trechoSeguro } from '../../common/chamadas-externas';
 import { ehServidorLocal } from '../../common/modo';
 import { sqlRespostaQueNaoEhFalhaDoAnotaAi } from '../integracoes/anotaai/anotaai-desfecho';
+import { DESTINO_DA_LOJA } from './pedido-na-loja';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -254,9 +255,16 @@ async function lerFalhas(db: DrizzleDB, tenantId: string, unidadeId: string | nu
   return { horas, total: conta?.total ?? 0, pedidos: conta?.pedidos ?? 0, itens };
 }
 
-/** Apaga, em lote, os registros com mais de `dias` (o job diário chama). Devolve quantos saíram. */
+/**
+ * Apaga, em lote, os registros com mais de `dias` (o job diário chama). Devolve quantos saíram. A marca do pedido que está no servidor
+ * da loja (ERR-1921) fica enquanto ele for "novo": sem ela, a nuvem aceitaria sozinha um pedido de três meses atrás.
+ */
 export async function expurgarEnvios(db: DrizzleDB, dias = 90): Promise<number> {
   const corte = new Date(Date.now() - dias * 86_400_000);
-  const r: any = await db.execute(sql`delete from pedido_envio where criado_em < ${corte}`);
+  const r: any = await db.execute(sql`
+    delete from pedido_envio e
+     where e.criado_em < ${corte}
+       and not (e.destino = ${DESTINO_DA_LOJA}
+                and exists (select 1 from pedido_externo p where p.id = e.pedido_id and p.status = 'novo'))`);
   return Number(r.rowCount ?? 0);
 }

@@ -28,6 +28,7 @@ import { and, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'dr
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { perfilEfetivo } from '../delivery/cupom-perfis';
 import { dadosDaViaDoDelivery } from '../delivery/via-do-delivery';
+import { recusarSeEstaNaLoja } from '../delivery/pedido-na-loja';
 import { linhasDaViaDoRepetido, marcaAbertaDoPedido } from '../pedido-repetido/pedido-repetido';
 import { ehDoTotem } from '../../common/via-do-pedido';
 import { origemDaChaveCW } from '../integracoes/cardapio-web/catalogo-cw';
@@ -2115,6 +2116,9 @@ export class VendasService {
       // depois da reserva deixava o pedido 'confirmado' sem comanda (fora da lista de chegada e de toda retomada), e uma queda
       // depois da venda deixava a comanda sem pedido.
       reservarPedido?: string | null;
+      // Na NUVEM (ERR-1921): o pedido que o servidor da loja já recebeu é aceito por ELE. A conferência é aqui, depois da reserva
+      // e na mesma transação — antes dela, a entrega à loja cruzava com o aceite e o pedido virava duas vendas.
+      recusarSeEstaNaLoja?: boolean;
       itens: {
         produtoId?: string | null;
         descricao: string;
@@ -2139,8 +2143,9 @@ export class VendasService {
           .update(pedidoExterno)
           .set({ status: 'confirmado', confirmadoEm: new Date(), autoAceiteFalhou: false })
           .where(and(eq(pedidoExterno.id, dto.reservarPedido), eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.status, 'novo'), isNull(pedidoExterno.comandaId)))
-          .returning({ id: pedidoExterno.id });
+          .returning({ id: pedidoExterno.id, unidadeId: pedidoExterno.unidadeId });
         if (!reservado.length) throw new BadRequestException('Pedido já foi aceito.');
+        if (dto.recusarSeEstaNaLoja) await recusarSeEstaNaLoja(tx, tenantId, reservado[0].id, reservado[0].unidadeId);
       }
       // Senha LOCAL do PDV (sequência central) — o KDS exibe esta; a senha da
       // plataforma vai como metadado ao lado.

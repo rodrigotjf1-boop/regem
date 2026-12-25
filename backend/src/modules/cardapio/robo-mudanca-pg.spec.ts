@@ -258,6 +258,8 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       taxa?: number;
       /** Os descontos do pedido (o frete grátis vem como a linha de origem "frete"). */
       descontos?: any[];
+      /** Aceito, e o aviso "pedido aceito" ainda não passou por aqui (nenhuma linha dele em `pedido_envio`). */
+      semAviso?: boolean;
     } = {},
   ) {
     const sucos = o.sucos ?? 1;
@@ -292,7 +294,9 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     if (tipo === 'entrega')
       await q(`update pedido_externo set endereco_rua = 'Rua das Flores', endereco_numero = '120', endereco_bairro = 'Centro' where id = $1`, [ped.id]);
     if (o.pagoOnline) await q(`update pedido_externo set pago_online = true, status_pagamento = 'aprovado' where id = $1`, [ped.id]);
-    const r: any = await delivery.aceitar(l.t, l.gestor, ped.id);
+    // O aceite dispara o aviso SEM esperar: apagar a linha dele depois era uma corrida (no CI ela entrava depois da limpeza).
+    const aviso = o.semAviso ? jest.spyOn(delivery as any, 'dispararWebhook').mockResolvedValue(undefined) : null;
+    const r: any = await delivery.aceitar(l.t, l.gestor, ped.id).finally(() => aviso?.mockRestore());
     return { id: ped.id as string, comandaId: r.comandaId as string };
   }
   const alteracoes = (pedidoId: string) => q(`select * from pedido_alteracao where pedido_id = $1 order by created_at`, [pedidoId]);
@@ -689,19 +693,20 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
 
   it('ERR-1909: o "novo" que o servidor da loja já aceitou não está "chegando à loja" — está entrando no sistema, sem a equipe', async () => {
     const l = await loja();
-    const p = await pedidoAceito(l, { troco: 100 });
+    const p = await pedidoAceito(l, { troco: 100, semAviso: true });
     // Como na noite de 23/12/2026: aceito na loja, o aviso "pedido aceito" já saiu pela nuvem, e a situação aqui ainda é "novo".
     await q(`update pedido_externo set status = 'novo' where id = $1`, [p.id]);
     const c = await l.ctx();
     const visao = async () => ((await robo.ver(c)) as any).pedidoFeito;
     // Sem o aviso do aceite: "está chegando", como antes.
     expect(await visao()).toMatchObject({ podeMudar: false, motivo: 'chegando', chamaEquipe: false, situacao: 'recebido' });
-    // O aviso passou por aqui, mas a loja não tem o servidor ligado: quem aceita é a nuvem, e a situação daqui vale.
+    // O aviso passou por aqui, mas a loja não tem o servidor ligado: quem aceita é a nuvem, e o pedido ainda não muda.
     await q(`insert into pedido_envio (tenant_id, pedido_id, destino, acao, resultado) values ($1, $2, 'cliente_whatsapp', 'confirmado', 'nao_enviado')`, [
       l.t,
       p.id,
     ]);
-    expect(await visao()).toMatchObject({ motivo: 'chegando' });
+    // O que ele ouve de "cadê" é o que já leu no aviso: em produção.
+    expect(await visao()).toMatchObject({ motivo: 'chegando', situacao: 'em produção' });
     // Com o servidor da loja ligado: aceito lá (qualquer resultado do aviso vale), subindo pelo sync.
     await q(`insert into edge_heartbeat (tenant_id, unidade_id, versao) values ($1,$2,'1.30.13')`, [l.t, l.u]);
     const v = await visao();
@@ -714,6 +719,38 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     expect(await alteracoes(p.id)).toHaveLength(0);
     expect(chamados.filter((x) => x.tenantId === l.t)).toEqual([]);
     // A situação sobe: muda por aqui.
+    await q(`update pedido_externo set status = 'confirmado' where id = $1`, [p.id]);
+    expect(await visao()).toMatchObject({ podeMudar: true, situacao: 'em produção' });
+  });
+
+  // A noite de 24/12/2026: a luz caiu com o pedido já na loja. A nuvem não aceita mais por ela (`delivery/pedido-na-loja.ts`), e
+  // quem pede para mudar ouviria "em 1 minuto dá para mudar por aqui" até o sinal voltar.
+  it('ERR-1921: o "novo" que está no servidor da loja, com a loja sem sinal, é com a equipe; o sinal volta e muda por aqui', async () => {
+    const l = await loja();
+    const p = await pedidoAceito(l, { troco: 100, semAviso: true });
+    await q(`update pedido_externo set status = 'novo' where id = $1`, [p.id]);
+    const envio = (destino: string, acao: string) =>
+      q(`insert into pedido_envio (tenant_id, unidade_id, pedido_id, destino, acao, resultado) values ($1,$2,$3,$4,$5,'enviado')`, [l.t, l.u, p.id, destino, acao]);
+    const c = await l.ctx();
+    const visao = async () => ((await robo.ver(c)) as any).pedidoFeito;
+    // A marca de uma loja que não tem (mais) servidor não vale nada: quem aceita é a nuvem.
+    await envio('servidor_da_loja', 'na_loja');
+    expect(await visao()).toMatchObject({ motivo: 'chegando', chamaEquipe: false });
+    await q(
+      `insert into equipamento (tenant_id, unidade_id, nome, tipo, token, ativo, last_push_ts) values ($1,$2,'Servidor da loja','servidor_local',$3,true, now() - interval '1 hour')`,
+      [l.t, l.u, randomUUID()],
+    );
+    const v = await visao();
+    expect(v).toMatchObject({ podeMudar: false, motivo: 'loja_sem_sinal', chamaEquipe: true, situacao: 'recebido' });
+    expect(v.mensagem).toContain('já está com a loja, mas o sistema dela está sem conexão agora');
+    expect(await robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'agua' })).toMatchObject({ ok: false, motivo: 'loja_sem_sinal', chamaEquipe: true });
+    expect(await alteracoes(p.id)).toHaveLength(0);
+    // A nuvem avisou "pedido aceito" em nome da loja: para o cliente ele está em produção, como acabou de ler.
+    await envio('cliente_whatsapp', 'confirmado');
+    expect(await visao()).toMatchObject({ motivo: 'loja_sem_sinal', situacao: 'em produção' });
+    // O sinal volta: é o aceite da loja subindo (ERR-1909); e, com ele aqui, muda.
+    await q(`insert into edge_heartbeat (tenant_id, unidade_id, versao) values ($1,$2,'1.30.22')`, [l.t, l.u]);
+    expect(await visao()).toMatchObject({ motivo: 'registrando', chamaEquipe: false, situacao: 'em produção' });
     await q(`update pedido_externo set status = 'confirmado' where id = $1`, [p.id]);
     expect(await visao()).toMatchObject({ podeMudar: true, situacao: 'em produção' });
   });

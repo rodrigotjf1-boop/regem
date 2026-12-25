@@ -4,6 +4,7 @@
 //   npm run roteiros -- kds tv                      → só esses
 //   npm run roteiros -- --rapido                    → 5 larguras em vez de 16
 //   npm run roteiros -- --tudo                      → mostra também cada conferência que passou
+//   npm run roteiros -- --parte=2/8                 → a fatia 2 de 8 da lista (o GitHub roda as fatias ao mesmo tempo)
 //   npm run roteiros -- --base=http://localhost:3000  → contra um app que já está no ar (não sobe outro)
 // Sobe o `next start` numa porta livre, roda, para o servidor e diz o resultado; código 1 se algo falhou.
 import { spawn, spawnSync } from 'node:child_process';
@@ -16,7 +17,7 @@ import { LARGURAS, LARGURAS_RAPIDO, abrirNavegador, criarConferencia } from './c
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const front = join(aqui, '..');
-const ROTEIROS = ['noticias-ramo', 'aviso-do-perfil', 'kds', 'tv', 'alertas', 'rota-cozinha', 'telas-kds', 'caixa-turno', 'pdv-balcao', 'mister', 'mister-para-voce', 'mister-console', 'area-entrega', 'delivery-painel', 'listas-largas', 'importar', 'candidatos-conducao', 'candidatos-origens', 'candidatos-banco', 'candidatos-ficha', 'mister-link', 'mister-relatorio-link', 'landing', 'como-faco', 'whatsapp-gasto', 'graph-clique', 'avaliacoes', 'calendario', 'clientes-perfil', 'saude-da-base', 'cardapio-para-voce', 'clube', 'quando-enviar', 'automaticas-inicio-mes', 'banners', 'codigos-pdv', 'conferir-marcar', 'catalogo-totem-tv', 'banco-repasses', 'dias-especiais', 'triagem', 'desempenho-atendente', 'atendente-console', 'movimentacoes', 'tempo-estimado', 'acerto-entregador', 'devolucao-pix-caso', 'vigia-codigo', 'foto-na-conversa', 'mandar-foto', 'contratacao-admissoes', 'contratacao-link', 'contratacao-convocacoes', 'contratacao-contas', 'contratacao-vale', 'contratacao-trabalhador', 'entregadores-vinculos', 'ponto-oficial', 'primeiro-acesso', 'escala-regras', 'escala-montar', 'vencimentos', 'regras-por-cidade', 'aplicativos-conectados', 'entrega-pelo-bairro', 'pedir-de-novo', 'cardapio-de-papel'];
+const ROTEIROS = ['noticias-ramo', 'aviso-do-perfil', 'kds', 'tv', 'alertas', 'rota-cozinha', 'telas-kds', 'caixa-turno', 'pdv-balcao', 'mister', 'mister-para-voce', 'mister-console', 'area-entrega', 'delivery-painel', 'listas-largas', 'importar', 'candidatos-conducao', 'candidatos-origens', 'candidatos-banco', 'candidatos-ficha', 'mister-link', 'mister-relatorio-link', 'landing', 'como-faco', 'whatsapp-gasto', 'graph-clique', 'avaliacoes', 'calendario', 'clientes-perfil', 'saude-da-base', 'cardapio-para-voce', 'clube', 'quando-enviar', 'automaticas-inicio-mes', 'banners', 'codigos-pdv', 'conferir-marcar', 'catalogo-totem-tv', 'banco-repasses', 'dias-especiais', 'triagem', 'desempenho-atendente', 'atendente-console', 'movimentacoes', 'tempo-estimado', 'acerto-entregador', 'devolucao-pix-caso', 'vigia-codigo', 'foto-na-conversa', 'mandar-foto', 'contratacao-admissoes', 'contratacao-link', 'contratacao-convocacoes', 'contratacao-contas', 'contratacao-vale', 'contratacao-trabalhador', 'entregadores-vinculos', 'ponto-oficial', 'primeiro-acesso', 'escala-regras', 'escala-montar', 'vencimentos', 'regras-por-cidade', 'aplicativos-conectados', 'entrega-pelo-bairro', 'pedir-de-novo', 'pedido-na-loja', 'cardapio-de-papel'];
 
 const args = process.argv.slice(2);
 const opcao = (n) => args.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3);
@@ -27,7 +28,18 @@ if (desconhecidos.length) {
   console.error(`Roteiro desconhecido: ${desconhecidos.join(', ')}. Existem: ${ROTEIROS.join(', ')}.`);
   process.exit(2);
 }
-const escolhidos = pedidos.length ? pedidos : ROTEIROS;
+// `--parte=2/8`: a fatia 2 de 8 da lista. As fatias juntas são a lista inteira, sem repetir.
+const parte = /^([1-9]\d*)\/([1-9]\d*)$/.exec(opcao('parte') ?? '1/1');
+const [qual, deQuantas] = [Number(parte?.[1]), Number(parte?.[2])];
+if (!parte || qual > deQuantas) {
+  console.error('Use --parte=<qual>/<de quantas>, como --parte=2/8.');
+  process.exit(2);
+}
+const escolhidos = (pedidos.length ? pedidos : ROTEIROS).filter((_, i) => i % deQuantas === qual - 1);
+if (!escolhidos.length) {
+  console.log(`Nenhum roteiro na parte ${qual} de ${deQuantas}.`);
+  process.exit(0);
+}
 const rapido = tem('rapido');
 
 const linhas = [];

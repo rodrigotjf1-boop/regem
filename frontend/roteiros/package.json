@@ -2,7 +2,7 @@
   "name": "regem-roteiros-de-tela",
   "private": true,
   "type": "module",
-  "description": "Roteiros de tela do Regem: rodam no PC, contra o app buildado, com a API simulada. Não rodam no CI (ver README.md).",
+  "description": "Roteiros de tela do Regem: rodam contra o app buildado, com a API simulada, no PC ou no GitHub a pedido (ver README.md).",
   "dependencies": {
     "playwright-core": "1.49.1"
   }
