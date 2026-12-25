@@ -22,6 +22,9 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **A taxa de serviço em linha própria na via do cliente, com "(opcional)" (24/12; sem migration) — depois do `.exe` 1.30.23.
+  ⚠️ Pede `.zip`: o papel sai do servidor da loja.** Na nuvem, vale com o deploy do merge. Sem APK.
+
 - **Notas de compra pela SEFAZ, fases N1 a N3 (24/12; mig 612, só nuvem) — depois do `.exe` 1.30.23; vale na nuvem com o deploy do
   merge, desligada até `NOTAS_SEFAZ=1` no serviço `regem-api` e a loja ligada pelo presidente; no servidor da loja não existe (a aba do
   Estoque diz que as notas ficam na nuvem). ⚠️ Pede `.exe`: as seis tabelas novas entram no `SO_NUVEM` do
