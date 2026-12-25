@@ -19,6 +19,13 @@
 // resumo DESTE pedido aparecer, dá um instante para ele assentar e só então clica; se nada abrir e o Gestor não começar a
 // carregar a conversa, clica de novo (uma vez). E os "X" do Gestor de hoje: o do resumo é "Fechar detalhes"; o da conversa é
 // um ícone `data-testid="close-icon"` sem rótulo, no topo dela.
+
+// (0.8.1 — 24/12) Em 09/12/2026 o iFood trocou a tela do pedido: o `.OrderDetails__content > header` sumiu e entrou um
+// cabeçalho com o número numa pílula, o botão do chat com o rótulo "Enviar mensagem" (ou "Você tem N mensagens não lidas") e
+// o "Fechar". O programa procurava a tela de antes e nada mais saiu pelo chat do iFood ("o resumo do pedido não abriu"). Agora
+// o cabeçalho é achado pelo NÚMERO do pedido e pelos RÓTULOS dos botões, nas duas telas; as classes do Gestor mudam a cada
+// poucos dias e só servem de apoio. O enviar da conversa tem o MESMO rótulo do botão do chat do pedido, que vem antes dele na
+// página: ele é procurado só dentro da conversa. E a tela que o programa não conhece deixa a FORMA dela no diagnóstico.
 const ASSENTAR_MS = 700; // o resumo leva ~150 ms para montar (medido); com folga
 const CLIQUE_MS = 2500; // a conversa abre em ~0,4 s depois do clique (medido); sem ela em 2,5 s, o clique se perdeu
 const CLIQUES = 2;
@@ -29,6 +36,64 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // ---- os roteiros que rodam DENTRO da página (o número já validado: só dígitos; texto sempre por JSON.stringify) ----
 const VISIVEL = 'const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };';
 const CAMPOS = "[...document.querySelectorAll('textarea[aria-label=\"Campo de mensagem\"]')].filter(vis)";
+
+/**
+ * As peças da tela do pedido, para os roteiros:
+ *  • `painelDaConversa()` — o ancestral do "Campo de mensagem" que tem o título "#<número>" (null sem conversa aberta);
+ *  • `botaoDeEnviar(campo)` — o "Enviar mensagem" DA CONVERSA: o único dentro do painel dela (nunca o do pedido);
+ *  • `cabecalho(numero)` — o cabeçalho do resumo aberto DESTE pedido: a tela de antes, ou, na nova, o ancestral de um botão
+ *    conhecido (o do chat, o "Fechar") ou da pílula do número que tem o número e botões — e que não é o quadro nem a conversa;
+ *  • `botaoDoChat(cab)` — o botão que abre a conversa nesse cabeçalho; `fecharDe(cab)` — o "Fechar" dele, de rótulo exato.
+ */
+const PECAS = `
+  ${VISIVEL}
+  const rotulos = (x) => ['aria-label', 'title'].map((a) => (x.getAttribute(a) || '').trim()).filter(Boolean);
+  const botoes = (x) => [...x.querySelectorAll('button, [role=button]')].filter(vis);
+  const temNumero = (x, n) => new RegExp('(^|\\\\D)' + n + '(\\\\D|$)').test(x.innerText || '');
+  const clicar = (x) => (typeof x.click === 'function' ? x.click() : x.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+  const ehFechar = (b) => rotulos(b).some((r) => /^(fechar|close|fechar detalhes)$/i.test(r));
+  const dica = (x) => ((x.closest('[class*=TooltipWrapper]') || x).textContent || '') + ' ' + rotulos(x).join(' ');
+  const ehChat = (b) => /chat|convers|mensag/i.test(dica(b));
+  const painelDaConversa = () => {
+    let p = ${CAMPOS}[0];
+    for (let i = 0; p && i < 10 && p.parentElement; i++) {
+      p = p.parentElement;
+      if ([...p.querySelectorAll('h1')].some((h) => /#\\s?\\d{3,6}(\\D|$)/.test(h.innerText || ''))) return p;
+    }
+    return null;
+  };
+  const botaoDeEnviar = () => {
+    const p = painelDaConversa();
+    const b = p ? [...p.querySelectorAll('button[aria-label="Enviar mensagem"]')].filter(vis) : [];
+    return b.length === 1 ? b[0] : null;
+  };
+  const botaoDoChat = (cab) => {
+    const porRotulo = botoes(cab).filter(ehChat);
+    if (porRotulo.length === 1) return porRotulo[0];
+    // a tela de antes: um [role=button] num balão, sem rótulo
+    const semRotulo = [...cab.querySelectorAll('[role=button]')].filter((x) => x.tagName !== 'BUTTON');
+    return semRotulo.length === 1 ? semRotulo[0] : null;
+  };
+  const fecharDe = (cab) => { const b = botoes(cab).filter(ehFechar); return b.length === 1 ? b[0] : null; };
+  const cabecalho = (n) => {
+    const antigo = document.querySelector('.OrderDetails__content header');
+    if (antigo && vis(antigo) && temNumero(antigo, n)) return antigo;
+    const conversa = painelDaConversa();
+    const fora = (x) => !!x.closest('.kanban-column') || (!!conversa && conversa.contains(x));
+    const subir = (x) => {
+      for (let i = 0; x && x !== document.body && i < 8; x = x.parentElement, i++) {
+        if (x.querySelector('.kanban-column, textarea')) return null;
+        if (temNumero(x, n) && botoes(x).length) return x;
+      }
+      return null;
+    };
+    const pontos = [...botoes(document.body).filter((b) => ehFechar(b) || ehChat(b)), ...[...document.querySelectorAll('[class*="headerOrderCodePill"]')].filter(vis)];
+    const achados = [...new Set(pontos.filter((x) => !fora(x)).map(subir).filter(Boolean))];
+    // com mais de um (um aviso do mesmo pedido na tela), vale o que tem o chat e o "Fechar"
+    const nota = (c) => (botoes(c).some(ehChat) ? 2 : 0) + (fecharDe(c) ? 1 : 0);
+    return achados.sort((a, b) => nota(b) - nota(a))[0] || null;
+  };
+`;
 
 const ABRIR_CARTAO = (numero) => `(() => {
   ${VISIVEL}
@@ -43,21 +108,15 @@ const ABRIR_CARTAO = (numero) => `(() => {
 
 // Só lê: o resumo aberto é DESTE pedido (o número no cabeçalho)?
 const RESUMO_DO_PEDIDO = (numero) => `(() => {
-  const resumo = document.querySelector('.OrderDetails__content');
-  const cab = resumo && resumo.querySelector('header');
-  return { ok: !!cab && /(^|\\D)${numero}(\\D|$)/.test(cab.innerText || '') };
+  ${PECAS}
+  return { ok: !!cabecalho('${numero}') };
 })()`;
 
 const ABRIR_CHAT_DO_RESUMO = (numero) => `(() => {
-  const resumo = document.querySelector('.OrderDetails__content');
-  if (!resumo) return { ok: false, espera: true, codigo: 'resumo', motivo: 'o resumo do pedido não abriu' };
-  const cab = resumo.querySelector('header');
-  if (!cab || !/(^|\\D)${numero}(\\D|$)/.test(cab.innerText || '')) return { ok: false, espera: true, codigo: 'resumo', motivo: 'o resumo aberto não é deste pedido' };
-  const dica = (x) => ((x.closest('[class*=TooltipWrapper]') || x).textContent || '') + ' ' + (x.getAttribute('aria-label') || '') + ' ' + (x.getAttribute('title') || '');
-  // o botão de chat do resumo (mapeado em 04/11): um [role=button] dentro de um tooltip, sem rótulo
-  const candidatos = [...cab.querySelectorAll('[role=button]')].filter((x) => x.tagName !== 'BUTTON');
-  const porDica = [...cab.querySelectorAll('[role=button], button')].filter((x) => /chat|convers|mensag/i.test(dica(x)));
-  const alvo = porDica.length === 1 ? porDica[0] : candidatos.length === 1 ? candidatos[0] : null;
+  ${PECAS}
+  const cab = cabecalho('${numero}');
+  if (!cab) return { ok: false, espera: true, codigo: 'resumo', motivo: 'o resumo aberto não é deste pedido' };
+  const alvo = botaoDoChat(cab);
   if (!alvo) {
     // os botões do resumo aparecem um instante depois do número: espera; no fim do prazo, devolve o que havia (diagnóstico)
     const detalhes = [...cab.querySelectorAll('button, [role=button], [tabindex], a')].slice(0, 12).map((x) => ({
@@ -65,10 +124,35 @@ const ABRIR_CHAT_DO_RESUMO = (numero) => `(() => {
       testid: x.getAttribute('data-testid'), dica: dica(x).replace(/\\d/g, '0').replace(/\\s+/g, ' ').trim().slice(0, 40),
       classes: String(x.className || '').split(/\\s+/).slice(0, 3).join('.'),
     }));
-    return { ok: false, espera: true, codigo: 'botao_chat', motivo: 'não achei o botão de chat do resumo (' + candidatos.length + ' possíveis)', detalhes };
+    return { ok: false, espera: true, codigo: 'botao_chat', motivo: 'não achei o botão de chat do pedido (' + botoes(cab).length + ' botões no cabeçalho dele)', detalhes };
   }
-  alvo.click();
+  clicar(alvo);
   return { ok: true };
+})()`;
+
+/**
+ * A FORMA da tela do pedido que o programa não reconheceu, para o diagnóstico: onde o número aparece fora do quadro (só o
+ * caminho de peças) e os botões em volta (rótulos, sem dígitos; nunca o texto da tela). É o que faltou de 09 a 24/12/2026: a
+ * tela tinha mudado, e a única pista era "não abriu".
+ */
+const FORMA_DO_RESUMO = (numero) => `(() => {
+  ${VISIVEL}
+  const classes = (x) => String((x.className && x.className.baseVal !== undefined ? x.className.baseVal : x.className) || '').split(/\\s+/).filter(Boolean).slice(0, 3).join('.');
+  const peca = (x) => x.tagName.toLowerCase() + (classes(x) ? '.' + classes(x) : '');
+  const semDigitos = (t) => (t ? String(t).replace(/\\d/g, '0').slice(0, 40) : null);
+  const proprio = (x) => [...x.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ');
+  const comNumero = [...document.querySelectorAll('body *')].filter((x) => /(^|\\D)${numero}(\\D|$)/.test(proprio(x)) && vis(x) && !x.closest('.kanban-column')).slice(0, 3);
+  return comNumero.map((x) => {
+    const caminho = [];
+    let volta = x;
+    for (let i = 0; volta && volta !== document.body && i < 7; volta = volta.parentElement, i++) {
+      caminho.unshift(peca(volta));
+      if (i >= 2 && volta.querySelector('button, [role=button]')) break;
+    }
+    const raiz = volta && volta !== document.body ? volta : x;
+    const botoes = [...raiz.querySelectorAll('button, [role=button]')].filter(vis).slice(0, 12).map((b) => ({ peca: peca(b), rotulo: semDigitos(b.getAttribute('aria-label')), titulo: semDigitos(b.getAttribute('title')), testid: b.getAttribute('data-testid') }));
+    return { caminho: caminho.join(' > '), botoes };
+  });
 })()`;
 
 const CONVERSA_ABERTA = (numero) => `(() => {
@@ -87,9 +171,9 @@ const FOCAR_CAMPO = `(() => {
 })()`;
 
 const LER_CAMPO = `(() => {
-  ${VISIVEL}
+  ${PECAS}
   const c = ${CAMPOS};
-  const b = document.querySelector('button[aria-label="Enviar mensagem"]');
+  const b = botaoDeEnviar();
   return { campos: c.length, valor: c.length === 1 ? c[0].value : null, botaoLigado: !!b && !b.disabled && b.getAttribute('aria-disabled') !== 'true' };
 })()`;
 
@@ -132,43 +216,39 @@ const ESCREVER_NO_CAMPO = (texto) => `(() => {
 })()`;
 
 const APERTAR_ENVIAR = `(() => {
-  const b = document.querySelector('button[aria-label="Enviar mensagem"]');
+  ${PECAS}
+  const b = botaoDeEnviar();
   if (!b || b.disabled || b.getAttribute('aria-disabled') === 'true') return false;
   b.click();
   return true;
 })()`;
 
-// Voltar a tela: fecha a conversa e o resumo SÓ pelo "X" deles — botão de rótulo EXATO ("Fechar"/"Close"; no resumo de hoje,
+// Voltar a tela: fecha a conversa e o resumo SÓ pelo "X" deles — botão de rótulo EXATO ("Fechar"/"Close"; no resumo de antes,
 // "Fechar detalhes") ou, na conversa, o ícone `close-icon` dela (sem rótulo no Gestor de 05/11). Nunca "fechar" solto: no
 // Gestor há "fechar a loja" e "Fechar pedido". A conversa = o ancestral do campo que tem o topo "#<número>"; nunca com texto
-// no campo.
+// no campo. O resumo = o do pedido que o programa abriu, achado pelo número.
 const FECHAR_CONVERSA = (numero) => `(() => {
-  ${VISIVEL}
+  ${PECAS}
   const c = ${CAMPOS};
   if (!c.length) return { ok: true, nada: true };
   if (c.length !== 1 || c[0].value !== '') return { ok: false, motivo: 'campo com texto' };
-  const exato = (b) => /^(fechar|close)$/i.test((b.getAttribute('aria-label') || b.getAttribute('title') || '').trim());
-  let painel = c[0];
-  for (let i = 0; i < 10 && painel.parentElement; i++) {
-    painel = painel.parentElement;
-    if ([...painel.querySelectorAll('h1')].some((h) => /#\\s?${numero}(\\D|$)/.test(h.innerText || ''))) break;
-  }
-  const porRotulo = [...painel.querySelectorAll('button, [role=button]')].filter(vis).filter(exato);
+  const painel = painelDaConversa();
+  if (!painel || ![...painel.querySelectorAll('h1')].some((h) => /#\\s?${numero}(\\D|$)/.test(h.innerText || ''))) return { ok: false, motivo: 'a conversa aberta não é deste pedido' };
+  const porRotulo = botoes(painel).filter(ehFechar);
   const porIcone = [...painel.querySelectorAll('[data-testid="close-icon"]')].filter(vis);
   const alvo = porRotulo.length === 1 ? porRotulo : porRotulo.length === 0 ? porIcone : [];
   if (alvo.length !== 1) return { ok: false, motivo: 'sem um "X" só na conversa' };
-  alvo[0].click();
+  clicar(alvo[0]);
   return { ok: true };
 })()`;
 
-const FECHAR_RESUMO = `(() => {
-  ${VISIVEL}
-  const resumo = document.querySelector('.OrderDetails__content');
-  if (!resumo || !vis(resumo)) return { ok: true, nada: true };
-  const exato = (b) => /^(fechar|close|fechar detalhes)$/i.test((b.getAttribute('aria-label') || b.getAttribute('title') || '').trim());
-  const alvo = [...resumo.querySelectorAll('button, [role=button]')].filter(vis).filter(exato);
-  if (alvo.length !== 1) return { ok: false, motivo: 'sem um botão "Fechar" no resumo' };
-  alvo[0].click();
+const FECHAR_RESUMO = (numero) => `(() => {
+  ${PECAS}
+  const cab = cabecalho('${numero}');
+  if (!cab) return { ok: true, nada: true };
+  const alvo = fecharDe(cab);
+  if (!alvo) return { ok: false, motivo: 'sem um botão "Fechar" no resumo' };
+  clicar(alvo);
   return { ok: true };
 })()`;
 
@@ -202,7 +282,7 @@ async function abrirConversa(pagina, leitor, { numero, pedidoExterno }, { prazoM
   etapas.push(`✓ abri o pedido #${numero} no quadro`);
   // O resumo DESTE pedido na tela e um instante para ele assentar: o clique cedo demais se perde (05/11).
   const resumo = await ate(() => pagina.executeJavaScript(RESUMO_DO_PEDIDO(numero)), (r) => r && r.ok, prazoMs);
-  if (!resumo || !resumo.ok) return falhou('o resumo do pedido não abriu', 'resumo');
+  if (!resumo || !resumo.ok) return { ...falhou('o resumo do pedido não abriu', 'resumo'), detalhes: await pagina.executeJavaScript(FORMA_DO_RESUMO(numero)).catch(() => null) };
   await esperar(assentarMs);
   const fim = Date.now() + prazoMs;
   const vendo = (r) => r && r.campos === 1 && r.topo;
@@ -268,10 +348,10 @@ async function apagar(pagina, texto) {
  * O ENSAIO: abre, confere, escreve, segura `segurarMs` para a pessoa ver e APAGA. Nunca aperta "Enviar".
  * @param {{ pagina, leitor, digitar: (t: string) => Promise<void> }} ctx
  */
-async function ensaiar(ctx, { numero, pedidoExterno, texto }, { segurarMs = 5000 } = {}) {
+async function ensaiar(ctx, { numero, pedidoExterno, texto }, { segurarMs = 5000, ...prazos } = {}) {
   const t = String(texto || '').trim();
   if (!t) return { ok: false, etapas: ['✗ escreva o texto do ensaio'] };
-  const a = await abrirConversa(ctx.pagina, ctx.leitor, { numero, pedidoExterno });
+  const a = await abrirConversa(ctx.pagina, ctx.leitor, { numero, pedidoExterno }, prazos);
   if (!a.ok) return a;
   const etapas = [...a.etapas];
   const e = await escrever(ctx.pagina, ctx.digitar, t);
@@ -295,10 +375,10 @@ async function ensaiar(ctx, { numero, pedidoExterno, texto }, { segurarMs = 5000
  * devolve `adiar`.
  * @param {{ pagina, leitor, digitar }} ctx  `leitor.esperarEco({ canal, texto, desde, prazoMs })`
  */
-async function enviar(ctx, { numero, pedidoExterno, texto }, { ecoMs = 20000, aoApertar, podeApertar, jaEstaNoChat } = {}) {
+async function enviar(ctx, { numero, pedidoExterno, texto }, { ecoMs = 20000, aoApertar, podeApertar, jaEstaNoChat, ...prazos } = {}) {
   const t = String(texto || '').trim();
   if (!t) return { ok: false, etapas: ['✗ escreva o texto'] };
-  const a = await abrirConversa(ctx.pagina, ctx.leitor, { numero, pedidoExterno });
+  const a = await abrirConversa(ctx.pagina, ctx.leitor, { numero, pedidoExterno }, prazos);
   if (!a.ok) return a;
   const etapas = [...a.etapas];
   // (v0.4) Com a conversa aberta, o Gestor carregou o histórico: a mesma mensagem da loja já está lá? Não digita de novo.
@@ -329,16 +409,24 @@ async function enviar(ctx, { numero, pedidoExterno, texto }, { ecoMs = 20000, ao
   return { ok: true, apertou: true, etapas, id: eco.id, canal: eco.canalDoChat || a.canal };
 }
 
-/** Volta a tela para o quadro: fecha a conversa e o resumo pelos botões "Fechar" (se houver). Nunca com texto no campo. */
+/**
+ * Volta a tela para o quadro: fecha a conversa e o resumo DESTE pedido pelos botões "Fechar" (se houver). Nunca com texto no
+ * campo. `nada` = não havia o que fechar (ou o programa não reconheceu a peça: o diagnóstico separa os dois do "fechou").
+ */
 async function voltarAoQuadro(pagina, numero) {
-  const conversa = NUMERO.test(String(numero || '')) ? await pagina.executeJavaScript(FECHAR_CONVERSA(numero)).catch(() => null) : null;
+  if (!NUMERO.test(String(numero || ''))) return { conversa: { ok: false }, resumo: { ok: false } };
+  const conversa = await pagina.executeJavaScript(FECHAR_CONVERSA(numero)).catch(() => null);
   await esperar(150);
-  const resumo = await pagina.executeJavaScript(FECHAR_RESUMO).catch(() => null);
+  const resumo = await pagina.executeJavaScript(FECHAR_RESUMO(numero)).catch(() => null);
   return { conversa: conversa || { ok: false }, resumo: resumo || { ok: false } };
 }
 
+/** Para o diário: 'fechou' · 'nada' (não havia o que fechar, ou a peça não foi reconhecida) · 'não' (havia e não fechou). */
+const comoVoltou = (p) => (!p || !p.ok ? 'não' : p.nada ? 'nada' : 'fechou');
+
 module.exports = {
   abrirConversa,
+  comoVoltou,
   ensaiar,
   enviar,
   escrever,
@@ -348,6 +436,7 @@ module.exports = {
     ABRIR_CARTAO,
     RESUMO_DO_PEDIDO,
     ABRIR_CHAT_DO_RESUMO,
+    FORMA_DO_RESUMO,
     CONVERSA_ABERTA,
     FOCAR_CAMPO,
     LER_CAMPO,

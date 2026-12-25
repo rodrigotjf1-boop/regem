@@ -1,6 +1,7 @@
 import { BadRequestException, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import { segredoDoRoboOk } from '../../common/segredo-robo';
+import { appDoEntregadorLigadoSql } from '../../common/app-do-entregador';
 import { avisarEntregador } from '../../common/aviso-ao-entregador';
 import { textoDoRecadoDoCliente } from '../../common/cancelamento-pelo-cliente';
 import { modoEntrega } from '../entregador/modo-entrega';
@@ -12,8 +13,8 @@ import { STATUS_EM_ANDAMENTO, destinoDoRecado } from './robo-do-chat';
 // O RECADO DO CLIENTE À ENTREGA PELO CHAT DO iFOOD E DA 99 (F2a/F2b da Q9 — `mockups/regem-chat-ponte-como-whatsapp.html`,
 // CH-2, CH-3 e CH-8; aprovado pelo dono em 09/12/2026 com as recomendadas). O atendente passa o recado ("moro nos fundos",
 // "o cliente quer falar com o entregador") pela ferramenta `recado_para_a_entrega`: ao app do entregador da LOJA quando ele
-// está marcado no pedido que saiu; senão, à tela da loja (a tabela `entrega_recado`, mig 571, só na nuvem — o atendente roda
-// na nuvem). CH-4 (o dono): hoje o iFood e a 99 saem pela Eclética, sem entregador marcado — o recado vai à tela da loja.
+// está marcado no pedido que saiu e com o app LIGADO (ERR-1943); senão, à tela da loja (a tabela `entrega_recado`, mig 571, só
+// na nuvem — o atendente roda na nuvem). CH-4 (o dono): hoje o iFood e a 99 saem pela Eclética, sem entregador marcado — o recado vai à tela da loja.
 // O atendente só diz "avisei" com `ok: true`, que só sai DEPOIS de gravar; toda recusa devolve o motivo exato e a frase que a
 // IA usa, sem acrescentar outro (V131). O telefone nunca vai ao chat (a plataforma proíbe) — o recado vai à loja, não ao chat.
 
@@ -57,6 +58,14 @@ const mesmoClienteDa99Sql = (pe: string): SQL =>
  */
 export const doisPedidosSql = (pe: string): SQL =>
   sql`(exists (select 1 from pedido_externo o where ${mesmoClienteDa99Sql(pe)} and o.id <> ${sql.raw(`${pe}.id`)}))`;
+
+/**
+ * SQL (uuid ou null): o entregador da LOJA marcado no pedido `pe`, só com o app dele ligado agora (ERR-1943) — num app fechado o
+ * recado ficaria onde ninguém lê: vai à tela da loja, que passa a ele. A MESMA conta no pedido que a IA lê (`roboNoLote`) e na
+ * ferramenta do recado (V74).
+ */
+export const entregadorDoRecadoSql = (tenantId: string, pe: string): SQL =>
+  sql`(case when ${appDoEntregadorLigadoSql(tenantId, sql.raw(`${pe}.entregador_id`))} then ${sql.raw(`${pe}.entregador_id`)} end)`;
 
 /** Só os dígitos do número do pedido (o cliente diz "o 1234", "#1234", "pedido 1234"). */
 const digitos = (v: unknown): string => String(v ?? '').replace(/\D/g, '');
@@ -172,7 +181,7 @@ async function lerPedido(db: any, tenantId: string, pedidoId: string) {
   const [p] = linhas(
     await db.execute(sql`
       select pe.id, pe.tenant_id as "tenantId", pe.unidade_id as "unidadeId", pe.status, pe.tipo, pe.canal, pe.raw,
-             pe.display_id as numero, pe.entregador_id as "entregadorId",
+             pe.display_id as numero, ${entregadorDoRecadoSql(tenantId, 'pe')} as "entregadorId",
              ${doisPedidosSql('pe')} as "doisPedidos",
              case when pe.canal = '99food' then (
                select coalesce(json_agg(json_build_object('id', o.id, 'numero', o.display_id) order by o.criado_em, o.id), '[]'::json)
@@ -277,7 +286,7 @@ export async function recadoDaEntregaNoChat(
       const r = { ok: true as const, foiPara: 'entregador' as const, jaEstava: false };
       return { ...r, numero, mensagem: mensagemDoRecado(r, ctx) };
     }
-    // O pedido mudou entre a leitura e o aviso (o entregador saiu do pedido, voltou à loja): vale a tela da loja.
+    // Mudou entre a leitura e o aviso (o entregador saiu do pedido, fechou o app): vale a tela da loja.
   }
 
   const [novo] = linhas(

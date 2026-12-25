@@ -166,6 +166,25 @@ chega e a busca do programa funciona no portal de verdade.
   por ele não mostra o que o cliente e o usuário principal trocaram. As mensagens do cliente só chegam à ponte se ela usar
   a conta que conversa com o cliente (a principal) — ou se a 99 tiver uma permissão de chat para o usuário extra.
 
+## O que a versão 0.8.1 muda (24/12 — a tela nova do iFood e a caixa aberta da 99)
+
+De 09 a 24/12/2026 **nada saiu pelo chat do iFood**: em 09/12, às 19h30, o iFood trocou a tela do pedido no Gestor, o programa
+não achava mais o resumo ("o resumo do pedido não abriu") e 552 mensagens se perderam. Na 99, uma caixa aberta pelo próprio
+portal na frente do botão do chat calava a ponte a noite inteira (dez noites sem nenhum aviso entre 01 e 23/12).
+
+- **iFood**: o cabeçalho do pedido é achado pelo **número** e pelos **rótulos dos botões** (o do chat, o "Fechar"), na tela de
+  antes e na nova; as classes, que o Gestor troca a cada poucos dias, só servem de apoio. O "Enviar mensagem" da conversa tem o
+  mesmo rótulo do botão do chat do pedido: ele é procurado só dentro da conversa.
+- **99**: o programa fecha sozinho a pesquisa de opinião (pelo X, sem responder) e a caixa de **um botão só** com rótulo neutro
+  ("Entendi", "OK"…). Caixa com escolha, com campo ou com um botão que pode mudar a loja fica para uma pessoa, e o motivo da
+  falha diz qual é ("Loja fechada" [Abrir a loja]).
+- **Diário** (`diagnostico.jsonl`): `envio_parou` guarda a **forma** da tela que ele não reconheceu (o caminho das peças e os
+  rótulos, sem dígitos nem texto de cliente), uma vez por tela; `caixa_99_fechada` diz a caixa que ele fechou; e `saida_voltou`
+  separa "fechou", "nada" e "não" (antes, "não achei o que fechar" aparecia como fechado).
+- **Testes numa página de verdade**: os roteiros rodam num Chrome sem janela, contra um Gestor e uma 99 de mentira
+  (`test/paginas/`), nas duas telas do iFood. Até a 0.8.0 eles só eram comparados como texto, e seguiram verdes com a tela
+  trocada.
+
 ## O que a versão 0.8.0 muda (26/11 — a fila de mensagens sobrevive a um reinício)
 
 - **A fila em disco, cifrada.** O que a ponte leu no chat e ainda não chegou à nuvem ficava só na memória (até 1.000

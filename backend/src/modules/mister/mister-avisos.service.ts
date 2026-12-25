@@ -12,6 +12,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { EDGE_JANELA_MIN } from '../../common/edge-ativo';
+import { type EmailPronto, type ResultadoDoEmail, emailADiretoria, enderecoDoConsole } from '../../common/email-a-diretoria';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { ehServidorLocal } from '../../common/modo';
 import { sqlUnidadeOuRede } from '../../common/filtro-unidade';
@@ -60,6 +61,9 @@ import {
   situacaoDaNotaSemResposta,
   situacaoDoCaixa,
   situacaoDoCertificadoDaLoja,
+  emailDoChatQueNaoEnvia,
+  situacaoDoChatMudo,
+  situacaoDoChatQueNaoEnvia,
   situacaoDoChatSemResposta,
   situacaoDoIfoodSemResposta,
   situacaoDoPedidoParado,
@@ -157,6 +161,7 @@ import {
   textoDoPontoDoMes,
   textoDoPontoDoMesComSecullum,
 } from './mister-ponto-do-mes';
+import { type ChatMudo, canalDaChaveDoMudo, chatsMudos, saiuPeloCanalDesde } from '../ponte-chat/canal-mudo';
 import { ChatSemResposta, chatsDoIfoodSemResposta } from '../ponte-chat/chat-sem-resposta';
 import { FalhaDaIa, IaEmpresaService } from '../ia/ia-empresa.service';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
@@ -234,6 +239,9 @@ const SEM_RESOLVIDO: string[] = [
   // Notas de compra (N3): a nota respondida, a que mudou e a que chegou ao último dia seguro também saem caladas.
   ...TIPOS_DE_NOTA_DE_COMPRA,
 ];
+/** O e-mail à Diretoria que falhou: quantas vezes tentar (uma por volta), e quanto esperar pela réplica que abriu o aviso. */
+const TENTATIVAS_DO_EMAIL = 3;
+const ESPERA_DO_EMAIL_MS = 2 * 60_000;
 /** Pedido "esperando" para o aviso do servidor sem sinal: aceito ou por aceitar, das últimas 3 horas. */
 const PEDIDO_ESPERANDO_H = 3;
 
@@ -260,8 +268,9 @@ export interface Entrega {
    * `modelo`: saiu pelo modelo aprovado da Meta (fora da janela de 24 h): o texto inteiro vai quando a pessoa toca no botão.
    * `resumo`: o "Resolvido" que esperou e saiu no resumo da pessoa (AG2, passo 2 — `mister-resolvidos.ts`).
    * `fim_do_silencio`: esperou o horário de ficar quieto da pessoa e saiu na mensagem única do fim dele (mig 595).
+   * `email`: o e-mail à Diretoria da DMS (só o chat que parou de enviar — ERR-1942).
    */
-  via?: 'modelo' | 'resumo' | 'fim_do_silencio';
+  via?: 'modelo' | 'resumo' | 'fim_do_silencio' | 'email';
   /** Só na tela, no aviso obrigatório de quem pausou o WhatsApp: quem pode ver (sem isto, todos os logados na loja). */
   so?: SoNaTela;
   /** Versão 4, M4c: o texto saiu escrito pelo Mister (a IA na chave da empresa). */
@@ -274,7 +283,8 @@ interface AvisoAberto {
   id: string;
   tenantId: string;
   unidadeId: string | null;
-  tipo: TipoDeAviso;
+  // Também os da distribuição e os de segurança: a linha do banco traz qualquer um.
+  tipo: Situacao['tipo'];
   chave: string;
   titulo: string;
   detalhe: string | null;
@@ -794,6 +804,15 @@ export class MisterAvisosService implements OnModuleInit {
         const s = situacaoDoChatSemResposta(c, c.loja);
         if (c.pedidos > 0 || jaAbertos.has(`${s.tenantId}|${s.chave}`)) fora.push(s);
       }
+    }
+
+    // 6c) O chat do iFood ou da 99 que parou de ENVIAR (ERR-1942): a ponte ligada e logada, e nada do que o Regem manda sai. À
+    //     DMS sempre — quando a plataforma muda a tela, quem conserta é ela. À loja, com o que fazer; menos quando o iFood já
+    //     está sem ninguém respondendo (6b): a causa é essa, e o que fazer é outro.
+    for (const c of await this.chatsMudos(soEmpresas)) {
+      fora.push(situacaoDoChatQueNaoEnvia(c));
+      const semNinguem = c.canal === 'ifood' && chats.some((x) => x.tenantId === c.tenantId && x.unidadeId === c.unidadeId);
+      if (c.lojaAvisada || !semNinguem) fora.push(situacaoDoChatMudo(c));
     }
 
     // 7) O pedido parado. Nasce DESLIGADO: só nas empresas que ligaram, com o tempo que escolheram.
@@ -1803,6 +1822,65 @@ export class MisterAvisosService implements OnModuleInit {
   }
 
   /**
+   * Os chats do iFood e da 99 que pararam de enviar (`ponte-chat/canal-mudo.ts`); com o aviso aberto, até uma mensagem sair.
+   * Banco sem as tabelas da ponte = nenhum.
+   */
+  protected async chatsMudos(soEmpresas?: string[]): Promise<ChatMudo[]> {
+    try {
+      return await chatsMudos(this.db, { empresas: soEmpresas?.length ? soEmpresas : undefined });
+    } catch (e: any) {
+      if (semTabela(e)) return [];
+      throw e;
+    }
+  }
+
+  /**
+   * O aviso do chat mudo só diz "Resolvido" com a prova: uma mensagem que SAIU depois que ele abriu (V153). Sem ela — a ponte
+   * desligada nos ajustes, os dias da leitura que passaram — fecha calado. Os outros avisos: sempre.
+   */
+  protected async voltouDeVerdade(a: { chave: string; tenantId: string; unidadeId: string | null; abertoEm: Date | string }): Promise<boolean> {
+    const canal = canalDaChaveDoMudo(a.chave);
+    if (!canal) return true;
+    try {
+      return await saiuPeloCanalDesde(this.db, { tenantId: a.tenantId, unidadeId: a.unidadeId, canal, desde: a.abertoEm });
+    } catch (e: any) {
+      this.logger.warn(`o chat mudo (${a.chave}) saiu da lista e não li se alguma mensagem saiu; fecha sem dizer "resolvido" — ${e?.message ?? e}`);
+      return false;
+    }
+  }
+
+  /** O e-mail à Diretoria (os testes trocam). */
+  protected mandarADiretoria(e: EmailPronto): Promise<ResultadoDoEmail> {
+    return emailADiretoria(this.db, e);
+  }
+
+  /**
+   * O chat que parou de enviar vai também por E-MAIL à Diretoria da DMS (ERR-1942: 15 noites sem ninguém saber): um e-mail por
+   * episódio, com os que abriram nesta volta juntos. O resultado fica na trilha do aviso, e o que falhou tenta de novo nas voltas
+   * seguintes, até `TENTATIVAS_DO_EMAIL`. Quem abriu manda; a outra réplica só entra dois minutos depois. Nunca lança.
+   */
+  private async avisarADiretoria(avisos: readonly (AvisoAberto & { novo: boolean })[], agora: Date): Promise<void> {
+    const faltam = avisos.filter((a) => {
+      const feitos = (a.entregas ?? []).filter((e) => e.via === 'email');
+      if (feitos.some((e) => e.ok) || feitos.length >= TENTATIVAS_DO_EMAIL) return false;
+      return a.novo || agora.getTime() - new Date(a.abertoEm).getTime() >= ESPERA_DO_EMAIL_MS;
+    });
+    if (!faltam.length) return;
+    try {
+      const r = await this.mandarADiretoria(emailDoChatQueNaoEnvia(faltam, enderecoDoConsole()));
+      if (r === 'sem_chave') return;
+      const ok = r !== 'falhou';
+      if (!ok) this.logger.warn(`o e-mail à Diretoria sobre ${faltam.length} chat(s) que não enviam não saiu`);
+      const feita: Entrega = { destino: 'dms', fase: 'abriu', em: agora.toISOString(), ok, via: 'email', ...(ok ? {} : { motivo: 'email_nao_saiu' }) };
+      await this.db.execute(sql`
+        update mister_aviso set entregas = entregas || ${JSON.stringify([feita])}::jsonb
+         where id in (${sql.join(faltam.map((a) => sql`${a.id}::uuid`), sql`, `)})`);
+    } catch (e: any) {
+      this.logger.error(`o e-mail à Diretoria falhou — ${e?.message ?? e}`);
+    }
+  }
+
+  /**
    * Versão 6, M6e (mig 472): quem tem uma regra ATIVA que fica no lugar deste tipo de aviso não o recebe pelo WhatsApp (o
    * KDS, a tela e os outros seguem a regra da empresa). Os críticos nunca entram em `substitui` (a conferência da regra).
    * O pedido parado pode ser substituído só numa etapa (`pedido_parado:confirmado`): a regra de "em preparo" não cala o
@@ -2051,6 +2129,7 @@ export class MisterAvisosService implements OnModuleInit {
           this.logger.error(`aviso ${a.id} (${a.tipo}): a entrega falhou — ${e?.message ?? e}`);
         }
       }
+      await this.avisarADiretoria(gravados.filter((a) => a.tipo === 'chat_nao_envia'), agora);
     }
 
     // 2) Fecha o que acabou. A situação sumiu = resolvido (com o desfecho a quem recebeu pelo WhatsApp); a situação continua
@@ -2082,7 +2161,8 @@ export class MisterAvisosService implements OnModuleInit {
           // O ponto esquecido que saiu (ajustaram, ou o dia passou): também sem — o resumo não fala do que mudou depois.
           // O arquivo do ponto do mês que saiu (mandado à contabilidade, ou passou o dia 5), o gasto do WhatsApp e a
           // franquia (G2: fecham na virada do mês): também sem "resolvido".
-          if (!SEM_RESOLVIDO.includes(a.tipo)) res.entregas += await this.desfecho(a, agora);
+          // O chat mudo (ERR-1942): só com uma mensagem que saiu.
+          if (!SEM_RESOLVIDO.includes(a.tipo) && (await this.voltouDeVerdade(a))) res.entregas += await this.desfecho(a, agora);
         }
         await this.fecharCasos(a);
       } catch (e: any) {

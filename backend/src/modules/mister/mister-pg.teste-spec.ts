@@ -41,6 +41,8 @@ import { MisterAgenteService } from './mister-agente.service';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { MisterAvisosService } from './mister-avisos.service';
 import type { MarketingParaOsAvisos } from './mister-avisos-marketing';
+import type { ChatMudo } from '../ponte-chat/canal-mudo';
+import type { EmailPronto, ResultadoDoEmail } from '../../common/email-a-diretoria';
 import { lerAjustesDoMarketing } from './mister-marketing.leitura';
 import { marcarContados, resolvidosDaPessoa } from './mister-resolvidos';
 import { OFERTA_DA_PAUSA, TEXTOS_DO_FERIADO, TEXTOS_DO_PEDIDO_ATRASADO, botoesDaSenhaDaSecullum, situacaoDaSenhaDaSecullum } from './mister-avisos.regras';
@@ -336,6 +338,23 @@ class AvisosDeTeste extends MisterAvisosService {
   chats: any[] | null = [];
   protected async chatsSemResposta(so?: string[]) {
     return this.chats ?? super.chatsSemResposta(so);
+  }
+  /** Os chats que pararam de ENVIAR (ERR-1942), trocáveis: a lista de mentira; null = o banco de verdade. */
+  mudos: ChatMudo[] | null = [];
+  protected async chatsMudos(so?: string[]) {
+    return this.mudos ?? super.chatsMudos(so);
+  }
+  /** Se uma mensagem saiu depois que o aviso do chat mudo abriu; null = o banco de verdade. Os outros avisos seguem a regra real. */
+  voltou: boolean | null = null;
+  protected async voltouDeVerdade(a: { chave: string; tenantId: string; unidadeId: string | null; abertoEm: Date | string }) {
+    return this.voltou !== null && a.chave.startsWith('chat-mudo:') ? this.voltou : super.voltouDeVerdade(a);
+  }
+  /** Os e-mails à Diretoria: nenhum sai daqui; ficam nesta lista, com o resultado escolhido. */
+  emails: EmailPronto[] = [];
+  resultadoDoEmail: ResultadoDoEmail = 'enviado';
+  protected async mandarADiretoria(e: EmailPronto) {
+    this.emails.push(e);
+    return this.resultadoDoEmail;
   }
   /** PC11c: o que o Liame mandou (as lojas liberadas e os avisos abertos); null = o banco de verdade; 'falha' = a leitura cai. */
   marketing: MarketingParaOsAvisos | null | 'falha' = { lojas: [], avisos: [] };
@@ -8671,6 +8690,148 @@ export function testesDoMisterComPostgres(): void {
         avisos.chats = [];
         await q(`delete from mister_aviso where tenant_id = $1 and chave like 'chat:ifood:%'`, [A]);
       }
+    });
+
+    describe('o chat do iFood ou da 99 que parou de ENVIAR (ERR-1942)', () => {
+      const mudo = (o: Partial<ChatMudo> = {}): ChatMudo => ({
+        tenantId: A,
+        unidadeId: lojaDeA,
+        canal: 'ifood',
+        falhas: 5,
+        desde: new Date('2026-12-09T22:41:00Z'), // 19:41 em Brasília
+        erro: 'o resumo do pedido não abriu',
+        empresa: NOME_A,
+        loja: 'Loja Centro',
+        ponte: 'Servidor com ponte',
+        maquina: 'DESKTOP-SERVIDOR',
+        versao: '0.8.0',
+        lojaAvisada: false,
+        ...o,
+      });
+      const chaveDo = (canal: string) => `chat-mudo:${canal}:${lojaDeA}`;
+      const abertos = () => q(`select * from mister_aviso where tenant_id = $1 and chave like 'chat-mudo:%' and situacao = 'aberto' order by tipo, chave`, [A]);
+      const daLoja = async () => (await abertos()).find((a: any) => a.tipo === 'canal_desconectado');
+      const daDms = async () => (await abertos()).find((a: any) => a.tipo === 'chat_nao_envia');
+      const trilhaDoEmail = async () => (await daDms()).entregas.filter((e: any) => e.via === 'email').map((e: any) => [e.destino, e.ok, e.motivo ?? null]);
+      const daqui = (min: number) => new Date(Date.now() + min * 60_000);
+      let tel: string;
+
+      beforeEach(async () => {
+        tel = telefone();
+        await ligar('ana', tel);
+        await janelaAberta('ana');
+        numero.pedidos.length = 0;
+        avisos.incidentes = [];
+        avisos.emails = [];
+        avisos.resultadoDoEmail = 'enviado';
+      });
+      afterEach(async () => {
+        avisos.mudos = [];
+        avisos.chats = [];
+        avisos.voltou = null;
+        await q(`delete from mister_aviso where tenant_id = $1 and chave like 'chat%'`, [A]);
+      });
+
+      it('a loja recebe o que fazer e a DMS o motivo, com um e-mail só por episódio', async () => {
+        avisos.mudos = [mudo()];
+        expect(await avisos.volta([A])).toMatchObject({ situacoes: 2, abertos: 2 });
+        expect(await daLoja()).toMatchObject({ chave: chaveDo('ifood'), unidade_id: lojaDeA, titulo: 'Loja Centro · chat do iFood parou de enviar as mensagens do Regem' });
+        expect((await daLoja()).entregas.map((e: any) => [e.destino, e.ok])).toEqual(expect.arrayContaining([['gerente', true], ['tela', true]]));
+        expect(await daDms()).toMatchObject({
+          chave: chaveDo('ifood'),
+          unidade_id: lojaDeA,
+          titulo: 'Chat do iFood sem enviar desde 09/12 às 19:41: o resumo do pedido não abriu (ponte 0.8.0)',
+        });
+        // Pelo WhatsApp do Mister vai só o da loja; o motivo técnico fica com a DMS.
+        expect(numero.enviadas).toEqual([{ para: tel, texto: expect.stringContaining('chat do iFood parou de enviar as mensagens do Regem'), botoes: [] }]);
+        expect(numero.enviadas[0].texto).toContain('Responda os clientes pelo Gestor de Pedidos do iFood');
+        expect(numero.enviadas[0].texto).not.toMatch(/não abriu|0\.8\.0/);
+        expect((await daDms()).entregas.map((e: any) => [e.destino, e.via ?? null, e.ok])).toEqual([['dms', null, true], ['dms', 'email', true]]);
+        expect(avisos.emails.map((e) => e.assunto)).toEqual([`Regem: o chat do iFood parou de enviar em ${NOME_A} (Loja Centro)`]);
+        // Segue mudo, com mais mensagens perdidas: nem mensagem, nem e-mail de novo, logo depois ou bem depois.
+        avisos.mudos = [mudo({ falhas: 70, lojaAvisada: true })];
+        for (const min of [1, 15]) expect(await avisos.volta([A], daqui(min))).toMatchObject({ abertos: 0, resolvidos: 0 });
+        expect((await daDms()).dados.falhas).toBe(70);
+        expect(avisos.emails).toHaveLength(1);
+        expect(numero.enviadas).toHaveLength(1);
+      });
+
+      it('"Resolvido" só com a prova de uma mensagem que saiu; sem ela, fecha calado; e o episódio seguinte avisa de novo', async () => {
+        avisos.mudos = [mudo()];
+        await avisos.volta([A]);
+        numero.pedidos.length = 0;
+        avisos.mudos = [];
+        avisos.voltou = false; // desligaram a ponte nos ajustes: o canal não voltou, só saiu da leitura
+        expect(await avisos.volta([A])).toMatchObject({ resolvidos: 2 });
+        expect(await abertos()).toEqual([]);
+        expect(numero.enviadas).toEqual([]);
+        avisos.mudos = [mudo()];
+        expect(await avisos.volta([A])).toMatchObject({ abertos: 2 });
+        expect(avisos.emails).toHaveLength(2);
+        numero.pedidos.length = 0;
+        avisos.mudos = [];
+        avisos.voltou = true;
+        expect(await avisos.volta([A])).toMatchObject({ resolvidos: 2 });
+        expect(numero.enviadas).toEqual([
+          { para: tel, texto: expect.stringMatching(/^✅ Resolvido: Loja Centro · chat do iFood parou de enviar as mensagens do Regem\. Durou \d+ min\.$/), botoes: [] },
+        ]);
+      });
+
+      it('o e-mail que não sai é tentado até 3 vezes e fica na trilha; a outra réplica espera 2 minutos por quem abriu; sem a chave do e-mail, nada é anotado', async () => {
+        avisos.mudos = [mudo()];
+        avisos.resultadoDoEmail = 'falhou';
+        await avisos.volta([A]);
+        await avisos.volta([A], daqui(1)); // cedo demais: quem abriu ainda pode estar mandando
+        expect(avisos.emails).toHaveLength(1);
+        for (const min of [3, 4, 5, 6]) await avisos.volta([A], daqui(min));
+        expect(avisos.emails).toHaveLength(3);
+        expect(await trilhaDoEmail()).toEqual(Array(3).fill(['dms', false, 'email_nao_saiu']));
+        // Outro episódio: quem abriu não tinha a chave do e-mail (ou caiu antes de mandar); a volta seguinte manda, uma vez.
+        await q(`delete from mister_aviso where tenant_id = $1 and chave like 'chat-mudo:%'`, [A]);
+        avisos.emails = [];
+        avisos.resultadoDoEmail = 'sem_chave';
+        await avisos.volta([A]);
+        expect(await trilhaDoEmail()).toEqual([]);
+        avisos.resultadoDoEmail = 'parcial'; // um da Diretoria recebeu: conta como avisada
+        await avisos.volta([A], daqui(1));
+        expect(await trilhaDoEmail()).toEqual([]);
+        for (const min of [3, 4]) await avisos.volta([A], daqui(min));
+        expect(await trilhaDoEmail()).toEqual([['dms', true, null]]);
+        expect(avisos.emails).toHaveLength(2);
+      });
+
+      it('dois chats que param na mesma volta vão num e-mail só', async () => {
+        avisos.mudos = [mudo(), mudo({ canal: '99food', erro: 'há algo na frente do botão do chat (div.modal)' })];
+        expect(await avisos.volta([A])).toMatchObject({ abertos: 4 });
+        expect(avisos.emails.map((e) => e.assunto)).toEqual(['Regem: 2 chats de iFood e 99 pararam de enviar']);
+        const doConsole = (await abertos()).filter((a: any) => a.tipo === 'chat_nao_envia');
+        expect(doConsole.map((a: any) => a.chave)).toEqual([chaveDo('99food'), chaveDo('ifood')]);
+        for (const a of doConsole) expect(a.entregas.filter((e: any) => e.via === 'email')).toHaveLength(1);
+      });
+
+      it('com o iFood sem ninguém respondendo (a ponte sem login), a loja recebe só aquele aviso, que diz o que fazer; a DMS recebe os dois casos', async () => {
+        const semLogin = { tenantId: A, unidadeId: lojaDeA, loja: 'Loja Centro', motivo: 'sem_login' as const, ponte: 'Servidor com ponte', maquina: 'DESKTOP-SERVIDOR', pedidos: 2 };
+        const doChat = async () => (await avisos.situacoes([A])).filter((s) => s.chave.startsWith('chat')).map((s) => `${s.tipo} ${s.chave}`);
+        avisos.chats = [semLogin];
+        avisos.mudos = [mudo(), mudo({ canal: '99food' })];
+        expect(await doChat()).toEqual([
+          `canal_desconectado chat:ifood:${lojaDeA}`,
+          `chat_nao_envia ${chaveDo('ifood')}`,
+          `chat_nao_envia ${chaveDo('99food')}`,
+          `canal_desconectado ${chaveDo('99food')}`, // a 99 é outro caso
+        ]);
+        // O que já estava aberto continua: não "resolve" porque a ponte caiu.
+        avisos.mudos = [mudo({ lojaAvisada: true })];
+        expect(await doChat()).toContain(`canal_desconectado ${chaveDo('ifood')}`);
+        // Outra loja sem login não esconde o desta.
+        avisos.chats = [{ ...semLogin, unidadeId: randomUUID() }];
+        avisos.mudos = [mudo()];
+        expect(await doChat()).toContain(`canal_desconectado ${chaveDo('ifood')}`);
+        // Banco sem as tabelas da ponte (este pode não ter): nenhum, sem erro.
+        avisos.chats = [];
+        avisos.mudos = null;
+        expect(await doChat()).toEqual([]);
+      });
     });
 
     it('a conciliação: o cancelado com a venda de pé, o concluído sem pagamento, a venda desfeita com nota e a nota recusada; cada parte com a permissão da tela, os valores só para quem vê, e nada de outra empresa', async () => {

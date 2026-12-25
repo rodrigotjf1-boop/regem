@@ -1,0 +1,172 @@
+'use strict';
+
+// UM CHROME DE VERDADE PARA OS TESTES (0.8.1). Até a 0.8.0 os roteiros que a ponte roda DENTRO do Gestor só eram comparados
+// como texto: a página de mentira respondia "ok" ao texto do roteiro, sem nenhuma página. Em 09/12/2026 o iFood trocou a
+// tela do pedido, nenhum roteiro achava mais nada e os testes seguiram verdes por 15 dias. Aqui o roteiro roda numa página
+// aberta num Chrome sem janela, pelo protocolo do depurador (o mesmo que a ponte usa), sem nenhuma dependência nova: o Chrome
+// já existe nos servidores do GitHub e em qualquer PC de desenvolvimento.
+//   • CHROME_PATH escolhe o programa; sem ele, procura nos lugares de sempre.
+//   • Sem Chrome no PC, os testes de página são PULADOS com o aviso; no CI (variável CI), FALHAM — pular ali esconderia a
+//     quebra que eles existem para mostrar.
+
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+
+const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function acharChrome() {
+  const lugares = [
+    process.env.CHROME_PATH,
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    process.env.PROGRAMFILES && path.join(process.env.PROGRAMFILES, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    process.env['PROGRAMFILES(X86)'] && path.join(process.env['PROGRAMFILES(X86)'], 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    process.env['PROGRAMFILES(X86)'] && path.join(process.env['PROGRAMFILES(X86)'], 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+  ].filter(Boolean);
+  return lugares.find((p) => fs.existsSync(p)) || null;
+}
+
+/** Serve a pasta `test/paginas` em 127.0.0.1 (porta livre). */
+function servirPaginas() {
+  const raiz = path.join(__dirname, '..', 'paginas');
+  const servidor = http.createServer((req, res) => {
+    const nome = path.basename(new URL(req.url, 'http://x').pathname);
+    const arquivo = path.join(raiz, nome);
+    if (!nome.endsWith('.html') || !fs.existsSync(arquivo)) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(fs.readFileSync(arquivo));
+  });
+  return new Promise((r) => servidor.listen(0, '127.0.0.1', () => r({ servidor, base: `http://127.0.0.1:${servidor.address().port}` })));
+}
+
+/** Uma ligação do depurador (WebSocket do próprio Node): `mandar(método, parâmetros, sessão)`. */
+async function ligar(endereco) {
+  const ws = new WebSocket(endereco);
+  await new Promise((ok, erro) => {
+    ws.addEventListener('open', ok, { once: true });
+    ws.addEventListener('error', () => erro(new Error('o Chrome não aceitou a ligação do depurador')), { once: true });
+  });
+  let n = 0;
+  const esperando = new Map();
+  const ouvintes = new Set();
+  ws.addEventListener('message', (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id && esperando.has(m.id)) {
+      const { ok, erro } = esperando.get(m.id);
+      esperando.delete(m.id);
+      if (m.error) erro(new Error(`${m.error.message}`));
+      else ok(m.result);
+      return;
+    }
+    for (const f of [...ouvintes]) f(m);
+  });
+  const mandar = (method, params = {}, sessionId) =>
+    new Promise((ok, erro) => {
+      const id = ++n;
+      esperando.set(id, { ok, erro });
+      ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+    });
+  return { mandar, ouvintes, fechar: () => ws.close() };
+}
+
+/**
+ * Abre o Chrome sem janela. Devolve { abrir(endereco), fechar() }; `abrir` devolve a página com `executeJavaScript` (o mesmo
+ * contrato do Electron: a expressão roda no quadro principal e o valor volta por cópia) e `cdp` (o depurador da página).
+ */
+async function abrirNavegador() {
+  const programa = acharChrome();
+  if (!programa) return null;
+  const { servidor, base } = await servirPaginas();
+  const dados = fs.mkdtempSync(path.join(os.tmpdir(), 'regem-ponte-teste-'));
+  const processo = spawn(
+    programa,
+    [
+      '--headless=new',
+      '--remote-debugging-port=0',
+      `--user-data-dir=${dados}`,
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-extensions',
+      '--disable-background-networking',
+      '--disable-gpu',
+      '--window-size=1366,900',
+      ...(process.env.CI ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
+      'about:blank',
+    ],
+    { stdio: 'ignore' },
+  );
+  const fecharTudo = async () => {
+    const fim = new Promise((r) => (processo.exitCode !== null ? r() : processo.once('exit', r)));
+    processo.kill();
+    await Promise.race([fim, esperar(5000)]);
+    await new Promise((r) => servidor.close(r));
+    // o Windows ainda segura a pasta por um instante depois de o processo sair
+    for (let i = 0; i < 10; i++) {
+      try {
+        fs.rmSync(dados, { recursive: true, force: true });
+        break;
+      } catch {
+        await esperar(200);
+      }
+    }
+  };
+  try {
+    const marca = path.join(dados, 'DevToolsActivePort');
+    let porta = null;
+    let caminho = null;
+    for (let i = 0; i < 150 && !porta; i++) {
+      if (processo.exitCode !== null) throw new Error(`o Chrome fechou ao abrir (código ${processo.exitCode})`);
+      const linhas = fs.existsSync(marca) ? fs.readFileSync(marca, 'utf8').trim().split('\n') : [];
+      if (linhas.length >= 2) [porta, caminho] = linhas;
+      else await esperar(100);
+    }
+    if (!porta) throw new Error('o Chrome não abriu o depurador em 15 s');
+    const nav = await ligar(`ws://127.0.0.1:${porta}${caminho}`);
+
+    /** Uma página nova neste endereço de `test/paginas` (cada teste a sua). */
+    const abrir = async (endereco) => {
+      const { targetId } = await nav.mandar('Target.createTarget', { url: 'about:blank' });
+      const { sessionId } = await nav.mandar('Target.attachToTarget', { targetId, flatten: true });
+      const cdp = (metodo, p) => nav.mandar(metodo, p, sessionId);
+      await cdp('Page.enable');
+      await cdp('Runtime.enable');
+      const carregou = new Promise((ok) => {
+        const f = (m) => {
+          if (m.sessionId !== sessionId || m.method !== 'Page.loadEventFired') return;
+          nav.ouvintes.delete(f);
+          ok();
+        };
+        nav.ouvintes.add(f);
+      });
+      await cdp('Page.navigate', { url: `${base}/${endereco}` });
+      await carregou;
+      const executeJavaScript = async (s) => {
+        const r = await cdp('Runtime.evaluate', { expression: s, returnByValue: true, awaitPromise: true });
+        if (r.exceptionDetails) throw new Error(`na página: ${(r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text}`);
+        return r.result ? r.result.value : undefined;
+      };
+      return { executeJavaScript, cdp, fechar: () => nav.mandar('Target.closeTarget', { targetId }).catch(() => null) };
+    };
+    return {
+      abrir,
+      fechar: async () => {
+        nav.fechar();
+        await fecharTudo();
+      },
+    };
+  } catch (e) {
+    await fecharTudo();
+    throw e;
+  }
+}
+
+module.exports = { abrirNavegador, acharChrome, esperar };

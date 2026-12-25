@@ -5,13 +5,14 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { ehEmpresaDeAvaliacao } from '../../common/avaliacao-do-atendente';
 import { versaoInformada } from '../equipamento/presenca.service';
-import { CANAIS, CanalDaPonte, ehCanalDaPonte } from './lideranca';
+import { CANAIS, CanalDaPonte, VIVA_POR_MS, ehCanalDaPonte } from './lideranca';
 import type { PonteCtx } from './ponte-chat.guard';
 import { MensagemDoCliente, RoboNoCaso, casosDoChat, chaveDaConversa, chaveDoMapa, chaveSql, conversasDoLote } from './casos-do-chat';
 import {
   CHAMEI_A_EQUIPE,
   type ModoDoRoboNoChat,
   type PedidoParaOAtendente,
+  type SemEnvio,
   agendadoDoPedido,
   decidirNoChat,
   detalheDoPedidoNoChat,
@@ -20,8 +21,10 @@ import {
   modoDaLinha,
   pedidoParaOAtendente,
 } from './robo-do-chat';
+import { avisarCasosNovos } from './casos-novos-do-chat';
+import { respostasQueNaoSairam } from './resposta-que-nao-saiu';
 import { type PrazoDoPedido, prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
-import { doisPedidosSql } from './recado-da-entrega';
+import { doisPedidosSql, entregadorDoRecadoSql } from './recado-da-entrega';
 import {
   type CardapioDoChat,
   type ItemDaFila,
@@ -33,10 +36,18 @@ import {
   lojaFalouSql,
   marcarEntregues,
   mensagemDoChatParaORobo,
+  porQueNaoEnviaPeloCanal,
   quemRespondePeloCanalNoBanco,
   semRespostaDoAtendente,
 } from './atendente-no-chat';
-import { ERRO_A_LOJA_JA_FALOU, ERRO_CHAT_FORA_30_MIN, ERRO_CHAT_INDISPONIVEL, ESPERA_CHAT_INDISPONIVEL_S, pareceChatDa99Fora } from './chat-indisponivel';
+import {
+  ERRO_A_LOJA_JA_FALOU,
+  ERRO_CHAT_FORA_30_MIN,
+  ERRO_CHAT_INDISPONIVEL,
+  ERRO_PASSOU_DA_HORA,
+  ESPERA_CHAT_INDISPONIVEL_S,
+  pareceChatDa99Fora,
+} from './chat-indisponivel';
 import { type SituacaoDaEquipe, chaveDaLoja, situacoesPorLoja } from '../atendimento/horario-da-equipe';
 import { DeliveryService } from '../delivery/delivery.service';
 import { modoEntrega } from '../entregador/modo-entrega';
@@ -210,6 +221,9 @@ export class PonteChatService {
    * O sinal de vida da ponte. Devolve se a ponte está ligada e, por canal, o papel DESTA ponte. `pausada` (mig 368): a
    * pessoa pausou a ponte NAQUELE PC — fica anotado desde quando (o 1º sinal pausado; os seguintes mantêm a hora) e a
    * ponte não responde por canal nenhum (a reserva assume); o sinal sem `pausada: true` retoma.
+   * `desde` (24/12/2026): em cada canal logado, desde quando ESTA ponte responde sem parar — o sinal que vem dentro dos 2 min,
+   * logado e sem pausa, mantém a hora; senão recomeça agora. É o que separa a mensagem que ficou na fila com a ponte ligada
+   * (o canal parou de enviar — `canal-mudo.ts`) da que esperou o PC ligar.
    */
   async estado(p: PonteCtx, dto: any): Promise<{ ligada: boolean; canais: Record<CanalDaPonte, PapelNoCanal> }> {
     const plataformas: Record<string, { logado: boolean; lendo?: true }> = {};
@@ -224,10 +238,21 @@ export class PonteChatService {
     const pausada = dto?.pausada === true;
     await this.db.execute(sql`
       insert into chat_ponte (equipamento_id, tenant_id, unidade_id, plataformas, versao, maquina, visto_em, atualizado_em, pausada_em)
-      values (${p.id}::uuid, ${p.tenantId}::uuid, ${p.unidadeId}::uuid, ${JSON.stringify(plataformas)}::jsonb,
+      values (${p.id}::uuid, ${p.tenantId}::uuid, ${p.unidadeId}::uuid,
+              (select coalesce(jsonb_object_agg(x.canal, case when (x.v ->> 'logado')::boolean then x.v || jsonb_build_object('desde', now()) else x.v end), '{}'::jsonb)
+                 from jsonb_each(${JSON.stringify(plataformas)}::jsonb) as x(canal, v)),
               ${versao}, ${maquina}, now(), now(), case when ${pausada} then now() end)
       on conflict (equipamento_id) do update
-         set tenant_id = excluded.tenant_id, unidade_id = excluded.unidade_id, plataformas = excluded.plataformas,
+         set tenant_id = excluded.tenant_id, unidade_id = excluded.unidade_id,
+             plataformas = (
+               select coalesce(jsonb_object_agg(x.canal,
+                        case when (x.v ->> 'logado')::boolean and chat_ponte.pausada_em is null
+                                  and chat_ponte.visto_em > now() - make_interval(secs => ${VIVA_POR_MS / 1000})
+                                  and coalesce((chat_ponte.plataformas -> x.canal ->> 'logado')::boolean, false)
+                                  and chat_ponte.plataformas -> x.canal ->> 'desde' is not null
+                             then x.v || jsonb_build_object('desde', chat_ponte.plataformas -> x.canal -> 'desde')
+                             else x.v end), '{}'::jsonb)
+                 from jsonb_each(excluded.plataformas) as x(canal, v)),
              versao = excluded.versao, maquina = excluded.maquina, visto_em = now(), atualizado_em = now(),
              pausada_em = case when ${pausada} then coalesce(chat_ponte.pausada_em, now()) end`);
     const ligada = await this.ligada(p.tenantId);
@@ -347,7 +372,7 @@ export class PonteChatService {
       if (!ajustes.roboResponde) return { r, casos: await casosDoChat(tx, p.tenantId, doCliente, undefined, equipe), respondeu: null, paraOAtendente: [] };
       return { r, ...(await this.roboECasos(tx, p.tenantId, doCliente, equipe, ajustes.roboModo, !!opcoes.naoEntregar)) };
     }), { aoRepetir: (t) => this.logger.warn(`ponte do chat: impasse no banco ao receber (empresa ${p.tenantId}); repetindo (${t})`) });
-    for (const chamado of casos.novos) this.events?.emit('atendimento.novo', { tenantId: p.tenantId, chamado });
+    await avisarCasosNovos(this.db, (e, d) => this.events?.emit(e, d), p.tenantId, casos.novos);
     for (const id of casos.somados) this.events?.emit('atendimento.mudou', { tenantId: p.tenantId, id, motivo: 'cliente_escreveu_no_chat' });
     // O ATENDENTE VIRTUAL (F5): as conversas dele vão ao robô DEPOIS de gravar (a resposta confere o caso e o limite no banco),
     // sem segurar a resposta à ponte. Nunca rejeita (V3): a entrega que falha cai no robô por regras. Na avaliação
@@ -512,7 +537,7 @@ export class PonteChatService {
         );
         return this.roboECasos(tx, tenantId, falas, equipe, 'regras');
       });
-      for (const chamado of casos.novos) this.events?.emit('atendimento.novo', { tenantId, chamado });
+      await avisarCasosNovos(this.db, (e, d) => this.events?.emit(e, d), tenantId, casos.novos);
       for (const id of casos.somados) this.events?.emit('atendimento.mudou', { tenantId, id, motivo: 'cliente_escreveu_no_chat' });
     })().catch((e: any) => this.logger.warn(`atendente virtual no chat (empresa ${tenantId}): ${e?.message ?? e}`));
     this.entregas.add(tarefa);
@@ -527,6 +552,11 @@ export class PonteChatService {
   /** A rotina "o atendente virtual não respondeu" (V88) — `atendente-no-chat.ts`; o processador chama a cada minuto. */
   semRespostaDoAtendente(): Promise<number> {
     return semRespostaDoAtendente(this.db, (e, d) => this.events?.emit(e, d), this.logger);
+  }
+
+  /** A resposta do robô ou da equipe que não chegou ao cliente vira caso (`resposta-que-nao-saiu.ts`) — também a cada minuto. */
+  respostasQueNaoSairam(soDaEmpresa?: string): Promise<number> {
+    return respostasQueNaoSairam(this.db, (e, d) => this.events?.emit(e, d), this.logger, soDaEmpresa);
   }
 
   /**
@@ -561,17 +591,13 @@ export class PonteChatService {
     // Na avaliação (`naoEntregar`), quem chama responde pelo atendente: ele conta como pronto mesmo com a empresa de avaliação fora
     // do `ATENDENTE_NO_REGEM` (a avaliação chama o `responder` direto, como no WhatsApp).
     const disponivel = atendente && (atendentePorQuemChama || atendenteDisponivel(tenantId));
-    // Quem ENVIA pelo canal para a loja da conversa — a mesma regra do `pegar`: a ponte que responde pela loja, ou a de
-    // uma ponte sem loja (pega de todas). Uma leitura por canal e loja do lote (poucas), nunca por mensagem.
-    const enviaPor = new Map<string, Promise<boolean>>();
-    const envia = (canal: CanalDaPonte, unidade: string | null) => {
+    // O canal ENVIA para a loja da conversa? A regra de `porQueNaoEnviaPeloCanal`: um PC da ponte responde por ele e as
+    // mensagens estão saindo. Uma leitura por canal e loja do lote (poucas), nunca por mensagem; na transação de quem chama.
+    const semEnvioPor = new Map<string, SemEnvio | null>();
+    const semEnvioDe = async (canal: CanalDaPonte, unidade: string | null): Promise<SemEnvio | null> => {
       const k = `${canal}|${unidade ?? ''}`;
-      if (!enviaPor.has(k))
-        enviaPor.set(
-          k,
-          (async () => !!(await this.quemRespondePeloCanal(tenantId, unidade, canal)) || (unidade !== null && !!(await this.quemRespondePeloCanal(tenantId, null, canal))))(),
-        );
-      return enviaPor.get(k)!;
+      if (!semEnvioPor.has(k)) semEnvioPor.set(k, await porQueNaoEnviaPeloCanal(tx, tenantId, unidade, canal));
+      return semEnvioPor.get(k) ?? null;
     };
     await tx.execute(sql`select 1 from robo_config where tenant_id = ${tenantId}::uuid for update`);
     const dados = linhas(
@@ -623,7 +649,9 @@ export class PonteChatService {
                -- o pedido INTEIRO para o atendente (F2a da Q9 — CH-1, CH-5, CH-6): os itens, o pagamento, o agendado…
                pe.itens, pe.observacao, pe.pagamentos, pe.pago, pe.total, pe.valor_pago_cliente as "valorPagoCliente",
                pe.troco_para as "trocoPara", pe.forma_pagamento as "formaPagamento", pe.motivo_cancelamento as "motivoCancelamento",
-               pe.entregador_id as "entregadorId", pe.criado_em as "criadoEm", pe.agendamento, pe.retirada_tipo as "retiradaTipo",
+               -- o entregador da loja só com o app ligado agora: decide o recadoVaiPara (a MESMA conta da ferramenta — V74)
+               ${entregadorDoRecadoSql(tenantId, 'pe')} as "entregadorId",
+               pe.criado_em as "criadoEm", pe.agendamento, pe.retirada_tipo as "retiradaTipo",
                -- CH-8: na 99 a conversa é do CLIENTE (o uid), não do pedido — outro pedido dele em andamento nos mesmos 2 dias
                -- da ligação (a do receber) = dois pedidos: o atendente pergunta qual antes de passar recado. A MESMA conta
                -- da ferramenta do recado (V74)
@@ -648,7 +676,8 @@ export class PonteChatService {
           }
         : null;
       const intencao = intencaoDoCliente(c.texto);
-      const podeEnviar = await envia(canal, c.unidade_id ?? null);
+      const motivoSemEnvio = await semEnvioDe(canal, c.unidade_id ?? null);
+      const podeEnviar = !motivoSemEnvio;
       // O entregador conversando com o cliente cala o robô como o caso aberto (a fala vai para o caso e para o app dele).
       const calado = d?.casoAberto === true || d?.entregadorFalou === true;
       // A LOJA conversando pela plataforma (escreveu no Gestor do iFood ou no app da 99, dentro da pausa da loja): nem robô
@@ -674,6 +703,7 @@ export class PonteChatService {
         fala: c.texto,
         canal,
         envia: podeEnviar,
+        semEnvio: motivoSemEnvio,
         modo,
         atendentePronto: !!card && !!c.ultima_id,
         falasDoAtendenteNaHora: Number(d?.falasDoAtendente ?? 0),
@@ -735,7 +765,7 @@ export class PonteChatService {
     await this.db.execute(sql`
       update chat_plataforma_msg m
          set estado = 'cancelada', vence_em = null,
-             erro = case when m.erro = ${ERRO_CHAT_INDISPONIVEL} then ${ERRO_CHAT_FORA_30_MIN} else 'passou da hora: não saiu em 30 min' end
+             erro = case when m.erro = ${ERRO_CHAT_INDISPONIVEL} then ${ERRO_CHAT_FORA_30_MIN} else ${ERRO_PASSOU_DA_HORA} end
        where m.tenant_id = ${p.tenantId}::uuid and m.canal = ${canal} and m.direcao = 'saida'
          and m.estado = 'pendente' and m.criado_em < now() - interval '30 minutes' and ${daLoja}`);
     // O aviso do caminho de um pedido já encerrado não vai à ponte (ver o topo do arquivo).
