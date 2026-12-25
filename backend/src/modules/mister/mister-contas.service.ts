@@ -28,8 +28,8 @@ import { enderecoDoApp } from './link-de-conferencia';
 import { BOTOES, chaveDaEsperada, diaMes, PREFIXO_DAS_CONTAS, prazoDoGolpe, situacaoDoGolpe, type PassoDoGolpe } from './mister-avisos-contas';
 import { diaDoAvisoDaLoja } from './mister-avisos-vencimentos';
 import {
-  CABE_COM_BOTOES, FEITO_NAS_CONTAS, FERRAMENTA_DA_MUDANCA, FERRAMENTA_DE_CONFERIR, MOTIVO_DE_LIBERAR, podeNasContas, PRAZO_DO_PIN_MIN, PROCEDIMENTO_DA_BAIXA, PROCEDIMENTO_DE_LANCAR,
-  PROCEDIMENTO_DE_LIBERAR, respostaDoComprovante, respostaDoGolpe, resumoDaBaixa, resumoDeLancar, resumoDeLiberar, SIGA_NAS_CONTAS, textoDaCobranca, textoDaMudanca, textoDoLinkDasContas,
+  CABE_COM_BOTOES, COMO_SE_RESOLVE_A_CONTA, FEITO_NAS_CONTAS, FERRAMENTA_DA_MUDANCA, FERRAMENTA_DE_CONFERIR, MOTIVO_DE_LIBERAR, podeNasContas, PRAZO_DO_PIN_MIN, PROCEDIMENTO_DA_BAIXA,
+  PROCEDIMENTO_DE_LANCAR, PROCEDIMENTO_DE_LIBERAR, QUEM_MEXE_NAS_CONTAS, respostaDoComprovante, respostaDoGolpe, resumoDaBaixa, resumoDeLancar, resumoDeLiberar, SIGA_NAS_CONTAS, textoDaCobranca, textoDaMudanca, textoDoLinkDasContas,
   textosDaOrigem, TEXTOS_DAS_CONTAS_NA_CONVERSA as T, TEXTOS_DO_GOLPE as G, type ComprovanteGuardado, type ContasDoMister, type FerramentaDasContas,
 } from './mister-contas';
 import { MisterDocumentosService } from './mister-documentos.service';
@@ -52,7 +52,6 @@ import { gerarProvasDoPix, nomeDasProvas } from './provas-do-pix';
 //  • Cada toque confere de novo a pessoa e a conta: o botão é de uma mensagem que pode ter dias.
 //  • O que está escrito numa cobrança é dado de outra pessoa. O número de conta que veio numa conversa não é guardado nem repetido.
 
-const COM_FINANCEIRO = 'quem tem "Financeiro" no perfil de acesso';
 /** O comprovante que ainda pode ser o do pagamento de que a pessoa fala. */
 const DIAS_DO_COMPROVANTE = 90;
 const MAIOR_FOTO = 10 * 1024 * 1024;
@@ -606,7 +605,7 @@ export class MisterContasService implements OnModuleInit, ContasDoMister {
   async atender(nome: FerramentaDasContas, e: EscopoDoMister, en: Record<string, unknown>): Promise<ResultadoDaFerramenta> {
     const recusa = (erro: string): ResultadoDaFerramenta => ({ ok: false, dados: { erro } });
     if (!contasConferidasLigada()) return recusa(T.desligada);
-    if (!podeNasContas(e)) return comMotivo(T.semPerfil, motivoDoPerfil(COM_FINANCEIRO));
+    if (!podeNasContas(e)) return comMotivo(T.semPerfil, motivoDoPerfil(QUEM_MEXE_NAS_CONTAS));
     // A sessão com PIN pendente segura a cobrança, como segura a foto. "A nossa conta mudou" não mostra nem muda nada: responde sempre.
     if (e.pinPendente && nome !== FERRAMENTA_DA_MUDANCA) return recusa(DOCUMENTO_PEDE_PIN);
     try {
@@ -695,7 +694,7 @@ export class MisterContasService implements OnModuleInit, ContasDoMister {
       ...(primeiro
         ? { oQuePagaPrimeiro: primeiro.contas.slice(0, POR_SITUACAO).map((c) => ({ quem: c.nome, loja: c.loja, valor: valor(c.valorCentavos), vencimento: vence(c.vencimento), porque: c.porque })) }
         : {}),
-      comoSeResolve: 'A segurada e a que falta conferir não estão nas contas a pagar: não diga para pagar. Liberar, lançar e dar baixa são em Financeiro › Contas a pagar, com o PIN de aprovação.',
+      comoSeResolve: COMO_SE_RESOLVE_A_CONTA,
     };
   }
 }

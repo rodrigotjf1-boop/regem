@@ -4851,6 +4851,10 @@ export function testesDoMisterComPostgres(): void {
         c167: { acao: 'mudar_preco', produto: 'X-Burger', precos: [{ canal: 'balcao', precoNovo: 30 }, { canal: 'cardapio', precoNovo: 35 }] },
         // N3: a resposta à SEFAZ pela conversa (a do presidente; a do gerente, c170, é recusada e vale o que a resposta diz).
         c169: { acao: 'confirmar_notas', notaDeCompra: '48213 da Frios da Serra' },
+        // C3: a cobrança escrita, o golpe e a conta do fornecedor que mudou (a do gerente, c175, é recusada e vale o que a resposta diz).
+        c172: { quem_cobra: 'Vigilância Sanitária', valor: 'R$ 1.250,00' },
+        c173: { de_quem: 'Boa Vista' },
+        c174: { fornecedor: 'Frios da Serra' },
         // AG2, passo 5: os avisos da própria pessoa.
         c149: { acao: 'por_que', trecho: 'impressora' },
         c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },

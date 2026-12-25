@@ -180,7 +180,7 @@ import {
   semValoresNoTexto,
   entradaDoGraficoPorHora,
 } from './mister-agente.regras';
-import { GUIA_DE_USO, SecaoDoGuia, buscarNoGuia, quemAbre } from './mister-guia-de-uso';
+import { SecaoDoGuia, buscarNoGuia, guiaDeUso, quemAbre } from './mister-guia-de-uso';
 import { canceladoComVendaDePe, concluidoSemPagamento, pixSemEstorno, vendaComNotaComProblema, vendaDesfeitaComNota } from './mister-conciliacao';
 import { primeiroNome } from './mister.regras';
 import { diaCurto, montarAgenda, periodoDaAgenda } from './mister-clima-eventos';
@@ -1983,9 +1983,10 @@ export class MisterFerramentasService {
     const en = (entrada && typeof entrada === 'object' && !Array.isArray(entrada) ? entrada : {}) as Record<string, unknown>;
     const assunto = typeof en.assunto === 'string' ? en.assunto.trim().slice(0, 200) : '';
     if (!assunto) return recusa('Diga o assunto: o que a pessoa quer fazer ou achar no Regem.');
-    const achadas = buscarNoGuia(assunto, GUIA_DE_USO);
+    const guia = guiaDeUso();
+    const achadas = buscarNoGuia(assunto, guia);
     if (!achadas.length) {
-      return { ok: true, dados: { encontrado: false, assunto, assuntosDoGuia: GUIA_DE_USO.map((s) => s.titulo) } };
+      return { ok: true, dados: { encontrado: false, assunto, assuntosDoGuia: guia.map((s) => s.titulo) } };
     }
     const abre = (s: SecaoDoGuia): boolean => this.abreATela(e, s);
     // M3d: a imagem da tela (o primeiro assunto que tem e que a pessoa abre) vai antes do texto, pelo endereço público.
@@ -2011,7 +2012,7 @@ export class MisterFerramentasService {
           ...(s.veja?.length
             ? {
                 vejaTambem: s.veja
-                  .map((id) => GUIA_DE_USO.find((x) => x.id === id))
+                  .map((id) => guia.find((x) => x.id === id))
                   .filter((x): x is SecaoDoGuia => !!x)
                   .map((x) => ({ assunto: x.titulo, ondeFica: x.caminho.join(' › ') })),
               }

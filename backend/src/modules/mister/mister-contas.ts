@@ -34,6 +34,11 @@ export const PRAZO_DO_PIN_MIN = 30;
 /** Quem mexe nas contas a pagar: a régua da tela, com o acesso de agora. */
 export const podeNasContas = (e: Pick<EscopoDoMister, 'semLoja' | 'nivel' | 'permissoes'>): boolean => !e.semLoja && (e.nivel === 'presidente' || podeAcessar(e.permissoes, 'financeiro'));
 
+export const QUEM_MEXE_NAS_CONTAS = 'quem tem "Financeiro" no perfil de acesso';
+/** Vai com a consulta das contas: a IA não manda pagar o que ainda não é conta. */
+export const COMO_SE_RESOLVE_A_CONTA =
+  'A segurada e a que falta conferir não estão nas contas a pagar: não diga para pagar. Liberar, lançar e dar baixa são em Financeiro › Contas a pagar, com o PIN de aprovação.';
+
 /** O que os documentos do Mister pedem às contas. Sem registro (a conferência desligada), vale a resposta de sempre. */
 export interface ContasDoMister {
   /** A pessoa pela régua das contas, com o acesso de agora. Nula: ela não manda conta. */

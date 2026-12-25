@@ -91,7 +91,7 @@ function linhaDoDocumento(d: DocumentoEmAndamento, verValores: boolean): string 
     return `${cabeca}: lido e parado esperando resposta. ${q ? `Pergunta em aberto: ${q}` : 'Falta um dado para lançar.'}`;
   }
   if (esperaNaTela(d))
-    return `${cabeca}: lido, e NÃO entrou nas contas a pagar. Espera em Financeiro › Contas a pagar: lançar, liberar ou descartar é lá, com o PIN de aprovação do presidente.`;
+    return `${cabeca}: lido, e NÃO entrou nas contas a pagar. Espera em Financeiro › Contas a pagar: lançar, liberar ou descartar é lá, com o PIN de aprovação.`;
   if (d.situacao === 'confirmar') return `${cabeca}: lido e pronto, esperando o toque em "Lançar".`;
   if (d.situacao === 'lancado') return `${cabeca}: já lançado no Regem.`;
   if (ehCobrancaConferida(d) && d.situacao === 'recusado' && NAO_ENTROU[d.motivo ?? '']) return `${cabeca}: NÃO lançado: ${NAO_ENTROU[d.motivo ?? '']}.`;
