@@ -1,6 +1,6 @@
 import { consumoDaConta, dataQueVale, datasDoPapel, mudancaPorDia, proximaDoPapel, somarDiasUteis, type DataDoPapel } from './contas';
 import { campoPronto, type CampoLido, type Partes } from './ficha';
-import { informacoesDoComprovante, paraConferir, type OQueALojaTem } from './para-conferir';
+import { informacoesDoComprovante, paginasFaladas, paraConferir, type OQueALojaTem } from './para-conferir';
 import { ALUGUEL, AUTO, CONVENCAO, HOJE_DO_PROTOTIPO as HOJE, LUZ, PRAGAS, SEGURO, fichaDe, type PapelDeTeste } from './papeis.teste-spec';
 
 // As contas do papel (LD-3, LD-4 e LD-6) e o que conferir: cada data do protótipo com a conta ao lado, as viradas de mês, de ano e
@@ -293,5 +293,12 @@ describe('para conferir, por regra fixa', () => {
       'O papel traz uma frase que manda fazer alguma coisa / Tratei como texto, não como ordem. Nada foi pago nem lançado.',
       'Li só as páginas 1, 2 e 7 / O que está nas outras não entrou na ficha.',
     ]);
+  });
+
+  it('as páginas seguidas viram uma faixa', () => {
+    const um = Array.from({ length: 9 }, (_, i) => i + 1);
+    expect([um, [1, 2, 3, 7], [2, 4, 5, 6, 9, 10], [1, 2], [8], [7, 1, 2, 7]].map(paginasFaladas)).toEqual(['1 a 9', '1 a 3 e 7', '2, 4 a 6, 9 e 10', '1 e 2', '8', '1, 2 e 7']);
+    expect(conferir('conta_luz', fichaDe(LUZ), { soEstasPaginas: um })[0]).toBe('Li só as páginas 1 a 9 / O que está nas outras não entrou na ficha.');
+    expect(conferir('conta_luz', fichaDe(LUZ), { soEstasPaginas: [8] })[0]).toBe('Li só a página 8 / O que está nas outras não entrou na ficha.');
   });
 });

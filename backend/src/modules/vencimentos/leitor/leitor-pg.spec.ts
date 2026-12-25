@@ -1382,6 +1382,8 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       expect(await contar()).toEqual(NADA);
 
       const r = await de.afastamento.anotar(gerente, lojaA, pedido(ana, '2026-12-22', 3));
+      // A resposta leva o que a tela mostra; os minutos de cada abono ficam no servidor.
+      for (const x of [previa, r]) expect(x).not.toHaveProperty('abonos');
       expect(r).toMatchObject({ jaAnotado: false, abonados: 2, titulo: '3 dias de afastamento', aviso: 'Anotado: 3 dias, a partir de 22/12/2026. O ponto abona os dias escalados.' });
       expect(await abonos(ana)).toEqual(
         ['2026-12-22', '2026-12-24'].map((data) => ({ data, tipo: 'abono', minutos: null, justificativa: 'Afastamento de 3 dias (22/12/2026 a 24/12/2026)', atestado_ref: null, autor: gerente.colaboradorId })),

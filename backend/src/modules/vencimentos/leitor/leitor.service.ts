@@ -530,7 +530,7 @@ export class LeitorService {
       orgao,
       titulo: NAO_PAGUE,
       linhas: [
-        `${orgao ? `Ele diz que é de ${orgao}` : 'Ele diz que é de um órgão público'}, mas ${PIX_DE_PESSOA}`,
+        `Ele diz que é de um órgão público${orgao ? ` (${orgao})` : ''}, mas ${PIX_DE_PESSOA}`,
         ...(semRegistro ? ['Não há auto com este número nos papéis da loja.'] : []),
         ...(r.mandaFazer ? [`${FRASES_DO_LEITOR.ordemNoPapel}. ${FRASES_DO_LEITOR.ordemTratada}`] : []),
         'Confirme no órgão, pelo telefone do site oficial. Não ligue para o número do papel.',

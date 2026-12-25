@@ -60,6 +60,20 @@ const VALE_OLHAR = {
 export const vendaFalada = (venda: number): string => (venda > 0 ? `subiu ${venda}%` : venda < 0 ? `caiu ${-venda}%` : 'ficou igual');
 const juntar = (l: readonly (string | number)[]): string => (l.length > 1 ? `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}` : String(l[0] ?? ''));
 
+/** "1, 2 e 7", "1 a 9", "1 a 3 e 7": três páginas seguidas ou mais viram uma faixa. */
+export function paginasFaladas(paginas: readonly number[]): string {
+  const p = [...new Set(paginas)].sort((a, b) => a - b);
+  const partes: string[] = [];
+  for (let i = 0; i < p.length; ) {
+    let fim = i;
+    while (p[fim + 1] === p[fim] + 1) fim++;
+    if (fim - i >= 2) partes.push(`${p[i]} a ${p[fim]}`);
+    else partes.push(...p.slice(i, fim + 1).map(String));
+    i = fim + 1;
+  }
+  return juntar(partes);
+}
+
 /** Quantas datas de reajuste o contrato já passou. */
 function reajustesQuePassaram(inicio: string, cada: number, mes: number | null, hoje: string): number {
   let d = somarMeses(inicio, cada);
@@ -100,7 +114,7 @@ export function paraConferir(e: PapelParaConferir): ParaConferir[] {
   const loja = e.loja ?? {};
 
   if (loja.mandaFazer) por('ordem', FRASES_DO_LEITOR.ordemNoPapel, FRASES_DO_LEITOR.ordemTratada);
-  if (loja.soEstasPaginas?.length) por('paginas', `Li só ${loja.soEstasPaginas.length === 1 ? 'a página' : 'as páginas'} ${juntar(loja.soEstasPaginas)}`, 'O que está nas outras não entrou na ficha.');
+  if (loja.soEstasPaginas?.length) por('paginas', `Li só ${loja.soEstasPaginas.length === 1 ? 'a página' : 'as páginas'} ${paginasFaladas(loja.soEstasPaginas)}`, 'O que está nas outras não entrou na ficha.');
 
   switch (familiaDoTipo(e.tipo)) {
     case 'auto_infracao': {

@@ -80,7 +80,7 @@ export class AfastamentoService {
     const outros = await this.vizinhos(this.db, user.tenantId, p);
     const mesmo = outros.find((o) => o.primeiroDia === p.primeiroDia && o.dias === p.dias);
     const cruza = mesmo ? undefined : outros.find((o) => seCruzam(o, p));
-    const tela = await this.naTela(this.db, user.tenantId, pessoa, p, outros);
+    const { tela } = await this.naTela(this.db, user.tenantId, pessoa, p, outros);
     return {
       ...tela,
       podeAnotar: !cruza,
@@ -105,8 +105,7 @@ export class AfastamentoService {
           const mesmo = outros.find((o) => o.primeiroDia === p.primeiroDia && o.dias === p.dias);
           const cruza = mesmo ? undefined : outros.find((o) => seCruzam(o, p));
           if (cruza) throw recusaPorCruzar(pessoa.nome, cruza);
-          const tela = await this.naTela(tx, user.tenantId, pessoa, p, outros);
-          const abonar = tela.abonos.abonar;
+          const { tela, abonar } = await this.naTela(tx, user.tenantId, pessoa, p, outros);
           const id = mesmo?.id ?? (await this.gravar(tx, user, pessoa, p, abonar.length));
           if (abonar.length) {
             if (mesmo)
@@ -132,8 +131,7 @@ export class AfastamentoService {
         entidadeId: feito.id,
         detalhe: { colaboradorId: p.colaboradorId, primeiroDia: p.primeiroDia, dias: p.dias, abonados: feito.abonados },
       } as any);
-    const { abonos: _abonos, ...tela } = feito.tela;
-    return { ...tela, id: feito.id, jaAnotado: feito.jaAnotado, abonados: feito.abonados, aviso: avisoDeAnotado(p, feito.abonados, feito.jaAnotado) };
+    return { ...feito.tela, id: feito.id, jaAnotado: feito.jaAnotado, abonados: feito.abonados, aviso: avisoDeAnotado(p, feito.abonados, feito.jaAnotado) };
   }
 
   /** Os afastamentos anotados da loja em uso (o presidente em "Todas": da empresa), do mais novo ao mais antigo. */
@@ -219,12 +217,13 @@ export class AfastamentoService {
     return r.map((l) => ({ id: l.id, primeiroDia: String(l.primeiroDia), dias: Number(l.dias) }));
   }
 
-  private async naTela(exec: any, tenantId: string, pessoa: Pessoa, p: PedidoDeAfastamento, outros: Anotado[]): Promise<AfastamentoNaTela & { abonos: AbonosDoPeriodo }> {
+  /** O que a tela mostra e, à parte, os abonos a gravar: os minutos de cada dia não saem na resposta. */
+  private async naTela(exec: any, tenantId: string, pessoa: Pessoa, p: PedidoDeAfastamento, outros: Anotado[]): Promise<{ tela: AfastamentoNaTela; abonar: AbonosDoPeriodo['abonar'] }> {
     const espelho = await this.ponto.espelho(tenantId, p.colaboradorId, p.primeiroDia, ultimoDia(p), null, exec);
     const abonos = abonosDoPeriodo(p, espelho.dias);
     const naSecullum = (await pontoNaLoja(exec, tenantId, pessoa.unidadeId)).estado === 'secullum';
     const periodo: Periodo = { primeiroDia: p.primeiroDia, dias: p.dias };
-    return {
+    const tela: AfastamentoNaTela = {
       colaboradorId: pessoa.id,
       nome: pessoa.nome,
       ...periodo,
@@ -237,8 +236,8 @@ export class AfastamentoService {
         naSecullum,
         texto: fraseDoPonto(abonos, naSecullum),
       },
-      abonos,
     };
+    return { tela, abonar: abonos.abonar };
   }
 
   private async gravar(tx: any, user: AuthUser, pessoa: Pessoa, p: PedidoDeAfastamento, abonados: number): Promise<string> {
