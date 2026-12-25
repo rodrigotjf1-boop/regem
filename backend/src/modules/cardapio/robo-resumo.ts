@@ -50,6 +50,12 @@ export type ParaConferir = {
   agendadoPara?: string | null;
 };
 
+/** No lugar da forma de pagamento, quando o desconto cobriu o pedido inteiro (ERR-1978). */
+export const NADA_A_PAGAR = 'Nada a pagar neste pedido 🎉';
+
+/** O pedido GRAVADO saiu de graça: o desconto (o prêmio da fidelidade, os vales) cobriu o total. */
+const saiuDeGraca = (ped: any): boolean => ped?.total != null && !(Number(ped.total) > 0) && Number(ped?.desconto) > 0;
+
 /** As opções do resumo para conferir (os três botões). */
 export const OPCOES_DA_CONFERENCIA = ['Pode registrar', 'Pôr observação', 'Quero mudar algo'];
 
@@ -330,7 +336,7 @@ export function resumoDoPedido(
     l.push(`⏱️ ${ped?.tipo === 'entrega' ? 'Previsão de entrega' : 'Fica pronto em'}: até ${Number(opts.tempoMin)} min`);
   l.push('');
   l.push('💳 *Pagamento*');
-  l.push(opts.formaNome || String(ped?.formaPagamento ?? 'a combinar'));
+  l.push(saiuDeGraca(ped) ? NADA_A_PAGAR : opts.formaNome || String(ped?.formaPagamento ?? 'a combinar'));
   const troco = ped?.trocoPara != null ? Number(ped.trocoPara) : null;
   if (troco != null && troco > 0) l.push(linhaDoTroco(troco, total));
   // A observação geral do pedido (F5): a gravada, quando o pedido tiver o campo; senão a do carrinho.
@@ -382,6 +388,7 @@ const CANAL_PARA_O_CLIENTE: Record<string, string> = {
  * "Ifood-online-pix-payin", "OTHER"): o pago online diz que está pago, o Pix diz se caiu, o código cru nunca aparece.
  */
 export function formaDoPedidoParaOCliente(ped: any): string {
+  if (saiuDeGraca(ped)) return NADA_A_PAGAR;
   const f = String(ped?.formaPagamento ?? '').trim();
   if (!f) return 'a combinar';
   // O online que ainda não caiu (o Pix automático do Cardápio Web) não está pago.

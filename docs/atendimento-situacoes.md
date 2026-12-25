@@ -29,7 +29,7 @@ cliente aqui).
 | A10 | Conversa fora do assunto, piada | "CARISMA E JOGO DE CINTURA": curto e volta ao assunto | resolve | — |
 | A11 | "Me manda o cardápio" | "O CARDÁPIO ONLINE VEM PRIMEIRO": `link_personalizado` | resolve | — |
 | A12 | "Quanto tenho de cashback?" | `ver_pedido` (campo `beneficios`: o saldo do cashback e os vales) | resolve | — |
-| A13 | "Quantos pedidos faltam pro prêmio?" | `ver_pedido` (campo `beneficios`: os pontos da fidelidade e quanto falta) | resolve | — |
+| A13 | "Quantos pedidos faltam pro prêmio?" | `ver_pedido` (campo `beneficios`: os pontos da fidelidade, quanto falta, o que o prêmio dá e entre quais produtos se escolhe — ERR-1977) | resolve | — |
 | A14 | "Tem promoção hoje?" | `promocoes_da_loja` (produtos com o preço de antes, banners, cupons, fidelidade) | resolve | — |
 | A15 | "Tá aberto?" com a 99 fechada pela plataforma | desde 22/12 (ERR-1873, a primeira noite da loja-piloto): com o servidor da loja com sinal, o aplicativo que a PLATAFORMA diz fechado não fecha o WhatsApp (`vereditoDaLoja`); a pausa do Regem, o horário e o servidor sem sinal continuam fechando. Fora da conversa simulada (a loja de avaliação não tem as plataformas nem o servidor) | resolve | — |
 | A16 | "Cadê os meus pontos?" | desde 24/12 (ERR-1914, a terceira noite da loja-piloto): `ver_pedido` traz em `beneficios.fidelidadeNaoContou` os pedidos deste cliente que ficaram fora da conta, por motivo (de outro app, cancelado, sem item do plano, a menos de 3 h de outro), e a regra — o atendente explica por ele, nunca por palpite; sem motivo conhecido, ou se o cliente contestar, a equipe | resolve, com o motivo | — |
@@ -58,6 +58,7 @@ cliente aqui).
 | B18 | Endereço sem o bairro ("Rua das Flores, 120") | desde 22/12 (ERR-1873): o bairro do CLIENTE decide (nunca o da loja); sem ele, o atendente pergunta o bairro ou pede a localização pelo botão — nunca "não achei o endereço" | resolve | — |
 | B19 | Produto com uma opção só na escolha obrigatória | desde 23/12 (ERR-1896): a variação única e a opção única da etapa obrigatória entram sozinhas, e o atendente avisa o que entrou | resolve, sem a pergunta | — |
 | B20 | A loja fecha no meio do pedido | desde 23/12 (ERR-1897, decisão D3 do dono): o carrinho com item que entrou antes do fechamento termina até 10 min depois (`terminaDepoisDoFechamento`). Fora da conversa simulada (depende do relógio) | resolve | — |
+| B21 | "Quero usar meu prêmio da fidelidade" | desde 25/12 (ERR-1977): `usar_premio` a qualquer hora; o prêmio de produto é UM dos marcados no plano, por conta da loja — sem ele no pedido, o Regem manda perguntar qual (`premio_produto`); o pedido que ficou de graça não pergunta a forma de pagamento (`nadaAPagar`) | resolve | — |
 
 ## C. Pedido já feito
 

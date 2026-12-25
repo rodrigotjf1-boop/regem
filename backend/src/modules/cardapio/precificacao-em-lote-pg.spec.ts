@@ -235,16 +235,16 @@ descrever('a precificação do pedido lê as relações de todas as linhas de um
     const l = await lojaDaPrecificacao();
     const { c1, c2, c3 } = combos(l);
     const linha1 = {
-      produtoId: l.lanche, variacaoId: l.v.duplo, quantidade: 2, precoUnitario: 38, observacao: 'sem cebola',
+      produtoId: l.lanche, variacaoId: l.v.duplo, quantidade: 2, precoUnitario: 38, precoSemExtras: 28, observacao: 'sem cebola',
       descricao: 'Lanche de teste · Duplo (Mal passado de teste, 3x Bacon de teste, Ketchup de teste)',
       opcaoIds: [l.op.mal, l.op.bacon, l.op.bacon, l.op.ketchup, l.op.bacon],
     };
     const linha2 = {
-      produtoId: l.suco, variacaoId: l.v.grande, quantidade: 1, precoUnitario: 12, observacao: undefined,
+      produtoId: l.suco, variacaoId: l.v.grande, quantidade: 1, precoUnitario: 12, precoSemExtras: 12, observacao: undefined,
       descricao: 'Suco de teste · Grande (Sem gelo de teste)', opcaoIds: [l.op.semGelo],
     };
     const linha3 = {
-      produtoId: l.lanche, variacaoId: l.v.simples, quantidade: 3, precoUnitario: 24, observacao: undefined,
+      produtoId: l.lanche, variacaoId: l.v.simples, quantidade: 3, precoUnitario: 24, precoSemExtras: 20, observacao: undefined,
       descricao: 'Lanche de teste · Simples (Bem passado de teste, Queijo de teste, Mostarda de teste, Ketchup de teste)',
       opcaoIds: [l.op.bem, l.op.queijo, l.op.mostarda, l.op.ketchup, l.op.ketchup],
     };

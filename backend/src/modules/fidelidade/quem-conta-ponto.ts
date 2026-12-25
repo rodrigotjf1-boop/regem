@@ -34,10 +34,13 @@ export function contaNoPlano(p: ReguaDoPlano, d: ProdutosDoPedido): boolean {
   return alvosDoPlano(p).some((id) => doPedido.has(id));
 }
 
+/** Um id de produto que o banco aceita (o que veio torto não vai à consulta). */
+export const ehUuid = (id: string): boolean => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
+
 /** Os ids dos produtos gravados nos itens do pedido (`pedido_externo.itens`), sem repetir. */
 export function produtosDosItens(itens: unknown): string[] {
   const ids = (Array.isArray(itens) ? itens : []).map((i: any) => String(i?.produtoId ?? ''));
-  return [...new Set(ids)].filter((id) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id));
+  return [...new Set(ids)].filter(ehUuid);
 }
 
 export type MotivoDeFora = 'outro_canal' | 'cancelado' | 'antes_do_plano' | 'sem_item' | 'intervalo' | 'sem_motivo';

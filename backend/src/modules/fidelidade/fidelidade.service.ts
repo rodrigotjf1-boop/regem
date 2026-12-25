@@ -1,13 +1,12 @@
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { noFuso, noPeriodoAte } from '../../common/fuso-sql';
 import { periodoDaTela } from '../../common/periodo';
 import { chaveTelefone, formasDaChaveTelefone, telefoneCadastro } from '../../common/telefone-chave';
-import { paraCentavos, paraReais, percentualCentavos } from '../../util/dinheiro';
 import { sqlEsperaOPagamentoOnline } from '../delivery/deve-materializar';
 import {
   categoriaProduto,
@@ -23,23 +22,36 @@ import {
   alvosDoPlano,
   contaNoPlano,
   contasDeFora,
+  ehUuid,
   motivoDeFora,
   produtosDosItens,
   regraDoPonto,
   type ProdutosDoPedido,
 } from './quem-conta-ponto';
+import { contaDoPremio, descricaoDoPremio, produtosDoPremio, type LinhaDoPremio, type PremioDoPlano } from './premio-do-plano';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const RECOMPENSAS = ['percentual_proximo', 'percentual_produtos', 'valor_fixo'];
 const QUALIFICADORES = ['qualquer', 'categoria', 'produto'];
 
-// Descrição legível do prêmio do plano (para UI pública e comprovante).
-function descreverRecompensa(p: any): string {
-  const v = Number(p.recompensaValor) || 0;
-  if (p.recompensaTipo === 'valor_fixo') return `R$ ${v.toFixed(2)} de desconto no próximo pedido`;
-  if (p.recompensaTipo === 'percentual_produtos') return `${v}% OFF em produtos selecionados`;
-  return `${v}% OFF no próximo pedido`;
-}
+/** O prêmio de um plano como o cliente e a loja leem, com os produtos que ele pode escolher (os marcados à venda no cardápio). */
+export type PremioDescrito = {
+  recompensa: string;
+  recompensaLoja: string;
+  produtos: { id: string; nome: string }[];
+  /** O nome de cada produto marcado, também o que saiu do cardápio (o que já está no pedido se acha por aqui). */
+  nomePorId: Map<string, string>;
+};
+
+/** O prêmio conferido num pedido. `produto`: o que saiu por conta da loja. `semProduto`: o prêmio vale, e nenhum dos marcados está no pedido. */
+export type PremioAvaliado = {
+  desconto: number;
+  resgateId?: string;
+  plano?: string;
+  recompensa?: string;
+  produto?: string | null;
+  semProduto?: { id: string; nome: string }[];
+};
 
 /**
  * O plano VALE — pontua e aparece na vitrine: ligado E na situação 'ativo' (PROMO-R1-37). A MESMA régua na pontuação, na
@@ -170,6 +182,15 @@ export class FidelidadeService {
 
   async salvarPlano(tenantId: string, unidadeId: string | null, dto: any) {
     if (!dto?.nome?.trim()) throw new BadRequestException('Informe o nome do plano.');
+    // O prêmio que o plano promete tem de existir (ERR-1977): sem valor o cliente lia "0% de desconto", acima de 100% a conta passaria
+    // do preço, e o prêmio de produtos sem produto marcado nunca descontava nada. O painel confere o mesmo antes de mandar.
+    const recompensaTipo = RECOMPENSAS.includes(dto.recompensaTipo) ? dto.recompensaTipo : 'percentual_proximo';
+    const recompensaValor = Number(dto.recompensaValor) || 0;
+    const recompensaProdutos = [...new Set<string>(Array.isArray(dto.recompensaProdutos) ? dto.recompensaProdutos.map(String) : [])].filter(ehUuid);
+    if (recompensaValor <= 0) throw new BadRequestException('Informe quanto o prêmio dá de desconto.');
+    if (recompensaTipo !== 'valor_fixo' && recompensaValor > 100) throw new BadRequestException('O desconto em porcentagem vai até 100%.');
+    if (recompensaTipo === 'percentual_produtos' && !recompensaProdutos.length)
+      throw new BadRequestException('Marque ao menos um produto para o prêmio.');
     const vals = {
       nome: dto.nome.trim(),
       ativo: dto.ativo != null ? !!dto.ativo : true,
@@ -188,9 +209,9 @@ export class FidelidadeService {
           ? null
           : (Array.isArray(dto.qualificadorIds) ? dto.qualificadorIds.filter(Boolean)[0] : null) ?? dto.qualificadorId ?? null,
       pontosMeta: Math.max(1, Number(dto.pontosMeta) || 1),
-      recompensaTipo: RECOMPENSAS.includes(dto.recompensaTipo) ? dto.recompensaTipo : 'percentual_proximo',
-      recompensaValor: String(Number(dto.recompensaValor) || 0),
-      recompensaProdutos: Array.isArray(dto.recompensaProdutos) ? dto.recompensaProdutos : [],
+      recompensaTipo,
+      recompensaValor: String(recompensaValor),
+      recompensaProdutos,
       prazoResgateDias: dto.prazoResgateDias ? Number(dto.prazoResgateDias) || null : null,
     };
     if (dto.id) {
@@ -337,21 +358,21 @@ export class FidelidadeService {
         id: fidelidadeResgate.id,
         telefone: fidelidadeResgate.telefone,
         resgatadoEm: fidelidadeResgate.resgatadoEm,
-        plano: fidelidadePlano.nome,
-        recompensaTipo: fidelidadePlano.recompensaTipo,
-        recompensaValor: fidelidadePlano.recompensaValor,
+        plano: fidelidadePlano,
       })
       .from(fidelidadeResgate)
       .leftJoin(fidelidadePlano, eq(fidelidadePlano.id, fidelidadeResgate.planoId))
       .where(and(...cond))
       .orderBy(desc(fidelidadeResgate.resgatadoEm))
       .limit(500);
+    const planos = [...new Map(rows.flatMap((r) => (r.plano ? [[r.plano.id, r.plano] as const] : []))).values()];
+    const premios = await this.descreverPremios(tenantId, planos);
     return rows.map((r) => ({
       id: r.id,
       telefone: r.telefone,
       resgatadoEm: r.resgatadoEm,
-      premio: r.plano ?? 'Prêmio',
-      detalhe: descreverRecompensa({ recompensaTipo: r.recompensaTipo, recompensaValor: r.recompensaValor }),
+      premio: r.plano?.nome ?? 'Prêmio',
+      detalhe: (r.plano && premios.get(r.plano.id)?.recompensaLoja) ?? '',
     }));
   }
 
@@ -392,7 +413,7 @@ export class FidelidadeService {
 
     const doPedido = await this.produtosDoPedido(tenantId, dados.produtoIds);
     let pontosGanhos = 0;
-    const premios: any[] = [];
+    const ganhos: { plano: (typeof planos)[number]; resgateId: string }[] = [];
     for (const plano of planos) {
       if (!contaNoPlano(plano, doPedido)) continue;
       // O ponto, a leitura do saldo e o prêmio numa transação, sob a trava do saldo deste telefone neste plano (a mesma do ajuste
@@ -436,9 +457,19 @@ export class FidelidadeService {
       }
       if (!r) continue;
       pontosGanhos++;
-      if (r.resg) premios.push({ plano: plano.nome, recompensa: descreverRecompensa(plano), resgateId: r.resg.id });
+      if (r.resg) ganhos.push({ plano, resgateId: r.resg.id });
     }
-    return { pontosGanhos, premios, aguardeIntervalo: false };
+    const premios = await this.descreverPremios(tenantId, ganhos.map((g) => g.plano));
+    return {
+      pontosGanhos,
+      premios: ganhos.map((g) => ({
+        plano: g.plano.nome,
+        recompensa: premios.get(g.plano.id)!.recompensa,
+        produtosDoPremio: premios.get(g.plano.id)!.produtos.map((p) => p.nome),
+        resgateId: g.resgateId,
+      })),
+      aguardeIntervalo: false,
+    };
   }
 
   /** Os produtos do pedido e as categorias deles (para o plano por categoria), só os da empresa. */
@@ -730,15 +761,57 @@ export class FidelidadeService {
       .where(and(eq(fidelidadePlano.tenantId, tenantId), eq(fidelidadePlano.ativo, true), eq(fidelidadePlano.status, 'ativo')));
   }
 
+  /**
+   * O que cada plano dá de prêmio, em palavras, e os produtos que o cliente pode escolher (`premio-do-plano.ts`) — uma consulta para
+   * todos. "À venda" aqui é estar ativo e no cardápio; o que esgotou agora quem diz é o menu.
+   */
+  private async descreverPremios(tenantId: string, planos: (PremioDoPlano & { id: string })[]): Promise<Map<string, PremioDescrito>> {
+    const ids = [...new Set(planos.flatMap(produtosDoPremio))].filter(ehUuid);
+    const lidos = ids.length
+      ? await this.db
+          .select({ id: produto.id, nome: produto.nome, ativo: produto.ativo, noCardapio: produto.disponivelCardapio })
+          .from(produto)
+          .where(and(eq(produto.tenantId, tenantId), inArray(produto.id, ids), isNull(produto.deletedAt)))
+      : [];
+    const porNome = lidos
+      .map((p) => ({ ...p, nome: p.nome.trim() }))
+      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { numeric: true }));
+    return new Map(
+      planos.map((plano) => {
+        const ids = new Set(produtosDoPremio(plano));
+        const marcados = porNome.filter((p) => ids.has(p.id));
+        // O mesmo nome duas vezes (a cópia de um produto em outra categoria) aparece uma vez.
+        const nomes = new Set<string>();
+        const produtos = marcados.filter((p) => p.ativo && p.noCardapio && !nomes.has(p.nome) && nomes.add(p.nome)).map(({ id, nome }) => ({ id, nome }));
+        // Nenhum à venda agora: a palavra ainda sai de todos os marcados ("1 trio"), e a lista para escolher fica vazia.
+        const paraDizer = (produtos.length ? produtos : marcados).map((p) => p.nome);
+        return [
+          plano.id,
+          {
+            recompensa: descricaoDoPremio(plano, paraDizer),
+            recompensaLoja: descricaoDoPremio(plano, paraDizer, 'loja'),
+            produtos,
+            nomePorId: new Map(marcados.map((p) => [p.id, p.nome])),
+          },
+        ];
+      }),
+    );
+  }
+
   // ===== Público (por token, via CardapioService) =====
   async planosPublicos(tenantId: string) {
     // A MESMA régua da pontuação (PROMO-R1-37): antes só o "ligado" — o plano ligado e 'finalizando' aparecia e não pontuava.
     const planos = await this.planosQueValem(tenantId);
+    const premios = await this.descreverPremios(tenantId, planos);
     return planos.map((p) => ({
       id: p.id,
       nome: p.nome,
       pontosMeta: p.pontosMeta,
-      recompensa: descreverRecompensa(p),
+      recompensa: premios.get(p.id)!.recompensa,
+      // Entre quais produtos o cliente escolhe (vazio quando o prêmio não é de produto).
+      produtosDoPremio: premios.get(p.id)!.produtos.map((x) => x.nome),
+      // O que faz o pedido contar ponto: a sacola do cardápio diz se conta pela mesma régua da pontuação (`contaNoPlano`).
+      pontua: { tipo: p.qualificadorTipo, ids: alvosDoPlano(p) },
     }));
   }
 
@@ -767,6 +840,7 @@ export class FidelidadeService {
       .orderBy(desc(fidelidadeResgate.ganhoEm))
       .limit(50);
     const planoById = new Map(planos.map((p) => [p.id, p]));
+    const premios = await this.descreverPremios(tenantId, planos);
     return {
       planos: planos
         .filter((p) => planoValendo(p) || (saldoPorPlano.get(p.id) ?? 0) > 0)
@@ -775,18 +849,28 @@ export class FidelidadeService {
           nome: p.nome,
           pontos: saldoPorPlano.get(p.id) ?? 0,
           pontosMeta: p.pontosMeta,
-          recompensa: descreverRecompensa(p),
+          recompensa: premios.get(p.id)!.recompensa,
+          produtosDoPremio: premios.get(p.id)!.produtos.map((x) => x.nome),
           // "Ativo" = pontua agora: a régua da pontuação e da vitrine (PROMO-R1-37).
           ativo: planoValendo(p),
         })),
-      resgates: resgates.map((r) => ({
-        id: r.id,
-        plano: planoById.get(r.planoId)?.nome ?? 'Prêmio',
-        recompensa: planoById.get(r.planoId) ? descreverRecompensa(planoById.get(r.planoId)) : '',
-        status: r.status,
-        ganhoEm: r.ganhoEm,
-        prazoEm: r.prazoEm,
-      })),
+      resgates: resgates.map((r) => {
+        const plano = planoById.get(r.planoId);
+        const premio = premios.get(r.planoId);
+        return {
+          id: r.id,
+          plano: plano?.nome ?? 'Prêmio',
+          recompensa: premio?.recompensa ?? '',
+          produtosDoPremio: (premio?.produtos ?? []).map((x) => x.nome),
+          // O que o plano dá, para a conta num pedido (`contaDoPremio`) antes de o cliente decidir usar.
+          premio: plano
+            ? { recompensaTipo: plano.recompensaTipo, recompensaValor: Number(plano.recompensaValor) || 0, recompensaProdutos: produtosDoPremio(plano) }
+            : null,
+          status: r.status,
+          ganhoEm: r.ganhoEm,
+          prazoEm: r.prazoEm,
+        };
+      }),
     };
   }
 
@@ -813,8 +897,9 @@ export class FidelidadeService {
     const planos = await this.db
       .select()
       .from(fidelidadePlano)
-      .where(inArray(fidelidadePlano.id, planoIds));
+      .where(and(eq(fidelidadePlano.tenantId, tenantId), inArray(fidelidadePlano.id, planoIds)));
     const byId = new Map(planos.map((p) => [p.id, p]));
+    const premios = await this.descreverPremios(tenantId, planos);
     return rows
       .map((r) => {
         const p = byId.get(r.planoId);
@@ -822,46 +907,24 @@ export class FidelidadeService {
         return {
           id: r.id,
           plano: p.nome,
-          recompensa: descreverRecompensa(p),
+          recompensa: premios.get(p.id)!.recompensa,
+          produtosDoPremio: premios.get(p.id)!.produtos.map((x) => x.nome),
           recompensaTipo: p.recompensaTipo,
           recompensaValor: Number(p.recompensaValor) || 0,
-          recompensaProdutos: (p.recompensaProdutos as string[]) ?? [],
+          recompensaProdutos: produtosDoPremio(p),
         };
       })
       .filter(Boolean);
   }
 
-  // Calcula o desconto de um prêmio para um carrinho (não muta nada).
-  // PROMO-R1-39: em CENTAVOS, com um arredondamento só (`percentualCentavos`, como os cupons — ERR-1374). Antes `toFixed(2)` em
-  // ponto flutuante: 10% de R$ 10,05 dava R$ 1,00 (1,005 é 1,00499…) e de R$ 10,15, R$ 1,01 — o certo é R$ 1,01 e R$ 1,02.
-  static descontoPremio(
-    recompensaTipo: string,
-    recompensaValor: number,
-    recompensaProdutos: string[],
-    itens: { produtoId: string; precoUnitario: number; quantidade: number }[],
-    subtotal: number,
-  ): number {
-    const v = Number(recompensaValor) || 0;
-    const subtotalCent = paraCentavos(subtotal);
-    if (recompensaTipo === 'valor_fixo') return paraReais(Math.min(subtotalCent, paraCentavos(v)));
-    if (recompensaTipo === 'percentual_produtos') {
-      const sel = new Set(recompensaProdutos ?? []);
-      const baseCent = itens
-        .filter((i) => sel.has(i.produtoId))
-        .reduce((a, i) => a + Math.round(paraCentavos(i.precoUnitario) * (Number(i.quantidade) || 0)), 0);
-      return paraReais(percentualCentavos(baseCent, v));
-    }
-    return paraReais(percentualCentavos(subtotalCent, v)); // percentual_proximo
-  }
-
-  // Avalia o prêmio no checkout: valida posse/estado e devolve o desconto.
+  /** Avalia o prêmio no fechamento: confere de quem é e a situação, e devolve o desconto (`contaDoPremio`). Não grava nada. */
   async avaliarPremio(
     tenantId: string,
     resgateId: string | undefined,
     telefone: string,
-    itens: any[],
+    itens: LinhaDoPremio[],
     subtotal: number,
-  ): Promise<{ desconto: number; resgateId?: string; plano?: string }> {
+  ): Promise<PremioAvaliado> {
     if (!resgateId) return { desconto: 0 };
     const tel = telefoneCadastro(telefone);
     const [r] = await this.db
@@ -873,16 +936,19 @@ export class FidelidadeService {
     const [plano] = await this.db
       .select()
       .from(fidelidadePlano)
-      .where(eq(fidelidadePlano.id, r.planoId));
+      .where(and(eq(fidelidadePlano.id, r.planoId), eq(fidelidadePlano.tenantId, tenantId)));
     if (!plano) return { desconto: 0 };
-    const desconto = FidelidadeService.descontoPremio(
-      plano.recompensaTipo,
-      Number(plano.recompensaValor) || 0,
-      (plano.recompensaProdutos as string[]) ?? [],
-      itens,
-      subtotal,
-    );
-    return { desconto, resgateId: r.id, plano: plano.nome };
+    const { desconto, linha } = contaDoPremio(plano, itens, subtotal);
+    const premio = (await this.descreverPremios(tenantId, [plano])).get(plano.id)!;
+    const marcados = new Set(produtosDoPremio(plano));
+    return {
+      desconto,
+      resgateId: r.id,
+      plano: plano.nome,
+      recompensa: premio.recompensa,
+      produto: linha == null ? null : (premio.nomePorId.get(itens[linha].produtoId) ?? null),
+      ...(marcados.size && !itens.some((i) => marcados.has(i.produtoId)) ? { semProduto: premio.produtos } : {}),
+    };
   }
 
   /** Marca o prêmio como usado no pedido e diz se marcou (CAR-B-05): `false` = outro pedido já o usou. Na transação de quem chama. */
