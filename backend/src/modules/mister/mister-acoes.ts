@@ -675,6 +675,8 @@ export interface BaixaDeConta {
   forma: FormaDaBaixa;
   pagoEm: string;
   recorrente: boolean;
+  /** A conta como estava quando foi mostrada (só com a conferência das contas ligada): se mudou, a baixa não vale. */
+  versao?: string;
 }
 /** O Regem registra a baixa; ele não movimenta dinheiro no banco. A frase vai sempre, antes do PIN. */
 const SO_REGISTRA = 'Isso só registra no Regem a saída do caixa: o pagamento no banco não sai daqui.';
@@ -702,9 +704,9 @@ export function apresentacaoDaBaixa(b: BaixaDeConta): { titulo: string; itens: s
 /** Uma conta na lista de "qual delas?". */
 export const linhaDaConta = (c: { descricao: string; valor: number; vencimento: string | null }): string =>
   `"${c.descricao}" (${c.vencimento ? `vence ${diaMesBr(c.vencimento)}` : 'sem vencimento'}, ${reaisDaAcao(c.valor)})`;
-/** O desfecho, com a forma e a data que ficaram gravadas. */
-export const textoDaBaixaFeita = (b: BaixaDeConta, proxima: string | null): string =>
-  `A conta "${b.descricao}" ficou paga: saída de ${reaisDaAcao(b.valor)} em ${NOME_DA_FORMA[b.forma]}, com data de ${dataBr(b.pagoEm)}.${proxima ? ` A próxima vence em ${dataBr(proxima)}.` : ''} Para desfazer, use "Estornar" em Financeiro › Contas a pagar.`;
+/** O desfecho, com a forma e a data que ficaram gravadas. `desfazer` é o botão da tela: com a conferência das contas, ele tem outro nome. */
+export const textoDaBaixaFeita = (b: BaixaDeConta, proxima: string | null, desfazer = 'Estornar'): string =>
+  `A conta "${b.descricao}" ficou paga: saída de ${reaisDaAcao(b.valor)} em ${NOME_DA_FORMA[b.forma]}, com data de ${dataBr(b.pagoEm)}.${proxima ? ` A próxima vence em ${dataBr(proxima)}.` : ''} Para desfazer, use "${desfazer}" em Financeiro › Contas a pagar.`;
 
 /** O que a ação leva, já conferido (vai em `mister_proposta.parametros`, junto com quem pediu). */
 export type ParametrosDaAcao =
@@ -1124,6 +1126,12 @@ export const TEXTOS_DAS_ACOES = {
   contaMudouDeValor: (valor: string) => `o valor da conta mudou para ${valor} depois do pedido. Nada foi lançado: me peça de novo.`,
   contaRecusada: (motivo: string) => `o financeiro recusou: ${motivo}. Nada foi lançado.`,
   contaNaoFicou: 'a baixa não apareceu no caixa. Confira em Financeiro › Contas a pagar.',
+  contaLancada: (descricao: string, valor: string) => `Lancei a conta "${descricao}" de ${valor} em Financeiro › Contas a pagar, em aberto.`,
+  // Contas a pagar conferidas (`CONTAS_CONFERIDAS`).
+  baixaSoPresidente: 'Dar baixa numa conta a pagar é só do presidente.',
+  contasForaDoAr: 'As contas a pagar não estão disponíveis agora.',
+  baixaPeloQueFalta: (valor: string) => `Nessa conta falta pagar ${valor}, e a baixa registra esse valor inteiro. Se o pagamento foi de outro valor, confira o comprovante antes.`,
+  contaJuntou: (descricao: string) => `A conta "${descricao}" ficou na que o recebimento já tinha criado, em Financeiro › Contas a pagar.`,
   // V7f.
   perguntaDoDado: (resumo: string, prazo: number) => `${resumo}\n\nPosso guardar? A pergunta vale por ${prazo} minutos.`,
   dadoGuardando: 'Guardando…',

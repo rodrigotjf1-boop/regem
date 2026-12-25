@@ -1,7 +1,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { SALDO_DO_TITULO } from '../../common/saldo-do-titulo';
-import { centavos, conflito, ehPresidente, inteiro, linhas, lojasVisiveis, naoAchei, proibido, TEXTOS_DAS_CONTAS, UUID, veAConta, type Executor } from './contas.comum';
+import { centavos, conflito, ehPresidente, inteiro, linhas, lojasVisiveis, naoAchei, proibido, recusar, TEXTOS_DAS_CONTAS, UUID, veAConta, type Executor } from './contas.comum';
 import { acoesDaConta, categoriaDe, type Acao, type Base, type Categoria } from './contas.regras';
 import type { LinhaDaComparacao, Motivo, OrigemDaConta, Porque, TipoDaCobranca } from './quem-recebe';
 
@@ -117,6 +117,10 @@ export function exigirAcao(c: Pick<ContaAgora, 'base' | 'temBaixa'>, u: { catego
 /** É a conta que a pessoa viu? */
 export function exigirVersao(c: Pick<ContaAgora, 'base' | 'versao' | 'intocada'>, vista: string): void {
   if (!mesmaVersao(vista, c)) throw conflito(TEXTOS_DAS_CONTAS.mudou, 'CONTA_MUDOU', { situacao: c.base });
+}
+/** Sem o valor não há o que lançar: a recusa vem antes do PIN, na tela e na conversa. */
+export function exigirValor(c: Pick<ContaAgora, 'valorCentavos'>): void {
+  if (!c.valorCentavos) recusar('Falta o valor desta conta. Descarte e lance à mão, com o valor do papel.', 'SEM_VALOR');
 }
 
 const iso = (v: unknown): string | null => (v == null ? null : v instanceof Date ? v.toISOString() : new Date(String(v)).toISOString());

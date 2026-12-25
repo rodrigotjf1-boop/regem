@@ -3,7 +3,7 @@ import type { ContaDoPagamento } from '../contas-a-pagar/comprovante-da-conta';
 import { FERRAMENTAS, FERRAMENTAS_QUE_NAO_SAO_CONSULTA, ferramentasDaConversa } from './mister-agente.regras';
 import { BOTOES, PREFIXO_DAS_CONTAS } from './mister-avisos-contas';
 import {
-  apresentacaoDasContas, CABE_COM_BOTOES, DEFINICOES_DAS_CONTAS, ehDasContas, FEITO_NAS_CONTAS, FERRAMENTAS_DAS_CONTAS, MOTIVO_DE_LIBERAR, nomeDoPedido, PROCEDIMENTO_DE_LANCAR,
+  apresentacaoDasContas, CABE_COM_BOTOES, DEFINICOES_DAS_CONTAS, ehDasContas, FEITO_NAS_CONTAS, FERRAMENTAS_DAS_CONTAS, MOTIVO_DE_LIBERAR, nomeDoPedido, podeNasContas, PROCEDIMENTO_DE_LANCAR,
   PROCEDIMENTO_DE_LIBERAR, PROCEDIMENTO_DA_BAIXA, respostaDoComprovante, respostaDoGolpe, resumoDaBaixa, resumoDeLancar, resumoDeLiberar, SIGA_NAS_CONTAS, textoDaCobranca, textoDaMudanca,
   textoDoLinkDasContas, textosDaOrigem, TEXTOS_DAS_CONTAS_NA_CONVERSA, TEXTOS_DO_GOLPE, type ComprovanteGuardado,
 } from './mister-contas';
@@ -153,6 +153,22 @@ describe('a página do PIN', () => {
     expect(FEITO_NAS_CONTAS.lancou('Boa Vista', true, null)).toBe('A conta de Boa Vista ficou na que o recebimento já tinha criado.');
     expect(FEITO_NAS_CONTAS.liberou('Boa Vista', true)).toContain('O cadastro dele continua como estava');
     expect(FEITO_NAS_CONTAS.continuaSegurada(['Quem recebe é outro CNPJ'])).toBe('a conta deixou de conferir e ficou segurada: Quem recebe é outro CNPJ. Nada foi lançado.');
+    // A que a pessoa ditou também pode não passar na conferência: diz onde ela ficou e quem libera.
+    expect(FEITO_NAS_CONTAS.ficouSegurada(['O valor é o dobro da média'])).toBe('a conta ficou segurada por suspeita: O valor é o dobro da média. Nada foi lançado: ela está em Financeiro › Contas a pagar, e quem libera é o presidente.');
+    expect(FEITO_NAS_CONTAS.ficouSegurada([])).toMatch(/^a conta ficou segurada por suspeita\. Nada foi lançado/);
+  });
+});
+
+describe('quem mexe nas contas pela conversa', () => {
+  it('o presidente e o gerente com o financeiro no perfil, sempre com alguma loja', () => {
+    const e = (o: any) => podeNasContas({ semLoja: false, nivel: 'gerente', permissoes: { financeiro: true }, ...o });
+    expect(e({})).toBe(true);
+    expect(e({ nivel: 'presidente', permissoes: null })).toBe(true);
+    for (const nao of [{ permissoes: { financeiro: false } }, { permissoes: null }, { semLoja: true }, { nivel: 'presidente', semLoja: true }]) expect([nao, e(nao)]).toEqual([nao, false]);
+  });
+
+  it('a conta ditada numa empresa com mais de uma loja: a IA pergunta de qual é, e nunca escolhe', () => {
+    expect(TEXTOS_DAS_CONTAS_NA_CONVERSA.qualLoja(['Centro', 'Praia'])).toBe('Cada conta é de uma loja, e a empresa tem mais de uma: pergunte de qual é (Centro, Praia) e chame de novo com a loja.');
   });
 });
 

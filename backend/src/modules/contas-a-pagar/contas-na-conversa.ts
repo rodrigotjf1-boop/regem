@@ -37,12 +37,15 @@ export function dizSegurada(
   ].join('\n\n');
 }
 
+/** O porquê de esperar o "sim". Lançar com o PIN é a frase seguinte de quem chama: a da faixa não se repete. */
+export function porqueAConferir(porque: ContaAgora['porque']): string {
+  const f = FAIXA_DO_PORQUE[porque ?? 'pede_pin'];
+  return `${f.titulo}. ${f.texto}`.replace(/\s*Lançar pede o PIN de aprovação\.$/, '');
+}
+
 /** A que confere, mas pede o "sim" de alguém: o porquê, e como se lança. O gerente lança a da loja dele, com o PIN dele (CB-4). */
 export function dizAConferir(c: Pick<ContaAgora, 'porque'>, papel: Papel, comBotoes = false): string {
-  const f = FAIXA_DO_PORQUE[c.porque ?? 'pede_pin'];
-  // Lançar com o PIN é a frase seguinte: a da faixa não se repete.
-  const porque = `${f.titulo}. ${f.texto}`.replace(/\s*Lançar pede o PIN de aprovação\.$/, '');
-  return `${cabecalho(papel)}\n\n${porque}\n\n${
+  return `${cabecalho(papel)}\n\n${porqueAConferir(c.porque)}\n\n${
     comBotoes ? 'Lanço nas contas a pagar? Lançar pede o seu PIN de aprovação.' : `Não lancei: ela está em ${LUGAR}, em "A conferir". Lançar é lá, com o seu PIN de aprovação.`}`;
 }
 

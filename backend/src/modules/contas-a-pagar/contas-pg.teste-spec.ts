@@ -110,10 +110,12 @@ export interface EmpresaDeTeste {
  */
 export function montarContas(nome: string, { conexoes = 8 }: { conexoes?: number } = {}) {
   const SCHEMA = `teste_${nome}_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  /** O nome das conexões desta spec: no CI, os arquivos dividem o banco, e a espera de `juntos` conta só as daqui (V72). */
+  const SESSAO = `${nome}-${process.pid}`;
   const admin = new Pool({ connectionString: URL_PG });
   // O `PGOPTIONS` entra junto: rodar também com PGOPTIONS="-c timezone=UTC", o fuso do banco do CI (V46).
   const pool = new Pool({
-    connectionString: URL_PG, options: `${process.env.PGOPTIONS ?? ''} -c search_path=${SCHEMA},public`.trim(), application_name: `${nome}-${process.pid}`,
+    connectionString: URL_PG, options: `${process.env.PGOPTIONS ?? ''} -c search_path=${SCHEMA},public`.trim(), application_name: SESSAO,
     max: conexoes, ...(conexoes === 1 ? { connectionTimeoutMillis: 3_000 } : {}),
   });
   const db = drizzle(pool, { schema }) as any;
@@ -290,7 +292,8 @@ export function montarContas(nome: string, { conexoes = 8 }: { conexoes?: number
 
     /**
      * Pedidos que se cruzam DE VERDADE (V72, V98): a conexão do teste segura a linha, todos chegam e ficam presos atrás dela, e só então
-     * ela solta. "Ao mesmo tempo" sem isso passa por sorte. A tabela do schema da spec vai com o nome dele (`SCHEMA`).
+     * ela solta. "Ao mesmo tempo" sem isso passa por sorte. A tabela do schema da spec vai com o nome dele (`SCHEMA`). A trava se solta
+     * também quando algo aqui falha: presa, ela derrubaria os outros arquivos do CI (ERR-1946).
      */
     async juntos<T>(segura: string, params: unknown[], pedidos: readonly (() => Promise<T>)[]): Promise<PromiseSettledResult<T>[]> {
       const c = await admin.connect();
@@ -302,13 +305,13 @@ export function montarContas(nome: string, { conexoes = 8 }: { conexoes?: number
         for (let i = 0; ; i++) {
           const { n } = (await admin.query(
             `with recursive presas(p) as (
-               select a.pid from pg_stat_activity a where $1 = any(pg_blocking_pids(a.pid))
+               select a.pid from pg_stat_activity a where a.application_name = $2 and $1 = any(pg_blocking_pids(a.pid))
                union
-               select a.pid from pg_stat_activity a join presas on presas.p = any(pg_blocking_pids(a.pid))
-             ) select count(*)::int as n from presas`, [pid])).rows[0];
+               select a.pid from pg_stat_activity a join presas on presas.p = any(pg_blocking_pids(a.pid)) where a.application_name = $2
+             ) select count(*)::int as n from presas`, [pid, SESSAO])).rows[0];
           if (n >= pedidos.length) break;
           if (i > 600) {
-            await c.query('rollback');
+            await c.query('rollback'); // antes de esperar por eles: estão presos nesta trava
             throw new Error(`só ${n} de ${pedidos.length} pedidos chegaram: ${JSON.stringify((await todos).map((x: any) => x.reason?.message ?? x.value))}`);
           }
           await new Promise((r) => setTimeout(r, 25));
@@ -316,6 +319,7 @@ export function montarContas(nome: string, { conexoes = 8 }: { conexoes?: number
         await c.query('commit');
         return await todos;
       } finally {
+        await c.query('rollback').catch(() => {});
         c.release();
       }
     },

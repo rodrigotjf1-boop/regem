@@ -45,8 +45,8 @@ function lerConsultas(arquivo: string, texto: string): { consultas: number; semA
 
 describe('as consultas das contas a pagar', () => {
   it('toda tabela citada traz a empresa dela', () => {
-    // Os dois do Mister que também leem as contas à mão entram na mesma régua.
-    const arquivos = [...readdirSync(__dirname).filter((a) => a.endsWith('.ts') && !a.endsWith('spec.ts')), '../mister/mister-contas.service.ts', '../mister/mister-avisos-contas.leitura.ts'];
+    // Os do Mister que também leem as contas à mão entram na mesma régua.
+    const arquivos = [...readdirSync(__dirname).filter((a) => a.endsWith('.ts') && !a.endsWith('spec.ts')), '../mister/mister-contas.service.ts', '../mister/mister-avisos-contas.leitura.ts', '../mister/mister-contas-para-voce.ts'];
     const lidos = arquivos.map((a) => lerConsultas(a, readFileSync(join(__dirname, a), 'utf8')));
     expect(lidos.flatMap((l) => l.semAEmpresa)).toEqual([]);
     // A varredura está mesmo achando as consultas: se o jeito de escrever mudar, ela não passa em branco.

@@ -1,9 +1,11 @@
-import { boletoDeTeste } from '../contas-a-pagar/contas-pg.teste-spec';
+import { boletoDeTeste, pixDeTeste } from '../contas-a-pagar/contas-pg.teste-spec';
 import type { ContaComCorte, ContaEsperada, ContaSegurada, ContaVencendo } from '../contas-a-pagar/contas-para-avisar.service';
 import {
-  aContaDe, botoesDoAvisoDasContas, chaveDaEsperada, comOValor, contaPodeIrA, DIAS_PARA_CONTESTAR, ehAvisoDasContas, oQueMudou, perguntaDeNovo, prazoDoGolpe, situacaoDaContaQueNaoChegou,
-  situacaoDaContaSegurada, situacaoDaContaVencendo, situacaoDoCorte, situacaoDoExtrato, situacaoDoFornecedorQueMudou, situacaoDoGolpe, situacaoDoPedidoDeMudanca, TIPOS_DAS_CONTAS, type GolpeAberto,
+  aContaDe, botoesDoAvisoDasContas, chaveDaEsperada, contaPelaConexao, contaPodeIrA, contaSoNaConversa, DIAS_PARA_CONTESTAR, ehAvisoDasContas, ehDeUmaConta, oQueMudou, paraEstaPessoa, perguntaDeNovo,
+  pixDaConta, prazoDoAvisoDaConta, prazoDoGolpe, seNinguemResponderAConta, situacaoDaContaQueNaoChegou, situacaoDaContaSegurada, situacaoDaContaVencendo, situacaoDoCorte, situacaoDoExtrato,
+  situacaoDoFornecedorQueMudou, situacaoDoGolpe, situacaoDoPedidoDeMudanca, TIPOS_DAS_CONTAS, venceEm, type GolpeAberto,
 } from './mister-avisos-contas';
+import { RESPONDA_NA_TELA } from './mister-avisos-notas-compra';
 import { textoDoAviso, tiposNaTela, TIPOS_DE_AVISO, type Situacao } from './mister-avisos.regras';
 import { AVISOS_OBRIGATORIOS } from './mister-travas';
 
@@ -65,6 +67,26 @@ describe('a conta perto de vencer', () => {
     expect(contaPodeIrA(a({ soPresidente: true }), 'gerente')).toBe(false);
     expect(contaPodeIrA(a({ soPresidente: true }), 'presidente')).toBe(true);
   });
+
+  it('o gerente não lê "toque em Já paguei", que ele não tem; a tela não promete a mensagem seguinte', () => {
+    const pix = pixDeTeste('contas@exemplo.com', 'HORTIFRUTI', 138_900);
+    const a = situacaoDaContaVencendo(conta({ pix }), em('2026-12-22'))! as any;
+    const para = (nivel: string, naTela = false) => paraEstaPessoa(tudoDe(a), a, { nivel, veValores: true, naTela });
+    expect(para('presidente')).toBe(tudoDe(a));
+    expect(para('presidente')).toContain('toque em "Já paguei"');
+    expect(para('gerente')).not.toContain('Já paguei');
+    expect(para('gerente')).toContain('Quem diz que já pagou é o presidente');
+    for (const nivel of ['presidente', 'gerente']) {
+      expect(para(nivel)).toContain('o copia e cola vem na próxima mensagem. Pix para: HORTIFRUTI · CIDADE.');
+      expect(para(nivel, true)).toContain('peça o copia e cola ao Mister, na conversa. Pix para: HORTIFRUTI · CIDADE.');
+      expect(para(nivel, true)).not.toContain('próxima mensagem');
+    }
+    // O Pix da mensagem seguinte só existe quando o texto o prometeu; o do boleto de sempre segue o caminho dele.
+    expect(pixDaConta(a)).toBe(pix);
+    expect(pixDaConta(situacaoDaContaVencendo(conta(), em('2026-12-22'))! as any)).toBeNull();
+    expect(pixDaConta({ tipo: 'boleto_vencendo', dados: { pix } })).toBeNull();
+    expect(pixDaConta({ tipo: 'validade_pendente', dados: { pix, contaId: CONTA } })).toBeNull();
+  });
 });
 
 describe('a conta segurada', () => {
@@ -74,7 +96,7 @@ describe('a conta segurada', () => {
   });
 
   it('diz o que é diferente e manda ligar no número do cadastro; só o presidente recebe, com os três botões', () => {
-    const s = situacaoDaContaSegurada(conta());
+    const s = situacaoDaContaSegurada(conta(), em('2026-12-22'));
     expect(s).toMatchObject({ tipo: 'conta_segurada', chave: `conta:${CONTA}`, titulo: 'Conta segurada: Boa Vista · Loja Norte', dados: { marco: 'segurada', versao: VERSAO, soPresidente: true } });
     expect(s.detalhe).toBe(
       'R$ 1.250,00 · vence em 28/12\n\nSegurei e não lancei:\n• Quem recebe é outro CNPJ\n• O banco nunca foi usado\n\nAntes de pagar, ligue para Boa Vista no (21) 0000-0000, o número do seu cadastro, nunca no número da cobrança.',
@@ -85,20 +107,28 @@ describe('a conta segurada', () => {
   });
 
   it('mais de três motivos: os três primeiros e quantos sobram', () => {
-    const s = situacaoDaContaSegurada(conta({ motivos: ['a', 'b', 'c', 'd', 'e'] }));
+    const s = situacaoDaContaSegurada(conta({ motivos: ['a', 'b', 'c', 'd', 'e'] }), em('2026-12-22'));
     expect(s.detalhe).toContain('• a\n• b\n• c\n• E mais 2: veja na conta.');
   });
 
+  it('a que já passou do dia diz "venceu"; sem o valor lido, não há o que liberar', () => {
+    expect([venceEm('2026-12-28', '2026-12-28'), venceEm('2026-12-28', '2026-12-29')]).toEqual(['vence em 28/12', 'venceu em 28/12']);
+    expect(situacaoDaContaSegurada(conta(), em('2026-12-29')).detalhe).toMatch(/^R\$ 1\.250,00 · venceu em 28\/12\n/);
+    const s = situacaoDaContaSegurada(conta({ centavos: null }), em('2026-12-22'));
+    expect(s.detalhe).toMatch(/^vence em 28\/12\n/);
+    expect(titulos(botoesDoAvisoDasContas(s as any, 'presidente'))).toEqual(['Não é dele', 'Ver a conta']);
+  });
+
   it('a de um órgão não tem fornecedor: confirma pelo caminho oficial, e o botão muda', () => {
-    const s = situacaoDaContaSegurada(conta({ quem: 'Vigilância Sanitária', fornecedor: null, telefone: null, centavos: null, vencimento: null, loja: null }));
+    const s = situacaoDaContaSegurada(conta({ quem: 'Vigilância Sanitária', fornecedor: null, telefone: null, vencimento: null, loja: null }), em('2026-12-22'));
     expect(s.titulo).toBe('Conta segurada: Vigilância Sanitária');
-    expect(s.detalhe).toMatch(/^Segurei e não lancei:/);
+    expect(s.detalhe).toMatch(/^R\$ 1\.250,00\n\nSegurei e não lancei:/);
     expect(s.detalhe).toContain('confirme pelo caminho oficial de quem cobra');
     expect(titulos(botoesDoAvisoDasContas(s as any, 'presidente'))).toEqual(['Conferi: é real', 'Não é de verdade', 'Ver a conta']);
   });
 
   it('o gerente pediu para olhar: sai de novo, com o nome dele', () => {
-    const s = situacaoDaContaSegurada(conta({ pediu: { nome: 'Gerson', em: '2026-12-22T12:00:00Z' } }));
+    const s = situacaoDaContaSegurada(conta({ pediu: { nome: 'Gerson', em: '2026-12-22T12:00:00Z' } }), em('2026-12-22'));
     expect(s.detalhe).toMatch(/^Gerson pediu para você olhar\./);
     expect(s.dados!.marco).toBe('pediu:2026-12-22T12:00:00Z');
   });
@@ -134,8 +164,10 @@ describe('o aviso de corte', () => {
     expect(s).toMatchObject({ tipo: 'conta_aviso_de_corte', chave: `corte:${CONTA}`, titulo: 'Aviso de corte da luz · Loja Norte', dados: { marco: 'chegou' } });
     expect(s.detalhe).toBe('Companhia de luz · venceu em 07/12.\n\nO corte pode começar em 04/01. Último dia seguro para pagar: 30/12.');
     expect(tudoDe(s)).not.toContain('R$');
-    expect(comOValor(tudoDe(s), s as any, true)).toContain('Companhia de luz · R$ 1.184,37 · venceu em 07/12.');
-    expect(comOValor(tudoDe(s), s as any, false)).toBe(tudoDe(s));
+    // O gerente que vê valores também o recebe; o que não vê, não.
+    expect(paraEstaPessoa(tudoDe(s), s as any, { nivel: 'presidente', veValores: true })).toContain('Companhia de luz · R$ 1.184,37 · venceu em 07/12.');
+    expect(paraEstaPessoa(tudoDe(s), s as any, { nivel: 'gerente', veValores: true })).toContain('R$ 1.184,37');
+    expect(paraEstaPessoa(tudoDe(s), s as any, { nivel: 'gerente', veValores: false })).toBe(tudoDe(s));
   });
 
   it('volta a sair no último dia seguro, e depois dele diz que passou', () => {
@@ -210,6 +242,60 @@ describe('o pagamento no extrato e o golpe', () => {
   });
 });
 
+describe('em "Para você" e pela conexão por QR Code', () => {
+  const HOJE = '2026-12-22';
+  const deCada = {
+    segurada: situacaoDaContaSegurada({ ...daLoja, id: CONTA, versao: VERSAO, quem: 'Boa Vista', centavos: 1, vencimento: '2026-12-28', motivos: [], fornecedor: null, telefone: null, mandou: { nome: null, perfil: null }, pediu: null }, em(HOJE)),
+    corte: situacaoDoCorte({ ...daLoja, id: CONTA, categoria: 'luz', quem: 'Luz', centavos: 1, vencimento: '2026-12-07', avisoEm: '2026-12-17', aPartirDe: '2027-01-04', ultimoDia: '2026-12-30', naLista: true }, em(HOJE)),
+    naoChegou: situacaoDaContaQueNaoChegou({ ...daLoja, id: MENSAL, nome: 'Luz', empresa: null, ate: 12, esperada: '2026-12-12', dias: 10, soPresidente: false } as ContaEsperada, em(HOJE))!,
+    golpe: situacaoDoGolpe({ tenantId: EMPRESA, unidadeId: LOJA, contaId: CONTA, quem: 'Boa Vista', pixEm: '2026-12-21', passo: 'contou', passoEm: HOJE, comprovanteId: null }, em(HOJE))!,
+    vencendo: situacaoDaContaVencendo({ ...daLoja, id: CONTA, tituloId: TITULO, quem: 'Luz', centavos: 1, vencimento: '2026-12-23', linhaDigitavel: null, pix: null, documentoId: MENSAL, soPresidente: false }, em(HOJE))!,
+  };
+
+  it('o prazo de cada uma, e o que acontece se ninguém responder: nunca "eu pago"', () => {
+    const prazos = Object.fromEntries(Object.entries(deCada).map(([k, s]) => [k, prazoDoAvisoDaConta(s as any)]));
+    expect(prazos).toEqual({ segurada: '2026-12-28', corte: '2026-12-30', naoChegou: null, golpe: '2027-03-11', vencendo: null });
+    const se = (s: Situacao, hoje = HOJE) => seNinguemResponderAConta(s as any, hoje);
+    expect(se(deCada.segurada)).toBe('a conta continua segurada, fora das contas a pagar');
+    expect([se(deCada.corte), se(deCada.corte, '2027-01-04')]).toEqual(['o corte pode começar em 04/01', 'o corte já pode acontecer']);
+    expect(seNinguemResponderAConta({ tipo: 'conta_aviso_de_corte', dados: { aPartirDe: null } }, HOJE)).toBe('o aviso continua aberto até a conta ser paga');
+    expect(se(deCada.naoChegou)).toBe('pergunto de novo em 27/12');
+    expect(se(deCada.golpe)).toBe('o prazo para pedir a devolução acaba em 11/03/2027');
+    expect(se(deCada.vencendo)).toBeNull();
+    // Todo tipo das contas tem a sua resposta: um tipo novo não cai em "continua aberto até se resolver" sem ninguém ver.
+    for (const tipo of TIPOS_DAS_CONTAS) expect([tipo, seNinguemResponderAConta({ tipo, dados: { pixEm: '2026-12-21' } }, HOJE)]).toEqual([tipo, expect.stringMatching(/^\S/)]);
+  });
+
+  it('"Mando a foto" só vale na conversa', () => {
+    const botoes = botoesDoAvisoDasContas(deCada.naoChegou as any, 'gerente');
+    expect(titulos(botoes.filter((b) => !contaSoNaConversa(b.id)))).toEqual(['Débito automático', 'Não vem mais']);
+    for (const s of [deCada.segurada, deCada.corte, deCada.golpe, deCada.vencendo]) expect(botoesDoAvisoDasContas(s as any, 'presidente').some((b) => contaSoNaConversa(b.id))).toBe(false);
+  });
+
+  it('a segurada, o extrato, o golpe e o pedido do fornecedor nunca vão ao gerente, nem sem a marca nos dados', () => {
+    for (const tipo of ['conta_segurada', 'conta_fornecedor_pediu', 'conta_no_extrato', 'conta_golpe_do_pix']) {
+      expect([tipo, contaPodeIrA({ tipo }, 'gerente'), contaPodeIrA({ tipo }, 'presidente')]).toEqual([tipo, false, true]);
+    }
+    // O que não é das contas fica com a régua de sempre.
+    expect(contaPodeIrA({ tipo: 'validade_pendente', dados: { soPresidente: true } }, 'gerente')).toBe(true);
+  });
+
+  it('por QR Code não há botão, e o "1" autorizaria outra coisa: sai sem eles e com o lugar de responder', () => {
+    const pelaConexao = (s: Situacao, nivel = 'presidente', semJanela = true) => contaPelaConexao('Texto.', botoesDoAvisoDasContas(s as any, nivel), semJanela);
+    expect(pelaConexao(deCada.segurada)).toEqual({ texto: `Texto.\n\n${RESPONDA_NA_TELA}`, botoes: [] });
+    // Quem só pode abrir a conta não tem o que responder; quem não tem botão, também não.
+    expect(pelaConexao(deCada.corte, 'gerente')).toEqual({ texto: 'Texto.', botoes: [] });
+    expect(pelaConexao(deCada.vencendo, 'gerente')).toEqual({ texto: 'Texto.', botoes: [] });
+    expect(titulos(pelaConexao(deCada.segurada, 'presidente', false).botoes)).toEqual(['Conferi: é real', 'Não é de verdade', 'Ver a conta']);
+  });
+
+  it('o do vencimento só é "de uma conta" quando leva a conta conferida', () => {
+    for (const s of Object.values(deCada)) expect(ehDeUmaConta(s as any)).toBe(true);
+    expect(ehDeUmaConta({ tipo: 'boleto_vencendo', dados: { documentoId: MENSAL } })).toBe(false);
+    expect(ehDeUmaConta({ tipo: 'validade_pendente', dados: { contaId: CONTA } })).toBe(false);
+  });
+});
+
 describe('o que vale para todos', () => {
   it('cada tipo está na lista dos avisos, só aparece na tela com a conferência ligada, e os dois obrigatórios saem com os avisos em pausa', () => {
     for (const t of TIPOS_DAS_CONTAS) {
@@ -235,15 +321,17 @@ describe('o que vale para todos', () => {
       situacaoDaContaSegurada({
         ...lugar, id: CONTA, versao: VERSAO, quem: nome, centavos: 999_999_999, vencimento: '2026-12-28', motivos: [motivo, motivo, motivo, motivo], fornecedor: nome, telefone: '(21) 00000-0000',
         mandou: { nome: null, perfil: null }, pediu: { nome: 'Maria Aparecida dos Santos Silva', em: '2026-12-22T12:00:00Z' },
-      }),
+      }, em('2026-12-29')),
       situacaoDoCorte({ ...lugar, id: CONTA, categoria: 'internet', quem: nome, centavos: 999_999_999, vencimento: '2026-12-07', avisoEm: '2026-12-17', aPartirDe: '2027-01-04', ultimoDia: '2026-12-20', naLista: false }, em('2026-12-22')),
       situacaoDaContaQueNaoChegou({ ...lugar, id: MENSAL, nome: nome, empresa: null, ate: 31, esperada: '2026-12-12', dias: 10, soPresidente: false } as any, em('2026-12-22'))!,
       situacaoDoExtrato({ ...lugar, id: CONTA, quem: nome, centavos: 999_999_999, linha: { id: LINHA, data: '2026-12-22', descricao: 'x'.repeat(200) } }),
       situacaoDoGolpe({ tenantId: EMPRESA, unidadeId: LOJA, contaId: CONTA, quem: nome, pixEm: '2026-12-21', passo: 'contou', passoEm: '2026-12-22', comprovanteId: null }, em('2026-12-22'))!,
     ];
     for (const s of compridos) {
-      const inteiro = comOValor(tudoDe(s), s as any, true);
-      expect([s.tipo, inteiro.length <= 1024]).toEqual([s.tipo, true]);
+      for (const nivel of ['presidente', 'gerente']) {
+        const inteiro = paraEstaPessoa(tudoDe(s), s as any, { nivel, veValores: true });
+        expect([s.tipo, nivel, inteiro.length <= 1024]).toEqual([s.tipo, nivel, true]);
+      }
       expect(botoesDoAvisoDasContas(s as any, 'presidente').length).toBeLessThanOrEqual(3);
     }
   });

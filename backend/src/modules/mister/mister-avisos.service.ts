@@ -136,7 +136,7 @@ import { PontoService } from '../ponto/ponto.service';
 import { lerRotinaDaLoja } from './mister-rotina-da-loja.leitura';
 import { TIPOS_DE_VENCIMENTO, situacaoDoVencimento, vencimentoPodeIrA } from './mister-avisos-vencimentos';
 import { ContasParaAvisarService } from '../contas-a-pagar/contas-para-avisar.service';
-import { TIPOS_DAS_CONTAS, botoesDoAvisoDasContas, comOValor, contaPelaConexao, contaPodeIrA, ehAvisoDasContas, ehDeUmaConta } from './mister-avisos-contas';
+import { TIPOS_DAS_CONTAS, botoesDoAvisoDasContas, contaPelaConexao, contaPodeIrA, ehAvisoDasContas, ehDeUmaConta, paraEstaPessoa, pixDaConta } from './mister-avisos-contas';
 import { situacoesDasContas } from './mister-avisos-contas.leitura';
 import {
   type AvisoDaNotaVisto,
@@ -530,7 +530,7 @@ export class MisterAvisosService implements OnModuleInit {
     const fim =a.resolvidoEm ? new Date(a.resolvidoEm).getTime() : Date.now();
     const texto =
       a.situacao === 'aberto'
-        ? comOValor(textoDoAviso(a), a, ehAvisoDasContas(a.tipo) && (v!.nivel === 'presidente' || (await this.veValores(a.tenantId, v!.colaboradorId))))
+        ? paraEstaPessoa(textoDoAviso(a), a, { nivel: v!.nivel, veValores: ehAvisoDasContas(a.tipo) && (v!.nivel === 'presidente' || (await this.veValores(a.tenantId, v!.colaboradorId))) })
         : textoDoDesfecho(a, Math.max(1, Math.round((fim - new Date(a.abertoEm).getTime()) / 60_000)));
     // Com o Mister parado, só o obrigatório, e sem nada que ele mesmo faria; os outros continuam em Mister › Para você.
     const parado = !!(await this.travas?.misterParado(a));
@@ -548,8 +548,8 @@ export class MisterAvisosService implements OnModuleInit {
         // H3 (mig 574): a cópia, para a resposta que citar este aviso.
         { tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: v!.colaboradorId ?? null, tipo: 'aviso' },
       );
-      // O Pix impresso no boleto (4b): sozinho na mensagem seguinte, para copiar inteiro.
-      if (a.tipo === 'boleto_vencendo' && botoes.length && a.dados?.pix) await this.numero.enviar(quem.telefone, { texto: String(a.dados.pix) });
+      // O Pix impresso no boleto (4b): sozinho na mensagem seguinte, para copiar inteiro. O da conta conferida (C3), também a quem não tem botão.
+      if (a.tipo === 'boleto_vencendo' && (botoes.length || (a.situacao === 'aberto' && pixDaConta(a))) && a.dados?.pix) await this.numero.enviar(quem.telefone, { texto: String(a.dados.pix) });
       if (a.tipo === 'ponto_do_mes' && botoes.length) await this.mandarPdfDoPonto(a, quem.telefone);
     } catch (e: any) {
       // Achou o aviso; o envio é que falhou. Fica no log com o motivo, e a entrada não diz "não achei".
@@ -2375,7 +2375,7 @@ export class MisterAvisosService implements OnModuleInit {
         // M4c: o texto escrito pelo Mister (ou o fixo, com o motivo) — o mesmo para todos que recebem nesta fase.
         const t: TextoDoWhatsapp = escrever && !parado ? await escrever() : { texto: fixo };
         // O aviso de corte leva o valor só a quem vê valores (C3).
-        const paraEsta = comOValor(t.texto, a, l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, 'ver_financeiro'));
+        const paraEsta = paraEstaPessoa(t.texto, a, { nivel: l.nivel, veValores: l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, 'ver_financeiro') });
         const comProposta = proposta && l.nivel === 'presidente';
         // Parte 2 do ponto oficial: o "Como religar?" só pergunta (a IA responde); pela conexão por QR, sem o botão.
         // O servidor sem sinal: a pausa dos canais, ao abrir ou ao escalar, a quem tem o Delivery no perfil.
@@ -2390,9 +2390,10 @@ export class MisterAvisosService implements OnModuleInit {
           // H3 (mig 574): a cópia, para a resposta que citar este aviso.
           { tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: colaboradorId ?? null, tipo: 'aviso' },
         );
-        // O Pix impresso no boleto (4b): sozinho na mensagem seguinte, para copiar inteiro (a falha dele não desfaz o aviso).
+        // O Pix impresso no boleto (4b): sozinho na mensagem seguinte, para copiar inteiro (a falha dele não desfaz o aviso). O da conta
+        // conferida (C3), também a quem não tem botão.
         const pix = (a.dados as any)?.pix;
-        if (a.tipo === 'boleto_vencendo' && doAviso.length && pix) await this.numero.enviar(l.telefone, { texto: String(pix) }).catch((e: any) => this.logger.warn(`o Pix do aviso ${a.id} não saiu — ${e?.message ?? e}`));
+        if (a.tipo === 'boleto_vencendo' && (doAviso.length || pixDaConta(a)) && pix) await this.numero.enviar(l.telefone, { texto: String(pix) }).catch((e: any) => this.logger.warn(`o Pix do aviso ${a.id} não saiu — ${e?.message ?? e}`));
         if (a.tipo === 'ponto_do_mes' && botoes.length) await this.mandarPdfDoPonto(a as any, l.telefone);
         fora.push({
           destino,

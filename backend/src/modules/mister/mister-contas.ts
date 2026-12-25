@@ -1,3 +1,4 @@
+import { podeAcessar } from '../../auth/permissoes';
 import type { ComprovanteLido } from '../../common/documento-por-foto';
 import { codigosDoTexto, valorNoTexto } from '../contas-a-pagar/codigos-do-texto';
 import type { ContaAgora } from '../contas-a-pagar/conta-agora';
@@ -6,6 +7,7 @@ import type { PessoaDoMister, RespostaDaCobranca } from '../contas-a-pagar/conta
 import { diaBr, NOME_DA_CATEGORIA, type Categoria } from '../contas-a-pagar/contas.regras';
 import { documentoLido } from '../contas-a-pagar/quem-recebe';
 import { BOTOES, diaDaSemana, diaMes, DIAS_PARA_CONTESTAR, prazoDoGolpe, reaisDe } from './mister-avisos-contas';
+import type { EscopoDoMister } from './mister-ferramentas.service';
 import type { Resposta } from './mister.regras';
 
 // AS CONTAS A PAGAR NA CONVERSA DO MISTER (fase C3; protótipo `mockups/regem-contas-a-pagar.html`, "No celular"). Só texto e regra: quem
@@ -28,6 +30,9 @@ export const PROCEDIMENTOS_DAS_CONTAS: readonly string[] = [PROCEDIMENTO_DE_LANC
 export const ehDasContas = (procedimento: unknown): boolean => PROCEDIMENTOS_DAS_CONTAS.includes(String(procedimento));
 /** Quanto tempo a página do PIN espera. */
 export const PRAZO_DO_PIN_MIN = 30;
+
+/** Quem mexe nas contas a pagar: a régua da tela, com o acesso de agora. */
+export const podeNasContas = (e: Pick<EscopoDoMister, 'semLoja' | 'nivel' | 'permissoes'>): boolean => !e.semLoja && (e.nivel === 'presidente' || podeAcessar(e.permissoes, 'financeiro'));
 
 /** O que os documentos do Mister pedem às contas. Sem registro (a conferência desligada), vale a resposta de sempre. */
 export interface ContasDoMister {
@@ -106,6 +111,8 @@ export const TEXTOS_DAS_CONTAS_NA_CONVERSA = {
   perguntaEncerrada: 'Esta pergunta já tinha terminado: não espero mais esta conta neste mês.',
   semPin: 'Falta criar o seu PIN de aprovação, em Mister › Pessoas. Depois, toque de novo.',
   semPinNaConversa: 'Para isto, a pessoa precisa antes criar o PIN de aprovação dela, em Mister › Pessoas.',
+  qualLoja: (lojas: readonly string[]): string => `Cada conta é de uma loja, e a empresa tem mais de uma: pergunte de qual é (${lojas.join(', ')}) e chame de novo com a loja.`,
+  soOPresidenteLanca: 'Aluguel e seguro quem lança é o presidente.',
   falhou: 'Não consegui agora. Nada foi feito.',
   sumiu: 'Não achei mais essa conta.',
   emAndamento: 'Esse mesmo pedido já foi confirmado e está em andamento. O resultado chega aqui.',
@@ -128,6 +135,8 @@ export const TEXTOS_DAS_CONTAS_NA_CONVERSA = {
   foiDesligada: 'a conferência das contas a pagar foi desligada. Nada mudou na conta.',
   pedeOPin: 'isto pede o PIN de aprovação. Nada mudou na conta.',
   semPinAgora: 'falta criar o seu PIN de aprovação, em Mister › Pessoas. Nada mudou na conta.',
+  foiLigada: 'a conferência das contas a pagar foi ligada depois deste pedido. Nada foi feito: me peça de novo.',
+  naoConfirmado: 'não deu agora no Regem. Nada foi confirmado: confira em Financeiro › Contas a pagar.',
 } as const;
 
 /** Depois do PIN certo. `sobreQuemCobra`: o que a tabela diz de quem cobra ("Nunca recebe em dinheiro."). */
@@ -142,6 +151,9 @@ export const FEITO_NAS_CONTAS = {
   deuBaixa: (quem: string, pagoEm: string): string => `A conta de ${quem} está paga, em ${diaMes(pagoEm)}. Se foi engano, desfaça em Financeiro › Contas a pagar.`,
   continuaSegurada: (motivos: readonly string[]): string =>
     `a conta deixou de conferir e ficou segurada${motivos.length ? `: ${motivos.join('; ')}` : ''}. Nada foi lançado.`,
+  /** A conta ditada na conversa que não passou na conferência. */
+  ficouSegurada: (motivos: readonly string[]): string =>
+    `a conta ficou segurada por suspeita${motivos.length ? `: ${motivos.join('; ')}` : ''}. Nada foi lançado: ela está em Financeiro › Contas a pagar, e quem libera é o presidente.`,
 } as const;
 
 // ─────────────────────────────── o comprovante ───────────────────────────────

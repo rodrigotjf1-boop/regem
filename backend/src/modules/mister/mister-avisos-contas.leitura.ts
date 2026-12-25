@@ -38,7 +38,7 @@ export async function situacoesDasContas(
     else for (const x of L) { const s = ver(x); if (s) fora.push(s); }
   };
   somar('boleto_vencendo', lidas.vencendo, (c) => situacaoDaContaVencendo(c, agora));
-  somar('conta_segurada', lidas.seguradas, situacaoDaContaSegurada);
+  somar('conta_segurada', lidas.seguradas, (c) => situacaoDaContaSegurada(c, agora));
   somar('conta_aviso_de_corte', lidas.cortes, (c) => situacaoDoCorte(c, agora));
   somar('conta_no_extrato', lidas.noExtrato, situacaoDoExtrato);
   somar('conta_fornecedor_mudou', lidas.fornecedores, situacaoDoFornecedorQueMudou);

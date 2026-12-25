@@ -120,6 +120,9 @@ import { BOTOES_DO_PAPEL, TEXTOS_DO_VENCIMENTO, ehAcaoDoPapel, type ParametrosDo
 import { MisterVencimentosService } from './mister-vencimentos.service';
 import { TEXTOS_DA_NOTA_NO_MISTER, ehAcaoDaNota, type ParametrosDaNota } from './mister-acoes-notas-compra';
 import { MisterNotasCompraService } from './mister-notas-compra.service';
+import { MisterContasService } from './mister-contas.service';
+import { contasConferidasLigada, RECUSAS_DA_CONTA } from '../../common/contas-conferidas';
+import { NOME_DA_CATEGORIA } from '../contas-a-pagar/contas.regras';
 import { GraphImagemService } from '../graph/graph-imagem.service';
 import { EstoqueService } from '../estoque/estoque.service';
 import { FinanceiroService } from '../financeiro/financeiro.service';
@@ -218,6 +221,8 @@ export class MisterAcoesService implements OnModuleInit {
     @Optional() private readonly papeis?: MisterVencimentosService,
     // Notas de compra, fase N3: responder à SEFAZ (só o presidente, com o PIN) pelo MESMO serviço da tela.
     @Optional() private readonly notas?: MisterNotasCompraService,
+    // Contas a pagar conferidas, fase C3: lançar e dar baixa pela porta que confere quem recebe (só com `CONTAS_CONFERIDAS`).
+    @Optional() private readonly contas?: MisterContasService,
   ) {}
 
   onModuleInit(): void {
@@ -261,6 +266,7 @@ export class MisterAcoesService implements OnModuleInit {
       const parametros = { ...conferidos, ...(fala ? { pedidoDaPessoa: textoAprendido(fala, PEDIDO_MAX) } : {}), resumoDaAcao: textoAprendido(resumo, FEITO_MAX) };
       const p = await this.gravar(e, acao, unidadeId, parametros, alvo);
       if (!p) return recusa('Essa mesma ação já foi autorizada e está em andamento; o resultado chega na conversa.');
+      if (acao === 'pagar_conta' && contasConferidasLigada()) await this.contas?.umaBaixaSo(e, String(conferidos.tituloId), p.id);
       if (def.nivel === 'pin') {
         // A de PIN sai com o link "Abrir no Regem", depois da resposta (o agente chama `enviarLinkDaProposta`), nunca com botões.
         const proposta: PropostaPendente = { id: p.id, procedimento: acao, nivel: 'pin', pergunta: TEXTOS_DAS_ACOES.linkDaAcao(resumo, horaNoFuso(new Date(p.venceEm))), botoes: [] };
@@ -428,7 +434,7 @@ export class MisterAcoesService implements OnModuleInit {
       }
       if (ehDaLoja(c.parametros.acao)) {
         // Versão 9, O5: o cupom pelo código e o fornecedor da conta pelo nome, conferidos antes da pergunta.
-        const r = await this.prepararDaLoja(e, c.parametros as ParametrosDaLoja, e.lojaUnica && !loja.atual ? null : lojas);
+        const r = await this.prepararDaLoja(e, c.parametros as ParametrosDaLoja, e.lojaUnica && !loja.atual ? null : lojas, loja.atual);
         if ('erro' in r) return recusa(r.erro);
         Object.assign(parametros, r.parametros);
         if (r.resumo) resumo = r.resumo;
@@ -716,6 +722,7 @@ export class MisterAcoesService implements OnModuleInit {
     e: EscopoDoMister,
     x: ParametrosDaLoja,
     lojas: string[] | null,
+    atual: string | null,
   ): Promise<{ parametros: Record<string, unknown>; resumo: string; alvo: string; unidadeId?: string | null } | { erro: string }> {
     if (x.acao === 'mudar_produto') {
       const pr = await this.acharProduto(e.tenantId, x.produto, lojas);
@@ -739,6 +746,8 @@ export class MisterAcoesService implements OnModuleInit {
       };
     }
     if (x.acao === 'mudar_fornecedor') {
+      // Contas a pagar conferidas (CB-7): o telefone e o e-mail são por onde se confirma uma cobrança; só mudam na tela, com o PIN.
+      if (contasConferidasLigada() && (x.telefone || x.email)) return { erro: RECUSAS_DA_CONTA.fornecedor.message };
       const f = await this.acharFornecedor(e.tenantId, x.fornecedor);
       if ('erro' in f) return f;
       if (x.nomeNovo && x.nomeNovo.toLowerCase() !== f.nome.toLowerCase()) {
@@ -796,7 +805,19 @@ export class MisterAcoesService implements OnModuleInit {
       fornecedorId = f.id;
       nomeDoFornecedor = f.nome;
     }
-    return { parametros: { fornecedorId, nomeDoFornecedor }, resumo: resumoDaConta(x, nomeDoFornecedor), alvo: `conta:${x.descricao}:${x.valor}:${x.vencimento}` };
+    const alvo = `conta:${x.descricao}:${x.valor}:${x.vencimento}`;
+    if (!contasConferidasLigada()) return { parametros: { fornecedorId, nomeDoFornecedor }, resumo: resumoDaConta(x, nomeDoFornecedor), alvo };
+    // Com a conferência ligada, a loja e a categoria com que a conta entra são as da porta da tela, e o "Vou fazer" as mostra.
+    if (!this.contas) return { erro: TEXTOS_DAS_ACOES.contasForaDoAr };
+    const c = await this.contas.antesDeLancar(e, atual, { descricao: x.descricao, categoria: x.categoria, fornecedorId });
+    if ('erro' in c) return c;
+    const categoria = NOME_DA_CATEGORIA[c.categoria];
+    return {
+      parametros: { fornecedorId, nomeDoFornecedor, categoria, categoriaDaConta: c.categoria, nomeDaLoja: c.loja },
+      resumo: resumoDaConta({ ...x, categoria }, nomeDoFornecedor, c.loja),
+      alvo: `${alvo}:${c.lojaId}`,
+      unidadeId: c.lojaId,
+    };
   }
 
   private async aplicarDaLoja(
@@ -881,6 +902,12 @@ export class MisterAcoesService implements OnModuleInit {
         const [ainda] = linhas(await this.db.execute(sql`select 1 from cupom where id = ${String(x.cupomId)}::uuid and tenant_id = ${p.tenantId}::uuid`));
         return ainda ? { feita: false, texto: 'o cupom continua em PDV · Balcão › Cupons. Confira lá.' } : { feita: true, texto: `Tirei o cupom ${x.codigo}: ele não vale mais.` };
       }
+      if (contasConferidasLigada()) {
+        if (!this.contas) return indisponivel;
+        const r = await this.contas.lancarDitada(e, p, x);
+        if (!r.feita) return r;
+        return { feita: true, texto: r.juntou ? TEXTOS_DAS_ACOES.contaJuntou(x.descricao) : TEXTOS_DAS_ACOES.contaLancada(x.descricao, reaisBr(x.valor)) };
+      }
       if (!this.financeiro) return indisponivel;
       const t: any = await this.financeiro.criar(
         p.tenantId,
@@ -891,7 +918,7 @@ export class MisterAcoesService implements OnModuleInit {
         { origem: 'mister' },
       );
       const [ok] = linhas(await this.db.execute(sql`select status from titulo_financeiro where id = ${t?.id ?? null}::uuid and tenant_id = ${p.tenantId}::uuid`));
-      return ok ? { feita: true, texto: `Lancei a conta "${x.descricao}" de ${reaisBr(x.valor)} em Financeiro › Contas a pagar, em aberto.` } : { feita: false, texto: 'a conta não apareceu em Financeiro › Contas a pagar. Confira lá.' };
+      return ok ? { feita: true, texto: TEXTOS_DAS_ACOES.contaLancada(x.descricao, reaisBr(x.valor)) } : { feita: false, texto: 'a conta não apareceu em Financeiro › Contas a pagar. Confira lá.' };
     } catch (err: any) {
       return { feita: false, texto: TEXTOS_DAS_ACOES.recusado(motivo(err)) };
     } finally {
@@ -2420,9 +2447,18 @@ export class MisterAcoesService implements OnModuleInit {
       return { erro: TEXTOS_DAS_ACOES.contasDemais(lista.join('; ')) };
     }
     const t = achados[0];
-    const valor = Number(t.valor);
+    let valor = Number(t.valor);
+    let hoje = hojeISO();
+    let versao: string | undefined;
+    if (contasConferidasLigada()) {
+      // Com a conferência ligada, a baixa é a da tela: o que falta pagar, o dia da loja e a conta como ela está agora.
+      if (!this.contas) return { erro: TEXTOS_DAS_ACOES.contasForaDoAr };
+      const c = await this.contas.antesDaBaixa(e, atual, t.id);
+      if ('erro' in c) return c;
+      ({ saldo: valor, hoje, versao } = c);
+    }
     if (!(valor > 0)) return { erro: TEXTOS_DAS_ACOES.contaSemValor };
-    if (a.valorPago !== null && Math.round(a.valorPago * 100) !== Math.round(valor * 100)) return { erro: TEXTOS_DAS_ACOES.contaOutroValor(reaisDaAcao(valor)) };
+    if (a.valorPago !== null && Math.round(a.valorPago * 100) !== Math.round(valor * 100)) return { erro: TEXTOS_DAS_ACOES[versao ? 'baixaPeloQueFalta' : 'contaOutroValor'](reaisDaAcao(valor)) };
     return {
       id: t.id,
       unidadeId: t.unidadeId ?? null,
@@ -2433,8 +2469,9 @@ export class MisterAcoesService implements OnModuleInit {
         vencimento: t.vencimento ?? null,
         forma: a.forma,
         // A data fica fixa na proposta: autorizar depois da meia-noite não muda o dia que a pessoa viu.
-        pagoEm: a.pagoEm ?? hojeISO(),
+        pagoEm: a.pagoEm ?? hoje,
         recorrente: !!t.recorrencia && t.recorrencia !== 'nenhuma',
+        ...(versao ? { versao } : {}),
       },
     };
   }
@@ -2446,18 +2483,23 @@ export class MisterAcoesService implements OnModuleInit {
   private async aplicarBaixa(
     p: { id: string; tenantId: string },
     a: { tituloId?: string; baixa?: BaixaDeConta },
-    e: { nivel: string; presa?: string | null },
+    e: EscopoDoMister,
     quem: string,
   ): Promise<{ feita: boolean; texto: string }> {
-    if (!this.financeiro || !a.tituloId || !a.baixa) return { feita: false, texto: 'o financeiro não está disponível agora. Nada foi lançado.' };
+    const conferida = contasConferidasLigada();
+    if (!(conferida ? this.contas : this.financeiro) || !a.tituloId || !a.baixa) return { feita: false, texto: 'o financeiro não está disponível agora. Nada foi lançado.' };
     const b = a.baixa;
+    if (conferida) {
+      const r = await this.contas!.baixaDitada(e, p, { tituloId: a.tituloId, versao: b.versao, pagoEm: b.pagoEm, forma: b.forma });
+      return r.feita ? { feita: true, texto: textoDaBaixaFeita(b, null, 'Desfazer a baixa') } : r;
+    }
     const centavos = Math.round(b.valor * 100);
     const [t] = linhas(await this.db.execute(sql`select status, valor::text as valor from titulo_financeiro where id = ${a.tituloId}::uuid and tenant_id = ${p.tenantId}::uuid`));
     if (!t || t.status !== 'aberto') return { feita: false, texto: TEXTOS_DAS_ACOES.contaNaoAberta };
     if (Math.round(Number(t.valor) * 100) !== centavos) return { feita: false, texto: TEXTOS_DAS_ACOES.contaMudouDeValor(reaisDaAcao(Number(t.valor))) };
     let proxima: string | null = null;
     try {
-      const r: any = await this.financeiro.pagar(p.tenantId, quem, e.nivel, a.tituloId, { data: b.pagoEm, forma: b.forma, valor: b.valor }, e.presa ?? null);
+      const r: any = await this.financeiro!.pagar(p.tenantId, quem, e.nivel, a.tituloId, { data: b.pagoEm, forma: b.forma, valor: b.valor }, e.presa ?? null);
       proxima = r?.proximoVencimento ?? null;
     } catch (err: any) {
       const motivo = String(err?.response?.message ?? err?.message ?? 'o serviço recusou').slice(0, 200).replace(/[.\s]+$/, '');

@@ -13,8 +13,9 @@ export const ehSituacao = (v: unknown): v is SituacaoDoCartao => (SITUACOES as r
 /**
  * 'recado' = a regra ou o lembrete da pessoa que não foi ao WhatsApp porque o Mister estava parado (só para ler).
  * 'plano' = o pedido do próximo plano de conteúdo feito ao Mister (P55, mig 603) — só quem pediu vê (D-PC-102).
+ * 'conta' = a cobrança segurada ou a conferir, sem outro cartão (Contas a pagar, C3) — só com `CONTAS_CONFERIDAS` ligada.
  */
-export type FonteDoCartao = 'aviso' | 'proposta' | 'documento' | 'sugestao' | 'recado' | 'plano';
+export type FonteDoCartao = 'aviso' | 'proposta' | 'documento' | 'sugestao' | 'recado' | 'plano' | 'conta';
 /** 'toque' faz na hora; 'pin' pede o PIN; 'conversa' continua no WhatsApp. */
 export type NivelDoBotao = 'toque' | 'pin' | 'conversa';
 
@@ -200,6 +201,11 @@ export const OBRIGATORIOS_NA_TELA: ReadonlyArray<{ texto: string; aQualquerHora:
 ];
 /** Notas de compra (N3, NS-7): entra na lista só com as notas pela SEFAZ ligadas (`NOTAS_SEFAZ`). */
 export const OBRIGATORIO_DAS_NOTAS: { texto: string; aQualquerHora: boolean } = { texto: 'Chegou o último dia seguro para responder a uma nota de compra', aQualquerHora: false };
+/** Contas a pagar (C3, CB-7 e CB-10): entram na lista só com a conferência ligada (`CONTAS_CONFERIDAS`). */
+export const OBRIGATORIOS_DAS_CONTAS: ReadonlyArray<{ texto: string; aQualquerHora: boolean }> = [
+  { texto: 'Chegou um aviso de corte de luz, água, gás ou internet', aQualquerHora: false },
+  { texto: 'Mudou a conta, o CNPJ ou o Pix em que um fornecedor recebe', aQualquerHora: false },
+];
 
 /** "Neste mês: 6 avisos, 5 já resolvidos." — pura, com o zero dito. */
 export function contaDoMes(total: number, resolvidos: number): string {

@@ -1,8 +1,6 @@
 import { HttpException, Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import { createHash } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
-import { podeAcessar } from '../../auth/permissoes';
 import { contasConferidasLigada } from '../../common/contas-conferidas';
 import { horaNoFuso, hojeISO } from '../../common/data';
 import type { ComprovanteLido } from '../../common/documento-por-foto';
@@ -12,7 +10,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AvisoAoPresidenteService } from '../contas-a-pagar/aviso-ao-presidente.service';
 import { codigosDoTexto, diaNoTexto, valorNoTexto } from '../contas-a-pagar/codigos-do-texto';
 import { ehDeQuemFalou, paraQuemFoi, type ContaDoPagamento } from '../contas-a-pagar/comprovante-da-conta';
-import { contaDaPessoa, exigirAcao, exigirVersao, lerConta, type ContaAgora } from '../contas-a-pagar/conta-agora';
+import { contaDaPessoa, exigirAcao, exigirValor, exigirVersao, lerConta, type ContaAgora } from '../contas-a-pagar/conta-agora';
 import { ContasAPagarService } from '../contas-a-pagar/contas-a-pagar.service';
 import { ContasDeTodoMesService } from '../contas-a-pagar/contas-de-todo-mes.service';
 import { ContasLeituraService } from '../contas-a-pagar/contas-leitura.service';
@@ -20,8 +18,8 @@ import { ESPERANDO_COM_BOTOES } from '../contas-a-pagar/contas-na-conversa';
 import { suspeitasNaTela } from '../contas-a-pagar/contas-na-tela';
 import { ContasParaAvisarService } from '../contas-a-pagar/contas-para-avisar.service';
 import { ContasPeloMisterService, pilhaSemOsDados, semOsDados, type PessoaDoMister, type RespostaDaCobranca } from '../contas-a-pagar/contas-pelo-mister.service';
-import type { Situacao } from '../contas-a-pagar/contas.regras';
-import { exigirPresidente, linhas, listaPg, UUID } from '../contas-a-pagar/contas.comum';
+import { categoriaDe, ehCategoria, soDoPresidente, type Categoria, type Situacao } from '../contas-a-pagar/contas.regras';
+import { exigirPresidente, linhas, listaPg, lojaDaEscrita, UUID } from '../contas-a-pagar/contas.comum';
 import { hojeNaLoja } from '../contas-a-pagar/extrato-das-contas';
 import { PinDasContasService } from '../contas-a-pagar/pin-das-contas.service';
 import { comoEleCobra } from '../contas-a-pagar/quem-cobra.service';
@@ -30,7 +28,7 @@ import { enderecoDoApp } from './link-de-conferencia';
 import { BOTOES, chaveDaEsperada, diaMes, PREFIXO_DAS_CONTAS, prazoDoGolpe, situacaoDoGolpe, type PassoDoGolpe } from './mister-avisos-contas';
 import { diaDoAvisoDaLoja } from './mister-avisos-vencimentos';
 import {
-  CABE_COM_BOTOES, FEITO_NAS_CONTAS, FERRAMENTA_DA_MUDANCA, FERRAMENTA_DE_CONFERIR, MOTIVO_DE_LIBERAR, PRAZO_DO_PIN_MIN, PROCEDIMENTO_DA_BAIXA, PROCEDIMENTO_DE_LANCAR,
+  CABE_COM_BOTOES, FEITO_NAS_CONTAS, FERRAMENTA_DA_MUDANCA, FERRAMENTA_DE_CONFERIR, MOTIVO_DE_LIBERAR, podeNasContas, PRAZO_DO_PIN_MIN, PROCEDIMENTO_DA_BAIXA, PROCEDIMENTO_DE_LANCAR,
   PROCEDIMENTO_DE_LIBERAR, respostaDoComprovante, respostaDoGolpe, resumoDaBaixa, resumoDeLancar, resumoDeLiberar, SIGA_NAS_CONTAS, textoDaCobranca, textoDaMudanca, textoDoLinkDasContas,
   textosDaOrigem, TEXTOS_DAS_CONTAS_NA_CONVERSA as T, TEXTOS_DO_GOLPE as G, type ComprovanteGuardado, type ContasDoMister, type FerramentaDasContas,
 } from './mister-contas';
@@ -63,12 +61,15 @@ const SEM_EFEITO: readonly string[] = ['ver', 'agoranao', 'foto', 'fonte'];
 /** Quantas contas de cada situação a consulta leva à IA. */
 const POR_SITUACAO = 5;
 
+/** "Não deu: …" — o que a pessoa lê depois do PIN quando nada foi feito. */
+type NaoDeu = { feita: false; texto: string };
+const nao = (texto: string): NaoDeu => ({ feita: false, texto });
+
 interface Toque { acao: string; id: string; resto: string | null }
 /** O comprovante guardado, com o endereço da foto (que só o PDF e a baixa usam). */
 interface Comprovante extends ComprovanteGuardado { fotoRef: string | null }
 
 const texto = (v: unknown): string => (v == null ? '' : String(v)).replace(/\s+/g, ' ').trim();
-const podeNasContas = (e: EscopoDoMister): boolean => !e.semLoja && (e.nivel === 'presidente' || podeAcessar(e.permissoes, 'financeiro'));
 
 /** O motivo que o serviço da tela deu (a recusa dele, 4xx); erro de verdade não vira frase. */
 function motivoDaTela(e: unknown): { frase: string; codigo: string | null; detalhes: any } | null {
@@ -234,12 +235,14 @@ export class MisterContasService implements OnModuleInit, ContasDoMister {
       case 'lancar': {
         exigirAcao(c, user, 'lancar');
         exigirVersao(c, resto ?? '');
+        exigirValor(c);
         const resumo = resumoDeLancar(c, { centavos: e.verValores ? c.valorCentavos : null, categoria: c.categoria, foraDoCadastro: c.porque === 'fornecedor_novo' });
         return this.pedirOPin(e, telefone, c, PROCEDIMENTO_DE_LANCAR, resumo, c.valorCentavos, { categoria: c.categoria });
       }
       case 'liguei': {
         exigirAcao(c, user, 'liberar');
         exigirVersao(c, resto ?? '');
+        exigirValor(c);
         const motivo = MOTIVO_DE_LIBERAR[c.fornecedorId ? 'fornecedor' : 'orgao'];
         return this.pedirOPin(e, telefone, c, PROCEDIMENTO_DE_LIBERAR, resumoDeLiberar(c, { centavos: c.valorCentavos, motivos: suspeitasNaTela(c.motivos), motivo }), c.valorCentavos, { motivo });
       }
@@ -315,21 +318,32 @@ export class MisterContasService implements OnModuleInit, ContasDoMister {
   }
 
   /**
-   * A proposta de quem pediu, presa à conta e ao que o "Vou fazer" mostrou (outra versão da conta = outra proposta, V125), e o link da
-   * página do PIN. Quem ainda não criou o PIN de aprovação não recebe link: o do dia a dia não vale para as contas.
+   * A proposta de quem pediu, com o link da página do PIN: uma por conta e por o que fazer. Pedir de novo com a conta mudada troca a que
+   * esperava, e o link dela deixa de valer (V125). Quem ainda não criou o PIN de aprovação não recebe link: o do dia a dia não vale aqui.
    */
   private async pedirOPin(
     e: EscopoDoMister, telefone: string, c: ContaAgora, procedimento: string, resumo: string, valorCentavos: number | null, mais: Record<string, unknown>,
   ): Promise<string | null> {
     if (!(await this.temPin(e))) return T.semPin;
-    const parametros = { resumo, contaId: c.id, versao: c.versao, valorCentavos: e.verValores ? valorCentavos : null, ...mais };
-    const marca = createHash('sha256').update(JSON.stringify(parametros)).digest('hex').slice(0, 32);
-    const avisoId = uuidDeChave('mister:contas:', e.tenantId, ':', e.colaboradorId, ':', procedimento, ':', c.id, ':', marca);
-    const quem = { colaboradorId: e.colaboradorId, nivel: e.nivel, loja: c.lojaId };
-    const prop = await this.propostas.gravarDaConversa(e.tenantId, c.lojaId, avisoId, procedimento, 'pin', { ...quem, ...parametros }, PRAZO_DO_PIN_MIN);
+    const parametros = {
+      colaboradorId: e.colaboradorId, nivel: e.nivel, loja: c.lojaId,
+      resumo, contaId: c.id, tituloId: c.tituloId, versao: c.versao, valorCentavos: e.verValores ? valorCentavos : null, ...mais,
+    };
+    const avisoId = uuidDeChave('mister:contas:', e.tenantId, ':', e.colaboradorId, ':', procedimento, ':', c.tituloId ?? c.id);
+    const prop = await this.propostas.gravarDaConversa(e.tenantId, c.lojaId, avisoId, procedimento, 'pin', parametros, PRAZO_DO_PIN_MIN);
     if (!prop) return T.emAndamento;
+    if (procedimento === PROCEDIMENTO_DA_BAIXA) await this.umaBaixaSo(e, c.tituloId, prop.id);
     await this.propostas.enviarLink(prop.id, e.colaboradorId, telefone, textoDoLinkDasContas(resumo, horaNoFuso(new Date(prop.venceEm))));
     return null;
+  }
+
+  /** Uma baixa à espera por conta: a que a pessoa acabou de pedir, pelo botão ou por escrito, toma o lugar da outra (ERR-1952). */
+  async umaBaixaSo(e: Pick<EscopoDoMister, 'tenantId' | 'colaboradorId'>, tituloId: string | null, esta: string): Promise<void> {
+    if (!tituloId) return;
+    await this.db.execute(sql`
+      update mister_proposta set situacao = 'vencida', concluida_em = clock_timestamp(), resultado = 'substituída por um pedido novo'
+       where tenant_id = ${e.tenantId}::uuid and situacao = 'proposta' and procedimento in ('pagar_conta', ${PROCEDIMENTO_DA_BAIXA}) and id <> ${esta}::uuid
+         and parametros ->> 'tituloId' = ${tituloId} and parametros ->> 'colaboradorId' = ${e.colaboradorId} and parametros ->> 'planoId' is null`);
   }
 
   private async pedirABaixa(e: EscopoDoMister, telefone: string, c: ContaAgora, comprovanteId: string | null): Promise<string | null> {
@@ -348,17 +362,14 @@ export class MisterContasService implements OnModuleInit, ContasDoMister {
    */
   async executar(p: { id: string; tenantId: string; procedimento: string; nivel?: string | null; parametros: any; autorizadaPor: string | null }): Promise<{ feita: boolean; texto: string }> {
     const par = (p.parametros ?? {}) as Record<string, any>;
-    const nao = (motivo: string) => ({ feita: false, texto: motivo });
     if (!p.autorizadaPor || p.autorizadaPor !== String(par.colaboradorId ?? '')) return nao(T.soDeQuemPediu);
     if (!contasConferidasLigada()) return nao(T.foiDesligada);
     if (p.nivel !== 'pin') return nao(T.pedeOPin);
     const e = await this.ferramentas.escopoDaTela(p.tenantId, p.autorizadaPor);
-    if (!e || !podeNasContas(e)) return nao(T.acessoMudou);
-    if (!(await this.temPin(e))) return nao(T.semPinAgora);
-    const user = usuarioDaTela(e);
+    if (!e) return nao(T.acessoMudou);
     const contaId = String(par.contaId ?? '');
     const versao = String(par.versao ?? '');
-    try {
+    return this.depoisDoPin(e, async (user) => {
       if (p.procedimento === PROCEDIMENTO_DE_LANCAR) {
         const r = await this.contas.lancarComOPinConferido(user, e.presa, contaId, { versao, categoria: par.categoria });
         const c = await lerConta(this.db, p.tenantId, contaId);
@@ -373,13 +384,92 @@ export class MisterContasService implements OnModuleInit, ContasDoMister {
       await this.contas.baixaComOPinConferido(user, e.presa, contaId, { versao, chave: `mister-${p.id}`, pagoEm, ...(par.comprovanteRef ? { comprovanteRef: String(par.comprovanteRef) } : {}) });
       const c = await lerConta(this.db, p.tenantId, contaId);
       return { feita: true, texto: FEITO_NAS_CONTAS.deuBaixa(c?.quem ?? 'quem recebe', pagoEm) };
+    });
+  }
+
+  /** O que pede o PIN, com o acesso de agora. A recusa da tela é dita como ela é; um erro de verdade não afirma o que ficou. */
+  private async depoisDoPin<R>(e: EscopoDoMister, fazer: (user: AuthUser) => Promise<R>): Promise<R | NaoDeu> {
+    try {
+      if (!contasConferidasLigada()) return nao(T.foiDesligada);
+      if (!podeNasContas(e)) return nao(T.acessoMudou);
+      if (!(await this.temPin(e))) return nao(T.semPinAgora);
+      return await fazer(usuarioDaTela(e));
     } catch (err) {
       const motivo = motivoDaTela(err);
-      if (!motivo) throw err; // a proposta fecha como "não deu", com o log de quem chamou
+      if (!motivo) {
+        this.logger.error(`o que pedia o PIN falhou: ${semOsDados(err)}`, pilhaSemOsDados(err));
+        return nao(T.naoConfirmado);
+      }
       if (motivo.codigo === 'CONTA_SEGURADA') return nao(FEITO_NAS_CONTAS.continuaSegurada(Array.isArray(motivo.detalhes?.motivos) ? motivo.detalhes.motivos.map(String) : []));
       const frase = motivo.codigo === 'CONTA_MUDOU' ? T.mudou : motivo.frase;
       return nao(`${frase.charAt(0).toLowerCase()}${frase.slice(1)}`);
     }
+  }
+
+  // ── `propor_acao`: lançar uma conta ditada e dar baixa, pela porta da tela ──────────────────────
+
+  /** A recusa da tela antes da pergunta vira a frase que volta à IA. */
+  private async antesDoPin<R>(e: EscopoDoMister, ver: (user: AuthUser) => Promise<R | { erro: string }>): Promise<R | { erro: string }> {
+    try {
+      if (!podeNasContas(e)) return { erro: T.semAcesso };
+      return (await this.temPin(e)) ? await ver(usuarioDaTela(e)) : { erro: T.semPinNaConversa };
+    } catch (err) {
+      const motivo = motivoDaTela(err);
+      if (!motivo) this.logger.error(`a conferência antes do PIN falhou: ${semOsDados(err)}`, pilhaSemOsDados(err));
+      return { erro: !motivo ? T.falhou : motivo.codigo === 'CONTA_MUDOU' ? T.mudou : motivo.frase };
+    }
+  }
+
+  /** `lancar_conta`: a loja e a categoria com que a conta entra, para o "Vou fazer" mostrar o que vai ser gravado. */
+  antesDeLancar(
+    e: EscopoDoMister, loja: string | null, x: { descricao: string; categoria: string | null; fornecedorId: string | null },
+  ): Promise<{ lojaId: string; loja: string | null; categoria: Categoria } | { erro: string }> {
+    return this.antesDoPin(e, async (user) => {
+      const escolhida = e.presa ?? loja;
+      if (!escolhida && e.lojas.length > 1) return { erro: T.qualLoja(e.lojas.map((l) => l.nome)) };
+      const daConta = await lojaDaEscrita(this.db, user, escolhida, null);
+      const [dita, daDescricao] = [categoriaDe(x.categoria), categoriaDe(x.descricao)];
+      // O papel de aluguel ou de seguro é do presidente, qualquer que seja a categoria que a pessoa disse.
+      if (e.nivel !== 'presidente' && (soDoPresidente(dita) || soDoPresidente(daDescricao))) return { erro: T.soOPresidenteLanca };
+      const categoria = dita !== 'outra' ? dita : daDescricao !== 'outra' ? daDescricao : x.fornecedorId ? 'fornecedor' : 'outra';
+      return { lojaId: daConta.id, loja: e.lojas.length > 1 ? daConta.nome : null, categoria };
+    });
+  }
+
+  /** Depois do PIN certo: a mesma porta de "Lançar à mão". */
+  async lancarDitada(
+    e: EscopoDoMister, p: { id: string; unidadeId: string | null }, x: { descricao: string; valor: number; vencimento: string; fornecedorId?: string | null; categoriaDaConta?: unknown },
+  ): Promise<{ feita: true; juntou: boolean } | NaoDeu> {
+    if (!p.unidadeId || !ehCategoria(x.categoriaDaConta)) return nao(T.foiLigada);
+    const conta = {
+      chave: `mister-${p.id}`, descricao: x.descricao, valor: x.valor, vencimento: x.vencimento, categoria: x.categoriaDaConta, lojaId: p.unidadeId,
+      ...(x.fornecedorId ? { fornecedorId: x.fornecedorId } : {}),
+    };
+    return this.depoisDoPin(e, async (user) => {
+      const r = await this.contas.lancarAMaoComOPinConferido(user, e.presa, conta);
+      return r.situacao === 'segurada' ? nao(FEITO_NAS_CONTAS.ficouSegurada(r.motivos ?? [])) : { feita: true, juntou: !!r.juntou };
+    });
+  }
+
+  /** `pagar_conta`: a conta como a tela a mostra agora, com o que falta pagar. */
+  antesDaBaixa(e: EscopoDoMister, loja: string | null, tituloId: string): Promise<{ versao: string; saldo: number; hoje: string } | { erro: string }> {
+    return this.antesDoPin(e, async (user) => {
+      const c = await contaDaPessoa(this.db, user, e.presa ?? loja, tituloId);
+      exigirAcao(c, user, 'baixa_com_pin');
+      return { versao: c.versao, saldo: (c.saldoCentavos ?? c.valorCentavos ?? 0) / 100, hoje: await hojeNaLoja(this.db, e.tenantId, c.lojaId) };
+    });
+  }
+
+  /** Depois do PIN certo: a baixa da tela, com a forma que a pessoa disse. Se a conta mudou, nada é gravado. */
+  async baixaDitada(
+    e: EscopoDoMister, p: { id: string }, b: { tituloId: string; versao?: string; pagoEm: string; forma: 'dinheiro' | 'pix' | 'cartao' | 'transferencia' },
+  ): Promise<{ feita: true } | NaoDeu> {
+    const { tituloId, versao, pagoEm, forma } = b;
+    if (!versao) return nao(T.foiLigada);
+    return this.depoisDoPin(e, async (user) => {
+      await this.contas.baixaComOPinConferido(user, e.presa, tituloId, { versao, chave: `mister-${p.id}`, pagoEm }, forma);
+      return { feita: true };
+    });
   }
 
   /** O que a tabela da DMS diz que quem cobra nunca faz ("Nunca recebe em dinheiro."). */

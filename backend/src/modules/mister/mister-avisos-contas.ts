@@ -1,6 +1,6 @@
 import { dataNoFusoDaLoja, horaNoFuso, somarDias } from '../../common/data';
 import { recebedorDoPix } from '../../common/documento-por-foto';
-import { diasEntre } from '../../common/regras-escala';
+import { diasEntre, ehDia } from '../../common/regras-escala';
 import { categoriaDe } from '../contas-a-pagar/contas.regras';
 import type { ContaComCorte, ContaEsperada, ContaNoExtrato, ContaSegurada, ContaVencendo, FornecedorQueMudou } from '../contas-a-pagar/contas-para-avisar.service';
 import { doServico } from '../contas-a-pagar/corte-de-consumo';
@@ -34,6 +34,8 @@ const semana = (iso: string): number => new Date(`${iso}T12:00:00Z`).getUTCDay()
 export const diaDaSemana = (iso: string): string => `${SEMANA[semana(iso)]}, ${diaMes(iso)}`;
 /** "na segunda, 28/12", "no sábado, 26/12" */
 export const noDia = (iso: string): string => `${[0, 6].includes(semana(iso)) ? 'no' : 'na'} ${diaDaSemana(iso)}`;
+/** "vence em 28/12", "venceu em 07/12" */
+export const venceEm = (vencimento: string, hoje: string): string => `${vencimento < hoje ? 'venceu' : 'vence'} em ${diaMes(vencimento)}`;
 const naLoja = (loja: string | null | undefined): string => (loja ? ` · ${loja}` : '');
 const juntar = (partes: (string | null | undefined | false)[], com: string): string => partes.filter((p): p is string => !!p).join(com);
 
@@ -42,6 +44,9 @@ const juntar = (partes: (string | null | undefined | false)[], com: string): str
 /** De 3 dias antes a 30 dias depois do vencimento (a antecedência de cada empresa é conferida na volta, com a regra dela). */
 const ANTES_DE_VENCER = 3;
 const DEPOIS_DE_VENCER = 30;
+/** Pelo WhatsApp o Pix sai sozinho na mensagem seguinte, para copiar inteiro. */
+const PIX_NA_MENSAGEM = 'Esta conta tem Pix: o copia e cola vem na próxima mensagem.';
+const PIX_NA_CONVERSA = 'Esta conta tem Pix: peça o copia e cola ao Mister, na conversa.';
 
 /**
  * Toda conta lançada, no mesmo aviso do boleto de sempre (a mesma chave: o que já está aberto continua). Lembra um dia antes, no dia e
@@ -53,6 +58,12 @@ export function situacaoDaContaVencendo(c: ContaVencendo, agora: Date): Situacao
   const dia = diaMes(c.vencimento);
   const quando = dias > 1 ? `vence em ${dias} dias (${dia})` : dias === 1 ? `vence amanhã (${dia})` : dias === 0 ? `vence hoje (${dia})` : `venceu em ${dia} e não foi marcada como paga`;
   const paraOPix = c.pix ? recebedorDoPix(c.pix) : null;
+  const detalhe = (depoisDePagar: string) => juntar([
+    c.linhaDigitavel && `Linha digitável: ${c.linhaDigitavel}`,
+    c.pix && `${PIX_NA_MENSAGEM}${paraOPix ? ` Pix para: ${paraOPix}.` : ''}`,
+    !c.linhaDigitavel && !c.pix && 'Não tenho o código para pagar: ele está no papel ou no site da empresa.',
+    depoisDePagar,
+  ], '\n\n');
   return {
     tenantId: c.tenantId,
     unidadeId: c.lojaId,
@@ -60,15 +71,12 @@ export function situacaoDaContaVencendo(c: ContaVencendo, agora: Date): Situacao
     chave: `boleto:${c.tituloId}`,
     // Este aviso só vai a quem vê valores (`PERMISSAO_DO_AVISO`), como sempre foi.
     titulo: `Conta ${quando} · ${c.quem} · ${reaisDe(c.centavos)}`,
-    detalhe: juntar([
-      c.linhaDigitavel && `Linha digitável: ${c.linhaDigitavel}`,
-      c.pix && `Esta conta tem Pix: o copia e cola vem na próxima mensagem.${paraOPix ? ` Pix para: ${paraOPix}.` : ''}`,
-      !c.linhaDigitavel && !c.pix && 'Não tenho o código para pagar: ele está no papel ou no site da empresa.',
-      'Depois de pagar no banco, toque em "Já paguei": eu paro de avisar e procuro o pagamento no extrato.',
-    ], '\n\n'),
+    detalhe: detalhe('Depois de pagar no banco, toque em "Já paguei": eu paro de avisar e procuro o pagamento no extrato.'),
     dados: {
       marco: dias > 1 ? 'antes' : dias === 1 ? 'vespera' : dias === 0 ? 'dia' : 'vencido',
       contaId: c.id, tituloId: c.tituloId, vencimento: c.vencimento, dias, soPresidente: c.soPresidente,
+      // O botão "Já paguei" é só do presidente.
+      detalheDoGerente: detalhe('Quem diz que já pagou é o presidente: aí eu paro de avisar e procuro o pagamento no extrato.'),
       ...(c.documentoId ? { documentoId: c.documentoId } : {}),
       ...(c.pix ? { pix: c.pix } : {}),
     },
@@ -81,8 +89,8 @@ export function situacaoDaContaVencendo(c: ContaVencendo, agora: Date): Situacao
 const MOTIVOS_NA_MENSAGEM = 3;
 
 /** Na hora, só ao presidente (CB-3). Se o gerente pede que ele olhe, sai de novo, com o nome de quem pediu. */
-export function situacaoDaContaSegurada(c: ContaSegurada): Situacao {
-  const quando = c.vencimento ? `vence em ${diaMes(c.vencimento)}` : null;
+export function situacaoDaContaSegurada(c: ContaSegurada, agora: Date): Situacao {
+  const quando = c.vencimento ? venceEm(c.vencimento, dataNoFusoDaLoja(agora, c.fuso)) : null;
   const sobram = c.motivos.length - MOTIVOS_NA_MENSAGEM;
   const motivos = [...c.motivos.slice(0, MOTIVOS_NA_MENSAGEM), ...(sobram > 0 ? [`E mais ${sobram}: veja na conta.`] : [])];
   const ligue = c.fornecedor
@@ -100,7 +108,10 @@ export function situacaoDaContaSegurada(c: ContaSegurada): Situacao {
       `Segurei e não lancei${motivos.length ? `:\n${motivos.map((m) => `• ${m}`).join('\n')}` : '.'}`,
       ligue,
     ], '\n\n'),
-    dados: { marco: c.pediu ? `pediu:${c.pediu.em}` : 'segurada', contaId: c.id, versao: c.versao, doFornecedor: !!c.fornecedor, soPresidente: true },
+    dados: {
+      marco: c.pediu ? `pediu:${c.pediu.em}` : 'segurada', contaId: c.id, versao: c.versao, vencimento: c.vencimento, doFornecedor: !!c.fornecedor, soPresidente: true,
+      ...(c.centavos ? {} : { semValor: true }),
+    },
   };
 }
 
@@ -125,7 +136,7 @@ export const corteDe = (categoria: string): string => `Aviso de corte${doServico
 export function situacaoDoCorte(c: ContaComCorte, agora: Date): Situacao {
   const dia = diaDoAvisoDaLoja(agora, c.fuso);
   const chegouODia = !!c.ultimoDia && c.ultimoDia <= dia;
-  const conta = (comValor: boolean) => juntar([c.quem, comValor && c.centavos != null && reaisDe(c.centavos), c.vencimento && `${c.vencimento < dia ? 'venceu' : 'vence'} em ${diaMes(c.vencimento)}`], ' · ');
+  const conta = (comValor: boolean) => juntar([c.quem, comValor && c.centavos != null && reaisDe(c.centavos), c.vencimento && venceEm(c.vencimento, dia)], ' · ');
   const quando = c.aPartirDe
     ? juntar([`O corte pode começar em ${diaMes(c.aPartirDe)}.`, c.ultimoDia && (chegouODia && c.ultimoDia < dia ? `O último dia seguro para pagar era ${diaMes(c.ultimoDia)}.` : `Último dia seguro para pagar: ${diaMes(c.ultimoDia)}.`)], ' ')
     : 'O papel não diz o dia do corte. Confirme com a empresa e pague quanto antes.';
@@ -247,20 +258,59 @@ export function situacaoDoGolpe(g: GolpeAberto, agora: Date): Situacao | null {
 
 // ─────────────────────────────── quem recebe e os botões ───────────────────────────────
 
+const SO_DO_PRESIDENTE: readonly string[] = ['conta_segurada', 'conta_fornecedor_pediu', 'conta_no_extrato', 'conta_golpe_do_pix'];
+
 /** Este aviso pode ir a esta pessoa? A mesma régua na entrega, no toque e no "Para você". */
 export function contaPodeIrA(a: { tipo: string; dados?: unknown }, nivel: string | null | undefined): boolean {
   if (nivel === 'presidente' || (a.tipo !== 'boleto_vencendo' && !ehAvisoDasContas(a.tipo))) return true;
-  return (a.dados as any)?.soPresidente !== true;
+  return !SO_DO_PRESIDENTE.includes(a.tipo) && (a.dados as any)?.soPresidente !== true;
 }
 
-/** O texto para quem vê valores: o mesmo, com o valor da conta. */
-export function comOValor(texto: string, a: { detalhe?: string | null; dados?: unknown }, veValores: boolean): string {
-  const com = (a.dados as any)?.detalheComValor;
-  return veValores && a.detalhe && typeof com === 'string' ? texto.split(a.detalhe).join(com) : texto;
+/**
+ * O texto do aviso para esta pessoa: com o valor da conta para quem o vê, e sem o botão que só o presidente tem. Na tela não há mensagem
+ * seguinte: o Pix se pede na conversa.
+ */
+export function paraEstaPessoa(texto: string, a: { detalhe?: string | null; dados?: unknown }, p: { nivel: string | null | undefined; veValores: boolean; naTela?: boolean }): string {
+  const d = (a.dados ?? {}) as { detalheComValor?: unknown; detalheDoGerente?: unknown };
+  const outro = p.nivel !== 'presidente' && typeof d.detalheDoGerente === 'string' ? d.detalheDoGerente : p.veValores && typeof d.detalheComValor === 'string' ? d.detalheComValor : null;
+  const dito = outro && a.detalhe ? texto.split(a.detalhe).join(outro) : texto;
+  return p.naTela ? dito.split(PIX_NA_MENSAGEM).join(PIX_NA_CONVERSA) : dito;
+}
+
+/** Até quando faz diferença responder. */
+export function prazoDoAvisoDaConta(a: { tipo: string; dados?: any }): string | null {
+  const d = a.dados ?? {};
+  const dia = a.tipo === 'conta_segurada' ? d.vencimento : a.tipo === 'conta_aviso_de_corte' ? d.ultimoDia : a.tipo === 'conta_golpe_do_pix' && ehDia(d.pixEm) ? prazoDoGolpe(d.pixEm) : null;
+  return ehDia(dia) ? dia : null;
+}
+
+/** O que acontece se ninguém responder, no "Para você". `null` = o aviso não é de uma conta. */
+export function seNinguemResponderAConta(a: { tipo: string; dados?: any }, hoje: string): string | null {
+  const d = a.dados ?? {};
+  switch (a.tipo) {
+    case 'conta_segurada': return 'a conta continua segurada, fora das contas a pagar';
+    case 'conta_aviso_de_corte':
+      if (!ehDia(d.aPartirDe)) return 'o aviso continua aberto até a conta ser paga';
+      return d.aPartirDe > hoje ? `o corte pode começar em ${diaMes(d.aPartirDe)}` : 'o corte já pode acontecer';
+    case 'conta_fornecedor_pediu': return 'nada muda no cadastro do fornecedor';
+    case 'conta_fornecedor_mudou': return 'a mudança continua valendo';
+    case 'conta_nao_chegou': return ehDia(d.esperada) ? `pergunto de novo em ${diaMes(perguntaDeNovo(d.esperada, hoje))}` : 'pergunto de novo daqui a alguns dias';
+    case 'conta_no_extrato': return 'a conta continua esperando o comprovante';
+    case 'conta_golpe_do_pix': {
+      const prazo = ehDia(d.pixEm) ? prazoDoGolpe(d.pixEm) : null;
+      return prazo ? `o prazo para pedir a devolução acaba em ${diaMes(prazo)}/${prazo.slice(0, 4)}` : null;
+    }
+    default: return null;
+  }
 }
 
 /** O aviso é de uma conta daqui? O do vencimento é o de sempre, e só o da conta conferida leva a conta. */
 export const ehDeUmaConta = (a: { tipo: string; dados?: unknown }): boolean => ehAvisoDasContas(a.tipo) || (a.tipo === 'boleto_vencendo' && !!(a.dados as any)?.contaId);
+/** O Pix da mensagem seguinte: vai a todos que recebem o aviso da conta, com botão ou sem (o gerente, a conexão por QR Code). */
+export function pixDaConta(a: { tipo: string; dados?: unknown }): string | null {
+  const pix = ehDeUmaConta(a) ? (a.dados as any)?.pix : null;
+  return typeof pix === 'string' && pix ? pix : null;
+}
 
 /**
  * Pela conexão por QR Code não há botão, e um "1" respondido autoriza a última proposta da pessoa, que é outra coisa: o aviso sai sem os
@@ -272,7 +322,10 @@ export function contaPelaConexao<B extends { id: string }>(texto: string, botoes
   return { texto: pedeResposta ? `${texto}\n\n${RESPONDA_NA_TELA}` : texto, botoes: [] };
 }
 
-const botao =(acao: string, titulo: string, ...partes: (string | null | undefined)[]): Botao => ({ id: `${PREFIXO_DAS_CONTAS}${[acao, ...partes.filter((p) => p)].join(':')}`, titulo });
+/** "Mando a foto" só vale na conversa: na tela não há por onde mandar uma. */
+export const contaSoNaConversa = (botaoId: string): boolean => botaoId.startsWith(`${PREFIXO_DAS_CONTAS}foto:`);
+
+const botao = (acao: string, titulo: string, ...partes: (string | null | undefined)[]): Botao => ({ id: `${PREFIXO_DAS_CONTAS}${[acao, ...partes.filter((p) => p)].join(':')}`, titulo });
 
 export const BOTOES = {
   verAConta: (contaId: string) => botao('ver', 'Ver a conta', contaId),
@@ -312,8 +365,14 @@ export function botoesDoAvisoDasContas(a: { tipo: string; dados?: any }, nivel: 
       return [BOTOES.jaPaguei(contaId), texto(d.documentoId) ? { id: `doc:pdf:${d.documentoId}`, titulo: 'Ver o PDF' } : BOTOES.verAConta(contaId)];
     case 'conta_segurada': {
       const versao = texto(d.versao);
+      const doFornecedor = d.doFornecedor === true;
       if (!presidente || !contaId) return [];
-      return versao ? [BOTOES.liguei(contaId, versao, d.doFornecedor === true), BOTOES.naoEDele(contaId, versao, d.doFornecedor === true), BOTOES.verAConta(contaId)] : [BOTOES.verAConta(contaId)];
+      // Sem o valor não há o que liberar: a conta se lança à mão, com o papel.
+      return [
+        ...(versao && d.semValor !== true ? [BOTOES.liguei(contaId, versao, doFornecedor)] : []),
+        ...(versao ? [BOTOES.naoEDele(contaId, versao, doFornecedor)] : []),
+        BOTOES.verAConta(contaId),
+      ];
     }
     case 'conta_aviso_de_corte':
       if (!contaId) return [];

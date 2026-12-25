@@ -8,7 +8,7 @@ import { uuidDeChave } from '../../common/id-deterministico';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { paraCentavos } from '../../util/dinheiro';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
-import { contaDaPessoa, exigirAcao, exigirVersao, lerConta, procurarConta, type ContaAgora } from './conta-agora';
+import { contaDaPessoa, exigirAcao, exigirValor, exigirVersao, lerConta, procurarConta, type ContaAgora } from './conta-agora';
 import {
   anotar, conflito, cortar, ehPresidente, exigirLigada, exigirPresidente, fotoDaEmpresa, inteiro, linhas, lojaDaEscrita, naoAchei, proibido, quemFaz, recusar,
   telefoneDoCadastro, TEXTOS_DAS_CONTAS, veValores, type Executor,
@@ -18,7 +18,7 @@ import {
   AbrirFotoDto, BaixaComPinDto, BaixaPeloExtratoDto, ContaAMaoDto, DescartarContaDto, LancarAMaoDto, LancarContaDto, LiberarContaDto, VersaoDto,
 } from './dto/contas-a-pagar.dto';
 import { hojeNaLoja, janelaDaConta, procurarNoExtrato } from './extrato-das-contas';
-import { cobrancaDe, GravacaoDasContas } from './gravacao-das-contas.service';
+import { cobrancaDe, GravacaoDasContas, type Baixa } from './gravacao-das-contas.service';
 import { PinDasContasService, type AlvoDoPin } from './pin-das-contas.service';
 import { textoDoMotivo } from './quem-recebe';
 import { QuemRecebeService, type Cobranca, type Conferida } from './quem-recebe.service';
@@ -213,7 +213,7 @@ export class ContasAPagarService {
     const pode = (a: ContaAgora) => { exigirAcao(a, user, 'lancar'); exigirVersao(a, d.versao); };
     pode(c);
     this.exigirCategoria(user, d.categoria);
-    if (!c.valorCentavos) recusar('Falta o valor desta conta. Descarte e lance à mão, com o valor do papel.', 'SEM_VALOR');
+    exigirValor(c);
     if (d.cadastrarFornecedor && !podeCadastrar(c)) recusar('Não há o nome de quem recebe para cadastrar. Cadastre em Cadastros › Fornecedores.', 'SEM_NOME_PARA_CADASTRAR');
     if (d.cadastrarFornecedor && !cadastraFornecedor(user)) throw proibido('Cadastrar fornecedor pede a permissão de cadastros.', 'SEM_CADASTROS');
     await conferirOPin(`conta:${c.id}`, ['presidente', 'gerente'], c.lojaId);
@@ -265,7 +265,7 @@ export class ContasAPagarService {
     if (jaLiberei(c)) return this.saida(tenantId, c.id, { repetido: true });
     const pode = (a: ContaAgora) => { exigirAcao(a, user, 'liberar'); exigirVersao(a, d.versao); };
     pode(c);
-    if (!c.valorCentavos) recusar('Falta o valor desta conta. Descarte e lance à mão, com o valor do papel.', 'SEM_VALOR');
+    exigirValor(c);
     await conferirOPin(`conta:${c.id}`, ['presidente'], c.lojaId);
     const mais = await this.gravacao.emTransacao(async (tx, depois): Promise<Partial<Saida>> => {
       const agora = await this.gravacao.travar(tx, tenantId, c);
@@ -377,12 +377,13 @@ export class ContasAPagarService {
     const d = lerPelaPorta(BaixaComPinDto, corpo);
     return this.baixaCom(user, unidade, id, d, this.digitado(user, d.pin));
   }
-  async baixaComOPinConferido(user: AuthUser, unidade: string | null, id: string, d: SemPin<BaixaComPinDto>): Promise<Saida> {
+  /** `forma`: a que a pessoa disse na conversa. O diálogo da tela não pergunta. */
+  async baixaComOPinConferido(user: AuthUser, unidade: string | null, id: string, d: SemPin<BaixaComPinDto>, forma?: Baixa['forma']): Promise<Saida> {
     exigirLigada();
     exigirPresidente(user);
-    return this.baixaCom(user, unidade, id, d, JA_CONFERIDO);
+    return this.baixaCom(user, unidade, id, d, JA_CONFERIDO, forma);
   }
-  private async baixaCom(user: AuthUser, unidade: string | null, id: string, d: SemPin<BaixaComPinDto>, conferirOPin: PassoDoPin): Promise<Saida> {
+  private async baixaCom(user: AuthUser, unidade: string | null, id: string, d: SemPin<BaixaComPinDto>, conferirOPin: PassoDoPin, forma?: Baixa['forma']): Promise<Saida> {
     const { tenantId } = user;
     const c = await contaDaPessoa(this.db, user, unidade, id);
     const comprovanteRef = d.comprovanteRef ?? null;
@@ -402,7 +403,7 @@ export class ContasAPagarService {
     if (d.pagoEm > (await hojeNaLoja(this.db, tenantId, c.lojaId))) recusar('O dia do pagamento não pode ser depois de hoje.', 'DIA_NO_FUTURO');
     fotoDaEmpresa(comprovanteRef, tenantId);
     await conferirOPin(`conta:${c.id}`, ['presidente'], c.lojaId);
-    const r = await this.gravacao.darBaixa(quemFaz(user), c, { chave: d.chave, valorCentavos: c.saldoCentavos, pagoEm: d.pagoEm, prova: 'pin', comprovanteRef, podeAgora: (a) => { pode(a); mesmoSaldo(c, a); } });
+    const r = await this.gravacao.darBaixa(quemFaz(user), c, { chave: d.chave, valorCentavos: c.saldoCentavos, pagoEm: d.pagoEm, forma, prova: 'pin', comprovanteRef, podeAgora: (a) => { pode(a); mesmoSaldo(c, a); } });
     return this.saida(tenantId, c.tituloId as string, r.repetido ? { repetido: true } : {});
   }
 

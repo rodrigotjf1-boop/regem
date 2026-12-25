@@ -1,5 +1,5 @@
 import { ACOES, conferirAcao, ehDaLoja, sigaDaAcao, TEXTOS_DAS_ACOES } from './mister-acoes';
-import { apresentacaoDaConta, apresentacaoDoCupom, conferirAcaoDaLoja, descontoDoCupom, resumoDaFolga, resumoDaTroca, resumoDoFornecedor, resumoDoProduto } from './mister-acoes-loja';
+import { apresentacaoDaConta, apresentacaoDoCupom, conferirAcaoDaLoja, descontoDoCupom, resumoDaConta, resumoDaFolga, resumoDaTroca, resumoDoFornecedor, resumoDoProduto } from './mister-acoes-loja';
 import { instanteDeSaoPaulo } from '../../common/pedido-agendado';
 
 // Versão 9, O5: o cupom e a conta a pagar pela conversa. Puro; o banco e o serviço da tela em `mister-pg.teste-spec.ts`.
@@ -95,6 +95,15 @@ describe('Mister · O5 — a conferência da conta a pagar', () => {
   it('a página do PIN mostra o valor em destaque e diz que nada é pago', () => {
     const a = apresentacaoDaConta({ acao: 'lancar_conta', descricao: 'Gás', valor: 90, vencimento: '2026-12-10', fornecedor: 'Ultragaz', categoria: null, nomeDoFornecedor: 'Ultragaz Ltda' });
     expect(a).toEqual({ titulo: 'Lançar a conta "Gás"', itens: ['Vence em 10/12/2026', 'Fornecedor: Ultragaz Ltda'], detalhe: 'Ela fica em aberto em Financeiro › Contas a pagar. Nada é pago.', valor: 90, botao: 'Lançar a conta' });
+  });
+
+  it('com mais de uma loja (contas conferidas), o resumo e a página dizem em qual ela entra; sem ela, o texto de sempre', () => {
+    const p = { acao: 'lancar_conta' as const, descricao: 'Gás', valor: 90, vencimento: '2026-12-10', fornecedor: null, categoria: 'gas' };
+    expect(resumoDaConta(p, 'Ultragaz', 'Loja Centro')).toBe('Lançar a conta a pagar "Gás" (Loja Centro) de R$ 90,00, vencendo em 10/12/2026, do fornecedor Ultragaz, na categoria gas. Ela fica em aberto em Financeiro › Contas a pagar.');
+    expect(resumoDaConta(p, 'Ultragaz', null)).toBe(resumoDaConta(p, 'Ultragaz'));
+    expect(resumoDaConta(p, 'Ultragaz')).not.toContain('Loja');
+    expect(apresentacaoDaConta({ ...p, nomeDaLoja: 'Loja Centro' }).itens).toEqual(['Vence em 10/12/2026', 'Loja: Loja Centro', 'Categoria: gas']);
+    expect(apresentacaoDaConta({ ...p, nomeDaLoja: null }).itens).toEqual(['Vence em 10/12/2026', 'Categoria: gas']);
   });
 });
 
