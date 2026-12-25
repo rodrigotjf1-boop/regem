@@ -28,7 +28,8 @@ const SOLTOS = [
   'frontend/src/lib/cozinha.ts',
   'frontend/src/lib/fila-do-aparelho.ts',
   'frontend/src/components/kds/pedido-de-medida.tsx',
-  'frontend/src/components/tarefas/medidas-do-turno.tsx',
+  'frontend/src/components/tarefa/medidas-do-turno.tsx',
+  'frontend/src/app/config/cozinha/page.tsx',
 ];
 
 function arquivos(pasta: string): string[] {

@@ -304,6 +304,14 @@ export const getUnidadeFixa = () => globalThis.lojaFixa ?? null;`,
   // Todo ajuste da porta tem quem o mude.
   assert.deepEqual(ordenada(Object.keys(camposDoDto(dto, 'AjustesDto'))), ordenada(['lojaId', ...Object.keys(ajustes)]), 'os ajustes da tela e os do DTO');
 
+  // O pedido de conserto vai pela porta da manutenção, na loja do equipamento, só com o que o serviço dela lê.
+  chamadas.length = 0;
+  await cliente.abrirConserto('l1', { titulo: 'Freezer: fora da faixa', descricao: 'Saiu da faixa 3 vezes neste mês.', equipamentoRef: 'Freezer' });
+  assert.deepEqual([chamadas[0].metodo, chamadas[0].caminho, chamadas[0].cabecalhos['X-Unidade-Id'], Object.keys(chamadas[0].corpo)], ['POST', '/manutencao', 'l1', ['titulo', 'descricao', 'equipamentoRef']]);
+  const manutencao = join(back, 'modules', 'pedido-manutencao');
+  assert.match(ler(join(manutencao, 'pedido-manutencao.controller.ts')), /@Controller\('manutencao'\)[\s\S]*@Post\(\)\s*criar\(/);
+  for (const k of ['titulo', 'descricao', 'equipamentoRef']) assert.ok(ler(join(manutencao, 'pedido-manutencao.service.ts')).includes(`dto.${k}`), `a manutenção lê ${k}`);
+
   // A loja da medida que esperou é a dela, e não a do seletor.
   chamadas.length = 0;
   await api.anotar('tela', F.corpoDaFila(guardada, null), 'l1');
@@ -605,6 +613,17 @@ export const getUnidadeFixa = () => globalThis.lojaFixa ?? null;`,
   // ───────────────────────────── o que sai de cada formulário ─────────────────────────────
   assert.deepEqual(c.corpoDaDecisao({ id: 'd', medidaId: 'm', destino: 'segue', nota: ' ok ' }), { id: 'd', medidaId: 'm', destino: 'segue', nota: 'ok' });
   assert.equal(c.corpoDosAjustes('l1', ajustes, { ...ajustes }), null, 'nada mudou, nada vai');
+  // Os controles da tela guardam texto: a ida e a volta não mudam ajuste nenhum, e só o que a pessoa mexeu vai.
+  assert.deepEqual(ordenada(Object.keys(c.nosCampos(ajustes))), ordenada(Object.keys(ajustes).filter((k) => k !== 'versao')), 'todo ajuste tem o seu controle');
+  for (const a of [ajustes, outros]) assert.deepEqual(c.dosCampos(a.versao, c.nosCampos(a)), { ...a, horasFrio: c.naOrdemDoTurno(a.horasFrio) });
+  assert.equal(c.corpoDosAjustes('l1', ajustes, c.dosCampos('7', c.nosCampos(ajustes))), null);
+  assert.equal(c.corpoDosAjustes('l1', ajustes, c.dosCampos('7', { ...c.nosCampos(ajustes), horasFrio: '["10:00"]' })), null, 'as mesmas horas não são mudança');
+  const deAntes = c.nosCampos(ajustes);
+  const juntos = c.juntarCampos({ ...deAntes, guardarDias: '365' }, deAntes, c.nosCampos({ ...ajustes, ligada: true, guardarDias: 1825 }));
+  assert.equal(juntos.guardarDias, '365', 'o que a pessoa mexeu fica');
+  assert.equal(juntos.ligada, true, 'o que ela não mexeu é o de agora');
+  assert.equal(c.horasDitas(['10:00', '15:00', '20:00']), '10:00, 15:00 e 20:00');
+  assert.equal(c.horasDitas(['10:00']), '10:00');
   assert.deepEqual(c.corpoDosAjustes('l1', { ...ajustes, frioMax: 4 }, ajustes), { versao: '7', lojaId: 'l1', frioMax: null }, 'voltar ao da regra é nulo, e vai');
   assert.equal(c.corpoDoEquipamentoMudado(noCadastro, c.doCadastro(noCadastro)), null);
   assert.deepEqual(c.corpoDoEquipamentoMudado({ ...noCadastro, limite: -20 }, { ...c.doCadastro(noCadastro), limite: '' }), { versao: noCadastro.versao, limite: null });
@@ -669,6 +688,8 @@ export const getUnidadeFixa = () => globalThis.lojaFixa ?? null;`,
   const ONDE = {
     'Configurações › Cozinha e alimentos': () => /label: 'Configurações'/.test(menu) && menu.includes("label: 'Cozinha e alimentos'"),
     'Checklist & registros › Cozinha': () => menu.includes("label: 'Checklist & registros'") && /label: 'Cozinha'/.test(ler(join(front, 'app', 'docs', 'page.tsx'))),
+    'Configurações › Impressoras e cupons': () => /label: 'Configurações'/.test(menu) && menu.includes("label: 'Impressoras e cupons'"),
+    'Tarefas › Pedidos de manutenção': () => /label: 'Tarefas'/.test(menu) && menu.includes("label: 'Pedidos de manutenção'"),
   };
   const citados = new Set();
   for (const texto of [...telas.map(ler), servidor]) for (const [achado] of semComentario(texto).matchAll(/(Configurações|Checklist & registros|Tarefas|Estoque|Cadastros) › [A-ZÀ-Ú][^."'`<>,;:()&{}|]*/g)) citados.add(achado.trim());

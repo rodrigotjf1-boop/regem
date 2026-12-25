@@ -1,11 +1,11 @@
 'use client';
 
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { BOTAO_DO_PE, Faixa } from '@/components/financeiro/contas/pecas';
 import { Button } from '@/components/ui/button';
 import { texto2 } from '@/components/ui/lista';
 import { Dialogo } from '@/components/ui/sobreposto';
-import { ApiError, handleApiError } from '@/lib/api';
+import { ApiError, getCategoria, handleApiError, podePerm } from '@/lib/api';
 import { TOM_DA_FAIXA, type FaixaDaTela, type LojaNaTela, type Quem, type TextoComFonte } from '@/lib/cozinha';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
@@ -19,6 +19,9 @@ export interface OndeSeMede {
   eu: Quem;
   deNovoMinutos: number;
 }
+
+/** O presidente tem todas as permissões. Aqui só se esconde o que a pessoa não pode: quem confere é o servidor. */
+export const temPermissao = (chave: string): boolean => getCategoria() === 'presidente' || podePerm(chave);
 
 export function FaixaDaCozinha({ faixa }: { faixa: FaixaDaTela }) {
   return (
@@ -70,32 +73,45 @@ const PEDE_RELER: ReadonlySet<string> = new Set([
 ]);
 export const pedeReler = (e: unknown): boolean => e instanceof ApiError && !!e.code && PEDE_RELER.has(e.code);
 
+/** O quadro ainda está na tela? A resposta que chega depois de a pessoa fechar não fecha, nem abre, o que veio no lugar dele. */
+export function useAberto(): { readonly current: boolean } {
+  const aberto = useRef(true);
+  useEffect(() => {
+    aberto.current = true;
+    return () => void (aberto.current = false);
+  }, []);
+  return aberto;
+}
+
 /**
  * O envio de uma anotação que só entra com o servidor no ar (o óleo, as amostras, a comida que saiu do fogo, a correção). O `id` nasce com o
- * diálogo: sem resposta, tentar de novo manda o mesmo, e nada entra duas vezes.
+ * diálogo: sem resposta, tentar de novo manda o mesmo, e nada entra duas vezes. `perguntou`: a recusa que vira pergunta no próprio quadro.
+ * `aoDarCerto` devolve "fica" quando ainda há o que fazer nele.
  */
-export function useEnvio({ aoMudar, aoFechar }: { aoMudar: () => void; aoFechar: () => void }) {
+export function useEnvio({ aoMudar, aoFechar, perguntou }: { aoMudar: () => void; aoFechar: () => void; perguntou?: (e: unknown) => boolean }) {
   const id = useRef('');
   id.current ||= uuid();
+  const aberto = useAberto();
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState('');
-  const mandar = async <T extends { texto?: string }>(chamar: (id: string) => Promise<T>, aoDarCerto?: (r: T) => void): Promise<void> => {
+  const mandar = async <T extends { texto?: string }>(chamar: (id: string) => Promise<T>, aoDarCerto?: (r: T) => 'fica' | void): Promise<void> => {
     if (enviando) return;
     setEnviando(true);
     setErro('');
     try {
       const r = await chamar(id.current);
-      if (aoDarCerto) aoDarCerto(r);
-      else toast.success(r.texto || 'Anotado.');
+      const fica = aoDarCerto?.(r) === 'fica';
+      if (!aoDarCerto) toast.success(r.texto || 'Anotado.');
       aoMudar();
-      aoFechar();
+      if (aberto.current && !fica) aoFechar();
     } catch (e) {
+      if (perguntou?.(e)) return;
       const motivo = handleApiError(e, 'Não consegui anotar agora. Tente de novo.');
-      if (pedeReler(e)) {
-        toast.error(motivo, 9000);
-        aoMudar();
-        aoFechar();
-      } else setErro(motivo);
+      const releia = pedeReler(e);
+      if (releia) aoMudar();
+      if (aberto.current && !releia) return setErro(motivo);
+      toast.error(motivo, 9000);
+      if (aberto.current) aoFechar();
     } finally {
       setEnviando(false);
     }

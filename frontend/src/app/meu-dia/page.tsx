@@ -9,6 +9,8 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Shell } from '@/components/app-shell/shell';
+import { temPermissao } from '@/components/cozinha/pecas';
+import { MedidasDoTurno } from '@/components/tarefa/medidas-do-turno';
 import { NovaTarefaForm } from '@/components/tarefa/nova-tarefa-form';
 import { TarefaModal } from '@/components/tarefa/tarefa-modal';
 
@@ -116,6 +118,8 @@ export default function MeuDiaPage() {
       }
     >
       <p className="mb-4 text-sm capitalize text-muted-foreground">{dataLabel}</p>
+      {/* A temperatura que alguém tem de medir agora. Com a rotina das medidas desligada, nada aparece aqui. */}
+      {temPermissao('checklist') && <MedidasDoTurno />}
       {erro && (
         <p role="alert" className="mb-4 text-destructive">
           {erro}

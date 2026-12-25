@@ -538,3 +538,36 @@ export function corpoDosAjustes(lojaId: string, antes: AjustesDaCozinha, agora: 
   const mudou = CAMPOS_DOS_AJUSTES.filter((k) => JSON.stringify(antes[k]) !== JSON.stringify(agora[k]));
   return mudou.length ? { versao: antes.versao, lojaId, ...(Object.fromEntries(mudou.map((k) => [k, agora[k]])) as Partial<Omit<AjustesDaCozinha, 'versao'>>) } : null;
 }
+
+/** Os ajustes nos controles da tela: um valor em cada um, com as listas escritas em JSON e o "da regra" em branco. */
+export type CamposDosAjustes = Record<Exclude<keyof AjustesDaCozinha, 'versao'>, string | boolean>;
+export const nosCampos = (a: AjustesDaCozinha): CamposDosAjustes => ({
+  ligada: a.ligada,
+  horasFrio: JSON.stringify(naOrdemDoTurno(a.horasFrio)),
+  expostoMinutos: String(a.expostoMinutos),
+  deNovoMinutos: String(a.deNovoMinutos),
+  frioMax: a.frioMax === null ? '' : String(a.frioMax),
+  guardarDias: String(a.guardarDias),
+  oleoProdutos: JSON.stringify(a.oleoProdutos),
+  oleoInsumoId: a.oleoInsumoId ?? '',
+  amostra: a.amostra,
+});
+export const lerLista = (v: unknown): string[] => (typeof v === 'string' && v ? (JSON.parse(v) as string[]) : []);
+export const dosCampos = (versao: string, v: Readonly<Record<string, unknown>>): AjustesDaCozinha => ({
+  versao,
+  ligada: v.ligada === true,
+  horasFrio: naOrdemDoTurno(lerLista(v.horasFrio)),
+  expostoMinutos: Number(v.expostoMinutos),
+  deNovoMinutos: Number(v.deNovoMinutos),
+  frioMax: v.frioMax === '' ? null : Number(v.frioMax),
+  guardarDias: Number(v.guardarDias),
+  oleoProdutos: lerLista(v.oleoProdutos),
+  oleoInsumoId: v.oleoInsumoId ? String(v.oleoInsumoId) : null,
+  amostra: v.amostra === true,
+});
+/** Chegou leitura nova com alteração na tela: o que a pessoa mexeu fica, e o resto passa a ser o de agora. */
+export const juntarCampos = <T extends Readonly<Record<string, unknown>>>(naTela: T, antes: T, agora: T): T =>
+  Object.fromEntries(Object.keys(agora).map((k) => [k, naTela[k] === antes[k] ? agora[k] : naTela[k]])) as T;
+
+/** "10:00, 15:00 e 20:00". */
+export const horasDitas = (horas: readonly string[]): string => (horas.length < 2 ? (horas[0] ?? '') : `${horas.slice(0, -1).join(', ')} e ${horas[horas.length - 1]}`);

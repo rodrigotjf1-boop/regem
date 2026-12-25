@@ -180,6 +180,9 @@ export const apiCozinha = {
     enviar<AjustesNaTela>('PUT', `/cozinha/equipamentos/${id(eq)}`, corpo),
 };
 
+/** O pedido de Tarefas › Pedidos de manutenção, na loja do equipamento (a do seletor pode ser outra). Ele não tem chave de repetição. */
+export const abrirConserto = (lojaId: string, pedido: { titulo: string; descricao: string; equipamentoRef: string }) => enviar<unknown>('POST', '/manutencao', pedido, { lojaId });
+
 /**
  * A foto guardada no servidor da loja tem o endereço dele por dentro (`localhost`): de outro aparelho da loja, ela abre pelo mesmo servidor
  * que mandou esta tela.
