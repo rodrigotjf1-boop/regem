@@ -22,7 +22,7 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
-- **O pedido que está na loja é aceito por ela (24/12; mig 618, só nuvem) — depois do `.exe` 1.30.22; só na nuvem, com o deploy do merge:
+- **O pedido que está na loja é aceito por ela (24/12; mig 618, só nuvem) — depois do `.exe` 1.30.23; só na nuvem, com o deploy do merge:
   o `.zip` não muda nada na loja.** A marca de que o pedido já desceu é gravada e lida só pela nuvem; no servidor da loja o código novo
   sai na primeira linha, e o diálogo "já está com a loja" nunca abre lá (ERR-1921). A mig 618 desfaz as oito vendas que já tinham
   entrado em dobro (R$ 399,00, de 21/10 a 24/12); a loja com servidor recebe o cancelamento e o estorno pelo sync. Sem `.exe`.
