@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import { dataNoFuso, somarDias } from '../../common/data';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { diasEntre } from '../vencimento-regras/vencimento-regras';
 import { DiarioFonte, DiarioNaoLido, type FalhaDoDiario } from './diario.fonte';
 import {
   nomeAchado, nomeParaComparar, nomesParaProcurar, proximaLeitura, trechoDaPublicacao, type NomeParaProcurar, type NomesLidos, type PublicacaoDaFonte,
@@ -16,7 +17,7 @@ const PRIMEIRA_VEZ_DIAS = 30;
 const DE_NOVO_DIAS = 2;
 /** Depois de muito tempo sem ler, não se volta mais que isto. */
 const PARA_TRAS_DIAS = 365;
-/** Acima disto, o nome é comum demais: a lista encheria de gente que não tem nada com a empresa. */
+/** Acima disto em 30 dias, o nome é comum demais: a lista encheria de gente que não tem nada com a empresa. */
 const NOME_COMUM = 500;
 /** Não leu: tenta de novo daqui a pouco, e não a cada minuto. */
 const DE_NOVO_EM_MS = 3_600_000;
@@ -90,11 +91,13 @@ export class DiarioLeituraService {
     const maisAntigo = somarDias(hoje, -PARA_TRAS_DIAS);
     const deNovo = lidoAte ? somarDias(lidoAte, -DE_NOVO_DIAS) : somarDias(hoje, -PRIMEIRA_VEZ_DIAS);
     const de = deNovo > maisAntigo ? deNovo : maisAntigo;
+    // Depois de meses sem ler, o período maior não faz de um nome próprio um nome comum.
+    const demais = NOME_COMUM * Math.max(1, diasEntre(de, hoje) / PRIMEIRA_VEZ_DIAS);
     const publicacoes: PublicacaoDaFonte[] = [];
     let vieram = 0;
     for (let n = 1; ; n++) {
       const pagina = await this.fonte.pagina(nome.termo, de, hoje, n);
-      if (pagina.total > NOME_COMUM) return { comum: true, publicacoes: [] };
+      if (pagina.total > demais) return { comum: true, publicacoes: [] };
       publicacoes.push(...pagina.publicacoes);
       vieram += pagina.vieram;
       if (vieram >= pagina.total) return { comum: false, publicacoes };

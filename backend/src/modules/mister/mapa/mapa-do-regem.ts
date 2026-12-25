@@ -1609,7 +1609,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/governo/diario/{id}/perguntar-de-novo', marca: 'tela', frase: 'Diário da Justiça: desfazer a resposta e voltar a perguntar (só o presidente)' },
   { rota: 'POST /api/v1/governo/diario/{id}/advogado', marca: 'tela', frase: 'Diário da Justiça: montar a mensagem para o advogado; quem manda é a pessoa (só o presidente)' },
   { rota: 'POST /api/v1/governo/tarefas/{id}/feita', marca: 'tela', frase: 'certidões e caixas do governo: marcar a tarefa como feita, ou reabrir (só o presidente)' },
-  { rota: 'POST /api/v1/governo/ajustes', marca: 'pin', frase: 'certidões e caixas do governo: mudar os ajustes e os nomes procurados; o contato do advogado, com o PIN de aprovação (só o presidente)' },
+  { rota: 'POST /api/v1/governo/ajustes', marca: 'tela', frase: 'certidões e caixas do governo: mudar os ajustes e os nomes procurados; o contato do advogado, com o PIN de aprovação (só o presidente)' },
   { rota: 'POST /api/v1/vencimentos', marca: 'tela', frase: 'vencimentos: guardar um papel com a foto ou o PDF, ou só a data' },
   { rota: 'POST /api/v1/vencimentos/ler', marca: 'tela', frase: 'vencimentos: ler a foto ou o PDF do papel para preencher a gaveta (nada é gravado; pela conversa, o Mister lê a foto que a pessoa manda)' },
   { rota: 'POST /api/v1/vencimentos/precisa', marca: 'tela', frase: 'vencimentos: marcar o que esta loja precisa ter ou o que não se aplica' },

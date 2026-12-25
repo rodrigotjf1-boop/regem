@@ -7,7 +7,7 @@ import { publicacaoDaFonte, type PublicacaoDaFonte } from './diario.regras';
 //
 // ⚠️ Isto NÃO é a caixa da empresa: a Caixa da Justiça (o Domicílio Judicial) é outro sistema, e o Regem não entra nele (CG-5).
 //
-// Especificação oficial lida em 25/12/2026 (https://comunicaapi.pje.jus.br/swagger/index.html) e conferida com chamadas de teste:
+// Especificação oficial lida em 25/12/2026 (https://comunicaapi.pje.jus.br/swagger/djen.yml) e conferida com chamadas de teste:
 //   GET /api/v1/comunicacao?nomeParte=…&dataDisponibilizacaoInicio=AAAA-MM-DD&dataDisponibilizacaoFim=AAAA-MM-DD&pagina=1&itensPorPagina=100
 //   200 { status: 'success', count, items: […] } — nome que não existe é 200 com `count: 0`; 422 = consulta recusada; 429 = chamadas demais
 //   (esperar 1 minuto). O cabeçalho da resposta diz o limite: 20 por minuto, por endereço de rede — a soma de todas as empresas.

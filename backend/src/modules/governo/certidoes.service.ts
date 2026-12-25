@@ -151,17 +151,15 @@ export class CertidoesService {
   }
 
   private dependenciasNaTela(de: CertidoesDeAgora, fichas: Map<string, FichaDaCertidao>) {
-    const porId = new Map(de.certidoes.map((c) => [c.id, c]));
     return de.dependencias.map((d) => ({
       id: d.id,
       nome: d.nome,
       ate: d.ate,
       versao: d.versao,
-      // A certidão de uma loja que fechou depois sai daqui: não há mais o que tirar.
-      itens: d.certidoes.flatMap((id) => {
-        const c = porId.get(id);
-        return c ? [{ certidaoId: id, nome: fichas.get(id)!.nome, loja: c.loja?.nome ?? null, ...situacaoDoQueDepende(paraAFrase(c), d.ate, c.hoje) }] : [];
-      }),
+      // Na ordem de sempre: as da empresa toda, depois as de cada loja. A de uma loja que fechou depois sai daqui: não há mais o que tirar.
+      itens: de.certidoes
+        .filter((c) => d.certidoes.includes(c.id))
+        .map((c) => ({ certidaoId: c.id, nome: fichas.get(c.id)!.nome, loja: c.loja?.nome ?? null, ...situacaoDoQueDepende(paraAFrase(c), d.ate, c.hoje) })),
     }));
   }
 
@@ -400,8 +398,9 @@ export class CertidoesService {
     const { versao, modo } = lerPelaPorta(ModoDto, corpo);
     return this.mudar(u, id, versao, agora, (c) => {
       if (modoTravado(c.tipo)) throw recusa(`A ${nomeDe(c.tipo)} fica sempre em dia.`, 'MODO_TRAVADO');
-      if (c.modo === modo) return null;
+      // Antes do "já está assim": com alguém dependendo, ela fica sempre em dia seja qual for o modo guardado.
       if (modo === 'pedir') this.ninguemDepende(c);
+      if (c.modo === modo) return null;
       return { muda: sql`modo = ${modo}`, acao: 'modo', detalhe: { modo } };
     });
   }
