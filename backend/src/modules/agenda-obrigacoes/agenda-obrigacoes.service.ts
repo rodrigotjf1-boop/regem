@@ -8,7 +8,7 @@ import { PinDasContasService } from '../contas-a-pagar/pin-das-contas.service';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import { anotarNaAgenda, exigirAgenda, nomeDeQuem } from './agenda.comum';
 import { BaseDaAgenda } from './base-da-agenda.service';
-import { acabouDeMandar, estadoDoContato, exigirContatoDeAntes, lerContador, linkParaPerguntar, type EstadoDoContato } from './contador-e-mes';
+import { acabouDeMandar, exigirContatoDeAntes, lerContador, linkParaPerguntar, paraQuemVai, type ParaQuemVai } from './contador-e-mes';
 import { diaEscrito } from './datas-das-obrigacoes';
 import { BaixaDto, FolhaDto, PerguntarDto, ReciboDto, VersaoDto } from './dto/agenda-obrigacoes.dto';
 import { exigirAcao, exigirVersao, GravacaoDaAgenda, travar, type SaidaDaAgenda } from './gravacao-da-agenda.service';
@@ -95,7 +95,7 @@ export class AgendaObrigacoesService {
         exigirVersao(o, d.versao);
         exigirDiaQueJaPassou(d.pagoEm, o);
       },
-      pin: (o) => this.pin.conferir(user, `obrigacao:${o.id}`, d.pin, ['presidente'], o.lojaId),
+      antes: (o) => this.pin.conferir(user, `obrigacao:${o.id}`, d.pin, ['presidente'], o.lojaId),
       gravar: async (tx, o, depois) => {
         const valor = d.valorCentavos ?? valorSabido(o);
         await tx.execute(sql`
@@ -130,7 +130,7 @@ export class AgendaObrigacoesService {
     });
   }
 
-  /** "Juntar o recibo": o contador entregou a declaração. O Regem anota; nunca transmite. */
+  /** "Juntar o recibo": o contador entregou a declaração, e a prova é o número ou a foto do recibo dela. O Regem anota; nunca transmite. */
   async juntarRecibo(user: AuthUser, unidade: string | null, id: string, corpo: unknown): Promise<SaidaDaAgenda> {
     exigirAgenda();
     exigirPresidente(user);
@@ -138,6 +138,7 @@ export class AgendaObrigacoesService {
     const quem = quemFaz(user);
     const foto = fotoDaEmpresa(d.reciboRef, quem.tenantId);
     const recibo = cortar(d.recibo, 60) || null;
+    if (!recibo && !foto) recusar('Falta o recibo: escreva o número dele ou junte a foto.', 'FALTA_O_RECIBO');
     return this.gravacao.mexer(user, unidade, id, {
       jaEsta: ({ linha }) => linha?.entregueEm === d.entregueEm && (recibo === null || linha.recibo === recibo) && (foto === null || linha.reciboRef === foto),
       pode: (o) => {
@@ -181,7 +182,7 @@ export class AgendaObrigacoesService {
    * "Perguntar ao contador" (AO-4): devolve o WhatsApp aberto com o texto que a pessoa leu e mudou; quem manda é ela. O contato que mudou
    * fora daqui depois de confirmado não recebe nada até o presidente confirmar de novo.
    */
-  async perguntar(user: AuthUser, unidade: string | null, id: string, corpo: unknown): Promise<SaidaDaAgenda & { link: string; contato: EstadoDoContato }> {
+  async perguntar(user: AuthUser, unidade: string | null, id: string, corpo: unknown): Promise<SaidaDaAgenda & ParaQuemVai & { link: string }> {
     exigirAgenda();
     exigirPresidente(user);
     const d = lerPelaPorta(PerguntarDto, corpo);
@@ -191,14 +192,14 @@ export class AgendaObrigacoesService {
     const { v, o } = await this.base.achar(user, unidade, id);
     exigirAcao(o, 'perguntar');
     const contador = await lerContador(this.db, quem.tenantId);
-    const contato = estadoDoContato(contador, v.ajuste.contador);
-    exigirContatoDeAntes(contato);
+    const vai = paraQuemVai(contador, v.ajuste.contador);
+    exigirContatoDeAntes(vai.contato);
     const repetido = await this.gravacao.naVez(quem.tenantId, async (tx) => {
       const { linha } = await travar(tx, quem.tenantId, o);
       if (await acabouDeMandar(tx, quem, { obrigacaoId: linha.id })) return true;
       await anotarNaAgenda(tx, quem, 'perguntou', { obrigacaoId: linha.id });
       return false;
     });
-    return { ...(await this.gravacao.saida(user, unidade, id, repetido)), link: linkParaPerguntar(contador, texto), contato };
+    return { ...(await this.gravacao.saida(user, unidade, id, repetido)), ...vai, link: linkParaPerguntar(contador, texto) };
   }
 }

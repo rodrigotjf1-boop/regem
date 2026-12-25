@@ -24,13 +24,14 @@ import { montarObrigacao, type Obrigacao } from './obrigacao-da-agenda';
 /** A obrigação como está AGORA, com a linha dela travada até o fim da transação. */
 export type Travada = Obrigacao & { linha: LinhaGravada };
 
-export type Mexida = {
+export type Mexida<T> = {
   /** Já está do jeito pedido: um segundo toque, ou outra pessoa fez o mesmo. */
   jaEsta: (o: Obrigacao) => boolean;
   /** Tudo o que impede, com a recusa. Roda antes do PIN e, outra vez, com a linha travada. */
   pode: (o: Obrigacao) => void;
-  pin?: (o: Obrigacao) => Promise<void>;
-  gravar: (tx: DrizzleDB, o: Travada, depois: Depois) => Promise<void>;
+  /** O PIN, e o que mais se faz antes de abrir a transação. */
+  antes?: (o: Obrigacao) => Promise<void>;
+  gravar: (tx: DrizzleDB, o: Travada, depois: Depois) => Promise<T>;
 };
 
 /** A resposta de toda escrita numa obrigação: a gaveta como ficou. Nula: ela saiu da agenda. */
@@ -43,6 +44,11 @@ export async function travar(tx: DrizzleDB, tenantId: string, o: Obrigacao): Pro
     values (${tenantId}::uuid, ${o.lojaId}::uuid, ${o.tipo}, ${o.competencia}, ${o.lugar}, now(), now()) on conflict (tenant_id, tipo, competencia, lugar) do nothing`);
   const [linha] = await lerLinhas(tx, tenantId, { so: o, travar: true });
   return montarObrigacao(o, linha, await lerGuias(tx, tenantId, { obrigacoes: [linha.id] })) as Travada;
+}
+
+/** O que muda numa guia dela muda a obrigação: quem estava com a gaveta aberta grava pela versão de agora, ou recebe o 409. */
+export async function tocar(tx: DrizzleDB, tenantId: string, obrigacaoId: string): Promise<void> {
+  await tx.execute(sql`update obrigacao set updated_at = clock_timestamp() where id = ${obrigacaoId}::uuid and tenant_id = ${tenantId}::uuid`);
 }
 
 export function exigirVersao(o: Obrigacao, versao: string): void {
@@ -77,20 +83,23 @@ export class GravacaoDaAgenda {
     });
   }
 
-  /** Os passos 3 a 7 de uma escrita numa obrigação só. */
-  async mexer(user: AuthUser, unidade: string | null, id: string, m: Mexida): Promise<SaidaDaAgenda> {
+  /** Os passos 3 a 7 de uma escrita numa obrigação só. Nulo: já estava como a pessoa pediu. */
+  async fazer<T>(user: AuthUser, unidade: string | null, id: string, m: Mexida<T>): Promise<{ feito: T } | null> {
     const { o } = await this.base.achar(user, unidade, id);
-    if (m.jaEsta(o)) return this.saida(user, unidade, id, true);
+    if (m.jaEsta(o)) return null;
     m.pode(o);
-    await m.pin?.(o);
-    const repetido = await this.naVez(user.tenantId, async (tx, depois) => {
+    await m.antes?.(o);
+    return this.naVez(user.tenantId, async (tx, depois) => {
       const agora = await travar(tx, user.tenantId, o);
-      if (m.jaEsta(agora)) return true;
+      if (m.jaEsta(agora)) return null;
       m.pode(agora);
-      await m.gravar(tx, agora, depois);
-      return false;
+      return { feito: await m.gravar(tx, agora, depois) };
     });
-    return this.saida(user, unidade, id, repetido);
+  }
+  /** O mesmo, com a gaveta como ficou. */
+  async mexer(user: AuthUser, unidade: string | null, id: string, m: Mexida<void>): Promise<SaidaDaAgenda> {
+    const feito = await this.fazer(user, unidade, id, m);
+    return this.saida(user, unidade, id, feito === null);
   }
 
   /** Como a obrigação ficou, lida depois de confirmar. */

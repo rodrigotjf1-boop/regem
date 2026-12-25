@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { linkDoWhatsapp, telefoneParaWhatsapp } from '../compras/pedido-texto';
 import { micros } from '../contas-a-pagar/conta-agora';
 import { conflito, linhas, type Executor, type QuemFaz } from '../contas-a-pagar/contas.comum';
+import { telefoneComMascara } from '../contrato/textos/comum';
 import type { Ajuste, PerguntaDaAgenda } from './cadastro-da-agenda';
 import { dataPlausivel, diaEscrito, mesDoDia, mesSeguinte } from './datas-das-obrigacoes';
 import type { Autor } from './guias-da-agenda';
@@ -44,6 +45,15 @@ export function estadoDoContato(c: ContadorDaEmpresa, confirmado: Ajuste['contad
 }
 export const mesmoContato = (a: Pick<ContadorDaEmpresa, 'id' | 'whatsapp' | 'email'>, b: Pick<ContadorDaEmpresa, 'id' | 'whatsapp' | 'email'>): boolean =>
   a.id === b.id && a.whatsapp === b.whatsapp && a.email === b.email;
+
+/**
+ * Para quem vai, com o número escrito: a pessoa lê isto ANTES de mandar, porque o contato que ninguém confirmou ainda também recebe.
+ * `mudou` não recebe.
+ */
+export type ParaQuemVai = { para: string | null; numero: string | null; contato: EstadoDoContato };
+export const paraQuemVai = (c: ContadorDaEmpresa, confirmado: Ajuste['contador']): ParaQuemVai => ({ para: c.nome, numero: numeroEscrito(c.whatsapp), contato: estadoDoContato(c, confirmado) });
+/** "(11) 90000-0000" */
+export const numeroEscrito = (whatsapp: string | null): string | null => whatsapp && telefoneComMascara(whatsapp.replace(/^55(?=\d{10,11}$)/, ''));
 
 /** Sem o telefone, o WhatsApp abre com o texto pronto e a pessoa escolhe para quem mandar. */
 export const linkParaPerguntar = (c: ContadorDaEmpresa, texto: string): string =>

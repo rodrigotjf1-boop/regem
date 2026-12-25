@@ -231,13 +231,22 @@ import { CNPJ, HOJE, montarAgenda, type EmpresaDaAgendaDeTeste } from './agenda-
     it('o recibo fecha a declaração, e tirá-lo a abre de novo; a declaração não se paga, e o que se paga não tem recibo', async () => {
       const esocial = 'esocial.2026-11.empresa';
       await expect(obrigacoes.darBaixa(n.paulo, null, esocial, { versao: '0', pagoEm: '2026-12-15', pin: PIN })).rejects.toMatchObject(codigo('NAO_DA_AGORA'));
-      await expect(obrigacoes.juntarRecibo(n.paulo, null, DAS, { versao: '0', entregueEm: '2026-12-15' })).rejects.toMatchObject(codigo('NAO_DA_AGORA'));
+      await expect(obrigacoes.juntarRecibo(n.paulo, null, DAS, { versao: '0', entregueEm: '2026-12-15', recibo: '1' })).rejects.toMatchObject(codigo('NAO_DA_AGORA'));
       const r: any = await obrigacoes.juntarRecibo(n.paulo, null, esocial, { versao: '0', entregueEm: '2026-12-15', recibo: ' 1.2.202611.0000001 ' });
       expect(r.obrigacao).toMatchObject({ situacao: 'entregue', faixa: { titulo: 'Entregue pelo contador em 15/12/2026', texto: 'Recibo 1.2.202611.0000001.' }, acoes: ['desfazer_recibo'] });
-      await expect(obrigacoes.juntarRecibo(n.paulo, null, esocial, { versao: r.obrigacao.versao, entregueEm: '2026-12-16' })).rejects.toMatchObject(codigo('JA_ENTREGUE'));
+      await expect(obrigacoes.juntarRecibo(n.paulo, null, esocial, { versao: r.obrigacao.versao, entregueEm: '2026-12-16', recibo: '2' })).rejects.toMatchObject(codigo('JA_ENTREGUE'));
       const volta: any = await obrigacoes.desfazerRecibo(n.paulo, null, esocial, { versao: r.obrigacao.versao });
       expect(volta.obrigacao).toMatchObject({ situacao: 'atrasada', acoes: ['juntar_recibo', 'perguntar'] });
       expect(await m.eventos(n.t)).toEqual(['recibo', 'recibo_desfeito']);
+    });
+
+    it('sem o número e sem a foto não há recibo, e a declaração segue aberta; a foto sozinha serve', async () => {
+      const esocial = 'esocial.2026-11.empresa';
+      for (const semProva of [{}, { recibo: '   ' }])
+        await expect(obrigacoes.juntarRecibo(n.paulo, null, esocial, { versao: '0', entregueEm: '2026-12-15', ...semProva })).rejects.toMatchObject(codigo('FALTA_O_RECIBO'));
+      expect([(await abrir(esocial)).situacao, await q(`select 1 from obrigacao where tenant_id = $1`, [n.t])]).toEqual(['atrasada', []]);
+      const reciboRef = `https://fotos.exemplo/m/${n.t}/00000000-0000-4000-8000-000000000002.png`;
+      expect(await obrigacoes.juntarRecibo(n.paulo, null, esocial, { versao: '0', entregueEm: '2026-12-15', reciboRef })).toMatchObject({ obrigacao: { situacao: 'entregue', reciboRef } });
     });
 
     it('a foto do comprovante e a do recibo só entram se vieram pelo Regem, desta empresa', async () => {
@@ -250,9 +259,12 @@ import { CNPJ, HOJE, montarAgenda, type EmpresaDaAgendaDeTeste } from './agenda-
       expect(((await leitura.abrir(n.gerson, n.centro, atrasado)) as any).comprovanteRef).toBeNull();
     });
 
-    it('a pergunta abre o WhatsApp do contador com o texto da pessoa; o segundo toque não vira outro evento', async () => {
+    it('a pergunta abre o WhatsApp do contador com o texto da pessoa, que lê antes para quem vai; o segundo toque não vira outro evento', async () => {
+      // O contato que ninguém confirmou ainda também recebe: o nome e o número vêm escritos.
+      const vai = { para: 'Contábil de Teste', numero: '(11) 90000-0000', contato: 'nao_confirmado' };
+      expect((await abrir(DAS)).pergunta).toMatchObject(vai);
       const r: any = await obrigacoes.perguntar(n.paulo, null, DAS, { texto: ' O DAS já saiu? ' });
-      expect(r).toMatchObject({ ok: true, contato: 'nao_confirmado', link: 'https://wa.me/5511900000000?text=O%20DAS%20j%C3%A1%20saiu%3F' });
+      expect(r).toMatchObject({ ok: true, ...vai, link: 'https://wa.me/5511900000000?text=O%20DAS%20j%C3%A1%20saiu%3F' });
       expect(r.obrigacao.versao).toBe('0');
       expect(await obrigacoes.perguntar(n.paulo, null, DAS, { texto: 'O DAS já saiu?' })).toMatchObject({ repetido: true, link: expect.stringContaining('wa.me/5511900000000') });
       await obrigacoes.perguntar(n.pedro, null, DAS, { texto: 'E então?' });
@@ -274,7 +286,7 @@ import { CNPJ, HOJE, montarAgenda, type EmpresaDaAgendaDeTeste } from './agenda-
         () => obrigacoes.informarFolha(n.gerson, n.centro, salario, { versao: '0', liquidaCentavos: 100 }),
         () => obrigacoes.darBaixa(n.gerson, n.centro, atrasado, { versao: '0', pagoEm: '2026-12-07', pin: PIN_DO_GERENTE }),
         () => obrigacoes.desfazerBaixa(n.gerson, n.centro, atrasado, { versao: '0' }),
-        () => obrigacoes.juntarRecibo(n.gerson, n.centro, 'esocial.2026-11.empresa', { versao: '0', entregueEm: '2026-12-15' }),
+        () => obrigacoes.juntarRecibo(n.gerson, n.centro, 'esocial.2026-11.empresa', { versao: '0', entregueEm: '2026-12-15', recibo: '1' }),
         () => obrigacoes.desfazerRecibo(n.gerson, n.centro, 'esocial.2026-11.empresa', { versao: '0' }),
         () => obrigacoes.perguntar(n.gerson, n.centro, salario, { texto: 'Oi' }),
         async () => obrigacoes.paginaDoPin(n.gerson),

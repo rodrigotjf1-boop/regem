@@ -15,7 +15,7 @@ import { acoesDaObrigacao, contarObrigacoes, filtrarObrigacoes, oQuePedeVoce, or
 import { eventoNaTela, faixaDaObrigacao, perguntaAoContador, saudacao } from './agenda.textos';
 import { BaseDaAgenda, type Vista } from './base-da-agenda.service';
 import { disseSim, perguntasDaAgenda } from './cadastro-da-agenda';
-import { estadoDoContato, lerContador, lerMes } from './contador-e-mes';
+import { estadoDoContato, lerContador, lerMes, paraQuemVai } from './contador-e-mes';
 import { mesDoDia } from './datas-das-obrigacoes';
 import { ListarAgendaDto } from './dto/agenda-obrigacoes.dto';
 import type { Obrigacao } from './obrigacao-da-agenda';
@@ -107,14 +107,13 @@ export class AgendaLeituraService {
     };
   }
 
-  /** O texto pronto da pergunta: a pessoa lê, muda e manda. */
+  /** O texto pronto da pergunta, e para quem vai: a pessoa lê os dois, muda o texto e manda. */
   private async pergunta(tenantId: string, v: Vista, o: Obrigacao) {
     const contador = await lerContador(this.db, tenantId);
     const naoBate = o.parada === 'segurada' ? (o.guias.find((g) => g.agora === 'chegou' && g.resultado.situacao !== 'confere')?.resultado.motivos ?? []) : [];
     return {
       texto: perguntaAoContador(o, saudacao(v.ajuste.contador.quem ?? contador.nome, contador.empresa), naoBate).slice(0, LETRAS_DA_PERGUNTA),
-      para: contador.nome,
-      contato: estadoDoContato(contador, v.ajuste.contador),
+      ...paraQuemVai(contador, v.ajuste.contador),
     };
   }
 

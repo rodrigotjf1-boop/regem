@@ -50,7 +50,8 @@ import { PERGUNTAS, QUEM_CURTO, type Pergunta, type QuemFazAObrigacao } from '..
 // |                                       |                                      | valorCentavos?, comprovanteRef? | sem o valor, vale o que a agenda sabe        |
 // |                                       |                                      | versao, pin                   | a da gaveta; o PIN de aprovação                |
 // | POST /:id/recibo                      | "Juntar o recibo"                    | entregueEm                    | dia, até hoje                                  |
-// |                                       |                                      | recibo?, reciboRef?, versao   | o número até 60; a foto; a da gaveta           |
+// |                                       |                                      | recibo?, reciboRef?           | o número até 60, ou a foto: ao menos um dos dois |
+// |                                       |                                      | versao                        | a da gaveta                                    |
 // | POST /:id/desfazer-baixa, desfazer-recibo | os botões da gaveta              | versao                        | a da gaveta                                    |
 // | POST /:id/perguntar                   | "Perguntar ao contador"              | texto                         | 1 a 600 letras, o que a pessoa leu e mudou     |
 
