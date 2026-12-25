@@ -146,7 +146,20 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'nota_compra_faltou',
       'nota_compra_desconhecido',
       'nota_compra_dia_seguro',
+      // Contas a pagar, fase C3 (25/12): o corte e a conta do fornecedor que mudou são obrigatórios; a tela só os mostra com `CONTAS_CONFERIDAS`.
+      'conta_aviso_de_corte',
+      'conta_fornecedor_mudou',
+      'conta_segurada',
+      'conta_fornecedor_pediu',
+      'conta_nao_chegou',
+      'conta_no_extrato',
+      'conta_golpe_do_pix',
     ]);
+    // CB-3, CB-5 e CB-13: liberar, dar baixa e o golpe são só do presidente; o corte, a conta que mudou e a que não chegou, também do gerente.
+    for (const t of ['conta_aviso_de_corte', 'conta_fornecedor_mudou', 'conta_nao_chegou'])
+      expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Documentos e dinheiro', padrao: { ligado: true, destinos: ['presidente', 'gerente'], escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
+    for (const t of ['conta_segurada', 'conta_fornecedor_pediu', 'conta_no_extrato', 'conta_golpe_do_pix'])
+      expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Documentos e dinheiro', padrao: { ligado: true, destinos: ['presidente'], escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
     expect(TIPOS_DE_AVISO.find((x) => x.tipo === 'ponto_oficial_parou')).toMatchObject({
       grupo: 'Pessoas e ponto',
       titulo: 'A senha da Secullum mudou',
@@ -558,6 +571,8 @@ describe('Mister — os avisos, parte 2: o canal desconectado', () => {
     const descricao = TIPOS_DE_AVISO.find((t) => t.tipo === 'canal_desconectado')?.descricao;
     expect(descricao).toContain('o chat do iFood ficou sem ninguém respondendo');
     expect(descricao).toContain('as mensagens do Regem pararam de sair pelo chat do iFood ou da 99');
+    // … e do canal pausado que continua recebendo pedidos (ERR-1939)
+    expect(descricao).toContain('um canal pausado continua recebendo pedidos');
   });
 
   // ERR-1942 (24/12/2026): a ponte ligada e logada, e nada do que o Regem manda sai — 15 noites sem ninguém saber.

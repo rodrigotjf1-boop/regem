@@ -20,6 +20,7 @@ import { segredoDoRoboOk } from '../../common/segredo-robo';
 import { LINHA_DO_PEDIDO, RESPOSTA_DO_PEDIDO_NO_TESTE, gravarUmaVezPorFala, testeDaChave } from '../atendimento/teste-do-atendente';
 import { conversaDaChave } from '../ponte-chat/atendente-no-chat';
 import { conferirCorpoDoRecado, recadoDaEntregaNoChat } from '../ponte-chat/recado-da-entrega';
+import { conferirCorpoDoRecadoACozinha, recadoDaCozinhaNoChat } from '../ponte-chat/recado-da-cozinha';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { comentarioDaChave } from '../instagram/comentarios.service';
 
@@ -570,6 +571,21 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (!ehChaveDoChat(instancia)) throw new NotFoundException('O recado à entrega é só no chat do iFood e da 99.');
     const corpo = conferirCorpoDoRecado(dto);
     return recadoDaEntregaNoChat(this.db, this.events ? (e, d) => this.events?.emit(e, d) : undefined, segredo, instancia, corpo);
+  }
+
+  /** O que o cliente pede à cozinha pelo chat do iFood e da 99 (CH-9, `ponte-chat/recado-da-cozinha.ts`): as travas do recado à entrega. */
+  async recadoDaCozinha(segredo: string, instancia: string, dto: unknown) {
+    if (!segredoDoRoboOk(segredo)) throw new UnauthorizedException('Não autorizado.');
+    if (!ehChaveDoChat(instancia)) throw new NotFoundException('O recado à cozinha é só no chat do iFood e da 99.');
+    const corpo = conferirCorpoDoRecadoACozinha(dto);
+    return recadoDaCozinhaNoChat(
+      this.db,
+      this.events ? (e, d) => this.events?.emit(e, d) : undefined,
+      this.delivery ? (o) => this.delivery!.recadoNaCozinha(o) : undefined,
+      segredo,
+      instancia,
+      corpo,
+    );
   }
 
   /**

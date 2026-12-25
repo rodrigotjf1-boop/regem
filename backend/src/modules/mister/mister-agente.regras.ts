@@ -1,4 +1,5 @@
 import { FUSO_OPERACAO, somarDias } from '../../common/data';
+import { canalSeguePausado } from '../../common/pausa-do-canal';
 import { CHAVES_DE_TIPO } from '../banco-repasses/banco-repasses.regras';
 import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
 import { diasParaVencer } from '../fiscal/certificado';
@@ -7,9 +8,12 @@ import { ASSUNTOS_AO_CONTADOR, LETRAS_AO_CONTADOR } from '../fiscal-conferencia/
 import { ASSUNTOS_DO_LINK } from './link-de-conferencia';
 import { fontesParaAIa } from './mister-regra';
 import { ACOES_DO_FISCAL } from './mister-acoes-fiscal';
+import { primeiroNome } from './mister.regras';
 import { AREAS } from './mister-areas';
 import { ACOES_DOS_MEUS_AVISOS, O_QUE_CALAR } from './mister-meus-avisos';
 import { FERRAMENTA_DAS_REGRAS_DA_ESCALA, FERRAMENTA_DE_MONTAR, FERRAMENTAS_DA_ESCALA, escalaNoMister } from './mister-escala';
+import { contasConferidasLigada } from '../../common/contas-conferidas';
+import { DEFINICOES_DAS_CONTAS, FERRAMENTAS_DAS_CONTAS, type FerramentaDasContas } from './mister-contas';
 // O mesmo formatador do atendente virtual (versão 4: o Mister escreve como ele) — arquivo puro, sem serviço.
 import { Reacao, paraOWhatsapp, separarReacao } from '../whatsapp/formato-da-resposta';
 
@@ -531,6 +535,8 @@ export type NomeDaFerramenta =
   | 'escala_do_periodo'
   | 'regras_da_escala'
   | 'montar_escala'
+  // Contas a pagar, fase C3 (`mister-contas.ts`): a cobrança escrita, o golpe do Pix e "a nossa conta mudou" (com `CONTAS_CONFERIDAS=1`).
+  | FerramentaDasContas
   // Versão 10, C5: ligar e desligar o PIN falado (nasce desligado, `MISTER_PIN_FALADO=1`).
   | 'pin_falado';
 
@@ -666,6 +672,8 @@ export const FERRAMENTAS_QUE_NAO_SAO_CONSULTA: readonly string[] = [
   // E5: guardar regra e montar fazem algo (a proposta, a prévia); `escala_do_periodo` é consulta.
   FERRAMENTA_DAS_REGRAS_DA_ESCALA,
   FERRAMENTA_DE_MONTAR,
+  // C3: guardam uma cobrança, abrem um acompanhamento ou oferecem avisar; a resposta delas sai pronta, em outra mensagem.
+  ...FERRAMENTAS_DAS_CONTAS,
 ];
 // F4.2b: cancelar_pedido (de PIN) nasce da pergunta, preso ao pedido que a pessoa disse — não a um aviso.
 export const PROCEDIMENTOS_QUE_A_IA_PROPOE = ['imprimir_teste', 'consultar_nota', 'cancelar_pedido'] as const;
@@ -1799,6 +1807,7 @@ export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; i
       additionalProperties: false,
     },
   },
+  ...DEFINICOES_DAS_CONTAS,
 ];
 
 export const ehFerramenta = (n: unknown): n is NomeDaFerramenta => FERRAMENTAS.some((f) => f.name === n);
@@ -1831,6 +1840,8 @@ export const ferramentasDaConversa = (): typeof FERRAMENTAS => {
     ...(process.env.MISTER_PIN_FALADO === '1' ? [] : [FERRAMENTA_DO_PIN_FALADO]),
     // E5: a escala pela conversa, depois da avaliação de perguntas.
     ...(escalaNoMister() ? [] : FERRAMENTAS_DA_ESCALA),
+    // C3: as contas a pagar conferidas, com a mesma chave das telas.
+    ...(contasConferidasLigada() ? [] : FERRAMENTAS_DAS_CONTAS),
     // N3: as notas de compra pela SEFAZ só com a busca existindo nesta instalação (`NOTAS_SEFAZ`).
     ...(notasSefazDisponivel() ? [] : ['notas_de_compra']),
   ];
@@ -1950,6 +1961,38 @@ export const CANAL_NA_TELA: Record<string, string> = {
   whatsapp: 'WhatsApp',
   manual: 'Manual',
 };
+
+const SITUACAO_DA_PAUSA_NO_APP: Record<string, string> = {
+  pausando: 'ainda indo para o app',
+  aplicada: 'pausado no app também',
+  erro: 'o app não aceitou a pausa',
+};
+/**
+ * Como está no app (iFood e 99) a pausa feita no Regem, pela MESMA leitura da faixa do painel (`externoDaLinha`, V74): a pausa
+ * que a conferência achou com problema lá, ou que a equipe desfez no Gestor de Pedidos, nunca sai como "pausado no app também"
+ * — com a loja aberta no iFood, essa resposta deixava os pedidos entrarem sem ninguém saber (ERR-1939).
+ */
+export function noAppDaPausa(externo: { situacao: string; erro: string | null }): string | null {
+  const situacao = SITUACAO_DA_PAUSA_NO_APP[externo.situacao] ?? null;
+  if (!externo.erro) return situacao;
+  return externo.situacao === 'aplicada' || !situacao ? externo.erro : `${situacao}: ${externo.erro}`;
+}
+
+/**
+ * A pausa de um canal (`PausaVigente`, ou nada) como vai na resposta do Mister. A loja que reabriu no aplicativo antes do fim não
+ * está pausada, e o `noApp` diz o porquê (ERR-1939): com "pausado: true" ele responderia "o iFood volta às 22h" com pedidos entrando.
+ */
+export function pausaDoCanalNaResposta(pausa: any): Record<string, unknown> {
+  const noApp = pausa?.externo ? { noApp: noAppDaPausa(pausa.externo) } : {};
+  if (!canalSeguePausado(pausa)) return { pausado: false, ...noApp };
+  return {
+    pausado: true,
+    volta: String(pausa.volta?.texto ?? ''),
+    motivo: String(pausa.rotulo ?? ''),
+    ...(pausa.pausadoPorNome ? { pausadoPor: primeiroNome(String(pausa.pausadoPorNome)) } : {}),
+    ...noApp,
+  };
+}
 
 /** "#284 · iFood 4821" — o pedido como o quadro do Delivery o mostra. */
 export function pedidoComoNoQuadro(p: { canal?: unknown; numero?: unknown; displayId?: unknown }): string {

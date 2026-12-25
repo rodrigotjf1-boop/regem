@@ -3,6 +3,7 @@ import {
   CartaoParaVoce,
   FAZ_PELOS_AVISOS,
   FAZ_PELOS_RELATORIOS,
+  OBRIGATORIOS_DAS_CONTAS,
   OBRIGATORIOS_NA_TELA,
   OBRIGATORIO_DAS_NOTAS,
   areaDaProposta,
@@ -148,8 +149,8 @@ describe('"o que o Mister faz por você"', () => {
     expect(FAZ_PELOS_RELATORIOS.map((r) => r.tipo)).toEqual(['resumo_dia', 'resumo_semana']);
   });
   it('a lista dos obrigatórios tem a mesma conta do código, e os que furam o silêncio também', () => {
-    // O da nota de compra (N3) entra na lista da tela só com as notas pela SEFAZ ligadas: aqui, contado junto.
-    const todos = [...OBRIGATORIOS_NA_TELA, OBRIGATORIO_DAS_NOTAS];
+    // O da nota de compra (N3) e os das contas a pagar (C3) entram na lista da tela só com a chave de cada um ligada: aqui, contados juntos.
+    const todos = [...OBRIGATORIOS_NA_TELA, OBRIGATORIO_DAS_NOTAS, ...OBRIGATORIOS_DAS_CONTAS];
     expect(todos).toHaveLength(AVISOS_OBRIGATORIOS.length);
     expect(todos.filter((o) => o.aQualquerHora)).toHaveLength(FURAM_O_SILENCIO.length);
   });

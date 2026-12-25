@@ -60,6 +60,16 @@ export function situacaoFinal99(detalhe: any): 'cancelado' | 'concluido' | null 
   return null;
 }
 
+/**
+ * A loja AINDA não aceitou o pedido na 99? Só com a situação 100 e sem a hora do aceite (`shop_confirm_time`, em segundos; 0 = não
+ * aceitou): aceito, no app dela ou por outro sistema, ele vem em 200 e com a hora (conferido nos pedidos reais em 25/12/2026). Outra
+ * situação, ou nenhuma, é "não": quem pergunta é a recusa do dia fechado (ERR-1939), que cancela o pedido do cliente e não tem volta.
+ */
+export function esperaOAceiteNa99(detalhe: any): boolean {
+  const campo = (nome: string) => detalhe?.order_info?.[nome] ?? detalhe?.[nome];
+  return Number(campo('status')) === 100 && !(Number(campo('shop_confirm_time')) > 0);
+}
+
 /** O cancelamento parcial lido do DETALHE do pedido (a resposta do `order/detail`, com ou sem o `order_info`). */
 export function lerCancelamentoParcial(detalhe: any): CancelamentoParcial99 {
   const o = detalhe?.order_info ?? detalhe ?? {};

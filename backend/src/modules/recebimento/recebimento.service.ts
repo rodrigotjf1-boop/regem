@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -19,6 +20,7 @@ import {
 } from '../../db/schema';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { contasConferidasLigada, PORTA_DAS_CONTAS, type PortaDasContas } from '../../common/contas-conferidas';
 import { ponderarCustoDaEntrada } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { conferirInsumosVivos } from '../../common/insumo-vivo';
@@ -103,6 +105,8 @@ export class RecebimentoService {
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly auditoria: AuditoriaService,
     private readonly events: EventEmitter2,
+    // Só na nuvem: com as contas conferidas, a conta da mercadoria passa pela conferência antes de entrar nas contas a pagar.
+    @Optional() @Inject(PORTA_DAS_CONTAS) private readonly contas?: PortaDasContas,
   ) {}
 
   // Nada que venha do corpo do request e aponte para outra tabela entra sem conferência
@@ -591,20 +595,28 @@ export class RecebimentoService {
       const contaMantida = deNovo.size > 0;
 
       // Contas a pagar nascem do recebimento (fornecedor + valor) — menos na nota confirmada de novo (a conta da 1ª vale).
+      let contaSegurada = false;
       if (!opcoes.semConta && !contaMantida && rec.fornecedorId && valorCentavos > 0) {
-        await tx.insert(tituloFinanceiro).values({
-          tenantId,
-          unidadeId: loja,
-          tipo: 'pagar',
-          descricao: `Recebimento ${rec.notaRef ? `NF ${rec.notaRef}` : rec.data}`,
-          categoria: 'fornecedor',
-          fornecedorId: rec.fornecedorId,
-          valor: (valorCentavos / 100).toFixed(2),
-          vencimento: rec.vencimento ?? undefined,
-          origem: 'recebimento',
-          origemId: id,
-          criadoPorId: atorId,
-        });
+        const descricao = `Recebimento ${rec.notaRef ? `NF ${rec.notaRef}` : rec.data}`;
+        // Segurada = a conta não entra: o presidente libera (ou descarta) em Financeiro › Contas a pagar.
+        if (contasConferidasLigada() && this.contas)
+          contaSegurada = await this.contas.segurarAContaDaMercadoria(tx, {
+            tenantId, unidadeId: loja, fornecedorId: rec.fornecedorId, descricao, valorCentavos, vencimento: rec.vencimento ?? null, origem: 'recebimento', origemId: id, atorId,
+          });
+        if (!contaSegurada)
+          await tx.insert(tituloFinanceiro).values({
+            tenantId,
+            unidadeId: loja,
+            tipo: 'pagar',
+            descricao,
+            categoria: 'fornecedor',
+            fornecedorId: rec.fornecedorId,
+            valor: (valorCentavos / 100).toFixed(2),
+            vencimento: rec.vencimento ?? undefined,
+            origem: 'recebimento',
+            origemId: id,
+            criadoPorId: atorId,
+          });
       }
 
       await tx
@@ -616,7 +628,7 @@ export class RecebimentoService {
         })
         .where(eq(recebimento.id, id));
 
-      return { ok: true, entradas, ...(contaMantida ? { contaMantida: true } : {}) };
+      return { ok: true, entradas, ...(contaMantida ? { contaMantida: true } : {}), ...(contaSegurada ? { contaSegurada: true } : {}) };
     });
 
     await this.auditoria.registrar({

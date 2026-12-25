@@ -22,12 +22,39 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **A pausa do iFood passa a ser conferida lá, e o que não bate aparece na tela; o aviso do pedido que entra num dia fechado; e a
+  recusa desse pedido, desligada (25/12; sem migration) — depois do `.exe` 1.30.23; vale na nuvem com o deploy do merge. Pede o Orzuni
+  com a porta 1.4.0, no ar desde 25/12.** Quem leva a pausa ao iFood e à 99, confere, avisa e recusa é sempre a nuvem: nada disso espera
+  o `.zip`. **O `.zip` acrescenta, no servidor da loja:** a faixa da pausa no Painel do Delivery e o cartão do canal no "Pausar pedidos"
+  com o que não bateu ("a pausa ficou no iFood com outro horário", "a loja continua aberta lá", "reaberto pela equipe"), e a conta do
+  "⏸ Pausados" e a faixa do KDS sem o canal que reabriu no aplicativo. Até lá, com a pausa valendo, a loja segue lendo "Pausado no iFood
+  pelo Regem", e o problema chega pelo aviso na tela e pelo Mister; a pausa que o canal não confirma já aparece com o texto novo. **Um
+  cuidado até o `.zip`:** quando a pausa acaba, a faixa "Pedindo a reabertura ao iFood…" pode trazer, por cerca de um minuto, o texto do
+  problema da pausa ("Feche a loja no Gestor de Pedidos"): não é para fechar, a loja está reabrindo (ERR-1939). Sem `.exe`, sem APK.
+
+- **Contas a pagar com a conferência de quem recebe, fases C1 a C3 (25/12; mig 613, só nuvem) — depois do `.exe` 1.30.23; vale na
+  nuvem com o deploy do merge, desligada até `CONTAS_CONFERIDAS=1` no serviço `regem-api`; no servidor da loja não existe (a conta
+  que nasce lá é conferida quando sobe). ⚠️ Pede `.exe`: as tabelas novas entram no `SO_NUVEM` do
+  `backend/edge/sync-daemon.mjs` (V21).** Sem APK.
+
+- **Desligamento: o acesso vai até o último dia de trabalho e termina sozinho (25/12; sem migration) — depois do `.exe` 1.30.23.**
+  No aviso trabalhado e na saída com data por vir, a pessoa segue entrando e batendo o ponto até o último dia; ao meio-dia
+  seguinte a rotina encerra o acesso (no servidor da loja e na nuvem). A justa causa e a saída de hoje encerram no registro. O
+  registro segue a régua de pessoas dos Cadastros, ajusta a escala uma vez só e recusa a data ou o aviso que não servem. Na tela, o
+  aviso começa no dia seguinte ao da conversa. Pede `.zip` (a rotina também roda na loja); sem APK.
 - **Fiscal do restaurante, fases FR1 a FR4 (25/12; mig 614, só nuvem) — depois do `.exe` 1.30.23; vale na nuvem com o deploy do
   merge, desligada até `FISCAL_CONFERENCIA=1` no serviço `regem-api`; no servidor da loja não existe. ⚠️ Pede `.exe`: as tabelas
   novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21). ⚠️ E pede `.zip`: a emissão passa a recusar o NCM
   incompleto antes de gastar número (ERR-1925), e quem emite na loja é o servidor dela.** Depois do deploy, enviar de novo o ZIP do
   IBPT no Console (enche a descrição da tabela do NCM) e rodar a avaliação do Mister no Console (8 casos novos). Sem APK.
 
+- **O recado do cliente à cozinha pelo chat do iFood e da 99, e o pedido de mudança feito pelo app do iFood (25/12; sem migration) —
+  depois do `.exe` 1.30.23; vale na nuvem com o deploy do merge, sem nada a instalar.** "Sem cebola", dito no chat, vai ao cartão da
+  cozinha, a uma via "PEDIDO ALTERADO" e ao Painel; o pedido de mudança que o cliente faz pela tela do pedido no app do iFood vira caso
+  com o relógio dos 5 minutos (ERR-1961). O servidor 1.30.23 já mostra o aviso no KDS e já imprime a via que a nuvem manda. **O
+  `.zip` acrescenta:** a via "PEDIDO ALTERADO" que o próprio servidor da loja monta passa a levar as notas do cliente (até lá, elas
+  ficam no cartão e na via da nuvem), e a Central aberta pelo servidor da loja mostra a conversa dentro do caso. **App de
+  atendimento:** a conversa dentro do caso de mudança entra com o próximo APK; até lá, o caso aparece com o texto e o prazo.
 - **A taxa de serviço em linha própria na via do cliente, com "(opcional)" (24/12; sem migration) — depois do `.exe` 1.30.23.
   ⚠️ Pede `.zip`: o papel sai do servidor da loja.** Na nuvem, vale com o deploy do merge. Sem APK.
 
@@ -1750,8 +1777,13 @@ e 615, são só da nuvem; a 191, esvaziada no #1887, também). As tabelas só da
 (602) e da escala pela conversa (604 e 606) estão no `SO_NUVEM` do `sync-daemon.mjs`, o "Também aparece em" (610) sobe pelo
 `PUSH_TABLES` dele e a ponte do chat vai só no instalador — por isso o `.exe`. **Defeito conhecido que vai nele:** a ponte do
 chat (0.8.0) não envia mensagem pelo iFood desde 09/12, porque o Gestor de Pedidos trocou a tela do pedido; já era assim na
-1.30.22, e a correção (0.8.1) vem em PR própria. **Instalação na loja piloto:** a fazer; o resultado entra na próxima PR que
-mexer neste arquivo.
+1.30.22, e a correção (0.8.1) vem em PR própria. **✅ INSTALADA na loja piloto em 24/12
+23:30–23:34**, com a loja fechada. O `.exe` foi conferido no servidor pelo SHA antes de abrir, e o dono seguiu o assistente
+e fez o login do C&O. Reinstalação limpa: os dados locais conferidos na nuvem (3 linhas de função de colaborador que
+o envio normal tinha pulado subiram ali), a cópia cifrada de antes, o banco novo e as migrations 601, 609,
+610 e 611 `OK`. Resultado: `/ping` 1.30.23 com o banco, os 5 serviços no ar, as 3 tarefas prontas, `edge_status` 1.30.23
+`sync_ok` e a 1ª carga com 83.081 linhas; a ponte 0.8.0 e o ícone abriram sozinhos. Depois dela, pela tela: Via da retirada ›
+"Quando sai" em "Na entrega ao cliente", que o servidor antigo ignorava.
 
 ## Release anterior: `1.30.22` — gerada em 20/12/2026 da `origin/main` `2dfa01b19` (depois do #1824), **SÓ `.exe` COMPILADO**
 

@@ -15,7 +15,7 @@ import { lerEstacoes } from '../../common/fluxo-kds';
 import { FUSO_SQL, noFuso, noPeriodo } from '../../common/fuso-sql';
 import { idadeDoTurno } from '../../common/turno';
 import { DashboardService } from '../dashboard/dashboard.service';
-import { CANAIS_DA_PAUSA, NOME_DO_CANAL } from '../../common/pausa-do-canal';
+import { CANAIS_DA_PAUSA, canalSeguePausado, NOME_DO_CANAL } from '../../common/pausa-do-canal';
 import { AtendimentoService } from '../atendimento/atendimento.service';
 import { ConferenciaService } from '../conferencia/conferencia.service';
 import { DeliveryService } from '../delivery/delivery.service';
@@ -131,6 +131,7 @@ import { WhatsappGastoService } from '../whatsapp/whatsapp-gasto.service';
 import { FRANQUIA_DO_ATENDIMENTO, FRASE_DO_ESTIMADO, LinhaSomada, mesesAntes, primeiroDoMes, projecaoDoMes, resumoDasLinhas, ultimoDoMes } from '../whatsapp/whatsapp-gasto';
 import { ASSUNTOS_DO_LINK, AssuntoDoLink, TELA_DO_ASSUNTO, acharPessoa, enderecoDoApp, mensagemDoLink, resumoDaContagem } from './link-de-conferencia';
 import { FERRAMENTAS_DA_ESCALA, type FerramentaDaEscala } from './mister-escala';
+import type { FerramentaDasContas } from './mister-contas';
 import { MisterPropostasService, PropostaPendente } from './mister-propostas.service';
 import { MisterTelasService } from './mister-telas.service';
 import { MOTIVO_NAO_TEM, SIGA_DO_QUE_FALTA, comMotivo, motivoDoPerfil } from './mister-motivo';
@@ -157,6 +158,7 @@ import {
   lojaPedida,
   numeroDoPedido,
   ondeDemorou,
+  pausaDoCanalNaResposta,
   pedidoComoNoQuadro,
   periodoAnterior,
   periodoDaFerramenta,
@@ -179,7 +181,7 @@ import {
   semValoresNoTexto,
   entradaDoGraficoPorHora,
 } from './mister-agente.regras';
-import { GUIA_DE_USO, SecaoDoGuia, buscarNoGuia, quemAbre } from './mister-guia-de-uso';
+import { SecaoDoGuia, buscarNoGuia, guiaDeUso, quemAbre } from './mister-guia-de-uso';
 import { canceladoComVendaDePe, concluidoSemPagamento, pixSemEstorno, vendaComNotaComProblema, vendaDesfeitaComNota } from './mister-conciliacao';
 import { primeiroNome } from './mister.regras';
 import { diaCurto, montarAgenda, periodoDaAgenda } from './mister-clima-eventos';
@@ -251,6 +253,12 @@ export interface EscopoDoMister {
   horasDoPin?: number | null;
   /** AG2: a pessoa está falando pela tela do Regem (o sinal do que ela fez diz por onde). */
   naTela?: boolean;
+}
+
+/** O que o `MisterContasService` oferece aqui. `resumo` nulo = a conferência está desligada: a consulta das contas é a de sempre. */
+interface PortaDasContas {
+  atender(nome: FerramentaDasContas, e: EscopoDoMister, en: Record<string, unknown>): Promise<ResultadoDaFerramenta>;
+  resumo(e: EscopoDoMister, lojaId: string | null, busca: string): Promise<Record<string, unknown> | null>;
 }
 
 /** Versão 6, M6d: as consultas que trazem dados de pessoas — esperam o PIN quando a sessão está pendente. */
@@ -369,7 +377,6 @@ const lidoAgora = (): string => {
 const CANAL_DO_PEDIDO: Record<(typeof CANAIS_DA_PAUSA)[number], string> = { cardapio: 'cardapio', ifood: 'ifood', food99: '99food' };
 /** No máximo estas lojas na resposta dos canais sem loja escolhida (uma leitura da pausa por loja). */
 const MAX_LOJAS_NOS_CANAIS = 10;
-const SITUACAO_DA_PAUSA_NO_APP = { pausando: 'ainda indo para o app', aplicada: 'pausado no app também', erro: 'o app não aceitou a pausa' } as const;
 /** No máximo estes casos do Atendimento na resposta (as contagens são de todos). */
 const CASOS_DO_ATENDIMENTO = 10;
 /** A situação e o porquê de uma linha da conferência do cardápio, em português (os códigos são os da tela). */
@@ -785,6 +792,10 @@ export class MisterFerramentasService {
       case 'regras_da_escala':
       case 'montar_escala':
         return this.escalaDaLoja ? this.escalaDaLoja(nome, e, en, loja) : Promise.resolve(recusa('A escala pela conversa ainda não está disponível neste servidor.'));
+      case 'conferir_cobranca':
+      case 'golpe_na_cobranca':
+      case 'conta_do_fornecedor_mudou':
+        return this.contas ? this.contas.atender(nome, e, en) : Promise.resolve(recusa('A conferência das contas a pagar ainda não está disponível neste servidor.'));
     }
   }
 
@@ -967,6 +978,11 @@ export class MisterFerramentasService {
   private escalaDaLoja: ((nome: FerramentaDaEscala, e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
   registrarEscala(f: (nome: FerramentaDaEscala, e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
     this.escalaDaLoja = f;
+  }
+  // As contas a pagar conferidas (fase C3), pelo `MisterContasService`: as três ferramentas e o que a consulta das contas ganha com elas.
+  private contas: PortaDasContas | null = null;
+  registrarContas(f: PortaDasContas): void {
+    this.contas = f;
   }
 
   /**
@@ -1214,7 +1230,7 @@ export class MisterFerramentasService {
     if (!this.pausa) return recusa('Não consigo ler a pausa dos canais agora.');
     const estado: any = await this.pausa.estado(e.tenantId, loja.atual);
     const nome = NOME_DO_CANAL[canal as keyof typeof NOME_DO_CANAL] ?? canal;
-    if (!estado?.canais?.find((c: any) => c.canal === canal)?.pausa) return recusa(`O ${nome} não está pausado agora em ${loja.nome}: não há o que olhar.`);
+    if (!canalSeguePausado(estado?.canais?.find((c: any) => c.canal === canal)?.pausa)) return recusa(`O ${nome} não está pausado agora em ${loja.nome}: não há o que olhar.`);
     const r = await this.vigia!.olhar({ tenantId: e.tenantId, colaboradorId: e.colaboradorId }, { alvo: 'canal', referencia: referenciaDoCanal(canal, loja.atual), rotulo: nome, estado: 'pausado' });
     return r.ok ? this.combinado(r, 'ele reabrir') : recusa(r.erro);
   }
@@ -1715,6 +1731,13 @@ export class MisterFerramentasService {
     };
     const situacao = (v: string | null) => (!v ? 'sem data' : v < hoje ? 'vencida' : v === hoje ? 'vence hoje' : 'a vencer');
     const aPagar = doTipo('pagar');
+    // C3: o que está segurado, o que falta conferir e o que não chegou. Se essa parte falhar, a consulta responde sem ela.
+    const conferencia = this.contas
+      ? await this.contas.resumo(e, loja.atual, busca).catch((err: any) => {
+          this.logger.warn(`a conferência das contas não entrou na consulta: ${err?.code ?? err?.cause?.code ?? err?.name ?? 'erro'}`);
+          return { erro: 'Não li agora o que está segurado nem o que falta conferir: veja em Financeiro › Contas a pagar.' };
+        })
+      : null;
     return {
       ok: true,
       dados: {
@@ -1740,6 +1763,7 @@ export class MisterFerramentasService {
           ...(e.verValores && p.pix ? { pixCopiaECola: String(p.pix).slice(0, 512), pixPara: recebedorDoPix(p.pix) } : {}),
           ...(p.temFoto ? { fotoGuardada: true } : {}),
         })),
+        ...(conferencia ? { conferencia } : {}),
         ...(e.verValores ? {} : { aviso: SEM_VALORES }),
       },
     };
@@ -1966,9 +1990,10 @@ export class MisterFerramentasService {
     const en = (entrada && typeof entrada === 'object' && !Array.isArray(entrada) ? entrada : {}) as Record<string, unknown>;
     const assunto = typeof en.assunto === 'string' ? en.assunto.trim().slice(0, 200) : '';
     if (!assunto) return recusa('Diga o assunto: o que a pessoa quer fazer ou achar no Regem.');
-    const achadas = buscarNoGuia(assunto, GUIA_DE_USO);
+    const guia = guiaDeUso();
+    const achadas = buscarNoGuia(assunto, guia);
     if (!achadas.length) {
-      return { ok: true, dados: { encontrado: false, assunto, assuntosDoGuia: GUIA_DE_USO.map((s) => s.titulo) } };
+      return { ok: true, dados: { encontrado: false, assunto, assuntosDoGuia: guia.map((s) => s.titulo) } };
     }
     const abre = (s: SecaoDoGuia): boolean => this.abreATela(e, s);
     // M3d: a imagem da tela (o primeiro assunto que tem e que a pessoa abre) vai antes do texto, pelo endereço público.
@@ -1994,7 +2019,7 @@ export class MisterFerramentasService {
           ...(s.veja?.length
             ? {
                 vejaTambem: s.veja
-                  .map((id) => GUIA_DE_USO.find((x) => x.id === id))
+                  .map((id) => guia.find((x) => x.id === id))
                   .filter((x): x is SecaoDoGuia => !!x)
                   .map((x) => ({ assunto: x.titulo, ondeFica: x.caminho.join(' › ') })),
               }
@@ -2173,20 +2198,9 @@ export class MisterFerramentasService {
     const canais = CANAIS_DA_PAUSA.map((c) => {
       const noPainel = estado?.canais?.find((x: any) => x.canal === c);
       const p = doPedido(CANAL_DO_PEDIDO[c]);
-      const pz = noPainel?.pausa;
       return {
         canal: NOME_DO_CANAL[c],
-        pausa: !estado
-          ? { aviso: 'Não consegui ler a pausa agora.' }
-          : pz
-            ? {
-                pausado: true,
-                volta: String(pz.volta?.texto ?? ''),
-                motivo: String(pz.rotulo ?? ''),
-                ...(pz.pausadoPorNome ? { pausadoPor: primeiroNome(String(pz.pausadoPorNome)) } : {}),
-                ...(pz.externo ? { noApp: SITUACAO_DA_PAUSA_NO_APP[pz.externo.situacao as keyof typeof SITUACAO_DA_PAUSA_NO_APP] ?? null } : {}),
-              }
-            : { pausado: false },
+        pausa: !estado ? { aviso: 'Não consegui ler a pausa agora.' } : pausaDoCanalNaResposta(noPainel?.pausa),
         ultimoPedido: p ? String(p.ultimo) : null,
         ultimoPedidoHaMinutos: p ? inteiro(p.ha_min) : null,
         pedidosHoje: p ? inteiro(p.hoje) : 0,

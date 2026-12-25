@@ -3,12 +3,13 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { contasConferidasLigada } from '../../common/contas-conferidas';
 import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
 import { ehAvisoDeNotaDeCompra } from './mister-avisos-notas-compra';
 import { conferenciaFiscalDisponivel } from '../fiscal-conferencia/fiscal-conferencia.comum';
 import { ehAvisoDoFiscal } from './mister-avisos-fiscal';
 import { ehAvisoObrigatorio } from './mister-travas';
-import { Destino, NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, destinosAceitos, ehTipoDeAviso, regraQueVale } from './mister-avisos.regras';
+import { Destino, NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, destinosAceitos, ehTipoDeAviso, regraQueVale, tiposNaTela } from './mister-avisos.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -109,9 +110,9 @@ export class MisterAvisosConfigService {
     const salvas = await this.salvas(tenantId);
     return {
       destinos: Object.entries(NOME_DO_DESTINO).map(([id, nome]) => ({ id, nome })),
-      // Notas de compra (N3) e fiscal do restaurante (FR4): os avisos de cada um só aparecem com a chave dele ligada (`NOTAS_SEFAZ` e
-      // `FISCAL_CONFERENCIA`).
-      avisos: TIPOS_DE_AVISO.filter(
+      // Os avisos das notas de compra (N3), do fiscal do restaurante (FR4) e das contas a pagar (C3) só aparecem com a chave de cada um
+      // ligada (`NOTAS_SEFAZ`, `FISCAL_CONFERENCIA` e `CONTAS_CONFERIDAS`).
+      avisos: tiposNaTela(contasConferidasLigada()).filter(
         (t) => (!ehAvisoDeNotaDeCompra(t.tipo) || notasSefazDisponivel()) && (!ehAvisoDoFiscal(t.tipo) || conferenciaFiscalDisponivel()),
       ).map((t) => ({
         tipo: t.tipo,

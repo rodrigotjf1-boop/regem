@@ -11,7 +11,7 @@ import { RoboRespostaService } from '../whatsapp/robo-resposta.service';
 import { WhatsappController } from '../whatsapp/whatsapp.controller';
 import { PreEntrevistaService } from '../vagas/pre-entrevista/pre-entrevista.service';
 import { ehChaveDoChat } from '../../common/conversa-do-robo';
-import { ConversaDaFerramenta, FERRAMENTA_DO_RECADO, FeitoDaFerramenta, NOMES_DAS_FERRAMENTAS, NOMES_DO_CHAT, pedidoDaFerramenta } from './atendente-ferramentas';
+import { ConversaDaFerramenta, FeitoDaFerramenta, NOMES_DAS_FERRAMENTAS, NOMES_DO_CHAT, NOMES_SO_DO_CHAT, pedidoDaFerramenta } from './atendente-ferramentas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -165,10 +165,10 @@ export class AtendenteFerramentasService implements OnApplicationBootstrap {
    */
   async executar(nome: unknown, entrada: unknown, c: ConversaDaFerramenta): Promise<FeitoDaFerramenta> {
     if (!NOMES_DAS_FERRAMENTAS.has(String(nome))) return { ok: false, dados: { erro: `Ferramenta desconhecida: use só as da lista.` } };
-    // F2a da Q9: cada canal só roda a lista dele — no chat do iFood e da 99, as do chat; o recado à entrega, só no chat. A IA
-    // recebe só a lista do canal; isto segura o nome que chegou por outro caminho.
+    // F2a da Q9: cada canal só roda a lista dele — no chat do iFood e da 99, as do chat; os recados (à entrega e à cozinha), só no
+    // chat. A IA recebe só a lista do canal; isto segura o nome que chegou por outro caminho.
     const noChat = ehChaveDoChat(c.instancia);
-    if (noChat ? !NOMES_DO_CHAT.has(String(nome)) : String(nome) === FERRAMENTA_DO_RECADO.name)
+    if (noChat ? !NOMES_DO_CHAT.has(String(nome)) : NOMES_SO_DO_CHAT.has(String(nome)))
       return { ok: false, dados: { erro: 'Esta ferramenta não serve nesta conversa: use só as da lista.' } };
     const p = pedidoDaFerramenta(nome, entrada, c);
     if (!p) return { ok: false, dados: { erro: 'Ferramenta desconhecida: use só as da lista.' } };
@@ -247,6 +247,9 @@ export class AtendenteFerramentasService implements OnApplicationBootstrap {
           break;
         case 'recado':
           dados = await this.pedido.recadoDaEntrega(p.corpo, p.query, s);
+          break;
+        case 'recado_da_cozinha':
+          dados = await this.pedido.recadoDaCozinha(p.corpo, p.query, s);
           break;
         case 'resumo':
           dados = await this.pedido.resumo(p.corpo, p.query, s, ficha);

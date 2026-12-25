@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { contasConferidasLigada } from '../../common/contas-conferidas';
 import { contarLojas, custoMedioNaLoja } from '../../common/custo-loja';
 import { ORIGENS_QUE_PONDERAM, refazerCustoDaCorrecao, voltaDoCusto } from '../../common/custo-refeito';
 import { travarInsumos } from '../../common/trava-do-insumo';
@@ -1677,11 +1678,27 @@ export class MovimentacoesService {
         const [contas] = rows(
           await tx.execute(sql`select count(*)::int as n from titulo_financeiro where tenant_id = ${tenantId} and origem_id = ${doc.id} and status <> 'cancelado'`),
         );
-        const avisos: string[] = [
-          Number(contas?.n ?? 0) > 0
-            ? `A conta a pagar ${ePedido ? 'deste pedido' : 'desta nota'} não muda. Se a nota não vale, cancele a conta em Financeiro › Contas a pagar; ao receber de novo, nenhuma conta nova é criada.`
-            : `${ePedido ? 'Este pedido' : 'Esta nota'} não tem conta a pagar ligada. Se a nota foi lançada à parte, confira em Financeiro › Contas a pagar.`,
-        ];
+        // Com as contas conferidas (só na nuvem), a conta que não passou na conferência ainda não é um título: só existe em `conta_pagar`.
+        const [seguradas] = contasConferidasLigada()
+          ? rows(
+              await tx.execute(sql`
+                select count(*)::int as n from conta_pagar
+                 where tenant_id = ${tenantId} and origem_id = ${doc.id} and titulo_id is null and situacao in ('segurada', 'conferir')`),
+            )
+          : [];
+        const nasContas = Number(contas?.n ?? 0);
+        const presas = Number(seguradas?.n ?? 0);
+        const avisos: string[] = [];
+        if (nasContas > 0 || !presas)
+          avisos.push(
+            nasContas > 0
+              ? `A conta a pagar ${ePedido ? 'deste pedido' : 'desta nota'} não muda. Se a nota não vale, cancele a conta em Financeiro › Contas a pagar; ao receber de novo, nenhuma conta nova é criada.`
+              : `${ePedido ? 'Este pedido' : 'Esta nota'} não tem conta a pagar ligada. Se a nota foi lançada à parte, confira em Financeiro › Contas a pagar.`,
+          );
+        if (presas)
+          avisos.push(
+            `${presas === 1 ? 'A conta a pagar' : `${presas} contas a pagar`} ${ePedido ? 'deste pedido' : 'desta nota'} ${presas === 1 ? 'está segurada' : 'estão seguradas'} em Financeiro › Contas a pagar. Se a nota não vale, o presidente pode ${presas === 1 ? 'descartá-la' : 'descartá-las'} lá; ao receber de novo, nenhuma conta nova é criada.`,
+          );
         for (const l of listaItens)
           if (l.saldo.depois < -EPS)
             avisos.push(

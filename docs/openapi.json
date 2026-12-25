@@ -24442,8 +24442,8 @@
             "schema": {
               "enum": [
                 "pausar",
-                "retomar",
-                "cancelar"
+                "cancelar",
+                "retomar"
               ],
               "type": "string"
             }
@@ -25464,6 +25464,36 @@
     "/api/v1/publico/bot/pedido/recado-da-entrega": {
       "post": {
         "operationId": "RoboPedidoController_recadoDaEntrega",
+        "parameters": [
+          {
+            "name": "x-regem-robo-segredo",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "RoboPedido"
+        ]
+      }
+    },
+    "/api/v1/publico/bot/pedido/recado-da-cozinha": {
+      "post": {
+        "operationId": "RoboPedidoController_recadoDaCozinha",
         "parameters": [
           {
             "name": "x-regem-robo-segredo",
@@ -36309,6 +36339,659 @@
         },
         "tags": [
           "BancoRepasses"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar": {
+      "get": {
+        "operationId": "ContasAPagarController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/primeiro": {
+      "get": {
+        "operationId": "ContasAPagarController_primeiro",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/nao-chegaram": {
+      "get": {
+        "operationId": "ContasAPagarController_naoChegaram",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/pin": {
+      "get": {
+        "operationId": "ContasAPagarController_pin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/quem-cobra": {
+      "get": {
+        "operationId": "ContasAPagarController_listarQuemCobra",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      },
+      "post": {
+        "operationId": "ContasAPagarController_incluirQuemCobra",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/quem-cobra/{id}": {
+      "put": {
+        "operationId": "ContasAPagarController_mudarQuemCobra",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/de-todo-mes": {
+      "get": {
+        "operationId": "ContasAPagarController_listarDeTodoMes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      },
+      "post": {
+        "operationId": "ContasAPagarController_incluirDeTodoMes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/de-todo-mes/{id}/nao-vem-mais": {
+      "post": {
+        "operationId": "ContasAPagarController_naoVemMais",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/lancar-a-mao": {
+      "post": {
+        "operationId": "ContasAPagarController_lancarAMao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}": {
+      "get": {
+        "operationId": "ContasAPagarController_ver",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/lancar": {
+      "post": {
+        "operationId": "ContasAPagarController_lancar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/liberar": {
+      "post": {
+        "operationId": "ContasAPagarController_liberar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/descartar": {
+      "post": {
+        "operationId": "ContasAPagarController_descartar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/desfazer-lancamento": {
+      "post": {
+        "operationId": "ContasAPagarController_desfazerLancamento",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/ja-paguei": {
+      "post": {
+        "operationId": "ContasAPagarController_jaPaguei",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/desfazer-ja-paguei": {
+      "post": {
+        "operationId": "ContasAPagarController_desfazerJaPaguei",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/baixa-pelo-extrato": {
+      "post": {
+        "operationId": "ContasAPagarController_baixaPeloExtrato",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/baixa-com-pin": {
+      "post": {
+        "operationId": "ContasAPagarController_baixaComPin",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/desfazer-baixa": {
+      "post": {
+        "operationId": "ContasAPagarController_desfazerBaixa",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/avisar-presidente": {
+      "post": {
+        "operationId": "ContasAPagarController_avisarPresidente",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/contas-a-pagar/{id}/abrir-foto": {
+      "post": {
+        "operationId": "ContasAPagarController_abrirFoto",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ContasAPagar"
+        ]
+      }
+    },
+    "/api/v1/fornecedores/recebe/pin": {
+      "get": {
+        "operationId": "FornecedorRecebeController_paginaDoPin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FornecedorRecebe"
+        ]
+      }
+    },
+    "/api/v1/fornecedores/{id}/recebe": {
+      "get": {
+        "operationId": "FornecedorRecebeController_ver",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FornecedorRecebe"
+        ]
+      },
+      "put": {
+        "operationId": "FornecedorRecebeController_mudar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FornecedorRecebe"
+        ]
+      }
+    },
+    "/api/v1/fornecedores/{id}/contato": {
+      "put": {
+        "operationId": "FornecedorRecebeController_mudarContato",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FornecedorRecebe"
+        ]
+      }
+    },
+    "/api/v1/fornecedores/{id}/avisar-presidente": {
+      "post": {
+        "operationId": "FornecedorRecebeController_avisarPresidente",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "FornecedorRecebe"
         ]
       }
     },

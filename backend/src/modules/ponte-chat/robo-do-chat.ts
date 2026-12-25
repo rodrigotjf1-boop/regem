@@ -341,6 +341,29 @@ export function destinoDoRecado(p: { status: string; modo: ModoEntrega; entregad
   return { vaiPara: p.status === 'despachado' && marcado ? 'entregador' : 'loja', naoDa: null };
 }
 
+/** Para onde vai o que o cliente pede a quem prepara: o cartão e a via da cozinha, a tela da loja, ou não dá (null). */
+export type DestinoDaCozinha = 'cozinha' | 'loja' | null;
+
+/** Por que o recado à cozinha não dá — o motivo que a ferramenta devolve (V131). */
+export type CozinhaNaoDa = 'dois_pedidos' | 'pedido_encerrado' | 'ja_saiu' | 'com_a_equipe';
+
+/**
+ * A REGRA ÚNICA do recado à cozinha (CH-9 e CH-10, V74): o campo `recadoParaACozinha`, a ferramenta `recado_para_a_cozinha` e a
+ * observação pedida pelo app do iFood decidem por aqui. Quem entrega não importa — a comida ainda está na loja. Sendo feito → a
+ * cozinha; pronto, ou esperando no balcão → a tela da loja, que vê se ainda dá. A loja que desligou "O robô faz mudanças simples"
+ * recebe o pedido pela equipe.
+ */
+export function destinoDaCozinha(p: { status: string; modo: ModoEntrega; mudaPedido?: unknown; doisPedidos?: boolean }): {
+  vaiPara: DestinoDaCozinha;
+  naoDa: CozinhaNaoDa | null;
+} {
+  if (p.doisPedidos === true) return { vaiPara: null, naoDa: 'dois_pedidos' };
+  if (!EM_ANDAMENTO.has(p.status)) return { vaiPara: null, naoDa: 'pedido_encerrado' };
+  if (p.status === 'despachado' && p.modo !== 'retirada') return { vaiPara: null, naoDa: 'ja_saiu' };
+  if (p.mudaPedido === false) return { vaiPara: null, naoDa: 'com_a_equipe' };
+  return { vaiPara: p.status === 'novo' || p.status === 'confirmado' ? 'cozinha' : 'loja', naoDa: null };
+}
+
 const limpo = (v: unknown, max: number): string => {
   const s = typeof v === 'string' || typeof v === 'number' ? String(v) : '';
   const t = s.replace(/\s+/g, ' ').trim();
@@ -429,6 +452,10 @@ export type DetalheDoPedidoNoChat = {
   entregadorId?: unknown;
   /** A 99: outro pedido do MESMO cliente em andamento nos últimos 2 dias (a conversa é do cliente, não do pedido — CH-8). */
   doisPedidos?: boolean;
+  /** O ajuste "O robô faz mudanças simples" da loja (`robo_config.muda_pedido`): só `false` desliga. */
+  mudaPedido?: unknown;
+  /** O que o cliente pediu pelo app do iFood, em texto (`mudanca-pelo-app.ts`). */
+  mudancaPedidaNoApp?: string | null;
   /** Para a hora prometida (`acompanharPedido`, a mesma conta do WhatsApp): a entrada, o tipo, o `raw` e o prazo lido. */
   criadoEm?: unknown;
   tipo?: unknown;
@@ -452,6 +479,7 @@ export function detalheDoPedidoNoChat(l: any): DetalheDoPedidoNoChat {
     motivoCancelamento: l?.motivoCancelamento,
     entregadorId: l?.entregadorId,
     doisPedidos: l?.doisPedidos === true,
+    mudaPedido: l?.mudaPedido,
     criadoEm: l?.criadoEm,
     tipo: l?.tipo,
     raw: l?.raw,
@@ -496,6 +524,10 @@ export type PedidoParaOAtendente = {
   motivoCancelamento: string | null;
   /** CH-2 e CH-3: para onde vai o recado do cliente à entrega (`destinoDoRecado`) — null = não dá. */
   recadoVaiPara: DestinoDoRecado;
+  /** CH-9 e CH-10: para onde vai o que o cliente pede a quem prepara (`destinoDaCozinha`) — null = não dá. */
+  recadoParaACozinha: DestinoDaCozinha;
+  /** CH-12: o que o cliente já pediu pela tela do pedido no app do iFood, o que foi feito e quem responde. */
+  mudancaPedidaNoApp: string | null;
   /** CH-8: o cliente tem outro pedido em andamento na 99 — perguntar qual é antes de passar recado. */
   doisPedidos: boolean;
 };
@@ -564,6 +596,8 @@ export function pedidoParaOAtendente(
     motivoDoAtraso: acomp?.motivoDoAtraso ?? null,
     motivoCancelamento: p.status === 'cancelado' ? limpo(detalhe.motivoCancelamento, 200) || null : null,
     recadoVaiPara: recado.vaiPara,
+    recadoParaACozinha: destinoDaCozinha({ status: p.status, modo: p.modo, mudaPedido: detalhe.mudaPedido, doisPedidos: detalhe.doisPedidos }).vaiPara,
+    mudancaPedidaNoApp: detalhe.mudancaPedidaNoApp || null,
     doisPedidos: detalhe.doisPedidos === true,
   };
 }

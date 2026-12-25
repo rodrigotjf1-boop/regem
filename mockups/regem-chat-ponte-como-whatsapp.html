@@ -12,7 +12,10 @@
    marketplaces já estão sendo repassadas para atendimento até quando não é necessário." Continua o #1694 (ERR-1707: a IA passou a
    receber o pedido da conversa). Nada aqui fala com o Regem; a loja ("Burger da Praça"), os clientes, o entregador e os números de
    pedido são inventados. O estilo é o dos protótipos aprovados (regem-bandeiras-pagamento.html).
-   Vistas: (1) O que achei; (2) No chat; (3) Na loja; (4) Notas e decisões (CH-1 a CH-8). */
+   VERSÃO 2 (25/12/2026): a COZINHA. Pedido do dono, 24/12/2026: "a mesma dinamica e recursos quando atende no whatsapp do cardapio regem
+   ele consiga incluir pelo chat do ifood" — e o de 09/11/2026 (a cliente pediu "adicionar observação" no chat do iFood). O recado à
+   cozinha (CH-9 a CH-11) e o pedido de mudança que o cliente faz pelo app do iFood (CH-12 e CH-13), com as recomendadas.
+   Vistas: (1) O que achei; (2) No chat; (3) Na loja; (4) Notas e decisões (CH-1 a CH-13). */
 :root{
   --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
   --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
@@ -127,12 +130,45 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 .pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
 .pr ul{margin:6px 0 0}
 .zip{display:inline-block;background:var(--info-bg);color:var(--info);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+
+/* versão 2: a comparação, o KDS, o papel e o caso do pedido de mudança feito pelo app do iFood */
+.sec{font-family:var(--display);font-size:clamp(17px,2vw,21px);margin:28px 0 6px}
+.novo{display:inline-block;background:var(--ouro-bg);color:var(--ouro);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px}
+.comp{display:grid;gap:8px;max-width:1000px;margin:8px 0 18px}
+.comp-l{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px 16px}
+.comp-l h3{margin:0;font-family:var(--display);font-size:15px}
+.comp-l p{margin:0;font-size:14px}
+.comp-l p small{display:block;font-weight:700;color:var(--ink-2);font-size:12px}
+@media (min-width:820px){.comp-l{grid-template-columns:minmax(0,1fr) repeat(3,minmax(0,1.2fr))}}
+.kds{--k-fundo:#E9EDF1;--k-card:#FFFFFF;--k-ink:#0F2230;--k-2:#3D5163;--k-line:#B9C5D0;background:var(--k-fundo);border:1px solid var(--k-line);border-radius:14px;padding:12px;margin:0 0 10px}
+.kds.escuro{--k-fundo:#0A141C;--k-card:#14222E;--k-ink:#F3F7FA;--k-2:#C3D0DC;--k-line:#2E4456}
+.kds-cartao{background:var(--k-card);color:var(--k-ink);border:1px solid var(--k-line);border-radius:12px;padding:12px;display:grid;gap:10px}
+.kds-topo{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 12px}
+.kds-topo b{font-family:var(--mono);font-size:22px}
+.kds-topo span{color:var(--k-2);font-weight:600;font-size:14px}
+.kds-aviso{background:var(--k-ink);color:var(--k-card);border-radius:10px;padding:9px 11px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;font-weight:800;font-size:16px}
+.kds-aviso button{min-height:40px;padding:0 16px;border-radius:9px;border:0;background:var(--k-card);color:var(--k-ink);font-weight:800;font-size:15px}
+.kds-item{font-size:19px;font-weight:700;overflow-wrap:anywhere}
+.kds-item small{display:block;font-size:15.5px;font-weight:600;margin-top:2px}
+.papel{width:100%;max-width:310px;background:#fff;color:#111;border:1px solid var(--line-2);border-radius:6px;padding:16px 14px;font-family:var(--mono);font-size:13px;line-height:1.4;box-shadow:0 10px 24px rgba(15,34,48,.14);margin:0 0 10px;overflow-wrap:anywhere}
+.papel p{margin:0}
+.papel .g4{font-size:33px;font-weight:700;text-align:center;line-height:1.08}
+.papel .g2{font-size:17px;font-weight:700;text-align:center;line-height:1.2}
+.papel .c{text-align:center;font-weight:700}
+.papel hr{border:0;border-top:1.5px dashed #111;margin:9px 0}
+.selo.imediato{background:var(--crit-bg);color:var(--crit)}
+.selo.urgente{background:var(--ouro-bg);color:var(--ouro)}
+.relogio{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;background:var(--crit-bg);border:1.5px solid #EDBDBD;border-radius:10px;padding:10px 12px}
+.relogio b{font-family:var(--mono);font-size:26px}
+.relogio span{min-width:0;flex:1 1 240px}
+.conversa{background:#F3F4F6;border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:6px}
+.caso-central .acoes{display:flex;flex-wrap:wrap;gap:8px}
 </style>
 </head>
 <body>
 <header class="proto">
   <strong>Protótipo · o chat do iFood e da 99 como o WhatsApp</strong>
-  <span class="obs">versão 1 · A APROVAR · pedido do dono de 09/12/2026 · continua o #1694 (ERR-1707) · nada aqui fala com o Regem</span>
+  <span class="obs">versão 2 (25/12/2026) · CH-1 a CH-8 aprovadas em 09/12/2026 · CH-9 a CH-13, a cozinha, com as recomendadas · nada aqui fala com o Regem</span>
   <nav class="abas" aria-label="Vistas do protótipo">
     <button type="button" class="aba" data-grupo="vista" data-valor="achei">O que achei</button>
     <button type="button" class="aba" data-grupo="vista" data-valor="chat">No chat</button>
@@ -186,6 +222,32 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 
   <div class="achado"><h2>A proposta, em uma frase</h2>
     <p>O atendente do chat passa a ler o pedido inteiro (sem telefone) e a <b>passar recados à entrega</b> — no app do entregador quando ele está marcado, senão na tela da loja, <b>sem abrir caso</b>. A Central fica com o que só uma pessoa resolve: faltou item, veio errado, cancelar, reembolso, mudar o endereço, cliente chateado.</p>
+  </div>
+
+  <h2 class="sec">Na versão 2: a cozinha (conferido em 24 e 25/12/2026)</h2>
+  <p class="intro">Em 24/12 o dono pediu que o atendente tenha no chat do iFood a mesma dinâmica e os mesmos recursos do WhatsApp do cardápio. Com o recado à entrega resolvido na versão 1, o assunto que mais sobrava para a equipe era mudar o pedido ou a observação: 7 dos 38 casos contados acima. No WhatsApp, o "sem cebola" chega ao cartão da cozinha; no chat, virava caso.</p>
+  <div class="medidas">
+    <div class="medida"><b>Pedidos de mudança feitos pelo app do iFood</b><span class="num">7</span><p>De 05/11 a 20/12, na loja-piloto: 6 de observação e 1 de troca de itens. Chegam no chat, como texto comum.</p></div>
+    <div class="medida"><b>Prazo do iFood para a loja responder</b><span class="num">5 min</span><p>Aceitou no Gestor, o pedido muda. Recusou ou não respondeu, segue como estava.</p></div>
+    <div class="medida"><b>Tempo do caso aberto no Regem</b><span class="num">5h30 a 8h</span><p>Os três de dezembro, sem o prazo na tela e sem a cozinha saber.</p></div>
+    <div class="medida"><b>Pedidos do iFood com cartão na cozinha</b><span class="num">64 de 64</span><p>Em 5 dias, uns 18 segundos depois do pedido. É onde o recado chega a quem prepara.</p></div>
+  </div>
+
+  <div class="achado"><h2>O que o iFood deixa fazer (lido em 25/12 na documentação e no blog de parceiros)</h2><ul>
+    <li><b>Quem muda o pedido é o cliente, no app:</b> troca de item, retirada de ingrediente, observação e, com entrega da loja, o endereço. A loja aceita ou recusa no Gestor de Pedidos, em até 5 minutos.</li>
+    <li><b>O sistema da loja não muda item.</b> Ele confirma, avisa que está pronto, despacha, cancela e rastreia. Não há operação para pôr, trocar ou tirar um item, nem para responder ao pedido de mudança.</li>
+    <li><b>Aceita a mudança</b>, o iFood avisa o sistema da loja, e o Regem já recebe esse aviso.</li>
+    <li>Fontes: <a href="https://developer.ifood.com.br/pt-BR/docs/food/guides/modules/order/endpoints/">operações do pedido</a>, <a href="https://developer.ifood.com.br/pt-BR/docs/food/guides/modules/order/events/">eventos do pedido</a> e <a href="https://blog-parceiros.ifood.com.br/como-evitar-cancelamentos/">como evitar cancelamentos</a>.</li>
+  </ul></div>
+
+  <h2 class="sec">O que o atendente resolve em cada conversa</h2>
+  <div class="comp">
+    <div class="comp-l"><h3>Recado a quem entrega</h3><p><small>WhatsApp</small>Fica no pedido; se já saiu, vai ao entregador.</p><p><small>Chat do iFood</small>Vai ao app do entregador ou à tela da loja.</p><p><small>Chat da 99</small>Igual ao iFood.</p></div>
+    <div class="comp-l"><h3>Recado à cozinha ("sem cebola")</h3><p><small>WhatsApp</small>Vai ao item do pedido, com a via nova.</p><p><small>Chat do iFood</small><span class="novo">novo</span> Vai ao cartão da cozinha, à via e ao Painel.</p><p><small>Chat da 99</small><span class="novo">novo</span> Igual ao iFood.</p></div>
+    <div class="comp-l"><h3>Pôr, tirar ou trocar um item</h3><p><small>WhatsApp</small>O atendente muda e mostra o total novo.</p><p><small>Chat do iFood</small><span class="novo">novo</span> O cliente pede pela tela do pedido no app, e a loja responde em 5 minutos.</p><p><small>Chat da 99</small>A equipe.</p></div>
+    <div class="comp-l"><h3>Mudar o endereço</h3><p><small>WhatsApp</small>O atendente muda, conferindo a área e a taxa.</p><p><small>Chat do iFood</small><span class="novo">novo</span> Pela tela do pedido no app; se já saiu, a equipe.</p><p><small>Chat da 99</small>A equipe.</p></div>
+    <div class="comp-l"><h3>Alergia ou restrição</h3><p><small>WhatsApp</small>Fica no pedido e a equipe entra, sem garantir.</p><p><small>Chat do iFood</small><span class="novo">novo</span> Vai à cozinha e a equipe entra, sem garantir.</p><p><small>Chat da 99</small><span class="novo">novo</span> Igual ao iFood.</p></div>
+    <div class="comp-l"><h3>Cancelar, reembolso, forma de pagamento, CPF</h3><p><small>WhatsApp</small>O atendente resolve, pelas regras da loja.</p><p><small>Chat do iFood</small>A equipe: o pedido é do iFood.</p><p><small>Chat da 99</small>A equipe: o pedido é da 99.</p></div>
   </div>
 </section>
 
@@ -321,6 +383,89 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
         <li>O caso já traz os itens do pedido (1× Guaraná lata 350 ml) — a equipe não precisa abrir o iFood para ver.</li></ul></div>
     </article>
   </div>
+
+  <h2 class="sec">Novo na versão 2: o que o cliente pede à cozinha</h2>
+  <p class="intro">O que não muda preço nem item é recado para quem prepara, e o atendente passa sem chamar ninguém. O que muda o pedido segue o caminho que cada plataforma tem.</p>
+  <div class="ctls">
+    <div class="ctl" role="group" aria-label="O pedido já está pronto?"><span>O pedido já está pronto?</span>
+      <button type="button" data-grupo="pronto" data-valor="nao">Não, está sendo feito</button>
+      <button type="button" data-grupo="pronto" data-valor="sim">Sim</button>
+    </div>
+  </div>
+
+  <div class="fones">
+    <!-- 8. o recado à cozinha -->
+    <article class="caso">
+      <h2><span class="n">8</span>"O x-salada é sem cebola" — o recado à cozinha</h2>
+      <div class="fone"><div class="vidro">
+        <div class="ch-topo"><span class="av">BP</span><div><b>Burger da Praça</b><small>Chat do pedido #5073 · iFood</small></div></div>
+        <div class="chat">
+          <span class="marca-dia" data-mostra="pronto:nao">Em preparo na loja</span>
+          <span class="marca-dia" data-mostra="pronto:sim">Pronto, esperando o entregador</span>
+          <div class="bolha cli"><p>Esqueci de avisar, o x-salada é sem cebola</p><small>20h41</small></div>
+          <div class="antes">Antes: caso na Central, e a cozinha sem saber.</div>
+          <div class="bolha" data-mostra="pronto:nao"><p>Avisei a cozinha: x-salada sem cebola. Não consigo garantir que ainda dá tempo, mas o recado já está lá.</p><small>20h41</small></div>
+          <div class="bolha" data-mostra="pronto:sim"><p>Seu pedido já está pronto. Pedi para a loja ver se ainda dá para tirar a cebola.</p><small>20h41</small></div>
+        </div>
+      </div></div>
+      <div class="ler"><h3>O que ele leu e fez</h3><ul>
+        <li data-mostra="pronto:nao">recadoParaACozinha: cozinha → no cartão do KDS, na via da produção e no Painel (ver "Na loja")</li>
+        <li data-mostra="pronto:sim">recadoParaACozinha: loja → só no Painel, para a loja ver se ainda dá</li>
+        <li>Nenhum caso aberto.</li>
+        <li>Sem KDS ligado e sem impressora de produção, o recado fica no Painel, e ele não diz que avisou a cozinha.</li></ul></div>
+    </article>
+
+    <!-- 9. a alergia -->
+    <article class="caso">
+      <h2><span class="n">9</span>"Sou alérgica a camarão" — a cozinha e a equipe</h2>
+      <div class="fone"><div class="vidro">
+        <div class="ch-topo c99"><span class="av">BP</span><div><b>Burger da Praça</b><small>Chat do pedido #2219 · 99</small></div></div>
+        <div class="chat">
+          <div class="bolha cli"><p>Esqueci de falar: sou alérgica a camarão</p><small>19h20</small></div>
+          <div class="antes">Antes: só o caso na Central, sem o recado à cozinha.</div>
+          <div class="bolha"><p>Passei o recado e chamei a equipe da loja, que responde por aqui. Não posso garantir que o pedido não teve contato com camarão.</p><small>19h20</small></div>
+        </div>
+      </div></div>
+      <div class="ler"><h3>O que ele leu e fez</h3><ul>
+        <li>O recado vai à cozinha e o caso abre como "Muito urgente": alergia com o pedido em andamento.</li>
+        <li>Ele nunca garante a ausência do ingrediente nem do contato. É a mesma regra do WhatsApp.</li></ul></div>
+    </article>
+
+    <!-- 10. item a mais -->
+    <article class="caso">
+      <h2><span class="n">10</span>"Dá para colocar mais uma coca?" — o caminho do iFood</h2>
+      <div class="fone"><div class="vidro">
+        <div class="ch-topo"><span class="av">BP</span><div><b>Burger da Praça</b><small>Chat do pedido #4838 · iFood</small></div></div>
+        <div class="chat">
+          <div class="bolha cli"><p>Dá para colocar mais uma coca no meu pedido?</p><small>20h10</small></div>
+          <div class="antes">Antes: caso na Central, e a equipe também não consegue pôr.</div>
+          <div class="bolha"><p>Por aqui eu não consigo mudar os itens. Você pede pela tela do pedido, no app do iFood, e a loja responde por lá em até 5 minutos. Se o app não deixar pôr, dá para fazer outro pedido só com a coca.</p><small>20h10</small></div>
+        </div>
+      </div></div>
+      <div class="ler"><h3>O que ele leu</h3><ul>
+        <li>No iFood só o cliente muda o pedido, pelo app; a loja aceita ou recusa no Gestor.</li>
+        <li>Se ele disser que não conseguiu pelo app, a equipe é chamada com o que ele quer.</li>
+        <li>Na 99, essa mudança vai direto à equipe.</li></ul></div>
+    </article>
+
+    <!-- 11. o pedido oficial do app -->
+    <article class="caso">
+      <h2><span class="n">11</span>"Quero adicionar observação do pedido" — o pedido feito pelo app</h2>
+      <div class="fone"><div class="vidro">
+        <div class="ch-topo"><span class="av">BP</span><div><b>Burger da Praça</b><small>Chat do pedido #5501 · iFood</small></div></div>
+        <div class="chat">
+          <div class="bolha cli"><p>Quero adicionar observação do pedido: sem picles</p><small>20h41</small></div>
+          <div class="antes">Antes: conversa comum. Ninguém via que a loja tinha 5 minutos para aceitar.</div>
+          <div class="bolha"><p>Oi, Joana! Recebemos a sua observação e já avisamos a loja. A resposta chega pelo app do iFood em alguns minutos.</p><small>20h41</small></div>
+        </div>
+      </div></div>
+      <div class="ler"><h3>O que ele leu e fez</h3><ul>
+        <li>O iFood manda esse pedido pelo chat, sem nenhuma marca: o começo da frase é o único sinal.</li>
+        <li>Abre na Central o caso "Mudança no pedido", com o relógio dos 5 minutos (ver "Na loja").</li>
+        <li>A observação vai à cozinha na hora. A troca de itens, só se a loja aceitar.</li>
+        <li>Ele nunca diz que a loja aceitou nem que o pedido mudou.</li></ul></div>
+    </article>
+  </div>
 </section>
 
 <!-- ═════════════ 3. NA LOJA ═════════════ -->
@@ -369,6 +514,78 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     </div>
   </div>
   <div class="dica" style="margin-top:18px;max-width:1000px"><span aria-hidden="true">ℹ️</span><span>O recado não muda nada no pedido do iFood e da 99: o cliente continua vendo lá a observação que escreveu ao pedir. O recado é só para quem leva.</span></div>
+
+  <h2 class="sec">Novo na versão 2: o recado à cozinha</h2>
+  <p class="intro">Com o pedido sendo feito, o recado aparece em três lugares ao mesmo tempo: no cartão do KDS, na via da produção e no Painel do Delivery. Com o pedido já pronto, só no Painel, para a loja ver se ainda dá.</p>
+  <div class="duas">
+    <div>
+      <p class="migalha">KDS · a estação que prepara o item, nos dois temas</p>
+      <div class="kds"><div class="kds-cartao">
+        <div class="kds-topo"><b>#73</b><span>iFood 5073 · 12 min</span></div>
+        <div class="kds-aviso"><span>! Pedido alterado 20:41</span><button type="button">Visto</button></div>
+        <div class="kds-item">1× X-Salada<small>Obs: CLIENTE PEDIU 20:41: sem cebola</small></div>
+        <div class="kds-item">1× Batata média</div>
+      </div></div>
+      <div class="kds escuro"><div class="kds-cartao">
+        <div class="kds-topo"><b>#73</b><span>iFood 5073 · 12 min</span></div>
+        <div class="kds-aviso"><span>! Pedido alterado 20:41</span><button type="button">Visto</button></div>
+        <div class="kds-item">1× X-Salada<small>Obs: CLIENTE PEDIU 20:41: sem cebola</small></div>
+        <div class="kds-item">1× Batata média</div>
+      </div></div>
+      <p class="leg">É o aviso de pedido alterado que o KDS já tem, com o som até alguém tocar em "Visto". O "Pronto" tocado antes de o recado aparecer na tela é recusado uma vez: quem montou lê o recado primeiro. Quando o cliente não diz de qual item fala, a nota vai em todos, com "(pedido todo)".</p>
+    </div>
+    <div>
+      <p class="migalha">Impressora da produção · sai de novo a cada recado</p>
+      <div class="papel">
+        <p class="g4">PEDIDO</p><p class="g4">ALTERADO</p>
+        <p class="g2">Descarte TODAS as vias anteriores</p><hr>
+        <p class="c">O CLIENTE PEDIU - 20:41</p><p><b>X-Salada</b></p><p class="g2" style="text-align:left">SEM CEBOLA</p><hr>
+        <p>&gt;&gt;&gt; 73 - DELIVERY &lt;&lt;&lt;</p><p><b>iFood 5073</b></p>
+        <p>1x X-Salada</p><p>&nbsp;&nbsp;** OBS: CLIENTE PEDIU 20:41: SEM CEBOLA</p><p>1x Batata média</p>
+      </div>
+      <p class="migalha" style="margin-top:16px">Delivery › Painel</p>
+      <div class="painel"><div class="pedido">
+        <div class="ped-l1"><b>#5073</b><span class="selo canal">iFood</span><span class="selo">Em preparo</span><span>Marina S.</span></div>
+        <div class="recado" role="status"><p>📝 <b>Recado do cliente (20h41):</b> PARA A COZINHA: x-salada: sem cebola</p><button type="button" class="bt-a">Visto</button></div>
+      </div></div>
+      <p class="leg">O recado não muda a venda nem o pedido do iFood: ele mora só no cartão da cozinha.</p>
+    </div>
+  </div>
+
+  <h2 class="sec">Novo na versão 2: o pedido de mudança feito pelo app do iFood</h2>
+  <p class="intro">Quem aceita ou recusa é a loja, no Gestor. O Regem põe o prazo na frente dela, avisa a cozinha quando é só uma observação e deixa a conversa dentro do caso, na Central e no app de atendimento.</p>
+  <div class="ctls">
+    <div class="ctl" role="group" aria-label="O caso na Central"><span>O caso na Central</span>
+      <button type="button" data-grupo="caso" data-valor="prazo">Observação, no prazo</button>
+      <button type="button" data-grupo="caso" data-valor="passou">O prazo passou</button>
+      <button type="button" data-grupo="caso" data-valor="itens">Troca de itens</button>
+    </div>
+  </div>
+  <div class="painel" style="max-width:760px">
+    <div class="caso-central">
+      <div class="ped-l1"><span class="selo imediato" data-mostra="caso:prazo|itens">Imediato</span><span class="selo urgente" data-mostra="caso:passou">Urgente</span><span class="selo canal">iFood</span><b>#5501</b><span>Mudança no pedido · Joana R.</span></div>
+      <div class="relogio" data-mostra="caso:prazo|itens"><b>03:59</b><span>Até 20h46 para aceitar ou recusar no Gestor do iFood. Sem resposta, o pedido segue como estava.</span></div>
+      <div class="resumo">
+        <p><b>O que o cliente precisa</b></p>
+        <p data-mostra="caso:prazo|passou">O cliente pediu no app do iFood para pôr uma observação no pedido: "sem picles"</p>
+        <p data-mostra="caso:itens">O cliente pediu no app do iFood para mudar os itens do pedido: "trocar a coca por guaraná"</p>
+        <p data-mostra="caso:prazo|itens">Aceite ou recuse no Gestor de Pedidos do iFood até 20h46. Sem resposta, o iFood mantém o pedido como estava.</p>
+        <p data-mostra="caso:passou">O prazo do iFood para responder era até 20h46: sem a resposta da loja, o pedido segue como estava. Combine com o cliente pelo chat.</p>
+        <p data-mostra="caso:prazo|passou">A cozinha já foi avisada: o recado está no cartão do pedido.</p>
+        <p data-mostra="caso:itens">A cozinha não foi avisada: ela só muda o pedido se a loja aceitar.</p>
+      </div>
+      <p><b>Chat do iFood com Joana R.</b></p>
+      <p class="leg" style="margin:0">Quem pega este caso, ou escreve por aqui, fica com a conversa: o robô se cala até o caso ser resolvido.</p>
+      <div class="conversa">
+        <div class="bolha cli" data-mostra="caso:prazo|passou"><p>Quero adicionar observação do pedido: sem picles</p><small>20h41</small></div>
+        <div class="bolha cli" data-mostra="caso:itens"><p>Quero alterar itens do pedido: trocar a coca por guaraná</p><small>20h41</small></div>
+        <div class="bolha" data-mostra="caso:prazo|passou"><p>Oi, Joana! Recebemos a sua observação e já avisamos a loja. A resposta chega pelo app do iFood em alguns minutos.</p><small>robô · 20h41</small></div>
+        <div class="bolha" data-mostra="caso:itens"><p>Oi, Joana! Recebemos o seu pedido de mudança e já avisamos a loja. A resposta chega pelo app do iFood em alguns minutos.</p><small>robô · 20h41</small></div>
+      </div>
+      <div class="acoes"><button type="button" class="bt-a pri">Pegar para mim</button><button type="button" class="bt-a">Resolver</button></div>
+    </div>
+  </div>
+  <p class="leg" style="max-width:760px">O caso se fecha sozinho quando o pedido sai da loja, 10 minutos depois com a cozinha já avisada, ou em 3 horas. O que alguém pegou, só a pessoa resolve.</p>
 </section>
 
 <!-- ═════════════ 4. NOTAS E DECISÕES ═════════════ -->
@@ -410,6 +627,30 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <li>Com dois pedidos dele em andamento, o atendente não passa recado nem diz a vez: pergunta qual é o pedido (o WhatsApp faz o mesmo). <span class="rec">recomendada</span></li>
     <li>Usar sempre o mais recente.</li></ol></div>
 
+  <h2>As decisões da versão 2 (25/12/2026)</h2>
+  <p>O dono pediu a mesma dinâmica do WhatsApp e, pela regra dele, a obra seguiu com as recomendadas.</p>
+
+  <div class="dec"><h3>CH-9 · O recado à cozinha com o pedido sendo feito ("sem cebola", "manda ketchup")</h3><ol>
+    <li>Fica no item do cartão do KDS, com o aviso de pedido alterado e o "Visto"; sai uma via "PEDIDO ALTERADO" na produção; e aparece no Painel. Sem caso na Central. <span class="rec">recomendada</span></li>
+    <li>Só no Painel, e a loja avisa a cozinha.</li>
+    <li>Como antes: caso na Central.</li></ol></div>
+
+  <div class="dec"><h3>CH-10 · Quando não dá mais, e o que ele diz</h3><ol>
+    <li>Com o pedido pronto, ou sem KDS nem impressora de produção, o recado fica na tela da loja, e ele diz que pediu para a loja ver se ainda dá. "Avisei a cozinha" só quando ela tem como ver; "vai dar tempo", nunca. Se o pedido já saiu, ele diz isso. <span class="rec">recomendada</span></li>
+    <li>Dizer sempre "anotado".</li></ol></div>
+
+  <div class="dec"><h3>CH-11 · O que não vai por este caminho</h3><ol>
+    <li>Pôr, tirar ou trocar item e mudar o endereço: no iFood, o cliente pede pela tela do pedido no app; na 99, a equipe. Alergia ou restrição: o recado vai à cozinha e a equipe também é chamada. <span class="rec">recomendada</span></li>
+    <li>Tudo com a equipe.</li></ol></div>
+
+  <div class="dec"><h3>CH-12 · O pedido de mudança que o cliente faz pelo app do iFood</h3><ol>
+    <li>Um caso próprio na Central, com o relógio dos 5 minutos e o que fazer no Gestor. O robô segue na conversa até alguém pegar o caso, e o caso se fecha sozinho quando não há mais o que fazer. <span class="rec">recomendada</span></li>
+    <li>Tratar como conversa comum, como antes.</li></ol></div>
+
+  <div class="dec"><h3>CH-13 · O que a cozinha faz enquanto a loja não responde ao iFood</h3><ol>
+    <li>A observação vai à cozinha na hora: em 5 minutos o picles já entrou. A troca de itens espera a loja aceitar, porque mexe em preço e em estoque. <span class="rec">recomendada</span></li>
+    <li>Esperar a loja aceitar nos dois casos.</li></ol></div>
+
   <h2>As fases</h2>
   <div class="pr"><h3>F2a · o atendente lê e passa o recado ao entregador marcado — sem migration</h3><ul>
     <li>Os campos novos no <code>pedido</code> do chat e na lista que a IA lê (os dois lugares — a lição do ERR-1707).</li>
@@ -423,13 +664,22 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <li>O roteiro de tela do Painel nas 16 larguras.</li>
     <span class="zip">API e tela; .zip se o Painel da loja ler o recado pelo servidor da loja</span></ul></div>
   <div class="pr"><h3>F2c · depende da CH-4</h3><ul>
-    <li>Com o entregador marcado: a vez na rota no chat, o "está indo até você" no chat (precisa de um motivo novo no aviso do chat — migration) e a conversa do entregador pelo chat.</li></ul></div>
+    <li>Com o entregador marcado: a vez na rota no chat, o "está indo até você" no chat (precisa de um motivo novo no aviso do chat — migration) e a conversa do entregador pelo chat.</li>
+    <li>Em 25/12: a loja-piloto já marca quem leva (43 de 50 pedidos do iFood e da 99, de 21 a 24/12). Falta o app do entregador em uso; sem ele, não há de onde ler a vez na rota.</li></ul></div>
+  <div class="pr"><h3>F3 · o recado à cozinha e o pedido de mudança do app — sem migration</h3><ul>
+    <li>A ferramenta <code>recado_para_a_cozinha</code> no chat, que responde onde o recado ficou de verdade, e as instruções do chat revistas.</li>
+    <li>A nota no item do cartão da cozinha, na via e no Painel; a via refeita depois leva as notas junto.</li>
+    <li>O pedido de mudança do app do iFood reconhecido pelo começo do texto, com o caso, o prazo e a conversa dentro dele, na Central e no app de atendimento.</li>
+    <li>Três situações novas na avaliação do atendente e um roteiro de tela nas 16 larguras.</li></ul>
+    <span class="zip">a nuvem basta; com o .zip, a via refeita no servidor da loja leva a nota e a Central de lá mostra a conversa no caso; no app de atendimento, o próximo APK</span></div>
 
   <h2>Fora desta frente</h2>
   <ul>
     <li><b>5 casos porque nenhum PC enviava pelo chat naquela hora</b> (4 deles da 99): é a ponte da 99 instável, não o atendente. Fica no acompanhamento da ponte.</li>
     <li><b>Os 7 casos sem o robô</b>: vou conferir um a um se o robô estava desligado no chat ou ficou quieto (caso aberto, entregador falando) antes de propor algo.</li>
-    <li><b>Mudar itens, valor ou endereço no pedido da plataforma</b>: não muda — o pedido é do iFood e da 99.</li>
+    <li><b>Mudar itens, valor ou endereço no pedido da plataforma</b>: o Regem não muda — o pedido é do iFood e da 99, e o iFood não dá essa operação ao sistema da loja.</li>
+    <li><b>A ponte apertar "Aceitar" no Gestor pela loja</b>: decisão do dono. Antes, é preciso ver essa tela com um pedido de verdade.</li>
+    <li><b>O pedido de mudança de endereço feito pelo app</b>: a frase dele nunca chegou à loja-piloto. Até aparecer, segue a conversa comum.</li>
   </ul>
   </div>
 </section>
@@ -438,7 +688,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 
 <script>
 (() => {
-  const estado = { vista: 'achei', entregador: 'sim' };
+  const estado = { vista: 'achei', entregador: 'sim', pronto: 'nao', caso: 'prazo' };
   const vale = (cond) => cond.trim().split(/\s+/).every((c) => {
     const [g, v] = c.split(':');
     return v.split('|').includes(estado[g]);

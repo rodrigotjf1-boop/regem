@@ -61,7 +61,12 @@ descrever('o atendente virtual no chat do iFood e da 99 (Postgres + n8n de menti
   const auditados: any[] = [];
   const registrar = { registrar: async (e: any) => void auditados.push(e) } as any;
   const equipamentos = new EquipamentoService(db, { registrar: async () => {} } as any);
-  const ponte = new PonteChatService(db, emitir, { horaPrevistaDoPedido: async () => '20h32' } as any);
+  // A cozinha de mentira (a de verdade está no `robo-do-chat-pg.spec`): grava o recado na tela da loja e diz onde ele ficou.
+  const naCozinha: any[] = [];
+  const ponte = new PonteChatService(db, emitir, {
+    horaPrevistaDoPedido: async () => '20h32',
+    recadoNaCozinha: async (o: any) => (naCozinha.push(o), { onde: (await o.gravar(db)) ? 'cozinha' : 'loja', jaEstava: false, papel: 'enviado' }),
+  } as any);
   const guarda = new PonteChatGuard(equipamentos);
   const resposta = new RoboRespostaService(db, {} as any, {} as any, undefined, emitir);
   const ajustes = new AjustesDaPonteService(db, registrar);
@@ -167,8 +172,11 @@ descrever('o atendente virtual no chat do iFood e da 99 (Postgres + n8n de menti
       '381_assuntos_do_atendente.sql',
       '382_treinar_atendente.sql',
       '383_atendente_no_chat.sql',
+      '571_recado_da_entrega.sql', // o recado à cozinha fica também na tela da loja (CH-9)
     ])
       await aplicar(m);
+    // "O robô faz mudanças simples" (mig 363), que a ponte lê: só a coluna — a migration inteira pede a cadeia do `robo_carrinho`.
+    await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa('alter table robo_config add column if not exists muda_pedido boolean not null default true;')));
     // a 383 de novo: idempotente, e a conferência dela linha a linha
     await aplicar('383_atendente_no_chat.sql');
     // A TRIAGEM (mig 534 — o nível do caso): não é só da nuvem, o banco do CI já a tem; aplicada só se faltar (ERR-539).
@@ -227,7 +235,7 @@ descrever('o atendente virtual no chat do iFood e da 99 (Postgres + n8n de menti
     for (const s of soquetes) s.destroy();
     if (servidor) await new Promise<void>((ok) => servidor.close(() => ok()));
     for (const t of [T, T2]) {
-      for (const tab of ['atendente_teste_msg', 'atendente_teste', 'atendimento_chamado', 'chat_plataforma_msg', 'chat_ponte', 'robo_config', 'pedido_externo', 'cardapio_config', 'equipamento', 'colaborador', 'unidade'])
+      for (const tab of ['atendente_teste_msg', 'atendente_teste', 'atendimento_chamado', 'entrega_recado', 'chat_plataforma_msg', 'chat_ponte', 'robo_config', 'pedido_externo', 'cardapio_config', 'equipamento', 'colaborador', 'unidade'])
         await q(`delete from ${tab} where tenant_id = $1`, [t]).catch(() => {});
       await q(`delete from empresa where id = $1`, [t]).catch(() => {});
     }
@@ -242,6 +250,7 @@ descrever('o atendente virtual no chat do iFood e da 99 (Postgres + n8n de menti
     aoRobo.length = 0;
     eventos.length = 0;
     auditados.length = 0;
+    naCozinha.length = 0;
     await q(`delete from atendimento_chamado where tenant_id = $1`, [T]);
     // As marcas dos testes de antes não ficam: a rotina dos 2 min contaria as que envelheceram no caminho.
     await q(`update chat_plataforma_msg set robo_entregue_em = null where tenant_id = $1 and robo_entregue_em is not null`, [T]);
@@ -338,6 +347,51 @@ descrever('o atendente virtual no chat do iFood e da 99 (Postgres + n8n de menti
     expect(aoRobo).toHaveLength(2);
     expect(aoRobo[1].corpo).toMatchObject({ instancia: chave, de: chave, texto: 'Obrigada, e vem com sachê?', mensagemId: await ultimaDe('at-1') });
     expect(aoRobo[1].corpo.mensagemId).not.toBe(aoRobo[0].corpo.mensagemId);
+  });
+
+  it('o pedido de mudança feito pelo app do iFood (CH-12): o atendente recebe o que o cliente pediu, o que já foi feito e quem responde', async () => {
+    await pedido('ia-mud', { status: 'confirmado' });
+    expect(await fala('ia-mud', 'Quero adicionar observação do pedido: sem cebola')).toMatchObject({ recebidas: 1, casosNovos: 1, paraOAtendente: 1, roboRespondeu: 0 });
+    expect(naCozinha.map((o) => o.texto)).toEqual(['sem cebola']);
+    const { corpo } = aoRobo[0];
+    expect(corpo.pedido).toMatchObject({
+      status: 'confirmado',
+      recadoParaACozinha: 'cozinha',
+      mudancaPedidaNoApp: expect.stringMatching(
+        /^Às \d{2}:\d{2} o cliente pediu pelo app do iFood a observação: "sem cebola"\. O recado já está com a cozinha; a loja responde pelo app do iFood até \d{2}:\d{2}\.$/,
+      ),
+    });
+    // O caso é o da mudança, com o prazo; a conversa não vira outro caso, e o atendente responde normalmente.
+    expect(await casosDo('ia-mud')).toHaveLength(0);
+    expect(await q(`select status from atendimento_chamado where tenant_id = $1 and tipo = 'mudanca'`, [T])).toEqual([{ status: 'aberto' }]);
+    const chave = await chaveDe('ia-mud');
+    expect(await responder(chave, 'Oi, Maria! Avisei a cozinha: sem cebola. A loja confirma pelo app do iFood.')).toMatchObject({ ok: true, enviado: true });
+    expect(await doRobo('ia-mud')).toEqual([{ texto: 'Oi, Maria! Avisei a cozinha: sem cebola. A loja confirma pelo app do iFood.', estado: 'pendente', roboIa: true }]);
+    // A fala seguinte da conversa leva o mesmo campo: o atendente não pergunta de novo o que o cliente já pediu.
+    await fala('ia-mud', 'E dá para mandar mais guardanapo?');
+    expect(aoRobo[1].corpo.pedido.mudancaPedidaNoApp).toContain('"sem cebola"');
+    expect(naCozinha).toHaveLength(1);
+  });
+
+  it('uma pessoa responde pelo caso do pedido de mudança (CH-12): a resposta do atendente que chega depois não sai, a fala nova é dela, e resolvido ele volta', async () => {
+    const id = await pedido('ia-mud2', { status: 'confirmado' });
+    await fala('ia-mud2', 'Quero adicionar observação do pedido: sem cebola');
+    await fala('ia-mud2', 'E dá para mandar mais guardanapo?');
+    expect(aoRobo).toHaveLength(2);
+    const [caso] = await q(`select id, mensagem from atendimento_chamado where pedido_id = $1`, [id]);
+    await chatCaso.responderNaEmpresa(T, caso.id, 'Oi, Maria! Vou ver com a cozinha.', { id: ANA, perfil: 'gerente' }, 'web');
+    const chave = await chaveDe('ia-mud2');
+    expect(await responder(chave, 'Claro, mando mais guardanapo!')).toMatchObject({ enviado: false, motivo: 'conversa_com_a_equipe' });
+    expect(await doRobo('ia-mud2')).toEqual([]);
+    expect(await marcas('ia-mud2')).toHaveLength(0); // a rotina "não respondeu" não tem o que cobrar
+    expect(await fala('ia-mud2', 'Tá bom, espero')).toMatchObject({ casosNovos: 0, casosSomados: 1 });
+    expect(aoRobo).toHaveLength(2); // não foi ao atendente
+    expect(await q(`select tipo, status, responsavel_id, mensagem from atendimento_chamado where pedido_id = $1`, [id])).toEqual([
+      { tipo: 'mudanca', status: 'aberto', responsavel_id: ANA, mensagem: caso.mensagem },
+    ]);
+    await q(`update atendimento_chamado set status = 'resolvido', resolvido_em = now() where id = $1`, [caso.id]);
+    await fala('ia-mud2', 'Vocês têm sobremesa?');
+    expect(aoRobo).toHaveLength(3);
   });
 
   it('a resposta pelo `responder` entra na fila de saída como do robô COM a marca do atendente, e a ponte pega', async () => {

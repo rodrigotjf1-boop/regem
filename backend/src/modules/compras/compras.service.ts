@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
@@ -21,6 +22,7 @@ import {
   fornecedor,
   colaborador,
 } from '../../db/schema';
+import { contasConferidasLigada, PORTA_DAS_CONTAS, type PortaDasContas } from '../../common/contas-conferidas';
 import {
   ponderarCustoDaEntrada,
   sqlLojasDoItem,
@@ -56,6 +58,8 @@ export class ComprasService {
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly events: EventEmitter2,
     private readonly auditoria: AuditoriaService,
+    // Só na nuvem: com as contas conferidas, a conta da mercadoria passa pela conferência antes de entrar nas contas a pagar.
+    @Optional() @Inject(PORTA_DAS_CONTAS) private readonly contas?: PortaDasContas,
   ) {}
 
   async createLista(
@@ -859,6 +863,7 @@ export class ComprasService {
       // fornecedor (nem dela, nem do pedido) não gera conta, como antes. `valorConferido` continua o total da tela.
       // RECEBIDO DE NOVO (MV-9): a conta da 1ª leitura continua valendo (o desfazer não mexe nela) — nenhuma conta nova.
       const contas = opcoes.semConta || recebeuDeNovo > 0 ? [] : [...valorPorFornecedor.entries()].filter(([, v]) => v > 0);
+      let contasSeguradas = 0;
       for (const [fornecedorDaConta, valorDaConta] of contas) {
         // Data de pagamento (decisão do dono): a da conferência vence a da criação;
         // sem nenhuma das duas, o prazo do fornecedor a partir do recebimento. Título
@@ -876,11 +881,22 @@ export class ComprasService {
             vencimento = d.toLocaleDateString('en-CA');
           }
         }
+        const descricao = `Compra: ${lista.nome}${contas.length > 1 ? ` (${itensPorFornecedor.get(fornecedorDaConta)} ${itensPorFornecedor.get(fornecedorDaConta) === 1 ? 'item' : 'itens'})` : ''}${notaRef ? ` · nota ${notaRef}` : ''}`;
+        // Segurada = a conta não entra: o presidente libera (ou descarta) em Financeiro › Contas a pagar.
+        if (
+          contasConferidasLigada() && this.contas &&
+          (await this.contas.segurarAContaDaMercadoria(tx, {
+            tenantId, unidadeId: loja, fornecedorId: fornecedorDaConta, descricao, valorCentavos: valorDaConta, vencimento, origem: 'compra', origemId: id, atorId: atorId ?? null,
+          }))
+        ) {
+          contasSeguradas++;
+          continue;
+        }
         await tx.insert(tituloFinanceiro).values({
           tenantId,
           unidadeId: loja,
           tipo: 'pagar',
-          descricao: `Compra: ${lista.nome}${contas.length > 1 ? ` (${itensPorFornecedor.get(fornecedorDaConta)} ${itensPorFornecedor.get(fornecedorDaConta) === 1 ? 'item' : 'itens'})` : ''}${notaRef ? ` · nota ${notaRef}` : ''}`,
+          descricao,
           categoria: 'fornecedor',
           fornecedorId: fornecedorDaConta,
           valor: (valorDaConta / 100).toFixed(2), // centavos inteiros → o texto exato
@@ -896,7 +912,7 @@ export class ComprasService {
         .update(compraLista)
         .set({ status: 'recebida', recebidaEm: new Date(), notaRef, ...(lista.unidadeId ? {} : { unidadeId: loja }) })
         .where(and(eq(compraLista.id, id), eq(compraLista.tenantId, tenantId)));
-      return { ...lista, unidadeId: loja, itens: itens.length, comFalta, contas: contas.length, valorConferido: valorConferido / 100, recebeuDeNovo };
+      return { ...lista, unidadeId: loja, itens: itens.length, comFalta, contas: contas.length - contasSeguradas, contasSeguradas, valorConferido: valorConferido / 100, recebeuDeNovo };
     });
 
     // Mexeu em saldo e em custo — tem de deixar rastro (regra do projeto).
@@ -926,7 +942,10 @@ export class ComprasService {
       });
     // `itensComFalta`: a tela oferece na hora "gerar lista com o que faltou".
     // `contaMantida`: recebido de novo depois do "Desfazer o recebimento inteiro" — a conta da 1ª leitura segue valendo.
-    return { ok: true, itensComFalta: lista.comFalta, contasAPagar: lista.contas, ...(lista.recebeuDeNovo > 0 ? { contaMantida: true } : {}) };
+    return {
+      ok: true, itensComFalta: lista.comFalta, contasAPagar: lista.contas,
+      ...(lista.recebeuDeNovo > 0 ? { contaMantida: true } : {}), ...(lista.contasSeguradas ? { contasSeguradas: lista.contasSeguradas } : {}),
+    };
   }
 
   /**

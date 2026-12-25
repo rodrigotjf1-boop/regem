@@ -174,6 +174,13 @@ export function ChatDaPlataforma({ caso: c, aberto, podeResponder }: { caso: Cas
         </p>
       )}
 
+      {/* O pedido de mudança feito pelo app: sem ninguém, a conversa segue com o robô (`estaComAConversaSql`, no servidor). */}
+      {c.tipo === 'mudanca' && aberto && !c.responsavelId && (
+        <p data-chat="quem-pega" className="mb-2 text-sm text-secondary-foreground">
+          Quem pega este caso, ou escreve por aqui, fica com a conversa: o robô se cala até o caso ser resolvido.
+        </p>
+      )}
+
       <div className="max-h-80 min-h-24 space-y-1.5 overflow-y-auto overflow-x-hidden rounded-md bg-secondary/40 p-2" aria-live="polite" aria-label="Mensagens do chat">
         {conversa === null ? (
           erro ? null : <p className="py-6 text-center text-xs text-secondary-foreground">Carregando o chat…</p>

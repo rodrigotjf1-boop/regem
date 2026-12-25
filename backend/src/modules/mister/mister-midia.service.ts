@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { ehServidorLocal } from '../../common/modo';
+import { contasConferidasLigada } from '../../common/contas-conferidas';
 import { FalhaDaIa, IaEmpresaService } from '../ia/ia-empresa.service';
 import { GraphFotoService } from '../graph/graph-foto.service';
 import { AGENTE_DAS_FOTOS, AGENTE_MISTER } from '../agentes/agentes.regras';
@@ -232,7 +233,7 @@ export class MisterMidiaService implements OnModuleInit {
           lig,
           { buffer: arquivo.buffer, mime, mensagemId: wamid ?? undefined },
           Math.min(this.prazos.graphMs, fim - Date.now()),
-          oQueOGraphViu,
+          (dados) => oQueOGraphViu(dados, contasConferidasLigada()),
           { mimes: MIMES_DO_MISTER_NO_GRAPH, prefixoDaChave: PREFIXO_DA_CHAVE_DO_MISTER },
         );
       }
@@ -359,6 +360,7 @@ export class MisterMidiaService implements OnModuleInit {
     }
     if (!(await this.ia.temAcesso(tenantId))) return null;
     const bloco = this.blocoDoArquivo(buffer, mime);
+    const comContas = contasConferidasLigada();
     // O `prazoMs` vale por tentativa do provedor: o relógio daqui garante o prazo TOTAL (V106).
     const r = await dentroDoPrazo(
       this.ia.pedir(tenantId, {
@@ -366,7 +368,7 @@ export class MisterMidiaService implements OnModuleInit {
         unidadeId,
         modelo: this.modelo(),
         maxTokens: MAX_TOKENS_DA_FOTO,
-        system: instrucoesDaFotoDoMister(),
+        system: instrucoesDaFotoDoMister(comContas),
         messages: [{ role: 'user', content: [bloco, { type: 'text', text: 'Descreva esta imagem no formato pedido.' }] }],
         prazoMs: resta,
       }),
@@ -382,7 +384,7 @@ export class MisterMidiaService implements OnModuleInit {
       this.logger.warn(`foto do Mister: a leitura parou no teto de ${MAX_TOKENS_DA_FOTO} tokens`);
       return null;
     }
-    const visto = lerOQueAIaViu(r.texto);
+    const visto = lerOQueAIaViu(r.texto, comContas);
     if (!visto) this.logger.warn('a leitura da foto do Mister voltou fora do formato');
     return visto;
   }

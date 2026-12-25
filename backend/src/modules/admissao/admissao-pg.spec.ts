@@ -847,6 +847,19 @@ descrever('admissão · contratar, link seguro, gestão e rotina (Postgres)', ()
     expect(await erroDe(adm.encerrar(gerente(), lojaA, r.admissaoId, { motivo: 'outro', detalhe: 'x'.repeat(301) }))).toBeInstanceOf(BadRequestException);
     expect(await erroDe(adm.encerrar(gerente(), lojaA, r.admissaoId, { motivo: 'desistiu', cpf: CPF_IVO }))).toBeInstanceOf(BadRequestException);
     expect(await erroDe(adm.encerrar(gerente(), lojaB, r.admissaoId, { motivo: 'desistiu' }))).toBeInstanceOf(NotFoundException);
+    // A pessoa com nível de gerente: outro gerente não encerra (a régua do editar e do excluir de Cadastros); nada muda.
+    const [{ id: perfilDeGerente }] = await q(
+      `insert into perfil_acesso (tenant_id, nome, nivel, login_web, permissoes) values ($1, 'Gerente da admissão', 'gerente', true, '{}'::jsonb) returning id`,
+      [T],
+    );
+    const [{ perfil: perfilDeAntes }] = await q(`select perfil_acesso_id as perfil from colaborador where id = $1`, [r.colaboradorId]);
+    await q(`update colaborador set perfil_acesso_id = $2 where id = $1`, [r.colaboradorId, perfilDeGerente]);
+    expect(await erroDe(adm.encerrar(gerente(), lojaA, r.admissaoId, { motivo: 'desistiu' }))).toBeInstanceOf(ForbiddenException);
+    expect((await q(`select a.situacao, c.status from admissao a join colaborador c on c.id = a.colaborador_id where a.id = $1`, [r.admissaoId]))[0]).toEqual({
+      situacao: 'em_andamento',
+      status: 'ativo',
+    });
+    await q(`update colaborador set perfil_acesso_id = $2 where id = $1`, [r.colaboradorId, perfilDeAntes]);
     const e: any = await adm.encerrar(gerente(), lojaA, r.admissaoId, { motivo: 'desistiu' });
     expect(e).toEqual({ ok: true, expurgoEm: somarDias(HOJE, 90) });
     expect((await q(`select situacao, link_hash, link_vence_em, encerramento_motivo from admissao where id = $1`, [r.admissaoId]))[0]).toEqual({

@@ -1,6 +1,8 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { EstadoNaPlataforma } from '../modules/integracoes/food99/situacao-99';
 import { idPausaDoCanal } from './id-deterministico';
 import {
   ateDoCardapio,
@@ -35,6 +37,25 @@ import {
   recusaDa99,
   modalidadeDaLinha99,
   modalidadeDoTempo99,
+  canalSeguePausado,
+  causaDoProblema,
+  LOJA_ABERTA_DE_NOVO_NA_99,
+  PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD,
+  PAUSA_COM_A_LOJA_FECHADA_NA_99,
+  PAUSA_ESPERA_A_99_ABRIR,
+  PAUSA_SAIU_DA_99,
+  PAUSA_SAIU_DO_IFOOD,
+  pausaReabertaPelaEquipe,
+  pausaRecusadaComALojaFechada,
+  problemaDaPausaNoCanal,
+  equipeReabriuNoDia,
+  reaberturaDaLinha,
+  TEXTOS_DA_LOJA_REABERTA,
+  textoDa99SemConfirmarMasFechada,
+  textoDaPausaComOutraHora,
+  textoDaPausaDeForaQueCobre,
+  textoSemConfirmacao,
+  VINCULO_DA_99_MUDOU_NA_PAUSA,
 } from './pausa-do-canal';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -381,7 +402,10 @@ describe('a 99: os tempos que ela aceita (doc 1949)', () => {
 
   it('a recusa da 99 em português: o que repete (rede, sistema, limite, token) e o que não (loja fechada no app, sem integração)', () => {
     for (const e of [-1, 10001, 10005, 10100, 10102, 11044]) expect(recusaDa99(e).repetir).toBe(true);
-    expect(recusaDa99(56101)).toEqual({ repetir: false, erro: 'A 99 não aceitou: a loja está FECHADA no app da 99 — abra a loja lá e pause de novo.' });
+    expect(recusaDa99(56101)).toEqual({
+      repetir: false,
+      erro: 'a loja já está FECHADA no app da 99, e não entram pedidos por lá. Para voltar a vender, abra a loja no app da 99: o Regem não reabre.',
+    });
     expect(recusaDa99(-2).erro).toBe('A 99 não está conectada a esta empresa (Delivery › Integrações).');
     // 58001 (doc 1949, "Illegal business hours"): fora do horário de funcionamento na 99. ERR-1849: ao PAUSAR, a rotina
     // tenta de novo — a pausa entra quando a 99 abrir (a do dia especial sai 1 hora antes da abertura).
@@ -394,6 +418,12 @@ describe('a 99: os tempos que ela aceita (doc 1949)', () => {
       repetir: false,
       erro: 'A 99 recusou (código 11037): Service not yet available in this area.',
     });
+  });
+
+  it('ERR-1939: a falha que se repete diz o código que a 99 deu; sem resposta nenhuma (−1), não há código', () => {
+    expect(recusaDa99(-1)).toEqual({ repetir: true, erro: 'A 99 não respondeu agora — o Regem tenta de novo.' });
+    for (const codigo of [10001, 10005, 10100, 10102, 11044])
+      expect(recusaDa99(codigo, 'system error')).toEqual({ repetir: true, erro: `A 99 não confirmou agora (código ${codigo}) — o Regem tenta de novo.` });
   });
 });
 
@@ -413,9 +443,424 @@ describe('o iFood: a descrição da pausa e a situação no canal', () => {
     expect(externoDaLinha({ externo_situacao: null, externo_erro: 'A 99 não respondeu agora — o Regem tenta de novo.' }).erro).toMatch(/tenta de novo/);
     expect(externoDaLinha({ externo_situacao: 'aplicada', externo_erro: 'velho' })).toEqual({ situacao: 'aplicada', erro: null });
     expect(externoDaLinha({ externo_situacao: 'erro', externo_erro: 'sem permissão' })).toEqual({ situacao: 'erro', erro: 'sem permissão' });
+    expect(externoDaLinha({ externo_situacao: 'erro', externo_erro: null })).toEqual({ situacao: 'erro', erro: 'O canal não aceitou a pausa.' });
     // só o iFood e a 99 levam a situação no canal
     const linha = { ate: new Date(Date.now() + 600_000), motivo: 'pedidos', externo_situacao: 'aplicada' };
     expect(pausaDaLinha({ ...linha, canal: 'ifood' })?.externo).toEqual({ situacao: 'aplicada', erro: null });
     expect(pausaDaLinha({ ...linha, canal: 'cardapio' })).not.toHaveProperty('externo');
+  });
+});
+
+// ───────────────────────── ERR-1939: a conferência da pausa no canal ─────────────────────────
+
+describe('ERR-1939: a conferência da pausa no iFood e na 99', () => {
+  // A noite de 24/12/2026 na loja-piloto (19:00–00:30, fechada pelo dia especial): a pausa pedida às 18:00 ficou no iFood das
+  // 21:00 às 03:30. Horas em São Paulo.
+  const sp = (iso: string) => new Date(`${iso}-03:00`);
+  const PAUSADO = sp('2026-12-24T18:00:00');
+  const AS_20 = sp('2026-12-24T20:00:00');
+  const ATE = sp('2026-12-25T00:30:00');
+
+  // Os textos por extenso, como ficam na linha: é por eles que a tela, o aviso e a rotina se entendem.
+  const OUTRA_HORA =
+    'A pausa ficou no iFood com outro horário (das 21:00 às 03:30; o certo é até 00:30): a loja pode estar recebendo pedidos lá. Feche a loja no Gestor de Pedidos do iFood.';
+  const ABERTA_LA = 'O iFood aceitou a pausa, mas a loja continua ABERTA lá: feche a loja no Gestor de Pedidos do iFood.';
+  const SAIU_DE_LA = 'A pausa do Regem não está mais no iFood: alguém reabriu a loja no Gestor de Pedidos.';
+  const SAIU_DA_99 = 'A pausa do Regem não está mais na 99: a loja voltou a abrir lá.';
+  const ABERTA_DE_NOVO_NA_99 = 'a loja foi aberta de novo no app da 99 depois desta pausa. Para parar os pedidos de lá, pause de novo.';
+  const SEM_CONFIRMAR_99 =
+    'A 99 não confirmou a pausa há mais de 10 minutos (código 10102): a loja pode estar recebendo pedidos lá. Feche a loja no app da 99 (para voltar a vender, abra a loja por lá: o Regem não reabre).';
+  const SEM_CONFIRMAR_99_ABERTA =
+    'A 99 não confirmou a pausa há mais de 10 minutos (código 10102) e mostra a loja ABERTA: feche a loja no app da 99 (para voltar a vender, abra a loja por lá: o Regem não reabre).';
+  const SEM_CONFIRMAR_IFOOD =
+    'O iFood não confirmou a pausa há mais de 10 minutos: a loja pode estar recebendo pedidos lá. Feche a loja no Gestor de Pedidos do iFood.';
+  const SEM_CONFIRMAR_IFOOD_ABERTO =
+    'O iFood não confirmou a pausa há mais de 10 minutos e mostra a loja ABERTA: feche a loja no Gestor de Pedidos do iFood.';
+  const PARADA_NA_99 =
+    'A 99 não confirmou a pausa (código 10102), mas mostra a loja fechada: não entram pedidos por lá agora. O Regem tenta de novo.';
+  const PARADA_NO_IFOOD = 'O iFood não confirmou a pausa, mas mostra a loja fechada: não entram pedidos por lá agora. O Regem tenta de novo.';
+  const FALHA_DE_AGORA = 'A 99 não confirmou agora (código 10102) — o Regem tenta de novo.';
+  const SEM_RESPOSTA = 'A 99 não respondeu agora — o Regem tenta de novo.';
+  const AINDA_NAO_ABRIU = 'A 99 está fora do horário de funcionamento agora (código 58001): o Regem pausa a 99 assim que ela abrir.';
+  const FECHADA_NO_APP =
+    'a loja já está FECHADA no app da 99, e não entram pedidos por lá. Para voltar a vender, abra a loja no app da 99: o Regem não reabre.';
+  const DE_FORA_COBRE = 'o iFood já está pausado até 23:10 por uma pausa feita fora do Regem; para reabrir antes, use o Gestor de Pedidos do iFood.';
+  /** Os que dizem que a loja pode estar recebendo pedidos, por situação da linha. */
+  const PROBLEMAS_DA_APLICADA = [OUTRA_HORA, ABERTA_LA];
+  const PROBLEMAS_SEM_SITUACAO = [SEM_CONFIRMAR_99, SEM_CONFIRMAR_99_ABERTA, SEM_CONFIRMAR_IFOOD, SEM_CONFIRMAR_IFOOD_ABERTO];
+  /** Os que não pedem nada de ninguém numa linha que ainda vai ao canal. */
+  const SEM_PROBLEMA = [null, '', FALHA_DE_AGORA, SEM_RESPOSTA, AINDA_NAO_ABRIU, PARADA_NA_99, PARADA_NO_IFOOD];
+
+  describe('os textos', () => {
+    it('a pausa com outro horário: o que ficou lá e o certo, na hora da loja', () => {
+      expect(textoDaPausaComOutraHora({ inicio: sp('2026-12-24T21:00:01'), fim: sp('2026-12-25T03:30:00'), ate: ATE })).toBe(OUTRA_HORA);
+    });
+
+    it('a ponta que não deu para ler fica fora do texto: nunca uma hora inventada', () => {
+      const texto = (o: string) =>
+        `A pausa ficou no iFood com outro horário (${o}): a loja pode estar recebendo pedidos lá. Feche a loja no Gestor de Pedidos do iFood.`;
+      const inicio = sp('2026-12-24T21:00:01');
+      const fim = sp('2026-12-25T03:30:00');
+      expect(textoDaPausaComOutraHora({ inicio, fim: null, ate: ATE })).toBe(texto('a partir das 21:00; o certo é até 00:30'));
+      expect(textoDaPausaComOutraHora({ inicio: null, fim, ate: ATE })).toBe(texto('até 03:30; o certo é até 00:30'));
+      expect(textoDaPausaComOutraHora({ inicio: null, fim: null, ate: ATE })).toBe(texto('o certo é até 00:30'));
+      expect(textoDaPausaComOutraHora({ inicio: new Date('não sei'), fim, ate: ATE })).toBe(texto('até 03:30; o certo é até 00:30'));
+    });
+
+    it('os textos fixos: a loja que segue aberta no iFood, e a que reabriu no iFood ou na 99', () => {
+      expect(PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD).toBe(ABERTA_LA);
+      expect([PAUSA_SAIU_DO_IFOOD, PAUSA_SAIU_DA_99, LOJA_ABERTA_DE_NOVO_NA_99]).toEqual([SAIU_DE_LA, SAIU_DA_99, ABERTA_DE_NOVO_NA_99]);
+      // a lista de quem filtra em SQL é a mesma da regra: um texto novo entra nas duas
+      expect(TEXTOS_DA_LOJA_REABERTA).toEqual([SAIU_DE_LA, SAIU_DA_99, ABERTA_DE_NOVO_NA_99]);
+      for (const texto of TEXTOS_DA_LOJA_REABERTA) expect(causaDoProblema(texto)).toBe('saiu_do_canal');
+    });
+
+    it('sem confirmação há mais de 10 minutos: o código que o canal deu, o que ele mostra da loja e onde fechar', () => {
+      expect(textoSemConfirmacao('food99', { codigo: 10102 })).toBe(SEM_CONFIRMAR_99);
+      expect(textoSemConfirmacao('food99', { codigo: 10102, aberta: null })).toBe(SEM_CONFIRMAR_99);
+      expect(textoSemConfirmacao('food99', { codigo: 10102, aberta: true })).toBe(SEM_CONFIRMAR_99_ABERTA);
+      expect(textoSemConfirmacao('ifood', {})).toBe(SEM_CONFIRMAR_IFOOD);
+      expect(textoSemConfirmacao('ifood', { codigo: null, aberta: true })).toBe(SEM_CONFIRMAR_IFOOD_ABERTO);
+    });
+
+    it('só o código que o canal deu entra: nulo, 0 (deu certo) e os negativos do Regem (−1 = sem resposta) ficam fora', () => {
+      const semCodigo =
+        'A 99 não confirmou a pausa há mais de 10 minutos: a loja pode estar recebendo pedidos lá. Feche a loja no app da 99 (para voltar a vender, abra a loja por lá: o Regem não reabre).';
+      for (const codigo of [undefined, null, 0, -1, -2, NaN, 1.5]) expect(textoSemConfirmacao('food99', { codigo })).toBe(semCodigo);
+    });
+
+    it('sem confirmação, mas com a loja parada lá: diz que não entram pedidos, com o que a 99 mostra', () => {
+      expect(textoDa99SemConfirmarMasFechada(10102, 'fechada')).toBe(PARADA_NA_99);
+      // Todos os estados que a 99 dá, um a um (V20): um estado novo em `situacao-99.ts` sem a palavra aqui não compila.
+      const PALAVRA: Record<EstadoNaPlataforma, string | null> = {
+        aberta: null,
+        pausada: 'pausada',
+        fechada: 'fechada',
+        desconectada: 'desconectada',
+        fora_do_horario: 'fora do horário',
+        bloqueada: 'bloqueada',
+        sem_entregador: 'sem entregador',
+      };
+      for (const [estado, palavra] of Object.entries(PALAVRA))
+        expect({ estado, texto: textoDa99SemConfirmarMasFechada(null, estado) }).toEqual({
+          estado,
+          texto: palavra
+            ? `A 99 não confirmou a pausa, mas mostra a loja ${palavra}: não entram pedidos por lá agora. O Regem tenta de novo.`
+            : 'A 99 não confirmou a pausa há mais de 10 minutos e mostra a loja ABERTA: feche a loja no app da 99 (para voltar a vender, abra a loja por lá: o Regem não reabre).',
+        });
+      expect(textoSemConfirmacao('food99', { codigo: 10102, aberta: false })).toBe(PARADA_NA_99);
+      expect(textoSemConfirmacao('ifood', { aberta: false })).toBe(PARADA_NO_IFOOD);
+    });
+
+    it('a 99 mostra a loja aberta, ou um estado que o Regem não conhece: nunca "não entram pedidos"', () => {
+      expect(textoDa99SemConfirmarMasFechada(10102, 'aberta')).toBe(SEM_CONFIRMAR_99_ABERTA);
+      for (const estado of ['', 'estado_novo', 'Fechada', 'toString']) expect(textoDa99SemConfirmarMasFechada(10102, estado)).toBe(SEM_CONFIRMAR_99);
+    });
+
+    it('a pausa de fora que cobre a nossa: até quando, com o dia quando não é hoje', () => {
+      expect(textoDaPausaDeForaQueCobre(sp('2026-12-24T23:10:00'), AS_20)).toBe(DE_FORA_COBRE);
+      const ate = (fim: string, agora: string) => /^o iFood já está pausado até (.+) por uma pausa feita fora do Regem; /.exec(textoDaPausaDeForaQueCobre(sp(fim), sp(agora)))?.[1];
+      expect(ate('2026-12-25T00:30:00', '2026-12-24T20:00:00')).toBe('amanhã às 00:30');
+      expect(ate('2026-12-25T00:30:00', '2026-12-25T00:10:00')).toBe('00:30');
+      expect(ate('2026-12-27T10:00:00', '2026-12-24T20:00:00')).toBe('27/12 às 10:00');
+      expect(ate('2027-01-01T10:00:00', '2026-12-31T20:00:00')).toBe('amanhã às 10:00');
+      expect(ate('2027-01-02T10:00:00', '2026-12-31T20:00:00')).toBe('02/01 às 10:00');
+    });
+  });
+
+  it('a causa se reconhece pelo começo do texto; a falha de agora, a recusa e a loja parada lá não são da conferência', () => {
+    expect([OUTRA_HORA, ABERTA_LA, SAIU_DE_LA].map(causaDoProblema)).toEqual(['outra_hora', 'aberta_no_canal', 'saiu_do_canal']);
+    expect(causaDoProblema(textoDaPausaComOutraHora({ inicio: null, fim: null, ate: ATE }))).toBe('outra_hora');
+    for (const texto of PROBLEMAS_SEM_SITUACAO) expect({ texto, causa: causaDoProblema(texto) }).toEqual({ texto, causa: 'sem_confirmacao' });
+    for (const texto of [...SEM_PROBLEMA, FECHADA_NO_APP, DE_FORA_COBRE, VINCULO_DA_99_MUDOU_NA_PAUSA])
+      expect({ texto, causa: causaDoProblema(texto) }).toEqual({ texto, causa: null });
+    // só do começo do texto, e só de texto
+    expect(causaDoProblema(`Aviso: ${ABERTA_LA}`)).toBeNull();
+    for (const x of [undefined, 0, 42, {}, [OUTRA_HORA], new Date()]) expect(causaDoProblema(x)).toBeNull();
+    // os textos que a regra compara são os mesmos que a rotina escreve
+    expect([PAUSA_ESPERA_A_99_ABRIR, PAUSA_COM_A_LOJA_FECHADA_NA_99, recusaDa99(10102).erro, recusaDa99(-1).erro]).toEqual([
+      AINDA_NAO_ABRIU, FECHADA_NO_APP, FALHA_DE_AGORA, SEM_RESPOSTA,
+    ]);
+  });
+
+  describe('o problema que vira aviso à equipe', () => {
+    const linha = (p: Record<string, unknown>) => ({ canal: 'ifood', ate: ATE, pausado_em: PAUSADO, externo_situacao: 'aplicada', externo_erro: null, ...p });
+    const problema = (p: Record<string, unknown>, agora = AS_20) => problemaDaPausaNoCanal(linha(p), agora);
+
+    it('a pausada no canal com outro horário, ou com a loja aberta lá: é problema, com o texto da linha', () => {
+      expect(problema({ externo_erro: OUTRA_HORA })).toEqual({ causa: 'outra_hora', texto: OUTRA_HORA });
+      expect(problema({ externo_erro: ABERTA_LA })).toEqual({ causa: 'aberta_no_canal', texto: ABERTA_LA });
+    });
+
+    it('a pausada certa, e a da loja que reabriu no aplicativo: nada a avisar', () => {
+      expect(problema({})).toBeNull();
+      expect(problema({ externo_erro: SAIU_DE_LA })).toBeNull();
+      expect(problema({ canal: 'food99', externo_erro: SAIU_DA_99 })).toBeNull();
+      expect(problema({ canal: 'food99', externo_situacao: 'erro', externo_erro: ABERTA_DE_NOVO_NA_99 })).toBeNull();
+      expect(problema({ externo_erro: 'um texto de outra versão' })).toBeNull();
+    });
+
+    it('sem confirmação há mais de 10 minutos: problema, no iFood e na 99', () => {
+      for (const texto of PROBLEMAS_SEM_SITUACAO)
+        for (const canal of ['ifood', 'food99'])
+          expect(problema({ canal, externo_situacao: null, externo_erro: texto })).toEqual({ causa: 'sem_confirmacao', texto });
+    });
+
+    it('ainda pedindo a pausa — a falha de agora, a 99 que não abriu, a loja parada lá, ou sem texto: nada', () => {
+      for (const externo_erro of SEM_PROBLEMA)
+        expect({ externo_erro, problema: problema({ canal: 'food99', externo_situacao: null, externo_erro }) }).toEqual({ externo_erro, problema: null });
+    });
+
+    it('a recusa: só a partir de 2 minutos da pausa — quem acabou de pausar está vendo o erro na tela', () => {
+      const recusa = { externo_situacao: 'erro', externo_erro: 'O iFood recusou.' };
+      expect(problema(recusa, sp('2026-12-24T18:00:00'))).toBeNull();
+      expect(problema(recusa, sp('2026-12-24T18:01:59.999'))).toBeNull();
+      expect(problema(recusa, sp('2026-12-24T18:02:00'))).toEqual({ causa: 'recusada', texto: 'O iFood recusou.' });
+      expect(problema(recusa)).toEqual({ causa: 'recusada', texto: 'O iFood recusou.' });
+      expect(problema({ externo_situacao: 'erro', externo_erro: null })).toEqual({ causa: 'recusada', texto: 'O canal não aceitou a pausa.' });
+      expect(problema({ canal: 'food99', externo_situacao: 'erro', externo_erro: VINCULO_DA_99_MUDOU_NA_PAUSA })).toEqual({
+        causa: 'recusada',
+        texto: VINCULO_DA_99_MUDOU_NA_PAUSA,
+      });
+    });
+
+    it('a recusa sem a hora da pausa, ou com ela adiante do relógio daqui (o servidor da loja): já conta, não espera para sempre', () => {
+      const recusa = { externo_situacao: 'erro', externo_erro: 'O iFood recusou.' };
+      for (const pausado_em of [null, undefined, 'quebrada', sp('2026-12-24T20:05:00')])
+        expect(problema({ ...recusa, pausado_em })).toEqual({ causa: 'recusada', texto: 'O iFood recusou.' });
+    });
+
+    it('a recusa com a loja já fechada lá — no app da 99, ou por uma pausa de fora que cobre a nossa: nada', () => {
+      expect(problema({ canal: 'food99', externo_situacao: 'erro', externo_erro: FECHADA_NO_APP })).toBeNull();
+      expect(problema({ externo_situacao: 'erro', externo_erro: DE_FORA_COBRE })).toBeNull();
+      expect(problema({ externo_situacao: 'erro', externo_erro: textoDaPausaDeForaQueCobre(sp('2026-12-27T10:00:00'), AS_20) })).toBeNull();
+      // a de fora que acaba ANTES da nossa (o texto de sempre) não fecha a loja até o fim: conta
+      const deForaCurta =
+        'O iFood já tem uma pausa feita fora do Regem até 20:30 e não aceita outra por cima. No Gestor de Pedidos do iFood, deixe uma pausa que cubra o tempo todo ou feche a loja.';
+      expect(problema({ externo_situacao: 'erro', externo_erro: deForaCurta })).toEqual({ causa: 'recusada', texto: deForaCurta });
+    });
+
+    it('só o iFood e a 99, e só com a pausa valendo no Regem', () => {
+      expect(problema({ canal: 'cardapio', externo_erro: OUTRA_HORA })).toBeNull();
+      expect(problema({ canal: '99food', externo_erro: OUTRA_HORA })).toBeNull(); // o nome do canal do PEDIDO, não o da pausa
+      expect(problema({ externo_erro: OUTRA_HORA }, sp('2026-12-25T00:29:59'))).toEqual({ causa: 'outra_hora', texto: OUTRA_HORA });
+      expect(problema({ externo_erro: OUTRA_HORA }, ATE)).toBeNull();
+      expect(problema({ ate: null, externo_erro: OUTRA_HORA })).toBeNull();
+      expect([problemaDaPausaNoCanal(null, AS_20), problemaDaPausaNoCanal(undefined, AS_20)]).toEqual([null, null]);
+    });
+
+    it('o texto de uma situação não vale na outra', () => {
+      for (const externo_erro of PROBLEMAS_SEM_SITUACAO) expect(problema({ externo_erro })).toBeNull(); // aplicada
+      for (const externo_erro of PROBLEMAS_DA_APLICADA) expect(problema({ externo_situacao: null, externo_erro })).toBeNull();
+      expect(problema({ externo_situacao: 'reaberta', externo_erro: OUTRA_HORA })).toBeNull();
+    });
+
+    it('a linha com os nomes do Drizzle e as datas em texto', () => {
+      const drizzle = { canal: 'ifood', ate: ATE.toISOString(), pausadoEm: '2026-12-24T21:00:00.000Z' };
+      expect(problemaDaPausaNoCanal({ ...drizzle, externoSituacao: 'aplicada', externoErro: OUTRA_HORA }, AS_20)).toEqual({ causa: 'outra_hora', texto: OUTRA_HORA });
+      const recusada = { ...drizzle, externoSituacao: 'erro', externoErro: 'O iFood recusou.' };
+      expect(problemaDaPausaNoCanal(recusada, sp('2026-12-24T18:01:00'))).toBeNull();
+      expect(problemaDaPausaNoCanal(recusada, sp('2026-12-24T18:02:00'))).toEqual({ causa: 'recusada', texto: 'O iFood recusou.' });
+    });
+  });
+
+  it('a loja que reabriu no aplicativo antes do fim: no iFood, na 99, ou na 99 que tinha recusado a pausa por estar fechada; qualquer outra, não', () => {
+    for (const texto of [SAIU_DE_LA, SAIU_DA_99, ABERTA_DE_NOVO_NA_99]) {
+      expect(pausaReabertaPelaEquipe({ externo_situacao: 'aplicada', externo_erro: texto })).toBe(true);
+      expect(pausaReabertaPelaEquipe({ externoSituacao: 'erro', externoErro: texto })).toBe(true);
+      expect(pausaReabertaPelaEquipe({ externo_situacao: null, externo_erro: texto })).toBe(false); // vai ao canal de novo
+      expect(pausaReabertaPelaEquipe({ externo_situacao: 'reaberta', externo_erro: texto })).toBe(false); // a pausa já acabou
+    }
+    for (const externo_erro of [null, OUTRA_HORA, ABERTA_LA]) expect(pausaReabertaPelaEquipe({ externo_situacao: 'aplicada', externo_erro })).toBe(false);
+    for (const externo_erro of [null, 'O iFood recusou.', FECHADA_NO_APP, DE_FORA_COBRE])
+      expect(pausaReabertaPelaEquipe({ externo_situacao: 'erro', externo_erro })).toBe(false);
+    expect([pausaReabertaPelaEquipe(null), pausaReabertaPelaEquipe(undefined), pausaReabertaPelaEquipe({})]).toEqual([false, false, false]);
+  });
+
+  it('a pausa recusada com a loja já fechada lá: no app da 99, ou por uma pausa de fora que cobre a nossa — e só na recusa', () => {
+    for (const texto of [FECHADA_NO_APP, DE_FORA_COBRE]) {
+      expect(pausaRecusadaComALojaFechada({ externo_situacao: 'erro', externo_erro: texto })).toBe(true);
+      expect(pausaRecusadaComALojaFechada({ externoSituacao: 'erro', externoErro: texto })).toBe(true);
+      for (const externo_situacao of ['aplicada', 'reaberta', null]) expect(pausaRecusadaComALojaFechada({ externo_situacao, externo_erro: texto })).toBe(false);
+    }
+    for (const externo_erro of [null, 'O iFood recusou.', ABERTA_DE_NOVO_NA_99, VINCULO_DA_99_MUDOU_NA_PAUSA])
+      expect(pausaRecusadaComALojaFechada({ externo_situacao: 'erro', externo_erro })).toBe(false);
+    expect([pausaRecusadaComALojaFechada(null), pausaRecusadaComALojaFechada(undefined)]).toEqual([false, false]);
+  });
+
+  it('quem conta os canais parados (o KDS, o Mister, o vigia): a pausa que vale aqui, menos a da loja que reabriu no aplicativo', () => {
+    const segue = (canal: string, externo_situacao: string | null, externo_erro: string | null, agora = AS_20) =>
+      canalSeguePausado(pausaDaLinha({ canal, ate: ATE, externo_situacao, externo_erro }, agora));
+    expect([segue('ifood', 'aplicada', SAIU_DE_LA), segue('food99', 'aplicada', SAIU_DA_99), segue('food99', 'erro', ABERTA_DE_NOVO_NA_99)]).toEqual([false, false, false]);
+    // A que não pegou no aplicativo continua contando: quem mostra diz o que houve.
+    const outras: [string | null, string | null][] = [
+      ['aplicada', null], ['aplicada', OUTRA_HORA], ['aplicada', ABERTA_LA], [null, null], [null, SEM_CONFIRMAR_99],
+      ['erro', null], ['erro', 'O iFood recusou.'], ['erro', FECHADA_NO_APP], ['erro', DE_FORA_COBRE],
+    ];
+    for (const canal of ['ifood', 'food99'])
+      for (const [situacao, erro] of outras) expect({ canal, situacao, erro, segue: segue(canal, situacao, erro) }).toEqual({ canal, situacao, erro, segue: true });
+    expect(segue('cardapio', null, null)).toBe(true);
+    expect([canalSeguePausado(null), canalSeguePausado(undefined), segue('ifood', 'aplicada', null, ATE)]).toEqual([false, false, false]);
+  });
+
+  describe('a equipe reabriu o canal naquele dia fechado (`equipeReabriuNoDia`)', () => {
+    // A loja da noite (19:00–00:30, vira a meia-noite), fechada em 24/12 e em 31/12.
+    const NOITE = [0, 1, 2, 3, 4, 5, 6].map((dia) => ({ dia, abre: '19:00', fecha: '00:30', ativo: true }));
+    const FECHADOS = ['2026-12-24', '2026-12-31'].map((data) => ({ data, dataFim: null, nome: 'Fechada', funcionamento: 'fechada' as const, abre: null, fecha: null, conjunto: 'todos' as const, pausarCanais: true }));
+    const linha = (p: Record<string, unknown> = {}) => ({ ate: ATE, pausadoEm: PAUSADO, externoSituacao: 'aplicada', externoErro: null, ...p }) as Parameters<typeof equipeReabriuNoDia>[0];
+    const reabriu = (p: Record<string, unknown>, momento = AS_20) => equipeReabriuNoDia(linha(p), '2026-12-24', momento, NOITE, FECHADOS);
+
+    it('tirou à mão a pausa feita no dia: o `ate` some e o `pausado_em` fica', () => {
+      expect(reabriu({ ate: null })).toBe(true);
+      expect(reabriu({ ate: null, pausadoEm: sp('2026-12-24T10:00:00') })).toBe(true);
+      expect(reabriu({ ate: null, pausadoEm: sp('2026-12-25T00:10:00') })).toBe(true); // a madrugada é do dia fechado
+      // Pausa de outro dia, ou nenhuma: não é a loja reaberta neste.
+      expect(reabriu({ ate: null, pausadoEm: sp('2026-12-23T22:00:00') })).toBe(false);
+      expect(reabriu({ ate: null, pausadoEm: sp('2026-12-24T00:10:00') })).toBe(false); // ainda é a noite do 23
+      expect(reabriu({ ate: null, pausadoEm: sp('2026-12-31T20:00:00') })).toBe(false); // outro dia fechado
+      expect(reabriu({ ate: null, pausadoEm: null })).toBe(false);
+    });
+
+    it('a pausa que só terminou guarda o `ate` no passado: não é reabertura', () => {
+      expect(reabriu({ ate: sp('2026-12-24T19:30:00') })).toBe(false);
+      expect(reabriu({})).toBe(false); // e a que ainda vale, menos ainda
+      for (const externoErro of [OUTRA_HORA, ABERTA_LA]) expect(reabriu({ externoErro })).toBe(false);
+    });
+
+    it('reabriu a loja no aplicativo: a pausa feita no dia, ou a de antes que ainda cobriria o pedido', () => {
+      expect(reabriu({ externoErro: SAIU_DE_LA })).toBe(true);
+      expect(reabriu({ externoErro: SAIU_DA_99 })).toBe(true);
+      expect(reabriu({ externoSituacao: 'erro', externoErro: ABERTA_DE_NOVO_NA_99 })).toBe(true);
+      expect(reabriu({ externoSituacao: 'erro', externoErro: FECHADA_NO_APP })).toBe(false); // continua fechada lá
+      expect(reabriu({ externoErro: SAIU_DE_LA, ate: sp('2026-12-24T19:30:00') })).toBe(true); // feita no dia: vale o dia todo
+      const daVespera = { externoErro: SAIU_DE_LA, pausadoEm: sp('2026-12-23T22:00:00') };
+      expect(reabriu({ ...daVespera, ate: sp('2026-12-24T21:00:00') })).toBe(true);
+      expect(reabriu({ ...daVespera, ate: sp('2026-12-24T19:30:00') })).toBe(false); // acabaria antes deste pedido
+    });
+  });
+
+  describe('a situação da pausa na tela (`externoDaLinha`)', () => {
+    it('a pausada no canal diz o texto da conferência, e marca o problema', () => {
+      for (const erro of PROBLEMAS_DA_APLICADA)
+        expect(externoDaLinha({ externo_situacao: 'aplicada', externo_erro: erro })).toEqual({ situacao: 'aplicada', erro, problema: true });
+    });
+
+    it('a loja que reabriu no aplicativo leva a marca dela, sem ser problema; a pausa certa segue como sempre foi', () => {
+      for (const erro of [SAIU_DE_LA, SAIU_DA_99])
+        expect(externoDaLinha({ externo_situacao: 'aplicada', externo_erro: erro })).toStrictEqual({ situacao: 'aplicada', erro, reaberto: true });
+      expect(externoDaLinha({ externo_situacao: 'erro', externo_erro: ABERTA_DE_NOVO_NA_99 })).toStrictEqual({ situacao: 'erro', erro: ABERTA_DE_NOVO_NA_99, reaberto: true });
+      for (const externo_erro of [null, undefined, ''])
+        expect(externoDaLinha({ externo_situacao: 'aplicada', externo_erro })).toStrictEqual({ situacao: 'aplicada', erro: null });
+    });
+
+    it('a que o canal não confirma há mais de 10 minutos segue "pausando", com o texto e a marca', () => {
+      for (const erro of PROBLEMAS_SEM_SITUACAO)
+        expect(externoDaLinha({ externo_situacao: null, externo_erro: erro })).toEqual({ situacao: 'pausando', erro, problema: true });
+    });
+
+    it('a falha de agora, a 99 que não abriu e a loja parada lá: o texto, sem a marca', () => {
+      for (const erro of SEM_PROBLEMA) expect(externoDaLinha({ externo_situacao: null, externo_erro: erro })).toStrictEqual({ situacao: 'pausando', erro });
+    });
+
+    it('a recusa continua como era: "erro" já é problema, sem outra marca — só a da loja que já está fechada lá diz que ela está parada', () => {
+      for (const erro of ['O iFood recusou.', OUTRA_HORA]) expect(externoDaLinha({ externo_situacao: 'erro', externo_erro: erro })).toStrictEqual({ situacao: 'erro', erro });
+      for (const erro of [FECHADA_NO_APP, DE_FORA_COBRE])
+        expect(externoDaLinha({ externo_situacao: 'erro', externo_erro: erro })).toStrictEqual({ situacao: 'erro', erro, parado: true });
+    });
+
+    it('nunca duas marcas juntas, e a marca que não vale não vem como `false`', () => {
+      const textos = [...PROBLEMAS_DA_APLICADA, ...PROBLEMAS_SEM_SITUACAO, ...SEM_PROBLEMA, ...TEXTOS_DA_LOJA_REABERTA, FECHADA_NO_APP, DE_FORA_COBRE, 'O iFood recusou.'];
+      for (const externo_situacao of ['aplicada', 'erro', null, 'reaberta'])
+        for (const externo_erro of textos) {
+          const { situacao, erro, ...marcas } = externoDaLinha({ externo_situacao, externo_erro });
+          expect({ situacao, erro, marcas: Object.values(marcas) }).toEqual({ situacao, erro, marcas: Object.keys(marcas).length ? [true] : [] });
+        }
+    });
+
+    it('vai junto na pausa que a API devolve, com os nomes do Drizzle também', () => {
+      const linha = { canal: 'ifood', ate: ATE, motivo: 'outro', externoSituacao: 'aplicada', externoErro: OUTRA_HORA };
+      expect(pausaDaLinha(linha, AS_20)?.externo).toEqual({ situacao: 'aplicada', erro: OUTRA_HORA, problema: true });
+    });
+
+    it('a marca da tela e o aviso à equipe concordam em toda linha que não é recusa (V74)', () => {
+      const textos = [...PROBLEMAS_DA_APLICADA, ...PROBLEMAS_SEM_SITUACAO, ...SEM_PROBLEMA, ...TEXTOS_DA_LOJA_REABERTA, FECHADA_NO_APP, DE_FORA_COBRE];
+      for (const canal of ['ifood', 'food99'])
+        for (const externo_situacao of ['aplicada', null])
+          for (const externo_erro of textos) {
+            const linha = { canal, ate: ATE, pausado_em: PAUSADO, externo_situacao, externo_erro };
+            const [marca, aviso] = [externoDaLinha(linha).problema === true, problemaDaPausaNoCanal(linha, AS_20) !== null];
+            expect({ externo_situacao, externo_erro, marca }).toEqual({ externo_situacao, externo_erro, marca: aviso });
+          }
+    });
+  });
+
+  describe('a reabertura na tela (`reaberturaDaLinha`)', () => {
+    // A pausa acabou às 00:30 e o canal ainda tem a do Regem; o relógio está às 00:31.
+    const AS_00_31 = sp('2026-12-25T00:31:00');
+    const acabou = { canal: 'ifood', ate: ATE, externo_id: 'pausa-1' };
+    const reabertura = (p: Record<string, unknown>) => reaberturaDaLinha({ ...acabou, ...p }, AS_00_31);
+
+    it('com a situação ainda "aplicada", o texto da conferência não aparece: ele mandaria FECHAR a loja que está reabrindo', () => {
+      for (const externo_erro of [OUTRA_HORA, ABERTA_LA, SAIU_DE_LA, SAIU_DA_99])
+        expect(reabertura({ externo_situacao: 'aplicada', externo_erro })).toEqual({ situacao: 'reabrindo', erro: null });
+      expect(reabertura({ externoSituacao: 'aplicada', externoErro: OUTRA_HORA })).toEqual({ situacao: 'reabrindo', erro: null });
+      expect(reabertura({ externo_situacao: 'aplicada', externo_erro: null })).toEqual({ situacao: 'reabrindo', erro: null });
+    });
+
+    it('nem com a situação nula, quando a pausa acabou sem o canal confirmar: o texto também é da pausa', () => {
+      const tentativa = 'tentativa:1798146001000:1798169400000:-';
+      for (const externo_erro of [...PROBLEMAS_SEM_SITUACAO, PARADA_NA_99, PARADA_NO_IFOOD]) {
+        expect(reabertura({ externo_situacao: null, externo_erro })).toEqual({ situacao: 'reabrindo', erro: null });
+        expect(reabertura({ externo_situacao: null, externo_erro, externo_id: tentativa })).toEqual({ situacao: 'conferindo', erro: null });
+      }
+    });
+
+    it('o erro que É da reabertura continua aparecendo', () => {
+      expect(reabertura({ canal: 'food99', externo_situacao: null, externo_erro: FALHA_DE_AGORA })).toEqual({ situacao: 'reabrindo', erro: FALHA_DE_AGORA });
+      const conferindo = 'não deu para conferir na 99 agora se a pausa do Regem ficou lá — o Regem tenta de novo.';
+      expect(reabertura({ canal: 'food99', externo_situacao: null, externo_erro: conferindo, externo_id: 'tentativa:1798146001000:-:4' })).toEqual({
+        situacao: 'conferindo',
+        erro: conferindo,
+      });
+      const recusou = 'A loja está FECHADA no app da 99: abra a loja lá.';
+      expect(reabertura({ canal: 'food99', externo_situacao: 'erro', externo_erro: recusou })).toEqual({ situacao: 'erro', erro: recusou });
+      expect(reabertura({ externo_situacao: 'erro', externo_erro: null })).toEqual({ situacao: 'erro', erro: 'O canal não reabriu.' });
+    });
+
+    it('sem o que mostrar: a pausa ainda valendo, o cardápio, o canal que nunca pausou, e a confirmação depois de 10 minutos', () => {
+      expect(reabertura({ ate: sp('2026-12-25T00:32:00'), externo_situacao: 'aplicada' })).toBeNull();
+      expect(reabertura({ canal: 'cardapio', externo_situacao: 'aplicada' })).toBeNull();
+      expect(reabertura({ externo_id: null, externo_situacao: 'erro', externo_erro: 'O iFood recusou.' })).toBeNull();
+      expect(reabertura({ externo_situacao: 'reaberta', updated_at: sp('2026-12-25T00:21:00') })).toEqual({ situacao: 'reaberta', erro: null });
+      expect(reabertura({ externo_situacao: 'reaberta', updated_at: sp('2026-12-25T00:20:59') })).toBeNull();
+    });
+  });
+
+  // A nuvem e o CI rodam em UTC; o servidor da loja, em São Paulo. `process.env.TZ` trocado dentro do jest não muda o `Date`: a
+  // conta roda num processo de verdade, um por fuso, e a `hora` prova que ele estava mesmo naquele fuso.
+  it.each([
+    ['UTC', 12],
+    ['America/Sao_Paulo', 9],
+  ])('as horas dos textos são as da loja, seja qual for o fuso do processo: %s', (fuso, hora) => {
+    const conta = `
+      const p = require('./src/common/pausa-do-canal');
+      const ate = new Date('2026-12-25T03:30:00Z');
+      const agora = new Date('2026-12-24T23:00:00Z');
+      const externo_erro = p.textoDaPausaComOutraHora({ inicio: new Date('2026-12-25T00:00:01Z'), fim: new Date('2026-12-25T06:30:00Z'), ate });
+      return {
+        hora: new Date('2026-12-24T12:00:00Z').getHours(),
+        problema: p.problemaDaPausaNoCanal({ canal: 'ifood', ate, externo_situacao: 'aplicada', externo_erro }, agora),
+        deFora: [new Date('2026-12-25T02:10:00Z'), ate].map((fim) => p.textoDaPausaDeForaQueCobre(fim, agora)),
+      };`;
+    const saida = execFileSync(process.execPath, ['-r', 'ts-node/register/transpile-only', '-p', `JSON.stringify((() => {${conta}})())`], {
+      cwd: join(__dirname, '../..'),
+      env: { ...process.env, TZ: fuso },
+      encoding: 'utf8',
+    });
+    expect(JSON.parse(saida)).toEqual({
+      hora,
+      problema: { causa: 'outra_hora', texto: OUTRA_HORA },
+      deFora: [DE_FORA_COBRE, DE_FORA_COBRE.replace('até 23:10', 'até amanhã às 00:30')],
+    });
   });
 });

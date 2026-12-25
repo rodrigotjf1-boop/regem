@@ -2,9 +2,11 @@ import { Inject, Injectable, Logger, NotFoundException, OnModuleInit, Optional }
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { semAsQueEsperamOComprovante } from '../../common/contas-conferidas';
 import { FUSO_OPERACAO, hojeISO, horaNoFuso, somarDias } from '../../common/data';
 import { FUSO_SQL } from '../../common/fuso-sql';
 import { ehServidorLocal } from '../../common/modo';
+import { TEXTOS_DA_LOJA_REABERTA } from '../../common/pausa-do-canal';
 import { podeAcessar } from '../../auth/permissoes';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { DashboardService } from '../dashboard/dashboard.service';
@@ -988,6 +990,7 @@ export class MisterRegrasService implements OnModuleInit {
                 from titulo_financeiro t left join fornecedor f on f.id = t.fornecedor_id and f.tenant_id = t.tenant_id
                where ${em(tenants, 't.tenant_id')} and t.tipo = 'pagar' and t.status = 'aberto'
                  and t.vencimento between ${somarDias(agora.dia, -30)}::date and ${somarDias(agora.dia, 60)}::date
+                 ${semAsQueEsperamOComprovante(sql`t.id`, sql`t.tenant_id`)}
                limit ${LINHAS_POR_FONTE}`),
           ).map((c) => ({
             id: c.id,
@@ -1073,6 +1076,10 @@ export class MisterRegrasService implements OnModuleInit {
                      extract(epoch from (clock_timestamp() - p.pausado_em)) / 60 as ha, extract(epoch from (p.ate - clock_timestamp())) / 60 as falta
                 from pausa_canal p
                where ${em(tenants, 'p.tenant_id')} and p.ate > clock_timestamp()
+                 -- A loja que reabriu no aplicativo (no Gestor de Pedidos do iFood ou no app da 99) não está mais pausada
+                 -- (ERR-1939): a mesma regra de pausaReabertaPelaEquipe, aqui no filtro por causa do limite de linhas.
+                 and coalesce(p.externo_situacao in ('aplicada', 'erro')
+                              and p.externo_erro in (${sql.join(TEXTOS_DA_LOJA_REABERTA.map((t) => sql`${t}`), sql`, `)}), false) = false
                limit ${LINHAS_POR_FONTE}`),
           ).map((c) => {
             const canal = CANAL_DO_PEDIDO(c.canal) === 'outro' ? String(c.canal) : CANAL_DO_PEDIDO(c.canal);

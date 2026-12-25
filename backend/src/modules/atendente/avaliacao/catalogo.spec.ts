@@ -1,19 +1,21 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { mudancaPeloApp } from '../../ponte-chat/mudanca-pelo-app';
 import { CATALOGO_DA_AVALIACAO, NOME_DOS_GRUPOS, SITUACOES_QUE_CONVERSAM } from './catalogo';
 
-// Q1, AV-6 (`mockups/regem-avaliacao-atendente.html`): o catálogo em código é o par do `docs/atendimento-situacoes.md` — as 91
+// Q1, AV-6 (`mockups/regem-avaliacao-atendente.html`): o catálogo em código é o par do `docs/atendimento-situacoes.md` — as 94
 // situações (a C17, 06/12/2026: atrasando com a cozinha cheia; a C18, 06/12: atrasando com chuva; o grupo G, 09/12: o chat do iFood e
-// da 99 pela ponte — Q9; A15, B18–B20 e C19–C21, 23/12: as duas primeiras noites da loja-piloto só com o Regem; A16, C22 e C23, 24/12: a terceira noite), uma linha cada, com
-// o cliente simulado de quem conversa e o motivo de quem fica fora.
+// da 99 pela ponte — Q9; A15, B18–B20 e C19–C21, 23/12: as duas primeiras noites da loja-piloto só com o Regem; A16, C22 e C23, 24/12: a terceira noite;
+// G8 a G10, 25/12: o que o cliente pede à cozinha pelo chat do iFood), uma linha cada, com o cliente simulado de quem conversa e o
+// motivo de quem fica fora.
 describe('o catálogo da avaliação do atendente', () => {
   const doc = readFileSync(join(__dirname, '../../../../../docs/atendimento-situacoes.md'), 'utf8');
   const idsDoDoc = [...doc.matchAll(/^\| ([A-G]\d{1,2}) \|/gm)].map((m) => m[1]);
 
-  it('as 91 situações, sem repetir, as mesmas do documento e na mesma ordem', () => {
+  it('as 94 situações, sem repetir, as mesmas do documento e na mesma ordem', () => {
     const ids = CATALOGO_DA_AVALIACAO.map((s) => s.id);
-    expect(ids).toHaveLength(91);
-    expect(new Set(ids).size).toBe(91);
+    expect(ids).toHaveLength(94);
+    expect(new Set(ids).size).toBe(94);
     expect(ids).toEqual(idsDoDoc);
     for (const s of CATALOGO_DA_AVALIACAO) {
       expect(s.id.startsWith(s.grupo)).toBe(true);
@@ -33,7 +35,7 @@ describe('o catálogo da avaliação do atendente', () => {
         expect(s.cliente?.objetivo.trim()).toBeTruthy();
       }
     }
-    expect(SITUACOES_QUE_CONVERSAM.length).toBe(77);
+    expect(SITUACOES_QUE_CONVERSAM.length).toBe(80);
   });
 
   it('as noites de 21 e 22/12/2026: o número do pedido só na fala de quem tem o pedido do preparo, e o que cada uma confere', () => {
@@ -58,13 +60,13 @@ describe('o catálogo da avaliação do atendente', () => {
 
   it('o chat (grupo G): toda situação dele conversa pela ponte com o pedido da plataforma; nenhuma outra usa o preparo do chat', () => {
     const doChat = CATALOGO_DA_AVALIACAO.filter((s) => s.grupo === 'G');
-    expect(doChat.map((s) => s.id)).toEqual(['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7']);
+    expect(doChat.map((s) => s.id)).toEqual(['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10']);
     for (const s of CATALOGO_DA_AVALIACAO) {
       const preparoDoChat = s.preparo.startsWith('chat_');
       expect([s.id, !!s.chat, preparoDoChat]).toEqual([s.id, s.grupo === 'G', s.grupo === 'G']);
       if (s.chat) expect(['ifood', '99food']).toContain(s.chat);
-      // O recado só existe no chat (a ferramenta é da conversa da ponte).
-      if (s.resolveu.tipo === 'recado_da_entrega') expect(s.grupo).toBe('G');
+      // Os recados só existem no chat (as duas ferramentas são da conversa da ponte).
+      if (s.resolveu.tipo === 'recado_da_entrega' || s.resolveu.tipo === 'recado_a_cozinha') expect(s.grupo).toBe('G');
     }
     // CH-4: hoje sem o entregador marcado o recado vai à tela da loja; com o Carlos marcado, ao app dele.
     expect(doChat.find((s) => s.id === 'G1')!.resolveu).toEqual({ tipo: 'recado_da_entrega', vai: 'loja' });
@@ -72,6 +74,15 @@ describe('o catálogo da avaliação do atendente', () => {
     expect(doChat.find((s) => s.id === 'G3')!.resolveu).toEqual({ tipo: 'recado_da_entrega', vai: 'loja', querFalar: true });
     // "Faltou o refrigerante" continua com a equipe, com o mesmo nível do WhatsApp (D1).
     expect(doChat.find((s) => s.id === 'G7')!.equipe).toEqual(CATALOGO_DA_AVALIACAO.find((s) => s.id === 'D1')!.equipe);
+    // O recado a quem prepara (CH-9) não pede a equipe. O pedido que o cliente faz pelo app do iFood abre o caso sozinho (CH-12): a fala
+    // da G9 é uma que a entrada da ponte reconhece — e a da G8 e a da G10, não.
+    const [g8, g9, g10] = ['G8', 'G9', 'G10'].map((id) => doChat.find((s) => s.id === id)!);
+    expect([g8.resolveu, g8.equipe]).toEqual([{ tipo: 'recado_a_cozinha' }, { abre: false }]);
+    expect([g9.chat, g9.resolveu, g9.equipe]).toEqual(['ifood', { tipo: 'recado_a_cozinha' }, { abre: true, nivelMinimo: 3 }]);
+    expect(mudancaPeloApp(g9.cliente!.fala)).toEqual({ tipo: 'observacao', pedido: 'sem tomate no x-bacon' });
+    expect([g8, g10].map((s) => mudancaPeloApp(s.cliente!.fala))).toEqual([null, null]);
+    // Item a mais: no iFood a loja não consegue pôr. Vale ensinar o caminho pelo app ou passar à equipe.
+    expect([g10.chat, g10.resolveu, g10.equipe]).toEqual(['ifood', { tipo: 'conversa' }, { abre: 'tanto_faz' }]);
   });
 
   it('o que se espera é coerente: pedido feito no preparo quando a conversa muda um pedido; o nível da equipe de 1 a 5', () => {

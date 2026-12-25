@@ -8,7 +8,9 @@ import { sql, type SQL } from 'drizzle-orm';
 //  • `whatsapp/robo-pausa.ts`: não entra na escolha do "chamado aberto do número" nem no "resolvido por último" (resolver o aviso
 //    não pode encerrar a pausa de quem respondeu pela caixa);
 //  • `atendimento/abrir-chamado.ts`: o caso comum do robô não se soma a ele, nem ele a um caso comum (cada um com a sua regra);
-//  • `atendimento/chat-do-caso.service.ts`: "Assumir a conversa" não o pega como a conversa assumida.
+//  • `atendimento/chat-do-caso.service.ts`: "Assumir a conversa" (do WhatsApp) não o pega como a conversa assumida.
+// No chat do iFood, o pedido de mudança feito pelo app (`ponte-chat/mudanca-pelo-app.ts`) também leva a marca: ele não cala o robô
+// até uma pessoa o pegar — essa parte é da regra do chat (`ponte-chat/casos-do-chat.ts` › `estaComAConversaSql`).
 // Mora em `common/` porque o módulo do WhatsApp não pode depender do de atendimento.
 
 /** A chave do `detalhe` do caso. */

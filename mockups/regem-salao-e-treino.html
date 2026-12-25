@@ -1,0 +1,1160 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Regras do salão e treino da equipe (protótipo)</title>
+<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de restaurantes: as placas e os avisos obrigatórios do salão com a foto de cada loja, a noite de show com a troca de turno que falta, as cobranças que a regra não deixa (10% no balcão, multa de comanda, couvert sem show, consumação mínima), as aulas de 2 minutos tiradas do procedimento da casa, o curso anual da equipe, as conversas no WhatsApp e os ajustes.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (25/12/2026) — REGRAS DO SALÃO E TREINO DA EQUIPE (`regras-do-salao` e `treino-equipe`), a quinta peça da AG11 do plano
+   dos agentes (docs/plano-agentes.md do hub: as fichas dos dois agentes e os itens 3.6 a 3.41 das áreas esquecidas). Para o dono aprovar
+   ANTES do código. Nada aqui fala com o Regem nem com órgão nenhum. A empresa, as lojas, as pessoas, as contas e as fotos são inventadas. A
+   situação de cada placa, a hora sem ninguém treinado, a troca que resolve, o valor cobrado a mais, quem já fez a aula e a hora em que ela
+   chega são CONTA, nunca escritos à mão. O Regem não tira nem põe nada na conta do cliente, não mede barulho, não conta quem entra, não manda
+   aula na folga e não mostra ao gestor quem errou a pergunta. Estilo dos irmãos regem-vencimentos.html e regem-seguranca-dos-alimentos.html. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --wa:#075E54; --wa-fundo:#ECE5DD; --wa-meu:#DCF8C6; --wa-dele:#FFFFFF;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+img,svg{max-width:100%}
+code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
+
+/* ── faixa do protótipo (fora do app) e abas ── */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4;min-width:0}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 110px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.mono{font-family:var(--mono)}
+.lado-a-lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.ref{white-space:nowrap;font-family:var(--mono);font-size:11.5px;color:var(--info);font-weight:700}
+.conf{font-weight:700;color:var(--warn)}
+
+/* ── barra de estados do protótipo ── */
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px;max-width:100%}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* ── chips, faixas e botões ── */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info);max-width:100%}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)} .chip.neu{background:#EEF2F6;color:var(--ink-2)} .chip.ouro{background:var(--ouro-bg);color:var(--ouro)} .chip.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa{display:flex;flex-direction:column;gap:4px;border-radius:12px;padding:12px 14px;font-weight:600;margin:0 0 12px;min-width:0}
+.aviso-faixa b{font-size:15px}
+.aviso-faixa span,.aviso-faixa p{font-weight:500;margin:0}
+.aviso-faixa.ok{background:var(--ok-bg);color:var(--ok)}
+.aviso-faixa.warn{background:var(--warn-bg);color:var(--warn)}
+.aviso-faixa.crit{background:var(--crit-bg);color:var(--crit)}
+.aviso-faixa.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa.ouro{background:var(--ouro-bg);color:var(--ouro)}
+.aviso-faixa .acoes-l{margin-top:6px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink);max-width:100%}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.pri:disabled{background:#F1DDB8;border-color:#F1DDB8;color:#6B5A3A}
+.bt-a.crit{border-color:var(--crit);color:var(--crit)}
+.bt-a.peq{min-height:34px;font-size:13px;padding:0 10px}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+
+/* ── a tela do app (recorte com o caminho do menu) ── */
+.tela{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0;overflow:hidden;container-type:inline-size}
+.tela-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:10px 14px;background:var(--navy);color:#fff}
+.tela-topo b{font-family:var(--display);font-size:15px}
+.tela-topo small{color:#BFD0DE;font-size:12.5px}
+.tela-corpo{padding:14px;min-width:0}
+.tela-abas{display:flex;flex-wrap:wrap;gap:2px 4px;padding:6px 14px 0;border-bottom:1px solid var(--line)}
+.tela-abas button{min-height:40px;background:none;border:0;padding:6px 8px;font-weight:700;font-size:13.5px;color:var(--ink-2);border-bottom:3px solid transparent;border-radius:0;max-width:100%;text-align:left}
+.tela-abas button[aria-pressed="true"]{color:var(--ink);border-bottom-color:var(--gold)}
+.titulo-lista{font-family:var(--display);font-size:20px;margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.titulo-lista .n{font-family:var(--mono);font-size:16px;color:var(--ink-2)}
+.sits{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.sits button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:2px 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-weight:700;font-size:13px;max-width:100%;text-align:left}
+.sits button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sits .n{font-family:var(--mono)}
+.busca{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.busca input,.busca select{min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-size:14px;flex:1 1 180px;min-width:0;max-width:100%}
+.busca .fixa{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:10px;background:#EEF2F6;font-weight:700;font-size:13.5px;color:var(--ink-2)}
+.leitura{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--ink-2);margin:0 0 10px;font-weight:600}
+.leitura .bol{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.leitura .bol.des{background:var(--line-2)}
+.leitura span{min-width:0}
+
+/* ── linhas de lista (cartões que quebram) ── */
+.linhas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff}
+.linha .l-corpo{min-width:0;display:grid;gap:3px}
+.linha .l-nome{font-weight:700}
+.linha .l-meta{font-size:12.5px;color:var(--ink-2)}
+.linha .l-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.linha .l-acao{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+@container (max-width:520px){ .linha{grid-template-columns:minmax(0,1fr)} .linha .l-acao{justify-content:flex-start} }
+/* No largo, a lista é tabela no modelo do Estoque (mockups/regem-estoque-produtos.html); no estreito, os cartões. Decide pelo ESPAÇO
+   da tela (a .tela é o contêiner), no mesmo limite do Estoque (880 px). */
+.tab-larga{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.tab-larga table{width:100%;border-collapse:collapse;font-size:14px}
+.tab-larga th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:#F7F9FB;padding:10px;border-bottom:1px solid var(--line);vertical-align:bottom;font-weight:800}
+.tab-larga td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tab-larga tbody tr:last-child td{border-bottom:0}
+.tab-larga tbody tr:hover{background:#FAFBFD}
+.tab-larga .t-nome{display:block;font-weight:700}
+.tab-larga .t-sub{display:block;font-size:12.5px;color:var(--ink-2)}
+.tab-larga .t-num{font-family:var(--mono);font-size:13.5px;white-space:nowrap}
+.tab-larga .t-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.tab-larga td.t-acao{width:1%;text-align:right;white-space:nowrap}
+.linhas.so-estreito{display:none}
+@container (max-width:880px){ .tab-larga{display:none} .linhas.so-estreito{display:grid} }
+
+/* ── a gaveta e os campos ── */
+.g-sec{padding:14px 18px;border-bottom:1px solid var(--line);min-width:0}
+.g-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 10px;font-family:var(--display)}
+.g-sec p{margin:0 0 8px;font-size:14px}
+.fecha{width:36px;height:36px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-size:16px;flex:none}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink);min-width:0}
+input[type="file"].inp{padding:6px 10px}
+textarea.inp{min-height:96px;padding:8px 12px}
+.pin-inp{font-family:var(--mono);letter-spacing:.35em;-webkit-text-security:disc;max-width:240px}
+.dica{font-size:12.5px;color:var(--ink-2);margin:4px 0 0}
+.erro-pin{color:var(--crit);font-weight:700;font-size:13.5px;margin:6px 0 0}
+.frase{background:var(--ouro-bg);color:var(--ouro);border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
+.frase small{display:block;font-size:12.5px;color:#6B4A0E}
+.opcoes{border:0;margin:0 0 6px;padding:0;min-width:0}
+.opcoes legend{font-weight:700;font-size:13px;color:var(--ink-2);padding:0;margin:0 0 2px}
+.marca-caixa{display:flex;align-items:flex-start;gap:10px;font-weight:600;font-size:14px;margin:8px 0 0}
+.marca-caixa input{width:20px;height:20px;flex:none;margin:2px 0 0}
+.marca-caixa span{min-width:0}
+.trava{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--ink-2)}
+
+/* ── estados comuns ── */
+.esqueleto{display:grid;gap:10px}
+.esqueleto span{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#EEF2F6,#E2E8EE,#EEF2F6)}
+.vazio{text-align:center;padding:26px 16px;color:var(--ink-2)}
+.vazio b{display:block;font-family:var(--display);font-size:17px;color:var(--ink);margin-bottom:4px}
+.vazio .acoes-l{justify-content:center}
+.erro-bloco{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.erro-bloco span{flex:1 1 220px;min-width:0}
+
+/* ── cartões, pares de chave e valor ── */
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0;container-type:inline-size}
+.mt-cartao{margin-top:10px}
+.cartao h2,.cartao h3{font-family:var(--display);font-size:16px;margin:6px 0 8px}
+.cartao > p{margin:0 0 10px;font-size:14px}
+.kvp{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 12px;margin:0;font-size:14px}
+.kvp dt{color:var(--ink-2);min-width:0}
+.kvp dd{margin:0;font-weight:700;min-width:0}
+.kvp dd small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px;font-family:var(--body);letter-spacing:0}
+.kvp.marcas{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}
+.kvp.marcas dd{font-weight:500}
+.kvp + .dica,.kvp + .lista-pontos{margin-top:10px}
+.lista-pontos{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.lista-pontos li{min-width:0}
+.passos{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:passo}
+.passos > li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 12px;align-items:start;counter-increment:passo;font-size:14px}
+.passos > li::before{content:counter(passo);width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:13px}
+.passos > li > div{min-width:0}
+.passos small{display:block;color:var(--ink-2);font-size:12.5px}
+
+/* ── tabela que vira cartões no estreito ── */
+.tab-caixa{container-type:inline-size;min-width:0}
+.tab{width:100%;border-collapse:collapse;font-size:14px}
+.tab th,.tab td{text-align:left;padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+.tab th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2);border-top:0}
+.tab td small{display:block;color:var(--ink-2);font-size:12.5px}
+@container (max-width:760px){
+  .tab thead{display:none}
+  .tab tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab td{border-top:0;padding:3px 4px}
+  .tab td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+/* ── a gaveta de verdade (por cima da tela) e o diálogo ── */
+.ov-fundo{position:fixed;inset:0;background:rgba(15,34,48,.45)}
+.ov-gaveta{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);background:#fff;display:flex;flex-direction:column;box-shadow:-12px 0 32px rgba(15,34,48,.18);container-type:inline-size}
+.ov-gaveta > header{display:flex;align-items:flex-start;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.ov-tit{flex:1 1 auto;min-width:0}
+.ov-tit h2{font-family:var(--display);font-size:19px;margin:0}
+.ov-tit small{display:block;color:var(--ink-2);font-size:13px}
+.ov-corpo{flex:1;overflow-y:auto;min-height:0}
+.ov-gaveta > footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:#F7F9FB}
+.ov-gaveta .g-sec:last-child{border-bottom:0}
+.ov-dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);overflow-y:auto;background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(15,34,48,.3);padding:18px 16px 16px;container-type:inline-size}
+.ov-dialogo h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.ov-dialogo p{margin:0 0 10px;font-size:14.5px}
+.ov-dialogo .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.ov-dialogo .lista-pontos,.ov-dialogo .passos{margin:0 0 10px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:200;box-shadow:0 10px 26px rgba(0,0,0,.25);width:max-content;max-width:calc(100% - 32px)}
+
+/* ── os ajustes: grupos, linha de ajuste, chave liga/desliga e a barra de salvar (modelo de regem-configuracoes.html) ── */
+.resumo{font-size:13.5px;color:var(--ink-2);margin:0 0 8px;font-weight:600}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:0 0 12px;min-width:0}
+.grupo > header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.grupo > header h3{font-family:var(--display);font-size:16px;margin:0}
+.grupo > header span{font-size:12.5px;color:var(--ink-2)}
+.aj{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:6px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.aj:last-child{border-bottom:0}
+.aj .rot-aj{font-weight:700;display:block;margin:0}
+.aj .ajuda{display:block;font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.aj.mudou{background:#FFF9EC;box-shadow:inset 3px 0 0 var(--gold)}
+.aj .ctrl{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;min-width:0}
+.aj .ctrl .inp{flex:1 1 160px}
+.aj .ctrl .suf{font-size:13px;color:var(--ink-2)}
+.liga{position:relative;flex:none;width:52px;height:40px;border:none;background:transparent;padding:0}
+.liga::before{content:"";position:absolute;left:2px;right:2px;top:8px;bottom:8px;border-radius:999px;background:#B4C0CC}
+.liga::after{content:"";position:absolute;left:5px;top:11px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.liga[aria-checked="true"]::before{background:var(--ok)}
+.liga[aria-checked="true"]::after{transform:translateX(24px)}
+.liga-txt{font-size:13px;font-weight:700;color:var(--ink-2)}
+@container (max-width:600px){ .aj{grid-template-columns:minmax(0,1fr)} .aj .ctrl{justify-content:flex-start} }
+.barra-salvar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--navy);color:#fff;box-shadow:0 -8px 24px rgba(15,34,48,.2)}
+.barra-salvar > span{font-weight:700;min-width:0}
+.barra-salvar .acoes-l{margin:0}
+.barra-salvar .bt-a{background:transparent;border-color:rgba(255,255,255,.45);color:#fff}
+.barra-salvar .bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── celular e WhatsApp ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),380px));justify-content:center;gap:18px;align-items:start}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25);min-width:0}
+.fone .vidro{border-radius:20px;background:#F4F6F9;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.fone .leg{font-size:13px;color:#C9D6E2;margin:8px 4px 2px;text-align:center}
+.wa-topo{background:var(--wa);color:#fff;padding:10px 12px;display:flex;align-items:center;gap:10px;min-width:0}
+.wa-topo .av{width:32px;height:32px;border-radius:50%;background:#1F7065;display:grid;place-items:center;font-weight:800;flex:none}
+.wa-topo div{min-width:0}
+.wa-topo b{font-size:14.5px;display:block}
+.wa-topo small{font-size:12px;color:#CFE7E2;display:block}
+.bolhas{background:var(--wa-fundo);padding:12px 10px;display:grid;gap:8px;align-content:start;min-height:160px}
+.bolha{max-width:92%;padding:7px 10px;border-radius:10px;font-size:14px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.bolha p{margin:0 0 6px}
+.bolha p:last-of-type{margin:0}
+.bolha.dele{background:var(--wa-dele);justify-self:start;border-top-left-radius:2px}
+.bolha.meu{background:var(--wa-meu);justify-self:end;border-top-right-radius:2px}
+.bolha .hora{display:block;text-align:right;font-size:11px;color:#5E6E7A;margin-top:2px}
+.bolha .foto{display:block;background:#E3E8EE;border-radius:8px;padding:18px 10px;text-align:center;font-size:12.5px;color:var(--ink-2);margin:0 0 6px}
+.bolha .obrig{display:block;color:var(--crit);font-weight:800;margin:0 0 4px}
+.botoes-wa{display:grid;gap:4px;margin-top:6px}
+.botoes-wa span{display:block;text-align:center;background:#fff;border-radius:8px;padding:7px 8px;color:#0B7A66;font-weight:700;font-size:13.5px;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.sistema{justify-self:center;background:#FFF5C4;color:#5B4A10;font-size:12px;border-radius:8px;padding:4px 10px;text-align:center;max-width:96%}
+
+/* ── fontes, notas e decisões ── */
+.fontes{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.fontes li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13.5px;min-width:0}
+.fontes a{color:var(--info);overflow-wrap:anywhere}
+.fontes .id{font-family:var(--mono);font-weight:700;margin-right:6px}
+.notas{max-width:1040px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:940px}
+.notas ul,.notas ol{padding-left:22px}
+.notas li{margin:0 0 6px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;min-width:0}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.mig.nao{background:#EEF2F6;color:var(--ink-2)}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px;min-width:0}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec p{margin:4px 0 0}
+.dec .pq{color:var(--ink-2);font-size:14px}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+/* ── no estreito: os pares chave e valor empilham, e as margens encolhem ── */
+@container (max-width:420px){
+  .kvp,.kvp.marcas{grid-template-columns:minmax(0,1fr);gap:0}
+  .kvp dd{margin-bottom:8px}
+}
+@media (max-width:480px){
+  main{padding:12px 10px 110px}
+  .tela-corpo{padding:10px}
+  .g-sec{padding:12px 14px}
+  .ctls{padding:8px 10px}
+  .aj{padding:12px}
+}
+/* ── as colunas de cartões e as linhas com o valor ao lado ── */
+.pilha{display:grid;gap:18px;align-content:start;min-width:0}
+.pronta{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.pronta li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:4px 10px;font-size:14px;border-top:1px solid var(--line);padding-top:8px;min-width:0}
+.pronta li:first-child{border-top:0;padding-top:0}
+.pronta .p-nome{flex:1 1 170px;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.pronta small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+.pronta .p-lado{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.linha .mono{overflow-wrap:anywhere;font-size:13px}
+.busca .f-loja{flex:0 1 180px}
+[data-lista]{margin-top:22px}
+.inp+.kvp,.inp+.dl-conta{margin-top:12px}
+.kvp+.dica,.tab-caixa+.dica,.pronta+.dica{margin-top:10px}
+/* ── a foto, a vaga da foto e o que foi escrito ── */
+.fotos-vaga{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;margin:12px 0 10px}
+.foto-vaga{min-height:64px;border:2px dashed #9FB2C4;border-radius:12px;background:#F7F9FB;color:var(--ink);font:600 14px var(--body);padding:8px;cursor:pointer}
+.foto-vaga:hover{border-color:var(--ink-2)}
+.frase{overflow-wrap:anywhere}
+textarea.inp{resize:vertical;min-height:110px}
+/* ── escolher um ou vários, no diálogo ── */
+.escolhas{display:grid;gap:8px;margin:12px 0 10px}
+.escolha{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-height:44px;cursor:pointer;font-weight:600;font-size:14px}
+.escolha:has(input:checked){border-color:var(--ink);background:#F7F9FB}
+.escolha input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--ink)}
+.escolha span{min-width:0}
+.escolha small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+/* ── a arte da placa, o aviso na comanda e as respostas da pergunta ── */
+.arte{border:3px solid var(--ink);border-radius:6px;padding:22px 14px;margin:0 0 14px;text-align:center;background:#fff}
+.arte b{display:block;font:800 21px/1.25 var(--display);overflow-wrap:break-word}
+.arte span{display:block;margin-top:8px;font-size:14px}
+.aviso-hora{border:1px solid var(--line-2);border-left:4px solid var(--gold);border-radius:10px;background:#F7F9FB;padding:12px;margin:10px 0}
+.aviso-hora p{margin:4px 0 10px;font-size:14px}
+.cartao>.dica{font-size:12.5px;margin:10px 0 0}
+.opcoes{list-style:none;margin:10px 0;padding:0;display:grid;gap:8px}
+.opcoes li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;border:1px solid var(--line);border-radius:10px;padding:9px 12px;font-size:14px;min-width:0}
+.opcoes .certa{border-color:var(--ink);font-weight:600}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · salão e treino</strong>
+  <nav class="abas" aria-label="Partes do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei" data-padrao>O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="salao">Salão</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="cobrancas">Cobranças</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="treino">Treinos</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="celular">No celular</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+  <span class="obs">Versão 1, a aprovar. Empresa, lojas, pessoas, contas e fotos são inventadas. As regras têm a fonte na primeira aba e são da capital paulista, onde ficam as duas lojas do exemplo. "Hoje" é sexta, 05/03/2027, às 10:00.</span>
+</header>
+
+<main>
+
+<!-- ═════════════ O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" data-mostra="vista:achei" aria-labelledby="t-achei">
+<h1 id="t-achei">O que achei</h1>
+<p class="intro">Uma placa que falta. Uma multa por comanda perdida. Um couvert em noite sem show. É pouco em cada conta, e é o que mais vira reclamação. E quase sempre a regra estava escrita. Só não tinha chegado a quem começou ontem.</p>
+<div class="lado-a-lado">
+<div class="cartao"><h3>Como fica, em 5 passos</h3><ol class="passos">
+  <li><div>Ele sabe o que a sua cidade pede<small>Só o que vale para o seu tipo de loja.</small></div></li>
+  <li><div>Pede a foto de cada placa<small>A cada 3 meses, e depois de pintura ou reforma.</small></div></li>
+  <li><div>Olha a conta do cliente<small>Avisa na hora de lançar, e mostra o que já saiu.</small></div></li>
+  <li><div>Prepara a noite de show<small>A placa, quem tem o curso, quem conta na porta, a hora do som.</small></div></li>
+  <li><div>Ensina em 2 minutos<small>A aula sai do procedimento da casa e chega no começo do turno.</small></div></li>
+</ol></div>
+<div class="cartao"><h3>O que ele nunca faz</h3><ul class="lista-pontos">
+  <li>Não tira nem põe nada na conta do cliente.</li>
+  <li>Não mede barulho e não conta quem entra.</li>
+  <li>Não manda aula na folga.</li>
+  <li>Não mostra a você quem errou a pergunta.</li>
+  <li>Não inventa um jeito de fazer. Sem procedimento, não há aula.</li>
+  <li>Não troca o curso da lei pela aula.</li>
+</ul></div>
+</div>
+<h2 class="sub-h">O que a regra pede</h2>
+<div class="cartao tab-caixa">
+<table class="tab"><caption class="sr">O que a regra pede no salão</caption>
+<thead><tr><th>Assunto</th><th>A regra</th><th>O que ele faz</th></tr></thead>
+<tbody>
+<tr><td data-rotulo="Assunto"><b>Os 10%</b></td><td data-rotulo="A regra">São opcionais, e isso tem de estar claro para o cliente <span class="ref">AE-70 · AE-71</span></td><td data-rotulo="O que ele faz">Aponta a taxa em venda de balcão</td></tr>
+<tr><td data-rotulo="Assunto"><b>Comanda perdida</b></td><td data-rotulo="A regra">A multa é abusiva. O controle é da loja <span class="ref">AE-70</span></td><td data-rotulo="O que ele faz">Acha a comanda pelo horário, pela mesa e pelos itens</td></tr>
+<tr><td data-rotulo="Assunto"><b>Consumação mínima</b></td><td data-rotulo="A regra">É proibida no estado de São Paulo, com qualquer nome <span class="ref">AE-60</span></td><td data-rotulo="O que ele faz">Avisa quando o item entra no cardápio</td></tr>
+<tr><td data-rotulo="Assunto"><b>Couvert artístico</b></td><td data-rotulo="A regra">Só com música ao vivo e com o valor avisado antes <span class="ref">AE-60 · AE-73</span></td><td data-rotulo="O que ele faz">Avisa no dia sem show e lembra da placa</td></tr>
+<tr><td data-rotulo="Assunto"><b>Dois preços para o mesmo item</b></td><td data-rotulo="A regra">Vale o menor <span class="ref">AE-64</span></td><td data-rotulo="O que ele faz">Compara a lista da porta com a conta</td></tr>
+<tr><td data-rotulo="Assunto"><b>Lotação</b></td><td data-rotulo="A regra">O número da licença fica na entrada <span class="ref">AE-17</span>. Passar dele é crime <span class="ref">AE-6</span></td><td data-rotulo="O que ele faz">Pede a foto e lembra quem conta na porta</td></tr>
+<tr><td data-rotulo="Assunto"><b>Varanda e calçada</b></td><td data-rotulo="A regra">Na capital paulista, não funcionam entre 1h e 5h <span class="ref">AE-12</span></td><td data-rotulo="O que ele faz">Avisa 15 minutos antes</td></tr>
+<tr><td data-rotulo="Assunto"><b>Ajuda à mulher em risco</b></td><td data-rotulo="A regra">No estado de São Paulo: aviso no salão e nos banheiros, curso todo ano para a equipe e alguém treinado em todo o horário <span class="ref">AE-302 · AE-303 · AE-304</span></td><td data-rotulo="O que ele faz">Confere a escala e propõe a troca</td></tr>
+<tr><td data-rotulo="Assunto"><b>Quem é atendido primeiro</b></td><td data-rotulo="A regra">Idoso, gestante, pessoa com deficiência ou autismo, quem está com criança de colo, doador de sangue <span class="ref">AE-94</span></td><td data-rotulo="O que ele faz">Tem aula pronta</td></tr>
+<tr><td data-rotulo="Assunto"><b>Cão-guia</b></td><td data-rotulo="A regra">Entra e fica. Barrar dá interdição e multa <span class="ref">AE-95</span></td><td data-rotulo="O que ele faz">Tem aula pronta</td></tr>
+</tbody></table>
+</div>
+<h2 class="sub-h">O que já existe e é aproveitado</h2>
+<div class="cartao"><ul class="lista-pontos">
+  <li><b>Checklist &amp; registros</b>, com os procedimentos e a ciência de cada pessoa.</li>
+  <li><b>O Cardápio de papel</b>, com a lista da porta, o texto para a gráfica de braile e o aviso de preço antigo.</li>
+  <li><b>Os 10%</b>, que já saem como opcionais na conta e nascem desmarcados no balcão.</li>
+  <li><b>A Escala</b>, que diz quem trabalha e a que horas.</li>
+  <li><b>O mural</b>, por onde a aula chega de graça.</li>
+  <li><b>As regras por cidade</b>, que já servem a Vencimentos.</li>
+</ul></div>
+<h2 class="sub-h">Onde o plano precisa de ajuste</h2>
+<ul class="lista-pontos">
+  <li><b>O preço da porta e o braile já têm dono.</b> O Cardápio de papel avisa quando o preço muda. Aqui fica só a foto do que está colado.</li>
+  <li><b>Quase toda regra de salão é do estado ou da cidade.</b> O que vale em São Paulo pode não valer no Rio. A lista nasce da cidade da loja, com o dia em que a regra foi lida.</li>
+  <li><b>O curso da lei não é a aula de 2 minutos.</b> O curso tem certificado e vence em um ano. Os dois ficam na mesma tela, em listas separadas.</li>
+  <li><b>Curso obrigatório fora do turno pode virar hora extra</b> <span class="ref">MK-967</span>. Por isso, a aula espera o turno começar.</li>
+</ul>
+<h2 class="sub-h">Fontes</h2>
+<ul class="fontes">
+  <li><span class="id">AE-6</span> Código do Consumidor: <a href="https://www.planalto.gov.br/ccivil_03/leis/l8078compilado.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-64</span> Lei 10.962/2004, o preço: <a href="https://www.planalto.gov.br/ccivil_03/_ato2004-2006/2004/lei/l10.962.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-63</span> Decreto 5.903/2006, a lista do lado de fora: <a href="https://www.planalto.gov.br/ccivil_03/_ato2004-2006/2006/decreto/d5903.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-78</span> Lei 12.291/2010, o Código à vista: <a href="https://www.planalto.gov.br/ccivil_03/_ato2007-2010/2010/lei/l12291.htm" target="_blank" rel="noopener">planalto.gov.br</a>.</li>
+  <li><span class="id">AE-60</span> Lei paulista 17.832/2023, o consumidor: <a href="https://www.al.sp.gov.br/repositorio/legislacao/lei/2023/lei-17832-01.11.2023.html" target="_blank" rel="noopener">al.sp.gov.br</a>. <span class="id">AE-70</span> Procon da Paraíba, bares e restaurantes: <a href="https://procon.pb.gov.br/noticias/procon-pb-orienta-sobre-os-direitos-do-consumidor-em-bares-e-restaurantes" target="_blank" rel="noopener">procon.pb.gov.br</a>. <span class="id">AE-71</span> Procon do Espírito Santo, consumação e taxa: <a href="https://procon.es.gov.br/Not%C3%ADcia/procon-es-notifica-sindicatos-e-associacoes-de-bares-sobre-pratica-ilegal-de-consumacao-minima" target="_blank" rel="noopener">procon.es.gov.br</a>. <span class="id">AE-73</span> Procon da Paraíba, o couvert: <a href="https://procon.pb.gov.br/noticias/procon-pb-informa-quais-os-direitos-do-consumidor-em-bares-e-restaurantes-na-operacao-verao-em-joao-pessoa" target="_blank" rel="noopener">procon.pb.gov.br</a>.</li>
+  <li><span class="id">AE-302</span> Lei paulista 17.621/2023, a ajuda à mulher: <a href="https://www.al.sp.gov.br/repositorio/legislacao/lei/2023/lei-17621-03.02.2023.html" target="_blank" rel="noopener">al.sp.gov.br</a>. <span class="id">AE-303</span> Lei paulista 17.635/2023, o curso anual: <a href="https://www.al.sp.gov.br/repositorio/legislacao/lei/2023/lei-17635-17.02.2023.html" target="_blank" rel="noopener">al.sp.gov.br</a>. <span class="id">AE-304</span> Decreto paulista 67.856/2023, o "Não se Cale": <a href="https://www.al.sp.gov.br/repositorio/legislacao/decreto/2023/decreto-67856-01.08.2023.html" target="_blank" rel="noopener">al.sp.gov.br</a>.</li>
+  <li><span class="id">AE-17</span> Lei 13.425/2017, a lotação: <a href="https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2017/lei/l13425.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-12</span> Lei paulistana 16.402/2016, a calçada e o ruído: <a href="https://legislacao.prefeitura.sp.gov.br/leis/lei-16402-de-22-de-marco-de-2016" target="_blank" rel="noopener">prefeitura.sp.gov.br</a>. <span class="id">AE-93</span> Lei paulistana 12.363/1997, o braile: <a href="https://legislacao.prefeitura.sp.gov.br/leis/lei-12363-de-13-de-junho-de-1997" target="_blank" rel="noopener">prefeitura.sp.gov.br</a>. <span class="id">AE-83</span> Inmetro, a comida a quilo: <a href="http://sistema-sil.inmetro.gov.br/rtac/RTAC003020.pdf" target="_blank" rel="noopener">inmetro.gov.br</a>.</li>
+  <li><span class="id">AE-46</span> Lei 9.294/1996, o cigarro e a bebida: <a href="https://www.planalto.gov.br/ccivil_03/leis/l9294.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-47</span> Decreto 8.262/2014, o lugar fechado: <a href="https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2014/decreto/d8262.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-50</span> Estatuto da Criança e do Adolescente: <a href="https://www.planalto.gov.br/ccivil_03/leis/l8069.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-59</span> Lei 11.577/2007, o aviso contra a exploração: <a href="https://www.planalto.gov.br/ccivil_03/_ato2007-2010/2007/lei/l11577.htm" target="_blank" rel="noopener">planalto.gov.br</a>.</li>
+  <li><span class="id">AE-94</span> Lei 10.048/2000, quem é atendido primeiro: <a href="https://www.planalto.gov.br/ccivil_03/leis/l10048.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">AE-95</span> Lei 11.126/2005, o cão-guia: <a href="https://www.planalto.gov.br/ccivil_03/_ato2004-2006/2005/lei/l11126.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">MK-967</span> Tribunal Superior do Trabalho, o curso fora do horário: <a href="https://www.tst.jus.br/-/tempo-dedicado-a-cursos-online-obrigatorios-para-promocao-sera-pago-como-hora-extra" target="_blank" rel="noopener">tst.jus.br</a>. <span class="id">BC-113</span> Meta, os preços do WhatsApp: <a href="https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing" target="_blank" rel="noopener">facebook.com</a>.</li>
+</ul>
+</section>
+
+<!-- ═════════════ SALÃO ═════════════ -->
+<section class="vista" id="v-salao" data-mostra="vista:salao" aria-labelledby="t-salao">
+<h1 id="t-salao">Salão</h1>
+<p class="intro">As placas e os avisos que a lei pede na sua cidade, com a foto de cada loja. E o que muda na noite de show.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-salao-quem"><span id="c-salao-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-salao-s-est"><span id="c-salao-s-est">Estado</span><button type="button" data-grupo="s-est" data-valor="com" data-padrao>Com pendências</button><button type="button" data-grupo="s-est" data-valor="vazia">Primeira vez</button><button type="button" data-grupo="s-est" data-valor="carregando">Carregando</button><button type="button" data-grupo="s-est" data-valor="erro">Erro</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Checklist &amp; registros › Salão</b><small id="s-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="s-est:com"><div id="s-faixa"></div>
+<div class="lado-a-lado">
+<section class="cartao" aria-labelledby="s-pede-t"><h3 id="s-pede-t">O que pede você</h3><div id="s-pede"></div></section>
+<div class="pilha">
+<section class="cartao" aria-labelledby="s-noite-t"><h3 id="s-noite-t">O próximo show</h3><div id="s-noite"></div></section>
+<section class="cartao" aria-labelledby="s-fora-t"><h3 id="s-fora-t">O que não vale para vocês</h3><div id="s-fora"></div></section>
+</div>
+</div>
+<div data-lista="p"></div></div>
+<div data-mostra="s-est:vazia"><div class="vazio"><b>Nenhuma placa ainda</b>Conte o que a loja faz, e eu monto a lista da sua cidade.<div class="acoes-l"><button type="button" class="bt-a pri" data-abre="dlg" data-resp="comeca">Contar</button></div></div></div>
+<div data-mostra="s-est:carregando"><div role="status" aria-label="Carregando as placas"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div></div>
+<div data-mostra="s-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui abrir as placas agora. As fotos estão guardadas.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ COBRANÇAS DA CONTA ═════════════ -->
+<section class="vista" id="v-cobrancas" data-mostra="vista:cobrancas" aria-labelledby="t-cobrancas">
+<h1 id="t-cobrancas">Cobranças da conta</h1>
+<p class="intro">O que saiu na conta do cliente sem a regra deixar. O Regem mostra e explica. Quem decide é você.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-cobrancas-quem"><span id="c-cobrancas-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-cobrancas-c-est"><span id="c-cobrancas-c-est">Estado</span><button type="button" data-grupo="c-est" data-valor="com" data-padrao>Com cobranças</button><button type="button" data-grupo="c-est" data-valor="nada">Nada para conferir</button><button type="button" data-grupo="c-est" data-valor="carregando">Carregando</button><button type="button" data-grupo="c-est" data-valor="erro">Erro</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Checklist &amp; registros › Salão › Cobranças da conta</b><small id="c-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="c-est:com"><div id="c-faixa"></div>
+<div class="lado-a-lado">
+<section class="cartao" aria-labelledby="c-pede-t"><h3 id="c-pede-t">O que pede você</h3><div id="c-pede"></div></section>
+<div class="cartao"><h3>Na hora, na comanda</h3><p>Quem lança o couvert num dia sem show vê isto:</p><div class="aviso-hora"><b>Hoje não tem show marcado</b><p>O couvert só vale com música ao vivo.</p><div class="acoes-l"><button type="button" class="bt-a peq pri" data-toast="O couvert não entrou na conta.">Não lançar</button><button type="button" class="bt-a peq" data-toast="Lançado. O show de hoje ficou anotado.">Tem show hoje</button></div></div><p class="dica">O aviso não trava a venda. Ele aparece também para a multa de comanda, a consumação mínima e os 10% no balcão.</p></div>
+</div>
+<div data-lista="c"></div></div>
+<div data-mostra="c-est:nada"><div class="vazio"><b>Nada para conferir</b>Olhei as contas dos últimos 30 dias, e nenhuma cobrança fugiu da regra.</div></div>
+<div data-mostra="c-est:carregando"><div role="status" aria-label="Olhando as contas"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div></div>
+<div data-mostra="c-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui ler as contas agora. Nada mudou nelas.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ TREINOS ═════════════ -->
+<section class="vista" id="v-treino" data-mostra="vista:treino" aria-labelledby="t-treino">
+<h1 id="t-treino">Treinos</h1>
+<p class="intro">Aulas de 2 minutos, tiradas do procedimento da sua casa. Chegam no começo do turno, nunca na folga.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-treino-quem"><span id="c-treino-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-treino-t-est"><span id="c-treino-t-est">Estado</span><button type="button" data-grupo="t-est" data-valor="com" data-padrao>Com aulas</button><button type="button" data-grupo="t-est" data-valor="vazia">Nenhuma ainda</button><button type="button" data-grupo="t-est" data-valor="carregando">Carregando</button><button type="button" data-grupo="t-est" data-valor="erro">Erro</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Checklist &amp; registros › Treinos</b><small id="t-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="t-est:com"><div class="lado-a-lado">
+<section class="cartao" aria-labelledby="t-pede-t"><h3 id="t-pede-t">O que pede você</h3><div id="t-pede"></div></section>
+<div class="pilha">
+<section class="cartao" aria-labelledby="t-curso-t"><h3 id="t-curso-t">O curso que a lei pede</h3><div id="t-curso"></div></section>
+<div class="cartao"><h3>Quando nasce uma aula</h3><ul class="lista-pontos">
+  <li>Entrou gente nova na função.</li>
+  <li>O procedimento mudou.</li>
+  <li>O mesmo erro se repetiu no mês.</li>
+</ul><p class="dica">São no máximo 2 aulas por pessoa, na semana.</p></div>
+</div>
+</div>
+<div data-lista="t"></div>
+<div data-lista="g"></div></div>
+<div data-mostra="t-est:vazia"><div class="vazio"><b>Nenhuma aula ainda</b>A aula sai de um procedimento. Escreva o primeiro em Documentos, ou mande um áudio ao Mister contando como se faz.</div></div>
+<div data-mostra="t-est:carregando"><div role="status" aria-label="Carregando as aulas"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div></div>
+<div data-mostra="t-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui abrir as aulas agora. As que já foram mandadas continuam chegando.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ NO CELULAR ═════════════ -->
+<section class="vista" id="v-celular" data-mostra="vista:celular" aria-labelledby="t-celular">
+<h1 id="t-celular">No celular</h1>
+<p class="intro">As conversas com o Mister, no WhatsApp ou no app. E a aula, no celular de quem trabalha.</p>
+<div class="fones">
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Marina, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>O show é amanhã, às 20:00. Faltam três coisas:</p><p>1. A placa do couvert na entrada.<br>2. Alguém com o curso, <b data-z="buraco"></b>.<br>3. Quem conta as pessoas na porta.</p><div class="botoes-wa"><span>Ver a placa</span><span>Pedir a troca</span></div><span class="hora">15:00</span></div>
+    <div class="bolha meu"><p>a duda conta, o caixa fica do lado da porta</p><span class="hora">15:04</span></div>
+    <div class="bolha dele"><p>Anotado. Ela conta de hora em hora, e eu aviso perto de <b data-z="lota"></b>.</p><p>Para o curso, trocar <b data-z="troca-a"></b> com <b data-z="troca-b"></b> resolve. Peço a troca ao presidente?</p><div class="botoes-wa"><span>Pedir</span><span>Depois</span></div><span class="hora">15:04</span></div>
+  </div></div><p class="leg">Amanhã tem show</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Paulo, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>Desde 20/02, <b data-z="balcao-n"></b> vendas de balcão saíram com os 10%. A taxa vem desmarcada, então alguém ligou.</p><p>Preparei uma aula de 2 minutos para a Lia e a Rosa. Mando?</p><div class="botoes-wa"><span>Mandar</span><span>Ver a aula</span><span>Depois</span></div><span class="hora">10:10</span></div>
+    <div class="bolha meu"><p>manda</p><span class="hora">10:12</span></div>
+    <div class="bolha dele"><p>Mandada. A da Lia chega <b data-z="lia-hora"></b>. A da Rosa, <b data-z="rosa-hora"></b>.</p><span class="hora">10:12</span></div>
+    <div class="bolha meu"><p>e quem já pagou?</p><span class="hora">10:13</span></div>
+    <div class="bolha dele"><p>Quem decide é o presidente. Ele já tem a lista das contas.</p><span class="hora">10:13</span></div>
+  </div></div><p class="leg">A taxa no balcão</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Marina, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha meu"><p>cliente perdeu a comanda, cobro a multa?</p><span class="hora">21:50</span></div>
+    <div class="bolha dele"><p>Não. Essa multa é abusiva, e o controle é da loja.</p><p>Achei pelo horário: mesa 7, aberta às 20:12, com dois lanches, uma porção e três bebidas. É essa?</p><div class="botoes-wa"><span>É essa</span><span>Não é</span></div><span class="hora">21:50</span></div>
+    <div class="bolha meu"><p>é essa</p><span class="hora">21:52</span></div>
+    <div class="bolha dele"><p>Pronto. É só fechar pela mesa 7.</p><span class="hora">21:52</span></div>
+  </div></div><p class="leg">O cliente perdeu a comanda</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha meu"><p>vou cobrar consumação de 40 no show de amanhã</p><span class="hora">11:00</span></div>
+    <div class="bolha dele"><p>Essa não pode. No estado de São Paulo, consumação mínima é proibida, com qualquer nome.</p><p>O que pode: cobrar entrada, com o valor na porta, ou o couvert de <b data-z="couvert"></b>.</p><div class="botoes-wa"><span>Pausar o item</span><span>Ver a regra</span></div><span class="hora">11:00</span></div>
+    <div class="bolha meu"><p>pausa então</p><span class="hora">11:03</span></div>
+    <div class="bolha dele"><p>Pausado. Ninguém tinha sido cobrado.</p><span class="hora">11:03</span></div>
+  </div></div><p class="leg">Consumação mínima</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>O Gil e a Nina entram na chapa amanhã. Preparei uma aula de 2 minutos sobre o Praça Duplo, tirada do procedimento da casa.</p><p>Ela chega no começo do turno de cada um.</p><div class="botoes-wa"><span>Mandar</span><span>Ver a aula</span><span>Mudar o texto</span></div><span class="hora">10:20</span></div>
+    <div class="bolha meu"><p>manda, mas o pão agora fica 30 segundos</p><span class="hora">10:22</span></div>
+    <div class="bolha dele"><p>O procedimento ainda diz 40. Para os dois dizerem a mesma coisa, mudo o procedimento também?</p><div class="botoes-wa"><span>Mudar os dois</span><span>Deixar como está</span></div><span class="hora">10:22</span></div>
+  </div></div><p class="leg">Gente nova na chapa</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">R</span><div><b>Regem</b><small>aviso do trabalho · Gil</small></div></div><div class="bolhas">
+    <div class="sistema">Amanhã, no começo do turno</div>
+    <div class="bolha dele"><p>Oi, Gil. Dois minutos sobre o Praça Duplo:</p><p>1. Pão na chapa, corte para baixo, por 40 segundos.<br>2. Vire a carne uma vez só. O queijo entra logo depois.<br>3. Monte de baixo para cima: molho, salada, as duas carnes.</p><p>Quando entra o queijo?</p><div class="botoes-wa"><span>Depois de virar a carne</span><span>Na hora de montar</span><span>Junto com o molho</span></div><span class="hora">16:05</span></div>
+    <div class="bolha meu"><p>Na hora de montar</p><span class="hora">16:07</span></div>
+    <div class="bolha dele"><p>Quase. O queijo entra logo depois de virar a carne, para dar tempo de derreter. Tente de novo.</p><span class="hora">16:07</span></div>
+    <div class="bolha meu"><p>Depois de virar a carne</p><span class="hora">16:08</span></div>
+    <div class="bolha dele"><p>Isso. Bom turno!</p><span class="hora">16:08</span></div>
+  </div></div><p class="leg">A aula, no celular do Gil</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Marina, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Amanhã, na hora do show</div>
+    <div class="bolha meu"><p>o vizinho veio reclamar do som de novo</p><span class="hora">22:20</span></div>
+    <div class="bolha dele"><p>Anotei: 22:20, a segunda vez em 30 dias. O combinado da casa é baixar às 22:00.</p><p>Baixe agora e feche as portas. Se ele voltar, anote o nome e não discuta.</p><div class="botoes-wa"><span>Baixei</span></div><span class="hora">22:20</span></div>
+    <div class="bolha meu"><p>baixei</p><span class="hora">22:24</span></div>
+    <div class="bolha dele"><p>Anotado, às 22:24. Amanhã eu conto ao presidente.</p><span class="hora">22:24</span></div>
+  </div></div><p class="leg">O vizinho reclamou</p></div>
+</div>
+</section>
+
+<!-- ═════════════ AJUSTES ═════════════ -->
+<section class="vista" id="v-ajustes" data-mostra="vista:ajustes" aria-labelledby="t-ajustes">
+<h1 id="t-ajustes">Ajustes</h1>
+<p class="intro">De quanto em quanto tempo pedir a foto, quando avisar e por onde a aula chega.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-ajustes-ajustes-quem"><span id="c-ajustes-ajustes-quem">Quem vê</span><button type="button" data-grupo="ajustes-quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="ajustes-quem" data-valor="gerente">Gerente</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-ajustes-ajustes-mud"><span id="c-ajustes-ajustes-mud">Alterações</span><button type="button" data-grupo="ajustes-mud" data-valor="sem" data-padrao>Nenhuma</button><button type="button" data-grupo="ajustes-mud" data-valor="com">Com alterações a salvar</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Mister › Avisos e relatórios › Salão e treinos</b><small>Burger da Praça</small></div>
+  <div class="tela-corpo">
+    <div data-mostra="ajustes-quem:gerente"><div class="vazio"><b>Estes ajustes são do presidente</b>Você cuida das placas, das cobranças e das aulas da sua loja.</div></div>
+    <div data-mostra="ajustes-quem:presidente">
+      <p class="resumo" role="status" id="ajustes-resumo"></p>
+      <div class="sits" id="ajustes-sits" role="group" aria-label="Situações dos ajustes"></div>
+      <div class="busca"><label class="sr" for="ajustes-busca">Buscar ajuste</label><input id="ajustes-busca" type="search" placeholder="Buscar ajuste" autocomplete="off"></div>
+      <section class="grupo" aria-labelledby="ajustes-g1"><header><h3 id="ajustes-g1">As placas</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-ronda">Pedir foto nova</label><p class="ajuda">Depois de pintura ou reforma, ele pede antes.</p></div><div class="campo"><select class="inp" id="aj-ronda" data-aj data-v0="3"><option value="3" selected>A cada 3 meses</option><option value="6">A cada 6 meses</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-preco">Avisar quando o preço mudar</span><p class="ajuda">A lista da porta e o cardápio em braile ficam velhos.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-preco" role="switch" aria-checked="true" aria-labelledby="aj-r-preco" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><span class="rot-aj">O que a loja faz</span><span class="ajuda">Bebida, música, varanda e comida a quilo.</span></div><div class="ctrl"><button type="button" class="bt-a peq" data-toast="Abre as perguntas da primeira vez.">Mudar</button></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g2"><header><h3 id="ajustes-g2">A conta do cliente</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-hora">Avisar na hora, na comanda</span><p class="ajuda">Quem lança vê o aviso. A venda não trava.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-hora" role="switch" aria-checked="true" aria-labelledby="aj-r-hora" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-resumo">Mandar o resumo</label></div><div class="campo"><select class="inp" id="aj-resumo" data-aj data-v0="semana"><option value="dia">Todo dia</option><option value="semana" selected>Toda segunda</option><option value="nunca">Só na tela</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj">Mexer na conta do cliente</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Nunca</span></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g3"><header><h3 id="ajustes-g3">A noite de show</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-vespera">Mandar a lista da noite</label><p class="ajuda">E de novo 2 horas antes de abrir.</p></div><div class="campo"><select class="inp" id="aj-vespera" data-aj data-v0="1"><option value="1" selected>Na véspera</option><option value="2">2 dias antes</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-som">Baixar o som</label></div><div class="campo"><select class="inp" id="aj-som" data-aj data-v0="22"><option value="21">Às 21:00</option><option value="22" selected>Às 22:00</option><option value="23">Às 23:00</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-varanda">Recolher a varanda</label><p class="ajuda">Na capital paulista, até a 1h.</p></div><div class="campo"><select class="inp" id="aj-varanda" data-aj data-v0="45"><option value="30">Às 00:30</option><option value="45" selected>Às 00:45</option></select></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g4"><header><h3 id="ajustes-g4">Os treinos</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-semana">Aulas por pessoa, na semana</label></div><div class="campo"><select class="inp" id="aj-semana" data-aj data-v0="2"><option value="1">Até 1</option><option value="2" selected>Até 2</option><option value="3">Até 3</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-erro">Propor aula por erro repetido</label></div><div class="campo"><select class="inp" id="aj-erro" data-aj data-v0="5"><option value="3">Depois de 3 no mês</option><option value="5" selected>Depois de 5 no mês</option><option value="8">Depois de 8 no mês</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-onde">Por onde a aula chega</label><p class="ajuda">O mural não custa nada. No WhatsApp, cada aula custa R$ 0,035.</p></div><div class="campo"><select class="inp" id="aj-onde" data-aj data-v0="mural"><option value="mural" selected>Pelo mural do Regem</option><option value="zap">Pelo WhatsApp</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj">Mandar fora do turno</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Nunca</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Ver quem errou a pergunta</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Só a própria pessoa</span></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g5"><header><h3 id="ajustes-g5">O curso que a lei pede</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-curso">Avisar antes de vencer</label></div><div class="campo"><select class="inp" id="aj-curso" data-aj data-v0="60"><option value="60" selected>60 dias antes</option><option value="30">30 dias antes</option><option value="15">15 dias antes</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-turno">Conferir a escala</span><p class="ajuda">Avisa quando um horário fica sem ninguém treinado.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-turno" role="switch" aria-checked="true" aria-labelledby="aj-r-turno" data-aj data-v0="true"></button></div></div>
+      </section>
+      <div class="vazio" id="ajustes-nada" hidden><b>Nenhum ajuste com esse filtro</b>Mude a busca ou a situação.</div>
+    </div>
+  </div>
+</div>
+<div class="barra-salvar" id="ajustes-barra" role="region" aria-label="Alterações a salvar" hidden><span id="ajustes-barra-n"></span><div class="acoes-l"><button type="button" class="bt-a" id="ajustes-descartar">Descartar</button><button type="button" class="bt-a pri" data-abre="dlg" data-resp="salvar">Salvar</button></div></div>
+</section>
+
+<!-- ═════════════ NOTAS E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" data-mostra="vista:notas" aria-labelledby="t-notas">
+<h1 id="t-notas">Notas e decisões</h1>
+<div class="notas">
+<p>É a quinta peça da AG11 do plano dos agentes: quem cuida das regras do salão (a ficha <span class="mono">regras-do-salao</span>) e quem ensina a equipe (<span class="mono">treino-equipe</span>). Em cada decisão, a recomendada vem primeiro.</p>
+
+<h2>As decisões</h2>
+<div class="dec"><h3>ST-1 · Onde ficam as regras do salão?</h3><p><b>A)</b> Em Checklist &amp; registros, numa parte nova. <span class="rec">recomendada</span></p><p><b>B)</b> Num item novo do menu.</p><p class="pq">Quem cuida do salão já abre essa tela todo dia.</p></div>
+<div class="dec"><h3>ST-2 · Quais regras aparecem?</h3><p><b>A)</b> Só as da cidade e do tipo de loja. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Todas, com "não se aplica".</p><p class="pq">Lista comprida ninguém lê. O que não vale fica num cartão curto.</p></div>
+<div class="dec"><h3>ST-3 · De quanto em quanto tempo pedir a foto?</h3><p><b>A)</b> A cada 3 meses, e depois de pintura ou reforma. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Uma vez por ano.</p><p class="pq">Placa some na pintura e ninguém nota.</p></div>
+<div class="dec"><h3>ST-4 · O que ele faz com a cobrança errada?</h3><p><b>A)</b> Avisa, e a pessoa decide. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Tira da conta sozinho.</p><p class="pq">Pode haver um motivo que ele não vê. O show que mudou de dia é um.</p></div>
+<div class="dec"><h3>ST-5 · Quando avisar da cobrança?</h3><p><b>A)</b> Na hora de lançar, e no resumo da semana. <span class="rec">recomendada</span></p><p><b>B)</b> Só no resumo.</p><p class="pq">Na hora, o erro não chega ao cliente.</p></div>
+<div class="dec"><h3>ST-6 · E o cliente que já pagou a mais?</h3><p><b>A)</b> Mostrar as contas. Devolver é na tela da conta, com a senha. <span class="rec">recomendada</span></p><p><b>B)</b> Devolver sozinho.</p><p class="pq">Se o cliente reclamar, pode voltar em dobro <span class="ref">AE-6</span>. Melhor você saber antes dele.</p></div>
+<div class="dec"><h3>ST-7 · A placa que falta</h3><p><b>A)</b> Entregar a arte pronta, com o texto da lei. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Só dizer que falta.</p><p class="pq">Quase sempre falta porque ninguém sabe o texto.</p></div>
+<div class="dec"><h3>ST-8 · A noite de show</h3><p><b>A)</b> Uma lista na véspera, e de novo 2 horas antes de abrir. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Só na tela.</p><p class="pq">Na véspera, ainda dá para trocar um turno.</p></div>
+<div class="dec"><h3>ST-9 · De onde sai a aula?</h3><p><b>A)</b> Só do procedimento da casa. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Da internet, quando não houver procedimento.</p><p class="pq">Cada casa faz de um jeito, e aula errada ensina errado.</p></div>
+<div class="dec"><h3>ST-10 · Quem manda a aula?</h3><p><b>A)</b> O gerente ou você, com um toque. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Sai sozinha.</p><p class="pq">É a sua equipe. Você lê antes.</p></div>
+<div class="dec"><h3>ST-11 · Quando ela chega?</h3><p><b>A)</b> No começo do turno. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> A qualquer hora.</p><p class="pq">Fora do turno pode virar hora extra <span class="ref">MK-967</span>.</p></div>
+<div class="dec"><h3>ST-12 · O que o gestor vê das respostas?</h3><p><b>A)</b> Só quem já fez. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Quem errou e quantas vezes.</p><p class="pq">Aula que vira punição ninguém responde de verdade.</p></div>
+<div class="dec"><h3>ST-13 · Por onde a aula chega?</h3><p><b>A)</b> Pelo mural do Regem, de graça. <span class="rec">recomendada</span></p><p><b>B)</b> Pelo WhatsApp, a R$ 0,035 cada <span class="ref">BC-113</span>.</p><p class="pq">Começar sem custo. O WhatsApp fica nos ajustes.</p></div>
+<div class="dec"><h3>ST-14 · O curso que a lei pede</h3><p><b>A)</b> Guardar o certificado e a data. A aula nunca vale como curso. <span class="rec">recomendada</span></p><p><b>B)</b> Contar a aula como curso.</p><p class="pq">O fiscal pede o certificado <span class="ref">AE-303</span>.</p></div>
+
+<h2>As fases</h2>
+<div class="pr"><h3>ST1 · As placas</h3><ul><li>As regras por cidade, com o dia em que foram lidas.</li><li>A foto, a data da próxima e a arte pronta.</li></ul><span class="mig">1 migration, só nuvem</span></div>
+<div class="pr"><h3>ST2 · As cobranças</h3><ul><li>A leitura das contas dos últimos 30 dias.</li><li>O aviso na comanda, que pede a atualização do servidor da loja.</li></ul><span class="mig nao">Sem migration</span></div>
+<div class="pr"><h3>ST3 · Os treinos</h3><ul><li>A aula tirada do procedimento, a pergunta e quem já fez.</li><li>A entrega no mural, no começo do turno.</li></ul><span class="mig">1 migration, nuvem e loja</span></div>
+<div class="pr"><h3>ST4 · O curso e o turno</h3><ul><li>O certificado, a data e o aviso.</li><li>A hora sem ninguém treinado e a troca que resolve.</li></ul><span class="mig nao">Sem migration</span></div>
+<div class="pr"><h3>ST5 · O Mister e o portão</h3><ul><li>As conversas e a lista da noite de show. O teste: um mês de contas de uma loja conferido à mão, com as mesmas cobranças achadas. E nenhuma aula fora do turno.</li></ul><span class="mig nao">Sem migration</span></div>
+
+<h2>O que depende das outras peças</h2>
+<ul>
+  <li>A Escala em dia, para saber quem trabalha e a que horas.</li>
+  <li>Os procedimentos escritos em Documentos.</li>
+  <li>O Cardápio de papel, para a lista da porta e o braile.</li>
+  <li>As regras por cidade no console da DMS, com a fonte e o dia em que cada uma foi lida.</li>
+</ul>
+
+<h2>O que fica de fora</h2>
+<ul>
+  <li>Medir o barulho e contar gente por câmera.</li>
+  <li>Vender ingresso ou controlar a entrada.</li>
+  <li>Dar o certificado. Quem dá é quem faz o curso.</li>
+  <li>Devolver dinheiro ao cliente sozinho.</li>
+</ul>
+
+<h2>O que falta confirmar</h2>
+<ul>
+  <li>Onde a equipe faz o curso anual, e se é de graça <span class="conf">[confirmar no Procon de São Paulo]</span>.</li>
+  <li>O texto da placa de bebida para menores no estado <span class="conf">[confirmar na Vigilância Sanitária]</span>.</li>
+  <li>O valor de hoje da multa pelo barulho e pela varanda fora de hora <span class="conf">[confirmar na prefeitura]</span>.</li>
+  <li>Se a cidade obriga a servir água de graça <span class="conf">[confirmar na prefeitura]</span>.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<!-- ═════════════ GAVETA E DIÁLOGO ═════════════ -->
+<aside class="ov-gaveta" id="gav" role="dialog" aria-modal="true" aria-labelledby="gv-t" hidden>
+  <header><div class="ov-tit"><h2 id="gv-t"></h2><small id="gv-s"></small></div><button type="button" class="fecha" data-fecha aria-label="Fechar">✕</button></header>
+  <div class="ov-corpo" id="gv-corpo"></div>
+  <footer id="gv-pe"></footer>
+</aside>
+<div class="ov-dialogo" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dl-t" hidden>
+  <h2 id="dl-t"></h2>
+  <div id="dl-corpo"></div>
+  <div class="bts" id="dl-bts"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var HOJE = '2027-03-05', AGORA = '10:00', FERIADO = ['2027-01-01', '2027-03-26'], POUCAGENTE = [];
+  function dia(iso) { var p = iso.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 864e5; }
+  function isoDe(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
+  function mais(iso, n) { return isoDe(dia(iso) + n); }
+  function dois(n) { return (n < 10 ? '0' : '') + n; }
+  function br(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }
+  function brc(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7); }
+  var DSEM = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  function semana(iso) { return DSEM[new Date(dia(iso) * 864e5).getUTCDay()]; }
+  function brs(iso) { return semana(iso) + ', ' + (iso.slice(0, 4) === '2027' ? brc(iso) : br(iso)); }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var $ = function (id) { return document.getElementById(id); };
+  function chip(c, t) { return '<span class="chip ' + c + '">' + t + '</span>'; }
+  function ref(t) { return '<span class="ref">' + t + '</span>'; }
+  function conf(t) { return '<span class="conf">[' + t + ']</span>'; }
+  function plural(n, um, varios) { return n + ' ' + (n === 1 ? um : varios); }
+  function lista(L) { return '<ul class="lista-pontos">' + L.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>'; }
+  function passos(L) { return '<ol class="passos">' + L.map(function (x) { return '<li><div>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</div></li>'; }).join('') + '</ol>'; }
+  function kvp(L) { return '<dl class="kvp">' + L.map(function (x) { return '<dt>' + esc(x[0]) + '</dt><dd>' + x[1] + '</dd>'; }).join('') + '</dl>'; }
+  function sec(t, h) { return '<div class="g-sec"><h3>' + esc(t) + '</h3>' + h + '</div>'; }
+  function faixa(c, b, t) { return '<div class="aviso-faixa ' + c + '"><b>' + b + '</b><span>' + t + '</span></div>'; }
+  function bt(resp, rot, cls, tipo, alvo) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="dlg" data-resp="' + resp + '"' + (tipo ? ' data-tipo="' + tipo + '"' : '') + (alvo ? ' data-alvo="' + alvo + '"' : '') + '>' + rot + '</button>'; }
+  var FECHAR = '<button type="button" class="bt-a" data-fecha>Fechar</button>';
+  /* Dinheiro em centavos, sempre inteiro. */
+  function rs(c) { var a = Math.abs(Math.round(c)); return String(Math.floor(a / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + dois(a % 100); }
+  function R(c) { return (c < 0 ? '−' : '') + 'R$\u00a0' + rs(c); }
+
+  /* sentinela: motor-a · os ajudantes comuns dos desenhos da AG11 */
+  var estado = {}, D = {};
+  function minha(t) { return t.charAt(0).toLowerCase() + t.slice(1); }
+  function maiuscula(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+  function junta(L) { return L.length < 2 ? L.join('') : L.slice(0, -1).join(', ') + ' e ' + L[L.length - 1]; }
+  /* Feriado nacional não conta nos dias úteis; no dia de pouca gente o prazo corre, mas o dia seguro volta. */
+  function parado(iso) { return /sábado|domingo/.test(semana(iso)) || FERIADO.indexOf(iso) >= 0; }
+  function uteis(iso, n) { while (n > 0) { iso = mais(iso, 1); if (!parado(iso)) n--; } return iso; }
+  function utilAntes(iso) { while (parado(iso) || POUCAGENTE.indexOf(iso) >= 0) iso = mais(iso, -1); return iso; }
+  function ate(iso) { return dia(iso) - dia(HOJE); }
+  function falta(iso) { var n = ate(iso); return n < 0 ? 'há ' + plural(-n, 'dia', 'dias') : n === 0 ? 'hoje' : n === 1 ? 'amanhã' : 'em ' + n + ' dias'; }
+  function maisMeses(iso, n) { var p = iso.split('-').map(Number), m = p[1] - 1 + n, a = p[0] + Math.floor(m / 12), k = ((m % 12) + 12) % 12, u = new Date(Date.UTC(a, k + 1, 0)).getUTCDate(); return a + '-' + dois(k + 1) + '-' + dois(Math.min(p[2], u)); }
+  function mil(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+  /* Porcentagem com vírgula: pct(3.6) = "3,6%". */
+  function pct(n, casas) { return (n < 0 ? '−' : '') + Math.abs(n).toFixed(casas == null ? 1 : casas).replace('.', ',') + '%'; }
+  function emQue(x) { return brs(x[0]) + (x[1] ? ', às ' + x[1] : ''); }
+  function somar(L, f) { return L.reduce(function (t, x) { return t + f(x); }, 0); }
+  function li(nome, sub, lado) { return '<li><span class="p-nome">' + nome + (sub ? '<small>' + sub + '</small>' : '') + '</span><span class="p-lado">' + (lado || '') + '</span></li>'; }
+  function pronta(L) { return '<ul class="pronta">' + L.map(function (x) { return li(x[0], x[1], x[2]); }).join('') + '</ul>'; }
+  function abre(alvo, rot, cls, aria) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="gav" data-alvo="' + alvo + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + rot + '</button>'; }
+  function avisa(rot, t, cls) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-toast="' + t + '">' + rot + '</button>'; }
+  function vai(vista, rot, cls, aria) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-ir="' + vista + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + rot + '</button>'; }
+  function eu() { return estado.quem !== 'gerente'; }
+  function tabela(cabec, L, legenda) {
+    return '<div class="tab-caixa"><table class="tab"><caption class="sr">' + legenda + '</caption><thead><tr>' + cabec.map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr></thead><tbody>' + L.map(function (l) { return '<tr>' + l.map(function (x, i) { return '<td data-rotulo="' + cabec[i] + '">' + x + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
+  }
+
+  /* ── a lista viva: situações com a contagem, busca, filtros, tabela no largo e cartões no estreito ── */
+  var LISTAS = {};
+  function criaLista(c) {
+    c.f = { sit: 'todos', txt: '' }; c.filtros = c.filtros || [];
+    c.filtros.forEach(function (x) { c.f[x.id] = ''; });
+    LISTAS[c.id] = c;
+    document.querySelector('[data-lista="' + c.id + '"]').innerHTML =
+      '<h2 class="titulo-lista">' + c.titulo + ' <span class="n" id="' + c.id + '-n"></span></h2>' +
+      '<div class="sits" id="' + c.id + '-sits" role="group" aria-label="Situações: ' + minha(c.titulo) + '"></div>' +
+      '<div class="busca"><label class="sr" for="' + c.id + '-txt">' + c.busca + '</label><input id="' + c.id + '-txt" data-ltxt="' + c.id + '" type="search" placeholder="' + c.busca + '" autocomplete="off">' +
+      c.filtros.map(function (x) { return '<label class="sr" for="' + c.id + '-' + x.id + '">' + x.rot + '</label><select id="' + c.id + '-' + x.id + '" class="inp f-loja" data-lfil="' + c.id + ':' + x.id + '">' + x.ops.map(function (o) { return '<option value="' + o[0] + '">' + o[1] + '</option>'; }).join('') + '</select>'; }).join('') + '</div>' +
+      '<div class="tab-larga"><table><caption class="sr">' + c.legenda + '</caption><thead><tr>' + c.colunas.map(function (k) { return '<th>' + k[0] + '</th>'; }).join('') + '<th><span class="sr">Ação</span></th></tr></thead><tbody id="' + c.id + '-tbody"></tbody></table></div>' +
+      '<ul class="linhas so-estreito" id="' + c.id + '-cartoes"></ul>' +
+      '<div class="vazio" id="' + c.id + '-nada" hidden><b>' + c.nada + '</b>Mude a busca, o filtro ou a situação.</div>';
+  }
+  function limpaLista(c) { c.f.sit = 'todos'; c.f.txt = ''; c.filtros.forEach(function (x) { c.f[x.id] = ''; $(c.id + '-' + x.id).value = ''; }); $(c.id + '-txt').value = ''; }
+  function desenhaLista(c) {
+    var t = c.f.txt.trim().toLowerCase(), todos = c.dados();
+    var B = todos.filter(function (x) { return (!t || c.texto(x).toLowerCase().indexOf(t) >= 0) && c.filtros.every(function (k) { return !c.f[k.id] || k.vale(x, c.f[k.id]); }); }).sort(c.ordem);
+    var L = B.filter(function (x) { return c.f.sit === 'todos' || c.sit(x) === c.f.sit; });
+    $(c.id + '-n').textContent = String(B.length);
+    $(c.id + '-sits').innerHTML = c.sits.map(function (s) {
+      var n = s[0] === 'todos' ? B.length : B.filter(function (x) { return c.sit(x) === s[0]; }).length;
+      return !n && s[0] !== 'todos' && c.f.sit !== s[0] ? '' : '<button type="button" data-lsit="' + c.id + ':' + s[0] + '" aria-pressed="' + (c.f.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    $(c.id + '-tbody').innerHTML = L.map(function (x) { return '<tr>' + c.colunas.map(function (k) { return '<td>' + k[1](x) + '</td>'; }).join('') + '<td>' + c.acao(x) + '</td></tr>'; }).join('');
+    $(c.id + '-cartoes').innerHTML = L.map(function (x) {
+      var k = c.cartao(x);
+      return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + k.nome + '</span>' + (k.sub ? '<span class="l-meta">' + k.sub + '</span>' : '') + '<div class="l-chips">' + k.chip + '</div>' + (k.meta || []).map(function (m) { return '<span class="l-meta">' + m + '</span>'; }).join('') + '<div class="acoes-l">' + c.acao(x) + '</div></div></li>';
+    }).join('');
+    $(c.id + '-nada').hidden = L.length > 0;
+  }
+  function nome2(n, sub) { return '<span class="t-nome">' + n + '</span>' + (sub || []).map(function (s) { return '<span class="t-sub">' + s + '</span>'; }).join(''); }
+
+  /* ── as peças dos diálogos ── */
+  var PIN = '<div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div><label class="campo" for="dl-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="dl-pin" inputmode="numeric" autocomplete="off" maxlength="8"><p class="erro-pin" role="alert" hidden>PIN errado. Faltam 4 tentativas.</p>';
+  function okPin(rot, feito) { return '<button type="button" class="bt-a pri" data-pin-ok data-feito="' + feito + '">' + rot + '</button>'; }
+  function okFaz(rot, feito) { return '<button type="button" class="bt-a pri" data-faz data-feito="' + feito + '">' + rot + '</button>'; }
+  /* Com "conta", a frase é a palavra mais o número de itens marcados na lista do diálogo. */
+  function escreva(verbo, frase, conta) { return '<label class="campo" for="dl-env">Para ' + verbo + ', escreva: <b>' + frase + '</b></label><input class="inp" id="dl-env" data-frase="' + frase + '"' + (conta ? ' data-conta="' + frase.split(' ')[0] + '"' : '') + ' autocomplete="off">'; }
+  function escolhas(nome, L) { return '<div class="escolhas" role="radiogroup" aria-label="' + nome + '">' + L.map(function (x, i) { return '<label class="escolha"><input type="radio" name="dl-esc"' + (i ? '' : ' checked') + '><span>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</span></label>'; }).join('') + '</div>'; }
+  function marcas(L) { return L.map(function (x) { return '<label class="marca-caixa"><input type="checkbox"' + (x[1] === false ? '' : ' checked') + '><span>' + x[0] + '</span></label>'; }).join(''); }
+  function seletor(id, rot, L) { return '<label class="campo" for="' + id + '">' + rot + '</label><select class="inp" id="' + id + '">' + L.map(function (x) { return '<option>' + x + '</option>'; }).join('') + '</select>'; }
+  function campo(id, rot, v) { return '<label class="campo" for="' + id + '">' + rot + '</label><input class="inp" id="' + id + '" autocomplete="off"' + (v == null ? '' : ' value="' + esc(v) + '"') + '>'; }
+  function campoDia(rot, v, livre) { return '<label class="campo" for="dl-dia">' + rot + '</label><input class="inp" id="dl-dia" type="date"' + (livre ? '' : ' max="' + HOJE + '"') + ' value="' + (v || HOJE) + '">'; }
+  function area(id, rot, t, n) { return '<label class="campo" for="' + id + '">' + rot + '</label><textarea class="inp" id="' + id + '" rows="' + n + '">' + esc(t) + '</textarea>'; }
+  function vaga(t) { return '<div class="fotos-vaga"><button type="button" class="foto-vaga" data-toast="Abre a câmera.">' + t + '</button></div>'; }
+  function dica(t) { return '<p class="dica">' + t + '</p>'; }
+
+  /* sentinela: roteiro-salao */
+  var LOJA = { c: 'Loja Centro', n: 'Loja Norte' };
+  function daLoja(L) { return eu() ? L : L.filter(function (x) { return x.loja === 'n'; }); }
+  function na(iso) { return (/sábado|domingo/.test(semana(iso)) ? 'no ' : 'na ') + brs(iso); }
+  function hora(h) { return dois(Math.floor(h) % 24) + ':' + dois(Math.round((h % 1) * 60)); }
+  function acha(L, id) { return L.filter(function (x) { return x.id === id; })[0]; }
+
+  /* ── a equipe e o curso que a lei pede: vale um ano ── */
+  var GENTE = [
+    { id: 'marina', nome: 'Marina', loja: 'c', faz: 'Gerente', feito: '2026-08-10' }, { id: 'bia', nome: 'Bia', loja: 'c', faz: 'Salão', feito: '2026-09-14' }, { id: 'caio', nome: 'Caio', loja: 'c', faz: 'Salão', feito: '2026-02-20' },
+    { id: 'duda', nome: 'Duda', loja: 'c', faz: 'Caixa', feito: '', por: 'Entrou em 01/02' }, { id: 'gil', nome: 'Gil', loja: 'c', faz: 'Chapa', feito: '', por: 'Começa amanhã' }, { id: 'nina', nome: 'Nina', loja: 'c', faz: 'Chapa', feito: '', por: 'Começa amanhã' },
+    { id: 'paulo', nome: 'Paulo', loja: 'n', faz: 'Gerente', feito: '2026-03-20' }, { id: 'lia', nome: 'Lia', loja: 'n', faz: 'Caixa', feito: '2026-03-20' }, { id: 'nando', nome: 'Nando', loja: 'n', faz: 'Chapa', feito: '2026-10-05' }, { id: 'rosa', nome: 'Rosa', loja: 'n', faz: 'Salão', feito: '2026-10-05' }
+  ];
+  function pessoa(id) { return acha(GENTE, id); }
+  function venceG(x) { return x.feito ? maisMeses(x.feito, 12) : ''; }
+  function vale(x, iso) { return !!x.feito && venceG(x) >= iso; }
+  function sitG(x) { var v = venceG(x); return !v ? 'nunca' : ate(v) < 0 ? 'vencido' : ate(v) <= 30 ? 'perto' : 'ok'; }
+  var GS = { nunca: ['crit', 'Nunca fez'], vencido: ['crit', 'Venceu'], perto: ['warn', 'Vence logo'], ok: ['ok', 'Em dia'] }, GO = { nunca: 0, vencido: 1, perto: 2, ok: 3 };
+
+  /* ── a noite de show: quem está treinado, hora por hora ── */
+  var NOITE = { dia: '2027-03-06', abre: 17, fecha: 25, toca: [20, 23], couvert: 1200, turnos: [{ de: 16, ate: 22, quem: ['marina', 'bia', 'gil'] }, { de: 19, ate: 25, quem: ['caio', 'duda', 'nina'] }] };
+  function buraco(T) {
+    var H = [];
+    for (var h = NOITE.abre; h < NOITE.fecha; h++) if (!T.some(function (t) { return t.de <= h && h < t.ate && t.quem.some(function (q) { return vale(pessoa(q), NOITE.dia); }); })) H.push(h);
+    return H;
+  }
+  function trocado(T, a, b) { return T.map(function (t) { return { de: t.de, ate: t.ate, quem: t.quem.map(function (q) { return q === a ? b : q === b ? a : q; }) }; }); }
+  /* A primeira troca entre duas pessoas da mesma função, no mesmo dia, que não deixa hora sem ninguém. */
+  function trocaQueResolve() {
+    var A = NOITE.turnos[0].quem, B = NOITE.turnos[1].quem;
+    for (var i = 0; i < A.length; i++) for (var j = 0; j < B.length; j++) if (pessoa(A[i]).faz === pessoa(B[j]).faz && !buraco(trocado(NOITE.turnos, A[i], B[j])).length) return [A[i], B[j]];
+    return null;
+  }
+  function faixaH(H) { var f = H[H.length - 1] + 1; return 'das ' + hora(H[0]) + (f % 24 === 1 ? ' à ' : ' às ') + hora(f); }
+  function turnoDe(t) { return hora(t.de) + ' às ' + hora(t.ate); }
+
+  /* ── as placas e os avisos de cada loja ── */
+  var LOTA = { c: 80, n: 60 }, PRECOMUDOU = '2027-02-22';
+  var PLACA = {
+    couvert: { nome: 'Valor do couvert', onde: 'Na entrada e no cardápio', lei: 'Só com música ao vivo, e com o valor avisado antes <span class="ref">AE-60 · AE-73</span>.', arte: function () { return ['Couvert artístico: ' + R(NOITE.couvert) + ' por pessoa', 'Só com música ao vivo, das ' + hora(NOITE.toca[0]) + ' às ' + hora(NOITE.toca[1])]; } },
+    mulher: { nome: 'Ajuda à mulher em risco', onde: 'No salão e dentro de todo banheiro feminino', lei: 'No estado de São Paulo, vale para todo bar e restaurante, mesmo sem show <span class="ref">AE-302 · AE-304</span>.', arte: function () { return ['Você está em risco? Peça ajuda à nossa equipe', 'Ligue 180. Emergência: 190']; } },
+    lotacao: { nome: 'Lotação máxima', onde: 'Na entrada', lei: 'O número que a licença permite fica na entrada <span class="ref">AE-17</span>. Deixar entrar mais gente é crime <span class="ref">AE-6</span>.', arte: function (x) { return ['Lotação máxima: ' + LOTA[x.loja] + ' pessoas', 'Pela licença da loja']; } },
+    alcool: { nome: 'Álcool e direção', onde: 'No salão', lei: 'Onde se vende bebida, o aviso é obrigatório, com este texto <span class="ref">AE-46</span>.', arte: function () { return ['Dirigir sob a influência de álcool é crime', '']; } },
+    preco: { nome: 'Lista de preços da porta', onde: 'Do lado de fora, na entrada', lei: 'A lista também fica do lado de fora <span class="ref">AE-63</span>. Com dois preços para o mesmo item, vale o menor <span class="ref">AE-64</span>.', arte: function () { return ['Lista de preços', 'Sai do Cardápio de papel, com os preços de hoje']; } },
+    braile: { nome: 'Cardápio em braile', onde: 'No caixa, para quem pedir', lei: 'Na capital paulista é obrigatório, com o nome do prato, o que ele leva e o preço <span class="ref">AE-93</span>.', arte: function () { return ['O texto para a gráfica de braile', 'Sai do Cardápio de papel, com os preços de hoje']; } },
+    codigo: { nome: 'Código do Consumidor', onde: 'Perto do caixa', lei: 'Um exemplar à vista e fácil de pegar <span class="ref">AE-78</span>.', arte: function () { return ['Código de Defesa do Consumidor', 'A edição de hoje, em PDF, para imprimir']; } },
+    crianca: { nome: 'Contra a exploração de crianças', onde: 'No salão, à vista', lei: 'Em português, inglês e espanhol, com o telefone da denúncia <span class="ref">AE-59</span>.', arte: function () { return ['Exploração sexual e tráfico de crianças e adolescentes são crimes: denuncie já!', 'Disque 100. Vai também em inglês e em espanhol']; } },
+    fumar: { nome: 'Proibido fumar', onde: 'No salão e na varanda', lei: 'Varanda com toldo conta como lugar fechado <span class="ref">AE-46 · AE-47</span>.', arte: function () { return ['Proibido fumar', 'Vale também na varanda']; } },
+    menor: { nome: 'Bebida só para maiores de 18', onde: 'No balcão e no caixa', lei: 'Vender, servir ou entregar bebida a menor de 18 é crime de quem entrega <span class="ref">AE-50</span>.', arte: function () { return ['Bebida alcoólica: proibida para menores de 18 anos', 'Pediremos o documento em caso de dúvida']; } }
+  };
+  var PLACAS = [
+    { p: 'couvert', loja: 'c', foto: '', por: 'O show é amanhã' }, { p: 'mulher', loja: 'c', foto: '', por: 'Tem no salão. Falta no banheiro feminino' }, { p: 'lotacao', loja: 'n', foto: '', por: 'Nunca mandaram a foto' }, { p: 'alcool', loja: 'n', foto: '', por: 'Nunca mandaram a foto' },
+    { p: 'preco', loja: 'n', foto: '2027-01-14', mudou: PRECOMUDOU, por: 'O preço mudou em ' + brc(PRECOMUDOU) }, { p: 'braile', loja: 'n', foto: '2027-01-14', mudou: PRECOMUDOU, por: 'O preço mudou em ' + brc(PRECOMUDOU) }, { p: 'braile', loja: 'c', foto: '2027-01-12', mudou: PRECOMUDOU, por: 'O preço mudou em ' + brc(PRECOMUDOU) },
+    { p: 'codigo', loja: 'c', foto: '2027-01-12', velha: 1, por: 'A foto mostra a edição de 2024. O Código mudou em 2026' }, { p: 'crianca', loja: 'c', foto: '2026-11-20' },
+    { p: 'preco', loja: 'c', foto: '2027-02-23', mudou: PRECOMUDOU }, { p: 'lotacao', loja: 'c', foto: '2027-01-12' }, { p: 'alcool', loja: 'c', foto: '2027-01-12' }, { p: 'fumar', loja: 'c', foto: '2027-01-12' }, { p: 'menor', loja: 'c', foto: '2027-01-12' },
+    { p: 'crianca', loja: 'n', foto: '2027-01-14' }, { p: 'fumar', loja: 'n', foto: '2027-01-14' }, { p: 'menor', loja: 'n', foto: '2027-01-14' }, { p: 'codigo', loja: 'n', foto: '2027-01-14' }, { p: 'mulher', loja: 'n', foto: '2027-01-14' }
+  ];
+  PLACAS.forEach(function (x) { x.id = x.p + '-' + x.loja; x.nome = PLACA[x.p].nome; });
+  function proximaP(x) { return maisMeses(x.foto, 3); }
+  function sitP(x) { return !x.foto ? 'falta' : x.velha || (x.mudou && x.mudou > x.foto) ? 'trocar' : proximaP(x) < HOJE ? 'foto' : 'ok'; }
+  var PS = { falta: ['crit', 'Falta'], trocar: ['warn', 'Trocar'], foto: ['info', 'Pedir foto nova'], ok: ['ok', 'Em dia'] }, PO = { falta: 0, trocar: 1, foto: 2, ok: 3 };
+  function fotoP(x) { var s = sitP(x); return s === 'ok' ? ['Foto de ' + brc(x.foto), 'A próxima é em ' + brc(proximaP(x))] : s === 'foto' ? ['Foto de ' + br(x.foto), 'Passou de 3 meses'] : [x.por, x.foto ? 'Foto de ' + brc(x.foto) : '']; }
+  function quantas(L, f, s) { return L.filter(function (x) { return f(x) === s; }).length; }
+
+  function telaSalao() {
+    var L = daLoja(PLACAS), f = quantas(L, sitP, 'falta'), t = quantas(L, sitP, 'trocar'), H = buraco(NOITE.turnos);
+    $('p-loja').hidden = !eu(); $('p-loja').previousElementSibling.hidden = !eu();
+    $('s-topo').textContent = 'São Paulo, capital · ' + (eu() ? 'as duas lojas' : 'Loja Norte');
+    $('s-faixa').innerHTML = eu() ? faixa('crit', 'Amanhã tem show, e faltam três coisas', 'A placa do couvert na entrada, alguém com o curso ' + faixaH(H) + ' e quem conta as pessoas na porta.') : faixa('crit', 'Faltam ' + plural(f, 'aviso', 'avisos') + ' na Loja Norte', 'E ' + plural(t, 'papel está velho', 'papéis estão velhos') + ', porque o preço mudou em ' + brc(PRECOMUDOU) + '.');
+    $('s-pede').innerHTML = pronta(L.filter(function (x) { return sitP(x) === 'falta' || x.p === 'preco' && sitP(x) === 'trocar'; }).slice(0, 5).map(function (x, i) { return [x.nome + ', ' + LOJA[x.loja], x.por, abre('p-' + x.id, 'Ver', i ? 'peq' : 'peq pri', 'Ver: ' + x.nome + ', ' + LOJA[x.loja])]; }));
+    $('s-noite').innerHTML = eu() ? kvp([['Quando', 'Amanhã, ' + brs(NOITE.dia)], ['Aberto', 'Das ' + hora(NOITE.abre) + ' à ' + hora(NOITE.fecha)], ['Música', 'Das ' + hora(NOITE.toca[0]) + ' às ' + hora(NOITE.toca[1])], ['Lotação', plural(LOTA.c, 'pessoa', 'pessoas')], ['Couvert', R(NOITE.couvert) + ' por pessoa']]) + '<div class="acoes-l">' + abre('n-noite', 'Ver a noite', 'pri') + '</div>' : '<p>Nenhum show marcado na Loja Norte.</p>' + dica('Quando houver, a lista da noite chega na véspera.');
+    $('s-fora').innerHTML = pronta([['Peso do prato vazio', 'Só para quem vende comida a quilo <span class="ref">AE-83</span>', chip('neu', 'Não vale aqui')], ['Meia-entrada', 'Só para quem vende ingresso', chip('neu', 'Não vale aqui')]]) + dica('Mudou o jeito de trabalhar? Conte ao Mister, e a regra entra na lista.');
+  }
+  criaLista({
+    id: 'p', titulo: 'As placas e os avisos', busca: 'Buscar pelo nome', legenda: 'As placas e os avisos que a lei pede, com a foto de cada loja', nada: 'Nenhuma placa com esse filtro',
+    dados: function () { return daLoja(PLACAS); }, sit: sitP, texto: function (x) { return x.nome + ' ' + PLACA[x.p].onde; },
+    sits: [['todos', 'Todas'], ['falta', 'Falta'], ['trocar', 'Trocar'], ['foto', 'Pedir foto nova'], ['ok', 'Em dia']],
+    filtros: [{ id: 'loja', rot: 'Loja', ops: [['', 'As duas lojas'], ['c', 'Loja Centro'], ['n', 'Loja Norte']], vale: function (x, v) { return x.loja === v; } }],
+    ordem: function (a, b) { return PO[sitP(a)] - PO[sitP(b)]; },
+    colunas: [
+      ['Placa ou aviso', function (x) { return nome2(x.nome, [LOJA[x.loja]]); }], ['Onde fica', function (x) { return PLACA[x.p].onde; }],
+      ['A foto', function (x) { var q = fotoP(x); return q[0] + (q[1] ? '<span class="t-sub">' + q[1] + '</span>' : ''); }], ['Situação', function (x) { return chip(PS[sitP(x)][0], PS[sitP(x)][1]); }]
+    ],
+    cartao: function (x) { var q = fotoP(x); return { nome: x.nome, sub: LOJA[x.loja] + ' · ' + minha(PLACA[x.p].onde), chip: chip(PS[sitP(x)][0], PS[sitP(x)][1]), meta: [q[0]].concat(q[1] ? [q[1]] : []) }; },
+    acao: function (x) { return abre('p-' + x.id, 'Abrir', 'peq', 'Abrir: ' + x.nome + ', ' + LOJA[x.loja]); }
+  });
+  function gavPlaca(x) {
+    var p = PLACA[x.p], s = sitP(x), q = fotoP(x);
+    return {
+      t: x.nome, s: LOJA[x.loja],
+      topo: s === 'falta' ? ['crit', x.p === 'couvert' ? 'Precisa estar na porta amanhã' : 'Falta', x.por + '.'] : s === 'trocar' ? ['warn', 'Está velha', x.por + '.'] : s === 'foto' ? ['info', 'Mande uma foto nova', 'A última é de ' + br(x.foto) + '. A ronda é a cada 3 meses.'] : ['ok', 'Em dia', q[1] + '.'],
+      partes: [['O que a lei diz', '<p>' + p.lei + '</p>'], ['Onde fica', '<p>' + p.onde + '.</p>'], ['Quando refazer', '<p>A cada 3 meses, e depois de pintura ou reforma.' + (x.p === 'preco' || x.p === 'braile' ? ' E toda vez que um preço mudar.' : '') + '</p>']],
+      pe: (s === 'falta' || s === 'trocar' ? bt('placa', 'Ver a arte', 'pri', '', x.id) + bt('foto', 'Mandar a foto', '', '', x.id) : s === 'foto' ? bt('foto', 'Mandar a foto', 'pri', '', x.id) : bt('placa', 'Ver a arte', '', '', x.id))
+    };
+  }
+  function gavNoite() {
+    var H = buraco(NOITE.turnos), t = trocaQueResolve();
+    return {
+      t: 'O show de amanhã', s: 'Loja Centro, ' + brs(NOITE.dia), topo: ['crit', 'Faltam três coisas', 'Dá tempo de resolver hoje.'],
+      partes: [
+        ['O que falta', pronta([
+          ['Placa do couvert na entrada', 'Sem o valor avisado antes, o cliente pode não pagar <span class="ref">AE-73</span>', bt('placa', 'Ver a arte', 'peq pri', '', 'couvert-c')],
+          ['Alguém com o curso, ' + faixaH(H), 'Trocar ' + pessoa(t[0]).nome + ' com ' + pessoa(t[1]).nome + ' resolve', bt('troca', 'Ver a troca', 'peq')],
+          ['Quem conta as pessoas na porta', 'A licença diz ' + plural(LOTA.c, 'pessoa', 'pessoas'), bt('porta', 'Escolher', 'peq')]
+        ])],
+        ['Quem está treinado', tabela(['Turno', 'Quem trabalha', 'Com o curso em dia'], NOITE.turnos.map(function (T) { var V = T.quem.filter(function (q) { return vale(pessoa(q), NOITE.dia); }); return [turnoDe(T), junta(T.quem.map(function (q) { return pessoa(q).nome; })), V.length ? '<b>' + junta(V.map(function (q) { return pessoa(q).nome; })) + '</b>' : 'Ninguém']; }), 'Quem está treinado em cada turno') + dica('No estado de São Paulo, precisa haver alguém treinado durante todo o horário aberto <span class="ref">AE-302 · AE-304</span>.')],
+        ['Os horários', kvp([['Couvert', 'Só das ' + hora(NOITE.toca[0]) + ' às ' + hora(NOITE.toca[1])], ['Baixar o som', '22:00<small>O combinado da loja</small>'], ['Recolher a varanda', '00:45<small>Entre 1h e 5h ela não pode funcionar <span class="ref">AE-12</span></small>']])],
+        ['Se alguém reclamar do barulho', '<p>Anote a hora e quem reclamou. Eu junto tudo numa lista. Não discuta com o vizinho.</p>']
+      ],
+      pe: avisa('Mandar a lista à Marina', 'Mandada. Ela recebe de novo às 15:00 de amanhã.', 'pri')
+    };
+  }
+
+  /* ── as cobranças que a regra não deixa ── */
+  var BALCAO = [3890, 5480, 2790, 6180, 4390, 7560, 3290, 5990, 4180, 8840, 2990, 6490, 5290, 9090], SEMSHOW = [2, 4, 2, 3, 2, 6, 2, 4, 3], LATA = { porta: 700, conta: 750, n: 22 };
+  function dezPor(L) { return somar(L, function (v) { return Math.round(v * 0.1); }); }
+  var COB = [
+    { id: 'minima', nome: 'Consumação mínima no cardápio', loja: 'c', q: '2027-03-03', n: 0, v: 0, sit: 'conferir', lei: 'Proibida em todo o estado de São Paulo, com qualquer nome <span class="ref">AE-60</span>.', oque: 'Entrou no cardápio o item "Consumação show". Ainda não foi cobrado de ninguém.', faz: 'Tire o item antes de amanhã. O que pode: cobrar entrada, ou o couvert com o valor avisado na porta.', bt: ['pausar', 'Pausar o item'] },
+    { id: 'semshow', nome: 'Couvert em noite sem show', loja: 'c', q: '2027-02-26', n: SEMSHOW.length, v: somar(SEMSHOW, function (x) { return x; }) * NOITE.couvert, sit: 'conferir', lei: 'O couvert artístico só vale com música ao vivo <span class="ref">AE-60 · AE-73</span>.', oque: 'A banda faltou, e ' + SEMSHOW.length + ' contas saíram com o couvert, de ' + somar(SEMSHOW, function (x) { return x; }) + ' pessoas.', faz: 'Decida se vai devolver. A devolução é na tela da conta, com a senha.', bt: ['contas', 'Abrir as contas'] },
+    { id: 'balcao', nome: 'Os 10% em venda de balcão', loja: 'n', q: '2027-03-04', n: BALCAO.length, v: dezPor(BALCAO), sit: 'conferir', lei: 'A taxa é opcional, e no balcão não vale <span class="ref">AE-70 · AE-71</span>.', oque: 'Desde 20/02, ' + BALCAO.length + ' vendas de balcão saíram com a taxa. Ela vem desmarcada: alguém ligou.', faz: 'Combine com o caixa. Já existe uma aula de 2 minutos sobre isso.', bt: ['aula', 'Ver a aula'] },
+    { id: 'multa', nome: 'Multa por comanda perdida', loja: 'c', q: '2027-02-27', n: 1, v: 5000, sit: 'conferir', lei: 'Essa multa é abusiva. O controle é da loja <span class="ref">AE-70</span>.', oque: 'Às 23:40, a mesa 7 pagou um item chamado "Multa comanda".', faz: 'Tire o item do cardápio. Quando alguém perder a comanda, eu acho pelo horário, pela mesa e pelos itens.', bt: ['pausar', 'Pausar o item'] },
+    { id: 'lata', nome: 'Dois preços para a mesma lata', loja: 'n', q: '2027-03-04', n: LATA.n, v: LATA.n * (LATA.conta - LATA.porta), sit: 'conferir', lei: 'Com dois preços para o mesmo item, vale o menor <span class="ref">AE-64</span>.', oque: 'A lista da porta tem o preço de antes. A conta cobra o de agora desde ' + brc(PRECOMUDOU) + '.', faz: 'Troque a lista da porta.', bt: ['trocar', 'Ver a lista nova'] },
+    { id: 'entrada', nome: 'Pão de alho em quase toda mesa', loja: 'c', q: '2027-02-26', n: 31, de: 34, v: 0, sit: 'perguntar', lei: 'Só se o cliente pedir. O que chega sem pedir é de graça <span class="ref">AE-6</span>.', oque: 'Saiu em 31 de 34 mesas. Pode ser que todos peçam, ou que ele chegue sem ninguém pedir.', faz: 'Pergunte à equipe como o pão chega à mesa.', bt: ['perguntar', 'Perguntar à Marina'] },
+    { id: 'vale', nome: 'Vale-refeição só até as 15h', loja: 'n', q: '2027-02-18', n: 0, v: 0, sit: 'resolvida', lei: 'No estado de São Paulo, quem aceita vale aceita em qualquer dia e hora <span class="ref">AE-60</span>.', oque: 'Estava escrito na forma de pagamento. O Paulo tirou em 19/02.', faz: 'Nada. Está resolvido.' },
+    { id: 'couver2', nome: 'Couvert depois do show', loja: 'c', q: '2027-02-20', n: 2, v: 0, sit: 'naoera', lei: 'O valor avisado vale para quem estava no show <span class="ref">AE-73</span>.', oque: 'Duas contas fecharam às 23:20. Os clientes estavam desde as 21:00.', faz: 'Nada. A Marina conferiu: não era erro.' }
+  ];
+  var CS = { conferir: ['warn', 'Para conferir'], perguntar: ['info', 'Perguntar à equipe'], resolvida: ['ok', 'Resolvida'], naoera: ['neu', 'Não era erro'] }, CO = { conferir: 0, perguntar: 1, resolvida: 2, naoera: 3 };
+  function aMais(L) { return somar(L.filter(function (x) { return x.sit === 'conferir'; }), function (x) { return x.v; }); }
+  function vezes(x) { return x.de ? x.n + ' de ' + x.de + ' mesas' : x.n ? plural(x.n, 'conta', 'contas') : 'Nenhuma conta'; }
+  function telaCobrancas() {
+    var L = daLoja(COB), n = L.filter(function (x) { return x.sit === 'conferir'; });
+    $('c-topo').textContent = (eu() ? 'As duas lojas' : 'Loja Norte') + ' · últimos 30 dias';
+    $('c-faixa').innerHTML = eu() ? faixa('warn', R(aMais(L)) + ' cobrados sem a regra deixar', 'Em ' + plural(somar(n, function (x) { return x.n; }), 'conta', 'contas') + '. Se o cliente reclamar, pode voltar em dobro <span class="ref">AE-6</span>.') : faixa('warn', plural(n.length, 'cobrança', 'cobranças') + ' para conferir na Loja Norte', 'Em ' + plural(somar(n, function (x) { return x.n; }), 'conta', 'contas') + '. O valor quem vê é o presidente.');
+    $('c-pede').innerHTML = pronta(n.slice(0, 4).map(function (x, i) { return [x.nome, LOJA[x.loja] + '. ' + vezes(x), abre('c-' + x.id, 'Ver', i ? 'peq' : 'peq pri', 'Ver: ' + x.nome)]; }));
+  }
+  criaLista({
+    id: 'c', titulo: 'As cobranças', busca: 'Buscar pelo nome', legenda: 'As cobranças que pedem conferência', nada: 'Nenhuma cobrança com esse filtro',
+    dados: function () { return daLoja(COB); }, sit: function (x) { return x.sit; }, texto: function (x) { return x.nome + ' ' + x.oque; },
+    sits: [['todos', 'Todas'], ['conferir', 'Para conferir'], ['perguntar', 'Perguntar à equipe'], ['resolvida', 'Resolvidas'], ['naoera', 'Não era erro']],
+    ordem: function (a, b) { return CO[a.sit] - CO[b.sit]; },
+    colunas: [
+      ['A cobrança', function (x) { return nome2(x.nome, [LOJA[x.loja]]); }], ['Quando', function (x) { return maiuscula(brs(x.q)); }], ['Quantas', vezes],
+      ['A mais', function (x) { return !eu() ? 'Só o presidente vê' : x.v ? '<span class="mono">' + R(x.v) + '</span>' : x.sit === 'perguntar' ? 'Depende da resposta' : 'Nada'; }], ['Situação', function (x) { return chip(CS[x.sit][0], CS[x.sit][1]); }]
+    ],
+    cartao: function (x) { return { nome: x.nome, sub: LOJA[x.loja] + ' · ' + brs(x.q), chip: chip(CS[x.sit][0], CS[x.sit][1]), meta: [vezes(x)].concat(eu() && x.v ? [R(x.v)] : []) }; },
+    acao: function (x) { return abre('c-' + x.id, 'Abrir', 'peq', 'Abrir: ' + x.nome); }
+  });
+  function gavCobranca(x) {
+    return {
+      t: x.nome, s: LOJA[x.loja] + ', ' + brs(x.q), topo: x.sit === 'conferir' ? ['warn', 'A regra não deixa', x.lei] : x.sit === 'perguntar' ? ['info', 'Pode ser que esteja certo', x.lei] : x.sit === 'resolvida' ? ['ok', 'Resolvida', x.lei] : ['info', 'Não era erro', x.lei],
+      partes: [
+        ['O que aconteceu', '<p>' + x.oque + '</p>'], ['Quanto', kvp([['Contas', vezes(x)]].concat(eu() && x.v ? [['Cobrado a mais', '<b>' + R(x.v) + '</b>']] : [], eu() && x.id === 'lata' ? [['Na porta', R(LATA.porta)], ['Na conta', R(LATA.conta)]] : []))],
+        ['O que fazer', '<p>' + x.faz + '</p>'], ['O que eu não faço', '<p>Não tiro nem ponho nada na conta do cliente.</p>']
+      ],
+      pe: x.bt ? (x.bt[0] === 'contas' ? avisa(x.bt[1], 'Abre Mesas e comandas, com as ' + x.n + ' contas marcadas.', 'pri') : x.bt[0] === 'aula' ? vai('treino', x.bt[1], 'pri') : x.bt[0] === 'trocar' ? bt('placa', x.bt[1], 'pri', '', 'preco-n') : bt(x.bt[0], x.bt[1], 'pri', '', x.id)) + (x.sit === 'conferir' ? bt('naoera', 'Não era erro', '', '', x.id) : '') : ''
+    };
+  }
+
+  /* ── as aulas de dois minutos ── */
+  var AULAS = [
+    { id: 'montar', nome: 'Montar o Praça Duplo', de: 'Montagem dos lanches', versao: '2027-02-14', loja: 'c', por: 'O Gil e a Nina entram na chapa amanhã.', passos: ['Pão na chapa, corte para baixo, por 40 segundos', 'Vire a carne uma vez só. O queijo entra logo depois', 'Monte de baixo para cima: molho, salada, as duas carnes'], perg: ['Quando entra o queijo?', 'Depois de virar a carne', 'Na hora de montar', 'Junto com o molho'], quem: [['gil', '2027-03-06', 16, ''], ['nina', '2027-03-06', 19, '']], mandada: '' },
+    { id: 'dez', nome: 'Os 10% são opcionais', de: 'Fechamento da conta', versao: '2026-12-26', loja: 'n', por: 'A taxa saiu em ' + BALCAO.length + ' vendas de balcão.', passos: ['Na mesa, avise antes: "os 10% são opcionais"', 'No balcão, deixe a taxa desmarcada', 'Se o cliente não quiser pagar, tire. Não pergunte o motivo'], perg: ['O cliente pegou o lanche no balcão. E os 10%?', 'Não cobro', 'Cobro se ele não reclamar', 'Cobro a metade'], quem: [['lia', '2027-03-05', 17, ''], ['rosa', '2027-03-06', 18, '']], mandada: '' },
+    { id: 'sacola', nome: 'Conferir antes de fechar a sacola', de: 'Saída do delivery', versao: '2026-11-03', loja: 'c', por: 'Faltou item em 6 pedidos de fevereiro.', passos: ['Leia a via em voz baixa, item por item', 'Molho e talher por último', 'Só então feche e cole o lacre'], perg: ['O que você confere por último?', 'Molho e talher', 'A bebida', 'O nome do cliente'], quem: [['bia', '2027-03-06', 16, ''], ['caio', '2027-03-06', 19, ''], ['duda', '2027-03-05', 18, '']], mandada: '' },
+    { id: 'oleo', nome: 'Trocar o óleo da fritadeira', de: 'Óleo da fritadeira', versao: '2027-03-01', loja: 'n', por: 'O procedimento mudou em 01/03. Quem já fez vê de novo.', passos: ['Desligue e espere 40 minutos', 'Tire o óleo pela torneira, nunca virando o tacho', 'Anote a troca no quadro da cozinha'], perg: ['Quanto tempo esperar antes de mexer?', '40 minutos', '10 minutos', 'Não precisa esperar'], quem: [['nando', '2027-03-05', 17, '2026-12-02'], ['rosa', '2027-03-06', 18, '2026-12-03']], mandada: '2026-12-02' },
+    { id: 'documento', nome: 'Pedir o documento na bebida', de: 'Venda de bebida', versao: '2026-12-10', loja: 'c', por: 'Toda pessoa nova passa por esta.', passos: ['Ficou em dúvida? Peça o documento', 'Sem documento, ofereça outra bebida', 'Se insistirem, chame a gerente'], perg: ['Você está em dúvida da idade. O que faz?', 'Peço o documento', 'Pergunto a idade', 'Sirvo e aviso depois'], quem: [['marina', '', 0, '2027-02-26'], ['bia', '', 0, '2027-02-26'], ['caio', '', 0, '2027-02-27'], ['duda', '2027-03-05', 18, '']], mandada: '2027-02-26' },
+    { id: 'cao', nome: 'Cão-guia entra e fica', de: 'Quem é atendido primeiro', versao: '2026-10-01', loja: 'n', por: 'Barrar o cão-guia dá interdição e multa <span class="ref">AE-95</span>.', passos: ['Deixe entrar, sem pedir nada', 'Ofereça uma mesa com espaço ao lado', 'Não toque no cão nem ofereça comida'], perg: ['Chegou uma pessoa com cão-guia. E agora?', 'Entra e fica com ela', 'Espera do lado de fora', 'Só na varanda'], quem: [['paulo', '', 0, '2026-10-08'], ['lia', '', 0, '2026-10-08'], ['nando', '', 0, '2026-10-09'], ['rosa', '', 0, '2026-10-09']], mandada: '2026-10-08' }
+  ];
+  function fez(a, q) { return !!q[3] && q[3] >= a.versao; }
+  function feitas(a) { return a.quem.filter(function (q) { return fez(a, q); }).length; }
+  function sitA(a) { return !a.mandada ? 'pedir' : feitas(a) === a.quem.length ? 'feita' : a.quem.some(function (q) { return q[3] && !fez(a, q); }) ? 'refazer' : 'noar'; }
+  var AS = { pedir: ['ouro', 'Esperando você'], refazer: ['warn', 'Mudou, refazer'], noar: ['info', 'Falta alguém'], feita: ['ok', 'Todos fizeram'] }, AO = { pedir: 0, refazer: 1, noar: 2, feita: 3 };
+  /* Cinco minutos depois de o turno começar: nunca antes, nunca na folga. */
+  function chega(q) { return (q[1] === HOJE ? 'Hoje' : q[1] === mais(HOJE, 1) ? 'Amanhã' : maiuscula(brs(q[1]))) + ', às ' + hora(q[2] + 5 / 60); }
+  function telaTreino() {
+    var L = daLoja(AULAS), P = L.filter(function (a) { var s = sitA(a); return s === 'pedir' || s === 'refazer'; }), G = daLoja(GENTE), falta1 = G.filter(function (x) { return sitG(x) === 'nunca' || sitG(x) === 'vencido'; }), perto = G.filter(function (x) { return sitG(x) === 'perto'; });
+    $('t-topo').textContent = eu() ? 'As duas lojas' : 'Loja Norte';
+    $('t-pede').innerHTML = pronta(P.map(function (a, i) { return [a.nome, a.por, abre('t-' + a.id, 'Ver', i ? 'peq' : 'peq pri', 'Ver: ' + a.nome)]; }));
+    $('t-curso').innerHTML = '<p>' + (falta1.length ? '<b>' + junta(falta1.map(function (x) { return x.nome; })) + '</b> ainda não ' + (falta1.length > 1 ? 'têm' : 'tem') + ' o curso em dia.' : 'Ninguém está sem o curso.') + (perto.length ? ' O de <b>' + junta(perto.map(function (x) { return x.nome; })) + '</b> vence ' + falta(venceG(perto[0])) + '.' : '') + '</p>' + dica('No estado de São Paulo, toda a equipe faz o curso "Não se Cale", de ajuda à mulher em risco, uma vez por ano <span class="ref">AE-303</span>. A aula de 2 minutos não vale como curso.') + '<div class="acoes-l">' + bt('certificado', 'Guardar um certificado', 'peq') + '</div>';
+  }
+  criaLista({
+    id: 't', titulo: 'As aulas', busca: 'Buscar pela aula ou pelo procedimento', legenda: 'As aulas de dois minutos, com quem já fez', nada: 'Nenhuma aula com esse filtro',
+    dados: function () { return daLoja(AULAS); }, sit: sitA, texto: function (a) { return a.nome + ' ' + a.de; },
+    sits: [['todos', 'Todas'], ['pedir', 'Esperando você'], ['refazer', 'Mudou, refazer'], ['noar', 'Falta alguém'], ['feita', 'Todos fizeram']],
+    ordem: function (a, b) { return AO[sitA(a)] - AO[sitA(b)]; },
+    colunas: [
+      ['Aula', function (a) { return nome2(a.nome, ['Do procedimento "' + a.de + '"']); }], ['Loja', function (a) { return LOJA[a.loja]; }], ['Quem fez', function (a) { return feitas(a) + ' de ' + a.quem.length; }],
+      ['Situação', function (a) { return chip(AS[sitA(a)][0], AS[sitA(a)][1]); }]
+    ],
+    cartao: function (a) { return { nome: a.nome, sub: LOJA[a.loja], chip: chip(AS[sitA(a)][0], AS[sitA(a)][1]), meta: ['Do procedimento "' + a.de + '"', feitas(a) + ' de ' + a.quem.length + ' já fizeram'] }; },
+    acao: function (a) { return abre('t-' + a.id, 'Abrir', 'peq', 'Abrir: ' + a.nome); }
+  });
+
+  criaLista({
+    id: 'g', titulo: 'O curso que a lei pede', busca: 'Buscar pelo nome', legenda: 'O curso anual de cada pessoa da equipe', nada: 'Ninguém com esse filtro',
+    dados: function () { return daLoja(GENTE); }, sit: sitG, texto: function (x) { return x.nome + ' ' + x.faz; },
+    sits: [['todos', 'Todos'], ['nunca', 'Nunca fez'], ['vencido', 'Venceu'], ['perto', 'Vence logo'], ['ok', 'Em dia']],
+    ordem: function (a, b) { return GO[sitG(a)] - GO[sitG(b)] || (venceG(a) < venceG(b) ? -1 : 1); },
+    colunas: [
+      ['Pessoa', function (x) { return nome2(x.nome, [x.faz]); }], ['Loja', function (x) { return LOJA[x.loja]; }], ['Fez em', function (x) { return x.feito ? br(x.feito) : 'Ainda não fez<span class="t-sub">' + x.por + '</span>'; }],
+      ['Vale até', function (x) { return x.feito ? br(venceG(x)) + '<span class="t-sub">' + maiuscula((ate(venceG(x)) < 0 ? 'venceu ' : '') + falta(venceG(x))) + '</span>' : 'Sem certificado'; }], ['Situação', function (x) { return chip(GS[sitG(x)][0], GS[sitG(x)][1]); }]
+    ],
+    cartao: function (x) { return { nome: x.nome, sub: x.faz + ' · ' + LOJA[x.loja], chip: chip(GS[sitG(x)][0], GS[sitG(x)][1]), meta: [x.feito ? 'Vale até ' + br(venceG(x)) : x.por] }; },
+    acao: function (x) { return sitG(x) === 'ok' ? bt('certificado', 'Ver', 'peq', '', x.id) : bt('chamar', 'Avisar', 'peq', '', x.id); }
+  });
+  function gavAula(a) {
+    var s = sitA(a);
+    return {
+      t: a.nome, s: LOJA[a.loja] + ', 2 minutos', topo: s === 'pedir' ? ['info', 'Por que agora', a.por] : s === 'refazer' ? ['warn', 'O procedimento mudou', a.por] : s === 'noar' ? ['info', 'Falta ' + junta(a.quem.filter(function (q) { return !fez(a, q); }).map(function (q) { return pessoa(q[0]).nome; })), a.por] : ['ok', 'Todos fizeram', a.por],
+      partes: [
+        ['A aula', passos(a.passos.map(function (x) { return [x]; }))],
+        ['A pergunta', '<p>' + a.perg[0] + '</p><ul class="opcoes">' + a.perg.slice(1).map(function (x, i) { return '<li' + (i ? '' : ' class="certa"') + '>' + x + (i ? '' : ' ' + chip('ok', 'A certa')) + '</li>'; }).join('') + '</ul>' + dica('Quem erra vê a certa e tenta de novo. Você vê só quem fez, nunca quem errou.')],
+        ['Quem recebe', pronta(a.quem.map(function (q) { return [pessoa(q[0]).nome, fez(a, q) ? 'Fez em ' + br(q[3]) : chega(q), fez(a, q) ? chip('ok', 'Fez') : q[3] ? chip('warn', 'Refazer') : chip('neu', 'Falta')]; })) + dica('Só dentro do turno. Curso obrigatório fora dele pode virar hora extra <span class="ref">MK-967</span>.')],
+        ['De onde saiu', kvp([['Procedimento', a.de], ['Versão de', br(a.versao)]])]
+      ],
+      pe: s === 'pedir' ? bt('mandar', 'Mandar', 'pri', '', a.id) + bt('mudar', 'Mudar o texto', '', '', a.id) : s === 'refazer' ? bt('mandar', 'Mandar de novo', 'pri', '', a.id) + bt('mudar', 'Mudar o texto', '', '', a.id) : s === 'noar' ? bt('mandar', 'Lembrar quem falta', 'pri', '', a.id) : ''
+    };
+  }
+
+  /* ── a gaveta e os diálogos ── */
+  D.gaveta = function (q) {
+    var id = q.slice(2);
+    return q === 'n-noite' ? gavNoite() : q.slice(0, 2) === 'p-' ? gavPlaca(acha(PLACAS, id)) : q.slice(0, 2) === 'c-' ? gavCobranca(acha(COB, id)) : gavAula(acha(AULAS, id));
+  };
+  D.dialogo = function (resp, q) {
+    var x, t;
+    if (resp === 'comeca') return { t: 'O que a loja faz', c: marcas([['Vende bebida alcoólica'], ['Tem música ao vivo'], ['Tem varanda ou mesa na calçada'], ['Vende comida a quilo', false], ['Vende ingresso', false]]) + dica('Eu monto a lista pela sua cidade e por estas respostas.'), ok: okFaz('Montar a lista', 'Montada. Agora faltam as fotos.') };
+    if (resp === 'placa') { x = acha(PLACAS, q); t = PLACA[x.p].arte(x); return { t: 'A arte para imprimir', c: '<div class="arte"><b>' + t[0] + '</b>' + (t[1] ? '<span>' + t[1] + '</span>' : '') + '</div>' + kvp([['Onde pôr', PLACA[x.p].onde], ['Papel', 'A4, em preto e branco']]) + dica('O texto segue a lei. Depois de colar, mande a foto.'), ok: okFaz('Baixar o PDF', 'Baixado. Depois de colar, mande a foto.') }; }
+    if (resp === 'foto') { x = acha(PLACAS, q); return { t: 'Mandar a foto', c: '<p>' + x.nome + ', ' + LOJA[x.loja] + '.</p>' + vaga('Tirar a foto') + dica('Sem cliente na foto. Se aparecer alguém, eu peço outra.'), ok: okFaz('Guardar', 'Guardada. A próxima é daqui a 3 meses.') }; }
+    if (resp === 'troca') { t = trocaQueResolve(); return { t: 'Trocar dois turnos de amanhã', c: kvp([[pessoa(t[0]).nome, 'Passa para ' + turnoDe(NOITE.turnos[1])], [pessoa(t[1]).nome, 'Passa para ' + turnoDe(NOITE.turnos[0])]]) + '<p>Assim, há alguém treinado o tempo todo.</p>' + dica('A escala confere as horas e o descanso antes de mudar. Fale com os dois primeiro.') + PIN, ok: okPin('Mudar a escala', 'Mudada. Os dois recebem o aviso.') }; }
+    if (resp === 'porta') return { t: 'Quem conta na porta', c: seletor('dl-quem', 'Pessoa', NOITE.turnos[1].quem.concat(['marina']).map(function (p) { return pessoa(p).nome; })) + dica('O Regem não conta quem entra. A pessoa anota de hora em hora, e eu aviso perto de ' + LOTA.c + '.'), ok: okFaz('Escolher', 'Escolhida. Ela recebe a tarefa amanhã.') };
+    if (resp === 'pausar') { x = acha(COB, q); return { t: 'Pausar o item', c: '<p>Ninguém mais consegue lançar este item, em nenhuma loja.</p>' + dica('As contas que já saíram não mudam.'), ok: okFaz('Pausar', 'Pausado. Dá para voltar em Cadastros › Cardápio.') }; }
+    if (resp === 'naoera') return { t: 'Não era erro', c: area('dl-txt', 'O que aconteceu', '', 3) + dica('Fica anotado com o seu nome. Eu paro de avisar deste caso.'), ok: okFaz('Guardar', 'Guardado.') };
+    if (resp === 'perguntar') return { t: 'Perguntar à Marina', c: area('dl-txt', 'Pode mudar antes de mandar', 'Marina, na sexta o pão de alho saiu em 31 de 34 mesas. Ele chega à mesa sem o cliente pedir?', 4), ok: okFaz('Mandar', 'Mandada à Marina.') };
+    if (resp === 'mandar') { x = acha(AULAS, q); return { t: 'Mandar a aula', c: '<p><b>' + x.nome + '</b>, 2 minutos.</p>' + pronta(x.quem.filter(function (p) { return !fez(x, p); }).map(function (p) { return [pessoa(p[0]).nome, chega(p)]; })) + dica('Chega no mural do Regem, no começo do turno. Não custa nada.'), ok: okFaz('Mandar', 'Mandada. Eu conto quem fez.') }; }
+    if (resp === 'mudar') { x = acha(AULAS, q); return { t: 'Mudar o texto', c: area('dl-txt', 'Um passo por linha', x.passos.join('\n'), 6) + dica('Se o jeito de fazer mudou, mude também o procedimento "' + x.de + '".'), ok: okFaz('Guardar', 'Guardado.') }; }
+    if (resp === 'chamar') { x = pessoa(q); return { t: 'Avisar ' + x.nome, c: area('dl-txt', 'Pode mudar antes de mandar', 'Oi, ' + x.nome + '. ' + (x.feito ? 'O seu curso de ajuda à mulher em risco ' + (ate(venceG(x)) < 0 ? 'venceu' : 'vence') + ' em ' + br(venceG(x)) + '.' : 'Falta você fazer o curso de ajuda à mulher em risco.') + ' Vamos combinar um horário dentro do seu turno?', 4) + dica('O curso conta como trabalho <span class="ref">MK-967</span>.'), ok: okFaz('Mandar', 'Mandada. Chega no começo do turno.') }; }
+    /* certificado: guardar, ou ver o de quem está em dia. */
+    x = q ? pessoa(q) : null;
+    return x ? { t: 'O certificado', c: kvp([['Pessoa', x.nome], ['Curso', 'Ajuda à mulher em risco'], ['Fez em', br(x.feito)], ['Vale até', br(venceG(x))]]) } : { t: 'Guardar um certificado', c: seletor('dl-quem', 'De quem', daLoja(GENTE).map(function (p) { return p.nome; })) + campoDia('O dia que está no certificado', HOJE) + vaga('Fotografar o certificado') + dica('Eu aviso 60 e 30 dias antes de completar um ano.'), ok: okFaz('Guardar', 'Guardado.') };
+  };
+  D.comAlteracoes = function () { $('aj-ronda').value = '6'; $('aj-semana').value = '3'; $('aj-hora').setAttribute('aria-checked', 'false'); };
+  D.telas = [telaSalao, telaCobrancas, telaTreino];
+
+  D.z = { 'buraco': faixaH(buraco(NOITE.turnos)), 'troca-a': pessoa(trocaQueResolve()[0]).nome, 'troca-b': pessoa(trocaQueResolve()[1]).nome, 'balcao-n': String(BALCAO.length), 'lota': String(LOTA.c), 'couvert': R(NOITE.couvert), 'lia-hora': minha(chega(acha(AULAS, 'dez').quem[0])), 'rosa-hora': minha(chega(acha(AULAS, 'dez').quem[1])) };
+  D.contas = {
+    placas: PLACAS.map(function (x) { return [x.id, sitP(x)]; }), norte: PLACAS.filter(function (x) { return x.loja === 'n'; }).map(sitP).sort(), buraco: buraco(NOITE.turnos), troca: trocaQueResolve(), depois: buraco(trocado(NOITE.turnos, trocaQueResolve()[0], trocaQueResolve()[1])),
+    curso: GENTE.map(function (x) { return [x.id, sitG(x), venceG(x)]; }), cob: COB.map(function (x) { return [x.id, x.n, x.v]; }), aMais: aMais(COB), contas: somar(COB.filter(function (x) { return x.sit === 'conferir'; }), function (x) { return x.n; }),
+    aulas: AULAS.map(function (a) { return [a.id, sitA(a), feitas(a), a.quem.length]; }), chega: AULAS.map(function (a) { return a.quem.filter(function (q) { return !fez(a, q); }).map(chega); })
+  };
+
+  /* sentinela: motor-b · gaveta, diálogo, ajustes e os cliques, iguais em todos os desenhos da AG11 */
+  function montarGav(o) {
+    var c = D.gaveta(o.dataset.alvo, o);
+    $('gv-t').textContent = c.t; $('gv-s').textContent = c.s;
+    $('gv-corpo').innerHTML = (c.topo ? '<div class="g-sec">' + faixa(c.topo[0], c.topo[1], c.topo[2]) + '</div>' : '') + c.partes.map(function (x) { return sec(x[0], x[1]); }).join('');
+    $('gv-pe').innerHTML = (c.pe || '') + FECHAR; $('gv-corpo').scrollTop = 0;
+  }
+  function mudancasAj() {
+    return Array.prototype.filter.call(document.querySelectorAll('#v-ajustes [data-aj]'), mudouAj).map(function (el) {
+      var nome = el.closest('.aj').querySelector('.rot-aj').textContent, liga = el.classList.contains('liga');
+      return '<b>' + esc(nome) + '</b>: ' + (liga ? (valAj(el) === 'true' ? 'ligado' : 'desligado') : esc(el.options ? el.options[el.selectedIndex].text : el.value));
+    });
+  }
+  function montarDlg(o) {
+    var c = o.dataset.resp === 'salvar'
+      ? { t: 'Salvar as alterações?', c: lista(mudancasAj()), ok: '<button type="button" class="bt-a pri" data-faz data-salva data-feito="Ajustes salvos.">Salvar</button>' }
+      : D.dialogo(o.dataset.resp, o.dataset.alvo, o.dataset.tipo, o);
+    $('dl-t').textContent = c.t; $('dl-corpo').innerHTML = c.c; $('dl-bts').innerHTML = '<button type="button" class="bt-a" data-fecha>' + (c.ok ? 'Voltar' : 'Fechar') + '</button>' + (c.ok || '');
+  }
+  function conferir(caixa) {
+    var pin = caixa.querySelector('.pin-inp'), env = caixa.querySelector('#dl-env');
+    if (pin) pin.value = pin.value.replace(/\D/g, '').slice(0, 8);
+    var n = env && env.dataset.conta ? caixa.querySelectorAll('.marca-caixa input:checked').length : -1;
+    if (n >= 0) { env.dataset.frase = env.dataset.conta + ' ' + n; caixa.querySelector('label[for=dl-env] b').textContent = env.dataset.frase; }
+    var ok = n !== 0 && (!pin || pin.value.length >= 6) && (!env || env.value.trim().toLowerCase() === env.dataset.frase);
+    caixa.querySelectorAll('[data-pin-ok]').forEach(function (b) { b.disabled = !ok; });
+  }
+
+  /* ── gaveta e diálogo: a pilha, e o Esc fecha só o de cima ── */
+  var pilha = [];
+  function abrir(id, origemEl) {
+    var el = $(id), n = pilha.length, fundo = document.createElement('div');
+    if (id === 'gav') montarGav(origemEl);
+    if (id === 'dlg') montarDlg(origemEl);
+    el.querySelectorAll('.pin-inp').forEach(function (i) { i.value = ''; });
+    el.querySelectorAll('.erro-pin').forEach(function (e) { e.hidden = true; });
+    el.querySelectorAll('[data-pin-ok], [data-precisa]').forEach(function (b) { b.disabled = true; });
+    fundo.className = 'ov-fundo'; fundo.style.zIndex = String(40 + n * 10); el.style.zIndex = String(41 + n * 10);
+    document.body.appendChild(fundo); el.hidden = false; pilha.push({ el: el, fundo: fundo, origem: origemEl }); fundo.addEventListener('click', fechar);
+    var foco = el.querySelector('textarea:not([readonly]), input:not([type="radio"]):not([type="checkbox"]):not([type="file"]), [data-fecha]'); if (foco) foco.focus();
+  }
+  function fechar() { var t = pilha.pop(); if (!t) return; t.el.hidden = true; t.fundo.remove(); if (t.origem && document.body.contains(t.origem)) t.origem.focus(); }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pilha.length) { e.preventDefault(); fechar(); } });
+  var toastEl = document.createElement('div'); toastEl.id = 'toast'; toastEl.setAttribute('role', 'status'); toastEl.hidden = true; document.body.appendChild(toastEl);
+  function toast(t) { toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { toastEl.hidden = true; }, 2800); }
+  /* ── os ajustes: o que mudou, a contagem, os filtros e a barra ── */
+  var ajSit = 'todos', ajTxt = '';
+  function valAj(el) { return el.classList.contains('liga') ? el.getAttribute('aria-checked') : el.value; }
+  function mudouAj(el) { return valAj(el) !== el.dataset.v0; }
+  function desenharAj() {
+    var els = Array.prototype.slice.call(document.querySelectorAll('#v-ajustes [data-aj]'));
+    var n = 0, ligados = 0, desligados = 0;
+    els.forEach(function (el) {
+      var m = mudouAj(el); if (m) n++;
+      el.closest('.aj').classList.toggle('mudou', m);
+      if (el.classList.contains('liga')) { var on = el.getAttribute('aria-checked') === 'true'; if (on) ligados++; else desligados++; el.previousElementSibling.textContent = on ? 'Ligado' : 'Desligado'; }
+    });
+    var vis = 0, grupos = document.querySelectorAll('#v-ajustes .grupo');
+    grupos.forEach(function (g) {
+      var algum = 0;
+      g.querySelectorAll('.aj').forEach(function (row) {
+        var el = row.querySelector('[data-aj]'), txt = row.textContent.toLowerCase(), ok = !ajTxt || txt.indexOf(ajTxt) >= 0;
+        if (ajSit !== 'todos') ok = ok && !!el && (ajSit === 'mudou' ? mudouAj(el) : el.classList.contains('liga') && (el.getAttribute('aria-checked') === 'true') === (ajSit === 'ligados'));
+        row.hidden = !ok; if (ok && el) { algum++; vis++; } else if (ok) algum++;
+      });
+      g.hidden = !algum;
+      var lg = g.querySelectorAll('.liga[data-aj]'), on = Array.prototype.filter.call(lg, function (b) { return b.getAttribute('aria-checked') === 'true'; }).length;
+      var nAj = g.querySelectorAll('[data-aj]').length;
+      g.querySelector('.ajustes-cont').textContent = lg.length ? on + ' de ' + lg.length + (lg.length === 1 ? ' ligado' : ' ligados') : nAj ? plural(nAj, 'ajuste', 'ajustes') : 'só para ler';
+    });
+    $('ajustes-nada').hidden = vis > 0 || (ajSit === 'todos' && !ajTxt);
+    $('ajustes-resumo').textContent = (vis === els.length ? plural(els.length, 'ajuste', 'ajustes') : vis + ' de ' + plural(els.length, 'ajuste', 'ajustes')) + ' em ' + grupos.length + ' grupos' + (n ? ' · ' + plural(n, 'alteração ainda não salva', 'alterações ainda não salvas') : '');
+    $('ajustes-sits').innerHTML = [['todos', 'Todos', els.length], ['ligados', 'Ligados', ligados], ['desligados', 'Desligados', desligados], ['mudou', 'Alterados, sem salvar', n]].map(function (s) { return '<button type="button" data-ajsit="' + s[0] + '" aria-pressed="' + (ajSit === s[0]) + '">' + s[1] + ' <span class="n">' + s[2] + '</span></button>'; }).join('');
+    $('ajustes-barra').hidden = !n || estado['ajustes-quem'] !== 'presidente' || estado.vista !== 'ajustes';
+    $('ajustes-barra-n').textContent = plural(n, 'alteração ainda não salva', 'alterações ainda não salvas');
+  }
+  function voltarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { if (el.classList.contains('liga')) el.setAttribute('aria-checked', el.dataset.v0); else el.value = el.dataset.v0; }); }
+  function salvarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { el.dataset.v0 = valAj(el); }); desenharAj(); }
+  function prepararAj(v) { voltarAj(); if (v === 'com') D.comAlteracoes(); desenharAj(); }
+
+  function aplicar() {
+    document.querySelectorAll('[data-grupo]').forEach(function (b) { b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor)); });
+    document.querySelectorAll('[data-mostra]').forEach(function (el) { el.hidden = !el.getAttribute('data-mostra').trim().split(/\s+/).every(function (c) { var i = c.indexOf(':'); return c.slice(i + 1).split('|').indexOf(estado[c.slice(0, i)]) !== -1; }); });
+    D.telas.forEach(function (f) { f(); });
+    Object.keys(LISTAS).forEach(function (k) { desenhaLista(LISTAS[k]); });
+    desenharAj();
+  }
+  function irPara(vista) { while (pilha.length) fechar(); estado.vista = vista; aplicar(); if (history.replaceState) history.replaceState(null, '', '#' + vista); window.scrollTo(0, 0); }
+  function volta(sel) { var b = document.querySelector(sel); if (b) b.focus(); }
+  document.querySelectorAll('[data-padrao]').forEach(function (b) { estado[b.dataset.grupo] = b.dataset.valor; });
+  var h0 = location.hash.slice(1); if (h0 && document.querySelector('.aba[data-valor="' + h0 + '"]')) estado.vista = h0;
+  document.querySelectorAll('[data-z]').forEach(function (el) { el.innerHTML = D.z[el.dataset.z] == null ? '' : D.z[el.dataset.z]; });
+
+  document.addEventListener('input', function (e) {
+    var c = e.target.closest('.ov-dialogo'); if (c) conferir(c);
+    var l = e.target.dataset.ltxt; if (l) { LISTAS[l].f.txt = e.target.value; desenhaLista(LISTAS[l]); }
+  });
+  document.addEventListener('change', function (e) {
+    var k = e.target.dataset.lfil; if (!k) return;
+    k = k.split(':'); LISTAS[k[0]].f[k[1]] = e.target.value; desenhaLista(LISTAS[k[0]]);
+  });
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target : null; if (!a) return; var x;
+    if ((x = a.closest('[data-pin-ok]')) && !x.disabled) {
+      var caixa = x.closest('.ov-dialogo'), pin = caixa.querySelector('.pin-inp');
+      if (pin && pin.value === '000000') { var er = caixa.querySelector('.erro-pin'); if (er) er.hidden = false; pin.value = ''; x.disabled = true; pin.focus(); return; }
+      toast(x.dataset.feito); while (pilha.length) fechar(); return;
+    }
+    if ((x = a.closest('[data-faz]')) && !x.disabled) { if (x.hasAttribute('data-salva')) salvarAj(); toast(x.dataset.feito); while (pilha.length) fechar(); return; }
+    if ((x = a.closest('[data-ir]'))) { irPara(x.dataset.ir); return; }
+    if ((x = a.closest('[data-lsit]'))) { var k = x.dataset.lsit.split(':'); LISTAS[k[0]].f.sit = k[1]; desenhaLista(LISTAS[k[0]]); volta('[data-lsit="' + x.dataset.lsit + '"]'); return; }
+    if ((x = a.closest('[data-ajsit]'))) { ajSit = x.dataset.ajsit; desenharAj(); volta('[data-ajsit="' + ajSit + '"]'); return; }
+    if ((x = a.closest('button.liga[data-aj]'))) { x.setAttribute('aria-checked', String(x.getAttribute('aria-checked') !== 'true')); desenharAj(); return; }
+    if (a.closest('#ajustes-descartar')) { voltarAj(); desenharAj(); toast('Alterações descartadas.'); return; }
+    if ((x = a.closest('[data-abre]')) && !x.disabled) {
+      if (x.dataset.abre === 'gav' && !$('gav').hidden) { montarGav(x); $('gav').querySelector('[data-fecha]').focus(); return; }
+      abrir(x.dataset.abre, x); conferir($('dlg')); return;
+    }
+    if ((x = a.closest('[data-toast]')) && !x.disabled) toast(x.dataset.toast);
+    if ((x = a.closest('[data-fecha]')) && !x.disabled) fechar();
+    if ((x = a.closest('[data-grupo][data-valor]')) && !x.disabled) {
+      if (x.dataset.grupo === 'vista') { irPara(x.dataset.valor); return; }
+      while (pilha.length) fechar();
+      estado[x.dataset.grupo] = x.dataset.valor;
+      if (x.dataset.grupo === 'quem') Object.keys(LISTAS).forEach(function (l) { limpaLista(LISTAS[l]); });
+      if (x.dataset.grupo === 'ajustes-mud') prepararAj(x.dataset.valor);
+      aplicar();
+    }
+  });
+  $('ajustes-busca').addEventListener('input', function (e) { ajTxt = e.target.value.trim().toLowerCase(); desenharAj(); });
+  document.querySelectorAll('#v-ajustes input[data-aj], #v-ajustes select[data-aj]').forEach(function (el) { el.addEventListener('input', desenharAj); el.addEventListener('change', desenharAj); });
+  aplicar();
+  /* As contas, para conferir de fora. */
+  window.__prototipo = D.contas;
+  window.__prototipo.uteis = uteis; window.__prototipo.maisMeses = maisMeses;
+})();
+</script>
+</body>
+</html>

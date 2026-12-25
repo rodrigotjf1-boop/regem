@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ClienteDmsId, ClienteMcp, ErroMcp, montarChaveIdempotencia } from '../../dms/integracao-dms';
 import { ehServidorLocal } from '../../common/modo';
+import { instanteDoCanal } from '../../common/hora-do-canal';
 import { ligacaoDaLoja } from './ligacao-da-loja';
 import { contandoRecusas } from '../agentes/agentes.contexto';
 import { versaoNoAr } from '../integracao-api/hub.regras';
@@ -17,13 +18,26 @@ import { lerConfigOrzuni, type ConfigOrzuni } from './orzuni.regras';
  */
 export const PERMISSOES_DA_PAUSA: readonly string[] = ['loja.ler', 'loja.escrever'];
 
-/** A pausa que já vale no iFood (a recusa `interrupcao_sobreposta` traz). */
+/**
+ * A pausa que já vale no iFood (a recusa `interrupcao_sobreposta` traz). `inicio` e `fim` são INSTANTES (ISO com Z), lidos por
+ * `instanteDoCanal` (ERR-1939): o texto sem fuso é a hora da loja, nunca a do servidor. Nulo = não deu para ler.
+ */
 export type PausaNoIfood = { id: string; inicio: string | null; fim: string | null; descricao: string | null };
 
-/** O resultado de uma ida ao iFood: feito (com o id da pausa criada), ou a recusa — e se repetir mais tarde pode dar certo. */
+/**
+ * O resultado de uma ida ao iFood: feito (com o id da pausa criada), ou a recusa — e se repetir mais tarde pode dar certo. Na
+ * criação (ERR-1939), `inicio` e `fim` são os que ficaram GRAVADOS no iFood e `confere` diz se é o horário pedido: false = ficou
+ * outro (a loja pode estar aberta); nulo = o Orzuni não leu de volta, ou é a versão de antes, que devolvia o próprio pedido.
+ */
 export type ResultadoNoIfood =
-  | { ok: true; id: string | null }
+  | { ok: true; id: string | null; inicio: string | null; fim: string | null; confere: boolean | null }
   | { ok: false; repetir: boolean; erro: string; sobreposta?: PausaNoIfood };
+
+/** A hora que a porta devolveu, como instante em ISO (com Z); o que não dá para ler é nulo (V37). */
+const instanteIso = (texto: unknown): string | null => instanteDoCanal(texto)?.toISOString() ?? null;
+
+/** A lista de `interrupcoes_listar`; nulo = a resposta não trouxe a lista ("não li", nunca "nenhuma pausa"). */
+const listaDePausas = (v: any): any[] | null => (Array.isArray(v) ? v : Array.isArray(v?.interrupcoes) ? v.interrupcoes : null);
 
 /**
  * A PAUSA DA LOJA NO iFOOD PELO ORZUNI (F5 da pausa por canal): `interrupcao_criar` e `interrupcao_remover` da porta MCP,
@@ -88,7 +102,8 @@ export class OrzuniPausaService {
    * aberta no iFood): `loja_status_ler` (o painel: `status.aberta` é o `available` do iFood) e `interrupcoes_listar` (as pausas
    * com início e fim), juntas, com a ligação da loja lida na hora (V75) e só `loja.ler` no token. Tem gente esperando: uma
    * tentativa e 4 s por chamada (V106; o prazo total fica com quem chama). Nunca rejeita: sem ligação ou sem o painel → null;
-   * as pausas que não vieram → `pausas: null` (a leitura fala só do aberta/fechada).
+   * as pausas que não vieram → `pausas: null` (a leitura fala só do aberta/fechada). O início e o fim de cada pausa saem como
+   * instantes (ERR-1939). A conferência da pausa aplicada (`PausaNosCanaisService.conferirAplicadas`) lê a loja por aqui também.
    */
   async situacaoAgora(tenantId: string, unidadeId: string): Promise<{ painel: unknown; pausas: unknown[] | null } | null> {
     const cfg = lerConfigOrzuni();
@@ -100,7 +115,7 @@ export class OrzuniPausaService {
       const [painel, pausas] = await Promise.all([
         c.chamar('loja_status_ler', {}, { leitura: true }),
         c.chamar('interrupcoes_listar', {}, { leitura: true }).then(
-          (v: any) => (Array.isArray(v) ? v : Array.isArray(v?.interrupcoes) ? v.interrupcoes : null),
+          (v: any) => listaDePausas(v)?.map((p) => (p && typeof p === 'object' ? { ...p, inicio: instanteIso(p.inicio), fim: instanteIso(p.fim) } : p)) ?? null,
           () => null,
         ),
       ]);
@@ -116,6 +131,9 @@ export class OrzuniPausaService {
    * mesma chave com outro pedido (`chave_reutilizada`), e cada tentativa nova começa "agora". A repetição da MESMA chamada
    * (o cliente MCP repete a queda) leva a mesma chave; a criação repetida de verdade cai em `interrupcao_sobreposta` com a
    * pausa que já é nossa (quem chama a reconhece pela descrição).
+   *
+   * O início e o fim vão como INSTANTES (ISO com Z): é o Orzuni que os converte para a hora da loja, a única que o iFood entende
+   * (ERR-1939). Se o iFood recusar o "agora", o Orzuni repete com um minuto à frente: o início gravado pode ficar até ~1 min depois.
    */
   criar(tenantId: string, unidadeId: string, p: { inicio: Date; fim: Date; descricao: string; chave: readonly (string | number)[] }) {
     const inicio = p.inicio.toISOString();
@@ -141,7 +159,7 @@ export class OrzuniPausaService {
     if ('motivo' in lig) return { ok: false, repetir: false, erro: lig.motivo };
     try {
       const v: any = await this.cliente(cfg, lig.segredo).chamar('interrupcoes_listar', {}, { leitura: true });
-      const lista: any[] | null = Array.isArray(v) ? v : Array.isArray(v?.interrupcoes) ? v.interrupcoes : null;
+      const lista = listaDePausas(v);
       if (!lista) {
         this.log.warn(`interrupcoes_listar (loja ${unidadeId}): a resposta veio sem a lista`);
         return { ok: false, repetir: true, erro: 'O Orzuni respondeu sem a lista de pausas — o Regem confere de novo.' };
@@ -150,7 +168,7 @@ export class OrzuniPausaService {
         ok: true,
         pausas: lista
           .filter((i) => i && typeof i === 'object' && i.id != null)
-          .map((i) => ({ id: String(i.id), inicio: i.inicio ?? null, fim: i.fim ?? null, descricao: i.descricao ?? null })),
+          .map((i) => ({ id: String(i.id), inicio: instanteIso(i.inicio), fim: instanteIso(i.fim), descricao: i.descricao ?? null })),
       };
     } catch (e: any) {
       const r = this.recusa('interrupcoes_listar', e);
@@ -174,7 +192,13 @@ export class OrzuniPausaService {
     if ('motivo' in lig) return { ok: false, repetir: false, erro: lig.motivo };
     try {
       const dados: any = await this.cliente(cfg, lig.segredo).chamar(ferramenta, argumentos);
-      return { ok: true, id: dados?.interrupcao_id != null ? String(dados.interrupcao_id) : null };
+      return {
+        ok: true,
+        id: dados?.interrupcao_id != null ? String(dados.interrupcao_id) : null,
+        inicio: instanteIso(dados?.inicio),
+        fim: instanteIso(dados?.fim),
+        confere: typeof dados?.confere === 'boolean' ? dados.confere : null,
+      };
     } catch (e: any) {
       return this.recusa(ferramenta, e);
     }
@@ -191,11 +215,13 @@ export class OrzuniPausaService {
         const codigo = String(d.codigo ?? '');
         if (codigo === 'interrupcao_sobreposta') {
           const i = d.interrupcao && typeof d.interrupcao === 'object' ? d.interrupcao : null;
+          // Sem dizer QUAL pausa já vale lá, não se sabe se ela segura a loja: é incerto, e a rotina tenta de novo (ERR-1939).
+          if (!i?.id) return { ok: false, repetir: true, erro: 'O iFood disse que já há uma pausa nesse horário, mas não mostrou qual — o Regem tenta de novo.' };
           return {
             ok: false,
             repetir: false,
             erro: 'O iFood já tem uma pausa nesse horário.',
-            ...(i?.id ? { sobreposta: { id: String(i.id), inicio: i.inicio ?? null, fim: i.fim ?? null, descricao: i.descricao ?? null } } : {}),
+            sobreposta: { id: String(i.id), inicio: instanteIso(i.inicio), fim: instanteIso(i.fim), descricao: i.descricao ?? null },
           };
         }
         if (codigo === 'interrupcao_duracao_invalida') return { ok: false, repetir: false, erro: 'O iFood pausa de 1 minuto a 7 dias.' };

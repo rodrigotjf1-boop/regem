@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { SituacaoNoCanal } from '../integracoes/food99/situacao-99';
 import { horaNoFuso } from '../../common/data';
+import { instanteDoCanal } from '../../common/hora-do-canal';
 import { voltaEmPalavras } from './situacao-da-loja';
 
 /**
@@ -88,7 +89,8 @@ export function leituraDa99(s: SituacaoNoCanal | null | undefined, agora: boolea
  * O iFood pelas duas leituras do Orzuni: `painel` (o `loja_status_ler`: `{ detalhe, status: { aberta, … } }`) e `pausas` (o
  * `interrupcoes_listar`: `[{ id, descricao, inicio, fim }]`, ou null se a leitura falhou). Sem `status.aberta` booleano: null
  * (fora do contrato — não afirma). Fechada com uma pausa em vigor agora = pausada até o fim dela; a descrição da pausa é da
- * loja e não vai ao cliente.
+ * loja e não vai ao cliente. A hora da pausa se lê por `instanteDoCanal` (ERR-1939): sem fuso é a hora da loja — lida no fuso do
+ * servidor, a pausa das 18:00 começava 3 horas antes e a volta dita ao cliente saía errada.
  */
 export function leituraDoIfood(painel: any, pausas: any, agora: Date): LeituraDoAplicativo | null {
   const st = painel && typeof painel === 'object' ? painel.status : null;
@@ -98,8 +100,8 @@ export function leituraDoIfood(painel: any, pausas: any, agora: Date): LeituraDo
   const t = agora.getTime();
   const lista: any[] = Array.isArray(pausas) ? pausas : [];
   const fim = lista
-    .map((p) => ({ inicio: Date.parse(String(p?.inicio ?? '')), fim: Date.parse(String(p?.fim ?? '')) }))
-    .filter((p) => Number.isFinite(p.inicio) && Number.isFinite(p.fim) && p.inicio <= t && p.fim > t)
+    .map((p) => ({ inicio: instanteDoCanal(p?.inicio)?.getTime() ?? null, fim: instanteDoCanal(p?.fim)?.getTime() ?? null }))
+    .filter((p): p is { inicio: number; fim: number } => p.inicio != null && p.fim != null && p.inicio <= t && p.fim > t)
     .reduce<number | null>((maior, p) => (maior == null || p.fim > maior ? p.fim : maior), null);
   if (fim != null) return { situacao: 'pausada', motivo: null, ate: new Date(fim).toISOString(), agora: true, em };
   return { situacao: 'fechada', motivo: null, ate: null, agora: true, em };
