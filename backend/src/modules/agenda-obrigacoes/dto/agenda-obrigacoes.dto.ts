@@ -27,7 +27,7 @@ import { PERGUNTAS, QUEM_CURTO, type Pergunta, type QuemFazAObrigacao } from '..
 // |                                       |                                      | avisos?                       | só os mudados, cada um com um valor da lista   |
 // | PUT  /contador                        | "O contador"                         | nome, quem?                   | 2 a 80; até 60 (vazio = tirar)                 |
 // |                                       |                                      | whatsapp, email?              | com DDD; e-mail (vazio = tirar)                |
-// |                                       |                                      | pin?                          | só quando o telefone ou o e-mail muda          |
+// |                                       |                                      | pin?                          | na 1ª confirmação e se o telefone ou o e-mail muda |
 // |                                       |                                      | versao                        | a da leitura                                   |
 // | PUT  /perguntas                       | as perguntas de uma vez só           | lugar, pergunta               | os que vieram na leitura                       |
 // |                                       |                                      | resposta                      | "sim" ou "nao"; no regime, o código dele       |

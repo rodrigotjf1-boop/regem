@@ -109,7 +109,6 @@ export const doMes = (L: readonly Obrigacao[], mes: string): Obrigacao[] =>
   L.filter((o) => mesDoDia(o.daRegra.vence) === mes).sort((a, b) => (a.daRegra.vence < b.daRegra.vence ? -1 : a.daRegra.vence > b.daRegra.vence ? 1 : a.id < b.id ? -1 : 1));
 export const semResposta = (L: readonly Obrigacao[]): Obrigacao[] => L.filter((o) => !o.linha?.disse);
 
-
 /** "conferido em 10/12/2026", "espera a resposta desde 01/01/2027", "faltam 3 respostas". `dia`: o do calendário da empresa. */
 export function comoEstaOMes(m: Pick<MesGravado, 'mandada' | 'conferida'>, n: { total: number; faltam: number }, dia: (em: string) => string): string {
   if (!n.total) return 'nada vence nele';

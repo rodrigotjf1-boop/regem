@@ -585,7 +585,8 @@ jest.setTimeout(60_000);
       expect(semPin.ajustes.contador).toMatchObject({ quem: 'Bia', contato: 'confirmado' });
       expect([await erros(), await m.eventos(n.t)]).toEqual([1, ['contador_mudou', 'ajustes_mudaram']]);
       expect(semPin.ajustes.oQueAconteceu.map((x: any) => x.texto.replace(/^[\d/]+: /, ''))).toEqual(['o contato do contador foi confirmado com o PIN (Paulo).', 'os dados do contador foram acertados (você).']);
-      expect(JSON.stringify(m.auditados.filter((a) => a.tenantId === n.t))).not.toMatch(/9111|escritorio/i);
+      // Os oito algarismos, em qualquer das formas do telefone: quatro cairiam por sorte num id.
+      expect(JSON.stringify(m.auditados.filter((a) => a.tenantId === n.t))).not.toMatch(/1111-?1111|escritorio/i);
     });
 
     it('o contato trocado fora da agenda aparece com o de antes; voltar ao confirmado não pede PIN, ficar com o novo pede', async () => {
