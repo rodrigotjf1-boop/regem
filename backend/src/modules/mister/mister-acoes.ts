@@ -25,6 +25,7 @@ import { conferirCampanha, type ParametrosDaCampanha } from './mister-acoes-camp
 import { conferirFiscal, ehAcaoFiscal, PRAZO_DA_MENSAGEM_MIN, SIGA_DO_CONTADOR, type ParametrosFiscais } from './mister-acoes-fiscal';
 import { conferirPapel, ehAcaoDoPapel, type ParametrosDoPapel } from './mister-acoes-vencimentos';
 import { conferirNota, ehAcaoDaNota, type ParametrosDaNota } from './mister-acoes-notas-compra';
+import { conferirConciliacao, ehAcaoDaConciliacao, type ParametrosDaConciliacao } from './mister-acoes-recebiveis';
 import { pareceDadoPessoalNaImagem } from './mister-imagem-numeros';
 import { NOMES_DOS_DIAS, ehHoraDoDia, horasDaJanela, lerDiaDaSemana, textoDaJanela, type JanelaDoDia } from '../../common/horarios-da-loja';
 
@@ -110,6 +111,9 @@ export const ACOES_DO_MISTER = [
   // Notas de compra pela SEFAZ, fase N3 (23/12): responder à SEFAZ — só o presidente, com o PIN de aprovação (NS-3, NS-4, NS-8).
   'confirmar_notas',
   'nao_conheco_nota',
+  // Conciliação (CN5): aceitar a diferença de um recebível e fechar o mês. Só o presidente, com o PIN de aprovação.
+  'aceitar_diferenca',
+  'fechar_conciliacao',
 ] as const;
 export type AcaoDoMister = (typeof ACOES_DO_MISTER)[number];
 export const ehAcaoDoMister = (p: unknown): p is AcaoDoMister => (ACOES_DO_MISTER as readonly string[]).includes(String(p));
@@ -125,7 +129,7 @@ export interface DefinicaoDaAcao {
   /** O tamanho do risco (decisão do plano): o botão de quem pediu, ou o PIN pelo link para preço, horário e dinheiro. */
   nivel: 'botao' | 'pin';
   /** A permissão do perfil — a MESMA da rota da tela. O presidente pode tudo. */
-  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos' | 'notas_compra' | 'conferencia_fiscal';
+  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos' | 'notas_compra' | 'conferencia_fiscal' | 'conciliacao';
   /** Por quanto tempo a pergunta vale. */
   prazoMin: number;
   /** O nome curto, para a auditoria e o histórico das propostas. */
@@ -222,6 +226,8 @@ export const ACOES: Record<AcaoDoMister, DefinicaoDaAcao> = {
   // aprovação pela página do link — o serviço da tela confere de novo a proposta autorizada e a versão de cada nota.
   confirmar_notas: { id: 'confirmar_notas', nivel: 'pin', permissao: 'notas_compra', prazoMin: 15, nome: 'confirmar notas de compra na SEFAZ' },
   nao_conheco_nota: { id: 'nao_conheco_nota', nivel: 'pin', permissao: 'notas_compra', prazoMin: 15, nome: 'dizer à SEFAZ que a loja não conhece uma compra' },
+  aceitar_diferenca: { id: 'aceitar_diferenca', nivel: 'pin', permissao: 'conciliacao', prazoMin: 15, nome: 'aceitar uma diferença da conciliação' },
+  fechar_conciliacao: { id: 'fechar_conciliacao', nivel: 'pin', permissao: 'conciliacao', prazoMin: 15, nome: 'fechar o mês da conciliação' },
 };
 
 /** As ações de PIN: o link vai a quem pediu (o presidente ou o gerente com a permissão), e o PIN é o dessa pessoa. */
@@ -749,7 +755,8 @@ export type ParametrosDaAcao =
   | ParametrosDaValidade
   | ParametrosDaPrevisao
   | ParametrosDoPapel
-  | ParametrosDaNota;
+  | ParametrosDaNota
+  | ParametrosDaConciliacao;
 
 const TEMPOS_TEXTO = `cardápio digital e iFood: ${TEMPOS_DO_CARDAPIO.join(', ')} min ou "até HH:MM"; 99: ${TEMPOS_DA_99.join(', ')} min ou até o fim do dia`;
 
@@ -772,6 +779,7 @@ export function conferirAcao(acao: unknown, en: Record<string, unknown>, agora: 
   if (acao === 'mudar_previsao') return conferirPrevisao(en, dataNoFuso(agora));
   if (ehAcaoDoPapel(acao)) return conferirPapel(acao, en);
   if (ehAcaoDaNota(acao)) return conferirNota(acao, en);
+  if (ehAcaoDaConciliacao(acao)) return conferirConciliacao(acao, en);
   if (acao === 'criar_categoria' || acao === 'criar_produto' || acao === 'promocao_do_produto') return conferirCardapio(acao, en);
   if (acao === 'pausar_campanha' || acao === 'repetir_campanha') return conferirCampanha(acao, en);
   if (acao === 'pausar_canal' || acao === 'reabrir_canal') {

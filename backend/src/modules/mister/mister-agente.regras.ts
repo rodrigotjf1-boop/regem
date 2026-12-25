@@ -4,11 +4,14 @@ import { codigoDoCanal } from '../../common/via-do-pedido';
 import { CHAVES_DE_TIPO } from '../banco-repasses/banco-repasses.regras';
 import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
 import { diasParaVencer } from '../fiscal/certificado';
+import { conciliacaoDisponivel } from '../conciliacao/conciliacao.regras';
 import { conferenciaFiscalDisponivel } from '../fiscal-conferencia/fiscal-conferencia.comum';
 import { ASSUNTOS_AO_CONTADOR, LETRAS_AO_CONTADOR } from '../fiscal-conferencia/fiscal-conferencia.telas';
 import { ASSUNTOS_DO_LINK } from './link-de-conferencia';
 import { fontesParaAIa } from './mister-regra';
 import { ACOES_DO_FISCAL } from './mister-acoes-fiscal';
+import { ACOES_DA_CONCILIACAO } from './mister-acoes-recebiveis';
+import { CAMPOS_DA_CONCILIACAO, definicaoDoBanco, REGRA_DA_CONCILIACAO } from './mister-recebiveis-ferramentas';
 import { primeiroNome } from './mister.regras';
 import { AREAS } from './mister-areas';
 import { ACOES_DOS_MEUS_AVISOS, O_QUE_CALAR } from './mister-meus-avisos';
@@ -149,7 +152,7 @@ ${REGRA_DO_LEITOR}- As notas de compra pela SEFAZ (Estoque › Notas de compra),
 - Ajustar o ponto é PROPOR com o PIN, sempre com o motivo: incluir a marcação esquecida (incluir_marcacao com pessoaDoPonto, tipoDaMarcacao, diaDaMarcacao — padrão hoje — e horaDaMarcacao) ou desconsiderar a marcação errada (desconsiderar_marcacao com pessoaDoPonto, diaDaMarcacao e horaDaMarcacao como está no ponto). Nada se apaga (Portaria 671): a inclusão entra como marcação de ajuste e a desconsiderada continua no registro. Abono e atestado ficam na tela (Pessoas › Gerenciamento de ponto).
 - Pagar o acerto de um entregador é PROPOR com o PIN (pagar_entregador com entregadorDoAcerto = o nome): o valor é o do cálculo da tela, nunca um valor dito na conversa; consulte acerto_dos_entregadores antes quando a pessoa perguntar quanto é. Sai como sangria do caixa de entregas, que precisa estar aberto.
 - Lançar uma contagem do estoque é PROPOR com o botão: contar_estoque com contados (cada um com insumo, quantidade e, se a pessoa disser, medida) e listaDeContagem quando houver mais de uma lista em Estoque › Contagem. Só os insumos ditos são contados e ajustados; diga isso. Insumo fora da lista não entra: a lista se muda pela tela.
-- Classificar um lançamento do extrato (Financeiro › Banco e repasses, só o presidente) também é PROPOR com o PIN: classificar_banco com diaDoLancamento (AAAA-MM-DD), valorDoLancamento (em reais, como no extrato), tipoDoLancamento (um da lista) e, se a pessoa pedir, lembrarNosProximos; com dois lançamentos iguais no dia, peça um pedaço da descrição (trechoDoLancamento). Nenhum dinheiro se move.
+${REGRA_DA_CONCILIACAO}- Classificar um lançamento do extrato (Financeiro › Banco e repasses, só o presidente) também é PROPOR com o PIN: classificar_banco com diaDoLancamento (AAAA-MM-DD), valorDoLancamento (em reais, como no extrato), tipoDoLancamento (um da lista) e, se a pessoa pedir, lembrarNosProximos; com dois lançamentos iguais no dia, peça um pedaço da descrição (trechoDoLancamento). Nenhum dinheiro se move.
 - Mudar o preço de um produto também é só PROPOR, e pede o PIN: chame propor_acao com mudar_preco, produto, canais e precoNovo (o preço FINAL em reais). O Regem tem dois preços: balcao (o preço no balcão: PDV, comanda e mesa, QR da mesa e totem) e cardapio (o preço no cardápio digital: o cardápio online, o atendente do WhatsApp e a entrega lançada à mão); os outros canais são ifood e 99. "No Regem" sem dizer qual vai como regem: com o cardápio digital em branco, muda o balcão e o cardápio segue junto; com preço próprio no cardápio, o Regem devolve a pergunta — pergunte se é o do balcão, o do cardápio digital ou os dois, e proponha de novo com balcao, cardapio ou os dois. Um preço diferente em cada canal ("30 no balcão e 35 no cardápio digital") vai numa proposta SÓ, com precos (um canal e o precoNovo de cada), no lugar de canais e precoNovo: nunca duas propostas do mesmo produto, porque a segunda troca a primeira. Sem o canal ou o preço final, pergunte; se a pessoa disser "aumenta 10%" ou "2 reais a mais", pergunte o preço final, sem fazer a conta. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN. Nunca peça o PIN na conversa.
 - Mudar o horário da SEMANA da loja também é só PROPOR, e pede o PIN: chame propor_acao com mudar_horario, dias (os dias da semana) e abre e fecha em "HH:MM", ou fechado: true. Sem o dia ou a hora, pergunte. Se a pessoa falar de um dia só ("hoje", "amanhã", "neste domingo"), pergunte se é o horário de toda semana; para fechar só hoje ou por um tempo, é a pausa do canal, não o horário. Se a resposta disser que a loja tem horário separado, pergunte se é o de entrega ou o de retirada e passe em horarioDe. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN.
 - Marcar uma conta a pagar como paga também é só PROPOR, e pede o PIN: chame propor_acao com pagar_conta, conta (a descrição ou o fornecedor, como a pessoa disse) e formaDePagamento (dinheiro, pix, cartao ou transferencia; se faltar, pergunte). Se a pessoa disser, passe pagoEm (AAAA-MM-DD, nunca no futuro) e valorPago. Se a resposta listar mais de uma conta, pergunte qual e passe venceEm (DD/MM). Você NÃO paga nada: o Regem só registra a baixa e a saída do caixa, então nunca diga que pagou, transferiu ou fez Pix. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN.
@@ -500,6 +503,8 @@ export type NomeDaFerramenta =
   | 'vencimentos_e_versoes'
   // Fiscal do restaurante, fase FR4 (só com `FISCAL_CONFERENCIA=1`): a conferência dos códigos, pela mesma função da tela.
   | 'conferencia_fiscal'
+  // Conciliação, fase CN5 (só com `CONCILIACAO=1`): o que devia cair, o que caiu e o que falta, pelos serviços da tela.
+  | 'conciliacao_do_banco'
   | 'como_usar_o_regem'
   | 'conversas_anteriores'
   | 'anotar_o_que_falta'
@@ -849,15 +854,20 @@ const CAMPOS_DA_ACAO = {
  * Fiscal do restaurante, fase FR4: as três ações da conferência e os campos delas, só no pedido solto. No plano não entram: cada uma tem
  * o PIN ou os botões dela.
  */
-const CAMPOS_COM_O_FISCAL = {
-  ...CAMPOS_DA_ACAO,
-  acao: { ...CAMPOS_DA_ACAO.acao, enum: [...CAMPOS_DA_ACAO.acao.enum, ...ACOES_DO_FISCAL] },
+const CAMPOS_DO_FISCAL = {
   produtoFiscal: { type: 'string', description: 'Para corrigir_fiscal: o nome ou o código do produto, um só. Para mandar_ao_contador com o assunto lista, só quando for um produto; vazio = todos os que ainda não foram.' },
   codigosFiscais: { type: 'array', items: { type: 'string' }, description: 'Para corrigir_fiscal: SÓ os códigos que a PESSOA ditou ou escolheu entre as sugestões ("5405", "2106.90.90"); vazio = os que a conferência propõe.' },
   quantosConfirmados: { type: 'integer', description: 'Para corrigir_confirmados: o número que a pessoa escreveu em "enviar N".' },
   assuntoAoContador: { type: 'string', enum: [...ASSUNTOS_AO_CONTADOR], description: 'Para mandar_ao_contador: lista (os códigos para ele conferir), bebida (a bebida em janeiro), conta (por dentro e por fora do Simples) ou lembrete (a lista que ele ainda não respondeu).' },
   textoAoContador: { type: 'string', description: `Para mandar_ao_contador: SÓ o texto que a pessoa ditou no lugar da mensagem pronta, até ${LETRAS_AO_CONTADOR} letras, sem link; vazio = a mensagem pronta.` },
 };
+/** `propor_acao` com as ações que têm chave própria: as do fiscal e as da conciliação. Sem nenhuma, é letra por letra a de antes delas. */
+const camposDaAcao = (com: { fiscal: boolean; conciliacao: boolean }) => ({
+  ...CAMPOS_DA_ACAO,
+  acao: { ...CAMPOS_DA_ACAO.acao, enum: [...CAMPOS_DA_ACAO.acao.enum, ...(com.fiscal ? ACOES_DO_FISCAL : []), ...(com.conciliacao ? ACOES_DA_CONCILIACAO : [])] },
+  ...(com.fiscal ? CAMPOS_DO_FISCAL : {}),
+  ...(com.conciliacao ? CAMPOS_DA_CONCILIACAO : {}),
+});
 // O que a pessoa informa tem botão próprio ("Guardar" e "Corrigir"): fica fora do plano, como a imagem. O papel da foto também.
 const {
   loja: _lojaDoPlano,
@@ -1233,6 +1243,7 @@ export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; i
       additionalProperties: false,
     },
   },
+  definicaoDoBanco(LOJA),
   {
     name: 'como_usar_o_regem',
     description:
@@ -1778,7 +1789,7 @@ export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; i
       'Não é consulta: PROPÕE uma ação no Regem (versão 6) que só acontece quando a pessoa toca em "Autorizar", pelo mesmo caminho da tela. informar_saldo, informar_folha e informar_custo_campanha (só o presidente; botões "Guardar" e "Corrigir"): valorInformado, com dataDoSaldo no saldo que não é de hoje e campanha (o cupom) no custo; use só com o valor que a pessoa disse. mudar_preco (vai com o link que pede o PIN, sem botões): produto, canais (balcao = o preço no balcão; cardapio = o preço no cardápio digital; regem = "no Regem" sem dizer qual, que o Regem resolve ou devolve para você perguntar; ifood; 99) e precoNovo, o preço final em reais — ou precos, um par canal e precoNovo, quando cada canal tem um preço (numa proposta só). mudar_horario (também pelo link com PIN): dias da semana e abre e fecha "HH:MM", ou fechado: true; horarioDe só se a loja tiver horário separado. pagar_conta (também pelo link com PIN; só registra a baixa, não paga no banco): conta, formaDePagamento e, se dito, pagoEm, valorPago e venceEm. movimentar_estoque: item, tipo (entrada ou saida com quantidade; ajuste com saldoContado) e medidaDita. criar_imagem (botões "Gerar" e "Mudar"): pedidoDaImagem completo e proporcao; número da loja só se consultado nesta pergunta (ou dito pela pessoa), escrito como deve aparecer; nunca dado de cliente. pausar_canal: canais (cardapio, ifood, 99), motivo e o tempo — minutos (cardápio e iFood: 15, 30 ou 60; 99: 10, 20 ou 30) ou ate "HH:MM" (cardápio e iFood) ou fimDoDia (99). reabrir_canal: canais. aceitar_pedido, pedido_pronto e despachar_pedido: numero do pedido como a pessoa disse. concluir_tarefa: tarefa (o título de uma tarefa de HOJE) e estado (feita, parcial ou nao_feita — esta pede a justificativa). pausar_produto e reativar_produto: produto (o nome no cardápio) e, se a pessoa disser, canais (regem = balcão e cardápio digital, ifood, 99); sem canal, todos em que o produto está. criar_tarefa: titulo, funcao (quem faz, como no cadastro das funções — obrigatória), e, se a pessoa disser, horario "HH:MM" e responsavel (o nome). Devolve o "oQueVouFazer"; os botões vão junto da sua resposta.',
     input_schema: {
       type: 'object',
-      properties: CAMPOS_COM_O_FISCAL,
+      properties: camposDaAcao({ fiscal: true, conciliacao: true }),
       required: ['acao'],
       additionalProperties: false,
     },
@@ -1828,19 +1839,26 @@ export const linksNoMister = (): boolean => process.env.MISTER_LINKS === '1';
 export const telasNoMister = (): boolean => process.env.MISTER_LER_TELAS === '1';
 /** PC11b: o marketing do Liame (a consulta e o bloco no resumo da semana) nasce desligado: entra com `MISTER_MARKETING=1`, depois da avaliação. */
 export const marketingNoMister = (): boolean => process.env.MISTER_MARKETING === '1';
-/** `propor_acao` sem as ações da conferência fiscal: é a de antes da FR4, e a que vai enquanto a conferência está desligada. */
-const SEM_AS_ACOES_DO_FISCAL = FERRAMENTAS.map((f) => (f.name === 'propor_acao' ? { ...f, input_schema: { ...f.input_schema, properties: CAMPOS_DA_ACAO } } : f));
-/** As instruções numa conversa de verdade: a regra da conferência fiscal e a do leitor de papéis, cada uma só com a sua chave. A avaliação recebe todas. */
-export const instrucoesDaConversa = (texto: string = INSTRUCOES_DO_MISTER): string => {
-  const comAsDuas = conferenciaFiscalDisponivel() ? texto : texto.replace(REGRA_DO_FISCAL, () => '');
-  return leitorLigado() ? comAsDuas : comAsDuas.replace(REGRA_DO_LEITOR, () => '');
-};
+/** As regras que só valem com a chave da frente delas ligada nesta instalação. */
+const REGRAS_COM_CHAVE: readonly { regra: string; ligada: () => boolean }[] = [
+  { regra: REGRA_DO_FISCAL, ligada: () => conferenciaFiscalDisponivel() },
+  { regra: REGRA_DO_LEITOR, ligada: () => leitorLigado() },
+  { regra: REGRA_DA_CONCILIACAO, ligada: () => conciliacaoDisponivel() },
+];
+/** As instruções numa conversa de verdade: a regra que tem chave só vai com ela ligada. A avaliação recebe todas. */
+export const instrucoesDaConversa = (texto: string = INSTRUCOES_DO_MISTER): string =>
+  REGRAS_COM_CHAVE.reduce((t, { regra, ligada }) => (ligada() ? t : t.replace(regra, () => '')), texto);
 /** O que o modelo recebe numa conversa de verdade; a avaliação recebe todas, para medir antes de ligar. */
 export const ferramentasDaConversa = (): typeof FERRAMENTAS => {
   const comFiscal = conferenciaFiscalDisponivel();
-  const todas = comFiscal ? FERRAMENTAS : SEM_AS_ACOES_DO_FISCAL;
+  const comConciliacao = conciliacaoDisponivel();
+  const todas =
+    comFiscal && comConciliacao
+      ? FERRAMENTAS
+      : FERRAMENTAS.map((f) => (f.name === 'propor_acao' ? { ...f, input_schema: { ...f.input_schema, properties: camposDaAcao({ fiscal: comFiscal, conciliacao: comConciliacao }) } } : f));
   const fora = [
     ...(comFiscal ? [] : ['conferencia_fiscal']),
+    ...(comConciliacao ? [] : ['conciliacao_do_banco']),
     ...(noticiasNoMister() ? [] : ['noticias_do_ramo']),
     ...(marketingNoMister() ? [] : ['marketing_da_loja']),
     ...(linksNoMister() ? [] : [FERRAMENTA_DE_ABRIR]),

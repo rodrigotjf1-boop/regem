@@ -24808,7 +24808,14 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -38717,6 +38724,393 @@
         },
         "tags": [
           "RelatoDaTela"
+        ]
+      }
+    },
+    "/api/v1/conciliacao": {
+      "get": {
+        "operationId": "ConciliacaoController_mes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Conciliacao"
+        ]
+      }
+    },
+    "/api/v1/conciliacao/disponivel": {
+      "get": {
+        "operationId": "ConciliacaoController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Conciliacao"
+        ]
+      }
+    },
+    "/api/v1/conciliacao/pin": {
+      "get": {
+        "operationId": "ConciliacaoController_pin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Conciliacao"
+        ]
+      }
+    },
+    "/api/v1/conciliacao/recebivel": {
+      "get": {
+        "operationId": "ConciliacaoController_recebivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Conciliacao"
+        ]
+      }
+    },
+    "/api/v1/conciliacao/meses": {
+      "get": {
+        "operationId": "ConciliacaoController_meses",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Conciliacao"
+        ]
+      }
+    },
+    "/api/v1/conciliacao/pix": {
+      "get": {
+        "operationId": "ConciliacaoController_pix",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Conciliacao"
+        ]
+      }
+    },
+    "/api/v1/conciliacao/taxas": {
+      "get": {
+        "operationId": "ConciliacaoController_taxas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Conciliacao"
+        ]
+      },
+      "post": {
+        "operationId": "ConciliacaoController_salvarTaxa",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Conciliacao"
+        ]
+      }
+    },
+    "/api/v1/conciliacao/taxas/{id}/contrato": {
+      "get": {
+        "operationId": "ConciliacaoController_contrato",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Conciliacao"
+        ]
+      }
+    },
+    "/api/v1/conciliacao/ajustes": {
+      "get": {
+        "operationId": "ConciliacaoController_ajustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Conciliacao"
+        ]
+      },
+      "put": {
+        "operationId": "ConciliacaoController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Conciliacao"
+        ]
+      }
+    },
+    "/api/v1/conciliacao/aceitar": {
+      "post": {
+        "operationId": "ConciliacaoController_aceitar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Conciliacao"
+        ]
+      }
+    },
+    "/api/v1/conciliacao/reconhecer": {
+      "post": {
+        "operationId": "ConciliacaoController_reconhecer",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Conciliacao"
+        ]
+      }
+    },
+    "/api/v1/conciliacao/casar": {
+      "post": {
+        "operationId": "ConciliacaoController_casar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Conciliacao"
+        ]
+      }
+    },
+    "/api/v1/conciliacao/desfazer": {
+      "post": {
+        "operationId": "ConciliacaoController_desfazer",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Conciliacao"
+        ]
+      }
+    },
+    "/api/v1/conciliacao/meses/{mes}/fechar": {
+      "post": {
+        "operationId": "ConciliacaoController_fechar",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Conciliacao"
+        ]
+      }
+    },
+    "/api/v1/conciliacao/meses/{mes}/reabrir": {
+      "post": {
+        "operationId": "ConciliacaoController_reabrir",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Conciliacao"
+        ]
+      }
+    },
+    "/api/v1/conciliacao/anotar": {
+      "post": {
+        "operationId": "ConciliacaoController_anotar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Conciliacao"
+        ]
+      }
+    },
+    "/api/v1/conciliacao/golpe": {
+      "post": {
+        "operationId": "ConciliacaoController_golpe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Conciliacao"
+        ]
+      }
+    },
+    "/api/v1/conciliacao/golpe/desfazer": {
+      "post": {
+        "operationId": "ConciliacaoController_desmarcarGolpe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Conciliacao"
         ]
       }
     }

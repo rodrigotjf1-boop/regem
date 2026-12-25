@@ -125,6 +125,7 @@ import { AvaliacaoPedidoModule } from './modules/avaliacao-pedido/avaliacao-pedi
 import { AtendenteModule } from './modules/atendente/atendente.module';
 import { TempoEstimadoModule } from './modules/tempo-estimado/tempo-estimado.module';
 import { RelatoDaTelaModule } from './modules/relato-da-tela/relato-da-tela.module';
+import { ConciliacaoModule } from './modules/conciliacao/conciliacao.module';
 import { AuthModule } from './auth/auth.module';
 
 // Split de build (Fase 1.4): no EDGE_MODE, os módulos CLOUD_ONLY não são
@@ -203,6 +204,8 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       TempoEstimadoModule,
       // Os relatos da política de segurança da tela (A33, mig 587): o navegador manda sozinho; só a contagem. Tabela só da nuvem.
       RelatoDaTelaModule,
+      // Financeiro › Banco e repasses › Conciliação (fase CN1, mig 619): a venda, a taxa e o banco, só do presidente — tabelas só da nuvem.
+      ConciliacaoModule,
     ];
 
 @Module({
