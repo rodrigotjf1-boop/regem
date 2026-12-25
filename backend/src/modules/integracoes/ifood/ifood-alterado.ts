@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
+import { conversaDoPedido } from '../../ponte-chat/casos-do-chat';
 import { formaDoEvento } from './ifood-eventos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -135,13 +136,17 @@ const NA_LOJA = ['novo', 'confirmado', 'pronto'];
 export async function pedidoDoIfood(db: any, tenantId: string, pedidoExterno: string) {
   return ((
     await db.execute(sql`
-      select id, unidade_id, numero, cliente_nome, status, raw from pedido_externo
+      select id, external_id, unidade_id, numero, cliente_nome, status, raw from pedido_externo
        where tenant_id = ${tenantId} and canal = 'ifood' and external_id = ${pedidoExterno}
        order by criado_em
        limit 1`)
   ).rows ?? [])[0];
 }
 
+/**
+ * Abre o "Mudança no pedido" (canal 'ifood') uma vez só por `externoId`, com a conversa do pedido junto (`detalhe.chat`): quem pega o
+ * caso responde ao cliente por ele, e o robô do chat se cala até resolver (`estaComAConversaSql`).
+ */
 export async function abrirCaso(
   db: any,
   emitir: Emitir,
@@ -149,12 +154,13 @@ export async function abrirCaso(
   ped: any,
   o: { mensagem: string; prioridade: string; externoId: string; detalhe: Record<string, unknown> },
 ): Promise<{ aberto: boolean; id: string | null }> {
+  const detalhe = { ...o.detalhe, chat: conversaDoPedido(String(ped.external_id)) };
   const r: any = await db.execute(sql`
     insert into atendimento_chamado (tenant_id, unidade_id, tipo, canal, cliente, pedido_id, pedido_numero, mensagem,
                                      prioridade, externo_id, detalhe, status)
     values (${ig.tenantId}, ${ped.unidade_id ?? ig.unidadeId ?? null}, 'mudanca', 'ifood', ${ped.cliente_nome ?? null},
             ${ped.id}, ${ped.numero != null ? String(ped.numero) : null}, ${o.mensagem},
-            ${o.prioridade}, ${o.externoId}, ${JSON.stringify(o.detalhe)}::jsonb, 'aberto')
+            ${o.prioridade}, ${o.externoId}, ${JSON.stringify(detalhe)}::jsonb, 'aberto')
     on conflict (tenant_id, canal, externo_id) where externo_id is not null do nothing
     returning *`);
   const row = (r.rows ?? r)[0];

@@ -1316,7 +1316,9 @@ descrever('API de integração — vendas (GET /pedidos e /clientes/anonimizados
     });
 
     it('nunca sai cliente, telefone, rua, número ou CEP — nem o nome do bairro de "outros"', async () => {
-      const texto = await (await bairros(tP)).text();
+      // O id da loja é sorteado e às vezes traz "4321" (o 3º grupo de um uuid sempre começa por 4): sai do texto antes (ERR-590).
+      const texto = (await (await bairros(tP)).text()).replace(P.lojas[0], '<loja>');
+      expect(texto).toContain('"loja_id":"<loja>"');
       for (const proibido of ['Rua Que Nunca Sai', '4321', '21099000', 'Olaria', 'Vila da Penha', 'telefone', 'cliente', 'rua', 'cep']) {
         expect(texto).not.toContain(proibido);
       }
