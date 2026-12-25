@@ -239,9 +239,13 @@ export class LeitorService {
   async mudarAjustes(user: AuthUser, dtoCru: any) {
     this.exigirLigado();
     this.soPresidente(user, 'A tela de ajustes da leitura');
-    const mudou = lerMudancaDosAjustes(dtoCru);
-    if (Object.keys(mudou).length) {
-      await gravarAjustes(this.db, user, mudou);
+    const pedido = lerMudancaDosAjustes(dtoCru);
+    if (Object.keys(pedido).length) {
+      const antes: Record<string, unknown> = { ...(await ajustesDoLeitor(this.db, user.tenantId)) };
+      await gravarAjustes(this.db, user, pedido);
+      // Na auditoria, só o que mudou de verdade: salvar o mesmo valor não é mudança.
+      const mudou = Object.fromEntries(Object.entries(pedido).filter(([campo, valor]) => antes[campo] !== valor));
+      if (!Object.keys(mudou).length) return this.ajustes(user);
       await this.auditoria.registrar({
         tenantId: user.tenantId,
         unidadeId: null,
