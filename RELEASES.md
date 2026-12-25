@@ -22,6 +22,15 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **O pedido que o prêmio da fidelidade cobriu sai sem custo e sem forma de pagamento, e o desconto leva o nome do plano (25/12; sem
+  migration; ERR-1998 a ERR-2002) — depois do `.exe` 1.30.23; na nuvem com o deploy do merge.** Pedido do dono. **Na nuvem, na hora:** o
+  cardápio e o atendente ("Desconto plano fidelidade", "Nada a pagar", e a pergunta "como você quer pagar?" quando o cliente põe algo à
+  parte num pedido de graça) e a retirada que a Anota AI diz finalizada. **Só com o `.zip`,
+  no servidor da loja, onde o balcão trabalha:** a Retirada que entrega o pedido de R$ 0,00 com um toque, sem forma e sem caixa aberto
+  (até lá ela segue "cobrando" R$ 0,00); o "Sem custo" no Painel, no "Quem leva?", no KDS e no relatório; a entrega de graça que finaliza
+  sozinha em 30 minutos e sai do saldo do caixa; o pedido de graça reaberto, que volta a aceitar (e a cobrar) um item; o nome do desconto
+  e "NADA A COBRAR" na via; e o "Finalizar" de vários que diz quantos finalizou e o motivo de cada um que ficou. A forma de pagamento
+  certa na nota fiscal vale nos dois lados. Sem `.exe` e sem APK.
 - **A marcação que a gestão lança segue a régua do ajuste do ponto (25/12; ERR-1987) — depois do `.exe` 1.30.23; vale na nuvem com
   o deploy do merge.** Em "Incluir marcação" (Pessoas › Gerenciamento de ponto), a pessoa é a da loja em uso ou quem trabalhou nela
   naquele dia, e a loja informada é da empresa; quem bate o ponto por outra pessoa segue podendo ser de outra filial. Sem migration.

@@ -391,7 +391,8 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
       <button type="button" data-grupo="onde" data-valor="kds">KDS de despacho</button></div>
     <div class="ctl" data-mostra="onde:um"><span>O pedido:</span>
       <button type="button" data-grupo="ped" data-valor="receber">a receber na porta</button>
-      <button type="button" data-grupo="ped" data-valor="pago">pago online</button></div>
+      <button type="button" data-grupo="ped" data-valor="pago">pago online</button>
+      <button type="button" data-grupo="ped" data-valor="graca">sem custo</button></div>
   </div>
 
   <div class="lado-a-lado">
@@ -401,11 +402,12 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
         <h3 id="d-um-t">Despachar #284 · quem leva?</h3>
         <p data-mostra="ped:receber">A receber na porta: <b class="nw">R$ 55,00</b> em dinheiro · troco para <span class="nw">R$ 100,00</span> · <b>levar troco: <span class="nw">R$ 45,00</span></b></p>
         <p data-mostra="ped:pago">Pago online: nada a receber na porta.</p>
+        <p data-mostra="ped:graca">Sem custo: nada a receber na porta.</p>
         <ul class="escolhas">
           <li><button type="button" class="escolha" aria-pressed="false"><b>🛵 Carlos</b><small>na loja</small></button></li>
           <li><button type="button" class="escolha" aria-pressed="false"><b>🛵 Jonas</b><small>em rota com 2 pedidos (saiu 18:30)</small></button></li>
           <li><button type="button" class="escolha" aria-pressed="false"><b>🛵 Rafa</b><small>na loja</small></button></li>
-          <li data-mostra="ped:pago"><button type="button" class="escolha" aria-pressed="false"><b>Sem entregador (de fora)</b><small>não entra no acerto de ninguém</small></button></li>
+          <li data-mostra="ped:pago|graca"><button type="button" class="escolha" aria-pressed="false"><b>Sem entregador (de fora)</b><small>não entra no acerto de ninguém</small></button></li>
           <li><button type="button" class="escolha nova">＋ Cadastrar entregador</button></li>
         </ul>
         <p class="migalha" data-mostra="ped:receber" style="margin-top:10px">O pedido a receber só sai com quem leva: é por ele que o Regem soma o que cada entregador tem a apresentar no acerto.</p>
@@ -1151,6 +1153,7 @@ Impresso por Paulo · 22:10</pre>
     <ul>
       <li>A conferência de um pedido (o "Finalizar" com a forma e o valor recebido) continua igual. É por ela que se resolve a diferença.</li>
       <li>O pedido pago online não entra no caixa, como hoje, nem no acerto: finaliza sozinho 30 minutos depois de entregue (AE-14).</li>
+      <li>O pedido <b>sem custo</b> (o prêmio do plano de fidelidade, o cupom ou o cashback cobriu tudo) segue a regra do pago, com "Sem custo" no lugar de "Pago online": não tem forma de pagamento, não pede conferência nem caixa aberto e finaliza sozinho (pedido do dono, 25/12/2026). Com um item à parte, volta a ser um pedido a receber, só pelo valor do item.</li>
       <li>O pago que ficou "em rota" (o app não marcou "entregue") continua com o atendente, pelo "Finalizar" de hoje, que pede o código ou a senha.</li>
       <li>O pagamento do entregador continua contando só as entregas recebidas.</li>
       <li>O código do cliente (regra de 07/12): com o código, qualquer um conclui. Sem ele, o presidente conclui direto, e os outros só com a senha de um gerente.</li>

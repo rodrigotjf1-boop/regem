@@ -12,7 +12,15 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
-import { centavosDevidosNaPorta, centavosPrePagos, nadaAReceberNaPorta, parcelasReconciliadas, reaisDeCentavos, sqlPagoOuSemCusto } from './valor-na-porta';
+import {
+  centavosDevidosNaPorta,
+  centavosPrePagos,
+  nadaAReceberNaPorta,
+  parcelasReconciliadas,
+  pedidoSemCusto,
+  reaisDeCentavos,
+  sqlPagoOuSemCusto,
+} from './valor-na-porta';
 import { linhasDeDesconto } from '../../common/desconto-da-fidelidade';
 import { enfileirarComandoEdge } from '../../common/edge-comando';
 import { CANAL_REDE, PV_VALIDO, abrirChaveRede, cifrarChaveRede } from '../../common/credencial-rede';
@@ -3760,6 +3768,10 @@ export class DeliveryService {
       patch.entregadorNome = null;
       patch.entregadorTelefone = null;
     }
+    // O que saiu SEM CUSTO ficou quitado só porque foi concluído (`quitarSemReceber`): ninguém pagou nada. De volta, ele deixa de estar
+    // pago — senão o item posto agora é recusado ("Pedido já pago fora da entrega") ou sai sem cobrança. O que o canal cobrou
+    // (`pagoOnline`) segue pago.
+    if (!ped.pagoOnline && pedidoSemCusto(ped)) Object.assign(patch, { pago: false, statusPagamento: 'na_entrega' });
     const [row] = await this.db
       .update(pedidoExterno)
       .set(patch)

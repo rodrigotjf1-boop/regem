@@ -6,6 +6,7 @@ import * as schema from '../../db/schema';
 import { hojeISO } from '../../common/data';
 import { repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { valoresDepois } from '../pedido-alterado/pedido-alterado';
 import { PedidoTravaService } from '../pedido-trava/pedido-trava.service';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { AcertoEntregadorService } from './acerto-entregador.service';
@@ -392,6 +393,51 @@ descrever('o pedido sem custo: conclui sem forma, sem caixa e sem dinheiro no Fi
     await delivery.refletirStatusExterno(l.t, 'anotaai', aPagar.externalId, 'concluido');
     expect(await ler(aPagar.id)).toMatchObject({ status: 'pronto', pago: false });
     expect(await entradas(aPagar.comanda)).toEqual([{ s: null, forma: 'a_receber', v: 30 }]);
+  });
+
+  // ── O pedido que volta da lista de finalizados ─────────────────────────────────────────────────
+
+  it('"Voltar pedido": o de graça deixa de estar pago, e o que for posto nele é cobrado', async () => {
+    const l = await loja('voltar');
+    const senha = jest.spyOn(delivery as any, 'autorizarPorSenha').mockResolvedValue({ id: null, nome: 'Gestor de teste' });
+    try {
+      const x = await pedido(l, { tipo: 'retirada' });
+      await delivery.entregarBalcao(l.t, null, x.id, null, {});
+      const voltou = await delivery.voltarPedido(l.t, null, x.id, 'senha de teste');
+      expect(await ler(x.id)).toMatchObject({ status: 'pronto', pago: false, status_pagamento: 'na_entrega' });
+      // O item posto agora entra no que o cliente paga (antes: "Pedido já pago fora da entrega").
+      expect(valoresDepois(voltou, { deltaItens: 8, taxaNova: 0 })).toMatchObject({ ok: true, aReceber: 8 });
+      // Entregue de novo sem mudar nada: quitado outra vez, sem forma e sem caixa.
+      await delivery.entregarBalcao(l.t, null, x.id, null, {});
+      expect(await ler(x.id)).toMatchObject(QUITADO);
+      expect(await entradas(x.comanda)).toEqual(VENDA_ZERADA);
+      // Voltou e ganhou um refrigerante (R$ 8,00): o balcão cobra os R$ 8,00.
+      await delivery.voltarPedido(l.t, null, x.id, 'senha de teste');
+      await q(`update pedido_externo set total = 8 where id = $1`, [x.id]);
+      await expect(delivery.entregarBalcao(l.t, null, x.id, null, { forma: 'dinheiro' })).rejects.toThrow('Abra o caixa do PDV para cobrar a retirada.');
+      const caixa = await abrirCaixa(l, 'pdv');
+      await delivery.entregarBalcao(l.t, null, x.id, null, { forma: 'dinheiro' });
+      expect(await entradas(x.comanda)).toEqual([{ s: caixa, forma: 'dinheiro', v: 8 }]);
+    } finally {
+      senha.mockRestore();
+    }
+  });
+
+  it('"Voltar pedido": o que o cliente pagou, ou o canal cobrou, segue pago', async () => {
+    const l = await loja('voltar o pago');
+    const senha = jest.spyOn(delivery as any, 'autorizarPorSenha').mockResolvedValue({ id: null, nome: 'Gestor de teste' });
+    try {
+      const noPix = await pedido(l, { status: 'concluido', pago: true, total: 50, premio: 0, forma: 'pix' });
+      const comCupom = await pedido(l, { status: 'concluido', pago: true, total: 10, premio: 40, forma: 'pix' });
+      const doCanal = await pedido(l, { status: 'concluido', pago: true, canal: 'ifood' });
+      await q(`update pedido_externo set pago_online = true where id = $1`, [doCanal.id]);
+      for (const x of [noPix, comCupom, doCanal]) {
+        await delivery.voltarPedido(l.t, null, x.id, 'senha de teste');
+        expect(await ler(x.id)).toMatchObject({ status: 'despachado', pago: true, status_pagamento: 'aprovado' });
+      }
+    } finally {
+      senha.mockRestore();
+    }
   });
 
   // ── O que as telas mostram ─────────────────────────────────────────────────────────────────────────
