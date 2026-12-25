@@ -63,7 +63,7 @@ export const ENVIO_DO_PAPEL = [
 /** O envio com a ficha do leitor de documentos (LD1): o mesmo arquivo, e os campos conferidos num texto JSON (até 64 KB). */
 export const ENVIO_COM_FICHA = [
   ArquivoDoPapelGrande,
-  FileInterceptor('arquivo', { limits: { fileSize: LIMITE_DO_PAPEL, files: 1, fields: 20, fieldSize: 64 * 1024 } }),
+  FileInterceptor('arquivo', { defParamCharset: 'utf8', limits: { fileSize: LIMITE_DO_PAPEL, files: 1, fields: 20, fieldSize: 64 * 1024 } }),
 ] as const;
 
 /** As fotos de um papel só: até 20, e o limite do papel vale para a SOMA delas — a conta para de receber no byte seguinte. */
@@ -96,5 +96,5 @@ const fotosNaMemoria = {
 };
 export const ENVIO_DAS_FOTOS = [
   ArquivoDoPapelGrande,
-  FilesInterceptor('fotos', FOTOS_DO_PAPEL, { storage: fotosNaMemoria, limits: { fileSize: LIMITE_DO_PAPEL, fields: 5, fieldSize: 4096 } }),
+  FilesInterceptor('fotos', FOTOS_DO_PAPEL, { defParamCharset: 'utf8', storage: fotosNaMemoria, limits: { fileSize: LIMITE_DO_PAPEL, fields: 5, fieldSize: 4096 } }),
 ] as const;
