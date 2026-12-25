@@ -17,8 +17,9 @@ import { primeiroNome } from './mister.regras';
 // celular"). Só texto e regra: quem faz é o `MisterLeitorService`, pelos mesmos serviços da tela.
 //
 //  • Só existe com `LEITOR_DE_PAPEIS` ligada.
-//  • O que está no papel quem escreve é o código, a partir da ficha conferida. O texto do papel nunca chega à IA que tem ferramentas:
-//    ela sabe que papel é, de que loja, a data que decide e os botões que a pessoa viu.
+//  • O que está no papel quem escreve é o código, a partir da ficha conferida. Quando o papel CHEGA, o texto dele não vai à IA que tem
+//    ferramentas: ela sabe que papel é, de que loja, a data que decide e os botões que a pessoa viu. Quando a pessoa PERGUNTA, a IA
+//    recebe os campos da ficha, conferidos e em formato fechado, como dado.
 //  • Guardar, ler o papel comprido e trocar a conta do mês são sempre o toque de quem mandou o papel. Nada é pago, lançado ou mandado.
 
 // ───────────────────────────── o papel em conversa ─────────────────────────────
@@ -44,6 +45,8 @@ export interface OutroPapel {
   id: string;
   nome: string;
   venceEm: string | null;
+  /** A folga dele: o papel que o renova fica com a mesma, se a pessoa não disser outra. */
+  folgaDias: number | null;
 }
 
 /** O papel que espera a resposta da pessoa. Mora nos parâmetros da proposta `guardar_papel`, em `lido`. */
@@ -69,6 +72,8 @@ export interface PapelNaConversa {
   trocarConta: boolean | null;
   /** Quem mandou para a caixa. */
   mandadoPor: string | null;
+  /** Só no suspeito: o porquê, escrito pelo código, para o cartão poder sair de novo. */
+  aviso: { titulo: string; linhas: string[] } | null;
 }
 
 export const papelVazio = (fonte: FonteDoPapel): PapelNaConversa => ({
@@ -89,6 +94,7 @@ export const papelVazio = (fonte: FonteDoPapel): PapelNaConversa => ({
   como: null,
   trocarConta: null,
   mandadoPor: null,
+  aviso: null,
 });
 
 const ehObjeto = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -112,7 +118,14 @@ export function lerPapelNaConversa(parametros: unknown): PapelNaConversa | null 
   const x = ehObjeto(parametros) ? parametros.lido : null;
   const fonte = ehObjeto(x) ? lerAFonte(x.fonte) : null;
   if (!ehObjeto(x) || !fonte || !(FASES_DO_PAPEL as readonly unknown[]).includes(x.fase)) return null;
-  const outro = ehObjeto(x.outro) && texto(x.outro.id) ? { id: String(x.outro.id), nome: texto(x.outro.nome) ?? 'o papel', venceEm: texto(x.outro.venceEm) } : null;
+  const outro =
+    ehObjeto(x.outro) && texto(x.outro.id)
+      ? { id: String(x.outro.id), nome: texto(x.outro.nome) ?? 'o papel', venceEm: texto(x.outro.venceEm), folgaDias: inteiro(x.outro.folgaDias) }
+      : null;
+  const aviso =
+    ehObjeto(x.aviso) && texto(x.aviso.titulo)
+      ? { titulo: String(x.aviso.titulo), linhas: Array.isArray(x.aviso.linhas) ? x.aviso.linhas.filter((l): l is string => typeof l === 'string') : [] }
+      : null;
   return {
     fase: x.fase as FaseDoPapel,
     fonte,
@@ -131,6 +144,7 @@ export function lerPapelNaConversa(parametros: unknown): PapelNaConversa | null 
     como: x.como === 'novo' || x.como === 'renova' || x.como === 'aditivo' ? x.como : null,
     trocarConta: typeof x.trocarConta === 'boolean' ? x.trocarConta : null,
     mandadoPor: texto(x.mandadoPor),
+    aviso,
   };
 }
 
@@ -141,6 +155,19 @@ export interface VisaoDoPapel {
   contaDoMes: ContaDoMes | null;
   mandar: TextoParaMandar | null;
 }
+
+/** O WhatsApp entrega cada página como uma mensagem: até dez fotos viram um papel só. */
+const MAX_PAGINAS_EM_FOTO = 10;
+/** As duas fotos podem ser páginas do mesmo papel: da mesma loja e do mesmo tipo, ou uma delas sem cabeçalho (a segunda página). */
+export function podemSerOMesmoPapel(a: PapelNaConversa, b: PapelNaConversa): boolean {
+  if (a.fase !== 'lido' || b.fase !== 'lido' || a.fonte.de !== 'foto' || b.fonte.de !== 'foto' || !a.fonte.jpeg || !b.fonte.jpeg || a.lojaId !== b.lojaId) return false;
+  const daPrimeira = new Set(a.fonte.midias.map((m) => m.id));
+  if (b.fonte.midias.some((m) => daPrimeira.has(m.id)) || a.fonte.midias.length + b.fonte.midias.length > MAX_PAGINAS_EM_FOTO) return false;
+  return a.tipo === b.tipo || a.tipo === 'outro' || b.tipo === 'outro';
+}
+/** As páginas das duas, na ordem em que chegaram. */
+export const paginasDasDuas = (a: FonteDoPapel, b: FonteDoPapel): FotoDaConversa[] =>
+  [...(a.de === 'foto' ? a.midias : []), ...(b.de === 'foto' ? b.midias : [])].sort((x, y) => x.em - y.em);
 
 /** O alvará, a licença e o comprovante de serviço se renovam: o novo dá baixa no que já está guardado, sem perguntar. */
 export const renovaSozinho = (tipo: string | null): boolean => {
@@ -174,6 +201,19 @@ export interface Botao {
   titulo: string;
 }
 const botao = (acao: ToqueNoPapel, id: string, titulo: string, resto?: string): Botao => ({ id: `${PREFIXO_DO_PAPEL}${acao}:${id}${resto ? `:${resto}` : ''}`, titulo });
+
+/** O id da proposta ainda não existe quando os botões são montados: eles ficam na proposta com este, e o de verdade entra ao mostrar. */
+export const SEM_ID = '00000000-0000-0000-0000-000000000000';
+/** Os botões do cartão, os mesmos na conversa e na tela "Para você". `null` = a proposta não é do leitor. */
+export function botoesGuardados(parametros: unknown, id: string): Botao[] | null {
+  if (!lerPapelNaConversa(parametros)) return null;
+  const b = (parametros as Record<string, unknown>).botoes;
+  return (Array.isArray(b) ? b : [])
+    .filter(ehObjeto)
+    .map((x) => ({ id: (texto(x.id) ?? '').split(SEM_ID).join(id), titulo: texto(x.titulo) ?? '' }))
+    .filter((x) => x.id && x.titulo);
+}
+
 const TITULO_DO_TEXTO: Readonly<Record<ParaQuem, string>> = {
   advogado: 'Texto p/ advogado',
   corretor: 'Texto p/ corretor',
@@ -336,11 +376,11 @@ function fimDoCartao(p: PapelNaConversa, v: VisaoDoPapel): string {
   const guardado = outro ? `"${corta(outro.nome, 80)}"${outro.venceEm ? `, que vence em ${dataNaTela(outro.venceEm)}` : ''}` : '';
   switch (perguntaDoPapel(p, v)) {
     case 'o_que_e':
-      return `Já tenho ${guardado}. O que é este papel?`;
+      return `Já tenho ${guardado}. O que é este papel? Ao tocar, guardo assim. A pergunta vale por 72 horas.`;
     case 'falta_data':
       return `Já tenho ${guardado}. Para dar baixa nele, falta a data do papel novo: me diga dia, mês e ano.`;
     case 'trocar':
-      return v.contaDoMes!.frase;
+      return `${v.contaDoMes!.frase} Nos dois casos, guardo a conta em Vencimentos.`;
     default:
       if (p.fonte.de === 'guardado') return 'Confira com o papel na mão. Guardo estes campos no papel que já está em Vencimentos? A pergunta vale por 72 horas.';
       if (p.como === 'renova' && outro) return `Já tenho ${guardado}: guardar dá baixa nele, com este no lugar.\n\n${A_PERGUNTA}`;
@@ -355,7 +395,7 @@ const TAMANHOS: ReadonlyArray<readonly [campos: number, conferir: number]> = [[5
 /** O cartão do papel lido: o que ele diz, com a página; o prazo; o que conferir; e a pergunta. `fim` troca a pergunta (na caixa). */
 export function cartaoDoPapel(p: PapelNaConversa, v: VisaoDoPapel, hoje: string, fim: string = fimDoCartao(p, v)): string {
   const datas = linhasDasDatas(p, v.datas, hoje);
-  const semData = !p.ficha && !datas.length ? ['Sem data de vencimento: fica guardado, sem aviso.'] : [];
+  const semData = !p.ficha && !datas.length ? ['Não li data de vencimento neste papel. Me diga qual é, ou ele fica guardado sem aviso.'] : [];
   const monta = (campos: number, conferir: number): string =>
     [
       aberturaDoPapel(p),
@@ -431,13 +471,18 @@ export const TEXTOS_DO_PAPEL = {
   jaGuardado: (frase: string): string => `${frase} Nada mudou.`,
   jaTemMaisNovo: (outro: OutroPapel): string =>
     `Já tenho "${corta(outro.nome, 80)}"${outro.venceEm ? `, que vence em ${dataNaTela(outro.venceEm)}` : ''}. Este é o mesmo papel, ou um mais antigo. Nada foi guardado. Se chegou um novo, me mande a foto dele.`,
+  /** A foto do papel que já venceu não dá baixa no que está guardado. */
+  jaVenceu: (outro: OutroPapel, dia: string): string =>
+    `Este papel já venceu, em ${dataNaTela(dia)}: não dá para dar baixa em "${corta(outro.nome, 80)}" com ele. Nada foi guardado. Quando chegar o novo, me mande a foto dele.`,
+  guardando: 'Este papel está sendo guardado agora. O resultado chega aqui.',
   saude: 'Esse papel parece ser um exame ou atestado. Papel de saúde não fica no Regem: a leitura parou aí e a foto não foi guardada.',
   anoteOsDias: 'Para o ponto, anote só o primeiro dia e quantos dias.',
   corrigir: 'Certo, não guardei. O que está errado? Me diga o campo e como está no papel.',
   descartado: 'Certo. Nada ficou no Regem.',
   naoLi: 'Certo, não li. O papel continua como está.',
-  vaiSemLer: 'Guardar sem ler deixa o papel sem os campos e sem o prazo. Dá para ler depois, em Vencimentos.',
+  ficouNaCaixa: 'Certo, não guardei. O papel continua na caixa, em Vencimentos.',
   oTexto: (para: ParaQuem): string => `Este é o texto para ${PARA_QUEM[para]}. Encaminhe com o papel: nada foi mandado.`,
+  oTextoNaMemoria: (para: ParaQuem): string => `Mandei o texto do papel para ${PARA_QUEM[para]}, para a pessoa copiar.`,
   semTexto: 'Este papel não tem texto para mandar.',
   sumiu: 'Não achei mais este papel. Mande a foto de novo, ou confira em Vencimentos.',
   venceu: 'Esta pergunta já venceu ou já foi respondida. Se quiser, mande o papel de novo.',
@@ -448,8 +493,17 @@ export const TEXTOS_DO_PAPEL = {
   falhou: 'Não consegui agora. Nada foi feito.',
   descartarMesmo: 'Descartar tira o papel da caixa e apaga o arquivo do Regem. O original continua na loja. Descarto?',
   naoDeuParaJuntar: 'Não consegui juntar as fotos. Mande as páginas num PDF só, ou guarde pela tela de Vencimentos.',
-  semFoto: 'não consegui pegar o papel de novo no WhatsApp. Mande outra vez. Nada foi guardado.',
+  semFoto: 'Não consegui pegar o papel de novo no WhatsApp.',
 } as const;
+
+/** O que a pessoa lê quando toca em "Corrigir", "Agora não" ou "Descartar". `null` = a proposta não é do leitor. */
+export function recusaDoPapel(parametros: unknown): string | null {
+  const p = lerPapelNaConversa(parametros);
+  if (!p) return null;
+  if (p.fase === 'preco') return TEXTOS_DO_PAPEL.naoLi;
+  if (p.fase === 'suspeito') return p.fonte.de === 'caixa' ? TEXTOS_DO_PAPEL.ficouNaCaixa : TEXTOS_DO_PAPEL.descartado;
+  return TEXTOS_DO_PAPEL.corrigir;
+}
 
 /** O que a pessoa lê depois do "Guardar". */
 export function guardeiOPapel(p: PapelNaConversa, r: { nome?: string; venceEm: string | null; diaSeguro: string | null; jaGuardado?: boolean }): string {
@@ -484,6 +538,30 @@ export const notaDoCartao = (resumo: string): string =>
 // ───────────────────────────── a correção pelo que a pessoa disse ─────────────────────────────
 
 const semAcento = (t: string): string => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const emPalavras = (t: unknown): string => semAcento(String(t ?? '')).replace(/³/g, '3').replace(/[^a-z0-9]+/g, ' ').trim();
+
+/**
+ * A loja que a pessoa escreveu na legenda ("o auto do Centro"). Só vale com o nome inteiro e quando casa com uma loja só; o nome que é
+ * número ou sigla de duas letras pede "loja" na frente ("loja 2"). Na dúvida, `null`: a conversa pergunta.
+ */
+export function lojaDita<T extends { nome: string }>(legenda: unknown, lojas: readonly T[]): T | null {
+  const fala = ` ${emPalavras(legenda)} `;
+  const achadas = lojas.filter((l) => {
+    const inteiro = emPalavras(l.nome);
+    const nome = inteiro.replace(/\bloja\b/g, ' ').replace(/\s+/g, ' ').trim() || inteiro;
+    return !!nome && fala.includes(nome.length < 3 || /^\d+$/.test(nome) ? ` loja ${nome} ` : ` ${nome} `);
+  });
+  return achadas.length === 1 ? achadas[0] : null;
+}
+
+const CONTA_DE_CONSUMO =
+  /\b(conta|fatura|segunda via|boleto)(?: (?:de|da|do|das|dos|mensal|consumo|fornecimento|servicos?|pagamento))* (luz|energia|agua|esgoto|saneamento|gas)\b/;
+/** A leitura geral da foto viu uma conta de luz, água ou gás. A nota do botijão e a conta da mesa com água não são. */
+export function ehDeConsumo(visto: { resumo: string; descricao: string; transcricao?: string }): boolean {
+  const t = emPalavras(`${visto.resumo} . ${visto.descricao} . ${visto.transcricao ?? ''}`);
+  if (CONTA_DE_CONSUMO.test(t)) return true;
+  return /\b(conta|fatura)\b/.test(t) && (/kwh\b/.test(t) || /\bconsumo(?: \w+){0,4} ?m3\b/.test(t));
+}
 const POR_EXTENSO: Readonly<Record<string, number>> = {
   um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12, treze: 13, quatorze: 14,
   catorze: 14, quinze: 15, dezesseis: 16, dezessete: 17, dezoito: 18, dezenove: 19, vinte: 20, trinta: 30, quarenta: 40, cinquenta: 50, sessenta: 60,

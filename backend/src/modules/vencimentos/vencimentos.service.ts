@@ -289,6 +289,15 @@ export class VencimentosService {
    * dele quando a foto é do mesmo papel (fase V2). `null` quando a loja não tem.
    */
   async guardadoDoTipo(user: AuthUser, unidade: string | null, lojaId: string, tipo: string): Promise<{ id: string; nome: string; venceEm: string; folgaDias: number } | null> {
+    const p = await this.emUsoDoTipo(user, unidade, lojaId, tipo, true);
+    return p?.venceEm ? { ...p, venceEm: p.venceEm } : null;
+  }
+
+  /**
+   * O papel deste tipo em uso na loja. O que está sem data também conta, a não ser com `soComData`: o leitor de documentos pergunta o que
+   * o papel novo é dele. O guardado como suspeito não é papel da loja: nada se renova por cima dele.
+   */
+  async emUsoDoTipo(user: AuthUser, unidade: string | null, lojaId: string, tipo: string, soComData = false): Promise<{ id: string; nome: string; venceEm: string | null; folgaDias: number } | null> {
     const lojas = await this.lojasDe(user, unidade);
     if (!lojas.some((l) => l.id === lojaId)) return null;
     // Com o leitor ligado, o aditivo não é um papel à parte: vale o contrato, com a data que o aditivo mudou.
@@ -300,12 +309,12 @@ export class VencimentosService {
         select p.id::text as id, p.nome, ${vence}::text as "venceEm", ${folga} as "folgaDias"
           from vencimento_papel p ${comLeitura ? juntarOAditivo : sql``}
          where p.tenant_id = ${user.tenantId}::uuid and p.unidade_id = ${lojaId}::uuid and p.tipo = ${tipo}
-           and p.situacao = 'guardado' and ${vence} is not null and p.apagado_em is null and p.substituido_em is null
-           ${sqlQuemVe(user)} ${comLeitura ? semOsAditivos : sql``}
-         order by ${vence} desc, p.id
+           and p.situacao = 'guardado' ${soComData ? sql`and ${vence} is not null` : sql``} and p.apagado_em is null and p.substituido_em is null
+           ${sqlQuemVe(user)} ${comLeitura ? sql`${semOsAditivos} and not exists (select 1 from vencimento_ficha s where s.papel_id = p.id and s.suspeito)` : sql``}
+         order by ${vence} desc nulls last, p.id
          limit 1`),
     );
-    return p ? { id: p.id, nome: String(p.nome), venceEm: p.venceEm, folgaDias: Number(p.folgaDias) || 0 } : null;
+    return p ? { id: p.id, nome: String(p.nome), venceEm: p.venceEm ?? null, folgaDias: Number(p.folgaDias) || 0 } : null;
   }
 
   // ───────────────────────────── a leitura da foto (fase V2) ─────────────────────────────
