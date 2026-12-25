@@ -15,6 +15,7 @@ import { AgendaObrigacoesService } from './agenda-obrigacoes.service';
 import { ENVIO_DO_ARQUIVO } from './arquivo-da-agenda';
 import { ArquivosDaAgendaService } from './arquivos-da-agenda.service';
 import { CaixaDaAgendaService } from './caixa-da-agenda.service';
+import { ContaDaJanelaService } from './conta-da-janela.service';
 import { ContadorDaAgendaService } from './contador-da-agenda.service';
 import { GuiasDaAgendaService } from './guias.service';
 
@@ -43,6 +44,7 @@ export class AgendaObrigacoesController {
     private readonly contador: ContadorDaAgendaService,
     private readonly dinheiro: CaixaDaAgendaService,
     private readonly arquivos: ArquivosDaAgendaService,
+    private readonly conta: ContaDaJanelaService,
   ) {}
 
   @Get()
@@ -170,6 +172,13 @@ export class AgendaObrigacoesController {
   @Get(':id')
   abrir(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
     return this.leitura.abrir(user, unidade, id);
+  }
+
+  // Os números da janela de escolha do IBS e da CBS: a conta "por dentro × por fora" do Fiscal. A gaveta abre sem esperar por ela.
+  @Get(':id/conta')
+  @Roles('presidente')
+  contaDaJanela(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
+    return this.conta.ler(user, unidade, id);
   }
 
   @Put(':id/folha')

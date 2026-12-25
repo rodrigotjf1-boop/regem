@@ -14,7 +14,7 @@ import { faixaDaObrigacao, perguntaAoContador, saudacao } from './agenda.textos'
 import { BaseDaAgenda, type Vista } from './base-da-agenda.service';
 import { disseSim, perguntasDaAgenda } from './cadastro-da-agenda';
 import { estadoDoContato, lerContador, lerMes, paraQuemVai } from './contador-e-mes';
-import { mesDoDia } from './datas-das-obrigacoes';
+import { mesDoDia, mesEscrito, mesSeguinte } from './datas-das-obrigacoes';
 import { ListarAgendaDto } from './dto/agenda-obrigacoes.dto';
 import { nomeCompleto, type Obrigacao } from './obrigacao-da-agenda';
 
@@ -47,6 +47,7 @@ export class AgendaLeituraService {
 
     const contador = presidente ? await lerContador(this.db, user.tenantId) : null;
     const conferida = presidente ? (await lerMes(this.db, user.tenantId, mesDoDia(hoje))).conferida : null;
+    const mesDele = conferida ? mesSeguinte(mesDoDia(v.hoje)) : mesDoDia(v.hoje);
     return {
       ligada: true as const,
       hoje,
@@ -69,6 +70,8 @@ export class AgendaLeituraService {
       /** "De qual obrigação é", em "Enviar a guia": as que esperam uma, com qualquer filtro na lista. */
       comGuia: ordenarObrigacoes(vivas).filter((o) => acoesDaObrigacao(o, presidente).includes('enviar_guia')).map((o) => ({ id: o.id, nome: nomeCompleto(o), escopo: o.escopo })),
       faltam: oQueFalta({ empresas, varias, lojas, temContador: !!contador && estadoDoContato(contador, ajuste.contador) !== 'falta' }),
+      /** "Mandar dezembro ao contador": o mês de hoje; conferido, o que vem. Nulo: a empresa não confere o mês com ele. */
+      mesParaOContador: presidente && ajuste.conferirComContador ? { mes: mesDele, nome: mesEscrito(mesDele) } : null,
     };
   }
 

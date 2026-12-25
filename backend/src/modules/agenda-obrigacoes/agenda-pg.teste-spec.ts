@@ -1,12 +1,14 @@
 import { crc16Pix } from '../../common/boleto';
 import { montarContas, type EmpresaDeTeste } from '../contas-a-pagar/contas-pg.teste-spec';
 import { GuiaNasContasService } from '../contas-a-pagar/guia-nas-contas.service';
+import { FiscalConferenciaDentroForaService } from '../fiscal-conferencia/fiscal-conferencia-dentro-fora.service';
 import { RelatoriosService } from '../relatorios/relatorios.service';
 import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
 import { AgendaLeituraService } from './agenda-leitura.service';
 import { AgendaObrigacoesService } from './agenda-obrigacoes.service';
 import { BaseDaAgenda } from './base-da-agenda.service';
 import { CaixaDaAgendaService } from './caixa-da-agenda.service';
+import { ContaDaJanelaService } from './conta-da-janela.service';
 import { ContadorDaAgendaService } from './contador-da-agenda.service';
 import { GravacaoDaAgenda } from './gravacao-da-agenda.service';
 import { GuiasDaAgendaService } from './guias.service';
@@ -51,7 +53,8 @@ export function montarAgenda(nome: string, o: { conexoes?: number } = {}) {
   const contas = montarContas(nome, o);
   const { db, q } = contas;
   const regras = new VencimentoRegrasService(db);
-  const base = new BaseComRelogio(db, regras, new RelatoriosService(db, {} as any));
+  const relatorios = new RelatoriosService(db, {} as any);
+  const base = new BaseComRelogio(db, regras, relatorios);
   const leitura = new AgendaLeituraService(db, base);
   const gravacao = new GravacaoDaAgenda(db, base, leitura, contas.auditoria);
   const obrigacoes = new AgendaObrigacoesService(db, base, gravacao, contas.pin);
@@ -59,12 +62,14 @@ export function montarAgenda(nome: string, o: { conexoes?: number } = {}) {
   const guias = new GuiasDaAgendaService(db, base, gravacao, contas.pin, nasContas);
   const contador = new ContadorDaAgendaService(db, base, gravacao, contas.pin);
   const caixa = new CaixaDaAgendaService(db, base, contas.financeiro);
+  const fiscal = new FiscalConferenciaDentroForaService(db, relatorios);
+  const conta = new ContaDaJanelaService(base, fiscal);
   const antes = process.env.AGENDA_OBRIGACOES;
   const empresas: string[] = [];
 
   return {
     ...contas,
-    agenda: { base, leitura, obrigacoes, guias, contador, caixa },
+    agenda: { base, leitura, obrigacoes, guias, contador, caixa, conta, fiscal },
 
     async subir(): Promise<void> {
       await contas.subir();
@@ -99,6 +104,12 @@ export function montarAgenda(nome: string, o: { conexoes?: number } = {}) {
       const [c] = e.semContador ? [{ id: '' }] : await q(`insert into contador (tenant_id, nome, whatsapp) values ($1, 'Contábil de Teste', '11900000000') returning id::text as id`, [nova.t]);
       return { ...nova, contador: c.id };
     },
+
+    /** A alíquota do Simples no mês do teste, que é o que falta para a conta "por dentro × por fora". */
+    aliquota: (t: string, competencia = HOJE.slice(0, 7)) =>
+      q(`update fiscal_config set ibscbs_aliquota = $2 where tenant_id = $1`, [
+        t, { competencia, origem: 'pgdas', rbt12: '1440000.00', faixa: 4, efetiva: '9.1375', pIBSSN: '0.0155', pCBSSN: '1.4008', motivo: null },
+      ]),
 
     /** Uma venda de balcão, fechada ao meio-dia. */
     venda: (e: EmpresaDeTeste, loja: string, dia: string, reais: number) =>

@@ -23,6 +23,7 @@ import { AgendaObrigacoesService } from './agenda-obrigacoes.service';
 import { ArquivosDaAgendaService } from './arquivos-da-agenda.service';
 import { BaseDaAgenda } from './base-da-agenda.service';
 import { CaixaDaAgendaService } from './caixa-da-agenda.service';
+import { ContaDaJanelaService } from './conta-da-janela.service';
 import { ContadorDaAgendaService } from './contador-da-agenda.service';
 import { BaixaDto, GuiaDto, LancarGuiaDto, PerguntarDto } from './dto/agenda-obrigacoes.dto';
 import { GravacaoDaAgenda } from './gravacao-da-agenda.service';
@@ -44,6 +45,7 @@ type Rota = { rota: string; efeito: Efeito; quem: 'presidente' | 'presidente e g
 const ROTAS: Rota[] = [
   { rota: 'GET /agenda-obrigacoes', efeito: 'lê', quem: 'presidente e gerente' },
   { rota: 'GET /agenda-obrigacoes/:id', efeito: 'lê', quem: 'presidente e gerente' },
+  { rota: 'GET /agenda-obrigacoes/:id/conta', efeito: 'lê', quem: 'presidente' },
   { rota: 'GET /agenda-obrigacoes/pin', efeito: 'lê', quem: 'presidente' },
   { rota: 'GET /agenda-obrigacoes/decimo-terceiro', efeito: 'lê', quem: 'presidente' },
   { rota: 'GET /agenda-obrigacoes/caixa', efeito: 'lê', quem: 'presidente' },
@@ -173,6 +175,12 @@ describe('nada aqui paga nem transmite (portão da AG8)', () => {
       const chamadas = NOSSOS.flatMap((a) => [...ler(a).texto.matchAll(/this\.financeiro\s*\.\s*(\w+)/g)].map((m) => m[1]));
       expect([...new Set(chamadas)]).toEqual(['ocorrenciasRecorrentes']);
     });
+
+    it('do Fiscal, ela só lê a conta "por dentro × por fora", num arquivo só, e não soma nada', () => {
+      const chamadas = NOSSOS.flatMap((a) => [...ler(a).texto.matchAll(/this\.fiscal\s*\.\s*(\w+)/g)].map((m) => `${curto(a)}: ${m[1]}`));
+      expect(chamadas).toEqual(['modules/agenda-obrigacoes/conta-da-janela.service.ts: ler']);
+      expect(ler(join(__dirname, 'conta-da-janela.service.ts')).texto).not.toMatch(/montarAConta|partesDaVenda|reduce\(|Centavos\s*[+*/-]/);
+    });
   });
 
   describe('o Mister', () => {
@@ -221,6 +229,7 @@ describe('nada aqui paga nem transmite (portão da AG8)', () => {
       const porta: any = new AgendaObrigacoesController(
         leitura, new AgendaObrigacoesService(nada, base, gravacao, nada), new GuiasDaAgendaService(nada, base, gravacao, nada, nada),
         new ContadorDaAgendaService(nada, base, gravacao, nada), new CaixaDaAgendaService(nada, base, nada), new ArquivosDaAgendaService(nada, base, nada),
+        new ContaDaJanelaService(base, nada),
       );
       const paulo = { tenantId: 'empresa', colaboradorId: 'pessoa', categoria: 'presidente', nome: 'Paulo' };
       for (const env of [{}, { AGENDA_OBRIGACOES: '1', EDGE_MODE: 'true' }]) {
@@ -282,6 +291,7 @@ describe('nada aqui paga nem transmite (portão da AG8)', () => {
           { provide: ContadorDaAgendaService, useValue: falso('ajustes', 'mudarAjustes', 'mudarContador', 'responder', 'mes', 'mandei', 'conferir') },
           { provide: CaixaDaAgendaService, useValue: falso('decimoTerceiro', 'caixa') },
           { provide: ArquivosDaAgendaService, useValue: falso('paraATela', 'guardar') },
+          { provide: ContaDaJanelaService, useValue: falso('ler') },
         ],
       })
       class ModuloDoTeste {}
@@ -311,6 +321,7 @@ describe('nada aqui paga nem transmite (portão da AG8)', () => {
       ['POST /agenda-obrigacoes/guias/:guiaId/lancar', 'lancar', [LOJA, GUIA, corpo]],
       ['POST /agenda-obrigacoes/guias/:guiaId/descartar', 'descartar', [LOJA, GUIA, corpo]],
       ['GET /agenda-obrigacoes/:id', 'abrir', [LOJA, DAS]],
+      ['GET /agenda-obrigacoes/:id/conta', 'ler', [LOJA, DAS]],
       ['PUT /agenda-obrigacoes/:id/folha', 'informarFolha', [LOJA, DAS, corpo]],
       ['POST /agenda-obrigacoes/:id/baixa', 'darBaixa', [LOJA, DAS, corpo]],
       ['POST /agenda-obrigacoes/:id/desfazer-baixa', 'desfazerBaixa', [LOJA, DAS, corpo]],

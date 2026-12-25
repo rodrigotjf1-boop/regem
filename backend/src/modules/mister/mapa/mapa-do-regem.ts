@@ -140,6 +140,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/agenda-obrigacoes/mes/{mes}', marca: 'tela', frase: 'impostos e obrigações: o mês que o contador confere, data por data, com o texto pronto para mandar (só o presidente)' },
   { rota: 'GET /api/v1/agenda-obrigacoes/pin', marca: 'interna', frase: 'impostos e obrigações: qual PIN o diálogo pede' },
   { rota: 'GET /api/v1/agenda-obrigacoes/{id}', marca: 'tela', frase: 'impostos e obrigações: a gaveta de uma obrigação — a data com a regra e a fonte, quanto, a guia, o pagamento e o que aconteceu' },
+  { rota: 'GET /api/v1/agenda-obrigacoes/{id}/conta', marca: 'tela', frase: 'impostos e obrigações: na janela de escolha do IBS e da CBS, a conta por dentro × por fora do Fiscal (só o presidente)' },
   { rota: 'GET /api/v1/agentes/parados', marca: 'interna', frase: 'agentes: a faixa que diz se o Mister ou o atendente virtual está parado' },
   { rota: 'GET /api/v1/aplicativos-conectados', marca: 'interna', frase: 'autorizacao loja: Ferramentas que leem dados da empresa: acessos ativos e os últimos revogados.' },
   { rota: 'GET /api/v1/atendimento', marca: 'le', frase: 'atendimento: listar', pessoal: true },

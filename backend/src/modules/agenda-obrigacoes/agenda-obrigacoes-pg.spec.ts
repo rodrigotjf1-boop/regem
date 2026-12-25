@@ -12,7 +12,7 @@ jest.setTimeout(60_000);
 (URL_PG ? describe : describe.skip)('a agenda de impostos e obrigações (Postgres)', () => {
   const m = montarAgenda('agenda');
   const { q, agenda } = m;
-  const { leitura, base, obrigacoes, guias, contador, caixa } = agenda;
+  const { leitura, base, obrigacoes, guias, contador, caixa, conta, fiscal } = agenda;
   let e: EmpresaDaAgendaDeTeste;
 
   beforeAll(async () => {
@@ -770,6 +770,19 @@ jest.setTimeout(60_000);
       expect((await lista(n.paulo)).cabecalho[2]).toMatch(/^dezembro conferido com o contador em \d{2}\/\d{2}\/\d{4}$/);
     });
 
+    it('o mês que vai ao contador é o de agora; conferido, o seguinte; o gerente e quem não confere com ele não recebem nenhum', async () => {
+      const oMes = async (quem: any, loja: string | null = null): Promise<any> => (await lista(quem, loja)).mesParaOContador;
+      expect([await oMes(n.paulo), await oMes(n.gerson, n.centro)]).toEqual([{ mes: '2026-12', nome: 'dezembro' }, null]);
+      const r: any = await contador.mes(n.paulo, '2026-12');
+      await contador.conferir(n.paulo, '2026-12', { versao: r.versao, itens: r.itens.map((i: any) => ({ id: i.id, disse: 'confere' })) });
+      const depois = await oMes(n.paulo);
+      expect(depois).toEqual({ mes: '2027-01', nome: 'janeiro' });
+      // É um mês que a porta aceita.
+      expect(await contador.mes(n.paulo, depois.mes)).toMatchObject({ mes: '2027-01', mandada: null, conferida: null });
+      await contador.mudarAjustes(n.paulo, { versao: (await ajustes()).versao, conferirComContador: false });
+      expect(await oMes(n.paulo)).toBeNull();
+    });
+
     it('o que não pode ser é recusado inteiro, antes de gravar: outro mês, data longe, a que já foi paga, linha repetida', async () => {
       const dezembro: any = await contador.mes(n.paulo, '2026-12');
       const das = 'das.2026-11.empresa';
@@ -969,6 +982,86 @@ jest.setTimeout(60_000);
     });
   });
 
+  describe('a janela de escolha, com a conta por dentro × por fora do Fiscal', () => {
+    const [IBS_CBS, SIMPLES] = ['janela_ibs_cbs.2027.empresa', 'janela_simples.2028.empresa'];
+    const antes = process.env.FISCAL_CONFERENCIA;
+    beforeEach(() => {
+      process.env.FISCAL_CONFERENCIA = '1';
+    });
+    afterEach(() => {
+      base.relogio = new Date(`${HOJE}T13:00:00Z`);
+      if (antes === undefined) delete process.env.FISCAL_CONFERENCIA;
+      else process.env.FISCAL_CONFERENCIA = antes;
+    });
+    const ler = async (quem: any, id: string, loja: string | null = null): Promise<any> => (await conta.ler(quem, loja, id)).conta;
+    /** Vendeu nas duas lojas, e a alíquota do mês está no cadastro. */
+    const comVenda = async (): Promise<EmpresaDaAgendaDeTeste> => {
+      const c = await m.empresaDaAgenda();
+      await m.aliquota(c.t);
+      await m.venda(c, c.centro, '2026-12-01', 40_000);
+      await m.venda(c, c.praia, '2026-12-08', 20_000);
+      return c;
+    };
+
+    it('os números são os do Fiscal, com o que a conta não sabe e onde está a conta inteira; a agenda não faz outra', async () => {
+      const c = await comVenda();
+      const doFiscal: any = await fiscal.ler(c.paulo, null, base.agora());
+      expect(doFiscal.situacao).toBe('pronta');
+      const r = await ler(c.paulo, IBS_CBS);
+      expect(r).toEqual({
+        situacao: 'pronta', quem: doFiscal.quem, periodo: doFiscal.periodo, dentroCentavos: doFiscal.dentro.totalCentavos,
+        fora: [
+          { credito: 'nenhuma', nome: 'Se nenhuma compra der crédito', centavos: doFiscal.fora.nenhuma.totalCentavos },
+          { credito: 'metade', nome: 'Se metade das compras der crédito', centavos: doFiscal.fora.metade.totalCentavos },
+          { credito: 'todas', nome: 'Se todas as compras derem crédito (o máximo)', centavos: doFiscal.fora.todas.totalCentavos },
+        ],
+        titulo: doFiscal.fora.todas.titulo, texto: doFiscal.fora.todas.texto, naoSabe: doFiscal.naoSabe, fontes: doFiscal.fontes,
+        onde: { texto: 'Financeiro › Notas fiscais › Por dentro × por fora', rota: '/notas?aba=conta' },
+      });
+      expect([r.quem, r.dentroCentavos > 0, r.naoSabe.length > 0, r.fontes.length > 0]).toEqual(['As duas lojas', true, true, true]);
+      // A do Simples decide o mesmo, e com a loja no seletor a conta continua sendo a da empresa.
+      expect([await ler(c.paulo, SIMPLES), await ler(c.paulo, IBS_CBS, c.centro)]).toEqual([r, r]);
+      // A mensagem pronta e o contato são da tela do Fiscal, que manda a planilha junto: aqui não vão.
+      expect(JSON.stringify(r)).not.toMatch(/wa\.me|mensagem/);
+    });
+
+    it('sem a receita dos 12 meses ou sem venda, diz o que falta e onde pôr, e nenhum número', async () => {
+      const c = await m.empresaDaAgenda();
+      expect(await ler(c.paulo, IBS_CBS)).toEqual({
+        situacao: 'falta_receita', titulo: 'Falta a receita dos 12 meses', texto: expect.stringContaining('PGDAS-D'), onde: { texto: 'Financeiro › Configuração', rota: '/fiscal-config' },
+      });
+      await m.aliquota(c.t);
+      expect(await ler(c.paulo, IBS_CBS)).toMatchObject({ situacao: 'sem_venda', onde: null });
+    });
+
+    it('com duas empresas na conta, cada janela mostra a conta da empresa dela', async () => {
+      const c = await comVenda();
+      await q(`update fiscal_config set cnpj = '11222333000181' where tenant_id = $1 and unidade_id = $2`, [c.t, c.praia]);
+      const daPraia = 'janela_ibs_cbs.2027.11222333';
+      const [uma, outra] = [await ler(c.paulo, IBS_CBS), await ler(c.paulo, daPraia)];
+      expect([uma.quem, outra.quem]).toEqual(['Centro', 'Praia']);
+      expect(uma.dentroCentavos).toBeGreaterThan(outra.dentroCentavos);
+    });
+
+    it('com a conferência fiscal desligada, na janela que fechou e no que não é janela, não há conta: ficam as perguntas', async () => {
+      const c = await comVenda();
+      expect(await ler(c.paulo, 'das.2026-12.empresa')).toBeNull();
+      delete process.env.FISCAL_CONFERENCIA;
+      expect(await ler(c.paulo, IBS_CBS)).toBeNull();
+      const { pergunta }: any = await leitura.abrir(c.paulo, null, IBS_CBS);
+      expect(pergunta.texto).toMatch(/\?/);
+      process.env.FISCAL_CONFERENCIA = '1';
+      base.relogio = new Date('2027-04-03T13:00:00Z');
+      expect([(await leitura.abrir(c.paulo, null, IBS_CBS)).situacao, await ler(c.paulo, IBS_CBS)]).toEqual(['fechada', null]);
+    });
+
+    it('a conta é só do presidente, e a de outra empresa responde como a que não existe', async () => {
+      const c = await comVenda();
+      for (const quem of [c.gerson, c.greta]) await expect(conta.ler(quem, quem === c.greta ? c.praia : c.centro, IBS_CBS)).rejects.toMatchObject(codigo('SO_PRESIDENTE'));
+      await expect(conta.ler(c.paulo, null, 'janela_ibs_cbs.2027.99888777')).rejects.toMatchObject(codigo('OBRIGACAO_NAO_ENCONTRADA'));
+    });
+  });
+
   describe('a migration', () => {
     it('roda outra vez sem mudar o que já está gravado', async () => {
       const n = await m.empresaDaAgenda({ umaLojaSo: true });
@@ -1000,7 +1093,7 @@ jest.setTimeout(60_000);
         () => obrigacoes.desfazerBaixa(u, null, das, corpo), () => obrigacoes.juntarRecibo(u, null, das, corpo), () => obrigacoes.desfazerRecibo(u, null, das, corpo), () => obrigacoes.perguntar(u, null, das, corpo),
         () => guias.registrar(u, null, corpo), () => guias.lancar(u, null, nova.t, corpo), () => guias.descartar(u, null, nova.t, corpo),
         () => contador.ajustes(u), () => contador.mudarAjustes(u, corpo), () => contador.mudarContador(u, corpo), () => contador.responder(u, corpo), () => contador.mes(u, '2026-12'),
-        () => contador.mandei(u, '2026-12'), () => contador.conferir(u, '2026-12', corpo), () => caixa.caixa(u), () => caixa.decimoTerceiro(u, null),
+        () => contador.mandei(u, '2026-12'), () => contador.conferir(u, '2026-12', corpo), () => caixa.caixa(u), () => caixa.decimoTerceiro(u, null), () => conta.ler(u, null, das),
       ];
       delete process.env.AGENDA_OBRIGACOES;
       for (const porta of portas) await expect((async () => porta())()).rejects.toMatchObject(codigo('AGENDA_DESLIGADA'));
