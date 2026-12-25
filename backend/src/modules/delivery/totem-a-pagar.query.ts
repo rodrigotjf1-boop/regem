@@ -2,6 +2,7 @@ import { and, asc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { DrizzleDB } from '../../db/drizzle.module';
 import { pedidoExterno } from '../../db/schema';
 import { condUnidadeOuRede } from '../../common/filtro-unidade';
+import { senhaImpressaNoTotem } from './pedido-do-totem';
 
 // TOTEM EM DINHEIRO ESPERANDO PAGAMENTO — o pedido que o cliente fez no totem para pagar no
 // balcão e que ainda não foi cobrado. É de onde saem o ícone com a contagem e o aviso do PDV.
@@ -34,6 +35,8 @@ export interface TotemAPagar {
   id: string;
   /** A senha que o cliente leva impressa (é por ela que o operador acha o pedido). */
   senha: string | null;
+  /** A letra da senha no papel ("T"); nulo quando o pedido não tem senha numérica. */
+  senhaPrefixo: string | null;
   clienteNome: string | null;
   total: number;
   criadoEm: Date;
@@ -56,6 +59,7 @@ export async function totemDinheiroAPagar(
   const linhas = await db
     .select({
       id: pedidoExterno.id,
+      canal: pedidoExterno.canal,
       displayId: pedidoExterno.displayId,
       numero: pedidoExterno.numero,
       clienteNome: pedidoExterno.clienteNome,
@@ -87,6 +91,7 @@ export async function totemDinheiroAPagar(
     return {
       id: p.id,
       senha: p.displayId ? String(p.displayId).replace(/^#/, '') : p.numero != null ? String(p.numero) : null,
+      senhaPrefixo: senhaImpressaNoTotem(p)?.senhaPrefixo ?? null,
       clienteNome: p.clienteNome,
       total: Number(p.total) || 0,
       criadoEm: p.criadoEm,

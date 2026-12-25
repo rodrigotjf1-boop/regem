@@ -75,7 +75,17 @@ describe('venda-gogem (R3b)', () => {
   it('pedido que nasce antes do pagamento não manda pagamentos (não é venda fechada)', () => {
     const r: any = paraPedidoDinheiro(venda);
     expect(r.pagamentos).toBeUndefined();
-    expect(r.itens).toEqual([{ codigoPdv: '101', quantidade: 2 }]);
+  });
+
+  // Antes o pedido pago no caixa (e o cartão à espera da maquininha) chegava à cozinha sem a observação do cliente e sem
+  // dizer se era para comer na loja ou levar; o MESMO pedido, pago direto no totem, chegava com as duas (25/12/2026).
+  it('o pedido que espera o pagamento leva os mesmos itens e o mesmo "comer aqui/viagem" da venda paga', () => {
+    const doPago = paraVendaExternaPdv(venda);
+    const aPagar: any = paraPedidoDinheiro(venda);
+    expect(aPagar.itens).toEqual([{ codigoPdv: '101', quantidade: 2, observacao: 'sem cebola' }]);
+    expect(aPagar.itens).toEqual(doPago.itens);
+    expect(aPagar.consumo).toBe('viagem');
+    expect('consumo' in paraPedidoDinheiro({ ...venda, consumo: undefined })).toBe(false);
   });
 
   // Antes o CPF ficava de fora "porque não é venda fechada" — mas a NOTA sai depois (na
@@ -106,6 +116,17 @@ describe('venda-gogem (R3b)', () => {
     });
     expect(r).toEqual({ comandaId: 'c1', senha: 12, total: 29.9, nfce: { status: 'autorizada' } });
     expect('producaoPayloads' in r).toBe(false);
+  });
+
+  // A senha 12 do totem e a senha 12 do balcão existem no mesmo dia: o que separa as duas no papel do cliente é a letra.
+  it('a letra da senha vai na resposta quando existe', () => {
+    expect(respostaParaTotem({ comandaId: 'c1', senha: 12, senhaPrefixo: 'T', total: 29.9 })).toEqual({
+      comandaId: 'c1',
+      senha: 12,
+      senhaPrefixo: 'T',
+      total: 29.9,
+    });
+    expect('senhaPrefixo' in respostaParaTotem({ senha: 12, senhaPrefixo: null, total: 1 })).toBe(false);
   });
 
   it('resposta do dinheiro usa o numero do pedido como senha', () => {

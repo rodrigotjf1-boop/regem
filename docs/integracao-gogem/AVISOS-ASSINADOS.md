@@ -26,7 +26,7 @@ São dois avisos:
 
 - **a rede da loja:** o totem continua falando com o servidor da loja, e o servidor da loja continua repassando à
   nuvem do GoGeM o que é dela (pagamento, pareamento, telemetria, atualização);
-- **as 5 rotas que o GoGeM chama no Regem:** catálogo, pausa e as três de venda. Elas aceitam o `Bearer rgm_it_`
+- **as 6 rotas que o GoGeM chama no Regem:** catálogo, pausa e as quatro de venda (a de conferir é de 25/12/2026). Elas aceitam o `Bearer rgm_it_`
   da fase 1, e o `X-Sync-Token` também, até a fase 4;
 - **o servidor da loja:** um cancelamento feito no servidor da loja continua indo à nuvem do Regem, e só a nuvem
   fala com o GoGeM. Quem assina é a nuvem do Regem;
@@ -195,7 +195,7 @@ Até 13/11/2026 o vetor não tinha o `canceladoPor` (§4); com o mesmo segredo, 
 | Fase | Quem | O que faz | Risco de quebrar |
 | --- | --- | --- | --- |
 | 2 | Regem | Passa a assinar quando houver registro. Sem registro, nada muda. | nenhum: nenhuma loja tem registro |
-| 3 | GoGeM | Cria `POST /sync/regem/avisos/:id`, que confere a assinatura (§3), atende os dois `tipo` e responde como no §4 e no §5. Também troca o `X-Sync-Token` pelo `Bearer rgm_it_` nas 5 rotas. Só então faz o `PUT` de cada loja. | baixo: liga loja por loja; o `DELETE` desfaz na hora |
+| 3 | GoGeM | Cria `POST /sync/regem/avisos/:id`, que confere a assinatura (§3), atende os dois `tipo` e responde como no §4 e no §5. Também troca o `X-Sync-Token` pelo `Bearer rgm_it_` nas rotas dele. Só então faz o `PUT` de cada loja. | baixo: liga loja por loja; o `DELETE` desfaz na hora |
 | 4 | Regem | Desliga o caminho antigo e para de mandar o `X-Sync-Token` — **feita em 24/11/2026** | só depois de todas as lojas registradas e de um período combinado com o dono |
 
 **Como provar a fase 3, numa loja:**

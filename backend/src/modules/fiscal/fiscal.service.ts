@@ -42,12 +42,12 @@ import {
   silencioDaSefaz,
 } from './contingencia';
 import { montarNfceXml, NfceInput, NfceItem, tributosAproxDaNota } from './nfce-xml.builder';
-import { COLUNAS_DO_PRODUTO_NA_NOTA, itemDaNota } from './item-da-nota';
+import { COLUNAS_DO_PRODUTO_NA_NOTA, type ProdutoNaNota, itemDaNota } from './item-da-nota';
 import { DanfeItem, montarDanfeTexto } from './danfe-texto';
 import { hojeNaUf, tabelaIbptDaNota } from './ibpt/ibpt-tabela';
 import type { TabelaIbptDaNota } from './tributos-aproximados';
 import { MODOS_TAXA_SERVICO, TaxaServicoBloqueada, linhaTaxaServico } from './taxa-servico';
-import { CadastroFiscalIncompativel, recusaPorNcm } from './regras-uf';
+import { CadastroFiscalIncompativel, exigirCadastroDosItens, recusaPorNcm } from './regras-uf';
 import {
   ATIVIDADES_SN,
   IbsCbsSimplesBloqueado,
@@ -120,6 +120,13 @@ import { montarNfeProc } from './sefaz/autorizacao';
 import { JUSTIFICATIVA_DO_CPF, type NotaVigente, type TrocaDaNota, documentoDoDestinatario } from './troca-da-nota';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+/** Uma linha da venda com o cadastro fiscal do produto: a da comanda gravada, ou a que o totem está para cobrar. */
+export type LinhaFiscal = ProdutoNaNota & {
+  descricao: string;
+  quantidade: string | number;
+  precoUnitario: string | number;
+};
 
 /**
  * Pendura na falha o RESUMO da nota que ela deixou (status, cStat, número) — é o que diz se a
@@ -690,20 +697,29 @@ export class FiscalService {
       .leftJoin(produto, eq(produto.id, comandaItem.produtoId))
       .where(eq(comandaItem.comandaId, c.id));
     if (!itensDb.length) throw new BadRequestException('Comanda sem itens.');
+    return this.itensFiscais(tenantId, c.unidadeId ?? null, itensDb, Number(c.taxaServicoPct) || 0);
+  }
+
+  /** Os itens da nota, das linhas da venda. É a MESMA montagem na emissão e na conferência do totem (antes de cobrar). */
+  private async itensFiscais(
+    tenantId: string,
+    unidadeId: string | null,
+    linhas: LinhaFiscal[],
+    pctServico: number,
+  ): Promise<NfceItem[]> {
     // NCM é obrigatório para emitir, com os 8 números. Barra a emissão com mensagem clara. A MESMA função da conferência
     // fiscal (Notas fiscais › Conferência): o produto que ela mostra como "a nota não sai" é o que para aqui.
-    const semNcm = recusaPorNcm(itensDb);
+    const semNcm = recusaPorNcm(linhas);
     if (semNcm) throw new BadRequestException(semNcm);
 
-    const itens: NfceItem[] = itensDb.map((it, i) => itemDaNota(it, it, i));
+    const itens: NfceItem[] = linhas.map((it, i) => itemDaNota(it, it, i));
 
     // TAXA DE SERVIÇO (garçom). A comanda cobra `subtotal × (1 + %)`; se a loja escolheu que
     // ela vai na nota, entra como LINHA própria com exatamente o que foi cobrado a mais — senão
     // o total da nota não bate com o pagamento. Sem escolha feita, a nota é recusada: se ela
     // vai tributada ou não é decisão do contador, não nossa (ver `taxa-servico.ts`).
-    const pctServico = Number(c.taxaServicoPct) || 0;
     if (pctServico > 0) {
-      const cfgTaxa: any = await this.configRaw(tenantId, c.unidadeId ?? null);
+      const cfgTaxa: any = await this.configRaw(tenantId, unidadeId);
       try {
         const linha = linhaTaxaServico({
           pct: pctServico,
@@ -1892,6 +1908,78 @@ export class FiscalService {
     }
   }
 
+  /**
+   * O pré-voo da CONFIGURAÇÃO: a da loja, a credencial e o que falta para emitir. Recusa com 400, sem gastar número. Usado
+   * pela emissão e pela conferência do totem (antes de cobrar) — a mesma régua nas duas (V74).
+   */
+  private async configDaEmissao(tenantId: string, unidadeId: string | null, exigirAtivo: boolean, notaDeTeste = false) {
+    const cfgDaLoja = await this.configRaw(tenantId, unidadeId);
+    if (!cfgDaLoja) throw new BadRequestException('Configure o fiscal desta unidade.');
+    // O ambiente do teste muda só nesta cópia: a configuração da loja fica como está.
+    const cfgRaw = notaDeTeste ? { ...cfgDaLoja, ambiente: '2' } : cfgDaLoja;
+    if (exigirAtivo && !cfgRaw.ativo)
+      throw new BadRequestException('Emissão fiscal desativada nesta unidade.');
+    const credencial = await obterCredencial(this.db, tenantId, unidadeId);
+    const qrVersao = qrVersaoNfce(String(cfgRaw.uf ?? ''));
+    const cfgPre: any = {
+      ...cfgRaw,
+      ...credencialParaEmissao(credencial, String(cfgRaw.ambiente ?? '2')),
+      qrVersao,
+    };
+    const faltandoPre = camposFaltando(cfgPre);
+    if (faltandoPre.length)
+      throw new BadRequestException(`Configuração fiscal incompleta — falta: ${faltandoPre.join(', ')}.`);
+    // O CNPJ do emitente com letras: a NFC-e do Regem ainda não sai com ele (`cnpj-na-nfce.ts`).
+    const foraPre = emitenteForaDaNfce(cfgPre);
+    if (foraPre) throw new BadRequestException(`${foraPre} Nenhuma nota foi emitida.`);
+    return { cfgRaw, credencial, qrVersao, cfgPre };
+  }
+
+  /**
+   * O pré-voo da EMISSÃO: o grupo do IBS/CBS, quem transmite, o certificado que assina e, na contingência, o que ela
+   * exige. Também recusa antes do número, e também vale para a conferência do totem.
+   */
+  private provaDaEmissao(
+    { cfgPre, credencial, qrVersao }: Awaited<ReturnType<FiscalService['configDaEmissao']>>,
+    itens: NfceItem[],
+    emContingencia: boolean,
+    notaDeTeste = false,
+  ) {
+    // IBS/CBS da loja do Simples (NT 2026.005): em produção, a partir de 01/03/2027 no fuso da UF, a nota sem o grupo completo
+    // (a alíquota da competência, a classificação de cada item, o regime) para AQUI — antes do número (fail-closed). A mesma
+    // decisão é refeita dentro da transação com o instante da nota (`ibscbsDaEmissao`).
+    this.ibscbsDaEmissao(cfgPre, new Date(), itens, notaDeTeste);
+
+    // Sem transmissão possível (sem certificado, UF sem autorizador…): recusa aqui.
+    const transmissor = this.transmitter(cfgPre);
+    // Com certificado, ele é aberto AGORA — senha errada ou chave trocada param aqui, sem número.
+    const cert = cfgPre.certRef ? certificadoParaAssinar(credencial) : null;
+    // E ele tem de SERVIR: dentro da validade e da mesma empresa. Vencido, a SEFAZ derruba a
+    // conexão no aperto de mão TLS e o Node vê isso como rede caída (ECONNRESET) — virava
+    // SILÊNCIO, e a venda saía em CONTINGÊNCIA com o QR assinado por um certificado vencido:
+    // cupom de uma nota que nunca vai autorizar, com número que não se inutiliza (ERR-099).
+    if (cert) {
+      const probs = problemasDoCertificado(cert, cfgPre.cnpj);
+      if (probs.length)
+        throw new BadRequestException(
+          `O certificado digital da loja não serve para emitir: ${probs.join(' ')} ` +
+            'Cadastre o certificado válido na Configuração fiscal. Nenhuma nota foi emitida.',
+        );
+    }
+    // Na contingência o QR leva uma ASSINATURA feita com o mesmo A1 que assina a nota (Manual do
+    // DANFE NFC-e v6.0, §4.4.2) — é ela que prova a autenticidade de um cupom que a SEFAZ ainda
+    // não viu. Sem certificado não há QR, e sem QR não há cupom: recusa aqui, antes de gastar
+    // número — com classe própria, porque "a SEFAZ calou e não há contingência" não é o mesmo
+    // que erro de configuração para quem precisa decidir o que fazer com a venda (o totem).
+    if (emContingencia && (!cert || qrVersao !== 3))
+      throw new ContingenciaIndisponivel(
+        qrVersao !== 3
+          ? 'Contingência off-line exige QR Code versão 3 nesta UF — o QR v2 off-line não está implementado.'
+          : 'Contingência off-line exige o certificado A1 da loja para assinar o QR Code.',
+      );
+    return { transmissor, cert };
+  }
+
   private async emitirNucleo(p: {
     tenantId: string;
     atorId: string | null;
@@ -1923,25 +2011,8 @@ export class FiscalService {
     // sequência — e buraco não inutilizado até o 10º dia do mês seguinte é presumido pelo
     // Fisco como "documento emitido em contingência e não transmitido" (Ajuste SINIEF
     // 19/16, cl. 11ª, §5º). Então tudo que dá para conferir antes, confere-se antes.
-    const cfgDaLoja = await this.configRaw(tenantId, unidadeId);
-    if (!cfgDaLoja) throw new BadRequestException('Configure o fiscal desta unidade.');
-    // O ambiente do teste muda só nesta cópia: a configuração da loja fica como está.
-    const cfgRaw = p.teste ? { ...cfgDaLoja, ambiente: '2' } : cfgDaLoja;
-    if (p.exigirAtivo && !cfgRaw.ativo)
-      throw new BadRequestException('Emissão fiscal desativada nesta unidade.');
-    const credencial = await obterCredencial(this.db, tenantId, unidadeId);
-    const qrVersao = qrVersaoNfce(String(cfgRaw.uf ?? ''));
-    const cfgPre: any = {
-      ...cfgRaw,
-      ...credencialParaEmissao(credencial, String(cfgRaw.ambiente ?? '2')),
-      qrVersao,
-    };
-    const faltandoPre = camposFaltando(cfgPre);
-    if (faltandoPre.length)
-      throw new BadRequestException(`Configuração fiscal incompleta — falta: ${faltandoPre.join(', ')}.`);
-    // O CNPJ do emitente com letras: a NFC-e do Regem ainda não sai com ele (`cnpj-na-nfce.ts`).
-    const foraPre = emitenteForaDaNfce(cfgPre);
-    if (foraPre) throw new BadRequestException(`${foraPre} Nenhuma nota foi emitida.`);
+    const preVoo = await this.configDaEmissao(tenantId, unidadeId, p.exigirAtivo, !!p.teste);
+    const { cfgRaw, credencial, qrVersao, cfgPre } = preVoo;
     // Como esta operação se declara à SEFAZ: presencial ou entrega a domicílio, com ou sem
     // destinatário, com ou sem intermediador. Fica no PRÉ-VOO porque cada decisão errada aqui é
     // uma rejeição certa — e rejeição descoberta depois da reserva deixa buraco na numeração.
@@ -1954,38 +2025,7 @@ export class FiscalService {
       if (e instanceof EmissaoBloqueada) throw new BadRequestException(e.message);
       throw e;
     }
-    // IBS/CBS da loja do Simples (NT 2026.005): em produção, a partir de 01/03/2027 no fuso da UF, a nota sem o grupo completo
-    // (a alíquota da competência, a classificação de cada item, o regime) para AQUI — antes do número (fail-closed). A mesma
-    // decisão é refeita dentro da transação com o instante da nota (`ibscbsDaEmissao`).
-    this.ibscbsDaEmissao(cfgPre, new Date(), itens, !!p.teste);
-
-    // Sem transmissão possível (sem certificado, UF sem autorizador…): recusa aqui.
-    const transmissor = this.transmitter(cfgPre);
-    // Com certificado, ele é aberto AGORA — senha errada ou chave trocada param aqui, sem número.
-    const cert = cfgPre.certRef ? certificadoParaAssinar(credencial) : null;
-    // E ele tem de SERVIR: dentro da validade e da mesma empresa. Vencido, a SEFAZ derruba a
-    // conexão no aperto de mão TLS e o Node vê isso como rede caída (ECONNRESET) — virava
-    // SILÊNCIO, e a venda saía em CONTINGÊNCIA com o QR assinado por um certificado vencido:
-    // cupom de uma nota que nunca vai autorizar, com número que não se inutiliza (ERR-099).
-    if (cert) {
-      const probs = problemasDoCertificado(cert, cfgPre.cnpj);
-      if (probs.length)
-        throw new BadRequestException(
-          `O certificado digital da loja não serve para emitir: ${probs.join(' ')} ` +
-            'Cadastre o certificado válido na Configuração fiscal. Nenhuma nota foi emitida.',
-        );
-    }
-    // Na contingência o QR leva uma ASSINATURA feita com o mesmo A1 que assina a nota (Manual do
-    // DANFE NFC-e v6.0, §4.4.2) — é ela que prova a autenticidade de um cupom que a SEFAZ ainda
-    // não viu. Sem certificado não há QR, e sem QR não há cupom: recusa aqui, antes de gastar
-    // número — com classe própria, porque "a SEFAZ calou e não há contingência" não é o mesmo
-    // que erro de configuração para quem precisa decidir o que fazer com a venda (o totem).
-    if (p.contingencia && (!cert || qrVersao !== 3))
-      throw new ContingenciaIndisponivel(
-        qrVersao !== 3
-          ? 'Contingência off-line exige QR Code versão 3 nesta UF — o QR v2 off-line não está implementado.'
-          : 'Contingência off-line exige o certificado A1 da loja para assinar o QR Code.',
-      );
+    const { transmissor, cert } = this.provaDaEmissao(preVoo, itens, !!p.contingencia, !!p.teste);
 
     // Valor aproximado dos tributos (Lei 12.741): a tabela do IBPT VIGENTE da UF, só com os NCMs
     // desta nota — a PRÓPRIA da empresa (token do lojista, mig 292) quando cobre todos eles, senão
@@ -2260,6 +2300,41 @@ export class FiscalService {
     const cfg = await this.configRaw(tenantId, unidadeId ?? null);
     if (!cfg?.ativo) return false;
     return !(terminalId && (await this.terminalNaoEmite(tenantId, terminalId)));
+  }
+
+  /**
+   * A NOTA DESTA VENDA SAIRIA? Perguntado ANTES de o cliente pagar no totem, pelo mesmo pré-voo da emissão: o NCM, o
+   * cadastro de cada produto, a configuração, o certificado. Devolve o motivo quando já se sabe que não sairia, ou nulo
+   * (também quando este totem não emite). Não reserva número nem fala com a SEFAZ — ela ainda pode rejeitar depois. O
+   * limite sem CPF fica de fora: quem pede o CPF é o totem, e a conferência não o recebe.
+   */
+  async conferirParaTotem(
+    tenantId: string,
+    unidadeId: string | null,
+    terminalId: string | null,
+    linhas: LinhaFiscal[],
+    taxaServicoPct: number,
+  ): Promise<string | null> {
+    if (!(await this.totemEmiteNfce(tenantId, unidadeId, terminalId))) return null;
+    const emContingencia = !!(await this.modoContingencia(tenantId, unidadeId));
+    let itens: NfceItem[];
+    let preVoo: Awaited<ReturnType<FiscalService['configDaEmissao']>>;
+    try {
+      itens = await this.itensFiscais(tenantId, unidadeId, linhas, taxaServicoPct);
+      preVoo = await this.configDaEmissao(tenantId, unidadeId, true);
+    } catch (e) {
+      const erro = classificarFalhaNfce(e);
+      if (erro.etapa === 'interno') throw e; // o banco não respondeu: não se sabe, e não se recusa por isso
+      return erro.motivo;
+    }
+    try {
+      // Daqui em diante não há banco: o que falha aqui falharia igual na emissão.
+      this.provaDaEmissao(preVoo, itens, emContingencia);
+      exigirCadastroDosItens(preVoo.cfgPre.uf, Number(preVoo.cfgPre.crt) || 1, itens);
+      return null;
+    } catch (e) {
+      return classificarFalhaNfce(e).motivo;
+    }
   }
 
   /**

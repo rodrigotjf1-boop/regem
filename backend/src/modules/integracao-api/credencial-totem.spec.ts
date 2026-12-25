@@ -26,10 +26,10 @@ import { ProblemaException } from './problema';
 
 // A CREDENCIAL PRÓPRIA DO GOGEM (fase 1, mig 323) — contra o Postgres real.
 //
-// O GoGeM passa a chamar as cinco rotas do totem com um token da API de integração (`rgm_it_…`, um por
+// O GoGeM passa a chamar as seis rotas do totem com um token da API de integração (`rgm_it_…`, um por
 // loja, só o resumo guardado), no lugar do token de equipamento `servidor_local` (mig 290). Prova-se:
 //   • só o cliente `gogem` recebe os três escopos do totem, e sempre de UMA loja;
-//   • o token passa nas cinco rotas, cada uma com o seu escopo; o contexto é o da loja do token, com o
+//   • o token passa nas seis rotas, cada uma com o seu escopo; o contexto é o da loja do token, com o
 //     equipamento que já representava o GoGeM (a venda sai igual) — nunca o de outra loja;
 //   • sem o escopo: 403; token de outro cliente (Farol): 403; revogado: 401, e NÃO cai para o token antigo;
 //   • sem token novo, o `X-Sync-Token` antigo segue valendo (transição); no servidor da loja só ele vale;
@@ -94,10 +94,11 @@ async function subirDmsIdFalso(): Promise<DmsIdFalso> {
   };
 }
 
-// As cinco rotas do totem e o escopo de cada uma.
+// As seis rotas do totem e o escopo de cada uma.
 const ROTAS: Array<[any, string, string]> = [
   [CatalogoSyncController, 'catalogo', 'totem.catalogo.ler'],
   [CatalogoSyncController, 'pausar', 'totem.produtos.pausar'],
+  [VendasExternaController, 'conferirTotem', 'totem.vendas.lancar'],
   [VendasExternaController, 'venderTotem', 'totem.vendas.lancar'],
   [VendasExternaController, 'falhaTotem', 'totem.vendas.lancar'],
   [DeliveryController, 'totemDinheiro', 'totem.vendas.lancar'],
@@ -220,7 +221,7 @@ descrever('credencial própria do GoGeM — token de integração nas rotas do t
     expect(t).toEqual({ cliente: 'gogem', escopos: ESCOPOS_TOTEM, unidade_id: e.lojas[0], so_resumo: true });
   });
 
-  it('o token do GoGeM passa nas cinco rotas, com a loja do token e o equipamento que já o representava', async () => {
+  it('o token do GoGeM passa nas seis rotas, com a loja do token e o equipamento que já o representava', async () => {
     const e = await empresa();
     const antigo = await credencialAntiga(e, e.lojas[0]);
     const novo = await emitir(e, e.lojas[0], 'gogem', ESCOPOS_TOTEM);
@@ -314,7 +315,7 @@ descrever('credencial própria do GoGeM — token de integração nas rotas do t
   }
   const pelaLigacao = (ligacao: string, token = dmsId.emitir()) => ({ authorization: `Bearer ${token}`, 'dms-ligacao': ligacao });
 
-  it('pela ligação (token do DMS ID + DMS-Ligacao): passa nas cinco rotas, com a loja da ligação e o equipamento do GoGeM, sem X-Sync-Token', async () => {
+  it('pela ligação (token do DMS ID + DMS-Ligacao): passa nas seis rotas, com a loja da ligação e o equipamento do GoGeM, sem X-Sync-Token', async () => {
     const e = await empresa();
     const antigo = await credencialAntiga(e, e.lojas[0]);
     const acesso = await emitir(e, e.lojas[0], 'gogem', ESCOPOS_TOTEM);

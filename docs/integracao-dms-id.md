@@ -159,7 +159,7 @@ Vale para as duas vias (o `rgm_it_` e a ligação). Nasce desligado (`HUB_LIGADO
   tentar de novo, sem descartar a credencial.
 - **Hub fora do ar:** nada muda para quem chama. A fila espera na memória do processo (até 5.000 chamadas), e vale a
   última lista de parada lida.
-- **Fora daqui:** as cinco rotas do totem (GoGeM), que também aceitam o `rgm_it_`, não passam pela parada nem pelo
+- **Fora daqui:** as seis rotas do totem (GoGeM), que também aceitam o `rgm_it_`, não passam pela parada nem pelo
   registro: elas lançam a venda do totem na loja, e parar a integração não pode parar o totem de vender.
 
 | Variável | Valor |
@@ -466,7 +466,7 @@ No dia do anúncio, **toda resposta** a elas passa a levar:
 - **A ligação nunca leva** os cabeçalhos, e o **servidor da loja** também não: lá o `X-Sync-Token` fica (P-6).
 - **Nada muda além dos cabeçalhos:** a credencial segue valendo até o `Sunset`. A recusa depois dele é outra peça (P-4).
 - **Onde:** `common/retirada-credencial.ts`, chamado no `IntegracaoTokenGuard` (o `rgm_it_` nas rotas da porta) e no
-  `CredencialDoTotemGuard` (o `rgm_it_` e o caminho antigo nas cinco rotas do totem). Testes:
+  `CredencialDoTotemGuard` (o `rgm_it_` e o caminho antigo nas seis rotas do totem). Testes:
   `common/retirada-credencial.spec.ts` e `credencial-totem.spec.ts` ("o anúncio da retirada").
 
 **Configuração (distribuição, Dokploy, serviço `regem-api`):**
@@ -490,8 +490,8 @@ valer na nuvem:
 | O que | Antes | Desligada |
 |---|---|---|
 | `rgm_it_` nas rotas da porta (`IntegracaoTokenGuard`) | vale até ser revogado | 401 `token-invalido`, com a frase do clique, sem ir ao banco |
-| `rgm_it_` e `X-Sync-Token` nas cinco rotas do totem, **na nuvem** | valem | 401 `token-invalido`, com a frase do clique |
-| `X-Sync-Token` nas cinco rotas do totem, **no servidor da loja** | vale | vale (P-6: o totem fala com o servidor pela rede da loja) |
+| `rgm_it_` e `X-Sync-Token` nas seis rotas do totem, **na nuvem** | valem | 401 `token-invalido`, com a frase do clique |
+| `X-Sync-Token` nas seis rotas do totem, **no servidor da loja** | vale | vale (P-6: o totem fala com o servidor pela rede da loja) |
 | A troca da página de 01/10 (`POST /integracao/autorizacao/token` sem `Authorization`) | entrega o token colado | 404 `nao-encontrado` |
 | A troca automática (`POST /integracao/dms-id/ligacao`) | troca o token colado pela ligação | 404 `nao-encontrado` |
 | A emissão pelo console da distribuição | emite o token colado | recusada (400), com a frase |

@@ -29,14 +29,14 @@ import {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// A CREDENCIAL DO TOTEM (GoGeM) NAS CINCO ROTAS DELE — fase 1 da credencial própria (mig 323, 14/10/2026).
+// A CREDENCIAL DO TOTEM (GoGeM) NAS SEIS ROTAS DELE — fase 1 da credencial própria (mig 323, 14/10/2026).
 //
 // Até aqui o GoGeM chamava com o token de um equipamento `servidor_local` (mig 290) — a mesma espécie de
 // credencial do servidor da loja, guardada em texto puro no Regem e no GoGeM. Agora ele tem token PRÓPRIO
 // da API de integração: `Authorization: Bearer rgm_it_…`, um por loja, emitido pelo console da distribuição
 // com a autorização do presidente, só o resumo (SHA-256) guardado, com escopos, revogação e último uso.
 //
-// As cinco rotas aceitam os dois na TRANSIÇÃO:
+// As seis rotas aceitam os dois na TRANSIÇÃO:
 //  • `Authorization: Bearer rgm_it_…` → o token de integração decide sozinho: inválido, revogado ou
 //    vencido = 401 (nunca cai para o token antigo, senão revogar não valeria); só o cliente `gogem` e só
 //    com o escopo da rota (403); a loja é a do token;

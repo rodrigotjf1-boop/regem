@@ -78,15 +78,20 @@ export function pagamentosParaReais(
   }));
 }
 
+/** As linhas do carrinho, iguais na venda paga e no pedido que espera o pagamento. */
+function paraItensDoRegem(itens: VendaTotemGogem['itens']): { codigoPdv: string; quantidade: number; observacao?: string }[] {
+  return (itens ?? []).map((i) => ({
+    codigoPdv: (i.codigoPdv ?? '').toString().trim(),
+    quantidade: Number(i.quantidade) || 1,
+    ...(i.observacao ? { observacao: i.observacao } : {}),
+  }));
+}
+
 /** Venda PAGA (cartão/PIX) → corpo do `venderTotem` (`/vendas/externa-pdv`). */
 export function paraVendaExternaPdv(dto: VendaTotemGogem) {
   return {
     idempotencyKey: (dto.idempotencyKey ?? '').toString(),
-    itens: (dto.itens ?? []).map((i) => ({
-      codigoPdv: (i.codigoPdv ?? '').toString().trim(),
-      quantidade: Number(i.quantidade) || 1,
-      ...(i.observacao ? { observacao: i.observacao } : {}),
-    })),
+    itens: paraItensDoRegem(dto.itens),
     pagamentos: (dto.pagamentos ?? []).map((p) => ({
       forma: (p.forma ?? '').toString(),
       valor: paraReais(Number(p.valor) || 0), // CENTAVOS → REAIS
@@ -126,18 +131,17 @@ export function documentoParaNota(v: unknown): string | undefined {
  *
  * O `cpf` vai junto: é ele que a NFC-e usa. Antes ficava de fora — o cliente digitava o CPF
  * no totem e a nota saía sem ele; acima do limite de identificação da UF (R$ 2.000 no RJ),
- * a emissão era recusada.
+ * a emissão era recusada. O "comer aqui/viagem" e a observação do item também vão: a cozinha
+ * faz este pedido igual ao pago no totem.
  */
 export function paraPedidoDinheiro(dto: VendaTotemGogem) {
   const cpf = documentoParaNota(dto.cpf);
   return {
     idempotencyKey: (dto.idempotencyKey ?? '').toString(),
-    itens: (dto.itens ?? []).map((i) => ({
-      codigoPdv: (i.codigoPdv ?? '').toString().trim(),
-      quantidade: Number(i.quantidade) || 1,
-    })),
+    itens: paraItensDoRegem(dto.itens),
     ...(dto.cliente ? { cliente: dto.cliente } : {}),
     ...(cpf ? { cpf } : {}),
+    ...(dto.consumo ? { consumo: dto.consumo } : {}),
     ...(senhaComoTexto(dto.senhaLocal)
       ? { senhaPlataforma: senhaComoTexto(dto.senhaLocal) }
       : {}),
@@ -146,7 +150,7 @@ export function paraPedidoDinheiro(dto: VendaTotemGogem) {
 }
 
 /**
- * Resposta ao totem no formato do contrato GoGeM (`{comandaId, senha, total}`).
+ * Resposta ao totem no formato do contrato GoGeM (`{comandaId, senha, senhaPrefixo?, total}`).
  * Nada de campo interno do Regem: `producaoPayloads` é fila de produção e não pode
  * vazar para um aparelho de sala.
  */
@@ -158,6 +162,8 @@ export function respostaParaTotem(r: any) {
   return {
     comandaId: r.comandaId ?? null,
     senha: numeroOuNulo(r.senha ?? r.numero),
+    // A letra da série ("T"): o papel do cliente sai "T-12", que não se confunde com a senha 12 do balcão.
+    ...(r.senhaPrefixo ? { senhaPrefixo: String(r.senhaPrefixo) } : {}),
     total: numeroOuNulo(r.total),
     ...(r.idempotente ? { idempotente: true } : {}),
     ...(r.nfce !== undefined ? { nfce: r.nfce } : {}),

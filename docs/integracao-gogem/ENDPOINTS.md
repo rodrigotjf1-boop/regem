@@ -36,17 +36,17 @@
 | **Escopo** | Nível-dispositivo, revogável. `req.sync = { tenantId, unidadeId, equipamentoId }` — **tenant derivado do dispositivo, não spoofável pelo body**. Injeta via `@SyncCtx()`. |
 | **Onde já é usado** | Telemetria/comandos do edge (`edge.controller.ts:83,109`), ingest de pedidos (`delivery.controller.ts:29`), resultado de TEF (`tef.controller.ts:86`), handshake do Socket.IO. |
 
-**A credencial do GoGeM só abre as rotas dele (desde 14/10/2026 — fase 0 da credencial própria, pedido do Hub DMS).** Ela é o token de um `servidor_local` marcado pelo `X-Integrador: gogem` (mig 290) e passava pelo mesmo `SyncTokenGuard` do servidor da loja — abria também o sincronismo inteiro da empresa (`/sync/pull`, `/sync/snapshot`, `/sync/restore`, `/sync/push`) e o tempo real. Agora, NA NUVEM, a credencial de integrador (marcada, ou que chega com `X-Integrador` conhecido) passa só nas rotas com `@AceitaIntegrador()` — `GET /sync/catalogo`, `POST /sync/produtos/pausa`, `POST /vendas/externa-pdv`, `POST /vendas/externa-pdv/falha` e `POST /delivery/totem-dinheiro` —; o resto responde **403** e o handshake do Socket.IO é recusado. O servidor da loja não muda. Próximas fases: token `rgm_it_` próprio com escopos (API de integração) e aviso Regem → GoGeM assinado.
+**A credencial do GoGeM só abre as rotas dele (desde 14/10/2026 — fase 0 da credencial própria, pedido do Hub DMS).** Ela é o token de um `servidor_local` marcado pelo `X-Integrador: gogem` (mig 290) e passava pelo mesmo `SyncTokenGuard` do servidor da loja — abria também o sincronismo inteiro da empresa (`/sync/pull`, `/sync/snapshot`, `/sync/restore`, `/sync/push`) e o tempo real. Agora, NA NUVEM, a credencial de integrador (marcada, ou que chega com `X-Integrador` conhecido) passa só nas rotas com `@AceitaIntegrador()` — `GET /sync/catalogo`, `POST /sync/produtos/pausa`, `POST /vendas/externa-pdv/conferir` (desde 25/12/2026, §3.5), `POST /vendas/externa-pdv`, `POST /vendas/externa-pdv/falha` e `POST /delivery/totem-dinheiro` —; o resto responde **403** e o handshake do Socket.IO é recusado. O servidor da loja não muda. Próximas fases: token `rgm_it_` próprio com escopos (API de integração) e aviso Regem → GoGeM assinado.
 
 **Credencial PRÓPRIA do GoGeM (desde 14/10/2026 — fase 1, mig 323).** O GoGeM passa a ter token da API de integração, no lugar do token de equipamento:
 - **Emissão:** console da distribuição › Integrações › Tokens de integração › cliente **GoGeM**, a **loja**, os escopos, quem autorizou (presidente ativo da empresa) e a evidência. O token `rgm_it_…` aparece UMA vez e vai direto para a configuração da integração no GoGeM (o Regem guarda só o SHA-256). Um token por loja.
-- **Uso:** `Authorization: Bearer rgm_it_…` nas MESMAS cinco rotas, com os mesmos corpos. Escopos: `totem.catalogo.ler` (`GET /sync/catalogo`), `totem.produtos.pausar` (`POST /sync/produtos/pausa`) e `totem.vendas.lancar` (`POST /vendas/externa-pdv`, `POST /vendas/externa-pdv/falha`, `POST /delivery/totem-dinheiro`). A loja é a do token (o GoGeM não manda loja). Erros em `application/problem+json`: **401** token inválido, revogado ou vencido; **403** escopo que o token não tem (ou token que não é do GoGeM); **429** limite do token, com `Retry-After`.
+- **Uso:** `Authorization: Bearer rgm_it_…` nas MESMAS seis rotas, com os mesmos corpos. Escopos: `totem.catalogo.ler` (`GET /sync/catalogo`), `totem.produtos.pausar` (`POST /sync/produtos/pausa`) e `totem.vendas.lancar` (`POST /vendas/externa-pdv/conferir`, `POST /vendas/externa-pdv`, `POST /vendas/externa-pdv/falha`, `POST /delivery/totem-dinheiro`). A loja é a do token (o GoGeM não manda loja). Erros em `application/problem+json`: **401** token inválido, revogado ou vencido; **403** escopo que o token não tem (ou token que não é do GoGeM); **429** limite do token, com `Retry-After`.
 - **Transição:** o `X-Sync-Token` (+ `X-Integrador: gogem`) segue valendo até o GoGeM trocar. Se o `Authorization: Bearer rgm_it_…` vier, ele decide SOZINHO — revogado é 401, nunca cai para o token antigo. A venda feita com o token novo sai igual à de hoje (a origem é o equipamento que já representava o GoGeM na loja).
 - **Não muda:** na rede da loja, o totem segue falando com o servidor da loja pelo token de totem. A SAÍDA (aviso de cancelamento e "Publicar no GoGeM") ainda usa o token antigo — a fase 2 troca por aviso assinado.
 
 **Pelo clique (desde 15/11/2026 — Hub DMS F6, plano "Clique GoGeM → Regem"; nasce parado).** O presidente autoriza o GoGeM na página do Regem, loja por loja, e ninguém cola token:
 - **Pedido e troca:** o mesmo contrato do clique dos outros produtos da DMS (Padrão DMS §3): `POST /integracao/autorizacao/pedido` com o token do DMS ID do GoGeM (`redirect_uri` = `https://app.gogem.com.br/integracoes/regem/volta`, a env `INTEGRACAO_GOGEM_REDIRECT_URIS` troca; `scope` = as três do totem, todas necessárias), a página `app.dmsregem.com/integracoes/autorizar` e `POST /integracao/autorizacao/token`, que devolve `lojas[]` com a ligação de cada loja marcada (`dms_lg_regem_…`, o segredo só nessa resposta). O acesso ativo da loja com o GoGeM (o token colado ou um clique anterior) é trocado na mesma transação, e o novo soma o que ele liberava.
-- **Uso:** `Authorization: Bearer <token do DMS ID do GoGeM>` + `DMS-Ligacao: <ligação da loja>` nas MESMAS cinco rotas, com os mesmos corpos — sem `X-Sync-Token`. Valem as permissões que a loja autorizou E o token do DMS ID tem. A loja é a da ligação; a venda sai igual (a origem é o equipamento que representa o GoGeM na loja). **401** token do DMS ID ou ligação que não vale (de outro aplicativo, revogada) — nunca cai no caminho antigo; **403** permissão que falta; **429** o limite, como no token.
+- **Uso:** `Authorization: Bearer <token do DMS ID do GoGeM>` + `DMS-Ligacao: <ligação da loja>` nas MESMAS seis rotas, com os mesmos corpos — sem `X-Sync-Token`. Valem as permissões que a loja autorizou E o token do DMS ID tem. A loja é a da ligação; a venda sai igual (a origem é o equipamento que representa o GoGeM na loja). **401** token do DMS ID ou ligação que não vale (de outro aplicativo, revogada) — nunca cai no caminho antigo; **403** permissão que falta; **429** o limite, como no token.
 - **Pausa:** pelo acesso de integração (o token `rgm_it_` ou a ligação), `POST /sync/produtos/pausa` só aceita o canal do totem (`gogem`, o padrão); outro canal = **400**. É o que a página diz ao presidente. O caminho antigo (`X-Sync-Token`) segue como era.
 - **Avisos assinados:** a troca revoga o token antigo, e o registro do aviso ia com ele. O GoGeM registra de novo pela ligação (`PUT /integracao/webhook`, que já aceita a ligação) logo depois da troca.
 - **Nada liga sozinho:** o GoGeM pede com o client_id dele em `DMS_ID_APLICATIVOS` do `regem-api`, e o token do DMS ID só traz as permissões do totem depois que a distribuição as criar no recurso do Regem e der a função "GoGeM no Regem" ao aplicativo do GoGeM.
@@ -164,6 +164,49 @@ Todos os canais (iFood, Anota Aí, 99food, Cardápio Web, Open Delivery, manual)
 | Cashback/fidelidade | **NÃO** no balcão | só no `aceitar` externo (`delivery.service.ts:541`) |
 | Impressão | `imprimirViaCliente` `:574` | via do cliente na impressora `cupom` do terminal |
 | KDS/produção | `producao.criarPedidos` `:461` + `emitirNovos` `:570` | ordens duráveis roteadas por destino do produto |
+
+### 3.5 A venda do totem, como ela é hoje (25/12/2026) ✅
+
+A lacuna abaixo (L-VEN-1) virou estas quatro rotas, todas no escopo `totem.vendas.lancar`:
+
+| Rota | Quando | O que grava |
+|---|---|---|
+| `POST /vendas/externa-pdv/conferir` | antes de cobrar, em toda forma de pagamento | nada |
+| `POST /vendas/externa-pdv` | cartão ou PIX aprovado | a venda fechada (caixa, estoque, cozinha, nota) |
+| `POST /delivery/totem-dinheiro` | o cliente vai pagar no caixa | o pedido a receber em PDV › Retirada; a venda nasce quando o caixa cobra |
+| `POST /vendas/externa-pdv/falha` | o pagamento não passou | o aviso da falha, sem venda |
+
+**Conferir antes de cobrar.** No totem o pagamento vem antes da venda: recusa depois dele é cliente que pagou e ficou sem o
+pedido. A conferência usa as mesmas regras da venda (os itens, o total e, na loja que emite, o pré-voo da nota):
+
+```jsonc
+// as linhas da venda (o produto e, em seguida, uma linha por adicional) e o que vai ser cobrado, em CENTAVOS
+{ "itens": [ { "codigoPdv": "10", "quantidade": 1 }, { "codigoPdv": "3001", "quantidade": 1 } ], "totalCentavos": 2300 }
+
+// sempre 200 quando deu para conferir
+{ "confere": true, "totalCentavos": 2300, "pausados": ["3001"] }
+{ "confere": false, "code": "TOTAL_DIFERENTE_DO_COBRADO", "message": "…" }
+```
+
+| `code` | Quer dizer | O que se espera do totem |
+|---|---|---|
+| `CODIGO_NAO_ENCONTRADO`, `ITEM_SEM_CODIGO`, `TOTAL_DIFERENTE_DO_COBRADO` | o cardápio do totem está diferente do cadastro | não cobrar e buscar o cardápio de novo |
+| `NOTA_FISCAL_NAO_SAIRIA` | certificado, cadastro fiscal do item ou configuração: a venda paga seria desfeita | não cobrar cartão nem PIX; o pedido pago no caixa segue, porque a nota dele sai no caixa |
+
+- `pausados` são os códigos desta venda que a loja tirou do totem (acabou, pausado, fora do cardápio, opção esgotada). É
+  aviso, nunca recusa: a loja pode manter o item à venda pelo painel do GoGeM.
+- `message` é para o registro e o suporte; o texto do cliente é do totem.
+- Falha nossa ao conferir é erro HTTP, nunca `confere: false`: sem saber, o totem segue como antes.
+- O que só a SEFAZ responde (rejeição, silêncio) e o preço que muda entre a conferência e o fim do pagamento ainda aparecem
+  depois da cobrança.
+
+**Nas duas gravações:** `consumo` (`local` ou `viagem`) sai em destaque na comanda da cozinha; `cpf` vai para a nota; a
+resposta traz `senha` e `senhaPrefixo`, e o cliente lê os dois juntos ("T-5"). O totem tem série própria: o balcão também tem
+a senha 5, e é a letra que separa. A mesma `idempotencyKey` devolve a mesma senha. **409** `PAGAMENTO_REGISTRADO_COMO_FALHA`:
+a chave já entrou como falha de pagamento, então não há venda a devolver.
+
+Na rede da loja, `POST /vendas/retido` (o pedido que espera o cartão ou o PIX) passa pelas mesmas conferências antes de ser
+gravado, e a recusa é 400 com o mesmo `code`.
 
 ### VERDICT + LACUNA/proposta
 - **Existe** um ingest externo reutilizável, autenticado por dispositivo, casando por `codigo_pdv` e idempotente: `POST /api/v1/delivery/ingest`. É exatamente como iFood/Anota Aí/99food já lançam. **Serve para "totem como canal de delivery/pré-pago".**

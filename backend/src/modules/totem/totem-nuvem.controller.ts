@@ -24,6 +24,7 @@ export class TotemNuvemController {
     'kiosk/latest',
     'pagamentos/pix',
     'pagamentos/pix/:id',
+    'pagamentos/pix/:id/cancelar',
     'pagamentos/point',
     'pagamentos/point/:id',
     'pagamentos/point/:id/cancelar',
