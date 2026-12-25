@@ -11,6 +11,7 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { texto2 } from '@/components/ui/lista';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Gaveta } from '@/components/ui/sobreposto';
+import { useAvisarOPresidente } from '@/components/financeiro/contas/avisar';
 import { BOTAO_DO_PE, Faixa, Historico, Par, Pares, Secao } from '@/components/financeiro/contas/pecas';
 import { DialogoDeMudarComoRecebe, DialogoDeMudarOContato } from './como-ele-recebe-dialogos';
 
@@ -56,6 +57,7 @@ export function ComoEleRecebe({ id, nome, aoFechar, aoMudar }: { id: string; nom
   const [estado, setEstado] = useState<Estado>({ tipo: 'carregando' });
   const [passo, setPasso] = useState<'mudar' | 'contato' | null>(null);
   const [feito, setFeito] = useState('');
+  const { avisando, avisar } = useAvisarOPresidente();
   const ler = useRef(soAMaisNova()).current;
 
   const carregar = useCallback(() => {
@@ -148,6 +150,11 @@ export function ComoEleRecebe({ id, nome, aoFechar, aoMudar }: { id: string; nom
           {presidente && (
             <Button type="button" size="sm" className={BOTAO_DO_PE} onClick={() => setPasso('mudar')}>
               Mudar como ele recebe
+            </Button>
+          )}
+          {f.acoes.includes('avisar_presidente') && (
+            <Button type="button" variant="outline" size="sm" className={BOTAO_DO_PE} disabled={avisando} onClick={() => void avisar(() => apiContas.avisarQuePediram(f.id))}>
+              Avisar o presidente
             </Button>
           )}
         </Secao>

@@ -101,8 +101,11 @@ const MOTIVO: Record<string, string> = {
   // A loja da entrada numa rede e o "Lançar" que o Regem recusou (frente I da auditoria do Estoque R2, 07/12/2026).
   loja: 'esperando você dizer em qual loja a mercadoria entrou',
   nao_deu: 'o Regem recusou o lançamento: o motivo foi dito na conversa',
-  // As contas conferidas (mig 613): o presidente descartou a cobrança na tela.
+  // As contas conferidas (mig 613): o que se resolve em Financeiro › Contas a pagar, o comprovante de um pagamento (não vira conta) e a
+  // cobrança que veio escrita na mensagem.
   descartado: 'descartada em Financeiro › Contas a pagar',
+  comprovante: 'é o comprovante de um pagamento, não uma conta',
+  por_mensagem: 'a cobrança veio escrita na mensagem',
 };
 const ORIGEM: Record<Exclude<Origem, null>, string> = { codigo: 'código', ia: 'IA', pessoa: 'conversa' };
 

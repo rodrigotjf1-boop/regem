@@ -299,6 +299,9 @@ export function corpoDoLancar(f: FormularioDeLancar, chave: string, pin: string)
 
 export interface SaidaDaConta { ok: true; id: string; situacao: Situacao | 'descartada' | 'desfeita' | 'fora'; tituloId: string | null; repetido?: boolean; juntou?: boolean; motivos?: string[] }
 
+/** "Avisar o presidente": `avisado: false` = ele não recebe este aviso pelo Mister. A frase é a que a tela mostra. */
+export interface RespostaDoPedido { avisado: boolean; frase: string }
+
 /** O que dizer depois de mandar: a conta que não confere entrou segurada, e não é erro. */
 export function depoisDeLancar(s: Pick<SaidaDaConta, 'situacao' | 'juntou'>): { tom: 'ok' | 'aviso'; texto: string } {
   if (s.situacao === 'segurada') return { tom: 'aviso', texto: 'Quem recebe não confere: a conta ficou segurada e ainda não entrou nas contas. Veja por quê.' };

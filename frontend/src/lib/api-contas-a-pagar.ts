@@ -19,6 +19,7 @@ import type {
   Nomeado,
   Primeiro,
   RespostaDaLista,
+  RespostaDoPedido,
   SaidaDaConta,
 } from './contas-a-pagar';
 import type { PinDaPagina } from './mister-link';
@@ -95,6 +96,7 @@ export const apiContas = {
   baixaComPin: (id: string, c: { chave: string; pagoEm: string; comprovante: string; versao: string; pin: string }) =>
     daConta(id, 'baixa-com-pin', { chave: c.chave, pagoEm: c.pagoEm, versao: c.versao, pin: c.pin, ...(c.comprovante ? { comprovanteRef: c.comprovante } : {}) }),
   desfazerBaixa: (id: string, versao: string) => daConta(id, 'desfazer-baixa', { versao }),
+  avisarPresidente: (id: string, versao: string) => enviar<RespostaDoPedido>('POST', `/contas-a-pagar/${encodeURIComponent(id)}/avisar-presidente`, { versao }),
   abrirFoto: (id: string, qual: 'conta' | 'comprovante') => enviar<{ url: string }>('POST', `/contas-a-pagar/${encodeURIComponent(id)}/abrir-foto`, { qual }),
 
   quemCobra: () => pedir<{ linhas: LinhaDeQuemCobra[] }>('/contas-a-pagar/quem-cobra'),
@@ -109,4 +111,6 @@ export const apiContas = {
   mudarComoRecebe: (id: string, corpo: ReturnType<typeof corpoDoRecebe>) => enviar<ComoRecebe>('PUT', `/fornecedores/${encodeURIComponent(id)}/recebe`, corpo),
   mudarContato: (id: string, c: { telefone: string; email: string; versao: string; pin: string }) =>
     enviar<ComoRecebe>('PUT', `/fornecedores/${encodeURIComponent(id)}/contato`, { telefone: c.telefone, email: c.email, versao: c.versao, pin: c.pin }),
+  /** Pediram para mudar a conta dele. Vai sem corpo: o número que veio no pedido não se guarda. */
+  avisarQuePediram: (id: string) => enviar<RespostaDoPedido>('POST', `/fornecedores/${encodeURIComponent(id)}/avisar-presidente`, {}),
 };

@@ -25,6 +25,7 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { ListaDados, Selo, texto2 } from '@/components/ui/lista';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
+import { useAvisarOPresidente } from './avisar';
 import { DialogoDaConta, type AcaoComDialogo } from './dialogos-da-conta';
 import { BOTAO_DO_PE, Faixa, Historico, Par, Pares, Secao } from './pecas';
 
@@ -184,8 +185,12 @@ export function GavetaDaConta({
 
   const c = estado.tipo === 'pronto' ? estado.c : null;
   const botoes = c ? botoesDaConta(c, presidente) : [];
+  // O pedido fica em "O que aconteceu", e a conta pode ter mudado no meio: ela é lida de novo.
+  const { avisando, avisar } = useAvisarOPresidente(carregar);
   const tocar = (b: BotaoDaConta) => {
-    if (b.acao !== 'ligar' && b.acao !== 'avisar_presidente') setAcao(b.acao);
+    if (b.acao === 'ligar' || !c) return;
+    if (b.acao === 'avisar_presidente') void avisar(() => apiContas.avisarPresidente(id, c.versao));
+    else setAcao(b.acao);
   };
 
   let corpo: React.ReactNode;
@@ -313,7 +318,14 @@ export function GavetaDaConta({
                   {b.rotulo}
                 </a>
               ) : (
-                <Button key={b.acao} type="button" variant={b.tom === 'principal' ? 'default' : b.tom === 'perigo' ? 'destructive' : 'outline'} className={BOTAO_DO_PE} onClick={() => tocar(b)}>
+                <Button
+                  key={b.acao}
+                  type="button"
+                  variant={b.tom === 'principal' ? 'default' : b.tom === 'perigo' ? 'destructive' : 'outline'}
+                  className={BOTAO_DO_PE}
+                  disabled={avisando}
+                  onClick={() => tocar(b)}
+                >
                   {b.rotulo}
                 </Button>
               ),

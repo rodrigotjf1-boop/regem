@@ -201,6 +201,8 @@ export function servidor(campos = {}) {
     nivel: 'presidente', veValores: true, cadastra: true, pin: 'aprovacao', ligada: true, vazia: false, lojas: LOJAS, extrato: { ate: '2026-12-21', semExtrato: [] }, porPagina: 50, documentosModo: 'sozinho', documentosLigado: true,
     contas: contasDeExemplo(), faltam: FALTAM(), todoMes: DE_TODO_MES(), quemCobra: QUEM_COBRA(), recebe: RECEBE(), passo: 10, novas: 0,
     falhas: [], atrasos: {}, pedidos: [], envios: [], porChave: {},
+    // "Avisar o presidente" (o gerente): ele recebe os avisos pelo Mister, e de quais contas e fornecedores já pediram.
+    presidenteRecebe: true, pediram: new Set(),
     // A tela de sempre (com a conferência desligada, ou no servidor da loja): a lista do Financeiro.
     titulos: [
       { id: 't-1', tipo: 'pagar', descricao: 'Conta de luz', categoria: 'Luz', valor: '1184.37', vencimento: '2026-12-07', recorrencia: 'nenhuma', status: 'aberto' },
@@ -293,7 +295,7 @@ function primeiro(S) {
 
 // ── a gaveta (a de `contas-leitura.service.ts` › `ver`) ──────────────────────────────────────────────────────────────
 function acoesDe(S, c) {
-  if (!doPresidente(S)) return c.base === 'conferir' ? ['lancar'] : [];
+  if (!doPresidente(S)) return c.base === 'conferir' ? ['lancar'] : c.base === 'segurada' ? ['avisar_presidente'] : [];
   if (c.base === 'segurada') return ['descartar', 'liberar'];
   if (c.base === 'conferir') return ['descartar', 'lancar'];
   const fecha = ['baixa_com_pin', ...(c.achado ? ['baixa_pelo_extrato'] : [])];
@@ -436,13 +438,22 @@ function lancarAMao(S, corpo) {
   return (S.porChave[corpo.chave] = saida(nova, segura ? { motivos: ['banco_nunca_usado'] } : {}));
 }
 
+/** "Avisar o presidente", com as frases de `aviso-ao-presidente.service.ts`. `anotar`: o que fica gravado na primeira vez. */
+function pedirAoPresidente(S, alvo, frase, anotar = () => {}) {
+  if (!S.presidenteRecebe) return { avisado: false, frase: 'O presidente não recebe este aviso pelo Mister. Conte a ele você mesmo.' };
+  if (S.pediram.has(alvo)) return { avisado: true, frase: 'O presidente já foi avisado.' };
+  S.pediram.add(alvo);
+  anotar();
+  return { avisado: true, frase };
+}
+
 function verFornecedor(S, chave) {
   const f = S.recebe[chave];
   if (!f) throw new Recusa(404, 'FORNECEDOR_NAO_ENCONTRADO', 'Fornecedor não encontrado.');
   const p = doPresidente(S);
   return {
     id: chave, ...f, recebe: p ? f.recebe : { ...f.recebe, conta: f.recebe.conta && 'Cadastrada', contaDeAntes: null, pix: f.recebe.pix && 'Cadastrada' }, oQueMudou: p ? f.oQueMudou : [], segurada: p ? f.segurada : null,
-    acoes: p ? ['mudar', 'contato'] : ['contato'], formulario: p ? f.formulario : null,
+    acoes: p ? ['mudar', 'contato'] : ['contato', 'avisar_presidente'], formulario: p ? f.formulario : null,
   };
 }
 
@@ -452,7 +463,7 @@ const paginaDoPin = (S) => (S.pin === 'criar' ? { tipo: 'criar', frase: null } :
 /** Uma resposta da API: o corpo, ou `Recusa`. `undefined` = a rota não é desta simulação. */
 function rotear(S, metodo, p, q, corpo) {
   const chave = `${metodo} ${p}`;
-  const dasContas = p.startsWith('/contas-a-pagar') || p === '/fornecedores/recebe/pin' || /^\/fornecedores\/[^/]+\/(recebe|contato)$/.test(p);
+  const dasContas = p.startsWith('/contas-a-pagar') || p === '/fornecedores/recebe/pin' || /^\/fornecedores\/[^/]+\/(recebe|contato|avisar-presidente)$/.test(p);
   if (dasContas && !S.ligada && chave !== 'GET /contas-a-pagar') throw new Recusa(409, 'CONTAS_DESLIGADAS', 'A conferência das contas está desligada.');
   switch (chave) {
     case 'GET /modulos/meus': return {};
@@ -528,12 +539,18 @@ function rotear(S, metodo, p, q, corpo) {
     }
     if (m[2] === 'abrir-foto') return { url: 'https://papel.exemplo.test/conta.png' };
     if (corpo.versao !== c.versao) throw new Recusa(409, 'CONTA_MUDOU', MUDOU);
+    // O pedido não muda a conta: ela fica na mesma versão, com mais uma linha em "O que aconteceu".
+    if (m[2] === 'avisar-presidente')
+      return pedirAoPresidente(S, c.id, 'Combinado: aviso o presidente agora, com o motivo. Só ele libera.', () => {
+        c.historia = [...c.historia, evento('Pediu ao presidente que olhe esta conta.', 'Você', 'hoje às 15:00', '2026-12-22T15:00:00')];
+      });
     ACOES[m[2]](S, c, corpo);
     return saida(c);
   }
-  m = p.match(/^\/fornecedores\/([^/]+)\/(recebe|contato)$/);
+  m = p.match(/^\/fornecedores\/([^/]+)\/(recebe|contato|avisar-presidente)$/);
   if (m) {
     const f = S.recebe[m[1]];
+    if (m[2] === 'avisar-presidente') return pedirAoPresidente(S, m[1], `Combinado: aviso o presidente agora. Ele liga para ${f.nome} no número do cadastro antes de mudar qualquer coisa.`);
     if (metodo === 'GET') return verFornecedor(S, m[1]);
     if (corpo.versao !== f?.versao) throw new Recusa(409, 'FORNECEDOR_MUDOU', 'O cadastro deste fornecedor mudou enquanto você olhava. Veja como ele está agora.');
     conferirPin(S, corpo);

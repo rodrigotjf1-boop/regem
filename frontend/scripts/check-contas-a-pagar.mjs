@@ -161,6 +161,7 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
     [() => apiContas.baixaComPin('c1', { chave: 'chave-02', pagoEm: '2026-12-22', comprovante: '', versao: v, pin }), 'POST /contas-a-pagar/:id/baixa-com-pin', 'BaixaComPinDto', []],
     [() => apiContas.baixaComPin('c1', { chave: 'chave-02', pagoEm: '2026-12-22', comprovante: 'https://exemplo.invalid/b.jpg', versao: v, pin }), 'POST /contas-a-pagar/:id/baixa-com-pin', 'BaixaComPinDto', ['comprovanteRef']],
     [() => apiContas.desfazerBaixa('c1', v), 'POST /contas-a-pagar/:id/desfazer-baixa', 'VersaoDto', []],
+    [() => apiContas.avisarPresidente('c1', v), 'POST /contas-a-pagar/:id/avisar-presidente', 'VersaoDto', []],
     [() => apiContas.abrirFoto('c1', 'comprovante'), 'POST /contas-a-pagar/:id/abrir-foto', 'AbrirFotoDto', ['qual']],
     [() => apiContas.quemCobra(), 'GET /contas-a-pagar/quem-cobra', null, []],
     [() => apiContas.incluirQuemCobra(c.corpoDeQuemCobra(quem, pin)), 'POST /contas-a-pagar/quem-cobra', 'QuemCobraDto', []],
@@ -175,6 +176,7 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
     [() => apiContas.mudarComoRecebe('f1', c.corpoDoRecebe(recebe, v, pin)), 'PUT /fornecedores/:id/recebe', 'ComoRecebeDto', []],
     [() => apiContas.mudarComoRecebe('f1', c.corpoDoRecebe({ ...recebe, conta: ' 12345-6 ', pixTipo: 'email', pix: ' a@exemplo.invalid ' }, v, pin)), 'PUT /fornecedores/:id/recebe', 'ComoRecebeDto', ['conta', 'pix']],
     [() => apiContas.mudarContato('f1', { telefone: '(11) 90000-0000', email: '', versao: v, pin }), 'PUT /fornecedores/:id/contato', 'ContatoDoFornecedorDto', []],
+    [() => apiContas.avisarQuePediram('f1'), 'POST /fornecedores/:id/avisar-presidente', null, []],
   ];
   const caminho = (rota) => new RegExp(`^${rota.replace(/^\w+ /, '').replace(/:id/g, '[^/?]+')}$`);
   for (const [chamar, rota, classe, opcionais] of CASOS) {
@@ -265,6 +267,7 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
   assert.deepEqual(nomes({ situacao: 'lancada', liberar: null, acoes: ['desfazer_lancamento', 'ja_paguei', 'baixa_com_pin'] }), ['Desfazer o lançamento', 'Já paguei', 'Dar baixa']);
   assert.deepEqual(nomes({ situacao: 'comprovante', liberar: null, acoes: ['desfazer_ja_paguei', 'baixa_com_pin', 'baixa_pelo_extrato'] }), ['Desfazer o "já paguei"', 'Dar baixa com o PIN', 'Dar baixa pelo extrato']);
   assert.deepEqual(nomes({ situacao: 'paga', liberar: null, acoes: ['desfazer_baixa'] }), ['Desfazer a baixa']);
+  assert.deepEqual(nomes({ liberar: null, acoes: ['avisar_presidente'] }, false), ['Avisar o presidente'], 'a segurada, para o gerente');
   assert.deepEqual(nomes({ liberar: null, acoes: [] }, false), [], 'sem ação devolvida, sem botão');
   assert.equal(c.paraDiscar('(11) 90000-0000'), 'tel:+5511900000000');
   assert.equal(c.paraDiscar('0800 000 0000'), 'tel:08000000000', 'o 0800 sem o código do país');

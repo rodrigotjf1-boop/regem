@@ -10,8 +10,8 @@ export type NivelDoBotao = 'toque' | 'pin' | 'conversa';
 export type CartaoParaVoce = {
   id: string;
   // 'recado': a regra ou o lembrete que chegou com o Mister parado. 'plano': o pedido do próximo plano ao Liame (P55, mig 603), só do
-  // presidente que pediu.
-  fonte: 'aviso' | 'proposta' | 'documento' | 'sugestao' | 'recado' | 'plano';
+  // presidente que pediu. 'conta': a cobrança segurada ou a conferir (Financeiro › Contas a pagar), quando não há outro cartão dela.
+  fonte: 'aviso' | 'proposta' | 'documento' | 'sugestao' | 'recado' | 'plano' | 'conta';
   situacao: SituacaoDoCartao;
   tipo: string;
   area: string | null;

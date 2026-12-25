@@ -220,7 +220,7 @@ export function DialogoDeMudarComoRecebe(props: Props) {
         <Input id="recebe-falou" value={v.falouCom} maxLength={80} autoComplete="off" onChange={(e) => mudar({ falouCom: e.target.value })} />
       </div>
       <BlocoDoPin p={p} id="recebe-pin" oQue="Mudar como ele recebe" aoConfirmar={salvar} />
-      <p className={`break-words text-xs ${texto2}`}>As contas abertas com os dados de antes voltam para &quot;A conferir&quot;, e a que não confere com os novos fica segurada.</p>
+      <p className={`break-words text-xs ${texto2}`}>As contas abertas com os dados de antes voltam para &quot;A conferir&quot;, e a que não confere com os novos fica segurada. Todo presidente recebe o aviso.</p>
     </Quadro>
   );
 }

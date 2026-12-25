@@ -8,7 +8,7 @@
 //   "Já paguei", dar baixa pelo extrato e com o PIN, desfazer; o PIN errado, a conta que mudou no meio e a resposta que não
 //   chegou; quem não criou o PIN de aprovação;
 // - enviar boleto e lançar à mão: a que fica segurada, a que já tinha chegado e o reenvio com a mesma chave;
-// - os ajustes; Cadastros › Fornecedores › "Como ele recebe"; o gerente, com e sem "Ver valores em R$";
+// - os ajustes; Cadastros › Fornecedores › "Como ele recebe"; o gerente, com e sem "Ver valores em R$", e "Avisar o presidente";
 // - desligada (ou no servidor da loja): a tela de sempre, com o "Pagar" dela, sem pedir nada das contas conferidas;
 // - o layout nas 16 larguras: nada rola para o lado, nenhum texto vaza nem fica esmagado, com CADA gaveta e CADA diálogo aberto
 //   (V45), o campo de data cabe inteiro (ERR-227), Esc fecha só o de cima (ERR-275) e trocar de largura não fecha o diálogo
@@ -705,6 +705,10 @@ async function oFornecedor({ abrir, ok }) {
   ok(gt.ok, `${r}: o gerente vê que está cadastrado, sem os números — faltou ${gt.faltam.join(' | ')}`);
   ok(!limpo(await g.textContent()).includes('•••'), `${r}: nem os últimos números da conta`);
   ok((await botao(g, 'Mudar como ele recebe').count()) === 0 && (await botao(g, 'Mudar o telefone ou o e-mail').count()) === 1, `${r}: ele muda o contato, e não como o fornecedor recebe`);
+  await botao(g, 'Avisar o presidente').click();
+  ok(await aviso(G.page, 'Combinado: aviso o presidente agora. Ele liga para Distribuidora Exemplo no número do cadastro antes de mudar qualquer coisa.'), `${r}: pediram para mudar a conta: ele avisa o presidente com um toque`);
+  const pedidos = doPost(G.S, `POST /fornecedores/${FORNECEDOR(1)}/avisar-presidente`);
+  ok(pedidos.length === 1 && iguais(pedidos[0].corpo, {}), `${r}: e o pedido vai sem corpo: o número que veio não se guarda — ${JSON.stringify(pedidos)}`);
   await G.ctx.close();
 
   // desligada: Cadastros é o de sempre
@@ -729,7 +733,7 @@ async function oFornecedor({ abrir, ok }) {
 
 // ── o gerente ────────────────────────────────────────────────────────────────────────────────────────────────────────
 async function oGerente({ abrir, ok }) {
-  const { ctx, page, erros } = await abrir(1280, { S: doGerente(), token: GERENTE });
+  const { ctx, page, S, erros } = await abrir(1280, { S: doGerente(), token: GERENTE });
   const r = '1280px gerente';
   const main = page.locator('main');
   ok((await chega(resumo(page), ['6 contas'])).ok, `${r}: só as da loja dele, sem o aluguel — ${limpo(await resumo(page).textContent())}`);
@@ -743,6 +747,15 @@ async function oGerente({ abrir, ok }) {
   ok((await chega(g, ['Só o presidente libera, com o PIN e o motivo. Avise-o se você conhece esta cobrança.'])).ok, `${r}: a segurada diz quem libera`);
   const botoes = (await rotulos(page, PAINEIS)).filter((x) => /liberar|descartar|baixa|desfazer|paguei|ligar/i.test(x));
   ok(!botoes.length, `${r}: e não oferece nenhuma ação do presidente — ${botoes.join('|')}`);
+  // ele pede que o presidente olhe: um toque, sem diálogo; o segundo não avisa de novo
+  const versao = S.contas.find((c) => c.id === CONTA(1)).versao;
+  await botao(g, 'Avisar o presidente').click();
+  ok(await aviso(page, 'Combinado: aviso o presidente agora, com o motivo. Só ele libera.'), `${r}: "Avisar o presidente" diz o que vai acontecer`);
+  ok((await chega(g, ['Pediu ao presidente que olhe esta conta.'])).ok, `${r}: e o pedido fica em "O que aconteceu"`);
+  await botao(g, 'Avisar o presidente').click();
+  ok(await aviso(page, 'O presidente já foi avisado.'), `${r}: o segundo toque diz que já avisou`);
+  const pedidos = doPost(S, ACAO(1, 'avisar-presidente'));
+  ok(pedidos.length === 2 && pedidos.every((p) => iguais(p.corpo, { versao })), `${r}: o corpo é só a versão que ele viu — ${JSON.stringify(pedidos)}`);
   await page.keyboard.press('Escape');
   g = await abrirConta(page, 'Ecad');
   await botao(g, 'Lançar com o PIN').click();
@@ -753,6 +766,14 @@ async function oGerente({ abrir, ok }) {
   ok(await aviso(page, 'Lançada. O Mister avisa perto do vencimento.'), `${r}: ele lança com o PIN dele`);
   ok(!erros.length, `${r}: sem erro na página${erros.length ? ` — ${umaLinha(erros[0])}` : ''}`);
   await ctx.close();
+
+  // o presidente que não recebe os avisos do Mister: a tela não promete
+  const n = await abrir(1280, { S: doGerente({ presidenteRecebe: false }), token: GERENTE });
+  g = await abrirConta(n.page, 'Distribuidora Exemplo');
+  await botao(g, 'Avisar o presidente').click();
+  ok(await aviso(n.page, 'O presidente não recebe este aviso pelo Mister. Conte a ele você mesmo.'), `${r}: se o presidente não recebe o aviso, a tela diz`);
+  ok(!limpo(await g.textContent()).includes('Pediu ao presidente'), `${r}: e nada fica anotado como pedido`);
+  await n.ctx.close();
 
   // sem "Ver valores em R$": nenhum valor na página, nem dentro da linha digitável
   const s = await abrir(1280, { S: doGerente({ veValores: false }), token: GERENTE_SEM_VALORES });
