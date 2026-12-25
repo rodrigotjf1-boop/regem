@@ -12,6 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { TIPO_LABEL } from '@/components/ponto/ponto-card';
 import { PontoGestao } from '@/components/ponto/ponto-gestao';
 import { AcessoSenhaCard } from '@/components/pessoas/acesso-senha-card';
+import { AfastamentosCard } from '@/components/pessoas/afastamentos-card';
 import { DesligamentoCard } from '@/components/pessoas/desligamento-card';
 import { FechamentoPontoCard } from '@/components/pessoas/fechamento-ponto-card';
 import { PontoOficial } from '@/components/ponto-oficial/ponto-oficial';
@@ -138,6 +139,12 @@ export default function PessoasPage() {
           </div>
           {podeGerir && (
             <div className="mb-4 space-y-4">
+              {/* O espelho aberto da mesma pessoa se relê: os dias escalados acabaram de sair abonados. */}
+              <AfastamentosCard
+                aoAnotar={(id) => {
+                  if (sel?.id === id) void abrirEspelho(sel.id, sel.nome);
+                }}
+              />
               <AcessoSenhaCard />
               <DesligamentoCard />
             </div>
@@ -449,16 +456,6 @@ export default function PessoasPage() {
                                 {a.minutos != null ? ` ${fmtMin(a.minutos)}` : ''}
                                 {' · '}
                                 {a.justificativa}
-                                {a.atestadoRef && (
-                                  <a
-                                    href={a.atestadoRef}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="ml-1 text-primary underline"
-                                  >
-                                    ver anexo
-                                  </a>
-                                )}
                               </p>
                             ))}
                           </div>

@@ -31,6 +31,11 @@ describe('as notícias do ramo no Mister', () => {
   const antesDaConferencia = process.env.FISCAL_CONFERENCIA;
   const antesDasNotas = process.env.NOTAS_SEFAZ;
   const antesDasContas = process.env.CONTAS_CONFERIDAS;
+  const antesDoLeitor = process.env.LEITOR_DE_PAPEIS;
+  afterEach(() => {
+    if (antesDoLeitor === undefined) delete process.env.LEITOR_DE_PAPEIS;
+    else process.env.LEITOR_DE_PAPEIS = antesDoLeitor;
+  });
   const antesDaConciliacao = process.env.CONCILIACAO;
   afterEach(() => {
     if (antesDaConciliacao === undefined) delete process.env.CONCILIACAO;
@@ -68,6 +73,7 @@ describe('as notícias do ramo no Mister', () => {
     process.env.NOTAS_SEFAZ = '1';
     process.env.CONTAS_CONFERIDAS = '1';
     process.env.FISCAL_CONFERENCIA = '1';
+    process.env.LEITOR_DE_PAPEIS = '1';
     process.env.CONCILIACAO = '1';
     expect(noticiasNoMister()).toBe(false);
     expect(ferramentasDaConversa().map((f) => f.name)).not.toContain('noticias_do_ramo');

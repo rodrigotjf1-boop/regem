@@ -66,6 +66,7 @@ import { ONDE_FICA_A_CONFERENCIA } from './mister-avisos-fiscal';
 import { ONDE_FICA_A_CONCILIACAO } from './mister-avisos-recebiveis';
 import { ACOES_DE_PIN, BOTOES_DA_IMAGEM, BOTOES_DO_DADO, TEXTOS_DAS_ACOES, apresentacaoDaBaixa, apresentacaoDoHorario, apresentacaoDoPreco, ehAcaoDoMister, ehDadoInformado } from './mister-acoes';
 import { BOTOES_DO_PAPEL, TEXTOS_DO_VENCIMENTO } from './mister-acoes-vencimentos';
+import { botoesGuardados, recusaDoPapel } from './mister-leitor';
 import { PROCEDIMENTO_DO_PLANO, RESULTADO_DO_PLANO_TROCADO, TEXTOS_DO_PLANO, botoesDoPlano, textoDoPlano } from './mister-plano';
 import { BOTOES_DO_PEDIDO, PROCEDIMENTO_DO_PEDIDO, TEXTOS_DO_PEDIDO, quemPediu, resumoGuardado } from './mister-pedido';
 import { PROCEDIMENTO_DA_TAREFA, apresentacaoDaTarefa } from './mister-tarefas';
@@ -541,7 +542,7 @@ export class MisterPropostasService implements OnModuleInit {
         : p.procedimento === 'criar_imagem'
           ? TEXTOS_DAS_ACOES.imagemMudar
           : p.procedimento === 'guardar_papel'
-          ? TEXTOS_DO_VENCIMENTO.corrigir
+          ? (recusaDoPapel(p.parametros) ?? TEXTOS_DO_VENCIMENTO.corrigir)
           : ehDadoInformado(p.procedimento)
           ? TEXTOS_DAS_ACOES.dadoCorrigir
           : acao
@@ -922,8 +923,8 @@ export class MisterPropostasService implements OnModuleInit {
       const fixo = textoDoDesfecho(feita, resultado, horaNoFuso(new Date(fechou.concluidaEm)));
       // A resposta à SEFAZ, as do fiscal, as da conciliação e a conta a pagar conferida saem sempre com a frase do Regem: elas trazem o nome
       // que o fornecedor escreveu na nota, o do produto no cadastro, o endereço da contabilidade ou o de quem cobra, e esse texto não vai à
-      // IA que reescreve.
-      const semIa = ehSoDoPresidente(p.procedimento) || ehContaConferida(String(p.procedimento ?? ''));
+      // IA que reescreve. O papel que o leitor leu, igual.
+      const semIa = ehSoDoPresidente(p.procedimento) || ehContaConferida(String(p.procedimento ?? '')) || !!p.parametros?.lido;
       await this.falar(quem.telefone, semIa ? fixo : await this.escreverDesfecho(p, fixo));
     }
     // C6b: a ação era um pedido do gerente — ele recebe o desfecho também.
@@ -1352,6 +1353,8 @@ export class MisterPropostasService implements OnModuleInit {
                       else parametros ->> 'colaboradorId' = ${q.colaboradorId} end
              and (parametros ->> 'planoId' is null or (nivel = 'pin' and situacao = 'proposta'))
              and situacao <> 'recusada' and resultado is distinct from 'substituída por um pedido novo'
+             -- O papel da caixa do presidente tem o cartão do aviso dele, com os mesmos botões, até ser guardado.
+             and (situacao not in ('proposta', 'vencida') or parametros #>> '{lido,fonte,de}' is distinct from 'caixa')
              -- A pergunta de um aviso que já se resolveu não espera mais ninguém (nem conta como "sem resposta").
              and not (situacao in ('proposta', 'vencida') and procedimento in (${sql.join(deAviso.map((x) => sql`${x}`), sql`, `)})
                       and not exists (select 1 from mister_aviso a where a.id = aviso_id and a.tenant_id = ${q.tenantId}::uuid and a.situacao = 'aberto'))
@@ -1387,7 +1390,8 @@ export class MisterPropostasService implements OnModuleInit {
     if (p.procedimento === 'criar_imagem') return botoesDaProposta(p.id, BOTOES_DA_IMAGEM);
     if (p.procedimento === 'mandar_ao_contador') return botoesDaProposta(p.id, BOTOES_DO_CONTADOR);
     // Vencimentos (fase V2): o papel lido da foto. Sem a loja, ainda não dá para guardar: a pessoa responde na conversa.
-    if (p.procedimento === 'guardar_papel') return p.parametros?.lojaId ? botoesDaProposta(p.id, BOTOES_DO_PAPEL) : [];
+    // O do leitor de documentos traz os botões do cartão, os mesmos da conversa.
+    if (p.procedimento === 'guardar_papel') return botoesGuardados(p.parametros, p.id) ?? (p.parametros?.lojaId ? botoesDaProposta(p.id, BOTOES_DO_PAPEL) : []);
     return ehDadoInformado(p.procedimento) ? botoesDaProposta(p.id, BOTOES_DO_DADO) : botoesDaProposta(p.id);
   }
 

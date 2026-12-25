@@ -1,3 +1,4 @@
+import { HttpException } from '@nestjs/common';
 import type { ResultadoDaFerramenta } from './mister-ferramentas.service';
 
 // QUANDO NÃO DÁ: O MOTIVO E OS CAMINHOS (Mister, versão 10, fase C6 — decisão V10-6; protótipo `mockups/regem-mister-v10.html`,
@@ -69,6 +70,14 @@ export const MOTIVO_NAO_TEM: MotivoDaFerramenta = {
 /** O que a anotação do que falta manda a IA dizer (a avaliação usa o MESMO texto). */
 export const SIGA_DO_QUE_FALTA =
   'Responda agora: diga POR QUE não dá em uma frase — o Regem ainda não tem esse dado ou essa função —, ofereça o mais parecido que você consegue hoje, se houver (nunca invente), e diga que anotou o pedido para a DMS.';
+
+/** A frase da recusa que o serviço da tela deu (4xx), para dizer igual na conversa. O erro de verdade não vira frase: `null`. */
+export function motivoDaTela(e: unknown): string | null {
+  if (!(e instanceof HttpException) || e.getStatus() >= 500) return null;
+  const r = e.getResponse() as string | { message?: unknown };
+  const frase = typeof r === 'string' ? r : r?.message;
+  return typeof frase === 'string' && frase ? frase : null;
+}
 
 /** A recusa com o motivo e os caminhos, no formato que volta à IA. */
 export function comMotivo(erro: string, m: MotivoDaFerramenta): ResultadoDaFerramenta {

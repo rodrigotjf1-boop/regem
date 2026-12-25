@@ -37,9 +37,10 @@ import {
 } from './mister-para-voce';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { contaPodeIrA, contaSoNaConversa, ehAvisoDasContas, ehDeUmaConta, paraEstaPessoa, prazoDoAvisoDaConta, seNinguemResponderAConta } from './mister-avisos-contas';
+import { ehAvisoDoLeitor, leitorPodeIrA, prazoDoAvisoDoLeitor, semRespostaDoLeitor } from './mister-avisos-leitor';
 import { recebeOAvisoDoMarketing } from './mister-avisos-marketing';
 import { adiarAteODiaSeguro, botaoSoDaConversa, ehAvisoDeNotaDeCompra, notaPodeIrA, notasDoAviso } from './mister-avisos-notas-compra';
-import { ehAvisoDeVencimento, vencimentoPodeIrA } from './mister-avisos-vencimentos';
+import { ehAvisoDeVencimento, semRespostaDasDatas, vencimentoPodeIrA } from './mister-avisos-vencimentos';
 import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
 import { ehAvisoDoFiscal, fiscalPodeIrA, prazoDoFiscal, semRespostaNoFiscal, soDaConversaNoFiscal } from './mister-avisos-fiscal';
 import { conciliacaoPodeIrA, prazoDaConciliacao, semRespostaNaConciliacao, soDaConversaNaConciliacao } from './mister-avisos-recebiveis';
@@ -314,6 +315,8 @@ export class MisterParaVoceService {
     if (!fiscalPodeIrA(a, e.nivel)) return false;
     // Contas a pagar (C3): a segurada, o golpe, o extrato, e a de aluguel e seguro, também.
     if (!contaPodeIrA(a, e.nivel)) return false;
+    // Leitor de documentos (LD3 e LD4): o papel mandado, também, e o consumo a quem guardou a conta.
+    if (!leitorPodeIrA(a, e)) return false;
     // Conciliação (CN5): os repasses e o banco, também.
     if (!conciliacaoPodeIrA(a, e.nivel)) return false;
     if (ehAvisoDeSeguranca(a.tipo)) return e.nivel === 'presidente';
@@ -346,8 +349,9 @@ export class MisterParaVoceService {
     const adiado = situacao === 'andamento' && !lido.ciente ? ordens.calados.find((c) => c.escopo === 'caso' && c.alvo === a.id) : undefined;
     // A nota adiada até depois do último dia seguro: quem volta a falar dela, naquele dia, é o aviso obrigatório.
     const falaDaNota = adiado?.ate && ehAvisoDeNotaDeCompra(a.tipo) ? adiarAteODiaSeguro(a.dados)?.fala : undefined;
-    // Contas a pagar (C3): o valor só a quem o vê, e sem prometer a mensagem seguinte. Nos outros avisos, o texto é o gravado.
-    const detalhe = a.detalhe && ehDeUmaConta(a) ? paraEstaPessoa(a.detalhe, a, { nivel: e.nivel, veValores: e.verValores, naTela: true }) : a.detalhe;
+    // Contas a pagar (C3): o valor só a quem o vê, e sem prometer a mensagem seguinte. A venda ao lado do consumo (LD4), também. Nos outros
+    // avisos, o texto é o gravado.
+    const detalhe = a.detalhe && (ehDeUmaConta(a) || ehAvisoDoLeitor(a.tipo)) ? paraEstaPessoa(a.detalhe, a, { nivel: e.nivel, veValores: e.verValores, naTela: true }) : a.detalhe;
     return {
       id: `aviso:${a.id}`,
       fonte: 'aviso',
@@ -388,6 +392,8 @@ export class MisterParaVoceService {
     }
     // Vencimentos (fase V2): o prazo do papel é a proposta — o que acontece sem resposta é o vencimento dele.
     if (ehAvisoDeVencimento(a.tipo) && typeof a.dados?.venceEm === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(a.dados.venceEm)) {
+      const dasDatas = semRespostaDasDatas(a.dados);
+      if (dasDatas) return dasDatas;
       return a.dados.marco === 'vencido'
         ? 'o papel já venceu: o aviso continua aberto até a baixa com o papel novo'
         : `o papel vence em ${dataNaTela(a.dados.venceEm)}; o aviso continua aberto até a baixa com o papel novo`;
@@ -404,7 +410,7 @@ export class MisterParaVoceService {
     }
     // Contas a pagar (C3) e conciliação (CN5): o que acontece com o dinheiro, e nunca "eu pago".
     return (
-      seNinguemResponderAConta(a, hojeISO()) || (ehAvisoDoFiscal(a.tipo) && semRespostaNoFiscal(a.dados)) || semRespostaNaConciliacao(a) || 'continua aberto até se resolver'
+      semRespostaDoLeitor(a) || seNinguemResponderAConta(a, hojeISO()) || (ehAvisoDoFiscal(a.tipo) && semRespostaNoFiscal(a.dados)) || semRespostaNaConciliacao(a) || 'continua aberto até se resolver'
     );
   }
 
@@ -927,6 +933,7 @@ const frase = (t: string | null): string => {
 /** O dia até quando faz diferença responder, quando o aviso tem um. */
 function diaDoPrazo(a: AvisoDoBanco): string | null {
   if (ehAvisoDasContas(a.tipo)) return prazoDoAvisoDaConta(a);
+  if (ehAvisoDoLeitor(a.tipo)) return prazoDoAvisoDoLeitor(a);
   const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : (prazoDoFiscal(a) ?? prazoDaConciliacao(a));
   return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
 }

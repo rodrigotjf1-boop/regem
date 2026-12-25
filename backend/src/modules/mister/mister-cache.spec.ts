@@ -2,6 +2,7 @@ import { RespostaDaIa } from '../ia/ia-empresa.service';
 import { ACOES_DA_CONCILIACAO } from './mister-acoes-recebiveis';
 import { FERRAMENTAS, INSTRUCOES_DO_MISTER, ferramentasDaConversa, instrucoesDaConversa } from './mister-agente.regras';
 import { PortasDoLaco, cacheDeUmaHora, responderComFerramentas } from './mister-laco';
+import { REGRA_DO_LEITOR } from './mister-leitor-ferramentas';
 import { CAMPOS_DA_CONCILIACAO, FERRAMENTA_DO_BANCO, REGRA_DA_CONCILIACAO } from './mister-recebiveis-ferramentas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -92,13 +93,13 @@ describe('as marcas de cache do pedido do Mister', () => {
 });
 
 /**
- * O retrato do que vai em TODO pedido do Mister (medido em 11/12/2026; de novo em 20/12/2026, com a `meus_avisos` do AG2; em 22/12/2026, com os dois preços do Regem da mig 609; em 24/12/2026, com as notas de compra pela SEFAZ, fase N3; e em 25/12/2026, com a conferência fiscal, que só vai ao modelo com `FISCAL_CONFERENCIA=1`, as três ferramentas das contas a pagar, que só vão com `CONTAS_CONFERIDAS=1`, e a conciliação com o banco, que só vai com `CONCILIACAO=1`). Tolerância de 2% para baixo e para cima: um ajuste
+ * O retrato do que vai em TODO pedido do Mister (medido em 11/12/2026; de novo em 20/12/2026, com a `meus_avisos` do AG2; em 22/12/2026, com os dois preços do Regem da mig 609; em 24/12/2026, com as notas de compra pela SEFAZ, fase N3; e em 25/12/2026, com a conferência fiscal, que só vai ao modelo com `FISCAL_CONFERENCIA=1`, as três ferramentas das contas a pagar, que só vão com `CONTAS_CONFERIDAS=1`, o leitor de papéis, que só vai com `LEITOR_DE_PAPEIS=1`, e a conciliação com o banco, que só vai com `CONCILIACAO=1`). Tolerância de 2% para baixo e para cima: um ajuste
  * pequeno passa; uma ferramenta nova ou um parágrafo novo pede atualizar o número aqui, no mesmo PR.
  */
 const RETRATO = {
-  letrasDasInstrucoes: 53_769,
-  letrasDasFerramentas: 122_753,
-  ferramentas: 72,
+  letrasDasInstrucoes: 54_838,
+  letrasDasFerramentas: 125_810,
+  ferramentas: 74,
   ferramentasDaConversa: 56,
 };
 
@@ -132,6 +133,25 @@ describe('o retrato do pedido do Mister', () => {
     } finally {
       if (antes === undefined) delete process.env.FISCAL_CONFERENCIA;
       else process.env.FISCAL_CONFERENCIA = antes;
+    }
+  });
+
+  it('com o leitor de papéis desligado, a instrução e as ferramentas são as de antes; ligado, entram a consulta, a ação e a regra', () => {
+    const antes = process.env.LEITOR_DE_PAPEIS;
+    const DO_LEITOR = ['ficha_do_papel', 'mexer_no_papel', 'leitor de papéis', 'paraCorrigir', 'aindaSemLer'];
+    const oQueVai = () => instrucoesDaConversa() + JSON.stringify(ferramentasDaConversa());
+    try {
+      delete process.env.LEITOR_DE_PAPEIS;
+      const semEle = oQueVai();
+      expect(DO_LEITOR.filter((n) => semEle.includes(n))).toEqual([]);
+      process.env.LEITOR_DE_PAPEIS = '1';
+      expect(['ficha_do_papel', 'mexer_no_papel', 'leitor de papéis'].filter((n) => !oQueVai().includes(n))).toEqual([]);
+      // O que entra é só a regra dele e as duas ferramentas: o resto do pedido não muda uma letra.
+      expect(instrucoesDaConversa().replace(REGRA_DO_LEITOR, '')).toBe(semEle.slice(0, instrucoesDaConversa().length - REGRA_DO_LEITOR.length));
+      expect(ferramentasDaConversa().length).toBe(56 + 2);
+    } finally {
+      if (antes === undefined) delete process.env.LEITOR_DE_PAPEIS;
+      else process.env.LEITOR_DE_PAPEIS = antes;
     }
   });
 
