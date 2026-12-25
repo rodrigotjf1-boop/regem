@@ -46,6 +46,10 @@ it('o texto pronto leva a loja, os pedidos, os valores e as datas (CN-14)', () =
   expect(t('maqcr').texto).toContain('A taxa combinada é 2,49% e foi cobrado 2,79%: R$ 55,20 a mais em R$ 18.400,00.');
   expect(t('vale').texto).toContain('19 dias depois; o combinado é de até 15 dias');
   expect(t('med1187', golpe()).texto).toContain('Pedido 1187, pago no Pix em 02/12/2026, R$ 86,50, entregue em 02/12/2026. Devolvido em 19/12/2026 por suspeita de golpe.');
+  // A perda aceita ainda pode ser contestada, com o mesmo texto.
+  const g = golpe();
+  const aceita: Linha = { ...g, situacao: 'aceito', recebivel: { ...g.recebivel, chave: 'golpe:1187', debitos: [{ tipo: 'aceito', centavos: 8_650, texto: 'Conferi' }] } };
+  expect(t('med1187', aceita)).toEqual(t('med1187', g));
   expect(t('if09ln').texto).toContain('Não reconheço esse contrato');
   // O que bateu, o que está a caminho e o depósito não têm a quem perguntar.
   for (const id of ['n99a', 'if23', 'dep', 'semvenda']) expect(perguntaPronta(linha(id), QUEM)).toBeNull();

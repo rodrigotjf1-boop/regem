@@ -7,10 +7,11 @@ import { ROTULO_DO_GRUPO, type GrupoDaForma } from '../delivery/acerto-entregado
 import { escopoDe, exigirDisponivel, exigirPresidente, naoAchei, noRetrato, recusa, type Escopo } from './conciliacao.comum';
 import { acharPedidosDoPix, calcularMes, golpesMarcados, lerFontes, lerLojas, lerProva, lerSaidas, lerTrechos, linhasDe, somarPorForma, type Executor, type MesCalculado } from './conciliacao.fontes';
 import { lerHistorico } from './conciliacao.historico';
-import { abrirMes, acoesDe, candidatosACasar, fraseDaReabertura, fraseDoFechado, mesesDoCredito, mesPedido, nomeDoMes, oQueFaltaParaFechar, versaoDoMes, type MesLido } from './conciliacao.mes';
+import { abrirMes, acoesDe, aoCasar, candidatosACasar, fraseDaReabertura, fraseDoFechado, mesesDoCredito, mesPedido, nomeDoMes, oQueFaltaParaFechar, versaoDoMes, type MesLido } from './conciliacao.mes';
 import type { Lancamento } from './conciliacao.montagem';
 import {
   contaDoMes,
+  debitoDe,
   extratoAte,
   filtrar,
   FORA_DA_CONTA,
@@ -50,11 +51,16 @@ export interface LinhaDaTela {
   situacaoRotulo: string;
   frase: string;
   previsto: string | null;
+  /** O dia do último movimento, em quantos ele veio e em que contas (o final de cada uma). */
   caiuEm: string | null;
+  vezes: number;
+  contas: string[];
   /** Nulo = não se sabe (falta o dado, ou entrou sem venda): a tela mostra "—". */
   deviaCentavos: number | null;
   caiuCentavos: number;
   diferencaCentavos: number | null;
+  /** O pedaço da diferença que ninguém explicou ainda, com o sinal dele; zero = nada. */
+  aExplicarCentavos: number;
   /** Falso = fora da conta do mês (a caminho, sem venda, falta o dado). */
   conta: boolean;
   pede: boolean;
@@ -77,9 +83,12 @@ export function paraATela(l: Linha): LinhaDaTela {
     frase: fraseCurta(l),
     previsto: r.previsto,
     caiuEm: dias[dias.length - 1] ?? null,
+    vezes: r.caiu.length,
+    contas: [...new Set(r.caiu.flatMap((c) => (c.conta ? [c.conta] : [])))].sort(),
     deviaCentavos: l.deviaCentavos,
     caiuCentavos: l.caiuCentavos,
     diferencaCentavos: l.diferencaCentavos,
+    aExplicarCentavos: debitoDe(r, 'falta'),
     conta: l.conta,
     pede: pedeAPessoa(l),
     versao: l.versao,
@@ -181,7 +190,10 @@ export class ConciliacaoService {
       const creditos = acoes.casar ? await this.creditosParaCasar(ex, user.tenantId, m.calc, l, hoje) : [];
       return {
         mes,
+        hoje,
         mesAberto: !m.fechamento,
+        /** Até onde vai o extrato da loja dele. */
+        extratoAte: extrato,
         linha: {
           ...paraATela(l),
           informadoCentavos: l.informadoCentavos,
@@ -205,7 +217,8 @@ export class ConciliacaoService {
         pergunta,
         contestar: r.extra?.contestarAte && r.extra.devolvidoEm ? { ate: r.extra.contestarAte, texto: prazoParaContestar(r.extra.devolvidoEm), passou: r.extra.contestarAte < hoje } : null,
         acoes,
-        creditos: creditos.map(creditoDaTela),
+        /** `diferencaCentavos`: a que viraria ajuste com o motivo (positiva: caiu a menos). Zero: é o valor esperado. */
+        creditos: creditos.map(({ credito, sobra }) => ({ ...creditoDaTela(credito), diferencaCentavos: sobra })),
         desfazer: m.fechamento ? [] : historico.desfazer,
         desmarcarGolpe: !m.fechamento && historico.desmarcarGolpe,
         aconteceu: historico.aconteceu,
@@ -293,10 +306,13 @@ export class ConciliacaoService {
     });
   }
 
-  private async creditosParaCasar(ex: Executor, tenantId: string, calc: MesCalculado, l: Linha, hoje: string): Promise<Lancamento[]> {
+  private async creditosParaCasar(ex: Executor, tenantId: string, calc: MesCalculado, l: Linha, hoje: string): Promise<{ credito: Lancamento; sobra: number }[]> {
     const contas = [calc];
     for (const mes of mesesDoCredito(calc.dados.mes, hoje).slice(1)) contas.push(await calcularMes(ex, tenantId, mes, hoje));
-    return candidatosACasar(contas, l, CANDIDATOS);
+    return candidatosACasar(contas, l, CANDIDATOS).flatMap((credito) => {
+      const casado = aoCasar(calc, l.recebivel.chave, credito);
+      return casado ? [{ credito, sobra: casado.sobra }] : [];
+    });
   }
 
   private faltas(loja: string, trechos: readonly Trecho[], de: string, ate: string) {

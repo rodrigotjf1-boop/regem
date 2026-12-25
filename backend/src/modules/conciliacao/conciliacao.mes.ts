@@ -18,6 +18,7 @@ import {
   primeiroDiaDoMes,
   semExtrato,
   ultimoDiaDoMes,
+  type AjusteDePe,
   type Canal,
   type Linha,
   type Mudanca,
@@ -287,6 +288,21 @@ export function candidatosACasar(contas: readonly Pick<MesCalculado, 'brutos' | 
 export function comOCredito(dados: Dados, chave: string, c: Lancamento, sem: readonly string[]): Linha | null {
   const ajustes = (dados.ajustes.get(chave) ?? []).filter((a) => !sem.includes(a.id));
   return refazer({ ...dados, lancamentos: [...dados.lancamentos.filter((x) => x.id !== c.id), c], casamentos: [...dados.casamentos, { chave, lancamentoId: c.id }], ajustes: new Map(dados.ajustes).set(chave, ajustes) }, chave);
+}
+
+/** Os ajustes que deixam de valer quando o crédito aparece: diziam que ele não vinha, ou falavam da diferença sem ele. */
+const SAI_AO_CASAR: readonly TipoDoAjuste[] = ['nao_caiu', 'golpe', 'diferenca'];
+
+/**
+ * O que casar este crédito faria: os ajustes que saem, e a diferença que vira outro, com o motivo de quem casou (positiva: caiu a menos).
+ * Nulo: a linha não o recebe. A gaveta mostra a diferença pela mesma conta que a gravação faz (V74).
+ */
+export function aoCasar(calc: Pick<MesCalculado, 'dados' | 'brutos'>, chave: string, c: Lancamento): { sai: AjusteDePe[]; sobra: number } | null {
+  const sai = (calc.dados.ajustes.get(chave) ?? []).filter((a) => SAI_AO_CASAR.includes(a.tipo));
+  const depois = comOCredito(calc.dados, chave, c, sai.map((a) => a.id));
+  if (!depois?.recebivel.caiu.some((x) => x.lancamentoId === c.id)) return null;
+  // O que o canal já não explicava continua a explicar: aqui conta só o que o crédito trouxe de diferente.
+  return { sai, sobra: debitoDe(depois.recebivel, 'falta') - debitoDe(calc.brutos.get(chave)!, 'falta') };
 }
 
 /** A linha como ficaria sem o casamento e sem os ajustes `sem`. O crédito desfeito volta a ser livre. */

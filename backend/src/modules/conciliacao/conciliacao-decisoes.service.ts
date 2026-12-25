@@ -11,12 +11,11 @@ import type { Fonte } from '../banco-repasses/mascara';
 import { ConciliacaoPinService, type UsoDoPin } from './conciliacao-pin.service';
 import { conflito, exigirDisponivel, exigirPresidente, naoAchei, noRetrato, quemFaz, recusa } from './conciliacao.comum';
 import { calcularMes, golpesMarcados, lerLancamento, linhasDe, pedidoDoPix, type Executor, type MesCalculado } from './conciliacao.fontes';
-import { abrirMes, acoesDe, comOCredito, creditosUsados, mesPedido, nomeDoMes, oQueFaltaParaFechar, podeCasar, porQueNaoServe, semOCredito, versaoDoMes } from './conciliacao.mes';
+import { abrirMes, acoesDe, aoCasar, creditosUsados, mesPedido, nomeDoMes, oQueFaltaParaFechar, podeCasar, porQueNaoServe, semOCredito, versaoDoMes } from './conciliacao.mes';
 import {
   cienteDoPrazo,
   contaDoMes,
   contestarAte,
-  debitoDe,
   extratoAte,
   mesDe,
   mesEmQueAparece,
@@ -57,9 +56,7 @@ const soAberto = (situacao: SituacaoDaMae, mes: string) => {
 const qualquer = () => undefined;
 const meses = (xs: readonly string[]): string[] => [...new Set(xs)].sort();
 
-/** Os ajustes que deixam de valer quando o crédito aparece: diziam que ele não vinha, ou falavam da diferença sem ele. */
-const SAI_AO_CASAR: readonly TipoDoAjuste[] = ['nao_caiu', 'golpe', 'diferenca'];
-/** E quando o casamento é desfeito: a diferença aceita era contra aquele crédito. */
+/** O ajuste que sai quando o casamento é desfeito: a diferença aceita era contra aquele crédito. */
 const SAI_AO_DESFAZER: readonly TipoDoAjuste[] = ['diferenca'];
 const MOTIVO_DO_RECONHECO = 'Reconheço o contrato';
 /** O crédito servia, e alguém o usou ou o tirou da conta depois. */
@@ -147,11 +144,9 @@ export class ConciliacaoDecisoesService {
         const naoServe = porQueNaoServe(credito, l, new Set([...creditosUsados(calc), ...creditosUsados(la)]));
         if (naoServe) throw (JA_NAO_SERVE.includes(naoServe.codigo) ? conflito : recusa)(naoServe.texto, naoServe.codigo);
 
-        const sai = (calc.dados.ajustes.get(c.chave) ?? []).filter((a) => SAI_AO_CASAR.includes(a.tipo));
-        const depois = comOCredito(calc.dados, c.chave, credito, sai.map((a) => a.id));
-        if (!depois?.recebivel.caiu.some((x) => x.lancamentoId === credito.id)) throw conflito('Este recebível não se casa à mão.', 'NAO_CASA');
-        // O que o canal já não explicava continua a explicar: aqui conta só o que o crédito trouxe de diferente.
-        const sobra = debitoDe(depois.recebivel, 'falta') - debitoDe(calc.brutos.get(c.chave)!, 'falta');
+        const casado = aoCasar(calc, c.chave, credito);
+        if (!casado) throw conflito('Este recebível não se casa à mão.', 'NAO_CASA');
+        const { sai, sobra } = casado;
         if (sobra && !c.motivo) throw recusa('O valor do crédito é diferente do esperado. Conte o motivo.', 'MOTIVO_OBRIGATORIO', { diferencaCentavos: sobra });
         return { meses: [mes, mesDoCredito], mes, mesDoCredito, l, credito, sai, sobra };
       },

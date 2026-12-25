@@ -344,7 +344,8 @@ export function perguntaPronta(l: Linha, quem: QuemPergunta): { para: string; te
   const vendas = r.de && r.ate ? periodo(r.de, r.ate) : null;
   const informado = reais(l.informadoCentavos ?? 0);
   const caiu = r.caiu[r.caiu.length - 1];
-  switch (l.situacao) {
+  // Aceitar a perda não tira o direito de contestar: o texto da devolução continua à mão.
+  switch (l.situacao === 'aceito' && r.chave.startsWith('golpe:') ? 'golpe' : l.situacao) {
     case 'retido':
       return {
         para,
@@ -357,7 +358,7 @@ export function perguntaPronta(l: Linha, quem: QuemPergunta): { para: string; te
       return {
         para,
         texto:
-          `${nos} Pedido ${e?.pedido ?? ''}, pago no Pix${e?.pagoEm ? ` em ${dma(e.pagoEm)}` : ''}, ${reais(debitoDe(r, 'golpe'))}${e?.entregueEm ? `, entregue em ${dma(e.entregueEm)}` : ''}. ` +
+          `${nos} Pedido ${e?.pedido ?? ''}, pago no Pix${e?.pagoEm ? ` em ${dma(e.pagoEm)}` : ''}, ${reais(debitoDe(r, 'golpe') || debitoDe(r, 'aceito'))}${e?.entregueEm ? `, entregue em ${dma(e.entregueEm)}` : ''}. ` +
           `Devolvido${e?.devolvidoEm ? ` em ${dma(e.devolvidoEm)}` : ''} por suspeita de golpe. Peço a análise da contestação; o registro da entrega vai junto.`,
       };
     }

@@ -723,7 +723,8 @@ descrever('a conciliação contra o Postgres', () => {
     it('o crédito de outro valor pede o motivo e vira ajuste; fica casado também em Banco e repasses; desfazer devolve tudo', async () => {
       const atrasado = await c.lancamento(c.norte, '2026-12-20', 118_000, 'PIX RECEBIDO 99FOOD', { fonte: '99' });
       const aberta = await abrir(chave);
-      expect([aberta.linha.situacao, aberta.creditos.map((x) => x.id)]).toEqual(['naocaiu', [atrasado]]);
+      // A gaveta já diz a diferença que a gravação vai cobrar.
+      expect([aberta.linha.situacao, aberta.creditos.map((x) => [x.id, x.diferencaCentavos])]).toEqual(['naocaiu', [[atrasado, 2_689]]]);
       await expect(casar(atrasado)).rejects.toMatchObject(codigo('MOTIVO_OBRIGATORIO', { diferencaCentavos: 2_689 }));
       expect([await errosDePin(c.paulo), (await gravado(c.t)).casamentos]).toEqual([0, 0]);
 
