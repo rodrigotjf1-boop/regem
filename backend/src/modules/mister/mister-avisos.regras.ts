@@ -9,6 +9,7 @@
 
 import { ehAvisoObrigatorio } from './mister-travas';
 import { ehAvisoDasContas, type TipoDasContas } from './mister-avisos-contas';
+import { ehAvisoDoLeitor, type TipoDoLeitor } from './mister-avisos-leitor';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
 import { NOTAS_SO_DO_PRESIDENTE, ehAvisoDeNotaDeCompra } from './mister-avisos-notas-compra';
 import { FUSO_OPERACAO, dataNoFuso, horaNoFuso, somarDias } from '../../common/data';
@@ -145,7 +146,10 @@ export type TipoDeAviso =
   | 'nota_compra_desconhecido'
   | 'nota_compra_dia_seguro'
   // Contas a pagar, fase C3 (protótipo `regem-contas-a-pagar.html`; `mister-avisos-contas.ts`): só com `CONTAS_CONFERIDAS` ligada.
-  | TipoDasContas;
+  | TipoDasContas
+  // Leitor de documentos, fases LD3 e LD4 (protótipo `regem-leitor-de-documentos.html`; `mister-avisos-leitor.ts`): o papel que o
+  // gerente mandou ao presidente e o consumo de luz, água ou gás fora do normal. Só com `LEITOR_DE_PAPEIS` ligada.
+  | TipoDoLeitor;
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -625,6 +629,22 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
+  {
+    tipo: 'papel_mandado',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Papel que o gerente mandou a você',
+    descricao: 'Auto de infração, contrato, seguro ou papel de sócio, um minuto depois de chegar, já lido. Lembra no dia seguinte, no último dia seguro e no dia do prazo. Vai só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'consumo_fora_do_normal',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Consumo de luz, água ou gás fora do normal',
+    descricao: 'Quando a conta do mês sobe por dia mais do que o ajuste de Vencimentos, com a conta à mostra e o que olhar. Um aviso por conta, e não a quem guardou a conta.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
 ];
 
 /** Notas de compra (N3): para onde cada aviso pode ir — o que é só do presidente (`NOTAS_SO_DO_PRESIDENTE`) e o resto ao gerente também. */
@@ -767,6 +787,7 @@ const DO_GERENTE_TAMBEM: TipoDeAviso[] = ['conta_aviso_de_corte', 'conta_fornece
 /** Para onde este aviso pode ir. A tela mostra só estes; o servidor recusa os outros. */
 export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDasContas(tipo)) return DO_GERENTE_TAMBEM.includes(tipo) ? ['presidente', 'gerente'] : ['presidente'];
+  if (ehAvisoDoLeitor(tipo)) return tipo === 'papel_mandado' ? ['presidente'] : ['presidente', 'gerente'];
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
   if (ehAvisoDeNotaDeCompra(tipo)) return destinosDaNotaDeCompra(tipo);
   if (TIPOS_DO_GASTO.includes(tipo)) return [...DESTINOS_DO_GASTO];
@@ -905,6 +926,11 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // Vencimentos (V1, VD-2): o papel da loja (contrato e seguro incluídos) não vai à tela do salão, ao KDS nem ao Atendimento.
     if (ehAvisoDeVencimento(tipo) && destinos.some((d) => !(DESTINOS_DO_VENCIMENTO as string[]).includes(d)))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente ou do gerente da loja.` };
+    // Leitor de documentos (LD3 e LD4): o papel mandado é só do presidente, e nenhum dos dois tem a quem mais subir.
+    if (ehAvisoDoLeitor(tipo) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
+      return {
+        erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'papel_mandado' ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".`,
+      };
     // Notas de compra (N3): responder à SEFAZ é do presidente — nada vai à tela, ao KDS ou ao Atendimento, e o que é só dele
     // não vai ao gerente, nem no "se ninguém resolver".
     if (ehAvisoDeNotaDeCompra(tipo) && [...destinos, ...(escalaMin === null ? [] : escalaPara)].some((d) => !(destinosDaNotaDeCompra(tipo) as string[]).includes(d)))
@@ -2180,6 +2206,7 @@ export const textoDoAviso = (s: { titulo: string; detalhe?: string | null; tipo?
 /** O sinal de cada aviso que não é alerta (o resto vai com ⚠️). PC11c: a aprovação vencendo e o plano acabando, como no P49. */
 const EMOJI_DO_AVISO: Record<string, string> = {
   ponto_do_mes: '📁',
+  papel_mandado: '📄',
   // Fiscal do restaurante (FR4): o que trava a nota é alerta (⚠️).
   fiscal_contador: '🧾',
   fiscal_datas: '📅',

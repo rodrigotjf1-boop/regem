@@ -9,6 +9,7 @@ import { fiscalPelaConexao } from './mister-avisos-fiscal';
 import { Destino, dentroDaJanelaDoWhatsapp, textoDoAviso } from './mister-avisos.regras';
 import { contaPelaConexao, ehDeUmaConta, paraEstaPessoa, pixDaConta } from './mister-avisos-contas';
 import { avisoPelaConexao } from './mister-avisos-notas-compra';
+import { leitorPelaConexao } from './mister-avisos-leitor';
 import { Entrega, avisosLigados, MisterAvisosService } from './mister-avisos.service';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
@@ -334,9 +335,14 @@ export class MisterGuardadosService implements OnModuleInit {
         const semJanela = await this.numero.semJanela();
         const { texto, botoes } = ehDeUmaConta(a)
           ? contaPelaConexao(inteiro, doAviso, semJanela)
-          : fiscalPelaConexao(a, avisoPelaConexao(a, inteiro, doAviso, semJanela), semJanela);
-        await this.numero.enviar(p.telefone, botoes.length ? { texto, botoes } : { texto }, guardar);
-        entrega.ok = true;
+          : leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, inteiro, doAviso, semJanela), semJanela), semJanela);
+        // Leitor de documentos (LD3): o papel que espera na caixa vai com o cartão inteiro, montado agora; o que já saiu dela não volta.
+        const daCaixa = await this.avisos.papelDaCaixa(a, { tenantId: p.tenantId, colaboradorId: p.colaboradorId, telefone: p.telefone }, `Você pediu para eu voltar a falar disto: ${a.titulo}.`);
+        if (daCaixa === null) entrega.motivo = 'saiu_da_caixa';
+        else {
+          await this.numero.enviar(p.telefone, daCaixa ? daCaixa.resposta : botoes.length ? { texto, botoes } : { texto }, daCaixa ? { ...guardar, texto: daCaixa.memoria } : guardar);
+          entrega.ok = true;
+        }
         // O Pix da conta, na mensagem seguinte, como o texto do aviso diz (a falha dele não desfaz o aviso).
         const pix = pixDaConta(a);
         if (pix) await this.numero.enviar(p.telefone, { texto: pix }).catch((err: any) => this.logger.warn(`o Pix do aviso ${a.id}, adiado, não saiu — ${err?.motivo ?? err?.message ?? err}`));

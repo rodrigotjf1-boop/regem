@@ -30,6 +30,8 @@ export type CartItem = {
   nome: string;
   sub: string;
   preco: number;
+  /** O preço de uma unidade sem os adicionais: o prêmio "por nossa conta" dá o produto, e o adicional continua cobrado. */
+  precoSemExtras?: number;
   obs: string;
   qtd: number;
 };

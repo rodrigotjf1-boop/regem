@@ -7,6 +7,7 @@ import {
   diaSeguro,
   ehReservada,
   fraseDaTrilha,
+  fraseDoEncerramento,
   gerenteVe,
   situacaoDoPapel,
 } from './vencimentos.regras';
@@ -76,7 +77,22 @@ describe('vencimentos — as regras', () => {
     expect(fraseDaTrilha('guardou', {})).toBe('Anotou a data, sem o arquivo.');
     expect(fraseDaTrilha('renovou', { venceEm: '2027-04-18' })).toBe('Deu baixa com o comprovante. Vence agora em 18/04/2027.');
     expect(fraseDaTrilha('editou', { campos: ['a data', 'o número'] })).toBe('Mudou: a data, o número.');
+    expect(fraseDaTrilha('encerrou', { como: 'defesa', dia: '2027-01-04', protocolo: '123/2027' })).toBe('Defesa entregue em 04/01/2027, protocolo 123/2027.');
+    expect(fraseDaTrilha('encerrou', { como: 'defesa', dia: '2027-01-04' })).toBe('Defesa entregue em 04/01/2027, sem o número do protocolo.');
+    expect(fraseDaTrilha('encerrou', { como: 'multa', dia: '2027-01-04' })).toBe('Multa paga em 04/01/2027.');
+    expect(fraseDaTrilha('reabriu', {})).toBe('Desfez: o auto voltou a pedir atenção.');
+    expect(fraseDaTrilha('conferiu', { linha: 'as garantias do contrato' })).toBe('Conferiu as garantias do contrato.');
+    expect(fraseDaTrilha('desconferiu', { linha: 'as garantias do contrato' })).toBe('Voltou a deixar para conferir: as garantias do contrato.');
     expect(fraseDaTrilha('abriu_arquivo', null)).toBe('Abriu o arquivo.');
+  });
+});
+
+describe('vencimentos — o auto de infração encerrado (LD2)', () => {
+  it('a frase da gaveta: o ano só aparece quando não é o de hoje, e o protocolo quando tem', () => {
+    expect(fraseDoEncerramento({ como: 'defesa', dia: '2027-01-14', protocolo: '123' }, '2027-01-20')).toBe('Defesa entregue em 14/01, protocolo 123');
+    expect(fraseDoEncerramento({ como: 'defesa', dia: '2026-12-30', protocolo: null }, '2027-01-20')).toBe('Defesa entregue em 30/12/2026');
+    expect(fraseDoEncerramento({ como: 'multa', dia: '2027-01-14', protocolo: null }, '2027-01-20')).toBe('Multa paga em 14/01');
+    expect(fraseDoEncerramento({ como: 'multa', dia: '2027-01-14', protocolo: null })).toBe('Multa paga em 14/01/2027');
   });
 });
 

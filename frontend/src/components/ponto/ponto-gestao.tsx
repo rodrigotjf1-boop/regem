@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
-import { ImageUpload } from '@/components/ui/image-upload';
 import { TIPO_LABEL } from '@/components/ponto/ponto-card';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -47,7 +46,6 @@ export function PontoGestao({
   const [subtipo, setSubtipo] = useState<'abono' | 'atestado'>('atestado');
   const [dataAbono, setDataAbono] = useState('');
   const [minutos, setMinutos] = useState('');
-  const [atestadoRef, setAtestadoRef] = useState('');
   // desconsiderar
   const [diaSel, setDiaSel] = useState('');
   const [marcacaoId, setMarcacaoId] = useState('');
@@ -61,7 +59,6 @@ export function PontoGestao({
   function limpar() {
     setMarcadoEm('');
     setMinutos('');
-    setAtestadoRef('');
     setMarcacaoId('');
     setJustificativa('');
   }
@@ -93,7 +90,6 @@ export function PontoGestao({
           tipo: subtipo,
           minutos: minutos ? Number(minutos) : undefined,
           justificativa,
-          atestadoRef: atestadoRef || undefined,
         });
         setOk(subtipo === 'atestado' ? 'Atestado registrado.' : 'Abono registrado.');
       } else {
@@ -199,11 +195,11 @@ export function PontoGestao({
               placeholder="ex.: 480 (8h)"
             />
           </div>
+          {/* LD-9: o papel, a doença e o médico não entram no ponto. */}
           {subtipo === 'atestado' && (
-            <div className="space-y-1" role="group" aria-labelledby="ponto-atestado-rotulo">
-              <Label id="ponto-atestado-rotulo" className="text-xs">Foto do atestado</Label>
-              <ImageUpload value={atestadoRef} onChange={setAtestadoRef} />
-            </div>
+            <p className="text-xs text-secondary-foreground sm:col-span-2">
+              Não escreva a doença nem o nome do médico. Para vários dias de uma vez, use “Anotar um afastamento”, no alto da página.
+            </p>
           )}
         </div>
       )}

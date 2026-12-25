@@ -27,7 +27,7 @@ Botões sempre em pílula. A cor da loja aparece no botão + dos cards, no botã
 
 1. **Topo:** logo redondo 46 px (`logoRef`, senão `logoEmoji`, senão sigla), nome (display 800, 17 px), linha "● Aberta até HH:MM · N min" e botão de busca redondo (abre a busca em tela cheia que já existe).
 2. **Banners** (`menu.banners`, `mostrarBanner`): carrossel com snap, altura 200, raio 22, slide em `calc(100% - 20px)` para o próximo aparecer na borda. Legenda sobre degradê: kicker 11 px caixa alta, título display 24, linha de preço. Troca a cada `bannerIntervalo` s (sem `prefers-reduced-motion`). Pontos embaixo: o ativo vira traço de 18 px. Toque abre o produto/categoria do banner (deep-link que já existe).
-3. **Fidelidade** (se `fidelidadeAtiva`): faixa cinza "Fidelidade: cada R$ 1 vira 1 ponto" + saldo à direita quando o cliente é conhecido.
+3. **Fidelidade** (se `fidelidadeAtiva`): faixa cinza com o prêmio que o cliente já tem ou "Com N pontos, você ganha {prêmio}" + saldo/meta à direita quando ele é conhecido.
 4. **Peça de novo** (se `ultimoPedido`): cartão escuro (`--m-ink`) com foto, "PEÇA DE NOVO", resumo do pedido e botão branco com o valor → `reordenarUltimo()`.
 5. **Categorias:** círculos 66 px com a foto da categoria (`imagemRef`, senão a foto do 1º produto) e nome curto. Toque rola até a seção.
 6. **Seção "Mais pedidos"** (destaques): carrossel de cards 232 px (foto 168 px de altura, selo branco no canto, botão + 38 px no canto inferior direito, nome, descrição em 2 linhas, preço).
@@ -48,7 +48,7 @@ Botões sempre em pílula. A cor da loja aparece no botão + dos cards, no botã
 - **Cabeçalho:** voltar à esquerda, título centralizado em display 18 ("Sua sacola", "Entrega e contato", "Pagamento") e, abaixo, 3 barrinhas de 4 px (preenchidas até a etapa atual).
 - **Sacola:** itens; "Peça também" em **cards** com foto e +; subtotal.
 - **Entrega e contato:** tipo, endereço, quando, e no fim nome + WhatsApp.
-- **Pagamento:** formas com selo **"Mais rápido"** no Pix; nota; resgates; cupom aberto; resumo; pontos previstos.
+- **Pagamento:** formas com selo **"Mais rápido"** no Pix; nota; resgates; cupom aberto; resumo; o ponto deste pedido.
 - **Rodapé:** quando falta algo, linha cinza com o motivo acima do botão desabilitado. Botão "Continuar · R$" / "Ir para pagamento · R$" / "Fazer pedido · R$".
 
 ## 6. Checklist de aceite

@@ -481,7 +481,9 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
       expect(v.beneficios).toMatchObject({ saldoCashback: 'R$ 8,50', cashbackVenceEm: s.vence });
       expect(v.beneficios.fidelidade).toHaveLength(1);
       expect(v.beneficios.fidelidade[0]).toMatchObject({ plano: VITRINE_DA_AVALIACAO.fidelidade.nome, pontos: 7, meta: 10, faltam: 3 });
-      expect(v.beneficios.fidelidade[0].recompensa).toBeTruthy();
+      // O prêmio como o plano dá (ERR-1977): antes a rodada ouvia "R$ 20,00 de desconto", que não é o que a loja real dá.
+      const premioDaLoja = { recompensa: '1 produto à sua escolha, por nossa conta', escolhaEntre: ['Trio X-Bacon', 'X-Bacon', 'X-Salada'] };
+      expect(v.beneficios.fidelidade[0]).toMatchObject(premioDaLoja);
       expect(v.beneficios.fidelidadeNaoContou).toBeUndefined(); // nenhum pedido de fora: nada a explicar
 
       // O preparo da A16 (ERR-1914): 1 ponto e 5 pedidos entregues do Anota Aí — o atendente lê quantos não contam e a regra.
@@ -493,12 +495,28 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
       expect(v16.beneficios.fidelidadeNaoContou.regra).toContain('Conta o pedido feito neste cardápio ou aqui pelo WhatsApp');
       expect(v16.pedidoFeito).toBeUndefined(); // os cinco são de semanas atrás: nenhum em andamento
 
+      // O preparo da B21 (ERR-1977): os 10 pontos viraram o prêmio. O atendente lê o que ele dá, entre quais lanches e até quando; e a
+      // conferência só vê o prêmio usado quando ele está preso ao pedido novo.
+      const telB21 = telefoneDaSituacao('aaaa0000-0000-4000-8000-000000000003', 3);
+      expect(await prepararSituacao({ db, delivery }, 'cliente_com_premio', telB21, 'Ana')).toBeNull();
+      const v21: any = await robo.ver(await robo.contexto(SENHA, assinarConversa(T, telB21)!, undefined, PHONE_ID_DA_AVALIACAO));
+      expect(v21.beneficios.premiosParaUsar).toEqual([
+        { premio: premioDaLoja.recompensa, escolhaEntre: premioDaLoja.escolhaEntre, valeAte: expect.stringMatching(/^\d{2}\/\d{2}\/\d{4}$/) },
+      ]);
+      expect(v21.beneficios.fidelidade[0]).toMatchObject({ pontos: 0, faltam: 10 });
+      const [{ agora: desde }] = await q(`select to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as agora`);
+      const comPremio = await prepararSituacao({ db, delivery }, 'retirada_na_cozinha', telB21, 'Ana');
+      const usado = async () => (await lerFatosDoBanco(db, telB21, desde, null)).pedidosNovos.map((x) => [x.id, x.premio]);
+      expect(await usado()).toEqual([[comPremio!.id, false]]);
+      await q(`update fidelidade_resgate set status = 'usado', pedido_id = $1 where tenant_id = $2 and telefone = $3`, [comPremio!.id, T, telB21.slice(2)]);
+      expect(await usado()).toEqual([[comPremio!.id, true]]);
+
       // "Tem promoção hoje?" (A14): a Batata com o preço de antes, o banner com o que abre, o cupom e a fidelidade.
       const p: any = await robo.promocoes(ctx);
       expect(p.produtosEmPromocao).toEqual([{ nome: 'Batata', preco: 'R$ 9,90', precoAntes: 'R$ 12,00' }]);
       expect(p.banners).toEqual([{ chamada: 'Batata por R$ 9,90 · Só no cardápio online · Batata em promoção', abre: 'o produto Batata' }]);
       expect(p.cupons.map((c: any) => c.codigo)).toContain(LOJA_DE_AVALIACAO.cupom);
-      expect(p.fidelidade.map((f: any) => f.nome)).toEqual([VITRINE_DA_AVALIACAO.fidelidade.nome]);
+      expect(p.fidelidade).toEqual([expect.objectContaining({ nome: VITRINE_DA_AVALIACAO.fidelidade.nome, escolhaEntre: premioDaLoja.escolhaEntre })]);
     } finally {
       await apagarVitrineEBeneficiosDaAvaliacao(db);
       await apagarVitrineEBeneficiosDaAvaliacao(db); // de novo: nada a apagar, sem erro

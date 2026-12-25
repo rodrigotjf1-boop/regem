@@ -98,6 +98,7 @@ import {
   pedeExtras,
   pedeTroco,
   precisaDeTroco,
+  premiosParaPerguntar,
   quantidadeDoPedido,
   referenciaDoPedido,
   referenciaParaOPedido,
@@ -115,6 +116,7 @@ import {
 } from './robo-pedido';
 import {
   ACAO_DO_RESUMO,
+  NADA_A_PAGAR,
   OPCOES_DA_CONFERENCIA,
   OPCOES_DO_REPETIDO,
   type PedidoIgualNaConversa,
@@ -795,10 +797,27 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       // "Cadê os meus pontos?" (ERR-1914, a noite de 23/12/2026): só com o número, a IA o repetiu três vezes a um cliente e disse a outro
       // que "pode ser uma diferença no cadastro" — os pedidos deles eram do Anota Aí, um cancelado e um sem item do plano.
       if (b.fidelidadeNaoContou) r.fidelidadeNaoContou = b.fidelidadeNaoContou;
-      if (b.premios.length) r.premiosParaUsar = b.premios.map((p: any) => p.nome);
+      if (b.premios.length)
+        r.premiosParaUsar = b.premios.map((p) => ({
+          premio: p.nome,
+          ...(p.escolhaEntre.length ? { escolhaEntre: p.escolhaEntre } : {}),
+          ...(p.prazoEm
+            ? { valeAte: new Date(p.prazoEm).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Sao_Paulo' }) }
+            : {}),
+        }));
       if (!Object.keys(r).length) return null;
-      const dica = 'Só fale disto se o cliente perguntar; o Regem pergunta do cashback e do prêmio antes do pagamento.';
-      return { ...r, dica: r.fidelidadeNaoContou ? `${dica} Se ele achar que falta ponto, o motivo é o fidelidadeNaoContou: explique por ele, nunca por outro.` : dica };
+      const dicas = ['Só fale disto se o cliente perguntar; o Regem pergunta do cashback e do prêmio antes do pagamento.'];
+      // O prêmio como ele é (ERR-1977): "1 trio à sua escolha, por nossa conta", com os trios que ele pode escolher.
+      if (fid.length || b.premios.length)
+        dicas.push(
+          'O prêmio da fidelidade se conta como veio (recompensa ou premio), nunca virado em um valor em reais. Com escolhaEntre, diga que ele escolhe um deles, cite dois ou três e mande a lista inteira só se ele pedir.',
+        );
+      // A regra do `descontosDoPedido`, com o escopo escrito (ERR-1235): sem ela, "posso pedir só o prêmio?" ficava sem resposta.
+      const minimo = Number(ctx.cfg?.pedidoMinimo) || 0;
+      if (b.premios.length && minimo > 0)
+        dicas.push(`Na entrega, usar o prêmio pede ${reais(minimo)} em itens (o produto do prêmio conta); na retirada, não há mínimo.`);
+      if (r.fidelidadeNaoContou) dicas.push('Se ele achar que falta ponto, o motivo é o fidelidadeNaoContou: explique por ele, nunca por outro.');
+      return { ...r, dica: dicas.join(' ') };
     } catch (e: any) {
       // Benefício que não se leu não derruba a conversa: o robô só não sabe o saldo agora.
       this.logger.warn(`benefícios do cliente não lidos: ${e?.message ?? e}`);
@@ -3680,19 +3699,16 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (!premios.length) return this.semMudar(ctx, menu, recusa('premio', 'O cliente não tem prêmio da fidelidade para usar agora.'));
     const n = Number(dto?.linha);
     const dito = normalizar(primeiroDito(dto?.produto, dto?.observacao));
-    const p =
-      n > 0 && n <= premios.length
-        ? premios[n - 1]
-        : dito
-          ? premios.find((x: any) => normalizar(x.nome).includes(dito) || dito.includes(normalizar(x.nome)))
-          : premios.length === 1
-            ? premios[0]
-            : undefined;
+    // O prêmio pelo que ele dá ou por um dos produtos dele ("quero usar no trio 5").
+    const ehEste = (x: (typeof premios)[number]) =>
+      [x.nome, ...x.escolhaEntre].map(normalizar).some((nome) => !!nome && (nome.includes(dito) || dito.includes(nome)));
+    // Um prêmio só é ele, venha o que vier escrito junto (o produto que o cliente escolheu, o nome do plano).
+    const p = premios.length === 1 ? premios[0] : n > 0 && n <= premios.length ? premios[n - 1] : dito ? premios.find(ehEste) : undefined;
     if (!p)
       return this.semMudar(
         ctx,
         menu,
-        recusa('premio', 'Diga qual prêmio (o número dele na pergunta).', { premios: premios.map((x: any, i: number) => `${i + 1}. ${x.nome}`) }),
+        recusa('premio', 'Diga qual prêmio (o número dele na pergunta).', { premios: premios.map((x, i) => `${i + 1}. ${x.nome}`) }),
       );
     try {
       await this.cardapio.prepararPremioDoRobo(ctx.cfg, p.id, tel);
@@ -3700,7 +3716,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       return this.semMudar(ctx, menu, recusa('premio', e?.message ?? 'Esse prêmio não está disponível.'));
     }
     const r = await this.mudar(ctx, (c) => ({ pagamento: comBeneficios(c.pagamento, { resgateId: p.id, premioDecidido: true }) }));
-    return this.responder(ctx, menu, r, `prêmio "${p.nome}" no pedido`);
+    return this.responder(ctx, menu, r, `prêmio escolhido: ${p.nome}`);
   }
 
   /**
@@ -4699,12 +4715,14 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         avisos.push(...d.avisos);
         if (ben.cupom && !d.cup.valido && !d.avisos.some((a) => /cupom/i.test(a)))
           avisos.push(`O cupom ${String(ben.cupom).toUpperCase()} não vale neste pedido${d.cup.motivo ? `: ${d.cup.motivo}` : '.'}`);
-        if (ben.resgateId && !((d.premio.desconto || 0) > 0) && !d.avisos.some((a) => /fidelidade/i.test(a)))
-          avisos.push('O prêmio da fidelidade não vale neste pedido (o produto do prêmio não está no pedido): diga ao cliente.');
+        // O produto do prêmio que ainda não está no pedido não é recusa: vira a pergunta de qual ele quer (`premioSemProduto`).
+        if (ben.resgateId && !((d.premio.desconto || 0) > 0) && !d.premio.semProduto && !d.avisos.some((a) => /fidelidade/i.test(a)))
+          avisos.push('O prêmio da fidelidade não vale mais (já foi usado ou venceu): diga ao cliente. O pedido segue sem ele.');
         // O detalhe por benefício, rateado sobre o desconto final como o pedido grava (a soma fecha com o total).
         const partes = [
           { rotulo: `Cupom ${String(d.cup.codigo ?? ben.cupom ?? '').toUpperCase()}`.trim(), cent: d.cup.valido ? paraCentavos(d.cup.desconto || 0) : 0 },
-          { rotulo: d.premio.plano ? `Prêmio · ${d.premio.plano}` : 'Prêmio da fidelidade', cent: paraCentavos(d.premio.desconto || 0) },
+          // O que saiu por conta da loja, e não o nome do plano: ele chega a uma frase inteira (ERR-1977).
+          { rotulo: d.premio.produto ? `Prêmio da fidelidade (${d.premio.produto})` : 'Prêmio da fidelidade', cent: paraCentavos(d.premio.desconto || 0) },
           { rotulo: 'Cashback', cent: paraCentavos(d.cb.desconto || 0) },
         ].filter((p) => p.cent > 0);
         const rateio = ratearCentavos(
@@ -4724,17 +4742,33 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(`benefícios do cliente não lidos (a pergunta do cashback e do prêmio fica para depois): ${e?.message ?? e}`);
         return null;
       });
-      const premios = b && premioPendente ? b.premios : [];
+      const premios = b && premioPendente ? premiosParaPerguntar(b.premios, itensPrecificados, subtotal, menu?.produtos ?? []) : [];
       const cash = b && ben.usarCashback === undefined ? b.cashbackParaUsar : 0;
       if (premios.length || cash > 0)
         beneficiosPendentes = {
-          premios: premios.map((p: any) => ({ nome: p.nome })),
+          premios,
           cashbackParaUsar: cash,
           totalComCashback: paraReais(Math.max(0, restanteCent - paraCentavos(cash)) + paraCentavos(taxa)),
         };
     }
+    // O prêmio que ele quis usar é de um produto que ainda não está no pedido (ERR-1977)? Vale com os itens abertos também ("quero usar
+    // o meu prêmio" na primeira mensagem). A leitura que falha só não faz a pergunta: o desconto se confere no fechamento.
+    const produtoQueFalta = ben.resgateId
+      ? await this.cardapio.produtoDoPremioQueFalta(ctx.cfg, ben.resgateId, telBen, linhas).catch((e: any) => {
+          this.logger.warn(`produto do prêmio não conferido: ${e?.message ?? e}`);
+          return null;
+        })
+      : null;
+    const premioSemProduto = produtoQueFalta
+      ? {
+          recompensa: produtoQueFalta.recompensa,
+          opcoes: produtoQueFalta.produtos.map((p) => produtos.get(p.id)).flatMap((p) => (p && !p.esgotado ? [String(p.nome)] : [])),
+        }
+      : null;
     const totalCent = Math.max(0, subtotalCent - descontoCent) + paraCentavos(taxa);
     const total = paraReais(totalCent);
+    // O desconto cobriu o pedido inteiro, com a entrega já calculada (ERR-1978): não há o que pagar, nem forma nem troco a perguntar.
+    const nadaAPagar = itensFechadosEProntos && descontoCent > 0 && totalCent <= 0 && (tipo === 'retirada' || (tipo === 'entrega' && taxaConhecida));
     // O cashback que o pedido vai dar (a mesma conta do crédito na confirmação): só com os itens fechados. Só informa: a
     // previsão que falha não aparece, e o crédito de verdade acontece na confirmação do pedido do mesmo jeito.
     const ganho = itensFechadosEProntos
@@ -4749,7 +4783,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const formas = formasDoRobo(menu, tipo, soPix);
     const formaServe = !!pg && formas.some((f) => f.forma === pg.forma);
     let trocoRuim = false;
-    if (pg && formaServe && pg.trocoPara != null && pg.trocoPara < total) {
+    if (pg && formaServe && !nadaAPagar && pg.trocoPara != null && pg.trocoPara < total) {
       avisos.push(`O troco para ${reais(pg.trocoPara)} não cobre o total de ${reais(total)}: pergunte de novo.`);
       trocoRuim = true;
     }
@@ -4827,10 +4861,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       opcoesDePagamento: opcoesDePagamento(menu, tipo, soPix).map((o) => opcaoComDetalhe(o.titulo, o.detalhe)),
       total,
       beneficios: beneficiosPendentes,
+      premioSemProduto,
+      nadaAPagar,
       horariosParaAgendar,
     });
     const podeRegistrar = !falta.length && !bloqueado && linhas.length > 0;
-    const formaNome = pg && formaServe ? this.nomeDaForma(menu, tipo, pg) : null;
+    const formaNome = nadaAPagar ? NADA_A_PAGAR : pg && formaServe ? this.nomeDaForma(menu, tipo, pg) : null;
     const proximo = podeRegistrar
       ? this.passoDeConfirmar(!!c && c.resumoVersao === c.versao, !!c && c.resumoVersao === c.versao && c.repetidoVersao === c.versao)
       : (falta[0] ?? null);
@@ -4858,8 +4894,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       cashbackGanho: ganho.valor,
       pontosGanhos: ganho.pontos,
       formaNome,
-      trocoPara: pg?.trocoPara ?? null,
-      semTroco: !!pg?.semTroco,
+      trocoPara: nadaAPagar ? null : (pg?.trocoPara ?? null),
+      semTroco: !nadaAPagar && !!pg?.semTroco,
       observacao: c?.observacao ?? null,
       agendadoPara,
     });
@@ -4904,12 +4940,14 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
               }
             : null,
       nome,
-      pagamento: pg?.forma
-        ? {
-            forma: formaNome ?? pg.forma,
-            troco: pg.trocoPara != null ? `troco para ${reais(pg.trocoPara)}` : pg.semTroco ? 'sem troco' : null,
-          }
-        : null,
+      pagamento:
+        pg?.forma && !nadaAPagar
+          ? {
+              forma: formaNome ?? pg.forma,
+              troco: pg.trocoPara != null ? `troco para ${reais(pg.trocoPara)}` : pg.semTroco ? 'sem troco' : null,
+            }
+          : null,
+      ...(nadaAPagar ? { nadaAPagar: 'O desconto cobriu o pedido inteiro: não há o que pagar. Não pergunte a forma de pagamento nem o troco.' } : {}),
       observacao: c?.observacao ?? null,
       // C14/E4 (P1c): o CPF que o cliente pediu na nota — SEMPRE escondido (o documento inteiro nunca vai à IA de volta).
       ...(pg?.cpf ? { cpfNaNota: documentoEscondido(pg.cpf) } : {}),
@@ -4930,7 +4968,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ...(outros ? { enderecosParaEscolher: outros } : {}),
       ...(falta.some((x) => x.campo === 'pagamento') ? { soPeloLink: formasSoPeloLink(menu) } : {}),
     };
-    return { visao, total, subtotal, paraConferir, podeRegistrar, formaNome, ganho, itensOut: itensPrecificados };
+    return { visao, total, subtotal, paraConferir, podeRegistrar, formaNome, nadaAPagar, ganho, itensOut: itensPrecificados };
   }
 
   // ───────────────────────── o resumo para conferir ─────────────────────────
@@ -5072,7 +5110,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         return null;
       }
       const en: any = c.entrega ?? {};
-      const pg = c.pagamento as PagamentoDoCarrinho;
+      // Vazio só no pedido que o desconto cobriu inteiro (ERR-1978): ele não pergunta a forma, e o `receberPedido` confere de novo.
+      const pg = c.pagamento as PagamentoDoCarrinho | null;
       const r: any = await this.cardapio.receberPedido(ctx.token, {
         clientRef: `robo-whatsapp-${c.id}`,
         // PEDIDO IGUAL (mig 360): o "Sim, quero os dois" só vale para a versão em que o cliente VIU a pergunta.
@@ -5091,11 +5130,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         bairro: en.tipo === 'entrega' && porPonto(menu) ? (en.bairro ?? undefined) : undefined,
         lat: en.tipo === 'entrega' && en.lat != null ? Number(en.lat) : undefined,
         lng: en.tipo === 'entrega' && en.lng != null ? Number(en.lng) : undefined,
-        formaPagamento: pg.forma,
-        trocoPara: pg.trocoPara ?? undefined,
+        formaPagamento: calc.nadaAPagar ? undefined : pg?.forma,
+        trocoPara: calc.nadaAPagar ? undefined : (pg?.trocoPara ?? undefined),
         // C14/E4 (P1c, CPF-2): o CPF que o cliente pediu na nota — o MESMO campo do checkout do cardápio (confere os dígitos e
         // grava no pedido e no cadastro).
-        ...(pg.cpf ? { cpf: pg.cpf } : {}),
+        ...(pg?.cpf ? { cpf: pg.cpf } : {}),
         // Os benefícios que o cliente escolheu na conversa (Bloco 1b): o total gravado sai da mesma conta do resumo que
         // ele confirmou (`descontosDoPedido`). Sem "usar", o saldo fica guardado.
         usarCashback: beneficiosDe(pg).usarCashback === true,
@@ -5175,7 +5214,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         resultado: enviado ? 'enviado' : 'nao_enviado',
         motivo: enviado ? 'no resumo do pedido, pelo atendente' : 'o resumo não saiu pelo envio direto: o atendente manda o texto na resposta',
       });
-    const pix = (c.pagamento as PagamentoDoCarrinho)?.forma === 'pix' ? await this.mandarPixDoPedido(ctx, ped) : null;
+    const pix = !calc.nadaAPagar && (c.pagamento as PagamentoDoCarrinho)?.forma === 'pix' ? await this.mandarPixDoPedido(ctx, ped) : null;
     await this.avisarCpfSemNotaPeloRegem(ctx, ped, (c.pagamento as PagamentoDoCarrinho)?.cpf ?? null, cli);
     return {
       ok: true,

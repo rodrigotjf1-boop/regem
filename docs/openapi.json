@@ -5380,6 +5380,74 @@
         ]
       }
     },
+    "/api/v1/ponto/afastamentos": {
+      "get": {
+        "operationId": "AfastamentoController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Afastamento"
+        ]
+      },
+      "post": {
+        "operationId": "AfastamentoController_anotar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Afastamento"
+        ]
+      }
+    },
+    "/api/v1/ponto/afastamentos/pessoas": {
+      "get": {
+        "operationId": "AfastamentoController_pessoas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Afastamento"
+        ]
+      }
+    },
+    "/api/v1/ponto/afastamentos/previa": {
+      "get": {
+        "operationId": "AfastamentoController_previa",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Afastamento"
+        ]
+      }
+    },
     "/api/v1/ponto/marcar": {
       "post": {
         "operationId": "PontoController_marcar",
@@ -33120,6 +33188,349 @@
         ]
       }
     },
+    "/api/v1/vencimentos/leitor/ajustes": {
+      "get": {
+        "operationId": "LeitorController_ajustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      },
+      "put": {
+        "operationId": "LeitorController_mudarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/conta": {
+      "post": {
+        "operationId": "LeitorController_conta",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/juntar": {
+      "post": {
+        "operationId": "LeitorController_juntar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/guardar": {
+      "post": {
+        "operationId": "LeitorController_guardar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/mandar": {
+      "post": {
+        "operationId": "LeitorController_mandar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/mandados": {
+      "get": {
+        "operationId": "LeitorController_mandados",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/mandados/{id}/arquivo": {
+      "get": {
+        "operationId": "LeitorController_arquivoDoMandado",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/mandados/{id}/ler": {
+      "post": {
+        "operationId": "LeitorController_lerMandado",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/mandados/{id}": {
+      "delete": {
+        "operationId": "LeitorController_descartarMandado",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/consumo": {
+      "get": {
+        "operationId": "LeitorController_consumo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/fichas": {
+      "get": {
+        "operationId": "LeitorController_fichas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/papeis/{id}/ler": {
+      "post": {
+        "operationId": "LeitorController_lerPapel",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/papeis/{id}/ficha": {
+      "put": {
+        "operationId": "LeitorController_gravarFicha",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/papeis/{id}/conferi": {
+      "post": {
+        "operationId": "LeitorController_conferi",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/papeis/{id}/encerrar": {
+      "post": {
+        "operationId": "LeitorController_encerrar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
+    "/api/v1/vencimentos/leitor/papeis/{id}/reabrir": {
+      "post": {
+        "operationId": "LeitorController_reabrir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Leitor"
+        ]
+      }
+    },
     "/api/v1/vencimentos": {
       "get": {
         "operationId": "VencimentosController_listar",
@@ -33138,7 +33549,14 @@
         "parameters": [],
         "responses": {
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -40493,9 +40911,6 @@
           "justificativa": {
             "type": "string",
             "minLength": 3
-          },
-          "atestadoRef": {
-            "type": "string"
           }
         },
         "required": [

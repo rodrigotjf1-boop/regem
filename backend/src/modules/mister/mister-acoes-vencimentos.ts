@@ -190,13 +190,25 @@ export function notaDoPapelNaoLido(motivo: string): string {
 export const NOTA_DO_PAPEL_RESERVADO =
   'É um papel de contrato, seguro, auto de infração ou de sócio: fica só com o presidente e o C&O. Esta pessoa não guarda nem consulta esse papel, e nada do que foi lido vai para a conversa. Nada foi guardado. Se ela quiser, ofereça avisar o presidente que ela mandou o papel.';
 
+/**
+ * A nota quando o papel reservado foi para a caixa do presidente (LD-5; leitor de documentos ligado). Quem mandou recebe só isso:
+ * nem o tipo do papel volta para ele.
+ */
+export const notaDoPapelMandado = (repetido: boolean): string =>
+  `É um papel que fica só com o presidente e o C&O. ${
+    repetido ? 'A foto já estava na caixa do presidente, em Vencimentos: nada foi mandado de novo' : 'O Regem já mandou a foto para a caixa do presidente, em Vencimentos'
+  }. Esta pessoa não guarda nem consulta esse papel, e nada do que foi lido vai para a conversa. Diga a ela só que ${
+    repetido ? 'o papel já tinha sido mandado ao presidente' : 'o papel foi mandado ao presidente'
+  }, que esse papel tem prazo e quem cuida é ele, e que ela guarde o original na loja.`;
+
 // ───────────────────────────── os botões do aviso do último dia seguro ─────────────────────────────
 
 /** Os botões do aviso: `venc:<acao>:<id do papel>`. A entrada do WhatsApp (e a tela "Para você") entrega pelo prefixo. */
 export const PREFIXO_DO_VENCIMENTO = 'venc:';
-export const botoesDoVencimento = (papelId: string) => [
-  { id: `${PREFIXO_DO_VENCIMENTO}resolvendo:${papelId}`, titulo: 'Estou resolvendo' },
-  { id: `${PREFIXO_DO_VENCIMENTO}renovei:${papelId}`, titulo: 'Já renovei' },
+/** O lembrete de uma data que só informa leva só o "Ver o papel"; o auto de infração e a conta não têm papel novo a pedir. */
+export const botoesDoVencimento = (papelId: string, dados?: { soVer?: unknown; semBaixa?: unknown }) => [
+  ...(dados?.soVer === true ? [] : [{ id: `${PREFIXO_DO_VENCIMENTO}resolvendo:${papelId}`, titulo: 'Estou resolvendo' }]),
+  ...(dados?.soVer === true || dados?.semBaixa === true ? [] : [{ id: `${PREFIXO_DO_VENCIMENTO}renovei:${papelId}`, titulo: 'Já renovei' }]),
   { id: `${PREFIXO_DO_VENCIMENTO}ver:${papelId}`, titulo: 'Ver o papel' },
 ];
 export function lerBotaoDoVencimento(id: unknown): { acao: 'resolvendo' | 'renovei' | 'ver'; papelId: string } | null {
@@ -204,15 +216,18 @@ export function lerBotaoDoVencimento(id: unknown): { acao: 'resolvendo' | 'renov
   return m ? { acao: m[1].toLowerCase() as 'resolvendo' | 'renovei' | 'ver', papelId: m[2].toLowerCase() } : null;
 }
 
+const PEDE_O_PAPEL_NOVO = ' Quando o papel novo chegar, me manda a foto para eu dar baixa.';
 export const TEXTOS_DO_VENCIMENTO = {
   /** O protótipo, conversa 3: "Já renovei" sem o papel novo marca "em andamento" e pede a foto (VD-3: a baixa só com ele). */
   renovei: 'Boa! Me manda a foto do papel novo para eu dar baixa. Até lá, deixo como "em andamento".',
-  resolvendo: (nome: string, desde: string) => `Anotei: ${nome} está em andamento desde ${desde}. Quando o papel novo chegar, me manda a foto para eu dar baixa.`,
-  jaEstava: (nome: string, desde: string | null) =>
-    `${nome} já estava em andamento${desde ? ` desde ${desde}` : ''}. Quando o papel novo chegar, me manda a foto para eu dar baixa.`,
+  /** `semNovo`: o auto de infração e a conta não têm papel novo a pedir (`semPapelNovo`). */
+  resolvendo: (nome: string, desde: string, semNovo = false) => `Anotei: ${nome} está em andamento desde ${desde}.${semNovo ? '' : PEDE_O_PAPEL_NOVO}`,
+  jaEstava: (nome: string, desde: string | null, semNovo = false) => `${nome} já estava em andamento${desde ? ` desde ${desde}` : ''}.${semNovo ? '' : PEDE_O_PAPEL_NOVO}`,
   ver: (nome: string, link: string) => `${nome} está em Vencimentos: ${link}`,
   naoAchado: 'Não achei esse papel. Ele pode ter sido renovado ou apagado: confira em Vencimentos.',
   semPrazo: 'Esse papel não está esperando renovação: confira em Vencimentos.',
+  /** O auto com a defesa entregue ou a multa paga (leitor de documentos). */
+  jaResolvido: (nome: string, frase: string) => `${nome} já está resolvido: ${frase.charAt(0).toLowerCase()}${frase.slice(1)}. Para mudar, abra o papel em Vencimentos.`,
   soGestao: 'Vencimentos é do presidente e do gerente.',
   falhou: 'Não consegui marcar agora. Tente de novo ou use a tela de Vencimentos.',
   saude: FRASES_DO_PAPEL_DE_SAUDE.conversa,

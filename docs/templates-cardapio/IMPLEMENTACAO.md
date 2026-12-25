@@ -21,7 +21,9 @@ frontend/src/components/loja/cardapio/
 ├── vitrines.tsx             as 4 vitrines e as 4 barras da sacola
 ├── produto.tsx              tela do produto (4 apresentações, uma regra)
 ├── checkout.tsx             Sacola, Entrega, Dados, Pagamento e Revisar
-├── confirmacao.tsx          pedido enviado (Pix, linha do tempo, pontos a caminho)
+├── premio-no-fechamento.tsx o prêmio da fidelidade: o que ganhou, os produtos para escolher e por que ainda não entrou
+├── ponto-no-fechamento.tsx  o ponto que este pedido soma, ou por que não soma
+├── confirmacao.tsx          pedido enviado (Pix, linha do tempo, o ponto que somou)
 ├── conta.tsx                "Sua conta": entrar, Pedidos, Benefícios e Perfil
 ├── folhas.tsx               busca, informações da loja e "Onde você está?"
 ├── partes.tsx               ícones, foto, preço, selo, cor sobre a cor da loja

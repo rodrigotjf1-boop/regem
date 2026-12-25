@@ -153,7 +153,10 @@ describe('o link para abrir no Regem — nasce desligado', () => {
   const antesDaConferencia = process.env.FISCAL_CONFERENCIA;
   const antesDasNotas = process.env.NOTAS_SEFAZ;
   const antesDasContas = process.env.CONTAS_CONFERIDAS;
+  const antesDoLeitor = process.env.LEITOR_DE_PAPEIS;
   afterEach(() => {
+    if (antesDoLeitor === undefined) delete process.env.LEITOR_DE_PAPEIS;
+    else process.env.LEITOR_DE_PAPEIS = antesDoLeitor;
     if (antesDaConferencia === undefined) delete process.env.FISCAL_CONFERENCIA;
     else process.env.FISCAL_CONFERENCIA = antesDaConferencia;
     if (antesDasNotas === undefined) delete process.env.NOTAS_SEFAZ;
@@ -186,6 +189,7 @@ describe('o link para abrir no Regem — nasce desligado', () => {
     process.env.NOTAS_SEFAZ = '1';
     process.env.CONTAS_CONFERIDAS = '1';
     process.env.FISCAL_CONFERENCIA = '1';
+    process.env.LEITOR_DE_PAPEIS = '1';
     delete process.env.MISTER_LINKS;
     expect(linksNoMister()).toBe(false);
     expect(ferramentasDaConversa().map((f) => f.name)).not.toContain('abrir_no_regem');

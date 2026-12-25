@@ -318,7 +318,7 @@ export function vitrineDoCardapio(menu: any): VitrineDaLoja {
 
 export function promocoesParaOCliente(
   cupons: { codigo: string; tipo: string; valor: number; tetoDesconto?: number | null; minimo?: number | null }[],
-  fidelidade: { ativa: boolean; planos: { nome: string; pontosMeta?: number | null; recompensa?: string | null }[] },
+  fidelidade: { ativa: boolean; planos: { nome: string; pontosMeta?: number | null; recompensa?: string | null; produtosDoPremio?: string[] }[] },
   vitrine: VitrineDaLoja = { produtosEmPromocao: [], banners: [] },
 ) {
   const desconto = (c: (typeof cupons)[number]) =>
@@ -337,7 +337,13 @@ export function promocoesParaOCliente(
     condicao: c.minimo ? `vale para este cliente em pedido a partir de ${reais(c.minimo)}` : 'vale para este cliente em qualquer pedido, sem pedido mínimo',
   }));
   const planos = fidelidade.ativa
-    ? fidelidade.planos.slice(0, 5).map((p) => ({ nome: p.nome, ...(p.pontosMeta ? { pontosMeta: p.pontosMeta } : {}), ...(p.recompensa ? { recompensa: p.recompensa } : {}) }))
+    ? fidelidade.planos.slice(0, 5).map((p) => ({
+        nome: p.nome,
+        ...(p.pontosMeta ? { pontosMeta: p.pontosMeta } : {}),
+        ...(p.recompensa ? { recompensa: p.recompensa } : {}),
+        // Entre quais produtos o cliente escolhe o prêmio (ERR-1977): "1 trio à sua escolha" sem dizer quais não respondia.
+        ...(p.produtosDoPremio?.length ? { escolhaEntre: p.produtosDoPremio } : {}),
+      }))
     : [];
   const { produtosEmPromocao, banners } = vitrine;
   const temAlgo = lista.length || planos.length || produtosEmPromocao.length || banners.length;
@@ -347,7 +353,7 @@ export function promocoesParaOCliente(
     ...(banners.length ? { banners } : {}),
     fidelidade: planos,
     comoResponder: temAlgo
-      ? 'Liste o que veio: os produtos em promoção com o preço de agora e o de antes, as chamadas dos banners (e o que cada um abre), os cupons com o código e o pedido mínimo quando houver, e os planos da fidelidade. O cupom se usa no fechamento do pedido (no cardápio ou aqui pela conversa). Os cupons da lista já foram conferidos para este cliente: "vale para qualquer pedido?" se responde pela condicao de cada um — nunca chame a equipe para confirmar um cupom. Não invente outro desconto.'
+      ? 'Liste o que veio: os produtos em promoção com o preço de agora e o de antes, as chamadas dos banners (e o que cada um abre), os cupons com o código e o pedido mínimo quando houver, e os planos da fidelidade. O prêmio de cada plano se diz como veio em recompensa ("1 trio à sua escolha, por nossa conta"), nunca virado em um valor em reais; com escolhaEntre, o cliente escolhe um deles: cite dois ou três. O cupom se usa no fechamento do pedido (no cardápio ou aqui pela conversa). Os cupons da lista já foram conferidos para este cliente: "vale para qualquer pedido?" se responde pela condicao de cada um — nunca chame a equipe para confirmar um cupom. Não invente outro desconto.'
       : 'Não há promoção nem cupom para este cliente agora: diga isso com gentileza, sem prometer.',
   };
 }

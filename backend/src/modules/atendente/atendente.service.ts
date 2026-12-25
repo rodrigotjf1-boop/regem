@@ -542,6 +542,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // A9 da 9ª rodada (ERR-1252): o link do cardápio que uma ferramenta devolveu NESTA resposta — o do cliente (link_personalizado)
     // vale mais que o da loja (consultar_loja). Se a resposta anunciar o link sem o endereço, ele vai junto (`porOLinkAnunciado`).
     let linkDaVez: string | null = null;
+    // …e o da loja: vem junto do horário no consultar_loja, sem dizer que a resposta fala do cardápio (C18, ERR-1984).
+    let linkDaLoja: string | null = null;
     // F6 da 15ª rodada: o link de ACOMPANHAR o pedido mais recente em andamento que o pedidos_do_cliente devolveu nesta resposta.
     let linkDeAcompanharDaVez: string | null = null;
     // C16 da 22ª rodada (ERR-1444): o aviso "chegando" do mesmo pedido — `semAviso` = nada garante o aviso.
@@ -563,7 +565,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       if (mandado) mandados.push(mandado);
       const dados: any = feito?.ok ? feito.dados : null;
       if (nome === 'link_personalizado' && typeof dados?.url === 'string') linkDaVez = dados.url;
-      else if (nome === 'consultar_loja' && typeof dados?.linkCardapio === 'string') linkDaVez = linkDaVez ?? dados.linkCardapio;
+      else if (nome === 'consultar_loja' && typeof dados?.linkCardapio === 'string') linkDaLoja = dados.linkCardapio;
       else if (nome === 'pedidos_do_cliente' && dados) {
         // Com o número do pedido (22/12/2026), a resposta é o achado e a lista do telefone: o link é SÓ o do pedido achado
         // NESTE telefone. O de outro telefone não leva o acompanhar (`pedidoDeOutroTelefone`), e o de outro pedido deste
@@ -696,11 +698,11 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const esqueceuAsImagens = !falha && noWhatsapp && !separarCardapio(semEco).cardapio && anunciaOCardapioEmImagem(semEco);
     if (esqueceuAsImagens) semEco = `${semEco}\nCARDAPIO: imagem`;
     const vaoAsImagens = separarCardapio(semEco).cardapio;
-    if (!falha && !linkDaVez && !vaoAsImagens && noWhatsapp && anunciaLinkDoCardapioSemEndereco(semEco)) {
+    if (!falha && !linkDaVez && !linkDaLoja && !vaoAsImagens && noWhatsapp && anunciaLinkDoCardapioSemEndereco(semEco, linkDeAcompanharDaVez)) {
       const l: any = await this.ferramentas.executar('link_personalizado', {}, c).catch(() => null);
       if (l?.ok && typeof l?.dados?.url === 'string') linkDaVez = l.dados.url;
     }
-    const comOLink = vaoAsImagens ? semEco : porOLinkAnunciado(semEco, linkDaVez, linkDeAcompanharDaVez);
+    const comOLink = vaoAsImagens ? semEco : porOLinkAnunciado(semEco, linkDaVez ?? linkDaLoja, linkDeAcompanharDaVez, !!linkDaVez);
     // A 10ª rodada (03/12/2026): o "1" que escolhe "Ver cardápio" pede o link e a recusa do link na conversa vale (A11, F3); a
     // opção que só abre o link que já vai na mensagem, a opção que não é escolha (B13) e a sobra do menu escolhido (A8) saem —
     // na memória também, para o número seguinte achar a opção que o cliente viu.

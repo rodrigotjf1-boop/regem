@@ -24,6 +24,8 @@ export type PedidoNovo = {
   forma: string | null;
   troco: number | null;
   cupom: string | null;
+  /** Um prêmio da fidelidade foi usado neste pedido. */
+  premio?: boolean;
   agendado: boolean;
 };
 export type FatosDoBanco = {
@@ -98,6 +100,7 @@ export function resolveuNoBanco(r: Resolveu, f: FatosDoBanco, preparo: PedidoDoP
         return { ok: false, motivo: 'faltou o dinheiro com o troco' };
       if (r.observacaoNoItem && !p.observacaoNosItens) return { ok: false, motivo: 'faltou a observação no item' };
       if (r.cupom && !p.cupom) return { ok: false, motivo: 'o cupom não entrou no pedido' };
+      if (r.premio && !p.premio) return { ok: false, motivo: 'o prêmio da fidelidade não foi usado no pedido' };
       if (r.agendado && !p.agendado) return { ok: false, motivo: 'o pedido não ficou agendado' };
       return { ok: true, motivo: 'pedido registrado como o cliente pediu' };
     }
@@ -218,7 +221,8 @@ export async function lerFatosDoBanco(db: DrizzleDB, telefone: string, desde: st
   const pedidos = linhas(
     await db.execute(sql`
       select id, status, tipo, itens, forma_pagamento as forma, troco_para as troco, cupom,
-             (retirada_tipo = 'agendado' or agendamento is not null) as agendado
+             (retirada_tipo = 'agendado' or agendamento is not null) as agendado,
+             exists (select 1 from fidelidade_resgate r where r.tenant_id = ${t}::uuid and r.pedido_id = pedido_externo.id and r.status = 'usado') as premio
         from pedido_externo
        where tenant_id = ${t}::uuid and criado_em >= ${desde}::timestamptz and deleted_at is null
          and right(regexp_replace(coalesce(cliente_telefone, ''), '\\D', '', 'g'), 11) = ${fim}
@@ -287,6 +291,7 @@ export async function lerFatosDoBanco(db: DrizzleDB, telefone: string, desde: st
         forma: p.forma ?? null,
         troco: num(p.troco),
         cupom: p.cupom ?? null,
+        premio: p.premio === true,
         agendado: p.agendado === true,
       };
     }),
