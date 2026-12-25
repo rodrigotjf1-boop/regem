@@ -11,8 +11,11 @@
 // A ordem importa em dois pontos: o saldo sai DEPOIS do extrato dele (o gatilho do extrato refaz o saldo), e o cadastro por ÚLTIMO (o
 // pedido em andamento o segura pela chave estrangeira, e então nada muda).
 //
-// Tabela nova com coluna de pessoa: a varredura (`mapa-dos-dados.spec.ts`) reprova até ela entrar aqui ou em `SEM_PESSOA`. Coluna nova de
-// pessoa numa tabela que fica 'sem_nome': idem, até entrar em `limpar` ou em `guarda` (com o motivo).
+// Tabela nova com coluna de pessoa, ou ligada a um pedido, a uma venda, a um caso ou a uma pessoa e com texto: a varredura
+// (`mapa-dos-dados.spec.ts`) reprova até ela entrar aqui ou em `SEM_PESSOA`. Coluna de texto nova numa tabela que fica 'sem_nome': idem, até
+// entrar em `limpar`, em `guarda` (com o motivo) ou em `SO_CODIGO`.
+
+import { CANCELADO_PELO_CLIENTE } from '../../common/cancelamento-pelo-cliente';
 
 /** De quem é o dado. `equipe`: quem trabalha ou trabalhou na loja. `outros`: o dono, o fornecedor, o contador, a DMS. */
 export type DeQuem = 'cliente' | 'candidato' | 'equipe' | 'outros';
@@ -65,20 +68,26 @@ const ITENS_SEM_RECADO = `case when jsonb_typeof(itens) = 'array' then coalesce(
   select jsonb_agg(case when jsonb_typeof(i.item) = 'object' then i.item - 'observacao' - 'observacoes' - 'obs' else i.item end order by i.ordem)
     from jsonb_array_elements(itens) with ordinality as i(item, ordem)), '[]'::jsonb) else itens end`;
 
+/** O motivo do cancelamento sem o que a pessoa escreveu. O começo da frase fica igual: é por ele que as contas sabem quem cancelou. */
+const CANCELADO_SEM_A_FALA = `case when motivo_cancelamento like '${CANCELADO_PELO_CLIENTE}%' then '${CANCELADO_PELO_CLIENTE}' else motivo_cancelamento end`;
+
 const CLIENTE: LinhaDoMapa[] = [
   // ── O PEDIDO e o que anda com ele: a venda fica, a pessoa sai ─────────────────────────────────────────────────────────────────────
   semNome('pedidos', 'pedido_externo', { cadastro: 'cliente_id' }, {
     cliente_id: 'null', cliente_nome: 'null', cliente_telefone: 'null', cliente_telefone2: 'null', endereco: 'null', endereco_rua: 'null',
     endereco_numero: 'null', endereco_referencia: 'null', endereco_bairro: 'null', endereco_cidade: 'null', endereco_municipio_ibge: 'null',
-    endereco_uf: 'null', endereco_cep: 'null', observacao: 'null', raw: 'null', itens: ITENS_SEM_RECADO, updated_at: 'now()',
+    endereco_uf: 'null', endereco_cep: 'null', cnpj: 'null', observacao: 'null', raw: 'null', itens: ITENS_SEM_RECADO,
+    motivo_cancelamento: CANCELADO_SEM_A_FALA, updated_at: 'now()',
   }, 'A venda fica, sem o nome, o telefone, o endereço e o recado.', {
     documento_cliente: 'o CPF que a pessoa pediu na nota',
+    profissional: 'quem atende, escolhido no pedido de serviço',
     taxas_extras_detalhe: 'as taxas que a plataforma cobrou',
     entregador_nome: 'quem entregou, não quem pediu',
     entregador_telefone: 'quem entregou, não quem pediu',
   }),
-  semNome('pedidos', 'comanda', { comanda: 'id' }, { cliente: 'null', obs: 'null', identificador: 'null', updated_at: 'now()' },
-    'A venda do pedido no caixa.', { cpf: 'o CPF que a pessoa pediu na nota' }),
+  semNome('pedidos', 'comanda', { comanda: 'id' }, {
+    cliente: 'null', obs: 'null', identificador: 'null', motivo_cancelamento: CANCELADO_SEM_A_FALA, updated_at: 'now()',
+  }, 'A venda do pedido no caixa.', { cpf: 'o CPF que a pessoa pediu na nota' }),
   semNome('pedidos', 'comanda_item', { comanda: 'comanda_id' }, { observacao: 'null', updated_at: 'now()' }, 'O item vendido, sem o recado.'),
   semNome('pedidos', 'producao_pedido', { comanda: 'comanda_id' }, { obs: 'null', updated_at: 'now()' }, 'O cartão da cozinha, sem o recado.'),
   semNome('pedidos', 'producao_pedido_item', { cozinha: 'pedido_id' }, { observacao: 'null', updated_at: 'now()' },
@@ -86,10 +95,17 @@ const CLIENTE: LinhaDoMapa[] = [
   semNome('pedidos', 'pedido_alteracao', { pedido: 'pedido_id', comanda: 'comanda_id' }, {
     pedido_do_cliente: 'null', pedido: 'null', mudanca: `'{}'::jsonb`, antes: 'null', depois: 'null', motivo: 'null', updated_at: 'now()',
   }, 'Que o pedido mudou, sem o que foi pedido.'),
+  semNome('pedidos', 'pedido_trava', { pedido: 'pedido_id' }, { quer: `''`, motivo: 'null', updated_at: 'now()' }, 'Que a cozinha segurou o pedido, sem o que foi pedido.'),
   semNome('pedidos', 'pedido_adicional_pix', { pedido: 'pedido_id', telefone: 'telefone' }, {
-    telefone: SEM_TELEFONE, descricao: `'Pix do pedido'`, mudanca: `'{}'::jsonb`,
+    telefone: SEM_TELEFONE, descricao: `'Pix do pedido'`, mudanca: `'{}'::jsonb`, erro: 'null',
   }, 'O pagamento fica no caixa.'),
-  semNome('pedidos', 'pedido_devolucao_pix', { pedido: 'pedido_id', telefone: 'telefone' }, { telefone: 'null', descricao: `'Devolução no Pix'` }, 'A devolução fica no caixa.'),
+  semNome('pedidos', 'pedido_devolucao_pix', { pedido: 'pedido_id', telefone: 'telefone' }, { telefone: 'null', descricao: `'Devolução no Pix'`, erro: 'null' },
+    'A devolução fica no caixa.'),
+  semNome('pedidos', 'pedido_estorno', { pedido: 'pedido_id' }, { erro: 'null' }, 'O Pix devolvido no cancelamento.'),
+  // O texto do erro de uma gravação pode trazer os valores dela: o telefone, no estorno do benefício.
+  semNome('pedidos', 'beneficio_estorno_pendente', { pedido: 'pedido_id' }, { ultimo_erro: 'null' }, 'O benefício que ainda falta devolver.'),
+  semNome('pedidos', 'estoque_baixa_pendente', { pedido: 'pedido_id', comanda: 'comanda_id' }, { ultimo_erro: 'null' }, 'A baixa do estoque que ainda falta.'),
+  semNome('pedidos', 'entregador_chegada', { pedido: 'pedido_id' }, { lat: 'null', lng: 'null' }, 'Que o entregador chegou, sem o lugar.'),
   semNome('pedidos', 'pedido_chegada', { pedido: 'id' }, { obs: 'null', onde: 'null', updated_at: 'now()' }, 'A hora em que a pessoa chegou para retirar.'),
   semNome('pedidos', 'entregador_aviso', { pedido: 'pedido_id' }, { texto: 'null' }, 'O recado que foi ao entregador.', { resposta: 'o que o entregador marcou' }),
   semNome('pedidos', 'pedido_origem', { pedido: 'pedido_id' }, { gclid: 'null', gbraid: 'null', wbraid: 'null', fbclid: 'null', ids_expurgados_em: 'coalesce(ids_expurgados_em, now())' },
@@ -97,9 +113,12 @@ const CLIENTE: LinhaDoMapa[] = [
   semNome('pedidos', 'encomenda_recorrencia', { cadastro: 'cliente_id' }, { cliente_id: 'null', endereco: 'null', itens: ITENS_SEM_RECADO, status: `'cancelada'`, updated_at: 'now()' },
     'A encomenda que se repete para de nascer.'),
   semNome('avaliacoes', 'pedido_avaliacao', { pedido: 'pedido_id' }, { comentario: 'null' }, 'A nota fica na média, sem o comentário.'),
-  semNome('avaliacoes', 'avaliacao_pedida', { pedido: 'pedido_id', chave: 'chave_telefone' }, { chave_telefone: SEM_TELEFONE }, 'Quantas vezes a loja pediu uma nota.'),
+  semNome('avaliacoes', 'avaliacao_pedida', { pedido: 'pedido_id', chave: 'chave_telefone' }, {
+    chave_telefone: SEM_TELEFONE, motivo: `case when resultado <> 'falhou' then motivo end`,
+  }, 'Quantas vezes a loja pediu uma nota.'),
   semNome('casos', 'atendimento_chamado', { pedido: 'pedido_id', telefone: 'telefone' }, {
     cliente: 'null', telefone: 'null', mensagem: 'null', sinais: 'null', nivel_ia_motivo: 'null',
+    nivel_manual: `case when jsonb_typeof(nivel_manual) = 'object' then nivel_manual - 'motivo' end`,
     // O caso ABERTO que a equipe responderia à pessoa se encerra (não há mais a quem responder). O que tem prazo da plataforma continua, com
     // o que a loja precisa para responder a ela (o valor, o motivo e os itens).
     detalhe: `case when status = 'aberto' and prazo_em is not null then detalhe end`,
@@ -110,12 +129,14 @@ const CLIENTE: LinhaDoMapa[] = [
     atualizado_em: 'now()',
   }, 'Que houve um caso e como acabou, sem a conversa.'),
   semNome('pontos', 'cupom_uso', { cadastro: 'cliente_id', telefone: 'telefone', pedido: 'pedido_id' }, { cliente_id: 'null', telefone: 'null' }, 'Quantas vezes o cupom foi usado.'),
-  // Quem ainda estava na fila sai dela: a mensagem não vai mais.
+  // Quem ainda estava na fila sai dela: a mensagem não vai mais. Na falha, o motivo é o texto do provedor, que pode trazer o número.
   semNome('conversas', 'campanha_envio', { cadastro: 'cliente_id', telefone: 'telefone' }, {
-    cliente_id: 'null', telefone: SEM_TELEFONE, status: `case when status = 'pendente' then 'excluido' else status end`,
+    cliente_id: 'null', telefone: SEM_TELEFONE, erro: `case when status <> 'falha' then erro end`,
+    status: `case when status = 'pendente' then 'excluido' else status end`,
   }, 'Quantas mensagens a campanha mandou.'),
   semNome('conversas', 'relacionamento_envio', { cadastro: 'cliente_id', chave: 'chave_telefone' }, {
-    cliente_id: 'null', telefone: SEM_TELEFONE, chave_telefone: SEM_TELEFONE, status: `case when status = 'pendente' then 'fora' else status end`,
+    cliente_id: 'null', telefone: SEM_TELEFONE, chave_telefone: SEM_TELEFONE, motivo: `case when status <> 'falha' then motivo end`,
+    status: `case when status = 'pendente' then 'fora' else status end`,
   }, 'Quantas mensagens automáticas saíram.', { referencia: 'o que evita mandar a mesma mensagem duas vezes' }),
 
   // ── A CONVERSA ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -126,6 +147,7 @@ const CLIENTE: LinhaDoMapa[] = [
   sai('cliente', 'conversas', 'robo_carrinho', { chave: 'telefone_chave', pedido: 'pedido_id' }, 'O pedido montado na conversa.'),
   sai('cliente', 'conversas', 'robo_pausa', { chave: 'telefone_chave' }, 'A pausa do atendente naquela conversa.'),
   sai('cliente', 'conversas', 'robo_foto_lida', { chave: 'telefone_chave' }, 'O que a foto mandada mostrava.'),
+  sai('cliente', 'conversas', 'pausa_aviso_cliente', { telefone: 'chave' }, 'Quem escreveu com os pedidos pausados.'),
   sai('cliente', 'conversas', 'chat_plataforma_msg', { pedido: 'pedido_id' }, 'O chat do pedido no iFood ou na 99.'),
   sai('cliente', 'conversas', 'entrega_recado', { pedido: 'pedido_id' }, 'O recado para quem entrega.'),
 
@@ -163,6 +185,7 @@ const CLIENTE: LinhaDoMapa[] = [
 
   // ── O QUE FICA ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   { tabela: 'nota_fiscal', de: 'cliente', destino: 'fica', parte: 'notas', achar: { comanda: 'comanda_id' }, porque: 'A lei manda guardar por 5 anos.' },
+  ...fica('cliente', 'O que a SEFAZ registrou de cada nota: a lei manda guardar por 5 anos.', 'fiscal_evento'),
   { tabela: 'marketing_optout', de: 'cliente', destino: 'fica', parte: 'promocao', achar: { cadastro: 'cliente_id', telefone: 'telefone' }, porque: 'É o que garante que a pessoa não recebe mais promoção.' },
   ...fica('cliente', 'A conversa é pelo perfil da pessoa na rede social: sem telefone, não se liga ao cadastro.',
     'instagram_contato', 'instagram_mensagem', 'instagram_comentario', 'instagram_marcacao', 'messenger_contato', 'messenger_mensagem'),
@@ -191,15 +214,16 @@ const EQUIPE: LinhaDoMapa[] = [
     'colaborador', 'colaborador_dados_pessoais', 'colaborador_funcao', 'colaborador_unidade', 'admissao', 'admissao_documento', 'admissao_evento',
     'contrato_envelope', 'esocial_envio', 'convocacao', 'convocacao_evento', 'turno_oferecido_aviso', 'trabalhador_link', 'conta_do_dia', 'conta_do_dia_evento',
     'conta_do_dia_lancamento', 'vale_transporte_do_turno', 'ponto_marcacao', 'ponto_marcacao_recusada', 'ponto_ajuste', 'secullum_pessoa', 'secullum_marcacao',
-    'escala_alocacao', 'escala_regra', 'ausencia', 'dia_especial'),
+    'secullum_calculo', 'secullum_cartao', 'ponto_fechamento', 'colaborador_regra_trabalho', 'escala_alocacao', 'escala_regra', 'escala_regra_loja', 'escala_montagem', 'ausencia',
+    'dia_especial'),
   ...fica('equipe', 'O pagamento das entregas e os papéis do veículo de quem entrega.',
     'entregador_cadastro', 'entregador_documento', 'entregador_nfse', 'entregador_substituto', 'entregador_fechamento', 'entregador_perfil_pagamento', 'entregador_km',
     'entregador_saida', 'entregador_oferta', 'entregador_fila', 'entregador_preferencia', 'entregador_dispositivo', 'entregador_posicao', 'entregador_localizacao'),
   ...fica('equipe', USO,
     'ciencia', 'comunicado_leitura', 'clima_participacao', 'clima_resposta', 'equipe_membro', 'atendimento_presenca', 'bot_atendimento', 'desperdicio', 'ocorrencia',
     'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'gestor_whatsapp', 'aviso_gestor_whatsapp',
-    'graph_clique_pedido', 'orzuni_clique_pedido', 'messenger_escolha', 'integracao_autorizacao_trava', 'vencimento_papel'),
-  ...fica('equipe', 'A trilha de quem fez o quê: não se apaga, e guarda o código do registro, não o nome da pessoa.', 'audit_log'),
+    'graph_clique_pedido', 'orzuni_clique_pedido', 'messenger_escolha', 'integracao_autorizacao_trava', 'vencimento_papel', 'pedido_manutencao', 'sessao_corte'),
+  ...fica('equipe', 'A trilha de quem fez o quê: não se apaga.', 'audit_log'),
   ...fica('equipe', MISTER,
     'mister_aprendizado', 'mister_aprovacao', 'mister_calado', 'mister_conversa', 'mister_decisao', 'mister_diario', 'mister_documento', 'mister_enviada',
     'mister_lista_compra', 'mister_memoria', 'mister_mensagem', 'mister_padrao', 'mister_pergunta', 'mister_preferencia', 'mister_proposta', 'mister_recado', 'mister_regra',
@@ -209,9 +233,9 @@ const EQUIPE: LinhaDoMapa[] = [
 const OUTROS: LinhaDoMapa[] = [
   ...fica('outros', 'O dono e a empresa.', 'empresa', 'unidade', 'cardapio_config', 'fiscal_config', 'cadastro_pendente', 'secullum_ligacao'),
   ...fica('outros', 'O fornecedor e quem recebe da loja.',
-    'fornecedor', 'fornecedor_recebe', 'fornecedor_recebe_historico', 'conta_pagar', 'conta_pagar_evento', 'conta_todo_mes', 'titulo_financeiro', 'nota_compra',
-    'nota_compra_evento', 'mister_de_para', 'quem_cobra'),
-  ...fica('outros', 'O contador da loja.', 'contador'),
+    'fornecedor', 'fornecedor_recebe', 'fornecedor_recebe_historico', 'conta_pagar', 'conta_pagar_evento', 'conta_pagar_baixa', 'conta_todo_mes', 'titulo_financeiro',
+    'nota_compra', 'nota_compra_evento', 'nota_compra_resposta', 'mister_de_para', 'quem_cobra'),
+  ...fica('outros', 'O contador da loja.', 'contador', 'fiscal_conferencia_lote'),
   ...fica('outros', 'O entregador da plataforma, que não é cliente da loja.', 'pedido_logistica'),
   ...fica('outros', 'Quem trabalha na DMS.', 'usuario_distribuicao', 'distribuicao_auditoria', 'suporte_sessao', 'dependencia_vencida', 'revenda'),
 ];
@@ -223,16 +247,23 @@ export const MAPA: readonly LinhaDoMapa[] = [...CLIENTE, ...CANDIDATO, ...EQUIPE
  * grava nela: a via impressa, o comando à loja e a resposta guardada de um programa já pareceram "coisa" e levavam o nome de alguém.
  */
 export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
+  'o andamento do pedido ou da venda, só com código, hora e valor': [
+    'pedido_envio', 'pedido_aviso_vez', 'pedido_aviso_99', 'pedido_aviso_atraso', 'pedido_prazo', 'pedido_repetido_ok', 'pedido_externo_pagamento', 'comanda_pagamento',
+    'impressao_edge_feito', 'lancamento_caixa',
+  ],
+  'o extrato do banco, com o nome de quem pagou já escondido na gravação': ['banco_lancamento'],
+  'a contagem de uma rotina, sem dizer de quem': ['cardapio_evento', 'perfil_cliente_execucao'],
   'nome de produto, insumo, categoria, escolha ou etiqueta': [
     'produto', 'produto_variacao', 'categoria_item', 'categoria_produto', 'complemento', 'complemento_grupo', 'complemento_opcao', 'comanda_item_complemento', 'opcao', 'item_estoque',
     'ficha_tecnica', 'ficha_ingrediente', 'etiqueta_template', 'mister_apelido', 'conferencia_app_ignorado', 'fiscal_conferencia_evento', 'clube_premio', 'fidelidade_plano', 'cupom',
   ],
-  'nome de setor, função, turno, lugar, aparelho ou lista da loja': [
-    'setor', 'funcao', 'esocial_funcao', 'turno', 'equipe', 'equipamento', 'perfil_acesso', 'mesa', 'checklist', 'checklist_item', 'contagem_lista', 'compra_lista', 'janela_pico',
+  'nome de setor, função, turno, lugar, aparelho, lista ou regra da loja': [
+    'entregador_config', 'etiqueta', 'setor', 'funcao', 'esocial_funcao', 'turno', 'equipe', 'equipamento', 'perfil_acesso', 'mesa', 'checklist', 'checklist_item', 'contagem_lista', 'compra_lista', 'janela_pico',
     'horario_especial', 'feriado', 'evento_loja', 'pulso_evento', 'tipo_ocorrencia', 'forma_pagamento', 'cardapio_area_entrega', 'cardapio_bairro', 'vaga', 'vaga_qr',
   ],
+  'o que a loja disse à SEFAZ sobre a própria emissão': ['fiscal_contingencia', 'fiscal_inutilizacao'],
   'texto que a loja escreve para todos': [
-    'campanha', 'banner', 'bot_regra', 'comunicado', 'documento_controlado', 'pop', 'robo_config', 'relacionamento_config', 'whatsapp_template', 'contratacao_ajuste',
+    'vaga_pagina', 'campanha', 'banner', 'bot_regra', 'comunicado', 'documento_controlado', 'pop', 'robo_config', 'relacionamento_config', 'whatsapp_template', 'contratacao_ajuste',
     'atendente_conhecimento', 'atendente_teste_msg', 'pulso_boletim', 'pausa_canal', 'vencimento_regra', 'vencimento_evento', 'acordo_coletivo',
   ],
   'recado do caixa ou do estoque sobre a mercadoria': ['caixa_sessao', 'acerto_subpdv', 'recebimento', 'recebimento_item', 'alerta_estoque', 'alerta_kds', 'kds_alerta_config', 'tempo_episodio'],
@@ -241,7 +272,38 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
     'aviso_integracao', 'food99_envio', 'orzuni_envio', 'orzuni_ligacao', 'graph_ligacao', 'instagram_conta', 'messenger_conta', 'marketing_resumo', 'secullum_loja', 'secullum_cartao_lido',
     'pagamento_tef', 'fiscal_credencial', 'fiscal_certificado_uso', 'impressora_status', 'whatsapp_gasto_modelo', 'mister_link_publico', 'mister_numero',
   ],
-  'erro do programa e conferência da DMS': ['telemetria_evento', 'atendente_avaliacao', 'vigia_codigo_achado', 'vigia_codigo_sinal', 'vigia_codigo_volta'],
+  'erro do programa e conferência da DMS': ['telemetria_evento', 'vigia_incidente', 'atendente_avaliacao', 'vigia_codigo_achado', 'vigia_codigo_sinal', 'vigia_codigo_volta'],
+};
+
+/**
+ * Nas tabelas que ficam SEM O NOME, as colunas de texto que só guardam código, escolha fechada, nome de produto ou de anúncio. Com `limpar` e
+ * `guarda`, dizem o que é cada coluna de texto da tabela: a coluna nova reprova até alguém ler o que se grava nela.
+ */
+export const SO_CODIGO: Readonly<Record<string, readonly string[]>> = {
+  pedido_externo: [
+    'canal', 'external_id', 'display_id', 'tipo', 'forma_pagamento', 'status', 'cupom', 'status_pagamento', 'bandeira', 'client_ref', 'gateway_payment_id', 'gateway_provider',
+    'retirada_tipo', 'despacho_token', 'sinal_status', 'codigo_entrega', 'rastreio_token', 'descontos', 'pagamentos', 'taxa_entrega_dono',
+  ],
+  comanda: ['mesa', 'status', 'idempotency_key', 'forma', 'consumo', 'senha_prefixo'],
+  comanda_item: ['descricao', 'consumo_registrado'],
+  producao_pedido: ['destino_tipo', 'origem', 'mesa', 'status', 'plataforma', 'senha_plataforma', 'senha_prefixo', 'consumo', 'estacoes', 'visto_por', 'visto_evento'],
+  producao_pedido_item: ['descricao', 'status'],
+  pedido_alteracao: ['origem', 'situacao', 'vias'],
+  pedido_trava: ['situacao'],
+  pedido_adicional_pix: ['via', 'gateway_provider', 'gateway_payment_id', 'copia_cola', 'situacao', 'estorno_id'],
+  pedido_devolucao_pix: ['via', 'provedor', 'situacao', 'estorno_id'],
+  pedido_estorno: ['provedor', 'situacao', 'estorno_id'],
+  beneficio_estorno_pendente: ['beneficio', 'status'],
+  estoque_baixa_pendente: ['status'],
+  pedido_chegada: ['origem'],
+  entregador_aviso: ['origem', 'motivo'],
+  pedido_origem: ['lk', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'campaign_id', 'adset_id', 'adgroup_id', 'ad_id'],
+  encomenda_recorrencia: ['tipo', 'forma_pagamento', 'dias', 'hora'],
+  pedido_avaliacao: ['pesou', 'origem'],
+  avaliacao_pedida: ['resultado', 'link'],
+  atendimento_chamado: ['tipo', 'pedido_numero', 'prioridade', 'canal', 'externo_id'],
+  campanha_envio: ['variante', 'minutos_alvo'],
+  relacionamento_envio: ['tipo'],
 };
 
 /** Coluna com o nome de QUEM DA EQUIPE fez (criou, conferiu, liberou): prova de quem decidiu, em qualquer tabela. Não pede linha. */
@@ -249,13 +311,21 @@ export const QUEM_FEZ = /(^|_)por_nome$|^(quem|ator|autor)_nome$/;
 
 /** Os nomes de coluna que costumam levar dado de pessoa. A varredura olha as de texto, jsonb e arquivo com um destes pedaços. */
 export const COLUNA_DE_PESSOA =
-  /(^|_)(nome|apelido|telefone2?|fone|celular|whatsapp|email|cpf|rg|pis|documento|endereco|rua|logradouro|bairro|cep|referencia|nascimento|aniversario|contato|destinatario|remetente|cliente|pessoa|autor|assinante|usuario|texto|mensagem|msg|comentario|observacao|obs|relato|pergunta|respostas?|conversa|memoria|detalhe|conteudo|corpo|raw|payload|dados|foto|arquivo|anexo|midia|audio|jid|psid|igsid|ip)(_|$)/;
+  /(^|_)(nome|apelido|telefone2?|fone|celular|whatsapp|email|cpf|rg|pis|documento|endereco|rua|logradouro|bairro|cep|referencia|nascimento|aniversario|contato|destinatario|remetente|cliente|pessoa|autor|assinante|usuario|texto|mensagem|msg|comentario|observacao|obs|relato|pergunta|respostas?|conversa|memoria|detalhe|conteudo|corpo|raw|payload|dados|foto|arquivo|anexo|midia|audio|jid|psid|igsid|ip|quer|frase|justificativa)(_|$)/;
+
+/** O lugar e o nascimento são dado de pessoa em QUALQUER tipo de coluna: número, data ou texto. */
+export const LUGAR_OU_NASCIMENTO = /(^|_)(lat|lng|lon|latitude|longitude|nascimento)(_|$)/;
 
 /** O resumo, o tipo e o código de um arquivo não são o conteúdo dele. */
 export const NAO_E_CONTEUDO = /(^|_)(hash|sha256|mime)$|^hash_/;
 
 /** A ligação com uma pessoa, seja qual for o tipo da coluna. */
 export const LIGACAO_COM_PESSOA = /^(cliente_id|candidato_id|colaborador_id)$/;
+
+/** A ligação com o que é de uma pessoa: o pedido, a venda, o caso, a conversa, a saída. Com um texto do lado, alguém tem de ler o que se grava. */
+export const LIGACAO_COM_O_QUE_E_DELA =
+  /(^|_)(pedido|pedido_externo|comanda|chamado|caso|saida|conversa|cartao|producao_pedido|cliente|candidato|colaborador|pessoa|entregador|trabalhador|admissao)(_ids?|s)?$/;
+export const TABELA_DE_PESSOA = /cliente|candidato|pessoa|colaborador|entregador/;
 
 /** As linhas que a limpeza executa, na ordem do mapa. */
 export const linhasDaLimpeza = (de: 'cliente' | 'candidato'): readonly LinhaDoMapa[] => MAPA.filter((l) => l.de === de && l.destino !== 'fica');

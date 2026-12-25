@@ -1,5 +1,7 @@
 import { colunasDasMigrations, lerMigration, type Colunas } from './colunas-das-migrations.teste-spec';
-import { COLUNA_DE_PESSOA, LIGACAO_COM_PESSOA, MAPA, NAO_E_CONTEUDO, QUEM_FEZ, SEM_PESSOA, linhasDaLimpeza } from './mapa-dos-dados';
+import {
+  COLUNA_DE_PESSOA, LIGACAO_COM_O_QUE_E_DELA, LIGACAO_COM_PESSOA, LUGAR_OU_NASCIMENTO, MAPA, NAO_E_CONTEUDO, QUEM_FEZ, SEM_PESSOA, SO_CODIGO, TABELA_DE_PESSOA, linhasDaLimpeza,
+} from './mapa-dos-dados';
 
 // A VARREDURA DO MAPA DOS DADOS DE PESSOA. Tabela nova com nome, telefone, e-mail, CPF, endereço ou texto de alguém reprova aqui até ganhar uma
 // linha no mapa: sem isso, "apagar os meus dados" deixaria essa tabela para trás e ninguém saberia. Lê as migrations, sem banco: vê também a
@@ -15,9 +17,18 @@ const GUARDA_TEXTO = /^(text|character varying|varchar|bpchar|char|citext|jsonb|
 /** As colunas de `tabela` que levam dado de uma pessoa, ou que ligam a linha a uma. */
 function dePessoa(em: Colunas, tabela: string): string[] {
   return [...(em.get(tabela) ?? [])]
-    .filter(([nome, tipo]) => LIGACAO_COM_PESSOA.test(nome) || (GUARDA_TEXTO.test(tipo) && COLUNA_DE_PESSOA.test(nome) && !QUEM_FEZ.test(nome) && !NAO_E_CONTEUDO.test(nome)))
+    .filter(([nome, tipo]) => LIGACAO_COM_PESSOA.test(nome) || LUGAR_OU_NASCIMENTO.test(nome)
+      || (GUARDA_TEXTO.test(tipo) && COLUNA_DE_PESSOA.test(nome) && !QUEM_FEZ.test(nome) && !NAO_E_CONTEUDO.test(nome)))
     .map(([nome]) => nome);
 }
+
+/** As colunas de texto de `tabela` que podem guardar o que alguém escreveu: fora o nome de quem da equipe fez, o resumo e a própria ligação. */
+const deTexto = (em: Colunas, tabela: string) => [...(em.get(tabela) ?? [])]
+  .filter(([nome, tipo]) => GUARDA_TEXTO.test(tipo) && !LIGACAO_COM_O_QUE_E_DELA.test(nome) && !QUEM_FEZ.test(nome) && !NAO_E_CONTEUDO.test(nome)).map(([nome]) => nome);
+
+/** A tabela anda com um pedido, uma venda, um caso, uma conversa ou uma pessoa? O número chamado "pedidos" é só uma contagem. */
+const eDeAlguem = (em: Colunas, tabela: string) => TABELA_DE_PESSOA.test(tabela)
+  || [...(em.get(tabela) ?? [])].some(([nome, tipo]) => LIGACAO_COM_O_QUE_E_DELA.test(nome) && /^(uuid|text|character varying|varchar)/.test(tipo));
 
 const semPessoa = Object.values(SEM_PESSOA).flat();
 const classificadas = new Set([...MAPA.map((l) => l.tabela), ...semPessoa]);
@@ -49,8 +60,26 @@ describe('o mapa dos dados de pessoa', () => {
     expect(dePessoa(nova, 'brinde_entregue')).toEqual([]);
   });
 
+  it('a varredura vê também o texto que anda com um pedido ou com uma pessoa, seja qual for o nome da coluna, e o lugar guardado em número', () => {
+    const nova: Colunas = new Map();
+    lerMigration(`
+      create table brinde_do_pedido (id uuid primary key, pedido_id uuid not null, como_foi text, por_nome text, foto_sha256 text);
+      create table brinde_da_loja (id uuid primary key, situacao text, pedidos integer);
+      create table porta_achada (id uuid primary key, pedido_id uuid, lat numeric(9, 6), quando timestamptz);`, nova);
+    expect([...nova.keys()].map((t) => `${t}: ${eDeAlguem(nova, t)} ${deTexto(nova, t).join(', ')}`)).toEqual([
+      'brinde_do_pedido: true como_foi', 'brinde_da_loja: false situacao', 'porta_achada: true ',
+    ]);
+    expect(dePessoa(nova, 'brinde_do_pedido')).toEqual([]);
+    expect(dePessoa(nova, 'porta_achada')).toEqual(['lat']);
+  });
+
   it('toda tabela com dado de pessoa está no mapa', () => {
     const fora = [...colunas.keys()].filter((t) => !classificadas.has(t) && dePessoa(colunas, t).length > 0).map((t) => `${t}: ${dePessoa(colunas, t).join(', ')}`);
+    expect(fora).toEqual([]);
+  });
+
+  it('toda tabela ligada a um pedido, a uma venda, a um caso ou a uma pessoa, e com texto, está no mapa', () => {
+    const fora = [...colunas.keys()].filter((t) => !classificadas.has(t) && eDeAlguem(colunas, t) && deTexto(colunas, t).length > 0).map((t) => `${t}: ${deTexto(colunas, t).join(', ')}`);
     expect(fora).toEqual([]);
   });
 
@@ -61,6 +90,7 @@ describe('o mapa dos dados de pessoa', () => {
     const soltas = MAPA.flatMap((l) => [...Object.values(l.achar ?? {}).map(colunaDe), ...Object.keys(l.limpar ?? {}), ...Object.keys(l.guarda ?? {})]
       .filter((c) => !colunas.get(l.tabela)?.has(c)).map((c) => `${l.tabela}.${c}`));
     expect(soltas).toEqual([]);
+    expect(Object.entries(SO_CODIGO).flatMap(([t, cs]) => cs.filter((c) => !colunas.get(t)?.has(c)).map((c) => `${t}.${c}`))).toEqual([]);
   });
 
   it('o que sai ou perde o nome diz como se acha a linha da pessoa, sempre dentro da empresa, e em que parte da lista conta', () => {
@@ -79,6 +109,16 @@ describe('o mapa dos dados de pessoa', () => {
       .filter((c) => c !== 'colaborador_id' && !(c in (l.limpar ?? {})) && !(c in (l.guarda ?? {}))).map((c) => `${l.tabela}.${c}`));
     expect(esquecidas).toEqual([]);
     for (const l of MAPA) for (const c of Object.keys(l.guarda ?? {})) expect(`${l.tabela}.${c}: ${c in (l.limpar ?? {})}`).toBe(`${l.tabela}.${c}: false`);
+  });
+
+  it('a linha que fica sem o nome diz o que é CADA coluna de texto: sai, fica com o motivo ou só guarda código', () => {
+    const semNome = MAPA.filter((l) => l.destino === 'sem_nome');
+    const caladas = semNome.flatMap((l) => deTexto(colunas, l.tabela)
+      .filter((c) => !(c in (l.limpar ?? {})) && !(c in (l.guarda ?? {})) && !SO_CODIGO[l.tabela]?.includes(c)).map((c) => `${l.tabela}.${c}`));
+    expect(caladas).toEqual([]);
+    // Uma coluna só pode ser uma coisa, e a lista de códigos só vale para a tabela que fica sem o nome.
+    expect(Object.keys(SO_CODIGO).filter((t) => !semNome.some((l) => l.tabela === t))).toEqual([]);
+    expect(semNome.flatMap((l) => (SO_CODIGO[l.tabela] ?? []).filter((c) => c in (l.limpar ?? {}) || c in (l.guarda ?? {})).map((c) => `${l.tabela}.${c}`))).toEqual([]);
   });
 
   it('a ordem da limpeza: o extrato antes do saldo, e o cadastro por último', () => {
