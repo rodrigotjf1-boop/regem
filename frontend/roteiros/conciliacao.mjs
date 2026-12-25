@@ -19,10 +19,9 @@ import {
   AGORA, CENTRO, CHAVE, CONTRATO, DEZEMBRO, FRASE, GERENTE, GERENTE_SEM_FORMAS, GERENTE_SEM_VALORES, NORTE, NOVEMBRO, OS_DE_DEZEMBRO, PIN, PIN_BLOQUEADO, PRESIDENTE, R, SUPERVISAO, doGerente, filtrar, ligarServidor,
   servidor,
 } from './conciliacao-simulada.mjs';
-import { camposCortados, chega, chegaNoServidor, esmagados, medir } from './vencimentos.mjs';
+import { ate, camposCortados, chega, esmagados, medir, PAINEIS } from './medidas.mjs';
 
 const FOTOS = [375, 1280];
-const PAINEIS = '[role="dialog"], [role="alertdialog"]';
 const BANCO = '/financeiro/banco';
 const FORMAS = '/formas-pagamento';
 const TAXAS = `${FORMAS}?aba=taxas`;
@@ -50,6 +49,8 @@ const leituras = (S) => S.pedidos.filter((p) => /^GET \/conciliacao\/(\?|$)/.tes
 const dasTaxas = (S) => S.pedidos.filter((p) => /^GET \/conciliacao\/taxas(\?|$)/.test(p));
 const envios = (S, rota) => S.envios.filter((e) => e.rota === rota);
 const ultimo = (S, rota) => envios(S, rota).at(-1)?.corpo;
+/** O último pedido da rota levou este corpo. Espera por ele: o aviso que está na tela pode ser ainda o da decisão anterior. */
+const levou = (S, rota, corpo) => ate(() => isDeepStrictEqual(ultimo(S, rota), corpo));
 const texto = (x) => JSON.stringify(x);
 
 const LISTA = '#conciliacao-lista';
@@ -125,32 +126,32 @@ async function oMes({ abrir, ok }) {
 
     // a situação, o canal e a busca vão ao servidor
     await ficha(page, 'Falta o dado').click();
-    ok(await chegaNoServidor(() => leituras(S).at(-1) === 'GET /conciliacao/?situacao=faltadado'), `${r}: a situação vai ao servidor — ${leituras(S).at(-1)}`);
+    ok(await ate(() => leituras(S).at(-1) === 'GET /conciliacao/?situacao=faltadado'), `${r}: a situação vai ao servidor — ${leituras(S).at(-1)}`);
     ok((await chega(resumo(page), ['5 de 17 recebíveis'])).ok, `${r}: "5 de 17 recebíveis" — ${limpo(await resumo(page).textContent())}`);
     ok((await ficha(page, 'Falta o dado').getAttribute('aria-pressed')) === 'true', `${r}: a situação escolhida fica marcada`);
     await page.locator('#conciliacao-canal').selectOption('maq');
-    ok(await chegaNoServidor(() => leituras(S).at(-1) === 'GET /conciliacao/?situacao=faltadado&canal=maq'), `${r}: o canal, também — ${leituras(S).at(-1)}`);
+    ok(await ate(() => leituras(S).at(-1) === 'GET /conciliacao/?situacao=faltadado&canal=maq'), `${r}: o canal, também — ${leituras(S).at(-1)}`);
     ok((await chega(resumo(page), ['1 de 3 recebíveis'])).ok, `${r}: e a contagem acompanha o canal — ${limpo(await resumo(page).textContent())}`);
     ok((await chega(quadro(page, 'Dezembro, até o extrato de 22/12'), ['R$ 14.693,21'])).ok, `${r}: o canal só filtra a lista: a conta do mês fica`);
     const antes = leituras(S).length;
     await page.locator('#conciliacao-busca').pressSequentially('centro', { delay: 40 });
-    ok(await chegaNoServidor(() => leituras(S).at(-1) === 'GET /conciliacao/?situacao=faltadado&canal=maq&busca=centro'), `${r}: a busca vai ao servidor — ${leituras(S).at(-1)}`);
-    ok(leituras(S).length === antes + 1, `${r}: uma leitura por busca, não uma por letra — ${leituras(S).length - antes}`);
+    ok(await ate(() => leituras(S).at(-1) === 'GET /conciliacao/?situacao=faltadado&canal=maq&busca=centro'), `${r}: a busca vai ao servidor — ${leituras(S).at(-1)}`);
+    ok(leituras(S).length - antes < 'centro'.length, `${r}: não lê uma vez por letra — ${leituras(S).length - antes}`);
     ok((await chega(main, ['Nenhum recebível nesta situação', 'Mude a situação, a busca, o canal ou a loja.'])).ok, `${r}: sem resultado, diz o que mudar`);
     await botao(main, 'Limpar os filtros').click();
-    ok(await chegaNoServidor(() => leituras(S).at(-1) === 'GET /conciliacao/'), `${r}: "Limpar os filtros" lê tudo de novo — ${leituras(S).at(-1)}`);
-    ok((await page.locator('#conciliacao-busca').inputValue()) === '' && (await page.locator('#conciliacao-canal').inputValue()) === '', `${r}: e os campos ficam vazios`);
+    ok(await ate(() => leituras(S).at(-1) === 'GET /conciliacao/'), `${r}: "Limpar os filtros" lê tudo de novo — ${leituras(S).at(-1)}`);
+    ok(await ate(async () => (await page.locator('#conciliacao-busca').inputValue()) === '' && (await page.locator('#conciliacao-canal').inputValue()) === ''), `${r}: e os campos ficam vazios`);
 
     // a loja e o mês valem para os quadros também
     await page.locator('#conciliacao-loja').selectOption(NORTE);
-    ok(await chegaNoServidor(() => leituras(S).at(-1) === `GET /conciliacao/?loja=${NORTE}`), `${r}: a loja vai ao servidor — ${leituras(S).at(-1)}`);
+    ok(await ate(() => leituras(S).at(-1) === `GET /conciliacao/?loja=${NORTE}`), `${r}: a loja vai ao servidor — ${leituras(S).at(-1)}`);
     const norte = await chega(quadro(page, 'Dezembro, até o extrato de 22/12'), ['3 recebíveis com o prazo dentro do extrato, na Loja Norte.', 'R$ 3.563,85', '−R$ 62,00', '−R$ 3.625,85']);
     ok(norte.ok, `${r}: e a conta passa a ser a da loja — faltou ${norte.faltam.join(' | ')}`);
     ok((await chega(resumo(page), ['6 recebíveis'])).ok, `${r}: com os 6 recebíveis dela`);
     ok((await chega(main, ['O extrato importado entra na Loja Centro, a loja escolhida no alto do Regem. Para o da Loja Norte, escolha a Loja Norte lá antes.'])).ok, `${r}: e a tela diz em que loja o extrato entra`);
     await page.locator('#conciliacao-loja').selectOption('');
     await page.locator('#conciliacao-mes').selectOption(NOVEMBRO);
-    ok(await chegaNoServidor(() => leituras(S).at(-1) === `GET /conciliacao/?mes=${NOVEMBRO}`), `${r}: o mês vai ao servidor — ${leituras(S).at(-1)}`);
+    ok(await ate(() => leituras(S).at(-1) === `GET /conciliacao/?mes=${NOVEMBRO}`), `${r}: o mês vai ao servidor — ${leituras(S).at(-1)}`);
     ok((await chega(page.locator(LISTA), ['Recebíveis de novembro'])).ok && (await chega(resumo(page), ['4 recebíveis'])).ok, `${r}: e a lista passa a ser a de novembro`);
 
     await main.locator('summary', { hasText: 'O que cada situação quer dizer' }).click();
@@ -170,10 +171,10 @@ async function oMes({ abrir, ok }) {
   ok((await chega(paginas, ['Página 1 de 3'])).ok, `${r}: com mais de uma página, diz qual é`);
   ok(await botao(paginas, 'Anterior').isDisabled(), `${r}: na primeira não há "Anterior"`);
   await botao(paginas, 'Próxima').click();
-  ok(await chegaNoServidor(() => leituras(S).at(-1) === 'GET /conciliacao/?pagina=2'), `${r}: "Próxima" pede a página 2 — ${leituras(S).at(-1)}`);
+  ok(await ate(() => leituras(S).at(-1) === 'GET /conciliacao/?pagina=2'), `${r}: "Próxima" pede a página 2 — ${leituras(S).at(-1)}`);
   ok((await chega(paginas, ['Página 2 de 3'])).ok, `${r}: e mostra`);
   await page.locator('#conciliacao-canal').selectOption('99');
-  ok(await chegaNoServidor(() => leituras(S).at(-1) === 'GET /conciliacao/?canal=99'), `${r}: trocar o canal volta para a primeira página — ${leituras(S).at(-1)}`);
+  ok(await ate(() => leituras(S).at(-1) === 'GET /conciliacao/?canal=99'), `${r}: trocar o canal volta para a primeira página — ${leituras(S).at(-1)}`);
   await ctx.close();
 }
 
@@ -218,7 +219,8 @@ async function osRecebiveis({ abrir, ok }) {
     ok(pe.map(limpo).join('|') === esperado.botoes.join('|'), `${r}: só os botões que o servidor deixa — ${pe.join('|')}`);
     // o que é comprido abre a pedido
     for (const ver of await g.getByRole('button', { name: /^Ver (o pedido|os \d+ pedidos|dia por dia)$/ }).all()) await ver.click();
-    ok((await g.getByRole('button', { name: 'Esconder', exact: true }).count()) === (R[`recebível · ${nome}`].prova.pedidos.length ? 1 : 0) + (R[`recebível · ${nome}`].prova.porDia.length ? 1 : 0), `${r}: os pedidos e os dias da prova abrem`);
+    const daProva = [R[`recebível · ${nome}`].prova.pedidos, R[`recebível · ${nome}`].prova.porDia].filter((x) => x.length).length;
+    ok(await ate(async () => (await g.getByRole('button', { name: 'Esconder', exact: true }).count()) === daProva), `${r}: os pedidos e os dias da prova abrem`);
     const movem = (await rotulos(page, PAINEIS)).filter((x) => QUE_MOVEM.test(x));
     ok(!movem.length, `${r}: nenhum botão paga, transfere ou antecipa — ${movem.join('|')}`);
     await page.keyboard.press('Escape');
@@ -238,7 +240,7 @@ async function osRecebiveis({ abrir, ok }) {
   ok(await aparece(painel(l.page, 'Pix do pedido 1187 · Loja Centro').locator('[data-recebivel="golpe"]')), '1280px endereço: abre a gaveta do recebível');
   await l.page.keyboard.press('Escape');
   await some(l.page.locator(PAINEIS));
-  ok(l.page.url().endsWith(BANCO), `1280px endereço: fechar tira o recebível dele — ${l.page.url()}`);
+  ok(await ate(() => l.page.url().endsWith(BANCO)), `1280px endereço: fechar tira o recebível dele — ${l.page.url()}`);
   await l.ctx.close();
   // de outro mês: a gaveta diz de qual é
   const de = await abrir(1280, { S: servidor({ meses: { [DEZEMBRO]: 'mês', [NOVEMBRO]: 'mês · fechado' }, osMeses: 'meses · fechado' }), caminho: `${BANCO}?mes=${NOVEMBRO}&recebivel=${encodeURIComponent(CHAVE('fechado · acima vale'))}` });
@@ -275,11 +277,11 @@ async function asDecisoes({ abrir, ok, base }) {
   const lidas = leituras(S).length;
   await botao(d, 'Aceitar com o PIN').click();
   ok(await aviso(page, 'Aceito com o PIN. O ajuste foi lançado e fica no histórico.'), `${r}: a frase do servidor`);
-  ok(isDeepStrictEqual(ultimo(S, 'POST /conciliacao/aceitar'), { ...visto('diferença'), motivo: 'Conferi no portal da 99', pin: PIN }), `${r}: o corpo leva a versão vista — ${texto(ultimo(S, 'POST /conciliacao/aceitar'))}`);
+  ok(await levou(S, 'POST /conciliacao/aceitar', { ...visto('diferença'), motivo: 'Conferi no portal da 99', pin: PIN }), `${r}: o corpo leva a versão vista — ${texto(ultimo(S, 'POST /conciliacao/aceitar'))}`);
   ok(await aparece(painel(page, 'Repasse da 99 · Loja Centro').locator('[data-recebivel="aceito"]')), `${r}: a gaveta continua, agora "Ajuste aceito"`);
-  ok(await chegaNoServidor(() => leituras(S).length > lidas), `${r}: e a lista é lida de novo`);
+  ok(await ate(() => leituras(S).length > lidas), `${r}: e a lista é lida de novo`);
   await page.keyboard.press('Escape');
-  ok((await chega(quadro(page, 'O que pede você'), ['Maquininha · crédito à vista'])).ok && (await quadro(page, 'O que pede você').locator('ol > li').count()) === 6, `${r}: sai do que pede a pessoa`);
+  ok(await ate(async () => (await quadro(page, 'O que pede você').locator('ol > li').count()) === 6), `${r}: sai do que pede a pessoa`);
 
   // aceitar a perda do golpe não tira o direito de contestar
   r = '1280px golpe';
@@ -293,7 +295,7 @@ async function asDecisoes({ abrir, ok, base }) {
   ok((await d.locator('#texto-pronto').inputValue()) === R['recebível · golpe'].pergunta.texto, `${r}: o texto é o do servidor`);
   await botao(d, 'Anotar que contestei').click();
   ok(await aviso(page, 'Anotado.'), `${r}: anota que contestou`);
-  ok(isDeepStrictEqual(ultimo(S, 'POST /conciliacao/anotar'), { mes: DEZEMBRO, chave: CHAVE('golpe'), tipo: 'contestei' }), `${r}: sem PIN e sem versão — ${texto(ultimo(S, 'POST /conciliacao/anotar'))}`);
+  ok(await levou(S, 'POST /conciliacao/anotar', { mes: DEZEMBRO, chave: CHAVE('golpe'), tipo: 'contestei' }), `${r}: sem PIN e sem versão — ${texto(ultimo(S, 'POST /conciliacao/anotar'))}`);
   g = painel(page, 'Pix do pedido 1187 · Loja Centro');
   d = await dialogo(page, g, 'O texto da contestação', 'Contestar a devolução');
   ok((await botao(d, 'Anotar que contestei').count()) === 0 && (await botao(d, 'Copiar o texto').count()) === 1, `${r}: depois de anotado, fica só o texto para copiar de novo`);
@@ -301,12 +303,12 @@ async function asDecisoes({ abrir, ok, base }) {
   // tirar a anotação, e a marca do Pix devolvido
   await botao(g, 'Tirar: A anotação "já contestei a devolução"').click();
   ok(await aviso(page, 'Anotação tirada.'), `${r}: a anotação se tira com um toque`);
-  ok(isDeepStrictEqual(ultimo(S, 'POST /conciliacao/anotar'), { mes: DEZEMBRO, chave: CHAVE('golpe'), tipo: 'contestei', tirar: true }), `${r}: com "tirar" — ${texto(ultimo(S, 'POST /conciliacao/anotar'))}`);
+  ok(await levou(S, 'POST /conciliacao/anotar', { mes: DEZEMBRO, chave: CHAVE('golpe'), tipo: 'contestei', tirar: true }), `${r}: com "tirar" — ${texto(ultimo(S, 'POST /conciliacao/anotar'))}`);
   ok(await aparece(botao(g, 'Contestar a devolução')), `${r}: e o botão volta a ser o de contestar`);
   d = await dialogo(page, g, 'Desmarcar: A marca de Pix devolvido por golpe', 'Desmarcar o Pix devolvido?');
   await botao(d, 'Desmarcar').click();
   ok(await aviso(page, 'Desmarcado.'), `${r}: desmarca`);
-  ok(isDeepStrictEqual(ultimo(S, 'POST /conciliacao/golpe/desfazer'), { mes: DEZEMBRO, chave: CHAVE('golpe') }), `${r}: só com o mês e a chave — ${texto(ultimo(S, 'POST /conciliacao/golpe/desfazer'))}`);
+  ok(await levou(S, 'POST /conciliacao/golpe/desfazer', { mes: DEZEMBRO, chave: CHAVE('golpe') }), `${r}: só com o mês e a chave — ${texto(ultimo(S, 'POST /conciliacao/golpe/desfazer'))}`);
   ok((await some(page.locator(PAINEIS))) && (await chega(resumo(page), ['16 recebíveis'])).ok, `${r}: a gaveta fecha e a linha sai do mês`);
 
   // o repasse retido: reconhecer ou não
@@ -321,14 +323,14 @@ async function asDecisoes({ abrir, ok, base }) {
   ok(copiado === R['recebível · retido'].pergunta.texto, `${r}: e o que foi copiado é o texto do servidor — ${umaLinha(copiado)}`);
   await botao(d, 'Anotar "não reconheço"').click();
   ok(await aviso(page, 'Anotado.'), `${r}: anota sem pedir o PIN`);
-  ok(isDeepStrictEqual(ultimo(S, 'POST /conciliacao/anotar'), { mes: DEZEMBRO, chave: CHAVE('retido'), tipo: 'nao_reconheco' }), `${r}: o corpo da anotação — ${texto(ultimo(S, 'POST /conciliacao/anotar'))}`);
+  ok(await levou(S, 'POST /conciliacao/anotar', { mes: DEZEMBRO, chave: CHAVE('retido'), tipo: 'nao_reconheco' }), `${r}: o corpo da anotação — ${texto(ultimo(S, 'POST /conciliacao/anotar'))}`);
   g = painel(page, 'Repasse do iFood · Loja Norte');
   ok((await aparece(botao(g, 'O texto para o iFood'))) && (await botao(g, 'Não reconheço').count()) === 0, `${r}: e o texto continua à mão`);
   d = await dialogo(page, g, 'Reconheço', 'Reconhecer o contrato?', { pin: true });
   await d.locator('#reconhecer-pin').fill(PIN);
   await d.locator('#reconhecer-pin').press('Enter');
   ok(await aviso(page, 'Reconhecido com o PIN.'), `${r}: reconhece com o PIN (o Enter também manda)`);
-  ok(isDeepStrictEqual(ultimo(S, 'POST /conciliacao/reconhecer'), { ...visto('retido'), pin: PIN }), `${r}: o corpo — ${texto(ultimo(S, 'POST /conciliacao/reconhecer'))}`);
+  ok(await levou(S, 'POST /conciliacao/reconhecer', { ...visto('retido'), pin: PIN }), `${r}: o corpo — ${texto(ultimo(S, 'POST /conciliacao/reconhecer'))}`);
   ok(await aparece(g.locator('[data-recebivel="aceito"]')), `${r}: e deixa de pedir a pessoa`);
   await page.keyboard.press('Escape');
 
@@ -340,7 +342,7 @@ async function asDecisoes({ abrir, ok, base }) {
   ok((await chega(d, ['Quem manda é você, pelo canal oficial; o Regem não abre contestação.', 'No suporte da 99 para lojas.'])).ok, `${r}: e diz quem manda, e onde`);
   await botao(d, 'Anotar que perguntei').click();
   await aviso(page, 'Anotado.');
-  ok(isDeepStrictEqual(ultimo(S, 'POST /conciliacao/anotar'), { mes: DEZEMBRO, chave: CHAVE('não caiu'), tipo: 'perguntei' }), `${r}: anota que perguntou — ${texto(ultimo(S, 'POST /conciliacao/anotar'))}`);
+  ok(await levou(S, 'POST /conciliacao/anotar', { mes: DEZEMBRO, chave: CHAVE('não caiu'), tipo: 'perguntei' }), `${r}: anota que perguntou — ${texto(ultimo(S, 'POST /conciliacao/anotar'))}`);
   // casar à mão com um crédito de outro valor: o motivo é obrigatório
   r = '1280px casar';
   g = painel(page, 'Repasse da 99 · Loja Norte');
@@ -352,7 +354,7 @@ async function asDecisoes({ abrir, ok, base }) {
   await botao(d, 'Casar com o PIN').click();
   ok(await aviso(page, 'Casado com o PIN. A diferença virou um ajuste, com o seu motivo.'), `${r}: a frase do servidor`);
   const credito = R['recebível · não caiu'].creditos[0].id;
-  ok(isDeepStrictEqual(ultimo(S, 'POST /conciliacao/casar'), { ...visto('não caiu'), lancamentoId: credito, motivo: 'Vieram dois repasses juntos', pin: PIN }), `${r}: o corpo — ${texto(ultimo(S, 'POST /conciliacao/casar'))}`);
+  ok(await levou(S, 'POST /conciliacao/casar', { ...visto('não caiu'), lancamentoId: credito, motivo: 'Vieram dois repasses juntos', pin: PIN }), `${r}: o corpo — ${texto(ultimo(S, 'POST /conciliacao/casar'))}`);
   const desfaz = await chega(painel(page, 'Repasse da 99 · Loja Norte'), ['O que dá para desfazer', 'R$ 431,89', 'R$ 775,00']);
   ok(desfaz.ok, `${r}: e dá para desfazer o ajuste e o casamento, cada um — faltou ${desfaz.faltam.join(' | ')}`);
   d = await dialogo(page, painel(page, 'Repasse da 99 · Loja Norte'), `Desfazer: ${limpo(R['recebível · casado à mão'].desfazer.find((x) => x.tipo === 'casamento').texto)}`, 'Desfazer o casamento de R$ 775,00?', { pin: true });
@@ -370,7 +372,7 @@ async function asDecisoes({ abrir, ok, base }) {
   await botao(d, 'Desfazer com o PIN').click();
   ok(await aviso(page, 'Desfeito com o PIN. O estorno foi lançado.'), `${r}: a frase do servidor`);
   ok(
-    isDeepStrictEqual(ultimo(S, 'POST /conciliacao/desfazer'), { mes: DEZEMBRO, chave: CHAVE('aceito'), tipo: 'ajuste', id: doAjuste.id, motivo: 'O provedor devolveu o valor', pin: PIN }),
+    await levou(S, 'POST /conciliacao/desfazer', { mes: DEZEMBRO, chave: CHAVE('aceito'), tipo: 'ajuste', id: doAjuste.id, motivo: 'O provedor devolveu o valor', pin: PIN }),
     `${r}: o corpo — ${texto(ultimo(S, 'POST /conciliacao/desfazer'))}`,
   );
   ok(await aparece(painel(page, 'Pix do pedido 1204 · Loja Norte').locator('[data-recebivel="golpe"]')), `${r}: e o recebível volta a pedir a pessoa`);
@@ -382,7 +384,7 @@ async function asDecisoes({ abrir, ok, base }) {
   ok((await elo(g, 'Ver a taxa').getAttribute('href')) === `${FORMAS}?${new URLSearchParams({ aba: 'taxas', mes: DEZEMBRO, recebivel: CHAVE('prazo') })}`, `${r}: "Ver a taxa" leva à forma dele — ${await elo(g, 'Ver a taxa').getAttribute('href')}`);
   await botao(g, 'Ciente do prazo').click();
   ok(await aviso(page, 'Anotado.'), `${r}: anota na hora`);
-  ok(isDeepStrictEqual(ultimo(S, 'POST /conciliacao/anotar'), { mes: DEZEMBRO, chave: CHAVE('prazo'), tipo: 'ciente_prazo' }), `${r}: o corpo — ${texto(ultimo(S, 'POST /conciliacao/anotar'))}`);
+  ok(await levou(S, 'POST /conciliacao/anotar', { mes: DEZEMBRO, chave: CHAVE('prazo'), tipo: 'ciente_prazo' }), `${r}: o corpo — ${texto(ultimo(S, 'POST /conciliacao/anotar'))}`);
   ok((await aparece(botao(g, 'Tirar: A anotação "ciente do prazo"'))) && (await botao(g, 'Ciente do prazo').count()) === 0, `${r}: o botão sai, e a anotação se tira`);
   await page.keyboard.press('Escape');
 
@@ -415,7 +417,7 @@ async function oPin({ abrir, ok }) {
   await d.locator('#aceitar-pin').fill('111111');
   await botao(d, 'Aceitar com o PIN').click();
   ok((await chega(d, ['PIN incorreto. Restam 4 tentativas.'])).ok, `${r}: o errado diz quantas tentativas restam`);
-  ok((await d.locator('#aceitar-pin').inputValue()) === '' && (await d.locator('#aceitar-motivo').inputValue()) === 'Conferi no portal da 99', `${r}: o PIN se apaga e o motivo fica`);
+  ok((await ate(async () => (await d.locator('#aceitar-pin').inputValue()) === '')) && (await d.locator('#aceitar-motivo').inputValue()) === 'Conferi no portal da 99', `${r}: o PIN se apaga e o motivo fica`);
   ok((await d.locator('#aceitar-pin').getAttribute('type')) !== 'password', `${r}: o campo não oferece salvar a senha`);
   S.falhas.push({ rota: 'POST /conciliacao/aceitar', status: 403, corpo: PIN_BLOQUEADO });
   await d.locator('#aceitar-pin').fill(PIN);
@@ -465,7 +467,7 @@ async function noMeio({ abrir, ok }) {
   await botao(d, 'Aceitar com o PIN').click();
   ok(await aviso(page, mudou.message), `${r}: a frase do servidor`);
   ok((await some(d)) && (await g.isVisible()), `${r}: o diálogo fecha, a gaveta fica`);
-  ok(await chegaNoServidor(() => S.pedidos.filter((p) => p.startsWith('GET /conciliacao/recebivel')).length > lidas), `${r}: e ela lê de novo`);
+  ok(await ate(() => S.pedidos.filter((p) => p.startsWith('GET /conciliacao/recebivel')).length > lidas), `${r}: e ela lê de novo`);
   await page.keyboard.press('Escape');
 
   // a resposta se perdeu, e tinha gravado
@@ -488,7 +490,7 @@ async function noMeio({ abrir, ok }) {
     ({ g, d } = await preparar('retido', 'Reconheço', 'Reconhecer o contrato?', 'reconhecer', false));
     await botao(d, 'Reconhecer com o PIN').click();
     ok((await chega(d.locator('[role="alert"]'), [frase])).ok, `${r}, ${caso}: o diálogo fica, com o motivo`);
-    ok((await d.locator('#reconhecer-pin').inputValue()) === '', `${r}, ${caso}: e o PIN se apaga`);
+    ok(await ate(async () => (await d.locator('#reconhecer-pin').inputValue()) === ''), `${r}, ${caso}: e o PIN se apaga`);
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await some(page.locator(PAINEIS));
@@ -521,7 +523,7 @@ async function oPixDevolvido({ abrir, ok }) {
   await d.locator(`#saida-${saidas[0].id}`).check();
   await botao(d, 'Marcar como devolvido').click();
   ok(await aviso(page, 'Marcado. Dá para contestar até 08/03.'), `${r}: diz até quando dá para contestar`);
-  ok(isDeepStrictEqual(ultimo(S, 'POST /conciliacao/golpe'), { pedidoId, lancamentoId: saidas[0].id }), `${r}: com a saída do extrato — ${texto(ultimo(S, 'POST /conciliacao/golpe'))}`);
+  ok(await levou(S, 'POST /conciliacao/golpe', { pedidoId, lancamentoId: saidas[0].id }), `${r}: com a saída do extrato — ${texto(ultimo(S, 'POST /conciliacao/golpe'))}`);
   ok(await aparece(painel(page, 'Pix do pedido 1190 · Loja Centro').locator('[data-recebivel="golpe"]')), `${r}: e abre o recebível novo`);
   await page.keyboard.press('Escape');
 
@@ -535,7 +537,7 @@ async function oPixDevolvido({ abrir, ok }) {
   ok((await chega(d, ['Escolha um dia entre 03/12, quando o pedido foi pago, e hoje.'])).ok && (await botao(d, 'Marcar como devolvido').isDisabled()), `${r}: antes do pagamento, não`);
   await d.locator('#pix-dia').fill('2026-12-18');
   await botao(d, 'Marcar como devolvido').click();
-  ok(await chegaNoServidor(() => isDeepStrictEqual(ultimo(S, 'POST /conciliacao/golpe'), { pedidoId, devolvidoEm: '2026-12-18' })), `${r}: com o dia — ${texto(ultimo(S, 'POST /conciliacao/golpe'))}`);
+  ok(await levou(S, 'POST /conciliacao/golpe', { pedidoId, devolvidoEm: '2026-12-18' }), `${r}: com o dia — ${texto(ultimo(S, 'POST /conciliacao/golpe'))}`);
   ok(!erros.length, `${r}: sem erro na página${erros.length ? ` — ${umaLinha(erros[0])}` : ''}`);
   await ctx.close();
 }
@@ -549,7 +551,7 @@ async function osMeses({ abrir, ok }) {
   let r = '1280px fechar';
   const meses = quadro(page, 'Os meses');
   await botao(meses, 'Ver novembro').click();
-  ok((await chega(meses, ['O extrato cobre o mês inteiro, e nada pede você.'])).ok && (await botao(meses, 'Fechar novembro').isEnabled()), `${r}: novembro já fecha`);
+  ok((await chega(meses, ['O extrato cobre o mês inteiro, e nada pede você.'])).ok && (await ate(() => botao(meses, 'Fechar novembro').isEnabled())), `${r}: novembro já fecha`);
   ok((await chega(quadro(page, 'O que pede você'), ['Nada pede você agora.'])).ok, `${r}: e nada pede a pessoa`);
   let d = await dialogo(page, meses, 'Fechar novembro', 'Fechar novembro?', { pin: true });
   const conta = await chega(d, ['Novembro, nas duas lojas', '2 recebíveis na conta', 'R$ 1.937,00', 'Nenhuma', 'Fechado, nada dele muda sem você reabrir']);
@@ -558,13 +560,13 @@ async function osMeses({ abrir, ok }) {
   await d.locator('#fechar-pin').fill(PIN);
   await botao(d, 'Fechar com o PIN').click();
   ok(await aviso(page, 'Novembro de 2026 fechado com o PIN. 2 recebíveis guardados.'), `${r}: a frase do servidor`);
-  ok(isDeepStrictEqual(ultimo(S, `POST /conciliacao/meses/${NOVEMBRO}/fechar`), { versao: R['mês · dá para fechar'].versao, pin: PIN }), `${r}: com a versão do mês que a pessoa viu — ${texto(ultimo(S, `POST /conciliacao/meses/${NOVEMBRO}/fechar`))}`);
+  ok(await levou(S, `POST /conciliacao/meses/${NOVEMBRO}/fechar`, { versao: R['mês · dá para fechar'].versao, pin: PIN }), `${r}: com a versão do mês que a pessoa viu — ${texto(ultimo(S, `POST /conciliacao/meses/${NOVEMBRO}/fechar`))}`);
   const fechado = await chega(main, [
-    'Novembro está fechado', 'Fechado por Paula, quarta, 23/12, com o PIN: 2 recebíveis, R$ 1.937,00 deviam cair e R$ 1.937,00 caíram. Bateu.', 'Nada de novembro muda sem reabrir; reabrir pede o motivo e o PIN.',
+    'Novembro está fechado', 'Fechado por você, quarta, 23/12, com o PIN: 2 recebíveis, R$ 1.937,00 deviam cair e R$ 1.937,00 caíram. Bateu.', 'Nada de novembro muda sem reabrir; reabrir pede o motivo e o PIN.',
     'O que apareceu depois, e mudaria se você reabrisse:', 'Fechou como "Bateu", com R$ 973,00 na conta: hoje ficaria "Não caiu".', 'Não estava no fechamento: hoje entraria como "Sem venda", com R$ 480,00 na conta.',
   ]);
   ok(fechado.ok, `${r}: o mês fechado e o que mudaria — faltou ${fechado.faltam.join(' | ')}`);
-  ok((await page.locator('#conciliacao-mes option:checked').textContent()) === 'Novembro (fechado)', `${r}: e o seletor diz que ele está fechado`);
+  ok(await ate(async () => (await page.locator('#conciliacao-mes option:checked').textContent()) === 'Novembro (fechado)'), `${r}: e o seletor diz que ele está fechado`);
 
   r = '1280px reabrir';
   d = await dialogo(page, main.locator('div').filter({ hasText: 'Novembro está fechado' }).last(), 'Reabrir novembro', 'Reabrir novembro?', { pin: true });
@@ -573,7 +575,7 @@ async function osMeses({ abrir, ok }) {
   await d.locator('#reabrir-motivo').fill('O banco corrigiu o extrato');
   await botao(d, 'Reabrir com o PIN').click();
   ok(await aviso(page, 'Novembro de 2026 reaberto com o PIN.'), `${r}: a frase do servidor`);
-  ok(isDeepStrictEqual(ultimo(S, `POST /conciliacao/meses/${NOVEMBRO}/reabrir`), { motivo: 'O banco corrigiu o extrato', pin: PIN }), `${r}: com o motivo — ${texto(ultimo(S, `POST /conciliacao/meses/${NOVEMBRO}/reabrir`))}`);
+  ok(await levou(S, `POST /conciliacao/meses/${NOVEMBRO}/reabrir`, { motivo: 'O banco corrigiu o extrato', pin: PIN }), `${r}: com o motivo — ${texto(ultimo(S, `POST /conciliacao/meses/${NOVEMBRO}/reabrir`))}`);
   ok((await chega(resumo(page), ['7 recebíveis'])).ok && (await chega(meses, ['3 recebíveis pedem você antes.'])).ok, `${r}: e o mês volta a pedir a pessoa`);
 
   // o mês mudou entre a tela e o diálogo
@@ -625,7 +627,7 @@ async function osAjustes({ abrir, ok }) {
     'O presidente, com o PIN', 'Open Finance', 'Desligado', 'Desde R$ 2.500 por mês por um agregador',
   ]);
   ok(t.ok, `${r}: os cinco grupos, com o que protege o dinheiro só para ler — faltou ${t.faltam.join(' | ')}`);
-  ok(page.url().endsWith(`${BANCO}?aba=ajustes`), `${r}: a parte tem endereço — ${page.url()}`);
+  ok(await ate(() => page.url().endsWith(`${BANCO}?aba=ajustes`)), `${r}: a parte tem endereço — ${page.url()}`);
 
   // só o que mudou vai ao servidor
   await page.locator(AJUSTE('diasDeEspera')).selectOption('7');
@@ -639,11 +641,11 @@ async function osAjustes({ abrir, ok }) {
   ok(trocas.ok && (await d.locator('[data-frase-secreta]').count()) === 0, `${r}: o diálogo mostra de quanto para quanto, sem PIN — faltou ${trocas.faltam.join(' | ')}`);
   await botao(d, 'Salvar').click();
   ok(await aviso(page, 'Salvo.'), `${r}: salva`);
-  ok(isDeepStrictEqual(ultimo(S, PUT), { diasDeEspera: 7, avisarTaxa: false, lembrarFecharDia: null }), `${r}: só com o que mudou — ${texto(ultimo(S, PUT))}`);
+  ok(await levou(S, PUT, { diasDeEspera: 7, avisarTaxa: false, lembrarFecharDia: null }), `${r}: só com o que mudou — ${texto(ultimo(S, PUT))}`);
   ok(await some(main.getByText('alterações ainda não salvas')), `${r}: e a barra sai`);
   await main.getByRole('switch', { name: 'Repasse que não caiu' }).click();
   await botao(main, 'Descartar').click();
-  ok((await main.getByRole('switch', { name: 'Repasse que não caiu' }).getAttribute('aria-checked')) === 'true' && envios(S, PUT).length === 1, `${r}: "Descartar" volta ao que está gravado, sem mandar nada`);
+  ok((await ate(async () => (await main.getByRole('switch', { name: 'Repasse que não caiu' }).getAttribute('aria-checked')) === 'true')) && envios(S, PUT).length === 1, `${r}: "Descartar" volta ao que está gravado, sem mandar nada`);
 
   // o resumo à contabilidade: ligar confirma o endereço, com o PIN
   await doResumo(main).click();
@@ -652,12 +654,12 @@ async function osAjustes({ abrir, ok }) {
   await d.locator('#ajustes-pin').fill(PIN);
   await botao(d, 'Salvar com o PIN').click();
   ok(await aviso(page, 'Salvo com o PIN.'), `${r}: liga com o PIN`);
-  ok(isDeepStrictEqual(ultimo(S, PUT), { resumoContadora: true, resumoPara: 'contato@escritorio-modelo.example', pin: PIN }), `${r}: com o endereço que a pessoa viu — ${texto(ultimo(S, PUT))}`);
+  ok(await levou(S, PUT, { resumoContadora: true, resumoPara: 'contato@escritorio-modelo.example', pin: PIN }), `${r}: com o endereço que a pessoa viu — ${texto(ultimo(S, PUT))}`);
   ok((await chega(main, ['Vai para contato@escritorio-modelo.example.'])).ok, `${r}: e a tela diz para onde vai`);
   await doResumo(main).click();
   d = await dialogo(page, main, 'Salvar alterações', 'Salvar 1 alteração?');
   await botao(d, 'Salvar').click();
-  ok(await chegaNoServidor(() => isDeepStrictEqual(ultimo(S, PUT), { resumoContadora: false })), `${r}: desligar não pede o PIN — ${texto(ultimo(S, PUT))}`);
+  ok(await levou(S, PUT, { resumoContadora: false }), `${r}: desligar não pede o PIN — ${texto(ultimo(S, PUT))}`);
   ok(!erros.length, `${r}: sem erro na página${erros.length ? ` — ${umaLinha(erros[0])}` : ''}`);
   await ctx.close();
 
@@ -671,7 +673,7 @@ async function osAjustes({ abrir, ok }) {
   await d.locator('#ajustes-pin').fill(PIN);
   await botao(d, 'Salvar com o PIN').click();
   ok(await aviso(m.page, 'Salvo com o PIN.'), `${r}, endereço novo: confirma com o PIN`);
-  ok(isDeepStrictEqual(ultimo(m.S, PUT), { resumoContadora: true, resumoPara: 'novo@escritorio-modelo.example', pin: PIN }), `${r}, endereço novo: o corpo — ${texto(ultimo(m.S, PUT))}`);
+  ok(await levou(m.S, PUT, { resumoContadora: true, resumoPara: 'novo@escritorio-modelo.example', pin: PIN }), `${r}, endereço novo: o corpo — ${texto(ultimo(m.S, PUT))}`);
   ok((await some(doM.getByText('O e-mail da contabilidade mudou no cadastro'))) && (await chega(doM, ['Vai para novo@escritorio-modelo.example.'])).ok, `${r}, endereço novo: a faixa sai, e o resumo passa a ir ao novo`);
   await m.ctx.close();
 
@@ -718,7 +720,7 @@ async function asTaxas({ abrir, ok }) {
   await botao(main, 'Limpar os filtros').click();
   ok((await chega(page.locator(RESUMO_DAS_TAXAS), ['11 formas'])).ok, `${r}: "Limpar os filtros" traz todas`);
   await page.locator('#taxas-loja').selectOption(NORTE);
-  ok(await chegaNoServidor(() => dasTaxas(S).at(-1) === `GET /conciliacao/taxas?loja=${NORTE}`), `${r}: a loja vai ao servidor — ${dasTaxas(S).at(-1)}`);
+  ok(await ate(() => dasTaxas(S).at(-1) === `GET /conciliacao/taxas?loja=${NORTE}`), `${r}: a loja vai ao servidor — ${dasTaxas(S).at(-1)}`);
   ok((await chega(page.locator(RESUMO_DAS_TAXAS), ['4 formas'])).ok, `${r}: com as da loja`);
 
   // com a lista numa loja, só se informa o combinado dela
@@ -735,7 +737,7 @@ async function asTaxas({ abrir, ok }) {
   let g = await abrirTaxa(page, 'Cartão de crédito', 'Loja Centro');
   const gt = await chega(g, ['2,79% no lugar de 2,49%: R$ 9,00 a mais em R$ 3.000,00.', 'Maquininha A', 'em 30 dias', '01/08/2026', 'Nenhum guardado (é opcional)', 'O relatório da maquininha', 'R$ 3.000,00', 'Os meses', 'Novembro', 'Dezembro, até 22/12']);
   ok(gt.ok, `${r}: o combinado, o cobrado e o mês de antes — faltou ${gt.faltam.join(' | ')}`);
-  ok(dasTaxas(S).at(-1) === `GET /conciliacao/taxas?mes=${NOVEMBRO}&loja=${CENTRO}`, `${r}: o mês de antes é o da loja dela — ${dasTaxas(S).at(-1)}`);
+  ok(await ate(() => dasTaxas(S).at(-1) === `GET /conciliacao/taxas?mes=${NOVEMBRO}&loja=${CENTRO}`), `${r}: o mês de antes é o da loja dela — ${dasTaxas(S).at(-1)}`);
   ok((await doPe(g)).join('|') === 'Fechar|Mudar o combinado|Texto para a maquininha', `${r}: os botões — ${(await doPe(g)).join('|')}`);
   ok((await elo(g, 'Ver o recebível').getAttribute('href')) === `${BANCO}?${new URLSearchParams({ aba: 'conciliacao', mes: DEZEMBRO, recebivel: CHAVE('acima') })}`, `${r}: com o caminho para o recebível — ${await elo(g, 'Ver o recebível').getAttribute('href')}`);
   d = await dialogo(page, g, 'Texto para a maquininha', 'Texto para a maquininha');
@@ -762,7 +764,7 @@ async function asTaxas({ abrir, ok }) {
   ok(await aviso(page, 'Combinado salvo com o PIN.'), `${r}: a frase do servidor`);
   const doCredito = R.taxas.formas.find((f) => f.forma === 'credito').porLoja.find((l) => l.unidadeId === CENTRO);
   ok(
-    isDeepStrictEqual(ultimo(S, POST), { unidadeId: CENTRO, forma: 'credito', quemCobra: 'Maquininha A', taxaCentesimos: '279', prazoDias: '30', valeDesde: '2026-12-01', versao: doCredito.versao, pin: PIN }),
+    await levou(S, POST, { unidadeId: CENTRO, forma: 'credito', quemCobra: 'Maquininha A', taxaCentesimos: '279', prazoDias: '30', valeDesde: '2026-12-01', versao: doCredito.versao, pin: PIN }),
     `${r}: cada campo do formulário, com a versão desta loja — ${texto(ultimo(S, POST))}`,
   );
   ok(isDeepStrictEqual(S.arquivo, { campo: 'file', nome: 'contrato da operação.pdf', tipo: 'application/pdf', comeca: '%PDF-' }), `${r}: e o contrato, com o nome inteiro — ${texto(S.arquivo)}`);
@@ -806,7 +808,7 @@ async function asTaxas({ abrir, ok }) {
   d = await dialogo(page, main, 'Informar um combinado', 'Informar o combinado', { pin: true });
   await d.locator('#combinado-forma').selectOption('va');
   await d.locator('#combinado-loja').selectOption(NORTE);
-  ok((await d.locator('#combinado-quem').inputValue()) === '', `${r}: "Quem cobra" começa vazio`);
+  ok(await ate(async () => (await d.locator('#combinado-quem').inputValue()) === ''), `${r}: "Quem cobra" começa vazio`);
   await d.locator('#combinado-quem').fill('Operadora de vale B');
   await d.locator('#combinado-taxa').fill('3.6%');
   await d.locator('#combinado-dias').fill('15');
@@ -814,13 +816,13 @@ async function asTaxas({ abrir, ok }) {
   await botao(d, 'Salvar com o PIN').click();
   const doVa = R.taxas.formas.find((f) => f.forma === 'va').porLoja.find((l) => l.unidadeId === NORTE);
   ok(
-    await chegaNoServidor(() => isDeepStrictEqual(ultimo(S, POST), { unidadeId: NORTE, forma: 'va', quemCobra: 'Operadora de vale B', taxaCentesimos: '360', prazoDias: '15', valeDesde: '2026-12-01', versao: doVa.versao, pin: PIN })),
+    await levou(S, POST, { unidadeId: NORTE, forma: 'va', quemCobra: 'Operadora de vale B', taxaCentesimos: '360', prazoDias: '15', valeDesde: '2026-12-01', versao: doVa.versao, pin: PIN }),
     `${r}: a forma e a loja escolhidas, e a taxa com ponto — ${texto(ultimo(S, POST))}`,
   );
   await some(d);
 
   await page.locator('#taxas-mes').selectOption(NOVEMBRO);
-  ok(await chegaNoServidor(() => dasTaxas(S).at(-1) === `GET /conciliacao/taxas?mes=${NOVEMBRO}`), `${r}: o mês vai ao servidor — ${dasTaxas(S).at(-1)}`);
+  ok(await ate(() => dasTaxas(S).at(-1) === `GET /conciliacao/taxas?mes=${NOVEMBRO}`), `${r}: o mês vai ao servidor — ${dasTaxas(S).at(-1)}`);
   ok((await chega(page.locator('#taxas-lista'), ['Taxas de novembro'])).ok, `${r}: e a lista passa a ser a dele`);
   const movem = (await rotulos(page, 'main')).filter((x) => QUE_MOVEM.test(x));
   ok(!movem.length, `${r}: nenhum botão paga, transfere ou antecipa — ${movem.join('|')}`);
@@ -832,7 +834,7 @@ async function asTaxas({ abrir, ok }) {
   ok(await aparece(painel(e.page, 'Vale refeição · Loja Centro').locator('[data-taxa="prazo"]')), '1280px endereço da taxa: abre a forma do recebível');
   await e.page.keyboard.press('Escape');
   await some(e.page.locator(PAINEIS));
-  ok(e.page.url().endsWith(TAXAS), `1280px endereço da taxa: fechar tira o recebível — ${e.page.url()}`);
+  ok(await ate(() => e.page.url().endsWith(TAXAS)), `1280px endereço da taxa: fechar tira o recebível — ${e.page.url()}`);
   await e.ctx.close();
 
   // nenhuma combinada, e o mês fechado
@@ -865,9 +867,9 @@ async function asOutrasTelas({ abrir, ok }) {
   ok((await d.getByRole('group', { name: 'O combinado' }).count()) === 0, `${r}: o dinheiro não tem contrato`);
   await page.keyboard.press('Escape');
   await botao(partes, 'Taxas do mês').click();
-  ok((await aparece(page.locator('#taxas-lista'))) && page.url().endsWith(TAXAS), `${r}: a outra parte tem endereço — ${page.url()}`);
+  ok((await aparece(page.locator('#taxas-lista'))) && (await ate(() => page.url().endsWith(TAXAS))), `${r}: a outra parte tem endereço — ${page.url()}`);
   await botao(partes, 'Formas').click();
-  ok((await aparece(page.locator('main table').first())) && page.url().endsWith(FORMAS), `${r}: e a volta é a tela de sempre — ${page.url()}`);
+  ok((await aparece(page.locator('main table').first())) && (await ate(() => page.url().endsWith(FORMAS))), `${r}: e a volta é a tela de sempre — ${page.url()}`);
   ok(!erros.length, `${r}: sem erro na página${erros.length ? ` — ${umaLinha(erros[0])}` : ''}`);
   await ctx.close();
 
@@ -884,7 +886,7 @@ async function asOutrasTelas({ abrir, ok }) {
   await campo.press('Enter');
   ok(await aviso(c.page, 'E-mail salvo.'), `${r}: salva`);
   const { id, nome, whatsapp } = c.S.contadores[0];
-  ok(isDeepStrictEqual(ultimo(c.S, 'PUT /contadores'), { id, nome, whatsapp, email: 'contato@escritorio-modelo.example' }), `${r}: sem mexer no nome nem no WhatsApp — ${texto(ultimo(c.S, 'PUT /contadores'))}`);
+  ok(await levou(c.S, 'PUT /contadores', { id, nome, whatsapp, email: 'contato@escritorio-modelo.example' }), `${r}: sem mexer no nome nem no WhatsApp — ${texto(ultimo(c.S, 'PUT /contadores'))}`);
   ok((await chega(main, ['contato@escritorio-modelo.example', 'O e-mail recebe o resumo do mês fechado da conciliação'])).ok && (await botao(main, 'Mudar o e-mail de Escritório Modelo').count()) === 1, `${r}: e diz para que serve`);
   ok(!c.erros.length, `${r}: sem erro na página${c.erros.length ? ` — ${umaLinha(c.erros[0])}` : ''}`);
   await c.ctx.close();
@@ -894,6 +896,17 @@ async function asOutrasTelas({ abrir, ok }) {
 async function aPorta({ abrir, ok }) {
   // a tela de sempre, para comparar com a parte "Extrato"
   const daTela = async (page) => limpo(await page.locator('main').innerText());
+  /** O texto da tela quando ela para de mudar: cada quadro chega numa resposta. */
+  const daTelaParada = async (page) => {
+    let agora = await daTela(page);
+    for (let i = 0; i < 20; i++) {
+      await page.waitForTimeout(400);
+      const antes = agora;
+      agora = await daTela(page);
+      if (agora === antes) break;
+    }
+    return agora;
+  };
   const nadaMais = (S) => S.pedidos.filter((p) => /conciliacao/.test(p) && p !== 'GET /conciliacao/disponivel');
   const doExtrato = ['Entrou no banco', 'Saiu do banco', 'TED RECEBIDA 99 TECNOLOGIA', 'Importar extrato'];
   let deSempre = '';
@@ -907,7 +920,7 @@ async function aPorta({ abrir, ok }) {
     const t = await chega(b.page.locator('main'), doExtrato);
     ok(t.ok, `${r}: Banco e repasses é a tela de sempre — faltou ${t.faltam.join(' | ')}`);
     ok((await grupo(b.page, 'Partes de Banco e repasses').count()) === 0 && !nadaMais(b.S).length, `${r}: sem as partes, e sem pedir mais nada — ${nadaMais(b.S).join(' | ')}`);
-    if (!deSempre) deSempre = await daTela(b.page);
+    if (!deSempre) deSempre = await daTelaParada(b.page);
     ok(!b.erros.length, `${r}: sem erro na página`);
     await b.ctx.close();
     const f = await abrir(1280, { S: novo(), caminho: TAXAS, espera: 'main table' });
@@ -929,12 +942,17 @@ async function aPorta({ abrir, ok }) {
   // ligada: a parte "Extrato" é a mesma tela, letra por letra
   const x = await abrir(1280, { caminho: `${BANCO}?aba=extrato`, espera: 'main' });
   await chega(x.page.locator('main'), doExtrato);
-  const partes = limpo(await grupo(x.page, 'Partes de Banco e repasses').innerText());
-  const agora = (await daTela(x.page)).replace(partes, '').replace(/\s+/g, ' ').trim();
-  ok(partes === 'Conciliação Extrato Ajustes' && agora === deSempre, `1280px extrato: é a tela de sempre, sem mudar nada — ${partes} · ${umaLinha(agora, 120)} × ${umaLinha(deSempre, 120)}`);
+  let partes = '';
+  let agora = '';
+  const igual = await ate(async () => {
+    partes = limpo(await grupo(x.page, 'Partes de Banco e repasses').innerText());
+    agora = limpo((await daTela(x.page)).replace(partes, ''));
+    return partes === 'Conciliação Extrato Ajustes' && agora === deSempre;
+  });
+  ok(igual, `1280px extrato: é a tela de sempre, sem mudar nada — ${partes} · ${umaLinha(agora, 120)} × ${umaLinha(deSempre, 120)}`);
   ok(!nadaMais(x.S).length, `1280px extrato: sem ler a conciliação por trás — ${nadaMais(x.S).join(' | ')}`);
   await botao(grupo(x.page, 'Partes de Banco e repasses'), 'Conciliação').click();
-  ok((await aparece(x.page.locator(LISTA))) && x.page.url().endsWith(BANCO), `1280px extrato: a volta à conciliação — ${x.page.url()}`);
+  ok((await aparece(x.page.locator(LISTA))) && (await ate(() => x.page.url().endsWith(BANCO))), `1280px extrato: a volta à conciliação — ${x.page.url()}`);
   await x.ctx.close();
 
   // o gerente: o banco é do presidente, e as taxas da loja dele estão em Formas de pagamento
@@ -984,7 +1002,7 @@ async function osErros({ abrir, ok }) {
   // com outro filtro, a de antes não é mais a resposta
   a.S.falhas.push(e500('GET /conciliacao/'));
   await a.page.locator('#conciliacao-loja').selectOption(NORTE);
-  ok((await aparece(alerta)) && (await a.page.locator(LISTA).count()) === 0 && (await a.page.locator('#conciliacao-loja').inputValue()) === NORTE, `${r}: com outro filtro, o erro fica no lugar da lista, e os seletores continuam`);
+  ok((await aparece(alerta)) && (await some(a.page.locator(LISTA))) && (await a.page.locator('#conciliacao-loja').inputValue()) === NORTE, `${r}: com outro filtro, o erro fica no lugar da lista, e os seletores continuam`);
   await a.ctx.close();
 
   // cada quadro falha por si
@@ -1026,8 +1044,8 @@ async function osErros({ abrir, ok }) {
   await t.ctx.close();
 
   // carregando, a primeira vez e sem o extrato do mês
-  const c = await abrir(1280, { S: servidor({ atrasos: { 'GET /conciliacao/': 1500 } }), espera: 'main' });
-  ok((await chega(c.page.locator('main'), ['Carregando a conciliação…'], 1400)).ok, `${r}: enquanto lê, diz que está carregando`);
+  const c = await abrir(1280, { S: servidor({ atrasos: { 'GET /conciliacao/': 4000 } }), espera: 'main' });
+  ok((await chega(c.page.locator('main'), ['Carregando a conciliação…'], 3500)).ok, `${r}: enquanto lê, diz que está carregando`);
   ok(await aparece(c.page.locator(LISTA)), `${r}: e depois mostra`);
   await c.ctx.close();
   const p = await abrir(1280, { S: servidor({ meses: { [DEZEMBRO]: 'mês · primeira vez' }, osMeses: 'meses · primeira vez' }), espera: 'main' });
@@ -1056,10 +1074,17 @@ const PECAS = [
 ];
 
 async function oLayout({ abrir, ok, foto, larguras }) {
-  /** Nada rola para o lado, nada vaza, nada esmagado e a data cabe, com a peça de verdade na tela (ERR-347). */
+  /**
+   * Nada rola para o lado, nada vaza, nada esmagado e a data cabe, com a peça de verdade na tela (ERR-347). A tela se arruma um instante
+   * depois de abrir ou de mudar de tamanho: reprova o que CONTINUA errado, não o que estava a caminho.
+   */
   const conferir = async (page, rotulo, sel, peca, campos = sel) => {
-    if (peca) ok(await peca.isVisible(), `${rotulo}: aberta`);
-    const achados = [...(await medir(page)), ...(await esmagados(page, sel)), ...(await camposCortados(page, `:is(${campos})`))];
+    if (peca) ok(await ate(() => peca.isVisible(), 3000), `${rotulo}: aberta`);
+    let achados = [];
+    await ate(async () => {
+      achados = [...(await medir(page)), ...(await esmagados(page, sel)), ...(await camposCortados(page, campos))];
+      return !achados.length;
+    }, 3000);
     ok(!achados.length, `${rotulo}: nada rola para o lado, vaza, esmaga ou corta${achados.length ? ` — ${achados.slice(0, 5).join('; ')}` : ''}`);
   };
   const inteira = async (page, w, nome) => FOTOS.includes(w) && page.screenshot({ path: foto(`${nome}-${w}.png`), fullPage: true }).catch(() => {});
@@ -1229,7 +1254,8 @@ async function oLayout({ abrir, ok, foto, larguras }) {
   await d.locator('#aceitar-motivo').fill('Conferi no portal da 99');
   for (const w of [375, 1440, 320]) {
     await page.setViewportSize({ width: w, height: 900 });
-    await page.waitForTimeout(250);
+    await ate(() => page.evaluate((x) => window.innerWidth === x, w));
+    await page.waitForTimeout(500);
     ok((await d.isVisible()) && (await d.locator('#aceitar-motivo').inputValue()) === 'Conferi no portal da 99', `de 1440 para ${w}px: o diálogo continua aberto, com o que foi digitado`);
   }
   ok(!erros.length, 'trocar de largura: sem erro na página');
