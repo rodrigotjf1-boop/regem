@@ -8,7 +8,7 @@ import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { motorAceita } from '../whatsapp/entregar-ao-robo';
 import { type CanalDaPonte, type PonteCandidata, VIVA_POR_MS, ehCanalDaPonte, quemResponde } from './lideranca';
 import { canalMudo } from './canal-mudo';
-import { type MensagemDoCliente, type RoboNoCaso, casosDoChat, chaveDaConversa, chaveDoMapa, chaveSql } from './casos-do-chat';
+import { type MensagemDoCliente, type RoboNoCaso, casosDoChat, chaveDaConversa, chaveDoMapa, chaveSql, estaComAConversaSql } from './casos-do-chat';
 import { avisarCasosNovos } from './casos-novos-do-chat';
 import { NOME_DO_MOTIVO_DA_TRAVA, travaDaPlataforma, primeiroNome } from './texto-do-chat';
 import {
@@ -126,9 +126,9 @@ export async function porQueNaoEnviaPeloCanal(db: any, tenantId: string, unidade
   return (await canalMudo(db, tenantId, unidadeId, canal)) ? 'mudo' : null;
 }
 
-/** SQL: o caso `a` cala o robô no chat — aberto, de chat, sem ser o RECADO da abertura (mig 379) nem o do responsável (mig 381). */
+/** SQL: o caso `a` cala o robô no chat — aberto e com a conversa, sem ser o RECADO da abertura (mig 379) nem o do responsável (mig 381). */
 export const casoQueCalaSql = (a: string): SQL =>
-  sql`(${sql.raw(a)}.tipo = 'chat' and ${sql.raw(a)}.status = 'aberto' and not ${recadoAtivoSql(a)} and not ${responsavelNaEsperaSql(a)})`;
+  sql`(${estaComAConversaSql(a)} and ${sql.raw(a)}.status = 'aberto' and not ${recadoAtivoSql(a)} and not ${responsavelNaEsperaSql(a)})`;
 
 /** O padrão da pausa do robô quando a loja fala (o mesmo do WhatsApp — `robo-pausa.ts` › PAUSA_PADRAO_MINUTOS). */
 export const MIN_CONVERSA_DA_LOJA_PADRAO = 60;
@@ -760,8 +760,8 @@ export async function pedidoDaConversaDoChat(db: any, chaves: unknown[]) {
 // ───────────────────────── a rotina "o atendente virtual não respondeu" (V88) ─────────────────────────
 
 /**
- * SQL: a marca `m` ainda espera o atendente — nas últimas 30 min, com a ponte ligada, sem caso de chat aberto na conversa
- * (com alguém, na fila ou recado: a conversa já está com a equipe) e sem resposta depois dela (do robô, da equipe, ou da loja
+ * SQL: a marca `m` ainda espera o atendente — nas últimas 30 min, com a ponte ligada, sem caso aberto com a conversa
+ * (com alguém, na fila ou recado: ela já está com a equipe) e sem resposta depois dela (do robô, da equipe, ou da loja
  * escrevendo no Gestor). Uma regra só: a limpeza apaga as marcas que NÃO esperam; a rotina pega as que esperam (V84).
  */
 const marcaQueEspera = (m: string): SQL => {
@@ -769,7 +769,7 @@ const marcaQueEspera = (m: string): SQL => {
   return sql`(${a}.robo_entregue_em > now() - make_interval(mins => ${JANELA_DA_MARCA_MIN}::int)
     and exists (select 1 from robo_config rc where rc.tenant_id = ${a}.tenant_id and rc.chat_ponte_ligada)
     and not exists (select 1 from atendimento_chamado c
-                     where c.tenant_id = ${a}.tenant_id and c.tipo = 'chat' and c.status = 'aberto' and c.canal = ${a}.canal
+                     where c.tenant_id = ${a}.tenant_id and ${estaComAConversaSql('c')} and c.status = 'aberto' and c.canal = ${a}.canal
                        and c.detalhe #>> '{chat,chave}' = ${chaveSql(m)})
     and not exists (select 1 from chat_plataforma_msg r
                      where r.tenant_id = ${a}.tenant_id and r.canal = ${a}.canal and r.criado_em > ${a}.criado_em

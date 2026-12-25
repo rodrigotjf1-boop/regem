@@ -47,6 +47,7 @@ import {
 import { ehEmpresaDeAvaliacao } from '../../common/avaliacao-do-atendente';
 import { sinalParaAFilaDoEstorno, temSinalNaFila } from '../../common/fila-do-sinal';
 import { dataNoFuso, horaNoFuso } from '../../common/data';
+import type { RecadoNaCozinha, RecadoParaACozinha } from '../../common/recado-a-cozinha';
 import { linhasDaViaPagaNoCaixa, nomeDaForma } from '../../common/via-paga-no-caixa';
 import { exigirBooleano } from '../../common/exigir';
 import { NIVEIS_QUE_LIBERAM_SEM_CODIGO, autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
@@ -5415,6 +5416,11 @@ export class DeliveryService {
       if (e?.code === '42P01') return false;
       throw e;
     }
+  }
+
+  /** O recado do cliente do chat do iFood e da 99 à cozinha (CH-9): a porta de quem não conhece a produção (a ponte, o robô). */
+  recadoNaCozinha(o: RecadoParaACozinha): Promise<RecadoNaCozinha> {
+    return this.producao.recadoDoClienteNaCozinha(o);
   }
 
   /**

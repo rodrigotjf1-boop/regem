@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { exigirBooleano } from '../../common/exigir';
-import { textoNaVia } from '../../common/texto-na-via';
+import { caixaAltaNaVia, textoNaVia } from '../../common/texto-na-via';
 import { parcelasReconciliadas } from '../delivery/valor-na-porta';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -729,6 +729,24 @@ export function linhasDoAlteradoNaCozinha(m: Mudanca, hora: string): string {
   }
   l.push(SEPARADOR);
   return l.join('\n') + '\n';
+}
+
+/**
+ * O destaque da via quando o cliente pediu algo pelo chat do iFood ou da 99 (CH-9): o mesmo "PEDIDO ALTERADO" e "Descarte TODAS",
+ * e no lugar do que mudou, o que ele pediu — nenhum item entra nem sai. O recado em 2×: é a única coisa nova da via.
+ */
+export function linhasDoRecadoNaCozinha(o: { hora: string; texto: string; itens: string[]; pedidoTodo: boolean }): string {
+  const nomes = o.pedidoTodo ? [] : [...new Set(o.itens.map((i) => textoNaVia(i)).filter(Boolean))];
+  return (
+    [
+      ...DESTAQUE_DO_ALTERADO,
+      SEPARADOR,
+      `@CB O CLIENTE PEDIU - ${o.hora}`,
+      ...(nomes.length ? nomes.map((n) => `@B ${n}`) : ['@B NO PEDIDO TODO']),
+      `@BD ${caixaAltaNaVia(o.texto)}`,
+      SEPARADOR,
+    ].join('\n') + '\n'
+  );
 }
 
 /**

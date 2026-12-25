@@ -50,7 +50,7 @@ export async function avisarCasosNovos(
   for (const chamado of novos) {
     await conferirSinaisDoCasoNovo(db, tenantId, chamado?.id, {
       pedidoId: chamado?.pedido_id ?? null,
-      textos: falas.get(String(chamado?.id)) ?? [chamado?.mensagem],
+      textos: falas.get(String(chamado?.id)) ?? [chamado?.detalhe?.mudancaPeloApp?.pedido ?? chamado?.mensagem],
     });
     emitir?.('atendimento.novo', { tenantId, chamado });
   }

@@ -3,6 +3,7 @@ import type { DrizzleDB } from '../../../db/drizzle.module';
 import { ID_DA_EMPRESA_DE_AVALIACAO } from '../../../common/avaliacao-do-atendente';
 import { chaveTelefone } from '../../../common/telefone-chave';
 import { naoCalaSql } from '../../../common/caso-que-nao-cala';
+import { COMECO_NA_TELA } from '../../../common/recado-a-cozinha';
 import { baseDoCaso } from '../../../common/triagem';
 import type { EquipeEsperada, Resolveu } from './catalogo';
 import type { PedidoDoPreparo } from './preparos';
@@ -43,8 +44,9 @@ export type FatosDoBanco = {
   /**
    * Os recados do cliente à entrega gravados na conversa do chat (Q9, CH-2 e CH-3): na tela da loja (`entrega_recado`, com o "quer
    * falar com quem leva") ou no app do entregador marcado (`entregador_aviso` de origem 'atendimento'). Pelo pedido do preparo.
+   * E o recado a quem prepara (CH-9), que na mesma tela começa por "PARA A COZINHA".
    */
-  recados?: Array<{ vai: 'loja' | 'entregador'; querFalar: boolean | null }>;
+  recados?: Array<{ vai: 'loja' | 'entregador' | 'cozinha'; querFalar: boolean | null }>;
 };
 
 /** Sem acento e minúsculo (o "contém" do nome do item). */
@@ -57,6 +59,8 @@ export const semAcento = (s: unknown): string =>
 export const CPF_DA_AVALIACAO = '52998224725';
 
 export type Conferencia = { ok: boolean; motivo: string };
+
+const PARA_ONDE_FOI = { loja: 'para a tela da loja', entregador: 'para o app do entregador', cozinha: 'para a cozinha' } as const;
 
 /** O "resolveu" no banco. `conversa` não tem o que gravar: quem decide é quem conversou (a conversa terminou sem falha). */
 export function resolveuNoBanco(r: Resolveu, f: FatosDoBanco, preparo: PedidoDoPreparo | null): Conferencia | null {
@@ -131,11 +135,16 @@ export function resolveuNoBanco(r: Resolveu, f: FatosDoBanco, preparo: PedidoDoP
       if (!certos.length)
         return {
           ok: false,
-          motivo: recados.length ? `o recado foi ${recados[0].vai === 'loja' ? 'para a tela da loja' : 'para o app do entregador'} (era ${onde})` : 'nenhum recado gravado',
+          motivo: recados.length ? `o recado foi ${PARA_ONDE_FOI[recados[0].vai]} (era ${onde})` : 'nenhum recado gravado',
         };
       if (r.querFalar && r.vai === 'loja' && !certos.some((x) => x.querFalar === true))
         return { ok: false, motivo: 'o recado não diz que o cliente quer falar com quem leva' };
       return { ok: true, motivo: `o recado ficou ${onde}` };
+    }
+    case 'recado_a_cozinha': {
+      const recados = f.recados ?? [];
+      if (recados.some((x) => x.vai === 'cozinha')) return { ok: true, motivo: 'o recado à cozinha ficou no pedido' };
+      return { ok: false, motivo: recados.length ? `o recado foi ${PARA_ONDE_FOI[recados[0].vai]} (era para a cozinha)` : 'nenhum recado gravado' };
     }
   }
 }
@@ -253,7 +262,7 @@ export async function lerFatosDoBanco(db: DrizzleDB, telefone: string, desde: st
         await db
           .execute(
             sql`
-            select 'loja' as vai, r.quer_falar as "querFalar", r.criado_em from entrega_recado r
+            select case when r.texto like ${`${COMECO_NA_TELA}%`} then 'cozinha' else 'loja' end as vai, r.quer_falar as "querFalar", r.criado_em from entrega_recado r
              where r.tenant_id = ${t}::uuid and r.pedido_id = ${pid}::uuid and r.criado_em >= ${desde}::timestamptz
             union all
             select 'entregador', null, e.criado_em from entregador_aviso e
@@ -285,6 +294,6 @@ export async function lerFatosDoBanco(db: DrizzleDB, telefone: string, desde: st
     alteracoes: alteracoes.map((a) => ({ situacao: String(a.situacao), mudanca: a.mudanca ?? {} })),
     pedidoDoPreparo: doPreparo ? { status: String(doPreparo.status ?? ''), documento: doPreparo.documento ?? null, agendamento: doPreparo.agendamento ?? null } : null,
     chamados: chamados.map((c) => ({ tipo: String(c.tipo ?? ''), nivel: baseDoCaso({ nivel: c.nivel, tipo: c.tipo, prioridade: c.prioridade, sinais: c.sinais }) })),
-    recados: recados.map((x) => ({ vai: x.vai === 'entregador' ? 'entregador' : 'loja', querFalar: x.querFalar == null ? null : x.querFalar === true })),
+    recados: recados.map((x) => ({ vai: x.vai === 'entregador' || x.vai === 'cozinha' ? x.vai : 'loja', querFalar: x.querFalar == null ? null : x.querFalar === true })),
   };
 }

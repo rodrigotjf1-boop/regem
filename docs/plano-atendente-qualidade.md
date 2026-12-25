@@ -740,6 +740,10 @@ de hoje, a meta e a fase. A avaliação espera uma chave da Anthropic no PC de d
   B18 (o endereço sem o bairro), B19 (a opção única na escolha obrigatória), B20 (a loja fecha no meio do pedido, fora), C19 e C20 (o
   pedido feito pelo Anota Aí — "cadê?" e mudar) e C21 (o número do pedido dito de outro telefone). O catálogo vai a 88 situações,
   74 que conversam; a próxima rodada mede tudo junto.
+- **Depois do recado à cozinha pelo chat (25/12, `.c6`; sem migration):** o catálogo está em 94 situações, 80 que conversam. As três
+  novas são do chat do iFood: G8 ("esqueci de avisar, é sem tomate" — o recado tem de estar no pedido, conferido no banco), G9 (o
+  pedido de observação que o cliente faz pelo app — vira caso com prazo, e a conversa segue com o atendente) e G10 ("mais uma coca" —
+  ele explica o caminho do app, sem chamar a equipe à toa).
 
 ### Q1b — O desempenho do atendente (pedido do dono, 01/12/2026)
 
@@ -1091,6 +1095,23 @@ está no ar: o ERR-1707 (#1694) — a IA do chat passou a receber o pedido da co
   [operações do pedido](https://developer.ifood.com.br/pt-BR/docs/food/guides/modules/order/endpoints/),
   [eventos](https://developer.ifood.com.br/pt-BR/docs/food/guides/modules/order/events/) e
   [como evitar cancelamentos](https://blog-parceiros.ifood.com.br/como-evitar-cancelamentos/).
+
+**F3 — a cozinha (pedido do dono, 24/12: "a mesma dinamica e recursos quando atende no whatsapp do cardapio regem") — sem migration:**
+
+- **O recado à cozinha (CH-9 a CH-11).** "Sem cebola", "manda ketchup": o que não muda preço nem item vai, pela ferramenta
+  `recado_para_a_cozinha`, ao item do cartão do KDS ("CLIENTE PEDIU 20:41: sem cebola"), com o aviso de pedido alterado, a uma via
+  "PEDIDO ALTERADO" e ao Painel, no iFood e na 99. Pedido pronto: só ao Painel, e o atendente diz que pediu para a loja ver se ainda
+  dá. Alergia: a cozinha e a equipe. O campo `recadoParaACozinha` diz à IA para onde ele vai, pela mesma regra da gravação.
+- **O pedido de mudança feito pelo app do iFood (CH-12 e CH-13, ERR-1961).** De 05/11 a 20/12 foram 7 na loja-piloto (6 de observação,
+  1 de troca de itens), todos tratados como conversa comum. Agora abrem o caso "Mudança no pedido" com o relógio dos 5 minutos; a
+  observação vai à cozinha na hora e a troca de itens espera a loja aceitar no Gestor. O atendente sabe o que já foi pedido
+  (`mudancaPedidaNoApp`) e nunca diz que a loja aceitou.
+- **Quem fica com a conversa.** Enquanto ninguém pega esse caso, o robô segue; quem o pega, ou responde por ele, fica com ela. A conversa
+  do iFood aparece dentro do caso, na Central e no app de atendimento (no app, com o próximo APK).
+- **Continua com a equipe:** cancelar, reembolso, forma de pagamento e CPF (são da plataforma), o que faltou ou veio errado e, na 99,
+  mudar itens e endereço.
+- **Para decidir depois:** a ponte apertar "Aceitar" ou "Substituir itens" no Gestor pela loja. Antes, é preciso ver essa tela com um
+  pedido de verdade.
 
 - **Medido (30 dias até 09/12, só contagens):** 38 casos do chat (27 do iFood, 11 da 99), 29 fechados como "não foi reclamação"
   (média de 8 h até fechar, mediana 4 h). Causa: o atendente chamou 26, sem o robô 7, nenhum PC enviava pelo chat 5. Assunto:

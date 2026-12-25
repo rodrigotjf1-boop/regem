@@ -294,6 +294,10 @@ export const STATUS_DO_PEDIDO: Record<string, string> = {
 /** Casos que se resolvem pela resposta à plataforma (ou pelo prazo): "aguardar" e "resolver" à mão os esconderiam. */
 export const CASO_DA_PLATAFORMA = new Set(['disputa', 'cancelamento_99', 'reembolso_99']);
 
+/** Casos do iFood e da 99 que nascem de uma mensagem no chat: a conversa do pedido vem dentro do caso. "mudanca" é o pedido de
+ *  mudança que o cliente faz pelo app do iFood (ERR-1961). */
+export const CASO_DO_CHAT = new Set(['chat', 'mudanca']);
+
 /** "Ana P. · pedido iFood 4521": cliente + plataforma + número (o da plataforma quando há; senão o da loja). */
 export function tituloDoCaso(c: CasoDaFila): string {
   const quem = c.cliente || c.pedidoCliente || 'Cliente';
