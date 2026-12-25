@@ -75,6 +75,7 @@ import { MisterNotasCompraService } from './mister-notas-compra.service';
 import { MisterFiscalAvisosService } from './mister-fiscal-avisos.service';
 import { MisterFiscalService } from './mister-fiscal.service';
 import { MisterRecebiveisAvisosService } from './mister-recebiveis-avisos.service';
+import { MisterRecebiveisService } from './mister-recebiveis.service';
 import { VencimentosModule } from '../vencimentos/vencimentos.module';
 import { MisterModule } from './mister.module';
 
@@ -207,7 +208,8 @@ import { MisterModule } from './mister.module';
     // (`ModuleRef`): o módulo dela é só da nuvem e não entra aqui.
     MisterFiscalService,
     MisterFiscalAvisosService,
-    // Conciliação, fase CN5: os avisos. O módulo dela também é só da nuvem e é achado na hora.
+    // Conciliação, fase CN5: a consulta, as duas ações com os botões, e os avisos. O módulo dela também é só da nuvem e é achado na hora.
+    MisterRecebiveisService,
     MisterRecebiveisAvisosService,
   ],
   // F4.2a (mig 433): as rotas públicas da página do link com PIN (`/m/<código>`), que respondem pelo serviço das propostas.

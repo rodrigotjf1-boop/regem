@@ -293,6 +293,8 @@ describe('Mister — o que o modelo recebe', () => {
       'vencimentos_e_versoes',
       // Fiscal do restaurante, fase FR4 (fora da conversa até `FISCAL_CONFERENCIA=1`).
       'conferencia_fiscal',
+      // Conciliação de vendas, taxas e banco, fase CN5 (fora da conversa até `CONCILIACAO=1`).
+      'conciliacao_do_banco',
       'como_usar_o_regem',
       'conversas_anteriores',
       'anotar_o_que_falta',

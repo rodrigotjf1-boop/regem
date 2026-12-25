@@ -124,5 +124,7 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   conta_baixa: 'Financeiro',
   confirmar_notas: 'Fiscal',
   nao_conheco_nota: 'Fiscal',
+  aceitar_diferenca: 'Financeiro',
+  fechar_conciliacao: 'Financeiro',
 };
 export const areaDoProcedimento = (procedimento: unknown): Area | null => DO_PROCEDIMENTO[String(procedimento)] ?? null;

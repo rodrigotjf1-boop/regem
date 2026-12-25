@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import { dataNoFuso, somarDias } from '../../common/data';
+import { dataNoFuso, hojeISO, somarDias } from '../../common/data';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ConciliacaoDecisoesService } from './conciliacao-decisoes.service';
 import { ConciliacaoTaxasService } from './conciliacao-taxas.service';
@@ -77,6 +77,11 @@ export class ConciliacaoMisterService {
       retratos: empresas.filter(emDia).map((e) => this.retratos.get(e.id)!.retrato),
       naoLidas: empresas.filter((e) => !emDia(e)).map((e) => e.id),
     };
+  }
+
+  /** Os avisos desta empresa saem? Só os de quem tem extrato ou repasse lido: sem isso, não há como prometer um. */
+  async olha(tenantId: string): Promise<boolean> {
+    return conciliacaoDisponivel() && (await this.impressoes([tenantId], hojeISO())).length > 0;
   }
 
   /** O que muda o retrato de cada empresa, num resumo só: o extrato, os repasses, o combinado, os ajustes e tudo o que a pessoa decidiu. */

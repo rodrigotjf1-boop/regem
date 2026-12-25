@@ -44,7 +44,7 @@ const ofx = (conta: string, de: string, ate: string, linhas: LinhaDoOfx[]) => {
 
 descrever('a conciliação contra o Postgres', () => {
   const {
-    SCHEMA, db, q, auditados, auditoria, leituras, decisoes, taxas, ajustes, banco, relatorios, subir, descer, novaEmpresa, cenario, ligarAoMister, dezembro, linha, versaoDe, errosDePin, gravado,
+    SCHEMA, db, q, auditados, leituras, decisoes, taxas, ajustes, banco, relatorios, subir, descer, novaEmpresa, cenario, ligarAoMister, dezembro, linha, versaoDe, errosDePin, gravado,
     cruzar, juntas, auditou, ajustesDe, noExtrato, noDiaDoTeste,
   } = montarConciliacao('conc', { hoje: '2026-12-23T15:00:00Z' });
   beforeAll(subir);

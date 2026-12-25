@@ -37,6 +37,7 @@ import {
   type Lancamento,
   type Linha99,
   type Loja,
+  type Montado,
   type Semana99,
   type SomaDoDia,
   type VendaPorCanal,
@@ -559,6 +560,14 @@ export interface MesCalculado {
   margem: Map<string, Partial<Record<'ifood' | '99food', TaxaDoMarketplace>>>;
 }
 
+/** Do que se leu às linhas do mês, sem banco. `vendas`: as do mesmo valor dos créditos sem dono (`semDono`). */
+export function linhasDoMes(dados: Dados, { recebiveis, livres }: Montado, vendas: Parameters<typeof semVenda>[1], x: Pick<MesCalculado, 'fechados' | 'trechos' | 'margem'>): MesCalculado {
+  const fora = semVenda(semDono(livres, dados.mes), vendas, dados.lojas).map((r) => ({ ...r, marcas: dados.marcas.get(r.chave) ?? [] }));
+  const todos = [...recebiveis, ...fora];
+  const linhas = todos.map((r) => avaliar(r, dados.ajustes.get(r.chave) ?? [], dados.ctx)).filter((l) => mesEmQueAparece(l, x.fechados) === dados.mes);
+  return { dados, linhas, brutos: new Map(todos.map((r) => [r.chave, r])), livres, ...x };
+}
+
 /** Quanto antes e depois do mês se olha: o repasse da virada cai no mês seguinte, e o vizinho disputa o mesmo crédito. */
 const DIAS_DO_EXTRATO = { antes: 45, depois: 10 } as const;
 const DIAS_DO_PREVISTO = { antes: 35, depois: 10 } as const;
@@ -616,11 +625,8 @@ export async function calcularMes(ex: Executor, tenantId: string, mes: string, h
     usadosEmOutroMes,
   };
 
-  const { recebiveis, livres } = montar(dados);
-  const soltos = semDono(livres, mes);
-  const fora = semVenda(soltos, await lerVendasDoValor(ex, tenantId, soltos), lojas).map((r) => ({ ...r, marcas: decidido.marcas.get(r.chave) ?? [] }));
-  const linhas = [...recebiveis, ...fora].map((r) => avaliar(r, decidido.ajustes.get(r.chave) ?? [], ctx)).filter((l) => mesEmQueAparece(l, fechados) === mes);
-  return { dados, linhas, brutos: new Map([...recebiveis, ...fora].map((r) => [r.chave, r])), livres, fechados, trechos, margem };
+  const montado = montar(dados);
+  return linhasDoMes(dados, montado, await lerVendasDoValor(ex, tenantId, semDono(montado.livres, mes)), { fechados, trechos, margem });
 }
 
 /** O total por forma do mês: a mesma consulta e o mesmo recorte de Relatórios › Vendas. */

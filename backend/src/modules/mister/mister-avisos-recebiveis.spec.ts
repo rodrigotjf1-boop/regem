@@ -350,6 +350,43 @@ describe('o extrato que ficou para trás', () => {
   });
 });
 
+describe('a gerência que perguntou dos repasses', () => {
+  const GERENTE = 'cccccccc-0000-4000-8000-000000000001';
+  /** O que o toque em "Avisar" deixa gravado: um aviso já fechado, de quem perguntou. */
+  const marca = (x: Record<string, unknown> = {}, abertoEm = as(HOJE, '08:20')): AvisoVisto => ({
+    unidadeId: null, tipo: 'conciliacao_lembrete', chave: `pediu:${GERENTE}:${HOJE}`, aberto: false, abertoEm: abertoEm.toISOString(), titulo: 'Pergunta sobre os repasses', detalhe: null,
+    dados: { assunto: 'pediu', pessoa: GERENTE, quem: 'Gerson', loja: 'Loja Norte', ...x },
+  });
+
+  it('o presidente fica sabendo quem perguntou e de que loja, sem número nenhum, das 9h às 21h; some no segundo dia', () => {
+    const v = volta(retrato());
+    v.vistos.push(marca());
+    expect(v.passar(as(HOJE, '08:59'))).toEqual([]);
+    const [aviso, ...outros] = v.passar(as(HOJE));
+    expect(outros).toEqual([]);
+    expect(aviso).toEqual({
+      tenantId: EMPRESA, unidadeId: null, tipo: 'conciliacao_lembrete', chave: `perguntou:${GERENTE}:${HOJE}`, titulo: 'Gerson, da Loja Norte, quis saber dos repasses',
+      detalhe: 'Eu disse que isso fica com você e não mostrei número nenhum. O que caiu e o que falta está em Financeiro › Banco e repasses › Conciliação.',
+      dados: { assunto: 'perguntou', semResolvido: true },
+    });
+    expect(botoesDaConciliacao({ id: AVISO, ...aviso }, 'presidente').map((b) => b.titulo)).toEqual(['Ver na tela']);
+    expect(semRespostaNaConciliacao(aviso)).toBe('quem perguntou só sabe que isso fica com você');
+    // De noite e no dia seguinte ele continua o mesmo; depois, fecha.
+    for (const [dia, hora] of [[HOJE, '22:00'], ['2026-12-24', '07:00']]) {
+      expect(v.passar(as(dia, hora))).toEqual([]);
+      expect(v.abertos()).toEqual([aviso.titulo]);
+    }
+    expect(v.passar(as('2026-12-25'))).toEqual([]);
+    expect(v.abertos()).toEqual([]);
+  });
+
+  it('sem o nome ou a loja, a frase não inventa; duas pessoas são dois avisos', () => {
+    const v = volta(retrato());
+    v.vistos.push(marca({ quem: null, loja: null }), marca({ pessoa: AVISO, quem: 'Célia www.x.invalid', loja: null }));
+    expect(titulos(v.passar(as(HOJE)))).toEqual(['A gerência quis saber dos repasses', 'Célia [endereço tirado] quis saber dos repasses']);
+  });
+});
+
 describe('os botões, a tela e o "Agora não"', () => {
   const aviso = (id: string) => ({ id: AVISO, ...unico(retrato({ recebiveis: [recebivel(id)] })) });
   const doMes = (m: MesDoAviso, ajustes = {}) => ({ id: AVISO, ...unico(retrato({ meses: [m] }, ajustes), as('2026-12-08')) });
@@ -379,8 +416,9 @@ describe('os botões, a tela e o "Agora não"', () => {
 
   it('o botão diz a ação e o aviso; outro texto não é botão daqui', () => {
     const [texto, , depois] = botoesDaConciliacao(aviso('n99ln09'), 'presidente');
-    expect(lerBotaoDaConciliacao(texto.id)).toEqual({ acao: 'texto', avisoId: AVISO });
-    expect(lerBotaoDaConciliacao(botaoDaConciliacao('perguntei', AVISO, 'Já perguntei').id)).toEqual({ acao: 'perguntei', avisoId: AVISO });
+    expect(lerBotaoDaConciliacao(texto.id)).toEqual({ acao: 'texto', alvo: AVISO });
+    expect(lerBotaoDaConciliacao(botaoDaConciliacao('perguntei', AVISO, 'Já perguntei').id)).toEqual({ acao: 'perguntei', alvo: AVISO });
+    expect(lerBotaoDaConciliacao(botaoDaConciliacao('avisar', EMPRESA, 'Avisar').id.toUpperCase().replace('CONC:', 'conc:'))).toEqual({ acao: 'avisar', alvo: EMPRESA });
     for (const id of ['', 'conc:pagar:' + AVISO, 'conc:texto:123', 'fisc:ver:' + AVISO, `${texto.id}x`]) expect(lerBotaoDaConciliacao(id)).toBeNull();
     // Em Mister › Para você, a tela já tem o "Agora não" dela.
     expect([texto, depois].map((b) => soDaConversaNaConciliacao(b.id))).toEqual([false, true]);

@@ -98,6 +98,31 @@ export function paraATela(l: Linha): LinhaDaTela {
   };
 }
 
+/** A conta do mês como a tela a mostra: as partes da diferença pelo nome e o que fica fora dela. */
+export function contaDaTela(linhas: readonly Linha[]) {
+  const { partes, ...conta } = contaDoMes(linhas);
+  return {
+    ...conta,
+    partes: PARTES_DO_MES.filter((p) => partes[p] !== 0).map((p) => ({ chave: p, rotulo: rotuloDaParte(p, linhas), centavos: partes[p] })),
+    foraDaConta: FORA_DA_CONTA.map((s) => ({ s, xs: linhas.filter((l) => l.situacao === s) }))
+      .filter((x) => x.xs.length)
+      .map(({ s, xs }) => ({ situacao: s, rotulo: ROTULO_DA_SITUACAO[s], recebiveis: xs.length, caiuCentavos: xs.reduce((t, l) => t + l.caiuCentavos, 0) })),
+  };
+}
+
+/** A lista com os filtros da tela e a contagem de cada situação. */
+export function listaDaTela(linhas: readonly Linha[], q: Pick<ListarConciliacaoDto, 'situacao' | 'canal' | 'busca' | 'pagina'>, porPagina: number) {
+  const { linhas: achadas, contagem } = filtrar(linhas, { situacao: q.situacao, canal: q.canal, busca: q.busca }, textoDaBusca);
+  const pagina = Number(q.pagina ?? 1);
+  return {
+    itens: achadas.slice((pagina - 1) * porPagina, pagina * porPagina).map(paraATela),
+    total: achadas.length,
+    pagina,
+    porPagina,
+    contagem: contagem.map((c) => ({ ...c, rotulo: c.situacao === 'todas' ? 'Todas' : ROTULO_DA_SITUACAO[c.situacao] })),
+  };
+}
+
 const creditoDaTela = (c: Lancamento) => ({ id: c.id, dia: c.dia, centavos: c.centavos, conta: c.conta, texto: c.descricao });
 
 /**
@@ -108,8 +133,11 @@ const creditoDaTela = (c: Lancamento) => ({ id: c.id, dia: c.dia, centavos: c.ce
 export class ConciliacaoService {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
-  /** O mês inteiro: a conta, o gráfico por canal, o que pede a pessoa e a lista. O filtro de loja vale para tudo; os outros, só para a lista. */
-  async mes(user: AuthUser, unidade: string | null, q: ListarConciliacaoDto) {
+  /**
+   * O mês inteiro: a conta, o gráfico por canal, o que pede a pessoa e a lista. O filtro de loja vale para tudo; os outros, só para a lista.
+   * A tela lê a lista em páginas; o Mister pede a lista inteira numa só, e escolhe dela o que contar (V39).
+   */
+  async mes(user: AuthUser, unidade: string | null, q: ListarConciliacaoDto, porPagina: number = POR_PAGINA) {
     exigirDisponivel();
     exigirPresidente(user);
     const hoje = hojeISO();
@@ -118,10 +146,8 @@ export class ConciliacaoService {
       const m = await abrirMes(ex, user.tenantId, mes, hoje);
       const escopo = escopoDe(user, m.calc.dados.lojas, unidade, q.loja ?? null);
       const minhas = m.linhas.filter((l) => escopo.serve(l.recebivel.unidadeId));
-      const conta = contaDoMes(minhas);
+      const { canais, ...conta } = contaDaTela(minhas);
       const pedem = ordenar(minhas.filter(pedeAPessoa));
-      const { linhas, contagem } = filtrar(minhas, { situacao: q.situacao, canal: q.canal, busca: q.busca }, textoDaBusca);
-      const pagina = Number(q.pagina ?? 1);
       const porForma = somarPorForma(m.calc.dados.vendasPorForma, mes, escopo.serve);
       const fontes = await lerFontes(ex, user.tenantId, m.calc.dados.lojas);
       const motivos = m.fechamento ? [] : oQueFaltaParaFechar(mes, hoje, m.linhas, m.calc.dados.lojas, m.calc.trechos);
@@ -136,29 +162,14 @@ export class ConciliacaoService {
         versao: versaoDoMes(m.linhas),
         lojas: m.calc.dados.lojas.filter((l) => l.ativa).map((l) => ({ id: l.id, nome: l.nome })),
         loja: escopo.escolhida,
-        conta: {
-          recebiveis: conta.recebiveis,
-          deviaCentavos: conta.deviaCentavos,
-          caiuCentavos: conta.caiuCentavos,
-          diferencaCentavos: conta.diferencaCentavos,
-          partes: PARTES_DO_MES.filter((p) => conta.partes[p] !== 0).map((p) => ({ chave: p, rotulo: rotuloDaParte(p, minhas), centavos: conta.partes[p] })),
-          foraDaConta: FORA_DA_CONTA.map((s) => ({ s, xs: minhas.filter((l) => l.situacao === s) }))
-            .filter((x) => x.xs.length)
-            .map(({ s, xs }) => ({ situacao: s, rotulo: ROTULO_DA_SITUACAO[s], recebiveis: xs.length, caiuCentavos: xs.reduce((t, l) => t + l.caiuCentavos, 0) })),
-        },
-        canais: conta.canais.map((c) => ({ ...c, rotulo: ROTULO_DO_CANAL[c.canal] })),
+        conta,
+        canais: canais.map((c) => ({ ...c, rotulo: ROTULO_DO_CANAL[c.canal] })),
         vendas: {
           totalCentavos: porForma.reduce((t, f) => t + f.centavos, 0),
           porForma: porForma.map((f) => ({ ...f, rotulo: ROTULO_DO_GRUPO[f.grupo as GrupoDaForma] ?? f.grupo })),
         },
         pedeVoce: { total: pedem.length, itens: pedem.slice(0, NO_QUE_PEDE).map(paraATela) },
-        lista: {
-          itens: linhas.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA).map(paraATela),
-          total: linhas.length,
-          pagina,
-          porPagina: POR_PAGINA,
-          contagem: contagem.map((c) => ({ ...c, rotulo: c.situacao === 'todas' ? 'Todas' : ROTULO_DA_SITUACAO[c.situacao] })),
-        },
+        lista: listaDaTela(minhas, q, porPagina),
         leitura: {
           contas: fontes.contas.filter((c) => escopo.serve(c.unidadeId)),
           '99': fontes['99'],

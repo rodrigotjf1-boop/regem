@@ -4895,6 +4895,13 @@ export function testesDoMisterComPostgres(): void {
         c180: { quem_cobra: 'Vigilância Sanitária', valor: 'R$ 1.250,00' },
         c181: { de_quem: 'Boa Vista' },
         c182: { fornecedor: 'Frios da Serra' },
+        // CN5: as taxas, o mês, o repasse de um canal só, e as duas ações (o c200 consulta e propõe com a mesma entrada).
+        c196: { assuntoDaConciliacao: 'taxas' },
+        c197: { assuntoDaConciliacao: 'taxas', canalDaConciliacao: '99' },
+        c198: { assuntoDaConciliacao: 'mes', mesDaConciliacao: '2026-10' },
+        c199: { acao: 'fechar_conciliacao', mesDaConciliacao: '2026-10' },
+        c200: { acao: 'aceitar_diferenca', recebivelDaConciliacao: '2026-11|99:00000000-0000-4000-8000-000020261102', motivoDaDiferenca: 'a comissão subiu e eu já tinha combinado com eles' },
+        c203: { canalDaConciliacao: 'vale' },
         // AG2, passo 5: os avisos da própria pessoa.
         c149: { acao: 'por_que', trecho: 'impressora' },
         c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },

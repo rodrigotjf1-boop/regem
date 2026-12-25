@@ -18,7 +18,7 @@ import type { Situacao } from './mister-avisos.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-/** O que cada aviso conta e o tipo dele em Avisos e relatórios. Os dois lembretes, o do extrato e o de fechar, são um tipo só. */
+/** O que cada aviso conta e o tipo dele em Avisos e relatórios. O do extrato, o de fechar e o de quem perguntou são um tipo só. */
 const TIPO_DO_ASSUNTO = {
   retido: 'conciliacao_retido',
   golpe: 'conciliacao_golpe',
@@ -27,6 +27,7 @@ const TIPO_DO_ASSUNTO = {
   mes: 'conciliacao_mes',
   fechar: 'conciliacao_lembrete',
   extrato: 'conciliacao_lembrete',
+  perguntou: 'conciliacao_lembrete',
 } as const;
 export type AssuntoDaConciliacao = keyof typeof TIPO_DO_ASSUNTO;
 export type TipoDaConciliacao = (typeof TIPO_DO_ASSUNTO)[AssuntoDaConciliacao];
@@ -216,26 +217,47 @@ function doExtrato(m: Mesa): Situacao[] {
   ];
 }
 
+/** A marca de quem perguntou dos repasses e pediu para avisar (`mister-recebiveis.service.ts`): um aviso já fechado, com quem e de que loja. */
+export const MARCA_DE_QUEM_PERGUNTOU = 'pediu';
+
+/** O presidente fica sabendo quem perguntou, no dia e no seguinte. Nenhum número saiu na conversa, e nenhum vai aqui. */
+function deQuemPerguntou(m: Mesa): Situacao[] {
+  return m.vistos
+    .filter((a) => a.dados.assunto === MARCA_DE_QUEM_PERGUNTOU && diaDe(a) >= somarDias(m.hoje, -1))
+    .flatMap((a) => {
+      const chave = `perguntou:${a.dados.pessoa}:${diaDe(a)}`;
+      if (!m.naHora && !aberto(m, chave)) return [];
+      const quem = `${a.dados.quem ? deFora(a.dados.quem, 40) : 'A gerência'}${a.dados.loja ? `, da ${deFora(a.dados.loja, 40)},` : ''}`;
+      return [
+        situacao(m, 'perguntou', chave, null, {
+          titulo: `${quem} quis saber dos repasses`,
+          detalhe: `Eu disse que isso fica com você e não mostrei número nenhum. O que caiu e o que falta está em ${ONDE_FICA_A_CONCILIACAO}.`,
+        }),
+      ];
+    });
+}
+
 /** Tudo o que a conciliação tem a avisar agora, da empresa deste retrato. O aviso aberto que não sair daqui fecha. */
 export function situacoesDaConciliacao(r: RetratoDaConciliacao, vistos: readonly AvisoVisto[], agora: Date): Situacao[] {
   const { dia: hoje, hhmm } = agoraEmSaoPaulo(agora);
   const m: Mesa = { r, vistos, hoje, naHora: hhmm >= DE && hhmm < ATE };
-  return [...dosRecebiveis(m), ...doMes(m), ...doExtrato(m)];
+  return [...dosRecebiveis(m), ...doMes(m), ...doExtrato(m), ...deQuemPerguntou(m)];
 }
 
 // ─── Os botões ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export const PREFIXO_DA_CONCILIACAO = 'conc:';
-const ACOES = ['texto', 'ver', 'depois', 'reconheco', 'naoreconheco', 'fechar', 'perguntei', 'contestei'] as const;
+const ACOES = ['texto', 'ver', 'depois', 'reconheco', 'naoreconheco', 'fechar', 'perguntei', 'contestei', 'avisar', 'naoprecisa'] as const;
 export type AcaoDoBotaoDaConciliacao = (typeof ACOES)[number];
 type Botao = { id: string; titulo: string };
 const BOTAO = new RegExp(`^${PREFIXO_DA_CONCILIACAO}(${ACOES.join('|')}):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`, 'i');
 
-export function lerBotaoDaConciliacao(id: string): { acao: AcaoDoBotaoDaConciliacao; avisoId: string } | null {
+/** `alvo`: o aviso; em "Avisar" e "Não precisa", da conversa com a gerência, a empresa. */
+export function lerBotaoDaConciliacao(id: string): { acao: AcaoDoBotaoDaConciliacao; alvo: string } | null {
   const m = BOTAO.exec(id);
-  return m ? { acao: m[1].toLowerCase() as AcaoDoBotaoDaConciliacao, avisoId: m[2].toLowerCase() } : null;
+  return m ? { acao: m[1].toLowerCase() as AcaoDoBotaoDaConciliacao, alvo: m[2].toLowerCase() } : null;
 }
-export const botaoDaConciliacao = (acao: AcaoDoBotaoDaConciliacao, avisoId: string, titulo: string): Botao => ({ id: `${PREFIXO_DA_CONCILIACAO}${acao}:${avisoId}`, titulo });
+export const botaoDaConciliacao = (acao: AcaoDoBotaoDaConciliacao, alvo: string, titulo: string): Botao => ({ id: `${PREFIXO_DA_CONCILIACAO}${acao}:${alvo}`, titulo });
 
 /** O WhatsApp mostra até 20 letras por botão. */
 const LETRAS_DO_BOTAO = 20;
@@ -263,7 +285,7 @@ export function botoesDaConciliacao(a: { id: string; tipo: string; dados?: any }
     case 'fechar':
       return [...(d.pedem ? [] : [botao('fechar', `Fechar ${mesEscrito(d.mes)}`)]), ver, depois];
     default:
-      // O extrato volta sozinho no próximo dia de lembrar.
+      // O extrato volta sozinho no próximo dia de lembrar; quem perguntou, some no dia seguinte.
       return [ver];
   }
 }
@@ -285,6 +307,8 @@ export function semRespostaNaConciliacao(a: { tipo: string; dados?: any }): stri
       return 'nada muda na cobrança, e a diferença continua na lista';
     case 'extrato':
       return 'nada novo é conferido até o extrato chegar';
+    case 'perguntou':
+      return 'quem perguntou só sabe que isso fica com você';
     default:
       return 'o mês continua aberto';
   }

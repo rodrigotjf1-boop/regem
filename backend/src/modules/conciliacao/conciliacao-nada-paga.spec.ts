@@ -13,6 +13,8 @@ import { CLOUD_ONLY_MODULES } from '../../edge-manifest';
 import { ENVIO_DO_ACORDO, LIMITE_DO_ACORDO, nomeDoArquivo } from '../contratacao/arquivo-do-acordo';
 import { MAPA_DO_REGEM } from '../mister/mapa/mapa-do-regem';
 import { TAREFAS_ABERTAS } from '../mister/mapa/tarefas-abertas';
+import { ACOES, ACOES_DO_MISTER } from '../mister/mister-acoes';
+import { ACOES_DA_CONCILIACAO } from '../mister/mister-acoes-recebiveis';
 import { ehConsulta, FERRAMENTAS } from '../mister/mister-agente.regras';
 import { ConciliacaoAjustesService } from './conciliacao-ajustes.service';
 import { ConciliacaoDecisoesService } from './conciliacao-decisoes.service';
@@ -43,6 +45,14 @@ const SEM_PIN = ['POST anotar', 'POST golpe', 'POST golpe/desfazer', 'PUT ajuste
 const LEITURAS = ['GET /', 'GET ajustes', 'GET disponivel', 'GET meses', 'GET pin', 'GET pix', 'GET recebivel', 'GET taxas', 'GET taxas/:id/contrato'];
 const TIRA_DINHEIRO = /pag(a|o|ar|amento)\b|transfer|antecip|saque|contest|pix_envi/i;
 
+/** O que os arquivos importam, e as tabelas que eles gravam, sem o que está em comentário. */
+const importados = (textos: readonly string[]): string[] => textos.flatMap((t) => [...t.matchAll(/from '([^']+)'/g)].map((m) => m[1]));
+const semComentario = (textos: readonly string[]): string => textos.map((t) => t.replace(/^\s*(\/\/|\*|\/\*).*$/gm, '')).join('\n');
+const tabelasGravadas = (sql: string): string[] =>
+  [...new Set([...sql.matchAll(/\b(?:insert\s+into|update)\s+([a-z]\w+)/gi)].map((m) => m[1].toLowerCase()).filter((t) => t !== 'set' && t !== 'of'))].sort();
+/** CN-18: o extrato não sai do Regem. Nada aqui abre conexão para fora. */
+const CONEXAO_PARA_FORA = /\b(fetch|axios|undici|XMLHttpRequest|WebSocket)\b\s*[.(]|require\(/;
+
 describe('as rotas da conciliação', () => {
   it('são estas vinte, e nenhuma é de pagar, transferir, antecipar ou contestar', () => {
     expect(ROTAS.map((r) => r.rota).sort()).toEqual([...LEITURAS, ...COM_PIN, ...SEM_PIN].sort());
@@ -61,15 +71,43 @@ describe('as rotas da conciliação', () => {
     expect(ROTAS.filter((r) => !r.rota.startsWith('GET')).filter((r) => !(r.porMinuto && r.porMinuto <= 10))).toEqual([]);
   });
 
-  it('o Mister lê e aponta a tela, e não decide por aqui: cada rota tem a linha no mapa, e nenhuma é uma tarefa aberta a ele', () => {
+  it('o Mister não passa pelas rotas: cada uma tem a linha no mapa, e nenhuma é uma tarefa aberta a ele', () => {
     const noMapa = new Map(MAPA_DO_REGEM.filter((f) => /\/api\/v1\/conciliacao(\/|$)/.test(f.rota)).map((f) => [f.rota.replace('/api/v1/conciliacao', '').replace(/ \/?/, ' ').replace(/ $/, ' /').replace(/\{(\w+)\}/g, ':$1'), f.marca]));
     expect([...noMapa.keys()].sort()).toEqual(ROTAS.map((r) => r.rota).sort());
     expect([...noMapa].filter(([, marca]) => marca === 'pin').map(([rota]) => rota).sort()).toEqual(COM_PIN);
     expect([...noMapa].filter(([, marca]) => marca === 'botao')).toEqual([]);
     expect(TAREFAS_ABERTAS.filter((t) => t.rota.includes('/conciliacao'))).toEqual([]);
-    const daArea = FERRAMENTAS.map((f) => f.name).filter((n) => /concilia|repasse|recebive/.test(n));
-    expect(daArea).toContain('conciliacao_do_periodo');
+  });
+});
+
+describe('o que o Mister alcança', () => {
+  const pasta = join(__dirname, '..', 'mister');
+  const arquivos = readdirSync(pasta).filter((a) => /recebiveis[\w.-]*\.ts$/.test(a) && !a.endsWith('spec.ts')).sort();
+  const textos = arquivos.map((a) => readFileSync(join(pasta, a), 'utf8'));
+
+  it('duas consultas que só leem, e duas propostas que só andam com o PIN de aprovação do presidente', () => {
+    const daArea = FERRAMENTAS.map((f) => f.name).filter((n) => /concilia|repasse|recebive|diferenca/.test(n));
+    expect(daArea).toEqual(['conciliacao_do_periodo', 'conciliacao_do_banco']);
     expect(daArea.filter((n) => !ehConsulta(n) || TIRA_DINHEIRO.test(n))).toEqual([]);
+    expect(ACOES_DO_MISTER.filter((a) => /concilia|repasse|recebive|diferenca|golpe/.test(a))).toEqual([...ACOES_DA_CONCILIACAO]);
+    expect(ACOES_DA_CONCILIACAO.map((a) => [a, ACOES[a].nivel, ACOES[a].permissao, TIRA_DINHEIRO.test(a)])).toEqual([
+      ['aceitar_diferenca', 'pin', 'conciliacao', false],
+      ['fechar_conciliacao', 'pin', 'conciliacao', false],
+    ]);
+  });
+
+  it('decide só pela proposta autorizada; o que faz sem PIN é anotar, e o que grava é o aviso', () => {
+    expect(arquivos).toEqual([
+      'mister-acoes-recebiveis.ts', 'mister-avisos-recebiveis.ts', 'mister-recebiveis-avaliacao.ts', 'mister-recebiveis-avisos.service.ts', 'mister-recebiveis-conversa.ts',
+      'mister-recebiveis-ferramentas.ts', 'mister-recebiveis.service.ts',
+    ]);
+    const codigo = semComentario(textos);
+    const chama = (parte: string) => [...new Set([...codigo.matchAll(new RegExp(`\\.\\s*${parte}\\s*\\.\\s*(\\w+)\\(`, 'g'))].map((m) => m[1]))].sort();
+    expect([chama('decisoes'), chama('leitura'), chama('taxas')]).toEqual([['aceitarPelaProposta', 'anotar', 'fecharPelaProposta'], ['mes', 'meses', 'recebivel'], ['doMes']]);
+    expect(tabelasGravadas(codigo)).toEqual(['mister_aviso']);
+    expect([/\b(delete\s+from|truncate)\b/i.exec(codigo)?.[0] ?? null, CONEXAO_PARA_FORA.exec(codigo)?.[0] ?? null]).toEqual([null, null]);
+    const deOutraArea = new Set(importados(textos).filter((i) => i.startsWith('../') && !i.startsWith('../../') && !i.startsWith('../conciliacao/')));
+    expect([...deOutraArea].sort()).toEqual(['../fiscal-conferencia/fiscal-conferencia.textos', '../modulo/modulo.service']);
   });
 });
 
@@ -79,23 +117,22 @@ describe('o que a pasta alcança', () => {
 
   it('nenhum serviço que pague, transfira, fale com um canal ou com a IA: a lista do que ela importa de fora é fechada', () => {
     expect(arquivos.length).toBeGreaterThanOrEqual(21);
-    const deFora = new Set(textos.flatMap(([, t]) => [...t.matchAll(/from '([^']+)'/g)].map((m) => m[1])).filter((i) => i.startsWith('../') && !i.startsWith('../../') && i !== '../conciliacao.regras'));
+    const deFora = new Set(importados(textos.map(([, t]) => t)).filter((i) => i.startsWith('../') && !i.startsWith('../../') && i !== '../conciliacao.regras'));
     expect([...deFora].sort()).toEqual([
       '../auditoria/auditoria.service', '../banco-repasses/banco-repasses.regras', '../banco-repasses/casar-pelo-valor', '../banco-repasses/mascara', '../contratacao/arquivo-do-acordo',
       '../contratacao/contratacao.controller', '../convocacao/dto/oferta.dto', '../delivery/acerto-entregador', '../fiscal-conferencia/fiscal-conferencia.textos',
       '../integracoes/food99/food99-repasses.regras', '../mister/mister-aprovacao', '../mister/mister-aprovacao.service', '../perfil-cliente/calendario-regra',
     ]);
-    const pacotes = new Set(textos.flatMap(([, t]) => [...t.matchAll(/from '([^'.][^']*)'/g)].map((m) => m[1])));
+    const pacotes = new Set(importados(textos.map(([, t]) => t)).filter((i) => !i.startsWith('.')));
     expect([...pacotes].sort()).toEqual(['@nestjs/common', '@nestjs/schedule', '@nestjs/throttler', 'class-transformer', 'class-validator', 'drizzle-orm', 'node:crypto']);
-    // CN-18: o extrato não sai do Regem. Nada aqui abre conexão para fora; o e-mail, só o do resumo do mês fechado, com os totais.
-    for (const [a, t] of textos) expect([a, /\b(fetch|axios|undici|XMLHttpRequest|WebSocket)\b\s*[.(]|require\(/.exec(t)?.[0] ?? null]).toEqual([a, null]);
+    // O e-mail, só o do resumo do mês fechado, com os totais.
+    for (const [a, t] of textos) expect([a, CONEXAO_PARA_FORA.exec(t)?.[0] ?? null]).toEqual([a, null]);
     expect(textos.filter(([, t]) => /common\/mailer|enviarEmail/.test(t)).map(([a]) => a)).toEqual(['conciliacao-resumo.service.ts']);
   });
 
   it('grava só nas tabelas dela e na marca de casado do extrato e do repasse da 99; nada é apagado', () => {
-    const sql = textos.map(([, t]) => t.replace(/^\s*(\/\/|\*|\/\*).*$/gm, '')).join('\n');
-    const gravadas = new Set([...sql.matchAll(/\b(?:insert\s+into|update)\s+([a-z]\w+)/gi)].map((m) => m[1].toLowerCase()).filter((t) => t !== 'set' && t !== 'of'));
-    expect([...gravadas].sort()).toEqual([
+    const sql = semComentario(textos.map(([, t]) => t));
+    expect(tabelasGravadas(sql)).toEqual([
       'banco_lancamento', 'conciliacao_ajuste', 'conciliacao_casamento', 'conciliacao_config', 'conciliacao_fechamento', 'conciliacao_fechamento_item', 'conciliacao_marca', 'conciliacao_mes', 'conciliacao_pin',
       'repasse_99_semana', 'taxa_combinada',
     ]);
@@ -124,14 +161,13 @@ describe('a chave de ligar e a porta de cada rota', () => {
     // Sem banco nenhum por trás: quem passasse da chave quebraria com outro erro.
     const nada = null as any;
     const pins = new ConciliacaoPinService(nada, nada);
-    const porta: any = new ConciliacaoController(
-      new ConciliacaoService(nada), new ConciliacaoDecisoesService(nada, pins, nada), new ConciliacaoTaxasService(nada, pins, nada), new ConciliacaoAjustesService(nada, pins, nada), pins,
-    );
+    const decisoes: any = new ConciliacaoDecisoesService(nada, pins, nada);
+    const porta: any = new ConciliacaoController(new ConciliacaoService(nada), decisoes, new ConciliacaoTaxasService(nada, pins, nada), new ConciliacaoAjustesService(nada, pins, nada), pins);
     const quem = { tenantId: 'empresa', colaboradorId: 'pessoa', categoria: 'presidente', nome: 'Paulo' };
-    for (const { metodo } of ROTAS.filter((r) => r.metodo !== 'disponivel')) {
-      const recusa = await (async () => porta[metodo](quem, null, {}, {}))().then(() => 'passou', (e) => e?.response?.code ?? String(e));
-      expect([metodo, recusa]).toEqual([metodo, 'CONCILIACAO_INDISPONIVEL']);
-    }
+    const recusa = (onde: any, metodo: string, ...com: unknown[]) => (async () => onde[metodo](quem, ...com))().then(() => 'passou', (e) => e?.response?.code ?? String(e));
+    for (const { metodo } of ROTAS.filter((r) => r.metodo !== 'disponivel')) expect([metodo, await recusa(porta, metodo, null, {}, {})]).toEqual([metodo, 'CONCILIACAO_INDISPONIVEL']);
+    // A porta do Mister também: nem a proposta é lida.
+    for (const metodo of ['aceitarPelaProposta', 'fecharPelaProposta']) expect([metodo, await recusa(decisoes, metodo, ID)]).toEqual([metodo, 'CONCILIACAO_INDISPONIVEL']);
     expect(porta.disponivel()).toEqual({ disponivel: false });
   });
 

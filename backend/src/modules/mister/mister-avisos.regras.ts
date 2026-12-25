@@ -675,7 +675,7 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     tipo: 'conciliacao_lembrete',
     grupo: 'Documentos e dinheiro',
     titulo: 'Lembrete do extrato e do mês em aberto',
-    descricao: 'Quando o extrato do banco ficou para trás, e quando o mês já coberto por ele ainda tem recebimento esperando você. Os dias mudam em Financeiro › Banco e repasses › Ajustes.',
+    descricao: 'Quando o extrato do banco ficou para trás, quando o mês já coberto por ele ainda tem recebimento esperando você, e quando a gerência pergunta dos repasses e pede para avisar você. Os dias mudam em Financeiro › Banco e repasses › Ajustes.',
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
