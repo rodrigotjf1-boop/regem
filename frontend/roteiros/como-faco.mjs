@@ -346,6 +346,8 @@ const espelhoDoPonto = () => ({
 });
 const PONTO_DA_EQUIPE = {
   '/ponto/pessoas': PONTO_DE_HOJE,
+  // O cartão "Afastamentos", no alto da página (mig 617): ninguém fora.
+  '/ponto/afastamentos': { de: diaDaqui(-60), ate: null, quantos: 0, itens: [] },
   // O cartão "Ponto oficial" no alto da página (#1800): a loja de exemplo sem a Secullum ligada.
   '/ponto-oficial/situacao': {
     estado: 'nao_ligado', frase: 'A Secullum não está ligada. O presidente liga em "Ligar a Secullum".', banco: null, usuario: null,

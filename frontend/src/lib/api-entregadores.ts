@@ -96,6 +96,8 @@ export type EntregadorNaLista = {
   /** 30 (o empregado que entrega de moto) ou 0. */
   periculosidadePct: number;
   pasta: { situacao: SituacaoDaPasta; itens: { item: ItemDaPasta; situacao: SituacaoDoItem; venceEm: string | null }[] };
+  /** Falso: a loja está com a Contratação desligada e o km das saídas não é medido (o servidor antigo não manda). */
+  kmMedido?: boolean;
   /** O último dia com saída medida ou convocação trabalhada. `metros` nulo = nenhuma saída medida; `pendentes` = as que esperam o km. */
   ultimoTurno: { data: string; inicio: string | null; fim: string | null; saidas: number; metros: number | null; pendentes: number } | null;
   nfse: SituacaoDaNfse;
@@ -158,6 +160,8 @@ export type EntregadorAberto = {
   diasComEntrega: { mes: string; dias: string[] };
   /** Os últimos 5 dias com saída, do mais novo ao mais antigo. */
   dias: DiaDeSaidas[];
+  /** Falso: a Contratação está desligada na loja da pessoa e o km das saídas não é medido (o servidor antigo não manda). */
+  kmMedido?: boolean;
   nfse: PagamentoDoMei | null;
 };
 

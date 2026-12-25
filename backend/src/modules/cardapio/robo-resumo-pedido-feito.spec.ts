@@ -119,6 +119,9 @@ describe('a forma de pagamento para o cliente', () => {
     expect(formaDoPedidoParaOCliente({ formaPagamento: 'Pago online', statusPagamento: 'aguardando' })).toBe('Pagamento online — aguardando a confirmação');
     expect(formaDoPedidoParaOCliente({ formaPagamento: 'OTHER' })).toBe('Pago pelo aplicativo');
     expect(formaDoPedidoParaOCliente({ formaPagamento: '' })).toBe('a combinar');
+    // ERR-1978: o prêmio da fidelidade cobriu tudo (o pedido é gravado "a_combinar", com o desconto do tamanho dele).
+    expect(formaDoPedidoParaOCliente({ formaPagamento: 'a_combinar', total: '0.00', desconto: '35.00' })).toBe('Nada a pagar neste pedido 🎉');
+    expect(formaDoPedidoParaOCliente({ formaPagamento: 'dinheiro', total: '0.00', desconto: '0.00' })).not.toContain('Nada a pagar');
     expect(formaDoPedidoParaOCliente({ formaPagamento: 'cartao + dinheiro' })).toContain(' + ');
   });
 });

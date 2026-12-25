@@ -181,6 +181,17 @@ describe('resumo do pedido registrado pelo robô', () => {
     expect(resumoDoPedido({ ...PED, taxaEntrega: '0' }).texto).toContain('Entrega: *grátis* 🎉');
   });
 
+  // O PEDIDO QUE SAIU DE GRAÇA (25/12/2026, ERR-1978): o prêmio da fidelidade cobriu tudo — no lugar da forma, "Nada a pagar".
+  it('ERR-1978: o desconto cobriu o pedido inteiro — "Nada a pagar" no pagamento; o total zero sem desconto segue com a forma', () => {
+    const deGraca = { ...PED, tipo: 'retirada', taxaEntrega: '0', trocoPara: null, desconto: '65.80', total: '0', formaPagamento: 'a_combinar' };
+    const r = resumoDoPedido(deGraca, { formaNome: 'Pix' });
+    expect(r.texto).toContain('💳 *Pagamento*\nNada a pagar neste pedido 🎉');
+    expect(r.texto).toContain('💰 *Total: R$ 0,00*');
+    expect(r.texto).not.toContain('a_combinar');
+    expect(r.texto).not.toContain('Pix');
+    expect(resumoDoPedido({ ...deGraca, desconto: '0' }, { formaNome: 'Dinheiro' }).texto).toContain('💳 *Pagamento*\nDinheiro');
+  });
+
   // UM AVISO SÓ NO ACEITE (regra do dono, 05/12/2026): o pedido do atendente aceito na hora é avisado por este resumo — o código
   // de entrega vem aqui (o Delivery não manda o "em produção" nem o código à parte). Não aceito, o código vai no aviso do aceite.
   it('aceito na hora, entrega: o código de entrega no fim do resumo (e o aviso que ele levou); não aceito ou retirada, sem código', () => {

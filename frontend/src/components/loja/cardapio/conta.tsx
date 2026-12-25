@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { buscarCep, localizacaoAtual } from '@/lib/geo';
 import { getClienteToken, limparCliente, setClienteToken } from '@/components/loja/tipos';
@@ -13,6 +13,8 @@ import { EscolhasDaEntrada, type Promocoes } from './escolhas-da-entrada';
 import { AlbumDaConta, type AlbumDoCliente } from './album-da-conta';
 import { MetaDaConta, type MetaDoCliente } from './meta-da-conta';
 import { dataCivil, rotuloDoCupom } from './cupom-na-tela';
+import { emPontos, faltamPontos, itemQuePontua, nomeDoPlano, premioNestePedido, regraDoPonto } from '@/lib/premio-do-plano';
+import { diaDoPrazo, EscolherProdutoDoPremio } from './premio-no-fechamento';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -749,14 +751,14 @@ function AbaBeneficios({ c, perfil }: { c: Cardapio; perfil: any }) {
     }
   }
   async function resgatar(id: string) {
-    try {
-      await api.cardapioFidelidadeResgatar(token, id, getClienteToken(token) || undefined);
-      c.avisar('Prêmio resgatado: o desconto entra no seu próximo pedido.');
-      carregarStatus();
-    } catch (e) {
-      c.avisar(e instanceof Error ? e.message : 'Não foi possível resgatar.');
-    }
+    if (await c.usarPremioGanho(id)) c.avisar('Prêmio pronto: ele entra no seu próximo pedido.');
+    carregarStatus();
   }
+  /** O que faz um pedido somar ponto neste plano, com os nomes do cardápio. */
+  const regraDoPlano = (planoId: string) => {
+    const plano = (data?.planos ?? []).find((p: any) => p.id === planoId);
+    return plano ? `${regraDoPonto(itemQuePontua(plano.pontua, c.menu?.categorias ?? [], c.produtos))}.` : '';
+  };
   async function usarCupom(codigo: string) {
     await c.aplicarCupom(codigo);
     c.avisar(`Cupom ${codigo} guardado para a sacola`);
@@ -878,50 +880,60 @@ function AbaBeneficios({ c, perfil }: { c: Cardapio; perfil: any }) {
         <div className="c-sec">
           <h3 className="c-h">Programa de fidelidade</h3>
           {!status?.ativo && <p className="c-sub">Seus pontos aparecem aqui depois do primeiro pedido.</p>}
-          {/* Prêmios disponíveis para resgate */}
+          {/* Prêmios ganhos e ainda não usados */}
           {disponiveis.map((r: any) => (
             <div key={r.id} className="c-card cup">
               <Ic n="gift" />
               <div>
-                <b>{r.plano}</b>
-                <small>
-                  {r.recompensa}
-                  {r.prazoEm ? ` · resgate até ${new Date(r.prazoEm).toLocaleDateString('pt-BR')}` : ''}
-                </small>
+                <b>Você ganhou {premioNestePedido(r.recompensa)}</b>
+                <small>{r.prazoEm ? `Vale até ${diaDoPrazo(r.prazoEm)}` : 'Sem prazo para usar'}</small>
               </div>
-              <button type="button" className="lk" onClick={() => resgatar(r.id)}>
-                Resgatar
+              <button type="button" className="lk" disabled={c.resgatando} onClick={() => void resgatar(r.id)}>
+                Usar
               </button>
             </div>
           ))}
-          {/* Prêmios resgatados aguardando uso (aplicam no próximo pedido) */}
+          {/* Prêmios prontos: entram sozinhos no próximo pedido (o de produto pede que ele escolha qual) */}
           {naCarteira.map((r: any) => (
-            <div key={r.id} className="c-cb">
-              <Ic n="check" s={16} />
-              <span>
-                <b>{r.plano}</b> · {r.recompensa}: entra no seu próximo pedido.
-              </span>
-            </div>
+            <Fragment key={r.id}>
+              <div className="c-cb">
+                <Ic n="check" s={16} />
+                <span>
+                  <b>Pronto para usar:</b> {premioNestePedido(r.recompensa)}. Entra no seu próximo pedido.
+                </span>
+              </div>
+              {r.premio && <EscolherProdutoDoPremio c={c} premio={r.premio} titulo="Toque para pôr o seu na sacola:" />}
+            </Fragment>
           ))}
           {/* Progresso dos planos */}
           {((status?.planos ?? []).length ? status.planos : data?.planos ?? []).map((p: any) => {
+            // Sem o saldo (quem não se identificou vê os planos da loja): a regra e o prêmio, sem "0/10".
+            const identificado = p.pontos != null;
             const saldo = Number(p.pontos) || 0;
             const meta = Number(p.pontosMeta) || 0;
             return (
               <div key={p.id} className="c-fid">
                 <div className="r">
                   <b>
-                    <Ic n="gift" s={14} /> {p.nome}
+                    <Ic n="gift" s={14} /> {nomeDoPlano(p.nome)}
                   </b>
-                  <span>
-                    {saldo}/{meta} pts
-                  </span>
+                  {identificado && (
+                    <span>
+                      {saldo}/{meta} pontos
+                    </span>
+                  )}
                 </div>
-                <div className="bar" aria-hidden="true">
-                  <i className="a" style={{ width: `${meta ? Math.min(100, (saldo / meta) * 100) : 0}%` }} />
-                </div>
+                {identificado && (
+                  <div className="bar" aria-hidden="true">
+                    <i className="a" style={{ width: `${meta ? Math.min(100, (saldo / meta) * 100) : 0}%` }} />
+                  </div>
+                )}
                 <span>
-                  {saldo >= meta && meta > 0 ? `Plano completo: ${p.recompensa}.` : `Faltam ${Math.max(0, meta - saldo)} pontos para ${p.recompensa}.`}
+                  {saldo >= meta && meta > 0
+                    ? `Plano completo: ${p.recompensa}.`
+                    : identificado
+                      ? `${faltamPontos(meta - saldo)} para você ganhar ${p.recompensa}. ${regraDoPlano(p.id)}`
+                      : `${regraDoPlano(p.id)} Com ${emPontos(meta)}, você ganha ${p.recompensa}.`}
                 </span>
               </div>
             );

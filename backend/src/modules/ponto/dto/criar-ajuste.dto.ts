@@ -34,7 +34,6 @@ export class CriarAjusteDto {
   @MinLength(3)
   justificativa!: string;
 
-  @IsOptional()
-  @IsString()
-  atestadoRef?: string;
+  // A foto do atestado saiu daqui (LD-9): mandada, a rota recusa com o motivo (`recusarFotoDoAtestado`). O afastamento de vários
+  // dias se anota em `POST ponto/afastamentos`, sem papel e sem motivo.
 }

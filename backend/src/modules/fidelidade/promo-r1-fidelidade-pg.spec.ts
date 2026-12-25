@@ -5,6 +5,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { FidelidadeService } from './fidelidade.service';
+import { contaDoPremio, type LinhaDoPremio } from './premio-do-plano';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -226,15 +227,17 @@ descrever('fidelidade — achados da auditoria de Promoções R1 (Postgres real)
   // PROMO-R1-39: 10% de R$ 10,05 dava R$ 1,00 e de R$ 10,15, R$ 1,01 (`toFixed` em ponto flutuante). Em centavos, um arredondamento
   // só, como os cupons (ERR-1374): R$ 1,01 e R$ 1,02.
   it('PROMO-R1-39: o desconto percentual do prêmio sai em centavos, com um arredondamento só', () => {
-    expect(FidelidadeService.descontoPremio('percentual_proximo', 10, [], [], 10.05)).toBe(1.01);
-    expect(FidelidadeService.descontoPremio('percentual_proximo', 10, [], [], 10.15)).toBe(1.02);
+    const conta = (recompensaTipo: string, recompensaValor: number, recompensaProdutos: string[], itens: LinhaDoPremio[], subtotal: number) =>
+      contaDoPremio({ recompensaTipo, recompensaValor, recompensaProdutos }, itens, subtotal).desconto;
+    expect(conta('percentual_proximo', 10, [], [], 10.05)).toBe(1.01);
+    expect(conta('percentual_proximo', 10, [], [], 10.15)).toBe(1.02);
     const itens = [
       { produtoId: 'a', precoUnitario: 10.05, quantidade: 1 },
       { produtoId: 'b', precoUnitario: 3.35, quantidade: 3 },
     ];
-    expect(FidelidadeService.descontoPremio('percentual_produtos', 10, ['a'], itens, 20.1)).toBe(1.01);
-    expect(FidelidadeService.descontoPremio('percentual_produtos', 50, ['b'], itens, 20.1)).toBe(5.03); // 10,05 × 50% = 5,025 → 5,03
-    expect(FidelidadeService.descontoPremio('valor_fixo', 5, [], [], 3.3)).toBe(3.3);
-    expect(FidelidadeService.descontoPremio('valor_fixo', 5, [], [], 30)).toBe(5);
+    expect(conta('percentual_produtos', 10, ['a'], itens, 20.1)).toBe(1.01);
+    expect(conta('percentual_produtos', 50, ['b'], itens, 20.1)).toBe(5.03); // 10,05 × 50% = 5,025 → 5,03
+    expect(conta('valor_fixo', 5, [], [], 3.3)).toBe(3.3);
+    expect(conta('valor_fixo', 5, [], [], 30)).toBe(5);
   });
 });

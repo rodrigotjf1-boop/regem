@@ -439,6 +439,8 @@ export default async function roteiroPontoOficial({ nav, base, ok, foto, largura
         S.situacao = situacao('desligado');
         return responder(route, { estado: 'desligado' });
       }
+      // O cartão "Afastamentos", no alto de Pessoas (mig 617): ninguém fora.
+      if (p === '/ponto/afastamentos') return responder(route, { de: somarDias(HOJE, -60), ate: null, quantos: 0, itens: [] });
       return responder(route, metodo === 'GET' ? [] : {});
     });
     await page.goto(base + caminho);

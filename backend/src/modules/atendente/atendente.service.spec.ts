@@ -545,6 +545,25 @@ describe('o link na resposta (A9 e A10 da 9ª rodada, 03/12/2026)', () => {
     expect(m.respondidos[0].opcoes ?? []).toEqual([]);
   });
 
+  it('C18 da rodada de 25/12 (ERR-1984): com o pedido consultado, "pelo link você vê a situação" leva o de acompanhar — nunca o do cardápio', async () => {
+    const ACOMPANHAR = 'https://app.dmsregem.com/r/tok-56';
+    const dados = (nome: string) => (nome === 'pedidos_do_cliente' ? [{ numero: 56, status: 'despachado', acompanhar: { linkAcompanhar: ACOMPANHAR } }] : comLink(nome));
+    const ia = 'Sim, o seu pedido nº 56 já saiu e está com o entregador.\n\nEnquanto isso, pelo link você vê a situação do pedido.';
+    const m = montar([usar('pedidos_do_cliente'), texto(ia)], { dados });
+    await m.servico.responder({ ...msg, texto: 'quanto tempo mais ou menos?' });
+    expect(m.executadas).toEqual(['pedidos_do_cliente']); // o link do cardápio nem é buscado
+    expect(m.respondidos[0].texto).toBe(`${ia}\n${ACOMPANHAR}`);
+    // A loja consultada na mesma resposta (o horário) traz o link do cardápio: ele não entra na resposta sobre o pedido.
+    const comALoja = montar([usar('consultar_loja'), usar('pedidos_do_cliente'), texto('Já saiu! É só abrir o link 👇')], { dados });
+    await comALoja.servico.responder({ ...msg, texto: 'cadê meu lanche?' });
+    expect(comALoja.respondidos[0].texto).toBe(`Já saiu! É só abrir o link 👇\n${ACOMPANHAR}`);
+    // O de acompanhar que já foi nesta conversa não se repete, e o do cardápio não entra no lugar.
+    const memoria = [{ pergunta: 'cadê meu lanche?', resposta: `Já está com o entregador.\n${ACOMPANHAR}`, consultas: ['pedidos_do_cliente'], hora: '12:50', em: new Date(Date.now() - 60_000) }];
+    const deNovo = montar([usar('pedidos_do_cliente'), texto(ia)], { dados, memoria });
+    await deNovo.servico.responder({ ...msg, texto: 'quanto tempo mais ou menos?' });
+    expect(deNovo.respondidos[0].texto).toBe(ia);
+  });
+
   // O pedido pelo número que o cliente disse (22/12/2026): o link de acompanhar é só o do pedido achado NESTE telefone — nunca
   // o de outro pedido deste telefone numa resposta sobre o pedido de outro telefone.
   it('com o número do pedido: o link é o do achado neste telefone; o achado de outro telefone não leva link nenhum', async () => {

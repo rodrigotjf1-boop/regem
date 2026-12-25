@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { texto2 } from '@/components/ui/lista';
 import { toast } from '@/lib/toast';
+import { apiLeitor } from '@/lib/api-leitor';
 import { apiVencimentos, type CamposDoPapel, type OpcoesDeVencimentos, type PapelDetalhe, type PapelLido } from '@/lib/api-vencimentos';
 import { ACEITA_O_ARQUIVO, dataCheia, mensagemDoErro, tamanhoDoArquivo, ultimoDiaSeguro } from './partes';
 import { RegraEmDuasLinhas } from './regra-da-cidade';
@@ -21,10 +22,24 @@ import { RegraEmDuasLinhas } from './regra-da-cidade';
 // loja muda a dela, VD-5). A regra da cidade (fase V3) mostra o prazo e a norma e sugere a folga: ela acompanha a loja e o
 // tipo só enquanto a pessoa não mexeu no campo, e nunca toca no papel já guardado. O papel de saúde (exame, atestado) só
 // guarda a pessoa e a data — o arquivo nunca entra (VD-9): lido como saúde, a foto sai da gaveta na hora. Na edição vai só
-// o que mudou (o ausente mantém, V16).
+// o que mudou (o ausente mantém, V16). Com o leitor de documentos ligado, a foto e a leitura são dele (`leitor/`), e esta gaveta
+// recebe o papel já lido que não tem campos próprios, ou o que vai ser guardado sem ler (`chegou`).
 
 /** O que já chega escolhido (a loja do filtro; a loja e o tipo de um "Faltando"). */
 export type Preenchido = { unidadeId?: string; tipo?: string };
+
+/** O papel que vem do leitor de documentos: a loja, o arquivo e o que já foi lido entram direto nos campos. */
+export type Chegou = {
+  titulo: string;
+  unidadeId: string;
+  tipo?: string;
+  arquivo: File | null;
+  lido?: Extract<PapelLido, { situacao: 'lido' }>;
+  /** Uma linha acima dos campos. */
+  faixa?: string;
+  /** O arquivo é o da caixa do presidente: já está no servidor, e a loja é a de quem mandou. */
+  mandado?: { id: string; arquivo: string };
+};
 
 const LIMITE = 10 * 1024 * 1024;
 const SO_FOTO = 'image/jpeg,image/png,image/webp';
@@ -49,10 +64,19 @@ function frase(t: string): string {
   return s ? `${s.charAt(0).toUpperCase()}${s.slice(1)}.` : '';
 }
 
+/** A linha acima dos campos do papel que veio do leitor: a que ele disse ou o motivo da data que não saiu na leitura. */
+function faixaDoQueChegou(c: Chegou | undefined): Faixa | null {
+  if (c?.faixa) return { texto: c.faixa };
+  const { lido } = c ?? {};
+  return lido && !lido.venceEm && lido.motivo ? { texto: `${frase(lido.motivo)} Digite a data, se o papel tiver uma.` } : null;
+}
+
 export function GavetaGuardar({
   opcoes,
   editar,
   preenchido,
+  chegou,
+  aoVoltarAoLeitor,
   aoFechar,
   aoGuardar,
   aoVerNaLista,
@@ -60,18 +84,22 @@ export function GavetaGuardar({
   opcoes: OpcoesDeVencimentos;
   editar?: PapelDetalhe;
   preenchido?: Preenchido;
+  chegou?: Chegou;
+  /** Com o papel que veio do leitor: "Voltar" às fotos dele, ou outro papel do começo. */
+  aoVoltarAoLeitor?: (outroPapel: boolean) => void;
   aoFechar: () => void;
   aoGuardar: () => void;
   aoVerNaLista: (id: string) => void;
 }) {
   const presidente = opcoes.nivel === 'presidente';
-  const lojaInicial = editar?.unidadeId ?? preenchido?.unidadeId ?? (opcoes.lojas.length === 1 ? opcoes.lojas[0].id : '');
+  const lojaInicial = editar?.unidadeId ?? chegou?.unidadeId ?? preenchido?.unidadeId ?? (opcoes.lojas.length === 1 ? opcoes.lojas[0].id : '');
   const [unidadeId, setUnidadeId] = useState(lojaInicial);
-  const [tipo, setTipo] = useState(editar?.tipo ?? preenchido?.tipo ?? '');
+  const tipoQueChegou = opcoes.tipos.find((t) => t.tipo === (chegou?.tipo ?? chegou?.lido?.tipo));
+  const [tipo, setTipo] = useState(editar?.tipo ?? tipoQueChegou?.tipo ?? preenchido?.tipo ?? '');
   const [nome, setNome] = useState(editar && editar.categoria !== 'saude' ? editar.nome : '');
-  const [numero, setNumero] = useState(editar?.numero ?? '');
-  const [orgao, setOrgao] = useState(editar?.orgao ?? '');
-  const [venceEm, setVenceEm] = useState(editar?.venceEm ?? '');
+  const [numero, setNumero] = useState(editar?.numero ?? chegou?.lido?.numero ?? '');
+  const [orgao, setOrgao] = useState(editar?.orgao ?? chegou?.lido?.orgao ?? '');
+  const [venceEm, setVenceEm] = useState(editar?.venceEm ?? chegou?.lido?.venceEm ?? '');
   const tipoEscolhido = opcoes.tipos.find((t) => t.tipo === tipo) ?? null;
   /** A regra da cidade daquela loja para aquele papel (na edição, a que veio com o papel) e a folga que a DMS sugere. */
   const regraDe = (lojaId: string, t: string) => (editar ? (editar.regra ?? null) : (opcoes.lojas.find((l) => l.id === lojaId)?.regras?.[t] ?? null));
@@ -80,17 +108,19 @@ export function GavetaGuardar({
   const [folga, setFolga] = useState(editar ? String(editar.folgaDias) : String(folgaSugerida(lojaInicial, tipo) ?? ''));
   const [mexeuNaFolga, setMexeuNaFolga] = useState(!!editar);
   const [quemCuidaId, setQuemCuidaId] = useState(editar?.quemCuidaId ?? '');
-  const [quemAbre, setQuemAbre] = useState<'loja' | 'presidente'>(editar?.quemAbre ?? 'loja');
+  const [quemAbre, setQuemAbre] = useState<'loja' | 'presidente'>(editar?.quemAbre ?? (tipoQueChegou?.soPresidente ? 'presidente' : 'loja'));
   const [colaboradorId, setColaboradorId] = useState(editar?.colaboradorId ?? '');
   const [observacao, setObservacao] = useState(editar?.observacao ?? '');
-  const [arquivo, setArquivo] = useState<File | null>(null);
+  const [arquivo, setArquivo] = useState<File | null>(chegou?.arquivo ?? null);
   const [enviando, setEnviando] = useState(false);
   const [feito, setFeito] = useState<Feito | null>(null);
-  const [passo, setPasso] = useState<Passo>(editar ? 'campos' : 'foto');
+  const [passo, setPasso] = useState<Passo>(editar || chegou ? 'campos' : 'foto');
   const [parou, setParou] = useState<Parou | null>(null);
-  const [faixa, setFaixa] = useState<Faixa | null>(null);
+  const [faixa, setFaixa] = useState<Faixa | null>(() => faixaDoQueChegou(chegou));
   /** O que a leitura viu da data (a dica "Li … Confira com ele na mão"). */
-  const [lido, setLido] = useState<{ dataEscrita: string; ondeLeu: string | null } | null>(null);
+  const [lido, setLido] = useState<{ dataEscrita: string; ondeLeu: string | null } | null>(
+    chegou?.lido?.venceEm && chegou.lido.dataEscrita ? { dataEscrita: chegou.lido.dataEscrita, ondeLeu: chegou.lido.ondeLeu } : null,
+  );
   const [saudeDaFoto, setSaudeDaFoto] = useState(false);
   /** Só a leitura mais nova vale (V64); fechar a gaveta descarta a que estava em curso. */
   const vez = useRef(0);
@@ -126,6 +156,9 @@ export function GavetaGuardar({
   const folgaRuim = folga.trim() !== '' && (folgaN === null || folgaN > 365);
   const seguro = venceEm && folgaN !== null && !folgaRuim ? ultimoDiaSeguro(venceEm, folgaN) : null;
   const grande = !!arquivo && arquivo.size > LIMITE;
+  /** O papel da caixa do presidente: a loja e o arquivo já estão no servidor. */
+  const daCaixa = chegou?.mandado ?? null;
+  const titulo = chegou?.titulo ?? 'Guardar um papel';
   const lojaNome = opcoes.lojas.find((l) => l.id === unidadeId)?.nome ?? editar?.loja ?? '';
 
   const regra = regraDe(unidadeId, tipo);
@@ -222,7 +255,7 @@ export function GavetaGuardar({
     if (grande) return 'O arquivo passa de 10 MB.';
     if (saude && !colaboradorId) return 'Escolha de quem é o papel de saúde.';
     if (saude && !venceEm) return 'Escolha a data em que o papel de saúde vence.';
-    if (!editar && !saude && !venceEm && !arquivo) return 'Anote a data do papel ou escolha a foto.';
+    if (!editar && !saude && !venceEm && !arquivo && !daCaixa) return 'Anote a data do papel ou escolha a foto.';
     return null;
   })();
 
@@ -264,6 +297,11 @@ export function GavetaGuardar({
         toast.success(r.mudou.length ? 'Papel salvo.' : 'Nada mudou.');
         aoGuardar();
         aoVerNaLista(editar.id);
+      } else if (daCaixa) {
+        const { unidadeId: _daCaixa, ...resto } = campos();
+        const r = await apiLeitor.guardar({ ...resto, mandadoId: daCaixa.id }, null);
+        aoGuardar();
+        setFeito({ id: r.id, nome: r.nome ?? tipoEscolhido?.nome ?? 'Papel', venceEm: r.venceEm, avisoEm: r.avisoEm ?? null });
       } else {
         const r = await apiVencimentos.guardar(campos(), arq);
         aoGuardar();
@@ -277,6 +315,7 @@ export function GavetaGuardar({
   };
 
   const recomecar = () => {
+    if (aoVoltarAoLeitor) return aoVoltarAoLeitor(true);
     vez.current += 1;
     setFeito(null);
     setTipo('');
@@ -300,6 +339,7 @@ export function GavetaGuardar({
 
   /** Voltar à foto: a loja e o que já foi digitado ficam; uma foto nova preenche por cima. */
   const voltarAFoto = () => {
+    if (aoVoltarAoLeitor) return aoVoltarAoLeitor(false);
     vez.current += 1;
     setArquivo(null);
     setParou(null);
@@ -311,12 +351,12 @@ export function GavetaGuardar({
   if (feito) {
     return (
       <Gaveta
-        titulo="Guardar um papel"
+        titulo={titulo}
         aoFechar={aoFechar}
         rodape={
           <>
-            <Button type="button" variant="outline" onClick={recomecar}>
-              Guardar outro
+            <Button type="button" variant="outline" onClick={daCaixa ? aoFechar : recomecar}>
+              {daCaixa ? 'Fechar' : 'Guardar outro'}
             </Button>
             <Button type="button" onClick={() => aoVerNaLista(feito.id)}>
               Ver o papel
@@ -470,14 +510,14 @@ export function GavetaGuardar({
 
   return (
     <Gaveta
-      titulo={editar ? `Editar: ${editar.nome}` : 'Guardar um papel'}
+      titulo={editar ? `Editar: ${editar.nome}` : titulo}
       aoFechar={aoFechar}
       media
       rodape={
         <>
           <span className={`mr-auto self-center text-sm ${texto2}`}>{falta ?? 'Nada é guardado antes de você salvar.'}</span>
           <Button type="button" variant="outline" onClick={editar ? aoFechar : voltarAFoto}>
-            {editar ? 'Cancelar' : 'Voltar'}
+            {editar ? 'Cancelar' : daCaixa ? 'Deixar na caixa' : 'Voltar'}
           </Button>
           <Button type="button" disabled={!!falta || enviando} onClick={salvar}>
             {enviando ? 'Guardando…' : saude && !editar ? 'Guardar só a data' : editar ? 'Salvar' : 'Guardar'}
@@ -499,7 +539,7 @@ export function GavetaGuardar({
             </p>
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {opcoes.lojas.length > 1 && (
+              {opcoes.lojas.length > 1 && !daCaixa && (
                 <div className="space-y-1">
                   <Label htmlFor={ids.loja}>Loja</Label>
                   <Select id={ids.loja} value={unidadeId} onChange={(e) => escolherLoja(e.target.value)}>
@@ -516,17 +556,19 @@ export function GavetaGuardar({
                 <Label htmlFor={ids.tipo}>Que papel é</Label>
                 <Select id={ids.tipo} value={tipo} onChange={(e) => escolherTipo(e.target.value)}>
                   <option value="">Escolha o papel</option>
-                  {opcoes.categorias.map((c) => (
-                    <optgroup key={c.id} label={c.nome}>
-                      {opcoes.tipos
-                        .filter((t) => t.categoria === c.id)
-                        .map((t) => (
-                          <option key={t.tipo} value={t.tipo}>
-                            {t.nome}
-                          </option>
-                        ))}
-                    </optgroup>
-                  ))}
+                  {opcoes.categorias
+                    .filter((c) => !daCaixa || c.id !== 'saude')
+                    .map((c) => (
+                      <optgroup key={c.id} label={c.nome}>
+                        {opcoes.tipos
+                          .filter((t) => t.categoria === c.id)
+                          .map((t) => (
+                            <option key={t.tipo} value={t.tipo}>
+                              {t.nome}
+                            </option>
+                          ))}
+                      </optgroup>
+                    ))}
                 </Select>
               </div>
             </div>
@@ -563,16 +605,22 @@ export function GavetaGuardar({
             <>
               <section className="space-y-2">
                 <h3 className="font-display text-base font-bold">A foto ou o PDF</h3>
-                <Label htmlFor={ids.arquivo}>{editar?.arquivo || arquivo ? 'Trocar o arquivo (opcional)' : 'O papel (opcional)'}</Label>
-                <Input id={ids.arquivo} type="file" accept={ACEITA_O_ARQUIVO} onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} />
+                {!daCaixa && (
+                  <>
+                    <Label htmlFor={ids.arquivo}>{editar?.arquivo || arquivo ? 'Trocar o arquivo (opcional)' : 'O papel (opcional)'}</Label>
+                    <Input id={ids.arquivo} type="file" accept={ACEITA_O_ARQUIVO} onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} />
+                  </>
+                )}
                 <p className={`text-xs break-words ${grande ? 'font-bold text-foreground' : texto2}`} role={grande ? 'alert' : undefined}>
-                  {grande
-                    ? GRANDE_DEMAIS
-                    : arquivo
-                      ? `${arquivo.name} · ${tamanhoDoArquivo(arquivo.size)}${editar ? '' : ' · vai junto ao guardar'}`
-                      : editar?.arquivo
-                        ? `Guardado: ${editar.arquivo.nome}. Sem arquivo novo, ele continua.`
-                        : 'Foto (JPG, PNG, WebP) ou PDF, até 10 MB. Não tem o papel aqui? Anote só a data e guarde a foto depois.'}
+                  {daCaixa
+                    ? `O arquivo é o que a gerência mandou: ${daCaixa.arquivo}.`
+                    : grande
+                      ? GRANDE_DEMAIS
+                      : arquivo
+                        ? `${arquivo.name} · ${tamanhoDoArquivo(arquivo.size)}${editar ? '' : ' · vai junto ao guardar'}`
+                        : editar?.arquivo
+                          ? `Guardado: ${editar.arquivo.nome}. Sem arquivo novo, ele continua.`
+                          : 'Foto (JPG, PNG, WebP) ou PDF, até 10 MB. Não tem o papel aqui? Anote só a data e guarde a foto depois.'}
                 </p>
               </section>
 

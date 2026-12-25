@@ -17,6 +17,7 @@ import { distanciaKm, taxaPorRaio, geocodificar } from '@/lib/geo';
 import { cnpjComLetras } from '@/lib/br';
 import { areaDoPonto, type AreaNoMapa } from '@/lib/area-entrega';
 import { secoesDoCardapio } from '@/lib/secoes-do-cardapio';
+import { linhasDoPremio, pontoDoPedido, situacaoDoPremio } from '@/lib/premio-do-plano';
 import { capturarOrigem, desfazerRecusa, origemParaPedido, origemRecusada, recusarOrigem } from '@/components/loja/origem-clique';
 import type { OrigemClique } from '@/components/loja/origem-clique-regras';
 import {
@@ -807,16 +808,61 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     if (!bairroSel) return { taxa: 0, pendente: true }; // sem bairro ainda
     return { taxa: Number(bairroSel.taxa ?? 0), pendente: false };
   }, [entregaSel, foraDaArea, entregaPeloBairro, areaMapa, areaDaEntrega, gratisAcima, areaRaio, km, loja, bairroSel]);
+
+  // O PRÊMIO DA FIDELIDADE (ERR-1977): o que o cliente já resgatou entra sozinho no pedido. Quanto ele tira, de qual item da sacola e o
+  // que falta para ele entrar saem de `lib/premio-do-plano.ts`, as mesmas contas do servidor. Vem antes da taxa e do cupom porque a loja
+  // pode não somar os dois. Mesa e orçamento não usam prêmio.
+  const [premios, setPremios] = useState<any[]>([]);
+  // `null` = o cliente não mexeu (entra o primeiro); '' = ele desmarcou, ou o servidor disse que o prêmio não vale mais.
+  const [premioSel, setPremioSel] = useState<string | null>(null);
+  const [versaoDaFidelidade, setVersaoDaFidelidade] = useState(0);
+  /** Relê os prêmios, os pontos e o cashback (o cliente resgatou um prêmio, ou o servidor recusou o total da tela). */
+  const relerFidelidade = useCallback(() => setVersaoDaFidelidade((n) => n + 1), []);
+  const semPremio = mesaDireta || isIndustria;
+  useEffect(() => {
+    if (!checkoutAberto || !menu || semPremio) return;
+    const ct = getClienteToken(token);
+    if (!ct) {
+      setPremios([]);
+      return;
+    }
+    let vale = true; // só a resposta da leitura mais nova entra (V64)
+    api
+      .cardapioFidelidadePremios(token, ct)
+      .then((l: any) => {
+        if (!vale) return;
+        const lidos: any[] = Array.isArray(l) ? l : [];
+        setPremios(lidos);
+        setPremioSel((s) => (s === '' || lidos.some((p) => p.id === s) ? s : (lidos[0]?.id ?? null)));
+      })
+      .catch(() => undefined); // a falha de passagem guarda a última lista: o servidor confere o prêmio no envio
+    return () => {
+      vale = false;
+    };
+  }, [checkoutAberto, menu, token, ident, semPremio, versaoDaFidelidade]);
+  const premio = semPremio ? null : (premios.find((p) => p.id === premioSel) ?? null);
+  const premioNaSacola = useMemo(
+    () => (premio ? situacaoDoPremio(premio, linhasDoPremio(cart), total, entregaSel ? (loja?.pedidoMinimo ?? null) : null) : null),
+    [premio, cart, total, entregaSel, loja],
+  );
+  const premioDesc = premioNaSacola?.desconto ?? 0;
+  /** O item da sacola que sai por conta da loja (só no prêmio que dá um produto). */
+  const premioItem = premioNaSacola?.linha != null ? (cart[premioNaSacola.linha] ?? null) : null;
+  // A loja que não soma cupom com prêmio: com o prêmio no pedido, o cupom espera (o servidor tira o desconto dele do mesmo jeito).
+  const cupomNaoSoma = premioDesc > 0 && loja?.cupomNaoSomaComPremio === true;
+  const cupomParado = cupomNaoSoma && !!cupomOk?.valido;
+
   const freteInfo = useMemo(() => {
     // Fora da área e sem localização no mapa: o pedido não sai — nem com o cupom de frete grátis.
     if (!entregaSel || foraDaArea || (areaMapa && !areaDaEntrega && !entregaPeloBairro)) return freteSemCupom;
+    if (cupomParado) return freteSemCupom;
     if (cupomOk?.valido && cupomOk.freteGratis) return { taxa: 0, pendente: false }; // cupom de frete grátis
     return freteSemCupom;
-  }, [entregaSel, foraDaArea, areaMapa, areaDaEntrega, entregaPeloBairro, cupomOk, freteSemCupom]);
+  }, [entregaSel, foraDaArea, areaMapa, areaDaEntrega, entregaPeloBairro, cupomOk, cupomParado, freteSemCupom]);
   const taxa = freteInfo.taxa;
   /** Entrega sem bairro (ou sem localização, no modo raio): o frete ainda não se conhece. */
   const taxaPendente = freteInfo.pendente;
-  const desc = cupomOk?.valido ? cupomOk.desconto : 0;
+  const desc = cupomOk?.valido && !cupomParado ? cupomOk.desconto : 0;
 
   // O CUPOM GUARDADO (PROMO-R1-41): o código que o cliente PEDIU — o "Aplicar", a sugestão, o banner, o link, o "Usar" de
   // Benefícios, o jogo dos eventos — fica guardado até ele tirar ou digitar outro no campo. Abaixo do mínimo (o do banner com
@@ -909,48 +955,21 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
       return;
     }
     api.cardapioCashback(token, getClienteToken(token) || undefined).then((c: any) => setCashbackSaldo(Number(c?.valor) || 0)).catch(() => setCashbackSaldo(0));
-  }, [checkoutAberto, menu, token, chk.telefone]);
-
-  // Prêmios de fidelidade resgatados (abate automático no pedido).
-  const [premios, setPremios] = useState<any[]>([]);
-  const [premioSel, setPremioSel] = useState('');
-  useEffect(() => {
-    if (!checkoutAberto || !menu) return;
-    const tel = soNumeros(chk.telefone);
-    if (tel.length < 10) {
-      setPremios([]);
-      return;
-    }
-    api
-      .cardapioFidelidadePremios(token, getClienteToken(token) || undefined)
-      .then((l: any) => {
-        const arr = Array.isArray(l) ? l : [];
-        setPremios(arr);
-        setPremioSel((c) => c || arr[0]?.id || ''); // auto-aplica o 1º
-      })
-      .catch(() => setPremios([]));
-  }, [checkoutAberto, menu, token, chk.telefone]);
-  const premioDesc = useMemo(() => {
-    const p = premios.find((x) => x.id === premioSel);
-    if (!p) return 0;
-    const v = Number(p.recompensaValor) || 0;
-    if (p.recompensaTipo === 'valor_fixo') return Math.min(total, v);
-    if (p.recompensaTipo === 'percentual_produtos') {
-      const selecao = new Set(p.recompensaProdutos ?? []);
-      const base = cart.filter((i) => selecao.has(i.produtoId)).reduce((a, i) => a + i.preco * i.qtd, 0);
-      return Number(((base * v) / 100).toFixed(2));
-    }
-    return Number(((total * v) / 100).toFixed(2));
-  }, [premios, premioSel, total, cart]);
+  }, [checkoutAberto, menu, token, chk.telefone, versaoDaFidelidade]);
   // Preview do saldo de cashback aplicado (uso máximo sobre o que restou).
   const cashbackDesc = useMemo(() => {
     if (!usarCashback || cashbackSaldo <= 0) return 0;
     const restante = Math.max(0, total - desc - premioDesc);
     return Number(Math.min(cashbackSaldo, restante).toFixed(2));
   }, [usarCashback, cashbackSaldo, total, desc, premioDesc]);
-  const totalFinal = Math.max(0, total - desc - premioDesc - cashbackDesc + taxa);
-  const premioNome = premios.find((x) => x.id === premioSel)?.plano;
-  const pontosPrevistos = loja?.fidelidadeAtiva && !isIndustria ? Math.round(totalFinal) : null;
+  // Os descontos param no valor dos itens: a taxa de entrega é cobrada sempre (a mesma conta do servidor).
+  const totalFinal = Math.max(0, total - desc - premioDesc - cashbackDesc) + taxa;
+  // NADA A PAGAR (ERR-1978): o prêmio cobriu o pedido, e a tela não pede a forma de pagamento. Se o servidor disser que esta conta não
+  // fecha em zero (409 `TOTAL_MUDOU`), a forma volta a ser pedida para ela.
+  const chaveDoTotal = [total, desc, premioSel, cashbackDesc, taxa].join('|');
+  const [contaRecusada, setContaRecusada] = useState('');
+  const nadaAPagar =
+    !isIndustria && !mesaDireta && !taxaPendente && total > 0 && Math.round(totalFinal * 100) === 0 && contaRecusada !== chaveDoTotal;
 
   // Benefícios para a vitrine e o bloco "Seus benefícios": cupons públicos e planos da loja (uma
   // vez por carga) e, para quem está identificado, o progresso no plano de fidelidade.
@@ -968,10 +987,48 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
       setCashbackInfo(null);
       return;
     }
-    if (loja?.fidelidadeAtiva) api.cardapioPontos(token, ct).then(setFidStatus).catch(() => setFidStatus(null));
-    api.cardapioCashback(token, ct).then(setCashbackInfo).catch(() => setCashbackInfo(null));
+    let vale = true; // só a resposta da leitura mais nova entra (V64)
+    if (loja?.fidelidadeAtiva) api.cardapioPontos(token, ct).then((s: any) => vale && setFidStatus(s)).catch(() => vale && setFidStatus(null));
+    api.cardapioCashback(token, ct).then((s: any) => vale && setCashbackInfo(s)).catch(() => vale && setCashbackInfo(null));
+    return () => {
+      vale = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [menu, token, ident, ped?.pedidoId]);
+  }, [menu, token, ident, ped?.pedidoId, versaoDaFidelidade]);
+
+  // O PONTO DESTE PEDIDO (ERR-1979): cada pedido que conta soma UM ponto, seja qual for o valor — a tela prometia pontos pelo total ("35
+  // pontos a caminho"). A régua é a do servidor: os itens do plano (pela categoria principal do produto) e o intervalo entre dois pontos.
+  const semFidelidade = semPremio || !loja?.fidelidadeAtiva;
+  const ponto = useMemo(() => {
+    if (semFidelidade) return null;
+    const categoriaDe = new Map<string, string | null>(produtos.map((p: any) => [p.id, p.categoriaPrincipalId ?? p.categoriaId ?? null]));
+    const itens = cart.map((i) => ({ produtoId: i.produtoId, categoriaId: categoriaDe.get(i.produtoId) ?? null }));
+    return pontoDoPedido(promosLoja?.planos ?? [], fidStatus, itens, new Date());
+  }, [semFidelidade, produtos, cart, promosLoja, fidStatus]);
+  /** Os prêmios que o cliente ganhou e ainda não usou: o que vence antes vem primeiro. */
+  const premiosGanhos: any[] = useMemo(() => {
+    if (semFidelidade) return [];
+    const ganhos: any[] = (fidStatus?.resgates ?? []).filter((r: any) => r.status === 'disponivel' && r.premio);
+    return ganhos.sort((a, b) => String(a.prazoEm ?? '9').localeCompare(String(b.prazoEm ?? '9'))); // sem prazo: no fim
+  }, [semFidelidade, fidStatus]);
+  const [resgatando, setResgatando] = useState(false);
+  /** Resgata o prêmio que o cliente ganhou e já o deixa escolhido para o pedido. `false` = não deu (o motivo já foi dito). */
+  async function usarPremioGanho(id: string): Promise<boolean> {
+    const ct = getClienteToken(token);
+    if (!ct || resgatando) return false;
+    setResgatando(true);
+    try {
+      await api.cardapioFidelidadeResgatar(token, id, ct);
+      setPremioSel(id);
+      return true;
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'Não deu para usar o prêmio agora. Tente de novo.');
+      return false;
+    } finally {
+      setResgatando(false);
+      relerFidelidade();
+    }
+  }
 
   // ───────────────────────── endereços salvos ─────────────────────────
   // Usar um endereço salvo: preenche o checkout de entrega.
@@ -1051,6 +1108,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     tipoDisponivel,
     pagamentos: pagamentosDoPedido,
     formasCartao: loja?.formasCartao ?? [],
+    nadaAPagar,
   };
   // Pedido expresso (Regem Fluxo): cliente reconhecido, com o último pedido, e nada faltando.
   const ultimoDoPerfil = (perfil?.historico ?? [])[0] ?? null;
@@ -1145,8 +1203,9 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
       // O cupom guardado (PROMO-R1-41): conferido de novo quando a última conferência não é a do pedido de agora (ainda em voo,
       // ou de antes da última mudança). Efeito diferente do que a tela mostrava (entrou, saiu, mudou) = não envia: o cliente
       // confere o total e toca de novo. Sem resposta, vai se a tela o mostrava valendo (o fechamento confere de novo).
-      let cupomEnvio: string | undefined = cupomOk?.valido ? codigoDoCupom(chk.cupom) : undefined;
-      if (guardadoNoCampo(cupomGuardado, chk.cupom)) {
+      // O que não soma com o prêmio deste pedido não vai: a tela já diz que ele espera (`cupomNaoSoma`).
+      let cupomEnvio: string | undefined = cupomOk?.valido && !cupomNaoSoma ? codigoDoCupom(chk.cupom) : undefined;
+      if (!cupomNaoSoma && guardadoNoCampo(cupomGuardado, chk.cupom)) {
         const conferido = conferirNoEnvio(cupomOk, chaveDoCupom) ? await conferirCupom(cupomGuardado) : cupomOk;
         const noEnvio = cupomNoEnvio(cupomGuardado, cupomOk, conferido);
         if (noEnvio.aviso) {
@@ -1172,11 +1231,14 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
         lat: entrega && chk.lat && !entregaPeloBairro ? Number(chk.lat) : undefined,
         lng: entrega && chk.lng && !entregaPeloBairro ? Number(chk.lng) : undefined,
         bairro: entrega && precisaPonto && String(chk.bairroDito ?? '').trim() ? String(chk.bairroDito).trim().slice(0, 80) : undefined,
-        formaPagamento: chk.forma || undefined,
-        bandeira: chk.forma === 'cartao' ? chk.bandeira || undefined : undefined,
-        trocoPara: chk.forma === 'entrega' && chk.troco ? Number(String(chk.troco).replace(',', '.')) : undefined,
+        formaPagamento: nadaAPagar ? undefined : chk.forma || undefined,
+        bandeira: !nadaAPagar && chk.forma === 'cartao' ? chk.bandeira || undefined : undefined,
+        trocoPara: !nadaAPagar && chk.forma === 'entrega' && chk.troco ? Number(String(chk.troco).replace(',', '.')) : undefined,
         cupom: cupomEnvio,
-        resgateId: premioDesc > 0 ? premioSel || undefined : undefined,
+        resgateId: premioDesc > 0 ? premio?.id : undefined,
+        // O que a tela mostrou: o prêmio que caiu nesse meio-tempo, ou a conta que não fecha em zero, volta como 409 antes de gravar.
+        premioMostrado: premioDesc > 0 ? premioDesc : undefined,
+        nadaAPagar: nadaAPagar || undefined,
         usarCashback,
         agendamento: agendar && chk.agendamento ? chk.agendamento : undefined,
         // Pedido agendado (mig 455): a janela escolhida vai como "agendado" (o servidor confere a janela de novo).
@@ -1239,13 +1301,17 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
         bairroId: chk.bairroId,
       });
       // O que a tela de confirmação precisa e o servidor não devolve (não se mistura ao status).
-      const resumo = { tipo: isServico ? 'retirada' : chk.tipo, pontosPrevistos, tempoMin: entrega ? loja?.tempoEntregaMin : loja?.tempoRetiradaMin, enviadoEm: Date.now(), totalPrevisto: totalFinal };
+      const resumo = { tipo: isServico ? 'retirada' : chk.tipo, tempoMin: entrega ? loja?.tempoEntregaMin : loja?.tempoRetiradaMin, enviadoEm: Date.now(), totalPrevisto: totalFinal };
       setCart([]);
       // A observação e o cupom eram DESTE pedido — o próximo começa sem eles (o cupom guardado não volta sozinho no outro).
       setChk((s: any) => ({ ...s, observacao: '', cupom: '' }));
       setCupomGuardado('');
       setCupomOk(null);
       conferenciaDoCupom.current++;
+      // O prêmio usado neste pedido não fica para o próximo: a lista é relida quando a sacola abrir de novo.
+      setPremios([]);
+      setPremioSel(null);
+      setContaRecusada('');
       setClientRef(''); // pedido concluído: próximo carrinho recebe um novo ref
       setPilha([]);
       setExpressoOff(false);
@@ -1257,7 +1323,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
           displayId: r.displayId,
           status: 'novo',
           statusPagamento: pixResp?.statusPagamento ?? (r.pagamentoOnline ? 'aguardando' : null),
-          pontos: r.pontos,
+          fidelidade: r.fidelidade ?? null,
           orcamento: r.orcamento,
           agendamento: r.agendamento,
           total: r.total,
@@ -1270,9 +1336,19 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
         });
     } catch (e) {
       // PEDIDO IGUAL (mig 360): não é erro — o servidor pergunta. Nada foi gravado; o mesmo `clientRef` segue livre.
-      const pergunta = perguntaDoRepetido(e instanceof ApiError ? e : null);
+      const daApi = e instanceof ApiError ? e : null;
+      const pergunta = perguntaDoRepetido(daApi);
       if (pergunta) setRepetido(pergunta);
-      else setErroEnvio(e instanceof Error ? e.message : 'Erro ao enviar');
+      else {
+        // O TOTAL MUDOU (ERR-1977): nada foi gravado, e a mensagem traz o motivo e o total novo. O prêmio que caiu sai da conta, a forma de
+        // pagamento volta a ser pedida e os saldos são relidos.
+        if (daApi?.code === 'TOTAL_MUDOU') {
+          if ((daApi.details as { premioSaiu?: boolean } | undefined)?.premioSaiu) setPremioSel('');
+          setContaRecusada(chaveDoTotal);
+          relerFidelidade();
+        }
+        setErroEnvio(e instanceof Error ? e.message : 'Erro ao enviar');
+      }
     } finally {
       setEnviando(false);
     }
@@ -1417,9 +1493,10 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     taxa, taxaPendente, foraDaArea, areaDaEntrega, minimoDaArea, desc, cupomOk, cupomGuardado, aplicarCupom, tirarCupom, cuponsSugeridos,
     // C8: a saída pelo bairro (a rua não achada no mapa) e a conferência dele no servidor.
     pedeBairro: ofereceBairro, entregaPeloBairro, conferenciaDoBairro: conferenciaAtual, conferindoBairro,
-    premios, premioSel, setPremioSel, premioDesc, premioNome,
+    premios, premio, premioSel: premioSel ?? '', setPremioSel, premioNaSacola, premioDesc, premioItem, cupomNaoSoma, cupomParado,
+    premiosGanhos, usarPremioGanho, resgatando, ponto,
     cashbackSaldo, cashbackDesc, usarCashback, setUsarCashback,
-    totalFinal, pontosPrevistos,
+    totalFinal, nadaAPagar,
     enderecosSalvos, usarEndereco, cadastrarEndereco, temCliente, perfil, recarregarPerfil, sessaoMudou,
     estadoOrigem, recusarOrigemPedido, desfazerRecusaOrigem,
     perguntaPromocoes, promoLoja, promoMarcada, setPromoMarcada,

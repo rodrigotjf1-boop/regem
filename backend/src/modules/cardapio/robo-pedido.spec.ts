@@ -1,5 +1,6 @@
 import {
   EstadoDaConducao,
+  PremioNaConducao,
   acharBairro,
   acharForma,
   formaDitaNaPorta,
@@ -21,6 +22,7 @@ import {
   pedeExtras,
   precisaDeTroco,
   precisaDoMeio,
+  premiosParaPerguntar,
   quantidadeDoPedido,
   quantidadeNoNome,
   referenciaDoPedido,
@@ -659,6 +661,81 @@ describe('F5: a condução — o que falta, na ordem em que o robô pergunta', (
     const [troco] = conducaoDoPedido({ ...base, total: 36, pagamento: { forma: 'entrega', meio: 'dinheiro', trocoPara: null, semTroco: false } });
     expect(troco).toMatchObject({ campo: 'troco', opcoes: ['R$ 50', 'R$ 100', 'Não preciso de troco'] });
     expect(troco.pergunta).toContain('R$ 36,00');
+  });
+
+  // O PRÊMIO DA FIDELIDADE COMO O PLANO DÁ (25/12/2026, ERR-1977). O plano da loja-piloto dá 100% num dos trios marcados; a pergunta
+  // dizia "100% OFF em produtos selecionados", e o cliente não sabia que ganhava um trio, nem entre quais.
+  const trios = { recompensaTipo: 'percentual_produtos', recompensaValor: 100, recompensaProdutos: ['t1', 't2', 't3'] };
+  const noMenu = [
+    { id: 't1', nome: 'TRIO 01' },
+    { id: 't2', nome: 'TRIO 02' },
+    { id: 't3', nome: 'TRIO 10', esgotado: true },
+    { id: 'x', nome: 'X-Bacon' },
+  ];
+  const umTrio = { nome: '1 trio à sua escolha, por nossa conta', escolhaEntre: ['TRIO 01', 'TRIO 02', 'TRIO 10'], conta: trios };
+  const item = (produtoId: string, precoUnitario: number, precoSemExtras = precoUnitario) => ({ produtoId, precoUnitario, precoSemExtras, quantidade: 1 });
+  const perguntaDoPremio = (premios: PremioNaConducao[]) =>
+    conducaoDoPedido({ ...base, beneficios: { premios, cashbackParaUsar: 0, totalComCashback: 0 } })[0];
+
+  it('ERR-1977: a pergunta do prêmio diz o que ele dá e o que sai de graça NESTE pedido', () => {
+    const premios = premiosParaPerguntar([umTrio], [item('x', 30), item('t2', 41, 35)], 71, noMenu);
+    expect(premios).toEqual([{ nome: umTrio.nome, neste: 'o TRIO 02 sai por conta da loja (−R$ 35,00)', escolhaEntre: ['TRIO 01', 'TRIO 02'] }]);
+    expect(perguntaDoPremio(premios)).toMatchObject({
+      campo: 'premio',
+      pergunta:
+        'O cliente tem um prêmio da fidelidade para usar: 1 trio à sua escolha, por nossa conta (neste pedido, o TRIO 02 sai por conta da loja (−R$ 35,00)). ' +
+        'Diga o que o prêmio dá, com essas palavras, e pergunte se quer usar neste pedido.',
+      opcoes: ['Usar o prêmio — 1 trio à sua escolha, por nossa conta', 'Deixar para depois'],
+    });
+  });
+
+  it('ERR-1977: sem trio no pedido, a pergunta diz entre quais ele escolhe (só os que não esgotaram); com todos esgotados, não pergunta', () => {
+    const premios = premiosParaPerguntar([umTrio], [item('x', 30)], 30, noMenu);
+    expect(premios).toEqual([{ nome: umTrio.nome, neste: null, escolhaEntre: ['TRIO 01', 'TRIO 02'] }]);
+    expect(perguntaDoPremio(premios).pergunta).toContain('(nenhum deles está no pedido ainda: se quiser usar, ele escolhe um — TRIO 01, TRIO 02)');
+    const esgotados = noMenu.map((p) => ({ ...p, esgotado: true }));
+    expect(premiosParaPerguntar([umTrio], [item('x', 30)], 30, esgotados)).toEqual([]);
+    // A loja com muitos trios: três e quantos sobram, não a lista inteira numa frase.
+    const muitos = ['TRIO 01', 'TRIO 02', 'TRIO 03', 'TRIO 04', 'TRIO 05', 'TRIO 06'];
+    expect(perguntaDoPremio([{ nome: umTrio.nome, neste: null, escolhaEntre: muitos }]).pergunta).toContain('ele escolhe um — TRIO 01, TRIO 02, TRIO 03 e mais 3)');
+  });
+
+  it('ERR-1977: o prêmio em dinheiro diz quanto sai e não fala de produto', () => {
+    const cinco = { nome: 'R$ 5,00 de desconto', escolhaEntre: [], conta: { recompensaTipo: 'valor_fixo', recompensaValor: 5 } };
+    const premios = premiosParaPerguntar([cinco], [item('x', 30)], 30, noMenu);
+    expect(premios).toEqual([{ nome: 'R$ 5,00 de desconto', neste: 'são R$ 5,00 de desconto', escolhaEntre: [] }]);
+    expect(perguntaDoPremio(premios).pergunta).toContain('R$ 5,00 de desconto (neste pedido, são R$ 5,00 de desconto)');
+  });
+
+  it('ERR-1977: ele quis usar e o trio não está no pedido — o Regem pergunta qual, na hora certa', () => {
+    const premioSemProduto = { recompensa: umTrio.nome, opcoes: ['TRIO 01', 'TRIO 02'] };
+    const [qual] = conducaoDoPedido({ ...base, premioSemProduto });
+    expect(qual).toMatchObject({ campo: 'premio_produto', opcoes: ['TRIO 01', 'TRIO 02', 'Deixar para depois'] });
+    expect(qual.pergunta).toContain('O escolhido sai por conta da loja; adicional pago nele continua cobrado.');
+    expect(qual.comoResponder).toContain('acao = adicionar, produto = o nome e quantidade = 1');
+    expect(qual.comoResponder).toContain('acao = guardar_premio');
+    // "Quero usar o meu prêmio" sem nada no pedido: é a primeira pergunta. Com um item no meio, o item termina antes; e o prêmio vem
+    // antes do "mais alguma coisa?".
+    expect(campos({ linhas: [], premioSemProduto }).slice(0, 2)).toEqual(['premio_produto', 'itens']);
+    expect(campos({ linhas: [linha({ extrasPendentes: true })], premioSemProduto })).toEqual(['extras 1', 'premio_produto']);
+    expect(campos({ itensFechados: false, premioSemProduto })).toEqual(['premio_produto', 'mais_algo']);
+  });
+
+  it('ERR-1977: um produto só não vira pergunta (entra direto); nenhum à venda, o prêmio continua guardado', () => {
+    const [um] = conducaoDoPedido({ ...base, premioSemProduto: { recompensa: '1 TRIO 01, por nossa conta', opcoes: ['TRIO 01'] } });
+    expect(um.opcoes).toBeUndefined();
+    expect(um.comoResponder).toContain('acao = adicionar, produto = TRIO 01 e quantidade = 1');
+    expect(um.comoResponder).toContain('acao = guardar_premio');
+    const [nenhum] = conducaoDoPedido({ ...base, premioSemProduto: { recompensa: umTrio.nome, opcoes: [] } });
+    expect(nenhum.opcoes).toBeUndefined();
+    expect(nenhum.pergunta).toContain('nenhum dos produtos dele está à venda agora');
+    expect(nenhum.comoResponder).toContain('acao = guardar_premio');
+  });
+
+  it('ERR-1978: o desconto cobriu o pedido inteiro — nem forma de pagamento nem troco; o resto se pergunta igual', () => {
+    expect(campos({ nadaAPagar: true, pagamento: null })).toEqual([]);
+    expect(campos({ nadaAPagar: true, pagamento: { forma: 'entrega', meio: 'dinheiro', trocoPara: null, semTroco: false } })).toEqual([]);
+    expect(campos({ nadaAPagar: true, pagamento: null, nome: null })).toEqual(['nome']);
   });
 });
 

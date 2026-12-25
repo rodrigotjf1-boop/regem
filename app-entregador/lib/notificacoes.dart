@@ -5,7 +5,7 @@ enum CanalDeAviso {
   atendimento('avisos_atendimento', 'Avisos do atendimento',
       'O cliente perguntando pelo pedido, reclamando da demora ou um recado do atendimento'),
   pedidoOferecido('pedidos_oferecidos', 'Pedidos oferecidos',
-      'A loja ofereceu um pedido a você (MEI prestador): aceite ou recuse no app');
+      'A loja ofereceu um pedido a você: aceite ou recuse no app');
 
   final String id, nome, descricao;
   const CanalDeAviso(this.id, this.nome, this.descricao);
