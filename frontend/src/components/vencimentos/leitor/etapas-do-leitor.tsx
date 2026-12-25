@@ -60,6 +60,7 @@ export function Lendo() {
 export function OPreco({
   r,
   escolhidas,
+  digitadas,
   erro,
   semLer,
   aoLer,
@@ -68,6 +69,8 @@ export function OPreco({
   r: PrecoDaLeitura;
   /** As páginas que a pessoa já tinha escolhido ("1-9, 14"): é delas que o preço fala. */
   escolhidas: string;
+  /** O que está no campo: as escolhidas, ou as que a pessoa escreveu errado. */
+  digitadas: string;
   erro: string | null;
   /** O outro caminho: "Guardar sem ler", "Preencher à mão"… */
   semLer: string;
@@ -75,8 +78,8 @@ export function OPreco({
   aoSemLer: () => void;
 }) {
   const id = useId();
-  const [paginas, setPaginas] = useState(escolhidas);
-  const [escolhendo, setEscolhendo] = useState(!r.podeLer || !!escolhidas);
+  const [paginas, setPaginas] = useState(digitadas);
+  const [escolhendo, setEscolhendo] = useState(!r.podeLer || !!digitadas);
   return (
     <div className="space-y-4">
       <Faixa tom="info" titulo={r.paginas === 1 ? 'Este papel tem uma página' : `Este PDF tem ${r.paginas} páginas`}>

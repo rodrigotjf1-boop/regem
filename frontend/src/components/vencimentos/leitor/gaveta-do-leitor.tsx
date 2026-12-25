@@ -53,7 +53,8 @@ type Doc = { tipo: string; arquivo: ArquivoNaTela | null; sha256: string | null;
 type Etapa =
   | { e: 'papel' }
   | { e: 'lendo' }
-  | { e: 'preco'; r: PrecoDaLeitura; paginas: string; erro: string | null }
+  /** `digitadas` = as páginas que a pessoa escreveu errado, para corrigir no campo. */
+  | ({ e: 'preco'; digitadas?: string; erro: string | null } & OPrecoNaTela)
   | { e: 'ja_guardado'; r: PapelJaGuardado }
   | { e: 'suspeito'; r: PapelSuspeito; versaoLida: string | null }
   | { e: 'saude' }
@@ -65,6 +66,8 @@ type Etapa =
   | { e: 'feito'; g: PapelGravado; como: ComoGuardou; abertas: string[] };
 
 type QualLeitura = { paginas?: string; confirmo?: number; tipo?: string };
+/** O preço, de que páginas ele fala e que papel a pessoa disse que é: a leitura que vem depois dele leva os dois. */
+type OPrecoNaTela = { r: PrecoDaLeitura; paginas: string; tipo?: string };
 type Lida = LeituraDoPapel & { versaoLida?: string | null };
 
 /** O arquivo já está no servidor: o da caixa do presidente e o do papel guardado. */
@@ -161,7 +164,7 @@ export function GavetaDoLeitor({
   const { aberta: c, comecar, encerrar } = useConferencia();
   const pedir = useRef(soAMaisNova()).current;
   /** O preço que estava na tela: as páginas escritas errado voltam a ele. */
-  const preco = useRef<PrecoDaLeitura | null>(null);
+  const preco = useRef<OPrecoNaTela | null>(null);
   /** O que a pessoa já tinha preenchido, para depois de ler de novo a página que saiu ruim. */
   const preenchidas = useRef<{ tipo: string; edicoes: Edicoes } | null>(null);
   const trocando = useRef<{ pagina: number; relerComo: string | null } | null>(null);
@@ -219,8 +222,8 @@ export function GavetaDoLeitor({
   const chegou = (r: Lida, o: OrigemDaLeitura, q: QualLeitura) => {
     switch (r.situacao) {
       case 'preco':
-        preco.current = r;
-        return setEtapa({ e: 'preco', r, paginas: q.paginas ?? '', erro: null });
+        preco.current = { r, paginas: q.paginas ?? '', tipo: q.tipo };
+        return setEtapa({ e: 'preco', ...preco.current, erro: null });
       case 'ja_guardado':
         return setEtapa({ e: 'ja_guardado', r });
       case 'suspeito':
@@ -264,7 +267,7 @@ export function GavetaDoLeitor({
   const naoLeu = (erro: unknown, o: OrigemDaLeitura, q: QualLeitura) => {
     const code = erro instanceof ApiError ? erro.code : undefined;
     const msg = mensagemDoErro(erro, 'Não deu para ler o papel agora. Tente de novo.');
-    if (code === 'LEITOR_PAGINAS_INVALIDAS' && preco.current) return setEtapa({ e: 'preco', r: preco.current, paginas: q.paginas ?? '', erro: msg });
+    if (code === 'LEITOR_PAGINAS_INVALIDAS' && preco.current) return setEtapa({ e: 'preco', ...preco.current, digitadas: q.paginas, erro: msg });
     if (code === 'LEITOR_INTEIRO_DESLIGADO') return semLeitura(o, msg);
     if (semArquivoAqui(o)) {
       const resolvido = code === 'LEITOR_MANDADO_RESOLVIDO' || code === 'LEITOR_MANDADO_NAO_ENCONTRADO' || code === 'VENCIMENTO_NAO_ENCONTRADO';
@@ -543,13 +546,14 @@ export function GavetaDoLeitor({
 
     case 'preco': {
       const { r, paginas, erro } = etapa;
+      const digitadas = etapa.digitadas ?? paginas;
       const aMao = origem.de === 'renova' || origem.de === 'papel';
       const semLer = () => {
         if (origem.de === 'renova' || origem.de === 'papel') return preencher(origem, origem.papel.tipo, null);
         if (origem.de === 'aditivo') return void guardarNovo(camposDoGuardar(origem, { unidadeId, tipo: origem.papel.tipo, folgaDias: undefined, mais, escolheQuemAbre: false, trocarConta: null }), null, 'aditivo');
-        aosCampos(origem, { tipo: origem.de === 'mandado' ? origem.mandado.tipo : origem.tipo, faixa: 'Guardado sem ler, o papel fica como "Ainda sem ler". Dá para ler depois, pela gaveta dele.' });
+        aosCampos(origem, { tipo: etapa.tipo ?? (origem.de === 'mandado' ? origem.mandado.tipo : origem.tipo), faixa: 'Guardado sem ler, o papel fica como "Ainda sem ler". Dá para ler depois, pela gaveta dele.' });
       };
-      corpo = <OPreco key={`${paginas}|${r.aLer}|${erro ?? ''}`} r={r} escolhidas={paginas} erro={erro} semLer={aMao ? 'Preencher à mão' : 'Guardar sem ler'} aoLer={(q) => ler({ ...q, tipo: preenchidas.current?.tipo })} aoSemLer={semLer} />;
+      corpo = <OPreco key={`${digitadas}|${r.aLer}|${erro ?? ''}`} r={r} escolhidas={paginas} digitadas={digitadas} erro={erro} semLer={aMao ? 'Preencher à mão' : 'Guardar sem ler'} aoLer={(q) => ler({ ...q, tipo: etapa.tipo })} aoSemLer={semLer} />;
       rodape = semArquivoAqui(origem) ? botao(origem.de === 'mandado' ? 'Deixar na caixa' : 'Deixar para depois', aoFechar) : botao('Voltar', voltarAsFotos);
       break;
     }
