@@ -14,6 +14,18 @@ export const SITUACOES_DA_LISTA: { id: SituacaoDoPapel; rotulo: string; tom?: 'a
   { id: 'em_dia', rotulo: 'Em dia' },
 ];
 
+/** Com o leitor de documentos ligado, mais duas: o papel com algo para conferir e o que ainda não foi lido por inteiro. */
+export const SITUACOES_COM_O_LEITOR: typeof SITUACOES_DA_LISTA = [
+  { id: 'vencido', rotulo: 'Vencidos', tom: 'critico' },
+  { id: 'passou', rotulo: 'Passou do dia seguro', tom: 'aviso' },
+  { id: 'chegando', rotulo: 'Chegando', tom: 'aviso' },
+  { id: 'para_conferir', rotulo: 'Para conferir', tom: 'aviso' },
+  { id: 'andamento', rotulo: 'Em andamento' },
+  { id: 'faltando', rotulo: 'Faltando' },
+  { id: 'sem_ler', rotulo: 'Ainda sem ler' },
+  { id: 'em_dia', rotulo: 'Em dia' },
+];
+
 /** O selo de cada situação (um papel). */
 export const SELO_DA_SITUACAO: Record<SituacaoDoPapel, { rotulo: string; tom: Tom }> = {
   vencido: { rotulo: 'Vencido', tom: 'critico' },
@@ -22,6 +34,8 @@ export const SELO_DA_SITUACAO: Record<SituacaoDoPapel, { rotulo: string; tom: To
   andamento: { rotulo: 'Em andamento', tom: 'neutro' },
   faltando: { rotulo: 'Faltando', tom: 'neutro' },
   em_dia: { rotulo: 'Em dia', tom: 'ok' },
+  para_conferir: { rotulo: 'Para conferir', tom: 'aviso' },
+  sem_ler: { rotulo: 'Ainda sem ler', tom: 'neutro' },
 };
 
 const ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
