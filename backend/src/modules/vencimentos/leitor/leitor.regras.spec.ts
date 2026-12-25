@@ -1,5 +1,5 @@
 import { TIPOS_DE_PAPEL, TIPOS_DO_LEITOR, ehTipoDoLeitor, tipoDePapel } from '../vencimentos.regras';
-import { AJUSTES_PADRAO, FAMILIAS, TIPOS_COM_FICHA, cercaDe, consumoDoTipo, familiaDoTipo, leitorLigado, paginasEscolhidas, precoDaLeitura } from './leitor.regras';
+import { AJUSTES_PADRAO, FAMILIAS, TIPOS_COM_FICHA, aceitaAditivo, cercaDe, consumoDoTipo, familiaDoTipo, leitorLigado, paginasEscolhidas, precoDaLeitura } from './leitor.regras';
 
 // As regras do leitor inteiro: a variável que o liga, a família de cada papel, o preço mostrado antes e as páginas escolhidas.
 
@@ -33,6 +33,11 @@ describe('a família de cada papel', () => {
   it('o que não tem ficha, e o que nem é tipo, não tem família', () => {
     for (const t of ['alvara', 'avcb', 'saude', 'socio', 'outro', '', null, undefined, 7, 'constructor', '__proto__']) expect(familiaDoTipo(t)).toBeNull();
     expect([consumoDoTipo('conta_luz'), consumoDoTipo('conta_agua'), consumoDoTipo('conta_gas'), consumoDoTipo('aluguel'), consumoDoTipo('toString')]).toEqual(['luz', 'agua', 'gas', null, null]);
+  });
+
+  it('só o contrato do aluguel, o seguro e a convenção mudam por aditivo', () => {
+    expect(TIPOS_COM_FICHA.filter(aceitaAditivo)).toEqual(['aluguel', 'seguro', 'convencao']);
+    for (const t of ['alvara', 'outro', '', null, undefined, 'toString']) expect(aceitaAditivo(t)).toBe(false);
   });
 });
 

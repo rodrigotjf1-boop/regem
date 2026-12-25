@@ -112,9 +112,9 @@ export function aoGuardar(p: PapelAGuardar): string[] {
   const familia = familiaDoTipo(p.tipo);
   if (p.aditivoDe) {
     const junto = `Fica junto de "${p.aditivoDe}"`;
-    const semDecidir = p.datas.some((d) => d.chave === 'parcela') ? `${junto}: muda só a data da última parcela.` : `${junto}. Sem uma data nova, as datas dele não mudam.`;
+    const semDecidir = p.datas.some((d) => d.chave === 'parcela') ? `${junto}: muda só a data da última parcela.` : `${junto}. Sem uma data nova, as datas continuam as mesmas.`;
     return [
-      decide ? `${junto}, e as datas dele passam a ser estas.` : semDecidir,
+      decide ? `${junto}, e as datas que valem passam a ser estas.` : semDecidir,
       ...(decide && familia === 'aluguel' ? avisoDoAluguel(p) : []),
       familia === 'aluguel' ? 'O valor não muda a conta de todo mês. Só é comparado.' : familia === 'convencao' ? 'O Regem não muda salário nenhum: só mostra a cláusula.' : 'Aqui nada é pago nem lançado.',
     ];

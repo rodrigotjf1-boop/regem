@@ -11,7 +11,7 @@ import { mudancaPorDia, type ConsumoDoMes } from './contas';
 import { mesEmTexto, quantidadeEmTexto, type CampoLido } from './ficha';
 import { LeitorService } from './leitor.service';
 import { TIPOS_COM_FICHA, TIPOS_DE_CONSUMO, type TipoDeConsumo } from './leitor.regras';
-import { semOsAditivos } from './leitor.sql';
+import { juntarAFicha, semOsAditivos } from './leitor.sql';
 import { COLUNAS_DO_CONSUMO, linhaDoConsumo, mudancaDaVenda, soDoPapelQueVe } from './o-que-a-loja-tem';
 import { vendaFalada } from './para-conferir';
 
@@ -61,11 +61,13 @@ export interface SerieDeConsumo {
 
 const minuscula = (t: string): string => t.charAt(0).toLowerCase() + t.slice(1);
 const semAcento = (t: string): string => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/['’]/g, '').toLowerCase();
-/** As palavras da pergunta, sem acento: as de 3 letras ou mais e as que têm número ("0417/2026" fica inteira). */
+/** As palavras que só ligam a pergunta: "qual é o piso do garçom?" procura por "piso" e "garcom". */
+const SO_LIGAM = /^(?:qua(?:l|is|ndo|nt[ao]s?)|que|quem|onde|como|por|pel[ao]s?|para|com|sem|sobre|uma?s?|uns|[dn][ao]s|tem|diz|meus?|minhas?|noss[ao]s?)$/;
+/** As palavras da busca, sem acento: as de 3 letras ou mais e as que têm número ("0417/2026" fica inteira). */
 export function palavrasDaBusca(v: unknown): string[] {
   const t = typeof v === 'string' ? semAcento(v.trim().slice(0, 80)) : '';
   const todas = [...new Set(t.split(/[\s,;:!?"()]+/).filter(Boolean))];
-  const boas = todas.filter((p) => p.length >= 3 || /\d/.test(p)).slice(0, 8);
+  const boas = todas.filter((p) => (p.length >= 3 && !SO_LIGAM.test(p)) || /\d/.test(p)).slice(0, 8);
   return boas.length ? boas : t ? [t] : [];
 }
 
@@ -74,16 +76,18 @@ const SEM_ACENTO = 'aaaaaeeeeiiiiooooouuuucn';
 const aspas = (t: string): string => `'${t.replace(/'/g, "''")}'`;
 const NOME_DO_TIPO = `case p.tipo ${TIPOS_COM_FICHA.map((t) => `when '${t}' then ${aspas(tipoDePapel(t)?.nome ?? t)}`).join(' ')} end`;
 /**
- * Tudo o que se procura num papel: o nome, o número, quem emitiu, que papel é e o que foi lido dele e dos aditivos dele. Sem
- * acento pelo `translate`: em locale C, o `lower` do banco não baixa letra acentuada.
+ * Tudo o que se procura no papel `p`, com a ficha dele em `f`: o nome, o número, quem emitiu, que papel é e o que foi lido dele e
+ * dos aditivos dele. Sem acento pelo `translate`: em locale C, o `lower` do banco não baixa letra acentuada.
  */
 const TEXTO_DO_PAPEL = sql.raw(`
   cross join lateral (
     select lower(translate(concat_ws(' ', p.nome, p.numero, p.orgao, ${NOME_DO_TIPO}, (
-             select string_agg(concat_ws(' ', px.nome, c->>'rotulo', c->>'texto', c->>'trecho'), ' ')
-               from vencimento_ficha x join vencimento_papel px on px.id = x.papel_id and px.tenant_id = p.tenant_id and px.apagado_em is null
-               cross join lateral jsonb_array_elements(x.campos) c
-              where x.papel_id = p.id or x.aditivo_de = p.id)),
+             select string_agg(concat_ws(' ', x.nome, c->>'rotulo', c->>'texto', c->>'trecho'), ' ')
+               from (select null as nome, f.campos
+                     union all
+                     select (select px.nome from vencimento_papel px where px.id = fa.papel_id), fa.campos
+                       from vencimento_ficha fa where fa.aditivo_de = p.id) x
+              cross join lateral jsonb_array_elements(x.campos) c)),
              ${aspas(`${COM_ACENTO}${COM_ACENTO.toUpperCase()}'’`)}, '${SEM_ACENTO}${SEM_ACENTO}')) as texto
     offset 0) t`);
 
@@ -187,7 +191,7 @@ export class LeitorConsultaService {
     const achados = linhas(
       await this.db.execute(sql`
         select p.id::text as id, p.unidade_id::text as "unidadeId", p.tipo, p.nome, f.papel_id is not null as "temFicha", count(*) over ()::int as quantos
-          from vencimento_papel p left join vencimento_ficha f on f.papel_id = p.id ${palavras.length ? TEXTO_DO_PAPEL : sql``}
+          from vencimento_papel p ${juntarAFicha} ${palavras.length ? TEXTO_DO_PAPEL : sql``}
          where p.tenant_id = ${user.tenantId}::uuid and p.apagado_em is null and p.substituido_em is null and p.situacao = 'guardado'
            and p.unidade_id in (${sql.join(
              lojas.map((l) => sql`${l.id}::uuid`),

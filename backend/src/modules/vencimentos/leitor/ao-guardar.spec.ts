@@ -6,9 +6,9 @@ import { ALUGUEL, AUTO, CONVENCAO, HOJE_DO_PROTOTIPO as HOJE, LUZ, PRAGAS, SEGUR
 // O que a tela diz ANTES de guardar: cada frase é um efeito que o servidor faz, ou deixa de fazer. O papel não paga, não lança e
 // não responde nada; o valor que ele traz sai como conta a conferir. Os papéis são os do protótipo, inventados.
 
-const frases = (tipo: string, campos: readonly CampoLido[], mais: { hoje?: string; loja?: string; meses?: 18 | 13 } = {}): string[] => {
+const frases = (tipo: string, campos: readonly CampoLido[], mais: { hoje?: string; loja?: string; meses?: 18 | 13; aditivoDe?: string } = {}): string[] => {
   const hoje = mais.hoje ?? HOJE;
-  return aoGuardar({ tipo, campos, datas: datasDoPapel({ tipo, campos, hoje }), hoje, loja: mais.loja ?? 'Loja Centro', ajustes: { avisoAluguelMeses: mais.meses ?? 18 } });
+  return aoGuardar({ tipo, campos, datas: datasDoPapel({ tipo, campos, hoje }), hoje, loja: mais.loja ?? 'Loja Centro', aditivoDe: mais.aditivoDe, ajustes: { avisoAluguelMeses: mais.meses ?? 18 } });
 };
 const doPapel = (p: PapelDeTeste, mais: Parameters<typeof frases>[2] = {}): string[] => frases(p.tipo, fichaDe(p), mais);
 const sem = (p: PapelDeTeste, ...chaves: string[]): CampoLido[] => fichaDe(p).filter((c) => !chaves.includes(c.chave));
@@ -66,6 +66,22 @@ describe('ao guardar: o que acontece, dito antes', () => {
       'O Mister avisa no último dia seguro: quinta, 31/12.',
     ]);
     expect(alvara([])).toEqual(['Entra em Vencimentos.', 'Sem a data, ele fica guardado e não avisa.']);
+  });
+
+  it('o aditivo diz de quem ele fica junto e se as datas mudam', () => {
+    const so = (p: PapelDeTeste, ...chaves: string[]): CampoLido[] => fichaDe(p).filter((c) => chaves.includes(c.chave));
+    const aluguel = { aditivoDe: 'Contrato do aluguel' };
+    expect(frases('aluguel', so(ALUGUEL, 'prazo'), aluguel)).toEqual([
+      'Fica junto de "Contrato do aluguel", e as datas que valem passam a ser estas.',
+      'O primeiro aviso sai 18 meses antes do fim: quarta, 30/12.',
+      'O valor não muda a conta de todo mês. Só é comparado.',
+    ]);
+    expect(frases('aluguel', so(ALUGUEL, 'valor'), aluguel)[0]).toBe('Fica junto de "Contrato do aluguel". Sem uma data nova, as datas continuam as mesmas.');
+    expect(frases('seguro', so(SEGURO, 'par'), { aditivoDe: 'Seguro' })).toEqual(['Fica junto de "Seguro": muda só a data da última parcela.', 'Aqui nada é pago nem lançado.']);
+    expect(frases('convencao', so(CONVENCAO, 'vig'), { aditivoDe: 'Convenção coletiva' })).toEqual([
+      'Fica junto de "Convenção coletiva", e as datas que valem passam a ser estas.',
+      'O Regem não muda salário nenhum: só mostra a cláusula.',
+    ]);
   });
 });
 

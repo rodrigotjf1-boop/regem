@@ -25,12 +25,13 @@ import { PontoService } from '../../ponto/ponto.service';
 import { FRASES_DA_LEITURA, RECURSO_DA_LEITURA_DO_PAPEL } from '../leitura-do-papel';
 import { VencimentoLeituraService } from '../vencimento-leitura.service';
 import { VencimentosController } from '../vencimentos.controller';
+import { tipoDePapel } from '../vencimentos.regras';
 import { VencimentosService } from '../vencimentos.service';
 import { CaixaDoPresidenteService, MAX_ESPERANDO } from './caixa.service';
 import { dataQueVale, proximaDoPapel, type DataDoPapel } from './contas';
 import { LeitorConsultaService } from './leitor-consulta.service';
 import { LeitorController } from './leitor.controller';
-import { AJUSTES_PADRAO, FRASES_DO_LEITOR, precoDaLeitura } from './leitor.regras';
+import { AJUSTES_PADRAO, FRASES_DO_LEITOR, familiaDoTipo, precoDaLeitura } from './leitor.regras';
 import { LeitorService } from './leitor.service';
 import { situacaoComLeitura } from './leitor.sql';
 import { ALUGUEL, AUTO, CONVENCAO, jpegDeTeste, LUZ, PAPEIS, type PapelDeTeste, pdfDeTeste, PRAGAS, SEGURO } from './papeis.teste-spec';
@@ -233,6 +234,51 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
     );
   const NADA = Object.fromEntries(TABELAS.map((t) => [t, 0]));
 
+  interface PapelEmLote {
+    id: string;
+    tipo: string;
+    venceEm: string | null;
+    folga: number;
+    andamento?: boolean;
+    semArquivo?: boolean;
+    /** Os minutos depois do primeiro: a ordem em que foram guardados. */
+    minuto?: number;
+    /** Sem ficha, ninguém leu o papel. */
+    ficha?: { campos?: string[]; pedem?: string[]; aditivoDe?: string | null } | null;
+    datas?: Array<{ chave: string; dia: string; folgaDias: number | null; decide: boolean }>;
+  }
+  /** Centenas de papéis direto no banco, de uma vez: para as provas que olham a lista inteira. */
+  const semear = async (papeis: PapelEmLote[]): Promise<void> => {
+    await q(
+      `insert into vencimento_papel (id, tenant_id, unidade_id, tipo, categoria, nome, vence_em, folga_dias, quem_abre, andamento_desde, criado_em, arquivo, arquivo_nome, arquivo_mime, arquivo_bytes, arquivo_sha256)
+       select c.id, $1, $2, c.tipo, c.categoria, c.tipo, c."venceEm", c.folga, 'presidente', case when c.andamento then now() end, timestamptz '2026-12-01 12:00+00' + coalesce(c.minuto, 0) * interval '1 minute',
+              case when a.tem then '\\x25'::bytea end, case when a.tem then 'x.pdf' end, case when a.tem then 'application/pdf' end, case when a.tem then 1 end, case when a.tem then c.id::text end
+         from jsonb_to_recordset($3::jsonb) as c(id uuid, tipo text, categoria text, "venceEm" date, folga int, andamento boolean, "semArquivo" boolean, minuto int)
+        cross join lateral (select c."semArquivo" is not true as tem) a`,
+      [T, lojaB, JSON.stringify(papeis.map((p) => ({ ...p, categoria: tipoDePapel(p.tipo)!.categoria })))],
+    );
+    const campo = (chave: string, p: PapelEmLote) => ({ chave, rotulo: chave, texto: `${chave} ${p.minuto ?? 0}`, partes: {}, pagina: null, clausula: null, onde: null });
+    await q(
+      `insert into vencimento_ficha (papel_id, tenant_id, familia, versao, campos, pede_por, aditivo_de)
+       select c.id, $1, c.familia, 1, c.campos, array(select jsonb_array_elements_text(c.pedem)), c."aditivoDe"
+         from jsonb_to_recordset($2::jsonb) as c(id uuid, familia text, campos jsonb, pedem jsonb, "aditivoDe" uuid)`,
+      [
+        T,
+        JSON.stringify(
+          papeis.flatMap((p) =>
+            p.ficha ? [{ id: p.id, familia: familiaDoTipo(p.tipo), campos: (p.ficha.campos ?? []).map((c) => campo(c, p)), pedem: p.ficha.pedem ?? [], aditivoDe: p.ficha.aditivoDe }] : [],
+          ),
+        ),
+      ],
+    );
+    await q(
+      `insert into vencimento_data (tenant_id, papel_id, chave, nome, dia, folga_dias, decide)
+       select $1, d.papel, d.chave, d.chave, d.dia, d."folgaDias", d.decide
+         from jsonb_to_recordset($2::jsonb) as d(papel uuid, chave text, dia date, "folgaDias" int, decide boolean)`,
+      [T, JSON.stringify(papeis.flatMap((p) => (p.datas ?? []).map((d) => ({ ...d, papel: p.id }))))],
+    );
+  };
+
   const aplicar = (arq: string): Promise<any> =>
     repetirNaCorridaDeCatalogo(async () => {
       const c = await pool.connect();
@@ -270,6 +316,8 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
     for (const arq of ['415_ia_por_empresa.sql', '602_vencimentos.sql', '617_leitor_de_documentos.sql']) await aplicar(arq);
     const r = await aplicar('617_leitor_de_documentos.sql');
     conferencia = (Array.isArray(r) ? r[r.length - 1] : r).rows;
+    // O plano das consultas sai da estatística do banco. Aqui quem mede é o teste do custo, nunca o autovacuum no meio dele.
+    for (const t of ['vencimento_papel', 'vencimento_ficha', 'vencimento_data']) await q(`alter table ${t} set (autovacuum_enabled = false)`);
     de = servicos();
 
     await q(`insert into empresa (id, nome) values ($1, 'Teste do leitor'), ($2, 'Outra empresa do leitor')`, [T, T2]);
@@ -876,26 +924,7 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
                   }
                   casos.push({ id: randomUUID(), tipo, venceEm, folga, ficha: extra === 'sem_ficha' ? null : { pedeConferir: conferir }, datas, andamento, arquivo });
                 }
-      const familia: Record<string, string> = { auto_infracao: 'auto_infracao', aluguel: 'aluguel', conta_luz: 'conta', pragas: 'servico' };
-      const categoria: Record<string, string> = { auto_infracao: 'auto_infracao', aluguel: 'contrato_seguro', conta_luz: 'taxa', pragas: 'higiene', alvara: 'licenca' };
-      await q(
-        `insert into vencimento_papel (id, tenant_id, unidade_id, tipo, categoria, nome, vence_em, folga_dias, quem_abre, andamento_desde, arquivo, arquivo_nome, arquivo_mime, arquivo_bytes, arquivo_sha256)
-         select c.id, $1, $2, c.tipo, c.categoria, c.tipo, c."venceEm", c.folga, 'presidente', case when c.andamento then now() end,
-                case when c.arquivo then '\\x25'::bytea end, case when c.arquivo then 'x.pdf' end, case when c.arquivo then 'application/pdf' end, case when c.arquivo then 1 end,
-                case when c.arquivo then c.id::text end
-           from jsonb_to_recordset($3::jsonb) as c(id uuid, tipo text, categoria text, "venceEm" date, folga int, andamento boolean, arquivo boolean)`,
-        [T, lojaB, JSON.stringify(casos.map((c) => ({ ...c, categoria: categoria[c.tipo] })))],
-      );
-      await q(
-        `insert into vencimento_ficha (papel_id, tenant_id, familia, versao, pede_por)
-         select c.id, $1, c.familia, 1, case when c.conferir then '{prazo}'::text[] else '{}'::text[] end from jsonb_to_recordset($2::jsonb) as c(id uuid, familia text, conferir boolean)`,
-        [T, JSON.stringify(casos.filter((c) => c.ficha).map((c) => ({ id: c.id, familia: familia[c.tipo], conferir: c.ficha!.pedeConferir })))],
-      );
-      await q(
-        `insert into vencimento_data (tenant_id, papel_id, chave, nome, dia, folga_dias, decide)
-         select $1, d.papel, d.chave, d.chave, d.dia, d."folgaDias", d.decide from jsonb_to_recordset($2::jsonb) as d(papel uuid, chave text, dia date, "folgaDias" int, decide boolean)`,
-        [T, JSON.stringify(casos.flatMap((c) => c.datas.map((d) => ({ ...d, papel: c.id }))))],
-      );
+      await semear(casos.map((c) => ({ ...c, semArquivo: !c.arquivo, ficha: c.ficha && { pedem: c.ficha.pedeConferir ? ['prazo'] : [] } })));
 
       const daLista = new Map<string, any>();
       for (let desde = 0; ; desde += 200) {
@@ -916,6 +945,63 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       const porSituacao = esperado.reduce<Record<string, number>>((m, [, s]) => ({ ...m, [s as string]: (m[s as string] ?? 0) + 1 }), {});
       for (const [s, n] of Object.entries(porSituacao)) expect([s, contagens[s]]).toEqual([s, n]);
       expect(Object.keys(porSituacao).sort()).toEqual(['andamento', 'chegando', 'em_dia', 'para_conferir', 'passou', 'sem_ler', 'vencido']);
+    });
+
+    it('cada papel custa poucas buscas pelo id, na lista, nos avisos e na pergunta: o contrato com aditivo não pesa nos outros', async () => {
+      const papeis: PapelEmLote[] = [];
+      for (let k = 0; k < 400; k++) {
+        const contrato = randomUUID();
+        for (let i = 0; i < (k % 80 ? 1 : 3); i++) {
+          const venceEm = somarDias(HOJE, 10 + ((k * 7 + i) % 500));
+          const data = (chave: string, antes: number, folgaDias: number | null) => ({ chave, dia: somarDias(venceEm, -antes), folgaDias, decide: chave === 'fim' });
+          papeis.push({
+            id: i ? randomUUID() : contrato,
+            tipo: 'aluguel',
+            venceEm,
+            folga: 30,
+            minuto: i,
+            ficha: { campos: ['prazo', 'valor'], pedem: k % 3 ? [] : ['garant'], aditivoDe: i ? contrato : null },
+            datas: [data('fim', 0, 30), data('fecha', 5, 7), data('abre', 9, null)],
+          });
+        }
+      }
+      // As linhas de Vencimentos que cada consulta percorre, contadas pelo próprio banco: a prova não depende da pressa da máquina.
+      // Uma leitura da tabela inteira por papel daria mais de 400.
+      const linhasLidas = (n: any): number =>
+        (/^vencimento_/.test(n['Relation Name'] ?? '') ? (n['Actual Rows'] + (n['Rows Removed by Filter'] ?? 0) + (n['Rows Removed by Index Recheck'] ?? 0)) * n['Actual Loops'] : 0) +
+        (n.Plans ?? []).reduce((soma: number, x: any) => soma + linhasLidas(x), 0);
+      const porPapel = async (nome: string, fazer: (banco: any) => Promise<unknown>): Promise<Array<[string, number]>> => {
+        const vistas: Array<{ sql: string; params: any[] }> = [];
+        const banco = new Proxy(db, {
+          get: (o, k) => (k === 'execute' ? (c: any) => (vistas.push(dialeto.sqlToQuery(c)), o.execute(c)) : typeof o[k] === 'function' ? o[k].bind(o) : o[k]),
+        });
+        await fazer(banco);
+        const custo: Array<[string, number]> = [];
+        for (const v of vistas.filter((x) => /from vencimento_papel p\b/.test(x.sql))) {
+          const [plano] = await q(`explain (analyze, timing off, format json) ${v.sql}`, v.params);
+          custo.push([nome, Math.ceil(linhasLidas(plano['QUERY PLAN'][0].Plan) / papeis.length)]);
+        }
+        return custo;
+      };
+      const medir = () => q('analyze vencimento_papel, vencimento_ficha, vencimento_data');
+      // O banco escolhe o plano pela estatística que tem na hora, e a busca tem de ser barata com qualquer uma delas.
+      const estados: Array<[string, () => Promise<unknown>]> = [
+        ['a tabela que acabou de encher, sem medida', async () => (await q('truncate vencimento_papel cascade'), semear(papeis))],
+        ['a tabela medida', medir],
+        ['a tabela medida vazia, que encheu depois', async () => (await q('delete from vencimento_papel'), await medir(), semear(papeis))],
+      ];
+      for (const [estado, preparar] of estados) {
+        await preparar();
+        const custo = [
+          ...(await porPapel('lista', (b) => servicos(b).venc.listar(dono, lojaB, { limite: '200' }))),
+          ...(await porPapel('avisos', (b) =>
+            (new MisterAvisosService(b, {} as any, {} as any, {} as any) as any).vencimentosNasSituacoes((col: string) => sql`and ${sql.raw(col)} = ${T}::uuid`, MEIO_DIA),
+          )),
+          ...(await porPapel('pergunta', (b) => servicos(b).consulta.fichas(dono, lojaB, { busca: 'valor' }))),
+        ];
+        expect([...new Set(custo.map(([nome]) => nome))]).toEqual(['lista', 'avisos', 'pergunta']);
+        expect([estado, ...custo.filter(([, linhas]) => linhas > 100)]).toEqual([estado]);
+      }
     });
 
     it('os avisos do Mister: um por data que chegou, sem repetir o papel, e o de uma data só pelo caminho de sempre', async () => {
@@ -1051,7 +1137,7 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       const datasDoContrato = await datasDe(contrato.id);
       const lida = await ler(MAIS_UM_ANO, { aoLer: { aditivoDe: contrato.id } });
       expect(lida).toMatchObject({ situacao: 'lido', tipo: 'aluguel', venceEm: '2028-12-30', leitura: { conferir: [], ficha: { perguntas: [] } } });
-      expect(lida.leitura.aoGuardar[0]).toBe('Fica junto de "Contrato do aluguel", e as datas dele passam a ser estas.');
+      expect(lida.leitura.aoGuardar[0]).toBe('Fica junto de "Contrato do aluguel", e as datas que valem passam a ser estas.');
 
       const g = await juntar(MAIS_UM_ANO, contrato.id);
       expect(g).toMatchObject({ nome: NOME, aditivoDe: { id: contrato.id, nome: 'Contrato do aluguel' }, venceEm: '2028-12-30' });
@@ -1120,7 +1206,7 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       const linha = { chave: 'valor', titulo: 'A conta de todo mês está em R$ 8.500,00', texto: 'O aditivo diz R$ 9.200,00.', advogado: false };
       const lida = await ler(SO_O_VALOR, { aoLer: { aditivoDe: contrato.id } });
       expect(lida).toMatchObject({ venceEm: null, leitura: { datas: [], conferir: [linha] } });
-      expect(lida.leitura.aoGuardar).toEqual(['Fica junto de "Contrato do aluguel". Sem uma data nova, as datas dele não mudam.', 'O valor não muda a conta de todo mês. Só é comparado.']);
+      expect(lida.leitura.aoGuardar).toEqual(['Fica junto de "Contrato do aluguel". Sem uma data nova, as datas continuam as mesmas.', 'O valor não muda a conta de todo mês. Só é comparado.']);
       const g = await juntar(SO_O_VALOR, contrato.id);
       expect((await gaveta(g.id)).leitura.conferir).toEqual([linha]);
       expect((await gaveta(contrato.id)).leitura.conferir).toContainEqual(linha);
@@ -1184,7 +1270,7 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       ficha.campos.find((c: any) => c.chave === 'prazo').partes.fim = '2030-06-30';
       const conta: any = await de.leitor.conta(dono, lojaA, { papelId: g.id, ficha });
       expect(conta).toMatchObject({ ultimoDiaSeguro: '2029-11-15', folgaDias: 45 });
-      expect(conta.aoGuardar[0]).toBe('Fica junto de "Contrato do aluguel", e as datas dele passam a ser estas.');
+      expect(conta.aoGuardar[0]).toBe('Fica junto de "Contrato do aluguel", e as datas que valem passam a ser estas.');
       await recusa(de.leitor.conta(dono, lojaA, { papelId: g.id, aditivoDe: contrato.id, ficha }), 'VENCIMENTO_INVALIDO');
       await de.leitor.gravarFicha(dono, lojaA, g.id, { sha256, versaoLida, ficha });
       expect(await naLista(contrato.id)).toMatchObject({ venceEm: '2029-12-30', diaSeguro: '2029-11-15', aditivos: 1 });
@@ -1285,8 +1371,8 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       };
       const um = <V,>(l: readonly V[]): V => l[sorteio(l.length)];
       const alguns = (l: readonly string[]): string[] => l.filter(() => sorteio(3) === 0);
-      const papeis: any[] = [];
-      const datas: any[] = [];
+      const papeis: PapelEmLote[] = [];
+      const apagados: string[] = [];
       const contratos: string[] = [];
       for (let k = 0; k < 140; k++) {
         const contrato = randomUUID();
@@ -1297,49 +1383,28 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
         for (let i = 0; i <= quantos; i++) {
           const id = i ? randomUUID() : contrato;
           const daqui = um([null, null, -40, -1, 0, 3, 20, 31, 200]);
-          const vence = daqui === null ? null : somarDias(HOJE, daqui);
-          const comFicha = i > 0 || sorteio(8) > 0;
-          papeis.push({
-            id,
-            vence,
-            folga: um([30, 5]),
-            minuto: i && hora ? 1 : i,
-            apagado: i > 0 && sorteio(6) === 0,
-            andamento: !i && sorteio(6) === 0,
-            contrato: i ? contrato : null,
-            comFicha,
-            campos: alguns(['prazo', 'valor', 'garant', 'multa']).map((chave) => ({ chave, rotulo: chave, texto: `${chave} ${i}`, partes: {}, pagina: null, clausula: null, onde: null })),
-            pedem: alguns(['prazo', 'valor', 'garant', 'data', ...(sorteio(5) === 0 ? ['suspeito'] : [])]),
-          });
-          if (!comFicha) continue;
-          const base = vence ?? HOJE;
+          const venceEm = daqui === null ? null : somarDias(HOJE, daqui);
+          const base = venceEm ?? HOJE;
+          const folga = um([30, 5]);
+          const datas: NonNullable<PapelEmLote['datas']> = [];
           // A data mudada à mão numa ficha que não tinha nenhuma fica só no papel, sem linha.
-          if (vence && sorteio(6) > 0) datas.push({ papel: id, chave: 'fim', dia: vence, folga: papeis[papeis.length - 1].folga, decide: true });
-          if (sorteio(3) === 0) datas.push({ papel: id, chave: 'fecha', dia: somarDias(base, um([-10, 45])), folga: 7, decide: false });
-          if (sorteio(3) === 0) datas.push({ papel: id, chave: 'abre', dia: somarDias(base, um([-5, 9])), folga: null, decide: false });
-          if (sorteio(3) === 0) datas.push({ papel: id, chave: um(['parcela', 'data_base']), dia: somarDias(HOJE, um([-3, 2, 15, 60])), folga: null, decide: false });
+          if (venceEm && sorteio(6) > 0) datas.push({ chave: 'fim', dia: venceEm, folgaDias: folga, decide: true });
+          if (sorteio(3) === 0) datas.push({ chave: 'fecha', dia: somarDias(base, um([-10, 45])), folgaDias: 7, decide: false });
+          if (sorteio(3) === 0) datas.push({ chave: 'abre', dia: somarDias(base, um([-5, 9])), folgaDias: null, decide: false });
+          if (sorteio(3) === 0) datas.push({ chave: um(['parcela', 'data_base']), dia: somarDias(HOJE, um([-3, 2, 15, 60])), folgaDias: null, decide: false });
+          const ficha = {
+            campos: alguns(['prazo', 'valor', 'garant', 'multa']),
+            pedem: alguns(['prazo', 'valor', 'garant', 'data', ...(sorteio(5) === 0 ? ['suspeito'] : [])]),
+            aditivoDe: i ? contrato : null,
+          };
+          const lido = i > 0 || sorteio(8) > 0;
+          papeis.push({ id, tipo: 'aluguel', venceEm, folga, minuto: i && hora ? 1 : i, andamento: !i && sorteio(6) === 0, ficha: lido ? ficha : null, datas: lido ? datas : [] });
+          if (i && sorteio(6) === 0) apagados.push(id);
         }
       }
-      await q(
-        `insert into vencimento_papel (id, tenant_id, unidade_id, tipo, categoria, nome, vence_em, folga_dias, quem_abre, andamento_desde, criado_em, arquivo, arquivo_nome, arquivo_mime, arquivo_bytes, arquivo_sha256)
-         select c.id, $1, $2, 'aluguel', 'contrato_seguro', 'Papel', c.vence, c.folga, 'presidente', case when c.andamento then now() end,
-                timestamptz '2026-12-01 12:00+00' + c.minuto * interval '1 minute', '\\x25'::bytea, 'x.pdf', 'application/pdf', 1, c.id::text
-           from jsonb_to_recordset($3::jsonb) as c(id uuid, vence date, folga int, andamento boolean, minuto int)`,
-        [T, lojaB, JSON.stringify(papeis)],
-      );
-      await q(
-        `insert into vencimento_ficha (papel_id, tenant_id, familia, versao, campos, pede_por, aditivo_de)
-         select c.id, $1, 'aluguel', 1, c.campos, array(select jsonb_array_elements_text(c.pedem)), c.contrato
-           from jsonb_to_recordset($2::jsonb) as c(id uuid, campos jsonb, pedem jsonb, contrato uuid, "comFicha" boolean) where c."comFicha"`,
-        [T, JSON.stringify(papeis)],
-      );
-      await q(
-        `insert into vencimento_data (tenant_id, papel_id, chave, nome, dia, folga_dias, decide)
-         select $1, d.papel, d.chave, d.chave, d.dia, d.folga, d.decide from jsonb_to_recordset($2::jsonb) as d(papel uuid, chave text, dia date, folga int, decide boolean)`,
-        [T, JSON.stringify(datas)],
-      );
+      await semear(papeis);
       // Apagados depois, como na vida: o gatilho leva a ficha deles.
-      await q(`update vencimento_papel set apagado_em = now() where id = any($1::uuid[])`, [papeis.filter((p) => p.apagado).map((p) => p.id)]);
+      await q(`update vencimento_papel set apagado_em = now() where id = any($1::uuid[])`, [apagados]);
 
       const r: any = await de.venc.listar(dono, lojaB, { limite: '200' });
       expect(r.total).toBe(contratos.length);
@@ -1352,10 +1417,9 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
         naGaveta.push([d.id, d.situacao, vale?.dia ?? d.venceEm, vale ? vale.diaSeguro : d.diaSeguro, proximaDoPapel(proximas as DataDoPapel[], HOJE)?.dia ?? null, d.aditivos.length]);
       }
       expect(naTela).toEqual(naGaveta);
-      // O sorteio passou por tudo o que interessa.
-      expect(Object.keys(Object.groupBy(naTela, (x: any) => x[1])).sort()).toEqual(['andamento', 'chegando', 'em_dia', 'para_conferir', 'passou', 'sem_ler', 'vencido']);
-      const comAditivoQueManda = naGaveta.filter((x, k) => x[5] > 0 && k >= 0);
-      expect(comAditivoQueManda.length).toBeGreaterThan(50);
+      // O sorteio passou por todas as situações, e a maioria dos contratos tem aditivo.
+      expect([...new Set(naTela.map((x) => x[1]))].sort()).toEqual(['andamento', 'chegando', 'em_dia', 'para_conferir', 'passou', 'sem_ler', 'vencido']);
+      expect(naTela.filter((x) => x[5] > 0).length).toBeGreaterThan(70);
     });
   });
 
@@ -1617,8 +1681,8 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       const achou = async (busca: string, quem = dono): Promise<string[]> => (await de.consulta.fichas(quem, lojaA, { busca })).papeis.map((p: any) => p.papelId);
       expect(await achou('CONTROLE EXEMPLO')).toEqual([pragas.id]);
       expect(await achou('garcom')).toEqual([convencao.id]);
-      expect(await achou('qual é o piso do garçom?')).toEqual([]); // "qual" não está em papel nenhum: a pergunta vai em palavras-chave
-      expect(await achou('piso do garçom')).toEqual([convencao.id]);
+      expect(await achou('Qual é o piso do garçom?')).toEqual([convencao.id]);
+      expect(await achou('piso da cozinheira')).toEqual([]);
       expect(await achou('reajuste do aluguel')).toEqual([aluguel.id]);
       expect(await achou('0417/2026')).toEqual([auto.id]);
       expect(await achou('INFRACAO etiqueta')).toEqual([auto.id]);

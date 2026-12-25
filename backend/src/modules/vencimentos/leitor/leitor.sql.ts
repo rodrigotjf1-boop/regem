@@ -8,32 +8,52 @@ import { DATAS_QUE_SEGUEM, TIPOS_COM_FICHA, consumoDoTipo } from './leitor.regra
 //
 // O ADITIVO fica dentro do contrato que ele completa: cada papel guarda só o que está escrito nele, e o que vale se junta na
 // leitura. São as mesmas regras de `oQueVale` (`aditivo.ts`): a spec com Postgres compara as duas.
+//
+// Cada busca destas peças é pelo id do papel, e o jeito de fazê-la não fica à escolha do banco (o `offset 0`): conforme a
+// estatística que ele tem na hora, ele lia `vencimento_papel` ou `vencimento_ficha` inteira a cada linha da lista. Sem aditivo
+// (`ad.ids` nulo), a conta do conjunto nem roda.
 
 const lista = (valores: readonly string[]): string => valores.map((v) => `'${v}'`).join(', ');
 
+const JUNTAR_A_FICHA = `
+  left join lateral (
+    select x.papel_id, x.suspeito, x.pede_por, x.campos from vencimento_ficha x where x.papel_id = p.id offset 0) f on true`;
+/** `f`: a ficha do papel `p`, nula enquanto ele não foi lido. */
+export const juntarAFicha = sql.raw(JUNTAR_A_FICHA);
+
 const JUNTAR_O_ADITIVO = `
   left join lateral (
-    select pa.id, pa.nome, pa.vence_em, pa.folga_dias
-      from vencimento_ficha fa join vencimento_papel pa on pa.id = fa.papel_id and pa.tenant_id = p.tenant_id
-     where fa.aditivo_de = p.id and pa.apagado_em is null and pa.vence_em is not null
-     order by pa.criado_em desc, pa.id desc
+    select case when pa.vence_em is not null then pa.id end as id, pa.nome, pa.vence_em,
+           case when pa.vence_em is not null then pa.folga_dias end as folga_dias,
+           array_agg(pa.id) over (order by pa.criado_em, pa.id rows between unbounded preceding and unbounded following) as ids
+      from vencimento_ficha fa
+     cross join lateral (
+           select x.id, x.nome, x.vence_em, x.folga_dias, x.criado_em from vencimento_papel x
+            where x.id = fa.papel_id and x.tenant_id = p.tenant_id and x.apagado_em is null
+           offset 0) pa
+     where fa.aditivo_de = p.id
+     order by (pa.vence_em is null), pa.criado_em desc, pa.id desc
      limit 1) ad on true`;
-/** `ad`: o aditivo que manda nas datas do papel `p` — o guardado por último que tem data. */
+/**
+ * `ad`: o aditivo que manda nas datas do papel `p` (o guardado por último que tem data; sem nenhum com data, `ad.id` é nulo) e,
+ * em `ad.ids`, todos os aditivos dele, do mais antigo para o mais novo.
+ */
 export const juntarOAditivo = sql.raw(JUNTAR_O_ADITIVO);
 /** Enquanto o contrato existir, o aditivo dele não é linha, conta nem aviso à parte. */
-export const semOsAditivos = sql.raw(`and not exists (
-  select 1 from vencimento_ficha fa join vencimento_papel pai on pai.id = fa.aditivo_de and pai.tenant_id = p.tenant_id
-   where fa.papel_id = p.id and pai.apagado_em is null)`);
+export const semOsAditivos = sql.raw(`and (
+  select pai.id from vencimento_papel pai
+   where pai.id = (select fa.aditivo_de from vencimento_ficha fa where fa.papel_id = p.id)
+     and pai.tenant_id = p.tenant_id and pai.apagado_em is null) is null`);
 
-/** O papel `p` e os aditivos dele, cada um como `px`. */
-const CONJUNTO = `(select p.id as id union all select fa.papel_id from vencimento_ficha fa where fa.aditivo_de = p.id) c
-      join vencimento_papel px on px.id = c.id and px.tenant_id = p.tenant_id and px.apagado_em is null`;
 const DATAS_QUE_VALEM = `
-    select distinct on (d.chave) d.chave, d.nome, d.dia, d.conta, d.folga_dias, d.decide
-      from ${CONJUNTO}
-      join vencimento_data d on d.papel_id = px.id
-     where px.id = coalesce(ad.id, p.id) or d.chave in (${lista(DATAS_QUE_SEGUEM)})
-     order by d.chave, px.criado_em desc, px.id desc`;
+    select d.chave, d.nome, d.dia, d.conta, d.folga_dias, d.decide
+      from vencimento_data d
+     where d.papel_id = coalesce(ad.id, p.id) and (ad.ids is null or d.chave not in (${lista(DATAS_QUE_SEGUEM)}))
+    union all
+    (select distinct on (d.chave) d.chave, d.nome, d.dia, d.conta, d.folga_dias, d.decide
+       from vencimento_data d
+      where ad.ids is not null and d.papel_id = any(ad.ids || p.id) and d.chave in (${lista(DATAS_QUE_SEGUEM)})
+      order by d.chave, array_position(ad.ids, d.papel_id) desc nulls last)`;
 /** As datas que valem para `p` (com `ad` já ligado), uma por chave. */
 export const datasQueValem = sql.raw(DATAS_QUE_VALEM);
 
@@ -47,8 +67,7 @@ const DATA_QUE_VALE = `
             d.dia desc
    limit 1`;
 
-export const juntarALeitura = sql.raw(`
-  left join vencimento_ficha f on f.papel_id = p.id ${JUNTAR_O_ADITIVO}
+export const juntarALeitura = sql.raw(`${JUNTAR_A_FICHA} ${JUNTAR_O_ADITIVO}
   left join lateral (${DATA_QUE_VALE}) e on true
   left join lateral (
     select d.nome, d.dia from (${DATAS_QUE_VALEM}) d
@@ -59,14 +78,15 @@ export const juntarALeitura = sql.raw(`
 export const VENCE = 'coalesce(e.dia, ad.vence_em, p.vence_em)';
 export const FOLGA = 'coalesce(e.folga_dias, ad.folga_dias, p.folga_dias)';
 
-/** Algum papel do conjunto pede conferência num campo que nenhum aditivo mais novo trouxe. */
-const PEDE_CONFERIR = `exists (
-      select 1 from ${CONJUNTO}
-        join vencimento_ficha x on x.papel_id = px.id cross join unnest(x.pede_por) as k(chave)
-       where not exists (
-         select 1 from vencimento_ficha y join vencimento_papel py on py.id = y.papel_id and py.tenant_id = p.tenant_id and py.apagado_em is null
-          where y.aditivo_de = p.id and (py.criado_em, py.id) > (px.criado_em, px.id)
-            and case when k.chave = 'data' then py.vence_em is not null else y.campos @> jsonb_build_array(jsonb_build_object('chave', k.chave)) end))`;
+/** O que o papel pede ou, com aditivos, o que algum papel do conjunto pede e nenhum aditivo mais novo trouxe. */
+const PEDE_CONFERIR = `case when ad.ids is null then f.pede_por <> '{}' else exists (
+      select 1 from vencimento_ficha x cross join unnest(x.pede_por) as k (chave)
+       where x.papel_id = any(ad.ids || p.id)
+         and not exists (
+           select 1 from vencimento_ficha y
+            where y.papel_id = any(ad.ids) and array_position(ad.ids, y.papel_id) > coalesce(array_position(ad.ids, x.papel_id), 0)
+              and case when k.chave = 'data' then (select py.vence_em from vencimento_papel py where py.id = y.papel_id) is not null
+                       else y.campos @> jsonb_build_array(jsonb_build_object('chave', k.chave)) end)) end`;
 
 // ─────────────── a situação ───────────────
 

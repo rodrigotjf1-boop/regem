@@ -229,6 +229,12 @@ describe('para conferir, por regra fixa', () => {
     expect(conferir('aluguel', fichaDe(ALUGUEL)).join()).not.toContain('conta de todo mês');
   });
 
+  it('aluguel: o valor que veio de um aditivo não é o do começo do contrato', () => {
+    const campos = fichaDe(ALUGUEL).map((c) => (c.chave === 'valor' ? campo('aluguel', 'valor', { valor: 9200, diaDoMes: 10 }) : c));
+    const linha = paraConferir({ tipo: 'aluguel', campos, doAditivo: ['valor'], datas: [], hoje: HOJE, loja: { contaDoAluguel: 9740 } }).find((c) => c.chave === 'valor');
+    expect(linha).toEqual({ chave: 'valor', titulo: 'A conta de todo mês está em R$ 9.740,00', texto: 'O aditivo diz R$ 9.200,00.', advogado: false });
+  });
+
   it('aluguel: três garantias, o contrato de menos de 5 anos e o prazo que não bate com as datas', () => {
     const campos = [campo('aluguel', 'prazo', { meses: 36, inicio: '2026-02-01', fim: '2028-06-30' }), campo('aluguel', 'garant', { fianca: true, caucao: true, caucaoAlugueis: null, seguroFianca: true, cessao: null })];
     expect(conferir('aluguel', campos)).toEqual([

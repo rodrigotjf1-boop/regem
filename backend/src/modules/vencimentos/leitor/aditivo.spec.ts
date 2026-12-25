@@ -23,7 +23,7 @@ const aditivo = (tipo: string, campos: Record<string, Partes>, nome = '1º aditi
     Object.entries(campos).map(([chave, partes]) => campo(tipo, chave, partes)),
     mais,
   );
-const texto = (v: { campos: CampoLido[] }, chave: string): string | undefined => v.campos.find((c) => c.chave === chave)?.texto;
+const texto = (v: { campos: readonly CampoLido[] }, chave: string): string | undefined => v.campos.find((c) => c.chave === chave)?.texto;
 const dias = (v: { datas: { chave: string; dia: string }[] }): string[] => v.datas.map((d) => `${d.chave} ${d.dia}`);
 const FIM_NOVO = { prazo: { meses: 72, inicio: '2023-07-01', fim: '2029-06-30' } };
 

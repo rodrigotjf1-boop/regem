@@ -381,9 +381,7 @@ export class VencimentosService {
                ${
                  comLeitura
                    ? sql`coalesce(ad.vence_em, p.vence_em)::text as "venceNoPapel", n.nome as "proximaNome", n.dia::text as "proximaDia",
-                         coalesce(f.suspeito, false) as suspeito, f.papel_id is not null as "temFicha",
-                         (select count(*)::int from vencimento_ficha fa join vencimento_papel pa on pa.id = fa.papel_id and pa.tenant_id = p.tenant_id
-                           where fa.aditivo_de = p.id and pa.apagado_em is null) as aditivos,`
+                         coalesce(f.suspeito, false) as suspeito, f.papel_id is not null as "temFicha", cardinality(ad.ids) as aditivos,`
                    : sql``
                }
                p.colaborador_id::text as "colaboradorId", col.nome as pessoa,

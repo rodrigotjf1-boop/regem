@@ -935,7 +935,7 @@ export class MisterAvisosService implements OnModuleInit {
              and ${vence} - ${folga} <= ${somarDias(dataNoFuso(agora), 1)}::date
              ${
                comDatas
-                 ? sql`and not exists (select 1 from vencimento_data d where d.papel_id = coalesce(ad.id, p.id) and d.folga_dias is not null) ${semOsAditivos}`
+                 ? sql`and (select count(*) from vencimento_data d where d.papel_id = coalesce(ad.id, p.id) and d.folga_dias is not null) = 0 ${semOsAditivos}`
                  : sql``
              }
              ${so('p.tenant_id')}`),
