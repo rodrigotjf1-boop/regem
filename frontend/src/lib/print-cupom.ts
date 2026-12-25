@@ -37,6 +37,13 @@ export function imprimirCupomNavegador(
     })
     .join('');
 
+  // A taxa de serviço à parte, com a palavra "opcional" — a conta vem pronta do servidor (`common/taxa-na-via.ts`).
+  const taxa = venda?.taxaNaVia;
+  const linhasDaTaxa = taxa
+    ? `<div class="it"><span>Subtotal</span><span>${brl(taxa.subtotal)}</span></div>
+    <div class="it"><span>Taxa de serviço ${Number(taxa.pct).toLocaleString('pt-BR')}% (opcional)</span><span>${brl(taxa.valor)}</span></div>`
+    : '';
+
   const cab = venda?.mesa ? `Mesa ${esc(venda.mesa)}` : 'Balcão';
   const quando = venda?.fechadaEm ? new Date(venda.fechadaEm) : new Date();
 
@@ -61,6 +68,7 @@ export function imprimirCupomNavegador(
     <div class="hr"></div>
     ${linhas}
     <div class="hr"></div>
+    ${linhasDaTaxa}
     <div class="tot"><span>TOTAL</span><span>${brl(venda?.total)}</span></div>
     ${venda?.forma ? `<div class="sub" style="margin-top:4px">Pagamento: ${esc(venda.forma)}</div>` : ''}
     <div class="aviso">${AVISO_NAO_FISCAL}</div>

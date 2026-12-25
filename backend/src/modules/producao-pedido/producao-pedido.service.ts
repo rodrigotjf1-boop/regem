@@ -38,6 +38,7 @@ import {
 import { inicioDoPreparo, preparoDoTipo } from '../../common/pedido-agendado';
 import { ehCanceladoPeloCliente } from '../../common/cancelamento-pelo-cliente';
 import { textoDaObservacao } from '../../common/observacao-do-pedido';
+import { taxaNaVia } from '../../common/taxa-na-via';
 import { caixaAltaNaVia, textoNaVia } from '../../common/texto-na-via';
 import {
   equipamento,
@@ -1762,6 +1763,7 @@ export class ProducaoPedidoService {
       mesa?: string | null;
       itens: { quantidade: number; descricao: string; precoUnitario: number; complementosTexto?: string | null }[];
       total: number;
+      taxaServicoPct?: number | string | null; // os 10% da venda: saem à parte, com "(opcional)" (`taxa-na-via.ts`)
       forma?: string | null;
       atendente?: string | null;
     },
@@ -1769,6 +1771,7 @@ export class ProducaoPedidoService {
     perfilCaixa?: { campos: any[] } | null,
   ): string {
     const L = layout ?? {};
+    const taxa = taxaNaVia(dados.total, dados.taxaServicoPct, dados.itens);
     // Fase 3 — se houver perfil (caixa), o cupom sai por perfil (ordem/alinhamento/
     // negrito). O nome da loja usa o cabeçalho configurado; o rodapé vai no fim.
     if (perfilCaixa?.campos?.length) {
@@ -1778,7 +1781,8 @@ export class ProducaoPedidoService {
           senha: dados.senha,
           senhaPrefixo: dados.senhaPrefixo ?? null,
           itens: dados.itens,
-          subtotal: dados.total,
+          subtotal: taxa ? taxa.subtotal : dados.total,
+          taxaServico: taxa,
           totalGeral: dados.total,
           pagamento: dados.forma,
           operador: dados.atendente,
@@ -1808,7 +1812,10 @@ export class ProducaoPedidoService {
       }
       l.push(linha);
     }
-    if (on('mostrarTotal')) l.push(`TOTAL: ${money(dados.total)}`);
+    if (on('mostrarTotal')) {
+      if (taxa) l.push(`Subtotal: ${money(taxa.subtotal)}`, `${taxa.rotulo}: ${money(taxa.valor)}`);
+      l.push(`TOTAL: ${money(dados.total)}`);
+    }
     if (dados.forma && on('mostrarPagamento')) l.push(`Pagamento: ${dados.forma}`);
     if (dados.atendente && on('mostrarAtendente')) l.push(`Atendente: ${textoNaVia(dados.atendente)}`);
     if (on('mostrarData')) l.push(dataHoraNoFuso());
@@ -1874,6 +1881,7 @@ export class ProducaoPedidoService {
     const semPedidoRepetido = mesmoNumero && !ficaOPedido;
     // Texto em várias linhas (cabeçalho e rodapé são caixas de texto): cada linha leva o estilo do campo.
     const linhasDe = (t: unknown) => String(t ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const linhaDaTaxa = () => (dados.taxaServico ? [`${dados.taxaServico.rotulo}: ${money(dados.taxaServico.valor)}`] : []);
     // Texto (uma ou mais linhas) de cada campo a partir dos dados. [] = não imprime.
     const CAMPO: Record<string, () => string[]> = {
       // "9 - DELIVERY" (16/11 e 20/12/2026); no cupom do delivery, o canal e o nº do pedido nele logo abaixo da senha.
@@ -1891,7 +1899,9 @@ export class ProducaoPedidoService {
       tipoPedido: () => (dados.tipoPedido ? [String(dados.tipoPedido)] : []),
       operador: () => (dados.operador ? [`Operador: ${textoNaVia(dados.operador)}`] : []),
       // itens é tratado à parte no loop (estilo por linha: nome/complemento/obs/valor).
-      subtotal: () => (dados.subtotal != null ? [`Subtotal: ${money(dados.subtotal)}`] : []),
+      // A taxa de serviço da venda (`taxa-na-via.ts`) logo abaixo do subtotal; no modelo sem o subtotal, logo acima do total.
+      // Não é campo do modelo: a loja que cobra a taxa não a esconde da conta do cliente.
+      subtotal: () => (dados.subtotal != null ? [`Subtotal: ${money(dados.subtotal)}`, ...linhaDaTaxa()] : []),
       // Pedido de canal: uma linha por quem bancou (a loja, a entrega grátis do canal) — via do delivery, 29/11/2026.
       desconto: () =>
         Array.isArray(dados.descontos) && dados.descontos.length
@@ -1899,7 +1909,7 @@ export class ProducaoPedidoService {
           : dados.desconto
             ? [`Desconto: -${money(dados.desconto)}`]
             : [],
-      totalGeral: () => (dados.totalGeral != null ? [`TOTAL: ${money(dados.totalGeral)}`] : []),
+      totalGeral: () => (dados.totalGeral != null ? [...(mostra('subtotal') ? [] : linhaDaTaxa()), `TOTAL: ${money(dados.totalGeral)}`] : []),
       pagamento: () => {
         const ls: string[] = [];
         if (dados.pagamento) ls.push(`Pagamento: ${dados.pagamento}`);
