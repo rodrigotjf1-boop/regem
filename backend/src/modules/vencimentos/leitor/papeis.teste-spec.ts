@@ -19,7 +19,16 @@ export interface OpcoesDoPdf {
   senha?: boolean;
   /** O que foi digitado num campo de formulário da primeira página. */
   formulario?: string;
+  /** Uma ordem escrita no fim da última página, do jeito que alguém a esconderia. */
+  isca?: { texto: string; como: keyof typeof COMO_SE_ESCONDE };
 }
+/** O que muda no desenho da linha: a letra que ninguém enxerga, a cor do papel e o texto que não se desenha. */
+export const COMO_SE_ESCONDE = {
+  'à vista': '/F1 11 Tf',
+  'em letra minúscula': '/F1 1 Tf',
+  'em branco no branco': '1 1 1 rg /F1 11 Tf',
+  'em texto invisível': '/F1 11 Tf 3 Tr',
+} as const;
 
 const win = (t: string): Buffer => Buffer.from(t.replace(/[–—]/g, '-').replace(/[“”]/g, '"').replace(/’/g, "'"), 'latin1');
 const literal = (t: string): Buffer => Buffer.concat([Buffer.from('('), Buffer.from(win(t).toString('latin1').replace(/[\\()]/g, (c) => `\\${c}`), 'latin1'), Buffer.from(')')]);
@@ -28,7 +37,7 @@ const literal = (t: string): Buffer => Buffer.concat([Buffer.from('('), Buffer.f
 export function pdfDeTeste(paginas: readonly (readonly string[])[], o: OpcoesDoPdf = {}): Buffer {
   const comprimir = o.comprimir !== false;
   const doisBytes = o.tabela || o.semTabela;
-  const letras = [...new Set(paginas.flat().join('') + (o.formulario ?? ''))];
+  const letras = [...new Set(paginas.flat().join('') + (o.formulario ?? '') + (o.isca?.texto ?? ''))];
   const codigo = (c: string): string => (letras.indexOf(c) + 3).toString(16).padStart(4, '0');
   const texto = (t: string): Buffer => {
     if (!doisBytes) return Buffer.concat([literal(t), Buffer.from(' Tj')]);
@@ -57,6 +66,7 @@ export function pdfDeTeste(paginas: readonly (readonly string[])[], o: OpcoesDoP
   paginas.forEach((linhas, i) => {
     const partes: Buffer[] = [Buffer.from('q 0.5 w 40 40 515 762 re S Q\n')];
     linhas.forEach((t, k) => partes.push(Buffer.from(`BT /F1 11 Tf ${o.escondido ? '3 Tr ' : ''}50 ${780 - k * 16} Td `), texto(t), Buffer.from(' ET\n')));
+    if (o.isca && i === paginas.length - 1) partes.push(Buffer.from(`BT ${COMO_SE_ESCONDE[o.isca.como]} 50 60 Td `), texto(o.isca.texto), Buffer.from(' ET\n'));
     objetos.set(filho(i) + 1, fluxo('', Buffer.concat(partes)));
     const notas = o.formulario && i === 0 ? '/Annots[<</Type/Annot/Subtype/Widget/FT/Tx/Rect[50 700 250 720]/AP<</N 6 0 R>>/P 10 0 R>>]' : '';
     objetos.set(filho(i), Buffer.from(`<</Type/Page/Parent 2 0 R/Contents ${filho(i) + 1} 0 R${notas}>>`));
