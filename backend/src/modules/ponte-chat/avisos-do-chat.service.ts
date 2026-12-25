@@ -14,7 +14,9 @@ import { MotivoDoAviso, TEXTO_PADRAO, montarAviso } from './texto-do-chat';
 // duas réplicas, duas voltas e o botão "estou chegando" junto do automático não mandam dois). Só com a ponte LIGADA e o
 // aviso ligado nos ajustes; só pedido de entrega do iFood e da 99. "Saiu" e "chegando" só na ENTREGA DA LOJA: quando o
 // entregador é da plataforma (iFood deliveredBy=IFOOD, 99 delivery_type=1), quem avisa o cliente é a própria plataforma —
-// a mesma regra da fila do entregador (`SEM_LOGISTICA_DO_CANAL`). O "obrigado" vale para as duas.
+// a mesma regra da fila do entregador (`SEM_LOGISTICA_DO_CANAL`). O "obrigado" não depende de quem entrega, mas só vai pelo
+// iFood: a 99 tira o pedido encerrado da lista de conversas, e a ponte não tem mais onde escrever (até 24/12/2026, 1 saiu e
+// 148 falharam — cada um segurava a fila da 99 por minutos, na frente da resposta a um cliente que ainda esperava).
 //
 // "Saiu" e "obrigado" nascem de uma rotina da nuvem (o processador) porque a 99 não tem ação de despacho e o despacho
 // feito no servidor da loja não gera evento na nuvem; "chegando", da cerca de 70 m do entregador (que roda na nuvem).
@@ -87,7 +89,7 @@ export class AvisosDoChatService {
          and ((m.motivo = 'saiu' and rc.chat_aviso_saiu and pe.status = 'despachado'
                and pe.despachado_em > now() - make_interval(mins => ${JANELA_SAIU_MIN})
                and ${SEM_LOGISTICA_DO_CANAL})
-           or (m.motivo = 'obrigado' and rc.chat_aviso_obrigado and pe.status in ('entregue', 'concluido')
+           or (m.motivo = 'obrigado' and rc.chat_aviso_obrigado and pe.canal = 'ifood' and pe.status in ('entregue', 'concluido')
                and coalesce(pe.entregue_em, pe.concluido_em) > now() - make_interval(mins => ${JANELA_OBRIGADO_MIN})))
          and not exists (select 1 from chat_plataforma_msg c where c.pedido_id = pe.id and c.motivo = m.motivo)
        order by pe.criado_em

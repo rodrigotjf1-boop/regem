@@ -180,6 +180,24 @@ export function fraseForaDoHorarioNoChat(equipe: SituacaoDaEquipe | null | undef
   return candidatas.find((t) => t.length <= TEXTO_MAX && !temContatoProibido(t)) ?? FORA_DO_HORARIO_FIXA;
 }
 
+/**
+ * Por que nada do Regem sai pelo canal agora: nenhum PC da ponte responde por ele, ou as mensagens pararam de sair com a ponte
+ * ligada e logada (`canal-mudo.ts` — em 09/12/2026 o iFood trocou a tela do Gestor e o robô "respondeu" por 15 noites ao nada).
+ */
+export type SemEnvio = 'sem_ponte' | 'mudo';
+
+/** O chat de cada plataforma, como a equipe lê: "pelo chat do iFood", "pelo chat da 99". */
+export const doChat = (canal: string): string => (canal === 'ifood' ? 'do iFood' : 'da 99');
+/** Por onde a equipe responde quando o Regem não consegue: a tela da própria plataforma. */
+export const TELA_DA_PLATAFORMA: Record<'ifood' | '99food', string> = { ifood: 'Gestor de Pedidos do iFood', '99food': 'portal da 99' };
+
+/** O "já fiz" do caso quando o robô não pôde responder: o que não aconteceu e, com o canal mudo, por onde a equipe responde. */
+export function naoRespondeu(canal: 'ifood' | '99food', porque: SemEnvio): string {
+  return porque === 'mudo'
+    ? `Não respondeu: as mensagens do Regem não estão saindo pelo chat ${doChat(canal)} agora. Responda pelo ${TELA_DA_PLATAFORMA[canal]}.`
+    : `Não respondeu: nenhum PC da ponte envia pelo chat ${doChat(canal)} agora`;
+}
+
 /** No máximo tantas respostas do robô por pedido na última hora — depois, a pergunta repetida vai para uma pessoa. */
 export const RESPOSTAS_POR_HORA = 2;
 
@@ -202,6 +220,8 @@ export function decidir(c: {
    * o robô não fala: o que ele dissesse ficaria na fila e cairia em 30 min, e o cliente ficaria sem resposta e sem caso.
    */
   envia?: boolean;
+  /** Com `envia: false`, o motivo (padrão: nenhum PC da ponte responde). */
+  semEnvio?: SemEnvio | null;
 }): Decisao {
   if (c.casoAberto) return { acao: 'quieto' };
   if (c.intencao === 'agradecimento') return { acao: 'nada' };
@@ -225,7 +245,7 @@ export function decidir(c: {
       // "cliente chateado" vem do humor (a tela junta ao motivo — não repetir aqui).
       motivo,
       quer: String(c.fala ?? '').replace(/\s+/g, ' ').trim().slice(0, 300) || null,
-      jaFez: envia ? 'Avisou o cliente no chat que chamou a equipe da loja' : `Não respondeu: nenhum PC da ponte envia pelo chat ${plataforma} agora`,
+      jaFez: envia ? 'Avisou o cliente no chat que chamou a equipe da loja' : naoRespondeu(c.canal, c.semEnvio ?? 'sem_ponte'),
       humor: chateado ? 'chateado' : null,
     },
   };
@@ -306,7 +326,8 @@ export type RecadoNaoDa = 'dois_pedidos' | 'pedido_encerrado' | 'retirada' | 'en
  * A REGRA ÚNICA do recado à entrega (V74): o campo `recadoVaiPara` do pedido e a ferramenta `recado_para_a_entrega` decidem
  * por aqui. CH-8: com dois pedidos do cliente em andamento (a 99 liga a conversa pelo cliente, não pelo pedido), não dá —
  * o atendente pergunta qual é. Só a entrega da LOJA em andamento recebe recado: na retirada não há entrega, e o entregador da
- * plataforma o Regem não alcança. Saiu com o entregador da loja marcado → o app dele; senão → a tela da loja.
+ * plataforma o Regem não alcança. Saiu com o entregador da loja marcado → o app dele; senão → a tela da loja. `entregadorId` só
+ * vem com o app dele LIGADO agora (`entregadorDoRecadoSql`, ERR-1943).
  */
 export function destinoDoRecado(p: { status: string; modo: ModoEntrega; entregadorId?: unknown; doisPedidos?: boolean }): {
   vaiPara: DestinoDoRecado;

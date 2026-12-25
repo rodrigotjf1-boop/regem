@@ -14,6 +14,7 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
 import { ehServidorLocal } from '../../common/modo';
+import { appDoEntregadorLigadoSql } from '../../common/app-do-entregador';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import {
   HORAS_DEPOIS_DA_ENTREGA,
@@ -55,6 +56,11 @@ export type AvisoNoCaso = {
 export type EntregadorDoCaso = {
   /** O caso tem um pedido com entregador da loja (pelo app). */
   entregador: { id: string; nome: string | null } | null;
+  /**
+   * O app dele deu sinal nos últimos minutos (`appDoEntregadorLigadoSql`, ERR-1943)? false = o aviso fica no app, mas ele pode
+   * não ver: a tela pede para ligar. null = sem entregador.
+   */
+  appLigado: boolean | null;
   /** Dá para avisar agora? Senão, `porQueNao` diz o motivo para a tela. */
   podeAvisar: boolean;
   porQueNao: string | null;
@@ -81,6 +87,7 @@ export class AvisarOEntregadorService {
         select c.id, c.status, c.unidade_id as "unidadeId", c.pedido_id as "pedidoId",
                p.status as "pedidoStatus", p.tipo as "pedidoTipo", p.entregador_id as "entregadorId",
                coalesce(e.nome, p.entregador_nome) as "entregadorNome",
+               ${appDoEntregadorLigadoSql(tenantId, sql`p.entregador_id`)} as "appLigado",
                (p.status = 'concluido'
                 and coalesce(p.concluido_em, p.entregue_em) <= now() - make_interval(hours => ${HORAS_DEPOIS_DA_ENTREGA})) as "concluidoHaMuito"
           from atendimento_chamado c
@@ -113,7 +120,7 @@ export class AvisarOEntregadorService {
     const c = await this.caso(tenantId, id);
     const motivos = MOTIVOS_DO_AVISO.map((valor) => ({ valor, rotulo: ROTULO_DO_MOTIVO[valor] }));
     if (!c.pedidoId || !c.entregadorId)
-      return { entregador: null, podeAvisar: false, porQueNao: this.porQueNao(c), motivos, avisos: [] };
+      return { entregador: null, appLigado: null, podeAvisar: false, porQueNao: this.porQueNao(c), motivos, avisos: [] };
     const avisos = linhas(
       await this.db.execute(sql`
         select a.id, a.origem, a.motivo, a.texto, q.nome as "enviadoPor", a.criado_em as em, a.visto_em as "vistoEm",
@@ -141,6 +148,7 @@ export class AvisarOEntregadorService {
     const porQueNao = c.status !== 'aberto' ? 'O caso já foi resolvido.' : this.porQueNao(c);
     return {
       entregador: { id: String(c.entregadorId), nome: c.entregadorNome ?? null },
+      appLigado: c.appLigado === true,
       podeAvisar: !porQueNao,
       porQueNao,
       motivos,
@@ -176,7 +184,8 @@ export class AvisarOEntregadorService {
   /**
    * Na nuvem: grava o aviso para o entregador do pedido. Toda recusa vem ANTES de gravar (V86): motivo fora da lista,
    * recado longo, caso resolvido, sem pedido/entregador, pedido fora do tempo. A auditoria guarda quem, o motivo e o
-   * tamanho do recado — não o texto.
+   * tamanho do recado — não o texto. Com o app dele fechado o aviso é gravado do mesmo jeito (aparece quando ele abrir) e a
+   * resposta diz `appLigado: false`: a tela pede para a equipe ligar.
    */
   async avisarNaEmpresa(
     tenantId: string,
@@ -202,7 +211,8 @@ export class AvisarOEntregadorService {
       chamadoId: c.id,
       enviadoPor: ator.id,
     });
-    if (r.estado !== 'avisado') throw new ConflictException('Não deu para avisar o entregador deste pedido agora.');
+    if (r.estado !== 'avisado' && r.estado !== 'sem_app') throw new ConflictException('Não deu para avisar o entregador deste pedido agora.');
+    const appLigado = r.estado === 'avisado';
     await this.auditoria
       ?.registrar({
         tenantId,
@@ -213,12 +223,12 @@ export class AvisarOEntregadorService {
         acao: 'avisou_o_entregador',
         entidadeTipo: 'atendimento_chamado',
         entidadeId: c.id,
-        detalhe: { pedidoId: c.pedidoId, motivo, avisoId: r.id, letras: nota.length },
+        detalhe: { pedidoId: c.pedidoId, motivo, avisoId: r.id, letras: nota.length, appLigado },
         origem,
       })
       .catch((e: any) => this.logger.warn(`auditoria do aviso ao entregador (caso ${c.id}): ${e?.message ?? e}`));
     this.events.emit('atendimento.mudou', { tenantId, id: c.id, motivo: 'avisou_o_entregador' });
-    return { ok: true, id: r.id };
+    return { ok: true, id: r.id, appLigado };
   }
 
   // ───────────────────────── a nuvem, do servidor da loja ─────────────────────────

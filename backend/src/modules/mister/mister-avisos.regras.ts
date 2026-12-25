@@ -11,6 +11,7 @@ import { ehAvisoObrigatorio } from './mister-travas';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
 import { FUSO_OPERACAO, dataNoFuso, horaNoFuso, somarDias } from '../../common/data';
 import { POLLER_ERRO_APOS_MS } from '../../common/falhas-do-poller';
+import { type EmailPronto, escaparHtml } from '../../common/email-a-diretoria';
 import { recebedorDoPix } from '../../common/documento-por-foto';
 import { diasParaVencer } from '../fiscal/certificado';
 import { pedidoComoNoQuadro } from './mister-agente.regras';
@@ -21,6 +22,8 @@ import { HORAS_DO_PEDIDO_DE_PESSOA } from '../vagas/pre-entrevista/perguntas';
 import { pendenciasDoCandidato, type RespostasParaPendencias } from '../vagas/pendencias';
 import { ANTECEDENCIA_MINIMA_DIAS, APessoa, diaCurto, funcaoNaFrase, horaNoFusoDaLoja, horarioCurto } from '../convocacao/textos';
 import { listaComE } from '../contrato/textos/comum';
+import { type ChatMudo, caixaNaFrente, chaveDoMudo } from '../ponte-chat/canal-mudo';
+import { TELA_DA_PLATAFORMA, doChat } from '../ponte-chat/robo-do-chat';
 
 export const DESTINOS = ['presidente', 'gerente', 'tela', 'kds', 'atendimento', 'dms'] as const;
 export type Destino = (typeof DESTINOS)[number];
@@ -184,7 +187,9 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     tipo: 'canal_desconectado',
     grupo: 'Na loja',
     titulo: 'iFood ou 99 desconectado',
-    descricao: 'A loja parou de receber pedidos de um canal, ou o chat do iFood ficou sem ninguém respondendo (a ponte do chat sem login ou sem sinal).',
+    descricao:
+      'A loja parou de receber pedidos de um canal, o chat do iFood ficou sem ninguém respondendo (a ponte do chat sem login ou sem sinal), ' +
+      'ou as mensagens do Regem pararam de sair pelo chat do iFood ou da 99.',
     padrao: regra(['gerente', 'tela']),
     jaFunciona: true,
   },
@@ -775,11 +780,16 @@ export interface Situacao {
 // O teto contra enxurrada (mig 592): alguém de uma empresa passou de 12 avisos numa hora ou de 40 em 24 horas. É sinal de
 // defeito ou de ataque, e quem resolve é a DMS.
 
-export type TipoDaDistribuicao = 'segredo_na_resposta' | 'relatorio_nao_saiu' | 'enxurrada_de_avisos';
+// O chat do iFood ou da 99 que parou de ENVIAR (ERR-1942): quando a plataforma muda a tela dela, quem conserta é a DMS, no
+// programa da ponte. Em 09/12/2026 o iFood trocou a tela do pedido e nada saiu por 15 noites sem ninguém saber. Este vai também
+// por e-mail à Diretoria: o console só avisa quem o abre. A loja recebe o dela (`canal_desconectado`), com o que fazer.
+
+export type TipoDaDistribuicao = 'segredo_na_resposta' | 'relatorio_nao_saiu' | 'enxurrada_de_avisos' | 'chat_nao_envia';
 export const AVISOS_DA_DISTRIBUICAO: Record<TipoDaDistribuicao, RegraDoAviso> = {
   segredo_na_resposta: regra(['dms']),
   relatorio_nao_saiu: regra(['dms']),
   enxurrada_de_avisos: regra(['dms']),
+  chat_nao_envia: regra(['dms']),
 };
 export const TIPOS_DA_DISTRIBUICAO = Object.keys(AVISOS_DA_DISTRIBUICAO) as TipoDaDistribuicao[];
 export const ehAvisoDaDistribuicao = (t: unknown): t is TipoDaDistribuicao => typeof t === 'string' && t in AVISOS_DA_DISTRIBUICAO;
@@ -867,6 +877,54 @@ export function situacaoDaEnxurrada(e: { tenantId: string; segurados: number; pe
       'Os obrigatórios saíram. Procure o que está repetindo: uma regra, um aparelho que liga e desliga, ou uma tentativa de ataque.',
     dados: { segurados, pessoas, assuntos: e.assuntos.slice(0, 6) },
   };
+}
+
+/**
+ * O canal que parou de enviar, para a DMS. O título diz tudo (o Console › Avisos mostra só ele): o canal, desde quando, o motivo
+ * que a ponte deu e a versão dela. O motivo nunca leva texto de cliente (é a frase do programa da ponte).
+ */
+export function situacaoDoChatQueNaoEnvia(c: ChatMudo): Situacao {
+  // " · " é o separador da lista do console; o motivo da 99 pode trazer os botões da caixa.
+  const curto = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t);
+  const motivo = curto(String(c.erro ?? '').replace(/\s*·\s*/g, ', ').trim(), 120) || 'a ponte está ligada e logada, mas não pega a fila';
+  const versao = c.versao ? ` (ponte ${c.versao})` : '';
+  const quando = `${diaMesNoFuso(c.desde)} às ${horaNoFuso(c.desde)}`;
+  return {
+    tenantId: c.tenantId,
+    unidadeId: c.unidadeId,
+    tipo: 'chat_nao_envia',
+    chave: chaveDoMudo(c),
+    titulo: `Chat ${doChat(c.canal)} sem enviar desde ${quando}: ${motivo}${versao}`,
+    detalhe:
+      `${c.falhas} mensagens do Regem não saíram desde a última que saiu${c.ponte ? `, pelo PC da ponte "${c.ponte}"` : ''}. ` +
+      `Confira se a tela ${c.canal === 'ifood' ? 'do Gestor de Pedidos' : 'do portal da 99'} mudou (o programa é a pasta ponte-chat do Regem) ou se há algo aberto na frente. ` +
+      'Os clientes estão sendo passados para a equipe da loja.',
+    dados: { canal: c.canal, empresa: c.empresa, loja: c.loja, falhas: c.falhas, versao: c.versao, motivo: c.erro },
+  };
+}
+
+/** O e-mail à Diretoria com os chats que pararam de enviar (um e-mail por volta, com todos os que abriram). */
+export function emailDoChatQueNaoEnvia(avisos: readonly { titulo: string; detalhe: string | null; dados?: Record<string, unknown> }[], link: string): EmailPronto {
+  const onde = (a: { dados?: Record<string, unknown> }): string => {
+    const empresa = String(a.dados?.empresa ?? '').trim();
+    const loja = String(a.dados?.loja ?? '').trim();
+    return !loja || loja === empresa ? empresa || 'empresa sem nome' : empresa ? `${empresa} (${loja})` : loja;
+  };
+  const canal = (a: { dados?: Record<string, unknown> }): string => `o chat ${doChat(String(a.dados?.canal ?? ''))}`;
+  const um = avisos.length === 1 ? avisos[0] : null;
+  const assunto = um ? `Regem: ${canal(um)} parou de enviar em ${onde(um)}` : `Regem: ${avisos.length} chats de iFood e 99 pararam de enviar`;
+  const abertura = 'O programa da ponte está ligado e lê o que o cliente escreve, mas nada do que o Regem manda chega a ele.';
+  const fim = [
+    'Enquanto isso, o robô não responde por esse chat: a conversa vai para o Atendimento da loja, que também foi avisada.',
+    'Sai um e-mail por episódio. Quando uma mensagem voltar a sair, o aviso fecha sozinho no console.',
+  ];
+  const texto = [abertura, ...avisos.flatMap((a) => ['', `• ${onde(a)}`, `  ${a.titulo}`, ...(a.detalhe ? [`  ${a.detalhe}`] : [])]), '', ...fim, '', `Abrir o console: ${link}`].join('\n');
+  const html =
+    `<p>${escaparHtml(abertura)}</p>` +
+    avisos.map((a) => `<p><strong>${escaparHtml(onde(a))}</strong><br>${escaparHtml(a.titulo)}${a.detalhe ? `<br>${escaparHtml(a.detalhe)}` : ''}</p>`).join('') +
+    fim.map((p) => `<p>${escaparHtml(p)}</p>`).join('') +
+    `<p><a href="${escaparHtml(link)}">Abrir o console</a></p>`;
+  return { assunto, html, texto };
 }
 
 // ───────────────────────────── os avisos de SEGURANÇA (versão 6, M6a) ─────────────────────────────
@@ -1264,6 +1322,7 @@ export function situacaoDa99SemLogin(
 /** Os nomes que o aviso do chat cita, como estão no programa da ponte e no instalador (a spec confere nos dois — V65). */
 export const PONTE_ICONE = 'Regem · Ponte do chat';
 export const PONTE_MENU_ABRIR_IFOOD = 'Abrir o Gestor do iFood';
+export const PONTE_MENU_ABRIR_99 = 'Abrir a 99 (conta principal)';
 export const PONTE_ATALHO = 'Regem Ponte do chat';
 
 /**
@@ -1296,6 +1355,33 @@ export function situacaoDoChatSemResposta(
       ? `No computador da ponte${onde}, clique no ícone "${PONTE_ICONE}", perto do relógio, depois em "${PONTE_MENU_ABRIR_IFOOD}", e entre com o login da loja nessa janela (o login feito em outro navegador não vale). ${enquanto}${pedidos}`
       : `O computador da ponte${onde} está desligado, sem internet ou com o programa fechado. Ligue o computador e abra o "${PONTE_ATALHO}" pelo atalho da Área de trabalho. ${enquanto}${pedidos}`,
     dados: { canal: 'ifood', chat: true, motivo: c.motivo, pedidos: c.pedidos },
+  };
+}
+
+/**
+ * O CHAT que parou de ENVIAR (24/12/2026, ERR-1942; a regra em `ponte-chat/canal-mudo.ts`), para a loja: a ponte está ligada e
+ * logada, lê o que o cliente escreve, e nada do que o Regem manda sai. O que a loja faz: responder pela tela da plataforma e, na
+ * 99, fechar a caixa que ficou aberta na frente do chat — quando é isso, ela mesma resolve. O título não leva hora nem
+ * contagem, para não mudar enquanto dura; o porquê técnico vai só à DMS (`situacaoDoChatQueNaoEnvia`).
+ */
+export function situacaoDoChatMudo(c: ChatMudo): Situacao {
+  const caixa = c.canal === '99food' ? caixaNaFrente(c.erro) : null;
+  const onde = c.maquina ? ` (${c.maquina})` : '';
+  const fechar =
+    caixa === null
+      ? ''
+      : `Há uma janela da 99 aberta na frente do chat${caixa ? ` ("${caixa}")` : ''}: no computador da ponte${onde}, clique no ícone "${PONTE_ICONE}", ` +
+        `perto do relógio, depois em "${PONTE_MENU_ABRIR_99}", e feche essa janela. `;
+  return {
+    tenantId: c.tenantId,
+    unidadeId: c.unidadeId,
+    tipo: 'canal_desconectado',
+    chave: chaveDoMudo(c),
+    titulo: `${c.loja} · chat ${doChat(c.canal)}: as mensagens do Regem não estão chegando ao cliente`,
+    detalhe:
+      `${fechar}${fechar ? 'Até lá, responda' : 'Responda'} os clientes pelo ${TELA_DA_PLATAFORMA[c.canal]}: o que o robô e os avisos automáticos escrevem não sai, ` +
+      'e as conversas sem resposta entram em Atendimento. Volta sozinho quando uma mensagem sair. O suporte da DMS também recebeu este aviso.',
+    dados: { canal: c.canal, chat: true, motivo: 'mudo', falhas: c.falhas },
   };
 }
 

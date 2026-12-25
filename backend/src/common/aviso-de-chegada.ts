@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { sql } from 'drizzle-orm';
+import { appDoEntregadorLigadoSql } from './app-do-entregador';
 import { ehEmpresaDeAvaliacao } from './avaliacao-do-atendente';
 import { ehEnderecoDePredio } from './aviso-da-portaria';
 import { canalAvisaPeloWhatsapp } from './grupo-do-canal';
@@ -19,8 +20,6 @@ import { canalAvisaPeloWhatsapp } from './grupo-do-canal';
 // Antes de sair, o atendente só diz o que costuma acontecer se a loja USA o app do entregador (alguma posição nos últimos 7
 // dias, da loja ou sem loja): "quando ele sair e estiver chegando, você recebe um aviso aqui". Sem isso, nunca promete.
 
-/** A posição "ao vivo" do entregador: a dos últimos N minutos (a mesma da previsão de chegada e do rastreio). */
-export const MINUTOS_DO_GPS_AO_VIVO = 10;
 /** A loja "usa o app do entregador" se algum entregador dela mandou posição nestes últimos dias. */
 export const DIAS_DO_APP_EM_USO = 7;
 
@@ -137,9 +136,7 @@ export async function avisoDeChegadaDosPedidos(
           select pe.id::text as id,
                  coalesce(ch.avisada, false) as avisada,
                  (ch.lat is not null and ch.lng is not null) as tem_destino,
-                 exists(select 1 from entregador_posicao pos
-                         where pos.colaborador_id = pe.entregador_id and pos.tenant_id = pe.tenant_id
-                           and pos.atualizado_em >= now() - make_interval(mins => ${MINUTOS_DO_GPS_AO_VIVO})) as ao_vivo
+                 ${appDoEntregadorLigadoSql(tenantId, sql`pe.entregador_id`)} as ao_vivo
             from pedido_externo pe
             left join entregador_chegada ch on ch.pedido_id = pe.id
            where pe.tenant_id = ${tenantId}::uuid
