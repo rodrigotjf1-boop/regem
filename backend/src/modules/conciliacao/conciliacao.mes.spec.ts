@@ -187,7 +187,7 @@ describe('fechar o mês', () => {
   });
 
   it('a frase do mês fechado diz quem fechou, a conta e o que ficou de diferença', () => {
-    const f: FechamentoDoMes = { id: 'f', recebiveis: 9, deviaCentavos: 4_261_802, caiuCentavos: 4_261_802, partes: {}, ajustes: 0, taxas: [], extratoAte: '2026-11-30', em: '2026-12-04T15:00:00.000Z', porId: 'eu', por: 'Paula' };
+    const f: FechamentoDoMes = { id: 'f', recebiveis: 9, deviaCentavos: 4_261_802, caiuCentavos: 4_261_802, partes: {}, ajustes: 0, taxas: [], extratoAte: '2026-11-30', em: '2026-12-04T15:00:00.000Z', porId: 'eu', por: 'Paula', resumo: null };
     expect(fraseDoFechado(f, '2026-12-04', 'eu')).toBe('Fechado por você, sexta, 04/12, com o PIN: 9 recebíveis, R$ 42.618,02 deviam cair e R$ 42.618,02 caíram. Bateu.');
     expect(fraseDoFechado({ ...f, caiuCentavos: 4_260_562 }, '2026-12-04', 'outra')).toBe(
       'Fechado por Paula, sexta, 04/12, com o PIN: 9 recebíveis, R$ 42.618,02 deviam cair e R$ 42.605,62 caíram. A diferença é de −R$ 12,40, com a explicação de cada parte.',

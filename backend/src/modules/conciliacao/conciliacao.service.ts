@@ -5,7 +5,9 @@ import { dataNoFuso, hojeISO, somarDias } from '../../common/data';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ROTULO_DO_GRUPO, type GrupoDaForma } from '../delivery/acerto-entregador';
 import { escopoDe, exigirDisponivel, exigirPresidente, naoAchei, noRetrato, recusa, type Escopo } from './conciliacao.comum';
-import { acharPedidosDoPix, calcularMes, golpesMarcados, lerFontes, lerLojas, lerProva, lerSaidas, lerTrechos, linhasDe, somarPorForma, type Executor, type MesCalculado } from './conciliacao.fontes';
+import {
+  acharPedidosDoPix, calcularMes, golpesMarcados, lerFontes, lerLojas, lerProva, lerResumoVaiPara, lerSaidas, lerTrechos, linhasDe, somarPorForma, type Executor, type MesCalculado,
+} from './conciliacao.fontes';
 import { lerHistorico } from './conciliacao.historico';
 import { abrirMes, acoesDe, aoCasar, candidatosACasar, fraseDaReabertura, fraseDoFechado, mesesDoCredito, mesPedido, nomeDoMes, oQueFaltaParaFechar, versaoDoMes, type MesLido } from './conciliacao.mes';
 import type { Lancamento } from './conciliacao.montagem';
@@ -29,7 +31,8 @@ import {
   type Situacao,
   type Trecho,
 } from './conciliacao.regras';
-import { deOndeVem, faixaDaGaveta, fraseCurta, perguntaPronta, prazoParaContestar, provaPronta, reais, ROTULO_DA_PARTE, ROTULO_DA_SITUACAO, ROTULO_DO_CANAL, textoDaBusca, type QuemPergunta } from './conciliacao.textos';
+import { comoEstaOResumo } from './conciliacao.resumo';
+import { deOndeVem, faixaDaGaveta, fraseCurta, perguntaPronta, prazoParaContestar, provaPronta, reais, ROTULO_DA_SITUACAO, ROTULO_DO_CANAL, rotuloDaParte, textoDaBusca, type QuemPergunta } from './conciliacao.textos';
 import type { AbrirRecebivelDto, BuscarPixDto, ListarConciliacaoDto } from './dto/conciliacao.dto';
 
 /** Quantos recebíveis por página, quantos em "O que pede você", quantos créditos para casar e quantos meses na lista. */
@@ -138,7 +141,7 @@ export class ConciliacaoService {
           deviaCentavos: conta.deviaCentavos,
           caiuCentavos: conta.caiuCentavos,
           diferencaCentavos: conta.diferencaCentavos,
-          partes: PARTES_DO_MES.filter((p) => conta.partes[p] !== 0).map((p) => ({ chave: p, rotulo: ROTULO_DA_PARTE[p], centavos: conta.partes[p] })),
+          partes: PARTES_DO_MES.filter((p) => conta.partes[p] !== 0).map((p) => ({ chave: p, rotulo: rotuloDaParte(p, minhas), centavos: conta.partes[p] })),
           foraDaConta: FORA_DA_CONTA.map((s) => ({ s, xs: minhas.filter((l) => l.situacao === s) }))
             .filter((x) => x.xs.length)
             .map(({ s, xs }) => ({ situacao: s, rotulo: ROTULO_DA_SITUACAO[s], recebiveis: xs.length, caiuCentavos: xs.reduce((t, l) => t + l.caiuCentavos, 0) })),
@@ -162,7 +165,7 @@ export class ConciliacaoService {
           informados: fontes.informados.filter((i) => escopo.serve(i.unidadeId)),
         },
         /** Só no mês aberto: se dá para fechar e, se não, o que falta. É da empresa inteira: o mês fecha em todas as lojas. */
-        fechar: m.fechamento ? null : { pode: motivos.length === 0, motivos },
+        fechar: m.fechamento ? null : { pode: motivos.length === 0, motivos, resumoPara: motivos.length ? null : await lerResumoVaiPara(ex, user.tenantId) },
         /** Só no mês fechado: o que a conta de agora daria de diferente. Nada disso foi gravado. */
         mudaria: this.mudancasDaTela(m, escopo),
       };
@@ -322,7 +325,7 @@ export class ConciliacaoService {
   private fechamentoDaTela(m: MesLido, user: AuthUser) {
     const f = m.fechamento!;
     const { taxas: _taxas, porId: _porId, por: _por, ...resto } = f;
-    return { ...resto, texto: fraseDoFechado(f, dataNoFuso(new Date(f.em)), user.colaboradorId) };
+    return { ...resto, texto: fraseDoFechado(f, dataNoFuso(new Date(f.em)), user.colaboradorId), resumo: comoEstaOResumo(f.resumo) };
   }
 
   private mudancasDaTela(m: MesLido, escopo: Escopo) {

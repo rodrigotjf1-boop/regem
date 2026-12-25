@@ -74,6 +74,7 @@ function Fechar({ mes, hoje, lojas, aoFechar, aoFeito, aoReler, m, titulo }: Pro
         <Par rotulo="Devia cair">{emReais(deviaCentavos)}</Par>
         <Par rotulo="Caiu">{emReais(caiuCentavos)}</Par>
         <Par rotulo="Diferença">{diferencaCentavos ? [emReais(diferencaCentavos), ...partes.map((x) => `${x.rotulo}: ${emReais(-x.centavos)}`)].join(' · ') : 'Nenhuma'}</Par>
+        {m.fechar?.resumoPara && <Par rotulo="Resumo à contabilidade">Só os totais por canal e as diferenças, por e-mail, para {m.fechar.resumoPara}.</Par>}
       </Pares>
       <Faixa tom="info" titulo="Fechado, nada dele muda sem você reabrir">
         O Regem guarda cada recebível como está agora. Um combinado novo, ou um crédito que apareça depois, não mexe no que foi guardado.

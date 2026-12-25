@@ -13,7 +13,9 @@ import { grupoDaForma } from '../delivery/acerto-entregador';
 import { RelatoriosService } from '../relatorios/relatorios.service';
 import { ConciliacaoAjustesService } from './conciliacao-ajustes.service';
 import { ConciliacaoDecisoesService } from './conciliacao-decisoes.service';
+import { ConciliacaoMisterService } from './conciliacao-mister.service';
 import { ConciliacaoPinService } from './conciliacao-pin.service';
+import { ConciliacaoResumoService } from './conciliacao-resumo.service';
 import { ConciliacaoTaxasService } from './conciliacao-taxas.service';
 import { AJUSTES_DE_FABRICA } from './conciliacao.fontes';
 import type { FormaCombinada } from './conciliacao.regras';
@@ -34,7 +36,8 @@ const migration = (arq: string) => readFileSync(join(__dirname, '../../../../dat
 /** Só da nuvem: o banco da loja não as tem. A 619 vai duas vezes — a segunda não muda nada nem falha. */
 const SO_DA_NUVEM = [
   '499_banco_e_repasses.sql', '520_banco_conta_identidade.sql', '526_banco_retificacao.sql', '528_banco_saldo_instante_e_correcao.sql', '532_banco_lancamento_instante.sql',
-  '549_99_repasses_pela_api.sql', '407_taxas_e_margem_por_loja.sql', '598_mister_pin_de_aprovacao.sql', '619_conciliacao.sql', '619_conciliacao.sql',
+  '549_99_repasses_pela_api.sql', '407_taxas_e_margem_por_loja.sql', '417_mister_numero_e_entrada.sql', '428_mister_proposta.sql', '433_mister_proposta_link.sql',
+  '598_mister_pin_de_aprovacao.sql', '619_conciliacao.sql', '619_conciliacao.sql',
 ];
 const TABELAS = [
   'conciliacao_ajuste', 'conciliacao_casamento', 'conciliacao_config', 'conciliacao_fechamento', 'conciliacao_fechamento_item', 'conciliacao_informado',
@@ -330,7 +333,7 @@ descrever('a conciliação contra o Postgres', () => {
   const noExtrato = async (id: string): Promise<string> => (await q(`select situacao from banco_lancamento where id = $1`, [id]))[0].situacao;
   /** O relógio do banco é o de verdade: para a tela, o que ele carimbou volta ao dia deste teste, na mesma ordem. */
   const noDiaDoTeste = async (t: string) => {
-    const colunas = { conciliacao_ajuste: ['criado_em', 'estornado_em'], conciliacao_casamento: ['criado_em'], conciliacao_marca: ['criado_em'], conciliacao_fechamento: ['fechado_em', 'reaberto_em'] };
+    const colunas = { conciliacao_ajuste: ['criado_em', 'estornado_em'], conciliacao_casamento: ['criado_em'], conciliacao_marca: ['criado_em'], conciliacao_fechamento: ['fechado_em', 'reaberto_em', 'resumo_em'] };
     for (const [tabela, quais] of Object.entries(colunas))
       for (const coluna of quais)
         await q(`update ${tabela} set ${coluna} = ${coluna} - (clock_timestamp() - '2026-12-23 11:40-03'::timestamptz) where tenant_id = $1 and ${coluna} > '2026-12-23 12:00-03'`, [t]);
@@ -899,7 +902,7 @@ descrever('a conciliação contra o Postgres', () => {
     it('só fecha com o mês acabado, o extrato inteiro e nada pedindo a pessoa', async () => {
       const m = await novembro();
       expect(Object.fromEntries(m.lista.itens.map((l) => [l.chave, l.situacao]))).toEqual({ [n99]: 'bateu', [atrasada]: 'naocaiu', [vale]: 'acima', [`maq:${c.centro}:${mes}`]: 'faltadado', [`pix:${c.centro}:${mes}`]: 'faltadado' });
-      expect(m.fechar).toEqual({ pode: false, motivos: [{ codigo: 'FALTA_DECIDIR', texto: '2 recebíveis pedem você antes.' }] });
+      expect(m.fechar).toEqual({ pode: false, motivos: [{ codigo: 'FALTA_DECIDIR', texto: '2 recebíveis pedem você antes.' }], resumoPara: null });
       await expect(decisoes.fechar(c.paulo, mes, { versao: m.versao, pin: PIN })).rejects.toMatchObject(codigo('AINDA_NAO_FECHA', { motivos: m.fechar!.motivos }));
       doRoteiro('recusa · ainda não fecha', await recusado(decisoes.fechar(c.paulo, mes, { versao: m.versao, pin: PIN })));
       const dez = await dezembro(c.paulo);
@@ -918,7 +921,7 @@ descrever('a conciliação contra o Postgres', () => {
       await noDiaDoTeste(c.t);
       guardado = await novembro();
       taxasGuardadas = await taxasDeNovembro();
-      expect(guardado.fechar).toEqual({ pode: true, motivos: [] });
+      expect(guardado.fechar).toEqual({ pode: true, motivos: [], resumoPara: null });
       doRoteiro('mês · dá para fechar', guardado);
       doRoteiro('meses · dá para fechar', await leituras.meses(c.paulo));
       await expect(decisoes.fechar(c.paulo, mes, { versao: velha, pin: PIN })).rejects.toMatchObject(codigo('MUDOU'));
@@ -1034,6 +1037,243 @@ descrever('a conciliação contra o Postgres', () => {
       expect(meses.find((x) => x.mes === mes)).toMatchObject({ situacao: 'aberto', fechamento: null, reaberturas: [{ motivo, texto: expect.stringMatching(/^Reaberto por (você|Paula), .+, com o PIN: "O banco corrigiu o extrato"\.$/) }] });
       doRoteiro('mês · reaberto', m);
       doRoteiro('meses · reaberto', await leituras.meses(c.paulo));
+    });
+  });
+
+  describe('a porta do Mister', () => {
+    const mes = '2026-12';
+    const mister = new ConciliacaoMisterService(db, leituras, taxas, decisoes);
+    const ligarAoMister = (u: AuthUser) =>
+      q(`insert into mister_vinculo (tenant_id, colaborador_id, telefone, ligado_em) values ($1, $2, $3, now())`, [u.tenantId, u.colaboradorId, `55119${String(++n).padStart(8, '0')}`]);
+
+    it('leva os avisos da empresa com alguém ligado; o que muda entra na volta seguinte, e o que não mudou não se calcula de novo', async () => {
+      const [c, outra] = [await novaEmpresa(), await novaEmpresa()];
+      const k = await cenario(c);
+      const quais = [c.t, outra.t];
+      expect(await mister.paraOMister(quais, new Date())).toEqual({ retratos: [], naoLidas: [] });
+      await ligarAoMister(c.paulo);
+      const ler = async (agora = new Date()) => {
+        const r = await mister.paraOMister(quais, agora);
+        expect([r.retratos.map((x) => x.tenantId), r.naoLidas]).toEqual([[c.t], []]);
+        return r.retratos[0];
+      };
+      const avisa = (r: Awaited<ReturnType<typeof ler>>) => Object.fromEntries(r.recebiveis.map((x) => [x.linha.recebivel.chave, `${x.assunto} ${x.centavos}`]));
+
+      const primeiro = await ler();
+      expect(avisa(primeiro)).toEqual({ [k.ifood]: 'retido 235696', [k.n99b]: 'nao_caiu 120689', [k.credito]: 'taxa 900' });
+      expect(primeiro).toMatchObject({ ajustes: AJUSTES_DE_FABRICA, lojas: 2, extratos: [{ loja: 'Loja Centro', ate: '2026-12-22' }, { loja: 'Loja Norte', ate: '2026-12-22' }] });
+      expect(primeiro.recebiveis.find((x) => x.assunto === 'nao_caiu')).toMatchObject({ mes, contas: ['7730'], extratoAte: '2026-12-22' });
+
+      let antes = primeiro;
+      const muda = async (oQue: string, fazer: () => Promise<unknown>) => {
+        expect(await ler()).toBe(antes);
+        await fazer();
+        const agora = await ler();
+        expect([oQue, agora === antes]).toEqual([oQue, false]);
+        antes = agora;
+        return avisa(agora);
+      };
+      expect(await muda('a anotação', () => decisoes.anotar(c.paulo, { mes, chave: k.n99b, tipo: 'perguntei' }))).toEqual({ [k.ifood]: 'retido 235696', [k.credito]: 'taxa 900' });
+      expect(await muda('o aceite', async () => decisoes.aceitar(c.paulo, { mes, chave: k.credito, versao: await versaoDe(c.paulo, k.credito), motivo: 'Combinei de novo', pin: PIN }))).toEqual({ [k.ifood]: 'retido 235696' });
+      expect(await muda('o golpe marcado', () => decisoes.marcarGolpe(c.paulo, { pedidoId: k.pix1187, devolvidoEm: '2026-12-19' }))).toEqual({ [k.ifood]: 'retido 235696', [`golpe:${k.pix1187}`]: 'golpe 8650' });
+      await muda('o ajuste', () => ajustes.salvar(c.paulo, { diasDeEspera: 7 }));
+      await muda('o combinado', () => c.combinado(c.norte, 'debito', 130, 1));
+      await muda('a semana da 99', () => c.semana99(c.norte, { saque: '2026-12-23', de: '2026-12-14', ate: '2026-12-20', valor: 98_100, linhas: [{ refeicao: 98_100 }] }));
+      await muda('o que o canal informou', () => c.informado(c.norte, { canal: 'ifood', de: '2026-12-07', ate: '2026-12-13', previsto: '2026-12-23', bruto: 10_000, valor: 9_000 }));
+      const importou = `insert into banco_importacao (tenant_id, unidade_id, conta_id, arquivo_hash, periodo_de, periodo_ate)
+                        select tenant_id, unidade_id, id, 'outro-arquivo', '2026-12-01', '2026-12-23' from banco_conta where tenant_id = $1 and final = '7730'`;
+      await muda('o extrato novo', () => q(importou, [c.t]));
+      expect(antes.extratos.map((x) => x.ate)).toEqual(['2026-12-22', '2026-12-23']);
+      await muda('"Isso é o quê?"', () => q(`update banco_lancamento set tipo = 'aporte', classificado_em = clock_timestamp() where id = $1`, [k.solto]));
+      // A venda lançada depois não tem carimbo: entra no dia seguinte.
+      expect(await ler(new Date('2026-12-24T12:00:00Z'))).not.toBe(antes);
+    });
+
+    it('a empresa que sobra numa volta entra na seguinte, e até lá os avisos dela ficam como estão', async () => {
+      const muitas: Casa[] = [];
+      for (let i = 0; i < 12; i++) {
+        const c = await novaEmpresa();
+        await ligarAoMister(c.paulo);
+        muitas.push(c);
+      }
+      const quais = muitas.map((c) => c.t);
+      const [r1, r2] = [await mister.paraOMister(quais, new Date()), await mister.paraOMister(quais, new Date())];
+      expect([r1.retratos.length, r1.naoLidas.length]).toEqual([10, 2]);
+      expect([r2.retratos.length, r2.naoLidas.length]).toEqual([12, 0]);
+      // Desligada (ou no servidor da loja), a porta não lê nada.
+      process.env.CONCILIACAO = '';
+      try {
+        expect(await mister.paraOMister(quais, new Date())).toEqual({ retratos: [], naoLidas: [] });
+      } finally {
+        process.env.CONCILIACAO = '1';
+      }
+    });
+
+    describe('o que o presidente autoriza na página do PIN', () => {
+      let c: Casa;
+      let k: Awaited<ReturnType<typeof cenario>>;
+      let eu: AuthUser;
+      const proposta = async (procedimento: string, parametros: unknown, x: { t?: string; por?: string | null; nivel?: string; situacao?: string; minutos?: number } = {}): Promise<string> =>
+        (
+          await q(
+            `insert into mister_proposta (tenant_id, aviso_id, procedimento, parametros, nivel, situacao, vence_em, respondida_em, autorizada_por, executada_em)
+             values ($1, $2, $3, $4, $5, $6, now() + interval '15 minutes', now(), $7, now() - make_interval(mins => $8)) returning id::text as id`,
+            [x.t ?? c.t, randomUUID(), procedimento, JSON.stringify(parametros), x.nivel ?? 'pin', x.situacao ?? 'executando', x.por === undefined ? c.paulo.colaboradorId : x.por, x.minutos ?? 0],
+          )
+        )[0].id;
+
+      beforeAll(async () => {
+        c = await novaEmpresa();
+        k = await cenario(c);
+        eu = { ...c.paulo, origem: 'mister' };
+      });
+
+      it('só vale a proposta desta pessoa, de agora, autorizada com o PIN de aprovação', async () => {
+        const parametros = { mes, chave: k.credito, versao: await versaoDe(c.paulo, k.credito), motivo: 'Combinei de novo' };
+        const paula = await c.pessoa('Paula', 'presidente', true);
+        const semPin = await c.pessoa('Pedro', 'presidente', false);
+        const outra = await novaEmpresa({ extrato: false });
+        const antes = await gravado(c.t);
+        const recusadas: [string, AuthUser, string][] = [
+          ['de outra pessoa', { ...paula, origem: 'mister' }, await proposta('aceitar_diferenca', parametros)],
+          ['de outra empresa', eu, await proposta('aceitar_diferenca', parametros, { t: outra.t })],
+          ['ainda sem resposta', eu, await proposta('aceitar_diferenca', parametros, { situacao: 'proposta' })],
+          ['já feita', eu, await proposta('aceitar_diferenca', parametros, { situacao: 'feita' })],
+          ['parada há mais de dez minutos', eu, await proposta('aceitar_diferenca', parametros, { minutos: 11 })],
+          ['só com o botão', eu, await proposta('aceitar_diferenca', parametros, { nivel: 'botao' })],
+          ['de outra ação', eu, await proposta('fechar_conciliacao', parametros)],
+          ['de quem não tem o PIN de aprovação', { ...semPin, origem: 'mister' }, await proposta('aceitar_diferenca', parametros, { por: semPin.colaboradorId })],
+          ['sem o motivo', eu, await proposta('aceitar_diferenca', { ...parametros, motivo: '  ' })],
+          ['que não existe', eu, randomUUID()],
+          ['com o id torto', eu, 'proposta-1'],
+        ];
+        for (const [oQue, quem, id] of recusadas) {
+          const [r] = await Promise.allSettled([decisoes.aceitarPelaProposta(quem, id)]);
+          expect([oQue, recusou(r)]).toEqual([oQue, 'SEM_AUTORIZACAO']);
+        }
+        await expect(decisoes.aceitarPelaProposta(await c.pessoa('Gil', 'gerente', true), await proposta('aceitar_diferenca', parametros))).rejects.toMatchObject(codigo('SO_PRESIDENTE'));
+        expect(await gravado(c.t)).toEqual(antes);
+      });
+
+      it('aceita o que a proposta diz, com o motivo dela; o que mudou depois da mensagem não passa', async () => {
+        const velha = await proposta('aceitar_diferenca', { mes, chave: k.credito, versao: '0'.repeat(16), motivo: 'Combinei de novo' });
+        await expect(decisoes.aceitarPelaProposta(eu, velha)).rejects.toMatchObject(codigo('MUDOU'));
+        const id = await proposta('aceitar_diferenca', { mes, chave: k.credito, versao: await versaoDe(c.paulo, k.credito), motivo: 'Combinei de novo' });
+        expect(await decisoes.aceitarPelaProposta(eu, id)).toEqual({ mes, chave: k.credito, feito: 'Aceito com o PIN. O ajuste foi lançado e fica no histórico.' });
+        expect(await ajustesDe(c.t, k.credito)).toEqual([{ tipo: 'taxa', centavos: 900, estornado: false }]);
+        expect(auditou(c.t, 'conciliacao_aceitar')).toEqual([expect.objectContaining({ origem: 'mister', detalhe: expect.objectContaining({ motivo: 'Combinei de novo', centavos: 900 }) })]);
+        // A mesma proposta de novo não aceita duas vezes, e o PIN da tela não perdeu tentativa nenhuma.
+        await expect(decisoes.aceitarPelaProposta(eu, id)).rejects.toMatchObject(codigo('MUDOU'));
+        expect(await errosDePin(c.paulo)).toBe(0);
+      });
+
+      it('fechar pela proposta passa pelas mesmas conferências da tela', async () => {
+        const { versao } = await dezembro(c.paulo);
+        await expect(decisoes.fecharPelaProposta(eu, await proposta('fechar_conciliacao', { mes, versao }))).rejects.toMatchObject(codigo('AINDA_NAO_FECHA'));
+        expect((await gravado(c.t)).fechamentos).toBe(0);
+      });
+    });
+  });
+
+  describe('o resumo do mês fechado à contabilidade', () => {
+    const mes = '2026-11';
+    const resumos = new ConciliacaoResumoService(db);
+    const PARA = 'contato@escritorio.example';
+    let saiu: { para: string; assunto: string; tudo: string }[] = [];
+    const enviar = (responde = true) => async (para: string, assunto: string, html: string, texto?: string) => {
+      if (responde) saiu.push({ para, assunto, tudo: `${html}\n${texto}` });
+      return responde;
+    };
+    const novembro = (c: Casa) => leituras.mes(c.paulo, null, { mes });
+    const fechar = async (c: Casa) => decisoes.fechar(c.paulo, mes, { versao: (await novembro(c)).versao, pin: PIN });
+    const passou = (c: Casa, minutos: number) => q(`update conciliacao_fechamento set resumo_tentado_em = resumo_tentado_em - make_interval(mins => $2) where tenant_id = $1`, [c.t, minutos]);
+    /** Uma empresa com novembro pronto para fechar: uma semana que bateu e uma que veio com R$ 20,00 a menos, já aceita. */
+    const pronta = async (comResumo = true): Promise<Casa> => {
+      const c = await novaEmpresa({ extrato: false });
+      await c.extrato(c.centro, '4821');
+      await c.contador('Escritório A', PARA);
+      if (comResumo) await ajustes.salvar(c.paulo, { resumoContadora: true, resumoPara: PARA, pin: PIN });
+      for (const [saque, de, ate, soma, valor] of [['2026-11-18', '2026-11-09', '2026-11-15', 97_300, 97_300], ['2026-11-25', '2026-11-16', '2026-11-22', 52_000, 50_000]] as const) {
+        await c.semana99(c.centro, { saque, de, ate, valor, linhas: [{ refeicao: soma }] });
+        await c.lancamento(c.centro, saque, valor, 'PIX RECEBIDO 99FOOD', { fonte: '99' });
+      }
+      const { chave, versao } = (await novembro(c)).lista.itens.find((l) => l.situacao === 'diferenca')!;
+      await decisoes.aceitar(c.paulo, { mes, chave, versao, motivo: 'Motivo que fica no Regem', pin: PIN });
+      return c;
+    };
+    beforeEach(() => {
+      saiu = [];
+    });
+
+    it('desligado, fechar não deixa nada a mandar', async () => {
+      const c = await pronta(false);
+      expect((await novembro(c)).fechar).toEqual({ pode: true, motivos: [], resumoPara: null });
+      expect((await fechar(c)).feito).toBe('Novembro de 2026 fechado com o PIN. 2 recebíveis guardados.');
+      expect(await resumos.volta(c.t, enviar())).toEqual({ sairam: 0, ficaram: 0 });
+      expect((await novembro(c)).fechamento!.resumo).toBeNull();
+    });
+
+    it('sai uma vez só, com os totais e sem o extrato nem o motivo; o que falha espera e tenta de novo', async () => {
+      const c = await pronta();
+      await noDiaDoTeste(c.t);
+      const antes = await novembro(c);
+      expect(antes.fechar).toEqual({ pode: true, motivos: [], resumoPara: PARA });
+      doRoteiro('mês · dá para fechar com o resumo', antes);
+      expect((await fechar(c)).feito).toBe(`Novembro de 2026 fechado com o PIN. 2 recebíveis guardados. O resumo vai para ${PARA}.`);
+      const resumo = async () => (await novembro(c)).fechamento!.resumo;
+      expect(await resumo()).toEqual({ situacao: 'na_fila', texto: `O resumo está saindo para ${PARA}.` });
+      // Sem a chave do e-mail nada sai, e nenhuma tentativa se gasta.
+      expect(await resumos.volta(c.t)).toEqual({ sairam: 0, ficaram: 0 });
+      expect((await q(`select resumo_tentativas::int as n from conciliacao_fechamento where tenant_id = $1`, [c.t]))[0].n).toBe(0);
+
+      expect(await resumos.volta(c.t, enviar(false))).toEqual({ sairam: 0, ficaram: 1 });
+      expect(await resumo()).toMatchObject({ situacao: 'na_fila', texto: expect.stringContaining('tenta de novo sozinho') });
+      expect(await resumos.volta(c.t, enviar())).toEqual({ sairam: 0, ficaram: 0 }); // ainda não deu os 5 minutos
+      await passou(c, 5);
+      const juntas = await Promise.all([resumos.volta(c.t, enviar()), resumos.volta(c.t, enviar())]);
+      expect(juntas.map((r) => r.sairam).sort()).toEqual([0, 1]);
+      await passou(c, 10_000);
+      expect(await resumos.volta(c.t, enviar())).toEqual({ sairam: 0, ficaram: 0 });
+      expect(saiu).toEqual([{ para: PARA, assunto: 'Rede de Teste: conciliação de novembro de 2026', tudo: expect.any(String) }]);
+      expect(saiu[0].tudo).toContain('2 recebíveis: R$ 1.493,00 deviam cair e R$ 1.473,00 caíram. A diferença é de −R$ 20,00.');
+      expect(saiu[0].tudo).toContain('- Diferença no repasse (1): −R$ 20,00');
+      for (const fica of ['Motivo que fica no Regem', 'PIX RECEBIDO', '4821', 'Paulo']) expect(saiu[0].tudo).not.toContain(fica);
+      await noDiaDoTeste(c.t);
+      expect(await resumo()).toMatchObject({ situacao: 'enviado', texto: expect.stringMatching(/^O resumo foi para contato@escritorio\.example em 23\/12, às \d\d:\d\d\.$/) });
+      doRoteiro('mês · fechado com o resumo', await novembro(c));
+
+      // Reabrir e fechar de novo manda outro, que diz valer no lugar do primeiro.
+      await decisoes.reabrir(c.paulo, mes, { motivo: 'Faltou uma conta', pin: PIN });
+      expect(await resumos.volta(c.t, enviar())).toEqual({ sairam: 0, ficaram: 0 });
+      await fechar(c);
+      expect(await resumos.volta(c.t, enviar())).toEqual({ sairam: 1, ficaram: 0 });
+      expect(saiu[1].tudo).toContain('O mês foi reaberto: este resumo vale no lugar do que foi em');
+    });
+
+    it('reaberto ou desligado antes de sair, não sai; com o endereço novo confirmado, vai para ele e recomeça', async () => {
+      const c = await pronta();
+      await fechar(c);
+      for (let i = 0; i < 8; i++) {
+        await passou(c, 10_000);
+        await resumos.volta(c.t, enviar(false));
+      }
+      await passou(c, 10_000);
+      expect(await resumos.volta(c.t, enviar())).toEqual({ sairam: 0, ficaram: 0 });
+      expect((await novembro(c)).fechamento!.resumo).toMatchObject({ situacao: 'nao_saiu' });
+
+      await ajustes.salvar(c.paulo, { resumoContadora: false });
+      expect((await novembro(c)).fechamento!.resumo).toBeNull();
+      expect(await resumos.volta(c.t, enviar())).toEqual({ sairam: 0, ficaram: 0 });
+      await c.contador('Escritório B', 'novo@escritorio.example');
+      await ajustes.salvar(c.paulo, { resumoContadora: true, resumoPara: 'novo@escritorio.example', pin: PIN });
+      expect(await resumos.volta(c.t, enviar())).toEqual({ sairam: 1, ficaram: 0 });
+      expect(saiu.map((x) => x.para)).toEqual(['novo@escritorio.example']);
+
+      const d = await pronta();
+      await fechar(d);
+      await decisoes.reabrir(d.paulo, mes, { motivo: 'Fechei cedo', pin: PIN });
+      expect(await resumos.volta(d.t, enviar())).toEqual({ sairam: 0, ficaram: 0 });
+      expect(saiu.length).toBe(1);
     });
   });
 

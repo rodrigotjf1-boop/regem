@@ -78,7 +78,7 @@ describe('o que a pasta alcança', () => {
   const textos = arquivos.map((a) => [a, readFileSync(join(__dirname, a), 'utf8')] as const);
 
   it('nenhum serviço que pague, transfira, fale com um canal ou com a IA: a lista do que ela importa de fora é fechada', () => {
-    expect(arquivos.length).toBeGreaterThanOrEqual(16);
+    expect(arquivos.length).toBeGreaterThanOrEqual(21);
     const deFora = new Set(textos.flatMap(([, t]) => [...t.matchAll(/from '([^']+)'/g)].map((m) => m[1])).filter((i) => i.startsWith('../') && !i.startsWith('../../') && i !== '../conciliacao.regras'));
     expect([...deFora].sort()).toEqual([
       '../auditoria/auditoria.service', '../banco-repasses/banco-repasses.regras', '../banco-repasses/casar-pelo-valor', '../banco-repasses/mascara', '../contratacao/arquivo-do-acordo',
@@ -86,9 +86,10 @@ describe('o que a pasta alcança', () => {
       '../integracoes/food99/food99-repasses.regras', '../mister/mister-aprovacao', '../mister/mister-aprovacao.service', '../perfil-cliente/calendario-regra',
     ]);
     const pacotes = new Set(textos.flatMap(([, t]) => [...t.matchAll(/from '([^'.][^']*)'/g)].map((m) => m[1])));
-    expect([...pacotes].sort()).toEqual(['@nestjs/common', '@nestjs/throttler', 'class-transformer', 'class-validator', 'drizzle-orm', 'node:crypto']);
-    // CN-18: o extrato não sai do Regem. Nada aqui abre conexão para fora.
+    expect([...pacotes].sort()).toEqual(['@nestjs/common', '@nestjs/schedule', '@nestjs/throttler', 'class-transformer', 'class-validator', 'drizzle-orm', 'node:crypto']);
+    // CN-18: o extrato não sai do Regem. Nada aqui abre conexão para fora; o e-mail, só o do resumo do mês fechado, com os totais.
     for (const [a, t] of textos) expect([a, /\b(fetch|axios|undici|XMLHttpRequest|WebSocket)\b\s*[.(]|require\(/.exec(t)?.[0] ?? null]).toEqual([a, null]);
+    expect(textos.filter(([, t]) => /common\/mailer|enviarEmail/.test(t)).map(([a]) => a)).toEqual(['conciliacao-resumo.service.ts']);
   });
 
   it('grava só nas tabelas dela e na marca de casado do extrato e do repasse da 99; nada é apagado', () => {

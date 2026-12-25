@@ -124,7 +124,11 @@ export interface MesDaConciliacao {
   nome: string;
   hoje: string;
   situacao: 'aberto' | 'fechado';
-  fechamento: { id: string; recebiveis: number; deviaCentavos: number; caiuCentavos: number; partes: Record<ParteDoMes, number>; ajustes: number; extratoAte: string | null; em: string; texto: string } | null;
+  /** `resumo`: como está o e-mail à contabilidade; nulo = ele não vai. */
+  fechamento: {
+    id: string; recebiveis: number; deviaCentavos: number; caiuCentavos: number; partes: Record<ParteDoMes, number>; ajustes: number; extratoAte: string | null; em: string; texto: string;
+    resumo: { situacao: 'na_fila' | 'enviado' | 'nao_saiu'; texto: string } | null;
+  } | null;
   /** Do mês de todas as lojas, com ou sem o filtro: é a que vai no "Fechar o mês". */
   versao: string;
   lojas: Nomeada[];
@@ -142,8 +146,8 @@ export interface MesDaConciliacao {
   pedeVoce: { total: number; itens: LinhaDaTela[] };
   lista: { itens: LinhaDaTela[]; total: number; pagina: number; porPagina: number; contagem: { situacao: Situacao | 'todas'; n: number; rotulo: string }[] };
   leitura: LeituraDasFontes;
-  /** Nulo no mês fechado. */
-  fechar: { pode: boolean; motivos: { codigo: string; texto: string }[] } | null;
+  /** Nulo no mês fechado. `resumoPara`: a quem o resumo vai quando fechar; nulo = a ninguém. */
+  fechar: { pode: boolean; motivos: { codigo: string; texto: string }[]; resumoPara: string | null } | null;
   mudaria: Mudaria[];
 }
 
@@ -392,6 +396,17 @@ export const A_QUEM: Partial<Record<Canal, { botao: string; onde: string; ele: s
   anota: { botao: 'Perguntar ao iFood Pago', onde: 'No suporte do iFood Pago.', ele: 'o iFood Pago' },
 };
 
+/** O nome do texto pronto: o do repasse retido diz só a quem ele vai, porque o assunto é o contrato, e não a diferença. */
+export const nomeDoTexto = (l: Pick<LinhaDaTela, 'situacao' | 'canal'>): string =>
+  (l.situacao === 'retido' ? A_QUEM[l.canal] && `O texto para ${A_QUEM[l.canal]!.ele}` : A_QUEM[l.canal]?.botao) ?? 'O texto para perguntar';
+
+/** O que fazer com o repasse retido por um contrato que a pessoa não reconhece (CN-11). */
+export const passosDeQuemNaoReconhece = (canal: Canal): { passo: string; apoio: string }[] => [
+  { passo: canal === 'ifood' ? 'Ligue para o iFood pelo telefone do Portal do Parceiro' : `Fale com ${A_QUEM[canal]?.ele ?? 'quem paga'} pelo canal oficial`, apoio: 'Peça o número do contrato, a instituição e a data.' },
+  { passo: 'Ligue para o seu banco pelo número do site oficial ou do cartão', apoio: 'Diga que não reconhece a negociação dos recebíveis.' },
+  { passo: 'Nunca use um telefone que chegou por mensagem', apoio: 'Nem pelo WhatsApp, nem por e-mail.' },
+];
+
 export type AcaoDoRecebivel = 'ver_taxa' | 'aceitar' | 'reconhecer' | 'ciente' | 'nao_reconheco' | 'contestar' | 'perguntar' | 'classificar';
 export interface BotaoDoRecebivel { acao: AcaoDoRecebivel; rotulo: string; principal: boolean }
 
@@ -409,7 +424,7 @@ export function botoesDoRecebivel(r: Pick<RecebivelAberto, 'acoes' | 'pergunta' 
   if (a.cienteDoPrazo) pe('ciente', 'Ciente do prazo');
   if (a.naoReconheco) pe('nao_reconheco', 'Não reconheço', true);
   else if (ehGolpe(linha) && pergunta) pe('contestar', a.contestei ? 'Contestar a devolução' : 'O texto da contestação', a.contestei);
-  else if (pergunta) pe('perguntar', linha.situacao === 'retido' ? 'O texto para o iFood' : (A_QUEM[linha.canal]?.botao ?? 'O texto para perguntar'), linha.situacao !== 'retido');
+  else if (pergunta) pe('perguntar', nomeDoTexto(linha), linha.situacao !== 'retido');
   if (a.issoEOQue) pe('classificar', 'Isso é o quê?', true);
   return L;
 }

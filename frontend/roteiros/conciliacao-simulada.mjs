@@ -62,6 +62,8 @@ export function servidor(campos = {}) {
     /** 'criar': quem ainda não tem o PIN de aprovação. */
     pin: 'aprovacao',
     atual: DEZEMBRO, meses: { [DEZEMBRO]: 'mês', [NOVEMBRO]: 'mês · dá para fechar' }, osMeses: 'meses', porPagina: 100,
+    /** Como novembro fica depois de fechar. */
+    aoFechar: 'mês · fechado',
     taxas: { [DEZEMBRO]: 'taxas', [NOVEMBRO]: 'taxas · novembro' }, versoes: {}, naTaxa: () => {},
     ajustes: structuredClone(R.ajustes), depois: {}, marcas: {}, tirados: [],
     contadores: [{ id: 'cc000000-0000-4000-8000-000000000001', nome: 'Escritório Modelo', whatsapp: '(11) 3333-0002', email: null, ativo: true }],
@@ -273,7 +275,7 @@ function rotear(S, metodo, p, q, corpo) {
       if (corpo.versao !== R[S.meses[NOVEMBRO]].versao) throw recusaGravada('mudou');
       if (S.naoFecha) throw recusaGravada('ainda não fecha');
       conferirPin(S, corpo.pin);
-      Object.assign(S, { osMeses: 'meses · fechado', meses: { ...S.meses, [NOVEMBRO]: 'mês · fechado' } });
+      Object.assign(S, { osMeses: 'meses · fechado', meses: { ...S.meses, [NOVEMBRO]: S.aoFechar } });
       return R.fechar;
     case `POST /conciliacao/meses/${NOVEMBRO}/reabrir`:
       conferirPin(S, corpo.pin);

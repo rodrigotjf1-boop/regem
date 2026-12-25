@@ -59,7 +59,7 @@ const uuids = (xs: readonly string[]): SQL => sql.join(xs.map((x) => sql`${x}::u
 const textos = (xs: readonly string[]): SQL => sql.join(xs.map((x) => sql`${x}`), sql`, `);
 const instante = (v: unknown): string | null => (v ? new Date(v as string).toISOString() : null);
 const diaDoInstante = (v: unknown): string => dataNoFuso(new Date(v as string));
-const EH_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const EH_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EH_EMAIL = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
 
 /** O dia da operação de uma coluna de instante, como texto AAAA-MM-DD. */
@@ -114,6 +114,11 @@ export async function lerAjustes(ex: Executor, tenantId: string): Promise<Ajuste
     resumoContadora: !!c.resumo_contadora,
     lembrarFecharDia: c.lembrar_fechar_dia === null ? null : (inteiro(c.lembrar_fechar_dia) as 5 | 10),
   };
+}
+
+/** O endereço que o presidente confirmou com o PIN, para onde o resumo do mês fechado vai. Com o resumo desligado, nenhum. */
+export async function lerResumoVaiPara(ex: Executor, tenantId: string): Promise<string | null> {
+  return linhasDe(await ex.execute(sql`select resumo_email from conciliacao_config where tenant_id = ${tenantId} and resumo_contadora`))[0]?.resumo_email ?? null;
 }
 
 /** Quem cuida da contabilidade: o contador ativo mais novo, o mesmo cadastro do ponto e do desligamento. O e-mail que não serve é nulo. */

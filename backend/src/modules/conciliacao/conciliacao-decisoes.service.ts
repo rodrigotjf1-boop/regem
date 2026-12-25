@@ -10,7 +10,7 @@ import { situacaoDoTipo } from '../banco-repasses/banco-repasses.regras';
 import type { Fonte } from '../banco-repasses/mascara';
 import { ConciliacaoPinService, type UsoDoPin } from './conciliacao-pin.service';
 import { conflito, exigirDisponivel, exigirPresidente, naoAchei, noRetrato, quemFaz, recusa } from './conciliacao.comum';
-import { calcularMes, golpesMarcados, lerLancamento, linhasDe, pedidoDoPix, type Executor, type MesCalculado } from './conciliacao.fontes';
+import { calcularMes, golpesMarcados, lerLancamento, lerResumoVaiPara, linhasDe, pedidoDoPix, type Executor, type MesCalculado } from './conciliacao.fontes';
 import { abrirMes, acoesDe, aoCasar, creditosUsados, mesPedido, nomeDoMes, oQueFaltaParaFechar, podeCasar, porQueNaoServe, semOCredito, versaoDoMes } from './conciliacao.mes';
 import {
   cienteDoPrazo,
@@ -27,6 +27,8 @@ import {
   type TipoDaMarca,
   type TipoDoAjuste,
 } from './conciliacao.regras';
+import { lerPropostaAutorizada, type AceiteDaProposta, type FechamentoDaProposta } from './conciliacao.proposta';
+import { aceitosEm } from './conciliacao.retrato';
 import { taxasDoMes } from './conciliacao.taxas';
 import { dm, mesEscrito, perguntaPronta, quantos } from './conciliacao.textos';
 import type { AceitarDto, AnotarDto, CasarDto, DesfazerDto, DesmarcarGolpeDto, FecharMesDto, MarcarGolpeDto, ReabrirMesDto, ReconhecerDto } from './dto/conciliacao.dto';
@@ -39,6 +41,9 @@ export interface Feito {
   chave: string | null;
   feito: string;
 }
+
+/** O PIN que a tela mandou. Nulo: a página do PIN do Mister já o conferiu, e a proposta gravada é a prova. */
+type PinDaTela = { em: UsoDoPin; valor: string } | null;
 
 type SituacaoDaMae = 'aberto' | 'fechado';
 /** Os meses que a decisão mexe: a mãe de cada um é travada antes de conferir de novo. */
@@ -69,6 +74,8 @@ const JA_NAO_SERVE = ['CREDITO_JA_USADO', 'CREDITO_NAO_E_DA_LOJA'];
  * Todas seguem a mesma ordem: conferir tudo num retrato, sem gravar e sem gastar o PIN; conferir o PIN; e então, com a mãe do mês travada
  * (V111), conferir DE NOVO e gravar na mesma transação. O mês fechado recusa qualquer mudança. Duas decisões juntas sobre o mesmo mês
  * entram uma depois da outra, e a segunda vê o que a primeira gravou.
+ *
+ * Pelo Mister só se aceita uma diferença e se fecha o mês (`…PelaProposta`): o miolo é o mesmo, e o que muda é de onde vem o pedido.
  */
 @Injectable()
 export class ConciliacaoDecisoesService {
@@ -85,9 +92,18 @@ export class ConciliacaoDecisoesService {
   /** Aceitar a diferença que a pessoa viu, com o motivo: vira um "Ajuste de conciliação" (CN-6). */
   async aceitar(user: AuthUser, c: AceitarDto): Promise<Feito> {
     this.exigir(user);
+    return this.gravarOAceite(user, c, { em: 'aceitar', valor: c.pin });
+  }
+
+  async aceitarPelaProposta(user: AuthUser, propostaId: string): Promise<Feito> {
+    this.exigir(user);
+    return this.gravarOAceite(user, await lerPropostaAutorizada(this.db, user, propostaId, 'aceitar_diferenca'), null);
+  }
+
+  private async gravarOAceite(user: AuthUser, c: AceiteDaProposta, pin: PinDaTela): Promise<Feito> {
     const hoje = hojeISO();
     const p = await this.decidir(user, {
-      pin: { em: 'aceitar', valor: c.pin },
+      pin,
       conferir: async (ex) => {
         const { mes, l } = await this.linhaAberta(ex, user, hoje, c);
         const a = oQueAceitar(l);
@@ -215,10 +231,19 @@ export class ConciliacaoDecisoesService {
    */
   async fechar(user: AuthUser, pedido: string, c: FecharMesDto): Promise<Feito> {
     this.exigir(user);
+    return this.gravarOFechamento(user, { mes: mesPedido(pedido, hojeISO()), versao: c.versao }, { em: 'fechar', valor: c.pin });
+  }
+
+  async fecharPelaProposta(user: AuthUser, propostaId: string): Promise<Feito> {
+    this.exigir(user);
+    return this.gravarOFechamento(user, await lerPropostaAutorizada(this.db, user, propostaId, 'fechar_conciliacao'), null);
+  }
+
+  private async gravarOFechamento(user: AuthUser, c: FechamentoDaProposta, pin: PinDaTela): Promise<Feito> {
     const hoje = hojeISO();
-    const mes = mesPedido(pedido, hoje);
+    const { mes } = c;
     const p = await this.decidir(user, {
-      pin: { em: 'fechar', valor: c.pin },
+      pin,
       mae: (situacao, m) => {
         if (situacao === 'fechado') throw jaFechado(m);
       },
@@ -228,12 +253,13 @@ export class ConciliacaoDecisoesService {
         const motivos = oQueFaltaParaFechar(mes, hoje, calc.linhas, calc.dados.lojas, calc.trechos);
         if (motivos.length) throw conflito(motivos.map((m) => m.texto).join(' '), 'AINDA_NAO_FECHA', { motivos });
         if (versaoDoMes(calc.linhas) !== c.versao) throw conflito('O mês mudou desde que você abriu. Confira de novo antes de fechar.', 'MUDOU');
-        return { meses: [mes], calc, conta: contaDoMes(calc.linhas) };
+        return { meses: [mes], calc, conta: contaDoMes(calc.linhas), resumoPara: await lerResumoVaiPara(ex, user.tenantId) };
       },
-      gravar: (tx, { calc }) => this.guardarOMes(tx, user, mes, calc, hoje),
+      gravar: (tx, { calc, resumoPara }) => this.guardarOMes(tx, user, mes, calc, hoje, resumoPara),
     });
     await this.auditar(user, 'conciliacao_fechar', null, { mes, recebiveis: p.conta.recebiveis, deviaCentavos: p.conta.deviaCentavos, caiuCentavos: p.conta.caiuCentavos });
-    return { mes, chave: null, feito: `${nomeDoMes(mes)} fechado com o PIN. ${quantos(p.conta.recebiveis, 'recebível guardado', 'recebíveis guardados')}.` };
+    const resumo = p.resumoPara ? ` O resumo vai para ${p.resumoPara}.` : '';
+    return { mes, chave: null, feito: `${nomeDoMes(mes)} fechado com o PIN. ${quantos(p.conta.recebiveis, 'recebível guardado', 'recebíveis guardados')}.${resumo}` };
   }
 
   /** Reabrir, com o motivo: os ajustes aceitos continuam, e a vez que o mês fechou fica no histórico. */
@@ -370,7 +396,7 @@ export class ConciliacaoDecisoesService {
   private async decidir<P extends Plano>(
     user: AuthUser,
     x: {
-      pin?: { em: UsoDoPin; valor: string };
+      pin?: PinDaTela;
       /** Tudo o que impede. Roda duas vezes: no retrato, antes do PIN, e com a mãe travada, antes de gravar. */
       conferir: (ex: Executor, travado: boolean) => Promise<P>;
       gravar: (tx: Executor, p: P) => Promise<void>;
@@ -494,18 +520,18 @@ export class ConciliacaoDecisoesService {
        where tenant_id = ${user.tenantId} and chave = ${chave} and desfeita_em is null ${quais}`);
   }
 
-  private async guardarOMes(tx: Executor, user: AuthUser, mes: string, calc: MesCalculado, hoje: string): Promise<void> {
+  /** `resumoPara`: o endereço que o presidente confirmou. O resumo sai depois, pela fila de `conciliacao-resumo.service.ts`. */
+  private async guardarOMes(tx: Executor, user: AuthUser, mes: string, calc: MesCalculado, hoje: string, resumoPara: string | null): Promise<void> {
     const { id, nome } = quemFaz(user);
     const dia = primeiroDiaDoMes(mes);
     const conta = contaDoMes(calc.linhas);
-    const aceitos = calc.linhas.reduce((n, l) => n + l.recebivel.debitos.filter((d) => d.ajusteId).length, 0);
     // O extrato que chega até onde o de todas as lojas chega.
     const ate = [...calc.trechos.values()].map(extratoAte).filter((d): d is string => !!d).sort()[0] ?? null;
     const f = linhasDe(
       await tx.execute(sql`
-        insert into conciliacao_fechamento (tenant_id, mes, recebiveis, devia_centavos, caiu_centavos, partes, ajustes, taxas, extrato_ate, fechado_por, fechado_por_nome)
-        values (${user.tenantId}::uuid, ${dia}::date, ${conta.recebiveis}, ${conta.deviaCentavos}, ${conta.caiuCentavos}, ${JSON.stringify(conta.partes)}::jsonb, ${aceitos},
-                ${JSON.stringify(taxasDoMes(calc, mes, hoje))}::jsonb, ${ate}::date, ${id}::uuid, ${nome})
+        insert into conciliacao_fechamento (tenant_id, mes, recebiveis, devia_centavos, caiu_centavos, partes, ajustes, taxas, extrato_ate, fechado_por, fechado_por_nome, resumo_para)
+        values (${user.tenantId}::uuid, ${dia}::date, ${conta.recebiveis}, ${conta.deviaCentavos}, ${conta.caiuCentavos}, ${JSON.stringify(conta.partes)}::jsonb, ${aceitosEm(calc.linhas)},
+                ${JSON.stringify(taxasDoMes(calc, mes, hoje))}::jsonb, ${ate}::date, ${id}::uuid, ${nome}, ${resumoPara})
         returning id::text as id`),
     )[0];
     const itens = calc.linhas.map((l) => ({
@@ -536,6 +562,7 @@ export class ConciliacaoDecisoesService {
       tipo: 'financeiro',
       acao,
       unidadeId: l?.recebivel.unidadeId ?? unidadeId,
+      origem: user.origem ?? 'web',
       entidadeTipo: 'conciliacao',
       detalhe: { ...(l ? { chave: l.recebivel.chave } : {}), ...detalhe },
     });

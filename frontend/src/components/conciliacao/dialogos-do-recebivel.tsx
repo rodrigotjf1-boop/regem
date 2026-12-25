@@ -10,7 +10,9 @@ import {
   diaInteiro,
   emReais,
   motivoServe,
+  nomeDoTexto,
   O_QUE_E,
+  passosDeQuemNaoReconhece,
   type CreditoACasar,
   type Feito,
   type ParaTirar,
@@ -107,11 +109,6 @@ function Reconhecer(props: Props) {
   );
 }
 
-const PASSOS_DE_QUEM_NAO_RECONHECE = [
-  ['Ligue para o iFood pelo telefone do Portal do Parceiro', 'Peça o número do contrato, a instituição e a data.'],
-  ['Ligue para o seu banco pelo número do site oficial ou do cartão', 'Diga que não reconhece a negociação dos recebíveis.'],
-  ['Nunca use um telefone que chegou por mensagem', 'Nem pelo WhatsApp, nem por e-mail.'],
-];
 
 function NaoReconheco(props: Props) {
   const { r, aoFechar } = props;
@@ -128,13 +125,13 @@ function NaoReconheco(props: Props) {
       extra={r.pergunta && <CopiarTexto texto={r.pergunta.texto} />}
     >
       <ol className="space-y-2">
-        {PASSOS_DE_QUEM_NAO_RECONHECE.map(([titulo, apoio], i) => (
-          <li key={titulo} className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3">
+        {passosDeQuemNaoReconhece(r.linha.canal).map(({ passo, apoio }, i) => (
+          <li key={passo} className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3">
             <span className="grid h-6 w-6 place-items-center rounded-full bg-secondary font-mono text-xs font-bold" aria-hidden="true">
               {i + 1}
             </span>
             <span className="min-w-0 break-words">
-              <b className="block">{titulo}</b>
+              <b className="block">{passo}</b>
               <span className={texto2}>{apoio}</span>
             </span>
           </li>
@@ -182,13 +179,12 @@ function Texto({ props, titulo, intro, onde, anotar, children }: {
 
 function Perguntar(props: Props) {
   const { r } = props;
-  const quem = A_QUEM[r.linha.canal];
   return (
     <Texto
       props={props}
-      titulo={r.linha.situacao === 'retido' ? 'O texto para o iFood' : (quem?.botao ?? 'O texto para perguntar')}
+      titulo={nomeDoTexto(r.linha)}
       intro="Montei o texto com o que mostra a diferença. Quem manda é você, pelo canal oficial; o Regem não abre contestação."
-      onde={quem?.onde ?? 'No canal oficial de quem paga.'}
+      onde={A_QUEM[r.linha.canal]?.onde ?? 'No canal oficial de quem paga.'}
       anotar={r.acoes.perguntei ? { rotulo: 'Anotar que perguntei', tipo: 'perguntei' } : null}
     />
   );

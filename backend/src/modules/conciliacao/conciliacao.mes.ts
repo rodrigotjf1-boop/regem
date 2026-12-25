@@ -27,7 +27,7 @@ import {
   type Trecho,
 } from './conciliacao.regras';
 import type { LinhaDeTaxa } from './conciliacao.taxas';
-import { diaEscrito, dm, mesEscrito, periodo, quantos, reais } from './conciliacao.textos';
+import { comMaiuscula, diaEscrito, dm, mesEscrito, periodo, quantos, reais } from './conciliacao.textos';
 
 // O MÊS COMO A PESSOA O VÊ: o aberto é a conta de agora; o fechado é a cópia guardada, com o que mudaria à parte. E o que se pode fazer
 // com cada linha. A leitura e a decisão passam por aqui: a tela não oferece o que a gravação recusaria.
@@ -47,6 +47,8 @@ export interface FechamentoDoMes {
   em: string;
   porId: string | null;
   por: string | null;
+  /** O resumo à contabilidade; nulo = ele não vai, ou foi desligado antes de sair. */
+  resumo: { para: string; em: string | null; tentativas: number } | null;
 }
 
 export interface MesLido {
@@ -66,7 +68,8 @@ export async function abrirMes(ex: Executor, tenantId: string, mes: string, hoje
   const f = linhasDe(
     await ex.execute(sql`
       select id::text as id, recebiveis, devia_centavos, caiu_centavos, partes, ajustes, taxas, extrato_ate::text as extrato_ate,
-             fechado_em, fechado_por::text as fechado_por, fechado_por_nome
+             fechado_em, fechado_por::text as fechado_por, fechado_por_nome, resumo_para, resumo_em, resumo_tentativas,
+             exists (select 1 from conciliacao_config where tenant_id = ${tenantId} and resumo_contadora) as resumo_ligado
         from conciliacao_fechamento
        where tenant_id = ${tenantId} and mes = ${primeiroDiaDoMes(mes)}::date and reaberto_em is null`),
   )[0];
@@ -88,6 +91,7 @@ export async function abrirMes(ex: Executor, tenantId: string, mes: string, hoje
       em: new Date(f.fechado_em).toISOString(),
       porId: f.fechado_por ?? null,
       por: f.fechado_por_nome ?? null,
+      resumo: f.resumo_para && (f.resumo_em || f.resumo_ligado) ? { para: f.resumo_para, em: f.resumo_em ? new Date(f.resumo_em).toISOString() : null, tentativas: Number(f.resumo_tentativas) } : null,
     },
     linhas: copia,
     mudaria: oQueMudaria(
@@ -103,7 +107,6 @@ export function versaoDoMes(linhas: readonly Linha[]): string {
   return createHash('sha256').update(visto.join('\n')).digest('hex').slice(0, 16);
 }
 
-const comMaiuscula = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** "Dezembro de 2026". */
 export const nomeDoMes = (mes: string): string => `${comMaiuscula(mesEscrito(mes))} de ${mes.slice(0, 4)}`;
 

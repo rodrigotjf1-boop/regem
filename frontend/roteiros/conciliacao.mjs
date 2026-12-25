@@ -541,6 +541,8 @@ async function oPixDevolvido({ abrir, ok }) {
 }
 
 // ── fechar e reabrir o mês ───────────────────────────────────────────────────────────────────────────────────────────
+/** Novembro pronto para fechar na empresa que manda o resumo à contabilidade. */
+const COM_RESUMO = 'mês · dá para fechar com o resumo';
 async function osMeses({ abrir, ok }) {
   const { ctx, page, S, erros } = await abrir(1280);
   const main = page.locator('main');
@@ -593,6 +595,20 @@ async function osMeses({ abrir, ok }) {
   ok((await aviso(page, R['recusa · ainda não fecha'].message)) && (await some(d)), `${r}: mudou na hora de gravar: a frase do servidor, e a tela lê de novo`);
   ok(!S.desconhecidos.length && !erros.length, `1280px meses: sem erro na página nem pedido fora do servidor — ${[...S.desconhecidos, ...erros].map((x) => umaLinha(x)).join(' | ')}`);
   await ctx.close();
+
+  // com o resumo à contabilidade ligado: para quem ele vai antes do PIN, e que ele foi
+  r = '1280px resumo do mês';
+  const x = await abrir(1280, { S: servidor({ meses: { [DEZEMBRO]: 'mês', [NOVEMBRO]: COM_RESUMO }, aoFechar: 'mês · fechado com o resumo' }), caminho: `${BANCO}?mes=${NOVEMBRO}` });
+  const tela = x.page.locator('main');
+  d = await dialogo(x.page, tela, 'Fechar novembro', 'Fechar novembro?', { pin: true });
+  const para = await chega(d, ['−R$ 20,00 · Explicado ou aceito: −R$ 20,00', 'Resumo à contabilidade', `Só os totais por canal e as diferenças, por e-mail, para ${R[COM_RESUMO].fechar.resumoPara}.`]);
+  ok(para.ok, `${r}: o diálogo diz a quem ele vai — faltou ${para.faltam.join(' | ')}`);
+  await d.locator('#fechar-pin').fill(PIN);
+  await botao(d, 'Fechar com o PIN').click();
+  const foi = await chega(tela, ['Novembro está fechado', 'com o PIN: 2 recebíveis, R$ 1.493,00 deviam cair e R$ 1.473,00 caíram. A diferença de −R$ 20,00 tem 1 ajuste aceito.', 'O resumo foi para contato@escritorio.example em 23/12, às ']);
+  ok(foi.ok, `${r}: e o mês fechado diz que ele foi — faltou ${foi.faltam.join(' | ')}`);
+  ok(!x.S.desconhecidos.length && !x.erros.length, `${r}: sem erro na página — ${[...x.S.desconhecidos, ...x.erros].map((e) => umaLinha(e)).join(' | ')}`);
+  await x.ctx.close();
 }
 
 // ── os ajustes ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1102,6 +1118,7 @@ async function oLayout({ abrir, ok, foto, larguras }) {
     const meses = quadro(page, 'Os meses');
     await botao(meses, 'Ver novembro').click();
     await aparece(botao(meses, 'Fechar novembro'));
+    S.meses[NOVEMBRO] = COM_RESUMO;
     let d = await dialogo(page, meses, 'Fechar novembro', 'Fechar novembro?', { pin: true });
     await conferir(page, `${w}px Fechar novembro?`, PAINEIS, d);
     await guardar(page, w, 'dialogo-fechar');
@@ -1185,6 +1202,7 @@ async function oLayout({ abrir, ok, foto, larguras }) {
       ['primeira vez', { meses: { [DEZEMBRO]: 'mês · primeira vez' }, osMeses: 'meses · primeira vez' }, BANCO, 'Comece pelos três lados'],
       ['sem o extrato', { meses: { [DEZEMBRO]: 'mês · sem extrato' }, osMeses: 'meses · sem extrato' }, BANCO, 'Importe o extrato de dezembro'],
       ['com erro', { falhas: [{ rota: 'GET /conciliacao/', status: 500, sempre: true }] }, BANCO, 'Não consegui abrir a conciliação agora.'],
+      ['resumo do mês fechado', { meses: { [DEZEMBRO]: 'mês', [NOVEMBRO]: 'mês · fechado com o resumo' }, osMeses: 'meses · fechado' }, `${BANCO}?mes=${NOVEMBRO}`, 'O resumo foi para contato@escritorio.example'],
     ]) {
       const v = await abrir(w, { S: servidor(campos), caminho, espera: 'main' });
       ok((await chega(v.page.locator('main'), [trecho])).ok, `${w}px ${caso}: aberta`);

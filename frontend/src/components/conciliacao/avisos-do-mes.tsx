@@ -93,6 +93,7 @@ export function MesFechado({ m, aoReabrir }: { m: MesDaConciliacao; aoReabrir: (
       <p className="break-words">
         {m.fechamento?.texto} Nada de {nome} muda sem reabrir; reabrir pede o motivo e o PIN.
       </p>
+      {m.fechamento?.resumo && <p className={`break-words ${texto2}`}>{m.fechamento.resumo.texto}</p>}
       {m.mudaria.length > 0 && (
         <div className="space-y-2">
           <p className="font-semibold">O que apareceu depois, e mudaria se você reabrisse:</p>

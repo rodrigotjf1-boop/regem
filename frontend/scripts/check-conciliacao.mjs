@@ -360,6 +360,11 @@ export const getUnidadeAtual = () => 'loja-do-topo'; export let categoria = 'pre
 
   // ── Os botões da gaveta: só o que o servidor devolveu ──
   assert.deepEqual(botoesDe.retido, ['Reconheço', 'Não reconheço']);
+  // A 99 também retém: o texto e o primeiro passo dizem o nome dela, e não o do iFood.
+  const doRetido = (canal) => [c.nomeDoTexto({ situacao: 'retido', canal }), c.passosDeQuemNaoReconhece(canal)[0].passo];
+  assert.deepEqual(doRetido('ifood'), ['O texto para o iFood', 'Ligue para o iFood pelo telefone do Portal do Parceiro']);
+  assert.deepEqual(doRetido('99'), ['O texto para a 99', 'Fale com a 99 pelo canal oficial']);
+  assert.equal(c.nomeDoTexto({ situacao: 'naocaiu', canal: '99' }), 'Perguntar à 99');
   assert.deepEqual(botoesDe.golpe.map(semNbsp), ['Aceitar a perda', 'Contestar a devolução']);
   assert.deepEqual(botoesDe['não caiu'], ['Aceitar que não vem', 'Perguntar à 99']);
   assert.deepEqual(botoesDe['acima'].map(semNbsp), ['Ver a taxa', 'Aceitar R$ 9,00', 'Texto para a maquininha']);

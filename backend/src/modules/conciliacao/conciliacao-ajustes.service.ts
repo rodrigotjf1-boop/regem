@@ -6,7 +6,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { CADASTRO_DO_CONTADOR, type OndeFica } from '../fiscal-conferencia/fiscal-conferencia.textos';
 import { ConciliacaoPinService } from './conciliacao-pin.service';
 import { conflito, exigirDisponivel, exigirPresidente, recusa } from './conciliacao.comum';
-import { AJUSTES_DE_FABRICA, lerAjustes, lerContador, linhasDe, type AjustesDaEmpresa } from './conciliacao.fontes';
+import { AJUSTES_DE_FABRICA, lerAjustes, lerContador, lerResumoVaiPara, type AjustesDaEmpresa } from './conciliacao.fontes';
 import type { SalvarAjustesDto } from './dto/conciliacao.dto';
 
 /** Onde cada ajuste fica: o nome dele na tela e a coluna de `conciliacao_config`. */
@@ -57,14 +57,8 @@ export class ConciliacaoAjustesService {
   }
 
   private async daTela(tenantId: string): Promise<AjustesDaTela> {
-    const [ajustes, contador, resumoVaiPara] = await Promise.all([lerAjustes(this.db, tenantId), lerContador(this.db, tenantId), this.resumoVaiPara(tenantId)]);
+    const [ajustes, contador, resumoVaiPara] = await Promise.all([lerAjustes(this.db, tenantId), lerContador(this.db, tenantId), lerResumoVaiPara(this.db, tenantId)]);
     return { ajustes, deFabrica: { ...AJUSTES_DE_FABRICA }, contador: { nome: contador?.nome ?? null, email: contador?.email ?? null, onde: CADASTRO_DO_CONTADOR, resumoVaiPara } };
-  }
-
-  /** O endereço confirmado, para onde o resumo vai hoje. Desligado, nenhum. */
-  private async resumoVaiPara(tenantId: string): Promise<string | null> {
-    const [c] = linhasDe(await this.db.execute(sql`select resumo_email from conciliacao_config where tenant_id = ${tenantId}::uuid and resumo_contadora`));
-    return c?.resumo_email ?? null;
   }
 
   /** Grava só o que veio (V16). O PIN só é pedido, e só é conferido, para dizer a quem o resumo vai: ao ligar e ao trocar o endereço. */
@@ -76,7 +70,7 @@ export class ConciliacaoAjustesService {
     if (c.resumoPara !== undefined && c.resumoContadora !== true) throw recusa('resumoPara: vai só com o resumo à contabilidade ligado.', 'CORPO_INVALIDO');
     if (!vieram.length) throw recusa('Nenhum ajuste veio para salvar.', 'NADA_A_SALVAR');
 
-    const [antes, iaPara] = await Promise.all([lerAjustes(this.db, tenantId), this.resumoVaiPara(tenantId)]);
+    const [antes, iaPara] = await Promise.all([lerAjustes(this.db, tenantId), lerResumoVaiPara(this.db, tenantId)]);
     const mudam = vieram.filter((k) => c[k] !== antes[k]);
     const confirma = c.resumoContadora === true && (!antes.resumoContadora || (c.resumoPara !== undefined && c.resumoPara !== iaPara));
     if (confirma) {
@@ -120,5 +114,10 @@ export class ConciliacaoAjustesService {
     await this.db.execute(sql`
       insert into conciliacao_config (tenant_id, ${colunas}) values (${user.tenantId}::uuid, ${valores})
       on conflict (tenant_id) do update set ${trocas}`);
+    // O resumo que ainda não saiu recomeça as tentativas, no endereço que a pessoa acabou de confirmar.
+    if (confirma)
+      await this.db.execute(sql`
+        update conciliacao_fechamento set resumo_tentativas = 0, resumo_tentado_em = null
+         where tenant_id = ${user.tenantId} and resumo_para is not null and resumo_em is null and reaberto_em is null`);
   }
 }

@@ -35,7 +35,8 @@
 -- conciliacao_mes — a mãe do mês, uma por empresa: toda decisão trava esta linha antes de conferir e gravar (V111).
 --
 -- conciliacao_fechamento — cada vez que o mês fechou, com os totais; reabrir (CN-12) anota quem e por quê, e a próxima fecha outra
--- linha. No máximo um fechamento de pé por mês (índice único parcial).
+-- linha. No máximo um fechamento de pé por mês (índice único parcial). `resumo_para` diz que falta mandar o resumo à contabilidade
+-- (CN-18: só os totais) e, depois de mandado, para onde foi; `resumo_em` é a hora em que saiu.
 --
 -- conciliacao_fechamento_item — a cópia de cada recebível como estava no fechamento. O mês fechado se lê DAQUI, nunca de novo do
 -- extrato: o arquivo importado depois não muda nada — a tela mostra o que mudaria, e a pessoa decide se reabre.
@@ -237,10 +238,16 @@ create table if not exists conciliacao_fechamento (
   reaberto_por_nome   text,
   reaberto_em         timestamptz,
   reaberto_motivo     text,
+  resumo_para         text,
+  resumo_tentativas   smallint not null default 0,
+  resumo_tentado_em   timestamptz,
+  resumo_em           timestamptz,
   foreign key (tenant_id, mes) references conciliacao_mes (tenant_id, mes) on delete cascade
 );
 alter table conciliacao_fechamento enable row level security;
 create unique index if not exists uq_conciliacao_fechamento_de_pe on conciliacao_fechamento (tenant_id, mes) where reaberto_em is null;
+create index if not exists ix_conciliacao_fechamento_resumo on conciliacao_fechamento (fechado_em)
+  where resumo_para is not null and resumo_em is null and reaberto_em is null;
 
 create table if not exists conciliacao_fechamento_item (
   id              uuid primary key default gen_random_uuid(),

@@ -1,6 +1,6 @@
 import { avaliar, contestarAte, type Linha, type Recebivel } from './conciliacao.regras';
 import { CASOS, CONTEXTO, semOIfood } from './conciliacao.teste-spec';
-import { deOndeVem, diaEscrito, faixaDaGaveta, fraseCurta, perguntaPronta, periodo, prazoEmTexto, provaPronta, reais, taxaEmTexto, textoDaBusca } from './conciliacao.textos';
+import { deOndeVem, diaEscrito, faixaDaGaveta, fraseCurta, perguntaPronta, periodo, prazoEmTexto, provaPronta, reais, rotuloDaParte, taxaEmTexto, textoDaBusca } from './conciliacao.textos';
 
 // As frases do protótipo, montadas da linha avaliada: nenhuma refaz conta e nenhuma diz um número que ninguém informou.
 
@@ -23,6 +23,15 @@ it('"O que pede você": uma frase por linha, como no protótipo', () => {
   expect(fraseCurta(linha('vale'))).toBe('Caiu 4 dias depois do combinado.');
   expect(fraseCurta(linha('semvenda'))).toBe('R$ 250,00 em 21/12, sem venda.');
   for (const id of ['n99a', 'if23', 'n99ln02', 'dep']) expect(fraseCurta(linha(id))).toBe('');
+});
+
+it('a 99 também retém: a frase, a faixa, o texto e o rótulo do mês dizem o nome dela', () => {
+  const da99 = linha('if09ln', { canal: '99' });
+  expect(fraseCurta(da99)).toBe('R$ 2.356,96 retido pela 99. Você reconhece o contrato?');
+  expect(faixaDaGaveta(da99, null)).toMatchObject({ titulo: 'A 99 reteve este repasse', texto: expect.stringContaining('fale com a 99 e com o seu banco') });
+  expect(perguntaPronta(da99, QUEM)!.para).toBe('99');
+  expect([rotuloDaParte('retido', [linha('if09ln')]), rotuloDaParte('retido', [da99, linha('n99a')])]).toEqual(['Retido pelo iFood', 'Retido pela 99']);
+  expect([rotuloDaParte('retido', [linha('if09ln'), da99]), rotuloDaParte('golpe', [da99])]).toEqual(['Retido por quem paga', 'Devolvido por golpe']);
 });
 
 it('a faixa da gaveta existe para as dez situações, sem número que ninguém informou', () => {

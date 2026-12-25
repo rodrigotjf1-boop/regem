@@ -30,8 +30,8 @@ export const ROTULO_DA_SITUACAO: Record<Situacao, string> = {
   bateu: 'Bateu',
 };
 
-export const ROTULO_DA_PARTE: Record<ParteDoMes, string> = {
-  retido: 'Retido pelo iFood',
+const ROTULO_DA_PARTE: Record<ParteDoMes, string> = {
+  retido: 'Retido por quem paga',
   naocaiu: 'Não caiu',
   golpe: 'Devolvido por golpe',
   taxa: 'Taxa acima do combinado',
@@ -47,16 +47,30 @@ export const ROTULO_DA_TAXA: Record<SituacaoDaTaxa, string> = {
   igual: 'Igual ao combinado',
 };
 
-const QUEM: Partial<Record<Canal, { nome: string; ele: string; ao: string }>> = {
-  ifood: { nome: 'iFood', ele: 'o iFood', ao: 'ao iFood' },
-  '99': { nome: '99', ele: 'a 99', ao: 'à 99' },
-  maq: { nome: 'maquininha', ele: 'a maquininha', ao: 'à maquininha' },
-  pix: { nome: 'provedor do Pix', ele: 'o provedor do Pix', ao: 'ao provedor do Pix' },
-  vale: { nome: 'operadora do vale', ele: 'a operadora do vale', ao: 'à operadora do vale' },
-  anota: { nome: 'iFood Pago', ele: 'o iFood Pago', ao: 'ao iFood Pago' },
+/** Quem paga, nas formas que a frase pede: "o iFood", "do iFood", "pelo iFood". */
+export interface QuemPaga {
+  nome: string;
+  ele: string;
+  dele: string;
+  porEle: string;
+}
+const QUEM: Partial<Record<Canal, QuemPaga>> = {
+  ifood: { nome: 'iFood', ele: 'o iFood', dele: 'do iFood', porEle: 'pelo iFood' },
+  '99': { nome: '99', ele: 'a 99', dele: 'da 99', porEle: 'pela 99' },
+  maq: { nome: 'maquininha', ele: 'a maquininha', dele: 'da maquininha', porEle: 'pela maquininha' },
+  pix: { nome: 'provedor do Pix', ele: 'o provedor do Pix', dele: 'do provedor do Pix', porEle: 'pelo provedor do Pix' },
+  vale: { nome: 'operadora do vale', ele: 'a operadora do vale', dele: 'da operadora do vale', porEle: 'pela operadora do vale' },
+  anota: { nome: 'iFood Pago', ele: 'o iFood Pago', dele: 'do iFood Pago', porEle: 'pelo iFood Pago' },
 };
-const ele = (c: Canal) => QUEM[c]?.ele ?? 'o canal';
-const comMaiuscula = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+export const quemPaga = (c: Canal): QuemPaga => QUEM[c] ?? { nome: 'canal', ele: 'o canal', dele: 'do canal', porEle: 'pelo canal' };
+const ele = (c: Canal) => quemPaga(c).ele;
+export const comMaiuscula = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** O rótulo de uma parte da diferença do mês. O retido diz por quem, quando é um canal só. */
+export function rotuloDaParte(p: ParteDoMes, linhas: readonly Linha[]): string {
+  const quem = p === 'retido' ? [...new Set(linhas.filter((l) => l.conta && debitoDe(l.recebivel, 'retido')).map((l) => l.recebivel.canal))] : [];
+  return quem.length === 1 ? `Retido ${quemPaga(quem[0]).porEle}` : ROTULO_DA_PARTE[p];
+}
 
 // ── datas, valores e taxas por extenso ──────────────────────────────────────────────────────────────────────────────────────────
 
@@ -111,7 +125,7 @@ export function fraseCurta(l: Linha): string {
   const ultimo = r.caiu[r.caiu.length - 1];
   switch (l.situacao) {
     case 'retido':
-      return `${reais(debitoDe(r, 'retido'))} retido ${r.canal === 'ifood' ? 'pelo iFood' : `por ${ele(r.canal)}`}. Você reconhece o contrato?`;
+      return `${reais(debitoDe(r, 'retido'))} retido ${quemPaga(r.canal).porEle}. Você reconhece o contrato?`;
     case 'golpe': {
       const ate = r.extra?.contestarAte;
       return `${reais(debitoDe(r, 'golpe'))} devolvido por suspeita de golpe.${ate ? ` Contestar até ${dma(ate)}.` : ''}`;
