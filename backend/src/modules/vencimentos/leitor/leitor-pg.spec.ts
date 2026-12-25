@@ -2464,12 +2464,12 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
     // ─── O roteiro de tela (`frontend/roteiros/leitor-de-documentos.mjs`) ─────────────────────────────────────────────
 
     it('o roteiro de tela responde com o que esta API devolve', async () => {
-      // O banco marca a hora de verdade; na resposta gravada, ela é a do dia do teste.
-      const [{ dia: diaDoBanco }] = await q(`select (now() at time zone 'UTC')::date::text as dia`);
+      // O banco marca a hora de verdade; na resposta gravada, ela é a do dia do teste. O dia pode virar no meio.
+      const dias = (await q(`select ((now() at time zone 'UTC')::date + n)::text as dia from generate_series(0, 1) n`)).map((r: any) => r.dia).join('|');
       const noDiaDoTeste = (r: any) =>
         JSON.parse(
           JSON.stringify(r)
-            .replace(new RegExp(`${diaDoBanco}T[0-9:]{8}((?:\\.\\d+)?)Z`, 'g'), (_t, f: string) => `${HOJE}T12:00:00${f.replace(/\d/g, '0')}Z`)
+            .replace(new RegExp(`(?:${dias})T[0-9:]{8}((?:\\.\\d+)?)Z`, 'g'), (_t, f: string) => `${HOJE}T12:00:00${f.replace(/\d/g, '0')}Z`)
             .replace(/(o mesmo arquivo de )\d\d\/\d\d\/\d{4}/g, `$1${HOJE.split('-').reverse().join('/')}`),
         );
       const gravar = (nome: string, r: any) => doRoteiro(nome, noDiaDoTeste(r));
@@ -2614,6 +2614,10 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       await pronto('POST', 'precisa', { unidadeId: lojaA, tipo: 'extintores', marca: 'faltando' });
       await pela('lista', 'GET', '?limite=200');
       await pela('lista · gerente', 'GET', '?limite=200', undefined, gerente);
+      // A convenção vem depois das listas, para as contagens delas serem as da loja acima.
+      await lerO('ler · convenção, o preço', CONVENCAO);
+      const convencao = await lerO('ler · convenção', CONVENCAO, { confirmo: String(CONVENCAO.paginas.length) });
+      const gConvencao = await guardarO('guardar · convenção', CONVENCAO, convencao);
 
       // ── a gaveta de cada um, e o que se faz nela ──
       const contrato = await pela('papel · contrato', 'GET', gAluguel.id);
@@ -2622,6 +2626,7 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       await pela('papel · luz', 'GET', gLuz.id);
       const antigo = await pela('papel · sem ler', 'GET', semLer);
       await pela('papel · suspeito', 'GET', gSuspeito.id);
+      await pela('papel · convenção', 'GET', gConvencao.id);
       const [linha] = contrato.leitura.conferir;
       await pela('conferi', 'POST', `leitor/papeis/${gAluguel.id}/conferi`, { chave: linha.chave, marca: linha.marca, conferi: true });
       await pela('papel · contrato, uma linha conferida', 'GET', gAluguel.id);

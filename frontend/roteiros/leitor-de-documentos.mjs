@@ -7,9 +7,10 @@
 // arquivo escolhido diz que leitura volta. Só o filtro da lista é refeito aqui, e a primeira parte prova que ele bate com o gravado.
 //
 //  • Em cada largura, com CADA peça ABERTA: a lista com o que a gerência mandou e o consumo, a caixa, as fotos das páginas, lendo, o papel
-//    cortado, o preço, a conferência com o papel ao lado, o texto para o advogado, a gaveta do contrato com o aditivo, o auto e como ele se
-//    resolve, o papel estranho, o de saúde, o já guardado, a conta repetida, "Ler agora", os ajustes, a tela do gerente e o afastamento —
-//    sem barra para o lado, nada fora da janela, nenhum texto vazando nem esmagado; o Esc fecha só o painel de cima.
+//    cortado, o preço, a conferência com o papel ao lado, o texto para o advogado, a gaveta do contrato com o aditivo, a convenção com o que
+//    ela diz da Escala, o auto e como ele se resolve, o papel estranho, o de saúde, o já guardado, a conta repetida, "Ler agora", os ajustes,
+//    a tela do gerente e o afastamento — sem barra para o lado, nada fora da janela, nenhum texto vazando nem esmagado; o Esc fecha só o
+//    painel de cima.
 //  • Numa largura: o corpo de cada envio, campo a campo (V100, V158); só a resposta da última pergunta (V64); a falha que não vira "vazio"
 //    (V37); o que outra pessoa já mudou (V141); o toque duplo (V149); nada pago sem o toque; o papel de saúde que não vai a lugar nenhum.
 import { readFileSync } from 'node:fs';
@@ -94,6 +95,7 @@ function leituraDe(S, { arquivo, paginas, confirmo, tipo, aditivoDe }) {
     if (!paginas && confirmo !== '18') return R['ler · contrato, o preço'];
     return R[tipo === 'seguro' ? 'ler · seguro' : 'ler · contrato'];
   }
+  if (arquivo === 'convencao.pdf') return R[confirmo === '62' ? 'ler · convenção' : 'ler · convenção, o preço'];
   if (arquivo === 'aditivo.pdf') return R[aditivoDe ? 'ler · aditivo' : 'ler · já guardado'];
   if (arquivo === 'auto.pdf' && S.nivel === 'gerente') return R['ler · mandado'];
   return R[LEITURA_DE[arquivo]];
@@ -104,7 +106,7 @@ function contaDe({ ficha, folgaDias, tipo, papelId, aditivoDe }) {
   const campo = (chave) => ficha.campos.find((c) => c.chave === chave);
   if (papelId === papel('sem ler').id) return R['ler agora'].leitura;
   if (aditivoDe) return R['ler · aditivo'].leitura;
-  const lida = { aluguel: 'ler · contrato', seguro: 'ler · seguro', conta_luz: 'ler · luz' }[tipo];
+  const lida = { aluguel: 'ler · contrato', seguro: 'ler · seguro', conta_luz: 'ler · luz', convencao: 'ler · convenção' }[tipo];
   if (lida) return R[lida].leitura;
   const quantos = campo('prazo')?.partes.quantos;
   if (quantos === 'dez') return R['recusa · conta'];
@@ -122,7 +124,7 @@ function guardado(S, c) {
     S.caixa = S.caixa.filter((m) => m.id !== c.mandadoId);
     return R['guardar · da caixa'];
   }
-  return R[{ auto_infracao: 'guardar · auto', aluguel: 'guardar · contrato', conta_luz: 'guardar · luz' }[c.tipo]];
+  return R[{ auto_infracao: 'guardar · auto', aluguel: 'guardar · contrato', conta_luz: 'guardar · luz', convencao: 'guardar · convenção' }[c.tipo]];
 }
 
 /** A prévia gravada daquele pedido. Outro pedido leva a da Carla com os números dele: só serve para provar qual resposta vale. */
@@ -159,7 +161,7 @@ const servidor = (mudou = {}) => {
     desconhecidos: [],
     opcoes: gerente ? R['opções · gerente'] : R['opções'],
     lista: gerente ? R['lista · gerente'] : R.lista,
-    papeis: new Map(['contrato', 'aditivo', 'auto', 'luz', 'sem ler', 'suspeito', 'seguro de antes'].map((n) => [papel(n).id, papel(n)])),
+    papeis: new Map(['contrato', 'aditivo', 'auto', 'luz', 'sem ler', 'suspeito', 'seguro de antes', 'convenção'].map((n) => [papel(n).id, papel(n)])),
     caixa: gerente ? [] : [...R.mandados.itens],
     ajustes: R.ajustes,
     afastamentos: R.afastamentos,
@@ -485,7 +487,7 @@ export default async function roteiroLeitorDeDocumentos({ nav, base, ok, foto, l
     await tirar('texto');
     await esc(page, d, g, `${w}: o texto para o advogado`);
     await botao(g, 'Guardar').click();
-    await mostra(g, ['Contrato do aluguel: guardado', 'Se ninguém resolver, o aviso sai em 30/11/2027.', 'Último dia seguro'], `${w}: guardado, com a data do aviso`);
+    await mostra(g, ['Guardado em Vencimentos: Contrato do aluguel', 'Se ninguém resolver, o aviso sai em 30/11/2027.', 'Último dia seguro'], `${w}: guardado, com a data do aviso`);
     await conferir(page, `${w}: guardado`, botao(g, 'Ver o papel'));
 
     // a gaveta do contrato, apagar e o aditivo
@@ -505,6 +507,31 @@ export default async function roteiroLeitorDeDocumentos({ nav, base, ok, foto, l
     await mostra(g, ['30/06/2029', 'R$ 9.200,00'], `${w}: o aditivo lido`);
     await conferir(page, `${w}: o aditivo`, datasQueSaem(g));
     ok(await sairSemGuardar(page, g), `${w}: sair do aditivo`);
+
+    // a convenção: cada item com a cláusula e a página, e o que ela diz da Escala à parte, só para ler
+    g = await lerUm(page, 'convencao.pdf');
+    await botao(g, 'Ler as 62 páginas').click();
+    await mostra(
+      g,
+      [
+        'Convenção coletiva · Loja Centro', 'Lido: PDF, 62 páginas', 'Piso do garçom', 'Cláusula 3ª, página 2', 'Folga no domingo', 'Cláusula 17ª, página 19', 'Procurar os valores novos', '30/01/2027',
+        'O Regem não muda salário nem a Escala: só mostra a cláusula.',
+      ],
+      `${w}: a convenção lida, com a cláusula de cada item`,
+    );
+    await conferir(page, `${w}: a convenção lida`, datasQueSaem(g));
+    await tirar('convencao', w < 700 ? 6000 : 2600);
+    await botao(g, 'Guardar').click();
+    await botao(g, 'Ver o papel').click();
+    g = painel(page, papel('convenção').nome);
+    await mostra(
+      g,
+      ['O que o papel diz', 'O que muda na Escala', 'Só para ler: a Escala não muda sozinha.', 'A folga cai num domingo pelo menos uma vez a cada três semanas', 'O intervalo pode ser de 30 minutos, com acordo escrito'],
+      `${w}: a gaveta da convenção, com a Escala à parte`,
+    );
+    await conferir(page, `${w}: a gaveta da convenção`, botao(g, 'Folga no domingo: abrir na cláusula 17ª, página 19'));
+    await tirar('gaveta-da-convencao', w < 700 ? 5200 : 3000);
+    await esc(page, g, null, `${w}: a gaveta da convenção`);
 
     // o auto e os dois jeitos de resolver
     g = await abrirPapel(page, papel('auto'));

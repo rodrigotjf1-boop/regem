@@ -83,7 +83,7 @@ export function Feito({ g, como, contrato, abertas, hoje }: { g: PapelGravado; c
         ? 'Renovado: vale o papel novo'
         : como === 'aditivo'
           ? `Aditivo guardado dentro de "${contrato}"`
-          : `${g.nome ?? 'Papel'}: guardado`;
+          : `Guardado em Vencimentos${g.nome ? `: ${g.nome}` : ''}`;
   const texto = g.jaGuardado
     ? 'Nada novo foi criado.'
     : como === 'suspeito'

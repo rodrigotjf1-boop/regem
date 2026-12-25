@@ -75,7 +75,7 @@ const campo = (papel, chave) => papel.ficha.campos.find((c) => c.chave === chave
 const doCatalogo = (papel, chave) => papel.catalogo.find((c) => c.chave === chave);
 
 await parte('1) a ficha volta como veio', () => {
-  for (const papel of [auto, contrato, cortado, lido('ler · luz'), lido('ler · seguro')])
+  for (const papel of [auto, contrato, cortado, lido('ler · luz'), lido('ler · seguro'), lido('ler · convenção')])
     assert.deepEqual(F.fichaComEdicoes(papel.ficha, {}, papel.catalogo), papel.ficha, 'sem mudança, a ficha é a mesma');
 
   // Mudar um campo troca só as partes dele: a página, o trecho e o selo vão como vieram, e quem tira o selo é o servidor.
