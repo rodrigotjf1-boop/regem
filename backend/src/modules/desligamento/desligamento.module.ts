@@ -1,11 +1,11 @@
 import { Module } from '@nestjs/common';
-import { EscalaModule } from '../escala/escala.module';
 import { DesligamentoController } from './desligamento.controller';
+import { DesligamentoRotinaService } from './desligamento-rotina.service';
 import { DesligamentoService } from './desligamento.service';
 
+// O motor da escala (o aviso prévio) entra pela classe `EscalaService`, na conexão da transação do desligamento.
 @Module({
-  imports: [EscalaModule], // reusa o motor de escala (aviso prévio)
   controllers: [DesligamentoController],
-  providers: [DesligamentoService],
+  providers: [DesligamentoService, DesligamentoRotinaService],
 })
 export class DesligamentoModule {}

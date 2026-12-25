@@ -22,6 +22,11 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **Desligamento: o acesso vai até o último dia de trabalho e termina sozinho (25/12; sem migration) — depois do `.exe` 1.30.23.**
+  No aviso trabalhado e na saída com data por vir, a pessoa segue entrando e batendo o ponto até o último dia; ao meio-dia
+  seguinte a rotina encerra o acesso (no servidor da loja e na nuvem). A justa causa e a saída de hoje encerram no registro. O
+  registro segue a régua de pessoas dos Cadastros, ajusta a escala uma vez só e recusa a data ou o aviso que não servem. Na tela, o
+  aviso começa no dia seguinte ao da conversa. Pede `.zip` (a rotina também roda na loja); sem APK.
 - **Fiscal do restaurante, fases FR1 a FR4 (25/12; mig 614, só nuvem) — depois do `.exe` 1.30.23; vale na nuvem com o deploy do
   merge, desligada até `FISCAL_CONFERENCIA=1` no serviço `regem-api`; no servidor da loja não existe. ⚠️ Pede `.exe`: as tabelas
   novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21). ⚠️ E pede `.zip`: a emissão passa a recusar o NCM
