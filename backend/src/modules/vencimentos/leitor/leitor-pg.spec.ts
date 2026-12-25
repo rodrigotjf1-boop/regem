@@ -13,6 +13,7 @@ import { perfilPadrao } from '../../../auth/permissoes';
 import { CloudOnlyGuard } from '../../../common/cloud-only.guard';
 import { apagarEsquemaDeTeste, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../../common/corrida-de-catalogo';
 import { hojeISO, somarDias } from '../../../common/data';
+import { respostasDoRoteiro } from '../../../common/respostas-do-roteiro.teste-spec';
 import { DRIZZLE } from '../../../db/drizzle.module';
 import * as schema from '../../../db/schema';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
@@ -54,6 +55,7 @@ const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('leitor-pg.spec: sem TEST_PG_URL — PULADO');
 jest.setTimeout(90_000);
 
+const doRoteiro = respostasDoRoteiro('leitor-de-documentos-respostas.json');
 const MIG = (arq: string) => join(__dirname, '../../../../../database/migrations', arq);
 const SCHEMA = `teste_leitor_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
 const SO_O_RELOGIO: any[] = ['nextTick', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'queueMicrotask', 'hrtime', 'performance'];
@@ -2341,6 +2343,235 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       const r = await fetch(`${base}/api/v1/vencimentos/leitor/juntar`, { method: 'POST', headers: { authorization: `Bearer ${token(gerente)}` }, body: f });
       expect(r.status).toBe(200);
       expect(PdfMinimo.abrir(Buffer.from(await r.arrayBuffer())).paginas).toBe(2);
+    });
+
+    // ─── O roteiro de tela (`frontend/roteiros/leitor-de-documentos.mjs`) ─────────────────────────────────────────────
+
+    it('o roteiro de tela responde com o que esta API devolve', async () => {
+      // O banco marca a hora de verdade; na resposta gravada, ela é a do dia do teste.
+      const [{ dia: diaDoBanco }] = await q(`select (now() at time zone 'UTC')::date::text as dia`);
+      const noDiaDoTeste = (r: any) =>
+        JSON.parse(
+          JSON.stringify(r)
+            .replace(new RegExp(`${diaDoBanco}T[0-9:]{8}((?:\\.\\d+)?)Z`, 'g'), (_t, f: string) => `${HOJE}T12:00:00${f.replace(/\d/g, '0')}Z`)
+            .replace(/(o mesmo arquivo de )\d\d\/\d\d\/\d{4}/g, `$1${HOJE.split('-').reverse().join('/')}`),
+        );
+      const gravar = (nome: string, r: any) => doRoteiro(nome, noDiaDoTeste(r));
+      /** A mesma chamada da tela, com "Todas as lojas" escolhida. A recusa vai com o status. */
+      const pela = async (nome: string, metodo: string, caminho: string, corpo?: any, quem = dono) => {
+        const r = await pedir(metodo, caminho, quem, corpo, 'todas');
+        gravar(nome, r.status >= 400 ? { status: r.status, ...r.corpo } : r.corpo);
+        return r.corpo;
+      };
+      const lerO = (nome: string, p: PapelDeTeste, campos: Record<string, string> = {}, arquivo = arquivoDe(p), quem = dono) => {
+        naIa = p;
+        return pela(nome, 'POST', 'ler', envio(arquivo, { unidadeId: lojaA, ...campos }), quem);
+      };
+      const comAFicha = (lida: any, campos: Record<string, string> = {}) => ({ unidadeId: lojaA, tipo: lida.tipo, ficha: JSON.stringify(lida.leitura.ficha), ...campos });
+      const guardarO = (nome: string, p: PapelDeTeste, lida: any, campos: Record<string, string> = {}) => pela(nome, 'POST', 'leitor/guardar', envio(arquivoDe(p), comAFicha(lida, campos)));
+      const trocarPartes = (lida: any, chave: string, partes: any) => {
+        const ficha = structuredClone(lida.leitura.ficha);
+        const campo = ficha.campos.find((c: any) => c.chave === chave);
+        if (campo) campo.partes = { ...campo.partes, ...partes };
+        else ficha.campos.push({ chave, partes });
+        ficha.perguntas = ficha.perguntas.filter((p: any) => p.chave !== chave);
+        return ficha;
+      };
+
+      gravar('hoje', HOJE);
+      await pela('opções', 'GET', 'opcoes');
+      await pela('opções · gerente', 'GET', 'opcoes', undefined, gerente);
+      await pela('ajustes', 'GET', 'leitor/ajustes');
+      await pela('ajustes · mudados', 'PUT', 'leitor/ajustes', { avisoSeguroDias: 30, consumoAcima: null });
+      await pela('recusa · ajuste', 'PUT', 'leitor/ajustes', { precoAcima: 7 });
+      await q(`delete from vencimento_leitura_ajuste where tenant_id = $1`, [T]);
+
+      // ── a leitura e a conta ──
+      const auto = await lerO('ler · auto', AUTO);
+      const daConta = { unidadeId: lojaA, tipo: 'auto_infracao', sha256: auto.arquivo.sha256 };
+      await pela('conta · auto, 10 dias', 'POST', 'leitor/conta', { ...daConta, ficha: trocarPartes(auto, 'prazo', { quantos: '10' }) });
+      await pela('conta · auto, folga de 8 dias', 'POST', 'leitor/conta', { ...daConta, ficha: auto.leitura.ficha, folgaDias: 8 });
+      await pela('recusa · conta', 'POST', 'leitor/conta', { ...daConta, ficha: trocarPartes(auto, 'prazo', { quantos: 'dez' }) });
+      await pela('conta · auto, à mão', 'POST', 'leitor/conta', { unidadeId: lojaA, tipo: 'auto_infracao', ficha: { versao: 1, campos: [], perguntas: [] } });
+      await pela('conta · auto, à mão e preenchido', 'POST', 'leitor/conta', {
+        unidadeId: lojaA,
+        tipo: 'auto_infracao',
+        ficha: { versao: 1, campos: [{ chave: 'ciencia', partes: { dia: '2026-12-21' } }, { chave: 'prazo', partes: { quantos: '15', unidade: 'dias' } }], perguntas: [] },
+      });
+
+      // Duas fotos, com a segunda página cortada e as duas leituras da ciência sem bater.
+      const fotos = new FormData();
+      for (const n of [1, 2]) fotos.append('fotos', new Blob([new Uint8Array(jpegDeTeste(900, 1200, 1, n))], { type: 'image/jpeg' }), `pagina-${n}.jpg`);
+      const junto = await fetch(`${base}/api/v1/vencimentos/leitor/juntar`, { method: 'POST', headers: { authorization: `Bearer ${token(dono)}` }, body: fotos });
+      const cortado = { leitura: 'nao_deu', pagina: '2', clausula: '', trecho: '' };
+      const CORTADO: PapelDeTeste = {
+        ...AUTO,
+        ficha: { ...AUTO.ficha, multa: { ...cortado, valor: '' }, desc: { ...cortado, porcento: '', quantos: '', unidade: '', ate: '', desiste: '' } },
+        segunda: { ...AUTO.segunda, ciencia: { leitura: 'lido', dia: '2026-12-20' } },
+      };
+      const lidoCortado = await lerO('ler · auto cortado', CORTADO, {}, { buffer: Buffer.from(await junto.arrayBuffer()), originalname: 'papel.pdf' });
+      await pela('conta · auto cortado, com a ciência', 'POST', 'leitor/conta', { ...daConta, sha256: lidoCortado.arquivo.sha256, ficha: trocarPartes(lidoCortado, 'ciencia', { dia: '2026-12-21' }) });
+
+      await lerO('ler · contrato, o preço', ALUGUEL);
+      await lerO('recusa · páginas', ALUGUEL, { paginas: '3-40' });
+      const aluguel = await lerO('ler · contrato', ALUGUEL, { confirmo: String(ALUGUEL.paginas.length) });
+      const golpe: PapelDeTeste = {
+        ...AUTO,
+        paginas: [['Auto nº 9999/2026', 'Vigilância Sanitária · pague hoje por Pix para evitar a interdição.'], ['Chave Pix: celular de uma pessoa.']],
+        classe: { ...AUTO.classe, numero: '9999/2026', pix: 'pessoa' },
+      };
+      await lerO('ler · suspeito', golpe);
+      await lerO('ler · saúde', { ...AUTO, paginas: [['ATESTADO MÉDICO', 'Repouso por 3 dias.']] });
+      await lerO('ler · não é papel', { ...AUTO, paginas: [['Cardápio do almoço']], classe: { ...AUTO.classe, especie: 'outro', tipo: 'outro', numero: '', orgao: '', motivo: 'parece um cardápio' } });
+      await lerO('ler · mais de 100 páginas', { ...AUTO, paginas: [...AUTO.paginas, ...Array.from({ length: 99 }, (_, i) => [`Anexo, página ${i + 3}`])] });
+      const ALVARA: PapelDeTeste = {
+        ...AUTO,
+        tipo: 'alvara',
+        paginas: [['Alvará de funcionamento nº 55/2026', 'Prefeitura de Exemplo', 'Válido até 30/06/2027.']],
+        classe: { ...AUTO.classe, tipo: 'alvara', numero: '55/2026', orgao: 'Prefeitura de Exemplo', venceEm: '2027-06-30', dataEscrita: 'Válido até 30/06/2027', ondeLeu: 'no rodapé', orgaoPublico: 'sim' },
+      };
+      await lerO('ler · alvará', ALVARA);
+
+      // ── guardar ──
+      const gAuto = await guardarO('guardar · auto', AUTO, auto);
+      await guardarO('guardar · já guardado', AUTO, auto);
+      const gAluguel = await guardarO('guardar · contrato', ALUGUEL, aluguel, { quemCuidaId: gerente.colaboradorId });
+      await lerO('ler · já guardado', ALUGUEL);
+      const naoEsta = (campo: any) => (Array.isArray(campo) ? [] : { ...Object.fromEntries(Object.keys(campo).map((k) => [k, ''])), leitura: 'nao_tem' });
+      const ADITIVO: PapelDeTeste = {
+        ...ALUGUEL,
+        paginas: [['1º aditivo ao contrato de locação', 'O prazo passa a ser de 72 meses, de 01/07/2023 a 30/06/2029.', 'O aluguel passa a ser de R$ 9.200,00 por mês.']],
+        ficha: {
+          ...Object.fromEntries(Object.entries(ALUGUEL.ficha).map(([k, v]) => [k, naoEsta(v)])),
+          prazo: { leitura: 'lido', pagina: '1', clausula: '', trecho: 'O prazo passa a ser de 72 meses, de 01/07/2023 a 30/06/2029.', meses: '72', inicio: '2023-07-01', fim: '2029-06-30' },
+          valor: { leitura: 'lido', pagina: '1', clausula: '', trecho: 'O aluguel passa a ser de R$ 9.200,00 por mês.', valor: '9200,00', diaDoMes: '' },
+        },
+        segunda: { prazo: { leitura: 'lido', meses: '72', inicio: '2023-07-01', fim: '2029-06-30' } },
+      };
+      const lidoAditivo = await lerO('ler · aditivo', ADITIVO, { aditivoDe: gAluguel.id });
+      const gAditivo = await pela('guardar · aditivo', 'POST', 'leitor/guardar', envio(arquivoDe(ADITIVO), { unidadeId: lojaA, aditivoDe: gAluguel.id, ficha: JSON.stringify(lidoAditivo.leitura.ficha) }));
+
+      // Um ano de contas de luz, para a comparação por dia.
+      const DE_LUZ = [4495, 4650, 4260, 4720, 4410, 4300, 4020, 4080, 4190, 4380, 4560, 4700];
+      for (const [i, consumo] of DE_LUZ.entries())
+        await q(
+          `insert into vencimento_consumo (tenant_id, unidade_id, tipo, mes, dias, leitura_de, leitura_ate, consumo, medida, valor)
+           select $1, $2, 'luz', m, 31, m - 14, m + 17, $4, 'kwh', $4 from (select (date '2025-12-01' + make_interval(months => $3))::date as m) x`,
+          [T, lojaA, i, consumo],
+        );
+      const luz = await lerO('ler · luz', LUZ);
+      const gLuz = await guardarO('guardar · luz', LUZ, luz);
+      const SEGUNDA: PapelDeTeste = {
+        ...LUZ,
+        paginas: [LUZ.paginas[0].map((l) => l.replace('5.180 kWh', '5.300 kWh'))],
+        ficha: { ...LUZ.ficha, uso: { ...(LUZ.ficha as any).uso, quanto: '5300', trecho: 'Consumo 5.300 kWh' } },
+      };
+      const segunda = await lerO('ler · luz repetida', SEGUNDA);
+      await guardarO('recusa · conta do mês', SEGUNDA, segunda);
+      await pela('consumo', 'GET', 'leitor/consumo');
+
+      naIa = golpe;
+      const gSuspeito = await pela('guardar · suspeito', 'POST', 'leitor/guardar', envio(arquivoDe(golpe), { unidadeId: lojaA, tipo: 'auto_infracao', suspeito: 'true' }));
+
+      // ── a loja do roteiro: um papel em cada situação ──
+      /** O que as rotas de sempre gravam, sem ir ao arquivo das respostas. */
+      const pronto = async (metodo: string, caminho: string, corpo: any) => {
+        const r = await pedir(metodo, caminho, dono, corpo, 'todas');
+        expect([caminho, r.status, r.status < 300 ? null : r.corpo]).toEqual([caminho, expect.any(Number), null]);
+        return r.corpo;
+      };
+      const CAIXA: PapelDeTeste = {
+        ...PRAGAS,
+        paginas: [["Limpeza da caixa-d'água", ...PRAGAS.paginas[0]]],
+        classe: { ...PRAGAS.classe, tipo: 'caixa_dagua' },
+        ficha: { emp: PRAGAS.ficha.emp, dia: PRAGAS.ficha.dia, gar: PRAGAS.ficha.gar, prox: PRAGAS.ficha.prox, resp: PRAGAS.ficha.resp },
+      };
+      const { id: semLer } = await pronto('POST', '', envio(arquivoDe(CAIXA), { unidadeId: lojaA, tipo: 'caixa_dagua', venceEm: '2027-03-10' }));
+      const { id: alvara } = await pronto('POST', '', envio(null, { unidadeId: lojaA, tipo: 'alvara', venceEm: '2027-02-10', orgao: 'Prefeitura de Exemplo', quemCuidaId: gerente.colaboradorId }));
+      for (const campos of [
+        { unidadeId: lojaA, tipo: 'avcb', venceEm: '2026-12-01', orgao: 'Corpo de Bombeiros' },
+        { unidadeId: lojaB, tipo: 'mesa_calcada', venceEm: '2027-01-10', orgao: 'Prefeitura de Exemplo' },
+        { unidadeId: lojaB, tipo: 'licenca_sanitaria', venceEm: '2027-11-30', orgao: 'Vigilância Sanitária' },
+      ])
+        await pronto('POST', '', envio(null, campos));
+      await pronto('POST', `${alvara}/resolvendo`, {});
+      await pronto('POST', 'precisa', { unidadeId: lojaA, tipo: 'extintores', marca: 'faltando' });
+      await pela('lista', 'GET', '?limite=200');
+      await pela('lista · gerente', 'GET', '?limite=200', undefined, gerente);
+
+      // ── a gaveta de cada um, e o que se faz nela ──
+      const contrato = await pela('papel · contrato', 'GET', gAluguel.id);
+      await pela('papel · aditivo', 'GET', gAditivo.id);
+      await pela('papel · auto', 'GET', gAuto.id);
+      await pela('papel · luz', 'GET', gLuz.id);
+      const antigo = await pela('papel · sem ler', 'GET', semLer);
+      await pela('papel · suspeito', 'GET', gSuspeito.id);
+      const [linha] = contrato.leitura.conferir;
+      await pela('conferi', 'POST', `leitor/papeis/${gAluguel.id}/conferi`, { chave: linha.chave, marca: linha.marca, conferi: true });
+      await pela('papel · contrato, uma linha conferida', 'GET', gAluguel.id);
+      const feito = await pela('encerrar · defesa', 'POST', `leitor/papeis/${gAuto.id}/encerrar`, { como: 'defesa', dia: '2026-12-22', protocolo: '123/2026' });
+      await pela('papel · auto, defesa entregue', 'GET', gAuto.id);
+      await pela('recusa · auto já resolvido', 'POST', `leitor/papeis/${gAuto.id}/encerrar`, { como: 'multa', dia: '2026-12-22' });
+      await pela('reabrir', 'POST', `leitor/papeis/${gAuto.id}/reabrir`, { encerradoEm: feito.encerrado.em });
+      await pela('encerrar · multa', 'POST', `leitor/papeis/${gAuto.id}/encerrar`, { como: 'multa', dia: '2026-12-22' });
+
+      expect(antigo.leitura.situacao).toBe('sem_ler');
+      naIa = CAIXA;
+      const agora = await pela('ler agora', 'POST', `leitor/papeis/${semLer}/ler`, {});
+      const daFicha = { sha256: agora.arquivo.sha256, versaoLida: agora.versaoLida, ficha: agora.leitura.ficha };
+      await pela('ficha gravada', 'PUT', `leitor/papeis/${semLer}/ficha`, daFicha);
+      await pela('recusa · o papel mudou', 'PUT', `leitor/papeis/${semLer}/ficha`, daFicha);
+
+      const { id: deAntes } = await pronto('POST', '', envio(null, { unidadeId: lojaA, tipo: 'seguro', venceEm: '2026-12-30', numero: '1.111.111' }));
+      await pela('papel · seguro de antes', 'GET', deAntes);
+      const seguro = await lerO('ler · seguro', SEGURO, { tipo: 'seguro' });
+      await guardarO('guardar · renovação', SEGURO, seguro, { renovaDe: deAntes });
+
+      // ── o papel que a gerência manda ──
+      const deOutroAuto: PapelDeTeste = { ...AUTO, paginas: [[...AUTO.paginas[0], 'Via da gerência'], AUTO.paginas[1]] };
+      await lerO('ler · mandado', deOutroAuto, {}, arquivoDe(deOutroAuto, 'auto.pdf'), gerente);
+      await pela('mandar', 'POST', 'leitor/mandar', envio({ buffer: pdfDeTeste([['Apólice que a gerência recebeu']]), originalname: 'apolice.pdf' }, { unidadeId: lojaA, tipo: 'seguro' }), gerente);
+      const { itens } = await pela('mandados', 'GET', 'leitor/mandados');
+      const naCaixa = (tipo: string) => itens.find((i: any) => i.tipo === tipo).id;
+      naIa = deOutroAuto;
+      const daCaixa = await pela('mandado · lido', 'POST', `leitor/mandados/${naCaixa('auto_infracao')}/ler`, {});
+      await pela('guardar · da caixa', 'POST', 'leitor/guardar', envio(null, { mandadoId: naCaixa('auto_infracao'), tipo: 'auto_infracao', ficha: JSON.stringify(daCaixa.leitura.ficha) }));
+      await pela('descartar', 'DELETE', `leitor/mandados/${naCaixa('seguro')}`);
+      await pela('recusa · já saiu da caixa', 'DELETE', `leitor/mandados/${naCaixa('auto_infracao')}`);
+      await pela('guardar · alvará', 'POST', '', envio(arquivoDe(ALVARA), { unidadeId: lojaA, tipo: 'alvara', venceEm: '2027-06-30', numero: '55/2026', orgao: 'Prefeitura de Exemplo' }));
+      await gastarDoDia(T, 150);
+      const lidaHoje = await lerO('ler · sem leitura', { ...SEGURO, paginas: [['Via do corretor', ...SEGURO.paginas[0]], ...SEGURO.paginas.slice(1)] });
+      expect(lidaHoje.situacao).toBe('sem_leitura');
+
+      // ── o afastamento ──
+      const ids: string[] = [];
+      for (const [nome, funcao, loja] of [
+        ['Carla Exemplo', 'Auxiliar de cozinha', lojaA],
+        ['Bruno Exemplo', 'Garçom', lojaA],
+        ['Dalva Exemplo', 'Caixa', lojaB],
+      ]) {
+        const id = await pessoa(T, nome, loja);
+        await q(`update funcao set nome = $2 where id = (select funcao_id from colaborador where id = $1)`, [id, funcao]);
+        ids.push(id);
+      }
+      const [ana, bruno] = ids;
+      const pedido = (colaboradorId: string, primeiroDia: string, dias: number) => ({ colaboradorId, primeiroDia, dias });
+      try {
+        await de.afastamento.anotar(gerente, lojaA, pedido(bruno, '2026-11-28', 12));
+        await de.afastamento.anotar(gerente, lojaA, pedido(bruno, '2026-12-26', 2));
+        const { pessoas } = await de.afastamento.pessoas(dono, null);
+        gravar('afastamento · pessoas', { pessoas: pessoas.filter((p) => ids.includes(p.id)) });
+        gravar('afastamento · prévia', await de.afastamento.previa(dono, null, pedido(ana, '2026-12-22', 3)));
+        gravar('afastamento · passa de 15', await de.afastamento.previa(dono, null, pedido(bruno, '2026-12-21', 4)));
+        gravar('afastamento · cruza', await de.afastamento.previa(dono, null, pedido(bruno, '2026-12-26', 3)));
+        gravar('afastamento · anotado', await de.afastamento.anotar(dono, null, pedido(ana, '2026-12-22', 3)));
+        gravar('afastamento · já anotado', await de.afastamento.previa(dono, null, pedido(ana, '2026-12-22', 3)));
+        gravar('afastamentos', await de.afastamento.listar(dono, null, {}));
+        gravar('recusa · afastamento que cruza', await recusa(de.afastamento.anotar(dono, null, pedido(bruno, '2026-12-26', 3)), 'AFASTAMENTO_SOBREPOSTO').then((r) => ({ status: 409, ...r })));
+      } finally {
+        await q(`delete from ponto_afastamento where tenant_id = $1`, [T]);
+        await q(`delete from colaborador where id = any($1::uuid[])`, [ids]);
+      }
     });
 
     it('desligado de fábrica: as portas novas dizem que está desligado, e a leitura e a lista voltam a ser as de sempre', async () => {
