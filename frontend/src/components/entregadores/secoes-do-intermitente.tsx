@@ -58,7 +58,7 @@ export function SecoesDoIntermitente({ e, desligado, aoMudar }: { e: EntregadorA
         )}
       </Secao>
 
-      {moto && <SaidasEKm dias={e.dias} />}
+      {moto && <SaidasEKm dias={e.dias} medido={e.kmMedido !== false} />}
 
       {intermitente && (
         <Secao id="conta-do-entregador" titulo="A conta do dia">

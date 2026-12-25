@@ -112,6 +112,7 @@ export function linhaDoVinculo(e: EntregadorNaLista): string {
 /** "Último turno: sáb., 23/01/2027, 18h às 23h · 4 saídas, 24,5 km". */
 export function linhaDoUltimoTurno(e: EntregadorNaLista): string {
   if (e.vinculo === 'mei') return 'Fora da Escala e do ponto · aceita ou recusa cada pedido oferecido';
+  if (e.kmMedido === false) return 'O km das saídas não é medido: Contratação desligada';
   const t = e.ultimoTurno;
   if (!t) return 'Nenhuma saída medida ainda';
   const horario = t.inicio && t.fim ? `, ${horaEscrita(t.inicio)} às ${horaEscrita(t.fim)}` : '';
