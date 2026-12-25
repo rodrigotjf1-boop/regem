@@ -147,7 +147,7 @@ export class LeitorDaConab {
     if (this.resto.length > LINHA_MAXIMA) throw new ArquivoInesperado('formato');
   }
 
-  /** `maisNova`: o último dia publicado no arquivo inteiro, também o de estado que nenhuma loja usa. */
+  /** `linhas`: quantas o arquivo tinha legíveis, também as dos estados que nenhuma loja usa. */
   terminar(): { precos: PrecoPublicado[]; linhas: number } {
     if (this.resto.length) this.linha(this.resto);
     this.resto = Buffer.alloc(0);

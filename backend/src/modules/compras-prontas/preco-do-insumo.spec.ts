@@ -37,7 +37,7 @@ describe('os insumos do protótipo', () => {
     const mudanca = mudancaDoPreco(notas([3520, 3560, 3560, 3560, 3560, 3990]))!;
     const mercado = mercadoDoPeriodo(publicados(3110, 3200), '2027-01-05', HOJE)!;
     expect(mudouPorExtenso(mudanca.muda)).toBe('Subiu 12%');
-    expect(mercadoPorExtenso(mercado, null, true)).toEqual({ texto: 'Subiu 3%', de: 'preço de 08/01' });
+    expect(mercadoPorExtenso(mercado, null, 'kg')).toEqual({ texto: 'Subiu 3%', de: 'preço de 08/01' });
     expect(pontosAcima(mudanca.muda, mercado.muda)).toBe(9);
     expect(porQueDaSituacao('subiu', { mudanca, mercado, peso: 0.18 })).toBe('9 pontos acima do mercado');
     expect(porQueDaSituacao('um_so', { mudanca, mercado, peso: 0.18 })).toBe('É 18% do que a loja gasta com insumos');
@@ -85,6 +85,13 @@ describe('uma nota contra a outra', () => {
     expect(mudouPorExtenso(0.004)).toBe('Subiu menos de 1%');
   });
 
+  it('a bonificação não é preço: não vira queda de 100% nem alta sem fim', () => {
+    expect(mudancaDoPreco(notas([1000, 0, 1100]))).toEqual({ muda: 0.1, seguidas: 1, total: 0.1 });
+    expect(mudancaDoPreco(notas([1000, 0]))).toBeNull();
+    expect(mudancaDoPreco(notas([0, 1000]))).toBeNull();
+    expect(mudancaDoPreco(notas([0, 0]))).toBeNull();
+  });
+
   it('a alta depois de uma queda começa a contar de novo', () => {
     expect(mudancaDoPreco(notas([1000, 1050, 900, 950, 1000]))).toMatchObject({ seguidas: 2, total: 0.111111 });
   });
@@ -106,25 +113,44 @@ describe('o mercado do mesmo período', () => {
     expect(mercadoDoPeriodo(serie, '2026-12-12', HOJE)).toEqual({ antes: serie[0], agora: serie[3], muda: 0.142857 });
   });
 
+  it('o período termina na última nota: o que o mercado faz depois da compra não muda a situação', () => {
+    // A última nota é de 18/12: vale a publicação da semana dela, também quando sai alguns dias depois.
+    const m = mercadoDoPeriodo(serie, '2026-12-11', '2026-12-18');
+    expect(m).toEqual({ antes: serie[0], agora: serie[1], muda: 0.071429 });
+    const caiu = [...serie, { data: '2027-01-15', preco: 20 }];
+    expect(mercadoDoPeriodo(caiu, '2026-12-11', '2026-12-18')).toEqual(m);
+    expect(mercadoDoPeriodo(serie, '2026-12-11', '2026-12-19')?.agora).toEqual(serie[2]); // 25/12 ainda é a semana dela
+  });
+
   it('quem compra três vezes por semana compara com a publicação anterior', () => {
     expect(mercadoDoPeriodo(serie, '2027-01-10', HOJE)?.antes).toEqual(serie[2]);
   });
 
-  it('nota mais antiga que a guarda: vale a publicação mais antiga', () => {
-    expect(mercadoDoPeriodo(serie, '2026-06-01', HOJE)?.antes).toEqual(serie[0]);
+  it('nota mais antiga que a guarda: sem publicação daquele tempo, não há mercado do período', () => {
+    expect(mercadoDoPeriodo(serie, '2026-06-01', HOJE)).toBeNull();
+  });
+
+  it('cada ponta vale até 28 dias da nota dela', () => {
+    const buraco: Publicado[] = [{ data: '2026-10-02', preco: 28 }, { data: '2027-01-08', preco: 32 }];
+    expect(mercadoDoPeriodo(buraco, '2026-10-30', HOJE)?.antes).toEqual(buraco[0]);
+    expect(mercadoDoPeriodo(buraco, '2026-10-31', HOJE)).toBeNull();
+    expect(mercadoDoPeriodo(serie, '2027-01-08', '2027-02-05')?.agora).toEqual(serie[3]);
+    expect(mercadoDoPeriodo(serie, '2027-01-08', '2027-02-06')).toBeNull();
   });
 
   it('preço velho demais é sem dado novo, com a data do último, e nunca zero', () => {
     const tarde = '2027-02-10';
-    expect(mercadoDoPeriodo(serie, '2027-01-05', tarde)).toBeNull();
+    expect(mercadoDoPeriodo(serie, '2027-02-03', tarde)).toBeNull();
     const u = ultimoPublicado(serie, tarde);
     expect(u).toEqual({ data: '2027-01-08', preco: 32, velho: true });
-    expect(mercadoPorExtenso(null, u, true)).toEqual({ texto: 'Sem dado novo', de: 'o último é de 08/01' });
+    expect(mercadoPorExtenso(null, u, 'kg')).toEqual({ texto: 'Sem dado novo', de: 'o último é de 08/01' });
+    // Com preço novo e uma nota só, não há mudança para dizer: vai o próprio preço.
+    expect(mercadoPorExtenso(null, ultimoPublicado(serie, HOJE), 'kg')).toEqual({ texto: 'R$ 32,00 o kg', de: 'preço de 08/01' });
   });
 
   it('sem produto ligado, sem publicação e com uma só', () => {
-    expect(mercadoPorExtenso(null, null, false)).toEqual({ texto: 'Sem preço público', de: 'só as suas notas' });
-    expect(mercadoPorExtenso(null, null, true).texto).toBe('Sem dado novo');
+    expect(mercadoPorExtenso(null, null, null)).toEqual({ texto: 'Sem preço público', de: 'só as suas notas' });
+    expect(mercadoPorExtenso(null, null, 'kg').texto).toBe('Sem dado novo');
     expect(mercadoDoPeriodo([], '2027-01-05', HOJE)).toBeNull();
     expect(mercadoDoPeriodo(serie.slice(3), '2027-01-05', HOJE)).toBeNull();
   });

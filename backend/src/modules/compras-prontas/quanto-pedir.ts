@@ -203,7 +203,9 @@ export type Conta = {
   ate: string;
   /** A média dos dias do período (e não a da semana inteira): vezes os dias, é a soma de baixo. */
   usaPorDia: number | null;
-  /** O que ainda sai até lá, descontado o que já saiu hoje. */
+  /** O que já saiu hoje… */
+  jaSaiuHoje: number;
+  /** …e o que ainda sai até lá, sem ele. */
   usaAte: number;
   extra: number;
   minimo: number;
@@ -273,6 +275,7 @@ export function contaDoInsumo(e: Entrada): Conta {
     dias,
     ate: somarDias(quando.volta, -1),
     usaPorDia: uso ? arred(diaCheio / dias) : null,
+    jaSaiuHoje: arred(jaSaiu),
     usaAte,
     extra,
     minimo: e.minimo,

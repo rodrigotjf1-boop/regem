@@ -1,4 +1,4 @@
-import { diaBr } from './quanto-pedir.textos';
+import { diaBr, emReais, porUnidade } from './quanto-pedir.textos';
 import { pontosAcima, porCento, type Mercado, type Mudanca, type Publicado, type Situacao } from './preco-do-insumo';
 
 // O que a pessoa lê sobre cada preço. As frases moram aqui, e a tela só as mostra.
@@ -22,9 +22,13 @@ export function porQueDaSituacao(s: Situacao, p: { mudanca: Mudanca | null; merc
   return p.mercado && porCento(m.muda) > 0 ? 'Subiu para todo mundo' : 'Dentro do esperado';
 }
 
-/** A coluna "No mercado": o quanto mudou e o dia do preço, sempre juntos. */
-export function mercadoPorExtenso(m: Mercado | null, ultimo: (Publicado & { velho: boolean }) | null, ligado: boolean): { texto: string; de: string } {
+/**
+ * A coluna "No mercado": o quanto mudou e o dia do preço, sempre juntos. Sem o que comparar (a primeira nota) e com preço novo
+ * publicado, o próprio preço. `unidade`: a da publicação; nula sem produto ligado.
+ */
+export function mercadoPorExtenso(m: Mercado | null, ultimo: (Publicado & { velho: boolean }) | null, unidade: string | null): { texto: string; de: string } {
   if (m) return { texto: mudouPorExtenso(m.muda), de: `preço de ${diaBr(m.agora.data)}` };
-  if (!ligado) return { texto: 'Sem preço público', de: 'só as suas notas' };
+  if (unidade === null) return { texto: 'Sem preço público', de: 'só as suas notas' };
+  if (ultimo && !ultimo.velho) return { texto: `${emReais(Math.round(ultimo.preco * 100))} ${porUnidade(unidade)}`, de: `preço de ${diaBr(ultimo.data)}` };
   return { texto: 'Sem dado novo', de: ultimo ? `o último é de ${diaBr(ultimo.data)}` : 'nenhum publicado para o estado da loja' };
 }

@@ -15,14 +15,34 @@ export function numero(n: number): string {
   return n !== 0 && /^-?0$/.test(curto) ? n.toLocaleString('pt-BR', { maximumSignificantDigits: 3 }) : curto;
 }
 
-/** "lata" ou "latas", pela quantidade. O kg, o ml e a abreviação antiga não mudam. */
+/** "lata" ou "latas", "barril" ou "barris", pela quantidade. O kg, o ml e a abreviação antiga não mudam. */
 export function unidadeCom(u: string, n: number): string {
-  const nome = u.trim();
-  if ((n !== 0 && Math.abs(n) < 2) || nome.length < 4 || ['kg', 'ml'].includes(chaveUnidade(nome)) || /s$/i.test(nome)) return nome;
-  return /ão$/i.test(nome) ? `${nome.slice(0, -2)}ões` : `${nome}s`;
+  // "caixa com 12": só a primeira palavra vai para o plural.
+  const [, nome, resto] = /^(\S*)(.*)$/s.exec(u.trim()) as RegExpExecArray;
+  if ((n !== 0 && Math.abs(n) < 2) || nome.length < 4 || ['kg', 'ml'].includes(chaveUnidade(nome)) || /s$/i.test(nome)) return u.trim();
+  const plural = /ão$/i.test(nome)
+    ? `${nome.slice(0, -2)}ões`
+    : /il$/i.test(nome)
+      ? `${nome.slice(0, -1)}s`
+      : /[rz]$/i.test(nome)
+        ? `${nome}es`
+        : /m$/i.test(nome)
+          ? `${nome.slice(0, -1)}ns`
+          : `${nome}s`;
+  return plural + resto;
 }
 /** "38 latas", "4,2 kg" */
 export const quanto = (n: number, unidade: string): string => `${numero(n)} ${unidadeCom(unidade, n)}`;
+
+/** "o kg", "a caixa", "o fardo": a medida de um preço. */
+export function porUnidade(u: string): string {
+  const nome = u.trim();
+  const ela = !/^grama$/i.test(nome) && /^\S*(a|dade|gem|[çs]ão)(\s|$)/i.test(nome);
+  return `${ela ? 'a' : 'o'} ${nome}`;
+}
+/** R$ 1.234,56, dos centavos. */
+export const emReais = (centavos: number): string =>
+  `R$ ${(centavos / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /** "25 fardos de 12 latas"; sem embalagem no cadastro, "17 kg". */
 export function embalagensPorExtenso(n: number, e: Embalagem, unidade: string): string {
@@ -46,12 +66,19 @@ export function acabaPorExtenso(c: Pick<Conta, 'acabaEm' | 'dura' | 'usaPorDia'>
 export const doEvento = (extras: readonly Pick<Extra, 'tipo'>[]): string =>
   [extras.some((x) => x.tipo === 'jogo') ? 'do jogo' : '', extras.some((x) => x.tipo === 'feriado') ? 'do feriado' : ''].filter(Boolean).join(' e ');
 
+/** "hoje já saíram 30", "hoje já saiu 1": sem isto, a conta do meio do dia parece errada. */
+const saiuHoje = (n: number): string => `hoje já ${n < 2 ? 'saiu' : 'saíram'} ${numero(n)}`;
+
 /** A conta inteira numa linha: "usa 6 por dia, até sábado, 16/01, são 24, tem 5, mínimo 4 → 23, em caixa de 12: 24". */
 export function contaPorExtenso(c: Conta, extras: readonly Pick<Extra, 'tipo'>[]): string {
   const partes = [
     ...(c.usaPorDia === null
       ? ['sem saída gravada, completa só o mínimo']
-      : [`usa ${numero(c.usaPorDia)} por dia`, `até ${diaPorExtenso(c.ate)}, são ${numero(c.usaAte)}`]),
+      : [
+          `usa ${numero(c.usaPorDia)} por dia`,
+          ...(c.jaSaiuHoje > 0 ? [saiuHoje(c.jaSaiuHoje)] : []),
+          `até ${diaPorExtenso(c.ate)}, são ${c.jaSaiuHoje > 0 ? 'mais ' : ''}${numero(c.usaAte)}`,
+        ]),
     ...(c.extra > 0 ? [`mais ${numero(c.extra)} ${doEvento(extras)}`] : []),
     `tem ${numero(Math.max(0, c.saldo))}`,
     ...(c.jaPedido > 0 ? [`já pediu ${numero(c.jaPedido)}`] : []),

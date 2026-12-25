@@ -4,7 +4,7 @@ import {
   contaDoInsumo, embalagemDaCompra, embalagensQueCobrem, extrasDosEventos, fornecedorDeCostume, mediaDaSemana, proximaEntrega, quandoPedir, usoPorDia,
   type Base, type Consumo, type Entrega, type Evento,
 } from './quanto-pedir';
-import { acabaPorExtenso, contaPorExtenso, embalagensPorExtenso, faltasDaConta, limitePorExtenso, numero, unidadeCom } from './quanto-pedir.textos';
+import { acabaPorExtenso, contaPorExtenso, embalagensPorExtenso, faltasDaConta, limitePorExtenso, numero, porUnidade, unidadeCom } from './quanto-pedir.textos';
 
 // As contas do pedido, com os números do protótipo (`mockups/regem-compras-e-fornecedores.html`, "O que pedir"): hoje é terça, 12/01/2027.
 const HOJE = '2027-01-12';
@@ -130,6 +130,15 @@ describe('os números do protótipo', () => {
     expect(conta({ ...REFRI, tem: 66 }, { saiuHoje: 30 })).toMatchObject({ usaAte: 274, falta: 296, dura: 2, usaPorDia: 38 });
     // Saiu mais que a média: o dia não fica negativo.
     expect(conta({ ...REFRI, tem: 50 }, { saiuHoje: 46 }).usaAte).toBe(266);
+  });
+
+  it('a conta escrita no meio do dia diz o que já saiu: sem isso, 38 por dia e 274 parecem erro', () => {
+    const c = conta({ ...REFRI, tem: 66 }, { saiuHoje: 30 });
+    expect(contaPorExtenso(c, c.extras)).toBe(
+      'usa 38 por dia, hoje já saíram 30, até terça, 19/01, são mais 274, mais 40 do jogo, tem 66, mínimo 48 → 296, em fardo de 12: 300',
+    );
+    expect(contaPorExtenso(conta({ ...REFRI, jogo: undefined }, { saiuHoje: 1 }), [])).toContain('hoje já saiu 1, até');
+    expect(contaPorExtenso(conta(REFRI), [])).not.toContain('hoje já');
   });
 
   it('saldo abaixo de zero conta como zero, e a tela diz', () => {
@@ -287,5 +296,12 @@ describe('como se escreve', () => {
     expect([numero(1234.5), numero(0.0004), numero(0), numero(33.6)]).toEqual(['1.234,5', '0,0004', '0', '33,6']);
     expect(['lata', 'porção', 'kg', 'galão', 'un'].map((u) => unidadeCom(u, 3))).toEqual(['latas', 'porções', 'kg', 'galões', 'un']);
     expect([unidadeCom('lata', 1), unidadeCom('lata', 0), unidadeCom('caixa', 1.5)]).toEqual(['lata', 'latas', 'caixa']);
+    expect(['barril', 'refil', 'tambor', 'embalagem', 'caixa com 12', 'balde de 18 L'].map((u) => unidadeCom(u, 3))).toEqual([
+      'barris', 'refis', 'tambores', 'embalagens', 'caixas com 12', 'baldes de 18 L',
+    ]);
+    expect(unidadeCom('caixa com 12', 1)).toBe('caixa com 12');
+    expect(['kg', 'grama', 'caixa', 'porção', 'galão', 'unidade', 'caixa com 12', 'pacote de fatia'].map(porUnidade)).toEqual([
+      'o kg', 'o grama', 'a caixa', 'a porção', 'o galão', 'a unidade', 'a caixa com 12', 'o pacote de fatia',
+    ]);
   });
 });

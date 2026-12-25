@@ -29,9 +29,12 @@ export type Mudanca = {
 const MESMO_PRECO = 0.002;
 export const porCento = (v: number): number => Math.round(v * 100);
 
-/** `notas` da mais antiga para a mais nova. Nulo com uma nota só: não há o que comparar. */
+/**
+ * `notas` da mais antiga para a mais nova. Nulo com uma nota só: não há o que comparar. A bonificação e o brinde (preço zero) não são
+ * preço: a leitura já os tira, e aqui eles também não contam.
+ */
 export function mudancaDoPreco(notas: readonly Pick<Nota, 'preco'>[]): Mudanca | null {
-  const p = notas.map((n) => n.preco);
+  const p = notas.map((n) => n.preco).filter((v) => v > 0);
   const u = p.length - 1;
   if (u < 1) return null;
   const contra = (antes: number) => arred(p[u] / p[antes] - 1);
@@ -51,7 +54,7 @@ export type Mercado = {
   muda: number;
 };
 
-/** Preço mais velho que isto não diz como o mercado está: vira "sem dado novo", com a data do último. */
+/** Publicação mais velha que isto, contada do dia em que se olha, não diz como o mercado estava: vira "sem dado novo". */
 export const VALIDADE_DO_MERCADO = 28;
 
 /** O último publicado; nulo sem nenhum. `velho`: passou da validade. */
@@ -61,16 +64,20 @@ export function ultimoPublicado(serie: readonly Publicado[], hoje: string): (Pub
 }
 
 /**
- * Quanto o mercado mudou no MESMO período das duas notas: do preço que valia no dia da nota anterior ao de agora. O arquivo é semanal,
- * e quem compra três vezes por semana tem as duas notas na mesma semana: aí vale a publicação anterior. `serie` da mais antiga para a
- * mais nova. Nulo sem dado novo, ou com uma publicação só.
+ * Quanto o mercado mudou no MESMO período das duas notas: do preço que valia no dia da nota anterior ao da semana da última. O período
+ * termina na nota, e não hoje: o que o mercado faz depois da compra não muda a situação de um insumo que ninguém comprou de novo.
+ * O arquivo é semanal, e quem compra três vezes por semana tem as duas notas na mesma semana: aí vale a publicação anterior.
+ * `serie` da mais antiga para a mais nova. Nulo se falta publicação num dos dois lados, ou se ela é velha para a nota dela.
  */
-export function mercadoDoPeriodo(serie: readonly Publicado[], notaAnterior: string, hoje: string): Mercado | null {
-  const agora = ultimoPublicado(serie, hoje);
-  if (!agora || agora.velho || serie.length < 2) return null;
-  const anteriores = serie.slice(0, -1);
-  const antes = anteriores.filter((p) => p.data <= notaAnterior).pop() ?? anteriores[0];
-  return { antes, agora: { data: agora.data, preco: agora.preco }, muda: arred(agora.preco / antes.preco - 1) };
+export function mercadoDoPeriodo(serie: readonly Publicado[], notaAnterior: string, ultimaNota: string): Mercado | null {
+  const ate = (dia: string) => serie.filter((p) => p.data <= dia).length - 1;
+  const fim = ate(somarDias(ultimaNota, 6));
+  const inicio = Math.min(ate(notaAnterior), fim - 1);
+  if (inicio < 0) return null;
+  const [antes, agora] = [serie[inicio], serie[fim]];
+  const vale = (p: Publicado, nota: string) => p.data >= somarDias(nota, -VALIDADE_DO_MERCADO);
+  if (!vale(antes, notaAnterior) || !vale(agora, ultimaNota)) return null;
+  return { antes, agora, muda: arred(agora.preco / antes.preco - 1) };
 }
 
 // ─── As situações ───────────────────────────────────────────────────────────
