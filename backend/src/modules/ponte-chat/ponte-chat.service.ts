@@ -26,6 +26,15 @@ import { respostasQueNaoSairam } from './resposta-que-nao-saiu';
 import { type PrazoDoPedido, prazoParaOAcompanhar } from '../../common/prazo-do-pedido';
 import { doisPedidosSql, entregadorDoRecadoSql } from './recado-da-entrega';
 import {
+  abrirMudancasPeloApp,
+  cuidarDasMudancasPeloApp,
+  levarAsMudancasACozinha,
+  mudancaPeloApp,
+  mudancasPedidasNoApp,
+  respostaDaMudanca,
+  temCasoDaMudancaSql,
+} from './mudanca-pelo-app';
+import {
   type CardapioDoChat,
   type ItemDaFila,
   atendenteDisponivel,
@@ -117,10 +126,11 @@ export type ParaOAtendente = {
   ids?: string[];
   /**
    * F2a da Q9: o pedido da conversa e como montar o campo `pedido` com o prazo (a hora que o app prometeu, a chuva, a cozinha
-   * cheia) — lido na entrega ao atendente, fora da transação que recebe as falas (`comOPrazo`).
+   * cheia) e com o que o cliente pediu pelo app do iFood — lidos na entrega ao atendente, fora da transação que recebe as falas
+   * (`comOPrazo`).
    */
   pedidoId?: string;
-  montarPedido?: (prazo: PrazoDoPedido | null) => PedidoParaOAtendente;
+  montarPedido?: (prazo: PrazoDoPedido | null, mudancaPedidaNoApp?: string | null) => PedidoParaOAtendente;
 };
 
 // JUNTAR AS FALAS SEGUIDAS DO CLIENTE NO CHAT (10/11/2026, pedido 1948): o cliente escreveu uma frase em 4 pedaços em 15 s;
@@ -332,7 +342,7 @@ export class PonteChatService {
     // A transação inteira repete se o banco a derrubar por impasse (40P01): ela é idempotente (as falas entram com
     // `on conflict do nothing`, e a que caiu voltou inteira). O impasse visto no CI (ERR-481): a trava da empresa
     // (robo_config) contra uma migration que trava a `empresa` e altera o robo_config ao mesmo tempo.
-    const { r, casos, respondeu, paraOAtendente } = await repetirNoImpasse(() => this.db.transaction(async (tx) => {
+    const { r, casos, mudancas, respondeu, paraOAtendente } = await repetirNoImpasse(() => this.db.transaction(async (tx) => {
       // O pedido: pelo id na plataforma; sem ele, pelo número exibido; sem os dois (99), pelo CLIENTE — o pedido mais
       // recente dele na 99 (dos últimos 2 dias). O id e o número que faltam saem do pedido ligado: a conversa fica com a
       // mesma chave dos avisos que a nuvem manda (`ext:` — `chaveDaConversa`), e não vira duas.
@@ -366,13 +376,27 @@ export class PonteChatService {
       returning id, canal, autor, pedido_id as "pedidoId", pedido_externo as "pedidoExterno", pedido_numero as "pedidoNumero",
                 cliente_nome as "cliente", unidade_id as "unidadeId", texto, criado_em as "criadoEm"`));
       const doCliente: MensagemDoCliente[] = r.filter((m) => m.autor === 'cliente');
+      // O pedido de mudança feito pela tela do pedido no app do iFood (ERR-1961): um caso próprio, com o prazo da plataforma.
+      const mudancas = await abrirMudancasPeloApp(tx, p.tenantId, doCliente);
       // HORÁRIO DA EQUIPE (mig 379): a situação da equipe de cada loja do lote — fora do horário, o caso novo nasce como
       // recado para a abertura. Lida pela conexão comum (uma leitura que falhe não derruba esta transação).
       const equipe = doCliente.length ? await situacoesPorLoja(this.db, p.tenantId, doCliente.map((m) => m.unidadeId ?? null)) : undefined;
-      if (!ajustes.roboResponde) return { r, casos: await casosDoChat(tx, p.tenantId, doCliente, undefined, equipe), respondeu: null, paraOAtendente: [] };
-      return { r, ...(await this.roboECasos(tx, p.tenantId, doCliente, equipe, ajustes.roboModo, !!opcoes.naoEntregar)) };
+      if (!ajustes.roboResponde) {
+        const demais = doCliente.filter((m) => !mudancas.tratadas.has(String(m.id)));
+        return { r, mudancas, casos: await casosDoChat(tx, p.tenantId, demais, undefined, equipe), respondeu: null, paraOAtendente: [] };
+      }
+      return { r, mudancas, ...(await this.roboECasos(tx, p.tenantId, doCliente, equipe, ajustes.roboModo, !!opcoes.naoEntregar)) };
     }), { aoRepetir: (t) => this.logger.warn(`ponte do chat: impasse no banco ao receber (empresa ${p.tenantId}); repetindo (${t})`) });
-    await avisarCasosNovos(this.db, (e, d) => this.events?.emit(e, d), p.tenantId, casos.novos);
+    // A observação pedida pelo app vai à cozinha ANTES de o caso tocar na tela: ele já toca dizendo o que foi feito.
+    const daMudanca = await levarAsMudancasACozinha(
+      this.db,
+      (e, d) => this.events?.emit(e, d),
+      this.delivery ? (o) => this.delivery!.recadoNaCozinha(o) : undefined,
+      p.tenantId,
+      mudancas.novos,
+      (t) => this.logger.warn(t),
+    );
+    await avisarCasosNovos(this.db, (e, d) => this.events?.emit(e, d), p.tenantId, [...casos.novos, ...daMudanca]);
     for (const id of casos.somados) this.events?.emit('atendimento.mudou', { tenantId: p.tenantId, id, motivo: 'cliente_escreveu_no_chat' });
     // O ATENDENTE VIRTUAL (F5): as conversas dele vão ao robô DEPOIS de gravar (a resposta confere o caso e o limite no banco),
     // sem segurar a resposta à ponte. Nunca rejeita (V3): a entrega que falha cai no robô por regras. Na avaliação
@@ -389,7 +413,7 @@ export class PonteChatService {
       recebidas: r.length,
       repetidas: validas.length - r.length,
       recusadas,
-      casosNovos: casos.novos.length,
+      casosNovos: casos.novos.length + daMudanca.length,
       casosSomados: casos.somados.length,
       ...(respondeu === null ? {} : { roboRespondeu: respondeu }),
       ...(paraOAtendente.length ? { paraOAtendente: paraOAtendente.length } : {}),
@@ -496,20 +520,29 @@ export class PonteChatService {
   /** A entrega de fato (as conversas já juntadas). */
   /**
    * F2a da Q9 (CH-5): o campo `pedido` com o prazo, lido AGORA (na entrega — depois da espera para juntar as falas), pela MESMA
-   * leitura do WhatsApp (`prazoParaOAcompanhar`: a hora que o app prometeu, a chuva e a cozinha cheia). Uma leitura para o lote;
-   * nunca rejeita — sem o prazo, o pedido vai como foi montado (sem a hora prometida: o atendente não inventa).
+   * leitura do WhatsApp (`prazoParaOAcompanhar`: a hora que o app prometeu, a chuva e a cozinha cheia), e com o que o cliente
+   * pediu pelo app do iFood (CH-12). Uma leitura de cada para o lote; nunca rejeita — sem elas, o pedido vai como foi montado (o
+   * atendente não inventa).
    */
   private async comOPrazo(tenantId: string, itens: ParaOAtendente[]): Promise<void> {
     const com = itens.filter((it) => it.montarPedido && it.pedidoId);
     if (!com.length) return;
-    const prazos = await prazoParaOAcompanhar(
-      this.db,
-      tenantId,
-      com.map((it) => ({ id: it.pedidoId })),
-    ).catch(() => new Map<string, PrazoDoPedido>());
+    const [prazos, mudancas] = await Promise.all([
+      prazoParaOAcompanhar(
+        this.db,
+        tenantId,
+        com.map((it) => ({ id: it.pedidoId })),
+      ).catch(() => new Map<string, PrazoDoPedido>()),
+      mudancasPedidasNoApp(
+        this.db,
+        tenantId,
+        com.map((it) => String(it.pedidoId)),
+      ).catch(() => new Map<string, string>()),
+    ]);
     for (const it of com) {
       try {
-        it.mensagem = { ...it.mensagem, pedido: it.montarPedido!(prazos.get(String(it.pedidoId)) ?? null) };
+        const id = String(it.pedidoId);
+        it.mensagem = { ...it.mensagem, pedido: it.montarPedido!(prazos.get(id) ?? null, mudancas.get(id) ?? null) };
       } catch (e: any) {
         this.logger.warn(`atendente no chat: o prazo do pedido ${it.pedidoId} não entrou (${e?.message ?? e}) — vai sem a hora prometida`);
       }
@@ -559,6 +592,11 @@ export class PonteChatService {
     return respostasQueNaoSairam(this.db, (e, d) => this.events?.emit(e, d), this.logger, soDaEmpresa);
   }
 
+  /** Os casos do pedido de mudança feito pelo app do iFood que não têm mais o que fazer se fecham (`mudanca-pelo-app.ts`). */
+  mudancasPeloApp(soDaEmpresa?: string): Promise<number> {
+    return cuidarDasMudancasPeloApp(this.db, (e, d) => this.events?.emit(e, d), this.logger, soDaEmpresa);
+  }
+
   /**
    * O ROBÔ no lote (Etapa 3), dentro da transação e com a trava da empresa — duas pontes trazendo falas do mesmo pedido
    * não fazem o robô responder duas vezes. Uma leitura para todas as conversas: caso aberto, quantas respostas o robô já
@@ -603,8 +641,8 @@ export class PonteChatService {
     const dados = linhas(
       await tx.execute(sql`
         with g as (
-          select * from jsonb_to_recordset(${JSON.stringify(conversas.map((c) => ({ canal: c.canal, chave: c.chave, pedido_id: c.pedido_id, pedido_externo: c.pedido_externo })))}::jsonb)
-            as x(canal text, chave text, pedido_id uuid, pedido_externo text)
+          select * from jsonb_to_recordset(${JSON.stringify(conversas.map((c) => ({ canal: c.canal, chave: c.chave, pedido_id: c.pedido_id, pedido_externo: c.pedido_externo, ultima_id: c.ultima_id })))}::jsonb)
+            as x(canal text, chave text, pedido_id uuid, pedido_externo text, ultima_id text)
         )
         select g.canal, g.chave,
                -- o RECADO que espera a abertura (mig 379) não cala o robô: ele segue respondendo o que sabe; nem o recado
@@ -644,6 +682,9 @@ export class PonteChatService {
                -- uma pessoa da LOJA está conversando com o cliente pela plataforma (Gestor do iFood, app da 99 — o eco do
                -- que o Regem mandou não conta), dentro da pausa da loja: o robô fica quieto (10/11/2026, pedido 1948)
                ${lojaFalouSql({ tenantId, canal: sql`g.canal`, chave: sql`g.chave` })} as "lojaFalou",
+               -- a última fala é o pedido de mudança feito pelo app do iFood, e já tem o caso dele
+               ${temCasoDaMudancaSql(tenantId, sql`g.canal`, sql`g.ultima_id`)} as "temMudanca",
+               (select rc.muda_pedido from robo_config rc where rc.tenant_id = ${tenantId}::uuid limit 1) as "mudaPedido",
                pe.id as "pedidoId", pe.status, pe.despachado_em as "despachadoEm", pe.cliente_nome as "clienteDoPedido",
                pe.tipo, pe.canal as "canalDoPedido", pe.raw, pe.display_id as "numeroDoPedido",
                -- o pedido INTEIRO para o atendente (F2a da Q9 — CH-1, CH-5, CH-6): os itens, o pagamento, o agendado…
@@ -708,13 +749,27 @@ export class PonteChatService {
         atendentePronto: !!card && !!c.ultima_id,
         falasDoAtendenteNaHora: Number(d?.falasDoAtendente ?? 0),
       });
+      // O pedido de mudança feito pelo app do iFood já tem o caso dele, com o prazo: a conversa não abre outro. O robô por regras só
+      // diz que a loja recebeu; o atendente virtual segue, e lê o pedido no campo `mudancaPedidaNoApp`.
+      const mudancas = d?.temMudanca === true ? c.textos.map((t) => mudancaPeloApp(t)) : [];
+      const mudanca = mudancas.every(Boolean) ? mudancas[mudancas.length - 1] : null;
+      if (mudanca && decisao.acao === 'chamar_equipe') {
+        semCaso.add(k);
+        if (podeEnviar)
+          respostas.push({ canal: c.canal, pedido_id: c.pedido_id, pedido_externo: c.pedido_externo, pedido_numero: c.pedido_numero, cliente: c.cliente, unidade_id: c.unidade_id, texto: respostaDaMudanca(mudanca.tipo, pedido?.cliente ?? c.cliente) });
+        continue;
+      }
       if (decisao.acao === 'atendente' && card && c.ultima_id) {
         semCaso.add(k);
         const numero = d?.numeroDoPedido ?? c.pedido_numero;
         // F2a da Q9 (CH-1, CH-5, CH-6, CH-8): o pedido INTEIRO. O prazo (a hora que o app prometeu, a chuva, a cozinha cheia)
         // é lido na ENTREGA ao atendente, fora desta transação (`comOPrazo`) — uma leitura dele que falhe não derruba as falas.
         const detalhe = pedido ? detalheDoPedidoNoChat(d) : null;
-        const montar = pedido && detalhe ? (prazo: PrazoDoPedido | null) => pedidoParaOAtendente(pedido, numero, horaPrevista, { ...detalhe, prazo }) : null;
+        const montar =
+          pedido && detalhe
+            ? (prazo: PrazoDoPedido | null, mudancaPedidaNoApp: string | null = null) =>
+                pedidoParaOAtendente(pedido, numero, horaPrevista, { ...detalhe, prazo, mudancaPedidaNoApp })
+            : null;
         paraOAtendente.push({
           msgId: c.ultima_id,
           falas: msgs.filter((m) => m.canal === c.canal && chaveDaConversa(m) === c.chave),

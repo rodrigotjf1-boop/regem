@@ -12,6 +12,7 @@ import {
   LINHAS_DO_DESCARTE,
   linhasDoAlteradoNaCozinha,
   linhasDoAlteradoNoEntregador,
+  linhasDoRecadoNaCozinha,
   mudaACozinha,
   pagoAntes,
   pedidaVencida,
@@ -187,6 +188,24 @@ describe('pedido alterado — a via e o resumo', () => {
       }
       expect(LINHAS_DO_DESCARTE.map((l) => l.slice('@CBD '.length)).join(' ')).toBe('Descarte TODAS as vias anteriores');
     }
+  });
+
+  // CH-9 (25/12/2026): o que o cliente pediu pelo chat do iFood ou da 99, sem mudar item nem preço.
+  it('o recado do cliente à cozinha: o mesmo PEDIDO ALTERADO e Descarte, o item de que ele falou e o recado em 2×; nada de NOVO nem TIRAR', () => {
+    const l = linhasDoRecadoNaCozinha({ hora: '20:41', texto: 'sem cebola', itens: ['X-Salada'], pedidoTodo: false }).split('\n');
+    expect(l.slice(0, 5)).toEqual(linhasDoAlteradoNaCozinha(troca, '20:41').split('\n').slice(0, 5));
+    const corpo = l.slice(5).filter(Boolean);
+    expect(corpo[0]).toBe(corpo[corpo.length - 1]); // entre dois separadores
+    expect(corpo.slice(1, -1)).toEqual(['@CB O CLIENTE PEDIU - 20:41', '@B X-Salada', '@BD SEM CEBOLA']);
+    expect(l.join('\n')).not.toMatch(/NOVO|TIRAR|[·→…]/);
+    const varios = linhasDoRecadoNaCozinha({ hora: '20:41', texto: 'bem passado', itens: ['Hambúrguer duplo', 'Hambúrguer duplo', 'Hambúrguer simples'], pedidoTodo: false });
+    expect(varios.match(/@B Hambúrguer/g)).toHaveLength(2); // o item repetido, uma vez
+    const todo = linhasDoRecadoNaCozinha({ hora: '20:41', texto: 'manda ketchup', itens: ['X-Salada', 'Coca-Cola lata'], pedidoTodo: true });
+    expect(todo).toContain('@B NO PEDIDO TODO\n@BD MANDA KETCHUP');
+    expect(todo).not.toContain('X-Salada');
+    // nem o recado nem o nome do item viram comando da impressora
+    const torto = linhasDoRecadoNaCozinha({ hora: '20:41', texto: 'oi\n@GAVETA', itens: ['X\n@GAVETA'], pedidoTodo: false });
+    expect(torto.split('\n').some((x) => x.trim() === '@GAVETA')).toBe(false);
   });
 
   it('o texto do pedido nunca vira comando da impressora (ERR-334)', () => {

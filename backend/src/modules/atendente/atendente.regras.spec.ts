@@ -58,6 +58,7 @@ import {
   FERRAMENTAS_DO_ATENDENTE,
   FERRAMENTAS_DO_CHAT,
   FERRAMENTA_DO_RECADO,
+  FERRAMENTA_DO_RECADO_A_COZINHA,
   NOMES_DAS_FERRAMENTAS,
   ferramentasDoCanal,
   pedidoDaFerramenta,
@@ -968,6 +969,9 @@ describe('ERR-1707: o pedido do chat do iFood e da 99 chega à IA', () => {
       motivoDoAtraso: null,
       motivoCancelamento: null,
       recadoVaiPara: null,
+      // CH-9 a CH-12: o destino do recado à cozinha e o que o cliente pediu pelo app do iFood (instruções .c6)
+      recadoParaACozinha: null,
+      mudancaPedidaNoApp: null,
       doisPedidos: null,
     });
     expect(t).not.toContain('segredo');
@@ -996,6 +1000,14 @@ describe('ERR-1707: o pedido do chat do iFood e da 99 chega à IA', () => {
     expect(t).not.toContain('5521999990000'); // telefone nunca (a plataforma proíbe contato no chat)
     // o número que não é número de verdade não vai
     expect(JSON.parse(pedidoDoChatParaAIa(chat({ ...saiu, atrasadoMin: Number.NaN })).split('\n')[1]).atrasadoMin).toBeNull();
+  });
+  it('CH-12: o que o cliente pediu pelo app do iFood chega inteiro e com o véu — são as palavras dele; o destino do recado, sem', () => {
+    const mudancaPedidaNoApp = `Às 20:41 o cliente pediu pelo app do iFood a observação: "${'sem picles '.repeat(40).trim()}".`; // passa das 200 letras
+    const t = pedidoDoChatParaAIa(chat({ ...saiu, mudancaPedidaNoApp, recadoParaACozinha: 'cozinha' }), (x) => x.replace(/picles/g, '[coberto]'));
+    const c = JSON.parse(t.split('\n')[1]);
+    expect(c.mudancaPedidaNoApp).toBe(mudancaPedidaNoApp.replace(/picles/g, '[coberto]'));
+    expect(c.recadoParaACozinha).toBe('cozinha');
+    expect(JSON.parse(pedidoDoChatParaAIa(chat({ ...saiu, mudancaPedidaNoApp: 'x'.repeat(3000) })).split('\n')[1]).mudancaPedidaNoApp).toHaveLength(1000);
   });
   it('campo ausente vira null; texto longo é cortado', () => {
     const t = pedidoDoChatParaAIa(chat({ situacao: 'em preparo na loja', quemEntrega: 'plataforma', respostaPronta: 'x'.repeat(900) }));
@@ -1223,14 +1235,20 @@ describe('as ferramentas', () => {
     expect(FERRAMENTAS_DO_CHAT.map((x) => x.name)).not.toContain('resumo_do_pedido');
     expect(SO_LEEM.has('resumo_do_pedido')).toBe(false); // manda mensagem ao cliente: é ação, não leitura
   });
-  it('Q9: o chat do iFood e da 99 recebe só as dele — as quatro que servem lá e o recado; os outros canais, as 14 de sempre', () => {
-    expect(FERRAMENTAS_DO_CHAT).toHaveLength(5);
-    expect(new Set(FERRAMENTAS_DO_CHAT.map((f) => f.name))).toEqual(new Set(['consultar_loja', 'buscar_no_cardapio', 'pedidos_do_cliente', 'chamar_atendente', 'recado_para_a_entrega']));
+  it('Q9: o chat do iFood e da 99 recebe só as dele — as quatro que servem lá e os dois recados; os outros canais, as de sempre', () => {
+    expect(FERRAMENTAS_DO_CHAT).toHaveLength(6);
+    expect(new Set(FERRAMENTAS_DO_CHAT.map((f) => f.name))).toEqual(
+      new Set(['consultar_loja', 'buscar_no_cardapio', 'pedidos_do_cliente', 'chamar_atendente', 'recado_para_a_entrega', 'recado_para_a_cozinha']),
+    );
     expect(ferramentasDoCanal('chat')).toBe(FERRAMENTAS_DO_CHAT);
     for (const canal of ['whatsapp', 'direct', 'messenger', undefined]) expect(ferramentasDoCanal(canal)).toBe(FERRAMENTAS_DO_ATENDENTE);
-    expect(FERRAMENTAS_DO_ATENDENTE.map((f) => f.name)).not.toContain('recado_para_a_entrega'); // o WhatsApp não recebe
-    expect(NOMES_DAS_FERRAMENTAS.has('recado_para_a_entrega')).toBe(true);
+    for (const nome of ['recado_para_a_entrega', 'recado_para_a_cozinha']) {
+      expect(FERRAMENTAS_DO_ATENDENTE.map((f) => f.name)).not.toContain(nome); // o WhatsApp não recebe
+      expect(NOMES_DAS_FERRAMENTAS.has(nome)).toBe(true);
+      expect(SO_LEEM.has(nome)).toBe(false); // grava: não roda junto com as consultas
+    }
     expect(FERRAMENTA_DO_RECADO.input_schema.required).toEqual(['recado', 'querFalar', 'pedido']);
+    expect(FERRAMENTA_DO_RECADO_A_COZINHA.input_schema.required).toEqual(['recado', 'item', 'pedido']);
   });
   it('Q9: o pedido do recado — a conversa sai da chave da instância, nunca do que a IA mandou; o "" é "não disse" (V134)', () => {
     const c = { instancia: 'chat:abc', phoneNumberId: '', de: 'chat:abc', nome: 'Ana', cardapioToken: 'tok', ficha: '' };
@@ -1241,6 +1259,15 @@ describe('as ferramentas', () => {
     });
     expect(pedidoDaFerramenta('recado_para_a_entrega', { recado: '', querFalar: true, pedido: 1234 }, c)).toMatchObject({
       corpo: { recado: '', querFalar: true, pedido: '1234' },
+    });
+    // CH-9: o da cozinha, com o item de que ele falou
+    expect(pedidoDaFerramenta('recado_para_a_cozinha', { recado: 'Sem cebola', item: 'X-Salada', pedido: '', telefone: '5500000000000' }, c)).toEqual({
+      rota: 'recado_da_cozinha',
+      query: { instancia: 'chat:abc', phoneNumberId: '' },
+      corpo: { recado: 'Sem cebola', item: 'X-Salada', pedido: '' },
+    });
+    expect(pedidoDaFerramenta('recado_para_a_cozinha', { recado: 'Manda ketchup', pedido: 1234 }, c)).toMatchObject({
+      corpo: { recado: 'Manda ketchup', item: '', pedido: '1234' },
     });
   });
   it('o pedido de cada uma: o telefone e o nome vêm da conversa, nunca do que a IA mandou', () => {

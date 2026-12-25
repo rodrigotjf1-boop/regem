@@ -9,11 +9,18 @@ import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corr
 import { PonteChatGuard, type PonteCtx } from './ponte-chat.guard';
 import { PonteChatService } from './ponte-chat.service';
 import { CHAMEI_A_EQUIPE } from './robo-do-chat';
-import { BadRequestException, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { chaveDoChat } from '../../common/conversa-do-robo';
 import { NIL_UUID } from '../../auth/unidade-atual.decorator';
 import { doisPedidosSql, recadoDaEntregaNoChat } from './recado-da-entrega';
+import { type CorpoDoRecadoACozinha, recadoDaCozinhaNoChat } from './recado-da-cozinha';
+import { mudancasPedidasNoApp, textoDoCaso } from './mudanca-pelo-app';
+import { TRIAGEM_PADRAO, casoDaLinha, nivelAgora } from '../../common/triagem';
+import { FiscalService } from '../fiscal/fiscal.service';
+import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
+import { VendasService } from '../vendas/vendas.service';
+import { DeliveryService } from '../delivery/delivery.service';
 import { RecadosDaEntregaService } from './recados-da-entrega.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -94,6 +101,8 @@ descrever('o robô no chat do iFood e da 99 (Postgres)', () => {
     delete process.env.EDGE_MODE; // como NUVEM
     for (const m of ['342_robo_pausa_e_config.sql', '366_ponte_do_chat.sql', '367_chat_ordem_e_indices.sql', '368_ponte_pausada.sql', '379_horario_da_equipe.sql', '382_treinar_atendente.sql', '383_atendente_no_chat.sql', '391_avisos_ao_entregador.sql', '571_recado_da_entrega.sql'])
       await aplicar(m);
+    // "O robô faz mudanças simples" (mig 363), que a ponte lê: só a coluna — a migration inteira pede a cadeia do `robo_carrinho`.
+    await repetirNaCorridaDeCatalogo(() => pool.query(comTravaDaEmpresa('alter table robo_config add column if not exists muda_pedido boolean not null default true;')));
     await q(`insert into empresa (id, nome) values ($1, 'teste robô do chat')`, [T]);
     [{ id: loja }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja A') returning id`, [T]);
     [{ id: ana }] = await q(`insert into colaborador (tenant_id, nome, unidade_id, status) values ($1, 'Ana', $2, 'ativo') returning id`, [T, loja]);
@@ -604,6 +613,569 @@ descrever('o robô no chat do iFood e da 99 (Postgres)', () => {
         expect(await tela.vistoVindoDaLoja(T, { id: ids.semLoja, unidade: null, atorId: ana, atorPerfil: 'gerente' })).toMatchObject({ jaEstava: false, vistoPor: 'Ana' });
         expect(auditados.at(-1)).toMatchObject({ origem: 'servidor_loja', atorId: ana });
       });
+    });
+  });
+
+  // ───── CH-9 a CH-13 (`mockups/regem-chat-ponte-como-whatsapp.html`): o recado à cozinha e o pedido de mudança pelo app do iFood ─────
+  // Com os serviços de verdade: o pedido do iFood é aceito e vira venda, cartão e via; o que se confere é o que a cozinha, a tela da
+  // loja, o cliente e a Central recebem. Cada cenário numa empresa própria (a loja com impressora, só com KDS, com servidor ligado).
+  describe('CH-9 a CH-13 — o recado à cozinha e o pedido de mudança pelo app do iFood', () => {
+    const SEGREDO = 'segredo-da-cozinha-teste';
+    let segredoAntes: string | undefined;
+    const empresas: string[] = [];
+    const sinais: Array<{ e: string; d: any }> = [];
+    const avisa = { emit: (e: string, d: any) => (sinais.push({ e, d }), true) } as any;
+    const dosSinais = (e: string) => sinais.filter((s) => s.e === e).map((s) => s.d);
+    const auditoria = { registrar: async () => undefined } as any;
+    const semEfeito = new Proxy({}, { get: () => async () => undefined }) as any; // cashback e fidelidade
+    const producao = new ProducaoPedidoService(db, auditoria, avisa);
+    const vendas = new VendasService(db, auditoria, avisa, producao, new FiscalService(db, auditoria), {} as any);
+    const entregas = new DeliveryService(db, vendas, producao, semEfeito, semEfeito, avisa, { flashPedidos: () => undefined } as any);
+    const ponteDaLoja = new PonteChatService(db, avisa, entregas);
+
+    beforeAll(async () => {
+      segredoAntes = process.env.BOT_RESOLVER_SECRET;
+      process.env.BOT_RESOLVER_SECRET = SEGREDO;
+      // "Servidor da loja ligado" e a fila de comandos dele são da nuvem (o banco do CI é de loja — V44).
+      await pool
+        .query(
+          `create table if not exists edge_heartbeat (id uuid primary key default gen_random_uuid(), tenant_id uuid, unidade_id uuid,
+             recebido_em timestamptz not null default now())`,
+        )
+        .catch((e: any) => {
+          if (!['23505', '42P07'].includes(e?.code)) throw e;
+        });
+      if (!(await q(`select to_regclass(current_schema() || '.edge_comando') is not null as ok`))[0].ok) {
+        await aplicar('124_edge_release_comando.sql');
+        await aplicar('269_impressora_status_codepage_comando_destino.sql');
+      }
+    });
+    afterAll(async () => {
+      if (segredoAntes === undefined) delete process.env.BOT_RESOLVER_SECRET;
+      else process.env.BOT_RESOLVER_SECRET = segredoAntes;
+      if (!empresas.length) return;
+      for (const t of ['entrega_recado', 'atendimento_chamado', 'chat_plataforma_msg', 'chat_ponte', 'robo_config', 'pedido_envio', 'pedido_notificacao', 'impressao_job', 'producao_pedido', 'pedido_externo',
+        'lancamento_caixa', 'comanda', 'edge_status', 'edge_heartbeat', 'edge_comando', 'delivery_config', 'modulo_ativacao', 'equipamento', 'produto', 'unidade'])
+        await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
+      await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
+    }, 120_000);
+
+    // ── a loja, o pedido aceito e o que se lê de cada lado ──
+    type Loja = { t: string; u: string; impressora: string | null; ponte: PonteCtx; aparelho: (tipo: string, nome: string) => Promise<string> };
+    async function lojaNova(o: { impressora?: boolean; kds?: boolean; mudaPedido?: boolean; robo?: boolean } = {}): Promise<Loja> {
+      const [{ id: t }] = await q(`insert into empresa (nome) values ('teste recado à cozinha') returning id`);
+      empresas.push(t);
+      const [{ id: u }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja') returning id`, [t]);
+      await q(
+        `insert into produto (tenant_id, codigo, nome, preco_venda, vai_para_producao)
+         values ($1, 'XS1', 'X-Salada de teste', 20, true), ($1, 'BT1', 'Batata de teste', 10, true)`,
+        [t],
+      );
+      const aparelho = async (tipo: string, nome: string) =>
+        (
+          await q(`insert into equipamento (tenant_id, unidade_id, tipo, nome, token, ativo) values ($1, $2, $3, $4, $5, true) returning id`, [t, u, tipo, nome, `tok-${randomUUID()}`])
+        )[0].id as string;
+      const impressora = o.impressora ? await aparelho('impressora', 'Cozinha') : null;
+      if (impressora)
+        await q(`update equipamento set conexao = 'rede', host = '10.0.0.11', porta = 9100, papel = 'producao', faz_producao = true, padrao = true where id = $1`, [impressora]);
+      if (o.kds) await aparelho('kds', 'KDS da cozinha');
+      await q(
+        `insert into robo_config (tenant_id, chat_ponte_ligada, chat_robo_responde, chat_aviso_saiu, chat_aviso_chegando, chat_aviso_obrigado, muda_pedido)
+         values ($1, true, $2, false, false, false, $3)`,
+        [t, o.robo ?? true, o.mudaPedido ?? true],
+      );
+      const ctx: PonteCtx = { id: await aparelho('ponte_chat', 'Ponte da loja'), tenantId: t, unidadeId: u, nome: 'Ponte da loja' };
+      await ponteDaLoja.estado(ctx, { plataformas: { ifood: { logado: true } }, versao: '0.8.1', maquina: 'PC-LOJA' });
+      return { t, u, impressora, ponte: ctx, aparelho };
+    }
+    /** O pedido do iFood aceito de verdade: X-Salada (com a observação "Bem passado", que veio do canal) e batata. */
+    async function pedidoAceito(l: Loja, o: { tipo?: 'entrega' | 'retirada' } = {}) {
+      const ext = `cz-${randomUUID().slice(0, 8)}`;
+      const itens = [
+        { codigo: 'XS1', descricao: 'X-Salada de teste', quantidade: 1, precoUnitario: 20, observacao: 'Bem passado' },
+        { codigo: 'BT1', descricao: 'Batata de teste', quantidade: 1, precoUnitario: 10 },
+      ];
+      const [{ id }] = await q(
+        `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, display_id, cliente_nome, tipo, status, itens, total)
+         values ($1, $2, 'ifood', $3, '4821', 'MARIA SILVA', $4, 'novo', $5::jsonb, 30) returning id`,
+        [l.t, l.u, ext, o.tipo ?? 'entrega', JSON.stringify(itens)],
+      );
+      expect(await entregas.materializarSeNovoExterno(l.t, 'ifood', ext)).toBe('aceito');
+      const [{ comanda_id: comandaId }] = await q(`select comanda_id from pedido_externo where id = $1`, [id]);
+      // A via da venda pode ser gravada em segundo plano: espera por ela antes de medir o que o recado imprime (ERR-255).
+      for (let i = 0; l.impressora && i < 100 && !(await vias(comandaId)).length; i++) await new Promise((r) => setTimeout(r, 100));
+      return { id: id as string, ext, comandaId: comandaId as string };
+    }
+    /** As datas chegam em texto nesta conexão (o drizzle troca o leitor de tipos do pg). */
+    const instante = (v: unknown) => new Date(String(v)).getTime();
+    const vias = (comandaId: string) =>
+      q(`select conteudo from impressao_job where comanda_id = $1 and via = 'producao' order by criado_em, id`, [comandaId]).then((r) => r.map((x: any) => x.conteudo as string));
+    const cartoes = (comandaId: string) => q(`select id, status, obs, alterado_em, updated_at from producao_pedido where comanda_id = $1 order by criado_em, id`, [comandaId]);
+    /** A observação de cada item dos cartões da venda, pelo nome do item. */
+    const notas = async (comandaId: string): Promise<Record<string, string | null>> =>
+      Object.fromEntries(
+        (
+          await q(`select i.descricao, i.observacao from producao_pedido_item i join producao_pedido p on p.id = i.pedido_id where p.comanda_id = $1`, [comandaId])
+        ).map((r: any) => [r.descricao, r.observacao]),
+      );
+    /** A venda e o pedido como estão: a nuvem nunca escreve neles por causa de um recado (a venda em dobro do ERR-1921). */
+    const vendaEPedido = async (p: { id: string; comandaId: string }) =>
+      JSON.stringify([
+        await q(`select id, descricao, quantidade, preco_unitario, observacao, updated_at from comanda_item where comanda_id = $1 order by id`, [p.comandaId]),
+        await q(`select status, total, updated_at from comanda where id = $1`, [p.comandaId]),
+        await q(`select status, itens, observacao, total, updated_at from pedido_externo where id = $1`, [p.id]),
+      ]);
+    const naTela = (pedidoId: string) => q(`select texto from entrega_recado where pedido_id = $1 order by criado_em, id`, [pedidoId]).then((r) => r.map((x: any) => x.texto as string));
+    const casosDoPedido = (pedidoId: string) => q(`select * from atendimento_chamado where pedido_id = $1 order by criado_em, id`, [pedidoId]);
+    const roboDisse = (pedidoId: string) =>
+      q(`select texto from chat_plataforma_msg where pedido_id = $1 and autor = 'robo' order by criado_em, id`, [pedidoId]).then((r) => r.map((x: any) => x.texto as string));
+    /** O nível que a fila mostra agora (1 = Imediato), pela mesma conta da tela. */
+    const nivelNaFila = async (casoId: string) => {
+      const [c] = await q(
+        `select nivel, tipo, prioridade, sinais, nivel_desde as "nivelDesde", criado_em as "criadoEm", prazo_em as "prazoEm", pego_em as "pegoEm",
+                aguardando_desde as "aguardandoDesde", responsavel_id as "responsavelId", nivel_manual as "nivelManual", detalhe
+           from atendimento_chamado where id = $1`,
+        [casoId],
+      );
+      return nivelAgora(casoDaLinha(c), new Date(), TRIAGEM_PADRAO).nivel;
+    };
+    let k = 0;
+    /** Falas do cliente pela ponte, num lote só (`id`: a mesma mensagem de novo). */
+    const diz = (l: Loja, ext: string, textos: string | string[], id?: string) =>
+      ponteDaLoja.receber(l.ponte, {
+        mensagens: [textos].flat().map((texto) => ({ canal: 'ifood', id: id ?? `cz-${++k}-${randomUUID().slice(0, 6)}`, pedido: { externo: ext }, cliente: 'Maria S.', autor: 'cliente', texto })),
+      });
+    /** A ferramenta `recado_para_a_cozinha`, pela chave da conversa (a primeira fala do cliente). */
+    const recado = async (l: Loja, ext: string, corpo: Partial<CorpoDoRecadoACozinha>) => {
+      const [m] = await q(`select id from chat_plataforma_msg where tenant_id = $1 and pedido_externo = $2 and autor = 'cliente' order by criado_em, id limit 1`, [l.t, ext]);
+      return recadoDaCozinhaNoChat(db, avisa.emit, (o) => entregas.recadoNaCozinha(o), SEGREDO, chaveDoChat(String(m.id)), { recado: '', item: '', pedido: '', ...corpo });
+    };
+
+    it('CH-9 — em produção: a nota só no item dito, o cartão "alterado", a via nova e a tela da loja; a venda não muda; o 2º recado leva o 1º; repetido não faz nada', async () => {
+      const l = await lojaNova({ impressora: true, kds: true });
+      const p = await pedidoAceito(l);
+      await diz(l, p.ext, 'Obrigada!');
+      const intocada = await vendaEPedido(p);
+      const [antes] = await cartoes(p.comandaId);
+      expect(await cartoes(p.comandaId)).toHaveLength(1);
+      expect(await vias(p.comandaId)).toHaveLength(1);
+      sinais.length = 0;
+
+      expect(await recado(l, p.ext, { recado: '  Sem   picles ', item: 'x-salada' })).toEqual({
+        ok: true,
+        foiPara: 'cozinha',
+        jaEstava: false,
+        numero: '4821',
+        mensagem: 'Recado gravado no cartão da cozinha, no pedido #4821. Diga ao cliente que você avisou a cozinha — não prometa que ainda dá tempo.',
+      });
+      // o item dito, depois do que já estava escrito; o outro item, como estava
+      let n = await notas(p.comandaId);
+      expect(n['X-Salada de teste']).toMatch(/^Bem passado; CLIENTE PEDIU \d{2}:\d{2}: Sem picles$/);
+      expect(n['Batata de teste']).toBeNull();
+      // o cartão com o aviso de pedido alterado (o som e o "Visto" de sempre); a mudança desce à loja pelo sync (`updated_at`)
+      const [c1] = await cartoes(p.comandaId);
+      expect(c1).toMatchObject({ id: antes.id, status: 'recebido', obs: 'ALTERADO' });
+      expect(antes.alterado_em).toBeNull();
+      expect(instante(c1.alterado_em)).toBeGreaterThan(0);
+      expect(instante(c1.updated_at)).toBeGreaterThan(instante(antes.updated_at));
+      // a via nova, inteira, com o destaque e a nota no item
+      let papel = await vias(p.comandaId);
+      expect(papel).toHaveLength(2);
+      for (const trecho of ['@CBD4 PEDIDO\n@CBD4 ALTERADO', 'O CLIENTE PEDIU - ', '@B X-Salada de teste\n@BD SEM PICLES', 'Batata de teste']) expect(papel[1]).toContain(trecho);
+      expect(papel[1]).not.toContain('NO PEDIDO TODO');
+      // a tela da loja e os avisos às telas, uma vez cada
+      expect(await naTela(p.id)).toEqual(['PARA A COZINHA: x-salada: Sem picles']);
+      expect(dosSinais('producao.evento')).toEqual([expect.objectContaining({ tenantId: l.t, unidadeId: l.u, pedidoId: antes.id, tipo: 'atualizado' })]);
+      expect(dosSinais('entrega.recado')).toEqual([expect.objectContaining({ tenantId: l.t, unidadeId: l.u, pedidoId: p.id })]);
+
+      // o 2º recado, sem dizer de qual item: em todos; o 1º continua, também na via que manda jogar a anterior fora
+      expect(await recado(l, p.ext, { recado: 'Manda ketchup' })).toMatchObject({ ok: true, foiPara: 'cozinha', jaEstava: false });
+      n = await notas(p.comandaId);
+      expect(n['X-Salada de teste']).toMatch(/^Bem passado; CLIENTE PEDIU \d{2}:\d{2}: Sem picles; CLIENTE PEDIU \d{2}:\d{2} \(pedido todo\): Manda ketchup$/);
+      expect(n['Batata de teste']).toMatch(/^CLIENTE PEDIU \d{2}:\d{2} \(pedido todo\): Manda ketchup$/);
+      const [c2] = await cartoes(p.comandaId);
+      expect(instante(c2.alterado_em)).toBeGreaterThan(instante(c1.alterado_em)); // o aviso volta mesmo com o "Visto" dado no 1º
+      papel = await vias(p.comandaId);
+      expect(papel).toHaveLength(3);
+      expect(papel[2]).toContain('@B NO PEDIDO TODO\n@BD MANDA KETCHUP');
+      expect(papel[2].toUpperCase()).toContain('SEM PICLES');
+
+      // a IA chamou de novo com o mesmo recado: nada se repete, e a resposta diz que a cozinha já tem
+      sinais.length = 0;
+      expect(await recado(l, p.ext, { recado: 'Sem picles', item: 'x-salada' })).toMatchObject({
+        ok: true,
+        foiPara: 'cozinha',
+        jaEstava: true,
+        mensagem: expect.stringContaining('A cozinha já tinha esse recado, no pedido #4821.'),
+      });
+      expect(await notas(p.comandaId)).toEqual(n);
+      expect((await cartoes(p.comandaId))[0]).toEqual(c2);
+      expect(await vias(p.comandaId)).toHaveLength(3);
+      expect(await naTela(p.id)).toHaveLength(2);
+      expect(sinais).toEqual([]);
+      // a venda e o pedido, como estavam
+      expect(await vendaEPedido(p)).toBe(intocada);
+    });
+
+    it('CH-9 — o "Pronto" da tela que ainda não viu o recado é recusado (409); com o cartão relido, passa', async () => {
+      const l = await lojaNova({ kds: true });
+      const p = await pedidoAceito(l);
+      await diz(l, p.ext, 'Obrigada!');
+      const [{ id: cartao }] = await cartoes(p.comandaId);
+      await recado(l, p.ext, { recado: 'Sem cebola' });
+      const [{ alterado_em: revisao }] = await cartoes(p.comandaId);
+      await expect(producao.avancar(l.t, null as any, cartao, undefined, undefined, 'recebido', null)).rejects.toBeInstanceOf(ConflictException);
+      expect((await cartoes(p.comandaId))[0].status).toBe('recebido');
+      await producao.avancar(l.t, null as any, cartao, undefined, undefined, 'recebido', new Date(revisao).toISOString());
+      expect((await cartoes(p.comandaId))[0].status).not.toBe('recebido');
+    });
+
+    it('CH-9 — "avisei a cozinha" só com quem veja: o KDS ligado basta; sem KDS e sem impressora, ou com o módulo desligado, o recado é da tela da loja', async () => {
+      const soKds = await lojaNova({ kds: true });
+      const a = await pedidoAceito(soKds);
+      await diz(soKds, a.ext, 'Obrigada!');
+      expect(await recado(soKds, a.ext, { recado: 'Sem cebola' })).toMatchObject({ ok: true, foiPara: 'cozinha' });
+      expect(await vias(a.comandaId)).toEqual([]);
+
+      await q(`insert into modulo_ativacao (tenant_id, unidade_id, modulo, ativo) values ($1, null, 'kds', false)`, [soKds.t]);
+      const b = await pedidoAceito(soKds);
+      await diz(soKds, b.ext, 'Obrigada!');
+      const nada = await lojaNova();
+      const c = await pedidoAceito(nada);
+      await diz(nada, c.ext, 'Obrigada!');
+      for (const [l, p] of [[soKds, b], [nada, c]] as const) {
+        expect(await recado(l, p.ext, { recado: 'Sem cebola' })).toEqual({
+          ok: true,
+          foiPara: 'loja',
+          jaEstava: false,
+          numero: '4821',
+          mensagem: 'O recado foi para a tela da loja, no pedido #4821. Diga ao cliente que você avisou a loja — não diga que a cozinha já viu nem prometa que ainda dá tempo.',
+        });
+        expect(await naTela(p.id)).toEqual(['PARA A COZINHA: Sem cebola']);
+      }
+    });
+
+    it('CH-10 e CH-11 — pronto: a tela da loja, com o cartão como estava; já saiu, já acabou, ou a loja desligou as mudanças: recusa com o motivo e nada gravado', async () => {
+      const l = await lojaNova({ impressora: true, kds: true });
+      const situacao = async (o: { tipo?: 'entrega' | 'retirada'; pedido?: string; cartao?: string }) => {
+        const p = await pedidoAceito(l, { tipo: o.tipo });
+        await diz(l, p.ext, 'Obrigada!');
+        if (o.cartao) await q(`update producao_pedido set status = $2 where comanda_id = $1`, [p.comandaId, o.cartao]);
+        if (o.pedido) await q(`update pedido_externo set status = $2 where id = $1`, [p.id, o.pedido]);
+        return { ...p, antes: JSON.stringify([await cartoes(p.comandaId), await notas(p.comandaId), await vias(p.comandaId)]) };
+      };
+      const intacta = async (p: { comandaId: string; antes: string }) =>
+        expect(JSON.stringify([await cartoes(p.comandaId), await notas(p.comandaId), await vias(p.comandaId)])).toBe(p.antes);
+
+      const pronto = await situacao({ pedido: 'pronto', cartao: 'pronto' });
+      expect(await recado(l, pronto.ext, { recado: 'Manda ketchup' })).toMatchObject({
+        ok: true,
+        foiPara: 'loja',
+        mensagem: 'O pedido #4821 já está pronto: o recado foi para a tela da loja. Diga ao cliente que o pedido já está pronto e que você pediu para a loja ver se ainda dá — não prometa.',
+      });
+      await intacta(pronto);
+      expect(await naTela(pronto.id)).toEqual(['PARA A COZINHA: Manda ketchup']);
+
+      // a cozinha acabou de marcar "Pronto" e o pedido ainda diz "em produção": não há cartão a avisar, e ninguém diz que avisou
+      const quase = await situacao({ cartao: 'pronto' });
+      expect(await recado(l, quase.ext, { recado: 'Manda ketchup' })).toMatchObject({ ok: true, foiPara: 'loja', mensagem: expect.stringContaining('você avisou a loja') });
+      await intacta(quase);
+
+      // a retirada esperando no balcão também se chama "despachado": a comida ainda está na loja
+      const noBalcao = await situacao({ tipo: 'retirada', pedido: 'despachado', cartao: 'entregue' });
+      expect(await recado(l, noBalcao.ext, { recado: 'Manda ketchup' })).toMatchObject({ ok: true, foiPara: 'loja' });
+      await intacta(noBalcao);
+
+      for (const [o, motivo] of [
+        [{ pedido: 'despachado', cartao: 'entregue' }, 'ja_saiu'],
+        [{ pedido: 'concluido', cartao: 'entregue' }, 'pedido_encerrado'],
+        [{ pedido: 'cancelado', cartao: 'cancelado' }, 'pedido_encerrado'],
+      ] as const) {
+        const p = await situacao(o);
+        expect(await recado(l, p.ext, { recado: 'Manda ketchup' })).toMatchObject({ ok: false, motivo, numero: '4821' });
+        await intacta(p);
+        expect(await naTela(p.id)).toEqual([]);
+      }
+
+      const semMudanca = await lojaNova({ impressora: true, kds: true, mudaPedido: false });
+      const p = await pedidoAceito(semMudanca);
+      await diz(semMudanca, p.ext, 'Obrigada!');
+      expect(await recado(semMudanca, p.ext, { recado: 'Sem cebola' })).toMatchObject({ ok: false, motivo: 'com_a_equipe', mensagem: expect.stringContaining('não diga que avisou a cozinha') });
+      expect(await naTela(p.id)).toEqual([]);
+      expect((await cartoes(p.comandaId))[0].obs).not.toBe('ALTERADO');
+      expect(await vias(p.comandaId)).toHaveLength(1);
+    });
+
+    it('CH-9 — a loja com servidor ligado: a via vai por UM comando, ao servidor vivo, e nada entra na fila da nuvem', async () => {
+      const l = await lojaNova({ impressora: true, kds: true });
+      const p = await pedidoAceito(l); // a venda nasce antes: com o servidor ligado, quem aceita é ele
+      await diz(l, p.ext, 'Obrigada!');
+      await l.aparelho('servidor_local', 'Servidor antigo'); // cadastrado e sem batida
+      const vivo = await l.aparelho('servidor_local', 'Servidor da loja');
+      await q(`insert into edge_status (equipamento_id, tenant_id, unidade_id, versao, recebido_em) values ($1, $2, $3, '1.30.23', now())`, [vivo, l.t, l.u]);
+      expect(await recado(l, p.ext, { recado: 'Sem picles', item: 'x-salada' })).toMatchObject({ ok: true, foiPara: 'cozinha', jaEstava: false });
+      const comandos = await q(`select comando, status, equipamento_id, dados from edge_comando where tenant_id = $1`, [l.t]);
+      expect(comandos).toEqual([
+        {
+          comando: 'imprimir',
+          status: 'pendente',
+          equipamento_id: vivo,
+          dados: { equipamentoId: l.impressora, via: 'producao', comandaId: p.comandaId, pedidoId: null, vias: null, conteudo: expect.stringContaining('@BD SEM PICLES') },
+        },
+      ]);
+      expect(await vias(p.comandaId)).toHaveLength(1); // só a da venda
+      expect((await notas(p.comandaId))['X-Salada de teste']).toMatch(/CLIENTE PEDIU \d{2}:\d{2}: Sem picles$/);
+    });
+
+    it('CH-11 — alergia: o recado vai à cozinha e a resposta manda chamar também a equipe, sem garantir nada', async () => {
+      const l = await lojaNova({ impressora: true });
+      const p = await pedidoAceito(l);
+      await diz(l, p.ext, 'Obrigada!');
+      const r = await recado(l, p.ext, { recado: 'Sem camarão, sou alérgica' });
+      expect(r).toMatchObject({ ok: true, foiPara: 'cozinha' });
+      expect(r.mensagem).toContain('chame também a equipe agora');
+      expect(r.mensagem).toContain('não garanta');
+    });
+
+    it('CH-8 — dois pedidos do cliente na 99: pergunta de qual é, e o recado só entra no escolhido', async () => {
+      const l = await lojaNova({ kds: true });
+      const uid = `uid-${randomUUID().slice(0, 8)}`;
+      const na99 = async (numero: string, minAtras: number) => {
+        const p = await pedidoAceito(l);
+        await q(`update pedido_externo set canal = '99food', display_id = $2, raw = $3::jsonb, criado_em = now() - make_interval(mins => $4::int) where id = $1`, [
+          p.id,
+          numero,
+          JSON.stringify({ receive_address: { uid }, delivery_type: 2 }),
+          minAtras,
+        ]);
+        return p;
+      };
+      const antigo = await na99('7001', 20);
+      const novo = await na99('7002', 1);
+      const [m] = await q(
+        `insert into chat_plataforma_msg (tenant_id, unidade_id, canal, pedido_id, pedido_numero, cliente_nome, direcao, autor, texto, estado)
+         values ($1, $2, '99food', $3, '7002', 'Maria', 'entrada', 'cliente', 'Sem cebola', 'recebida') returning id`,
+        [l.t, l.u, novo.id],
+      );
+      const passa = (pedido: string) =>
+        recadoDaCozinhaNoChat(db, avisa.emit, (o) => entregas.recadoNaCozinha(o), SEGREDO, chaveDoChat(String(m.id)), { recado: 'Sem cebola', item: '', pedido });
+      expect(await passa('')).toMatchObject({ ok: false, motivo: 'dois_pedidos', pedidos: ['7001', '7002'] });
+      expect(await passa('9999')).toMatchObject({ ok: false, motivo: 'pedido_nao_achado' });
+      for (const p of [antigo, novo]) expect((await notas(p.comandaId))['Batata de teste']).toBeNull();
+      expect(await passa('7001')).toMatchObject({ ok: true, foiPara: 'cozinha', numero: '7001' });
+      expect((await notas(antigo.comandaId))['Batata de teste']).toMatch(/Sem cebola$/);
+      expect((await notas(novo.comandaId))['Batata de teste']).toBeNull();
+    });
+
+    // ── o pedido oficial, feito pela tela do pedido no app do iFood ──
+
+    const OBSERVACAO = 'Quero adicionar observação do pedido: Tirar picles';
+    const ITENS = 'Quero alterar itens do pedido: trocar a batata por uma coca';
+
+    it('CH-12 e CH-13 — a observação pedida pelo app: caso próprio com 5 minutos, a cozinha avisada na hora, um toque só; a mesma mensagem de novo não faz nada', async () => {
+      const l = await lojaNova({ impressora: true, kds: true });
+      const p = await pedidoAceito(l);
+      sinais.length = 0;
+      const id = `of-${randomUUID()}`;
+      expect(await diz(l, p.ext, OBSERVACAO, id)).toMatchObject({ recebidas: 1, casosNovos: 1, casosSomados: 0, roboRespondeu: 1 });
+
+      const casos = await casosDoPedido(p.id);
+      expect(casos).toHaveLength(1); // o caso da mudança, e nenhum da conversa
+      const [caso] = casos;
+      expect(caso).toMatchObject({ tipo: 'mudanca', canal: 'ifood', status: 'aberto', prioridade: 'normal', pedido_numero: '4821', unidade_id: l.u, responsavel_id: null });
+      const [m] = await q(`select criado_em from chat_plataforma_msg where tenant_id = $1 and externo_msg_id = $2`, [l.t, id]);
+      expect(Math.abs(instante(caso.prazo_em) - instante(m.criado_em) - 5 * 60_000)).toBeLessThanOrEqual(1);
+      expect(caso.mensagem).toBe(textoDoCaso(caso.detalhe.mudancaPeloApp));
+      expect(caso.mensagem).toContain('A cozinha já foi avisada: o recado está no cartão do pedido.');
+      expect(caso.detalhe).toMatchObject({ plataforma: 'ifood', mudancaPeloApp: { tipo: 'observacao', pedido: 'Tirar picles', cozinha: 'cozinha' } });
+      expect(await nivelNaFila(caso.id)).toBe(1); // o prazo do iFood: Imediato
+
+      const n = await notas(p.comandaId);
+      expect(n['X-Salada de teste']).toMatch(/^Bem passado; CLIENTE PEDIU \d{2}:\d{2} \(pedido todo\): Tirar picles$/);
+      expect(n['Batata de teste']).toMatch(/^CLIENTE PEDIU \d{2}:\d{2} \(pedido todo\): Tirar picles$/);
+      expect((await vias(p.comandaId))[1]).toContain('@BD TIRAR PICLES');
+      expect(await naTela(p.id)).toEqual(['PARA A COZINHA (o cliente pediu pelo app do iFood): Tirar picles']);
+      expect(await roboDisse(p.id)).toEqual(['Oi, Maria! Recebemos a sua observação e já avisamos a loja. A resposta chega pelo app do iFood em alguns minutos.']);
+      // o caso toca uma vez, já dizendo o que foi feito
+      expect(dosSinais('atendimento.novo')).toEqual([{ tenantId: l.t, chamado: expect.objectContaining({ id: caso.id, mensagem: caso.mensagem }) }]);
+
+      sinais.length = 0;
+      expect(await diz(l, p.ext, OBSERVACAO, id)).toMatchObject({ recebidas: 0, repetidas: 1, casosNovos: 0 });
+      expect(await casosDoPedido(p.id)).toHaveLength(1);
+      expect(await notas(p.comandaId)).toEqual(n);
+      expect(sinais).toEqual([]);
+    });
+
+    it('CH-12 — duas pontes trazem a mesma mensagem ao mesmo tempo: um caso, uma nota, um toque', async () => {
+      const l = await lojaNova({ kds: true });
+      const p = await pedidoAceito(l);
+      sinais.length = 0;
+      const id = `of-${randomUUID()}`;
+      await Promise.all([diz(l, p.ext, OBSERVACAO, id), diz(l, p.ext, OBSERVACAO, id)]);
+      expect(await casosDoPedido(p.id)).toHaveLength(1);
+      expect((await notas(p.comandaId))['Batata de teste']!.match(/CLIENTE PEDIU/g)).toHaveLength(1);
+      expect(dosSinais('atendimento.novo')).toHaveLength(1);
+      expect(await roboDisse(p.id)).toHaveLength(1);
+    });
+
+    it('CH-13 — a troca de itens pedida pelo app: a cozinha não é avisada, porque só muda se a loja aceitar', async () => {
+      const l = await lojaNova({ impressora: true, kds: true });
+      const p = await pedidoAceito(l);
+      const antes = JSON.stringify([await cartoes(p.comandaId), await notas(p.comandaId), await vias(p.comandaId)]);
+      expect(await diz(l, p.ext, ITENS)).toMatchObject({ casosNovos: 1, roboRespondeu: 1 });
+      const [caso] = await casosDoPedido(p.id);
+      expect(caso.detalhe.mudancaPeloApp).toMatchObject({ tipo: 'itens', pedido: 'trocar a batata por uma coca', cozinha: null });
+      expect(caso.mensagem).toContain('A cozinha não foi avisada: ela só muda o pedido se a loja aceitar.');
+      expect(JSON.stringify([await cartoes(p.comandaId), await notas(p.comandaId), await vias(p.comandaId)])).toBe(antes);
+      expect(await naTela(p.id)).toEqual([]);
+      expect(await roboDisse(p.id)).toEqual(['Oi, Maria! Recebemos o seu pedido de mudança e já avisamos a loja. A resposta chega pelo app do iFood em alguns minutos.']);
+    });
+
+    it('CH-12 — a alergia escrita na observação: o caso nasce com o sinal e o nível da triagem, como no WhatsApp', async () => {
+      const l = await lojaNova({ kds: true });
+      const p = await pedidoAceito(l);
+      await diz(l, p.ext, 'Quero adicionar observação do pedido: sou alérgica a camarão');
+      const [caso] = await casosDoPedido(p.id);
+      expect((caso.sinais ?? []).map((s: any) => s.codigo)).toContain('alergia_com_pedido');
+      expect(caso.nivel).toBe(2);
+    });
+
+    it('CH-12 — sem a venda ainda (o pedido acabou de chegar): o recado fica na tela da loja, e o caso manda conferir com a cozinha', async () => {
+      const l = await lojaNova({ impressora: true, kds: true });
+      const ext = `cz-${randomUUID().slice(0, 8)}`;
+      const [{ id }] = await q(
+        `insert into pedido_externo (tenant_id, unidade_id, canal, external_id, display_id, cliente_nome, tipo, status, total) values ($1, $2, 'ifood', $3, '4821', 'MARIA SILVA', 'entrega', 'novo', 30) returning id`,
+        [l.t, l.u, ext],
+      );
+      await diz(l, ext, OBSERVACAO);
+      const [caso] = await casosDoPedido(id);
+      expect(caso.detalhe.mudancaPeloApp.cozinha).toBe('loja');
+      expect(caso.mensagem).toContain('O recado está no Painel do Delivery, e não na cozinha: veja com ela se ainda dá.');
+      expect(await naTela(id)).toHaveLength(1);
+    });
+
+    it('CH-12 — a loja que desligou as mudanças pelo robô: a cozinha não recebe nada, e o caso diz que ela NÃO foi avisada', async () => {
+      const l = await lojaNova({ impressora: true, kds: true, mudaPedido: false });
+      const p = await pedidoAceito(l);
+      await diz(l, p.ext, OBSERVACAO);
+      const [caso] = await casosDoPedido(p.id);
+      expect(caso.detalhe.mudancaPeloApp.cozinha).toBe('nao');
+      expect(caso.mensagem).toContain('A cozinha NÃO foi avisada: passe o recado a ela.');
+      expect(await naTela(p.id)).toEqual([]);
+      expect((await notas(p.comandaId))['Batata de teste']).toBeNull();
+    });
+
+    it('CH-12 — o robô desligado: o caso e a cozinha do mesmo jeito, sem resposta ao cliente e sem outro caso', async () => {
+      const l = await lojaNova({ kds: true, robo: false });
+      const p = await pedidoAceito(l);
+      expect(await diz(l, p.ext, OBSERVACAO)).toEqual({ recebidas: 1, repetidas: 0, recusadas: 0, casosNovos: 1, casosSomados: 0 });
+      expect((await casosDoPedido(p.id)).map((c: any) => c.tipo)).toEqual(['mudanca']);
+      expect(await roboDisse(p.id)).toEqual([]);
+      expect((await notas(p.comandaId))['Batata de teste']).toMatch(/Tirar picles$/);
+    });
+
+    it('CH-12 — o pedido já saiu: não há o que aceitar, e a mensagem segue a conversa comum (chama a equipe)', async () => {
+      const l = await lojaNova({ kds: true });
+      const p = await pedidoAceito(l);
+      await q(`update pedido_externo set status = 'despachado', despachado_em = now() where id = $1`, [p.id]);
+      expect(await diz(l, p.ext, OBSERVACAO)).toMatchObject({ casosNovos: 1 });
+      expect((await casosDoPedido(p.id)).map((c: any) => c.tipo)).toEqual(['chat']);
+      expect(await roboDisse(p.id)).toEqual([CHAMEI_A_EQUIPE]);
+      expect((await notas(p.comandaId))['Batata de teste']).toBeNull();
+    });
+
+    it('CH-12 — junto de uma pergunta no mesmo lote: o caso da mudança, e a pergunta tem a resposta dela', async () => {
+      const l = await lojaNova({ kds: true });
+      const p = await pedidoAceito(l);
+      await diz(l, p.ext, [OBSERVACAO, 'Cadê meu pedido?']);
+      expect((await casosDoPedido(p.id)).map((c: any) => c.tipo)).toEqual(['mudanca']);
+      const ditos = await roboDisse(p.id);
+      expect(ditos).toHaveLength(1);
+      expect(ditos[0]).toMatch(/pedido/i);
+      expect(ditos[0]).not.toContain('Recebemos a sua observação');
+    });
+
+    it('CH-12 — quem pega o caso fica com a conversa: sem ninguém, o robô segue; pego, ele se cala e a fala nova toca no mesmo caso, com o texto dele; resolvido, ele volta', async () => {
+      const l = await lojaNova({ kds: true });
+      const p = await pedidoAceito(l);
+      await diz(l, p.ext, OBSERVACAO);
+      const [aberto] = await casosDoPedido(p.id);
+      expect(aberto.detalhe).toMatchObject({ naoCala: true, chat: { chave: `ext:${p.ext}`, pedidoExterno: p.ext } });
+      // ninguém pegou: a conversa segue com o robô, e o caso não vira o da conversa
+      expect(await diz(l, p.ext, 'Cadê meu pedido?')).toMatchObject({ casosNovos: 0, casosSomados: 0, roboRespondeu: 1 });
+
+      // uma pessoa pegou e aguarda o cliente: ele escreveu, volta para ela — e o robô não fala por cima
+      await q(`update atendimento_chamado set responsavel_id = $2, pego_em = now(), aguardando_desde = now() where id = $1`, [aberto.id, ana]);
+      const ditos = await roboDisse(p.id);
+      sinais.length = 0;
+      expect(await diz(l, p.ext, 'Cadê meu pedido?')).toMatchObject({ casosNovos: 0, casosSomados: 1, roboRespondeu: 0 });
+      expect(await roboDisse(p.id)).toEqual(ditos);
+      const [pego, ...outros] = await casosDoPedido(p.id);
+      expect(outros).toEqual([]);
+      expect(pego).toMatchObject({ id: aberto.id, status: 'aberto', responsavel_id: ana, aguardando_desde: null, mensagem: aberto.mensagem });
+      expect(instante(pego.detalhe.chat.ultimaEm)).toBeGreaterThan(instante(aberto.detalhe.chat.ultimaEm));
+      expect(dosSinais('atendimento.mudou')).toEqual([{ tenantId: l.t, id: aberto.id, motivo: 'cliente_escreveu_no_chat' }]);
+
+      // resolvido: o robô volta à conversa (as duas falas dele desta hora saem da conta: a 3ª da mesma hora é da equipe)
+      await q(`update atendimento_chamado set status = 'resolvido', resolvido_em = now() where id = $1`, [aberto.id]);
+      await q(`update chat_plataforma_msg set criado_em = criado_em - interval '2 hours' where pedido_id = $1 and autor = 'robo'`, [p.id]);
+      expect(await diz(l, p.ext, 'Cadê meu pedido?')).toMatchObject({ casosNovos: 0, casosSomados: 0, roboRespondeu: 1 });
+    });
+
+    it('CH-12 — a rotina de cada minuto: fecha o que não tem mais o que fazer, tira o prazo vencido do que fica e não mexe no caso de quem já pegou', async () => {
+      const l = await lojaNova({ kds: true });
+      const abrir = async (texto: string, minAtras: number) => {
+        const p = await pedidoAceito(l);
+        await diz(l, p.ext, texto);
+        const [c] = await casosDoPedido(p.id);
+        await q(`update atendimento_chamado set criado_em = criado_em - make_interval(mins => $2::int), prazo_em = prazo_em - make_interval(mins => $2::int) where id = $1`, [c.id, minAtras]);
+        return { ...p, caso: c.id as string };
+      };
+      const novo = await abrir(OBSERVACAO, 1); // dentro do prazo: fica como está
+      const avisada = await abrir(OBSERVACAO, 11); // a cozinha avisada e o prazo passou: fecha
+      const vencido = await abrir(ITENS, 11); // a troca de itens sem resposta: fica, sem o prazo
+      const saiu = await abrir(ITENS, 2); // o pedido saiu: fecha
+      await q(`update pedido_externo set status = 'despachado' where id = $1`, [saiu.id]);
+      const velho = await abrir(ITENS, 181); // ninguém fechou e o pedido não andou: fecha
+      const pego = await abrir(OBSERVACAO, 30); // está com uma pessoa: não mexe
+      await q(`update atendimento_chamado set responsavel_id = $2, pego_em = now() where id = $1`, [pego.caso, ana]);
+      const comum = await pedidoAceito(l); // o caso da conversa não é desta rotina
+      await diz(l, comum.ext, 'Veio errado, um absurdo');
+      await q(`update atendimento_chamado set criado_em = now() - interval '5 hours' where pedido_id = $1`, [comum.id]);
+      sinais.length = 0;
+
+      expect(await ponteDaLoja.mudancasPeloApp(l.t)).toBe(4);
+      const agora = Object.fromEntries((await q(`select * from atendimento_chamado where tenant_id = $1`, [l.t])).map((c: any) => [c.id, c]));
+      expect(agora[novo.caso]).toMatchObject({ status: 'aberto', prazo_em: expect.any(String) });
+      expect(agora[avisada.caso]).toMatchObject({ status: 'resolvido', prazo_em: null, detalhe: { fechouSozinho: 'a cozinha foi avisada e o prazo do iFood passou' } });
+      expect(agora[avisada.caso].resolvido_em).not.toBeNull();
+      expect(agora[saiu.caso]).toMatchObject({ status: 'resolvido', detalhe: { fechouSozinho: 'o pedido saiu da loja' } });
+      expect(agora[velho.caso]).toMatchObject({ status: 'resolvido', detalhe: { fechouSozinho: 'passaram 3 horas' } });
+      expect(agora[vencido.caso]).toMatchObject({ status: 'aberto', prazo_em: null });
+      expect(agora[vencido.caso].mensagem).toMatch(/O prazo do iFood para responder era até \d{2}:\d{2}: sem a resposta da loja, o pedido segue como estava\./);
+      expect(await nivelNaFila(vencido.caso)).toBeGreaterThan(1); // deixou de ser "Imediato"
+      expect(agora[pego.caso]).toMatchObject({ status: 'aberto', prazo_em: expect.any(String) });
+      expect((await casosDoPedido(comum.id))[0].status).toBe('aberto');
+      expect(dosSinais('atendimento.mudou').map((d) => [d.id, d.motivo]).sort()).toEqual(
+        [avisada, saiu, velho, vencido].map((x) => [x.caso, 'mudanca_pelo_app']).sort(),
+      );
+      // a volta seguinte não tem nada a fazer: nenhum aviso repetido
+      sinais.length = 0;
+      expect(await ponteDaLoja.mudancasPeloApp(l.t)).toBe(0);
+      expect(sinais).toEqual([]);
+    });
+
+    it('CH-12 — o que o atendente virtual lê: o que o cliente pediu, o que foi feito e quem responde; de 3 horas atrás, nada', async () => {
+      const l = await lojaNova({ kds: true });
+      const p = await pedidoAceito(l);
+      await diz(l, p.ext, OBSERVACAO);
+      await diz(l, p.ext, ITENS);
+      const lido = (await mudancasPedidasNoApp(db, l.t, [p.id])).get(p.id)!;
+      expect(lido).toMatch(/^Às \d{2}:\d{2} o cliente pediu pelo app do iFood a observação: "Tirar picles"\. O recado já está com a cozinha; a loja responde pelo app do iFood até \d{2}:\d{2}\. Às \d{2}:\d{2} o cliente pediu/);
+      expect(lido).toContain('para mudar os itens: "trocar a batata por uma coca"');
+      expect(await mudancasPedidasNoApp(db, T, [p.id])).toEqual(new Map()); // outra empresa não lê
+      await q(`update atendimento_chamado set criado_em = now() - interval '4 hours' where tenant_id = $1`, [l.t]);
+      expect(await mudancasPedidasNoApp(db, l.t, [p.id])).toEqual(new Map());
     });
   });
 });

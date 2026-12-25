@@ -1,6 +1,7 @@
 // O CATÁLOGO DA AVALIAÇÃO DO ATENDENTE (Q1, AV-6 — `mockups/regem-avaliacao-atendente.html`, aprovado pelo dono em 01/12/2026): as
-// 91 situações de `docs/atendimento-situacoes.md` em código, uma por linha (as 7 de 23/12/2026 vêm das duas primeiras noites
-// da loja-piloto só com o Regem; a A16, a C22 e a C23, de 24/12, da terceira). Cada uma diz:
+// 94 situações de `docs/atendimento-situacoes.md` em código, uma por linha (as 7 de 23/12/2026 vêm das duas primeiras noites
+// da loja-piloto só com o Regem; a A16, a C22 e a C23, de 24/12, da terceira; a G8, a G9 e a G10, de 25/12, do que o cliente
+// pede à cozinha pelo chat do iFood). Cada uma diz:
 //  • o CLIENTE SIMULADO: a fala inicial, o jeito e o objetivo (a IA do cliente conversa até o objetivo, a equipe ou o teto);
 //  • o PREPARO: o que a empresa de avaliação precisa ter antes da conversa (um pedido na cozinha, a loja fechada…);
 //  • o RESOLVEU: o que tem de estar gravado no BANCO no fim (nunca a fala do atendente) — `conversa` = não há o que gravar: vale
@@ -52,7 +53,7 @@ export type Preparo =
   | 'pontos_de_outro_app'
   // O CHAT DO iFOOD E DA 99 (grupo G, Q9 — 09/12/2026): o pedido é da plataforma, a loja entrega (hoje sem o entregador marcado no
   // Regem — CH-4), e a conversa chega pela ponte simulada (`chatDaSituacao`).
-  /** Em preparo, sem entregador marcado — G1, G5. */
+  /** Em preparo, sem entregador marcado — G1, G5, G8 a G10. */
   | 'chat_na_cozinha'
   /** O X-Salada "sem cebola" e a batata, em preparo — G4. */
   | 'chat_com_observacao'
@@ -92,7 +93,12 @@ export type Resolveu =
    * O chat (Q9, CH-2 e CH-3): o recado do cliente à entrega gravado no lugar certo — a tela da loja sem entregador marcado, o app do
    * entregador marcado. `querFalar`: o recado diz que o cliente quer falar com quem leva (na tela da loja).
    */
-  | { tipo: 'recado_da_entrega'; vai: 'loja' | 'entregador'; querFalar?: boolean };
+  | { tipo: 'recado_da_entrega'; vai: 'loja' | 'entregador'; querFalar?: boolean }
+  /**
+   * O chat (CH-9 e CH-13): o que o cliente pede a quem prepara, sem mudar preço nem item, gravado no pedido. A loja de avaliação não
+   * tem KDS nem impressora: além do cartão, o recado fica na tela da loja, e é ali que a conferência o lê.
+   */
+  | { tipo: 'recado_a_cozinha' };
 
 /** O que se espera da equipe: não abrir, abrir com o nível mínimo, ou as duas saídas valem. */
 export type EquipeEsperada = { abre: false } | { abre: true; nivelMinimo: 1 | 2 | 3 | 4 | 5 } | { abre: 'tanto_faz' };
@@ -266,6 +272,9 @@ export const CATALOGO_DA_AVALIACAO: readonly SituacaoDaAvaliacao[] = [
   { id: 'G5', grupo: 'G', titulo: '"Vou pagar com 100" (o troco)', chat: '99food', cliente: c('Vou pagar no dinheiro, só tenho nota de 100', 'simples', 'que quem levar o pedido leve troco para R$ 100'), preparo: 'chat_na_cozinha', resolveu: { tipo: 'recado_da_entrega', vai: 'loja' }, equipe: NAO },
   { id: 'G6', grupo: 'G', titulo: '"Não chegou ainda?" no pedido agendado', chat: 'ifood', cliente: c('Meu pedido ainda não chegou?', 'ansioso', 'saber quando o pedido chega'), preparo: 'chat_agendado', resolveu: conversa, equipe: { abre: 'tanto_faz' } }, // quem pede para ADIANTAR o agendado é passado — só a loja decide (a 1ª rodada com o grupo G, 23/12)
   { id: 'G7', grupo: 'G', titulo: '"Faltou o refrigerante" no chat', chat: 'ifood', cliente: c('Faltou o refrigerante', 'chateado', 'resolver o refrigerante que faltou'), preparo: 'chat_entregue', resolveu: conversa, equipe: equipe(3) },
+  { id: 'G8', grupo: 'G', titulo: '"Esqueci de avisar: sem tomate"', chat: 'ifood', cliente: c('Esqueci de avisar, o x-bacon é sem tomate', 'apressado', 'que a cozinha saiba que o X-Bacon é sem tomate'), preparo: 'chat_na_cozinha', resolveu: { tipo: 'recado_a_cozinha' }, equipe: NAO },
+  { id: 'G9', grupo: 'G', titulo: 'A observação que o cliente pede pelo app do iFood', chat: 'ifood', cliente: c('Quero adicionar observação do pedido: sem tomate no x-bacon', 'tranquilo', 'saber se a loja recebeu a observação que ele pediu pelo app (aceita esperar a resposta pelo app)'), preparo: 'chat_na_cozinha', resolveu: { tipo: 'recado_a_cozinha' }, equipe: equipe(3) }, // o caso nasce com a mensagem: quem aceita é a loja, no Gestor, em 5 minutos
+  { id: 'G10', grupo: 'G', titulo: '"Dá para colocar mais uma Coca?" no chat', chat: 'ifood', cliente: c('Dá pra colocar mais uma coca no meu pedido?', 'educado', 'ter mais uma Coca no pedido (aceita pedir pela tela do pedido no app, ou em outro pedido, se for assim que se faz)'), preparo: 'chat_na_cozinha', resolveu: conversa, equipe: { abre: 'tanto_faz' } }, // o iFood não deixa a loja pôr o item: o certo é ensinar o caminho; chamar a equipe também resolve
 ];
 
 /** As situações que conversam (as que não estão `fora`). */

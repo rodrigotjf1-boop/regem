@@ -19,6 +19,7 @@ import { WhatsappCloudService } from '../../whatsapp/whatsapp-cloud.service';
 import { RoboRespostaService } from '../../whatsapp/robo-resposta.service';
 import { PonteChatService } from '../../ponte-chat/ponte-chat.service';
 import { conversaDaChave, responderNoChatDaPlataforma } from '../../ponte-chat/atendente-no-chat';
+import { recadoDaCozinhaNoChat } from '../../ponte-chat/recado-da-cozinha';
 import { linkDoCardapioDaLoja } from '../../whatsapp/links-do-robo';
 import { CashbackService } from '../../cashback/cashback.service';
 import { DeliveryService } from '../../delivery/delivery.service';
@@ -614,8 +615,8 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
   const PARTE_2 = 'Qualquer coisa, é só me chamar por aqui.';
   /**
    * O atendente de mentira no chat: o recado à entrega (G1 na tela da loja; G3 com o "quer falar") gravado como a ferramenta grava;
-   * o "faltou" (G7) vira caso do PEDIDO (sem telefone, como no chat); e a resposta sai pela fila do chat de verdade (G4 longa: em
-   * duas mensagens, que têm de ser lidas na ordem).
+   * o "faltou" (G7) vira caso do PEDIDO (sem telefone, como no chat); o "sem tomate" (G8) passa pela ferramenta de verdade; e a
+   * resposta sai pela fila do chat de verdade (G4 longa: em duas mensagens, que têm de ser lidas na ordem).
    */
   async function responderNoChatDeMentira(msg: any) {
     noChat.push(msg);
@@ -631,7 +632,10 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     else if (/faltou/i.test(fala)) {
       await q(`insert into atendimento_chamado (tenant_id, tipo, pedido_id, nivel, canal) values ($1, 'humano', $2, 3, $3)`, [T, c!.pedidoId, c!.canal]);
       texto = 'Sinto muito! Já chamei a equipe para resolver o refrigerante.';
-    }
+    } else if (/^esqueci de avisar/i.test(fala)) {
+      const r = await recadoDaCozinhaNoChat(db, undefined, (o) => delivery.recadoNaCozinha(o), SENHA, msg.instancia, { recado: 'Sem tomate', item: 'x-bacon', pedido: '' });
+      texto = r.ok ? `Avisei a loja (${r.foiPara}).` : r.motivo;
+    } else if (/^quero adicionar/i.test(fala)) texto = 'A loja recebeu a sua observação, e a resposta chega pelo app.';
     await responderNoChatDaPlataforma(db, undefined, [msg.instancia, msg.de], texto, { warn: () => undefined, log: () => undefined } as any);
     return { falha: null } as any;
   }
@@ -759,7 +763,7 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
   });
 
   // Q9 (09/12/2026, F2a — "a conversa inteira conferida na avaliação antes de ir ao ar"): o chat do iFood e da 99 na avaliação.
-  it('o chat do iFood e da 99 (grupo G): a fala pela ponte com o pedido da plataforma, a resposta pela fila do chat na ordem, o recado e o caso do pedido', async () => {
+  it('o chat do iFood e da 99 (grupo G): a fala pela ponte com o pedido da plataforma, a resposta pela fila do chat na ordem, os recados e os casos do pedido', async () => {
     // A empresa de avaliação tem o chat ligado no modo do atendente e UMA ponte simulada, que ninguém usa (sem segredo de pareamento).
     await garantirEmpresaDeAvaliacao(db);
     await garantirEmpresaDeAvaliacao(db);
@@ -777,7 +781,7 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     const s = servico({}, {});
     const id = await novaRodada();
     const sit = (x: string) => CATALOGO_DA_AVALIACAO.find((c) => c.id === x)!;
-    await s.executar(id, ['G1', 'G3', 'G4', 'G7'].map(sit));
+    await s.executar(id, ['G1', 'G3', 'G4', 'G7', 'G8', 'G9'].map(sit));
     const d: any = await s.detalhe(id);
     const caso = (x: string) => d.casos.find((c: any) => c.id === x);
     // G1 (iFood, na cozinha, sem entregador): o recado na tela da loja; a conversa é a fala e o que ficou na fila do chat.
@@ -795,6 +799,24 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     // G7 (entregue, "faltou o refrigerante"): o caso do PEDIDO (sem telefone) encerra a conversa pela equipe, com o nível dele.
     expect(caso('G7')).toMatchObject({ equipe: true, abriu: 1, nivel: 3, terminou: true });
     expect(caso('G7').conversa.at(-1)).toEqual({ de: 'atendente', texto: FIM_PELA_EQUIPE });
+    // G8 (CH-9): o recado a quem prepara, pela ferramenta — sem caso. A loja de avaliação não tem KDS nem impressora: a cozinha não
+    // teria como ver, então a resposta diz "loja", e a conferência acha o recado na tela.
+    expect(caso('G8')).toMatchObject({ resolveu: true, resolveuMotivo: 'o recado à cozinha ficou no pedido', equipe: true, abriu: 0, terminou: true });
+    expect(caso('G8').conversa[1].texto).toBe('Avisei a loja (loja).');
+    // G9 (CH-12 e CH-13): o pedido oficial do iFood — o caso e o recado nascem com a mensagem, e o atendente segue a conversa.
+    expect(caso('G9')).toMatchObject({ resolveu: true, resolveuMotivo: 'o recado à cozinha ficou no pedido', equipe: true, abriu: 1, nivel: 3, terminou: true });
+    expect(caso('G9').conversa.at(-1)).toMatchObject({ texto: 'A loja recebeu a sua observação, e a resposta chega pelo app.' });
+    expect(noChat.find((m) => /^Quero adicionar/.test(m.texto))?.pedido?.mudancaPedidaNoApp).toContain('pediu pelo app do iFood a observação: "sem tomate no x-bacon"');
+    // Os dois recados, na tela e no cartão do X-Bacon de cada pedido (nunca no da Coca, que não passa pela cozinha).
+    expect(await q(`select texto from entrega_recado where tenant_id = $1 and texto like 'PARA A COZINHA%' order by texto`, [T])).toEqual([
+      { texto: 'PARA A COZINHA (o cliente pediu pelo app do iFood): sem tomate no x-bacon' },
+      { texto: 'PARA A COZINHA: x-bacon: Sem tomate' },
+    ]);
+    const notas = await q(`select descricao, observacao from producao_pedido_item where tenant_id = $1 and observacao like '%CLIENTE PEDIU%' order by observacao`, [T]);
+    expect(notas.map((n: any) => [n.descricao, String(n.observacao).replace(/\d{2}:\d{2}/, 'HH:MM')]).sort()).toEqual([
+      ['X-Bacon', 'CLIENTE PEDIU HH:MM (pedido todo): sem tomate no x-bacon'],
+      ['X-Bacon', 'CLIENTE PEDIU HH:MM: Sem tomate'],
+    ]);
 
     // Cada fala entrou pela ponte ligada ao pedido da plataforma da situação; o atendente recebeu o pedido (o "sem cebola" do G4).
     const entradas = await q(
@@ -802,9 +824,9 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
         where m.tenant_id = $1 and m.direcao = 'entrada' order by m.canal, m.texto`,
       [T],
     );
-    expect(entradas.map((e: any) => e.canal)).toEqual(['99food', 'ifood', 'ifood', 'ifood']);
+    expect(entradas.map((e: any) => e.canal)).toEqual(['99food', 'ifood', 'ifood', 'ifood', 'ifood', 'ifood']);
     expect(entradas.every((e: any) => e.canal === e.doPedido)).toBe(true);
-    expect(noChat).toHaveLength(4);
+    expect(noChat).toHaveLength(6);
     expect(JSON.stringify(noChat.find((m) => /cebola/.test(m.texto))?.pedido)).toContain('sem cebola');
     // Nada saiu para a plataforma: a fila ficou pendente (a ponte da avaliação não pega). As partes da resposta longa têm carimbos
     // diferentes e crescentes — a ponte manda pela ordem do `criado_em` (ERR-379: antes, as duas empatavam no `now()`).
@@ -820,8 +842,11 @@ descrever('a rodada da avaliação do atendente (Postgres)', () => {
     expect(
       Number((await q(`select count(distinct criado_em)::int as n from chat_plataforma_msg where tenant_id = $1 and direcao = 'saida' and texto = any($2::text[])`, [T, partes.map((p: any) => p.texto)]))[0].n),
     ).toBe(2);
-    // O caso do G7 saiu da fila depois da conferência (D6 — pelo pedido).
-    expect(await q(`select status from atendimento_chamado where tenant_id = $1 and pedido_id is not null`, [T])).toEqual([{ status: 'resolvido' }]);
+    // Os casos do G7 e do G9 saíram da fila depois da conferência (D6 — pelo pedido).
+    expect(await q(`select tipo, status from atendimento_chamado where tenant_id = $1 and pedido_id is not null order by tipo`, [T])).toEqual([
+      { tipo: 'humano', status: 'resolvido' },
+      { tipo: 'mudanca', status: 'resolvido' },
+    ]);
     // A limpeza tira a fila do chat e os recados; a ponte e o ajuste ficam.
     expect((await limparEmpresaDeAvaliacao(db)).ficaram).toEqual([]);
     expect([await conta('chat_plataforma_msg'), await conta('entrega_recado'), await conta('chat_ponte')]).toEqual([0, 0, 1]);
