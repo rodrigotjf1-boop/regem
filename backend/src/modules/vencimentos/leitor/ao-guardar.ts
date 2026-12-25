@@ -61,7 +61,7 @@ export function numeroEOrgao(tipo: string, campos: readonly CampoLido[]): { nume
 
 const COM_ARTIGO = /^(?:loja|filial|unidade|matriz)\b/i;
 /** "da Loja Centro", "de Bar do Zé": o nome da loja depois de "no histórico". */
-const daLoja = (nome: string): string => `${COM_ARTIGO.test(nome) ? 'da' : 'de'} ${nome}`;
+export const daLoja = (nome: string): string => `${COM_ARTIGO.test(nome) ? 'da' : 'de'} ${nome}`;
 /** "na Loja Centro", "em Bar do Zé". */
 export const naLoja = (nome: string): string => `${COM_ARTIGO.test(nome) ? 'na' : 'em'} ${nome}`;
 

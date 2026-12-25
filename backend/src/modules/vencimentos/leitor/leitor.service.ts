@@ -31,6 +31,8 @@ import {
   type PapelLidoNaTela,
 } from '../vencimentos.service';
 import { oQueVale, semAPaginaDoAditivo, soDoAditivo, type OQueVale, type PapelDoConjunto } from './aditivo';
+import { contaDoMesQueJaTem, type ContaDoMes } from './conta-do-mes';
+import { LINHA_DO_SUSPEITO, linhasDaGaveta, oQueCadaUmPede, quemConferiu, type Conferida, type LinhaDaGaveta } from './conferidas';
 import { ajustesDoLeitor, gravarAjustes, lerMudancaDosAjustes } from './ajustes-do-leitor';
 import { aoGuardar, contaAConferir, naLoja, numeroEOrgao, type ContaAConferir } from './ao-guardar';
 import { CaixaDoPresidenteService, type PapelMandado } from './caixa.service';
@@ -58,9 +60,10 @@ import {
 } from './leitor.regras';
 import { situacaoComLeitura } from './leitor.sql';
 import { oQueALojaTem } from './o-que-a-loja-tem';
-import { CAMPO_DA_LINHA, paraConferir, type ParaConferir } from './para-conferir';
+import { paraConferir, type ParaConferir } from './para-conferir';
 import { fotosEmPdf } from './pdf-minimo';
 import { selar } from './selo';
+import { textoParaMandar, type TextoParaMandar } from './texto-para-mandar';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -80,10 +83,10 @@ import { selar } from './selo';
 const CAMPOS_DE_LER = ['unidadeId', 'tipo', 'paginas', 'confirmo', 'aditivoDe'];
 const CAMPOS_DE_RELER = ['paginas', 'confirmo'];
 const CAMPOS_DA_CONTA = ['unidadeId', 'tipo', 'papelId', 'ficha', 'folgaDias', 'venceEm', 'sha256', 'aditivoDe'];
-const CAMPOS_DE_GUARDAR = [...CAMPOS_DO_PAPEL, 'ficha', 'mandadoId', 'renovaDe', 'aditivoDe', 'suspeito'];
+const CAMPOS_DE_GUARDAR = [...CAMPOS_DO_PAPEL, 'ficha', 'mandadoId', 'renovaDe', 'aditivoDe', 'suspeito', 'trocarConta'];
 /** Na renovação, o resto vem do papel anterior. */
-const CAMPOS_DE_RENOVAR = ['unidadeId', 'tipo', 'numero', 'orgao', 'venceEm', 'folgaDias', 'ficha', 'mandadoId', 'renovaDe'];
-const CAMPOS_DA_FICHA = ['sha256', 'versaoLida', 'ficha', 'folgaDias', 'venceEm', 'suspeito'];
+const CAMPOS_DE_RENOVAR = ['unidadeId', 'tipo', 'numero', 'orgao', 'venceEm', 'folgaDias', 'ficha', 'mandadoId', 'renovaDe', 'trocarConta'];
+const CAMPOS_DA_FICHA = ['sha256', 'versaoLida', 'ficha', 'folgaDias', 'venceEm', 'suspeito', 'trocarConta'];
 
 const NAO_PAGUE = 'Não pague por este papel ainda';
 const PIX_DE_PESSOA = 'pede um Pix para uma pessoa. Órgão público cobra por guia.';
@@ -106,6 +109,10 @@ export interface LeituraNaTela {
   conferir: ParaConferir[];
   aoGuardar: string[];
   contaAConferir: ContaAConferir | null;
+  /** O mês desta conta já está no histórico, por outro papel: a tela pergunta antes de trocar. */
+  contaDoMes: ContaDoMes | null;
+  /** O texto para copiar e mandar ao advogado, ao corretor… */
+  mandar: TextoParaMandar | null;
 }
 
 export type LeituraDaTela =
@@ -143,6 +150,7 @@ export type PapelLidoDoConjunto = FichaGuardada & {
   folgaDias: number;
   pedePor: string[];
   temFicha: boolean;
+  conferidas: Conferida[];
   paginas: number | null;
   sha256: string | null;
   versaoLida: string;
@@ -171,6 +179,8 @@ interface ComoMontar {
   selosVelhos?: ReadonlyMap<string, string>;
   /** O contrato que este papel completa. */
   contrato?: ContratoDoAditivo | null;
+  /** O papel já guardado de quem é esta ficha: a conta dele no histórico não é "outra". */
+  papelId?: string | null;
 }
 interface ComoLer {
   tipo: string | null;
@@ -179,7 +189,7 @@ interface ComoLer {
   ajustes: AjustesDoLeitor;
   abreReservado: boolean;
   /** O papel guardado que se lê agora. */
-  papel?: { folgaDita: number | null; venceEm: string | null };
+  papel?: { id: string; folgaDita: number | null; venceEm: string | null };
   /** O contrato que o papel lido completa. */
   contrato?: ContratoDoAditivo | null;
 }
@@ -187,15 +197,6 @@ interface ComoLer {
 const limpo = (v: string | null, max: number): string | null => (v ? semDadoDePessoa(v).slice(0, max).trim() || null : null);
 const veio = (v: unknown): boolean => v !== undefined && v !== null && v !== '';
 const porDia = (a: DataDoPapel, b: DataDoPapel): number => (a.dia < b.dia ? -1 : a.dia > b.dia ? 1 : 0);
-
-/** O que põe o papel em "Para conferir", pela chave do campo: uma linha para o advogado, um item que falta no comprovante, uma pergunta sem resposta ou a data. */
-function oQuePede(l: LeituraNaTela, aditivo: boolean): string[] {
-  const chaves = l.conferir.filter((c) => c.advogado || c.chave === 'comprovante').map((c) => CAMPO_DA_LINHA[c.chave] ?? c.chave);
-  chaves.push(...(l.ficha?.perguntas ?? []).map((p) => p.chave));
-  // O aditivo sem data não pede uma: valem as do contrato.
-  if (!aditivo && !l.datas.some((d) => d.decide)) chaves.push('data');
-  return [...new Set(chaves)];
-}
 
 function fraseDoPreco(total: number, aLer: number, ateQuantas: number): string {
   const tem = total === 1 ? 'Este papel tem uma página.' : `Este PDF tem ${total} páginas.`;
@@ -307,13 +308,25 @@ export class LeitorService {
   }
 
   /** "Para conferir" do papel `i` do conjunto (0 = o contrato, com o que os aditivos mudaram). O suspeito tem uma linha só: ele não tem ficha. */
-  async oQueConferir(user: AuthUser, loja: Loja, tipo: string, conjunto: readonly PapelLidoDoConjunto[], i: number, ajustes: AjustesDoLeitor, regraDaCidade: string | null): Promise<ParaConferir[]> {
+  private async oQueConferir(user: AuthUser, loja: Loja, tipo: string, conjunto: readonly PapelLidoDoConjunto[], i: number, ajustes: AjustesDoLeitor): Promise<ParaConferir[]> {
     const este = conjunto[i];
-    if (este.suspeito)
-      return [{ chave: 'suspeito', titulo: NAO_PAGUE, texto: 'Foi guardado como suspeito, sem data e sem conta. Confirme no órgão, pelo telefone do site oficial.', advogado: false }];
+    if (este.suspeito) return [LINHA_DO_SUSPEITO];
     if (i) return this.conferirOAditivo(user, loja, tipo, conjunto.slice(0, i), este, este.datas, ajustes);
     const vale = oQueVale(tipo, conjunto);
-    return this.conferirAgora(user, loja, tipo, { ...este, campos: semAPaginaDoAditivo(vale), perguntas: vale.perguntas }, vale.datas, ajustes, regraDaCidade, [...vale.de.keys()]);
+    return this.conferirAgora(user, loja, tipo, { ...este, campos: semAPaginaDoAditivo(vale), perguntas: vale.perguntas }, vale.datas, ajustes, [...vale.de.keys()]);
+  }
+
+  /**
+   * As linhas de "Para conferir" na gaveta do papel `i`, cada uma com quem já a conferiu: as da regra fixa, as perguntas sem
+   * resposta e a data que falta. É daqui que saem a gaveta, o "Já conferi" e a consulta do Mister.
+   */
+  async linhasDaGavetaDe(user: AuthUser, loja: Loja, tipo: string, conjunto: readonly PapelLidoDoConjunto[], i: number, ajustes: AjustesDoLeitor): Promise<Array<{ linha: LinhaDaGaveta; quem: Conferida | null }>> {
+    const este = conjunto[i];
+    const vale = i ? null : oQueVale(tipo, conjunto);
+    return linhasDaGaveta(await this.oQueConferir(user, loja, tipo, conjunto, i, ajustes), este.suspeito ? [] : (vale?.perguntas ?? este.perguntas), !!vale && !este.suspeito && !vale.venceEm).map((linha) => ({
+      linha,
+      quem: quemConferiu(linha, conjunto, i),
+    }));
   }
 
   /** No aditivo, olha-se o contrato já com o que ele muda, e só aparece o que sai dos campos dele. */
@@ -321,11 +334,11 @@ export class LeitorService {
     const este: PapelDoConjunto = { id: '', nome: '', venceEm: datas.find((d) => d.decide)?.dia ?? null, folgaDias: 0, campos: f.campos, perguntas: f.perguntas, pedePor: [], datas };
     const vale = oQueVale(tipo, [...antes, este]);
     const dele = f.campos.map((c) => c.chave);
-    return soDoAditivo(await this.conferirAgora(user, loja, tipo, { ...f, campos: vale.campos }, vale.datas, ajustes, null, dele), dele);
+    return soDoAditivo(await this.conferirAgora(user, loja, tipo, { ...f, campos: vale.campos }, vale.datas, ajustes, dele), dele);
   }
 
   /** As linhas de "Para conferir" com o dia e o cadastro de agora: não ficam guardadas, saem a cada abertura. */
-  private async conferirAgora(user: AuthUser, loja: Loja, tipo: string, f: FichaCrua, datas: readonly DataDoPapel[], ajustes: AjustesDoLeitor, regraDaCidade: string | null, doAditivo: readonly string[] = []): Promise<ParaConferir[]> {
+  private async conferirAgora(user: AuthUser, loja: Loja, tipo: string, f: FichaCrua, datas: readonly DataDoPapel[], ajustes: AjustesDoLeitor, doAditivo: readonly string[] = []): Promise<ParaConferir[]> {
     const tem = await oQueALojaTem(this.db, {
       tenantId: user.tenantId,
       unidadeId: loja.id,
@@ -343,7 +356,7 @@ export class LeitorService {
       doAditivo,
       datas,
       hoje: loja.hoje,
-      loja: { ...tem, regraDaCidade, mandaFazer: f.mandaFazer, soEstasPaginas: f.paginasLidas },
+      loja: { ...tem, mandaFazer: f.mandaFazer, soEstasPaginas: f.paginasLidas },
     });
   }
 
@@ -369,6 +382,7 @@ export class LeitorService {
     }
     const decide = datas.find((d) => d.decide);
     const { sha256 } = c;
+    const conferir = c.contrato ? await this.conferirOAditivo(user, loja, tipo, c.contrato.conjunto, f, datas, c.ajustes) : await this.conferirAgora(user, loja, tipo, f, datas, c.ajustes);
     return {
       familia,
       ficha: familia
@@ -383,11 +397,11 @@ export class LeitorService {
       datas,
       ultimoDiaSeguro: decide?.diaSeguro ?? null,
       folgaDias: decide?.folgaDias ?? c.folgaDita ?? folgaSugerida,
-      conferir: c.contrato
-        ? await this.conferirOAditivo(user, loja, tipo, c.contrato.conjunto, f, datas, c.ajustes)
-        : await this.conferirAgora(user, loja, tipo, f, datas, c.ajustes, regra?.prazo ?? null),
+      conferir,
       aoGuardar: aoGuardar({ tipo, campos: f.campos, datas, hoje: loja.hoje, loja: loja.nome, aditivoDe: c.contrato?.nome ?? null, ajustes: c.ajustes }),
       contaAConferir: contaAConferir({ tipo, campos: f.campos, hoje: loja.hoje }),
+      contaDoMes: await contaDoMesQueJaTem(this.db, { tenantId: user.tenantId, unidadeId: loja.id, consumo: consumoDaConta(tipo, f.campos), papelId: c.papelId ?? null, quemVe: sqlQuemVe(user) }),
+      mandar: c.contrato ? null : textoParaMandar({ tipo, loja: loja.nome, campos: f.campos, datas, conferir }),
     };
   }
 
@@ -418,6 +432,7 @@ export class LeitorService {
         dataDita,
         dataDoPapel: p.venceEm,
         contrato: await this.contratoDe(user, p),
+        papelId: p.id,
       });
     }
     const loja = await this.vencimentos.lojaDaEscrita(user, unidade, idOpcional(d.unidadeId, 'Loja'));
@@ -555,6 +570,7 @@ export class LeitorService {
         dataDita: !familia && classe.venceEm ? { dia: classe.venceEm, conta: 'Escrito no papel' } : null,
         dataDoPapel: c.papel?.venceEm ?? null,
         contrato: c.contrato ?? null,
+        papelId: c.papel?.id ?? null,
       },
     );
     const daFicha = numeroEOrgao(tipo, campos);
@@ -643,11 +659,17 @@ export class LeitorService {
 
   // ───────────────────────────── o papel que já estava aqui ─────────────────────────────
 
-  /** O papel guardado, em uso e com campos próprios, que esta pessoa vê. */
-  private async papelQueSeLe(user: AuthUser, unidade: string | null, id: string, tx?: any, lojas?: Loja[]): Promise<any> {
+  /** O papel guardado e em uso que esta pessoa vê. Com `tx`, travado. */
+  async papelEmUso(user: AuthUser, unidade: string | null, id: string, tx?: any, lojas?: Loja[]): Promise<any> {
     const p = await this.vencimentos.papelVisivel(user, unidade, id, tx, !!tx, lojas);
     if (p.substituidoEm) throw new ConflictException({ message: 'Este papel já foi renovado: abra o papel novo.', code: 'VENCIMENTO_RENOVADO' });
-    if (p.situacao !== 'guardado') throw new ConflictException({ message: 'Guarde o papel antes de ler.', code: 'VENCIMENTO_NAO_GUARDADO' });
+    if (p.situacao !== 'guardado') throw new ConflictException({ message: 'Guarde o papel antes.', code: 'VENCIMENTO_NAO_GUARDADO' });
+    return p;
+  }
+
+  /** O papel em uso que tem campos próprios. */
+  private async papelQueSeLe(user: AuthUser, unidade: string | null, id: string, tx?: any, lojas?: Loja[]): Promise<any> {
+    const p = await this.papelEmUso(user, unidade, id, tx, lojas);
     if (!familiaDoTipo(p.tipo)) throw erro('Este papel não tem campos próprios para ler.', 'LEITOR_SEM_FICHA');
     return p;
   }
@@ -678,15 +700,16 @@ export class LeitorService {
   }
 
   /** O papel e os que andam com ele: o contrato primeiro, depois os aditivos, do mais antigo para o mais novo. Vazio = não existe para esta pessoa. */
-  async conjunto(user: AuthUser, papelId: string): Promise<PapelLidoDoConjunto[]> {
+  async conjunto(user: AuthUser, papelId: string, tx?: any): Promise<PapelLidoDoConjunto[]> {
     const [contrato, ...aditivos] = linhas(
-      await this.db.execute(sql`
+      await (tx ?? this.db).execute(sql`
         with raiz as (
           select coalesce(c.id, p.id) as id from vencimento_papel p left join vencimento_ficha f on f.papel_id = p.id
             left join vencimento_papel c on c.id = f.aditivo_de and c.tenant_id = p.tenant_id and c.apagado_em is null
            where p.id = ${papelId}::uuid and p.tenant_id = ${user.tenantId}::uuid)
         select p.id::text as id, p.nome, p.vence_em::text as "venceEm", p.folga_dias as "folgaDias", p.arquivo_sha256 as sha256,
-               f.papel_id is not null as "temFicha", f.paginas, coalesce(f.pede_por, '{}') as "pedePor", ${VERSAO_LIDA} as "versaoLida", ${COLUNAS_DA_FICHA}
+               f.papel_id is not null as "temFicha", f.paginas, coalesce(f.pede_por, '{}') as "pedePor", coalesce(f.conferidas, '[]'::jsonb) as conferidas,
+               ${VERSAO_LIDA} as "versaoLida", ${COLUNAS_DA_FICHA}
           from (select id from raiz union all select fa.papel_id from vencimento_ficha fa join raiz on fa.aditivo_de = raiz.id) c
           join vencimento_papel p on p.id = c.id left join vencimento_ficha f on f.papel_id = p.id
          where p.tenant_id = ${user.tenantId}::uuid and p.apagado_em is null ${sqlQuemVe(user)}
@@ -701,6 +724,7 @@ export class LeitorService {
         folgaDias: Number(l.folgaDias) || 0,
         pedePor: l.pedePor ?? [],
         temFicha: !!l.temFicha,
+        conferidas: Array.isArray(l.conferidas) ? l.conferidas : [],
         paginas: l.paginas ?? null,
         sha256: l.sha256 ?? null,
         versaoLida: String(l.versaoLida),
@@ -717,6 +741,20 @@ export class LeitorService {
         update vencimento_papel set andamento_desde = null, andamento_por = null, andamento_por_nome = null, atualizado_em = clock_timestamp()
          where id = ${contratoId}::uuid and tenant_id = ${user.tenantId}::uuid and andamento_desde is not null`);
     await this.vencimentos.anotar(tx, user, contratoId, 'ganhou_aditivo', { aditivo: a.nome });
+  }
+
+  /**
+   * O que cada papel do conjunto ainda pede, depois de uma ficha nova ou de um "Já conferi": é o que a lista lê. Roda na
+   * transação de quem gravou, com o contrato travado — é ele que segura a vez dos aditivos.
+   */
+  async acertarOQuePede(tx: any, user: AuthUser, tipo: string, hoje: string, antes: readonly PapelLidoDoConjunto[], agora: readonly PapelLidoDoConjunto[] = antes): Promise<void> {
+    for (const [id, novo] of oQueCadaUmPede(tipo, agora, hoje)) {
+      const era = antes.find((x) => x.id === id)!;
+      if (JSON.stringify([era.pedePor, era.conferidas]) === JSON.stringify([novo.pedePor, novo.conferidas])) continue;
+      await tx.execute(sql`
+        update vencimento_ficha set pede_por = ${`{${novo.pedePor.join(',')}}`}::text[], conferidas = ${JSON.stringify(novo.conferidas)}::jsonb
+         where papel_id = ${id}::uuid and tenant_id = ${user.tenantId}::uuid`);
+    }
   }
 
   private async versaoDe(exec: any, user: AuthUser, papelId: string): Promise<VersaoDoPapel> {
@@ -754,7 +792,7 @@ export class LeitorService {
       ajustes,
       // Quem chegou aqui já abre este papel: o tipo é o que está guardado.
       abreReservado: true,
-      papel: { folgaDita: await this.folgaDaLoja(user, p), venceEm: p.venceEm },
+      papel: { id: p.id, folgaDita: await this.folgaDaLoja(user, p), venceEm: p.venceEm },
       contrato: await this.contratoDe(user, p),
     });
     return { ...lida, papelId: p.id as string, versaoLida: String(a.versaoLida) };
@@ -769,6 +807,7 @@ export class LeitorService {
     const d = soOsCampos(dtoCru, CAMPOS_DA_FICHA);
     const suspeito = veio(d.suspeito) ? exigirBooleano(d.suspeito, 'suspeito') : false;
     if (suspeito && (veio(d.ficha) || veio(d.venceEm))) throw this.suspeitoSemMais();
+    const trocarConta = veio(d.trocarConta) ? exigirBooleano(d.trocarConta, 'trocarConta') : null;
     const lojas = await this.vencimentos.lojasDe(user, unidade);
     const p = await this.papelQueSeLe(user, unidade, id, undefined, lojas);
     const conferirVersao = (v: VersaoDoPapel): void => {
@@ -788,6 +827,7 @@ export class LeitorService {
           dataDita: dia ? { dia, conta: 'Data escolhida por uma pessoa' } : null,
           dataDoPapel: p.venceEm,
           contrato,
+          papelId: p.id,
         })
       : null;
     const decide = leitura?.datas.find((x) => x.decide) ?? null;
@@ -798,6 +838,7 @@ export class LeitorService {
     await repetirNoImpasse(
       () =>
         this.db.transaction(async (tx: any) => {
+          if (contrato) await this.papelQueSeLe(user, unidade, contrato.id, tx, lojas);
           await this.papelQueSeLe(user, unidade, p.id, tx, lojas);
           conferirVersao(await this.versaoDe(tx, user, p.id));
           // O papel primeiro: o gatilho dele acerta a data que decide, e a ficha nova vem por cima (mig 617).
@@ -805,7 +846,7 @@ export class LeitorService {
             update vencimento_papel set vence_em = ${decide?.dia ?? null}::date, folga_dias = ${folgaDias},
                    numero = coalesce(numero, ${daFicha.numero}::text), orgao = coalesce(orgao, ${daFicha.orgao}::text), atualizado_em = clock_timestamp()
              where id = ${p.id}::uuid and tenant_id = ${user.tenantId}::uuid`);
-          await this.gravar(tx, user, p.loja, p.id, { tipo: p.tipo, ficha, leitura, suspeito, aditivoDe: contrato?.id ?? null, paginas });
+          await this.gravar(tx, user, p.loja, p.id, { tipo: p.tipo, ficha, leitura, suspeito, aditivoDe: contrato?.id ?? null, paginas, trocarConta });
         }),
       { aoRepetir: (n, e: any) => this.log.warn(`a ficha do papel repetiu a gravação (${n}): ${e?.code ?? e?.message}`) },
     );
@@ -836,6 +877,7 @@ export class LeitorService {
     const d = soOsCampos(dtoCru, CAMPOS_DE_GUARDAR);
     const suspeito = veio(d.suspeito) ? exigirBooleano(d.suspeito, 'suspeito') : false;
     if (suspeito && ['ficha', 'venceEm', 'aditivoDe', 'renovaDe'].some((k) => veio(d[k]))) throw this.suspeitoSemMais();
+    const trocarConta = veio(d.trocarConta) ? exigirBooleano(d.trocarConta, 'trocarConta') : null;
     const { loja, arq, mandado } = await this.deOndeVem(user, unidade, d, arquivo);
     const medido = arq ? medirOPapel(arq.bytes, arq.mime) : null;
     if (medido?.saude) throw erro('Papel de saúde não fica no Regem: guarde só a data. Nenhum arquivo foi salvo.', 'VENCIMENTO_SAUDE_SEM_ARQUIVO');
@@ -865,7 +907,7 @@ export class LeitorService {
       aditivoDe: pai?.id ?? null,
       dentro: async (tx, papelId) => {
         if (pai) await this.entrarNoContrato(tx, user, unidade, lojas, pai.id, { nome: nomeDoAditivo!, mudaAData: !!decide });
-        if (ficha || suspeito) await this.gravar(tx, user, loja, papelId, { tipo: tipo!, ficha, leitura, suspeito, aditivoDe: pai?.id ?? null, paginas: medido?.paginas || null });
+        if (ficha || suspeito) await this.gravar(tx, user, loja, papelId, { tipo: tipo!, ficha, leitura, suspeito, aditivoDe: pai?.id ?? null, paginas: medido?.paginas || null, trocarConta });
         if (mandado) {
           await this.vencimentos.anotar(tx, user, papelId, 'veio_da_loja', { quem: mandado.mandadoPor });
           await this.caixa.resolver(tx, user, mandado.id, papelId);
@@ -944,20 +986,20 @@ export class LeitorService {
     user: AuthUser,
     loja: Loja,
     papelId: string,
-    g: { tipo: string; ficha: FichaRecebida | null; leitura: LeituraNaTela | null; suspeito: boolean; aditivoDe: string | null; paginas: number | null },
+    g: { tipo: string; ficha: FichaRecebida | null; leitura: LeituraNaTela | null; suspeito: boolean; aditivoDe: string | null; paginas: number | null; trocarConta: boolean | null },
   ): Promise<void> {
     const { ficha: f, leitura: l } = g;
     const lidas = f?.paginasLidas ? `{${f.paginasLidas.join(',')}}` : null;
-    const pedem = `{${(g.suspeito || !l ? ['suspeito'] : oQuePede(l, !!g.aditivoDe)).join(',')}}`;
+    // `pede_por` e as marcas de "Já conferi" ficam para o fim: dependem do conjunto todo (`acertarOQuePede`).
     await tx.execute(sql`
-      insert into vencimento_ficha (papel_id, tenant_id, familia, versao, campos, perguntas, pede_por, suspeito, manda_fazer, paginas, paginas_lidas,
+      insert into vencimento_ficha (papel_id, tenant_id, familia, versao, campos, perguntas, suspeito, manda_fazer, paginas, paginas_lidas,
                                     origem, aditivo_de, criado_por, criado_por_nome)
       values (${papelId}::uuid, ${user.tenantId}::uuid, ${familiaDoTipo(g.tipo)}, ${VERSAO_DA_FICHA}, ${JSON.stringify(f?.campos ?? [])}::jsonb,
-              ${JSON.stringify(f?.perguntas ?? [])}::jsonb, ${pedem}::text[], ${g.suspeito}, ${f?.mandaFazer ?? false}, ${g.paginas},
+              ${JSON.stringify(f?.perguntas ?? [])}::jsonb, ${g.suspeito}, ${f?.mandaFazer ?? false}, ${g.paginas},
               ${lidas}::integer[], ${f?.origem ?? 'pessoa'}, ${g.aditivoDe}::uuid, ${idDoAutor(user)}::uuid, ${nomeDoAutor(user)})
       on conflict (papel_id) do update
          set familia = excluded.familia, versao = excluded.versao, campos = excluded.campos, perguntas = excluded.perguntas,
-             pede_por = excluded.pede_por, suspeito = excluded.suspeito, manda_fazer = excluded.manda_fazer, paginas = excluded.paginas,
+             suspeito = excluded.suspeito, manda_fazer = excluded.manda_fazer, paginas = excluded.paginas,
              paginas_lidas = excluded.paginas_lidas, origem = excluded.origem,
              aditivo_de = coalesce(excluded.aditivo_de, vencimento_ficha.aditivo_de), atualizado_em = clock_timestamp()`);
     await tx.execute(sql`delete from vencimento_data where papel_id = ${papelId}::uuid and tenant_id = ${user.tenantId}::uuid`);
@@ -967,11 +1009,13 @@ export class LeitorService {
         select ${user.tenantId}::uuid, ${papelId}::uuid, d.chave, d.nome, d.dia, d.conta, d."folgaDias", d.decide
           from jsonb_to_recordset(${JSON.stringify(l.datas)}::jsonb) as d(chave text, nome text, dia date, conta text, "folgaDias" int, decide boolean)`);
     if (consumoDoTipo(g.tipo)) {
-      // Um consumo por loja, tipo e mês (LD-8): a conta guardada por último é a que vale.
+      // Um consumo por loja, tipo e mês (LD-8). O mês que outro papel já ocupa só muda com a resposta de quem guarda.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`vencimento:${loja.id}:consumo`}))`);
-      await tx.execute(sql`delete from vencimento_consumo where papel_id = ${papelId}::uuid and tenant_id = ${user.tenantId}::uuid`);
       const c = f ? consumoDaConta(g.tipo, f.campos) : null;
-      if (c)
+      const contaDoMes = await contaDoMesQueJaTem(tx, { tenantId: user.tenantId, unidadeId: loja.id, consumo: c, papelId, quemVe: sqlQuemVe(user) });
+      if (contaDoMes && g.trocarConta === null) throw new ConflictException({ message: contaDoMes.frase, code: 'LEITOR_CONTA_DO_MES', contaDoMes });
+      await tx.execute(sql`delete from vencimento_consumo where papel_id = ${papelId}::uuid and tenant_id = ${user.tenantId}::uuid`);
+      if (c && !(contaDoMes && !g.trocarConta))
         await tx.execute(sql`
           insert into vencimento_consumo (tenant_id, unidade_id, tipo, mes, dias, leitura_de, leitura_ate, consumo, medida, valor, papel_id)
           values (${user.tenantId}::uuid, ${loja.id}::uuid, ${c.tipo}, ${c.mes}::date, ${c.dias}, ${c.de}::date, ${c.ate}::date, ${c.consumo}, ${c.medida}, ${c.valor}, ${papelId}::uuid)
@@ -982,6 +1026,7 @@ export class LeitorService {
     if (g.suspeito) await this.vencimentos.anotar(tx, user, papelId, 'guardou_suspeito', {});
     else if (f && (f.campos.length || f.perguntas.length))
       await this.vencimentos.anotar(tx, user, papelId, 'leu_o_papel', { origem: f.origem, duasVezes: f.campos.some((c) => c.duasVezes), mudados: f.mudados.map((m) => m.rotulo) });
+    await this.acertarOQuePede(tx, user, g.tipo, loja.hoje, await this.conjunto(user, papelId, tx));
   }
 
   // ───────────────────────────── a caixa do presidente ─────────────────────────────

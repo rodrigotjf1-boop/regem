@@ -221,7 +221,7 @@ create unique index if not exists uq_ponto_afastamento_dia on ponto_afastamento 
 -- A ficha segue o papel, venha a mudança de onde vier (a gaveta de hoje, a conversa do Mister, a retenção):
 --   • o papel apagado, ou com outro arquivo no lugar, perde o que foi lido do arquivo anterior;
 --   • a data mudada à mão muda também a data que decide, para a lista e os avisos não olharem a antiga; a que faltava deixa de
---     faltar, e a que saiu volta a faltar (menos no aditivo, em que valem as do contrato);
+--     faltar, e a que saiu volta a faltar (menos no aditivo, em que valem as do contrato — apagado o contrato, a dele falta);
 --   • o contrato renovado leva os aditivos dele para o histórico, no mesmo instante.
 create or replace function vencimento_papel_leva_a_ficha() returns trigger
 language plpgsql as $$
@@ -236,10 +236,17 @@ begin
     delete from vencimento_ficha where papel_id = new.id;
     delete from vencimento_data where papel_id = new.id;
     delete from vencimento_consumo where papel_id = new.id;
+    if new.apagado_em is not null then
+      update vencimento_ficha f set pede_por = array_append(f.pede_por, 'data')
+        from vencimento_papel a
+       where f.aditivo_de = new.id and a.id = f.papel_id and a.vence_em is null and a.apagado_em is null
+         and not f.suspeito and not ('data' = any (f.pede_por));
+    end if;
   elsif new.vence_em is null and old.vence_em is not null then
     delete from vencimento_data where papel_id = new.id and decide;
-    update vencimento_ficha set pede_por = array_append(pede_por, 'data')
-     where papel_id = new.id and aditivo_de is null and not suspeito and not ('data' = any (pede_por));
+    update vencimento_ficha f set pede_por = array_append(f.pede_por, 'data')
+     where f.papel_id = new.id and not f.suspeito and not ('data' = any (f.pede_por))
+       and not exists (select 1 from vencimento_papel c where c.id = f.aditivo_de and c.apagado_em is null);
   elsif new.vence_em is not null then
     if old.vence_em is null then
       insert into vencimento_data (tenant_id, papel_id, chave, nome, dia, conta, folga_dias, decide)

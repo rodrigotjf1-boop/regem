@@ -159,7 +159,24 @@ export type AcaoDaTrilha =
   | 'guardou_suspeito'
   | 'veio_da_loja'
   | 'ganhou_aditivo'
-  | 'perdeu_aditivo';
+  | 'perdeu_aditivo'
+  | 'encerrou'
+  | 'reabriu'
+  | 'conferiu'
+  | 'desconferiu';
+
+/** Como o auto de infração se resolve (mig 617). */
+export type ComoEncerrou = 'defesa' | 'multa';
+export interface Encerramento {
+  como: ComoEncerrou;
+  dia: string;
+  protocolo: string | null;
+}
+/** "Defesa entregue em 14/01, protocolo 123". Com `hoje`, o ano só aparece quando é outro. */
+export function fraseDoEncerramento(e: Encerramento, hoje?: string): string {
+  const dia = hoje && e.dia.slice(0, 4) === hoje.slice(0, 4) ? dataNaTela(e.dia).slice(0, 5) : dataNaTela(e.dia);
+  return `${e.como === 'multa' ? 'Multa paga' : 'Defesa entregue'} em ${dia}${e.protocolo ? `, protocolo ${e.protocolo}` : ''}`;
+}
 
 /** A frase de cada linha da trilha ("O que aconteceu"). */
 export function fraseDaTrilha(acao: string, detalhe: Record<string, any> | null | undefined): string {
@@ -197,6 +214,16 @@ export function fraseDaTrilha(acao: string, detalhe: Record<string, any> | null 
       return d.aditivo ? `Guardou junto o aditivo "${d.aditivo}".` : 'Guardou junto um aditivo.';
     case 'perdeu_aditivo':
       return `Apagou ${d.aditivo ? `o aditivo "${d.aditivo}"` : 'um aditivo'}: voltou a valer o que era antes dele.`;
+    case 'encerrou': {
+      const semNumero = d.como === 'defesa' && !d.protocolo ? ', sem o número do protocolo' : '';
+      return `${fraseDoEncerramento({ como: d.como === 'multa' ? 'multa' : 'defesa', dia: String(d.dia ?? ''), protocolo: d.protocolo ?? null })}${semNumero}.`;
+    }
+    case 'reabriu':
+      return 'Desfez: o auto voltou a pedir atenção.';
+    case 'conferiu':
+      return `Conferiu ${d.linha ?? 'uma linha'}.`;
+    case 'desconferiu':
+      return `Voltou a deixar para conferir: ${d.linha ?? 'uma linha'}.`;
     default:
       return 'Registro.';
   }

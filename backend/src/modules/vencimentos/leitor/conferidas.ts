@@ -9,7 +9,8 @@ import { CAMPO_DA_LINHA, marcaDe, paraConferir, type ParaConferir } from './para
 //
 // A lista não refaz esta conta: ela lê `vencimento_ficha.pede_por`, que é o que sobra das linhas de cada papel depois das marcas
 // (`oQuePede`). Por isso toda chave de `pede_por` tem uma linha na gaveta — senão o papel ficaria preso em "Para conferir" sem
-// nada para marcar. Puro.
+// nada para marcar. Cada papel guarda as marcas que valem para ele, também as feitas no contrato ou no aditivo: apagado um, o
+// outro continua como estava. Puro.
 
 /** Uma marca, como fica na ficha do papel. */
 export interface Conferida {
@@ -87,8 +88,15 @@ export function linhasDaGaveta(conferir: readonly ParaConferir[], perguntas: rea
 const igual = (l: Pick<ParaConferir, 'chave' | 'marca'>) => (c: Conferida): boolean => c.chave === l.chave && c.marca === l.marca;
 
 /** Quem conferiu esta linha do papel `dono`. A do campo vale no conjunto todo: o aditivo que repete a cláusula não a traz de volta. */
-export const quemConferiu = (l: LinhaDaGaveta, dono: Pick<PapelConferido, 'conferidas'>, conjunto: readonly Pick<PapelConferido, 'conferidas'>[]): Conferida | null =>
+const quemConferiuEm = (l: LinhaDaGaveta, dono: Pick<PapelConferido, 'conferidas'>, conjunto: readonly Pick<PapelConferido, 'conferidas'>[]): Conferida | null =>
   (l.soDestePapel ? dono.conferidas : [...dono.conferidas, ...conjunto.flatMap((p) => p.conferidas)]).find(igual(l)) ?? null;
+
+/** Quem conferiu esta linha da gaveta do papel `i`. No contrato, a pergunta que se vê é a do papel mais novo que a tem. */
+export function quemConferiu(l: LinhaDaGaveta, conjunto: readonly PapelConferido[], i: number): Conferida | null {
+  const campo = !i && ehPergunta(l.chave) ? campoDaPergunta(l.chave) : null;
+  const daPergunta = campo ? [...conjunto].reverse().find((p) => p.perguntas.some((x) => x.chave === campo)) : undefined;
+  return quemConferiuEm(l, daPergunta ?? conjunto[i], conjunto);
+}
 
 /** As chaves de `pede_por` que as linhas ainda abertas seguram. */
 export const oQuePede = (linhas: readonly LinhaDaGaveta[], conferida: (l: LinhaDaGaveta) => boolean): string[] => [...new Set(linhas.filter((l) => !conferida(l)).flatMap((l) => l.pede))];
@@ -112,10 +120,18 @@ function linhasDoPapel(tipo: string, conjunto: readonly PapelConferido[], i: num
   );
 }
 
-/** O `pede_por` de cada papel do conjunto, com as marcas de agora. O papel sem ficha não tem um. */
-export function oQueCadaUmPede(tipo: string, conjunto: readonly PapelConferido[], hoje: string): Map<string, string[]> {
+/** A lista com esta marca. Uma por linha: a de um motivo antigo sai. */
+const comAMarca = (lista: readonly Conferida[], c: Conferida): Conferida[] => [...lista.filter((x) => x.chave !== c.chave), c];
+
+/** O que se grava em cada papel do conjunto: o `pede_por` com as marcas de agora, e as marcas que valem para ele. O papel sem ficha não tem nada disso. */
+export function oQueCadaUmPede(tipo: string, conjunto: readonly PapelConferido[], hoje: string): Map<string, { pedePor: string[]; conferidas: Conferida[] }> {
   return new Map(
-    conjunto.flatMap((p, i) => (p.temFicha ? [[p.id, oQuePede(linhasDoPapel(tipo, conjunto, i, hoje), (l) => !!quemConferiu(l, p, conjunto))] as const] : [])),
+    conjunto.flatMap((p, i) => {
+      if (!p.temFicha) return [];
+      const quem = new Map(linhasDoPapel(tipo, conjunto, i, hoje).map((l) => [l, quemConferiuEm(l, p, conjunto)]));
+      const conferidas = [...quem.values()].reduce<Conferida[]>((lista, c) => (c && !lista.some(igual(c)) ? comAMarca(lista, c) : lista), [...p.conferidas]);
+      return [[p.id, { pedePor: oQuePede([...quem.keys()], (l) => !!quem.get(l)), conferidas }] as const];
+    }),
   );
 }
 
@@ -123,13 +139,20 @@ export function oQueCadaUmPede(tipo: string, conjunto: readonly PapelConferido[]
  * Onde a marca se grava: no papel de onde sai o motivo, para ir embora com a ficha dele. A pergunta se marca em cada papel que a
  * tem: a do contrato fica escondida atrás da do aditivo, e sozinha seguraria o papel em "Para conferir".
  */
-export function ondeMarcar(l: LinhaDaGaveta, tipo: string, conjunto: readonly PapelConferido[], i: number): Array<{ papelId: string; chave: string; marca: string }> {
+function ondeMarcar(l: LinhaDaGaveta, tipo: string, conjunto: readonly PapelConferido[], i: number): Array<{ papelId: string; chave: string; marca: string }> {
   if (ehPergunta(l.chave)) {
     const campo = campoDaPergunta(l.chave);
     return conjunto.flatMap((p) => p.perguntas.filter((x) => x.chave === campo).map((x) => ({ papelId: p.id, chave: l.chave, marca: marcaDaPergunta(x) })));
   }
   const doAditivo = !i && l.campo && !l.soDestePapel ? oQueVale(tipo, conjunto).de.get(l.campo)?.id : undefined;
   return [{ papelId: doAditivo ?? conjunto[i].id, chave: l.chave, marca: l.marca }];
+}
+
+/** O conjunto com a linha `l` da gaveta do papel `i` marcada por `quem`; sem `quem`, desmarcada em todos os papéis dele. */
+export function comALinhaMarcada<T extends PapelConferido>(l: LinhaDaGaveta, tipo: string, conjunto: readonly T[], i: number, quem: Pick<Conferida, 'por' | 'porNome' | 'em'> | null): T[] {
+  if (!quem) return conjunto.map((p) => ({ ...p, conferidas: p.conferidas.filter((c) => c.chave !== l.chave) }));
+  const onde = ondeMarcar(l, tipo, conjunto, i);
+  return conjunto.map((p) => ({ ...p, conferidas: onde.filter((o) => o.papelId === p.id).reduce((lista, { chave, marca }) => comAMarca(lista, { chave, marca, ...quem }), [...p.conferidas]) }));
 }
 
 /** Como a trilha chama cada linha: um nome fixo, sem o valor que o título traz. */
