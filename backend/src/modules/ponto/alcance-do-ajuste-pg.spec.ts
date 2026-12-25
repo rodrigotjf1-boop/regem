@@ -9,7 +9,8 @@ import { PontoService } from './ponto.service';
 
 // DE QUEM É O AJUSTE DO PONTO, contra o Postgres de verdade. O ajuste confere a pessoa na empresa e no alcance de quem ajusta, e a
 // marcação na pessoa; e continua valendo o que a tela já oferecia: quem é de outra filial e cobriu um turno aqui, quem saiu da
-// empresa e o presidente em "Todas as lojas".
+// empresa e o presidente em "Todas as lojas". A marcação esquecida que a gestão inclui segue a mesma régua; bater o ponto por outra
+// pessoa pede só que ela trabalhe na empresa.
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('alcance-do-ajuste-pg.spec: sem TEST_PG_URL — PULADO');
@@ -21,6 +22,7 @@ descrever('o alcance do ajuste do ponto (Postgres real)', () => {
   let centro: string;
   let bairro: string;
   let deOutraEmpresa: string;
+  let lojaDeFora: string;
   let quemAjusta: string;
   let n = 0;
   const T = randomUUID();
@@ -52,22 +54,30 @@ descrever('o alcance do ajuste do ponto (Postgres real)', () => {
     return e ? { status: e.getStatus?.(), code: e.getResponse?.().code } : 'passou';
   };
   const gravados = async (quem: string) => Number((await q(`select count(*)::int as n from ponto_ajuste where colaborador_id = $1`, [quem]))[0].n);
+  const marcadas = async (quem: string) => Number((await q(`select count(*)::int as n from ponto_marcacao where colaborador_id = $1`, [quem]))[0].n);
 
   const SEM_PESSOA = { status: 404, code: 'PONTO_SEM_PESSOA' };
   const DE_OUTRA_LOJA = { status: 403, code: 'PONTO_DE_OUTRA_LOJA' };
   const SEM_MARCACAO = { status: 404, code: 'PONTO_SEM_MARCACAO' };
+  const SEM_LOJA = { status: 404, code: 'PONTO_SEM_LOJA' };
 
   beforeAll(async () => {
     pool = new Pool({ connectionString: URL_PG, max: 4 });
-    ponto = new PontoService(drizzle(pool, { schema }) as any, { registrar: async (e: any) => void auditoria.push(e) } as any, null as any, null as any, null as any, null as any);
+    const equipamento = randomUUID();
+    ponto = new PontoService(
+      drizzle(pool, { schema }) as any, { registrar: async (e: any) => void auditoria.push(e) } as any, { resolverPadrao: async () => ({ id: equipamento }) } as any,
+      { emit: () => true } as any, null as any, null as any,
+    );
     await q(`insert into empresa (id, nome) values ($1, 'teste do alcance do ajuste'), ($2, 'outra empresa do teste do ajuste')`, [T, OUTRA]);
     [{ id: centro }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja Centro') returning id::text as id`, [T]);
     [{ id: bairro }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja Bairro') returning id::text as id`, [T]);
+    [{ id: lojaDeFora }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja de fora') returning id::text as id`, [OUTRA]);
     deOutraEmpresa = await pessoa('Gente de Fora', null, false, OUTRA);
     quemAjusta = await pessoa('Rui Gerente', centro);
+    await q(`insert into equipamento (id, tenant_id, unidade_id, nome, tipo, token) values ($1, $2, $3, 'REP do teste', 'ponto', $4)`, [equipamento, T, centro, `teste-${randomUUID()}`]);
   });
   afterAll(async () => {
-    await pool?.query(`delete from ponto_ajuste where tenant_id = $1`, [T]).catch(() => undefined);
+    for (const tabela of ['ponto_ajuste', 'ponto_marcacao']) await pool?.query(`delete from ${tabela} where tenant_id = $1`, [T]).catch(() => undefined);
     await pool?.end();
   });
   beforeEach(() => {
@@ -151,5 +161,50 @@ descrever('o alcance do ajuste do ponto (Postgres real)', () => {
     const lia = await pessoa('Lia Centro', centro);
     expect(await ajustar(lia, centro, {}, null)).toMatchObject({ autorId: null });
     expect(auditoria).toMatchObject([{ acao: 'criou_ajuste_ponto', atorId: null }]);
+  });
+
+  describe('a marcação esquecida que a gestão inclui', () => {
+    const incluir = (quem: string, atual: string | null, mais: any = {}, autor: string | null = quemAjusta) =>
+      ponto.incluirMarcacao(T, autor, 'gerente', { colaboradorId: quem, tipo: 'saida', marcadoEm: '2026-12-17T02:40:00-03:00', justificativa: 'esqueceu de bater', ...mais }, atual);
+
+    it('segue a régua do ajuste, no dia da marcação: a pessoa da loja e quem foi escalado aqui passam; a de fora, não', async () => {
+      const malu = await pessoa('Malu Centro', centro);
+      expect(await incluir(malu, centro)).toMatchObject({ colaboradorId: malu, unidadeId: centro, tipo: 'saida' });
+      for (const atual of [centro, null]) expect(await recusa(incluir(deOutraEmpresa, atual))).toEqual(SEM_PESSOA);
+      const nilo = await pessoa('Nilo Bairro', bairro);
+      expect(await recusa(incluir(nilo, centro))).toEqual(DE_OUTRA_LOJA);
+      // o turno foi no dia 16, e a saída que faltou é da madrugada do 17
+      await escalar(nilo, centro, DIA);
+      expect(await recusa(incluir(nilo, centro))).toBe('passou');
+      expect(await recusa(incluir(nilo, centro, { marcadoEm: '2026-12-21T17:00:00-03:00' }))).toEqual(DE_OUTRA_LOJA);
+      expect([await marcadas(deOutraEmpresa), await marcadas(nilo)]).toEqual([0, 1]);
+      expect(auditoria.map((a) => a.acao)).toEqual(['incluiu_marcacao', 'incluiu_marcacao']);
+    });
+
+    it('a loja que vem no corpo é da empresa, e o dia existe no calendário', async () => {
+      const olga = await pessoa('Olga Sem Loja', null);
+      expect(await recusa(incluir(olga, null, { unidadeId: lojaDeFora }))).toEqual(SEM_LOJA);
+      expect(await recusa(incluir(olga, null, { marcadoEm: '2026-02-30T08:00:00-03:00' }))).toEqual({ status: 400, code: 'PONTO_DIA_INVALIDO' });
+      expect(await marcadas(olga)).toBe(0);
+      expect(await incluir(olga, null, { unidadeId: bairro })).toMatchObject({ unidadeId: bairro });
+    });
+
+    it('a sessão de suporte da DMS grava sem o id de colaborador, e a trilha também', async () => {
+      const pia = await pessoa('Pia Centro', centro);
+      await incluir(pia, centro, {}, null);
+      expect(await q(`select registrado_por_id, origem from ponto_marcacao where colaborador_id = $1`, [pia])).toEqual([{ registrado_por_id: null, origem: 'ajuste' }]);
+      expect(auditoria).toMatchObject([{ acao: 'incluiu_marcacao', atorId: null }]);
+    });
+  });
+
+  it('bater o ponto por outra pessoa: só de quem trabalha nesta empresa, também em outra filial; o próprio ponto segue como sempre', async () => {
+    const bater = (mais: any, atual: string | null = centro) => ponto.marcar(T, quemAjusta, 'gerente', { tipo: 'entrada', ...mais }, 'web', undefined, atual);
+    const saiu = await pessoa('Rita Saiu', centro, true);
+    for (const colaboradorId of [deOutraEmpresa, saiu, randomUUID()]) expect(await recusa(bater({ colaboradorId }))).toEqual(SEM_PESSOA);
+    expect(await recusa(bater({ unidadeId: lojaDeFora }, null))).toEqual(SEM_LOJA);
+    expect([await marcadas(deOutraEmpresa), await marcadas(saiu), await marcadas(quemAjusta)]).toEqual([0, 0, 0]);
+    const saulo = await pessoa('Saulo Bairro', bairro);
+    expect(await bater({ colaboradorId: saulo })).toMatchObject({ colaboradorId: saulo, unidadeId: centro });
+    expect(await bater({})).toMatchObject({ colaboradorId: quemAjusta, unidadeId: centro });
   });
 });
