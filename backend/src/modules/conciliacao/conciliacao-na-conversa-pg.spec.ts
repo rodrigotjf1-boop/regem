@@ -149,8 +149,12 @@ descrever('A conciliação na conversa do Mister (Postgres)', () => {
 
   // ── quem é quem ──
 
-  /** Uma empresa de duas lojas, com o extrato até ontem. O presidente é das duas; o gerente vê o Financeiro e os valores. */
-  async function empresa(de = em(-40)): Promise<{ c: Casa; gerson: AuthUser }> {
+  /**
+   * Uma empresa de duas lojas, com o extrato até ontem. O presidente é das duas; o gerente vê o Financeiro e os valores.
+   * São 25 dias de extrato porque isso nunca cobre um mês inteiro: com 40, o lembrete de fechar o mês entrava na conta dos avisos nos
+   * primeiros dias de cada mês, e só neles.
+   */
+  async function empresa(de = em(-25)): Promise<{ c: Casa; gerson: AuthUser }> {
     const c = await b.novaEmpresa({ extrato: false });
     await c.extrato(c.centro, '4821', de, em(-1));
     await c.extrato(c.norte, '7730', de, em(-1));

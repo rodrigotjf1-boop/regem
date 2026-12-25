@@ -1457,7 +1457,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/conciliacao/taxas', marca: 'tela', frase: 'taxas do mês: o combinado e o cobrado de cada forma de pagamento (o gerente, só a loja dele)' },
   { rota: 'GET /api/v1/conciliacao/taxas/{id}/contrato', marca: 'tela', frase: 'taxas do mês: baixar o contrato em PDF de uma taxa combinada (só o presidente)' },
   { rota: 'GET /api/v1/conciliacao/ajustes', marca: 'tela', frase: 'conciliação: os ajustes, os dias de espera e os avisos (só o presidente)' },
-  { rota: 'PUT /api/v1/conciliacao/ajustes', marca: 'tela', frase: 'conciliação: mudar os ajustes e os avisos (só o presidente; ligar o resumo à contadora pede o PIN de aprovação)' },
+  { rota: 'PUT /api/v1/conciliacao/ajustes', marca: 'tela', frase: 'conciliação: mudar os ajustes e os avisos (só o presidente; ligar o resumo à contabilidade ou confirmar o endereço novo dele pede o PIN de aprovação)' },
   { rota: 'POST /api/v1/conciliacao/taxas', marca: 'pin', frase: 'taxas do mês: informar ou mudar o combinado de uma forma de pagamento, da data para a frente (só o presidente, com o PIN de aprovação)' },
   { rota: 'POST /api/v1/conciliacao/aceitar', marca: 'pin', frase: 'conciliação: aceitar a diferença de um recebível, com o motivo (só o presidente, com o PIN de aprovação)' },
   { rota: 'POST /api/v1/conciliacao/reconhecer', marca: 'pin', frase: 'conciliação: reconhecer o contrato de um repasse retido; nada é pago (só o presidente, com o PIN de aprovação)' },

@@ -1,8 +1,9 @@
 // Confere a conciliação de vendas, taxas e banco (`src/lib/conciliacao.ts` e `src/lib/api-conciliacao.ts`, protótipo
 // `regem-conciliacao`, CN-1 a CN-18): as listas e os rótulos da tela contra os da porta (V74), os campos que cada resposta traz contra os
 // que a tela lê (ERR-1919), cada chamada do cliente contra a rota e o DTO dela (V100, V158), as regras puras (a conta da gaveta, os
-// botões, as células, os formulários, os endereços), os códigos de recusa que a tela trata, os caminhos de menu dos textos (V65), e o
-// que não pode existir: botão que paga, transfere ou antecipa, e PIN em campo de senha (V54).
+// botões, as células, os formulários, os endereços), os códigos de recusa que a tela trata, os caminhos de menu dos textos (V65), da tela
+// e do Mister, o endereço que o link do aviso dele abre, e o que não pode existir: botão que paga, transfere ou antecipa, e PIN em campo de
+// senha (V54).
 // Uso: npm run check:conciliacao
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -46,6 +47,15 @@ function uniaoDe(arquivo, nome) {
   });
   assert.ok(lista && !lista.includes(null), `${nome} em ${arquivo}: só textos`);
   return lista;
+}
+/** Uma função do servidor que não depende de mais nada, tirada do arquivo dela. */
+function funcaoDe(arquivo, nome) {
+  let texto = null;
+  fonteDe(arquivo).forEachChild((n) => {
+    if (ts.isFunctionDeclaration(n) && n.name?.text === nome) texto = n.getText().replace(/^export /, '');
+  });
+  assert.ok(texto, `${nome} não está em ${arquivo}`);
+  return new Function(`${ts.transpileModule(texto, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText}; return ${nome};`)();
 }
 /** Compara um valor com um tipo do arquivo, por dentro: o que falta, o que sobra e o que é de outro tipo. */
 function comparador(arquivo) {
@@ -416,6 +426,24 @@ export const getUnidadeAtual = () => 'loja-do-topo'; export let categoria = 'pre
     if (t !== cartaoDoContador)
       for (const [i, linha] of texto.split('\n').entries()) if (!/^\s*(\/\/|\*|\/\*|\{\/\*)/.test(linha)) assert.doesNotMatch(linha.replace(/'—'/g, '').replace(/\/\*\*?.*?\*\//g, ''), /—/, `${nome}:${i + 1}: sem travessão no texto`);
   }
+  // ── O Mister (CN5): os botões que ele cita são os da gaveta, e o link dele abre no recebível ──
+  const pastaDoMister = join(modulos, 'mister');
+  const doMister = readdirSync(pastaDoMister).filter((a) => a.includes('recebiveis') && a.endsWith('.ts') && !a.includes('spec')).map((a) => ler(join(pastaDoMister, a)));
+  assert.ok(doMister.length >= 7, 'achei os arquivos da conciliação no Mister');
+  for (const botao of ['Reconheço', 'Não reconheço', 'Ciente do prazo']) {
+    assert.ok(doMister.some((t) => t.includes(`"${botao}"`)), `o Mister cita "${botao}"`);
+    assert.ok(ler(lib).includes(`'${botao}'`), `a gaveta tem o botão "${botao}"`);
+  }
+  const rotaDoAviso = funcaoDe(join(pastaDoMister, 'mister-avisos-recebiveis.ts'), 'rotaDaConciliacao');
+  const ondeAbre = (d) => {
+    const [caminho, busca] = rotaDoAviso(d).split('?');
+    assert.equal(caminho, c.enderecoDoBanco('extrato').split('?')[0], 'o link abre em Banco e repasses');
+    return c.lerEnderecoDoBanco(busca);
+  };
+  for (const k of recebiveis) assert.deepEqual(ondeAbre({ assunto: 'taxa', mes: '2026-12', recebivel: R[k].linha.chave }), { aba: 'conciliacao', mes: '2026-12', recebivel: R[k].linha.chave }, k);
+  assert.deepEqual(ondeAbre({ assunto: 'bateu', mes: '2026-11' }), { aba: 'conciliacao', mes: '2026-11', recebivel: null });
+  assert.deepEqual(ondeAbre({ assunto: 'extrato' }), { aba: 'extrato', mes: null, recebivel: null });
+
   // V65: cada caminho de menu escrito nos textos existe com esse nome.
   const menu = ler(join(front, 'components', 'app-shell', 'shell.tsx'));
   const temNoMenu = (...nomes) => nomes.every((n) => menu.includes(`label: '${n}'`));
@@ -425,11 +453,14 @@ export const getUnidadeAtual = () => 'loja-do-topo'; export let categoria = 'pre
     'Financeiro › Banco e repasses': () => temNoMenu('Banco e repasses'),
     'Financeiro › Banco e repasses › Conciliação': () => temNoMenu('Banco e repasses') && c.ROTULO_DA_ABA.conciliacao === 'Conciliação',
     'Financeiro › Banco e repasses › Ajustes': () => temNoMenu('Banco e repasses') && c.ROTULO_DA_ABA.ajustes === 'Ajustes',
+    'Financeiro › Banco e repasses › Extrato': () => temNoMenu('Banco e repasses') && c.ROTULO_DA_ABA.extrato === 'Extrato',
+    // É ali que o PIN de aprovação se cria.
+    'Mister › Pessoas': () => temNoMenu('Mister') && ler(join(front, 'app', 'mister', 'page.tsx')).includes("pessoas: 'Pessoas'") && ler(join(front, 'components', 'mister', 'pessoas.tsx')).includes('<CartaoDoPinDeAprovacao'),
     'Delivery › Gestão do catálogo › Taxas e margem': () => temNoMenu('Gestão do catálogo') && ler(join(front, 'app', 'catalogo', 'page.tsx')).includes('Taxas e margem'),
     'Pessoas › Gerenciamento de ponto › Desligamento de colaborador': () => temNoMenu('Gerenciamento de ponto') && ler(cartaoDoContador).includes('Desligamento de colaborador'),
   };
   const citados = new Set();
-  for (const texto of [...[...telas, cartaoDoContador].map(ler), servidor])
+  for (const texto of [...[...telas, cartaoDoContador].map(ler), servidor, ...doMister])
     for (const linha of texto.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)))
       for (const [achado] of linha.matchAll(/(Financeiro|Cadastros|Mister|Pessoas|Delivery|Configurações) › [A-ZÀ-Ú][^."'`<>,;:()&{}]*/g)) citados.add(achado.trim());
   assert.ok(citados.size >= 4, 'achei os caminhos citados');
