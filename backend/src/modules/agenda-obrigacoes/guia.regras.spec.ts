@@ -11,7 +11,7 @@ const guia = (d: GuiaDigitada = {}): GuiaLida => {
   return l.guia;
 };
 const esperado = (mais: Partial<Esperado> = {}): Esperado => ({
-  obrigacao: { tipo: 'das', competencia: '2026-11', lugar: 'empresa' }, nome: 'DAS de novembro', cnpj: '12345678000195', vence: '2026-12-21', naRegra: '2026-12-20', valorCentavos: 1_420_900,
+  obrigacao: { tipo: 'das', competencia: '2026-11', lugar: 'empresa' }, cnpj: '12345678000195', vence: '2026-12-21', naRegra: '2026-12-20', valorCentavos: 1_420_900,
   podeVirAcima: false, pagaEm: null, outra: null, ...mais,
 });
 const motivos = (g: GuiaLida, e: Esperado = esperado(), confirmou = false) => { const r = conferirGuia(g, e, confirmou); return [r.situacao, ...r.motivos.map((m) => m.motivo)]; };

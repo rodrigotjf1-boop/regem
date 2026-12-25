@@ -211,10 +211,11 @@ describe('a obrigação, da regra ao que está gravado', () => {
 
   it('o estado é o da conta: lançada, segurada lá, paga lá e de volta à agenda', () => {
     const lancada = montar(NOVEMBRO, { guias: [guia({}, { agora: 'lancada', naContaCentavos: 12_100_00 })], hoje: '2026-12-17' });
-    expect(lancada).toMatchObject({ situacao: 'lancada', naConta: true, contaVence: null, parada: null, valorCentavos: 12_100_00, valorDe: 'conta' });
-    // O dia da conta só interessa quando é depois do da agenda, e enquanto ela não está paga.
-    const comDia = (naContaVence: string, agora: 'lancada' | 'paga' = 'lancada') => montar(NOVEMBRO, { guias: [guia({}, { agora, naContaVence })], hoje: '2026-12-23' }).contaVence;
+    expect(lancada).toMatchObject({ situacao: 'lancada', naConta: true, guiaVence: null, parada: null, valorCentavos: 12_100_00, valorDe: 'conta' });
+    // O dia da guia só interessa quando é depois do da agenda, ainda não passou e ela não está paga.
+    const comDia = (naContaVence: string, agora: 'lancada' | 'paga' = 'lancada', hoje = '2026-12-23') => montar(NOVEMBRO, { guias: [guia({}, { agora, naContaVence })], hoje }).guiaVence;
     expect([comDia('2026-12-20'), comDia('2026-12-21'), comDia('2026-12-28'), comDia('2026-12-28', 'paga')]).toEqual([null, null, '2026-12-28', null]);
+    expect([comDia('2026-12-28', 'lancada', '2026-12-28'), comDia('2026-12-28', 'lancada', '2026-12-29')]).toEqual(['2026-12-28', null]);
     expect(montar(NOVEMBRO, { guias: [guia({}, { agora: 'segurada_nas_contas' })], hoje: '2026-12-17' })).toMatchObject({ situacao: 'vencelogo', naConta: false, parada: 'nas_contas' });
     const paga = montar(NOVEMBRO, { guias: [guia({}, { agora: 'paga', naContaCentavos: 12_000_00, pagaEm: '2026-12-18', pagaCentavos: 12_000_00 })] });
     expect(paga).toMatchObject({ situacao: 'paga', pagaEm: '2026-12-18', valorCentavos: 12_000_00, valorDe: 'pago' });
@@ -234,6 +235,10 @@ describe('a obrigação, da regra ao que está gravado', () => {
     const o = montar(NOVEMBRO, { l: { disse: 'outra_data', contadorData: '2026-12-23' }, guias: [guia()], hoje: '2026-12-22' });
     expect(o).toMatchObject({ vence: '2026-12-23', situacao: 'vencelogo', ultimoDiaSeguro: '2026-12-22', parada: 'para_lancar' });
     expect(o.daRegra).toMatchObject({ vence: '2026-12-21', naRegra: '2026-12-20' });
+    // Ele disse um dia antes do da regra: a obrigação venceu, e a guia com o dia da regra ainda dá para pagar.
+    const antes = (hoje: string) => montar(NOVEMBRO, { l: { disse: 'outra_data', contadorData: '2026-12-18' }, guias: [guia()], hoje });
+    expect(antes('2026-12-19')).toMatchObject({ situacao: 'atrasada', parada: 'para_lancar', guiaVence: '2026-12-21' });
+    expect(antes('2026-12-22')).toMatchObject({ situacao: 'atrasada', parada: 'para_lancar', guiaVence: null });
   });
 
   it('o contador diz que a empresa não tem: sai da agenda, a não ser que haja guia ou pagamento', () => {

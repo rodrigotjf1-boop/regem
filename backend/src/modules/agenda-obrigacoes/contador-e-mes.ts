@@ -123,7 +123,7 @@ export type RespostaLida = { disse: 'confere' | 'outra_data' | 'nao_tem'; data: 
 export function lerResposta(o: Obrigacao, r: RespostaDoContador): { ok: true; resposta: RespostaLida } | { ok: false; code: string; motivo: string } {
   if (r.disse === 'nao_tem')
     return o.linha?.pagaEm || o.linha?.entregueEm || o.guias.length
-      ? { ok: false, code: 'TEM_MOVIMENTO', motivo: `${o.nome} já tem guia, pagamento ou recibo aqui. Desfaça antes de dizer que a empresa não tem.` }
+      ? { ok: false, code: 'TEM_MOVIMENTO', motivo: `${o.nome}: já há guia, pagamento ou recibo aqui. Desfaça antes de dizer que a empresa não tem.` }
       : { ok: true, resposta: { disse: 'nao_tem', data: null } };
   if (r.disse === 'confere' || r.data === o.daRegra.vence) return { ok: true, resposta: { disse: 'confere', data: null } };
   const data = r.data as string;

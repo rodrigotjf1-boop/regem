@@ -125,8 +125,8 @@ export type LinhaDaAgenda = Identidade & {
   parada: GuiaParada;
   /** A guia é uma conta de pé em Contas a pagar: a baixa se dá lá. */
   naConta: boolean;
-  /** Quando esta conta vence, se for depois da data da agenda: é a guia atualizada de uma obrigação que venceu. */
-  contaVence: string | null;
+  /** Quando vence a guia que está na mão, se for depois da data da agenda e ainda der tempo: a guia atualizada de uma obrigação que venceu. */
+  guiaVence: string | null;
   abre: string | null;
   vence: string;
   ultimoDiaSeguro: string | null;
@@ -244,22 +244,27 @@ export function periodosDaAgenda(comecouEm: string, hoje: string): { valor: stri
 
 export type OQuePede = { frase: string; itens: { id: string; nome: string; escopo: string; situacao: Situacao; valorCentavos: number | null; estimado: boolean; porque: string }[] };
 
-/** O que falta à guia que está parada. Vale também para a atrasada: quem já tem a guia não precisa pedir outra. */
-const daGuiaParada = (parada: GuiaParada, presidente: boolean): string | null =>
-  parada === 'nas_contas' ? 'a guia ficou segurada em Contas a pagar'
-    : parada === 'segurada' ? 'a guia chegou e ficou segurada'
-      : parada === 'para_lancar' ? `a guia chegou: falta ${presidente ? 'lançar com o PIN' : 'o presidente lançar'}` : null;
+/** ", e vence segunda, 28/12": o dia da guia da obrigação que venceu, quando ela é a atualizada. */
+export const eVenceNoDia = (l: LinhaDaAgenda): string => (l.situacao === 'atrasada' && l.guiaVence ? `, e vence ${diaEscrito(l.guiaVence)}` : '');
+/** A obrigação venceu, e a guia que chegou é a daquele dia: ou já foi paga, ou sai outra. Lançar esta não resolve. */
+export const guiaPassou = (l: LinhaDaAgenda): boolean => l.situacao === 'atrasada' && l.parada === 'para_lancar' && !l.guiaVence;
+/** Quem manda a guia. A da taxa não vem de ninguém: sai no site da prefeitura. */
+export const guiaDoContador = (tipo: Tipo): boolean => !!OBRIGACOES[tipo].guia && OBRIGACOES[tipo].area !== 'taxa';
 
-/** ", e vence segunda, 28/12": o dia da conta, quando não é o da agenda. */
-export const eVenceNoDia = (l: LinhaDaAgenda): string => (l.contaVence ? `, e vence ${diaEscrito(l.contaVence)}` : '');
+/** O que falta à guia que está parada. Vale também para a atrasada: quem já tem a guia não a pede de novo. */
+const daGuiaParada = (l: LinhaDaAgenda, presidente: boolean): string | null =>
+  l.parada === 'nas_contas' ? 'a guia ficou segurada em Contas a pagar'
+    : l.parada === 'segurada' ? 'a guia chegou e ficou segurada'
+      : guiaPassou(l) ? 'a guia chegou, mas o dia dela passou'
+        : l.parada === 'para_lancar' ? `a guia chegou${eVenceNoDia(l)}: falta ${presidente ? 'lançar com o PIN' : 'o presidente lançar'}` : null;
 
 /** Quem lança, dá baixa e pergunta ao contador é o presidente: para o gerente, a frase diz isso. */
 function porquePede(l: LinhaDaAgenda, presidente: boolean): string {
   const vence = diaEscrito(l.vence);
-  const daGuia = daGuiaParada(l.parada, presidente);
+  const daGuia = daGuiaParada(l, presidente);
   if (l.situacao === 'atrasada') {
     const semGuia = !presidente ? 'fale com o presidente'
-      : l.quemFaz === 'contador' ? 'peça o recibo ao contador' : OBRIGACOES[l.tipo].guia ? 'pergunte ao contador' : 'se já pagou, dê baixa';
+      : l.quemFaz === 'contador' ? 'peça o recibo ao contador' : guiaDoContador(l.tipo) ? 'pergunte ao contador' : 'se já pagou, dê baixa';
     return `Venceu ${vence} · ${l.naConta ? `a guia está em Contas a pagar${eVenceNoDia(l)}` : (daGuia ?? semGuia)}`;
   }
   if (daGuia) return `${comMaiuscula(daGuia)} · vence ${vence}`;

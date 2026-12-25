@@ -70,7 +70,7 @@ export function exigirAcao(o: Obrigacao, acao: Acao): void {
   const nasContas = acao === 'perguntar' ? undefined : o.guias.find((g) => g.agora !== 'chegou');
   if (nasContas) throw conflito('A guia desta obrigação está em Contas a pagar. É lá que se dá baixa, se libera e se desfaz.', 'NAS_CONTAS', { contaId: nasContas.contaId ?? nasContas.tituloId });
   if (o.situacao === 'paga' || o.situacao === 'confirmada')
-    throw conflito(`${o.nome} já consta como paga${o.pagaEm ? ` em ${diaBr(o.pagaEm)}` : ''}. Para mudar, desfaça a baixa antes.`, 'JA_PAGA', { pagaEm: o.pagaEm });
+    throw conflito(`Esta obrigação já consta como paga${o.pagaEm ? ` em ${diaBr(o.pagaEm)}` : ''}. Para mudar, desfaça a baixa antes.`, 'JA_PAGA', { pagaEm: o.pagaEm });
   if (o.situacao === 'entregue') throw conflito(`${o.nome} já está entregue. Para mudar, tire o recibo antes.`, 'JA_ENTREGUE', { entregueEm: o.entregueEm });
   throw conflito('Isto não se faz nesta obrigação agora. Veja como ela está.', 'NAO_DA_AGORA', { situacao: o.situacao });
 }

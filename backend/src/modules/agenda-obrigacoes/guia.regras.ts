@@ -101,8 +101,6 @@ export const TOLERANCIA_POR_CENTO = 15;
 /** O que a agenda espera da guia desta obrigação. */
 export type Esperado = {
   obrigacao: Identidade;
-  /** "DAS de novembro" */
-  nome: string;
   /** O CNPJ da empresa (o da loja, na taxa da prefeitura). Vale a raiz: a filial é a mesma empresa. */
   cnpj: string | null;
   vence: string;
@@ -224,7 +222,7 @@ export function conferirGuia(g: GuiaLida, e: Esperado, contadorConfirmou = false
   const naoDiz = 'A guia não diz';
   if (e.pagaEm) {
     linha('paga', 'Já paga?', naoDiz, `Paga em ${diaBr(e.pagaEm)}`, 'nao', 'Repetida');
-    nao('ja_paga', `${e.nome} já consta como pago em ${diaBr(e.pagaEm)}.`);
+    nao('ja_paga', `Esta obrigação já consta como paga em ${diaBr(e.pagaEm)}.`);
   } else if (e.outra) {
     const dela = `${e.outra.valorCentavos ? `, de ${emReais(e.outra.valorCentavos)}` : ''}${e.outra.vencimento ? `, com vencimento em ${diaBr(e.outra.vencimento)}` : ''}`;
     linha('paga', 'Já paga?', naoDiz, e.outra.lancada ? 'Já está em Contas a pagar' : 'Já chegou outra', 'nao', 'Repetida');

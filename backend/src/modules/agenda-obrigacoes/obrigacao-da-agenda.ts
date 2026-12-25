@@ -56,7 +56,7 @@ export function montarObrigacao(p: Prevista, linha: LinhaGravada | null, gravada
 
   const conferir = (g: GuiaNaAgenda, outra: GuiaNaAgenda | null): ResultadoDaGuia => {
     const e: Esperado = {
-      obrigacao: p, nome: p.nome, cnpj: p.cnpj, vence, naRegra: linha?.contadorData ? p.daRegra.vence : p.daRegra.naRegra,
+      obrigacao: p, cnpj: p.cnpj, vence, naRegra: linha?.contadorData ? p.daRegra.vence : p.daRegra.naRegra,
       valorCentavos: p.esperado?.compara ? p.esperado.centavos : null, podeVirAcima: p.podeVirAcima,
       pagaEm: pagaAqui ?? (outra?.agora === 'paga' ? outra.pagaEm : null) ?? linha?.confirmadaEm ?? null,
       outra: outra && { valorCentavos: outra.lida.valorCentavos, vencimento: outra.lida.vencimento, lancada: nasContas(outra) },
@@ -76,6 +76,7 @@ export function montarObrigacao(p: Prevista, linha: LinhaGravada | null, gravada
   const parada: GuiaParada = paga || naConta ? null
     : guias.some((g) => g.agora === 'segurada_nas_contas') ? 'nas_contas' : confere ? 'para_lancar' : abertas.length ? 'segurada' : null;
   const guiaAte = guiaEsperadaAte(p.tipo, vence, p.diaDaGuia, p.feriados);
+  const naMao = naConta ? naConta.naContaVence : parada === 'para_lancar' ? (confere?.lida.vencimento ?? null) : null;
 
   const chegou = podem.find((g) => g.agora === 'segurada_nas_contas') ?? confere ?? podem[0];
   const [valorCentavos, valorDe]: [number | null, Obrigacao['valorDe']] = especie !== 'pagar' ? [null, null]
@@ -91,7 +92,7 @@ export function montarObrigacao(p: Prevista, linha: LinhaGravada | null, gravada
     ),
     parada,
     naConta: naConta !== null,
-    contaVence: !paga && naConta?.naContaVence && naConta.naContaVence > vence ? naConta.naContaVence : null,
+    guiaVence: !paga && naMao && naMao > vence && naMao >= p.hoje ? naMao : null,
     abre: p.daRegra.abre,
     vence,
     ultimoDiaSeguro: ultimoDiaSeguro(p.tipo, vence, p.feriados),

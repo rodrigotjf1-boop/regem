@@ -75,10 +75,10 @@ jest.setTimeout(60_000);
       const g: any = await leitura.abrir(e.paulo, null, 'das.2026-11.empresa');
       expect(g).toMatchObject({
         nome: 'DAS de novembro', situacao: 'atrasada', vence: '2026-12-21', versao: '0', semValor: 'falta', acoes: ['enviar_guia', 'dar_baixa', 'perguntar'], oQueAconteceu: [],
-        faixa: { tom: 'critico', titulo: 'Venceu segunda, 21/12 e não foi paga' }, guia: { texto: 'O contador costuma mandar até 15/12/2026. Ainda não chegou.', guias: [] },
+        faixa: { tom: 'critico', titulo: 'Venceu segunda, 21/12, e não foi paga' }, guia: { texto: 'O contador costuma mandar até 15/12/2026. Ainda não chegou.', guias: [] },
       });
       expect(g.data.destaVez).toBe('O dia 20 cai no domingo: passa para segunda, 21/12.');
-      expect(g.pergunta).toMatchObject({ para: 'Contábil de Teste', contato: 'nao_confirmado', texto: expect.stringContaining('Sobre: DAS de novembro, que venceu segunda, 21/12. Foi paga? Se não, pode mandar a guia atualizada?') });
+      expect(g.pergunta).toMatchObject({ para: 'Contábil de Teste', contato: 'nao_confirmado', texto: expect.stringContaining('Sobre: DAS de novembro, que venceu segunda, 21/12. Já consta o pagamento? Se não, pode mandar a guia atualizada?') });
       const doGerente: any = await leitura.abrir(e.gerson, e.centro, `salario.2026-12.${e.centro}`);
       expect(doGerente).toMatchObject({ acoes: [], pergunta: null, folha: null, quemCurto: 'O presidente paga', quanto: { semValor: 'oculto', valorCentavos: null } });
       // Nenhuma frase manda o gerente fazer o que só o presidente faz.
@@ -323,7 +323,8 @@ jest.setTimeout(60_000);
       const { guia, ...r } = await mandar(corpo);
       expect(r).toMatchObject({ ok: true, guardada: true, jaEstava: false, pertenceA: null, obrigacao: { situacao: 'atrasada', valorCentavos: 1_486_235, estimado: false, chips: [{ tipo: 'guia_para_lancar' }] } });
       expect(guia).toMatchObject({ situacao: 'chegou', confere: 'confere', titulo: 'Bate com a agenda', motivos: [], temCodigo: true, temPix: false, paraPagar: null, acoes: ['lancar', 'descartar'] });
-      expect(r.obrigacao.faixa.texto).toBe('A guia chegou e bate com a agenda: lance com o PIN. Se já foi paga, dê baixa com o PIN.');
+      // Hoje é 23/12: a guia do dia 21 bate com a agenda, mas não se paga mais com ela.
+      expect(r.obrigacao.faixa.texto).toBe('A guia chegou, mas o dia dela passou. Se já foi paga, dê baixa com o PIN. Se não, peça a guia atualizada ao contador.');
       await expect(lancar(guia, { pin: PIN_ERRADO })).rejects.toMatchObject(codigo('PIN_ERRADO'));
       expect([await m.titulos(n.t), await erros()]).toEqual([[], 1]);
 
@@ -416,6 +417,7 @@ jest.setTimeout(60_000);
       expect(await m.titulos(n.t)).toMatchObject([{ vencimento: '2026-12-28' }]);
       expect(feito.obrigacao).toMatchObject({ vence: '2026-12-21', faixa: { texto: 'A guia está em Contas a pagar, e vence segunda, 28/12. Se já foi paga, a baixa se dá lá.' } });
       expect((await lista(n.paulo)).pede.itens.find((i: any) => i.id === DAS).porque).toBe('Venceu segunda, 21/12 · a guia está em Contas a pagar, e vence segunda, 28/12');
+      expect(feito.obrigacao.pergunta.texto).toContain('A guia que está com a gente vence segunda, 28/12. Falta mais alguma coisa?');
       expect(await erros()).toBe(0);
     });
 
