@@ -581,6 +581,27 @@ descrever('as medidas da cozinha (Postgres)', () => {
       expect(mes).toMatchObject({ pedidas: 8, emBranco: 8 });
     });
 
+    it('com um horário para a entrega e outro para a retirada, a cozinha só fecha no dia em que nenhuma das duas abre', async () => {
+      const { t, loja, marina, rafael } = await c.lojaNoRio();
+      const semana = (dias: number[]) => JSON.stringify(dias.map((dia) => ({ dia, abre: '11:00', fecha: '23:00', ativo: true })));
+      // A entrega fecha às segundas, e a retirada, aos domingos: nenhum dia da semana fica sem as duas.
+      await c.q(
+        `insert into cardapio_config (tenant_id, unidade_id, token, horarios, horarios_retirada, horario_unico) values ($1, $2, $3, $4::jsonb, $5::jsonb, false)`,
+        [t, loja, randomUUID(), semana([0, 2, 3, 4, 5, 6]), semana([1, 2, 3, 4, 5, 6])],
+      );
+      const fechou = (data: string, conjunto: string) =>
+        c.q(`insert into horario_especial (tenant_id, unidade_id, nome, data, funcionamento, conjunto, created_at) values ($1, $2, 'Feriado', $3, 'fechada', $4, '2027-01-15T12:00:00Z')`, [t, loja, data, conjunto]);
+      await fechou('2027-01-20', 'entrega'); // a retirada abre
+      await fechou('2027-01-21', 'entrega');
+      await fechou('2027-01-21', 'retirada'); // aqui, nenhuma das duas
+      c.agora('2027-01-17 08:00');
+      await c.equipar(marina, 'Geladeira dos molhos', 'frio');
+      await c.ligar(marina);
+      c.agora('2027-01-22 09:00');
+      // De domingo 17 a quarta 20, duas por dia; quinta 21, nenhuma.
+      expect(await rafael.planilha()).toMatchObject({ pedidas: 8, emBranco: 8 });
+    });
+
     it('sai em PDF com os mesmos números, com o nome da loja e do mês no arquivo', async () => {
       const { marina, rafael } = await c.lojaNoRio();
       c.agora('2027-01-17 08:00');
