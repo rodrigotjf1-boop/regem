@@ -1,5 +1,5 @@
 import {
-  casaComABusca, chipsDaObrigacao, contarObrigacoes, filtrarObrigacoes, idDaObrigacao, lerId, oQuePedeVoce, ordenarObrigacoes, pedeVoce, periodosDaAgenda, quandoDaObrigacao,
+  acoesDaObrigacao, casaComABusca, chipsDaObrigacao, contarObrigacoes, filtrarObrigacoes, idDaObrigacao, lerId, oQuePedeVoce, ordenarObrigacoes, pedeVoce, periodosDaAgenda, quandoDaObrigacao,
   regimeDaEmpresa, situacaoDaObrigacao, type Fatos, type LinhaDaAgenda,
 } from './agenda.regras';
 import { eventoNaTela, faixaDaObrigacao, mensagemDoMes, paraQuemLe, perguntaAoContador, saudacao } from './agenda.textos';
@@ -7,7 +7,7 @@ import { quemFazAObrigacao } from './obrigacoes';
 
 const HOJE = '2026-12-23';
 const LOJA = '0a1b2c3d-0000-4000-8000-000000000001';
-const fatos = (mais: Partial<Fatos>): Fatos => ({ vence: '2027-01-20', guiaAte: null, guiaChegou: false, lancada: false, pagaEm: null, entregueEm: null, confirmadaEm: null, ...mais });
+const fatos = (mais: Partial<Fatos>): Fatos => ({ vence: '2027-01-20', guiaAte: null, guiaChegou: false, lancada: false, paga: false, entregue: false, confirmada: false, ...mais });
 const linha = (mais: Partial<LinhaDaAgenda>): LinhaDaAgenda => {
   const tipo = mais.tipo ?? 'das';
   const l = {
@@ -42,11 +42,11 @@ describe('agenda de impostos e obrigações: a lista', () => {
     expect(de('fgts', { guiaAte: '2026-12-23', guiaChegou: true, lancada: true })).toBe('lancada');
     // Lançada e vencida é atrasada: lançar não paga.
     expect(de('fgts', { vence: '2026-12-22', guiaChegou: true, lancada: true })).toBe('atrasada');
-    expect(de('fgts', { vence: '2026-12-22', pagaEm: '2026-12-21' })).toBe('paga');
-    expect(de('das', { pagaEm: '2026-12-21', confirmadaEm: '2026-12-23' })).toBe('confirmada');
+    expect(de('fgts', { vence: '2026-12-22', paga: true })).toBe('paga');
+    expect(de('das', { paga: true, confirmada: true })).toBe('confirmada');
     // A declaração fecha com o recibo; a janela nunca atrasa.
     expect(de('dctfweb', { vence: '2026-12-22' })).toBe('atrasada');
-    expect(de('dctfweb', { vence: '2026-12-22', entregueEm: '2026-12-20' })).toBe('entregue');
+    expect(de('dctfweb', { vence: '2026-12-22', entregue: true })).toBe('entregue');
     expect(de('janela_ibs_cbs', { vence: '2027-03-31' })).toBe('prevista');
   });
 
@@ -78,6 +78,33 @@ describe('agenda de impostos e obrigações: a lista', () => {
     expect(p.frase).toBe('2 coisas pedem você. E 1 do contador vence logo: peça o recibo a ele.');
     expect(p.itens.map((i) => i.porque)).toEqual(['A guia não chegou · vence quarta, 20/01 · último dia seguro terça, 19/01', 'Lançada · vence quarta, 30/12']);
     expect(oQuePedeVoce([linha({})]).frase).toBe('Nada pede você agora.');
+  });
+
+  it('a guia que Contas a pagar segurou: pede você, aponta o lugar, e a baixa não se dá aqui', () => {
+    const l = linha({ tipo: 'fgts', nome: 'FGTS de novembro', parada: 'nas_contas' });
+    expect(oQuePedeVoce([l]).itens[0].porque).toBe('A guia ficou segurada em Contas a pagar · vence quarta, 20/01');
+    expect(faixaDaObrigacao(l, true)).toMatchObject({ tom: 'atencao', titulo: 'A guia ficou segurada em Contas a pagar' });
+    expect(chipsDaObrigacao(l).map((c) => c.nome)).toEqual(['Guia segurada']);
+    expect(acoesDaObrigacao(l, true)).toEqual(['ver_em_contas', 'perguntar']);
+    const venceu = { ...l, situacao: 'atrasada' as const, vence: '2026-12-21' };
+    expect([oQuePedeVoce([venceu]).itens[0].porque, faixaDaObrigacao(venceu, true).texto]).toEqual([
+      'Venceu segunda, 21/12 · a guia está segurada em Contas a pagar', 'A guia está segurada em Contas a pagar. Veja lá quem recebe antes de pagar.',
+    ]);
+  });
+
+  it('o que dá para fazer em cada situação, e o gerente só olha', () => {
+    const de = (mais: Partial<LinhaDaAgenda>) => acoesDaObrigacao(linha(mais), true);
+    expect(de({})).toEqual(['enviar_guia', 'dar_baixa', 'perguntar']);
+    expect(de({ tipo: 'salario' })).toEqual(['informar_folha', 'dar_baixa', 'perguntar']);
+    expect([de({ situacao: 'lancada', naConta: true }), de({ situacao: 'paga', naConta: true })]).toEqual([['ver_em_contas', 'perguntar'], ['ver_em_contas']]);
+    expect([de({ situacao: 'paga', pagaEm: '2027-01-19' }), de({ situacao: 'confirmada', pagaEm: '2027-01-19' })]).toEqual([['desfazer_baixa'], []]);
+    expect([de({ tipo: 'dctfweb' }), de({ tipo: 'dctfweb', situacao: 'entregue', entregueEm: '2026-12-20' })]).toEqual([['juntar_recibo', 'perguntar'], ['desfazer_recibo']]);
+    expect([de({ tipo: 'janela_ibs_cbs' }), de({ tipo: 'janela_ibs_cbs', situacao: 'fechada' })]).toEqual([['perguntar'], ['perguntar']]);
+    expect(acoesDaObrigacao(linha({ tipo: 'salario' }), false)).toEqual([]);
+    // Para o gerente, a frase diz com quem está.
+    const L = [linha({ tipo: 'salario', situacao: 'atrasada', vence: '2026-12-07' }), linha({ tipo: 'taxa_prefeitura', competencia: '2027', parada: 'para_lancar' })];
+    expect(oQuePedeVoce(L, false).itens.map((i) => i.porque)).toEqual(['Venceu segunda, 07/12 · fale com o presidente', 'A guia chegou: falta o presidente lançar · vence quarta, 20/01']);
+    expect(oQuePedeVoce(L).itens.map((i) => i.porque)).toEqual(['Venceu segunda, 07/12 · se já pagou, dê baixa', 'A guia chegou: falta lançar com o PIN · vence quarta, 20/01']);
   });
 
   it('os filtros, as contagens e a ordem', () => {
@@ -147,6 +174,9 @@ describe('agenda de impostos e obrigações: as frases', () => {
       '1. DAS de dezembro (Empresa toda): quarta, 20/01', '2. Salários de dezembro (Loja Centro): quinta, 07/01', 'E me confirma, por favor:', '- A empresa entrega a DeSTDA?',
     ].join('\n'));
     expect(mes).not.toContain('R$');
+    // A guia que ficou longe do esperado: vai o quanto, nunca o valor que a loja esperava.
+    const motivos = [{ motivo: 'valor_longe' as const, texto: 'O valor está 40,0% acima do esperado, que é perto de R$ 1.000,00.', aoContador: 'O valor está 40,0% acima do esperado.' }, { motivo: 'sem_empresa' as const, texto: 'Falta o CNPJ da empresa.', aoContador: '' }];
+    expect(perguntaAoContador(linha({}), inicio, motivos)).toBe('Olá, Alex! Aqui é da Lanchonete Modelo. Sobre: DAS de dezembro, que vence quarta, 20/01. A guia que chegou não bate com a agenda. O valor está 40,0% acima do esperado. Pode conferir?');
   });
 
   it('o que aconteceu: quem não vê valores lê o fato sem o valor', () => {

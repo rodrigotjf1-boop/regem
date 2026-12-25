@@ -18,8 +18,10 @@ const noDiaEscrito = (dia: string): string => `${[0, 6].includes(diaDaSemanaDe(d
 export const paraQuemLe = (texto: string, presidente: boolean): string => (presidente ? texto : texto.replace(/\bVocê (paga|emite)\b/g, 'O presidente $1').replace(/\bvocê paga\b/g, 'o presidente paga'));
 
 /** A guia que virou conta tem a baixa em Contas a pagar; o resto (o salário, o 13º, a guia não lançada), aqui, com o PIN. */
-const ondeDarBaixa = (naConta: boolean, presidente: boolean): string =>
-  naConta ? 'A guia está em Contas a pagar. Se já foi paga, a baixa se dá lá.' : `Se já foi paga, ${presidente ? 'dê baixa com o PIN' : 'o presidente dá baixa com o PIN'}.`;
+const ondeDarBaixa = (l: LinhaDaAgenda, presidente: boolean): string =>
+  l.naConta ? 'A guia está em Contas a pagar. Se já foi paga, a baixa se dá lá.'
+    : l.parada === 'nas_contas' ? 'A guia está segurada em Contas a pagar. Veja lá quem recebe antes de pagar.'
+      : `Se já foi paga, ${presidente ? 'dê baixa com o PIN' : 'o presidente dá baixa com o PIN'}.`;
 
 export function faixaDaObrigacao(l: LinhaDaAgenda, presidente: boolean, prova: string | null = null): Faixa {
   const declaracao = OBRIGACOES[l.tipo].especie === 'declarar';
@@ -29,16 +31,20 @@ export function faixaDaObrigacao(l: LinhaDaAgenda, presidente: boolean, prova: s
     return { tom: 'info', titulo: `Janela de ${diaBr(l.abre as string)} a ${diaBr(l.vence)}`, texto: 'Quem escolhe é você com o contador. O Regem leva as perguntas.' };
   if (l.situacao === 'entregue') return { tom: 'ok', titulo: `Entregue pelo contador em ${diaBr(l.entregueEm as string)}`, texto: prova ?? 'O recibo está anotado aqui.' };
   if (l.situacao === 'confirmada') return { tom: 'ok', titulo: 'Confirmada no governo', texto: prova ?? 'A consulta oficial mostra o pagamento.' };
-  if (l.situacao === 'paga') return { tom: 'ok', titulo: `Paga em ${diaBr(l.pagaEm as string)}`, texto: prova ?? 'A baixa está em Contas a pagar.' };
+  if (l.situacao === 'paga') return { tom: 'ok', titulo: l.pagaEm ? `Paga em ${diaBr(l.pagaEm)}` : 'Paga', texto: prova ?? 'A baixa está em Contas a pagar.' };
   if (l.situacao === 'atrasada')
     return declaracao
       ? { tom: 'critico', titulo: `Venceu ${vence} e falta o recibo`, texto: 'Se o contador já entregou, junte o recibo. Se não, pergunte a ele hoje.' }
-      : { tom: 'critico', titulo: `Venceu ${vence} e não foi paga`, texto: ondeDarBaixa(l.naConta, presidente) };
-  if (l.parada === 'segurada') return { tom: 'atencao', titulo: 'A guia chegou e ficou segurada', texto: `Vence ${vence}. Veja o que não bate e pergunte ao contador.` };
-  if (l.parada === 'para_lancar') return { tom: 'ouro', titulo: 'A guia chegou e bate com a agenda', texto: `Vence ${vence}. Lance com o PIN, e ela entra em Contas a pagar.` };
+      : { tom: 'critico', titulo: `Venceu ${vence} e não foi paga`, texto: ondeDarBaixa(l, presidente) };
+  if (l.parada === 'nas_contas') return { tom: 'atencao', titulo: 'A guia ficou segurada em Contas a pagar', texto: `Vence ${vence}. Veja lá quem recebe: é de lá que se libera ou se descarta.` };
+  if (l.parada === 'segurada')
+    return { tom: 'atencao', titulo: 'A guia chegou e ficou segurada', texto: `Vence ${vence}. ${presidente ? 'Veja o que não bate e pergunte ao contador.' : 'O presidente vê com o contador o que não bate.'}` };
+  if (l.parada === 'para_lancar')
+    return { tom: 'ouro', titulo: 'A guia chegou e bate com a agenda', texto: `Vence ${vence}. ${presidente ? 'Lance com o PIN' : 'O presidente lança com o PIN'}, e ela entra em Contas a pagar.` };
   if (l.situacao === 'semguia')
     return { tom: 'atencao', titulo: 'A guia não chegou', texto: `Vence ${vence}. O último dia seguro é ${diaEscrito(l.ultimoDiaSeguro as string)}: o aviso deste dia é obrigatório.` };
-  if (l.situacao === 'lancada') return { tom: 'info', titulo: 'A guia chegou e está em Contas a pagar', texto: `Vence ${vence}. Lançar não paga: quem paga é você, no banco.` };
+  if (l.situacao === 'lancada')
+    return { tom: 'info', titulo: 'A guia chegou e está em Contas a pagar', texto: `Vence ${vence}. Lançar não paga: quem paga é ${presidente ? 'você' : 'o presidente'}, no banco.` };
   if (l.situacao === 'vencelogo')
     return { tom: 'ouro', titulo: `Vence ${vence}`, texto: declaracao ? 'O contador entrega. Quando ele mandar o recibo, fecha aqui.' : paraQuemLe('Você paga, no banco.', presidente) };
   return { tom: 'info', titulo: `Prevista para ${vence}`, texto: l.estimado ? 'O valor é estimado até a guia ou a folha chegar.' : 'Nada a fazer por enquanto.' };
@@ -75,12 +81,13 @@ export const saudacao = (quem: string | null, empresa: string): string => {
   return `Olá${nome ? `, ${nome}` : ''}!${casa ? ` Aqui é da ${casa}.` : ''}`;
 };
 
-/** A pergunta que cada situação pede. A pessoa lê e muda antes de mandar. */
+/** A pergunta que cada situação pede. A pessoa lê e muda antes de mandar. Do que não bate vai o fato, nunca o valor que a loja esperava. */
 export function perguntaAoContador(l: LinhaDaAgenda, inicio: string, segurada: readonly Motivo[] = []): string {
   if (l.situacao === 'fechada') return `${inicio} Sobre: ${l.nome}. A janela fechou em ${diaBr(l.vence)}. O que ficou escolhido para a empresa?`;
   if (l.quemFaz === 'janela') return perguntasDaJanela(l.tipo, l, inicio);
   const venceu = l.situacao === 'atrasada' ? 'que venceu' : 'que vence';
-  const pede = segurada.length ? `A guia que chegou não bate com a agenda. ${segurada.map((m) => m.texto).join(' ')} Pode conferir?`
+  const naoBate = segurada.map((m) => m.aoContador ?? m.texto).filter(Boolean);
+  const pede = naoBate.length ? `A guia que chegou não bate com a agenda. ${naoBate.join(' ')} Pode conferir?`
     : l.quemFaz === 'contador' ? (l.situacao === 'atrasada' ? 'Já foi entregue? Pode me mandar o recibo?' : 'Pode me mandar o recibo quando entregar?')
       : OBRIGACOES[l.tipo].guia ? (l.situacao === 'atrasada' ? 'Foi paga? Se não, pode mandar a guia atualizada?' : 'Já saiu a guia?')
         : 'Qual é o total da folha?';
@@ -103,7 +110,7 @@ export function mensagemDoMes(mes: string, L: readonly Pick<LinhaDaAgenda, 'nome
 
 /** Cada mudança vira um evento, que não se apaga. O detalhe nunca leva documento, telefone, código de pagamento nem chave Pix. */
 export const ACOES_DA_AGENDA = [
-  'guia_chegou', 'guia_segurada', 'guia_reconferida', 'guia_descartada', 'guia_lancada', 'guia_na_conferencia',
+  'guia_chegou', 'guia_segurada', 'guia_reconferida', 'guia_voltou', 'guia_mudou', 'guia_descartada', 'guia_lancada', 'guia_na_conferencia',
   'folha', 'baixa', 'baixa_desfeita', 'recibo', 'recibo_desfeito', 'perguntou',
   'contador_confere', 'contador_outra_data', 'contador_nao_tem',
   'comecou', 'mes_mandado', 'mes_conferido', 'contador_mudou', 'ajustes_mudaram', 'respondeu',
@@ -119,6 +126,8 @@ export function eventoNaTela(e: EventoDaAgenda, o: { eu: string; veValores: bool
     guia_chegou: () => `a guia chegou${valor(d.valorCentavos)}${d.vencimento ? `, com vencimento em ${dia(d.vencimento)}` : ''}, e bate com a agenda`,
     guia_segurada: () => `a guia chegou${valor(d.valorCentavos)}, e ficou segurada`,
     guia_reconferida: () => (d.confere ? 'a guia foi corrigida, e bate com a agenda' : 'a guia foi corrigida, e segue segurada'),
+    guia_voltou: () => `a guia descartada chegou de novo${valor(d.valorCentavos)}, e ${d.confere ? 'bate com a agenda' : 'ficou segurada'}`,
+    guia_mudou: () => 'a guia era de outra obrigação, e saiu daqui',
     guia_descartada: () => 'a guia foi descartada',
     guia_lancada: () => `a guia foi lançada em Contas a pagar com o PIN${d.contadorConfirmou ? ', com a confirmação do contador' : ''}`,
     guia_na_conferencia: () => 'a guia foi para Contas a pagar e ficou segurada lá, na conferência de quem recebe',

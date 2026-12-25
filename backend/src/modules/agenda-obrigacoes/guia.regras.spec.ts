@@ -44,6 +44,10 @@ describe('a guia que chegou × a agenda', () => {
     expect([motivos(cem(115_000), e), motivos(cem(85_000), e)]).toEqual([['confere'], ['confere']]);
     expect([motivos(cem(115_001), e), motivos(cem(84_999), e)]).toEqual([['segurada', 'valor_longe'], ['segurada', 'valor_longe']]);
     expect(conferirGuia(cem(130_000), e)).toMatchObject({ titulo: 'Segurei esta guia', texto: expect.stringContaining('30,0% acima do esperado') });
+    // O valor que a loja esperava fica na tela: na pergunta ao contador vai só o quanto.
+    expect(conferirGuia(cem(130_000), e).motivos).toEqual([
+      { motivo: 'valor_longe', texto: 'O valor está 30,0% acima do esperado, que é perto de R$ 1.000,00.', aoContador: 'O valor está 30,0% acima do esperado.' },
+    ]);
     expect(conferirGuia(cem(130_000), e, true)).toMatchObject({ situacao: 'confere', titulo: 'O contador confirmou esta guia' });
     // Sem de onde tirar um valor, a guia não é segurada por ele: a linha diz que não há com que comparar.
     expect(conferirGuia(cem(130_000), esperado({ valorCentavos: null }))).toMatchObject({ situacao: 'confere', texto: expect.stringContaining('Não há um valor esperado') });
@@ -80,6 +84,7 @@ describe('a guia que chegou × a agenda', () => {
     const digitada = guia({ vencimento: '2026-12-18', linhaDigitavel: undefined, valorCentavos: 900_000 });
     expect(motivos(digitada, fgts())).toEqual(['segurada', 'valor_longe']);
     expect(motivos(digitada, fgts({ podeVirAcima: true }))).toEqual(['confere']);
+    expect(conferirGuia(digitada, fgts({ podeVirAcima: true })).comparacao.find((l) => l.oQue === 'valor')).toMatchObject({ confere: 'perto', resposta: 'Acima: +28,6%' });
     expect(motivos({ ...digitada, valorCentavos: 500_000 }, fgts({ podeVirAcima: true }))).toEqual(['segurada', 'valor_longe']);
   });
 

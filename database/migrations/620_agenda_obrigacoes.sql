@@ -177,7 +177,7 @@ create table if not exists obrigacao_pergunta (
   -- `empresa`, a raiz do CNPJ ou a loja (a parte variável do 13º é de cada loja).
   lugar                text not null,
   pergunta             text not null,
-  -- sim ou nao; no regime, o código do regime confirmado (o CRT da nota).
+  -- sim ou nao; no regime, o código do regime confirmado.
   resposta             text not null,
   respondida_por       uuid,
   respondida_por_nome  text,

@@ -98,15 +98,16 @@ export type Esperado = {
 };
 
 export const MOTIVOS = [
-  'outra_empresa', 'outro_mes', 'ja_paga', 'outra_guia', 'so_pix', 'outro_codigo', 'pix_de_pessoa', 'valor_do_codigo',
+  'nao_se_le', 'outra_empresa', 'outro_mes', 'ja_paga', 'outra_guia', 'so_pix', 'outro_codigo', 'pix_de_pessoa', 'valor_do_codigo',
   'sem_empresa', 'sem_mes', 'sem_vencimento', 'outro_vencimento', 'valor_longe', 'pix_sem_cobranca',
 ] as const;
 export type CodigoDoMotivo = (typeof MOTIVOS)[number];
 /** Estes nunca viram conta: só descartar, ou perguntar ao contador. Os outros, o contador pode confirmar. */
 const NUNCA: ReadonlySet<CodigoDoMotivo> = new Set([
-  'outra_empresa', 'outro_mes', 'ja_paga', 'outra_guia', 'so_pix', 'outro_codigo', 'pix_de_pessoa', 'valor_do_codigo',
+  'nao_se_le', 'outra_empresa', 'outro_mes', 'ja_paga', 'outra_guia', 'so_pix', 'outro_codigo', 'pix_de_pessoa', 'valor_do_codigo',
 ]);
-export type Motivo = { motivo: CodigoDoMotivo; texto: string };
+/** `aoContador`: como isto vai na pergunta a ele, quando é outra frase (o valor que a loja esperava não sai daqui). Vazio: não é com ele. */
+export type Motivo = { motivo: CodigoDoMotivo; texto: string; aoContador?: string };
 
 export type LinhaDaComparacao = {
   oQue: 'empresa' | 'mes' | 'vencimento' | 'valor' | 'forma' | 'paga';
@@ -136,13 +137,14 @@ function diferenca(valor: number, esperado: number): string {
 
 /**
  * Compara a guia com a agenda. `contadorConfirmou`: o presidente disse que o contador confirmou o que não batia — só vale para os motivos
- * que ele pode confirmar.
+ * que ele pode confirmar. `fechada`: o código ou o Pix guardado não se lê mais, e não há com o que pagar.
  */
-export function conferirGuia(g: GuiaLida, e: Esperado, contadorConfirmou = false): ResultadoDaGuia {
+export function conferirGuia(g: GuiaLida, e: Esperado, contadorConfirmou = false, fechada = false): ResultadoDaGuia {
   const { tipo, competencia } = e.obrigacao;
   const motivos: Motivo[] = [];
   const comparacao: LinhaDaComparacao[] = [];
-  const nao = (motivo: CodigoDoMotivo, texto: string): void => void motivos.push({ motivo, texto });
+  const nao = (motivo: CodigoDoMotivo, texto: string, aoContador?: string): void => void motivos.push({ motivo, texto, ...(aoContador === undefined ? {} : { aoContador }) });
+  if (fechada) nao('nao_se_le', 'O código guardado desta guia não abre mais: mande a guia de novo.', '');
   const linha = (oQue: LinhaDaComparacao['oQue'], titulo: string, naGuia: string, naAgenda: string, confere: LinhaDaComparacao['confere'], resposta: string): void =>
     void comparacao.push({ oQue, titulo, naGuia, naAgenda, confere, resposta });
   const semDado = 'Não está na guia';
@@ -152,7 +154,8 @@ export function conferirGuia(g: GuiaLida, e: Esperado, contadorConfirmou = false
   const daEmpresa = e.cnpj ? cnpjComMascara(e.cnpj) : 'Sem o CNPJ na configuração fiscal';
   if (!cnpj || !e.cnpj) {
     linha('empresa', 'Empresa', cnpj ? cnpjComMascara(cnpj) : semDado, daEmpresa, 'sem_dado', 'Não dá para comparar');
-    nao('sem_empresa', cnpj ? 'Falta o CNPJ da empresa na configuração fiscal para comparar com o da guia.' : 'A guia não traz um CNPJ que dê para conferir.');
+    if (cnpj) nao('sem_empresa', 'Falta o CNPJ da empresa na configuração fiscal para comparar com o da guia.', '');
+    else nao('sem_empresa', 'A guia não traz um CNPJ que dê para conferir.');
   } else {
     const bate = raizDoCnpj(cnpj) === raizDoCnpj(e.cnpj);
     linha('empresa', 'Empresa', cnpjComMascara(cnpj), daEmpresa, bate ? 'sim' : 'nao', bate ? 'Confere' : 'Diferente');
@@ -181,10 +184,15 @@ export function conferirGuia(g: GuiaLida, e: Esperado, contadorConfirmou = false
   const valor = g.valorCentavos as number;
   if (e.valorCentavos === null) linha('valor', 'Valor', emReais(valor), 'Sem um valor para comparar', 'sem_dado', 'Confira com o contador');
   else {
-    const longe = Math.abs(valor - e.valorCentavos) * 100 > e.valorCentavos * TOLERANCIA_POR_CENTO && !(e.podeVirAcima && valor > e.valorCentavos);
+    const passa = Math.abs(valor - e.valorCentavos) * 100 > e.valorCentavos * TOLERANCIA_POR_CENTO;
+    const longe = passa && !(e.podeVirAcima && valor > e.valorCentavos);
     const quanto = diferenca(valor, e.valorCentavos);
-    linha('valor', 'Valor', emReais(valor), `≈ ${emReais(e.valorCentavos)}`, longe ? 'nao' : valor === e.valorCentavos ? 'sim' : 'perto', valor === e.valorCentavos ? 'Confere' : `${longe ? 'Longe' : 'Perto'}: ${quanto}`);
-    if (longe) nao('valor_longe', `O valor está ${quanto.slice(1)} ${valor > e.valorCentavos ? 'acima' : 'abaixo'} do esperado, que é perto de ${emReais(e.valorCentavos)}.`);
+    const rotulo = longe ? 'Longe' : passa ? 'Acima' : 'Perto';
+    linha('valor', 'Valor', emReais(valor), `≈ ${emReais(e.valorCentavos)}`, longe ? 'nao' : valor === e.valorCentavos ? 'sim' : 'perto', valor === e.valorCentavos ? 'Confere' : `${rotulo}: ${quanto}`);
+    if (longe) {
+      const onde = `O valor está ${quanto.slice(1)} ${valor > e.valorCentavos ? 'acima' : 'abaixo'} do esperado`;
+      nao('valor_longe', `${onde}, que é perto de ${emReais(e.valorCentavos)}.`, `${onde}.`);
+    }
   }
   if (g.valorNoCodigo !== null) nao('valor_do_codigo', `O valor escrito é ${emReais(valor)}, e o do código é ${emReais(g.valorNoCodigo)}.`);
 
@@ -196,7 +204,11 @@ export function conferirGuia(g: GuiaLida, e: Esperado, contadorConfirmou = false
   } else if (e.outra) {
     const dela = `${e.outra.valorCentavos ? `, de ${emReais(e.outra.valorCentavos)}` : ''}${e.outra.vencimento ? `, com vencimento em ${diaBr(e.outra.vencimento)}` : ''}`;
     linha('paga', 'Já paga?', '', e.outra.lancada ? 'Já está em Contas a pagar' : 'Já chegou outra', 'nao', 'Repetida');
-    nao('outra_guia', `Já ${e.outra.lancada ? 'está em Contas a pagar' : 'chegou'} outra guia desta obrigação${dela}. ${e.outra.lancada ? 'Se esta é a certa, desfaça o lançamento da outra antes.' : 'Descarte a que não vale.'}`);
+    nao(
+      'outra_guia',
+      `Já ${e.outra.lancada ? 'está em Contas a pagar' : 'chegou'} outra guia desta obrigação${dela}. ${e.outra.lancada ? 'Se esta é a certa, desfaça o lançamento da outra antes.' : 'Descarte a que não vale.'}`,
+      `Chegaram duas guias desta obrigação${dela ? `, e a outra é a${dela.slice(1)}` : ''}. Qual vale?`,
+    );
   } else linha('paga', 'Já paga?', '', 'Ainda não', 'sim', 'Confere');
 
   const nunca = motivos.filter((m) => NUNCA.has(m.motivo));
@@ -232,7 +244,7 @@ function conferirAForma(
 }
 
 const TITULO_DO_NUNCA: Partial<Record<CodigoDoMotivo, string>> = {
-  outra_empresa: 'esta guia é de outra empresa', ja_paga: 'esta já foi paga', outra_guia: 'já há outra guia desta obrigação', so_pix: 'o FGTS é só por Pix',
+  nao_se_le: 'esta guia não abre mais', outra_empresa: 'esta guia é de outra empresa', ja_paga: 'esta já foi paga', outra_guia: 'já há outra guia desta obrigação', so_pix: 'o FGTS é só por Pix',
   outro_codigo: 'o código não é de guia de imposto', pix_de_pessoa: 'o Pix é de uma pessoa', valor_do_codigo: 'o valor não é o do código',
 };
 const tituloDoNunca = (m: Motivo, g: GuiaLida): string =>

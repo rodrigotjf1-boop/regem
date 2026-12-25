@@ -81,22 +81,22 @@ export type Fatos = {
   vence: string;
   /** Até quando a guia deveria ter chegado. Nulo: não tem guia. */
   guiaAte: string | null;
-  /** Há uma guia dela que não foi descartada. */
+  /** Há uma guia dela que pode valer: a de outra empresa ou de outro mês não conta. */
   guiaChegou: boolean;
   /** A guia é uma conta a pagar, e a conta está de pé. */
   lancada: boolean;
-  pagaEm: string | null;
-  entregueEm: string | null;
-  confirmadaEm: string | null;
+  paga: boolean;
+  entregue: boolean;
+  confirmada: boolean;
 };
 
 /** A situação, a mesma em todo lugar: na lista, na contagem, na gaveta e no aviso. */
 export function situacaoDaObrigacao(tipo: Tipo, f: Fatos, hoje: string): Situacao {
   const { especie } = OBRIGACOES[tipo];
   if (especie === 'escolher') return f.vence < hoje ? 'fechada' : 'prevista';
-  if (especie === 'declarar' && f.entregueEm) return 'entregue';
-  if (especie === 'pagar' && f.confirmadaEm) return 'confirmada';
-  if (especie === 'pagar' && f.pagaEm) return 'paga';
+  if (especie === 'declarar' && f.entregue) return 'entregue';
+  if (especie === 'pagar' && f.confirmada) return 'confirmada';
+  if (especie === 'pagar' && f.paga) return 'paga';
   const faltam = diasEntre(hoje, f.vence);
   if (faltam < 0) return 'atrasada';
   if (especie === 'pagar') {
@@ -107,8 +107,11 @@ export function situacaoDaObrigacao(tipo: Tipo, f: Fatos, hoje: string): Situaca
 }
 export const acabou = (s: Situacao): boolean => s === 'paga' || s === 'confirmada' || s === 'entregue' || s === 'fechada';
 
-/** A guia que chegou e ainda não é conta: falta o presidente lançar, ou ela não confere com a agenda. */
-export type GuiaParada = 'para_lancar' | 'segurada' | null;
+/**
+ * A guia que chegou e ainda não é conta: falta o presidente lançar; ela não confere com a agenda; ou ele a lançou, e a conferência de quem
+ * recebe a segurou em Contas a pagar.
+ */
+export type GuiaParada = 'para_lancar' | 'segurada' | 'nas_contas' | null;
 
 /** O que espera o presidente. A declaração que vence logo é com o contador. */
 export const pedeVoce = (tipo: Tipo, s: Situacao, parada: GuiaParada): boolean =>
@@ -145,8 +148,26 @@ export function chipsDaObrigacao(l: LinhaDaAgenda): Chip[] {
   if (l.quemFaz === 'janela' && l.situacao !== 'fechada') chips.push({ tipo: 'janela', nome: 'Janela de escolha' });
   if (l.podeVirMaior && !acabou(l.situacao)) chips.push({ tipo: 'pode_vir_maior', nome: 'Pode vir maior' });
   if (l.parada && !acabou(l.situacao))
-    chips.push(l.parada === 'segurada' ? { tipo: 'guia_segurada', nome: 'Guia segurada' } : { tipo: 'guia_para_lancar', nome: 'Guia para lançar' });
+    chips.push(l.parada === 'para_lancar' ? { tipo: 'guia_para_lancar', nome: 'Guia para lançar' } : { tipo: 'guia_segurada', nome: 'Guia segurada' });
   return chips;
+}
+
+/** O que a pessoa pode fazer com ela agora. A gravação confere pela mesma função: o botão que não aparece também não funciona. */
+export type Acao = 'enviar_guia' | 'informar_folha' | 'dar_baixa' | 'desfazer_baixa' | 'juntar_recibo' | 'desfazer_recibo' | 'perguntar' | 'ver_em_contas';
+export function acoesDaObrigacao(l: Pick<LinhaDaAgenda, 'tipo' | 'situacao' | 'parada' | 'naConta'>, presidente: boolean): Acao[] {
+  if (!presidente) return [];
+  const { especie, area, guia } = OBRIGACOES[l.tipo];
+  const aberta = !acabou(l.situacao);
+  const acoes: Acao[] = [];
+  if (l.naConta || l.parada === 'nas_contas') acoes.push('ver_em_contas');
+  else if (especie === 'pagar' && aberta) {
+    if (guia) acoes.push('enviar_guia');
+    if (area === 'folha') acoes.push('informar_folha');
+    acoes.push('dar_baixa');
+  } else if (l.situacao === 'paga') acoes.push('desfazer_baixa');
+  if (especie === 'declarar') acoes.push(aberta ? 'juntar_recibo' : 'desfazer_recibo');
+  if (aberta || l.situacao === 'fechada') acoes.push('perguntar');
+  return acoes;
 }
 
 const texto = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -226,18 +247,25 @@ export function periodosDaAgenda(comecouEm: string, hoje: string): { valor: stri
 
 export type OQuePede = { frase: string; itens: { id: string; nome: string; escopo: string; situacao: Situacao; valorCentavos: number | null; estimado: boolean; porque: string }[] };
 
-function porquePede(l: LinhaDaAgenda): string {
+/** Quem lança, dá baixa e pergunta ao contador é o presidente: para o gerente, a frase diz isso. */
+function porquePede(l: LinhaDaAgenda, presidente: boolean): string {
   const vence = diaEscrito(l.vence);
-  if (l.situacao === 'atrasada')
-    return `Venceu ${vence} · ${l.naConta ? 'a guia está em Contas a pagar' : l.quemFaz === 'contador' ? 'peça o recibo ao contador' : 'pergunte ao contador'}`;
+  if (l.situacao === 'atrasada') {
+    const oQueFazer = l.naConta ? 'a guia está em Contas a pagar'
+      : l.parada === 'nas_contas' ? 'a guia está segurada em Contas a pagar'
+        : !presidente ? 'fale com o presidente'
+          : l.quemFaz === 'contador' ? 'peça o recibo ao contador' : OBRIGACOES[l.tipo].guia ? 'pergunte ao contador' : 'se já pagou, dê baixa';
+    return `Venceu ${vence} · ${oQueFazer}`;
+  }
+  if (l.parada === 'nas_contas') return `A guia ficou segurada em Contas a pagar · vence ${vence}`;
   if (l.parada === 'segurada') return `A guia chegou e ficou segurada · vence ${vence}`;
-  if (l.parada === 'para_lancar') return `A guia chegou: falta lançar com o PIN · vence ${vence}`;
+  if (l.parada === 'para_lancar') return `A guia chegou: falta ${presidente ? 'lançar com o PIN' : 'o presidente lançar'} · vence ${vence}`;
   if (l.situacao === 'semguia') return `A guia não chegou · vence ${vence}${l.ultimoDiaSeguro ? ` · último dia seguro ${diaEscrito(l.ultimoDiaSeguro)}` : ''}`;
   return `${l.situacao === 'lancada' ? 'Lançada · vence' : 'Vence'} ${vence}`;
 }
 
 /** Sobre TUDO o que a pessoa vê, nunca sobre o que a busca deixou na tela: o que pede não some com um filtro. */
-export function oQuePedeVoce(L: readonly LinhaDaAgenda[]): OQuePede {
+export function oQuePedeVoce(L: readonly LinhaDaAgenda[], presidente = true): OQuePede {
   const pedem = ordenarObrigacoes(L.filter((l) => pedeVoce(l.tipo, l.situacao, l.parada)));
   const doContador = L.filter((l) => l.quemFaz === 'contador' && l.situacao === 'vencelogo').length;
   const resto = !doContador ? '' : doContador === 1 ? ' E 1 do contador vence logo: peça o recibo a ele.' : ` E ${doContador} do contador vencem logo: peça os recibos a ele.`;
@@ -245,7 +273,7 @@ export function oQuePedeVoce(L: readonly LinhaDaAgenda[]): OQuePede {
   return {
     frase: `${n ? `${n} ${n === 1 ? 'coisa pede' : 'coisas pedem'} você.` : 'Nada pede você agora.'}${resto}`,
     itens: pedem.map((l) => ({
-      id: l.id, nome: l.nome, escopo: l.escopo, situacao: l.situacao, valorCentavos: l.valorCentavos, estimado: l.estimado, porque: porquePede(l),
+      id: l.id, nome: l.nome, escopo: l.escopo, situacao: l.situacao, valorCentavos: l.valorCentavos, estimado: l.estimado, porque: porquePede(l, presidente),
     })),
   };
 }
