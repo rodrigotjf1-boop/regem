@@ -6,6 +6,7 @@ import { apiCompras } from '@/lib/api-compras-prontas';
 import type { PrecoNaGaveta } from '@/lib/compras-prontas';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { toast } from '@/lib/toast';
+import { useLevarOFoco } from '@/lib/use-levar-o-foco';
 import { Button } from '@/components/ui/button';
 import { ListaDados, NomeComApoio, texto2 } from '@/components/ui/lista';
 import { SkeletonList } from '@/components/ui/skeleton';
@@ -32,6 +33,7 @@ export function GavetaDoPreco({ itemId, nome, podeMudar, voltarPara, aoFechar, a
   const idDoTopo = `${useId()}-topo`;
   const [estado, setEstado] = useState<Estado>({ tipo: 'carregando' });
   const [ocupado, setOcupado] = useState(false);
+  const irPara = useLevarOFoco();
   const ler = useRef(soAMaisNova()).current;
 
   const carregar = useCallback(() => {
@@ -56,7 +58,7 @@ export function GavetaDoPreco({ itemId, nome, podeMudar, voltarPara, aoFechar, a
       setEstado({ tipo: 'pronto', p: novo });
       toast.success(feito);
       aoMudar();
-      requestAnimationFrame(() => document.getElementById(idDoTopo)?.focus());
+      irPara(idDoTopo);
     } catch (e) {
       toast.error(handleApiError(e, 'Não consegui guardar agora. Nada mudou.'));
     } finally {

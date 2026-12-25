@@ -196,6 +196,20 @@ const focoNo = (page, rotulo) => ate(async () => espacos(await page.evaluate(() 
 /** O foco está na faixa que começa com esta frase. */
 const focoNaFaixa = (page, frase) => ate(async () => espacos(await page.evaluate(() => document.activeElement?.textContent ?? '')).startsWith(frase), 3000);
 const campo = (g, nome) => g.getByLabel(nome, { exact: true });
+/** O aparelho ocupado: o quadro seguinte chega antes de a tela mostrar a mudança. Quem pede o foco nele perde o que acabou de nascer (ERR-1993). */
+async function comOAparelhoOcupado(page, fazer) {
+  await page.evaluate(() => {
+    window.quadroDeVerdade = window.requestAnimationFrame;
+    window.requestAnimationFrame = (f) => {
+      f(performance.now());
+      return 0;
+    };
+  });
+  await fazer();
+  await page.evaluate(() => {
+    window.requestAnimationFrame = window.quadroDeVerdade;
+  });
+}
 /** O texto que passa da borda do próprio botão: a medida comum pula o botão que tem ícone (ERR-1986). */
 const botoesApertados = (page) =>
   page.evaluate(() =>
@@ -219,6 +233,19 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     ok(t && !achou.length, `${rotulo}${achou.length ? ` (apareceu: ${achou.join(', ')})` : ''}`);
   };
 
+  /** Vai ao endereço e espera a tela dele. A que não vem para o roteiro com o que ficou no lugar: "tempo estourado" não conta nada. */
+  async function irA({ page, S, erros }, caminho, espera) {
+    await page.goto(base + caminho);
+    const veio = await page
+      .locator(espera)
+      .first()
+      .waitFor({ state: 'visible', timeout: 20000 })
+      .then(() => true, () => false);
+    if (veio) return;
+    const ficou = umaLinha(await page.locator('body').innerText().catch((e) => e?.message), 400);
+    throw new Error(`${caminho} não abriu. Na tela: ${ficou}. Últimos pedidos: ${S.pedidos.slice(-5).join(', ')}. Erros: ${umaLinha(erros.join(' | '), 200) || 'nenhum'}`);
+  }
+
   async function abrir(w, { S = servidor(), token = PRESIDENTE, caminho = '/operacao?aba=compras', espera = '#compras-titulo' } = {}) {
     const ctx = await nav.newContext({ viewport: { width: w, height: alturaDe(w) }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
     await comALojaEscolhida(ctx, CENTRO.id);
@@ -234,8 +261,7 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
         if (!/closed|handled/i.test(String(e?.message))) S.desconhecidos.push(umaLinha(e?.message, 120));
       }),
     );
-    await page.goto(base + caminho);
-    await page.locator(espera).first().waitFor({ state: 'visible', timeout: 20000 });
+    await irA({ page, S, erros }, caminho, espera);
     return { ctx, page, erros, S, main: page.locator('main') };
   }
   /** O fim de cada parte: nenhum erro na página e nada pedido fora do que o servidor tem. */
@@ -461,8 +487,7 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     await naTela('a leitura dos preços que falhou', 'Não consegui carregar os preços agora.');
 
     // os ajustes, com a barra de alterações
-    await page.goto(`${base}/compras-config`);
-    await page.locator('#compras-ajustes-titulo').waitFor({ state: 'visible', timeout: 20000 });
+    await irA(t, '/compras-config', '#compras-ajustes-titulo');
     await mostra(
       main,
       ['Ajustes de compras', '6 ajustes em 2 grupos', 'Deixar o pedido pronto', 'Contar jogo e feriado', '🔒 Nunca fecha sozinho', 'O aviso aparece em Estoque › Preços, para quem vê valores.', 'Avisar altas pequenas seguidas'],
@@ -477,8 +502,7 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     ok(await sumiu(botao(main, 'Descartar')), `${w}: descartar tira a barra`);
 
     // os dias de entrega, no cadastro do fornecedor
-    await page.goto(`${base}/cadastros?secao=fornecedor`);
-    await botao(main, 'Quando entrega: Bebidas Litoral').waitFor({ state: 'visible', timeout: 20000 });
+    await irA(t, '/cadastros?secao=fornecedor', 'main button[aria-label="Quando entrega: Bebidas Litoral"]');
     await conferir(page, `${w}: o cadastro com "Quando entrega"`, botao(main, 'Quando entrega: Bebidas Litoral'), 'main');
     g = await abrirEntrega(page);
     await mostra(g, ['Em que dias ele entrega', 'Quarta, às 09:00. O pedido vai até a véspera, às 15:00.'], `${w}: os dias de entrega do fornecedor`);
@@ -535,12 +559,15 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     await semAvisos(page);
     await mudar(page, g);
     await campo(g, 'Refrigerante em lata').fill('30');
-    await botao(g, 'Guardar as quantidades').click();
-    await mostra(g, ['O pedido mudou enquanto você olhava. Confira as quantidades de agora.'], 'a recusa diz que o pedido mudou');
+    await comOAparelhoOcupado(page, async () => {
+      await botao(g, 'Guardar as quantidades').click();
+      await mostra(g, ['O pedido mudou enquanto você olhava. Confira as quantidades de agora.'], 'a recusa diz que o pedido mudou');
+      ok(await focoNaFaixa(page, 'O pedido mudou enquanto você olhava.'), 'o foco vai ao recado que acabou de aparecer');
+    });
     ok((await campo(g, 'Refrigerante em lata').inputValue()) === '30', 'o que a pessoa escreveu continua no campo');
     await botao(g, 'Guardar as quantidades').click();
-    foi(envios(S, QUANTIDADES).slice(1), [{ versao: 3, itens: [{ itemId: REFRI, embalagens: 30 }] }, { versao: 4, itens: [{ itemId: REFRI, embalagens: 30 }] }], 'guardar de novo leva a versão que a pessoa acabou de ver');
     await sumiu(g.locator('[data-pedido-pronto="mudando"]'));
+    foi(envios(S, QUANTIDADES).slice(1), [{ versao: 3, itens: [{ itemId: REFRI, embalagens: 30 }] }, { versao: 4, itens: [{ itemId: REFRI, embalagens: 30 }] }], 'guardar de novo leva a versão que a pessoa acabou de ver');
 
     // guardar sem mudar nada não manda nada
     await mudar(page, g);
@@ -587,12 +614,14 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     S.recusas[ABRIR] = [P['recusa · marca']];
     await deNovo(t, 'Pedidos', {});
     g = await abrirPedido(page);
-    await botao(g, 'Abrir no meu WhatsApp').click();
-    await mostra(g, ['Falta escolher a marca de um produto.', 'Marca de Refrigerante em lata'], 'a marca cadastrada depois de a gaveta abrir aparece para escolher');
-    ok(await focoNo(page, 'Marca de Refrigerante em lata'), 'o foco vai à marca');
+    await comOAparelhoOcupado(page, async () => {
+      await botao(g, 'Abrir no meu WhatsApp').click();
+      await mostra(g, ['Falta escolher a marca de um produto.', 'Marca de Refrigerante em lata'], 'a marca cadastrada depois de a gaveta abrir aparece para escolher');
+      ok(await focoNo(page, 'Marca de Refrigerante em lata'), 'o foco vai à marca que acabou de aparecer');
+    });
     foi(await campo(g, 'Marca de Refrigerante em lata').locator('option').allTextContents(), ['Escolha a marca', 'Azul', 'Verde'], 'as marcas são as do cadastro de agora');
     await botao(g, 'Abrir no meu WhatsApp').click();
-    ok(envios(S, ABRIR).length === 2, 'sem escolher, nada mais é mandado');
+    ok((await focoNo(page, 'Marca de Refrigerante em lata')) && envios(S, ABRIR).length === 2, 'sem escolher, o foco volta à marca, e nada mais é mandado');
     await campo(g, 'Marca de Refrigerante em lata').selectOption('Azul');
     await botao(g, 'Abrir no meu WhatsApp').click();
     await envio.waitFor({ state: 'visible', timeout: 8000 });

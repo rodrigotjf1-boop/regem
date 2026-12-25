@@ -6,6 +6,7 @@ import { apiCompras } from '@/lib/api-compras-prontas';
 import { comAsMarcasDeAgora, faltamMarcas, mudancasDoPedido, pedidoDaRecusa, rotuloDeAbrir, semMarcaDaRecusa, vaiNoPedido, type PedidoNaGaveta } from '@/lib/compras-prontas';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { toast } from '@/lib/toast';
+import { useLevarOFoco } from '@/lib/use-levar-o-foco';
 import { Button } from '@/components/ui/button';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Gaveta } from '@/components/ui/sobreposto';
@@ -66,7 +67,7 @@ export function GavetaDoPronto({ id, podePedir, voltarPara, aoFechar, aoMudar, a
   }, [carregar, ler]);
 
   // O foco vai para onde a atenção tem de ir: o recado que apareceu, o primeiro campo ao começar a mudar, o topo ao terminar.
-  const irPara = (alvo: string) => requestAnimationFrame(() => document.getElementById(alvo)?.focus());
+  const irPara = useLevarOFoco();
   const avisar = (r: Recado) => {
     setRecado(r);
     irPara(idDoRecado);
