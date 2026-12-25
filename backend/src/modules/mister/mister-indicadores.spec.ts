@@ -351,6 +351,23 @@ describe('o que ainda não tem dado e o ROI', () => {
     expect((indicadorSemDado('giro_de_recebiveis') as any).oQueFalta[0]).toContain('repasses');
   });
 
+  it('com a conciliação ligada, a frase não diz que o Regem não lê o que ele já lê; desligada, é a de antes', () => {
+    const frases = () => (['margem_liquida', 'giro_de_recebiveis'] as const).map((foco) => JSON.stringify(indicadorSemDado(foco)));
+    const antes = process.env.CONCILIACAO;
+    try {
+      delete process.env.CONCILIACAO;
+      for (const f of frases()) expect(f).toContain('que o Regem ainda não lê');
+      process.env.CONCILIACAO = '1';
+      for (const f of frases()) {
+        expect(f).toContain('que este cálculo ainda não usa');
+        expect(f).not.toContain('ainda não lê');
+      }
+    } finally {
+      if (antes === undefined) delete process.env.CONCILIACAO;
+      else process.env.CONCILIACAO = antes;
+    }
+  });
+
   const base = { campanha: 'SMASH10', desde: '2026-10-20', pedidos: 64, faturamentoCentavos: 384000, baseCentavos: 360000, verValores: true };
   it('a conta do protótipo: (margem − custo) ÷ custo', () => {
     const r: any = indicadorDeRoi({ ...base, baseCentavos: 384000, conta: conta({ cobertoCentavos: 384000, custoCentavos: 131300 }), custoCentavos: 30000 });

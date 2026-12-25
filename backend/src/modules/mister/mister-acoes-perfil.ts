@@ -2,6 +2,7 @@ import { pode, podeAcessar, type Permissoes } from '../../auth/permissoes';
 import { contasConferidasLigada } from '../../common/contas-conferidas';
 import { ACOES, TEXTOS_DAS_ACOES, type AcaoDoMister, type DefinicaoDaAcao } from './mister-acoes';
 import { ehAcaoFiscal, TEXTOS_DO_FISCAL_NO_MISTER } from './mister-acoes-fiscal';
+import { ehAcaoDaConciliacao, TEXTOS_DA_CONCILIACAO_NO_MISTER } from './mister-acoes-recebiveis';
 import { MOTIVO_DO_PIN, motivoDoPerfil, type MotivoDaFerramenta } from './mister-motivo';
 
 // A CONFERÊNCIA DO PERFIL das ações do Mister (o que a rota da tela pede), pura: o serviço das ações (`preparar`) e a avaliação
@@ -44,7 +45,7 @@ export const semPermissaoDe = (p: DefinicaoDaAcao['permissao']) =>
         : TEXTOS_DAS_ACOES.semPermissao;
 
 /** A MESMA conta do `PermissoesGuard`: o estoque e a escala são CRUD (as rotas pedem `criar`/`editar`), os outros são chaves simples. */
-const temAPermissao = (perm: Permissoes | undefined | null, p: Exclude<DefinicaoDaAcao['permissao'], 'conferencia_fiscal'>, crud: DefinicaoDaAcao['crud'] = 'editar') =>
+const temAPermissao = (perm: Permissoes | undefined | null, p: Exclude<DefinicaoDaAcao['permissao'], 'conferencia_fiscal' | 'conciliacao'>, crud: DefinicaoDaAcao['crud'] = 'editar') =>
   // As chaves com ações (ver, criar, editar, excluir) conferem a ação da rota; as outras, o acesso. O ponto entrou na etapa 5
   // (24/11): incluir pede ponto.criar e desconsiderar, ponto.editar — sem isso, quem só vê o ponto ajustava pela conversa.
   p === 'estoque' || p === 'escalas' || p === 'ponto' ? pode(perm, p, crud ?? 'editar') : p === 'vencimentos' || p === 'notas_compra' ? false : podeAcessar(perm, p);
@@ -52,8 +53,9 @@ const temAPermissao = (perm: Permissoes | undefined | null, p: Exclude<Definicao
 /** A permissão da ação: a da rota e, no preço, "Ver valores em R$" (o `exigirVerValores` da rota). O presidente pode tudo. */
 export const podeFazer = (e: { nivel: string; permissoes?: Permissoes | null }, def: (typeof ACOES)[AcaoDoMister]) =>
   e.nivel === 'presidente' ||
-  // Fiscal do restaurante (FR-3): corrigir e mandar ao contador são só do presidente; nenhum perfil de gerente libera.
+  // Fiscal do restaurante (FR-3) e conciliação (CN-13): são só do presidente; nenhum perfil de gerente libera.
   (def.permissao !== 'conferencia_fiscal' &&
+    def.permissao !== 'conciliacao' &&
     // Vencimentos: a rota é do presidente e do gerente (`@Roles`), sem chave de perfil; o que cada um vê fica no serviço (VD-2).
     (def.permissao === 'vencimentos'
       ? e.nivel === 'gerente'
@@ -70,6 +72,11 @@ const QUEM_PODE_PELA_PERMISSAO = 'o presidente, ou um gerente com essa permissã
 export function recusaPeloPerfil(e: PerfilDaAcao, acao: AcaoDoMister): { erro: string; motivo: MotivoDaFerramenta } | null {
   const def = ACOES[acao];
   if (ehAcaoFiscal(acao) && e.nivel !== 'presidente') return { erro: TEXTOS_DO_FISCAL_NO_MISTER.soPresidente, motivo: motivoDoPerfil('o presidente') };
+  if (ehAcaoDaConciliacao(acao)) {
+    if (e.nivel !== 'presidente') return { erro: TEXTOS_DA_CONCILIACAO_NO_MISTER.soPresidente, motivo: motivoDoPerfil('o presidente') };
+    // O pedido mostra o valor: espera o PIN da sessão.
+    if (!e.verValores) return { erro: TEXTOS_DA_CONCILIACAO_NO_MISTER.pinDaSessao, motivo: MOTIVO_DO_PIN };
+  }
   if (def.soPresidente && e.nivel !== 'presidente') return { erro: TEXTOS_DAS_ACOES.dadoSoPresidente, motivo: motivoDoPerfil('o presidente') };
   if (def.soPresidente && e.presa) return { erro: TEXTOS_DAS_ACOES.dadoEmpresaInteira, motivo: motivoDoPerfil('o presidente da empresa inteira') };
   if (def.soPresidente && !e.verValores) return { erro: TEXTOS_DAS_ACOES.dadoPedePin, motivo: MOTIVO_DO_PIN };

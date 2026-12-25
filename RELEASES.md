@@ -35,6 +35,13 @@
   O procedimento de recebimento que o assistente por ramo sugere também muda, nos dois lados: os −12 °C ou menos do congelado passam a
   ser só os da chegada, e entra o passo "Guardar logo o que é do frio: na loja, o congelado fica a -18 °C ou menos."
 
+- **Conciliação de vendas, taxas e banco, fases CN1, CN2 e CN5 (25/12; mig 619, só nuvem; ERR-1973 e ERR-1994) — depois do `.exe`
+  1.30.23; vale na nuvem com o deploy do merge, desligada até `CONCILIACAO=1` no serviço `regem-api`; no servidor da loja não existe.
+  ⚠️ Pede `.exe`: as onze tabelas novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21).** Financeiro › Banco e repasses,
+  Formas de pagamento e o Mister só mudam com a chave; antes de ligar, a avaliação do Mister no Console. **Já vale com o deploy, sem a
+  chave:** o arquivo baixado (o recibo, o documento do entregador, a planilha do fiscal) chega com o nome que o servidor deu. **O `.zip`
+  acrescenta, no servidor da loja:** o mesmo nome do arquivo. Sem APK.
+
 - **A marcação que a gestão lança segue a régua do ajuste do ponto (25/12; ERR-1987) — depois do `.exe` 1.30.23; vale na nuvem com
   o deploy do merge.** Em "Incluir marcação" (Pessoas › Gerenciamento de ponto), a pessoa é a da loja em uso ou quem trabalhou nela
   naquele dia, e a loja informada é da empresa; quem bate o ponto por outra pessoa segue podendo ser de outra filial. Sem migration.
