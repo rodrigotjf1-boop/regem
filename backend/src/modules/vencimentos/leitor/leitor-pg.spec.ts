@@ -166,12 +166,13 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
           presas = Number(
             (
               await admin.query(
+                // Só as sessões desta spec: no CI, a migration de outro arquivo também espera atrás desta trava (ERR-1946).
                 `with recursive presos(pid) as (
-                   select pid from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))
+                   select pid from pg_stat_activity where application_name = $2 and $1::int = any(pg_blocking_pids(pid))
                    union
-                   select a.pid from pg_stat_activity a join presos p on p.pid = any(pg_blocking_pids(a.pid)))
+                   select a.pid from pg_stat_activity a join presos p on p.pid = any(pg_blocking_pids(a.pid)) where a.application_name = $2)
                  select count(*)::int as n from presos`,
-                [pid],
+                [pid, SCHEMA],
               )
             ).rows[0].n,
           );
@@ -264,7 +265,7 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
     process.env.JWT_SECRET = 'segredo-de-teste-do-leitor-de-documentos';
     admin = new Pool({ connectionString: URL_PG, max: 2 });
     await admin.query(`create schema ${SCHEMA}`);
-    pool = new Pool({ connectionString: URL_PG, max: 8, options: `-c search_path=${SCHEMA},public -c timezone=UTC` });
+    pool = new Pool({ connectionString: URL_PG, max: 8, application_name: SCHEMA, options: `-c search_path=${SCHEMA},public -c timezone=UTC` });
     db = drizzle(pool, { schema });
     for (const arq of ['415_ia_por_empresa.sql', '602_vencimentos.sql', '617_leitor_de_documentos.sql']) await aplicar(arq);
     const r = await aplicar('617_leitor_de_documentos.sql');
