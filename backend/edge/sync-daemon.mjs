@@ -4428,6 +4428,18 @@ const SO_NUVEM = new Set([
   'nota_compra_evento',
   'nota_compra_ciencia',
   'fiscal_certificado_uso',
+  // O pedido pronto e o preço de cada insumo (fase F1 de Compras e fornecedores, mig 623, @cloud-only): os ajustes, os dias de
+  // entrega de cada fornecedor (fora de `fornecedor`, que sincroniza), o que a pessoa disse de cada insumo, os rascunhos e o preço
+  // público da Conab. Só a nuvem faz a conta; o pedido que a pessoa abre vira `compra_lista`, que desce para a loja como sempre.
+  'compra_ajuste',
+  'compra_fornecedor',
+  'compra_insumo',
+  'compra_rascunho',
+  'compra_rascunho_item',
+  'compra_rascunho_loja',
+  'compra_pin',
+  'conab_preco',
+  'conab_leitura',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que

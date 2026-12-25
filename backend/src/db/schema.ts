@@ -4404,3 +4404,172 @@ export const cardapioPapel = pgTable('cardapio_papel', {
   dispensadoEm: timestamp('dispensado_em', { withTimezone: true }),
   dispensadoPor: uuid('dispensado_por'),
 });
+
+// ===== O pedido pronto e o preço de cada insumo (mig 623, @cloud-only; protótipo `mockups/regem-compras-e-fornecedores.html`) =====
+// O que a pessoa disse, o rascunho que ela viu e o preço público do mercado. O consumo, o saldo e as notas não se copiam: saem dos
+// movimentos na hora da conta (`modules/compras-prontas`). O que cada coluna quer dizer está no cabeçalho da migration.
+export const compraAjuste = pgTable('compra_ajuste', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  deixarPronto: boolean('deixar_pronto').notNull().default(true),
+  janelaSemanas: smallint('janela_semanas').notNull().default(4), // 2 | 4 | 8
+  contarEventos: boolean('contar_eventos').notNull().default(true),
+  avisarAcimaPontos: smallint('avisar_acima_pontos').notNull().default(5), // 3 | 5 | 10
+  altasSeguidas: smallint('altas_seguidas').notNull().default(3), // 3 | 5 | 0 = não avisar
+  outros: jsonb('outros').notNull().default({}),
+  versao: integer('versao').notNull().default(1),
+  quemId: uuid('quem_id'),
+  quemNome: text('quem_nome'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const compraFornecedor = pgTable('compra_fornecedor', {
+  fornecedorId: uuid('fornecedor_id')
+    .primaryKey()
+    .references(() => fornecedor.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  dias: smallint('dias').array().notNull().default([]), // 0 = domingo … 6 = sábado
+  entregaAs: time('entrega_as'),
+  pedeAte: time('pede_ate'),
+  outros: jsonb('outros').notNull().default({}),
+  versao: integer('versao').notNull().default(1),
+  quemId: uuid('quem_id'),
+  quemNome: text('quem_nome'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const compraInsumo = pgTable('compra_insumo', {
+  itemId: uuid('item_id')
+    .primaryKey()
+    .references(() => itemEstoque.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  mercadoFonte: text('mercado_fonte'), // semanal | ceasa | nenhum
+  mercadoChave: text('mercado_chave'),
+  mercadoNome: text('mercado_nome'),
+  mercadoEm: timestamp('mercado_em', { withTimezone: true }),
+  mercadoPor: uuid('mercado_por'),
+  mercadoPorNome: text('mercado_por_nome'),
+  umSoAte: date('um_so_ate'),
+  umSoEm: timestamp('um_so_em', { withTimezone: true }),
+  umSoPor: uuid('um_so_por'),
+  umSoPorNome: text('um_so_por_nome'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const compraRascunho = pgTable('compra_rascunho', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  fornecedorId: uuid('fornecedor_id').references(() => fornecedor.id, { onDelete: 'cascade' }),
+  tipo: text('tipo').notNull().default('pedido'), // pedido | cotacao | cobranca | licenca
+  numero: integer('numero').notNull(),
+  situacao: text('situacao').notNull().default('aberto'), // aberto | virou_pedido | enviado | passou | sem_itens | descartado
+  versao: integer('versao').notNull().default(1),
+  entregaEm: date('entrega_em'),
+  entregaAs: time('entrega_as'),
+  seguinteEm: date('seguinte_em'),
+  limiteDia: date('limite_dia'),
+  limiteHora: time('limite_hora'),
+  totalCentavos: bigint('total_centavos', { mode: 'number' }).notNull().default(0),
+  contaEm: timestamp('conta_em', { withTimezone: true }).notNull().defaultNow(),
+  mexidoEm: timestamp('mexido_em', { withTimezone: true }),
+  mexidoPor: uuid('mexido_por'),
+  mexidoPorNome: text('mexido_por_nome'),
+  compraListaId: uuid('compra_lista_id').references(() => compraLista.id, { onDelete: 'set null' }),
+  dados: jsonb('dados').notNull().default({}),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+  fechadoEm: timestamp('fechado_em', { withTimezone: true }),
+  fechadoPor: uuid('fechado_por'),
+  fechadoPorNome: text('fechado_por_nome'),
+});
+
+export const compraRascunhoItem = pgTable(
+  'compra_rascunho_item',
+  {
+    rascunhoId: uuid('rascunho_id')
+      .notNull()
+      .references(() => compraRascunho.id, { onDelete: 'cascade' }),
+    itemId: uuid('item_id')
+      .notNull()
+      .references(() => itemEstoque.id, { onDelete: 'cascade' }),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    unidadeId: uuid('unidade_id')
+      .notNull()
+      .references(() => unidade.id, { onDelete: 'cascade' }),
+    embalagens: numeric('embalagens').notNull().default('0'),
+    quantidade: numeric('quantidade').notNull().default('0'), // na unidade do estoque
+    embalagensDaConta: numeric('embalagens_da_conta').notNull().default('0'),
+    precoCentavos: bigint('preco_centavos', { mode: 'number' }),
+    marca: text('marca'),
+    conta: jsonb('conta').notNull(),
+    vale: boolean('vale').notNull().default(true),
+    mexidoEm: timestamp('mexido_em', { withTimezone: true }),
+    mexidoPorNome: text('mexido_por_nome'),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.rascunhoId, t.itemId] }) }),
+);
+
+export const compraRascunhoLoja = pgTable('compra_rascunho_loja', {
+  unidadeId: uuid('unidade_id')
+    .primaryKey()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  refeitoEm: timestamp('refeito_em', { withTimezone: true }),
+  proximaEm: timestamp('proxima_em', { withTimezone: true }).notNull().defaultNow(),
+  falhas: smallint('falhas').notNull().default(0),
+});
+
+export const compraPin = pgTable(
+  'compra_pin',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => empresa.id, { onDelete: 'cascade' }),
+    colaboradorId: uuid('colaborador_id')
+      .notNull()
+      .references(() => colaborador.id, { onDelete: 'cascade' }),
+    alvo: text('alvo').notNull(),
+    erros: integer('erros').notNull().default(0),
+    errosEm: timestamp('erros_em', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.colaboradorId, t.alvo] }) }),
+);
+
+export const conabPreco = pgTable(
+  'conab_preco',
+  {
+    uf: text('uf').notNull(),
+    fonte: text('fonte').notNull(), // semanal | ceasa
+    nivel: text('nivel').notNull(), // atacado | varejo
+    chave: text('chave').notNull(),
+    semana: date('semana').notNull(),
+    data: date('data').notNull(),
+    nome: text('nome').notNull(),
+    unidade: text('unidade').notNull(),
+    preco: numeric('preco', { precision: 12, scale: 4 }).notNull(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.uf, t.fonte, t.nivel, t.chave, t.semana] }) }),
+);
+
+export const conabLeitura = pgTable('conab_leitura', {
+  fonte: text('fonte').primaryKey(),
+  tentouEm: timestamp('tentou_em', { withTimezone: true }),
+  lidoEm: timestamp('lido_em', { withTimezone: true }),
+  erro: text('erro'),
+  etag: text('etag'),
+  modificadoEm: text('modificado_em'),
+  ufs: text('ufs').array().notNull().default([]),
+});
