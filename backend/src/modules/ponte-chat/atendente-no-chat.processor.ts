@@ -6,9 +6,12 @@ import { PonteChatService } from './ponte-chat.service';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 /**
- * A ROTINA "o atendente virtual não respondeu" no chat do iFood e da 99 (F5 do atendente virtual, mig 383 — V88). Só na
- * NUVEM, a cada minuto: a fala do cliente entregue ao atendente há mais de 2 min, sem resposta e sem caso, vira caso
- * (`atendente-no-chat.ts` › `semRespostaDoAtendente`). Uma volta de cada vez; a que falha não derruba a próxima.
+ * O CLIENTE DO CHAT QUE FICOU SEM RESPOSTA, no iFood e na 99. Só na NUVEM, a cada minuto, duas conferências:
+ *  • "o atendente virtual não respondeu" (F5, mig 383 — V88): a fala entregue ao atendente há mais de 2 min, sem resposta e sem
+ *    caso, vira caso (`atendente-no-chat.ts` › `semRespostaDoAtendente`);
+ *  • "a resposta não saiu" (24/12/2026, ERR-1944): a mensagem do robô ou da equipe que não chegou ao cliente, sem ninguém ter
+ *    respondido por outro caminho, vira caso (`resposta-que-nao-saiu.ts`).
+ * Uma volta de cada vez; a que falha não derruba a próxima.
  */
 @Injectable()
 export class AtendenteNoChatProcessor {
@@ -22,7 +25,7 @@ export class AtendenteNoChatProcessor {
     if (ehServidorLocal() || this.rodando) return 0;
     this.rodando = true;
     try {
-      return await this.ponte.semRespostaDoAtendente();
+      return (await this.ponte.semRespostaDoAtendente()) + (await this.ponte.respostasQueNaoSairam());
     } catch (e: any) {
       this.logger.warn(`atendente virtual no chat: a volta falhou — ${e?.message ?? e}`);
       return 0;

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { api, ApiError, getToken, podeVerFinanceiro } from '@/lib/api';
+import { api, ApiError, getCategoria, getToken, podeVerFinanceiro } from '@/lib/api';
 import { textoOpcionalDaEdicao, valorOpcionalDaEdicao } from '@/lib/campo-opcional';
 import { numeroDoPreco, precoNoCardapioDigital, precoQueMudou, recusaDoPrecoNoCardapio } from '@/lib/preco-do-canal';
 import { toast } from '@/lib/toast';
@@ -23,6 +23,8 @@ import { DestinosCard } from '@/components/produtos/destinos-card';
 import { FaixasCard } from '@/components/produtos/faixas-card';
 import { ComplementosCard } from '@/components/produtos/complementos-card';
 import { ProdutosLista } from '@/components/produtos/produtos-lista';
+import { CardapioDePapel } from '@/components/produtos/cardapio-de-papel';
+import { PapelComPrecoAntigo } from '@/components/produtos/papel-com-preco-antigo';
 import { JuntarCopias } from '@/components/produtos/juntar-copias';
 import { PublicarIntegracoes } from '@/components/produtos/publicar-integracoes';
 import { AlergenosConferencia } from '@/components/produtos/alergenos-conferencia';
@@ -110,6 +112,9 @@ export default function ProdutosPage() {
   // "Juntar cópias" (VC-8) relê os pares quando a lista de produtos muda.
   const [versaoLista, setVersaoLista] = useState(0);
   useEffect(() => setVersaoLista((v) => v + 1), [produtos]);
+  // O cardápio de papel (mig 616): quem muda o produto imprime a folha (PA-9; a régua de verdade é a do servidor).
+  const [imprime, setImprime] = useState(false);
+  const [folhasBaixadas, setFolhasBaixadas] = useState(0);
 
   // categoria rápida
   const [catNome, setCatNome] = useState('');
@@ -133,6 +138,7 @@ export default function ProdutosPage() {
       return;
     }
     setVerFin(podeVerFinanceiro());
+    setImprime(['presidente', 'gerente', 'supervisao'].includes(getCategoria() ?? ''));
     api.cardapioConfig().then(setCardapio).catch(() => {});
     api.integracoesDelivery().then((r: any) => setIntegracoes(Array.isArray(r) ? r : [])).catch(() => {});
     api.ifoodPeloOrzuni().then((r: any) => setIfoodLigado(r?.ligado === true)).catch(() => setIfoodLigado(false));
@@ -952,6 +958,7 @@ export default function ProdutosPage() {
                     ＋ Novo produto
                   </button>
                 )}
+                {aba === 'produtos' && imprime && <CardapioDePapel aoBaixar={() => setFolhasBaixadas((n) => n + 1)} />}
                 {/* Pedido do dono (06/11/2026): o "Publicar no GoGeM" saiu de Equipamentos e virou este botão. */}
                 <PublicarIntegracoes />
               </div>
@@ -987,6 +994,7 @@ export default function ProdutosPage() {
                     </Link>{' '}
                     (&quot;Preço e pausa&quot; no menu ⋮ de cada produto).
                   </p>
+                  {imprime && <PapelComPrecoAntigo versao={`${versaoLista}.${folhasBaixadas}`} />}
                   {/* VC-8: as cópias sem código com o nome de outro produto, com o "Juntar ao original". */}
                   <JuntarCopias versao={versaoLista} aoJuntar={() => void reload()} />
                   <ProdutosLista

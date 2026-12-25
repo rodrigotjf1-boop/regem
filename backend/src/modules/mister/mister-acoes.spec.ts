@@ -63,7 +63,11 @@ describe('Mister · ações — o catálogo e os canais', () => {
       // Vencimentos, fase V2 (21/12): o papel da foto e o "Estou resolvendo".
       'guardar_papel',
       'papel_resolvendo',
+      // Notas de compra pela SEFAZ, fase N3 (24/12): só do presidente, sempre com o PIN de aprovação.
+      'confirmar_notas',
+      'nao_conheco_nota',
     ]);
+    for (const a of ['confirmar_notas', 'nao_conheco_nota'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'pin', prazoMin: 15 });
     expect(ACOES.criar_tarefa).toMatchObject({ nivel: 'botao', permissao: 'checklist' });
     for (const a of ['pausar_canal', 'reabrir_canal', 'aceitar_pedido', 'pedido_pronto', 'despachar_pedido'] as const)
       expect(ACOES[a]).toMatchObject({ id: a, nivel: 'botao', permissao: 'delivery' });

@@ -22,6 +22,36 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **A taxa de serviço em linha própria na via do cliente, com "(opcional)" (24/12; sem migration) — depois do `.exe` 1.30.23.
+  ⚠️ Pede `.zip`: o papel sai do servidor da loja.** Na nuvem, vale com o deploy do merge. Sem APK.
+
+- **A ponte do chat 0.8.1, o chat que para de enviar e o entregador sem o app aberto (25/12; sem migration) — depois do `.exe` 1.30.23;
+  a parte da nuvem vale com o deploy do merge; a ponte nova só chega ao PC da loja com o próximo `.exe`.** Desde 09/12, às 19h30, nada
+  do que o Regem escreve sai pelo chat do iFood: a tela do pedido no Gestor mudou, e a ponte 0.8.0 não acha mais o resumo (552
+  mensagens perdidas até 24/12). Na 99, uma janela aberta na frente do chat cala a noite inteira. A **0.8.1** (`ponte-chat/`) lê a tela de
+  antes e a nova, fecha sozinha as janelas da 99 que não pedem escolha e anota no diário a forma da tela que não reconheceu. **O `.zip`
+  não leva a ponte**: ela vai no `.exe`, ou trocando só a pasta `C:\regem-edge\ponte\resources\app` no PC da ponte (o mesmo Electron
+  45.8.2), com o dono. Na nuvem, sem nada a empacotar: o canal que para de enviar avisa a loja e a DMS (com e-mail à Diretoria), a
+  resposta que não saiu vira caso, o caso do chat nasce com a triagem do WhatsApp, e o atendente só diz que avisou o entregador com o
+  app dele ligado (ERR-1942 a ERR-1944). A ponte antiga funciona com a nuvem nova.
+- **Notas de compra pela SEFAZ, fases N1 a N3 (24/12; mig 612, só nuvem) — depois do `.exe` 1.30.23; vale na nuvem com o deploy do
+  merge, desligada até `NOTAS_SEFAZ=1` no serviço `regem-api` e a loja ligada pelo presidente; no servidor da loja não existe (a aba do
+  Estoque diz que as notas ficam na nuvem). ⚠️ Pede `.exe`: as seis tabelas novas entram no `SO_NUVEM` do
+  `backend/edge/sync-daemon.mjs` (V21).** `NOTAS_SEFAZ_AMBIENTE=2` aponta para a homologação da SEFAZ; sem ela, produção. O módulo
+  `notas-compra` fica fora do servidor da loja (`edge-manifest.ts`). Sem APK.
+
+- **A política completa da tela vale na nuvem, e a foto de outro endereço vai ao iFood pela cópia (24/12; sem migration) — depois
+  do `.exe` 1.30.23; vale na nuvem com o deploy do merge.** Em `app.dmsregem.com`, o navegador barra o programa, a leitura e a
+  moldura de endereço fora da lista do `next.config.mjs` (até aqui a política só relatava). No servidor da loja os cabeçalhos não
+  mudam: com o próximo `.zip`, só o botão "Mandar esta foto ao iFood" (Delivery › Gestão do catálogo) passa a ler a foto de fora do
+  armazenamento do Regem pela própria imagem e a mandar a cópia enquadrada. O `check:cabecalhos` confere também as leituras e as
+  molduras, e os roteiros de tela rodam com a política valendo.
+
+- **O cardápio de papel (24/12; mig 616, só nuvem; `mockups/regem-cardapio-de-papel.html`) — depois do `.exe` 1.30.23; vale na nuvem
+  com o deploy do merge.** A folha da mesa, a lista de preços da porta e o texto para a gráfica de braile saem de Cadastros › Cardápio, na
+  nuvem. No servidor da loja o botão aparece e aponta o endereço da nuvem (com o `.zip`). A tabela nova (`cardapio_papel`) é
+  `@cloud-only` e entra no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21): **pede o `.zip` e o próximo `.exe`**, só por essa linha.
+
 - **O pedido que está na loja é aceito por ela (24/12; mig 618, só nuvem) — depois do `.exe` 1.30.23; só na nuvem, com o deploy do merge:
   o `.zip` não muda nada na loja.** A marca de que o pedido já desceu é gravada e lida só pela nuvem; no servidor da loja o código novo
   sai na primeira linha, e o diálogo "já está com a loja" nunca abre lá (ERR-1921). A mig 618 desfaz as oito vendas que já tinham

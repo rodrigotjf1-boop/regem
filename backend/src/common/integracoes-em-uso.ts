@@ -110,6 +110,16 @@ export const INTEGRACOES_EM_USO: IntegracaoEmUso[] = [
     base: 'https://webservices.envio.esocial.gov.br',
   },
   {
+    // As notas de compra pela SEFAZ (fase N1, mig 612): o Ambiente Nacional da NF-e, com o certificado A1 da empresa. Nasce
+    // desligado (`NOTAS_SEFAZ=1` no serviço da nuvem e a loja ligada pelo presidente). NT 2014.002 (distribuição) e NT 2020.001
+    // (manifestação do destinatário).
+    id: 'sefaz-ambiente-nacional',
+    nome: 'SEFAZ · Ambiente Nacional da NF-e',
+    tipo: 'fiscal',
+    usamos: 'as notas emitidas contra o CNPJ de cada loja (a distribuição e a consulta pela chave) e as respostas do destinatário (Ciência, Confirmação, Desconhecimento, Operação não realizada)',
+    base: 'https://www1.nfe.fazenda.gov.br',
+  },
+  {
     // O ponto oficial pela Secullum (fase P1, mig 588): o Regem SÓ LÊ, com o usuário que a loja criou na Secullum para isso.
     id: 'secullum',
     nome: 'Secullum · Ponto Web (integração externa)',

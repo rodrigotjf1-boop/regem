@@ -111,7 +111,7 @@ descrever('o robô no chat do iFood e da 99 (Postgres)', () => {
   });
   afterAll(async () => {
     delete process.env.EDGE_MODE;
-    for (const tab of ['entrega_recado', 'entregador_aviso', 'atendimento_chamado', 'chat_plataforma_msg', 'chat_ponte', 'robo_config', 'pedido_externo', 'equipamento', 'colaborador', 'unidade'])
+    for (const tab of ['entrega_recado', 'entregador_aviso', 'entregador_posicao', 'atendimento_chamado', 'chat_plataforma_msg', 'chat_ponte', 'robo_config', 'pedido_externo', 'equipamento', 'colaborador', 'unidade'])
       await q(`delete from ${tab} where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from empresa where id = $1`, [T]).catch(() => {});
     await pool.end();
@@ -394,7 +394,27 @@ descrever('o robô no chat do iFood e da 99 (Postgres)', () => {
       expect(await avisosDe(id)).toEqual([]); // ninguém marcado: nada ao app
     });
 
-    it('saiu com o entregador da loja marcado: ao app dele (o aviso de sempre), uma vez; nada na tela da loja', async () => {
+    /** O app do entregador mandou a posição há tantos minutos: até 10, está ligado (ERR-1943). */
+    const appHa = (min: number) =>
+      q(
+        `insert into entregador_posicao (colaborador_id, tenant_id, lat, lng, atualizado_em) values ($1, $2, -22.9, -43.2, now() - make_interval(mins => $3::int))
+         on conflict (colaborador_id) do update set atualizado_em = excluded.atualizado_em`,
+        [ana, T, min],
+      );
+
+    it('saiu com o entregador da loja marcado e o app dele FECHADO: à tela da loja, que passa a ele — nada fica num app que ninguém abre (ERR-1943)', async () => {
+      const id = await pedido('rc-b0', { status: 'despachado' });
+      await q(`update pedido_externo set entregador_id = $2 where id = $1`, [id, ana]);
+      await fala('rc-b0', 'Oi');
+      const chave = await chaveDaFala('rc-b0');
+      await appHa(11);
+      expect(await recado(chave, { recado: 'Estou na portaria' })).toMatchObject({ ok: true, foiPara: 'loja', jaEstava: false });
+      expect((await recadosDe(id)).map((x: any) => x.texto)).toEqual(['Estou na portaria']);
+      expect(await avisosDe(id)).toEqual([]);
+    });
+
+    it('saiu com o entregador da loja marcado e o app dele aberto: ao app dele (o aviso de sempre), uma vez; nada na tela da loja', async () => {
+      await appHa(0);
       const id = await pedido('rc-b', { status: 'despachado' });
       await q(`update pedido_externo set entregador_id = $2 where id = $1`, [id, ana]);
       await fala('rc-b', 'Oi');

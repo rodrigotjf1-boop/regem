@@ -109,6 +109,7 @@ import { consumirLotes, devolverLotes } from '../../common/lotes';
 import { custoMedioDaSaida } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { condUnidadeOuRede, sqlUnidadeOuRede } from '../../common/filtro-unidade';
+import { taxaNaVia } from '../../common/taxa-na-via';
 import { centavosDaLinha, totalDaVenda } from '../../common/total-da-venda';
 import { vincularTefNaVenda } from '../tef/vincular-na-venda';
 import { conferirAprovacoesDaVenda, conferirCobrancasNoFechamento, planoDosPagamentosDaVenda } from '../tef/pagamentos-da-venda';
@@ -1770,6 +1771,7 @@ export class VendasService {
         mesa: dto.mesa ?? null,
         itens: res.viaClienteItens,
         total: res.total,
+        taxaServicoPct: res.taxaServicoPct,
         forma: dto.forma ?? null,
       },
       terminalId,
@@ -1800,7 +1802,16 @@ export class VendasService {
     comandaId: string,
     unidadeId: string | null,
     atorId: string | null,
-    dados: { senha?: number | null; senhaPrefixo?: string | null; mesa?: string | null; itens: any[]; total: number; forma?: string | null },
+    // `taxaServicoPct` é obrigatória: quem chama diz se a venda tem os 10%, e a via os mostra à parte (`common/taxa-na-via.ts`).
+    dados: {
+      senha?: number | null;
+      senhaPrefixo?: string | null;
+      mesa?: string | null;
+      itens: any[];
+      total: number;
+      taxaServicoPct: number | string | null;
+      forma?: string | null;
+    },
     terminalId?: string | null,
     alvoPreferido?: string | string[] | null, // a lista: a via do pedido alterado numa gravação só (IMP-R1-31, rodada 3)
     qrData?: string | null,
@@ -1943,6 +1954,7 @@ export class VendasService {
         mesa: c.mesa,
         itens: viaClienteItens,
         total: Number(c.total),
+        taxaServicoPct: c.taxaServicoPct,
         forma: c.forma ?? null,
       },
       terminal,
@@ -2014,7 +2026,15 @@ export class VendasService {
       comandaId,
       c.unidadeId ?? null,
       c.abertaPorId ?? null,
-      { senha: c.senha, senhaPrefixo: c.senhaPrefixo ?? null, mesa: c.mesa, itens: viaClienteItens, total: Number(c.total), forma: alterado?.forma ?? c.forma ?? null },
+      {
+        senha: c.senha,
+        senhaPrefixo: c.senhaPrefixo ?? null,
+        mesa: c.mesa,
+        itens: viaClienteItens,
+        total: Number(c.total),
+        taxaServicoPct: c.taxaServicoPct,
+        forma: alterado?.forma ?? c.forma ?? null,
+      },
       alterado?.terminal ?? null,
       alterado?.alvo ?? null,
       qrData,
@@ -3582,6 +3602,7 @@ export class VendasService {
         mesa: c.mesa,
         itens: itensDaVia,
         total: Number(c.total),
+        taxaServicoPct: c.taxaServicoPct,
         forma: c.forma,
       },
       terminalId ?? null,
@@ -4600,6 +4621,7 @@ export class VendasService {
         mesa: res.mesa,
         itens: res.viaClienteItens,
         total: res.total,
+        taxaServicoPct: res.taxaServicoPct,
         forma: dto.forma ?? null,
       },
       null,
@@ -4751,7 +4773,8 @@ export class VendasService {
   async getCupom(tenantId: string, id: string) {
     const c: any = await this.getComanda(tenantId, id);
     const ped = await pedidoDeliveryEmAndamento(this.db, tenantId, id);
-    return { ...c, pedidoDelivery: ped };
+    // `taxaNaVia`: o subtotal e a taxa de serviço separados, prontos para o cupom impresso pelo navegador (null = sem taxa).
+    return { ...c, pedidoDelivery: ped, taxaNaVia: taxaNaVia(c.total, c.taxaServicoPct, c.itens) };
   }
 
   // Busca um cupom pela SENHA (nº que o operador enxerga) — pega o mais recente.

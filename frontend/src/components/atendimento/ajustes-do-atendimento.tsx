@@ -1053,7 +1053,8 @@ export function AjustesDoAtendimento() {
         id: 'ponteObrigado',
         rotulo: 'Agradecer depois da entrega',
         tipo: 'chave',
-        ajuda: 'Sai quando o pedido é entregue (ou concluído na plataforma). Só o agradecimento: a avaliação do iFood e da 99 é pedida pela própria plataforma.',
+        ajuda:
+          'Só no iFood: sai quando o pedido é entregue (ou concluído na plataforma). A 99 fecha a conversa quando o pedido termina, e não há mais onde escrever. É só o agradecimento: a avaliação é pedida pela própria plataforma.',
         palavras: 'agradecer obrigado entrega chat',
       },
       {

@@ -13,7 +13,8 @@ import type { CasoDaFila } from '@/lib/atendimento';
 // no app dele, e o entregador tem as opções"). O bloco aparece quando o pedido do caso está com um entregador pelo app:
 // quem é, os avisos que ele recebeu (do robô, que avisa sozinho quando o cliente pergunta pelo pedido ou reclama da
 // demora, e os da equipe) e o que ele fez no app; e "Avisar o entregador" com o motivo e o recado. O servidor decide se
-// dá para avisar (pedido a caminho, entregue ou concluído há até 12 h) e diz por quê quando não dá.
+// dá para avisar (pedido a caminho, entregue ou concluído há até 12 h) e diz por quê quando não dá. Com o app dele sem sinal
+// (`appLigado: false`, ERR-1943), o aviso fica no app, mas ele pode não ver: a tela pede para ligar.
 
 type Aviso = {
   id: string;
@@ -29,6 +30,8 @@ type Aviso = {
 };
 type Situacao = {
   entregador: { id: string; nome: string | null } | null;
+  /** O app dele deu sinal nos últimos minutos? Ausente = o servidor ainda não diz (não mostra nada). */
+  appLigado?: boolean | null;
   podeAvisar: boolean;
   porQueNao: string | null;
   motivos: { valor: string; rotulo: string }[];
@@ -90,8 +93,9 @@ export function AvisarOEntregador({ caso, aberto }: { caso: CasoDaFila; aberto: 
     }
     setEnviando(true);
     try {
-      await api.atendimentoAvisarEntregador(caso.id, { motivo, nota: nota.trim() || undefined });
-      toast.success('Aviso enviado ao app do entregador.');
+      const r: any = await api.atendimentoAvisarEntregador(caso.id, { motivo, nota: nota.trim() || undefined });
+      if (r?.appLigado === false) toast.info('O aviso ficou no app do entregador, mas o app dele não está aberto. Ligue para ele.', 8000);
+      else toast.success('Aviso enviado ao app do entregador.');
       setEscrevendo(false);
       setMotivo('');
       setNota('');
@@ -112,6 +116,12 @@ export function AvisarOEntregador({ caso, aberto }: { caso: CasoDaFila; aberto: 
         <h4 className="font-display text-sm font-bold">Entregador do pedido</h4>
         <span className="font-semibold">{dados.entregador.nome ?? 'Entregador'}</span>
       </div>
+
+      {aberto && dados.podeAvisar && dados.appLigado === false && (
+        <p data-entregador="app-fechado" className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-foreground">
+          ⚠️ O app dele não dá sinal há mais de 10 minutos: ele pode não ver o aviso. Se for urgente, ligue para ele.
+        </p>
+      )}
 
       {dados.avisos.length > 0 && (
         <ul className="space-y-2" aria-label="Avisos ao entregador">

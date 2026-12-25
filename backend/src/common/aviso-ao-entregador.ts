@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { appDoEntregadorLigadoSql } from './app-do-entregador';
 import { ehServidorLocal } from './modo';
 import { chaveTelefone, sqlChaveTelefone } from './telefone-chave';
 import { SEM_LOGISTICA_DO_CANAL } from '../modules/entregador/modo-entrega';
@@ -105,7 +106,14 @@ export function textoDaResposta(acao: RespostaAoCliente, o: { ref: string; depoi
   };
 }
 
-export type ResultadoDoAvisoAoEntregador = { estado: 'avisado' | 'ja_avisado' | 'fora'; id?: string };
+/**
+ * avisado — gravado, e o app dele está LIGADO agora (lê os avisos a cada 20 s): dá para dizer que ele foi avisado;
+ * sem_app — gravado também (aparece quando ele abrir o app, até `HORAS_DO_AVISO_ABERTO`), mas o app não deu sinal: ninguém
+ *   pode dizer que avisou, e quem fala com ele é a equipe (ERR-1943 — 28 avisos em seis semanas, nenhum visto);
+ * ja_avisado — o automático repetido, com um do mesmo motivo ainda aberto;
+ * fora — não gravou (veja abaixo).
+ */
+export type ResultadoDoAvisoAoEntregador = { estado: 'avisado' | 'sem_app' | 'ja_avisado' | 'fora'; id?: string };
 
 /**
  * Cria o aviso ao entregador DO PEDIDO (o que está com ele agora). Fora (sem aviso): pedido de outra empresa, sem
@@ -143,9 +151,9 @@ export async function avisarEntregador(
        and ${situacao}
        and ${SEM_LOGISTICA_DO_CANAL}
     on conflict (pedido_id, motivo) where origem = 'robo' and respondido_em is null do nothing
-    returning id`);
+    returning id, ${appDoEntregadorLigadoSql(d.tenantId, sql`entregador_aviso.colaborador_id`)} as "appLigado"`);
   const novo = (r?.rows ?? r ?? [])[0];
-  if (novo) return { estado: 'avisado', id: String(novo.id) };
+  if (novo) return { estado: novo.appLigado === true ? 'avisado' : 'sem_app', id: String(novo.id) };
   if (d.origem !== 'robo') return { estado: 'fora' };
   const ja: any = await db.execute(sql`
     select id from entregador_aviso

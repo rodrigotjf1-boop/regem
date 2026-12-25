@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { sql } from 'drizzle-orm';
+import { appDoEntregadorLigadoSql } from './app-do-entregador';
 import { HORAS_DO_AVISO_ABERTO } from './aviso-ao-entregador';
 
 // O NOME DO ENTREGADOR QUE O CLIENTE PODE VER (26/11/2026, ERR-623 — a análise do atendente achou o nome indo ao robô sem
@@ -64,7 +65,8 @@ export type EntregadorNoAcompanhar = {
  * De cada pedido que SAIU com o entregador da LOJA (`despachado`, com `entregadorId`): o contato que o cliente pode receber
  * (só com a permissão dele — `telefonesDosQueCompartilham`) e se ESSE entregador já tem no app um aviso aberto de que o
  * cliente perguntou pelo pedido (mig 391: o automático "onde está"/"demora" ou o que a equipe encaminhou; sem resposta, das
- * últimas `HORAS_DO_AVISO_ABERTO`). Duas consultas para a lista toda; as tabelas são só da nuvem — sem elas (servidor da
+ * últimas `HORAS_DO_AVISO_ABERTO`) que ele VIU ou que está num app ligado agora — o aviso parado num app fechado não é
+ * "o entregador já foi avisado" (ERR-1943). Duas consultas para a lista toda; as tabelas são só da nuvem — sem elas (servidor da
  * loja), nada. Nunca rejeita: o acompanhar segue sem (o atendente não diz o que não sabe).
  */
 export async function entregadorParaOAcompanhar(
@@ -95,7 +97,8 @@ export async function entregadorParaOAcompanhar(
          and a.pedido_id = any(string_to_array(${sairam.map((p) => uuid(p.id)).join(',')}, ',')::uuid[])
          and a.respondido_em is null
          and a.criado_em > now() - make_interval(hours => ${HORAS_DO_AVISO_ABERTO})
-         and (a.origem = 'atendimento' or a.motivo in ('onde_esta', 'demora'))`);
+         and (a.origem = 'atendimento' or a.motivo in ('onde_esta', 'demora'))
+         and (a.visto_em is not null or ${appDoEntregadorLigadoSql(tenantId, sql`a.colaborador_id`)})`);
     for (const x of r?.rows ?? r ?? []) avisados.add(String(x.id));
   } catch {
     /* sem a tabela (servidor da loja) ou falha na leitura: ninguém avisado — o atendente não promete */

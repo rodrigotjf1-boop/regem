@@ -26,6 +26,8 @@ export async function enviarEmail(
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ from, to: [para], subject: assunto, html, ...(texto ? { text: texto } : {}) }),
+      // Sem prazo, o Resend parado segurava quem chamou (a volta dos avisos, o cadastro) até os 5 min do Node.
+      signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) {
       const t = await res.text().catch(() => '');
