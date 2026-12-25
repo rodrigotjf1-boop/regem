@@ -22,6 +22,18 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **O pedido do cardápio digital com um número só, o do Regem (25/12; sem migration) — depois do `.exe` 1.30.23; vale na nuvem com o
+  deploy do merge.** O número que o cliente recebe na página do pedido e no WhatsApp passa a ser o do papel, do KDS e do Painel (antes o
+  cardápio dava outro: "252" para o pedido 46). No Painel do Delivery, a coluna "Cód. ext." e a prévia mostram só o código do pedido que
+  veio de outra plataforma. Só `backend/` e `frontend/`. **O `.zip` acrescenta, no servidor da loja:** a via, o cartão do KDS e o Painel
+  dele sem o número repetido ao lado do canal ("Regem 46" junto de "PEDIDO #46" vira "Regem"). Até lá a repetição sai no papel sem
+  atrapalhar: é o mesmo número. Sem `.exe`, sem APK.
+
+- **O nome do arquivo enviado com acento chega certo (25/12; sem migration; ERR-1973) — depois do `.exe` 1.30.23; vale na nuvem com
+  o deploy do merge.** "contrato de adesão.pdf" ficava gravado com as letras trocadas em todo envio de arquivo (Vencimentos, convenção
+  coletiva, contrato assinado, comprovantes, planilhas de clientes e do estoque, fotos). Só `backend/`. A loja com servidor próprio
+  recebe com o próximo `.zip` ou `.exe`.
+
 - **A pausa do iFood passa a ser conferida lá, e o que não bate aparece na tela; o aviso do pedido que entra num dia fechado; e a
   recusa desse pedido, desligada (25/12; sem migration) — depois do `.exe` 1.30.23; vale na nuvem com o deploy do merge. Pede o Orzuni
   com a porta 1.4.0, no ar desde 25/12.** Quem leva a pausa ao iFood e à 99, confere, avisa e recusa é sempre a nuvem: nada disso espera
@@ -51,10 +63,21 @@
 - **O recado do cliente à cozinha pelo chat do iFood e da 99, e o pedido de mudança feito pelo app do iFood (25/12; sem migration) —
   depois do `.exe` 1.30.23; vale na nuvem com o deploy do merge, sem nada a instalar.** "Sem cebola", dito no chat, vai ao cartão da
   cozinha, a uma via "PEDIDO ALTERADO" e ao Painel; o pedido de mudança que o cliente faz pela tela do pedido no app do iFood vira caso
-  com o relógio dos 5 minutos (ERR-1961). O servidor 1.30.23 já mostra o aviso no KDS e já imprime a via que a nuvem manda. **O
+  com o relógio dos 5 minutos (ERR-1961). Quem pega qualquer "Mudança no pedido" do iFood ou da 99 fica com a conversa, também o que a
+  integração abre sozinha (ERR-1974). O servidor 1.30.23 já mostra o aviso no KDS e já imprime a via que a nuvem manda. **O
   `.zip` acrescenta:** a via "PEDIDO ALTERADO" que o próprio servidor da loja monta passa a levar as notas do cliente (até lá, elas
   ficam no cartão e na via da nuvem), e a Central aberta pelo servidor da loja mostra a conversa dentro do caso. **App de
   atendimento:** a conversa dentro do caso de mudança entra com o próximo APK; até lá, o caso aparece com o texto e o prazo.
+
+- **O totem confere a venda antes de cobrar, e a senha dele aparece com a letra (25/12; sem migration) — depois do `.exe` 1.30.23.
+  ⚠️ Pede `.zip`: o papel da cozinha e as telas do PDV saem do servidor da loja.** Vale na nuvem com o deploy do merge: a
+  repetição do pedido do caixa mantém a senha, a venda refeita leva os adicionais à cozinha, a devolução que o Mercado Pago
+  recusa diz quem devolve (o GoGeM ainda tenta × devolva por outro meio) e o Regem responde à pergunta que o totem faz antes de
+  cobrar (`POST /vendas/externa-pdv/conferir`: item sem cadastro, total diferente, nota que não sairia, item que acabou, servidor
+  da loja parado). ⚠️ Quem pergunta é o APK do totem **0.6.13 (44)**, do projeto GoGeM: com o anterior, ele ainda cobra sem
+  perguntar. Com o `.zip`: MESA ou VIAGEM na comanda do pedido do totem **pago no caixa**, e "T-12" no lugar de "12" em PDV ›
+  Retirada e na gaveta do pedido. Sem `.exe`.
+
 - **A taxa de serviço em linha própria na via do cliente, com "(opcional)" (24/12; sem migration) — depois do `.exe` 1.30.23.
   ⚠️ Pede `.zip`: o papel sai do servidor da loja.** Na nuvem, vale com o deploy do merge. Sem APK.
 

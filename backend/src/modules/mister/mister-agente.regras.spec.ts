@@ -547,6 +547,16 @@ describe('Mister — o pedido como aparece no quadro do Delivery (pedido do dono
     expect(INSTRUCOES_DO_MISTER).toContain('use como ele aparece no quadro do Delivery');
     expect(INSTRUCOES_DO_MISTER).toContain('A senha da cozinha (D17) vai só entre parênteses');
   });
+  // Pedido do dono (24/12/2026): "nao tem logica ter dois numeros". O código do pedido do cardápio passou a ser o próprio número.
+  it('o pedido feito no Regem tem um número só: o código igual não se repete ao lado do canal; o de fora continua', () => {
+    expect(pedidoComoNoQuadro({ canal: 'cardapio', numero: 46, displayId: '46' })).toBe('#46 · Cardápio');
+    expect(pedidoComoNoQuadro({ canal: 'manual', numero: 47, displayId: '#47' })).toBe('#47 · Manual');
+    expect(pedidoComoNoQuadro({ canal: 'cardapio', numero: 46, displayId: '252' })).toBe('#46 · Cardápio 252'); // o de antes: o cliente recebeu o 252
+    expect(pedidoComoNoQuadro({ canal: 'cardapio', numero: null, displayId: '46' })).toBe('Cardápio 46'); // o caso do Atendimento só traz o código
+    // O código do Anota Aí que calha de ser o mesmo número é de lá; o "#46" é o Regem que grava, quando a plataforma não manda o dela.
+    expect(pedidoComoNoQuadro({ canal: 'anotaai', numero: 46, displayId: '46' })).toBe('#46 · Anota Aí 46');
+    expect(pedidoComoNoQuadro({ canal: 'ifood', numero: 46, displayId: '#46' })).toBe('#46 · iFood');
+  });
   it('os assuntos dos casos são os da tela do Atendimento; toda situação da fila (menos resolvido) tem a sua frase', () => {
     const tela = readFileSync(join(__dirname, '../../../../frontend/src/lib/atendimento.ts'), 'utf8');
     const bloco = tela.slice(tela.indexOf('export const ROTULO_DO_TIPO'), tela.indexOf('};', tela.indexOf('export const ROTULO_DO_TIPO')));

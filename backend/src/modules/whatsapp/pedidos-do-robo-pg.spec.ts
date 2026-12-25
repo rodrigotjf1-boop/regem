@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { assinarConversa } from '../../common/conversa-do-robo';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { WhatsappService } from './whatsapp.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -201,7 +202,7 @@ descrever('os pedidos que o robô vê (Postgres)', () => {
     for (const r of [await buscar('98', 'Bella'), await buscar('pedido 98', '', 'Bella S.')]) {
       expect(r).toMatchObject({ achadoPor: 'outro_telefone', achado: { displayId: '98', numero: 34, status: 'confirmado', deOutroTelefone: true } });
       expect(Object.keys(r.achado).sort()).toEqual(['criadoEmTexto', 'deOutroTelefone', 'displayId', 'numero', 'status', 'statusTexto', 'tipo']);
-      const json = JSON.stringify(r.achado);
+      const json = semSorteio(r.achado);
       for (const proibido of ['rastreio', '/r/', 'Rua Exemplo', 'Entregador Exemplo', '52.9', 'Lanche de teste', OUTRO_TEL, 'Bella']) expect(json).not.toContain(proibido);
       expect(r.comoResponder).toContain('O pedido Nº 98 foi feito por outro telefone');
     }

@@ -13,13 +13,14 @@ const ha = (min) => new Date(Date.now() - min * 60_000).toISOString();
 const PEDIDOS = [
   { id: 'p1', numero: 281, displayId: '4821', canal: 'ifood', tipo: 'delivery', status: 'novo', criadoEm: ha(3), clienteNome: 'Mariana Albuquerque de Souza Prado', clientePedidosCount: 1, endereco: 'Rua Coronel Albuquerque Maranhão, 1234, apto 1102, bloco B — Jardim Botânico', enderecoBairro: 'Jardim Botânico', observacao: 'sem cebola' },
   { id: 'p2', numero: 282, displayId: '77102', canal: '99food', tipo: 'delivery', status: 'confirmado', criadoEm: ha(18), clienteNome: 'Bruno', clientePedidosCount: 7, endereco: 'Av. Brasil, 500 — Penha', enderecoBairro: 'Penha' },
-  { id: 'p3', numero: 283, displayId: null, canal: 'cardapio', tipo: 'retirada', status: 'pronto', criadoEm: ha(31), clienteNome: 'Ana Lúcia', clientePedidosCount: 3 },
+  // O pedido do cardápio tem um número só (25/12/2026): o que o cliente recebe (`displayId`) é o próprio nº do pedido.
+  { id: 'p3', numero: 283, displayId: '283', canal: 'cardapio', tipo: 'retirada', status: 'pronto', criadoEm: ha(31), clienteNome: 'Ana Lúcia', clientePedidosCount: 3 },
   { id: 'p4', numero: 284, displayId: 'AN-5530', canal: 'anotaai', tipo: 'delivery', status: 'confirmado', criadoEm: ha(70), clienteNome: 'Carlos Eduardo', clientePedidosCount: 2, endereco: 'Rua das Laranjeiras, 77 — Laranjeiras', enderecoBairro: 'Laranjeiras', alterado: true },
   { id: 'p5', numero: 285, displayId: '4830', canal: 'ifood', tipo: 'delivery', status: 'novo', criadoEm: ha(1), clienteNome: 'Zé', clientePedidosCount: 0, endereco: 'Travessa Um, 2 — Centro' },
   { id: 'p6', numero: 279, displayId: '4810', canal: 'ifood', tipo: 'delivery', status: 'despachado', criadoEm: ha(40), clienteNome: 'Patrícia Mendes', clientePedidosCount: 4, endereco: 'Rua A, 10', entregadorNome: 'Rogério Santos' },
   { id: 'p7', numero: 280, displayId: '77090', canal: '99food', tipo: 'delivery', status: 'entregue', criadoEm: ha(55), clienteNome: 'Fernanda Lima Barbosa', clientePedidosCount: 1, endereco: 'Rua B, 20', entregadorNome: 'Juca' },
   // A entrega da loja em rota que pede o código do cliente (07/12/2026): o servidor diz `pedeCodigoNaEntrega` e não manda o código.
-  { id: 'p8', numero: 286, displayId: null, canal: 'cardapio', tipo: 'delivery', status: 'despachado', criadoEm: ha(25), clienteNome: 'Rita Cordeiro', clientePedidosCount: 2, endereco: 'Rua C, 30', entregadorNome: null, pago: true, pedeCodigoNaEntrega: true },
+  { id: 'p8', numero: 286, displayId: '286', canal: 'cardapio', tipo: 'delivery', status: 'despachado', criadoEm: ha(25), clienteNome: 'Rita Cordeiro', clientePedidosCount: 2, endereco: 'Rua C, 30', entregadorNome: null, pago: true, pedeCodigoNaEntrega: true },
 ];
 const TOKEN_PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', perm: { delivery: { ver: true, editar: true }, pedidos: { ver: true } } });
 
@@ -264,6 +265,42 @@ export default async function roteiroDeliveryPainel({ nav, base, ok, foto, largu
     await tab.locator('tbody tr').nth(1).locator('input[type=checkbox]').check();
     ok(await page.locator('text=1 selecionado(s)').first().isVisible(), 'tabela: a caixa marca');
     ok(erros.length === 0, `tabela: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
+  // ── O CÓDIGO DE FORA (pedido do dono, 24/12/2026: "nao tem logica ter dois numeros"): a coluna "Cód. ext." e a prévia mostram o
+  // código da plataforma; o pedido do cardápio, que tem um número só, fica com "—" e a prévia só com o canal. Numa tela bem larga,
+  // para a tabela inteira caber nas duas listas. ──
+  {
+    const { ctx, page, erros } = await abrir(2560, 1200);
+    const d = await degraus(page);
+    ok(d.every((x) => x === 'tabela'), `código de fora: em 2560 as duas listas são a tabela inteira (${d.join(', ')})`);
+    const linhaDe = (cliente) => page.locator('main table tbody tr[aria-selected]', { hasText: cliente }).first();
+    const codigoDe = async (cliente) => umaLinha(await linhaDe(cliente).locator('td').nth(2).innerText());
+    const ESPERADO = { Mariana: '4821', Bruno: '77102', 'Carlos Eduardo': 'AN-5530', 'Ana Lúcia': '—', 'Patrícia Mendes': '4810', 'Rita Cordeiro': '—' };
+    const lidos = {};
+    for (const cliente of Object.keys(ESPERADO)) lidos[cliente] = await codigoDe(cliente);
+    ok(JSON.stringify(lidos) === JSON.stringify(ESPERADO), `código de fora: a coluna só com o código da plataforma, e "—" no pedido do cardápio (${JSON.stringify(lidos)})`);
+    // Ordenar por ele: o sem código primeiro.
+    const pendentes = page.locator('main table').first();
+    const coluna = async () => (await pendentes.locator('tbody tr[aria-selected] td:nth-child(3)').allInnerTexts()).map((x) => umaLinha(x));
+    await pendentes.locator('th button[aria-label="Ordenar por Cód. ext."]').click();
+    const subindo = await coluna();
+    ok(subindo[0] === '—' && JSON.stringify(subindo.slice(1)) === JSON.stringify([...subindo.slice(1)].sort()), `código de fora: ordena por ele, o sem código primeiro (${subindo.join(', ')})`);
+    // O alto da prévia ao lado: o canal com o código no pedido da plataforma; só o canal no do cardápio.
+    const altoDaPrevia = async (cliente, numero) => {
+      await linhaDe(cliente).click();
+      const alto = page.locator('main span.text-base', { hasText: new RegExp(`^#${numero}$`) }).first().locator('xpath=..');
+      return umaLinha(await alto.innerText({ timeout: 5000 }).catch(() => 'a prévia não abriu'));
+    };
+    const doIfood = await altoDaPrevia('Mariana', 281);
+    ok(doIfood.includes('/ iFood · #4821 /'), `código de fora: a prévia do iFood mostra o canal e o código de lá (${doIfood})`);
+    const doCardapio = await altoDaPrevia('Ana Lúcia', 283);
+    ok(doCardapio.includes('/ Cardápio /') && doCardapio.split('283').length === 2, `código de fora: a prévia do cardápio mostra o número uma vez só (${doCardapio})`);
+    const m = await procurarBarras(page);
+    ok(m.length === 0, `código de fora: sem barra lateral ${m.slice(0, 3).join(' | ')}`);
+    await page.screenshot({ path: foto('2560-codigo-de-fora.png') });
+    ok(erros.length === 0, `código de fora: sem erro (${erros.join(' | ')})`);
     await ctx.close();
   }
 

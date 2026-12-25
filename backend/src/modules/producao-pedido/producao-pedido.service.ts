@@ -27,9 +27,10 @@ import {
   type Escolha,
 } from '../../common/adicionais';
 import {
+  canalNaVia,
+  codigoDoCanal,
   ehDoTotem,
   linhaDoPedido,
-  pedidoNoCanal,
   perfilDeProducao,
   senhaEhONumeroDoPedido,
   tipoDoPedido,
@@ -1708,7 +1709,9 @@ export class ProducaoPedidoService {
     const alterado = typeof ctx.alterado === 'string' ? ctx.alterado : '';
     // Pedido de canal: DELIVERY/RETIRADA no lugar de "BALCAO", e o nº do pedido no canal ("iFood #8F2A").
     const tipo = tipoNaProducao(ctx);
-    const canal = pedidoNoCanal(ctx.plataforma, ctx.senhaPlataforma);
+    // O do cardápio sai só "Regem": o número dele é um só e já está no "PEDIDO #46" (24/12/2026).
+    const canais = canalNaVia(ctx.plataforma, ctx.senhaPlataforma, ctx.pedidoNumero);
+    const canal = canais.plataforma;
     // Fase 3b — via de produção por PERFIL (quando a loja customizou). Sem valores.
     if (pp?.perfil) {
       // O perfil escolhe e ordena os campos; a marca de mesa ou viagem não é campo de perfil (não pode ser
@@ -1729,7 +1732,7 @@ export class ProducaoPedidoService {
           // Pedido de canal: o número do PAINEL ("PEDIDO #10" — `pedido_externo.numero`), não o da cozinha (outro
           // contador). Sem ele, não sai: um número diferente do painel confunde quem embala.
           pedidoRegem: tipo ? ctx.pedidoNumero ?? undefined : numero || undefined,
-          plataforma: canal,
+          ...canais,
           emitidoDe: ctx.emitidoDe ?? undefined,
           itens: its,
           outros: completo ? outros : undefined,
@@ -1910,6 +1913,12 @@ export class ProducaoPedidoService {
           perfil.campos.indexOf(campoPedido!) < perfil.campos.indexOf(campoSenha!)));
     const semSenhaRepetida = ficaOPedido;
     const semPedidoRepetido = mesmoNumero && !ficaOPedido;
+    // O pedido feito no Regem tem um número só, e o canal sai sem ele ("Regem") quando o "PEDIDO #46" ou a senha 46 está à
+    // vista. Na loja que tirou os dois do modelo, o número continua ao lado do canal ("Regem 46"): a via nunca sai sem ele.
+    const numeroAVista =
+      (!!campoPedido && !!linhaDoPedido(dados.pedidoRegem)) ||
+      (!!campoSenha && senhaEhONumeroDoPedido(dados.senha, dados.senhaPrefixo, dados.pedidoRegem));
+    const canal: string | undefined = numeroAVista ? dados.plataforma : (dados.plataformaComNumero ?? dados.plataforma);
     // Texto em várias linhas (cabeçalho e rodapé são caixas de texto): cada linha leva o estilo do campo.
     const linhasDe = (t: unknown) => String(t ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     const linhaDaTaxa = () => (dados.taxaServico ? [`${dados.taxaServico.rotulo}: ${money(dados.taxaServico.valor)}`] : []);
@@ -1919,7 +1928,7 @@ export class ProducaoPedidoService {
       senha: () => {
         if (dados.senha == null || dados.senha === '' || semSenhaRepetida) return [];
         const linha = senhaNaVia(dados.senha, dados.senhaPrefixo);
-        return perfil.id === 'entregador' && dados.plataforma ? [linha, textoNaVia(dados.plataforma)] : [linha];
+        return perfil.id === 'entregador' && canal ? [linha, textoNaVia(canal)] : [linha];
       },
       tipoFiscal: () => [dados.fiscal ? 'CUPOM FISCAL' : 'CUPOM NAO FISCAL'],
       nomeLoja: () => linhasDe(dados.nomeLoja),
@@ -1957,10 +1966,10 @@ export class ProducaoPedidoService {
       // No cupom do delivery com a senha à vista, o canal já saiu embaixo dela — não repete (a senha que não sai por ser o
       // número do pedido não leva o canal: ele sai aqui).
       plataforma: () =>
-        !dados.plataforma ||
+        !canal ||
         (perfil.id === 'entregador' && mostra('senha') && !semSenhaRepetida && dados.senha != null && dados.senha !== '')
           ? []
-          : [textoNaVia(dados.plataforma)],
+          : [textoNaVia(canal)],
       // "PEDIDO #10" — o número do painel do delivery (pedido do dono, 28/10/2026: é por ele que se procura o pedido). A senha à
       // vista ANTES dele com o mesmo número já o mostrou (a senha do delivery É o número do pedido desde 24/12/2026).
       pedidoRegem: () => {
@@ -4705,9 +4714,9 @@ export class ProducaoPedidoService {
    */
   private async cabecalhoDaVenda(tx: any, tenantId: string, comandaId: string): Promise<any> {
     const r: any = await tx.execute(sql`
-      select c.senha, c.senha_prefixo, c.mesa, c.unidade_id, pe.tipo, pe.canal, pe.display_id
+      select c.senha, c.senha_prefixo, c.mesa, c.unidade_id, pe.tipo, pe.canal, pe.display_id, pe.numero
         from comanda c
-        left join lateral (select tipo, canal, display_id from pedido_externo
+        left join lateral (select tipo, canal, display_id, numero from pedido_externo
                             where tenant_id = c.tenant_id and comanda_id = c.id
                             order by criado_em desc, id limit 1) pe on true
        where c.tenant_id = ${tenantId}::uuid and c.id = ${comandaId}::uuid`);
@@ -4723,7 +4732,7 @@ export class ProducaoPedidoService {
       senhaPrefixo: v.senha_prefixo ?? null,
       origem: doCanal ? (v.tipo === 'retirada' ? 'balcao' : 'delivery') : v.mesa ? 'mesa' : 'balcao',
       plataforma: doCanal ? (PLAT[v.canal] ?? v.canal) : null,
-      senhaPlataforma: doCanal ? (v.display_id ?? null) : null,
+      senhaPlataforma: doCanal ? codigoDoCanal(v.canal, v.display_id, v.numero) : null, // como o aceite: só o código que é de lá
       mesa: v.mesa ?? null,
       consumo: null,
       tipo: v.tipo ?? null, // o tipo do pedido de canal agora (KDS-R6-03): a origem do cartão novo quando nenhum está em andamento

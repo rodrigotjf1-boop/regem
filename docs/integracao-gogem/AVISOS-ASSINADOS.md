@@ -26,7 +26,7 @@ São dois avisos:
 
 - **a rede da loja:** o totem continua falando com o servidor da loja, e o servidor da loja continua repassando à
   nuvem do GoGeM o que é dela (pagamento, pareamento, telemetria, atualização);
-- **as 5 rotas que o GoGeM chama no Regem:** catálogo, pausa e as três de venda. Elas aceitam o `Bearer rgm_it_`
+- **as 6 rotas que o GoGeM chama no Regem:** catálogo, pausa e as quatro de venda (a de conferir é de 25/12/2026). Elas aceitam o `Bearer rgm_it_`
   da fase 1, e o `X-Sync-Token` também, até a fase 4;
 - **o servidor da loja:** um cancelamento feito no servidor da loja continua indo à nuvem do Regem, e só a nuvem
   fala com o GoGeM. Quem assina é a nuvem do Regem;
@@ -143,8 +143,8 @@ Até 13/11/2026 o vetor não tinha o `canceladoPor` (§4); com o mesmo segredo, 
     campo a mais), depois o Regem passou a mandar.
 - **`webhook-id` = `aviso_<uuid do aviso no Regem>`**, o mesmo em todas as tentativas do mesmo cancelamento.
   `webhook-timestamp` e assinatura são refeitos a cada tentativa.
-- ⚠️ **Repetido não é para ignorar.** O Regem só repete quando não recebeu resposta ou quando o estorno eletrônico
-  falhou (`feito: false` com cartão ou PIX).
+- ⚠️ **Repetido não é para ignorar.** O Regem só repete quando não recebeu resposta ou enquanto o estorno eletrônico
+  não saiu (`feito: false` com cartão ou PIX, até ouvir `situacao: "negado"`).
   - Ao receber o mesmo `webhook-id` de novo, rode o cancelamento de novo e devolva o resultado atual.
   - O `cancelarPorChave` já é idempotente, e o `X-Idempotency-Key` do Mercado Pago impede estorno em dobro.
   - Responder `200` vazio a uma repetição faz o Regem achar que o estorno não foi pedido.
@@ -155,7 +155,9 @@ Até 13/11/2026 o vetor não tinha o `canceladoPor` (§4); com o mesmo segredo, 
 | --- | --- | --- |
 | `200` `{ "status": "cancelado", "pedidoId", "estorno": { "feito": true, "meio", "valorCentavos", "refundId", "mensagem" } }` | estorno pedido | encerra; o atendente vê "Estorno de R$ X solicitado" |
 | `200` com `estorno.feito: false` e `meio` `dinheiro` ou `desconhecido` | nada eletrônico a estornar | encerra; o atendente devolve no balcão |
-| `200` com `estorno.feito: false` e meio eletrônico | o Mercado Pago falhou agora | repete (abaixo) |
+| `200` com `estorno.feito: false`, meio eletrônico e `estorno.situacao: "processando"` | o Mercado Pago recusou, e o GoGeM ainda tenta | repete (abaixo), só para saber em que pé está; o atendente vê "não devolva no caixa" |
+| `200` com `estorno.feito: false`, meio eletrônico e `estorno.situacao: "negado"` | o GoGeM não tenta mais | encerra; o atendente vê "devolva ao cliente por outro meio" |
+| `200` com `estorno.feito: false` e meio eletrônico, sem `situacao` | o Mercado Pago falhou agora | repete (abaixo) |
 | `200` sem `estorno` | cancelado sem detalhe | encerra; pede para conferir no painel do GoGeM |
 | `401` ou `403` | integração recusou | tenta de novo a cada 6 h e avisa o atendente |
 | `404`, `410` ou redirecionamento (`3xx`) **na rota nova** | endereço errado ou removido | trata como `401` (6 h), nunca como "recusado" |
@@ -195,7 +197,7 @@ Até 13/11/2026 o vetor não tinha o `canceladoPor` (§4); com o mesmo segredo, 
 | Fase | Quem | O que faz | Risco de quebrar |
 | --- | --- | --- | --- |
 | 2 | Regem | Passa a assinar quando houver registro. Sem registro, nada muda. | nenhum: nenhuma loja tem registro |
-| 3 | GoGeM | Cria `POST /sync/regem/avisos/:id`, que confere a assinatura (§3), atende os dois `tipo` e responde como no §4 e no §5. Também troca o `X-Sync-Token` pelo `Bearer rgm_it_` nas 5 rotas. Só então faz o `PUT` de cada loja. | baixo: liga loja por loja; o `DELETE` desfaz na hora |
+| 3 | GoGeM | Cria `POST /sync/regem/avisos/:id`, que confere a assinatura (§3), atende os dois `tipo` e responde como no §4 e no §5. Também troca o `X-Sync-Token` pelo `Bearer rgm_it_` nas rotas dele. Só então faz o `PUT` de cada loja. | baixo: liga loja por loja; o `DELETE` desfaz na hora |
 | 4 | Regem | Desliga o caminho antigo e para de mandar o `X-Sync-Token` — **feita em 24/11/2026** | só depois de todas as lojas registradas e de um período combinado com o dono |
 
 **Como provar a fase 3, numa loja:**

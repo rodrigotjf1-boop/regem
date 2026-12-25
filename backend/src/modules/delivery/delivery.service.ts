@@ -27,6 +27,7 @@ import { foraDaEmpresa } from '../../db/pool-com-empresa';
 import { MENSAGEM_PRAZO_DO_PIX, pagoNoPixOnline, podeCancelarPagoNoPix } from '../../common/prazo-estorno-pix';
 import { textoDasEscolhas } from '../../common/adicionais';
 import { serieDaSenha } from './serie-da-senha';
+import { consumoDoPedido, consumoNoTotem, senhaImpressaNoTotem } from './pedido-do-totem';
 import { retidosVencidos } from './totem-retido.query';
 import { MINUTOS_ALERTA_TOTEM, totemDinheiroAPagar } from './totem-a-pagar.query';
 import { motivoVendaDesfeita } from '../fiscal/nfce-totem';
@@ -190,7 +191,7 @@ import {
   perfilEfetivo, listarPerfis, CAMPOS_CATALOGO, type PerfilCupom, aplicarNoPersonalizado, lerOperacaoNoPersonalizado, type OperacaoNoPersonalizado,
 } from './cupom-perfis';
 import { dadosDaViaDoDelivery, valorInformado } from './via-do-delivery';
-import { pedidoNoCanal, tipoDoPedido } from '../../common/via-do-pedido';
+import { canalNaVia, codigoDoCanal, tipoDoPedido } from '../../common/via-do-pedido';
 import { emSaoPaulo, inicioDoPreparo, preparoDoTipo, quandoDoAgendado } from '../../common/pedido-agendado';
 import {
   ajusteRepetidoDaLoja,
@@ -1285,7 +1286,9 @@ export class DeliveryService {
         repetidoDe,
         clientRef: extra?.clientRef ?? null,
         externalId: norm.externalId,
-        displayId: norm.displayId ?? `#${numero}`,
+        // O pedido que nasce no Regem (cardápio, telefone, robô) tem um número só: o do Regem, também como código (pedido do
+        // dono, 24/12/2026). O "#" marca o de outra plataforma que chegou sem o código de lá: o número é nosso, não o do app dela.
+        displayId: norm.displayId ?? (grupoDoCanal(canal) === 'regem' ? String(numero) : `#${numero}`),
         clienteNome: norm.clienteNome,
         clienteTelefone: norm.clienteTelefone,
         tipo: norm.tipo,
@@ -2376,8 +2379,10 @@ export class DeliveryService {
       origem: ped.tipo === 'retirada' ? 'balcao' : 'delivery',
       setorId: (cfg as any)?.setorId ?? null,
       plataforma: PLAT[ped.canal] ?? ped.canal,
-      senhaPlataforma: ped.displayId ?? null,
+      // O código de lá, ao lado do canal no cartão e na via ("iFood 6214"). O pedido feito no Regem tem um número só: vai vazio.
+      senhaPlataforma: codigoDoCanal(ped.canal, ped.displayId, ped.numero),
       tipoPedido: tipoDoPedido(ped), // DELIVERY/RETIRADA/ENCOMENDA na via de produção
+      consumo: consumoDoPedido(ped), // totem: MESA/VIAGEM na via da cozinha e no KDS
       pedidoNumero: ped.numero ?? null, // "PEDIDO #10" na via de produção — o número do painel
       repetido: repetido ? { deNumero: repetido.deNumero, deEm: repetido.deEm } : null,
       // R6 — o totem sai na série dele (T) e reaproveita a senha já impressa no cupom do cliente; os outros canais saem na
@@ -3240,8 +3245,8 @@ export class DeliveryService {
     const pedidos = daRetirada
       .map((r) => ({
         ...r,
-        senha: (r.comandaId ? senhas.get(String(r.comandaId))?.senha : null) ?? null,
-        senhaPrefixo: (r.comandaId ? senhas.get(String(r.comandaId))?.senhaPrefixo : null) ?? null,
+        // O totem em dinheiro ainda não é venda, mas o cliente já está com a senha no papel: é por ela que o caixa o acha.
+        ...(senhas.get(String(r.comandaId)) ?? senhaImpressaNoTotem(r) ?? { senha: null, senhaPrefixo: null }),
         chegada: chegadas.get(String(r.id)) ?? null,
         grupoCanal: DeliveryService.grupoCanal(r.canal),
         // O pedido AGENDADO (mig 455) continua "agendado": a tela mostra "Agendado · começa HH:MM" (o `agendadoComeca` do
@@ -3789,7 +3794,7 @@ export class DeliveryService {
           tipoMovimento: 'CANCELAMENTO',
           senha: venda?.senha ?? null,
           senhaPrefixo: venda?.senhaPrefixo ?? null,
-          plataforma: pedidoNoCanal(ped.canal, ped.displayId),
+          ...canalNaVia(ped.canal, ped.displayId, ped.numero),
           pedidoRegem: ped.numero != null ? `#${ped.numero}` : undefined,
           motivo: d.motivo || undefined,
           atendente: ator?.nome,
@@ -7968,25 +7973,71 @@ export class DeliveryService {
   // Em ambos o estoque e o caixa só entram quando a venda de fato fecha.
   async criarPedidoTotemRetido(
     tenantId: string,
-    ctx: { unidadeId: string | null },
+    ctx: { unidadeId: string | null; equipamentoId?: string | null },
     dto: {
       idempotencyKey?: string;
-      itens?: { codigoPdv?: string; quantidade?: number }[];
+      itens?: { codigoPdv?: string; quantidade?: number; observacao?: string }[];
       cliente?: string;
       senhaPlataforma?: string;
+      /** O que o totem mostra ao cliente, em centavos. No cartão/PIX é o que ele vai cobrar em seguida. */
       totalCentavos?: number;
       /** 'dinheiro' (padrão) | 'cartao' | 'pix' — só rotula o pedido; nada é cobrado aqui. */
       formaPagamento?: string;
       /** CPF/CNPJ que o cliente digitou no totem PARA A NOTA (só dígitos). */
       cpf?: string;
+      /** 'local' (comer aqui) | 'viagem' — a cozinha precisa saber (`marcaDoConsumo`). */
+      consumo?: string;
     },
   ) {
     if (!dto.idempotencyKey?.trim())
       throw new BadRequestException('idempotencyKey é obrigatória.');
+    const forma = (dto.formaPagamento ?? 'dinheiro').toLowerCase();
+    // Pagamento ELETRÔNICO nunca vai para a produção antes de aprovar — não existe
+    // "cobra depois" com maquininha. Já o dinheiro respeita a config da loja.
+    const eletronico = forma !== 'dinheiro';
+
+    // REPETIÇÃO: a fila do totem manda de novo quando a resposta se perde. O pedido é o mesmo, com a senha que está no papel
+    // do cliente — antes cada repetição tirava outra senha e respondia um número que não existia na loja.
+    const [ja] = await this.db
+      .select()
+      .from(pedidoExterno)
+      .where(
+        and(
+          eq(pedidoExterno.tenantId, tenantId),
+          eq(pedidoExterno.canal, 'totem'),
+          eq(pedidoExterno.externalId, dto.idempotencyKey),
+        ),
+      );
+    if (ja) {
+      // No cartão/PIX, quem chama vai COBRAR em seguida: pedido cancelado ou que já virou venda não se cobra.
+      if (eletronico && ja.status === 'cancelado')
+        throw new BadRequestException('Este pedido foi cancelado — refaça o pedido no totem.');
+      if (eletronico && ja.comandaId)
+        throw new BadRequestException('Este pedido já foi pago — não pague de novo, fale com um atendente.');
+      return { ...ja, senha: null, senhaPrefixo: null, ...senhaImpressaNoTotem(ja) };
+    }
     // As linhas do totem viram itens com os adicionais dentro (a opção com código vem como uma
     // linha depois do produto — ver `VendasService.itensDoTotem`). Os adicionais ficam no pedido
     // por CÓDIGO: é por eles que a liberação do pagamento e o aceite no balcão os gravam na venda.
-    const itens = (await this.vendas.itensDoTotem(this.db, tenantId, dto.itens ?? [])).map((it) => ({
+    const linhas = await this.vendas.itensDoTotem(this.db, tenantId, dto.itens ?? []);
+    // O que faria a venda ser recusada DEPOIS de o cliente pagar (o total não é o do cadastro, a nota não sairia) barra o
+    // pedido agora, antes da senha e da cobrança. O dinheiro não passa por aqui: quem cobra é o caixa, pelo cadastro.
+    const vaiCobrar = Math.round(Number(dto.totalCentavos) || 0);
+    if (eletronico && vaiCobrar > 0) {
+      const recusa = await this.vendas.impedimentoDaVendaTotem(
+        tenantId,
+        { unidadeId: ctx.unidadeId ?? (await this.unidadePadrao(tenantId)), equipamentoId: ctx.equipamentoId ?? null },
+        linhas,
+        { totalCentavos: vaiCobrar },
+      );
+      if (recusa) {
+        this.logger.warn(
+          `pedido do totem barrado antes de cobrar: ${recusa.code} — ${recusa.message} (tenant ${tenantId}, equipamento ${ctx.equipamentoId ?? '-'})`,
+        );
+        throw new BadRequestException(recusa);
+      }
+    }
+    const itens = linhas.map((it) => ({
       produtoId: it.produto.id,
       codigo: it.produto.codigo ?? undefined,
       descricao: it.produto.nome,
@@ -8000,10 +8051,6 @@ export class DeliveryService {
     // No modo "após pagamento", o pedido NÃO vai pra produção na chegada — fica
     // aguardando o "Receber pagamento" no balcão. Por isso pula o auto-aceitar
     // (senão o delivery com "aceitar automático" mandava pra cozinha antes de pagar).
-    const forma = (dto.formaPagamento ?? 'dinheiro').toLowerCase();
-    // Pagamento ELETRÔNICO nunca vai para a produção antes de aprovar — não existe
-    // "cobra depois" com maquininha. Já o dinheiro respeita a config da loja.
-    const eletronico = forma !== 'dinheiro';
     const aposPagamento = eletronico || (await this.totemAposPagamento(tenantId));
 
     // R6 — SENHA DO TOTEM, tirada aqui, na série T (só dele — `common/senha-origem.ts`). Antes o totem em dinheiro
@@ -8016,6 +8063,7 @@ export class DeliveryService {
       this.producao.proximaSenha(tx, tenantId, ctx.unidadeId ?? null, PREFIXO_TOTEM),
     );
 
+    const consumo = consumoNoTotem(dto.consumo);
     // canal 'totem' → grupoCanal 'totem'; pago=false → "A pagar" (cobra no balcão).
     // externalId = idempotencyKey → dedup. displayId = a SENHA que o cliente leva
     // impressa — agora a do Regem, que é a mesma que a cozinha vai chamar.
@@ -8032,13 +8080,15 @@ export class DeliveryService {
         total,
         formaPagamento: forma,
         pago: false,
+        ...(consumo ? { consumo } : {}), // fica no `raw`; a venda o lê por `consumoDoPedido`
       },
       // O CPF fica no pedido (`documento_cliente`, mig 285): é de lá que a liberação o leva
       // para a venda — e, no dinheiro, de lá que a nota do balcão o lê.
       { naoAutoAceitar: aposPagamento, documentoCliente: dto.cpf },
     );
-    // `senha` explícita na resposta: o totem imprime ESTE número no cupom.
-    return { ...pedido, senha, senhaPrefixo: PREFIXO_TOTEM };
+    // `senha` explícita na resposta: o totem imprime ESTE número no cupom. Sai do pedido GRAVADO: se outra chamada com a
+    // mesma chave gravou primeiro, vale a senha dela, e a tirada aqui fica sem uso.
+    return { ...pedido, senha, senhaPrefixo: PREFIXO_TOTEM, ...senhaImpressaNoTotem(pedido) };
   }
 
   /**
@@ -8107,6 +8157,7 @@ export class DeliveryService {
         // a nota saía sem o CPF que o cliente digitou, e acima do limite de identificação
         // da UF a emissão era recusada.
         cpf: ped.documentoCliente ?? undefined,
+        consumo: consumoDoPedido(ped) ?? undefined, // MESA/VIAGEM na via da cozinha
         plataforma: 'GoGeM Totem',
         senhaPlataforma: ped.displayId ?? undefined,
         // Reaproveita a senha impressa: a cozinha chama o número que está na mão do cliente.

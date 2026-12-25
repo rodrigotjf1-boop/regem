@@ -54,6 +54,13 @@ export function chaveDaConversa(m: { pedidoExterno?: string | null; pedidoId?: s
 }
 
 /**
+ * A conversa do pedido, para o `detalhe.chat` de um caso que NÃO nasceu de uma mensagem: a mudança que a INTEGRAÇÃO do iFood e da
+ * 99 abre (o item que a plataforma tirou, o endereço, o cancelamento que ela não fez). Sem a chave, quem pega o caso escreve por
+ * ele e o robô fala por cima, e o "aguardando o cliente" não volta quando o cliente escreve (ERR-1974).
+ */
+export const conversaDoPedido = (pedidoExterno: string) => ({ chave: chaveDaConversa({ pedidoExterno }), pedidoExterno });
+
+/**
  * A MESMA chave de `chaveDaConversa`, em SQL, sobre uma linha de `chat_plataforma_msg` (o apelido `alias`): o pedido na
  * plataforma, senão o do Regem, senão o número; sem nada, null. "Conversas agora" e "Assumir a conversa" acham a conversa
  * por ela (um teste com o Postgres compara as duas).
@@ -66,10 +73,11 @@ export const chaveSql = (alias: string) =>
   );
 
 /**
- * SQL (boolean): o caso `a` está COM A CONVERSA do chat (`detalhe.chat.chave`) — o "Mensagem no chat", e o pedido de mudança feito
- * pelo app do iFood (`mudanca-pelo-app.ts`) depois que uma pessoa o pega ou responde por ele. Sem ninguém, o de mudança é um aviso
- * com prazo, e a conversa segue com o robô. Uma regra só para quem pergunta "a conversa já é de alguém?": o robô (`casoQueCalaSql`),
- * a soma das falas novas (`casosDoChat`), "Conversas agora" e a rotina "o atendente não respondeu". A situação (aberto) é de quem usa.
+ * SQL (boolean): o caso `a` está COM A CONVERSA do chat (`detalhe.chat.chave`) — o "Mensagem no chat", e o "Mudança no pedido"
+ * depois que uma pessoa o pega ou responde por ele: o pedido feito pelo app do iFood (`mudanca-pelo-app.ts`) e o que a integração do
+ * iFood e da 99 abre (`conversaDoPedido`). Sem ninguém, o de mudança é um aviso, e a conversa segue com o robô. Uma regra só para
+ * quem pergunta "a conversa já é de alguém?": o robô (`casoQueCalaSql`), a soma das falas novas (`casosDoChat`), "Conversas agora" e
+ * a rotina "o atendente não respondeu". A situação (aberto) é de quem usa.
  */
 export const estaComAConversaSql = (a: string) => sql.raw(`(${a}.tipo = 'chat' or (${a}.tipo = 'mudanca' and ${a}.responsavel_id is not null))`);
 

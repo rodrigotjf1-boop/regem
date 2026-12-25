@@ -1,5 +1,6 @@
 import { FUSO_OPERACAO, somarDias } from '../../common/data';
 import { canalSeguePausado } from '../../common/pausa-do-canal';
+import { codigoDoCanal } from '../../common/via-do-pedido';
 import { CHAVES_DE_TIPO } from '../banco-repasses/banco-repasses.regras';
 import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
 import { diasParaVencer } from '../fiscal/certificado';
@@ -2006,11 +2007,15 @@ export function pausaDoCanalNaResposta(pausa: any): Record<string, unknown> {
   };
 }
 
-/** "#284 · iFood 4821" — o pedido como o quadro do Delivery o mostra. */
+/**
+ * "#284 · iFood 4821" — o pedido como o quadro do Delivery o mostra. O feito no Regem tem um número só (24/12/2026): "#46 ·
+ * Cardápio", nunca "#46 · Cardápio 46". Sem o número do dia (o caso do Atendimento só traz o código), vai o código.
+ */
 export function pedidoComoNoQuadro(p: { canal?: unknown; numero?: unknown; displayId?: unknown }): string {
   const canal = CANAL_NA_TELA[String(p.canal ?? '')] ?? String(p.canal ?? '').trim();
-  const doDia = p.numero !== null && p.numero !== undefined && String(p.numero).trim() !== '' ? `#${String(p.numero).trim()}` : '';
-  const doCanal = p.displayId !== null && p.displayId !== undefined && String(p.displayId).trim() !== '' ? String(p.displayId).trim() : '';
+  const numero = String(p.numero ?? '').trim();
+  const doDia = numero ? `#${numero}` : '';
+  const doCanal = codigoDoCanal(String(p.canal ?? ''), String(p.displayId ?? ''), numero);
   const lado = [canal, doCanal].filter(Boolean).join(' ');
   return [doDia, lado].filter(Boolean).join(' · ') || 'pedido sem número';
 }
