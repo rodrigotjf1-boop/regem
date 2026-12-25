@@ -26,7 +26,17 @@ void main() {
   });
 
   test('o pedido de mudança feito pelo app do iFood traz a conversa, e diz quem fica com ela (ERR-1961)', () {
-    Caso mudanca(Map<String, dynamic> o) => Caso({'id': 'm1', 'tipo': 'mudanca', 'canal': 'ifood', 'cliente': 'Joana R.', 'situacao': 'fila', ...o});
+    Caso mudanca(Map<String, dynamic> o) => Caso({
+          'id': 'm1',
+          'tipo': 'mudanca',
+          'canal': 'ifood',
+          'cliente': 'Joana R.',
+          'situacao': 'fila',
+          'detalhe': {
+            'chat': {'chave': 'ext:ped-ifood-1', 'pedidoExterno': 'ped-ifood-1'},
+          },
+          ...o,
+        });
     expect(conversaDoCaso(mudanca({})), CanalDaConversa.chat);
     expect(tituloDaConversa(CanalDaConversa.chat, mudanca({})), 'Chat do iFood');
     expect(conversaDoCaso(mudanca({'canal': 'whatsapp'})), isNull); // o endereço depois que saiu segue pelo WhatsApp
@@ -36,6 +46,10 @@ void main() {
     expect(rodape(mudanca({})), '$quemPega ${rodape(chatIfood)}');
     expect(rodape(mudanca({'responsavelId': 'eu', 'situacao': 'com_alguem'})), rodape(chatIfood)); // já é de alguém
     expect(rodape(mudanca({'situacao': 'resolvido'})), rodape(chatIfood));
+    // o caso antigo, sem a conversa guardada: quem o pega não cala o robô, e a frase não promete isso (ERR-1974)
+    for (final semConversa in [null, <String, dynamic>{}, {'plataforma': 'ifood', 'alteradoIfood': <String, dynamic>{}}, {'chat': <String, dynamic>{}}]) {
+      expect(rodape(mudanca({'detalhe': semConversa})), rodape(chatIfood), reason: '$semConversa');
+    }
     expect(rodape(chatIfood), startsWith('Sai pela ponte do PC da loja'));
   });
 

@@ -25,7 +25,7 @@ export class ArquivoDoMotofreteGrande implements NestInterceptor {
 /** Os interceptadores do envio (a tradução por fora, o multer com o limite por dentro) — os mesmos na rota e no teste. */
 export const ENVIO_DO_MOTOFRETE = [
   ArquivoDoMotofreteGrande,
-  FileInterceptor('arquivo', { limits: { fileSize: LIMITE_DO_ARQUIVO, files: 1, fields: 10, fieldSize: 2048 } }),
+  FileInterceptor('arquivo', { defParamCharset: 'utf8', limits: { fileSize: LIMITE_DO_ARQUIVO, files: 1, fields: 10, fieldSize: 2048 } }),
 ] as const;
 
 export interface ArquivoRecebido {

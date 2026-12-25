@@ -193,6 +193,7 @@ legend{font-family:var(--display);font-weight:700;font-size:14.5px;margin:0 0 8p
 .situ.ok{background:var(--ok-bg);color:var(--ok)}
 .situ.par{background:var(--warn-bg);color:var(--warn)}
 .situ.erro{background:var(--crit-bg);color:var(--crit)}
+.situ.neutra{background:var(--card);border:1px solid var(--line-2)}
 .situ b{display:block}
 .tab-wrap{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:13.5px}
@@ -483,19 +484,25 @@ code{font-family:var(--mono);font-size:12.5px;background:#EEF2F6;border-radius:5
   <div class="ctls">
     <div class="ctl"><span>A plataforma:</span>
       <button type="button" data-grupo="plat" data-valor="aceitou">aceitou a pausa</button>
-      <button type="button" data-grupo="plat" data-valor="recusou">recusou</button></div>
+      <button type="button" data-grupo="plat" data-valor="recusou">recusou</button>
+      <button type="button" data-grupo="plat" data-valor="naovale">aceitou, mas não vale lá</button>
+      <button type="button" data-grupo="plat" data-valor="reabriu">a loja reabriu por lá</button></div>
   </div>
   <div class="plats">
     <article class="plat">
       <h2><span class="canal-tag if">iFood</span>Pausa no iFood</h2>
       <div class="situ par" data-mostra="plat:aceitou"><b>Pausado pelo Regem · 21:10 → 21:40</b>Motivo enviado: "Muitos pedidos agora". No app do iFood a loja aparece "fechada temporariamente".</div>
-      <div class="situ erro" data-mostra="plat:recusou"><b>O iFood não aceitou a pausa</b>Já existe outra pausa nesse horário no iFood. O Regem mostra a que está valendo e a faixa diz "pausado no iFood até 21:50 (feito no Gestor)".</div>
+      <div class="situ erro" data-mostra="plat:recusou"><b>O iFood não aceitou a pausa</b>Já existe outra pausa nesse horário no iFood. A faixa diz "o iFood já está pausado até 21:50 por uma pausa feita fora do Regem", e o cartão do "Pausar pedidos", "pausado por fora do Regem".</div>
+      <div class="situ erro" data-mostra="plat:naovale"><b>Aceitou, mas não está valendo lá</b>Depois do aceite, o Regem confere no iFood. Se a pausa ficou com outro horário, ou se a loja continua aberta, a faixa diz isso e o que fazer: "Feche a loja no Gestor de Pedidos do iFood". O cartão do "Pausar pedidos" diz "a pausa não está valendo", e o gerente recebe o aviso.</div>
+      <div class="situ neutra" data-mostra="plat:reabriu"><b>Reaberto antes da hora</b>A pausa do Regem não está mais no iFood: alguém reabriu a loja no Gestor de Pedidos. A faixa diz isso e até quando a pausa ia, sem o contador, sem o som e sem +10/+30; fica o "Encerrar a pausa". O canal sai da conta do "⏸ Pausados", e o cartão dele diz "reaberto pela equipe".</div>
       <p class="leg" style="margin:0">Tempo livre (de 1 min a 7 dias). <b>Reabrir agora</b> tira a pausa no iFood na hora.</p>
     </article>
     <article class="plat">
       <h2><span class="canal-tag n99">99</span>Pausa na 99</h2>
       <div class="situ par" data-mostra="plat:aceitou"><b>Pausado pelo Regem · 30 min</b>Motivo enviado à 99: "Muitos pedidos no salão" (o mais perto de "Muitos pedidos agora"). A 99 confirma em alguns segundos.</div>
-      <div class="situ erro" data-mostra="plat:recusou"><b>A 99 não aceitou a pausa</b>A loja foi fechada à mão no app da 99 — pela regra da 99, só reabre por lá. Reabra no app da 99 e pause de novo.</div>
+      <div class="situ erro" data-mostra="plat:recusou"><b>Não pausou na 99</b>A loja já está fechada no app da 99, e não entram pedidos por lá. Para voltar a vender, abra a loja no app da 99: o Regem não reabre.</div>
+      <div class="situ erro" data-mostra="plat:naovale"><b>A 99 não confirma a pausa</b>Passados 10 minutos, a faixa diz isso com o código que a 99 deu e pede para fechar a loja no app da 99. Se a 99 mostra a loja parada, não é problema: não entram pedidos por lá.</div>
+      <div class="situ neutra" data-mostra="plat:reabriu"><b>Reaberta antes da hora</b>A 99 avisou que a loja voltou a abrir lá com a pausa do Regem ainda valendo. A faixa muda do mesmo jeito, e o cartão diz "aberta de novo na 99".</div>
       <p class="leg" style="margin:0">A 99 só aceita <b>10, 20 ou 30 min</b> ou <b>até o fim do dia</b>. Para mais tempo, o painel avisa no fim e você estende.</p>
     </article>
   </div>

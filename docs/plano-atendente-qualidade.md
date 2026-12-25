@@ -1107,7 +1107,9 @@ está no ar: o ERR-1707 (#1694) — a IA do chat passou a receber o pedido da co
   observação vai à cozinha na hora e a troca de itens espera a loja aceitar no Gestor. O atendente sabe o que já foi pedido
   (`mudancaPedidaNoApp`) e nunca diz que a loja aceitou.
 - **Quem fica com a conversa.** Enquanto ninguém pega esse caso, o robô segue; quem o pega, ou responde por ele, fica com ela. A conversa
-  do iFood aparece dentro do caso, na Central e no app de atendimento (no app, com o próximo APK).
+  do iFood aparece dentro do caso, na Central e no app de atendimento (no app, com o próximo APK). Vale também para o "Mudança no
+  pedido" que a integração do iFood e da 99 abre sozinha: o item que a plataforma tirou, o outro endereço e o cancelamento que ela não
+  fez (ERR-1974).
 - **Continua com a equipe:** cancelar, reembolso, forma de pagamento e CPF (são da plataforma), o que faltou ou veio errado e, na 99,
   mudar itens e endereço.
 - **Para decidir depois:** a ponte apertar "Aceitar" ou "Substituir itens" no Gestor pela loja. Antes, é preciso ver essa tela com um

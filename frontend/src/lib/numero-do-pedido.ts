@@ -1,10 +1,13 @@
 // O NÚMERO QUE O CLIENTE TRAZ e a busca da Retirada (pedido do dono, 24/12/2026: "cliente chega com numeração do pedido e está
-// difícil encontrar pela numeração tanto nas comandas e no PDV"). Um pedido de canal tem três números:
-//   - o do app ou do canal (`displayId`: o "252" do cardápio, o "321" do Anota Aí, o do iFood) — o que o CLIENTE recebe;
+// difícil encontrar pela numeração tanto nas comandas e no PDV"). Um pedido de canal pode ter três números:
+//   - o do app ou do canal (`displayId`: o "321" do Anota Aí, o do iFood) — o que o CLIENTE recebe. O pedido que nasce no Regem
+//     (cardápio digital, telefone, robô do WhatsApp) tem um número só, o do Regem ("nao tem logica ter dois numeros"); o "252" do
+//     cardápio, com outro número no Regem, é de antes de 25/12/2026;
 //   - a senha da venda (`senha` + `senhaPrefixo`: "D-43") — a do papel no saco, do KDS e da TV;
 //   - o nº do Regem (`numero`: 44) — o sequencial do pedido.
 // O cartão de PDV · Balcão › Retirada / Encomendas mostra o do cliente em destaque e os outros dois embaixo, pequenos; a busca
-// acha o pedido por qualquer um dos três, pelo código de retirada da 99 e pelo nome do cliente.
+// acha o pedido por qualquer um dos três, pelo código de retirada da 99 e pelo nome do cliente. O painel do Delivery mostra o do
+// Regem e, ao lado, só o código que é de outro sistema (`codigoExterno`).
 //
 // Sem importação de propósito: o `check:numero-do-pedido` carrega este arquivo sozinho.
 
@@ -16,6 +19,7 @@ export type PedidoComNumeros = {
   codigoRetirada?: string | null;
   clienteNome?: string | null;
   grupoCanal?: string | null;
+  canal?: string | null;
 };
 
 const texto = (v: unknown): string => (v == null ? '' : String(v).trim());
@@ -41,6 +45,24 @@ function senhaEhONumero(senha: unknown, prefixo: unknown, numero: unknown): bool
   const s = texto(senha);
   const n = texto(numero).replace(/^#+/, '');
   return /^\d+$/.test(s) && /^\d+$/.test(n) && Number(s) === Number(n);
+}
+
+/** Os canais em que o código do pedido é de OUTRO sistema: as plataformas e o totem, que dá a senha dele (`grupo-do-canal.ts`). */
+const CANAIS_DE_FORA: readonly string[] = ['ifood', '99food', 'keeta', 'anotaai', 'cardapio_web', 'rappi', 'totem', 'gogem'];
+
+/**
+ * O código do pedido no sistema de onde ele veio, sem o "#" — o "Cód. ext." do painel do Delivery. Vazio = não há código de fora:
+ * no pedido que nasce no Regem o código gravado é o próprio número dele, e no canal que não mandou código é o "#46" que o Regem
+ * pôs. A plataforma que calha de dar o mesmo número continua com o código dela. É a regra da via impressa e da cozinha
+ * (`codigoDoCanal`, `backend/src/common/via-do-pedido.ts`): o `check:numero-do-pedido` compara a resposta das duas.
+ */
+export function codigoExterno(p: PedidoComNumeros): string {
+  const gravado = texto(p.displayId);
+  const codigo = gravado.replace(/^#+/, '').trim();
+  if (!codigo || codigo !== texto(p.numero).replace(/^#+/, '').trim()) return codigo;
+  const canal = texto(p.canal).toLowerCase();
+  const nasceNoRegem = !!canal && !CANAIS_DE_FORA.includes(canal) && !canal.includes('totem');
+  return nasceNoRegem || gravado.startsWith('#') ? '' : codigo;
 }
 
 /** O nº que o cliente traz (o do app ou do canal), sem o "#"; sem ele, o nº do Regem; sem nenhum, vazio. */

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { hojeISO } from '../../common/data';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import * as schema from '../../db/schema';
 import { FinanceiroService } from './financeiro.service';
 
@@ -130,7 +131,7 @@ descrever('frente do caixa — em branco não é zero, a abertura conferida e os
     // O PRÓXIMO TURNO: a tela de abrir lê o turno anterior — quais formas ficaram sem contar, nenhum valor.
     const anterior: any = await financeiro.caixaAnterior(T, 'pdv', terminal);
     expect(anterior).toMatchObject({ id: s.id, turnoNumero: s.turnoNumero, naoConferidas: [{ chave: 'pix', rotulo: 'Pix' }] });
-    expect(JSON.stringify(anterior)).not.toMatch(/574|1478|2052/);
+    expect(semSorteio(anterior)).not.toMatch(/574|1478|2052/);
     const s2: any = await financeiro.abrirSessao(T, operador, { terminalId: terminal, valorAbertura: 0 }, 'execucao');
     expect(auditadosDe('abriu_caixa', s2.id)[0].detalhe).toMatchObject({ valorAbertura: 0, anteriorNaoConferidas: ['pix'], anteriorId: s.id });
     // Agora com a ESCOLHA na tela ("Fechar sem contar Cartão e Pix"): a auditoria diz que foi explícita.

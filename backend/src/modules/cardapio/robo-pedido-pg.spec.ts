@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
+import { codigoDoDia } from '../../common/numero-do-dia.teste-spec';
 import { assinarConversa } from '../../common/conversa-do-robo';
 import { assinarCliente } from '../cliente/cliente-token';
 import { CashbackService } from '../cashback/cashback.service';
@@ -76,6 +77,7 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
   // A entrada do pedido de sempre, reduzida ao que o teste lê: grava a linha e o aceite muda a situação. As opções de cada
   // aceite ficam anotadas (um aviso só no aceite, 05/12/2026: o pedido do robô vai com `avisoNoResumo`).
   const opcoesDosAceites: any[] = [];
+  const codigoNovo = codigoDoDia();
   const delivery = {
     ingest: async (tenantId: string, unidadeId: string | null, canal: string, n: any, x: any) =>
       (
@@ -84,7 +86,7 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
              endereco_rua, endereco_numero, endereco_referencia, endereco_bairro, itens, total, forma_pagamento, taxa_entrega, desconto,
              troco_para, valor_bruto, observacao, status, agendamento, retirada_tipo, status_pagamento, documento_cliente)
            values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,$19,$20,$21,'novo',$22,$23,$24,$25) returning *`,
-          [tenantId, unidadeId, canal, x.clientRef, n.displayId, n.cliente, n.clienteTelefone, n.tipo, n.endereco ?? null, x.enderecoRua ?? null,
+          [tenantId, unidadeId, canal, x.clientRef, codigoNovo(tenantId, n.displayId), n.cliente, n.clienteTelefone, n.tipo, n.endereco ?? null, x.enderecoRua ?? null,
             x.enderecoNumero ?? null, x.enderecoReferencia ?? null, x.enderecoBairro ?? null, JSON.stringify(n.itens), n.total, n.formaPagamento,
             x.taxaEntrega ?? 0, x.desconto ?? 0, x.trocoPara ?? null, n.valorBruto ?? null, x.observacao ?? null,
             // O pedido agendado (mig 455, D4c): o horário e a marca, como o Delivery grava.

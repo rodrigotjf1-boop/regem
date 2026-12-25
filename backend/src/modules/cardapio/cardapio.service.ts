@@ -181,7 +181,14 @@ import { dataNoFuso, hojeISO, horaNoFuso, somarDias } from '../../common/data';
 import { MAX_BANNERS, bannerNoPeriodo, lerBannersLidos, lerDestinoDoBanner, lerPeriodoDoBanner, lerImagemAnimadaDoBanner, lerTextoDoBanner, mesmosBanners } from './banner-destino';
 import { edgeAtivo } from '../../common/edge-ativo';
 import { lojaDoCanal, lojasAtivas, pausadosNaLoja } from '../../common/pausa-loja';
-import { montarMensagemDaPausa, pausaVigenteDoCanal, rotuloDoMotivo, textoDaRecusa, type PausaVigente } from '../../common/pausa-do-canal';
+import {
+  montarMensagemDaPausa,
+  pausaReabertaPelaEquipe,
+  pausaVigenteDoCanal,
+  rotuloDoMotivo,
+  textoDaRecusa,
+  type PausaVigente,
+} from '../../common/pausa-do-canal';
 import { sinalDoServidor, VENDENDO_AGORA_MIN, vereditoDaLoja, type SinalDoCanal, type SituacaoConferida } from './situacao-da-loja';
 import { atrasoDaCozinha, tempoAgoraDoTipo, type AmostraDaCozinha, type TempoAgora } from './tempo-de-espera';
 import { gravarOrigemPedido, medicaoDeAnuncios } from './origem-pedido';
@@ -876,7 +883,7 @@ export class CardapioService {
            where tenant_id = ${t} and canal = '99food' and ativo = true and (unidade_id is null or unidade_id = ${u}::uuid)
            order by (unidade_id is null) limit 1`),
         this.db.execute(sql`
-          select canal, ate, motivo, motivo_texto from pausa_canal
+          select canal, ate, motivo, motivo_texto, externo_situacao, externo_erro from pausa_canal
            where tenant_id = ${t} and canal in ('ifood', 'food99') and ate > ${agora.toISOString()}::timestamptz
              and (unidade_id is null or unidade_id = ${u}::uuid) and coalesce(externo_situacao, '') <> 'erro'
            order by ate desc`),
@@ -900,12 +907,15 @@ export class CardapioService {
              and (${u}::uuid is null or unidade_id is null or unidade_id = ${u}::uuid)`),
       ]);
       const canais: SinalDoCanal[] = [];
+      // ERR-1939: a pausa que a equipe desfez no Gestor de Pedidos do iFood não é mais pausa, e o atendente não fecha a loja por
+      // ela. A que só não pegou no app continua valendo AQUI: quem pausou quis parar de vender, e é disso que o veredito fala.
+      const pausadas = linhas(pausas).filter((p) => !pausaReabertaPelaEquipe(p));
       const s99 = linhas(i99)[0]?.s;
       const s99Fresca = s99?.estado && s99?.em && agora.getTime() - new Date(s99.em).getTime() <= 12 * 3_600_000;
       if (s99Fresca) {
         // A pausa que o REGEM fez na 99 volta pelo shopStatus da própria 99: continua sendo a pausa do Regem (fonte 'regem'),
         // que fecha o atendimento — não "a plataforma fechou", que com o servidor da loja com sinal não fecha (ERR-1873).
-        const pausa99 = linhas(pausas).find((p) => p.canal === 'food99');
+        const pausa99 = pausadas.find((p) => p.canal === 'food99');
         const doRegem = !!pausa99 && s99.estado !== 'aberta';
         canais.push({
           nome: '99',
@@ -916,7 +926,7 @@ export class CardapioService {
           fonte: doRegem ? 'regem' : 'plataforma',
         });
       }
-      for (const p of linhas(pausas)) {
+      for (const p of pausadas) {
         const nome = p.canal === 'ifood' ? 'iFood' : '99';
         if (canais.some((c) => c.nome === nome)) continue; // a 99 já disse; a mais nova pausa por canal basta
         canais.push({ nome, estado: 'pausada', motivo: rotuloDoMotivo(p.motivo, p.motivo_texto), ate: new Date(p.ate).toISOString(), fonte: 'regem' });
@@ -6463,15 +6473,10 @@ export class CardapioService {
       );
     const grande = paraReais(Math.max(0, somarCentavos(totalCent, -descontoCent, paraCentavos(taxa))));
 
-    // Senha PRÓPRIA do cardápio — contador ATÔMICO por tenant/canal. O upsert
-    // "on conflict do update ... returning" serializa no banco: dois pedidos
-    // simultâneos nunca recebem a mesma senha (corrige a colisão do count(*)+1).
-    const seq: any = await this.db.execute(sql`
-      insert into cardapio_senha_seq (tenant_id, canal, ultimo) values (${cfg.tenantId}, 'cardapio', 1)
-      on conflict (tenant_id, canal) do update set ultimo = cardapio_senha_seq.ultimo + 1
-      returning ultimo
-    `);
-    const senhaCardapio = String((seq.rows ?? seq)[0]?.ultimo ?? 1);
+    // O pedido do cardápio tem UM número: o do Regem, que o `ingest` reserva com a trava da empresa e grava também como código
+    // (pedido do dono, 24/12/2026: "nao tem logica ter dois numeros"). Até lá o cliente recebia um contador só do cardápio
+    // (`cardapio_senha_seq`, o "252") e o papel, o KDS e o painel diziam outro número do MESMO pedido ("46"). Os pedidos de
+    // antes guardam o código deles, e a busca pelo número continua achando (`common/pedido-pelo-numero.ts`).
 
     // ===== Valores separados por ORIGEM (mig 241) no canal PRÓPRIO =====
     // Os marketplaces mandam esse detalhe pronto no payload; no cardápio da loja ele
@@ -6551,7 +6556,6 @@ export class CardapioService {
         endereco: enderecoTexto ?? dto.endereco,
         formaPagamento: formaDoPedido,
         total: grande,
-        displayId: senhaCardapio,
         itens: itensOut,
         // Detalhe por origem — lido de volta por `adaptarGenerico`.
         valorBruto: total,

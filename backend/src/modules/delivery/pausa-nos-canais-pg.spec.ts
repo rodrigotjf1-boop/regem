@@ -3,11 +3,25 @@ import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import * as schema from '../../db/schema';
 import { cifrar } from '../../common/cifra-segredo';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import { idPausaDoCanal } from '../../common/id-deterministico';
-import { lojaDa99NaMarca, marcaDa99, VINCULO_DA_99_MUDOU_NA_PAUSA, VINCULO_DA_99_MUDOU_NA_REABERTURA } from '../../common/pausa-do-canal';
+import {
+  lojaDa99NaMarca,
+  marcaDa99,
+  PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD,
+  PAUSA_ESPERA_A_99_ABRIR,
+  PAUSA_SAIU_DA_99,
+  PAUSA_SAIU_DO_IFOOD,
+  pausaReabertaPelaEquipe,
+  problemaDaPausaNoCanal,
+  textoDaPausaComOutraHora,
+  VINCULO_DA_99_MUDOU_NA_PAUSA,
+  VINCULO_DA_99_MUDOU_NA_REABERTURA,
+} from '../../common/pausa-do-canal';
+import { AuditoriaService } from '../auditoria/auditoria.service';
 import { Food99Service } from '../integracoes/food99/food99.service';
 import { OrzuniPausaService } from '../orzuni/orzuni-pausa.service';
 import { PausaDoCanalService } from './pausa-do-canal.service';
@@ -17,6 +31,7 @@ import {
   CONFERIR_AINDA_NAO_APARECE,
   CONFERIR_NAO_LEU_A_99,
   CONFERIR_SAIU_CONFERE_DE_NOVO,
+  IFOOD_AINDA_MOSTRA_A_ANTERIOR,
   NAO_LI_A_99,
   NAO_LI_O_IFOOD,
   PausaNosCanaisService,
@@ -28,9 +43,9 @@ import {
 // A PAUSA NO iFOOD E NA 99 (F5 da pausa por canal) contra o Postgres real, com a 99, o DMS ID e a porta do Orzuni DE
 // MENTIRA (nada sai para fora): o gestor pausa no painel → a rotina da nuvem leva ao canal e anota o resultado na linha.
 // A 99 recebe o CORPO do exemplo da doc 1949 ("Business Pause" / "Set Store Online"); o iFood, `interrupcao_criar` e
-// `interrupcao_remover` no formato do contrato 1.1.0 do Orzuni (o `structuredContent` com `interrupcao_id`; a recusa
-// `interrupcao_sobreposta` com `interrupcao`). A 370/371 são só da nuvem (o banco do CI é de loja — ERR-329), com a trava
-// da empresa na frente (ERR-377).
+// `interrupcao_remover` no formato do contrato do Orzuni (o `structuredContent` com `interrupcao_id`; a recusa
+// `interrupcao_sobreposta` com `interrupcao`) — desde a 1.4.0, com o horário que FICOU no iFood e o `confere` (ERR-1939). A
+// 370/371 são só da nuvem (o banco do CI é de loja — ERR-329), com a trava da empresa na frente (ERR-377).
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('pausa-nos-canais-pg.spec: sem TEST_PG_URL — PULADO');
@@ -76,7 +91,11 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
   // O detalhe da loja (doc 1943 `GET /v1/shop/shop/detail`): por ele a reabertura confere a pausa cuja resposta se perdeu
   // (INT-R1-72). `leituras99` = o `auth_token` de cada leitura; `detalhe99` lança = a leitura caiu.
   let leituras99: string[] = [];
-  let detalhe99: () => any = () => ({ errno: 0, errmsg: 'ok', data: { sub_biz_status: 1 } });
+  let detalhe99: (token: string) => any = () => ({ errno: 0, errmsg: 'ok', data: { sub_biz_status: 1 } });
+  // O `auth_token` que a 99 dá a quem pede (ERR-1939): por padrão, o mesmo que a integração já tem; nulo = ela não dá nenhum.
+  // `noAcesso99` roda enquanto o token vem: é nesse meio que a pausa muda ou acaba.
+  let acesso99: string | null = 'tk99-da-loja';
+  let noAcesso99: () => Promise<void> = async () => undefined;
   // ── o DMS ID e a porta do Orzuni de mentira (o `buscar` do serviço) ──────────────────────────────────────────────
   type Chamada = { ferramenta: string; args: any; ligacao: string | null };
   let chamadas: Chamada[] = [];
@@ -84,12 +103,47 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
   let responder: (c: Chamada) => { result?: any; antes?: () => Promise<void>; erroRpc?: { code: number; message: string } } = (c) => ok(c);
   const json = (status: number, corpo: any) => new Response(JSON.stringify(corpo), { status, headers: { 'content-type': 'application/json' } });
   let seq = 0;
-  /** A resposta de sucesso do Orzuni (o `ResultadoEscrita` com os `dados` no nível de cima do envelope). */
+  // O iFOOD POR TRÁS DO ORZUNI (ERR-1939): ele guarda a pausa no relógio da LOJA e não olha o fuso do texto. A mentira de antes
+  // devolvia o ECO do pedido — como o Orzuni de então —, e a pausa gravada em outra hora passava por certa em todos os testes.
+  // Esta guarda o que FICARIA lá, por ligação (a loja): a resposta da criação, a lista e a situação da loja saem daí.
+  type PausaLa = { id: string; inicio: string; fim: string; descricao: string };
+  let noIfood = new Map<string | null, PausaLa[]>();
+  /**
+   * A hora que fica: `certa` = o Orzuni manda a da loja e lê de volta (contrato 1.4.0); `descarta` = fica o relógio do texto em
+   * UTC, e o Orzuni lê de volta; `calada` = fica esse mesmo, com o Orzuni de antes do conserto — devolve o próprio pedido, sem o
+   * `confere`, e a lista sem o fuso.
+   */
+  let hora: 'certa' | 'descarta' | 'calada' = 'certa';
+  /** O relógio do iFood: a loja está fechada lá enquanto uma pausa vale nele — ou como `lojaAberta` mandar. */
+  let agoraNoIfood: () => Date = () => new Date();
+  let lojaAberta: boolean | null = null;
+  const relogioDaLoja = (d: Date) => new Date(d.getTime() - 3 * 3600_000).toISOString().slice(0, 19); // São Paulo, sem o fuso
+  const instanteDaLoja = (relogio: string) => Date.parse(`${relogio}-03:00`);
+  /** A resposta do Orzuni: a escrita (o `ResultadoEscrita`, com os `dados` no nível de cima do envelope) ou a leitura. */
   function ok(c: Chamada) {
-    const s =
-      c.ferramenta === 'interrupcao_criar'
-        ? { situacao: 'aplicado', repetido: false, interrupcao_id: `int-${++seq}`, inicio: c.args.inicio, fim: c.args.fim, descricao: c.args.descricao }
-        : { situacao: 'aplicado', repetido: false, interrupcao_id: c.args.interrupcao_id, removida: true };
+    const la = noIfood.get(c.ligacao) ?? [];
+    noIfood.set(c.ligacao, la);
+    let s: any;
+    if (c.ferramenta === 'interrupcao_criar') {
+      const guardar = (texto: string) => (hora === 'certa' ? relogioDaLoja(new Date(texto)) : texto.slice(0, 19));
+      const p: PausaLa = { id: `int-${++seq}`, inicio: guardar(c.args.inicio), fim: guardar(c.args.fim), descricao: c.args.descricao };
+      la.push(p);
+      const bate = (ficou: string, pedido: string) => Math.abs(instanteDaLoja(ficou) - Date.parse(pedido)) <= 60_000;
+      const lida = { inicio: `${p.inicio}-03:00`, fim: `${p.fim}-03:00`, confere: bate(p.inicio, c.args.inicio) && bate(p.fim, c.args.fim) };
+      const eco = { inicio: c.args.inicio, fim: c.args.fim };
+      s = { situacao: 'aplicado', repetido: false, interrupcao_id: p.id, descricao: p.descricao, ...(hora === 'calada' ? eco : lida) };
+    } else if (c.ferramenta === 'interrupcoes_listar') {
+      const fuso = hora === 'calada' ? '' : '-03:00';
+      s = { interrupcoes: la.map((p) => ({ ...p, inicio: `${p.inicio}${fuso}`, fim: `${p.fim}${fuso}` })) };
+    } else if (c.ferramenta === 'loja_status_ler') {
+      const t = agoraNoIfood().getTime();
+      const aberta = lojaAberta ?? !la.some((p) => instanteDaLoja(p.inicio) <= t && instanteDaLoja(p.fim) > t);
+      s = { detalhe: { nome: 'Loja de teste' }, status: { aberta, estado: aberta ? 'OK' : 'CLOSED', titulo: '', validacoes: [] } };
+    } else {
+      const i = la.findIndex((p) => p.id === c.args.interrupcao_id);
+      if (i >= 0) la.splice(i, 1);
+      s = { situacao: 'aplicado', repetido: false, interrupcao_id: c.args.interrupcao_id, removida: true };
+    }
     return { result: { content: [{ type: 'text', text: 'feito' }], structuredContent: s } };
   }
   const recusa = (frase: string, estruturado: any) => ({ result: { isError: true, content: [{ type: 'text', text: frase }], structuredContent: estruturado } });
@@ -130,9 +184,16 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
       // pelas partes da URL (V47): o detalhe leva o token na consulta
       const u = new URL(String(url));
       if (u.hostname === 'openapi.99food.com' && u.pathname === '/v1/shop/shop/detail' && (init?.method ?? 'GET') === 'GET') {
-        leituras99.push(u.searchParams.get('auth_token') ?? '');
-        return json(200, detalhe99());
+        const token = u.searchParams.get('auth_token') ?? '';
+        leituras99.push(token);
+        return json(200, detalhe99(token));
       }
+      if (u.hostname === 'openapi.99food.com' && u.pathname === '/v1/auth/authtoken/get') {
+        await noAcesso99();
+        if (!acesso99) return json(200, { errno: 10102, errmsg: 'The shop authorization info has expired.' });
+        return json(200, { errno: 0, errmsg: 'ok', data: { auth_token: acesso99, token_expiration_time: Math.floor(Date.now() / 1000) + 3600 } });
+      }
+      if (u.hostname === 'openapi.99food.com' && u.pathname === '/v1/auth/authtoken/refresh') return json(200, { errno: acesso99 ? 0 : 10101, errmsg: '' });
       throw new Error(`endereço inesperado no teste: ${String(url)}`);
     }) as typeof fetch;
   });
@@ -160,7 +221,13 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
     resposta99 = () => ({ errno: 0, errmsg: 'ok', data: {} });
     leituras99 = [];
     detalhe99 = () => ({ errno: 0, errmsg: 'ok', data: { sub_biz_status: 1 } });
+    acesso99 = 'tk99-da-loja';
+    noAcesso99 = async () => undefined;
     responder = (c) => ok(c);
+    noIfood = new Map();
+    hora = 'certa';
+    agoraNoIfood = () => new Date();
+    lojaAberta = null;
     delete process.env.EDGE_MODE;
   });
 
@@ -197,6 +264,10 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
   /** A volta da rotina daqui a `min` minutos (o `updated_at` é do gatilho de carimbo: não se volta no tempo pela linha). */
   const rodarDepois = (t: string, min: number) => nosCanais.processar({ tenantIds: [t], agora: new Date(Date.now() + min * 60_000) });
   const canalNoEstado = async (t: string, canal: string, unidade: string | null = null) => (await pausas.estado(t, unidade)).canais.find((c) => c.canal === canal)!;
+  const linhaInteira = async (t: string, canal: string) => (await q(`select * from pausa_canal where tenant_id = $1 and canal = $2`, [t, canal]))[0];
+  // O relógio simulado dos testes do ERR-1939 (a noite de 24/12/2026): o clique às 18:00 de São Paulo, e tantos segundos depois.
+  const AS_18 = new Date('2026-12-24T18:00:00-03:00');
+  const aos = (segundos: number) => new Date(AS_18.getTime() + segundos * 1000);
 
   // ───────────────────────── a 99 ─────────────────────────
 
@@ -242,8 +313,10 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
     resposta99 = () => ({ errno: 10001, errmsg: 'System error' });
     await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 30 } });
     await rodar(t);
-    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: null, externo_erro: 'A 99 não respondeu agora — o Regem tenta de novo.' });
-    expect((await canalNoEstado(t, 'food99')).pausa!.externo).toEqual({ situacao: 'pausando', erro: 'A 99 não respondeu agora — o Regem tenta de novo.' });
+    // ERR-1939: com o código que a 99 deu (sem ele, foram 4 horas de "não respondeu" sem ninguém saber o que ela dizia)
+    const passageira = 'A 99 não confirmou agora (código 10001) — o Regem tenta de novo.';
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: null, externo_erro: passageira });
+    expect((await canalNoEstado(t, 'food99')).pausa!.externo).toEqual({ situacao: 'pausando', erro: passageira });
     expect(await rodar(t)).toBe(0); // dentro do minuto de espera
     expect(corpos99).toHaveLength(1);
     resposta99 = () => ({ errno: 56101, errmsg: 'Incorrect store status' });
@@ -251,7 +324,8 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
     expect(corpos99).toHaveLength(2);
     expect(await linha(t, 'food99')).toMatchObject({
       externo_situacao: 'erro',
-      externo_erro: 'A 99 não aceitou: a loja está FECHADA no app da 99 — abra a loja lá e pause de novo.',
+      externo_erro:
+        'a loja já está FECHADA no app da 99, e não entram pedidos por lá. Para voltar a vender, abra a loja no app da 99: o Regem não reabre.',
     });
     expect(await rodar(t)).toBe(0); // erro de vez: não repete sozinho
     // pausar de novo tenta outra vez; o tempo acabado (pausada lá) reabre na 99
@@ -359,6 +433,36 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
     expect(corpos99).toHaveLength(2);
     expect(corpos99[1]).toMatchObject({ store_status: 1 });
     expect((await linha(t, 'food99')).externo_situacao).toBe('reaberta');
+  });
+
+  it('ERR-1939: a loja que já tinha aberto no app da 99 antes do fim — no fim nada vai à 99 (fechada de novo por lá, segue fechada) e o "até o fim do dia" não se adia; o "Reabrir agora" continua pedindo', async () => {
+    const sp = (iso: string) => new Date(`${iso}-03:00`);
+    const { t, gestor, shop99 } = await loja({ com99: true });
+    const piloto = [0, 1, 2, 3, 4, 5, 6].map((dia) => ({ dia, abre: '19:00', fecha: '00:30', ativo: true }));
+    await q(`update cardapio_config set horarios = $2::jsonb where tenant_id = $1`, [t, JSON.stringify(piloto)]);
+    await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { fimDoDia: true } }, sp('2026-12-19T19:33:00'));
+    await nosCanais.processar({ tenantIds: [t], agora: sp('2026-12-19T19:33:00') });
+    // O fim às 23:59, com a loja aberta, é o caso que o ERR-1849 adia; e a 99 avisou que a loja abriu.
+    await q(`update pausa_canal set ate = $2, modalidade_ate = $2, externo_erro = $3 where tenant_id = $1 and canal = 'food99'`, [t, sp('2026-12-19T23:59:00'), PAUSA_SAIU_DA_99]);
+    corpos99 = [];
+    registros.length = 0;
+    await nosCanais.processar({ tenantIds: [t], agora: sp('2026-12-19T23:59:30') });
+    expect(corpos99).toEqual([]);
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'reaberta', externo_id: null, externo_erro: null });
+    expect(registros.map((r) => [r.acao, r.detalhe.nota])).toEqual([['reabriu_no_canal', 'a_loja_ja_tinha_aberto_na_99']]);
+
+    // O clique da equipe no painel é um pedido de agora: a 99 recebe o "Set Store Online".
+    await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 30 } });
+    await rodar(t);
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'aplicada', externo_id: marca(shop99, 3) });
+    await q(`update pausa_canal set externo_erro = $2 where tenant_id = $1`, [t, PAUSA_SAIU_DA_99]);
+    corpos99 = [];
+    registros.length = 0;
+    const clique = new Date();
+    await pausas.reabrir(gestor, null, 'food99', clique);
+    await rodar(t);
+    expect(corpos99).toEqual([{ auth_token: 'tk99-da-loja', store_status: 1 }]);
+    expect(registros.find((r) => r.acao === 'reabriu_canal')?.detalhe).toMatchObject({ canal: 'food99', em: clique.toISOString() });
   });
 
   it('ERR-1255: a pausa acaba FORA do horário da loja na 99 (58001 ao reabrir) — reaberta, sem "Continua pausado no canal"; ao pausar, a recusa em português', async () => {
@@ -553,7 +657,7 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
     ]);
   });
 
-  it('iFood: a sobreposta DO REGEM com o mesmo fim é adotada; com outro fim sai e entra a nova; a de FORA do Regem vira erro "reabra no Gestor"', async () => {
+  it('iFood: a sobreposta DO REGEM com o mesmo fim é adotada; com outro fim sai e entra a nova; a de FORA do Regem vira erro: acertar a de lá ou fechar a loja no Gestor; se já cobre a nossa, até quando vai', async () => {
     const { t, gestor } = await loja({ comIfood: true });
     await pausas.pausar(gestor, null, { canais: ['ifood'], motivo: 'pedidos', tempo: { minutos: 30 } });
     const ate = new Date((await linha(t, 'ifood')).ate).toISOString();
@@ -592,20 +696,93 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
     expect(chamadas[2].args.chaveIdempotencia).not.toBe(chamadas[0].args.chaveIdempotencia);
     expect((await linha(b.t, 'ifood')).externo_situacao).toBe('aplicada');
 
-    // de FORA do Regem (feita no Gestor): não se toca
-    const c3 = await loja({ comIfood: true });
-    await pausas.pausar(c3.gestor, null, { canais: ['ifood'], motivo: 'pedidos', tempo: { minutos: 30 } });
-    chamadas = [];
-    responder = (c) =>
-      recusa('sobreposta', {
-        situacao: 'recusado', codigo: 'interrupcao_sobreposta', pode_repetir: false,
-        interrupcao: { id: 'int-do-gestor', inicio: c.args.inicio, fim: new Date(Date.now() + 2 * 3600_000).toISOString(), descricao: 'Pausa' },
+    // de FORA do Regem (feita no Gestor): não se toca. ERR-1939: a que já vale e vai até o nosso fim, ou além, deixa a loja parada
+    // lá — o texto diz até quando, e não há o que avisar; a que acaba antes, ou ainda não começou, segue pedindo a equipe.
+    const cobre = (ate: string) => `o iFood já está pausado até ${ate} por uma pausa feita fora do Regem; para reabrir antes, use o Gestor de Pedidos do iFood.`;
+    const naoCobre = (ate: string) =>
+      `O iFood já tem uma pausa feita fora do Regem${ate} e não aceita outra por cima. No Gestor de Pedidos do iFood, deixe uma pausa que cubra o tempo todo ou feche a loja.`;
+    for (const [inicio, fim, erro, aviso] of [
+      ['17:30:00', '20:00:00', cobre('20:00'), null],
+      ['18:01:00', '18:28:30', cobre('18:28'), null], // no limite das folgas (1 min no começo, 1 min e meio no fim)
+      ['17:30:00', '18:28:29', naoCobre(' até 18:28'), 'recusada'],
+      ['18:01:01', '20:00:00', naoCobre(' até 20:00'), 'recusada'],
+      ['17:30:00', 'sem hora', naoCobre(''), 'recusada'], // o fim que não deu para ler não diz que cobre
+    ] as const) {
+      const c3 = await loja({ comIfood: true });
+      await pausas.pausar(c3.gestor, null, { canais: ['ifood'], motivo: 'pedidos', tempo: { minutos: 30 } }, AS_18); // até as 18:30
+      chamadas = [];
+      responder = () =>
+        recusa('sobreposta', {
+          situacao: 'recusado', codigo: 'interrupcao_sobreposta', pode_repetir: false,
+          interrupcao: { id: 'int-do-gestor', inicio: `2026-12-24T${inicio}-03:00`, fim: `2026-12-24T${fim}-03:00`, descricao: 'Pausa' },
+        });
+      await nosCanais.processar({ tenantIds: [c3.t], agora: AS_18 });
+      expect(chamadas.map((c) => c.ferramenta)).toEqual(['interrupcao_criar']);
+      expect(await linha(c3.t, 'ifood')).toMatchObject({ externo_situacao: 'erro', externo_id: null, externo_erro: erro });
+      expect(problemaDaPausaNoCanal(await linhaInteira(c3.t, 'ifood'), aos(600))?.causa ?? null).toBe(aviso);
+    }
+  });
+
+  it('iFood: a pausa do Regem que acabou de sair e ele ainda mostra não é "feita fora do Regem" nem vale como a nova: a volta seguinte põe a nova', async () => {
+    // O iFood que demora a esquecer: enquanto `demora`, a criação é recusada pela pausa que o Regem acabou de tirar.
+    let demora = true;
+    const saiu = new Map<string | null, PausaLa>();
+    const demorado = (c: Chamada) => {
+      const tirada = (noIfood.get(c.ligacao) ?? []).find((p) => p.id === c.args.interrupcao_id);
+      if (c.ferramenta === 'interrupcao_remover' && tirada) saiu.set(c.ligacao, tirada);
+      const la = saiu.get(c.ligacao);
+      if (c.ferramenta !== 'interrupcao_criar' || !la || !demora) return ok(c);
+      return recusa('Já existe uma pausa que cobre parte desse período no iFood.', {
+        situacao: 'recusado', repetido: false, codigo: 'interrupcao_sobreposta', pode_repetir: false,
+        interrupcao: { ...la, inicio: `${la.inicio}-03:00`, fim: `${la.fim}-03:00` },
       });
-    await rodar(c3.t);
-    expect(chamadas.map((c) => c.ferramenta)).toEqual(['interrupcao_criar']);
-    const l3 = await linha(c3.t, 'ifood');
-    expect(l3.externo_situacao).toBe('erro');
-    expect(l3.externo_erro).toMatch(/^O iFood já tem uma pausa feita fora do Regem até .+ — reabra no Gestor de Pedidos e pause de novo\.$/);
+    };
+    for (const [caso, mudar] of [
+      ['estender', (g: any) => pausas.estender(g, null, 'ifood', 10)],
+      // o mesmo fim: antes, a que tinha acabado de sair era adotada, e a tela dizia "pausado" com a loja aberta
+      ['pausar de novo', (g: any) => pausas.pausar(g, null, { canais: ['ifood'], motivo: 'cozinha', tempo: { minutos: 30 } })],
+    ] as const) {
+      const { t, gestor, segredo } = await loja({ comIfood: true });
+      responder = demorado;
+      demora = true;
+      await pausas.pausar(gestor, null, { canais: ['ifood'], motivo: 'pedidos', tempo: { minutos: 30 } });
+      await rodar(t);
+      const velha = (await linha(t, 'ifood')).externo_id;
+      expect(velha).toMatch(/^int-/);
+
+      await mudar(gestor);
+      await rodar(t);
+      const meio = await linha(t, 'ifood');
+      expect({ caso, ...meio }).toMatchObject({ caso, externo_situacao: null, externo_erro: IFOOD_AINDA_MOSTRA_A_ANTERIOR });
+      expect(meio.externo_id).toMatch(/^tentativa:/); // a pausa pode ter ficado lá: a reabertura confere
+      expect((await canalNoEstado(t, 'ifood')).pausa!.externo).toEqual({ situacao: 'pausando', erro: IFOOD_AINDA_MOSTRA_A_ANTERIOR });
+
+      demora = false;
+      await rodarDepois(t, 2);
+      const nova = await linha(t, 'ifood');
+      expect({ caso, ...nova }).toMatchObject({ caso, externo_situacao: 'aplicada', externo_erro: null });
+      expect(nova.externo_id).toMatch(/^int-/);
+      expect(nova.externo_id).not.toBe(velha);
+      expect(noIfood.get(segredo)).toEqual([expect.objectContaining({ id: nova.externo_id, fim: relogioDaLoja(new Date(nova.ate)) })]);
+    }
+
+    // DUAS pausas antigas do Regem lá (respostas que se perderam): sai uma por volta, e nenhuma vira "feita fora do Regem".
+    const b = await loja({ comIfood: true });
+    const antiga = (id: string, horas: number): PausaLa => ({
+      id, inicio: relogioDaLoja(new Date()), fim: relogioDaLoja(new Date(Date.now() + horas * 3600_000)), descricao: 'Perto de fechar (pelo Regem)',
+    });
+    noIfood.set(b.segredo, [antiga('int-a', 4), antiga('int-b', 5)]);
+    responder = (c) => {
+      const la = noIfood.get(c.ligacao)?.[0];
+      if (c.ferramenta !== 'interrupcao_criar' || !la) return ok(c);
+      return recusa('sobreposta', { situacao: 'recusado', codigo: 'interrupcao_sobreposta', pode_repetir: false, interrupcao: { ...la, inicio: `${la.inicio}-03:00`, fim: `${la.fim}-03:00` } });
+    };
+    await pausas.pausar(b.gestor, null, { canais: ['ifood'], motivo: 'pedidos', tempo: { minutos: 30 } });
+    await rodar(b.t);
+    expect(await linha(b.t, 'ifood')).toMatchObject({ externo_situacao: null, externo_erro: IFOOD_AINDA_MOSTRA_A_ANTERIOR });
+    await rodarDepois(b.t, 2);
+    expect(await linha(b.t, 'ifood')).toMatchObject({ externo_situacao: 'aplicada', externo_id: expect.stringMatching(/^int-\d+$/), externo_erro: null });
+    expect(noIfood.get(b.segredo)).toHaveLength(1);
   });
 
   it('iFood: sem loja.escrever (ferramenta "não encontrada") = erro de permissão; recém-criada repete; a pausa que mudou no meio não grava a situação', async () => {
@@ -1196,6 +1373,1029 @@ descrever('a pausa no iFood e na 99 (Postgres + canais de mentira)', () => {
     expect(la).toEqual([]);
     expect(await linha(t, 'ifood')).toMatchObject({ externo_situacao: 'reaberta', externo_id: null, externo_erro: null });
     expect(registros.find((r) => r.acao === 'reabriu_no_canal')?.detalhe).toMatchObject({ nota: 'tentativa_conferida' });
+  });
+
+  it('ERR-1939: a resposta se perdeu e a lista do iFood demora a mostrar a pausa — a reabertura espera a lista e tira a pausa; a que não ficou termina em 6 min', async () => {
+    const semNada = () => ({ result: { content: [{ type: 'text', text: 'ok' }], structuredContent: { interrupcoes: [] } } });
+    {
+      const { t, gestor } = await loja({ comIfood: true });
+      const la: any[] = [];
+      const est = ifoodComEstado(la);
+      await pausas.pausar(gestor, null, { canais: ['ifood'], motivo: 'pedidos', tempo: { minutos: 30 } });
+      await rodar(t);
+      expect(la).toHaveLength(1);
+      await pausas.reabrir(gestor, null, 'ifood');
+      est.listar = semNada; // está lá, e a lista ainda não mostra
+      await rodarDepois(t, 3);
+      expect((await canalNoEstado(t, 'ifood')).reabertura).toEqual({ situacao: 'conferindo', erro: CONFERIR_AINDA_NAO_APARECE });
+      est.listar = null;
+      registros.length = 0;
+      await rodarDepois(t, 5);
+      expect(la).toEqual([]);
+      expect(await linha(t, 'ifood')).toMatchObject({ externo_situacao: 'reaberta', externo_id: null, externo_erro: null });
+      expect(registros.find((r) => r.acao === 'reabriu_no_canal')?.detalhe).toMatchObject({ nota: 'tentativa_conferida' });
+    }
+    // A chamada que nunca chegou ao iFood: aos 5 min ainda confere; aos 7, não há o que reabrir.
+    {
+      const { t, gestor } = await loja({ comIfood: true });
+      const est = ifoodComEstado([]);
+      est.listar = semNada;
+      await pausas.pausar(gestor, null, { canais: ['ifood'], motivo: 'pedidos', tempo: { minutos: 30 } });
+      await rodar(t);
+      await pausas.reabrir(gestor, null, 'ifood');
+      await rodarDepois(t, 5);
+      expect(await linha(t, 'ifood')).toMatchObject({ externo_situacao: null, externo_erro: CONFERIR_AINDA_NAO_APARECE });
+      registros.length = 0;
+      await rodarDepois(t, 7);
+      expect(await linha(t, 'ifood')).toMatchObject({ externo_situacao: 'reaberta', externo_id: null, externo_erro: null });
+      expect(registros.find((r) => r.acao === 'reabriu_no_canal')?.detalhe).toMatchObject({ nota: 'tentativa_nao_ficou' });
+    }
+  });
+
+  // ───────────────────────── ERR-1939: a pausa que o iFood aceitou e que não valeu ─────────────────────────
+
+  /** A volta da conferência `s` segundos depois do clique das 18:00, em uma empresa ou em várias. */
+  const conferir = (t: string | string[], s: number) => {
+    agoraNoIfood = () => aos(s);
+    return nosCanais.conferirAplicadas({ tenantIds: [t].flat(), agora: aos(s) });
+  };
+  /** A loja pausada no iFood das 18:00 às 20:00, já vista pela conferência (é daí que os tempos dela contam). */
+  async function pausadaAs18() {
+    const l = await loja({ comIfood: true });
+    await pausas.pausar(l.gestor, null, { canais: ['ifood'], motivo: 'pedidos', tempo: { ate: '20:00' } }, AS_18);
+    await nosCanais.processar({ tenantIds: [l.t], agora: AS_18 });
+    expect(await conferir(l.t, 0)).toBe(0);
+    return l;
+  }
+  const erroDe = async (t: string, canal = 'ifood') => (await linha(t, canal)).externo_erro;
+  const noPainel = async (t: string, s: number) => (await pausas.estado(t, null, aos(s))).canais.find((c) => c.canal === 'ifood')!.pausa!.externo;
+  /** O detalhe de cada registro da ação, sem a hora em que a conferência viu (`em`): quem precisa dela a confere à parte. */
+  const daAuditoria = (acao: string) => registros.filter((r) => r.acao === acao).map((r) => ({ ...r.detalhe, em: undefined }));
+  /** Os registros, menos o de que a lista mostrou a pausa: há um por pausa, e os testes dele são à parte. */
+  const semAVista = () => registros.filter((r) => r.acao !== 'pausa_no_canal_conferida');
+  const ATE_AS_20 = '2026-12-24T23:00:00.000Z'; // 20:00 em São Paulo
+  /** O que a loja lê quando a pausa das 18:00 às 20:00 ficou gravada das 21:00 às 23:00. */
+  const FICOU_PARA_AS_21 =
+    'A pausa ficou no iFood com outro horário (das 21:00 às 23:00; o certo é até 20:00): a loja pode estar recebendo pedidos lá. Feche a loja no Gestor de Pedidos do iFood.';
+
+  it('ERR-1939: o iFood guardou a pausa das 18:00 para as 21:00 — a linha diz na hora que a loja pode estar vendendo; nada se refaz e, no fim, a pausa sai', async () => {
+    hora = 'descarta';
+    const { t, segredo } = await pausadaAs18();
+    // O Regem manda instantes (ISO com Z): quem converte para a hora da loja é o Orzuni.
+    expect(chamadas.map((c) => c.args)).toEqual([expect.objectContaining({ inicio: '2026-12-24T21:00:00.000Z', fim: ATE_AS_20 })]);
+    const l = await linha(t, 'ifood');
+    expect(l).toMatchObject({ externo_situacao: 'aplicada', externo_erro: FICOU_PARA_AS_21 });
+    expect(await noPainel(t, 1)).toEqual({ situacao: 'aplicada', erro: FICOU_PARA_AS_21, problema: true });
+    expect(problemaDaPausaNoCanal(await linhaInteira(t, 'ifood'), aos(1))).toEqual({ causa: 'outra_hora', texto: FICOU_PARA_AS_21 });
+    expect(daAuditoria('pausou_no_canal')).toEqual([{ canal: 'ifood', ate: ATE_AS_20, erro: FICOU_PARA_AS_21, causa: 'outra_hora' }]);
+
+    // A conferência acha o mesmo na lista: o texto já está lá — nem gravação nem registro a mais, e ela só lê (a loja, nem isso:
+    // antes das 21:00 ela estaria aberta de qualquer jeito).
+    chamadas = [];
+    registros.length = 0;
+    for (const s of [30, 330, 630]) expect(await conferir(t, s)).toBe(1);
+    expect(chamadas.map((c) => c.ferramenta)).toEqual(['interrupcoes_listar', 'interrupcoes_listar', 'interrupcoes_listar']);
+    expect(await linha(t, 'ifood')).toEqual(l); // nem o carimbo mudou
+    expect(semAVista()).toEqual([]);
+
+    // No fim, a pausa com o problema escrito sai do iFood como qualquer outra.
+    chamadas = [];
+    await nosCanais.processar({ tenantIds: [t], agora: aos(7200) });
+    expect(chamadas.map((c) => [c.ferramenta, c.args.interrupcao_id])).toEqual([['interrupcao_remover', l.externo_id]]);
+    expect(noIfood.get(segredo)).toEqual([]);
+    expect(await linha(t, 'ifood')).toMatchObject({ externo_situacao: 'reaberta', externo_id: null, externo_erro: null });
+  });
+
+  it('ERR-1939: com o Orzuni que devolve o próprio pedido, a pausa parece certa — e a lista do iFood a desmente em 30 s (antes, ninguém lia)', async () => {
+    // A noite de 24/12/2026: "Pausado no iFood pelo Regem" no painel, e três pedidos entrando.
+    hora = 'calada';
+    const { t, lojas } = await pausadaAs18();
+    expect(await noPainel(t, 1)).toEqual({ situacao: 'aplicada', erro: null });
+    registros.length = 0;
+    expect(await conferir(t, 29)).toBe(0);
+    expect(await conferir(t, 30)).toBe(1);
+    expect(await noPainel(t, 31)).toEqual({ situacao: 'aplicada', erro: FICOU_PARA_AS_21, problema: true });
+    expect(semAVista()).toEqual([
+      expect.objectContaining({
+        tenantId: t,
+        unidadeId: lojas[0],
+        atorPerfil: 'sistema',
+        acao: 'pausa_no_canal_nao_vale',
+        origem: 'orzuni',
+        detalhe: {
+          canal: 'ifood',
+          ate: ATE_AS_20,
+          causa: 'outra_hora',
+          erro: FICOU_PARA_AS_21,
+          em: aos(30).toISOString(),
+          inicioNoIfood: '2026-12-25T00:00:00.000Z', // 21:00 em São Paulo
+          fimNoIfood: '2026-12-25T02:00:00.000Z',
+        },
+      }),
+    ]);
+  });
+
+  it('ERR-1939: a pausa que no iFood só começa às 18:05 — o texto sai quando ela começa (com o registro), e a loja só se lê 3 min depois do início gravado', async () => {
+    const { t, segredo } = await pausadaAs18();
+    noIfood.get(segredo)![0].inicio = '2026-12-24T18:05:00';
+    chamadas = [];
+    registros.length = 0;
+    await conferir(t, 30);
+    expect(await erroDe(t)).toBe(textoDaPausaComOutraHora({ inicio: aos(300), fim: aos(7200), ate: aos(7200) }));
+    await conferir(t, 330);
+    expect(await linha(t, 'ifood')).toMatchObject({ externo_situacao: 'aplicada', externo_erro: null });
+    expect(daAuditoria('pausa_no_canal_voltou_a_valer')).toEqual([
+      { canal: 'ifood', ate: ATE_AS_20, causa: 'outra_hora', erro: null, inicioNoIfood: aos(300).toISOString(), fimNoIfood: ATE_AS_20 },
+    ]);
+    expect(await conferir(t, 479)).toBe(0);
+    expect(chamadas.map((c) => c.ferramenta)).toEqual(['interrupcoes_listar', 'interrupcoes_listar']);
+    await conferir(t, 480);
+    expect(chamadas.map((c) => c.ferramenta)).toContain('loja_status_ler');
+  });
+
+  it('ERR-1939: horário certo e loja fechada no iFood — nenhum texto e nenhuma criação; lê a lista aos 30 s, a loja aos 3 min, e depois de 5 em 5; um registro só, o de que a lista a mostrou', async () => {
+    const { t, lojas } = await pausadaAs18();
+    const antes = await linha(t, 'ifood');
+    registros.length = 0;
+    const lidas: Array<[number, string[]]> = [];
+    for (let s = 15; s <= 15 * 60; s += 15) {
+      chamadas = [];
+      await conferir(t, s); // a rotina passa a cada 15 s
+      if (chamadas.length) lidas.push([s, chamadas.map((c) => c.ferramenta).sort()]);
+    }
+    const aLojaEALista = ['interrupcoes_listar', 'loja_status_ler'];
+    expect(lidas).toEqual([
+      [30, ['interrupcoes_listar']],
+      [180, aLojaEALista],
+      [480, aLojaEALista],
+      [780, aLojaEALista],
+    ]);
+    expect(await linha(t, 'ifood')).toEqual(antes);
+    expect(antes).toMatchObject({ externo_situacao: 'aplicada', externo_erro: null });
+    const detalhe = { canal: 'ifood', ate: ATE_AS_20, em: aos(30).toISOString(), idNoIfood: antes.externo_id, inicioNoIfood: AS_18.toISOString(), fimNoIfood: ATE_AS_20 };
+    expect(registros).toEqual([expect.objectContaining({ tenantId: t, unidadeId: lojas[0], acao: 'pausa_no_canal_conferida', origem: 'orzuni', detalhe })]);
+  });
+
+  it('ERR-1939: a loja ABERTA no iFood com a pausa certa — uma leitura não conclui, duas com 1 min entre elas dizem para fechar no Gestor; lida fechada, o texto sai', async () => {
+    const { t } = await pausadaAs18();
+    await conferir(t, 30);
+    chamadas = [];
+    registros.length = 0;
+    lojaAberta = true;
+    await conferir(t, 180);
+    expect(await erroDe(t)).toBeNull(); // o iFood demora a mudar a situação da loja
+    lojaAberta = false;
+    await conferir(t, 240); // fechou: a conta recomeça
+    lojaAberta = true;
+    await conferir(t, 540);
+    expect(await erroDe(t)).toBeNull();
+    expect(await conferir(t, 599)).toBe(0);
+    await conferir(t, 600);
+    expect(await noPainel(t, 600)).toEqual({ situacao: 'aplicada', erro: PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD, problema: true });
+    await conferir(t, 900); // segue aberta: o registro é um só
+    const daConferencia = { canal: 'ifood', ate: ATE_AS_20, causa: 'aberta_no_canal', inicioNoIfood: AS_18.toISOString(), fimNoIfood: ATE_AS_20 };
+    expect(daAuditoria('pausa_no_canal_nao_vale')).toEqual([{ ...daConferencia, erro: PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD }]);
+
+    lojaAberta = false; // a equipe fechou a loja no Gestor
+    await conferir(t, 1200);
+    expect(await noPainel(t, 1200)).toEqual({ situacao: 'aplicada', erro: null });
+    expect(daAuditoria('pausa_no_canal_voltou_a_valer')).toEqual([{ ...daConferencia, erro: null }]);
+    expect(chamadas.map((c) => c.ferramenta)).not.toContain('interrupcao_criar');
+    expect(chamadas.map((c) => c.ferramenta)).not.toContain('interrupcao_remover');
+  });
+
+  it('ERR-1939: a leitura que falha não conta, não escreve e não apaga o problema escrito — e volta em 1 min', async () => {
+    const { t, segredo } = await pausadaAs18();
+    registros.length = 0;
+    const resposta = (s: any) => ({ result: { content: [{ type: 'text', text: 'ok' }], structuredContent: s } });
+    /** Troca só a resposta de uma leitura (as outras seguem como o iFood está). */
+    const trocar = (ferramenta: string, r: () => ReturnType<typeof responder>) => void (responder = (c) => (c.ferramenta === ferramenta ? r() : ok(c)));
+    const cai = () => ({
+      antes: async () => {
+        throw new Error('o Orzuni caiu');
+      },
+    });
+
+    // Sem problema escrito: a lista que cai, a que vem sem a lista e a loja sem o "aberta" não dizem nada.
+    trocar('interrupcoes_listar', cai);
+    expect(await conferir(t, 30)).toBe(1);
+    expect(await conferir(t, 89)).toBe(0);
+    trocar('interrupcoes_listar', () => resposta({}));
+    expect(await conferir(t, 90)).toBe(1);
+    trocar('loja_status_ler', () => resposta({ detalhe: null, status: null }));
+    expect(await conferir(t, 180)).toBe(1);
+    trocar('loja_status_ler', () => resposta({ status: { aberta: 'sim' } }));
+    expect(await conferir(t, 240)).toBe(1);
+    expect(await erroDe(t)).toBeNull();
+    expect(semAVista()).toEqual([]);
+
+    // Com a loja aberta escrita: nem a queda, nem a lista que não vem, nem a hora que não se lê a apagam.
+    responder = (c) => ok(c);
+    lojaAberta = true;
+    await conferir(t, 300);
+    await conferir(t, 360);
+    expect(await erroDe(t)).toBe(PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD);
+    responder = cai;
+    expect(await conferir(t, 660)).toBe(1);
+    trocar('loja_status_ler', () => resposta({ status: {} }));
+    expect(await conferir(t, 720)).toBe(1);
+    expect(await erroDe(t)).toBe(PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD);
+    trocar('interrupcoes_listar', cai); // lida fechada, mesmo sem a lista: é ela que desmente o texto
+    lojaAberta = false;
+    expect(await conferir(t, 780)).toBe(1);
+    expect(await erroDe(t)).toBeNull();
+
+    // Com o horário errado escrito: só a lista o desmente — nem a queda dela, nem a hora que não dá para ler, nem a loja aberta.
+    responder = (c) => ok(c);
+    const [la] = noIfood.get(segredo)!;
+    la.fim = '2026-12-24T19:00:00';
+    await conferir(t, 840);
+    const ateAs19 = textoDaPausaComOutraHora({ inicio: AS_18, fim: aos(3600), ate: aos(7200) });
+    expect(await erroDe(t)).toBe(ateAs19);
+    trocar('interrupcoes_listar', cai);
+    lojaAberta = true;
+    expect(await conferir(t, 1140)).toBe(1);
+    expect(await conferir(t, 1200)).toBe(1); // aberta em duas leituras, mas o texto do horário já diz mais
+    responder = (c) => ok(c);
+    la.fim = 'amanhã';
+    lojaAberta = false;
+    expect(await conferir(t, 1260)).toBe(1);
+    expect(await erroDe(t)).toBe(ateAs19);
+    la.fim = '2026-12-24T20:00:00';
+    await conferir(t, 1560);
+    expect(await erroDe(t)).toBeNull();
+  });
+
+  it('ERR-1939: a pausa que sumiu da lista — a equipe reabriu no Gestor: só o texto, sem aviso e sem pausar de novo (V25); uma ausência só não conclui', async () => {
+    const { t, segredo } = await pausadaAs18();
+    chamadas = [];
+    registros.length = 0;
+    const [nossa] = noIfood.get(segredo)!.splice(0);
+    await conferir(t, 30); // a lista pode atrasar: ainda não conclui
+    noIfood.get(segredo)!.push(nossa);
+    expect(await conferir(t, 119)).toBe(0);
+    await conferir(t, 120); // estava só atrasada
+    expect(await erroDe(t)).toBeNull();
+
+    noIfood.set(segredo, []); // agora saiu de verdade
+    await conferir(t, 180);
+    expect(await erroDe(t)).toBeNull();
+    responder = () => ({ result: { content: [{ type: 'text', text: 'ok' }], structuredContent: {} } });
+    await conferir(t, 210); // a leitura que falha não é a segunda ausência
+    expect(await erroDe(t)).toBeNull();
+    responder = (c) => ok(c);
+    await conferir(t, 270);
+    expect(await noPainel(t, 270)).toEqual({ situacao: 'aplicada', erro: PAUSA_SAIU_DO_IFOOD, reaberto: true }); // sem `problema`: foi a equipe
+    const l = await linhaInteira(t, 'ifood');
+    expect(problemaDaPausaNoCanal(l, aos(270))).toBeNull();
+    expect(pausaReabertaPelaEquipe(l)).toBe(true);
+    expect(daAuditoria('pausa_no_canal_nao_vale')).toEqual([
+      { canal: 'ifood', ate: ATE_AS_20, causa: 'saiu_do_canal', erro: PAUSA_SAIU_DO_IFOOD, inicioNoIfood: null, fimNoIfood: null },
+    ]);
+    // O Regem não pausa de novo: nem a conferência nem o envio criam nada até o fim — e aí a volta de sempre fecha a linha.
+    for (const s of [570, 870, 1170]) await conferir(t, s);
+    expect(await nosCanais.processar({ tenantIds: [t], agora: aos(1170) })).toBe(0);
+    expect(chamadas.map((c) => c.ferramenta)).not.toContain('interrupcao_criar');
+    expect(daAuditoria('pausa_no_canal_nao_vale')).toHaveLength(1);
+    await nosCanais.processar({ tenantIds: [t], agora: aos(7200) });
+    expect(await linha(t, 'ifood')).toMatchObject({ externo_situacao: 'reaberta', externo_id: null, externo_erro: null });
+  });
+
+  it('ERR-1939: a lista do iFood demora a mostrar a pausa — até aparecer, ninguém "reabriu a loja"; depois de aparecer, sumir volta a dizer isso', async () => {
+    const { t, segredo } = await pausadaAs18();
+    registros.length = 0;
+    lojaAberta = false; // a pausa já vale lá: só a lista está atrasada
+    const [nossa] = noIfood.get(segredo)!.splice(0);
+    const lidas: number[] = [];
+    for (let s = 15; s <= 240; s += 15) if (await conferir(t, s)) lidas.push(s);
+    expect(lidas).toEqual([30, 120, 180, 240]);
+    expect(await erroDe(t)).toBeNull();
+    noIfood.get(segredo)!.push(nossa); // 4 a 5 min depois, a lista mostra
+    expect(await conferir(t, 300)).toBe(1);
+    expect(await erroDe(t)).toBeNull();
+    expect(semAVista()).toEqual([]);
+
+    noIfood.set(segredo, []); // agora alguém a tirou
+    await conferir(t, 600);
+    expect(await erroDe(t)).toBeNull();
+    await conferir(t, 630);
+    expect(await erroDe(t)).toBe(PAUSA_SAIU_DO_IFOOD);
+    expect(pausaReabertaPelaEquipe(await linhaInteira(t, 'ifood'))).toBe(true);
+  });
+
+  it('ERR-1939: a pausa que o iFood aceitou e nunca aplicou — fora da lista e com a loja aberta, avisa em 6 min; não é "a equipe reabriu", e nada se refaz', async () => {
+    const { t, segredo } = await pausadaAs18();
+    noIfood.set(segredo, []); // aceita, e nada ficou lá: a loja segue aberta
+    chamadas = [];
+    registros.length = 0;
+    for (let s = 15; s <= 345; s += 15) await conferir(t, s);
+    expect(await erroDe(t)).toBeNull();
+    await conferir(t, 360);
+    expect(await noPainel(t, 360)).toEqual({ situacao: 'aplicada', erro: PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD, problema: true });
+    const l = await linhaInteira(t, 'ifood');
+    expect(pausaReabertaPelaEquipe(l)).toBe(false);
+    expect(problemaDaPausaNoCanal(l, aos(360))).toEqual({ causa: 'aberta_no_canal', texto: PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD });
+    const daConferencia = { canal: 'ifood', ate: ATE_AS_20, causa: 'aberta_no_canal', inicioNoIfood: null, fimNoIfood: null };
+    expect(daAuditoria('pausa_no_canal_nao_vale')).toEqual([{ ...daConferencia, erro: PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD }]);
+
+    lojaAberta = false; // a equipe fechou a loja no Gestor
+    await conferir(t, 660);
+    expect(await erroDe(t)).toBeNull();
+    expect(daAuditoria('pausa_no_canal_voltou_a_valer')).toEqual([{ ...daConferencia, erro: null }]);
+    expect(new Set(chamadas.map((c) => c.ferramenta))).toEqual(new Set(['interrupcoes_listar', 'loja_status_ler'])); // só leu
+  });
+
+  // ── a API que reinicia no meio (todo deploy) ──
+  const naHora = (s: PausaNosCanaisService, t: string, segundos: number) => {
+    agoraNoIfood = () => aos(segundos);
+    return s.conferirAplicadas({ tenantIds: [t], agora: aos(segundos) });
+  };
+  /** Um processo novo da API: a memória do anterior se perdeu, e o que ele registrou está no banco (a auditoria de verdade). */
+  const processoNovo = (banco: any = db) => new PausaNosCanaisService(banco, food99, orzuni, new AuditoriaService(db));
+  /** A linha gravada na hora simulada: o carimbo do banco é o de hoje, e a noite do teste é a de 24/12. */
+  const carimbar = async (t: string, quando: Date) => {
+    const c = await pool.connect();
+    try {
+      await c.query('begin');
+      await c.query(`set local regem.sync = 'on'`);
+      await c.query(`update pausa_canal set updated_at = $2 where tenant_id = $1`, [t, quando]);
+      await c.query('commit');
+    } finally {
+      c.release();
+    }
+  };
+  const conferidas = async (t: string) =>
+    (await q(`select detalhe ->> 'idNoIfood' as id from audit_log where tenant_id = $1 and acao = 'pausa_no_canal_conferida' order by created_at`, [t])).map((x) => x.id);
+
+  it('ERR-1939: a API reinicia e a equipe tira a pausa no Gestor nesse meio tempo — a auditoria lembra que ela tinha aparecido: "alguém reabriu", nunca "a loja continua ABERTA, feche"', async () => {
+    const { t, segredo } = await pausadaAs18();
+    const id = (await linha(t, 'ifood')).externo_id;
+    const antes = processoNovo();
+    for (const s of [0, 30, 180, 480]) await naHora(antes, t, s);
+    expect(await conferidas(t)).toEqual([id]); // um registro por pausa, não um por leitura
+    noIfood.set(segredo, []);
+
+    const depois = processoNovo();
+    const textos: Array<string | null> = [];
+    for (let s = 510; s < 630; s += 15) {
+      await naHora(depois, t, s);
+      textos.push(await erroDe(t));
+    }
+    expect(new Set(textos)).toEqual(new Set([null]));
+    await naHora(depois, t, 630);
+    const l = await linhaInteira(t, 'ifood');
+    expect(l).toMatchObject({ externo_situacao: 'aplicada', externo_erro: PAUSA_SAIU_DO_IFOOD });
+    expect(pausaReabertaPelaEquipe(l)).toBe(true);
+    expect(problemaDaPausaNoCanal(l, aos(630))).toBeNull(); // não há aviso para fechar o que a equipe acabou de abrir
+    const [nota] = await q(`select detalhe ->> 'causa' as causa, detalhe ->> 'em' as em from audit_log where tenant_id = $1 and acao = 'pausa_no_canal_nao_vale'`, [t]);
+    expect(nota).toEqual({ causa: 'saiu_do_canal', em: aos(630).toISOString() });
+  });
+
+  it('ERR-1939: o reinício não recomeça os tempos — com a linha gravada há 5 min, lê na primeira volta e conclui 30 s depois; a pausa que continua lá não ganha outro registro', async () => {
+    const { t, segredo } = await pausadaAs18();
+    const antes = processoNovo();
+    for (const s of [0, 30]) await naHora(antes, t, s);
+    await carimbar(t, AS_18);
+    const comPausa = processoNovo();
+    expect(await naHora(comPausa, t, 300)).toBe(1);
+    expect(await erroDe(t)).toBeNull();
+    expect(await conferidas(t)).toHaveLength(1);
+
+    noIfood.set(segredo, []);
+    const depois = processoNovo();
+    expect(await naHora(depois, t, 330)).toBe(1);
+    expect(await erroDe(t)).toBeNull();
+    expect(await naHora(depois, t, 345)).toBe(0);
+    expect(await naHora(depois, t, 360)).toBe(1);
+    expect(await erroDe(t)).toBe(PAUSA_SAIU_DO_IFOOD);
+  });
+
+  it('ERR-1939: a API reiniciou e a auditoria não pôde ser lida — nada se conclui da pausa fora da lista, e a pergunta se repete até a resposta vir', async () => {
+    const { t, segredo } = await pausadaAs18();
+    const antes = processoNovo();
+    for (const s of [0, 30]) await naHora(antes, t, s);
+    await carimbar(t, AS_18);
+    noIfood.set(segredo, []);
+    const dialeto = new PgDialect();
+    let caiu = 0;
+    let fora = true;
+    const semAuditoria = new Proxy(db, {
+      get: (alvo, nome) => {
+        if (nome !== 'execute') return Reflect.get(alvo, nome);
+        return async (consulta: any) => {
+          if (fora && /from audit_log/.test(dialeto.sqlToQuery(consulta).sql)) {
+            caiu++;
+            throw new Error('a auditoria não respondeu');
+          }
+          return alvo.execute(consulta);
+        };
+      },
+    });
+    const depois = processoNovo(semAuditoria);
+    for (let s = 300; s <= 1200; s += 15) await naHora(depois, t, s);
+    expect(caiu).toBeGreaterThan(5);
+    expect(await erroDe(t)).toBeNull(); // a loja está aberta lá há 15 min, e ainda não se sabe quem a abriu
+    fora = false;
+    for (let s = 1215; s <= 1290; s += 15) await naHora(depois, t, s);
+    expect(await erroDe(t)).toBe(PAUSA_SAIU_DO_IFOOD);
+  });
+
+  it('ERR-1939: a lista para de vir com a loja aberta — da pausa que já apareceu nada se conclui (a equipe pode ter reaberto); da que nunca apareceu, a loja aberta avisa', async () => {
+    const semLista = (c: Chamada) =>
+      c.ferramenta === 'interrupcoes_listar'
+        ? {
+            antes: async () => {
+              throw new Error('o Orzuni caiu');
+            },
+          }
+        : ok(c);
+    const a = await pausadaAs18();
+    await conferir(a.t, 30); // apareceu
+    noIfood.set(a.segredo, []); // a equipe a tirou, e a lista não chega para dizer
+    responder = semLista;
+    registros.length = 0;
+    for (let s = 45; s <= 900; s += 15) await conferir(a.t, s);
+    expect(await erroDe(a.t)).toBeNull();
+    expect(registros).toEqual([]);
+    responder = (c) => ok(c);
+    for (let s = 915; s <= 1020; s += 15) await conferir(a.t, s);
+    expect(await erroDe(a.t)).toBe(PAUSA_SAIU_DO_IFOOD);
+
+    const b = await pausadaAs18();
+    responder = semLista;
+    lojaAberta = true;
+    for (let s = 15; s <= 300; s += 15) await conferir(b.t, s);
+    expect(await erroDe(b.t)).toBe(PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD);
+  });
+
+  it('ERR-1939: a API que reinicia sem o registro de que a pausa apareceu (a de antes desta versão) não conclui "a equipe reabriu" do que não viu; o que já estava escrito fica, sem registro novo', async () => {
+    const a = await pausadaAs18();
+    const b = await pausadaAs18();
+    for (const s of [30, 180]) await conferir([a.t, b.t], s); // as duas na lista
+    for (const x of [a, b]) noIfood.set(x.segredo, []);
+    for (const s of [480, 510]) await conferir(b.t, s); // na b, a conta de antes do reinício conclui
+    expect(await erroDe(b.t)).toBe(PAUSA_SAIU_DO_IFOOD);
+    registros.length = 0;
+    const reiniciada = new PausaNosCanaisService(db, food99, orzuni, auditoria);
+    const daNova = (s: number) => {
+      agoraNoIfood = () => aos(s);
+      return reiniciada.conferirAplicadas({ tenantIds: [a.t, b.t], agora: aos(s) });
+    };
+    for (let s = 520; s < 520 + 360; s += 15) await daNova(s);
+    expect(await erroDe(a.t)).toBeNull();
+    await daNova(520 + 360);
+    expect(await erroDe(a.t)).toBe(PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD); // a loja aberta é o que se viu: avisa
+    expect(await erroDe(b.t)).toBe(PAUSA_SAIU_DO_IFOOD);
+    expect(registros.map((r) => [r.tenantId, r.acao])).toEqual([[a.t, 'pausa_no_canal_nao_vale']]);
+  });
+
+  it('ERR-1939: um texto por vez, na ordem saiu da lista > outro horário > loja aberta', async () => {
+    const { t, segredo } = await pausadaAs18();
+    registros.length = 0;
+    const [la] = noIfood.get(segredo)!;
+    la.fim = '2026-12-24T23:00:00'; // só o fim ficou errado
+    lojaAberta = true;
+    for (const s of [30, 180, 240]) await conferir(t, s);
+    expect(await erroDe(t)).toBe(textoDaPausaComOutraHora({ inicio: AS_18, fim: aos(5 * 3600), ate: aos(7200) }));
+    la.fim = '2026-12-24T20:00:00'; // passou a bater, e a loja segue aberta
+    await conferir(t, 540);
+    expect(await erroDe(t)).toBe(PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD);
+    noIfood.set(segredo, []);
+    await conferir(t, 840); // fora da lista uma vez: o texto de antes fica
+    expect(await erroDe(t)).toBe(PAUSA_COM_A_LOJA_ABERTA_NO_IFOOD);
+    await conferir(t, 870);
+    expect(await erroDe(t)).toBe(PAUSA_SAIU_DO_IFOOD);
+    expect(daAuditoria('pausa_no_canal_nao_vale').map((d) => d.causa)).toEqual(['outra_hora', 'aberta_no_canal', 'saiu_do_canal']);
+  });
+
+  it('ERR-1939: a pausa que mudou enquanto a conferência lia não é tocada; a que mudou enquanto era criada não herda o texto da outra', async () => {
+    hora = 'calada';
+    const { t, segredo, gestor } = await pausadaAs18();
+    registros.length = 0;
+    /** Algo muda na pausa entre a leitura do iFood e a resposta. */
+    const noMeio = (ferramenta: string, mudar: () => Promise<unknown>) =>
+      void (responder = (c) => ({ ...ok(c), antes: c.ferramenta === ferramenta ? () => mudar().then(() => undefined) : undefined }));
+
+    noMeio('interrupcoes_listar', () => pausas.estender(gestor, null, 'ifood', 10, aos(30)));
+    expect(await conferir(t, 30)).toBe(1);
+    const estendida = await linha(t, 'ifood');
+    expect(new Date(estendida.ate)).toEqual(aos(7800));
+    expect(estendida).toMatchObject({ externo_situacao: null, externo_erro: null });
+    expect(daAuditoria('pausa_no_canal_nao_vale')).toEqual([]);
+
+    // A rotina leva a nova, e a conta recomeça com ela. Refeita no meio da leitura (já aplicada, com outro id): também não.
+    responder = (c) => ok(c);
+    await nosCanais.processar({ tenantIds: [t], agora: aos(31) });
+    expect(await linha(t, 'ifood')).toMatchObject({ externo_situacao: 'aplicada', externo_erro: null });
+    expect(noIfood.get(segredo)).toHaveLength(1); // a velha saiu
+    expect(await conferir(t, 40)).toBe(0);
+    expect(await conferir(t, 69)).toBe(0);
+    noMeio('interrupcoes_listar', () => q(`update pausa_canal set externo_id = 'int-refeita' where tenant_id = $1`, [t]));
+    expect(await conferir(t, 70)).toBe(1);
+    expect(await linha(t, 'ifood')).toMatchObject({ externo_situacao: 'aplicada', externo_id: 'int-refeita', externo_erro: null });
+    responder = (c) => ok(c);
+    expect(await conferir(t, 75)).toBe(0); // a refeita é outra pausa: a conta recomeça nela
+    // Reaberta no meio: o mesmo.
+    await q(`update pausa_canal set externo_id = $2 where tenant_id = $1`, [t, noIfood.get(segredo)![0].id]);
+    expect(await conferir(t, 80)).toBe(0);
+    noMeio('interrupcoes_listar', () => pausas.reabrir(gestor, null, 'ifood', aos(110)));
+    expect(await conferir(t, 110)).toBe(1);
+    expect(await linha(t, 'ifood')).toMatchObject({ ate: null, externo_situacao: null, externo_erro: null });
+    expect(daAuditoria('pausa_no_canal_nao_vale')).toEqual([]);
+
+    // Estendida enquanto o iFood respondia com o horário errado: o texto é da pausa velha. E não é falha: a volta seguinte sai já.
+    hora = 'descarta';
+    const b = await loja({ comIfood: true });
+    await pausas.pausar(b.gestor, null, { canais: ['ifood'], motivo: 'pedidos', tempo: { ate: '20:00' } }, AS_18);
+    noMeio('interrupcao_criar', () => pausas.estender(b.gestor, null, 'ifood', 10, aos(1)));
+    await nosCanais.processar({ tenantIds: [b.t], agora: AS_18 });
+    const meio = await linha(b.t, 'ifood');
+    expect(meio).toMatchObject({ externo_situacao: null, externo_erro: null });
+    expect(meio.externo_id).toMatch(/^int-/); // a que ficou lá: sai na volta seguinte
+    hora = 'certa';
+    responder = (c) => ok(c);
+    expect(await nosCanais.processar({ tenantIds: [b.t], agora: aos(2) })).toBe(1);
+    expect(await linha(b.t, 'ifood')).toMatchObject({ externo_situacao: 'aplicada', externo_erro: null });
+    expect(noIfood.get(b.segredo)!.map((p) => p.fim)).toEqual(['2026-12-24T20:10:00']);
+  });
+
+  it('ERR-1939: a conferência só lê a pausa do iFood que o Regem diz aplicada e que ainda vale; a que sai da lista recomeça a conta', async () => {
+    const { t } = await pausadaAs18();
+    const id = (await linha(t, 'ifood')).externo_id;
+    chamadas = [];
+    for (const mudanca of [
+      `externo_situacao = null`,
+      `externo_situacao = 'erro'`,
+      `externo_situacao = 'reaberta'`,
+      `externo_id = null`,
+      `externo_id = 'tentativa:1:2:-'`, // a resposta que se perdeu: não é id de pausa
+      `canal = 'food99'`,
+      `ate = null`,
+    ]) {
+      await q(`update pausa_canal set ${mudanca} where tenant_id = $1`, [t]);
+      expect(await conferir(t, 40)).toBe(0);
+      await q(`update pausa_canal set canal = 'ifood', externo_situacao = 'aplicada', externo_id = $2, ate = $3 where tenant_id = $1`, [t, id, aos(7200)]);
+    }
+    expect(chamadas).toEqual([]);
+    expect(await conferir(t, 40)).toBe(0); // vista de novo agora
+    expect(await conferir(t, 69)).toBe(0);
+    expect(await conferir(t, 70)).toBe(1);
+    // No último minuto e meio não lê mais: a pausa certa pode acabar lá com essa folga antes da nossa.
+    expect(await conferir(t, 7200 - 91)).toBe(1);
+    lojaAberta = true;
+    expect(await conferir(t, 7200 - 30)).toBe(0);
+    expect(await erroDe(t)).toBeNull();
+  });
+
+  it('ERR-1939: duas empresas não se misturam — cada uma pela sua ligação, e o texto e o registro só na que tem o problema', async () => {
+    const certa = await pausadaAs18();
+    hora = 'calada';
+    const errada = await pausadaAs18();
+    chamadas = [];
+    registros.length = 0;
+    // A volta de uma empresa não esquece a conta da outra.
+    expect(await conferir(certa.t, 29)).toBe(0);
+    expect(await conferir([certa.t, errada.t], 30)).toBe(2);
+    expect(chamadas.map((c) => c.ligacao).sort()).toEqual([certa.segredo, errada.segredo].sort());
+    expect(await erroDe(certa.t)).toBeNull();
+    expect(await erroDe(errada.t)).toBe(FICOU_PARA_AS_21);
+    expect(semAVista().map((r) => [r.tenantId, r.unidadeId, r.acao])).toEqual([[errada.t, errada.lojas[0], 'pausa_no_canal_nao_vale']]);
+  });
+
+  it('ERR-1939: 23 lojas pausadas — 20 por volta, a que esperou mais primeiro; nenhuma fica de fora, nem com todas as leituras falhando', async () => {
+    const { t, lojas, gestor } = await loja({ comIfood: true, lojas: 23 });
+    for (const [i, u] of lojas.entries()) {
+      if (i) await q(`insert into orzuni_ligacao (tenant_id, unidade_id, segredo_cifrado, prefixo) values ($1, $2, $3, 'dms_lg_orzuni_teste')`, [t, u, cifrar(`dms_lg_orzuni_loja-${i}`)]);
+      await pausas.pausar(gestor, u, { canais: ['ifood'], motivo: 'pedidos', tempo: { ate: '20:00' } }, AS_18);
+    }
+    for (let v = 0; v < 3; v++) await nosCanais.processar({ tenantIds: [t], agora: AS_18 }); // 20 por volta também no envio
+    expect((await q(`select count(*)::int as n from pausa_canal where tenant_id = $1 and externo_situacao = 'aplicada'`, [t]))[0].n).toBe(23);
+    expect(await conferir(t, 0)).toBe(0);
+    /** Uma volta: quantas leu e quais (pela ligação, na ordem). */
+    const volta = async (s: number) => {
+      chamadas = [];
+      const n = await conferir(t, s);
+      return { n, quais: [...new Set(chamadas.map((c) => c.ligacao))] };
+    };
+    const primeira = await volta(30);
+    expect([primeira.n, primeira.quais.length]).toEqual([20, 20]);
+    // Aos 3 min todas estão vencidas, e a leitura não traz nada: as três que esperam desde os 30 s vão na frente.
+    responder = () => ({ result: { content: [{ type: 'text', text: 'ok' }], structuredContent: {} } });
+    const segunda = await volta(180);
+    expect(segunda.n).toBe(20);
+    expect(segunda.quais.slice(0, 3).filter((x) => primeira.quais.includes(x))).toEqual([]);
+    const terceira = await volta(195);
+    expect(terceira.n).toBe(3);
+    expect(new Set([...segunda.quais, ...terceira.quais]).size).toBe(23);
+    expect((await volta(239)).n).toBe(0); // a que falhou espera 1 min
+    expect((await volta(240)).n).toBe(20);
+    expect((await q(`select count(*)::int as n from pausa_canal where tenant_id = $1 and externo_situacao = 'aplicada' and externo_erro is null`, [t]))[0].n).toBe(23);
+  });
+
+  it('ERR-1939: a leitura presa não segura o envio da outra pausa, e as voltas da conferência não se acumulam', async () => {
+    const a = await pausadaAs18();
+    const b = await loja({ comIfood: true });
+    await pausas.pausar(b.gestor, null, { canais: ['ifood'], motivo: 'pedidos', tempo: { minutos: 60 } }, AS_18);
+    chamadas = [];
+    let soltar!: () => void;
+    const presa = new Promise<void>((r) => (soltar = r));
+    responder = (c) => ({ ...ok(c), antes: c.ligacao === a.segredo ? () => presa : undefined });
+    const volta = conferir(a.t, 30);
+    try {
+      for (let i = 0; i < 1000 && !chamadas.length; i++) await new Promise((r) => setTimeout(r, 5));
+      expect(chamadas.map((c) => c.ferramenta)).toEqual(['interrupcoes_listar']); // a de `a`, esperando a resposta
+      expect(await conferir(a.t, 45)).toBe(0);
+      expect(await nosCanais.processar({ tenantIds: [b.t], agora: aos(45) })).toBe(1);
+      expect(await linha(b.t, 'ifood')).toMatchObject({ externo_situacao: 'aplicada' });
+    } finally {
+      soltar(); // senão a volta presa seguraria os testes seguintes
+    }
+    expect(await volta).toBe(1);
+    expect(await conferir(a.t, 180)).toBe(1); // solta, a volta seguinte roda
+  });
+
+  it('ERR-1939: a conferência nunca rejeita (V3) — o banco que cai, a leitura que lança e a auditoria que falha não derrubam a volta nem as outras lojas', async () => {
+    const semBanco = { execute: async () => Promise.reject(new Error('o banco caiu')) };
+    const quebrado = new PausaNosCanaisService(semBanco as any, food99, orzuni, auditoria);
+    expect(await quebrado.conferirAplicadas({ tenantIds: [randomUUID()] })).toBe(0);
+    (quebrado as any).db = db; // o banco voltou: a guarda não ficou presa
+    hora = 'calada';
+    const a = await pausadaAs18();
+    const b = await pausadaAs18();
+    expect(await quebrado.conferirAplicadas({ tenantIds: [a.t], agora: aos(0) })).toBe(0);
+    expect(await quebrado.conferirAplicadas({ tenantIds: [a.t], agora: aos(30) })).toBe(1);
+    expect(await erroDe(a.t)).toBe(FICOU_PARA_AS_21);
+    await q(`update pausa_canal set externo_erro = null where tenant_id = $1`, [a.t]);
+
+    const ler = orzuni.pausasDaLoja.bind(orzuni);
+    const registrar = auditoria.registrar;
+    orzuni.pausasDaLoja = async (t, u) => (t === a.t ? Promise.reject(new Error('a leitura lançou')) : ler(t, u));
+    auditoria.registrar = async () => Promise.reject(new Error('a auditoria caiu'));
+    try {
+      expect(await conferir([a.t, b.t], 30)).toBe(2);
+    } finally {
+      orzuni.pausasDaLoja = ler;
+      auditoria.registrar = registrar;
+    }
+    expect(await erroDe(a.t)).toBeNull();
+    expect(await erroDe(b.t)).toBe(FICOU_PARA_AS_21); // gravado, com ou sem o registro
+    expect(await conferir(a.t, 89)).toBe(0);
+    expect(await conferir(a.t, 90)).toBe(1); // a que falhou volta em 1 min
+    expect(await erroDe(a.t)).toBe(FICOU_PARA_AS_21);
+  });
+
+  it('ERR-1939: a conferência é só da nuvem, e vai pela mesma rotina de 15 s do envio', async () => {
+    const { t } = await pausadaAs18();
+    chamadas = [];
+    try {
+      process.env.EDGE_MODE = 'true';
+      expect(await conferir(t, 30)).toBe(0);
+    } finally {
+      delete process.env.EDGE_MODE;
+    }
+    expect(chamadas).toEqual([]);
+
+    const daRotina = new PausaNosCanaisService(db, food99, orzuni, auditoria);
+    const feitas: string[] = [];
+    daRotina.acordar = async () => void feitas.push('envio');
+    daRotina.conferirAplicadas = async () => feitas.push('conferência');
+    const ambiente = process.env.NODE_ENV;
+    try {
+      daRotina.rotina();
+      expect(feitas).toEqual([]); // nos testes ela não corre sozinha
+      process.env.NODE_ENV = 'production';
+      daRotina.rotina();
+      expect(feitas).toEqual(['envio', 'conferência']);
+      process.env.EDGE_MODE = 'true';
+      daRotina.rotina();
+      expect(feitas).toHaveLength(2);
+    } finally {
+      process.env.NODE_ENV = ambiente;
+      delete process.env.EDGE_MODE;
+    }
+  });
+
+  // ───────────────────────── ERR-1939: a hora que o iFood devolve ─────────────────────────
+
+  it('ERR-1939: o Orzuni devolve instantes — com deslocamento, com Z ou sem fuso (a hora da loja); o que não dá para ler é nulo, e só o booleano diz se confere', async () => {
+    const { t, lojas } = await loja({ comIfood: true });
+    const pedido = { inicio: AS_18, fim: aos(7200), descricao: 'x (pelo Regem)' };
+    const criar = (chave: string) => orzuni.criar(t, lojas[0], { ...pedido, chave: [chave] });
+    const certo = { inicio: AS_18.toISOString(), fim: ATE_AS_20 };
+    expect(await criar('certa')).toEqual({ ok: true, id: expect.stringMatching(/^int-/), ...certo, confere: true });
+    hora = 'descarta';
+    expect(await criar('descarta')).toMatchObject({ ok: true, inicio: '2026-12-25T00:00:00.000Z', fim: '2026-12-25T02:00:00.000Z', confere: false });
+    hora = 'calada';
+    expect(await criar('calada')).toMatchObject({ ok: true, ...certo, confere: null }); // o eco: não se sabe
+    const vem = (s: any) => void (responder = (c) => (c.ferramenta === 'loja_status_ler' ? ok(c) : { result: { content: [{ type: 'text', text: 'ok' }], structuredContent: s } }));
+    vem({ interrupcao_id: 7, inicio: '2026-12-24 18:00', fim: '2026-02-30T20:00:00', confere: 'true' });
+    expect(await criar('estranha')).toEqual({ ok: true, id: '7', inicio: null, fim: null, confere: null });
+
+    vem({
+      interrupcoes: [
+        { id: 1, inicio: '2026-12-24T18:00:00-03:00', fim: '2026-12-24T20:00:00', descricao: 'com e sem o fuso' },
+        { id: 'b', inicio: '2026-12-24T21:00:00Z', fim: 'amanhã', descricao: null },
+      ],
+    });
+    const lidas = [
+      { id: '1', ...certo, descricao: 'com e sem o fuso' },
+      { id: 'b', inicio: certo.inicio, fim: null, descricao: null },
+    ];
+    expect(await orzuni.pausasDaLoja(t, lojas[0])).toEqual({ ok: true, pausas: lidas });
+    expect((await orzuni.situacaoAgora(t, lojas[0]))!.pausas).toEqual([{ ...lidas[0], id: 1 }, lidas[1]]);
+    responder = () =>
+      recusa('sobreposta', { codigo: 'interrupcao_sobreposta', interrupcao: { id: 'x', inicio: '2026-12-24T18:00:00', fim: '2026-12-24T20:00:00-0300', descricao: null } });
+    expect(await criar('sobreposta')).toMatchObject({ ok: false, repetir: false, sobreposta: { id: 'x', ...certo, descricao: null } });
+    // Sem dizer QUAL pausa já vale lá, não se sabe se ela segura a loja: incerto, e a rotina tenta de novo.
+    for (const interrupcao of [undefined, null, {}, { inicio: '2026-12-24T18:00:00' }]) {
+      responder = () => recusa('sobreposta', { codigo: 'interrupcao_sobreposta', pode_repetir: false, interrupcao });
+      expect(await criar('sobreposta')).toEqual({ ok: false, repetir: true, erro: expect.stringContaining('não mostrou qual') });
+    }
+  });
+
+  it('ERR-1939: a pausa do Regem que já está no iFood, lida sem o fuso — com o mesmo fim é adotada; a que só começa às 18:30 deixaria a loja aberta até lá: sai, e entra a nova', async () => {
+    // A nuvem roda em UTC: lida por `Date.parse`, a hora da loja errava 3 horas, e a pausa certa era tirada e refeita.
+    for (const [inicio, foi] of [
+      ['2026-12-24T17:59:40', ['interrupcao_criar']],
+      ['2026-12-24T18:30:00', ['interrupcao_criar', 'interrupcao_remover', 'interrupcao_criar']],
+    ] as const) {
+      const { t, gestor } = await loja({ comIfood: true });
+      let primeira = true;
+      responder = (c) => {
+        if (c.ferramenta !== 'interrupcao_criar' || !primeira) return ok(c);
+        primeira = false;
+        return recusa('sobreposta', {
+          situacao: 'recusado', codigo: 'interrupcao_sobreposta', pode_repetir: false,
+          interrupcao: { id: 'int-nossa', inicio, fim: '2026-12-24T20:00:00', descricao: 'Estamos com muitos pedidos agora (pelo Regem)' },
+        });
+      };
+      chamadas = [];
+      await pausas.pausar(gestor, null, { canais: ['ifood'], motivo: 'pedidos', tempo: { ate: '20:00' } }, AS_18);
+      await nosCanais.processar({ tenantIds: [t], agora: AS_18 });
+      expect(chamadas.map((c) => c.ferramenta)).toEqual(foi);
+      const l = await linha(t, 'ifood');
+      expect(l).toMatchObject({ externo_situacao: 'aplicada', externo_erro: null });
+      expect(l.externo_id === 'int-nossa').toBe(foi.length === 1);
+    }
+  });
+
+  it('ERR-1939: a reabertura que confere a lista sem o fuso tira a pausa do Regem que ficou no iFood (em UTC, ela parecia já ter acabado)', async () => {
+    const { t, gestor } = await loja({ comIfood: true });
+    const la: any[] = [];
+    const est = ifoodComEstado(la);
+    await pausas.pausar(gestor, null, { canais: ['ifood'], motivo: 'pedidos', tempo: { minutos: 30 } });
+    await rodar(t); // a resposta se perde (INT-R1-72)
+    est.listar = () => {
+      const interrupcoes = la.map((p) => ({ id: p.id, inicio: relogioDaLoja(new Date(p.inicio)), fim: relogioDaLoja(new Date(p.fim)), descricao: p.descricao }));
+      return { result: { content: [{ type: 'text', text: 'as pausas da loja' }], structuredContent: { interrupcoes } } };
+    };
+    await pausas.reabrir(gestor, null, 'ifood');
+    chamadas = [];
+    await rodar(t);
+    expect(chamadas.map((c) => c.ferramenta)).toEqual(['interrupcoes_listar', 'interrupcao_remover']);
+    expect(la).toEqual([]);
+  });
+
+  // ───────────────────────── ERR-1939: o canal que não confirma a pausa ─────────────────────────
+
+  /** A loja que pausou a 99 por 30 min, com a 99 respondendo sempre `errno` (em 24/12/2026, por mais de 4 horas). */
+  async function a99SemConfirmar(errno = 10102) {
+    const l = await loja({ com99: true });
+    resposta99 = () => ({ errno, errmsg: 'Authorization expired' });
+    await pausas.pausar(l.gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 30 } });
+    await rodar(l.t);
+    return l;
+  }
+  const a99Mostra = (sub_biz_status: number) => () => ({ errno: 0, errmsg: 'ok', data: { sub_biz_status } });
+  const POR_ENQUANTO = 'A 99 não confirmou agora (código 10102) — o Regem tenta de novo.';
+  const SEM_CONFIRMAR_ABERTA =
+    'A 99 não confirmou a pausa há mais de 10 minutos (código 10102) e mostra a loja ABERTA: feche a loja no app da 99 (para voltar a vender, abra a loja por lá: o Regem não reabre).';
+
+  it('ERR-1939: a 99 há mais de 10 min sem confirmar a pausa — a linha diz o código e como a loja está lá, com um registro por texto; confirmou, o texto sai', async () => {
+    const { t, shop99 } = await a99SemConfirmar();
+    expect(await erroDe(t, 'food99')).toBe(POR_ENQUANTO);
+    await rodarDepois(t, 9);
+    expect((await canalNoEstado(t, 'food99')).pausa!.externo).toEqual({ situacao: 'pausando', erro: POR_ENQUANTO });
+    expect(leituras99).toEqual([]); // a loja só se lê quando o texto depende dela
+    expect(daAuditoria('canal_nao_confirmou_a_pausa')).toEqual([]);
+
+    // Conta desde a PRIMEIRA falha, e a 99 mostra a loja aberta: pode estar entrando pedido.
+    await rodarDepois(t, 11);
+    expect(leituras99).toEqual(['tk99-da-loja']);
+    expect((await canalNoEstado(t, 'food99')).pausa!.externo).toEqual({ situacao: 'pausando', erro: SEM_CONFIRMAR_ABERTA, problema: true });
+    expect(problemaDaPausaNoCanal(await linhaInteira(t, 'food99'), new Date())).toEqual({ causa: 'sem_confirmacao', texto: SEM_CONFIRMAR_ABERTA });
+    const ate = new Date((await linha(t, 'food99')).ate).toISOString();
+    const registro = { canal: 'food99', ate, erro: SEM_CONFIRMAR_ABERTA, causa: 'sem_confirmacao', codigo: 10102, lojaNa99: 'aberta' };
+    expect(daAuditoria('canal_nao_confirmou_a_pausa')).toEqual([registro]);
+    await rodarDepois(t, 13);
+    expect(corpos99).toHaveLength(4); // a rotina segue tentando pausar
+    expect(daAuditoria('canal_nao_confirmou_a_pausa')).toHaveLength(1);
+
+    // A leitura da loja que cai: nem "aberta" nem "fechada".
+    detalhe99 = () => {
+      throw new Error('a leitura caiu');
+    };
+    await rodarDepois(t, 15);
+    const naoLeu =
+      'A 99 não confirmou a pausa há mais de 10 minutos (código 10102): a loja pode estar recebendo pedidos lá. Feche a loja no app da 99 (para voltar a vender, abra a loja por lá: o Regem não reabre).';
+    expect(await erroDe(t, 'food99')).toBe(naoLeu);
+    detalhe99 = a99Mostra(1);
+    await rodarDepois(t, 17); // de novo aberta: o texto volta, o registro não
+    expect(await erroDe(t, 'food99')).toBe(SEM_CONFIRMAR_ABERTA);
+    expect(daAuditoria('canal_nao_confirmou_a_pausa')).toEqual([registro, { canal: 'food99', ate, erro: naoLeu, causa: 'sem_confirmacao', codigo: 10102 }]);
+
+    resposta99 = () => ({ errno: 0, errmsg: 'ok', data: {} });
+    await rodarDepois(t, 19);
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'aplicada', externo_id: marca(shop99, 1), externo_erro: null });
+  });
+
+  it.each([
+    [2, 'pausada'],
+    [3, 'fechada'],
+    [4, 'desconectada'],
+    [5, 'fora do horário'],
+    [6, 'bloqueada'],
+    [7, 'sem entregador'],
+  ])('ERR-1939: a 99 sem confirmar, mas com a loja parada lá (sub_biz_status %i: %s) — não entram pedidos: o texto diz isso e não é problema; aberta, passa a ser', async (situacao, comoMostra) => {
+    const { t } = await a99SemConfirmar();
+    detalhe99 = a99Mostra(situacao);
+    await rodarDepois(t, 11);
+    const erro = `A 99 não confirmou a pausa (código 10102), mas mostra a loja ${comoMostra}: não entram pedidos por lá agora. O Regem tenta de novo.`;
+    expect((await canalNoEstado(t, 'food99')).pausa!.externo).toEqual({ situacao: 'pausando', erro });
+    expect(problemaDaPausaNoCanal(await linhaInteira(t, 'food99'), new Date())).toBeNull();
+    expect(daAuditoria('canal_nao_confirmou_a_pausa')).toEqual([expect.objectContaining({ erro, codigo: 10102 })]);
+    detalhe99 = a99Mostra(1);
+    await rodarDepois(t, 13);
+    expect((await canalNoEstado(t, 'food99')).pausa!.externo).toEqual({ situacao: 'pausando', erro: SEM_CONFIRMAR_ABERTA, problema: true });
+  });
+
+  it('ERR-1939: só conta a falha SEGUIDA, e da pausa — a 99 que ainda não abriu (58001) zera a conta, e a reabertura que falha não é "não confirmou a pausa"', async () => {
+    const { t } = await a99SemConfirmar();
+    const semAbrir = () => ({ errno: 58001, errmsg: 'Horário de funcionamento inválido' });
+    const recusando = resposta99;
+    resposta99 = semAbrir;
+    await rodarDepois(t, 8);
+    expect(await erroDe(t, 'food99')).toBe(PAUSA_ESPERA_A_99_ABRIR);
+    resposta99 = recusando;
+    await rodarDepois(t, 11); // a 1ª da nova sequência
+    expect(await erroDe(t, 'food99')).toBe(POR_ENQUANTO);
+    await rodarDepois(t, 20);
+    expect(await erroDe(t, 'food99')).toBe(POR_ENQUANTO);
+    await rodarDepois(t, 22);
+    expect(await erroDe(t, 'food99')).toBe(SEM_CONFIRMAR_ABERTA);
+
+    // A 99 fechada pelo horário dela, a noite toda: ela responde, e a pausa entra quando abrir — nada a avisar.
+    leituras99 = [];
+    registros.length = 0;
+    const b = await a99SemConfirmar(58001);
+    for (const min of [11, 22]) await rodarDepois(b.t, min);
+    expect((await canalNoEstado(b.t, 'food99')).pausa!.externo).toEqual({ situacao: 'pausando', erro: PAUSA_ESPERA_A_99_ABRIR });
+    expect(leituras99).toEqual([]);
+    expect(daAuditoria('canal_nao_confirmou_a_pausa')).toEqual([]);
+
+    // A pausa que a 99 confirmou, e a reabertura que ela não confirma: o problema é outro, e o texto é o da reabertura.
+    const c = await loja({ com99: true });
+    resposta99 = () => ({ errno: 0, errmsg: 'ok', data: {} });
+    await pausas.pausar(c.gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 30 } });
+    await rodar(c.t);
+    await pausas.reabrir(c.gestor, null, 'food99');
+    resposta99 = recusando;
+    await rodar(c.t);
+    await rodarDepois(c.t, 11);
+    expect((await canalNoEstado(c.t, 'food99')).reabertura).toEqual({ situacao: 'reabrindo', erro: POR_ENQUANTO });
+    expect(daAuditoria('canal_nao_confirmou_a_pausa')).toEqual([]);
+  });
+
+  it('ERR-1939: a API que reinicia no meio não desdiz o problema nem repete o registro (a conta é da memória; o que já se concluiu está na linha)', async () => {
+    const { t } = await a99SemConfirmar();
+    /** A volta num processo novo, `min` minutos depois. */
+    const reiniciada = (min: number) =>
+      new PausaNosCanaisService(db, food99, orzuni, auditoria).processar({ tenantIds: [t], agora: new Date(Date.now() + min * 60_000) });
+    await reiniciada(11);
+    expect(await erroDe(t, 'food99')).toBe(POR_ENQUANTO); // antes de concluir, só recomeça a conta
+    await rodarDepois(t, 13);
+    expect(await erroDe(t, 'food99')).toBe(SEM_CONFIRMAR_ABERTA);
+    await reiniciada(15);
+    expect(await erroDe(t, 'food99')).toBe(SEM_CONFIRMAR_ABERTA);
+    expect(daAuditoria('canal_nao_confirmou_a_pausa')).toHaveLength(1);
+  });
+
+  // O `auth_token` guardado que a 99 deixa de aceitar antes do prazo dele: a pausa repetia com o mesmo até o prazo acabar.
+  const SO_O_NOVO = (c: { auth_token: string }) =>
+    c.auth_token === 'tk99-novo' ? { errno: 0, errmsg: 'ok', data: {} } : { errno: 10102, errmsg: 'The shop authorization info has expired.' };
+  const enviosA99 = () => corpos99.map((c) => [c.auth_token, c.store_status]);
+  const tokenGuardado = async (t: string) => (await q(`select token from integracao where tenant_id = $1 and canal = '99food'`, [t]))[0].token;
+
+  it('ERR-1939: a 99 não aceita mais o acesso guardado (código 10102) — o Regem pega outro e a pausa entra na mesma volta; a reabertura também', async () => {
+    const { t, gestor, shop99 } = await loja({ com99: true });
+    acesso99 = 'tk99-novo';
+    resposta99 = SO_O_NOVO;
+    await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 30 } });
+    await rodar(t);
+    expect(enviosA99()).toEqual([
+      ['tk99-da-loja', 3],
+      ['tk99-novo', 3],
+    ]);
+    expect(corpos99[1]).toEqual({ ...corpos99[0], auth_token: 'tk99-novo' });
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'aplicada', externo_id: marca(shop99, 3), externo_erro: null });
+    expect(await tokenGuardado(t)).toBe('tk99-novo'); // a próxima ida já sai com ele
+
+    corpos99 = [];
+    await q(`update integracao set token = 'tk99-da-loja' where tenant_id = $1`, [t]);
+    await pausas.reabrir(gestor, null, 'food99');
+    await rodar(t);
+    expect(enviosA99()).toEqual([
+      ['tk99-da-loja', 1],
+      ['tk99-novo', 1],
+    ]);
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'reaberta', externo_id: null, externo_erro: null });
+  });
+
+  it('ERR-1939: a leitura da loja recusada pelo acesso velho lê com o novo — sem isso, a loja já fechada na 99 sairia como "pode estar recebendo pedidos"', async () => {
+    const { t } = await a99SemConfirmar(10001); // a 99 não confirma a pausa por outro motivo
+    acesso99 = 'tk99-novo';
+    detalhe99 = (token) => (token === 'tk99-novo' ? a99Mostra(3)() : SO_O_NOVO({ auth_token: token }));
+    await rodarDepois(t, 11);
+    expect(leituras99).toEqual(['tk99-da-loja', 'tk99-novo']);
+    expect(await erroDe(t, 'food99')).toBe(
+      'A 99 não confirmou a pausa (código 10001), mas mostra a loja fechada: não entram pedidos por lá agora. O Regem tenta de novo.',
+    );
+  });
+
+  it('ERR-1939: a 99 recusa também o acesso novo, ou não dá nenhum — no máximo dois envios por volta, e o código fica no texto', async () => {
+    const { t, gestor, shop99 } = await loja({ com99: true });
+    acesso99 = 'tk99-novo';
+    resposta99 = () => SO_O_NOVO({ auth_token: 'nenhum serve' });
+    await pausas.pausar(gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 30 } });
+    await rodar(t);
+    expect(enviosA99()).toEqual([
+      ['tk99-da-loja', 3],
+      ['tk99-novo', 3],
+    ]);
+    expect(await erroDe(t, 'food99')).toBe(POR_ENQUANTO);
+    await rodarDepois(t, 2); // a 99 devolve o mesmo acesso: repetir com ele não muda nada
+    expect(corpos99).toHaveLength(3);
+
+    acesso99 = null;
+    await rodarDepois(t, 4);
+    expect(corpos99).toHaveLength(4);
+    expect(await erroDe(t, 'food99')).toBe(POR_ENQUANTO);
+    await rodarDepois(t, 6); // sem acesso nenhum, nada sai: o código é o do Regem sem autorização da 99
+    expect(corpos99).toHaveLength(4);
+    expect(await erroDe(t, 'food99')).toBe('A 99 não confirmou agora (código 10100) — o Regem tenta de novo.');
+
+    acesso99 = 'tk99-novo';
+    resposta99 = SO_O_NOVO;
+    await rodarDepois(t, 8); // faltam 22 min: a 99 fica pausada por 20
+    expect(await linha(t, 'food99')).toMatchObject({ externo_situacao: 'aplicada', externo_id: marca(shop99, 2), externo_erro: null });
+  });
+
+  it('ERR-1939: a pausa reaberta, ou acabada, enquanto o acesso novo vinha — o segundo envio não sai', async () => {
+    acesso99 = 'tk99-novo';
+    resposta99 = SO_O_NOVO;
+    const a = await loja({ com99: true });
+    await pausas.pausar(a.gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 30 } });
+    noAcesso99 = async () => void (await pausas.reabrir(a.gestor, null, 'food99'));
+    await rodar(a.t);
+    expect(enviosA99()).toEqual([['tk99-da-loja', 3]]);
+    expect(await linha(a.t, 'food99')).toMatchObject({ ate: null, externo_situacao: null, externo_erro: null });
+    // A 99 recusou o único envio e mostra a loja aberta: passado o tempo de ela aplicar, a reabertura conclui sem mandar nada.
+    await rodarDepois(a.t, 3);
+    expect(enviosA99()).toEqual([['tk99-da-loja', 3]]);
+    expect(await linha(a.t, 'food99')).toMatchObject({ externo_situacao: 'reaberta', externo_id: null });
+
+    corpos99 = [];
+    const b = await loja({ com99: true });
+    await pausas.pausar(b.gestor, null, { canais: ['food99'], motivo: 'pedidos', tempo99: { minutos: 10 } });
+    let agora = new Date();
+    noAcesso99 = async () => void (agora = new Date(agora.getTime() + 11 * 60_000));
+    await nosCanais.processar({ tenantIds: [b.t], relogio: () => agora });
+    expect(enviosA99()).toEqual([['tk99-da-loja', 3]]);
+    expect(await linha(b.t, 'food99')).toMatchObject({ externo_situacao: null, externo_erro: POR_ENQUANTO });
+    await rodarDepois(b.t, 14);
+    expect(enviosA99()).toEqual([['tk99-da-loja', 3]]);
+    expect(await linha(b.t, 'food99')).toMatchObject({ externo_situacao: 'reaberta', externo_id: null });
+  });
+
+  it('ERR-1939: o iFood há mais de 10 min sem confirmar (o Orzuni fora do ar) — o texto manda fechar no Gestor; a resposta que volta o tira', async () => {
+    const { t, gestor } = await loja({ comIfood: true });
+    responder = () => ({
+      antes: async () => {
+        throw new Error('o Orzuni caiu');
+      },
+    });
+    await pausas.pausar(gestor, null, { canais: ['ifood'], motivo: 'pedidos', tempo: { minutos: 60 } });
+    await rodar(t);
+    await rodarDepois(t, 9);
+    expect(await erroDe(t)).toBe('O Orzuni não respondeu agora — o Regem tenta de novo.');
+    await rodarDepois(t, 11);
+    const erro = 'O iFood não confirmou a pausa há mais de 10 minutos: a loja pode estar recebendo pedidos lá. Feche a loja no Gestor de Pedidos do iFood.';
+    expect((await canalNoEstado(t, 'ifood')).pausa!.externo).toEqual({ situacao: 'pausando', erro, problema: true });
+    expect(daAuditoria('canal_nao_confirmou_a_pausa')).toEqual([{ canal: 'ifood', ate: new Date((await linha(t, 'ifood')).ate).toISOString(), erro, causa: 'sem_confirmacao' }]);
+    expect(new Set(chamadas.map((c) => c.ferramenta))).toEqual(new Set(['interrupcao_criar']));
+    responder = (c) => ok(c);
+    await rodarDepois(t, 13);
+    expect(await linha(t, 'ifood')).toMatchObject({ externo_situacao: 'aplicada', externo_erro: null });
   });
 
   // ───────────────────────── a rota da loja e o servidor da loja ─────────────────────────

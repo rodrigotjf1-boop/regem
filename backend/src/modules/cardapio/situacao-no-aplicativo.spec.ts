@@ -56,6 +56,22 @@ describe('as leituras de cada aplicativo', () => {
     for (const p of [null, {}, { status: null }, painel('sim'), painel(undefined)]) expect(leituraDoIfood(p, [], AGORA)).toBeNull();
   });
 
+  it('ERR-1939: a hora da pausa sem o fuso é a da loja — a mesma pausa e a mesma volta com o deslocamento, com Z ou sem nada', () => {
+    const ler = (inicio: string | null, fim: string | null) => {
+      const l = leituraDoIfood({ status: { aberta: false } }, [{ id: 'a', descricao: null, inicio, fim }], AGORA);
+      return [l?.situacao, l?.ate, respostaDoAplicativo(IFOOD, l, AGORA).ate];
+    };
+    const ate22h10 = ['pausada', '2026-12-06T01:10:00.000Z', 'às 22:10'];
+    expect(ler('2026-12-05T21:00:00', '2026-12-05T22:10:00')).toEqual(ate22h10);
+    expect(ler('2026-12-05T21:00:00-03:00', '2026-12-05T22:10:00-03:00')).toEqual(ate22h10);
+    expect(ler('2026-12-06T00:00:00Z', '2026-12-06T01:10:00Z')).toEqual(ate22h10);
+    // Às 21:40, a que começa às 22:00 ainda não vale: na nuvem (UTC) "22:00" parecia já ter passado, e o cliente ouvia "pausada".
+    expect(ler('2026-12-05T22:00:00', '2026-12-06T01:00:00')).toEqual(['fechada', null, null]);
+    // Hora que não dá para ler: a loja continua fechada, sem pausa nem volta inventadas.
+    for (const [i, f] of [['2026-12-05T21:00:00', null], [null, '2026-12-05T22:10:00'], ['2026-12-05T21:00:00', '2026-12-32T22:10:00']])
+      expect(ler(i, f)).toEqual(['fechada', null, null]);
+  });
+
   it('a pausa que o Regem pôs no iFood: pausada até o fim; a que já venceu não conta', () => {
     expect(leituraDaPausaDoRegem({ ate: '2026-12-06T01:00:00Z' }, AGORA)).toMatchObject({ situacao: 'pausada', ate: '2026-12-06T01:00:00.000Z', agora: false });
     expect(leituraDaPausaDoRegem({ ate: '2026-12-06T00:00:00Z' }, AGORA)).toBeNull();

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
@@ -21,6 +21,10 @@ import { FiscalService } from '../fiscal/fiscal.service';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { VendasService } from '../vendas/vendas.service';
 import { DeliveryService } from '../delivery/delivery.service';
+import { abrirCasoDoCancelamentoNa99 } from '../integracoes/food99/food99-cancelamento';
+import { registrarCancelamentoParcial } from '../integracoes/food99/food99-parcial';
+import { registrarAlteracaoIfood, registrarPedidoDeEnderecoIfood } from '../integracoes/ifood/ifood-alterado';
+import { registrarCancelamentoRecusadoIfood } from '../integracoes/ifood/ifood-cancelamento';
 import { RecadosDaEntregaService } from './recados-da-entrega.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -1120,6 +1124,58 @@ descrever('o robô no chat do iFood e da 99 (Postgres)', () => {
       await q(`update atendimento_chamado set status = 'resolvido', resolvido_em = now() where id = $1`, [aberto.id]);
       await q(`update chat_plataforma_msg set criado_em = criado_em - interval '2 hours' where pedido_id = $1 and autor = 'robo'`, [p.id]);
       expect(await diz(l, p.ext, 'Cadê meu pedido?')).toMatchObject({ casosNovos: 0, casosSomados: 0, roboRespondeu: 1 });
+    });
+
+    // As outras portas do mesmo caso: a INTEGRAÇÃO abre o "Mudança no pedido" sem haver mensagem no chat. Cada uma pela função dela.
+    const EVENTO = (o: object = {}) => ({ id: randomUUID(), createdAt: new Date().toISOString(), ...o });
+    it.each<[string, 'ifood' | '99food', (ig: { tenantId: string; unidadeId: string }, ext: string) => Promise<{ aberto: boolean }>]>([
+      [
+        'a 99 tirou um item',
+        '99food',
+        (ig, ext) => registrarCancelamentoParcial(db, avisa.emit, ig, ext, { cancelado: false, tirados: [{ mdu: 'B1', nome: 'Batata de teste', quantidade: 1, pedido: 2 }], devolvido: 10 }),
+      ],
+      ['a 99 não aceitou o cancelamento', '99food', (ig, ext) => abrirCasoDoCancelamentoNa99(db, avisa.emit, ig, ext, 20)],
+      [
+        'o iFood tirou um item',
+        'ifood',
+        (ig, ext) =>
+          registrarAlteracaoIfood(db, avisa.emit, ig, ext, { items: [{ uniqueId: 'x', name: 'X-Salada de teste', quantity: 1 }] }, EVENTO({ metadata: { changes: [{ changeType: 'DELETE_ITEMS' }] } })),
+      ],
+      ['o cliente pediu outro endereço ao iFood', 'ifood', (ig, ext) => registrarPedidoDeEnderecoIfood(db, avisa.emit, ig, ext, EVENTO())],
+      [
+        'o iFood recusou o cancelamento',
+        'ifood',
+        (ig, ext) => registrarCancelamentoRecusadoIfood(db, avisa.emit, ig, EVENTO({ orderId: ext, metadata: { CANCELLATION_REQUESTED_EVENT_ID: 'evento-A' } })),
+      ],
+    ])('ERR-1974 — %s: sem ninguém, a conversa segue com o robô; quem pega o caso fica com ela, e a fala nova volta para a pessoa', async (_porta, canal, abre) => {
+      const l = await lojaNova({ kds: true });
+      const p = await pedidoAceito(l);
+      const uid = String(randomInt(1e11, 2e14)); // só dígitos, como a ponte manda (`clienteDa99`)
+      if (canal === '99food') {
+        await q(`update pedido_externo set canal = '99food', raw = $2::jsonb where id = $1`, [p.id, JSON.stringify({ receive_address: { uid }, delivery_type: 2 })]);
+        await ponteDaLoja.estado(l.ponte, { plataformas: { '99food': { logado: true } }, versao: '0.8.1', maquina: 'PC-LOJA' });
+      }
+      /** A fala como a ponte a manda: o iFood diz o pedido; a 99 diz só o cliente. */
+      const pergunta = () =>
+        ponteDaLoja.receber(l.ponte, {
+          mensagens: [{ canal, id: randomUUID(), pedido: canal === '99food' ? { cliente99: uid } : { externo: p.ext }, cliente: 'Maria S.', autor: 'cliente', texto: 'Cadê meu pedido?' }],
+        });
+
+      expect(await abre({ tenantId: l.t, unidadeId: l.u }, p.ext)).toMatchObject({ aberto: true });
+      const [aberto] = await casosDoPedido(p.id);
+      expect(aberto).toMatchObject({ tipo: 'mudanca', canal, status: 'aberto', responsavel_id: null });
+      expect(await pergunta()).toMatchObject({ casosNovos: 0, casosSomados: 0, roboRespondeu: 1 });
+
+      await q(`update atendimento_chamado set responsavel_id = $2, pego_em = now(), aguardando_desde = now() where id = $1`, [aberto.id, ana]);
+      const ditos = await roboDisse(p.id);
+      sinais.length = 0;
+      expect(await pergunta()).toMatchObject({ casosNovos: 0, casosSomados: 1, roboRespondeu: 0 });
+      expect(await roboDisse(p.id)).toEqual(ditos);
+      const [pego, ...outros] = await casosDoPedido(p.id);
+      expect(outros).toEqual([]);
+      expect(pego).toMatchObject({ id: aberto.id, status: 'aberto', responsavel_id: ana, aguardando_desde: null, mensagem: aberto.mensagem });
+      expect(pego.detalhe).toMatchObject(aberto.detalhe); // o que a integração escreveu continua no caso
+      expect(dosSinais('atendimento.mudou')).toEqual([{ tenantId: l.t, id: aberto.id, motivo: 'cliente_escreveu_no_chat' }]);
     });
 
     it('CH-12 — a rotina de cada minuto: fecha o que não tem mais o que fazer, tira o prazo vencido do que fica e não mexe no caso de quem já pegou', async () => {

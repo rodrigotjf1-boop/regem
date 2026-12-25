@@ -176,7 +176,7 @@ export const areaDaProposta = (procedimento: string, parametros: any): Area | nu
 /** Os avisos que aparecem no bloco de ligar e desligar, com a frase de quem recebe. O resto mora em "Avisos e relatórios". */
 export const FAZ_PELOS_AVISOS: ReadonlyArray<{ tipo: string; titulo: string }> = [
   { tipo: 'pedido_parado', titulo: 'Avisa do pedido parado na cozinha' },
-  { tipo: 'canal_desconectado', titulo: 'Avisa quando o iFood, a 99 ou o WhatsApp cai' },
+  { tipo: 'canal_desconectado', titulo: 'Avisa quando o iFood, a 99 ou o WhatsApp cai, ou entra pedido com o canal pausado' },
   { tipo: 'impressora', titulo: 'Avisa quando uma impressora para' },
   { tipo: 'boleto_vencendo', titulo: 'Lembra do boleto que está vencendo' },
   { tipo: 'pedido_atrasado', titulo: 'Avisa da compra que não chegou' },
