@@ -48,7 +48,7 @@ export type CampoLido = {
   texto: string;
   pagina: number | null;
   clausula: string | null;
-  /** "Página 3" ou "Cláusula 14ª". */
+  /** "Página 3" ou, na convenção, "Cláusula 14ª, página 9". */
   onde: string | null;
   trecho: string | null;
   duasVezes: boolean;

@@ -59,7 +59,7 @@ describe('ao guardar: o que acontece, dito antes', () => {
   it('o comprovante do serviço, a convenção e o papel sem ficha', () => {
     expect(doPapel(PRAGAS)).toEqual(['A próxima visita entra em Vencimentos.', 'O papel fica guardado para mostrar ao fiscal.']);
     expect(frases('pragas', sem(PRAGAS, 'gar'))[0]).toBe(FALTA_A_DATA);
-    expect(doPapel(CONVENCAO)).toEqual(['As datas entram em Vencimentos.', 'O Regem não muda salário nenhum: só mostra a cláusula.']);
+    expect(doPapel(CONVENCAO)).toEqual(['As datas entram em Vencimentos.', 'O Regem não muda salário nem a Escala: só mostra a cláusula.']);
     const alvara = (datas: Parameters<typeof aoGuardar>[0]['datas']) => aoGuardar({ tipo: 'alvara', campos: [], datas, hoje: HOJE, loja: 'Loja Centro', ajustes: { avisoAluguelMeses: 18 } });
     expect(alvara([{ chave: 'validade', nome: 'Validade', dia: '2027-03-01', conta: 'Escrito no papel', folgaDias: 60, diaSeguro: '2026-12-31', decide: true }])).toEqual([
       'Entra em Vencimentos.',
@@ -80,7 +80,7 @@ describe('ao guardar: o que acontece, dito antes', () => {
     expect(frases('seguro', so(SEGURO, 'par'), { aditivoDe: 'Seguro' })).toEqual(['Fica junto de "Seguro": muda só a data da última parcela.', 'Aqui nada é pago nem lançado.']);
     expect(frases('convencao', so(CONVENCAO, 'vig'), { aditivoDe: 'Convenção coletiva' })).toEqual([
       'Fica junto de "Convenção coletiva", e as datas que valem passam a ser estas.',
-      'O Regem não muda salário nenhum: só mostra a cláusula.',
+      'O Regem não muda salário nem a Escala: só mostra a cláusula.',
     ]);
   });
 });

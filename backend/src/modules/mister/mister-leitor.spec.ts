@@ -43,7 +43,7 @@ const visao = (p: PapelNaConversa, mais: Partial<VisaoDoPapel> = {}): VisaoDoPap
   if (!p.ficha) return { ...SEM_CONTA, ...mais };
   const { campos, perguntas } = p.ficha;
   const datas = datasDoPapel({ tipo: p.tipo!, campos, hoje: HOJE });
-  const conferir = paraConferir({ tipo: p.tipo!, campos, perguntas, datas, hoje: HOJE });
+  const conferir = paraConferir({ tipo: p.tipo!, campos, perguntas: perguntas.map((q) => q.chave), datas, hoje: HOJE });
   return { datas, conferir, contaDoMes: null, mandar: textoParaMandar({ tipo: p.tipo!, loja: p.loja!, campos, datas, conferir }), ...mais };
 };
 const cartao = (p: PapelNaConversa, limpar = vejo): string => cartaoDoPapel(p, visao(p), HOJE, limpar);
@@ -227,6 +227,24 @@ Confira com o papel na mão. Guardo assim? A pergunta vale por 72 horas.`);
     expect(linhasDasDatas({ tipo: 'aluguel' }, datas, '2028-01-02').join(' ')).not.toContain('Para renovar na Justiça');
   });
 
+  it('a convenção: o piso com a cláusula e a página, e da Escala só os assuntos', () => {
+    expect(cartao(lido(CONVENCAO))).toBe(`Convenção coletiva, na Loja Centro.
+
+Piso do garçom: R$ 1.907,62; ou R$ 1.733,45, para quem pode usar o piso especial (cláusula 3ª, página 2)
+Sobre a Escala, só para ler: folga no domingo e intervalo
+Multa por descumprir: R$ 450,00 por trabalhador (cláusula 42ª, página 45)
+Atestado que vale: Do SUS, de conveniados dele e do sindicato (cláusula 28ª, página 31)
+
+Fim da vigência: 29/02/2028. O último dia seguro é 31/12/2027.
+Procurar os valores novos: 30/01/2027 (30 dias antes da data-base).
+Data-base: 01/03/2027 (é quando o piso costuma mudar).
+
+Para conferir:
+• Uma loja pode seguir mais de uma. Em São Paulo, restaurante, fast-food e motoboy têm cada um a sua. A contabilidade diz qual vale.
+
+Confira com o papel na mão. Guardo assim? A pergunta vale por 72 horas.`);
+  });
+
   it('a pergunta do título não ganha ponto, e o "É" no meio da frase fica minúsculo', () => {
     expect(cartao(lido(SEGURO))).toContain('• Mudou alguma coisa na loja? Forno novo');
     expect(cartao(lido(CONVENCAO))).toContain('Data-base: 01/03/2027 (é quando o piso costuma mudar).');
@@ -238,7 +256,7 @@ Confira com o papel na mão. Guardo assim? A pergunta vale por 72 horas.`);
       ...p,
       loja: 'Loja da Avenida Engenheiro Luís Carlos Berrini Esquina com a Rua do Comércio',
       outro: { ...GUARDADO, nome: 'x'.repeat(300) },
-      ficha: { ...p.ficha!, campos: p.ficha!.campos.map((c) => ({ ...c, texto: `${c.texto} ${'palavra '.repeat(60)}` })), perguntas: Array.from({ length: 12 }, (_, i) => perguntaDe('auto_infracao', 'multa', 'duas_leituras', { pagina: 1, clausula: null, trecho: null }, [{ valor: i + 1 }, { valor: i + 2 }])!) },
+      ficha: { ...p.ficha!, campos: p.ficha!.campos.map((c) => ({ ...c, texto: `${c.texto} ${'palavra '.repeat(60)}` })), perguntas: Array.from({ length: 12 }, (_, i) => perguntaDe('auto_infracao', 'multa', 'duas_leituras', { pagina: 1, clausula: null }, [{ valor: i + 1 }, { valor: i + 2 }])!) },
     });
     for (const t of SEIS)
       for (const p of [lido(t), enorme(lido(t))])
@@ -464,7 +482,7 @@ describe('corrigir pela conversa', () => {
   });
 
   it('a pergunta que a pessoa respondeu sai da lista', () => {
-    const p = comPerguntas(AUTO, [perguntaDe('auto_infracao', 'ciencia', 'nao_deu', { pagina: 1, clausula: null, trecho: null }, [])]);
+    const p = comPerguntas(AUTO, [perguntaDe('auto_infracao', 'ciencia', 'nao_deu', { pagina: 1, clausula: null }, [])]);
     expect(visao(p).datas).toEqual([]);
     const r = corrige(p, 'ciencia', { dia: '2026-12-21' }, 'a loja soube no dia 21/12');
     expect(r.p.ficha.perguntas).toEqual([]);
@@ -515,7 +533,7 @@ describe('corrigir pela conversa', () => {
 
 describe('o que a IA recebe', () => {
   it('o papel que chegou: os campos com a página, as datas com a conta e o que dá para corrigir', () => {
-    const p = comPerguntas(AUTO, [perguntaDe('auto_infracao', 'num', 'duas_leituras', { pagina: 1, clausula: null, trecho: null }, [{ numero: '0417' }, { numero: '0477' }])]);
+    const p = comPerguntas(AUTO, [perguntaDe('auto_infracao', 'num', 'duas_leituras', { pagina: 1, clausula: null }, [{ numero: '0417' }, { numero: '0477' }])]);
     const r: any = papelQueChegou({ base: p, p, v: visao(p), motivo: null }, false);
     expect(r).toMatchObject({ papel: 'auto de infração', loja: 'Loja Centro', situacao: 'Lido, e ainda não guardado: espera o toque em "Guardar".' });
     expect(r.leu.find((c: any) => c.campo === 'multa')).toEqual({ campo: 'multa', rotulo: 'Multa', texto: 'R$ 4.200,00', onde: 'Página 2' });

@@ -3,9 +3,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { texto2 } from '@/components/ui/lista';
-import { apiLeitor, type AditivoDoPapel, type FichaDoPapel, type LinhaDoPapel, type TextoParaMandar } from '@/lib/api-leitor';
+import { apiLeitor, type AditivoDoPapel, type CampoLido, type FichaDoPapel, type LinhaDoPapel, type TextoParaMandar } from '@/lib/api-leitor';
 import type { PapelDetalhe } from '@/lib/api-vencimentos';
-import { emQuanto } from '@/lib/ficha-do-papel';
+import { ehDaEscala, emQuanto } from '@/lib/ficha-do-papel';
 import { ehContaDeConsumo } from '@/lib/guardar-papel';
 import { dataHoraNaLoja } from '@/lib/hoje-na-loja';
 import { dataCheia, diasEntre, tamanhoDoArquivo } from '../partes';
@@ -201,41 +201,54 @@ function mudadosPeloAditivo(aditivos: readonly AditivoDoPapel[]): Map<string, { 
   return m;
 }
 
-/** Os campos do papel, cada um com a página: no PDF, ela abre o arquivo ali. */
+/** Os campos do papel, cada um com o lugar: no PDF, ele abre o arquivo ali. O que a convenção diz da Escala vem à parte, só para ler. */
 export function OQueOPapelDiz({ p, leitura, aoCorrigir }: { p: PapelDetalhe; leitura: PapelComFicha; aoCorrigir: (() => void) | null }) {
   const mudados = mudadosPeloAditivo(p.aditivos ?? []);
   const { arquivo } = p;
   const pdf = arquivo?.mime === 'application/pdf';
+  const campos = leitura.ficha?.campos ?? [];
+  const daEscala = campos.filter((c) => ehDaEscala(c.chave));
+  const lista = (quais: CampoLido[]) => (
+    <dl className="divide-y divide-border">
+      {quais.map((c) => {
+        const agora = mudados.get(c.chave);
+        const onde = c.onde ?? (c.pagina ? `Página ${c.pagina}` : null);
+        return (
+          <div key={c.chave} className="py-2 first:pt-0">
+            <dt className={`text-sm font-bold ${texto2}`}>{c.rotulo}</dt>
+            <dd className="break-words text-base">
+              {c.texto}
+              {agora && (
+                <span className="block text-sm">
+                  Mudou para <b>{agora.texto}</b> ({agora.aditivo})
+                </span>
+              )}
+              <span className={`flex flex-wrap items-center gap-x-3 text-sm ${texto2}`}>
+                {c.origem === 'pessoa' && 'Preenchido à mão'}
+                {c.pagina && pdf ? (
+                  <button type="button" className={LINK} aria-label={`${c.rotulo}: abrir na ${onde!.toLowerCase()}`} onClick={() => void abrirArquivo(p.id, arquivo.nome, c.pagina)}>
+                    {onde}
+                  </button>
+                ) : (
+                  onde
+                )}
+              </span>
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
   return (
     <Secao titulo="O que o papel diz">
-      <dl className="divide-y divide-border">
-        {(leitura.ficha?.campos ?? []).map((c) => {
-          const agora = mudados.get(c.chave);
-          return (
-            <div key={c.chave} className="py-2 first:pt-0">
-              <dt className={`text-sm font-bold ${texto2}`}>{c.rotulo}</dt>
-              <dd className="break-words text-base">
-                {c.texto}
-                {agora && (
-                  <span className="block text-sm">
-                    Mudou para <b>{agora.texto}</b> ({agora.aditivo})
-                  </span>
-                )}
-                <span className={`flex flex-wrap items-center gap-x-3 text-sm ${texto2}`}>
-                  {c.origem === 'pessoa' && 'Preenchido à mão'}
-                  {c.pagina && pdf ? (
-                    <button type="button" className={LINK} aria-label={`Abrir o papel na página ${c.pagina}: ${c.rotulo}`} onClick={() => void abrirArquivo(p.id, arquivo.nome, c.pagina)}>
-                      {c.onde ?? `Página ${c.pagina}`}
-                    </button>
-                  ) : (
-                    c.onde
-                  )}
-                </span>
-              </dd>
-            </div>
-          );
-        })}
-      </dl>
+      {daEscala.length < campos.length && lista(campos.filter((c) => !ehDaEscala(c.chave)))}
+      {daEscala.length > 0 && (
+        <div className="space-y-2 rounded-md border border-border p-3">
+          <h4 className="font-display text-sm font-bold">O que muda na Escala</h4>
+          <p className={`text-sm ${texto2}`}>Só para ler: a Escala não muda sozinha.</p>
+          {lista(daEscala)}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         {arquivo && (
           <Button type="button" variant="outline" size="sm" onClick={() => void abrirArquivo(p.id, arquivo.nome)}>

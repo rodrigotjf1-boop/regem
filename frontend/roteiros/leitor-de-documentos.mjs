@@ -928,11 +928,12 @@ export default async function roteiroLeitorDeDocumentos({ nav, base, ok, foto, l
 
   // a caixa do presidente: o papel já está no servidor, e outra pessoa pode ter resolvido
   {
-    const t = await abrir(LARGA);
+    const t = await abrir(LARGA, { caminho: '/vencimentos?caixa=1' });
     const { page, S, main } = t;
-    await botao(page, 'Ver os papéis').click();
-    await botao(painel(page, 'Papéis que a gerência mandou'), 'Conferir e guardar: Auto de infração').click();
-    let g = painel(page, 'A gerência mandou: Auto de infração');
+    let g = painel(page, 'Papéis que a gerência mandou');
+    await mostra(g, ['Mandado por Rui Gerente'], 'o endereço que o Mister manda abre a caixa');
+    await botao(g, 'Conferir e guardar: Auto de infração').click();
+    g = painel(page, 'A gerência mandou: Auto de infração');
     await mostra(g, ['Lido: PDF, 2 páginas', '05/01/2027'], 'o papel da caixa lido');
     foi(envios(S, LER_O_MANDADO), [{ tipo: 'auto_infracao' }], 'a leitura só leva o tipo que o gerente viu');
     await botao(g, 'Guardar').click();
@@ -965,7 +966,7 @@ export default async function roteiroLeitorDeDocumentos({ nav, base, ok, foto, l
     await botao(g, `Já conferi: ${linha.titulo}`).waitFor({ state: 'visible' });
     foi(envios(S, `${NO_PAPEL}conferi`), [true, false].map((conferi) => ({ chave: linha.chave, marca: linha.marca, conferi })), 'cada uma leva a marca da linha que estava na tela');
     await semAvisos(page);
-    const [aba] = await Promise.all([page.waitForEvent('popup', { timeout: 8000 }), botao(g, 'Abrir o papel na página 5: Garantias').click()]);
+    const [aba] = await Promise.all([page.waitForEvent('popup', { timeout: 8000 }), botao(g, 'Garantias: abrir na página 5').click()]);
     ok(await ate(() => /^blob:.*#page=5$/.test(aba.url())), `a página citada abre o arquivo ali (${umaLinha(aba.url(), 80)})`);
     await aba.close();
     await esc(page, g, null, 'a gaveta do contrato');
@@ -1096,9 +1097,9 @@ export default async function roteiroLeitorDeDocumentos({ nav, base, ok, foto, l
 
   // o gerente que não conseguiu ler manda assim mesmo
   {
-    const t = await abrir(LARGA, { S: servidor({ nivel: 'gerente' }) });
+    const t = await abrir(LARGA, { S: servidor({ nivel: 'gerente' }), caminho: '/vencimentos?caixa=1' });
     const { page, S, main } = t;
-    await mostra(main, ['5 papéis'], 'o gerente vê os papéis dele');
+    await mostra(main, ['5 papéis'], 'o gerente vê os papéis dele, também pelo endereço da caixa');
     ok(!(await botao(page, 'Ajustes').count()) && !(await main.getByText(/A gerência mandou/).count()), 'sem os ajustes nem a caixa do presidente');
     ok(!consultas(S, CAIXA).length, 'e a tela nem pede a caixa');
     const g = await lerUm(page, 'sem-ia.pdf');

@@ -106,6 +106,8 @@ function avisoDoAluguel(p: PapelAGuardar): string[] {
 
 const SEM_A_DATA = 'Falta a data que decide o prazo: sem ela, o papel fica em "Para conferir" e não avisa.';
 
+const SO_A_CLAUSULA = 'O Regem não muda salário nem a Escala: só mostra a cláusula.';
+
 /** O que acontece ao guardar este papel, na ordem em que a tela mostra. */
 export function aoGuardar(p: PapelAGuardar): string[] {
   const decide = p.datas.find((d) => d.decide);
@@ -116,7 +118,7 @@ export function aoGuardar(p: PapelAGuardar): string[] {
     return [
       decide ? `${junto}, e as datas que valem passam a ser estas.` : semDecidir,
       ...(decide && familia === 'aluguel' ? avisoDoAluguel(p) : []),
-      familia === 'aluguel' ? 'O valor não muda a conta de todo mês. Só é comparado.' : familia === 'convencao' ? 'O Regem não muda salário nenhum: só mostra a cláusula.' : 'Aqui nada é pago nem lançado.',
+      familia === 'aluguel' ? 'O valor não muda a conta de todo mês. Só é comparado.' : familia === 'convencao' ? SO_A_CLAUSULA : 'Aqui nada é pago nem lançado.',
     ];
   }
   switch (familia) {
@@ -143,7 +145,7 @@ export function aoGuardar(p: PapelAGuardar): string[] {
     case 'servico':
       return [decide ? `A ${nomeDaProxima(p.tipo).toLowerCase()} entra em Vencimentos.` : SEM_A_DATA, 'O papel fica guardado para mostrar ao fiscal.'];
     case 'convencao':
-      return [decide ? 'As datas entram em Vencimentos.' : SEM_A_DATA, 'O Regem não muda salário nenhum: só mostra a cláusula.'];
+      return [decide ? 'As datas entram em Vencimentos.' : SEM_A_DATA, SO_A_CLAUSULA];
     default:
       return ['Entra em Vencimentos.', ...(decide ? avisoNoDiaSeguro(decide.diaSeguro, p.hoje) : ['Sem a data, ele fica guardado e não avisa.'])];
   }

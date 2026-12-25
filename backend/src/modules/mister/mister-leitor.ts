@@ -328,8 +328,10 @@ const NO_CARTAO: Readonly<Record<Familia, readonly string[]>> = {
   seguro: ['seg', 'cob_', 'par'],
   conta: ['valor', 'uso', 'mes'],
   servico: ['emp', 'dia', 'alvo'],
-  convencao: ['piso_', 'gorj', 'multa', 'atest'],
+  convencao: ['piso_', 'esc_', 'gorj', 'multa', 'atest'],
 };
+/** As listas que no cartão vão só pelo nome: o que cada uma diz, com a cláusula, está na tela e na resposta do Mister. */
+const SO_OS_NOMES: Readonly<Record<string, string>> = { cob_: 'Cobre', esc_: 'Sobre a Escala, só para ler' };
 const CAMPO_MAX = 160;
 const comOnde = (c: Pick<CampoLido, 'texto' | 'onde'>, max = CAMPO_MAX): string => `${corta(c.texto, max)}${c.onde ? ` (${minuscula(c.onde)})` : ''}`;
 
@@ -340,9 +342,9 @@ function linhasDosCampos(p: PapelNaConversa, quantos: number): string[] {
   const campos = p.ficha.campos;
   return NO_CARTAO[familia]
     .flatMap((chave) => {
-      if (chave === 'cob_') {
+      if (SO_OS_NOMES[chave]) {
         const nomes = campos.filter((c) => c.chave.startsWith(chave)).map((c) => minuscula(c.rotulo));
-        return nomes.length ? [`Cobre: ${corta(juntar(nomes), CAMPO_MAX)}`] : [];
+        return nomes.length ? [`${SO_OS_NOMES[chave]}: ${corta(juntar(nomes), CAMPO_MAX)}`] : [];
       }
       const achados = chave.endsWith('_') ? campos.filter((c) => c.chave.startsWith(chave)).slice(0, 2) : campos.filter((c) => c.chave === chave);
       return achados.map((c) => `${c.rotulo}: ${comOnde(c)}`);

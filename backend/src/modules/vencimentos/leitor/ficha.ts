@@ -50,8 +50,8 @@ interface Campo {
   texto: (p: Partes) => string;
   /** O nome de uma pessoa é comum neste trecho: na dúvida, o trecho não fica. */
   pessoas?: boolean;
-  /** Campo que se repete: um por opção desta parte (`cob_incendio`, `piso_garcom`). */
-  lista?: { parte: string; prefixo: string; ignora: string };
+  /** Campo que se repete: um por opção desta parte (`cob_incendio`, `piso_garcom`). `nome` = o do conjunto, na tela. */
+  lista?: { nome: string; parte: string; prefixo: string; ignora: string };
 }
 
 // ─────────────── as peças das definições ───────────────
@@ -110,6 +110,16 @@ const PISOS: Record<string, string> = {
   entregador: 'Piso do entregador',
   gerente: 'Piso do gerente',
   outra: 'outra função',
+};
+/** O que uma convenção pode mudar na escala de trabalho. O Regem mostra a cláusula: a Escala não muda por ela. */
+const NA_ESCALA: Record<string, string> = {
+  jornada_12x36: 'Jornada 12x36',
+  folga: 'Folga da semana',
+  domingo: 'Folga no domingo',
+  feriado: 'Trabalho no feriado',
+  intervalo: 'Intervalo',
+  banco_de_horas: 'Banco de horas',
+  outro: 'outro assunto',
 };
 const COBERTURAS: Record<string, string> = {
   incendio: 'Incêndio',
@@ -286,7 +296,7 @@ const DEFINICOES: Record<Familia, Record<string, Campo>> = {
         const f = p.franquiaPorcento ? `${n(p.franquiaPorcento)}%${p.franquiaValor ? `, no mínimo ${R(p.franquiaValor)}` : ''}` : p.franquiaValor ? R(p.franquiaValor) : '';
         return `Até ${R(p.limite)}${f ? `, franquia de ${f}` : ''}`;
       },
-      lista: { parte: 'qual', prefixo: 'cob', ignora: 'outra' },
+      lista: { nome: 'Coberturas', parte: 'qual', prefixo: 'cob', ignora: 'outra' },
     },
     par: {
       rotulo: 'Parcelas',
@@ -447,7 +457,18 @@ const DEFINICOES: Record<Familia, Record<string, Campo>> = {
       },
       precisa: (p) => !!p.valor,
       texto: (p) => `${R(p.valor)}${p.especial ? `; ou ${R(p.especial)}, para quem pode usar o piso especial` : ''}`,
-      lista: { parte: 'funcao', prefixo: 'piso', ignora: 'outra' },
+      lista: { nome: 'Pisos', parte: 'funcao', prefixo: 'piso', ignora: 'outra' },
+    },
+    escala: {
+      rotulo: (assunto) => NA_ESCALA[assunto] ?? 'Escala',
+      oque: 'o que a convenção muda na escala de trabalho, uma cláusula por assunto (até 6)',
+      partes: {
+        assunto: opcao('Assunto', 'o assunto; "outro" se não estiver na lista', NA_ESCALA),
+        resumo: texto('O que diz', 'o que a cláusula manda ou permite, em até 25 palavras, com as palavras do papel', 240),
+      },
+      precisa: (p) => !!p.resumo,
+      texto: (p) => maiuscula(String(p.resumo)),
+      lista: { nome: 'O que muda na Escala', parte: 'assunto', prefixo: 'esc', ignora: 'outro' },
     },
     atest: { rotulo: 'Atestado que vale', oque: 'de quem é o atestado que a empresa tem de aceitar', partes: { quais: texto('De quem', 'de quem, em até 20 palavras', 200) }, precisa: (p) => !!p.quais, texto: (p) => maiuscula(String(p.quais)) },
     gorj: { rotulo: 'Gorjeta', oque: 'o que diz da gorjeta', partes: { resumo: texto('O que diz', 'em até 25 palavras', 240) }, precisa: (p) => !!p.resumo, texto: (p) => maiuscula(String(p.resumo)) },
@@ -532,7 +553,7 @@ export interface CampoDoCatalogo {
 export function catalogoDoTipo(tipo: string): CampoDoCatalogo[] {
   return camposDoTipo(tipo).map(([chave, d]) => ({
     chave,
-    rotulo: d.lista ? (chave === 'pisos' ? 'Pisos' : 'Coberturas') : rotuloDe(tipo, { chave, def: d, item: null }),
+    rotulo: d.lista ? d.lista.nome : rotuloDe(tipo, { chave, def: d, item: null }),
     decide: !!d.decide,
     lista: d.lista ? { parte: d.lista.parte, prefixo: d.lista.prefixo } : null,
     partes: Object.entries(d.partes).map(([k, p]) => ({
@@ -854,7 +875,7 @@ export interface CampoLido {
   texto: string;
   pagina: number | null;
   clausula: string | null;
-  /** "Página 3" ou "Cláusula 14ª". */
+  /** "Página 3" ou, na convenção, "Cláusula 14ª, página 9". */
   onde: string | null;
   trecho: string | null;
   /** A data que decide foi lida duas vezes e bateu. */
@@ -889,9 +910,9 @@ const FRASE_DA_PERGUNTA: Record<MotivoDaPergunta, string> = {
   sem_segunda_leitura: 'Só deu para ler uma vez. Confira no papel.',
 };
 
-/** "Página 3"; na convenção, que se cita pela cláusula, "Cláusula 3ª". */
+/** "Página 3"; na convenção, que se cita pela cláusula, "Cláusula 3ª, página 12". */
 export function ondeEsta(tipo: string, pagina: number | null, clausula: string | null): string | null {
-  if (familiaDoTipo(tipo) === 'convencao' && clausula) return `Cláusula ${clausula}`;
+  if (familiaDoTipo(tipo) === 'convencao' && clausula) return `Cláusula ${clausula}${pagina ? `, página ${pagina}` : ''}`;
   return pagina ? `Página ${pagina}` : clausula ? `Cláusula ${clausula}` : null;
 }
 

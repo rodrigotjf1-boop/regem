@@ -150,6 +150,14 @@ await parte('2) a lista dos campos', () => {
   assert.ok(!F.partesParaPreencher(F.campoDaChave(seguro, 'cob_incendio').campo).some((p) => p.chave === 'qual'), 'qual cobertura já está dito na linha');
   assert.deepEqual(F.chavesQueDecidem(auto.catalogo), auto.catalogo.filter((c) => c.decide).map((c) => c.chave));
 
+  // O que a convenção diz da Escala vem à parte na gaveta: a lista inteira do catálogo, e só ela, em qualquer papel.
+  for (const [tipo, catalogo] of Object.entries(FAMILIAS)) {
+    const faltam = F.camposQueFaltam([], catalogo);
+    const daEscala = faltam.filter((f) => f.grupo === 'O que muda na Escala');
+    assert.equal(daEscala.length > 0, tipo === 'convencao', tipo);
+    for (const f of faltam) assert.equal(F.ehDaEscala(f.chave), daEscala.includes(f), `${tipo}: ${f.chave}`);
+  }
+
   // De que campo é a recusa: a mensagem começa pelo nome dele, e o nome mais comprido vence.
   const recusa = R['recusa · conta'];
   assert.equal(F.campoDaRecusa(recusa.message, itens), itens.find((i) => recusa.message.startsWith(`${i.rotulo}:`)).chave);

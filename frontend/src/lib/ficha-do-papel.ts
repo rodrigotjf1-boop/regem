@@ -36,6 +36,9 @@ export function campoDaChave(catalogo: readonly CampoDoCatalogo[], chave: string
   return null;
 }
 
+/** O que a convenção coletiva diz da escala de trabalho ("esc_domingo"): na gaveta do papel vem à parte, só para ler. */
+export const ehDaEscala = (chave: string): boolean => chave.startsWith('esc_');
+
 /** As caixas que a pessoa preenche. Nos campos que se repetem, qual item é já está na chave. */
 export const partesParaPreencher = (campo: CampoDoCatalogo): ParteDoCampo[] => campo.partes.filter((p) => p.chave !== campo.lista?.parte);
 

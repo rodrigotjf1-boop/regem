@@ -260,6 +260,8 @@ export const PRAGAS: PapelDeTeste = {
 const NORMAS: string[][] = Array.from({ length: 62 }, (_, i) => [`Convenção coletiva · página ${i + 1} de 62`, 'Texto comum da convenção, sem valor.']);
 NORMAS[0].push('Cláusula 1ª. Vigência de 01/03/2026 a 29/02/2028; data-base em 1º de março.');
 NORMAS[1].push('Cláusula 3ª. Garçom: R$ 1.907,62; no piso especial, R$ 1.733,45.');
+NORMAS[18].push('Cláusula 17ª. A folga cai num domingo pelo menos uma vez a cada três semanas.');
+NORMAS[21].push('Cláusula 20ª. O intervalo pode ser de 30 minutos, com acordo escrito.');
 NORMAS[30].push('Cláusula 28ª. Valem os atestados do SUS, de conveniados dele e do sindicato.');
 NORMAS[44].push('Cláusula 42ª. Descumprir custa R$ 450,00 por trabalhador.');
 export const CONVENCAO: PapelDeTeste = {
@@ -269,6 +271,10 @@ export const CONVENCAO: PapelDeTeste = {
   ficha: {
     vig: lido(1, 'Vigência de 01/03/2026 a 29/02/2028; data-base em 1º de março.', { inicio: '2026-03-01', fim: '2028-02-29', dataBaseDia: '1', dataBaseMes: '3' }, '1ª'),
     pisos: [{ funcao: 'garcom', valor: '1907,62', especial: '1733,45', pagina: '2', clausula: '3ª', trecho: 'Garçom: R$ 1.907,62; no piso especial, R$ 1.733,45.' }],
+    escala: [
+      { assunto: 'domingo', resumo: 'a folga cai num domingo pelo menos uma vez a cada três semanas', pagina: '19', clausula: '17ª', trecho: 'A folga cai num domingo pelo menos uma vez a cada três semanas.' },
+      { assunto: 'intervalo', resumo: 'o intervalo pode ser de 30 minutos, com acordo escrito', pagina: '22', clausula: '20ª', trecho: 'O intervalo pode ser de 30 minutos, com acordo escrito.' },
+    ],
     atest: lido(31, 'os atestados do SUS, de conveniados dele e do sindicato', { quais: 'do SUS, de conveniados dele e do sindicato' }, '28ª'),
     gorj: naoTem(['resumo']),
     multa: lido(45, 'Descumprir custa R$ 450,00 por trabalhador.', { valor: '450,00', por: 'trabalhador' }, '42ª'),

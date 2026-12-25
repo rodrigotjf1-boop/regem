@@ -13,6 +13,7 @@ import {
   lerCampoDaPessoa,
   numeroDoPapel,
   numeroNoTrecho,
+  ondeEsta,
   type ArquivoLido,
   type CampoLido,
   type FichaConferida,
@@ -172,16 +173,32 @@ describe('os papéis do protótipo: cada campo com o texto e o lugar', () => {
       'Página 1 · Licenças da empresa: Sanitária até 30/09/2027. Ambiental, sem a validade',
     ]);
   });
-  it('convenção coletiva, 62 páginas: cita a cláusula', () => {
+  it('convenção coletiva, 62 páginas: cada item com a cláusula e a página, e o que ela diz da Escala', () => {
     const f = ler(CONVENCAO);
     expect(f.perguntas).toEqual([]);
     expect(naTela(f.campos)).toEqual([
-      'Cláusula 1ª · Vigência e data-base: 01/03/2026 a 29/02/2028; data-base em 1º de março [2x]',
-      'Cláusula 3ª · Piso do garçom: R$ 1.907,62; ou R$ 1.733,45, para quem pode usar o piso especial',
-      'Cláusula 28ª · Atestado que vale: Do SUS, de conveniados dele e do sindicato',
-      'Cláusula 42ª · Multa por descumprir: R$ 450,00 por trabalhador',
+      'Cláusula 1ª, página 1 · Vigência e data-base: 01/03/2026 a 29/02/2028; data-base em 1º de março [2x]',
+      'Cláusula 3ª, página 2 · Piso do garçom: R$ 1.907,62; ou R$ 1.733,45, para quem pode usar o piso especial',
+      'Cláusula 17ª, página 19 · Folga no domingo: A folga cai num domingo pelo menos uma vez a cada três semanas',
+      'Cláusula 20ª, página 22 · Intervalo: O intervalo pode ser de 30 minutos, com acordo escrito',
+      'Cláusula 28ª, página 31 · Atestado que vale: Do SUS, de conveniados dele e do sindicato',
+      'Cláusula 42ª, página 45 · Multa por descumprir: R$ 450,00 por trabalhador',
     ]);
-    expect(f.campos.map((c) => c.pagina)).toEqual([1, 2, 31, 45]);
+    // Só para ler: nenhuma data nem conta sai do que ela diz da Escala.
+    expect(f.campos.filter((c) => c.chave.startsWith('esc_')).map((c) => [c.chave, c.partes])).toEqual([
+      ['esc_domingo', { assunto: 'domingo', resumo: 'a folga cai num domingo pelo menos uma vez a cada três semanas' }],
+      ['esc_intervalo', { assunto: 'intervalo', resumo: 'o intervalo pode ser de 30 minutos, com acordo escrito' }],
+    ]);
+    // Sem a página ou sem a cláusula, o lugar é o que se sabe.
+    expect([ondeEsta('convencao', 9, null), ondeEsta('convencao', null, '7ª'), ondeEsta('aluguel', 9, '14')]).toEqual(['Página 9', 'Cláusula 7ª', 'Página 9']);
+  });
+  it('cada lista do catálogo tem o nome do conjunto e os itens que se pode acrescentar', () => {
+    const listas = (tipo: string) => catalogoDoTipo(tipo).filter((c) => c.lista).map((c) => [c.rotulo, c.lista!.prefixo, c.partes[0].opcoes!.map((o) => o.nome)]);
+    expect(listas('convencao')).toEqual([
+      ['Pisos', 'piso', expect.arrayContaining(['Piso do garçom'])],
+      ['O que muda na Escala', 'esc', ['Jornada 12x36', 'Folga da semana', 'Folga no domingo', 'Trabalho no feriado', 'Intervalo', 'Banco de horas']],
+    ]);
+    expect(listas('seguro')).toEqual([['Coberturas', 'cob', expect.arrayContaining(['Incêndio'])]]);
   });
 });
 
