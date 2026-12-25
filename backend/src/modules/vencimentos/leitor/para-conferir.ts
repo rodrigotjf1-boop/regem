@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { diaDaSemana } from '../../perfil-cliente/calendario-regra';
 import { diasEntre, somarMeses } from '../../vencimento-regras/vencimento-regras';
 import { somarDias } from '../../../common/data';
@@ -18,12 +19,12 @@ export interface ParaConferir {
   texto: string;
   /** "Para o advogado ver". */
   advogado: boolean;
+  /** A assinatura do motivo: o "Já conferi" vale para ela, e a linha só volta com um motivo diferente. */
+  marca: string;
 }
 
 /** O que o cadastro da loja diz sobre o mesmo assunto. O que não veio (ou a pessoa não pode ver) não vira linha. */
 export interface OQueALojaTem {
-  /** O que a tabela das cidades diz do prazo do auto. */
-  regraDaCidade?: string | null;
   /** O valor da conta de todo mês do aluguel. */
   contaDoAluguel?: number | null;
   /** Quanto vale o estoque de hoje. */
@@ -117,18 +118,53 @@ export const CAMPO_DA_LINHA: Readonly<Record<string, string>> = {
   comprovante: 'itens',
 };
 
+/** O que é cláusula para o advogado ver. */
+export const CAMPOS_DO_ADVOGADO: readonly string[] = [CAMPO_DA_LINHA.garantias, CAMPO_DA_LINHA.renovacao];
+
+/**
+ * De que campos sai o MOTIVO de cada linha. É pelo que eles dizem, e não pelo texto, que a linha já conferida não volta: o texto
+ * muda com o dia e com o cadastro (o estoque de hoje, a conta de todo mês), e a pessoa seria perguntada de novo todo dia.
+ */
+const CAMPOS_DO_MOTIVO: Readonly<Record<string, readonly string[]>> = {
+  prazo_sem_uteis: ['prazo'],
+  desconto: ['multa', 'desc'],
+  garantias: ['garant'],
+  renovacao: ['renova'],
+  tres_anos: ['prazo'],
+  prazo: ['prazo'],
+  cinco_anos: ['prazo'],
+  valor: ['valor'],
+  cotacao: ['vig'],
+  estoque: ['cob_incendio'],
+  mudou: ['vig'],
+  consumo: ['mes', 'dias', 'uso'],
+};
+
+/** O banco devolve as partes em outra ordem, e o vazio pode não vir: a assinatura não muda com isso. */
+const emOrdem = (v: unknown): unknown =>
+  Array.isArray(v)
+    ? v.map(emOrdem)
+    : v && typeof v === 'object'
+      ? Object.entries(v)
+          .filter(([, x]) => x !== null && x !== undefined)
+          .sort(([a], [b]) => (a < b ? -1 : 1))
+          .map(([k, x]) => [k, emOrdem(x)])
+      : v;
+export const marcaDe = (chave: string, motivo: unknown): string => createHash('sha256').update(JSON.stringify([chave, emOrdem(motivo)])).digest('hex').slice(0, 16);
+
 /** As linhas de "Para conferir", na ordem em que a tela mostra. */
 export function paraConferir(e: PapelParaConferir): ParaConferir[] {
   const saida: ParaConferir[] = [];
-  const por = (chave: string, titulo: string, texto: string, advogado = false): void => void saida.push({ chave, titulo, texto, advogado });
   const campo = (chave: string): CampoLido | undefined => e.campos.find((c) => c.chave === chave);
   const p = (chave: string): Partes => campo(chave)?.partes ?? {};
+  const por = (chave: string, titulo: string, texto: string, advogado = false, motivo?: unknown): void =>
+    void saida.push({ chave, titulo, texto, advogado, marca: marcaDe(chave, motivo ?? (CAMPOS_DO_MOTIVO[chave] ?? []).map(p)) });
   const data = (chave: string): string | undefined => e.datas.find((d) => d.chave === chave)?.dia;
   const naPagina = (chave: string): string => (campo(chave)?.pagina ? `Página ${campo(chave)!.pagina}. ` : '');
   const loja = e.loja ?? {};
 
   if (loja.mandaFazer) por('ordem', FRASES_DO_LEITOR.ordemNoPapel, FRASES_DO_LEITOR.ordemTratada);
-  if (loja.soEstasPaginas?.length) por('paginas', `Li só ${loja.soEstasPaginas.length === 1 ? 'a página' : 'as páginas'} ${paginasFaladas(loja.soEstasPaginas)}`, 'O que está nas outras não entrou na ficha.');
+  if (loja.soEstasPaginas?.length) por('paginas', `Li só ${loja.soEstasPaginas.length === 1 ? 'a página' : 'as páginas'} ${paginasFaladas(loja.soEstasPaginas)}`, 'O que está nas outras não entrou na ficha.', false, [...loja.soEstasPaginas]);
 
   switch (familiaDoTipo(e.tipo)) {
     case 'auto_infracao': {
@@ -138,10 +174,6 @@ export function paraConferir(e: PapelParaConferir): ParaConferir[] {
       if (typeof valor === 'number' && typeof porcento === 'number') {
         const fica = Math.round(valor * (100 - porcento)) / 100;
         por('desconto', `Com o desconto, a multa fica em ${reais(fica)}`, desiste === true ? 'Mas a loja desiste de se defender.' : 'O papel não diz se pagar com ele é desistir da defesa.');
-      }
-      if (e.campos.some((c) => c.chave === 'prazo')) {
-        if (loja.regraDaCidade) por('cidade', `A tabela das cidades diz: ${loja.regraDaCidade}`, 'Vale o que está escrito no papel.');
-        else por('cidade', 'A tabela das cidades ainda não tem este prazo', 'Vale o que está escrito no papel.');
       }
       break;
     }
@@ -202,7 +234,7 @@ export function paraConferir(e: PapelParaConferir): ParaConferir[] {
       // O que não deu para ler pode estar no papel: aí o que se diz é o que foi achado.
       const naoLidas = faltam.length < c.faltam.length;
       const titulo = naoLidas ? `Achei ${c.tem} das ${c.total} informações da regra no papel` : `${c.tem} das ${c.total} informações da regra estão no papel`;
-      if (faltam.length) por('comprovante', titulo, `${faltam.length > 1 ? 'Faltam' : 'Falta'} ${juntar(faltam)}. Peça a via completa antes da próxima fiscalização.`);
+      if (faltam.length) por('comprovante', titulo, `${faltam.length > 1 ? 'Faltam' : 'Falta'} ${juntar(faltam)}. Peça a via completa antes da próxima fiscalização.`, false, faltam);
       break;
     }
 

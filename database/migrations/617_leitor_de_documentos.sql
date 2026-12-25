@@ -7,7 +7,7 @@
 --   por papel. `versao` é a do formato em que ela foi escrita; `perguntas` é o que ficou sem ler; `pede_por` põe o papel em
 --   "Para conferir" (as linhas saem de regra fixa a cada abertura, com o dia e o cadastro de agora). O papel sem linha aqui está
 --   "Ainda sem ler". O aditivo (`aditivo_de`) fica dentro do contrato que ele completa: cada papel guarda só o que está escrito
---   nele, e o que vale se junta na leitura.
+--   nele, e o que vale se junta na leitura. `conferidas` é o "Já conferi" de cada linha, com quem e quando.
 -- `vencimento_data`: as datas de cada papel, com a conta de onde cada uma saiu. A que decide (`decide`) é a mesma de
 --   `vencimento_papel.vence_em` e `folga_dias`: quem só lê aquela tabela continua certo. Papel sem linha aqui tem a data única
 --   de sempre.
@@ -16,11 +16,31 @@
 -- `vencimento_consumo`: luz, água e gás, um por loja, tipo e mês (LD-8). A comparação é por dia de leitura.
 -- `vencimento_leitura_ajuste`: os ajustes da leitura, um por empresa, só do presidente. Sem linha valem os de fábrica.
 -- `ponto_afastamento`: quem, o primeiro dia e quantos dias (LD-9) — nunca o motivo, a doença nem a foto do papel.
+-- Em `vencimento_papel` (mig 602, também só nuvem), o encerramento do auto de infração: a defesa entregue ou a multa paga, o dia e
+--   o número do protocolo. Vale também para o auto que ninguém leu.
 --
 -- Idempotente; nada que apague objeto (LIC-171): os gatilhos por `create or replace trigger`. RLS ligada, com a regra por
 -- empresa posta pelo bloco do fim (mig 615).
 
 set local lock_timeout = '5s';
+
+-- Primeiro, a tabela que já existe: a trava mais forte desta migration é a dela.
+alter table vencimento_papel
+  add column if not exists encerrado_como text,
+  add column if not exists encerrado_dia date,
+  -- Nulo: "não tenho o número".
+  add column if not exists encerrado_protocolo text,
+  add column if not exists encerrado_em timestamptz,
+  add column if not exists encerrado_por uuid,
+  add column if not exists encerrado_por_nome text;
+
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'ck_vencimento_papel_encerrado' and conrelid = to_regclass('vencimento_papel')) then
+    alter table vencimento_papel add constraint ck_vencimento_papel_encerrado check (
+      case when encerrado_em is null then num_nonnulls(encerrado_como, encerrado_dia, encerrado_protocolo, encerrado_por, encerrado_por_nome) = 0
+           else tipo = 'auto_infracao' and encerrado_dia is not null and encerrado_como is not null and encerrado_como in ('defesa', 'multa') end);
+  end if;
+end $$;
 
 create table if not exists vencimento_ficha (
   papel_id uuid primary key references vencimento_papel(id) on delete cascade,
@@ -34,6 +54,8 @@ create table if not exists vencimento_ficha (
   -- sem resposta; 'data' quando falta a data que decide; 'suspeito'. No contrato com aditivo, o que um aditivo mais novo trouxe
   -- deixa de pedir.
   pede_por text[] not null default '{}'::text[],
+  -- "Já conferi": { chave, marca, por, porNome, em }. A marca é a assinatura do motivo — outro motivo traz a linha de volta.
+  conferidas jsonb not null default '[]'::jsonb,
   -- "Guardar como suspeito": o papel que diz ser de órgão público e pede Pix para uma pessoa. Sem data e sem conta.
   suspeito boolean not null default false,
   -- O papel traz uma frase que manda fazer alguma coisa: a gaveta avisa que ela foi tratada como texto.
@@ -53,7 +75,8 @@ create table if not exists vencimento_ficha (
   constraint ck_vencimento_ficha_versao check (versao >= 1),
   constraint ck_vencimento_ficha_origem check (origem in ('ia', 'pessoa')),
   constraint ck_vencimento_ficha_paginas check (paginas is null or paginas between 1 and 5000),
-  constraint ck_vencimento_ficha_listas check (jsonb_typeof(campos) = 'array' and jsonb_typeof(perguntas) = 'array')
+  constraint ck_vencimento_ficha_listas
+    check (jsonb_typeof(campos) = 'array' and jsonb_typeof(perguntas) = 'array' and jsonb_typeof(conferidas) = 'array')
 );
 
 alter table vencimento_ficha enable row level security;
@@ -197,7 +220,8 @@ create unique index if not exists uq_ponto_afastamento_dia on ponto_afastamento 
 
 -- A ficha segue o papel, venha a mudança de onde vier (a gaveta de hoje, a conversa do Mister, a retenção):
 --   • o papel apagado, ou com outro arquivo no lugar, perde o que foi lido do arquivo anterior;
---   • a data mudada à mão muda também a data que decide, para a lista e os avisos não olharem a antiga;
+--   • a data mudada à mão muda também a data que decide, para a lista e os avisos não olharem a antiga; a que faltava deixa de
+--     faltar, e a que saiu volta a faltar (menos no aditivo, em que valem as do contrato);
 --   • o contrato renovado leva os aditivos dele para o histórico, no mesmo instante.
 create or replace function vencimento_papel_leva_a_ficha() returns trigger
 language plpgsql as $$
@@ -214,7 +238,20 @@ begin
     delete from vencimento_consumo where papel_id = new.id;
   elsif new.vence_em is null and old.vence_em is not null then
     delete from vencimento_data where papel_id = new.id and decide;
+    update vencimento_ficha set pede_por = array_append(pede_por, 'data')
+     where papel_id = new.id and aditivo_de is null and not suspeito and not ('data' = any (pede_por));
   elsif new.vence_em is not null then
+    if old.vence_em is null then
+      insert into vencimento_data (tenant_id, papel_id, chave, nome, dia, conta, folga_dias, decide)
+      select f.tenant_id, f.papel_id, 'vencimento', 'Vencimento', new.vence_em, 'Data escolhida por uma pessoa', new.folga_dias, true
+        from vencimento_ficha f
+       where f.papel_id = new.id and not f.suspeito
+         and not exists (select 1 from vencimento_data d where d.papel_id = new.id and (d.decide or d.chave = 'vencimento'));
+      update vencimento_ficha f
+         set pede_por = array_remove(f.pede_por, 'data'),
+             conferidas = (select coalesce(jsonb_agg(c), '[]'::jsonb) from jsonb_array_elements(f.conferidas) c where c->>'chave' <> 'data')
+       where f.papel_id = new.id and ('data' = any (f.pede_por) or f.conferidas @> '[{"chave": "data"}]'::jsonb);
+    end if;
     update vencimento_data d
        set dia = new.vence_em, folga_dias = new.folga_dias,
            conta = case when d.dia is distinct from new.vence_em then 'Data escolhida por uma pessoa' else d.conta end
@@ -244,6 +281,12 @@ select t.nome as objeto,
        exists (select 1 from pg_class c where c.oid = to_regclass(t.nome) and c.relrowsecurity) as ok
   from (values ('vencimento_ficha'), ('vencimento_data'), ('vencimento_mandado'), ('vencimento_consumo'),
                ('vencimento_leitura_ajuste'), ('ponto_afastamento')) as t (nome)
+union all
+select 'o encerramento do auto em vencimento_papel',
+       (select count(*) = 6 from information_schema.columns c
+         where c.table_schema = current_schema() and c.table_name = 'vencimento_papel'
+           and c.column_name in ('encerrado_como', 'encerrado_dia', 'encerrado_protocolo', 'encerrado_em', 'encerrado_por', 'encerrado_por_nome'))
+       and exists (select 1 from pg_constraint c where c.conname = 'ck_vencimento_papel_encerrado' and c.conrelid = to_regclass('vencimento_papel'))
 union all
 select 'gatilho que leva a ficha',
        exists (select 1 from pg_trigger g where g.tgname = 'trg_vencimento_papel_leva_a_ficha' and g.tgrelid = to_regclass('vencimento_papel'))
