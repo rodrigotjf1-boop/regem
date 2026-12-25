@@ -54,6 +54,7 @@ import { pagamentoNaPorta, pagoAntes, pedidaVencida, quitadoNaPorta, TAMANHO_DA_
 import { centavosDevidosNaPorta } from '../delivery/valor-na-porta';
 import { ESPERA_DA_DECISAO_EXECUTADA_MIN, sqlServidorExecutouAPedida } from '../pedido-alterado/servidor-executou';
 import { aceiteJaAvisado, enviadoHaPouco, gravarEnvio } from '../delivery/pedido-envio';
+import { pedidoNaLojaDesde } from '../delivery/pedido-na-loja';
 import { textoDaObservacao } from '../../common/observacao-do-pedido';
 import { ratearCentavos } from '../../common/rateio';
 import { textoDaRecusa } from '../../common/pausa-do-canal';
@@ -744,7 +745,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ...(feito
         ? {
             pedidoFeito: {
-              ...visaoDoPedidoFeito(feito.p, situacaoParaOCliente(feito.p.aceitoNaLoja ? 'confirmado' : feito.p.status), lerMudanca(c?.mudanca)),
+              // O "novo" de que o cliente já recebeu "pedido aceito" é "em produção" aqui também (a mesma regra do "cadê meu pedido?").
+              ...visaoDoPedidoFeito(feito.p, situacaoParaOCliente(feito.p.aceiteAvisado ? 'confirmado' : feito.p.status), lerMudanca(c?.mudanca)),
               // "Cadê meu pedido?" com a previsão real (26/11): as horas, quem entrega, a vez do cliente e o link de acompanhar.
               ...(await this.acompanharDoFeito(ctx.cfg.tenantId, feito.ped).then((a) => (a ? { acompanhar: a } : {}))),
             },
@@ -1543,7 +1545,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       .limit(2);
     const ped: any = pedidos[0];
     if (!ped) return null;
-    const [itens, alteracoes, desligado, comNota, quemAplica, cobraNoPix, pixDoAdicionalAberto, quemTrocaOTipo, mudaForma, aceiteAvisado] = await Promise.all([
+    const [itens, alteracoes, desligado, comNota, quemAplica, cobraNoPix, pixDoAdicionalAberto, quemTrocaOTipo, mudaForma, aceiteAvisado, naLojaDesde] = await Promise.all([
       ped.comandaId ? this.itensDoPedidoFeito(tenantId, ped.comandaId, ped.itens) : Promise.resolve([] as ItemDoPedidoFeito[]),
       this.db
         .select({ situacao: pedidoAlteracao.situacao, createdAt: pedidoAlteracao.createdAt, mudanca: pedidoAlteracao.mudanca })
@@ -1562,6 +1564,13 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       this.mudaFormaLigada(tenantId),
       // ERR-1909: o "novo" que o servidor da loja já aceitou (o aviso do aceite passou por aqui; a situação sobe no ciclo do sync).
       ped.status === 'novo' ? aceiteJaAvisado(this.db, tenantId, ped.id) : Promise.resolve(false),
+      // ERR-1921: o "novo" que já está no servidor da loja. Só muda o que se responde: sem conseguir ler, vale o de antes.
+      ped.status === 'novo'
+        ? pedidoNaLojaDesde(this.db, tenantId, ped.id).catch((e: any) => {
+            this.logger.warn(`pedido ${ped.id}: não li se ele está no servidor da loja (${e?.message ?? e})`);
+            return null;
+          })
+        : Promise.resolve(null),
     ]);
     // Mig 557: a base da devolução parcial do Pix — só no pedido pago no Pix online (o resto nem lê). A leitura que falha deixa
     // a base vazia: tirar e trocar no pedido pago seguem com a equipe, como antes.
@@ -1599,8 +1608,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       // P1b-2 (FP-3): o Pix ainda não pago (o pedido espera o Pix para ir à loja) — a MESMA condição de `trocarPixPelaEntrega`.
       pixAguardando: ped.status === 'novo' && ped.statusPagamento === 'aguardando' && !ped.pago && (!ped.sinalStatus || ped.sinalStatus === 'nao'),
       pixCancelavel: !ped.gatewayPaymentId || ped.gatewayProvider === 'mercadopago',
-      // Só com o servidor da loja ligado: sem ele, quem aceita é a nuvem e a situação daqui já é a verdadeira.
+      // Só com o servidor da loja ligado: sem ele, ou a nuvem aceita (e a situação daqui já é a verdadeira) ou o pedido está lá, sem
+      // sinal (`lojaSemSinal`).
       aceitoNaLoja: ped.status === 'novo' && aceiteAvisado && quemAplica !== 'nuvem',
+      aceiteAvisado,
+      lojaSemSinal: ped.status === 'novo' && naLojaDesde !== null && quemAplica === 'nuvem',
       outroEmAndamento: pedidos.length > 1,
       lojaSemVersao: quemAplica === 'servidor_antigo',
       lojaSemVersaoDoTipo: quemTrocaOTipo === 'servidor_antigo',

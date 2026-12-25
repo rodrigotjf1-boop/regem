@@ -1671,8 +1671,9 @@ export const api = {
   // Frente 4 — relatório por período, da loja em uso; `todas` = o total das lojas (só o presidente; REL-R1-05).
   relatorioEntregas: (inicio: string, fim: string, todas?: boolean) =>
     req(`/entregador/relatorio?inicio=${encodeURIComponent(inicio)}&fim=${encodeURIComponent(fim)}`, daRede(todas)),
-  aceitarDelivery: (id: string) =>
-    req(`/delivery/pedidos/${id}/aceitar`, { method: 'POST', body: '{}' }),
+  // `mesmoNaLoja` (ERR-1921): o pedido já está com o servidor da loja (409 `PEDIDO_NA_LOJA`) e a pessoa, avisada, aceita por aqui.
+  aceitarDelivery: (id: string, o?: { mesmoNaLoja?: boolean }) =>
+    req(`/delivery/pedidos/${id}/aceitar`, { method: 'POST', body: JSON.stringify(o?.mesmoNaLoja ? { mesmoNaLoja: true } : {}) }),
   avancarDelivery: (id: string, body?: Record<string, unknown>) =>
     req(`/delivery/pedidos/${id}/avancar`, {
       method: 'POST',

@@ -508,37 +508,63 @@ export function previaDoRecorte(w: number, h: number, r: Recorte): { backgroundS
 }
 
 /**
- * A foto que vai ao iFood (R3 F6c): a do Regem COMO ESTÁ quando já serve (JPG ou PNG, quadrada, 300 px ou mais, até
- * 8 MB, com endereço público) — `{}`, o servidor baixa a original; senão, a CÓPIA enquadrada, JPG, feita aqui no navegador
- * (que já desenha a foto na orientação certa e abre WEBP) — `{ imagem }`: o quadrado do centro ou, R3 G2, o recorte
- * escolhido à mão (`escolhido`). A foto do Regem não muda.
+ * As fotos que a tela LÊ direto (os bytes): as do armazenamento do Regem. É o mesmo endereço que a política da tela libera
+ * para leitura (`FOTOS_DO_REGEM`, no `next.config.mjs`); o `check:cabecalhos` confere as duas. A de outro endereço — a do
+ * catálogo importado de outro sistema — a política só deixa MOSTRAR, e é pela própria imagem que ela é lida.
  */
-export async function prepararFotoParaOIfood(url: string, escolhido?: Recorte | null): Promise<{ imagem?: string } | { erro: string }> {
+export const LEITURA_DIRETA_DE_FOTO = /^https:\/\/[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\/public\//i;
+
+/** A foto aberta para desenhar. `tipo` e `tamanho` vêm dos bytes: vazios na que foi lida pela própria imagem. */
+type FotoAberta = { desenho: ImageBitmap | HTMLImageElement; w: number; h: number; tipo: string; tamanho: number; fechar: () => void };
+
+async function abrirFoto(url: string): Promise<FotoAberta | { erro: string }> {
+  const naoLeu = { erro: 'Não deu para ler a foto do Regem agora. Tente de novo em instantes.' };
+  if (!LEITURA_DIRETA_DE_FOTO.test(url)) {
+    const img = new Image();
+    img.crossOrigin = 'anonymous'; // sem a permissão do endereço de origem, o navegador não deixa copiar a foto
+    const abriu = await new Promise<boolean>((ok) => {
+      img.onload = () => ok(true);
+      img.onerror = () => ok(false);
+      img.src = url;
+    });
+    if (!abriu || !img.naturalWidth) return naoLeu;
+    return { desenho: img, w: img.naturalWidth, h: img.naturalHeight, tipo: '', tamanho: 0, fechar: () => {} };
+  }
   let blob: Blob;
   try {
     const r = await fetch(url, { mode: 'cors' });
     if (!r.ok) throw new Error(String(r.status));
     blob = await r.blob();
   } catch {
-    return { erro: 'Não deu para ler a foto do Regem agora. Tente de novo em instantes.' };
+    return naoLeu;
   }
-  let bmp: ImageBitmap;
   try {
-    bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+    const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+    return { desenho: bmp, w: bmp.width, h: bmp.height, tipo: blob.type, tamanho: blob.size, fechar: () => bmp.close() };
   } catch {
     return { erro: 'O navegador não abriu a foto do Regem: troque-a por uma JPG ou PNG.' };
   }
-  const { width: w, height: h } = bmp;
-  const serveComoEsta =
-    !escolhido && /^https:\/\//i.test(url) && ['image/jpeg', 'image/png'].includes(blob.type) && medidaParaOIfood(w, h) && blob.size <= LIMITE_FOTO_IFOOD;
+}
+
+/**
+ * A foto que vai ao iFood (R3 F6c): a do Regem COMO ESTÁ quando já serve (do armazenamento do Regem, JPG ou PNG, quadrada,
+ * 300 px ou mais, até 8 MB) — `{}`, o servidor baixa a original; senão, a CÓPIA enquadrada, JPG, feita aqui no navegador
+ * (que já desenha a foto na orientação certa e abre WEBP) — `{ imagem }`: o quadrado do centro ou, R3 G2, o recorte
+ * escolhido à mão (`escolhido`). A foto do Regem não muda.
+ */
+export async function prepararFotoParaOIfood(url: string, escolhido?: Recorte | null): Promise<{ imagem?: string } | { erro: string }> {
+  const foto = await abrirFoto(url);
+  if ('erro' in foto) return foto;
+  const { w, h } = foto;
+  const serveComoEsta = !escolhido && ['image/jpeg', 'image/png'].includes(foto.tipo) && medidaParaOIfood(w, h) && foto.tamanho <= LIMITE_FOTO_IFOOD;
   if (serveComoEsta) {
-    bmp.close();
+    foto.fechar();
     return {};
   }
   const mao = escolhido ? limitarRecorte(w, h, escolhido) : null;
   const r = mao ? { ...mao, saida: Math.min(mao.lado, LADO_DA_COPIA_IFOOD) } : recorteCentral(w, h);
   if (!r) {
-    bmp.close();
+    foto.fechar();
     return { erro: `A foto tem ${w} × ${h} px e o iFood pede 300 px de lado ou mais: use uma maior.` };
   }
   const canvas = document.createElement('canvas');
@@ -546,14 +572,14 @@ export async function prepararFotoParaOIfood(url: string, escolhido?: Recorte | 
   canvas.height = r.saida;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    bmp.close();
+    foto.fechar();
     return { erro: 'O navegador não conseguiu enquadrar a foto.' };
   }
   // Fundo branco: o PNG com transparência vira JPG sem fundo preto.
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, r.saida, r.saida);
-  ctx.drawImage(bmp, r.sx, r.sy, r.lado, r.lado, 0, 0, r.saida, r.saida);
-  bmp.close();
+  ctx.drawImage(foto.desenho, r.sx, r.sy, r.lado, r.lado, 0, 0, r.saida, r.saida);
+  foto.fechar();
   const jpg: Blob | null = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.88));
   if (!jpg) return { erro: 'O navegador não conseguiu enquadrar a foto.' };
   const imagem: string = await new Promise((ok, falha) => {

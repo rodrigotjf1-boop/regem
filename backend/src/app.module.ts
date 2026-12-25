@@ -73,6 +73,7 @@ import { VagasModule } from './modules/vagas/vagas.module';
 import { VagaCltModule } from './modules/vaga-clt/vaga-clt.module';
 import { ContratacaoModule } from './modules/contratacao/contratacao.module';
 import { VencimentosModule } from './modules/vencimentos/vencimentos.module';
+import { CardapioPapelModule } from './modules/cardapio-papel/cardapio-papel.module';
 import { NotasCompraModule } from './modules/notas-compra/notas-compra.module';
 import { AdmissaoModule } from './modules/admissao/admissao.module';
 import { ContratoModule } from './modules/contrato/contrato.module';
@@ -160,6 +161,8 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       ContratacaoModule,
       // Vencimentos e cofre de documentos (fase V1, mig 602): os papéis da loja com o último dia seguro — tabelas só da nuvem.
       VencimentosModule,
+      // O cardápio de papel (mig 616): a folha da mesa, a lista da porta e o texto da gráfica de braile — tabela só da nuvem.
+      CardapioPapelModule,
       // As notas de compra pela SEFAZ (fase N1, mig 612): a busca no Ambiente Nacional e as respostas — tabelas só da nuvem;
       // a rotina nasce desligada (`NOTAS_SEFAZ=1`).
       NotasCompraModule,

@@ -52,6 +52,14 @@ const AVISO: Record<string, string> = {
   sem_contato_resposta: 'resposta recebida, entregador e loja avisados',
 };
 
+// As marcas do SERVIDOR DA LOJA (ERR-1921): não são um envio a alguém — dizem com quem o pedido está, e que a nuvem avisou o canal
+// ou o cliente no lugar da loja que ficou sem sinal. O motivo gravado explica, embaixo.
+const SERVIDOR_DA_LOJA = 'servidor_da_loja';
+const DA_LOJA: Record<string, string> = {
+  na_loja: 'Pedido no servidor da loja',
+  avisado_pela_loja: 'Aviso em nome da loja',
+};
+
 export const ehCliente = (destino: string) => destino in CLIENTE;
 export const nomeDestino = (destino: string) => CANAL[destino] ?? CLIENTE[destino] ?? destino;
 export const nomeAcao = (destino: string, acao: string) =>
@@ -59,6 +67,7 @@ export const nomeAcao = (destino: string, acao: string) =>
 
 /** "Enviado ao iFood: pedido aceito" · "Falhou ao enviar ao iFood: pedido pronto" · "Não enviado ao…". */
 export function fraseEnvio(e: Pick<EnvioDoPedido, 'destino' | 'acao' | 'resultado'>): string {
+  if (e.destino === SERVIDOR_DA_LOJA) return DA_LOJA[e.acao] ?? 'Servidor da loja';
   const para = `${ehCliente(e.destino) ? 'à' : 'ao'} ${nomeDestino(e.destino)}`.replace('à cliente', 'ao cliente');
   const oQue = nomeAcao(e.destino, e.acao);
   if (e.resultado === 'enviado') return `Enviado ${para}: ${oQue}`;

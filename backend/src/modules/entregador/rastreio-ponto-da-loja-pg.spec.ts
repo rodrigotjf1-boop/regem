@@ -125,6 +125,28 @@ descrever('o ponto da loja no rastreio do cliente (Postgres real)', () => {
     expect(((await entregador.rastreioPublico(tokens.semPonto)) as any).loja).toBeNull();
   });
 
+  // ERR-1921: o "novo" saía cru na página. Quem acabou de ler "pedido aceito" no WhatsApp (a loja aceitou e a situação ainda sobe, ou
+  // ela está sem sinal e a nuvem avisou por ela) vê "em preparo"; sem o aviso, "recebido"; com o Pix por pagar, é isso que falta.
+  it('o pedido ainda "novo" diz o que o cliente já ouviu: recebido, aguardando o pagamento ou em preparo', async () => {
+    const a = await empresa();
+    const rotulo = async (statusPagamento: string, avisado: boolean) => {
+      const token = `r${randomUUID().replace(/-/g, '')}`;
+      const [{ id }] = await q(
+        `insert into pedido_externo (tenant_id, canal, external_id, tipo, status, itens, total, rastreio_token, status_pagamento)
+         values ($1,'cardapio',$2,'entrega','novo','[]'::jsonb,30,$3,$4) returning id::text as id`,
+        [a, randomUUID(), token, statusPagamento],
+      );
+      await q(`insert into entregador_chegada (tenant_id, pedido_id, lat, lng) values ($1,$2,-22.91,-47.05)`, [a, id]);
+      if (avisado) await q(`insert into pedido_envio (tenant_id, pedido_id, destino, acao, resultado) values ($1,$2,'cliente_whatsapp','confirmado','enviado')`, [a, id]);
+      const r: any = await entregador.rastreioPublico(token);
+      expect(r.status).toBe('novo');
+      return r.statusLabel as string;
+    };
+    expect(await rotulo('na_entrega', false)).toBe('recebido');
+    expect(await rotulo('na_entrega', true)).toBe('em preparo');
+    expect(await rotulo('aguardando', false)).toBe('aguardando o pagamento');
+  });
+
   // A VEZ DO CLIENTE (pedido do dono, 07/12/2026 — `delivery/vez-do-cliente.ts`: "o link só fica ativo e mostrando o entregador
   // quando ele for na direção do cliente"): com outra entrega do entregador antes desta, a página não mostra onde ele está, a rota
   // nem a previsão — e nunca a parada; entregue a de antes, ele aparece. A loja, o endereço e o código continuam.

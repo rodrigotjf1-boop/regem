@@ -21,6 +21,8 @@ import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 import { fusoDoPedidoNoTurno, pedidoDeOutroDia } from '@/lib/pedido-de-outro-dia';
 import { numeroDoCliente, numerosDoCartao, pedidoCasaNaBusca } from '@/lib/numero-do-pedido';
+import { PedidoNaLojaDialogo } from '@/components/delivery/pedido-na-loja-dialogo';
+import { recusouPorEstarNaLoja, type PedidoNaLoja } from '@/lib/pedido-na-loja';
 
 /* "Cheguei" na retirada (mig 354): o pedido que ainda espera o cliente e já tem a chegada dele. */
 const esperandoCliente = (p: any) => !!p?.chegada && p.status !== 'concluido' && p.status !== 'cancelado';
@@ -83,6 +85,8 @@ export default function RetiradaPage() {
   const [cobrar, setCobrar] = useState<any>(null); // pedido a-pagar em cobrança
   const [cancelar, setCancelar] = useState<any>(null); // pedido em cancelamento
   const [detalhe, setDetalhe] = useState<any>(null); // pedido aberto no painel de detalhe
+  // O aceite recusado porque o servidor da loja já está com o pedido (ERR-1921): "Esperar a loja" ou "Aceitar assim mesmo".
+  const [naLoja, setNaLoja] = useState<PedidoNaLoja<any> | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [origensEmUso, setOrigensEmUso] = useState<Record<string, boolean>>({});
   const [totemAposPagamento, setTotemAposPagamento] = useState(true);
@@ -193,6 +197,11 @@ export default function RetiradaPage() {
       toast.success('Pedido aceito.');
       await reload();
     } catch (e: any) {
+      if (recusouPorEstarNaLoja(e)) {
+        setNaLoja({ pedido: p, mensagem: e?.message ?? '' });
+        void reload();
+        return;
+      }
       toast.error(e?.message || 'Falha ao aceitar.');
     } finally {
       setBusy(null);
@@ -440,6 +449,20 @@ export default function RetiradaPage() {
           onDone={async () => {
             setCancelar(null);
             await reload();
+          }}
+        />
+      )}
+      {naLoja && (
+        <PedidoNaLojaDialogo
+          key={`na-loja-${naLoja.pedido.id}`}
+          pedidoId={naLoja.pedido.id}
+          numero={`#${numeroDoCliente(naLoja.pedido)}`}
+          mensagem={naLoja.mensagem}
+          aoFechar={() => setNaLoja(null)}
+          aoAceitar={() => {
+            setNaLoja(null);
+            toast.success('Pedido aceito.');
+            void reload();
           }}
         />
       )}

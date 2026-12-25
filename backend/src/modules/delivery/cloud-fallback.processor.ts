@@ -7,17 +7,23 @@ import { pedidoExterno, edgeHeartbeat } from '../../db/schema';
 import { EsperaPorFalha } from '../../common/espera-por-falha';
 import { DeliveryService } from './delivery.service';
 import { deveMaterializar, sqlForaOTotemAPagar } from './deve-materializar';
+import { recusouPorEstarNaLoja, sqlEstaNaLoja, sqlNaLojaSemAvisoAFazer, sqlTemServidorDeLoja } from './pedido-na-loja';
 
 /**
  * P2 — Rede de segurança da NUVEM para pedidos online presos.
  *
  * Quando a loja opera em modo local, `receberPedido` NÃO materializa: adia para o
  * edge processar (ver EdgePedidosProcessor). Mas essa decisão é one-shot no momento
- * do pedido. Se o edge cair DEPOIS de deferir e ANTES de puxar/processar, o pedido
+ * do pedido. Se o edge cair DEPOIS de deferir e ANTES de RECEBER o pedido, ele
  * fica preso em `novo` sem comanda — a nuvem não re-materializa e o edge morto não
  * processa. Aqui a NUVEM resgata: pega pedidos online `novo`/sem comanda com mais de
  * TETO_MIN minutos E cujo tenant NÃO tem heartbeat recente do edge (edge caiu) e
  * chama `delivery.aceitar` na própria nuvem.
+ *
+ * O PEDIDO QUE A LOJA JÁ RECEBEU NÃO É RESGATADO (ERR-1921, `pedido-na-loja.ts`). Sem sinal, a loja continua trabalhando: o
+ * servidor dela aceita o pedido e a cozinha faz. O resgate aceitava de novo, e o mesmo pedido virava duas vendas (cinco vezes entre
+ * 24/11 e 24/12/2026). Para ele, a nuvem só manda em nome da loja, uma vez, o que o aceite de lá mandaria ao canal e ao
+ * cliente (`avisarAceitePelaLoja`); o aceite sobe quando o sinal volta.
  *
  * Guardas contra corrida com o edge:
  *  - Só age se NÃO há heartbeat do edge nos últimos HB_MIN min (edge ativo → não toca).
@@ -90,6 +96,8 @@ export class CloudFallbackProcessor {
           formaPagamento: pedidoExterno.formaPagamento,
           statusPagamento: pedidoExterno.statusPagamento,
           sinalStatus: pedidoExterno.sinalStatus,
+          // Já está no servidor da loja: não se aceita, só se avisa por ela (ERR-1921).
+          naLoja: sql<boolean>`${sqlEstaNaLoja()}`,
         })
         .from(pedidoExterno)
         .where(
@@ -105,12 +113,9 @@ export class CloudFallbackProcessor {
             sql`coalesce(${pedidoExterno.statusPagamento}, '') <> 'aguardando' and coalesce(${pedidoExterno.sinalStatus}, '') <> 'pendente'`,
             // O totem que espera pagamento também (INT-R1-09): 50 deles na frente travavam o resgate do iFood pago atrás.
             sqlForaOTotemAPagar(),
-            sql`exists (select 1 from equipamento e
-                         where e.tenant_id = ${pedidoExterno.tenantId} and e.tipo = 'servidor_local'
-                           and e.ativo = true
-                           and e.integrador is null
-                           and (e.last_push_ts is not null or e.last_push_seq is not null)
-                           and (e.unidade_id = ${pedidoExterno.unidadeId} or e.unidade_id is null))`,
+            sqlTemServidorDeLoja(),
+            // O que está na loja e já foi avisado (ou passou da hora de avisar) também espera fora da leitura (V84).
+            sql`not ${sqlNaLojaSemAvisoAFazer()}`,
             // "Vivo" = bate E sincroniza (ERR-132): o servidor em laço na primeira carga batia a
             // cada ciclo com o sync falhando, e a nuvem segurava os pedidos dele para sempre. O
             // daemon manda na saúde desde quando falha sem parar (`syncFalhandoDesde`); ausente
@@ -135,12 +140,20 @@ export class CloudFallbackProcessor {
       const aposPagamento = new Map<string, boolean>();
       for (const p of presos) {
         try {
+          if (p.naLoja) {
+            const r = await this.delivery.avisarAceitePelaLoja(p.tenantId, p.id);
+            if (r === 'falhou') throw new Error('o canal não recebeu a confirmação mandada em nome da loja (o motivo está na linha do tempo do pedido)');
+            this.resgateFalhou.deuCerto(p.id);
+            if (r === 'avisado') this.logger.warn(`pedido online ${p.id}: a loja está sem sinal e já tem o pedido — a nuvem avisou por ela (o aceite é o de lá)`);
+            continue;
+          }
           if (!aposPagamento.has(p.tenantId)) aposPagamento.set(p.tenantId, await this.delivery.totemAposPagamento(p.tenantId));
           if (!deveMaterializar(p, aposPagamento.get(p.tenantId) ?? true)) continue;
           await this.delivery.aceitar(p.tenantId, null, p.id);
           this.resgateFalhou.deuCerto(p.id);
           this.logger.warn(`pedido online ${p.id} resgatado na nuvem (edge inativo)`);
         } catch (e: any) {
+          if (recusouPorEstarNaLoja(e)) continue; // a loja o recebeu entre a leitura e o aceite: a venda é dela
           const espera = this.resgateFalhou.falhou(p.id);
           const depois = espera
             ? ` — ${this.resgateFalhou.vezes(p.id)} falhas seguidas: nova tentativa em ${Math.round(espera / 60_000)} min (o pedido segue "novo" no painel)`
@@ -185,11 +198,7 @@ export class CloudFallbackProcessor {
            ${Array.isArray(soEmpresas) && soEmpresas.length ? sql`and pe.tenant_id in (${sql.join(soEmpresas.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``}
            and coalesce(pe.cancelado_em, pe.updated_at) > now() - interval '2 days'
            and coalesce(pe.cancelado_em, pe.updated_at) < now() - interval '2 minutes'
-           and not exists (select 1 from equipamento e
-                            where e.tenant_id = pe.tenant_id and e.tipo = 'servidor_local' and e.ativo = true
-                              and e.integrador is null
-                              and (e.last_push_ts is not null or e.last_push_seq is not null)
-                              and (e.unidade_id = pe.unidade_id or e.unidade_id is null))
+           and not ${sqlTemServidorDeLoja('pe')}
            ${fora.length ? sql`and pe.id not in (${sql.join(fora.map((id) => sql`${id}::uuid`), sql`, `)})` : sql``}
          order by coalesce(pe.cancelado_em, pe.updated_at) asc
          limit 20`);
