@@ -131,7 +131,7 @@ function itemDaGaveta(l: LinhaLida, ver: boolean): ItemDoPedido {
     dura: duraPorExtenso(conta),
     conta: contaPorExtenso(conta, extras),
     saidas: saidasPorExtenso(saidas, unidade),
-    avisos: [...faltasDaConta(conta, dias).map((f) => FALTAS[f]), ...naoContados.map((p) => naoContado(p, unidade))],
+    avisos: [...faltasDaConta(conta, dias).filter((f) => ver || f !== 'sem_preco').map((f) => FALTAS[f]), ...naoContados.map((p) => naoContado(p, unidade))],
     quemMudou: l.embalagens !== l.embalagensDaConta ? l.mexidoPorNome : null,
     marca: l.marca,
     marcas: l.marcas.length > 1 ? l.marcas : [],

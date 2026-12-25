@@ -1,8 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { CalendarClock, Check, List, ListPlus, Plus, Send, Sparkles, Trash2 } from 'lucide-react';
-import { api, getCategoria, getColaboradorDaSessao, getUnidadeAtual, podePerm, podeVerFinanceiro } from '@/lib/api';
+import { CalendarClock, Check, ClipboardList, List, ListPlus, Plus, Send, Sparkles, Trash2 } from 'lucide-react';
+import { api, getCategoria, getColaboradorDaSessao, getUnidadeAtual, handleApiError, podePerm, podeVerFinanceiro } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
 import { chaveDaIntencao, donoDaIntencao, liberarIntencao, respostaDecidiu, sessaoDoNavegador } from '@/lib/intencao-pendente';
@@ -19,6 +19,12 @@ import { GerarListaDoQueFaltou, VerItensDaCompra } from './compra-itens';
 import { EscolhaProdutos, type Escolha } from './escolha-produtos';
 import { EnviarPedido, textoDoEnvio } from './pedido-enviar';
 import { PreviaDoPedido } from './pedido-previa';
+import { FaixaDosProntos, type OndePreencher } from './pedidos-prontos/faixa-dos-prontos';
+import { GavetaDoPronto } from './pedidos-prontos/gaveta-do-pronto';
+import { buscaDoPronto, comOsProntos, linhaDoPronto } from './pedidos-prontos/linhas-dos-prontos';
+import { useComprasLigadas } from '@/components/compras/use-compras-ligadas';
+import { useLeitura } from '@/components/relatorios/leitura';
+import { apiCompras } from '@/lib/api-compras-prontas';
 import {
   FiltroBusca, FiltroSelect, Filtros, ListaDados, NomeComApoio, PERIODOS, PERIODO_PADRAO, Selo, Situacoes, TituloLista, Vazio,
   brl, consultaDoPeriodo, dataBr, diasAte, distintos, semAcento, texto2, type Situacao,
@@ -37,12 +43,14 @@ const rotuloDoValor = (l: any) => (!recebida(l) ? 'estimado' : l.conferida === f
 // Itens recebidos com "não sei" na validade (mig 504): esperam alguém informar.
 const pendentes = (l: any) => Number(l.validadesPendentes) || 0;
 const SITUACOES: Situacao<any>[] = [
-  { rotulo: 'Aguardando', filtro: (l) => !recebida(l), tom: 'aviso' },
+  { rotulo: 'Aguardando', filtro: (l) => !l.pronto && !recebida(l), tom: 'aviso' },
   { rotulo: 'Atrasados', filtro: atrasada, tom: 'critico' },
   { rotulo: 'Validade pendente', filtro: (l) => pendentes(l) > 0, tom: 'aviso' },
   { rotulo: 'Recebidos', filtro: recebida },
   { rotulo: 'Com falta', filtro: (l) => comFalta(l) > 0, tom: 'aviso' },
 ];
+// O pedido que o Regem deixou pronto (compras prontas, mig 623): ainda não é pedido de compra, e só existe com a chave ligada.
+const PRONTOS: Situacao<any> = { rotulo: 'Prontos para mandar', filtro: (l) => !!l.pronto, tom: 'aviso' };
 const ID_TITULO = 'compras-titulo';
 
 // Aba Pedidos (até 10/10/2026 se chamava "Compras"; a chave e as rotas continuam `compras`): os
@@ -50,13 +58,18 @@ const ID_TITULO = 'compras-titulo';
 // com a falta de cada um à vista. O novo pedido abre na gaveta, com a prévia ao lado; enviar ao
 // fornecedor (`pedido-enviar.tsx`), conferir e receber (`compra-conferir.tsx`), ver os itens,
 // gerar o pedido do que faltou (`compra-itens.tsx`) e excluir, em diálogo.
-export function ComprasSecao({ itens, fornecedores, aoMudarEstoque }: { itens: any[]; fornecedores: any[]; aoMudarEstoque?: () => void }) {
+export function ComprasSecao({ itens, fornecedores, aoMudarEstoque, aoIrPara }: {
+  itens: any[]; fornecedores: any[]; aoMudarEstoque?: () => void;
+  /** Leva a pessoa a preencher o que falta para o pedido sair pronto. */
+  aoIrPara?: (onde: OndePreencher) => void;
+}) {
   const [listas, setListas] = useState<any[] | null>(null);
   const [colabs, setColabs] = useState<any[]>([]);
   const [erro, setErro] = useState('');
   const [periodo, setPeriodo] = useState<string>(PERIODO_PADRAO);
   const [busca, setBusca] = useState('');
-  const [sit, setSit] = useState(-1);
+  // Pelo nome, e não pela posição: "Prontos para mandar" entra na frente quando a leitura chega. Vazia = todas.
+  const [situacao, setSituacao] = useState('');
   const [fornecedor, setFornecedor] = useState('');
   const [responsavel, setResponsavel] = useState('');
   const [novo, setNovo] = useState(false);
@@ -72,6 +85,10 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque }: { itens: a
   const [excluindo, setExcluindo] = useState(false);
   const pedido = useRef(0);
   const verFin = podeVerFinanceiro();
+  const prontas = useComprasLigadas();
+  const leituraDosProntos = useLeitura(apiCompras.pedidos, 'prontos', prontas);
+  const [pronto, setPronto] = useState<string | null>(null);
+  const [refazendo, setRefazendo] = useState(false);
 
   const carregar = useCallback(async () => {
     const meu = ++pedido.current; // trocar o período depressa: só a última resposta vale
@@ -98,6 +115,20 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque }: { itens: a
       else setVendo(det);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Erro ao abrir o pedido');
+    }
+  }
+  async function refazerAConta() {
+    if (refazendo) return;
+    setRefazendo(true);
+    try {
+      const r = await apiCompras.refazer();
+      if (r.conta?.falhou) toast.error('A conta não saiu de novo. Tente daqui a pouco.');
+      else toast.success('Conta refeita agora.');
+    } catch (e) {
+      toast.error(handleApiError(e, 'Não consegui refazer a conta agora.'));
+    } finally {
+      setRefazendo(false);
+      leituraDosProntos.recarregar();
     }
   }
   async function confirmarExclusao() {
@@ -127,12 +158,20 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque }: { itens: a
   const nomeForn = (l: any) => l.fornecedorNome ?? 'Sem fornecedor';
   const nomeResp = (l: any) => l.delegadoNome ?? 'Sem conferente';
   const b = semAcento(busca);
-  const base = listas.filter(
-    (l) => (!b || semAcento(`${l.nome} ${nomeForn(l)}`).includes(b)) && (!fornecedor || nomeForn(l) === fornecedor) && (!responsavel || nomeResp(l) === responsavel),
+  const daConta = leituraDosProntos.dados;
+  const prontos = daConta?.ligado ? daConta.pedidos.map(linhaDoPronto) : [];
+  const todas: any[] = [...prontos, ...listas];
+  const situacoes = daConta?.ligado ? [PRONTOS, ...SITUACOES] : SITUACOES;
+  const sit = situacoes.findIndex((s) => s.rotulo === situacao);
+  const base = todas.filter(
+    (l) => (!b || semAcento(`${l.nome} ${nomeForn(l)}${l.pronto ? ` ${buscaDoPronto(l.pronto)}` : ''}`).includes(b)) && (!fornecedor || nomeForn(l) === fornecedor) && (!responsavel || nomeResp(l) === responsavel),
   );
-  const linhas = sit < 0 ? base : base.filter(SITUACOES[sit].filtro);
+  const linhas = sit < 0 ? base : base.filter(situacoes[sit].filtro);
   const filtrando = !!(busca.trim() || fornecedor || responsavel || sit >= 0);
-  const limpar = () => { setBusca(''); setFornecedor(''); setResponsavel(''); setSit(-1); };
+  const limpar = () => { setBusca(''); setFornecedor(''); setResponsavel(''); setSituacao(''); };
+  // Quem preenche cada coisa que falta; a porta de cada tela confere de novo.
+  const podeIr = (onde: OndePreencher) =>
+    !!aoIrPara && (onde === 'fornecedor' ? ['presidente', 'gerente', 'suporte'].includes(getCategoria() ?? '') && podePerm('cadastros', 'ver') : podePerm('estoque', 'editar'));
   const aReceber = linhas.filter((l) => !recebida(l)).reduce((s, l) => s + Number(l.valorEstimado ?? 0), 0);
   const prazo = (l: any) => {
     if (!l.dataRecebimento) return 'sem data marcada';
@@ -142,20 +181,23 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque }: { itens: a
 
   return (
     <section className="space-y-3" aria-labelledby={ID_TITULO}>
-      <TituloLista id={ID_TITULO} titulo="Pedidos" total={listas.length} mostrando={linhas.length} um="pedido" varios="pedidos"
+      <TituloLista id={ID_TITULO} titulo="Pedidos" total={todas.length} mostrando={linhas.length} um="pedido" varios="pedidos"
         extra={[periodo ? `recebidos nos ${PERIODOS.find((p) => p.v === periodo)?.rotulo.toLowerCase()}` : 'todo o período', verFin ? `${brl(aReceber)} a receber` : ''].filter(Boolean).join(' · ')}>
         {podeCriar && <Button type="button" onClick={() => setNovo(true)}><Plus className="h-4 w-4" aria-hidden="true" /> Novo pedido</Button>}
       </TituloLista>
       {erro && <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm font-medium">{erro}</p>}
-      <Situacoes base={base} opcoes={SITUACOES} valor={sit} aoMudar={setSit} />
+      {prontas && (
+        <FaixaDosProntos leitura={leituraDosProntos} podeIr={podeIr} aoIrPara={(onde) => aoIrPara?.(onde)} aoRefazer={podeCriar ? refazerAConta : undefined} refazendo={refazendo} />
+      )}
+      <Situacoes base={base} opcoes={situacoes} valor={sit} aoMudar={(i) => setSituacao(situacoes[i]?.rotulo ?? '')} />
       <Filtros>
         <FiltroBusca id="compras-busca" valor={busca} aoMudar={setBusca} placeholder="Nome do pedido ou fornecedor" />
         <FiltroSelect id="compras-periodo" rotulo="Recebidos no período" opcoes={PERIODOS} valor={periodo} aoMudar={setPeriodo} />
-        <FiltroSelect id="compras-fornecedor" rotulo="Fornecedor" todos="Todos os fornecedores" opcoes={distintos(listas, nomeForn)} valor={fornecedor} aoMudar={setFornecedor} />
-        <FiltroSelect id="compras-responsavel" rotulo="Conferente" todos="Todos os conferentes" opcoes={distintos(listas, nomeResp)} valor={responsavel} aoMudar={setResponsavel} />
+        <FiltroSelect id="compras-fornecedor" rotulo="Fornecedor" todos="Todos os fornecedores" opcoes={distintos(todas, nomeForn)} valor={fornecedor} aoMudar={setFornecedor} />
+        <FiltroSelect id="compras-responsavel" rotulo="Conferente" todos="Todos os conferentes" opcoes={distintos(todas, nomeResp)} valor={responsavel} aoMudar={setResponsavel} />
       </Filtros>
 
-      {listas.length === 0 ? (
+      {todas.length === 0 ? (
         <Vazio>Nenhum pedido de compra. Faça um com os produtos e as quantidades — o que está abaixo do mínimo já vem sugerido.</Vazio>
       ) : linhas.length === 0 ? (
         <Vazio aoLimpar={limpar} />
@@ -165,7 +207,7 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque }: { itens: a
           linhas={linhas}
           chave={(l) => l.id}
           nome={(l) => l.nome}
-          colunas={[
+          colunas={comOsProntos([
             { titulo: 'Pedido', celula: (l) => <NomeComApoio nome={l.nome} apoio={[nomeForn(l), textoDoEnvio(l)].filter(Boolean).join(' · ')} /> },
             { titulo: 'Itens', celula: (l) => <span className="font-mono">{l.itens}</span> },
             {
@@ -211,8 +253,8 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque }: { itens: a
                 </>
               ),
             },
-          ]}
-          acoes={(l) => [
+          ], new Set(prontos.map((l) => l.pronto.loja.id)).size > 1)}
+          acoes={(l) => l.pronto ? [{ rotulo: 'Abrir', icone: ClipboardList, aoClicar: (x: any) => setPronto(x.pronto.id), tom: 'primaria' as const }] : [
             ...(!recebida(l) && podeReceber ? [{ rotulo: 'Conferir e receber', icone: Check, aoClicar: (x: any) => abrir(x, 'conferir'), tom: 'primaria' as const }] : []),
             ...(pendentes(l) > 0 && podeReceber ? [{ rotulo: 'Informar a validade', icone: CalendarClock, aoClicar: (x: any) => abrir(x, 'validade'), tom: 'primaria' as const }] : []),
             ...(comFalta(l) > 0 && !l.temListaDoQueFaltou && podeCriar ? [{ rotulo: 'Gerar pedido com o que faltou', icone: ListPlus, aoClicar: (x: any) => abrir(x, 'faltou') }] : []),
@@ -235,6 +277,10 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque }: { itens: a
             // Pedido com fornecedor: a tela já oferece enviar a ele (não é obrigatório).
             if (criado?.id && criado.fornecedorId) setEnviando(criado);
           }} />
+      )}
+      {pronto && (
+        <GavetaDoPronto key={pronto} id={pronto} podePedir={podeCriar} voltarPara={ID_TITULO} aoFechar={() => setPronto(null)} aoMudar={leituraDosProntos.recarregar}
+          aoEscrever={(feito) => { setPronto(null); setEnviando(feito); carregar(); }} />
       )}
       {conferindo && (
         <ConferirCompra lista={conferindo} fornecedores={fornecedores} aoFechar={() => setConferindo(null)}

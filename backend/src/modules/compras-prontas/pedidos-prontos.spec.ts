@@ -263,6 +263,9 @@ describe('como a pessoa vê o pedido', () => {
     expect(naLista(lido(litoral()), LOJA, AGORA, false).totalCentavos).toBeNull();
     expect(JSON.stringify(g)).not.toMatch(/R\$|3780|94500|183540/);
     expect(g.itens[0].conta).toContain('em fardo de 12: 300');
+    // Sem o total à vista, o aviso do que ficou fora dele não diz nada; o do mínimo continua.
+    const semPreco = naGaveta(lido(planejar(ha({ insumos: com({ refri: { minimo: 0, preco: null } }) })).gravar[0]), LOJA, AGORA, false);
+    expect(semPreco.itens[0].avisos).toEqual(['Sem mínimo no cadastro: a conta não deixa folga.']);
   });
 
   it('a produção, a perda, a falta no cadastro e o pedido esquecido aparecem na linha', () => {

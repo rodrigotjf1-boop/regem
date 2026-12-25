@@ -90,6 +90,9 @@ type NavSub = {
   semModuloParaGestao?: boolean;
   // Tela que só existe na nuvem: no servidor da loja o item nem aparece.
   soNuvem?: boolean;
+  // Parte que nasce desligada: o item só aparece depois de `/modulos/meus` dizer que ela está ligada. Ao contrário do `modulo`,
+  // não saber é não mostrar.
+  soLigado?: string;
   // Outras rotas que fazem parte desta tela (ex.: o Mapa de calor abre de dentro dos relatórios).
   tambem?: string[];
 };
@@ -209,6 +212,8 @@ const NAV: NavNode[] = [
       // Terminais de PDV e de ponto, KDS, impressoras e servidor local. Mesma permissão da API.
       { href: '/equipamentos', label: 'Equipamentos', icon: MonitorSmartphone, perm: 'servidor' },
       { href: '/impressao', label: 'Impressoras e cupons', icon: Printer, perm: 'impressoras' },
+      // Os ajustes do pedido pronto e do aviso de preço (compras prontas, mig 623).
+      { href: '/compras-config', label: 'Compras', icon: PackageCheck, perm: 'estoque', soPres: true, soNuvem: true, soLigado: 'compras_prontas' },
       // Ordens de produção fica só em Tarefas → "Pedidos de produção" (decisão do dono, 07/10/2026):
       // aparecia aqui de novo, com outro nome, apontando para a mesma tela.
       { href: '/wizard', label: 'Config. por ramo', icon: Wand2, perm: 'config_ramo' },
@@ -459,7 +464,8 @@ export function Shell({
                   (temModulo(c.modulo, modulos) || (!!c.semModuloParaGestao && (isPres || cat === 'gerente'))) &&
                   (!c.soPres || isPres) &&
                   (!c.soGestao || isPres || cat === 'gerente') &&
-                  (!c.soNuvem || process.env.NEXT_PUBLIC_EDGE !== '1'),
+                  (!c.soNuvem || process.env.NEXT_PUBLIC_EDGE !== '1') &&
+                  (!c.soLigado || modulos?.[c.soLigado] === true),
               );
               if (kids.length === 0) return null;
               const temAtivo = kids.some((c) => c.href === path || !!c.tambem?.includes(path ?? ''));

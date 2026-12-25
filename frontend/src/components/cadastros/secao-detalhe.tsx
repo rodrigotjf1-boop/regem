@@ -11,6 +11,9 @@ import { useConfirmarMei } from '@/components/cadastros/confirmar-mei';
 import { DadosPessoais, veDadosPessoais } from '@/components/cadastros/dados-pessoais';
 import { ComoEleRecebe } from '@/components/cadastros/como-ele-recebe';
 import { usePortaDoFornecedor } from '@/components/cadastros/porta-do-fornecedor';
+import { QuandoEntrega } from '@/components/cadastros/quando-entrega';
+import { useComprasLigadas } from '@/components/compras/use-compras-ligadas';
+import { getCategoria } from '@/lib/api';
 import { cnpjComMascara } from '@/lib/br';
 import { cn } from '@/lib/utils';
 
@@ -56,6 +59,11 @@ export function SecaoDetalhe({
   const { porta, tentar } = usePortaDoFornecedor(!!sec.comoRecebe);
   const comoRecebe = porta.tipo === 'ligada';
   const [recebendo, setRecebendo] = useState<{ id: string; nome: string } | null>(null);
+  // "Quando entrega" (compras prontas, mig 623): os dias do fornecedor, só com a chave ligada e para quem a porta deixa mudar.
+  const prontas = useComprasLigadas();
+  const quandoEntrega = !!sec.comoRecebe && prontas && getCategoria() !== 'supervisao';
+  const [entregando, setEntregando] = useState<{ id: string; nome: string } | null>(null);
+  const comBotoes = comoRecebe || quandoEntrega;
   const rows: any[] = sec.rows ?? [];
   const label = sec.rowLabel ?? ((r: any) => r.nome ?? r.id);
   const podeEditar = !!sec.update;
@@ -184,9 +192,14 @@ export function SecaoDetalhe({
                     {sec.dadosPessoais && <DadosPessoais colaboradorId={r.id} nome={r.nome} />}
                   </div>
                 ) : (
-                  <div className={cn('flex items-center justify-between gap-2', comoRecebe && 'flex-wrap')}>
-                    <span className={cn('min-w-0 text-sm', comoRecebe ? 'flex-1 basis-40 break-words' : 'truncate')}>{label(r)}</span>
-                    <div className="flex flex-none items-center gap-1">
+                  <div className={cn('flex items-center justify-between gap-2', comBotoes && 'flex-wrap')}>
+                    <span className={cn('min-w-0 text-sm', comBotoes ? 'flex-1 basis-40 break-words' : 'truncate')}>{label(r)}</span>
+                    <div className={cn('flex items-center gap-1', quandoEntrega ? 'flex-wrap' : 'flex-none')}>
+                      {quandoEntrega && (
+                        <Button type="button" variant="outline" size="sm" aria-label={`Quando entrega: ${label(r)}`} onClick={() => setEntregando({ id: String(r.id), nome: label(r) })}>
+                          Quando entrega
+                        </Button>
+                      )}
                       {comoRecebe && (
                         <Button type="button" variant="outline" size="sm" aria-label={`Como ele recebe: ${label(r)}`} onClick={() => setRecebendo({ id: String(r.id), nome: label(r) })}>
                           Como ele recebe
@@ -231,6 +244,7 @@ export function SecaoDetalhe({
         </Card>
       )}
       {dialogoDoMei}
+      {entregando && <QuandoEntrega key={`entrega-${entregando.id}`} id={entregando.id} nome={entregando.nome} aoFechar={() => setEntregando(null)} />}
       {recebendo && <ComoEleRecebe key={`recebe-${recebendo.id}`} id={recebendo.id} nome={recebendo.nome} aoFechar={() => setRecebendo(null)} aoMudar={() => void reload()} />}
     </div>
   );
