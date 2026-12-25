@@ -133,7 +133,7 @@ export type RespostaDoRecado =
   | { ok: true; foiPara: 'entregador' | 'loja'; jaEstava: boolean; numero: string | null; mensagem: string }
   | { ok: false; motivo: MotivoDoRecado; numero?: string | null; pedidos?: string[]; mensagem: string };
 
-const SITUACAO_ENCERRADA: Record<string, string> = {
+export const SITUACAO_ENCERRADA: Record<string, string> = {
   entregue: 'já foi entregue',
   concluido: 'já foi concluído',
   cancelado: 'foi cancelado',
@@ -182,7 +182,8 @@ async function lerPedido(db: any, tenantId: string, pedidoId: string) {
     await db.execute(sql`
       select pe.id, pe.tenant_id as "tenantId", pe.unidade_id as "unidadeId", pe.status, pe.tipo, pe.canal, pe.raw,
              pe.display_id as numero, ${entregadorDoRecadoSql(tenantId, 'pe')} as "entregadorId",
-             ${doisPedidosSql('pe')} as "doisPedidos",
+             ${doisPedidosSql('pe')} as "doisPedidos", pe.comanda_id as "comandaId",
+             (select rc.muda_pedido from robo_config rc where rc.tenant_id = pe.tenant_id limit 1) as "mudaPedido",
              case when pe.canal = '99food' then (
                select coalesce(json_agg(json_build_object('id', o.id, 'numero', o.display_id) order by o.criado_em, o.id), '[]'::json)
                  from pedido_externo o where ${mesmoClienteDa99Sql('pe')}
@@ -191,6 +192,28 @@ async function lerPedido(db: any, tenantId: string, pedidoId: string) {
        where pe.tenant_id = ${tenantId}::uuid and pe.id = ${pedidoId}::uuid`),
   );
   return p ?? null;
+}
+
+/**
+ * O pedido de que o recado fala, a mesma escolha para a entrega e para a cozinha: o da conversa; com dois pedidos do cliente em
+ * andamento (CH-8, só na 99), o do número que ELE disse. Sem número, ou com um que não é dele, volta o motivo e os números.
+ */
+export async function pedidoDoRecado(
+  db: any,
+  tenantId: string,
+  pedidoId: string | null,
+  disse: unknown,
+): Promise<{ pedido: any } | { motivo: 'sem_pedido' | 'dois_pedidos' | 'pedido_nao_achado'; pedidos?: string[] }> {
+  const p = pedidoId ? await lerPedido(db, tenantId, pedidoId) : null;
+  if (!p) return { motivo: 'sem_pedido' };
+  if (p.doisPedidos !== true) return { pedido: p };
+  const doCliente: { id: string; numero: string }[] = Array.isArray(p.doCliente) ? p.doCliente : [];
+  const pedidos = doCliente.map((d) => String(d.numero ?? '')).filter(Boolean);
+  if (!digitos(disse)) return { motivo: 'dois_pedidos', pedidos };
+  const escolhido = pedidoQueOClienteDisse(doCliente, disse);
+  if (!escolhido) return { motivo: 'pedido_nao_achado', pedidos };
+  const dele = await lerPedido(db, tenantId, String(escolhido.id));
+  return dele ? { pedido: dele } : { motivo: 'sem_pedido' };
 }
 
 /**
@@ -213,37 +236,12 @@ export async function recadoDaEntregaNoChat(
   const querFalar = dto?.querFalar === true;
   const recado = recadoLimpo(dto?.recado);
   if (!recado && !querFalar) return { ok: false, motivo: 'sem_recado', mensagem: mensagemDoRecado({ ok: false, motivo: 'sem_recado' }) };
-  if (!c.pedidoId)
-    return { ok: false, motivo: 'sem_pedido', numero: null, mensagem: mensagemDoRecado({ ok: false, motivo: 'sem_pedido' }) };
-
-  let p = await lerPedido(db, c.tenantId, c.pedidoId);
-  if (!p) return { ok: false, motivo: 'sem_pedido', numero: null, mensagem: mensagemDoRecado({ ok: false, motivo: 'sem_pedido' }) };
-
-  // CH-8: dois pedidos do cliente em andamento — o número que ele disser escolhe; sem número (ou um que não é dele), pergunta.
-  if (p.doisPedidos === true) {
-    const doCliente: { id: string; numero: string }[] = Array.isArray(p.doCliente) ? p.doCliente : [];
-    const numeros = doCliente.map((d) => String(d.numero ?? '')).filter(Boolean);
-    const disse = digitos(dto?.pedido);
-    if (!disse) {
-      return {
-        ok: false,
-        motivo: 'dois_pedidos',
-        pedidos: numeros,
-        mensagem: mensagemDoRecado({ ok: false, motivo: 'dois_pedidos' }, { pedidos: numeros }),
-      };
-    }
-    const escolhido = pedidoQueOClienteDisse(doCliente, disse);
-    if (!escolhido) {
-      return {
-        ok: false,
-        motivo: 'pedido_nao_achado',
-        pedidos: numeros,
-        mensagem: mensagemDoRecado({ ok: false, motivo: 'pedido_nao_achado' }, { pedidos: numeros }),
-      };
-    }
-    p = await lerPedido(db, c.tenantId, String(escolhido.id));
-    if (!p) return { ok: false, motivo: 'sem_pedido', numero: null, mensagem: mensagemDoRecado({ ok: false, motivo: 'sem_pedido' }) };
+  const achado = await pedidoDoRecado(db, c.tenantId, c.pedidoId, dto?.pedido);
+  if ('motivo' in achado) {
+    const { motivo, pedidos } = achado;
+    return { ok: false, motivo, ...(pedidos ? { pedidos } : { numero: null }), mensagem: mensagemDoRecado({ ok: false, motivo }, { pedidos }) };
   }
+  const p = achado.pedido;
 
   const numero: string | null = p.numero ? String(p.numero) : null;
   const ctx = { numero, canal: p.canal, status: p.status };

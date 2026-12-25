@@ -167,9 +167,28 @@ export const FERRAMENTA_DO_RECADO = ferramenta(
   ],
 );
 
+/**
+ * CH-9 a CH-11 (`mockups/regem-chat-ponte-como-whatsapp.html`, versão 2): o que o cliente pede a quem PREPARA, sem mudar preço nem
+ * item — só no chat do iFood e da 99 (no WhatsApp a observação entra no próprio pedido). Vai ao cartão e à via da cozinha, ou à
+ * tela da loja (`ponte-chat/recado-da-cozinha.ts`); a resposta diz onde ficou.
+ */
+export const FERRAMENTA_DO_RECADO_A_COZINHA = ferramenta(
+  'recado_para_a_cozinha',
+  'Só no chat do iFood e da 99: passa à cozinha o que o cliente pede no preparo, sem mudar o preço nem os itens (ex.: sem cebola, bem passado, manda ketchup, corta ao meio). Vai ao cartão e à via da cozinha, ou à tela da loja quando o pedido já está pronto (recadoParaACozinha no campo pedido). Não serve para pôr, tirar ou trocar item, mudar endereço nem cancelar. A resposta diz onde o recado ficou (ok = true e foiPara) ou por que não deu (motivo e mensagem).',
+  [
+    ['recado', 'O que o cliente pediu, curto e com as palavras dele (ex.: Sem cebola e sem picles)', 'string'],
+    ['item', 'O item do pedido de que ele falou, como está nos itens (ex.: X-Salada). Vazio quando ele não disse ou é do pedido todo', 'string'],
+    ['pedido', 'Só quando o cliente tem dois pedidos em andamento (doisPedidos = true no campo pedido): o número do pedido que ELE disse (ex.: 1234). Senão vazio', 'string'],
+  ],
+);
+
+/** As ferramentas que só existem no chat do iFood e da 99. */
+const SO_DO_CHAT = [FERRAMENTA_DO_RECADO, FERRAMENTA_DO_RECADO_A_COZINHA];
+export const NOMES_SO_DO_CHAT = new Set(SO_DO_CHAT.map((f) => f.name));
+
 /** As ferramentas que servem no CHAT DO iFOOD E DA 99 — as outras (montar pedido, link, taxa, promoções) não servem lá. */
 const SERVEM_NO_CHAT = new Set(['consultar_loja', 'buscar_no_cardapio', 'pedidos_do_cliente', 'chamar_atendente']);
-export const FERRAMENTAS_DO_CHAT = [...FERRAMENTAS_DO_ATENDENTE.filter((f) => SERVEM_NO_CHAT.has(f.name)), FERRAMENTA_DO_RECADO];
+export const FERRAMENTAS_DO_CHAT = [...FERRAMENTAS_DO_ATENDENTE.filter((f) => SERVEM_NO_CHAT.has(f.name)), ...SO_DO_CHAT];
 export const NOMES_DO_CHAT = new Set(FERRAMENTAS_DO_CHAT.map((f) => f.name));
 
 /** As ferramentas que a IA recebe no canal da conversa: o chat do iFood e da 99 tem a lista dele; os outros, a de sempre. */
@@ -177,7 +196,7 @@ export function ferramentasDoCanal(canal: unknown): typeof FERRAMENTAS_DO_ATENDE
   return canal === 'chat' ? FERRAMENTAS_DO_CHAT : FERRAMENTAS_DO_ATENDENTE;
 }
 
-export const NOMES_DAS_FERRAMENTAS = new Set([...FERRAMENTAS_DO_ATENDENTE, FERRAMENTA_DO_RECADO].map((f) => f.name));
+export const NOMES_DAS_FERRAMENTAS = new Set([...FERRAMENTAS_DO_ATENDENTE, ...SO_DO_CHAT].map((f) => f.name));
 
 /** O que uma ferramenta devolveu ao laço: os dados (o corpo da rota) ou o erro, como o n8n entregava ao agente. */
 export interface FeitoDaFerramenta {
@@ -228,7 +247,7 @@ export type PedidoDaFerramenta =
   | { rota: 'link'; corpo: Record<string, unknown> }
   | { rota: 'atendimento'; corpo: Record<string, unknown> }
   | { rota: 'ver_pedido' | 'promocoes'; query: Record<string, string> }
-  | { rota: 'recado'; query: Record<string, string>; corpo: Record<string, unknown> }
+  | { rota: 'recado' | 'recado_da_cozinha'; query: Record<string, string>; corpo: Record<string, unknown> }
   | { rota: 'resumo'; query: Record<string, string>; corpo: Record<string, unknown> }
   | { rota: 'pre_entrevista' }
   | { rota: 'itens' | 'entrega' | 'nome' | 'pagamento' | 'registrar' | 'cancelar'; query: Record<string, string>; corpo: Record<string, unknown> };
@@ -329,6 +348,8 @@ export function pedidoDaFerramenta(nome: unknown, entrada: unknown, c: ConversaD
         query: loja,
         corpo: { recado: texto(i.recado), querFalar: booleano(i.querFalar), pedido: texto(i.pedido) },
       };
+    case 'recado_para_a_cozinha':
+      return { rota: 'recado_da_cozinha', query: loja, corpo: { recado: texto(i.recado), item: texto(i.item), pedido: texto(i.pedido) } };
     case 'iniciar_pre_entrevista':
       // Nada do que a IA escreveu entra: a conversa (telefone, número da loja) vai pela ficha, no serviço.
       return { rota: 'pre_entrevista' };

@@ -56,6 +56,7 @@ import {
 } from '@/lib/triagem';
 import {
   CASO_DA_PLATAFORMA,
+  CASO_DO_CHAT,
   ROTULO_DO_CANAL,
   ROTULO_DO_TIPO,
   STATUS_DO_PEDIDO,
@@ -218,7 +219,7 @@ export default function AtendimentoPage() {
   // ele é resolvido); com a ponte ou o robô do WhatsApp ligados, a cada 15 s com a aba à vista. No servidor da loja a rota
   // pede à nuvem (V37) — a falha vira "não li", nunca "nenhuma conversa".
   const casosDasConversas = useMemo(
-    () => casos.filter((c) => c.tipo === 'chat' || c.canal === 'whatsapp' || c.canal === 'instagram' || c.canal === 'messenger').map((c) => c.id).join(','),
+    () => casos.filter((c) => CASO_DO_CHAT.has(c.tipo) || c.canal === 'whatsapp' || c.canal === 'instagram' || c.canal === 'messenger').map((c) => c.id).join(','),
     [casos],
   );
   useEffect(() => {
@@ -856,11 +857,11 @@ function Caso({
   useEffect(() => setPodeResponder(['presidente', 'gerente', 'supervisao'].includes(getCategoria() ?? '')), []);
   const aberto = c.situacao !== 'resolvido';
   const meu = !!eu && c.responsavelId === eu;
-  // O chat do iFood e da 99 pela ponte (Etapa 2): no caso "Mensagem no chat" sempre; na disputa e no pedido da 99, com a
-  // ponte ligada (a conversa do mesmo pedido). Na fila do servidor da loja a situação da ponte não vem — só o caso do chat.
+  // O chat do iFood e da 99 pela ponte (Etapa 2): no caso que nasceu de uma mensagem no chat, sempre; na disputa e no pedido da
+  // 99, com a ponte ligada (a conversa do mesmo pedido). Na fila do servidor da loja a situação da ponte não vem — só os do chat.
   const { ponte, triagem } = useFilaDeAtendimento();
   const daPlataforma = c.canal === 'ifood' || c.canal === '99food';
-  const comChat = daPlataforma && (c.tipo === 'chat' || (CASO_DA_PLATAFORMA.has(c.tipo) && ponte?.ligada === true));
+  const comChat = daPlataforma && (CASO_DO_CHAT.has(c.tipo) || (CASO_DA_PLATAFORMA.has(c.tipo) && ponte?.ligada === true));
 
   async function fazer(fn: () => Promise<unknown>, ok: string) {
     if (enviando) return;
@@ -945,7 +946,12 @@ function Caso({
             {prazo && aberto && (
               <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border px-4 py-3 ${prazo === 'venceu' ? 'border-destructive/40 bg-destructive/10' : 'border-warn/40 bg-warn/10'}`}>
                 <span className="font-mono text-3xl font-bold leading-none">{prazo}</span>
-                <span className="min-w-0 flex-1 basis-52 text-sm">Até {hora(c.prazoEm)} para responder. Passado o prazo, a plataforma decide sozinha.</span>
+                <span className="min-w-0 flex-1 basis-52 text-sm">
+                  Até {hora(c.prazoEm)}{' '}
+                  {c.detalhe?.mudancaPeloApp
+                    ? 'para aceitar ou recusar no Gestor do iFood. Sem resposta, o pedido segue como estava.'
+                    : 'para responder. Passado o prazo, a plataforma decide sozinha.'}
+                </span>
               </div>
             )}
 

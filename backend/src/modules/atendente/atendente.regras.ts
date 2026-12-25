@@ -218,14 +218,16 @@ export const CAMPOS_DO_PEDIDO_DO_CHAT = [
   'motivoDoAtraso',
   'motivoCancelamento',
   'recadoVaiPara',
+  'recadoParaACozinha',
+  'mudancaPedidaNoApp',
   'doisPedidos',
 ] as const;
 
 /** Os campos que podem trazer o nome, o endereço ou o telefone do cliente. */
-const COM_TEXTO_DO_CLIENTE = new Set<string>(['respostaPronta', 'itens', 'observacao', 'motivoDoAtraso', 'motivoCancelamento']);
+const COM_TEXTO_DO_CLIENTE = new Set<string>(['respostaPronta', 'itens', 'observacao', 'motivoDoAtraso', 'motivoCancelamento', 'mudancaPedidaNoApp']);
 
 /** O tamanho de cada campo de texto (o resto, 200 letras). */
-const LIMITE_DO_CAMPO_DO_CHAT: Partial<Record<(typeof CAMPOS_DO_PEDIDO_DO_CHAT)[number], number>> = { respostaPronta: 500, itens: 1200 };
+const LIMITE_DO_CAMPO_DO_CHAT: Partial<Record<(typeof CAMPOS_DO_PEDIDO_DO_CHAT)[number], number>> = { respostaPronta: 500, itens: 1200, mudancaPedidaNoApp: 1000 };
 
 /**
  * O PEDIDO DA CONVERSA NO CHAT DO iFOOD E DA 99 (ERR-1707, 09/12/2026). A ponte monta o que sabe do pedido da conversa no

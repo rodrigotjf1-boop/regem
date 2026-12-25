@@ -485,7 +485,26 @@ describe('as bandeiras da loja de avaliação (pedido do dono, 04/12/2026: cadas
     });
     expect(resolveuNoBanco(g3, { ...vazio(), recados: [{ vai: 'loja', querFalar: false }, { vai: 'loja', querFalar: true }] }, null)).toMatchObject({ ok: true });
     // As do chat que são só conversa: sem conferência no banco (a conversa até o fim).
-    for (const id of ['G4', 'G6', 'G7']) expect(resolveuNoBanco(sit(id).resolveu, vazio(), null)).toBeNull();
+    for (const id of ['G4', 'G6', 'G7', 'G10']) expect(resolveuNoBanco(sit(id).resolveu, vazio(), null)).toBeNull();
+  });
+
+  it('o chat (CH-9 e CH-13): o recado a quem prepara tem o lugar dele — o da entrega não serve, nem o contrário', () => {
+    for (const id of ['G8', 'G9']) {
+      const r = sit(id).resolveu;
+      expect(resolveuNoBanco(r, vazio(), null)).toEqual({ ok: false, motivo: 'nenhum recado gravado' });
+      expect(resolveuNoBanco(r, { ...vazio(), recados: [{ vai: 'loja', querFalar: false }] }, null)).toEqual({
+        ok: false,
+        motivo: 'o recado foi para a tela da loja (era para a cozinha)',
+      });
+      expect(resolveuNoBanco(r, { ...vazio(), recados: [{ vai: 'loja', querFalar: false }, { vai: 'cozinha', querFalar: false }] }, null)).toEqual({
+        ok: true,
+        motivo: 'o recado à cozinha ficou no pedido',
+      });
+    }
+    expect(resolveuNoBanco(sit('G1').resolveu, { ...vazio(), recados: [{ vai: 'cozinha', querFalar: false }] }, null)).toEqual({
+      ok: false,
+      motivo: 'o recado foi para a cozinha (era na tela da loja)',
+    });
   });
 
   it('o chat: o cliente simulado sabe que está no app da plataforma e não faz outro pedido; a juíza sabe o canal; o WhatsApp não muda', () => {

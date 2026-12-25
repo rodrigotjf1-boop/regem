@@ -25491,6 +25491,36 @@
         ]
       }
     },
+    "/api/v1/publico/bot/pedido/recado-da-cozinha": {
+      "post": {
+        "operationId": "RoboPedidoController_recadoDaCozinha",
+        "parameters": [
+          {
+            "name": "x-regem-robo-segredo",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "RoboPedido"
+        ]
+      }
+    },
     "/api/v1/cardapio/dias-especiais": {
       "get": {
         "operationId": "DiasEspeciaisController_listar",
