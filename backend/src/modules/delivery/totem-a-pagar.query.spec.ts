@@ -74,7 +74,14 @@ descrever('pedidos do totem em dinheiro esperando pagamento', () => {
     const id = await pedido(t, u, { minutos: 0, senha: '#B12' });
     const r = await totemDinheiroAPagar(db, t, u);
     expect(r.map((p) => p.id)).toEqual([id]);
-    expect(r[0]).toMatchObject({ senha: 'B12', total: 25.5, minutos: 0, status: 'novo', pronto: false, atrasado: false });
+    expect(r[0]).toMatchObject({ senha: 'B12', senhaPrefixo: null, total: 25.5, minutos: 0, status: 'novo', pronto: false, atrasado: false });
+  });
+
+  // A senha 12 do totem e a 12 do balcão são clientes diferentes: no papel dele está "T 12".
+  it('a senha do totem vem com a letra que está no papel do cliente', async () => {
+    const { t, u } = await empresa();
+    await pedido(t, u, { minutos: 1, senha: '12' });
+    expect((await totemDinheiroAPagar(db, t, u))[0]).toMatchObject({ senha: '12', senhaPrefixo: 'T' });
   });
 
   it('passou de 8 min: continua, marcado como atrasado', async () => {

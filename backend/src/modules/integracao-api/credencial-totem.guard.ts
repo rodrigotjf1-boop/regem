@@ -2,6 +2,7 @@ import { CanActivate, ExecutionContext, Inject, Injectable } from '@nestjs/commo
 import { Reflector } from '@nestjs/core';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
+import { TerceiroIndisponivelException } from '../../common/errors/terceiro-indisponivel';
 import { anunciarRetiradaNaResposta, credencialAntigaDesligada, CREDENCIAL_RETIRADA } from '../../common/retirada-credencial';
 import {
   bearerDe,
@@ -29,14 +30,14 @@ import {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// A CREDENCIAL DO TOTEM (GoGeM) NAS CINCO ROTAS DELE — fase 1 da credencial própria (mig 323, 14/10/2026).
+// A CREDENCIAL DO TOTEM (GoGeM) NAS SEIS ROTAS DELE — fase 1 da credencial própria (mig 323, 14/10/2026).
 //
 // Até aqui o GoGeM chamava com o token de um equipamento `servidor_local` (mig 290) — a mesma espécie de
 // credencial do servidor da loja, guardada em texto puro no Regem e no GoGeM. Agora ele tem token PRÓPRIO
 // da API de integração: `Authorization: Bearer rgm_it_…`, um por loja, emitido pelo console da distribuição
 // com a autorização do presidente, só o resumo (SHA-256) guardado, com escopos, revogação e último uso.
 //
-// As cinco rotas aceitam os dois na TRANSIÇÃO:
+// As seis rotas aceitam os dois na TRANSIÇÃO:
 //  • `Authorization: Bearer rgm_it_…` → o token de integração decide sozinho: inválido, revogado ou
 //    vencido = 401 (nunca cai para o token antigo, senão revogar não valeria); só o cliente `gogem` e só
 //    com o escopo da rota (403); a loja é a do token;
@@ -59,6 +60,17 @@ export type CtxDoTotem = Omit<SyncCtxData, 'equipamentoId' | 'token'> & {
 
 const TOKEN_INVALIDO = 'Token de integração ausente, inválido, vencido ou revogado.';
 const TOKEN_DMS_ID_INVALIDO = 'Token do DMS ID ausente, inválido ou vencido.';
+
+/**
+ * As rotas do totem respondem pelo filtro geral, que não põe o `Retry-After` do `ProblemaException`: o guarda põe antes de
+ * recusar, e o GoGeM espera o tempo certo (sem o cabeçalho, ele esperava sempre 60 s).
+ */
+function pedirParaEsperar(context: ExecutionContext, segundos: number | undefined): void {
+  const http = context.switchToHttp() as any;
+  // O guard também é montado à mão (testes) com um contexto que só tem o pedido.
+  const res = typeof http.getResponse === 'function' ? http.getResponse() : null;
+  if (segundos && res?.setHeader && !res.headersSent) res.setHeader('Retry-After', String(segundos));
+}
 
 @Injectable()
 export class CredencialDoTotemGuard implements CanActivate {
@@ -124,6 +136,10 @@ export class CredencialDoTotemGuard implements CanActivate {
         throw new ProblemaException(403, 'escopo-insuficiente', 'O token do DMS ID não tem nenhuma permissão do Regem.');
       }
       if (erro instanceof ErroTokenDmsId) throw new ProblemaException(401, 'token-invalido', TOKEN_DMS_ID_INVALIDO);
+      if (erro instanceof ProblemaException && erro.tipo === 'dms-id-indisponivel') {
+        pedirParaEsperar(context, erro.retryAfterSeg);
+        throw new TerceiroIndisponivelException(erro.message, 'DMS ID');
+      }
       throw erro;
     }
     const achado = await validarLigacaoIntegracao(this.db, ligacao, doToken, this.dmsId.aplicativos, { contar: true });
@@ -146,6 +162,7 @@ export class CredencialDoTotemGuard implements CanActivate {
     const { limite: contadoNoBanco, ...t } = achado;
     const limite = contadoNoBanco ?? contarChamadaIntegracao(t.tokenId);
     if (!limite.ok) {
+      pedirParaEsperar(context, limite.retryAfterSeg);
       throw new ProblemaException(429, 'limite-de-chamadas', 'Muitas chamadas com este acesso — aguarde e tente de novo.', limite.retryAfterSeg);
     }
     if (t.cliente !== 'gogem' || !t.unidadeId) {

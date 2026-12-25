@@ -20,7 +20,7 @@ import { aguardaAgendado, esperaPagamentoOnline, horaDe } from '@/lib/agendado-a
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 import { fusoDoPedidoNoTurno, pedidoDeOutroDia } from '@/lib/pedido-de-outro-dia';
-import { numeroDoCliente, numerosDoCartao, pedidoCasaNaBusca } from '@/lib/numero-do-pedido';
+import { numerosDoCartao, pedidoCasaNaBusca, pedidoNoTitulo } from '@/lib/numero-do-pedido';
 import { PedidoNaLojaDialogo } from '@/components/delivery/pedido-na-loja-dialogo';
 import { recusouPorEstarNaLoja, type PedidoNaLoja } from '@/lib/pedido-na-loja';
 
@@ -456,7 +456,7 @@ export default function RetiradaPage() {
         <PedidoNaLojaDialogo
           key={`na-loja-${naLoja.pedido.id}`}
           pedidoId={naLoja.pedido.id}
-          numero={`#${numeroDoCliente(naLoja.pedido)}`}
+          numero={pedidoNoTitulo(naLoja.pedido)}
           mensagem={naLoja.mensagem}
           aoFechar={() => setNaLoja(null)}
           aoAceitar={() => {
@@ -737,7 +737,7 @@ function CobrarModal({
   return (
     <Modal
       onClose={onClose}
-      titulo={`${modo === 'receber' ? 'Receber pagamento' : 'Cobrar retirada'} #${numeroDoCliente(pedido)}`}
+      titulo={`${modo === 'receber' ? 'Receber pagamento' : 'Cobrar retirada'} ${pedidoNoTitulo(pedido)}`}
     >
       <p className="text-sm text-muted-foreground">
         Total <span className="font-mono font-bold text-foreground">{brl(Number(pedido.total))}</span> —
@@ -807,7 +807,7 @@ function CancelarModal({
   }
 
   return (
-    <Modal onClose={onClose} titulo={`Cancelar pedido #${numeroDoCliente(pedido)}`}>
+    <Modal onClose={onClose} titulo={`Cancelar pedido ${pedidoNoTitulo(pedido)}`}>
       <label htmlFor="retirada-motivo" className="block text-sm font-medium">Motivo</label>
       <Input id="retirada-motivo" value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Motivo do cancelamento" />
 

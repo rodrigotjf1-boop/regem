@@ -73,13 +73,13 @@ export function numeroDoCliente(p: PedidoComNumeros): string {
 
 /**
  * O que o cartão mostra: o número em destaque (com o rótulo) e os números de apoio, pequenos. No totem o destaque é a senha
- * que o cliente leva impressa (vem no `displayId`); nos outros canais, o nº do app, com a senha da venda e o nº do Regem
- * embaixo — o nº do Regem só quando é outro.
+ * que o cliente leva impressa (vem no `displayId`), com a letra da série: "T-12" — a senha 12 do balcão é de outra pessoa.
+ * Nos outros canais, o nº do app, com a senha da venda e o nº do Regem embaixo — o nº do Regem só quando é outro.
  */
 export function numerosDoCartao(p: PedidoComNumeros): { rotulo: 'Senha' | '#'; principal: string; apoio: string[] } {
   if (p.grupoCanal === 'totem') {
-    const principal = texto(p.displayId).replace(/^#+/, '') || texto(p.senha) || texto(p.numero);
-    return { rotulo: 'Senha', principal, apoio: [] };
+    const impressa = texto(p.displayId).replace(/^#+/, '') || texto(p.senha) || texto(p.numero);
+    return { rotulo: 'Senha', principal: rotuloDaSenha(impressa, p.senhaPrefixo), apoio: [] };
   }
   const principal = numeroDoCliente(p);
   const apoio: string[] = [];
@@ -90,6 +90,12 @@ export function numerosDoCartao(p: PedidoComNumeros): { rotulo: 'Senha' | '#'; p
   const regem = texto(p.numero);
   if (regem && regem !== principal && !senhaEhONumero(p.senha, p.senhaPrefixo, regem)) apoio.push(`nº ${regem}`);
   return { rotulo: '#', principal, apoio };
+}
+
+/** O pedido no título de uma janela: "Cancelar pedido #321"; no totem, "Cancelar pedido da senha T-12". */
+export function pedidoNoTitulo(p: PedidoComNumeros): string {
+  const { rotulo, principal } = numerosDoCartao(p);
+  return rotulo === 'Senha' ? `da senha ${principal}` : `#${principal}`;
 }
 
 /**

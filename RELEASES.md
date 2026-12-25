@@ -68,6 +68,16 @@
   `.zip` acrescenta:** a via "PEDIDO ALTERADO" que o próprio servidor da loja monta passa a levar as notas do cliente (até lá, elas
   ficam no cartão e na via da nuvem), e a Central aberta pelo servidor da loja mostra a conversa dentro do caso. **App de
   atendimento:** a conversa dentro do caso de mudança entra com o próximo APK; até lá, o caso aparece com o texto e o prazo.
+
+- **O totem confere a venda antes de cobrar, e a senha dele aparece com a letra (25/12; sem migration) — depois do `.exe` 1.30.23.
+  ⚠️ Pede `.zip`: o papel da cozinha e as telas do PDV saem do servidor da loja.** Vale na nuvem com o deploy do merge: a
+  repetição do pedido do caixa mantém a senha, a venda refeita leva os adicionais à cozinha, a devolução que o Mercado Pago
+  recusa diz quem devolve (o GoGeM ainda tenta × devolva por outro meio) e o Regem responde à pergunta que o totem faz antes de
+  cobrar (`POST /vendas/externa-pdv/conferir`: item sem cadastro, total diferente, nota que não sairia, item que acabou, servidor
+  da loja parado). ⚠️ Quem pergunta é o APK do totem **0.6.13 (44)**, do projeto GoGeM: com o anterior, ele ainda cobra sem
+  perguntar. Com o `.zip`: MESA ou VIAGEM na comanda do pedido do totem **pago no caixa**, e "T-12" no lugar de "12" em PDV ›
+  Retirada e na gaveta do pedido. Sem `.exe`.
+
 - **A taxa de serviço em linha própria na via do cliente, com "(opcional)" (24/12; sem migration) — depois do `.exe` 1.30.23.
   ⚠️ Pede `.zip`: o papel sai do servidor da loja.** Na nuvem, vale com o deploy do merge. Sem APK.
 
