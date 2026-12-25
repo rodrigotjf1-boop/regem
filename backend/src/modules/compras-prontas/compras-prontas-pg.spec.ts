@@ -134,6 +134,8 @@ descrever('compras e fornecedores (Postgres)', () => {
     ])
       await q(`delete from ${tabela} where tenant_id = any($1::uuid[])`, [[T, V, G]]).catch(() => undefined);
     await q('delete from empresa where id = any($1::uuid[])', [[T, V, G]]).catch(() => undefined);
+    // A loja grande deixa 55 mil linhas mortas na tabela que quase toda spec usa, e o plano das seguintes sairia torto (ERR-276).
+    await q('vacuum analyze movimento_estoque').catch(() => undefined);
     await pool.end();
   });
 
