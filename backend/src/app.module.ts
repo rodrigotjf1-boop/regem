@@ -63,6 +63,7 @@ import { TelaSenhasModule } from './modules/tela-senhas/tela-senhas.module';
 import { ImpressaoModule } from './modules/impressao/impressao.module';
 import { FiscalModule } from './modules/fiscal/fiscal.module';
 import { IbptModule } from './modules/fiscal/ibpt/ibpt.module';
+import { FiscalConferenciaModule } from './modules/fiscal-conferencia/fiscal-conferencia.module';
 import { DeliveryModule } from './modules/delivery/delivery.module';
 import { TefModule } from './modules/tef/tef.module';
 import { CardapioModule } from './modules/cardapio/cardapio.module';
@@ -160,6 +161,8 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // A vaga CLT que nasce do turno em aberto na Escala e Pessoas › Contratação › Ajustes (frente 1 da contratação, migs 580 e 581) — tabelas só da nuvem.
       VagaCltModule,
       ContratacaoModule,
+      // A conferência fiscal dos produtos (Financeiro › Notas fiscais › Conferência, fase FR1, mig 614) — tabelas só da nuvem.
+      FiscalConferenciaModule,
       // Vencimentos e cofre de documentos (fase V1, mig 602): os papéis da loja com o último dia seguro — tabelas só da nuvem.
       VencimentosModule,
       // O cardápio de papel (mig 616): a folha da mesa, a lista da porta e o texto da gráfica de braile — tabela só da nuvem.

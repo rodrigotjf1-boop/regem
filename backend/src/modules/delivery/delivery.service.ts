@@ -93,6 +93,7 @@ import type { SituacaoDaPasta } from '../../common/motofrete';
 import { disponivelNaTela, msgPrestadorLePeloApp } from './oferta-ao-prestador';
 // A vez do cliente na entrega (07/12/2026): o "saiu" de quem ainda não é o próximo e o registro do aviso "está indo até você".
 import { encerrarAEsperaDaVez, esperarAVez, estaNaVez } from './vez-do-cliente';
+import { entregadorUsaOAppNoTurno } from '../../common/app-do-entregador';
 import { telefoneE164 } from '../../common/telefone-e164';
 import { semCelularDa99, sqlSemCelularDa99 } from '../../common/telefone-da-99';
 import { type RespostaAoCliente, textoDaResposta } from '../../common/aviso-ao-entregador';
@@ -5875,9 +5876,10 @@ export class DeliveryService {
     }
     // A VEZ DO CLIENTE (pedido do dono, 07/12/2026 — `vez-do-cliente.ts`): o pedido que saiu com o entregador da loja junto com
     // outros e ainda não é o próximo recebe o "saiu" sem a previsão e sem prometer o entregador no mapa — e fica esperando o
-    // aviso "o entregador está indo até você" (`avisarQueEstaIndo`). Nunca se diz quantas entregas há antes.
+    // aviso "o entregador está indo até você" (`avisarQueEstaIndo`). Nunca se diz quantas entregas há antes. Esse segundo aviso é o
+    // entregador quem dispara, no app: com quem não usa o app, o "saiu" não o promete (ERR-1950).
     const aguardaAVez = eventoStatus === 'saiu_entrega' && evento === 'status' && (await this.esperaAVez(tenantId, ped, opcoes.aguardaAVez));
-    if (aguardaAVez) ped = { ...ped, aguardaAVez: true };
+    if (aguardaAVez) ped = { ...ped, aguardaAVez: true, avisaNaVez: await entregadorUsaOAppNoTurno(this.db, tenantId, ped.entregadorId ?? ped.entregador_id) };
     // O "saiu para entrega" diz quando chega (Onda 0, 01/11/2026): a mesma conta do rastreio, na hora do aviso.
     else if (eventoStatus === 'saiu_entrega') ped = { ...ped, previsaoChegada: await this.horaPrevistaDeChegada(tenantId, ped) };
     // "Cheguei" (mig 354): com o ajuste ligado, o aviso de pronto da retirada ensina o cliente a avisar que chegou.
@@ -6581,12 +6583,11 @@ export class DeliveryService {
       case 'saiu_entrega': {
         const lembrete = codigo ? `\n🔑 Código de entrega: ${codigo}. Informe ao entregador para liberar o pedido.` : lembrete99;
         // A VEZ DO CLIENTE (07/12/2026): o entregador tem outra entrega antes desta — sem previsão e sem prometer o mapa agora;
-        // nunca quantas entregas nem em que lugar da fila.
-        if (ped.aguardaAVez)
-          return {
-            titulo: 'Saiu para entrega',
-            texto: `Seu pedido${ref} já está na rua com o entregador! 🛵 Quando ele estiver vindo até você, avisamos por aqui e o mapa mostra onde ele está. O link do acompanhamento está ${abaixo}.${lembrete}`,
-          };
+        // nunca quantas entregas nem em que lugar da fila. O segundo aviso e o mapa, só com o entregador que usa o app (ERR-1950).
+        if (ped.aguardaAVez) {
+          const depois = ped.avisaNaVez ? ' Quando ele estiver vindo até você, avisamos por aqui e o mapa mostra onde ele está.' : '';
+          return { titulo: 'Saiu para entrega', texto: `Seu pedido${ref} já está na rua com o entregador! 🛵${depois} Acompanhe o pedido ${abaixo}.${lembrete}` };
+        }
         // A hora prevista (`horaPrevistaDeChegada`), quando deu para prever na hora do aviso.
         const chega = ped.previsaoChegada ? ` Chega por volta das ${ped.previsaoChegada}.` : '';
         return { titulo: 'Saiu para entrega', texto: `Seu pedido${ref} saiu para entrega! 🛵${chega} Acompanhe a chegada ${abaixo}.${lembrete}` };

@@ -14,7 +14,8 @@ import type { AvisoDeChegada } from '../../common/aviso-de-chegada';
 // entregador da loja e só se ELE liberou no app (a permissão do aviso "chegando").
 // A VEZ DO CLIENTE (pedido do dono, 07/12/2026 — `delivery/vez-do-cliente.ts`): o pedido que saiu junto com outros e ainda não
 // é o próximo leva `esperaAVez` — sem a previsão e sem o contato do entregador, e NUNCA as paradas ("a sua é a 2ª de 3" saiu:
-// o cliente não fica sabendo de outras entregas antes da dele). Quando o entregador vier até ele, o aviso chega no WhatsApp.
+// o cliente não fica sabendo de outras entregas antes da dele). Quando o entregador vier até ele, o aviso chega no WhatsApp — se o
+// app do entregador estiver ligado (`avisaNaVez`, ERR-1950): é ele, no app, quem faz o aviso sair.
 
 export type LinhaParaAcompanhar = {
   status?: unknown;
@@ -44,10 +45,15 @@ export type Acompanhar = {
   chegaPorVoltaDe: string | null;
   /**
    * O pedido saiu com o entregador da loja, mas ele tem outra entrega antes desta (`vez-do-cliente.ts`): ainda não está vindo até
-   * este cliente. Sem previsão e sem o contato; o aviso "o entregador está indo até você" chega sozinho no WhatsApp quando for a
-   * vez, e a página de acompanhar passa a mostrá-lo. Nunca dizer quantas entregas há antes nem que há outras.
+   * este cliente. Sem previsão e sem o contato. Nunca dizer quantas entregas há antes nem que há outras.
    */
   esperaAVez: boolean;
+  /**
+   * Esperando a vez com o app do entregador ligado agora: o aviso "o entregador está indo até você" chega sozinho no WhatsApp quando
+   * for a vez, e a página de acompanhar passa a mostrá-lo. false = nada garante o aviso nem o mapa (o entregador sem o app, ou não se
+   * sabe) — não prometer (ERR-1950).
+   */
+  avisaNaVez: boolean;
   /** O pedido agendado: "28/11 às 20h00". */
   agendadoPara: string | null;
   /** A página de acompanhar do pedido (`/r/…`), quando a entrega é da loja ou é retirada. */
@@ -139,6 +145,8 @@ export function acompanharPedido(
     esperaAVez?: boolean;
     contatoDoEntregador?: { nome: string | null; telefone: string } | null;
     entregadorAvisado?: boolean;
+    /** O app do entregador da loja está ligado agora (`entregadorParaOAcompanhar`) — só vale para quem espera a vez. */
+    appLigado?: boolean;
     /** O aviso "chegando" (`avisoDeChegadaDosPedidos`) — só vale na entrega da loja. */
     avisoDeChegada?: AvisoDeChegada | null;
     /** O prazo da loja para este pedido (`prazoParaOAcompanhar`); sem ele, sem previsão nem atraso. */
@@ -168,6 +176,7 @@ export function acompanharPedido(
     saiuAs: saiu ? horaDoPedido(p.despachadoEm) : null,
     chegaPorVoltaDe,
     esperaAVez,
+    avisaNaVez: esperaAVez && extra.appLigado === true,
     agendadoPara: String(p.retiradaTipo ?? '') === 'agendado' ? diaEHora(p.agendamento) : null,
     linkAcompanhar: quemEntrega !== 'plataforma' && token && /^https:\/\//i.test(base) ? `${base}/r/${encodeURIComponent(token)}` : null,
     acompanhaPeloApp: quemEntrega === 'plataforma' ? (canal === 'ifood' ? 'pelo app do iFood' : canal === '99food' ? 'pelo app da 99' : 'pelo app da plataforma') : null,

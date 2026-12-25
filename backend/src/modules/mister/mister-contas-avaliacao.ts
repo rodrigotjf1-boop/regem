@@ -22,7 +22,7 @@ export function contasNaAvaliacao(nome: string, perfil: { nivel: NivelDoMister }
 }
 
 /** O que `contas_a_pagar_e_receber` ganha com a conferência ligada, no formato de `MisterContasService.resumo`. */
-export function conferenciaNaAvaliacao(valor: (n: number) => number | null): Record<string, unknown> {
+export function resumoDasContasNaAvaliacao(valor: (n: number) => number | null): Record<string, unknown> {
   const conta = (quem: string, n: number, vencimento: string, mais: Record<string, string> = {}) => ({ quem, loja: LOJA, valor: valor(n), vencimento, ...mais });
   return {
     seguradasPorSuspeita: { quantas: 1, contas: [conta('Imobiliária Boa Vista', 2100, '20/11', { motivo: ROTULO_DO_MOTIVO.cnpj_diferente })] },

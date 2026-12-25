@@ -397,7 +397,7 @@ describe('o que o Mister sabe do que está em andamento', () => {
 
   it('com a chave ligada, o boleto que espera na tela não entrou, e isso é dito com todas as letras', () => {
     expect(linha({})).toBe(
-      '- Boleto recebido às 09:14 (Boa Carne, R$ 1.284,90): lido, e NÃO entrou nas contas a pagar. Espera em Financeiro › Contas a pagar: lançar, liberar ou descartar é lá, com o PIN de aprovação do presidente.',
+      '- Boleto recebido às 09:14 (Boa Carne, R$ 1.284,90): lido, e NÃO entrou nas contas a pagar. Espera em Financeiro › Contas a pagar: lançar, liberar ou descartar é lá, com o PIN de aprovação.',
     );
     expect(linha({}, false)).not.toContain('R$');
     expect(linha({ situacao: 'recusado', motivo: 'descartado' })).toContain('NÃO lançado: a cobrança foi descartada em Financeiro › Contas a pagar.');

@@ -7,13 +7,16 @@ import { uuidDeChave } from '../../common/id-deterministico';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { motorAceita } from '../whatsapp/entregar-ao-robo';
 import { type CanalDaPonte, type PonteCandidata, VIVA_POR_MS, ehCanalDaPonte, quemResponde } from './lideranca';
+import { canalMudo } from './canal-mudo';
 import { type MensagemDoCliente, type RoboNoCaso, casosDoChat, chaveDaConversa, chaveDoMapa, chaveSql } from './casos-do-chat';
+import { avisarCasosNovos } from './casos-novos-do-chat';
 import { NOME_DO_MOTIVO_DA_TRAVA, travaDaPlataforma, primeiroNome } from './texto-do-chat';
 import {
   CHAMEI_A_EQUIPE,
   FALAS_DO_ATENDENTE_POR_HORA,
   type PedidoDoRobo,
   type PedidoParaOAtendente,
+  type SemEnvio,
   agendadoDoPedido,
   chamarPeloLimite,
   decidir,
@@ -21,6 +24,7 @@ import {
   fraseForaDoHorarioNoChat,
   intencaoDoCliente,
   modoDaLinha,
+  naoRespondeu,
 } from './robo-do-chat';
 import { modoEntrega } from '../entregador/modo-entrega';
 import {
@@ -73,7 +77,6 @@ export const JANELA_DA_MARCA_MIN = 30;
 export const MARCAS_POR_RODADA = 100;
 
 const linhas = (r: any): any[] => (Array.isArray(r) ? r : (r?.rows ?? []));
-const nomeDaPlataforma = (canal: string) => (canal === 'ifood' ? 'do iFood' : 'da 99');
 
 // ───────────────────────── quem envia pelo canal (a regra do `pegar`) ─────────────────────────
 
@@ -109,12 +112,18 @@ export async function quemRespondePeloCanalNoBanco(db: any, tenantId: string, un
 }
 
 /**
- * Algum PC ENVIA pelo canal para a loja da conversa? A mesma regra do `pegar`: a ponte que responde pela loja, ou uma ponte
- * sem loja (pega de todas). Sem ele, o que o robô dissesse ficaria na fila e cairia em 30 min (ERR-382).
+ * O robô pode responder por este canal agora? null = pode. Senão, o motivo:
+ *  • `sem_ponte` — nenhum PC envia para a loja da conversa. A mesma regra do `pegar`: a ponte que responde pela loja, ou uma
+ *    ponte sem loja (pega de todas). O que ele dissesse ficaria na fila e cairia em 30 min (ERR-382);
+ *  • `mudo` — a ponte responde, mas as mensagens pararam de sair (`canal-mudo.ts`, ERR-1942).
+ * Nos dois a conversa vai para a equipe. Os avisos automáticos e as falas da equipe seguem indo para a fila com o canal mudo:
+ * a primeira que sair mostra que ele voltou, e o robô volta a responder.
  */
-export async function alguemEnviaPeloCanal(db: any, tenantId: string, unidadeId: string | null, canal: CanalDaPonte): Promise<boolean> {
-  if (await quemRespondePeloCanalNoBanco(db, tenantId, unidadeId, canal)) return true;
-  return unidadeId !== null && !!(await quemRespondePeloCanalNoBanco(db, tenantId, null, canal));
+export async function porQueNaoEnviaPeloCanal(db: any, tenantId: string, unidadeId: string | null, canal: CanalDaPonte): Promise<SemEnvio | null> {
+  const responde =
+    (await quemRespondePeloCanalNoBanco(db, tenantId, unidadeId, canal)) ?? (unidadeId !== null ? await quemRespondePeloCanalNoBanco(db, tenantId, null, canal) : null);
+  if (!responde) return 'sem_ponte';
+  return (await canalMudo(db, tenantId, unidadeId, canal)) ? 'mudo' : null;
 }
 
 /** SQL: o caso `a` cala o robô no chat — aberto, de chat, sem ser o RECADO da abertura (mig 379) nem o do responsável (mig 381). */
@@ -123,7 +132,8 @@ export const casoQueCalaSql = (a: string): SQL =>
 
 /** O padrão da pausa do robô quando a loja fala (o mesmo do WhatsApp — `robo-pausa.ts` › PAUSA_PADRAO_MINUTOS). */
 export const MIN_CONVERSA_DA_LOJA_PADRAO = 60;
-const textoNormal = (col: string) => sql.raw(`regexp_replace(btrim(${col}), '\\s+', ' ', 'g')`);
+/** SQL: o texto da coluna sem espaço sobrando (a plataforma devolve a mensagem que o Regem mandou com as quebras mudadas). */
+export const textoNormal = (col: string) => sql.raw(`regexp_replace(btrim(${col}), '\\s+', ' ', 'g')`);
 
 /**
  * SQL: A LOJA ESTÁ CONVERSANDO com o cliente nesta conversa (10/11/2026, pedido 1948 do iFood: a loja escreveu pelo
@@ -441,7 +451,7 @@ export async function desmarcarEntregues(tx: any, tenantId: string, ids: string[
  * `sempreAbre`: abre mesmo se a última fala for um agradecimento (quem chama decidiu que é da equipe). `id` = o id do caso
  * novo (a rotina passa o da chave — V42).
  */
-async function casoDaConversa(
+export async function casoDaConversa(
   tx: any,
   c: ConversaDaChave,
   robo: RoboNoCaso & { id?: string },
@@ -449,6 +459,12 @@ async function casoDaConversa(
   fala?: string,
 ): Promise<{ novos: any[]; somados: string[] }> {
   return casosDoChat(tx, c.tenantId, [comoMensagem(c, fala)], new Map([[chaveDoMapa({ canal: c.canal, chave: c.chave }), robo]]), equipe, { sempreAbre: true });
+}
+
+/** O que ia ao cliente e não saiu, para a equipe aproveitar: 'Ia dizer: "…"'. */
+export function iaDizer(texto: string | null | undefined): string {
+  const t = String(texto ?? '').replace(/\s+/g, ' ').trim();
+  return t ? `Ia dizer: "${t.length > 300 ? `${t.slice(0, 299).trimEnd()}…` : t}"` : '';
 }
 
 /** O "já chamei a equipe" do caso novo — fora do horário, a frase de fora do horário pela trava da plataforma. */
@@ -476,9 +492,8 @@ export async function responderNoChatDaPlataforma(db: any, emitir: Emitir | unde
   if (!ids.length || ids.some((id) => !id) || new Set(ids).size !== 1) throw new BadRequestException('Conversa do chat inválida.');
   const c = await conversaDaChave(db, chaveDoChat(ids[0] as string));
   if (!c) throw new NotFoundException('Conversa do chat não encontrada.');
-  const plataforma = nomeDaPlataforma(c.canal);
-  // Lidos fora da transação (uma leitura que falhe não a derruba): quem envia pelo canal e a situação da equipe da loja.
-  const [envia, equipe] = await Promise.all([alguemEnviaPeloCanal(db, c.tenantId, c.unidadeId, c.canal), situacoesPorLoja(db, c.tenantId, [c.unidadeId])]);
+  // Lidos fora da transação (uma leitura que falhe não a derruba): se o canal envia e a situação da equipe da loja.
+  const [semEnvio, equipe] = await Promise.all([porQueNaoEnviaPeloCanal(db, c.tenantId, c.unidadeId, c.canal), situacoesPorLoja(db, c.tenantId, [c.unidadeId])]);
   const trava = travaDaPlataforma(texto);
   const r = await db.transaction(async (tx: any): Promise<{ resposta: Omit<RespostaNoChat, 'ok'>; novos: any[]; somados: string[] }> => {
     const nada = { novos: [] as any[], somados: [] as string[] };
@@ -536,8 +551,9 @@ export async function responderNoChatDaPlataforma(db: any, emitir: Emitir | unde
       }
       liberado = true;
     }
-    // NINGUÉM ENVIA pelo canal agora: a resposta ficaria na fila e cairia em 30 min — vira caso (V88), sem "já chamei".
-    if (!envia) {
+    // NADA SAI pelo canal agora (nenhum PC envia, ou ele parou de enviar): a resposta ficaria na fila — vira caso (V88), sem
+    // "já chamei". O que o atendente ia dizer vai no resumo: quem responder pelo aplicativo aproveita.
+    if (semEnvio) {
       await limparMarcas(tx, c);
       if (liberado) return { resposta: { enviado: false, motivo: 'ninguem_envia' }, ...nada };
       const chateado = ehChateado(fala);
@@ -547,9 +563,12 @@ export async function responderNoChatDaPlataforma(db: any, emitir: Emitir | unde
         {
           urgente: chateado,
           resumo: {
-            motivo: 'O atendente virtual respondeu, mas nenhum PC da ponte envia pelo chat agora',
+            motivo:
+              semEnvio === 'mudo'
+                ? 'O atendente virtual respondeu, mas as mensagens não estão saindo pelo chat agora'
+                : 'O atendente virtual respondeu, mas nenhum PC da ponte envia pelo chat agora',
             quer: fala.replace(/\s+/g, ' ').trim().slice(0, 300) || null,
-            jaFez: `Não respondeu: nenhum PC da ponte envia pelo chat ${plataforma} agora`,
+            jaFez: [naoRespondeu(c.canal, semEnvio).replace(/\.$/, ''), ...(trava.ok ? [iaDizer(texto)] : [])].filter(Boolean).join('. '),
             humor: chateado ? 'chateado' : null,
           },
         },
@@ -601,7 +620,7 @@ export async function responderNoChatDaPlataforma(db: any, emitir: Emitir | unde
     await limparMarcas(tx, c);
     return { resposta: { enviado: true, enviados: trava.partes.map(() => 'texto') }, ...nada };
   });
-  for (const chamado of r.novos) emitir?.('atendimento.novo', { tenantId: c.tenantId, chamado });
+  await avisarCasosNovos(db, emitir, c.tenantId, r.novos);
   for (const id of r.somados) emitir?.('atendimento.mudou', { tenantId: c.tenantId, id, motivo: 'atendente_virtual_no_chat' });
   return { ok: true, ...r.resposta };
 }
@@ -803,7 +822,7 @@ export async function semRespostaDoAtendente(db: any, emitir: Emitir | undefined
     try {
       const c = await conversaDaChave(db, chaveDoChat(String(id)));
       if (!c) continue;
-      const [envia, equipe] = await Promise.all([alguemEnviaPeloCanal(db, c.tenantId, c.unidadeId, c.canal), situacoesPorLoja(db, c.tenantId, [c.unidadeId])]);
+      const [semEnvio, equipe] = await Promise.all([porQueNaoEnviaPeloCanal(db, c.tenantId, c.unidadeId, c.canal), situacoesPorLoja(db, c.tenantId, [c.unidadeId])]);
       const r: any = await repetirNoImpasse(() => db.transaction(async (tx: any) => {
         await tx.execute(sql`select 1 from robo_config where tenant_id = ${c.tenantId}::uuid for update`);
         const [ainda] = linhas(
@@ -827,21 +846,21 @@ export async function semRespostaDoAtendente(db: any, emitir: Emitir | undefined
             resumo: {
               motivo: 'O atendente virtual não respondeu',
               quer: c.texto.replace(/\s+/g, ' ').trim().slice(0, 300) || null,
-              jaFez: envia ? 'Avisou o cliente no chat que chamou a equipe da loja' : `Não respondeu: nenhum PC da ponte envia pelo chat ${nomeDaPlataforma(c.canal)} agora`,
+              jaFez: semEnvio ? naoRespondeu(c.canal, semEnvio) : 'Avisou o cliente no chat que chamou a equipe da loja',
               humor: chateado ? 'chateado' : null,
             },
           },
           equipe,
         );
-        if (envia) await enfileirarNoChat(tx, c.tenantId, casos.novos.map((n) => naFila(c, fraseDoChamado(n, equipe))));
+        if (!semEnvio) await enfileirarNoChat(tx, c.tenantId, casos.novos.map((n) => naFila(c, fraseDoChamado(n, equipe))));
         await limparMarcas(tx, c);
         return casos;
       }), noImpasse);
-      for (const chamado of r.novos) {
+      for (let i = 0; i < r.novos.length; i++) {
         abertos++;
         log.log?.(`atendente virtual no chat sem resposta virou caso (empresa ${c.tenantId}).`);
-        emitir?.('atendimento.novo', { tenantId: c.tenantId, chamado });
       }
+      await avisarCasosNovos(db, emitir, c.tenantId, r.novos);
       for (const sid of r.somados) emitir?.('atendimento.mudou', { tenantId: c.tenantId, id: sid, motivo: 'atendente_virtual_sem_resposta' });
     } catch (e: any) {
       log.warn(`atendente virtual no chat sem resposta (fala ${id}): ${e?.message ?? e}`);

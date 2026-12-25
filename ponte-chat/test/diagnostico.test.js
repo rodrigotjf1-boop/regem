@@ -105,3 +105,21 @@ test('a resposta leva o status só quando é recusa ou erro (400 em diante)', ()
   d.resposta('https://order-manager-api.ifood.com.br/orderManager/v1.0/merchants/experiences', { a: 1 });
   assert.equal('status' in d.ultimos.at(-1), false);
 });
+
+// 0.8.1 — de 09 a 24/12/2026 o Gestor novo recusou 552 mensagens e o diário só dizia "resumo": em que tela, ninguém sabia.
+test('o envio que parou: a etapa e a forma da tela, UMA vez por tela (o número do pedido não faz outra), sem dígitos', () => {
+  const d = new Diagnostico(null, 'sal', { gravar: false });
+  const parou = (numero, extra = {}) => ({ ok: false, codigo: 'resumo', etapas: [`✓ abri o pedido #${numero} no quadro`, `✗ o resumo do pedido #${numero} não abriu`], detalhes: [{ caminho: 'div.x > header.y', botoes: [] }], ...extra });
+  assert.equal(d.anotarParada('ifood', parou('3118')), true);
+  assert.equal(d.anotarParada('ifood', parou('4052')), false, 'a mesma tela com outro pedido não repete');
+  assert.equal(d.anotarParada('ifood', parou('4052', { detalhes: [{ caminho: 'section.z', botoes: [] }] })), true, 'outra tela entra');
+  assert.equal(d.anotarParada('99food', parou('4052')), true, 'o outro canal é outra tela');
+  assert.deepEqual(d.ultimos.map(({ t: _t, ...x }) => x)[0], { ev: 'envio_parou', canal: 'ifood', codigo: 'resumo', etapa: '✗ o resumo do pedido #0000 não abriu', detalhes: [{ caminho: 'div.x > header.y', botoes: [] }] });
+  assert.equal(d.ultimos.length, 3);
+});
+
+test('o envio que saiu, a tela ocupada e o já apertado não são "parou"', () => {
+  const d = new Diagnostico(null, 'sal', { gravar: false });
+  for (const r of [null, { ok: true, etapas: [] }, { ok: false, adiar: true, etapas: ['✗ ocupado'] }, { ok: false, apertou: true, incerto: true, etapas: ['✗ sem eco'] }]) assert.equal(d.anotarParada('ifood', r), false);
+  assert.equal(d.ultimos.length, 0);
+});

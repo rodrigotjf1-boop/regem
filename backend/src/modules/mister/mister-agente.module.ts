@@ -72,6 +72,8 @@ import { MisterGuardadosService } from './mister-guardados.service';
 import { MisterMeusAvisosService } from './mister-meus-avisos.service';
 import { MisterVencimentosService } from './mister-vencimentos.service';
 import { MisterNotasCompraService } from './mister-notas-compra.service';
+import { MisterFiscalAvisosService } from './mister-fiscal-avisos.service';
+import { MisterFiscalService } from './mister-fiscal.service';
 import { VencimentosModule } from '../vencimentos/vencimentos.module';
 import { MisterModule } from './mister.module';
 
@@ -200,6 +202,10 @@ import { MisterModule } from './mister.module';
     // Notas de compra pela SEFAZ, fase N3: a consulta, as duas ações com o PIN (confirmar e "não conheço") e os botões dos avisos.
     // O serviço da tela é achado na hora pelo ModuleRef (o módulo das notas é só da nuvem — ERR-321).
     MisterNotasCompraService,
+    // Fiscal do restaurante, fase FR4: a consulta, as três ações com os botões, e os avisos. Os dois acham a conferência na hora
+    // (`ModuleRef`): o módulo dela é só da nuvem e não entra aqui.
+    MisterFiscalService,
+    MisterFiscalAvisosService,
   ],
   // F4.2a (mig 433): as rotas públicas da página do link com PIN (`/m/<código>`), que respondem pelo serviço das propostas.
   // M3a parte 3: a parte "Documentos" do Mister na loja (a lista e o "Desfazer o lançamento").

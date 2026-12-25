@@ -646,6 +646,9 @@ if (!app.requestSingleInstanceLock()) {
       // a conversa que não abriu: o que a 99 mostrou, para a próxima falha ter prova de quem foi (ERR-556)
       if (r && r.ok === false && diagnostico && ['encerrada', 'numero_errado', 'sem_campo', 'gaveta'].includes(r.codigo))
         diagnostico.anotar({ ev: 'conversa_99_nao_abriu', codigo: r.codigo, carregando: r.carregando === true, aviso: r.avisoDa99 || null });
+      // a caixa da 99 que estava na frente do botão do chat: a que ele fechou e a que ficou para uma pessoa (0.8.1)
+      for (const e of (r && r.etapas) || []) if (diagnostico && e.startsWith('• fechei uma')) diagnostico.anotar({ ev: 'caixa_99_fechada', qual: e.slice(2, 162) });
+      if (diagnostico) diagnostico.anotarParada('99food', r);
       return r;
     } catch (e) {
       registrarErro(`envio pela 99: ${e && e.message}`);
@@ -767,8 +770,9 @@ if (!app.requestSingleInstanceLock()) {
   function enviarItem(item, opcoes) {
     return noGestorSemFoco(async (ctx) => {
       const r = await envio.enviar(ctx, { numero: item.pedidoNumero, pedidoExterno: item.pedidoExterno, texto: item.texto }, { ecoMs: ECO_MS, ...opcoes });
+      if (diagnostico) diagnostico.anotarParada('ifood', r);
       const volta = await envio.voltarAoQuadro(ctx.pagina, item.pedidoNumero);
-      if (diagnostico) diagnostico.anotar({ ev: 'saida_voltou', conversa: !!(volta.conversa && volta.conversa.ok), resumo: !!(volta.resumo && volta.resumo.ok) });
+      if (diagnostico) diagnostico.anotar({ ev: 'saida_voltou', conversa: envio.comoVoltou(volta.conversa), resumo: envio.comoVoltou(volta.resumo) });
       return r;
     });
   }

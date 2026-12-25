@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { sql } from 'drizzle-orm';
+import { appDoEntregadorLigadoSql } from './app-do-entregador';
 import { HORAS_DO_AVISO_ABERTO } from './aviso-ao-entregador';
 
 // O NOME DO ENTREGADOR QUE O CLIENTE PODE VER (26/11/2026, ERR-623 — a análise do atendente achou o nome indo ao robô sem
@@ -54,18 +55,22 @@ export async function telefonesDosQueCompartilham(db: any, tenantId: string, ids
   }
 }
 
-/** O que o ACOMPANHAR do atendente leva do entregador da loja (Q6): o contato liberado e o aviso aberto no app. */
+/** O que o ACOMPANHAR do atendente leva do entregador da loja (Q6): o contato liberado, o aviso aberto no app e o app ligado. */
 export type EntregadorNoAcompanhar = {
   contatoDoEntregador: { nome: string | null; telefone: string } | null;
   entregadorAvisado: boolean;
+  /** O app dele está ligado agora: é o que faz sair o "está indo até você" e o mostra no mapa (ERR-1950). */
+  appLigado: boolean;
 };
 
 /**
  * De cada pedido que SAIU com o entregador da LOJA (`despachado`, com `entregadorId`): o contato que o cliente pode receber
  * (só com a permissão dele — `telefonesDosQueCompartilham`) e se ESSE entregador já tem no app um aviso aberto de que o
  * cliente perguntou pelo pedido (mig 391: o automático "onde está"/"demora" ou o que a equipe encaminhou; sem resposta, das
- * últimas `HORAS_DO_AVISO_ABERTO`). Duas consultas para a lista toda; as tabelas são só da nuvem — sem elas (servidor da
- * loja), nada. Nunca rejeita: o acompanhar segue sem (o atendente não diz o que não sabe).
+ * últimas `HORAS_DO_AVISO_ABERTO`) que ele VIU ou que está num app ligado agora — o aviso parado num app fechado não é
+ * "o entregador já foi avisado" (ERR-1943). E se o app dele está ligado agora, para o atendente saber se o "está indo até você" vai
+ * sair (ERR-1950). Duas consultas para a lista toda; as tabelas são só da nuvem — sem elas (servidor da loja), nada. Nunca rejeita:
+ * o acompanhar segue sem (o atendente não diz o que não sabe).
  */
 export async function entregadorParaOAcompanhar(
   db: any,
@@ -81,6 +86,7 @@ export async function entregadorParaOAcompanhar(
   if (!sairam.length || !tenantId) return saida;
   let telefones = new Map<string, string>();
   const avisados = new Set<string>();
+  const ligados = new Set<string>();
   try {
     telefones = await telefonesDosQueCompartilham(db, tenantId, sairam.map((p) => p.entregadorId));
   } catch {
@@ -88,23 +94,30 @@ export async function entregadorParaOAcompanhar(
   }
   try {
     // O aviso do MESMO entregador que está com o pedido agora (se o pedido trocou de mão, o aviso antigo não vale).
+    const ligado = appDoEntregadorLigadoSql(tenantId, sql`pe.entregador_id`);
     const r: any = await db.execute(sql`
-      select distinct a.pedido_id::text as id from entregador_aviso a
-        join pedido_externo pe on pe.id = a.pedido_id and pe.tenant_id = a.tenant_id and pe.entregador_id = a.colaborador_id
-       where a.tenant_id = ${tenantId}::uuid
-         and a.pedido_id = any(string_to_array(${sairam.map((p) => uuid(p.id)).join(',')}, ',')::uuid[])
-         and a.respondido_em is null
-         and a.criado_em > now() - make_interval(hours => ${HORAS_DO_AVISO_ABERTO})
-         and (a.origem = 'atendimento' or a.motivo in ('onde_esta', 'demora'))`);
-    for (const x of r?.rows ?? r ?? []) avisados.add(String(x.id));
+      select pe.id::text as id, ${ligado} as app,
+             exists (select 1 from entregador_aviso a
+                      where a.tenant_id = pe.tenant_id and a.pedido_id = pe.id and a.colaborador_id = pe.entregador_id
+                        and a.respondido_em is null
+                        and a.criado_em > now() - make_interval(hours => ${HORAS_DO_AVISO_ABERTO})
+                        and (a.origem = 'atendimento' or a.motivo in ('onde_esta', 'demora'))
+                        and (a.visto_em is not null or ${ligado})) as avisado
+        from pedido_externo pe
+       where pe.tenant_id = ${tenantId}::uuid
+         and pe.id = any(string_to_array(${sairam.map((p) => uuid(p.id)).join(',')}, ',')::uuid[])`);
+    for (const x of r?.rows ?? r ?? []) {
+      if (x.avisado === true) avisados.add(String(x.id));
+      if (x.app === true) ligados.add(String(x.id));
+    }
   } catch {
-    /* sem a tabela (servidor da loja) ou falha na leitura: ninguém avisado — o atendente não promete */
+    /* sem a tabela (servidor da loja) ou falha na leitura: ninguém avisado e nenhum app ligado — o atendente não promete */
   }
   for (const p of sairam) {
     const id = String(p.id);
     const tel = telefones.get(String(p.entregadorId)) ?? null;
     const nome = p.entregadorNome ? String(p.entregadorNome) : null;
-    saida.set(id, { contatoDoEntregador: tel ? { nome, telefone: tel } : null, entregadorAvisado: avisados.has(id) });
+    saida.set(id, { contatoDoEntregador: tel ? { nome, telefone: tel } : null, entregadorAvisado: avisados.has(id), appLigado: ligados.has(id) });
   }
   return saida;
 }

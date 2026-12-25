@@ -40,6 +40,7 @@ import { recebeOAvisoDoMarketing } from './mister-avisos-marketing';
 import { adiarAteODiaSeguro, botaoSoDaConversa, ehAvisoDeNotaDeCompra, notaPodeIrA, notasDoAviso } from './mister-avisos-notas-compra';
 import { ehAvisoDeVencimento, vencimentoPodeIrA } from './mister-avisos-vencimentos';
 import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
+import { ehAvisoDoFiscal, fiscalPodeIrA, prazoDoFiscal, semRespostaNoFiscal, soDaConversaNoFiscal } from './mister-avisos-fiscal';
 import { dataNaTela } from '../vencimentos/vencimentos.regras';
 import { trilhaDoAviso } from './mister-avisos-historico.service';
 import { NOME_DO_DESTINO, RegraDoAviso, TIPOS_DA_DISTRIBUICAO, TipoDeAviso, ehAvisoDeSeguranca, ehAvisoDoMarketing, ehTipoDeAviso, tipoDoAviso } from './mister-avisos.regras';
@@ -306,6 +307,8 @@ export class MisterParaVoceService {
     if (!vencimentoPodeIrA(a, e.nivel)) return false;
     // Notas de compra (N3): as que bateram, o "não chegou" e o fornecedor fora do cadastro, também.
     if (!notaPodeIrA(a, e.nivel)) return false;
+    // O fiscal, só o presidente — nem pela trilha de quem mudou de perfil.
+    if (!fiscalPodeIrA(a, e.nivel)) return false;
     // Contas a pagar (C3): a segurada, o golpe, o extrato, e a de aluguel e seguro, também.
     if (!contaPodeIrA(a, e.nivel)) return false;
     if (ehAvisoDeSeguranca(a.tipo)) return e.nivel === 'presidente';
@@ -330,9 +333,10 @@ export class MisterParaVoceService {
     const esperando = situacao === 'espera';
     // Os botões do WhatsApp e, para o presidente, os da proposta que ainda vale (a de um aviso é sempre de um toque).
     const pendente = p && p.situacao === 'proposta' && new Date(p.venceEm).getTime() > agora.getTime() ? p : undefined;
-    // Notas de compra (N3): o "Não conheço" (a IA pergunta o motivo) e o "Agora não" (a tela tem o dela) só valem na conversa. Contas a
-    // pagar (C3): "Mando a foto", também.
-    const doAviso = a.tipo === 'ponto_oficial_parou' ? [] : this.avisos.botoesDoAviso(a, e.nivel).filter((b) => (!ehAvisoDeNotaDeCompra(a.tipo) || !botaoSoDaConversa(b.id)) && !contaSoNaConversa(b.id));
+    // Notas de compra (N3): o "Não conheço" (a IA pergunta o motivo) e o "Agora não" (a tela tem o dela) só valem na conversa. O "Agora não" do
+    // fiscal e o "Mando a foto" das contas a pagar (C3) também.
+    const soNaConversa = (id: string) => (ehAvisoDeNotaDeCompra(a.tipo) && botaoSoDaConversa(id)) || soDaConversaNoFiscal(id) || contaSoNaConversa(id);
+    const doAviso = a.tipo === 'ponto_oficial_parou' ? [] : this.avisos.botoesDoAviso(a, e.nivel).filter((b) => !soNaConversa(b.id));
     const botoes = !a.aberto || situacao === 'guardado' ? [] : pendente ? pendente.botoes : doAviso;
     const adiado = situacao === 'andamento' && !lido.ciente ? ordens.calados.find((c) => c.escopo === 'caso' && c.alvo === a.id) : undefined;
     // A nota adiada até depois do último dia seguro: quem volta a falar dela, naquele dia, é o aviso obrigatório.
@@ -394,7 +398,7 @@ export class MisterParaVoceService {
       return volta ? `nada vai à SEFAZ, e eu volto a falar em ${dataNaTela(volta.fala)}, o último dia seguro` : 'nada vai à SEFAZ; continua aberto até a nota ser respondida';
     }
     // Contas a pagar (C3): o que acontece com a conta, e nunca "eu pago".
-    return seNinguemResponderAConta(a, hojeISO()) ?? 'continua aberto até se resolver';
+    return seNinguemResponderAConta(a, hojeISO()) || (ehAvisoDoFiscal(a.tipo) && semRespostaNoFiscal(a.dados)) || 'continua aberto até se resolver';
   }
 
   // ───────────────────────────── as autorizações, os documentos e as sugestões ─────────────────────────────
@@ -911,7 +915,7 @@ const frase = (t: string | null): string => {
 /** O dia até quando faz diferença responder, quando o aviso tem um. */
 function diaDoPrazo(a: AvisoDoBanco): string | null {
   if (ehAvisoDasContas(a.tipo)) return prazoDoAvisoDaConta(a);
-  const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : null;
+  const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : prazoDoFiscal(a);
   return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
 }
 /** O nome do aviso como "Avisos e relatórios" mostra; a sugestão não tem um. */

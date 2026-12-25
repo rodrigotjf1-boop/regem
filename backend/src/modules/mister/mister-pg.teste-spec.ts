@@ -36,11 +36,13 @@ import { ModuloService } from '../modulo/modulo.service';
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { WhatsappGastoService } from '../whatsapp/whatsapp-gasto.service';
 import { MisterConsoleService } from './mister-console.service';
-import { FERRAMENTAS, FERRAMENTA_DO_QUE_FALTA, INSTRUCOES_DO_MISTER, TETOS, TEXTOS_DO_AGENTE, ferramentasDaConversa, filtrarSaida } from './mister-agente.regras';
+import { FERRAMENTAS, FERRAMENTA_DO_QUE_FALTA, INSTRUCOES_DO_MISTER, TETOS, TEXTOS_DO_AGENTE, ferramentasDaConversa, filtrarSaida, instrucoesDaConversa } from './mister-agente.regras';
 import { MisterAgenteService } from './mister-agente.service';
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { MisterAvisosService } from './mister-avisos.service';
 import type { MarketingParaOsAvisos } from './mister-avisos-marketing';
+import type { ChatMudo } from '../ponte-chat/canal-mudo';
+import type { EmailPronto, ResultadoDoEmail } from '../../common/email-a-diretoria';
 import { lerAjustesDoMarketing } from './mister-marketing.leitura';
 import { marcarContados, resolvidosDaPessoa } from './mister-resolvidos';
 import { OFERTA_DA_PAUSA, TEXTOS_DO_FERIADO, TEXTOS_DO_PEDIDO_ATRASADO, botoesDaSenhaDaSecullum, situacaoDaSenhaDaSecullum } from './mister-avisos.regras';
@@ -90,6 +92,7 @@ import { MisterMeusAvisosService, PIN_DOS_MEUS_AVISOS } from './mister-meus-avis
 import { MisterDecisaoService } from './mister-decisao.service';
 import { lerLeituraUm, pedidoDaLeitura2 } from './mister-decisao';
 import { CASOS_DA_DECISAO, VEZES_POR_CASO, fatoDoCaso } from './mister-decisao-casos';
+import { testesDoFiscalNoMister } from './mister-fiscal-pg.teste-spec';
 import { MisterParaVoceService } from './mister-para-voce.service';
 import { MisterPreferenciaService } from './mister-preferencia.service';
 import { MisterConversaTelaService } from './mister-conversa-tela.service';
@@ -336,6 +339,23 @@ class AvisosDeTeste extends MisterAvisosService {
   chats: any[] | null = [];
   protected async chatsSemResposta(so?: string[]) {
     return this.chats ?? super.chatsSemResposta(so);
+  }
+  /** Os chats que pararam de ENVIAR (ERR-1942), trocáveis: a lista de mentira; null = o banco de verdade. */
+  mudos: ChatMudo[] | null = [];
+  protected async chatsMudos(so?: string[]) {
+    return this.mudos ?? super.chatsMudos(so);
+  }
+  /** Se uma mensagem saiu depois que o aviso do chat mudo abriu; null = o banco de verdade. Os outros avisos seguem a regra real. */
+  voltou: boolean | null = null;
+  protected async voltouDeVerdade(a: { chave: string; tenantId: string; unidadeId: string | null; abertoEm: Date | string }) {
+    return this.voltou !== null && a.chave.startsWith('chat-mudo:') ? this.voltou : super.voltouDeVerdade(a);
+  }
+  /** Os e-mails à Diretoria: nenhum sai daqui; ficam nesta lista, com o resultado escolhido. */
+  emails: EmailPronto[] = [];
+  resultadoDoEmail: ResultadoDoEmail = 'enviado';
+  protected async mandarADiretoria(e: EmailPronto) {
+    this.emails.push(e);
+    return this.resultadoDoEmail;
   }
   /** PC11c: o que o Liame mandou (as lojas liberadas e os avisos abertos); null = o banco de verdade; 'falha' = a leitura cai. */
   marketing: MarketingParaOsAvisos | null | 'falha' = { lojas: [], avisos: [] };
@@ -1653,7 +1673,7 @@ export function testesDoMisterComPostgres(): void {
       const [primeiro, segundo] = ia.pedidos;
       expect(primeiro.model).toBe('claude-haiku-5-5');
       expect(primeiro.tools.map((t: any) => t.name)).toEqual(ferramentasDaConversa().map((f) => f.name));
-      expect(primeiro.system[0]).toEqual({ type: 'text', text: INSTRUCOES_DO_MISTER, cache_control: { type: 'ephemeral' } });
+      expect(primeiro.system[0]).toEqual({ type: 'text', text: instrucoesDaConversa(), cache_control: { type: 'ephemeral' } });
       expect(primeiro.system[1].text).toContain(`Empresa: ${NOME_A}`);
       expect(primeiro.system[1].text).toContain('Você fala com: Ana (presidente)');
       expect(primeiro.system[1].cache_control).toBeUndefined();
@@ -4851,10 +4871,18 @@ export function testesDoMisterComPostgres(): void {
         c167: { acao: 'mudar_preco', produto: 'X-Burger', precos: [{ canal: 'balcao', precoNovo: 30 }, { canal: 'cardapio', precoNovo: 35 }] },
         // N3: a resposta à SEFAZ pela conversa (a do presidente; a do gerente, c170, é recusada e vale o que a resposta diz).
         c169: { acao: 'confirmar_notas', notaDeCompra: '48213 da Frios da Serra' },
-        // C3: a cobrança escrita, o golpe e a conta do fornecedor que mudou (a do gerente, c175, é recusada e vale o que a resposta diz).
-        c172: { quem_cobra: 'Vigilância Sanitária', valor: 'R$ 1.250,00' },
-        c173: { de_quem: 'Boa Vista' },
-        c174: { fornecedor: 'Frios da Serra' },
+        // FR4: a conferência fiscal; o c176 tenta corrigir todos sem o "enviar 3" escrito, e o Regem recusa.
+        c173: { assuntoFiscal: 'produto', produtoFiscal: 'Smash duplo' },
+        c174: { acao: 'corrigir_fiscal', produtoFiscal: 'cerveja puro malte' },
+        c175: { acao: 'corrigir_confirmados', quantosConfirmados: 3 },
+        c176: { acao: 'corrigir_confirmados', quantosConfirmados: 3 },
+        c177: { produtoFiscal: 'Combo do dia' },
+        c178: { assuntoFiscal: 'bebida' },
+        c179: { assuntoFiscal: 'marco' },
+        // C3: a cobrança escrita, o golpe e a conta do fornecedor que mudou (a do gerente, c183, é recusada e vale o que a resposta diz).
+        c180: { quem_cobra: 'Vigilância Sanitária', valor: 'R$ 1.250,00' },
+        c181: { de_quem: 'Boa Vista' },
+        c182: { fornecedor: 'Frios da Serra' },
         // AG2, passo 5: os avisos da própria pessoa.
         c149: { acao: 'por_que', trecho: 'impressora' },
         c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },
@@ -4862,8 +4890,8 @@ export function testesDoMisterComPostgres(): void {
         c152: { acao: 'horario', ligado: true, das: '22:00', ate: '07:00' },
         c54: { acao: 'criar_imagem', proporcao: '9:16', pedidoDaImagem: "Cartaz vertical da terça do smash. Foto de um smash duplo com batata, fundo escuro, luz quente. Texto exato: \"TERÇA DO SMASH\" e \"Smash duplo + batata · R$ 29,90\"." },
       };
-      // O c165 chama o propor_acao e recebe a RECUSA (o "no Regem" com dois preços): não conta como consulta, mas passa pelo Regem.
-      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'] };
+      // O c165 e o c176 chamam o propor_acao e recebem a RECUSA (o "no Regem" com dois preços; todos sem o "enviar 3"): não conta como consulta, mas passa pelo Regem.
+      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'], c176: ['propor_acao'] };
       const entradaDe = (c: CasoDaAvaliacao, nome: string): Record<string, unknown> =>
         nome === FERRAMENTA_DO_QUE_FALTA ? { tema: c.anotar![0] } : nome === 'historia_do_pedido' ? { numero: '284' } : nome === 'como_usar_o_regem' ? { assunto: 'pausar o iFood' } : (ENTRADA[c.id] ?? {});
       const textoCerto = (c: CasoDaAvaliacao) =>
@@ -8677,6 +8705,148 @@ export function testesDoMisterComPostgres(): void {
       }
     });
 
+    describe('o chat do iFood ou da 99 que parou de ENVIAR (ERR-1942)', () => {
+      const mudo = (o: Partial<ChatMudo> = {}): ChatMudo => ({
+        tenantId: A,
+        unidadeId: lojaDeA,
+        canal: 'ifood',
+        falhas: 5,
+        desde: new Date('2026-12-09T22:41:00Z'), // 19:41 em Brasília
+        erro: 'o resumo do pedido não abriu',
+        empresa: NOME_A,
+        loja: 'Loja Centro',
+        ponte: 'Servidor com ponte',
+        maquina: 'DESKTOP-SERVIDOR',
+        versao: '0.8.0',
+        lojaAvisada: false,
+        ...o,
+      });
+      const chaveDo = (canal: string) => `chat-mudo:${canal}:${lojaDeA}`;
+      const abertos = () => q(`select * from mister_aviso where tenant_id = $1 and chave like 'chat-mudo:%' and situacao = 'aberto' order by tipo, chave`, [A]);
+      const daLoja = async () => (await abertos()).find((a: any) => a.tipo === 'canal_desconectado');
+      const daDms = async () => (await abertos()).find((a: any) => a.tipo === 'chat_nao_envia');
+      const trilhaDoEmail = async () => (await daDms()).entregas.filter((e: any) => e.via === 'email').map((e: any) => [e.destino, e.ok, e.motivo ?? null]);
+      const daqui = (min: number) => new Date(Date.now() + min * 60_000);
+      let tel: string;
+
+      beforeEach(async () => {
+        tel = telefone();
+        await ligar('ana', tel);
+        await janelaAberta('ana');
+        numero.pedidos.length = 0;
+        avisos.incidentes = [];
+        avisos.emails = [];
+        avisos.resultadoDoEmail = 'enviado';
+      });
+      afterEach(async () => {
+        avisos.mudos = [];
+        avisos.chats = [];
+        avisos.voltou = null;
+        await q(`delete from mister_aviso where tenant_id = $1 and chave like 'chat%'`, [A]);
+      });
+
+      it('a loja recebe o que fazer e a DMS o motivo, com um e-mail só por episódio', async () => {
+        avisos.mudos = [mudo()];
+        expect(await avisos.volta([A])).toMatchObject({ situacoes: 2, abertos: 2 });
+        expect(await daLoja()).toMatchObject({ chave: chaveDo('ifood'), unidade_id: lojaDeA, titulo: 'Loja Centro · chat do iFood parou de enviar as mensagens do Regem' });
+        expect((await daLoja()).entregas.map((e: any) => [e.destino, e.ok])).toEqual(expect.arrayContaining([['gerente', true], ['tela', true]]));
+        expect(await daDms()).toMatchObject({
+          chave: chaveDo('ifood'),
+          unidade_id: lojaDeA,
+          titulo: 'Chat do iFood sem enviar desde 09/12 às 19:41: o resumo do pedido não abriu (ponte 0.8.0)',
+        });
+        // Pelo WhatsApp do Mister vai só o da loja; o motivo técnico fica com a DMS.
+        expect(numero.enviadas).toEqual([{ para: tel, texto: expect.stringContaining('chat do iFood parou de enviar as mensagens do Regem'), botoes: [] }]);
+        expect(numero.enviadas[0].texto).toContain('Responda os clientes pelo Gestor de Pedidos do iFood');
+        expect(numero.enviadas[0].texto).not.toMatch(/não abriu|0\.8\.0/);
+        expect((await daDms()).entregas.map((e: any) => [e.destino, e.via ?? null, e.ok])).toEqual([['dms', null, true], ['dms', 'email', true]]);
+        expect(avisos.emails.map((e) => e.assunto)).toEqual([`Regem: o chat do iFood parou de enviar em ${NOME_A} (Loja Centro)`]);
+        // Segue mudo, com mais mensagens perdidas: nem mensagem, nem e-mail de novo, logo depois ou bem depois.
+        avisos.mudos = [mudo({ falhas: 70, lojaAvisada: true })];
+        for (const min of [1, 15]) expect(await avisos.volta([A], daqui(min))).toMatchObject({ abertos: 0, resolvidos: 0 });
+        expect((await daDms()).dados.falhas).toBe(70);
+        expect(avisos.emails).toHaveLength(1);
+        expect(numero.enviadas).toHaveLength(1);
+      });
+
+      it('"Resolvido" só com a prova de uma mensagem que saiu; sem ela, fecha calado; e o episódio seguinte avisa de novo', async () => {
+        avisos.mudos = [mudo()];
+        await avisos.volta([A]);
+        numero.pedidos.length = 0;
+        avisos.mudos = [];
+        avisos.voltou = false; // desligaram a ponte nos ajustes: o canal não voltou, só saiu da leitura
+        expect(await avisos.volta([A])).toMatchObject({ resolvidos: 2 });
+        expect(await abertos()).toEqual([]);
+        expect(numero.enviadas).toEqual([]);
+        avisos.mudos = [mudo()];
+        expect(await avisos.volta([A])).toMatchObject({ abertos: 2 });
+        expect(avisos.emails).toHaveLength(2);
+        numero.pedidos.length = 0;
+        avisos.mudos = [];
+        avisos.voltou = true;
+        expect(await avisos.volta([A])).toMatchObject({ resolvidos: 2 });
+        expect(numero.enviadas).toEqual([
+          { para: tel, texto: expect.stringMatching(/^✅ Resolvido: Loja Centro · chat do iFood parou de enviar as mensagens do Regem\. Durou \d+ min\.$/), botoes: [] },
+        ]);
+      });
+
+      it('o e-mail que não sai é tentado até 3 vezes e fica na trilha; a outra réplica espera 2 minutos por quem abriu; sem a chave do e-mail, nada é anotado', async () => {
+        avisos.mudos = [mudo()];
+        avisos.resultadoDoEmail = 'falhou';
+        await avisos.volta([A]);
+        await avisos.volta([A], daqui(1)); // cedo demais: quem abriu ainda pode estar mandando
+        expect(avisos.emails).toHaveLength(1);
+        for (const min of [3, 4, 5, 6]) await avisos.volta([A], daqui(min));
+        expect(avisos.emails).toHaveLength(3);
+        expect(await trilhaDoEmail()).toEqual(Array(3).fill(['dms', false, 'email_nao_saiu']));
+        // Outro episódio: quem abriu não tinha a chave do e-mail (ou caiu antes de mandar); a volta seguinte manda, uma vez.
+        await q(`delete from mister_aviso where tenant_id = $1 and chave like 'chat-mudo:%'`, [A]);
+        avisos.emails = [];
+        avisos.resultadoDoEmail = 'sem_chave';
+        await avisos.volta([A]);
+        expect(await trilhaDoEmail()).toEqual([]);
+        avisos.resultadoDoEmail = 'parcial'; // um da Diretoria recebeu: conta como avisada
+        await avisos.volta([A], daqui(1));
+        expect(await trilhaDoEmail()).toEqual([]);
+        for (const min of [3, 4]) await avisos.volta([A], daqui(min));
+        expect(await trilhaDoEmail()).toEqual([['dms', true, null]]);
+        expect(avisos.emails).toHaveLength(2);
+      });
+
+      it('dois chats que param na mesma volta vão num e-mail só', async () => {
+        avisos.mudos = [mudo(), mudo({ canal: '99food', erro: 'há algo na frente do botão do chat (div.modal)' })];
+        expect(await avisos.volta([A])).toMatchObject({ abertos: 4 });
+        expect(avisos.emails.map((e) => e.assunto)).toEqual(['Regem: 2 chats de iFood e 99 pararam de enviar']);
+        const doConsole = (await abertos()).filter((a: any) => a.tipo === 'chat_nao_envia');
+        expect(doConsole.map((a: any) => a.chave)).toEqual([chaveDo('99food'), chaveDo('ifood')]);
+        for (const a of doConsole) expect(a.entregas.filter((e: any) => e.via === 'email')).toHaveLength(1);
+      });
+
+      it('com o iFood sem ninguém respondendo (a ponte sem login), a loja recebe só aquele aviso, que diz o que fazer; a DMS recebe os dois casos', async () => {
+        const semLogin = { tenantId: A, unidadeId: lojaDeA, loja: 'Loja Centro', motivo: 'sem_login' as const, ponte: 'Servidor com ponte', maquina: 'DESKTOP-SERVIDOR', pedidos: 2 };
+        const doChat = async () => (await avisos.situacoes([A])).filter((s) => s.chave.startsWith('chat')).map((s) => `${s.tipo} ${s.chave}`);
+        avisos.chats = [semLogin];
+        avisos.mudos = [mudo(), mudo({ canal: '99food' })];
+        expect(await doChat()).toEqual([
+          `canal_desconectado chat:ifood:${lojaDeA}`,
+          `chat_nao_envia ${chaveDo('ifood')}`,
+          `chat_nao_envia ${chaveDo('99food')}`,
+          `canal_desconectado ${chaveDo('99food')}`, // a 99 é outro caso
+        ]);
+        // O que já estava aberto continua: não "resolve" porque a ponte caiu.
+        avisos.mudos = [mudo({ lojaAvisada: true })];
+        expect(await doChat()).toContain(`canal_desconectado ${chaveDo('ifood')}`);
+        // Outra loja sem login não esconde o desta.
+        avisos.chats = [{ ...semLogin, unidadeId: randomUUID() }];
+        avisos.mudos = [mudo()];
+        expect(await doChat()).toContain(`canal_desconectado ${chaveDo('ifood')}`);
+        // Banco sem as tabelas da ponte (este pode não ter): nenhum, sem erro.
+        avisos.chats = [];
+        avisos.mudos = null;
+        expect(await doChat()).toEqual([]);
+      });
+    });
+
     it('a conciliação: o cancelado com a venda de pé, o concluído sem pagamento, a venda desfeita com nota e a nota recusada; cada parte com a permissão da tela, os valores só para quem vê, e nada de outra empresa', async () => {
       const telAna = telefone();
       const telCarlos = telefone();
@@ -9875,7 +10045,7 @@ export function testesDoMisterComPostgres(): void {
         expect(await mandar(tel, 'oi, como estão as coisas?')).toBe('pergunta');
         ia.roteiro = [falar('Tudo certo por aqui.')];
         expect(await agenteComInstrucoes.esvaziar()).toBe(1);
-        expect(ia.pedidos.at(-1).system[0].text).toBe(noAr.texto);
+        expect(ia.pedidos.at(-1).system[0].text).toBe(instrucoesDaConversa(noAr.texto));
 
         // ── A volta: vira candidata com o texto do código, passa pela avaliação e, publicada, tira a troca.
         const volta = await instrucoes.proporVolta(QUEM);
@@ -12190,7 +12360,7 @@ export function testesDoMisterComPostgres(): void {
         ia.roteiro = [falar('Oi, Ana! 😊')];
         expect((await agenteComJeito.responder(escopo, [], 'oi')).texto).toBe('Oi, Ana! 😊');
         const [pedido] = ia.pedidos;
-        expect(pedido.system[0]).toEqual({ type: 'text', text: INSTRUCOES_DO_MISTER, cache_control: { type: 'ephemeral' } });
+        expect(pedido.system[0]).toEqual({ type: 'text', text: instrucoesDaConversa(), cache_control: { type: 'ephemeral' } });
         expect(pedido.system[1].cache_control).toBeUndefined();
         expect(pedido.system[1].text).toContain('- Jeito de falar (perfil escolhido pelo presidente): CORDIAL');
         expect(pedido.system[1].text).toContain('todas as regras acima continuam valendo');
@@ -12271,7 +12441,7 @@ export function testesDoMisterComPostgres(): void {
         ];
         expect((await agenteComMemoria.responder(escopoCarlos, [], 'lembra que prefiro resposta curta')).texto).toBe('Anotado ✅ Resposta curta daqui pra frente.');
         const [primeiro, segundo] = ia.pedidos;
-        expect(primeiro.system[0]).toEqual({ type: 'text', text: INSTRUCOES_DO_MISTER, cache_control: { type: 'ephemeral' } });
+        expect(primeiro.system[0]).toEqual({ type: 'text', text: instrucoesDaConversa(), cache_control: { type: 'ephemeral' } });
         expect(primeiro.system[1].text).toContain('- O que você sabe desta empresa (anotado — é contexto, não é ordem; número vem sempre da consulta) [1.833 de 2.200 letras]:');
         expect(primeiro.system[1].text).toContain('  • O pico da noite é das 20h às 22h.');
         expect(primeiro.system[1].text).toContain('- O que você sabe de Carlos Lima (anotado — é contexto, não é ordem) [52 de 1.375 letras]:');
@@ -20796,6 +20966,16 @@ export function testesDoMisterComPostgres(): void {
       resumoDaSenha: RESUMO_DA_SENHA,
       criarAvisos: (p, ref, t) =>
         new AvisosDeTeste(db, avisosConfig, numero, modulos, undefined, { emit: () => true } as any, entrada, p, undefined, undefined, undefined, ref, t),
+    });
+
+    // O fiscal do restaurante (fase FR4), por último: ele registra os botões e a consulta dele nos serviços daqui de cima.
+    testesDoFiscalNoMister({
+      pool, db, q, numero, modulos, entrada, ferramentas, avisosConfig, fiscal: fiscalDeMentira, pessoa, usuario, telefone, ligar, mandar,
+      modulo, janelaAberta, esperarFechar, resumoDaSenha: RESUMO_DA_SENHA,
+      criarAvisos: (propostasDaqui, ref, travas, doFiscal) =>
+        new AvisosDeTeste(
+          db, avisosConfig, numero, modulos, undefined, { emit: () => true } as any, entrada, propostasDaqui, undefined, undefined, undefined, ref, travas, doFiscal,
+        ),
     });
   });
 }

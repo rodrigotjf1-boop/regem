@@ -1,5 +1,5 @@
 import { RespostaDaIa } from '../ia/ia-empresa.service';
-import { FERRAMENTAS, INSTRUCOES_DO_MISTER, ferramentasDaConversa } from './mister-agente.regras';
+import { FERRAMENTAS, INSTRUCOES_DO_MISTER, ferramentasDaConversa, instrucoesDaConversa } from './mister-agente.regras';
 import { PortasDoLaco, cacheDeUmaHora, responderComFerramentas } from './mister-laco';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -90,13 +90,13 @@ describe('as marcas de cache do pedido do Mister', () => {
 });
 
 /**
- * O retrato do que vai em TODO pedido do Mister (medido em 11/12/2026; de novo em 20/12/2026, com a `meus_avisos` do AG2; em 22/12/2026, com os dois preços do Regem da mig 609; em 24/12/2026, com as notas de compra pela SEFAZ, fase N3; e em 25/12/2026, com as contas a pagar conferidas, fase C3). Tolerância de 2% para baixo e para cima: um ajuste
+ * O retrato do que vai em TODO pedido do Mister (medido em 11/12/2026; de novo em 20/12/2026, com a `meus_avisos` do AG2; em 22/12/2026, com os dois preços do Regem da mig 609; em 24/12/2026, com as notas de compra pela SEFAZ, fase N3; e em 25/12/2026, com a conferência fiscal, que só vai ao modelo com `FISCAL_CONFERENCIA=1`, e as três ferramentas das contas a pagar, que só vão com `CONTAS_CONFERIDAS=1`). Tolerância de 2% para baixo e para cima: um ajuste
  * pequeno passa; uma ferramenta nova ou um parágrafo novo pede atualizar o número aqui, no mesmo PR.
  */
 const RETRATO = {
-  letrasDasInstrucoes: 51_181,
-  letrasDasFerramentas: 118_381,
-  ferramentas: 70,
+  letrasDasInstrucoes: 52_488,
+  letrasDasFerramentas: 120_723,
+  ferramentas: 71,
   ferramentasDaConversa: 56,
 };
 
@@ -111,5 +111,25 @@ describe('o retrato do pedido do Mister', () => {
     const fora = (Object.keys(RETRATO) as Array<keyof typeof RETRATO>).filter((k) => Math.abs(agora[k] - RETRATO[k]) > RETRATO[k] * 0.02);
     // A mensagem do erro traz os números de agora, prontos para colar.
     expect({ fora, agora }).toEqual({ fora: [], agora });
+  });
+
+  it('com a conferência fiscal desligada, nada dela vai ao modelo; ligada, a consulta, as três ações e a regra', () => {
+    const antes = process.env.FISCAL_CONFERENCIA;
+    const DO_FISCAL = [
+      'conferencia_fiscal', 'corrigir_fiscal', 'corrigir_confirmados', 'mandar_ao_contador', 'produtoFiscal', 'codigosFiscais', 'quantosConfirmados', 'assuntoAoContador',
+      'textoAoContador',
+    ];
+    const oQueVai = () => instrucoesDaConversa() + JSON.stringify(ferramentasDaConversa());
+    try {
+      delete process.env.FISCAL_CONFERENCIA;
+      expect(DO_FISCAL.filter((n) => oQueVai().includes(n))).toEqual([]);
+      const semEla = oQueVai().length;
+      process.env.FISCAL_CONFERENCIA = '1';
+      expect(DO_FISCAL.filter((n) => !oQueVai().includes(n))).toEqual([]);
+      expect(oQueVai().length).toBeGreaterThan(semEla);
+    } finally {
+      if (antes === undefined) delete process.env.FISCAL_CONFERENCIA;
+      else process.env.FISCAL_CONFERENCIA = antes;
+    }
   });
 });

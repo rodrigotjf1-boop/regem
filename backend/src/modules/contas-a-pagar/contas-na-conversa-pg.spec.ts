@@ -130,16 +130,16 @@ descrever('As contas a pagar na conversa do Mister (Postgres)', () => {
     const notas = new MisterNotasService(b.db, numero, ia, {} as any, b.financeiro, {} as any, b.auditoria, undefined, undefined, undefined, undefined, undefined, b.peloMister);
     documentos = new MisterDocumentosService(b.db, numero, ia, b.financeiro, conversa, entrada, b.auditoria, notas, midia, propostas, undefined, b.peloMister);
     doMister = new MisterContasService(b.db, ferramentas, propostas, entrada, documentos, numero, midia, b.contas, b.leitura, b.peloMister, b.pin, b.aviso, b.deTodoMes, b.paraAvisar);
-    // O construtor das ações tem 24 peças; aqui valem só o banco, as ferramentas, as propostas, o número, a auditoria, o Financeiro, os fornecedores e as contas.
+    // O construtor das ações tem 25 peças; aqui valem só o banco, as ferramentas, as propostas, o número, a auditoria, o Financeiro, os fornecedores e as contas.
     acoes = new (MisterAcoesService as any)(
-      b.db, ferramentas, propostas, numero, undefined, undefined, b.auditoria, ...Array(5).fill(undefined), b.financeiro, b.fornecedores, ...Array(9).fill(undefined), doMister,
+      b.db, ferramentas, propostas, numero, undefined, undefined, b.auditoria, ...Array(5).fill(undefined), b.financeiro, b.fornecedores, ...Array(10).fill(undefined), doMister,
     );
     for (const s of [propostas, documentos, doMister, acoes]) s.onModuleInit();
 
     const preferencia = new MisterPreferenciaService(b.db);
     const configDosAvisos = new MisterAvisosConfigService(b.db, b.auditoria);
     const avisos = new MisterAvisosService(
-      b.db, configDosAvisos, numero, modulos, undefined, undefined, entrada, propostas, undefined, undefined, undefined, undefined, new MisterTravasService(b.db, numero, entrada, preferencia), b.paraAvisar,
+      b.db, configDosAvisos, numero, modulos, undefined, undefined, entrada, propostas, undefined, undefined, undefined, undefined, new MisterTravasService(b.db, numero, entrada, preferencia), undefined, b.paraAvisar,
     );
     paraVoce = new MisterParaVoceService(
       b.db, ferramentas, preferencia, avisos, configDosAvisos, new MisterRelatoriosConfigService(b.db, b.auditoria), propostas, entrada, numero, b.auditoria, new IaEmpresaService(b.db),

@@ -144,6 +144,11 @@ export type SituacaoDaPonte =
       pausadas?: string[];
       /** Quantas conversas da 99 têm mensagem esperando o chat voltar (ERR-556). Servidor antigo: não vem. */
       chat99SemAbrir?: number;
+      /**
+       * Os canais que pararam de ENVIAR (ERR-1942): nada do que o Regem escreve chega ao cliente. `caixa`: a janela que a 99
+       * deixou aberta na frente do chat ('' = sem o nome dela; null = o motivo é outro). Servidor antigo: não vem.
+       */
+      mudos?: { canal: 'ifood' | '99food'; desde: string; caixa: string | null }[];
       ultimaMensagemEm: string | null;
     };
 /** Os padrões do servidor (`AJUSTE_IFOOD_PADRAO`): a tela usa enquanto não leu. */

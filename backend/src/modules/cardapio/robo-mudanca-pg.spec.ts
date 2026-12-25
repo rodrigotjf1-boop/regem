@@ -180,7 +180,7 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     if (antes.edge !== undefined) process.env.EDGE_MODE = antes.edge;
     if (antes.osrm !== undefined) process.env.OSRM_URL = antes.osrm;
     if (empresas.length) {
-      for (const t of ['nota_fiscal', 'fiscal_config', 'entregador_aviso', 'atendimento_chamado', 'robo_carrinho', 'robo_config', 'pedido_trava', 'pedido_alteracao', 'pedido_envio', 'pedido_notificacao', 'impressao_job', 'producao_pedido',
+      for (const t of ['nota_fiscal', 'fiscal_config', 'entregador_aviso', 'entregador_posicao', 'atendimento_chamado', 'robo_carrinho', 'robo_config', 'pedido_trava', 'pedido_alteracao', 'pedido_envio', 'pedido_notificacao', 'impressao_job', 'producao_pedido',
         'cashback_movimento', 'cashback_saldo', 'cashback_plano', 'pedido_externo', 'lancamento_caixa', 'comanda', 'cliente_endereco', 'cliente',
         'cardapio_senha_seq', 'cardapio_bairro', 'cardapio_config', 'produto', 'categoria_produto', 'equipamento', 'edge_heartbeat', 'edge_comando',
         'colaborador', 'funcao', 'unidade'])
@@ -189,6 +189,14 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     }
     await pool.end();
   }, 120_000);
+
+  /** O app do entregador (aqui, o gestor da loja de teste) mandou a posição há tantos minutos: até 10, está ligado (ERR-1943). */
+  const appHa = (l: { t: string; gestor: string }, min: number) =>
+    q(
+      `insert into entregador_posicao (colaborador_id, tenant_id, lat, lng, atualizado_em) values ($1, $2, -22.9, -43.2, now() - make_interval(mins => $3::int))
+       on conflict (colaborador_id) do update set atualizado_em = excluded.atualizado_em`,
+      [l.gestor, l.t, min],
+    );
 
   // ── a loja de teste: X-Bacon (R$ 32), Batata (R$ 14, em PROMOÇÃO por R$ 12 no cardápio) e Suco (R$ 7) vão para a
   //    cozinha; a Água (R$ 3) não. Impressoras da cozinha e do caixa na rede. `provedor` = a via do WhatsApp da loja.
@@ -1456,7 +1464,32 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       expect(r.orientacao).toBe('Diga que passou o cancelamento para a equipe da loja, que avisa o entregador e responde aqui.');
       expect(r.orientacao).not.toMatch(/não diga/i);
       expect(await casos(p.id)).toEqual([expect.objectContaining({ tipo: 'cancelamento', prioridade: 'urgente' })]);
+      // O caso diz à equipe o que aconteceu de verdade: ninguém avisou o entregador ainda (antes, dizia "avisei").
+      expect((await casos(p.id))[0].mensagem).toContain('Já fiz: só passei para a equipe. Falta avisar quem está levando para segurar e aguardar a loja');
       expect(await situacao(p.id)).toBe('despachado'); // em rota, quem cancela é a equipe
+    });
+
+    it('em rota com o entregador da loja: com o app dele aberto, avisa e diz que avisou; fechado, o recado fica e a equipe liga (ERR-1943)', async () => {
+      const naRua = async (appMin: number) => {
+        const l = await loja();
+        const p = await pedidoAceito(l);
+        await q(`update pedido_externo set status = 'despachado', despachado_em = now(), entregador_id = $2 where id = $1`, [p.id, l.gestor]);
+        await appHa(l, appMin);
+        const r: any = await roboCancela.mexerNosItens(await l.ctx(), { acao: 'cancelar_pedido_feito', observacao: 'Não vou receber' });
+        const [aviso] = await q(`select chamado_id, texto from entregador_aviso where pedido_id = $1`, [p.id]);
+        const [caso] = await q(`select id, mensagem from atendimento_chamado where pedido_id = $1`, [p.id]);
+        expect(aviso.texto).toContain('Segure o pedido e aguarde a loja decidir');
+        expect(aviso.chamado_id).toBe(caso.id); // o caso mostra quando ele abrir ou responder
+        return { r, mensagem: caso.mensagem as string };
+      };
+      const aberto = await naRua(0);
+      expect(aberto.r).toMatchObject({ ok: true, emRota: true, avisouEntregador: true, chamouEquipe: true });
+      expect(aberto.r.orientacao).toContain('já avisou o entregador pelo app');
+      expect(aberto.mensagem).toContain('Já fiz: avisei o entregador pelo app para segurar e aguardar a loja');
+      const fechado = await naRua(11);
+      expect(fechado.r).toMatchObject({ ok: true, emRota: true, avisouEntregador: false, chamouEquipe: true });
+      expect(fechado.r.orientacao).toBe('Diga que passou o cancelamento para a equipe da loja, que avisa o entregador e responde aqui.');
+      expect(fechado.mensagem).toContain('Já fiz: deixei o recado no app do entregador, mas o app dele não está aberto. Falta ligar para ele segurar e aguardar a loja');
     });
 
     it('o "Pronto" que chega entre a pergunta e o "Sim, cancelar": a gravação condicional não cancela — vai para a pausa', async () => {
@@ -1699,6 +1732,11 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       let r: any = await robo.mexerNosItens(c, { acao: 'pedido_observacao', observacao: 'não buzinar' });
       expect(r).toMatchObject({ ok: false, motivo: 'sem_app', chamaEquipe: true });
       await q(`update pedido_externo set entregador_id = $2 where id = $1`, [p.id, l.gestor]);
+      // Com o app dele fechado, quem avisa é a equipe (ERR-1943); aberto, o recado vai a ele.
+      r = await robo.mexerNosItens(c, { acao: 'pedido_observacao', observacao: 'não buzinar' });
+      expect(r).toMatchObject({ ok: false, motivo: 'sem_app', chamaEquipe: true });
+      await q(`delete from entregador_aviso where pedido_id = $1`, [p.id]);
+      await appHa(l, 0);
       r = await robo.mexerNosItens(c, { acao: 'pedido_observacao', observacao: 'não buzinar' });
       expect(r).toMatchObject({ ok: true });
       expect(r.feito).toContain('recado mandado ao app do entregador');
@@ -1835,6 +1873,7 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       const p = await pedidoAceito(l);
       const c = await l.ctx();
       await q(`update pedido_externo set status = 'despachado', entregador_id = $2 where id = $1`, [p.id, l.gestor]);
+      await appHa(l, 0);
       let r: any = await roboComEquipe.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' });
       expect(ultimo().texto).toContain('O pedido já saiu: aviso o entregador pelo app.');
       r = await roboComEquipe.mexerNosItens(c, { acao: 'confirmar_mudanca' });
@@ -1866,6 +1905,7 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
         const l = await loja();
         const p = await pedidoAceito(l);
         await q(`update pedido_externo set status = 'despachado', entregador_id = $2 where id = $1`, [p.id, l.gestor]);
+        await appHa(l, 0);
         await q(`insert into edge_heartbeat (tenant_id, unidade_id, versao) values ($1,$2,'1.30.17')`, [l.t, l.u]);
         const c = await l.ctx();
         await robo.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' });
