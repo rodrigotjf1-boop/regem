@@ -126,6 +126,11 @@ descrever('o calendário da loja (Postgres)', () => {
       await svc.excluir(presidente, null, id);
       expect(await nasLojas()).toEqual(['2027-01-08', '2027-01-07', '2027-01-07']);
 
+      // O feriado que cai DEPOIS do período mostrado: a 1ª parcela do 13º sai de 30/11 e volta para dentro dele.
+      await q(`insert into dia_especial (tenant_id, unidade_id, data, tipo, nome) values ($1,$2,'2026-11-30','feriado','Padroeiro')`, [t, lojaA]);
+      const parcela = async (de: string, ate: string) => (await svc.listar(t, lojaA, de, ate)).filter((e) => e.nome.includes('1ª parcela')).map((e) => e.dia);
+      expect([await parcela('2026-11-01', '2026-11-28'), await parcela('2026-11-28', '2026-12-10')]).toEqual([['2026-11-27'], []]);
+
       // Na empresa de uma loja só, o feriado dela é o da empresa.
       await q(`update unidade set deleted_at = now() where id = $1`, [lojaB]);
       expect(await salario(null)).toBe('2027-01-08');

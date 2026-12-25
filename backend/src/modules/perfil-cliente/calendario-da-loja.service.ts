@@ -14,6 +14,7 @@ import {
   diaValido,
   diasEntre,
   eventosDaRegra,
+  fimDoMes,
   lerEventoDaLoja,
   ocorrencias,
   somarDias,
@@ -89,8 +90,8 @@ export class CalendarioDaLojaService {
   async listar(tenantId: string, unidadeId: string | null, de: string, ate: string): Promise<ItemDoCalendario[]> {
     const daLoja = unidadeId ? sql`and (x.unidade_id = ${unidadeId}::uuid or x.unidade_id is null)` : sql``;
     const [feriados, loja, escala] = await Promise.all([
-      // O 5º dia útil conta desde o dia 1º: o feriado da cidade de antes de `de` também muda a data do salário.
-      feriadosDaCidade(this.db, tenantId, `${de.slice(0, 8)}01`, ate),
+      // Os meses inteiros: o 5º dia útil conta desde o dia 1º, e a parcela do 13º que vence num feriado depois de `ate` volta para antes dele.
+      feriadosDaCidade(this.db, tenantId, `${de.slice(0, 8)}01`, fimDoMes(ate)),
       this.db.execute(sql`
         select x.id, x.nome, x.tipo, to_char(x.dia, 'YYYY-MM-DD') as dia, to_char(x.hora, 'HH24:MI') as hora, x.repete,
                x.unidade_id, u.nome as unidade_nome

@@ -5,10 +5,13 @@
 // Só o Simples. Outro regime tem outras datas (e elas são de outra fase): `regimeDaEmpresa` recusa com o motivo, e nenhuma data daqui
 // aparece para ele.
 
-/** O dia em que as fontes foram lidas. Mudou uma regra ou releu uma norma: muda aqui. */
+/** O dia em que as fontes foram lidas. Mudou uma regra ou releu uma norma: muda aqui (ou na fonte, se foi só ela). */
 export const FONTES_LIDAS_EM = '2026-12-14';
 
-export const FONTES = {
+type Fonte = { nome: string; url: string; /** Lida em outro dia que não o das outras. */ lidaEm?: string };
+const listaDeFontes = <Id extends string>(fontes: Record<Id, Fonte>): Readonly<Record<Id, Fonte>> => fontes;
+
+export const FONTES = listaDeFontes({
   'BR-12': {
     nome: 'Resolução CGSN 196/2026: o fim do regime de caixa e a Defis de 2026',
     url: 'https://agenciagov.ebc.com.br/noticias/202611/comite-gestor-do-simples-nacional-publica-novas-regras-para-o-simples-nacional-e-para-a-transicao-da-reforma-tributaria',
@@ -66,13 +69,24 @@ export const FONTES = {
     nome: 'Resolução CGSN 196/2026, o texto oficial',
     url: 'https://normas.receita.fazenda.gov.br/sijut2consulta/link.action?idAto=154694',
   },
-} as const;
+  'LEI-8620': {
+    nome: 'Lei 8.620/1993, art. 7º: o INSS do 13º até 20 de dezembro, ou no dia com banco antes',
+    url: 'https://www.planalto.gov.br/ccivil_03/leis/L8620.htm',
+    lidaEm: '2026-12-25',
+  },
+  'LC-123': {
+    nome: 'Lei Complementar 123/2006, art. 13, § 1º, IX: a parte do trabalhador fica fora do DAS',
+    url: 'https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp123.htm',
+    lidaEm: '2026-12-25',
+  },
+});
 export type IdDaFonte = keyof typeof FONTES;
-export const fontesPorId = (ids: readonly IdDaFonte[]) => ids.map((id) => ({ id, ...FONTES[id], lidaEm: FONTES_LIDAS_EM }));
+export const fontesPorId = (ids: readonly IdDaFonte[]) =>
+  ids.map((id) => ({ id, nome: FONTES[id].nome, url: FONTES[id].url, lidaEm: FONTES[id].lidaEm ?? FONTES_LIDAS_EM }));
 
 export const TIPOS = [
   'salario', 'esocial', 'fgts', 'inss_ir', 'consignado', 'das', 'destda', 'dctfweb', 'parcelamento',
-  'dctfweb_13', 'decimo_1', 'decimo_2', 'decimo_variavel', 'defis', 'janela_ibs_cbs', 'janela_simples', 'taxa_prefeitura',
+  'dctfweb_13', 'inss_13', 'decimo_1', 'decimo_2', 'decimo_variavel', 'defis', 'janela_ibs_cbs', 'janela_simples', 'taxa_prefeitura',
 ] as const;
 export type Tipo = (typeof TIPOS)[number];
 export const ehTipo = (v: unknown): v is Tipo => TIPOS.includes(v as Tipo);
@@ -174,8 +188,8 @@ export const OBRIGACOES: Readonly<Record<Tipo, TipoDeObrigacao>> = {
   },
   inss_ir: {
     especie: 'pagar', area: 'imposto', deQuem: 'empresa', quando: { cada: 'mes', dia: 20, depois: 1 }, semBanco: 'antecipa',
-    nome: (c) => `INSS e IR descontados de ${c.mes}`, sub: () => 'O DARF da DCTFWeb',
-    oQueE: (c) => `O INSS e o imposto de renda descontados da equipe em ${c.mes}.`,
+    nome: (c) => `INSS e IR descontados de ${c.mes}`, sub: (c) => (c.numero === DEZEMBRO ? 'O DARF da DCTFWeb, com o IR do 13º' : 'O DARF da DCTFWeb'),
+    oQueE: (c) => `O INSS e o imposto de renda descontados da equipe em ${c.mes}${c.numero === DEZEMBRO ? ', com o imposto de renda do 13º. O INSS do 13º venceu antes, em 20 de dezembro' : ''}.`,
     regra: 'Dia 20 do mês seguinte. Antecipa em dia sem banco.',
     quem: 'O contador gera o DARF; você paga.', guia: 'dia_do_contador', fontes: ['BR-36'],
   },
@@ -229,6 +243,14 @@ export const OBRIGACOES: Readonly<Record<Tipo, TipoDeObrigacao>> = {
     oQueE: (c) => `A declaração das contribuições sobre o 13º de ${c.ano}.`,
     regra: 'Até 20 de dezembro. Antecipa em dia sem banco.', quem: 'O contador entrega.', guia: null, fontes: ['BR-36'],
   },
+  // O que se PAGA com a declaração de cima. O DAS não cobre: a parte do trabalhador fica fora dele.
+  inss_13: {
+    especie: 'pagar', area: 'imposto', deQuem: 'empresa', quando: { cada: 'ano', mes: 12, dia: 20, depois: 0 }, semBanco: 'antecipa',
+    nome: (c) => `INSS descontado do 13º de ${c.ano}`, sub: () => 'O DARF da DCTFWeb do 13º',
+    oQueE: (c) => `O INSS descontado da equipe no 13º de ${c.ano}.`,
+    regra: 'Até 20 de dezembro. Em dia sem banco, no dia com banco antes.',
+    quem: 'O contador gera o DARF; você paga.', guia: 'dia_do_contador', fontes: ['LEI-8620', 'LC-123'],
+  },
   decimo_1: {
     especie: 'pagar', area: 'folha', deQuem: 'loja', quando: { cada: 'ano', parcela: 1 }, semBanco: 'antecipa',
     nome: () => '13º salário, 1ª parcela', sub: pessoas, oQueE: () => 'A 1ª parcela do 13º, pelo total que o contador mandou.',
@@ -257,7 +279,8 @@ export const OBRIGACOES: Readonly<Record<Tipo, TipoDeObrigacao>> = {
     especie: 'declarar', area: 'imposto', deQuem: 'empresa', quando: { cada: 'ano', mes: 3, dia: 31, depois: 1 }, semBanco: 'antecipa',
     nome: (c) => `Declaração anual do Simples de ${c.ano}`, sub: () => 'A Defis',
     oQueE: (c) => `A declaração anual do Simples, com as informações de ${c.ano}.`,
-    regra: 'Até 31 de março do ano seguinte.', quem: 'O contador entrega.', guia: null, fontes: ['BR-12'],
+    regra: 'Até 31 de março do ano seguinte. A norma não diz o que fazer em dia sem expediente: conte com o dia útil antes.',
+    quem: 'O contador entrega.', guia: null, fontes: ['BR-12'], confirmar: 'o que fazer quando o dia não tem expediente',
   },
   janela_ibs_cbs: {
     especie: 'escolher', area: 'janela', deQuem: 'empresa', quando: { cada: 'ano', janelaDe: 3, depois: 0 }, semBanco: 'ja_util',

@@ -17,13 +17,13 @@ const vence = (tipo: Tipo, competencia: string, o?: DaLoja) => dataDaObrigacao(t
 const contexto = (mais: Partial<Contexto> = {}): Contexto => ({ mes: 'novembro', numero: 11, ano: 2026, pessoas: 14, consignado: false, ...mais });
 
 describe('agenda de impostos e obrigações: as datas', () => {
-  it('este fim de ano, dia a dia: as nove linhas do protótipo, e só elas (mais o acerto da parte variável)', () => {
+  it('este fim de ano, dia a dia: as nove linhas do protótipo, mais o INSS do 13º e o acerto da parte variável', () => {
     expect(diaADia('2026-12-01', '2027-01-20')).toEqual({
       // Sábado: o 5º dia útil, contando o sábado.
       '2026-12-05': ['salario 2026-11'],
       '2026-12-15': ['esocial 2026-11'],
       // O dia 20 é domingo: estes antecipam para a sexta.
-      '2026-12-18': ['fgts 2026-11', 'inss_ir 2026-11', 'consignado 2026-11', 'dctfweb_13 2026', 'decimo_2 2026'],
+      '2026-12-18': ['fgts 2026-11', 'inss_ir 2026-11', 'consignado 2026-11', 'dctfweb_13 2026', 'inss_13 2026', 'decimo_2 2026'],
       // E o DAS passa para a segunda.
       '2026-12-21': ['das 2026-11'],
       '2026-12-28': ['destda 2026-11'],
@@ -41,7 +41,10 @@ describe('agenda de impostos e obrigações: as datas', () => {
   it('o que acontece uma vez: as parcelas do 13º, a Defis e as janelas', () => {
     expect([vence('decimo_1', '2026'), vence('decimo_2', '2026')]).toEqual(['2026-11-30', '2026-12-18']);
     expect(dataDaObrigacao('decimo_2', '2026')).toMatchObject({ naRegra: '2026-12-20', mudou: 'antecipou' });
-    expect(vence('defis', '2026')).toBe('2027-03-31');
+    // O INSS do 13º tem prazo próprio na lei: 20/12 ou o dia com banco antes. O feriado da cidade não mexe nele.
+    expect([vence('inss_13', '2026'), vence('inss_13', '2027'), vence('inss_13', '2028', { feriadosDaCidade: ['2028-12-20'] })]).toEqual(['2026-12-18', '2027-12-20', '2028-12-20']);
+    // A Defis de 2028 vence num sábado, depois da Sexta-feira Santa: conta-se com a quinta.
+    expect([vence('defis', '2026'), vence('defis', '2028')]).toEqual(['2027-03-31', '2029-03-29']);
     expect(dataDaObrigacao('janela_ibs_cbs', '2027')).toEqual({ abre: '2027-03-01', vence: '2027-03-31', naRegra: null, mudou: null });
     // A janela de setembro de 2027 é a do Simples de 2028.
     expect(dataDaObrigacao('janela_simples', '2028')).toMatchObject({ abre: '2027-09-01', vence: '2027-09-30' });
@@ -144,6 +147,7 @@ describe('agenda de impostos e obrigações: o último dia seguro e a guia', () 
     expect([10, 15, 18].map((d) => guiaEsperadaAte('das', '2027-01-20', d))).toEqual(['2027-01-10', '2027-01-15', '2027-01-18']);
     // Em dezembro o FGTS vence na sexta, 18: a guia do dia 18 tem de chegar até a quinta.
     expect(guiaEsperadaAte('fgts', '2026-12-18', 18)).toBe('2026-12-17');
+    expect([10, 15, 18].map((d) => guiaEsperadaAte('inss_13', '2026-12-18', d))).toEqual(['2026-12-10', '2026-12-15', '2026-12-17']);
     expect(guiaEsperadaAte('parcelamento', '2026-12-30', 15)).toBe('2026-12-20');
     expect(guiaEsperadaAte('taxa_prefeitura', '2027-04-30', 15)).toBe('2027-03-31');
     // O que não tem guia não tem esse dia.
@@ -181,6 +185,8 @@ describe('agenda de impostos e obrigações: o que se lê', () => {
     expect([OBRIGACOES.salario.sub(contexto()), OBRIGACOES.salario.sub(contexto({ pessoas: 1 })), OBRIGACOES.salario.sub(contexto({ pessoas: null }))]).toEqual(['14 pessoas', '1 pessoa', 'O salário da equipe']);
     expect(OBRIGACOES.fgts.nome(contexto({ mes: 'dezembro', numero: 12 }))).toBe('FGTS de dezembro e do 13º');
     expect(OBRIGACOES.fgts.oQueE(contexto({ consignado: true }))).toBe('O FGTS da folha de novembro, com a 1ª parcela do 13º, com a parcela do consignado de quem tem.');
+    expect([OBRIGACOES.inss_ir.sub(contexto()), OBRIGACOES.inss_ir.sub(contexto({ mes: 'dezembro', numero: 12 }))]).toEqual(['O DARF da DCTFWeb', 'O DARF da DCTFWeb, com o IR do 13º']);
+    expect(OBRIGACOES.inss_13.nome(contexto({ mes: '', numero: 0 }))).toBe('INSS descontado do 13º de 2026');
     expect(OBRIGACOES.janela_simples.nome(contexto({ mes: '', numero: 0, ano: 2028 }))).toBe('Janela do Simples de 2028');
     expect([mesEscrito('2026-11'), mesEscrito('2027-01-20')]).toEqual(['novembro', 'janeiro']);
     // Só o DAS de dezembro de 2026 soma o que o regime de caixa deixou para trás.
@@ -191,7 +197,7 @@ describe('agenda de impostos e obrigações: o que se lê', () => {
   it('a tabela está inteira: o que se paga tem quem paga, a declaração não tem guia, e toda fonte existe e diz quando foi lida', () => {
     for (const tipo of TIPOS) {
       const o = OBRIGACOES[tipo];
-      expect(fontesPorId(o.fontes).every((f) => f.url.startsWith('https://') && f.lidaEm === '2026-12-14')).toBe(true);
+      expect(fontesPorId(o.fontes).every((f) => f.url.startsWith('https://') && f.nome.length > 10 && /^2026-12-(14|25)$/.test(f.lidaEm))).toBe(true);
       // A taxa da prefeitura traz a fonte da regra da cidade, em Vencimentos.
       expect(o.fontes.length > 0).toBe(tipo !== 'taxa_prefeitura');
       if (o.especie !== 'pagar') expect(o.guia).toBeNull();
@@ -201,6 +207,10 @@ describe('agenda de impostos e obrigações: o que se lê', () => {
       }
     }
     expect(TIPOS.filter((t) => quemFazAObrigacao(t) === 'contador')).toEqual(['esocial', 'destda', 'dctfweb', 'dctfweb_13', 'defis']);
+    expect(TIPOS.filter((t) => OBRIGACOES[t].guia === 'dia_do_contador')).toEqual(['fgts', 'inss_ir', 'das', 'inss_13']);
+    // Onde a norma não fala do dia sem banco, a tela diz que falta confirmar.
+    expect(TIPOS.filter((t) => OBRIGACOES[t].confirmar)).toEqual(['decimo_1', 'decimo_2', 'decimo_variavel', 'defis']);
+    expect(fontesPorId(['BR-36', 'LEI-8620']).map((f) => f.lidaEm)).toEqual(['2026-12-14', '2026-12-25']);
   });
 
   it('o gerente só alcança o salário, o 13º e a taxa da loja', () => {

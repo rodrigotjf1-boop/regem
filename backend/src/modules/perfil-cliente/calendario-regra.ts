@@ -202,6 +202,8 @@ export const diaDeBancoAntes = (dia: string, feriadosDaCidade: readonly string[]
 
 /** O último dia com banco do mês. */
 export const ultimoDiaDeBanco = (ano: number, mes: number): string => anteciparAoBanco(iso(dataUtc(ano, mes + 1, 0)));
+/** O último dia do mês de `dia`: quem lê os feriados de um período lê os meses inteiros. */
+export const fimDoMes = (dia: string): string => iso(dataUtc(Number(dia.slice(0, 4)), Number(dia.slice(5, 7)) + 1, 0));
 
 /**
  * O 5º dia útil do mês para o salário (CLT art. 459 §1º): o sábado CONTA como dia útil (IN MTP 2/2021, art. 14);
@@ -275,7 +277,7 @@ const ORDEM: Record<TipoDaRegra, number> = { feriado: 0, ponto_facultativo: 1, c
 
 /**
  * Os eventos da regra fixa entre `de` e `ate` (inclusive), em ordem de dia. O salário e o 13º mudam com os `feriadosDaCidade` da loja, que
- * precisam vir desde o dia 1º do mês de `de`: o 5º dia útil conta o mês inteiro.
+ * precisam vir dos meses inteiros: do dia 1º do mês de `de` ao fim do mês de `ate` (`fimDoMes`).
  */
 export function eventosDaRegra(de: string, ate: string, feriadosDaCidade: readonly string[] = []): EventoDaRegra[] {
   const a0 = Number(de.slice(0, 4));
