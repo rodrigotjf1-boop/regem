@@ -3,6 +3,8 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
+import { ehAvisoDeNotaDeCompra } from './mister-avisos-notas-compra';
 import { ehAvisoObrigatorio } from './mister-travas';
 import { Destino, NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, destinosAceitos, ehTipoDeAviso, regraQueVale } from './mister-avisos.regras';
 
@@ -105,7 +107,8 @@ export class MisterAvisosConfigService {
     const salvas = await this.salvas(tenantId);
     return {
       destinos: Object.entries(NOME_DO_DESTINO).map(([id, nome]) => ({ id, nome })),
-      avisos: TIPOS_DE_AVISO.map((t) => ({
+      // Notas de compra (N3): os cinco avisos só aparecem com as notas pela SEFAZ ligadas (`NOTAS_SEFAZ`).
+      avisos: TIPOS_DE_AVISO.filter((t) => !ehAvisoDeNotaDeCompra(t.tipo) || notasSefazDisponivel()).map((t) => ({
         tipo: t.tipo,
         grupo: t.grupo,
         titulo: t.titulo,

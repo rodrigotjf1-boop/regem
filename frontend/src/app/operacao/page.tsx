@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowRight } from 'lucide-react';
-import { api, getToken, podeVerFinanceiro } from '@/lib/api';
+import { ArrowRight, FileText } from 'lucide-react';
+import { api, getCategoria, getToken, podeVerFinanceiro } from '@/lib/api';
 import {
   ajusteGravado,
   ajusteNaoLido,
@@ -18,7 +18,10 @@ import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { SkeletonList } from '@/components/ui/skeleton';
-import { AbasEstoque, ehAbaEstoque, type AbaEstoque } from '@/components/estoque/abas-estoque';
+import { AbasEstoque, ehAbaEstoque, veAsNotas, type AbaEstoque } from '@/components/estoque/abas-estoque';
+import { NotasCompraSecao } from '@/components/estoque/notas-compra-secao';
+import { EmptyState } from '@/components/ui/empty-state';
+import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
 import { ProdutosSecao } from '@/components/estoque/produtos-secao';
 import { PainelSecao } from '@/components/estoque/painel-secao';
 import { ContagemSecao } from '@/components/estoque/contagem-secao';
@@ -104,7 +107,8 @@ export default function EstoquePage() {
     }
     // Quem vem de `/fichas` (ou de um link) chega com a aba na URL: `/operacao?aba=validades`.
     const pedida = new URLSearchParams(window.location.search).get('aba');
-    if (ehAbaEstoque(pedida) && pedida !== 'fichas') setSecao(pedida);
+    // "Notas de compra" só para quem a porta deixa ler (presidente e gerente); os outros ficam no Painel.
+    if (ehAbaEstoque(pedida) && pedida !== 'fichas' && (pedida !== 'notas' || veAsNotas(getCategoria()))) setSecao(pedida);
     reload();
     lerAutoPausa();
   }, [reload, router, lerAutoPausa]);
@@ -216,6 +220,18 @@ export default function EstoquePage() {
 
         {/* ---------- RECEBIMENTO ---------- */}
         {secao === 'recebimento' && <RecebimentoSecao itens={itens} fornecedores={fornecedores} aoMudarEstoque={reload} />}
+
+        {/* ---------- NOTAS DE COMPRA (SEFAZ) — só na nuvem (NS-12) ---------- */}
+        {secao === 'notas' &&
+          (NO_SERVIDOR_DA_LOJA ? (
+            <EmptyState
+              icon={<FileText className="h-6 w-6" aria-hidden="true" />}
+              title="As notas de compra ficam na nuvem"
+              description="A busca na SEFAZ e as respostas saem do Regem na nuvem. Abra esta mesma tela pelo Regem na nuvem."
+            />
+          ) : (
+            <NotasCompraSecao fornecedores={fornecedores} aoMudarEstoque={reload} />
+          ))}
 
         {/* ---------- VALIDADES ---------- */}
         {secao === 'validades' && (

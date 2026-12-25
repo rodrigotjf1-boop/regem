@@ -100,8 +100,12 @@ export class DeliveryController {
   @Post('pedidos/:id/aceitar')
   @UseGuards(JwtAuthGuard, PermissoesGuard)
   @RequirePerm('delivery')
-  aceitar(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.service.aceitar(user.tenantId, user.colaboradorId, id);
+  aceitar(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
+    return this.service.aceitar(user.tenantId, user.colaboradorId, id, {
+      // "Aceitar assim mesmo" (ERR-1921): o pedido já está no servidor da loja e a pessoa viu o aviso. Sem o campo, não.
+      mesmoNaLoja: dto?.mesmoNaLoja == null ? false : exigirBooleano(dto.mesmoNaLoja, 'mesmoNaLoja'),
+      perfil: user.categoria ?? null,
+    });
   }
 
   @Post('pedidos/:id/avancar')

@@ -112,8 +112,11 @@ describe('a política das peças do npm (AG0, A45 e A30)', () => {
     expect(ignorados.filter((l) => l.includes('npmrc') || l === '.*')).toEqual([]);
   });
 
-  describe('o CI (.github/workflows/ci.yml)', () => {
-    const jobs = jobsDoCi(ler('.github', 'workflows', 'ci.yml'));
+  describe.each([
+    ['ci.yml', ['backend-build', 'backend-testes', 'frontend']],
+    ['roteiros.yml', ['app', 'roteiros']], // os roteiros de tela, a pedido
+  ])('o workflow .github/workflows/%s', (arquivo, instaladores) => {
+    const jobs = jobsDoCi(ler('.github', 'workflows', arquivo));
 
     it('o primeiro passo de cada job é o harden-runner preso pelo commit, com a política de saída escrita', () => {
       expect(jobs.size).toBeGreaterThan(0);
@@ -130,7 +133,7 @@ describe('a política das peças do npm (AG0, A45 e A30)', () => {
 
     it('o job que instala do npm passa pelo Secure Registry, com pelo menos 3 dias de espera', () => {
       const queInstalam = [...jobs].filter(([, linhas]) => instalaDoNpm(linhas));
-      expect(queInstalam.map(([nome]) => nome)).toEqual(expect.arrayContaining(['backend-build', 'backend-testes', 'frontend']));
+      expect(queInstalam.map(([nome]) => nome)).toEqual(expect.arrayContaining(instaladores));
       const fora = queInstalam
         .filter(([, linhas]) => {
           const primeiro = semComentario(passosDoJob(linhas)[0] ?? []);

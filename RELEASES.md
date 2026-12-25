@@ -15,13 +15,35 @@
   mesmo PR do APK. A ponte do chat segue a mesma ideia pela linha do Electron (`linhaEmUso`), que o teste confere contra o
   `ponte-chat/package.json`.
 
-## Acumulado (NÃO empacotado) — próxima release (1.30.23)
+## Acumulado (NÃO empacotado) — próxima release (1.30.24)
 
-> O `.exe` 1.30.22 saiu em 20/12 da `origin/main` `2dfa01b19` (seção abaixo, depois do #1824) e **nenhum `.zip` foi
-> publicado desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.22 já está TUDO o que está listado aqui,
-> inclusive o marcado "depois do `.exe` 1.30.21" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
-> #1824 vai marcado "**depois do `.exe` 1.30.22**".
+> O `.exe` 1.30.23 saiu em 24/12 da `origin/main` `80c3f8f8c` (seção abaixo, depois do #1888) e **nenhum `.zip` foi
+> publicado desde a 1.30.14**: tudo o que está aqui falta no `.zip`. No `.exe` 1.30.23 já está TUDO o que está listado aqui,
+> inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
+> #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **Notas de compra pela SEFAZ, fases N1 a N3 (24/12; mig 612, só nuvem) — depois do `.exe` 1.30.23; vale na nuvem com o deploy do
+  merge, desligada até `NOTAS_SEFAZ=1` no serviço `regem-api` e a loja ligada pelo presidente; no servidor da loja não existe (a aba do
+  Estoque diz que as notas ficam na nuvem). ⚠️ Pede `.exe`: as seis tabelas novas entram no `SO_NUVEM` do
+  `backend/edge/sync-daemon.mjs` (V21).** `NOTAS_SEFAZ_AMBIENTE=2` aponta para a homologação da SEFAZ; sem ela, produção. O módulo
+  `notas-compra` fica fora do servidor da loja (`edge-manifest.ts`). Sem APK.
+
+- **A política completa da tela vale na nuvem, e a foto de outro endereço vai ao iFood pela cópia (24/12; sem migration) — depois
+  do `.exe` 1.30.23; vale na nuvem com o deploy do merge.** Em `app.dmsregem.com`, o navegador barra o programa, a leitura e a
+  moldura de endereço fora da lista do `next.config.mjs` (até aqui a política só relatava). No servidor da loja os cabeçalhos não
+  mudam: com o próximo `.zip`, só o botão "Mandar esta foto ao iFood" (Delivery › Gestão do catálogo) passa a ler a foto de fora do
+  armazenamento do Regem pela própria imagem e a mandar a cópia enquadrada. O `check:cabecalhos` confere também as leituras e as
+  molduras, e os roteiros de tela rodam com a política valendo.
+
+- **O cardápio de papel (24/12; mig 616, só nuvem; `mockups/regem-cardapio-de-papel.html`) — depois do `.exe` 1.30.23; vale na nuvem
+  com o deploy do merge.** A folha da mesa, a lista de preços da porta e o texto para a gráfica de braile saem de Cadastros › Cardápio, na
+  nuvem. No servidor da loja o botão aparece e aponta o endereço da nuvem (com o `.zip`). A tabela nova (`cardapio_papel`) é
+  `@cloud-only` e entra no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21): **pede o `.zip` e o próximo `.exe`**, só por essa linha.
+
+- **O pedido que está na loja é aceito por ela (24/12; mig 618, só nuvem) — depois do `.exe` 1.30.23; só na nuvem, com o deploy do merge:
+  o `.zip` não muda nada na loja.** A marca de que o pedido já desceu é gravada e lida só pela nuvem; no servidor da loja o código novo
+  sai na primeira linha, e o diálogo "já está com a loja" nunca abre lá (ERR-1921). A mig 618 desfaz as oito vendas que já tinham
+  entrado em dobro (R$ 399,00, de 21/10 a 24/12); a loja com servidor recebe o cancelamento e o estorno pelo sync. Sem `.exe`.
 - **A senha do delivery é o nº do pedido, a via de produção só em impressora de produção e o setor do produto novo (24/12; sem
   migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge; na loja com servidor, quem aceita os pedidos e
   imprime é ele: só com o `.exe` 1.30.23 (ou o próximo `.zip`).** Pedido do dono de 24/12. (1) O pedido de canal vira comanda
@@ -356,6 +378,12 @@
   esta loja precisa ter"; o aviso do último dia seguro pelo Mister. As tabelas são só da nuvem (o servidor da loja pula a
   migration e a tela diz que precisa de internet) e entram na lista só-nuvem do `sync-daemon.mjs`: **pede o `.zip` (o código do
   servidor) e o próximo `.exe`** (o daemon do sincronismo mudou).
+- **A ponte do chat no Electron 45.8.2, os ícones da tela e o SDK da IA (21/12; #1838, as atualizações da semana do Dependabot
+  num PR só; sem migration) — depois do `.exe` 1.30.22; a API e a tela valem na nuvem com o deploy do merge e pedem `.zip`; a
+  ponte pede `.exe` (a ponte vai só no instalador; o `.zip` não a leva).** O Electron da `ponte-chat/` de 45.7.0 a 45.8.2 (versão
+  menor da mesma linha 45; só o `package.json` e o `package-lock.json` da `ponte-chat/` mudaram), o lucide-react de 1.93.0 a
+  1.94.0 (só a tela), o SDK da IA (`@anthropic-ai/sdk`) de 1.21.0 a 1.22.0 (a API: o atendente, o Mister e a avaliação) e os tipos
+  do pdfkit (`@types/pdfkit` 0.17.7, só no build). O iFood e a 99 de verdade se conferem na loja, depois da instalação.
 - **A biblioteca do banco (drizzle-orm) na versão 0.45 (20/12; sem migration) — depois do `.exe` 1.30.22; vale na nuvem com o
   deploy do merge e, na loja, com o próximo `.zip`.** Nada muda para quem usa. O erro e as datas do banco chegam aos serviços como
   antes, por um arquivo só (`backend/src/db/contrato-do-banco.ts`). Sem `.exe`: o sincronismo não usa essa biblioteca.
@@ -1678,7 +1706,36 @@
   pela conversa; o atendente sabe se o aviso "chegando" vai sair (`avisoDeChegada`). Vai no `.zip` (o agendar do robô também
   roda no servidor da loja; lá as tabelas do entregador não existem e o aviso fica `semAviso`). **Não pede `.exe` nem APK.**
 
-## Última release: `1.30.22` — gerada em 20/12/2026 da `origin/main` `2dfa01b19` (depois do #1824), **SÓ `.exe` COMPILADO**
+## Última release: `1.30.23` — gerada em 24/12/2026 às 21h57 da `origin/main` `80c3f8f8c` (depois do #1888), **SÓ `.exe` COMPILADO**
+
+(`RegemEdgeSetup.exe`, 226.706.618 bytes, SHA-256 `38EA09CDC3D0E42E92AB255E3E6DF5743E7EBC9FCEB3889F7968DFEC2423A508`), pelo
+`build-release.ps1` (preflight OK: o código igual ao do GitHub; Node 24.24.0; Postgres 17.12; a ponte com o Electron 45.8.2) e
+Inno 7 (733 s), numa worktree off a `origin/main` com a `backend\edge\bundle` ligada à do `C:\Regen` por junção; entregue ao dono em
+`Documentos\Regem - release 1.30.23 (24-12)` (`RegemEdgeSetup-1.30.23.exe`) com o `LEIA-ME.txt`; **sem `.zip`** e nada publicado
+no console. Pedido do dono de 24/12 ("ao final criar um novo .exe"). O corte vem depois da senha do delivery = nº do pedido
+(#1888), que na loja com servidor só vale com este `.exe` (ou o próximo `.zip`), e leva o "Também aparece em" (#1875), cujo
+"Juntar a cópia ao original" a nuvem recusa enquanto o servidor da loja estiver abaixo da 1.30.23. **O que leva:** tudo o que
+entrou na `main` desde a 1.30.22
+até o #1888 (63 PRs, do #1825 ao #1888) — as entradas "depois do `.exe` 1.30.22" do Acumulado acima (elas ficam lá porque o
+`.zip` não saiu): a senha do delivery igual ao nº do pedido, a via de produção só nas impressoras com "Faz produção" e o setor do
+produto novo; a senha do totem na série T, o "Quando sai" da via da retirada e o "Buscar pedido" da Retirada; cada KDS só com os
+pedidos do canal dele e o lado da tela dividida no "Pronto"; o preço no balcão e o preço no cardápio digital; o mesmo produto em
+várias categorias; a forma deixada em branco no fechamento do caixa como não conferida e o papel do fechamento por forma; a senha
+de quem libera no suprimento e o Balcão e a Retirada do perfil Execução; o papel do caixa do delivery e a venda da nuvem na USB do
+PDV que vendeu; o Balcão com letra e botões maiores e o botão Mesa; o IBS e a CBS na NFC-e do Simples (obrigatórios a partir de
+01/03/2027); o cashback só do pedido do Regem e o de quem digita "+55"; o complemento e a referência do endereço na via; o combo
+pago do totem e a MESA/VIAGEM na via da cozinha; a pausa da 99 "até o fim do dia" até a loja fechar; o "Pedido entregue" uma vez
+só; a busca e a mídia do WhatsApp; a API no NestJS 11 com o Express 5 e o drizzle-orm 0.45; e a ponte do chat no Electron 45.8.2
+(#1838). O resto (o Mister, os Vencimentos, a escala pela conversa, os vigias, a contratação, o atendente e a separação por
+empresa, etapa E3) é da nuvem. **Migrations que rodam na loja:** 601, 609, 610 e 611 (as outras, 595, 597, 598, 600, 602 a 608
+e 615, são só da nuvem; a 191, esvaziada no #1887, também). As tabelas só da nuvem do Mister (595, 598 e 603), dos Vencimentos
+(602) e da escala pela conversa (604 e 606) estão no `SO_NUVEM` do `sync-daemon.mjs`, o "Também aparece em" (610) sobe pelo
+`PUSH_TABLES` dele e a ponte do chat vai só no instalador — por isso o `.exe`. **Defeito conhecido que vai nele:** a ponte do
+chat (0.8.0) não envia mensagem pelo iFood desde 09/12, porque o Gestor de Pedidos trocou a tela do pedido; já era assim na
+1.30.22, e a correção (0.8.1) vem em PR própria. **Instalação na loja piloto:** a fazer; o resultado entra na próxima PR que
+mexer neste arquivo.
+
+## Release anterior: `1.30.22` — gerada em 20/12/2026 da `origin/main` `2dfa01b19` (depois do #1824), **SÓ `.exe` COMPILADO**
 
 (`RegemEdgeSetup.exe`, 224.657.945 bytes, SHA-256 `86CF12A6E45511A8731EC481CF777668CAB72AFE25F80C5FE71FF347F39BF220`), pelo `build-release.ps1` (preflight OK: o código
 igual ao do GitHub; Node 24.24.0; Postgres 17.12; a ponte com o Electron da linha 45) e Inno 7 (598 s), numa worktree off a
@@ -1702,7 +1759,7 @@ Resultado: `INSTALOU-OK`, as 6 migrations da loja OK, os 5 serviços no ar, `/pi
 instalador; provavelmente a janela foi fechada no acesso remoto) e foi reaberta às 20:57 na sessão da tela, com a 99 e o iFood
 com login feito. Antes disso, o servidor ficou fora do ar das 18:34 às 20:02: desligado, causa não apurada.
 
-## Última release: `1.30.21` — gerada em 17/12/2026 da `origin/main` `0581562d` (depois do #1766), **SÓ `.exe` COMPILADO**
+## Release anterior: `1.30.21` — gerada em 17/12/2026 da `origin/main` `0581562d` (depois do #1766), **SÓ `.exe` COMPILADO**
 
 (`RegemEdgeSetup.exe`, 225.322.065 bytes, SHA-256 `83BCC2792B1B16B18C26F93D6AE5CB72F448A11268CF9C0634CCE6B7DCD17EE1`), pelo
 `build-release.ps1` (preflight OK: o código igual ao do GitHub, as migrations até a 578; o único aviso = o carimbo do `.iss`;

@@ -9,6 +9,7 @@
 
 import { ehAvisoObrigatorio } from './mister-travas';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
+import { NOTAS_SO_DO_PRESIDENTE, ehAvisoDeNotaDeCompra } from './mister-avisos-notas-compra';
 import { FUSO_OPERACAO, dataNoFuso, horaNoFuso, somarDias } from '../../common/data';
 import { POLLER_ERRO_APOS_MS } from '../../common/falhas-do-poller';
 import { recebedorDoPix } from '../../common/documento-por-foto';
@@ -121,7 +122,15 @@ export type TipoDeAviso =
   // Vencimentos, fase V1 (protótipo `regem-vencimentos.html`, VD-4; `mister-avisos-vencimentos.ts`): o último dia seguro
   // de um papel da loja. O da licença, da taxa e da segurança contra incêndio é obrigatório; o dos outros papéis, não.
   | 'vencimento_da_lei'
-  | 'vencimento_dia_seguro';
+  | 'vencimento_dia_seguro'
+  // Notas de compra pela SEFAZ, fase N3 (protótipo `regem-notas-de-compra-sefaz.html`, "No celular", NS-4 a NS-8;
+  // `mister-avisos-notas-compra.ts`): as que bateram e o fornecedor fora do cadastro (ao presidente), a diferença (ao
+  // gerente), o "não chegou" do gerente (ao presidente) e o último dia seguro para responder — obrigatório.
+  | 'nota_compra_prontas'
+  | 'nota_compra_diferenca'
+  | 'nota_compra_faltou'
+  | 'nota_compra_desconhecido'
+  | 'nota_compra_dia_seguro';
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -465,7 +474,57 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente', 'gerente']),
     jaFunciona: true,
   },
+  // Notas de compra pela SEFAZ, fase N3 (protótipo `regem-notas-de-compra-sefaz.html`, NS-4 a NS-8): só com a busca das notas
+  // ligada na loja. Responder à SEFAZ é do presidente, sempre com o PIN de aprovação; texto fixo, sem IA.
+  {
+    tipo: 'nota_compra_prontas',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Notas de compra que bateram com o pedido',
+    descricao:
+      'As notas que a SEFAZ entregou e que bateram com o pedido e com o que chegou: um aviso por dia, a partir das 9:00 da loja, com "Confirmar" (pede o PIN de aprovação), "Agora não" (volta no último dia seguro) e "Ver as notas". Também quando o gerente pede para avisar. Só ao presidente: responder à SEFAZ é dele.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'nota_compra_diferenca',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Nota de compra que cobra mais do que chegou',
+    descricao:
+      'A nota que cobra mais do que o recebimento conferiu: uma pergunta por nota, das 9:00 às 21:00 da loja — "Contei errado" ou "Não chegou". A resposta fica anotada, e o "Não chegou" vai ao presidente antes de ele responder à SEFAZ. Não diz valor em reais.',
+    padrao: regra(['gerente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'nota_compra_faltou',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Recado do gerente sobre uma nota de compra',
+    descricao:
+      'Quando o gerente responde "Não chegou" a uma nota de compra, para o presidente falar com o fornecedor antes de confirmar; e quando ele toca em "Avisar o presidente" numa nota que ainda não bateu.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'nota_compra_desconhecido',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Nota de compra de um fornecedor fora do cadastro',
+    descricao:
+      'A nota de um fornecedor que não está em Cadastros › Fornecedores: "Conheço" ou "Não conheço" (o motivo e o PIN de aprovação). Uma pergunta por nota, das 9:00 às 21:00 da loja. O recado que o fornecedor escreve na nota é dado: o Mister não segue recado de nota.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'nota_compra_dia_seguro',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Último dia seguro para responder a uma nota de compra',
+    descricao:
+      'No último dia seguro para responder à SEFAZ (o prazo menos a folga), a partir das 9:00 da loja, e um lembrete 6 horas depois. As notas do mesmo dia vão num aviso só por loja. Aviso obrigatório: não desliga. O gerente da loja recebe sem os botões de responder. Fecha quando as notas são respondidas.',
+    padrao: regra(['presidente', 'gerente']),
+    jaFunciona: true,
+  },
 ];
+
+/** Notas de compra (N3): para onde cada aviso pode ir — o que é só do presidente (`NOTAS_SO_DO_PRESIDENTE`) e o resto ao gerente também. */
+const destinosDaNotaDeCompra = (tipo: TipoDeAviso): Destino[] => ((NOTAS_SO_DO_PRESIDENTE as readonly string[]).includes(tipo) ? ['presidente'] : ['presidente', 'gerente']);
 
 /**
  * O aviso "a senha da Secullum mudou" (parte 2 do ponto oficial). Uma vez por EPISÓDIO: a chave leva o começo dele (a 1ª
@@ -588,6 +647,7 @@ export const DESTINOS_DO_VENCIMENTO: Destino[] = ['presidente', 'gerente'];
 /** Para onde este aviso pode ir. A tela mostra só estes; o servidor recusa os outros. */
 export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
+  if (ehAvisoDeNotaDeCompra(tipo)) return destinosDaNotaDeCompra(tipo);
   if (TIPOS_DO_GASTO.includes(tipo)) return [...DESTINOS_DO_GASTO];
   if (ehAvisoDoMarketing(tipo)) return [...DESTINOS_DO_MARKETING];
   if (ehAvisoDeCandidato(tipo)) return [...DESTINOS_DE_CANDIDATO];
@@ -626,7 +686,8 @@ function regraSalvaOuPadrao(tipo: TipoDeAviso, salva: Partial<RegraDoAviso> | nu
     // AG5: a venda do dia e o fechamento do caixa, também.
     destinos: so(salva.destinos, destinosAceitos(tipo)),
     escalaMin: salva.escalaMin ?? null,
-    escalaPara: so(salva.escalaPara, DESTINOS_DA_ESCALA),
+    // Notas de compra (N3): o que é só do presidente não escala ao gerente, nem com uma regra salva de outro jeito.
+    escalaPara: so(salva.escalaPara, ehAvisoDeNotaDeCompra(tipo) ? destinosDaNotaDeCompra(tipo) : DESTINOS_DA_ESCALA),
     parametro:
       tipo === 'pedido_parado'
         ? (salva.parametro ?? p.parametro)
@@ -719,6 +780,14 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // Vencimentos (V1, VD-2): o papel da loja (contrato e seguro incluídos) não vai à tela do salão, ao KDS nem ao Atendimento.
     if (ehAvisoDeVencimento(tipo) && destinos.some((d) => !(DESTINOS_DO_VENCIMENTO as string[]).includes(d)))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente ou do gerente da loja.` };
+    // Notas de compra (N3): responder à SEFAZ é do presidente — nada vai à tela, ao KDS ou ao Atendimento, e o que é só dele
+    // não vai ao gerente, nem no "se ninguém resolver".
+    if (ehAvisoDeNotaDeCompra(tipo) && [...destinos, ...(escalaMin === null ? [] : escalaPara)].some((d) => !(destinosDaNotaDeCompra(tipo) as string[]).includes(d)))
+      return {
+        erro: (NOTAS_SO_DO_PRESIDENTE as readonly string[]).includes(tipo)
+          ? `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente: responder à SEFAZ é dele.`
+          : `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente ou do gerente da loja.`,
+      };
     saida.push({
       tipo,
       regra: { ligado: r.ligado, destinos: destinos as Destino[], escalaMin, escalaPara: escalaMin === null ? [] : (escalaPara as Destino[]), parametro, ...(valores ? { valores } : {}) },
@@ -1156,29 +1225,38 @@ export function marcoDoCertificado(dias: number): string | null {
 const diaMesNoFuso = (d: Date): string => d.toLocaleDateString('pt-BR', { timeZone: FUSO_OPERACAO, day: '2-digit', month: '2-digit' });
 
 /**
- * O certificado digital da nota perto de vencer (ou vencido), numa loja com a emissão ligada. A chave é a do certificado —
- * a troca de marco não abre outro episódio: vira um lembrete (`dados.marco`). O título leva a DATA, não os dias, para não
- * mudar todo dia (o desfecho repete o título).
+ * O certificado digital da nota perto de vencer (ou vencido), numa loja com a emissão ligada ou com a busca das notas de compra
+ * pela SEFAZ ligada (mig 612 — o mesmo certificado; `usos` diz o que ele faz). A chave é a do certificado — a troca de marco não
+ * abre outro episódio: vira um lembrete (`dados.marco`). O título leva a DATA, não os dias, para não mudar todo dia (o desfecho
+ * repete o título); o que muda com o uso é só o detalhe.
  */
 export function situacaoDoCertificadoDaLoja(
   c: { tenantId: string; unidadeId: string | null; credencialId: string; validoAte: Date },
   loja: string,
   agora: Date,
+  usos: { emite: boolean; buscaNotas: boolean } = { emite: true, buscaNotas: false },
 ): Situacao | null {
+  if (!usos.emite && !usos.buscaNotas) return null;
   const dias = diasParaVencer(c.validoAte, agora);
   const marco = marcoDoCertificado(dias);
   if (!marco) return null;
   const data = diaMesNoFuso(c.validoAte);
   const falta = dias === 0 ? 'Vence hoje.' : dias === 1 ? 'Vence amanhã.' : `Faltam ${dias} dias.`;
+  const vencido = marco === 'vencido';
+  const efeito = usos.emite
+    ? vencido
+      ? `Nenhuma nota fiscal sai, nem em contingência${usos.buscaNotas ? ', e o Regem não busca as notas de compra na SEFAZ' : ''}, até o certificado novo. `
+      : `${falta} Sem certificado válido, nenhuma nota fiscal sai, nem em contingência${usos.buscaNotas ? ', e o Regem não busca as notas de compra na SEFAZ' : ''}. `
+    : vencido
+      ? 'O Regem não busca as notas de compra na SEFAZ nem responde a elas até o certificado novo. '
+      : `${falta} Sem certificado válido, o Regem não busca as notas de compra na SEFAZ nem responde a elas. `;
   return {
     tenantId: c.tenantId,
     unidadeId: c.unidadeId,
     tipo: 'certificado',
     chave: `certificado:${c.credencialId}`,
-    titulo: marco === 'vencido' ? `${loja} · certificado digital da nota venceu em ${data}` : `${loja} · certificado digital da nota vence em ${data}`,
-    detalhe:
-      (marco === 'vencido' ? 'Nenhuma nota fiscal sai, nem em contingência, até o certificado novo. ' : `${falta} Sem certificado válido, nenhuma nota fiscal sai, nem em contingência. `) +
-      `Renove com a certificadora e envie o novo ${noGuia('configurar-nota', 'Certificado A1 (.pfx)')}.`,
+    titulo: vencido ? `${loja} · certificado digital da nota venceu em ${data}` : `${loja} · certificado digital da nota vence em ${data}`,
+    detalhe: efeito + `Renove com a certificadora e envie o novo ${noGuia('configurar-nota', 'Certificado A1 (.pfx)')}.`,
     dados: { marco, dias, venceEm: data },
   };
 }
@@ -1909,6 +1987,11 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   consignado_do_mes: '📅',
   // AG5: a venda bem abaixo do normal.
   venda_abaixo: '📉',
+  // Notas de compra (N3): as que bateram, a diferença e o "não chegou", o fornecedor fora do cadastro. O último dia seguro é alerta (⚠️).
+  nota_compra_prontas: '🧾',
+  nota_compra_diferenca: '📦',
+  nota_compra_faltou: '📦',
+  nota_compra_desconhecido: '❓',
 };
 
 /** A mensagem do lembrete (o aviso continua aberto e chegou a outro marco, como o certificado a 7 dias). */

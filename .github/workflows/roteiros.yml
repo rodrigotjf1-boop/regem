@@ -1,0 +1,183 @@
+name: Roteiros de tela
+
+# Os roteiros de tela (frontend/roteiros/, ver o README.md dele) nas máquinas do GitHub, A PEDIDO — nunca a cada envio. No
+# PC eles rodam um processo por vez, na mesma fila de toda bateria pesada; aqui o app é montado uma vez e as partes da
+# lista rodam ao mesmo tempo:
+#
+#   gh workflow run roteiros.yml --ref <ramo>                         todos, nas 16 larguras
+#   gh workflow run roteiros.yml --ref <ramo> -f roteiros="kds tv"    só esses
+#   gh workflow run roteiros.yml --ref <ramo> -f rapido=true          5 larguras em vez de 16
+#
+# Não gasta cota: a máquina padrão do GitHub é de graça no repositório público (docs.github.com, "GitHub Actions
+# billing", lido em 24/12/2026). O quadro de cada parte sai no resumo da rodada; as fotos e o detalhe ficam 3 dias nos
+# artefatos (os dados das telas são de mentira). Continua valendo rodar no PC: o comando é o mesmo.
+#
+# As mesmas regras do ci.yml: o token só lê o repositório, o checkout não guarda a credencial, as ações presas pelo
+# commit (a versão no comentário), o harden-runner primeiro em cada job e, onde se instala do npm, o Secure Registry dele
+# e o setup-node sem o cache; nenhuma expressão de entrada dentro do "run" (o zizmor do CI confere). O
+# common/politica-das-pecas.spec.ts e o common/versao-do-node.spec.ts conferem este arquivo também.
+on:
+  workflow_dispatch:
+    inputs:
+      roteiros:
+        description: 'Quais roteiros, separados por espaço (vazio: todos)'
+        type: string
+        default: ''
+      rapido:
+        description: '5 larguras em vez de 16'
+        type: boolean
+        default: false
+  # A mudança neste arquivo se prova rodando.
+  push:
+    branches-ignore: [main]
+    paths:
+      - '.github/workflows/roteiros.yml'
+
+permissions:
+  contents: read
+
+# Um pedido novo do mesmo ramo, com os mesmos roteiros, cancela o anterior.
+concurrency:
+  group: roteiros-${{ github.ref }}-${{ inputs.roteiros || 'todos' }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: montar o app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      partes: ${{ steps.dividir.outputs.partes }}
+      total: ${{ steps.dividir.outputs.total }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+          secure-registry: |
+            npm:
+              cooldown:
+                days: 3
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+
+      # Oito partes ao mesmo tempo; pedidos menos roteiros que isso, uma parte para cada um.
+      - name: Dividir a lista
+        id: dividir
+        env:
+          QUAIS: ${{ inputs.roteiros }}
+        run: |
+          read -ra quais <<< "$QUAIS"
+          total=${#quais[@]}
+          if [ "$total" -eq 0 ] || [ "$total" -gt 8 ]; then total=8; fi
+          echo "partes=[$(seq -s, 1 "$total")]" >> "$GITHUB_OUTPUT"
+          echo "total=$total" >> "$GITHUB_OUTPUT"
+
+      - name: Install
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build
+        working-directory: frontend
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+
+      - name: Empacotar o app montado (sem o cache da montagem)
+        working-directory: frontend
+        run: tar -czf "$RUNNER_TEMP/app.tgz" --exclude=.next/cache .next
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app
+          path: ${{ runner.temp }}/app.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+  roteiros:
+    name: roteiros (${{ matrix.parte }}/${{ needs.app.outputs.total }})
+    needs: app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        parte: ${{ fromJSON(needs.app.outputs.partes) }}
+    env:
+      # As horas das telas saem no fuso da loja, como no PC.
+      TZ: America/Sao_Paulo
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+          secure-registry: |
+            npm:
+              cooldown:
+                days: 3
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+
+      - name: Install
+        working-directory: frontend
+        run: npm ci
+
+      # Só o Playwright, sem baixar navegador: a máquina do GitHub já traz o Chrome.
+      - name: Install (roteiros)
+        working-directory: frontend/roteiros
+        run: npm ci
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app
+          path: ${{ runner.temp }}
+
+      - name: Abrir o app montado
+        working-directory: frontend
+        run: tar -xzf "$RUNNER_TEMP/app.tgz"
+
+      - name: Roteiros (parte ${{ matrix.parte }})
+        working-directory: frontend
+        env:
+          PARTE: ${{ matrix.parte }}
+          TOTAL: ${{ needs.app.outputs.total }}
+          QUAIS: ${{ inputs.roteiros }}
+          RAPIDO: ${{ inputs.rapido }}
+        run: |
+          set -o pipefail
+          read -ra quais <<< "$QUAIS"
+          opcoes=("--parte=$PARTE/$TOTAL")
+          if [ "$RAPIDO" = "true" ]; then opcoes+=(--rapido); fi
+          npm run roteiros -- "${opcoes[@]}" "${quais[@]}" 2>&1 | tee "$RUNNER_TEMP/roteiros.log"
+
+      - name: O quadro no resumo da rodada
+        if: ${{ always() }}
+        run: |
+          {
+            echo '```'
+            grep -E '^FALHA' "$RUNNER_TEMP/roteiros.log" | cut -c1-400 | head -n 60 || true
+            sed -n '/^Roteiro  /,$p' "$RUNNER_TEMP/roteiros.log" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: fotos-${{ matrix.parte }}
+          path: |
+            frontend/roteiros/fotos
+            frontend/roteiros/ultimo-resultado.txt
+          if-no-files-found: ignore
+          retention-days: 3

@@ -6,6 +6,7 @@ import { dataNoFuso, horaNoFuso, somarDias } from '../../common/data';
 import { ehServidorLocal } from '../../common/modo';
 import { areaDoAviso, ehArea } from './mister-areas';
 import { Destino, dentroDaJanelaDoWhatsapp, textoDoAviso } from './mister-avisos.regras';
+import { avisoPelaConexao } from './mister-avisos-notas-compra';
 import { Entrega, avisosLigados, MisterAvisosService } from './mister-avisos.service';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
@@ -322,8 +323,13 @@ export class MisterGuardadosService implements OnModuleInit {
       if (!vez.pode) entrega.motivo = MOTIVO_NA_TRILHA[vez.motivo];
       else if (await this.naJanela(p, agora)) {
         const proposta = e.nivel === 'presidente' ? await this.propostas?.propor({ id: a.id, tenantId: p.tenantId, unidadeId: a.unidadeId, tipo: a.tipo, chave: a.chave }) : null;
-        const texto = `Você pediu para eu voltar a falar disto:\n\n${textoDoAviso(a)}${proposta ? `\n\n${proposta.pergunta}` : ''}`;
-        const botoes = proposta ? proposta.botoes : this.avisos.botoesDoAviso(a, e.nivel);
+        // Notas de compra (N3): pela conexão por QR, sem os botões e com o lugar de responder — como quando o aviso abre.
+        const { texto, botoes } = avisoPelaConexao(
+          a,
+          `Você pediu para eu voltar a falar disto:\n\n${textoDoAviso(a)}${proposta ? `\n\n${proposta.pergunta}` : ''}`,
+          proposta ? proposta.botoes : this.avisos.botoesDoAviso(a, e.nivel),
+          await this.numero.semJanela(),
+        );
         await this.numero.enviar(p.telefone, botoes.length ? { texto, botoes } : { texto }, guardar);
         entrega.ok = true;
       } else {

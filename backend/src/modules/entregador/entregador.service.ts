@@ -30,6 +30,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { pedidoExterno } from '../../db/schema';
 import { AuthUser } from '../../auth/auth-user';
 import { DeliveryService } from '../delivery/delivery.service';
+import { aceiteJaAvisado } from '../delivery/pedido-envio';
 import { AcertoEntregadorService } from '../delivery/acerto-entregador.service';
 import { OfertaAoPrestadorService } from '../delivery/oferta-ao-prestador.service';
 import { ClienteService } from '../cliente/cliente.service';
@@ -2390,7 +2391,12 @@ export class EntregadorService implements OnModuleInit {
     const ped = (r.rows ?? r)[0];
     if (!ped) throw new NotFoundException('Rastreio não encontrado.');
     const tenantId = ped.tenant_id;
+    // O "novo" saía cru na página, e o cliente que acabou de ler "pedido aceito" no WhatsApp via "novo" (a loja aceitou e a situação
+    // ainda sobe, ou ela está sem sinal e a nuvem avisou por ela — ERR-1909, ERR-1921): a página diz o mesmo que ele já ouviu.
+    const doNovo = async () =>
+      String(ped.status_pagamento ?? '') === 'aguardando' ? 'aguardando o pagamento' : (await aceiteJaAvisado(this.db, tenantId, String(ped.id))) ? 'em preparo' : 'recebido';
     const rotulo: Record<string, string> = {
+      ...(String(ped.status) === 'novo' ? { novo: await doNovo() } : {}),
       confirmado: 'em preparo',
       pronto: 'pronto — aguardando entregador',
       despachado: 'a caminho',

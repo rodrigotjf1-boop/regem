@@ -40,6 +40,8 @@ import { centavosAReceber } from '@/lib/valor-na-porta';
 import { aguardaAgendado, horaDe, rotuloDoAgendado } from '@/lib/agendado-aguarda';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 import { QuemLevaDialogo } from '@/components/delivery/quem-leva-dialogo';
+import { PedidoNaLojaDialogo } from '@/components/delivery/pedido-na-loja-dialogo';
+import { recusasDoAvancar, recusouPorEstarNaLoja, type PedidoNaLoja } from '@/lib/pedido-na-loja';
 import { avisoDosQuePedemCodigo, planoDoFinalizar, semOsMarcados } from '@/lib/finalizar-marcados';
 import { OfertaNoPedido } from '@/components/delivery/oferta-ao-mei';
 import { RecadoDaEntrega } from '@/components/delivery/recado-da-entrega';
@@ -160,6 +162,8 @@ export default function DeliveryPage() {
   const [detalheModo, setDetalheModo] = useState<'view' | 'alterar' | 'liberar'>('view'); // abre em edição pelo botão "Editar pedido"
   // "Pronto"/"Despachar" recusado porque o cliente está alterando o pedido pelo WhatsApp (mig 517): "Esperar" ou "Liberar".
   const [recusaTrava, setRecusaTrava] = useState<{ pedido: any; mensagem: string } | null>(null);
+  // O aceite recusado porque o servidor da loja já está com o pedido (ERR-1921): "Esperar a loja" ou "Aceitar assim mesmo".
+  const [naLoja, setNaLoja] = useState<PedidoNaLoja<any> | null>(null);
   const [filaConferencia, setFilaConferencia] = useState<any[]>([]); // fila de conferência (abre o 1º)
   const [codigoEntrega, setCodigoEntrega] = useState<{ pedido: any; codigo: string } | null>(null); // entrega própria 99food/iFood
   const [marcadosPend, setMarcadosPend] = useState<Set<string>>(new Set()); // seleção múltipla (pendentes)
@@ -401,6 +405,12 @@ export default function DeliveryPage() {
         void reload();
         return;
       }
+      // O servidor da loja já está com o pedido (ERR-1921): aceitar por aqui faria a segunda venda — a pessoa decide no diálogo.
+      if (pedido && e instanceof ApiError && recusouPorEstarNaLoja(e)) {
+        setNaLoja({ pedido, mensagem: e.message });
+        void reload();
+        return;
+      }
       toast.error(e instanceof Error ? e.message : 'Erro');
     }
   }
@@ -634,13 +644,16 @@ export default function DeliveryPage() {
       const rs = await Promise.allSettled(
         outros.map((p) => (p.status === 'novo' ? api.aceitarDelivery(p.id) : api.avancarDelivery(p.id, { de: p.status }))),
       );
-      const falhas = rs.filter((x): x is PromiseRejectedResult => x.status === 'rejected');
-      const ok = outros.length - falhas.length;
+      const recusas = outros.flatMap((p, i) => {
+        const r = rs[i];
+        return r.status === 'rejected' ? [{ pedido: p, erro: r.reason as unknown }] : [];
+      });
+      const ok = outros.length - recusas.length;
       if (ok) toast.success(`${ok} pedido(s) avançado(s).`);
-      if (falhas.length) {
-        const motivo = falhas[0].reason instanceof Error ? falhas[0].reason.message : 'erro';
-        toast.error(`${falhas.length} pedido(s) não avançaram: ${motivo}`);
-      }
+      // Um só recusado porque está com a loja: o diálogo dele; mais de um, o aviso (ERR-1921).
+      const { dialogo, avisos } = recusasDoAvancar(recusas);
+      for (const a of avisos) toast.error(a);
+      if (dialogo) setNaLoja(dialogo);
       void reload();
     }
     despacharFlow(aDespachar);
@@ -686,7 +699,7 @@ export default function DeliveryPage() {
         // Análise → aceita (fica em produção). Delivery em produção/pronto → despacha
         // direto para "em rota" (pula 'pronto'). Retirada → avança um passo normal.
         if (sel.status === 'novo') {
-          acao(api.aceitarDelivery(sel.id), 'Pedido aceito e enviado à produção.');
+          acao(api.aceitarDelivery(sel.id), 'Pedido aceito e enviado à produção.', sel);
         } else if (sel.tipo !== 'retirada' && ['confirmado', 'pronto'].includes(sel.status)) {
           despacharFlow([sel]);
         } else {
@@ -1217,6 +1230,22 @@ export default function DeliveryPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* O aceite recusado: o pedido já está com o servidor da loja (ERR-1921). Espera o "Quem leva?" fechar — um diálogo por vez. */}
+      {naLoja && !quemLeva && (
+        <PedidoNaLojaDialogo
+          key={`na-loja-${naLoja.pedido.id}`}
+          pedidoId={naLoja.pedido.id}
+          numero={numeroDoPedido(naLoja.pedido)}
+          mensagem={naLoja.mensagem}
+          aoFechar={() => setNaLoja(null)}
+          aoAceitar={() => {
+            setNaLoja(null);
+            toast.success('Pedido aceito e enviado à produção.');
+            void reload();
+          }}
+        />
       )}
 
       {/* A entrega que pede o código do cliente: o código, ou sem ele o presidente / a senha de um gerente (07/12/2026). */}
