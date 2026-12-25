@@ -140,6 +140,7 @@ import { TarefaDefService } from '../tarefa/tarefa-def.service';
 import { ProdutoService } from '../produto/produto.service';
 import { TEXTOS_DAS_ACOES } from './mister-acoes';
 import { recusaDaPromocaoNoCardapio } from '../../common/preco-do-canal';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { excluidosAntesDeLancar, soExcluidosNaContagem } from './mister-acoes-contagem';
 import { PROCEDIMENTO_DO_PEDIDO, TEXTOS_DO_PEDIDO } from './mister-pedido';
 import { PROCEDIMENTO_DA_TAREFA, TEXTOS_DAS_TAREFAS } from './mister-tarefas';
@@ -9673,9 +9674,8 @@ export function testesDoMisterComPostgres(): void {
       expect((await links.autorizarPeloLink(c1, '0000')).erro).toBe('O PIN não confere. Restam 4 tentativas.');
       const errado2 = await links.autorizarPeloLink(c1, '9999');
       expect(errado2).toMatchObject({ estado: 'proposta', restam: 3, erro: 'O PIN não confere. Restam 3 tentativas.' });
-      // O PIN não vai à trilha. Procura com bordas e sem os ids (um UUID aleatório pode conter "0000" — o teste caía ao
-      // acaso no CI, achado de outra sessão em 20/11).
-      expect(JSON.stringify(auditados).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>')).not.toMatch(/\b(0000|9999|2580)\b/);
+      // O PIN não vai à trilha.
+      expect(semSorteio(auditados)).not.toMatch(/\b(0000|9999|2580)\b/);
 
       // ── O PIN certo: autoriza UMA vez (a tentativa reservada volta), avisa na conversa e executa sozinho.
       numero.pedidos.length = 0;
@@ -14343,7 +14343,7 @@ export function testesDoMisterComPostgres(): void {
           expect(numero.enviadas.map((m) => m.texto)).toEqual([TEXTOS_DO_PIN_FALADO.pareceUmPin]);
         }
         expect((await perguntasDe('ana')).length).toBe(antes);
-        expect(JSON.stringify(await q(`select pergunta from mister_pergunta where tenant_id = $1`, [A]))).not.toContain('2580');
+        expect(semSorteio(await q(`select pergunta from mister_pergunta where tenant_id = $1`, [A]))).not.toContain('2580');
         // A pergunta com um número no meio segue como sempre.
         graph.resposta = { ...OUVIDO, transcricao: 'Quanto vendi de 2580 até agora?' };
         expect(await audio(telAna, novoAudio())).toBe('pergunta');
