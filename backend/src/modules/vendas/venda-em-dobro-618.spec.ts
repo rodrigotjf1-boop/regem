@@ -11,14 +11,14 @@ import { VendasService } from './vendas.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// Migration 618 — desfaz as 7 vendas em dobro de 14/11 a 24/12/2026, aprovadas pelo dono em 24/12 (ERR-1921). Contra o Postgres real.
+// Migration 618 — desfaz as 8 vendas em dobro de 21/10 a 24/12/2026, aprovadas pelo dono em 24/12 (ERR-1921). Contra o Postgres real.
 // O período e os números aprovados são trocados pelos do cenário (fevereiro), numa transação DESFEITA no fim.
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('venda-em-dobro-618.spec: sem TEST_PG_URL — PULADO');
 
 const ARQUIVO = join(__dirname, '..', '..', '..', '..', 'database', 'migrations', '618_desfazer_vendas_em_dobro_sem_sinal.sql');
-const MOTIVO = 'Venda em dobro: o pedido foi aceito pela nuvem e pelo servidor da loja (ERR-1921). Desfeita pela migration 618.';
+const MOTIVO = 'Venda em dobro: o mesmo pedido foi aceito duas vezes e virou duas vendas (ERR-1921). Desfeita pela migration 618.';
 
 describe('migration 618 (arquivo)', () => {
   const texto = readFileSync(ARQUIVO, 'utf8');
@@ -26,11 +26,11 @@ describe('migration 618 (arquivo)', () => {
     expect(texto.split('\n')[0].trim()).toBe('-- @cloud-only');
     expect(texto).not.toMatch(/\bdrop\b|\btruncate\b|^\s*delete\b/im);
     expect(texto).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
-    for (const trava of ['c_qtd constant integer := 7;', 'c_soma constant numeric := 348.00;']) expect(texto).toContain(trava);
+    for (const trava of ['c_qtd constant integer := 8;', 'c_soma constant numeric := 399.00;']) expect(texto).toContain(trava);
   });
 });
 
-descrever('migration 618: desfaz as 7 vendas em dobro aprovadas (ERR-1921)', () => {
+descrever('migration 618: desfaz as 8 vendas em dobro aprovadas (ERR-1921)', () => {
   jest.setTimeout(120_000);
   const pool = new Pool({ connectionString: URL_PG });
   const db = drizzle(pool, { schema }) as any;
@@ -40,13 +40,13 @@ descrever('migration 618: desfaz as 7 vendas em dobro aprovadas (ERR-1921)', () 
   const producao = new ProducaoPedidoService(db, semAuditoria, eventos);
   const vendas = new VendasService(db, semAuditoria, eventos, producao, fiscal, {} as any);
   const auditoria = new AuditoriaService(db);
-  // O cenário tem 3 sobras (R$ 37,40 + R$ 52,90 + R$ 41,00), em fevereiro.
+  // O cenário tem 4 sobras (R$ 37,40 + R$ 52,90 + R$ 41,00 + R$ 26,50), em fevereiro.
   const doCenario = readFileSync(ARQUIVO, 'utf8')
-    .replace("'2026-11-10 00:00:00-03'", "'2026-02-10 00:00:00-03'")
+    .replace("'2026-10-21 00:00:00-03'", "'2026-02-10 00:00:00-03'")
     .replace("'2026-12-24 06:00:00-03'", "'2026-02-20 06:00:00-03'")
-    .replace('c_qtd constant integer := 7;', 'c_qtd constant integer := 3;')
-    .replace(/= 7\b/g, '= 3')
-    .replace(/348\.00/g, '131.30');
+    .replace('c_qtd constant integer := 8;', 'c_qtd constant integer := 4;')
+    .replace(/= 8\b/g, '= 4')
+    .replace(/399\.00/g, '157.80');
   const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
   let t = '';
   let u = '';
@@ -91,7 +91,7 @@ descrever('migration 618: desfaz as 7 vendas em dobro aprovadas (ERR-1921)', () 
     lanche = await produto('D618');
     outroLanche = await produto('E618');
 
-    // A: a nuvem aceitou 3 minutos antes de a venda da loja subir.
+    // A: a loja aceitou, e a nuvem aceitou de novo 3 minutos depois.
     v.sobraA = await venda('Ana', 37.4, '2026-02-13 19:42:47-03');
     v.gemeaA = await venda('Ana', 37.4, '2026-02-13 19:45:49-03');
     v.pedidoA = await pedido(v.gemeaA, '2026-02-13 19:38:50-03');
@@ -100,11 +100,16 @@ descrever('migration 618: desfaz as 7 vendas em dobro aprovadas (ERR-1921)', () 
     v.gemeaB = await venda('Bia', 52.9, '2026-02-14 22:25:49-03');
     v.pedidoB = await pedido(v.gemeaB, '2026-02-14 21:47:12-03', 'cancelado');
     await q(`update comanda set status = 'cancelada', cancelada_em = '2026-02-14 23:00:00-03', motivo_cancelamento = 'cliente desistiu' where id = $1`, [v.gemeaB]);
-    // C: sem cartão na cozinha, a venda da loja só subiu 4 horas depois, e o pedido entrou 1 segundo depois da sobra.
+    // C: sem cartão na cozinha, a nuvem só aceitou de novo 4 horas depois, e o pedido entrou 1 segundo depois da sobra.
     v.sobraC = await venda('Caio', 41, '2026-02-15 21:12:45-03');
     v.gemeaC = await venda('Caio', 41, '2026-02-16 01:33:46-03');
     v.pedidoC = await pedido(v.gemeaC, '2026-02-15 21:12:46-03');
     await q('delete from producao_pedido where comanda_id = $1', [v.sobraC]);
+    // D: dois aceites da nuvem, com 0,3 segundo entre eles, e nenhuma das duas com cartão.
+    v.sobraD = await venda('Dora', 26.5, '2026-02-12 21:22:57.054-03');
+    v.gemeaD = await venda('Dora', 26.5, '2026-02-12 21:22:57.389-03');
+    v.pedidoD = await pedido(v.gemeaD, '2026-02-12 21:17:28-03');
+    await q('delete from producao_pedido where comanda_id = any($1::uuid[])', [[v.sobraD, v.gemeaD]]);
 
     // O que NÃO pode mudar: outro cliente, outros itens com o mesmo total, pedido de 4 horas antes e venda fora do período.
     v.outroCliente = await venda('Dani', 33, '2026-02-16 20:00:00-03');
@@ -139,8 +144,8 @@ descrever('migration 618: desfaz as 7 vendas em dobro aprovadas (ERR-1921)', () 
   }
 
   it.each([
-    ['outra soma', (s: string) => s.replace(/131\.30/g, '131.31'), async () => undefined],
-    ['outra quantidade', (s: string) => s.replace('c_qtd constant integer := 3;', 'c_qtd constant integer := 4;'), async () => undefined],
+    ['outra soma', (s: string) => s.replace(/157\.80/g, '157.81'), async () => undefined],
+    ['outra quantidade', (s: string) => s.replace('c_qtd constant integer := 4;', 'c_qtd constant integer := 5;'), async () => undefined],
     ['uma sobra sem a entrada no caixa', (s: string) => s, (c: any) => c.query('delete from lancamento_caixa where comanda_id = $1', [v.sobraA])],
     [
       'uma sobra com pagamento',
@@ -174,14 +179,20 @@ descrever('migration 618: desfaz as 7 vendas em dobro aprovadas (ERR-1921)', () 
 
       const situacao = async (id: string) =>
         (await ler(`select status, motivo_cancelamento, cancelada_em = created_at as na_data from comanda where id = $1`, [id]))[0];
-      for (const id of [v.sobraA, v.sobraB, v.sobraC]) expect(await situacao(id)).toEqual({ status: 'cancelada', motivo_cancelamento: MOTIVO, na_data: true });
-      for (const id of [v.gemeaA, v.gemeaC, v.outroCliente, v.gemeaCliente, v.outrosItens, v.gemeaItens, v.longe, v.gemeaLonge, v.foraDoPeriodo, v.gemeaFora])
+      for (const id of [v.sobraA, v.sobraB, v.sobraC, v.sobraD])
+        expect(await situacao(id)).toEqual({ status: 'cancelada', motivo_cancelamento: MOTIVO, na_data: true });
+      for (const id of [v.gemeaA, v.gemeaC, v.gemeaD, v.outroCliente, v.gemeaCliente, v.outrosItens, v.gemeaItens, v.longe, v.gemeaLonge, v.foraDoPeriodo, v.gemeaFora])
         expect((await situacao(id)).status).toBe('fechada');
       expect((await situacao(v.gemeaB)).motivo_cancelamento).toBe('cliente desistiu'); // o cancelamento dela é o do pedido
-      for (const [p, g] of [[v.pedidoA, v.gemeaA], [v.pedidoB, v.gemeaB], [v.pedidoC, v.gemeaC]])
+      for (const [p, g] of [[v.pedidoA, v.gemeaA], [v.pedidoB, v.gemeaB], [v.pedidoC, v.gemeaC], [v.pedidoD, v.gemeaD]])
         expect((await ler('select comanda_id from pedido_externo where id = $1', [p]))[0].comanda_id).toBe(g);
 
-      for (const [id, valor, data] of [[v.sobraA, '37.40', '2026-02-13'], [v.sobraB, '52.90', '2026-02-14'], [v.sobraC, '41.00', '2026-02-15']]) {
+      for (const [id, valor, data] of [
+        [v.sobraA, '37.40', '2026-02-13'],
+        [v.sobraB, '52.90', '2026-02-14'],
+        [v.sobraC, '41.00', '2026-02-15'],
+        [v.sobraD, '26.50', '2026-02-12'],
+      ]) {
         const linhas = await ler(
           `select s.valor, to_char(s.data, 'YYYY-MM-DD') as data, s.forma = e.forma as mesma_forma, s.sessao_id
              from lancamento_caixa s join lancamento_caixa e on e.id = s.estorno_de where s.comanda_id = $1 and s.tipo = 'saida'`,
@@ -192,9 +203,9 @@ descrever('migration 618: desfaz as 7 vendas em dobro aprovadas (ERR-1921)', () 
       expect((await ler('select status from producao_pedido where comanda_id = $1', [v.sobraA])).map((x: any) => x.status)).toEqual(['cancelado']);
       // A corrente inteira refeita pelo serviço (o resumo de cada linha, o encadeamento e a cabeça), também com uma linha dele depois.
       const doServico = new AuditoriaService(drizzle(c, { schema }) as any);
-      expect(await doServico.verificarCadeia(t)).toEqual({ ok: true, total: 4, quebras: [] });
-      await doServico.registrarNaTransacao(drizzle(c, { schema }), { tenantId: t, atorPerfil: 'presidente', tipo: 'venda', acao: 'teste_depois' });
       expect(await doServico.verificarCadeia(t)).toEqual({ ok: true, total: 5, quebras: [] });
+      await doServico.registrarNaTransacao(drizzle(c, { schema }), { tenantId: t, atorPerfil: 'presidente', tipo: 'venda', acao: 'teste_depois' });
+      expect(await doServico.verificarCadeia(t)).toEqual({ ok: true, total: 6, quebras: [] });
 
       const conta = async () => (await ler(
         `select (select count(*) from lancamento_caixa where tenant_id = $1 and tipo = 'saida')::int as estornos,

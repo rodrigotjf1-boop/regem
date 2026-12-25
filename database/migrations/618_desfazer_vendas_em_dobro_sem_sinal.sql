@@ -1,15 +1,17 @@
 -- @cloud-only
--- 618 — Desfaz as 7 vendas em DOBRO de 14/11 a 24/12/2026 (ERR-1921; decisão do dono, 24/12/2026). Continua a 328, a 497 e a 500.
+-- 618 — Desfaz as 8 vendas em DOBRO de 21/10 a 24/12/2026 (ERR-1921; decisão do dono, 24/12/2026). Continua a 328, a 497 e a 500.
 --
--- A loja recebeu o pedido e perdeu o sinal antes de contar à nuvem que tinha aceitado; a nuvem aceitou de novo. Cada lado criou a sua
--- venda: o pedido ficou ligado à da loja, e a da nuvem sobrou, fechada, contando como venda de balcão. Medido na nuvem em 24/12:
--- 7 sobras, R$ 348,00, de uma empresa, cada uma com a sua entrada no caixa (R$ 348,00). Nenhuma tem nota, pagamento, TEF, estoque,
--- alteração nem entrada em sessão de caixa; cashback, pontos, cupom e prêmio se ligam ao pedido, que é um só, e não à sobra.
--- A venda ligada ao pedido fica como está (numa delas o pedido foi cancelado, e a sobra não).
+-- O mesmo pedido foi aceito duas vezes e virou duas vendas: ele ficou ligado a uma, e a outra sobrou, fechada, contando como venda de
+-- balcão. Em sete, desde 14/11, aceitaram a loja e a nuvem: o aceite da loja não chegou a tempo, e a nuvem aceitou de novo (ERR-1921);
+-- a sobra ora é a venda da loja, ora a da nuvem. Na de 21/10 foram dois aceites da nuvem, com 0,3 segundo entre eles: a corrida
+-- corrigida em 11/11 (ERR-439). Medido na nuvem em 24/12: 8 sobras, R$ 399,00, de uma empresa, cada uma com a sua entrada no caixa
+-- (R$ 399,00). Nenhuma tem nota, pagamento, TEF, estoque, alteração nem entrada em sessão de caixa; cashback, pontos, cupom e prêmio
+-- se ligam ao pedido, que é um só, e não à sobra. A venda ligada ao pedido fica como está (numa delas o pedido foi cancelado, e a
+-- sobra não).
 --
 -- O que é uma sobra: comanda de delivery (senha D) FECHADA que nenhum pedido aponta, e que tem EXATAMENTE um pedido da mesma loja,
 -- criado de 3 horas antes a 5 minutos depois dela, ligado a OUTRA comanda com o mesmo cliente, o mesmo total e os mesmos itens. Conta
--- pela comanda, não pelo cartão da cozinha: uma das sobras não tem cartão (ERR-254).
+-- pela comanda, não pelo cartão da cozinha: duas das sobras não têm cartão (ERR-254).
 --
 -- Com cada sobra, o mesmo da 497 e da 500: estorna a entrada (saída 'estorno', mesma forma, `estorno_de`, fora de sessão, id tirado
 -- da entrada), cancela o cartão e a comanda, nas DATAS da venda, e registra na auditoria — na corrente 'nuvem', com a cabeça presa,
@@ -21,11 +23,11 @@ set local lock_timeout = '5s';
 
 do $$
 declare
-  c_qtd constant integer := 7;
-  c_soma constant numeric := 348.00;
-  c_de constant timestamptz := timestamptz '2026-11-10 00:00:00-03';
+  c_qtd constant integer := 8;
+  c_soma constant numeric := 399.00;
+  c_de constant timestamptz := timestamptz '2026-10-21 00:00:00-03';
   c_ate constant timestamptz := timestamptz '2026-12-24 06:00:00-03';
-  c_motivo constant text := 'Venda em dobro: o pedido foi aceito pela nuvem e pelo servidor da loja (ERR-1921). Desfeita pela migration 618.';
+  c_motivo constant text := 'Venda em dobro: o mesmo pedido foi aceito duas vezes e virou duas vendas (ERR-1921). Desfeita pela migration 618.';
   c_estorno constant text := 'Estorno · venda em dobro (ERR-1921, mig 618)';
   c_cadeia constant text := 'nuvem';
   v_sobras uuid[];
@@ -191,16 +193,16 @@ begin
 end
 $$;
 
--- Conferência no MESMO Run: `ok` tem de vir true — as 7 canceladas e estornadas, a soma certa e a corrente da auditoria ligada.
-select (x.canceladas = 7 and x.valor_cancelado = 348.00 and x.estornos = 7 and x.valor_estornado = 348.00
-        and x.auditadas = 7 and x.elos_quebrados = 0) as ok,
+-- Conferência no MESMO Run: `ok` tem de vir true — as 8 canceladas e estornadas, a soma certa e a corrente da auditoria ligada.
+select (x.canceladas = 8 and x.valor_cancelado = 399.00 and x.estornos = 8 and x.valor_estornado = 399.00
+        and x.auditadas = 8 and x.elos_quebrados = 0) as ok,
        x.*
   from (
     select
       (select count(*) from comanda
-        where motivo_cancelamento = 'Venda em dobro: o pedido foi aceito pela nuvem e pelo servidor da loja (ERR-1921). Desfeita pela migration 618.') as canceladas,
+        where motivo_cancelamento = 'Venda em dobro: o mesmo pedido foi aceito duas vezes e virou duas vendas (ERR-1921). Desfeita pela migration 618.') as canceladas,
       (select coalesce(sum(total), 0) from comanda
-        where motivo_cancelamento = 'Venda em dobro: o pedido foi aceito pela nuvem e pelo servidor da loja (ERR-1921). Desfeita pela migration 618.') as valor_cancelado,
+        where motivo_cancelamento = 'Venda em dobro: o mesmo pedido foi aceito duas vezes e virou duas vendas (ERR-1921). Desfeita pela migration 618.') as valor_cancelado,
       (select count(*) from lancamento_caixa where descricao = 'Estorno · venda em dobro (ERR-1921, mig 618)') as estornos,
       (select coalesce(sum(valor), 0) from lancamento_caixa where descricao = 'Estorno · venda em dobro (ERR-1921, mig 618)') as valor_estornado,
       (select count(*) from audit_log where acao = 'desfez_venda_em_dobro' and detalhe->>'migration' = '618') as auditadas,

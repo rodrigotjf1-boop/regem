@@ -24,8 +24,8 @@
 
 - **O pedido que está na loja é aceito por ela (24/12; mig 618, só nuvem) — depois do `.exe` 1.30.22; só na nuvem, com o deploy do merge:
   o `.zip` não muda nada na loja.** A marca de que o pedido já desceu é gravada e lida só pela nuvem; no servidor da loja o código novo
-  sai na primeira linha, e o diálogo "já está com a loja" nunca abre lá (ERR-1921). A mig 618 desfaz as sete vendas que já tinham
-  entrado em dobro; a loja com servidor recebe o cancelamento e o estorno pelo sync. Sem `.exe`.
+  sai na primeira linha, e o diálogo "já está com a loja" nunca abre lá (ERR-1921). A mig 618 desfaz as oito vendas que já tinham
+  entrado em dobro (R$ 399,00, de 21/10 a 24/12); a loja com servidor recebe o cancelamento e o estorno pelo sync. Sem `.exe`.
 - **A senha do delivery é o nº do pedido, a via de produção só em impressora de produção e o setor do produto novo (24/12; sem
   migration) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do merge; na loja com servidor, quem aceita os pedidos e
   imprime é ele: só com o `.exe` 1.30.23 (ou o próximo `.zip`).** Pedido do dono de 24/12. (1) O pedido de canal vira comanda
