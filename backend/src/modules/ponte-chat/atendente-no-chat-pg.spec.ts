@@ -14,6 +14,9 @@ import { chaveDoChat, chaveDoTeste } from '../../common/conversa-do-robo';
 import { PonteChatGuard, type PonteCtx } from './ponte-chat.guard';
 import { ERRO_A_LOJA_FALOU, PonteChatService } from './ponte-chat.service';
 import { semRespostaDoAtendente } from './atendente-no-chat';
+import { JANELA_DO_MUDO_ABERTO_MIN, canaisMudos, canalMudo, chatsMudos, chaveDoMudo, saiuPeloCanalDesde } from './canal-mudo';
+import { ERRO_PASSOU_DA_HORA } from './chat-indisponivel';
+import { respostasQueNaoSairam } from './resposta-que-nao-saiu';
 import { AjustesDaPonteService } from './ajustes-da-ponte.service';
 import { CHAMEI_A_EQUIPE, FALAS_DO_ATENDENTE_POR_HORA } from './robo-do-chat';
 import { TEXTO_MAX, temContatoProibido } from './texto-do-chat';
@@ -949,5 +952,506 @@ descrever('o atendente virtual no chat do iFood e da 99 (Postgres + n8n de menti
       ['cliente', false],
       ['robo', true],
     ]);
+  });
+
+  // ───────────────────────── o canal que parou de enviar, a resposta que não saiu e a triagem ao nascer (24/12/2026) ─────────────────────────
+
+  describe('o canal que parou de enviar (ERR-1942), a resposta que não saiu (ERR-1944) e a triagem do caso que nasce no chat', () => {
+    const FALHA = 'o resumo do pedido não abriu';
+    type Saida = {
+      canal?: string;
+      autor?: string;
+      autorId?: string | null;
+      motivo?: string | null;
+      texto?: string;
+      estado?: string;
+      erro?: string | null;
+      /** Escrita há tantos minutos; `enviadaHa`: entregue ao cliente há tantos (padrão: na hora). */
+      ha?: number;
+      enviadaHa?: number;
+      pedidoId?: string | null;
+      unidade?: string | null;
+      empresa?: string;
+    };
+    /** Uma mensagem do Regem ao cliente, no passado e no estado em que a ponte a deixou (por padrão, falhou). */
+    const saida = async (ext: string, o: Saida = {}): Promise<string> => {
+      const estado = o.estado ?? 'falhou';
+      const ha = o.ha ?? 10;
+      const [{ id }] = await q(
+        `insert into chat_plataforma_msg (tenant_id, unidade_id, canal, pedido_id, pedido_externo, pedido_numero, cliente_nome, direcao, autor,
+                                          autor_id, motivo, texto, estado, erro, criado_em, enviado_em)
+         values ($1, $2, $3, $4, $5, '4821', 'Maria S.', 'saida', $6, $7, $8, $9, $10, $11,
+                 now() - make_interval(mins => $12::int), now() - make_interval(mins => $13::int)) returning id`,
+        [
+          o.empresa ?? T,
+          o.unidade === undefined ? loja : o.unidade,
+          o.canal ?? 'ifood',
+          o.pedidoId ?? null,
+          ext,
+          o.autor ?? 'robo',
+          o.autorId ?? null,
+          o.motivo ?? null,
+          o.texto ?? 'Seu pedido saiu às 20h10.',
+          estado,
+          o.erro !== undefined ? o.erro : estado === 'falhou' ? FALHA : null,
+          ha,
+          estado === 'enviada' ? (o.enviadaHa ?? ha) : null,
+        ],
+      );
+      return id;
+    };
+    /** Uma fala lida no chat há tantos minutos: do cliente, ou da loja (escrita no Gestor, ou o eco de uma mensagem do Regem). */
+    const lida = (ext: string, texto: string, ha: number, autor: 'cliente' | 'loja' = 'cliente') =>
+      q(
+        `insert into chat_plataforma_msg (tenant_id, unidade_id, canal, pedido_externo, pedido_numero, cliente_nome, direcao, autor, texto, estado, criado_em)
+         values ($1, $2, 'ifood', $3, '4821', 'Maria S.', 'entrada', $4, $5, 'recebida', now() - make_interval(mins => $6::int))`,
+        [T, loja, ext, autor, texto, ha],
+      );
+    /** A ponte da loja logada nos dois canais, respondendo sem parar há tantos minutos. */
+    const ponteHa = (min: number) =>
+      q(
+        `update chat_ponte set visto_em = now(), pausada_em = null,
+                plataformas = (select jsonb_object_agg(c, jsonb_build_object('logado', true, 'desde', now() - make_interval(mins => $2::int)))
+                                 from unnest(array['ifood', '99food']) c)
+          where tenant_id = $1`,
+        [T, min],
+      );
+    const mudos = () => canaisMudos(db, { empresas: [T] });
+    /** Três mensagens de duas conversas que não saíram: o canal está mudo. */
+    const emudecer = async (o: Saida = {}) => {
+      await saida('calou-1', { ha: 30, ...o });
+      await saida('calou-1', { ha: 25, ...o });
+      await saida('calou-2', { ha: 20, ...o });
+    };
+    const novosNaTela = () => eventos.filter((e) => e.nome === 'atendimento.novo').map((e) => e.dados.chamado.id);
+    const casosDaEmpresa = () => q(`select id from atendimento_chamado where tenant_id = $1`, [T]);
+
+    beforeAll(async () => {
+      // O "pedido atrasado" da triagem lê a 347 (só da nuvem). Só se faltar: outras specs a aplicam no banco dividido (ERR-539).
+      const [{ falta }] = await q(`select to_regclass(current_schema() || '.pedido_aviso_atraso') is null as falta`);
+      if (falta) await aplicar('347_aviso_de_atraso.sql');
+      // Os avisos do Mister (também só da nuvem): o episódio aberto alonga a leitura do canal mudo.
+      const [{ semAvisos }] = await q(`select to_regclass(current_schema() || '.mister_aviso') is null as "semAvisos"`);
+      if (semAvisos) await aplicar('419_mister_avisos.sql');
+    });
+    beforeEach(async () => {
+      await q(`delete from chat_plataforma_msg where tenant_id = any($1::uuid[])`, [[T, T2]]);
+      await ponteHa(60);
+    });
+
+    // ─────────── a regra do canal mudo ───────────
+
+    it('mudo = 3 mensagens de 2 conversas que não saíram; de uma conversa só, não; a que sai zera a conta', async () => {
+      expect(await mudos()).toEqual([]);
+      await saida('mu-1', { ha: 30 });
+      await saida('mu-1', { ha: 29 });
+      await saida('mu-1', { ha: 28 });
+      expect(await mudos()).toEqual([]); // o robô manda até 3 partes por resposta: uma conversa não é o canal
+      await saida('mu-2', { ha: 20, erro: 'o último motivo' });
+      const [m, ...resto] = await mudos();
+      expect(resto).toEqual([]);
+      expect(m).toMatchObject({ tenantId: T, unidadeId: loja, canal: 'ifood', falhas: 4, erro: 'o último motivo' });
+      expect(Math.round((Date.now() - m.desde.getTime()) / 60_000)).toBe(30);
+      expect(await canalMudo(db, T, loja, 'ifood')).toBe(true);
+      expect(await canalMudo(db, T, loja, '99food')).toBe(false);
+      // A que SAI agora, mesmo escrita antes das que falharam: o canal voltou.
+      await saida('mu-3', { estado: 'enviada', ha: 35, enviadaHa: 9 });
+      expect(await mudos()).toEqual([]);
+      expect(await canalMudo(db, T, loja, 'ifood')).toBe(false);
+      // As que falham depois dela contam do zero.
+      await saida('mu-1', { ha: 8 });
+      await saida('mu-2', { ha: 7 });
+      expect(await mudos()).toEqual([]);
+      await saida('mu-2', { ha: 6 });
+      expect(await mudos()).toMatchObject([{ falhas: 3 }]);
+    });
+
+    it('valem as das últimas 2 horas; com o aviso aberto a leitura vai mais longe, e só uma mensagem que SAIU prova que o canal voltou', async () => {
+      for (const ext of ['ve-1', 've-2', 've-2']) await saida(ext, { ha: 3 * 60 });
+      expect(await mudos()).toEqual([]);
+      expect(await canaisMudos(db, { empresas: [T], janelaMin: JANELA_DO_MUDO_ABERTO_MIN })).toMatchObject([{ canal: 'ifood', falhas: 3 }]);
+      const abriu = new Date(Date.now() - 3 * 3_600_000);
+      const onde = { tenantId: T, unidadeId: loja, canal: 'ifood' };
+      expect(await saiuPeloCanalDesde(db, { ...onde, desde: abriu })).toBe(false);
+      await saida('ve-3', { estado: 'enviada', ha: 2 });
+      expect(await saiuPeloCanalDesde(db, { ...onde, desde: abriu })).toBe(true);
+      expect(await saiuPeloCanalDesde(db, { ...onde, desde: new Date().toISOString() })).toBe(false); // saiu antes
+      expect(await saiuPeloCanalDesde(db, { ...onde, canal: '99food', desde: abriu })).toBe(false);
+      expect(await saiuPeloCanalDesde(db, { ...onde, unidadeId: null, desde: abriu })).toBe(false);
+      expect(await canaisMudos(db, { empresas: [T], janelaMin: JANELA_DO_MUDO_ABERTO_MIN })).toEqual([]);
+    });
+
+    it('para os avisos: o PC da ponte, a versão e a loja; com o aviso aberto, segue na lista até uma mensagem sair', async () => {
+      const ler = (t = T) => chatsMudos(db, { empresas: [t] });
+      const avisar = (tipo: string) =>
+        q(`insert into mister_aviso (tenant_id, unidade_id, tipo, chave, titulo, aberto_em) values ($1, $2, $3, $4, 'x', now() - interval '3 hours')`, [
+          T,
+          loja,
+          tipo,
+          chaveDoMudo({ canal: 'ifood', unidadeId: loja }),
+        ]);
+      try {
+        expect(await ler()).toEqual([]);
+        await emudecer();
+        const nomes = { empresa: 'teste atendente no chat', loja: 'Loja A', ponte: 'Ponte do delivery', maquina: 'CX-DELIVERY', versao: '0.7.3' };
+        expect(await ler()).toMatchObject([{ canal: 'ifood', falhas: 3, erro: FALHA, ...nomes, lojaAvisada: false }]);
+        // Três horas sem nenhuma mensagem nova: sem aviso aberto, saiu da leitura; com ele, fica.
+        await q(`update chat_plataforma_msg set criado_em = criado_em - interval '3 hours' where tenant_id = $1`, [T]);
+        expect(await ler()).toEqual([]);
+        await avisar('chat_nao_envia');
+        expect(await ler()).toMatchObject([{ falhas: 3, lojaAvisada: false }]);
+        await avisar('canal_desconectado');
+        expect(await ler()).toMatchObject([{ falhas: 3, lojaAvisada: true }]);
+        await saida('pa-1', { estado: 'enviada', ha: 1 });
+        expect(await ler()).toEqual([]);
+        // A empresa sem loja no pedido e sem PC da ponte: o nome dela, e nada inventado no lugar do PC.
+        await q(`insert into robo_config (tenant_id, chat_ponte_ligada) values ($1, true)`, [T2]);
+        await emudecer({ empresa: T2, unidade: null });
+        expect(await ler(T2)).toMatchObject([{ unidadeId: null, empresa: 'outra empresa do chat', loja: 'outra empresa do chat', ponte: '', maquina: null, versao: null }]);
+      } finally {
+        await q(`delete from mister_aviso where tenant_id = $1`, [T]);
+        await q(`delete from robo_config where tenant_id = $1`, [T2]);
+      }
+    });
+
+    it('a falha que é da mensagem, ou do pedido que já tinha acabado, não diz nada do canal', async () => {
+      for (const erro of [
+        'envio incerto: o programa apertou "Enviar" e a mensagem não voltou pelo chat — confira no Gestor',
+        'o texto não pode sair pelo chat: link',
+        'a mensagem veio sem o número do pedido no iFood',
+      ])
+        await emudecer({ erro });
+      expect(await mudos()).toEqual([]);
+      // "A busca não achou o pedido": normal quando ele já acabou; com ele em andamento, é a tela que não funciona.
+      const a = await pedido('ac-1', { status: 'concluido' });
+      const b = await pedido('ac-2', { status: 'concluido' });
+      const acabou = (ha: number) =>
+        q(`update pedido_externo set concluido_em = now() - make_interval(mins => $2::int) where id = any($1::uuid[])`, [[a, b], ha]);
+      const semOPedido = { canal: '99food', erro: 'a busca da 99 não achou o pedido 4821 entre os em andamento', ha: 30 };
+      await saida('ac-1', { ...semOPedido, pedidoId: a });
+      await saida('ac-1', { ...semOPedido, pedidoId: a });
+      await saida('ac-2', { ...semOPedido, pedidoId: b });
+      await acabou(40);
+      expect(await mudos()).toEqual([]);
+      await acabou(29); // acabou um minuto depois de a mensagem ser escrita
+      expect(await mudos()).toEqual([]);
+      await acabou(10); // seguiu em andamento por 20 min: a busca tinha de achar
+      expect(await mudos()).toMatchObject([{ canal: '99food', falhas: 3 }]);
+      await q(`update pedido_externo set status = 'despachado', concluido_em = null where id = any($1::uuid[])`, [[a, b]]);
+      expect(await mudos()).toMatchObject([{ canal: '99food', falhas: 3 }]);
+    });
+
+    it('a fila parada conta só com a ponte respondendo desde antes da mensagem; com o PC desligado, a conversa é outra', async () => {
+      await saida('fi-1', { estado: 'pendente', ha: 12 });
+      await saida('fi-2', { estado: 'enviando', ha: 8 });
+      await saida('fi-2', { estado: 'cancelada', erro: ERRO_PASSOU_DA_HORA, ha: 50 });
+      await saida('fi-3', { estado: 'pendente', ha: 3 }); // ainda pode sair
+      expect(await mudos()).toMatchObject([{ canal: 'ifood', falhas: 3, erro: ERRO_PASSOU_DA_HORA }]);
+      await ponteHa(5); // a ponte voltou há 5 min: as três esperavam por ela
+      expect(await mudos()).toEqual([]);
+      for (const muda of [`visto_em = now() - interval '10 minutes'`, `pausada_em = now()`, `plataformas = '{"ifood":{"logado":false}}'::jsonb`]) {
+        await ponteHa(60);
+        expect(await mudos()).toHaveLength(1);
+        await q(`update chat_ponte set ${muda} where tenant_id = $1`, [T]);
+        expect(await mudos()).toEqual([]);
+      }
+      // A resposta que ficou velha (a loja falou antes) foi cancelada de propósito: não conta.
+      await ponteHa(60);
+      await q(`delete from chat_plataforma_msg where tenant_id = $1`, [T]);
+      await emudecer({ estado: 'cancelada', erro: ERRO_A_LOJA_FALOU });
+      expect(await mudos()).toEqual([]);
+    });
+
+    it('cada loja e cada empresa tem a sua conta; com a ponte desligada nos ajustes, nenhuma', async () => {
+      const [{ id: lojaB }] = await q(`insert into unidade (tenant_id, nome) values ($1, 'Loja B') returning id`, [T]);
+      await q(
+        `insert into robo_config (tenant_id, chat_ponte_ligada, chat_aviso_saiu, chat_aviso_chegando, chat_aviso_obrigado) values ($1, true, false, false, false)
+         on conflict (tenant_id) do update set chat_ponte_ligada = true`,
+        [T2],
+      );
+      try {
+        await emudecer();
+        await saida('lb-1', { unidade: lojaB, ha: 15 });
+        await saida('lb-2', { unidade: lojaB, ha: 14 });
+        await saida('lb-3', { unidade: lojaB, estado: 'enviada', ha: 5 }); // saiu na Loja B: não fala pela Loja A
+        await emudecer({ empresa: T2, unidade: null });
+        expect(await mudos()).toMatchObject([{ tenantId: T, unidadeId: loja, falhas: 3 }]);
+        expect(await canaisMudos(db, { empresas: [T2] })).toMatchObject([{ tenantId: T2, unidadeId: null, falhas: 3 }]);
+        expect(await canaisMudos(db, { empresas: [] })).toEqual([]);
+        await q(`update robo_config set chat_ponte_ligada = false where tenant_id = $1`, [T2]);
+        expect(await canaisMudos(db, { empresas: [T2] })).toEqual([]);
+      } finally {
+        await q(`delete from robo_config where tenant_id = $1`, [T2]);
+      }
+    });
+
+    it('o sinal de vida guarda desde quando a ponte responde: mantém enquanto vem sem parar, recomeça depois do silêncio, da pausa ou de sair da conta', async () => {
+      const desde = async () => (await q(`select plataformas #>> '{ifood,desde}' as d from chat_ponte where tenant_id = $1`, [T]))[0].d as string | null;
+      const antes = await desde(); // há uma hora (`ponteHa`)
+      await sinal();
+      expect(await desde()).toBe(antes);
+      const recomecou = async () => Date.now() - new Date((await desde())!).getTime() < 60_000;
+      await q(`update chat_ponte set visto_em = now() - interval '3 minutes' where tenant_id = $1`, [T]);
+      await sinal();
+      expect(await recomecou()).toBe(true);
+      await ponteHa(60);
+      const comPausa = { plataformas: { ifood: { logado: true } }, versao: '0.8.1', maquina: 'CX-DELIVERY', pausada: true };
+      await ponte.estado(await entrar(delivery), comPausa);
+      await sinal(); // retomou
+      expect(await recomecou()).toBe(true);
+      await ponteHa(60);
+      await sinal({ ifood: { logado: false } });
+      expect(await desde()).toBeNull();
+      await sinal();
+      expect(await recomecou()).toBe(true);
+    });
+
+    // ─────────── quem pergunta pela regra: o robô e a faixa da tela ───────────
+
+    it('com o canal mudo o robô não fala ao nada: a conversa vai para a equipe, com por onde responder; a mensagem que sai o traz de volta', async () => {
+      await emudecer();
+      await pedido('rb-1');
+      expect(await fala('rb-1', 'Cadê meu pedido?')).toMatchObject({ casosNovos: 1, roboRespondeu: 0 });
+      expect(aoRobo).toHaveLength(0);
+      expect(await doRobo('rb-1')).toHaveLength(0);
+      const jaFez = 'Não respondeu: as mensagens do Regem não estão saindo pelo chat do iFood agora. Responda pelo Gestor de Pedidos do iFood.';
+      expect((await casosDo('rb-1'))[0].detalhe.robo.jaFez).toBe(jaFez);
+      await ajustar({ modo: 'regras' });
+      await pedido('rb-2');
+      expect(await fala('rb-2', 'Cadê meu pedido?')).toMatchObject({ casosNovos: 1, roboRespondeu: 0 });
+      expect(await doRobo('rb-2')).toHaveLength(0);
+      expect((await casosDo('rb-2'))[0].detalhe.robo.jaFez).toBe(jaFez);
+      await ajustar();
+      await saida('rb-9', { autor: 'aviso', motivo: 'saiu', estado: 'enviada', ha: 1, enviadaHa: 0 });
+      await pedido('rb-3');
+      expect(await fala('rb-3', 'Cadê meu pedido?')).toMatchObject({ casosNovos: 0, paraOAtendente: 1 });
+      expect(aoRobo).toHaveLength(1);
+    });
+
+    it('a resposta do atendente que chega com o canal mudo vira caso, com o que ele ia dizer', async () => {
+      await pedido('rb-4');
+      await fala('rb-4', 'Vocês têm sobremesa?');
+      const chave = await chaveDe('rb-4');
+      await emudecer();
+      expect(await responder(chave, 'Temos brownie!')).toEqual({ ok: true, enviado: false, motivo: 'ninguem_envia', noLugar: 'caso' });
+      expect(await doRobo('rb-4')).toHaveLength(0);
+      expect(await marcas('rb-4')).toHaveLength(0);
+      const [caso] = await casosDo('rb-4');
+      expect(caso.detalhe.robo).toMatchObject({
+        motivo: 'O atendente virtual respondeu, mas as mensagens não estão saindo pelo chat agora',
+        quer: 'Vocês têm sobremesa?',
+        jaFez:
+          'Não respondeu: as mensagens do Regem não estão saindo pelo chat do iFood agora. Responda pelo Gestor de Pedidos do iFood. Ia dizer: "Temos brownie!"',
+      });
+      expect(novosNaTela()).toEqual([caso.id]);
+    });
+
+    it('a faixa da tela Atendimento recebe os canais mudos da loja, com a janela que a 99 deixou aberta', async () => {
+      expect((await ajustes.situacao(T, loja)).mudos).toEqual([]);
+      await emudecer();
+      await emudecer({ canal: '99food', erro: 'há uma caixa da 99 aberta na frente do botão do chat: "Novidades" [Fechar]' });
+      const naFaixa = (await ajustes.situacao(T, loja)).mudos ?? [];
+      expect(naFaixa.map((m) => [m.canal, m.caixa]).sort()).toEqual([
+        ['99food', 'Novidades'],
+        ['ifood', null],
+      ]);
+      for (const m of naFaixa) expect(Math.round((Date.now() - new Date(m.desde).getTime()) / 60_000)).toBe(30);
+      expect((await ajustes.situacao(T, null)).mudos).toHaveLength(2); // todas as lojas
+      expect((await ajustes.situacao(T, randomUUID())).mudos).toEqual([]); // outra loja
+    });
+
+    // ─────────── a resposta que não saiu vira caso ───────────
+
+    const rodar = () => ponte.respostasQueNaoSairam(T);
+
+    it('a resposta do robô que falhou vira UM caso, com o que o cliente quer e o que ia ser dito; nem a 2ª volta nem o caso resolvido abrem outro', async () => {
+      const pid = await pedido('rp-1');
+      await lida('rp-1', 'Cadê meu pedido?', 7);
+      await saida('rp-1', { pedidoId: pid, ha: 6 });
+      expect(await rodar()).toBe(1);
+      const [caso, ...outros] = await casosDo('rp-1');
+      expect(outros).toEqual([]);
+      expect(caso).toMatchObject({ tipo: 'chat', canal: 'ifood', status: 'aberto', unidade_id: loja, pedido_id: pid, cliente: 'Maria S.', mensagem: 'Cadê meu pedido?' });
+      expect(caso.detalhe.robo).toMatchObject({
+        motivo: 'A resposta do robô não saiu pelo chat do iFood',
+        quer: 'Cadê meu pedido?',
+        jaFez: 'Não respondeu: a mensagem não chegou ao cliente. Ia dizer: "Seu pedido saiu às 20h10.". Responda pelo Gestor de Pedidos do iFood.',
+      });
+      expect(novosNaTela()).toEqual([caso.id]);
+      expect(await rodar()).toBe(0);
+      await q(`update atendimento_chamado set status = 'resolvido' where id = $1`, [caso.id]);
+      expect(await rodar()).toBe(0);
+      expect(await casosDo('rp-1')).toHaveLength(1);
+    });
+
+    it('a que ficou na fila também: há mais de 5 min, ou vencida — mesmo com o PC da ponte desligado; a de agora ainda pode sair', async () => {
+      await q(`update chat_ponte set visto_em = now() - interval '1 day' where tenant_id = $1`, [T]);
+      for (const ext of ['fq-1', 'fq-2', 'fq-3']) await lida(ext, 'Cadê meu pedido?', 45);
+      await saida('fq-1', { estado: 'pendente', ha: 6 });
+      await saida('fq-2', { estado: 'cancelada', erro: ERRO_PASSOU_DA_HORA, ha: 40 });
+      await saida('fq-3', { estado: 'pendente', ha: 2 });
+      expect(await rodar()).toBe(2);
+      expect((await Promise.all(['fq-1', 'fq-2', 'fq-3'].map(casosDo))).map((c) => c.length)).toEqual([1, 1, 0]);
+    });
+
+    it('duas voltas ao mesmo tempo (duas réplicas): um caso e um aviso na tela', async () => {
+      await lida('dv-1', 'Cadê meu pedido?', 7);
+      await saida('dv-1', { ha: 6 });
+      const [a, b] = await Promise.all([rodar(), rodar()]);
+      expect(a + b).toBe(1);
+      expect(await casosDo('dv-1')).toHaveLength(1);
+      expect(novosNaTela()).toHaveLength(1);
+    });
+
+    it('o impasse do banco repete a transação inteira e abre um caso só (V93)', async () => {
+      await lida('im-1', 'Cadê meu pedido?', 7);
+      await saida('im-1', { ha: 6 });
+      let caiu = false;
+      const comImpasse = Object.create(db);
+      comImpasse.transaction = (fn: any) =>
+        db.transaction(async (tx: any) => {
+          const r = await fn(tx);
+          if (!caiu) {
+            caiu = true;
+            throw Object.assign(new Error('deadlock detected'), { code: '40P01' });
+          }
+          return r;
+        });
+      expect(await respostasQueNaoSairam(comImpasse, undefined, { warn: () => undefined }, T)).toBe(1);
+      expect(caiu).toBe(true);
+      expect(await casosDo('im-1')).toHaveLength(1);
+    });
+
+    /** O atendente chama a equipe nesta conversa ("chamar atendente"). */
+    const chamarAEquipe = async (ext: string) =>
+      cardapio.abrirAtendimento(TOK, { telefone: await chaveDe(ext), mensagem: 'Motivo: quer falar com alguém' }, SENHA);
+
+    it.each<[string, (ext: string, perdida: string) => Promise<unknown>]>([
+      ['outra mensagem do robô saiu depois', (ext) => saida(ext, { estado: 'enviada', ha: 4 })],
+      ['outra está na fila, saindo', (ext) => saida(ext, { estado: 'pendente', ha: 1 })],
+      ['a loja respondeu pela plataforma', (ext) => lida(ext, 'Oi, Maria! Já saiu, viu?', 3, 'loja')],
+      ['a ponte releu ESTA mensagem no chat: ela saiu', (ext) => lida(ext, 'Seu pedido  saiu às 20h10. ', 3, 'loja')],
+      ['a última fala do cliente é só um agradecimento', (ext) => lida(ext, 'Obrigada!', 1)],
+      ['a conversa já está com a equipe', (ext) => chamarAEquipe(ext)],
+      [
+        'a equipe já está com o pedido, por outro canal',
+        async (ext, perdida) => {
+          const pid = await pedido(ext);
+          await q(`update chat_plataforma_msg set pedido_id = $2 where id = $1`, [perdida, pid]);
+          await q(
+            `insert into atendimento_chamado (tenant_id, unidade_id, tipo, canal, pedido_id, mensagem, criado_em) values ($1, $2, 'humano', 'whatsapp', $3, 'x', now() - interval '20 minutes')`,
+            [T, loja, pid],
+          );
+        },
+      ],
+      ['passou de uma hora', (_ext, perdida) => q(`update chat_plataforma_msg set criado_em = now() - interval '61 minutes' where id = $1`, [perdida])],
+      ['é um aviso automático', (_ext, perdida) => q(`update chat_plataforma_msg set autor = 'aviso', motivo = 'saiu' where id = $1`, [perdida])],
+      ['a loja desligou a ponte', () => ajustar({ ligada: false })],
+      ['é o servidor da loja', async () => void (process.env.EDGE_MODE = 'true')],
+    ])('não vira caso: %s', async (_nome, acontecer) => {
+      const ext = `nv-${++n}`;
+      await lida(ext, 'Cadê meu pedido?', 9);
+      const perdida = await saida(ext, { ha: 8 });
+      await acontecer(ext, perdida);
+      const antesDaVolta = (await casosDaEmpresa()).length;
+      expect(await rodar()).toBe(0);
+      expect(await casosDaEmpresa()).toHaveLength(antesDaVolta);
+    });
+
+    it('o eco de OUTRA mensagem do Regem, relido depois, não é a loja respondendo; "envio incerto" manda conferir', async () => {
+      await lida('ec-1', 'Cadê meu pedido?', 12);
+      await saida('ec-1', { texto: 'Oi, Maria!', estado: 'enviada', ha: 11 });
+      await saida('ec-1', { ha: 10, erro: 'envio incerto: o programa apertou "Enviar" e a mensagem não voltou pelo chat — confira no Gestor' });
+      await lida('ec-1', ' Oi,  Maria!', 3, 'loja');
+      expect(await rodar()).toBe(1);
+      expect((await casosDo('ec-1'))[0].detalhe.robo.jaFez).toMatch(/^Escreveu a resposta, mas não deu para confirmar se ela chegou ao cliente\. .*Confira e responda pelo Gestor/);
+    });
+
+    it('a do entregador pelo app fica com ele, e não responde no lugar do robô; a da equipe pelo Regem vira caso', async () => {
+      const comEntregador = async (ext: string) => {
+        const pid = await pedido(ext);
+        await q(`update pedido_externo set entregador_id = $2 where id = $1`, [pid, ANA]);
+        await lida(ext, 'Estou na porta', 9);
+        return pid;
+      };
+      const doApp = { autor: 'equipe', autorId: ANA, texto: 'Entregador: estou chegando' };
+      const p1 = await comEntregador('en-1');
+      await saida('en-1', { ...doApp, pedidoId: p1 });
+      expect(await rodar()).toBe(0); // o app mostra a ele que não saiu
+      const p2 = await comEntregador('en-2');
+      await saida('en-2', { pedidoId: p2, ha: 8 });
+      await saida('en-2', { ...doApp, pedidoId: p2, ha: 7 }); // também não saiu
+      expect(await rodar()).toBe(1);
+      expect((await casosDo('en-2'))[0].detalhe.robo.motivo).toBe('A resposta do robô não saiu pelo chat do iFood');
+      const [{ id: bia }] = await q(`insert into colaborador (tenant_id, nome, unidade_id, status) values ($1, 'Bia', $2, 'ativo') returning id`, [T, loja]);
+      const p3 = await comEntregador('en-3');
+      await saida('en-3', { autor: 'equipe', autorId: bia, texto: 'Oi, Maria! Já vou ver.', pedidoId: p3, ha: 8 });
+      expect(await rodar()).toBe(1);
+      expect((await casosDo('en-3'))[0].detalhe.robo).toMatchObject({
+        motivo: 'A resposta da loja não saiu pelo chat do iFood',
+        jaFez: expect.stringContaining('Ia dizer: "Oi, Maria! Já vou ver."'),
+      });
+    });
+
+    it('mais de 100 que não viram caso na frente não escondem a que vira (V84)', async () => {
+      const conversas = Array.from({ length: 130 }, (_, i) => `ag-${i}`);
+      await q(
+        `insert into chat_plataforma_msg (tenant_id, unidade_id, canal, pedido_externo, pedido_numero, cliente_nome, direcao, autor, texto, estado, erro, criado_em)
+         select $1, $2, 'ifood', x, '1', 'Zé', d.direcao, d.autor, d.texto, d.estado, d.erro, now() - d.ha
+           from unnest($3::text[]) x
+           cross join (values ('entrada', 'cliente', 'Obrigado!', 'recebida', null, interval '21 minutes'),
+                              ('saida', 'robo', 'De nada!', 'falhou', 'x', interval '20 minutes')) as d(direcao, autor, texto, estado, erro, ha)`,
+        [T, loja, conversas],
+      );
+      await lida('vale-1', 'Cadê meu pedido?', 12);
+      await saida('vale-1', { ha: 10 });
+      expect(await rodar()).toBe(1);
+      expect(await casosDo('vale-1')).toHaveLength(1);
+      expect(await casosDaEmpresa()).toHaveLength(1);
+    });
+
+    // ─────────── a triagem do caso que nasce no chat (a mesma do WhatsApp — V74) ───────────
+
+    /** Um pedido de uma hora e meia atrás, prometido ao cliente para daqui a tantos minutos (negativo: já passou). */
+    const prometido = async (ext: string, daquiA: number, status = 'confirmado') => {
+      const pid = await pedido(ext, { status, raw: { delivery: { deliveredBy: 'MERCHANT', deliveryDateTime: new Date(Date.now() + daquiA * 60_000).toISOString() } } });
+      await q(`update pedido_externo set criado_em = now() - interval '90 minutes' where id = $1`, [pid]);
+      return pid;
+    };
+    const codigos = (caso: any) => (caso.sinais ?? []).map((s: any) => s.codigo);
+
+    it('"cadê meu pedido?" com o pedido atrasado nasce Muito urgente, com um aviso só na tela; no prazo, sem sinal', async () => {
+      await emudecer(); // o robô não responde: a conversa vai para a equipe, como nas noites de dezembro
+      const atrasado = await prometido('cad-1', -40);
+      await fala('cad-1', 'Cadê meu pedido?');
+      const [caso] = await casosDo('cad-1');
+      expect(caso).toMatchObject({ nivel: 2, pedido_id: atrasado });
+      expect(codigos(caso)).toEqual(['pedido_atrasado']);
+      expect(novosNaTela()).toEqual([caso.id]);
+      await prometido('cad-2', 20);
+      await fala('cad-2', 'Cadê meu pedido?');
+      const [noPrazo] = await casosDo('cad-2');
+      expect(codigos(noPrazo)).toEqual([]);
+      expect(noPrazo.nivel ?? 4).toBe(4);
+      expect(novosNaTela()).toEqual([caso.id, noPrazo.id]);
+    });
+
+    it('a alergia dita ANTES, com o pedido na cozinha, também sobe o caso; e o caso da resposta que não saiu passa pela mesma conferência', async () => {
+      await pedido('cad-3', { status: 'confirmado' });
+      await fala('cad-3', 'Tenho alergia a camarão');
+      expect(await casosDo('cad-3')).toHaveLength(0); // o atendente recebeu
+      await emudecer();
+      await fala('cad-3', 'Alguém pode me responder?');
+      const [comAlergia] = await casosDo('cad-3');
+      expect(codigos(comAlergia)).toContain('alergia_com_pedido');
+      expect(comAlergia.nivel).toBe(2);
+      const pid = await prometido('cad-4', -40);
+      await lida('cad-4', 'Cadê meu pedido?', 7);
+      await saida('cad-4', { pedidoId: pid, ha: 6 });
+      expect(await rodar()).toBe(3); // ela e as duas conversas que calaram o canal
+      const [daPerdida] = await casosDo('cad-4');
+      expect(daPerdida.nivel).toBe(2);
+      expect(codigos(daPerdida)).toEqual(['pedido_atrasado']);
+    });
   });
 });

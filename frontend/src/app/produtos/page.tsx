@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { api, ApiError, getToken, podeVerFinanceiro } from '@/lib/api';
+import { api, ApiError, getCategoria, getToken, podeVerFinanceiro } from '@/lib/api';
 import { textoOpcionalDaEdicao, valorOpcionalDaEdicao } from '@/lib/campo-opcional';
 import { numeroDoPreco, precoNoCardapioDigital, precoQueMudou, recusaDoPrecoNoCardapio } from '@/lib/preco-do-canal';
 import { toast } from '@/lib/toast';
@@ -23,12 +23,15 @@ import { DestinosCard } from '@/components/produtos/destinos-card';
 import { FaixasCard } from '@/components/produtos/faixas-card';
 import { ComplementosCard } from '@/components/produtos/complementos-card';
 import { ProdutosLista } from '@/components/produtos/produtos-lista';
+import { CardapioDePapel } from '@/components/produtos/cardapio-de-papel';
+import { PapelComPrecoAntigo } from '@/components/produtos/papel-com-preco-antigo';
 import { JuntarCopias } from '@/components/produtos/juntar-copias';
 import { PublicarIntegracoes } from '@/components/produtos/publicar-integracoes';
 import { AlergenosConferencia } from '@/components/produtos/alergenos-conferencia';
 import { AlergenosProdutoCard } from '@/components/produtos/alergenos-produto-card';
 import { BarraCodigosPdv } from '@/components/produtos/barra-codigos-pdv';
 import { useCodigosPdv } from '@/components/produtos/use-codigos-pdv';
+import { setorDoProdutoNovo } from '@/lib/setor-do-produto-novo';
 import Link from 'next/link';
 import {
   ONDE_VENDE_NOVO,
@@ -109,6 +112,9 @@ export default function ProdutosPage() {
   // "Juntar cópias" (VC-8) relê os pares quando a lista de produtos muda.
   const [versaoLista, setVersaoLista] = useState(0);
   useEffect(() => setVersaoLista((v) => v + 1), [produtos]);
+  // O cardápio de papel (mig 616): quem muda o produto imprime a folha (PA-9; a régua de verdade é a do servidor).
+  const [imprime, setImprime] = useState(false);
+  const [folhasBaixadas, setFolhasBaixadas] = useState(0);
 
   // categoria rápida
   const [catNome, setCatNome] = useState('');
@@ -132,6 +138,7 @@ export default function ProdutosPage() {
       return;
     }
     setVerFin(podeVerFinanceiro());
+    setImprime(['presidente', 'gerente', 'supervisao'].includes(getCategoria() ?? ''));
     api.cardapioConfig().then(setCardapio).catch(() => {});
     api.integracoesDelivery().then((r: any) => setIntegracoes(Array.isArray(r) ? r : [])).catch(() => {});
     api.ifoodPeloOrzuni().then((r: any) => setIfoodLigado(r?.ligado === true)).catch(() => setIfoodLigado(false));
@@ -139,7 +146,19 @@ export default function ProdutosPage() {
     reload();
   }, [reload, router]);
 
-  const set = (patch: any) => setF((s: any) => ({ ...s, ...patch }));
+  // O produto NOVO abre com o setor dos outros (pedido do dono, 24/12/2026 — `lib/setor-do-produto-novo.ts`); trocar a categoria
+  // leva o setor dos outros DELA, enquanto a pessoa não escolheu outro setor.
+  const setorAutomatico = useRef<string>('');
+  const set = (patch: any) =>
+    setF((s: any) => {
+      const prox = { ...s, ...patch };
+      if (!editId && 'categoriaId' in patch && !('setorProducaoId' in patch) && s.setorProducaoId === setorAutomatico.current) {
+        const auto = setorDoProdutoNovo(produtos ?? [], setores, prox.categoriaId || null);
+        setorAutomatico.current = auto;
+        prox.setorProducaoId = auto;
+      }
+      return prox;
+    });
   // Categorias são planas (sem subcategoria) — o rótulo é só o nome.
   const catLabel = (c: any) => c.nome;
   // Só os canais de delivery ATIVOS e em uso viram toggle no cadastro.
@@ -155,7 +174,8 @@ export default function ProdutosPage() {
     setPrincipalLida(null);
     setConflitoExtras(null);
     setDicaDuplicar(false);
-    setF(vazio());
+    setorAutomatico.current = setorDoProdutoNovo(produtos ?? [], setores);
+    setF({ ...vazio(), setorProducaoId: setorAutomatico.current });
     setOndeVende(ONDE_VENDE_NOVO);
     setAntesDeVenda(null);
     setComps([]);
@@ -428,7 +448,8 @@ export default function ProdutosPage() {
         validadeFechadoDias: f.validadeFechadoDias !== '' ? Number(f.validadeFechadoDias) : undefined,
         validadeAbertoDias: f.validadeAbertoDias !== '' ? Number(f.validadeAbertoDias) : undefined,
         vaiParaProducao: f.vaiParaProducao,
-        setorProducaoId: f.setorProducaoId || undefined,
+        // No produto novo, "— nenhum —" vai como null (escolhido): ausente, o servidor põe o setor dos outros (24/12/2026).
+        setorProducaoId: f.setorProducaoId || (editId ? undefined : null),
         tempoPreparoMin: f.tempoPreparoMin !== '' ? Number(f.tempoPreparoMin) : undefined,
         imagemRef: f.imagemRef || undefined,
         precoPromocional: valorOpcionalDaEdicao(f.precoPromocional, valoresAntes.current.precoPromocional),
@@ -937,6 +958,7 @@ export default function ProdutosPage() {
                     ＋ Novo produto
                   </button>
                 )}
+                {aba === 'produtos' && imprime && <CardapioDePapel aoBaixar={() => setFolhasBaixadas((n) => n + 1)} />}
                 {/* Pedido do dono (06/11/2026): o "Publicar no GoGeM" saiu de Equipamentos e virou este botão. */}
                 <PublicarIntegracoes />
               </div>
@@ -972,6 +994,7 @@ export default function ProdutosPage() {
                     </Link>{' '}
                     (&quot;Preço e pausa&quot; no menu ⋮ de cada produto).
                   </p>
+                  {imprime && <PapelComPrecoAntigo versao={`${versaoLista}.${folhasBaixadas}`} />}
                   {/* VC-8: as cópias sem código com o nome de outro produto, com o "Juntar ao original". */}
                   <JuntarCopias versao={versaoLista} aoJuntar={() => void reload()} />
                   <ProdutosLista

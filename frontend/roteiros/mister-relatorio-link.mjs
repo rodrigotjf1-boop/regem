@@ -262,6 +262,12 @@ export default async function roteiroMisterRelatorioLink({ nav, base, ok, foto, 
   }
   const textoDe = async (page) => (await page.locator('[data-relatorio-do-mister]').innerText()).replace(/\s+/g, ' ');
   const RODAPE = 'Esta página é só deste relatório. Nada fica guardado neste aparelho.';
+  // O gráfico só é desenhado depois de a peça medir a própria largura, um quadro depois do cartão: contar na hora dava zero
+  // de vez em quando (ERR-1949). Espera ele aparecer e só então confere que é um só.
+  const graficoNaTela = async (page, seletor) => {
+    await page.locator(seletor).first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+    return (await page.locator(seletor).count()) === 1;
+  };
 
   // ── o relatório em cada largura: por hora (todas), por dia e sem venda (algumas) ──
   for (const como of ['hora', 'dia', 'vazio']) {
@@ -277,7 +283,7 @@ export default async function roteiroMisterRelatorioLink({ nav, base, ok, foto, 
         ok(t.includes('Nenhuma venda deste insumo no período.') && !t.includes('De onde saiu'), `vazio ${w}: diz que não houve venda, sem o gráfico nem o "De onde saiu"`);
       } else {
         ok(t.includes('De onde saiu') && v.plano.deOnde.every((d) => t.includes(d.produto) && t.includes(d.valor)) && t.includes(v.plano.outros), `${como} ${w}: "De onde saiu" com cada produto e os outros`);
-        ok((await page.locator('[role="img"]').count()) === 1 && t.includes(v.plano.grafico.linha.texto), `${como} ${w}: o gráfico com a linha da média escrita`);
+        ok((await graficoNaTela(page, '[role="img"]')) && t.includes(v.plano.grafico.linha.texto), `${como} ${w}: o gráfico com a linha da média escrita`);
         const r = await rotulosEncavalados(page);
         ok(r.length === 0, `${como} ${w}: os rótulos do gráfico não se encostam nem são cortados ${r.slice(0, 3).join(' | ')}`);
       }
@@ -318,7 +324,7 @@ export default async function roteiroMisterRelatorioLink({ nav, base, ok, foto, 
       t = await textoDe(page);
       ok(t.includes(a.grafico.titulo) && t.includes(a.grafico.sub) && t.includes(a.grafico.rodape) && (!a.grafico.kpi || t.includes(a.grafico.kpi)), `resumo ${w} ${a.id}: o título, o número e o rodapé do gráfico`);
       if (a.grafico.forma === 'colunas') {
-        ok((await page.locator('[data-grafico-do-resumo] [role="img"]').count()) === 1, `resumo ${w} ${a.id}: o gráfico de colunas`);
+        ok(await graficoNaTela(page, '[data-grafico-do-resumo] [role="img"]'), `resumo ${w} ${a.id}: o gráfico de colunas`);
         if (a.id === 'dias') ok(t.includes('este período') && t.includes('semana anterior') && t.includes(a.grafico.delta.texto), `resumo ${w} dias: a legenda do período anterior e a comparação`);
       } else {
         ok(a.grafico.partes.every((p) => t.includes(p.nome) && t.includes(p.texto)), `resumo ${w} ${a.id}: cada parte com o valor`);
@@ -342,7 +348,7 @@ export default async function roteiroMisterRelatorioLink({ nav, base, ok, foto, 
     const t = await textoDe(page);
     ok(t.includes(v.plano.titulo) && t.includes('R$ 31.070') && t.includes('+13% sobre a semana anterior'), `gráfico ${w}: o título com o período e o número com a comparação`);
     ok((await page.locator('[role="group"][aria-label="Escolha o gráfico"]').count()) === 0, `gráfico ${w}: um gráfico só, sem as abas`);
-    ok((await page.locator('[data-grafico-do-resumo="dias"] [role="img"]').count()) === 1 && t.includes('semana anterior'), `gráfico ${w}: o gráfico com o período anterior`);
+    ok((await graficoNaTela(page, '[data-grafico-do-resumo="dias"] [role="img"]')) && t.includes('semana anterior'), `gráfico ${w}: o gráfico com o período anterior`);
     ok(!t.includes('Pontos de atenção'), `gráfico ${w}: sem a atenção`);
     ok((await page.locator('main button').allInnerTexts()).join('|') === 'Baixar PDF', `gráfico ${w}: o único botão é "Baixar PDF"`);
     const m = await medir(page);

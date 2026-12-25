@@ -2,6 +2,8 @@ import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/comm
 import { ModuleRef } from '@nestjs/core';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { DiasEspeciaisService } from '../cardapio/dias-especiais.service';
+import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
+import { NotasCompraService } from '../notas-compra/notas-compra.service';
 import { PontoOficialLeituraService } from '../ponto-oficial/ponto-oficial-leitura.service';
 import { MARCA_DO_PONTO_OFICIAL } from '../../common/ponto-na-secullum';
 import { MisterTarefasService } from './mister-tarefas.service';
@@ -10,6 +12,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { EDGE_JANELA_MIN } from '../../common/edge-ativo';
+import { type EmailPronto, type ResultadoDoEmail, emailADiretoria, enderecoDoConsole } from '../../common/email-a-diretoria';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { ehServidorLocal } from '../../common/modo';
 import { sqlUnidadeOuRede } from '../../common/filtro-unidade';
@@ -58,6 +61,9 @@ import {
   situacaoDaNotaSemResposta,
   situacaoDoCaixa,
   situacaoDoCertificadoDaLoja,
+  emailDoChatQueNaoEnvia,
+  situacaoDoChatMudo,
+  situacaoDoChatQueNaoEnvia,
   situacaoDoChatSemResposta,
   situacaoDoIfoodSemResposta,
   situacaoDoPedidoParado,
@@ -133,6 +139,14 @@ import { lerRotinaDaLoja } from './mister-rotina-da-loja.leitura';
 import { MAIOR_ANTECEDENCIA_DIAS, TIPOS_DE_VENCIMENTO, situacaoDoVencimento, situacoesDasDatas, vencimentoPodeIrA, type PapelComDatas } from './mister-avisos-vencimentos';
 import { AJUSTES_PADRAO, TIPOS_COM_FICHA, consumoDoTipo, leitorLigado } from '../vencimentos/leitor/leitor.regras';
 import { datasQueValem, juntarOAditivo, semOsAditivos } from '../vencimentos/leitor/leitor.sql';
+import {
+  type AvisoDaNotaVisto,
+  TIPOS_DE_NOTA_DE_COMPRA,
+  avisoPelaConexao,
+  botoesDaNota,
+  notaPodeIrA,
+  situacoesDasNotas,
+} from './mister-avisos-notas-compra';
 import { botoesDoVencimento } from './mister-acoes-vencimentos';
 import { marcoDoConsignado, semanaDoDet, situacaoDoConsignado, situacaoDoDet } from './mister-lembretes-do-trabalho';
 import {
@@ -149,6 +163,7 @@ import {
   textoDoPontoDoMes,
   textoDoPontoDoMesComSecullum,
 } from './mister-ponto-do-mes';
+import { type ChatMudo, canalDaChaveDoMudo, chatsMudos, saiuPeloCanalDesde } from '../ponte-chat/canal-mudo';
 import { ChatSemResposta, chatsDoIfoodSemResposta } from '../ponte-chat/chat-sem-resposta';
 import { FalhaDaIa, IaEmpresaService } from '../ia/ia-empresa.service';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
@@ -223,7 +238,12 @@ const SEM_RESOLVIDO: string[] = [
   'ponto_oficial_parou',
   // Vencimentos (V1): o papel renovado, apagado ou com a data mudada sai calado — a baixa foi feita por alguém na tela.
   ...TIPOS_DE_VENCIMENTO,
+  // Notas de compra (N3): a nota respondida, a que mudou e a que chegou ao último dia seguro também saem caladas.
+  ...TIPOS_DE_NOTA_DE_COMPRA,
 ];
+/** O e-mail à Diretoria que falhou: quantas vezes tentar (uma por volta), e quanto esperar pela réplica que abriu o aviso. */
+const TENTATIVAS_DO_EMAIL = 3;
+const ESPERA_DO_EMAIL_MS = 2 * 60_000;
 /** Pedido "esperando" para o aviso do servidor sem sinal: aceito ou por aceitar, das últimas 3 horas. */
 const PEDIDO_ESPERANDO_H = 3;
 
@@ -250,8 +270,9 @@ export interface Entrega {
    * `modelo`: saiu pelo modelo aprovado da Meta (fora da janela de 24 h): o texto inteiro vai quando a pessoa toca no botão.
    * `resumo`: o "Resolvido" que esperou e saiu no resumo da pessoa (AG2, passo 2 — `mister-resolvidos.ts`).
    * `fim_do_silencio`: esperou o horário de ficar quieto da pessoa e saiu na mensagem única do fim dele (mig 595).
+   * `email`: o e-mail à Diretoria da DMS (só o chat que parou de enviar — ERR-1942).
    */
-  via?: 'modelo' | 'resumo' | 'fim_do_silencio';
+  via?: 'modelo' | 'resumo' | 'fim_do_silencio' | 'email';
   /** Só na tela, no aviso obrigatório de quem pausou o WhatsApp: quem pode ver (sem isto, todos os logados na loja). */
   so?: SoNaTela;
   /** Versão 4, M4c: o texto saiu escrito pelo Mister (a IA na chave da empresa). */
@@ -264,7 +285,8 @@ interface AvisoAberto {
   id: string;
   tenantId: string;
   unidadeId: string | null;
-  tipo: TipoDeAviso;
+  // Também os da distribuição e os de segurança: a linha do banco traz qualquer um.
+  tipo: Situacao['tipo'];
   chave: string;
   titulo: string;
   detalhe: string | null;
@@ -318,6 +340,15 @@ export class MisterAvisosService implements OnModuleInit {
   private diasEspeciais(): DiasEspeciaisService | null {
     try {
       return this.moduleRef?.get(DiasEspeciaisService, { strict: false }) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** O serviço de Estoque › Notas de compra, achado na hora: o módulo é só da nuvem e não entra no do Mister (ERR-321). */
+  private notasDeCompra(): NotasCompraService | null {
+    try {
+      return this.moduleRef?.get(NotasCompraService, { strict: false }) ?? null;
     } catch {
       return null;
     }
@@ -493,6 +524,8 @@ export class MisterAvisosService implements OnModuleInit {
       const ajustes = await lerAjustesDoMarketing(this.db, a.tenantId).catch(() => AJUSTES_DO_MARKETING_PADRAO);
       if (!recebeOAvisoDoMarketing(a.tipo, String(v!.nivel), ajustes.gerente)) return false;
     }
+    // Notas de compra (N3): o que é só do presidente não se mostra a quem deixou de ser.
+    if (!notaPodeIrA(a, String(v!.nivel ?? ''))) return false;
     const fim =a.resolvidoEm ? new Date(a.resolvidoEm).getTime() : Date.now();
     const texto =
       a.situacao === 'aberto' ? textoDoAviso(a) : textoDoDesfecho(a, Math.max(1, Math.round((fim - new Date(a.abertoEm).getTime()) / 60_000)));
@@ -547,6 +580,13 @@ export class MisterAvisosService implements OnModuleInit {
       case 'vencimento_da_lei':
       case 'vencimento_dia_seguro':
         return typeof a.dados?.papelId === 'string' ? botoesDoVencimento(a.dados.papelId, a.dados) : [];
+      // Notas de compra (N3): responder à SEFAZ só o presidente; o gerente anota o que chegou (`mister-notas-compra.service.ts`).
+      case 'nota_compra_prontas':
+      case 'nota_compra_diferenca':
+      case 'nota_compra_faltou':
+      case 'nota_compra_desconhecido':
+      case 'nota_compra_dia_seguro':
+        return botoesDaNota(a, nivel);
       case 'marketing_plano_acabando':
         return botoesDoPlanoAcabando(a.id, nivel);
       default:
@@ -701,39 +741,8 @@ export class MisterAvisosService implements OnModuleInit {
     //     D-AG-63 (mig 598): o PIN de aprovação criado ou trocado nas últimas 24 horas — aos presidentes, sem botão.
     for (const l of await this.pinsDeAprovacao(soEmpresas)) fora.push(situacaoDoPinDeAprovacao({ ...l, loja: l.loja ?? null, trocou: l.trocou === true }));
 
-    // 4) O certificado digital da nota perto de vencer, só onde a emissão está LIGADA. A mesma régua do fiscal: a
-    //    configuração da loja (senão a da empresa — `configRaw`) e o certificado da loja (senão o da empresa —
-    //    `obterCredencial`). O mesmo certificado em várias lojas vira um aviso só (a chave é a do certificado).
-    const certificados = linhas(
-      await this.db.execute(sql`
-        with lojas as (
-          select u.tenant_id, u.id as unidade_id from unidade u
-            join empresa emp on emp.id = u.tenant_id and emp.deleted_at is null
-           where u.deleted_at is null ${so('u.tenant_id')}
-          union all
-          select emp.id, null::uuid from empresa emp where emp.deleted_at is null ${so('emp.id')}
-        )
-        select distinct on (cred.id) l.tenant_id::text as "tenantId", cred.unidade_id::text as "unidadeId",
-               cred.id::text as "credencialId", cred.cert_valido_ate as "validoAte", coalesce(uc.nome, emp.nome) as loja
-          from lojas l
-          join empresa emp on emp.id = l.tenant_id
-          join lateral (
-            select f.ativo from fiscal_config f
-             where f.tenant_id = l.tenant_id and (f.unidade_id = l.unidade_id or f.unidade_id is null)
-             order by (f.unidade_id is null) limit 1) cfg on cfg.ativo
-          join lateral (
-            select c.id, c.unidade_id, c.cert_valido_ate from fiscal_credencial c
-             where c.tenant_id = l.tenant_id and (c.unidade_id is not distinct from l.unidade_id or c.unidade_id is null)
-             order by (c.unidade_id is null) limit 1) cred on true
-          left join unidade uc on uc.id = cred.unidade_id and uc.tenant_id = l.tenant_id
-         where cred.cert_valido_ate is not null
-           and cred.cert_valido_ate < now() + make_interval(days => ${MARCOS_DO_CERTIFICADO[0] + 1})
-         order by cred.id`),
-    );
-    for (const c of certificados) {
-      const s = situacaoDoCertificadoDaLoja({ ...c, unidadeId: c.unidadeId ?? null, validoAte: new Date(c.validoAte) }, String(c.loja ?? ''), agora);
-      if (s) fora.push(s);
-    }
+    // 4) O certificado digital da nota perto de vencer (a emissão ou a busca das notas de compra ligada).
+    fora.push(...(await this.certificadosNasSituacoes(so, agora)));
 
     // 5) A nota fiscal que gastou todas as reconsultas (o MESMO número do fiscal) e segue sem resposta. O índice parcial das
     //    pendentes (`idx_nota_pendente_consulta`) faz a consulta ler só as pendentes.
@@ -797,6 +806,15 @@ export class MisterAvisosService implements OnModuleInit {
         const s = situacaoDoChatSemResposta(c, c.loja);
         if (c.pedidos > 0 || jaAbertos.has(`${s.tenantId}|${s.chave}`)) fora.push(s);
       }
+    }
+
+    // 6c) O chat do iFood ou da 99 que parou de ENVIAR (ERR-1942): a ponte ligada e logada, e nada do que o Regem manda sai. À
+    //     DMS sempre — quando a plataforma muda a tela, quem conserta é ela. À loja, com o que fazer; menos quando o iFood já
+    //     está sem ninguém respondendo (6b): a causa é essa, e o que fazer é outro.
+    for (const c of await this.chatsMudos(soEmpresas)) {
+      fora.push(situacaoDoChatQueNaoEnvia(c));
+      const semNinguem = c.canal === 'ifood' && chats.some((x) => x.tenantId === c.tenantId && x.unidadeId === c.unidadeId);
+      if (c.lojaAvisada || !semNinguem) fora.push(situacaoDoChatMudo(c));
     }
 
     // 7) O pedido parado. Nasce DESLIGADO: só nas empresas que ligaram, com o tempo que escolheram.
@@ -906,6 +924,109 @@ export class MisterAvisosService implements OnModuleInit {
     // 18) Vencimentos (V1; protótipo `regem-vencimentos.html`, VD-4): o papel guardado que chegou ao último dia seguro (o
     //     vencimento menos a folga), a partir das 9h da loja, e o que venceu sem a baixa. Banco sem a 602: nada.
     fora.push(...(await this.vencimentosNasSituacoes(so, agora)));
+    // 19) As notas de compra pela SEFAZ (N3; protótipo `regem-notas-de-compra-sefaz.html`): as que bateram, a diferença, o "não
+    //     chegou", o fornecedor fora do cadastro e o último dia seguro. Só das lojas com a busca ligada.
+    fora.push(...(await this.notasNasSituacoes(soEmpresas, agora)));
+    return fora;
+  }
+
+  /**
+   * As notas de compra que ainda pedem resposta, lidas pelo MESMO serviço da tela (`NotasCompraService.paraOMister`, a régua do
+   * casamento); as regras de cada aviso estão em `mister-avisos-notas-compra.ts`. Com a busca desligada, nada — e o que estava
+   * aberto fecha calado. A empresa que não deu para ler continua com os avisos como estão (V37): não fecham nem lembram.
+   */
+  private async notasNasSituacoes(soEmpresas: string[] | undefined, agora: Date): Promise<Situacao[]> {
+    const s = notasSefazDisponivel() ? this.notasDeCompra() : null;
+    if (!s) return [];
+    const tipos = sql.join(TIPOS_DE_NOTA_DE_COMPRA.map((t) => sql`${t}`), sql`, `);
+    const dasEmpresas = (empresas: string[]) => sql`and tenant_id = any(${`{${empresas.join(',')}}`}::uuid[])`;
+    const comoEstao = async (empresas: string[] | undefined): Promise<Situacao[]> =>
+      linhas(
+        await this.db.execute(sql`
+          select tenant_id::text as "tenantId", unidade_id::text as "unidadeId", tipo, chave, titulo, detalhe,
+                 coalesce(dados, '{}'::jsonb) - 'marcoAnterior' - 'cientes' as dados
+            from mister_aviso
+           where situacao = 'aberto' and tipo in (${tipos}) ${empresas?.length ? dasEmpresas(empresas) : sql``}`),
+      ).map((a) => ({ ...a, unidadeId: a.unidadeId ?? null }) as Situacao);
+    try {
+      const { notas, naoLidas } = await s.paraOMister(soEmpresas);
+      const lidas = [...new Set(notas.map((n) => n.tenantId))];
+      // Os que já existiram: a pergunta respondida não volta, o lote aberto só encolhe e o "Pode avisar" sai uma vez.
+      const vistos = lidas.length
+        ? linhas(
+            await this.db.execute(sql`
+              select tenant_id::text as "tenantId", tipo, chave, situacao = 'aberto' as aberto, coalesce(dados, '{}'::jsonb) as dados,
+                     to_char(aberto_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "abertoEm"
+                from mister_aviso
+               where tipo in (${tipos}) and aberto_em > now() - interval '120 days' ${dasEmpresas(lidas)}`),
+          )
+        : [];
+      return [...situacoesDasNotas(notas, vistos as AvisoDaNotaVisto[], agora), ...(naoLidas.length ? await comoEstao(naoLidas) : [])];
+    } catch (e: any) {
+      if (semTabela(e)) return [];
+      this.logger.warn(`notas de compra: não li nesta volta — ${e?.message ?? e}`);
+      return comoEstao(soEmpresas);
+    }
+  }
+
+  /**
+   * A parte 4 das situações: o certificado digital da nota perto de vencer, onde a emissão está LIGADA ou onde a busca das notas
+   * de compra pela SEFAZ está ligada (mig 612 — o mesmo certificado; a emissão pode estar desligada). A mesma régua do fiscal: a
+   * configuração da loja (senão a da empresa — `configRaw`) e o certificado da loja (senão o da empresa — `obterCredencial`). O
+   * mesmo certificado em várias lojas vira um aviso só (a chave é a do certificado), com o que ele faz em todas elas.
+   */
+  private async certificadosNasSituacoes(so: (col: string) => ReturnType<typeof sql>, agora: Date): Promise<Situacao[]> {
+    const fora: Situacao[] = [];
+    let comBuscaDasNotas: string[] = [];
+    try {
+      comBuscaDasNotas = linhas(
+        await this.db.execute(sql`
+          select f.unidade_id::text as id from nota_compra_fila f
+            join empresa emp on emp.id = f.tenant_id and emp.deleted_at is null
+           where f.ligada ${so('f.tenant_id')}`),
+      ).map((l) => String(l.id));
+    } catch (e: any) {
+      if (!semTabela(e)) throw e; // o banco sem a 612: só a emissão conta
+    }
+    const certificados = linhas(
+      await this.db.execute(sql`
+        with lojas as (
+          select u.tenant_id, u.id as unidade_id from unidade u
+            join empresa emp on emp.id = u.tenant_id and emp.deleted_at is null
+           where u.deleted_at is null ${so('u.tenant_id')}
+          union all
+          select emp.id, null::uuid from empresa emp where emp.deleted_at is null ${so('emp.id')}
+        )
+        select l.tenant_id::text as "tenantId", cred.unidade_id::text as "unidadeId",
+               cred.id::text as "credencialId", cred.cert_valido_ate as "validoAte", coalesce(uc.nome, emp.nome) as loja,
+               bool_or(coalesce(cfg.ativo, false)) as emite,
+               bool_or(coalesce(l.unidade_id = any(${`{${comBuscaDasNotas.join(',')}}`}::uuid[]), false)) as "buscaNotas"
+          from lojas l
+          join empresa emp on emp.id = l.tenant_id
+          left join lateral (
+            select f.ativo from fiscal_config f
+             where f.tenant_id = l.tenant_id and (f.unidade_id = l.unidade_id or f.unidade_id is null)
+             order by (f.unidade_id is null) limit 1) cfg on true
+          join lateral (
+            select c.id, c.unidade_id, c.cert_valido_ate from fiscal_credencial c
+             where c.tenant_id = l.tenant_id and (c.unidade_id is not distinct from l.unidade_id or c.unidade_id is null)
+             order by (c.unidade_id is null) limit 1) cred on true
+          left join unidade uc on uc.id = cred.unidade_id and uc.tenant_id = l.tenant_id
+         where cred.cert_valido_ate is not null
+           and cred.cert_valido_ate < now() + make_interval(days => ${MARCOS_DO_CERTIFICADO[0] + 1})
+           and (coalesce(cfg.ativo, false) or coalesce(l.unidade_id = any(${`{${comBuscaDasNotas.join(',')}}`}::uuid[]), false))
+         group by l.tenant_id, cred.unidade_id, cred.id, cred.cert_valido_ate, uc.nome, emp.nome
+         order by cred.id`),
+    );
+    for (const c of certificados) {
+      const s = situacaoDoCertificadoDaLoja(
+        { ...c, unidadeId: c.unidadeId ?? null, validoAte: new Date(c.validoAte) },
+        String(c.loja ?? ''),
+        agora,
+        { emite: c.emite === true, buscaNotas: c.buscaNotas === true },
+      );
+      if (s) fora.push(s);
+    }
     return fora;
   }
 
@@ -1753,6 +1874,65 @@ export class MisterAvisosService implements OnModuleInit {
   }
 
   /**
+   * Os chats do iFood e da 99 que pararam de enviar (`ponte-chat/canal-mudo.ts`); com o aviso aberto, até uma mensagem sair.
+   * Banco sem as tabelas da ponte = nenhum.
+   */
+  protected async chatsMudos(soEmpresas?: string[]): Promise<ChatMudo[]> {
+    try {
+      return await chatsMudos(this.db, { empresas: soEmpresas?.length ? soEmpresas : undefined });
+    } catch (e: any) {
+      if (semTabela(e)) return [];
+      throw e;
+    }
+  }
+
+  /**
+   * O aviso do chat mudo só diz "Resolvido" com a prova: uma mensagem que SAIU depois que ele abriu (V153). Sem ela — a ponte
+   * desligada nos ajustes, os dias da leitura que passaram — fecha calado. Os outros avisos: sempre.
+   */
+  protected async voltouDeVerdade(a: { chave: string; tenantId: string; unidadeId: string | null; abertoEm: Date | string }): Promise<boolean> {
+    const canal = canalDaChaveDoMudo(a.chave);
+    if (!canal) return true;
+    try {
+      return await saiuPeloCanalDesde(this.db, { tenantId: a.tenantId, unidadeId: a.unidadeId, canal, desde: a.abertoEm });
+    } catch (e: any) {
+      this.logger.warn(`o chat mudo (${a.chave}) saiu da lista e não li se alguma mensagem saiu; fecha sem dizer "resolvido" — ${e?.message ?? e}`);
+      return false;
+    }
+  }
+
+  /** O e-mail à Diretoria (os testes trocam). */
+  protected mandarADiretoria(e: EmailPronto): Promise<ResultadoDoEmail> {
+    return emailADiretoria(this.db, e);
+  }
+
+  /**
+   * O chat que parou de enviar vai também por E-MAIL à Diretoria da DMS (ERR-1942: 15 noites sem ninguém saber): um e-mail por
+   * episódio, com os que abriram nesta volta juntos. O resultado fica na trilha do aviso, e o que falhou tenta de novo nas voltas
+   * seguintes, até `TENTATIVAS_DO_EMAIL`. Quem abriu manda; a outra réplica só entra dois minutos depois. Nunca lança.
+   */
+  private async avisarADiretoria(avisos: readonly (AvisoAberto & { novo: boolean })[], agora: Date): Promise<void> {
+    const faltam = avisos.filter((a) => {
+      const feitos = (a.entregas ?? []).filter((e) => e.via === 'email');
+      if (feitos.some((e) => e.ok) || feitos.length >= TENTATIVAS_DO_EMAIL) return false;
+      return a.novo || agora.getTime() - new Date(a.abertoEm).getTime() >= ESPERA_DO_EMAIL_MS;
+    });
+    if (!faltam.length) return;
+    try {
+      const r = await this.mandarADiretoria(emailDoChatQueNaoEnvia(faltam, enderecoDoConsole()));
+      if (r === 'sem_chave') return;
+      const ok = r !== 'falhou';
+      if (!ok) this.logger.warn(`o e-mail à Diretoria sobre ${faltam.length} chat(s) que não enviam não saiu`);
+      const feita: Entrega = { destino: 'dms', fase: 'abriu', em: agora.toISOString(), ok, via: 'email', ...(ok ? {} : { motivo: 'email_nao_saiu' }) };
+      await this.db.execute(sql`
+        update mister_aviso set entregas = entregas || ${JSON.stringify([feita])}::jsonb
+         where id in (${sql.join(faltam.map((a) => sql`${a.id}::uuid`), sql`, `)})`);
+    } catch (e: any) {
+      this.logger.error(`o e-mail à Diretoria falhou — ${e?.message ?? e}`);
+    }
+  }
+
+  /**
    * Versão 6, M6e (mig 472): quem tem uma regra ATIVA que fica no lugar deste tipo de aviso não o recebe pelo WhatsApp (o
    * KDS, a tela e os outros seguem a regra da empresa). Os críticos nunca entram em `substitui` (a conferência da regra).
    * O pedido parado pode ser substituído só numa etapa (`pedido_parado:confirmado`): a regra de "em preparo" não cala o
@@ -1955,6 +2135,11 @@ export class MisterAvisosService implements OnModuleInit {
           select x."tenantId", x."unidadeId", x.tipo, x.chave, x.titulo, x.detalhe, coalesce(x.dados, '{}'::jsonb)
             from jsonb_to_recordset(${JSON.stringify(valendo.map((v) => v.s))}::jsonb)
                  as x("tenantId" uuid, "unidadeId" uuid, tipo text, chave text, titulo text, detalhe text, dados jsonb)
+           -- Notas de compra (N3): a pergunta respondida DURANTE esta volta (a leitura foi antes do toque) não abre de novo.
+           where not (x.tipo in (${sql.join(TIPOS_DE_NOTA_DE_COMPRA.map((t) => sql`${t}`), sql`, `)})
+                      and exists (select 1 from mister_aviso r
+                                   where r.tenant_id = x."tenantId" and r.tipo = x.tipo and r.chave = x.chave
+                                     and r.situacao = 'resolvido' and r.dados ->> 'respondidoEm' is not null))
           on conflict (tenant_id, tipo, chave) where situacao = 'aberto'
           do update set visto_em = clock_timestamp(), titulo = excluded.titulo, detalhe = excluded.detalhe,
                         -- A renovação guarda o marco anterior (o lembrete) e quem já deu "Ciente" na tela da loja (F1.4).
@@ -1996,6 +2181,7 @@ export class MisterAvisosService implements OnModuleInit {
           this.logger.error(`aviso ${a.id} (${a.tipo}): a entrega falhou — ${e?.message ?? e}`);
         }
       }
+      await this.avisarADiretoria(gravados.filter((a) => a.tipo === 'chat_nao_envia'), agora);
     }
 
     // 2) Fecha o que acabou. A situação sumiu = resolvido (com o desfecho a quem recebeu pelo WhatsApp); a situação continua
@@ -2027,7 +2213,8 @@ export class MisterAvisosService implements OnModuleInit {
           // O ponto esquecido que saiu (ajustaram, ou o dia passou): também sem — o resumo não fala do que mudou depois.
           // O arquivo do ponto do mês que saiu (mandado à contabilidade, ou passou o dia 5), o gasto do WhatsApp e a
           // franquia (G2: fecham na virada do mês): também sem "resolvido".
-          if (!SEM_RESOLVIDO.includes(a.tipo)) res.entregas += await this.desfecho(a, agora);
+          // O chat mudo (ERR-1942): só com uma mensagem que saiu.
+          if (!SEM_RESOLVIDO.includes(a.tipo) && (await this.voltouDeVerdade(a))) res.entregas += await this.desfecho(a, agora);
         }
         await this.fecharCasos(a);
       } catch (e: any) {
@@ -2106,7 +2293,8 @@ export class MisterAvisosService implements OnModuleInit {
       // PC11c: os do marketing também (o gerente pode não ver o marketing — D-PC-43).
       // Os SÓ DA DISTRIBUIÇÃO (o segredo tirado, o relatório que não saiu) são relato técnico da DMS: nunca no texto da loja.
       // Vencimentos (V1, VD-2): o papel da loja também (contrato e seguro só o presidente vê).
-      const sensiveis = [...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO];
+      // Notas de compra (N3): também — o que é só do presidente, e o nome que o fornecedor escreveu na nota (texto de fora).
+      const sensiveis = [...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO, ...TIPOS_DE_NOTA_DE_COMPRA];
       const abertos = linhas(
         await this.db.execute(sql`
           select id::text as id, titulo, to_char(aberto_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "abertoEm"
@@ -2203,7 +2391,8 @@ export class MisterAvisosService implements OnModuleInit {
     const podeVer = (l: any) =>
       (!permissao || l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, permissao)) &&
       recebeOAvisoDoMarketing(a.tipo, l.nivel, gerenteVeOMarketing) &&
-      vencimentoPodeIrA(a, l.nivel);
+      vencimentoPodeIrA(a, l.nivel) &&
+      notaPodeIrA(a, l.nivel);
     const alvo = new Map<string, { destino: Destino; l: any; motivo?: string }>();
     const pausados = new Map<string, any>();
     for (const papel of papeis) {
@@ -2282,13 +2471,14 @@ export class MisterAvisosService implements OnModuleInit {
       try {
         // M4c: o texto escrito pelo Mister (ou o fixo, com o motivo) — o mesmo para todos que recebem nesta fase.
         const t: TextoDoWhatsapp = escrever && !parado ? await escrever() : { texto: fixo };
-        const texto = t.texto;
         const comProposta = proposta && l.nivel === 'presidente';
         // Parte 2 do ponto oficial: o "Como religar?" só pergunta (a IA responde); pela conexão por QR, sem o botão.
         // O servidor sem sinal: a pausa dos canais, ao abrir ou ao escalar, a quem tem o Delivery no perfil.
         const podePausar = l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, 'delivery');
         const daPausa = !parado && a.tipo === 'servidor_sem_sinal' && (fase === 'abriu' || fase === 'escalou') && !semJanela && podePausar ? botoesDoServidorSemSinal() : [];
-        const botoes = daPausa.length ? daPausa : !valeComOMisterParado(a.tipo, parado) || (a.tipo === 'ponto_oficial_parou' && semJanela) ? [] : this.botoesDoAviso(a, String(l.nivel ?? ''));
+        const doAviso = daPausa.length ? daPausa : !valeComOMisterParado(a.tipo, parado) || (a.tipo === 'ponto_oficial_parou' && semJanela) ? [] : this.botoesDoAviso(a, String(l.nivel ?? ''));
+        // Notas de compra (N3): pela conexão por QR, sem os botões e com o lugar de responder.
+        const { texto, botoes } = avisoPelaConexao(a, t.texto, doAviso, semJanela);
         await this.numero.enviar(
           l.telefone,
           comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },

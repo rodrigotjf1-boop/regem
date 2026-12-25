@@ -1078,7 +1078,10 @@ export default async function roteiroContratacaoAdmissoes({ nav, base, ok, foto,
     await page.locator('[role="group"][aria-label="Situação"] button', { hasText: 'Todas' }).click();
     await page.selectOption('#admissao-filtro-vinculo', 'clt_12x36');
     r = await chega(page.locator('main'), ['Joana Exemplo']);
-    ok(S.pedidos.some((x) => x.includes('situacao=todas&vinculo=clt_12x36')), 'filtros: o vínculo vai ao servidor');
+    // A Joana já estava na lista do "Link vencido": a espera por ela passa antes de o filtro sair (ERR-1843). Espera o pedido.
+    const pediuOVinculo = () => S.pedidos.some((x) => x.includes('situacao=todas&vinculo=clt_12x36'));
+    for (const fim = Date.now() + 6000; !pediuOVinculo() && Date.now() < fim; ) await page.waitForTimeout(100);
+    ok(pediuOVinculo(), 'filtros: o vínculo vai ao servidor');
     await page.selectOption('#admissao-filtro-vinculo', '');
     await page.fill('#admissao-busca', 'rafael');
     r = await chega(page.locator('main'), ['Rafael Exemplo']);

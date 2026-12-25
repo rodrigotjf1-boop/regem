@@ -43,7 +43,8 @@ const IMAGEM_PRESA = /^node:(\d+\.\d+\.\d+)-alpine@sha256:[0-9a-f]{64}$/;
 
 describe('a versão do Node da nuvem (Dockerfiles e CI)', () => {
   const imagens = [...bases(ler('backend', 'Dockerfile')), ...bases(ler('frontend', 'Dockerfile'))];
-  const doCi = [...ler('.github', 'workflows', 'ci.yml').matchAll(/node-version:\s*['"]?([^'"\s]+)['"]?/g)].map((m) => m[1] ?? '');
+  const versoesDe = (arquivo: string) =>
+    [...ler('.github', 'workflows', arquivo).matchAll(/node-version:\s*['"]?([^'"\s]+)['"]?/g)].map((m) => m[1] ?? '');
 
   it('as quatro linhas FROM usam a mesma imagem, com a versão exata e o digest (nada de tag flutuante como node:20-alpine)', () => {
     expect(imagens).toHaveLength(4);
@@ -53,10 +54,12 @@ describe('a versão do Node da nuvem (Dockerfiles e CI)', () => {
     expect(['node:24.24.0-alpine', 'node:24-alpine', 'node:24.24.0-alpine@sha256:abc'].filter((i) => IMAGEM_PRESA.test(i))).toEqual([]);
   });
 
-  it('o CI roda na mesma versão exata das imagens', () => {
+  // o ci.yml e o roteiros.yml (os roteiros de tela, a pedido)
+  it.each(['ci.yml', 'roteiros.yml'])('o %s roda na mesma versão exata das imagens', (arquivo) => {
     const daImagem = IMAGEM_PRESA.exec(imagens[0] ?? '')?.[1];
-    expect(doCi.length).toBeGreaterThan(0);
-    expect(new Set(doCi)).toEqual(new Set([daImagem]));
+    const doArquivo = versoesDe(arquivo);
+    expect(doArquivo.length).toBeGreaterThan(0);
+    expect(new Set(doArquivo)).toEqual(new Set([daImagem]));
   });
 
   it('a versão tem a correção do boletim de 07/12/2026 (22.24.0, 24.24.0 ou 26.15.0 em diante, na mesma linha)', () => {

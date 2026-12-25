@@ -16,10 +16,32 @@ describe('serieDaSenha (R6)', () => {
     }
   });
 
-  it('os demais canais não mudam de série (seguem no padrão, delivery)', () => {
+  it('os demais canais sem o número do pedido seguem na série D de sempre (o contador)', () => {
     for (const canal of ['ifood', 'cardapio', '99food', 'anotaai', null, undefined]) {
       expect(serieDaSenha(canal as any, '12')).toEqual({});
+      expect(serieDaSenha(canal as any, '12', null)).toEqual({});
     }
+  });
+
+  // Pedido do dono, 24/12/2026: "no delivery o NUMERO DO PEDIDO … ja se torna a SENHA DO DELIVERY". No turno de 24/12 a
+  // série D tirava outro número no aceite (D-147 no pedido nº 151, duas "D-2" na mesma madrugada).
+  it('nos outros canais, a senha D é o número do pedido — nunca o número do app', () => {
+    for (const canal of ['ifood', 'cardapio', '99food', 'anotaai', 'manual']) {
+      expect(serieDaSenha(canal, '306', 21)).toEqual({ senhaPrefixo: 'D', senhaReservada: 21 });
+      expect(serieDaSenha(canal, '#21', '21')).toEqual({ senhaPrefixo: 'D', senhaReservada: 21 });
+    }
+    // o iFood manda o número dele com letras: não entra na conta
+    expect(serieDaSenha('ifood', '8F2A', 151)).toEqual({ senhaPrefixo: 'D', senhaReservada: 151 });
+  });
+
+  it('número do pedido que não serve (vazio, zero, negativo, quebrado, texto) cai na série D de sempre', () => {
+    for (const n of [null, undefined, '', 0, -4, 2.5, 'abc', '0']) {
+      expect(serieDaSenha('anotaai', '306', n as any)).toEqual({});
+    }
+  });
+
+  it('o totem continua com a senha impressa no cupom, mesmo com o número do pedido', () => {
+    expect(serieDaSenha('totem', '12', 48)).toEqual({ senhaPrefixo: 'T', senhaReservada: 12 });
   });
 });
 

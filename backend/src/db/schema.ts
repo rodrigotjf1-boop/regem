@@ -4389,6 +4389,23 @@ export const vencimentoEvento = pgTable('vencimento_evento', {
   criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
 });
 
+// O cardápio de papel (mig 616): cada folha que a loja baixou, com as opções e os preços que ela escreveu. Só nuvem.
+export const cardapioPapel = pgTable('cardapio_papel', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  tipo: text('tipo').notNull(),
+  chave: text('chave').notNull(),
+  opcoes: jsonb('opcoes').notNull(),
+  precos: jsonb('precos').notNull(),
+  geradoPor: uuid('gerado_por'),
+  geradoPorNome: text('gerado_por_nome'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+  dispensadoEm: timestamp('dispensado_em', { withTimezone: true }),
+  dispensadoPor: uuid('dispensado_por'),
+});
+
 // ===== Leitor de documentos (mig 617, @cloud-only; protótipo `mockups/regem-leitor-de-documentos.html`, 24/12/2026) =====
 // O que o Regem leu de cada papel (a ficha), as datas com a conta de cada uma, a caixa do presidente, o consumo por mês e os
 // ajustes da leitura. O arquivo que espera na caixa (bytea) só pelo SQL do serviço (`modules/vencimentos/leitor`).

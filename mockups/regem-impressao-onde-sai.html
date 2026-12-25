@@ -112,8 +112,10 @@ p{margin:0}
 .multi{display:grid;gap:6px}
 .chip{display:flex;flex-wrap:wrap;align-items:center;gap:8px;border:1px solid var(--line-2);border-radius:10px;padding:6px 10px;background:var(--card)}
 .chip.on{border-color:var(--gold);box-shadow:inset 0 0 0 1px var(--gold)}
-.chip label{display:flex;align-items:center;gap:8px;font-weight:700;flex:1 1 auto;min-width:0}
-.chip label span{font-weight:500;color:var(--ink-2);font-size:12.5px}
+/* Só o rótulo da impressora estica e encolhe: o "vias" (o rótulo dentro de .vias) encolhia junto e o texto passava da caixa
+   (a medida de 24/12/2026, V45). */
+.chip > label{display:flex;align-items:center;gap:8px;font-weight:700;flex:1 1 auto;min-width:0}
+.chip > label span{font-weight:500;color:var(--ink-2);font-size:12.5px}
 .chip .vias{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink-2)}
 .chip .vias select{border:1px solid var(--line-2);border-radius:8px;padding:3px 6px;background:var(--card);color:var(--ink)}
 .mesma{display:flex;gap:8px;align-items:center;font-weight:600;margin-bottom:6px}
@@ -139,7 +141,7 @@ p{margin:0}
 
 <div class="wrap">
 <header class="topo">
-  <span class="trilha">Regem · central de impressão · fase 2 · decisões 1A 2A 3A (17/10) · versão 2</span>
+  <span class="trilha">Regem · central de impressão · fase 2 · decisões 1A 2A 3A (17/10) · versão 2 · 24/12/2026: a via de produção só nas impressoras de produção</span>
   <h1>Onde cada impressão sai</h1>
   <p class="nota">No teste de 17/10, a reimpressão pedida no PC do delivery saiu na USB dele e também no servidor, e o pedido do iFood não tinha como saber em qual PC sair. Hoje, sem uma impressora escolhida, a via vai para todas as impressoras marcadas como "Cupom do cliente". Aqui cada documento ganha o seu lugar. A reimpressão sair só no PC que pediu já está pronta (sem tela nova); o resto espera a sua aprovação.</p>
 </header>
@@ -204,14 +206,17 @@ p{margin:0}
               </td>
             </tr>
             <tr>
+              <!-- Pedido do dono (24/12/2026): "via de produção não pode ser reimpressa em via de caixa, impressora que imprime via de
+                   caixa não recebe via de produção" — a via de produção só nas impressoras com "Faz produção", na venda, no KDS e na
+                   reimpressão. A loja sem nenhuma de produção continua imprimindo na que tem (nunca fica sem papel). -->
               <td class="doc" data-r="Documento">Produção<small>Cozinha, bar e montagem</small></td>
               <td data-r="Quando sai">Ao vender ou aceitar</td>
-              <td data-r="Sai em"><span class="fixo">Pelo direcionamento de cada produto e setor (sem mudança)</span></td>
+              <td data-r="Sai em"><span class="fixo">Só nas impressoras com “Faz produção”: pelo direcionamento de cada produto e setor; o produto sem setor, na padrão de produção. A de cupom (sem “Faz produção”) nunca recebe a via de produção, nem reimpressa. A loja sem nenhuma de produção imprime na que tem.</span></td>
             </tr>
             <tr>
               <td class="doc" data-r="Documento">Reimpressão<small>Qualquer via, pelo botão "Reimprimir"</small></td>
               <td data-r="Quando sai">Quando alguém pede</td>
-              <td data-r="Sai em"><span class="fixo">Na impressora do PC que pediu · <span class="pill ok">pronto</span></span></td>
+              <td data-r="Sai em"><span class="fixo">Na impressora do PC que pediu · <span class="pill ok">pronto</span> · a via de produção, só numa impressora de produção</span></td>
             </tr>
           </tbody>
         </table>
@@ -225,6 +230,7 @@ p{margin:0}
         <button type="button" data-caso="retirada" aria-pressed="false">Chega um pedido para retirar</button>
         <button type="button" data-caso="entregar" aria-pressed="false">Entregar a retirada no PDV1</button>
         <button type="button" data-caso="reimp" aria-pressed="false">Reimprimir no PC do delivery</button>
+        <button type="button" data-caso="reimp-producao" aria-pressed="false">Reimprimir a produção na Caixa delivery</button>
         <button type="button" data-caso="pdv1" aria-pressed="false">Venda no PDV1</button>
         <button type="button" data-caso="entregador" aria-pressed="false">Cupom do entregador</button>
         <button type="button" data-caso="caixa" aria-pressed="false">Fechar o caixa do delivery</button>
@@ -441,6 +447,12 @@ p{margin:0}
       titulo = 'Reimprimir no PC do delivery (terminal "Pdv delivery")';
       onde = [{ chave: PDV['Pdv delivery'], vias: 1 }];
       antes = 'Sempre num lugar só. Antes: <b>todas as de cupom</b> — por isso saiu também no servidor.';
+    } else if (caso === 'reimp-producao') {
+      // 24/12/2026: a impressora do caixa não recebe a via de produção — a lista do "Reimprimir" nem a oferece, e o servidor recusa.
+      titulo = 'Reimprimir a via de produção na Caixa delivery';
+      onde = [];
+      vazio = '<span class="pill aviso">Não sai</span>';
+      antes = 'A Caixa delivery não faz produção (é de caixa) e não recebe a via de produção. Escolha uma impressora de produção da loja — no “Reimprimir” só elas aparecem. Na loja sem nenhuma impressora de produção, sai na que tem.';
     } else if (caso === 'pdv1') {
       titulo = 'Venda fechada no PDV1 → via do cliente';
       onde = marcadas('balcao').map((m) => (m.chave === 'pdv' ? { chave: PDV.PDV1, vias: m.vias } : m));

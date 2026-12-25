@@ -126,6 +126,10 @@
    Marcações" com a sugestão escrita pela IA olhando a imagem — no vídeo, a capa; nada sai sozinho: a equipe publica ou
    ignora). A foto e o vídeo são analisados e descartados (fica só o texto); a IA fala do lanche, do lugar e do clima e
    nunca identifica pessoas. Perfil privado e a marcação na própria foto (sem @) o Instagram não manda.
+   VERSÃO 19 (25/12/2026, ERR-1942 — pedido do dono: "verifique a eficácia da ponte"): A PONTE LIGADA QUE NÃO ENVIA. De 09 a
+   24/12 a ponte leu o chat do iFood e nada do que o Regem escrevia saiu, sem ninguém saber. Terceiro estado da ponte no topo
+   da tela: uma faixa por canal que parou de enviar, com desde quando, por onde responder e, na 99, a janela que ficou aberta na
+   frente do chat e como fechá-la. O "Agradecer depois da entrega" passa a valer só no iFood.
    O que a tela faz:
    (1) uma FILA só com tudo o que precisa de uma pessoa: chamado do robô, disputa do iFood, pedido de cancelamento ou
        reembolso da 99, cancelamento pedido no cardápio e a resposta ao "sem contato". A conversa que o robô atende
@@ -624,6 +628,7 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px}
     <span>Ponte do chat:</span>
     <button type="button" data-ponte="ok" aria-pressed="true">ligada</button>
     <button type="button" data-ponte="caiu" aria-pressed="false">sem sinal</button>
+    <button type="button" data-ponte="mudo" aria-pressed="false">não envia</button>
     <span>Licença (versão 9):</span>
     <button type="button" data-licenca="teste" aria-pressed="true">teste grátis</button>
     <button type="button" data-licenca="urgente" aria-pressed="false">perto do fim</button>
@@ -708,6 +713,9 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px}
         <p class="det" id="ponte-det" hidden></p>
         <p class="det" id="chat-ajuda" hidden>O chat oficial do iFood abre sozinho nesta tela — o botão dele fica no canto. "Esconder" vale para este computador. Na primeira vez, cada computador autoriza com um usuário Dono ou Administrador do iFood. As mensagens dele não entram na fila: o iFood não as entrega a sistemas.</p>
         <div class="faixa caiu" id="faixa-ponte" role="alert" hidden><span class="selo crit">⚠️ Ponte do chat sem sinal</span><span class="txt" id="ponte-txt"></span></div>
+        <!-- Versão 19: a ponte ligada e logada que lê o cliente e não envia nada — uma faixa por canal. -->
+        <div class="faixa caiu" data-mudo role="alert" hidden><span class="txt"><b>⚠️ O chat do iFood não está enviando há 1 h.</b> O que o Regem escreve não chega ao cliente: responda pelo Gestor de Pedidos do iFood. As conversas sem resposta entram nesta fila.</span></div>
+        <div class="faixa caiu" data-mudo role="alert" hidden><span class="txt"><b>⚠️ O chat da 99 não está enviando há 12 min.</b> O que o Regem escreve não chega ao cliente: responda pelo portal da 99. As conversas sem resposta entram nesta fila. Há uma janela da 99 aberta na frente do chat ("Avisos importantes da 99"). Para voltar, no PC da ponte: ícone da ponte perto do relógio › Abrir a 99 (conta principal), e feche a janela que ficou aberta.</span></div>
         <!-- Versão 10: fora do horário da equipe, uma linha só — o robô segue atendendo; o recado espera a abertura. -->
         <div class="faixa noite" id="faixa-horario" role="status" hidden><span class="selo info">🌙 Fora do horário da equipe</span><span class="txt">O robô segue atendendo. O que ele passaria para a equipe vira recado e entra na fila hoje às 17:30, quando a equipe começa, sem tocar nada agora.</span></div>
       </div>
@@ -918,7 +926,7 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px}
         <div class="aj"><div><span class="rot-aj">Aviso "o entregador está chegando" no chat</span><span class="ajuda">Sai quando o entregador do Regem fica a 70 m (o raio do app do entregador) da posição que o iFood e a 99 mandam no pedido. Só em entrega da loja.</span></div>
           <div class="ctrl"><button type="button" class="chave" role="switch" aria-checked="true" aria-label="Aviso o entregador está chegando no chat" data-aj></button></div>
           <div class="linha-txt"><input type="text" aria-label="Texto do aviso o entregador está chegando" value="{nome}, o entregador está chegando! Já pode ir até a porta." data-aj></div></div>
-        <div class="aj"><div><span class="rot-aj">Agradecer depois da entrega</span><span class="ajuda">Só o agradecimento: a avaliação do iFood e da 99 é pedida pela própria plataforma.</span></div>
+        <div class="aj"><div><span class="rot-aj">Agradecer depois da entrega</span><span class="ajuda">Só no iFood: sai quando o pedido é entregue (ou concluído na plataforma). A 99 fecha a conversa quando o pedido termina, e não há mais onde escrever. É só o agradecimento: a avaliação é pedida pela própria plataforma.</span></div>
           <div class="ctrl"><button type="button" class="chave" role="switch" aria-checked="false" aria-label="Agradecer no chat depois da entrega" data-aj></button></div>
           <div class="linha-txt"><input type="text" aria-label="Texto do agradecimento" value="Obrigado pelo pedido, {nome}! Bom apetite." data-aj></div></div>
         <div class="aj"><div><span class="rot-aj">Sempre vale</span><span class="ajuda">Não se desliga: protege a conta da loja na plataforma.</span></div>
@@ -1202,7 +1210,7 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px}
 
 <!-- ============ NOTAS ============ -->
 <section id="v-notas" hidden class="notas" aria-label="Notas do protótipo">
-  <div class="trilha">Notas do protótipo · 02/11/2026 · versão 18 em 09/11/2026</div>
+  <div class="trilha">Notas do protótipo · 02/11/2026 · versão 19 em 25/12/2026</div>
   <h1>Atendimento: o que cada parte faz</h1>
 
   <div class="cartao">
@@ -1258,6 +1266,7 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px}
       <li><b>A 99 aceita um login só</b> (visto no teste de 04/11: entrar na 99 no teste derrubou a 99 da loja; o iFood aceita vários). Então a ponte da 99 é a própria sessão da loja: a loja abre a 99 dentro da ponte, no PC do delivery, no lugar da aba do navegador, e a 99 não tem reserva com a mesma conta. A testar, com a loja fechada: se um usuário extra da 99 (login por e-mail) tem sessão própria.</li>
       <li><b>Regras que protegem a conta:</b> nunca telefone, WhatsApp, Instagram ou link no chat (o Regem barra também na mensagem da equipe); a conversa não entra em campanha; "Pausar a ponte" para tudo na hora.</li>
       <li><b>Sem a ponte</b> (PC desligado, sessão caiu): a faixa do topo avisa, o gerente recebe o aviso e o chat oficial do iFood continua no botão.</li>
+      <li><b>A ponte ligada que não envia</b> (versão 19, 25/12/2026): quando 3 mensagens de 2 conversas não saem em 2 horas, a tela mostra uma faixa por canal, o gerente e a DMS são avisados, o robô deixa de responder por ali e as conversas sem resposta entram na fila. Volta sozinho quando uma mensagem sai. De 09 a 24/12 o iFood ficou assim sem ninguém saber: ele tinha trocado a tela do pedido.</li>
       <li><b>Teste da etapa 0 (04/11):</b> o Gestor do iFood e o portal da 99 abrem e continuam logados dentro do programa de teste, mesmo depois de fechar e abrir. O chat do iFood roda sobre o Sendbird; o portal da 99 tem um botão de chat no pedido selecionado, que abre uma janelinha (visto pelo dono). Falta o teste com um pedido de verdade: como a mensagem chega e como a resposta sai.</li>
     </ul>
   </div>
@@ -1906,7 +1915,7 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px}
   function blocoChat(c, d) {
     const daPlat = c.canal === 'ifood' ? 'do iFood' : 'da 99';
     const pela = c.canal === 'ifood' ? 'pelo iFood' : 'pela 99';
-    const caiu = ponte !== 'ok';
+    const caiu = ponte === 'caiu';
     const aviso = caiu
       ? `<div class="nota crit" style="margin:0 0 8px;font-size:13px">A ponte está sem sinal: mensagens novas não chegam e o que você escrever sai quando ela voltar. ${c.canal === 'ifood' ? '<button type="button" class="bt leve" style="min-height:28px;padding:0" data-dlg="chat-ifood">Responder agora pelo chat oficial do iFood</button>' : 'Para responder agora, use o portal da 99.'}</div>`
       : '';
@@ -2640,8 +2649,10 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px}
   $('#bt-chat-ifood').addEventListener('click', (e) => abrirDialogo('chat-ifood', e.currentTarget));
   // Versão 3: a faixa da ponte do chat no topo da tela (ligada × sem sinal).
   // Versão 9: ligada = um selo na linha do topo (os detalhes a um clique); sem sinal = o aviso à vista, embaixo da linha.
+  // Versão 19: ligada e sem enviar = o selo continua (ela está ligada) e uma faixa por canal que não envia.
   function desenharFaixa() {
-    const ok = ponte === 'ok';
+    const ok = ponte !== 'caiu';
+    document.querySelectorAll('[data-mudo]').forEach((f) => { f.hidden = ponte !== 'mudo'; });
     $('#ponte-selo').hidden = !ok;
     $('#faixa-ponte').hidden = ok;
     if (!ok) { $('#ponte-det').hidden = true; $('#ponte-selo').setAttribute('aria-expanded', 'false'); }

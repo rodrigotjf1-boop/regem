@@ -50,6 +50,8 @@ describe('Mister — os avisos obrigatórios', () => {
       'acesso_encerrado',
       'certificado',
       'chave_ia',
+      // Notas de compra (NS-7): o último dia seguro para responder à SEFAZ; depois de respondida, não volta.
+      'nota_compra_dia_seguro',
       'pin_de_aprovacao',
       'servidor_sem_sinal',
       'telefone_ligado',

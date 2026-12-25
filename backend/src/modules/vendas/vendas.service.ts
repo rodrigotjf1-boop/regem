@@ -28,6 +28,7 @@ import { and, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'dr
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { perfilEfetivo } from '../delivery/cupom-perfis';
 import { dadosDaViaDoDelivery } from '../delivery/via-do-delivery';
+import { recusarSeEstaNaLoja } from '../delivery/pedido-na-loja';
 import { linhasDaViaDoRepetido, marcaAbertaDoPedido } from '../pedido-repetido/pedido-repetido';
 import { ehDoTotem } from '../../common/via-do-pedido';
 import { origemDaChaveCW } from '../integracoes/cardapio-web/catalogo-cw';
@@ -108,6 +109,7 @@ import { consumirLotes, devolverLotes } from '../../common/lotes';
 import { custoMedioDaSaida } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { condUnidadeOuRede, sqlUnidadeOuRede } from '../../common/filtro-unidade';
+import { taxaNaVia } from '../../common/taxa-na-via';
 import { centavosDaLinha, totalDaVenda } from '../../common/total-da-venda';
 import { vincularTefNaVenda } from '../tef/vincular-na-venda';
 import { conferirAprovacoesDaVenda, conferirCobrancasNoFechamento, planoDosPagamentosDaVenda } from '../tef/pagamentos-da-venda';
@@ -1769,6 +1771,7 @@ export class VendasService {
         mesa: dto.mesa ?? null,
         itens: res.viaClienteItens,
         total: res.total,
+        taxaServicoPct: res.taxaServicoPct,
         forma: dto.forma ?? null,
       },
       terminalId,
@@ -1799,7 +1802,16 @@ export class VendasService {
     comandaId: string,
     unidadeId: string | null,
     atorId: string | null,
-    dados: { senha?: number | null; senhaPrefixo?: string | null; mesa?: string | null; itens: any[]; total: number; forma?: string | null },
+    // `taxaServicoPct` é obrigatória: quem chama diz se a venda tem os 10%, e a via os mostra à parte (`common/taxa-na-via.ts`).
+    dados: {
+      senha?: number | null;
+      senhaPrefixo?: string | null;
+      mesa?: string | null;
+      itens: any[];
+      total: number;
+      taxaServicoPct: number | string | null;
+      forma?: string | null;
+    },
     terminalId?: string | null,
     alvoPreferido?: string | string[] | null, // a lista: a via do pedido alterado numa gravação só (IMP-R1-31, rodada 3)
     qrData?: string | null,
@@ -1942,6 +1954,7 @@ export class VendasService {
         mesa: c.mesa,
         itens: viaClienteItens,
         total: Number(c.total),
+        taxaServicoPct: c.taxaServicoPct,
         forma: c.forma ?? null,
       },
       terminal,
@@ -2013,7 +2026,15 @@ export class VendasService {
       comandaId,
       c.unidadeId ?? null,
       c.abertaPorId ?? null,
-      { senha: c.senha, senhaPrefixo: c.senhaPrefixo ?? null, mesa: c.mesa, itens: viaClienteItens, total: Number(c.total), forma: alterado?.forma ?? c.forma ?? null },
+      {
+        senha: c.senha,
+        senhaPrefixo: c.senhaPrefixo ?? null,
+        mesa: c.mesa,
+        itens: viaClienteItens,
+        total: Number(c.total),
+        taxaServicoPct: c.taxaServicoPct,
+        forma: alterado?.forma ?? c.forma ?? null,
+      },
       alterado?.terminal ?? null,
       alterado?.alvo ?? null,
       qrData,
@@ -2115,6 +2136,9 @@ export class VendasService {
       // depois da reserva deixava o pedido 'confirmado' sem comanda (fora da lista de chegada e de toda retomada), e uma queda
       // depois da venda deixava a comanda sem pedido.
       reservarPedido?: string | null;
+      // Na NUVEM (ERR-1921): o pedido que o servidor da loja já recebeu é aceito por ELE. A conferência é aqui, depois da reserva
+      // e na mesma transação — antes dela, a entrega à loja cruzava com o aceite e o pedido virava duas vendas.
+      recusarSeEstaNaLoja?: boolean;
       itens: {
         produtoId?: string | null;
         descricao: string;
@@ -2139,8 +2163,9 @@ export class VendasService {
           .update(pedidoExterno)
           .set({ status: 'confirmado', confirmadoEm: new Date(), autoAceiteFalhou: false })
           .where(and(eq(pedidoExterno.id, dto.reservarPedido), eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.status, 'novo'), isNull(pedidoExterno.comandaId)))
-          .returning({ id: pedidoExterno.id });
+          .returning({ id: pedidoExterno.id, unidadeId: pedidoExterno.unidadeId });
         if (!reservado.length) throw new BadRequestException('Pedido já foi aceito.');
+        if (dto.recusarSeEstaNaLoja) await recusarSeEstaNaLoja(tx, tenantId, reservado[0].id, reservado[0].unidadeId);
       }
       // Senha LOCAL do PDV (sequência central) — o KDS exibe esta; a senha da
       // plataforma vai como metadado ao lado.
@@ -3577,6 +3602,7 @@ export class VendasService {
         mesa: c.mesa,
         itens: itensDaVia,
         total: Number(c.total),
+        taxaServicoPct: c.taxaServicoPct,
         forma: c.forma,
       },
       terminalId ?? null,
@@ -4595,6 +4621,7 @@ export class VendasService {
         mesa: res.mesa,
         itens: res.viaClienteItens,
         total: res.total,
+        taxaServicoPct: res.taxaServicoPct,
         forma: dto.forma ?? null,
       },
       null,
@@ -4746,7 +4773,8 @@ export class VendasService {
   async getCupom(tenantId: string, id: string) {
     const c: any = await this.getComanda(tenantId, id);
     const ped = await pedidoDeliveryEmAndamento(this.db, tenantId, id);
-    return { ...c, pedidoDelivery: ped };
+    // `taxaNaVia`: o subtotal e a taxa de serviço separados, prontos para o cupom impresso pelo navegador (null = sem taxa).
+    return { ...c, pedidoDelivery: ped, taxaNaVia: taxaNaVia(c.total, c.taxaServicoPct, c.itens) };
   }
 
   // Busca um cupom pela SENHA (nº que o operador enxerga) — pega o mais recente.

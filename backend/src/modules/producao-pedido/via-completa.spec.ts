@@ -14,9 +14,13 @@ import { ProducaoPedidoService, TITULO_OUTROS_ITENS } from './producao-pedido.se
 //  • a via do caixa do pedido de canal é a VIA DO DELIVERY — nome, endereço, nº do pedido, total com a taxa e o
 //    desconto, troco — e não a do balcão ("Venda balcao", total só dos itens);
 //  • a VIA DE PRODUÇÃO COMPLETA (o pedido inteiro numa via, com a identificação e sem valores) sai nas impressoras
-//    marcadas no modelo de produção — no teste da loja ela estava marcada na "Caixa delivery" e não saía;
+//    marcadas no modelo de produção;
 //  • a impressora que recebe a completa não recebe a direcionada; sem impressora marcada, nada muda;
 //  • a mesma via na venda que desce da nuvem (materializarProducaoLocal) e na reimpressão.
+// E o pedido do dono de 24/12/2026: "via de produção nao pode ser impresso em via de caixa, impressora que imprime via de caixa nao
+// recebe via de produção" — a impressora do caixa (sem "Faz produção") marcada no modelo não recebe a via de produção quando a loja
+// tem uma de produção (a loja sem nenhuma continua imprimindo nela) —, e "como pedidos nao tem numeros iguais nao tem logica ter dois
+// numeros": a senha do delivery é o número do pedido e cada via o mostra UMA vez.
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('via-completa.spec: sem TEST_PG_URL — PULADO');
@@ -37,7 +41,7 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
   const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
   const um = async (s: string, p: any[] = []) => (await q(s, p))[0].id as string;
   const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const semNbsp = (s: string) => String(s).replace(/ /g, ' ');
+  const semNbsp = (s: string) => String(s).replace(/\u00a0/g, ' ');
 
   beforeAll(() => {
     process.env.EDGE_MODE = 'true'; // o servidor da loja aceita e imprime
@@ -62,7 +66,8 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
     await pool.end();
   }, 120_000);
 
-  // A loja do teste do dono: a "Caixa delivery" (cupom) e uma impressora de cozinha que atende o setor do lanche.
+  // A loja do teste do dono: a "Caixa delivery" (cupom, SEM "Faz produção"), uma impressora de cozinha que atende o setor do
+  // lanche e a do despacho (produção, sem setor — a que recebe a via completa).
   async function loja(cupomPerfis: any) {
     const t = await um(`insert into empresa (nome) values ('teste vias do pedido') returning id`);
     empresas.push(t);
@@ -76,6 +81,7 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
       );
     const caixa = await impressora('Caixa delivery', 'faz_cupom', [true]);
     const cozinha = await impressora('Cozinha', 'faz_producao, setores_atendidos', [true, JSON.stringify([coz])]);
+    const despacho = await impressora('Despacho', 'faz_producao', [true]);
     const produto = (codigo: string, nome: string, vai: boolean, setor: string | null, tipo = 'simples') =>
       um(
         `insert into produto (tenant_id, codigo, nome, preco_venda, vai_para_producao, setor_producao_id, tipo) values ($1,$2,$3,'10',$4,$5,$6) returning id`,
@@ -89,13 +95,13 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
     await q(`insert into produto_combo_item (tenant_id, combo_produto_id, componente_produto_id, quantidade) values ($1,$2,$3,1),($1,$2,$4,1)`, [t, combo, batata, refri]);
     // Componente retirado do combo (mig 242): não sai na via.
     await q(`insert into produto_combo_item (tenant_id, combo_produto_id, componente_produto_id, quantidade, deleted_at) values ($1,$2,$3,1,now())`, [t, combo, molho]);
-    const perfis = typeof cupomPerfis === 'function' ? cupomPerfis({ caixa, cozinha }) : cupomPerfis;
+    const perfis = typeof cupomPerfis === 'function' ? cupomPerfis({ caixa, cozinha, despacho }) : cupomPerfis;
     await q(`insert into delivery_config (tenant_id, cupom_perfis, cupom_layout) values ($1,$2::jsonb,$3::jsonb)`, [
       t,
       JSON.stringify(perfis),
       JSON.stringify({ cabecalho: 'Loja Fictícia', rodape: 'Obrigado pela preferência' }),
     ]);
-    return { t, u, caixa, cozinha };
+    return { t, u, caixa, cozinha, despacho };
   }
   type Loja = Awaited<ReturnType<typeof loja>>;
 
@@ -128,25 +134,31 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
     (await q(`select equipamento_id as eq, conteudo from impressao_job where comanda_id = $1 and via = $2 order by criado_em, id`, [comanda, via])).map(
       (j: any) => ({ eq: j.eq as string, linhas: semNbsp(j.conteudo).split('\n') }),
     );
+  // As linhas com o número do pedido (284): a senha do delivery é ele, e cada via o mostra uma vez só (24/12/2026).
+  const comONumero = (linhas: string[]) => linhas.filter((x) => /\b284\b/.test(x));
 
-  it('o teste da loja: a via do delivery com os dados do pedido e a via de produção completa na impressora marcada', async () => {
-    const l = await loja(({ caixa }: any) => ({ producao_delivery: { impressoras: [caixa] } }));
+  it('o teste da loja: a via do delivery com os dados do pedido e a via de produção completa na impressora de produção marcada', async () => {
+    const l = await loja(({ despacho }: any) => ({ producao_delivery: { impressoras: [despacho] } }));
     const { comanda } = await aceitar(l);
+    // A senha do delivery é o número do pedido (24/12/2026), não um contador à parte.
+    expect((await q(`select senha, senha_prefixo from comanda where id = $1`, [comanda]))[0]).toEqual({ senha: 284, senha_prefixo: 'D' });
 
     const [via] = await jobs(comanda, 'cliente');
     expect(via.eq).toBe(l.caixa);
     const texto = via.linhas.join('\n');
-    for (const t of ['@CB Loja Fictícia', '@CB DELIVERY', '@CBD PEDIDO #284', '@CBD Regem 12', '@BD Cliente Fictício', '@BSD Rua Fictícia, 10', '@BSD Ref: portão azul',
+    for (const t of ['@CB Loja Fictícia', '@CB DELIVERY', '@CBD Regem 12', '@BD Cliente Fictício', '@BSD Rua Fictícia, 10', '@BSD Ref: portão azul',
       '@BD TOTAL: R$ 44,00', '@CB COBRAR R$ 44,00', '@B Troco para R$ 100,00', '@B LEVAR TROCO: R$ 56,00', 'Entrega: R$ 6,00', '@C Obrigado pela preferência'])
       expect(via.linhas).toContain(t);
-    // Dono, 16/11/2026: a senha no alto, por extenso, e o canal com o nº do pedido nele logo abaixo (só ali).
-    expect(via.linhas[0]).toMatch(/^@CBD \d+ - DELIVERY$/);
+    // Dono, 16/11/2026: a senha no alto, por extenso, e o canal com o nº do pedido nele logo abaixo (só ali). Dono, 24/12/2026: a
+    // senha É o número do pedido — o "PEDIDO #284" do modelo não sai de novo (a senha e ele têm o mesmo tamanho: fica o primeiro).
+    expect(via.linhas[0]).toBe('@CBD 284 - DELIVERY');
     expect(via.linhas[1]).toBe('@CBD Regem 12');
+    expect(comONumero(via.linhas)).toEqual(['@CBD 284 - DELIVERY']);
     expect(via.linhas.filter((x: string) => /Regem 12/.test(x))).toHaveLength(1);
     expect(texto).not.toMatch(/Venda balcao/i);
 
     const prod = await jobs(comanda, 'producao');
-    const completa = prod.find((j) => j.eq === l.caixa)!;
+    const completa = prod.find((j) => j.eq === l.despacho)!;
     expect(completa).toBeTruthy();
     const c = completa.linhas.join('\n');
     expect(completa.linhas).toEqual(
@@ -155,9 +167,10 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
       expect.arrayContaining(['@CBD DELIVERY', '@CBD PEDIDO #284', '@CD Regem 12', '@CBD Cliente Fictício', '@BD 2x Burger Fictício', '@BD    OBS: BEM PASSADO',
         '@BD 2x Combo Fictício', '@BD    - 2X BATATA FICTÍCIA', '@BD    - 2X REFRI FICTÍCIO', `@S ${TITULO_OUTROS_ITENS}`, '@S 1x Refri Fictício']),
     );
-    // O número do PAINEL (284), não o da cozinha (outro contador); a senha pequena, a do cartão do KDS.
+    // O número do PAINEL (284) grande no alto, não o da cozinha (outro contador); a senha pequena, que era o mesmo número, não sai.
     expect(completa.linhas.slice(0, 2)).toEqual(['@CBD PEDIDO #284', '@CD Regem 12']);
-    expect(c).toMatch(/@CSD \d+ - DELIVERY/);
+    expect(comONumero(completa.linhas)).toEqual(['@CBD PEDIDO #284']);
+    expect(c).not.toMatch(/\d+ - DELIVERY/);
     expect(c).not.toMatch(/SENHA/);
     // Só o que importa: sem valores, endereço, pagamento, cabeçalho e rodapé.
     expect(c).not.toMatch(/R\$|Rua Fictícia|Dinheiro|Troco|Loja Fictícia|Obrigado/);
@@ -167,6 +180,23 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
     expect(coz.linhas.join('\n')).toContain('2x Burger Fictício');
     expect(coz.linhas.join('\n')).not.toContain(TITULO_OUTROS_ITENS);
     expect(prod).toHaveLength(2);
+    expect(prod.map((j) => j.eq)).not.toContain(l.caixa); // a do caixa nunca recebe a de produção
+  });
+
+  it('a impressora do caixa marcada no modelo de produção não recebe a via de produção; a loja sem nenhuma de produção continua nela', async () => {
+    // O caso da loja (24/12/2026): a "Caixa delivery" marcada no "Produção — delivery". A via completa não sai nela.
+    const l = await loja(({ caixa }: any) => ({ producao_delivery: { impressoras: [caixa] } }));
+    const { comanda } = await aceitar(l);
+    expect((await jobs(comanda, 'producao')).map((j) => j.eq)).toEqual([l.cozinha]); // só a direcionada da cozinha
+    expect((await jobs(comanda, 'cliente')).map((j) => j.eq)).toEqual([l.caixa]); // a via do caixa segue nela
+
+    // A loja que só tem a impressora do caixa (nenhuma de produção): a via de produção sai nela, como sempre — nunca fica sem papel.
+    const so = await loja(({ caixa }: any) => ({ producao_delivery: { impressoras: [caixa] } }));
+    await q(`update equipamento set faz_producao = false where id = any($1::uuid[])`, [[so.cozinha, so.despacho]]);
+    const v = await aceitar(so);
+    const prod = await jobs(v.comanda, 'producao');
+    expect(prod.map((j) => j.eq)).toEqual([so.caixa]);
+    expect(prod[0].linhas).toEqual(expect.arrayContaining(['@CBD PEDIDO #284', '@BD 2x Burger Fictício']));
   });
 
   it('a impressora da via completa não recebe também a direcionada (o mesmo pedido duas vezes)', async () => {
@@ -183,14 +213,16 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
     const prod = await jobs(comanda, 'producao');
     expect(prod.map((j) => j.eq)).toEqual([l.cozinha]);
     expect(prod[0].linhas.join('\n')).not.toContain('Combo Fictício'); // o combo sem setor não tem impressora
-    // A via sem perfil (loja que nunca editou) diz DELIVERY no lugar de "BALCAO" e traz o canal e o nome; o número do
-    // painel em destaque, o do canal logo abaixo, e a senha pequena no fim do cabeçalho (dono, 28/10/2026).
-    expect(prod[0].linhas.slice(0, 6)).toEqual(['*** PRODUCAO ***', '@CBD PEDIDO #284', '@C Regem 12', '@B DELIVERY', '@B Cliente Fictício', expect.stringMatching(/^@S \d+ - DELIVERY$/)]);
-    expect(prod[0].linhas.join('\n')).not.toMatch(/>>> SENHA|DELIVERY · #/); // nem a senha grande nem o nº da cozinha
+    // A via sem perfil (loja que nunca editou) diz DELIVERY no lugar de "BALCAO" e traz o canal e o nome; o número do painel em
+    // destaque e o do canal logo abaixo (dono, 28/10/2026). A senha pequena do fim do cabeçalho era o mesmo número: não sai mais
+    // (dono, 24/12/2026).
+    expect(prod[0].linhas.slice(0, 6)).toEqual(['*** PRODUCAO ***', '@CBD PEDIDO #284', '@C Regem 12', '@B DELIVERY', '@B Cliente Fictício', '--------------------------------']);
+    expect(comONumero(prod[0].linhas)).toEqual(['@CBD PEDIDO #284']);
+    expect(prod[0].linhas.join('\n')).not.toMatch(/>>> SENHA|DELIVERY · #|\d+ - DELIVERY/); // nem a senha grande, nem o nº da cozinha
     expect(prod[0].linhas.join('\n')).not.toContain('BALCAO');
     // A impressora marcada que saiu de uso também não conta.
-    const l2 = await loja(({ caixa }: any) => ({ producao_delivery: { impressoras: [caixa, randomUUID()] } }));
-    await q(`update equipamento set ativo = false where id = $1`, [l2.caixa]);
+    const l2 = await loja(({ despacho }: any) => ({ producao_delivery: { impressoras: [despacho, randomUUID()] } }));
+    await q(`update equipamento set ativo = false where id = $1`, [l2.despacho]);
     const v2 = await aceitar(l2);
     expect((await jobs(v2.comanda, 'producao')).map((j) => j.eq)).toEqual([l2.cozinha]);
   });
@@ -202,12 +234,12 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
   });
 
   it('retirada pedida no canal: modelo do delivery, "RETIRADA", sem endereço', async () => {
-    const l = await loja(({ caixa }: any) => ({ producao_delivery: { impressoras: [caixa] } }));
+    const l = await loja(({ despacho }: any) => ({ producao_delivery: { impressoras: [despacho] } }));
     const { comanda } = await aceitar(l, 'retirada');
     const via = (await jobs(comanda, 'cliente'))[0].linhas;
     expect(via).toContain('@CB RETIRADA');
     expect(via.join('\n')).not.toContain('Rua Fictícia');
-    const completa = (await jobs(comanda, 'producao')).find((j) => j.eq === l.caixa)!;
+    const completa = (await jobs(comanda, 'producao')).find((j) => j.eq === l.despacho)!;
     expect(completa.linhas).toContain('@CBD RETIRADA');
   });
 
@@ -217,7 +249,7 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
   // impressora, sai na chegada, como sempre: o pacote nunca fica sem papel. A direcionada (o lanche da cozinha) não muda. A mesma
   // regra na venda refeita no servidor da loja (ERR-436: quem adia e quem imprime depois decidem pelos mesmos dados).
   it('retirada "na entrega" com o KDS do balcão que imprime: a via completa não sai na chegada; sem o KDS com papel, sai', async () => {
-    const l = await loja(({ caixa }: any) => ({ producao_delivery: { impressoras: [caixa] } }));
+    const l = await loja(({ despacho }: any) => ({ producao_delivery: { impressoras: [despacho] } }));
     const naEntrega = (ligado: boolean) =>
       q(`update delivery_config set impressao_regras = $2::jsonb where tenant_id = $1`, [
         l.t,
@@ -230,7 +262,7 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
       [l.t, l.u, 'tok-' + randomUUID()],
     );
     const semPapel = await aceitar(l, 'retirada', false);
-    expect((await jobs(semPapel.comanda, 'producao')).map((j) => j.eq).sort()).toEqual([l.caixa, l.cozinha].sort());
+    expect((await jobs(semPapel.comanda, 'producao')).map((j) => j.eq).sort()).toEqual([l.despacho, l.cozinha].sort());
     expect(await jobs(semPapel.comanda, 'cliente')).toEqual([]); // a via do caixa espera o PDV que entregar
 
     // Com a impressora no KDS: só a direcionada; a completa fica para a ficha do KDS no pronto.
@@ -248,15 +280,15 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
     // Sem "na entrega": a completa volta a sair na chegada; e a entrega nem lê a regra da retirada.
     await naEntrega(false);
     const naChegada = await aceitar(l, 'retirada');
-    expect((await jobs(naChegada.comanda, 'producao')).map((j) => j.eq).sort()).toEqual([l.caixa, l.cozinha].sort());
+    expect((await jobs(naChegada.comanda, 'producao')).map((j) => j.eq).sort()).toEqual([l.despacho, l.cozinha].sort());
     await naEntrega(true);
     const entrega = await aceitar(l, 'entrega');
-    expect((await jobs(entrega.comanda, 'producao')).map((j) => j.eq).sort()).toEqual([l.caixa, l.cozinha].sort());
+    expect((await jobs(entrega.comanda, 'producao')).map((j) => j.eq).sort()).toEqual([l.despacho, l.cozinha].sort());
     expect((await jobs(entrega.comanda, 'cliente')).map((j) => j.eq)).toEqual([l.caixa]);
   });
 
   it('a venda que desce da nuvem (servidor da loja) e a reimpressão saem iguais', async () => {
-    const l = await loja(({ caixa }: any) => ({ producao_delivery: { impressoras: [caixa] } }));
+    const l = await loja(({ despacho }: any) => ({ producao_delivery: { impressoras: [despacho] } }));
     const { comanda } = await aceitar(l);
     const antes = await jobs(comanda, 'producao');
     await q(`delete from impressao_job where comanda_id = $1`, [comanda]);
@@ -264,20 +296,21 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
     const depois = await jobs(comanda, 'producao');
     // As mesmas linhas (fora a hora da impressão); a ordem dos itens segue a da leitura da venda.
     const linhasDe = (js: any[], id: string) => js.find((j) => j.eq === id).linhas.filter((s: string) => !/\d{2}\/\d{2}\/\d{4}/.test(s)).sort();
-    expect(linhasDe(depois, l.caixa)).toEqual(linhasDe(antes, l.caixa));
+    expect(linhasDe(depois, l.despacho)).toEqual(linhasDe(antes, l.despacho));
     expect(linhasDe(depois, l.cozinha)).toEqual(linhasDe(antes, l.cozinha));
     // Impressa depois, pelo servidor da loja: o número do painel vem da venda, não do cartão da cozinha.
-    expect(depois.find((j) => j.eq === l.caixa)!.linhas).toContain('@CBD PEDIDO #284');
+    expect(depois.find((j) => j.eq === l.despacho)!.linhas).toContain('@CBD PEDIDO #284');
 
     const r: any = await vendas.reimprimirViasExterno(l.t, randomUUID(), comanda, null, null, null);
     expect(r.ok).toBe(true);
     const [reimpressa] = await jobs(comanda, 'cliente');
-    expect(reimpressa.linhas).toEqual(expect.arrayContaining(['@BD Cliente Fictício', '@B LEVAR TROCO: R$ 56,00', '@CBD PEDIDO #284', '@CBD Regem 12']));
+    expect(reimpressa.linhas).toEqual(expect.arrayContaining(['@BD Cliente Fictício', '@B LEVAR TROCO: R$ 56,00', '@CBD 284 - DELIVERY', '@CBD Regem 12']));
+    expect(comONumero(reimpressa.linhas)).toEqual(['@CBD 284 - DELIVERY']);
     expect(reimpressa.linhas.join('\n')).not.toMatch(/Venda balcao/i);
   });
 
   it('balcão: a via completa no modelo do balcão, com o resto da venda em letra pequena', async () => {
-    const l = await loja(({ caixa }: any) => ({ producao_balcao: { impressoras: [caixa] } }));
+    const l = await loja(({ despacho }: any) => ({ producao_balcao: { impressoras: [despacho] } }));
     const cmd = await um(`insert into comanda (tenant_id, unidade_id, status, senha, senha_prefixo, cliente) values ($1,$2,'fechada',7,'B','Ana') returning id`, [l.t, l.u]);
     const [burger] = await db
       .select()
@@ -292,8 +325,9 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
       ),
     );
     const prodJobs = await jobs(cmd, 'producao');
-    const completa = prodJobs.find((j) => j.eq === l.caixa)!;
+    const completa = prodJobs.find((j) => j.eq === l.despacho)!;
     expect(completa.linhas).toEqual(expect.arrayContaining(['@CBD SENHA 7 - BALCÃO', '@CBD BALCAO', '@CBD Ana', '@BD 1x Burger Fictício', '@S 1x Refri Fictício']));
     expect(completa.linhas.join('\n')).not.toMatch(/DELIVERY|RETIRADA|R\$/);
+    expect(prodJobs.map((j) => j.eq)).not.toContain(l.caixa);
   });
 });

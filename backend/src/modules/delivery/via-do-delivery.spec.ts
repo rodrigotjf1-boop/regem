@@ -395,3 +395,81 @@ describe('via do delivery — as linhas entre a entrega e o total fecham no que 
     expect(render(comando).some((l) => l.trim() === '@GAVETA')).toBe(false);
   });
 });
+
+// Pedido do dono (24/12/2026): "no delivery o NUMERO DO PEDIDO que geralmente e o numero que o cliente usa de referencia, ja se
+// torna a SENHA DO DELIVERY como pedidos nao tem numeros iguais nao tem logica ter dois numeros". A senha do delivery passa a ser
+// o nº do pedido (`serieDaSenha`), e cada via mostra o número UMA vez: fica o campo maior do modelo (no empate, o primeiro); o
+// outro, que diria o mesmo número, não sai. Números diferentes (o pedido antigo, a senha do totem) continuam os dois.
+describe('a senha do delivery é o nº do pedido: cada via mostra o número uma vez (24/12/2026)', () => {
+  const servico = new ProducaoPedidoService({} as any, {} as any, {} as any);
+  const its = [{ quantidade: 1, descricao: 'X-Bacon', precoUnitario: 30 }];
+  const comONumero = (ls: string[], n: number) => ls.filter((l) => new RegExp(`(^|[^0-9])${n}([^0-9]|$)`).test(l));
+  const linhas = (perfil: any, dados: any) => servico.renderCupomPerfil(perfil, { itens: its, ...dados }).replace(/ /g, ' ').split('\n');
+  const dados = { senha: 284, senhaPrefixo: 'D', plataforma: 'iFood 6214', pedidoRegem: '#284', tipoPedido: 'DELIVERY', ticket: 57 };
+
+  it('o padrão do Regem: na via do cliente fica a senha no alto (o canal embaixo); na de produção, o "PEDIDO #"', () => {
+    const cliente = linhas(perfilEfetivo('entregador', null), dados);
+    expect(cliente.slice(0, 2)).toEqual(['@CBD 284 - DELIVERY', '@CBD iFood 6214']);
+    expect(comONumero(cliente, 284)).toEqual(['@CBD 284 - DELIVERY']);
+    const producao = linhas(perfilEfetivo('producao_delivery', null), dados);
+    expect(comONumero(producao, 284)).toHaveLength(1);
+    expect(comONumero(producao, 284)[0]).toMatch(/PEDIDO #284$/);
+    expect(producao.some((l) => /iFood 6214$/.test(l))).toBe(true); // o canal continua
+    expect(producao.join('\n')).not.toMatch(/284 - DELIVERY/);
+  });
+
+  it('o modelo como a loja gravou (a senha grande no alto, o "PEDIDO #" pequeno embaixo): fica a senha, nas duas vias', () => {
+    const entregador = perfilEfetivo('entregador', {
+      campos: [
+        { key: 'senha', visivel: true, negrito: true, alinhamento: 'centro', escala: 2 },
+        { key: 'nomeLoja', visivel: true },
+        { key: 'dataHora', visivel: true },
+        { key: 'cliente', visivel: true },
+        { key: 'ticket', visivel: true },
+        { key: 'plataforma', visivel: true, negrito: true, alinhamento: 'centro', escala: 2, mini: true },
+        { key: 'tipoPedido', visivel: true },
+        { key: 'pedidoRegem', visivel: true, negrito: true, alinhamento: 'centro', escala: 1 },
+        { key: 'itens', visivel: true },
+      ],
+    } as any);
+    const cliente = linhas(entregador, dados);
+    expect(comONumero(cliente, 284)).toHaveLength(1);
+    expect(comONumero(cliente, 284)[0]).toMatch(/284 - DELIVERY$/);
+    expect(cliente.join('\n')).not.toMatch(/PEDIDO #284/);
+    const producaoDaLoja = perfilEfetivo('producao_delivery', {
+      aumento: 2,
+      campos: [
+        { key: 'senha', visivel: true, negrito: true, alinhamento: 'centro', escala: 3 },
+        { key: 'tipoPedido', visivel: true },
+        { key: 'cliente', visivel: true },
+        { key: 'dataHora', visivel: true },
+        { key: 'nomeLoja', visivel: false },
+        { key: 'ticket', visivel: true },
+        { key: 'plataforma', visivel: true },
+        { key: 'itens', visivel: true },
+        { key: 'pedidoRegem', visivel: true, escala: 2, mini: true },
+      ],
+    } as any);
+    const producao = linhas(producaoDaLoja, dados);
+    expect(comONumero(producao, 284)).toHaveLength(1);
+    expect(comONumero(producao, 284)[0]).toMatch(/284 - DELIVERY$/);
+    expect(producao.join('\n')).not.toMatch(/PEDIDO #284/);
+    expect(producao.some((l) => /iFood 6214$/.test(l))).toBe(true); // o canal continua
+  });
+
+  it('números diferentes continuam os dois: o pedido antigo (a senha do contador) e a senha do totem', () => {
+    const antigo = linhas(perfilEfetivo('entregador', null), { ...dados, senha: 5 });
+    expect(antigo).toEqual(expect.arrayContaining(['@CBD 5 - DELIVERY', '@CBD PEDIDO #284']));
+    // O totem tem a série T (a senha do papel dele): mesmo com o número igual ao do pedido, é outra série — os dois saem.
+    const totem = linhas(perfilEfetivo('entregador', null), { ...dados, senha: 12, senhaPrefixo: 'T', pedidoRegem: '#12', plataforma: 'Totem 12' });
+    expect(totem.some((l) => /PEDIDO #12$/.test(l))).toBe(true);
+    expect(totem.some((l) => /T-?12|SENHA 12/.test(l))).toBe(true);
+  });
+
+  it('a via de produção sem modelo: o "PEDIDO #284" no alto e a senha pequena, que era o mesmo número, não sai', () => {
+    const ctx = { origem: 'delivery', plataforma: 'iFood', senhaPlataforma: '6214', senha: 284, senhaPrefixo: 'D', cliente: 'Ana', pedidoNumero: 284 };
+    const l = (servico as any).renderTicket(ctx, its, 57, null).split('\n');
+    expect(l.slice(0, 6)).toEqual(['*** PRODUCAO ***', '@CBD PEDIDO #284', '@C iFood 6214', '@B DELIVERY', '@B Ana', '--------------------------------']);
+    expect(comONumero(l, 284)).toEqual(['@CBD PEDIDO #284']);
+  });
+});

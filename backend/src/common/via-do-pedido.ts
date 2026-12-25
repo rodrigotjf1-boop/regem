@@ -46,6 +46,25 @@ export function linhaDoPedido(numero: string | number | null | undefined): strin
   return n ? `PEDIDO #${n}` : undefined;
 }
 
+/**
+ * A senha da via É o número do pedido? Desde 24/12/2026 a senha do delivery (série D) é o próprio número do pedido
+ * (`delivery/serie-da-senha.ts`): a via não mostra "21 - DELIVERY" e "PEDIDO #21" juntos (o dono: "nao tem logica ter dois
+ * numeros") — sai o campo maior do modelo, e no empate o primeiro (`renderCupomPerfil`); a via de produção sem modelo fica com o
+ * "PEDIDO #21" do alto (`renderTicket`). Só na série do delivery (ou sem série): "SENHA 12 - TOTEM" e "PEDIDO #12" são de
+ * séries diferentes e saem os dois. Faltando um dos dois números, não é o mesmo — cada um sai como sempre.
+ */
+export function senhaEhONumeroDoPedido(
+  senha: string | number | null | undefined,
+  senhaPrefixo: string | null | undefined,
+  pedidoNumero: string | number | null | undefined,
+): boolean {
+  const prefixo = String(senhaPrefixo ?? '').trim().toUpperCase();
+  if (prefixo && prefixo !== 'D') return false;
+  const s = String(senha ?? '').trim();
+  const p = String(pedidoNumero ?? '').trim().replace(/^#+/, '');
+  return !!s && !!p && /^\d+$/.test(s) && /^\d+$/.test(p) && Number(s) === Number(p);
+}
+
 type EnderecoDoPedido = {
   endereco?: string | null;
   enderecoRua?: string | null;

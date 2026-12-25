@@ -252,6 +252,7 @@ import { sqlVistoCobreAlteracao } from '../../common/visto-do-kds';
 import { canalAvisaPeloWhatsapp, grupoDoCanal, type GrupoDoCanal } from '../../common/grupo-do-canal';
 import {
   ACOES_DO_CANAL,
+  aceiteJaAvisado,
   destinosJaAvisados,
   enviadoHaPouco,
   enviosDoPedido,
@@ -262,6 +263,8 @@ import {
   SEM_CREDENCIAL,
   type ResumoEnvio,
 } from './pedido-envio';
+// O pedido que já está no servidor da loja é aceito por ele, com o sinal de pé ou caído (ERR-1921).
+import { ACAO_AVISADO_PELA_LOJA, DESTINO_DA_LOJA, pedidoNaLojaDesde, recusouPorEstarNaLoja } from './pedido-na-loja';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -282,8 +285,11 @@ const EVENTO_CODIGO = 'codigo_entrega';
  * hora já foi avisado ao cliente pelo resumo do registro, com a situação e o código de entrega — UM AVISO SÓ NO ACEITE
  * (regra do dono, 05/12/2026): o aceite não manda o "em produção" nem o código pelo WhatsApp; fica só a notificação do
  * cardápio online.
+ *
+ * `mesmoNaLoja` (ERR-1921): a pessoa aceita pela nuvem um pedido que já está no servidor da loja ("Aceitar assim mesmo") — o
+ * servidor que não volta mais. Sem ela, o aceite recusa com o código `PEDIDO_NA_LOJA`. Fica na auditoria, com o `perfil`.
  */
-export type OpcoesDoAceite = { avisoNoResumo?: boolean };
+export type OpcoesDoAceite = { avisoNoResumo?: boolean; mesmoNaLoja?: boolean; perfil?: string | null };
 
 /** O que o "Quem leva?" mostra de cada entregador além da rota: só do MEI, se está disponível; e a pasta do motofrete. `null` = não li. */
 export interface SituacaoNoDespacho {
@@ -608,7 +614,7 @@ export class DeliveryService {
   // ainda não terminal). Usado pelos pollers (iFood/99food/Anota Aí).
   // Devolve 'adiado' quando o pedido ainda é 'novo' e a loja tem servidor local ligado: quem o
   // aceita é o servidor (venda, cozinha e a via na impressora da loja); avançá-lo aqui o tirava de
-  // 'novo' sem nunca virar venda (ERR-251). O poller com confirmação de leitura (iFood) não
+  // 'novo' sem nunca virar venda (ERR-251). Também com o servidor SEM SINAL, se ele já recebeu o pedido (ERR-1921). O poller com confirmação de leitura (iFood) não
   // confirma o evento, e ele volta no próximo polling; o que relê a lista (Anota Aí) aplica depois.
   // Devolve 'nao-encontrado' quando o pedido ainda NÃO está no Regem (INT-R2-02, auditoria de Integrações, 30/11/2026): antes
   // era o mesmo 'ignorado' de "já estava feito", e o cancelamento que o canal mandou ANTES da criação era confirmado sem
@@ -634,7 +640,7 @@ export class DeliveryService {
       this.logger.warn(`reflexo ${canal} → ${novoStatus}: pedido ${externalId.slice(0, 10)} não encontrado (externalId?)`);
       return 'nao-encontrado';
     }
-    if (row.status === 'novo' && novoStatus !== 'cancelado' && (await this.deferirParaEdge(tenantId, row.unidadeId ?? null))) {
+    if (row.status === 'novo' && novoStatus !== 'cancelado' && (await this.aceiteFicaComALoja(tenantId, row.unidadeId ?? null, row.id))) {
       this.logger.debug(`reflexo ${canal} ${externalId.slice(0, 8)} → ${novoStatus} adiado: o servidor da loja ainda vai aceitar`);
       return 'adiado';
     }
@@ -924,7 +930,8 @@ export class DeliveryService {
   // imprime a via e a produção na loja). Antes a nuvem aceitava assim mesmo: o iFood em 1 s, a
   // Anota Aí na consulta seguinte (~30 s); o pedido descia já aceito, o servidor o ignorava e nada
   // saía no papel — e, quando o servidor tinha aceitado antes, a venda ficava em DOBRO (ERR-251).
-  // Servidor fora do ar: aceita aqui, como sempre, e o servidor imprime quando voltar.
+  // Servidor fora do ar: aceita aqui, como sempre, e o servidor imprime quando voltar — a não ser que ele JÁ tenha recebido o
+  // pedido (ERR-1921): aí a venda é dele, e a daqui seria a segunda (três dos cinco pedidos em dobro vieram desta porta).
   async materializarSeNovoExterno(
     tenantId: string,
     canal: string,
@@ -942,11 +949,12 @@ export class DeliveryService {
       );
     if (!row) return 'nao-encontrado';
     if (row.status !== 'novo') return 'ignorado';
-    if (await this.deferirParaEdge(tenantId, row.unidadeId ?? null)) return 'adiado';
+    if (await this.aceiteFicaComALoja(tenantId, row.unidadeId ?? null, row.id)) return 'adiado';
     try {
       await this.aceitar(tenantId, null, row.id);
       return 'aceito';
     } catch (e: any) {
+      if (recusouPorEstarNaLoja(e)) return 'adiado'; // desceu para a loja entre a conferência e o aceite
       this.logger.warn(`materializar ${canal} ${externalId.slice(0, 8)}: ${e?.message ?? e}`);
       // A venda NÃO nasceu e o pedido segue "novo" (INT-R1-02): 'falhou' — quem chama não confirma o evento ao canal (ele
       // volta e o aceite é repetido) nem anda o pedido para pronto sem venda. Antes era 'ignorado', igual a "já aceito". O
@@ -1057,6 +1065,56 @@ export class DeliveryService {
     // pedido tem edge vivo — não basta o tenant ter algum (senão a filial materializaria
     // o pedido da matriz, e vice-versa).
     return edgeAtivo(this.db, tenantId, unidadeId);
+  }
+
+  /**
+   * Quem aceita ESTE pedido é o servidor da loja? Sim com ele vivo (a regra acima) e também com ele sem sinal, se já recebeu o
+   * pedido (ERR-1921, `pedido-na-loja.ts`): lá ele é aceito do mesmo jeito, e o aceite daqui seria a segunda venda.
+   */
+  private async aceiteFicaComALoja(tenantId: string, unidadeId: string | null, pedidoId: string): Promise<boolean> {
+    if (await this.deferirParaEdge(tenantId, unidadeId)) return true;
+    return (await pedidoNaLojaDesde(this.db, tenantId, pedidoId)) !== null;
+  }
+
+  /**
+   * A LOJA FICOU SEM SINAL COM O PEDIDO NA MÃO (ERR-1921). O servidor dela aceita o pedido em segundos, mas o que ele pede à nuvem no
+   * aceite não chega aqui: o iFood cancela em 8 minutos o pedido que ninguém confirma, e o cliente do cardápio fica sem o "pedido
+   * aceito". A nuvem não aceita (seria a segunda venda): manda, UMA vez, o que a loja mandaria — o `confirm` do canal que o tem e, no
+   * pedido do Regem, o aviso de aceito com o código de entrega —, pelas MESMAS portas em que a loja pede (`statusVindoDaLoja`,
+   * `avisoVindoDaLoja`): se o pedido dela ainda chegar, é reconhecido como repetição. A marca `avisado_pela_loja` tira o pedido da
+   * leitura do resgate. O canal que falhou não leva a marca ('falhou'): a volta seguinte tenta de novo.
+   */
+  async avisarAceitePelaLoja(tenantId: string, pedidoId: string): Promise<'avisado' | 'ja_avisado' | 'falhou' | 'ignorado'> {
+    const [row] = await this.db
+      .select()
+      .from(pedidoExterno)
+      .where(and(eq(pedidoExterno.id, pedidoId), eq(pedidoExterno.tenantId, tenantId)));
+    // O aceite da loja subiu (ou o canal cancelou) enquanto isso: nada a mandar por ela.
+    if (!row || row.status !== 'novo' || row.comandaId) return 'ignorado';
+    let avisou = false;
+    if (ACOES_DO_CANAL[row.canal]?.includes('confirm')) {
+      if (!(await enviadoHaPouco(this.db, tenantId, pedidoId, row.canal, 'confirm', 24 * 60))) {
+        const r = await this.statusVindoDaLoja({ tenantId, unidadeId: row.unidadeId }, { pedidoId, acao: 'confirm' });
+        if (r.resultado === 'falhou') return 'falhou';
+        avisou = r.resultado === 'enviado';
+      }
+    } else if (DeliveryService.grupoCanal(row.canal) === 'regem' && !(await aceiteJaAvisado(this.db, tenantId, pedidoId))) {
+      // Uma tentativa de cada, como no aceite: o que não sair fica no registro do próprio aviso.
+      for (const evento of ['status', EVENTO_CODIGO])
+        await this.avisoVindoDaLoja(tenantId, { pedidoId, evento, status: 'confirmado' }).catch((e: any) =>
+          this.logger.warn(`pedido ${pedidoId}: o aviso "${evento}" em nome da loja não saiu — ${e?.message ?? e}`),
+        );
+      avisou = true;
+    }
+    await gravarEnvio(this.db, {
+      tenantId,
+      pedidoId,
+      destino: DESTINO_DA_LOJA,
+      acao: ACAO_AVISADO_PELA_LOJA,
+      resultado: avisou ? 'enviado' : 'nao_enviado',
+      motivo: avisou ? 'a loja está sem sinal: a nuvem avisou o aceite em nome dela' : 'a loja está sem sinal: não havia aviso a mandar em nome dela',
+    });
+    return avisou ? 'avisado' : 'ja_avisado';
   }
 
   // ===== Ingestão (edge → nós) =====
@@ -1289,7 +1347,9 @@ export class DeliveryService {
     if (!cfg?.autoAceitar || DeliveryService.aguardandoPagamentoOnline(row) || (await this.deferirParaEdge(tenantId, unidadeId))) return row;
     try {
       return await this.aceitar(tenantId, null, row.id, opcoes);
-    } catch {
+    } catch (e) {
+      // Desceu para o servidor da loja no meio (ERR-1921): quem aceita é ele — não é "aceite que falhou".
+      if (recusouPorEstarNaLoja(e)) return row;
       // Aceite automático falhou (ex.: produto sem cadastro): mantém 'novo',
       // mas sinaliza para aparecer em destaque na coluna Chegada. Só o pedido AINDA 'novo' (INT-R4-01): o que o canal
       // cancelou no meio do aceite perdeu a reserva e não é "aceite que falhou".
@@ -2122,6 +2182,8 @@ export class DeliveryService {
     const cfg = await this.configRaw(tenantId, ped.unidadeId);
     // Pedido IGUAL ainda sem o "São dois pedidos" (mig 360): a via da cozinha sai com o aviso no alto.
     const repetido = await marcaAbertaDoPedido(this.db, tenantId, ped);
+    // "Aceitar assim mesmo" (ERR-1921): desde quando a loja está com o pedido, para a auditoria de quem decidiu.
+    const naLojaDesde = opcoes.mesmoNaLoja === true ? await pedidoNaLojaDesde(this.db, tenantId, id) : null;
     // TRAVA DO ACEITE (auditoria do KDS, 11/11/2026): o pedido é RESERVADO — gravação condicional de 'novo' para 'confirmado'.
     // Antes, dois aceites ao mesmo tempo (o automático com o evento do canal, o servidor da loja com o resgate da nuvem, dois
     // cliques) liam 'novo', criavam DUAS vendas e dois cartões na cozinha, e a venda órfã contava como balcão (ERR-251). Quem perde
@@ -2131,6 +2193,8 @@ export class DeliveryService {
     // A plataforma (iFood/Cardápio/Totem) segue no rótulo do card em ambos.
     const venda = await this.vendas.venderExterno(tenantId, atorId, {
       reservarPedido: id,
+      // Na nuvem, o pedido que está no servidor da loja não vira a segunda venda (ERR-1921): 409 `PEDIDO_NA_LOJA`.
+      recusarSeEstaNaLoja: opcoes.mesmoNaLoja !== true,
       unidadeId: ped.unidadeId,
       cliente: ped.clienteNome,
       // Normaliza a forma crua do canal → rótulo unificado do Regem (dinheiro/pix/
@@ -2143,9 +2207,9 @@ export class DeliveryService {
       tipoPedido: tipoDoPedido(ped), // DELIVERY/RETIRADA/ENCOMENDA na via de produção
       pedidoNumero: ped.numero ?? null, // "PEDIDO #10" na via de produção — o número do painel
       repetido: repetido ? { deNumero: repetido.deNumero, deEm: repetido.deEm } : null,
-      // R6 — totem sai na série do BALCÃO e reaproveita a senha já impressa no cupom
-      // do cliente. Regra em `serie-da-senha.ts` (com teste).
-      ...serieDaSenha(ped.canal, ped.displayId),
+      // R6 — o totem sai na série dele (T) e reaproveita a senha já impressa no cupom do cliente; os outros canais saem na
+      // série D com o NÚMERO DO PEDIDO como senha (pedido do dono, 24/12/2026). Regra em `serie-da-senha.ts` (com teste).
+      ...serieDaSenha(ped.canal, ped.displayId, ped.numero),
       itens: itens.map((it, i) => {
         return {
           // Código do produto > código de UMA variação (o produto é o pai dela) > nome igual (`ligarItemDoCanal`).
@@ -2179,6 +2243,19 @@ export class DeliveryService {
     }
     if (!row || row.comandaId !== venda.comandaId)
       throw new ConflictException('O pedido mudou enquanto era aceito. A tela vai atualizar.');
+    if (naLojaDesde)
+      await this.auditoria?.registrar({
+        tenantId,
+        unidadeId: row.unidadeId ?? null,
+        atorId,
+        atorPerfil: opcoes.perfil ?? null,
+        tipo: 'delivery',
+        acao: 'aceite_com_pedido_na_loja',
+        entidadeTipo: 'pedido_externo',
+        entidadeId: id,
+        detalhe: { pedido: row.numero ?? null, canal: row.canal ?? null, naLojaDesde: naLojaDesde.toISOString() },
+        origem: 'web',
+      });
     // UM AVISO SÓ NO ACEITE (regra do dono, 05/12/2026): na API oficial o código de entrega vai DENTRO do aviso de pedido
     // aceito (`textoNotificacao`) — antes eram duas mensagens, com 1 s entre elas. O pedido que o ATENDENTE registrou e a loja
     // aceitou na hora já foi avisado pelo resumo dele (com o código): aqui só fica a notificação do cardápio online.

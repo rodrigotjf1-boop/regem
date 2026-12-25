@@ -14,6 +14,8 @@ export const ESPERA_CHAT_INDISPONIVEL_S = 120;
 export const ERRO_CHAT_INDISPONIVEL = 'o chat da 99 não abriu agora: o Regem tenta de novo sozinho por até 30 min';
 /** Passaram os 30 min e o chat não voltou. */
 export const ERRO_CHAT_FORA_30_MIN = 'o chat da 99 não abriu por 30 min: fale com o cliente pelo app da 99';
+/** Meia hora na fila e nada: a mensagem não sai mais (um "saiu para entrega" de meia hora atrás só confunde). */
+export const ERRO_PASSOU_DA_HORA = 'passou da hora: não saiu em 30 min';
 /** A fala da equipe que esperava e a loja já falou com o cliente pelo app: não sai repetida nem fora de hora. */
 export const ERRO_A_LOJA_JA_FALOU = 'a loja falou com o cliente pelo app antes de o chat voltar: esta mensagem não saiu';
 

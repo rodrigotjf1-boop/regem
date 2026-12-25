@@ -3,7 +3,7 @@
 import { useId, useState } from 'react';
 import Link from 'next/link';
 import type { SituacaoDaPonte } from '@/lib/atendimento';
-import { COMO_RESPONDER_PELA_99, COMO_RETOMAR_A_PONTE } from '@/lib/ponte-do-chat';
+import { COMO_FECHAR_A_JANELA_DA_99, COMO_RESPONDER_PELA_99, COMO_RETOMAR_A_PONTE } from '@/lib/ponte-do-chat';
 
 // A FAIXA DA PONTE DO CHAT no topo da tela Atendimento (ponte do chat do iFood e da 99, parte A2 — protótipo
 // `mockups/regem-central-atendimento.html` v3). Desligada (ou sem leitura, como no servidor da loja): nada.
@@ -18,6 +18,7 @@ type DoCanal = { responde: { nome: string; maquina: string | null } | null; rese
 const NOME: Record<Canal, string> = { ifood: 'iFood', '99food': '99' };
 const NO: Record<Canal, string> = { ifood: 'no iFood', '99food': 'na 99' };
 const DO: Record<Canal, string> = { ifood: 'do iFood', '99food': 'da 99' };
+const TELA: Record<Canal, string> = { ifood: 'Gestor de Pedidos do iFood', '99food': 'portal da 99' };
 
 /** O canal sem PC respondendo, mas que alguma ponte LÊ: as mensagens entram no Atendimento — não é "sem sinal". */
 export const soLendo = (c: DoCanal) => !c.responde && !!c.lendo?.length;
@@ -37,11 +38,13 @@ export function porOndeLe(canais: [Canal, DoCanal][]): string {
     .join(' · ');
 }
 
-/** "agora" / "há 3 min" / "há 2 h" — `agora` só existe depois de montar (V35). */
+/** "agora" / "há 3 min" / "há 2 h" / "há 3 dias" — `agora` só existe depois de montar (V35). */
 export function haQuanto(iso: string | null, agora: number | null): string | null {
   if (!iso || agora === null) return null;
   const min = Math.max(0, Math.floor((agora - new Date(iso).getTime()) / 60_000));
-  return min < 1 ? 'agora' : min < 60 ? `há ${min} min` : `há ${Math.floor(min / 60)} h`;
+  if (min < 1) return 'agora';
+  if (min < 60) return `há ${min} min`;
+  return min < 48 * 60 ? `há ${Math.floor(min / 60)} h` : `há ${Math.floor(min / 1440)} dias`;
 }
 
 /** "iFood e 99 pela ponte do PC do delivery · reserva do iFood: Servidor da loja" (os canais que têm PC respondendo). */
@@ -62,6 +65,39 @@ export function porOndePassa(canais: [Canal, DoCanal][]): string {
 // linha, e por onde o chat passa fica a um clique (`aria-expanded`); sem sinal = o aviso à vista, numa linha só dele
 // logo abaixo (`basis-full order-last`) — o que pede ação nunca fica escondido.
 const LINHA_DE_BAIXO = 'order-last basis-full';
+
+/**
+ * O canal que parou de ENVIAR (ERR-1942): a ponte está ligada e logada, lê o cliente, e nada do que o Regem escreve sai. Uma
+ * linha por canal. O canal sem PC respondendo fica de fora: a causa é essa, e a linha dele já diz o que fazer.
+ */
+function CanaisMudos({ mudos, agora }: { mudos: { canal: Canal; desde: string; caixa: string | null }[]; agora: number | null }) {
+  return (
+    <>
+      {mudos.map((m) => {
+        const ha = haQuanto(m.desde, agora);
+        return (
+          <p
+            key={m.canal}
+            role="alert"
+            data-ponte={`mudo-${m.canal}`}
+            className={`${LINHA_DE_BAIXO} break-words rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm`}
+          >
+            <strong>
+              ⚠️ O chat {DO[m.canal]} não está enviando{ha && ha !== 'agora' ? ` ${ha}` : ''}.
+            </strong>{' '}
+            O que o Regem escreve não chega ao cliente: responda pelo {TELA[m.canal]}. As conversas sem resposta entram nesta fila.
+            {m.caixa !== null && (
+              <>
+                {' '}
+                Há uma janela da 99 aberta na frente do chat{m.caixa ? ` ("${m.caixa}")` : ''}. Para voltar, {COMO_FECHAR_A_JANELA_DA_99}.
+              </>
+            )}
+          </p>
+        );
+      })}
+    </>
+  );
+}
 
 export function FaixaDaPonte({ ponte, agora }: { ponte: SituacaoDaPonte | null; agora: number | null }) {
   const [aberto, setAberto] = useState(false);
@@ -84,9 +120,11 @@ export function FaixaDaPonte({ ponte, agora }: { ponte: SituacaoDaPonte | null; 
   const pausadas = ponte.pausadas ?? [];
   // a 99 fora do ar (ERR-556): as conversas com mensagem esperando o chat voltar
   const semAbrir = ponte.chat99SemAbrir ?? 0;
+  const mudos = (ponte.mudos ?? []).filter((m) => m.canal in NOME && !semPc.includes(m.canal));
 
   if (semPc.length)
     return (
+      <>
       <div
         className={`${LINHA_DE_BAIXO} flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm`}
         role="alert"
@@ -118,6 +156,8 @@ export function FaixaDaPonte({ ponte, agora }: { ponte: SituacaoDaPonte | null; 
           {passa && <span className="text-secondary-foreground"> · {passa}</span>}
         </span>
       </div>
+      <CanaisMudos mudos={mudos} agora={agora} />
+      </>
     );
 
   const detalhe = [passa, pausadas.length ? `pausada: ${pausadas.join(' e ')}` : '', ultima ? `última mensagem do cliente ${ultima}` : '']
@@ -152,6 +192,7 @@ export function FaixaDaPonte({ ponte, agora }: { ponte: SituacaoDaPonte | null; 
           tenta de novo sozinho por até 30 min; se for urgente, fale com o cliente pelo app da 99.
         </p>
       )}
+      <CanaisMudos mudos={mudos} agora={agora} />
     </>
   );
 }

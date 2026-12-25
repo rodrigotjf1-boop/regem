@@ -198,6 +198,8 @@ export const OBRIGATORIOS_NA_TELA: ReadonlyArray<{ texto: string; aQualquerHora:
   { texto: 'O Mister ficou sem a IA', aQualquerHora: false },
   { texto: 'Chegou o último dia seguro de uma licença, taxa ou segurança contra incêndio', aQualquerHora: false },
 ];
+/** Notas de compra (N3, NS-7): entra na lista só com as notas pela SEFAZ ligadas (`NOTAS_SEFAZ`). */
+export const OBRIGATORIO_DAS_NOTAS: { texto: string; aQualquerHora: boolean } = { texto: 'Chegou o último dia seguro para responder a uma nota de compra', aQualquerHora: false };
 
 /** "Neste mês: 6 avisos, 5 já resolvidos." — pura, com o zero dito. */
 export function contaDoMes(total: number, resolvidos: number): string {
