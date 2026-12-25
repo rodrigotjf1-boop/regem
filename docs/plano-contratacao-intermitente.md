@@ -39,6 +39,9 @@
 > construída antes da frente 4 e da fase 9, que esperam respostas de fora. O que entrou e as diferenças do protótipo estão no
 > changelog de 20/12/2026 em `docs/decisoes-design.md` §6. Ficam com a contabilidade: a confirmação dos 30%, quando o km é
 > pago, o que fazer com a diária e as taxas do intermitente e o laudo de periculosidade \[confirmar\].
+> **Decisão do dono de 25/12/2026:** o app do entregador sai **sem as opções trabalhistas** até o recurso ser liberado para uso: a
+> tela do MEI fica no código e fora do app gerado (`app-entregador/README.md`). O km de cada saída (CI-11) só é medido nas lojas
+> com a Contratação ligada, e só das saídas que começaram depois de ligar.
 > **Proposta de 19/12/2026, NÃO APROVADA:** a assinatura pelo próprio Regem, sem a ZapSign e sem custo por documento
 > (seção 8). No mesmo dia, o dono manteve a ZapSign (CI-23): "vamos manter o zap singner e continuar o plano". A aba saiu
 > do protótipo, que voltou à versão 1; ela continua no histórico do #1791.
