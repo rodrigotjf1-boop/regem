@@ -300,7 +300,8 @@ export const botaoDeDescartarMesmo = (mandadoId: string): Botao[] => [botao('cde
 
 // ───────────────────────────── o cartão ─────────────────────────────
 
-const minuscula = (t: string): string => (/^\p{Lu}\p{Ll}/u.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
+/** "Página 2" → "página 2", "É quando…" → "é quando…". A sigla ("IGP-M", "SUS") fica como é. */
+const minuscula = (t: string): string => (/^\p{Lu}(?:\p{Ll}|\s)/u.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
 const juntar = (l: readonly string[]): string => (l.length > 1 ? `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}` : (l[0] ?? ''));
 const corta = (t: string, max: number): string => (t.length <= max ? t : `${t.slice(0, max - 1).trimEnd()}…`);
 /** "auto de infração", "conta de luz": o papel no meio da frase. O que não tem nome próprio é "papel". */
@@ -392,7 +393,7 @@ function linhasDasPerguntas(p: PapelNaConversa, datas: readonly DataDoPapel[]): 
 function linhasDeConferir(conferir: readonly ParaConferir[], quantas: number): string {
   if (!conferir.length || !quantas) return conferir.length ? `Há ${conferir.length === 1 ? 'uma coisa' : `${conferir.length} coisas`} para conferir em Vencimentos.` : '';
   const mais = conferir.length - quantas;
-  return ['Para conferir:', ...conferir.slice(0, quantas).map((c) => `• ${c.titulo}. ${c.texto}`), ...(mais > 0 ? [`E mais ${mais} em Vencimentos.`] : [])].join('\n');
+  return ['Para conferir:', ...conferir.slice(0, quantas).map((c) => `• ${c.titulo}${/[?!.]$/.test(c.titulo) ? '' : '.'} ${c.texto}`), ...(mais > 0 ? [`E mais ${mais} em Vencimentos.`] : [])].join('\n');
 }
 
 const A_PERGUNTA = 'Confira com o papel na mão. Guardo assim? A pergunta vale por 72 horas.';
@@ -850,5 +851,5 @@ export function comACorrecao(
     novas[parte.chave] = parte.tipo === 'sim' ? semAcento(dita.valor) : dita.valor;
   }
   const lido = lerCampoDaPessoa(p.tipo!, c.campo, novas, o.hoje);
-  return 'erro' in lido ? { erro: lido.erro } : { p: { ...p, ficha: comOCampo(p.ficha, lido) } };
+  return 'erro' in lido ? { erro: `${lido.erro} As partes: ${partes.map(comoVai).join('; ')}.` } : { p: { ...p, ficha: comOCampo(p.ficha, lido) } };
 }

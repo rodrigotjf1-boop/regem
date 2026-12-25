@@ -14,6 +14,7 @@ import { CloudOnlyGuard } from '../../../common/cloud-only.guard';
 import { apagarEsquemaDeTeste, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../../common/corrida-de-catalogo';
 import { hojeISO, somarDias } from '../../../common/data';
 import { respostasDoRoteiro } from '../../../common/respostas-do-roteiro.teste-spec';
+import { semSorteio } from '../../../common/sem-sorteio.teste-spec';
 import { DRIZZLE } from '../../../db/drizzle.module';
 import * as schema from '../../../db/schema';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
@@ -1328,7 +1329,7 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       });
       const [doContrato] = r.papeis;
       expect(doContrato.leu.find((l: any) => l.rotulo === 'Prazo')).toEqual({ rotulo: 'Prazo', texto: 'De 01/07/2023 a 30/06/2029', onde: `Página 1 de "${NOME}"` });
-      expect(doContrato.leu.find((l: any) => l.rotulo === 'Aluguel no contrato')).toMatchObject({ onde: 'Página 3' });
+      expect(doContrato.leu.find((l: any) => l.rotulo === 'Aluguel no contrato')).toMatchObject({ onde: 'Cláusula 4, página 3' });
       expect(doContrato.datas.map((x: any) => x.dia)).toEqual(['30/06/2028', '30/12/2028', '30/06/2029']);
       // Pelo que está escrito só no aditivo, quem responde é o contrato.
       expect((await de.consulta.fichas(dono, lojaA, { busca: '72 meses' })).papeis.map((p: any) => p.papelId)).toEqual([contrato.id]);
@@ -1892,7 +1893,7 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       const doGerente = (await de.consulta.consumo(gerente, lojaA, {})).series;
       expect(doGerente[0].frase).toBe('Dezembro de 2026 gastou 19% a mais por dia que dezembro de 2025.');
       expect(doGerente[0].meses.map((m) => m.valor)).toEqual([null, null]);
-      expect(JSON.stringify(doGerente)).not.toMatch(/5284|5\.284|4100/);
+      expect(semSorteio(doGerente)).not.toMatch(/5284|5\.284|4100/);
     });
 
     const SEGUNDA_CONTA: PapelDeTeste = {
@@ -1981,7 +1982,7 @@ descrever('o leitor de documentos e o afastamento (Postgres real)', () => {
       const pragas = await guardar(PRAGAS, { quem: gerente });
       const doDono = await de.consulta.fichas(dono, lojaA, { busca: 'aluguel' });
       expect(doDono).toMatchObject({ quantos: 1, papeis: [{ papel: 'Contrato do aluguel', loja: 'Loja Centro' }] });
-      expect(doDono.papeis[0].leu.find((l: any) => l.texto.includes('8.500,00'))).toMatchObject({ onde: 'Página 3' });
+      expect(doDono.papeis[0].leu.find((l: any) => l.texto.includes('8.500,00'))).toMatchObject({ onde: 'Cláusula 4, página 3' });
       expect(doDono.papeis[0].conferir.some((c: any) => c.paraOAdvogado)).toBe(true);
       expect(JSON.stringify(doDono)).not.toMatch(/selo|sha256/);
 

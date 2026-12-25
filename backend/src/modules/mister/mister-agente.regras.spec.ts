@@ -343,7 +343,13 @@ describe('Mister — o que o modelo recebe', () => {
       'conferir_cobranca',
       'golpe_na_cobranca',
       'conta_do_fornecedor_mudou',
+      // Leitor de documentos, fase LD3 (fora da conversa até `LEITOR_DE_PAPEIS=1`).
+      'ficha_do_papel',
+      'mexer_no_papel',
     ]);
+    // LD3: o que está escrito no papel é consulta e roda junto; mandar o texto, corrigir, ler e mostrar os botões, não.
+    expect([ehConsulta('ficha_do_papel'), podeRodarJunto('ficha_do_papel')]).toEqual([true, true]);
+    expect([ehConsulta('mexer_no_papel'), podeRodarJunto('mexer_no_papel')]).toEqual([false, false]);
     // C3: as três guardam ou perguntam — não leem dado para responder — e vão uma de cada vez.
     for (const n of ['conferir_cobranca', 'golpe_na_cobranca', 'conta_do_fornecedor_mudou']) expect([n, ehConsulta(n), podeRodarJunto(n)]).toEqual([n, false, false]);
     expect(ehConsulta('gasto_do_whatsapp')).toBe(true);
