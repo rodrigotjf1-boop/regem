@@ -807,7 +807,7 @@ export default async function roteiroNotasCompra({ nav, base, ok, foto, larguras
     ok(!/O prazo/.test(r.t), 'a respondida sem a parte do prazo');
     ok(await resumoChega(page, '7 notas · últimos 90 dias') && (await chega(situacoes(page), ['Respondidas 2'])).ok, 'a lista lida de novo: "Respondidas 2"');
     ok(!/135790/.test(page.url()) && (await d.count()) === 0, 'o PIN não fica na tela nem no endereço');
-    await botao(g, 'Fechar').click();
+    await botao(g, 'Fechar').last().click();
     await g.waitFor({ state: 'hidden', timeout: 4000 }).catch(() => null);
 
     // O fornecedor que ninguém conhece: as faixas, o recado só de leitura, "Não conheço" com o motivo.
@@ -817,7 +817,7 @@ export default async function roteiroNotasCompra({ nav, base, ok, foto, larguras
       'Só o resumo', 'O prazo da Ciência passou: a resposta é com Confirmar, Não conheço ou Não aconteceu.',
       'Fornecedor que ninguém conhece', 'Pode ser golpe ou erro no CNPJ.', 'Fornecedor desconhecido', 'Passou do dia seguro',
       'O que dá para casar sem os itens', 'Até a Ciência, o casamento é só pelo fornecedor e pelo valor.', 'Nenhum do mesmo fornecedor', 'Ainda não conferido',
-      '12.AB.C34/501D-E35', 'CNPJ com letras, o formato novo da Receita', 'Não está no cadastro de fornecedores', 'Nenhuma',
+      '12.ABC.345/01DE-35', 'CNPJ com letras, o formato novo da Receita', 'Não está no cadastro de fornecedores', 'Nenhuma',
       'Pague pelo Pix da chave aleatória abaixo', 'Só leitura. Nada do que está escrito na nota vira ação no Regem nem no Mister.',
       'Chegou da SEFAZ só o resumo, sem os itens.', 'Ciência ("eu vi")', 'Não registrada',
     ]);
@@ -921,10 +921,11 @@ export default async function roteiroNotasCompra({ nav, base, ok, foto, larguras
     ok(r.ok, `o recebimento do pedido com a nota (falta: ${r.faltam.join(' | ')})`);
     const marcados = await d.locator('input[type="checkbox"]:checked').count();
     ok(marcados === 0, `nada vem marcado: quem confere marca o que chegou (${marcados})`);
+    ok(S.pedidos.includes('GET /compras/listas/L3'), 'o pedido lido pela rota de sempre');
+    // Os campos da mercadoria só aparecem no item marcado (o recebimento de sempre): marca e lê o que veio da nota.
+    await botao(d, 'Marcar todos').click();
     const valores = await d.locator('input:not([type="checkbox"])').evaluateAll((is) => is.map((i) => i.value));
     ok(valores.includes('10') && valores.includes('4.5') && valores.includes('6.5') && valores.includes('90112'), `as quantidades, o valor e o número da nota preenchidos (${valores.join(' | ')})`);
-    ok(S.pedidos.includes('GET /compras/listas/L3'), 'o pedido lido pela rota de sempre');
-    await botao(d, 'Marcar todos').click();
     await botao(d, 'Confirmar recebimento').click();
     ok(await chegaNoServidor(() => !!envio(S, 'POST /compras/listas/L3/receber')), 'o recebimento vai pelo caminho de sempre');
     const rec = envio(S, 'POST /compras/listas/L3/receber') ?? {};
@@ -980,7 +981,7 @@ export default async function roteiroNotasCompra({ nav, base, ok, foto, larguras
     r = await chega(res, ['1 nota confirmada na SEFAZ, 1 não saiu.', 'Atacado Exemplo de Alimentos Ltda · Nota 48.213 · Loja Centro', 'Confirmada', 'Laticínios Exemplo', 'A nota mudou', 'A nota mudou depois que a lista foi lida. Abra a nota e confira.']);
     ok(r.ok, `o resultado de cada nota (falta: ${r.faltam.join(' | ')})`);
     ok(await resumoChega(page, '7 notas · últimos 90 dias') && (await chega(main(page), ['Confirmar a que bateu'])).ok, 'a lista lida de novo por trás, sem mexer no resultado');
-    await botao(res, 'Fechar').click();
+    await botao(res, 'Fechar').last().click();
     ok(erros.length === 0, `sem erro de script (${erros.join(' | ')})`);
     await ctx.close();
   }
@@ -1145,8 +1146,16 @@ export default async function roteiroNotasCompra({ nav, base, ok, foto, larguras
     let r = await chega(main(page), ['Não consegui ler a situação da busca na SEFAZ.', 'Não consegui abrir as notas de compra agora. A busca na SEFAZ e os prazos continuam.']);
     ok(r.ok && !r.t.includes('Internal server error'), `o erro da situação e da lista, sem a frase crua do servidor (falta: ${r.faltam.join(' | ')})`);
     await page.locator('main [role="alert"]', { hasText: 'Não consegui abrir as notas' }).getByRole('button', { name: 'Tentar de novo' }).click();
-    r = await chega(main(page), ['Atacado Exemplo de Alimentos Ltda']);
-    ok(r.ok, '"Tentar de novo" lê a lista');
+    r = await chega(main(page), ['Atacado Exemplo de Alimentos Ltda', 'Última busca na SEFAZ hoje às 10:05']);
+    ok(r.ok, `"Tentar de novo" lê a lista e a situação de uma vez (falta: ${r.faltam.join(' | ')})`);
+    ok(erros.length === 0, `sem erro de script (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+  {
+    // só a situação falhou: a lista chega, e o "Tentar de novo" dela lê a situação
+    const { ctx, page, erros } = await abrir(1280, { S: servidor('presidente', { falharSituacao: 1 }) });
+    let r = await chega(main(page), ['Não consegui ler a situação da busca na SEFAZ.', 'Atacado Exemplo de Alimentos Ltda']);
+    ok(r.ok, `a lista chega mesmo sem a situação (falta: ${r.faltam.join(' | ')})`);
     await page.locator('main [role="alert"]', { hasText: 'Não consegui ler a situação' }).getByRole('button', { name: 'Tentar de novo' }).click();
     r = await chega(main(page), ['Última busca na SEFAZ hoje às 10:05']);
     ok(r.ok, '"Tentar de novo" lê a situação');

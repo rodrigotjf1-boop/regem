@@ -195,6 +195,10 @@ export function GavetaDaNota({
         const r = await apiNotasCompra.avisarPresidente(n.id);
         if (r.avisado) toast.success(r.frase, 6000);
         else toast.info(r.frase, 8000);
+      } else if (!n.versao) {
+        // Sem a versão do que está na tela não há o que o servidor conferir: relê, e a pessoa decide pelo que estiver escrito.
+        carregar();
+        toast.info('Vou reler a nota. Confira o que aparecer e toque de novo.', 6000);
       } else {
         const r = await apiNotasCompra.anotar(n.id, ato, n.versao);
         toast.success(r.frase, 6000);
