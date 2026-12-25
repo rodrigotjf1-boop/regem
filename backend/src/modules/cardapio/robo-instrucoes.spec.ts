@@ -172,6 +172,20 @@ describe('instruções do robô', () => {
     }
   });
 
+  // .f95 (25/12/2026, ERR-1977 e ERR-1978 — o dono: "ideal era informar que ganha 100% de desconto ou informar que ele tem uma lista de
+  // trios para selecionar um por nossa conta"): o prêmio da fidelidade como o plano dá, nunca virado em reais; o produto dele que falta
+  // no pedido; e o pedido que o prêmio cobriu inteiro, que não pergunta pagamento.
+  it('.f95: o prêmio da fidelidade como veio, a lista para escolher um, o premio_produto e o nadaAPagar', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-25.f95').toBe(true);
+    const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(t).toContain('se conta como veio em recompensa ou premio ("1 trio à sua escolha, por nossa conta"), nunca virado em um valor em reais');
+    expect(t).toContain('com escolhaEntre, ele escolhe UM deles: cite dois ou três');
+    expect(t).toContain('proximo.campo = premio_produto: falta pôr no pedido o produto do prêmio');
+    expect(t).toContain('Com nadaAPagar no pedido, o prêmio cobriu tudo: não pergunte pagamento nem troco');
+    // A ferramenta das promoções (fluxo 2.6 em diante) diz a mesma coisa a quem só pergunta.
+    expect(instrucoesDoRobo({ loja: 'Mister Burguer', ferramentas26: true }, '2').texto).toContain('(a meta de pontos, o que o prêmio dá e entre quais produtos se escolhe)');
+  });
+
   // .f91 (11/12/2026, pedido do dono — o cardápio em PNG para quem tem pouca internet; PC-4: "quando cliente pede e diz que não
   // abre"): a seção CARDÁPIO EM IMAGEM nos dois fluxos do WhatsApp, logo depois de ONDE FICA A LOJA; no fluxo 2 o pedido pela
   // conversa depois das imagens, no fluxo 1 a equipe. O Direct não tem (lá o sistema não manda as folhas).
@@ -1413,6 +1427,8 @@ describe('instruções do robô — fluxo 2 (o pedido na conversa)', () => {
       'uma_por_vez',
       // O CPF na nota (.f53, C14/E4 P1c): as duas ações do mexer_no_pedido.
       'cpf_na_nota', 'pedido_cpf',
+      // O campo do `proximo` que pergunta qual produto do prêmio entra no pedido (.f95, ERR-1977).
+      'premio_produto',
     ];
     for (const nome of citadas) if (!motivos.includes(nome)) expect(doFluxo2).toContain(nome);
     for (const nome of doFluxo2) expect(citadas.has(nome)).toBe(true);

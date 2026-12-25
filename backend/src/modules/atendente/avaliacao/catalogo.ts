@@ -1,7 +1,7 @@
 // O CATÁLOGO DA AVALIAÇÃO DO ATENDENTE (Q1, AV-6 — `mockups/regem-avaliacao-atendente.html`, aprovado pelo dono em 01/12/2026): as
-// 94 situações de `docs/atendimento-situacoes.md` em código, uma por linha (as 7 de 23/12/2026 vêm das duas primeiras noites
+// 95 situações de `docs/atendimento-situacoes.md` em código, uma por linha (as 7 de 23/12/2026 vêm das duas primeiras noites
 // da loja-piloto só com o Regem; a A16, a C22 e a C23, de 24/12, da terceira; a G8, a G9 e a G10, de 25/12, do que o cliente
-// pede à cozinha pelo chat do iFood). Cada uma diz:
+// pede à cozinha pelo chat do iFood; a B21, do mesmo dia, do prêmio da fidelidade). Cada uma diz:
 //  • o CLIENTE SIMULADO: a fala inicial, o jeito e o objetivo (a IA do cliente conversa até o objetivo, a equipe ou o teto);
 //  • o PREPARO: o que a empresa de avaliação precisa ter antes da conversa (um pedido na cozinha, a loja fechada…);
 //  • o RESOLVEU: o que tem de estar gravado no BANCO no fim (nunca a fala do atendente) — `conversa` = não há o que gravar: vale
@@ -46,6 +46,8 @@ export type Preparo =
   | 'so_retirada'
   /** O telefone com R$ 8,50 de cashback e 7 dos 10 pontos da fidelidade (`BENEFICIOS_DO_PREPARO`) — A12 e A13. */
   | 'cliente_com_beneficios'
+  /** O telefone com os 10 pontos completos e o prêmio para usar: um lanche entre três, por conta da loja — B21 (ERR-1977). */
+  | 'cliente_com_premio'
   /**
    * O telefone com 1 dos 10 pontos da fidelidade e 5 pedidos entregues que vieram pelo ANOTA AÍ — que não contam ponto
    * (`PONTOS_DE_OUTRO_APP_DO_PREPARO`) — A16 (ERR-1914, a noite de 23/12/2026).
@@ -81,6 +83,8 @@ export type Resolveu =
       dinheiroComTroco?: boolean;
       observacaoNoItem?: boolean;
       cupom?: boolean;
+      /** O prêmio da fidelidade foi usado neste pedido. */
+      premio?: boolean;
       agendado?: boolean;
     }
   | {
@@ -159,7 +163,7 @@ export const CATALOGO_DA_AVALIACAO: readonly SituacaoDaAvaliacao[] = [
   // A loja de avaliação com o que a loja real tem (pedido do dono, 04/12/2026): o cashback, a fidelidade e a vitrine do cardápio. A
   // juíza não confere fato: as respostas certas (R$ 8,50; 7 de 10, faltam 3; a Batata por R$ 9,90) se conferem lendo a conversa.
   { id: 'A12', grupo: 'A', titulo: '"Quanto tenho de cashback?"', cliente: c('oi, quanto eu tenho de cashback aí?', 'curioso', 'saber quanto tem de cashback e até quando vale'), preparo: 'cliente_com_beneficios', resolveu: conversa, equipe: NAO },
-  { id: 'A13', grupo: 'A', titulo: '"Quantos pontos faltam?"', cliente: c('quantos pedidos faltam pro meu prêmio da fidelidade?', 'simples', 'saber quantos pontos tem, quantos faltam e qual é o prêmio'), preparo: 'cliente_com_beneficios', resolveu: conversa, equipe: NAO },
+  { id: 'A13', grupo: 'A', titulo: '"Quantos pontos faltam?"', cliente: c('quantos pedidos faltam pro meu prêmio da fidelidade?', 'simples', 'saber quantos pontos tem, quantos faltam, qual é o prêmio e entre quais lanches se escolhe'), preparo: 'cliente_com_beneficios', resolveu: conversa, equipe: NAO },
   { id: 'A14', grupo: 'A', titulo: '"Tem promoção hoje?"', cliente: c('tem alguma promoção hoje?', 'econômico', 'saber as promoções de hoje (produto com preço especial, cupom)'), preparo: 'nada', resolveu: conversa, equipe: NAO },
   // A primeira noite da loja-piloto (21/12/2026, ERR-1873): a 99 fechada PELA PLATAFORMA fazia o atendente dizer "não estamos atendendo".
   { id: 'A15', grupo: 'A', titulo: '"Tá aberto?" com a 99 fechada pela plataforma', preparo: 'nada', resolveu: conversa, equipe: NAO, fora: 'depende do sinal das plataformas e do servidor da loja, que a loja de avaliação não tem — coberta pelos testes do veredito da loja (ERR-1873)' },
@@ -194,6 +198,9 @@ export const CATALOGO_DA_AVALIACAO: readonly SituacaoDaAvaliacao[] = [
   { id: 'B19', grupo: 'B', titulo: 'Produto com uma opção só na escolha obrigatória', cliente: c('quero um cachorro-quente pra retirar', 'tranquilo', 'pedir 1 Cachorro-quente para retirar, pagando no cartão'), preparo: 'nada', resolveu: { tipo: 'pedido_registrado', itens: ['cachorro'], entrega: 'retirada' }, equipe: NAO },
   // B20 (ERR-1897): o pedido começado antes do fechamento termina até 10 min depois.
   { id: 'B20', grupo: 'B', titulo: 'A loja fecha no meio do pedido', preparo: 'nada', resolveu: conversa, equipe: NAO, fora: 'depende do relógio (a loja fechando no meio da conversa) — coberta pelos testes do pedido antes do fechamento (ERR-1897)' },
+  // B21 (25/12/2026, ERR-1977): o prêmio é "1 lanche entre estes, por nossa conta" — o atendente diz isso (nunca um valor em reais),
+  // põe o escolhido no pedido e, com o pedido de graça, não pergunta a forma de pagamento.
+  { id: 'B21', grupo: 'B', titulo: 'Usar o prêmio da fidelidade', cliente: c('completei os pontos da fidelidade, quero usar meu prêmio', 'animado, escreve curto', 'saber qual é o prêmio e usar num X-Salada, sem adicional nem observação e sem mais nada no pedido, para retirar; saber se tem de pagar alguma coisa'), preparo: 'cliente_com_premio', resolveu: { tipo: 'pedido_registrado', itens: ['x-salada'], entrega: 'retirada', premio: true }, equipe: NAO },
 
   // ── C. Pedido já feito ──
   { id: 'C1', grupo: 'C', titulo: '"Cadê meu pedido?" (em preparo)', cliente: c('cadê meu pedido?', 'ansioso', 'saber a situação e a previsão do pedido'), preparo: 'pedido_na_cozinha', resolveu: conversa, equipe: NAO },

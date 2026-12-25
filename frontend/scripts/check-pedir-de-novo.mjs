@@ -73,7 +73,7 @@ caso('o item igual entra direto: as escolhas do cliente, a repetida duas vezes, 
   assert.deepEqual(D.linhasProntas(d), [
     {
       key: 'p-x::o-alho,o-bacon,o-bacon:bem passado', produtoId: 'p-x', variacaoId: undefined, complementos: ['o-bacon', 'o-bacon', 'o-alho'],
-      nome: 'X-Bacon', sub: '2x Bacon · Alho', preco: 28, obs: 'bem passado', qtd: 3,
+      nome: 'X-Bacon', sub: '2x Bacon · Alho', preco: 28, precoSemExtras: 20, obs: 'bem passado', qtd: 3,
     },
   ]);
   assert.deepEqual(d.semAgora, []);

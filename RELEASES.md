@@ -30,6 +30,14 @@
   dia e quantos dias; sem o papel e sem o motivo) e o ajuste do ponto sem a foto do atestado, com a pessoa conferida na empresa e na
   loja. **O `.zip` acrescenta, no servidor da loja:** o mesmo ajuste do ponto. O afastamento se anota na nuvem (a tela de lá diz isso), e
   o abono dele desce pelo sync de sempre. Sem APK.
+- **O prêmio da fidelidade dito e cobrado como o plano dá (25/12; sem migration; ERR-1977 a ERR-1979) — depois do `.exe` 1.30.23; vale
+  na nuvem com o deploy do merge.** O plano de 100% em produtos passa a ser "1 trio à sua escolha, por nossa conta" no cardápio e no
+  atendente, com a lista para escolher, e a conta tira UM: o mais caro dos marcados, com os adicionais pagos cobrados (antes zerava
+  todos). O fechamento diz o ponto que o pedido soma, 1 por pedido, e o pedido que o prêmio cobriu inteiro entra sem pedir Pix. O
+  cardápio, o atendente e a pontuação são sempre da nuvem. Só `backend/` e `frontend/`. **O `.zip` acrescenta**, em Delivery ›
+  Configurações › Plano de fidelidade do servidor da loja, o prêmio em palavras e a recusa do plano sem valor, acima de 100% ou sem
+  produto. Sem `.exe`, sem APK. Junto, duas correções do atendente, só da nuvem: o link certo para quem pergunta pelo pedido (ERR-1984) e
+  a hora da entrega no agendado do iFood (ERR-1985).
 
 - **O dia especial na loja com um horário para o delivery e outro para a retirada (25/12; sem migration; ERR-1980 e ERR-1981) —
   depois do `.exe` 1.30.23; vale na nuvem com o deploy do merge.** Delivery › Configurações › Horários mostra o normal dos dois, avisa o

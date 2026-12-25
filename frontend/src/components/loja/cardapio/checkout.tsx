@@ -11,6 +11,9 @@ import { OPCOES_TEMPLATE } from './tipos-template';
 import { brl, Caixa, Foto, Ic, irAoCampo, Qtd, type NomeIcone } from './partes';
 import { PedidoIgualDialogo } from './pedido-igual-dialogo';
 import { AgendadoJanelas } from './agendado-janelas';
+import { premioNestePedido } from '@/lib/premio-do-plano';
+import { PremioNaSacola, PremioNoPagamento } from './premio-no-fechamento';
+import { PontoNoFechamento } from './ponto-no-fechamento';
 import { esperaDoMinimo, guardadoNoCampo, rotuloDoCupom, textoDaEspera } from './cupom-na-tela';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -231,6 +234,7 @@ function EtapaSacola({ c }: { c: Cardapio }) {
         </button>
         {op.freteNaSacola && !c.mesaDireta && <BarraFrete c={c} />}
       </div>
+      <PremioNaSacola c={c} />
       <PecaTambem c={c} />
       {op.cupomNaSacola && !c.mesaDireta && !c.isIndustria && (
         <div className="c-sec">
@@ -315,13 +319,18 @@ function PecaTambem({ c }: { c: Cardapio }) {
 function CupomBox({ c }: { c: Cardapio }) {
   const sugerido = OPCOES_TEMPLATE[c.template].botaoDizOQueFalta; // Regem Fluxo: cupom em cartão, campo recolhido
   const [aberto, setAberto] = useState(false);
-  const sugestoes: any[] = c.cuponsSugeridos ?? [];
+  // A loja que não soma cupom com prêmio: com o prêmio no pedido, nenhum cupom é oferecido, e o que ele já pôs espera.
+  const sugestoes: any[] = c.cupomNaoSoma ? [] : (c.cuponsSugeridos ?? []);
   const aplicado = !!c.cupomOk?.valido;
   // O cupom guardado que ainda não vale (PROMO-R1-41): o do banner com a sacola abaixo do mínimo espera — a frase diz quanto
   // falta (não é erro) e ele entra sozinho quando a sacola chegar lá; "Tirar o cupom" desiste dele.
   const guardado = !aplicado && guardadoNoCampo(c.cupomGuardado, c.chk.cupom);
   const espera = guardado ? esperaDoMinimo(c.cupomOk, c.total) : null;
-  const msg = c.cupomOk && (
+  const msg = c.cupomParado ? (
+    <p className="c-msg" role="status">
+      O cupom {c.chk.cupom} não soma com o prêmio, e este pedido usa o prêmio. Para usar o cupom, desmarque o prêmio em “Seus benefícios”.
+    </p>
+  ) : c.cupomOk && (
     <p className={aplicado ? 'c-msg ok' : espera ? 'c-msg' : 'c-msg err'} role="status">
       {aplicado
         ? c.cupomOk.freteGratis
@@ -455,7 +464,7 @@ function Resumo({ c, completo }: { c: Cardapio; completo: boolean }) {
       )}
       {c.premioDesc > 0 && (
         <div className="gr">
-          <span>Prêmio{c.premioNome ? ` · ${c.premioNome}` : ''}</span>
+          <span>Prêmio · {c.premioItem?.nome ?? premioNestePedido(c.premio.recompensa)}</span>
           <span>− {brl(c.premioDesc)}</span>
         </div>
       )}
@@ -489,7 +498,7 @@ function Resumo({ c, completo }: { c: Cardapio; completo: boolean }) {
 // prazo de cancelamento para o AVISO antes de confirmar. Mesma conta do checkout antigo.
 function sinalDe(c: Cardapio): { pct: number; valor: number; deadline: Date | null } | null {
   const enc = c.enc;
-  if (!c.encAtiva || !enc?.sinal || !c.agendar) return null;
+  if (!c.encAtiva || !enc?.sinal || !c.agendar || c.nadaAPagar) return null;
   const qtd = c.cart.reduce((s: number, i: any) => s + (Number(i.qtd) || 1), 0);
   const match = (enc.sinal.regras || [])
     .filter((r: any) => qtd >= (Number(r.minItens) || 0) && qtd <= (r.maxItens == null ? Infinity : Number(r.maxItens)))
@@ -1082,6 +1091,29 @@ function FormasPagamento({ c }: { c: Cardapio }) {
   const set = (patch: any) => c.setChk((s: any) => ({ ...s, ...patch }));
   // G5 (mig 455): no pedido agendado com Pix online, só o Pix aparece (`pagamentosDoPedido`).
   const formas: string[] = c.pagamentosDoPedido ?? c.loja?.pagamentos ?? [];
+  // CPF na nota — só onde a loja emite cupom fiscal. Opcional: quem marca passa a ter de preencher.
+  const cpfNaNota = c.loja?.emiteNota && (
+    <>
+      <Caixa marcada={!!c.chk.cupomFiscal} onMudar={(v) => set({ cupomFiscal: v, cpf: v ? c.chk.cpf : '' })}>
+        CPF na nota
+      </Caixa>
+      {c.chk.cupomFiscal && (
+        <div className="c-f">
+          <label htmlFor="lp-cpf">CPF ou CNPJ</label>
+          <input id="lp-cpf" data-campo="cpf" className="c-in" value={c.chk.cpf ?? ''} onChange={(e) => set({ cpf: e.target.value })} inputMode="numeric" placeholder="Só números" />
+        </div>
+      )}
+    </>
+  );
+  // O prêmio cobriu o pedido (ERR-1978): não há forma de pagamento a escolher.
+  if (c.nadaAPagar)
+    return (
+      <div className="c-sec">
+        <h3 className="c-h">Nada a pagar</h3>
+        <p className="c-sub">Os seus benefícios cobrem este pedido.</p>
+        {cpfNaNota}
+      </div>
+    );
   if (!formas.length) return null;
   const onde = ondePaga(c);
   const agora = formas.filter((pg) => formaInfo(pg, onde).agora);
@@ -1132,20 +1164,7 @@ function FormasPagamento({ c }: { c: Cardapio }) {
           <input id="lp-troco" className="c-in" value={c.chk.troco ?? ''} onChange={(e) => set({ troco: e.target.value })} inputMode="decimal" placeholder="Ex.: 100" />
         </div>
       )}
-      {/* CPF na nota — só onde a loja emite cupom fiscal. Opcional: quem marca passa a ter de preencher. */}
-      {c.loja?.emiteNota && (
-        <>
-          <Caixa marcada={!!c.chk.cupomFiscal} onMudar={(v) => set({ cupomFiscal: v, cpf: v ? c.chk.cpf : '' })}>
-            CPF na nota
-          </Caixa>
-          {c.chk.cupomFiscal && (
-            <div className="c-f">
-              <label htmlFor="lp-cpf">CPF ou CNPJ</label>
-              <input id="lp-cpf" data-campo="cpf" className="c-in" value={c.chk.cpf ?? ''} onChange={(e) => set({ cpf: e.target.value })} inputMode="numeric" placeholder="Só números" />
-            </div>
-          )}
-        </>
-      )}
+      {cpfNaNota}
     </div>
   );
 }
@@ -1153,85 +1172,17 @@ function FormasPagamento({ c }: { c: Cardapio }) {
 /** "Seus benefícios": cupom, prêmio de fidelidade, cashback e o progresso do plano. */
 function Beneficios({ c, semCupom }: { c: Cardapio; semCupom?: boolean }) {
   if (c.mesaDireta || c.isIndustria) return null;
-  const premios: any[] = c.premios ?? [];
-  const plano = (c.fidStatus?.planos ?? []).find((p: any) => p.ativo !== false) ?? (c.promosLoja?.planos ?? [])[0] ?? null;
-  const temFid = !!c.loja?.fidelidadeAtiva && c.pontosPrevistos != null;
   const pctCashback = (c.cashbackInfo?.planos ?? []).map((p: any) => Number(p.percentual) || 0).find((v: number) => v > 0);
   const partes: JSX.Element[] = [];
   if (!semCupom) partes.push(<CupomBox key="cupom" c={c} />);
-  if (premios.length === 1)
-    partes.push(
-      <Caixa key="premio" marcada={!!c.premioSel} onMudar={(v) => c.setPremioSel(v ? premios[0].id : '')}>
-        Usar prêmio: {premios[0].plano} · {premios[0].recompensa}
-        {c.premioDesc > 0 && <small>Desconto de {brl(c.premioDesc)} neste pedido.</small>}
-      </Caixa>,
-    );
-  if (premios.length > 1)
-    partes.push(
-      <div key="premio" className="c-f">
-        <label htmlFor="lp-premio">Prêmio de fidelidade</label>
-        <select id="lp-premio" className="c-in" value={c.premioSel} onChange={(e) => c.setPremioSel(e.target.value)}>
-          <option value="">Não usar prêmio agora</option>
-          {premios.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.plano} · {p.recompensa}
-            </option>
-          ))}
-        </select>
-      </div>,
-    );
+  if (c.premios.length || c.premiosGanhos.length) partes.push(<PremioNoPagamento key="premio" c={c} />);
   if (c.cashbackSaldo > 0)
     partes.push(
       <Caixa key="cb" marcada={c.usarCashback !== false} onMudar={c.setUsarCashback}>
         Usar meu cashback · <b className="num">{brl(c.cashbackSaldo)}</b> disponível
       </Caixa>,
     );
-  if (temFid) {
-    const pts = c.pontosPrevistos ?? 0;
-    if (plano && Number(plano.pontosMeta) > 0) {
-      const meta = Number(plano.pontosMeta);
-      const saldo = Number(plano.pontos) || 0;
-      const novo = saldo + pts;
-      const a = Math.min(100, (saldo / meta) * 100);
-      const b = Math.min(100, (novo / meta) * 100);
-      partes.push(
-        <div key="fid" className="c-fid">
-          <div className="r">
-            <b>
-              <Ic n="gift" s={14} /> {plano.nome}
-            </b>
-            <span>
-              {Math.min(novo, meta)}/{meta} pts
-            </span>
-          </div>
-          <div className="bar" aria-hidden="true">
-            <i className="a" style={{ width: `${a}%` }} />
-            <i className="b" style={{ left: `${a}%`, width: `${Math.max(0, b - a)}%` }} />
-          </div>
-          <span>
-            {novo >= meta ? (
-              <>
-                Com este pedido você completa o plano e ganha <b>{plano.recompensa}</b>.
-              </>
-            ) : (
-              <>
-                Este pedido soma <b>{pts} pontos</b>. Faltam {meta - novo} para {String(plano.recompensa ?? 'o prêmio')}.
-              </>
-            )}
-          </span>
-        </div>,
-      );
-    } else {
-      partes.push(
-        <div key="fid" className="c-pts">
-          <Ic n="gift" s={16} />
-          <span>
-            Este pedido soma <b>{pts} pontos</b> no programa de fidelidade.
-          </span>
-        </div>,
-      );
-    }
-  }
+  if (c.ponto) partes.push(<PontoNoFechamento key="fid" c={c} />);
   if (pctCashback)
     partes.push(
       <div key="cbg" className="c-cb">
@@ -1421,16 +1372,26 @@ function EtapaRevisar({ c }: { c: Cardapio }) {
             )}
           </>
         )}
-        <div className="c-card" data-campo="forma">
-          {forma?.sigla ? <span className="ico-t">{forma.sigla}</span> : <Ic n="card" />}
-          <div data-campo="bandeira">
-            <b>{forma ? [forma.nome, c.chk.bandeira].filter(Boolean).join(' · ') : 'Escolha como pagar'}</b>
-            <small>{forma ? 'Último usado' : ''}</small>
+        {c.nadaAPagar ? (
+          <div className="c-card" data-campo="forma">
+            <Ic n="gift" />
+            <div>
+              <b>Nada a pagar</b>
+              <small>Os seus benefícios cobrem este pedido</small>
+            </div>
           </div>
-          <button type="button" className="lk" onClick={() => c.trocarNoExpresso('pagamento')}>
-            Trocar
-          </button>
-        </div>
+        ) : (
+          <div className="c-card" data-campo="forma">
+            {forma?.sigla ? <span className="ico-t">{forma.sigla}</span> : <Ic n="card" />}
+            <div data-campo="bandeira">
+              <b>{forma ? [forma.nome, c.chk.bandeira].filter(Boolean).join(' · ') : 'Escolha como pagar'}</b>
+              <small>{forma ? 'Último usado' : ''}</small>
+            </div>
+            <button type="button" className="lk" onClick={() => c.trocarNoExpresso('pagamento')}>
+              Trocar
+            </button>
+          </div>
+        )}
         <div className="c-card" data-campo="nome">
           <Ic n="user" />
           <div data-campo="telefone">
