@@ -16,6 +16,9 @@ export const diaEscrito = (dia: string, hoje: string): string =>
 
 export const plural = (n: number, um: string, varios: string): string => `${n} ${n === 1 ? um : varios}`;
 
+/** Um nome no meio da frase: "a certidão do FGTS", "a caixa postal da Receita". */
+export const noMeio = (nome: string): string => nome.charAt(0).toLowerCase() + nome.slice(1);
+
 /** "hoje" · "em 3 dias" · "há 1 dia". */
 export function faltam(dia: string, hoje: string): string {
   const n = diasEntre(hoje, dia);

@@ -1,5 +1,7 @@
+import { dataNoFuso, horaNoFuso, somarDias } from '../../common/data';
+import { instanteNoFuso } from '../../common/pausa-do-canal';
 import { ehDia } from '../../common/regras-escala';
-import { deFora } from './governo.textos';
+import { deFora, diaBr, plural } from './governo.textos';
 
 // O DIÁRIO DA JUSTIÇA (CG-9) — as regras puras: o nome que se procura, por que uma publicação apareceu, o trecho em volta do nome e a
 // leitura do que a fonte devolve. Sem banco e sem rede (`diario.fonte.ts` é quem chama).
@@ -188,13 +190,13 @@ export function processoEscrito(v: unknown): string | null {
   return n.length === 20 ? `${n.slice(0, 7)}-${n.slice(7, 9)}.${n.slice(9, 13)}.${n.slice(13, 14)}.${n.slice(14, 16)}.${n.slice(16)}` : null;
 }
 
-/** Uma linha da resposta. `null` = não dá para guardar (sem número, sem dia) ou a publicação foi cancelada. */
-export function publicacaoDaFonte(cru: unknown): PublicacaoDaFonte | null {
+/** Uma linha da resposta. `null` = não dá para ler (sem número, sem dia): a fonte pode ter mudado de forma, e isso não é "nada achado". */
+export function publicacaoDaFonte(cru: unknown): PublicacaoDaFonte | 'cancelada' | null {
   const o = (cru ?? {}) as Record<string, unknown>;
   const fonteId = Number(o.id);
   const dia = String(o.data_disponibilizacao ?? '').slice(0, 10);
   if (!Number.isSafeInteger(fonteId) || fonteId <= 0 || !ehDia(dia)) return null;
-  if (o.ativo === false || o.data_cancelamento) return null;
+  if (o.ativo === false || o.data_cancelamento) return 'cancelada';
   const codigo = String(o.hash ?? '');
   return {
     fonteId,
@@ -211,6 +213,65 @@ export function publicacaoDaFonte(cru: unknown): PublicacaoDaFonte | null {
       .map((d) => campo((d as { nome?: unknown } | null)?.nome, 200))
       .filter((n): n is string => !!n),
   };
+}
+
+// ─── A leitura de todo dia ───────────────────────────────────────────────────────────────────────────────────────────────
+
+/** A hora de Brasília em que o Diário é lido, todo dia. */
+export const HORA_DA_LEITURA = '07:10';
+/** A próxima leitura depois de uma que terminou. */
+export function proximaLeitura(agora: Date): Date {
+  const hoje = dataNoFuso(agora);
+  const deHoje = instanteNoFuso(hoje, HORA_DA_LEITURA);
+  return deHoje > agora ? deHoje : instanteNoFuso(somarDias(hoje, 1), HORA_DA_LEITURA);
+}
+
+/** Uma leitura começada há mais tempo que isto não está mais em curso: o processo caiu no meio. */
+const EM_CURSO_MS = 15 * 60_000;
+/** A hora passou há mais tempo que isto, e ninguém leu. */
+const ATRASO_MS = 2 * 3_600_000;
+
+/** Até onde cada nome (na forma de comparar) foi lido, e se é comum demais para mostrar o que traz. */
+export type NomesLidos = Record<string, { ate: string; comum: boolean }>;
+export interface EstadoDaLeitura {
+  ligado: boolean;
+  nomes: readonly NomeParaProcurar[];
+  lidos: NomesLidos;
+  tentativaEm: string | null;
+  completaEm: string | null;
+  proximaEm: string | null;
+  falhou: boolean;
+}
+/** Só `completa` com a lista vazia quer dizer "nada achado". */
+export type SituacaoDaLeitura = 'completa' | 'nome_comum' | 'nao_li' | 'nunca_li' | 'sem_nomes' | 'desligada';
+
+export function contaDaLeitura(e: EstadoDaLeitura, agora: Date): { situacao: SituacaoDaLeitura; nomesComuns: string[]; frase: string } {
+  const nomesComuns = e.nomes.filter((n) => e.lidos[nomeParaComparar(n.termo)]?.comum).map((n) => n.nome);
+  const ha = (quando: string | null): number => (quando ? agora.getTime() - new Date(quando).getTime() : 0);
+  const caiuNoMeio = !!e.tentativaEm && (!e.completaEm || e.completaEm < e.tentativaEm) && ha(e.tentativaEm) > EM_CURSO_MS;
+  const naoLeu = e.falhou || caiuNoMeio || ha(e.proximaEm) > ATRASO_MS;
+
+  let situacao: SituacaoDaLeitura;
+  if (!e.ligado) situacao = 'desligada';
+  else if (!e.nomes.length) situacao = 'sem_nomes';
+  else if (naoLeu) situacao = 'nao_li';
+  else if (e.nomes.some((n) => !e.lidos[nomeParaComparar(n.termo)])) situacao = 'nunca_li';
+  else situacao = nomesComuns.length ? 'nome_comum' : 'completa';
+
+  const quando = e.completaEm ? new Date(e.completaEm) : null;
+  const ultima = quando ? `Última leitura completa: ${diaBr(dataNoFuso(quando))}, às ${horaNoFuso(quando).replace(':', 'h')}.` : '';
+  const procura = `Procurando ${plural(e.nomes.length, 'nome', 'nomes')}`;
+  const frases: Record<SituacaoDaLeitura, string> = {
+    desligada: 'A procura no Diário está desligada, nos ajustes.',
+    sem_nomes: 'Falta confirmar os nomes que se procuram, nos ajustes.',
+    nunca_li: `${procura}. A primeira leitura ainda não terminou.`,
+    nao_li: `${ultima ? `${ultima} Depois disso, o Regem não conseguiu ler` : 'O Regem ainda não conseguiu ler o Diário'}: pode haver publicação que ele não viu.`,
+    nome_comum:
+      `${comE(nomesComuns.map((n) => `"${n}"`))} ${nomesComuns.length > 1 ? 'aparecem' : 'aparece'} em publicações demais para mostrar. ` +
+      `Confirme um nome mais completo, nos ajustes. ${ultima}`,
+    completa: `${procura} todo dia. ${ultima}`,
+  };
+  return { situacao, nomesComuns, frase: frases[situacao] };
 }
 
 /** O nome por que a publicação apareceu: o igual vence o parecido. Nenhum com o nome procurado, a pessoa vê mesmo assim. */

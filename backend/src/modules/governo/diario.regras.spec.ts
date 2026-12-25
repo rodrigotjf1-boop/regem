@@ -1,4 +1,7 @@
-import { nomeAchado, nomeParaComparar, nomeServe, nomesParaProcurar, porQueApareceu, processoEscrito, publicacaoDaFonte, semHtml, semSociedade, TRECHO_MAX, trechoDaPublicacao } from './diario.regras';
+import {
+  contaDaLeitura, nomeAchado, nomeParaComparar, nomeServe, nomesParaProcurar, porQueApareceu, processoEscrito, proximaLeitura, publicacaoDaFonte, semHtml,
+  semSociedade, TRECHO_MAX, trechoDaPublicacao, type EstadoDaLeitura, type PublicacaoDaFonte,
+} from './diario.regras';
 
 const RAZAO = 'Praça Exemplo Alimentos Ltda.';
 const FANTASIA = 'Burger da Praça';
@@ -42,7 +45,7 @@ describe('por que apareceu', () => {
   });
 
   it('entre os destinatários, o igual vence o parecido', () => {
-    const p = (destinatarios: string[]) => ({ ...publicacaoDaFonte({ id: 1, data_disponibilizacao: '2026-12-22' })!, destinatarios });
+    const p = (destinatarios: string[]) => ({ ...(publicacaoDaFonte({ id: 1, data_disponibilizacao: '2026-12-22' }) as PublicacaoDaFonte), destinatarios });
     const [n] = nomesParaProcurar({ razaoSocial: null, fantasia: FANTASIA, outro: null });
     expect(nomeAchado(p(['FULANO DE TAL', 'BURGER DA PRACA LANCHES', 'BURGER DA PRAÇA']), n)).toMatchObject({ nome: 'BURGER DA PRAÇA', porque: { igual: true } });
     expect(nomeAchado(p(['FULANO DE TAL', 'BURGER DA PRACA LANCHES']), n)).toMatchObject({ nome: 'BURGER DA PRACA LANCHES', porque: { igual: false } });
@@ -92,17 +95,52 @@ describe('a linha que a fonte devolve', () => {
     });
   });
 
-  it('sem número, sem dia ou cancelada, não entra; o código fora da forma não vira endereço', () => {
+  it('sem número ou sem dia, não dá para ler; a cancelada se reconhece; o código fora da forma não vira endereço', () => {
     expect(publicacaoDaFonte({ ...cru, id: 'x' })).toBeNull();
     expect(publicacaoDaFonte({ ...cru, data_disponibilizacao: '2026-02-30' })).toBeNull();
-    expect(publicacaoDaFonte({ ...cru, ativo: false })).toBeNull();
-    expect(publicacaoDaFonte({ ...cru, data_cancelamento: '2026-12-23' })).toBeNull();
     expect(publicacaoDaFonte(null)).toBeNull();
-    expect(publicacaoDaFonte({ ...cru, hash: '../../outro' })!.codigo).toBeNull();
+    expect(publicacaoDaFonte({ ...cru, ativo: false })).toBe('cancelada');
+    expect(publicacaoDaFonte({ ...cru, data_cancelamento: '2026-12-23' })).toBe('cancelada');
+    expect(publicacaoDaFonte({ ...cru, hash: '../../outro' })).toMatchObject({ codigo: null });
     expect(processoEscrito('123')).toBeNull();
   });
 
   it('o nome para comparar ignora acento, pontuação e caixa', () => {
     expect(nomeParaComparar('  Burger-da  Praça, S/A ')).toBe('BURGER DA PRACA S A');
+  });
+});
+
+describe('a leitura de todo dia', () => {
+  const agora = new Date('2026-12-23T13:00:00Z'); // 10h de quarta, em Brasília
+  const nomes = nomesParaProcurar({ razaoSocial: 'Praça Exemplo Alimentos Ltda.', fantasia: 'Burger da Praça', outro: null });
+  const lido = (comum = false) => ({ ate: '2026-12-23', comum });
+  const emDia: EstadoDaLeitura = {
+    ligado: true, nomes, lidos: { 'PRACA EXEMPLO ALIMENTOS': lido(), 'BURGER DA PRACA': lido() }, falhou: false,
+    tentativaEm: '2026-12-23T10:10:05.000Z', completaEm: '2026-12-23T10:10:30.000Z', proximaEm: '2026-12-24T10:10:00.000Z',
+  };
+  const ver = (muda: Partial<EstadoDaLeitura>) => contaDaLeitura({ ...emDia, ...muda }, agora);
+
+  it('lida de madrugada, volta às 07h10 do mesmo dia; lida depois disso, no dia seguinte', () => {
+    expect(proximaLeitura(new Date('2026-12-23T04:00:00Z')).toISOString()).toBe('2026-12-23T10:10:00.000Z');
+    expect(proximaLeitura(agora).toISOString()).toBe('2026-12-24T10:10:00.000Z');
+    // 22h de Brasília já é o dia seguinte em UTC, e aqui continua sendo quarta.
+    expect(proximaLeitura(new Date('2026-12-24T01:00:00Z')).toISOString()).toBe('2026-12-24T10:10:00.000Z');
+  });
+
+  it('só a leitura completa, de todos os nomes, deixa a lista vazia querer dizer "nada achado"', () => {
+    expect(ver({})).toEqual({ situacao: 'completa', nomesComuns: [], frase: 'Procurando 2 nomes todo dia. Última leitura completa: 23/12/2026, às 07h10.' });
+    expect(ver({ ligado: false }).situacao).toBe('desligada');
+    expect(ver({ nomes: [] }).situacao).toBe('sem_nomes');
+    expect(ver({ lidos: { 'BURGER DA PRACA': lido() } })).toMatchObject({ situacao: 'nunca_li', frase: 'Procurando 2 nomes. A primeira leitura ainda não terminou.' });
+    expect(ver({ lidos: { ...emDia.lidos, 'BURGER DA PRACA': lido(true) } })).toMatchObject({ situacao: 'nome_comum', nomesComuns: ['Burger da Praça'] });
+  });
+
+  it('a fonte que falhou, a leitura que caiu no meio e a hora que passou são "não li", com a última que terminou', () => {
+    const naoLi = 'Última leitura completa: 23/12/2026, às 07h10. Depois disso, o Regem não conseguiu ler: pode haver publicação que ele não viu.';
+    expect(ver({ falhou: true })).toMatchObject({ situacao: 'nao_li', frase: naoLi });
+    expect(ver({ tentativaEm: '2026-12-23T12:40:00.000Z' }).situacao).toBe('nao_li');
+    expect(ver({ tentativaEm: '2026-12-23T12:59:00.000Z' }).situacao).toBe('completa'); // em curso agora
+    expect(ver({ proximaEm: '2026-12-23T10:10:00.000Z' }).situacao).toBe('nao_li');
+    expect(ver({ falhou: true, completaEm: null }).frase).toBe('O Regem ainda não conseguiu ler o Diário: pode haver publicação que ele não viu.');
   });
 });

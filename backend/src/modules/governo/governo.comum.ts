@@ -1,15 +1,19 @@
 import { ConflictException, ForbiddenException, HttpException, HttpStatus, NotFoundException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
+import { dataNoFusoDaLoja } from '../../common/data';
+import { fusoValido } from '../../common/dia-util';
 import { ehServidorLocal } from '../../common/modo';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import type { DrizzleDB } from '../../db/drizzle.module';
+import type { AuditoriaService } from '../auditoria/auditoria.service';
 import { emailParaEnvio, linkDoWhatsapp, telefoneParaWhatsapp } from '../compras/pedido-texto';
+import { CADASTRO_DO_CONTADOR } from '../fiscal-conferencia/fiscal-conferencia.textos';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// As peças que os serviços das certidões, das caixas e do Diário dividem: a chave de ligar, quem está pedindo, o contador, o advogado, a
-// trilha, a vez de quem grava e as recusas com o motivo em `code`. Nenhuma conta de prazo mora aqui.
+// As peças que os serviços das certidões, das caixas e do Diário dividem: a chave de ligar, quem está pedindo e as lojas que vê, o contador,
+// o advogado, a trilha, a vez de quem grava e as recusas com o motivo em `code`. Nenhuma conta de prazo mora aqui.
 
 /** O banco, ou a transação aberta: dentro dela, tudo passa por ela (V136). */
 export type Executor = Pick<DrizzleDB, 'execute'>;
@@ -65,6 +69,23 @@ export function exigirPresidenteOuGerente(u: Pick<AuthUser, 'categoria'>): void 
   if (!ehPresidente(u) && u.categoria !== 'gerente') throw proibido('Só o presidente e o gerente veem as certidões.', 'SO_PRESIDENTE_E_GERENTE');
 }
 
+/** Uma loja que a pessoa vê, com o dia de hoje no fuso dela (V46). */
+export type Loja = { id: string; nome: string; hoje: string };
+
+/**
+ * As lojas desta requisição: a do `@UnidadeAtual()` (a fixa do gerente, a do seletor do presidente) ou, sem ela, todas. Quem não é
+ * presidente e está sem loja numa empresa de várias não vê nenhuma.
+ */
+export async function lojasVisiveis(ex: Executor, u: Pick<AuthUser, 'tenantId' | 'categoria'>, unidade: string | null, agora: Date): Promise<Loja[]> {
+  if (unidade && !UUID.test(unidade)) return [];
+  const lidas = linhas(await ex.execute(sql`
+    select id::text as id, nome, timezone from unidade
+     where tenant_id = ${u.tenantId}::uuid and deleted_at is null ${unidade ? sql`and id = ${unidade}::uuid` : sql``}
+     order by created_at, id`));
+  if (!unidade && !ehPresidente(u) && lidas.length > 1) return [];
+  return lidas.map((l) => ({ id: String(l.id), nome: String(l.nome), hoje: dataNoFusoDaLoja(agora, fusoValido(l.timezone)) }));
+}
+
 // ─── O contador e o advogado ─────────────────────────────────────────────────────────────────────────────────────────────
 
 export type Contador = { nome: string; whatsapp: string | null };
@@ -89,9 +110,21 @@ export async function lerAdvogado(ex: Executor, tenantId: string): Promise<Advog
   return { escritorio: l.escritorio ?? null, whatsapp: telefoneParaWhatsapp(l.whatsapp ? `+${l.whatsapp}` : null), email: emailParaEnvio(l.email) };
 }
 
-/** Abre o WhatsApp de quem clica com a mensagem pronta: quem manda é a pessoa. Sem o número, ela escolhe a conversa. */
-export const linkComAMensagem = (whatsapp: string | null | undefined, mensagem: string): string =>
-  whatsapp ? linkDoWhatsapp(whatsapp, mensagem) : `https://wa.me/?text=${encodeURIComponent(mensagem)}`;
+/** O que a tela mostra de cada um: o número e o e-mail só aparecem nos ajustes. */
+export const contadorNaTela = (c: Contador | null) => ({ nome: c?.nome ?? null, temWhatsapp: !!c?.whatsapp, onde: CADASTRO_DO_CONTADOR });
+export const advogadoNaTela = (a: Advogado | null) => (a ? { nome: a.escritorio, temWhatsapp: !!a.whatsapp } : null);
+export const semContador = () => conflito('Falta o contador da empresa no cadastro.', 'SEM_CONTADOR', { onde: CADASTRO_DO_CONTADOR });
+export const semAdvogado = () => conflito('Falta o contato do advogado, nos ajustes.', 'SEM_ADVOGADO');
+
+export type ParaQuem = 'contador' | 'advogado';
+export type MensagemPronta = { mensagem: string; link: string; para: { quem: ParaQuem; nome: string | null; temWhatsapp: boolean } };
+
+/** O link abre o WhatsApp de quem clica, com a mensagem pronta: quem manda é a pessoa. Sem o número, ela escolhe a conversa. */
+export function mensagemPronta(quem: ParaQuem, nome: string | null, whatsapp: string | null, texto: string): MensagemPronta {
+  const mensagem = `Olá${nome ? `, ${nome}` : ''}. ${texto}`;
+  const link = whatsapp ? linkDoWhatsapp(whatsapp, mensagem) : `https://wa.me/?text=${encodeURIComponent(mensagem)}`;
+  return { mensagem, link, para: { quem, nome, temWhatsapp: !!whatsapp } };
+}
 
 // ─── A trilha ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -118,6 +151,22 @@ export async function trilhaDe(ex: Executor, tenantId: string, alvo: AlvoDaTrilh
 
 /** Uma linha de "O que aconteceu", como a tela mostra. */
 export type Acontecimento = { em: string; quem: string | null; frase: string };
+
+/**
+ * A linha da auditoria da empresa, sempre DEPOIS do commit (V167). Aquela lista também é lida pelo gerente com a permissão "Auditoria":
+ * vai só o que foi mexido e o id. O conteúdo (a pendência, o que a caixa tinha, a resposta sobre a publicação) fica em `governo_evento`,
+ * que só o presidente lê (CG-12).
+ */
+export async function auditar(
+  auditoria: Pick<AuditoriaService, 'registrar'>, u: AuthUser, oQue: 'certidao' | 'dependencia' | 'caixa' | 'diario' | 'tarefa' | 'ajustes' | 'advogado',
+  id: string | null = null, detalhe: Record<string, unknown> = {},
+): Promise<void> {
+  const q = quemFaz(u);
+  await auditoria.registrar({
+    tenantId: u.tenantId, atorId: q.id, atorPerfil: q.perfil, tipo: 'governo', acao: `governo_${oQue}`, detalhe, origem: u.origem ?? 'web',
+    entidadeTipo: `governo_${oQue}`, entidadeId: id,
+  });
+}
 
 // ─── A vez de quem grava ─────────────────────────────────────────────────────────────────────────────────────────────────
 
