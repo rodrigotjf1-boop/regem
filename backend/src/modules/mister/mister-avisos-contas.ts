@@ -5,6 +5,7 @@ import { categoriaDe } from '../contas-a-pagar/contas.regras';
 import type { ContaComCorte, ContaEsperada, ContaNoExtrato, ContaSegurada, ContaVencendo, FornecedorQueMudou } from '../contas-a-pagar/contas-para-avisar.service';
 import { doServico } from '../contas-a-pagar/corte-de-consumo';
 import type { Situacao } from './mister-avisos.regras';
+import { RESPONDA_NA_TELA } from './mister-avisos-notas-compra';
 import { diaDoAvisoDaLoja } from './mister-avisos-vencimentos';
 
 // OS AVISOS DAS CONTAS A PAGAR (fase C3; protótipo `mockups/regem-contas-a-pagar.html`, "No celular" e Ajustes › Avisos; CB-6 a CB-10 e
@@ -258,7 +259,20 @@ export function comOValor(texto: string, a: { detalhe?: string | null; dados?: u
   return veValores && a.detalhe && typeof com === 'string' ? texto.split(a.detalhe).join(com) : texto;
 }
 
-const botao = (acao: string, titulo: string, ...partes: (string | null | undefined)[]): Botao => ({ id: `${PREFIXO_DAS_CONTAS}${[acao, ...partes.filter((p) => p)].join(':')}`, titulo });
+/** O aviso é de uma conta daqui? O do vencimento é o de sempre, e só o da conta conferida leva a conta. */
+export const ehDeUmaConta = (a: { tipo: string; dados?: unknown }): boolean => ehAvisoDasContas(a.tipo) || (a.tipo === 'boleto_vencendo' && !!(a.dados as any)?.contaId);
+
+/**
+ * Pela conexão por QR Code não há botão, e um "1" respondido autoriza a última proposta da pessoa, que é outra coisa: o aviso sai sem os
+ * botões e com o lugar de responder (a régua das notas de compra). O que só abre a conta ou o papel não pede resposta.
+ */
+export function contaPelaConexao<B extends { id: string }>(texto: string, botoes: B[], semJanela: boolean): { texto: string; botoes: B[] } {
+  if (!semJanela) return { texto, botoes };
+  const pedeResposta = botoes.some((b) => !b.id.startsWith(`${PREFIXO_DAS_CONTAS}ver:`) && !b.id.startsWith('doc:pdf:'));
+  return { texto: pedeResposta ? `${texto}\n\n${RESPONDA_NA_TELA}` : texto, botoes: [] };
+}
+
+const botao =(acao: string, titulo: string, ...partes: (string | null | undefined)[]): Botao => ({ id: `${PREFIXO_DAS_CONTAS}${[acao, ...partes.filter((p) => p)].join(':')}`, titulo });
 
 export const BOTOES = {
   verAConta: (contaId: string) => botao('ver', 'Ver a conta', contaId),

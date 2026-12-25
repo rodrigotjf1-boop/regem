@@ -240,9 +240,45 @@ try {
     const tela = readFileSync(join(src, 'components', 'equipamentos', 'fila-impressao.tsx'), 'utf8');
     assert.match(tela, /from '@\/lib\/documento-da-impressora'/);
     assert.match(tela, /const serve = \(e: any\) => !doc \|\| impressoraServeAoDocumento\(doc, e\.linguagemEtiqueta\);/);
-    assert.match(tela, /const opcoes = daLojaAtivas\.filter\(serve\);/);
+    assert.match(tela, /const peloFormato = daLojaAtivas\.filter\(serve\);/);
     assert.match(tela, /<option value="" disabled=\{atualNaoServe\}>A mesma impressora<\/option>/);
     assert.match(tela, /e\.status === 409 && e\.code === 'IMPRESSORA_NAO_SERVE'/);
+  });
+
+  // ===== 24/12/2026 — a via de produção só em impressora de produção =====
+  // Pedido do dono: "via de produção nao pode ser reimpressa em via de caixa, impressora que imprime via de caixa nao recebe via
+  // de produção". A regra é a mesma nos dois lados (`impressoraRecebeProducao`, no arquivo que o check acima já compara).
+  caso('24/12: a via de produção não vai para a impressora do caixa (a regra, o "Reimprimir" e a impressora do KDS)', () => {
+    const { impressoraRecebeProducao: recebe, motivoDaImpressoraSemProducao: motivo } = docImp;
+    // a loja com impressora de produção: só a de produção recebe
+    assert.equal(recebe(true, true), true);
+    assert.equal(recebe(false, true), false);
+    assert.equal(recebe(null, true), false);
+    assert.equal(recebe(undefined, true), false);
+    // a loja sem nenhuma de produção (uma impressora só): a que ela tem serve, como antes
+    assert.equal(recebe(false, false), true);
+    assert.equal(recebe(null, false), true);
+    assert.match(motivo('Caixa delivery'), /^A Caixa delivery não faz produção \(é de caixa\) e não recebe a via de produção\. Escolha uma impressora de produção da loja\.$/);
+    const fila = readFileSync(join(src, 'components', 'equipamentos', 'fila-impressao.tsx'), 'utf8');
+    assert.match(fila, /const recebe = \(e: any\) => doc !== 'producao' \|\| impressoraRecebeProducao\(e\.fazProducao, lojaTemProducao\);/);
+    assert.match(fila, /const opcoes = peloFormato\.filter\(recebe\);/);
+    assert.match(fila, /const atualNaoServe = !!atual && \(!serve\(atual\) \|\| !recebe\(atual\)\);/);
+    const form = readFileSync(join(src, 'components', 'equipamentos', 'equipamento-form.tsx'), 'utf8');
+    assert.match(form, /const impressorasDeProducao = impressoras\.filter\(\(e\) => impressoraRecebeProducao\(e\.fazProducao, lojaTemProducao\)\);/);
+    assert.match(form, /\{impressorasDeProducao\.map\(\(i\) => <option key=\{i\.id\} value=\{i\.id\}>\{i\.nome\}<\/option>\)\}/);
+    // o servidor aplica a mesma regra na chegada, no KDS e na reimpressão (na imagem só do frontend, o arquivo não está aqui)
+    let svc = null;
+    try {
+      svc = readFileSync(join(aqui, '..', '..', 'backend', 'src', 'modules', 'producao-pedido', 'producao-pedido.service.ts'), 'utf8');
+    } catch {
+      // o CI (repositório inteiro) confere
+    }
+    if (svc !== null) {
+      assert.match(svc, /if \(!recebeProducao\(d\.equipamentoId\)\)/); // destino explícito no roteamento
+      assert.match(svc, /emUso\.some\(\(e\) => e\.id === id\) && recebe\(id\)/); // as marcadas no modelo de produção
+      assert.match(svc, /if \(alvo && !recebe\(alvo\)\)/); // a impressora escolhida no KDS
+      assert.match(svc, /message: motivoDaImpressoraSemProducao\(destino\.nome\)/); // a reimpressão
+    }
   });
 
   // ===== Rodada 6 (01/12/2026) =====
@@ -250,7 +286,7 @@ try {
   // ZPL/EPL recebia a ficha em ESC/POS. A tela oferece só as que servem (o servidor recusa as outras com a mesma regra).
   caso('IMP-R6-07: o "Impressora de destino" do KDS só oferece as que imprimem a via de produção', () => {
     const tela = readFileSync(join(src, 'components', 'equipamentos', 'equipamento-form.tsx'), 'utf8');
-    assert.match(tela, /import \{ impressoraServeAoDocumento \} from '@\/lib\/documento-da-impressora';/);
+    assert.match(tela, /import \{ impressoraRecebeProducao, impressoraServeAoDocumento \} from '@\/lib\/documento-da-impressora';/);
     assert.match(tela, /const impressoras = ativos\.filter\(\(e\) => e\.tipo === 'impressora' && daUnidade\(e\) && impressoraServeAoDocumento\('producao', e\.linguagemEtiqueta\)\);/);
     const { impressoraServeAoDocumento: serve } = docImp;
     assert.deepEqual(['escpos', 'zpl', 'epl', null].map((l) => serve('producao', l)), [true, false, false, true]);

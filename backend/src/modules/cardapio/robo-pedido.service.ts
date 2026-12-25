@@ -52,7 +52,9 @@ import { DeliveryService } from '../delivery/delivery.service';
 import { AtendimentoService } from '../atendimento/atendimento.service';
 import { pagamentoNaPorta, pagoAntes, pedidaVencida, quitadoNaPorta, TAMANHO_DA_OBSERVACAO_NOVA, VALIDADE_DA_PEDIDA_MIN } from '../pedido-alterado/pedido-alterado';
 import { centavosDevidosNaPorta } from '../delivery/valor-na-porta';
-import { gravarEnvio } from '../delivery/pedido-envio';
+import { ESPERA_DA_DECISAO_EXECUTADA_MIN, sqlServidorExecutouAPedida } from '../pedido-alterado/servidor-executou';
+import { aceiteJaAvisado, enviadoHaPouco, gravarEnvio } from '../delivery/pedido-envio';
+import { pedidoNaLojaDesde } from '../delivery/pedido-na-loja';
 import { textoDaObservacao } from '../../common/observacao-do-pedido';
 import { ratearCentavos } from '../../common/rateio';
 import { textoDaRecusa } from '../../common/pausa-do-canal';
@@ -111,14 +113,19 @@ import {
   formaDitaNaPorta,
 } from './robo-pedido';
 import {
+  ACAO_DO_RESUMO,
   OPCOES_DA_CONFERENCIA,
   OPCOES_DO_REPETIDO,
   type PedidoIgualNaConversa,
+  conferirCorpoDoResumo,
   ehConfirmacaoDoResumo,
   resumoDoPedido,
+  textoDoPedidoFeito,
   textoParaConferir,
   textoParaConferirRepetido,
 } from './robo-resumo';
+import { numeroDoClienteDito } from '../whatsapp/pedido-pelo-numero-do-cliente';
+import { colunasDaTabela, procurarPeloNumero } from '../../common/pedido-pelo-numero';
 import {
   ajusteRepetidoDaLinha,
   horaDoPedido,
@@ -738,7 +745,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ...(feito
         ? {
             pedidoFeito: {
-              ...visaoDoPedidoFeito(feito.p, situacaoParaOCliente(feito.p.status), lerMudanca(c?.mudanca)),
+              // O "novo" de que o cliente já recebeu "pedido aceito" é "em produção" aqui também (a mesma regra do "cadê meu pedido?").
+              ...visaoDoPedidoFeito(feito.p, situacaoParaOCliente(feito.p.aceiteAvisado ? 'confirmado' : feito.p.status), lerMudanca(c?.mudanca)),
               // "Cadê meu pedido?" com a previsão real (26/11): as horas, quem entrega, a vez do cliente e o link de acompanhar.
               ...(await this.acompanharDoFeito(ctx.cfg.tenantId, feito.ped).then((a) => (a ? { acompanhar: a } : {}))),
             },
@@ -756,7 +764,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
   private async beneficiosParaVer(ctx: Contexto, cli: ClienteDaConversa) {
     try {
       const tel = this.telefoneDosBeneficios(ctx, cli);
-      const b = await this.cardapio.beneficiosDoCliente(ctx.cfg, tel, 0, { saldo: true });
+      const b = await this.cardapio.beneficiosDoCliente(ctx.cfg, tel, 0, { saldo: true, clienteId: cli?.id });
       const fid = b.fidelidade ?? [];
       const saldo = Number(b.saldoCashback) || 0;
       const pontos = Number(b.pontosCashback) || 0;
@@ -768,9 +776,13 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       if (pontos > 0) r.pontosCashback = pontos;
       if (b.vales.length) r.vales = b.vales.map((v: any) => `${v.descricao ?? 'Vale'} — ${reais(Number(v.valor) || 0)}`);
       if (fid.length) r.fidelidade = fid;
+      // "Cadê os meus pontos?" (ERR-1914, a noite de 23/12/2026): só com o número, a IA o repetiu três vezes a um cliente e disse a outro
+      // que "pode ser uma diferença no cadastro" — os pedidos deles eram do Anota Aí, um cancelado e um sem item do plano.
+      if (b.fidelidadeNaoContou) r.fidelidadeNaoContou = b.fidelidadeNaoContou;
       if (b.premios.length) r.premiosParaUsar = b.premios.map((p: any) => p.nome);
       if (!Object.keys(r).length) return null;
-      return { ...r, dica: 'Só fale disto se o cliente perguntar; o Regem pergunta do cashback e do prêmio antes do pagamento.' };
+      const dica = 'Só fale disto se o cliente perguntar; o Regem pergunta do cashback e do prêmio antes do pagamento.';
+      return { ...r, dica: r.fidelidadeNaoContou ? `${dica} Se ele achar que falta ponto, o motivo é o fidelidadeNaoContou: explique por ele, nunca por outro.` : dica };
     } catch (e: any) {
       // Benefício que não se leu não derruba a conversa: o robô só não sabe o saldo agora.
       this.logger.warn(`benefícios do cliente não lidos: ${e?.message ?? e}`);
@@ -1533,7 +1545,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       .limit(2);
     const ped: any = pedidos[0];
     if (!ped) return null;
-    const [itens, alteracoes, desligado, comNota, quemAplica, cobraNoPix, pixDoAdicionalAberto, quemTrocaOTipo, mudaForma] = await Promise.all([
+    const [itens, alteracoes, desligado, comNota, quemAplica, cobraNoPix, pixDoAdicionalAberto, quemTrocaOTipo, mudaForma, aceiteAvisado, naLojaDesde] = await Promise.all([
       ped.comandaId ? this.itensDoPedidoFeito(tenantId, ped.comandaId, ped.itens) : Promise.resolve([] as ItemDoPedidoFeito[]),
       this.db
         .select({ situacao: pedidoAlteracao.situacao, createdAt: pedidoAlteracao.createdAt, mudanca: pedidoAlteracao.mudanca })
@@ -1550,6 +1562,15 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       this.delivery ? this.delivery.quemAplicaAlteracao(tenantId, ped.unidadeId ?? null, { trocaOTipo: true }) : Promise.resolve('nuvem' as const),
       // C14: "O cliente muda a forma de pagamento pelo atendente" (mig 539; nasce ligado).
       this.mudaFormaLigada(tenantId),
+      // ERR-1909: o "novo" que o servidor da loja já aceitou (o aviso do aceite passou por aqui; a situação sobe no ciclo do sync).
+      ped.status === 'novo' ? aceiteJaAvisado(this.db, tenantId, ped.id) : Promise.resolve(false),
+      // ERR-1921: o "novo" que já está no servidor da loja. Só muda o que se responde: sem conseguir ler, vale o de antes.
+      ped.status === 'novo'
+        ? pedidoNaLojaDesde(this.db, tenantId, ped.id).catch((e: any) => {
+            this.logger.warn(`pedido ${ped.id}: não li se ele está no servidor da loja (${e?.message ?? e})`);
+            return null;
+          })
+        : Promise.resolve(null),
     ]);
     // Mig 557: a base da devolução parcial do Pix — só no pedido pago no Pix online (o resto nem lê). A leitura que falha deixa
     // a base vazia: tirar e trocar no pedido pago seguem com a equipe, como antes.
@@ -1587,6 +1608,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       // P1b-2 (FP-3): o Pix ainda não pago (o pedido espera o Pix para ir à loja) — a MESMA condição de `trocarPixPelaEntrega`.
       pixAguardando: ped.status === 'novo' && ped.statusPagamento === 'aguardando' && !ped.pago && (!ped.sinalStatus || ped.sinalStatus === 'nao'),
       pixCancelavel: !ped.gatewayPaymentId || ped.gatewayProvider === 'mercadopago',
+      // Só com o servidor da loja ligado: sem ele, ou a nuvem aceita (e a situação daqui já é a verdadeira) ou o pedido está lá, sem
+      // sinal (`lojaSemSinal`).
+      aceitoNaLoja: ped.status === 'novo' && aceiteAvisado && quemAplica !== 'nuvem',
+      aceiteAvisado,
+      lojaSemSinal: ped.status === 'novo' && naLojaDesde !== null && quemAplica === 'nuvem',
       outroEmAndamento: pedidos.length > 1,
       lojaSemVersao: quemAplica === 'servidor_antigo',
       lojaSemVersaoDoTipo: quemTrocaOTipo === 'servidor_antigo',
@@ -3339,7 +3365,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
        where c.mudanca->>'situacao' = 'pedida'
          and coalesce(c.mudanca->>'avisada', 'false') <> 'true'
          and (a.situacao <> 'pedida'
-              or a.created_at < now() - make_interval(mins => ${VALIDADE_DA_PEDIDA_MIN + RoboPedidoService.MARGEM_DA_DECISAO_MIN}))
+              or (a.created_at < now() - make_interval(mins => ${VALIDADE_DA_PEDIDA_MIN + RoboPedidoService.MARGEM_DA_DECISAO_MIN})
+                  -- O servidor da loja já executou: a decisão está subindo pelo sincronismo — espera por ela (a noite de 23/12).
+                  and (a.created_at < now() - make_interval(mins => ${ESPERA_DA_DECISAO_EXECUTADA_MIN})
+                       or not ${sqlServidorExecutouAPedida(sql`a.tenant_id`, sql`a.id`)})))
        order by a.created_at
        limit 50`);
     let n = 0;
@@ -4309,6 +4338,123 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         .set({ status: 'cancelado', atualizadoEm: new Date() })
         .where(and(eq(roboCarrinho.id, c.id), eq(roboCarrinho.status, 'aberto')));
     return { ok: true, feito: c ? 'pedido em montagem cancelado' : 'não havia pedido em montagem' };
+  }
+
+  // ───────────────────────── o resumo do pedido já feito ─────────────────────────
+
+  /**
+   * O RESUMO DO PEDIDO JÁ FEITO, mandado pelo Regem (o dono, 24/12/2026 — `textoDoPedidoFeito`): o cliente chega do cardápio com
+   * "acabei de fazer o pedido Nº 98" ou pergunta "o que eu pedi?", "qual endereço está no pedido?". O pedido é SÓ um deste
+   * telefone (ou da ficha do cliente da conversa) — nunca o de outro telefone pelo número: os itens, o endereço e os valores são
+   * dele (o pedido de outro telefone, só a situação, pelo `pedidos_do_cliente`). Com o número, o pedido do número (a ordem do
+   * dono: o código do resumo → a senha → o código do canal, nos últimos 3 dias); sem ele, o mais recente das últimas 24 horas
+   * ainda em andamento, senão o mais recente delas. `chegada` (a mensagem pronta do cardápio, antes da IA): o mesmo resumo
+   * mandado há menos de 10 minutos não sai de novo (a mensagem pronta repetida); a pedido da IA, 2 minutos. E, sem número, só o
+   * pedido da ÚLTIMA HORA: quem "acabou de pedir" por outro telefone recebia o resumo do pedido de ontem deste.
+   */
+  async resumoDoPedidoFeito(ctx: Contexto, dto: unknown) {
+    const corpo = conferirCorpoDoResumo(dto);
+    const cli = await this.clienteDaConversa(ctx);
+    const ped = await this.pedidoParaOResumo(ctx, cli, corpo);
+    if (!ped)
+      return recusa(
+        'sem_pedido',
+        corpo.numero
+          ? `Não há pedido nº ${corpo.numero} deste telefone nos últimos 3 dias: nada foi mandado. Se o cliente pediu de outro telefone, use pedidos_do_cliente com o numero (e o nome, se ele disse) e siga o comoResponder — de outro telefone só se diz a situação.`
+          : `Este telefone não tem pedido ${corpo.chegada ? 'feito na última hora' : 'nas últimas 24 horas'}: nada foi mandado. Pergunte o número do pedido (o do resumo ou da página do pedido) e use pedidos_do_cliente com o numero.`,
+      );
+    const tenantId = ctx.cfg.tenantId;
+    // O tempo de preparo só pesa no agendado ("a cozinha começa às…"): o cardápio só é lido para ele (na resposta do atendente,
+    // o cardápio é montado uma vez — `comMemoDaResposta`).
+    const menu = ped.retiradaTipo === 'agendado' ? await this.cardapio.menu(ctx.token).catch(() => null) : null;
+    const tempoMin = ped.tipo === 'entrega' ? menu?.loja?.tempoEntregaMin : menu?.loja?.tempoRetiradaMin;
+    // ERR-1909: o "novo" que a loja já aceitou (o aviso do aceite passou por aqui) aparece como aceito — o cliente acabou de receber
+    // "pedido aceito"; a situação daqui só muda no ciclo do sync.
+    const aceito = ped.status === 'novo' && (await aceiteJaAvisado(this.db, tenantId, String(ped.id)));
+    const resumo = textoDoPedidoFeito(aceito ? { ...ped, status: 'confirmado' } : ped, { tempoMin: tempoMin ?? null });
+    if (await enviadoHaPouco(this.db, tenantId, String(ped.id), 'cliente_whatsapp', ACAO_DO_RESUMO, corpo.chegada ? 10 : 2))
+      return {
+        ok: true,
+        numero: resumo.numero,
+        situacao: resumo.situacao,
+        jaMandadoHaPouco: true,
+        // Nada saiu nesta vez: a resposta da IA não pode ficar vazia (o cliente ficaria sem resposta).
+        orientacao: `O resumo do pedido${resumo.numero ? ` nº ${resumo.numero}` : ''} já foi mandado há poucos minutos (está logo acima na conversa): não mande de novo e não repita os itens — responda só ao que o cliente perguntou; se não houver outra pergunta, diga numa frase que o resumo está logo acima e a situação do pedido.`,
+      };
+    const enviado = await this.enviarResumo(ctx, resumo.texto);
+    // Gravado ANTES de responder (nunca lança): a mensagem pronta repetida logo depois já acha o "mandei há pouco".
+    await gravarEnvio(this.db, {
+      tenantId,
+      pedidoId: String(ped.id),
+      destino: 'cliente_whatsapp',
+      acao: ACAO_DO_RESUMO,
+      resultado: enviado ? 'enviado' : 'nao_enviado',
+      motivo: enviado
+        ? corpo.chegada
+          ? 'o resumo do pedido, na chegada do cliente pelo cardápio'
+          : 'o resumo do pedido, a pedido do cliente na conversa'
+        : 'o resumo não saiu pelo envio direto: o atendente manda o texto na resposta',
+    });
+    return enviado
+      ? { ok: true, numero: resumo.numero, situacao: resumo.situacao, jaMandou: resumo.texto, orientacao: ORIENTACAO_JA_MANDOU }
+      : {
+          ok: true,
+          numero: resumo.numero,
+          situacao: resumo.situacao,
+          resumo: resumo.texto,
+          orientacao: 'O resumo não saiu pelo envio direto: mande o texto de resumo exatamente como veio, numa mensagem só.',
+        };
+  }
+
+  /** O pedido deste telefone (ou da ficha do cliente) para o resumo — ver `resumoDoPedidoFeito`. */
+  private async pedidoParaOResumo(ctx: Contexto, cli: ClienteDaConversa, { numero, chegada }: { numero: string; chegada: boolean }): Promise<any | null> {
+    const tenantId = ctx.cfg.tenantId;
+    const chave = ctx.conversa.chave;
+    const doTelefone = or(
+      sql`${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone}`)} = ${chave}`,
+      sql`${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone2}`)} = ${chave}`,
+      ...(cli?.id ? [eq(pedidoExterno.clienteId, cli.id)] : []),
+    );
+    // Sem algarismo no que a IA mandou ("o último", "meu pedido"): o mais recente, como sem número.
+    const dito = numero ? numeroDoClienteDito(numero) : null;
+    if (dito) {
+      const achado = await procurarPeloNumero(
+        dito.procurado,
+        colunasDaTabela(pedidoExterno),
+        (onde) =>
+          this.db
+            .select()
+            .from(pedidoExterno)
+            .where(
+              and(
+                eq(pedidoExterno.tenantId, tenantId),
+                onde,
+                doTelefone,
+                isNull(pedidoExterno.deletedAt),
+                gte(pedidoExterno.criadoEm, sql`now() - interval '3 days'`),
+              ),
+            )
+            .orderBy(desc(pedidoExterno.criadoEm))
+            .limit(1),
+        { codigoPrimeiro: true },
+      );
+      return achado.linhas[0] ?? null;
+    }
+    // O em andamento vem antes do encerrado na ORDEM (V39: a escolha no SQL, não depois do `limit`); entre eles, o mais novo.
+    const [recente] = await this.db
+      .select()
+      .from(pedidoExterno)
+      .where(
+        and(
+          eq(pedidoExterno.tenantId, tenantId),
+          doTelefone,
+          isNull(pedidoExterno.deletedAt),
+          gte(pedidoExterno.criadoEm, chegada ? sql`now() - interval '1 hour'` : sql`now() - interval '24 hours'`),
+        ),
+      )
+      .orderBy(sql`(${pedidoExterno.status} in ('concluido', 'entregue', 'cancelado'))`, desc(pedidoExterno.criadoEm), desc(pedidoExterno.id))
+      .limit(1);
+    return recente ?? null;
   }
 
   // ───────────────────────── o estado ─────────────────────────

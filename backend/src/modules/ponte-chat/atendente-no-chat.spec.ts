@@ -356,7 +356,7 @@ describe('as instruções do chat do iFood e da 99', () => {
 
   it('.c4 — o pedido inteiro: itens, pagamento, a hora prometida e o atraso, o agendado e o cancelado (CH-1, CH-5, CH-6)', () => {
     const t = texto();
-    expect(VERSAO_DO_CHAT).toBe('2026-12-09.c4');
+    expect(VERSAO_DO_CHAT >= '2026-12-09.c4').toBe(true);
     for (const campo of ['itens', 'observacao', 'pagamento', 'agendadoPara', 'prometidoAte', 'atrasadoMin', 'motivoDoAtraso', 'motivoCancelamento', 'recadoVaiPara', 'doisPedidos'])
       expect(t).toContain(campo);
     expect(t).toContain('responda pelos itens e pela observacao');
@@ -376,6 +376,16 @@ describe('as instruções do chat do iFood e da 99', () => {
     expect(t).toContain('sem acrescentar outro motivo');
     expect(t).toContain('doisPedidos = true: o cliente tem dois pedidos em andamento');
     expect(t).toContain('O recado para quem entrega NÃO é caso para a equipe');
+  });
+
+  it('.c5 — o troco com o pagamento em dinheiro na entrega é recado à entrega, sem a equipe (a 1ª rodada com o grupo G, G5)', () => {
+    expect(VERSAO_DO_CHAT >= '2026-12-23.c5').toBe(true);
+    for (const t of [texto(), texto({ plataforma: '99food' })]) {
+      expect(t).toContain('O TROCO ("vou pagar com 100"');
+      expect(t).toContain('recado_para_a_entrega com recado = "Troco para R$ 100,00"');
+      expect(t).toContain('sem chamar a equipe; com ok = true');
+      expect(t).toContain('Pago pelo app: diga que já está pago e não precisa de troco');
+    }
   });
 
   it('o teste do atendente: diz que não há pedido', () => {

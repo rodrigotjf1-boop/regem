@@ -33,7 +33,9 @@ import {
   situacoesPorLoja,
 } from '../atendimento/horario-da-equipe';
 import { responsavelNaEsperaSql } from '../cardapio/assuntos-do-atendente';
-import { posicaoNaFila } from '../atendimento/abrir-chamado';
+import { TIPOS_DO_CHAMADO, posicaoNaFila, triagemDoCasoNovo } from '../atendimento/abrir-chamado';
+import { sinaisConferidosPeloRegem } from '../atendimento/sinais-do-caso';
+import { baseDoCaso, comAHora, lerSinais, nivelDaSoma } from '../../common/triagem';
 import { type ResumoDoRobo, resumoDoRobo } from '../atendimento/resumo-do-robo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -620,8 +622,22 @@ export async function chamarAtendenteNoChat(db: any, emitir: Emitir | undefined,
   if (!c || c.tenantId !== tenantIdDoCardapio) throw new UnauthorizedException('Conversa do chat inválida.');
   const urgente = dto?.prioridade === 'urgente' || dto?.urgente === true || dto?.urgente === 'true';
   const resumo = resumoDoRobo(dto, urgente);
-  // Lidos fora da transação: a situação da equipe da loja e a fala de agora do cliente (o texto do caso).
-  const [equipe, fala] = await Promise.all([situacoesPorLoja(db, c.tenantId, [c.unidadeId]), ultimaFalaDoCliente(db, c)]);
+  // Lidos fora da transação: a situação da equipe da loja, a fala de agora do cliente (o texto do caso) e os sinais que o Regem
+  // confere no pedido da conversa (o atraso, a alergia, o entregador na porta, a fala delicada — os mesmos do WhatsApp; nunca
+  // rejeita).
+  const [equipe, fala, sinaisDoRegem] = await Promise.all([
+    situacoesPorLoja(db, c.tenantId, [c.unidadeId]),
+    ultimaFalaDoCliente(db, c),
+    sinaisConferidosPeloRegem(db, c.tenantId, { pedidoId: c.pedidoId, textos: [dto?.mensagem, resumo?.motivo, resumo?.quer] }),
+  ]);
+  // A TRIAGEM (mig 534) pela MESMA regra do WhatsApp e da conversa de teste do chat (`simularChamadoPeloRobo`, V74): a proposta
+  // da IA (nivel e o porquê), o padrão do TIPO que ela disse (o caso fica 'chat'; "faltou item" é erro = Urgente), os sinais e o
+  // irritado. Antes o caso do chat nascia sem nível — sempre Pouco urgente (a 1ª rodada com o grupo G, 23/12/2026, G7).
+  const tipoDaIa = TIPOS_DO_CHAMADO.includes(String(dto?.tipo ?? '')) ? String(dto.tipo) : 'humano';
+  const triagem = triagemDoCasoNovo(
+    { nivel: dto?.nivel, nivelMotivo: dto?.porque ?? dto?.nivelMotivo, sinais: sinaisDoRegem, prioridade: urgente ? 'urgente' : 'normal' },
+    tipoDaIa,
+  );
   const r = await db.transaction(async (tx: any) => {
     await tx.execute(sql`select 1 from robo_config where tenant_id = ${c.tenantId}::uuid for update`);
     // V83: a leitura de ANTES de abrir decide o "já chamei" — com a conversa já com a equipe, o robô não fala por cima.
@@ -649,7 +665,30 @@ export async function chamarAtendenteNoChat(db: any, emitir: Emitir | undefined,
         returning *, (select prioridade from antes) as "prioridadeAntes"`),
     );
     const novo = casos.novos.length > 0;
-    return { linha, novo, subiu: !novo && prioridadeAntes !== 'urgente' && linha.prioridade === 'urgente' };
+    // O nível: no caso novo, o da triagem; no aberto, só SOBE — e, depois de uma mudança à mão, só por um sinal novo (TR-5,
+    // `nivelDaSoma`), com o relógio do alvo contando da subida. O caso que a ponte abriu sozinha (sem nível) parte do padrão.
+    const baseAntes = baseDoCaso({ nivel: linha.nivel, tipo: linha.tipo, prioridade: prioridadeAntes, sinais: linha.sinais });
+    const nivelNovo = novo
+      ? triagem.nivel
+      : nivelDaSoma({ base: baseAntes, nivelManual: linha.nivel_manual, novoNivel: triagem.nivel, novosSinais: triagem.sinais ?? [] });
+    const sinaisJuntos = lerSinais([...(Array.isArray(linha.sinais) ? linha.sinais : []), ...comAHora(triagem.sinais ?? [])]);
+    const comAIa = triagem.nivelIa != null && !linha.nivel_manual;
+    let final = linha;
+    if (nivelNovo != null || sinaisJuntos.length > lerSinais(linha.sinais).length) {
+      [final] = linhas(
+        await tx.execute(sql`
+          update atendimento_chamado
+             set nivel = coalesce(${nivelNovo}::smallint, nivel),
+                 nivel_desde = case when ${!novo && nivelNovo != null}::boolean then now() else nivel_desde end,
+                 nivel_ia = case when ${nivelNovo != null && comAIa}::boolean then ${triagem.nivelIa}::smallint else nivel_ia end,
+                 nivel_ia_motivo = case when ${nivelNovo != null && comAIa}::boolean then ${triagem.nivelIaMotivo}::text else nivel_ia_motivo end,
+                 sinais = ${sinaisJuntos.length ? JSON.stringify(sinaisJuntos) : null}::jsonb
+           where id = ${id}::uuid and tenant_id = ${c.tenantId}::uuid
+          returning *`),
+      );
+    }
+    const subiuNivel = !novo && nivelNovo != null;
+    return { linha: final, novo, subiu: (!novo && prioridadeAntes !== 'urgente' && linha.prioridade === 'urgente') || subiuNivel };
   });
   const caso = r.linha;
   // O caso novo — ou o que SUBIU para urgente — toca na tela de novo (como no Direct); somar sem subir só avisa que mudou.

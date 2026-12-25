@@ -44,6 +44,7 @@ import { formasNoCadastro, telefoneCadastro } from '../../common/telefone-chave'
 import { assinarCliente, verificarCliente } from './cliente-token';
 import { PedidoEmAndamentoError, esquecerCliente } from './esquecer-cliente';
 import { definirNoPerfil, promocoesDoPerfil } from '../cardapio/promocoes-cardapio';
+import { itensParaPedirDeNovo } from '../cardapio/pedir-de-novo';
 import { exigirBooleano } from '../../common/exigir';
 import { segredoDoRoboOk } from '../../common/segredo-robo';
 import { SegmentoImport, mapearTabela, nomeUtil, parseCsvClientes, segmentoPeloArquivo } from './importar-planilha';
@@ -1576,7 +1577,8 @@ export class ClienteService {
         );
       }
     }
-    return { itens: p.itens };
+    // Ligados ao cardápio de hoje (ERR-1917): o pedido do Anota AI, do iFood e da 99 não traz `produtoId`, e as opções mudam de id.
+    return { itens: await itensParaPedirDeNovo(this.db, c.tenantId, p.itens) };
   }
 
   // Carrega um pedido do cliente garantindo posse, com dados p/ solicitações.

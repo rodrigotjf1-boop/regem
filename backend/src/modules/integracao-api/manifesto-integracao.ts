@@ -394,6 +394,16 @@ export const ROTAS_DA_PORTA: readonly RotaDaPorta[] = [
       atualizado: true,
       gerado_em: QUANDO,
       loja_id: LOJA,
+      kds: [
+        {
+          id: '1f0c2a3b-0000-4000-8000-000000000015',
+          nome: 'KDS Montagem',
+          ativo: true,
+          canal: 'balcao',
+          vai_para: '1f0c2a3b-0000-4000-8000-000000000016',
+        },
+        { id: '1f0c2a3b-0000-4000-8000-000000000016', nome: 'KDS Despacho', ativo: true, canal: null, vai_para: null },
+      ],
       pedidos: [
         {
           id: '1f0c2a3b-0000-4000-8000-000000000013',
@@ -410,6 +420,8 @@ export const ROTAS_DA_PORTA: readonly RotaDaPorta[] = [
           pronto_em: null,
           entregue_em: null,
           cancelado_em: null,
+          kds_id: '1f0c2a3b-0000-4000-8000-000000000016',
+          passagens: [{ kds_id: '1f0c2a3b-0000-4000-8000-000000000015', pronto_em: QUANDO, lado: 'impar', forcado: false }],
           itens: [{ id: '1f0c2a3b-0000-4000-8000-000000000014', produto_id: PRODUTO, ficha_id: FICHA, descricao: 'X-Burger', quantidade: 1 }],
         },
       ],

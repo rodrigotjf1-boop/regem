@@ -33,6 +33,8 @@ import {
 import { templateDe, type TemplateChave } from './tipos-template';
 import { useInteresseDoCardapio } from './interesse-do-cardapio';
 import { chaveDaConferencia, codigoDoCupom, conferirNoEnvio, cupomNoEnvio, guardadoNoCampo, type CupomConferido } from './cupom-na-tela';
+import { ehObrigatorio, juntarNaSacola, linhaDaSacola, marcadasDeFabrica } from './escolhas-do-produto';
+import { avisoDeNovo, cartaoDeNovo, linhasProntas, montarDeNovo, nadaParaRepetir, pedeEscolha, type ItemDeNovo } from './pedir-de-novo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -157,12 +159,12 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
   const camadaEtapa = [...pilha].reverse().find((c) => ehEtapa(c));
   const etapaAtual: Etapa | null = camadaEtapa ? (camadaEtapa.slice(6) as Etapa) : null;
 
-  // Toast curto (item na sacola, cupom, código copiado).
+  // Toast curto (item na sacola, cupom, código copiado); a frase comprida fica o tempo de ler.
   const toastT = useRef<ReturnType<typeof setTimeout> | null>(null);
   const avisar = useCallback((m: string) => {
     setToast(m);
     if (toastT.current) clearTimeout(toastT.current);
-    toastT.current = setTimeout(() => setToast(''), 2400);
+    toastT.current = setTimeout(() => setToast(''), Math.max(2400, m.length * 60));
   }, []);
   useEffect(() => () => { if (toastT.current) clearTimeout(toastT.current); }, []);
 
@@ -385,7 +387,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     const viu = (paraVoceIds.voceViu ?? []).map(vale).filter(Boolean);
     const ordemCategorias = (paraVoceIds.ordemCategorias ?? []).map(String);
     if (!sempre && !viu.length && !ordemCategorias.length) return null;
-    const nome = String(perfil?.nome ?? '').trim().split(/\s+/)[0] || null;
+    const nome = String(perfil?.cliente?.nome ?? '').trim().split(/\s+/)[0] || null;
     return { sempre, viu, ordemCategorias, nome };
   }, [paraVoceIds, produtos, perfil]);
 
@@ -399,6 +401,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     }
     api.cardapioUltimoPedido(token, getClienteToken(token) || undefined).then(setUltimoPedido).catch(() => setUltimoPedido(null));
   }, [menu, token, chk.telefone, ident]);
+  const pecaDeNovo = useMemo(() => cartaoDeNovo(montarDeNovo(ultimoPedido?.itens, produtos)), [ultimoPedido, produtos]);
 
   // Modo raio ou mapa: se o endereço não tem coordenadas, geocodifica o endereço
   // digitado (CEP/rua) para calcular o frete (pela distância ou pela área).
@@ -509,25 +512,28 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
 
   /** Produto que pede escolha antes de entrar na sacola (variação ou grupo obrigatório). */
   const precisaEscolha = useCallback(
-    (p: any) => (p?.variacoes?.length ?? 0) > 0 || (p?.grupos ?? []).some((g: any) => g.obrigatorio || g.min),
+    (p: any) => (p?.variacoes?.length ?? 0) > 0 || (p?.grupos ?? []).some(ehObrigatorio),
     [],
   );
 
   function onAdd(item: CartItem) {
     interesse.adicionado(item.produtoId);
-    setCart((c) => {
-      const ex = c.find((i) => i.key === item.key);
-      if (ex) return c.map((i) => (i.key === item.key ? { ...i, qtd: i.qtd + item.qtd } : i));
-      return [...c, item];
-    });
+    setCart((c) => juntarNaSacola(c, [item]));
     setSel(null);
     setPulo((n) => n + 1);
     // Com a sacola aberta, o item já aparece na lista: o aviso só cobriria o total.
     if (!checkoutAberto) avisar(`${item.nome} está na sacola`);
   }
-  /** Fecha o produto (camada de cima) e põe o item na sacola. */
+  /** Fecha o produto (camada de cima) e põe o item na sacola. No "Pedir de novo", o próximo que pede escolha entra no lugar. */
   function adicionarDoProduto(item: CartItem) {
     onAdd(item);
+    filaDeEscolha.current = filaDeEscolha.current.slice(1);
+    const [proximo] = filaDeEscolha.current;
+    if (proximo) {
+      abrirDaFila();
+      avisar(`${item.nome} está na sacola. ${pedeEscolha(proximo)}`);
+      return;
+    }
     setPilha((p) => (p[p.length - 1] === 'produto' ? p.slice(0, -1) : p));
   }
   function abrirProduto(p: any) {
@@ -567,23 +573,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     if (!p || p.esgotado) return;
     const full = produtos.find((x: any) => x.id === p.id) ?? p;
     if (precisaEscolha(full)) return abrirProduto(full);
-    const marcadas: any[] = (full.grupos ?? []).flatMap((g: any) => {
-      const m = (g.opcoes ?? []).filter((o: any) => o.padraoMarcada);
-      return g.max != null ? m.slice(0, g.max) : m;
-    });
-    const complementos: string[] = marcadas.map((o: any) => o.id);
-    const preco = Number(full.precoVenda ?? p.precoVenda ?? 0) + marcadas.reduce((s, o) => s + (Number(o.precoDelta) || 0), 0);
-    onAdd({
-      key: `${full.id}::${[...complementos].sort().join(',')}:`,
-      produtoId: full.id,
-      variacaoId: undefined,
-      complementos,
-      nome: full.nome,
-      sub: marcadas.map((o: any) => o.nome).join(' · '),
-      preco,
-      obs: '',
-      qtd: 1,
-    });
+    onAdd(linhaDaSacola(full, { complementos: marcadasDeFabrica(full.grupos), obs: '', qtd: 1 }));
   }
   function mudarQtd(key: string, d: number) {
     setCart((c) => c.map((i) => (i.key === key ? { ...i, qtd: i.qtd + d } : i)).filter((i) => i.qtd > 0));
@@ -592,33 +582,55 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     setCart((c) => c.filter((i) => i.key !== key));
   }
 
-  // "Pedir de novo": recompõe o carrinho a partir do snapshot do pedido.
-  function reordenar(itens: any[]) {
-    const novos: CartItem[] = (itens ?? []).map((it, i) => ({
-      key: `${it.produtoId}::${it.variacaoId ?? ''}::re${i}`,
-      produtoId: it.produtoId,
-      variacaoId: it.variacaoId || undefined,
-      complementos: [],
-      nome: it.descricao ?? 'Item',
-      sub: '',
-      preco: Number(it.precoUnitario ?? 0),
-      obs: it.observacao || '',
-      qtd: Number(it.quantidade) || 1,
-    }));
-    if (novos.length) {
-      setCart((c) => [...c, ...novos]);
-      setPulo((n) => n + 1);
-      avisar(novos.length === 1 ? `${novos[0].nome} está na sacola` : `${novos.length} itens na sacola`);
-    }
+  // "PEDIR DE NOVO" (ERR-1917; a conta está em `pedir-de-novo.ts`): o que dá para pedir igual entra na sacola; o que pede
+  // escolha abre a tela do produto, um por vez — o primeiro desta fila é o que está aberto.
+  const filaDeEscolha = useRef<ItemDeNovo[]>([]);
+  const vezDoProduto = useRef(0);
+  function abrirDaFila() {
+    const [item] = filaDeEscolha.current;
+    if (!item) return;
+    vezDoProduto.current += 1;
+    // `vez`: a tela nasce de novo a cada item, também quando o próximo é o mesmo produto.
+    setSel({ ...item.produto, inicial: item.escolhas, vez: vezDoProduto.current });
+    abrir('produto');
   }
+  // Fechou a tela sem escolher: o "Pedir de novo" para aqui e diz o que não entrou.
+  useEffect(() => {
+    if (!filaDeEscolha.current.length || pilha.includes('produto')) return;
+    avisar(`Ficou de fora: ${filaDeEscolha.current.map((i) => i.produto.nome).join(', ')}`);
+    filaDeEscolha.current = [];
+  }, [pilha, avisar]);
+  /** Leva o pedido antigo para a sacola. Devolve o motivo quando nada dele pode entrar (quem chamou mostra). */
+  function reordenar(itens: any[]): string | null {
+    const d = montarDeNovo(itens, produtos);
+    if (!d.itens.length) return nadaParaRepetir(d);
+    const prontas = linhasProntas(d);
+    fecharTudo();
+    if (prontas.length) {
+      for (const l of prontas) interesse.adicionado(l.produtoId);
+      setCart((c) => juntarNaSacola(c, prontas));
+      setPulo((n) => n + 1);
+    }
+    filaDeEscolha.current = d.itens.filter((i) => !i.pronto);
+    abrirDaFila();
+    avisar(avisoDeNovo(d));
+    return null;
+  }
+  // Com a resposta a caminho, o botão espera: o segundo toque punha o pedido em dobro na sacola.
+  const [repetindo, setRepetindo] = useState(false);
   async function reordenarUltimo() {
     const ct = getClienteToken(token);
-    if (!ct || !ultimoPedido) return;
+    if (!ct || !ultimoPedido || repetindo) return;
+    setRepetindo(true);
     try {
       const r: any = await api.clientePedirDeNovo(token, ultimoPedido.id, ct);
-      reordenar(r.itens ?? []);
-    } catch {
-      avisar('Não foi possível repetir o pedido agora.');
+      const motivo = reordenar(r.itens);
+      if (motivo) avisar(motivo);
+    } catch (e) {
+      // A recusa com motivo (o pedido foi um prêmio, e não há outro para usar) é dita como veio.
+      avisar(e instanceof ApiError && e.status === 400 ? e.message : 'Não foi possível repetir o pedido agora.');
+    } finally {
+      setRepetindo(false);
     }
   }
 
@@ -1396,7 +1408,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     pilha, topo, abrir, voltar, fecharTudo, etapaAtual, checkoutAberto, toast, avisar, pulo, abaInicialConta,
     // produto e carrinho
     sel, abrirProduto, adicionarRapido, adicionarDoProduto, onAdd,
-    cart, qtdItens, total, mudarQtd, removeItem, upsell: upsellFinal, reordenar, reordenarUltimo, ultimoPedido, paraVoce,
+    cart, qtdItens, total, mudarQtd, removeItem, upsell: upsellFinal, reordenar, reordenarUltimo, repetindo, pecaDeNovo, paraVoce,
     // checkout
     chk, setChk, etapas, falta, avancar, abrirSacola, fecharCheckout, podeExpresso, trocarNoExpresso, ultimoDoPerfil,
     encAtiva, enc, agendar, km, bairroSel,

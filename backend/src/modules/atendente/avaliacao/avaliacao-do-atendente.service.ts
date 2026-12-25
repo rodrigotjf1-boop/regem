@@ -10,11 +10,11 @@ import { assinarConversa } from '../../../common/conversa-do-robo';
 import { FalhaDaIa, IaEmpresaService, PedidoDeIa, RespostaDaIa } from '../../ia/ia-empresa.service';
 import { UsoDaChamada, custoEstimadoUsd } from '../../ia/ia.regras';
 import { RoboPedidoService } from '../../cardapio/robo-pedido.service';
-import { VERSAO_INSTRUCOES } from '../../cardapio/robo-instrucoes';
+import { VERSAO_INSTRUCOES, instrucoesDoChat, instrucoesDoRobo } from '../../cardapio/robo-instrucoes';
 import { DeliveryService } from '../../delivery/delivery.service';
 import { PonteChatService } from '../../ponte-chat/ponte-chat.service';
 import { AtendenteService } from '../atendente.service';
-import { FERRAMENTAS_DO_ATENDENTE } from '../atendente-ferramentas';
+import { FERRAMENTAS_DO_ATENDENTE, FERRAMENTAS_DO_CHAT } from '../atendente-ferramentas';
 import { VERSAO_DO_FLUXO, modeloDoAtendente } from '../atendente.regras';
 import { CATALOGO_DA_AVALIACAO, SITUACOES_QUE_CONVERSAM, SituacaoDaAvaliacao } from './catalogo';
 import {
@@ -50,7 +50,7 @@ import {
   limparEmpresaDeAvaliacao,
   renovarPonteDaAvaliacao,
 } from './empresa-de-avaliacao';
-import { PedidoDoPreparo, chuvaDaSituacaoSozinha, horarioDaSituacaoSozinha, prepararSituacao, situacaoSozinha } from './preparos';
+import { PedidoDoPreparo, chuvaDaSituacaoSozinha, comONumeroDoPedido, horarioDaSituacaoSozinha, prepararSituacao, situacaoSozinha } from './preparos';
 import { usoDoAtendentePorEmpresa } from '../../atendimento/desempenho-do-atendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -111,7 +111,17 @@ const somarUso = (a: UsoDaChamada, b: UsoDaChamada) => {
  * nas instruções ou nas ferramentas muda a versão — o portão compara por ela.
  */
 export function versaoDoAtendente(): string {
-  const ferramentas = createHash('sha256').update(JSON.stringify(FERRAMENTAS_DO_ATENDENTE)).digest('hex').slice(0, 6);
+  // A impressão leva as ferramentas (do WhatsApp e do chat) e o TEXTO das instruções que a rodada usa (o WhatsApp no fluxo 2 e o
+  // chat do iFood e da 99): mudar o texto sem subir a marca .fNN (as quatro correções de 22 e 23/12 ficaram todas na .f91) ainda
+  // muda a versão — o Console diz "ainda não foi avaliada" e o portão compara de verdade. As instruções não leem a hora.
+  const ferramentas = createHash('sha256')
+    .update(JSON.stringify(FERRAMENTAS_DO_ATENDENTE))
+    .update(JSON.stringify(FERRAMENTAS_DO_CHAT))
+    .update(instrucoesDoRobo({ loja: LOJA_DE_AVALIACAO.nome }, '2').texto)
+    .update(instrucoesDoChat({ loja: LOJA_DE_AVALIACAO.nome, plataforma: 'ifood' }).texto)
+    .update(instrucoesDoChat({ loja: LOJA_DE_AVALIACAO.nome, plataforma: '99food' }).texto)
+    .digest('hex')
+    .slice(0, 6);
   const instrucoes = VERSAO_INSTRUCOES.includes('.') ? `.${VERSAO_INSTRUCOES.split('.').pop()}` : VERSAO_INSTRUCOES;
   return `${instrucoes} · fluxo ${VERSAO_DO_FLUXO} · ${ferramentas}`;
 }
@@ -483,6 +493,8 @@ export class AvaliacaoDoAtendenteService {
     const robo = this.pegar(RoboPedidoService);
     const pedirAtendente = this.pedidor(uso.atendente, falha);
     const pedirCliente = this.pedidor(uso.cliente, falha);
+    // O número do pedido do preparo na fala e no objetivo (C19 a C21): o cliente simulado, a juíza e a primeira fala usam a cópia.
+    s = comONumeroDoPedido(s, preparo);
     let fala = s.cliente!.fala;
     let terminou = false;
     let passou = false;

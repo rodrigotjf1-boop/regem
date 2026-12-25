@@ -25423,6 +25423,44 @@
         ]
       }
     },
+    "/api/v1/publico/bot/pedido/resumo": {
+      "post": {
+        "operationId": "RoboPedidoController_resumo",
+        "parameters": [
+          {
+            "name": "x-regem-robo-segredo",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-regem-conversa",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "RoboPedido"
+        ]
+      }
+    },
     "/api/v1/publico/bot/pedido/recado-da-entrega": {
       "post": {
         "operationId": "RoboPedidoController_recadoDaEntrega",
@@ -32669,6 +32707,340 @@
         },
         "tags": [
           "Vencimentos"
+        ]
+      }
+    },
+    "/api/v1/cardapio-papel": {
+      "get": {
+        "operationId": "CardapioPapelController_situacao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CardapioPapel"
+        ]
+      }
+    },
+    "/api/v1/cardapio-papel/opcoes": {
+      "get": {
+        "operationId": "CardapioPapelController_opcoes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CardapioPapel"
+        ]
+      }
+    },
+    "/api/v1/cardapio-papel/folha": {
+      "post": {
+        "operationId": "CardapioPapelController_folha",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CardapioPapel"
+        ]
+      }
+    },
+    "/api/v1/cardapio-papel/dispensar": {
+      "post": {
+        "operationId": "CardapioPapelController_dispensar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CardapioPapel"
+        ]
+      }
+    },
+    "/api/v1/notas-compra": {
+      "get": {
+        "operationId": "NotasCompraController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/situacao": {
+      "get": {
+        "operationId": "NotasCompraController_situacao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/disponivel": {
+      "get": {
+        "operationId": "NotasCompraController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/pin": {
+      "get": {
+        "operationId": "NotasCompraController_pin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/buscar-pela-chave": {
+      "post": {
+        "operationId": "NotasCompraController_buscarPelaChave",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/lojas/{unidadeId}/ligar": {
+      "post": {
+        "operationId": "NotasCompraController_ligar",
+        "parameters": [
+          {
+            "name": "unidadeId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/lojas/{unidadeId}/desligar": {
+      "post": {
+        "operationId": "NotasCompraController_desligar",
+        "parameters": [
+          {
+            "name": "unidadeId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/ciencia/autorizar": {
+      "post": {
+        "operationId": "NotasCompraController_autorizarCiencia",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/ciencia/desligar": {
+      "post": {
+        "operationId": "NotasCompraController_desligarCiencia",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/confirmar-lote": {
+      "post": {
+        "operationId": "NotasCompraController_confirmarLote",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/{id}": {
+      "get": {
+        "operationId": "NotasCompraController_detalhe",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/{id}/anotar": {
+      "post": {
+        "operationId": "NotasCompraController_anotar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/{id}/avisar-presidente": {
+      "post": {
+        "operationId": "NotasCompraController_avisarPresidente",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/notas-compra/{id}/responder": {
+      "post": {
+        "operationId": "NotasCompraController_responder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "NotasCompra"
         ]
       }
     },
@@ -41227,6 +41599,77 @@
           "atualizado"
         ]
       },
+      "KdsDaLojaIntegracao": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "O KDS — o mesmo id de `kds_id` nos pedidos e nas passagens."
+          },
+          "nome": {
+            "type": "string",
+            "description": "O nome que a loja deu ao KDS (\"Montagem balcão\")."
+          },
+          "ativo": {
+            "type": "boolean",
+            "description": "false = o KDS está desligado: não recebe pedido novo, mas um pedido da janela pode ter passado por ele."
+          },
+          "canal": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "balcao",
+              "delivery"
+            ],
+            "description": "Os pedidos que o KDS recebe: `delivery` = os de `origem` \"delivery\"; `balcao` = todos os outros (balcão, mesa, comanda, totem e retirada). null = os dois."
+          },
+          "vai_para": {
+            "type": "string",
+            "nullable": true,
+            "description": "O KDS para onde o pedido segue quando fica pronto neste (o desligado no meio do caminho é pulado). null = termina neste."
+          }
+        },
+        "required": [
+          "id",
+          "nome",
+          "ativo",
+          "canal",
+          "vai_para"
+        ]
+      },
+      "PassagemDoPedidoIntegracao": {
+        "type": "object",
+        "properties": {
+          "kds_id": {
+            "type": "string",
+            "description": "O KDS em que o pedido ficou pronto e de onde seguiu para o próximo."
+          },
+          "pronto_em": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Quando a cozinha tocou em \"Pronto\" naquele KDS."
+          },
+          "lado": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "par",
+              "impar"
+            ],
+            "description": "De que lado o pedido estava, com a tela do KDS dividida em pares e ímpares (cada lado é uma bancada). null = a tela estava inteira, ou a loja ainda não tem a versão que grava o lado."
+          },
+          "forcado": {
+            "type": "boolean",
+            "description": "true = quem deu o \"Pronto\" foi o despacho, e não o KDS: a hora não é a de quem montou."
+          }
+        },
+        "required": [
+          "kds_id",
+          "pronto_em",
+          "lado",
+          "forcado"
+        ]
+      },
       "VariacaoDoItemIntegracao": {
         "type": "object",
         "properties": {
@@ -41456,6 +41899,18 @@
             "nullable": true,
             "format": "date-time"
           },
+          "kds_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "O KDS em que o pedido está (ou em que terminou). null = o pedido não foi mandado a um KDS só: aparece em todos os que atendem o canal dele, e o que tocar primeiro em \"Pronto\" o termina."
+          },
+          "passagens": {
+            "description": "Os KDS por onde o pedido já passou, na ordem, com a hora do \"Pronto\" em cada um. O último KDS do caminho não entra aqui: a hora dele é o `pronto_em` do pedido.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PassagemDoPedidoIntegracao"
+            }
+          },
           "itens": {
             "type": "array",
             "items": {
@@ -41478,6 +41933,8 @@
           "pronto_em",
           "entregue_em",
           "cancelado_em",
+          "kds_id",
+          "passagens",
           "itens"
         ]
       },
@@ -41500,6 +41957,13 @@
             "type": "string",
             "nullable": true,
             "description": "A loja do token."
+          },
+          "kds": {
+            "description": "Os KDS de produção e de despacho da loja, pelo nome.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KdsDaLojaIntegracao"
+            }
           },
           "pedidos": {
             "description": "Os pedidos em produção (até 24 h de criados) e os concluídos ou cancelados nas últimas 2 horas, na ordem em que entraram.",

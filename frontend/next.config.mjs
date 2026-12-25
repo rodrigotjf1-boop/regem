@@ -6,36 +6,53 @@
 // troca a base dos endereços da página), a moldura negada (menos no cardápio), a origem só de passagem a outro site, os
 // recursos do aparelho só para a própria tela, e a janela aberta por outro site separada da nossa.
 //
-// SÓ RELATAR, na nuvem: a política completa de onde vêm os programas, estilos, imagens, conexões e molduras. O navegador
-// não bloqueia nada e manda um relato a cada vez que algo sairia dela (`POST /api/v1/csp/relato`, só a contagem, mig 587).
-// Com os relatos na mão, a política passa a valer num PR próprio. No servidor da loja ela ainda não vai: a API mora na
-// porta 3002 do mesmo endereço e os relatos iriam à nuvem por fora — fica para quando a da nuvem estiver valendo.
+// VALE na nuvem desde 24/12/2026: a política completa de onde vêm os programas, estilos, imagens, conexões e molduras. O que
+// sai dela o navegador BLOQUEIA e relata (`POST /api/v1/csp/relato`, só a contagem, mig 587). Antes ela passou 7 dias só
+// relatando, com a tela em uso, e o que os relatos e o código mostraram entrou na lista. Recurso novo que busca algo de fora
+// põe a origem AQUI, com o motivo: o `check:cabecalhos` reprova o programa e a leitura que ficarem sem ela, e o roteiro
+// `politica-da-tela` abre todas as páginas com a política valendo. No servidor da loja ela ainda não vai: a API mora na
+// porta 3002 do mesmo endereço, que muda de loja para loja — peça própria, com o teste na loja.
 
 /** A base que vale para toda página: nada de plugin, base dos endereços só a própria. */
 const BASICAS = ["object-src 'none'", "base-uri 'self'"];
 
-/** A política completa da tela da nuvem (só relatar por enquanto). Cada origem de fora com o motivo. */
+/** Os arquivos públicos do armazenamento do Regem (só leitura: o envio é por outro caminho, pela API). */
+export const FOTOS_DO_REGEM = 'https://*.supabase.co/storage/v1/object/public/';
+
+/** A política completa da tela da nuvem. Cada origem de fora com o motivo. */
 export const POLITICA_DA_NUVEM = [
   "default-src 'self'",
-  // 'unsafe-inline': o Next põe programas na página para montar a tela; o SDK do Facebook (cadastro do WhatsApp oficial) e
-  // o widget do chat do iFood (Atendimento) vêm de fora.
-  "script-src 'self' 'unsafe-inline' https://connect.facebook.net https://widgets.ifood.com.br",
+  // 'unsafe-inline': o Next põe programas na página para montar a tela. De fora vêm o SDK do Facebook (cadastro do WhatsApp
+  // oficial), o widget do chat do iFood (Atendimento) e a medida de visitas que a Cloudflare põe na página ao entregá-la.
+  "script-src 'self' 'unsafe-inline' https://connect.facebook.net https://widgets.ifood.com.br https://static.cloudflareinsights.com",
   "style-src 'self' 'unsafe-inline'",
   // Fotos de produto, do cliente e do mapa (OpenStreetMap) vêm de vários lugares.
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
   "media-src 'self' data: blob: https:",
-  // A API e o tempo real da nuvem; o CEP (ViaCEP), o endereço (Google e OpenStreetMap); o Facebook e o iFood dos SDKs.
-  "connect-src 'self' https://api.dmsregem.com wss://api.dmsregem.com https://viacep.com.br https://maps.googleapis.com https://nominatim.openstreetmap.org https://*.facebook.com https://*.ifood.com.br",
+  // A API e o tempo real da nuvem; o CEP (ViaCEP), o endereço (Google e OpenStreetMap); o Facebook e o iFood dos SDKs (o do
+  // Facebook também lê do endereço de onde vem); e as fotos públicas do armazenamento do Regem, que a Gestão do catálogo lê
+  // para enquadrar e mandar ao iFood (`LEITURA_DIRETA_DE_FOTO`, em `lib/conferencia-apps.ts` — a de outro endereço é lida
+  // pela própria imagem).
+  `connect-src 'self' https://api.dmsregem.com wss://api.dmsregem.com https://viacep.com.br https://maps.googleapis.com https://nominatim.openstreetmap.org https://connect.facebook.net https://*.facebook.com https://*.ifood.com.br ${FOTOS_DO_REGEM}`,
   // O mapa da loja (Google ou OpenStreetMap) e as molduras dos SDKs do Facebook e do iFood.
   "frame-src 'self' https://www.google.com https://www.openstreetmap.org https://*.facebook.com https://*.ifood.com.br",
   "worker-src 'self' blob:",
   "manifest-src 'self'",
   ...BASICAS,
   "form-action 'self'",
-  // Sem `frame-ancestors`: o navegador o ignora no "só relatar" — a moldura já está negada na política que vale.
+  // Endereço `http://` de foto (o que um app de entrega mandou) é pedido por HTTPS, em vez de barrado. Só na nuvem: no
+  // servidor da loja, o acesso pelo endereço local é sem certificado.
+  'upgrade-insecure-requests',
   'report-uri https://api.dmsregem.com/api/v1/csp/relato',
 ].join('; ');
+
+/** Nenhuma tela do app pode ser embutida em outro site (a exceção é o cardápio, ver as regras de baixo). */
+const SEM_MOLDURA = "frame-ancestors 'none'";
+/** Tudo, menos o segmento `c` (o cardápio): `/caixa`, `/cadastros` e afins começam com "c" e entram. */
+const TUDO_MENOS_O_CARDAPIO = '/:caminho((?!c(?:/|$)).*)';
+/** Só no endereço da nuvem. */
+const NA_NUVEM = [{ type: 'host', value: 'app.dmsregem.com' }];
 
 const nextConfig = {
   // 'standalone' gera um server.js autossuficiente para rodar em container (Dokploy/Docker).
@@ -69,28 +86,32 @@ const nextConfig = {
           { key: 'Content-Security-Policy', value: BASICAS.join('; ') },
         ],
       },
-      // Tudo, menos o segmento `c` (o cardápio): `/caixa`, `/cadastros` e afins começam com "c" e entram.
       // Nenhuma tela do app pode ser embutida em outro site: quem enquadra a tela induz o clique em "Autorizar",
       // "Revogar", "Cancelar" ou no PIN do Mister (clickjacking). Nenhum produto da DMS nem programa da loja embute o
       // app (conferido: sem `iframe` nem `webview` no front, na ponte do chat e no edge).
       {
-        source: '/:caminho((?!c(?:/|$)).*)',
+        source: TUDO_MENOS_O_CARDAPIO,
         headers: [
           { key: 'X-Frame-Options', value: 'DENY' },
-          { key: 'Content-Security-Policy', value: [...BASICAS, "frame-ancestors 'none'"].join('; ') },
+          { key: 'Content-Security-Policy', value: [...BASICAS, SEM_MOLDURA].join('; ') },
         ],
       },
-      // Só no endereço da nuvem:
+      // Só na nuvem, e por isso embaixo (vencem as de cima): a política completa — a do cardápio, que pode ser embutido…
       {
         source: '/:caminho*',
-        has: [{ type: 'host', value: 'app.dmsregem.com' }],
+        has: NA_NUVEM,
         headers: [
           // HTTPS sempre. No servidor da loja (regem.local, certificado próprio) o HSTS poderia travar o acesso pela rede
           // local de um aparelho que já abriu por HTTPS.
           { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
-          // A política completa, só relatando.
-          { key: 'Content-Security-Policy-Report-Only', value: POLITICA_DA_NUVEM },
+          { key: 'Content-Security-Policy', value: POLITICA_DA_NUVEM },
         ],
+      },
+      // … e a de todo o resto, com a moldura negada.
+      {
+        source: TUDO_MENOS_O_CARDAPIO,
+        has: NA_NUVEM,
+        headers: [{ key: 'Content-Security-Policy', value: `${POLITICA_DA_NUVEM}; ${SEM_MOLDURA}` }],
       },
     ];
   },

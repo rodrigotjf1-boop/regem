@@ -342,7 +342,9 @@ descrever('pedido de canal aceito pela nuvem com o servidor da loja ligado (ERR-
   it('IMP-R2-02: a falha na 2ª impressora de produção não deixa a cozinha pela metade; a volta grava as duas', async () => {
     delete process.env.EDGE_MODE;
     const l = await loja();
-    // A via de produção COMPLETA vai à impressora do caixa; a direcionada, à Cozinha — duas vias de produção.
+    // A via de produção COMPLETA vai à impressora do caixa; a direcionada, à Cozinha — duas vias de produção. Desde 24/12/2026 a
+    // via de produção só sai em impressora com "Faz produção" (pedido do dono): aqui a do caixa também faz — são as DUAS do caso.
+    await q(`update equipamento set faz_producao = true where id = $1`, [l.cupom]);
     await q(`update delivery_config set cupom_perfis = $2::jsonb where tenant_id = $1`, [
       l.t,
       JSON.stringify({ producao_delivery: { impressoras: [l.cupom] } }),
@@ -390,6 +392,32 @@ descrever('pedido de canal aceito pela nuvem com o servidor da loja ligado (ERR-
     } finally {
       db.insert = insertOriginal;
     }
+  });
+
+  // 24/12/2026 (pedido do dono: "impressora que imprime via de caixa não recebe via de produção"): a via de produção COMPLETA
+  // marcada na impressora do caixa (sem "Faz produção") não sai nela, nem no pedido que chega já aceito; a Cozinha recebe a dela,
+  // o caixa só a via do cliente, e o pedido é marcado como impresso (não volta a cada ciclo atrás da via que não tem onde sair).
+  it('a via de produção completa marcada na impressora do caixa (sem "Faz produção") não sai nela; a cozinha recebe a dela', async () => {
+    delete process.env.EDGE_MODE;
+    const l = await loja();
+    await q(`update delivery_config set cupom_perfis = $2::jsonb where tenant_id = $1`, [
+      l.t,
+      JSON.stringify({ producao_delivery: { impressoras: [l.cupom] } }),
+    ]);
+    const p = await pedidoNovo(l.t, l.u);
+    expect(await delivery.materializarSeNovoExterno(l.t, 'ifood', p.ext)).toBe('aceito');
+    const comanda = (await pedido(p.id)).comanda_id as string;
+    await q('delete from impressao_job where comanda_id = $1', [comanda]);
+    await q(`update pedido_externo set confirmado_em = now() - interval '1 minute' where id = $1`, [p.id]);
+    process.env.EDGE_MODE = 'true';
+    process.env.EDGE_UNIDADE_ID = l.u;
+    const proc = new EdgePedidosProcessor(db, delivery);
+    await proc.processar();
+    const vias = (await q(`select via, equipamento_id from impressao_job where comanda_id = $1 order by via`, [comanda])).map(
+      (x: any) => `${x.via}:${x.equipamento_id === l.cozinha ? 'cozinha' : 'caixa'}`,
+    );
+    expect(vias).toEqual(['cliente:caixa', 'producao:cozinha']);
+    expect(await contar('select count(*) n from impressao_edge_feito where comanda_id = $1', [p.id])).toBe(1);
   });
 
   // IMP-R2-02 (a), rodada 3 (30/11/2026): o CARTÃO da cozinha ainda não tinha descido — a produção devolvia zero, só a via do

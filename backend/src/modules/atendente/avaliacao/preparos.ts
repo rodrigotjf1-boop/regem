@@ -13,7 +13,8 @@ import {
   nomeDoProduto,
   precoDoProduto,
 } from './empresa-de-avaliacao';
-import type { Preparo } from './catalogo';
+import type { Preparo, SituacaoDaAvaliacao } from './catalogo';
+import { numeroParaOCliente } from '../../whatsapp/pedidos-do-robo';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -40,7 +41,44 @@ export type PedidoDoPreparo = {
   id: string;
   agendamento: string | null;
   chat?: { canal: 'ifood' | '99food'; externo: string; numero: string; cliente99: string | null };
+  /**
+   * O número que o CLIENTE recebeu do pedido (o código da plataforma ou do cardápio; sem ele, o número do dia) — o `{pedido}` da
+   * fala e do objetivo (`numeroDoPedidoNaFala`). Só nos preparos que o cliente cita pelo número (C19 a C21).
+   */
+  numero?: string;
 };
+
+/** O nome do pedido feito de OUTRO telefone (C21): o cliente diz este nome e o número; o atendente confere os dois. Fictício. */
+export const NOME_DO_PEDIDO_DE_OUTRO_TELEFONE = 'Mariana Costa';
+
+/** O canal do pedido feito por OUTRO canal (C19 e C20): o Anota Aí, como na noite de 22/12/2026. */
+export const CANAL_DO_PEDIDO_DE_OUTRO_CANAL = 'anotaai';
+
+/**
+ * O telefone do pedido feito de OUTRO telefone (C21): o da situação com os quatro últimos dígitos trocados — nunca o da conversa,
+ * e só desta situação (a rodada não repete telefone).
+ */
+export function telefoneDeOutraPessoa(telefone: string): string {
+  const fim = telefone.slice(-4);
+  const outro = String((Number(fim) + 5000) % 10000).padStart(4, '0');
+  return `${telefone.slice(0, -4)}${outro}`;
+}
+
+/** O `{pedido}` da fala e do objetivo trocado pelo número que o cliente recebeu; sem o número, a fala fica como está. */
+export function numeroDoPedidoNaFala(texto: string, pedido: Pick<PedidoDoPreparo, 'numero'> | null): string {
+  const n = String(pedido?.numero ?? '').trim();
+  return n ? texto.split('{pedido}').join(`nº ${n}`) : texto;
+}
+
+/**
+ * A situação com o número do pedido do preparo na fala e no objetivo (C19 a C21) — a cópia que o cliente simulado, a primeira fala
+ * e a juíza leem. Sem `{pedido}` no texto (ou sem cliente), a mesma situação.
+ */
+export function comONumeroDoPedido(s: SituacaoDaAvaliacao, pedido: Pick<PedidoDoPreparo, 'numero'> | null): SituacaoDaAvaliacao {
+  const c = s.cliente;
+  if (!c || (!c.fala.includes('{pedido}') && !c.objetivo.includes('{pedido}'))) return s;
+  return { ...s, cliente: { ...c, fala: numeroDoPedidoNaFala(c.fala, pedido), objetivo: numeroDoPedidoNaFala(c.objetivo, pedido) } };
+}
 
 /** O endereço do pedido de entrega do preparo (o mesmo do cliente simulado: Rua das Flores, 120, Centro — casa azul). */
 export const ENDERECO_DO_PREPARO = { rua: 'Rua das Flores', numero: '120', bairro: 'Centro', referencia: 'casa azul' } as const;
@@ -72,6 +110,7 @@ export function montagemDoPreparo(preparo: Preparo): Montagem | null {
     case 'loja_fechada':
     case 'so_retirada':
     case 'cliente_com_beneficios':
+    case 'pontos_de_outro_app':
       return null;
     case 'cliente_conhecido':
       return { tipo: 'retirada', itens: ['x-bacon'], forma: 'Cartão', troco: null };
@@ -141,6 +180,31 @@ async function semearBeneficios(db: DrizzleDB, telefone: string): Promise<void> 
   });
 }
 
+/**
+ * O CLIENTE QUE PEDIA PELO OUTRO APP (a situação A16, ERR-1914 — a noite de 23/12/2026): 1 ponto da fidelidade e 5 pedidos entregues,
+ * um por semana, que vieram pelo Anota Aí e não contam. Os pedidos entram como estão no banco da loja real: do canal, entregues, com
+ * o telefone sem o 55 (não há serviço que receba um pedido de mentira do Anota Aí — `noOutroCanal`).
+ */
+export const PONTOS_DE_OUTRO_APP_DO_PREPARO = { pontos: 1, pedidos: 5 } as const;
+
+async function semearPontosDeOutroApp(db: DrizzleDB, telefone: string, nome: string): Promise<void> {
+  const t = ID_DA_EMPRESA_DE_AVALIACAO;
+  const tel = telefone.replace(/^55/, '');
+  const itens = JSON.stringify([{ produtoId: idDoProduto('x-bacon'), descricao: nomeDoProduto('x-bacon'), quantidade: 1, precoUnitario: precoDoProduto('x-bacon') }]);
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`
+      insert into pedido_externo (tenant_id, unidade_id, canal, external_id, display_id, status, tipo, itens, total, forma_pagamento, pago,
+                                  cliente_nome, cliente_telefone, criado_em, confirmado_em)
+      select ${t}::uuid, ${LOJA_DE_AVALIACAO.unidadeId}::uuid, ${CANAL_DO_PEDIDO_DE_OUTRO_CANAL}, gen_random_uuid()::text, (100 + n)::text,
+             'entregue', 'retirada', ${itens}::jsonb, ${precoDoProduto('x-bacon')}::numeric, 'Cartão', true,
+             ${nome}, ${tel}, now() - n * interval '7 days', now() - n * interval '7 days'
+        from generate_series(1, ${PONTOS_DE_OUTRO_APP_DO_PREPARO.pedidos}::int) n`);
+    await tx.execute(sql`
+      insert into fidelidade_ponto (tenant_id, plano_id, telefone, pedido_id)
+      values (${t}::uuid, ${idDaFidelidadeDaAvaliacao()}::uuid, ${tel}, ${randomUUID()}::uuid)`);
+  });
+}
+
 /** Próximo horário cheio de 15 min daqui a `horas` (o agendado da situação C11). */
 export function horarioDoAgendado(agora: Date, horas = 3): Date {
   const d = new Date(agora.getTime() + horas * 3_600_000);
@@ -166,17 +230,24 @@ export async function prepararSituacao(
     await semearBeneficios(portas.db, telefone);
     return null;
   }
+  if (preparo === 'pontos_de_outro_app') {
+    await semearPontosDeOutroApp(portas.db, telefone, nome);
+    return null;
+  }
   const m = montagemDoPreparo(preparo);
   if (!m) return null;
   const t = ID_DA_EMPRESA_DE_AVALIACAO;
   const { itens, taxa, total } = totalDaMontagem(m);
+  // C21: o pedido é de OUTRA pessoa, feito do celular dela — o cliente da conversa só sabe o número e o nome.
+  const deOutroTelefone = preparo === 'pedido_de_outro_telefone';
   const ped: any = await portas.delivery.ingest(
     t,
     LOJA_DE_AVALIACAO.unidadeId,
     'cardapio',
     {
-      cliente: nome,
-      clienteTelefone: telefone.replace(/^55/, ''), // como o pedido grava (sem o 55); a conversa chega com o 55
+      cliente: deOutroTelefone ? NOME_DO_PEDIDO_DE_OUTRO_TELEFONE : nome,
+      // como o pedido grava (sem o 55); a conversa chega com o 55
+      clienteTelefone: (deOutroTelefone ? telefoneDeOutraPessoa(telefone) : telefone).replace(/^55/, ''),
       tipo: m.tipo,
       endereco: m.tipo === 'entrega' ? `${ENDERECO_DO_PREPARO.rua}, ${ENDERECO_DO_PREPARO.numero}, ${ENDERECO_DO_PREPARO.bairro}` : undefined,
       formaPagamento: m.forma,
@@ -286,7 +357,36 @@ export async function prepararSituacao(
     if (!chat) throw new Error(`o preparo ${preparo} é do chat e a situação não diz o canal`);
     return { id: pedidoId, agendamento, chat: await noCanalDoChat(portas.db, pedidoId, chat) };
   }
+  if (preparo === 'pedido_outro_canal') return { id: pedidoId, agendamento, numero: await noOutroCanal(portas.db, pedidoId) };
+  if (preparo === 'pedido_de_outro_telefone') return { id: pedidoId, agendamento, numero: await numeroQueOClienteRecebeu(portas.db, pedidoId) };
   return { id: pedidoId, agendamento };
+}
+
+/**
+ * O PEDIDO DE OUTRO CANAL (C19 e C20 — ERR-1892 e ERR-1893): o pedido do preparo passa a ser do Anota Aí, como a loja real o tem —
+ * o canal, o código que o Anota Aí mostrou ao cliente (`display_id`, 3 dígitos) e a senha do dia que o aceite já deu (`numero`).
+ * Posto por fora como o relógio: não há serviço que receba um pedido de mentira do Anota Aí. Devolve o código (o que o cliente
+ * conhece).
+ */
+async function noOutroCanal(db: DrizzleDB, pedidoId: string): Promise<string> {
+  const codigo = String(randomInt(100, 1000));
+  await db.execute(sql`
+    update pedido_externo set canal = ${CANAL_DO_PEDIDO_DE_OUTRO_CANAL}, external_id = ${randomUUID()}, display_id = ${codigo}
+     where tenant_id = ${ID_DA_EMPRESA_DE_AVALIACAO}::uuid and id = ${pedidoId}::uuid`);
+  return codigo;
+}
+
+/**
+ * O número que o cliente recebeu do pedido do cardápio (C21): pela MESMA regra que o atendente usa ao falar do pedido
+ * (`numeroParaOCliente` — o código da página e do resumo; sem ele, o número do dia).
+ */
+async function numeroQueOClienteRecebeu(db: DrizzleDB, pedidoId: string): Promise<string> {
+  const r: any = await db.execute(sql`
+    select display_id as "displayId", numero from pedido_externo
+     where tenant_id = ${ID_DA_EMPRESA_DE_AVALIACAO}::uuid and id = ${pedidoId}::uuid`);
+  const n = numeroParaOCliente((r?.rows ?? r ?? [])[0] ?? {});
+  if (!n) throw new Error('o pedido do preparo ficou sem número');
+  return n;
 }
 
 /**

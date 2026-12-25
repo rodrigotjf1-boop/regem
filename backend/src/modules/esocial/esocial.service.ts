@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { foraDaEmpresa } from '../../db/pool-com-empresa';
 import { cnpjLimpo, cnpjValido } from '../../common/cnpj';
 import { hojeISO, somarDias } from '../../common/data';
 import { ehDia } from '../../common/regras-escala';
@@ -387,7 +388,7 @@ export class EsocialService {
       nomeCargo: x.nome_cargo ?? null,
       emAdmissao: x.em_admissao === true,
     }));
-    const cert = linhas(await conn.execute(sql`select cnpj from esocial_certificado_dms where id = 1`))[0];
+    const cert = linhas(await foraDaEmpresa<any, any>(this.db, conn, (c) => c.execute(sql`select cnpj from esocial_certificado_dms where id = 1`)))[0];
     const faltamDados: string[] = [];
     if (!emp?.cnpj_sindicato) faltamDados.push('o CNPJ do sindicato');
     const lojasSem = lojas.filter((l) => !l.cnpj);

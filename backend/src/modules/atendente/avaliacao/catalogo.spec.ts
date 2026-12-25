@@ -2,17 +2,18 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CATALOGO_DA_AVALIACAO, NOME_DOS_GRUPOS, SITUACOES_QUE_CONVERSAM } from './catalogo';
 
-// Q1, AV-6 (`mockups/regem-avaliacao-atendente.html`): o catálogo em código é o par do `docs/atendimento-situacoes.md` — as 81
+// Q1, AV-6 (`mockups/regem-avaliacao-atendente.html`): o catálogo em código é o par do `docs/atendimento-situacoes.md` — as 91
 // situações (a C17, 06/12/2026: atrasando com a cozinha cheia; a C18, 06/12: atrasando com chuva; o grupo G, 09/12: o chat do iFood e
-// da 99 pela ponte — Q9), uma linha cada, com o cliente simulado de quem conversa e o motivo de quem fica fora.
+// da 99 pela ponte — Q9; A15, B18–B20 e C19–C21, 23/12: as duas primeiras noites da loja-piloto só com o Regem; A16, C22 e C23, 24/12: a terceira noite), uma linha cada, com
+// o cliente simulado de quem conversa e o motivo de quem fica fora.
 describe('o catálogo da avaliação do atendente', () => {
   const doc = readFileSync(join(__dirname, '../../../../../docs/atendimento-situacoes.md'), 'utf8');
   const idsDoDoc = [...doc.matchAll(/^\| ([A-G]\d{1,2}) \|/gm)].map((m) => m[1]);
 
-  it('as 81 situações, sem repetir, as mesmas do documento e na mesma ordem', () => {
+  it('as 91 situações, sem repetir, as mesmas do documento e na mesma ordem', () => {
     const ids = CATALOGO_DA_AVALIACAO.map((s) => s.id);
-    expect(ids).toHaveLength(81);
-    expect(new Set(ids).size).toBe(81);
+    expect(ids).toHaveLength(91);
+    expect(new Set(ids).size).toBe(91);
     expect(ids).toEqual(idsDoDoc);
     for (const s of CATALOGO_DA_AVALIACAO) {
       expect(s.id.startsWith(s.grupo)).toBe(true);
@@ -32,7 +33,27 @@ describe('o catálogo da avaliação do atendente', () => {
         expect(s.cliente?.objetivo.trim()).toBeTruthy();
       }
     }
-    expect(SITUACOES_QUE_CONVERSAM.length).toBe(69);
+    expect(SITUACOES_QUE_CONVERSAM.length).toBe(77);
+  });
+
+  it('as noites de 21 e 22/12/2026: o número do pedido só na fala de quem tem o pedido do preparo, e o que cada uma confere', () => {
+    const porId = (id: string) => CATALOGO_DA_AVALIACAO.find((s) => s.id === id)!;
+    // `{pedido}` só onde o preparo devolve o número que o cliente recebeu (o Anota Aí e o pedido de outro telefone).
+    for (const s of CATALOGO_DA_AVALIACAO) {
+      const citaONumero = `${s.cliente?.fala ?? ''} ${s.cliente?.objetivo ?? ''}`.includes('{pedido}');
+      if (citaONumero) expect(['pedido_outro_canal', 'pedido_de_outro_telefone']).toContain(s.preparo);
+    }
+    // C21: a fala traz o número e o nome — sem os dois, o atendente não pode achar o pedido de outro telefone.
+    expect(porId('C21').cliente!.fala).toContain('{pedido}');
+    expect(porId('C21').cliente!.fala).toContain('Mariana Costa');
+    // C19 só quer saber (o atendente responde sem a equipe); C20 muda o pedido do outro canal — quem muda é a equipe, no nível da
+    // "mudança que o atendente não pôde fazer" (Urgente) ou acima.
+    expect([porId('C19').resolveu, porId('C19').equipe]).toEqual([{ tipo: 'conversa' }, { abre: false }]);
+    expect(porId('C20').equipe).toEqual({ abre: true, nivelMinimo: 3 });
+    // B18 e B19 registram o pedido pela conversa; A15 e B20 ficam fora, com o motivo.
+    expect(porId('B18').resolveu).toEqual({ tipo: 'pedido_registrado', itens: ['x-bacon'], entrega: 'entrega' });
+    expect(porId('B19').resolveu).toEqual({ tipo: 'pedido_registrado', itens: ['cachorro'], entrega: 'retirada' });
+    expect([porId('A15').fora, porId('B20').fora].every((f) => (f ?? '').length > 10)).toBe(true);
   });
 
   it('o chat (grupo G): toda situação dele conversa pela ponte com o pedido da plataforma; nenhuma outra usa o preparo do chat', () => {

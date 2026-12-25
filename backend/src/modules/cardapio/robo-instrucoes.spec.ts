@@ -26,6 +26,32 @@ describe('instruções do robô', () => {
     expect(instrucoesDoDirect({ loja: 'Mister Burguer' }).texto).toContain('Sem markdown: nada de asterisco, cerquilha ou tabela.');
   });
 
+  // .f93 (24/12/2026) — a noite de 23/12: "onde vejo os itens?" ouviu que o atendente não via o pedido.
+  it('.f93: o resumo do pedido feito pelo resumo_do_pedido, nos dois fluxos; nunca "não consigo ver os itens"; fora do Direct', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-24.f93').toBe(true);
+    for (const f of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, f).texto;
+      expect(t).toContain('chame resumo_do_pedido (com o numero, se ele citou um)');
+      expect(t).toContain('Nunca diga que não consegue ver os itens, o endereço ou o pagamento de um pedido.');
+      // Quem chega dizendo que acabou de pedir (o áudio e as falas que o Regem não reconhece antes da IA) também recebe o resumo.
+      expect(t).toContain('O cliente chega dizendo que acabou de fazer um pedido (e nenhum aviso do sistema diz que o resumo já foi mandado)');
+      expect(t).toContain('Pedido feito no iFood ou na 99 não se acha por este telefone');
+    }
+    expect(instrucoesDoDirect({ loja: 'Mister Burguer' }).texto).toContain('(pedidos_do_cliente, resumo_do_pedido, link_personalizado,');
+    expect(VERSAO_DO_DIRECT >= '2026-12-24.d10').toBe(true);
+  });
+
+  // .f93 — a mesma noite: "cadê os meus pontos?" ouviu o número três vezes e um motivo inventado ("diferença no cadastro").
+  it('.f93: o ponto que falta se explica pelo motivo que o Regem achou, nunca por palpite', () => {
+    const f2 = instrucoesDoRobo({ loja: 'Mister Burguer' }, '2').texto;
+    expect(f2).toContain('"Cadê os meus pontos?"');
+    expect(f2).toContain('o motivo vem em beneficios.fidelidadeNaoContou');
+    expect(f2).toContain('não repita o número de pontos que ele já ouviu');
+    expect(f2).toContain('Nunca invente motivo (cadastro, sistema, demora).');
+    expect(f2).toContain('ou se ele contestar o motivo, chame a equipe');
+    expect(f2).toContain('os pedidos que não contaram ponto e por quê');
+  });
+
   // .f50 (01/12/2026) — C15: sem limite de mudanças por pedido (decisão do dono).
   it('.f50: mais de uma mudança no pedido já feito, uma de cada vez — não é mais "com a equipe"; a forma de pagamento continua', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-01.f50').toBe(true);
@@ -1214,7 +1240,10 @@ describe('instruções do robô', () => {
 
   it('só cita as ferramentas que o fluxo 1 tem', () => {
     const citadas = new Set(texto.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? []);
-    const doFluxo1 = ['consultar_loja', 'buscar_no_cardapio', 'taxa_de_entrega', 'pedidos_do_cliente', 'link_personalizado', 'chamar_atendente'];
+    // resumo_do_pedido (.f93, ERR-1908): da lista comum das ferramentas — os dois fluxos a têm.
+    const doFluxo1 = [
+      'consultar_loja', 'buscar_no_cardapio', 'taxa_de_entrega', 'pedidos_do_cliente', 'resumo_do_pedido', 'link_personalizado', 'chamar_atendente',
+    ];
     for (const nome of citadas) expect(doFluxo1).toContain(nome);
     for (const nome of doFluxo1) expect(citadas.has(nome)).toBe(true);
   });
@@ -1354,8 +1383,9 @@ describe('instruções do robô — fluxo 2 (o pedido na conversa)', () => {
   it('só cita as ferramentas que o fluxo 2 tem — e todas elas', () => {
     const citadas = new Set(texto.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? []);
     const doFluxo2 = [
-      'consultar_loja', 'buscar_no_cardapio', 'taxa_de_entrega', 'pedidos_do_cliente', 'link_personalizado', 'chamar_atendente',
-      'ver_pedido', 'mexer_no_pedido', 'definir_entrega', 'definir_nome', 'definir_pagamento', 'registrar_pedido', 'cancelar_pedido',
+      'consultar_loja', 'buscar_no_cardapio', 'taxa_de_entrega', 'pedidos_do_cliente', 'resumo_do_pedido', 'link_personalizado',
+      'chamar_atendente', 'ver_pedido', 'mexer_no_pedido', 'definir_entrega', 'definir_nome', 'definir_pagamento', 'registrar_pedido',
+      'cancelar_pedido',
     ];
     // O motivo da recusa que o robô lê na resposta e a ação de mexer_no_pedido — não são ferramentas.
     const motivos = [

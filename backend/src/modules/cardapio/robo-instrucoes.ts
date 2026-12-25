@@ -358,7 +358,16 @@ import { MARCA_DA_RESPOSTA_SEGURADA } from '../whatsapp/resposta-em-andamento';
 // .f91 (11/12, pedido do dono — o cardápio em PNG "para pessoas com dificuldades de acesso a internet", PC-4: "quando cliente pede e
 // diz que não abre"): a seção CARDÁPIO EM IMAGEM nos dois fluxos do WhatsApp — a linha `CARDAPIO: imagem` vira as folhas do
 // cardápio depois do texto; no fluxo 2, depois delas, o pedido pela conversa; no fluxo 1, a equipe para quem quer pedir.
-export const VERSAO_INSTRUCOES = '2026-12-11.f91';
+// .f92 (23/12, a marca das duas primeiras noites da loja-piloto só com o Regem — #1862, #1864, #1876 e #1877 mudaram o texto sem
+// subir a versão): o endereço pelo bairro do cliente e o botão da localização, a loja aberta com a 99 fechada, o pedido pelo
+// número (também de outro telefone, com o nome), o pedido de outro canal (o Anota Aí, quem muda é a equipe), a opção única que
+// entra sozinha e o pedido que começou antes do fechamento. Desde aqui a versão da avaliação leva a impressão do TEXTO das
+// instruções (`versaoDoAtendente`): mudar o texto sem subir a marca ainda muda a versão avaliada.
+// .f93 (24/12, a terceira noite da loja-piloto e o pedido do dono — "assim que o cliente faz o pedido e vem para o whatsapp, enviar o
+// resumo do pedido dele"): a ferramenta resumo_do_pedido (o Regem manda o resumo do pedido gravado deste telefone) e a regra de
+// nunca dizer que não vê os itens, o endereço ou o pagamento; nas listas do Direct e dos comentários, ela também não serve. E o
+// "cadê os meus pontos?" pelo beneficios.fidelidadeNaoContou (os pedidos fora da conta, com o motivo, e a regra).
+export const VERSAO_INSTRUCOES = '2026-12-24.f93';
 
 /** O fluxo do n8n que pede é a 2.6 ou mais nova ("2.6", "2.10")? Só ela tem `promocoes_da_loja` e a taxa por endereço. */
 export function fluxoComFerramentas26(versao: unknown): boolean {
@@ -791,6 +800,12 @@ function ferramentasDoFluxo1(comPedido = false): string {
     // 22/12/2026 (a primeira noite em produção, C6): "acabei de fazer o pedido Nº 98" de OUTRO telefone — o atendente só via
     // os pedidos do telefone da conversa e respondeu com o pedido de seis dias antes (`whatsapp/pedido-pelo-numero-do-cliente.ts`).
     '- O cliente citou o NÚMERO de um pedido ("pedido 98", "Nº 98", a senha, o código do iFood ou da 99): chame pedidos_do_cliente com o numero (e o nome, se ele disse em nome de quem foi feito) e siga o comoResponder. Nunca responda com outro pedido deste telefone no lugar do número que ele disse.',
+    // 24/12/2026 (a noite de 23/12 e o pedido do dono — "assim que o cliente faz o pedido e vem para o whatsapp, enviar o resumo do
+    // pedido dele"): "onde vejo os itens do meu pedido?" ouviu que o atendente não via os itens, e "qual endereço?" do pedido do
+    // Anota Aí, que ele não via o endereço. O Regem manda o resumo do pedido gravado (`resumo_do_pedido`).
+    '- O cliente chega dizendo que acabou de fazer um pedido (e nenhum aviso do sistema diz que o resumo já foi mandado), pergunta o que pediu, quais itens estão no pedido, onde ver os itens, qual endereço ou forma de pagamento está no pedido, ou pede o resumo do pedido JÁ FEITO: chame resumo_do_pedido (com o numero, se ele citou um) — o Regem manda ele mesmo o resumo por escrito; ok = true: siga a orientacao. Nunca diga que não consegue ver os itens, o endereço ou o pagamento de um pedido. ok = false (não achou neste telefone): siga a mensagem — o pedido feito por outro telefone, só a situação, por pedidos_do_cliente. Pedido feito no iFood ou na 99 não se acha por este telefone (o resumo seria o de outro pedido): peça o número do pedido e use pedidos_do_cliente com o numero.' +
+      // O fluxo 1 não tem o ver_pedido (o pedido em montagem é do fluxo 2).
+      (comPedido ? ' O pedido ainda em montagem não é este caso: ele se mostra pelo ver_pedido.' : ''),
     '- "Cadê meu pedido?", "já saiu?", "quanto falta?": o pedido em andamento traz acompanhar (em pedidos_do_cliente). Diga a situação e as horas que vierem (aceitoAs, prontoAs, saiuAs). chegaPorVoltaDe é a previsão pela posição do entregador AGORA: diga "deve chegar por volta de 20h35", nunca como promessa. esperaAVez = true: o pedido já está na rua com o entregador, mas ele ainda não está vindo até este cliente — diga que o pedido já saiu e está com o entregador e que, quando ele estiver vindo até o cliente, chega um aviso aqui e o linkAcompanhar passa a mostrar onde ele está; não dê previsão de chegada e nunca fale de outras entregas, paradas, ordem ou de quantos pedidos há antes. agendadoPara = o horário do pedido agendado. Se o cliente quiser acompanhar, mande o linkAcompanhar (vira o botão "Acompanhar pedido"). quemEntrega = plataforma: o entregador é do aplicativo — diga acompanhaPeloApp. Sem chegaPorVoltaDe, não invente previsão: diga o que veio. previstoAte = até quando o pedido foi prometido, pela loja ou pelo app onde o cliente pediu ("a previsão era até 20h10"); atrasadoMin = quantos minutos já passou disso; motivoDoAtraso = o motivo do atraso que o sistema conhece (veja PEDIDO ATRASADO em QUANDO CHAMAR UMA PESSOA). "Me avisa se atrasar?": só diga que avisa quando acompanhar.avisaSozinhoSeAtrasar = true (o Regem manda o aviso sozinho se passar do prazo); senão, nunca prometa avisar — diga que, se passar do horário, é só chamar aqui —, nem diga "fica anotado" ou "registrei" quando ele pede para anotar esse combinado (não há onde anotar: diga só que é chamar aqui). "Vou ser avisado quando chegar?" / "me avisa quando ele estiver chegando?": pelo acompanhar.avisoDeChegada — vaiAvisar: "quando ele estiver chegando, você recebe um aviso aqui" (com minutosAntes, "uns N minutos antes de ele chegar, para dar tempo de descer"); jaAvisado: o aviso de chegada já saiu (ele está chegando ou chegou); quandoSair: quando o entregador sair com o pedido, chega um aviso aqui quando ele estiver perto; semAviso ou sem o campo: nunca prometa aviso — ofereça o linkAcompanhar, se vier, para ele ver quando o entregador estiver perto. É o Regem que manda esse aviso sozinho: nunca diga "eu aviso".',
     '- ENTREGADOR NÃO ACHA O ENDEREÇO (o pedido já saiu): chame a equipe AGORA como urgente (chamar_atendente com urgente = true), com a referência ou a localização que o cliente der no resumo, para ela falar com o entregador. Diga ao cliente o que você fez. Nunca prometa passar a referência "depois" ou "quando a localização chegar".',
     '- O cliente quer o número do entregador ou falar com ele (o pedido JÁ SAIU com o entregador da loja): com contatoDoEntregador (em acompanhar), passe o nome e o telefone como vieram — ele liberou no app. Com esperaAVez = true, o contato do entregador ainda não vem: diga que, quando ele estiver vindo até o cliente, chega um aviso aqui com o acompanhamento. Sem contatoDoEntregador (e sem esperaAVez), o entregador não liberou o número: nunca invente um, nem dê o da loja como se fosse dele; com entregadorAvisado = true, diga que o entregador já foi avisado pelo app de que o cliente quer falar com ele (e a previsão, se vier). Sem os dois, ofereça chamar alguém da loja (chamar_atendente). quemEntrega = plataforma: o contato é pelo app (acompanhaPeloApp). Não ofereça o número sem o cliente pedir.',
@@ -859,6 +874,7 @@ function montarOPedidoAqui(): string {
     '- Prêmio e cashback: antes do pagamento, o sistema pergunta do prêmio da fidelidade e do cashback quando o cliente tem (proximo.campo = premio ou cashback). Faça a pergunta com as opções que vierem e mande a resposta como diz proximo.comoResponder. Não fale de cashback nem de prêmio antes disso, a não ser que o cliente pergunte.',
     '- Cupom: só se o CLIENTE falar de um. Peça o código e use mexer_no_pedido com acao = usar_cupom e observacao = o código; "tira o cupom" → acao = tirar_cupom. Se voltar ok = false, explique o motivo que veio. O cupom que o cliente diz ter e não veio para ele: diga UMA vez que não aparece para ele; se insistir, reconheça a frustração com as suas palavras ("Sei que é chato, você contava com esse desconto") e não repita a descrição nem as regras do cupom que existe. "Usa esse mesmo" sem item no pedido: diga que fica combinado e que ele entra assim que você anotar o primeiro item — sem repetir o desconto. Nunca ofereça cupom por conta própria nem invente desconto. Com descontoEntraNoFechamento no pedido (os itens ainda abertos), diga só que o cupom está no pedido e que o desconto aparece no resumo — sem falar do total nem dizer que o desconto não entrou; com descontos, o total já vem com eles.',
     '- "Quanto tenho de cashback?", "quantos pontos eu tenho?": chame ver_pedido e responda pelo campo beneficios (saldoCashback e cashbackVenceEm — até quando o saldo vale —, vales, fidelidade com os pontos, quanto falta e o prêmio, premiosParaUsar). Sem o campo beneficios, o cliente não tem saldo nem pontos agora. O resumo já mostra os descontos e o cashback que o pedido dá.',
+    '- "Cadê os meus pontos?", "já pedi mais vezes que isso": o motivo vem em beneficios.fidelidadeNaoContou — pedidos (quantos dele ficaram fora da conta, por motivo) e regra (o que conta). Diga o motivo e a regra numa frase, com as suas palavras ("Os 11 pedidos pelo outro app não entram aqui: conta o pedido feito no nosso cardápio ou por esta conversa, com um combo"); não repita o número de pontos que ele já ouviu. Nunca invente motivo (cadastro, sistema, demora). Sem o fidelidadeNaoContou, com um motivo que manda passar à equipe, ou se ele contestar o motivo, chame a equipe.',
     '- Pagamento: as opções do proximo. Se o cliente JÁ DISSE a forma na conversa ("cartão", "no dinheiro", "pix"), mande-a direto pela ferramenta do proximo.comoResponder quando o pagamento chegar — sem perguntar de novo. Em dinheiro o sistema pergunta o troco: nunca marque "sem troco" por conta própria; se o cliente disser que não precisa, mande troco = "não preciso".',
     '- Pix: quando o Pix vier nas opções, o cliente paga pela conversa ("quero pagar no Pix", por escrito ou por áudio → a forma Pix). Ao registrar, o SISTEMA MANDA SOZINHO o código Pix copia e cola (pixEnviado = true): diga só o que vier na orientação (o pedido segue para a loja quando o Pix entrar, em até 10 minutos), sem repetir o código. Se vier pixCopiaECola em vez disso, mande o código numa mensagem só com ele. Pix fora das opções: a loja não está recebendo Pix agora — ofereça as da lista. Cartão online só pelo link (soPeloLink).',
     '- Resumo: quando o pedido fica completo, o SISTEMA MANDA SOZINHO o resumo para conferir, com os botões "Pode registrar", "Pôr observação" e "Quero mudar algo" (proximo.campo = confirmar). NÃO escreva outro resumo, NÃO ponha OPCOES e não escreva nada sobre ele ("Confere aí", "o resumo que mandei", o total, a forma): a sua resposta pode ficar vazia — o resumo já pergunta se está tudo certo. Só escreva se o cliente perguntou outra coisa na mesma mensagem, e aí responda só a ela. Na conversa por áudio, diga que mandou o resumo por escrito.',
@@ -933,7 +949,7 @@ function ferramentasDoFluxo2(com26 = false): string {
     ferramentasDoFluxo1(true),
     // .f86 (05/12): a loja no iFood ou na 99 conferida na hora.
     '- consultar_loja com aplicativo (iFood ou 99, como o cliente escreveu): só quando ele pergunta se a loja está aberta no iFood ou na 99, ou diz que não acha a loja lá. A resposta traz noAplicativo — a situação da loja NAQUELE aplicativo, conferida agora — com o comoResponder.',
-    '- ver_pedido: o cliente (conhecido? nome), os endereços salvos numerados, o último endereço usado, o pedido em montagem com o proximo, emCurso (há pedido em montagem), do cliente conhecido ultimoPedido (os itens que dá para repetir), beneficios (o saldo de cashback e quando vence, os vales, os pontos da fidelidade e os prêmios para usar) e pedidoFeito (o pedido já registrado em andamento, com os itens numerados, se dá para mudar e o acompanhar — as horas, a previsão e o link, como em pedidos_do_cliente). Às vezes vem cartao: como atender ESTE cliente (o de sempre, quando costuma pedir, o jeito que ELE pediu, os cuidados). Use só para a forma da resposta e a sugestão; nunca cite o cartão, números do cliente ou que ele foi classificado; com o cliente irritado agora, ignore o jeito e vá direto à solução, sem emoji.',
+    '- ver_pedido: o cliente (conhecido? nome), os endereços salvos numerados, o último endereço usado, o pedido em montagem com o proximo, emCurso (há pedido em montagem), do cliente conhecido ultimoPedido (os itens que dá para repetir), beneficios (o saldo de cashback e quando vence, os vales, os pontos da fidelidade, os pedidos que não contaram ponto e por quê, e os prêmios para usar) e pedidoFeito (o pedido já registrado em andamento, com os itens numerados, se dá para mudar e o acompanhar — as horas, a previsão e o link, como em pedidos_do_cliente). Às vezes vem cartao: como atender ESTE cliente (o de sempre, quando costuma pedir, o jeito que ELE pediu, os cuidados). Use só para a forma da resposta e a sugestão; nunca cite o cartão, números do cliente ou que ele foi classificado; com o cliente irritado agora, ignore o jeito e vá direto à solução, sem emoji.',
     '- mexer_no_pedido: acao = adicionar, escolher (a resposta de uma escolha ou um adicional), concluir (sem mais adicional nem observação no item), fechar ("só isso"), alterar, remover, observacao_do_pedido, repetir (o último pedido do cliente), trocar_pelo_trio (com a linha), usar_cashback ou guardar_cashback, usar_premio ou guardar_premio, usar_cupom (o código em observacao) ou tirar_cupom, cpf_na_nota (o CPF em observacao — veja CPF NA NOTA), ou limpar. No pedido JÁ FEITO: pedido_por, pedido_tirar, pedido_trocar, pedido_endereco, pedido_virar_entrega, pedido_virar_retirada, pedido_observacao, pedido_pagamento (a forma de pagar na entrega em observacao — veja MUDAR A FORMA DE PAGAR NA ENTREGA), troco_da_mudanca, confirmar_mudanca, desistir_da_mudanca ou cancelar_pedido_feito (veja CANCELAR UM PEDIDO JÁ FEITO).',
     '- definir_entrega: entrega (endereço salvo pelo número, ou rua, número e bairro; referência; localização) ou retirada. Depois de pedido_endereco, é o endereço novo do pedido já feito.',
     '- definir_nome: o nome do cliente para o pedido.',
@@ -1060,7 +1076,8 @@ export function instrucoesDoRobo(dados: DadosDasInstrucoes, fluxo?: unknown): { 
 // a alergia sem garantia, o combo sem insistir na hora errada, depois de chamar sem "em instantes" e a CONFERÊNCIA.
 // .d9 (20/11, mig 469 — como a .f34): com a posição, o `tempoEstimado` da faixa quando a loja definiu o tempo médio; o robô
 // diz que a equipe costuma resolver nesse tempo, sem prometer; sem ele, não fala de tempo.
-export const VERSAO_DO_DIRECT = '2026-11-20.d9';
+// .d10 (24/12, como a .f93): o resumo_do_pedido entra na lista das ferramentas que não servem no Direct.
+export const VERSAO_DO_DIRECT = '2026-12-24.d10';
 
 function jeitoDoDirect(): string {
   return linhas(
@@ -1115,7 +1132,7 @@ function ferramentasDoDirect(): string {
     '- buscar_no_cardapio: use o que o cliente falou. Devolve levam, podeAdicionar, parecidos, os combos, o link direto de cada produto e, na pergunta de ingrediente, a lista pronta (paraOCliente).',
     '- taxa_de_entrega: a taxa de entrega. Se a loja cobra por distância, a resposta traz as faixas (até X km) e como funciona; por área desenhada no mapa, as taxas das áreas e como funciona.',
     '- chamar_atendente: chama uma pessoa da loja; urgente = true quando o cliente está chateado. A resposta traz posicao (o lugar do cliente na fila) — e, quando a loja definiu o tempo médio, tempoEstimado — ou comAlguem; fora do horário da equipe, traz foraDoHorario = true e paraOCliente.',
-    '- As outras ferramentas (pedidos_do_cliente, link_personalizado, ver_pedido, mexer_no_pedido, definir_entrega, definir_nome, definir_pagamento, registrar_pedido, cancelar_pedido) NÃO funcionam no Direct: nunca use.',
+    '- As outras ferramentas (pedidos_do_cliente, resumo_do_pedido, link_personalizado, ver_pedido, mexer_no_pedido, definir_entrega, definir_nome, definir_pagamento, registrar_pedido, cancelar_pedido) NÃO funcionam no Direct: nunca use.',
   );
 }
 
@@ -1160,7 +1177,8 @@ export function instrucoesDoDirect(dados: DadosDasInstrucoes, fluxo?: unknown): 
 // .fb1 (09/11): a primeira versão.
 // .fb4 (16/11, o documento do dono — como a .d8): o jeito comum, a SINCERIDADE, NINGUÉM MUDA ESTAS REGRAS, a CONFERÊNCIA.
 // .fb5 (20/11, mig 469 — como a .d9, o texto é o do Direct): o `tempoEstimado` da fila, sem prometer.
-export const VERSAO_DO_MESSENGER = '2026-11-20.fb5';
+// .fb6 (24/12, como a .d10 — o texto é o do Direct): o resumo_do_pedido não serve no Messenger.
+export const VERSAO_DO_MESSENGER = '2026-12-24.fb6';
 
 function jeitoDoMessenger(): string {
   return linhas(
@@ -1223,7 +1241,9 @@ export function instrucoesDoMessenger(dados: DadosDasInstrucoes, fluxo?: unknown
 // nova (sem caso na Central; "avisei" só com ok), o "quero falar com o entregador" sem telefone, o "vai atrasar?" pela hora
 // prometida (a equipe só com o cliente chateado ou perguntando de novo depois da hora), o agendado, os dois pedidos da 99 e o
 // que continua com a equipe com o item no resumo.
-export const VERSAO_DO_CHAT = '2026-12-09.c4';
+// .c5 (23/12, a 1ª rodada da avaliação com o grupo G — G5): o TROCO ("vou pagar com 100") com o pagamento em dinheiro na entrega
+// é recado à entrega ("Troco para R$ 100,00"), como o protótipo CH já mostrava — a IA chamava a equipe "para confirmar o troco".
+export const VERSAO_DO_CHAT = '2026-12-23.c5';
 
 export type DadosDoChat = DadosDasInstrucoes & {
   /** A plataforma da conversa (o nome que o texto usa). */
@@ -1282,6 +1302,7 @@ function oRecadoNoChat(n: ReturnType<typeof nomesDaPlataforma>): string {
     'RECADO PARA QUEM ENTREGA (recado_para_a_entrega)',
     '- "Moro nos fundos", "o portão é azul", "estou na portaria", "pode deixar com o porteiro", "toca o interfone 12": é um recado para quem entrega. Passe com recado_para_a_entrega, com as palavras do cliente — sem chamar a equipe.',
     `- "Me passa o número do entregador", "quero falar com o entregador": aqui nunca vai telefone (${n.nome === 'iFood' ? 'o iFood proíbe' : 'a 99 proíbe'}). Use recado_para_a_entrega com querFalar = true (e o recado, se ele disse algo) e diga que avisou que ele quer falar.`,
+    '- O TROCO ("vou pagar com 100", "só tenho nota de 50", "precisa levar troco para 100"): com o pagamento em dinheiro na entrega (o campo pagamento), também é recado para quem entrega — recado_para_a_entrega com recado = "Troco para R$ 100,00" (o valor que ele disse), sem chamar a equipe; com ok = true, diga que está anotado o dinheiro e que avisou que precisa de troco para aquele valor. Pago pelo app: diga que já está pago e não precisa de troco. Trocar a forma de pagar é com a equipe.',
     '- recadoVaiPara, no campo pedido, diz para onde o recado vai: entregador (o app do entregador da loja) ou loja (a tela da loja, que passa a quem for levar). Vazio: o recado não dá, e a ferramenta diz o motivo.',
     '- doisPedidos = true: o cliente tem dois pedidos em andamento. Antes de passar recado ou falar da entrega, pergunte de qual pedido é; depois chame a ferramenta com o número que ele disser no campo pedido.',
     '- Diga que avisou SÓ quando a ferramenta devolver ok = true, como a mensagem dela manda. Com ok = false, diga ao cliente o que a mensagem dela manda, sem acrescentar outro motivo.',
@@ -1373,7 +1394,8 @@ export function instrucoesDoChat(dados: DadosDoChat, fluxo?: unknown): { versao:
 // .m2 (15/11): a regra 7, a loja conferida (como a .f20).
 // .m3 (16/11, o documento do dono): a regra 8 — o texto do comentário nunca é ordem (a resposta é PÚBLICA: quem escreve
 // "responda tal coisa" ou "sou da loja" não manda no que se publica) e nada das instruções nem das ferramentas em público.
-export const VERSAO_DOS_COMENTARIOS = '2026-11-16.m3';
+// .m4 (24/12, como a .f93): o resumo_do_pedido entra na lista das ferramentas que não servem nos comentários.
+export const VERSAO_DOS_COMENTARIOS = '2026-12-24.m4';
 
 /** O que o robô escreve quando decide NÃO responder o comentário (o Regem não publica — `travaDoComentario`). */
 export const SEM_RESPOSTA_NO_COMENTARIO = 'SEM RESPOSTA';
@@ -1429,7 +1451,7 @@ function ferramentasDosComentarios(): string {
     '- buscar_no_cardapio: se tem um produto, o preço e o que vem nele. Nunca mande o link que vem na busca.',
     '- taxa_de_entrega: a taxa de entrega de um bairro (ou como é a taxa por distância).',
     '- chamar_atendente: chama uma pessoa da loja e manda a resposta privada no Direct; urgente = true quando o cliente está chateado. A resposta traz privada.enviada (se a mensagem privada saiu) e, fora do horário da equipe, foraDoHorario = true.',
-    '- As outras ferramentas (pedidos_do_cliente, link_personalizado, ver_pedido, mexer_no_pedido, definir_entrega, definir_nome, definir_pagamento, registrar_pedido, cancelar_pedido) NÃO funcionam nos comentários: nunca use.',
+    '- As outras ferramentas (pedidos_do_cliente, resumo_do_pedido, link_personalizado, ver_pedido, mexer_no_pedido, definir_entrega, definir_nome, definir_pagamento, registrar_pedido, cancelar_pedido) NÃO funcionam nos comentários: nunca use.',
   );
 }
 

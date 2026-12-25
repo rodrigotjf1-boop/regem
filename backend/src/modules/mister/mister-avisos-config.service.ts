@@ -4,6 +4,8 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuthUser } from '../../auth/auth-user';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { contasConferidasLigada } from '../../common/contas-conferidas';
+import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
+import { ehAvisoDeNotaDeCompra } from './mister-avisos-notas-compra';
 import { ehAvisoObrigatorio } from './mister-travas';
 import { Destino, NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, destinosAceitos, ehTipoDeAviso, regraQueVale, tiposNaTela } from './mister-avisos.regras';
 
@@ -106,7 +108,9 @@ export class MisterAvisosConfigService {
     const salvas = await this.salvas(tenantId);
     return {
       destinos: Object.entries(NOME_DO_DESTINO).map(([id, nome]) => ({ id, nome })),
-      avisos: tiposNaTela(contasConferidasLigada()).map((t) => ({
+      // Notas de compra (N3): os cinco avisos só aparecem com as notas pela SEFAZ ligadas (`NOTAS_SEFAZ`). Contas a pagar (C3): os
+      // sete delas, só com a conferência ligada (`CONTAS_CONFERIDAS`).
+      avisos: tiposNaTela(contasConferidasLigada()).filter((t) => !ehAvisoDeNotaDeCompra(t.tipo) || notasSefazDisponivel()).map((t) => ({
         tipo: t.tipo,
         grupo: t.grupo,
         titulo: t.titulo,

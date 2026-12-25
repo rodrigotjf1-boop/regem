@@ -59,7 +59,7 @@ descrever('os pedidos que o robô vê (Postgres)', () => {
   afterAll(async () => {
     if (antes === undefined) delete process.env.BOT_RESOLVER_SECRET;
     else process.env.BOT_RESOLVER_SECRET = antes;
-    for (const t of ['pedido_externo', 'cardapio_config']) await q(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
+    for (const t of ['pedido_envio', 'pedido_externo', 'cardapio_config']) await q(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
     await q('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
     await pool.end();
   });
@@ -90,6 +90,35 @@ descrever('os pedidos que o robô vê (Postgres)', () => {
     expect(await wa.statusPedidoBot(INST, SENHA, `55${VIZINHO}`, '9103', '', assinarConversa(T, CLIENTE))).toMatchObject({ encontrado: false });
     // sem telefone nenhum (o fluxo antigo): o mais recente com o número, como antes
     expect(await wa.statusPedidoBot(INST, SENHA, '', '9103')).toMatchObject({ encontrado: true });
+  });
+
+  // A noite de 23/12/2026 (ERR-1909): o servidor da loja aceita, o cliente recebe "pedido aceito" na hora e a situação daqui só muda
+  // no ciclo do sync. O "cadê meu pedido?" logo depois não volta atrás ("recebemos, ele entra em preparo já já").
+  it('o "novo" que a loja já aceitou (o aviso do aceite passou por aqui) está em produção, na lista e pelo número; os outros seguem como estão', async () => {
+    const TEL = '21987650031';
+    const novo = async (display: string, statusPagamento = 'na_entrega') =>
+      (
+        await q(
+          `insert into pedido_externo (tenant_id, canal, client_ref, display_id, cliente_nome, cliente_telefone, tipo, itens, total, forma_pagamento, status, status_pagamento)
+           values ($1,'cardapio',$2,$3,'Cliente',$4,'retirada','[]'::jsonb,30,'entrega','novo',$5) returning id`,
+          [T, `ref-${randomUUID()}`, display, TEL, statusPagamento],
+        )
+      )[0].id as string;
+    const aceito = await novo('9201');
+    await novo('9202');
+    const aguardando = await novo('9203', 'aguardando');
+    const aviso = (id: string, acao: string) =>
+      q(`insert into pedido_envio (tenant_id, pedido_id, destino, acao, resultado) values ($1,$2,'cliente_whatsapp',$3,'enviado')`, [T, id, acao]);
+    await aviso(aceito, 'confirmado');
+    await aviso(aguardando, 'resumo_do_pedido'); // outro envio não é aceite
+    const lista: any[] = await wa.pedidosPorTelefoneBot(INST, SENHA, TEL);
+    const textos = Object.fromEntries(lista.map((p) => [String(p.displayId), p.statusTexto]));
+    expect(textos['9201']).toContain('EM PRODUÇÃO');
+    expect(textos['9202']).toContain('Recebemos seu pedido!');
+    expect(textos['9203']).toContain('aguardando a confirmação do pagamento PIX');
+    const pelo: any = await wa.pedidosPorTelefoneBot(INST, SENHA, TEL, '', undefined, { numero: '9201' });
+    expect(pelo).toMatchObject({ achadoPor: 'deste_telefone', achado: { displayId: '9201' } });
+    expect(pelo.achado.statusTexto).toContain('EM PRODUÇÃO');
   });
 
   // 22/12/2026 — regra do dono: "priorizar a numeração do pedido do primeiro número; o pedido externo só procurando quando o

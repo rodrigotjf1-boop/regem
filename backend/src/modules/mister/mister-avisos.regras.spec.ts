@@ -131,7 +131,26 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       // Vencimentos V1 (21/12): o último dia seguro — o da lei é obrigatório; ao presidente e ao gerente.
       'vencimento_da_lei',
       'vencimento_dia_seguro',
+      // Notas de compra pela SEFAZ, fase N3 (24/12): o último dia seguro é obrigatório; a diferença vai ao gerente, o resto ao presidente.
+      'nota_compra_prontas',
+      'nota_compra_diferenca',
+      'nota_compra_faltou',
+      'nota_compra_desconhecido',
+      'nota_compra_dia_seguro',
+      // Contas a pagar, fase C3 (25/12): o corte e a conta do fornecedor que mudou são obrigatórios; a tela só os mostra com `CONTAS_CONFERIDAS`.
+      'conta_aviso_de_corte',
+      'conta_fornecedor_mudou',
+      'conta_segurada',
+      'conta_fornecedor_pediu',
+      'conta_nao_chegou',
+      'conta_no_extrato',
+      'conta_golpe_do_pix',
     ]);
+    // CB-3, CB-5 e CB-13: liberar, dar baixa e o golpe são só do presidente; o corte, a conta que mudou e a que não chegou, também do gerente.
+    for (const t of ['conta_aviso_de_corte', 'conta_fornecedor_mudou', 'conta_nao_chegou'])
+      expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Documentos e dinheiro', padrao: { ligado: true, destinos: ['presidente', 'gerente'], escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
+    for (const t of ['conta_segurada', 'conta_fornecedor_pediu', 'conta_no_extrato', 'conta_golpe_do_pix'])
+      expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Documentos e dinheiro', padrao: { ligado: true, destinos: ['presidente'], escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
     expect(TIPOS_DE_AVISO.find((x) => x.tipo === 'ponto_oficial_parou')).toMatchObject({
       grupo: 'Pessoas e ponto',
       titulo: 'A senha da Secullum mudou',
@@ -418,6 +437,20 @@ describe('Mister — os avisos, parte 2: fiscal', () => {
     expect(vencido).toMatchObject({ titulo: 'L · certificado digital da nota venceu em 11/11', dados: { marco: 'vencido' } });
     expect(vencido.detalhe).toMatch(/^Nenhuma nota fiscal sai, nem em contingência, até o certificado novo\./);
     expect(situacaoDoCertificadoDaLoja({ tenantId: 't', unidadeId: 'u', credencialId: 'c1', validoAte: em(90) }, 'L', agora)).toBeNull();
+  });
+
+  it('o certificado da busca das notas de compra (mig 612): avisa também com a emissão desligada, a mesma chave e o mesmo título', () => {
+    const c = { tenantId: 't', unidadeId: 'u', credencialId: 'c1', validoAte: em(10) };
+    const soEmissao = situacaoDoCertificadoDaLoja(c, 'Loja Centro', agora)!;
+    const soNotas = situacaoDoCertificadoDaLoja(c, 'Loja Centro', agora, { emite: false, buscaNotas: true })!;
+    expect(soNotas).toMatchObject({ tipo: 'certificado', chave: soEmissao.chave, titulo: soEmissao.titulo, dados: soEmissao.dados });
+    expect(soNotas.detalhe).toBe('Faltam 10 dias. Sem certificado válido, o Regem não busca as notas de compra na SEFAZ nem responde a elas. Renove com a certificadora e envie o novo em Financeiro › Configuração, em "Certificado A1 (.pfx)".');
+    const as2 = situacaoDoCertificadoDaLoja(c, 'Loja Centro', agora, { emite: true, buscaNotas: true })!;
+    expect(as2.detalhe).toMatch(/^Faltam 10 dias\. Sem certificado válido, nenhuma nota fiscal sai, nem em contingência, e o Regem não busca as notas de compra na SEFAZ\. /);
+    const vencido = situacaoDoCertificadoDaLoja({ ...c, validoAte: em(-3) }, 'L', agora, { emite: false, buscaNotas: true })!;
+    expect(vencido.detalhe).toMatch(/^O Regem não busca as notas de compra na SEFAZ nem responde a elas até o certificado novo\./);
+    // Sem a emissão e sem a busca, nenhum aviso (a consulta já filtra; a regra também).
+    expect(situacaoDoCertificadoDaLoja(c, 'L', agora, { emite: false, buscaNotas: false })).toBeNull();
   });
 
   it('a nota sem resposta: número, série, as tentativas e o caminho do guia com o botão', () => {

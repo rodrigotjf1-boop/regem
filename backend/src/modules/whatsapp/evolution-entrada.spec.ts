@@ -65,6 +65,8 @@ describe('entrada pela Evolution — o que a mensagem é', () => {
     expect(lerMensagemEvolution({ message: { imageMessage: { caption: 'b'.repeat(60_000) } } }).texto).toHaveLength(4096);
     expect(lerMensagemEvolution({ message: { conversation: 'c'.repeat(4096) } }).texto).toHaveLength(4096);
     expect(lerMensagemEvolution({ message: { audioMessage: {} } })).toEqual({ tipo: 'audio', texto: '', opcaoId: null });
+    // ERR-1910: a reação é reconhecida pelo conteúdo, mesmo sem o `messageType`.
+    expect(lerMensagemEvolution({ message: { reactionMessage: { text: '👍', key: { id: 'X' } } } })).toEqual({ tipo: 'reactionMessage', texto: '', opcaoId: null });
     expect(lerMensagemEvolution({ message: { imageMessage: { caption: 'esse' } } })).toMatchObject({ tipo: 'image', texto: 'esse' });
     expect(
       lerMensagemEvolution({ message: { pollUpdateMessage: { vote: { selectedOptions: [{ name: 'Ver cardápio' }] } } } }),

@@ -285,6 +285,8 @@ descrever('descontos no cancelamento (Postgres real)', () => {
     expect(r1.estornado).toBe(true);
     expect(r1.movs).toEqual([{ origem: 'credito', delta: 4 }, { origem: 'resgate', delta: -3 }]);
     const pend = () => q(`select beneficio, status, ultimo_erro from beneficio_estorno_pendente where pedido_id = $1 order by beneficio`, [id]);
+    // A pendência dos pontos fecha numa gravação LOGO DEPOIS do estorno deles: ler no meio via "pendente" (o CI, às vezes).
+    for (let i = 0; i < 100 && (await pend()).find((p: any) => p.beneficio === 'fidelidade')?.status !== 'feito'; i++) await new Promise((ok) => setTimeout(ok, 50));
     expect(await pend()).toEqual([
       expect.objectContaining({ beneficio: 'cashback', status: 'pendente', ultimo_erro: 'banco ocupado (simulado)' }),
       expect.objectContaining({ beneficio: 'fidelidade', status: 'feito' }),

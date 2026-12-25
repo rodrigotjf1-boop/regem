@@ -76,6 +76,53 @@ export class ItemProducaoIntegracao {
   adicionais!: EscolhaDoItemIntegracao[];
 }
 
+export class KdsDaLojaIntegracao {
+  @ApiProperty({ description: 'O KDS — o mesmo id de `kds_id` nos pedidos e nas passagens.' })
+  id!: string;
+
+  @ApiProperty({ description: 'O nome que a loja deu ao KDS ("Montagem balcão").' })
+  nome!: string;
+
+  @ApiProperty({ description: 'false = o KDS está desligado: não recebe pedido novo, mas um pedido da janela pode ter passado por ele.' })
+  ativo!: boolean;
+
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    enum: ['balcao', 'delivery'],
+    description:
+      'Os pedidos que o KDS recebe: `delivery` = os de `origem` "delivery"; `balcao` = todos os outros (balcão, mesa, comanda, totem e retirada). null = os dois.',
+  })
+  canal!: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'O KDS para onde o pedido segue quando fica pronto neste (o desligado no meio do caminho é pulado). null = termina neste.',
+  })
+  vai_para!: string | null;
+}
+
+export class PassagemDoPedidoIntegracao {
+  @ApiProperty({ description: 'O KDS em que o pedido ficou pronto e de onde seguiu para o próximo.' })
+  kds_id!: string;
+
+  @ApiProperty({ format: 'date-time', description: 'Quando a cozinha tocou em "Pronto" naquele KDS.' })
+  pronto_em!: string;
+
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    enum: ['par', 'impar'],
+    description:
+      'De que lado o pedido estava, com a tela do KDS dividida em pares e ímpares (cada lado é uma bancada). null = a tela estava inteira, ou a loja ainda não tem a versão que grava o lado.',
+  })
+  lado!: string | null;
+
+  @ApiProperty({ description: 'true = quem deu o "Pronto" foi o despacho, e não o KDS: a hora não é a de quem montou.' })
+  forcado!: boolean;
+}
+
 export class PedidoProducaoIntegracao {
   @ApiProperty()
   id!: string;
@@ -119,6 +166,21 @@ export class PedidoProducaoIntegracao {
   @ApiProperty({ nullable: true, type: String, format: 'date-time' })
   cancelado_em!: string | null;
 
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description:
+      'O KDS em que o pedido está (ou em que terminou). null = o pedido não foi mandado a um KDS só: aparece em todos os que atendem o canal dele, e o que tocar primeiro em "Pronto" o termina.',
+  })
+  kds_id!: string | null;
+
+  @ApiProperty({
+    type: [PassagemDoPedidoIntegracao],
+    description:
+      'Os KDS por onde o pedido já passou, na ordem, com a hora do "Pronto" em cada um. O último KDS do caminho não entra aqui: a hora dele é o `pronto_em` do pedido.',
+  })
+  passagens!: PassagemDoPedidoIntegracao[];
+
   @ApiProperty({ type: [ItemProducaoIntegracao] })
   itens!: ItemProducaoIntegracao[];
 }
@@ -135,6 +197,9 @@ export class ProducaoIntegracao {
 
   @ApiPropertyOptional({ nullable: true, type: String, description: 'A loja do token.' })
   loja_id?: string | null;
+
+  @ApiPropertyOptional({ type: [KdsDaLojaIntegracao], description: 'Os KDS de produção e de despacho da loja, pelo nome.' })
+  kds?: KdsDaLojaIntegracao[];
 
   @ApiPropertyOptional({
     type: [PedidoProducaoIntegracao],

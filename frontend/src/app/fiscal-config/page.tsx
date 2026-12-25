@@ -187,7 +187,8 @@ export default function FiscalConfigPage() {
                 notas com o mesmo número. As duas têm de ser diferentes, e nunca 0. */}
             {/* Taxa de serviço (garçom). Cada casa tem o seu protocolo e o contador decide: a CLT
                 manda lançá-la na nota de consumo e diz que ela não é receita da casa; no Simples
-                ela integra a receita bruta; no regime normal sai da base do ICMS até 10% (SP 15%).
+                ela integra a receita bruta (a partir de 01/01/2027, só a que não vai inteira à
+                equipe — Res. CGSN 190/26); no regime normal sai da base do ICMS até 10% (SP 15%).
                 Sem escolha, a NFC-e de comanda com taxa é recusada — em vez de o sistema decidir. */}
             <div className="space-y-1 sm:col-span-2">
               <Label htmlFor="fiscal-taxa-servico-nfce" className="text-xs">Taxa de serviço na NFC-e</Label>
@@ -198,12 +199,13 @@ export default function FiscalConfigPage() {
               >
                 <option value="">Ainda não definido (a nota de comanda com taxa é recusada)</option>
                 <option value="fora_da_nota">Fora da nota fiscal — só nos itens da conta</option>
-                <option value="item_tributado">Linha tributada — Simples Nacional (integra a receita bruta)</option>
+                <option value="item_tributado">Linha tributada — Simples Nacional</option>
                 <option value="item_nao_tributado">Linha não tributada, CST 41 — regime normal, até 10% (SP 15%)</option>
               </select>
               <p className="text-[11px] text-muted-foreground">
                 Defina com o contador. A linha na nota sai com exatamente o valor cobrado a mais, para o total bater com o
-                pagamento.
+                pagamento. No Simples, até 31/12/2026, toda gorjeta entra na receita da loja; a partir de 01/01/2027, a que vai
+                inteira à equipe sai dela (Resolução CGSN 190/2026). Pergunte ao contador se a sua escolha continua.
               </p>
             </div>
             {/* Informação ao Fisco (`infAdFisco`). No RJ é o FECP (Lei 8.405/19), e o campo nunca

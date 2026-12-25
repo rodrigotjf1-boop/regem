@@ -202,7 +202,8 @@ descrever('o preço do balcão e o do cardápio digital no pedido, na vitrine e 
     return { t, u, gestor, categoria, token, lanche, refri, suco, grande, produtoNovo };
   }
   type Loja = Awaited<ReturnType<typeof loja>>;
-  const telefone = () => `55219${Math.floor(10000000 + Math.random() * 89999999)}`;
+  // Na forma do cadastro (sem o 55): é nela que os pontos moram (ERR-1916).
+  const telefone = () => `219${Math.floor(10000000 + Math.random() * 89999999)}`;
   const pedir = (l: Loja, itens: { produtoId: string; quantidade: number; variacaoId?: string }[], extra: Record<string, unknown> = {}) =>
     cardapio.receberPedido(l.token, {
       tipo: 'retirada',

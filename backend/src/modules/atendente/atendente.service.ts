@@ -86,6 +86,8 @@ import {
   separarOAssunto,
 } from './fora-do-assunto';
 import { desmarcarCalada, marcarCalada } from '../whatsapp/conversa-calada';
+import { chegadaDeQuemAcabouDePedir } from '../cardapio/robo-resumo';
+import { dicaDoResumoDaChegada, resumoDaChegadaAchou } from './resumo-da-chegada';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -479,6 +481,12 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // A equipe na hora, pela MESMA ferramenta da IA (a fila, o horário da equipe, o aviso ao gerente): o `executar` nunca lança, e
     // o aviso diz à IA se deu certo — ela escreve a resposta já sabendo (a regra do dono: a IA conversa, o código garante).
     const chamado = delicada ? await this.ferramentas.executar('chamar_atendente', chamadoDaFala(delicada, pergunta), c) : null;
+    // O RESUMO NA CHEGADA (o dono, 24/12/2026): o cliente que acabou de pedir no cardápio e chega pelo botão do WhatsApp ("acabei
+    // de fazer o pedido Nº 98…") recebe o resumo do pedido dele na hora, pela MESMA ferramenta da IA (`resumo_do_pedido`). A IA
+    // escreve depois, já sabendo que saiu — e a resposta dela pode ficar vazia (ERR-1213).
+    const chegada = !delicada && !veioDeAudio && canal === 'whatsapp' ? chegadaDeQuemAcabouDePedir(lida.pergunta) : null;
+    const resumoDaChegada = chegada ? await this.ferramentas.executar('resumo_do_pedido', { numero: chegada.numero, chegada: true }, c) : null;
+    const dicaDaChegada = dicaDoResumoDaChegada(resumoDaChegada);
     const dicaDelicada = delicada ? dicaDaFala(delicada, chamado) : menorNaConversa(falasDeAntes) ? DICA_DO_MENOR_ANTES : '';
     // O número sozinho depois de um menu vai à IA com a opção que ele escolhe (B10 da avaliação, 02/12/2026).
     const dicaDoNumero = veioDeAudio ? '' : dicaDoNumeroDoMenu(lida.pergunta, vezes[vezes.length - 1]);
@@ -491,7 +499,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     const dicaDoSim = veioDeAudio || dicaDaMudanca ? '' : dicaDoSimDoMenu(lida.pergunta, vezes[vezes.length - 1]);
     // O papo fora do assunto: as anteriores seguidas chegaram a limite − 1 — se esta também for, a despedida (verdadeira).
     const dicaDoPapo = momento.fase === 'despedir' ? dicaDaDespedida(momento.seguidas) : '';
-    const dicas = [dicaDoNumero, dicaDaMudanca, dicaDoSim, dicaDoPapo, dicaDelicada].filter(Boolean).join('\n');
+    const dicas = [dicaDaChegada, dicaDoNumero, dicaDaMudanca, dicaDoSim, dicaDoPapo, dicaDelicada].filter(Boolean).join('\n');
     // B3 da 21ª rodada (ERR-1406): o "2" sozinho que escolhe "Quero pedir por aqui" vai à IA como a opção (com a dica) — com o número
     // à vista, ela o leu como quantidade ("dois Trios"). A memória e os filtros seguem com o que o cliente mandou.
     const opcaoDoNumero = veioDeAudio ? null : perguntaDoNumeroDoMenu(lida.pergunta, vezes[vezes.length - 1]);
@@ -529,6 +537,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // Q3 (o jeito, 02/12/2026): o que o Regem JÁ MANDOU ao cliente nesta resposta (o resumo, o registro, a conferência ou o
     // feito da mudança, o Pix) — a resposta da IA perde o que só repete isso, e pode não sair nada.
     const mandados: string[] = [];
+    const mandadoNaChegada = textoQueOSistemaMandou(resumoDaChegada?.dados);
+    if (mandadoNaChegada) mandados.push(mandadoNaChegada);
     // A9 da 9ª rodada (ERR-1252): o link do cardápio que uma ferramenta devolveu NESTA resposta — o do cliente (link_personalizado)
     // vale mais que o da loja (consultar_loja). Se a resposta anunciar o link sem o endereço, ele vai junto (`porOLinkAnunciado`).
     let linkDaVez: string | null = null;
@@ -610,12 +620,12 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     };
     let r: FimDoLaco = await responderNoLaco(portas, fixas, daConversa, memoria, perguntaParaAIa);
     let trilhaDoLaco = r.trilha;
-    let consultas = [...(chamado?.ok ? ['chamar_atendente'] : []), ...r.consultas];
+    let consultas = [...(chamado?.ok ? ['chamar_atendente'] : []), ...(resumoDaChegadaAchou(resumoDaChegada) ? ['resumo_do_pedido'] : []), ...r.consultas];
     const chegaram = { textos: [...r.chegaram.textos], ids: [...r.chegaram.ids] };
     let trava: string | null = null;
     let falha: string | null = r.motivo === 'falha_da_ia' || r.motivo === 'nao_fechou' || r.motivo === 'sem_prazo' ? r.motivo : null;
     if (!falha && r.motivo !== 'agente_parado') {
-      const conf = conferirResposta({ texto: textoDe(r), usouFerramenta: r.usouFerramenta || !!chamado?.ok, emCurso, tentativa: 0, oSistemaMandou: mandados.length > 0 });
+      const conf = conferirResposta({ texto: textoDe(r), usouFerramenta: r.usouFerramenta || !!chamado?.ok || resumoDaChegadaAchou(resumoDaChegada), emCurso, tentativa: 0, oSistemaMandou: mandados.length > 0 });
       if (conf.tentarDeNovo) {
         trava = conf.motivo;
         // A 2ª tentativa leva também o que chegou no meio da 1ª (já tirado da fila: senão, se perderia).

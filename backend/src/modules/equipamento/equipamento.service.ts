@@ -1,7 +1,8 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'crypto';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { foraDaEmpresa } from '../../db/pool-com-empresa';
 import { equipamento } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { CreateEquipamentoDto } from './dto/create-equipamento.dto';
@@ -21,7 +22,12 @@ import { mesmoLugarDeParear, ondeDigitar } from '../../common/onde-digitar';
 import { CANAIS, VIVA_POR_MS, ehCanalDaPonte, quemResponde, type PonteCandidata } from '../ponte-chat/lideranca';
 import { instanteDe } from '../../common/fuso-sql';
 import { hojeISO } from '../../common/data';
-import { impressoraServeAoDocumento, motivoDaImpressoraQueNaoServe } from '../producao-pedido/documento-da-impressora';
+import {
+  impressoraRecebeProducao,
+  impressoraServeAoDocumento,
+  motivoDaImpressoraQueNaoServe,
+  motivoDaImpressoraSemProducao,
+} from '../producao-pedido/documento-da-impressora';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { intencaoDoCadastro, lerChaveDoCadastro } from './cadastro-com-chave';
@@ -202,6 +208,15 @@ export class EquipamentoService {
       );
   }
 
+  // O código de parear é único no sistema (o aparelho o digita sem dizer de que empresa é; índice da mig 142): a conferência olha as
+  // outras empresas também no caminho com a separação no banco (A18).
+  private async codigoEmUso(codigo: string): Promise<boolean> {
+    const achados = await foraDaEmpresa(this.db, this.db, (db) =>
+      db.select({ id: equipamento.id }).from(equipamento).where(eq(equipamento.pareamentoCodigo, codigo)).limit(1),
+    );
+    return achados.length > 0;
+  }
+
   // Código de 6 dígitos, fácil de ditar por telefone no suporte.
   async gerarCodigo(tenantId: string, id: string, atorId: string | null, atorPerfil: string | null, via?: ViaDaAcao) {
     const [alvo] = await this.db
@@ -218,11 +233,7 @@ export class EquipamentoService {
     let codigo = '';
     for (let i = 0; i < 5; i++) {
       codigo = String(100000 + Math.floor(randomInt(900000)));
-      const [existe] = await this.db
-        .select({ id: equipamento.id })
-        .from(equipamento)
-        .where(eq(equipamento.pareamentoCodigo, codigo));
-      if (!existe) break;
+      if (!(await this.codigoEmUso(codigo))) break;
       codigo = '';
     }
     if (!codigo) throw new BadRequestException('Não consegui gerar um código agora. Tente de novo.');
@@ -265,11 +276,7 @@ export class EquipamentoService {
     let codigo = '';
     for (let i = 0; i < 5; i++) {
       codigo = String(100000 + Math.floor(randomInt(900000)));
-      const [existe] = await this.db
-        .select({ id: equipamento.id })
-        .from(equipamento)
-        .where(eq(equipamento.pareamentoCodigo, codigo));
-      if (!existe) break;
+      if (!(await this.codigoEmUso(codigo))) break;
       codigo = '';
     }
     if (!codigo) throw new BadRequestException('Não consegui gerar um código agora. Tente de novo.');
@@ -632,6 +639,8 @@ export class EquipamentoService {
         .from(equipamento)
         .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, dto.impressoraDestinoId), eq(equipamento.tipo, 'impressora')));
       if (imp) this.exigirQueImprimaAFicha(imp);
+      // E não a do caixa (pedido do dono, 24/12/2026): a ficha do KDS é a via de produção.
+      if (imp) await this.exigirQueRecebaAProducao(tenantId, dto.impressoraDestinoId, dto.unidadeId ?? null, imp.nome);
     }
     const token = this.novoToken();
     const valores = {
@@ -1233,8 +1242,7 @@ export class EquipamentoService {
     if (comCodigo) {
       for (let i = 0; i < 5 && !codigo; i++) {
         const c = String(100000 + Math.floor(randomInt(900000)));
-        const [existe] = await this.db.select({ id: equipamento.id }).from(equipamento).where(eq(equipamento.pareamentoCodigo, c));
-        if (!existe) codigo = c;
+        if (!(await this.codigoEmUso(c))) codigo = c;
       }
       if (!codigo) throw new BadRequestException('Não consegui gerar um código agora. Tente de novo.');
     }
@@ -1497,6 +1505,7 @@ export class EquipamentoService {
       if (!imp.ativo) throw new BadRequestException('Esta impressora está desligada — escolha uma impressora ligada.');
       await garantirImpressoraDaLoja(this.db, tenantId, impressoraId, kds.unidadeId ?? null);
       this.exigirQueImprimaAFicha(imp);
+      await this.exigirQueRecebaAProducao(tenantId, impressoraId, kds.unidadeId ?? null, imp.nome);
     }
     const [row] = await this.db
       .update(equipamento)
@@ -1536,6 +1545,30 @@ export class EquipamentoService {
       code: 'IMPRESSORA_NAO_SERVE',
       message: motivoDaImpressoraQueNaoServe('producao', imp.nome, imp.linguagemEtiqueta),
     });
+  }
+
+  /**
+   * A VIA DE PRODUÇÃO SÓ EM IMPRESSORA DE PRODUÇÃO (pedido do dono, 24/12/2026 — "impressora que imprime via de caixa nao recebe
+   * via de produção"). A ficha do KDS é a via de produção: a impressora sem "Faz produção" (a do caixa, a do PDV) é recusada como
+   * destino dela, com a MESMA régua da criação da ficha e da reimpressão (`impressoraRecebeProducao`) — as impressoras ligadas
+   * com "Faz produção" da loja do KDS ou da rede. A loja sem nenhuma de produção escolhe qualquer uma, como antes.
+   */
+  private async exigirQueRecebaAProducao(tenantId: string, impressoraId: string, unidadeId: string | null, nome: string | null) {
+    const deProducao: { id: string }[] = await this.db
+      .select({ id: equipamento.id })
+      .from(equipamento)
+      .where(
+        and(
+          eq(equipamento.tenantId, tenantId),
+          eq(equipamento.tipo, 'impressora'),
+          eq(equipamento.ativo, true),
+          eq(equipamento.fazProducao, true),
+          unidadeId ? or(eq(equipamento.unidadeId, unidadeId), isNull(equipamento.unidadeId)) : undefined,
+        ),
+      );
+    const ids = new Set(deProducao.map((e) => e.id));
+    if (impressoraRecebeProducao(ids.has(impressoraId), ids.size > 0)) return;
+    throw new BadRequestException({ statusCode: 400, code: 'IMPRESSORA_NAO_SERVE', message: motivoDaImpressoraSemProducao(nome) });
   }
 
   // Fase E — próximo KDS da cadeia: quando o cartão fica PRONTO, passa para ele (Cozinha em estações, entrega 2). null =

@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import { sql, SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { foraDaEmpresa } from '../../db/pool-com-empresa';
 import { gerarChave, POLITICA_LIGACAO, problemaDaParada, type AplicativoAprovado } from '../../dms/integracao-dms';
 import { conferirSenhaDoColaborador } from '../../common/senha-do-colaborador';
 import { REGUA_DA_CONFIRMACAO, reservarTentativa, travadaAteNaPorta, zerarTentativas } from '../../common/trava-da-senha';
@@ -340,7 +341,7 @@ export class AutorizacaoCliqueService {
    * lê troca o acesso, não soma; e a autorização pendente desta empresa é a própria tentativa de antes.
    */
   private async lojasEmOutrasEmpresas(tenantId: string, cliente: string, executor: any = this.db): Promise<number> {
-    const [r] = await this.rows(
+    const contar = (conexao: any) => this.rows(
       sql`
       select count(*)::int as n from (
         select t.tenant_id, t.unidade_id
@@ -356,8 +357,9 @@ export class AutorizacaoCliqueService {
          where a.cliente = ${cliente} and a.usado_em is null and a.expira_em > now() and a.texto is not null
            and a.tenant_id <> ${tenantId}::uuid
       ) z`,
-      executor,
+      conexao,
     );
+    const [r] = await foraDaEmpresa<any, any[]>(this.db, executor, contar);
     return Number(r?.n ?? 0);
   }
 

@@ -5,18 +5,19 @@ import * as http from 'node:http';
 import * as net from 'node:net';
 import { Client, Pool } from 'pg';
 import { hojeISO } from '../common/data';
+import { PAPEL_DA_BARREIRA } from './pool-com-empresa';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// O LABORATÓRIO DA SEGUNDA BARREIRA (AG0, A18, etapa E2; docs/rls-multitenant.md, "Relatório da E2").
+// O LABORATÓRIO DA SEGUNDA BARREIRA (AG0, A18, etapas E2 e E3; docs/rls-multitenant.md, "Relatório da E2" e "Relatório da E3").
 //
 // FORA DO CI: só roda com LAB_RLS_URL, a conexão de SUPERUSUÁRIO de um banco de teste LOCAL montado como o da nuvem
 // (todas as migrations, também as só da nuvem: `apply-all-local.mjs` sem EDGE_MODE). Recusa qualquer outro endereço.
 //
 // O que ele faz:
-//  1. cria um papel de banco sem o atalho das políticas (o papel do caminho com a empresa) e as políticas como a E3 as
-//     teria: a empresa nas tabelas com `tenant_id`; a própria linha em `empresa`; a filha sem `tenant_id` pela
-//     tabela-mãe (a primeira chave estrangeira de uma coluna para uma tabela com empresa); e as demais liberadas;
+//  1. confere que o banco tem a migration 615 e usa o papel e as regras DE VERDADE (na E2 ele montava as próprias): a função
+//     `barreira_por_empresa()` roda de novo e diz o que faltava; a tabela sem regra está fechada, e o toque nela aparece
+//     no relatório como recusa do banco;
 //  2. sobe a API inteira (o AppModule) com o caminho com a empresa ligado e a rede de fora bloqueada;
 //  3. cria duas empresas pelo caminho do código (o cadastro pendente gravado aqui; o passo do código pela rota) e
 //     aplica o assistente de início — o da empresa A já pelo caminho com a empresa, o da B pelo de sempre;
@@ -30,6 +31,10 @@ import { hojeISO } from '../common/data';
 
 const URL_LAB = process.env.LAB_RLS_URL;
 const SAIDA = process.env.LAB_RLS_SAIDA;
+/** As idas simuladas da medida do tempo, em ms (`LAB_RLS_ATRASOS`; vazio = sem a medida, só as respostas e as recusas). */
+const ATRASOS = (process.env.LAB_RLS_ATRASOS ?? '0,2,5').split(',').map((x) => x.trim()).filter(Boolean).map(Number);
+/** A conexão física do caminho com a empresa: o login é o mesmo dos dois caminhos, então a marca vai na conexão. */
+const DO_CAMINHO = Symbol('lab.conexaoDoCaminho');
 const descrever = URL_LAB && SAIDA ? describe : describe.skip;
 if (!URL_LAB || !SAIDA) console.warn('laboratorio-rls: sem LAB_RLS_URL e LAB_RLS_SAIDA — PULADO (só roda à mão; docs/rls-multitenant.md)');
 
@@ -74,8 +79,6 @@ function cnpjDeTeste(): string {
 }
 
 descrever('laboratório da segunda barreira (A18, E2)', () => {
-  const papel = `lab_rls_${randomBytes(3).toString('hex')}`;
-  const senhaDoPapel = randomBytes(18).toString('hex');
   let superPool: Pool;
   let comparacao: Pool;
   let app: any;
@@ -198,7 +201,7 @@ descrever('laboratório da segunda barreira (A18, E2)', () => {
       const daComparacao = params.application_name === 'lab-comparacao';
       if (daComparacao) return original.call(this, cfg, values, cb);
       const rota = medir ? chaveDaRota() : undefined;
-      const ehRls = params.user === papel;
+      const ehRls = this[DO_CAMINHO] === true;
       const texto: string | undefined = typeof cfg === 'string' ? cfg : cfg?.text;
       if (rota) {
         const deTransacao = typeof texto === 'string' && /^\s*(begin|commit|rollback)\b/i.test(texto);
@@ -250,6 +253,11 @@ descrever('laboratório da segunda barreira (A18, E2)', () => {
     for (const metodo of ['query', 'connect'] as const) {
       const original = (PoolComEmpresa.prototype as any)[metodo];
       (PoolComEmpresa.prototype as any)[metodo] = function (this: any, ...args: any[]) {
+        // O pool abre a conexão física na primeira consulta: a marca entra antes dela.
+        if (!this[DO_CAMINHO]) {
+          this[DO_CAMINHO] = true;
+          this.on('connect', (client: any) => (client[DO_CAMINHO] = true));
+        }
         const rota = chaveDaRota() || '(fora de um pedido)';
         const anotar = (e: any) => {
           if (!(e instanceof SemEmpresaNoBanco)) return;
@@ -273,66 +281,21 @@ descrever('laboratório da segunda barreira (A18, E2)', () => {
     }
   }
 
-  /** O papel sem o atalho das políticas e as políticas como a E3 as teria. Devolve a classificação de cada tabela. */
-  async function montarPoliticas() {
-    await superPool.query(`create role ${papel} login nobypassrls password '${senhaDoPapel}'`);
-    await superPool.query(`grant usage on schema public to ${papel}`);
-    await superPool.query(`grant select, insert, update, delete on all tables in schema public to ${papel}`);
-    await superPool.query(`grant usage, select, update on all sequences in schema public to ${papel}`);
-    await superPool.query(`grant execute on all functions in schema public to ${papel}`);
-
-    const { rows: tabelas } = await superPool.query(`
-      select c.oid::int as oid, c.relname as tabela, c.relkind as tipo,
-             exists (select 1 from pg_attribute a where a.attrelid = c.oid and a.attname = 'tenant_id' and not a.attisdropped) as tem_empresa,
-             (select a.attnotnull from pg_attribute a where a.attrelid = c.oid and a.attname = 'tenant_id' and not a.attisdropped) as empresa_obrigatoria
-        from pg_class c join pg_namespace n on n.oid = c.relnamespace
-       where n.nspname = 'public' and c.relkind in ('r', 'p') and c.relname not like 'drizzle%'
-       order by c.relname`);
-    const comEmpresa = new Set(tabelas.filter((t: any) => t.tem_empresa).map((t: any) => t.tabela));
-    const { rows: chaves } = await superPool.query(`
-      select con.conrelid::regclass::text as filha, con.conname as nome,
-             (select a.attname from pg_attribute a where a.attrelid = con.conrelid and a.attnum = con.conkey[1]) as coluna,
-             (select a.attnotnull from pg_attribute a where a.attrelid = con.conrelid and a.attnum = con.conkey[1]) as obrigatoria,
-             con.confrelid::regclass::text as mae,
-             (select a.attname from pg_attribute a where a.attrelid = con.confrelid and a.attnum = con.confkey[1]) as coluna_mae
-        from pg_constraint con
-       where con.contype = 'f' and array_length(con.conkey, 1) = 1
-         and con.connamespace = 'public'::regnamespace
-       order by con.conrelid::regclass::text, con.conname`);
-    const { rows: politicasDeAntes } = await superPool.query(`
-      select tablename as tabela, policyname as nome, roles::text as papeis, cmd as comando, qual as usando
-        from pg_policies where schemaname = 'public' and ('public' = any(roles))`);
-
-    const empresaAgora = `nullif(current_setting('app.tenant', true), '')::uuid`;
-    const classificacao: any[] = [];
-    for (const t of tabelas as any[]) {
-      const nome = t.tabela as string;
-      await superPool.query(`alter table public."${nome}" enable row level security`);
-      for (const p of ['lab_empresa', 'lab_empresa_propria', 'lab_pela_mae', 'lab_liberada']) await superPool.query(`drop policy if exists ${p} on public."${nome}"`);
-      if (t.tem_empresa) {
-        const cond = `tenant_id = ${empresaAgora}`;
-        await superPool.query(`create policy lab_empresa on public."${nome}" to ${papel} using (${cond}) with check (${cond})`);
-        classificacao.push({ tabela: nome, regra: 'empresa', empresaObrigatoria: !!t.empresa_obrigatoria });
-        continue;
-      }
-      if (nome === 'empresa') {
-        const cond = `id = ${empresaAgora}`;
-        await superPool.query(`create policy lab_empresa_propria on public.empresa to ${papel} using (${cond}) with check (${cond})`);
-        classificacao.push({ tabela: nome, regra: 'a própria linha' });
-        continue;
-      }
-      const fk = (chaves as any[]).find((k) => k.filha === nome && (comEmpresa.has(k.mae) || k.mae === 'empresa'));
-      if (fk) {
-        const cond = `${fk.obrigatoria ? '' : `"${nome}"."${fk.coluna}" is null or `}exists (select 1 from public."${fk.mae}" m where m."${fk.coluna_mae}" = "${nome}"."${fk.coluna}")`;
-        await superPool.query(`create policy lab_pela_mae on public."${nome}" to ${papel} using (${cond}) with check (${cond})`);
-        classificacao.push({ tabela: nome, regra: 'pela tabela-mãe', mae: fk.mae, coluna: fk.coluna, colunaObrigatoria: !!fk.obrigatoria });
-        continue;
-      }
-      await superPool.query(`create policy lab_liberada on public."${nome}" to ${papel} using (true) with check (true)`);
-      const maes = (chaves as any[]).filter((k) => k.filha === nome).map((k) => `${k.coluna} → ${k.mae}`);
-      classificacao.push({ tabela: nome, regra: 'liberada', chaves: maes });
-    }
-    return { classificacao, politicasDeAntes };
+  /** O papel e as regras de verdade: a migration 615 já rodou neste banco, e a função completa o que faltar. */
+  async function lerRegras() {
+    const { rows } = await superPool.query(`select to_regprocedure('public.barreira_por_empresa(text,text)') is not null as ok`);
+    if (!rows[0].ok) throw new Error('laboratório: o banco não tem a migration 615 (monte com todas as migrations, sem EDGE_MODE)');
+    const { rows: postasAgora } = await superPool.query('select * from public.barreira_por_empresa()');
+    const { rows: classificacao } = await superPool.query(
+      `select c.relname::text as tabela,
+              coalesce((select string_agg(p.polname::text, ' + ' order by p.polname) from pg_policy p
+                         where p.polrelid = c.oid and (select r.oid from pg_roles r where r.rolname = $1) = any (p.polroles)), 'fechada') as regra
+         from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'public' and c.relkind in ('r', 'p')
+        order by 1`,
+      [PAPEL_DA_BARREIRA],
+    );
+    return { classificacao: classificacao as { tabela: string; regra: string }[], postasAgora };
   }
 
   /** Um pedido à API do laboratório (pelo próprio computador), com a marca da rota para a contagem. */
@@ -478,13 +441,9 @@ descrever('laboratório da segunda barreira (A18, E2)', () => {
     const cmp = new URL(URL_LAB as string);
     cmp.searchParams.set('application_name', 'lab-comparacao');
     comparacao = new Pool({ connectionString: cmp.toString(), max: 4 });
-    const rls = new URL(URL_LAB as string);
-    rls.username = papel;
-    rls.password = senhaDoPapel;
 
     process.env.DATABASE_URL = URL_LAB;
-    process.env.DATABASE_URL_RLS = rls.toString();
-    process.env.RLS_EMPRESAS = '';
+    process.env.RLS_EMPRESAS = randomUUID(); // só para o segundo db nascer com a API: cada pedido liga e desliga em `modo`
     process.env.ROTINAS_DESLIGADAS = '1';
     process.env.JWT_SECRET = randomBytes(32).toString('hex');
     process.env.TRUST_CLOUDFLARE = 'true';
@@ -504,19 +463,13 @@ descrever('laboratório da segunda barreira (A18, E2)', () => {
       /* segue a limpeza */
     }
     for (const r of restaurar.reverse()) r();
-    try {
-      await superPool?.query(`drop owned by ${papel}`);
-      await superPool?.query(`drop role if exists ${papel}`);
-    } catch {
-      /* o banco do laboratório é apagado pelo roteiro de qualquer jeito; o papel sai com o drop do roteiro */
-    }
     await comparacao?.end();
     await superPool?.end();
   });
 
   it('roda as rotas sem e com a barreira e grava o relatório', async () => {
     const inicio = Date.now();
-    const { classificacao, politicasDeAntes } = await montarPoliticas();
+    const { classificacao, postasAgora } = await lerRegras();
 
     const { NestFactory } = await import('@nestjs/core');
     const { ValidationPipe } = await import('@nestjs/common');
@@ -598,7 +551,7 @@ descrever('laboratório da segunda barreira (A18, E2)', () => {
     // (alternando quem vai primeiro), com a ida ao banco simulada em 0, 2 e 5 ms. Vale a mediana de cada rota.
     compararLigado = false;
     const tempo: Record<string, unknown> = {};
-    for (const atraso of [0, 2, 5]) {
+    for (const atraso of ATRASOS) {
       atrasoMs = atraso;
       const porModo: Record<Modo, number[]> = { sem: [], com: [] };
       const razoes: number[] = [];
@@ -634,7 +587,8 @@ descrever('laboratório da segunda barreira (A18, E2)', () => {
     const relatorio = {
       geradoEm: new Date().toISOString(),
       duracaoSegundos: Math.round((Date.now() - inicio) / 1000),
-      papelDoLaboratorio: 'criado e apagado nesta rodada',
+      papel: PAPEL_DA_BARREIRA,
+      regrasPostasAgora: postasAgora,
       rotas: {
         total: todas.length,
         get: gets.length,
@@ -669,11 +623,10 @@ descrever('laboratório da segunda barreira (A18, E2)', () => {
       consultasForaDoContexto: [...semEmpresa.values()].map((x) => ({ ...x, rotas: [...x.rotas].sort() })),
       redeDeFora: [...redeBloqueada.entries()].map(([host, rotas]) => ({ host, rotas: [...rotas].sort() })),
       classificacao,
-      // As sem regra por empresa que o caminho com a empresa tocou (as outras, a E3 pode fechar para o papel sem bypass).
+      // As de regra especial e as fechadas que o caminho com a empresa tocou (a fechada tocada é uma recusa do banco).
       semRegraPorEmpresaNoCaminho: classificacao
-        .filter((x: any) => x.regra !== 'empresa')
-        .map((x: any) => ({ tabela: x.tabela, regra: x.regra, rotas: [...(tabelasNoCaminho.get(x.tabela) ?? [])].sort().slice(0, 8) })),
-      politicasDeAntesParaTodos: politicasDeAntes,
+        .filter((x) => x.regra !== 'barreira_empresa')
+        .map((x) => ({ tabela: x.tabela, regra: x.regra, rotas: [...(tabelasNoCaminho.get(x.tabela) ?? [])].sort().slice(0, 8) })),
       porRota,
     };
     writeFileSync(SAIDA as string, JSON.stringify(relatorio, null, 2));

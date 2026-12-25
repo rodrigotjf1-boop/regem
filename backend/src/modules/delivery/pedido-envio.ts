@@ -5,6 +5,7 @@ import type { Observacao } from '../../common/chamadas-externas';
 import { trechoSeguro } from '../../common/chamadas-externas';
 import { ehServidorLocal } from '../../common/modo';
 import { sqlRespostaQueNaoEhFalhaDoAnotaAi } from '../integracoes/anotaai/anotaai-desfecho';
+import { DESTINO_DA_LOJA } from './pedido-na-loja';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -124,6 +125,33 @@ export async function enviadoHaPouco(db: DrizzleDB, tenantId: string, pedidoId: 
 }
 
 /**
+ * Quais destes pedidos a loja JÁ ACEITOU: o aviso do aceite (o "confirmado" ou, no agendado, o "agendado") passou por ESTA máquina.
+ * Na nuvem, com o servidor da loja ligado, ele chega pelo `aviso-da-loja` no segundo do aceite — e a situação, só pelo ciclo do
+ * sync (o aceite não sobe pelo envio rápido: a venda que ele cria vai junto, no ciclo). Na noite de 23/12/2026 o nº 251 foi aceito
+ * às 02:28:16, o cliente recebeu "pedido aceito" às 02:28:17 e, às 02:29, o atendente disse que ele "está chegando à loja"
+ * (ERR-1909). Qualquer resultado vale: a loja pediu o aviso porque aceitou, mesmo que o WhatsApp não tenha saído. Uma consulta
+ * para a lista inteira; sem a tabela, nenhum.
+ */
+export async function aceitesJaAvisados(db: DrizzleDB, tenantId: string, pedidoIds: readonly string[]): Promise<Set<string>> {
+  const ids = [...new Set(pedidoIds.filter(Boolean))];
+  if (!ids.length) return new Set();
+  try {
+    const r: any = await db.execute(sql`
+      select distinct pedido_id from pedido_envio
+       where tenant_id = ${tenantId} and pedido_id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})
+         and destino in ('cliente_whatsapp', 'cliente_cardapio') and acao in ('confirmado', 'agendado')`);
+    return new Set(((r.rows ?? r) as any[]).map((x) => String(x.pedido_id)));
+  } catch {
+    return new Set();
+  }
+}
+
+/** O mesmo, de um pedido só. */
+export async function aceiteJaAvisado(db: DrizzleDB, tenantId: string, pedidoId: string): Promise<boolean> {
+  return (await aceitesJaAvisados(db, tenantId, [pedidoId])).has(pedidoId);
+}
+
+/**
  * Por onde ESTE aviso deste pedido já chegou ao cliente — WhatsApp e/ou cardápio online —, em qualquer tempo. Para o aviso que é
  * UM SÓ por pedido: o "entregue" (ERR-1890 — o "entregue" e o "concluído" davam o mesmo aviso, e o acerto do entregador marca os
  * dois, às vezes no mesmo segundo, às vezes minutos depois: 43 de 75 pedidos em 14 dias receberam o "Pedido entregue" duas
@@ -227,9 +255,16 @@ async function lerFalhas(db: DrizzleDB, tenantId: string, unidadeId: string | nu
   return { horas, total: conta?.total ?? 0, pedidos: conta?.pedidos ?? 0, itens };
 }
 
-/** Apaga, em lote, os registros com mais de `dias` (o job diário chama). Devolve quantos saíram. */
+/**
+ * Apaga, em lote, os registros com mais de `dias` (o job diário chama). Devolve quantos saíram. A marca do pedido que está no servidor
+ * da loja (ERR-1921) fica enquanto ele for "novo": sem ela, a nuvem aceitaria sozinha um pedido de três meses atrás.
+ */
 export async function expurgarEnvios(db: DrizzleDB, dias = 90): Promise<number> {
   const corte = new Date(Date.now() - dias * 86_400_000);
-  const r: any = await db.execute(sql`delete from pedido_envio where criado_em < ${corte}`);
+  const r: any = await db.execute(sql`
+    delete from pedido_envio e
+     where e.criado_em < ${corte}
+       and not (e.destino = ${DESTINO_DA_LOJA}
+                and exists (select 1 from pedido_externo p where p.id = e.pedido_id and p.status = 'novo'))`);
   return Number(r.rowCount ?? 0);
 }

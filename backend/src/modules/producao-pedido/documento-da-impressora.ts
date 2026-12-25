@@ -51,6 +51,23 @@ export function nomeDoDocumento(documento: string | null | undefined): string {
   return documento === 'etiqueta' ? 'a etiqueta' : documento === 'producao' ? 'a via de produção' : 'o cupom';
 }
 
+/**
+ * A VIA DE PRODUÇÃO SÓ EM IMPRESSORA DE PRODUÇÃO (pedido do dono, 24/12/2026: "via de produção nao pode ser reimpressa em via de
+ * caixa, impressora que imprime via de caixa nao recebe via de produção"). A impressora sem "Faz produção" (a do caixa, a do PDV)
+ * não recebe a via de produção — nem na chegada do pedido, nem pelo KDS, nem na reimpressão ou no "Imprimir em…". A loja sem
+ * nenhuma impressora de produção ligada continua como sempre: a impressora que ela tem serve (a loja de uma impressora só).
+ * `lojaTemImpressoraDeProducao` = há na loja (ou na rede) uma impressora ligada com "Faz produção".
+ */
+export function impressoraRecebeProducao(fazProducao: boolean | null | undefined, lojaTemImpressoraDeProducao: boolean): boolean {
+  return fazProducao === true || !lojaTemImpressoraDeProducao;
+}
+
+/** Por que a impressora de caixa não recebe a via de produção (a recusa do servidor e o aviso da tela dizem o mesmo). */
+export function motivoDaImpressoraSemProducao(nome: string | null | undefined): string {
+  const quem = nome ? `A ${nome}` : 'Esta impressora';
+  return `${quem} não faz produção (é de caixa) e não recebe a via de produção. Escolha uma impressora de produção da loja.`;
+}
+
 /** Por que a impressora não serve (a recusa do servidor e o aviso da tela dizem o mesmo). */
 export function motivoDaImpressoraQueNaoServe(
   documento: string | null | undefined,

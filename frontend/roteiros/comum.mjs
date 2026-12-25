@@ -54,6 +54,16 @@ export function tokenFalso(dados) {
   return 'eyJhbGciOiJIUzI1NiJ9.' + Buffer.from(JSON.stringify(corpo)).toString('base64url') + '.x';
 }
 
+/**
+ * A loja já escolhida no aparelho, como depois do primeiro acesso. Sem ela, o app do presidente lê a lista de lojas, grava a
+ * matriz e RECARREGA a página uma vez (`unidade-seletor.tsx`): o toque dado antes da recarga se perde, e a tela volta ao começo
+ * (ERR-1934: 3 das 16 larguras na máquina do GitHub, mais lenta que o PC). Chamar logo depois do `newContext`.
+ */
+export const comALojaEscolhida = (ctx, id = 'u1') =>
+  ctx.addInitScript((loja) => {
+    if (!localStorage.getItem('regen_unidade_atual')) localStorage.setItem('regen_unidade_atual', loja);
+  }, id);
+
 /** Responde uma chamada interceptada da API com JSON. */
 export const responder = (route, corpo, status = 200) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(corpo) });

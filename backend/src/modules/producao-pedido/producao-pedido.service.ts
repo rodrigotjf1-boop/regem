@@ -26,7 +26,15 @@ import {
   textoDasEscolhas,
   type Escolha,
 } from '../../common/adicionais';
-import { ehDoTotem, linhaDoPedido, pedidoNoCanal, perfilDeProducao, tipoDoPedido, tipoNaProducao } from '../../common/via-do-pedido';
+import {
+  ehDoTotem,
+  linhaDoPedido,
+  pedidoNoCanal,
+  perfilDeProducao,
+  senhaEhONumeroDoPedido,
+  tipoDoPedido,
+  tipoNaProducao,
+} from '../../common/via-do-pedido';
 import { inicioDoPreparo, preparoDoTipo } from '../../common/pedido-agendado';
 import { ehCanceladoPeloCliente } from '../../common/cancelamento-pelo-cliente';
 import { textoDaObservacao } from '../../common/observacao-do-pedido';
@@ -60,10 +68,17 @@ import { AUMENTO_MAXIMO, AVISO_NAO_FISCAL, perfilEfetivo, subirNivelDaFonte } fr
 import { edgeAtivo, lojasComEdgeAtivo, type LojasComEdgeAtivo } from '../../common/edge-ativo';
 import { canaisDosKds, canalDaOrigem, cartoesDoCanal, equipamentoRecebeAOrigem, kdsRecebeAOrigem, sqlCanalDoKds, type CanalDaCozinha } from '../../common/canal-do-kds';
 import { COMUM, PAPEL, planejarTrocaDeCanal, semelhancaDasMarcas, type CartaoNaTroca } from './troca-de-canal';
-import { alvosDoDocumento, lojaDaRegra, regrasDaLoja, type DocumentoImpressao } from '../../common/regras-impressao';
+import { alvosDoDocumento, lojaDaRegra, regrasDaLoja, viaDaRetiradaNaEntrega, type DocumentoImpressao } from '../../common/regras-impressao';
 import { destinoDoPapel, enfileirarComandoEdge, servidorDoPapel } from '../../common/edge-comando';
 import { garantirImpressoraDaLoja } from '../../common/impressora-da-loja';
-import { documentoDoTrabalho, impressoraServeAoDocumento, motivoDaImpressoraQueNaoServe, type LinguagemDaImpressora } from './documento-da-impressora';
+import {
+  documentoDoTrabalho,
+  impressoraRecebeProducao,
+  impressoraServeAoDocumento,
+  motivoDaImpressoraQueNaoServe,
+  motivoDaImpressoraSemProducao,
+  type LinguagemDaImpressora,
+} from './documento-da-impressora';
 import { conferirDestinosDeProducao } from '../../common/destino-producao';
 import { idConfigDaLoja } from '../../common/id-deterministico';
 import { ESTADOS_IMPRESSORA, MARCA_REIMPRESSAO, tentativaDoAviso } from '../../common/impressao-marca';
@@ -92,7 +107,16 @@ import { TIPOS_DE_AVISO, avisosDoKds, lerAvisosDoKds } from '../../common/avisos
 import { aberturaDoKds, lerAberturaDoKds, mudancasDaAbertura, semCarimbo } from '../../common/abertura-do-kds';
 import { codigoRepetido, codigosDoKds, lerCodigosDoKds, mudancasDosCodigos, type CodigosDoKds } from '../../common/codigos-do-kds';
 import { chaveDaRota, chaveDoVaiDaLoja, conferirRota, diferencasDaRota, rotaDaLoja } from '../../common/rota-kds';
-import { comVaiDaLoja, conferirProximoKds, kdsQueChegamA, lerEstacoes, proximoEfetivo, recebeDeOutroKds, type TelaDaCorrente } from '../../common/fluxo-kds';
+import {
+  comVaiDaLoja,
+  conferirProximoKds,
+  kdsQueChegamA,
+  lerEstacoes,
+  proximoEfetivo,
+  recebeDeOutroKds,
+  type LadoDaTela,
+  type TelaDaCorrente,
+} from '../../common/fluxo-kds';
 import {
   correnteDosKds as correnteDosKdsComum,
   correntesDasLojas,
@@ -277,6 +301,10 @@ const MOTIVO_DO_QUE_NAO_SERVE = sql`(case when j.via = 'producao' then ${motivoN
 // Status válidos, em ordem de avanço.
 const JANELA_ACAO_MIN = 30; // atendente pode agir até 30min após "pronto"
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A via da retirada "na entrega" pedida sem um PDV com impressora de cupom (o aceite, a rotina, um PC que não é PDV). */
+export const AVISO_DA_RETIRADA_SEM_PDV =
+  'A via da retirada sai na impressora do PDV que entrega ou cobra, e este PC não é um PDV com impressora de cupom: ' +
+  'nada saiu. Escolha a "Impressora de cupom" do PDV em Configurações › Equipamentos.';
 
 /** Os nomes entre aspas, ligados com "e": "A" · "A" e "B" · "A", "B" e "C" (o aviso do papel do caixa). */
 function nomesEmTexto(nomes: string[]): string {
@@ -449,6 +477,49 @@ export class ProducaoPedidoService {
       )
       .limit(1);
     return armados.length > 0;
+  }
+
+  /**
+   * A VIA COMPLETA da RETIRADA de canal espera o KDS? (pedido do dono, 24/12/2026: "pedidos de retirada … entram no kds montagem
+   * balcão e só vão imprimir depois de pronto e apertado no kds despacho".) Só com a via da retirada "na entrega" (Impressoras ›
+   * Onde cada documento sai), fora do modo estações, com o módulo KDS ligado e um KDS do balcão que imprime ao avançar NUMA
+   * impressora ligada da loja — é ele que imprime a ficha do pedido (`fichasDaEtapa`). Sem esse KDS, a via sai na chegada, como
+   * sempre: o pacote nunca fica sem papel. A retirada de canal é a venda do balcão com o modelo de produção do delivery
+   * (`perfilDeProducao` — o aceite manda a retirada à produção do BALCÃO). As vias direcionadas (o produto com impressora própria)
+   * não mudam. UMA regra para a venda (`criarPedidos`), a venda refeita no servidor da loja (`gravarViasMaterializadas`) e a via
+   * do pedido alterado (`viasDaAlteracao`): quem adia e quem imprime depois decidem pelos mesmos dados (ERR-436).
+   */
+  private async completaDaRetiradaEsperaOKds(
+    db: any,
+    tenantId: string,
+    unidadeId: string | null,
+    ctx: { origem?: string | null; plataforma?: string | null },
+    estacoes: boolean,
+    kdsLigado?: boolean,
+  ): Promise<boolean> {
+    // A venda do PDV, a mesa, o totem e a entrega nem leem a regra.
+    if (ctx.origem !== 'balcao' || perfilDeProducao(ctx.origem, ctx.plataforma) !== 'producao_delivery') return false;
+    if (estacoes || !viaDaRetiradaNaEntrega(await regrasDaLoja(db, tenantId, unidadeId))) return false;
+    if (!(kdsLigado ?? (await this.kdsLigadoNaLoja(tenantId, unidadeId, db)))) return false;
+    const comPapel = await db
+      .select({ id: equipamento.id })
+      .from(equipamento)
+      .where(
+        and(
+          eq(equipamento.tenantId, tenantId),
+          eq(equipamento.tipo, 'kds'),
+          eq(equipamento.ativo, true),
+          eq(equipamento.imprimeAoAvancar, true),
+          unidadeId ? or(eq(equipamento.unidadeId, unidadeId), isNull(equipamento.unidadeId))! : sql`true`,
+          equipamentoRecebeAOrigem(ctx.origem),
+          sql`exists (select 1 from equipamento i
+                       where i.tenant_id = ${equipamento.tenantId} and i.id = ${equipamento.impressoraDestinoId}
+                         and i.tipo = 'impressora' and i.ativo
+                         ${unidadeId ? sql`and (i.unidade_id is null or i.unidade_id = ${unidadeId})` : sql``})`,
+        ),
+      )
+      .limit(1);
+    return comPapel.length > 0;
   }
 
   /** A chegada do cliente da retirada em cada cartão (pela comanda). Informação a mais — nunca derruba a fila. */
@@ -820,6 +891,11 @@ export class ProducaoPedidoService {
       // Com duas padrão (uma da loja e uma da rede), a DA LOJA vence.
       .orderBy(sql`${equipamento.unidadeId} is null`);
     const padraoId: string | null = printers.find((p) => p.padrao)?.id ?? null;
+    // A via de produção só em impressora de produção (pedido do dono, 24/12/2026): o destino explícito que aponta a impressora
+    // do caixa (sem "Faz produção") não recebe — o item segue para as do setor e para a padrão. A loja sem nenhuma de produção
+    // continua como sempre (`impressoraRecebeProducao`).
+    const deProducao = new Set<string>(printers.map((p) => p.id));
+    const recebeProducao = (id: string) => impressoraRecebeProducao(deProducao.has(id), deProducao.size > 0);
     const impressoras = new Map<string, Set<ItemProducao>>();
     const addImp = (eqId: string, it: ItemProducao) => {
       const s = impressoras.get(eqId) ?? new Set<ItemProducao>();
@@ -850,6 +926,10 @@ export class ProducaoPedidoService {
       ];
       for (const d of destinos) {
         if (d.tipo === 'impressora' && d.equipamentoId) {
+          if (!recebeProducao(d.equipamentoId)) {
+            logImpressao.warn(`via de produção: o destino ${d.equipamentoId} não faz produção (é de caixa) — o item segue para o setor e a padrão`);
+            continue;
+          }
           addImp(d.equipamentoId, it);
           roteado = true;
         }
@@ -1005,7 +1085,12 @@ export class ProducaoPedidoService {
           lojaOuRede(unidadeId),
         ),
       );
-    const ids = marcadas.filter((id) => emUso.some((e) => e.id === id));
+    // E de produção (pedido do dono, 24/12/2026): a impressora do caixa marcada no modelo de produção não recebe a via.
+    const recebe = await this.quemRecebeProducao(db, tenantId, unidadeId);
+    const ids = marcadas.filter((id) => emUso.some((e) => e.id === id) && recebe(id));
+    for (const id of marcadas)
+      if (emUso.some((e) => e.id === id) && !recebe(id))
+        logImpressao.warn(`via completa: a impressora ${id} marcada no modelo de produção não faz produção (é de caixa) — fica de fora`);
     if (!ids.length) return [];
     const outros: OutroItemDaVia[] = resto.map((o) => ({ quantidade: Number(o.quantidade), descricao: o.descricao, destino: '' }));
     const conteudo = this.renderTicket(ctx, daProducao, numero, pp, outros);
@@ -1182,10 +1267,12 @@ export class ProducaoPedidoService {
     // conexão do pool. Sem `catch`, como antes: a falha dessa leitura derruba a venda nos dois jeitos.
     const imprimeNesteBanco = !(await edgeAtivo(tx, ctx.tenantId, ctx.unidadeId ?? null));
     if (imprimeNesteBanco) await this.marcarCombos(tx, ctx.tenantId, daProducao);
-    // A via completa sai na hora, nas impressoras marcadas no modelo de produção.
-    const completas = imprimeNesteBanco
-      ? await this.viasCompletas(tx, ctx.tenantId, ctx.unidadeId ?? null, daProducao, resto, ctx, numero, ppProd)
-      : [];
+    // A via completa sai na hora, nas impressoras marcadas no modelo de produção — menos a da retirada que espera o KDS do
+    // balcão (`completaDaRetiradaEsperaOKds`, pedido do dono de 24/12/2026).
+    const completas =
+      imprimeNesteBanco && !(await this.completaDaRetiradaEsperaOKds(tx, ctx.tenantId, ctx.unidadeId ?? null, ctx, estacoes, kdsLigado))
+        ? await this.viasCompletas(tx, ctx.tenantId, ctx.unidadeId ?? null, daProducao, resto, ctx, numero, ppProd)
+        : [];
     for (const via of completas)
       await tx.insert(impressaoJob).values({
         tenantId: ctx.tenantId,
@@ -1441,7 +1528,10 @@ export class ProducaoPedidoService {
       });
     // A via completa (na hora) e as direcionadas — a impressora da completa não recebe a direcionada (igual a criarPedidos).
     await this.marcarCombos(db, tenantId, daProducao);
-    const completas = await this.viasCompletas(db, tenantId, ctx.unidadeId ?? null, daProducao, resto, ctx, numero, ppProd);
+    // A retirada que espera o KDS do balcão não tem a via completa na chegada (a mesma regra da venda — `completaDaRetiradaEsperaOKds`).
+    const completas = (await this.completaDaRetiradaEsperaOKds(db, tenantId, ctx.unidadeId ?? null, ctx, estacoes))
+      ? []
+      : await this.viasCompletas(db, tenantId, ctx.unidadeId ?? null, daProducao, resto, ctx, numero, ppProd);
     for (const via of completas) linha(via.equipamentoId, 'producao', via.conteudo);
     if (emitirProducaoAgora) {
       for (const via of await this.viasDeProducao(db, tenantId, daProducao, { impressoras, kds }, ctx, numero, ppProd)) {
@@ -1628,7 +1718,9 @@ export class ProducaoPedidoService {
       if (canal) l.push(`@C ${canal}`);
       l.push(`@B ${cab}`);
       if (ctx.cliente) l.push(`@B ${textoNaVia(ctx.cliente)}`);
-      if (ctx.senha) l.push(`@S ${senhaNaVia(ctx.senha, ctx.senhaPrefixo)}`);
+      // A senha do delivery é o próprio número do pedido (24/12/2026): já está no alto, não repete.
+      if (ctx.senha && !senhaEhONumeroDoPedido(ctx.senha, ctx.senhaPrefixo, ctx.pedidoNumero))
+        l.push(`@S ${senhaNaVia(ctx.senha, ctx.senhaPrefixo)}`);
     } else {
       if (ctx.senha) l.push(`>>> ${senhaNaVia(ctx.senha, ctx.senhaPrefixo)} <<<`);
       l.push(`${cab}${numero ? ` · #${numero}` : ''}`);
@@ -1757,13 +1849,36 @@ export class ProducaoPedidoService {
       Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
     const sep = '--------------------------------';
     const mostra = (key: string) => perfil.campos.some((c) => c.key === key && c.visivel);
+    // A senha do delivery É o número do pedido (pedido do dono, 24/12/2026: "como pedidos nao tem numeros iguais nao tem logica
+    // ter dois numeros"): com a senha e o "PEDIDO #N" à vista no modelo e o mesmo número, ele sai UMA vez — no campo que sai
+    // MAIOR na via (a escala, depois a letra normal × a pequena, depois o negrito) e, no empate, no que vem primeiro na ordem do
+    // modelo. O padrão da produção fica com o "PEDIDO #N" grande no alto; o do entregador, com a senha grande no alto.
+    const campoVisivel = (key: string) => perfil.campos.find((c) => c.key === key && c.visivel);
+    const tamanhoNaVia = (c: { escala?: number; tamanho?: string; mini?: boolean; negrito?: boolean }) => {
+      const esc = c.escala && c.escala >= 2 ? Math.min(4, Math.floor(c.escala)) : c.tamanho === 'grande' ? 2 : 1;
+      return esc * 4 + (c.mini ? 0 : 2) + (c.negrito ? 1 : 0);
+    };
+    const campoSenha = campoVisivel('senha');
+    const campoPedido = campoVisivel('pedidoRegem');
+    const mesmoNumero =
+      !!campoSenha &&
+      !!campoPedido &&
+      !!linhaDoPedido(dados.pedidoRegem) &&
+      senhaEhONumeroDoPedido(dados.senha, dados.senhaPrefixo, dados.pedidoRegem);
+    const ficaOPedido =
+      mesmoNumero &&
+      (tamanhoNaVia(campoPedido!) > tamanhoNaVia(campoSenha!) ||
+        (tamanhoNaVia(campoPedido!) === tamanhoNaVia(campoSenha!) &&
+          perfil.campos.indexOf(campoPedido!) < perfil.campos.indexOf(campoSenha!)));
+    const semSenhaRepetida = ficaOPedido;
+    const semPedidoRepetido = mesmoNumero && !ficaOPedido;
     // Texto em várias linhas (cabeçalho e rodapé são caixas de texto): cada linha leva o estilo do campo.
     const linhasDe = (t: unknown) => String(t ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     // Texto (uma ou mais linhas) de cada campo a partir dos dados. [] = não imprime.
     const CAMPO: Record<string, () => string[]> = {
       // "9 - DELIVERY" (16/11 e 20/12/2026); no cupom do delivery, o canal e o nº do pedido nele logo abaixo da senha.
       senha: () => {
-        if (dados.senha == null || dados.senha === '') return [];
+        if (dados.senha == null || dados.senha === '' || semSenhaRepetida) return [];
         const linha = senhaNaVia(dados.senha, dados.senhaPrefixo);
         return perfil.id === 'entregador' && dados.plataforma ? [linha, textoNaVia(dados.plataforma)] : [linha];
       },
@@ -1798,15 +1913,18 @@ export class ProducaoPedidoService {
           ? [`Troco para ${money(dados.troco)}`, ...(dados.trocoLevar ? [`LEVAR TROCO: ${money(dados.trocoLevar)}`] : [])]
           : [],
       avisoFiscal: () => (dados.fiscal ? [] : [AVISO_NAO_FISCAL]),
-      // No cupom do delivery com a senha à vista, o canal já saiu embaixo dela — não repete.
+      // No cupom do delivery com a senha à vista, o canal já saiu embaixo dela — não repete (a senha que não sai por ser o
+      // número do pedido não leva o canal: ele sai aqui).
       plataforma: () =>
-        !dados.plataforma || (perfil.id === 'entregador' && mostra('senha') && dados.senha != null && dados.senha !== '')
+        !dados.plataforma ||
+        (perfil.id === 'entregador' && mostra('senha') && !semSenhaRepetida && dados.senha != null && dados.senha !== '')
           ? []
           : [textoNaVia(dados.plataforma)],
-      // "PEDIDO #10" — o número do painel do delivery (pedido do dono, 28/10/2026: é por ele que se procura o pedido).
+      // "PEDIDO #10" — o número do painel do delivery (pedido do dono, 28/10/2026: é por ele que se procura o pedido). A senha à
+      // vista ANTES dele com o mesmo número já o mostrou (a senha do delivery É o número do pedido desde 24/12/2026).
       pedidoRegem: () => {
         const t = linhaDoPedido(dados.pedidoRegem);
-        return t ? [t] : [];
+        return t && !semPedidoRepetido ? [t] : [];
       },
       // Produção (Fase 3b): mesa/balcão, origem e sub-PDV emissor.
       mesa: () => [dados.mesa ? `MESA ${textoNaVia(dados.mesa)}` : 'BALCAO'],
@@ -2155,12 +2273,21 @@ export class ProducaoPedidoService {
 
     // Regra do documento: as impressoras escolhidas (em uso, desta empresa), com as vias de cada uma.
     // A impressora do PDV entra no balcão quando a regra pede ("Impressora do PDV que vendeu").
+    // A via da RETIRADA "na entrega" (pedido do dono, 24/12/2026): SÓ na impressora do PDV que entregou ou cobrou — nem a lista da
+    // regra, nem a reserva das de cupom: a de antes saía no caixa do servidor, longe de quem entrega. Sem PDV com impressora de
+    // cupom (o aceite, a rotina, o PC que não é PDV), não sai, com o motivo — a via sai quando um PDV entregar.
+    let soNoPdv = false;
     if (!printers.length && opcoes.documento && !opcoes.reimpressao) {
       // O "Caixa do delivery" lê-se SEMPRE da linha da rede (`lojaDaRegra`, achado 1 da revisão de 22/12/2026): a mesma onde a
       // tela grava, qualquer que seja a loja da operação (o fechamento sem loja, o cancelamento e o acerto com a loja do pedido).
       const regras = await regrasDaLoja(this.db, tenantId, lojaDaRegra(opcoes.documento, unidadeId));
+      if (opcoes.documento === 'retirada' && viaDaRetiradaNaEntrega(regras)) {
+        soNoPdv = true;
+        printers = await doTerminal(opcoes.terminalDoPdv ?? terminalId);
+        if (!printers.length) return { enfileirados: 0, aviso: AVISO_DA_RETIRADA_SEM_PDV, impressoras: [] };
+      }
       const doPdv = opcoes.documento === 'balcao' && regras.balcao?.pdv ? (await doTerminal(opcoes.terminalDoPdv ?? terminalId))[0]?.id ?? null : null;
-      const alvos = alvosDoDocumento(regras, opcoes.documento, doPdv);
+      const alvos = soNoPdv ? null : alvosDoDocumento(regras, opcoes.documento, doPdv);
       if (alvos) {
         const achadas: Imp[] = await this.db
           .select(cols)
@@ -2230,6 +2357,13 @@ export class ProducaoPedidoService {
     // Só as com alvo imprimível.
     let validos = printers.filter((p) => this.alvoValido(p));
     let aviso: string | null = null;
+    // A via da retirada na entrega não cai em outra impressora (abaixo, a 1ª disponível): a do PDV sem o endereço fica com o motivo.
+    if (soNoPdv && !validos.length)
+      return {
+        enfileirados: 0,
+        aviso: `A impressora deste PDV (${printers[0]?.nome ?? 'sem nome'}) está sem o endereço (IP ou nome no Windows): a via da retirada não saiu. Corrija em Configurações › Equipamentos.`,
+        impressoras: [],
+      };
 
     // (3) fallback: nenhuma cupom válida → usa a 1ª impressora ativa com alvo
     // válido (prefere local/USB). Evita "não sai nada" quando o cupom não foi
@@ -3339,6 +3473,19 @@ export class ProducaoPedidoService {
           code: 'IMPRESSORA_NAO_SERVE',
           message: motivoDaImpressoraQueNaoServe(documento, destino.nome, destino.linguagemEtiqueta),
         });
+      // A via de produção não se reimprime na impressora do caixa (pedido do dono, 24/12/2026: "via de produção nao pode ser
+      // reimpressa em via de caixa"). Vale para a escolhida e para "a mesma impressora" — a via que saiu no caixa antes de a
+      // loja tirar o "Faz produção" dele. Mesma regra da tela (`impressoraRecebeProducao`); a loja sem nenhuma de produção, livre.
+      const idDoDestino = escolhida ? set.equipamentoId : jobLoja.equipamentoId;
+      if (destino && documento === 'producao') {
+        const recebe = await this.quemRecebeProducao(this.db, tenantId, jobLoja.unidadeId ?? null);
+        if (!recebe(idDoDestino))
+          throw new ConflictException({
+            statusCode: 409,
+            code: 'IMPRESSORA_NAO_SERVE',
+            message: motivoDaImpressoraSemProducao(destino.nome),
+          });
+      }
     }
     const daLoja = and(
       eq(impressaoJob.id, jobId),
@@ -4566,7 +4713,10 @@ export class ProducaoPedidoService {
       ? { perfil: perfilEfetivo(idProd, cfgCupom.override[idProd]), cabecalho: cfgCupom.cabecalho, rodape: cfgCupom.rodape }
       : null;
     await this.marcarCombos(db, tenantId, daProducao);
-    const completas = await this.viasCompletas(db, tenantId, ctx.unidadeId ?? null, daProducao, resto, ctx, numero, ppProd);
+    // A retirada que espera o KDS do balcão: a ficha sai no KDS, nunca a via completa alterada (a mesma regra da venda).
+    const completas = (await this.completaDaRetiradaEsperaOKds(db, tenantId, ctx.unidadeId ?? null, ctx, estacoes))
+      ? []
+      : await this.viasCompletas(db, tenantId, ctx.unidadeId ?? null, daProducao, resto, ctx, numero, ppProd);
     const direcionadas = (await this.viasDeProducao(db, tenantId, daProducao, rota, ctx, numero, ppProd)).filter(
       (v) => !completas.some((x) => x.equipamentoId === v.equipamentoId),
     );
@@ -4764,6 +4914,8 @@ export class ProducaoPedidoService {
   // `destinoVisto` = a ESTAÇÃO em que a tela viu o cartão (o `destinoEquipamentoId` lido; null = sem estação) — o
   // "Finalizar todos" a manda (KDS-R1-43): a tela sem "Este KDS" não tem o `equipamentoId` para conferir, e o cartão que
   // outra tela passou à estação seguinte (de novo "recebido") casava com a etapa vista. Ausente, como antes.
+  // `lado` = a metade da tela dividida em que o cartão estava ('par' ou 'impar'; ausente = a tela inteira ou a tela antiga):
+  // fica na passagem gravada no "Pronto", para dizer em qual das duas bancadas ele foi feito. Não decide nada aqui.
   // Tudo o que é conferido aqui contra a LEITURA vale na gravação: a condição exige a etapa, a estação e a revisão lidas.
   async avancar(
     tenantId: string,
@@ -4774,6 +4926,7 @@ export class ProducaoPedidoService {
     de?: string,
     revisao?: string | null,
     destinoVisto?: string | null,
+    lado?: LadoDaTela,
   ) {
     const p = await this.carregar(tenantId, pedidoId);
     if (p.status === 'cancelado')
@@ -4816,7 +4969,7 @@ export class ProducaoPedidoService {
     const estacao = p.destinoEquipamentoId ?? equipamentoId ?? null;
     if (novo === 'pronto' && estacao) {
       const proximo = await this.proximoDaEstacao(tenantId, estacao, p.unidadeId ?? null);
-      if (proximo) return this.passarAdiante(tenantId, p, estacao, proximo);
+      if (proximo) return this.passarAdiante(tenantId, p, estacao, proximo, lado);
     }
     const patch: any = { status: novo };
     // O começo do preparo é o PRIMEIRO: o cartão que passou de estação não perde a hora em que a cozinha começou.
@@ -4983,11 +5136,34 @@ export class ProducaoPedidoService {
     return !!i;
   }
 
+  /**
+   * A VIA DE PRODUÇÃO SÓ EM IMPRESSORA DE PRODUÇÃO (pedido do dono, 24/12/2026 — `impressoraRecebeProducao`). Lê as impressoras
+   * de produção da loja — ligadas, com "Faz produção", da loja ou da rede: a mesma régua do roteamento (`rotearProducao`) — e
+   * devolve a conferência de cada uma: a de produção recebe; a de caixa só quando a loja não tem nenhuma de produção.
+   */
+  private async quemRecebeProducao(db: any, tenantId: string, unidadeId: string | null): Promise<(id: string | null | undefined) => boolean> {
+    const deProducao: { id: string }[] = await db
+      .select({ id: equipamento.id })
+      .from(equipamento)
+      .where(
+        and(
+          eq(equipamento.tenantId, tenantId),
+          eq(equipamento.tipo, 'impressora'),
+          eq(equipamento.ativo, true),
+          eq(equipamento.fazProducao, true),
+          lojaOuRede(unidadeId),
+        ),
+      );
+    const ids = new Set(deProducao.map((e) => e.id));
+    return (id) => impressoraRecebeProducao(!!id && ids.has(id), ids.size > 0);
+  }
+
   // A estação marcou PRONTO e tem "próximo KDS": o cartão passa para lá e começa como recebido, e a passagem fica no
   // cartão (`estacoes`, mig 334) para o despacho mostrar o andamento. Não é o pronto do PEDIDO: nada vai ao canal nem ao
-  // painel de delivery — o aviso de pronto sai quando o pedido termina (no último KDS ou no despacho).
-  private async passarAdiante(tenantId: string, p: any, estacao: string, proximoLido: string) {
-    const passagens = [...lerEstacoes(p.estacoes), { kds: estacao, pronto: new Date().toISOString() }];
+  // painel de delivery — o aviso de pronto sai quando o pedido termina (no último KDS ou no despacho). `lado` (a metade da tela
+  // dividida em que o cartão estava) vai junto na passagem: diz em qual das duas bancadas ele foi feito.
+  private async passarAdiante(tenantId: string, p: any, estacao: string, proximoLido: string, lado?: LadoDaTela) {
+    const passagens = [...lerEstacoes(p.estacoes), { kds: estacao, pronto: new Date().toISOString(), ...(lado ? { lado } : {}) }];
     // A estação imprime ao marcar pronto, se o ajuste DELA pede (a etapa é dela). IMP-R4-01 (rodada 4): a ficha é preparada aqui e
     // gravada NA transação da passagem — antes ela era gravada depois e a falha deixava o cartão na estação seguinte sem a ficha.
     const fichas = await this.fichasDaEtapa(tenantId, { ...p, destinoEquipamentoId: estacao }, 'pronto').catch((e) => {
@@ -5335,6 +5511,8 @@ export class ProducaoPedidoService {
     // ela escolhida e o outro herdando a do setor) gravavam DUAS fichas iguais nela num avanço só. Uma via por impressora
     // distinta — as cópias são as configuradas na impressora.
     const jaGravadas = new Set<string>();
+    // A ficha é a via de produção: só em impressora de produção (pedido do dono, 24/12/2026 — `impressoraRecebeProducao`).
+    const recebe = await this.quemRecebeProducao(this.db, tenantId, p.unidadeId ?? null);
     for (const k of kdss) {
       // Sem impressora explícita, cai na padrão do setor do pedido — DA LOJA do pedido. A escolhida só vale se ainda é uma
       // impressora ligada da empresa, da loja do pedido (ou da rede): desligada, excluída ou de outra loja, o ticket iria
@@ -5356,6 +5534,15 @@ export class ProducaoPedidoService {
           .where(and(eq(equipamento.tenantId, tenantId), eq(equipamento.id, alvo)));
         if (escolhida && !impressoraServeAoDocumento('producao', escolhida.linguagemEtiqueta)) throw this.fichaSemImpressoraQueServe(escolhida);
       }
+      // Depois da etiquetadora (que continua recusando a etapa, acima): a escolhida que é do caixa (sem "Faz produção") não recebe
+      // a ficha — fica no log e cai na do setor e, sem ela, na padrão de produção da loja (abaixo). A loja que tira o "Faz produção"
+      // da impressora depois de escolhê-la no KDS não fica sem a ficha do pacote (pedido do dono, 24/12/2026).
+      let eraDoCaixa = false;
+      if (alvo && !recebe(alvo)) {
+        new Logger('KDS').warn(`ticket da etapa: a impressora escolhida no KDS ${k.id} não faz produção (é de caixa) — usando a do setor ou a padrão de produção`);
+        alvo = null;
+        eraDoCaixa = true;
+      }
       if (!alvo && p.setorId) {
         const doSetor = await this.db
           .select({ id: equipamento.id, nome: equipamento.nome, linguagemEtiqueta: equipamento.linguagemEtiqueta })
@@ -5371,10 +5558,15 @@ export class ProducaoPedidoService {
           )
           .orderBy(equipamento.createdAt, equipamento.id)
           .limit(50);
-        const serve = doSetor.find((i) => impressoraServeAoDocumento('producao', i.linguagemEtiqueta));
-        if (!serve && doSetor.length) throw this.fichaSemImpressoraQueServe(doSetor[0]);
+        const queServem = doSetor.filter((i) => impressoraServeAoDocumento('producao', i.linguagemEtiqueta));
+        if (!queServem.length && doSetor.length) throw this.fichaSemImpressoraQueServe(doSetor[0]);
+        // E, entre as que imprimem a via, a de produção: a do caixa (sem "Faz produção") fica de fora como se não fosse do setor
+        // (pedido do dono, 24/12/2026). O setor que só tem a do caixa manda a ficha para a padrão de produção (abaixo).
+        const serve = queServem.find((i) => recebe(i.id));
+        if (!serve && queServem.length) eraDoCaixa = true;
         alvo = serve?.id ?? null;
       }
+      if (!alvo && eraDoCaixa) alvo = await this.padraoDeProducao(tenantId, p.unidadeId ?? null);
       if (!alvo || jaGravadas.has(alvo)) continue;
       jaGravadas.add(alvo);
       // KDS avançado pela nuvem numa loja com servidor local: vai por comando para ele (na gravação — `gravarOuEncaminharImpressao`).
@@ -5389,6 +5581,28 @@ export class ProducaoPedidoService {
       });
     }
     return fichas;
+  }
+
+  /**
+   * A impressora PADRÃO de produção da loja (a reserva da cozinha — a mesma do roteamento, `rotearProducao`): ligada, com "Faz
+   * produção" e "padrão", da loja ou da rede (a da loja vence), e que imprime a via de produção (não a etiquetadora). null = não há.
+   */
+  private async padraoDeProducao(tenantId: string, unidadeId: string | null): Promise<string | null> {
+    const padroes: { id: string; linguagemEtiqueta: string | null }[] = await this.db
+      .select({ id: equipamento.id, linguagemEtiqueta: equipamento.linguagemEtiqueta })
+      .from(equipamento)
+      .where(
+        and(
+          eq(equipamento.tenantId, tenantId),
+          eq(equipamento.tipo, 'impressora'),
+          eq(equipamento.ativo, true),
+          eq(equipamento.fazProducao, true),
+          eq(equipamento.padrao, true),
+          lojaOuRede(unidadeId),
+        ),
+      )
+      .orderBy(sql`${equipamento.unidadeId} is null`, equipamento.id);
+    return padroes.find((i) => impressoraServeAoDocumento('producao', i.linguagemEtiqueta))?.id ?? null;
   }
 
   /** A recusa da etapa cuja ficha iria para uma etiquetadora (IMP-R6-07): 409 com o motivo e onde trocar; o cartão não anda. */

@@ -29,6 +29,8 @@ export const semPermissaoDe = (p: DefinicaoDaAcao['permissao']) =>
     ? TEXTOS_DAS_ACOES.semPermissaoCaixa
     : p === 'ponto'
     ? TEXTOS_DAS_ACOES.semPermissaoPonto
+    : p === 'notas_compra'
+    ? TEXTOS_DAS_ACOES.semPermissaoNotas
     : p === 'vencimentos'
     ? TEXTOS_DAS_ACOES.semPermissaoVencimentos
     : p === 'meu_dia'
@@ -43,7 +45,7 @@ export const semPermissaoDe = (p: DefinicaoDaAcao['permissao']) =>
 const temAPermissao = (perm: Permissoes | undefined | null, p: DefinicaoDaAcao['permissao'], crud: DefinicaoDaAcao['crud'] = 'editar') =>
   // As chaves com ações (ver, criar, editar, excluir) conferem a ação da rota; as outras, o acesso. O ponto entrou na etapa 5
   // (24/11): incluir pede ponto.criar e desconsiderar, ponto.editar — sem isso, quem só vê o ponto ajustava pela conversa.
-  p === 'estoque' || p === 'escalas' || p === 'ponto' ? pode(perm, p, crud ?? 'editar') : p === 'vencimentos' ? false : podeAcessar(perm, p);
+  p === 'estoque' || p === 'escalas' || p === 'ponto' ? pode(perm, p, crud ?? 'editar') : p === 'vencimentos' || p === 'notas_compra' ? false : podeAcessar(perm, p);
 
 /** A permissão da ação: a da rota e, no preço, "Ver valores em R$" (o `exigirVerValores` da rota). O presidente pode tudo. */
 export const podeFazer = (e: { nivel: string; permissoes?: Permissoes | null }, def: (typeof ACOES)[AcaoDoMister]) =>
@@ -75,7 +77,8 @@ export function recusaPeloPerfil(e: PerfilDaAcao, acao: AcaoDoMister): { erro: s
           : def.id === 'lancar_conta'
             ? TEXTOS_DAS_ACOES.semPermissaoLancarConta
             : semPermissaoDe(def.permissao);
-    return { erro, motivo: motivoDoPerfil(QUEM_PODE_PELA_PERMISSAO) };
+    // Notas de compra (N3): responder à SEFAZ é só do presidente — nenhum perfil de gerente libera (NS-3).
+    return { erro, motivo: motivoDoPerfil(def.permissao === 'notas_compra' ? 'o presidente' : QUEM_PODE_PELA_PERMISSAO) };
   }
   // Lote 10: quem autoriza dinheiro VÊ o valor. Com o PIN da sessão vencido, o link da sessão vai depois desta resposta.
   if ((acao === 'pagar_conta' || acao === 'lancar_conta' || acao === 'classificar_banco') && !e.verValores) return { erro: TEXTOS_DAS_ACOES.contaPedePin, motivo: MOTIVO_DO_PIN };

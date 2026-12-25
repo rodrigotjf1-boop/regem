@@ -8,7 +8,7 @@ import { assinarConversa, ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, eh
 import { ecoDeAvisoAutomatico } from '../../common/avisos-automaticos';
 import { dentroDaAvaliacao, enderecoDaGraph, enderecoDaGraphDaAvaliacao, responderPelaGraphDaAvaliacao } from '../../common/avaliacao-do-atendente';
 import { estadoDaPausa, pausaDaConversa, pausarPeloAtendente, pausasDaLojaOuVazio } from './robo-pausa';
-import { entregarJuntando } from './juntar-mensagens';
+import { ehReacao, entregarJuntando } from './juntar-mensagens';
 import { renovarDigitando } from './digitando-renovado';
 import { estaCalada } from './conversa-calada';
 import { conversaRecenteOficial, portaoDoRoboDoOutroLado, type MensagemDaConversa } from './robo-do-outro-lado';
@@ -32,6 +32,7 @@ import { portaoDaPortaria } from '../../common/aviso-da-portaria';
 import { portaoDoGestor } from '../atendimento/gestor-whatsapp-entrada';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { foraDaEmpresa } from '../../db/pool-com-empresa';
 import { cardapioConfig, empresa, whatsappMensagem, whatsappNumero, whatsappTemplate } from '../../db/schema';
 import { PEDE_SAIDA, PEDE_VOLTA, TEXTO_SAIU, TEXTO_VOLTOU, registrarSaida, registrarVolta } from '../../common/consentimento-marketing';
 import { buscarUrlPublica, lerCorpoAte } from '../../common/ssrf-guard';
@@ -1260,6 +1261,9 @@ export class WhatsappCloudService {
             this.logger.log(`mensagem repetida (reenvio da Meta) de=${mascarar(de)} id=${m?.id} — já tratada`);
             continue;
           }
+          // A reação (👍, ❤️) fica gravada na conversa e para aqui (ERR-1910, `ehReacao`): nem atendente, nem "digitando", nem
+          // resposta do cliente para a fila do caso e a triagem.
+          if (ehReacao({ tipo: m?.type })) continue;
 
           // Opt-out por palavra-chave: cliente responde SAIR/PARAR → entra na lista de
           // exclusão de marketing (LGPD) + AVISO de confirmação. VOLTAR desfaz. Não
@@ -3861,17 +3865,21 @@ export class WhatsappCloudService {
 
     // O número decide de qual loja é a mensagem que chega e por quem a campanha sai: em duas empresas, não, em nenhum papel
     // (S2-05: como marketing, outra loja enviava pelo número e travava o SAIR de quem é dono dele).
-    const [outra] = await this.db
-      .select({ nome: cardapioConfig.nomePublico })
-      .from(cardapioConfig)
-      .where(and(eq(cardapioConfig.waCloudPhoneId, phone), ne(cardapioConfig.tenantId, tenantId)));
+    const [outra] = await foraDaEmpresa(this.db, this.db, (db) =>
+      db
+        .select({ nome: cardapioConfig.nomePublico })
+        .from(cardapioConfig)
+        .where(and(eq(cardapioConfig.waCloudPhoneId, phone), ne(cardapioConfig.tenantId, tenantId))),
+    );
     if (outra) throw new BadRequestException(`Esse número já é o Principal de outra loja (${outra.nome ?? 'sem nome'}).`);
     let noutraEmpresa: unknown[] = [];
     try {
-      noutraEmpresa = await this.db
-        .select({ tenantId: whatsappNumero.tenantId })
-        .from(whatsappNumero)
-        .where(and(eq(whatsappNumero.phoneId, phone), ne(whatsappNumero.tenantId, tenantId)));
+      noutraEmpresa = await foraDaEmpresa(this.db, this.db, (db) =>
+        db
+          .select({ tenantId: whatsappNumero.tenantId })
+          .from(whatsappNumero)
+          .where(and(eq(whatsappNumero.phoneId, phone), ne(whatsappNumero.tenantId, tenantId))),
+      );
     } catch (e: any) {
       if (e?.code !== '42P01' && e?.cause?.code !== '42P01') throw e;
     }

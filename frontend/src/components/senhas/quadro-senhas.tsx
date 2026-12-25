@@ -28,7 +28,9 @@ import {
 //   alterna páginas a cada 8 s ("página 1 de 2"), a primeira com as mais novas. Nenhuma senha some.
 // Usado pela TV (/senhas) e pela prévia da gaveta de ajustes.
 
-const ORIGEM: Record<string, string> = { B: 'balcão', D: 'retirada' };
+// A letra de cada série (backend/src/common/senha-origem.ts): o totem tem a dele desde o turno de 23/12/2026 — na série do
+// balcão, o número do totem e o do PDV repetiam no pico.
+const ORIGEM: Record<string, string> = { B: 'balcão', D: 'retirada', T: 'totem' };
 
 function Senha({ s, grande, chama }: { s: SenhaTv; grande: boolean; chama: boolean }) {
   const prefixo = (s.prefixo ?? '').trim();

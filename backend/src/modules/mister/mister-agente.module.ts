@@ -71,6 +71,7 @@ import { MisterDecisaoService } from './mister-decisao.service';
 import { MisterGuardadosService } from './mister-guardados.service';
 import { MisterMeusAvisosService } from './mister-meus-avisos.service';
 import { MisterVencimentosService } from './mister-vencimentos.service';
+import { MisterNotasCompraService } from './mister-notas-compra.service';
 import { VencimentosModule } from '../vencimentos/vencimentos.module';
 import { MisterModule } from './mister.module';
 
@@ -196,6 +197,9 @@ import { MisterModule } from './mister.module';
     MisterPedidoPlanoService,
     // Vencimentos, fase V2: o papel da foto (a proposta "Guardar"), os botões do aviso do último dia seguro e a consulta.
     MisterVencimentosService,
+    // Notas de compra pela SEFAZ, fase N3: a consulta, as duas ações com o PIN (confirmar e "não conheço") e os botões dos avisos.
+    // O serviço da tela é achado na hora pelo ModuleRef (o módulo das notas é só da nuvem — ERR-321).
+    MisterNotasCompraService,
   ],
   // F4.2a (mig 433): as rotas públicas da página do link com PIN (`/m/<código>`), que respondem pelo serviço das propostas.
   // M3a parte 3: a parte "Documentos" do Mister na loja (a lista e o "Desfazer o lançamento").

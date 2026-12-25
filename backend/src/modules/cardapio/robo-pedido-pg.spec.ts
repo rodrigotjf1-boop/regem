@@ -169,7 +169,7 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     else process.env.CLIENTE_TOKEN_SECRET = antes.cliente;
     if (empresas.length) {
       for (const t of ['robo_carrinho', 'cupom_uso', 'cupom', 'cashback_vale', 'cashback_movimento', 'cashback_saldo', 'cashback_plano',
-        'fidelidade_resgate', 'fidelidade_cliente', 'fidelidade_plano', 'cliente_endereco', 'pedido_externo', 'cliente', 'cardapio_senha_seq', 'cardapio_bairro', 'cardapio_config',
+        'fidelidade_resgate', 'fidelidade_cliente', 'fidelidade_plano', 'cliente_endereco', 'pedido_envio', 'pedido_externo', 'cliente', 'cardapio_senha_seq', 'cardapio_bairro', 'cardapio_config',
         'complemento_opcao', 'complemento_grupo', 'produto_complemento', 'complemento_item', 'complemento', 'opcao', 'produto_variacao', 'produto',
         'categoria_produto', 'unidade'])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
@@ -907,6 +907,53 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(depois).toMatch(/- Retirada: fechada agora \(abre .*19:00\)\./);
   });
 
+  // A noite de 23/12/2026 (ERR-1914): "cadê os meus pontos?" — só com o número, a IA o repetiu três vezes e inventou o motivo.
+  it('ERR-1914: o ver_pedido diz quais pedidos ficaram fora dos pontos e por quê; sem nenhum de fora, ou se a leitura falhar, só os pontos', async () => {
+    const l = await loja();
+    const tel = '21987654321';
+    const [{ id: cli }] = await q(`insert into cliente (tenant_id, nome, telefone) values ($1,'Dora',$2) returning id`, [l.t, tel]);
+    await q(`update cardapio_config set fidelidade_ativa = true, fidelidade_intervalo_horas = 3 where tenant_id = $1`, [l.t]);
+    await q(
+      `insert into fidelidade_plano (tenant_id, nome, qualificador_tipo, pontos_meta, recompensa_tipo, recompensa_valor, criado_em)
+       values ($1,'Cartão','qualquer',10,'valor_fixo',5, now() - interval '30 days')`,
+      [l.t],
+    );
+    const c = await l.ctx(); // o contexto leva a configuração da loja: só depois de ligar a fidelidade
+    const beneficios = async () => ((await robo.ver(c)) as any).beneficios;
+    const antes = await beneficios();
+    expect(antes.fidelidade).toEqual([expect.objectContaining({ plano: 'Cartão', pontos: 0, meta: 10, faltam: 10 })]);
+    expect(antes).not.toHaveProperty('fidelidadeNaoContou');
+    expect(antes.dica).not.toContain('fidelidadeNaoContou');
+
+    // Dois do Anota Aí (um só ligado ao cadastro, com o telefone da central) e um cancelado do cardápio.
+    for (const [canal, status, telefone, cliente] of [
+      ['anotaai', 'entregue', '08000001234', cli],
+      ['anotaai', 'entregue', tel, null],
+      ['cardapio', 'cancelado', tel, cli],
+    ])
+      await q(
+        `insert into pedido_externo (tenant_id, canal, status, tipo, itens, total, cliente_nome, cliente_telefone, cliente_id, criado_em)
+         values ($1,$2,$3,'entrega','[]'::jsonb,40,'Dora',$4,$5, now() - interval '9 days')`,
+        [l.t, canal, status, telefone, cliente],
+      );
+    const b = await beneficios();
+    expect(b.fidelidade[0].pontos).toBe(0);
+    expect(b.fidelidadeNaoContou).toEqual({
+      pedidos: { 'feitos pelo Anota Aí (outro app)': 2, cancelados: 1 },
+      regra: 'Conta o pedido feito neste cardápio ou aqui pelo WhatsApp, que não foi cancelado, com pelo menos 3 h entre um que conta e o outro.',
+    });
+    expect(b.dica).toContain('Só fale disto se o cliente perguntar');
+    expect(b.dica).toContain('o motivo é o fidelidadeNaoContou');
+    // A leitura do motivo que falha não tira o saldo: o atendente só fica sem o motivo (e a instrução manda passar à equipe).
+    const aviso = jest.spyOn((cardapio as any).logger, 'warn').mockImplementation(() => undefined);
+    const falha = jest.spyOn((cardapio as any).fidelidade, 'pedidosForaDaConta').mockRejectedValueOnce(new Error('o banco caiu'));
+    const semMotivo = await beneficios();
+    falha.mockRestore();
+    aviso.mockRestore();
+    expect(semMotivo.fidelidade).toHaveLength(1);
+    expect(semMotivo).not.toHaveProperty('fidelidadeNaoContou');
+  });
+
   // Bloco 1b do plano de 31/10/2026 (pedido do dono): "antes do pagamento verificar saldo e perguntar se quer usar para
   // desconto no pedido"; o cupom só quando o cliente fala; o resumo com o desconto e o cashback que o pedido dá.
   it('Bloco 1b: o cashback perguntado antes do pagamento; o cupom que o cliente diz; o resumo e o pedido com o desconto e o ganho', async () => {
@@ -1253,6 +1300,110 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     await expect(robo.contexto(SENHA, outra.conversa(), l.instancia)).rejects.toThrow('Conversa não reconhecida');
     await expect(robo.contexto(SENHA, `${l.conversa()}x`, l.instancia)).rejects.toThrow('Conversa não reconhecida');
     await expect(robo.contexto('senha-errada', l.conversa(), l.instancia)).rejects.toThrow('Não autorizado');
+  });
+
+  // O RESUMO DO PEDIDO JÁ FEITO (o dono, 24/12/2026): só o pedido DESTE telefone — os itens, o endereço e os valores são dele; o
+  // de outro telefone não sai nem pelo número. Sem número, o em andamento vem antes do encerrado mais novo. O mesmo resumo não
+  // sai duas vezes em seguida (a mensagem pronta do cardápio repetida).
+  const pedidoGravado = async (
+    l: { t: string; u: string },
+    display: string,
+    status: string,
+    minutosAtras: number,
+    { telefone = '21987654321', statusPagamento = 'aprovado' }: { telefone?: string; statusPagamento?: string } = {},
+  ) =>
+    (
+      await q(
+        `insert into pedido_externo (tenant_id, unidade_id, canal, client_ref, display_id, numero, cliente_nome, cliente_telefone, tipo, itens, total,
+           forma_pagamento, status, status_pagamento, criado_em)
+         values ($1,$2,'cardapio',$3,$4,$5,'Cliente Teste',$6,'retirada',$7::jsonb,31.9,'pix',$8,$9, now() - make_interval(mins => $10::int))
+         returning id`,
+        [l.t, l.u, `ref-${randomUUID()}`, display, Number(display), telefone, JSON.stringify([{ descricao: 'X-Bacon (Bacon extra)', quantidade: 1, precoUnitario: 29.9 }]), status, statusPagamento, minutosAtras],
+      )
+    )[0].id as string;
+
+  it('o resumo do pedido feito: só deste telefone, o em andamento primeiro, gravado no registro de envio e sem repetir', async () => {
+    const l = await loja();
+    const c = await l.ctx();
+    await pedidoGravado(l, '98', 'confirmado', 30);
+    await pedidoGravado(l, '90', 'concluido', 5); // mais novo, mas já encerrado
+    await pedidoGravado(l, '99', 'confirmado', 3, { telefone: '21911112222' }); // de OUTRO telefone
+
+    const r1: any = await robo.resumoDoPedidoFeito(c, { numero: '' });
+    expect(r1).toMatchObject({ ok: true, numero: '98', situacao: 'aceito e em produção' });
+    expect(enviados).toHaveLength(1);
+    expect(enviados[0].para).toBe(CELULAR);
+    for (const pedaco of ['🧾 *Resumo do seu pedido nº 98*', '*1x X-Bacon* — R$ 29,90', '   + Bacon extra', '🏪 *Retirada na loja*', 'Pix — pago ✅'])
+      expect(enviados[0].texto).toContain(pedaco);
+    expect(r1.jaMandou).toBe(enviados[0].texto);
+    expect(await q(`select acao, resultado from pedido_envio where tenant_id = $1 and destino = 'cliente_whatsapp'`, [l.t])).toEqual([{ acao: 'resumo_do_pedido', resultado: 'enviado' }]);
+
+    // A mensagem pronta repetida em seguida: não sai de novo — e a IA responde algo (nada saiu nesta vez).
+    const repetida: any = await robo.resumoDoPedidoFeito(c, { numero: '98', chegada: true });
+    expect(repetida).toMatchObject({ ok: true, numero: '98', situacao: 'aceito e em produção', jaMandadoHaPouco: true });
+    expect(repetida.orientacao).toContain('diga numa frase que o resumo está logo acima e a situação do pedido');
+    expect(enviados).toHaveLength(1);
+    // O encerrado, pelo número: sai.
+    expect(await robo.resumoDoPedidoFeito(c, { numero: '90' })).toMatchObject({ ok: true, numero: '90', situacao: 'entregue' });
+    expect(enviados).toHaveLength(2);
+    // O de outro telefone: nada sai, nem os itens nem o endereço.
+    expect(await robo.resumoDoPedidoFeito(c, { numero: '99' })).toMatchObject({ ok: false, motivo: 'sem_pedido' });
+    expect(enviados).toHaveLength(2);
+    // Outro telefone sem pedido: nada.
+    expect(await robo.resumoDoPedidoFeito(await l.ctx('5521900000000'), {})).toMatchObject({ ok: false, motivo: 'sem_pedido' });
+    // V158: campo a mais é recusado antes de ler.
+    await expect(robo.resumoDoPedidoFeito(c, { numero: '98', telefone: '21911112222' })).rejects.toThrow('Campos que o resumo não aceita');
+  });
+
+  // Quem "acabou de pedir" por OUTRO telefone não recebe o resumo do pedido antigo deste: sem o número, a chegada só vale para a
+  // última hora; com o número da mensagem pronta, ou quando o cliente pergunta "o que eu pedi?", o pedido mais antigo serve.
+  it('a chegada sem o número só manda o pedido da última hora; com o número, ou a pedido do cliente, o mais antigo serve', async () => {
+    const l = await loja();
+    const c = await l.ctx();
+    await pedidoGravado(l, '98', 'concluido', 90);
+    const semNumero: any = await robo.resumoDoPedidoFeito(c, { numero: '', chegada: true });
+    expect(semNumero).toMatchObject({ ok: false, motivo: 'sem_pedido' });
+    expect(semNumero.mensagem).toContain('Este telefone não tem pedido feito na última hora: nada foi mandado.');
+    expect(enviados).toHaveLength(0);
+    expect(await robo.resumoDoPedidoFeito(c, { numero: '98', chegada: true })).toMatchObject({ ok: true, numero: '98', situacao: 'entregue' });
+    expect(enviados).toHaveLength(1);
+
+    const l2 = await loja();
+    const c2 = await l2.ctx();
+    await pedidoGravado(l2, '97', 'concluido', 90);
+    expect(await robo.resumoDoPedidoFeito(c2, { numero: '' })).toMatchObject({ ok: true, numero: '97' });
+    // O pedido recém-feito: a chegada sem o número acha.
+    await pedidoGravado(l2, '101', 'confirmado', 2);
+    expect(await robo.resumoDoPedidoFeito(c2, { numero: '', chegada: true })).toMatchObject({ ok: true, numero: '101' });
+    // De ontem, nem a pedido.
+    const l3 = await loja();
+    await pedidoGravado(l3, '55', 'concluido', 25 * 60);
+    const deOntem: any = await robo.resumoDoPedidoFeito(await l3.ctx(), { numero: '' });
+    expect(deOntem).toMatchObject({ ok: false, motivo: 'sem_pedido' });
+    expect(deOntem.mensagem).toContain('não tem pedido nas últimas 24 horas');
+  });
+
+  // V170: o pedido que espera o Pix não chegou à loja. E a noite de 23/12/2026 (ERR-1909): o servidor da loja aceita, o aviso
+  // "pedido aceito" sai na hora pela nuvem e a situação só sobe no ciclo do sync — o resumo não volta atrás do aviso.
+  it('a situação do resumo: o que espera o Pix não está na loja; o "novo" que a loja já aceitou sai como aceito', async () => {
+    const l = await loja();
+    const c = await l.ctx();
+    await pedidoGravado(l, '110', 'novo', 2, { statusPagamento: 'aguardando' });
+    expect(await robo.resumoDoPedidoFeito(c, { numero: '110', chegada: true })).toMatchObject({
+      ok: true,
+      situacao: 'aguardando o pagamento do Pix — assim que ele cair, o pedido vai para a loja',
+    });
+    expect(enviados[0].texto).toContain('Pix — aguardando o pagamento');
+    expect(enviados[0].texto).not.toMatch(/a loja vai aceitar|em produção/);
+
+    const pago = await pedidoGravado(l, '111', 'novo', 1);
+    expect(await robo.resumoDoPedidoFeito(c, { numero: '111', chegada: true })).toMatchObject({ situacao: 'recebido — a loja vai aceitar em instantes' });
+    // O aviso do aceite passou por aqui (o cliente já leu "pedido aceito"); a linha daqui ainda diz "novo".
+    await q(`delete from pedido_envio where pedido_id = $1`, [pago]);
+    await q(`insert into pedido_envio (tenant_id, pedido_id, destino, acao, resultado) values ($1,$2,'cliente_whatsapp','confirmado','enviado')`, [l.t, pago]);
+    expect(await robo.resumoDoPedidoFeito(c, { numero: '111', chegada: true })).toMatchObject({ situacao: 'aceito e em produção' });
+    expect(enviados[2].texto).toContain('📍 *Situação:* aceito e em produção');
+    expect(await q(`select status from pedido_externo where id = $1`, [pago])).toEqual([{ status: 'novo' }]); // só a leitura muda
   });
 
   it('o cliente desiste: o pedido em montagem é cancelado e nada vai para a loja', async () => {

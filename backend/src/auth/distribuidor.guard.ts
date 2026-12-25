@@ -27,6 +27,9 @@ export class DistribuidorGuard implements CanActivate {
       .where(eq(empresa.id, tenantId))
       .limit(1);
     if (!e?.dist) throw new ForbiddenException('Acesso restrito à distribuição.');
+    // A distribuição age sobre OUTRAS empresas com o token da empresa dela: o pedido segue no caminho de sempre, fora da separação por
+    // empresa no banco (A18; o `RlsInterceptor` roda depois dos guardas e lê esta marca).
+    req.agePelaDistribuicao = true;
     return true;
   }
 }
