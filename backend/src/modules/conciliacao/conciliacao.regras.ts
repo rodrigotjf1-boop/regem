@@ -377,10 +377,11 @@ export const oQueReconhecer = (l: Linha): { tipo: 'retido'; centavos: number } |
 export const DIAS_PARA_CONTESTAR = 80;
 export const contestarAte = (devolvidoEm: string): string => somarDias(devolvidoEm, DIAS_PARA_CONTESTAR);
 
+/** A pessoa já disse que sabe deste atraso. Se outro lote atrasar mais, volta a pedir: ela só viu o de antes. */
+export const cienteDoPrazo = (r: Recebivel): boolean => r.marcas.some((m) => m.tipo === 'ciente_prazo' && Number(m.dados?.dias ?? Infinity) >= (r.prazo?.real ?? 0));
+
 /** O que ainda pede a pessoa: as seis situações, menos o prazo de que ela já disse estar ciente. */
-export const pedeAPessoa = (l: Linha): boolean =>
-  PEDEM_A_PESSOA.includes(l.situacao) &&
-  !(l.situacao === 'acima' && !tem(l.recebivel, 'taxa') && l.recebivel.marcas.some((m) => m.tipo === 'ciente_prazo'));
+export const pedeAPessoa = (l: Linha): boolean => PEDEM_A_PESSOA.includes(l.situacao) && !(l.situacao === 'acima' && !tem(l.recebivel, 'taxa') && cienteDoPrazo(l.recebivel));
 
 // ── a conta do mês ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -504,8 +505,13 @@ export function mesEmQueAparece(l: Linha, fechados: ReadonlyMap<string, Readonly
   let mes = mesDoRecebivel(l.recebivel);
   // As sangrias sem depósito ficam no mês delas: podem ter ido a outro lugar que não o banco, e não são espera de crédito.
   if (!mes || caiu.length || canal === 'dep') return mes;
-  while (fechados.get(mes)?.get(chave)?.situacao === 'caminho') mes = mesSeguinte(mes);
-  return mes;
+  // O mês seguinte pode ter fechado antes deste: sem a linha nele, ela segue até o primeiro aberto.
+  for (let passou = false; ; passou = true) {
+    const itens = fechados.get(mes);
+    const item = itens?.get(chave);
+    if (!itens || (item ? item.situacao !== 'caminho' : !passou)) return mes;
+    mes = mesSeguinte(mes);
+  }
 }
 
 export interface Mudanca {

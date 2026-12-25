@@ -25,7 +25,8 @@
 --
 -- conciliacao_ajuste — o "Ajuste de conciliação" (CN-6 e CN-11): o que a pessoa aceitou, com o motivo, o valor e o PIN conferido.
 -- SÓ ACRÉSCIMO: desfazer é um lançamento novo de estorno, que aponta o de antes (um estorno por ajuste). O único campo que muda no
--- de antes é `estornado_em`, na mesma transação. Um ajuste vivo por recebível e tipo: dois "Aceitar" juntos valem um.
+-- de antes é `estornado_em`, na mesma transação. `versao` é a da linha que a pessoa viu: dois "Aceitar" da mesma tela valem um, e o
+-- canal que refaz a conta depois deixa aceitar só o que mudou.
 --
 -- conciliacao_marca — o que a pessoa anotou sem mexer em valor: o Pix devolvido por golpe (CN-10), "não reconheço", "perguntei",
 -- "contestei" e o "ciente" do prazo.
@@ -175,15 +176,16 @@ create table if not exists conciliacao_ajuste (
   tipo             text not null check (tipo in ('diferenca', 'taxa', 'golpe', 'retido', 'nao_caiu', 'estorno')),
   valor_centavos   bigint not null,                      -- o que faltou (positivo) ou sobrou (negativo); no estorno, o contrário
   motivo           text not null check (char_length(motivo) between 3 and 300),
+  versao           text check (versao ~ '^[0-9a-f]{16}$'),
   estorna_id       uuid references conciliacao_ajuste(id) on delete cascade,
   estornado_em     timestamptz,
   criado_por       uuid,
   criado_por_nome  text,
   criado_em        timestamptz not null default clock_timestamp(),
-  constraint ck_conciliacao_ajuste_estorno check ((tipo = 'estorno') = (estorna_id is not null))
+  constraint ck_conciliacao_ajuste_estorno check ((tipo = 'estorno') = (estorna_id is not null) and (tipo = 'estorno') = (versao is null))
 );
 alter table conciliacao_ajuste enable row level security;
-create unique index if not exists uq_conciliacao_ajuste_vivo on conciliacao_ajuste (tenant_id, chave, tipo)
+create unique index if not exists uq_conciliacao_ajuste_vivo on conciliacao_ajuste (tenant_id, chave, versao)
   where tipo <> 'estorno' and estornado_em is null;
 create unique index if not exists uq_conciliacao_ajuste_estorno on conciliacao_ajuste (estorna_id) where estorna_id is not null;
 create index if not exists ix_conciliacao_ajuste_mes on conciliacao_ajuste (tenant_id, mes);

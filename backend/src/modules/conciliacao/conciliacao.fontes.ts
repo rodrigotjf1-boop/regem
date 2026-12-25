@@ -151,29 +151,46 @@ const lancamentoDe = (l: any): Lancamento => ({
   tipo: l.tipo ?? null,
 });
 
-/** Os créditos de `de` a `ate`, mais os lançamentos que alguém já apontou (o débito do golpe é um deles). A linha retificada não vale. */
+/**
+ * Os créditos de `de` a `ate`, mais os lançamentos que alguém já apontou (o débito do golpe é um deles). A linha que o banco retificou não
+ * vale mais, e a "esperada" ainda não caiu.
+ */
 async function lerLancamentos(ex: Executor, tenantId: string, de: string, ate: string, citados: readonly string[]): Promise<Lancamento[]> {
   const r = await ex.execute(sql`
     select ${COLUNAS_DO_LANCAMENTO}
       from banco_lancamento l
       join banco_conta c on c.id = l.conta_id and c.tenant_id = l.tenant_id
-     where l.tenant_id = ${tenantId} and l.retificado_em is null
+     where l.tenant_id = ${tenantId} and l.retificado_em is null and l.situacao <> 'esperado'
        and ((l.valor_centavos > 0 and l.data between ${de}::date and ${ate}::date)
             ${citados.length ? sql`or l.id in (${uuids(citados)})` : sql``})
      order by l.data, l.id`);
   return linhasDe(r).map(lancamentoDe);
 }
 
-/** Um lançamento do extrato, travado: a decisão que o usa espera a outra acabar. */
-export async function travarLancamento(ex: Executor, tenantId: string, id: string): Promise<Lancamento | null> {
+/** Um lançamento do extrato. Quem vai gravar o trava: a decisão que o usa espera a outra acabar. O retrato de leitura só lê. */
+export async function lerLancamento(ex: Executor, tenantId: string, id: string, travar: boolean): Promise<Lancamento | null> {
   const r = await ex.execute(sql`
     select ${COLUNAS_DO_LANCAMENTO}
       from banco_lancamento l
       join banco_conta c on c.id = l.conta_id and c.tenant_id = l.tenant_id
-     where l.id = ${id}::uuid and l.tenant_id = ${tenantId} and l.retificado_em is null
-       for update of l`);
+     where l.id = ${id}::uuid and l.tenant_id = ${tenantId} and l.retificado_em is null and l.situacao <> 'esperado'
+     ${travar ? sql`for update of l` : sql``}`);
   const l = linhasDe(r)[0];
   return l ? lancamentoDe(l) : null;
+}
+
+/** As saídas do extrato com estes valores, ainda livres: a devolução de um Pix pode ser uma delas. */
+export async function lerSaidas(ex: Executor, tenantId: string, valores: readonly number[]): Promise<Lancamento[]> {
+  if (!valores.length) return [];
+  const r = await ex.execute(sql`
+    select ${COLUNAS_DO_LANCAMENTO}
+      from banco_lancamento l
+      join banco_conta c on c.id = l.conta_id and c.tenant_id = l.tenant_id
+     where l.tenant_id = ${tenantId} and l.retificado_em is null and l.situacao not in ('casado', 'nao_e_da_loja', 'esperado')
+       and l.valor_centavos in (${sql.join([...new Set(valores)].map((v) => sql`${-v}::bigint`), sql`, `)})
+     order by l.data, l.id
+     limit 200`);
+  return linhasDe(r).map(lancamentoDe);
 }
 
 interface Decidido {
@@ -777,4 +794,13 @@ export async function acharPedidosDoPix(ex: Executor, tenantId: string, unidade:
      order by pe.criado_em desc, pe.id
      limit ${limite}`);
   return linhasDe(r).map(pixDe);
+}
+
+/** Quais destes pedidos já estão marcados como devolvidos por golpe. */
+export async function golpesMarcados(ex: Executor, tenantId: string, pedidos: readonly string[]): Promise<Set<string>> {
+  if (!pedidos.length) return new Set();
+  const r = await ex.execute(sql`
+    select chave from conciliacao_marca
+     where tenant_id = ${tenantId} and tipo = 'golpe' and desfeita_em is null and chave in (${textos(pedidos.map((p) => `golpe:${p}`))})`);
+  return new Set(linhasDe(r).map((m) => String(m.chave).slice('golpe:'.length)));
 }
