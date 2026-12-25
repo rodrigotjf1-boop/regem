@@ -62,7 +62,7 @@ export interface PapelMedido {
   pdf: PdfMinimo | null;
   /** Quantas páginas: a foto é uma. */
   paginas: number;
-  problema: 'cifrado' | 'quebrado' | null;
+  problema: PdfIlegivel['motivo'] | null;
   /** O título já diz que é papel de saúde: a leitura para aqui, sem IA nenhuma. */
   saude: boolean;
 }

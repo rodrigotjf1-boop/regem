@@ -4,7 +4,7 @@ import { jsonDaResposta, textoDoPapel } from '../leitura-do-papel';
 import { dataNaTela, tipoDePapel } from '../vencimentos.regras';
 import { possivelNome, semDadoDePessoa } from './dado-de-pessoa';
 import { familiaDoTipo, reais, type Familia } from './leitor.regras';
-import { trechoNoTexto, type PdfMinimo } from './pdf-minimo';
+import type { PdfMinimo } from './pdf-minimo';
 
 // LEITOR DE DOCUMENTOS (LD1) — A FICHA DE CADA PAPEL (LD-2). Seis famílias de papel, cada uma com os seus campos fechados. A IA
 // só copia: cada campo volta com a página, a cláusula e o trecho em que está escrito. Ela não devolve conta nem conclusão — as
@@ -777,11 +777,8 @@ export interface ArquivoLido {
 function acharOTrecho(c: CampoBruto, a: ArquivoLido): { pagina: number | null; noArquivo: boolean | null } | null {
   if (!c.trecho) return null;
   if (!a.pdf) return { pagina: a.paginas.length === 1 ? a.paginas[0] : (a.paginas[(c.pagina ?? 0) - 1] ?? null), noArquivo: null };
-  const pdf = a.pdf;
-  const esta = (p: number): boolean | null => {
-    const t = pdf.textoDaPagina(p);
-    return t === null ? null : trechoNoTexto(c.trecho!, t);
-  };
+  const { pdf } = a;
+  const esta = (p: number): boolean | null => pdf.temOTrecho(p, c.trecho!);
   const dita = a.paginas[(c.pagina ?? 0) - 1] ?? null;
   const naDita = dita === null ? false : esta(dita);
   if (naDita === true) return { pagina: dita, noArquivo: true };

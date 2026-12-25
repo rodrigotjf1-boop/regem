@@ -238,9 +238,9 @@ union all
 select 'gatilho que leva a ficha',
        exists (select 1 from pg_trigger g where g.tgname = 'trg_vencimento_papel_leva_a_ficha' and g.tgrelid = to_regclass('vencimento_papel'))
 union all
--- Onde o papel da separação por empresa existe (a nuvem), as seis tabelas têm a regra dele.
+-- Onde a separação por empresa existe (a nuvem, com a mig 615), as seis tabelas têm a regra dela.
 select 'a regra por empresa nas seis tabelas',
-       to_regrole('regem_rls') is null
+       to_regprocedure('public.barreira_por_empresa(text,text)') is null
        or (select count(*) = 6 from pg_policies p
             where p.schemaname = current_schema() and p.policyname = 'barreira_empresa'
               and p.tablename in ('vencimento_ficha', 'vencimento_data', 'vencimento_mandado', 'vencimento_consumo',
