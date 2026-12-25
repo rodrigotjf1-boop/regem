@@ -257,6 +257,17 @@ export interface LeituraDaFoto {
   texto: string;
 }
 
+// ───────────────────────────────────────────── as cores e as palavras ────────────────────────
+
+/** Os tons das peças da tela (`Faixa` e `Selo`). */
+export const TOM_DA_FAIXA = { crit: 'critico', warn: 'aviso', ok: 'ok', info: 'info' } as const satisfies Record<Tom, string>;
+export const TOM_DA_SITUACAO = { fora: 'critico', faltou: 'aviso', agora: 'info', ok: 'ok', tarde: 'neutro' } as const satisfies Record<SituacaoDoEquipamento, string>;
+export const TOM_DA_LINHA = { fora: 'critico', ok: 'ok', branco: 'aviso', agora: 'info', espera: 'neutro' } as const satisfies Record<LinhaDeHoje['situacao'], string>;
+export const TOM_DO_QUE_ESFRIA = { esfriando: 'info', chegou: 'ok', passou: 'critico' } as const satisfies Record<SituacaoDoEsfriamento, string>;
+
+/** O nome no meio da frase: "Anotar: geladeira dos molhos". A sigla ("BK 2") e o nome próprio de uma letra ficam como estão. */
+export const emFrase = (nome: string): string => (/^\p{Lu}\p{Ll}/u.test(nome) ? nome.charAt(0).toLowerCase() + nome.slice(1) : nome);
+
 // ───────────────────────────────────────────── o número do visor ─────────────────────────────────────────────
 
 /** O que o visor de um equipamento de cozinha pode marcar. */

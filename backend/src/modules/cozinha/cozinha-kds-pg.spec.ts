@@ -277,6 +277,10 @@ descrever('as medidas nas telas do KDS (Postgres)', () => {
     ] as const)
       expect(await recusa(porta(corpo))).toMatchObject({ status: 400 });
     expect(await recusa(aparelho.painel('produto', vizinha.molhos))).toMatchObject({ status: 400, code: 'CORPO_INVALIDO' });
+    // As medidas guardadas neste aparelho que ele mostra e manda: as da loja dele, e na tela da pessoa as da loja dela.
+    expect(await aparelho.lojas()).toEqual([vizinha.loja]);
+    expect(await kds.daPessoa(e.marina).lojas()).toEqual([e.loja]);
+    expect(await recusa(aparelho.lojas({ lojaId: e.loja }))).toMatchObject({ status: 400, code: 'CORPO_INVALIDO' });
     expect((await c.quantas(vizinha.t)).cozinha_medida).toBe(0);
   });
 

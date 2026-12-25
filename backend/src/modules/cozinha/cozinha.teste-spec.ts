@@ -102,6 +102,7 @@ export async function abrirACozinha(url: string) {
       u,
       loja,
       aba: async (consulta: any = {}) => ctl.aba(u, loja, consulta),
+      lojas: async (consulta: any = {}) => (await ctl.lojas(u, consulta)).lojas,
       turno: async (consulta: any = {}): Promise<any> => ctl.turno(u, loja, consulta),
       gaveta: async (equipamento: string) => ctl.equipamento(u, loja, equipamento),
       planilha: async (consulta: any = {}) => ctl.planilha(u, loja, consulta),
@@ -194,6 +195,7 @@ export async function abrirACozinha(url: string) {
       nasTelas: async (t: string, loja: string): Promise<string[]> => (await avisosDoKds.pendentes(t, loja, { tipos: ['medida'] })).map((a) => a.titulo).sort(),
       /** A tela do KDS com uma pessoa que entrou nela. */
       daPessoa: (p: Portas) => ({
+        lojas: async (consulta: any = {}) => (await ctl.lojas(p.u, consulta)).lojas,
         painel: async (alvo: string, qual: string): Promise<any> => ctl.painel(p.u, p.loja, alvo, qual, {}),
         anotar: async (corpo: any) => ctl.anotar(p.u, p.loja, comId(corpo)),
         decidir: async (corpo: any) => ctl.decidir(p.u, p.loja, comId(corpo)),
@@ -202,6 +204,7 @@ export async function abrirACozinha(url: string) {
       doAparelho: (t: string, loja: string | null) => {
         const kds = { tenantId: t, unidadeId: loja, equipamentoId: randomUUID(), nome: 'KDS da cozinha' };
         return {
+          lojas: async (consulta: any = {}) => (await doAparelho.lojas(kds, consulta)).lojas,
           painel: async (alvo: string, qual: string): Promise<any> => doAparelho.painel(kds, alvo, qual, {}),
           anotar: async (corpo: any) => doAparelho.anotar(kds, comId(corpo)),
           decidir: async (corpo: any) => doAparelho.decidir(kds, comId(corpo)),

@@ -4,7 +4,7 @@
 //
 // Cada chamada tem prazo: na cozinha, o Wi-Fi que caiu deixa o pedido pendurado por minutos. A medida que não teve resposta fica guardada
 // aqui (`fila-do-aparelho.ts`) e sobe depois; o resto pede de novo, com o mesmo id, e nada entra duas vezes.
-import { ApiError, MSG_MUITAS_CHAMADAS, apiBase, clearToken, getJwt, getToken, getUnidadeAtual } from './api';
+import { ApiError, MSG_MUITAS_CHAMADAS, apiBase, clearToken, getJwt, getToken, getUnidadeAtual, getUnidadeFixa } from './api';
 import { nomeDoAnexo } from './anexo-do-servidor';
 import { relogioDaContagem } from './contagem-leitura';
 import type {
@@ -131,9 +131,14 @@ export function codigoDoAparelho(): string | null {
   if (typeof window === 'undefined' || !window.location.pathname.startsWith('/kds')) return null;
   return new URLSearchParams(window.location.search).get('token') || null;
 }
-/** As mesmas três rotas, na porta de cada tela. */
+/** As mesmas rotas, na porta de cada tela. */
 const PORTAS: Record<PortaDaMedida, string> = { tela: '/cozinha/medidas', kds: '/kds/medidas', aparelho: '/producao/aparelho/medidas' };
 const entrada = (porta: PortaDaMedida): Opcoes => (porta === 'aparelho' ? { aparelho: codigoDoAparelho() ?? '' } : {});
+/** A porta da tela aberta agora. No KDS, a da pessoa que entrou nele; sem ninguém, a do código do aparelho. */
+export function portaDestaTela(): PortaDaMedida {
+  if (typeof window === 'undefined' || !window.location.pathname.startsWith('/kds')) return 'tela';
+  return !getToken() && codigoDoAparelho() ? 'aparelho' : 'kds';
+}
 
 export const apiCozinha = {
   // Checklist & registros › Cozinha, e o bloco de Tarefas
@@ -148,6 +153,8 @@ export const apiCozinha = {
       nome: nomeDoAnexo(res.headers.get('Content-Disposition')) ?? `medidas-da-cozinha-${q.mes}.pdf`,
     })),
 
+  /** As lojas que quem está nesta porta vê, seja qual for a do seletor. A fila só mostra e manda o que é delas. */
+  lojas: (porta: PortaDaMedida) => pedir<{ agora: number; lojas: string[] }>(`${PORTAS[porta]}/lojas`, entrada(porta)),
   /** A medida vai pela porta da tela em que foi feita. Quem chama é a fila (`filaDaCozinha`). */
   anotar: (porta: PortaDaMedida, corpo: Corpo, lojaId: string) => enviar<MedidaAnotada>('POST', PORTAS[porta], corpo, { ...entrada(porta), lojaId, prazo: PRAZO_DA_MEDIDA }),
   corrigir: (medida: string, corpo: { id: string; valor: string; motivo: string; confirmado?: true }) => enviar<MedidaAnotada>('POST', `/cozinha/medidas/${id(medida)}/corrigir`, corpo),
@@ -202,17 +209,35 @@ let desligar: (() => void) | null = null;
 /**
  * Liga a fila enquanto houver tela que a use: manda o que ficou guardado, e tenta de novo quando a conexão volta ou a cada 30 segundos com a
  * aba à vista. Sem nada guardado, só confere o disco. Devolve a limpeza (para o `useEffect`).
+ *
+ * As lojas de quem está na tela: a fixa do cadastro vem com a sessão, e vale sem conexão. Só pergunta ao servidor quando há no disco medida de
+ * loja que a tela não conhece: é a do presidente, que vê todas, a do KDS que entra pelo código, ou a de outra pessoa, que não aparece aqui.
  */
 export function ligarAFila(): () => void {
   usando++;
   if (usando === 1) {
-    const tentar = () => void filaDaCozinha.subir();
-    void filaDaCozinha.subir(true);
-    window.addEventListener('online', tentar);
-    const parar = lerComAbaVisivel(tentar, 30_000);
+    let aberta = true;
+    let perguntei = false;
+    const porta = portaDestaTela();
+    const fixa = porta === 'aparelho' ? null : getUnidadeFixa();
+    const tentar = async () => {
+      if (!perguntei && (await filaDaCozinha.temDeOutraLoja())) {
+        const lidas = await apiCozinha.lojas(porta).catch(() => null);
+        if (!aberta) return;
+        perguntei = lidas !== null;
+        if (lidas) await filaDaCozinha.conhecer(lidas.lojas);
+      }
+      if (aberta) await filaDaCozinha.subir();
+    };
+    const deNovo = () => void tentar();
+    void filaDaCozinha.conhecer(fixa ? [fixa] : []).then(tentar);
+    window.addEventListener('online', deNovo);
+    const parar = lerComAbaVisivel(deNovo, 30_000);
     desligar = () => {
-      window.removeEventListener('online', tentar);
+      aberta = false;
+      window.removeEventListener('online', deNovo);
       parar();
+      filaDaCozinha.esquecer();
     };
   }
   return () => {

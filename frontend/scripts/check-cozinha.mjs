@@ -57,6 +57,37 @@ const espera = async (f, o) => {
   }
   assert.fail(`devia ter falhado: ${o}`);
 };
+/** Um IndexedDB de mentira, com o que a fila usa dele: `tabela` é o que está no disco. */
+function armazemDeMentira() {
+  const tabela = new Map();
+  const depois = (f) => setTimeout(f, 0);
+  const transacao = () => {
+    const tx = {};
+    const pedido = (fazer) => {
+      const r = {};
+      depois(() => {
+        r.result = fazer();
+        tx.oncomplete();
+      });
+      return r;
+    };
+    tx.objectStore = () => ({
+      getAll: () => pedido(() => structuredClone([...tabela.values()])),
+      put: (m) => pedido(() => void tabela.set(m.id, structuredClone(m))),
+      delete: (id) => pedido(() => void tabela.delete(id)),
+    });
+    return tx;
+  };
+  const abrir = () => {
+    const r = { result: { transaction: transacao, createObjectStore() {}, close() {} } };
+    depois(() => {
+      r.onupgradeneeded();
+      r.onsuccess();
+    });
+    return r;
+  };
+  return { tabela, indexedDB: { open: abrir } };
+}
 
 try {
   // ───────────────────────────── as contas do grau: a tela e o servidor dão o mesmo ─────────────────────────────
@@ -153,7 +184,8 @@ try {
     join(tmp, 'lib/api.mjs'),
     `export class ApiError extends Error { constructor(e) { super(e.message); Object.assign(this, e); } }
 export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => 'https://api.exemplo.invalid/api/v1'; export const clearToken = () => { globalThis.saiu = (globalThis.saiu ?? 0) + 1; };
-export const getJwt = () => globalThis.jwt ?? null; export const getToken = () => globalThis.jwt ?? 'cookie'; export const getUnidadeAtual = () => 'loja-do-seletor';`,
+export const getJwt = () => globalThis.jwt ?? null; export const getToken = () => (globalThis.semPessoa ? null : (globalThis.jwt ?? 'cookie')); export const getUnidadeAtual = () => 'loja-do-seletor';
+export const getUnidadeFixa = () => globalThis.lojaFixa ?? null;`,
   );
   for (const m of ['anexo-do-servidor', 'contagem-leitura', 'leitura-com-aba-visivel', 'fila-do-aparelho', 'api-cozinha']) preparar(join(front, 'lib', `${m}.ts`), `lib/${m}.mjs`);
   globalThis.window = { location: { pathname: '/kds', search: '?token=codigo-do-kds', href: 'https://app.exemplo.invalid/kds?token=codigo-do-kds' }, addEventListener() {}, removeEventListener() {} };
@@ -193,6 +225,9 @@ export const getJwt = () => globalThis.jwt ?? null; export const getToken = () =
     [() => api.aba(), 'GET /cozinha/medidas', 'LojaDto', []],
     [() => api.aba('l1'), 'GET /cozinha/medidas', 'LojaDto', ['lojaId']],
     [() => api.turno(), 'GET /cozinha/medidas/turno', null, []],
+    [() => api.lojas('tela'), 'GET /cozinha/medidas/lojas', null, []],
+    [() => api.lojas('kds'), 'GET /kds/medidas/lojas', null, []],
+    [() => api.lojas('aparelho'), 'GET /producao/aparelho/medidas/lojas', null, []],
     [() => api.equipamento('e1'), 'GET /cozinha/medidas/equipamentos/:id', null, []],
     [() => api.planilha({ lojaId: 'l1' }), 'GET /cozinha/medidas/planilha', 'PlanilhaDto', ['lojaId']],
     [() => api.planilha({ lojaId: 'l1', mes: '2027-01' }), 'GET /cozinha/medidas/planilha', 'PlanilhaDto', ['lojaId', 'mes']],
@@ -417,29 +452,83 @@ export const getJwt = () => globalThis.jwt ?? null; export const getToken = () =
   await b.fila.subir();
   assert.deepEqual([b.pedidos.map((p) => p.id), b.juntas], [['c', 'a', 'b'], 1]);
   assert.deepEqual([b.ids(), b.fila.estado().itens[0].recusa], [['a'], { status: 409, code: 'FORA_DE_USO', message: 'Este equipamento está fora de uso.' }]);
-  // Sozinha ela não tenta outra vez, nem quando a tela abre: espera a pessoa.
+  // Sozinha ela não tenta outra vez: espera a pessoa.
   b.pedidos.length = 0;
-  await b.fila.subir(true);
+  await b.fila.subir();
   assert.equal(b.pedidos.length, 0);
   b.recusar = null;
   await b.fila.tentarDeNovo('a');
   assert.deepEqual([b.ids(), [...b.gravadas.keys()].sort()], [[], ['a', 'b', 'c']]);
 
-  // A de uma loja que esta pessoa não vê (404) tenta de novo quando a tela abre; e quem quiser, tira daqui.
+  // A recusada também sai pela mão de quem a vê.
+  b.rede = 'fora';
+  await b.anotar('d');
+  b.rede = 'ok';
+  b.recusar = () => ({ status: 404, code: 'EQUIPAMENTO_NAO_ENCONTRADO', message: 'Este equipamento não está nesta loja.' });
+  await b.fila.subir();
+  assert.equal(b.fila.estado().itens[0].recusa.status, 404);
+  await b.fila.tirarDaqui('d');
+  assert.deepEqual([b.ids(), b.noDisco.size], [[], 0]);
+
+  // Uma medida que derruba o servidor toda vez não segura as de trás (V84), e continua esperando, sem virar recusa.
+  b = bancada();
+  b.rede = 'fora';
+  for (const id of ['a', 'b']) {
+    await b.anotar(id);
+    b.relogio += 60_000;
+  }
+  b.rede = 'ok';
+  b.pedidos.length = 0;
+  b.recusar = (m) => (m.id === 'a' ? { status: 500, message: 'Internal server error' } : null);
+  await b.fila.subir();
+  assert.deepEqual([b.pedidos.map((p) => p.id), [...b.gravadas.keys()], b.ids(), b.fila.estado().itens[0].recusa], [['a', 'b'], ['b'], ['a'], null], 'a primeira dá 500, e a segunda sobe');
+  // Sem conexão, no prazo, com a sessão vencida ou com o servidor sem atender, a volta para na primeira: ninguém martela a rede caída.
+  for (const status of [0, 401, 408, 429, 502, 503, 504]) {
+    b = bancada();
+    b.rede = 'fora';
+    await b.anotar('a');
+    await b.anotar('b');
+    b.rede = 'ok';
+    b.pedidos.length = 0;
+    b.recusar = () => ({ status, message: 'agora não' });
+    await b.fila.subir();
+    assert.deepEqual([b.pedidos.length, b.ids().length], [1, 2], `${status}: a volta para na primeira`);
+  }
+
+  // Cada um vê as suas: a medida da Loja Norte não aparece, não sobe e não sai do disco para quem só vê a Loja Centro.
+  b = bancada();
+  b.rede = 'fora';
+  await b.anotar('daqui');
+  await b.anotar('do-norte', { loja: { id: 'l2', nome: 'Loja Norte', fuso: 'America/Sao_Paulo' } });
+  b.fila.esquecer();
+  assert.deepEqual([b.ids(), b.noDisco.size], [[], 2], 'quem mediu saiu: nada aparece até se saber quem entrou');
+  assert.equal(await b.fila.temDeOutraLoja(), true);
+  b.rede = 'ok';
+  b.pedidos.length = 0;
+  await b.fila.subir();
+  assert.equal(b.pedidos.length, 0, 'sem saber a loja, nada vai');
+  await b.fila.conhecer(['l1']);
+  assert.deepEqual(b.ids(), ['daqui']);
+  await b.fila.tirarDaqui('do-norte');
+  await b.fila.tentarDeNovo('do-norte');
+  await b.fila.subir();
+  assert.deepEqual([[...b.gravadas.keys()], b.ids(), [...b.noDisco.keys()]], [['daqui'], [], ['do-norte']]);
+  assert.equal(await b.fila.temDeOutraLoja(), true);
+  // Entrou alguém da Norte: ela aparece e sobe, com quem mediu.
+  b.fila.esquecer();
+  await b.fila.conhecer(['l2']);
+  assert.deepEqual(b.ids(), ['do-norte']);
+  await b.fila.subir();
+  assert.deepEqual([[...b.gravadas.keys()], b.gravadas.get('do-norte').quemId, b.noDisco.size, await b.fila.temDeOutraLoja()], [['daqui', 'do-norte'], 'p1', 0, false]);
+  // A pessoa saiu no meio da volta: a que estava indo termina, e a seguinte fica.
   b = bancada();
   b.rede = 'fora';
   await b.anotar('a');
   await b.anotar('b');
   b.rede = 'ok';
-  b.recusar = () => ({ status: 404, code: 'EQUIPAMENTO_NAO_ENCONTRADO', message: 'Este equipamento não está nesta loja.' });
+  b.recusar = () => void b.fila.esquecer();
   await b.fila.subir();
-  assert.equal(b.fila.estado().itens.filter((m) => m.recusa).length, 2);
-  b.recusar = null;
-  await b.fila.subir();
-  assert.equal(b.ids().length, 2, 'na volta comum, a recusada espera');
-  await b.fila.tirarDaqui('b');
-  await b.fila.subir(true);
-  assert.deepEqual([b.ids(), [...b.gravadas.keys()]], [[], ['a']]);
+  assert.deepEqual([[...b.gravadas.keys()], [...b.noDisco.keys()]], [['a'], ['b']]);
 
   // Sessão vencida, chamadas demais e servidor com falha não são recusa: a medida espera.
   for (const status of [401, 408, 429, 500, 503]) {
@@ -469,6 +558,44 @@ export const getJwt = () => globalThis.jwt ?? null; export const getToken = () =
   b.noDisco.clear();
   await b.fila.reler();
   assert.deepEqual(b.ids(), []);
+  // A tela liga a fila: a loja fixa da pessoa vale sem perguntar nada; só com medida de outra loja no disco o servidor diz quais ela vê.
+  const armazem = armazemDeMentira();
+  globalThis.indexedDB = armazem.indexedDB;
+  globalThis.document = { visibilityState: 'visible', hidden: false, addEventListener() {}, removeEventListener() {} };
+  globalThis.window.location = { pathname: '/meu-dia', search: '', href: 'https://app.exemplo.invalid/meu-dia' };
+  let lojasDela = ['l1'];
+  responder = () => ({ ok: true, status: 200, headers: new Headers(), json: async () => (chamadas.at(-1).metodo === 'GET' ? { agora: Date.now(), lojas: lojasDela } : { id: 'x', repetida: false, texto: '', fora: false, grau: '' }) });
+  const guardarNoDisco = (...ms) => ms.forEach(([id, loja]) => armazem.tabela.set(id, { ...guardada, id, loja: { ...guardada.loja, id: loja } }));
+  /** Liga a fila como uma tela, espera ela sossegar e devolve o que foi ao servidor. */
+  const naTela = async () => {
+    chamadas.length = 0;
+    const sair = cliente.ligarAFila();
+    let antes = -1;
+    for (let i = 0; i < 40 && (antes !== chamadas.length || i < 5); i++) {
+      antes = chamadas.length;
+      await new Promise((ok) => setTimeout(ok, 5));
+    }
+    const vistas = cliente.filaDaCozinha.estado().itens.map((m) => m.id);
+    sair();
+    return [chamadas.map((x) => `${x.metodo} ${x.caminho}${x.metodo === 'POST' ? ` ${x.cabecalhos['X-Unidade-Id'] ?? 'pelo código'}` : ''}`), vistas, [...armazem.tabela.keys()]];
+  };
+  globalThis.lojaFixa = 'l1';
+  assert.deepEqual(await naTela(), [[], [], []], 'nada guardado: nenhuma chamada');
+  guardarNoDisco(['a', 'l1']);
+  assert.deepEqual(await naTela(), [['POST /cozinha/medidas l1'], [], []], 'só da loja dela: vai sem perguntar');
+  guardarNoDisco(['a', 'l1'], ['b', 'l2']);
+  assert.deepEqual(await naTela(), [['GET /cozinha/medidas/lojas', 'POST /cozinha/medidas l1'], [], ['b']], 'a da outra loja fica no disco, sem aparecer');
+  // Entrou o presidente, que não tem loja fixa: o servidor diz quais ele vê.
+  globalThis.lojaFixa = null;
+  lojasDela = ['l1', 'l2'];
+  assert.deepEqual(await naTela(), [['GET /cozinha/medidas/lojas', 'POST /cozinha/medidas l2'], [], []]);
+  // O KDS que entra só com o código pergunta pela porta dele, e manda por ela.
+  globalThis.semPessoa = true;
+  globalThis.window.location = { pathname: '/kds', search: '?token=codigo-do-kds', href: 'https://app.exemplo.invalid/kds?token=codigo-do-kds' };
+  armazem.tabela.set('k', { ...guardada, id: 'k', porta: 'aparelho' });
+  assert.deepEqual(await naTela(), [['GET /producao/aparelho/medidas/lojas', 'POST /producao/aparelho/medidas pelo código'], [], []]);
+  delete globalThis.semPessoa;
+
   // Sem nenhum acerto do relógio, a margem é a maior que a porta aceita; o acerto que chegou depois serve.
   const teto = Number(/@Max\(([\d_]+), \{ message: 'margemMs/.exec(ler(dto))[1].replace(/_/g, ''));
   assert.deepEqual(F.horaDaMedida({ em: 0, acerto: null }, null), { medidoEm: '1970-01-01T00:00:00.000Z', margemMs: teto });

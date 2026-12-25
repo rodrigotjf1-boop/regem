@@ -61,6 +61,13 @@ export class CozinhaController {
     return this.leitura.aba(user, unidade, lerPelaPorta(LojaDto, q));
   }
 
+  /** As lojas que a pessoa vê, seja qual for a do seletor: a tela só mostra e manda as medidas guardadas no aparelho que são delas. */
+  @Get('medidas/lojas')
+  lojas(@CurrentUser() user: AuthUser, @Query() q: any) {
+    semCampos(q);
+    return this.leitura.lojas(user, user.unidadeId ?? null);
+  }
+
   /** O bloco de Tarefas. */
   @Get('medidas/turno')
   turno(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Query() q: any) {

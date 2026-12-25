@@ -106,6 +106,11 @@ export class CozinhaLeituraService {
     };
   }
 
+  /** As lojas de quem está na porta (`fixa` = a do cadastro da pessoa ou do KDS; sem ela, só o presidente vê mais de uma). */
+  async lojas(u: QuemPede, fixa: string | null, agora = Date.now()) {
+    return { agora, lojas: (await lojasVisiveis(this.db, u, fixa)).map((l) => l.id) };
+  }
+
   private naLista(u: AuthUser, r: RetratoDaCozinha, esfriando: readonly Esfriamento[]) {
     return esfriando.map((x) => esfriamentoNaTela(x, r, podeMudar(u) || x.porId === u.colaboradorId));
   }

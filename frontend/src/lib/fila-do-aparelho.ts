@@ -7,6 +7,9 @@
 //  • "GUARDADO" SÓ COM O DISCO CONFIRMANDO. O aparelho que não guarda (navegação privada, disco cheio) diz que nada foi anotado.
 //  • SEM RESPOSTA NÃO É RECUSA. Rede caída, prazo, servidor com falha, chamadas demais ou sessão vencida: a medida espera. O que o servidor
 //    recusou fica à vista, com o motivo, até alguém tentar de novo ou tirar: medida nenhuma some calada.
+//  • UMA NÃO SEGURA AS OUTRAS (V84). O servidor que falhou com uma medida só (o 500) não para a volta: as de trás sobem.
+//  • CADA UM VÊ AS SUAS. O armazém é do navegador, e o mesmo tablet pode servir a duas lojas, ou a duas empresas. A tela só mostra, manda e
+//    deixa tirar as medidas das lojas que quem está nela vê; as outras ficam no disco até entrar alguém que veja a loja delas.
 //  • A HORA É A DE QUEM MEDIU, pelo relógio do aparelho acertado pelo do servidor, com a margem dita (V144).
 //  • UMA POR VEZ, na ordem em que foram feitas, e só pela porta de onde saíram: a da tela e a do KDS com a pessoa logada, a do aparelho
 //    com o código dele.
@@ -45,7 +48,7 @@ export interface Armazem {
   tirar(id: string): Promise<void>;
 }
 export interface EstadoDaFila {
-  /** As que esperam, na ordem em que foram feitas. A que está indo agora ainda não aparece aqui. */
+  /** As que esperam, das lojas de quem está na tela, na ordem em que foram feitas. A que está indo agora ainda não aparece aqui. */
   itens: readonly MedidaGuardada[];
   subindo: boolean;
   /** Quantas já subiram daqui: mudou, a tela relê. */
@@ -69,11 +72,14 @@ const MARGEM_SEM_ACERTO = 600_000;
 /** O arredondamento e o toque, além do que o acerto pode errar. */
 const FOLGA = 2_000;
 
-/** Ninguém respondeu à medida: ela espera. O resto é resposta do servidor. */
-export function semResposta(e: unknown): boolean {
+const statusDe = (e: unknown): number => {
   const status = e && typeof e === 'object' ? (e as { status?: unknown }).status : undefined;
-  return typeof status !== 'number' || status === 0 || status === 401 || status === 408 || status === 429 || status >= 500;
-}
+  return typeof status === 'number' ? status : 0;
+};
+/** Sem conexão, no prazo vencido, com a sessão vencida ou com o servidor sem poder atender: vale para todas, e a volta para. */
+const PARA_TODAS: ReadonlySet<number> = new Set([0, 401, 408, 429, 502, 503, 504]);
+/** O servidor não disse sim nem não a esta medida: ela espera. O resto é recusa, com o motivo. */
+export const semResposta = (e: unknown): boolean => PARA_TODAS.has(statusDe(e)) || statusDe(e) >= 500;
 
 /** A hora da medida como o servidor a recebe: o instante acertado e a margem dele. */
 export function horaDaMedida(m: Pick<MedidaGuardada, 'em' | 'acerto'>, deAgora: AcertoDoRelogio | null): { medidoEm: string; margemMs: number } {
@@ -93,6 +99,8 @@ export function criarFila(p: PecasDaFila) {
   let estado: EstadoDaFila = { itens: [], subindo: false, subiram: 0 };
   /** As que estão indo agora pelo botão: a volta da fila não as manda junto. */
   const indo = new Set<string>();
+  /** As lojas que quem está na tela vê. Vazio = ainda não se sabe, e nada do que está no disco aparece. */
+  const lojas = new Set<string>();
   const ouvintes = new Set<() => void>();
   let volta: Promise<void> | null = null;
 
@@ -104,7 +112,7 @@ export function criarFila(p: PecasDaFila) {
   const reler = async (): Promise<readonly MedidaGuardada[]> => {
     const todas = await p.armazem.todas().catch(() => null);
     if (todas === null) return estado.itens;
-    const itens = todas.filter((m) => !indo.has(m.id)).sort((a, b) => a.em - b.em || (a.id < b.id ? -1 : 1));
+    const itens = todas.filter((m) => lojas.has(m.loja.id) && !indo.has(m.id)).sort((a, b) => a.em - b.em || (a.id < b.id ? -1 : 1));
     if (JSON.stringify(itens) !== JSON.stringify(estado.itens)) mudar({ itens });
     return itens;
   };
@@ -113,19 +121,19 @@ export function criarFila(p: PecasDaFila) {
     await p.armazem.tirar(id).catch(() => undefined);
   };
 
-  async function subirTodas(asRecusadasPorLoja: boolean): Promise<void> {
+  async function subirTodas(): Promise<void> {
     for (const m of await reler()) {
-      if (indo.has(m.id) || !p.podeMandar(m.porta)) continue;
-      // A recusada espera a pessoa. A de outra loja (404) tenta de novo quando a tela abre: quem entrou agora pode ser de lá.
-      if (m.recusa && !(asRecusadasPorLoja && m.recusa.status === 404)) continue;
+      // A recusada espera a pessoa. A loja é conferida a cada uma: quem estava na tela pode ter saído no meio da volta.
+      if (m.recusa || !lojas.has(m.loja.id) || indo.has(m.id) || !p.podeMandar(m.porta)) continue;
       if (!estado.subindo) mudar({ subindo: true });
       try {
         await p.enviar(m, corpoDaFila(m, p.acerto()));
         await tirar(m.id);
         mudar({ subiram: estado.subiram + 1, itens: estado.itens.filter((x) => x.id !== m.id) });
       } catch (e) {
-        // Ninguém respondeu: as seguintes também esperam a próxima volta.
-        if (semResposta(e)) return;
+        if (PARA_TODAS.has(statusDe(e))) return;
+        // O servidor falhou com esta: ela espera a próxima volta, e as de trás sobem.
+        if (semResposta(e)) continue;
         await p.armazem.guardar({ ...m, recusa: recusaDe(e) }).catch(() => undefined);
         await reler();
       }
@@ -140,9 +148,26 @@ export function criarFila(p: PecasDaFila) {
     },
     reler,
 
+    /** Soma lojas às que quem está na tela vê. */
+    async conhecer(ids: Iterable<string>): Promise<void> {
+      for (const id of ids) lojas.add(id);
+      await reler();
+    },
+    /** A tela fechou: a próxima pode ser de outra pessoa. */
+    esquecer(): void {
+      lojas.clear();
+      if (estado.itens.length) mudar({ itens: [] });
+    },
+    /** Há medida guardada de loja que a tela não conhece? Só a resposta: nada dela sai daqui. */
+    async temDeOutraLoja(): Promise<boolean> {
+      const todas = await p.armazem.todas().catch(() => []);
+      return todas.some((m) => !lojas.has(m.loja.id));
+    },
+
     /** Anota agora; sem resposta do servidor, fica guardada. A recusa do servidor volta a quem chamou, e nada fica guardado. */
     async anotar(m: Omit<MedidaGuardada, 'em' | 'acerto' | 'recusa'>): Promise<Resultado> {
       const nova: MedidaGuardada = { ...m, em: p.agora(), acerto: p.acerto(), recusa: null };
+      lojas.add(nova.loja.id); // Quem mede está na loja dela.
       indo.add(nova.id);
       let guardou = false;
       try {
@@ -166,8 +191,8 @@ export function criarFila(p: PecasDaFila) {
     },
 
     /** Manda as que esperam, uma por vez. Uma volta por vez: quem pede no meio espera a que está andando. */
-    subir(asRecusadasPorLoja = false): Promise<void> {
-      volta ??= subirTodas(asRecusadasPorLoja).finally(() => {
+    subir(): Promise<void> {
+      volta ??= subirTodas().finally(() => {
         volta = null;
         if (estado.subindo) mudar({ subindo: false });
       });
@@ -182,8 +207,9 @@ export function criarFila(p: PecasDaFila) {
       await fila.subir();
     },
 
-    /** A pessoa tirou a medida que o servidor recusou. */
+    /** A pessoa tirou a medida que o servidor recusou. Só sai a que ela está vendo. */
     async tirarDaqui(id: string): Promise<void> {
+      if (!(await reler()).some((x) => x.id === id)) return;
       await tirar(id);
       await reler();
     },

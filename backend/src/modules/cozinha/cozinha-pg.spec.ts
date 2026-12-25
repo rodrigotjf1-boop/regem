@@ -207,6 +207,20 @@ descrever('as medidas da cozinha (Postgres)', () => {
       expect(await paulo.turno()).toMatchObject({ loja: { nome: 'Loja Norte' } });
     });
 
+    it('as lojas de quem está na tela (a medida guardada no aparelho só aparece e só sobe para elas), seja qual for a do seletor', async () => {
+      const e = await c.empresa([{ nome: 'Loja Norte' }, { nome: 'Loja Centro' }]);
+      const [norte, centro] = e.lojas;
+      await c.empresa([{ nome: 'Outra loja' }]);
+      expect(await (await e.pessoa('Marina Lopes', 'gerente', centro)).lojas()).toEqual([centro]);
+      expect(await (await e.pessoa('Rafael Souza', 'execucao', centro, norte)).lojas()).toEqual([centro]);
+      for (const olhando of [null, norte]) expect((await (await e.pessoa('Dora Lima', 'presidente', null, olhando)).lojas()).sort()).toEqual([...e.lojas].sort());
+      // Sem loja no cadastro, e com mais de uma na empresa: nenhuma. Na empresa de uma loja só, ela.
+      expect(await (await e.pessoa('Bruna Dias', 'execucao', null)).lojas()).toEqual([]);
+      const uma = await c.empresa([{ nome: 'Loja única' }]);
+      expect(await (await uma.pessoa('Caio Dias', 'execucao', null)).lojas()).toEqual(uma.lojas);
+      expect(await recusa((await uma.pessoa('Ana Costa', 'gerente', null)).lojas({ lojaId: centro }))).toMatchObject({ status: 400, code: 'CORPO_INVALIDO' });
+    });
+
     it('corrigir é uma medida nova com o motivo: a de antes continua à vista, com a foto, e só quem mediu ou o gerente corrige', async () => {
       const { t, loja, marina, rafael, pessoa, geladeira } = await comARotina();
       const bruna = await pessoa('Bruna Dias', 'execucao', loja);

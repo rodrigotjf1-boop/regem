@@ -498,6 +498,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   // Checklist & registros › Cozinha e Configurações › Cozinha e alimentos (Segurança dos alimentos, fase S1, mig 622), num bloco só. Tudo
   // `tela`: a medida pela conversa chega na fase S5, por uma consulta e uma tarefa próprias, com a mesma pergunta "é isso?" da foto.
   { rota: 'GET /api/v1/cozinha/medidas', marca: 'tela', frase: 'medidas da cozinha: a temperatura de cada equipamento hoje, o que está fora da faixa, o que ninguém mediu e o que está esfriando' },
+  { rota: 'GET /api/v1/cozinha/medidas/lojas', marca: 'interna', frase: 'medidas da cozinha: as lojas que a pessoa vê, para a fila do aparelho' },
   { rota: 'GET /api/v1/cozinha/medidas/turno', marca: 'tela', frase: 'medidas da cozinha: o que pede uma medida agora (o bloco de Tarefas)' },
   { rota: 'GET /api/v1/cozinha/medidas/planilha', marca: 'tela', frase: 'medidas da cozinha: a planilha do mês, com os brancos e o que saiu da faixa' },
   { rota: 'GET /api/v1/cozinha/medidas/planilha.pdf', marca: 'tela', frase: 'medidas da cozinha: baixar a planilha do mês em PDF' },
@@ -597,6 +598,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/kds/alertas', marca: 'interna', frase: 'kds alerta: listar' },
   { rota: 'GET /api/v1/kds/avisos/historico', marca: 'interna', frase: 'kds avisos: historico' },
   { rota: 'GET /api/v1/kds/avisos/pendentes', marca: 'interna', frase: 'kds avisos: pendentes' },
+  { rota: 'GET /api/v1/kds/medidas/lojas', marca: 'interna', frase: 'kds: as lojas que a pessoa vê, para a fila das medidas deste aparelho' },
   { rota: 'GET /api/v1/kds/medidas/{alvo}/{id}', marca: 'interna', frase: 'kds: abrir o pedido de uma medida da cozinha' },
   { rota: 'GET /api/v1/kiosk/latest', marca: 'interna', frase: 'totem nuvem: repassar' },
   { rota: 'GET /api/v1/licenca/status', marca: 'interna', frase: 'licenca: status' },
@@ -684,6 +686,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/ponto/pessoas', marca: 'le', frase: 'ponto: pessoas', pessoal: true },
   { rota: 'GET /api/v1/producao/aparelho/avisos/pendentes', marca: 'interna', frase: 'producao aparelho: avisos pendentes' },
   { rota: 'GET /api/v1/producao/aparelho/fila', marca: 'interna', frase: 'producao aparelho: fila' },
+  { rota: 'GET /api/v1/producao/aparelho/medidas/lojas', marca: 'interna', frase: 'producao aparelho: a loja do KDS, para a fila das medidas deste aparelho' },
   { rota: 'GET /api/v1/producao/aparelho/medidas/{alvo}/{id}', marca: 'interna', frase: 'producao aparelho: abrir o pedido de uma medida da cozinha' },
   { rota: 'GET /api/v1/producao/cores', marca: 'le', frase: 'As cores do tempo no KDS (quando o cartão fica amarelo e vermelho)', consulta: ['unidadeId'] },
   { rota: 'GET /api/v1/producao/fila', marca: 'le', frase: 'A fila da cozinha (KDS) agora: os cartões por setor e o tempo de cada um', consulta: ['setorId', 'unidadeId', 'canal', 'equipamentoId'] },

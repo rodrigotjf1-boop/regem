@@ -27,6 +27,14 @@ export class CozinhaKdsController {
     private readonly medidas: CozinhaMedidasService,
   ) {}
 
+  /** As lojas que a pessoa vê: a tela só manda as medidas guardadas neste aparelho que são delas. */
+  @Get('lojas')
+  @RequireModulo('kds')
+  lojas(@CurrentUser() user: AuthUser, @Query() q: any) {
+    semCampos(q);
+    return this.leitura.lojas(user, user.unidadeId ?? null);
+  }
+
   @Get(':alvo/:id')
   @RequireModulo('kds')
   painel(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('alvo') alvo: string, @Param('id') id: string, @Query() q: any) {
@@ -59,6 +67,12 @@ export class CozinhaAparelhoController {
     private readonly leitura: CozinhaLeituraService,
     private readonly medidas: CozinhaMedidasService,
   ) {}
+
+  @Get('lojas')
+  lojas(@AparelhoKds() kds: KdsAparelhoCtx, @Query() q: any) {
+    semCampos(q);
+    return this.leitura.lojas(oAparelho(kds), kds.unidadeId);
+  }
 
   @Get(':alvo/:id')
   painel(@AparelhoKds() kds: KdsAparelhoCtx, @Param('alvo') alvo: string, @Param('id') id: string, @Query() q: any) {
