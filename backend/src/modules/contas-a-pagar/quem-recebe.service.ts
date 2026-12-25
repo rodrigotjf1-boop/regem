@@ -157,6 +157,8 @@ export class QuemRecebeService implements PortaDasContas {
    * valor, na mesma loja e perto do mesmo dia — é o boleto que chega depois da mercadoria.
    */
   private async acharFornecedor(ex: Executor, tenantId: string, c: Cobranca, menos: { tituloId?: string | null }): Promise<{ id: string; nome: string; achadoPor: FornecedorConhecido['achadoPor'] } | null> {
+    // O imposto não é de fornecedor nenhum: o do mesmo valor, ou do mesmo nome, seria engano.
+    if (c.categoria === 'imposto') return null;
     const lidos = linhas(
       await ex.execute(sql`
         select f.id::text as id, f.nome, ${sqlCnpjLimpo(sql`f.cnpj`)} as cadastro, coalesce(r.cnpj, '') as vale

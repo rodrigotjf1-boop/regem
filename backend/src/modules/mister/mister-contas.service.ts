@@ -427,7 +427,8 @@ export class MisterContasService implements OnModuleInit, ContasDoMister {
       const escolhida = e.presa ?? loja;
       if (!escolhida && e.lojas.length > 1) return { erro: T.qualLoja(e.lojas.map((l) => l.nome)) };
       const daConta = await lojaDaEscrita(this.db, user, escolhida, null);
-      const [dita, daDescricao] = [categoriaDe(x.categoria), categoriaDe(x.descricao)];
+      // "Imposto da empresa" é a categoria que só a guia da agenda grava: ditada com esse nome, a conta entra como taxa.
+      const [dita, daDescricao] = [x.categoria, x.descricao].map((t) => categoriaDe(t)).map((c) => (c === 'imposto' ? 'taxa' : c));
       // O papel de aluguel ou de seguro é do presidente, qualquer que seja a categoria que a pessoa disse.
       if (e.nivel !== 'presidente' && (soDoPresidente(dita) || soDoPresidente(daDescricao))) return { erro: T.soOPresidenteLanca };
       const categoria = dita !== 'outra' ? dita : daDescricao !== 'outra' ? daDescricao : x.fornecedorId ? 'fornecedor' : 'outra';
