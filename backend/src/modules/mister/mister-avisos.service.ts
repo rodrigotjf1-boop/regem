@@ -145,6 +145,10 @@ import { datasQueValem, juntarOAditivo, semOsAditivos } from '../vencimentos/lei
 import { ContasParaAvisarService } from '../contas-a-pagar/contas-para-avisar.service';
 import { TIPOS_DAS_CONTAS, botoesDoAvisoDasContas, contaPelaConexao, contaPodeIrA, ehAvisoDasContas, ehDeUmaConta, paraEstaPessoa, pixDaConta } from './mister-avisos-contas';
 import { situacoesDasContas } from './mister-avisos-contas.leitura';
+import { AVISOS_DO_LEITOR, botoesDoAvisoDoLeitor, ehAvisoDoLeitor, guardouAConta, leitorPelaConexao, leitorPodeIrA } from './mister-avisos-leitor';
+import { situacoesDoLeitor } from './mister-avisos-leitor.leitura';
+import { TEXTOS_DO_PAPEL } from './mister-leitor';
+import { MisterLeitorCaixaService } from './mister-leitor-caixa.service';
 import {
   type AvisoDaNotaVisto,
   TIPOS_DE_NOTA_DE_COMPRA,
@@ -253,6 +257,8 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DE_VENCIMENTO,
   // Contas a pagar (C3): a conta paga, liberada, descartada ou que chegou sai calada — quem resolveu já teve a resposta.
   ...TIPOS_DAS_CONTAS,
+  // Leitor de documentos (LD3 e LD4): o papel que saiu da caixa já teve a resposta, e a conta do mês deixa de ser novidade.
+  ...AVISOS_DO_LEITOR,
   // Notas de compra (N3): a nota respondida, a que mudou e a que chegou ao último dia seguro também saem caladas.
   ...TIPOS_DE_NOTA_DE_COMPRA,
 ];
@@ -356,6 +362,8 @@ export class MisterAvisosService implements OnModuleInit {
     @Optional() private readonly doFiscal?: MisterFiscalAvisosService,
     // Contas a pagar (C3): o que elas têm a avisar, só com `CONTAS_CONFERIDAS` ligada (só na nuvem).
     @Optional() private readonly contas?: ContasParaAvisarService,
+    // Leitor de documentos (LD3): o cartão do papel que espera na caixa do presidente, montado na hora do envio.
+    @Optional() private readonly caixa?: MisterLeitorCaixaService,
   ) {}
 
   private diasEspeciais(): DiasEspeciaisService | null {
@@ -551,11 +559,16 @@ export class MisterAvisosService implements OnModuleInit {
     if (!contaPodeIrA(a, v!.nivel)) return false;
     // Notas de compra (N3): o que é só do presidente não se mostra a quem deixou de ser.
     if (!notaPodeIrA(a, String(v!.nivel ?? ''))) return false;
+    // Leitor de documentos (LD3): o papel mandado, também.
+    if (!leitorPodeIrA(a, v!)) return false;
     const fim =a.resolvidoEm ? new Date(a.resolvidoEm).getTime() : Date.now();
     const texto =
-      a.situacao === 'aberto'
-        ? paraEstaPessoa(textoDoAviso(a), a, { nivel: v!.nivel, veValores: ehAvisoDasContas(a.tipo) && (v!.nivel === 'presidente' || (await this.veValores(a.tenantId, v!.colaboradorId))) })
-        : textoDoDesfecho(a, Math.max(1, Math.round((fim - new Date(a.abertoEm).getTime()) / 60_000)));
+      // O consumo fora do normal não se "resolve": quem toca depois lê a mesma conta.
+      a.situacao === 'aberto' || a.tipo === 'consumo_fora_do_normal'
+        ? paraEstaPessoa(textoDoAviso(a), a, { nivel: v!.nivel, veValores: (ehAvisoDasContas(a.tipo) || ehAvisoDoLeitor(a.tipo)) && (v!.nivel === 'presidente' || (await this.veValores(a.tenantId, v!.colaboradorId))) })
+        : a.tipo === 'papel_mandado'
+          ? TEXTOS_DO_PAPEL.saiuDaCaixa
+          : textoDoDesfecho(a, Math.max(1, Math.round((fim - new Date(a.abertoEm).getTime()) / 60_000)));
     // Com o Mister parado, só o obrigatório, e sem nada que ele mesmo faria; os outros continuam em Mister › Para você.
     const parado = !!(await this.travas?.misterParado(a));
     if (parado && !ehAvisoObrigatorio(a.tipo)) return true;
@@ -566,11 +579,13 @@ export class MisterAvisosService implements OnModuleInit {
     const daPausa = !parado && a.situacao === 'aberto' && a.tipo === 'servidor_sem_sinal' && (await this.podePausarOsCanais(a.tenantId, v!)) ? botoesDoServidorSemSinal() : [];
     const botoes = daPausa.length ? daPausa : a.situacao === 'aberto' && valeComOMisterParado(a.tipo, parado) ? this.botoesDoAviso(a, String(v!.nivel ?? '')) : [];
     try {
+      // O papel que espera na caixa vai com o cartão inteiro; o que saiu dela no meio disso, só com a notícia.
+      const daCaixa = a.situacao === 'aberto' ? await this.papelDaCaixa(a, { tenantId: a.tenantId, colaboradorId: v!.colaboradorId, telefone: quem.telefone }) : undefined;
       await this.numero.enviar(
         quem.telefone,
-        proposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },
+        daCaixa !== undefined ? (daCaixa?.resposta ?? { texto: TEXTOS_DO_PAPEL.saiuDaCaixa }) : proposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },
         // H3 (mig 574): a cópia, para a resposta que citar este aviso.
-        { tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: v!.colaboradorId ?? null, tipo: 'aviso' },
+        { tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: v!.colaboradorId ?? null, tipo: 'aviso', ...(daCaixa ? { texto: daCaixa.memoria } : {}) },
       );
       // O Pix impresso no boleto (4b): sozinho na mensagem seguinte, para copiar inteiro. O da conta conferida (C3), também a quem não tem botão.
       if (a.tipo === 'boleto_vencendo' && (botoes.length || (a.situacao === 'aberto' && pixDaConta(a))) && a.dados?.pix) await this.numero.enviar(quem.telefone, { texto: String(a.dados.pix) });
@@ -635,8 +650,16 @@ export class MisterAvisosService implements OnModuleInit {
       case 'fiscal_datas':
         return botoesDoFiscal(a, nivel);
       default:
-        return ehAvisoDasContas(a.tipo) ? botoesDoAvisoDasContas(a, nivel) : [];
+        return ehAvisoDasContas(a.tipo) ? botoesDoAvisoDasContas(a, nivel) : botoesDoAvisoDoLeitor(a, nivel);
     }
+  }
+
+  /**
+   * O papel que espera na caixa do presidente (LD3): o cartão inteiro, com o que se leu dele e o acesso de agora de quem recebe.
+   * `undefined` = não é este aviso; `null` = o papel já saiu da caixa. `abertura` = o lembrete, no lugar de quem mandou.
+   */
+  async papelDaCaixa(a: { tipo: string; titulo: string; dados?: any }, quem: { tenantId: string; colaboradorId: string; telefone: string }, abertura: string | null = null) {
+    return a.tipo === 'papel_mandado' && this.caixa ? this.caixa.mensagem(quem, a, abertura) : undefined;
   }
 
   @Cron(CronExpression.EVERY_MINUTE)
@@ -972,6 +995,9 @@ export class MisterAvisosService implements OnModuleInit {
     // 18) Vencimentos (V1; protótipo `regem-vencimentos.html`, VD-4): o papel guardado que chegou ao último dia seguro (o
     //     vencimento menos a folga), a partir das 9h da loja, e o que venceu sem a baixa. Banco sem a 602: nada.
     fora.push(...(await this.vencimentosNasSituacoes(so, agora)));
+    // 18b) O leitor de documentos (LD3 e LD4; protótipo `regem-leitor-de-documentos.html`): o papel que o gerente mandou ao presidente e
+    //      o consumo de luz, água ou gás fora do normal. Só com `LEITOR_DE_PAPEIS` ligada.
+    fora.push(...(await situacoesDoLeitor(this.db, so, (tenantId, unidadeId) => this.modulos.ativo(tenantId, unidadeId, MODULO).catch(() => false), agora)));
     // 19) As notas de compra pela SEFAZ (N3; protótipo `regem-notas-de-compra-sefaz.html`): as que bateram, a diferença, o "não
     //     chegou", o fornecedor fora do cadastro e o último dia seguro. Só das lojas com a busca ligada.
     fora.push(...(await this.notasNasSituacoes(soEmpresas, agora)));
@@ -2354,9 +2380,9 @@ export class MisterAvisosService implements OnModuleInit {
       // Vencimentos (V1, VD-2): o papel da loja também (contrato e seguro só o presidente vê).
       // Notas de compra (N3): também — o que é só do presidente, e o nome que o fornecedor escreveu na nota (texto de fora).
       // Fiscal do restaurante (FR4): também, que é só do presidente. Contas a pagar (C3): também — o aluguel, o seguro e a suspeita são
-      // só do presidente, e o nome de quem cobra vem de fora.
+      // só do presidente, e o nome de quem cobra vem de fora. Leitor de documentos (LD3): também — o papel mandado é só do presidente.
       const sensiveis = [
-        ...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO, ...TIPOS_DE_NOTA_DE_COMPRA, ...TIPOS_DO_FISCAL, ...TIPOS_DAS_CONTAS,
+        ...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO, ...TIPOS_DE_NOTA_DE_COMPRA, ...TIPOS_DO_FISCAL, ...TIPOS_DAS_CONTAS, ...AVISOS_DO_LEITOR,
       ];
       const abertos = linhas(
         await this.db.execute(sql`
@@ -2457,15 +2483,18 @@ export class MisterAvisosService implements OnModuleInit {
       vencimentoPodeIrA(a, l.nivel) &&
       notaPodeIrA(a, l.nivel) &&
       fiscalPodeIrA(a, l.nivel) &&
-      contaPodeIrA(a, l.nivel);
+      contaPodeIrA(a, l.nivel) &&
+      leitorPodeIrA(a, l);
     const alvo = new Map<string, { destino: Destino; l: any; motivo?: string }>();
     const pausados = new Map<string, any>();
     for (const papel of papeis) {
       let quem = ligados.filter((l) => l.nivel === papel && (papel === 'presidente' || daLoja(l)) && podeVer(l));
       let motivo: string | undefined;
-      if (papel === 'gerente' && !quem.length) {
+      // Quem guardou a conta já viu o consumo ao conferir (LD4): não é falta de quem receba.
+      const jaViu = !quem.length && ligados.some((l) => l.nivel === papel && (papel === 'presidente' || daLoja(l)) && guardouAConta(a, l.colaboradorId));
+      if (papel === 'gerente' && !quem.length && !jaViu) {
         const barrado = ehAvisoDoMarketing(a.tipo) && !gerenteVeOMarketing && ligados.some((l) => l.nivel === 'gerente' && daLoja(l));
-        quem = ligados.filter((l) => l.nivel === 'presidente');
+        quem = ligados.filter((l) => l.nivel === 'presidente' && leitorPodeIrA(a, l));
         motivo = barrado ? 'gerente_sem_o_marketing_foi_ao_presidente' : 'sem_gerente_ligado_foi_ao_presidente';
       }
       // Quem receberia e pausou: os do papel e, quando o do gerente iria ao presidente por falta de gerente, os presidentes.
@@ -2473,7 +2502,7 @@ export class MisterAvisosService implements OnModuleInit {
         (l) => l.pausado && podeVer(l) && ((l.nivel === papel && (papel === 'presidente' || daLoja(l))) || (papel === 'gerente' && !quem.length && l.nivel === 'presidente')),
       );
       for (const l of pausou) if (!pausados.has(l.colaboradorId)) pausados.set(l.colaboradorId, l);
-      if (!quem.length) alvo.set(`sem:${papel}`, { destino: papel, l: null, motivo: pausou.length ? 'pausou_os_avisos' : 'ninguem_ligado' });
+      if (!quem.length) alvo.set(`sem:${papel}`, { destino: papel, l: null, motivo: pausou.length ? 'pausou_os_avisos' : jaViu ? 'guardou_a_conta' : 'ninguem_ligado' });
       for (const l of quem) if (!alvo.has(l.telefone)) alvo.set(l.telefone, { destino: papel, l, motivo });
     }
     const daVez = (l: any) => ({ tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: String(l.colaboradorId), origem: 'aviso' as const, assunto: a.tipo, ref: a.id, fase, obrigatorio });
@@ -2534,6 +2563,12 @@ export class MisterAvisosService implements OnModuleInit {
         continue;
       }
       try {
+        // Leitor de documentos (LD3): o cartão do papel que espera, com o acesso de agora desta pessoa. Já saiu da caixa: não há o que mandar.
+        const daCaixa = await this.papelDaCaixa(a, { tenantId: a.tenantId, colaboradorId: colaboradorId ?? '', telefone: String(l.telefone) }, fase === 'lembrou' ? `🔔 Lembrete: ${a.titulo}.` : null);
+        if (daCaixa === null) {
+          fora.push({ destino, fase, em, ok: false, final, colaboradorId, motivo: 'saiu_da_caixa' });
+          continue;
+        }
         // M4c: o texto escrito pelo Mister (ou o fixo, com o motivo) — o mesmo para todos que recebem nesta fase.
         const t: TextoDoWhatsapp = escrever && !parado ? await escrever() : { texto: fixo };
         // O aviso de corte leva o valor só a quem vê valores (C3).
@@ -2547,12 +2582,12 @@ export class MisterAvisosService implements OnModuleInit {
         // Notas de compra (N3), fiscal do restaurante (FR4) e contas a pagar (C3): pela conexão por QR, sem os botões e com o lugar de responder.
         const { texto, botoes } = ehDeUmaConta(a)
           ? contaPelaConexao(paraEsta, doAviso, semJanela)
-          : fiscalPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela);
+          : leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela);
         await this.numero.enviar(
           l.telefone,
-          comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },
+          daCaixa ? daCaixa.resposta : comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },
           // H3 (mig 574): a cópia, para a resposta que citar este aviso.
-          { tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: colaboradorId ?? null, tipo: 'aviso' },
+          { tenantId: a.tenantId, unidadeId: a.unidadeId ?? null, colaboradorId: colaboradorId ?? null, tipo: 'aviso', ...(daCaixa ? { texto: daCaixa.memoria } : {}) },
         );
         // O Pix impresso no boleto (4b): sozinho na mensagem seguinte, para copiar inteiro (a falha dele não desfaz o aviso). O da conta
         // conferida (C3), também a quem não tem botão.

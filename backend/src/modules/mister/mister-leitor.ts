@@ -4,6 +4,7 @@ import type { ContaDoMes } from '../vencimentos/leitor/conta-do-mes';
 import { numeroDoPapel, type CampoLido, type Pergunta, type TipoDaParte } from '../vencimentos/leitor/ficha';
 import type { FichaNaTela } from '../vencimentos/leitor/ficha-recebida';
 import { FRASES_DO_LEITOR, LIMITE_DE_PAGINAS, consumoDoTipo, familiaDoTipo, type Familia } from '../vencimentos/leitor/leitor.regras';
+import type { LeituraDaTela } from '../vencimentos/leitor/leitor.service';
 import type { ParaConferir } from '../vencimentos/leitor/para-conferir';
 import { soLetrasENumeros } from '../vencimentos/leitor/pdf-minimo';
 import type { ParaQuem, TextoParaMandar } from '../vencimentos/leitor/texto-para-mandar';
@@ -148,6 +149,26 @@ export function lerPapelNaConversa(parametros: unknown): PapelNaConversa | null 
   };
 }
 
+/**
+ * O papel com o que a leitura trouxe, pronto para o cartão: os campos, o preço de ler ou o aviso do que pede Pix para uma pessoa.
+ * `null` = a leitura deu outra coisa (já guardado, não é papel da loja, não saiu).
+ */
+export function comALeitura(p: PapelNaConversa, lida: LeituraDaTela & { versaoLida?: string }): PapelNaConversa | null {
+  switch (lida.situacao) {
+    case 'lido': {
+      const ficha = 'leitura' in lida ? lida.leitura.ficha : null;
+      const fonte: FonteDoPapel = p.fonte.de === 'guardado' ? { ...p.fonte, versaoLida: lida.versaoLida ?? p.fonte.versaoLida } : p.fonte;
+      return { ...p, fase: 'lido', fonte, tipo: lida.tipo, numero: lida.numero, orgao: lida.orgao, venceEm: ficha ? null : lida.venceEm, ficha };
+    }
+    case 'preco':
+      return { ...p, fase: 'preco', paginas: lida.paginas, aLer: lida.aLer, preco: lida.preco };
+    case 'suspeito':
+      return { ...p, fase: 'suspeito', tipo: lida.tipo, numero: lida.numero, orgao: lida.orgao, aviso: { titulo: lida.titulo, linhas: lida.linhas } };
+    default:
+      return null;
+  }
+}
+
 /** O que sai da ficha para o cartão: a conta é do servidor (`LeitorService`), a mesma da tela. */
 export interface VisaoDoPapel {
   datas: readonly DataDoPapel[];
@@ -263,12 +284,12 @@ export function botoesDaLoja(id: string, lojas: readonly { id: string; nome: str
 }
 
 /** Os do aviso do papel que espera na caixa. `versao` = a da leitura que a mensagem mostrou: mudou, o toque não guarda. */
-export function botoesDaCaixa(mandadoId: string, p: PapelNaConversa | null, v: Pick<VisaoDoPapel, 'mandar'> | null, versao: string): Botao[] {
+export function botoesDaCaixa(mandadoId: string, p: Pick<PapelNaConversa, 'fase' | 'aLer'> | null, para: ParaQuem | null, versao: string): Botao[] {
   const descartar = botao('cdescartar', mandadoId, 'Descartar');
   if (p?.fase === 'preco' && (p.aLer ?? 0) <= LIMITE_DE_PAGINAS) return [botao('cler', mandadoId, 'Ler'), descartar];
   if (p?.fase === 'suspeito') return [botao('cguardar', mandadoId, 'Guardar suspeito', versao), descartar];
   if (p?.fase !== 'lido') return [descartar];
-  return [botao('cguardar', mandadoId, 'Guardar', versao), ...(v?.mandar ? [botao('ctexto', mandadoId, TITULO_DO_TEXTO[v.mandar.para])] : []), descartar];
+  return [botao('cguardar', mandadoId, 'Guardar', versao), ...(para ? [botao('ctexto', mandadoId, TITULO_DO_TEXTO[para])] : []), descartar];
 }
 export const botaoDeDescartarMesmo = (mandadoId: string): Botao[] => [botao('cdescartarsim', mandadoId, 'Sim, descartar')];
 
@@ -392,13 +413,14 @@ function fimDoCartao(p: PapelNaConversa, v: VisaoDoPapel): string {
 /** Quanto do papel cabe: primeiro tudo, depois menos campos e menos linhas. A pergunta do fim nunca é cortada. */
 const TAMANHOS: ReadonlyArray<readonly [campos: number, conferir: number]> = [[5, 3], [5, 2], [4, 2], [3, 2], [3, 1], [2, 1], [2, 0], [1, 0], [0, 0]];
 
-/** O cartão do papel lido: o que ele diz, com a página; o prazo; o que conferir; e a pergunta. `fim` troca a pergunta (na caixa). */
-export function cartaoDoPapel(p: PapelNaConversa, v: VisaoDoPapel, hoje: string, fim: string = fimDoCartao(p, v)): string {
+/** O cartão do papel lido: o que ele diz, com a página; o prazo; o que conferir; e a pergunta. Na caixa, a abertura e o fim são outros. */
+export function cartaoDoPapel(p: PapelNaConversa, v: VisaoDoPapel, hoje: string, o: { abertura?: string; fim?: string } = {}): string {
+  const fim = o.fim ?? fimDoCartao(p, v);
   const datas = linhasDasDatas(p, v.datas, hoje);
   const semData = !p.ficha && !datas.length ? ['Não li data de vencimento neste papel. Me diga qual é, ou ele fica guardado sem aviso.'] : [];
   const monta = (campos: number, conferir: number): string =>
     [
-      aberturaDoPapel(p),
+      o.abertura ?? aberturaDoPapel(p),
       linhasDosCampos(p, campos).join('\n'),
       [...datas, ...semData].join('\n'),
       linhasDasPerguntas(p, v.datas).join('\n'),
@@ -437,6 +459,28 @@ export function textoDoPreco(p: PapelNaConversa): string {
 export const textoDoSuspeito = (titulo: string, linhas: readonly string[], abertura: string | null = null): string =>
   [abertura, `${titulo}.`, linhas.join(' '), 'Se quiser, guardo como suspeito: sem data, sem aviso e sem conta.'].filter(Boolean).join('\n\n');
 
+/** O papel que espera na caixa do presidente, antes de juntar o que se leu dele (`comALeitura`). */
+export const papelDaCaixa = (m: { id: string; hash: string; tipo: string | null; mandadoPor: string | null }, loja: { id: string; nome: string }): PapelNaConversa => ({
+  ...papelVazio({ de: 'caixa', mandadoId: m.id, hash: m.hash }),
+  tipo: m.tipo,
+  lojaId: loja.id,
+  loja: loja.nome,
+  mandadoPor: m.mandadoPor,
+});
+
+/**
+ * A mensagem do papel que espera: o cartão, o preço de ler, o aviso do suspeito ou por que não deu para ler. Quem recebe não viu o papel:
+ * vai junto onde vê-lo. `abertura` = o lembrete, no lugar de quem mandou.
+ */
+export function mensagemDaCaixa(p: PapelNaConversa, v: VisaoDoPapel, hoje: string, o: { abertura: string | null; verEm: string; motivo: string | null }): string {
+  const abertura = o.abertura ?? aberturaDoPapel(p);
+  const ver = `Veja o papel: ${o.verEm}`;
+  if (o.motivo) return [abertura, o.motivo, ver].join('\n\n');
+  if (p.fase === 'preco') return [o.abertura, textoDoPreco(p), ver].filter(Boolean).join('\n\n');
+  if (p.fase === 'suspeito') return `${textoDoSuspeito(p.aviso?.titulo ?? 'Não pague por este papel ainda', p.aviso?.linhas ?? [], abertura)}\n\n${ver}`;
+  return cartaoDoPapel(p, v, hoje, { abertura, fim: `${ver}\n\nGuardo assim?` });
+}
+
 export const perguntaDaLoja = (lojas: readonly { nome: string }[], comBotoes: boolean): string =>
   comBotoes ? 'De que loja é este papel?' : `De que loja é este papel? Me diga o nome: ${juntar(lojas.map((l) => l.nome))}.`;
 
@@ -460,6 +504,9 @@ export function resumoDoPapelLido(p: PapelNaConversa, datas: readonly DataDoPape
 // ───────────────────────────── as frases ─────────────────────────────
 
 const PARA_QUEM: Readonly<Record<ParaQuem, string>> = { advogado: 'o advogado', corretor: 'o corretor', empresa: 'a empresa', contabilidade: 'a contabilidade' };
+/** Por que não deu para ler, sem o "Preencha os campos", que é da tela. */
+export const soOMotivo = (motivo: string): string => motivo.replace(/\s*Preencha os campos:[^.]*\.?\s*$/, '').trim();
+
 export const TEXTOS_DO_PAPEL = {
   lendo: 'Lendo o papel. Leva até um minuto e meio.',
   jaLendo: 'Já estou lendo este papel. O resultado chega aqui.',
@@ -467,7 +514,8 @@ export const TEXTOS_DO_PAPEL = {
   /** Nenhum presidente recebe o aviso pelo Mister: quem mandou precisa contar. */
   mandadoSemAviso: 'Recebi e pus na caixa do presidente, em Vencimentos. Esse papel tem prazo, e quem cuida é ele: conte a ele que chegou.\n\nGuarde o original na loja.',
   jaMandado: FRASES_DO_LEITOR.jaMandado,
-  naoLido: (motivo: string): string => `${motivo.replace(/\s*Preencha os campos:[^.]*\.?\s*$/, '').trim()}\n\nNada foi guardado. Mande outra foto, ou guarde pela tela de Vencimentos.`,
+  naoLido: (motivo: string): string => `${soOMotivo(motivo)}\n\nNada foi guardado. Mande outra foto, ou guarde pela tela de Vencimentos.`,
+  naoEPapel: 'Isto não parece um papel da loja.',
   jaGuardado: (frase: string): string => `${frase} Nada mudou.`,
   jaTemMaisNovo: (outro: OutroPapel): string =>
     `Já tenho "${corta(outro.nome, 80)}"${outro.venceEm ? `, que vence em ${dataNaTela(outro.venceEm)}` : ''}. Este é o mesmo papel, ou um mais antigo. Nada foi guardado. Se chegou um novo, me mande a foto dele.`,

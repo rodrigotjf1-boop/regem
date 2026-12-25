@@ -264,9 +264,11 @@ describe('para conferir, por regra fixa', () => {
 
   it('conta de luz: só quando o consumo por dia passou do ajuste', () => {
     const agora = consumoDaConta('conta_luz', fichaDe(LUZ))!;
-    const antes = { ...agora, mes: '2025-12-01', dias: 31, consumo: 4480 };
+    const antes = { ...agora, mes: '2025-12-01', dias: 31, consumo: 4480, media: null };
     const luz = (mais: Partial<NonNullable<OQueALojaTem['consumo']>>) => conferir('conta_luz', fichaDe(LUZ), { consumo: { agora, antes, venda: 4, acimaDe: 15, ...mais } });
     expect(luz({})).toEqual(['Por dia, 19% a mais que em dezembro de 2025 / A venda subiu 4% no mesmo período. Vale olhar a porta da câmara fria e o que fica ligado à noite.']);
+    // Sem o mesmo mês do ano passado, a linha diz com o que comparou.
+    expect(luz({ antes: { ...antes, mes: '2026-08-01', media: 4 } })[0]).toContain('Por dia, 19% a mais que a média de 4 meses anteriores / ');
     expect(luz({ venda: null })[0]).toContain('/ Vale olhar a porta da câmara fria');
     expect(luz({ venda: -3 })[0]).toContain('A venda caiu 3%');
     expect(luz({ acimaDe: 25 })).toEqual([]);

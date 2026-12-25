@@ -8,19 +8,19 @@ import { VencimentosService, erro, idOpcional, linhas, soOsCampos, sqlQuemVe, ty
 import { oQueVale } from './aditivo';
 import { ajustesDoLeitor } from './ajustes-do-leitor';
 import { ehPergunta } from './conferidas';
+import { MESES_DA_BASE, NOME_DO_CONSUMO, acimaDoNormal, baseDoConsumo, fraseDoConsumo } from './consumo';
 import { mudancaPorDia, type ConsumoDoMes } from './contas';
 import { mesEmTexto, quantidadeEmTexto, type CampoLido } from './ficha';
 import { LeitorService } from './leitor.service';
 import { TIPOS_COM_FICHA, TIPOS_DE_CONSUMO, type TipoDeConsumo } from './leitor.regras';
 import { juntarAFicha, semOsAditivos } from './leitor.sql';
 import { COLUNAS_DO_CONSUMO, linhaDoConsumo, mudancaDaVenda, soDoPapelQueVe } from './o-que-a-loja-tem';
-import { vendaFalada } from './para-conferir';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // LEITOR DE DOCUMENTOS (LD1) — AS DUAS CONSULTAS, só leitura:
-//   • o consumo da loja, mês a mês (LD-8): por DIA de leitura, porque os meses têm tamanhos diferentes, contra o mesmo mês do
-//     ano anterior;
+//   • o consumo da loja, mês a mês (LD-8): por DIA de leitura, porque os meses têm tamanhos diferentes, contra o normal da loja
+//     (`consumo.ts`);
 //   • a pergunta ao papel (LD-11): o que está na ficha, com a página. O Mister responde por aqui, e o que não está na ficha ele
 //     não sabe — por isso a resposta diz também o que ficou sem ler e os papéis que ninguém leu ainda (V37).
 // As duas seguem quem abre cada papel (VD-2); o valor em reais do consumo, "Ver valores em R$".
@@ -30,7 +30,6 @@ const MESES_NA_TELA = 13;
 const MAX_MESES = 24;
 /** Um papel tem até uns 20 campos: três por vez cabem inteiros na conversa. */
 const FICHAS_POR_VEZ = 3;
-const NOME_DO_CONSUMO: Record<TipoDeConsumo, string> = { luz: 'Luz', agua: 'Água', gas: 'Gás' };
 
 export interface MesDeConsumo {
   /** "2026-12". */
@@ -60,7 +59,6 @@ export interface SerieDeConsumo {
   acimaDoNormal: boolean;
 }
 
-const minuscula = (t: string): string => t.charAt(0).toLowerCase() + t.slice(1);
 const semAcento = (t: string): string => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/['’]/g, '').toLowerCase();
 /** As palavras que só ligam a pergunta: "qual é o piso do garçom?" procura por "piso" e "garcom". */
 const SO_LIGAM = /^(?:qua(?:l|is|ndo|nt[ao]s?)|que|quem|onde|como|por|pel[ao]s?|para|com|sem|sobre|uma?s?|uns|[dn][ao]s|tem|diz|meus?|minhas?|noss[ao]s?)$/;
@@ -92,13 +90,6 @@ const TEXTO_DO_PAPEL = sql.raw(`
              ${aspas(`${COM_ACENTO}${COM_ACENTO.toUpperCase()}'’`)}, '${SEM_ACENTO}${SEM_ACENTO}')) as texto
     offset 0) t`);
 
-/** A frase do último mês. */
-export function fraseDoConsumo(agora: Pick<ConsumoDoMes, 'mes'>, antes: Pick<ConsumoDoMes, 'mes'> | null, mudou: number | null, venda: number | null): string | null {
-  if (!antes || mudou === null) return null;
-  const quanto = mudou === 0 ? 'o mesmo por dia' : `${Math.abs(mudou)}% a ${mudou > 0 ? 'mais' : 'menos'} por dia`;
-  return `${mesEmTexto(agora.mes)} gastou ${quanto} que ${minuscula(mesEmTexto(antes.mes))}.${venda === null ? '' : ` A venda ${vendaFalada(venda)}.`}`;
-}
-
 @Injectable()
 export class LeitorConsultaService {
   constructor(
@@ -121,7 +112,7 @@ export class LeitorConsultaService {
 
     const primeiroMes = (l: Loja): string => somarMeses(`${l.hoje.slice(0, 7)}-01`, 1 - meses);
     // Um ano a mais do que a tela mostra: é com ele que cada mês se compara.
-    const desde = somarMeses(lojas.map(primeiroMes).sort()[0], -12);
+    const desde = somarMeses(lojas.map(primeiroMes).sort()[0], -MESES_DA_BASE);
     const lidas = linhas(
       await this.db.execute(sql`
         select c.unidade_id::text as "unidadeId", c.papel_id::text as "papelId", ${COLUNAS_DO_CONSUMO}
@@ -140,11 +131,11 @@ export class LeitorConsultaService {
     for (const loja of lojas)
       for (const t of TIPOS_DE_CONSUMO) {
         const todos = lidas.filter((l) => l.unidadeId === loja.id && l.tipo === t).map((l) => ({ ...linhaDoConsumo(l), papelId: (l.papelId ?? null) as string | null }));
-        const doAnoAntes = (c: ConsumoDoMes): ConsumoDoMes | null => todos.find((x) => x.mes === somarMeses(c.mes, -12)) ?? null;
+        const doAnoAntes = (c: ConsumoDoMes): ConsumoDoMes | null => todos.find((x) => x.mes === somarMeses(c.mes, -MESES_DA_BASE)) ?? null;
         const naTela = todos.filter((c) => c.mes >= primeiroMes(loja));
         const ultimo = naTela[naTela.length - 1];
         if (!ultimo) continue;
-        const antes = doAnoAntes(ultimo);
+        const antes = baseDoConsumo(ultimo, todos);
         const mudou = mudancaPorDia(ultimo, antes);
         // A venda dos dois períodos só com uma loja na tela: em "Todas as lojas" seriam duas somas por loja e por conta.
         const venda = antes && mudou !== null && verValores && lojas.length === 1 ? await mudancaDaVenda(this.db, user.tenantId, loja.id, ultimo, antes) : null;
@@ -172,7 +163,7 @@ export class LeitorConsultaService {
             };
           }),
           frase: fraseDoConsumo(ultimo, antes, mudou, venda),
-          acimaDoNormal: mudou !== null && consumoAcima !== null && mudou >= consumoAcima,
+          acimaDoNormal: acimaDoNormal(mudou, consumoAcima),
         });
       }
     return { meses, series };

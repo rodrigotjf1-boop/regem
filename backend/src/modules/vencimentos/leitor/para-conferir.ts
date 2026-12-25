@@ -3,9 +3,10 @@ import { diaDaSemana } from '../../perfil-cliente/calendario-regra';
 import { diasEntre, somarMeses } from '../../vencimento-regras/vencimento-regras';
 import { somarDias } from '../../../common/data';
 import { dataNaTela } from '../vencimentos.regras';
+import { VALE_OLHAR, acimaDoNormal, nomeDaBase, vendaFalada, type BaseDoConsumo } from './consumo';
 import type { ConsumoDoMes, DataDoPapel } from './contas';
 import { mudancaPorDia } from './contas';
-import { ITENS_DO_COMPROVANTE, garantiasDoContrato, mesEmTexto, type CampoLido, type Partes } from './ficha';
+import { ITENS_DO_COMPROVANTE, garantiasDoContrato, type CampoLido, type Partes } from './ficha';
 import { FRASES_DO_LEITOR, familiaDoTipo, reais } from './leitor.regras';
 
 // LEITOR DE DOCUMENTOS (LD1) — PARA CONFERIR. O que a loja (ou o advogado) precisa olhar no papel, por regra FIXA: cada linha
@@ -29,8 +30,8 @@ export interface OQueALojaTem {
   contaDoAluguel?: number | null;
   /** Quanto vale o estoque de hoje. */
   valorDoEstoque?: number | null;
-  /** O consumo desta conta, o do mesmo mês do ano passado, e quanto a venda por dia mudou no mesmo tempo. */
-  consumo?: { agora: ConsumoDoMes; antes: ConsumoDoMes | null; venda: number | null; acimaDe: number | null } | null;
+  /** O consumo desta conta, o normal dela (o ano passado ou a média), e quanto a venda por dia mudou no mesmo tempo. */
+  consumo?: { agora: ConsumoDoMes; antes: BaseDoConsumo | null; venda: number | null; acimaDe: number | null } | null;
   /** O papel traz uma frase que manda fazer alguma coisa. */
   mandaFazer?: boolean;
   /** Só estas páginas foram lidas, das que o arquivo tem. */
@@ -54,13 +55,6 @@ const SEMANA = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 's�
 export const diaFalado = (iso: string, hoje: string): string => `${SEMANA[diaDaSemana(iso)]}, ${iso.slice(0, 4) === hoje.slice(0, 4) ? dataNaTela(iso).slice(0, 5) : dataNaTela(iso)}`;
 
 const QUANTAS = ['', '', 'Duas', 'Três', 'Quatro'];
-const VALE_OLHAR = {
-  luz: 'Vale olhar a porta da câmara fria e o que fica ligado à noite.',
-  agua: 'Vale olhar torneira, descarga e vazamento.',
-  gas: 'Vale olhar a mangueira, o registro e o que fica aceso sem uso.',
-};
-/** "subiu 4%", "caiu 3%", "ficou igual": quanto a venda por dia mudou. */
-export const vendaFalada = (venda: number): string => (venda > 0 ? `subiu ${venda}%` : venda < 0 ? `caiu ${-venda}%` : 'ficou igual');
 const juntar = (l: readonly (string | number)[]): string => (l.length > 1 ? `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}` : String(l[0] ?? ''));
 
 /** "1, 2 e 7", "1 a 9", "1 a 3 e 7": três páginas seguidas ou mais viram uma faixa. */
@@ -219,10 +213,9 @@ export function paraConferir(e: PapelParaConferir): ParaConferir[] {
     case 'conta': {
       const c = loja.consumo;
       const mudou = c ? mudancaPorDia(c.agora, c.antes) : null;
-      if (c?.antes && mudou !== null && c.acimaDe !== null && mudou >= c.acimaDe) {
-        const antes = mesEmTexto(c.antes.mes);
+      if (c?.antes && acimaDoNormal(mudou, c.acimaDe)) {
         const venda = c.venda === null ? '' : `A venda ${vendaFalada(c.venda)} no mesmo período. `;
-        por('consumo', `Por dia, ${mudou}% a mais que em ${antes.charAt(0).toLowerCase()}${antes.slice(1)}`, `${venda}${VALE_OLHAR[c.agora.tipo]}`);
+        por('consumo', `Por dia, ${mudou}% a mais que ${c.antes.media ? '' : 'em '}${nomeDaBase(c.antes)}`, `${venda}${VALE_OLHAR[c.agora.tipo]}`);
       }
       break;
     }

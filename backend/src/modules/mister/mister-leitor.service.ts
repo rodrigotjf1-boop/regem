@@ -30,6 +30,7 @@ import {
   botoesDoSuspeito,
   cartaoDoPapel,
   cartaoNaMemoria,
+  comALeitura,
   ehToqueDaCaixa,
   guardeiOPapel,
   lerBotaoDoPapel,
@@ -273,15 +274,10 @@ export class MisterLeitorService implements OnModuleInit {
   /** A resposta ao que se leu. `null` = não é papel da loja: a foto segue como foto comum (no segundo plano, a pessoa espera uma resposta). */
   async oQueDeu(user: PessoaDoLeitor, e: EscopoDoMister, p: PapelNaConversa, lida: LeituraDaTela & { versaoLida?: string }, o: { emFundo?: boolean } = {}): Promise<RespostaDoPapel | null> {
     switch (lida.situacao) {
-      case 'lido': {
-        const ficha = 'leitura' in lida ? lida.leitura.ficha : null;
-        const fonte: FonteDoPapel = p.fonte.de === 'guardado' ? { ...p.fonte, versaoLida: lida.versaoLida ?? p.fonte.versaoLida } : p.fonte;
-        return this.cartao(user, e, { ...p, fase: 'lido', fonte, tipo: lida.tipo, numero: lida.numero, orgao: lida.orgao, venceEm: ficha ? null : lida.venceEm, ficha });
-      }
+      case 'lido':
       case 'preco':
-        return this.cartao(user, e, { ...p, fase: 'preco', paginas: lida.paginas, aLer: lida.aLer, preco: lida.preco });
       case 'suspeito':
-        return this.cartao(user, e, { ...p, fase: 'suspeito', tipo: lida.tipo, numero: lida.numero, orgao: lida.orgao, aviso: { titulo: lida.titulo, linhas: lida.linhas } });
+        return this.cartao(user, e, comALeitura(p, lida)!);
       case 'ja_guardado':
         return this.jaGuardado(user, e, p, lida);
       case 'mandado':
@@ -291,7 +287,7 @@ export class MisterLeitorService implements OnModuleInit {
       case 'so_presidente':
         return { resposta: { texto: lida.motivo } };
       case 'nao_e_papel':
-        return o.emFundo ? { resposta: { texto: T.naoLido(lida.motivo) } } : null;
+        return o.emFundo ? { resposta: { texto: T.naoLido(lida.motivo ?? T.naoEPapel) } } : null;
       default:
         return { resposta: { texto: T.naoLido(lida.motivo) }, deNovo: true };
     }
@@ -412,7 +408,7 @@ export class MisterLeitorService implements OnModuleInit {
   }
 
   /** Quem não vê valores não os vê aqui, nem com o PIN da conversa vencido. */
-  private semOsValores(e: EscopoDoMister, texto: string): string {
+  semOsValores(e: EscopoDoMister, texto: string): string {
     return e.verValores ? texto : semValoresNoTexto(texto);
   }
 
@@ -444,12 +440,12 @@ export class MisterLeitorService implements OnModuleInit {
     );
   }
 
-  private async falar(telefone: string, texto: string): Promise<void> {
+  async falar(telefone: string, texto: string): Promise<void> {
     await this.numero.enviar(telefone, { texto });
   }
 
   /** A recusa da tela vira a frase dela; o erro de verdade vai ao log, sem o que estava no papel. */
-  private async recusar(telefone: string, err: unknown): Promise<'tratada'> {
+  async recusar(telefone: string, err: unknown): Promise<'tratada'> {
     const frase = motivoDaTela(err);
     if (!frase) this.logger.error(`o papel da conversa não andou — ${semOsDados(err)}`, pilhaSemOsDados(err));
     await this.falar(telefone, frase ?? T.falhou).catch((e) => this.logger.warn(`a resposta do papel não saiu — ${semOsDados(e)}`));
@@ -523,6 +519,16 @@ export class MisterLeitorService implements OnModuleInit {
         return this.decidir(e, quem, prop.id, { ...p, trocarConta: b.acao === 'trocar' });
     }
     return this.falar(quem.telefone, T.venceu);
+  }
+
+  /** "Guardar" no aviso do papel que espera na caixa: sem mais nada para responder, guarda; senão, sai o cartão com a pergunta. */
+  async guardarDaCaixa(e: EscopoDoMister, quem: QuemTocou, papel: PapelNaConversa): Promise<void> {
+    const suspeito = papel.fase === 'suspeito';
+    const p = suspeito ? papel : await this.comOQueJaExiste(pessoaDoLeitor(e), e, papel);
+    const id = await this.gravar(e, p, suspeito ? botoesDoSuspeito(SEM_ID) : [], resumoDoPapelLido(p));
+    if (!id) return this.falar(quem.telefone, T.guardando);
+    if (!suspeito) return this.decidir(e, quem, id, p);
+    await this.propostas.responder(idDoBotao(id, true), quem);
   }
 
   /** A pessoa respondeu o que o cartão perguntou: se ainda falta alguma coisa, sai a pergunta seguinte; senão, guarda. */

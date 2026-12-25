@@ -184,6 +184,8 @@ alter table vencimento_consumo enable row level security;
 
 create unique index if not exists uq_vencimento_consumo_mes on vencimento_consumo (tenant_id, unidade_id, tipo, mes);
 create index if not exists ix_vencimento_consumo_papel on vencimento_consumo (papel_id) where papel_id is not null;
+-- A volta dos avisos: as contas guardadas há pouco, de todas as empresas.
+create index if not exists ix_vencimento_consumo_novos on vencimento_consumo (atualizado_em);
 
 create table if not exists vencimento_leitura_ajuste (
   tenant_id uuid primary key references empresa(id) on delete cascade,

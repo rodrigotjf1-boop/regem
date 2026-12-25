@@ -5,6 +5,7 @@ import { noFuso, noPeriodoDeDias } from '../../../common/fuso-sql';
 import { sqlUnidadeOuRede } from '../../../common/filtro-unidade';
 import { vendasQueContam } from '../../../common/vendas-que-contam';
 import { diasEntre, somarMeses } from '../../vencimento-regras/vencimento-regras';
+import { MESES_DA_BASE, baseDoConsumo, type BaseDoConsumo } from './consumo';
 import type { ConsumoDoMes } from './contas';
 import { familiaDoTipo, type TipoDeConsumo } from './leitor.regras';
 import type { OQueALojaTem } from './para-conferir';
@@ -12,8 +13,8 @@ import type { OQueALojaTem } from './para-conferir';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // LEITOR DE DOCUMENTOS (LD1) — O QUE A LOJA JÁ TEM NO REGEM sobre o assunto do papel, para "Para conferir": a conta de todo mês
-// do aluguel, quanto vale o estoque (o seguro) e o consumo do mesmo mês do ano passado com a venda dos dois períodos (a conta de
-// luz, água e gás). Só leitura, e só o que o papel pede. O dado que não existe, ou que não dá para comparar com segurança, volta
+// do aluguel, quanto vale o estoque (o seguro) e o consumo normal da loja com a venda dos dois períodos (a conta de luz, água e
+// gás). Só leitura, e só o que o papel pede. O dado que não existe, ou que não dá para comparar com segurança, volta
 // `null` — a linha não aparece, em vez de aparecer errada.
 
 const linhas = (r: any): any[] => r?.rows ?? r ?? [];
@@ -72,15 +73,15 @@ export const linhaDoConsumo = (l: any): ConsumoDoMes => ({
 export const soDoPapelQueVe = (quemVe: SQL) =>
   sql`and (c.papel_id is null or exists (select 1 from vencimento_papel p where p.id = c.papel_id and p.tenant_id = c.tenant_id ${quemVe}))`;
 
-/** O consumo do mesmo mês do ano anterior. */
-export async function consumoDoAnoAnterior(db: any, tenantId: string, unidadeId: string, c: Pick<ConsumoDoMes, 'tipo' | 'mes'>, quemVe: SQL): Promise<ConsumoDoMes | null> {
-  const [l] = linhas(
+/** O normal desta conta: o mesmo mês do ano passado ou a média dos meses anteriores (`baseDoConsumo`). */
+export async function normalDaLoja(db: any, tenantId: string, unidadeId: string, c: ConsumoDoMes, quemVe: SQL): Promise<BaseDoConsumo | null> {
+  const guardados = linhas(
     await db.execute(sql`
       select ${COLUNAS_DO_CONSUMO} from vencimento_consumo c
        where c.tenant_id = ${tenantId}::uuid and c.unidade_id = ${unidadeId}::uuid and c.tipo = ${c.tipo}
-         and c.mes = ${somarMeses(c.mes, -12)}::date ${soDoPapelQueVe(quemVe)}`),
+         and c.mes >= ${somarMeses(c.mes, -MESES_DA_BASE)}::date and c.mes < ${c.mes}::date ${soDoPapelQueVe(quemVe)}`),
   );
-  return l ? linhaDoConsumo(l) : null;
+  return baseDoConsumo(c, guardados.map(linhaDoConsumo));
 }
 
 /** Os dias medidos, do primeiro até a véspera da leitura seguinte; sem eles no papel, o mês de referência inteiro. */
@@ -135,7 +136,7 @@ export async function oQueALojaTem(db: any, a: AssuntoDoPapel): Promise<Pick<OQu
       return a.verValores ? { valorDoEstoque: await valorDoEstoque(db, a.tenantId, a.unidadeId) } : {};
     case 'conta': {
       if (!a.consumo) return {};
-      const antes = await consumoDoAnoAnterior(db, a.tenantId, a.unidadeId, a.consumo, a.quemVe);
+      const antes = await normalDaLoja(db, a.tenantId, a.unidadeId, a.consumo, a.quemVe);
       const venda = antes && a.verValores ? await mudancaDaVenda(db, a.tenantId, a.unidadeId, a.consumo, antes) : null;
       return { consumo: { agora: a.consumo, antes, venda, acimaDe: a.acimaDe } };
     }

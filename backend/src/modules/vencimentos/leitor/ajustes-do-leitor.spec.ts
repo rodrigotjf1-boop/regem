@@ -1,5 +1,5 @@
 import { lerMudancaDosAjustes } from './ajustes-do-leitor';
-import { fraseDoConsumo } from './leitor-consulta.service';
+import { fraseDoConsumo } from './consumo';
 
 // Os ajustes da leitura no valor exato de uma das opções (só o que veio muda), e a frase do consumo como a tela a mostra.
 
@@ -39,7 +39,7 @@ describe('os ajustes que a tela mudou', () => {
 });
 
 describe('a frase do consumo', () => {
-  const de = (mudou: number | null, venda: number | null = null) => fraseDoConsumo({ mes: '2026-12-01' }, { mes: '2025-12-01' }, mudou, venda);
+  const de = (mudou: number | null, venda: number | null = null) => fraseDoConsumo({ mes: '2026-12-01' }, { mes: '2025-12-01', media: null }, mudou, venda);
 
   it('por dia, contra o mesmo mês do ano anterior, com a venda ao lado quando há', () => {
     expect(de(19, 4)).toBe('Dezembro de 2026 gastou 19% a mais por dia que dezembro de 2025. A venda subiu 4%.');
@@ -48,7 +48,11 @@ describe('a frase do consumo', () => {
     expect(de(0, 0)).toBe('Dezembro de 2026 gastou o mesmo por dia que dezembro de 2025. A venda ficou igual.');
   });
 
-  it('sem o ano anterior não há o que comparar', () => {
+  it('sem o ano anterior, contra a média dos meses de perto', () => {
+    expect(fraseDoConsumo({ mes: '2026-12-01' }, { mes: '2026-08-01', media: 4 }, 22, null)).toBe('Dezembro de 2026 gastou 22% a mais por dia que a média de 4 meses anteriores.');
+  });
+
+  it('sem nenhum dos dois não há o que comparar', () => {
     expect(de(null)).toBeNull();
     expect(fraseDoConsumo({ mes: '2026-12-01' }, null, 19, 4)).toBeNull();
   });

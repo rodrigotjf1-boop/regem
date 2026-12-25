@@ -52,8 +52,10 @@ export interface PapelMandado extends MandadoLido, ArquivoDaCaixa {}
 /** Quem manda pela conversa: a hora em que a foto chegou, que é a ordem das páginas. */
 export type QuemMandaPelaConversa = AuthUser & { recebidoEm?: Date };
 
+/** A versão da leitura (alias `m`): a mesma na mensagem, no aviso e no toque do botão. */
+export const VERSAO_DO_LIDO = `to_char(m.lido_em at time zone 'UTC', 'YYYYMMDDHH24MISSUS')`;
 const COLUNAS_DO_LIDO = sql.raw(`m.id::text as id, m.unidade_id::text as "unidadeId", m.tipo, m.mandado_por_nome as "mandadoPor", m.arquivo_sha256 as hash, m.leitura,
-  to_char(m.lido_em at time zone 'UTC', 'YYYYMMDDHH24MISSUS') as versao`);
+  ${VERSAO_DO_LIDO} as versao`);
 const mandadoLido = (m: any): MandadoLido => ({
   id: m.id,
   unidadeId: m.unidadeId,
@@ -214,7 +216,7 @@ export class CaixaDoPresidenteService {
   // ───────────────────────────── a leitura do papel que espera ─────────────────────────────
 
   /** O que saiu da leitura deste arquivo: a tela e o Mister usam a mesma, e a empresa não paga duas vezes. */
-  async anotarLeitura(user: Pick<AuthUser, 'tenantId'>, m: Pick<MandadoLido, 'id' | 'hash'>, leitura: { situacao: string; tipo?: string }): Promise<void> {
+  async anotarLeitura(user: Pick<AuthUser, 'tenantId'>, m: Pick<MandadoLido, 'id' | 'hash'>, leitura: { situacao: string; tipo?: string; motivo?: string | null }): Promise<void> {
     await this.db.execute(sql`
       update vencimento_mandado set leitura = ${JSON.stringify(leitura)}::jsonb, lido_em = clock_timestamp(), lendo_em = null, tipo = coalesce(${leitura.tipo ?? null}::text, tipo)
        where id = ${m.id}::uuid and tenant_id = ${user.tenantId}::uuid and situacao = 'esperando' and arquivo_sha256 = ${m.hash}`);
