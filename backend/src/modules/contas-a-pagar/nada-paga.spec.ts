@@ -1,8 +1,7 @@
 import 'reflect-metadata';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
-import { RequestMethod } from '@nestjs/common';
-import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { getMetadataStorage } from 'class-validator';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { PermissoesGuard } from '../../auth/permissoes.guard';
@@ -11,6 +10,7 @@ import { ROLES_KEY } from '../../auth/roles.decorator';
 import { RolesGuard } from '../../auth/roles.guard';
 import { CLOUD_ONLY } from '../../common/cloud-only.decorator';
 import { contasConferidasLigada, exigirContaConferida, RECUSAS_DA_CONTA } from '../../common/contas-conferidas';
+import { alcanca, arquivosDe, curto, FALA_COM_A_REDE, ler, QUEM_MOVE_DINHEIRO, rotasDe, SRC } from '../../common/o-que-carrega.teste-spec';
 import { ACOES, ACOES_DO_MISTER, sigaDaAcao } from '../mister/mister-acoes';
 import { FERRAMENTAS } from '../mister/mister-agente.regras';
 import { apresentacaoDasContas, PROCEDIMENTO_DA_BAIXA, PROCEDIMENTO_DE_LANCAR, PROCEDIMENTO_DE_LIBERAR } from '../mister/mister-contas';
@@ -30,10 +30,6 @@ import { FornecedorRecebeController } from './fornecedor-recebe.controller';
 // lados, sem subir o app: as rotas (lista fechada, cada uma com o que faz), os arquivos (nenhum provedor de pagamento alcançado, nenhuma
 // chamada de rede), o Mister (ferramentas e ações desta área) e os caminhos antigos do Financeiro. Rota, ação ou ferramenta nova reprova
 // aqui até alguém escrever o que ela faz.
-
-const SRC = resolve(__dirname, '..', '..');
-const AQUI = resolve(__dirname);
-const curto = (arq: string) => relative(SRC, arq).replace(/\\/g, '/');
 
 /** O que a rota faz. Não existe a opção "paga": se um dia precisar, a decisão é do dono, e não deste arquivo. */
 type Efeito = 'lê' | 'ajusta um cadastro' | 'lança na lista' | 'tira da lista' | 'anota que a pessoa já pagou' | 'registra um pagamento já feito' | 'desfaz um registro' | 'avisa o presidente';
@@ -71,80 +67,7 @@ const ROTAS: Rota[] = [
 ];
 
 const CONTROLADORES = [ContasAPagarController, FornecedorRecebeController];
-
-/** As rotas de verdade, lidas do que o Nest registra: "MÉTODO /caminho" → quem pode (o papel do método vence o da classe). */
-function rotasDeVerdade(): Map<string, string[]> {
-  const rotas = new Map<string, string[]>();
-  for (const cls of CONTROLADORES) {
-    const base = Reflect.getMetadata(PATH_METADATA, cls) as string;
-    for (const nome of Object.getOwnPropertyNames(cls.prototype)) {
-      const fn = (cls.prototype as any)[nome];
-      const metodo = typeof fn === 'function' ? (Reflect.getMetadata(METHOD_METADATA, fn) as RequestMethod | undefined) : undefined;
-      if (metodo === undefined) continue;
-      const caminho = String(Reflect.getMetadata(PATH_METADATA, fn)).replace(/^\/+|\/+$/g, '');
-      rotas.set(`${RequestMethod[metodo]} /${[base, caminho].filter(Boolean).join('/')}`, Reflect.getMetadata(ROLES_KEY, fn) ?? Reflect.getMetadata(ROLES_KEY, cls));
-    }
-  }
-  return rotas;
-}
-
-// ── os arquivos que o módulo alcança ──────────────────────────────────────────────────────────────────────────────────────────
-
-const lidos = new Map<string, { texto: string; imports: string[] }>();
-/** O arquivo sem os comentários, e os arquivos do projeto que ele carrega (o `import type` não carrega nada). */
-function ler(arq: string): { texto: string; imports: string[] } {
-  const ja = lidos.get(arq);
-  if (ja) return ja;
-  const texto = readFileSync(arq, 'utf8')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1');
-  const alvos: string[] = [];
-  for (const m of texto.matchAll(/(?:^|\n)\s*(?:import|export)\s+(type\s+)?[^;'"]*?from\s+['"](\.[^'"]+)['"]/g)) if (!m[1]) alvos.push(m[2]);
-  for (const m of texto.matchAll(/(?:require|import)\(\s*['"](\.[^'"]+)['"]\s*\)/g)) alvos.push(m[1]);
-  const imports = alvos.flatMap((alvo) => {
-    const p = resolve(dirname(arq), alvo);
-    const achado = [`${p}.ts`, join(p, 'index.ts'), p].find((c) => existsSync(c) && statSync(c).isFile());
-    return achado ? [achado] : [];
-  });
-  const r = { texto, imports };
-  lidos.set(arq, r);
-  return r;
-}
-
-/** Todo arquivo do projeto que sobe junto com este, com o caminho por onde se chega. */
-function alcanca(partida: string): Map<string, string[]> {
-  const vindo = new Map<string, string[]>([[partida, [curto(partida)]]]);
-  const fila = [partida];
-  while (fila.length) {
-    const arq = fila.shift() as string;
-    for (const b of ler(arq).imports) {
-      if (vindo.has(b)) continue;
-      vindo.set(b, [...(vindo.get(arq) as string[]), curto(b)]);
-      fila.push(b);
-    }
-  }
-  return vindo;
-}
-
-const NOSSOS = [AQUI, join(AQUI, 'dto')].flatMap((pasta) =>
-  readdirSync(pasta)
-    .filter((n) => n.endsWith('.ts') && !n.endsWith('.spec.ts') && !n.endsWith('.teste-spec.ts'))
-    .map((n) => join(pasta, n)),
-);
-
-/** Quem, no Regem, move dinheiro de verdade: cobra, devolve ou paga por um provedor. */
-const QUEM_MOVE_DINHEIRO = [
-  'common/mercadopago.ts',
-  'common/pagbank.ts',
-  'common/erede.ts',
-  'common/credencial-rede.ts',
-  'modules/cardapio/adicional-pix.service.ts',
-  'modules/cardapio/devolucao-pix.service.ts',
-  'modules/cardapio/estorno-pix.service.ts',
-  'modules/conta-do-dia/pagamento-da-conta.service.ts',
-  'modules/tef/porta-do-tef.ts',
-];
-const FALA_COM_A_REDE = /\bfetch\s*\(|\bfetchExterno\b|\benviarComSeguranca\b|\benviarAoDestino\b|\bbuscarUrlPublica\b|\baxios\b|\bundici\b|node:https?|\bhttps?\.request\b|child_process/;
+const NOSSOS = arquivosDe(__dirname);
 
 describe('nada aqui paga (portão da AG8)', () => {
   const antes = process.env.CONTAS_CONFERIDAS;
@@ -155,14 +78,14 @@ describe('nada aqui paga (portão da AG8)', () => {
 
   describe('as rotas', () => {
     it('são estas, cada uma com o que faz e quem pode', () => {
-      const deVerdade = [...rotasDeVerdade()].map(([rota, papeis]) => ({ rota, quem: papeis.join(' e ') }));
+      const deVerdade = [...rotasDe(CONTROLADORES)].map(([rota, papeis]) => ({ rota, quem: papeis.join(' e ') }));
       const daLista = ROTAS.map(({ rota, quem }) => ({ rota, quem }));
       const porRota = (a: { rota: string }, b: { rota: string }) => (a.rota < b.rota ? -1 : 1);
       expect(deVerdade.sort(porRota)).toEqual(daLista.sort(porRota));
     });
 
     it('nenhum endereço fala em pagar, transferir ou mandar Pix', () => {
-      const suspeitas = [...rotasDeVerdade().keys()].filter((r) => /paga(r|mento)?(\/|$)|transfer|pix|remessa|ted\b|doc\b/i.test(r.replace('/contas-a-pagar', '')));
+      const suspeitas = [...rotasDe(CONTROLADORES).keys()].filter((r) => /paga(r|mento)?(\/|$)|transfer|pix|remessa|ted\b|doc\b/i.test(r.replace('/contas-a-pagar', '')));
       expect(suspeitas).toEqual([]);
     });
 
@@ -198,7 +121,7 @@ describe('nada aqui paga (portão da AG8)', () => {
     });
 
     it('nada que o módulo carrega move dinheiro', () => {
-      const alcancados = alcanca(join(AQUI, 'contas-a-pagar.module.ts'));
+      const alcancados = alcanca(join(__dirname, 'contas-a-pagar.module.ts'));
       expect(alcancados.size).toBeGreaterThan(50); // a varredura andou de verdade
       expect(QUEM_MOVE_DINHEIRO.filter((a) => alcancados.has(join(SRC, a))).map((a) => alcancados.get(join(SRC, a)))).toEqual([]);
     });
@@ -217,9 +140,7 @@ describe('nada aqui paga (portão da AG8)', () => {
 
     it('as portas que recebem o PIN já conferido são só do Mister, que o confere na proposta: nenhuma rota chega a elas', () => {
       const PORTA_SEM_PIN = /\.(lancarAMao|lancar|liberar|baixa)ComOPinConferido\s*\(/;
-      const todos = (pasta: string): string[] =>
-        readdirSync(pasta, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? todos(join(pasta, d.name)) : d.name.endsWith('.ts') && !d.name.endsWith('spec.ts') ? [join(pasta, d.name)] : []));
-      expect(todos(join(SRC, 'modules')).filter((a) => PORTA_SEM_PIN.test(ler(a).texto)).map(curto).sort()).toEqual(['modules/mister/mister-contas.service.ts']);
+      expect(arquivosDe(join(SRC, 'modules')).filter((a) => PORTA_SEM_PIN.test(ler(a).texto)).map(curto).sort()).toEqual(['modules/mister/mister-contas.service.ts']);
     });
   });
 
@@ -318,7 +239,7 @@ describe('nada aqui paga (portão da AG8)', () => {
   // ERR-625: num `import` em círculo, o tipo chega indefinido ao construtor; com `@Optional()` o serviço não vem, e nada avisa.
   describe('o Mister recebe o serviço das contas', () => {
     it('as contas não carregam o Mister de volta', () => {
-      const doMister = [...alcanca(join(AQUI, 'contas-pelo-mister.service.ts')).keys()].map(curto).filter((a) => a.startsWith('modules/mister/'));
+      const doMister = [...alcanca(join(__dirname, 'contas-pelo-mister.service.ts')).keys()].map(curto).filter((a) => a.startsWith('modules/mister/'));
       expect(doMister).toEqual([]);
     });
 

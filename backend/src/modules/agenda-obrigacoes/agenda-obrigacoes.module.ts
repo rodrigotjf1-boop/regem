@@ -1,0 +1,22 @@
+import { Module } from '@nestjs/common';
+import { FinanceiroModule } from '../financeiro/financeiro.module';
+import { RelatoriosModule } from '../relatorios/relatorios.module';
+import { VencimentoRegrasModule } from '../vencimento-regras/vencimento-regras.module';
+import { AgendaLeituraService } from './agenda-leitura.service';
+import { AgendaObrigacoesController } from './agenda-obrigacoes.controller';
+import { AgendaObrigacoesService } from './agenda-obrigacoes.service';
+import { BaseDaAgenda } from './base-da-agenda.service';
+import { CaixaDaAgendaService } from './caixa-da-agenda.service';
+import { ContadorDaAgendaService } from './contador-da-agenda.service';
+import { GravacaoDaAgenda } from './gravacao-da-agenda.service';
+import { GuiasDaAgendaService } from './guias.service';
+
+// A agenda de impostos e obrigações (fase O1; mig 620). Só NUVEM: registrado em CLOUD_ONLY_IMPORTS do `app.module.ts`, e nenhum módulo que
+// sobe na loja o importa (ERR-321). O PIN de aprovação e a porta da guia vêm de Contas a pagar, que é global; a venda do mês é a dos
+// Relatórios, a data da taxa é a das regras por cidade, e do Financeiro ela só lê as contas que se repetem.
+@Module({
+  imports: [FinanceiroModule, RelatoriosModule, VencimentoRegrasModule],
+  controllers: [AgendaObrigacoesController],
+  providers: [BaseDaAgenda, AgendaLeituraService, GravacaoDaAgenda, AgendaObrigacoesService, GuiasDaAgendaService, ContadorDaAgendaService, CaixaDaAgendaService],
+})
+export class AgendaObrigacoesModule {}

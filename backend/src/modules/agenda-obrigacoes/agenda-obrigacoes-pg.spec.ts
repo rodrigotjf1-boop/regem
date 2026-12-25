@@ -7,6 +7,8 @@ import { CNPJ, HOJE, montarAgenda, pixDeCobranca, type EmpresaDaAgendaDeTeste } 
 // A AGENDA COM O BANCO DE VERDADE (fase O1): o que cada pessoa vê, o que cada gravação muda, e o que acontece quando duas chegam juntas.
 // "Hoje", para a agenda, é 23/12/2026; as contas a pagar usam o dia de verdade, e nenhuma prova depende dele.
 
+jest.setTimeout(60_000);
+
 (URL_PG ? describe : describe.skip)('a agenda de impostos e obrigações (Postgres)', () => {
   const m = montarAgenda('agenda');
   const { q, agenda } = m;
@@ -928,6 +930,25 @@ import { CNPJ, HOJE, montarAgenda, pixDeCobranca, type EmpresaDaAgendaDeTeste } 
         await expect(caixa.caixa(quem)).rejects.toMatchObject(codigo('SO_PRESIDENTE'));
         await expect(caixa.decimoTerceiro(quem, quem === e.greta ? e.praia : e.centro)).rejects.toMatchObject(codigo('SO_PRESIDENTE'));
       }
+    });
+  });
+
+  describe('a migration', () => {
+    it('roda outra vez sem mudar o que já está gravado', async () => {
+      const n = await m.empresaDaAgenda({ umaLojaSo: true });
+      const id = `salario.2026-11.${n.centro}`;
+      await obrigacoes.darBaixa(n.paulo, null, id, { versao: '0', pagoEm: '2026-12-04', pin: PIN });
+      const antes = await leitura.abrir(n.paulo, null, id);
+      await m.aplicar(['620_agenda_obrigacoes.sql']);
+      expect(await leitura.abrir(n.paulo, null, id)).toEqual(antes);
+    });
+
+    it('a linha da loja só entra no lugar dela, e uma vez; a da empresa, sem loja', async () => {
+      const n = await m.empresaDaAgenda();
+      const por = (unidade: string | null, lugar: string) => q(`insert into obrigacao (tenant_id, unidade_id, tipo, competencia, lugar) values ($1, $2, 'salario', '2026-12', $3)`, [n.t, unidade, lugar]);
+      for (const [unidade, lugar] of [[n.centro, n.praia], [n.centro, 'empresa'], [null, n.centro], [null, 'filial']] as const) await expect(por(unidade, lugar)).rejects.toMatchObject({ constraint: 'ck_obrigacao_lugar' });
+      for (const [unidade, lugar] of [[n.centro, n.centro], [null, 'empresa'], [null, CNPJ.slice(0, 8)]] as const) await por(unidade, lugar);
+      await expect(por(n.centro, n.centro)).rejects.toMatchObject({ constraint: 'uq_obrigacao' });
     });
   });
 
