@@ -200,7 +200,7 @@ descrever('as medidas da cozinha (Postgres)', () => {
       expect(await dona.aba({ lojaId: norte })).toMatchObject({ loja: { nome: 'Loja Norte' }, ligada: false });
       expect(await recusa(dona.incluir({ nome: 'Freezer', tipo: 'gelo' }))).toMatchObject({ status: 400, code: 'ESCOLHA_A_LOJA' });
       // Em Tarefas, quem olha todas as lojas vê o bloco da única que mede; com duas, escolhe a loja.
-      expect(await dona.turno()).toMatchObject({ ligada: true, escolhaALoja: false, loja: { nome: 'Loja Centro' } });
+      expect(await dona.turno()).toMatchObject({ ligada: true, escolhaALoja: false, loja: { nome: 'Loja Centro', fuso: 'America/Sao_Paulo' }, eu: { id: dona.u.colaboradorId, nome: dona.u.nome } });
       await c.equipar(paulo, 'Freezer', 'gelo');
       await c.ligar(paulo);
       expect(await dona.turno()).toEqual({ ligada: true, escolhaALoja: true, lojas: ['Loja Centro', 'Loja Norte'] });

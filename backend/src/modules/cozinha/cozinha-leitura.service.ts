@@ -55,6 +55,10 @@ import type { LojaDto, PlanilhaDto } from './dto/cozinha.dto';
 const DIA = 24 * 60 * 60_000;
 const naoAcheiAComida = () => naoAchei('Esta comida saiu da lista.', 'ESFRIAMENTO_NAO_ENCONTRADO');
 const naoAcheiOEquipamento = () => naoAchei(TEXTOS.naoAcheiEquipamento, 'EQUIPAMENTO_NAO_ENCONTRADO');
+/** A loja como a tela a conhece: o fuso dela dá a hora do que ainda está guardado no aparelho. */
+const lojaNaTela = (r: Pick<RetratoDaCozinha, 'loja' | 'relogio'>) => ({ id: r.loja.id, nome: r.loja.nome, fuso: r.relogio.fuso });
+/** Quem está com a tela aberta: a medida que espera a rede vai com o nome de quem mediu, mesmo que outra pessoa entre depois. */
+const quemUsa = (u: AuthUser) => ({ id: u.colaboradorId, nome: u.nome ?? null });
 
 /** As linhas de Tarefas e do KDS: o que pede alguém agora. */
 const PEDE_ALGUEM: readonly SituacaoDoEquipamento[] = ['fora', 'faltou', 'agora'];
@@ -83,7 +87,8 @@ export class CozinhaLeituraService {
     return {
       agora,
       hoje: r.hoje,
-      loja: { id: loja.id, nome: loja.nome },
+      eu: quemUsa(u),
+      loja: lojaNaTela(r),
       lojas: lojas.map(({ id, nome }) => ({ id, nome })),
       ligada: r.ajustes.ligada,
       podeMudar: podeMudar(u),
@@ -129,7 +134,15 @@ export class CozinhaLeituraService {
     const e = r.equipamentos.find((x) => x.id === id);
     if (!e) throw naoAcheiOEquipamento();
     const decisoes = await lerDecisoes(this.db, u.tenantId, loja.id, r.de, sql`and d.aparelho_id = ${id}::uuid`);
-    return { ...gavetaDoEquipamento(e, r, decisoes, podeCorrigir(u)), agora, ligada: r.ajustes.ligada, emUso: e.emUso, podeMudar: podeMudar(u), deNovoMinutos: r.ajustes.deNovoMinutos };
+    return {
+      ...gavetaDoEquipamento(e, r, decisoes, podeCorrigir(u)),
+      agora,
+      fuso: r.relogio.fuso,
+      ligada: r.ajustes.ligada,
+      emUso: e.emUso,
+      podeMudar: podeMudar(u),
+      deNovoMinutos: r.ajustes.deNovoMinutos,
+    };
   }
 
   /**
@@ -142,7 +155,7 @@ export class CozinhaLeituraService {
     const equipe = equipeNaTela(await lerEquipe(this.db, u.tenantId, loja.id, r.relogio.turno(agora)));
     const comum = {
       agora,
-      loja: { id: loja.id, nome: loja.nome },
+      loja: lojaNaTela(r),
       ligada: r.ajustes.ligada,
       deNovoMinutos: r.ajustes.deNovoMinutos,
       equipe,
@@ -219,7 +232,8 @@ export class CozinhaLeituraService {
       ligada: true as const,
       escolhaALoja: false as const,
       agora,
-      loja: { id: r.loja.id, nome: r.loja.nome },
+      eu: quemUsa(u),
+      loja: lojaNaTela(r),
       deNovoMinutos: r.ajustes.deNovoMinutos,
       equipamentos: pedem.map((x: EquipamentoComEstado) => equipamentoNaTela(x.equipamento, r, x.estado)),
       esfriando: this.naLista(u, r, esfriando),
