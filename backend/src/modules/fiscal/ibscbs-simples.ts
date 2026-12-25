@@ -96,8 +96,8 @@ const ANEXO_I_2027_2028 = [
 ] as const;
 
 /** Parte da efetiva que é CBS e IBS nas faixas 1 a 5 (% × 100: 15,33% e 0,17%). */
-const PARTE_CBS = 1_533n;
-const PARTE_IBS = 17n;
+export const PARTE_CBS = 1_533n;
+export const PARTE_IBS = 17n;
 /** As duas juntas (% × 100: 15,50%) — a fatia do DAS que até 2026 é o PIS e a Cofins. */
 export const PARTE_CBS_E_IBS = PARTE_CBS + PARTE_IBS;
 
@@ -246,19 +246,21 @@ export class IbsCbsSimplesBloqueado extends Error {}
 /**
  * Decide se a nota leva o grupo do Simples e com quais percentuais. `null` = a nota sai como sempre saiu (outro CRT, produção
  * antes da data, ou homologação sem o cadastro completo). Lança `IbsCbsSimplesBloqueado` na produção depois da data com algo
- * faltando — a lista inteira do que falta, numa mensagem só.
+ * faltando — a lista inteira do que falta, numa mensagem só. `exigir`: a nota de teste com os impostos novos cobra o mesmo que a
+ * produção vai cobrar, em qualquer dia e ambiente — sem o grupo, ela não provaria nada.
  */
 export function decidirIbsCbsSimples(p: {
   config: any;
   agora: Date;
   itens: { descricao: string; cClassTrib?: string | null }[];
+  exigir?: boolean;
 }): IbsCbsDaNota | null {
   const c = p.config ?? {};
   const crt = Number(c.crt) || 1;
   if (crt !== 1) return null; // MEI (4): sem grupo; regime normal (3): como estava; CRT 2: ainda não (pendência)
   const producao = String(c.ambiente ?? '2') === '1';
   const hoje = hojeNaUf(c.uf, p.agora);
-  const obrigatorio = producao && hoje >= DATA_OBRIGACAO_SIMPLES;
+  const obrigatorio = !!p.exigir || (producao && hoje >= DATA_OBRIGACAO_SIMPLES);
   if (producao && !obrigatorio) return null;
 
   const faltas: string[] = [];

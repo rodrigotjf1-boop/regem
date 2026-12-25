@@ -215,13 +215,80 @@ export type Corrigidos = {
 };
 export type Mandado = { repetido: boolean; lista: { id: string; quantos: number }; mensagem: string; whatsapp: string };
 
+export type EstadoDoTeste = 'nunca' | 'passou' | 'conta_nao_bate' | 'parou' | 'recusada' | 'sem_resposta';
+export type LinhaDoTeste = {
+  nome: string;
+  quantidade: number;
+  valorCentavos: number;
+  classificacao: { codigo: string; nome: string } | null;
+  /** Nulos: a nota ainda não foi feita, ou saiu sem os impostos novos. */
+  cbsCentavos: number | null;
+  ibsCentavos: number | null;
+  /** O imposto da linha é o da regra oficial? Nulo: ainda não foi conferido. */
+  igual: boolean | null;
+};
+/** A nota de teste de UMA loja (FR-8): a última que foi feita ou, antes da primeira, o que iria nela. */
+export type NotaDeTeste = {
+  loja: { id: string; nome: string };
+  /** Por que não dá para fazer agora. Nulo: dá. */
+  impede: { texto: string; onde: OndeFica | null } | null;
+  ultima: {
+    estado: EstadoDoTeste;
+    /** Passou, mas o regime, a receita ou a versão da nota mudou depois. */
+    vencida: boolean;
+    titulo: string;
+    texto: string;
+    /** O produto que parou a nota. */
+    produto: { id: string; nome: string } | null;
+    onde: OndeFica | null;
+  };
+  linhas: LinhaDoTeste[];
+  total: Pick<LinhaDoTeste, 'valorCentavos' | 'cbsCentavos' | 'ibsCentavos' | 'igual'> | null;
+  aliquota: { rotulo: string; valor: string; detalhe: string | null }[];
+  /** O que a pessoa precisa saber antes de fazer. */
+  antes: string[];
+  fontes: Fonte[];
+};
+
+export const CREDITOS = ['nenhuma', 'metade', 'todas'] as const;
+export type CreditoDasCompras = (typeof CREDITOS)[number];
+export type LinhaDaConta = { rotulo: string; detalhe: string | null; centavos: number };
+export type ContaPronta = {
+  situacao: 'pronta';
+  /** De quem é a conta: "Loja Centro", "As duas lojas". */
+  quem: string;
+  janela: { titulo: string; texto: string; fontes: Fonte[] } | null;
+  dentro: { linhas: LinhaDaConta[]; totalCentavos: number };
+  /** As três contas já vêm prontas: a tela só mostra a do crédito escolhido. */
+  fora: Record<CreditoDasCompras, { linhas: LinhaDaConta[]; totalCentavos: number; titulo: string; texto: string }>;
+  periodo: string;
+  numeros: { chave: string; titulo: string; centavos: number | null; deOnde: string; porFora: string }[];
+  naoSabe: string[];
+  fontes: Fonte[];
+  contador: Pick<ContadorDaEmpresa, 'nome' | 'temWhatsapp' | 'onde' | 'vaiJunto'>;
+  mensagem: string;
+  whatsapp: string;
+};
+/** Por dentro × por fora do Simples (FR-7): o Regem faz a conta e nunca diz qual lado escolher. */
+export type DentroOuFora =
+  | ContaPronta
+  | {
+      situacao: 'falta_receita' | 'escolher_loja' | 'sem_venda' | 'nao_se_aplica';
+      titulo: string;
+      texto: string;
+      onde: OndeFica | null;
+      janela: ContaPronta['janela'];
+    };
+
 // ─── As abas e o endereço ────────────────────────────────────────────────────────────────────────────────────────────────
 
-export const ABAS = ['notas', 'conferencia', 'ajustes'] as const;
+export const ABAS = ['notas', 'conferencia', 'conta', 'ajustes'] as const;
 export type Aba = (typeof ABAS)[number];
-export const ROTULO_DA_ABA: Record<Aba, string> = { notas: 'Notas', conferencia: 'Conferência', ajustes: 'Ajustes' };
-/** FR-12: o gerente vê a lista e o que falta na loja dele; os ajustes são do presidente. */
-export const abasDe = (presidente: boolean): Aba[] => ABAS.filter((a) => presidente || a !== 'ajustes');
+export const ROTULO_DA_ABA: Record<Aba, string> = {
+  notas: 'Notas', conferencia: 'Conferência', conta: 'Por dentro × por fora', ajustes: 'Ajustes',
+};
+/** FR-12 e FR-7: o gerente vê a lista e o que falta na loja dele; a conta e os ajustes são do presidente. */
+export const abasDe = (presidente: boolean): Aba[] => ABAS.filter((a) => presidente || a === 'notas' || a === 'conferencia');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -250,6 +317,12 @@ export function tomDoItem(i: Pick<ItemDaLoja, 'situacao' | 'trava'>): Tom {
 }
 
 export const TOM_DA_BEBIDA: Record<BebidaDaLista['situacao'], Tom> = { perde: 'aviso', perguntar: 'info', nao_tinha: 'neutro' };
+
+export function tomDoTeste(u: Pick<NotaDeTeste['ultima'], 'estado' | 'vencida'>): 'critico' | 'aviso' | 'info' | 'ok' {
+  if (u.estado === 'nunca' || u.vencida) return 'aviso';
+  if (u.estado === 'passou') return 'ok';
+  return u.estado === 'sem_resposta' ? 'info' : 'critico';
+}
 
 // ─── A lista ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 

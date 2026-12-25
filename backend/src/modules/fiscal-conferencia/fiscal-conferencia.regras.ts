@@ -49,9 +49,26 @@ export const FONTES = {
     nome: 'Lei Complementar 214/2025, arts. 273 a 276, 344 e 347',
     url: 'https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp214.htm',
   },
+  'BR-9': { nome: 'Receita Federal, a calculadora de tributos (código aberto)', url: 'https://github.com/ReceitaFederal' },
   'BR-10': {
     nome: 'Resolução do Senado Federal 61/2026',
     url: 'https://legis.senado.leg.br/norma/44612226/publicacao/44616287',
+  },
+  'BR-42': {
+    nome: 'Lei Complementar 123/2006, Anexo I (a tabela do Simples)',
+    url: 'https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp123.htm',
+  },
+  'BR-61': {
+    nome: 'Nota Técnica 2025.002-RTC, versão 1.61',
+    url: 'https://www.nfe.fazenda.gov.br/portal/exibirArquivo.aspx?conteudo=YtdheW9Fohk=',
+  },
+  'BR-66': {
+    nome: 'Ato Conjunto RFB/CGIBS 4/2026, mudado pelo 7/2026',
+    url: 'https://normasinternet2.receita.fazenda.gov.br/#/consulta/externa/154548',
+  },
+  'BR-67': {
+    nome: 'Resoluções do Comitê Gestor do Simples 140/2018, 190/2026 e 196/2026',
+    url: 'https://normasinternet2.receita.fazenda.gov.br/#/consulta/externa/154694',
   },
   'BR-68': {
     nome: 'Nota Técnica 2026.005, versão 1.01',
@@ -153,15 +170,17 @@ const LISTA: RegraFiscal[] = [
 export const REGRAS = Object.fromEntries(LISTA.map((r) => [r.chave, r])) as Record<ChaveDaRegra, RegraFiscal>;
 
 /** Como a frase chama o estado que tem lista fechada na regra da emissão. Sem a linha aqui, a frase usa a sigla. */
-const ESTADO_NA_FRASE: Record<string, { quem: string; onde: string }> = {
-  RJ: { quem: 'o Rio', onde: 'no Rio' },
+const ESTADO_NA_FRASE: Record<string, { quem: string; onde: string; de: string }> = {
+  RJ: { quem: 'o Rio', onde: 'no Rio', de: 'do Rio' },
 };
+export const estadoNaFrase = (uf: string) =>
+  ESTADO_NA_FRASE[uf] ?? { quem: `o estado (${uf})`, onde: `no estado (${uf})`, de: `do estado (${uf})` };
 
 /** A regra com o nome do estado escrito, quando é da lista fechada dele. */
 export function regraNoEstado(chave: ChaveDaRegra, uf: string | null | undefined): RegraFiscal {
   const r = REGRAS[chave];
   if (chave !== 'lista-uf' || !uf) return r;
-  const { quem, onde } = ESTADO_NA_FRASE[uf] ?? { quem: `o estado (${uf})`, onde: `no estado (${uf})` };
+  const { quem, onde } = estadoNaFrase(uf);
   return {
     ...r,
     titulo: `Código que ${quem} não aceita`,
@@ -243,6 +262,13 @@ export function origemDoProduto(p: ProdutoFiscal): 'casa' | 'revenda' | 'nao_diz
   const seCompra = BEBIDA_QUE_SE_COMPRA.test(digitos(p.ncm));
   if (temFicha(p)) return seCompra ? 'nao_diz' : 'casa';
   return p.itemId || seCompra ? 'revenda' : 'nao_diz';
+}
+
+/** A origem como a nota a leva: a do cadastro; quando ele não diz, a da classificação que a emissão usa. */
+export function origemNaNota(p: ProdutoFiscal): 'casa' | 'revenda' {
+  const origem = origemDoProduto(p);
+  if (origem !== 'nao_diz') return origem;
+  return cClassTribDoProduto({ ...p, ibscbsCClassTrib: p.cClassTrib }) === '200047' ? 'casa' : 'revenda';
 }
 
 // ─── A nota não sai ──────────────────────────────────────────────────────────────────────────────────────────────────────

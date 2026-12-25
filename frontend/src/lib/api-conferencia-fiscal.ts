@@ -14,9 +14,11 @@ import {
   type CodigosNovos,
   type Conferencia,
   type Corrigidos,
+  type DentroOuFora,
   type Filtros,
   type Mandado,
   type NotaDeMarco,
+  type NotaDeTeste,
   type ProdutoAberto,
   type RegrasDaConferencia,
   type Resposta,
@@ -143,6 +145,12 @@ export const apiConferenciaFiscal = {
     postar(`/produtos/${id(produtoId)}/corrigir`, { chave: c.chave, de: c.de, para: c.para, pin: c.pin }),
   corrigirVarios: (c: { chave: string; confirmacao: string; itens: readonly Visto[]; pin: string }): Promise<Corrigidos> =>
     postar('/corrigir-varios', { chave: c.chave, confirmacao: c.confirmacao, itens: vistos(c.itens), pin: c.pin }),
+
+  notaDeTeste: (lojaId: string): Promise<NotaDeTeste> => ler(`/lojas/${id(lojaId)}/nota-de-teste`),
+  /** Só no ambiente de teste da SEFAZ. A mesma chave não faz outra nota: devolve o que a primeira fez. */
+  fazerNotaDeTeste: (lojaId: string, chave: string): Promise<NotaDeTeste> => postar(`/lojas/${id(lojaId)}/nota-de-teste`, { chave }),
+  dentroOuFora: (): Promise<DentroOuFora> => ler('/dentro-ou-fora'),
+  planilhaDaConta: () => planilha('/dentro-ou-fora/planilha', 'por-dentro-ou-por-fora.xlsx'),
 
   ajustes: (): Promise<AjustesLidos> => ler('/ajustes'),
   /** Só o que mudou: o ausente fica como está no servidor (V16). */

@@ -42,6 +42,7 @@ import {
   silencioDaSefaz,
 } from './contingencia';
 import { montarNfceXml, NfceInput, NfceItem, tributosAproxDaNota } from './nfce-xml.builder';
+import { COLUNAS_DO_PRODUTO_NA_NOTA, itemDaNota } from './item-da-nota';
 import { DanfeItem, montarDanfeTexto } from './danfe-texto';
 import { hojeNaUf, tabelaIbptDaNota } from './ibpt/ibpt-tabela';
 import type { TabelaIbptDaNota } from './tributos-aproximados';
@@ -51,7 +52,6 @@ import {
   ATIVIDADES_SN,
   IbsCbsSimplesBloqueado,
   REGIMES_IBSCBS,
-  cClassTribDoProduto,
   decidirIbsCbsSimples,
   deInteiro,
   ehCompetencia,
@@ -154,6 +154,9 @@ interface PreparoDaTransmissao {
  * "nota fiscal sem resposta" usar o MESMO número (V74): a nota que gastou todas é a que precisa de uma pessoa.
  */
 export const MAX_TENTATIVAS_CONSULTA_DA_NOTA = 12;
+
+/** A série e o número da nota de teste, reservados por quem a pediu, dentro da transação que a monta. */
+export type ReservaDoTeste = (tx: Pick<DrizzleDB, 'execute'>) => Promise<{ serie: number; numero: number }>;
 
 @Injectable()
 export class FiscalService {
@@ -678,27 +681,10 @@ export class FiscalService {
   private async itensFiscaisDaComanda(tenantId: string, c: any): Promise<NfceItem[]> {
     const itensDb = await this.db
       .select({
-        codigo: produto.codigo,
+        ...COLUNAS_DO_PRODUTO_NA_NOTA,
         descricao: comandaItem.descricao,
         quantidade: comandaItem.quantidade,
         precoUnitario: comandaItem.precoUnitario,
-        ncm: produto.ncm,
-        cfop: produto.cfop,
-        cest: produto.cest,
-        origem: produto.origem,
-        csosn: produto.csosn,
-        cstIcms: produto.cstIcms,
-        unidadeTrib: produto.unidadeTrib,
-        aliqIcms: produto.aliqIcms,
-        gtin: produto.gtin,
-        cstPis: produto.cstPis,
-        aliqPis: produto.aliqPis,
-        cstCofins: produto.cstCofins,
-        aliqCofins: produto.aliqCofins,
-        // IBS/CBS (mig 601): a classificação escolhida, ou a sugestão pela família (a ficha, a revenda, o NCM, o CSOSN).
-        ibscbsCClassTrib: produto.ibscbsCClassTrib,
-        fichaId: produto.fichaId,
-        itemId: produto.itemId,
       })
       .from(comandaItem)
       .leftJoin(produto, eq(produto.id, comandaItem.produtoId))
@@ -709,26 +695,7 @@ export class FiscalService {
     const semNcm = recusaPorNcm(itensDb);
     if (semNcm) throw new BadRequestException(semNcm);
 
-    const itens: NfceItem[] = itensDb.map((it, i) => ({
-      codigo: it.codigo || String(i + 1),
-      descricao: it.descricao,
-      ncm: it.ncm ?? undefined,
-      cfop: it.cfop ?? undefined,
-      cest: it.cest ?? undefined,
-      origem: it.origem ?? '0',
-      csosn: it.csosn ?? '102',
-      cstIcms: it.cstIcms ?? undefined,
-      unidadeTrib: it.unidadeTrib ?? 'UN',
-      quantidade: Number(it.quantidade),
-      precoUnitario: Number(it.precoUnitario),
-      aliqIcms: it.aliqIcms != null ? Number(it.aliqIcms) : undefined,
-      gtin: it.gtin ?? undefined,
-      cstPis: it.cstPis ?? undefined,
-      aliqPis: it.aliqPis != null ? Number(it.aliqPis) : undefined,
-      cstCofins: it.cstCofins ?? undefined,
-      aliqCofins: it.aliqCofins != null ? Number(it.aliqCofins) : undefined,
-      cClassTrib: cClassTribDoProduto(it),
-    }));
+    const itens: NfceItem[] = itensDb.map((it, i) => itemDaNota(it, it, i));
 
     // TAXA DE SERVIÇO (garçom). A comanda cobra `subtotal × (1 + %)`; se a loja escolheu que
     // ela vai na nota, entra como LINHA própria com exatamente o que foi cobrado a mais — senão
@@ -796,6 +763,20 @@ export class FiscalService {
       protocolo: n.protocolo ?? null,
       ambiente: n.ambiente,
     };
+  }
+
+  /**
+   * A NOTA DE TESTE COM O IBS E A CBS (Notas fiscais › Conferência): produtos do cadastro da loja, pelo MESMO caminho da venda, com o
+   * grupo novo exigido como a produção vai exigir. Sai sempre no ambiente de teste, também na loja que já emite de verdade — e a
+   * configuração, a série e o contador dela não mudam: a série e o número vêm de quem pediu (`reservar`), nada entra em `nota_fiscal` e
+   * nada é impresso. Devolve o que aconteceu, com o XML que saiu; recusa do pré-voo (nada foi mandado) vem como 400.
+   */
+  emitirNotaDeTeste(p: { tenantId: string; unidadeId: string; itens: NfceItem[]; reservar: ReservaDoTeste; prazoMs: number }) {
+    return this.emitirNucleo({
+      tenantId: p.tenantId, atorId: null, unidadeId: p.unidadeId, comandaId: null, itens: p.itens, forma: 'dinheiro',
+      taxaEntrega: 0, desconto: 0, exigirAtivo: false, pedido: null,
+      prazoAutorizacaoMs: p.prazoMs, respostaIncertaEhSilencio: true, teste: { reservar: p.reservar },
+    });
   }
 
   // ===== P18 — A NOTA QUE FICOU "PENDENTE" =====
@@ -1902,9 +1883,9 @@ export class FiscalService {
   // Nunca devolve "autorizada" sem a SEFAZ ter autorizado. Uma falha vem em `falha` (com a nota
   // já gravada com o motivo), para cada chamador decidir se lança ou mostra.
   /** A decisão do grupo do IBS/CBS do Simples (`ibscbs-simples.ts`), com a recusa em 400 e a lista do que falta. */
-  private ibscbsDaEmissao(config: any, agora: Date, itens: NfceItem[]) {
+  private ibscbsDaEmissao(config: any, agora: Date, itens: NfceItem[], exigir = false) {
     try {
-      return decidirIbsCbsSimples({ config, agora, itens });
+      return decidirIbsCbsSimples({ config, agora, itens, exigir });
     } catch (e) {
       if (e instanceof IbsCbsSimplesBloqueado) throw new BadRequestException(e.message);
       throw e;
@@ -1932,6 +1913,8 @@ export class FiscalService {
     prazoAutorizacaoMs?: number;
     /** HTTP 5xx sem SOAP Fault conta como silêncio (só o totem — ver `emitir`). */
     respostaIncertaEhSilencio?: boolean;
+    /** A nota de teste com os impostos novos (ver `emitirNotaDeTeste`). Sem isto, a emissão é a de sempre. */
+    teste?: { reservar: ReservaDoTeste };
   }): Promise<{ nota: any; falha: Error | null; decisao?: DecisaoFiscal; uf?: string | null }> {
     const { tenantId, atorId, unidadeId, comandaId, itens, desconto } = p;
 
@@ -1940,8 +1923,10 @@ export class FiscalService {
     // sequência — e buraco não inutilizado até o 10º dia do mês seguinte é presumido pelo
     // Fisco como "documento emitido em contingência e não transmitido" (Ajuste SINIEF
     // 19/16, cl. 11ª, §5º). Então tudo que dá para conferir antes, confere-se antes.
-    const cfgRaw = await this.configRaw(tenantId, unidadeId);
-    if (!cfgRaw) throw new BadRequestException('Configure o fiscal desta unidade.');
+    const cfgDaLoja = await this.configRaw(tenantId, unidadeId);
+    if (!cfgDaLoja) throw new BadRequestException('Configure o fiscal desta unidade.');
+    // O ambiente do teste muda só nesta cópia: a configuração da loja fica como está.
+    const cfgRaw = p.teste ? { ...cfgDaLoja, ambiente: '2' } : cfgDaLoja;
     if (p.exigirAtivo && !cfgRaw.ativo)
       throw new BadRequestException('Emissão fiscal desativada nesta unidade.');
     const credencial = await obterCredencial(this.db, tenantId, unidadeId);
@@ -1972,7 +1957,7 @@ export class FiscalService {
     // IBS/CBS da loja do Simples (NT 2026.005): em produção, a partir de 01/03/2027 no fuso da UF, a nota sem o grupo completo
     // (a alíquota da competência, a classificação de cada item, o regime) para AQUI — antes do número (fail-closed). A mesma
     // decisão é refeita dentro da transação com o instante da nota (`ibscbsDaEmissao`).
-    this.ibscbsDaEmissao(cfgPre, new Date(), itens);
+    this.ibscbsDaEmissao(cfgPre, new Date(), itens, !!p.teste);
 
     // Sem transmissão possível (sem certificado, UF sem autorizador…): recusa aqui.
     const transmissor = this.transmitter(cfgPre);
@@ -2016,7 +2001,9 @@ export class FiscalService {
     }
 
     const preparado = await this.db.transaction(async (tx) => {
-      const { numero, serie, config } = await this.reservarNumero(tx, tenantId, unidadeId, p.exigirAtivo);
+      const { numero, serie, config } = p.teste
+        ? { ...(await p.teste.reservar(tx)), config: { ...cfgRaw } as any }
+        : await this.reservarNumero(tx, tenantId, unidadeId, p.exigirAtivo);
       Object.assign(config, credencialParaEmissao(credencial, String(config.ambiente ?? '2')), { qrVersao });
       const faltando = camposFaltando(config);
       if (faltando.length)
@@ -2030,7 +2017,7 @@ export class FiscalService {
       const dhEmi = dhEmiSefaz(agora, config.uf);
       // O grupo do IBS/CBS do Simples pelo MESMO instante do `dhEmi` (a competência da alíquota é a da nota). A recusa aqui
       // desfaz a reserva do número (a transação volta).
-      const ibscbsSimples = this.ibscbsDaEmissao(config, agora, itens);
+      const ibscbsSimples = this.ibscbsDaEmissao(config, agora, itens, !!p.teste);
       const cNF = gerarCNF();
       // O tpEmis é o 35º dígito da chave: contingência muda a CHAVE, não só o `ide`.
       const tpEmis = p.contingencia ? 9 : 1;
@@ -2075,20 +2062,19 @@ export class FiscalService {
       const tributosAprox = tributosAproxDaNota(entrada)?.resumo ?? null;
       // Assina ANTES de gravar: o que fica no banco é exatamente o que foi (ou vai ser) enviado.
       const xml = cert ? assinarNfe(xmlSemAssinatura, cert) : xmlSemAssinatura;
-      const [nota] = await tx
-        .insert(notaFiscal)
-        .values({
-          tenantId, unidadeId, comandaId, modelo: '65', serie, numero, chave,
-          // Contingência nasce como `contingencia` e NUNCA é transmitida na hora: o cupom sai
-          // agora, a SEFAZ vem depois. Qualquer outro caso nasce `pendente` até a resposta.
-          ambiente: tpAmb, status: p.contingencia ? 'contingencia' : 'pendente', qrcode: qrCode, xml,
-          valorTotal: String(valorTotal.toFixed(2)), emitidaPorId: atorId,
-          tributosAprox,
-          // Como a nota saiu, para a auditoria e para o contador.
-          indPres: String(decisao.indPres),
-          semDocumentoCliente: decisao.semDocumentoCliente,
-        })
-        .returning();
+      const valores: typeof notaFiscal.$inferInsert = {
+        tenantId, unidadeId, comandaId, modelo: '65', serie, numero, chave,
+        // Contingência nasce como `contingencia` e NUNCA é transmitida na hora: o cupom sai
+        // agora, a SEFAZ vem depois. Qualquer outro caso nasce `pendente` até a resposta.
+        ambiente: tpAmb, status: p.contingencia ? 'contingencia' : 'pendente', qrcode: qrCode, xml,
+        valorTotal: String(valorTotal.toFixed(2)), emitidaPorId: atorId,
+        tributosAprox,
+        // Como a nota saiu, para a auditoria e para o contador.
+        indPres: String(decisao.indPres),
+        semDocumentoCliente: decisao.semDocumentoCliente,
+      };
+      // A nota de teste não entra nas notas da loja: não é venda, e a série dela é só de teste.
+      const nota: any = p.teste ? valores : (await tx.insert(notaFiscal).values(valores).returning())[0];
       return { nota, config: { ...config, cert }, xml };
     }).catch((e) => {
       // Cadastro fiscal do produto fora das listas (regras-uf): a transação já desfez a reserva
@@ -2176,6 +2162,8 @@ export class FiscalService {
             : new BadRequestException(e?.message ?? 'Falha na transmissão fiscal.');
       }
     }
+    // O resultado da nota de teste é de quem pediu: ele guarda, diz o que mudou e anota na trilha.
+    if (p.teste) return { nota: { ...preparado.nota, ...atualizacao }, falha, decisao, uf: cfgRaw.uf ?? null };
     const [nota] = await this.db
       .update(notaFiscal)
       .set(atualizacao)

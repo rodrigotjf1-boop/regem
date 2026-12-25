@@ -11,8 +11,14 @@ import { apiConferenciaFiscal } from '@/lib/api-conferencia-fiscal';
 import { tomDoItem, type Filtros, type ItemDaLoja, type NotaDeMarco } from '@/lib/conferencia-fiscal';
 import { cn } from '@/lib/utils';
 
+type Acoes = {
+  aoFiltrar: (f: Filtros) => void;
+  /** Nula para quem não faz a nota de teste. */
+  aoAbrirTeste: ((loja: { id: string; nome: string }) => void) | null;
+};
+
 /** "A nota de 01/03/2027": o que cada loja precisa ter até lá. O gerente vê só a loja dele — quem recorta é o servidor. */
-export function BlocoNotaDeMarco({ recarga, aoFiltrar }: { recarga: number; aoFiltrar: (f: Filtros) => void }) {
+export function BlocoNotaDeMarco({ recarga, ...acoes }: Acoes & { recarga: number }) {
   const leitura = useLeitura(() => apiConferenciaFiscal.lojas(), 'lojas', true, recarga);
   return (
     <Card className="min-w-0 space-y-3 p-4">
@@ -21,14 +27,14 @@ export function BlocoNotaDeMarco({ recarga, aoFiltrar }: { recarga: number; aoFi
         <SemDados>O seu acesso não está ligado a uma loja. Peça ao presidente para ligar.</SemDados>
       ) : (
         <Parte leitura={leitura} oQue="o que falta em cada loja">
-          {(d) => <Lojas d={d} aoFiltrar={aoFiltrar} />}
+          {(d) => <Lojas d={d} {...acoes} />}
         </Parte>
       )}
     </Card>
   );
 }
 
-function Lojas({ d, aoFiltrar }: { d: NotaDeMarco; aoFiltrar: (f: Filtros) => void }) {
+function Lojas({ d, aoFiltrar, aoAbrirTeste }: Acoes & { d: NotaDeMarco }) {
   const [qual, setQual] = useState<string | null>(null);
   const loja = d.lojas.find((l) => l.id === qual) ?? d.lojas[0];
   if (!loja) return <SemDados>Nenhuma loja com a configuração fiscal.</SemDados>;
@@ -59,14 +65,19 @@ function Lojas({ d, aoFiltrar }: { d: NotaDeMarco; aoFiltrar: (f: Filtros) => vo
       </p>
       <ul className="divide-y divide-border">
         {loja.itens.map((i) => (
-          <Item key={i.chave} i={i} aoFiltrar={aoFiltrar} />
+          <Item
+            key={i.chave}
+            i={i}
+            aoFiltrar={aoFiltrar}
+            aoAbrir={i.chave === 'nota_teste' && i.situacao !== 'nao_vale' && aoAbrirTeste ? () => aoAbrirTeste({ id: loja.id, nome: loja.nome }) : null}
+          />
         ))}
       </ul>
     </div>
   );
 }
 
-function Item({ i, aoFiltrar }: { i: ItemDaLoja; aoFiltrar: (f: Filtros) => void }) {
+function Item({ i, aoFiltrar, aoAbrir }: { i: ItemDaLoja; aoFiltrar: (f: Filtros) => void; aoAbrir: (() => void) | null }) {
   const lista = i.lista;
   return (
     <li className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 py-2" data-item-da-loja={i.chave}>
@@ -81,6 +92,11 @@ function Item({ i, aoFiltrar }: { i: ItemDaLoja; aoFiltrar: (f: Filtros) => void
         {lista && (
           <Button type="button" variant="outline" size="sm" className="mt-1" onClick={() => aoFiltrar({ situacao: lista.situacao, campo: lista.campo ?? '', busca: '' })}>
             Ver os produtos
+          </Button>
+        )}
+        {aoAbrir && (
+          <Button type="button" variant="outline" size="sm" className="mt-1" onClick={aoAbrir}>
+            Abrir a nota de teste
           </Button>
         )}
       </span>

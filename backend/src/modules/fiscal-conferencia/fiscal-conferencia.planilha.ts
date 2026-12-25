@@ -3,6 +3,7 @@ import type { Codigos } from '../../common/codigos-fiscais';
 import { escreverXlsx, type Celula } from '../../common/escrever-planilha';
 import { normalizarBusca } from '../estoque/movimentacoes-busca';
 import type { contaDaBebida } from './fiscal-conferencia.bebida';
+import type { ContaPronta, LadoDaConta } from './fiscal-conferencia.dentro-fora';
 import { CAMPOS, fontesPorId, regraNoEstado, type Achado } from './fiscal-conferencia.regras';
 import { codigoEscrito, ncmComPontos } from './fiscal-conferencia.textos';
 
@@ -64,5 +65,30 @@ export function planilhaDaBebida(conta: ReturnType<typeof contaDaBebida>): Anexo
     'Bebidas vendidas',
     [['Bebida', 36], ['Categoria', 20], ['NCM', 14], [`Vendeu ${texto} (R$)`, 26], ['PIS e Cofins em janeiro', 24]],
     conta.itens.map((i) => [i.nome, i.categoria, ncmComPontos(i.ncm), i.vendaCentavos / 100, i.rotulo]),
+  );
+}
+
+// ─── Por dentro × por fora (FR-7) ────────────────────────────────────────────────────────────────────────────────────────
+
+/** A conta inteira numa folha: os dois lados, com os três créditos, os números, o que ela não sabe e as fontes. */
+export function planilhaDaConta(d: ContaPronta, dia: string): Anexo {
+  const lado = (parte: string, l: LadoDaConta): Celula[][] => [
+    ...l.linhas.map((x): Celula[] => [parte, x.rotulo, x.detalhe, x.centavos / 100]), [parte, 'Total', null, l.totalCentavos / 100],
+  ];
+  return anexo(
+    `por-dentro-e-por-fora-${dia}.xlsx`,
+    'Por dentro e por fora',
+    [['Parte', 40], ['Linha', 44], ['Detalhe', 90], ['Por mês (R$)', 18]],
+    [
+      ['A conta', d.quem, d.periodo, null],
+      ...(d.janela ? [['A janela', d.janela.titulo, d.janela.texto, null]] : []),
+      ...lado('Por dentro, no DAS', d.dentro),
+      ...lado('Por fora, com crédito em todas as compras', d.fora.todas),
+      ...lado('Por fora, com crédito na metade das compras', d.fora.metade),
+      ...lado('Por fora, sem crédito das compras', d.fora.nenhuma),
+      ...d.numeros.map((x): Celula[] => ['Os números', x.titulo, `${x.deOnde} Por fora: ${x.porFora}`, x.centavos === null ? null : x.centavos / 100]),
+      ...d.naoSabe.map((t): Celula[] => ['O que a conta não sabe', null, t, null]),
+      ...d.fontes.map((f): Celula[] => ['As fontes', f.nome, f.url, null]),
+    ],
   );
 }

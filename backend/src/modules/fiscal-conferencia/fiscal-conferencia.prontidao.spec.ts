@@ -1,7 +1,8 @@
 // "A NOTA DE 01/03/2027", loja por loja: cada linha pergunta à função da emissão, e aqui se confere o que ela responde em cada caso.
 import { CNPJ_INTERMEDIADOR } from '../fiscal/destinatario';
 import {
-  contarNaLoja, contextoNoMarco, faltaParaOMarco, prontidaoDaLoja, regimeDaLoja, type ChaveDoItem, type ContagemDosProdutos, type LojaDaProntidao,
+  baseDoTeste, contarNaLoja, contextoNoMarco, faltaParaOMarco, mudouDesdeOTeste, oQueImpedeOTeste, prontidaoDaLoja, regimeDaLoja, venceu, VERSAO_DA_NOTA,
+  type BaseDoTeste, type ChaveDoItem, type ContagemDosProdutos, type LojaDaProntidao, type SituacaoDoTeste,
 } from './fiscal-conferencia.prontidao';
 import { avaliar } from './fiscal-conferencia.regras';
 import { AGORA, daLojaDoPrototipo, HOJE, RIO, RIO_EM_MARCO } from './fiscal-conferencia.teste-spec';
@@ -209,6 +210,78 @@ describe('o certificado, a taxa de serviço, os aplicativos e a nota de teste', 
       rotulo: 'A conta não bate', trava: false, detalhe: 'Em 21/12/2026. A SEFAZ recebeu, mas a conta dos impostos não é a da regra oficial.',
     });
     expect(teste({ situacao: 'sem_resposta', em })?.rotulo).toBe('Sem resposta');
+  });
+});
+
+describe('a nota de teste: quando ela vence e quando dá para fazer', () => {
+  const em = new Date('2026-12-21T15:00:00Z');
+  const base = baseDoTeste(PRONTA.config, AGORA);
+  const teste = (muda: Partial<BaseDoTeste>, situacao: SituacaoDoTeste = 'passou', config: Record<string, unknown> = {}) =>
+    linha(com(config, { teste: { situacao, em, base: { ...base, ...muda } } }), 'nota_teste');
+
+  it('com o que ela é feita agora', () => {
+    expect(base).toEqual({ crt: 1, regime: 'sn_sem_regular', rbt12: '1440000.00', versao: VERSAO_DA_NOTA });
+    expect(baseDoTeste({ ...PRONTA.config, ibscbsAliquota: null }, AGORA).rbt12).toBeNull();
+  });
+
+  it('vence quando muda o regime, a receita dos 12 meses ou a versão da nota', () => {
+    expect(teste({})).toEqual({ rotulo: 'Passou', trava: false, detalhe: 'Em 21/12/2026.' });
+    const refaca = (mudou: string) => ({ rotulo: 'Refaça', trava: false, detalhe: `A de 21/12/2026 não vale mais: ${mudou}.` });
+    expect(teste({ rbt12: '1300000.00' })).toEqual(refaca('mudou a receita dos 12 meses'));
+    expect(teste({ versao: 'outra' })).toEqual(refaca('mudou a versão da nota'));
+    expect(teste({ regime: 'sn_com_regular' })).toEqual(refaca('mudou o regime'));
+    expect(teste({ rbt12: null, versao: 'outra' })).toEqual(refaca('mudaram a receita dos 12 meses e a versão da nota'));
+    // Quem não sabe a receita deste mês não diz que ela mudou; e a nota guardada sem a base segue valendo.
+    expect(teste({}, 'passou', { ibscbsAliquota: null })?.rotulo).toBe('Passou');
+    expect(mudouDesdeOTeste(null, base)).toEqual([]);
+  });
+
+  it('só vence a que a SEFAZ autorizou', () => {
+    expect(teste({ versao: 'outra' }, 'conta_nao_bate')?.rotulo).toBe('Refaça');
+    for (const s of ['parou', 'recusada', 'sem_resposta'] as const) {
+      expect(teste({ versao: 'outra' }, s)?.rotulo).not.toBe('Refaça');
+      expect(venceu({ situacao: s, em }, ['o regime'])).toBeNull();
+    }
+  });
+
+  const DE_TESTE = { urlQrcodeHomolog: 'https://exemplo.invalid/qr', urlChaveHomolog: 'www.exemplo.invalid/consulta' };
+  const impede = (config: Record<string, unknown> = {}, mais: Partial<LojaDaProntidao> = {}, temProduto = true, agora = AGORA) =>
+    oQueImpedeOTeste(com({ ...DE_TESTE, ...config }, mais), temProduto, agora);
+  const CONFIGURACAO = { texto: 'Financeiro › Configuração', rota: '/fiscal-config' };
+
+  it('com tudo no lugar, nada impede — nem a loja que já emite de verdade', () => {
+    expect([impede(), impede({ ambiente: '2' }), impede({ ativo: false })]).toEqual([null, null, null]);
+  });
+
+  it('falta algo que se resolve na Configuração: diz o quê e leva até lá', () => {
+    const texto = (i: ReturnType<typeof impede>) => {
+      expect(i?.onde).toEqual(CONFIGURACAO);
+      return i?.texto;
+    };
+    expect(texto(oQueImpedeOTeste({ config: null, credencial: null }, true, AGORA))).toBe('A loja ainda não tem a configuração fiscal.');
+    // Os endereços conferidos são os do ambiente de teste, ainda que a loja esteja em produção.
+    expect(texto(impede({ urlQrcodeHomolog: '', urlChaveHomolog: null }))).toBe(
+      'Falta na Configuração: URL de consulta do QR Code desta UF e URL de consulta pela chave de acesso desta UF.',
+    );
+    expect(texto(impede({ urlQrcodeProd: '', urlChaveProd: '' }) ?? { texto: 'nada', onde: CONFIGURACAO })).toBe('nada');
+    expect(texto(impede({ bairro: '' }))).toBe('Falta na Configuração: bairro.');
+    expect(texto(impede({ cnpj: '12.ABC.345/01DE-35' }))).toMatch(/CNPJ com letras/);
+    expect(texto(impede({}, { credencial: null }))).toBe('Certificado digital: nenhum certificado guardado. Sem ele, a nota não é assinada.');
+    expect(texto(impede({}, { credencial: { ...PRONTA.credencial, validoAte: new Date('2026-12-20T15:00:00Z') } }))).toBe('Certificado digital: venceu em 20/12/2026.');
+    expect(texto(impede({ ibscbsAliquota: null }))).toBe('Falta a receita dos 12 meses de 12/2026. O número está no PGDAS-D, a declaração do contador.');
+    expect(texto(impede({}, {}, true, EM_MARCO))).toMatch(/^Falta a receita dos 12 meses de 03\/2027\./);
+  });
+
+  it('o que a loja não resolve sozinha não leva a lugar nenhum', () => {
+    const soTexto = (i: ReturnType<typeof impede>) => {
+      expect(i?.onde).toBeNull();
+      return i?.texto;
+    };
+    expect(soTexto(impede({ crt: 4 }))).toBe('A nota do MEI não leva o IBS e a CBS.');
+    expect(soTexto(impede({ crt: 3 }))).toBe('O teste é da nota do Simples Nacional.');
+    expect(soTexto(impede({ ibscbsRegime: 'sn_com_regular' }))).toMatch(/por fora do Simples/);
+    expect(soTexto(impede({ uf: 'SP' }))).toBe('O Regem ainda não emite a nota ao consumidor no estado da loja (SP). Quem liga o estado é a DMS.');
+    expect(soTexto(impede({}, {}, false))).toBe('Nenhum produto à venda: não há o que pôr na nota.');
   });
 });
 

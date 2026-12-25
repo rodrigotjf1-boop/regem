@@ -1,7 +1,10 @@
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { codigosDoCadastro, type Codigos } from '../../common/codigos-fiscais';
 import { dataNoFuso, FUSO_OPERACAO } from '../../common/data';
+import type { DrizzleDB } from '../../db/drizzle.module';
+import { fiscalConfig } from '../../db/schema';
 import { linhas, listaPg, type Executor, type Loja } from './fiscal-conferencia.comum';
+import type { BaseDoTeste, ConfigDaLoja, CredencialDaLoja, SituacaoDoTeste } from './fiscal-conferencia.prontidao';
 import {
   avaliar, contextoDaLoja, contextosDasLojas, SEM_CONFIGURACAO, situacaoDoProduto, versaoDoProduto,
   type Achado, type Andamento, type Avaliacao, type Contexto, type EventoDoProduto, type ProdutoFiscal, type Situacao,
@@ -64,6 +67,58 @@ const texto = (v: unknown): string | null => (v === null || v === undefined ? nu
 /** A linha que vale para a loja: a dela, senão a da empresa inteira — a mesma escolha da emissão (V4). */
 export function daLojaOuDaEmpresa<T>(lidas: T[], loja: string, unidadeDe: (l: T) => string | null): T | null {
   return lidas.find((l) => unidadeDe(l) === loja) ?? lidas.find((l) => !unidadeDe(l)) ?? null;
+}
+
+const dataOuNada = (v: unknown): Date | null => (v ? new Date(v as string) : null);
+
+/** A última nota de teste de uma loja, como está guardada (`nota` é o que `fiscal-conferencia.nota-teste.ts` escreve). */
+export type TesteGravado = { situacao: SituacaoDoTeste | null; em: Date | null; base: BaseDoTeste | null; nota: unknown };
+export type DadosDasLojas = {
+  configs: (typeof fiscalConfig.$inferSelect)[];
+  credenciais: (CredencialDaLoja & { unidadeId: string | null })[];
+  canais: { unidadeId: string | null; canal: string }[];
+  testes: Map<string, TesteGravado>;
+};
+
+/** O que a Configuração fiscal, o certificado, os aplicativos e a última nota de teste dizem. Do segredo, só se existe: nenhuma coluna
+ *  cifrada é lida. */
+export async function lerDadosDasLojas(db: DrizzleDB, tenantId: string): Promise<DadosDasLojas> {
+  const configs = await db.select().from(fiscalConfig).where(eq(fiscalConfig.tenantId, tenantId)).orderBy(fiscalConfig.id);
+  const credenciais = linhas(await db.execute(sql`
+    select unidade_id::text as unidade_id, cert_cnpj, (cert_pfx_cifrado is not null) as tem_certificado, cert_valido_de, cert_valido_ate,
+           (csc_prod_cifrado is not null) as tem_csc_prod, (csc_homolog_cifrado is not null) as tem_csc_teste
+      from fiscal_credencial where tenant_id = ${tenantId}::uuid order by id`));
+  const canais = linhas(await db.execute(sql`
+    select unidade_id::text as unidade_id, canal from integracao where tenant_id = ${tenantId}::uuid and ativo order by canal, id`));
+  const testes = linhas(await db.execute(sql`
+    select unidade_id::text as unidade_id, nota_teste_situacao as situacao, nota_teste_em as em, nota_teste_base as base, nota_teste as nota
+      from fiscal_conferencia_loja where tenant_id = ${tenantId}::uuid`));
+  return {
+    configs,
+    credenciais: credenciais.map((c) => ({
+      unidadeId: c.unidade_id ?? null, cnpj: c.cert_cnpj ?? null,
+      validoDe: c.tem_certificado ? dataOuNada(c.cert_valido_de) : null, validoAte: c.tem_certificado ? dataOuNada(c.cert_valido_ate) : null,
+      temCscDeProducao: !!c.tem_csc_prod, temCscDeTeste: !!c.tem_csc_teste,
+    })),
+    canais: canais.map((c) => ({ unidadeId: (c.unidade_id as string) ?? null, canal: String(c.canal) })),
+    testes: new Map(
+      testes.map((t): [string, TesteGravado] => [
+        t.unidade_id, { situacao: t.situacao ?? null, em: dataOuNada(t.em), base: t.base ?? null, nota: t.nota ?? null },
+      ]),
+    ),
+  };
+}
+
+/** O que vale para UMA loja. A nota de teste só conta quando chegou ao fim. */
+export function dadosDaLoja(d: DadosDasLojas, loja: string) {
+  const t = d.testes.get(loja) ?? null;
+  return {
+    config: daLojaOuDaEmpresa(d.configs, loja, (c) => c.unidadeId) as ConfigDaLoja | null,
+    credencial: daLojaOuDaEmpresa(d.credenciais, loja, (c) => c.unidadeId) as CredencialDaLoja | null,
+    canais: d.canais.filter((c) => !c.unidadeId || c.unidadeId === loja).map((c) => c.canal),
+    teste: t?.situacao && t.em ? { situacao: t.situacao, em: t.em, base: t.base } : null,
+    gravado: t,
+  };
 }
 
 async function lerUltimosEventos(ex: Executor, tenantId: string, ids?: readonly string[]) {

@@ -3,7 +3,7 @@ import type { ContadorDaEmpresa } from '@/lib/conferencia-fiscal';
 import { Faixa } from './faixa';
 
 /** Quem recebe a lista: o contador do cadastro da empresa, o mesmo do fechamento do ponto. Sem ele, onde cadastrar. */
-export function QuemEOContador({ contador }: { contador: ContadorDaEmpresa | null }) {
+export function QuemEOContador({ contador }: { contador: Pick<ContadorDaEmpresa, 'nome' | 'temWhatsapp' | 'onde'> | null }) {
   if (!contador) return null;
   if (contador.nome)
     return (

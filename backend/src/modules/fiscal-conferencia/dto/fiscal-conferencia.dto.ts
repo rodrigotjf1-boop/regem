@@ -41,6 +41,7 @@ import { CAMPOS, FILTROS_DE_SITUACAO, type FiltroDeSituacao } from '../fiscal-co
 // | POST /ajustes                        | a aba "Ajustes", só o que mudou     | avisarTrava?, avisarNaoCombina?, contaDentroFora? | ligado ou desligado |
 // |                                      |                                     | lembrarContadorDias? | 3, 5 ou nulo (não lembrar)         |
 // |                                      |                                     | lembrarMarco? | semana, mes ou nao                        |
+// | POST /lojas/:id/nota-de-teste        | "Fazer a nota de teste"             | chave         | uuid da tentativa                         |
 
 /** Quantos produtos cabem num pedido: folga sobre o maior cardápio, e o corpo não passa do teto da API. */
 export const MAX_ITENS = 3000;
@@ -151,6 +152,11 @@ export class CorrigirVariosDto extends ComPinDto {
   @ArrayMinSize(1, { message: 'itens: a lista dos produtos confirmados.' })
   @ArrayMaxSize(MAX_ITENS, { message: `itens: até ${MAX_ITENS} de uma vez.` })
   itens!: unknown[];
+}
+
+export class FazerNotaDeTesteDto {
+  @IsUUID('loose', { message: 'chave: a tela manda uma por tentativa.' })
+  chave!: string;
 }
 
 export const LEMBRAR_CONTADOR = [3, 5] as const;

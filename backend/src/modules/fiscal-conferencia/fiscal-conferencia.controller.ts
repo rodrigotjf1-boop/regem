@@ -14,6 +14,8 @@ import type { Anexo } from './fiscal-conferencia.planilha';
 import { FiscalConferenciaAjustesService } from './fiscal-conferencia-ajustes.service';
 import { FiscalConferenciaContadorService } from './fiscal-conferencia-contador.service';
 import { FiscalConferenciaCorrecaoService } from './fiscal-conferencia-correcao.service';
+import { FiscalConferenciaDentroForaService } from './fiscal-conferencia-dentro-fora.service';
+import { FiscalConferenciaNotaTesteService } from './fiscal-conferencia-nota-teste.service';
 import { FiscalConferenciaPinService } from './fiscal-conferencia-pin.service';
 import { FiscalConferenciaService } from './fiscal-conferencia.service';
 
@@ -46,6 +48,8 @@ export class FiscalConferenciaController {
     private readonly correcao: FiscalConferenciaCorrecaoService,
     private readonly pins: FiscalConferenciaPinService,
     private readonly ajustesDaEmpresa: FiscalConferenciaAjustesService,
+    private readonly teste: FiscalConferenciaNotaTesteService,
+    private readonly dentroFora: FiscalConferenciaDentroForaService,
   ) {}
 
   // ─── Ler ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -70,6 +74,23 @@ export class FiscalConferenciaController {
     return this.conferencia.lojas(user, unidade);
   }
 
+  // A nota de teste de uma loja (FR-8): a última ou, antes da primeira, o que iria nela.
+  @Get('lojas/:id/nota-de-teste')
+  @Roles('presidente')
+  @Header('Cache-Control', 'no-store')
+  notaDeTeste(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.teste.ler(user, id);
+  }
+
+  // Só no toque do presidente, e só no ambiente de teste da SEFAZ. Poucas por minuto: a SEFAZ conta as chamadas.
+  @Post('lojas/:id/nota-de-teste')
+  @HttpCode(200)
+  @Roles('presidente')
+  @Throttle({ default: { ttl: 60000, limit: 3 } })
+  fazerNotaDeTeste(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
+    return this.teste.fazer(user, id, dto);
+  }
+
   // "A bebida em janeiro": venda e imposto, só do presidente.
   @Get('bebidas')
   @Roles('presidente')
@@ -84,6 +105,22 @@ export class FiscalConferenciaController {
   @Header('Cache-Control', 'no-store')
   async planilhaDasBebidas(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Res({ passthrough: true }) res: any) {
     return comoAnexo(res, await this.conferencia.planilhaDasBebidas(user, unidade));
+  }
+
+  // Por dentro × por fora do Simples (FR-7): a conta com os números da empresa, só do presidente.
+  @Get('dentro-ou-fora')
+  @Roles('presidente')
+  @Header('Cache-Control', 'no-store')
+  dentroOuFora(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null) {
+    return this.dentroFora.ler(user, unidade);
+  }
+
+  // A mesma conta em planilha, para o contador.
+  @Get('dentro-ou-fora/planilha')
+  @Roles('presidente')
+  @Header('Cache-Control', 'no-store')
+  async planilhaDaConta(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Res({ passthrough: true }) res: any) {
+    return comoAnexo(res, await this.dentroFora.planilha(user, unidade));
   }
 
   // "Qual é o NCM?": os que a casa já usa e os da tabela oficial.

@@ -14,6 +14,8 @@ import { FiscalConferenciaController } from './fiscal-conferencia.controller';
 import { FiscalConferenciaAjustesService } from './fiscal-conferencia-ajustes.service';
 import { FiscalConferenciaContadorService } from './fiscal-conferencia-contador.service';
 import { FiscalConferenciaCorrecaoService } from './fiscal-conferencia-correcao.service';
+import { FiscalConferenciaDentroForaService } from './fiscal-conferencia-dentro-fora.service';
+import { FiscalConferenciaNotaTesteService } from './fiscal-conferencia-nota-teste.service';
 import { FiscalConferenciaPinService } from './fiscal-conferencia-pin.service';
 import { FiscalConferenciaService } from './fiscal-conferencia.service';
 
@@ -48,26 +50,34 @@ describe('as rotas da conferência fiscal', () => {
     expect(doGerente.sort()).toEqual(['GET /', 'GET disponivel', 'GET lojas', 'GET ncm', 'GET produtos/:id', 'GET regras']);
     const doPresidente = ROTAS.filter((r) => !r.papeis.includes('gerente'));
     expect(doPresidente.map((r) => r.rota).sort()).toEqual([
-      'GET ajustes', 'GET bebidas', 'GET bebidas/planilha', 'GET contador/listas/:id/planilha', 'GET pin',
-      'POST ajustes', 'POST contador/mandar', 'POST contador/planilha', 'POST contador/resposta', 'POST corrigir-varios',
+      'GET ajustes', 'GET bebidas', 'GET bebidas/planilha', 'GET contador/listas/:id/planilha', 'GET dentro-ou-fora',
+      'GET dentro-ou-fora/planilha', 'GET lojas/:id/nota-de-teste', 'GET pin', 'POST ajustes', 'POST contador/mandar',
+      'POST contador/planilha', 'POST contador/resposta', 'POST corrigir-varios', 'POST lojas/:id/nota-de-teste',
       'POST produtos/:id/corrigir', 'POST produtos/:id/nao-se-aplica', 'POST produtos/:id/voltar',
     ]);
     expect(doPresidente.every((r) => r.papeis.join() === 'presidente')).toBe(true);
   });
 
-  it('toda gravação tem limite por minuto, e a de vários é a mais curta', () => {
+  it('toda gravação tem limite por minuto; a de vários e a que chama a SEFAZ são as mais curtas', () => {
     const limites = Object.fromEntries(ROTAS.filter((r) => r.rota.startsWith('POST')).map((r) => [r.rota, r.porMinuto]));
     expect(Object.values(limites).every((n) => n !== undefined && n <= 10)).toBe(true);
     expect(limites['POST corrigir-varios']).toBe(5);
+    expect(limites['POST lojas/:id/nota-de-teste']).toBe(3);
   });
 
-  it('usa as regras da emissão, nunca a emissão: nada daqui importa o serviço fiscal, a SEFAZ nem a IA', () => {
+  it('da emissão, só a nota de teste: nada mais daqui importa o serviço fiscal, a SEFAZ nem a IA', () => {
     const arquivos = readdirSync(__dirname, { recursive: true, encoding: 'utf8' }).filter((a) => a.endsWith('.ts') && !a.endsWith('spec.ts'));
-    expect(arquivos.length).toBeGreaterThan(15);
+    expect(arquivos.length).toBeGreaterThan(20);
+    const SO_ELES: Record<string, string[]> = {
+      'fiscal-conferencia.module.ts': ['../fiscal/fiscal.module'], 'fiscal-conferencia-nota-teste.service.ts': ['../fiscal/fiscal.service'],
+    };
     for (const a of arquivos) {
       const importados = [...readFileSync(join(__dirname, a), 'utf8').matchAll(/from '([^']+)'/g)].map((m) => m[1]);
-      expect([a, importados.filter((i) => /fiscal\.(service|module|controller)|transmitter|certificado-|anthropic|ia-empresa/.test(i))]).toEqual([a, []]);
+      expect([a, importados.filter((i) => /fiscal\.(service|module|controller)|transmitter|certificado-|anthropic|ia-empresa/.test(i))]).toEqual([a, SO_ELES[a] ?? []]);
     }
+    // Do serviço da emissão, uma função só: a que não toca a configuração, a numeração nem as notas da loja (FR-8).
+    const doTeste = readFileSync(join(__dirname, 'fiscal-conferencia-nota-teste.service.ts'), 'utf8');
+    expect([...doTeste.matchAll(/this\.fiscal\s*\.\s*(\w+)/g)].map((m) => m[1])).toEqual(['emitirNotaDeTeste']);
   });
 });
 
@@ -98,6 +108,7 @@ describe('a chave de ligar', () => {
     const porta: any = new FiscalConferenciaController(
       new FiscalConferenciaService(nada, nada), new FiscalConferenciaContadorService(nada, nada),
       new FiscalConferenciaCorrecaoService(nada, nada, nada, pins), pins, new FiscalConferenciaAjustesService(nada, nada),
+      new FiscalConferenciaNotaTesteService(nada, nada, nada, nada), new FiscalConferenciaDentroForaService(nada, nada),
     );
     const quem = { tenantId: 'empresa', colaboradorId: 'pessoa', categoria: 'presidente', nome: 'Paulo' };
     for (const { metodo } of ROTAS.filter((r) => r.metodo !== 'disponivel')) {

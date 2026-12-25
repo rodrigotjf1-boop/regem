@@ -4,9 +4,9 @@
 //   3) a correção: os códigos, a busca do NCM, o corpo de cada pedido e o "enviar N";
 //   4) a resposta do contador, produto por produto;
 //   5) a frase do cadastro do produto;
-//   6) os ajustes: o que o servidor manda vira valor da tela, e só o que mudou volta (V16);
+//   6) os ajustes: o que o servidor manda vira valor da tela, e só o que mudou volta (V16); e a cor da nota de teste;
 //   7) o que a tela repete do servidor é IGUAL ao dele (V74): os códigos e os nomes deles, as situações, os formatos, o "enviar N", o teto
-//      da busca, os ajustes e as recusas por nome;
+//      da busca, os ajustes, os estados da nota de teste, os créditos da conta e as recusas por nome;
 //   8) cada chamada vai a uma rota que existe, só com os campos que a porta lê (V100, V158), e toda rota é chamada por alguma tela;
 //   9) os caminhos de menu que o servidor escreve existem no menu (V65);
 //  10) a tentativa sem resposta é reconhecida (V149).
@@ -188,7 +188,7 @@ await parte('5) a frase do cadastro', () => {
 
 // O que o servidor manda antes de alguém mexer (o mesmo padrão dele, conferido na parte 7).
 const AJUSTES = { avisarTrava: true, avisarNaoCombina: true, lembrarContadorDias: 5, lembrarMarco: 'semana', contaDentroFora: true };
-await parte('6) os ajustes', () => {
+await parte('6) os ajustes e a nota de teste', () => {
   const naTela = L.ajustesNaTela(AJUSTES);
   assert.deepEqual(naTela, { ...AJUSTES, lembrarContadorDias: '5' });
   assert.equal(L.ajustesNaTela({ ...AJUSTES, lembrarContadorDias: null }).lembrarContadorDias, 'nao', '"não lembrar" é uma escolha, não um campo vazio');
@@ -201,6 +201,14 @@ await parte('6) os ajustes', () => {
     const v = { ...AJUSTES, lembrarContadorDias: dias };
     assert.deepEqual(L.corpoDosAjustes(L.ajustesNaTela(v), Object.keys(v)), v);
   }
+
+  // Verde só na que passou e ainda vale: a vencida pede outra, e o silêncio da SEFAZ não é recusa.
+  const tom = (estado, vencida = false) => L.tomDoTeste({ estado, vencida });
+  assert.deepEqual(
+    ['nunca', 'passou', 'conta_nao_bate', 'parou', 'recusada', 'sem_resposta'].map((e) => tom(e)),
+    ['aviso', 'ok', 'critico', 'critico', 'critico', 'info'],
+  );
+  assert.equal(tom('passou', true), 'aviso');
 });
 
 // ─── Contra o servidor ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -249,6 +257,16 @@ if (temServidor) {
     };
     assert.deepEqual(oferecidos('lembrarContadorDias').sort(), [...daPorta('LEMBRAR_CONTADOR'), 'nao'].sort(), 'de quantos em quantos dias lembrar');
     assert.deepEqual(oferecidos('lembrarMarco').sort(), daPorta('LEMBRAR_MARCO').sort(), 'quando lembrar do que falta');
+    // Os estados da nota de teste e os créditos da conta: os mesmos nomes nos dois lados.
+    const uniao = (texto, nome) => {
+      const m = new RegExp(`export type ${nome} = ([^;]+);`).exec(texto);
+      assert.ok(m, `não achei ${nome}`);
+      return [...m[1].matchAll(/'(\w+)'/g)].map((x) => x[1]).sort();
+    };
+    const testeNoServidor = new Set(uniao(tela('lib', 'conferencia-fiscal.ts'), 'EstadoDoTeste'));
+    testeNoServidor.delete('nunca');
+    assert.deepEqual([...testeNoServidor], uniao(daArea('fiscal-conferencia.prontidao.ts'), 'SituacaoDoTeste'), 'os estados da nota de teste');
+    assert.deepEqual([...L.CREDITOS], lista(daArea('fiscal-conferencia.dentro-fora.ts'), 'CREDITOS'), 'os créditos da conta');
     const padrao = daArea('fiscal-conferencia-ajustes.service.ts');
     for (const [chave, valor] of Object.entries(AJUSTES))
       assert.match(padrao, new RegExp(`DE_FABRICA[^;]*\\b${chave}: ${typeof valor === 'string' ? `'${valor}'` : valor}[, ]`), `o padrão de ${chave}`);
@@ -309,6 +327,10 @@ if (temServidor) {
       [() => c.corrigirVarios({ chave: DOIS, confirmacao: 'enviar 1', itens: [daLista], pin: '730951' }), 'CorrigirVariosDto'],
       [() => c.ajustes(), []],
       [() => c.salvarAjustes(AJUSTES), 'AjustesDto'],
+      [() => c.notaDeTeste(UM), []],
+      [() => c.fazerNotaDeTeste(UM, DOIS), 'FazerNotaDeTesteDto'],
+      [() => c.dentroOuFora(), []],
+      [() => c.planilhaDaConta(), []],
     ];
     for (const [chamar, porta] of chamadas) {
       await chamar();

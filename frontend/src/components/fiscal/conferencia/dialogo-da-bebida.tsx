@@ -4,31 +4,16 @@ import { useState } from 'react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Selo, brl, texto2 } from '@/components/ui/lista';
 import { Dialogo } from '@/components/ui/sobreposto';
-import { handleApiError } from '@/lib/api';
 import { apiConferenciaFiscal } from '@/lib/api-conferencia-fiscal';
-import { baixarAnexo } from '@/lib/anexo-do-servidor';
 import { TOM_DA_BEBIDA, ncmComPontos, type BebidaEmJaneiro } from '@/lib/conferencia-fiscal';
 import { Faixa } from './faixa';
 import { Fontes } from './fontes';
+import { useBaixarPlanilha } from './use-baixar-planilha';
 
 /** "A bebida vendida de 01 a 22/12": cada bebida, o que ela tinha de desconto e a pergunta ao contador. Só leitura: nada é marcado. */
 export function DialogoDaBebida({ d: doServidor, aoFechar }: { d: Extract<BebidaEmJaneiro, { aplica: true }>; aoFechar: () => void }) {
   const [d] = useState(doServidor);
-  const [baixando, setBaixando] = useState(false);
-  const [erro, setErro] = useState('');
-  const baixar = async () => {
-    if (baixando) return;
-    setBaixando(true);
-    setErro('');
-    try {
-      const { blob, nome } = await apiConferenciaFiscal.planilhaDasBebidas();
-      baixarAnexo(blob, nome);
-    } catch (e) {
-      setErro(handleApiError(e, 'Não consegui baixar a planilha agora.'));
-    } finally {
-      setBaixando(false);
-    }
-  };
+  const { baixando, erro, baixar } = useBaixarPlanilha(() => apiConferenciaFiscal.planilhaDasBebidas());
   const comprido = 'h-auto min-h-11 whitespace-normal';
   return (
     <Dialogo
@@ -39,7 +24,7 @@ export function DialogoDaBebida({ d: doServidor, aoFechar }: { d: Extract<Bebida
           <Button type="button" variant="outline" onClick={aoFechar}>
             Fechar
           </Button>
-          <Button type="button" variant="outline" className={comprido} disabled={baixando} onClick={() => void baixar()}>
+          <Button type="button" variant="outline" className={comprido} disabled={baixando} onClick={baixar}>
             {baixando ? 'Baixando…' : 'Baixar a planilha'}
           </Button>
           <a href={d.whatsapp} target="_blank" rel="noopener noreferrer" className={buttonVariants({ className: comprido })}>

@@ -12,12 +12,14 @@ import {
   conferenciaFiscalDisponivel, ehPresidente, empresaEContador, exigirDisponivel, exigirPresidente, linhas, linkParaOContador, listaPg,
   lojasVisiveis, naoAchei, podeConfigurar, UUID,
 } from './fiscal-conferencia.comum';
-import { daLojaOuDaEmpresa, lerConferencia, lerContextos, naRegraDaLoja, type ProdutoConferido } from './fiscal-conferencia.leitura';
+import {
+  dadosDaLoja, daLojaOuDaEmpresa, lerConferencia, lerContextos, lerDadosDasLojas, naRegraDaLoja, type ProdutoConferido,
+} from './fiscal-conferencia.leitura';
 import { buscarNcm } from './fiscal-conferencia.ncm';
 import { planilhaDaBebida } from './fiscal-conferencia.planilha';
 import {
   aliquotaDaLoja, contarNaLoja, contextoNoMarco, faltaParaOMarco, prontidaoDaLoja,
-  type ConfigDaLoja, type ContagemDosProdutos, type CredencialDaLoja, type LojaDaProntidao,
+  type ContagemDosProdutos, type LojaDaProntidao,
 } from './fiscal-conferencia.prontidao';
 import {
   avaliar, CAMPOS, contextoDaLoja, fontesPorId, fraseDoImposto, podeIrAoContador, REGRAS, REGRAS_LIDAS_EM, SEM_CONFIGURACAO,
@@ -35,8 +37,6 @@ import { CADASTRO_DO_CONTADOR, emReais } from './fiscal-conferencia.textos';
 export const POR_PAGINA = 50;
 
 const VAI_JUNTO = 'A planilha: produto, código de hoje, proposto e a regra. Sem os valores de venda.';
-
-const dataOuNada = (v: unknown): Date | null => (v ? new Date(v as string) : null);
 
 /**
  * As LEITURAS da conferência fiscal (fase FR1): a lista, o produto aberto, o que cada loja precisa ter até 01/03/2027, a bebida em janeiro
@@ -182,7 +182,7 @@ export class FiscalConferenciaService {
     const visiveis = await lojasVisiveis(this.db, u, unidade);
     const lida = await lerConferencia(this.db, u.tenantId, agora);
     const aVenda = lida.produtos.filter((p) => p.aVenda);
-    const { configs, credenciais, canais, testes } = await this.dadosDasLojas(u.tenantId);
+    const dados = await lerDadosDasLojas(this.db, u.tenantId);
 
     const contagens = new Map<string, ContagemDosProdutos>();
     const contar = (ctx: Contexto): ContagemDosProdutos => {
@@ -198,41 +198,11 @@ export class FiscalConferenciaService {
     return {
       marco: faltaParaOMarco(lida.hoje),
       lojas: visiveis.map((l) => {
-        const config: ConfigDaLoja | null = daLojaOuDaEmpresa(configs, l.id, (c) => c.unidadeId);
-        const loja: LojaDaProntidao = {
-          config,
-          credencial: daLojaOuDaEmpresa(credenciais, l.id, (c) => c.unidadeId),
-          canais: canais.filter((c) => !c.unidadeId || c.unidadeId === l.id).map((c) => c.canal),
-          teste: testes.get(l.id) ?? null,
-          produtos: contar(contextoNoMarco(config ? contextoDaLoja(config, agora) : SEM_CONFIGURACAO)),
-        };
+        const { config, credencial, canais, teste } = dadosDaLoja(dados, l.id);
+        const produtos = contar(contextoNoMarco(config ? contextoDaLoja(config, agora) : SEM_CONFIGURACAO));
+        const loja: LojaDaProntidao = { config, credencial, canais, teste, produtos };
         return { id: l.id, nome: l.nome, ...prontidaoDaLoja(loja, agora, quem) };
       }),
-    };
-  }
-
-  /** O que a Configuração fiscal, o certificado e os aplicativos dizem. Do segredo, só se existe: nenhuma coluna cifrada é lida. */
-  private async dadosDasLojas(tenantId: string) {
-    const configs = await this.db.select().from(fiscalConfig).where(eq(fiscalConfig.tenantId, tenantId)).orderBy(fiscalConfig.id);
-    const credenciais = linhas(await this.db.execute(sql`
-      select unidade_id::text as unidade_id, cert_cnpj, (cert_pfx_cifrado is not null) as tem_certificado, cert_valido_de, cert_valido_ate,
-             (csc_prod_cifrado is not null) as tem_csc_prod, (csc_homolog_cifrado is not null) as tem_csc_teste
-        from fiscal_credencial where tenant_id = ${tenantId}::uuid order by id`));
-    const canais = linhas(await this.db.execute(sql`
-      select unidade_id::text as unidade_id, canal from integracao where tenant_id = ${tenantId}::uuid and ativo order by canal, id`));
-    const testes = linhas(await this.db.execute(sql`
-      select unidade_id::text as unidade_id, nota_teste_situacao as situacao, nota_teste_em as em
-        from fiscal_conferencia_loja
-       where tenant_id = ${tenantId}::uuid and nota_teste_situacao is not null and nota_teste_em is not null`));
-    return {
-      configs,
-      credenciais: credenciais.map((c): CredencialDaLoja & { unidadeId: string | null } => ({
-        unidadeId: c.unidade_id ?? null, cnpj: c.cert_cnpj ?? null,
-        validoDe: c.tem_certificado ? dataOuNada(c.cert_valido_de) : null, validoAte: c.tem_certificado ? dataOuNada(c.cert_valido_ate) : null,
-        temCscDeProducao: !!c.tem_csc_prod, temCscDeTeste: !!c.tem_csc_teste,
-      })),
-      canais: canais.map((c) => ({ unidadeId: (c.unidade_id as string) ?? null, canal: String(c.canal) })),
-      testes: new Map(testes.map((t): [string, LojaDaProntidao['teste']] => [t.unidade_id, { situacao: t.situacao, em: new Date(t.em) }])),
     };
   }
 

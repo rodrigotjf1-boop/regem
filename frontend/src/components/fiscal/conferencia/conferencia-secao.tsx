@@ -31,6 +31,7 @@ import { BlocoDaBebida } from './bebida-em-janeiro';
 import { DialogoCorrigirVarios } from './dialogo-corrigir-varios';
 import { DialogoMandar } from './dialogo-mandar';
 import { DialogoResposta } from './dialogo-resposta';
+import { GavetaDaNotaDeTeste } from './gaveta-da-nota-de-teste';
 import { GavetaDoProduto } from './gaveta-do-produto';
 import { ListaDaConferencia } from './lista-da-conferencia';
 import { BlocoNotaDeMarco } from './nota-de-marco';
@@ -67,6 +68,8 @@ export function ConferenciaSecao({ presidente, produtoInicial, aoAbrirAjustes }:
   const [recarga, setRecarga] = useState(0);
   const [aberto, setAberto] = useState<Aberto | null>(produtoInicial ? { id: produtoInicial, nome: null } : null);
   const [dialogo, setDialogo] = useState<Dialogo | null>(null);
+  /** A loja da nota de teste aberta. */
+  const [teste, setTeste] = useState<{ id: string; nome: string } | null>(null);
 
   // A chave é o filtro: as linhas de um filtro nunca aparecem sob outro (V64). As contagens e o resumo não dependem dele — ficam os da
   // última leitura boa enquanto a lista do filtro novo não chega.
@@ -135,6 +138,7 @@ export function ConferenciaSecao({ presidente, produtoInicial, aoAbrirAjustes }:
             aoAbrir={(i) => abrir({ id: i.id, nome: i.nome })}
             aoAbrirAjustes={aoAbrirAjustes}
             aoPedir={setDialogo}
+            aoAbrirTeste={setTeste}
             aoMudar={mudou}
           />
         ) : leitura.erro ? (
@@ -150,6 +154,19 @@ export function ConferenciaSecao({ presidente, produtoInicial, aoAbrirAjustes }:
       </div>
       {aberto && (
         <GavetaDoProduto key={aberto.id} id={aberto.id} nome={aberto.nome} contador={contador} recarga={recarga} aoFechar={() => abrir(null)} aoMudar={mudou} />
+      )}
+      {teste && (
+        <GavetaDaNotaDeTeste
+          key={teste.id}
+          loja={teste}
+          recarga={recarga}
+          aoFechar={() => setTeste(null)}
+          aoMudar={mudou}
+          aoAbrirProduto={(p) => {
+            setTeste(null);
+            abrir(p);
+          }}
+        />
       )}
       {dialogo?.tipo === 'mandar' && <DialogoMandar itens={dialogo.lote.itens} mensagem={dialogo.lote.mensagem} contador={contador} {...comum} />}
       {dialogo?.tipo === 'corrigir' && <DialogoCorrigirVarios lote={dialogo.lote} {...comum} />}
@@ -172,7 +189,8 @@ function ErroDaConferencia({ motivo, aoTentar, ocupado }: { motivo: string; aoTe
 }
 
 function Conteudo({
-  geral, leitura, presidente, recarga, filtros, digitada, aoDigitar, aoFiltrar, aoIrParaALista, aoMudarPagina, aoAbrir, aoAbrirAjustes, aoPedir, aoMudar,
+  geral, leitura, presidente, recarga, filtros, digitada, aoDigitar, aoFiltrar, aoIrParaALista, aoMudarPagina, aoAbrir, aoAbrirAjustes, aoPedir, aoAbrirTeste,
+  aoMudar,
 }: {
   geral: Lida;
   leitura: Leitura<Lida>;
@@ -187,6 +205,7 @@ function Conteudo({
   aoAbrir: (i: ItemDaLista) => void;
   aoAbrirAjustes: (() => void) | null;
   aoPedir: (d: Dialogo) => void;
+  aoAbrirTeste: (loja: { id: string; nome: string }) => void;
   aoMudar: () => void;
 }) {
   const { dados } = leitura;
@@ -211,7 +230,7 @@ function Conteudo({
       )}
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-        <BlocoNotaDeMarco recarga={recarga} aoFiltrar={aoIrParaALista} />
+        <BlocoNotaDeMarco recarga={recarga} aoFiltrar={aoIrParaALista} aoAbrirTeste={presidente ? aoAbrirTeste : null} />
         <OQuePede resumo={geral.resumo} aoFiltrar={aoIrParaALista} />
         {presidente && <BlocoDaBebida recarga={recarga} />}
       </div>

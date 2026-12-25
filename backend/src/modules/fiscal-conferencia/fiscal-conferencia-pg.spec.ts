@@ -1,10 +1,11 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, Logger } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import * as forge from 'node-forge';
 import { Pool, type PoolClient } from 'pg';
 import type { AuthUser } from '../../auth/auth-user';
 import { codigosDoCadastro, type Codigos } from '../../common/codigos-fiscais';
@@ -13,27 +14,37 @@ import { dataNoFuso, somarDias } from '../../common/data';
 import * as schema from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { lerXlsx } from '../cliente/ler-xlsx';
+import { salvarCertificado } from '../fiscal/credencial';
 import { FiscalService } from '../fiscal/fiscal.service';
 import { gravarDescricoesDoNcm, gravarTabelaIbpt } from '../fiscal/ibpt/ibpt-tabela';
 import { competenciaNaUf } from '../fiscal/ibscbs-simples';
+import { chamarSefaz, SefazInalcancavel } from '../fiscal/sefaz/soap';
 import { ProdutoService } from '../produto/produto.service';
 import { RelatoriosService } from '../relatorios/relatorios.service';
 import { DE_FABRICA, FiscalConferenciaAjustesService, lerAjustes } from './fiscal-conferencia-ajustes.service';
 import { FiscalConferenciaContadorService } from './fiscal-conferencia-contador.service';
 import { FiscalConferenciaCorrecaoService } from './fiscal-conferencia-correcao.service';
+import { FiscalConferenciaDentroForaService } from './fiscal-conferencia-dentro-fora.service';
+import { FiscalConferenciaNotaTesteService } from './fiscal-conferencia-nota-teste.service';
 import { FiscalConferenciaPinService } from './fiscal-conferencia-pin.service';
 import { periodoDaVenda } from './fiscal-conferencia.bebida';
+import { CHEIA, DE_RESTAURANTE, impostoPorFora, naMediaDoMes, periodoDaConta } from './fiscal-conferencia.dentro-fora';
+import { EM_CURSO } from './fiscal-conferencia.nota-teste';
 import { FiscalConferenciaService } from './fiscal-conferencia.service';
 import { filtrarLista, linhaDaLista } from './fiscal-conferencia.telas';
-import { CADASTRO_DO_CONTADOR } from './fiscal-conferencia.textos';
+import { CADASTRO_DO_CONTADOR, CONFIGURACAO } from './fiscal-conferencia.textos';
 import { CASOS, CONTADOR, daLojaDoPrototipo, POR_QUE_FICA, vendasDoPrototipo, type Caso } from './fiscal-conferencia.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+// Nenhuma chamada sai daqui: na nota de teste, quem responde pela SEFAZ é o teste.
+jest.mock('../fiscal/sefaz/soap', () => ({ ...jest.requireActual('../fiscal/sefaz/soap'), chamarSefaz: jest.fn() }));
+
 // A CONFERÊNCIA FISCAL contra Postgres de verdade (mig 614, só nuvem). A loja do protótipo entra no banco pelos mesmos passos da tela —
 // corrigir, mandar, marcar a resposta, deixar como está — e a lista sai igual à desenhada. Depois: uma empresa não alcança a outra, o
 // gerente não recebe valor nem age, o `enviar N`, o PIN, as corridas forçadas (V72), a resposta do contador, a planilha, a bebida igual
-// ao relatório de produtos (V74) e, no fim, a emissão: o que a lista diz que trava é o que a nota recusa. Tudo inventado.
+// ao relatório de produtos (V74) e a emissão: o que a lista diz que trava é o que a nota recusa. No fim, a nota de teste (a série só dela,
+// uma por vez, sem tocar na emissão de verdade) e a conta por dentro × por fora, com a venda do relatório. Tudo inventado.
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
 if (!URL_PG) console.warn('fiscal-conferencia-pg.spec: sem TEST_PG_URL — PULADO');
@@ -84,7 +95,7 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
   let ajustes: FiscalConferenciaAjustesService;
   /** O que cada correção mandou descer às lojas. */
   const flash: string[][] = [];
-  const envDeAntes = { EDGE_MODE: process.env.EDGE_MODE, FISCAL_CONFERENCIA: process.env.FISCAL_CONFERENCIA, FISCAL_SIMULADO: process.env.FISCAL_SIMULADO };
+  const envDeAntes = Object.fromEntries(['EDGE_MODE', 'FISCAL_CONFERENCIA', 'FISCAL_SIMULADO', 'SEGREDOS_CHAVE'].map((k) => [k, process.env[k]]));
 
   const q = async (texto: string, valores: unknown[] = []) => (await pool.query(texto, valores)).rows as any[];
 
@@ -287,7 +298,7 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
     // A trilha da auditoria não se apaga: a empresa de teste fica, sem nada dentro.
     for (const tabela of [
       'fiscal_conferencia_evento', 'fiscal_conferencia_lote', 'fiscal_conferencia_pin', 'fiscal_conferencia_ajuste', 'fiscal_conferencia_loja',
-      'nota_fiscal', 'fiscal_serie', 'fiscal_credencial', 'fiscal_config', 'integracao', 'pedido_externo', 'comanda_item', 'comanda', 'produto', 'item_estoque', 'ficha_tecnica',
+      'nota_fiscal', 'fiscal_serie', 'fiscal_credencial', 'fiscal_config', 'lancamento_caixa', 'mister_dado_informado', 'integracao', 'pedido_externo', 'comanda_item', 'comanda', 'produto', 'item_estoque', 'ficha_tecnica',
       'categoria_produto', 'contador', 'mister_aprovacao', 'colaborador', 'funcao', 'unidade',
     ])
       await q(`delete from ${tabela} where tenant_id = any($1::uuid[])`, [[T, V]]).catch(() => undefined);
@@ -1025,6 +1036,375 @@ descrever('a conferência fiscal dos produtos (Postgres)', () => {
       expect(depois.slice(0, 15)).toEqual(saiu);
       const classe = (k: string) => /<cClassTrib>(\d+)</.exec(depois.find((n) => n.comanda === comandas[k]).xml)?.[1];
       expect([classe('caipi'), classe('outraCaipi')]).toEqual(['200047', '000001']);
+    });
+  });
+
+  // ─── A nota de teste ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+  describe('a nota de teste (FR-8)', () => {
+    const SENHA = 'Senha-Do-Certificado-9!';
+    /** A REDE é a única coisa trocada por um dublê: o certificado, a assinatura, o XML e o banco são de verdade. */
+    const sefaz = chamarSefaz as unknown as jest.Mock;
+    const respondeu = (cStat: string, motivo: string, corpoXml: string) =>
+      '<retEnviNFe versao="4.00" xmlns="http://www.portalfiscal.inf.br/nfe"><tpAmb>2</tpAmb><verAplic>TESTE</verAplic><cStat>104</cStat>' +
+      '<xMotivo>Lote processado</xMotivo><cUF>33</cUF><protNFe versao="4.00"><infProt><tpAmb>2</tpAmb><verAplic>TESTE</verAplic>' +
+      `<chNFe>${/Id="NFe(\d{44})"/.exec(corpoXml)?.[1]}</chNFe><dhRecbto>2026-12-22T12:00:01-03:00</dhRecbto>` +
+      `${cStat === '100' ? '<nProt>333260000000777</nProt>' : ''}<digVal>abc=</digVal><cStat>${cStat}</cStat><xMotivo>${motivo}</xMotivo>` +
+      '</infProt></protNFe></retEnviNFe>';
+    const autoriza = async ({ corpoXml }: any) => respondeu('100', 'Autorizado o uso da NF-e', corpoXml);
+    /** A SEFAZ que só responde quando o teste manda. */
+    const segurar = () => {
+      let chegou!: () => void;
+      let soltar!: () => void;
+      const chegada = new Promise<void>((r) => (chegou = r));
+      const espera = new Promise<void>((r) => (soltar = r));
+      sefaz.mockImplementationOnce(async (p: any) => {
+        chegou();
+        await espera;
+        return autoriza(p);
+      });
+      return { chegada, soltar };
+    };
+    const enviado = (n = 0): string => String(sefaz.mock.calls[n][0].corpoXml);
+    const campo = (xml: string, nome: string) => new RegExp(`<${nome}>([^<]*)<`).exec(xml)?.[1];
+
+    const certificado = () => {
+      const k = forge.pki.rsa.generateKeyPair(1024);
+      const c = forge.pki.createCertificate();
+      c.publicKey = k.publicKey;
+      c.serialNumber = '12fa9c';
+      c.validity.notBefore = new Date(Date.now() - 86_400_000);
+      c.validity.notAfter = new Date(Date.now() + 60 * 86_400_000);
+      c.setSubject([{ name: 'commonName', value: `LANCHONETE DE TESTE LTDA:${CNPJ}` }]);
+      c.setIssuer([{ name: 'commonName', value: 'AC DE TESTE' }]);
+      c.sign(k.privateKey, forge.md.sha256.create());
+      const pfx = forge.asn1.toDer(forge.pkcs12.toPkcs12Asn1(k.privateKey, [c], SENHA, { algorithm: '3des' })).getBytes();
+      return Buffer.from(pfx, 'binary').toString('base64');
+    };
+
+    let teste: FiscalConferenciaNotaTesteService;
+    const fazer = (u = paulo, onde = loja.centro, chave: string = randomUUID()) => teste.fazer(u, onde, { chave });
+    const noCentro = () => teste.ler(paulo, loja.centro);
+    const configurar = (campos: Record<string, unknown>) =>
+      q(`update fiscal_config set ${Object.keys(campos).map((c, i) => `${c} = $${i + 2}`).join(', ')} where tenant_id = $1`, [T, ...Object.values(campos)]);
+    /** O que ficou guardado de cada loja da T: a situação, a série e o número de teste, e quem está fazendo agora. */
+    const guardado = async () =>
+      Object.fromEntries((await q(
+        `select u.nome, l.nota_teste_situacao as situacao, l.teste_serie as serie, l.teste_numero as numero, l.nota_teste ? 'emCurso' as em_curso
+           from fiscal_conferencia_loja l join unidade u on u.id = l.unidade_id where l.tenant_id = $1`, [T],
+      )).map((l) => [l.nome, [l.situacao, l.serie, l.numero, l.em_curso]]));
+    /** A etiqueta da nota de teste em "A nota de 01/03/2027". */
+    const etiquetas = async () =>
+      Object.fromEntries((await conferencia.lojas(paulo, null)).lojas.map((l) => [l.nome, l.itens.find((i) => i.chave === 'nota_teste')?.rotulo]));
+
+    beforeAll(async () => {
+      process.env.SEGREDOS_CHAVE = randomBytes(32).toString('base64');
+      const auditoria = new AuditoriaService(db);
+      teste = new FiscalConferenciaNotaTesteService(db, new FiscalService(db, auditoria), relatorios, auditoria);
+      await salvarCertificado(db, T, null, { pfxBase64: certificado(), senha: SENHA });
+    });
+    beforeEach(async () => {
+      delete process.env.FISCAL_SIMULADO;
+      await recomecar();
+      await q('delete from fiscal_conferencia_loja where tenant_id = $1', [T]);
+      await configurar({ ambiente: '2', info_fisco: null, ibscbs_aliquota: aliquota('RJ', '9.1375') });
+      sefaz.mockReset();
+      sefaz.mockImplementation(autoriza);
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it('antes da primeira, a tela mostra o que iria nela, sem gravar nem mandar nada', async () => {
+      const t = await noCentro();
+      expect(t).toMatchObject({
+        loja: { id: loja.centro, nome: 'Centro' }, impede: null, ultima: { estado: 'nunca', vencida: false },
+        total: { valorCentavos: 4_000, cbsCentavos: null, ibsCentavos: null, igual: null },
+      });
+      // Um de cada tipo, o mais vendido: feito na casa, revenda, revenda com o ICMS já pago e bebida alcoólica.
+      expect(t.linhas.map((l) => [l.nome, l.quantidade, l.classificacao?.codigo, l.igual])).toEqual([
+        ['X-burger da casa', 1, '200047', null], ['Energético 250 ml', 1, '200047', null], ['Refrigerante lata 350 ml', 1, '200047', null],
+        ['Cerveja long neck 330 ml', 1, '200047', null],
+      ]);
+      expect(t.aliquota.map((a) => a.valor)).toEqual(['R$ 1.440.000,00', '4ª, no Anexo I', '9,1375%', '1,4008%', '0,0155%']);
+      expect([await guardado(), sefaz.mock.calls.length, await trilha()]).toEqual([{}, 0, []]);
+      expect(await etiquetas()).toEqual({ Barra: 'Falta', Centro: 'Falta' });
+    });
+
+    it('autorizada e com a conta conferida: passou, e nada da emissão de verdade mudou', async () => {
+      const antes = await fiscalDeVerdade();
+      const t = await fazer();
+      expect(t.ultima).toMatchObject({ estado: 'passou', vencida: false, titulo: 'Passou na SEFAZ, e a conta bate nas 4 linhas', produto: null, onde: null });
+      expect(t.linhas.map((l) => [l.valorCentavos, l.cbsCentavos, l.ibsCentavos, l.igual])).toEqual(Array(4).fill([1_000, 14, 0, true]));
+      expect(t.total).toMatchObject({ valorCentavos: 4_000, cbsCentavos: 56, igual: true });
+
+      // O que saiu: no ambiente de teste, na série só de teste, com os impostos novos em cada linha.
+      const xml = enviado();
+      expect([campo(xml, 'tpAmb'), campo(xml, 'serie'), campo(xml, 'nNF'), xml.match(/<IBSCBS>/g)?.length]).toEqual(['2', '889', '1', 4]);
+      expect(sefaz.mock.calls.map(([p]) => [p.servico, /homologacao/.test(p.url)])).toEqual([['NFeAutorizacao4', true]]);
+
+      expect(await fiscalDeVerdade()).toEqual(antes);
+      expect(await guardado()).toEqual({ Centro: ['passou', 889, 1, false] });
+      expect((await trilha()).map((l) => [l.acao, l.actor_id, l.detalhe])).toEqual([[
+        'conferencia_nota_de_teste', paulo.colaboradorId,
+        { loja: 'Centro', unidadeId: loja.centro, situacao: 'passou', cstat: '100', serie: 889, numero: 1 },
+      ]]);
+      expect(await etiquetas()).toEqual({ Barra: 'Falta', Centro: 'Passou' });
+      expect(await noCentro()).toEqual(t);
+    });
+
+    it('cada loja tem a série de teste dela, e larga a que uma nota de verdade passou a usar', async () => {
+      await fazer();
+      await fazer();
+      await fazer(paulo, loja.barra);
+      expect(await guardado()).toEqual({ Centro: ['passou', 889, 2, false], Barra: ['passou', 888, 1, false] });
+      const usou = await inserir('fiscal_serie', { id: randomUUID(), tenant_id: T, unidade_id: loja.centro, origem: 'loja', serie: 889 });
+      try {
+        await fazer();
+      } finally {
+        await q('delete from fiscal_serie where id = $1', [usou]);
+      }
+      expect(await guardado()).toMatchObject({ Centro: ['passou', 887, 1, false], Barra: ['passou', 888, 1, false] });
+      expect([campo(enviado(3), 'serie'), campo(enviado(3), 'nNF')]).toEqual(['887', '1']);
+    });
+
+    it('a mesma tentativa repetida devolve o que a primeira fez, sem mandar outra nota', async () => {
+      const chave = randomUUID();
+      const feito = await fazer(paulo, loja.centro, chave);
+      expect(await fazer(pedro, loja.centro, chave.toUpperCase())).toEqual(feito);
+      expect([sefaz.mock.calls.length, (await trilha()).length, await guardado()]).toEqual([1, 1, { Centro: ['passou', 889, 1, false] }]);
+    });
+
+    it('duas ao mesmo tempo na mesma loja: a segunda não sai, e a tela diz que está sendo feita', async () => {
+      const { chegada, soltar } = segurar();
+      const primeira = fazer();
+      await chegada;
+      await recusa(fazer(pedro), 'TESTE_EM_CURSO');
+      expect((await teste.ler(pedro, loja.centro)).impede).toEqual({ texto: EM_CURSO, onde: null });
+      expect((await teste.ler(pedro, loja.barra)).impede).toBeNull();
+      soltar();
+      expect((await primeira).ultima.estado).toBe('passou');
+      expect([(await noCentro()).impede, sefaz.mock.calls.length]).toEqual([null, 1]);
+    });
+
+    it('a que passou da validade não escreve por cima da seguinte', async () => {
+      const { chegada, soltar } = segurar();
+      const lenta = fazer();
+      await chegada;
+      await q(`update fiscal_conferencia_loja set nota_teste = jsonb_set(nota_teste, '{emCurso,desde}', to_jsonb(now() - interval '3 minutes')) where unidade_id = $1`, [
+        loja.centro,
+      ]);
+      const seguinte = await fazer(pedro);
+      soltar();
+      expect(await lenta).toEqual(seguinte);
+      expect(await guardado()).toEqual({ Centro: ['passou', 889, 2, false] });
+      expect((await trilha()).map((l) => [l.actor_id, l.detalhe.numero])).toEqual([[pedro.colaboradorId, 2]]);
+    });
+
+    it('o produto que a SEFAZ recusaria para a nota no Regem, sem gastar número; corrigido, ela sai', async () => {
+      await q(`update produto set ncm = '2106' where id = $1`, [id.xburger]);
+      expect((await fazer()).ultima).toMatchObject({
+        estado: 'parou', titulo: 'O Regem parou antes de mandar', produto: { id: id.xburger, nome: 'X-burger da casa' }, onde: null,
+        texto: 'X-burger da casa está com o NCM incompleto: a SEFAZ recusaria. Corrija o produto e teste de novo.',
+      });
+      expect([await guardado(), sefaz.mock.calls.length]).toEqual([{ Centro: ['parou', null, null, false] }, 0]);
+      expect(await etiquetas()).toMatchObject({ Centro: 'Parou antes' });
+      await q(`update produto set ncm = '2106.90.90' where id = $1`, [id.xburger]);
+      expect((await fazer()).ultima.estado).toBe('passou');
+      expect(await guardado()).toEqual({ Centro: ['passou', 889, 1, false] });
+    });
+
+    it('a recusa da SEFAZ aponta o produto, o silêncio nunca vira "passou", e o número usado não volta', async () => {
+      sefaz.mockImplementationOnce(async ({ corpoXml }: any) => respondeu('999', 'Rejeicao: codigo invalido [nItem:2]', corpoXml));
+      expect((await fazer()).ultima).toMatchObject({ estado: 'recusada', produto: { id: id.energ, nome: 'Energético 250 ml' }, texto: expect.stringContaining('codigo invalido') });
+      expect(await guardado()).toEqual({ Centro: ['recusada', 889, 1, false] });
+      sefaz.mockImplementationOnce(async () => {
+        throw new SefazInalcancavel('tempo esgotado');
+      });
+      const calada = await fazer();
+      expect(calada.ultima).toMatchObject({ estado: 'sem_resposta', titulo: 'A SEFAZ não respondeu', produto: null });
+      expect(calada.linhas.every((l) => l.cbsCentavos === null && l.igual === null)).toBe(true);
+      expect(await etiquetas()).toMatchObject({ Centro: 'Sem resposta' });
+      await fazer();
+      expect(await guardado()).toEqual({ Centro: ['passou', 889, 3, false] });
+    });
+
+    it('a SEFAZ aceita e a conta não é a da regra oficial: não passou, e o suporte da DMS fica sabendo', async () => {
+      const avisos = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      await configurar({ ibscbs_aliquota: { ...aliquota('RJ', '9.1375'), pCBSSN: '1.5000' } });
+      const t = await fazer();
+      expect(t.ultima).toMatchObject({ estado: 'conta_nao_bate', titulo: 'A SEFAZ aceitou, mas a conta não bate' });
+      expect(t.linhas.map((l) => l.igual)).toEqual([false, false, false, false]);
+      expect(avisos.mock.calls.map(([m]) => /^NOTA DE TESTE: a SEFAZ aceitou e a conta não é/.test(String(m)))).toEqual([true]);
+      expect(await etiquetas()).toMatchObject({ Centro: 'A conta não bate' });
+    });
+
+    it('na loja que já emite notas de verdade, o teste sai no ambiente de teste e ela continua em produção', async () => {
+      await configurar({ ambiente: '1', info_fisco: 'FECP: nao incidente.' });
+      const antes = await fiscalDeVerdade();
+      expect((await fazer()).ultima.estado).toBe('passou');
+      expect([campo(enviado(), 'tpAmb'), /homologacao/.test(sefaz.mock.calls[0][0].url)]).toEqual(['2', true]);
+      expect(await fiscalDeVerdade()).toEqual(antes);
+      expect(await q('select distinct ambiente from fiscal_config where tenant_id = $1', [T])).toEqual([{ ambiente: '1' }]);
+    });
+
+    it('mudou a receita dos 12 meses: a nota de teste pede para ser refeita', async () => {
+      await fazer();
+      await configurar({ ibscbs_aliquota: { ...aliquota('RJ', '9.1375'), rbt12: '1500000.00' } });
+      expect((await noCentro()).ultima).toMatchObject({ estado: 'passou', vencida: true, titulo: 'Refaça a nota de teste', texto: expect.stringMatching(/mudou a receita dos 12 meses\.$/) });
+      expect(await etiquetas()).toMatchObject({ Centro: 'Refaça' });
+    });
+
+    it('o que impede aparece antes do toque, e a porta recusa com a mesma frase', async () => {
+      await configurar({ ibscbs_aliquota: null });
+      const { impede } = await noCentro();
+      expect(impede).toEqual({ texto: expect.stringMatching(/^Falta a receita dos 12 meses/), onde: CONFIGURACAO });
+      await expect(fazer()).rejects.toMatchObject({ response: { code: 'TESTE_IMPEDIDO', message: impede!.texto } });
+      await expect(fazer(tadeu, loja.maceio)).rejects.toMatchObject({ response: { code: 'TESTE_IMPEDIDO', message: 'O teste é da nota do Simples Nacional.' } });
+      expect([await guardado(), sefaz.mock.calls.length, await trilha()]).toEqual([{}, 0, []]);
+    });
+
+    it('só o presidente, só na empresa dele, e só com a chave ligada', async () => {
+      for (const tentar of [() => teste.ler(gerson, loja.centro), () => fazer(gerson)]) await recusa(tentar(), 'SO_PRESIDENTE');
+      for (const tentar of [() => teste.ler(tadeu, loja.centro), () => fazer(tadeu), () => teste.ler(paulo, 'centro')]) await recusa(tentar(), 'LOJA_NAO_ENCONTRADA');
+      for (const corpo of [{}, null, { chave: 'abc' }, { chave: randomUUID(), ambiente: '1' }]) await recusa(teste.fazer(paulo, loja.centro, corpo), 'CORPO_INVALIDO');
+      delete process.env.FISCAL_CONFERENCIA;
+      try {
+        for (const tentar of [noCentro, () => fazer()]) await recusa(tentar(), 'CONFERENCIA_INDISPONIVEL');
+      } finally {
+        process.env.FISCAL_CONFERENCIA = '1';
+      }
+      expect([await guardado(), sefaz.mock.calls.length, await trilha()]).toEqual([{}, 0, []]);
+    });
+
+    it('um erro que ninguém previu não deixa a loja esperando a vez', async () => {
+      const caiu = { emitirNotaDeTeste: async () => Promise.reject(new Error('caiu no meio')) } as any;
+      const quebrado = new FiscalConferenciaNotaTesteService(db, caiu, relatorios, new AuditoriaService(db));
+      await expect(quebrado.fazer(paulo, loja.centro, { chave: randomUUID() })).rejects.toThrow('caiu no meio');
+      expect((await noCentro()).impede).toBeNull();
+      expect((await fazer()).ultima.estado).toBe('passou');
+    });
+  });
+
+  // ─── Por dentro × por fora ─────────────────────────────────────────────────────────────────────────────────────────────
+
+  describe('por dentro × por fora (FR-7)', () => {
+    let conta: FiscalConferenciaDentroForaService;
+    /** A loja de teste vende desde ontem: a média de um mês sai de um dia. */
+    const noMes = (centavos: number) => naMediaDoMes(centavos, 1);
+    const ontem = () => somarDias(hoje(), -1);
+    const pronta = async (u = paulo, unidade: string | null = null): Promise<any> => {
+      const d = await conta.ler(u, unidade);
+      expect(d).toMatchObject({ situacao: 'pronta' });
+      return d;
+    };
+    const numero = (d: any, chave: string) => d.numeros.find((n: any) => n.chave === chave);
+    /** As tabelas de outras frentes que a conta lê: o banco do CI é o da loja, sem as que são só da nuvem. */
+    const criarSeFaltar = async (arq: string, tabela: string) => {
+      const [{ existe }] = await q(`select to_regclass(current_schema() || '.' || $1) is not null as existe`, [tabela]);
+      if (!existe) await aplicar(arq);
+    };
+
+    beforeAll(async () => {
+      await criarSeFaltar('492_mister_dado_informado.sql', 'mister_dado_informado');
+      await criarSeFaltar('499_banco_e_repasses.sql', 'banco_lancamento');
+      await criarSeFaltar('549_99_repasses_pela_api.sql', 'repasse_99_pedido');
+      conta = new FiscalConferenciaDentroForaService(db, relatorios);
+    });
+    beforeEach(recomecar);
+
+    it('a conta é da empresa inteira, aberta por qualquer loja, e a venda é a do relatório', async () => {
+      const antes = [await guardadoEm(T), await fiscalDeVerdade()];
+      const d = await pronta(paulo, loja.centro);
+      const { inicio, fim } = periodoDaConta(hoje());
+      const oficial = (await relatorios.linhasDaVendaOficial(T, inicio, fim, null)).reduce((s, l) => s + Math.round(Number(l.fat) * 100), 0);
+      const [casa, alcool, revenda] = ['casa', 'alcool', 'revenda'].map((k) => numero(d, k).centavos);
+      expect([casa + alcool + revenda, d.dentro.linhas[0].centavos]).toEqual([noMes(oficial), noMes(oficial)]);
+      expect([casa, alcool, revenda].every((v) => v > 0)).toBe(true);
+      expect(d).toMatchObject({
+        quem: 'As duas lojas', periodo: `média de um mês, com as vendas de ${ontem().split('-').reverse().join('/')}`,
+        contador: { nome: CONTADOR, temWhatsapp: true, onde: null }, whatsapp: expect.stringMatching(/^https:\/\/wa\.me\/5521999990001\?text=/),
+      });
+      expect([await pronta(paulo, loja.barra), await pronta()]).toEqual([d, d]);
+      expect([await guardadoEm(T), await fiscalDeVerdade()]).toEqual(antes); // só lê
+    });
+
+    it('uma empresa não entra na conta da outra, e cada CNPJ faz a sua', async () => {
+      const d = await pronta(tadeu, loja.aracaju);
+      expect([d.quem, d.dentro.linhas[0].centavos, d.dentro.linhas[1].detalhe]).toEqual(['Aracaju', noMes(100_000), '8,0000% da venda']);
+      expect(await conta.ler(tadeu, loja.maceio)).toMatchObject({ situacao: 'nao_se_aplica', titulo: 'Esta conta é do Simples Nacional' });
+      await recusa(conta.planilha(tadeu, loja.maceio), 'SEM_CONTA');
+      await recusa(conta.ler(tadeu, loja.centro), 'LOJA_NAO_ENCONTRADA');
+      for (const tentar of [() => conta.ler(gerson, loja.centro), () => conta.planilha(gerson, loja.centro)]) await recusa(tentar(), 'SO_PRESIDENTE');
+    });
+
+    it('as compras: o que foi recebido, com a correção da nota, e só até ontem', async () => {
+      const item_id = await inserir('item_estoque', { tenant_id: T, nome: 'Farinha de teste', unidade_medida: 'kg', custo_medio: 7 });
+      await inserir('item_estoque_unidade', { id: randomUUID(), tenant_id: T, item_id, unidade_id: loja.centro, custo_medio: 2 });
+      const entrou = (m: Record<string, unknown>) =>
+        inserir('movimento_estoque', { tenant_id: T, item_id, unidade_id: loja.centro, tipo: 'entrada', motivo: 'recebimento', data: ontem(), ...m });
+      try {
+        const nota = await entrou({ quantidade: 10, custo_unitario: 4 });
+        await entrou({ quantidade: -10, custo_unitario: 4, motivo: 'Embalagem errada', ref_tipo: 'correcao_estorno', ref_id: nota, corrige_id: nota });
+        await entrou({ quantidade: 2, custo_unitario: 15, motivo: 'Embalagem errada', ref_tipo: 'correcao', ref_id: nota, corrige_id: nota }); // R$ 30,00
+        await entrou({ quantidade: 5, motivo: 'compra' }); // sem custo na linha: o da loja, R$ 2,00 → R$ 10,00
+        await entrou({ quantidade: 3, custo_unitario: 100, motivo: 'ajuste' });
+        await entrou({ quantidade: 3, custo_unitario: 100, tipo: 'saida', motivo: 'venda' });
+        await entrou({ quantidade: 3, custo_unitario: 100, data: hoje() });
+        const d = await pronta();
+        expect(numero(d, 'compras').centavos).toBe(noMes(4_000));
+        expect(d.fora.todas.linhas.at(-1).centavos).toBe(-impostoPorFora(noMes(4_000), CHEIA));
+      } finally {
+        for (const tabela of ['movimento_estoque', 'item_estoque_unidade']) await q(`delete from ${tabela} where item_id = $1`, [item_id]);
+        await q('delete from item_estoque where id = $1', [item_id]);
+      }
+      expect(numero(await pronta(), 'compras').centavos).toBe(0);
+    });
+
+    it('a comissão da 99: a que ela cobrou, menos a que devolveu; sem repasse no período, a conta diz que não sabe', async () => {
+      const ligacao = await inserir('integracao', { tenant_id: T, unidade_id: loja.centro, canal: '99food', ativo: true });
+      const repasse = (m: Record<string, unknown>) =>
+        inserir('repasse_99_pedido', { tenant_id: T, unidade_id: loja.centro, chave: randomUUID(), tipo: 1, ocorrido_em: ontemAoMeioDia(), repasse_centavos: 0, ...m });
+      try {
+        const semRepasse = await pronta();
+        expect(numero(semRepasse, 'aplicativos')).toMatchObject({ centavos: null, deOnde: 'A da 99 ainda não chegou neste período.' });
+        expect(semRepasse.naoSabe.some((x: string) => x.startsWith('A comissão da 99, que também sai da base.'))).toBe(true);
+        await repasse({ comissao_centavos: -3_000, comissao_subsidio_centavos: 500, logistica_centavos: -800, taxa_pagamento_centavos: -200 });
+        await repasse({ tipo: 2, comissao_centavos: 1_000 }); // o pedido estornado: a comissão volta
+        await repasse({ comissao_centavos: -9_999, ocorrido_em: new Date() }); // de hoje
+        const d = await pronta();
+        expect(numero(d, 'aplicativos')).toMatchObject({ centavos: noMes(2_300), deOnde: 'A comissão e a entrega que a 99 cobrou.' });
+        expect(d.fora.todas.linhas[1]).toMatchObject({
+          detalhe: '6,30%, sem a comissão do aplicativo', centavos: impostoPorFora(numero(d, 'casa').centavos - noMes(2_300), DE_RESTAURANTE),
+        });
+      } finally {
+        await q('delete from repasse_99_pedido where tenant_id = $1', [T]);
+        await q('delete from integracao where id = $1', [ligacao]);
+      }
+      expect(numero(await pronta(), 'aplicativos')).toBeUndefined();
+    });
+
+    it('a folha: a que saiu do caixa ou, se houver, a informada ao Mister; e ela não muda a conta', async () => {
+      const semFolha = await pronta();
+      expect(numero(semFolha, 'folha')).toMatchObject({ centavos: null, deOnde: 'Ainda sem lançamento de folha no Regem.' });
+      const saida = (categoria: string, valor: number) =>
+        inserir('lancamento_caixa', { tenant_id: T, unidade_id: loja.centro, tipo: 'saida', valor, data: ontem(), categoria });
+      await saida('Folha de pagamento', 50);
+      await saida('Fornecedor', 80);
+      const lancada = await pronta();
+      expect(numero(lancada, 'folha')).toMatchObject({ centavos: noMes(5_000), deOnde: 'As saídas do caixa lançadas como folha ou salário.' });
+      await inserir('mister_dado_informado', {
+        tenant_id: T, tipo: 'folha_mensal', valor_centavos: 1_234_500, data_referencia: ontem(), informado_por: paulo.colaboradorId, chave: randomUUID(),
+      });
+      const informada = await pronta();
+      expect(numero(informada, 'folha')).toMatchObject({ centavos: 1_234_500, deOnde: expect.stringMatching(/^A folha informada ao Mister em \d\d\/\d\d\/\d{4}\.$/) });
+      expect([lancada.fora, informada.fora]).toEqual([semFolha.fora, semFolha.fora]);
+    });
+
+    it('a planilha leva a mesma conta', async () => {
+      const d = await pronta();
+      const { arquivo, bytes } = await conta.planilha(paulo, null);
+      expect(arquivo).toBe(`por-dentro-e-por-fora-${hoje()}.xlsx`);
+      const total = lerXlsx(bytes).find((l) => l[0] === 'Por dentro, no DAS' && l[1] === 'Total');
+      expect(Math.round(Number(total?.[3]) * 100)).toBe(d.dentro.totalCentavos);
     });
   });
 });
