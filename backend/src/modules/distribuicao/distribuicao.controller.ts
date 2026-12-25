@@ -797,7 +797,7 @@ export class DistribuicaoController {
   @Post('ibpt')
   @UseGuards(DistribuicaoGuard, PerfilDistGuard)
   @PerfilDist('diretoria', 'tecnico')
-  @UseInterceptors(FilesInterceptor('arquivos', 40, { limits: { fileSize: 40 * 1024 * 1024 } }))
+  @UseInterceptors(FilesInterceptor('arquivos', 40, { defParamCharset: 'utf8', limits: { fileSize: 40 * 1024 * 1024 } }))
   async enviarIbpt(@DistUser() u: DistCtx, @UploadedFiles() arquivos: any[]) {
     const r = await this.ibpt.importar(
       (arquivos ?? []).map((a) => ({ nome: String(a.originalname ?? ''), dados: a.buffer as Buffer })),

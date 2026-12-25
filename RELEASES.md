@@ -22,6 +22,11 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **O nome do arquivo enviado com acento chega certo (25/12; sem migration; ERR-1973) — depois do `.exe` 1.30.23; vale na nuvem com
+  o deploy do merge.** "contrato de adesão.pdf" ficava gravado com as letras trocadas em todo envio de arquivo (Vencimentos, convenção
+  coletiva, contrato assinado, comprovantes, planilhas de clientes e do estoque, fotos). Só `backend/`. A loja com servidor próprio
+  recebe com o próximo `.zip` ou `.exe`.
+
 - **A pausa do iFood passa a ser conferida lá, e o que não bate aparece na tela; o aviso do pedido que entra num dia fechado; e a
   recusa desse pedido, desligada (25/12; sem migration) — depois do `.exe` 1.30.23; vale na nuvem com o deploy do merge. Pede o Orzuni
   com a porta 1.4.0, no ar desde 25/12.** Quem leva a pausa ao iFood e à 99, confere, avisa e recusa é sempre a nuvem: nada disso espera

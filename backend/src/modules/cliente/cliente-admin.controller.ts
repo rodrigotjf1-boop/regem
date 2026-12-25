@@ -106,7 +106,7 @@ export class ClienteAdminController {
   @Post('importar-vcf/previa')
   @Roles('presidente', 'gerente')
   @RequirePerm('clientes_importar')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 2 * 1024 * 1024 } }))
+  @UseInterceptors(FileInterceptor('file', { defParamCharset: 'utf8', limits: { fileSize: 2 * 1024 * 1024 } }))
   importarVcfPrevia(@CurrentUser() user: AuthUser, @UploadedFile() file?: { buffer?: Buffer }) {
     return this.service.previewVcf(user.tenantId, file?.buffer?.toString('utf8') ?? '');
   }
@@ -117,7 +117,7 @@ export class ClienteAdminController {
   @Post('importar-planilha/previa')
   @Roles('presidente', 'gerente')
   @RequirePerm('clientes_importar')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+  @UseInterceptors(FileInterceptor('file', { defParamCharset: 'utf8', limits: { fileSize: 5 * 1024 * 1024 } }))
   importarPlanilhaPrevia(
     @CurrentUser() user: AuthUser,
     @UploadedFile() file?: { buffer?: Buffer; originalname?: string },
