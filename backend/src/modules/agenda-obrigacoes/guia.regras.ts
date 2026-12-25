@@ -197,8 +197,10 @@ export function conferirGuia(g: GuiaLida, e: Esperado, contadorConfirmou = false
     linha('vencimento', 'Vencimento', semDado, diaBr(e.vence), 'sem_dado', 'Não dá para comparar');
     nao('sem_vencimento', 'A guia não diz quando vence.');
   } else {
-    const bate = g.vencimento === e.vence || g.vencimento === e.naRegra;
-    linha('vencimento', 'Vencimento', diaBr(g.vencimento), diaBr(e.vence), bate ? 'sim' : 'nao', bate ? 'Confere' : 'Diferente');
+    const pelaRegra = g.vencimento !== e.vence && g.vencimento === e.naRegra;
+    const bate = g.vencimento === e.vence || pelaRegra;
+    // As duas datas diferentes, e "Confere" ao lado: a linha diz de onde vem a da guia.
+    linha('vencimento', 'Vencimento', diaBr(g.vencimento), `${diaBr(e.vence)}${pelaRegra ? ` (na regra, ${diaBr(g.vencimento)})` : ''}`, bate ? 'sim' : 'nao', bate ? 'Confere' : 'Diferente');
     if (!bate) nao('outro_vencimento', `A guia vence ${diaEscrito(g.vencimento)}, e na agenda vence ${diaEscrito(e.vence)}.`);
   }
 
@@ -219,18 +221,19 @@ export function conferirGuia(g: GuiaLida, e: Esperado, contadorConfirmou = false
 
   conferirAForma(g, tipo, linha, nao);
 
+  const naoDiz = 'A guia não diz';
   if (e.pagaEm) {
-    linha('paga', 'Já paga?', '', `Paga em ${diaBr(e.pagaEm)}`, 'nao', 'Repetida');
+    linha('paga', 'Já paga?', naoDiz, `Paga em ${diaBr(e.pagaEm)}`, 'nao', 'Repetida');
     nao('ja_paga', `${e.nome} já consta como pago em ${diaBr(e.pagaEm)}.`);
   } else if (e.outra) {
     const dela = `${e.outra.valorCentavos ? `, de ${emReais(e.outra.valorCentavos)}` : ''}${e.outra.vencimento ? `, com vencimento em ${diaBr(e.outra.vencimento)}` : ''}`;
-    linha('paga', 'Já paga?', '', e.outra.lancada ? 'Já está em Contas a pagar' : 'Já chegou outra', 'nao', 'Repetida');
+    linha('paga', 'Já paga?', naoDiz, e.outra.lancada ? 'Já está em Contas a pagar' : 'Já chegou outra', 'nao', 'Repetida');
     nao(
       'outra_guia',
       `Já ${e.outra.lancada ? 'está em Contas a pagar' : 'chegou'} outra guia desta obrigação${dela}. ${e.outra.lancada ? 'Se esta é a certa, desfaça o lançamento da outra antes.' : 'Descarte a que não vale.'}`,
       `Chegaram duas guias desta obrigação${dela ? `, e a outra é a${dela.slice(1)}` : ''}. Qual vale?`,
     );
-  } else linha('paga', 'Já paga?', '', 'Ainda não', 'sim', 'Confere');
+  } else linha('paga', 'Já paga?', naoDiz, 'Ainda não', 'sim', 'Confere');
 
   const nunca = motivos.filter((m) => NUNCA.has(m.motivo));
   if (nunca.length)

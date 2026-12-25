@@ -12,7 +12,7 @@ const linha = (mais: Partial<LinhaDaAgenda>): LinhaDaAgenda => {
   const tipo = mais.tipo ?? 'das';
   const l = {
     tipo, competencia: '2026-12', lugar: 'empresa', lojaId: null, nome: 'DAS de dezembro', sub: 'A guia única do Simples', escopo: 'Empresa toda', situacao: 'prevista' as const, parada: null,
-    naConta: false, abre: null, vence: '2027-01-20', ultimoDiaSeguro: '2027-01-19', pagaEm: null, entregueEm: null, quemFaz: quemFazAObrigacao(tipo), valorCentavos: 2_130_000, estimado: true,
+    naConta: false, contaVence: null, abre: null, vence: '2027-01-20', ultimoDiaSeguro: '2027-01-19', pagaEm: null, entregueEm: null, quemFaz: quemFazAObrigacao(tipo), valorCentavos: 2_130_000, estimado: true,
     podeVirMaior: false, ...mais,
   };
   return { ...l, id: idDaObrigacao(l) };
@@ -84,7 +84,29 @@ describe('agenda de impostos e obrigações: a lista', () => {
     expect(acoesDaObrigacao(l, true)).toEqual(['ver_em_contas', 'perguntar']);
     const venceu = { ...l, situacao: 'atrasada' as const, vence: '2026-12-21' };
     expect([oQuePedeVoce([venceu]).itens[0].porque, faixaDaObrigacao(venceu, true).texto]).toEqual([
-      'Venceu segunda, 21/12 · a guia está segurada em Contas a pagar', 'A guia está segurada em Contas a pagar. Veja lá quem recebe antes de pagar.',
+      'Venceu segunda, 21/12 · a guia ficou segurada em Contas a pagar', 'A guia está segurada em Contas a pagar. Veja lá quem recebe antes de pagar.',
+    ]);
+  });
+
+  it('a que venceu e já tem a guia: a frase manda lançar ou ver o que não bate, e não pedir outra guia ao contador', () => {
+    const de = (mais: Partial<LinhaDaAgenda>, presidente = true) => {
+      const l = linha({ tipo: 'fgts', nome: 'FGTS de novembro', situacao: 'atrasada', vence: '2026-12-18', ...mais });
+      return [oQuePedeVoce([l], presidente).itens[0].porque, faixaDaObrigacao(l, presidente).texto];
+    };
+    expect(de({})).toEqual(['Venceu sexta, 18/12 · pergunte ao contador', 'Se já foi paga, dê baixa com o PIN.']);
+    expect(de({ parada: 'para_lancar' })).toEqual([
+      'Venceu sexta, 18/12 · a guia chegou: falta lançar com o PIN', 'A guia chegou e bate com a agenda: lance com o PIN. Se já foi paga, dê baixa com o PIN.',
+    ]);
+    expect(de({ parada: 'segurada' })).toEqual([
+      'Venceu sexta, 18/12 · a guia chegou e ficou segurada', 'A guia que chegou não bate com a agenda: veja o que é e pergunte ao contador. Se já foi paga, dê baixa com o PIN.',
+    ]);
+    // A guia atualizada tem outro dia: a frase diz qual, para a pessoa não achar que perdeu o prazo dela.
+    expect(de({ naConta: true, contaVence: '2026-12-28' })).toEqual([
+      'Venceu sexta, 18/12 · a guia está em Contas a pagar, e vence segunda, 28/12', 'A guia está em Contas a pagar, e vence segunda, 28/12. Se já foi paga, a baixa se dá lá.',
+    ]);
+    // O gerente, na taxa da loja dele.
+    expect(de({ tipo: 'taxa_prefeitura', competencia: '2026', parada: 'para_lancar' }, false)).toEqual([
+      'Venceu sexta, 18/12 · a guia chegou: falta o presidente lançar', 'A guia chegou e bate com a agenda: o presidente lança com o PIN. Se já foi paga, o presidente dá baixa com o PIN.',
     ]);
   });
 
@@ -163,6 +185,9 @@ describe('agenda de impostos e obrigações: as frases', () => {
     const inicio = saudacao('Alex', 'Lanchonete Modelo');
     expect(perguntaAoContador(linha({}), inicio)).toBe('Olá, Alex! Aqui é da Lanchonete Modelo. Sobre: DAS de dezembro, que vence quarta, 20/01. Já saiu a guia?');
     expect(perguntaAoContador(linha({ tipo: 'dctfweb', situacao: 'atrasada', nome: 'DCTFWeb de outubro', vence: '2026-11-30' }), inicio)).toContain('que venceu segunda, 30/11. Já foi entregue?');
+    expect([perguntaAoContador(linha({ tipo: 'salario' }), inicio), perguntaAoContador(linha({ tipo: 'decimo_2' }), inicio)]).toEqual([
+      expect.stringMatching(/ Qual é o total da folha\?$/), expect.stringMatching(/ Qual é o total a pagar\?$/),
+    ]);
     expect(perguntaAoContador(linha({ tipo: 'janela_ibs_cbs', nome: 'IBS e CBS', abre: '2027-03-01', vence: '2027-03-31' }), inicio).split('\n')).toHaveLength(5);
     const mes = mensagemDoMes('2027-01', [linha({}), linha({ tipo: 'salario', nome: 'Salários de dezembro', escopo: 'Loja Centro', vence: '2027-01-07' })], ['A empresa entrega a DeSTDA?'], inicio);
     expect(mes).toBe([

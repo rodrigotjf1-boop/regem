@@ -169,7 +169,7 @@ function guia(d: GuiaDigitada = {}, mais: Partial<GuiaNaAgenda> = {}): GuiaNaAge
   if (!lida.ok) throw new Error(lida.motivo);
   return {
     id: `g${++nGuia}`, obrigacaoId: 'l1', versao: '1', agora: 'chegou', lida: lida.guia, fechada: false, identidade: `i${nGuia}`, origem: 'digitada', fotoRef: null, mandada: null, confirmada: null,
-    lancada: null, contaId: null, tituloId: null, naContaCentavos: null, pagaEm: null, pagaCentavos: null, ...mais,
+    lancada: null, contaId: null, tituloId: null, naContaCentavos: null, naContaVence: null, pagaEm: null, pagaCentavos: null, ...mais,
   };
 }
 /** Uma obrigação da empresa de uma loja só, como a leitura a monta. */
@@ -211,7 +211,10 @@ describe('a obrigação, da regra ao que está gravado', () => {
 
   it('o estado é o da conta: lançada, segurada lá, paga lá e de volta à agenda', () => {
     const lancada = montar(NOVEMBRO, { guias: [guia({}, { agora: 'lancada', naContaCentavos: 12_100_00 })], hoje: '2026-12-17' });
-    expect(lancada).toMatchObject({ situacao: 'lancada', naConta: true, parada: null, valorCentavos: 12_100_00, valorDe: 'conta' });
+    expect(lancada).toMatchObject({ situacao: 'lancada', naConta: true, contaVence: null, parada: null, valorCentavos: 12_100_00, valorDe: 'conta' });
+    // O dia da conta só interessa quando é depois do da agenda, e enquanto ela não está paga.
+    const comDia = (naContaVence: string, agora: 'lancada' | 'paga' = 'lancada') => montar(NOVEMBRO, { guias: [guia({}, { agora, naContaVence })], hoje: '2026-12-23' }).contaVence;
+    expect([comDia('2026-12-20'), comDia('2026-12-21'), comDia('2026-12-28'), comDia('2026-12-28', 'paga')]).toEqual([null, null, '2026-12-28', null]);
     expect(montar(NOVEMBRO, { guias: [guia({}, { agora: 'segurada_nas_contas' })], hoje: '2026-12-17' })).toMatchObject({ situacao: 'vencelogo', naConta: false, parada: 'nas_contas' });
     const paga = montar(NOVEMBRO, { guias: [guia({}, { agora: 'paga', naContaCentavos: 12_000_00, pagaEm: '2026-12-18', pagaCentavos: 12_000_00 })] });
     expect(paga).toMatchObject({ situacao: 'paga', pagaEm: '2026-12-18', valorCentavos: 12_000_00, valorDe: 'pago' });

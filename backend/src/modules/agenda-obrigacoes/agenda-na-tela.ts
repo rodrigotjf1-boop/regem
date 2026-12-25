@@ -178,7 +178,10 @@ export function pagamentoNaTela(o: Obrigacao, v: QuemOlha): LinhaDoPagamento[] |
           : { titulo: 'Em Contas a pagar', valor: 'Ainda não', detalhe: acabou(o.situacao) ? 'Foi paga sem passar por lá' : `Entra quando ${v.presidente ? 'você' : 'o presidente'} lançar a guia com o PIN` },
     o.pagaEm || o.situacao === 'paga'
       ? { titulo: 'Paga', valor: o.pagaEm ? diaBr(o.pagaEm) : 'Sim', detalhe: o.linha?.pagaEm ? `Declarada com o PIN${o.linha.baixa?.nome ? ` por ${deFora(o.linha.baixa.nome, 40)}` : ''}` : 'A baixa está em Contas a pagar' }
-      : { titulo: 'Paga', valor: 'Ainda não', detalhe: o.naConta || o.parada === 'nas_contas' ? 'A baixa se dá em Contas a pagar, pelo extrato ou com o PIN' : 'A baixa se dá aqui, com o PIN' },
+      : {
+          titulo: 'Paga', valor: 'Ainda não',
+          detalhe: o.naConta || o.parada === 'nas_contas' ? 'A baixa se dá em Contas a pagar, pelo extrato ou com o PIN' : v.presidente ? 'A baixa se dá aqui, com o PIN' : 'Quem dá a baixa é o presidente, com o PIN',
+        },
   ];
   if (area === 'imposto')
     linhas.push(
@@ -221,7 +224,7 @@ export function extrasNaTela(o: Obrigacao, v: QuemOlha, consignado: boolean): Ex
 }
 
 /** De onde vem a data, e o que o contador disse dela. */
-export function deOndeNaTela(o: Obrigacao, taxa: LojaDaAgenda['taxa'] | null, conferirComContador: boolean) {
+export function deOndeNaTela(o: Obrigacao, v: QuemOlha, taxa: LojaDaAgenda['taxa'] | null, conferirComContador: boolean) {
   const { linha } = o;
   const por = linha?.contador ? `Anotado por ${deFora(linha.contador.nome, 40) || 'quem conferiu'}` : '';
   const DISSE = { confere: 'Conferida', outra_data: `Ele corrigiu para ${diaBr(o.vence)}`, nao_tem: 'Ele disse que a empresa não tem esta obrigação' };
@@ -232,7 +235,10 @@ export function deOndeNaTela(o: Obrigacao, taxa: LojaDaAgenda['taxa'] | null, co
     fontes: fontesPorId(OBRIGACOES[o.tipo].fontes),
     contador: linha?.disse
       ? { texto: `${DISSE[linha.disse]}${linha.contador ? ` em ${noDia(linha.contador.em, o.fuso)}` : ''}`, detalhe: por }
-      : { texto: 'Ainda não', detalhe: conferirComContador ? 'Mande o mês para ele conferir data por data' : 'A conferência do mês está desligada nos ajustes' },
+      : {
+          texto: 'Ainda não',
+          detalhe: !conferirComContador ? 'A conferência do mês está desligada nos ajustes' : `${v.presidente ? 'Mande' : 'O presidente manda'} o mês para ele conferir data por data`,
+        },
   };
 }
 

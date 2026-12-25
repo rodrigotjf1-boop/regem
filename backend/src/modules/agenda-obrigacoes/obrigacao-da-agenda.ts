@@ -91,6 +91,7 @@ export function montarObrigacao(p: Prevista, linha: LinhaGravada | null, gravada
     ),
     parada,
     naConta: naConta !== null,
+    contaVence: !paga && naConta?.naContaVence && naConta.naContaVence > vence ? naConta.naContaVence : null,
     abre: p.daRegra.abre,
     vence,
     ultimoDiaSeguro: ultimoDiaSeguro(p.tipo, vence, p.feriados),

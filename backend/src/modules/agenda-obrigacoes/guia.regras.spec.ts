@@ -22,12 +22,15 @@ describe('a guia que chegou × a agenda', () => {
     expect(r).toMatchObject({ situacao: 'confere', titulo: 'Bate com a agenda', texto: 'A empresa, o mês e o vencimento conferem. O valor está 4,6% acima do esperado.', motivos: [] });
     expect(r.comparacao.map((l) => [l.oQue, l.naGuia, l.naAgenda, l.resposta])).toEqual([
       ['empresa', CNPJ, CNPJ, 'Confere'], ['mes', 'Novembro de 2026', 'Novembro de 2026', 'Confere'], ['vencimento', '21/12/2026', '21/12/2026', 'Confere'],
-      ['valor', 'R$ 14.862,35', '≈ R$ 14.209,00', 'Perto: +4,6%'], ['paga', '', 'Ainda não', 'Confere'],
+      ['valor', 'R$ 14.862,35', '≈ R$ 14.209,00', 'Perto: +4,6%'], ['paga', 'A guia não diz', 'Ainda não', 'Confere'],
     ]);
   });
 
   it('confere pela raiz do CNPJ e pelos dois dias: o da regra e o que o banco faz valer', () => {
-    expect(motivos(guia({ documento: '12.345.678/0002-76', vencimento: '2026-12-20' }))).toEqual(['confere']);
+    const domingo = guia({ documento: '12.345.678/0002-76', vencimento: '2026-12-20' });
+    expect(motivos(domingo)).toEqual(['confere']);
+    // Duas datas diferentes com "Confere" ao lado: a linha diz de onde sai a da guia.
+    expect(conferirGuia(domingo, esperado()).comparacao.find((l) => l.oQue === 'vencimento')).toMatchObject({ naGuia: '20/12/2026', naAgenda: '21/12/2026 (na regra, 20/12/2026)', resposta: 'Confere' });
   });
 
   it('de outro mês, de outra empresa, já paga ou com outra na frente: nunca vira conta, nem com o contador dizendo que sim', () => {

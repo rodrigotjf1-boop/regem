@@ -1,7 +1,7 @@
 import { diaCurto, diaDaSemanaDe } from '../../common/horario-da-data';
 import { diaBr } from '../contas-a-pagar/contas.regras';
 import { comMaiuscula, deFora, emReais, nomes } from '../fiscal-conferencia/fiscal-conferencia.textos';
-import type { LinhaDaAgenda } from './agenda.regras';
+import { eVenceNoDia, type LinhaDaAgenda } from './agenda.regras';
 import { diaEscrito, mesEscrito } from './datas-das-obrigacoes';
 import type { CaixaDiaADia, GuardarParaODecimo } from './dinheiro-da-agenda';
 import type { Motivo } from './guia.regras';
@@ -18,10 +18,13 @@ const noDiaEscrito = (dia: string): string => `${[0, 6].includes(diaDaSemanaDe(d
 export const paraQuemLe = (texto: string, presidente: boolean): string => (presidente ? texto : texto.replace(/\bVocê (paga|emite)\b/g, 'O presidente $1').replace(/\bvocê paga\b/g, 'o presidente paga'));
 
 /** A guia que virou conta tem a baixa em Contas a pagar; o resto (o salário, o 13º, a guia não lançada), aqui, com o PIN. */
-const ondeDarBaixa = (l: LinhaDaAgenda, presidente: boolean): string =>
-  l.naConta ? 'A guia está em Contas a pagar. Se já foi paga, a baixa se dá lá.'
-    : l.parada === 'nas_contas' ? 'A guia está segurada em Contas a pagar. Veja lá quem recebe antes de pagar.'
-      : `Se já foi paga, ${presidente ? 'dê baixa com o PIN' : 'o presidente dá baixa com o PIN'}.`;
+function ondeDarBaixa(l: LinhaDaAgenda, presidente: boolean): string {
+  if (l.naConta) return `A guia está em Contas a pagar${eVenceNoDia(l)}. Se já foi paga, a baixa se dá lá.`;
+  if (l.parada === 'nas_contas') return 'A guia está segurada em Contas a pagar. Veja lá quem recebe antes de pagar.';
+  const daGuia = l.parada === 'para_lancar' ? `A guia chegou e bate com a agenda: ${presidente ? 'lance com o PIN' : 'o presidente lança com o PIN'}. `
+    : l.parada === 'segurada' ? `A guia que chegou não bate com a agenda: ${presidente ? 'veja o que é e pergunte ao contador' : 'o presidente vê com o contador'}. ` : '';
+  return `${daGuia}Se já foi paga, ${presidente ? 'dê baixa com o PIN' : 'o presidente dá baixa com o PIN'}.`;
+}
 
 export function faixaDaObrigacao(l: LinhaDaAgenda, presidente: boolean, prova: string | null = null): Faixa {
   const declaracao = OBRIGACOES[l.tipo].especie === 'declarar';
@@ -94,7 +97,7 @@ export function perguntaAoContador(l: LinhaDaAgenda, inicio: string, segurada: r
   const pede = naoBate.length ? `A guia que chegou não bate com a agenda. ${naoBate.join(' ')} Pode conferir?`
     : l.quemFaz === 'contador' ? (l.situacao === 'atrasada' ? 'Já foi entregue? Pode me mandar o recibo?' : 'Pode me mandar o recibo quando entregar?')
       : OBRIGACOES[l.tipo].guia ? (l.situacao === 'atrasada' ? 'Foi paga? Se não, pode mandar a guia atualizada?' : 'Já saiu a guia?')
-        : 'Qual é o total da folha?';
+        : l.tipo === 'salario' ? 'Qual é o total da folha?' : 'Qual é o total a pagar?';
   return `${inicio} Sobre: ${l.nome}${l.lojaId ? ` (${deFora(l.escopo, 40)})` : ''}, ${venceu} ${diaEscrito(l.vence)}. ${pede}`;
 }
 

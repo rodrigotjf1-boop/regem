@@ -96,7 +96,7 @@ export class AgendaLeituraService {
       pagamento: pagamentoNaTela(o, v),
       extras: extrasNaTela(o, v, disseSim(v.respostas, o.empresa, 'consignado')),
       seAtrasar: seAtrasarNaTela(o),
-      deOnde: deOndeNaTela(o, v.lojas.find((l) => l.id === o.lojaId)?.taxa ?? null, v.ajuste.conferirComContador),
+      deOnde: deOndeNaTela(o, v, v.lojas.find((l) => l.id === o.lojaId)?.taxa ?? null, v.ajuste.conferirComContador),
       comprovanteRef: presidente ? (o.linha?.comprovanteRef ?? null) : null,
       reciboRef: presidente ? (o.linha?.reciboRef ?? null) : null,
       pergunta: acoes.includes('perguntar') ? await this.pergunta(user.tenantId, v, o) : null,

@@ -1,6 +1,7 @@
 import { normalizarNome } from '../contas-a-pagar/quem-recebe';
 import { diasEntre } from '../../common/regras-escala';
 import { diaBr, quandoVence } from '../contas-a-pagar/contas.regras';
+import { comMaiuscula } from '../fiscal-conferencia/fiscal-conferencia.textos';
 import { diaEscrito, mesEscrito, mesSeguinte } from './datas-das-obrigacoes';
 import { OBRIGACOES, TIPOS, type QuemFazAObrigacao, type Tipo } from './obrigacoes';
 
@@ -124,6 +125,8 @@ export type LinhaDaAgenda = Identidade & {
   parada: GuiaParada;
   /** A guia é uma conta de pé em Contas a pagar: a baixa se dá lá. */
   naConta: boolean;
+  /** Quando esta conta vence, se for depois da data da agenda: é a guia atualizada de uma obrigação que venceu. */
+  contaVence: string | null;
   abre: string | null;
   vence: string;
   ultimoDiaSeguro: string | null;
@@ -241,19 +244,25 @@ export function periodosDaAgenda(comecouEm: string, hoje: string): { valor: stri
 
 export type OQuePede = { frase: string; itens: { id: string; nome: string; escopo: string; situacao: Situacao; valorCentavos: number | null; estimado: boolean; porque: string }[] };
 
+/** O que falta à guia que está parada. Vale também para a atrasada: quem já tem a guia não precisa pedir outra. */
+const daGuiaParada = (parada: GuiaParada, presidente: boolean): string | null =>
+  parada === 'nas_contas' ? 'a guia ficou segurada em Contas a pagar'
+    : parada === 'segurada' ? 'a guia chegou e ficou segurada'
+      : parada === 'para_lancar' ? `a guia chegou: falta ${presidente ? 'lançar com o PIN' : 'o presidente lançar'}` : null;
+
+/** ", e vence segunda, 28/12": o dia da conta, quando não é o da agenda. */
+export const eVenceNoDia = (l: LinhaDaAgenda): string => (l.contaVence ? `, e vence ${diaEscrito(l.contaVence)}` : '');
+
 /** Quem lança, dá baixa e pergunta ao contador é o presidente: para o gerente, a frase diz isso. */
 function porquePede(l: LinhaDaAgenda, presidente: boolean): string {
   const vence = diaEscrito(l.vence);
+  const daGuia = daGuiaParada(l.parada, presidente);
   if (l.situacao === 'atrasada') {
-    const oQueFazer = l.naConta ? 'a guia está em Contas a pagar'
-      : l.parada === 'nas_contas' ? 'a guia está segurada em Contas a pagar'
-        : !presidente ? 'fale com o presidente'
-          : l.quemFaz === 'contador' ? 'peça o recibo ao contador' : OBRIGACOES[l.tipo].guia ? 'pergunte ao contador' : 'se já pagou, dê baixa';
-    return `Venceu ${vence} · ${oQueFazer}`;
+    const semGuia = !presidente ? 'fale com o presidente'
+      : l.quemFaz === 'contador' ? 'peça o recibo ao contador' : OBRIGACOES[l.tipo].guia ? 'pergunte ao contador' : 'se já pagou, dê baixa';
+    return `Venceu ${vence} · ${l.naConta ? `a guia está em Contas a pagar${eVenceNoDia(l)}` : (daGuia ?? semGuia)}`;
   }
-  if (l.parada === 'nas_contas') return `A guia ficou segurada em Contas a pagar · vence ${vence}`;
-  if (l.parada === 'segurada') return `A guia chegou e ficou segurada · vence ${vence}`;
-  if (l.parada === 'para_lancar') return `A guia chegou: falta ${presidente ? 'lançar com o PIN' : 'o presidente lançar'} · vence ${vence}`;
+  if (daGuia) return `${comMaiuscula(daGuia)} · vence ${vence}`;
   if (l.situacao === 'semguia') return `A guia não chegou · vence ${vence}${l.ultimoDiaSeguro ? ` · último dia seguro ${diaEscrito(l.ultimoDiaSeguro)}` : ''}`;
   return `${l.situacao === 'lancada' ? 'Lançada · vence' : 'Vence'} ${vence}`;
 }

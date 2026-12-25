@@ -174,7 +174,7 @@ export class GuiasDaAgendaService {
   private soConferir(o: Travada, nova: Nova): GuiaConferida {
     const solta: GuiaNaAgenda = {
       ...nova, id: '', obrigacaoId: o.linha.id, versao: '', agora: 'chegou', fechada: false, identidade: '', mandada: null, confirmada: null, lancada: null, contaId: null, tituloId: null,
-      naContaCentavos: null, pagaEm: null, pagaCentavos: null,
+      naContaCentavos: null, naContaVence: null, pagaEm: null, pagaCentavos: null,
     };
     return daqui(montarObrigacao(o, o.linha, [...o.guias, solta]), '') as GuiaConferida;
   }

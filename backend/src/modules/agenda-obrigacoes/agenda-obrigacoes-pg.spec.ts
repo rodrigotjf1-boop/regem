@@ -81,6 +81,8 @@ jest.setTimeout(60_000);
       expect(g.pergunta).toMatchObject({ para: 'Contábil de Teste', contato: 'nao_confirmado', texto: expect.stringContaining('Sobre: DAS de novembro, que venceu segunda, 21/12. Foi paga? Se não, pode mandar a guia atualizada?') });
       const doGerente: any = await leitura.abrir(e.gerson, e.centro, `salario.2026-12.${e.centro}`);
       expect(doGerente).toMatchObject({ acoes: [], pergunta: null, folha: null, quemCurto: 'O presidente paga', quanto: { semValor: 'oculto', valorCentavos: null } });
+      // Nenhuma frase manda o gerente fazer o que só o presidente faz.
+      expect([doGerente.pagamento[1].detalhe, doGerente.deOnde.contador.detalhe]).toEqual(['Quem dá a baixa é o presidente, com o PIN', 'O presidente manda o mês para ele conferir data por data']);
     });
   });
 
@@ -321,6 +323,7 @@ jest.setTimeout(60_000);
       const { guia, ...r } = await mandar(corpo);
       expect(r).toMatchObject({ ok: true, guardada: true, jaEstava: false, pertenceA: null, obrigacao: { situacao: 'atrasada', valorCentavos: 1_486_235, estimado: false, chips: [{ tipo: 'guia_para_lancar' }] } });
       expect(guia).toMatchObject({ situacao: 'chegou', confere: 'confere', titulo: 'Bate com a agenda', motivos: [], temCodigo: true, temPix: false, paraPagar: null, acoes: ['lancar', 'descartar'] });
+      expect(r.obrigacao.faixa.texto).toBe('A guia chegou e bate com a agenda: lance com o PIN. Se já foi paga, dê baixa com o PIN.');
       await expect(lancar(guia, { pin: PIN_ERRADO })).rejects.toMatchObject(codigo('PIN_ERRADO'));
       expect([await m.titulos(n.t), await erros()]).toEqual([[], 1]);
 
@@ -409,8 +412,10 @@ jest.setTimeout(60_000);
       const feito = await lancar(guia, { contadorConfirmou: true });
       expect(feito.obrigacao.guia.guias[0]).toMatchObject({ situacao: 'lancada', confirmada: { nome: 'Paulo' }, texto: expect.stringContaining('depois que o contador confirmou') });
       expect(feito.obrigacao.oQueAconteceu[1].texto).toContain('com o PIN, com a confirmação do contador (você).');
-      // O dia que o contador confirmou é o da guia.
+      // O dia que o contador confirmou é o da guia, e a agenda diz qual é: na dela, a obrigação já venceu.
       expect(await m.titulos(n.t)).toMatchObject([{ vencimento: '2026-12-28' }]);
+      expect(feito.obrigacao).toMatchObject({ vence: '2026-12-21', faixa: { texto: 'A guia está em Contas a pagar, e vence segunda, 28/12. Se já foi paga, a baixa se dá lá.' } });
+      expect((await lista(n.paulo)).pede.itens.find((i: any) => i.id === DAS).porque).toBe('Venceu segunda, 21/12 · a guia está em Contas a pagar, e vence segunda, 28/12');
       expect(await erros()).toBe(0);
     });
 

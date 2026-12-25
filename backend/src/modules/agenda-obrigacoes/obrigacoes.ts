@@ -247,12 +247,12 @@ export const OBRIGACOES: Readonly<Record<Tipo, TipoDeObrigacao>> = {
     especie: 'pagar', area: 'imposto', deQuem: 'empresa', quando: { cada: 'ano', mes: 12, dia: 20, depois: 0 }, semBanco: 'antecipa',
     nome: (c) => `INSS descontado do 13º de ${c.ano}`, sub: () => 'O DARF da DCTFWeb do 13º',
     oQueE: (c) => `O INSS descontado da equipe no 13º de ${c.ano}.`,
-    regra: 'Até 20 de dezembro. Em dia sem banco, no dia com banco antes.',
+    regra: 'Até 20 de dezembro. Antecipa em dia sem banco.',
     quem: 'O contador gera o DARF; você paga.', guia: 'dia_do_contador', fontes: ['LEI-8620', 'LC-123'],
   },
   decimo_1: {
     especie: 'pagar', area: 'folha', deQuem: 'loja', quando: { cada: 'ano', parcela: 1 }, semBanco: 'antecipa',
-    nome: () => '13º salário, 1ª parcela', sub: pessoas, oQueE: () => 'A 1ª parcela do 13º, pelo total que o contador mandou.',
+    nome: () => '13º salário, 1ª parcela', sub: pessoas, oQueE: () => 'A 1ª parcela do 13º, pelo total que o contador manda.',
     regra: 'Até 30 de novembro. A lei não diz o que fazer em dia sem banco: pagando por banco, até o último dia com banco antes.',
     quem: 'Você paga, no banco. O contador faz a folha do 13º.', guia: null,
     seAtrasar: { texto: '13º atrasado: multa de R$ 176,03 por pessoa.', fontes: ['AE-108'] },
@@ -260,7 +260,7 @@ export const OBRIGACOES: Readonly<Record<Tipo, TipoDeObrigacao>> = {
   },
   decimo_2: {
     especie: 'pagar', area: 'folha', deQuem: 'loja', quando: { cada: 'ano', parcela: 2 }, semBanco: 'antecipa',
-    nome: () => '13º salário, 2ª parcela', sub: pessoas, oQueE: () => 'A 2ª parcela do 13º, pelo total que o contador mandou.',
+    nome: () => '13º salário, 2ª parcela', sub: pessoas, oQueE: () => 'A 2ª parcela do 13º, pelo total que o contador manda.',
     regra: 'Até 20 de dezembro. A lei não diz o que fazer em dia sem banco: pagando por banco, até o último dia com banco antes.',
     quem: 'Você paga, no banco. O contador faz a folha do 13º.', guia: null,
     seAtrasar: { texto: '13º atrasado: multa de R$ 176,03 por pessoa.', fontes: ['AE-108'] },
