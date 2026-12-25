@@ -8010,8 +8010,10 @@ export class DeliveryService {
       );
     if (ja) {
       // No cartão/PIX, quem chama vai COBRAR em seguida: pedido cancelado ou que já virou venda não se cobra.
-      if (eletronico && (ja.status === 'cancelado' || ja.comandaId))
-        throw new BadRequestException('Este pedido já foi encerrado — refaça o pedido no totem.');
+      if (eletronico && ja.status === 'cancelado')
+        throw new BadRequestException('Este pedido foi cancelado — refaça o pedido no totem.');
+      if (eletronico && ja.comandaId)
+        throw new BadRequestException('Este pedido já foi pago — não pague de novo, fale com um atendente.');
       return { ...ja, senha: null, senhaPrefixo: null, ...senhaImpressaNoTotem(ja) };
     }
     // As linhas do totem viram itens com os adicionais dentro (a opção com código vem como uma

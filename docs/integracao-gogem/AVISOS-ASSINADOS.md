@@ -143,8 +143,8 @@ Até 13/11/2026 o vetor não tinha o `canceladoPor` (§4); com o mesmo segredo, 
     campo a mais), depois o Regem passou a mandar.
 - **`webhook-id` = `aviso_<uuid do aviso no Regem>`**, o mesmo em todas as tentativas do mesmo cancelamento.
   `webhook-timestamp` e assinatura são refeitos a cada tentativa.
-- ⚠️ **Repetido não é para ignorar.** O Regem só repete quando não recebeu resposta ou quando o estorno eletrônico
-  falhou (`feito: false` com cartão ou PIX).
+- ⚠️ **Repetido não é para ignorar.** O Regem só repete quando não recebeu resposta ou enquanto o estorno eletrônico
+  não saiu (`feito: false` com cartão ou PIX, até ouvir `situacao: "negado"`).
   - Ao receber o mesmo `webhook-id` de novo, rode o cancelamento de novo e devolva o resultado atual.
   - O `cancelarPorChave` já é idempotente, e o `X-Idempotency-Key` do Mercado Pago impede estorno em dobro.
   - Responder `200` vazio a uma repetição faz o Regem achar que o estorno não foi pedido.
@@ -155,7 +155,9 @@ Até 13/11/2026 o vetor não tinha o `canceladoPor` (§4); com o mesmo segredo, 
 | --- | --- | --- |
 | `200` `{ "status": "cancelado", "pedidoId", "estorno": { "feito": true, "meio", "valorCentavos", "refundId", "mensagem" } }` | estorno pedido | encerra; o atendente vê "Estorno de R$ X solicitado" |
 | `200` com `estorno.feito: false` e `meio` `dinheiro` ou `desconhecido` | nada eletrônico a estornar | encerra; o atendente devolve no balcão |
-| `200` com `estorno.feito: false` e meio eletrônico | o Mercado Pago falhou agora | repete (abaixo) |
+| `200` com `estorno.feito: false`, meio eletrônico e `estorno.situacao: "processando"` | o Mercado Pago recusou, e o GoGeM ainda tenta | repete (abaixo), só para saber em que pé está; o atendente vê "não devolva no caixa" |
+| `200` com `estorno.feito: false`, meio eletrônico e `estorno.situacao: "negado"` | o GoGeM não tenta mais | encerra; o atendente vê "devolva ao cliente por outro meio" |
+| `200` com `estorno.feito: false` e meio eletrônico, sem `situacao` | o Mercado Pago falhou agora | repete (abaixo) |
 | `200` sem `estorno` | cancelado sem detalhe | encerra; pede para conferir no painel do GoGeM |
 | `401` ou `403` | integração recusou | tenta de novo a cada 6 h e avisa o atendente |
 | `404`, `410` ou redirecionamento (`3xx`) **na rota nova** | endereço errado ou removido | trata como `401` (6 h), nunca como "recusado" |

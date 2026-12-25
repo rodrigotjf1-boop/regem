@@ -347,10 +347,14 @@ descrever('o totem antes de cobrar (Postgres real)', () => {
     expect(await abrir(esperando)).toMatchObject({ id: p.id, senha: p.senha, senhaPrefixo: 'T' });
 
     await q(`update pedido_externo set status = 'cancelado' where id = $1`, [(await abrir(cancelado)).id]);
-    await expect(abrir(cancelado)).rejects.toThrow('Este pedido já foi encerrado — refaça o pedido no totem.');
+    await expect(abrir(cancelado)).rejects.toThrow('Este pedido foi cancelado — refaça o pedido no totem.');
 
     await delivery.liberarPagamentoTotem(l.t, ctx(l), (await abrir(vendido)).id, [{ forma: 'credito', valor: 20 }]);
-    await expect(abrir(vendido)).rejects.toThrow('Este pedido já foi encerrado — refaça o pedido no totem.');
+    await expect(abrir(vendido)).rejects.toThrow('Este pedido já foi pago — não pague de novo, fale com um atendente.');
+
+    // Pago e depois cancelado: o que vale é o fim, e o cliente refaz.
+    await q(`update pedido_externo set status = 'cancelado' where tenant_id = $1 and external_id = $2`, [l.t, vendido]);
+    await expect(abrir(vendido)).rejects.toThrow('Este pedido foi cancelado — refaça o pedido no totem.');
   });
 
   it('no cartão, total diferente do cadastro barra o pedido antes da senha e da cobrança', async () => {
