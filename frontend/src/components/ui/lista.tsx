@@ -289,6 +289,7 @@ const useEfeitoDeLayout = typeof window === 'undefined' ? useEffect : useLayoutE
 export function useModoDaLista(forma: string): { caixa: React.RefObject<HTMLDivElement | null>; modo: 0 | 1 | 2 } {
   const caixa = useRef<HTMLDivElement>(null);
   const pede = useRef<[number, number]>([0, 0]); // a largura que a tabela pediu em cada modo
+  const borda = useRef(0); // o que o cartão em volta da tabela tira do espaço dela
   const atual = useRef<0 | 1 | 2>(0);
   const [modo, setModo] = useState<0 | 1 | 2>(0);
   const medir = useRef(() => {});
@@ -297,8 +298,15 @@ export function useModoDaLista(forma: string): { caixa: React.RefObject<HTMLDivE
     if (!el) return;
     const tabela = el.querySelector('table');
     const m = atual.current;
-    if (tabela && m !== 2) pede.current[m] = tabela.offsetWidth;
-    const cabe = (largura: number) => largura <= el.clientWidth + 1;
+    if (tabela && m !== 2) {
+      // O espaço dela é o de dentro da caixa em que mora: o cartão tem borda, e a tabela até 3 px maior rolava para o lado em vez de
+      // mudar de forma (ERR-2031). Com o zoom, o arredondamento pode dar 1 px a mais à tabela que cabe: ela só não coube se a caixa rola.
+      const dela = tabela.parentElement ?? el;
+      const naoCoube = tabela.offsetWidth > dela.clientWidth && dela.scrollWidth > dela.clientWidth;
+      borda.current = Math.max(0, el.clientWidth - dela.clientWidth);
+      pede.current[m] = naoCoube ? tabela.offsetWidth : Math.min(tabela.offsetWidth, dela.clientWidth);
+    }
+    const cabe = (largura: number) => largura <= el.clientWidth - borda.current;
     const novo: 0 | 1 | 2 = cabe(pede.current[0]) ? 0 : pede.current[1] === 0 || cabe(pede.current[1]) ? 1 : 2;
     if (novo !== atual.current) {
       atual.current = novo;
