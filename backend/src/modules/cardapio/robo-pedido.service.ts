@@ -67,7 +67,7 @@ import { menuNumerado } from '../whatsapp/robo-resposta.service';
 import { estadoDaPausa } from '../whatsapp/robo-pausa';
 import { CardapioService } from './cardapio.service';
 import { marcaDoBairro } from './area-de-entrega';
-import { PEDIR_LOCALIZACAO_PELO_BOTAO, fraseDaCoberturaDoBairro, normalizar, promocoesParaOCliente, reais, vitrineDoCardapio } from './robo-consultas';
+import { PEDIR_LOCALIZACAO_PELO_BOTAO, bairroSoEmParte, fraseDaCoberturaDoBairro, nomeDoBairroLimpo, normalizar, promocoesParaOCliente, reais, vitrineDoCardapio } from './robo-consultas';
 import { GRUPOS, nucleoDoNome, palavrasDe, papelDaCategoria } from './robo-busca';
 import {
   EntregaDoCarrinho,
@@ -4117,7 +4117,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const peloBairro = conferido.peloBairro
       ? ` (a rua não aparece no mapa: a entrega vai pela área do bairro ${conferido.peloBairro} e o pedido sai marcado para a equipe conferir o endereço — diga ao cliente que, se precisar, a loja liga para achar a casa)`
       : '';
-    return this.responder(ctx, menu, r, `entrega: ${textoDoEndereco(e)}${peloBairro}`, avisoDoFechamento);
+    const soEmParte = conferido.soEmParte
+      ? ` (a loja entrega só em parte do bairro ${conferido.soEmParte}: diga ao cliente que a equipe confere o endereço e avisa se estiver fora da parte atendida)`
+      : '';
+    return this.responder(ctx, menu, r, `entrega: ${textoDoEndereco(e)}${peloBairro}${soEmParte}`, avisoDoFechamento);
   }
 
   /**
@@ -4136,7 +4139,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     abertos: string[],
     // `aceitaForaDaArea`: o endereço do pedido que já saiu (PR 3b-2) vai para a equipe mesmo fora da área — volta com a marca.
     o: { aceitaForaDaArea?: boolean } = {},
-  ): Promise<{ ok: true; e: Extract<EntregaDoCarrinho, { tipo: 'entrega' }>; foraDaArea?: boolean; peloBairro?: string } | Recusa> {
+  ): Promise<{ ok: true; e: Extract<EntregaDoCarrinho, { tipo: 'entrega' }>; foraDaArea?: boolean; peloBairro?: string; soEmParte?: string } | Recusa> {
     let e: Extract<EntregaDoCarrinho, { tipo: 'entrega' }>;
     if (Number(dto?.endereco) > 0) {
       const salvo = (cli?.enderecos ?? [])[Number(dto.endereco) - 1];
@@ -4213,7 +4216,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     } else {
       const lista: any[] = Array.isArray(menu?.bairros) ? menu.bairros : [];
       const pelaLista = e.bairroId ? lista.find((b) => b.id === e.bairroId) : null;
-      if (pelaLista) e.bairro = pelaLista.nome;
+      if (pelaLista) e.bairro = nomeDoBairroLimpo(pelaLista.nome);
       else {
         if (!e.bairro) return recusa('bairro', 'Falta o bairro do endereço de entrega.');
         const b = acharBairro(menu, e.bairro);
@@ -4223,8 +4226,24 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
             : o.aceitaForaDaArea
               ? { ok: true, e, foraDaArea: true }
               : this.foraDaArea(oferecidos, abertos, null);
-        e.bairro = b.bairro.nome;
+        e.bairro = nomeDoBairroLimpo(b.bairro.nome);
         e.bairroId = b.bairro.id;
+      }
+      // A loja marcou, no nome do bairro, que entrega só em PARTE dele ("Ramos (Parcial Consultar area)" — 25/12/2026). Sem a taxa no
+      // cadastro, a entrega não é grátis: quem diz se o endereço entra e quanto fica é a equipe. Com a taxa, o pedido segue.
+      const daLista = lista.find((b) => b.id === e.bairroId);
+      if (daLista && bairroSoEmParte(daLista.nome)) {
+        if (!(Number(daLista.taxa) > 0) && !o.aceitaForaDaArea)
+          return recusa(
+            'bairro_a_confirmar',
+            `A loja entrega só em parte do bairro ${e.bairro}, e a taxa desse bairro é a equipe que confirma.`,
+            {
+              bairro: e.bairro,
+              tem: { rua: e.rua, numero: e.numero },
+              comoResponder: `diga isso ao cliente e use chamar_atendente (tipo outro) com o endereço (${e.rua}, ${e.numero}, ${e.bairro}) e os itens do pedido, para a equipe confirmar se o endereço entra e a taxa${oferecidos.includes('retirada') && abertos.includes('retirada') ? '; se ele preferir, ofereça retirar na loja' : ''}`,
+            },
+          );
+        return { ok: true, e, soEmParte: e.bairro ?? undefined };
       }
     }
     return { ok: true, e };
@@ -4439,6 +4458,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         numero: resumo.numero,
         situacao: resumo.situacao,
         jaMandadoHaPouco: true,
+        // O que o cliente já tem na tela: "qual endereço está no pedido?" se responde daqui, sem mandar o resumo outra vez.
+        resumoJaMandado: resumo.texto,
         // Nada saiu nesta vez: a resposta da IA não pode ficar vazia (o cliente ficaria sem resposta).
         orientacao: `O resumo do pedido${resumo.numero ? ` nº ${resumo.numero}` : ''} já foi mandado há poucos minutos (está logo acima na conversa): não mande de novo e não repita os itens — responda só ao que o cliente perguntou; se não houver outra pergunta, diga numa frase que o resumo está logo acima e a situação do pedido.`,
       };
@@ -4669,12 +4690,22 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const en: any = c?.entrega ?? null;
     let tipo: 'entrega' | 'retirada' | null = en?.tipo === 'entrega' || en?.tipo === 'retirada' ? en.tipo : null;
     if (!tipo && oferecidos.length === 1) tipo = oferecidos[0];
-    // O pedido que começou antes do fechamento (D3): o resumo segue até 10 min depois, pela MESMA regra do registro.
-    const tolerancia =
-      tipo && !abertos.includes(tipo) && !menu?.pausa
-        ? await this.cardapio.terminaDepoisDoFechamento(ctx.token, tipo, quandoEntraram(c?.itens as Linha[]))
-        : null;
-    if (tipo && !abertos.includes(tipo) && !tolerancia) {
+    // O pedido que começou antes do fechamento (D3): o resumo segue até 10 min depois, pela MESMA regra do registro. O tipo na
+    // tolerância conta como ABERTO em tudo o que vem depois: na noite de 25/12/2026, com o pedido agendado ligado, a condução via
+    // "nenhum tipo aberto" e trocava o "Pode registrar" de um pedido pronto por horários do dia seguinte. Sem o tipo dito, vale o
+    // que estiver na tolerância (o cliente ainda escolhe entre entrega e retirada).
+    let tolerancia: { fechouEm: Date; ate: Date } | null = null;
+    const naTolerancia: ('entrega' | 'retirada')[] = [];
+    if (linhas.length && !menu?.pausa)
+      for (const t of tipo ? [tipo] : oferecidos) {
+        if (abertos.includes(t)) continue;
+        const ate = await this.cardapio.terminaDepoisDoFechamento(ctx.token, t, quandoEntraram(c?.itens as Linha[]));
+        if (!ate) continue;
+        naTolerancia.push(t);
+        if (!tolerancia || ate.ate < tolerancia.ate) tolerancia = ate;
+      }
+    const abertosDoPedido = [...abertos, ...naTolerancia];
+    if (tipo && !abertosDoPedido.includes(tipo)) {
       avisos.push(menu?.pausa ? textoDaRecusa(menu.pausa) : `${tipo === 'entrega' ? 'A entrega' : 'A retirada'} está fechada agora.`);
       bloqueado = true;
     }
@@ -4829,7 +4860,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     // A loja FECHADA agora que aceita agendamento (D4c, G4): os horários livres mais perto viram a pergunta "para quando?".
     // Só lê as janelas quando a pergunta pode sair (itens no pedido, sem horário, nenhum tipo aberto).
     let horariosParaAgendar: string[] | null = null;
-    if (linhas.length && !abertosAgora.length && !agendamentoDoCarrinho(c) && menu?.loja?.agendado?.ativo) {
+    if (linhas.length && !abertosDoPedido.length && !agendamentoDoCarrinho(c) && menu?.loja?.agendado?.ativo) {
       const j = await this.cardapio.janelasLivresParaORobo(ctx.token, tipo ?? oferecidos[0] ?? 'entrega', 9).catch((e: any) => {
         this.logger.warn(`horários do agendado não lidos (o robô diz que a loja está fechada): ${e?.message ?? e}`);
         return null;
@@ -4841,7 +4872,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     // endereço — o atendente lê `minimoDaEntrega` e sugere o item que o Regem escolheu (`itemQueCompletaOMinimo`).
     const pedidoMinimo = menu?.loja?.pedidoMinimo != null ? Number(menu.loja.pedidoMinimo) : null;
     const faltaMinimoCent = pedidoMinimo != null && pedidoMinimo > 0 ? paraCentavos(pedidoMinimo) - subtotalCent : 0;
-    const minimoAberto = linhas.length > 0 && faltaMinimoCent > 0 && (tipo === 'entrega' || (tipo == null && abertos.includes('entrega')));
+    const minimoAberto = linhas.length > 0 && faltaMinimoCent > 0 && (tipo === 'entrega' || (tipo == null && abertosDoPedido.includes('entrega')));
     const catsDoMinimo = new Map<string, string>((menu?.categorias ?? []).map((x: any) => [x.id, x.nome]));
     const completa = minimoAberto
       ? itemQueCompletaOMinimo(
@@ -4864,7 +4895,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       sugestao: this.sugestao(menu, linhas, produtos, preferidos),
       trocaPorTrio,
       tipo,
-      tiposAbertos: abertos,
+      tiposAbertos: abertosDoPedido,
       entrega: en,
       enderecoForaDaArea: foraDaArea,
       ultimoEndereco: ultimo,
@@ -4941,7 +4972,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
               pedidoMinimo: reais(pedidoMinimo!),
               faltam: reais(paraReais(faltaMinimoCent)),
               ...(completaOMinimo ? { completa: completaOMinimo } : {}),
-              ...(abertos.includes('retirada') ? { retiradaSemMinimo: true } : {}),
+              ...(abertosDoPedido.includes('retirada') ? { retiradaSemMinimo: true } : {}),
             },
           }
         : {}),
@@ -4980,6 +5011,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       ...(ganho.valor > 0 ? { cashbackGanho: reais(ganho.valor) } : {}),
       ...(ganho.pontos > 0 ? { pontosGanhos: ganho.pontos } : {}),
       total: reais(total),
+      // A loja acabou de fechar e ESTE pedido ainda termina: a situação da loja, nas instruções, diz "fechada".
+      ...(tolerancia ? { terminaDepoisDoFechamento: textoDoFechamento(tolerancia) } : {}),
       falta: falta.map((f) => ({ campo: f.campo, pergunta: f.pergunta })),
       podeRegistrar,
       avisos,

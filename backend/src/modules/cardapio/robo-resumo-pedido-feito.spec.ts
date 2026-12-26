@@ -64,6 +64,26 @@ describe('o resumo do pedido já feito (textoDoPedidoFeito)', () => {
     expect(t).not.toContain('Código de entrega'); // só na entrega aceita e ainda não entregue
   });
 
+  // 25/12/2026: o frete grátis e a taxa de serviço do Anota Aí só vêm no detalhe — o resumo pulava da taxa para um total que não fechava.
+  it('o pedido do Anota Aí com o desconto e a taxa só no detalhe: a conta fecha linha por linha; quando não fecha, fica como antes', () => {
+    const anota = {
+      ...PEDIDO,
+      canal: 'anotaai',
+      displayId: '243',
+      desconto: '0.00',
+      descontos: [{ alvo: 'DELIVERY_FEE', origem: 'frete', quemBanca: 'loja', rotulo: 'FRETEGRATI', valor: 7 }],
+      taxasExtrasDetalhe: [{ tipo: 'addition_pol', rotulo: 'Taxa de serviço', valor: 0.99 }],
+      total: '57.99', // 57 + 7 + 0,99 − 7
+    };
+    const t = textoDoPedidoFeito(anota).texto;
+    expect(t).toContain('Subtotal: R$ 57,00\nTaxa de entrega: R$ 7,00\nTaxa de serviço: R$ 0,99\nDesconto da loja: −R$ 7,00\n');
+    expect(t).toContain('💰 *Total: R$ 57,99*');
+    const naoFecha = textoDoPedidoFeito({ ...anota, total: '50.00' }).texto;
+    expect(naoFecha).not.toContain('Taxa de serviço');
+    // o do cardápio, com o desconto na coluna, segue igual
+    expect(textoDoPedidoFeito(PEDIDO).texto).toContain('Taxa de entrega: R$ 7,00\nDesconto: −R$ 5,00\n');
+  });
+
   it('o pedido de outro canal diz de onde veio e nunca mostra o código de entrega (o canal avisa o dele)', () => {
     const t = textoDoPedidoFeito({ ...PEDIDO, canal: 'anotaai', displayId: '243' }).texto;
     expect(t).toContain('Pedido feito pelo Anota Aí');

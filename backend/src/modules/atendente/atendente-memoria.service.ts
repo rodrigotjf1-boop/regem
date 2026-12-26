@@ -3,7 +3,9 @@ import { Cron } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
-import { TETOS, VezDaConversa, horaEmBrasilia } from './atendente.regras';
+import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
+import { naoCalaSql } from '../../common/caso-que-nao-cala';
+import { TETOS, VezDaConversa, blocoDoQueAconteceuDepois, horaEmBrasilia } from './atendente.regras';
 import { FORA_DO_ASSUNTO_PADRAO, lerMarca, limiteGravado } from './fora-do-assunto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -53,6 +55,49 @@ export class AtendenteMemoriaService {
     } catch (e: any) {
       if (!semTabela(e)) this.logger.warn(`a memória da conversa não foi lida (o atendente responde sem ela): ${e?.code ?? e?.message ?? e}`);
       return [];
+    }
+  }
+
+  /**
+   * O QUE ACONTECEU DEPOIS DA ÚLTIMA RESPOSTA DO ATENDENTE (a noite de 25/12/2026): a equipe respondeu o cliente pela tela, encerrou o
+   * caso, e o atendente voltou à conversa dizendo "a equipe já foi avisada, aguarda só um pouquinho" — a memória dele só tem as falas
+   * dele. Aqui vão as mensagens que a loja mandou depois (a equipe e os avisos automáticos; as do próprio atendente ficam de fora) e
+   * o caso encerrado. Nada aconteceu = vazio. Nunca lança: sem a leitura, o atendente responde como antes.
+   */
+  async oQueAconteceuDepois(tenantId: string, telefone: string, ultima: Date | null): Promise<string> {
+    const tel = String(telefone ?? '').replace(/\D/g, '');
+    const chave = chaveTelefone(tel);
+    if (!tel || !chave) return '';
+    const desde = sql`greatest(clock_timestamp() - make_interval(hours => ${TETOS.memoriaHoras}), ${ultima ? ultima.toISOString() : null}::timestamptz)`;
+    const emData = (v: any) => (v instanceof Date ? v : new Date(v));
+    try {
+      const [mensagens, casos] = await Promise.all([
+        this.db.execute(sql`
+          select m.direcao, m.tipo, left(m.texto, 400) as texto, m.criado_em
+            from whatsapp_mensagem m
+           where m.tenant_id = ${tenantId}::uuid and m.telefone = ${tel} and m.criado_em > ${desde}
+             and coalesce(m.status, '') <> 'failed'
+             and not (m.direcao = 'saida' and exists (select 1 from whatsapp_do_robo r where r.tenant_id = m.tenant_id and r.mensagem_id = m.wamid))
+           order by m.criado_em desc
+           limit 40`),
+        this.db.execute(sql`
+          select a.resolvido_em
+            from atendimento_chamado a
+           where a.tenant_id = ${tenantId}::uuid and a.status = 'resolvido' and a.resolvido_em > ${desde}
+             and ${sqlChaveTelefone(sql`a.telefone`)} = ${chave} and not ${naoCalaSql('a')}
+           order by a.resolvido_em desc
+           limit 1`),
+      ]);
+      const resolvido = linhas(casos)[0]?.resolvido_em;
+      return blocoDoQueAconteceuDepois({
+        mensagens: linhas(mensagens)
+          .reverse()
+          .map((l) => ({ daLoja: l.direcao === 'saida', texto: l.texto ?? null, tipo: String(l.tipo ?? 'text'), em: emData(l.criado_em) })),
+        resolvidoEm: resolvido ? emData(resolvido) : null,
+      });
+    } catch (e: any) {
+      if (!semTabela(e)) this.logger.warn(`o que a equipe fez não foi lido (o atendente responde sem isso): ${e?.code ?? e?.message ?? e}`);
+      return '';
     }
   }
 

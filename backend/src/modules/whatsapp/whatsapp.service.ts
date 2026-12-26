@@ -1351,7 +1351,17 @@ export class WhatsappService {
       const { id, canal: _c, raw: _r, rastreioToken: _t, confirmadoEm: _a, prontoEm: _p, despachadoEm: _d, agendamento: _g, retiradaTipo: _rt, unidadeId: _u, endereco: _e, enderecoReferencia: _er, clienteNome: _n, ...resto } = r;
       const a = acompanhar.get(String(id));
       // O número que o cliente recebeu e de onde ele pediu (ERR-1893): a senha do dia (`numero`) é da loja.
-      return { ...resto, numeroParaOCliente: numeroParaOCliente(r), pediuPor: pediuPorDoCanal(r.canal), statusTexto: this.textoStatusPedido(r, cfg), ...(a ? { acompanhar: a } : {}) };
+      // O endereço que está NO PEDIDO (25/12/2026): o resumo o mostrou e, minutos depois, o atendente disse que não conseguia vê-lo.
+      // Só no pedido deste telefone — o de outro sai por `pedidoDeOutroTelefone`, que leva só a situação.
+      const enderecoNoPedido = r.tipo === 'entrega' ? [r.endereco, r.enderecoReferencia].map((v) => String(v ?? '').trim()).filter(Boolean).join(' · ').slice(0, 240) : '';
+      return {
+        ...resto,
+        numeroParaOCliente: numeroParaOCliente(r),
+        pediuPor: pediuPorDoCanal(r.canal),
+        statusTexto: this.textoStatusPedido(r, cfg),
+        ...(enderecoNoPedido ? { enderecoNoPedido } : {}),
+        ...(a ? { acompanhar: a } : {}),
+      };
     });
   }
 

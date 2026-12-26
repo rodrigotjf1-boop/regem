@@ -17,6 +17,7 @@ import { WhatsappCaixaController } from './whatsapp-caixa.controller';
 import { WhatsappDaLojaController } from './whatsapp-da-loja.controller';
 import { linkDoCardapioDaLoja } from './links-do-robo';
 import { comMarcaDoRobo, esquecerAvisoDaMarca, limparMarcasDoRobo, marcarDoRobo } from './mensagens-do-robo';
+import { AtendenteMemoriaService } from '../atendente/atendente-memoria.service';
 import { conversasDoAtendente } from '../atendimento/desempenho-do-atendente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -1087,6 +1088,47 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
       erros.mockRestore();
       await poolSem385.end();
       await q(apagarEsquemaDeTeste(vazio));
+    }
+  });
+
+  // 25/12/2026: a equipe respondeu pela tela e encerrou o caso; o atendente voltou dizendo "a equipe já foi avisada". A memória dele só
+  // tem as falas dele: o que a loja mandou depois sai do histórico da API oficial, sem as mensagens dele (a marca da mig 385).
+  it('o que aconteceu depois da última resposta do atendente: a loja e o cliente, sem as falas dele, e o caso encerrado', async () => {
+    const memoria = new AtendenteMemoriaService(db);
+    const FONE = '5521955550385';
+    const ultima = new Date(Date.now() - 20 * 60_000);
+    const msg = (min: number, direcao: string, texto: string, wamid: string, status: string | null = null, fone = FONE, t = TC) =>
+      q(`insert into whatsapp_mensagem (tenant_id, telefone, direcao, tipo, texto, wamid, status, criado_em) values ($1,$2,$3,'text',$4,$5,$6, now() - make_interval(mins => $7))`, [t, fone, direcao, texto, wamid, status, min]);
+    try {
+      await msg(25, 'saida', 'antes da última resposta', 'wamid.dep0');
+      await msg(15, 'saida', 'fala do atendente', 'wamid.dep1');
+      await q(`insert into whatsapp_do_robo (tenant_id, mensagem_id, telefone) values ($1, 'wamid.dep1', $2)`, [TC, FONE]);
+      await msg(12, 'saida', 'Oi, é da loja: já troquei o lanche', 'wamid.dep2', 'read');
+      await msg(11, 'saida', 'esta não saiu', 'wamid.dep3', 'failed');
+      await msg(10, 'entrada', 'obrigada', 'wamid.dep4');
+      await msg(9, 'saida', 'de outra pessoa', 'wamid.dep5', null, '5521955550386');
+      await msg(9, 'saida', 'de outra empresa', 'wamid.dep6', null, FONE, T2);
+      let t = await memoria.oQueAconteceuDepois(TC, FONE, ultima);
+      expect(t).toContain('a loja: "Oi, é da loja: já troquei o lanche"');
+      for (const fora of ['antes da última resposta', 'fala do atendente', 'esta não saiu', 'de outra', 'obrigada', 'encerrou o caso']) expect(t).not.toContain(fora);
+      // o caso encerrado depois da última resposta (o telefone do caso em outro formato); o aviso que não cala fica de fora
+      await q(
+        `insert into atendimento_chamado (tenant_id, telefone, tipo, status, resolvido_em, detalhe) values
+           ($1, '(21) 95555-0385', 'erro', 'resolvido', now() - interval '8 minutes', null),
+           ($1, $2, 'outro', 'resolvido', now() - interval '1 minute', '{"naoCala": true}'::jsonb)`,
+        [TC, FONE],
+      );
+      t = await memoria.oQueAconteceuDepois(TC, FONE, ultima);
+      expect(t).toMatch(/- \d{2}:\d{2}: a equipe encerrou o caso desta conversa\./);
+      // depois de tudo isso, o atendente já respondeu: não há nada de novo
+      expect(await memoria.oQueAconteceuDepois(TC, FONE, new Date())).toBe('');
+      // sem resposta anterior, valem as últimas horas
+      expect(await memoria.oQueAconteceuDepois(TC, FONE, null)).toContain('antes da última resposta');
+      expect(await memoria.oQueAconteceuDepois(TC, '', null)).toBe('');
+    } finally {
+      await q(`delete from whatsapp_mensagem where wamid like 'wamid.dep%'`);
+      await q(`delete from whatsapp_do_robo where mensagem_id like 'wamid.dep%'`);
+      await q(`delete from atendimento_chamado where tenant_id = $1`, [TC]);
     }
   });
 
