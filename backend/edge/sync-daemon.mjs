@@ -4446,6 +4446,22 @@ const SO_NUVEM = new Set([
   // Só a nuvem grava e lê (VD-8): no servidor da loja a tela diz que precisa de internet.
   'vencimento_papel',
   'vencimento_evento',
+  // As certidões, as caixas do governo e o Diário da Justiça (fase G1, mig 621, @cloud-only): o que a empresa guarda, o que o
+  // presidente disse que olhou, as publicações e o advogado. Só a nuvem grava e lê (CG-15): são do presidente, e o servidor da
+  // loja não recebe nada disto.
+  'certidao',
+  'certidao_documento',
+  'certidao_pendencia',
+  'certidao_dependencia',
+  'governo_caixa_olhada',
+  'governo_bc_item',
+  'governo_ajuste',
+  'advogado',
+  'diario_publicacao',
+  'diario_leitura',
+  'governo_tarefa',
+  'governo_evento',
+  'governo_pin',
   // O cardápio de papel (mig 616): cada folha que a loja baixou, com os preços que ela escreveu. Só a nuvem grava e lê: no
   // servidor da loja a tela aponta o endereço da nuvem.
   'cardapio_papel',

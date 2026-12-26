@@ -35,6 +35,7 @@ export const CLOUD_ONLY_MODULES = [
   'PerfilClienteModule', // o perfil do cliente: cálculo, ficha e o calendário da loja (tabelas só-nuvem, mig 459 e 461)
   'ClubeModule', // o Clube de recompra: a configuração e o catálogo de prêmios (tabelas só-nuvem, mig 471)
   'FiscalConferenciaModule', // Financeiro › Notas fiscais › Conferência: os códigos dos produtos, o contador e o PIN (tabelas só-nuvem, mig 614)
+  'GovernoModule', // as certidões, as caixas do governo e o Diário da Justiça (tabelas só-nuvem, mig 621)
   'VigiaModule', // vigia do servidor da loja: episódios de incidente a partir do sinal dos servidores (tabela só-nuvem, mig 414)
   'VigiaCodigoModule', // vigia de código: a entrega da rotina na nuvem e a aba do console (tabelas só-nuvem, mig 572)
   'MisterAgenteModule', // o agente de IA do Mister: responde às perguntas da fila (tabela só-nuvem, mig 418)
