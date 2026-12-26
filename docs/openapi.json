@@ -17938,6 +17938,94 @@
         ]
       }
     },
+    "/api/v1/delivery/retirada/nao-buscadas": {
+      "get": {
+        "operationId": "RetiradaNaoBuscadaController_lista",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "RetiradaNaoBuscada"
+        ]
+      }
+    },
+    "/api/v1/delivery/retirada/nao-buscadas/decidir": {
+      "post": {
+        "operationId": "RetiradaNaoBuscadaController_decidir",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "RetiradaNaoBuscada"
+        ]
+      }
+    },
+    "/api/v1/delivery/pedidos/{id}/retirada": {
+      "get": {
+        "operationId": "RetiradaNaoBuscadaController_doPedido",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "RetiradaNaoBuscada"
+        ]
+      }
+    },
+    "/api/v1/delivery/pedidos/{id}/retirada/esperar": {
+      "post": {
+        "operationId": "RetiradaNaoBuscadaController_esperar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "RetiradaNaoBuscada"
+        ]
+      }
+    },
+    "/api/v1/delivery/retirada/esperar/loja": {
+      "post": {
+        "operationId": "RetiradaNaoBuscadaController_esperarDaLoja",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "RetiradaNaoBuscada"
+        ]
+      }
+    },
     "/api/v1/orzuni/loja/envios": {
       "get": {
         "operationId": "OrzuniLojaController_envios",
