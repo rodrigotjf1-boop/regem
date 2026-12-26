@@ -76,10 +76,18 @@ describe('o resumo do pedido já feito (textoDoPedidoFeito)', () => {
       total: '57.99', // 57 + 7 + 0,99 − 7
     };
     const t = textoDoPedidoFeito(anota).texto;
-    expect(t).toContain('Subtotal: R$ 57,00\nTaxa de entrega: R$ 7,00\nTaxa de serviço: R$ 0,99\nDesconto da loja: −R$ 7,00\n');
+    expect(t).toContain('Subtotal: R$ 57,00\nTaxa de entrega: R$ 7,00\nDesconto da entrega: −R$ 7,00\nTaxa de serviço: R$ 0,99\n💰');
     expect(t).toContain('💰 *Total: R$ 57,99*');
     const naoFecha = textoDoPedidoFeito({ ...anota, total: '50.00' }).texto;
     expect(naoFecha).not.toContain('Taxa de serviço');
+    // quem bancou a entrega grátis aparece; e a taxa gravada já líquida (a 99) não leva o desconto dela de novo
+    const doCanal = [{ alvo: 'DELIVERY_FEE', origem: 'frete', quemBanca: 'marketplace', rotulo: 'x', valor: 7 }];
+    expect(textoDoPedidoFeito({ ...anota, canal: 'ifood', descontos: doCanal }).texto).toContain(
+      'Taxa de entrega: R$ 7,00\nDesconto da entrega (iFood): −R$ 7,00\nTaxa de serviço: R$ 0,99\n💰',
+    );
+    const liquida = textoDoPedidoFeito({ ...anota, canal: '99food', descontos: doCanal, taxaEntrega: '3.00', total: '60.99' }).texto;
+    expect(liquida).toContain('Taxa de entrega: R$ 3,00\nTaxa de serviço: R$ 0,99\n💰 *Total: R$ 60,99*');
+    expect(liquida).not.toContain('Desconto da entrega');
     // o do cardápio, com o desconto na coluna, segue igual
     expect(textoDoPedidoFeito(PEDIDO).texto).toContain('Taxa de entrega: R$ 7,00\nDesconto: −R$ 5,00\n');
   });

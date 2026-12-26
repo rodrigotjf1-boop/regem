@@ -1627,6 +1627,14 @@ export class SyncService {
         const ehCaixa = lote.tabela === 'caixa_sessao' && colunas.has('status');
         const naoReabreCaixa = ehCaixa ? sql` and not (caixa_sessao.status = 'fechada' and excluded.status <> 'fechada')` : sql``;
         const fechadoDoCaixaVence = ehCaixa ? sql` or (excluded.status = 'fechada' and caixa_sessao.status <> 'fechada')` : sql``;
+        // A VENDA CANCELADA É FINAL (mig 626, 26/12/2026): desde o pedido de cancelamento, a venda "fechada" também se escreve —
+        // pedir, recusar, desistir. Pela data, o pedido feito aqui segundos depois de a loja cancelar punha a venda de volta em
+        // "fechada" com o caixa já estornado, e o segundo cancelamento estornava de novo. A cancelada que sobe vence mesmo mais
+        // velha, e a cópia da loja não desfaz a cancelada daqui (nenhum caminho do app tira a venda de "cancelada"). Mesma regra
+        // no pull do servidor da loja (sync-daemon, `condicaoSobrescrever`).
+        const ehVenda = lote.tabela === 'comanda' && colunas.has('status');
+        const naoDescancelaVenda = ehVenda ? sql` and not (comanda.status = 'cancelada' and excluded.status <> 'cancelada')` : sql``;
+        const vendaCanceladaVence = ehVenda ? sql` or (excluded.status = 'cancelada' and comanda.status <> 'cancelada')` : sql``;
         // DOIS FECHADOS COM A MESMA DATA (FIN-R3-12, auditoria do Financeiro, rodada 3): pela data nenhum vencia — cada lado
         // ficava com a sua contagem para sempre. Desempate determinístico, o MESMO no pull do servidor da loja (sync-daemon,
         // `ordemDoFechamento`): o fechamento mais tarde vence; na mesma hora, o maior resumo da contagem. A contagem que perde
@@ -1657,7 +1665,7 @@ export class SyncService {
                 sql`, `,
               )}
               where ${sql.identifier(lote.tabela)}.tenant_id = excluded.tenant_id
-                and (${sql.identifier(lote.tabela)}.${sql.identifier(desempate)} < excluded.${sql.identifier(desempate)}${resolvidoVence}${decisaoVence}${cienteVence}${canceladoDoCartaoVence}${finalDoPedidoVence}${aceiteDaLojaVence}${encerradaVence}${fimDaTravaVence}${fechadoDoCaixaVence}${empateDoCaixa}${estacaoAdianteVence}${empateDoCartao}${etapaAdianteVence}${removidoVence})${naoDesfazRevogacao}${naoReabreCartao}${naoVoltaANovo}${finalDoPedidoNaoSai}${naoRessuscita}${naoReabreChamado}${naoVoltaAPedida}${naoDesfazCiente}${naoReabreOrdem}${travaNaoReabre}${naoReabreCaixa}${naoVoltaEstacao}${naoVoltaEtapa}${naoVoltaItem}`
+                and (${sql.identifier(lote.tabela)}.${sql.identifier(desempate)} < excluded.${sql.identifier(desempate)}${resolvidoVence}${decisaoVence}${cienteVence}${canceladoDoCartaoVence}${finalDoPedidoVence}${aceiteDaLojaVence}${encerradaVence}${fimDaTravaVence}${fechadoDoCaixaVence}${vendaCanceladaVence}${empateDoCaixa}${estacaoAdianteVence}${empateDoCartao}${etapaAdianteVence}${removidoVence})${naoDesfazRevogacao}${naoDescancelaVenda}${naoReabreCartao}${naoVoltaANovo}${finalDoPedidoNaoSai}${naoRessuscita}${naoReabreChamado}${naoVoltaAPedida}${naoDesfazCiente}${naoReabreOrdem}${travaNaoReabre}${naoReabreCaixa}${naoVoltaEstacao}${naoVoltaEtapa}${naoVoltaItem}`
             : sql`on conflict (id) do nothing`;
         // A linha de custo POR LOJA que nasce aqui pelo push entra SEM o custo da loja (EST-R2-01): ele já inclui as entradas da
         // loja, que vão ser ponderadas aqui quando subirem — com o valor dela, cada uma contaria duas vezes. Sem a linha, o custo

@@ -51,7 +51,7 @@ descrever('totem em dinheiro: a via do caixa só depois do pagamento, com "PAGO 
     }
     if (pedidos.length) await pool.query('delete from impressao_edge_feito where comanda_id = any($1::uuid[])', [pedidos]).catch(() => {});
     if (empresas.length) {
-      for (const t of ['pedido_envio', 'pedido_notificacao', 'impressao_job', 'producao_pedido', 'pedido_externo_pagamento', 'pedido_externo', 'lancamento_caixa', 'comanda', 'caixa_sessao', 'delivery_config', 'equipamento', 'produto', 'unidade'])
+      for (const t of ['pedido_envio', 'pedido_notificacao', 'impressao_job', 'delivery_config', 'producao_pedido', 'pedido_externo_pagamento', 'pedido_externo', 'lancamento_caixa', 'comanda', 'caixa_sessao', 'delivery_config', 'equipamento', 'produto', 'unidade'])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
     }
@@ -139,6 +139,43 @@ descrever('totem em dinheiro: a via do caixa só depois do pagamento, com "PAGO 
     await delivery.entregarBalcao(t, null, id, null);
     await espera(400);
     expect(await viasDoCaixa(comanda)).toHaveLength(1);
+  });
+
+  // ERR-2022 (26/12/2026): "um pedido de pagamento em dinheiro no totem foi recebido no atendimento 2, porém a via saiu no
+  // atendimento 1" — o modelo do cupom do balcão estava direcionado à impressora do atendimento 1, e ela vencia o PDV que cobrou.
+  it('a via "PAGO NO CAIXA" sai na impressora do PDV que recebeu, mesmo com o modelo do cupom direcionado a outra', async () => {
+    const { t, u } = await loja();
+    const equip = async (tipo: string, nome: string, host: string | null, imp: string | null) =>
+      (await q(
+        `insert into equipamento (tenant_id, unidade_id, tipo, nome, token, ativo, conexao, host, porta, faz_cupom, impressora_padrao_id)
+         values ($1,$2,$3,$4,$5,true,'rede',$6,9100,$7,$8) returning id`,
+        [t, u, tipo, nome, 'tok-' + randomUUID(), host, tipo === 'impressora', imp],
+      ))[0].id as string;
+    const imp1 = await equip('impressora', 'Impressora do atendimento 1', '10.0.0.21', null);
+    const imp2 = await equip('impressora', 'Impressora do atendimento 2', '10.0.0.22', null);
+    const pdv2 = await equip('pdv', 'Atendimento 2', null, imp2);
+    const semImpressora = await equip('pdv', 'Atendimento 3', null, null);
+    await q(`insert into delivery_config (tenant_id, cupom_perfis) values ($1,$2::jsonb)`, [t, JSON.stringify({ caixa: { impressoras: [imp1] } })]);
+    for (const terminal of [pdv2, semImpressora])
+      await q(`insert into caixa_sessao (tenant_id, unidade_id, terminal_id, status, origem) values ($1,$2,$3,'aberta','pdv')`, [t, u, terminal]);
+    const onde = async (comanda: string) => {
+      await esperarVias(comanda, 1);
+      await espera(200);
+      return (await q(`select equipamento_id as eq from impressao_job where comanda_id = $1 and via = 'cliente'`, [comanda])).map((j: any) => j.eq);
+    };
+    // Nos dois caminhos: o "Receber pagamento" e o "Cobrar e entregar".
+    const antes = await pedidoDoTotem(t, u);
+    await delivery.receberPagamentoTotem(t, null, antes, pdv2, 'dinheiro');
+    expect(await onde(await comandaDe(antes))).toEqual([imp2]);
+    const depois = await pedidoDoTotem(t, u);
+    await delivery.aceitar(t, null, depois);
+    await delivery.avancar(t, depois);
+    await delivery.entregarBalcao(t, null, depois, pdv2, { forma: 'dinheiro' });
+    expect(await onde(await comandaDe(depois))).toEqual([imp2]);
+    // O PDV sem impressora de cupom: a do modelo, como sempre — o cliente não fica sem a via.
+    const outro = await pedidoDoTotem(t, u);
+    await delivery.receberPagamentoTotem(t, null, outro, semImpressora, 'dinheiro');
+    expect(await onde(await comandaDe(outro))).toEqual([imp1]);
   });
 
   it('o totem JÁ PAGO conclui pelo "avançar" (a trava é só do que deve); outro canal segue como sempre', async () => {

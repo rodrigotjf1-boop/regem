@@ -98,8 +98,8 @@ describe('alvosDoDocumento', () => {
     expect(naChegada.retirada).toEqual({ mesmasDoDelivery: false, impressoras: [{ id: A, vias: 1 }, { id: B, vias: 1 }] });
   });
 
-  // Pedido do dono (22/12/2026): o papel do caixa do delivery (cancelamento, fechamento, sangria, suprimento, acerto do
-  // entregador) numa impressora escolhida. Sem escolha, nada muda: `null` = o caminho de sempre (perfil, PC que pediu, cupom).
+  // Pedido do dono (22/12/2026): o papel do caixa do delivery (cancelamento, fechamento e acerto do entregador) numa impressora
+  // escolhida. Sem escolha, nada muda: `null` = o caminho de sempre (perfil, PC que pediu, cupom).
   it('caixa do delivery: a lista dele, sem herdar a do delivery; sem regra ou vazia = null', () => {
     const delivery = { impressoras: [{ id: A, vias: 1 }] };
     expect(alvosDoDocumento({}, 'caixa_delivery', null)).toBeNull();
@@ -113,6 +113,18 @@ describe('alvosDoDocumento', () => {
     expect(alvosDoDocumento(r, 'entregador', null)).toEqual([{ id: A, vias: 1 }]);
     expect(alvosDoDocumento(r, 'balcao', PDV)).toBeNull();
     expect(normalizarRegras({ caixa_delivery: 'x' })).toEqual({});
+  });
+
+  // ERR-2023 (26/12/2026): a sangria do delivery saía no balcão, porque ia para a lista do "Caixa do delivery".
+  it('sangria e suprimento do delivery: onde sai a via do delivery, uma via em cada; sem ela, null — nunca a lista do caixa', () => {
+    const delivery = { impressoras: [{ id: A, vias: 2 }] };
+    const caixa = { impressoras: [{ id: B, vias: 1 }] };
+    expect(alvosDoDocumento(normalizarRegras({ delivery, caixa_delivery: caixa }), 'sangria_delivery', PDV)).toEqual([{ id: A, vias: 1 }]);
+    expect(alvosDoDocumento(normalizarRegras({ caixa_delivery: caixa }), 'sangria_delivery', PDV)).toBeNull();
+    expect(alvosDoDocumento({}, 'sangria_delivery', null)).toBeNull();
+    expect(lojaDaRegra('sangria_delivery', 'loja-a')).toBe('loja-a');
+    // É interno: não se grava como regra.
+    expect(normalizarRegras({ sangria_delivery: caixa })).toEqual({});
   });
 });
 

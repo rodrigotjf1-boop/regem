@@ -832,6 +832,7 @@ export class DeliveryService {
     if (novoStatus === 'concluido' && upd.comandaId) {
       await this.reconciliarDinheiro(tenantId, upd).catch(() => {});
     }
+    if (novoStatus === 'concluido' || novoStatus === 'despachado') await this.viaQueEsperavaOKds(tenantId, upd);
     this.logger.log(`reflexo ${canal} ${externalId.slice(0, 8)} → ${novoStatus}`);
     void this.dispararWebhook(tenantId, upd);
     return 'aplicado';
@@ -2604,13 +2605,16 @@ export class DeliveryService {
   }
 
   // TOTEM EM DINHEIRO COBRADO NO BALCÃO (pedido do dono, 16/11/2026): a via do caixa com a MESMA senha e "PAGO NO CAIXA" no
-  // alto, com a forma cobrada e a hora. O cliente leva esta e entrega a do totem ao atendimento. Sai pela regra de sempre da
-  // via do totem (a impressora de cupom da loja). Nunca rejeita (é chamada com `void`): sem impressora, fica o motivo no log.
-  private async imprimirViaPagaNoCaixa(tenantId: string, ped: any, forma: string): Promise<void> {
+  // alto, com a forma cobrada e a hora. O cliente leva esta e entrega a do totem ao atendimento. Sai na impressora do PDV que
+  // recebeu (ERR-2022); sem ela, pela regra de sempre da via do totem (a impressora de cupom da loja). Nunca rejeita (é chamada com
+  // `void`): sem impressora, fica o motivo no log.
+  private async imprimirViaPagaNoCaixa(tenantId: string, ped: any, forma: string, terminalId: string | null): Promise<void> {
     try {
       const res = await this.vendas.materializarCupomCaixa(tenantId, ped.comandaId, undefined, undefined, {
         cabecalho: linhasDaViaPagaNoCaixa(forma, horaNoFuso(new Date())),
         forma: nomeDaForma(forma),
+        terminal: terminalId,
+        primeiroNoPdv: true,
       });
       if (!res?.enfileirados) this.logger.warn(`totem ${ped.id}: a via "PAGO NO CAIXA" não saiu (${res?.aviso ?? 'sem impressora de cupom'})`);
     } catch (e: any) {
@@ -2727,6 +2731,20 @@ export class DeliveryService {
   }
 
   /**
+   * O pedido SAIU sem passar pelo "Pronto" do KDS: a via de produção que esperava por ele sai agora (ERR-2021, pedido do dono,
+   * 26/12/2026). O serviço decide se havia via esperando; aqui, só a garantia de que ela nunca segura a entrega — com try/catch, não
+   * `.catch()` na chamada, pela razão do ERR-449.
+   */
+  private async viaQueEsperavaOKds(tenantId: string, ped: { id: string; comandaId: string | null }): Promise<void> {
+    if (!ped.comandaId) return;
+    try {
+      await this.producao.viaDoQueSaiuSemPronto(tenantId, ped.comandaId);
+    } catch (e: any) {
+      this.logger.warn(`a via de produção do pedido ${ped.id} que esperava o KDS não saiu: ${e?.message ?? e}`);
+    }
+  }
+
+  /**
    * O que sai DEPOIS de gravar a etapa nova do pedido (a cozinha acompanha, estoque e gaveta na conclusão, o envio à nuvem,
    * o webhook e o aviso a cada canal). Um lugar só: o `avancar` e o reflexo do "pronto" da cozinha (`refletirProntoDaCozinha`,
    * que grava dentro da trava do pedido — KDS-R2-05) mandam os mesmos avisos.
@@ -2750,6 +2768,7 @@ export class DeliveryService {
         this.logger.warn(`cozinha não acompanhou o pronto do pedido ${row.id}: ${e?.message ?? e}`);
       }
     }
+    if (novo === 'despachado' || novo === 'concluido') await this.viaQueEsperavaOKds(tenantId, row);
     // Ao concluir (entrega): baixa o estoque e concilia o dinheiro na gaveta.
     if (novo === 'concluido' && row.comandaId) {
       await this.vendas
@@ -3509,7 +3528,7 @@ export class DeliveryService {
     if (!row) throw new ConflictException('O pedido já foi pago ou mudou agora. A tela vai atualizar.');
     // A via do caixa SÓ AGORA, depois do pagamento (pedido do dono, 16/11/2026): a mesma senha, com "PAGO NO CAIXA" e a
     // forma cobrada no alto. Só no servidor da loja (a nuvem não alcança a térmica). Nunca derruba o pagamento.
-    if (ehServidorLocal() && row.comandaId) void this.imprimirViaPagaNoCaixa(tenantId, row, f);
+    if (ehServidorLocal() && row.comandaId) void this.imprimirViaPagaNoCaixa(tenantId, row, f, terminalId);
     return row;
   }
 
@@ -3679,10 +3698,12 @@ export class DeliveryService {
         // por que o insumo não saiu — o saldo simplesmente para de bater.
         // E a falha guarda a PENDÊNCIA durável (EST-R2-06, rodada 4): a rotina refaz até o desfecho, passando das 48 h.
         .catch((e) => this.baixaDaConclusaoFalhou(tenantId, row, e));
+    // O balcão entregou sem a cozinha dar o "Pronto": a via de produção que esperava o KDS sai agora (ERR-2021).
+    await this.viaQueEsperavaOKds(tenantId, row);
     // Totem em DINHEIRO cobrado aqui ("Cobrar e entregar"): a via do caixa sai agora, com "PAGO NO CAIXA" (pedido do dono,
     // 16/11/2026). O pago antes (no totem ou no "Receber pagamento") não imprime de novo.
     if (sessaoId && row.comandaId && ehServidorLocal() && DeliveryService.grupoCanal(row.canal ?? '') === 'totem')
-      void this.imprimirViaPagaNoCaixa(tenantId, row, formaCobrada || 'dinheiro');
+      void this.imprimirViaPagaNoCaixa(tenantId, row, formaCobrada || 'dinheiro', terminalId);
     // Status-back de conclusão aos canais.
     void this.dispararWebhook(tenantId, row);
     // CW: retirada → finalize; entrega → delivered, com o dispatch antes se o pedido não tinha saído (INT-R1-13).

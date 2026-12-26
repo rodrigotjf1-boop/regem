@@ -632,6 +632,10 @@ function condicaoSobrescrever(tabela, cols) {
     if (cadastro && cols.has('deleted_at')) vence.push(`(excluded.deleted_at is not null and ${q(tabela)}.deleted_at is null)`);
     if (cadastro && tabela === 'colaborador' && cols.has('status'))
       vence.push(`(excluded.status <> 'ativo' and ${q(tabela)}.status = 'ativo')`);
+    // A VENDA CANCELADA É FINAL (mig 626, 26/12/2026): vence a "fechada" daqui mesmo mais velha — o pedido de cancelamento
+    // gravado aqui segundos depois de a nuvem cancelar deixava a venda "fechada" nesta loja para sempre. Mesma regra no envio
+    // (sync.service, `vendaCanceladaVence`).
+    if (tabela === 'comanda' && cols.has('status')) vence.push(`(excluded.status = 'cancelada' and ${q(tabela)}.status <> 'cancelada')`);
     // PEDIDO DE CANAL — PRECEDÊNCIA DOS ESTADOS FINAIS: concluido > cancelado > os demais (auditoria do KDS, 11/11/2026,
     // O3). O canal cancela NA NUVEM (ainda sem venda lá) e este servidor, que ainda não recebeu o cancelamento, aceita
     // segundos depois: a cópia daqui fica "confirmado", com venda e cartão na cozinha e a data MAIS NOVA. Pela data o
@@ -765,6 +769,8 @@ function condicaoSobrescrever(tabela, cols) {
     const lst = terminais.map((s) => `'${s}'`).join(',');
     cond.push(`not (${q(tabela)}.status in (${lst}) and excluded.status not in (${lst}))`);
     if (tabela === 'producao_pedido') cond.push(`not (${q(tabela)}.status = 'cancelado' and excluded.status <> 'cancelado')`);
+    // A venda cancelada aqui não volta a "fechada" por um pedido de cancelamento feito na nuvem antes de a cancelada subir.
+    if (tabela === 'comanda') cond.push(`not (${q(tabela)}.status = 'cancelada' and excluded.status <> 'cancelada')`);
   }
   return cond.length ? ` where ${cond.join(' and ')}` : '';
 }

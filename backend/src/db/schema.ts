@@ -1678,6 +1678,10 @@ export const comanda = pgTable('comanda', {
   canceladaPorId: uuid('cancelada_por_id'),
   motivoCancelamento: text('motivo_cancelamento'),
   estoqueReaproveitado: boolean('estoque_reaproveitado'), // cancelamento: null=n/a, true=reaproveitado, false=perda (mig 128)
+  // O pedido de cancelamento em aberto (mig 626): quem não cancela sozinho pede, um gestor autoriza ou recusa.
+  cancelamentoPedidoEm: timestamp('cancelamento_pedido_em', { withTimezone: true }),
+  cancelamentoPedidoPorId: uuid('cancelamento_pedido_por_id'),
+  cancelamentoPedidoMotivo: text('cancelamento_pedido_motivo'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(), // sync v2 (LWW)
 });
