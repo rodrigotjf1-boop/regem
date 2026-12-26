@@ -30,12 +30,13 @@ export interface ContagemDaEquipe {
   escalas: number;
 }
 
-const linhaDo = (tabela: string): LinhaDoMapa => {
+export const linhaDo = (tabela: string): LinhaDoMapa => {
   const l = MAPA.find((x) => x.tabela === tabela);
   if (!l) throw new Error(`o mapa dos dados não tem a tabela ${tabela}`);
   return l;
 };
-const daPessoa = (l: LinhaDoMapa, p: Pessoa, mais?: SQL): SQL | null => {
+/** De onde se lê o que é dela numa tabela do mapa: quem conta, quem apaga e quem faz a cópia usam a mesma condição. `null` = nada dela pode estar ali. */
+export const daPessoa = (l: LinhaDoMapa, p: Pessoa, mais?: SQL): SQL | null => {
   const onde = condicaoDaLinha(l, p);
   return onde ? sql`from ${sql.raw(l.tabela)} where ${sql.raw(l.tabela)}.tenant_id = ${p.tenantId}::uuid and ${onde}${mais ? sql` and ${mais}` : sql``}` : null;
 };
@@ -53,9 +54,15 @@ const soma = (tabela: string, conta: SQL, p: Pessoa, mais?: SQL): SQL => {
 };
 
 /** O saldo que ainda vale: a mesma régua do cashback (positivo e dentro da validade). */
-const SALDO_VALE = sql`saldo > 0 and (expira_em is null or expira_em > now())`;
+export const SALDO_VALE = sql`saldo > 0 and (expira_em is null or expira_em > now())`;
 /** Só o que a loja emitiu de verdade: a nota recusada não é documento, e a de teste não vale. */
-const NOTA_EMITIDA = sql`status in ('autorizada', 'cancelada', 'contingencia') and not simulada`;
+export const NOTA_EMITIDA = sql`status in ('autorizada', 'cancelada', 'contingencia') and not simulada`;
+/** O vale e o prêmio que ainda dá para usar. */
+export const VALE_LIVRE = sql`status = 'disponivel'`;
+export const premioLivre = (hoje: string): SQL =>
+  sql`revogado_em is null and valido_ate >= ${hoje}::date and not exists (select 1 from cupom_uso u where u.cupom_id = clube_direito.cupom_id)`;
+/** Aceitou receber aviso de vaga e não voltou atrás. */
+export const NO_BANCO_DE_TALENTOS = sql`comunicacao_aceita_em is not null and comunicacao_cancelada_em is null`;
 
 /** A contagem da pessoa achada (`acharAPessoa`, com `comVaga`), numa consulta só. Serve dentro e fora da transação do "apagar". */
 export async function contarDaPessoa(ex: Executor, p: Pessoa): Promise<Contagem> {
@@ -66,14 +73,12 @@ export async function contarDaPessoa(ex: Executor, p: Pessoa): Promise<Contagem>
              ${quantas('nota_fiscal', p, NOTA_EMITIDA)} as notas,
              ${soma('cashback_saldo', sql`saldo * 100`, p, sql`tipo = 'valor' and ${SALDO_VALE}`)} as cashback,
              ${soma('cashback_saldo', sql`saldo`, p, sql`tipo = 'pontos' and ${SALDO_VALE}`)} + ${soma('fidelidade_cliente', sql`greatest(pontos, 0)`, p)} as pontos,
-             ${quantas('cashback_vale', p, sql`status = 'disponivel'`)} + ${quantas('fidelidade_resgate', p, sql`status = 'disponivel'`)}
-               + ${quantas('clube_direito', p, sql`revogado_em is null and valido_ate >= ${hojeISO()}::date
-                    and not exists (select 1 from cupom_uso u where u.cupom_id = clube_direito.cupom_id)`)} as premios,
+             ${quantas('cashback_vale', p, VALE_LIVRE)} + ${quantas('fidelidade_resgate', p, VALE_LIVRE)} + ${quantas('clube_direito', p, premioLivre(hojeISO()))} as premios,
              ${quantas('pedido_avaliacao', p)} as avaliacoes,
              ${quantas('atendimento_chamado', p)} as casos,
              ${alguma([linhaDo('marketing_optout')], p)} as sem_promocao,
              ${alguma([linhaDo('pre_entrevista')], p)} as entrevistas,
-             ${alguma([linhaDo('candidato')], p, sql`comunicacao_aceita_em is not null and comunicacao_cancelada_em is null`)} as talentos,
+             ${alguma([linhaDo('candidato')], p, NO_BANCO_DE_TALENTOS)} as talentos,
              ${quantas('candidato_decisao', p)} as decisoes`),
   );
   const n = (v: unknown) => Number(v ?? 0);

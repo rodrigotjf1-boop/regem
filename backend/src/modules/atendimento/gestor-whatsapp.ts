@@ -37,7 +37,7 @@ const ROTULO_DO_CANAL: Record<string, string> = {
   '99food': '99Food',
 };
 // Os mesmos rótulos da fila (`frontend/src/lib/atendimento.ts`, ROTULO_DO_TIPO).
-const ROTULO_DO_TIPO: Record<string, string> = {
+export const ROTULO_DO_TIPO: Record<string, string> = {
   mudanca: 'Mudança no pedido',
   erro: 'Problema no pedido',
   humano: 'Quer falar com alguém',

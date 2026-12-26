@@ -94,6 +94,7 @@ export function quemE(p: PedidoComConta, eu: string, temCelular: boolean): QuemE
   const dia = p.provaDia ? diaComSemana(p.provaDia, p.hoje) : '';
   if (p.prova === 'codigo') return { estado: 'conferido', texto: `O código no telefone ${p.quem === 'candidato' ? 'da ficha' : 'do cadastro'} bateu em ${dia}.` };
   if (p.prova === 'documento') return { estado: 'conferido', texto: `${quemFez(p.provaPor, p.provaPorNome, eu)} viu o documento, na loja, em ${dia}. Sem foto.` };
+  if (p.feitoDia) return { estado: 'nao_precisa', texto: 'Por este pedido, ninguém conferiu quem é.' };
   const vejam = 'veja o documento, na loja, sem tirar foto';
   if (p.recusouEm) return { estado: 'falta', texto: `Em ${diaComSemana(naLoja(p.recusouEm, p.fuso).dia, p.hoje)} o documento não bateu, ou a pessoa não quis mostrar. Nada sai até alguém conferir.` };
   return { estado: 'falta', texto: temCelular ? `Mande um código ao telefone do cadastro, ou ${vejam}.` : `${maiuscula(vejam)}.` };
@@ -328,7 +329,7 @@ export function daGravacao(p: PedidoComConta): Item[] {
   const [tom, destino]: [Tom, string] =
     p.desfecho === 'gravacao_policia' || p.desfecho === 'gravacao_justica' ? ['ok', 'Entregue']
       : p.separadoDia ? ['ok', 'Separada']
-        : p.desfecho === 'gravacao_apagou' || p.ultimo < p.hoje ? ['crit', 'O gravador apagou'] : ['warn', 'Falta separar'];
+        : p.desfecho === 'gravacao_apagou' || p.ultimo < p.hoje ? ['crit', 'O gravador apagou'] : p.feitoDia ? ['neu', 'Não foi separada'] : ['warn', 'Falta separar'];
   return [
     item(p.gravadoOnde ? `Câmera: ${p.gravadoOnde}` : 'Câmera', quando, tom, destino),
     p.ligado ? item('Cadastro', 'Não muda com este pedido', 'neu', 'Fica') : item('Cadastro', 'Nenhum ligado a este pedido', 'neu', 'Nada'),
@@ -436,6 +437,20 @@ export function respostaDepoisDeApagar(nome: string | null, numero: number, c: C
     assinatura,
   ].filter(Boolean).join('\n\n');
 }
+
+// ── a cópia ──────────────────────────────────────────────────────────────────────────────────────
+/** A primeira linha da cópia: de onde os dados vieram e para que servem. */
+export const DE_ONDE_VEM =
+  'Os dados vieram de você: dos seus pedidos, do cardápio, das mensagens e da ficha da vaga. A loja usa para preparar e entregar o pedido, emitir a nota e responder a você.';
+export const DE_ONDE_VEM_DA_EQUIPE = 'Os dados vieram da sua admissão, do ponto e da escala. A loja usa para registrar o trabalho e pagar.';
+/** A mensagem com o link, para o presidente copiar e mandar. O código não vai nela. */
+export const textoDoLink = (nome: string | null, url: string, ate: string, assinatura: string): string =>
+  [
+    nome ? `Oi, ${primeiroNome(nome)}.` : 'Oi.', `A cópia dos seus dados está neste link:\n${url}`, `Ela abre com um código, que vai por outro caminho, e vale até ${ate}.`, assinatura,
+  ].filter(Boolean).join('\n\n');
+/** Quantas fotos do ponto foram na cópia, quando não foram todas. */
+export const quantasFotos = (foram: number, de: number): string =>
+  foram ? `${foram === 1 ? 'Vai 1 foto' : `Vão ${foram} fotos`}, de ${de}. As outras, peça para ver na loja.` : 'As fotos não couberam aqui. Peça para ver na loja.';
 
 /** "Paulo, Loja Centro": quem assina a resposta. */
 export const assinaturaDe = (nome: string | null, loja: string | null): string => [primeiroNome(nome), loja].filter(Boolean).join(', ');

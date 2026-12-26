@@ -141,7 +141,7 @@ export function provaDoApagarPelaTela(url: () => string): void {
 
     it('um pedido em andamento segura: a gaveta diz antes, o servidor recusa, e nada muda em tabela nenhuma', async () => {
       const p = await pronto();
-      const aberto = await insere(l.pool, 'pedido_externo', { tenant_id: l.T, unidade_id: l.CENTRO, canal: 'proprio', status: 'novo', numero: 84, cliente_id: p.clienteId, cliente_nome: 'Bruna Teles', cliente_telefone: p.telefone });
+      const aberto = await insere(l.pool, 'pedido_externo', { tenant_id: l.T, unidade_id: l.CENTRO, canal: 'cardapio', status: 'novo', numero: 84, cliente_id: p.clienteId, cliente_nome: 'Bruna Teles', cliente_telefone: p.telefone });
       const d = await corpo(p.id);
       expect((await aGaveta(p.id)).tem.aviso).toBe('O pedido nº 84 está em andamento. Os dados só saem depois da entrega.');
       const olho = await olhoNoBanco(url());
@@ -164,7 +164,7 @@ export function provaDoApagarPelaTela(url: () => string): void {
       const [r] = await l.juntas(
         [
           `with s as materialized (select id from dados_pedido where id = $1 for update)
-           insert into pedido_externo (tenant_id, unidade_id, canal, status, numero, cliente_id, cliente_nome) select $2, $3, 'proprio', 'novo', 85, $4, 'Bruna Teles' from s`,
+           insert into pedido_externo (tenant_id, unidade_id, canal, status, numero, cliente_id, cliente_nome) select $2, $3, 'cardapio', 'novo', 85, $4, 'Bruna Teles' from s`,
           [p.id, l.T, l.CENTRO, p.clienteId],
         ],
         () => apagar(p.id, d),

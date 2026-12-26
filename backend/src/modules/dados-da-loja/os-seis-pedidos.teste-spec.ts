@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { chaveTelefone } from '../../common/telefone-chave';
-import { LojaDeTeste, celular, em, insere, novo } from './a-loja-de-teste.teste-spec';
-import { CONTAGEM_VAZIA } from './o-que-tem';
+import { LojaDeTeste, PIN, celular, em, insere, novo } from './a-loja-de-teste.teste-spec';
 
 // SÓ PARA AS SPECS: os seis pedidos do protótipo (`mockups/regem-dados-da-loja.html`), cada um pela porta de verdade, no dia e na hora do desenho,
 // com o que a loja tem de cada pessoa. Servem à lista, à gaveta, à cópia, ao aviso do Mister e às respostas que o roteiro de tela usa.
@@ -28,7 +27,7 @@ async function pedidosEntregues(l: LojaDeTeste, p: { clienteId: string; nome: st
         });
       }
       await insere(c, 'pedido_externo', {
-        tenant_id: l.T, unidade_id: p.lojaId, canal: 'proprio', status: 'concluido', numero: 700 + n, cliente_id: p.clienteId, cliente_nome: p.nome, cliente_telefone: p.fone,
+        tenant_id: l.T, unidade_id: p.lojaId, canal: 'cardapio', status: 'concluido', numero: 700 + n, cliente_id: p.clienteId, cliente_nome: p.nome, cliente_telefone: p.fone,
         endereco: 'Rua Inventada 1, 10', itens: JSON.stringify([{ nome: 'Lanche da casa', quantidade: 2, preco: 20, observacao: 'sem cebola' }]), total: 42.5, taxa_entrega: 2.5,
         forma_pagamento: 'dinheiro', comanda_id: comanda, criado_em: quando, concluido_em: quando,
       });
@@ -83,16 +82,20 @@ export async function semearOsSeis(l: LojaDeTeste): Promise<OsSeis> {
     return r.pedido.id;
   };
 
-  // Renato, em abril, na Loja Norte: a cópia, já entregue.
+  // Renato, em abril, na Loja Norte: a cópia foi num link, ele a abriu, e o prazo dela já passou.
   const renato = await l.cliente('Renato Dias', fones.renato);
   await enderecos(l, renato, 1);
   await pedidosEntregues(l, { clienteId: renato, nome: 'Renato Dias', fone: fones.renato, lojaId: l.NORTE, quantos: 7, comNota: 1 });
   const doRenato = await pelaConversa({ nome: 'Renato Dias', quer: 'copia', dia: '2027-04-13', telefone: fones.renato }, l.NORTE, '11:20');
   await conferirPeloCodigo(l, doRenato, em('2027-04-13', '11:24'));
-  await l.q(
-    `update dados_pedido set desfecho = 'copia_link', feito_dia = '2027-04-22', feito_em = $2, feito_por = $3, feito_por_nome = 'Paulo Reis', resultado = $4, versao = versao + 1 where id = $1`,
-    [doRenato, em('2027-04-22', '15:00'), l.paulo.colaboradorId, JSON.stringify({ contagem: { ...CONTAGEM_VAZIA, cadastros: 1, enderecos: 1, pedidos: 7, notas: 1 } })],
-  );
+  const { numero, versao } = await l.pedido(doRenato);
+  const { link } = await l.copia.entregar(l.paulo, null, doRenato, { como: 'link', escrito: `entregar ${numero}`, pin: PIN, versao }, em('2027-04-22', '15:00'));
+  await l.copiaPublica.abrir(link!.url.split('/d/')[1], { codigo: link!.codigo });
+  await l.q(`update dados_arquivo set vence_em = now() where pedido_id = $1`, [doRenato]);
+  await l.volta.tirarAsVencidas(l.T);
+  // O banco grava com o relógio de hoje; no desenho, foi em abril.
+  await l.q(`update dados_pedido set feito_em = $2 where id = $1`, [doRenato, em('2027-04-22', '15:00')]);
+  await l.q(`update dados_arquivo set criado_em = $2, vence_em = $3, saiu_em = $3 where pedido_id = $1`, [doRenato, em('2027-04-22', '15:00'), em('2027-04-29', '15:00')]);
 
   // Caio trabalhou na Loja Centro; Marina anotou, e falta ver o documento.
   const caio = await l.equipe('Caio Moura', l.CENTRO, { funcao: 'Chapeiro', telefone: fones.caio, saiu: true });

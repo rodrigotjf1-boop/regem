@@ -53,7 +53,7 @@ export const provaDoApagarPeloMapa = (url: () => string): void => describe('apag
   /** Um pedido solto: concluído há três dias, com o nome e o telefone de `g` e sem cadastro, até que `campos` diga outra coisa. */
   const pedido = async (g: Gente, campos: Record<string, any> = {}): Promise<string> => {
     const v: Record<string, any> = {
-      tenant_id: g.tenantId, unidade_id: g.unidadeId, canal: 'proprio', status: 'concluido', numero: 501, cliente_nome: g.nome, cliente_telefone: g.outroJeito, endereco: g.rua,
+      tenant_id: g.tenantId, unidade_id: g.unidadeId, canal: 'cardapio', status: 'concluido', numero: 501, cliente_nome: g.nome, cliente_telefone: g.outroJeito, endereco: g.rua,
       criado_em: new Date(Date.now() - 3 * DIA), ...campos,
     };
     const nomes = Object.keys(v);
@@ -285,7 +285,7 @@ export const provaDoApagarPeloMapa = (url: () => string): void => describe('apag
     const ela = novaPessoa(T, CENTRO);
     const id = await cadastro(ela);
     const c = await conexao();
-    const chega = `insert into pedido_externo (tenant_id, unidade_id, canal, status, cliente_id, cliente_nome) values ($1, $2, 'proprio', 'novo', $3, $4) returning id`;
+    const chega = `insert into pedido_externo (tenant_id, unidade_id, canal, status, cliente_id, cliente_nome) values ($1, $2, 'cardapio', 'novo', $3, $4) returning id`;
 
     await c.query('begin');
     const novo = (await c.query(chega, [T, CENTRO, id, ela.nome])).rows[0].id;

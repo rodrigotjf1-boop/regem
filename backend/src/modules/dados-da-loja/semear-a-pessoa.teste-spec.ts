@@ -67,7 +67,7 @@ const PROPRIO: Record<string, (x: Contexto) => Record<string, any>> = {
   candidato: (x) => ({ id: x.candidatoId, nome: x.nome, telefone: x.telefone, protocolo: letras(8), consentimento_em: emDias(-3), consentimento_versao: '1', expurgo_em: emDias(300) }),
   comanda: (x) => ({ id: x.comandaId, status: 'fechada', motivo_cancelamento: `${CANCELADO_PELO_CLIENTE}: ${x.texto}` }),
   pedido_externo: (x) => ({
-    id: x.pedidoId, comanda_id: x.comandaId, cliente_id: x.clienteId, canal: 'proprio', status: 'concluido', numero: inteiro(), criado_em: emDias(-3), concluido_em: emDias(-3),
+    id: x.pedidoId, comanda_id: x.comandaId, cliente_id: x.clienteId, canal: 'cardapio', status: 'concluido', numero: inteiro(), criado_em: emDias(-3), concluido_em: emDias(-3),
     cliente_nome: x.nome, cliente_telefone: x.outroJeito, cliente_telefone2: x.telefone, itens: ITENS(x), motivo_cancelamento: `${CANCELADO_PELO_CLIENTE}: ${x.texto}`,
   }),
   producao_pedido: (x) => ({ id: x.cozinhaId, comanda_id: x.comandaId }),

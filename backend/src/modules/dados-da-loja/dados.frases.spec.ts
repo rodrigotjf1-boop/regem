@@ -178,6 +178,8 @@ describe('"O pedido", "Quem é" e "O prazo"', () => {
       'Em terça, 18/05 o documento não bateu, ou a pessoa não quis mostrar. Nada sai até alguém conferir.',
     );
     expect(f.quemE(fabiana(), PRESIDENTE, false)).toEqual({ estado: 'nao_precisa', texto: 'A gravação não vai para quem pediu. Vai para a polícia ou a Justiça.' });
+    // Fechado sem ninguém conferir: não há mais o que mandar fazer.
+    expect(f.quemE(caio({ desfecho: 'desistiu', feitoDia: '2027-05-19' }), PRESIDENTE, true)).toEqual({ estado: 'nao_precisa', texto: 'Por este pedido, ninguém conferiu quem é.' });
   });
 
   it('o prazo: os 15 dias com o dia seguro puxado, o do gravador, e nenhum depois de feito', () => {
@@ -288,6 +290,7 @@ describe('o que a loja tem', () => {
     expect(destino({ separadoDia: '2027-05-18', separadoOnde: 'pendrive' })).toBe('Separada');
     expect(destino({ separadoDia: '2027-05-18', separadoOnde: 'pendrive', desfecho: 'gravacao_policia', feitoDia: '2027-05-19' })).toBe('Entregue');
     expect(destino({}, new Date('2027-06-20T12:00:00Z'))).toBe('O gravador apagou');
+    expect(f.daGravacao(fabiana({ desfecho: 'desistiu', feitoDia: '2027-05-19' }))[0]).toMatchObject({ tom: 'neu', destino: 'Não foi separada' });
     expect(f.daGravacao(fabiana({ gravadoOnde: null, gravadoDe: null, gravadoAte: null }))[0]).toMatchObject({ titulo: 'Câmera', detalhe: 'Sábado, 15/05' });
   });
 
@@ -405,6 +408,19 @@ describe('a resposta pronta', () => {
     expect(f.avisoDoCashback(null, 840)).toMatch(/^Oi! /);
     expect(f.assinaturaDe('Paulo Reis', 'Loja Centro')).toBe(de);
     expect(f.assinaturaDe(null, null)).toBe('');
+  });
+
+  it('a mensagem com o link da cópia avisa que o código vai por outro caminho', () => {
+    expect(f.textoDoLink('Renato Dias', 'https://app.exemplo/d/abc', 'quinta, 29/04', de)).toBe(
+      `Oi, Renato.\n\nA cópia dos seus dados está neste link:\nhttps://app.exemplo/d/abc\n\nEla abre com um código, que vai por outro caminho, e vale até quinta, 29/04.\n\n${de}`,
+    );
+    expect(f.textoDoLink(null, 'x', 'y', '')).toMatch(/^Oi\.\n\n[\s\S]*até y\.$/);
+  });
+
+  it('as fotos do ponto que não foram na cópia são ditas', () => {
+    expect([f.quantasFotos(1, 4), f.quantasFotos(120, 300), f.quantasFotos(0, 4)]).toEqual([
+      'Vai 1 foto, de 4. As outras, peça para ver na loja.', 'Vão 120 fotos, de 300. As outras, peça para ver na loja.', 'As fotos não couberam aqui. Peça para ver na loja.',
+    ]);
   });
 });
 

@@ -1,4 +1,5 @@
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { ServiceUnavailableException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Client, Pool } from 'pg';
@@ -8,11 +9,16 @@ import { PoolComEmpresa } from '../../db/pool-com-empresa';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { AjustesDosDadosService } from './ajustes.service';
 import { ApagarService } from './apagar.service';
+import { CopiaPublicaService } from './copia-publica.service';
+import { CopiaService } from './copia.service';
+import { GravacaoService } from './gravacao.service';
+import { PapeisService } from './papeis.service';
 import { PedidosLeituraService } from './pedidos-leitura.service';
 import { PedidoNovo, PedidosService } from './pedidos.service';
 import { PinDosDadosService } from './pin-dos-dados.service';
 import { QuemEService } from './quem-e.service';
 import { VezDoPedidoService } from './vez-do-pedido.service';
+import { VoltaDosDadosService } from './volta-dos-dados.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -32,6 +38,8 @@ export const celular = (): string => `119${randomInt(6, 10)}${String(randomInt(0
 /** `naConversa`: a que fica na caixa de conversas da loja, onde a equipe lê. */
 export interface Mandada { via: 'cloud' | 'qr' | 'cardapio'; para: string; texto: string; codigo: string; naConversa?: true }
 export type JeitoDoEnvio = 'sai' | 'nao_sai' | 'cai';
+/** As fotos do ponto, guardadas fora do banco: o endereço de cada uma e o arquivo. `semRede`: o depósito não responde. */
+export interface FotosDeMentira { guardadas: Map<string, { buffer: Buffer; mime: string }>; semRede: boolean }
 
 export const novo = (d: Partial<PedidoNovo> = {}): PedidoNovo =>
   ({ chave: randomUUID(), nome: 'Bruna Teles', quem: 'cliente', quer: 'apagar', porOnde: 'whatsapp', dia: '2027-05-19', ...d });
@@ -44,7 +52,7 @@ export async function insere(c: Conexao, tabela: string, v: Record<string, unkno
 }
 
 /** Os serviços de verdade, sobre a conexão que vier. O que mandariam para fora fica em `mandadas`. */
-export function montarServicos(db: any, mandadas: Mandada[], envio: Record<Mandada['via'], JeitoDoEnvio>) {
+export function montarServicos(db: any, mandadas: Mandada[], envio: Record<Mandada['via'], JeitoDoEnvio>, fotos: FotosDeMentira) {
   const mandar = (via: Mandada['via'], para: string, texto: string, doCodigo?: string, naConversa?: true) => {
     if (envio[via] === 'cai') throw Object.assign(new Error('sem rede'), { status: 503 });
     if (envio[via] === 'nao_sai') return false;
@@ -57,6 +65,12 @@ export function montarServicos(db: any, mandadas: Mandada[], envio: Record<Manda
   };
   const whatsapp = { enviar: async (_t: string, para: string, texto: string) => ({ ok: mandar('qr', para, texto), id: 'm2' }) };
   const clientes = { enviarEventoWebhook: async (_t: string, c: any) => mandar('cardapio', c.telefoneWhatsapp, JSON.stringify(c), c.codigo) };
+  const midia = {
+    lerDaEmpresa: async (_t: string, endereco: string) => {
+      if (fotos.semRede) throw new ServiceUnavailableException('sem rede');
+      return fotos.guardadas.get(endereco) ?? null;
+    },
+  };
   const auditoria = new AuditoriaService(db);
   const leitura = new PedidosLeituraService(db);
   const vez = new VezDoPedidoService(db, leitura, auditoria);
@@ -64,6 +78,8 @@ export function montarServicos(db: any, mandadas: Mandada[], envio: Record<Manda
   return {
     db, leitura, vez, pin, pedidos: new PedidosService(db, vez), quemE: new QuemEService(db, vez, cloud as any, whatsapp as any, clientes as any), ajustes: new AjustesDosDadosService(db, vez),
     apagar: new ApagarService(db, vez, leitura, pin, cloud as any, whatsapp as any),
+    copia: new CopiaService(db, vez, leitura, pin, midia as any), copiaPublica: new CopiaPublicaService(db), gravacao: new GravacaoService(db, vez, pin), papeis: new PapeisService(db, leitura),
+    volta: new VoltaDosDadosService(db),
   };
 }
 
@@ -103,6 +119,7 @@ export async function abrirALoja(url: string) {
 
   const mandadas: Mandada[] = [];
   const envio: Record<Mandada['via'], JeitoDoEnvio> = { cloud: 'sai', qr: 'sai', cardapio: 'sai' };
+  const fotos: FotosDeMentira = { guardadas: new Map(), semRede: false };
 
   /** Uma conexão à parte, com o mesmo nome das outras, e a transação já aberta. */
   const naTransacao = async <R>(fn: (c: Client) => Promise<R>): Promise<R> => {
@@ -153,19 +170,21 @@ export async function abrirALoja(url: string) {
   /** A pessoa escreveu à loja agora há pouco (a janela de 24 horas da Meta). */
   const escreveu = (telefone: string): Promise<any> => insere(pool, 'whatsapp_mensagem', { tenant_id: T, telefone: `55${telefone}`, direcao: 'entrada', tipo: 'text', texto: 'oi' });
 
-  const s = montarServicos(drizzle(pool), mandadas, envio);
+  const s = montarServicos(drizzle(pool), mandadas, envio, fotos);
   const daEmpresa = new PoolComEmpresa({ connectionString: url, max: 6, application_name: NOME });
   return {
-    ...s, url, pool, q, T, OUTRA, CENTRO, NORTE, DA_OUTRA, paulo, sonia, marina, nilo, vizinho, suporte, mandadas, envio, semTravas, juntas, presas, equipe, cliente, candidato,
+    ...s, url, pool, q, T, OUTRA, CENTRO, NORTE, DA_OUTRA, paulo, sonia, marina, nilo, vizinho, suporte, mandadas, envio, fotos, semTravas, juntas, presas, equipe, cliente, candidato,
     ligarWhatsapp, escreveu,
     /** Os mesmos serviços, com a separação por empresa ligada no banco: chamar dentro de `comEmpresaNoBanco`. */
-    comBarreira: montarServicos(drizzle(daEmpresa), mandadas, envio),
+    comBarreira: montarServicos(drizzle(daEmpresa), mandadas, envio, fotos),
     pedido: async (id: string) => (await q(`select * from dados_pedido where id = $1`, [id]))[0],
     eventos: async (id: string) => q(`select tipo, por_id, por_nome, detalhe from dados_pedido_evento where pedido_id = $1 order by ordem`, [id]),
     trilha: async (id: string) => q(`select acao, tipo, actor_id, actor_perfil, unidade_id, detalhe from audit_log where tenant_id = $1 and entidade_id = $2 order by seq`, [T, id]),
-    /** Depois de cada teste: ninguém mandou nada, e todo envio volta a sair. */
+    /** Depois de cada teste: ninguém mandou nada, todo envio volta a sair e nenhuma foto está guardada. */
     limpar: () => {
       mandadas.length = 0;
+      fotos.guardadas.clear();
+      fotos.semRede = false;
       Object.assign(envio, { cloud: 'sai', qr: 'sai', cardapio: 'sai' });
     },
     fechar: async () => {

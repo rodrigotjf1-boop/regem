@@ -33,6 +33,14 @@ export const TEXTOS = {
   bloqueadoPeloPin: 'O PIN foi errado 5 vezes aqui. Tente de novo amanhã.',
   travadoNoDia: 'O PIN de aprovação foi errado vezes demais hoje. Tente de novo amanhã.',
   semPin: 'Crie antes o seu PIN de aprovação.',
+  semChave: 'Não deu para guardar o arquivo com segurança agora. Nada mudou. Fale com o suporte da DMS.',
+  linkNaoAbre: 'Este link não abre mais. Peça outro à loja.',
+  codigoDaCopia: 'O código tem 8 letras e números.',
+  copiaFechou: 'Cinco códigos errados. O link fechou, e a cópia saiu daqui. Peça outra à loja.',
+  copiaSaiu: 'Esta cópia já saiu do Regem. Para fazer outra, anote um pedido novo.',
+  diaDaEntrega: 'O dia da entrega vai do dia da gravação até hoje.',
+  fotoDoPedido: 'Mande uma foto (JPG, PNG ou WebP) ou um PDF.',
+  semFotoDoPedido: 'Este pedido não tem a foto do papel.',
 } as const;
 
 /** Quem fez: alguém da equipe (a pessoa logada serve como está), ou ninguém — a própria pessoa, pela conversa com o atendente. */

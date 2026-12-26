@@ -317,7 +317,7 @@ export class PedidosLeituraService {
           }
         : null,
       copia: copia
-        ? { link: copia.link, ate: f.diaComSemana(f.naLoja(copia.vence, p.fuso).dia, p.hoje), aberta: copia.aberta ? f.quandoFoi(copia.aberta, p.fuso, p.hoje) : null, saiu: copia.saiu, travada: copia.travada }
+        ? { link: copia.link, ate: f.diaComSemana(f.naLoja(copia.vence, p.fuso).dia, p.hoje), aberta: copia.link && copia.aberta ? f.quandoFoi(copia.aberta, p.fuso, p.hoje) : null, saiu: copia.saiu, travada: copia.travada }
         : null,
     };
   }
@@ -331,6 +331,11 @@ export class PedidosLeituraService {
   /** O que as contas de "o que dá para fazer" leem: a gaveta e a gravação perguntam igual (V74). */
   paraAsAcoes(p: PedidoComConta, cadastro: CadastroDoPedido | null, contagem: Contagem | null): PedidoParaAsAcoes {
     return { ...paraAConta(p), quem: p.quem, ligado: p.ligado, peloCodigo: p.prova === 'codigo', temCelular: !!cadastro?.celular, cashback: contagem?.cashback ?? 0 };
+  }
+
+  /** O que ficou na prova de um pedido feito: a mesma lista da gaveta. */
+  async oQueFoiFeito(p: PedidoComConta): Promise<f.Item[]> {
+    return (await this.oQueTem(p)).itens;
   }
 
   private async oQueTem(p: PedidoComConta): Promise<{ itens: f.Item[]; contagem: Contagem | null; pessoa: Pessoa | null }> {
