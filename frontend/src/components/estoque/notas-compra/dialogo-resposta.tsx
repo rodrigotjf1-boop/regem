@@ -21,7 +21,7 @@ const RELER = ['JA_RESPONDIDA', 'NOTA_CANCELADA', 'RESPOSTA_EM_ANDAMENTO', 'JA_C
 
 export function DialogoResposta({ nota, tipo, aoFechar, aoMudar }: { nota: NotaDetalhe; tipo: RespostaDaTela; aoFechar: () => void; aoMudar: () => void }) {
   const t = TEXTOS_DA_RESPOSTA[tipo];
-  const p = usePinDasNotas();
+  const p = usePinDasNotas(!t.texto);
   const [bruto, setBruto] = useState('');
   const [enviando, setEnviando] = useState(false);
   const texto = textoDaResposta(tipo, bruto);
@@ -136,6 +136,7 @@ export function DialogoResposta({ nota, tipo, aoFechar, aoMudar }: { nota: NotaD
             <Label htmlFor={idTexto}>{t.texto.rotulo}</Label>
             <textarea
               id={idTexto}
+              data-foco-inicial
               value={bruto}
               maxLength={255}
               rows={3}
