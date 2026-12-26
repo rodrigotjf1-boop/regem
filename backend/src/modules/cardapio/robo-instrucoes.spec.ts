@@ -172,6 +172,20 @@ describe('instruções do robô', () => {
     }
   });
 
+  // .f96 (26/12/2026): a noite de Natal da loja-piloto.
+  it('.f96: o dia especial na linha dele, o pedido que ainda termina, o bairro em parte, o endereço do pedido e o print dos canais', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-26.f96').toBe(true);
+    for (const fluxo of ['2', '1']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;
+      expect(t).toContain('A linha com soNestaData é o horário DAQUELA data');
+      expect(t).toContain('terminaDepoisDoFechamento');
+      expect(t).toContain('soEmParte = true é o bairro que a loja atende só em parte');
+      expect(t).toContain('enderecoNoPedido é o endereço de entrega que está no pedido');
+      expect(t).toContain('com resumoJaMandado, o resumo já está na conversa');
+      expect(t).toContain('Print da nossa loja no Anota Aí, no iFood ou na 99 é da nossa loja');
+    }
+  });
+
   // .f95 (25/12/2026, ERR-1977 e ERR-1978 — o dono: "ideal era informar que ganha 100% de desconto ou informar que ele tem uma lista de
   // trios para selecionar um por nossa conta"): o prêmio da fidelidade como o plano dá, nunca virado em reais; o produto dele que falta
   // no pedido; e o pedido que o prêmio cobriu inteiro, que não pergunta pagamento.

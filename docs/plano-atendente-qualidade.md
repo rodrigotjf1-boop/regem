@@ -1221,6 +1221,15 @@ está, sem ampliar". Vale também para a 99, que usa o mesmo caminho.
 - **O limite:** o endereço é reconhecido pelas palavras ("rua", "avenida", "apto 302", o CEP) com o número ou o nome logo depois. Uma
   referência solta, como "perto da padaria", segue como texto.
 
+### Q14 — O robô do outro lado e a noite de Natal (pedido do dono, 26/12/2026) — sem migration e sem tela
+
+O dono: "quando detectar um robô não tem necessidade de jogar para atendimento". A mensagem de um robô (texto automático, repetida ou sem
+conteúdo) fica sem resposta e sem caso; a pessoa que escreve depois, no mesmo número, é respondida (`whatsapp/robo-do-outro-lado.ts`).
+Junto, o que a leitura da noite de 25/12 mostrou, cada um com o teste: ERR-2009 a ERR-2017 e a linha de 26/12 do changelog.
+
+Fica para decidir com o uso: avisar "seu pedido ficou pronto" a quem pediu pelo Anota Aí e pede esse aviso no nosso WhatsApp, e o tempo de
+espera pela equipe que o atendente informa, que hoje é um número fixo do ajuste da loja, e não o tempo medido.
+
 ### O que a AG5 ainda pede ao atendente (conferido em 20/12/2026)
 
 As duas partes têm tela, então começam por protótipo, e as duas esperam o primeiro uso de verdade:

@@ -302,12 +302,15 @@ descrever('os avisos ao entregador (Postgres)', () => {
       // `delivery/vez-do-cliente.ts`; ela é provada mais abaixo, com uma entrega de antes de propósito).
       await q(`update pedido_externo set status = 'concluido', concluido_em = now() where tenant_id = $1 and status = 'despachado'`, [T]);
       const id = await pedido({ tel: TEL });
+      // O endereço do pedido deste telefone vai ao atendente (25/12/2026: "não consigo ver o endereço" logo depois do resumo).
+      await q(`update pedido_externo set tipo = 'entrega', endereco = 'Rua Exemplo, 10, Centro', endereco_referencia = 'portão azul' where id = $1`, [id]);
       await q(`update pedido_externo set entregador_nome = 'Carlos Moto' where id = $1`, [id]);
       await permitir(false);
       const wa = new WhatsappService(db);
       const acompanhar = async () => {
         const lista: any[] = await wa.pedidosPorTelefoneBot(INST, SENHA, `55${TEL}`);
         expect(lista).toHaveLength(1);
+        expect(lista[0].enderecoNoPedido).toBe('Rua Exemplo, 10, Centro · portão azul');
         return { a: lista[0].acompanhar, json: JSON.stringify(lista) };
       };
 
