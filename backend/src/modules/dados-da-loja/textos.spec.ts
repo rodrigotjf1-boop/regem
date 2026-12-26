@@ -6,9 +6,24 @@ import * as ts from 'typescript';
 // basta. E nenhum travessão, que na tela da loja parece defeito. A varredura lê os textos dos arquivos, no servidor e na tela, e não os comentários.
 
 const RAIZ = join(__dirname, '..', '..', '..', '..');
-const PASTAS = ['backend/src/modules/dados-da-loja'];
-/** O que fala do pedido de dados fora da pasta: o aviso do Mister. */
-const SOLTOS = ['backend/src/modules/mister/mister-avisos-dados-da-loja.ts'];
+/** Cada pasta, com quantos textos ela tem no mínimo: se o jeito de escrever mudar e a varredura deixar de ler, ela não passa em branco. */
+const PASTAS: [string, number][] = [
+  ['backend/src/modules/dados-da-loja', 300],
+  ['frontend/src/components/dados-da-loja', 300],
+  ['frontend/src/components/copia-publica', 20],
+  ['frontend/src/app/dados-da-loja', 5],
+  ['frontend/src/app/d', 2],
+];
+/** O que fala do pedido de dados fora das pastas: o aviso do Mister, as contas da tela, e por onde pedir, no cardápio e na página de vagas. */
+const SOLTOS: [string, number][] = [
+  ['backend/src/modules/mister/mister-avisos-dados-da-loja.ts', 20],
+  ['frontend/src/lib/dados-da-loja.ts', 40],
+  ['frontend/src/lib/api-dados-da-loja.ts', 20],
+  ['frontend/src/lib/api-copia-publica.ts', 5],
+  ['frontend/src/lib/pedir-dados.ts', 3],
+  ['frontend/src/components/loja/pedir-dados.tsx', 2],
+  ['frontend/src/components/vagas/publico/pedir-dados.tsx', 2],
+];
 
 interface Texto { onde: string; frase: string }
 
@@ -48,17 +63,16 @@ const daPasta = (pasta: string): string[] =>
   );
 
 describe('os textos dos dados da loja', () => {
-  it.each(PASTAS)('nada do que não se diz em %s', (pasta) => {
+  it.each(PASTAS)('nada do que não se diz em %s', (pasta, minimo) => {
     const textos = daPasta(pasta).flatMap((a) => textosDe(a, readFileSync(join(RAIZ, a), 'utf8')));
     expect(oQueNaoPode(textos)).toEqual([]);
-    // A varredura está mesmo lendo os textos: se o jeito de escrever mudar, ela não passa em branco.
-    expect(textos.length).toBeGreaterThan(300);
+    expect(textos.length).toBeGreaterThan(minimo);
   });
 
-  it.each(SOLTOS)('nem em %s', (arquivo) => {
+  it.each(SOLTOS)('nem em %s', (arquivo, minimo) => {
     const textos = textosDe(arquivo, readFileSync(join(RAIZ, arquivo), 'utf8'));
     expect(oQueNaoPode(textos)).toEqual([]);
-    expect(textos.length).toBeGreaterThan(20);
+    expect(textos.length).toBeGreaterThan(minimo);
   });
 
   it('a guarda reprova cada uma, também partida num modelo ou solta na tela, e deixa passar a que diz para não fazer', () => {

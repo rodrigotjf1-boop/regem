@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { cnpjComMascara } from '@/lib/br';
 import { localizacaoAtual } from '@/lib/geo';
+import { ondePedirOsDados } from '@/lib/pedir-dados';
+import { CaminhosDosDados } from '@/components/loja/pedir-dados';
 import type { Cardapio } from './use-cardapio';
 import { brl, Foto, Ic, type NomeIcone } from './partes';
 
@@ -68,6 +70,8 @@ export function InfoLoja({ c }: { c: Cardapio }) {
   // Quem vende (Decreto 7.962/2013, art. 2º, I): a razão social e o CNPJ. O servidor só manda CNPJ — nunca o CPF do dono.
   const razaoSocial = String(loja.razaoSocial ?? '').trim();
   const cnpj = loja.documento ? cnpjComMascara(String(loja.documento)) : '';
+  // Por onde pedir os próprios dados: o que a loja escolheu em Configurações › Dados e câmeras.
+  const pedir = ondePedirOsDados(loja.pedirDados?.whatsapp ? loja.whatsapp : null, loja.pedirDados?.email);
   return (
     <>
       <div className="p-dim" onClick={c.voltar} />
@@ -127,6 +131,17 @@ export function InfoLoja({ c }: { c: Cardapio }) {
               <b>Quem vende</b>
               {razaoSocial && <small className="blk">{razaoSocial}</small>}
               {cnpj && <small className="blk">CNPJ {cnpj}</small>}
+            </div>
+          </div>
+        )}
+        {pedir.length > 0 && (
+          <div className="c-card">
+            <Ic n="user" />
+            <div>
+              <b>Seus dados</b>
+              <small>
+                Para pedir uma cópia, corrigir ou apagar: <CaminhosDosDados onde={pedir} />
+              </small>
             </div>
           </div>
         )}

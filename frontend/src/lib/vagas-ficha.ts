@@ -68,6 +68,8 @@ export const SUGESTOES_DE_CURSO =['Boas práticas / manipulação de alimentos',
 
 export interface HorarioPublico { ativa: boolean; inicio: string; fim: string }
 export interface PaginaPublica {
+  /** Por onde pedir os dados da ficha, como a loja escolheu (Configurações › Dados e câmeras). */
+  pedirDados?: { whatsapp: string | null; email: string | null } | null;
   loja: { nome: string; logoRef: string | null; logoEmoji: string | null };
   cores: { principal: string | null; destaque: string | null };
   pagina: {

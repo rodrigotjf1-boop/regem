@@ -11,6 +11,7 @@ import {
   Briefcase,
   Building2,
   ScanLine,
+  Cctv,
   CalendarClock,
   CalendarDays,
   ChevronDown,
@@ -80,7 +81,8 @@ type NavSub = {
   href: string;
   label: string;
   icon: LucideIcon;
-  perm: string;
+  // Sem ela, quem decide é a gestão (`soGestao`), como nos itens de 1º nível.
+  perm?: string;
   soPres?: boolean;
   // Só gerente e presidente (a tela tem valor em R$ — o servidor confere; aqui o menu só esconde).
   soGestao?: boolean;
@@ -216,6 +218,8 @@ const NAV: NavNode[] = [
       { href: '/config/acessos', label: 'Acessos & perfis', icon: ShieldCheck, perm: 'acessos' },
       // Quem lê os dados das lojas com a autorização do presidente (Liame…): ver e revogar.
       { href: '/integracoes', label: 'Aplicativos conectados', icon: Plug, perm: 'loja', soPres: true, soNuvem: true },
+      // Quem pediu os dados, com o prazo (mig 624). O gerente entra só na parte dele, que o servidor separa; fica na nuvem.
+      { href: '/dados-da-loja', label: 'Dados e câmeras', icon: Cctv, soGestao: true, soNuvem: true },
       { href: '/servidor', label: 'Servidor local', icon: HardDrive, perm: 'servidor' },
     ],
   },

@@ -2,6 +2,7 @@
 
 import type { PaginaPublica } from '@/lib/vagas-ficha';
 import { LogoDaLoja } from './capa';
+import { PedirDados } from './pedir-dados';
 
 // Ficha recebida: confete, o selo da loja, o protocolo em blocos (com hífen no meio, para ler ao telefone), o que acontece
 // agora e "indicar um amigo" — o link das vagas marcado como indicação (`?o=indicacao`).
@@ -76,6 +77,7 @@ export function Recebida({ p, protocolo, nome, whatsapp, codigo, aoVoltar }: {
         Voltar ao início
       </button>
       <p className="vg-mini">Mandou algo errado? Preencha de novo com o mesmo WhatsApp — a ficha nova substitui a anterior.</p>
+      <PedirDados p={p} />
     </section>
   );
 }
