@@ -21,6 +21,8 @@ import { GogemModule } from '../gogem/gogem.module';
 import { ModuloModule } from '../modulo/modulo.module';
 import { WhatsappModule } from '../whatsapp/whatsapp.module';
 import { ChegadaModule } from '../chegada/chegada.module';
+import { RetiradaNaoBuscadaModule } from '../retirada-nao-buscada/retirada-nao-buscada.module';
+import { RetiradaEsperandoProcessor } from './retirada-esperando.processor';
 import { EntregadoresAoVivoController } from './entregadores-ao-vivo.controller';
 import { EntregadoresAoVivoService } from './entregadores-ao-vivo.service';
 import { AvisoDeAtrasoProcessor } from './aviso-de-atraso.processor';
@@ -52,6 +54,7 @@ import { OfertaAoPrestadorService } from './oferta-ao-prestador.service';
     ModuloModule, // ModuloGuard (@RequireModulo('kds')) do mapa no KDS precisa do ModuloService
     WhatsappModule, // o código de entrega da loja na API oficial sai pelo próprio Regem (ERR-332)
     ChegadaModule, // "Cheguei" na retirada (mig 354): a marca da Retirada e o botão no aviso de pronto
+    RetiradaNaoBuscadaModule, // a retirada que ninguém busca (mig 629): o contador, o aviso, o caso e a marca no cancelamento
     OrzuniModule, // F5 da pausa: a pausa da loja no iFood pelo Orzuni (`OrzuniPausaService`)
     PedidoTravaModule, // a trava do pedido enquanto o cliente altera (mig 517): "Pronto"/"Despachar" recusam com ela
     FiscalModule, // C14/E4, P1c: o CPF na nota pelo atendente — a nota da venda e a troca dela (`DeliveryService.cpfNaNota`)
@@ -63,6 +66,7 @@ import { OfertaAoPrestadorService } from './oferta-ao-prestador.service';
   providers: [DeliveryService, SyncTokenGuard, CredencialDoTotemGuard, EdgePedidosProcessor,
     TotemExpiracaoProcessor, CloudFallbackProcessor, PedidoEnvioProcessor, EntregadoresAoVivoService,
     AvisoDeAtrasoProcessor, // o aviso automático de atraso (mig 347), só na nuvem
+    RetiradaEsperandoProcessor, // o aviso e o caso da retirada que ninguém busca (mig 629), só na nuvem
     AvisoDa99Processor, // o "saiu" com o rastreio ao cliente da 99 pelo WhatsApp da loja (mig 388), só na nuvem
     AvisoAgendadoProcessor, // o "em produção" do pedido agendado na hora do preparo (mig 455), só na nuvem
     EdgeAlteracoesProcessor, // a alteração pedida na nuvem, aplicada no servidor da loja (mig 362)

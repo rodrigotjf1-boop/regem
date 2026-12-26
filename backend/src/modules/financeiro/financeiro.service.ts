@@ -103,7 +103,7 @@ const ORIGEM_DESLIGADA = 'recorrencia_desligada';
  * leituras do que AINDA vai acontecer (a baixa com data futura que a versão anterior gravou), a baixa futura desfeita e o inverso
  * dela nunca tiveram efeito — sem isto, o "a pagar" contava o título reaberto E a baixa futura (dois R$ 100 até o dia dela).
  */
-const FORA_DE_PAR_DE_ESTORNO = sql`(l.estorno_de is null and not exists (select 1 from lancamento_caixa e where e.tenant_id = l.tenant_id and e.estorno_de = l.id))`;
+export const FORA_DE_PAR_DE_ESTORNO = sql`(l.estorno_de is null and not exists (select 1 from lancamento_caixa e where e.tenant_id = l.tenant_id and e.estorno_de = l.id))`;
 /**
  * O inverso (`l`) de uma baixa com data depois de `hoje` (FIN-R5-05, parcial da rodada 7): a baixa ainda não aconteceu, então o
  * inverso também não — fica fora do saldo de hoje. Vale para o inverso que a versão anterior gravou com a data de HOJE; o de agora
@@ -1214,15 +1214,16 @@ export class FinanceiroService {
    * Cada ocorrência conta UMA vez: a série segue o elo da próxima conta (`proximasExistentes`, sem depender da data) — se
    * ela já existe em aberto, ela conta por si (e projeta a própria série); paga, a série segue sem contá-la; cancelada, a
    * série acabou. Só entram as datas de hoje em diante (as que já passaram sem conta não são "próximas"), no dia original
-   * da série (mensal). Valor = o da conta.
+   * da série (mensal). Valor = o da conta. `id` = a última conta da série que existe, de onde saem o nome, a categoria e a
+   * loja. Também é por aqui que o caixa da agenda de obrigações conta as próximas (só leitura).
    */
-  private async ocorrenciasRecorrentes(
+  async ocorrenciasRecorrentes(
     tx: any,
     tenantId: string,
     hoje: string,
     limite: string,
     atual: string | null,
-  ): Promise<{ data: string; tipo: string; centavos: number }[]> {
+  ): Promise<{ id: string; data: string; tipo: string; centavos: number }[]> {
     const r: any = await tx.execute(sql`
       select t.id::text as id, t.tipo, t.valor::text as valor, t.vencimento::text as vencimento, t.recorrencia
         from titulo_financeiro t
@@ -1255,10 +1256,10 @@ export class FinanceiroService {
     }
     const mensais = pontas.filter((p) => p.recorrencia === 'mensal').map((p) => p.id);
     const dias = mensais.length ? await this.diasDaSerie(tx, tenantId, mensais) : new Map<string, number>();
-    const saida: { data: string; tipo: string; centavos: number }[] = [];
+    const saida: { id: string; data: string; tipo: string; centavos: number }[] = [];
     for (const p of pontas)
       for (const data of ocorrenciasDaSerie(p.vencimento, p.recorrencia, dias.get(p.id), hoje, limite))
-        saida.push({ data, tipo: p.tipo, centavos: p.centavos });
+        saida.push({ id: p.id, data, tipo: p.tipo, centavos: p.centavos });
     return saida;
   }
 
@@ -1973,8 +1974,9 @@ export class FinanceiroService {
           autorizadoPor: liberou?.nome,
         },
         null,
-        // O caixa do delivery tem o lugar dele em "Onde cada documento sai" (pedido do dono, 22/12/2026).
-        { documento: s.origem === 'delivery' ? 'caixa_delivery' : undefined },
+        // A sangria e o suprimento do caixa do delivery saem NO DELIVERY (pedido do dono, 26/12/2026; ERR-2023): iam para a lista
+        // do "Caixa do delivery", que a loja pôs no balcão para o cancelamento e o fechamento.
+        { documento: s.origem === 'delivery' ? 'sangria_delivery' : undefined },
       );
     } catch (e: any) {
       this.logger.warn(`caixa ${s.id}: o comprovante de ${dto.tipo} não saiu (${e?.message ?? e})`);

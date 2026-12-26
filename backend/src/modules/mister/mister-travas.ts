@@ -42,7 +42,8 @@ export const GUARDADO_COM_O_MISTER_PARADO = 'guardado: o Mister estava parado';
  * entrou com Vencimentos (V1, VD-4, decisão do dono de 21/12/2026): o último dia seguro da licença, da taxa e da segurança
  * contra incêndio (`vencimento_da_lei`). O das notas de compra pela SEFAZ (N3, NS-7): o último dia seguro para responder a uma
  * nota (`nota_compra_dia_seguro`) — depois do prazo, a compra passa a valer como feita. O repasse retido da conciliação (CN5): o
- * protótipo aprovado diz que ele sempre avisa (CN-11).
+ * protótipo aprovado diz que ele sempre avisa (CN-11). O da agenda de impostos e obrigações (O3, AO-9): o último dia seguro do que se
+ * paga e tem multa, uma vez por obrigação (`obrigacao_dia_seguro`).
  */
 export const AVISOS_OBRIGATORIOS = [
   'servidor_sem_sinal',
@@ -57,6 +58,7 @@ export const AVISOS_OBRIGATORIOS = [
   'conta_fornecedor_mudou',
   'nota_compra_dia_seguro',
   'conciliacao_retido',
+  'obrigacao_dia_seguro',
 ] as const;
 export const ehAvisoObrigatorio = (tipo: unknown): boolean => (AVISOS_OBRIGATORIOS as readonly string[]).includes(String(tipo));
 

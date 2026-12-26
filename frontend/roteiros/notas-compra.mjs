@@ -33,6 +33,7 @@
 //    Regem e a conta sem a busca — cada peça ABERTA na hora da medida (ERR-347), sem barra para o lado, nada fora da janela, nenhum
 //    texto vazando ou esmagado (V45, ERR-1748, ERR-1822); e a troca de largura com o diálogo aberto.
 import { responder, tokenFalso, umaLinha } from './comum.mjs';
+import { ate, dormir, focoEm } from './medidas.mjs';
 
 const PERM_PRESIDENTE = { estoque: { ver: true, criar: true, editar: true, excluir: true }, cadastros: { ver: true }, ver_financeiro: true };
 const PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', nome: 'Marcos Exemplo', perm: PERM_PRESIDENTE });
@@ -494,6 +495,7 @@ export default async function roteiroNotasCompra({ nav, base, ok, foto, larguras
       }
       if (p === '/notas-compra/pin') {
         if (S.nivel !== 'presidente') return responder(route, { statusCode: 403, message: 'Sem permissão.' }, 403);
+        await S.antesDoPin;
         return responder(route, S.pin);
       }
       if (p === '/notas-compra' && metodo === 'GET') {
@@ -865,10 +867,22 @@ export default async function roteiroNotasCompra({ nav, base, ok, foto, larguras
     r = await chega(d, ['Esta nota tem diferença', 'A nota cobra 24 latas a mais']);
     ok(r.ok, 'confirmar a da diferença avisa antes');
     await escSo(page, 1280, 'o diálogo de confirmar', d, g);
+    // A autorização chega com a pessoa já escrevendo: o cursor começa no motivo e fica nele quando o campo do PIN aparece (ERR-2028).
+    let soltarOPin;
+    S.antesDoPin = new Promise((r) => (soltarOPin = r));
     await botao(g, 'Não aconteceu').click();
     d = gavetaDe(page, 'A compra não aconteceu');
     await d.waitFor({ state: 'visible', timeout: 5000 }).catch(() => null);
-    await d.getByLabel('O que aconteceu', { exact: true }).fill('A mercadoria voltou\ninteira no caminhão');
+    const porque = d.getByLabel('O que aconteceu', { exact: true });
+    ok(await focoEm(page, 'nota-resposta-nao_realizada'), 'o cursor começa em "O que aconteceu"');
+    await page.keyboard.type('A mercadoria voltou');
+    soltarOPin();
+    S.antesDoPin = null;
+    await d.locator('#nota-pin-nao_realizada').waitFor({ state: 'visible', timeout: 5000 }).catch(() => null);
+    await dormir(150);
+    await page.keyboard.type(' inteira');
+    ok(await ate(async () => (await porque.inputValue()) === 'A mercadoria voltou inteira'), `e o PIN que chega depois não o puxa (ficou: "${await porque.inputValue()}")`);
+    await porque.fill('A mercadoria voltou\ninteira no caminhão');
     await d.locator('#nota-pin-nao_realizada').fill('135790');
     await botao(d, 'Registrar na SEFAZ').click();
     ok(await chegaNoServidor(() => !!envio(S, `POST /notas-compra/${ID.n2}/responder`)), '"Não aconteceu" vai ao servidor');

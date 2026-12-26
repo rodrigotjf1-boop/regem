@@ -170,7 +170,7 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     if (antes.cliente === undefined) delete process.env.CLIENTE_TOKEN_SECRET;
     else process.env.CLIENTE_TOKEN_SECRET = antes.cliente;
     if (empresas.length) {
-      for (const t of ['robo_carrinho', 'cupom_uso', 'cupom', 'cashback_vale', 'cashback_movimento', 'cashback_saldo', 'cashback_plano',
+      for (const t of ['retirada_nao_buscada', 'robo_carrinho', 'cupom_uso', 'cupom', 'cashback_vale', 'cashback_movimento', 'cashback_saldo', 'cashback_plano',
         'fidelidade_resgate', 'fidelidade_cliente', 'fidelidade_plano', 'cliente_endereco', 'pedido_envio', 'pedido_externo', 'cliente', 'cardapio_senha_seq', 'cardapio_bairro', 'cardapio_config',
         'complemento_opcao', 'complemento_grupo', 'produto_complemento', 'complemento_item', 'complemento', 'opcao', 'produto_variacao', 'produto',
         'categoria_produto', 'unidade'])
@@ -466,6 +466,35 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     // pela Evolution o resumo vem em menu numerado: o "1" digitado confirma
     expect(await l.responder('1', 'text')).toBe(true);
     expect((await robo.registrar(c, {})) as any).toMatchObject({ ok: true });
+  });
+
+  it('quem deixou 3 retiradas sem buscar (mig 629): pelo WhatsApp, só no Pix, com o motivo; na loja que não deixa, só a entrega', async () => {
+    const l = await loja();
+    await q(`update cardapio_config set retirada_bloqueia = true where tenant_id = $1`, [l.t]);
+    for (let i = 0; i < 3; i++)
+      await q(`insert into retirada_nao_buscada (id, tenant_id, unidade_id, telefone_chave, canal) values ($1,$2,$3,$4,'cardapio')`, [randomUUID(), l.t, l.u, CELULAR.slice(2)]);
+    const c = await l.ctx();
+    await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata', quantidade: 4 });
+    await robo.mexerNosItens(c, { acao: 'fechar' });
+    let r: any = await robo.definirEntrega(c, { tipo: 'retirada' });
+    expect(r.ok).toBe(true);
+    expect(JSON.stringify(r)).toContain('não foram buscados'); // a IA sabe o porquê antes de perguntar o pagamento
+    await robo.definirNome(c, { nome: 'Caio' });
+    r = await robo.definirPagamento(c, { forma: 'Dinheiro', semTroco: true });
+    expect(r).toMatchObject({ ok: false, motivo: 'forma', mensagem: expect.stringContaining('Pix') });
+    expect(JSON.stringify(r.formas)).not.toMatch(/dinheiro|cart/i);
+    r = await robo.definirPagamento(c, { forma: 'pix' });
+    expect(r.ok).toBe(true);
+    expect(await l.responder('Pode registrar')).toBe(true);
+    expect((await robo.registrar(c, {})) as any).toMatchObject({ ok: true });
+    expect(await q(`select tipo, status_pagamento from pedido_externo where tenant_id = $1`, [l.t])).toEqual([{ tipo: 'retirada', status_pagamento: 'aprovado' }]);
+
+    await q(`update cardapio_config set retirada_bloqueado_paga_antes = false where tenant_id = $1`, [l.t]);
+    await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata', quantidade: 5 });
+    r = await robo.definirEntrega(c, { tipo: 'retirada' });
+    expect(r).toMatchObject({ ok: false, motivo: 'retirada_indisponivel', mensagem: expect.stringContaining('pedir para entregar') });
+    r = await robo.definirEntrega(c, { tipo: 'entrega', rua: 'Rua A', numero: '10', bairro: 'centro' });
+    expect(r.ok).toBe(true);
   });
 
   it('a confirmação vale para o resumo que o cliente viu: mudou o pedido depois do "sim", o sim antigo não registra (mig 431)', async () => {
@@ -900,6 +929,58 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     await expect(
       cardapio.receberPedido(l.token, { tipo: 'retirada', cliente: 'Cliente', telefone: '21987650000', formaPagamento: 'entrega', itens: [{ produtoId: car.itens[0].produtoId, quantidade: 1 }] } as any),
     ).rejects.toThrow(/fechada no momento/);
+  });
+
+  // A noite de 25/12/2026: R$ 43,50 perdidos às 00:31. Com o pedido AGENDADO ligado, a condução via "nenhum tipo aberto" e trocava o
+  // pedido pronto para registrar pela pergunta do horário de amanhã — a tolerância só valia para o tipo já escolhido, e não nela.
+  it('a tolerância do fechamento com o pedido agendado ligado: o pedido segue até registrar, sem perguntar horário', async () => {
+    const l = await loja();
+    const c = await l.ctx();
+    const agora = Date.now();
+    const fecha = emSaoPaulo(new Date(agora - 5 * 60_000)).hora;
+    const abre = emSaoPaulo(new Date(agora - 3 * 3600_000)).hora;
+    const semana = JSON.stringify([0, 1, 2, 3, 4, 5, 6].map((dia) => ({ dia, abre, fecha, ativo: true })));
+    await q(
+      `update cardapio_config set horarios = $2::jsonb, horarios_retirada = $2::jsonb, agendado_ativo = true, agendado_antecedencia_min = 45,
+         agendado_dias = 1, agendado_limite_janela = 4 where tenant_id = $1`,
+      [l.t, semana],
+    );
+    await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'Coca lata', quantidade: 4 });
+    // O item acabou de entrar (depois do fechamento): a pergunta é o horário, como sempre.
+    let r: any = await robo.mexerNosItens(c, { acao: 'fechar' });
+    expect(r.pedido.proximo).toMatchObject({ campo: 'horario' });
+    expect(r.pedido).not.toHaveProperty('terminaDepoisDoFechamento');
+    // Entrou há 8 min (antes de fechar), ainda sem dizer se é entrega ou retirada: segue, com até quando.
+    await q(`update robo_carrinho set itens = jsonb_set(itens, '{0,em}', to_jsonb($2::text)) where tenant_id = $1 and status = 'aberto'`, [
+      l.t,
+      new Date(agora - 8 * 60_000).toISOString(),
+    ]);
+    r = await robo.mexerNosItens(c, { acao: 'fechar' });
+    expect(r.pedido.proximo).toMatchObject({ campo: 'tipo' });
+    expect(r.pedido.terminaDepoisDoFechamento).toContain(`A loja fechou às ${fecha}, mas este pedido começou antes`);
+    await robo.definirEntrega(c, { tipo: 'retirada' });
+    await robo.definirNome(c, { nome: 'Ana Maria' });
+    r = await robo.definirPagamento(c, { forma: 'Dinheiro', troco: 'não preciso' });
+    expect(r.pedido).toMatchObject({ falta: [], podeRegistrar: true });
+    expect(await l.responder('Pode registrar')).toBe(true);
+    expect((await robo.registrar(c, {})) as any).toMatchObject({ ok: true });
+    expect(await q(`select tipo, retirada_tipo from pedido_externo where tenant_id = $1`, [l.t])).toEqual([{ tipo: 'retirada', retirada_tipo: expect.not.stringMatching('agendado') }]);
+  });
+
+  // 25/12/2026: um bairro da loja se chama "… (Parcial Consultar area)" e está com a taxa zerada; o cliente ouviu "R$ 0,00".
+  it('o bairro atendido só em parte: sem a taxa no cadastro, a equipe confirma; com a taxa, o pedido segue com o aviso', async () => {
+    const l = await loja();
+    const c = await l.ctx();
+    await q(`insert into cardapio_bairro (tenant_id, unidade_id, nome, taxa) values ($1,$2,'Vila Exemplo (Parcial Consultar area)',0), ($1,$2,'Jardim Teste (Parcial)',14)`, [l.t, l.u]);
+    await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'Coca lata', quantidade: 4 });
+    let r: any = await robo.definirEntrega(c, { tipo: 'entrega', rua: 'Rua A', numero: '10', bairro: 'Vila Exemplo' });
+    expect(r).toMatchObject({ ok: false, motivo: 'bairro_a_confirmar', bairro: 'Vila Exemplo' });
+    expect(r.comoResponder).toContain('chamar_atendente (tipo outro) com o endereço (Rua A, 10, Vila Exemplo)');
+    r = await robo.definirEntrega(c, { tipo: 'entrega', rua: 'Rua A', numero: '10', bairro: 'jardim teste' });
+    expect(r.ok).toBe(true);
+    expect(JSON.stringify(r)).toContain('a loja entrega só em parte do bairro Jardim Teste');
+    expect(JSON.stringify(r)).not.toContain('(Parcial)');
+    expect(JSON.stringify(r.pedido)).toContain('R$ 14,00');
   });
 
   // ERR-629 (teste do dono, 27/11): o atendente seguiu com o horário e as formas de pagamento que tinha na memória. As

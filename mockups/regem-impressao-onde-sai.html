@@ -198,8 +198,8 @@ p{margin:0}
             </tr>
             <tr>
               <!-- Pedido do dono (22/12/2026): o papel do caixa do delivery numa impressora escolhida (ex.: a do PDV de atendimento). -->
-              <td class="doc" data-r="Documento">Caixa do delivery<small>Cancelamento, fechamento do turno, sangria, suprimento e o acerto do entregador</small></td>
-              <td data-r="Quando sai">Ao cancelar, fechar o turno, tirar ou pôr dinheiro e receber do entregador</td>
+              <td class="doc" data-r="Documento">Caixa do delivery<small>Cancelamento, fechamento do turno, o acerto do entregador e a lista dos pedidos. A sangria e o suprimento saem onde sai a via do delivery (pedido do dono, 26/12/2026)</small></td>
+              <td data-r="Quando sai">Ao cancelar, fechar o turno, receber do entregador e imprimir a lista</td>
               <td data-r="Sai em">
                 <div class="multi" id="m-caixa_delivery" role="group" aria-label="Caixa do delivery sai em"></div>
                 <p class="falta" id="falta-caixa_delivery" hidden><span class="pill aviso">Ainda não escolhida: como hoje — na impressora do PC que pediu, ou nas de cupom</span></p>
@@ -460,7 +460,7 @@ p{margin:0}
     } else if (caso === 'caixa') {
       titulo = 'Fechar o turno do caixa do delivery (no PC "Pdv delivery") → comprovante do fechamento';
       onde = caixaDelivery.length ? caixaDelivery : [{ chave: PDV['Pdv delivery'], vias: 1 }];
-      antes = 'Hoje: a impressora do PC que pediu (ou as de cupom, se ele não tem). O cancelamento, a sangria, o suprimento e o acerto do entregador seguem a mesma escolha.';
+      antes = 'Hoje: a impressora do PC que pediu (ou as de cupom, se ele não tem). O cancelamento, o acerto do entregador e a lista dos pedidos seguem a mesma escolha; a sangria e o suprimento saem onde sai a via do delivery.';
     } else {
       titulo = 'Cupom do entregador';
       const lista = mesma ? delivery : marcadas('entregador');

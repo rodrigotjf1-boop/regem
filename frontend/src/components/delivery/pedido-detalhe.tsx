@@ -17,6 +17,7 @@ import { avisarComprovante } from '@/lib/comprovante';
 import { ItensDoPedido } from './itens-do-pedido';
 import { horaCurta, textoDoOutroPedido } from '@/lib/pedido-repetido';
 import { ItensDaPerda, type MarcaDaPerda } from './itens-da-perda';
+import { MotivoDoCancelamento, useMotivoDoCancelamento } from './motivo-do-cancelamento';
 import { AlteracaoDoPedido } from './alteracao-do-pedido';
 import { MudarHorarioGaveta } from './mudar-horario-gaveta';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
@@ -84,6 +85,7 @@ export function PedidoDetalhe({
   // "Mudar o horário" do pedido agendado (mig 455): a gaveta.
   const [mudarHorario, setMudarHorario] = useState(false);
   // cancelar
+  const aoCancelar = useMotivoDoCancelamento(p, modo === 'cancelar'); // "Por quê?", com a conta de quem não busca (mig 629)
   const [motivo, setMotivo] = useState('');
   const [senha, setSenha] = useState('');
   const campoSenha = useSenhaSemSalvar(); // o navegador não oferece guardar a senha do gestor (PC da loja)
@@ -232,7 +234,7 @@ export function PedidoDetalhe({
     if (!senha.trim()) return toast.error('Informe a senha do gestor.');
     setBusy(true);
     try {
-      const r: any = await api.cancelarDelivery(p.id, motivo.trim() || undefined, senha, reaproveitado, reaproveitado ? null : perda);
+      const r: any = await api.cancelarDelivery(p.id, aoCancelar.escolha.motivo || undefined, senha, reaproveitado, reaproveitado ? null : perda, aoCancelar.escolha.naoRetirou);
       toast.success(r?.estoqueAviso ? `Pedido cancelado. ${r.estoqueAviso}` : 'Pedido cancelado.');
       avisarEstornoGogem(r);
       avisarComprovante(r);
@@ -405,7 +407,7 @@ export function PedidoDetalhe({
                     size="sm"
                     variant="destructive"
                     onClick={() => {
-                      setMotivo('pedido do cliente');
+                      aoCancelar.setDetalhe('pedido do cliente');
                       setModo('cancelar');
                     }}
                     disabled={busy}
@@ -614,10 +616,7 @@ export function PedidoDetalhe({
               Confirmar cancelamento? Esta ação não pode ser desfeita: a venda é estornada, a cozinha é avisada e o pedido não pode ser reaberto.
             </p>
             <div className="mt-3 space-y-3">
-              <div className="space-y-1">
-                <Label htmlFor="pedido-cancelar-motivo" className="text-xs">Motivo</Label>
-                <Input id="pedido-cancelar-motivo" value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex.: cliente desistiu" autoFocus />
-              </div>
+              <MotivoDoCancelamento id="pedido-cancelar-motivo" m={aoCancelar} exemplo="Ex.: cliente desistiu" />
               <div className="space-y-1">
                 <Label htmlFor="pedido-cancelar-senha" className="text-xs">Senha de quem libera (presidente, gerente ou supervisão)</Label>
                 <Input {...campoSenha} id="pedido-cancelar-senha" aria-label="Senha de quem libera (presidente, gerente ou supervisão)" value={senha} onChange={(e) => setSenha(e.target.value)} placeholder="senha de quem libera" />

@@ -237,4 +237,32 @@ descrever('o desligamento e o fim do acesso (Postgres)', () => {
     expect((await linhaDe('gerenteA')).status).toBe('ativo');
     expect((await linhaDe('aviso')).status).toBe('bloqueado');
   });
+
+  // AO-4: é o contato que recebe os números da loja. Desligada, tudo como sempre foi.
+  it('com a agenda de impostos ligada, o contato do contador não se cadastra nem muda aqui; o nome e o "remover", sim', async () => {
+    const era = process.env.AGENDA_OBRIGACOES;
+    const salvar = (dto: object) => svc.salvarContador(T, pessoas.presidente, dto);
+    const noCadastro = async () => (await q(`select nome, whatsapp, email, ativo from contador where tenant_id = $1 and nome like 'Contábil%' order by created_at`, [T])).map((c) => [c.nome, c.whatsapp, c.email, c.ativo].join(' | '));
+    try {
+      delete process.env.AGENDA_OBRIGACOES;
+      const { id } = await salvar({ nome: 'Contábil', whatsapp: '(21) 5555-0101' });
+      const dele = { id, nome: 'Contábil', whatsapp: '(21) 5555-0102', email: 'fiscal@contabil.exemplo' };
+      await salvar(dele);
+      expect(await noCadastro()).toEqual(['Contábil | (21) 5555-0102 | fiscal@contabil.exemplo | true']);
+
+      process.env.AGENDA_OBRIGACOES = '1';
+      for (const muda of [{ nome: 'Contábil B', whatsapp: '(21) 5555-0103' }, { ...dele, whatsapp: '(21) 5555-0103' }, { ...dele, email: 'outro@contabil.exemplo' }, { ...dele, email: undefined }])
+        await expect(salvar(muda)).rejects.toMatchObject({ status: 409, response: { code: 'CONTADOR_PEDE_PIN' } });
+      expect(await noCadastro()).toEqual(['Contábil | (21) 5555-0102 | fiscal@contabil.exemplo | true']);
+      await salvar({ ...dele, nome: 'Contábil da Vila', whatsapp: '+55 21 5555-0102' });
+      await svc.removerContador(T, id);
+      // Tirado, ele não volta a valer por aqui; e o de outra empresa segue sem ser achado.
+      await expect(salvar({ ...dele, nome: 'Contábil da Vila' })).rejects.toMatchObject({ response: { code: 'CONTADOR_PEDE_PIN' } });
+      expect(await svc.salvarContador(OUTRA, null, { ...dele, whatsapp: '(21) 5555-0199' })).toBeUndefined();
+      expect(await noCadastro()).toEqual(['Contábil da Vila | +55 21 5555-0102 | fiscal@contabil.exemplo | false']);
+    } finally {
+      if (era === undefined) delete process.env.AGENDA_OBRIGACOES;
+      else process.env.AGENDA_OBRIGACOES = era;
+    }
+  });
 });

@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { ehServidorLocal } from '../../common/modo';
+import { agendaObrigacoesLigada } from '../../common/agenda-obrigacoes';
 import { contasConferidasLigada } from '../../common/contas-conferidas';
 import { FalhaDaIa, IaEmpresaService } from '../ia/ia-empresa.service';
 import { GraphFotoService } from '../graph/graph-foto.service';
@@ -12,6 +13,7 @@ import { TEXTOS_DO_PIN_FALADO, pareceSoUmPin } from './mister-pin-falado';
 import { FERRAMENTA_OUVIR, MOTIVO_ARGUMENTO_RECUSADO } from '../graph/graph.regras';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
 import { ehDeConsumo } from './mister-leitor';
+import { MisterAgendaService } from './mister-agenda.service';
 import { MisterLeitorService, type FotoDoPapel, type RespostaDoLeitor } from './mister-leitor.service';
 import { MisterGovernoPapelService } from './mister-governo-papel.service';
 import { MisterVencimentosService } from './mister-vencimentos.service';
@@ -112,6 +114,8 @@ export class MisterMidiaService implements OnModuleInit {
     @Optional() private readonly papeis?: MisterVencimentosService,
     // O leitor de documentos (fase LD3). Sem ele, ou desligado, o papel segue pelo caminho da fase V2.
     @Optional() private readonly leitor?: MisterLeitorService,
+    // A agenda de impostos (fase O3). Sem ela, ou desligada, a guia segue como a foto de sempre.
+    @Optional() private readonly agenda?: MisterAgendaService,
     // A certidão, a tela do órgão e o relatório do Banco Central (fase G3). Sem ele, ou desligado, seguem como arquivo comum.
     @Optional() private readonly governo?: MisterGovernoPapelService,
   ) {}
@@ -253,7 +257,7 @@ export class MisterMidiaService implements OnModuleInit {
           lig,
           { buffer: arquivo.buffer, mime, mensagemId: wamid ?? undefined },
           Math.min(this.prazos.graphMs, fim - Date.now()),
-          (dados) => oQueOGraphViu(dados, contasConferidasLigada(), !!leitor, comGoverno),
+          (dados) => oQueOGraphViu(dados, contasConferidasLigada(), !!leitor, this.comAgenda(), comGoverno),
           { mimes: MIMES_DO_MISTER_NO_GRAPH, prefixoDaChave: PREFIXO_DA_CHAVE_DO_MISTER },
         );
       }
@@ -273,6 +277,9 @@ export class MisterMidiaService implements OnModuleInit {
         const r = await this.governo!.daFoto(quem, foto!, visto.governo);
         if (r) return this.oQueOLeitorFez(r, midia);
       }
+      // Agenda de impostos (O3): a guia é dela. A que ela não reconhece segue como conta a pagar, ou como foto.
+      const daAgenda = visto.guia ? await this.agenda!.daFoto(quem, midia, arquivo.buffer) : null;
+      if (daAgenda) return this.oQueOLeitorFez(daAgenda, midia);
       const deConsumo = !!leitor && ehDeConsumo(visto);
       if (leitor && !visto.financeiro && (visto.papel || deConsumo)) {
         const r = await leitor.daFoto(quem, foto!);
@@ -301,6 +308,11 @@ export class MisterMidiaService implements OnModuleInit {
       await this.falar(quem.telefone, TEXTOS_DA_MIDIA.naoViu);
       return 'tratada';
     }
+  }
+
+  /** Só com a agenda ligada a guia de imposto tem nome próprio na leitura. */
+  private comAgenda(): boolean {
+    return !!this.agenda && agendaObrigacoesLigada();
   }
 
   /** O leitor de papéis já respondeu à foto. Se a pessoa escreveu mais alguma coisa junto, ela vai à IA, sem o texto do papel. */
@@ -412,6 +424,7 @@ export class MisterMidiaService implements OnModuleInit {
     if (!(await this.ia.temAcesso(tenantId))) return null;
     const bloco = this.blocoDoArquivo(buffer, mime);
     const comContas = contasConferidasLigada();
+    const comAgenda = this.comAgenda();
     const comGoverno = this.governo?.ligado() === true;
     // O `prazoMs` vale por tentativa do provedor: o relógio daqui garante o prazo TOTAL (V106).
     const r = await dentroDoPrazo(
@@ -420,7 +433,7 @@ export class MisterMidiaService implements OnModuleInit {
         unidadeId,
         modelo: this.modelo(),
         maxTokens: MAX_TOKENS_DA_FOTO,
-        system: instrucoesDaFotoDoMister(comContas, this.leitor?.ligado() === true, comGoverno),
+        system: instrucoesDaFotoDoMister(comContas, this.leitor?.ligado() === true, comAgenda, comGoverno),
         messages: [{ role: 'user', content: [bloco, { type: 'text', text: 'Descreva esta imagem no formato pedido.' }] }],
         prazoMs: resta,
       }),
@@ -436,7 +449,7 @@ export class MisterMidiaService implements OnModuleInit {
       this.logger.warn(`foto do Mister: a leitura parou no teto de ${MAX_TOKENS_DA_FOTO} tokens`);
       return null;
     }
-    const visto = lerOQueAIaViu(r.texto, comContas, comGoverno);
+    const visto = lerOQueAIaViu(r.texto, comContas, comAgenda, comGoverno);
     if (!visto) this.logger.warn('a leitura da foto do Mister voltou fora do formato');
     return visto;
   }

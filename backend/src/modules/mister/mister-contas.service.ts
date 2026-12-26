@@ -71,14 +71,14 @@ interface Comprovante extends ComprovanteGuardado { fotoRef: string | null }
 const texto = (v: unknown): string => (v == null ? '' : String(v)).replace(/\s+/g, ' ').trim();
 
 /** O motivo que o serviço da tela deu (a recusa dele, 4xx); erro de verdade não vira frase. */
-function motivoDaTela(e: unknown): { frase: string; codigo: string | null; detalhes: any } | null {
+export function motivoDaTela(e: unknown): { frase: string; codigo: string | null; detalhes: any } | null {
   if (!(e instanceof HttpException) || e.getStatus() >= 500) return null;
   const r = e.getResponse() as any;
   const frase = typeof r === 'string' ? r : r?.message;
   return typeof frase === 'string' && frase ? { frase, codigo: r?.code ?? null, detalhes: r?.details ?? null } : null;
 }
 
-const usuarioDaTela = (e: EscopoDoMister): AuthUser => ({ tenantId: e.tenantId, colaboradorId: e.colaboradorId, categoria: e.nivel, unidadeId: e.presa, nome: e.nome, permissoes: e.permissoes });
+export const usuarioDaTela = (e: EscopoDoMister): AuthUser => ({ tenantId: e.tenantId, colaboradorId: e.colaboradorId, categoria: e.nivel, unidadeId: e.presa, nome: e.nome, permissoes: e.permissoes });
 const pessoa = (e: EscopoDoMister): PessoaDoMister => ({ tenantId: e.tenantId, colaboradorId: e.colaboradorId, nivel: e.nivel, loja: e.presa, nome: e.nome, veValores: e.verValores });
 
 @Injectable()
@@ -427,7 +427,8 @@ export class MisterContasService implements OnModuleInit, ContasDoMister {
       const escolhida = e.presa ?? loja;
       if (!escolhida && e.lojas.length > 1) return { erro: T.qualLoja(e.lojas.map((l) => l.nome)) };
       const daConta = await lojaDaEscrita(this.db, user, escolhida, null);
-      const [dita, daDescricao] = [categoriaDe(x.categoria), categoriaDe(x.descricao)];
+      // "Imposto da empresa" é a categoria que só a guia da agenda grava: ditada com esse nome, a conta entra como taxa.
+      const [dita, daDescricao] = [x.categoria, x.descricao].map((t) => categoriaDe(t)).map((c) => (c === 'imposto' ? 'taxa' : c));
       // O papel de aluguel ou de seguro é do presidente, qualquer que seja a categoria que a pessoa disse.
       if (e.nivel !== 'presidente' && (soDoPresidente(dita) || soDoPresidente(daDescricao))) return { erro: T.soOPresidenteLanca };
       const categoria = dita !== 'outra' ? dita : daDescricao !== 'outra' ? daDescricao : x.fornecedorId ? 'fornecedor' : 'outra';

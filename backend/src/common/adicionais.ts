@@ -161,6 +161,47 @@ export function escolhasDoTexto(texto: string | null | undefined): { tipo: strin
     });
 }
 
+/** A escolha gravada na venda com o que a liga ao canal: o código PDV e a identidade da opção no canal (mig 552). */
+export type EscolhaGravada = Escolha & { codigo?: string | null; origem?: string | null };
+
+type LigacaoDoCanal = { nome: string; codigos: Set<string>; dentro: { nome: string; vezes: number; codigos: string[] }[] };
+/** O nome da escolha como o canal escreveu → os códigos dela no pedido. */
+export type CodigosDoCanal = Map<string, LigacaoDoCanal>;
+
+const codigosDe = (codigo?: unknown, origem?: unknown): string[] =>
+  [
+    codigo != null && String(codigo).trim() ? `c:${String(codigo).trim()}` : null,
+    origem != null && String(origem).trim() ? `o:${String(origem).trim()}` : null,
+  ].filter((x): x is string => !!x);
+
+/**
+ * Os códigos de cada escolha do pedido do canal, pelo nome que ele usa (`complementosItens` de cada item, `adapters.ts`). O pedido
+ * sem a lista (o antigo, o do nosso cardápio) devolve o mapa vazio: a comparação segue só pelo nome.
+ */
+export function codigosDasEscolhasDoCanal(itensDoPedido: unknown): CodigosDoCanal {
+  const mapa: CodigosDoCanal = new Map();
+  const juntar = (rotulo: string, nome: string, codigos: string[], dentro: LigacaoDoCanal['dentro']) => {
+    const k = chaveDaEscolha(rotulo);
+    const l = mapa.get(k) ?? { nome, codigos: new Set<string>(), dentro };
+    for (const c of codigos) l.codigos.add(c);
+    mapa.set(k, l);
+  };
+  for (const it of Array.isArray(itensDoPedido) ? itensDoPedido : []) {
+    const lista: any[] = Array.isArray(it?.complementosItens) ? it.complementosItens.filter((c: any) => typeof c?.nome === 'string') : [];
+    for (let i = 0; i < lista.length; i++) {
+      const c = lista[i];
+      if (c.dentroDe) continue;
+      // As personalizações vêm logo depois da opção, e o texto as põe entre parênteses (`textoComplementos`).
+      const dentro: LigacaoDoCanal['dentro'] = [];
+      for (let j = i + 1; j < lista.length && lista[j].dentroDe === c.nome; j++)
+        dentro.push({ nome: lista[j].nome, vezes: Math.max(1, Number(lista[j].quantidade) || 1), codigos: codigosDe(lista[j].codigo, lista[j].origem) });
+      const rotulo = dentro.length ? `${c.nome} (${dentro.map((d) => rotuloDaEscolha(d.nome, d.vezes)).join(', ')})` : c.nome;
+      juntar(rotulo, c.nome, codigosDe(c.codigo, c.origem), dentro);
+    }
+  }
+  return mapa;
+}
+
 /**
  * O que o texto do CANAL tem e as escolhas gravadas na venda não (IMP-R1-13 da auditoria da Impressão, 28/11/2026): o adicional
  * sem vínculo de código PDV não vira escolha gravada, e a via do CAIXA — remontada da venda — o perdia, enquanto a do entregador
@@ -171,19 +212,45 @@ export function escolhasDoTexto(texto: string | null | undefined): { tipo: strin
 // gravado como escolha; o outro sem) imprimia duas linhas na via da cozinha do aceite e UMA na via refeita da venda (e na 1ª e 2ª
 // via do caixa): o "Bacon" gravado escondia os dois do canal. Agora confronta as OCORRÊNCIAS e as quantidades: cada escolha
 // gravada (uma linha por vez — `linhasPorVez`) cobre UMA vez do canal; "2x Bacon" no canal são duas vezes; o que sobra falta.
-export function escolhasDoCanalQueFaltam(textoDoCanal: string | null | undefined, gravadas: Escolha[]): string | null {
-  const sobram = new Map<string, number>();
-  for (const c of gravadas) sobram.set(chaveDaEscolha(c.nome, c.tipo), (sobram.get(chaveDaEscolha(c.nome, c.tipo)) ?? 0) + 1);
+//
+// O NOME NÃO BASTA (ERR-2018, 26/12/2026): a loja chama de "Coca cola" no iFood e na 99 a opção que no Regem é "Coca Cola - Lata",
+// e de "Média" a "Batata Frita - Media" — o elo é o código PDV, o mesmo que ligou a escolha no aceite. Comparando só o nome, a via
+// do entregador e a do caixa imprimiam a bebida duas vezes ("+ 2X COCA COLA - LATA" e "+ 2X COCA COLA"): 10 das 14 vias do iFood
+// e 3 das 10 da 99 na noite de 25/12. Agora: primeiro o nome, depois o código (`codigosDasEscolhasDoCanal`, dos itens do pedido).
+// Escolha do canal sem código, ou com um que não ligou, continua faltando — e sai na via, como antes.
+export function escolhasDoCanalQueFaltam(
+  textoDoCanal: string | null | undefined,
+  gravadas: EscolhaGravada[],
+  doCanal?: CodigosDoCanal,
+): string | null {
+  const livres = gravadas.map((c) => ({ chave: chaveDaEscolha(c.nome, c.tipo), codigos: codigosDe(c.codigo, c.origem) }));
+  const tomar = (serve: (g: (typeof livres)[number]) => boolean, ate: number): number => {
+    let n = 0;
+    for (let i = 0; i < livres.length && n < ate; )
+      if (serve(livres[i])) {
+        livres.splice(i, 1);
+        n += 1;
+      } else i += 1;
+    return n;
+  };
   const faltam: string[] = [];
   for (const parte of String(textoDoCanal ?? '').split(SEPARADOR_ESCOLHAS.trim()).map((s) => s.trim())) {
     if (!parte) continue;
     const chave = chaveDaEscolha(parte);
     const m = /^(\+\s*)?(\d+)\s*x\s+(.+)$/i.exec(parte);
     const vezes = m ? Math.max(1, Number(m[2])) : 1;
-    const cobertas = Math.min(vezes, sobram.get(chave) ?? 0);
-    if (cobertas) sobram.set(chave, (sobram.get(chave) ?? 0) - cobertas);
+    const ligada = doCanal?.get(chave);
+    let cobertas = tomar((g) => g.chave === chave, vezes);
+    if (ligada) cobertas += tomar((g) => g.codigos.some((x) => ligada.codigos.has(x)), vezes - cobertas);
     const falta = vezes - cobertas;
-    if (!falta) continue;
+    if (!falta) {
+      // A opção do iFood com personalização ("Hambúrguer (Bem passado)"): a opção já está gravada, a de dentro não.
+      for (const d of ligada?.dentro ?? []) {
+        const jaGravada = tomar((g) => g.chave === chaveDaEscolha(d.nome) || g.codigos.some((x) => d.codigos.includes(x)), d.vezes);
+        if (jaGravada < d.vezes) faltam.push(`${rotuloDaEscolha(d.nome, d.vezes - jaGravada)} (${ligada!.nome})`);
+      }
+      continue;
+    }
     // Faltou tudo: a parte como o canal escreveu; faltou só parte das vezes: "Nx Nome" com o que falta.
     faltam.push(falta === vezes ? parte : rotuloDaEscolha(m ? m[3].trim() : parte, falta));
   }

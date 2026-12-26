@@ -14,7 +14,8 @@ import { CampoDoPin } from '@/components/mister/campo-do-pin';
 // (`CampoDoPin`). Quem ainda não criou o PIN vê o aviso e "Criar o PIN de aprovação" (a gaveta do Mister). O PIN nunca é guardado:
 // o campo se apaga depois de cada envio.
 
-export function usePinDasNotas() {
+/** `focar`: o PIN é a primeira coisa que o diálogo pede. Com um texto a escrever antes, o cursor começa nele, e o PIN, que chega depois, não o puxa. */
+export function usePinDasNotas(focar = true) {
   const [qual, setQual] = useState<PinDaPagina | null>(null);
   const [erro, setErro] = useState('');
   const [pin, setPin] = useState('');
@@ -41,8 +42,8 @@ export function usePinDasNotas() {
   const digita = !!qual && podeDigitarOPin(qual);
   const completo = digita && pinCompleto(pin, qual?.tipo);
   useEffect(() => {
-    if (digita && !criando) campo.current?.focus();
-  }, [digita, criando]);
+    if (focar && digita && !criando) campo.current?.focus();
+  }, [focar, digita, criando]);
 
   /** O erro do PIN que o servidor devolveu: mostra no campo e trava quando bloqueou. `true` = era do PIN. */
   const tratarErro = (e: unknown): boolean => {

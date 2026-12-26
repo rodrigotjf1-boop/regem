@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { dataNoFuso, hojeISO, somarDias } from '../../common/data';
 import { exigirBooleano } from '../../common/exigir';
 import { diasEntre, ehDia } from '../../common/regras-escala';
+import { telefoneParaWhatsapp } from '../compras/pedido-texto';
 
 // AS REGRAS DO DESLIGAMENTO (mig 135), puras: ler o que a tela manda e dizer até quando vale o acesso da pessoa.
 //
@@ -107,6 +108,15 @@ export function lerDesligamento(corpo: unknown, hoje: string = hojeISO()): Pedid
 export function encerraNoRegistro(p: Pick<PedidoDeDesligamento, 'tipo' | 'aviso' | 'ultimoDia'>, hoje: string): boolean {
   if (p.tipo === 'justa_causa') return true;
   return p.aviso ? p.ultimoDia < hoje : p.ultimoDia <= hoje;
+}
+
+/** O contador como fica gravado: para onde vai, e se está valendo. */
+export type ContatoDoContador = { whatsapp: string; email: string | null; ativo: boolean };
+/** O contato muda? O mesmo número escrito de outro jeito não conta; o cadastro antigo que volta a valer, sim. */
+export function mudaOContato(antes: ContatoDoContador, depois: ContatoDoContador): boolean {
+  const numero = (c: ContatoDoContador) => telefoneParaWhatsapp(c.whatsapp) ?? c.whatsapp.trim();
+  const email = (c: ContatoDoContador) => String(c.email ?? '').trim().toLowerCase();
+  return numero(antes) !== numero(depois) || email(antes) !== email(depois) || (depois.ativo && !antes.ativo);
 }
 
 /**

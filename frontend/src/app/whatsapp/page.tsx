@@ -50,6 +50,7 @@ const ROTULO_CHAMADO: Record<string, string> = {
   erro: 'erro no recebimento',
   humano: 'quer falar com atendente',
   cancelamento: 'pedido de cancelamento',
+  retirada: 'retirada não buscada',
   outro: 'atendimento',
 };
 // Linha de estado do robô na conversa: calado até quando, e por quê.

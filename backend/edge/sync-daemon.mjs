@@ -366,6 +366,10 @@ const PUSH_TABLES = [
   { tabela: 'atendimento_chamado', cursor: 'atualizado_em' },
   // O "São dois pedidos" do pedido igual (mig 360): confirmado aqui, sobe; a linha tem o id pela chave do pedido.
   { tabela: 'pedido_repetido_ok', cursor: 'updated_at' },
+  // Quem pede para retirar e não busca (mig 629): o pedido cancelado aqui com esse motivo e o "Liberar"/"Bloquear" dado aqui
+  // sobem; os ids são o do pedido e a chave do cliente, os mesmos dos dois lados.
+  { tabela: 'retirada_nao_buscada', cursor: 'updated_at' },
+  { tabela: 'retirada_cliente', cursor: 'updated_at' },
   // O histórico do pedido alterado (mig 362): alterado aqui, sobe; o id vem de quem pediu a alteração.
   { tabela: 'pedido_alteracao', cursor: 'updated_at' },
   // A trava do pedido em alteração (mig 517): o "Liberar o pedido" dado aqui sobe (a nuvem descarta a mudança e avisa o
@@ -632,6 +636,10 @@ function condicaoSobrescrever(tabela, cols) {
     if (cadastro && cols.has('deleted_at')) vence.push(`(excluded.deleted_at is not null and ${q(tabela)}.deleted_at is null)`);
     if (cadastro && tabela === 'colaborador' && cols.has('status'))
       vence.push(`(excluded.status <> 'ativo' and ${q(tabela)}.status = 'ativo')`);
+    // A VENDA CANCELADA É FINAL (mig 626, 26/12/2026): vence a "fechada" daqui mesmo mais velha — o pedido de cancelamento
+    // gravado aqui segundos depois de a nuvem cancelar deixava a venda "fechada" nesta loja para sempre. Mesma regra no envio
+    // (sync.service, `vendaCanceladaVence`).
+    if (tabela === 'comanda' && cols.has('status')) vence.push(`(excluded.status = 'cancelada' and ${q(tabela)}.status <> 'cancelada')`);
     // PEDIDO DE CANAL — PRECEDÊNCIA DOS ESTADOS FINAIS: concluido > cancelado > os demais (auditoria do KDS, 11/11/2026,
     // O3). O canal cancela NA NUVEM (ainda sem venda lá) e este servidor, que ainda não recebeu o cancelamento, aceita
     // segundos depois: a cópia daqui fica "confirmado", com venda e cartão na cozinha e a data MAIS NOVA. Pela data o
@@ -765,6 +773,8 @@ function condicaoSobrescrever(tabela, cols) {
     const lst = terminais.map((s) => `'${s}'`).join(',');
     cond.push(`not (${q(tabela)}.status in (${lst}) and excluded.status not in (${lst}))`);
     if (tabela === 'producao_pedido') cond.push(`not (${q(tabela)}.status = 'cancelado' and excluded.status <> 'cancelado')`);
+    // A venda cancelada aqui não volta a "fechada" por um pedido de cancelamento feito na nuvem antes de a cancelada subir.
+    if (tabela === 'comanda') cond.push(`not (${q(tabela)}.status = 'cancelada' and excluded.status <> 'cancelada')`);
   }
   return cond.length ? ` where ${cond.join(' and ')}` : '';
 }
@@ -4046,6 +4056,8 @@ const VOLTA_DA_NUVEM = new Set([
   'pedido_logistica',
   // O "Cheguei" do cliente da retirada (mig 354): só a nuvem escreve, só desce.
   'pedido_chegada',
+  // A espera do pedido de retirada pronto (mig 629): só a nuvem escreve, só desce.
+  'retirada_espera',
   // O "Perdi o celular" (Mister v6, M6c, mig 473): o corte das sessões de uma pessoa — só a nuvem escreve, só desce.
   'sessao_corte',
   // O sinal da escala de cada pessoa (mig 577: o domingo a cada 2 semanas das empregadas, CLT art. 386) — só a nuvem escreve
@@ -4387,6 +4399,15 @@ const SO_NUVEM = new Set([
   'conta_pagar_evento',
   'conta_pagar_baixa',
   'conta_pagar_pin',
+  // A agenda de impostos e obrigações (mig 620, @cloud-only; fase O1, AO-16): o que a pessoa disse ou fez de cada obrigação, a guia que
+  // chegou (o Pix cifrado), a trilha, as respostas da empresa, o mês conferido com o contador e os ajustes. A folha e o contato do
+  // contador não descem ao computador da loja. A guia lançada é um título a pagar, e ele segue no sync de sempre.
+  'obrigacao_ajuste',
+  'obrigacao',
+  'obrigacao_guia',
+  'obrigacao_evento',
+  'obrigacao_pergunta',
+  'obrigacao_mes',
   // Os repasses da 99 pela Financial API (R4a da versão 8 do Mister, mig 549, @cloud-only): a fatura de cada pedido, os
   // repasses semanais e a situação da leitura. Quem lê a 99 é a nuvem — a loja não tem estas tabelas.
   'repasse_99_pedido',

@@ -22,6 +22,39 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **Agenda de impostos e obrigações, fases O1 a O3 (26/12; mig 620, só nuvem) — depois do `.exe` 1.30.23; vale na nuvem com o
+  deploy do merge, desligada até `AGENDA_OBRIGACOES=1` no serviço `regem-api` (com `CONTAS_CONFERIDAS=1` ligada ANTES dela); no
+  servidor da loja não existe. ⚠️ Pede `.exe`: as seis tabelas novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs`
+  (V21).** Com ela ligada: a aba Financeiro › Impostos e obrigações, com a guia lida da foto ou do PDF e lançada com o PIN de
+  aprovação, os números por dentro × por fora na janela do IBS e da CBS, o caixa dia a dia e o 13º ("Me lembrar todo dia 5"); a
+  mesma guia e as perguntas pela conversa com o Mister; os oito avisos dele ao presidente, com o do último dia seguro obrigatório;
+  "Mandar ao contador", pelo WhatsApp da loja; e "Avisar o presidente", para o gerente. O telefone e o e-mail do contador passam a
+  mudar só nos ajustes da agenda, com o PIN. Vale já no deploy, com a agenda desligada: o calendário da loja (Delivery › Clientes ›
+  Calendário de eventos) passa a contar o feriado da cidade no dia do salário e traz as parcelas do 13º no último dia com banco (a
+  2ª parcela de 2026 em 18/12, e não no domingo, 20/12; ERR-1982). Não pede `.zip`: no servidor da loja nada muda. Sem APK.
+  Antes de ligar: a avaliação do Mister no Console (12 casos novos).
+
+- **A retirada que ninguém busca: o contador, o lembrete, o caso e o bloqueio de quem não vem (26/12; mig 629, das duas pontas) — depois do
+  `.exe` 1.30.23; PEDE `.zip` E `.exe`.** Pedido do dono de 26/12. **Na nuvem, com o deploy (a mig 629 aplicada antes):** o lembrete ao
+  cliente no primeiro prazo, o caso em Atendimento no segundo, o bloqueio no cardápio online e no atendente do WhatsApp, Delivery ›
+  Clientes › Retiradas não buscadas e os 8 ajustes. **O lembrete, o caso e o bloqueio nascem desligados** (Delivery › Configurações ›
+  Atendimento › "Retirada · pedido que ninguém busca"). **Só com o `.zip`, no servidor da loja, onde o balcão trabalha:** o contador no
+  cartão de Balcão › Retirada / Encomendas (amarelo aos 10 minutos, vermelho aos 20), "Esperar mais 10 min" (pede à nuvem) e o motivo "O
+  cliente não veio buscar" no cancelamento — o único que conta. **⚠️ Enquanto a loja cancelar pelo servidor na versão antiga, nenhum
+  cancelamento conta para a classificação do cliente.** **O `.exe`** leva o `sync-daemon` com `retirada_nao_buscada` e
+  `retirada_cliente` no envio (`PUSH_TABLES`) e `retirada_espera` na descida: sem ele, o que for marcado no servidor da loja não sobe.
+  App de atendimento: o tipo "Retirada não buscada" e as respostas prontas vão no próximo APK (sem ele, o caso aparece com o nome
+  genérico).
+- **O pedido de cancelamento da venda e as vias depois da noite de Natal (26/12; mig 626, das duas pontas; ERR-2018 a ERR-2026) — depois
+  do `.exe` 1.30.23; quase tudo só vale na loja com o `.zip`; pede também o próximo `.exe`.** Dez pedidos do dono de 26/12. **Só com o `.zip`, no servidor da loja,
+  onde o caixa e as impressoras trabalham:** a Execução pede o cancelamento em Cupons ou no Balcão, e quem libera responde (a migration 626
+  vai junto); a bebida e a batata do combo uma vez só na via do entregador; "Pago no app" no iFood pago online; o localizador do iFood; a
+  taxa de entrega com o desconto logo em seguida; "Pago em…" e "Pagamento recebido caixa" na retirada; a via do totem em dinheiro no PDV
+  que recebeu; a sangria do delivery no delivery; o login no lugar do nome completo; e a via de produção da retirada quando o "Pronto"
+  vem do Painel. **Na nuvem, com o deploy:** as mesmas telas para quem trabalha por ela. **Da sua parte, na loja:** ligar "Cupons" no
+  perfil Execução (Acessos). A linha "Caixa do delivery" pode ficar no ATENDIMENTO 1: com esta versão a sangria não segue mais essa
+  linha. Tocou `edge/sync-daemon.mjs` (a venda cancelada não volta a "fechada" pela cópia do outro lado): o `.zip` já o leva, e o
+  próximo `.exe` também. Sem APK.
 - **O pedido que o prêmio da fidelidade cobriu sai sem custo e sem forma de pagamento, e o desconto leva o nome do plano (25/12; sem
   migration; ERR-1998 a ERR-2002) — depois do `.exe` 1.30.23; na nuvem com o deploy do merge.** Pedido do dono. **Na nuvem, na hora:** o
   cardápio e o atendente ("Desconto plano fidelidade", "Nada a pagar", e a pergunta "como você quer pagar?" quando o cliente põe algo à
@@ -32,6 +65,10 @@
   e "NADA A COBRAR" na via; o "Finalizar" de vários que diz quantos finalizou e o motivo de cada um que ficou; e a faixa "Caixa de
   entregas fechado" do Painel, que num celular estreito espremia o texto (ERR-2004). A forma de pagamento certa na nota fiscal vale nos
   dois lados. Sem `.exe` e sem APK.
+- **A noite de Natal do atendente e o robô do outro lado (26/12; ERR-2009 a ERR-2017; sem migration) — só na nuvem, com o deploy do
+  merge.** O robô de outra empresa não abre mais caso para a equipe; o pedido que começou antes do fechamento termina também com o
+  agendado ligado; o horário do feriado dentro da semana; a retirada pronta com a loja fechada; o que a equipe respondeu; o bairro
+  atendido só em parte; o link inventado; o comprovante do Pix de uma mudança; e a conta do resumo do Anota Aí. Nada a empacotar.
 - **A reação de tchau do atendente chega ao cliente (25/12; ERR-2005; sem migration) — só na nuvem, com o deploy do merge.** O 👋 não
   estava na lista das reações: a linha saía e o cliente que se despediu não recebia nada. Nada a empacotar.
 - **As medidas da cozinha: a temperatura com hora marcada, o pedido no KDS e a planilha do mês (25/12; mig 622, das duas pontas,
@@ -296,7 +333,7 @@
   papel saiu"; o fechamento que não imprimiu avisa. **Só com o `.zip`:** a via da venda feita pela nuvem na impressora do PDV que
   vendeu (o servidor da loja refaz a via com o terminal), a conta da mesa no PDV do caixa que recebeu, e as vias da regra no papel
   que vem por comando (o servidor antigo imprime as do cadastro). **Da sua parte, na loja:** escolher a impressora do PDV
-  ATENDIMENTO 1 na linha "Caixa do delivery". E a dica de Delivery › Configurações › Cashback diz que só o pedido do Regem ganha.
+  ATENDIMENTO 1 na linha "Caixa do delivery" (até a versão com o ERR-2023, a sangria e o suprimento do delivery vão junto para lá). E a dica de Delivery › Configurações › Cashback diz que só o pedido do Regem ganha.
 
 - **Caixa: em branco não é zero, o papel do fechamento por forma e o pedido de outro dia avisado (22/12; mig 611, das duas
   pontas, aplicada na nuvem antes do merge; ERR-1887; #1869) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do

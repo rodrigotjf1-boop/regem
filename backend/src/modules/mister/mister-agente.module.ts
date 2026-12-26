@@ -32,6 +32,8 @@ import { MisterTelasService } from './mister-telas.service';
 import { MisterTarefasService } from './mister-tarefas.service';
 import { MisterEscalaService } from './mister-escala.service';
 import { MisterContasService } from './mister-contas.service';
+import { MisterAgendaConsultaService } from './mister-agenda-consulta.service';
+import { MisterAgendaService } from './mister-agenda.service';
 import { MisterPinFaladoService } from './mister-pin-falado.service';
 import { MisterAprendizadoService } from './mister-aprendizado.service';
 import { MisterAprendizadoController } from './mister-aprendizado.controller';
@@ -83,6 +85,7 @@ import { MisterGovernoAvisosService } from './mister-governo-avisos.service';
 import { MisterGovernoPapelService } from './mister-governo-papel.service';
 import { MisterGovernoService } from './mister-governo.service';
 import { VencimentosModule } from '../vencimentos/vencimentos.module';
+import { AgendaObrigacoesModule } from '../agenda-obrigacoes/agenda-obrigacoes.module';
 import { MisterModule } from './mister.module';
 
 // O AGENTE DE IA DO MISTER (mig 418; `docs/plano-mister.md`, F2): responde às perguntas da fila.
@@ -141,6 +144,8 @@ import { MisterModule } from './mister.module';
     PerfilClienteModule,
     // Vencimentos, fase V2: guardar o papel pela foto, consultar e o "Estou resolvendo" pelo MESMO serviço da tela.
     VencimentosModule,
+    // Agenda de impostos e obrigações, fase O3: os avisos, a guia pela foto e as perguntas, pelos MESMOS serviços da tela.
+    AgendaObrigacoesModule,
   ],
   // Os relatórios (mig 420) moram aqui: escrevem pelo mesmo agente das perguntas. As propostas (F4.1, mig 428) também:
   // os avisos as criam e elas executam pelos serviços das telas.
@@ -156,6 +161,9 @@ import { MisterModule } from './mister.module';
     MisterEscalaService,
     // As contas a pagar conferidas (fase C3): a cobrança, o PIN, o golpe do Pix e os botões das contas, pelos serviços da tela.
     MisterContasService,
+    // A agenda de impostos (fase O3): a guia pela foto, o PIN, a pergunta ao contador e os botões dela, pelos serviços da tela.
+    MisterAgendaService,
+    MisterAgendaConsultaService,
     // Versão 10, C5: falar o PIN (ligar pela página do PIN; o áudio conferido pelo código, antes da fila e da IA).
     MisterPinFaladoService,
     // Versão 10, C7: aprender pela tarefa feita (os exemplos da empresa; Mister › O que aprendi).

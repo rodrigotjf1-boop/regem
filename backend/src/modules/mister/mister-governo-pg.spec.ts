@@ -129,7 +129,7 @@ descrever('as certidões, as caixas do governo e o Diário na conversa (Postgres
     };
     const papel = new MisterGovernoPapelService(db, ferramentas, propostas, numero, moduleRef);
     const conversa = new MisterGovernoService(db, ferramentas, propostas, numero, papel, entrada, new MisterPreferenciaService(db), modulos, moduleRef);
-    // As ações têm 27 peças (o governo é a última) e os avisos, 18; aqui, só as que esta parte usa.
+    // As ações têm 27 peças (o governo é a última) e os avisos, 19; aqui, só as que esta parte usa.
     const acoes: MisterAcoesService = new (MisterAcoesService as any)(db, ferramentas, propostas, numero, undefined, undefined, auditoria, ...Array(19).fill(undefined), conversa);
     const fonte = new MisterGovernoAvisosService(db, moduleRef);
     class AvisosSoDoGoverno extends MisterAvisosService {
@@ -138,9 +138,9 @@ descrever('as certidões, as caixas do governo e o Diário na conversa (Postgres
       }
     }
     const avisos: MisterAvisosService = new (AvisosSoDoGoverno as any)(
-      db, new MisterAvisosConfigService(db, auditoria), numero, modulos, undefined, undefined, entrada, propostas, ...Array(9).fill(undefined), fonte,
+      db, new MisterAvisosConfigService(db, auditoria), numero, modulos, undefined, undefined, entrada, propostas, ...Array(10).fill(undefined), fonte,
     );
-    const midia: MisterMidiaService = new (MisterMidiaService as any)(numero, ia, entrada, { ligacaoParaFoto: async () => ({}), analisar: async () => null }, ...Array(4).fill(undefined), papel);
+    const midia: MisterMidiaService = new (MisterMidiaService as any)(numero, ia, entrada, { ligacaoParaFoto: async () => ({}), analisar: async () => null }, ...Array(5).fill(undefined), papel);
     for (const s of [propostas, conversa, acoes]) s.onModuleInit();
     return { governo, ferramentas, propostas, conversa, avisos, fonte, midia };
   }

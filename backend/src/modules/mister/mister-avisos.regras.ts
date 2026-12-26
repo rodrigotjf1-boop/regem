@@ -10,6 +10,7 @@
 import { ehAvisoObrigatorio } from './mister-travas';
 import { ehAvisoDasContas, type TipoDasContas } from './mister-avisos-contas';
 import { ehAvisoDoLeitor, type TipoDoLeitor } from './mister-avisos-leitor';
+import { ehAvisoDaAgenda, type TipoDaAgenda } from './mister-avisos-agenda';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
 import { NOTAS_SO_DO_PRESIDENTE, ehAvisoDeNotaDeCompra } from './mister-avisos-notas-compra';
 import { FUSO_OPERACAO, dataNoFuso, horaNoFuso, somarDias } from '../../common/data';
@@ -154,6 +155,9 @@ export type TipoDeAviso =
   | TipoDoLeitor
   // Conciliação, fase CN5 (protótipo `regem-conciliacao.html`; `mister-avisos-recebiveis.ts`): só com `CONCILIACAO` ligada.
   | TipoDaConciliacao
+  // Agenda de impostos e obrigações, fase O3 (protótipo `regem-agenda-obrigacoes.html`; `mister-avisos-agenda.ts`): só com
+  // `AGENDA_OBRIGACOES` ligada.
+  | TipoDaAgenda
   // Certidões e caixas do governo, fase G3 (protótipo `regem-certidoes-e-caixas.html`; `mister-avisos-governo.ts`): só com
   // `CERTIDOES_E_CAIXAS` ligada.
   | TipoDoGoverno;
@@ -703,6 +707,76 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
+  // Agenda de impostos e obrigações, fase O3 (protótipo `regem-agenda-obrigacoes.html`; AO-3, AO-8 a AO-11 e AO-15). Só ao presidente, em
+  // texto fixo, sem IA. A tela só os mostra com `AGENDA_OBRIGACOES` ligada; quantos dias antes se escolhe nos ajustes da própria agenda.
+  {
+    tipo: 'obrigacao_dia_seguro',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Último dia seguro de imposto, FGTS, salário ou 13º',
+    descricao:
+      'No último dia com banco antes do vencimento, a partir das 9:00 da loja, se não consta o pagamento. Sem a guia, um dia com banco antes. Uma vez por obrigação, só ao presidente. Aviso obrigatório: não desliga.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'obrigacao_sem_guia',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'A guia que não chegou',
+    descricao:
+      'Quando passa o dia em que ela costuma chegar, e de novo a cada tantos dias úteis, até o último dia seguro. Com o seu toque, o Mister pergunta ao contador. Só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'obrigacao_vence',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Imposto, FGTS, salário ou 13º perto de vencer',
+    descricao:
+      'Nos dias escolhidos nos ajustes da agenda, com a guia ou com o total da folha e se o caixa cobre. Da guia já lançada, quem avisa é Contas a pagar. Só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'obrigacao_declaracao',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Declaração sem o recibo do contador',
+    descricao: 'No dia seguinte ao prazo, uma vez, se ninguém juntou o recibo da entrega. Só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'obrigacao_janela',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Janela de escolha do Simples',
+    descricao:
+      'Quando a janela abre, ou no mês anterior, e dez dias antes de fechar, com as perguntas para o contador. A do IBS e da CBS sai pelo Fiscal, com a conta da loja, quando ele está ligado. Só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'obrigacao_caixa',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'O caixa que não cobre a folha ou uma conta',
+    descricao: 'Quando a conta dos próximos dias fica negativa, com o dia e quanto falta. No máximo uma vez por semana. Só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'obrigacao_decimo',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Quanto guardar para o 13º',
+    descricao: 'Todo dia 5, quanto separar no mês. Em setembro a conta é refeita com a folha de agosto. Só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'obrigacao_pedido',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'O gerente pediu para você olhar uma obrigação',
+    descricao: 'Quando ele toca em "Avisar o presidente" na agenda da loja dele. Só ao presidente.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
   // Certidões e caixas do governo, fase G3 (protótipo `regem-certidoes-e-caixas.html`, "No celular"; CG-12 e CG-13). Texto fixo, sem IA, só
   // ao presidente, e nenhum obrigatório. A tela só os mostra com `CERTIDOES_E_CAIXAS` ligada.
   {
@@ -875,6 +949,7 @@ const DO_GERENTE_TAMBEM: TipoDeAviso[] = ['conta_aviso_de_corte', 'conta_fornece
 export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDasContas(tipo)) return DO_GERENTE_TAMBEM.includes(tipo) ? ['presidente', 'gerente'] : ['presidente'];
   if (ehAvisoDoLeitor(tipo)) return tipo === 'papel_mandado' ? ['presidente'] : ['presidente', 'gerente'];
+  if (ehAvisoDaAgenda(tipo)) return ['presidente'];
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
   if (ehAvisoDeNotaDeCompra(tipo)) return destinosDaNotaDeCompra(tipo);
   if (TIPOS_DO_GASTO.includes(tipo)) return [...DESTINOS_DO_GASTO];
@@ -1024,6 +1099,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
       return {
         erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'papel_mandado' ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".`,
       };
+    // Agenda de impostos e obrigações (O3, AO-15): o imposto da empresa fica com o presidente, e o aviso não tem a quem mais subir.
+    if (ehAvisoDaAgenda(tipo) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver".` };
     // Notas de compra (N3): responder à SEFAZ é do presidente — nada vai à tela, ao KDS ou ao Atendimento, e o que é só dele
     // não vai ao gerente, nem no "se ninguém resolver".
     if (ehAvisoDeNotaDeCompra(tipo) && [...destinos, ...(escalaMin === null ? [] : escalaPara)].some((d) => !(destinosDaNotaDeCompra(tipo) as string[]).includes(d)))
@@ -2324,6 +2402,13 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   // Conciliação (CN5): o mês que bateu e o lembrete. O dinheiro que falta, a taxa, o golpe e o retido são alerta (⚠️).
   conciliacao_mes: '📊',
   conciliacao_lembrete: '📅',
+  // Agenda de impostos e obrigações (O3): o último dia seguro e o caixa que não cobre são alerta (⚠️).
+  obrigacao_sem_guia: '🧾',
+  obrigacao_vence: '📅',
+  obrigacao_declaracao: '🧾',
+  obrigacao_janela: '📅',
+  obrigacao_decimo: '📅',
+  obrigacao_pedido: '🙋',
   // Certidões e caixas do governo (G3): nenhum é alarme.
   governo_certidao: '📄',
   governo_caixa: '📬',

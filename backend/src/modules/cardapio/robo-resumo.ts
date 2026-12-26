@@ -6,6 +6,7 @@ import { reais } from './robo-consultas';
 import { linhasDeDesconto } from '../../common/desconto-da-fidelidade';
 import { nomeDaForma } from '../../common/via-paga-no-caixa';
 import { pedidoSemCusto } from '../delivery/valor-na-porta';
+import { linhasDoMeio } from '../delivery/via-do-delivery';
 
 // O RESUMO DO PEDIDO REGISTRADO PELO ROBÔ (Fase 5, F4 — pedido do dono de 30/10/2026): o texto que o cliente recebe no
 // WhatsApp quando o pedido entra no Regem. Sai do pedido GRAVADO (`pedido_externo`), nunca do que a IA lembra: número,
@@ -57,6 +58,23 @@ export const NADA_A_PAGAR = 'Nada a pagar neste pedido 🎉';
 
 /** O desconto do pedido gravado, uma linha por nome: "Desconto plano fidelidade" separado do cupom e do cashback. */
 const linhasDoDesconto = (ped: any): string[] => linhasDeDesconto(ped).map((d) => `${d.rotulo}: −${reais(d.valor)}`);
+
+/**
+ * O que fica entre o subtotal com a entrega e o total, no pedido JÁ FEITO: a conta que o cliente confere tem de fechar. O pedido de
+ * canal (Anota Aí, iFood, 99) guarda o desconto e a taxa de serviço só no detalhe: em 25/12/2026 o resumo de um pedido do Anota Aí
+ * saiu com subtotal R$ 88,00, entrega R$ 14,00 e total R$ 94,50, sem o frete grátis de R$ 7,50. Quando as linhas de sempre não
+ * fecham, valem as da via do entregador (`linhasDoMeio`), que só voltam quando fecham. O desconto da entrega vem primeiro, logo
+ * abaixo da linha da taxa, como na via (pedido do dono, 26/12/2026) — só quando a taxa escrita é a cheia: a líquida já saiu com ele.
+ */
+function linhasEntreSubtotalETotal(ped: any, subtotal: number, taxa: number, total: number): string[] {
+  const somaCent = linhasDeDesconto(ped).reduce((s, d) => s + paraCentavos(d.valor), 0);
+  if (paraCentavos(subtotal) + paraCentavos(taxa) - somaCent === paraCentavos(total)) return linhasDoDesconto(ped);
+  const meio = linhasDoMeio(ped, subtotal, taxa, total);
+  if (!meio) return linhasDoDesconto(ped);
+  const menos = (d: { rotulo: string; valor: number }) => `${d.rotulo}: −${reais(d.valor)}`;
+  const daEntrega = meio.entrega && paraCentavos(meio.entrega.cheia) === paraCentavos(taxa) ? meio.entrega.descontos : [];
+  return [...daEntrega.map(menos), ...meio.taxas.map((t) => `${t.rotulo}: ${reais(t.valor)}`), ...meio.descontos.map(menos)];
+}
 
 /** As opções do resumo para conferir (os três botões). */
 export const OPCOES_DA_CONFERENCIA = ['Pode registrar', 'Pôr observação', 'Quero mudar algo'];
@@ -473,7 +491,7 @@ export function textoDoPedidoFeito(ped: any, opts: { tempoMin?: number | null; a
   const total = Number(ped?.total) || 0;
   if (subtotal > 0) l.push(`Subtotal: ${reais(subtotal)}`);
   if (ped?.tipo === 'entrega') l.push(taxa > 0 ? `Taxa de entrega: ${reais(taxa)}` : 'Entrega: *grátis* 🎉');
-  l.push(...linhasDoDesconto(ped));
+  l.push(...linhasEntreSubtotalETotal(ped, subtotal, ped?.tipo === 'entrega' ? taxa : 0, total));
   l.push(`💰 *Total: ${reais(total)}*`);
   l.push('');
   if (ped?.tipo === 'entrega') {

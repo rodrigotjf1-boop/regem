@@ -4,8 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, getToken, getCategoria } from '@/lib/api';
 import { toast } from '@/lib/toast';
-import { avisarEstornoGogem } from '@/lib/estorno-gogem';
-import { avisarComprovante } from '@/lib/comprovante';
+import { recusaPedido } from '@/lib/pedidos-de-cancelamento';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -14,8 +13,8 @@ import { Label } from '@/components/ui/label';
 import { imprimirCupomNavegador } from '@/lib/print-cupom';
 import { ondeSaiu } from '@/lib/reimpressao';
 import { AvisoPedidoDelivery } from '@/components/pdv/aviso-pedido-delivery';
-import { DestinoDosInsumos } from '@/components/pdv/destino-dos-insumos';
-import type { MarcaDaPerda } from '@/components/delivery/itens-da-perda';
+import { CancelarVenda } from '@/components/pdv/cancelar-venda';
+import { PedidosDeCancelamento } from '@/components/pdv/pedidos-de-cancelamento';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -39,11 +38,6 @@ export default function CuponsPage() {
   const [cupons, setCupons] = useState<any[] | null>(null);
   const [erro, setErro] = useState('');
   const [sel, setSel] = useState<any>(null); // cupom detalhado (com itens)
-  const [motivo, setMotivo] = useState('');
-  // O que a venda já gastou: reutilizado ou perda — e, na perda, os itens perdidos (dono, 28/10/2026).
-  const [reaproveitado, setReaproveitado] = useState(true);
-  const [perda, setPerda] = useState<MarcaDaPerda[] | null>(null);
-  const [cancelando, setCancelando] = useState(false);
   const [cancelLivre, setCancelLivre] = useState<boolean | null>(null);
   const [busca, setBusca] = useState('');
   const [buscando, setBuscando] = useState(false);
@@ -73,9 +67,6 @@ export default function CuponsPage() {
   }, [reload, router]);
 
   async function abrir(id: string) {
-    setMotivo('');
-    setReaproveitado(true);
-    setPerda(null);
     try {
       const c: any = await api.vendasCupom(id);
       setSel(c);
@@ -91,7 +82,6 @@ export default function CuponsPage() {
     try {
       const c: any = await api.buscarCupomSenha(n);
       setSel(c);
-      setMotivo('');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Nenhum cupom com essa senha.');
     } finally {
@@ -124,42 +114,18 @@ export default function CuponsPage() {
     }
   }
 
-  async function cancelar() {
-    if (!sel) return;
-    if (!confirm(`Cancelar a venda ${sel.mesa ? `da mesa ${sel.mesa}` : ''}? O caixa é estornado.`)) return;
-    setCancelando(true);
-    try {
-      const r: any = await api.cancelarVenda(sel.id, {
-        motivo: motivo || undefined,
-        reaproveitado,
-        ...(!reaproveitado && perda ? { perdaItens: perda } : {}),
-      });
-      toast.success(`Venda cancelada. ${r?.estoqueAviso ?? 'Caixa estornado.'}`);
-      avisarEstornoGogem(r);
-      avisarComprovante(r);
-      setSel(null);
-      await reload();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Erro ao cancelar');
-    } finally {
-      setCancelando(false);
-    }
-  }
-
-  // Supervisão/execução sem liberação vê o botão, mas o servidor bloqueia; avisamos antes.
-  // (Comparava com 'atendente', nível que não existe — o aviso nunca aparecia.)
-  const atendenteBloqueado = !['presidente', 'gerente'].includes(cat ?? '') && cancelLivre === false;
-
   return (
     <Shell eyebrow="PDV · vendas" title="Cupons">
       <div className="space-y-4">
         {erro && <p className="text-destructive">{erro}</p>}
 
+        {cat && <PedidosDeCancelamento responde={recusaPedido(cat)} aoAbrir={abrir} />}
+
         {isPresidente && (
           <Card className="p-4">
             <h2 className="mb-1 font-display text-sm font-bold">Cancelamento pelo atendente</h2>
             <p className="mb-2 text-xs text-muted-foreground">
-              Defina se o atendente pode cancelar vendas sem autorização de um gerente.
+              Defina se o atendente pode cancelar vendas sem autorização de um gerente. Desligado, ele pede o cancelamento e você autoriza.
             </p>
             <label className="flex items-center gap-2 text-sm">
               <input
@@ -219,6 +185,9 @@ export default function CuponsPage() {
                       <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive">falha no pagamento</span>
                     ) : (
                       <span className="rounded bg-ok/10 px-1.5 py-0.5 text-xs text-ok">fechada</span>
+                    )}
+                    {c.status === 'fechada' && c.cancelamentoPedidoEm && (
+                      <span className="rounded bg-warn/10 px-1.5 py-0.5 text-xs font-medium text-warn">cancelamento pedido</span>
                     )}
                     {c.forma && <span className="text-xs capitalize text-muted-foreground">{c.forma}</span>}
                     {c.equipamentoNome && (
@@ -320,33 +289,19 @@ export default function CuponsPage() {
                 <AvisoPedidoDelivery pedido={sel.pedidoDelivery} />
               </div>
             ) : (
-              <div className="space-y-2 border-t border-border pt-3">
-                <div className="space-y-1">
-                  <Label htmlFor="cupons-motivo" className="text-xs">Motivo do cancelamento (opcional)</Label>
-                  <Input id="cupons-motivo" value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex.: pedido errado" />
-                </div>
-                <DestinoDosInsumos
+              <div className="border-t border-border pt-3">
+                <CancelarVenda
                   key={sel.id}
-                  comandaId={sel.id}
-                  itens={sel.itens ?? []}
-                  reaproveitado={reaproveitado}
-                  onReaproveitado={setReaproveitado}
-                  onPerda={setPerda}
+                  venda={sel}
+                  aoCancelar={() => {
+                    setSel(null);
+                    void reload();
+                  }}
+                  aoMudar={() => {
+                    void abrir(sel.id);
+                    void reload();
+                  }}
                 />
-                {atendenteBloqueado && (
-                  <p className="text-xs text-warn">
-                    Cancelamento exige autorização de um gerente.
-                  </p>
-                )}
-                <Button
-                  type="button"
-                  variant="destructive"
-                  className="w-full"
-                  disabled={cancelando}
-                  onClick={cancelar}
-                >
-                  {cancelando ? 'Cancelando…' : 'Cancelar venda (estornar)'}
-                </Button>
               </div>
             )}
           </Card>

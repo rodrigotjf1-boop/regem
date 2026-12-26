@@ -165,8 +165,9 @@ export type RespostaDoChamado = {
  * Os tipos de hoje do chamado do robô; o que vier fora (e não for um recado aceito) vira `humano` — como sempre foi.
  * `avaliacao`: a nota baixa do pedido do Regem (mig 453) — quem abre é o Regem, pela página do pedido (o placar a conta com
  * os casos do robô; a avaliação do iFood tem a entrada própria, `registrarAvaliacao`).
+ * `retirada`: o pedido pronto que ninguém buscou (mig 629) — quem abre é o Regem, pela rotina (`retirada-nao-buscada.service.ts`).
  */
-export const TIPOS_DO_CHAMADO = ['mudanca', 'erro', 'humano', 'outro', 'cancelamento', 'avaliacao'];
+export const TIPOS_DO_CHAMADO = ['mudanca', 'erro', 'humano', 'outro', 'cancelamento', 'avaliacao', 'retirada'];
 
 /**
  * Abre um chamado (handoff do robô → humano) e avisa a tela em tempo real.

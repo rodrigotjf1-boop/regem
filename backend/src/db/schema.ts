@@ -1678,6 +1678,10 @@ export const comanda = pgTable('comanda', {
   canceladaPorId: uuid('cancelada_por_id'),
   motivoCancelamento: text('motivo_cancelamento'),
   estoqueReaproveitado: boolean('estoque_reaproveitado'), // cancelamento: null=n/a, true=reaproveitado, false=perda (mig 128)
+  // O pedido de cancelamento em aberto (mig 626): quem não cancela sozinho pede, um gestor autoriza ou recusa.
+  cancelamentoPedidoEm: timestamp('cancelamento_pedido_em', { withTimezone: true }),
+  cancelamentoPedidoPorId: uuid('cancelamento_pedido_por_id'),
+  cancelamentoPedidoMotivo: text('cancelamento_pedido_motivo'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(), // sync v2 (LWW)
 });
@@ -2886,6 +2890,60 @@ export const pedidoChegada = pgTable('pedido_chegada', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+// A RETIRADA QUE NINGUÉM BUSCA (mig 629). A espera de cada pedido pronto (o `id` É o id do pedido): só a nuvem escreve, só desce.
+export const retiradaEspera = pgTable('retirada_espera', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id'),
+  avisadoEm: timestamp('avisado_em', { withTimezone: true }),
+  avisoSaiu: boolean('aviso_saiu'), // null = o canal avisa pelo app dele, ou ainda saindo
+  guardadoAte: timestamp('guardado_ate', { withTimezone: true }),
+  adiadoPor: text('adiado_por'), // 'cliente' | 'loja' | null
+  respondeu: text('respondeu'), // 'a_caminho' | 'nao_vou' | null
+  respondeuEm: timestamp('respondeu_em', { withTimezone: true }),
+  casoEm: timestamp('caso_em', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// A marca do pedido cancelado porque o cliente não veio (o `id` É o id do pedido): só de inclusão, sobe e desce.
+export const retiradaNaoBuscada = pgTable('retirada_nao_buscada', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id'),
+  telefoneChave: text('telefone_chave'),
+  clienteId: uuid('cliente_id'),
+  numero: text('numero'),
+  total: numeric('total').notNull().default('0'),
+  canal: text('canal'),
+  em: timestamp('em', { withTimezone: true }).notNull().defaultNow(),
+  porId: uuid('por_id'),
+  porNome: text('por_nome'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// A decisão de uma pessoa sobre um cliente numa loja (o `id` é a chave empresa + loja + telefone): sobe e desce.
+export const retiradaCliente = pgTable('retirada_cliente', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id'),
+  telefoneChave: text('telefone_chave').notNull(),
+  situacao: text('situacao').notNull(), // 'liberado' | 'bloqueado'
+  motivo: text('motivo'),
+  em: timestamp('em', { withTimezone: true }).notNull().defaultNow(),
+  porId: uuid('por_id'),
+  porNome: text('por_nome'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 // "São dois pedidos" (mig 360): a confirmação da equipe de que o pedido marcado como possível repetido vale. UMA por
 // pedido, só de inclusão, com o id pela chave do pedido (`idDaConfirmacao`) — sobe e desce sem conflito.
 export const pedidoRepetidoOk = pgTable('pedido_repetido_ok', {
@@ -3560,6 +3618,15 @@ export const cardapioConfig = pgTable('cardapio_config', {
   // Pedido IGUAL em até 30 min (mig 360): nasce ligado, 30 min (decisão 1 do dono, 03/11/2026).
   pedidoRepetidoAtivo: boolean('pedido_repetido_ativo').notNull().default(true),
   pedidoRepetidoMin: integer('pedido_repetido_min').notNull().default(30),
+  // A retirada que ninguém busca (mig 629): o aviso, o caso e o bloqueio nascem desligados; o contador do cartão vale sempre.
+  retiradaAvisaCliente: boolean('retirada_avisa_cliente').notNull().default(false),
+  retiradaAbreCaso: boolean('retirada_abre_caso').notNull().default(false),
+  retiradaPrazo1Min: integer('retirada_prazo1_min').notNull().default(10),
+  retiradaPrazo2Min: integer('retirada_prazo2_min').notNull().default(20),
+  retiradaContaDe: text('retirada_conta_de').notNull().default('prometida'), // 'prometida' | 'pronto'
+  retiradaBloqueia: boolean('retirada_bloqueia').notNull().default(false),
+  retiradaBloqueiaCom: integer('retirada_bloqueia_com').notNull().default(3),
+  retiradaBloqueadoPagaAntes: boolean('retirada_bloqueado_paga_antes').notNull().default(true),
   // A pausa dos pedidos, F2 (mig 393): o painel avisa N min antes de reabrir (0 = não avisa) com o som escolhido.
   pausaAvisoMin: integer('pausa_aviso_min').notNull().default(5),
   pausaSom: text('pausa_som').notNull().default('bipe'),

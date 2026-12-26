@@ -38,6 +38,14 @@ describe('a situação da loja agora, nas instruções (ERR-629)', () => {
     expect(t).toContain('- Retirada: aberta, recebe pedido até 03:00.');
   });
 
+  // 25/12/2026: dois pedidos de retirada PRONTOS depois do fechamento, e os clientes ouviram "volte amanhã, às 19h".
+  it('a retirada fechada: o horário é para pedido novo, o já aceito pode ser buscado; com a retirada aberta, a linha não vai', () => {
+    const fechada = situacaoAgoraParaAsInstrucoes({ ...MENU, abertoPorTipo: { entrega: false, retirada: false } }, null, AGORA);
+    expect(fechada).toContain('- O horário acima é para PEDIDO NOVO. Quem tem um pedido de retirada feito nas últimas 3 horas e já aceito (em produção ou pronto) pode vir buscar agora');
+    expect(situacaoAgoraParaAsInstrucoes(MENU, null, AGORA)).not.toContain('PEDIDO NOVO');
+    expect(situacaoAgoraParaAsInstrucoes({ ...MENU, tipos: { delivery: true, retirada: false }, abertoPorTipo: { entrega: false, retirada: false } }, null, AGORA)).not.toContain('PEDIDO NOVO');
+  });
+
   it('fechada pelos aplicativos (o veredito conferido): fechada nos dois tipos e o como responder; incerta: não afirmar', () => {
     const fechada = vereditoDaLoja({ cardapioAberto: true, canais: [{ nome: '99', estado: 'fechada', motivo: null, ate: null, fonte: 'plataforma' }], servidor: null, agora: AGORA });
     const t = situacaoAgoraParaAsInstrucoes(MENU, fechada, AGORA);

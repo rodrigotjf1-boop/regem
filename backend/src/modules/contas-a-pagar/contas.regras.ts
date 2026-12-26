@@ -81,14 +81,16 @@ export const diaCurto = (iso: string): string => `${iso.slice(8, 10)}/${iso.slic
 
 // ─────────────────────────────── a categoria ───────────────────────────────
 
+/** As que a pessoa escolhe. */
 export const CATEGORIAS = ['fornecedor', 'luz', 'agua', 'gas', 'internet', 'taxa', 'aluguel', 'seguro', 'outra'] as const;
-export type Categoria = (typeof CATEGORIAS)[number];
+/** Mais o imposto da empresa: essa só a guia da agenda de obrigações põe (`guia-nas-contas.service.ts`), e é só do presidente. */
+export type Categoria = (typeof CATEGORIAS)[number] | 'imposto';
 export const NOME_DA_CATEGORIA: Record<Categoria, string> = {
-  fornecedor: 'Fornecedor', luz: 'Luz', agua: 'Água', gas: 'Gás', internet: 'Internet', taxa: 'Taxa', aluguel: 'Aluguel', seguro: 'Seguro', outra: 'Outra',
+  fornecedor: 'Fornecedor', luz: 'Luz', agua: 'Água', gas: 'Gás', internet: 'Internet', taxa: 'Taxa', aluguel: 'Aluguel', seguro: 'Seguro', outra: 'Outra', imposto: 'Imposto',
 };
 /** Como a categoria fica na conta a pagar (o texto livre de sempre; "outra" fica em branco e entra em "outros" no resultado). */
 export const CATEGORIA_NO_TITULO: Record<Categoria, string | null> = {
-  fornecedor: 'fornecedor', luz: 'luz', agua: 'água', gas: 'gás', internet: 'internet', taxa: 'taxa', aluguel: 'aluguel', seguro: 'seguro', outra: null,
+  fornecedor: 'fornecedor', luz: 'luz', agua: 'água', gas: 'gás', internet: 'internet', taxa: 'taxa', aluguel: 'aluguel', seguro: 'seguro', outra: null, imposto: 'imposto da empresa',
 };
 
 // A categoria da conta sempre foi texto livre ("Ex.: aluguel, energia, fornecedor"): estas são as palavras que dizem qual é.
@@ -107,17 +109,19 @@ const PALAVRAS_DA_CATEGORIA: readonly (readonly [Categoria, readonly string[]])[
 export function categoriaDe(texto: string | null | undefined): Categoria {
   const t = normalizarNome(texto);
   if (!t) return 'outra';
+  // O texto que a guia da agenda grava, por inteiro. "Impostos", escrito à mão, continua no grupo das taxas.
+  if (t === CATEGORIA_NO_TITULO.imposto) return 'imposto';
   for (const [cat, palavras] of PALAVRAS_DA_CATEGORIA) if (palavras.some((p) => ` ${t} `.includes(` ${p} `))) return cat;
   return 'outra';
 }
-export const ehCategoria = (v: unknown): v is Categoria => CATEGORIAS.includes(v as Categoria);
+export const ehCategoria = (v: unknown): v is (typeof CATEGORIAS)[number] => (CATEGORIAS as readonly unknown[]).includes(v);
 
-/** Aluguel e seguro são do presidente (o contrato não é do gerente). */
-export const soDoPresidente = (c: Categoria): boolean => c === 'aluguel' || c === 'seguro';
+/** Aluguel e seguro são do presidente (o contrato não é do gerente), e o imposto da empresa também (AO-15). */
+export const soDoPresidente = (c: Categoria): boolean => c === 'aluguel' || c === 'seguro' || c === 'imposto';
 
 /** Os grupos do filtro de categoria do protótipo. */
 export const GRUPOS_DA_CATEGORIA: Record<string, readonly Categoria[]> = {
-  fornecedor: ['fornecedor'], consumo: ['luz', 'agua', 'gas', 'internet'], taxa: ['taxa'], aluguel_e_seguro: ['aluguel', 'seguro'], outra: ['outra'],
+  fornecedor: ['fornecedor'], consumo: ['luz', 'agua', 'gas', 'internet'], taxa: ['taxa', 'imposto'], aluguel_e_seguro: ['aluguel', 'seguro'], outra: ['outra'],
 };
 
 // ─────────────────────────────── a lista ───────────────────────────────

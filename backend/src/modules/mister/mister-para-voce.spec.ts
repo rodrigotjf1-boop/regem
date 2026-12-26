@@ -7,6 +7,7 @@ import {
   OBRIGATORIOS_NA_TELA,
   OBRIGATORIO_DAS_NOTAS,
   OBRIGATORIO_DA_CONCILIACAO,
+  OBRIGATORIO_DA_AGENDA,
   areaDaProposta,
   contaDoMes,
   contar,
@@ -150,9 +151,9 @@ describe('"o que o Mister faz por você"', () => {
     expect(FAZ_PELOS_RELATORIOS.map((r) => r.tipo)).toEqual(['resumo_dia', 'resumo_semana']);
   });
   it('a lista dos obrigatórios tem a mesma conta do código, e os que furam o silêncio também', () => {
-    // O da nota de compra (N3), os das contas a pagar (C3) e o da conciliação (CN5) entram na lista da tela só com a chave de cada um
-    // ligada: aqui, contados juntos.
-    const todos = [...OBRIGATORIOS_NA_TELA, OBRIGATORIO_DAS_NOTAS, ...OBRIGATORIOS_DAS_CONTAS, OBRIGATORIO_DA_CONCILIACAO];
+    // O da nota de compra (N3), os das contas a pagar (C3), o da conciliação (CN5) e o da agenda de impostos (O3) entram na lista da tela só
+    // com a chave de cada um ligada: aqui, contados juntos.
+    const todos = [...OBRIGATORIOS_NA_TELA, OBRIGATORIO_DAS_NOTAS, ...OBRIGATORIOS_DAS_CONTAS, OBRIGATORIO_DA_CONCILIACAO, OBRIGATORIO_DA_AGENDA];
     expect(todos).toHaveLength(AVISOS_OBRIGATORIOS.length);
     expect(todos.filter((o) => o.aQualquerHora)).toHaveLength(FURAM_O_SILENCIO.length);
   });

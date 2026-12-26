@@ -191,6 +191,8 @@ import { chaveTelefone, formasDaChaveTelefone } from '../../common/telefone-chav
 import { WhatsappCloudService } from '../whatsapp/whatsapp-cloud.service';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { ChegadaService } from '../chegada/chegada.service';
+import { BOTOES_DO_AVISO, textoDoAviso } from '../retirada-nao-buscada/retirada-nao-buscada';
+import { RetiradaNaoBuscadaService } from '../retirada-nao-buscada/retirada-nao-buscada.service';
 import { EVENTO_TRAVA_DO_PEDIDO, PedidoTravaService, pedidoSemTravaSql } from '../pedido-trava/pedido-trava.service';
 import { VERSAO_MINIMA_DA_TRAVA } from '../pedido-trava/pedido-trava';
 import { idConfigDaLoja } from '../../common/id-deterministico';
@@ -403,7 +405,14 @@ export class DeliveryService {
     @Optional() private readonly fiscal?: FiscalService,
     // A loja no iFood agora, na recusa do dia fechado (ERR-1939). Opcional: sem ele, a pausa que está no iFood não se confere, e o pedido entra.
     @Optional() private readonly orzuni?: OrzuniPausaService,
+    // A retirada que ninguém busca (mig 629): o contador do cartão e a marca no cancelamento. Opcional, como a chegada.
+    @Optional() private readonly retiradaInj?: RetiradaNaoBuscadaService,
   ) {}
+
+  private retiradaLocal?: RetiradaNaoBuscadaService;
+  private get retiradaNaoBuscada(): RetiradaNaoBuscadaService {
+    return this.retiradaInj ?? (this.retiradaLocal ??= new RetiradaNaoBuscadaService(this.db));
+  }
 
   private chegadaLocal?: ChegadaService;
   private get chegada(): ChegadaService {
@@ -832,6 +841,7 @@ export class DeliveryService {
     if (novoStatus === 'concluido' && upd.comandaId) {
       await this.reconciliarDinheiro(tenantId, upd).catch(() => {});
     }
+    if (novoStatus === 'concluido' || novoStatus === 'despachado') await this.viaQueEsperavaOKds(tenantId, upd);
     this.logger.log(`reflexo ${canal} ${externalId.slice(0, 8)} → ${novoStatus}`);
     void this.dispararWebhook(tenantId, upd);
     return 'aplicado';
@@ -2604,13 +2614,16 @@ export class DeliveryService {
   }
 
   // TOTEM EM DINHEIRO COBRADO NO BALCÃO (pedido do dono, 16/11/2026): a via do caixa com a MESMA senha e "PAGO NO CAIXA" no
-  // alto, com a forma cobrada e a hora. O cliente leva esta e entrega a do totem ao atendimento. Sai pela regra de sempre da
-  // via do totem (a impressora de cupom da loja). Nunca rejeita (é chamada com `void`): sem impressora, fica o motivo no log.
-  private async imprimirViaPagaNoCaixa(tenantId: string, ped: any, forma: string): Promise<void> {
+  // alto, com a forma cobrada e a hora. O cliente leva esta e entrega a do totem ao atendimento. Sai na impressora do PDV que
+  // recebeu (ERR-2022); sem ela, pela regra de sempre da via do totem (a impressora de cupom da loja). Nunca rejeita (é chamada com
+  // `void`): sem impressora, fica o motivo no log.
+  private async imprimirViaPagaNoCaixa(tenantId: string, ped: any, forma: string, terminalId: string | null): Promise<void> {
     try {
       const res = await this.vendas.materializarCupomCaixa(tenantId, ped.comandaId, undefined, undefined, {
         cabecalho: linhasDaViaPagaNoCaixa(forma, horaNoFuso(new Date())),
         forma: nomeDaForma(forma),
+        terminal: terminalId,
+        primeiroNoPdv: true,
       });
       if (!res?.enfileirados) this.logger.warn(`totem ${ped.id}: a via "PAGO NO CAIXA" não saiu (${res?.aviso ?? 'sem impressora de cupom'})`);
     } catch (e: any) {
@@ -2727,6 +2740,20 @@ export class DeliveryService {
   }
 
   /**
+   * O pedido SAIU sem passar pelo "Pronto" do KDS: a via de produção que esperava por ele sai agora (ERR-2021, pedido do dono,
+   * 26/12/2026). O serviço decide se havia via esperando; aqui, só a garantia de que ela nunca segura a entrega — com try/catch, não
+   * `.catch()` na chamada, pela razão do ERR-449.
+   */
+  private async viaQueEsperavaOKds(tenantId: string, ped: { id: string; comandaId: string | null }): Promise<void> {
+    if (!ped.comandaId) return;
+    try {
+      await this.producao.viaDoQueSaiuSemPronto(tenantId, ped.comandaId);
+    } catch (e: any) {
+      this.logger.warn(`a via de produção do pedido ${ped.id} que esperava o KDS não saiu: ${e?.message ?? e}`);
+    }
+  }
+
+  /**
    * O que sai DEPOIS de gravar a etapa nova do pedido (a cozinha acompanha, estoque e gaveta na conclusão, o envio à nuvem,
    * o webhook e o aviso a cada canal). Um lugar só: o `avancar` e o reflexo do "pronto" da cozinha (`refletirProntoDaCozinha`,
    * que grava dentro da trava do pedido — KDS-R2-05) mandam os mesmos avisos.
@@ -2750,6 +2777,7 @@ export class DeliveryService {
         this.logger.warn(`cozinha não acompanhou o pronto do pedido ${row.id}: ${e?.message ?? e}`);
       }
     }
+    if (novo === 'despachado' || novo === 'concluido') await this.viaQueEsperavaOKds(tenantId, row);
     // Ao concluir (entrega): baixa o estoque e concilia o dinheiro na gaveta.
     if (novo === 'concluido' && row.comandaId) {
       await this.vendas
@@ -3264,12 +3292,20 @@ export class DeliveryService {
     // A SENHA de cada pedido (pedido do dono, 24/12/2026: "cliente chega com a numeração do pedido e está difícil encontrar"): o
     // cliente traz o nº do app, e o papel no saco e o KDS mostram a senha — o cartão mostra os dois e a busca acha por qualquer um.
     const senhas = await this.senhasDasVendas(tenantId, daRetirada.map((r) => r.comandaId));
+    // A RETIRADA QUE NINGUÉM BUSCA (mig 629): há quanto tempo o pronto espera, e se este cliente já deixou pedido sem buscar.
+    const abertos = daRetirada.filter((r) => r.tipo === 'retirada' && !['concluido', 'entregue', 'cancelado'].includes(String(r.status)));
+    const [esperas, clientes] = await Promise.all([
+      this.retiradaNaoBuscada.esperas(tenantId, abertos.filter((r) => r.status === 'pronto').map((r) => String(r.id))),
+      this.retiradaNaoBuscada.clientesDosPedidos(tenantId, abertos as any[]),
+    ]);
     const pedidos = daRetirada
       .map((r) => ({
         ...r,
         // O totem em dinheiro ainda não é venda, mas o cliente já está com a senha no papel: é por ela que o caixa o acha.
         ...(senhas.get(String(r.comandaId)) ?? senhaImpressaNoTotem(r) ?? { senha: null, senhaPrefixo: null }),
         chegada: chegadas.get(String(r.id)) ?? null,
+        espera: esperas.get(String(r.id)) ?? null,
+        naoBusca: clientes.get(String(r.id)) ?? null,
         grupoCanal: DeliveryService.grupoCanal(r.canal),
         // O pedido AGENDADO (mig 455) continua "agendado": a tela mostra "Agendado · começa HH:MM" (o `agendadoComeca` do
         // `listar`) e o detalhe oferece "Mudar o horário" — virando "encomenda" aqui, o cartão dizia "Em preparo" desde o
@@ -3509,7 +3545,7 @@ export class DeliveryService {
     if (!row) throw new ConflictException('O pedido já foi pago ou mudou agora. A tela vai atualizar.');
     // A via do caixa SÓ AGORA, depois do pagamento (pedido do dono, 16/11/2026): a mesma senha, com "PAGO NO CAIXA" e a
     // forma cobrada no alto. Só no servidor da loja (a nuvem não alcança a térmica). Nunca derruba o pagamento.
-    if (ehServidorLocal() && row.comandaId) void this.imprimirViaPagaNoCaixa(tenantId, row, f);
+    if (ehServidorLocal() && row.comandaId) void this.imprimirViaPagaNoCaixa(tenantId, row, f, terminalId);
     return row;
   }
 
@@ -3679,10 +3715,12 @@ export class DeliveryService {
         // por que o insumo não saiu — o saldo simplesmente para de bater.
         // E a falha guarda a PENDÊNCIA durável (EST-R2-06, rodada 4): a rotina refaz até o desfecho, passando das 48 h.
         .catch((e) => this.baixaDaConclusaoFalhou(tenantId, row, e));
+    // O balcão entregou sem a cozinha dar o "Pronto": a via de produção que esperava o KDS sai agora (ERR-2021).
+    await this.viaQueEsperavaOKds(tenantId, row);
     // Totem em DINHEIRO cobrado aqui ("Cobrar e entregar"): a via do caixa sai agora, com "PAGO NO CAIXA" (pedido do dono,
     // 16/11/2026). O pago antes (no totem ou no "Receber pagamento") não imprime de novo.
     if (sessaoId && row.comandaId && ehServidorLocal() && DeliveryService.grupoCanal(row.canal ?? '') === 'totem')
-      void this.imprimirViaPagaNoCaixa(tenantId, row, formaCobrada || 'dinheiro');
+      void this.imprimirViaPagaNoCaixa(tenantId, row, formaCobrada || 'dinheiro', terminalId);
     // Status-back de conclusão aos canais.
     void this.dispararWebhook(tenantId, row);
     // CW: retirada → finalize; entrega → delivered, com o dispatch antes se o pedido não tinha saído (INT-R1-13).
@@ -3906,12 +3944,16 @@ export class DeliveryService {
     // Gerente no WhatsApp (parte 5b): o gestor já conferido pela rotina do WhatsApp (número ligado, nível e acesso na
     // hora) vai no lugar da senha. Só o caminho do WhatsApp passa isto; a tela e as rotas, nunca.
     autorizadoPor: { id: string; nome: string } | null = null,
+    // "O cliente não veio buscar" (mig 629, RS-7): conta na ficha deste telefone. Só a retirada que ficou pronta, fora do totem.
+    naoRetirou = false,
   ) {
     const ped = await this.carregar(tenantId, id);
     if (ped.status === 'cancelado')
       throw new BadRequestException('Pedido já cancelado.');
     if (ped.status === 'concluido')
       throw new BadRequestException('Pedido concluído não pode ser cancelado.');
+    if (naoRetirou && !(ped.tipo === 'retirada' && ped.status === 'pronto' && !['totem', 'gogem'].includes(String(ped.canal).toLowerCase())))
+      throw new BadRequestException('"O cliente não veio buscar" vale só para o pedido de retirada que já está pronto.');
     // Pago no Pix: o cancelamento estorna o valor (a rotina da nuvem, mig 372) — e o Pix só devolve até 90 dias depois do
     // pagamento. Passou do prazo (89 dias, 1 de folga): a loja é avisada e o pedido não é cancelado (o dinheiro não voltaria).
     if (pagoNoPixOnline(ped) && !podeCancelarPagoNoPix(ped.criadoEm)) throw new BadRequestException(MENSAGEM_PRAZO_DO_PIX);
@@ -3976,6 +4018,7 @@ export class DeliveryService {
         .returning();
       // Encomenda com o sinal pago: a devolução entra na fila do estorno NESTA transação (só nuvem; família do FIN-R3-03).
       if (temSinalNaFila(linhas[0])) await sinalParaAFilaDoEstorno(tx, id);
+      if (naoRetirou) await this.retiradaNaoBuscada.marcar(tx, { tenantId, pedido: ped as any, por: { id: autorizou.id ?? null, nome: autorizou.nome } });
       if (ped.canal === 'totem' && ped.externalId)
         aviso = await gravarAvisoCancelamentoTotem(tx, {
           tenantId,
@@ -6343,6 +6386,7 @@ export class DeliveryService {
         // a resposta e vai ao app do entregador.
         else if (evento === 'chegando_portaria')
           await this.whatsappOficial.enviarOpcoes(tenantId, para, texto, botoesDaPortaria(pedidoJaPago(ped)));
+        else if (evento === 'retirada_esperando') await this.whatsappOficial.enviarOpcoes(tenantId, para, texto, BOTOES_DO_AVISO);
         // "Cheguei" (mig 354): o aviso de pronto da retirada vai com o botão — o toque volta como "Cheguei".
         else if (evento === 'pronto_retirada' && opcoes.cheguei)
           await this.whatsappOficial.enviarOpcoes(tenantId, para, `${texto}\nQuando chegar, toque em Cheguei.`, [
@@ -6470,6 +6514,40 @@ export class DeliveryService {
       this.logger.warn(`[aviso-atraso] pedido ${pedidoId}: não avisado — ${e?.message ?? e}`);
       return { saiu: false, motivo: 'não deu para avisar pelo WhatsApp oficial agora' };
     }
+  }
+
+  /**
+   * A RETIRADA QUE NINGUÉM BUSCA (mig 629 — quem chama é o `RetiradaEsperandoProcessor`, que já pegou a vez): o pedido está pronto
+   * e esperando, guardado até `ate`. Pela via da loja (oficial ou QR) e no cardápio online. Fora da janela de 24 h: o modelo
+   * `pedido_esperando_retirada` no pedido a pagar; no já pago, ou enquanto a Meta não aprovou, o do "pronto" outra vez — que não
+   * fala em cancelamento (RS-4). Nunca rejeita.
+   */
+  async avisarRetiradaEsperando(tenantId: string, pedidoId: string, ate: Date): Promise<{ saiu: boolean; motivo?: string }> {
+    try {
+      if (ehServidorLocal()) return { saiu: false, motivo: 'o aviso ao cliente só sai pela nuvem' };
+      const [ped] = await this.db
+        .select()
+        .from(pedidoExterno)
+        .where(and(eq(pedidoExterno.tenantId, tenantId), eq(pedidoExterno.id, pedidoId)));
+      if (!ped) return { saiu: false, motivo: 'pedido não encontrado' };
+      const aprovado = await this.templateDoEvento(tenantId, 'retirada_esperando');
+      // A loja que ligou o aviso depois de semear os modelos: o pedido à Meta sai daqui, uma vez (o já pedido não é reenviado).
+      if (!aprovado && this.whatsappOficial && (await this.lojaNaOficial(tenantId)))
+        void this.whatsappOficial
+          .garantirModeloUtilidade(tenantId, 'pedido_esperando_retirada')
+          .catch((e: any) => this.logger.warn(`[retirada-esperando] o modelo não foi pedido à Meta: ${e?.message ?? e}`));
+      const modelo = aprovado && !pedidoJaPago(ped as any) ? undefined : 'pronto_retirada';
+      return await this.enviarPeloWhatsappDaLoja(tenantId, { ...ped, guardadoAte: ate }, 'retirada_esperando', null, modelo);
+    } catch (e: any) {
+      this.logger.warn(`[retirada-esperando] pedido ${pedidoId}: não avisado — ${e?.message ?? e}`);
+      return { saiu: false, motivo: 'não deu para avisar pelo WhatsApp da loja agora' };
+    }
+  }
+
+  /** A empresa usa a API oficial do WhatsApp? */
+  private async lojaNaOficial(tenantId: string): Promise<boolean> {
+    const [cfg] = await this.db.select({ provedor: cardapioConfig.provedor }).from(cardapioConfig).where(eq(cardapioConfig.tenantId, tenantId));
+    return cfg?.provedor === 'cloud';
   }
 
   /**
@@ -6677,7 +6755,7 @@ export class DeliveryService {
     const rotulo = evento === 'saiu_entrega' ? 'Acompanhe aqui' : 'Veja onde ele está';
     // A resposta do entregador a um aviso (mig 391) vai sem link: o "cheguei" e o "voltando com o que faltou" não pedem
     // o rastreio (depois da entrega ele já mostra "entregue").
-    const fim = url && evento !== 'chegando' && !evento.startsWith('entregador_') ? `\n\n${rotulo}: ${url}` : '';
+    const fim = url && !['chegando', 'retirada_esperando'].includes(evento) && !evento.startsWith('entregador_') ? `\n\n${rotulo}: ${url}` : '';
     await this.whatsappQr.enviar(tenantId, para.slice(1), `*${t.titulo}*\n${t.texto}${fim}`);
     if (!da99) await this.gravarNotificacaoPedido(tenantId, p, evento);
     this.registrarAviso(tenantId, p.id, 'cliente_whatsapp', evento, 'enviado');
@@ -6830,6 +6908,18 @@ export class DeliveryService {
         };
       }
       case 'pronto_retirada': return { titulo: 'Pedido pronto', texto: `Seu pedido${ref} está pronto para retirada! 🎉` };
+      // Pronto e ninguém buscou (mig 629): até quando fica guardado; quem já pagou não ouve que vai ser cancelado.
+      case 'retirada_esperando':
+        return {
+          titulo: 'Seu pedido está esperando',
+          texto: textoDoAviso({
+            nome: ped.clienteNome,
+            numero: ped.displayId,
+            ate: horaNoFuso(new Date(ped.guardadoAte ?? Date.now())),
+            pago: pedidoJaPago(ped),
+            semBotao: ped.semBotao === true,
+          }),
+        };
       case 'saiu_entrega': {
         const lembrete = codigo ? `\n🔑 Código de entrega: ${codigo}. Informe ao entregador para liberar o pedido.` : lembrete99;
         // A VEZ DO CLIENTE (07/12/2026): o entregador tem outra entrega antes desta — sem previsão e sem prometer o mapa agora;

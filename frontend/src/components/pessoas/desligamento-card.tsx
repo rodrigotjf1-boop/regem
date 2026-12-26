@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
+import { ContatoPedePin, contatoPedeOPin } from '@/components/financeiro/agenda/contato-pede-pin';
 import { UserMinus } from 'lucide-react';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -225,17 +226,22 @@ function useComEmail(): boolean {
 function EmailDoContador({ contador, onChange }: { contador: any; onChange: () => void }) {
   const [email, setEmail] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pedePin, setPedePin] = useState('');
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
     const novo = (email ?? '').trim();
     if (novo && !EH_EMAIL.test(novo)) return toast.error('Confira o e-mail: ele é como nome@escritorio.com.br.');
     setBusy(true);
+    setPedePin('');
     try {
       await api.salvarContador({ id: contador.id, nome: contador.nome, whatsapp: contador.whatsapp, email: novo || null });
       toast.success(novo ? 'E-mail salvo.' : 'E-mail tirado.');
       setEmail(null);
       onChange();
     } catch (err: any) {
+      // Com a agenda de impostos ligada, o endereço novo pede o PIN, como o telefone.
+      const frase = contatoPedeOPin(err);
+      if (frase) return setPedePin(frase);
       toast.error(err?.message || 'Falha ao salvar.');
     } finally {
       setBusy(false);
@@ -254,7 +260,8 @@ function EmailDoContador({ contador, onChange }: { contador: any; onChange: () =
     <form onSubmit={salvar} className="flex flex-wrap items-center gap-2">
       <Input className="min-w-0 flex-1 basis-40" inputMode="email" autoComplete="off" autoFocus maxLength={160} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="nome@escritorio.com.br" aria-label={`E-mail de ${contador.nome}`} />
       <Button type="submit" size="sm" variant="outline" disabled={busy}>{busy ? 'Salvando…' : 'Salvar'}</Button>
-      <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setEmail(null)}>Cancelar</Button>
+      <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => { setPedePin(''); setEmail(null); }}>Cancelar</Button>
+      {pedePin && <div className="basis-full"><ContatoPedePin frase={pedePin} /></div>}
     </form>
   );
 }
@@ -265,6 +272,7 @@ function ContadoresManager({ contadores, onChange }: { contadores: any[]; onChan
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const comEmail = useComEmail();
+  const [pedePin, setPedePin] = useState('');
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
@@ -272,6 +280,7 @@ function ContadoresManager({ contadores, onChange }: { contadores: any[]; onChan
     const doContador = comEmail ? email.trim() : '';
     if (doContador && !EH_EMAIL.test(doContador)) return toast.error('Confira o e-mail: ele é como nome@escritorio.com.br.');
     setBusy(true);
+    setPedePin('');
     try {
       await api.salvarContador({ nome, whatsapp, ...(doContador ? { email: doContador } : {}) });
       toast.success('Contador cadastrado.');
@@ -280,6 +289,8 @@ function ContadoresManager({ contadores, onChange }: { contadores: any[]; onChan
       setEmail('');
       onChange();
     } catch (err: any) {
+      const frase = contatoPedeOPin(err);
+      if (frase) return setPedePin(frase);
       toast.error(err?.message || 'Falha ao salvar.');
     } finally {
       setBusy(false);
@@ -322,6 +333,7 @@ function ContadoresManager({ contadores, onChange }: { contadores: any[]; onChan
         <Input value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} placeholder="WhatsApp (com DDD)" />
         {comEmail && <Input inputMode="email" autoComplete="off" maxLength={160} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="E-mail (opcional)" />}
         <Button type="submit" variant="outline" size="sm" disabled={busy}>Adicionar contador</Button>
+        {pedePin && <ContatoPedePin frase={pedePin} />}
       </form>
       {comEmail && (
         <p className="mt-2 text-xs text-muted-foreground">
