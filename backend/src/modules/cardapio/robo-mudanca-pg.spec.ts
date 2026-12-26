@@ -1810,6 +1810,79 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       expect(r).toMatchObject({ ok: false, motivo: 'igual' });
     });
 
+    // O PEDIDO SEM CUSTO (o dono, 25/12/2026: "se escolher retirada é só selecionar o resgate, a nota sai zerada… como não tem custo, não
+    // tem forma de pagamento nesses casos, só se ele adicionar algo à parte"): o prêmio do plano cobriu o X-Bacon da retirada.
+    const retiradaDeGraca = async (l: Loja) => {
+      const p = await pedidoAceito(l, { tipo: 'retirada', troco: null, forma: 'a_combinar', itens: [{ produtoId: l.xbacon, descricao: 'X-Bacon de teste', quantidade: 1, precoUnitario: 32, opcaoIds: [] }] });
+      await q(
+        `update pedido_externo set total = 0, valor_pago_cliente = 0, desconto = 32, forma_pagamento = 'a_combinar', troco_para = null,
+                pagamentos = '[{"rotulo":"a_combinar","valor":0,"prepago":false}]'::jsonb,
+                descontos = '[{"origem":"fidelidade","quemBanca":"loja","rotulo":"Desconto plano fidelidade","valor":32}]'::jsonb
+          where id = $1`,
+        [p.id],
+      );
+      return p;
+    };
+    const PERGUNTA = 'Agora tem um valor a pagar: como você quer pagar?';
+
+    it('sem custo: não há forma para mudar; o suco à parte entra com "como você quer pagar?", e a resposta grava a forma dele', async () => {
+      const l = await loja();
+      const p = await retiradaDeGraca(l);
+      const c = await l.ctx();
+      expect(((await roboComTrava.ver(c)) as any).pedidoFeito).toMatchObject({ total: 'R$ 0,00', podeMudar: true, podeMudarPagamento: false, motivoPagamento: 'sem_custo' });
+      let r: any = await roboComTrava.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' });
+      expect(r).toMatchObject({ ok: false, motivo: 'sem_custo' });
+      expect(r.chamaEquipe).toBeFalsy(); // antes: "já está pago", com a equipe para devolver o valor
+      expect(l.doCliente()).toEqual([]);
+
+      r = await roboComTrava.mexerNosItens(c, { acao: 'pedido_por', produto: 'suco' });
+      expect(r).toMatchObject({ ok: true, proximo: { campo: 'confirmar_mudanca' } });
+      expect(ultimo().texto).not.toContain(PERGUNTA); // a conferência ainda não mudou nada
+      r = await roboComTrava.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      expect(r.ok).toBe(true);
+      expect(ultimo().texto).toBe(`✅ Pronto! Pedido nº 57 alterado.\nTotal: R$ 7,00.\n\n${PERGUNTA}`);
+
+      r = await roboComTrava.mexerNosItens(c, { acao: 'pedido_pagamento', observacao: 'cartão' });
+      expect(ultimo().texto).toContain('💳 Pagamento: A combinar → Cartão (maquininha)');
+      await roboComTrava.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      expect(await daPorta(p.id)).toMatchObject({ total: 7, pagamentos: [{ meio: 'cartao', valor: 7, prepago: false }] });
+      // Agora com forma: outro item entra sem perguntar de novo.
+      await roboComTrava.mexerNosItens(c, { acao: 'pedido_por', produto: 'água' });
+      await roboComTrava.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+      expect(ultimo().texto).toContain('Total: R$ 10,00');
+      expect(ultimo().texto).not.toContain(PERGUNTA);
+    });
+
+    it('sem custo, na loja com servidor: a pergunta vai com a decisão da loja, uma vez; recusada, não se pergunta', async () => {
+      const pedirOSuco = async () => {
+        const l = await loja();
+        const p = await retiradaDeGraca(l);
+        await q(`insert into edge_heartbeat (tenant_id, unidade_id, versao) values ($1,$2,'1.30.17')`, [l.t, l.u]);
+        const c = await l.ctx();
+        await robo.mexerNosItens(c, { acao: 'pedido_por', produto: 'suco' });
+        await robo.mexerNosItens(c, { acao: 'confirmar_mudanca' });
+        expect(ultimo().texto).toBe('Pedi a mudança à loja ⏳ Te confirmo aqui em instantes.'); // nada decidido ainda
+        const [a] = await alteracoes(p.id);
+        enviados.length = 0;
+        return { l, p, a };
+      };
+      const um = await pedirOSuco();
+      expect(
+        await delivery.aplicarAlteracaoPedida({
+          id: um.a.id, tenantId: um.l.t, pedidoId: um.p.id, porId: null, porNome: um.a.por_nome, origem: 'robo', pedido: um.a.pedido, pedidoDoCliente: um.a.pedido_do_cliente, createdAt: new Date(),
+        }),
+      ).toEqual({ aplicada: true, motivo: null });
+      await robo.avisarDecisoesDasMudancas();
+      await robo.avisarDecisoesDasMudancas();
+      expect(um.l.doCliente().map((m) => m.texto)).toEqual([`✅ A loja confirmou: pedido nº 57 alterado.\nTotal: R$ 7,00.\n\n${PERGUNTA}`]);
+
+      const dois = await pedirOSuco();
+      await q(`update pedido_alteracao set situacao = 'recusada' where id = $1`, [dois.a.id]);
+      await robo.avisarDecisoesDasMudancas();
+      expect(dois.l.doCliente()).toHaveLength(1);
+      expect(dois.l.doCliente()[0].texto).not.toContain(PERGUNTA);
+    });
+
     // ERR-1460 (a B15 da 27ª rodada da avaliação): "Cartão → Cartão (maquininha) / O entregador leva a maquininha." num pedido de
     // retirada e, depois do "Pode alterar", o "Pedido em produção / Recebemos seu pedido" de novo.
     it('ERR-1460: a retirada gravada "Cartão" e "cartão" de novo = já está assim; dinheiro → cartão na retirada sem entregador e sem o aviso de status repetido', async () => {

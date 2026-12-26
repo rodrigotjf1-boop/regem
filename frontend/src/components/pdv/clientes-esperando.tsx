@@ -2,6 +2,7 @@
 
 import { Button } from '@/components/ui/button';
 import { numeroDoCliente } from '@/lib/numero-do-pedido';
+import { nadaAReceberNaPorta } from '@/lib/valor-na-porta';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -85,7 +86,7 @@ export function ClientesEsperando({
                 </Button>
               ) : pronto ? (
                 <Button size="sm" onClick={() => onEntregar(p)} disabled={busy === p.id}>
-                  {p.pago ? 'Entregar ao cliente' : 'Cobrar e entregar'}
+                  {nadaAReceberNaPorta(p) ? 'Entregar ao cliente' : 'Cobrar e entregar'}
                 </Button>
               ) : (
                 <Button size="sm" variant="outline" onClick={() => onAvisar(p)} disabled={busy === p.id}>

@@ -185,6 +185,9 @@ saldo_projetado(dia D) = saldo_atual
   pelo título anterior, nunca pela data). Mensal cai no **dia original da série** (31/01 → 28/02 → 31/03); a data posta por
   uma pessoa vira o dia novo. Reagendar a conta que já tem a próxima em aberto (sem baixa, na data da série) leva a próxima junto.
 - `saldo_atual` = Σ `lancamento_caixa` (ledger, nunca campo).
+- **A venda do delivery vale o que o cliente paga** (25/12/2026): ela nasce no caixa com a soma dos itens, "a receber", e na conclusão
+  passa ao valor recebido, na forma e no turno de quem recebeu. No pedido **sem custo** (total R$ 0,00 com um desconto que explique o
+  zero — `delivery/valor-na-porta.ts`) ninguém recebeu nada: ela fica com R$ 0,00, fora de qualquer turno.
 - Destacar o **primeiro dia negativo** ("caixa fura em 14/08") — é o alerta de ouro.
 
 ### 2.3 Margem, markup e preço sugerido (evitar a confusão clássica)
@@ -468,4 +471,5 @@ Regras transversais de integração:
 | 2026-12-04 | **Correção e desfazer de lançamentos** (§1.7, migration 554; frente "Movimentações do estoque", M1): estorno + lançamento novo ligados à raiz (`corrige_id`), custo médio refeito pela volta exata do §1.1, lote, trava da contagem posterior, senha de quem libera com teto de tentativas, chave de intenção; lista `GET /estoque/movimentacoes` com o saldo e o custo depois de cada linha. | Pedido do dono de 03/12 (a nota do Mister com a embalagem errada) — protótipo aprovado 04/12 |
 | 2026-12-05 | **O recebimento inteiro, o contado por item e o selo "Entrada fora do custo"** (§1.7; frente "Movimentações do estoque", M1b e M2, sem migration nova): desfazer o pedido recebido ou a nota conferida (cada entrada viva estornada, o documento volta a receber na mesma cadeia, a contagem posterior recusa o documento inteiro); corrigir o contado de um item da contagem (o que bateu ganha o ajuste agora); MV-12 contra a entrada anterior com custo, na gaveta e na lista de produtos. | Protótipo aprovado 04/12 |
 | 2026-12-05 | **O documento item a item** (§1.7; frente "Movimentações do estoque", M3, sem migration nova): `GET /estoque/movimentacoes/documento` (pedido, nota ou contagem, cada item com a linha da raiz, a correção, as ações pela régua da gaveta e o "desfazer tudo"); "Corrigir" no recebimento conferido e "Abrir" no histórico da contagem abrem a gaveta do documento com os diálogos de corrigir, corrigir o contado, desfazer e desfazer o recebimento inteiro. | Protótipo aprovado 04/12 ("Pela nota e pela contagem") |
+| 2026-12-25 | **A venda do pedido sem custo vale R$ 0,00** (§2.2, sem migration): o prêmio da fidelidade, o cupom ou o cashback cobriu o pedido inteiro. Antes, a soma dos itens seguia no saldo do caixa como dinheiro a receber (ERR-1998). | Pedido do dono, 25/12/2026 |
 | _adicionar aqui_ | | |

@@ -82,6 +82,7 @@ import {
 } from '../../common/preco-do-canal';
 import { conferirCupomDoGestor, cupomDeFreteSemEfeito, cupomForaDeVigor, descontoDoCupomCent, usoDoCupomNaoCabe } from './regras-do-cupom';
 import { lerPagamentoDaAlteracao, pagamentoNaPorta } from '../pedido-alterado/pedido-alterado';
+import { DESCONTO_DA_FIDELIDADE } from '../../common/desconto-da-fidelidade';
 import { ratearCentavos } from '../../common/rateio';
 import { conferirEtapasDaLinha, regraDaEtapa, rotuloDaEscolha } from '../../common/adicionais';
 import { geocode, montarEndereco, pontoDoBairro, pontoDoEndereco } from '../../common/geocode';
@@ -6562,7 +6563,7 @@ export class CardapioService {
       },
       {
         origem: 'fidelidade',
-        rotulo: premio.plano ? `Resgate · ${premio.plano}` : 'Resgate de fidelidade',
+        rotulo: DESCONTO_DA_FIDELIDADE,
         campanha: premio.plano as string | undefined,
         cent: paraCentavos(premio.desconto || 0),
       },

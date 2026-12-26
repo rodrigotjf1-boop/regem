@@ -8,6 +8,7 @@
 //    e sem texto vazando da própria caixa;
 //  • o prêmio ganho e ainda não usado: "Usar agora" (dois toques, um pedido só ao servidor) e o "Usar" de Sua conta › Benefícios;
 //  • o trio que pede escolha e tem adicional pago, dois trios (só um sai), dois prêmios, nenhum trio à venda;
+//  • o desconto com o nome que o dono deu, "Desconto plano fidelidade", e o trio que saiu;
 //  • a entrega abaixo do pedido mínimo, o cupom que não soma com o prêmio, o pedido sem nada a pagar e o total que mudou (409);
 //  • a linha do ponto: soma, completa o plano, falta o item, pontuou há pouco, sem o cliente; e a confirmação com o plano completo, com o
 //    pedido que não somou e com o Pix a pagar;
@@ -331,7 +332,7 @@ export default async function roteiroPremioFidelidade({ nav, base, ok, foto, lar
       const itens = await itensDa(sacola);
       ok(itens.length === 2 && itens[1].startsWith(`TRIO X-Tudo ${reais(42.9)}`), `${onde} · um toque põe o trio na sacola (${itens.join(' | ')})`);
       const naSacola = await resumoDa(sacola);
-      ok(naSacola === `Subtotal ${reais(67.8)} Prêmio · TRIO X-Tudo − ${reais(42.9)} Total ${reais(24.9)}`, `${onde} · o trio sai por conta da loja (${naSacola})`);
+      ok(naSacola === `Subtotal ${reais(67.8)} Desconto plano fidelidade · TRIO X-Tudo − ${reais(42.9)} Total ${reais(24.9)}`, `${onde} · o trio sai por conta da loja (${naSacola})`);
       await semBarra('sacola com o prêmio usado');
 
       const fim = await irAte(page, fimDo(tema));
@@ -373,8 +374,9 @@ export default async function roteiroPremioFidelidade({ nav, base, ok, foto, lar
       await sacola.getByText('Toque para pôr o seu no pedido:').waitFor();
       ok(resgatados.length === 1 && resgatados[0] === RESGATE, `${onde} · dois toques, um pedido só ao servidor (${resgatados.length})`);
       await sacola.getByRole('button', { name: /TRIO X-Salada/ }).click();
-      const resumo = await dizem(page, '.c-sum', `Subtotal ${reais(64.8)} Prêmio · TRIO X-Salada − ${reais(39.9)} Total ${reais(24.9)}`);
-      ok(ha(resumo, `Subtotal ${reais(64.8)} Prêmio · TRIO X-Salada − ${reais(39.9)} Total ${reais(24.9)}`), `${onde} · e o trio escolhido sai por conta da loja (${resumo.join(' | ')})`);
+      const esperado = `Subtotal ${reais(64.8)} Desconto plano fidelidade · TRIO X-Salada − ${reais(39.9)} Total ${reais(24.9)}`;
+      const resumo = await dizem(page, '.c-sum', esperado);
+      ok(ha(resumo, esperado), `${onde} · e o trio escolhido sai por conta da loja (${resumo.join(' | ')})`);
     });
   }
 
@@ -393,7 +395,7 @@ export default async function roteiroPremioFidelidade({ nav, base, ok, foto, lar
       await molhos.getByRole('button', { name: 'Pôr Molho verde' }).click();
       await trio.locator('.p-foot .p-btn').click();
       await trio.waitFor({ state: 'detached' });
-      const resumo = `Subtotal ${reais(72.8)} Prêmio · TRIO X-Bacon − ${reais(44.9)} Total ${reais(27.9)}`;
+      const resumo = `Subtotal ${reais(72.8)} Desconto plano fidelidade · TRIO X-Bacon − ${reais(44.9)} Total ${reais(27.9)}`;
       const lidos = await dizem(page, '.c-sum', resumo);
       ok(ha(lidos, resumo), `${onde} · sai o trio, e os dois molhos continuam no total (${lidos.join(' | ')})`);
       const fim = await irAte(page, fimDo(tema));
@@ -419,7 +421,7 @@ export default async function roteiroPremioFidelidade({ nav, base, ok, foto, lar
       await retrato('minimo');
 
       await sacola.locator('.c-item').getByRole('button', { name: 'Aumentar' }).click();
-      const doisTrios = `Subtotal ${reais(85.8)} Prêmio · TRIO X-Tudo − ${reais(42.9)} Total ${reais(42.9)}`;
+      const doisTrios = `Subtotal ${reais(85.8)} Desconto plano fidelidade · TRIO X-Tudo − ${reais(42.9)} Total ${reais(42.9)}`;
       const comDois = await dizem(page, '.c-sum', doisTrios);
       ok(ha(comDois, doisTrios), `${onde} · com dois trios o mínimo fecha, e só um sai por conta da loja (${comDois.join(' | ')})`);
       await sacola.locator('.c-item').getByRole('button', { name: 'Diminuir' }).click();
@@ -628,7 +630,7 @@ export default async function roteiroPremioFidelidade({ nav, base, ok, foto, lar
       ok(ha(posto, 'TRIO X-Salada está na sacola'), `${onde} · o toque diz que o trio foi para a sacola (${posto.join(' | ')})`);
       await conta.getByRole('button', { name: 'Voltar ao cardápio' }).click();
       const sacola = await abrirSacola(page);
-      const resumo = `Subtotal ${reais(39.9)} Prêmio · TRIO X-Salada − ${reais(39.9)} Total ${reais(0)}`;
+      const resumo = `Subtotal ${reais(39.9)} Desconto plano fidelidade · TRIO X-Salada − ${reais(39.9)} Total ${reais(0)}`;
       const lidos = await dizem(page, '.c-sum', resumo);
       ok(ha(lidos, resumo) && (await itensDa(sacola)).length === 1, `${onde} · e ele já sai por conta da loja (${lidos.join(' | ')})`);
     });
@@ -646,7 +648,7 @@ export default async function roteiroPremioFidelidade({ nav, base, ok, foto, lar
     await escolha.selectOption(OUTRO_RESGATE);
     const frase = `Desconto de ${reais(5)} neste pedido.`;
     const ditos = await dizem(page, '.c-msg.ok', frase);
-    ok(ha(ditos, frase) && (await resumoDa(fim)).includes(`Prêmio · R$ 5,00 de desconto − ${reais(5)}`), `${onde} · o de valor fixo entra na hora (${ditos.join(' | ')} · ${await resumoDa(fim)})`);
+    ok(ha(ditos, frase) && (await resumoDa(fim)).includes(`Desconto plano fidelidade − ${reais(5)}`), `${onde} · o de valor fixo entra na hora (${ditos.join(' | ')} · ${await resumoDa(fim)})`);
     await semBarra('fechamento com dois prêmios');
     await retrato('dois-premios');
     await enviar(page, fim);

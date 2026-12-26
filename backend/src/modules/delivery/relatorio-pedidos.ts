@@ -6,7 +6,7 @@ import { grupoDoCanal } from '../../common/grupo-do-canal';
 import { rotuloDoCanal } from '../../common/via-do-pedido';
 import { textoNaVia } from '../../common/texto-na-via';
 import { dataNoFuso, horaNoFuso } from '../../common/data';
-import { centavosPrePagos } from './valor-na-porta';
+import { centavosPrePagos, pagoOuSemCusto, pedidoSemCusto } from './valor-na-porta';
 import {
   comandaDoAcerto,
   finalizaSozinhoEm,
@@ -172,6 +172,8 @@ export interface PedidoDoRelatorio {
   status: string;
   situacao: SituacaoDoRelatorio;
   pago: boolean;
+  /** Saiu de graça (o prêmio do plano, o cupom ou o cashback cobriu tudo): não tem forma de pagamento — a tela diz "Sem custo". */
+  semCusto: boolean;
   entregadorId: string | null;
   entregadorNome: string | null;
   /** A entrega é do entregador do canal ("iFood", "99"): não é de ninguém da loja. */
@@ -183,7 +185,7 @@ export interface PedidoDoRelatorio {
   detalheOnline: string | null;
   /** Finalizado com o recebimento na porta: a hora. */
   recebidoEm: string | null;
-  /** Entregue e pago: quando finaliza sozinho (30 minutos depois de entregue — AE-14). */
+  /** Entregue, pago ou sem custo: quando finaliza sozinho (30 minutos depois de entregue — AE-14). */
   finalizaSozinhoEm: string | null;
   /** Finalizado pela rotina do pago entregue (a auditoria `finalizou_sozinho`). */
   finalizouSozinho: boolean;
@@ -211,6 +213,7 @@ export function linhaDoRelatorio(p: any, divisao: { forma: unknown; valor: unkno
     status,
     situacao,
     pago: p?.pago === true,
+    semCusto: pedidoSemCusto(p),
     entregadorId,
     entregadorNome: entregadorId ? p?.entregadorNome ?? null : null,
     entregaDoCanal,
@@ -219,7 +222,7 @@ export function linhaDoRelatorio(p: any, divisao: { forma: unknown; valor: unkno
     total: reais(Math.max(0, cent(p?.total))),
     detalheOnline: partes.some((x) => x.grupo === 'online') ? detalheDoPagoOnline(p) : null,
     recebidoEm: status === 'concluido' && p?.caixaSessaoId ? iso(p?.concluidoEm) : null,
-    finalizaSozinhoEm: status === 'entregue' && p?.pago === true ? finalizaSozinhoEm(p?.entregueEm) : null,
+    finalizaSozinhoEm: status === 'entregue' && pagoOuSemCusto(p) ? finalizaSozinhoEm(p?.entregueEm) : null,
     finalizouSozinho: status === 'concluido' && finalizouSozinho,
   };
 }
@@ -413,7 +416,7 @@ export function linhasDaLista(o: {
     const hora = p.criadoEm ? horaNoFuso(new Date(p.criadoEm)) : '--:--';
     const partes = o.filtros.forma ? p.partes.filter((x) => x.grupo === o.filtros.forma) : p.partes;
     const valor = o.filtros.forma ? reais(partes.reduce((s, x) => s + cent(x.valor), 0)) : p.total;
-    const forma = partes.length === 1 ? NA_LINHA[partes[0].grupo] : partes.length ? 'Dividido' : '—';
+    const forma = partes.length === 1 ? NA_LINHA[partes[0].grupo] : partes.length ? 'Dividido' : p.semCusto ? 'Sem custo' : '—';
     const situacao = SITUACAO_NA_LINHA[p.situacao].padEnd(4);
     l.push(linhaComValor(`#${p.numero ?? '—'} ${hora} ${forma}`, comValores ? `${valorNaVia(valor)} ${situacao}` : situacao));
     if (partes.length > 1)

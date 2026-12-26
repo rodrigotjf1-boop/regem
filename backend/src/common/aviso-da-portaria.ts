@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import { ehServidorLocal } from './modo';
 import { chaveTelefone, sqlChaveTelefone } from './telefone-chave';
 import { SEM_LOGISTICA_DO_CANAL } from '../modules/entregador/modo-entrega';
-import { centavosDevidosNaPorta } from '../modules/delivery/valor-na-porta';
+import { centavosDevidosNaPorta, pedidoSemCusto, type PedidoNaPorta } from '../modules/delivery/valor-na-porta';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -55,10 +55,11 @@ export function botoesDaPortaria(pago: boolean): { id: string; titulo: string }[
 /**
  * O pedido já está PAGO (nada a receber na porta)? O Pix do cardápio confirmado marca `pago` (`cardapio.service`); a parte paga
  * antes no canal fica nas parcelas pré-pagas — o que sobra é o que o entregador recebe (`centavosDevidosNaPorta`, a mesma conta
- * do recebimento). Total zerado ou ilegível: não conta como pago (o lado seguro — o cliente desce).
+ * do recebimento). O pedido que saiu de graça (o prêmio do plano, o cupom ou o cashback cobriu tudo) também não tem nada a receber.
+ * Total zerado sem desconto que o explique, ou ilegível: não conta como pago (o lado seguro — o cliente desce).
  */
-export function pedidoJaPago(p: { pago?: unknown; total?: unknown; pagamentos?: unknown; sinalValor?: unknown; sinalStatus?: unknown; sinal_valor?: unknown; sinal_status?: unknown }): boolean {
-  if (p?.pago === true) return true;
+export function pedidoJaPago(p: NonNullable<PedidoNaPorta>): boolean {
+  if (p?.pago === true || pedidoSemCusto(p)) return true;
   const total = Number(p?.total);
   if (!Number.isFinite(total) || total <= 0) return false;
   return centavosDevidosNaPorta(p.total, p.pagamentos, p as any) === 0;
@@ -155,7 +156,7 @@ export async function portaoDaPortaria(
     const k = chaveTelefone(d.telefone);
     if (!k) return nada;
     const r: any = await db.execute(sql`
-      select pe.id, pe.pago, pe.total, pe.pagamentos, pe.sinal_valor, pe.sinal_status, pe.codigo_entrega from pedido_externo pe
+      select pe.id, pe.pago, pe.total, pe.desconto, pe.descontos, pe.pagamentos, pe.sinal_valor, pe.sinal_status, pe.codigo_entrega from pedido_externo pe
         join entregador_chegada ec on ec.pedido_id = pe.id and ec.tenant_id = pe.tenant_id
        where pe.tenant_id = ${d.tenantId}::uuid and pe.status = 'despachado' and pe.tipo <> 'retirada'
          and pe.entregador_id is not null

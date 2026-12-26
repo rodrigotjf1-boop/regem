@@ -50,6 +50,8 @@ import { segredoDoRoboOk } from '../../common/segredo-robo';
 import { SegmentoImport, mapearTabela, nomeUtil, parseCsvClientes, segmentoPeloArquivo } from './importar-planilha';
 import { lerXlsx } from './ler-xlsx';
 import { escreverCsv, escreverXlsx } from '../../common/escrever-planilha';
+import { linhasDeDesconto } from '../../common/desconto-da-fidelidade';
+import { pedidoSemCusto } from '../delivery/valor-na-porta';
 import { JanelaPorChave } from '../../common/janela-por-chave';
 import { fetchNoIpConferido, urlPublicaSegura } from '../../common/ssrf-guard';
 import { AtendimentoService } from '../atendimento/atendimento.service';
@@ -1216,6 +1218,7 @@ export class ClienteService {
         numero: pedidoExterno.numero,
         total: pedidoExterno.total,
         desconto: pedidoExterno.desconto,
+        descontos: pedidoExterno.descontos,
         taxaEntrega: pedidoExterno.taxaEntrega,
         cupom: pedidoExterno.cupom,
         trocoPara: pedidoExterno.trocoPara,
@@ -1278,15 +1281,22 @@ export class ClienteService {
       // Nunca derruba o Perfil: sem a tabela do histórico, o motivo vai para o log.
       promocoes,
       historico: historico.map((p) => {
-        // Expõe o código só p/ entrega própria não-marketplace; não vaza o canal cru.
-        const { canal, codigoEntrega, ...rest } = p;
+        // Expõe o código só p/ entrega própria não-marketplace; não vaza o canal cru nem o detalhe interno do desconto (quem bancou).
+        const { canal, codigoEntrega, descontos, ...rest } = p;
         const codigo =
           p.tipo !== 'retirada' &&
           !['ifood', '99food'].includes(String(canal)) &&
           codigoEntrega
             ? String(codigoEntrega)
             : null;
-        return { ...rest, codigoEntrega: codigo, resgate: resgates.has(p.id) };
+        return {
+          ...rest,
+          codigoEntrega: codigo,
+          resgate: resgates.has(p.id),
+          // O desconto com o nome de cada parte, e o pedido que saiu de graça ("Nada a pagar" no lugar da forma).
+          descontoLinhas: linhasDeDesconto({ canal, desconto: p.desconto, descontos }),
+          semCusto: pedidoSemCusto(p),
+        };
       }),
     };
   }

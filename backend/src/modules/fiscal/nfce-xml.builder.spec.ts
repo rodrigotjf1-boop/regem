@@ -422,6 +422,30 @@ describe('NFC-e — pagamento em cartão e PIX (grupo card)', () => {
   it('integrado sem os dados da transação cai para "não integrado", em vez de virar rejeição', () => {
     expect(pagarCom('credito', { cartao: { tpIntegra: 1 } })).toContain('<card><tpIntegra>2</tpIntegra></card>');
   });
+
+  // 25/12/2026: a venda do delivery guarda a forma pelo NOME ("Pix", "Cartão de crédito", "Pago online"). O montador só conhecia o
+  // código curto do balcão: tudo ia como 99 (Outros) sem a descrição, e sem o grupo card do cartão e do Pix.
+  it('a forma gravada pelo nome vira o meio certo; o cartão e o Pix levam o grupo card', () => {
+    const card = '<card><tpIntegra>2</tpIntegra></card>';
+    expect(pagarCom('Dinheiro')).toContain('<tPag>01</tPag><vPag>10.00</vPag></detPag>');
+    expect(pagarCom('Cartão de crédito')).toContain(`<tPag>03</tPag><vPag>10.00</vPag>${card}</detPag>`);
+    expect(pagarCom('Cartão de débito')).toContain(`<tPag>04</tPag><vPag>10.00</vPag>${card}</detPag>`);
+    expect(pagarCom('Vale-refeição')).toContain('<tPag>11</tPag><vPag>10.00</vPag></detPag>');
+    expect(pagarCom('Pix')).toContain(`<tPag>17</tPag><vPag>10.00</vPag>${card}</detPag>`);
+  });
+
+  it('o 99 leva a descrição entre o meio e o valor (sem ela, 441); nos outros meios ela não sai (442)', () => {
+    expect(pagarCom('Pago online')).toContain('<tPag>99</tPag><xPag>Pago online</xPag><vPag>10.00</vPag></detPag>');
+    expect(pagarCom('Conta A&B <fiado>')).toContain('<tPag>99</tPag><xPag>Conta A&amp;B &lt;fiado&gt;</xPag><vPag>');
+    for (const forma of ['Dinheiro', 'Pix', 'credito', 'Vale-refeição']) expect(pagarCom(forma)).not.toContain('<xPag>');
+  });
+
+  it('a nota de R$ 0,00 (o prêmio da fidelidade cobriu tudo) sai como dinheiro, com o pagamento zerado', () => {
+    const xml = montar([item()], 10, 0, { forma: 'A combinar' });
+    expect(doTotal(xml, 'vNF')).toBe(0);
+    expect(xml).toContain('<tPag>01</tPag><vPag>0.00</vPag></detPag>');
+    expect(xml).not.toContain('<xPag>');
+  });
 });
 
 describe('NFC-e — ICMS do Simples por CSOSN', () => {

@@ -90,6 +90,11 @@ export type PedidoFeito = {
    */
   quitado: boolean;
   /**
+   * O pedido saiu de graça (o prêmio do plano, o cupom ou o cashback cobriu tudo — `pedidoSemCusto`): também não falta pagar nada,
+   * mas ninguém pagou. Não é "já está pago", nem caso de devolução com a equipe.
+   */
+  semCusto?: boolean;
+  /**
    * C14 P1b-2 (FP-3): o pedido do cardápio no Pix AINDA NÃO PAGO (situação "novo", pagamento "aguardando", sem sinal): ele espera
    * o Pix para ir à loja. `pixCancelavel`: o Pix pode ser cancelado no banco ANTES da troca (o Mercado Pago, ou nenhum Pix
    * gerado ainda) — o PagBank e a Rede não deixam, e o Pix antigo pago depois cobraria em dobro: a troca fica com a equipe.
@@ -206,6 +211,11 @@ export type MudancaDoRobo = {
    * em Atendimento (a equipe avisa o entregador e confere a distância). Sem a pergunta da referência.
    */
   depoisQueSaiu?: boolean;
+  /**
+   * O pedido tinha saído SEM CUSTO e esta mudança pode pôr um valor a pagar (`perguntaAFormaDepois`): a confirmação pergunta como o
+   * cliente quer pagar — também a que chega depois, com a decisão do servidor da loja.
+   */
+  perguntaAForma?: boolean;
   criadaEm: string;
 };
 
@@ -490,6 +500,9 @@ export function motivoParaNaoMudar(p: PedidoFeito, op?: OperacaoDoRobo | null, q
  * muda com o pagamento); o servidor da loja antes da 1.30.17 não aplica (FP-6); o ajuste `muda_forma` desligado: a equipe.
  */
 function motivoParaNaoMudarAForma(p: PedidoFeito, n: string, nao: (motivo: string, mensagem: string, chamaEquipe?: boolean) => MotivoParaNaoMudar): MotivoParaNaoMudar | null {
+  // O pedido que saiu de graça: não há o que pagar nem o que devolver — vale antes do ajuste da loja e da versão do servidor dela (não
+  // é caso para a equipe). Com dois pedidos do mesmo número, antes a equipe confere qual é.
+  if (p.semCusto && !p.outroEmAndamento) return nao('sem_custo', `O ${n} saiu sem custo: não há nada a pagar.`, false);
   if (!p.mudaForma) return nao('forma_desligado', `A forma de pagamento do ${n} é mudada pela equipe da loja.`);
   if (p.outroEmAndamento)
     return nao('dois_pedidos', 'Há mais de um pedido em andamento deste número: para não mudar o pedido errado, alguém da equipe confere com você.');
@@ -756,6 +769,24 @@ const fraseDoEndereco = (e: EnderecoDoPedido | null | undefined) => (e ? ` A ent
 /** Mudou na hora (loja sem servidor ligado: a nuvem aplica). Na mudança de endereço, para onde a entrega vai agora. */
 export function textoDoFeito(numero: string | null, total: number, troco: number | null, endereco?: EnderecoDoPedido | null): string {
   return [`✅ Pronto! ${noPedido(numero).replace(/^p/, 'P')} alterado.${fraseDoEndereco(endereco)}`, linhaDoValor(total, troco)].join('\n');
+}
+
+/**
+ * O PEDIDO SEM CUSTO QUE GANHOU ALGO À PARTE (o dono, 25/12/2026: "como não tem custo, não tem forma de pagamento nesses casos, só se
+ * ele adicionar algo à parte"): o prêmio cobriu tudo, então ninguém perguntou a forma. Agora tem o que pagar, e a pergunta vai junto
+ * da confirmação; a resposta entra pelo `pedido_pagamento` (C14). Com a forma mudada só pela equipe, o atendente não pergunta o que não
+ * pode gravar.
+ */
+export const PERGUNTA_DA_FORMA = 'Agora tem um valor a pagar: como você quer pagar?';
+
+export function perguntaAFormaDepois(p: PedidoFeito): boolean {
+  // O pedido de graça também vem `quitado` (não há nada a receber dele): com algo a pagar, deixa de ser.
+  return p.semCusto === true && !motivoParaNaoMudar({ ...p, semCusto: false, quitado: false }, null, 'forma');
+}
+
+/** A confirmação com a pergunta no fim — só quando o total novo passou de zero. */
+export function comAPerguntaDaForma(texto: string, perguntar: boolean | undefined, total: unknown): string {
+  return perguntar && Math.round((Number(total) || 0) * 100) > 0 ? `${texto}\n\n${PERGUNTA_DA_FORMA}` : texto;
 }
 
 /**

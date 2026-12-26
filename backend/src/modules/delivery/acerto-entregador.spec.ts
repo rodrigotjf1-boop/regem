@@ -257,6 +257,26 @@ describe('acerto do entregador — o cartão do KDS de despacho e o "Quem leva?"
     expect(aReceberNoDespacho(p)).toEqual({ pedeQuemLeva: false, aReceber: 0, troco: 0, formas: [] });
   });
 
+  // Pedido do dono (25/12/2026): o prêmio da fidelidade cobriu tudo. Não há o que receber e ninguém pagou nada: vai marcado, para o KDS
+  // e o "Quem leva?" dizerem "Sem custo", e não "Pago online".
+  it('sem custo: nada a receber, pode sair sem entregador e vai marcado; o total zero sem desconto que o explique, não', () => {
+    const deGraca = {
+      ...entrega,
+      total: '0.00',
+      desconto: '42.90',
+      descontos: [{ origem: 'fidelidade', quemBanca: 'loja', valor: 42.9 }],
+      formaPagamento: 'a_combinar',
+      pagamentos: [{ rotulo: 'a_combinar', valor: 0, prepago: false }],
+    };
+    expect(aReceberNoDespacho(deGraca)).toEqual({ pedeQuemLeva: false, aReceber: 0, troco: 0, formas: [], semCusto: true });
+    expect(aReceberNoPainel(deGraca)).toEqual({ pedeQuemLeva: false, aReceber: 0, troco: 0, partes: [], semCusto: true });
+    // Concluído, o pedido fica quitado — e segue sem custo.
+    expect(aReceberNoPainel({ ...deGraca, pago: true })).toMatchObject({ aReceber: 0, semCusto: true });
+    expect(aReceberNoPainel({ ...deGraca, desconto: '0.00', descontos: null })).not.toHaveProperty('semCusto');
+    // O item acrescentado (R$ 8,00) volta a ser um pedido a receber.
+    expect(aReceberNoPainel({ ...deGraca, total: '8.00', pagamentos: [{ rotulo: 'a_combinar', valor: 8, prepago: false }] })).toMatchObject({ pedeQuemLeva: true, aReceber: 8 });
+  });
+
   it('pago antes, no Pix do canal: não pergunta', () => {
     const p = { ...entrega, total: 40, pagamentos: [{ rotulo: 'Pix', valor: 40, prepago: true }] };
     expect(aReceberNoDespacho(p)).toEqual({ pedeQuemLeva: false, aReceber: 0, troco: 0, formas: [] });

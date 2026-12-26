@@ -23,6 +23,7 @@ import { fusoDoPedidoNoTurno, pedidoDeOutroDia } from '@/lib/pedido-de-outro-dia
 import { numerosDoCartao, pedidoCasaNaBusca, pedidoNoTitulo } from '@/lib/numero-do-pedido';
 import { PedidoNaLojaDialogo } from '@/components/delivery/pedido-na-loja-dialogo';
 import { recusouPorEstarNaLoja, type PedidoNaLoja } from '@/lib/pedido-na-loja';
+import { nadaAReceberNaPorta, pedidoSemCusto } from '@/lib/valor-na-porta';
 
 /* "Cheguei" na retirada (mig 354): o pedido que ainda espera o cliente e já tem a chegada dele. */
 const esperandoCliente = (p: any) => !!p?.chegada && p.status !== 'concluido' && p.status !== 'cancelado';
@@ -221,9 +222,10 @@ export default function RetiradaPage() {
     }
   }
 
-  // Entregar: pago online → conclui direto; a-pagar → abre a cobrança.
+  // Entregar: nada a receber (pago online, ou o prêmio, o cupom ou o cashback cobriu tudo) → conclui direto; a-pagar → abre a
+  // cobrança. O pedido sem custo não tem forma de pagamento e não precisa de caixa aberto (pedido do dono, 25/12/2026).
   async function entregar(p: any) {
-    if (!p.pago) {
+    if (!nadaAReceberNaPorta(p)) {
       setCobrarModo('entregar');
       setCobrar(p);
       return;
@@ -500,6 +502,8 @@ function PedidoCard({
   onAceitar: () => void; onReceber: () => void; onAvisar: () => void; onEntregar: () => void; onCancelar: () => void;
 }) {
   const itens: any[] = Array.isArray(p.itens) ? p.itens : [];
+  const semCusto = pedidoSemCusto(p);
+  const nadaAReceber = nadaAReceberNaPorta(p);
   const st = STATUS_LABEL[p.status] ?? { txt: p.status, cls: 'bg-muted text-muted-foreground' };
   // Totem em CARTÃO/PIX ainda em aprovação: o pagamento é NO TOTEM. Entra na produção sozinho
   // quando aprova (ou expira em 5 min) — o balcão não aceita nem cobra (o servidor também recusa).
@@ -522,7 +526,7 @@ function PedidoCard({
     : totemReceberPrimeiro && p.status === 'novo'
       ? { txt: 'Aguardando pagamento', cls: 'bg-warn/10 text-warn' }
       // Totem em dinheiro PRONTO e ainda não pago (a loja produz antes de cobrar — 16/11/2026): cobre antes de entregar.
-      : p.grupoCanal === 'totem' && p.status === 'pronto' && !p.pago
+      : p.grupoCanal === 'totem' && p.status === 'pronto' && !nadaAReceber
         ? { txt: 'Pronto · não pago', cls: 'bg-destructive text-white' }
         : st;
   // Há quanto tempo o cliente do totem espera para pagar (a lista se atualiza a cada 15 s).
@@ -613,8 +617,11 @@ function PedidoCard({
       <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-xs">
         <span className="font-mono font-bold">{brl(Number(p.total))}</span>
         {/* Pago no BALCÃO (passou por sessão de caixa) → "Pagamento em [forma]".
-            "Pago online" só p/ pedido externo pré-pago (sem sessão de caixa). */}
-        {!p.pago ? (
+            "Pago online" só p/ pedido externo pré-pago (sem sessão de caixa). "Sem custo": o prêmio do plano, o cupom ou o
+            cashback cobriu o pedido inteiro — não tem forma de pagamento. */}
+        {semCusto ? (
+          <span className="rounded-full bg-ok/10 px-2 py-0.5 font-semibold text-ok">Sem custo</span>
+        ) : !nadaAReceber ? (
           <span className="rounded-full bg-warn/10 px-2 py-0.5 font-semibold text-warn">A pagar</span>
         ) : p.caixaSessaoId ? (
           <span className="rounded-full bg-ok/10 px-2 py-0.5 font-semibold text-ok">
@@ -624,7 +631,7 @@ function PedidoCard({
           <span className="rounded-full bg-ok/10 px-2 py-0.5 font-semibold text-ok">Pago online</span>
         )}
         {/* Chip de forma separado só quando NÃO virou "Pagamento em [forma]". */}
-        {p.formaPagamentoLabel && !(p.pago && p.caixaSessaoId) && (
+        {p.formaPagamentoLabel && !semCusto && !(p.pago && p.caixaSessaoId) && (
           <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">{p.formaPagamentoLabel}</span>
         )}
         {p.agendamento && (
@@ -659,7 +666,7 @@ function PedidoCard({
                 </Button>
               )}
               <Button size="sm" onClick={onEntregar} disabled={busy}>
-                {p.pago ? 'Entregar' : 'Cobrar e entregar'}
+                {nadaAReceber ? 'Entregar' : 'Cobrar e entregar'}
               </Button>
             </>
           )}

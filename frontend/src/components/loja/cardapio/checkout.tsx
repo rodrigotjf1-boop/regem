@@ -11,7 +11,6 @@ import { OPCOES_TEMPLATE } from './tipos-template';
 import { brl, Caixa, Foto, Ic, irAoCampo, Qtd, type NomeIcone } from './partes';
 import { PedidoIgualDialogo } from './pedido-igual-dialogo';
 import { AgendadoJanelas } from './agendado-janelas';
-import { premioNestePedido } from '@/lib/premio-do-plano';
 import { PremioNaSacola, PremioNoPagamento } from './premio-no-fechamento';
 import { PontoNoFechamento } from './ponto-no-fechamento';
 import { esperaDoMinimo, guardadoNoCampo, rotuloDoCupom, textoDaEspera } from './cupom-na-tela';
@@ -464,7 +463,7 @@ function Resumo({ c, completo }: { c: Cardapio; completo: boolean }) {
       )}
       {c.premioDesc > 0 && (
         <div className="gr">
-          <span>Prêmio · {c.premioItem?.nome ?? premioNestePedido(c.premio.recompensa)}</span>
+          <span>Desconto plano fidelidade{c.premioItem ? ` · ${c.premioItem.nome}` : ''}</span>
           <span>− {brl(c.premioDesc)}</span>
         </div>
       )}

@@ -1062,7 +1062,7 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
 
     r = await robo.mexerNosItens(c, { acao: 'usar_premio' });
     expect(r.ok).toBe(true);
-    expect(r.pedido.descontos).toEqual([{ rotulo: 'Prêmio da fidelidade', valor: '−R$ 5,00' }]);
+    expect(r.pedido.descontos).toEqual([{ rotulo: 'Desconto plano fidelidade', valor: '−R$ 5,00' }]);
     expect(r.pedido.total).toBe('R$ 19,00');
     expect(r.pedido.cashbackGanho).toBeUndefined(); // a loja não tem plano de cashback
     // O prêmio ganho foi resgatado agora (o passo do "Resgatar" do cardápio); o cashback pergunta sobre o resto.
@@ -1129,7 +1129,7 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     r = await robo.definirEntrega(c, { tipo: 'retirada' });
     // O lanche saiu por conta da loja e não sobrou nada: sem pagamento nem troco, o Regem já mandou o resumo.
     expect(r.pedido).toMatchObject({ total: 'R$ 0,00', falta: [], podeRegistrar: true, pagamento: null, resumoEnviado: true });
-    expect(r.pedido.descontos).toEqual([{ rotulo: 'Prêmio da fidelidade (X-Bacon)', valor: '−R$ 25,90' }]);
+    expect(r.pedido.descontos).toEqual([{ rotulo: 'Desconto plano fidelidade (X-Bacon)', valor: '−R$ 25,90' }]);
     expect(r.pedido.nadaAPagar).toContain('não há o que pagar');
     expect(enviados).toHaveLength(1);
     expect(enviados[0].texto).toContain('Nada a pagar neste pedido 🎉');

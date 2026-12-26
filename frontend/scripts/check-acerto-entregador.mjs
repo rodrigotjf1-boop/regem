@@ -105,6 +105,11 @@ try {
   const pagoAntes = aReceber([parte('credito', 'Crédito', 40)], { pago: true, aReceber: 0, pedeQuemLeva: false });
   assert.equal(A.fraseDoAReceber(pagoAntes), 'Pago online: nada a receber na porta.');
   assert.equal(A.fraseCurtaDoAReceber(pagoAntes), 'pago online');
+  // O que saiu de graça (o prêmio do plano cobriu tudo — o dono, 25/12/2026) não foi pago online: não tem forma nenhuma.
+  const deGraca = aReceber([], { aReceber: 0, pedeQuemLeva: false, semCusto: true });
+  assert.equal(A.fraseDoAReceber(deGraca), 'Sem custo: nada a receber na porta.');
+  assert.equal(A.fraseCurtaDoAReceber(deGraca), 'sem custo');
+  assert.equal(A.oQueLevar([deGraca], 'Carlos'), null, 'o que saiu sem custo não leva a maquininha');
   assert.equal(A.nadaAReceber({ pago: false, aReceber: 0 }), true);
   assert.equal(A.nadaAReceber({ pago: false, aReceber: 10 }), false);
   assert.equal(A.nadaAReceber({ pago: true, aReceber: 10 }), true);
@@ -123,6 +128,7 @@ try {
     'A receber: R$ 88,50 · dinheiro + crédito · levar troco R$ 20,00',
   );
   assert.equal(A.aReceberNoCartao({ aReceber: 0, troco: 0, formas: [] }), 'Pago online: nada a receber na porta.');
+  assert.equal(A.aReceberNoCartao({ aReceber: 0, troco: 0, formas: [], semCusto: true }), 'Sem custo: nada a receber na porta.');
   const entrega = (status) => ({ entrega: { status, pedeQuemLeva: true, aReceber: 55, troco: 45, formas: [] } });
   assert.equal(A.kdsPerguntaQuemLeva(entrega('pronto')), true);
   assert.equal(A.kdsPerguntaQuemLeva(entrega('despachado')), false, 'o QR já levou: não pergunta de novo');
@@ -255,6 +261,18 @@ try {
       'Não entram no acerto: finalizam sozinhos 30 minutos depois de entregues.',
   );
 
+  // O que saiu de graça também fica fora do acerto e finaliza sozinho, mas ninguém pagou online (25/12/2026).
+  const gratis312 = { ...pago312, semCusto: true };
+  assert.equal(
+    A.fraseDosPagos([gratis312], 'Carlos'),
+    '🧾 Sem custo com Carlos: 1 (#312, entregue às 21:44). Não entra no acerto: finaliza sozinho às 22:14, 30 minutos depois de entregue.',
+  );
+  assert.equal(
+    A.fraseDosPagos([gratis312, emRota(313)], 'Carlos'),
+    '🧾 Pago online ou sem custo com Carlos: 2 (#312, entregue às 21:44; #313, em rota). ' +
+      'Não entram no acerto: finalizam sozinhos 30 minutos depois de entregues.',
+  );
+
   // O "Agora:" do resultado. Sem nenhuma recebida (todas ficaram de fora), só o em aberto e os pagos online.
   const nada = { comandas: 0, apresentar: 0 };
   assert.equal(A.fraseDoAgora(nada, [], 'Carlos', 0), 'nada em aberto com Carlos.');
@@ -290,6 +308,18 @@ try {
   assert.equal(
     A.fraseDoAgora(nada, [pago312, emRota(313)], 'Carlos', 3),
     'nada em aberto com Carlos. As 3 entregas recebidas agora entram no pagamento, e os 2 pagos online entram quando finalizarem sozinhos, 30 minutos depois de entregues.',
+  );
+  assert.equal(
+    A.fraseDoAgora(nada, [gratis312], 'Carlos', 0),
+    'nada em aberto com Carlos. O #312 (sem custo) entra no pagamento quando finalizar sozinho, às 22:14.',
+  );
+  assert.equal(
+    A.fraseDoAgora(nada, [gratis312], 'Carlos', 8),
+    'nada em aberto com Carlos. As 8 entregas recebidas agora entram no pagamento, e o #312 (sem custo) entra quando finalizar sozinho, às 22:14.',
+  );
+  assert.equal(
+    A.fraseDoAgora(nada, [gratis312, emRota(313)], 'Carlos', 0),
+    'nada em aberto com Carlos. Os 2 pedidos sem nada a receber entram no pagamento quando finalizarem sozinhos, 30 minutos depois de entregues.',
   );
   // Valor que não é uma contagem (o servidor sempre manda um inteiro; nada de "As NaN entregas"): conta como nenhuma.
   assert.equal(A.fraseDoAgora(nada, [], 'Carlos', Number.NaN), 'nada em aberto com Carlos.');
@@ -428,6 +458,9 @@ try {
     'Dividido: 🧾 R$ 20,00 pago online + ⚡ R$ 15,00 no Pix na maquininha + 🎫 R$ 10,00 no vale + R$ 5,00 a combinar',
   );
   assert.equal(pagamento([]), '—');
+  // O que saiu de graça não tem forma nenhuma, com e sem os valores (25/12/2026).
+  for (const comValores of [true, false])
+    assert.equal(A.pagamentoNaLinha({ partes: [], detalheOnline: null, semCusto: true }, comValores), 'Sem custo');
   // Sem "Ver valores em R$" (V48 c — a régua do relatório de entregas, ERR-1616): as formas, nenhum valor; e o valor que vem NULO
   // do servidor nunca vira "R$ 0,00" (o `brl` de nulo dá zero).
   const semValores = (partes, detalheOnline = null) => A.pagamentoNaLinha({ partes, detalheOnline }, false);
@@ -470,6 +503,11 @@ try {
     [sit({ situacao: 'em_rota', status: 'despachado' }), { texto: 'Em rota', tom: 'aviso' }],
     [
       sit({ situacao: 'entregue', status: 'entregue', pago: true, finalizaSozinhoEm: '2026-12-08T01:14:00Z' }),
+      { texto: 'Entregue · finaliza sozinho às 22:14', tom: 'info' },
+    ],
+    // O que saiu de graça também finaliza sozinho, sem ser "pago": quem diz é a hora que o servidor manda.
+    [
+      sit({ situacao: 'entregue', status: 'entregue', finalizaSozinhoEm: '2026-12-08T01:14:00Z' }),
       { texto: 'Entregue · finaliza sozinho às 22:14', tom: 'info' },
     ],
     [sit({ situacao: 'entregue', status: 'entregue' }), { texto: 'Entregue · a conferir', tom: 'aviso' }],
