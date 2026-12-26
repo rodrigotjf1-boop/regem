@@ -72,7 +72,7 @@ const ORDENS = {
 };
 
 /** As mesmas ordens com a medida comprida: a tabela pede mais espaço que a da janela de 1280 px, e a virada é pela largura dela. */
-const ORDENS_COMPRIDAS = { ...ORDENS, itens: ORDENS.itens.map((o) => ({ ...o, unidade: 'pacotes de 500 gramas', planejada: 123456.5, produzida: 123456.5, quebra: 1234.5 })) };
+const ORDENS_COMPRIDAS = { ...ORDENS, itens: ORDENS.itens.map((o) => ({ ...o, unidade: 'caixas de 24 pacotes de 500 gramas', planejada: 123456.5, produzida: 123456.5, quebra: 1234.5 })) };
 
 /** Dois quadros depois: a lista está em tabela? E que caixas rolam para o lado, nem que seja 1 px? */
 const formaDaLista = (page) =>
