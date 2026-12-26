@@ -892,7 +892,7 @@ export default function DeliveryPage() {
           {/* Turno (esq.) + matriz · modo nuvem · hora (dir.) na MESMA linha */}
           <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border pb-2">
             {(isGestor || cat === 'execucao') && (
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 basis-72">
                 <CaixaPanel
                   caixa={caixa}
                   onChange={reload}
