@@ -1,0 +1,95 @@
+// SÓ PARA SPECS — os serviços de verdade do envio, com a rede de mentira: nenhum e-mail e nenhuma mensagem sai daqui.
+import { randomUUID } from 'node:crypto';
+import { AuditoriaService } from '../../auditoria/auditoria.service';
+import { ComprasService } from '../../compras/compras.service';
+import { ComprasAjustesService } from '../compras-ajustes.service';
+import { ComprasPinService } from '../compras-pin.service';
+import { ContaDaLojaService } from '../conta-da-loja.service';
+import { PedidosProntosService } from '../pedidos-prontos.service';
+import { DesfechoService } from './desfecho.service';
+import { EntregaService } from './entrega.service';
+import { EnviosRotina } from './envios.rotina';
+import { EnviosService } from './envios.service';
+import type { MensagemNaTela, PreviaDoEnvio } from './envio.telas';
+import { ModeloDoPedidoService } from './modelo.service';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+export type Saida = {
+  por: 'email' | 'texto' | 'modelo' | 'documento' | 'qr' | 'qr_documento';
+  para: string;
+  texto: string;
+  assunto?: string;
+  chave?: string;
+  responderPara?: string;
+  arquivo?: string;
+  variaveis?: string[];
+};
+
+/** O que saiu, na ordem, e o que cada mensagem encontra do outro lado. */
+export class RedeDeMentira {
+  saidas: Saida[] = [];
+  /** O que o Resend responde. */
+  noEmail: (s: Saida) => Promise<unknown> = async () => this.aceito();
+  /** O que o WhatsApp da loja faz: devolve o número da mensagem, ou lança. */
+  noWhatsapp: (s: Saida) => Promise<unknown> = async () => ({ ok: true, id: `wamid.${randomUUID()}` });
+
+  aceito(id = `resend-${randomUUID()}`) {
+    return { ok: true, status: 200, json: async () => ({ id }) };
+  }
+  recusado(status: number, corpo = '{"message":"recusado"}') {
+    return { ok: false, status, text: async () => corpo };
+  }
+
+  private async pelo(s: Saida): Promise<any> {
+    this.saidas.push(s);
+    return this.noWhatsapp(s);
+  }
+  readonly oficial = {
+    enviarTexto: (_: string, para: string, texto: string) => this.pelo({ por: 'texto', para, texto }),
+    enviarModeloComPdf: (_: string, para: string, m: any) => this.pelo({ por: 'modelo', para, texto: m.texto, arquivo: m.arquivo, variaveis: m.variaveis }),
+    enviarDocumentoPdf: (_: string, para: string, _pdf: Buffer, arquivo: string, texto: string) => this.pelo({ por: 'documento', para, texto, arquivo }),
+    submeterTemplate: jest.fn(),
+    atualizarModelo: jest.fn(),
+  };
+  readonly qr = {
+    enviar: (_: string, para: string, texto: string) => this.pelo({ por: 'qr', para, texto }),
+    enviarDocumento: (_: string, para: string, _pdf: string, arquivo: string, texto: string) => this.pelo({ por: 'qr_documento', para, texto, arquivo }),
+  };
+  /** O `fetch` do e-mail. Qualquer outro endereço reprova o teste. */
+  readonly fetch = async (url: any, init: any): Promise<any> => {
+    if (String(url) !== 'https://api.resend.com/emails') throw new Error(`a spec não fala com ${String(url)}`);
+    const e = JSON.parse(init.body);
+    const s: Saida = { por: 'email', para: e.to[0], texto: e.text, assunto: e.subject, chave: init.headers['Idempotency-Key'], responderPara: e.reply_to };
+    this.saidas.push(s);
+    return this.noEmail(s);
+  };
+}
+
+export function montarOsServicos(db: any, rede: RedeDeMentira) {
+  const auditoria = new AuditoriaService(db);
+  const compras = new ComprasService(db, { emit: () => true } as any, auditoria);
+  const conta = new ContaDaLojaService(db);
+  const pin = new ComprasPinService(db, auditoria);
+  const pedidos = new PedidosProntosService(db, conta, compras, auditoria);
+  const entrega = new EntregaService(rede.oficial as any, rede.qr as any);
+  const desfecho = new DesfechoService(db, compras);
+  return {
+    auditoria, compras, conta, pin, pedidos, entrega, desfecho,
+    ajustes: new ComprasAjustesService(db, auditoria, pin),
+    envios: new EnviosService(db, pedidos, entrega, desfecho, pin, auditoria),
+    rotina: new EnviosRotina(db, desfecho),
+    modelo: new ModeloDoPedidoService(db, rede.oficial as any, auditoria),
+  };
+}
+export type Servicos = ReturnType<typeof montarOsServicos>;
+
+/** O corpo do "Mandar", como a tela o monta do diálogo que a pessoa viu. */
+export function comoATelaManda(previa: PreviaDoEnvio, mais: { enviar?: string; pin?: string; tentativa?: string; texto?: (m: MensagemNaTela) => string } = {}) {
+  return {
+    enviar: mais.enviar ?? previa.frase,
+    itens: previa.mensagens.map((m) => ({ id: m.rascunhoId, versao: m.versao, canal: m.canal, para: m.para, texto: mais.texto?.(m) ?? m.texto })),
+    tentativa: mais.tentativa ?? randomUUID(),
+    ...(mais.pin ? { pin: mais.pin } : {}),
+  };
+}

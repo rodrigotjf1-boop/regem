@@ -157,7 +157,7 @@ export const SELOS: Readonly<Record<SituacaoDoEnvio, string>> = {
 };
 
 /** O número e o endereço não vão para o log nem para o motivo que a pessoa lê. */
-export const semEnderecos = (t: string): string => t.replace(/[^\s@<>"']+@[^\s@<>"']+/g, '(e-mail)').replace(/\d[\d\s().-]{6,}\d/g, '(número)');
+export const semEnderecos = (t: string): string => t.replace(/[^\s@<>"']+@[^\s@<>"']+/g, '(e-mail)').replace(/\+?\d[\d\s().-]{6,}\d/g, '(número)');
 
 /** Quem não vê valores não lê o preço que o fornecedor escreveu. */
 export const semDinheiro = (t: string): string => (/r\$|\d+[.,]\d{2}\b|\breais\b/i.test(t) ? 'Respondeu com valores: quem vê os valores em R$ lê o texto aqui.' : t);

@@ -204,6 +204,7 @@ export class EnviosService {
   /** O que a pessoa manda contra o que vale agora, na ordem em que ela resolve. Nada é gravado aqui. */
   private async conferir(ex: Executor, u: AuthUser, loja: Loja, itens: MandarDto['itens'], agora: Date, travar = false): Promise<OQueSai> {
     const { o } = await this.montar(ex, u, loja, itens, agora, travar);
+    if (o.decisao.quem !== 'manda') throw proibido(porQueNaoManda(o.decisao) as string, o.decisao.quem === 'pede' ? 'PEDE_AO_PRESIDENTE' : 'NAO_MANDA');
     for (const [i, s] of o.saem.entries()) {
       const nome = s.mensagem.fornecedor.nome;
       if (s.mensagem.semMarca.length) throw escolhaAMarca(s.mensagem.semMarca);
@@ -213,7 +214,6 @@ export class EnviosService {
       const porque = s.mensagem.conferir(itens[i].texto);
       if (porque) throw recusa(porque, 'TEXTO_MUDOU');
     }
-    if (o.decisao.quem !== 'manda') throw proibido(porQueNaoManda(o.decisao) as string, o.decisao.quem === 'pede' ? 'PEDE_AO_PRESIDENTE' : 'NAO_MANDA');
     return o;
   }
 

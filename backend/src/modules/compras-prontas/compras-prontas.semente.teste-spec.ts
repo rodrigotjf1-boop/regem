@@ -1,16 +1,18 @@
 // SÓ PARA SPECS — a loja do protótipo dentro do Postgres, com os números de `compras-prontas.teste-spec.ts`: as vendas dia a dia, as
 // notas, os dias de entrega, os jogos e o preço público. Tudo inventado; a cidade também, para os jogos daqui não aparecerem em outra spec.
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import * as bcrypt from 'bcryptjs';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import type { AuthUser } from '../../auth/auth-user';
+import { cifrar } from '../../common/cifra-segredo';
 import { comTravaDaEmpresa, migrationJaCriada, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import * as schema from '../../db/schema';
 import { somarDias } from '../perfil-cliente/calendario-regra';
 import {
-  DESDE, FORNECEDORES, HOJE, INSUMOS, insumo, JOGO, JOGOS_PASSADOS, MERCADO, NOTAS, PRATOS, type ChaveFornecedor,
+  AGORA, DESDE, FORNECEDORES, HOJE, INSUMOS, insumo, JOGO, JOGOS_PASSADOS, MERCADO, NOTAS, PRATOS, type ChaveFornecedor,
 } from './compras-prontas.teste-spec';
 import { segundaDaSemana, type Fonte } from './conab';
 
@@ -31,12 +33,36 @@ export async function inserir(q: Consulta, tabela: string, linha: Linha): Promis
   return id;
 }
 
+// ─── O que toda spec daqui confere ───────────────────────────────────────────
+
+export const depois = (minutos: number, de = AGORA) => new Date(de.getTime() + minutos * 60_000);
+/** A recusa pelo `code`, e o que ela traz junto quando o teste diz. */
+export const recusa = (p: Promise<unknown>, code: string, details?: unknown) =>
+  expect(p).rejects.toMatchObject({ response: { code, ...(details === undefined ? {} : { details }) } });
+/** No que deu cada um dos que correram juntos: "fez", ou o código da recusa. */
+export const deram = (r: PromiseSettledResult<unknown>[]) =>
+  r.map((x) => (x.status === 'fulfilled' ? 'fez' : ((x.reason as any)?.response?.code ?? String(x.reason))));
+
 // ─── O banco de uma spec da frente ───────────────────────────────────────────
 
-const CHAVES_DO_AMBIENTE = ['EDGE_MODE', 'COMPRAS_PRONTAS', 'NOTAS_SEFAZ'];
+const CHAVES_DO_AMBIENTE = ['EDGE_MODE', 'COMPRAS_PRONTAS', 'NOTAS_SEFAZ', 'SEGREDOS_CHAVE', 'RESEND_API_KEY', 'MAIL_FROM', 'APP_URL'];
+/** O que só o envio usa, cada migration com a última coluna que ela cria: a que já entrou não é reaplicada (ERR-539). */
+const DO_ENVIO: readonly [arquivo: string, tabela: string, coluna: string][] = [
+  ['598_mister_pin_de_aprovacao.sql', 'mister_aprovacao', 'frase'],
+  ['215_whatsapp_mensagem.sql', 'whatsapp_mensagem', 'wamid'],
+  ['226_campanha_marketing.sql', 'marketing_optout', 'telefone'],
+  ['300_marketing_consentimento.sql', 'marketing_consentimento', 'telefone_chave'],
+  ['227_whatsapp_template.sql', 'whatsapp_template', 'corpo'],
+  ['229_whatsapp_template_botoes_carrossel.sql', 'whatsapp_template', 'cards'],
+  ['236_whatsapp_template_evento.sql', 'whatsapp_template', 'evento'],
+  ['239_whatsapp_template_cabecalho_midia.sql', 'whatsapp_template', 'cabecalho_midia_ref'],
+  ['240_whatsapp_template_lto_cabecalho_var.sql', 'whatsapp_template', 'cabecalho_exemplo'],
+  ['342_robo_pausa_e_config.sql', 'robo_config', 'pausa_minutos'],
+];
 /** O que as specs daqui deixam em cada empresa, na ordem em que sai. */
 const TABELAS = [
   'compra_envio', 'compra_rascunho', 'compra_cotacao', 'compra_rascunho_loja', 'compra_fornecedor', 'compra_insumo', 'compra_ajuste', 'compra_pin', 'compra_item', 'compra_lista',
+  'mister_aprovacao', 'whatsapp_mensagem', 'whatsapp_template', 'robo_pausa', 'marketing_optout', 'marketing_consentimento', 'pedido_externo',
   'movimento_estoque', 'recebimento_item',
   'recebimento', 'produto', 'ficha_ingrediente', 'ficha_tecnica', 'item_fornecedor', 'item_conversao', 'item_estoque_unidade', 'item_estoque', 'fornecedor', 'comanda',
   'fiscal_config', 'cardapio_config', 'evento_loja', 'colaborador', 'funcao', 'unidade',
@@ -48,24 +74,30 @@ export type Bancada = {
   q: Consulta;
   /** Quem usa o Regem numa empresa. `verValores`: a permissão "Ver valores em R$" de quem não é presidente. */
   pessoa(tenantId: string, nome: string, categoria: string, unidade: string | null, verValores?: boolean): Promise<AuthUser>;
+  /** O PIN de aprovação e a frase secreta de alguém. */
+  comPin(u: AuthUser, pin: string, frase: string): Promise<void>;
+  /** Segura a vez da loja noutra conexão até `quantas` ficarem na fila atrás dela, e só então solta (V72). */
+  comAVezPresa(lojaId: string, quantas: number, disparar: () => Promise<unknown>[], comTodasNaFila?: () => Promise<unknown>): Promise<PromiseSettledResult<unknown>[]>;
   /** Apaga o que as empresas do teste deixaram e devolve o ambiente como estava. */
   fechar(empresas: readonly string[]): Promise<void>;
 };
 
-/** O Postgres com as migrations da frente, na nuvem e com a chave ligada. */
-export async function abrirABancada(nome: string): Promise<Bancada> {
+/** O Postgres com as migrations da frente, na nuvem e com a chave ligada. `envio`: também o PIN de aprovação e o WhatsApp da loja. */
+export async function abrirABancada(nome: string, { envio = false } = {}): Promise<Bancada> {
   const antes = CHAVES_DO_AMBIENTE.map((k) => [k, process.env[k]] as const);
-  delete process.env.EDGE_MODE;
-  delete process.env.NOTAS_SEFAZ;
+  for (const k of CHAVES_DO_AMBIENTE) delete process.env[k];
   process.env.COMPRAS_PRONTAS = '1';
+  process.env.SEGREDOS_CHAVE = randomBytes(32).toString('base64');
   const pool = new Pool({ connectionString: process.env.TEST_PG_URL, application_name: nome, max: 12 });
   const q: Consulta = async (texto, valores = []) => (await pool.query(texto, valores)).rows;
   const aplicar = (arq: string, forcar = false) =>
     repetirNaCorridaDeCatalogo(async () => {
+      // A 226 e a 227 também mexem na campanha, que nada daqui usa e que o banco do teste pode não ter.
+      const texto = readFileSync(join(__dirname, '../../../../database/migrations', arq), 'utf8').replace(/^alter table campanha\b[^;]*;/gm, '');
       const c = await pool.connect();
       try {
         await c.query('begin');
-        if (forcar || !(await migrationJaCriada(c, arq))) await c.query(comTravaDaEmpresa(readFileSync(join(__dirname, '../../../../database/migrations', arq), 'utf8')));
+        if (forcar || !(await migrationJaCriada(c, arq))) await c.query(comTravaDaEmpresa(texto));
         await c.query('commit');
       } catch (e) {
         await c.query('rollback').catch(() => undefined);
@@ -87,6 +119,10 @@ export async function abrirABancada(nome: string): Promise<Bancada> {
     for (const arq of ['461_calendario_da_loja.sql', '470_pulso_eventos_e_clima.sql', '623_pedido_pronto_e_precos.sql']) await aplicar(arq);
     // De novo: a segunda passa por cima do que já existe.
     await aplicar('623_pedido_pronto_e_precos.sql', true);
+    for (const [arq, tabela, coluna] of envio ? DO_ENVIO : []) {
+      const ja = await q('select 1 from pg_attribute where attrelid = to_regclass($1) and attname = $2 and not attisdropped', [tabela, coluna]);
+      if (!ja.length) await aplicar(arq, true);
+    }
   } catch (e) {
     await fechar([]);
     throw e;
@@ -98,13 +134,40 @@ export async function abrirABancada(nome: string): Promise<Bancada> {
       const colaboradorId = await inserir(q, 'colaborador', { tenant_id: tenantId, nome: quem, unidade_id: unidade, vinculo: 'clt', status: 'ativo', funcao_id: funcao });
       return { tenantId, colaboradorId, categoria, nome: quem, permissoes: verValores ? { ver_financeiro: true } : {} } as unknown as AuthUser;
     },
+    comPin: async (u, pin, frase) => {
+      await q('insert into mister_aprovacao (tenant_id, colaborador_id, pin_hash, frase) values ($1, $2, $3, $4)', [
+        u.tenantId, u.colaboradorId, await bcrypt.hash(pin, 4), cifrar(frase),
+      ]);
+    },
+    comAVezPresa: async (lojaId, quantas, disparar, comTodasNaFila) => {
+      const c = await pool.connect();
+      try {
+        await c.query('begin');
+        await c.query('select pg_advisory_xact_lock(hashtext($1), 0)', [`pedido-pronto:${lojaId}`]);
+        const { pid } = (await c.query('select pg_backend_pid() as pid')).rows[0];
+        const feitas = Promise.allSettled(disparar());
+        for (let vez = 0; ; vez++) {
+          const [{ n }] = await q('select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [pid]);
+          if (n >= quantas) break;
+          if (vez > 400) throw new Error(`só ${n} na fila`);
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        await comTodasNaFila?.();
+        await c.query('commit');
+        return await feitas;
+      } finally {
+        await c.query('rollback').catch(() => undefined);
+        c.release();
+      }
+    },
   };
 }
 
 // ─── A loja do protótipo ─────────────────────────────────────────────────────
 
+/** A base de eventos é de todas as empresas: a spec que semeia os jogos usa a cidade dela, e não vê os da outra que roda ao lado. */
 export const CIDADE = 3399990;
-const CHAVE_DO_JOGO = 'teste-compras:';
+const chaveDosJogos = (cidade: number) => `teste-compras:${cidade}:`;
 export const aoMeioDia = (dia: string) => `${dia}T12:00:00-03:00`;
 export const diasEntreOsDois = (de: string, ate: string): string[] => {
   const dias: string[] = [];
@@ -155,11 +218,11 @@ export type LojaDoPrototipo = {
 };
 
 /** A loja do Centro, com tudo; a do Norte existe e não tem nada. */
-export async function semearALojaDoPrototipo(q: Consulta, tenantId: string): Promise<LojaDoPrototipo> {
+export async function semearALojaDoPrototipo(q: Consulta, tenantId: string, cidade = CIDADE): Promise<LojaDoPrototipo> {
   const daqui = { tenant_id: tenantId };
   const centro = await inserir(q, 'unidade', { ...daqui, nome: 'Centro' });
   const norte = await inserir(q, 'unidade', { ...daqui, nome: 'Norte' });
-  await q(`insert into fiscal_config (tenant_id, unidade_id, uf, codigo_uf, codigo_municipio, municipio) values ($1, $2, 'RJ', 33, $3, 'Cidade de Teste')`, [tenantId, centro, CIDADE]);
+  await q(`insert into fiscal_config (tenant_id, unidade_id, uf, codigo_uf, codigo_municipio, municipio) values ($1, $2, 'RJ', 33, $3, 'Cidade de Teste')`, [tenantId, centro, cidade]);
 
   const chaves = Object.keys(FORNECEDORES) as ChaveFornecedor[];
   const fornecedor = Object.fromEntries(chaves.map((c) => [c, randomUUID()])) as Record<ChaveFornecedor, string>;
@@ -250,14 +313,14 @@ export async function semearOsOutrosPedidos(q: Consulta, tenantId: string, p: Lo
 }
 
 /** O jogo de domingo e os dois que já passaram, na base de eventos (que é de todas as empresas). */
-export async function semearOsJogos(q: Consulta): Promise<void> {
-  await apagarOsJogos(q);
+export async function semearOsJogos(q: Consulta, cidade = CIDADE): Promise<void> {
+  await apagarOsJogos(q, cidade);
   await inserirVarias(q, 'pulso_evento', [JOGO, ...JOGOS_PASSADOS].map((dia) => ({
-    id: randomUUID(), chave: `${CHAVE_DO_JOGO}${dia}`, tipo: 'jogo', nome: 'Azulão x Estrela', dia_inteiro: false, inicio: `${dia}T19:00:00.000Z`, fuso: 'America/Sao_Paulo',
-    abrangencia: [{ nivel: 'municipio', valor: String(CIDADE) }], situacao: 'confirmado', versao: 1,
+    id: randomUUID(), chave: `${chaveDosJogos(cidade)}${dia}`, tipo: 'jogo', nome: 'Azulão x Estrela', dia_inteiro: false, inicio: `${dia}T19:00:00.000Z`,
+    fuso: 'America/Sao_Paulo', abrangencia: [{ nivel: 'municipio', valor: String(cidade) }], situacao: 'confirmado', versao: 1,
   })));
 }
-export const apagarOsJogos = (q: Consulta) => q(`delete from pulso_evento where chave like $1`, [`${CHAVE_DO_JOGO}%`]);
+export const apagarOsJogos = (q: Consulta, cidade = CIDADE) => q(`delete from pulso_evento where chave like $1`, [`${chaveDosJogos(cidade)}%`]);
 
 const CABECALHO: Record<Fonte, string> = {
   semanal: 'produto;classificao_produto;id_produto;uf;regiao;ano;mes;data_inicial_final_semana;semana;dsc_nivel_comercializacao;valor_produto_kg',

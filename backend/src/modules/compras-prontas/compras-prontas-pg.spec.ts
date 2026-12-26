@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { sql, type SQL } from 'drizzle-orm';
-import type { Pool } from 'pg';
 import type { AuthUser } from '../../auth/auth-user';
 import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -12,8 +11,8 @@ import { ComprasAjustesService, DE_FABRICA } from './compras-ajustes.service';
 import { ComprasPinService } from './compras-pin.service';
 import type { Loja } from './compras-prontas.comum';
 import {
-  abrirABancada, acertarOSaldo, aoMeioDia, apagarOsJogos, inserir, inserirVarias, linhaDoMovimento, receberNota, semearALojaDoPrototipo, semearOsJogos,
-  semearOsOutrosPedidos, type Bancada, type LojaDoPrototipo, type Movimento,
+  abrirABancada, acertarOSaldo, aoMeioDia, apagarOsJogos, depois, deram, inserir, inserirVarias, linhaDoMovimento, receberNota, recusa, semearALojaDoPrototipo,
+  semearOsJogos, semearOsOutrosPedidos, type Bancada, type LojaDoPrototipo, type Movimento,
 } from './compras-prontas.semente.teste-spec';
 import { AGORA, DO_PEDIDO, FORNECEDORES, HOJE, INSUMOS, insumo, JOGO, type ChaveFornecedor } from './compras-prontas.teste-spec';
 import { diasParaLer, lerUso, sqlDasSaidas } from './consumo-do-insumo.leitura';
@@ -38,9 +37,6 @@ if (!URL_PG) console.warn('compras-prontas-pg.spec: sem TEST_PG_URL — PULADO')
 jest.setTimeout(180_000);
 
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
-const depois = (minutos: number, de = AGORA) => new Date(de.getTime() + minutos * 60_000);
-const recusa = (p: Promise<unknown>, code: string, details?: unknown) =>
-  expect(p).rejects.toMatchObject({ response: { code, ...(details === undefined ? {} : { details }) } });
 
 descrever('compras e fornecedores (Postgres)', () => {
   /** A empresa do protótipo: duas lojas, e só o Centro tem estoque. A vizinha: uma loja só. E a loja grande, para o plano. */
@@ -51,7 +47,6 @@ descrever('compras e fornecedores (Postgres)', () => {
   let centro: Loja;
 
   let bancada: Bancada;
-  let pool: Pool;
   let db: any;
   let conta: ContaDaLojaService;
   let compras: ComprasService;
@@ -74,7 +69,7 @@ descrever('compras e fornecedores (Postgres)', () => {
 
   beforeAll(async () => {
     bancada = await abrirABancada('compras-prontas-pg');
-    ({ pool, db } = bancada);
+    ({ db } = bancada);
     const auditoria = new AuditoriaService(db);
     conta = new ContaDaLojaService(db);
     compras = new ComprasService(db, { emit: () => true } as any, auditoria);
@@ -164,29 +159,7 @@ descrever('compras e fornecedores (Postgres)', () => {
   const item = (g: PedidoNaGaveta, chave: string) => g.itens.find((i) => i.itemId === p.item[chave])!;
   const quantos = (g: PedidoNaGaveta) => Object.fromEntries(g.itens.map((i) => [INSUMOS.find((x) => p.item[x.chave] === i.itemId)?.chave, i.embalagens]));
 
-  /** Segura a vez da loja noutra conexão até `quantas` ficarem na fila atrás dela, e só então solta (V72). */
-  const comAVezPresa = async (lojaId: string, quantas: number, disparar: () => Promise<unknown>[], comTodasNaFila?: () => Promise<unknown>) => {
-    const c = await pool.connect();
-    try {
-      await c.query('begin');
-      await c.query('select pg_advisory_xact_lock(hashtext($1), 0)', [`pedido-pronto:${lojaId}`]);
-      const { pid } = (await c.query('select pg_backend_pid() as pid')).rows[0];
-      const feitas = Promise.allSettled(disparar());
-      for (let vez = 0; ; vez++) {
-        const [{ n }] = await q('select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [pid]);
-        if (n >= quantas) break;
-        if (vez > 400) throw new Error(`só ${n} na fila`);
-        await new Promise((r) => setTimeout(r, 25));
-      }
-      await comTodasNaFila?.();
-      await c.query('commit');
-      return await feitas;
-    } finally {
-      await c.query('rollback').catch(() => undefined);
-      c.release();
-    }
-  };
-  const deram = (r: PromiseSettledResult<unknown>[]) => r.map((x) => (x.status === 'fulfilled' ? 'fez' : ((x.reason as any)?.response?.code ?? String(x.reason))));
+  const comAVezPresa: Bancada['comAVezPresa'] = (...a) => bancada.comAVezPresa(...a);
 
   // ─── Os pedidos do protótipo ─────────────────────────────────────────────
 
