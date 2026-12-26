@@ -13,6 +13,7 @@ import { EscolhasDaEntrada, type Promocoes } from './escolhas-da-entrada';
 import { AlbumDaConta, type AlbumDoCliente } from './album-da-conta';
 import { MetaDaConta, type MetaDoCliente } from './meta-da-conta';
 import { dataCivil, rotuloDoCupom } from './cupom-na-tela';
+import { faltaNoEndereco } from './endereco-da-entrega';
 import { descontoEmLinhas } from '@/lib/descontos-do-pedido';
 import { emPontos, faltamPontos, itemQuePontua, nomeDoPlano, premioNestePedido, regraDoPonto } from '@/lib/premio-do-plano';
 import { diaDoPrazo, EscolherProdutoDoPremio } from './premio-no-fechamento';
@@ -1028,6 +1029,8 @@ function AbaPerfil({
   const [novoEnd, setNovoEnd] = useState(false);
   const VAZIO = { apelido: '', cep: '', logradouro: '', numero: '', bairro: '', bairroId: '', complemento: '', referencia: '', lat: '', lng: '' };
   const [end, setEnd] = useState<any>(VAZIO);
+  // O endereço salvo serve para o próximo pedido: a mesma conferência do fechamento (ERR-2008).
+  const faltaEnd = faltaNoEndereco({ rua: end.logradouro, numero: end.numero, referencia: end.referencia });
   const [geoMsg, setGeoMsg] = useState('');
   // Promoções pelo WhatsApp: a chave aparece LIGADA para quem não pediu para sair; desligar vale
   // na hora. `acabouDeDesligar` troca o texto pela confirmação.
@@ -1230,7 +1233,8 @@ function AbaPerfil({
               </label>
               <input id="lp-e-ref" className="c-in" value={end.referencia} onChange={(e) => setEnd({ ...end, referencia: e.target.value })} />
             </div>
-            <button type="button" className="p-btn c" onClick={addEndereco} disabled={!String(end.logradouro ?? '').trim()}>
+            {faltaEnd && !!String(end.logradouro ?? '').trim() && <p className="c-note" role="status">{faltaEnd.mensagem}.</p>}
+            <button type="button" className="p-btn c" onClick={addEndereco} disabled={!!faltaEnd}>
               Salvar endereço
             </button>
           </>
