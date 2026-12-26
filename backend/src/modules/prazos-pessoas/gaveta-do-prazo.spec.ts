@@ -16,7 +16,7 @@ import { FONTES, REGRAS } from './regras-dos-prazos';
 
 const CONV = { nome: 'A convenção do Rio', fim: RIO.fim, pisoEspecial: RIO.especial, multa: RIO.multa, homologaDepoisDe: 1 };
 const contexto = (p: PessoaDosPrazos | null, mais: Partial<ContextoDaGaveta> = {}): ContextoDaGaveta => ({
-  hoje: HOJE, pessoa: p, loja: CENTRO, convencao: CONV, detalhes: { ...SEM_DETALHES, faltas: 0, atrasos: 0, tarefasNoHorario: 96, turnosNaLicenca: 7 },
+  hoje: HOJE, pessoa: p, loja: CENTRO, convencao: CONV, detalhes: { ...SEM_DETALHES, faltas: 0, atrasos: 0, tarefasFeitas: 96, turnosNaLicenca: 7 },
   comValores: true, ehPresidente: true, comRecado: true, ...mais,
 });
 const GERENTE: Partial<ContextoDaGaveta> = { comValores: false, ehPresidente: false };
@@ -76,8 +76,8 @@ describe('a gaveta, com as palavras do protótipo', () => {
     ]);
     expect(parte(g, 'O que o ponto mostra')).toMatchObject({
       pares: [
-        { nome: 'Faltas', valor: 'Nenhuma', nota: null }, { nome: 'Atrasos', valor: 'Nenhum', nota: null },
-        { nome: 'Tarefas', valor: '96% feitas no horário', nota: null },
+        { nome: 'Faltas sem justificativa', valor: 'Nenhuma', nota: null }, { nome: 'Atrasos', valor: 'Nenhum', nota: null },
+        { nome: 'Tarefas', valor: '96% feitas', nota: null },
       ],
       textos: [{ nome: null, texto: 'São números. Quem conhece Ana é você.' }],
     });

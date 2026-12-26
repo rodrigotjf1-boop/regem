@@ -13,7 +13,7 @@ import {
   recusa, type Executor, type Quem, type Visao,
 } from './prazos-pessoas.comum';
 import { lerEquipe, lerLojas, versaoDosDados, type Dado, type DadosDaPessoa, type EquipeLida, type PessoaLida } from './prazos-pessoas.leitura';
-import { diaBr, ONDE, plural, primeiroNome } from './textos';
+import { diaBr, nomes, ONDE, plural, primeiroNome } from './textos';
 
 /** Com tantos dias de casa ninguém está mais na experiência: o 90º é o último. */
 const EXPERIENCIA_CABE_ATE = 89;
@@ -165,7 +165,7 @@ export class PrazosPessoasDadosService {
     const faltam = pessoas.filter((p) => p.falta.length).length;
     return {
       hoje: lojas.de(visao.unidade).hoje, comValores: visao.comValores,
-      contagem: { todos: pessoas.length, prontos: pessoas.length - faltam, faltam }, pessoas, foraDaLista: foraDaLista(lida.bloqueados),
+      contagem: { todos: pessoas.length, prontos: pessoas.length - faltam, faltam }, pessoas, foraDaLista: foraDaLista(lida),
     };
   }
 
@@ -286,15 +286,22 @@ export function pessoaNaTela(u: AuthUser, x: PessoaLida): PessoaNaTela {
   };
 }
 
-/** Quem está bloqueado sem desligamento: a tela diz quantos e onde se resolve, em vez de sumir com eles. */
-export function foraDaLista(bloqueados: number) {
-  return {
-    bloqueados,
-    texto: bloqueados
-      ? `${plural(bloqueados, 'pessoa está com o acesso bloqueado e sem a saída registrada', 'pessoas estão com o acesso bloqueado e sem a saída registrada')}: os prazos ${bloqueados === 1 ? 'dela' : 'delas'} não aparecem aqui.`
-      : '',
-    onde: ONDE.desligamento,
-  };
+/**
+ * Quem está no cadastro como empregado e não aparece: a tela diz quem, por quê e onde se arruma, em vez de sumir com ele. O acesso de
+ * presidente só o presidente lê: para os outros papéis ele nem sai do banco.
+ */
+export function foraDaLista({ bloqueados, presidentes }: Pick<EquipeLida, 'bloqueados' | 'presidentes'>) {
+  const um = (lista: readonly string[], sim: string, nao: string): string => (lista.length === 1 ? sim : nao);
+  return [
+    {
+      motivo: 'bloqueado' as const, quantos: bloqueados.length, quem: nomes(bloqueados), onde: ONDE.desligamento,
+      texto: `${plural(bloqueados.length, 'pessoa está', 'pessoas estão')} com o acesso bloqueado e sem a saída registrada: os prazos ${um(bloqueados, 'dela', 'delas')} não aparecem aqui.`,
+    },
+    {
+      motivo: 'presidente' as const, quantos: presidentes.length, quem: nomes(presidentes), onde: ONDE.colaboradores,
+      texto: `${plural(presidentes.length, 'pessoa com o acesso de presidente fica', 'pessoas com o acesso de presidente ficam')} fora: quem é sócio não tem estes prazos. ${um(presidentes, 'Se ela é empregada, mude a função dela', 'Se alguma é empregada, mude a função dela')} em ${ONDE.colaboradores.texto}: o acesso acompanha.`,
+    },
+  ].filter((x) => x.quantos > 0);
 }
 
 /** `novo`: não havia nada dito. `diferente`: havia, e a pessoa escolhe. `do_contrato`: vale o do contrato feito no Regem. */

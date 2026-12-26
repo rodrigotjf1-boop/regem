@@ -166,7 +166,7 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       const lida = await lerEquipe(banco.db, await oQueVe(banco.db, c.presidente, null), await lerLojas(banco.db, T, MEIO_DIA), MEIO_DIA);
       const comparar = (p: (typeof EQUIPE)[number]['p'], loja: string) => ({ ...p, folgas: p.folgas?.diasDaSemana ?? null, loja });
       expect(lida.pessoas.map((x) => comparar(x.p, x.loja.nome))).toEqual(EQUIPE.map((x) => ({ ...comparar(x.p, x.loja.nome), id: c.gente[x.p.id] })));
-      expect(lida.bloqueados).toBe(0);
+      expect([lida.bloqueados, lida.presidentes]).toEqual([[], []]);
       // Os feriados da cidade fecham o banco; os do país vêm com o nome que a frase usa.
       const loja = lida.pessoas[0].loja;
       expect(loja.feriadosDaCidade).toEqual(['2027-01-20', '2027-02-09', '2027-04-23']);
@@ -175,7 +175,7 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
 
     it('o presidente vê todos, com o que falta de cada um e de onde veio o que já está dito', async () => {
       const r = await ler();
-      expect(r).toMatchObject({ hoje: HOJE, comValores: true, contagem: { todos: 10, prontos: 8, faltam: 2 }, foraDaLista: { bloqueados: 0, texto: '' } });
+      expect(r).toMatchObject({ hoje: HOJE, comValores: true, contagem: { todos: 10, prontos: 8, faltam: 2 }, foraDaLista: [] });
       // Igor saiu: não há o que completar.
       expect(r.pessoas.map((p) => p.nome)).not.toContain('Igor Martins');
       expect(r.pessoas.filter((p) => p.falta.length).map((p) => [p.nome, p.faltaTexto])).toEqual([
@@ -341,15 +341,42 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       expect(await naTela(c.gente.carla)).toMatchObject({ falta: ['contrato', 'salario'], admissao: { valor: '2026-10-05' }, ferias: { ultimas: null } });
     });
 
-    it('quem está bloqueado sem a saída registrada fica fora, e a tela diz quantos e onde se resolve', async () => {
+    it('quem está bloqueado sem a saída registrada fica fora, e a tela diz quem e onde se resolve', async () => {
       await q(`update colaborador set status = 'bloqueado' where id = any($1::uuid[])`, [[c.gente.bruno, c.gente.davi]]);
       const { foraDaLista, pessoas } = await ler();
       expect(pessoas).toHaveLength(8);
-      expect(foraDaLista).toEqual({
-        bloqueados: 2, texto: '2 pessoas estão com o acesso bloqueado e sem a saída registrada: os prazos delas não aparecem aqui.',
-        onde: { texto: 'Pessoas › Gerenciamento de ponto › Registrar desligamento', rota: '/pessoas' },
-      });
-      expect((await ler(c.gerente)).foraDaLista.bloqueados).toBe(1);
+      expect(foraDaLista).toEqual([
+        {
+          motivo: 'bloqueado', quantos: 2, quem: 'Bruno Nunes e Davi Rocha',
+          texto: '2 pessoas estão com o acesso bloqueado e sem a saída registrada: os prazos delas não aparecem aqui.',
+          onde: { texto: 'Pessoas › Gerenciamento de ponto › Registrar desligamento', rota: '/pessoas' },
+        },
+      ]);
+      expect((await ler(c.gerente)).foraDaLista).toMatchObject([{ quantos: 1, quem: 'Bruno Nunes' }]);
+    });
+
+    it('quem é empregado no cadastro e tem o acesso de presidente fica fora com a frase que diz por quê, e só o presidente fica sabendo', async () => {
+      await banco.usuario(T, 'Sônia Sócia', 'presidente', banco.centro, 'clt');
+      const { foraDaLista, pessoas, contagem } = await ler();
+      expect([pessoas.length, contagem.todos]).toEqual([10, 10]);
+      expect(foraDaLista).toEqual([
+        {
+          motivo: 'presidente', quantos: 1, quem: 'Sônia Sócia',
+          texto: '1 pessoa com o acesso de presidente fica fora: quem é sócio não tem estes prazos. Se ela é empregada, mude a função dela em Cadastros › Colaboradores: o acesso acompanha.',
+          onde: { texto: 'Cadastros › Colaboradores', rota: '/cadastros' },
+        },
+      ]);
+
+      // Duas, e uma delas bloqueada: a bloqueada não trabalha com acesso nenhum, e as frases não se misturam.
+      await banco.usuario(T, 'Tito Sócio', 'presidente', null, 'clt');
+      const bloqueada = await banco.usuario(T, 'Vera Sócia', 'presidente', null, 'clt');
+      await q(`update colaborador set status = 'bloqueado' where id = $1`, [bloqueada.colaboradorId]);
+      expect((await ler()).foraDaLista).toMatchObject([{ motivo: 'presidente', quantos: 2, quem: 'Sônia Sócia e Tito Sócio' }]);
+
+      // O gerente da mesma loja não fica sabendo, nem pela contagem.
+      const doGerente = await ler(c.gerente);
+      expect(doGerente.foraDaLista).toEqual([]);
+      expect(JSON.stringify(doGerente)).not.toMatch(/presidente|Sócia/i);
     });
 
     // ─── a planilha da contabilidade ───────────────────────────────────────────────

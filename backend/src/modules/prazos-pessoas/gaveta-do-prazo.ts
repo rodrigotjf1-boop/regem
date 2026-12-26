@@ -81,16 +81,16 @@ export interface ConvencaoNaGaveta {
 
 /** O que só a gaveta aberta precisa ler. Nulo: não deu para saber, e a frase diz isso. */
 export interface DetalhesDaGaveta {
-  /** Faltas e atrasos da pessoa no período que interessa, e as tarefas feitas no horário, em porcentagem. */
+  /** Faltas sem justificativa e atrasos da pessoa no período que interessa, e quantas em cada cem tarefas dela foram feitas. */
   faltas: number | null;
   atrasos: number | null;
-  tarefasNoHorario: number | null;
+  tarefasFeitas: number | null;
   /** Quem mais da mesma função está de férias nos mesmos dias. */
   outrosDeFerias: string[];
   /** Quantos turnos dela caem na licença. */
   turnosNaLicenca: number | null;
 }
-export const SEM_DETALHES: DetalhesDaGaveta = { faltas: null, atrasos: null, tarefasNoHorario: null, outrosDeFerias: [], turnosNaLicenca: null };
+export const SEM_DETALHES: DetalhesDaGaveta = { faltas: null, atrasos: null, tarefasFeitas: null, outrosDeFerias: [], turnosNaLicenca: null };
 
 export interface ContextoDaGaveta {
   hoje: string;
@@ -174,7 +174,7 @@ const experiencia: Montar = (_l, p, c) => {
     [primeira ? 'Fim da primeira parte' : 'Fim da experiência', fim, primeira ? '45º dia' : '90º dia, o máximo da lei'],
     ...(primeira ? ([[segueSozinha ? 'Se seguir, vai até' : 'Se renovar, vai até', e.fim2, '90º dia, o máximo da lei']] as LinhaDeData[]) : []),
   ];
-  const { faltas, atrasos, tarefasNoHorario } = c.detalhes;
+  const { faltas, atrasos, tarefasFeitas } = c.detalhes;
   const topo: Topo = encerra
     ? {
         tom: passou ? 'crit' : 'warn', titulo: `Encerra em ${diaComSemana(fim, hoje)}`,
@@ -205,9 +205,9 @@ const experiencia: Montar = (_l, p, c) => {
       parte('As datas', { datas: datas(hoje, linhas) }),
       parte('O que o ponto mostra', {
         pares: [
-          { nome: 'Faltas', valor: contagem(faltas, 'falta', 'faltas', 'Nenhuma'), nota: null },
+          { nome: 'Faltas sem justificativa', valor: contagem(faltas, 'falta', 'faltas', 'Nenhuma'), nota: null },
           { nome: 'Atrasos', valor: contagem(atrasos, 'atraso', 'atrasos', 'Nenhum'), nota: null },
-          { nome: 'Tarefas', valor: tarefasNoHorario === null ? 'Nenhuma tarefa no período' : `${tarefasNoHorario}% feitas no horário`, nota: null },
+          { nome: 'Tarefas', valor: tarefasFeitas === null ? 'Nenhuma tarefa no período' : `${tarefasFeitas}% feitas`, nota: null },
         ],
         textos: nomear([[null, `São números. Quem conhece ${nome} é você.`]]),
       }),
@@ -239,7 +239,12 @@ const rescisao: Montar = (_l, p, c) => {
   const homologa = convencao?.homologaDepoisDe ?? null;
   const conferir: Array<readonly [string, string]> = [];
   if (homologa !== null && anos >= homologa)
-    conferir.push(['Homologação', `${nome} tem mais de ${plural(homologa, 'ano', 'anos')} de casa. ${convencao!.nome} manda homologar no sindicato.`]);
+    conferir.push([
+      'Homologação',
+      homologa > 0
+        ? `${nome} tem mais de ${plural(homologa, 'ano', 'anos')} de casa. ${convencao!.nome} manda homologar no sindicato.`
+        : `${convencao!.nome} manda homologar toda saída no sindicato.`,
+    ]);
   conferir.push(['Se atrasar', `A loja paga um salário a mais, para a pessoa${c.comValores && p.salario !== null ? `: ${emReais(p.salario)}` : ''}.`]);
   const pago = r.pagoEm !== null && r.comComprovante;
   return {

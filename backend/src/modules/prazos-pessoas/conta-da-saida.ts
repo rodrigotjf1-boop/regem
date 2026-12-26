@@ -218,7 +218,7 @@ export function contaDaSaida(dia: string, hoje: string, p: QuemSai, loja: Regras
   if (!naExperiencia && loja.homologaDepoisDe !== null && anos >= loja.homologaDepoisDe)
     pesa.push({
       chave: 'homologacao', tom: 'info', titulo: 'A saída é homologada no sindicato',
-      texto: `${plural(anos, 'ano', 'anos')} de casa. ${loja.convencao} pede para quem tem mais de ${plural(loja.homologaDepoisDe, 'ano', 'anos')}.`,
+      texto: `${plural(anos, 'ano', 'anos')} de casa. ${loja.convencao} pede ${loja.homologaDepoisDe > 0 ? `para quem tem mais de ${plural(loja.homologaDepoisDe, 'ano', 'anos')}` : 'em toda saída'}.`,
       fonte: null,
     });
   if (p.diasAfastada > 0)

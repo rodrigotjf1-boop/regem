@@ -29,6 +29,7 @@ export const diaDoAno = (dia: number, mes: number): string =>
 export const ONDE = {
   escala: { texto: 'Escalas', rota: '/escala' },
   desligamento: { texto: 'Pessoas › Gerenciamento de ponto › Registrar desligamento', rota: '/pessoas' },
+  colaboradores: { texto: 'Cadastros › Colaboradores', rota: '/cadastros' },
   contratacao: { texto: 'Pessoas › Contratação', rota: '/contratacao' },
   vencimentos: { texto: 'Vencimentos', rota: '/vencimentos' },
   prazos: { texto: 'Pessoas › Prazos e sindicato', rota: '/prazos-pessoas' },

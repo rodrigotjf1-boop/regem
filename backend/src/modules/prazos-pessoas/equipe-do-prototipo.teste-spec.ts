@@ -1,5 +1,6 @@
 import { somarDias } from '../../common/data';
 import { prazosDaExperiencia } from '../contrato/experiencia';
+import type { ItemDigitado } from './convencao';
 import { folgasPelaEscala, type Impedimentos } from './ferias';
 import { NADA_FEITO, SEM_RESPOSTAS, type ConvencaoDosPrazos, type ExperienciaDela, type LojaDosPrazos, type PessoaDosPrazos, type RegrasDaLista } from './linhas-dos-prazos';
 
@@ -22,6 +23,18 @@ export const NORTE: LojaDosPrazos = { ...CENTRO, id: 'norte', nome: 'Loja Norte'
 
 /** A convenção do Rio, como está no desenho. */
 export const RIO = { inicio: '2026-03-01', fim: '2028-02-29', dataBase: { dia: 1, mes: 3 }, piso: 190762, especial: 173345, multa: 45000 };
+/** As cláusulas dela, como a pessoa as digita sem o leitor de documentos. */
+export const ITENS_DO_RIO: ItemDigitado[] = [
+  { chave: 'vig', partes: { inicio: RIO.inicio, fim: RIO.fim, dataBaseDia: RIO.dataBase.dia, dataBaseMes: RIO.dataBase.mes }, clausula: '1ª', pagina: 1 },
+  { chave: 'piso_garcom', partes: { funcao: 'garcom', valor: RIO.piso / 100, especial: RIO.especial / 100 }, clausula: '3ª', pagina: 2 },
+  { chave: 'atest', partes: { quais: 'do SUS, de conveniados dele e do sindicato' }, clausula: '28ª', pagina: 9 },
+  { chave: 'gorj', partes: { resumo: 'a loja no Simples pode ficar com até 20%, para os encargos' }, clausula: '6ª e 9ª', pagina: 3 },
+  { chave: 'multa', partes: { valor: RIO.multa / 100, por: 'trabalhador' }, clausula: '42ª', pagina: 14 },
+  { chave: 'reajuste', partes: { porcento: 4.5, desde: RIO.inicio }, clausula: '4ª', pagina: 2 },
+  { chave: 'homologacao', partes: { anos: 1 }, clausula: '19ª', pagina: 7 },
+  { chave: 'quebra_material', partes: { resumo: 'só com culpa comprovada e previsão no contrato' }, clausula: '21ª', pagina: 7 },
+  { chave: 'contribuicao', partes: { resumo: 'R$ 28,00 por mês da pessoa, com direito de se opor em 30 dias' }, clausula: '30ª, 33ª e 37ª', pagina: 10 },
+];
 export const CONVENCAO: ConvencaoDosPrazos = {
   id: 'rio', nome: 'Convenção do Rio', dataBase: RIO.dataBase, desde: '2026-12-22', lojas: ['Loja Centro', 'Loja Norte'], lojasDaEmpresa: 2,
 };

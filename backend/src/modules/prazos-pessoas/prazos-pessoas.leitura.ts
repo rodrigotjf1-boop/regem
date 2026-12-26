@@ -122,8 +122,10 @@ export interface PessoaLida {
 export interface EquipeLida {
   pessoas: PessoaLida[];
   estado: EstadoDosPrazos;
-  /** Quantos estão com o acesso bloqueado e sem desligamento registrado: não dá para saber se ainda trabalham, e ficam fora. */
-  bloqueados: number;
+  /** Quem está com o acesso bloqueado e sem desligamento registrado: não dá para saber se ainda trabalha, e fica fora. */
+  bloqueados: string[];
+  /** Quem tem vínculo de empregado no cadastro e o acesso de presidente: fica fora, como o sócio. Só o presidente fica sabendo. */
+  presidentes: string[];
 }
 
 /** O contrato de hoje. Nulo: a loja ainda não disse, e pelo tempo de casa ainda pode ser experiência. */
@@ -207,7 +209,7 @@ function comAsRespostas(id: string, x: ExperienciaDela, estado: EstadoDosPrazos)
 
 /**
  * A equipe que quem pede vê: quem trabalha hoje, com vínculo de empregado, e quem saiu e ainda tem a rescisão. O sócio (nível
- * presidente) não tem prazo nenhum aqui. `pessoas`: só estas.
+ * presidente) não tem prazo nenhum aqui, mas quem está no cadastro como empregado não some calado: vai em `presidentes`. `pessoas`: só estas.
  */
 export async function lerEquipe(ex: Executor, v: Visao, lojas: Lojas, agora: Date, pessoas?: readonly string[]): Promise<EquipeLida> {
   const hoje = dataNoFuso(agora);
@@ -243,7 +245,7 @@ export async function lerEquipe(ex: Executor, v: Visao, lojas: Lojas, agora: Dat
        where c.tenant_id = ${t} ${sqlUnidadeOuRede('c.unidade_id', v.unidade)}
          ${pessoas ? sql`and c.id = any(${listaPg(pessoas)}::uuid[])` : sql``}
          and c.vinculo::text = any(${listaPg(VINCULOS_DE_EMPREGADO)}::text[])
-         and coalesce(pa.nivel, f.categoria::text, 'execucao') <> 'presidente'
+         ${v.comValores ? sql`` : sql`and coalesce(pa.nivel, f.categoria::text, 'execucao') <> 'presidente'`}
          and (c.deleted_at is null
               or (c.desligamento_data is not null
                   and (c.desligamento_data >= ${somarDias(hoje, -SAIDA_RECENTE)}::date
@@ -251,16 +253,21 @@ export async function lerEquipe(ex: Executor, v: Visao, lojas: Lojas, agora: Dat
        order by c.nome, c.id`),
   );
 
-  let bloqueados = 0;
+  const bloqueados: string[] = [];
+  const presidentes: string[] = [];
   const achadas: PessoaLida[] = [];
   for (const l of lidas) {
     const loja = lojas.de(l.loja_id);
     const x = montarPessoa(l, loja, v.comValores);
-    if (x) achadas.push({ p: x.p, loja, nivel: String(l.nivel), funcaoId: l.funcao_id, dados: x.dados });
-    else if (!l.excluida && l.status !== 'ativo') bloqueados++;
+    if (l.nivel === 'presidente') {
+      if (x && !x.saiu) presidentes.push(x.p.nome);
+    } else if (x) achadas.push({ p: x.p, loja, nivel: String(l.nivel), funcaoId: l.funcao_id, dados: x.dados });
+    else if (!l.excluida && l.status !== 'ativo') bloqueados.push(String(l.nome ?? '').trim());
   }
-  if (!achadas.length) return { pessoas: [], estado: estadoDosPrazos([]), bloqueados };
   const ids = sql`any(${listaPg(achadas.map((x) => x.p.id))}::uuid[])`;
+  // Os eventos da convenção são da empresa: valem também quando não há ninguém na equipe.
+  const estado = await lerEstado(ex, v.tenantId, ids);
+  if (!achadas.length) return { pessoas: [], estado, bloqueados, presidentes };
 
   const escalas = porPessoa(
     linhas(
@@ -293,7 +300,6 @@ export async function lerEquipe(ex: Executor, v: Visao, lojas: Lojas, agora: Dat
          order by a.primeiro_dia, a.id`),
     ),
   );
-  const estado = await lerEstado(ex, v.tenantId, ids);
   const comprovantes = new Set(
     linhas(await ex.execute(sql`select chave from prazo_pessoa_comprovante where tenant_id = ${t} and colaborador_id = ${ids}`)).map((x) => String(x.chave)),
   );
@@ -323,7 +329,7 @@ export async function lerEquipe(ex: Executor, v: Visao, lojas: Lojas, agora: Dat
       piso: piso ? { centavos: Math.round(Number(piso.valor_mes) * 100), desde: piso.desde } : null,
     };
   }
-  return { pessoas: achadas, estado, bloqueados };
+  return { pessoas: achadas, estado, bloqueados, presidentes };
 }
 
 const diasDaSemana = (v: unknown): number[] => (Array.isArray(v) ? v.map(Number) : []);
