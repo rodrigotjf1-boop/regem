@@ -18,19 +18,23 @@ import type { Preenchido } from './gaveta-guardar';
 // uma loja de comida; o prazo, a norma e a conferência de cada papel vêm da regra da cidade (fase V3). Sem a cidade ou sem a
 // regra, a tela diz por quê. "Preciso ter" põe o papel na lista como "Faltando"; "Não se aplica" tira da conta; o que já foi
 // guardado aparece como "Guardado". Cada marca vai ao servidor na hora, com a
-// mesma trava do "Guardar um papel" (a marca e o papel guardado não se cruzam).
+// mesma trava do "Guardar um papel" (a marca e o papel guardado não se cruzam). Com as certidões ligadas, elas vêm primeiro: são da
+// empresa, e não de uma loja.
 
 type Estado = { tipo: 'carregando' } | { tipo: 'erro'; msg: string } | { tipo: 'pronto'; r: OQueALojaPrecisa };
 
 export function GavetaPrecisa({
   opcoes,
   lojaInicial,
+  certidoes,
   aoFechar,
   aoMudar,
   aoGuardar,
 }: {
   opcoes: OpcoesDeVencimentos;
   lojaInicial?: string;
+  /** O bloco das certidões, só para o presidente e só com elas ligadas. */
+  certidoes?: React.ReactNode;
   aoFechar: () => void;
   aoMudar: () => void;
   aoGuardar: (p: Preenchido) => void;
@@ -153,7 +157,7 @@ export function GavetaPrecisa({
 
   return (
     <Gaveta
-      titulo="O que esta loja precisa ter"
+      titulo={certidoes ? 'O que a empresa precisa ter' : 'O que esta loja precisa ter'}
       aoFechar={aoFechar}
       media
       rodape={
@@ -163,6 +167,8 @@ export function GavetaPrecisa({
       }
     >
       <div className="space-y-4">
+        {certidoes}
+        {certidoes && <h3 className="border-t border-border pt-4 font-display text-base font-bold">Os papéis de cada loja</h3>}
         <p className="text-sm">
           O prazo e a norma de cada papel vêm das regras conferidas para a cidade. Marque o que a loja precisa ter: entra na lista como "Faltando" até alguém guardar o papel. O que não se aplica sai da conta.
         </p>

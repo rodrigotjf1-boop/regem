@@ -23,7 +23,7 @@ import {
   type FichaDaCertidao, type SituacaoDaCertidao, type TipoDeCertidao,
 } from './certidoes.regras';
 import {
-  conferirACertidao, nomeDaCertidao as nomeDe, tituloDaCertidao, type AOndeVai, type OQueFoiLido, type ResultadoGuardado,
+  conferirACertidao, nomeDaCertidao as nomeDe, tituloDaCertidao, type AOndeVai, type Conferencia, type OQueFoiLido, type ResultadoGuardado,
 } from './conferencia-da-certidao';
 import { nomeParaComparar } from './diario.regras';
 import {
@@ -46,6 +46,24 @@ const DO_GERENTE = new Set(['guardou', 'abriu', 'liberou']);
 
 /** O que muda na linha da certidão (`null` = só a versão), o que muda junto em outra tabela, e o que fica escrito. */
 type Mudanca = { muda: SQL | null; tambem?: SQL; acao: string; detalhe?: Record<string, unknown> };
+
+/** Uma certidão numa escolha ou numa resposta. */
+export type CertidaoCurta = { id: string; tipo: TipoDeCertidao; nome: string; loja: string | null };
+/** O que a leitura do arquivo devolve, para a tela e para a conversa: é proposta, e nada foi gravado. */
+export type CertidaoLida = {
+  situacao: 'lida' | 'nao_saiu' | 'nao_e_certidao' | 'sem_leitura';
+  /** `false` = papel de saúde: não entra nem com os campos preenchidos à mão (VD-9). */
+  digitar: boolean;
+  /** Em "não saiu": o que a tela do órgão escreve. Nulo = ela não diz o motivo. */
+  motivo: string | null;
+  /** Em "não saiu": o dia da consulta, quando está escrito. */
+  dia: string | null;
+  leitura: (OQueFoiLido & { tipoNome: string | null; numero: string | null }) | null;
+  certidao: CertidaoCurta | null;
+  /** Abriu na gaveta de uma, e o arquivo é de outra: a tela oferece guardar no lugar certo. */
+  outra: CertidaoCurta | null;
+  confere: Omit<Conferencia, 'details'>[];
+};
 
 const naoAcheiACertidao = () => naoAchei('Certidão não encontrada.', 'CERTIDAO_NAO_ENCONTRADA');
 const naoAcheiOArquivo = () => naoAchei('Este arquivo não está guardado.', 'ARQUIVO_NAO_ENCONTRADO');
@@ -294,7 +312,7 @@ export class CertidoesService {
    * fica: quem guarda é a pessoa. Sem `certidaoId`, a certidão é a do tipo e do CNPJ lidos. A foto da tela que diz "não foi emitida" volta
    * como `nao_saiu`, com o motivo que ela escreve, ou nenhum.
    */
-  async ler(u: AuthUser, corpo: unknown, arquivo: ArquivoEnviado | undefined, agora = new Date(), opcoes = { conferirTeto: true }) {
+  async ler(u: AuthUser, corpo: unknown, arquivo: ArquivoEnviado | undefined, agora = new Date(), opcoes = { conferirTeto: true }): Promise<CertidaoLida> {
     exigirDisponivel();
     exigirPresidente(u);
     const { certidaoId } = lerPelaPorta(LerCertidaoDto, corpo);
@@ -313,9 +331,11 @@ export class CertidoesService {
         'JA_GUARDADA', { certidaoId: igual.id },
       );
 
-    const naTela = (c: Certidao | null) => c && { id: c.id, tipo: c.tipo, nome: tituloDaCertidao(c.tipo), loja: c.loja?.nome ?? null };
-    const parou = (situacao: 'nao_e_certidao' | 'sem_leitura', motivo: string) => ({
-      situacao, motivo, dia: null, leitura: null, certidao: naTela(alvo), outra: null, confere: [],
+    const naTela = (c: Certidao | null): CertidaoCurta | null => c && { id: c.id, tipo: c.tipo, nome: tituloDaCertidao(c.tipo), loja: c.loja?.nome ?? null };
+    const parou = (situacao: 'nao_e_certidao' | 'sem_leitura', motivo: string): CertidaoLida => ({
+      situacao,
+      digitar: motivo !== NAO_E_CERTIDAO.saude,
+      motivo, dia: null, leitura: null, certidao: naTela(alvo), outra: null, confere: [],
     });
 
     // Papel de saúde para aqui, sem IA nenhuma, como em Vencimentos.
@@ -346,14 +366,12 @@ export class CertidoesService {
     };
     const confere = certidao ? conferirACertidao(lido, this.aOndeVai(certidao, cadastro)).linhas : [];
     return {
-      situacao: saiu ? ('lida' as const) : ('nao_saiu' as const),
-      /** Em "não saiu": o que a tela do órgão escreve. Nulo = ela não diz o motivo. */
+      situacao: saiu ? 'lida' : 'nao_saiu',
+      digitar: true,
       motivo: saiu ? null : lida.motivo,
-      /** Em "não saiu": o dia da consulta, quando está escrito. */
       dia: saiu ? null : lida.dia,
       leitura: { ...lido, tipoNome: lida.tipo && tituloDaCertidao(lida.tipo) },
       certidao: naTela(certidao),
-      /** Abriu na gaveta de uma, e o arquivo é de outra: a tela oferece guardar no lugar certo. */
       outra: alvo && dona && dona.id !== alvo.id ? naTela(dona) : null,
       // Da que não saiu, só há a conferir de quem ela é.
       confere: confere.filter((l) => saiu || l.oQue === 'certidao' || l.oQue === 'cnpj').map(({ oQue, estado, frase, code }) => ({ oQue, estado, frase, code })),
@@ -385,6 +403,7 @@ export class CertidoesService {
     exigirPresidente(u);
     const d = lerPelaPorta(EnviarCertidaoDto, corpo);
     const { bytes, mime } = this.abrirOArquivo(arquivo);
+    if (medirOPapel(bytes, mime).saude) throw recusa(NAO_E_CERTIDAO.saude, 'PAPEL_DE_SAUDE');
     const hash = sha256(bytes);
     const chave = d.chave.toLowerCase();
     const numero = deFora(d.numero, 80) || null;
@@ -624,8 +643,9 @@ export class CertidoesService {
 
       const quem = quemFaz(u);
       const [nova] = linhas(await tx.execute(sql`
-        insert into certidao_dependencia (tenant_id, chave, nome, ate, certidoes, por_id, por_nome)
-        values (${u.tenantId}::uuid, ${chave}::uuid, ${nome}, ${d.ate}::date, ${listaPg(certidoes)}::uuid[], ${quem.id}::uuid, ${quem.nome})
+        insert into certidao_dependencia (tenant_id, chave, nome, ate, certidoes, por_id, por_nome, criado_em)
+        values (${u.tenantId}::uuid, ${chave}::uuid, ${nome}, ${d.ate}::date, ${listaPg(certidoes)}::uuid[], ${quem.id}::uuid, ${quem.nome},
+                ${agora.toISOString()}::timestamptz)
         returning id::text as id`));
       for (const c of escolhidas) {
         await this.garantirLinha(tx, u.tenantId, c);

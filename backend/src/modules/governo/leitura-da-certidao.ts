@@ -1,5 +1,6 @@
 import { cnpjComMascara, cnpjDoCampo } from '../../common/cnpj';
 import { ehDia } from '../../common/regras-escala';
+import type { MimeDoPapel } from '../vencimentos/arquivo-do-papel';
 import { FRASES_DA_LEITURA, jsonDaResposta, MAX_TOKENS_DA_LEITURA, pareceSaude, PRAZO_DA_LEITURA_MS } from '../vencimentos/leitura-do-papel';
 import type { PedidoDeLeitura } from '../vencimentos/leitor/leitura-em-passos';
 import { TIPOS_DE_CERTIDAO, type TipoDeCertidao } from './certidoes.regras';
@@ -46,7 +47,7 @@ export const INSTRUCOES_DA_CERTIDAO = [
 ].join('\n');
 
 /** Para `VencimentoLeituraService.chamar`. */
-export const pedidoDaCertidao = (bytes: Buffer, mime: string, prazoMs = PRAZO_DA_LEITURA_MS): Omit<PedidoDeLeitura, 'passo'> => ({
+export const pedidoDaCertidao = (bytes: Buffer, mime: MimeDoPapel, prazoMs = PRAZO_DA_LEITURA_MS): Omit<PedidoDeLeitura, 'passo'> => ({
   bytes,
   mime,
   system: INSTRUCOES_DA_CERTIDAO,
