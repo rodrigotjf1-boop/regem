@@ -167,7 +167,7 @@ export class PedidosLeituraService {
     if ((situacao === 'todos' || situacao === 'feito') && itens.length < POR_PAGINA && quantosFeitos) {
       const r = linhas(
         await this.db.execute(sql`
-          select * from (${feitos}) f order by f.feito_dia desc, f.id collate "C" limit ${POR_PAGINA - itens.length} offset ${Math.max(0, inicio - daSituacao.length)}`),
+          select * from (${feitos}) f order by f.feito_dia desc, f.numero desc nulls last, f.id collate "C" limit ${POR_PAGINA - itens.length} offset ${Math.max(0, inicio - daSituacao.length)}`),
       );
       itens.push(...r.map((l) => this.linhaFeita(l, hoje)));
     }

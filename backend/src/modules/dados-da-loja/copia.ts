@@ -215,6 +215,9 @@ async function oAtendimento(l: Leitor): Promise<Secao[]> {
   const casos = await ler(
     l, 'atendimento_chamado', sql`tipo, status, decisao, pedido_numero, ${noDia('criado_em', l.z)} as dia, ${noDia('resolvido_em', l.z)} as resolvido`, sql`order by criado_em desc, id`,
   );
+  const daLoja = (tabela: string) => sql`(select u.nome from unidade u where u.id = ${sql.raw(tabela)}.unidade_id) as loja`;
+  const naoBuscadas = await ler(l, 'retirada_nao_buscada', sql`numero, total, ${noDia('em', l.z)} as dia, ${daLoja('retirada_nao_buscada')}`, sql`order by em desc, id`);
+  const retirada = await ler(l, 'retirada_cliente', sql`situacao, motivo, ${noDia('em', l.z)} as dia, ${daLoja('retirada_cliente')}`, sql`order by em desc, id`);
   const [fora] = await ler(l, 'marketing_optout', sql`${noDia('min(criado_em)', l.z)} as dia, count(*)::int as n`, sql``);
   return [
     ...secao('Avaliações', {
@@ -232,6 +235,20 @@ async function oAtendimento(l: Leitor): Promise<Secao[]> {
           ROTULO_DO_TIPO[c.tipo] ?? 'Atendimento', c.decisao === 'aceito' && 'A loja aceitou', c.decisao === 'recusado' && 'A loja não aceitou',
           c.status === 'resolvido' ? (c.resolvido ? `Resolvido em ${c.resolvido}` : 'Resolvido') : 'Ainda aberto',
         ),
+      })),
+    }),
+    ...secao('Retiradas não buscadas', {
+      chave: 'naoBuscadas',
+      linhas: naoBuscadas.map((r): Linha => ({
+        forte: comVirgula(r.dia, r.numero && `pedido ${r.numero}`, r.loja), texto: emFrases('O pedido ficou pronto e não foi buscado', `Total: ${dinheiro(r.total)}`),
+      })),
+      nota: 'Por esta conta, a loja pode pedir que a retirada seja paga antes.',
+    }),
+    ...secao('Decisão sobre a retirada', {
+      chave: 'decisaoRetirada',
+      linhas: retirada.map((r): Linha => ({
+        forte: comVirgula(r.dia, r.loja),
+        texto: emFrases(r.situacao === 'bloqueado' ? 'A loja bloqueou a retirada neste cadastro' : 'A loja liberou a retirada neste cadastro', limpo(r.motivo) && `Motivo: ${limpo(r.motivo)}`),
       })),
     }),
     ...secao('Lista de quem não recebe promoção', !!fora?.n && { chave: 'semPromocao', linhas: [{ texto: `O seu número está nela desde ${fora.dia}. É por isso que a loja não manda promoção.` }] }),

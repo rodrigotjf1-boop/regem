@@ -100,6 +100,7 @@ const PROPRIO: Record<string, (x: Contexto) => Record<string, any>> = {
   dados_arquivo: (x) => ({
     pedido_id: x.pedidoDeDadosId, tipo: 'copia', conteudo: Buffer.from(x.texto), mime: 'application/pdf', bytes: 10, vence_em: emDias(7), endereco_hash: letras(20), codigo_hash: letras(20),
   }),
+  retirada_cliente: () => ({ situacao: 'bloqueado' }),
   marketing_consentimento: (x) => ({ acao: 'aceite', telefone_chave: chaveTelefone(x.telefone) }),
   cardapio_interacao: (x) => ({ tipo: 'busca', termo: x.nome }),
   cliente_escolha: () => ({ escolha: 'maior_de_18', origem: 'painel' }),

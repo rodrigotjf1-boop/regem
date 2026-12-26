@@ -263,6 +263,20 @@ describe('o que a loja tem', () => {
     expect(t[6].slice(2)).toEqual(['neu', 'Fica']);
   });
 
+  it('a retirada não buscada: quem apaga vê que o bloqueio acaba junto; na cópia, vai o que a loja decidiu', () => {
+    const um = c({ cadastros: 1, naoBuscadas: 1, decisaoRetirada: 1 });
+    expect(curto(f.oQueSai(um, false)).slice(1)).toEqual([
+      ['1 retirada não buscada', 'A conta volta a zero, e o bloqueio por ela acaba', 'crit', 'Apaga'],
+      ['Decisão sobre a retirada', 'O que a loja decidiu deixa de valer', 'crit', 'Apaga'],
+    ]);
+    expect(curto(f.oQueSai(c({ naoBuscadas: 3, decisaoRetirada: 2 }), false, true))).toEqual([
+      ['3 retiradas não buscadas', 'A conta voltou a zero', 'crit', 'Saiu'], ['2 decisões sobre a retirada', 'O que a loja decidiu deixou de valer', 'crit', 'Saiu'],
+    ]);
+    expect(curto(f.oQueVai(um, false)).slice(1)).toEqual([
+      ['1 retirada não buscada', '', 'ok', 'Vai'], ['Decisão sobre a retirada', 'O que a loja decidiu, quando e por quê', 'ok', 'Vai'],
+    ]);
+  });
+
   it('a cópia: as mesmas contagens, e a do Renato depois de entregue', () => {
     expect(curto(f.oQueVai(c({ cadastros: 1, enderecos: 1, pedidos: 7, notas: 1 }), false, true))).toEqual([
       ['Cadastro', '1 endereço', 'ok', 'Foi'], ['7 pedidos', '', 'ok', 'Foi'], ['1 nota fiscal', '', 'ok', 'Foi'],

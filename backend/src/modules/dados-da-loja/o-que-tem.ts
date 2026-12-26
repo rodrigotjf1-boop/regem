@@ -13,7 +13,8 @@ import { LinhaDoMapa, MAPA, linhasDaParte } from './mapa-dos-dados';
 // coisa mudou no meio, nada sai, e ela vê a de agora.
 
 export const CHAVES_DA_CONTAGEM = [
-  'cadastros', 'enderecos', 'conversas', 'pedidos', 'notas', 'cashback', 'pontos', 'premios', 'avaliacoes', 'casos', 'semPromocao', 'fichas', 'entrevistas', 'talentos', 'decisoes',
+  'cadastros', 'enderecos', 'conversas', 'pedidos', 'notas', 'cashback', 'pontos', 'premios', 'avaliacoes', 'casos', 'naoBuscadas', 'decisaoRetirada', 'semPromocao', 'fichas',
+  'entrevistas', 'talentos', 'decisoes',
 ] as const;
 /** Quantos de cada. `cashback` em centavos; `conversas`, `semPromocao`, `entrevistas` e `talentos` são 0 ou 1 (a mensagem nova não muda o que sai). */
 export type Contagem = Record<(typeof CHAVES_DA_CONTAGEM)[number], number>;
@@ -76,6 +77,8 @@ export async function contarDaPessoa(ex: Executor, p: Pessoa): Promise<Contagem>
              ${quantas('cashback_vale', p, VALE_LIVRE)} + ${quantas('fidelidade_resgate', p, VALE_LIVRE)} + ${quantas('clube_direito', p, premioLivre(hojeISO()))} as premios,
              ${quantas('pedido_avaliacao', p)} as avaliacoes,
              ${quantas('atendimento_chamado', p)} as casos,
+             ${quantas('retirada_nao_buscada', p)} as nao_buscadas,
+             ${quantas('retirada_cliente', p)} as decisao_retirada,
              ${alguma([linhaDo('marketing_optout')], p)} as sem_promocao,
              ${alguma([linhaDo('pre_entrevista')], p)} as entrevistas,
              ${alguma([linhaDo('candidato')], p, NO_BANCO_DE_TALENTOS)} as talentos,
@@ -84,8 +87,8 @@ export async function contarDaPessoa(ex: Executor, p: Pessoa): Promise<Contagem>
   const n = (v: unknown) => Number(v ?? 0);
   return {
     cadastros: p.clientes.length, enderecos: n(l.enderecos), conversas: n(l.conversas), pedidos: p.pedidos.length, notas: n(l.notas), cashback: n(l.cashback), pontos: n(l.pontos),
-    premios: n(l.premios), avaliacoes: n(l.avaliacoes), casos: n(l.casos), semPromocao: n(l.sem_promocao), fichas: p.candidatos.length, entrevistas: n(l.entrevistas),
-    talentos: n(l.talentos), decisoes: n(l.decisoes),
+    premios: n(l.premios), avaliacoes: n(l.avaliacoes), casos: n(l.casos), naoBuscadas: n(l.nao_buscadas), decisaoRetirada: n(l.decisao_retirada),
+    semPromocao: n(l.sem_promocao), fichas: p.candidatos.length, entrevistas: n(l.entrevistas), talentos: n(l.talentos), decisoes: n(l.decisoes),
   };
 }
 

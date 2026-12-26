@@ -91,7 +91,11 @@ const CLIENTE: LinhaDoMapa[] = [
   }),
   semNome('pedidos', 'comanda', { comanda: 'id' }, {
     cliente: 'null', obs: 'null', identificador: 'null', motivo_cancelamento: CANCELADO_SEM_A_FALA, updated_at: 'now()',
-  }, 'A venda do pedido no caixa.', { cpf: 'o CPF que a pessoa pediu na nota' }),
+  }, 'A venda do pedido no caixa.', {
+    cpf: 'o CPF que a pessoa pediu na nota',
+    // Como em `motivo_cancelamento`: o que a equipe escreveu fica. Aqui o cliente nunca escreve: quem pede é alguém da equipe, no caixa.
+    cancelamento_pedido_motivo: 'o motivo que a equipe escreveu ao pedir o cancelamento da venda',
+  }),
   semNome('pedidos', 'comanda_item', { comanda: 'comanda_id' }, { observacao: 'null', updated_at: 'now()' }, 'O item vendido, sem o recado.'),
   semNome('pedidos', 'producao_pedido', { comanda: 'comanda_id' }, { obs: 'null', updated_at: 'now()' }, 'O cartão da cozinha, sem o recado.'),
   semNome('pedidos', 'producao_pedido_item', { cozinha: 'pedido_id' }, { observacao: 'null', updated_at: 'now()' },
@@ -111,6 +115,7 @@ const CLIENTE: LinhaDoMapa[] = [
   semNome('pedidos', 'estoque_baixa_pendente', { pedido: 'pedido_id', comanda: 'comanda_id' }, { ultimo_erro: 'null' }, 'A baixa do estoque que ainda falta.'),
   semNome('pedidos', 'entregador_chegada', { pedido: 'pedido_id' }, { lat: 'null', lng: 'null' }, 'Que o entregador chegou, sem o lugar.'),
   semNome('pedidos', 'pedido_chegada', { pedido: 'id' }, { obs: 'null', onde: 'null', updated_at: 'now()' }, 'A hora em que a pessoa chegou para retirar.'),
+  semNome('pedidos', 'retirada_espera', { pedido: 'id' }, { respondeu: 'null', respondeu_em: 'null', updated_at: 'now()' }, 'O aviso do pedido pronto, sem a resposta da pessoa.'),
   semNome('pedidos', 'entregador_aviso', { pedido: 'pedido_id' }, { texto: 'null' }, 'O recado que foi ao entregador.', { resposta: 'o que o entregador marcou' }),
   semNome('pedidos', 'pedido_origem', { pedido: 'pedido_id' }, { gclid: 'null', gbraid: 'null', wbraid: 'null', fbclid: 'null', ids_expurgados_em: 'coalesce(ids_expurgados_em, now())' },
     'De qual anúncio veio, sem o código do clique.'),
@@ -244,8 +249,9 @@ const EQUIPE: LinhaDoMapa[] = [
     'entregador_saida', 'entregador_oferta', 'entregador_fila', 'entregador_preferencia', 'entregador_dispositivo', 'entregador_posicao', 'entregador_localizacao'),
   ...fica('equipe', USO,
     'ciencia', 'comunicado_leitura', 'clima_participacao', 'clima_resposta', 'equipe_membro', 'atendimento_presenca', 'bot_atendimento', 'desperdicio', 'ocorrencia',
-    'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'dados_pin', 'gestor_whatsapp', 'aviso_gestor_whatsapp',
+    'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'conciliacao_pin', 'dados_pin', 'gestor_whatsapp', 'aviso_gestor_whatsapp',
     'graph_clique_pedido', 'orzuni_clique_pedido', 'messenger_escolha', 'integracao_autorizacao_trava', 'pedido_manutencao', 'sessao_corte'),
+  ...fica('equipe', 'A planilha da cozinha, com quem anotou e a foto do visor: a Vigilância pede para ver.', 'cozinha_medida', 'cozinha_decisao'),
   ...fica('equipe', 'A trilha de quem fez o quê: não se apaga.', 'audit_log'),
   ...fica('equipe', MISTER,
     'mister_aprendizado', 'mister_aprovacao', 'mister_calado', 'mister_conversa', 'mister_decisao', 'mister_diario', 'mister_documento', 'mister_enviada',
@@ -254,12 +260,12 @@ const EQUIPE: LinhaDoMapa[] = [
 ];
 
 const OUTROS: LinhaDoMapa[] = [
-  ...fica('outros', 'O dono e a empresa.', 'empresa', 'unidade', 'cardapio_config', 'fiscal_config', 'cadastro_pendente', 'secullum_ligacao'),
+  ...fica('outros', 'O dono e a empresa.', 'empresa', 'unidade', 'cardapio_config', 'fiscal_config', 'cadastro_pendente', 'secullum_ligacao', 'dados_ajuste'),
   ...fica('outros', 'O fornecedor e quem recebe da loja.',
     'fornecedor', 'fornecedor_recebe', 'fornecedor_recebe_historico', 'conta_pagar', 'conta_pagar_evento', 'conta_pagar_baixa', 'conta_todo_mes', 'titulo_financeiro',
     'nota_compra', 'nota_compra_evento', 'nota_compra_resposta', 'mister_de_para', 'quem_cobra'),
-  ...fica('outros', 'O contador da loja.', 'contador', 'fiscal_conferencia_lote'),
-  ...fica('outros', 'O papel da loja: alvará, contrato, seguro, conta.', 'vencimento_papel', 'vencimento_mandado', 'vencimento_ficha'),
+  ...fica('outros', 'O contador da loja.', 'contador', 'fiscal_conferencia_lote', 'conciliacao_config', 'conciliacao_fechamento'),
+  ...fica('outros', 'O papel da loja: alvará, contrato, seguro, conta.', 'vencimento_papel', 'vencimento_mandado', 'vencimento_ficha', 'taxa_combinada'),
   ...fica('outros', 'O entregador da plataforma, que não é cliente da loja.', 'pedido_logistica'),
   ...fica('outros', 'Quem trabalha na DMS.', 'usuario_distribuicao', 'distribuicao_auditoria', 'suporte_sessao', 'dependencia_vencida', 'revenda'),
 ];
@@ -277,13 +283,18 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
   ],
   'a data e a conta tiradas de um papel da loja': ['vencimento_data', 'vencimento_consumo'],
   'o extrato do banco, com o nome de quem pagou já escondido na gravação': ['banco_lancamento'],
+  // Quem gravar o relatório da maquininha ou do vale em `conciliacao_informado_item` tira o nome de quem pagou, como no extrato.
+  'a conta do repasse, com o número do pedido, o valor, a data e o motivo que a loja escreveu': [
+    'conciliacao_informado', 'conciliacao_informado_item', 'conciliacao_casamento', 'conciliacao_ajuste', 'conciliacao_marca', 'conciliacao_fechamento_item',
+  ],
   'a contagem de uma rotina, sem dizer de quem': ['cardapio_evento', 'perfil_cliente_execucao'],
   'nome de produto, insumo, categoria, escolha ou etiqueta': [
     'produto', 'produto_variacao', 'categoria_item', 'categoria_produto', 'complemento', 'complemento_grupo', 'complemento_opcao', 'comanda_item_complemento', 'opcao', 'item_estoque',
     'ficha_tecnica', 'ficha_ingrediente', 'etiqueta_template', 'mister_apelido', 'conferencia_app_ignorado', 'fiscal_conferencia_evento', 'clube_premio', 'fidelidade_plano', 'cupom',
+    'cozinha_esfriamento',
   ],
   'nome de setor, função, turno, lugar, aparelho, lista ou regra da loja': [
-    'entregador_config', 'etiqueta', 'setor', 'funcao', 'esocial_funcao', 'turno', 'equipe', 'equipamento', 'perfil_acesso', 'mesa', 'checklist', 'checklist_item', 'contagem_lista', 'compra_lista', 'janela_pico',
+    'entregador_config', 'etiqueta', 'setor', 'funcao', 'esocial_funcao', 'turno', 'equipe', 'equipamento', 'aparelho', 'perfil_acesso', 'mesa', 'checklist', 'checklist_item', 'contagem_lista', 'compra_lista', 'janela_pico',
     'horario_especial', 'feriado', 'evento_loja', 'pulso_evento', 'tipo_ocorrencia', 'forma_pagamento', 'cardapio_area_entrega', 'cardapio_bairro', 'vaga', 'vaga_qr',
   ],
   'o que a loja disse à SEFAZ sobre a própria emissão': ['fiscal_contingencia', 'fiscal_inutilizacao'],
@@ -321,6 +332,7 @@ export const SO_CODIGO: Readonly<Record<string, readonly string[]>> = {
   beneficio_estorno_pendente: ['beneficio', 'status'],
   estoque_baixa_pendente: ['status'],
   pedido_chegada: ['origem'],
+  retirada_espera: ['adiado_por'],
   entregador_aviso: ['origem', 'motivo'],
   pedido_origem: ['lk', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'campaign_id', 'adset_id', 'adgroup_id', 'ad_id'],
   encomenda_recorrencia: ['tipo', 'forma_pagamento', 'dias', 'hora'],
@@ -337,7 +349,7 @@ export const QUEM_FEZ = /(^|_)por_nome$|^(quem|ator|autor)_nome$/;
 
 /** Os nomes de coluna que costumam levar dado de pessoa. A varredura olha as de texto, jsonb e arquivo com um destes pedaços. */
 export const COLUNA_DE_PESSOA =
-  /(^|_)(nome|apelido|telefone2?|fone|celular|whatsapp|email|cpf|rg|pis|documento|endereco|rua|logradouro|bairro|cep|referencia|nascimento|aniversario|contato|destinatario|remetente|cliente|pessoa|autor|assinante|usuario|texto|mensagem|msg|comentario|observacao|obs|relato|pergunta|respostas?|conversa|memoria|detalhe|conteudo|corpo|raw|payload|dados|foto|arquivo|anexo|midia|audio|jid|psid|igsid|ip|quer|frase|justificativa)(_|$)/;
+  /(^|_)(nome|apelido|telefone2?|fone|celular|whatsapp|email|cpf|rg|pis|documento|endereco|rua|logradouro|bairro|cep|referencia|nascimento|aniversario|contato|destinatario|remetente|cliente|pessoa|autor|assinante|usuario|texto|mensagem|msg|comentario|observacao|obs|relato|pergunta|respostas?|respondeu|conversa|memoria|detalhe|conteudo|corpo|raw|payload|dados|foto|arquivo|anexo|midia|audio|jid|psid|igsid|ip|quer|frase|justificativa)(_|$)/;
 
 /** O lugar e o nascimento são dado de pessoa em QUALQUER tipo de coluna: número, data ou texto. */
 export const LUGAR_OU_NASCIMENTO = /(^|_)(lat|lng|lon|latitude|longitude|nascimento)(_|$)/;

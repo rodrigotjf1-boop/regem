@@ -261,6 +261,9 @@ const item = (titulo: string, detalhe: string, tom: Tom, destino: string): Item 
  * As linhas de "O que sai e o que fica" (apagar) e de "O que vai na cópia". Só o que existe vira linha, e a quantidade é a que o servidor
  * contou. `feito`: a mesma lista depois, pela contagem que ficou na prova.
  */
+/** A loja decide uma vez por pessoa e por loja: com mais de uma loja, há mais de uma decisão. */
+const decisaoDaRetirada = (c: Contagem): string => (c.decisaoRetirada > 1 ? `${c.decisaoRetirada} decisões sobre a retirada` : 'Decisão sobre a retirada');
+
 export function oQueSai(c: Contagem, daVagaPrimeiro: boolean, feito = false): Item[] {
   const apaga = feito ? 'Saiu' : 'Apaga';
   const semNome = feito ? 'Ficou sem o nome' : 'Sem o nome';
@@ -275,6 +278,9 @@ export function oQueSai(c: Contagem, daVagaPrimeiro: boolean, feito = false): It
     ...(ganhos ? [item('Pontos e prêmios', ganhos, 'warn', junto)] : []),
     ...(c.avaliacoes ? [item(plural(c.avaliacoes, 'avaliação', 'avaliações'), 'A nota fica, sem o comentário', 'warn', semNome)] : []),
     ...(c.casos ? [item(`${plural(c.casos, 'caso', 'casos')} no Atendimento`, 'Sem o nome e sem a conversa', 'warn', semNome)] : []),
+    // A conta e a decisão são o bloqueio de quem não busca o pedido: quem confirma precisa saber que ele acaba junto.
+    ...(c.naoBuscadas ? [item(plural(c.naoBuscadas, 'retirada não buscada', 'retiradas não buscadas'), feito ? 'A conta voltou a zero' : 'A conta volta a zero, e o bloqueio por ela acaba', 'crit', apaga)] : []),
+    ...(c.decisaoRetirada ? [item(decisaoDaRetirada(c), feito ? 'O que a loja decidiu deixou de valer' : 'O que a loja decidiu deixa de valer', 'crit', apaga)] : []),
     ...(c.notas ? [item(plural(c.notas, 'nota fiscal', 'notas fiscais'), 'A lei manda guardar por 5 anos', 'neu', fica)] : []),
     ...(c.semPromocao ? [item('Lista de quem não recebe promoção', 'É ela que garante que nenhuma promoção chega', 'neu', fica)] : []),
   ];
@@ -299,6 +305,8 @@ export function oQueVai(c: Contagem, daVagaPrimeiro: boolean, feito = false): It
     ...(c.conversas ? [item('Conversas', 'No WhatsApp da loja', 'ok', vai)] : []),
     ...(c.avaliacoes ? [item(plural(c.avaliacoes, 'avaliação', 'avaliações'), '', 'ok', vai)] : []),
     ...(c.casos ? [item(`${plural(c.casos, 'caso', 'casos')} no Atendimento`, 'O assunto e como acabou', 'ok', vai)] : []),
+    ...(c.naoBuscadas ? [item(plural(c.naoBuscadas, 'retirada não buscada', 'retiradas não buscadas'), '', 'ok', vai)] : []),
+    ...(c.decisaoRetirada ? [item(decisaoDaRetirada(c), 'O que a loja decidiu, quando e por quê', 'ok', vai)] : []),
     ...(c.semPromocao ? [item('Lista de quem não recebe promoção', 'O número está nela', 'ok', vai)] : []),
   ];
   const vaga: Item[] = [

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
 import { ESCOLHAS } from '../perfil-cliente/escolhas-do-cliente';
 import { cifrar } from '../../common/cifra-segredo';
+import { chaveTelefone } from '../../common/telefone-chave';
 import { comEmpresaNoBanco } from '../../db/pool-com-empresa';
 import { acharAPessoa } from './a-pessoa';
 import { FOTO, HOJE, LojaDeTeste, PIN, PIN_ERRADO, abrirALoja, celular, codigo, em, insere, novo } from './a-loja-de-teste.teste-spec';
@@ -71,6 +72,8 @@ export function provaDaCopia(url: () => string): void {
         await l.q(`update clube_direito set valido_ate = current_date + 30, revogado_em = null where tenant_id = $1 and cliente_id = $2`, [l.T, g.clienteId]);
         await l.q(`update candidato set comunicacao_aceita_em = now(), comunicacao_cancelada_em = null where id = $1`, [g.candidatoId]);
         await l.q(`update candidato_decisao set decisao = 'nao_seguir', motivo = 'horario', decidido_por_nome = 'Quem Decidiu' where candidato_id = $1`, [g.candidatoId]);
+        await l.q(`update retirada_nao_buscada set por_nome = 'Quem Decidiu' where tenant_id = $1 and telefone_chave = $2`, [l.T, chaveTelefone(g.telefone)]);
+        await l.q(`update retirada_cliente set por_nome = 'Quem Decidiu' where tenant_id = $1 and telefone_chave = $2`, [l.T, chaveTelefone(g.telefone)]);
         return g;
       };
       const ler = async (g: { clienteId: string }, daVagaPrimeiro = false) => {
@@ -85,7 +88,7 @@ export function provaDaCopia(url: () => string): void {
         // Nenhuma contagem pode ser zero aqui: a chave que ficasse de fora passaria sem ser olhada.
         expect(CHAVES_DA_CONTAGEM.filter((k) => !contagem[k])).toEqual([]);
         for (const k of ['cadastros', 'fichas'] as const) expect([k, linhasDe(secoes, k).length]).toEqual([k, contagem[k]]);
-        for (const k of ['enderecos', 'pedidos', 'notas', 'premios', 'avaliacoes', 'casos', 'decisoes'] as const) {
+        for (const k of ['enderecos', 'pedidos', 'notas', 'premios', 'avaliacoes', 'casos', 'naoBuscadas', 'decisaoRetirada', 'decisoes'] as const) {
           expect([k, linhasDe(secoes, k).flatMap((b) => b.linhas ?? []).length]).toEqual([k, contagem[k]]);
         }
         for (const k of ['conversas', 'cashback', 'pontos', 'semPromocao', 'entrevistas', 'talentos'] as const) expect([k, linhasDe(secoes, k).flatMap((b) => b.linhas ?? []).length > 0]).toEqual([k, true]);
@@ -96,7 +99,7 @@ export function provaDaCopia(url: () => string): void {
         expect(papel).toContain(ela.rua);
         const dela = marcasDe(outra);
         for (const x of [...dela.palavras, dela.fim]) expect(papel).not.toContain(x);
-        // Quem decidiu a vaga e quem atende não são dado dela.
+        // Quem decidiu a vaga, quem decidiu sobre a retirada e quem atende não são dado dela.
         expect(papel).not.toContain('Quem Decidiu');
         expect(papel).not.toMatch(/undefined|null|NaN|\[object/);
       });
@@ -107,6 +110,23 @@ export function provaDaCopia(url: () => string): void {
         expect(contagem).toEqual({ ...CONTAGEM_VAZIA, cadastros: 1 });
         expect(secoes.map((s) => s.titulo)).toEqual(['Cadastro']);
         expect(secoes[0].blocos).toEqual([{ chave: 'cadastros', campos: expect.arrayContaining([['Nome', 'Lia Campos']]) }]);
+      });
+
+      it('a retirada que ela não buscou e o que a loja decidiu por isso: o dia, a loja e o motivo, sem quem decidiu', async () => {
+        const telefone = celular();
+        const clienteId = await l.cliente('Lia Campos', telefone);
+        const da = { tenant_id: l.T, telefone_chave: chaveTelefone(telefone), por_nome: 'Quem Decidiu' };
+        await insere(l.pool, 'retirada_nao_buscada', { ...da, id: randomUUID(), unidade_id: l.CENTRO, numero: '57', total: 42.5, canal: 'cardapio', em: em('2027-05-10', '23:30') });
+        await insere(l.pool, 'retirada_cliente', { ...da, id: randomUUID(), unidade_id: l.CENTRO, situacao: 'bloqueado', motivo: 'deixou o pedido pronto', em: em('2027-05-11', '10:00') });
+        await insere(l.pool, 'retirada_cliente', { ...da, id: randomUUID(), unidade_id: l.NORTE, situacao: 'liberado', motivo: 'ligou e explicou', em: em('2027-05-12', '10:00') });
+        const { contagem, secoes } = await ler({ clienteId });
+        expect([contagem.naoBuscadas, contagem.decisaoRetirada]).toEqual([1, 2]);
+        expect(linhasDe(secoes, 'naoBuscadas')[0].linhas).toEqual([{ forte: '10/05/2027, pedido 57, Loja Centro', texto: 'O pedido ficou pronto e não foi buscado. Total: R$ 42,50.' }]);
+        expect(linhasDe(secoes, 'decisaoRetirada')[0].linhas).toEqual([
+          { forte: '12/05/2027, Loja Norte', texto: 'A loja liberou a retirada neste cadastro. Motivo: ligou e explicou.' },
+          { forte: '11/05/2027, Loja Centro', texto: 'A loja bloqueou a retirada neste cadastro. Motivo: deixou o pedido pronto.' },
+        ]);
+        expect(tudo(secoes)).not.toContain('Quem Decidiu');
       });
 
       it('a parte da vaga vem primeiro quando o pedido é de quem mandou a ficha', async () => {

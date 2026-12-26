@@ -249,7 +249,9 @@ export function provaDosPedidos(url: () => string): void {
         const pagina = async (n: number) => (await outra.leitura.listar(outra.paulo, null, { pagina: String(n) }, HOJE)) as ListaDoPresidente;
         const [p1, p2, p3] = [await pagina(1), await pagina(2), await pagina(3)];
         expect([p1.itens.length, p2.itens.length, p3.itens.length, p1.total]).toEqual([50, 6, 0, 56]);
-        expect(p1.itens[0].nome).toBe('Lia Campos');
+        // O que está aberto primeiro; dos feitos no mesmo dia, o mais novo primeiro.
+        expect(p1.itens.slice(0, 4).map((i) => i.nome)).toEqual(['Lia Campos', 'Pessoa 55', 'Pessoa 54', 'Pessoa 53']);
+        expect(p2.itens.at(-1)?.nome).toBe('Pessoa 01');
         expect(new Set([...p1.itens, ...p2.itens].map((i) => i.id)).size).toBe(56);
       } finally {
         await outra.fechar();

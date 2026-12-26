@@ -265,8 +265,9 @@ descrever('retirada que ninguém busca (Postgres)', () => {
     expect(await classe()).toBeNull();
     lista = await svc.lista(l.t, null);
     expect(lista.linhas[0]).toMatchObject({ situacao: 'liberado', aMao: true, pedidos: 0, motivo: 'ligou e pediu desculpas', decididoPor: 'Ana' });
-    expect(auditados[0]).toMatchObject({ acao: 'liberou_cliente_para_retirada', unidadeId: l.u });
-    expect(JSON.stringify(auditados)).not.toContain(TEL); // só o final do telefone vai para a auditoria
+    // Nem o telefone nem o motivo vão para a auditoria: ficam na decisão, que sai quando a pessoa pede.
+    expect(auditados[0]).toMatchObject({ acao: 'liberou_cliente_para_retirada', unidadeId: l.u, detalhe: { letras: 'ligou e pediu desculpas'.length } });
+    expect(JSON.stringify(auditados)).not.toMatch(new RegExp(`${TEL.slice(-4)}|desculpas`));
     await svc.decidir(pessoa(l), l.u, { telefone: TEL, situacao: 'bloqueado', motivo: 'trote' });
     expect(await classe()).toBe('bloqueado');
     expect(await q('select 1 from retirada_cliente where tenant_id = $1', [l.t])).toHaveLength(1);
