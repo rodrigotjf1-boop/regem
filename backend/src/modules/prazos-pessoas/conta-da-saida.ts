@@ -100,6 +100,10 @@ function mesesDoDecimo(admissao: string, fim: string): number {
   return n;
 }
 
+/** 8% por mês, mais o do 13º (13/12), e 40% disso: 0,08 × 13/12 × 0,4 = 13/375. */
+const quarentaPorCentoDoFgts = (salario: number, admissao: string, fim: string): number => Math.round((salario * avos(admissao, fim) * 13) / 375);
+const SALDO_NA_CAIXA = 'Pelo salário de hoje. O saldo certo está na Caixa';
+
 /** Os dias trabalhados no mês da saída: no mês da admissão, contam a partir dela. O mês tem 30 dias. */
 const diasNoMes = (admissao: string, dia: string): number =>
   Math.min(30, diasEntre(oMaior(`${dia.slice(0, 7)}-01`, admissao), dia) + 1);
@@ -107,6 +111,7 @@ const diasNoMes = (admissao: string, dia: string): number =>
 export function contaDaSaida(dia: string, hoje: string, p: QuemSai, loja: RegrasDaLoja): ContaDaSaida {
   const por = (d: string): string => diaComSemana(d, hoje);
   const naExperiencia = p.experienciaAte !== null && dia <= p.experienciaAte;
+  const falta = p.experienciaAte === null ? 0 : Math.max(0, diasEntre(dia, p.experienciaAte));
   const anos = anosDeCasa(p.admissao, dia);
   const aviso = naExperiencia ? 0 : diasDeAviso(anos);
   const fim = somarDias(dia, aviso);
@@ -122,19 +127,21 @@ export function contaDaSaida(dia: string, hoje: string, p: QuemSai, loja: Regras
   let depois: string | null = null;
 
   if (p.experienciaAte !== null) {
-    const falta = Math.max(0, diasEntre(dia, p.experienciaAte));
     pesa.push(
       falta
         ? {
             chave: 'experiencia', tom: 'warn', titulo: `Está em experiência até ${por(p.experienciaAte)}`,
-            texto: 'Encerrar no dia não tem aviso nem os 40% do FGTS. Antes, a loja paga metade dos dias que faltam.', fonte: 'clt',
+            texto: 'Encerrar no dia não tem aviso nem os 40% do FGTS. Antes, a loja paga metade dos dias que faltam e os 40% do FGTS.', fonte: 'clt',
           }
         : {
             chave: 'experiencia', tom: 'info', titulo: `A experiência acaba em ${por(p.experienciaAte)}`,
             texto: 'Depois desse dia o contrato é normal, com aviso e os 40% do FGTS.', fonte: 'clt',
           },
     );
-    if (falta) somar('metade_do_prazo', 'Metade dos dias que faltam', Math.round((sal * falta) / 60), `${plural(falta, 'dia', 'dias')} até o fim`, 'clt');
+    if (falta) {
+      somar('metade_do_prazo', 'Metade dos dias que faltam', Math.round((sal * falta) / 60), `${plural(falta, 'dia', 'dias')} até o fim`, 'clt');
+      somar('multa_fgts', '40% do FGTS', quarentaPorCentoDoFgts(sal, p.admissao, fim), SALDO_NA_CAIXA, 'fgtsAntesDoFim');
+    }
   }
 
   if (!naExperiencia) {
@@ -173,8 +180,7 @@ export function contaDaSaida(dia: string, hoje: string, p: QuemSai, loja: Regras
       somar('ferias_atuais', 'Férias do período atual', Math.round((sal * (doAtual + doSeguinte) * 4) / 36), nota, 'clt');
     }
 
-    // 8% por mês, mais o do 13º (13/12), e 40% disso: 0,08 × 13/12 × 0,4 = 13/375.
-    somar('multa_fgts', '40% do FGTS', Math.round((sal * avos(p.admissao, fim) * 13) / 375), 'Pelo salário de hoje. O saldo certo está na Caixa', 'fgts');
+    somar('multa_fgts', '40% do FGTS', quarentaPorCentoDoFgts(sal, p.admissao, fim), SALDO_NA_CAIXA, 'fgts');
 
     if (loja.dataBase) {
       const base = proximaDataBase(loja.dataBase, fim);
@@ -227,7 +233,7 @@ export function contaDaSaida(dia: string, hoje: string, p: QuemSai, loja: Regras
     resumo: naExperiencia ? 'Na experiência não há aviso prévio.' : `Aviso de ${aviso} dias. Trabalhado ou pago, o contrato termina em ${por(fim)}.`,
     total: salario === null ? null : itens.reduce((s, i) => s + i.valor, 0),
     rodape: naExperiencia
-      ? `${itens.length ? 'Mais' : 'Só'} os dias trabalhados, o 13º e as férias do período. A contabilidade calcula.`
+      ? `${falta ? 'Mais' : 'Só'} os dias trabalhados, o 13º e as férias do período. A contabilidade calcula.`
       : `Com o aviso pago, sem trabalhar. A rescisão sai em 10 dias: até ${por(pagar.prazo)}. O valor certo é o da contabilidade.`,
   };
 }

@@ -240,13 +240,14 @@ const sair = (id: string, dia: string, muda: Partial<QuemSai> = {}, loja: Partia
 describe('antes de desligar: os centavos do protótipo', () => {
   // [quem, dia, aviso, fim, itens na ordem, total, a partir de quando não custa o salário a mais]
   it.each<[string, string, number, string, number[], number, string | null]>([
-    ['ana', '2026-12-28', 0, '2026-12-28', [8950], 8950, null],
+    // Diferença do desenho: encerrar a experiência antes do fim paga também os 40% do FGTS (Decreto 99.684/1990, art. 14).
+    ['ana', '2026-12-28', 0, '2026-12-28', [8950, 6205], 15155, null],
     ['bruno', '2026-12-28', 36, '2027-02-02', [200667, 258000, 17917, 286667, 262778, 260867, 215000], 1501896, '2027-01-24'],
     ['carla', '2026-12-28', 36, '2027-02-02', [191333, 246000, 17083, 273333, 136667, 213200, 205000], 1282616, '2027-01-24'],
     ['davi', '2026-12-28', 33, '2027-01-30', [169867, 200200, 15167, 242667, 242667, 151424, 182000], 1203992, '2027-01-27'],
     ['elisa', '2026-12-28', 33, '2027-01-30', [172667, 203500, 15417, 246667, 185000, 134680, 185000], 1142931, '2027-01-27'],
     ['fabio', '2026-12-28', 33, '2027-01-30', [182000, 214500, 16250, 260000, 108333, 114920, 195000], 1091003, '2027-01-27'],
-    ['gustavo', '2026-12-28', 0, '2026-12-28', [41767], 41767, null],
+    ['gustavo', '2026-12-28', 0, '2026-12-28', [41767, 18616], 60383, null],
     ['otavio', '2026-12-28', 33, '2027-01-30', [182000, 214500, 16250, 260000, 86667, 108160, 195000], 1062577, '2027-01-27'],
     ['ana', '2026-12-31', 0, '2026-12-31', [], 0, null],
     ['bruno', '2026-12-31', 36, '2027-02-05', [215000, 258000, 17917, 286667, 262778, 260867, 215000], 1516229, '2027-01-24'],
@@ -263,8 +264,8 @@ describe('antes de desligar: os centavos do protótipo', () => {
     ['elisa', '2027-03-15', 33, '2027-04-17', [92500, 203500, 61667, 246667, 226111, 147507], 977952, null],
     ['fabio', '2027-02-10', 33, '2027-03-15', [65000, 214500, 48750, 260000, 130000, 121680], 839930, null],
     ['fabio', '2027-08-02', 33, '2027-09-04', [13000, 214500, 130000, 260000, 260000, 162240], 1039740, null],
-    ['gustavo', '2026-12-31', 0, '2026-12-31', [32817], 32817, null],
-    ['gustavo', '2027-01-05', 0, '2027-01-05', [17900], 17900, null],
+    ['gustavo', '2026-12-31', 0, '2026-12-31', [32817, 18616], 51433, null],
+    ['gustavo', '2027-01-05', 0, '2027-01-05', [17900, 18616], 36516, null],
     ['otavio', '2027-01-20', 33, '2027-02-22', [130000, 214500, 32500, 260000, 108333, 114920, 195000], 1055253, '2027-01-27'],
     ['otavio', '2027-08-02', 33, '2027-09-04', [13000, 214500, 130000, 260000, 238333, 155480], 1011313, null],
   ])('%s em %s', (id, dia, aviso, fim, itens, total, depois) => {
@@ -333,6 +334,25 @@ describe('antes de desligar: os casos que o exemplo não tem', () => {
     const c = sair('ana', '2027-01-05');
     expect([c.naExperiencia, c.aviso, c.itens.map((i) => i.chave)]).toEqual([false, 30, ['dias', 'aviso', 'decimo', 'ferias_atuais', 'multa_fgts', 'salario_da_data_base']]);
     expect(c.pesa[0]).toMatchObject({ tom: 'info', titulo: 'A experiência acaba em quinta, 31/12' });
+  });
+
+  it('na experiência, os 40% do FGTS só entram quando ela acaba antes do dia', () => {
+    // Gustavo está em experiência até 11/01: no último dia, nada além do que ele já ganhou.
+    const noDia = sair('gustavo', '2027-01-11');
+    expect([noDia.naExperiencia, noDia.aviso, noDia.itens, noDia.total]).toEqual([true, 0, [], 0]);
+    expect(noDia.rodape).toBe('Só os dias trabalhados, o 13º e as férias do período. A contabilidade calcula.');
+    const antes = sair('gustavo', '2027-01-01');
+    expect(antes.itens.map((i) => [i.chave, i.valor, i.fonte])).toEqual([
+      ['metade_do_prazo', Math.round((179000 * 10) / 60), 'clt'],
+      // Três meses de casa, a 8% com o 13º: 40% disso.
+      ['multa_fgts', Math.round(179000 * 3 * 0.08 * (13 / 12) * 0.4), 'fgtsAntesDoFim'],
+    ]);
+    expect(antes.total).toBe(29833 + 18616);
+    expect(antes.pesa[0]).toMatchObject({ titulo: 'Está em experiência até segunda, 11/01/2027', texto: expect.stringMatching(/Antes, a loja paga metade dos dias que faltam e os 40% do FGTS\.$/) });
+    expect(antes.rodape).toMatch(/^Mais os dias trabalhados/);
+    // Sem o salário não há número, e a ressalva continua escrita.
+    const semSalario = sair('gustavo', '2027-01-01', { salario: null });
+    expect([semSalario.itens, semSalario.total, semSalario.pesa[0].texto]).toEqual([[], null, antes.pesa[0].texto]);
   });
 
   it('a proteção anotada vale também na experiência, e só até o dia', () => {

@@ -212,11 +212,11 @@ const experiencia: Montar = (_l, p, c) => {
         textos: nomear([[null, `São números. Quem conhece ${nome} é você.`]]),
       }),
       parte('Se encerrar no dia', {
-        textos: nomear([[null, 'Não tem aviso prévio nem os 40% do FGTS. A rescisão é paga em 10 dias. Antes do dia, a loja paga metade do que faltava.']]),
+        textos: nomear([[null, 'Não tem aviso prévio nem os 40% do FGTS. A rescisão é paga em 10 dias. Antes do dia, a loja paga metade do que faltava e os 40% do FGTS.']]),
       }),
     ],
     acoes: acoes(c, [...escolhas, ['adiar', 'Lembrar depois']]),
-    fontes: ['clt'],
+    fontes: ['clt', 'fgtsAntesDoFim'],
   };
 };
 

@@ -11,6 +11,7 @@ export interface Fonte {
 
 const LIDAS = '2026-12-14';
 const LIDAS_DEPOIS = '2026-12-24';
+const LIDAS_NO_ACERTO = '2026-12-25';
 
 export const FONTES = {
   clt: { nome: 'CLT (Decreto-Lei 5.452/1943)', url: 'https://www.planalto.gov.br/ccivil_03/decreto-lei/del5452.htm', lidaEm: LIDAS },
@@ -24,6 +25,8 @@ export const FONTES = {
   pertoDoReajuste: { nome: 'Lei 7.238/1984, art. 9º', url: 'https://www.planalto.gov.br/ccivil_03/leis/1980-1988/L7238.htm', lidaEm: LIDAS },
   fimDoAviso: { nome: 'TST, Tema 228', url: 'https://tesesesumulas.com.br/tese/tst/228', lidaEm: LIDAS_DEPOIS },
   fgts: { nome: 'Lei 8.036/1990, art. 18', url: 'https://www.planalto.gov.br/ccivil_03/leis/l8036consol.htm', lidaEm: LIDAS },
+  /** Encerrar um contrato com data para acabar antes do dia também paga os 40%, além da metade dos dias que faltam. */
+  fgtsAntesDoFim: { nome: 'Decreto 99.684/1990, art. 14', url: 'https://www.planalto.gov.br/ccivil_03/decreto/d99684.htm', lidaEm: LIDAS_NO_ACERTO },
   exameDeSaida: {
     nome: 'NR-7, item 7.5.11',
     url: 'https://www.gov.br/trabalho-e-emprego/pt-br/acesso-a-informacao/participacao-social/conselhos-e-orgaos-colegiados/comissao-tripartite-partitaria-permanente/normas-regulamentadora/normas-regulamentadoras-vigentes/nr-07-atualizada-2022-1.pdf',
@@ -119,7 +122,7 @@ export const REGRAS: readonly RegraDoPrazo[] = [
     nome: 'Experiência',
     regra: 'No máximo 90 dias, com uma renovação só. Passou do dia, vira contrato normal.',
     avisa: '10 e 3 dias antes do 45º e do 90º dia',
-    fontes: ['clt'],
+    fontes: ['clt', 'fgtsAntesDoFim'],
   },
   {
     assunto: 'ferias',
