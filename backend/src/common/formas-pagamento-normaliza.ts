@@ -6,7 +6,7 @@
 //   crédito  = Cartão de crédito | CREDIT | credit_card | Cartão/card (Anota: decide pelo cardSelected)
 //   débito   = Cartão de débito | DEBIT | debit_card
 //   VR       = Vale-refeição | MEAL_VOUCHER | vr
-//   online   = Pago online | online | DIGITAL_WALLET | OTHER
+//   online   = Pago online | online | DIGITAL_WALLET | OTHER pago no app do iFood
 //   (entrega/retirada/balcao = TIPO de entrega vazado → tratado como "a combinar")
 
 export type TipoForma = 'dinheiro' | 'pix' | 'credito' | 'debito' | 'vr' | 'online' | 'outro';
@@ -21,6 +21,24 @@ export const LABEL_FORMA: Record<TipoForma, string> = {
   online: 'Pago online',
   outro: 'A combinar',
 };
+
+/**
+ * O iFood manda `OTHER` na forma que o app dele não detalha (o saldo iFood Pago, por exemplo) — e o cliente JÁ PAGOU no app:
+ * `payments.methods[].type` = ONLINE. Sem olhar isso, o pedido pago virava "A combinar", e a via dizia "PAGO - NADA A COBRAR" e
+ * "Pagamento: A combinar" (ERR-2019, 26/12/2026). Só vale para a forma sem nome e com TODAS as partes pagas no app.
+ */
+function pagoNoApp(forma: string, raw: any): boolean {
+  if (forma && !/^(other|outro|outros)$/.test(forma)) return false;
+  const partes = raw?.payments?.methods;
+  return Array.isArray(partes) && partes.length > 0 && partes.every((m: any) => String(m?.type ?? '').toUpperCase() === 'ONLINE' || m?.prepaid === true);
+}
+
+/** A forma a mostrar no papel: o pedido já pago nunca sai "A combinar" (a venda gravada antes da correção, o canal que não disse). */
+export function formaDoPedidoPago(forma: string | null | undefined, pago: boolean): string | undefined {
+  const t = String(forma ?? '').trim();
+  if (!t) return undefined;
+  return pago && /^(a[ _-]?combinar|other|outros?)$/i.test(t) ? LABEL_FORMA.online : t;
+}
 
 export function normalizarFormaPagamento(
   bruto?: string | null,
@@ -41,7 +59,7 @@ export function normalizarFormaPagamento(
   else if (/(cart[aã]o|\bcard\b)/.test(s))
     tipo = /(d[eé]b)/.test(detalheCartao) ? 'debito' : 'credito'; // genérico → raw decide
   else if (/(carteira|wallet|pago online|online|prepaid|pr[eé].?pago)/.test(s)) tipo = 'online';
-  else tipo = 'outro'; // OTHER / entrega / retirada / balcao / vazio → a combinar
+  else tipo = pagoNoApp(s, raw) ? 'online' : 'outro'; // OTHER / entrega / retirada / balcao / vazio → a combinar
 
   return { tipo, label: LABEL_FORMA[tipo] };
 }

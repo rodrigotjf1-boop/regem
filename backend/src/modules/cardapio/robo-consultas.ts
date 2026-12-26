@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { linhaDoAtendente } from './dias-especiais';
+import { agoraEmSaoPaulo as dataEmSaoPaulo, diaCurto, diaDaSemanaDe, especialDaData, somarDias, type DiaEspecialDoHorario } from '../../common/horario-da-data';
+import { faixaDeHoras, linhaDoAtendente, type SituacaoDosDiasEspeciais } from './dias-especiais';
 
 // AS CONSULTAS DO ROBÔ (Fase 2 do robô de WhatsApp, 29/10/2026) — resumos do cardápio público (`CardapioService.menu`)
 // no tamanho que um modelo de linguagem lê sem se perder: a mesma fonte do cardápio online, então preço, esgotado,
@@ -45,6 +46,89 @@ export function horariosDaSemana(horarios: unknown): { dia: string; abre: string
     .filter((h) => h && h.ativo && h.abre && h.fecha && DIAS[Number(h.dia)])
     .sort((a, b) => Number(a.dia) - Number(b.dia) || String(a.abre).localeCompare(String(b.abre)))
     .map((h) => ({ dia: DIAS[Number(h.dia)], abre: String(h.abre), fecha: String(h.fecha), fechaNoDiaSeguinte: String(h.fecha) <= String(h.abre) }));
+}
+
+/** Uma linha da semana; a do dia especial traz a data dela e como são as outras semanas. */
+export type LinhaDaSemana = {
+  dia: string;
+  abre?: string;
+  fecha?: string;
+  fechaNoDiaSeguinte?: boolean;
+  fechada?: true;
+  /** "25/12 (Natal)": o horário da linha vale só nesta data. */
+  soNestaData?: string;
+  /** Como é este dia da semana nas outras semanas. */
+  nasOutrasSemanas?: string;
+  /** O dia especial de um horário só, numa tabela que vale para a entrega e a retirada. */
+  atencao?: string;
+};
+
+/**
+ * A SEMANA COM O DIA ESPECIAL DENTRO (a noite de 25/12/2026). O Natal foi até 00:30 e a sexta comum vai até 02:30: a consulta trazia a
+ * tabela da semana e, ao lado, a lista dos dias especiais, e a IA leu a linha da sexta — 25 conversas ouviram "retirada até 02:30".
+ * Agora a linha do dia da semana que cai num dia especial (hoje e os 6 dias seguintes) já é a do dia especial, com a data e o horário
+ * das outras semanas ao lado. Até o meio-dia, a noite de ontem também conta: quem pergunta às 00:50 fala dela. `conjunto` = de
+ * quem é a tabela; null = vale para a entrega e a retirada (o dia especial de um só vira `atencao`).
+ */
+export function semanaComOsDiasEspeciais(
+  horarios: unknown,
+  situacao: Pick<SituacaoDosDiasEspeciais, 'proximos' | 'ontem'> | null | undefined,
+  conjunto: 'entrega' | 'retirada' | null,
+  agora: Date = new Date(),
+): LinhaDaSemana[] {
+  const semana = horariosDaSemana(horarios);
+  const especiais = [...(situacao?.ontem ?? []), ...(Array.isArray(situacao?.proximos) ? situacao!.proximos : [])] as DiaEspecialDoHorario[];
+  if (!semana.length || !especiais.length) return semana;
+  const { dia: hoje } = dataEmSaoPaulo(agora);
+  const inicio = situacao?.ontem?.length ? -1 : 0;
+  const porDia = new Map<number, LinhaDaSemana[]>(DIAS.map((nome, i) => [i, semana.filter((l) => l.dia === nome)]));
+  for (let i = 0; i < 7; i++) {
+    const data = somarDias(hoje, inicio + i);
+    const d = diaDaSemanaDe(data);
+    const normais = porDia.get(d) as LinhaDaSemana[];
+    const e = especialDaData(especiais.filter((x) => x.conjunto === 'todos' || (conjunto != null && x.conjunto === conjunto)), data);
+    if (e) {
+      const quando = `${diaCurto(data)} (${e.nome})`;
+      const nasOutrasSemanas = normais.length ? normais.map((n) => faixaDeHoras(String(n.abre), String(n.fecha))).join(' e ') : 'fechada';
+      porDia.set(d, [
+        e.funcionamento === 'fechada'
+          ? { dia: DIAS[d], fechada: true, soNestaData: quando, nasOutrasSemanas }
+          : { dia: DIAS[d], abre: String(e.abre), fecha: String(e.fecha), fechaNoDiaSeguinte: String(e.fecha) <= String(e.abre), soNestaData: quando, nasOutrasSemanas },
+      ]);
+      continue;
+    }
+    const deUmSo = conjunto == null ? especialDaData(especiais.filter((x) => x.conjunto !== 'todos'), data) : null;
+    if (deUmSo && normais.length) porDia.set(d, normais.map((n) => ({ ...n, atencao: linhaDoAtendente(deUmSo) })));
+  }
+  return DIAS.flatMap((_, i) => porDia.get(i) as LinhaDaSemana[]);
+}
+
+// ───────────────────────── o bairro que a loja atende só em parte ─────────────────────────
+
+/**
+ * A loja escreve no NOME do bairro que só entrega em parte dele ("Ramos (Parcial Consultar area)"): 3 bairros da loja-piloto, um deles
+ * com a taxa zerada — em 25/12/2026 o cliente ouviu "R$ 0,00" para um lugar que a equipe tinha de conferir.
+ */
+export function bairroSoEmParte(nome: unknown): boolean {
+  return /\b(parcial|parcialmente|em parte|so parte|uma parte|consultar|consulte)\b/.test(normalizar(nome));
+}
+
+/** "Ramos (Parcial Consultar area)" → "Ramos". O nome sem a marca fica como está. */
+export function nomeDoBairroLimpo(nome: unknown): string {
+  const cru = String(nome ?? '').replace(/\s+/g, ' ').trim();
+  if (!bairroSoEmParte(cru)) return cru;
+  const limpo = cru
+    .replace(/[([][^)\]]*[)\]]?/g, ' ')
+    .split(/\s[-–—:/]\s|\b(?:parcial|parcialmente|em parte|s[oó] parte|uma parte|consultar|consulte)\b/i)[0]
+    .replace(/\s+/g, ' ')
+    .trim();
+  return limpo || cru;
+}
+
+/** O bairro como o atendente o lê na lista: o de parte sem a marca no nome e, com a taxa zerada, sem dizer "R$ 0,00". */
+function bairroDaListaDoRobo(b: any): { nome: string; taxa: string | null; soEmParte?: true } {
+  if (!bairroSoEmParte(b?.nome)) return { nome: b.nome, taxa: reais(b.taxa) };
+  return { nome: nomeDoBairroLimpo(b.nome), taxa: Number(b.taxa) > 0 ? reais(b.taxa) : 'a equipe confirma', soEmParte: true };
 }
 
 /** Entrega por distância: as faixas (até X km → taxa), da menor para a maior; taxa zero vira "grátis". */
@@ -112,11 +196,18 @@ export function resumoDaLoja(menu: any, linkCardapio: string, agora: Date = new 
     abertaAgora: !!menu?.abertaAgora,
     horario: menu?.horarioLabel ?? null,
     proximaAbertura: menu?.proximaAbertura ?? null,
-    horariosDaSemana: horariosDaSemana(menu?.horarios),
+    // Com o dia especial dentro da linha dele (`semanaComOsDiasEspeciais`): o que vale nesta semana, e como são as outras.
+    horariosDaSemana: semanaComOsDiasEspeciais(
+      menu?.horarios,
+      menu?.diasEspeciais,
+      Array.isArray(menu?.horariosRetirada) ? 'entrega' : null,
+      agora,
+    ),
     // A retirada com horário próprio (03/12/2026, teste do dono — ERR-1245): o `horariosDaSemana` é o da ENTREGA e a hora em que
     // a retirada fecha só chegava com ela aberta (a "situação agora"); fechada, o atendente dizia "também vai até 00:30, igual à
     // entrega" — o cadastro dizia 03:00. `horariosValem` diz qual vale para quê.
-    horariosDaRetirada: tipos.retirada && Array.isArray(menu?.horariosRetirada) ? horariosDaSemana(menu.horariosRetirada) : null,
+    horariosDaRetirada:
+      tipos.retirada && Array.isArray(menu?.horariosRetirada) ? semanaComOsDiasEspeciais(menu.horariosRetirada, menu?.diasEspeciais, 'retirada', agora) : null,
     horariosValem: !tipos.retirada
       ? 'horariosDaSemana é o horário da entrega'
       : Array.isArray(menu?.horariosRetirada)
@@ -166,7 +257,7 @@ export function resumoDaLoja(menu: any, linkCardapio: string, agora: Date = new 
       : null,
     contatos: { instagram: loja.instagram ?? null, site: loja.site ?? null },
     taxaPor: porDistancia ? 'distancia' : porArea ? 'mapa' : 'bairro',
-    bairros: porArea ? [] : (Array.isArray(menu?.bairros) ? menu.bairros : []).map((b: any) => ({ nome: b.nome, taxa: reais(b.taxa) })),
+    bairros: porArea ? [] : (Array.isArray(menu?.bairros) ? menu.bairros : []).map(bairroDaListaDoRobo),
     // Por distância não há bairro: o robô lê as faixas e explica que o cardápio calcula pelo endereço (no teste de
     // 29/10 ele dizia "não entregamos em Copacabana" sem saber disso).
     entregaPorDistancia: porDistancia ? { faixas: faixasDeEntrega(loja.raios), comoFunciona: COMO_FUNCIONA_A_DISTANCIA } : null,
@@ -454,7 +545,7 @@ export function fraseDaCoberturaDoBairro(cobertura: unknown, bairro: string): st
 export const PEDIR_LOCALIZACAO_PELO_BOTAO =
   'Peça a localização pelo botão: escreva, como ÚLTIMA linha da resposta, exatamente LOCAL: pedir (o sistema troca a linha pelo botão "Enviar localização"; nunca explique a linha). Diga para tocar no botão e escolher "Enviar localização atual" — a "localização em tempo real" não chega até nós.';
 
-export function taxaDoBairro(menu: any, bairro: string) {
+export function taxaDoBairro(menu: any, bairro: string, tem: { localizacao?: boolean; rua?: boolean } = {}) {
   const bairros: any[] = Array.isArray(menu?.bairros) ? menu.bairros : [];
   const modo = menu?.loja?.areaModo === 'raio' ? 'distancia' : menu?.loja?.areaModo === 'mapa' ? 'mapa' : 'bairro';
   if (modo === 'distancia') {
@@ -462,8 +553,35 @@ export function taxaDoBairro(menu: any, bairro: string) {
   }
   if (modo === 'mapa') return { modo, encontrado: false, ...taxasDasAreas(menu?.areas) };
   const q = normalizar(bairro);
-  if (!q) return { modo, encontrado: false, bairros: bairros.slice(0, 60).map((b) => ({ nome: b.nome, taxa: reais(b.taxa) })) };
-  const exato = bairros.find((b) => normalizar(b.nome) === q);
+  if (!q)
+    return {
+      modo,
+      encontrado: false,
+      // A localização (ou só a rua) numa loja que cobra por bairro: três clientes a mandaram em 25/12/2026 e ouviram "não consegui
+      // confirmar". O ponto não diz a taxa da lista; o bairro, sim — e é só perguntar.
+      ...(tem.localizacao || tem.rua
+        ? {
+            precisa: 'bairro',
+            comoResponder: `A taxa desta loja é por bairro. ${tem.localizacao ? 'Agradeça a localização e pergunte' : 'Pergunte'} só em que bairro fica: com ele, consulte de novo e a taxa sai na hora. A localização ajuda o entregador no pedido.`,
+          }
+        : {}),
+      bairros: bairros.slice(0, 60).map(bairroDaListaDoRobo),
+    };
+  const exato = bairros.find((b) => normalizar(b.nome) === q) ?? bairros.find((b) => normalizar(nomeDoBairroLimpo(b.nome)) === q);
+  if (exato && bairroSoEmParte(exato.nome)) {
+    const b = bairroDaListaDoRobo(exato);
+    const comTaxa = Number(exato.taxa) > 0;
+    return {
+      modo,
+      encontrado: true,
+      bairro: b.nome,
+      soEmParte: true,
+      taxa: b.taxa,
+      comoResponder: comTaxa
+        ? `A loja entrega só em parte do bairro ${b.nome}, com a taxa de ${b.taxa}. Diga as duas coisas e peça a rua e o número: a equipe confere se o endereço está na parte atendida.`
+        : `A loja entrega só em parte do bairro ${b.nome}, e a taxa é a equipe que confirma. Diga isso, peça a rua e o número e chame a equipe (chamar_atendente) com o endereço.`,
+    };
+  }
   if (exato) return { modo, encontrado: true, bairro: exato.nome, taxa: reais(exato.taxa) };
   const parecidos = bairros
     .filter((b) => {
@@ -471,6 +589,6 @@ export function taxaDoBairro(menu: any, bairro: string) {
       return n.includes(q) || q.includes(n);
     })
     .slice(0, 5)
-    .map((b) => ({ nome: b.nome, taxa: reais(b.taxa) }));
+    .map(bairroDaListaDoRobo);
   return { modo, encontrado: false, parecidos };
 }

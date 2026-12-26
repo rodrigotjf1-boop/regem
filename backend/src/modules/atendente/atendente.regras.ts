@@ -185,6 +185,9 @@ export function resumoDoCliente(c: any): string {
     linhas.push(`- Pedido em andamento: nº ${c.pedidoFeito.numero} — ${c.pedidoFeito.situacao || 'veja a situação em pedidos_do_cliente'}.`);
   }
   if (c.emCurso) linhas.push('- Há um pedido sendo montado nesta conversa: continue por ver_pedido, sem mandar o link.');
+  // 25/12/2026: às 00:31, com o pedido pronto para registrar, a "situação da loja" dizia fechada e o atendente se despediu do cliente.
+  const ateQuando = typeof c.pedido?.terminaDepoisDoFechamento === 'string' ? c.pedido.terminaDepoisDoFechamento.trim() : '';
+  if (c.emCurso && ateQuando) linhas.push(`- ${ateQuando}`);
   const ult = c.ultimoPedido;
   if (ult && Array.isArray(ult.itens) && ult.itens.length) {
     linhas.push(`- Último pedido${ult.quando ? ` (${ult.quando})` : ''}: ${ult.itens.slice(0, 6).join(', ')}.`);
@@ -195,6 +198,34 @@ export function resumoDoCliente(c: any): string {
         ...linhas,
       ].join('\n')
     : '';
+}
+
+/** O que ficou gravado da conversa depois da última resposta do atendente (`AtendenteMemoriaService.oQueAconteceuDepois`). */
+export type DepoisDaUltimaResposta = {
+  mensagens: { daLoja: boolean; texto: string | null; tipo: string; em: Date }[];
+  resolvidoEm: Date | null;
+};
+const MENSAGENS_DO_DEPOIS = 8;
+
+/**
+ * O bloco que conta à IA o que a loja fez enquanto ela não falava: até as 8 últimas mensagens, terminando na última DA LOJA (o que o
+ * cliente escreveu depois dela é a pergunta de agora), e o caso que a equipe encerrou. Sem nada da loja, vazio.
+ */
+export function blocoDoQueAconteceuDepois(d: DepoisDaUltimaResposta): string {
+  const mensagens = Array.isArray(d?.mensagens) ? d.mensagens : [];
+  const ultimaDaLoja = mensagens.map((m) => m.daLoja).lastIndexOf(true);
+  if (ultimaDaLoja < 0 && !d?.resolvidoEm) return '';
+  const linhas = mensagens.slice(0, ultimaDaLoja + 1).slice(-MENSAGENS_DO_DEPOIS).map((m) => {
+    const texto = String(m.texto ?? '').replace(/\s+/g, ' ').trim();
+    return `- ${horaEmBrasilia(m.em)}, ${m.daLoja ? 'a loja' : 'o cliente'}: ${texto ? `"${texto.length > 220 ? `${texto.slice(0, 220)}…` : texto}"` : `[${m.tipo}]`}`;
+  });
+  return [
+    'DEPOIS DA SUA ÚLTIMA RESPOSTA (do sistema; o cliente já viu o que a loja mandou — a equipe pela tela ou um aviso automático):',
+    ...linhas,
+    ...(d.resolvidoEm ? [`- ${horaEmBrasilia(d.resolvidoEm)}: a equipe encerrou o caso desta conversa.`] : []),
+    'Continue daqui: não repita o que a loja já disse e não desdiga a equipe.' +
+      (d.resolvidoEm ? ' Nunca diga que a equipe "já foi avisada" nem que ela "vai responder" pelo caso encerrado: se o cliente ainda precisar dela, chame de novo.' : ''),
+  ].join('\n');
 }
 
 /** Os campos do pedido do chat que a IA lê (os mesmos que as instruções do chat citam — `robo-instrucoes.ts` › oPedidoNoChat). */
@@ -1189,6 +1220,51 @@ function paginaDoLink(endereco: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** As páginas dos links que aparecem num texto (ou num JSON): o que o Regem devolveu à IA nesta conversa. */
+export function paginasDosLinks(...textos: unknown[]): Set<string> {
+  const paginas = new Set<string>();
+  for (const t of textos)
+    for (const m of (typeof t === 'string' ? t : (JSON.stringify(t ?? '') ?? '')).matchAll(/https?:\/\/[^\s"'<>\\]+/gi)) {
+      const p = paginaDoLink(m[0]);
+      if (p) paginas.add(p);
+    }
+  return paginas;
+}
+
+/** O site das páginas do Regem (o mesmo de `CardapioService.linkDoCardapio`), sem o "www.". */
+export function siteDoCardapio(env: NodeJS.ProcessEnv = process.env): string {
+  try {
+    return new URL(env.CARDAPIO_PUBLIC_URL || env.APP_URL || 'https://app.dmsregem.com').hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return 'app.dmsregem.com';
+  }
+}
+
+/**
+ * O LINK INVENTADO (25/12/2026): a IA escreveu o endereço do site do Regem com um caminho que não existe ("…/cardapio") e o cliente
+ * abriu uma página em branco. Um link do NOSSO site só vale se o Regem o devolveu nesta conversa (`conhecidas`: as instruções, as
+ * ferramentas desta resposta, o que já foi mandado); os outros são trocados pelo certo — sem o certo, saem.
+ */
+export function temLinkInventado(texto: string, conhecidas: Set<string>, site: string = siteDoCardapio()): boolean {
+  return [...String(texto ?? '').matchAll(ENDERECO_NA_RESPOSTA)].some((m) => linkInventado(m[0], conhecidas, site));
+}
+function linkInventado(endereco: string, conhecidas: Set<string>, site: string): boolean {
+  const p = paginaDoLink(endereco);
+  return !!p && p.split(/[/?]/)[0] === site && !conhecidas.has(p);
+}
+export function trocarLinkInventado(texto: string, conhecidas: Set<string>, certo: string | null | undefined, site: string = siteDoCardapio()): string {
+  const t = String(texto ?? '');
+  if (!temLinkInventado(t, conhecidas, site)) return t;
+  return t
+    .replace(ENDERECO_NA_RESPOSTA, (l) => {
+      if (!linkInventado(l, conhecidas, site)) return l;
+      return certo ? `${certo}${/[).,!?;:*_]+$/.exec(l)?.[0] ?? ''}` : '';
+    })
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 /** O cliente fala do link agora ("cadê o link?", "manda o cardápio de novo", "não abriu"): o link pode ir de novo. */

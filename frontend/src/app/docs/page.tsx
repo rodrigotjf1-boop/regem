@@ -11,6 +11,8 @@ import { EntityForm, type FieldDef } from '@/components/cadastros/entity-form';
 import { ChecklistCard } from '@/components/docs/checklist-card';
 import { DocumentoCard } from '@/components/docs/documento-card';
 import { Shell } from '@/components/app-shell/shell';
+import { SecaoDaCozinha } from '@/components/cozinha/secao-da-cozinha';
+import { Partes } from '@/components/ui/partes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const TIPOS_DOC = [
@@ -20,7 +22,40 @@ const TIPOS_DOC = [
   { value: 'outro', label: 'Outro' },
 ];
 
+type Parte = 'documentos' | 'cozinha';
+const PARTES: { key: Parte; label: string }[] = [
+  { key: 'documentos', label: 'Checklists e documentos' },
+  { key: 'cozinha', label: 'Cozinha' },
+];
+
+// Checklist & registros, em duas partes: os checklists e documentos de sempre e as medidas da cozinha (protótipo
+// `mockups/regem-seguranca-dos-alimentos.html`, SA-1). Cada parte só lê o que é dela quando aparece.
 export default function DocsPage() {
+  const router = useRouter();
+  /** Nula até ler o endereço: `/docs?aba=cozinha` abre direto na cozinha, sem antes buscar os documentos. */
+  const [parte, setParte] = useState<Parte | null>(null);
+  useEffect(() => {
+    if (!getToken()) return router.replace('/entrar');
+    setParte(new URLSearchParams(window.location.search).get('aba') === 'cozinha' ? 'cozinha' : 'documentos');
+  }, [router]);
+  // A parte fica no endereço: o aparelho da cozinha que recarrega a página volta para ela.
+  function escolher(p: Parte) {
+    setParte(p);
+    window.history.replaceState(null, '', p === 'cozinha' ? '/docs?aba=cozinha' : '/docs');
+  }
+  const naCozinha = parte === 'cozinha';
+  return (
+    <Shell eyebrow={naCozinha ? 'Checklist & registros' : 'Qualidade'} title={naCozinha ? 'Cozinha' : 'Documentos'}>
+      <div className="space-y-6">
+        <Partes partes={PARTES} ativa={parte ?? 'documentos'} aoEscolher={escolher} rotulo="Partes de Checklist & registros" />
+        {parte === 'documentos' && <ChecklistsEDocumentos />}
+        {naCozinha && <SecaoDaCozinha />}
+      </div>
+    </Shell>
+  );
+}
+
+function ChecklistsEDocumentos() {
   const router = useRouter();
   const [checklists, setChecklists] = useState<any[]>([]);
   const [documentos, setDocumentos] = useState<any[]>([]);
@@ -104,7 +139,6 @@ export default function DocsPage() {
   const optU = unidades.map((u: any) => ({ value: u.id, label: u.nome }));
 
   return (
-    <Shell eyebrow="Qualidade" title="Documentos">
       <div className="space-y-8">
         {erro && (
           <p role="alert" className="text-destructive">
@@ -311,6 +345,5 @@ export default function DocsPage() {
           </>
         )}
       </div>
-    </Shell>
   );
 }

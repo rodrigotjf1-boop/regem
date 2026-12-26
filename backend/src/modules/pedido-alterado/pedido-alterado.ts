@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { exigirBooleano } from '../../common/exigir';
 import { caixaAltaNaVia, textoNaVia } from '../../common/texto-na-via';
-import { parcelasReconciliadas } from '../delivery/valor-na-porta';
+import { parcelasReconciliadas, pedidoSemCusto } from '../delivery/valor-na-porta';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -317,6 +317,10 @@ export function pagamentoNaPorta(
   devidoCent: number,
   o: { pixCent?: number | null } = {},
 ): { ok: true; igual: boolean; mesmoSentido: boolean; valores: PagamentoNaPorta } | { ok: false; recusa: RecusaDosValores } {
+  // O pedido que saiu de graça não está "pago", e não há o que devolver: a recusa diz o que é (pedido do dono, 25/12/2026).
+  if (pedidoSemCusto(atual)) {
+    return { ok: false, recusa: { code: 'SEM_CUSTO', message: 'Este pedido saiu sem custo: não há nada a pagar.' } };
+  }
   // FIN-R14-01: quitado pelo SALDO reconciliado (o mesmo do recebimento — V74, V115): a encomenda antiga com o sinal numa
   // parcela só não é "já pago" — o resto continua em aberto. O pedido com o sinal que cobre o total segue recusado.
   if (quitadoNaPorta(atual, devidoCent)) {
@@ -510,7 +514,7 @@ export interface ValoresDoPedido {
 }
 
 export type RecusaDosValores = {
-  code: 'PAGO_ONLINE' | 'TROCO_INSUFICIENTE' | 'VALOR_NEGATIVO' | 'VALOR_DO_PIX' | 'SOMA_DAS_FORMAS' | 'VALOR_DA_DEVOLUCAO';
+  code: 'PAGO_ONLINE' | 'SEM_CUSTO' | 'TROCO_INSUFICIENTE' | 'VALOR_NEGATIVO' | 'VALOR_DO_PIX' | 'SOMA_DAS_FORMAS' | 'VALOR_DA_DEVOLUCAO';
   message: string;
 };
 

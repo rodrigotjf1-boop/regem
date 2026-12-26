@@ -354,9 +354,22 @@ const PUSH_TABLES = [
   { tabela: 'vistoria', cursor: 'updated_at' },
   { tabela: 'ocorrencia', cursor: 'updated_at' },
   { tabela: 'pedido_manutencao', cursor: 'updated_at' },
+  // As medidas da cozinha (mig 622): anotadas aqui, com ou sem internet, sobem com a hora delas; o id vem de quem anotou.
+  { tabela: 'aparelho', cursor: 'updated_at' },
+  { tabela: 'cozinha_config', cursor: 'updated_at' },
+  { tabela: 'cozinha_rotina', cursor: 'updated_at' },
+  { tabela: 'cozinha_esfriamento', cursor: 'updated_at' },
+  { tabela: 'cozinha_medida', cursor: 'updated_at' },
+  { tabela: 'cozinha_decisao', cursor: 'updated_at' },
+  { tabela: 'cozinha_oleo', cursor: 'updated_at' },
+  { tabela: 'cozinha_amostra', cursor: 'updated_at' },
   { tabela: 'atendimento_chamado', cursor: 'atualizado_em' },
   // O "São dois pedidos" do pedido igual (mig 360): confirmado aqui, sobe; a linha tem o id pela chave do pedido.
   { tabela: 'pedido_repetido_ok', cursor: 'updated_at' },
+  // Quem pede para retirar e não busca (mig 629): o pedido cancelado aqui com esse motivo e o "Liberar"/"Bloquear" dado aqui
+  // sobem; os ids são o do pedido e a chave do cliente, os mesmos dos dois lados.
+  { tabela: 'retirada_nao_buscada', cursor: 'updated_at' },
+  { tabela: 'retirada_cliente', cursor: 'updated_at' },
   // O histórico do pedido alterado (mig 362): alterado aqui, sobe; o id vem de quem pediu a alteração.
   { tabela: 'pedido_alteracao', cursor: 'updated_at' },
   // A trava do pedido em alteração (mig 517): o "Liberar o pedido" dado aqui sobe (a nuvem descarta a mudança e avisa o
@@ -623,6 +636,10 @@ function condicaoSobrescrever(tabela, cols) {
     if (cadastro && cols.has('deleted_at')) vence.push(`(excluded.deleted_at is not null and ${q(tabela)}.deleted_at is null)`);
     if (cadastro && tabela === 'colaborador' && cols.has('status'))
       vence.push(`(excluded.status <> 'ativo' and ${q(tabela)}.status = 'ativo')`);
+    // A VENDA CANCELADA É FINAL (mig 626, 26/12/2026): vence a "fechada" daqui mesmo mais velha — o pedido de cancelamento
+    // gravado aqui segundos depois de a nuvem cancelar deixava a venda "fechada" nesta loja para sempre. Mesma regra no envio
+    // (sync.service, `vendaCanceladaVence`).
+    if (tabela === 'comanda' && cols.has('status')) vence.push(`(excluded.status = 'cancelada' and ${q(tabela)}.status <> 'cancelada')`);
     // PEDIDO DE CANAL — PRECEDÊNCIA DOS ESTADOS FINAIS: concluido > cancelado > os demais (auditoria do KDS, 11/11/2026,
     // O3). O canal cancela NA NUVEM (ainda sem venda lá) e este servidor, que ainda não recebeu o cancelamento, aceita
     // segundos depois: a cópia daqui fica "confirmado", com venda e cartão na cozinha e a data MAIS NOVA. Pela data o
@@ -756,6 +773,8 @@ function condicaoSobrescrever(tabela, cols) {
     const lst = terminais.map((s) => `'${s}'`).join(',');
     cond.push(`not (${q(tabela)}.status in (${lst}) and excluded.status not in (${lst}))`);
     if (tabela === 'producao_pedido') cond.push(`not (${q(tabela)}.status = 'cancelado' and excluded.status <> 'cancelado')`);
+    // A venda cancelada aqui não volta a "fechada" por um pedido de cancelamento feito na nuvem antes de a cancelada subir.
+    if (tabela === 'comanda') cond.push(`not (${q(tabela)}.status = 'cancelada' and excluded.status <> 'cancelada')`);
   }
   return cond.length ? ` where ${cond.join(' and ')}` : '';
 }
@@ -4037,6 +4056,8 @@ const VOLTA_DA_NUVEM = new Set([
   'pedido_logistica',
   // O "Cheguei" do cliente da retirada (mig 354): só a nuvem escreve, só desce.
   'pedido_chegada',
+  // A espera do pedido de retirada pronto (mig 629): só a nuvem escreve, só desce.
+  'retirada_espera',
   // O "Perdi o celular" (Mister v6, M6c, mig 473): o corte das sessões de uma pessoa — só a nuvem escreve, só desce.
   'sessao_corte',
   // O sinal da escala de cada pessoa (mig 577: o domingo a cada 2 semanas das empregadas, CLT art. 386) — só a nuvem escreve
@@ -4437,6 +4458,20 @@ const SO_NUVEM = new Set([
   'vencimento_consumo',
   'vencimento_leitura_ajuste',
   'ponto_afastamento',
+  // A conciliação de vendas, taxas e banco (fase CN1, mig 619, @cloud-only; CN-17): os ajustes, a taxa combinada com o contrato,
+  // o que cada canal informou, e o que a pessoa decidiu (o casamento, o ajuste, a marca e o mês fechado). O extrato do banco só
+  // existe na nuvem (mig 499), e só ela grava e lê.
+  'conciliacao_config',
+  'conciliacao_pin',
+  'taxa_combinada',
+  'conciliacao_informado',
+  'conciliacao_informado_item',
+  'conciliacao_casamento',
+  'conciliacao_ajuste',
+  'conciliacao_marca',
+  'conciliacao_mes',
+  'conciliacao_fechamento',
+  'conciliacao_fechamento_item',
   // Prazos das pessoas e sindicato (fase D1, mig 625): os dados que faltavam de cada pessoa, o histórico do que foi feito e
   // adiado, o comprovante da rescisão, as férias combinadas, a convenção que cada loja segue, os ajustes e o teto do PIN. Só a
   // nuvem grava e lê. As férias combinadas descem ao servidor da loja pelo `dia_especial`, como as marcadas na Escala.

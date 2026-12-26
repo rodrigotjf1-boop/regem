@@ -1,7 +1,7 @@
 // O telefone do cliente nas telas (o dono, 02/12/2026: "o telefone de contato dos clientes não está aparecendo
 // corretamente"). Confere:
 //   1) a regra pura `src/lib/telefone-do-pedido.ts`: um "+" só (a 99 gravava "++55" desde agosto); o número virtual da 99
-//      com o localizador; o celular da 99 e os outros canais sem localizador;
+//      com o localizador; o 0800 do iFood com o localizador do pedido (ERR-2020); o celular da 99 e os outros canais sem ele;
 //   2) o detalhe do pedido, o painel do Delivery, a Retirada e a agenda das Encomendas usam a regra (nenhuma mostra o
 //      `clienteTelefone` cru).
 // Uso: npm run check:telefone
@@ -44,6 +44,11 @@ assert.deepEqual(telefoneDoPedido({ canal: '99food', clienteTelefone: '++55 0213
 assert.equal(textoDoTelefone({ canal: '99food', clienteTelefone: '+55 2133334444', raw: { receive_address: { ...virtual, locator: '' } } }), '+55 2133334444');
 assert.equal(textoDoTelefone({ canal: 'cardapio', clienteTelefone: '21987654321', raw: { receive_address: virtual } }), '21987654321');
 assert.equal(textoDoTelefone({ canal: 'ifood', clienteTelefone: '08007050000' }), '08007050000');
+// O 0800 da central do iFood: com o localizador do pedido, em dois grupos, como a central pede.
+const doIfood = (localizer) => ({ canal: 'ifood', clienteTelefone: '0800 705 0000', raw: { customer: { phone: { number: '0800 705 0000', localizer } } } });
+assert.equal(textoDoTelefone(doIfood('87654321')), '0800 705 0000 · localizador 8765 4321');
+for (const vazio of [undefined, null, '', ' ']) assert.equal(textoDoTelefone(doIfood(vazio)), '0800 705 0000');
+assert.equal(textoDoTelefone({ ...doIfood('87654321'), canal: 'cardapio' }), '0800 705 0000');
 assert.equal(textoDoTelefone({ canal: '99food', clienteTelefone: null }), null);
 assert.equal(localizadorEmGrupos('12345678'), '1234 5678');
 
@@ -61,4 +66,4 @@ for (const [nome, partes] of telas) {
   assert.doesNotMatch(t, /`\s*·\s*\$\{p\.clienteTelefone\}`/, `${nome}: mostra o clienteTelefone cru`);
 }
 
-console.log('check:telefone OK — um "+" só, o número virtual da 99 com o localizador e as quatro telas');
+console.log('check:telefone OK — um "+" só, o número virtual da 99 e o 0800 do iFood com o localizador e as quatro telas');

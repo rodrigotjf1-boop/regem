@@ -51,6 +51,8 @@ import { CHAVES_DA_TRIAGEM, gruposDaTriagem, triagemParaSalvar, valoresDaTriagem
 const HORAS_PADRAO = [1, 2, 4, 8, 12, 20];
 const DE_NOVO_PADRAO = [1, 2, 3];
 const DE_NOVO_CHEGUEI_PADRAO = [3, 5, 10];
+// A retirada que ninguém busca (mig 629): as opções que o servidor aceita, quando a resposta não trouxer.
+const RETIRADA_OPCOES_PADRAO = { prazos1: [5, 10, 15, 20, 30], prazos2: [10, 15, 20, 30, 40, 60], bloqueiaCom: [2, 3, 4, 5] };
 /** As chaves do grupo "Fila e avisos", as do iFood e as do "Cheguei" (o resto é da 99). */
 const DA_FILA = ['avisarGerenteMin', 'dizerPosicao', 'tempoMedioMin'];
 /** "Tempo médio para resolver um caso" (mig 469): a faixa que o servidor aceita, quando a resposta não trouxer. */
@@ -188,6 +190,18 @@ const DO_CHEGUEI: Record<string, string> = {
   chegueiTodasTelas: 'todasTelas',
   chegueiDeNovoMin: 'deNovoMin',
 };
+// A retirada que ninguém busca (mig 629; protótipo `mockups/regem-retirada-nao-buscada.html`, "Ajustes"): a chave da tela → o campo.
+const DA_RETIRADA: Record<string, string> = {
+  retiradaAvisa: 'avisaCliente',
+  retiradaCaso: 'abreCaso',
+  retiradaPrazo1: 'prazo1Min',
+  retiradaPrazo2: 'prazo2Min',
+  retiradaContaDe: 'contaDe',
+  retiradaBloqueia: 'bloqueia',
+  retiradaBloqueiaCom: 'bloqueiaCom',
+  retiradaPagaAntes: 'bloqueadoPagaAntes',
+};
+const RETIRADA_EM_NUMERO = ['retiradaPrazo1', 'retiradaPrazo2', 'retiradaBloqueiaCom'];
 // Pedido igual em até 30 min (mig 360; protótipo `mockups/regem-alteracao-pedido.html`, vista "Ajustes").
 const DO_REPETIDO: Record<string, string> = { repetidoAtivo: 'ativo', repetidoMin: 'minutos' };
 const JANELAS_REPETIDO_PADRAO = [10, 15, 20, 30, 45, 60];
@@ -262,6 +276,19 @@ type Resposta = {
   minutosDeNovo?: number[];
   cheguei?: { ativo: boolean; perguntarOnde: boolean; todasTelas: boolean; deNovoMin: number; temCardapio: boolean };
   minutosDeNovoCheguei?: number[];
+  // A retirada que ninguém busca (mig 629), da loja em uso; sem cardápio, só a explicação.
+  retirada?: {
+    avisaCliente: boolean;
+    abreCaso: boolean;
+    prazo1Min: number;
+    prazo2Min: number;
+    contaDe: 'prometida' | 'pronto';
+    bloqueia: boolean;
+    bloqueiaCom: number;
+    bloqueadoPagaAntes: boolean;
+    temCardapio: boolean;
+  } | null;
+  retiradaOpcoes?: { prazos1: number[]; prazos2: number[]; bloqueiaCom: number[] };
   repetido?: { ativo: boolean; minutos: number; temCardapio: boolean; janelas?: number[] };
   alterado?: {
     som: string;
@@ -366,6 +393,18 @@ const paraValores = (r: Resposta): Valores => ({
   ...(typeof r.alterado?.roboMudaForma === 'boolean' ? { alteradoMudaForma: r.alterado.roboMudaForma } : {}),
   ...(typeof r.alterado?.roboTrocaNotaCpf === 'boolean' ? { alteradoTrocaNotaCpf: r.alterado.roboTrocaNotaCpf } : {}),
   ...(typeof r.alterado?.roboDevolvePix === 'boolean' ? { alteradoDevolvePix: r.alterado.roboDevolvePix } : {}),
+  ...(r.retirada?.temCardapio
+    ? {
+        retiradaAvisa: r.retirada.avisaCliente,
+        retiradaCaso: r.retirada.abreCaso,
+        retiradaPrazo1: String(r.retirada.prazo1Min),
+        retiradaPrazo2: String(r.retirada.prazo2Min),
+        retiradaContaDe: r.retirada.contaDe,
+        retiradaBloqueia: r.retirada.bloqueia,
+        retiradaBloqueiaCom: String(r.retirada.bloqueiaCom),
+        retiradaPagaAntes: r.retirada.bloqueadoPagaAntes,
+      }
+    : {}),
   ...(r.cheguei?.temCardapio
     ? {
         chegueiAtivo: r.cheguei.ativo,
@@ -784,6 +823,82 @@ export function AjustesDoAtendimento() {
         opcoes: deNovoCheguei.map((m) => ({ v: String(m), rotulo: `${m} min` })),
         ajuda: 'Uma vez, com o tempo de espera. O cliente também pode avisar de novo depois desse tempo.',
         palavras: 'cheguei avisar de novo minutos espera',
+      },
+    ],
+  };
+  // A retirada que ninguém busca (mig 629). O valor gravado entra na lista mesmo fora das opções (nunca some da tela).
+  const opcoesDaRetirada = resp?.retiradaOpcoes ?? RETIRADA_OPCOES_PADRAO;
+  const comOGravado = (lista: number[], gravado: number | undefined) =>
+    [...new Set([...lista, ...(gravado ? [gravado] : [])])].sort((a, b) => a - b);
+  const grupoDaRetirada: GrupoDeAjustes = {
+    titulo: 'Retirada · pedido que ninguém busca',
+    nota: 'Vale para a loja em uso. O tempo só está certo se a equipe tocar em "Entregar" quando o cliente leva o pedido: marcado depois, quem já buscou recebe o lembrete.',
+    itens: [
+      {
+        id: 'retiradaAvisa',
+        rotulo: 'Lembrar o cliente que não veio buscar',
+        tipo: 'chave',
+        ajuda:
+          'No primeiro prazo, uma vez, pelo WhatsApp da loja: só quem pediu pelo cardápio online ou pelo WhatsApp e já conversou com a loja por ali. Quem ainda vai pagar é avisado de que o pedido pode ser cancelado; quem já pagou recebe só o lembrete.',
+        palavras: 'retirada não buscou lembrar avisar cliente whatsapp atraso',
+      },
+      {
+        id: 'retiradaCaso',
+        rotulo: 'Avisar o atendimento no segundo prazo',
+        tipo: 'chave',
+        ajuda: 'O pedido vira um caso em Atendimento, para falar com o cliente, esperar mais 10 minutos ou cancelar. O Regem nunca cancela sozinho.',
+        palavras: 'retirada não buscou caso atendimento cancelar equipe',
+      },
+      {
+        id: 'retiradaPrazo1',
+        rotulo: 'Primeiro prazo (atenção)',
+        tipo: 'selecao',
+        opcoes: comOGravado(opcoesDaRetirada.prazos1, resp?.retirada?.prazo1Min).map((m) => ({ v: String(m), rotulo: `${m} minutos${m === 10 ? ' (padrão)' : ''}` })),
+        ajuda: 'O cartão fica amarelo em Balcão › Retirada / Encomendas, com o lembrete ligado ou não.',
+        palavras: 'retirada prazo minutos atenção amarelo',
+      },
+      {
+        id: 'retiradaPrazo2',
+        rotulo: 'Segundo prazo (não buscou)',
+        tipo: 'selecao',
+        opcoes: comOGravado(opcoesDaRetirada.prazos2, resp?.retirada?.prazo2Min).map((m) => ({ v: String(m), rotulo: `${m} minutos${m === 20 ? ' (padrão)' : ''}` })),
+        ajuda: 'O cartão fica vermelho e o atendimento é avisado. Tem de ser maior que o primeiro.',
+        palavras: 'retirada prazo minutos não buscou vermelho',
+      },
+      {
+        id: 'retiradaContaDe',
+        rotulo: 'Contar o tempo a partir de',
+        tipo: 'selecao',
+        opcoes: [
+          { v: 'prometida', rotulo: 'Do "Pronto", ou da hora combinada se vier depois (padrão)' },
+          { v: 'pronto', rotulo: 'Sempre do "Pronto"' },
+        ],
+        ajuda: 'O pedido que ficou pronto antes da hora combinada com o cliente não conta como atraso dele. O agendado conta do horário marcado.',
+        palavras: 'retirada contar tempo pronto hora combinada prometida',
+      },
+      {
+        id: 'retiradaBloqueia',
+        rotulo: 'Bloquear a retirada de quem não busca',
+        tipo: 'chave',
+        ajuda:
+          'Conta o pedido cancelado com o motivo "O cliente não veio buscar", nos últimos 6 meses e na loja onde aconteceu: 1 é atenção, 2 é alerta. A entrega continua liberada. Quem está bloqueado, o motivo e onde: Delivery › Clientes › Retiradas não buscadas.',
+        palavras: 'retirada bloquear bloqueado cliente não busca alerta atenção',
+      },
+      {
+        id: 'retiradaBloqueiaCom',
+        rotulo: 'Quantos pedidos sem buscar bloqueiam',
+        tipo: 'selecao',
+        opcoes: comOGravado(opcoesDaRetirada.bloqueiaCom, resp?.retirada?.bloqueiaCom).map((n) => ({ v: String(n), rotulo: `${n} pedidos${n === 3 ? ' (padrão)' : ''}` })),
+        ajuda: 'Um gerente ou o presidente libera quando quiser, e a contagem recomeça do zero.',
+        palavras: 'retirada bloquear quantos pedidos vezes',
+      },
+      {
+        id: 'retiradaPagaAntes',
+        rotulo: 'Bloqueado ainda retira se pagar antes no Pix',
+        tipo: 'chave',
+        ajuda:
+          'Ligado, quem está bloqueado só perde o "pagar na retirada". Desligado, ele só pede para entregar. O Código de Defesa do Consumidor (art. 39, IX) proíbe recusar a venda a quem se dispõe a pagar na hora.',
+        palavras: 'retirada bloqueado pagar antes pix online',
       },
     ],
   };
@@ -1373,6 +1488,7 @@ export function AjustesDoAtendimento() {
     ...(resp?.perfis ? [grupoDoPerfil] : []),
     ...(resp?.assuntos ? [grupoDosAssuntos] : []),
     ...(resp?.cheguei?.temCardapio ? [grupoDoCheguei] : []),
+    ...(resp?.retirada?.temCardapio ? [grupoDaRetirada] : []),
     grupoDaFila,
     // A triagem (mig 534): os quatro grupos do protótipo, logo depois de "Fila e avisos".
     ...(resp?.triagem ? gruposDaTriagem() : []),
@@ -1402,6 +1518,7 @@ export function AjustesDoAtendimento() {
     const ifood: Record<string, unknown> = {};
     const ajuste99: Record<string, unknown> = {};
     const cheguei: Record<string, unknown> = {};
+    const retirada: Record<string, unknown> = {}; // a retirada que ninguém busca (mig 629)
     const repetido: Record<string, unknown> = {};
     const pausa: { minutos?: number; som?: string; mensagem?: string | null; audio?: boolean } = {}; // "Pausa dos pedidos" (F2–F4, migs 393/394/396)
     let alterado: {
@@ -1583,6 +1700,7 @@ export function AjustesDoAtendimento() {
       else if (DO_CHEGUEI[k])
         cheguei[DO_CHEGUEI[k]] =
           k === 'chegueiDeNovoMin' ? Number(valores[k]) : k === 'chegueiTodasTelas' ? valores[k] === 'sim' : valores[k];
+      else if (DA_RETIRADA[k]) retirada[DA_RETIRADA[k]] = RETIRADA_EM_NUMERO.includes(k) ? Number(valores[k]) : valores[k];
       else if (DO_REPETIDO[k]) repetido[DO_REPETIDO[k]] = k === 'repetidoMin' ? Number(valores[k]) : valores[k];
       else if (k === 'pausaAvisoMin') pausa.minutos = Number(valores[k]);
       else if (k === 'pausaSom') pausa.som = String(valores[k]);
@@ -1602,6 +1720,7 @@ export function AjustesDoAtendimento() {
         ...(Object.keys(ifood).length ? { ifood } : {}),
         ...(Object.keys(ajuste99).length ? { ajuste99 } : {}),
         ...(Object.keys(cheguei).length ? { cheguei } : {}),
+        ...(Object.keys(retirada).length ? { retirada } : {}),
         ...(Object.keys(repetido).length ? { repetido } : {}),
         ...(Object.keys(pausa).length ? { pausa } : {}),
         ...(alterado ? { alterado } : {}),
@@ -1675,8 +1794,8 @@ export function AjustesDoAtendimento() {
       />
       {resp?.cheguei && !resp.cheguei.temCardapio && (
         <p className={`rounded-lg border border-border px-4 py-3 text-sm ${texto2}`}>
-          A loja em uso ainda não tem cardápio online. O &quot;Cheguei&quot; da retirada aparece aqui depois de criar o cardápio em
-          Delivery › Configurações › Cardápio.
+          A loja em uso ainda não tem cardápio online. O &quot;Cheguei&quot; e os prazos da retirada que ninguém busca aparecem aqui
+          depois de criar o cardápio em Delivery › Configurações › Cardápio.
         </p>
       )}
       {!resp?.conectado99 && (

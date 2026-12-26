@@ -24,6 +24,7 @@ import {
   taxaExtraEhDaPlataforma,
   taxasServicoPedido,
 } from '../../common/faturamento';
+import { sqlVendasPorForma } from '../../common/vendas-por-forma';
 import { comandasQueContam, vendasQueContam, type RecorteDasVendas } from '../../common/vendas-que-contam';
 
 // Re-agrupa linhas {forma,qtd,total} pelo rótulo UNIFICADO (dinheiro/pix/crédito/…)
@@ -112,27 +113,9 @@ export class RelatoriosService {
       where c.tenant_id = ${tenantId} ${sqlUnidade('c.unidade_id', atual)} and c.status='cancelada'
         and ${noPeriodoAte('c.cancelada_em', ini, f)}`);
 
-    // Por forma (G-05 da revisão de 24/11/2026): a venda dividida aparece em CADA forma que pagou, com o faturamento
-    // rateado pelo valor de cada parte (`comanda_pagamento`) — antes caía inteira em "Múltiplo". A venda de forma única
-    // segue na forma da comanda. A quantidade de cada forma conta as vendas que usaram essa forma.
-    const porForma = await this.rows(sql`
-      with v as (
-        select c.id, c.forma, ${fat} as fat,
-               (select coalesce(sum(p.valor), 0) from comanda_pagamento p where p.comanda_id = c.id) as partes
-        ${base}
-      ), f as (
-        select coalesce(v.forma, '—') as forma, v.id, v.fat as total from v where v.partes = 0
-        union all
-        -- Cada parte em CENTAVOS, e o centavo que sobra do arredondamento fica com a maior parte (PDV-G-01): sem isso, três
-        -- formas de R$ 3,34 + R$ 3,34 + R$ 3,33 somavam R$ 10,01 numa venda de R$ 10,00.
-        select forma, id, arred + case when ordem = 1 then fat - sum(arred) over (partition by id) else 0 end
-          from (
-            select coalesce(p.forma, '—') as forma, v.id, v.fat, round(v.fat * p.valor / v.partes, 2) as arred,
-                   row_number() over (partition by v.id order by p.valor desc, p.id) as ordem
-              from v join comanda_pagamento p on p.comanda_id = v.id where v.partes > 0
-          ) partes
-      )
-      select forma, count(distinct id)::int as qtd, coalesce(sum(total), 0) as total from f group by 1 order by 3 desc`);
+    // Por forma: a venda dividida em cada forma que pagou, ao centavo — a mesma consulta da conciliação de vendas, taxas e
+    // banco (`common/vendas-por-forma.ts`).
+    const porForma = await this.rows(sqlVendasPorForma(base));
     const porCanal = await this.rows(sql`
       select case when c.mesa_id is not null then 'mesa'
                   when c.forma='online' then 'delivery/app'

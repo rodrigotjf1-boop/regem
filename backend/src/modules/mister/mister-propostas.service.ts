@@ -63,6 +63,7 @@ import { apresentacaoDaPromocao } from './mister-acoes-cardapio';
 import { apresentacaoDaCampanha } from './mister-acoes-campanha';
 import { apresentacaoDoFiscal, BOTOES_DO_CONTADOR, ehAcaoFiscal, TEXTOS_DO_FISCAL_NO_MISTER } from './mister-acoes-fiscal';
 import { ONDE_FICA_A_CONFERENCIA } from './mister-avisos-fiscal';
+import { ONDE_FICA_A_CONCILIACAO } from './mister-avisos-recebiveis';
 import { ACOES_DE_PIN, BOTOES_DA_IMAGEM, BOTOES_DO_DADO, TEXTOS_DAS_ACOES, apresentacaoDaBaixa, apresentacaoDoHorario, apresentacaoDoPreco, ehAcaoDoMister, ehDadoInformado } from './mister-acoes';
 import { BOTOES_DO_PAPEL, TEXTOS_DO_VENCIMENTO } from './mister-acoes-vencimentos';
 import { botoesGuardados, recusaDoPapel } from './mister-leitor';
@@ -72,6 +73,7 @@ import { PROCEDIMENTO_DA_TAREFA, apresentacaoDaTarefa } from './mister-tarefas';
 import { PROCEDIMENTO_DE_PUBLICAR, PROCEDIMENTOS_DA_ESCALA, apresentacaoDaEscala, ehDaEscala } from './mister-escala';
 import { PROCEDIMENTO_DE_LANCAR, apresentacaoDasContas, ehDasContas, nomeDoPedido } from './mister-contas';
 import { apresentacaoDaNota, ehAcaoDaNota } from './mister-acoes-notas-compra';
+import { apresentacaoDaConciliacao, ehAcaoDaConciliacao } from './mister-acoes-recebiveis';
 import { TEXTOS_DO_PIN_FALADO, pinFaladoLigado } from './mister-pin-falado';
 import { IaEmpresaService } from '../ia/ia-empresa.service';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
@@ -596,10 +598,9 @@ export class MisterPropostasService implements OnModuleInit {
     );
     if (!v) return 'quem autorizou não fala mais com o Mister. Nada foi feito.';
     // O gerente decide só o que é dele (a ação, o plano, o pedido, a tarefa, a sessão, o PIN falado); o resto é do presidente —
-    // e a resposta à SEFAZ e as do fiscal (corrigir o código e mandar ao contador, FR-3) também, mesmo sendo ações.
+    // e as ações de `ehSoDoPresidente` também, mesmo sendo ações.
     const doGerente =
-      !ehAcaoDaNota(p.procedimento) &&
-      !ehAcaoFiscal(p.procedimento) &&
+      !ehSoDoPresidente(p.procedimento) &&
       (ehAcaoDoMister(p.procedimento) ||
         ([PROCEDIMENTO_DO_PLANO, PROCEDIMENTO_DO_PEDIDO, PROCEDIMENTO_DA_TAREFA, ...PROCEDIMENTOS_DA_ESCALA] as readonly string[]).includes(p.procedimento) ||
         PROCEDIMENTOS_DO_GERENTE.includes(p.procedimento));
@@ -698,7 +699,7 @@ export class MisterPropostasService implements OnModuleInit {
         return this.concluir(p, r.feita, r.texto);
       } catch (e: any) {
         this.logger.error(`a ação ${p.procedimento} da proposta ${p.id} falhou — ${e?.message ?? e}`, e?.stack);
-        return this.concluir(p, false, `a ação falhou no Regem. Confira ${ehAcaoFiscal(p.procedimento) ? `em ${ONDE_FICA_A_CONFERENCIA}` : 'no painel do Delivery'}.`);
+        return this.concluir(p, false, `a ação falhou no Regem. Confira ${ehAcaoFiscal(p.procedimento) ? `em ${ONDE_FICA_A_CONFERENCIA}` : ehAcaoDaConciliacao(p.procedimento) ? `em ${ONDE_FICA_A_CONCILIACAO}` : 'no painel do Delivery'}.`);
       }
     }
     if (p.procedimento === 'consultar_nota') {
@@ -920,9 +921,10 @@ export class MisterPropostasService implements OnModuleInit {
       : [];
     if (quem?.telefone) {
       const fixo = textoDoDesfecho(feita, resultado, horaNoFuso(new Date(fechou.concluidaEm)));
-      // A resposta à SEFAZ, as do fiscal e a conta a pagar conferida saem sempre com a frase do Regem: elas trazem o nome que o fornecedor
-      // escreveu na nota, o do produto no cadastro ou o de quem cobra, e esse texto não vai à IA que reescreve. O papel que o leitor leu, igual.
-      const semIa = ehAcaoDaNota(p.procedimento) || ehAcaoFiscal(p.procedimento) || ehContaConferida(String(p.procedimento ?? '')) || !!p.parametros?.lido;
+      // A resposta à SEFAZ, as do fiscal, as da conciliação e a conta a pagar conferida saem sempre com a frase do Regem: elas trazem o nome
+      // que o fornecedor escreveu na nota, o do produto no cadastro, o endereço da contabilidade ou o de quem cobra, e esse texto não vai à
+      // IA que reescreve. O papel que o leitor leu, igual.
+      const semIa = ehSoDoPresidente(p.procedimento) || ehContaConferida(String(p.procedimento ?? '')) || !!p.parametros?.lido;
       await this.falar(quem.telefone, semIa ? fixo : await this.escreverDesfecho(p, fixo));
     }
     // C6b: a ação era um pedido do gerente — ele recebe o desfecho também.
@@ -1127,6 +1129,7 @@ export class MisterPropostasService implements OnModuleInit {
     if (ehDasContas(p.procedimento)) apresentacao = apresentacaoDasContas(p.procedimento, p.parametros ?? {});
     // Notas de compra (N3): as notas e o motivo como a mensagem mostrou (guardados na proposta, nunca relidos de fora).
     apresentacao = apresentacaoDaNota(p) ?? apresentacao;
+    apresentacao = apresentacaoDaConciliacao(p) ?? apresentacao;
     return apresentacao;
   }
 
@@ -1592,13 +1595,15 @@ export class MisterPropostasService implements OnModuleInit {
   }
 }
 
+/** A resposta a uma nota de compra à SEFAZ (NS-5), as ações do fiscal (FR-3) e as da conciliação (CN-13): nenhum perfil de gerente libera. */
+const ehSoDoPresidente = (procedimento: unknown): boolean => ehAcaoDaNota(procedimento) || ehAcaoFiscal(procedimento) || ehAcaoDaConciliacao(procedimento);
+
 /** Os procedimentos de PIN que o gerente autoriza, com o PIN dele: a sessão e as ações de PIN que ele mesmo pediu. */
 // C4 Onda 1: a tarefa de PIN pelo mapa (o gerente pode pedir; a API confere o perfil dele de novo na escrita).
 // E5: publicar a escala, com o PIN do gerente (EC-8), só na loja dele — a execução confere a loja de novo.
-// A resposta a uma nota de compra à SEFAZ (NS-5) e a correção do código fiscal (FR-3) são só do presidente, mesmo sendo ações de PIN.
 // C3: lançar uma conta que o Regem conferiu, na loja dele (CB-4); liberar e dar baixa são só do presidente.
 const PROCEDIMENTOS_DO_GERENTE: readonly string[] = [
-  'abrir_sessao', 'ligar_pin_falado', PROCEDIMENTO_DA_TAREFA, PROCEDIMENTO_DE_PUBLICAR, PROCEDIMENTO_DE_LANCAR, ...ACOES_DE_PIN.filter((a) => !ehAcaoDaNota(a) && !ehAcaoFiscal(a)),
+  'abrir_sessao', 'ligar_pin_falado', PROCEDIMENTO_DA_TAREFA, PROCEDIMENTO_DE_PUBLICAR, PROCEDIMENTO_DE_LANCAR, ...ACOES_DE_PIN.filter((a) => !ehSoDoPresidente(a)),
 ];
 
 /**
@@ -1608,12 +1613,11 @@ const PROCEDIMENTOS_DO_GERENTE: readonly string[] = [
 const ehContaConferida = (procedimento: string): boolean => ehDasContas(procedimento) || (contasConferidasLigada() && (procedimento === 'lancar_conta' || procedimento === 'pagar_conta'));
 
 /**
- * A resposta à SEFAZ, a correção do código fiscal e a conta a pagar conferida saem só com o PIN de APROVAÇÃO, em qualquer lugar em que a
- * pessoa confirme (NS-2, V169 e CB-4; a mesma régua das telas delas): no link e na voz, quem ainda não criou o dele não passa com o do dia
- * a dia.
+ * A resposta à SEFAZ, a correção do código fiscal, a conciliação e a conta a pagar conferida saem só com o PIN de APROVAÇÃO, em qualquer
+ * lugar em que a pessoa confirme (NS-2, V169, CN-12 e CB-4; a mesma régua das telas delas): no link e na voz, quem ainda não criou o dele
+ * não passa com o do dia a dia.
  */
-const porDoPin = (procedimento: string, por: PorOndeConfirma): PorOndeConfirma =>
-  ehAcaoDaNota(procedimento) || ehAcaoFiscal(procedimento) || ehContaConferida(procedimento) ? 'tela' : por;
+const porDoPin = (procedimento: string, por: PorOndeConfirma): PorOndeConfirma => (ehSoDoPresidente(procedimento) || ehContaConferida(procedimento) ? 'tela' : por);
 /** ERR-644: a autorização que ficou parada (reinício, deploy) além disto não executa — a pessoa pede de novo. */
 const EXECUCAO_PARADA_MAX_MIN = 10;
 /** MIS-D-05 (ERR-655): a execução parada há mais que isto (acima dos 10 min da régua e de qualquer chamada normal) fecha como "não deu". */

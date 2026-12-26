@@ -10,9 +10,22 @@ import type { Situacao } from './mister-avisos.regras';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 const linhas = (r: any): any[] => r?.rows ?? r ?? [];
-const semTabela = (e: any): boolean => ['42P01', '42703'].includes(e?.code ?? e?.cause?.code);
+export const semTabela = (e: any): boolean => ['42P01', '42703'].includes(e?.code ?? e?.cause?.code);
 
-type VistoDaEmpresa = AvisoVisto & { tenantId: string };
+export type VistoDaEmpresa = AvisoVisto & { tenantId: string };
+
+/** Os avisos e as marcas destes tipos dos últimos 120 dias. Sem as empresas, de todas. */
+export async function avisosVistos(db: DrizzleDB, tipos: readonly string[], empresas: string[] | undefined): Promise<VistoDaEmpresa[]> {
+  if (empresas && !empresas.length) return [];
+  return linhas(
+    await db.execute(sql`
+      select tenant_id::text as "tenantId", unidade_id::text as "unidadeId", tipo, chave, situacao = 'aberto' as aberto, titulo, detalhe,
+             coalesce(dados, '{}'::jsonb) as dados, to_char(aberto_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "abertoEm"
+        from mister_aviso
+       where tipo in (${sql.join(tipos.map((t) => sql`${t}`), sql`, `)}) and aberto_em > now() - interval '120 days'
+         ${empresas ? sql`and tenant_id = any(${`{${empresas.join(',')}}`}::uuid[])` : sql``}`),
+  ).map((v) => ({ ...v, unidadeId: v.unidadeId ?? null, detalhe: v.detalhe ?? null, dados: v.dados ?? {} }) as VistoDaEmpresa);
+}
 
 /**
  * A FONTE DOS AVISOS DO FISCAL (fase FR4), lida a cada volta de `mister-avisos.service.ts`. O retrato de cada empresa e as contas das datas
@@ -44,7 +57,7 @@ export class MisterFiscalAvisosService {
     if (!s) return [];
     try {
       const { retratos, naoLidas } = await s.paraOMister(soEmpresas, agora);
-      const vistos = await this.vistos([...retratos.map((r) => r.tenantId), ...naoLidas]);
+      const vistos = await avisosVistos(this.db, TIPOS_DO_FISCAL, [...retratos.map((r) => r.tenantId), ...naoLidas]);
       const daEmpresa = (tenantId: string) => vistos.filter((v) => v.tenantId === tenantId);
       const comoEstao = (tenantId: string) => daEmpresa(tenantId).filter((v) => v.aberto).map((v) => comoEsta(tenantId, v));
       const fora = naoLidas.flatMap(comoEstao);
@@ -62,20 +75,7 @@ export class MisterFiscalAvisosService {
     } catch (e: any) {
       if (semTabela(e)) return [];
       this.logger.warn(`o fiscal: não li nesta volta — ${e?.message ?? e}`);
-      return (await this.vistos(soEmpresas)).filter((v) => v.aberto).map((v) => comoEsta(v.tenantId, v));
+      return (await avisosVistos(this.db, TIPOS_DO_FISCAL, soEmpresas)).filter((v) => v.aberto).map((v) => comoEsta(v.tenantId, v));
     }
-  }
-
-  /** Os avisos e as marcas do fiscal dos últimos 120 dias. Sem as empresas, de todas. */
-  private async vistos(empresas: string[] | undefined): Promise<VistoDaEmpresa[]> {
-    if (empresas && !empresas.length) return [];
-    return linhas(
-      await this.db.execute(sql`
-        select tenant_id::text as "tenantId", unidade_id::text as "unidadeId", tipo, chave, situacao = 'aberto' as aberto, titulo, detalhe,
-               coalesce(dados, '{}'::jsonb) as dados, to_char(aberto_em at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "abertoEm"
-          from mister_aviso
-         where tipo in (${sql.join(TIPOS_DO_FISCAL.map((t) => sql`${t}`), sql`, `)}) and aberto_em > now() - interval '120 days'
-           ${empresas ? sql`and tenant_id = any(${`{${empresas.join(',')}}`}::uuid[])` : sql``}`),
-    ).map((v) => ({ ...v, unidadeId: v.unidadeId ?? null, detalhe: v.detalhe ?? null, dados: v.dados ?? {} }) as VistoDaEmpresa);
   }
 }

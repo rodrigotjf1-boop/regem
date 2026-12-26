@@ -18,6 +18,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { PREFIXO_BALCAO, rotuloSenha, senhaNaVia } from '../../common/senha-origem';
 import {
   adicionaisDoCanalPorItem,
+  codigosDasEscolhasDoCanal,
   escolhasDoCanalQueFaltam,
   escolhasDoTexto,
   linhasDasEscolhas,
@@ -79,7 +80,7 @@ import { AUMENTO_MAXIMO, AVISO_NAO_FISCAL, perfilEfetivo, subirNivelDaFonte } fr
 import { edgeAtivo, lojasComEdgeAtivo, type LojasComEdgeAtivo } from '../../common/edge-ativo';
 import { canaisDosKds, canalDaOrigem, cartoesDoCanal, equipamentoRecebeAOrigem, kdsRecebeAOrigem, sqlCanalDoKds, type CanalDaCozinha } from '../../common/canal-do-kds';
 import { COMUM, PAPEL, planejarTrocaDeCanal, semelhancaDasMarcas, type CartaoNaTroca } from './troca-de-canal';
-import { alvosDoDocumento, lojaDaRegra, regrasDaLoja, viaDaRetiradaNaEntrega, type DocumentoImpressao } from '../../common/regras-impressao';
+import { alvosDoDocumento, lojaDaRegra, regrasDaLoja, viaDaRetiradaNaEntrega, type DocumentoParaImprimir } from '../../common/regras-impressao';
 import { destinoDoPapel, enfileirarComandoEdge, servidorDoPapel } from '../../common/edge-comando';
 import { garantirImpressoraDaLoja } from '../../common/impressora-da-loja';
 import {
@@ -91,10 +92,11 @@ import {
   type LinguagemDaImpressora,
 } from './documento-da-impressora';
 import { conferirDestinosDeProducao } from '../../common/destino-producao';
-import { idConfigDaLoja } from '../../common/id-deterministico';
+import { idConfigDaLoja, uuidDeChave } from '../../common/id-deterministico';
 import { ESTADOS_IMPRESSORA, MARCA_REIMPRESSAO, tentativaDoAviso } from '../../common/impressao-marca';
 import { type JobImpressao } from '../../common/impressao-destino';
 import { fichaNaoGravada, gravarFichasDaEtapa } from './fichas-da-etapa';
+import { kdsQueAindaImprimiriam } from './via-que-esperava-o-kds';
 import { VERSAO_DO_TRABALHO, ehDeEtiqueta, etiquetaDeTeste, listaDeFilasDoWindows, versaoVista } from './fila-impressao-regras';
 import { RETRATO_DO_PAINEL, lerFilaRecente, lerTotaisDaFila } from './fila-do-painel';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
@@ -1432,7 +1434,8 @@ export class ProducaoPedidoService {
     const produtoDoItem = (ci: (typeof cis)[number]) => (ci.produtoId ? produtoPorId.get(ci.produtoId) : undefined);
     // Fora da cozinha = tem produto e ele não vai para a produção; o item sem cadastro vai (a mesma regra do laço abaixo).
     const foraDaCozinha = (p: ReturnType<typeof produtoDoItem>) => !!p && !p.vaiParaProducao;
-    const escolhasDoItem = new Map<string, { opcaoId: string | null; tipo: string; nome: string }[]>(
+    const codigosDoCanal = codigosDasEscolhasDoCanal(pedCanal?.itens);
+    const escolhasDoItem = new Map<string, { opcaoId: string | null; tipo: string; nome: string; codigo: string | null; origem: string | null }[]>(
       cis.filter((ci) => !foraDaCozinha(produtoDoItem(ci))).map((ci) => [ci.id, []]),
     );
     if (escolhasDoItem.size) {
@@ -1442,10 +1445,15 @@ export class ProducaoPedidoService {
           opcaoId: comandaItemComplemento.opcaoId,
           tipo: comandaItemComplemento.tipo,
           nome: comandaItemComplemento.nome,
+          // O elo com o nome que o app usa (ERR-2018), como na via do caixa e do entregador (`itensDaViaCliente`).
+          codigo: complementoOpcao.codigoPdv,
+          origem: complementoOpcao.origemExterna,
         })
         .from(comandaItemComplemento)
+        .leftJoin(complementoOpcao, and(eq(complementoOpcao.id, comandaItemComplemento.opcaoId), eq(complementoOpcao.tenantId, tenantId)))
         .where(inArray(comandaItemComplemento.comandaItemId, [...escolhasDoItem.keys()]));
-      for (const s of gravadas) escolhasDoItem.get(s.comandaItemId)?.push({ opcaoId: s.opcaoId, tipo: s.tipo, nome: s.nome });
+      for (const s of gravadas)
+        escolhasDoItem.get(s.comandaItemId)?.push({ opcaoId: s.opcaoId, tipo: s.tipo, nome: s.nome, codigo: s.codigo, origem: s.origem });
     }
     const daProducao: ItemProducao[] = [];
     const resto: ItemForaDaProducao[] = [];
@@ -1459,7 +1467,7 @@ export class ProducaoPedidoService {
       const comps = escolhasDoItem.get(ci.id) ?? [];
       let compTexto = textoDasEscolhas(comps, ci.descricao);
       let escolhas: { tipo: string | null; nome: string }[] = comps.map((s) => ({ tipo: s.tipo, nome: s.nome }));
-      const faltam = escolhasDoCanalQueFaltam(doCanalPorItem[i] ?? null, comps);
+      const faltam = escolhasDoCanalQueFaltam(doCanalPorItem[i] ?? null, comps, codigosDoCanal);
       if (faltam) {
         compTexto = [compTexto, faltam].filter(Boolean).join(SEPARADOR_ESCOLHAS);
         if (comps.length) escolhas = [...escolhas, ...escolhasDoTexto(faltam)];
@@ -1645,7 +1653,7 @@ export class ProducaoPedidoService {
     perfilId: 'sangria' | 'suprimento' | 'fechamento' | 'cancelamento',
     dados: any,
     comandaId: string | null = null,
-    opcoes: { documento?: DocumentoImpressao } = {},
+    opcoes: { documento?: DocumentoParaImprimir } = {},
   ): Promise<{ enfileirados: number; aviso: string | null }> {
     const cfg = await this.carregarConfigCupom(this.db, tenantId, unidadeId);
     const perfil = perfilEfetivo(perfilId, cfg.override[perfilId]);
@@ -1672,7 +1680,7 @@ export class ProducaoPedidoService {
     unidadeId: string | null,
     terminalId: string | null,
     linhas: string[],
-    opcoes: { documento?: DocumentoImpressao } = {},
+    opcoes: { documento?: DocumentoParaImprimir } = {},
   ): Promise<{ enfileirados: number; aviso: string | null }> {
     const cfg = await this.carregarConfigCupom(this.db, tenantId, unidadeId);
     const perfil = perfilEfetivo('fechamento', cfg.override['fechamento']);
@@ -1921,6 +1929,8 @@ export class ProducaoPedidoService {
     const canal: string | undefined = numeroAVista ? dados.plataforma : (dados.plataformaComNumero ?? dados.plataforma);
     // Texto em várias linhas (cabeçalho e rodapé são caixas de texto): cada linha leva o estilo do campo.
     const linhasDe = (t: unknown) => String(t ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    // A retirada recebida no caixa da loja (pedido do dono, 26/12/2026): a forma cobrada e, na linha de baixo, quem recebeu.
+    const pagoNoCaixa = () => [`Pago em ${textoNaVia(dados.pagoNoCaixa)}`, 'Pagamento recebido caixa'];
     const linhaDaTaxa = () => (dados.taxaServico ? [`${dados.taxaServico.rotulo}: ${money(dados.taxaServico.valor)}`] : []);
     // Texto (uma ou mais linhas) de cada campo a partir dos dados. [] = não imprime.
     const CAMPO: Record<string, () => string[]> = {
@@ -1952,6 +1962,8 @@ export class ProducaoPedidoService {
       totalGeral: () => (dados.totalGeral != null ? [...(mostra('subtotal') ? [] : linhaDaTaxa()), `TOTAL: ${money(dados.totalGeral)}`] : []),
       pagamento: () => {
         const ls: string[] = [];
+        // A retirada paga no caixa já disse a forma no lugar do "PAGO - NADA A COBRAR"; no modelo sem esse campo, diz aqui.
+        if (dados.pagoNoCaixa) return mostra('cobrarCliente') ? [] : pagoNoCaixa();
         if (dados.pagamento) ls.push(`Pagamento: ${dados.pagamento}`);
         // O troco tem campo próprio (em destaque); sem ele no perfil, sai aqui, como sempre.
         if (dados.troco && !mostra('troco')) ls.push(`Troco para ${money(dados.troco)}`);
@@ -1990,19 +2002,28 @@ export class ProducaoPedidoService {
         const t = textoDaObservacao(dados.observacao);
         return t ? [`OBS: ${t.toLocaleUpperCase('pt-BR')}`] : []; // em caixa alta (16/11/2026)
       },
-      telefone: () => (dados.telefone ? [textoNaVia(dados.telefone)] : []),
-      // A entrega e, logo abaixo, as taxas extras do pedido com o rótulo gravado ("Taxa de servico" do iFood, gorjeta).
+      // O 0800 do iFood com o localizador do pedido logo abaixo: a central pede o código a quem liga (ERR-2020).
+      telefone: () => [
+        ...(dados.telefone ? [textoNaVia(dados.telefone)] : []),
+        ...(dados.localizador ? [textoNaVia(dados.localizador)] : []),
+      ],
+      // A entrega, logo em seguida o desconto dela (pedido do dono, 26/12/2026) e as taxas extras do pedido com o rótulo gravado
+      // ("Taxa de servico" do iFood, gorjeta).
       taxaEntrega: () => [
         ...(dados.taxaEntrega != null ? [`Entrega: ${money(dados.taxaEntrega)}`] : []),
+        ...(Array.isArray(dados.descontosDaEntrega) ? dados.descontosDaEntrega.map((d: any) => `${textoNaVia(d.rotulo)}: -${money(d.valor)}`) : []),
         ...(Array.isArray(dados.taxasExtras) ? dados.taxasExtras.map((t: any) => `${textoNaVia(t.rotulo)}: ${money(t.valor)}`) : []),
       ],
-      // Pago online: o entregador não cobra nada — "COBRAR R$ 0,00" parecia defeito.
+      // Pago online: o entregador não cobra nada — "COBRAR R$ 0,00" parecia defeito. O que saiu de graça (o prêmio do plano, o
+      // cupom ou o cashback cobriu tudo) ninguém pagou: só "NADA A COBRAR" (pedido do dono, 25/12/2026).
       cobrarCliente: () =>
-        dados.cobrarCliente == null
-          ? []
-          : Number(dados.cobrarCliente) > 0
-            ? [`COBRAR ${money(dados.cobrarCliente)}`]
-            : ['PAGO - NADA A COBRAR'],
+        dados.pagoNoCaixa
+          ? pagoNoCaixa()
+          : dados.cobrarCliente == null
+            ? []
+            : Number(dados.cobrarCliente) > 0
+              ? [`COBRAR ${money(dados.cobrarCliente)}`]
+              : [dados.semCusto ? 'NADA A COBRAR' : 'PAGO - NADA A COBRAR'],
       bandeiras: () => (dados.bandeiras ? [`Bandeira: ${dados.bandeiras}`] : []),
       qrcode: () => (dados.qrData ? [`@QR:${dados.qrData}`] : []),
       // Movimentos de caixa (Fase 3 — sangria/suprimento/fechamento)
@@ -2197,12 +2218,14 @@ export class ProducaoPedidoService {
     // que entraram (nas saídas antes da gravação, não entram: quem pediu grava sozinho).
     // `peloServidorDaLoja`: o papel do CAIXA (fechamento, sangria, suprimento, cancelamento, acerto do entregador) — nada desce
     // da nuvem que o refaça no servidor da loja (a venda desce e é refeita lá; o comprovante não).
+    // `primeiroNoPdv`: a via sai na impressora do PDV que cobrou, antes das direcionadas ao perfil (o totem em dinheiro).
     opcoes: {
       reimpressao?: boolean;
-      documento?: DocumentoImpressao;
+      documento?: DocumentoParaImprimir;
       terminalDoPdv?: string | null;
       junto?: (typeof impressaoJob.$inferInsert)[];
       peloServidorDaLoja?: boolean;
+      primeiroNoPdv?: boolean;
     } = {},
   ): Promise<{ enfileirados: number; aviso: string | null; impressoras: string[]; equipamentos?: string[]; juntoGravado?: boolean; peloServidorDaLoja?: number }> {
     // Loja com servidor local ATIVO: a impressora está na rede dela e quem imprime é o worker
@@ -2366,6 +2389,11 @@ export class ProducaoPedidoService {
         for (const x of antes) if (x.equipamentoId && !viasDaRegra.has(x.equipamentoId)) viasDaRegra.set(x.equipamentoId, Number(x.vias));
       }
     }
+
+    // A via que sai para quem acabou de COBRAR (o totem em dinheiro, ERR-2022 — pedido do dono, 26/12/2026: "foi recebido no
+    // atendimento 2, porém a via saiu no atendimento 1"): a do PDV que recebeu vence as direcionadas ao perfil "caixa", que na loja
+    // apontam para um PDV só. O PDV sem impressora de cupom segue o caminho de sempre, abaixo.
+    if (!printers.length && opcoes.primeiroNoPdv && !opcoes.reimpressao) printers = await doTerminal(opcoes.terminalDoPdv ?? terminalId);
 
     // (0.5) impressoras DIRECIONADAS ao perfil deste cupom (S5). Quando o perfil tem
     // impressoras associadas, elas mandam — o fallback abaixo (terminal/faz_cupom) só
@@ -5304,29 +5332,42 @@ export class ProducaoPedidoService {
    * O pedido ficou PRONTO pela mão de quem está na loja, FORA do KDS — o "Pronto" do painel do Delivery ou do PDV ›
    * Retirada (auditoria do KDS, 11/11/2026, O11): os cartões de KDS da comanda que ainda estavam "a iniciar" ou "em
    * preparo" ficam prontos também. Antes eles ficavam para trás: a TV de senhas mostrava "Preparando" para quem já podia
-   * retirar, e o tempo de preparo não era medido. Gravação condicional (só os que ainda não terminaram). Não imprime a via
-   * da etapa (ninguém tocou no KDS) nem reavisa o painel (foi ele quem chamou). O reflexo do CANAL não passa por aqui.
-   * Devolve quantos cartões mudaram.
+   * retirar, e o tempo de preparo não era medido. Gravação condicional (só os que ainda não terminaram). Não reavisa o painel
+   * (foi ele quem chamou). O reflexo do CANAL não passa por aqui. Devolve quantos cartões mudaram.
+   * A VIA QUE ESPERAVA O KDS SAI AQUI (ERR-2021, pedido do dono, 26/12/2026): com a via adiada na chegada, só o toque no KDS a
+   * imprimia, e o "Pronto" do Painel ou da Retirada deixava o lanche pronto sem papel. Ela é gravada na MESMA transação dos
+   * cartões (IMP-R4-01): se a gravação falha, eles continuam abertos no KDS e o toque lá imprime. A via que já saiu na venda não
+   * sai de novo.
    */
   async prontoPeloPedido(tenantId: string, comandaId: string): Promise<number> {
     const agora = new Date();
-    const feitos = await this.db
-      .update(producaoPedido)
-      .set({ status: 'pronto', prontoEm: agora, updatedAt: agora })
-      .where(
-        and(
-          eq(producaoPedido.tenantId, tenantId),
-          eq(producaoPedido.comandaId, comandaId),
-          eq(producaoPedido.destinoTipo, 'kds'),
-          inArray(producaoPedido.status, ['recebido', 'preparo']),
-        ),
-      )
-      .returning({
-        id: producaoPedido.id,
-        unidadeId: producaoPedido.unidadeId,
-        setorId: producaoPedido.setorId,
-        destinoEquipamentoId: producaoPedido.destinoEquipamentoId,
-      });
+    const abertos = and(
+      eq(producaoPedido.tenantId, tenantId),
+      eq(producaoPedido.comandaId, comandaId),
+      eq(producaoPedido.destinoTipo, 'kds'),
+      inArray(producaoPedido.status, ['recebido', 'preparo']),
+    );
+    const lidos = await this.db.select().from(producaoPedido).where(abertos);
+    if (!lidos.length) return 0;
+    const fichas = await this.fichasQueEsperavamOKds(tenantId, comandaId, lidos, 'pronto');
+    const feitos = await repetirNoImpasse(() =>
+      this.db.transaction(async (tx: any) => {
+        const r: { id: string; unidadeId: string | null; setorId: string | null; destinoEquipamentoId: string | null }[] = await tx
+          .update(producaoPedido)
+          .set({ status: 'pronto', prontoEm: agora, updatedAt: agora })
+          .where(abertos)
+          .returning({
+            id: producaoPedido.id,
+            unidadeId: producaoPedido.unidadeId,
+            setorId: producaoPedido.setorId,
+            destinoEquipamentoId: producaoPedido.destinoEquipamentoId,
+          });
+        // Só a ficha do cartão que ESTA gravação fechou: o que o KDS terminou no meio já saiu com a dele.
+        const fechados = new Set(r.map((c) => c.id));
+        await gravarFichasDaEtapa(tx, fichas.filter((f) => fechados.has(String(f.pedidoId))));
+        return r;
+      }),
+    );
     for (const c of feitos)
       this.events?.emit('producao.evento', {
         tenantId,
@@ -5338,6 +5379,172 @@ export class ProducaoPedidoService {
         status: 'pronto',
       });
     return feitos.length;
+  }
+
+  /**
+   * As fichas que o KDS ainda ia imprimir destes cartões (ERR-2021 — `via-que-esperava-o-kds.ts`), prontas para gravar. Só
+   * quando a via foi ADIADA na chegada, pelas mesmas duas regras de quem adia (ERR-436); a loja em que a via já saiu na venda não
+   * recebe outra. Uma por impressora, a do despacho primeiro, com o mesmo texto da ficha da etapa. Quem monta a ficha nunca segura
+   * quem chamou: o que não deu para montar fica no log.
+   */
+  private async fichasQueEsperavamOKds(
+    tenantId: string,
+    comandaId: string,
+    cartoes: (typeof producaoPedido.$inferSelect)[],
+    ate: 'pronto' | 'entregue',
+  ): Promise<JobImpressao[]> {
+    try {
+      const unidadeId = cartoes[0]?.unidadeId ?? null;
+      const armados = (
+        await this.db
+          .select({
+            id: equipamento.id,
+            etapa: equipamento.imprimeNoStatus,
+            escopo: equipamento.escopo,
+            canal: sql<string | null>`${sqlCanalDoKds(sql`${equipamento.id}`, sql`${equipamento.tenantId}`)}`,
+          })
+          .from(equipamento)
+          .where(
+            and(
+              eq(equipamento.tenantId, tenantId),
+              eq(equipamento.tipo, 'kds'),
+              eq(equipamento.ativo, true),
+              eq(equipamento.imprimeAoAvancar, true),
+              lojaOuRede(unidadeId),
+            ),
+          )
+          .orderBy(equipamento.id)
+      ).filter((k) => kdsRecebeAOrigem(k.canal, cartoes[0]?.origem ?? null));
+      if (!armados.length) return [];
+      const c = await this.contextoDaComanda(tenantId, comandaId);
+      if (!c?.daProducao.length) return [];
+      const loja = c.ctx.unidadeId ?? null;
+      const origem = c.ctx.origem ?? null;
+      const estacoes = await this.modoEstacoes(this.db, tenantId, loja, origem);
+      const esperava =
+        (await this.completaDaRetiradaEsperaOKds(this.db, tenantId, loja, c.ctx, estacoes)) ||
+        (await this.producaoAdiadaAteOKds(
+          this.db,
+          tenantId,
+          loja,
+          estacoes,
+          (await this.carregarConfigCupom(this.db, tenantId, loja)).adiarProducao,
+          origem,
+        ));
+      if (!esperava) return [];
+      const corrente = await this.correnteDosKds(tenantId, unidadeId);
+      const doPedido = await this.cartoesDaConferencia(tenantId, comandaId, cartoes.map((p) => p.id), []);
+      const fichas: JobImpressao[] = [];
+      const impressoras = new Set<string>();
+      for (const p of cartoes) {
+        let caminho: string[] | null = null;
+        if (p.destinoEquipamentoId) {
+          caminho = [p.destinoEquipamentoId];
+          for (let k = proximoEfetivo(corrente, p.destinoEquipamentoId, unidadeId); k && !caminho.includes(k); k = proximoEfetivo(corrente, k, unidadeId))
+            caminho.push(k);
+        }
+        for (const k of kdsQueAindaImprimiriam(p, armados, caminho, ate)) {
+          const noKds = { ...p, destinoEquipamentoId: k.id };
+          const novas = (await this.fichasDaEtapa(tenantId, noKds, String(k.etapa), k.escopo === 'despacho' ? doPedido : undefined, k.id)).filter(
+            (f) => !impressoras.has(String(f.equipamentoId)),
+          );
+          for (const f of novas) impressoras.add(String(f.equipamentoId));
+          fichas.push(...novas);
+          // O cartão sem destino sai UMA vez (a mesma regra da ficha da etapa): no primeiro KDS que tem impressora.
+          if (!caminho && novas.length) break;
+        }
+      }
+      return fichas;
+    } catch (e: any) {
+      new Logger('KDS').warn(`a via que esperava o KDS não foi montada (comanda ${comandaId}): ${e?.message ?? e}`);
+      return [];
+    }
+  }
+
+  /**
+   * O pedido SAIU sem nunca ficar pronto no KDS (ERR-2021): o "Entregar" da retirada, a conclusão pelo Painel ou o canal que
+   * finalizou fecham o cartão direto, e a via que esperava o KDS nunca saía. Aqui ela sai, uma vez por cartão e impressora — o id do
+   * trabalho vem dos dois (V42), então repetir não imprime de novo. Só no banco que imprime (na nuvem com o servidor da loja ligado, é ele
+   * quem faz, em até um minuto — `viasDoQueSaiuSemPronto`). Nunca segura a entrega. Devolve quantas gravou.
+   */
+  async viaDoQueSaiuSemPronto(tenantId: string, comandaId: string): Promise<number> {
+    try {
+      const cartoes = await this.db
+        .select()
+        .from(producaoPedido)
+        .where(
+          and(
+            eq(producaoPedido.tenantId, tenantId),
+            eq(producaoPedido.comandaId, comandaId),
+            eq(producaoPedido.destinoTipo, 'kds'),
+            eq(producaoPedido.status, 'entregue'),
+            isNull(producaoPedido.prontoEm),
+          ),
+        );
+      if (!cartoes.length || (await edgeAtivo(this.db, tenantId, cartoes[0].unidadeId ?? null))) return 0;
+      // A situação de antes de sair: em preparo, se a cozinha começou (a etapa do começo já tinha imprimido); senão, a iniciar. A
+      // ficha de quem imprime na ENTREGA fica de fora: o próprio KDS a imprime ao entregar.
+      const antes = cartoes.map((p) => ({ ...p, status: p.iniciadoEm ? 'preparo' : 'recebido' }));
+      const fichas = await this.fichasQueEsperavamOKds(tenantId, comandaId, antes, 'pronto');
+      let gravadas = 0;
+      for (const f of fichas) {
+        const r = await this.db
+          .insert(impressaoJob)
+          .values({
+            id: uuidDeChave('via-do-que-saiu-sem-pronto', tenantId, f.pedidoId, f.equipamentoId),
+            tenantId,
+            unidadeId: f.unidadeId ?? null,
+            equipamentoId: f.equipamentoId,
+            pedidoId: f.pedidoId ?? null,
+            comandaId: f.comandaId ?? null,
+            via: f.via,
+            conteudo: f.conteudo,
+          })
+          .onConflictDoNothing()
+          .returning({ id: impressaoJob.id });
+        gravadas += r.length;
+      }
+      return gravadas;
+    } catch (e: any) {
+      new Logger('KDS').warn(`a via do pedido que saiu sem o pronto não foi gravada (comanda ${comandaId}): ${e?.message ?? e}`);
+      return 0;
+    }
+  }
+
+  private vendoOsQueSairam = false;
+  // ONDE RODA: só no servidor da loja — é ele que imprime, e o pedido concluído na nuvem (o canal finalizou, o Painel aberto fora da
+  // loja) fecha o cartão daqui pela sincronização, sem passar por serviço nenhum (ERR-2021). Na loja só da nuvem, a via sai na hora.
+  // `soEmpresas` = só estas empresas (o teste).
+  @Interval(60_000)
+  async viasDoQueSaiuSemPronto(soEmpresas?: string[]): Promise<number> {
+    if (!ehServidorLocal() || this.vendoOsQueSairam) return 0;
+    this.vendoOsQueSairam = true;
+    try {
+      const filtro = soEmpresas?.length ? sql`and em.id in (${sql.join(soEmpresas.map((t) => sql`${t}::uuid`), sql`, `)})` : sql``;
+      // Os que saíram há pouco: pela data de mudança (a que o índice da sincronização cobre) e pela de entrega. O que já imprimiu
+      // depois de sair não volta à lista.
+      const r: any = await this.db.execute(sql`
+        select pp.tenant_id, pp.comanda_id
+          from empresa em
+          join producao_pedido pp on pp.tenant_id = em.id and pp.updated_at > now() - interval '15 minutes'
+         where pp.status = 'entregue' and pp.pronto_em is null and pp.destino_tipo = 'kds' and pp.comanda_id is not null
+           and pp.entregue_em > now() - interval '15 minutes' ${filtro}
+           and exists (select 1 from equipamento e
+                        where e.tenant_id = pp.tenant_id and e.tipo = 'kds' and e.ativo and e.imprime_ao_avancar)
+           and exists (select 1 from pedido_externo pe
+                        where pe.tenant_id = pp.tenant_id and pe.comanda_id = pp.comanda_id
+                          and pe.canal is distinct from 'totem' and pe.canal is distinct from 'gogem' and pe.status <> 'cancelado')
+         group by pp.tenant_id, pp.comanda_id`);
+      let gravadas = 0;
+      for (const l of (r.rows ?? r) as { tenant_id: string; comanda_id: string }[])
+        gravadas += await this.viaDoQueSaiuSemPronto(l.tenant_id, l.comanda_id);
+      return gravadas;
+    } catch (e: any) {
+      new Logger('KDS').warn(`as vias dos pedidos que saíram sem o pronto não foram conferidas (tenta na próxima volta): ${e?.message ?? e}`);
+      return 0;
+    } finally {
+      this.vendoOsQueSairam = false;
+    }
   }
 
   // O "quando ficar pronto, vai para" da estação. Segue a CORRENTE até o primeiro KDS de cozinha ligado: um KDS desligado
@@ -6022,6 +6229,8 @@ export class ProducaoPedidoService {
         status: 'entregue',
       });
     }
+    // A via que esperava o KDS destes cartões (ERR-2021).
+    if (fechados.length) await this.viaDoQueSaiuSemPronto(tenantId, comandaId);
     return fechados.length;
   }
 

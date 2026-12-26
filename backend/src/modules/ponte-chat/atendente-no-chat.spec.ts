@@ -369,6 +369,15 @@ describe('as instruções do chat do iFood e da 99', () => {
     expect(t).toContain('nunca que está em preparo');
   });
 
+  it('.c8 — o telefone que o cliente manda é recado a quem entrega; o dinheiro que já mudou de mão não é mudança no pedido', () => {
+    expect(VERSAO_DO_CHAT >= '2026-12-26.c8').toBe(true);
+    for (const t of [texto(), texto({ plataforma: '99food' })]) {
+      expect(t).toContain('recado_para_a_entrega com recado = "Contato do cliente: "');
+      expect(t).toContain('sem repetir o número na sua mensagem');
+      expect(t).toContain('O DINHEIRO QUE JÁ MUDOU DE MÃO ("eu entreguei 70"');
+    }
+  });
+
   it('.c7 — a hora do agendado é a da entrega: quem pergunta que horas chega ouve a hora marcada (G6 da rodada de 25/12, ERR-1985)', () => {
     expect(VERSAO_DO_CHAT >= '2026-12-25.c7').toBe(true);
     const t = texto();

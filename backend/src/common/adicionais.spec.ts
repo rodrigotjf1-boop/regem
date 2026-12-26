@@ -1,4 +1,5 @@
 import {
+  codigosDasEscolhasDoCanal,
   adicionaisDoCanalPorItem,
   agruparEscolhas,
   escolhasDoCanalQueFaltam,
@@ -215,6 +216,37 @@ describe('adicionais — repetição e texto das escolhas', () => {
         const todas = [...gravadas, ...escolhasDoTexto(escolhasDoCanalQueFaltam(canal, gravadas))];
         expect(textoDasEscolhas(todas)).toBe('+ Cebola · sem cebola');
       }
+    });
+  });
+
+  // ERR-2018 (26/12/2026): na via do entregador a bebida do combo saía duas vezes — com o nome do Regem ("Coca Cola - Lata") e com o
+  // do app ("Coca cola"). O elo entre os dois é o código PDV, o mesmo que ligou a escolha no aceite.
+  describe('escolhasDoCanalQueFaltam com o código PDV do canal (ERR-2018)', () => {
+    const batata = { tipo: 'adicionar', nome: 'Batata Frita - Media', codigo: '5' };
+    const coca = { tipo: 'adicionar', nome: 'Coca Cola - Lata', codigo: '10' };
+    const pedido = (...complementosItens: any[]) => codigosDasEscolhasDoCanal([{ descricao: 'Trio', complementosItens }]);
+    const doTrio = pedido({ nome: 'Média', codigo: '5' }, { nome: 'Coca cola', codigo: '10', quantidade: 2 });
+
+    it('nomes diferentes, mesmo código: nada a completar', () => {
+      expect(escolhasDoCanalQueFaltam('Média · Coca cola', [batata, coca], doTrio)).toBeNull();
+      expect(escolhasDoCanalQueFaltam('Média · 2x Coca cola', [batata, coca, coca], doTrio)).toBeNull();
+      expect(escolhasDoCanalQueFaltam('2x Coca cola', [coca], doTrio)).toBe('Coca cola'); // uma das duas não ligou: ela sai
+      // Sem os códigos (o pedido antigo), a comparação é só pelo nome, como antes.
+      expect(escolhasDoCanalQueFaltam('Média · Coca cola', [batata, coca])).toBe('Média · Coca cola');
+    });
+
+    it('a escolha que não ligou a nada continua saindo na via: sem código, ou com um código que o Regem não tem', () => {
+      const canal = pedido({ nome: 'Coca cola', codigo: '10' }, { nome: 'Molho verde' }, { nome: 'Queijo extra', codigo: '99' });
+      expect(escolhasDoCanalQueFaltam('Coca cola · Molho verde · Queijo extra', [coca], canal)).toBe('Molho verde · Queijo extra');
+      // Dois "Bacon", só um ligado: o outro sai uma vez.
+      const bacon = pedido({ nome: 'Bacon', codigo: '7' }, { nome: 'Bacon' });
+      expect(escolhasDoCanalQueFaltam('Bacon · Bacon', [{ tipo: 'adicionar', nome: 'Bacon fatiado', codigo: '7' }], bacon)).toBe('Bacon');
+    });
+
+    it('a opção com personalização: a opção já gravada não repete, e a de dentro sai se não foi gravada', () => {
+      const canal = pedido({ nome: 'Hambúrguer', codigo: '20' }, { nome: 'Bem passado', dentroDe: 'Hambúrguer' });
+      const gravada = { tipo: 'adicionar', nome: 'Blend 150g', codigo: '20' };
+      expect(escolhasDoCanalQueFaltam('Hambúrguer (Bem passado)', [gravada], canal)).toBe('Bem passado (Hambúrguer)');
     });
   });
 

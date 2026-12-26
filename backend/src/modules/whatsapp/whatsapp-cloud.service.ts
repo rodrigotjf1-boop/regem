@@ -24,6 +24,8 @@ import {
 } from '../avaliacao-pedido/formulario-da-nota';
 import { limparMarcasDoRobo } from './mensagens-do-robo';
 import { ChegadaService } from '../chegada/chegada.service';
+import { BOTOES_DO_AVISO } from '../retirada-nao-buscada/retirada-nao-buscada';
+import { RetiradaNaoBuscadaService } from '../retirada-nao-buscada/retirada-nao-buscada.service';
 import { clienteRespondeu } from '../atendimento/abrir-chamado';
 import { conferirMensagensSeguidas } from '../atendimento/sinais-do-caso';
 import { impacienteNaEntrada, type Impaciente } from '../atendimento/impaciente';
@@ -181,6 +183,15 @@ export const CATALOGO_UTILIDADE: Array<{
   // palavra "Cheguei" e o portão do WhatsApp avisa a loja. Nome NOVO (o seed não troca modelo que a loja já tem): sai
   // quando a loja liga o "Cheguei" e a Meta aprova; senão vai o de cima.
   { nome: 'pedido_pronto_cheguei', evento: 'pronto_retirada_cheguei', cabecalho: 'Pedido pronto', corpo: 'Oi {{1}}, seu pedido na {loja} está PRONTO para retirada! 🎉 Quando chegar, toque em Cheguei.', botoes: [{ tipo: 'quick_reply', texto: 'Cheguei' }] },
+  // A retirada que ninguém busca (mig 629): o aviso do primeiro prazo fora da janela de 24 h, só no pedido AINDA NÃO pago (o pago
+  // recebe de novo o "pronto", que não fala em cancelamento — RS-4). Os botões voltam com o texto e o portão responde.
+  {
+    nome: 'pedido_esperando_retirada',
+    evento: 'retirada_esperando',
+    cabecalho: 'Pedido esperando você',
+    corpo: 'Oi {{1}}, seu pedido na {loja} está pronto e esperando você. Se ninguém vier buscar nos próximos minutos, ele será cancelado. Já está vindo?',
+    botoes: BOTOES_DO_AVISO.map((b) => ({ tipo: 'quick_reply', texto: b.titulo })),
+  },
   { nome: 'pedido_saiu_entrega', evento: 'saiu_entrega', cabecalho: 'Saiu para entrega', corpo: 'Oi {{1}}, seu pedido saiu para entrega! 🛵 Acompanhe a chegada em tempo real pelo botão abaixo.', botoes: [{ tipo: 'rastreio', texto: 'Acompanhar entrega' }] },
   // A VEZ DO CLIENTE (pedido do dono, 07/12/2026 — `delivery/vez-do-cliente.ts`): o pedido saiu com o entregador junto com outros
   // e agora ele terminou a entrega de antes e vem para este cliente. Fora da janela de 24 h é este modelo; nome NOVO (o seed não
@@ -565,7 +576,7 @@ export class WhatsappCloudService {
   private readonly logger = new Logger('WhatsappCloud');
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
-    // O aviso em tempo real do chamado que o detector do robô do outro lado abre (opcional: os testes passam só o banco).
+    // O aviso em tempo real dos casos que a entrada abre ou devolve à fila (opcional: os testes passam só o banco).
     @Optional() private readonly events?: EventEmitter2,
     // O gestor que liga ou para os avisos pelo WhatsApp (mig 375) fica na auditoria. Opcional, como o de cima.
     @Optional() private readonly auditoria?: AuditoriaService,
@@ -764,21 +775,19 @@ export class WhatsappCloudService {
   // Do outro lado parece um robô? (robo-do-outro-lado.ts). Pela conversa gravada dos últimos 30 minutos. Se a consulta
   // falhar, o robô responde — como antes — e o motivo vai para o log: o detector é melhoria, não pode calar a loja.
   // A conversa lida fica em `lida.conversa` (Q7: o impaciente se conta por ela, sem ler o banco de novo).
-  private async roboDoOutroLado(cfg: any, de: string, nome: string | null, lida: { conversa?: MensagemDaConversa[] } = {}): Promise<boolean> {
+  private async roboDoOutroLado(cfg: any, de: string, m: any, lida: { conversa?: MensagemDaConversa[] } = {}): Promise<boolean> {
     try {
       const conversa = await conversaRecenteOficial(this.db, cfg.tenantId, de);
       lida.conversa = conversa;
-      const r = await portaoDoRoboDoOutroLado(this.db, (ev, p) => this.events?.emit(ev, p), {
+      const r = await portaoDoRoboDoOutroLado(this.db, {
         tenantId: cfg.tenantId,
-        unidadeId: cfg.unidadeId ?? null,
         telefone: de,
-        nome,
         conversa,
+        atual: { texto: this.textoDe(m), tipo: String(m?.type ?? 'text') },
+        gravada: true,
       });
       if (r.calar)
-        this.logger.log(
-          `sem encaminhar (parece um robô do outro lado${r.abriuChamado ? `: ${[...(r.avaliacao?.sinais ?? []), ...(r.avaliacao?.teto ? ['teto'] : [])].join(', ')}; chamado aberto` : ''}) de=${mascarar(de)}`,
-        );
+        this.logger.log(`sem encaminhar (parece um robô do outro lado: ${[r.porque, ...r.avaliacao.sinais].join(', ')}) de=${mascarar(de)}`);
       return r.calar;
     } catch (e: any) {
       this.logger.warn(`robô do outro lado não conferido para ${mascarar(de)} (o robô responde): ${e?.message ?? e}`);
@@ -889,6 +898,26 @@ export class WhatsappCloudService {
       return true;
     } catch (e: any) {
       this.logger.warn(`"cheguei" não conferido para ${mascarar(de)} (segue o caminho de sempre): ${e?.message ?? e}`);
+      return false;
+    }
+  }
+
+  // A resposta ao aviso da RETIRADA QUE NINGUÉM BUSCA (mig 629): "Estou a caminho" e "Não vou buscar", pelo botão ou escrito. Só de
+  // quem recebeu o aviso e ainda não buscou; não é, ou a conferência falhou: segue o caminho de sempre.
+  private retiradaSvc?: RetiradaNaoBuscadaService;
+  private async respostaARetirada(cfg: any, de: string, texto: string, opcaoId: string | null): Promise<boolean> {
+    try {
+      this.retiradaSvc ??= new RetiradaNaoBuscadaService(this.db);
+      const r = await this.retiradaSvc.porWhatsapp((ev, p) => this.events?.emit(ev, p), { tenantId: cfg.tenantId, telefone: de, texto, opcaoId });
+      if (!r.tratou) return false;
+      this.logger.log(`resposta ao aviso da retirada (pedido ${(r.pedidoIds ?? []).join(',')}), sem robô — de=${mascarar(de)}`);
+      if (r.responder)
+        await this.enviarTexto(cfg.tenantId, de, r.responder).catch((e: any) =>
+          this.logger.warn(`a frase da resposta da retirada não saiu para ${mascarar(de)}: ${e?.message ?? e}`),
+        );
+      return true;
+    } catch (e: any) {
+      this.logger.warn(`resposta da retirada não conferida para ${mascarar(de)} (segue o caminho de sempre): ${e?.message ?? e}`);
       return false;
     }
   }
@@ -1334,6 +1363,9 @@ export class WhatsappCloudService {
           // responde, com o robô ligado ou não. Antes do B1 (cuja resposta "chegou" é de entrega, não de retirada).
           if (await this.chegueiPeloWhatsapp(cfg, de, this.textoDe(m))) continue;
 
+          // "Estou a caminho" / "Não vou buscar" (mig 629), depois do "Cheguei" (quem chegou não está a caminho).
+          if (await this.respostaARetirada(cfg, de, this.textoDe(m), String(m?.interactive?.button_reply?.id ?? '') || null)) continue;
+
           // A resposta do formulário da nota (fase A2, mig 456): grava a nota e responde — antes do robô, ligado ou não.
           if (await this.respostaDoFormulario(cfg, de, nome, m)) continue;
 
@@ -1366,9 +1398,10 @@ export class WhatsappCloudService {
           // assunto"). Depois da pausa (com a equipe na conversa, o portão não responde). Falhou: segue ao atendente.
           if (await this.respostaAPreEntrevista(cfg, de, m, opcaoDaResposta)) continue;
 
-          // PORTÃO 4 — do outro lado parece um robô (robo-do-outro-lado.ts, Bloco 4): o robô cala e a equipe confere.
+          // PORTÃO 4 — do outro lado parece um robô (robo-do-outro-lado.ts, Bloco 4): a mensagem dele fica sem resposta, e nenhum
+          // caso é aberto (dono, 26/12/2026). A de uma pessoa do mesmo número segue.
           const lida: { conversa?: MensagemDaConversa[] } = {};
-          if (await this.roboDoOutroLado(cfg, de, nome, lida)) continue;
+          if (await this.roboDoOutroLado(cfg, de, m, lida)) continue;
           // Q7 — o cliente IMPACIENTE (a régua da TR-12, pelos ajustes da loja): o atendente responde curto (e em áudio, com o
           // ajuste ligado). Pela conversa que o portão acabou de ler. Nunca rejeita.
           const impaciente = lida.conversa ? await impacienteNaEntrada(this.db, cfg.tenantId, cfg.unidadeId ?? null, lida.conversa) : null;

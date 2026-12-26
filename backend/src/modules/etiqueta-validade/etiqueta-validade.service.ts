@@ -783,6 +783,24 @@ export class EtiquetaValidadeService {
     return true;
   }
 
+  /**
+   * Etiquetas AVULSAS, só de texto (a amostra do almoço por quilo): no papel e na impressora das de validade, com o nome da loja em cima.
+   * Não entram na lista de etiquetas nem levam código. Saem todas ou nenhuma; `false` = a loja não tem impressora cadastrada.
+   */
+  async imprimirAvulsas(tenantId: string, unidadeId: string, etiquetas: readonly (readonly string[])[]): Promise<boolean> {
+    const equipamentoId = await this.impressoraDaEtiqueta(tenantId, unidadeId);
+    if (!equipamentoId) return false;
+    const { tamanho } = (await this.getTemplate(tenantId)) as { tamanho?: string | null };
+    const loja = await this.nomeDaLojaNaEtiqueta(tenantId, unidadeId);
+    await this.db.transaction(async (tx) => {
+      for (const linhas of etiquetas)
+        await gravarOuEncaminharImpressao(tx, {
+          tenantId, unidadeId, equipamentoId, via: 'etiqueta', conteudo: [`@ETIQUETA:${tamanho ?? '40x40'}`, loja, ...linhas].join('\n'),
+        });
+    });
+    return true;
+  }
+
   // O que a etiqueta mostra além do básico: a hora, quem gerou e, quando ela nasce de um
   // lote, o lote e o fornecedor. Falha aqui NUNCA impede a etiqueta de sair: o motivo vai
   // para o log e ela é impressa sem o dado.

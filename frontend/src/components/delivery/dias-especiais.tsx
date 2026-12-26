@@ -742,7 +742,7 @@ function GavetaDoDia({
                 <li key={a.id} className="flex flex-wrap justify-between gap-x-3 gap-y-1 px-3 py-2">
                   <span className="min-w-0 break-words"><b>#{a.numero ?? a.id.slice(0, 6)}</b>{a.cliente ? ` · ${a.cliente}` : ''}</span>
                   <span className="font-mono text-xs">
-                    {a.quando.slice(11, 16)} · {curto(a.quando.slice(0, 10))} · {brl(a.total)} · {a.pago ? 'pago' : 'a pagar'}
+                    {a.quando.slice(11, 16)} · {curto(a.quando.slice(0, 10))} · {brl(a.total)} · {Number(a.total) > 0 ? (a.pago ? 'pago' : 'a pagar') : 'sem custo'}
                   </span>
                 </li>
               ))}

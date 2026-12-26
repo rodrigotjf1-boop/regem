@@ -309,6 +309,10 @@ export class RealtimeGateway
     fica?: unknown;
     em?: string;
     origem?: string | null;
+    // Falso = vai à faixa sem bipe (a rodada das medidas da cozinha toca uma vez, não uma por geladeira).
+    som?: boolean;
+    // Só no aviso da medida da cozinha: o que ele pede, para a tela abrir o teclado do equipamento certo.
+    ref?: string | null;
   }) {
     if (!this.server) return;
     // Alerta de LOJA vai só para a sala da loja (mig 249). Na sala do tenant, o KDS de
@@ -322,12 +326,13 @@ export class RealtimeGateway
       detalhe: p.detalhe ?? '',
       prioridade: prioridadeDoKds(p.prioridade),
       duracaoSeg: Number(p.duracaoSeg) > 0 ? Number(p.duracaoSeg) : 60,
-      som: true,
+      som: p.som !== false,
       tipo: ehTipoDeAviso(p.tipo) ? p.tipo : 'loja',
       kds: kds.length ? kds : null,
       fica: p.fica === true,
       em: p.em && !Number.isNaN(Date.parse(p.em)) ? p.em : new Date().toISOString(),
       origem: p.origem ?? null,
+      ...(p.tipo === 'medida' && p.ref ? { ref: String(p.ref).slice(0, 120) } : {}),
     });
   }
 

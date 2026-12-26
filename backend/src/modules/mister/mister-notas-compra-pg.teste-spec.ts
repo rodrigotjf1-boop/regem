@@ -153,7 +153,7 @@ export function testesDasNotasDeCompraNoMister(h: ArreioDoMister): void {
       }
       throw new Error(`não saiu a mensagem com "${trecho}"`);
     };
-    /** Fechou no banco E o desfecho saiu a quem autorizou, também pela tela: atrasado, ele cairia no meio do que vem depois. */
+    /** Fechou no banco E o desfecho saiu a quem autorizou: atrasado, ele cairia no meio do que vem depois. */
     const fechouEAvisou = async (id: string): Promise<string> => {
       const situacao = await h.esperarFechar(id);
       await esperarTexto(situacao === 'feita' ? 'Feito às' : 'Não deu:');
@@ -843,7 +843,9 @@ export function testesDasNotasDeCompraNoMister(h: ArreioDoMister): void {
       expect(await paraVoce.autorizarComPin(dona, id, { versao: v.versao, pin: '2580' })).toMatchObject({ estado: 'proposta', erro: TEXTOS_DA_APROVACAO.digite });
       expect(sefaz.evt).toEqual([]);
       await paraVoce.autorizarComPin(dona, id, { versao: v.versao, pin: PIN });
-      expect(await fechouEAvisou(p.id)).toBe('feita');
+      // Pela tela, o desfecho pode voltar nela mesma, sem mensagem no WhatsApp: quem diz que fez é a página do pedido.
+      expect(await h.esperarFechar(p.id)).toBe('feita');
+      expect(await paraVoce.verComPin(dona, id)).toMatchObject({ estado: 'feito' });
       expect(sefaz.evt.map((x) => x.chave)).toEqual([n.chave]);
     });
 
