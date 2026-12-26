@@ -31,6 +31,7 @@ import {
   type EstadoFalta,
   type Falta,
 } from './etapas';
+import { ruaEscrita } from './endereco-da-entrega';
 import { templateDe, type TemplateChave } from './tipos-template';
 import { useInteresseDoCardapio } from './interesse-do-cardapio';
 import { chaveDaConferencia, codigoDoCupom, conferirNoEnvio, cupomNoEnvio, guardadoNoCampo, type CupomConferido } from './cupom-na-tela';
@@ -348,7 +349,8 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
         ...s,
         nome: s.nome || p.cliente?.nome || '',
         telefone: s.telefone || p.cliente?.telefone || '',
-        rua: s.rua || pr?.logradouro || '',
+        // O "R" que um pedido antigo deixou no aparelho (ERR-2008) cede ao endereço salvo na conta.
+        rua: (ruaEscrita(s.rua) ? s.rua : pr?.logradouro || s.rua) || '',
         numero: s.numero || pr?.numero || '',
         referencia: s.referencia || pr?.referencia || pr?.complemento || '',
         bairroId: s.bairroId || pr?.bairroId || '',
@@ -1112,9 +1114,11 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
   };
   // Pedido expresso (Regem Fluxo): cliente reconhecido, com o último pedido, e nada faltando.
   const ultimoDoPerfil = (perfil?.historico ?? [])[0] ?? null;
-  // Já na revisão, continua expresso mesmo que algo passe a faltar (o rodapé diz o quê).
+  // Já na revisão, continua expresso mesmo que algo passe a faltar (o rodapé diz o quê). E quem já está preenchendo a entrega
+  // segue pelas etapas normais: o endereço completado no meio dela trocava a lista de etapas, e "Continuar" voltava à sacola.
+  const nasEtapasNormais = pilha.some((x) => x === 'etapa:entrega' || x === 'etapa:dados' || x === 'etapa:pagamento');
   const podeExpresso =
-    template === 'fluxo' && !mesaDireta && !isServico && !isIndustria && temCliente && !!ultimoDoPerfil && !expressoOff &&
+    template === 'fluxo' && !mesaDireta && !isServico && !isIndustria && temCliente && !!ultimoDoPerfil && !expressoOff && !nasEtapasNormais &&
     (pilha.includes('etapa:revisar') || !faltaDaEtapa('revisar', estadoFalta));
   const etapas = etapasAtivas({ template, mesaDireta, isServico, isIndustria, expresso: podeExpresso });
   const falta = (e: Etapa): Falta => faltaDaEtapa(e, estadoFalta);
