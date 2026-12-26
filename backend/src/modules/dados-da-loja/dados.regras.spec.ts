@@ -1,30 +1,30 @@
-import * as fs from 'fs';
-import * as path from 'path';
 import { dataNoFusoDaLoja } from '../../common/data';
 import {
+  acoesDoPedido,
   compararPedidos,
   confirmouEscrevendo,
   contarSituacoes,
   diaDoPrazo,
   diaSeguro,
   diasParados,
+  fechosDoPedido,
   folgaValida,
   levouDias,
   parteDaLoja,
   PedidoContado,
   PedidoParaAConta,
+  PedidoParaAsAcoes,
   precisaConferir,
   proximosDias,
   situacaoDoPedido,
   ultimoDia,
   utilAntes,
 } from './dados.regras';
+import { noDesenho } from './prototipo.teste-spec';
 
 // AS CONTAS DOS PEDIDOS (CD1) — a prova é o PRÓPRIO script do protótipo (`mockups/regem-dados-da-loja.html`): a spec roda o trecho
 // dele que faz as contas, sem copiar número nenhum, e as contas do servidor têm de dar as mesmas datas, as mesmas situações, a
 // mesma ordem, as mesmas contagens e os mesmos "próximos dias".
-
-const PROTOTIPO = path.join(__dirname, '..', '..', '..', '..', 'mockups', 'regem-dados-da-loja.html');
 
 interface DoDesenho {
   hoje: string;
@@ -37,27 +37,18 @@ interface DoDesenho {
   levou: Record<string, string>;
 }
 
-/** O trecho do script do protótipo até "O que a gerente…": os ajudantes, os pedidos e as contas. Nada ali toca na página. */
-function doPrototipo(): DoDesenho {
-  const html = fs.readFileSync(PROTOTIPO, 'utf8');
-  const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
-  const ini = script.indexOf("var HOJE = '");
-  const fim = script.indexOf('/* O que a gerente da Loja Centro faz');
-  if (ini < 0 || fim < 0) throw new Error('o script do protótipo mudou de forma: a prova das contas precisa ser refeita');
-  // eslint-disable-next-line @typescript-eslint/no-implied-eval
-  const roda = new Function(
-    `${script.slice(ini, fim)}
-     return {
+/** Os pedidos do protótipo, com as contas que o script dele faz. */
+const doPrototipo = (): DoDesenho =>
+  noDesenho<DoDesenho>(
+    `{
        hoje: HOJE, lei: LEI, folga: FOLGA,
        pedidos: PED.map(function (p) { return { id: p.id, em: p.em, hora: p.hora, quem: p.quem, que: p.que, gravado: p.gravado, feito: p.feito, prova: p.prova[1] }; }),
        datas: PED.map(function (p) { return [p.id, ultimo(p), seguro(p), sit(p), diaN(p)]; }),
        ordem: PED.slice().sort(ordem).map(function (p) { return p.id; }),
        eventos: eventos().filter(function (e) { return e[4] !== 'vazou'; }).map(function (e) { return [e[0], e[4], e[3]]; }),
        levou: PED.filter(function (p) { return p.feito; }).reduce(function (o, p) { o[p.id] = levou(p); return o; }, {})
-     };`,
+     }`,
   );
-  return roda() as DoDesenho;
-}
 
 const D = doPrototipo();
 const QUER: Record<string, PedidoParaAConta['quer']> = {
@@ -212,6 +203,79 @@ describe('a situação e a parte da loja', () => {
     const x = (id: string): PedidoContado => ({ id, situacao: 'pronto', ultimo: '2027-06-01', seguro: '2027-05-26', feitoDia: null });
     expect([x('b'), x('c'), x('a')].sort(compararPedidos).map((p) => p.id)).toEqual(['a', 'b', 'c']);
     expect(compararPedidos(x('a'), x('a'))).toBe(0);
+  });
+});
+
+describe('o que cada um pode fazer no pedido', () => {
+  const p = (x: Partial<PedidoParaAsAcoes>): PedidoParaAsAcoes => ({ quem: 'cliente', quer: 'apagar', dia: '2027-05-12', ligado: true, temCelular: true, ...x });
+  const pres = (x: Partial<PedidoParaAsAcoes>) => acoesDoPedido(p(x), 'presidente').join(' ');
+  const ger = (x: Partial<PedidoParaAsAcoes>) => acoesDoPedido(p(x), 'gerente').join(' ');
+  const fechos = (x: Partial<PedidoParaAsAcoes>) => fechosDoPedido(p(x)).join(' ');
+
+  it('os botões de cada pedido do protótipo', () => {
+    // Caio: trabalhou na loja, quer a cópia, falta conferir, e o telefone mudou.
+    expect(pres({ quem: 'equipe', quer: 'copia', temCelular: false })).toBe('lembrar documento cadastro responder fechar');
+    // Bruna: cliente conferida, com cashback; Talita: a ficha da vaga, conferida.
+    expect(pres({ conferido: true, peloCodigo: true, cashback: 840 })).toBe('apagar cashback fechar');
+    expect(pres({ quem: 'candidato', conferido: true, peloCodigo: true })).toBe('apagar fechar');
+    // Fabiana: a gravação, antes e depois de separada. Renato: feito.
+    expect(pres({ quer: 'gravacao', gravadoDia: '2027-05-15' })).toBe('lembrar separei responder entregar fechar');
+    expect(pres({ quer: 'gravacao', gravadoDia: '2027-05-15', separado: true })).toBe('responder entregar fechar');
+    expect(pres({ quer: 'copia', conferido: true, feitoDia: '2027-05-13' })).toBe('prova');
+  });
+
+  it('sem conferir quem é, nada sai nem se entrega; o cashback e o código só com um celular no cadastro', () => {
+    for (const quem of ['cliente', 'candidato', 'equipe', 'outra'] as const)
+      for (const quer of ['copia', 'apagar', 'corrigir'] as const)
+        for (const ligado of [true, false]) {
+          const l = acoesDoPedido(p({ quem, quer, ligado }), 'presidente');
+          expect(l.filter((a) => ['apagar', 'cashback', 'copia', 'corrigi', 'entregar'].includes(a))).toEqual([]);
+          expect(l).toContain('documento');
+        }
+    expect(pres({})).toBe('lembrar codigo documento cadastro responder fechar');
+    expect(pres({ temCelular: false })).toBe('lembrar documento cadastro responder fechar');
+    expect(pres({ conferido: true, peloCodigo: true, cashback: 840, temCelular: false })).toBe('apagar responder fechar');
+  });
+
+  it('conferido e sem cadastro ligado, liga-se o cadastro ou responde-se; quem trabalhou na loja não tem o que apagar a pedido', () => {
+    expect(pres({ conferido: true, ligado: false, temCelular: false })).toBe('cadastro responder fechar');
+    expect(pres({ conferido: true, ligado: false, temCelular: false, quem: 'outra' })).toBe('responder fechar');
+    expect(pres({ conferido: true, quem: 'equipe' })).toBe('responder fechar');
+    expect(pres({ conferido: true, peloCodigo: true, quem: 'equipe', quer: 'copia' })).toBe('copia fechar');
+    expect(pres({ conferido: true, peloCodigo: true, quer: 'corrigir' })).toBe('corrigi responder fechar');
+  });
+
+  it('o cadastro errado se troca enquanto não foi o código dele que provou quem é a pessoa', () => {
+    // Pelo documento: o cadastro ligado pode ser o de outra pessoa com o telefone digitado errado.
+    expect(pres({ conferido: true })).toBe('apagar cadastro fechar');
+    // E o aviso do cashback não vai a um telefone que ninguém provou que é dela: o presidente copia o texto.
+    expect(pres({ conferido: true, cashback: 840 })).toBe('apagar responder cadastro fechar');
+    expect(pres({ conferido: true, quer: 'copia' })).toBe('copia cadastro fechar');
+    expect(pres({ conferido: true, quer: 'corrigir' })).toBe('corrigi cadastro responder fechar');
+    for (const quer of ['apagar', 'copia', 'corrigir'] as const) expect(pres({ conferido: true, peloCodigo: true, quer })).not.toContain('cadastro');
+    expect(ger({})).not.toContain('cadastro');
+  });
+
+  it('a gerência só tem a parte dela, e nada depois de feita', () => {
+    expect(ger({})).toBe('documento codigo');
+    expect(ger({ temCelular: false })).toBe('documento');
+    expect(ger({ quer: 'gravacao', gravadoDia: '2027-05-15' })).toBe('separei');
+    for (const x of [{ conferido: true }, { feitoDia: '2027-05-13' }, { quer: 'gravacao', gravadoDia: '2027-05-15', separado: true }, { quer: 'promocao' }] as Partial<PedidoParaAsAcoes>[])
+      expect(ger(x)).toBe('');
+  });
+
+  it('o que tem um botão próprio não se fecha como "respondido"; depois de conferido, não se diz que não era a pessoa', () => {
+    expect(fechos({ conferido: true })).toBe('desistiu');
+    expect(fechos({ conferido: true, quer: 'copia' })).toBe('desistiu');
+    expect(fechos({})).toBe('desistiu nao_era');
+    expect(fechos({ ligado: false })).toBe('respondido desistiu nao_era');
+    expect(fechos({ conferido: true, ligado: false })).toBe('respondido desistiu');
+    expect(fechos({ conferido: true, quem: 'equipe' })).toBe('respondido desistiu');
+    expect(fechos({ conferido: true, quer: 'corrigir' })).toBe('corrigido respondido desistiu');
+    expect(fechos({ quer: 'gravacao', gravadoDia: '2027-05-15' })).toBe('respondido gravacao_apagou desistiu');
+    expect(fechos({ quer: 'gravacao', gravadoDia: '2027-05-15', separado: true })).toBe('respondido desistiu');
+    expect(fechos({ feitoDia: '2027-05-13', conferido: true })).toBe('');
+    expect(fechos({ quer: 'promocao' })).toBe('');
   });
 });
 

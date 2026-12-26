@@ -17,6 +17,12 @@ export const FOLGA_PADRAO = 5;
 /** Quantos dias o gravador guarda quando ninguém disse (CD-9). Cada pedido de gravação leva o do gravador daquela loja. */
 export const GUARDA_PADRAO = 30;
 export const GUARDA_MAX = 365;
+/** Quantas vezes o código que foi ao telefone do cadastro pode ser errado (CD-4). */
+export const ERROS_DO_CODIGO = 3;
+/** A cópia por link vale 7 dias (CD-7), e 5 códigos errados na página fecham a cópia. A impressa espera um dia para ser baixada. */
+export const DIAS_DA_COPIA = 7;
+export const ERROS_DA_COPIA = 5;
+export const HORAS_DA_IMPRESSA = 24;
 /** Quantos dias à frente "Os próximos dias" mostra. */
 export const DIAS_A_FRENTE = 14;
 
@@ -194,8 +200,67 @@ export function proximosDias(l: readonly PedidoContado[], hoje: string): EventoD
   return e.sort((a, b) => (a.dia < b.dia ? -1 : a.dia > b.dia ? 1 : a.qual === b.qual ? 0 : a.qual === 'ultimo' ? -1 : 1));
 }
 
+/** Como o pedido se fecha pela mão do presidente. Apagar, entregar a cópia e entregar a gravação têm o caminho deles, e fecham sozinhos. */
+export type Fecho = 'corrigido' | 'respondido' | 'gravacao_apagou' | 'desistiu' | 'nao_era';
+export const FECHOS: readonly Fecho[] = ['corrigido', 'respondido', 'gravacao_apagou', 'desistiu', 'nao_era'];
+
+/** O que dá para fazer num pedido. */
+export type AcaoDoPedido =
+  | 'codigo' | 'documento' | 'cadastro' | 'lembrar' | 'separei'
+  | 'apagar' | 'cashback' | 'copia' | 'corrigi' | 'entregar' | 'responder' | 'fechar' | 'prova';
+
+export interface PedidoParaAsAcoes extends PedidoParaAConta {
+  quem: Quem;
+  /** O pedido aponta o cadastro da pessoa? */
+  ligado: boolean;
+  /** Quem é foi conferido pelo código no telefone DESTE cadastro: aí ele não se troca mais. */
+  peloCodigo?: boolean;
+  /** O cadastro ligado tem um celular, para onde o código pode ir? */
+  temCelular: boolean;
+  /** O cashback que a pessoa perde, em centavos. */
+  cashback?: number;
+}
+
+/** Quem tem cadastro para ligar: a outra pessoa, não. */
+const podeTerCadastro = (quem: Quem): boolean => quem !== 'outra';
+/** Sem cadastro ligado não há o que apagar nem copiar; e quem trabalhou na loja não tem o que apagar a pedido (a lei manda guardar). */
+const soResponde = (p: PedidoParaAsAcoes): boolean => !p.ligado || (p.quem === 'equipe' && p.quer === 'apagar');
+
+/**
+ * O que esta pessoa pode fazer neste pedido. A gaveta mostra por aqui, e a gravação recusa pelo mesmo lugar (V74). O gerente só faz a
+ * PARTE DELE: ver o documento (ou conferir o código) e separar o trecho. O que sai, o que fica e a entrega são do presidente (CD-13).
+ */
+export function acoesDoPedido(p: PedidoParaAsAcoes, papel: 'presidente' | 'gerente'): AcaoDoPedido[] {
+  const falta = parteDaLoja(p);
+  const codigo: AcaoDoPedido[] = p.temCelular ? ['codigo'] : [];
+  if (p.quer === 'promocao') return [];
+  if (papel === 'gerente') return falta === 'gravacao' ? ['separei'] : falta === 'documento' ? ['documento', ...codigo] : [];
+  if (p.feitoDia) return ['prova'];
+  if (p.quer === 'gravacao') return [...(falta ? (['lembrar', 'separei'] as const) : []), 'responder', 'entregar', 'fechar'];
+  // O cadastro se liga, ou se troca pelo certo, enquanto não foi ele que provou quem é a pessoa.
+  const cadastro: AcaoDoPedido[] = podeTerCadastro(p.quem) && !(p.ligado && p.peloCodigo) ? ['cadastro'] : [];
+  if (falta) return ['lembrar', ...codigo, 'documento', ...cadastro, 'responder', 'fechar'];
+  if (soResponde(p)) return [...(p.ligado ? [] : cadastro), 'responder', 'fechar'];
+  // O aviso do cashback vai ao telefone que o código provou. Pelo documento, o do cadastro pode ser de outra pessoa hoje: o texto se copia.
+  const doCashback: AcaoDoPedido[] = (p.cashback ?? 0) > 0 ? [p.peloCodigo && p.temCelular ? 'cashback' : 'responder'] : [];
+  if (p.quer === 'apagar') return ['apagar', ...doCashback, ...cadastro, 'fechar'];
+  return p.quer === 'copia' ? ['copia', ...cadastro, 'fechar'] : ['corrigi', ...cadastro, 'responder', 'fechar'];
+}
+
+/**
+ * Os jeitos de fechar que cabem no pedido. O que tem um botão próprio (apagar, entregar a cópia) não se fecha como "respondido": a pessoa
+ * ficaria sem o que a lei dá a ela.
+ */
+export function fechosDoPedido(p: PedidoParaAsAcoes): Fecho[] {
+  if (p.feitoDia || p.quer === 'promocao') return [];
+  if (p.quer === 'gravacao') return ['respondido', ...(p.separado ? [] : (['gravacao_apagou'] as const)), 'desistiu'];
+  if (!p.conferido) return [...(p.ligado ? [] : (['respondido'] as const)), 'desistiu', 'nao_era'];
+  if (p.quer === 'corrigir') return ['corrigido', 'respondido', 'desistiu'];
+  return [...(soResponde(p) ? (['respondido'] as const) : []), 'desistiu'];
+}
+
 /** O que se escreve para confirmar o que não tem volta: "apagar 51", "enviar 51". O espaço a mais e a maiúscula não atrapalham. */
-export type VerboQueConfirma = 'apagar' | 'enviar';
+export type VerboQueConfirma = 'apagar' | 'enviar' | 'entregar';
 export const fraseQueConfirma = (verbo: VerboQueConfirma, numero: number): string => `${verbo} ${numero}`;
 export function confirmouEscrevendo(verbo: VerboQueConfirma, numero: number, escrito: unknown): boolean {
   return typeof escrito === 'string' && escrito.trim().toLowerCase().replace(/\s+/g, ' ') === fraseQueConfirma(verbo, numero);

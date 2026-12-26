@@ -4,9 +4,8 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Client, Pool } from 'pg';
 import { PoolComEmpresa, comEmpresaNoBanco } from '../../db/pool-com-empresa';
 import { esquecerCliente, esquecerNaTransacao } from '../cliente/esquecer-cliente';
-import { PedidoEmAndamentoError, Pessoa, acharAPessoa, chaveDePessoa, soDaFicha } from './a-pessoa';
+import { PedidoEmAndamentoError, Pessoa, acharAPessoa, soDaFicha } from './a-pessoa';
 import { apagarPeloMapa, condicaoDaLinha } from './apagar-pelo-mapa';
-import { BancoDaNuvem, bancoDaNuvem } from './banco-da-nuvem.teste-spec';
 import { colunasDasMigrations } from './colunas-das-migrations.teste-spec';
 import { linhasDaLimpeza } from './mapa-dos-dados';
 import { Consulta, FICAM, Gente, Semeada, fotoDasLinhas, novaPessoa, olhoNoBanco, semearAPessoa } from './semear-a-pessoa.teste-spec';
@@ -15,23 +14,9 @@ import { Consulta, FICAM, Gente, Semeada, fotoDasLinhas, novaPessoa, olhoNoBanco
 
 // O "APAGAR" CONTRA O BANCO INTEIRO. Uma linha da pessoa em CADA tabela da limpeza, num banco com todas as migrations; apaga pela porta única; e
 // procura o nome, a rua e o telefone dela em TODAS as tabelas. O que o mapa esquecer aparece aqui pelo nome da tabela.
+// Quem abre o banco (um só, para as provas da área) e chama estas é `dados-da-loja-pg.spec.ts`.
 
-const URL_PG = process.env.TEST_PG_URL;
-const descrever = URL_PG ? describe : describe.skip;
-if (!URL_PG) console.warn('apagar-pelo-mapa.spec: sem TEST_PG_URL — a prova contra o banco foi PULADA');
-
-describe('de quem é o telefone', () => {
-  it('o mesmo número escrito de vários jeitos dá uma chave só; o que não é de uma pessoa não dá nenhuma', () => {
-    const jeitos = ['11987654321', '1187654321', '+55 (11) 98765-4321', '+55 11 8765-4321', '0055 11 98765 4321', '011987654321'];
-    expect(new Set(jeitos.map(chaveDePessoa))).toEqual(new Set(['11987654321']));
-    expect(chaveDePessoa('(11) 3123-4567')).toBe('1131234567');
-    // A central do aplicativo, o de enfeite, o curto, o vazio e o que fica no lugar do apagado.
-    expect(['0800 700 0800', '(11) 99999-9999', '11 98888-8888', '4004-1234', '', null, 'apagado ghij'].map(chaveDePessoa)).toEqual([null, null, null, null, null, null, null]);
-  });
-});
-
-descrever('apagar pelo mapa (Postgres com todas as migrations)', () => {
-  jest.setTimeout(60_000);
+export const provaDoApagarPeloMapa = (url: () => string): void => describe('apagar pelo mapa', () => {
   const T = randomUUID();
   const OUTRA_EMPRESA = randomUUID();
   const CENTRO = randomUUID();
@@ -41,25 +26,22 @@ descrever('apagar pelo mapa (Postgres com todas as migrations)', () => {
   const DIA = 86_400_000;
   /** As tabelas em que a ficha de vaga dela aparece, além das que ficam. */
   const DA_VAGA = ['candidato', 'candidato_curso', 'candidato_evento', 'candidato_experiencia', 'mister_aviso', 'pre_entrevista', 'vaga_aviso'];
-  let banco: BancoDaNuvem;
   let pool: Pool;
   let db: any;
   let olho: Awaited<ReturnType<typeof olhoNoBanco>>;
   const q: Consulta = (texto, valores = []) => pool.query(texto, valores).then((r) => r.rows);
 
   beforeAll(async () => {
-    banco = await bancoDaNuvem('apagar_mapa');
-    pool = new Pool({ connectionString: banco.url, max: 6, application_name: APP });
+    pool = new Pool({ connectionString: url(), max: 6, application_name: APP });
     db = drizzle(pool);
-    olho = await olhoNoBanco(banco.url);
+    olho = await olhoNoBanco(url());
     await q(`insert into empresa (id, nome) values ($1, 'Teste apagar'), ($2, 'Outra empresa')`, [T, OUTRA_EMPRESA]);
     await q(`insert into unidade (id, tenant_id, nome) values ($1, $4, 'Loja Centro'), ($2, $4, 'Loja Norte'), ($3, $5, 'Loja da outra')`, [CENTRO, NORTE, DA_OUTRA, T, OUTRA_EMPRESA]);
-  }, 300_000);
+  });
   afterAll(async () => {
     await olho?.fechar();
     await pool?.end();
-    await banco?.fechar();
-  }, 60_000);
+  });
 
   const semear = (g: Gente) => semearAPessoa(q, g);
   /** Tudo o que é dela, com a ficha de vaga: o que a tela da loja faz depois do PIN. */
@@ -91,7 +73,7 @@ descrever('apagar pelo mapa (Postgres com todas as migrations)', () => {
   };
   /** Uma conexão à parte, com o mesmo nome das outras. */
   const conexao = async () => {
-    const c = new Client({ connectionString: banco.url, application_name: APP });
+    const c = new Client({ connectionString: url(), application_name: APP });
     await c.connect();
     return c;
   };
@@ -389,7 +371,7 @@ descrever('apagar pelo mapa (Postgres com todas as migrations)', () => {
 
   it('com a separação por empresa ligada no banco, o "apagar" alcança o mesmo', async () => {
     const ela = await semear(novaPessoa(T, CENTRO));
-    const daEmpresa = new PoolComEmpresa({ connectionString: banco.url, max: 2, application_name: APP });
+    const daEmpresa = new PoolComEmpresa({ connectionString: url(), max: 2, application_name: APP });
     try {
       await comEmpresaNoBanco(T, () => apagarTudo({ clienteId: ela.clienteId }, drizzle(daEmpresa)));
     } finally {
