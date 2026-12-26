@@ -49,7 +49,7 @@ descrever('onde cada documento sai (regras por documento)', () => {
         await pool.query('delete from impressao_edge_feito where comanda_id = any($1::uuid[])', [pedidosDaEntrega]).catch(() => undefined);
       for (const t of [
         'impressao_job', 'pedido_externo_pagamento', 'pedido_externo', 'producao_pedido', 'lancamento_caixa', 'caixa_sessao', 'comanda_item',
-        'comanda', 'produto', 'mesa', 'delivery_config', 'equipamento', 'unidade',
+        'comanda', 'produto', 'mesa', 'delivery_config', 'equipamento', 'colaborador', 'funcao', 'unidade',
       ])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => undefined);
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => undefined);
@@ -132,6 +132,30 @@ descrever('onde cada documento sai (regras por documento)', () => {
     await limpar(l);
     await producao.enfileirarViaCliente(l.t, l.u, l.comanda, 'venda', l.pdvDelivery, null, 'cliente', null, { documento: 'balcao' });
     expect(await saiu(l.comanda)).toEqual(['Caixa delivery ×2']); // o PDV do delivery já é a USB
+  });
+
+  // ERR-2024 (26/12/2026): o cupom que o cliente leva dizia o nome completo de quem atendeu. Nome fictício.
+  it('o cupom do cliente leva o login de quem atendeu, nunca o nome completo', async () => {
+    const l = await loja();
+    const funcao = await um(`insert into funcao (tenant_id, nome, categoria) values ($1,'Caixa','execucao') returning id`, [l.t]);
+    const quem = await um(`insert into colaborador (tenant_id, nome, usuario, funcao_id) values ($1,'Ana Fictícia da Silva',$2,$3) returning id`, [
+      l.t,
+      `ana${l.t.slice(0, 8)}`,
+      funcao,
+    ]);
+    await q(`update comanda set aberta_por_id = $2 where id = $1`, [l.comanda, quem]);
+    const papel = async () => {
+      await limpar(l);
+      await vendas.materializarImpressaoLocal(l.t, l.comanda);
+      return String((await q(`select conteudo from impressao_job where comanda_id = $1 and via = 'cliente' limit 1`, [l.comanda]))[0].conteudo);
+    };
+    const comLogin = await papel();
+    expect(comLogin).toMatch(new RegExp(`(Operador|Atendente): ana${l.t.slice(0, 8)}`));
+    expect(comLogin).not.toMatch(/Fictícia|Silva/);
+    await q(`update colaborador set usuario = null where id = $1`, [quem]);
+    const semLogin = await papel();
+    expect(semLogin).toMatch(/(Operador|Atendente): Ana$/m);
+    expect(semLogin).not.toMatch(/Fictícia|Silva/);
   });
 
   it('mesa: a "impressora do PDV" é a do caixa que fechou a conta (terminalDoPdv)', async () => {

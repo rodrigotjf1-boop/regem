@@ -378,9 +378,9 @@ export function OndeCadaDocumento({
           rotulo: 'Caixa do delivery',
           ajuda: (
             <>
-              O comprovante do cancelamento de pedido de entrega, o fechamento do turno, a sangria e o suprimento do caixa do
-              delivery, o acerto do entregador e a lista dos pedidos de entrega. Vale para a empresa inteira: o caixa do delivery é
-              um só. {resumoCaixaDelivery}
+              O comprovante do cancelamento de pedido de entrega, o fechamento do turno do caixa do delivery, o acerto do entregador
+              e a lista dos pedidos de entrega. A sangria e o suprimento do delivery não entram aqui: saem onde sai a via do delivery.
+              Vale para a empresa inteira: o caixa do delivery é um só. {resumoCaixaDelivery}
             </>
           ),
           tipo: 'livre',

@@ -69,6 +69,8 @@ import { AlertaDeAtendimento, SinoDoAtendimento } from '@/components/atendimento
 import { ChipDeAvisos, FaixaDeAvisos, LeitorDeAvisos } from '@/components/mister/faixa-de-avisos';
 import { FaixaDoMisterParado, LeitorDosAgentesParados } from '@/components/agentes/faixas-dos-agentes';
 import { FaixaDoFeriado } from '@/components/delivery/faixa-do-feriado';
+import { ChipDeCancelamentosPedidos } from '@/components/pdv/pedidos-de-cancelamento';
+import { recusaPedido } from '@/lib/pedidos-de-cancelamento';
 import { MedidasSobemSozinhas } from '@/components/cozinha/sobe-sozinha';
 import { useUiPrefs } from '@/hooks/use-ui-prefs';
 import { AccountMenu } from './account-menu';
@@ -567,6 +569,8 @@ export function Shell({
               {/* O totem em dinheiro a pagar (16/11/2026): só nas telas do PDV — o ícone some fora delas e sem pedido. */}
               {!!cat && temPerm('delivery', perms, cat === 'presidente') && <TotemAPagarIcone />}
               {!!cat && temPerm('pedidos', perms, cat === 'presidente') && <SinoDoAtendimento />}
+              {/* Os cancelamentos de venda pedidos por quem não cancela sozinho: só para quem responde (mig 626). */}
+              {recusaPedido(cat) && temPerm('cupons', perms, cat === 'presidente') && <ChipDeCancelamentosPedidos />}
               {!!cat && <ChipDeAvisos />}
               {actions}
               {prefs.side === 'right' && burger}
