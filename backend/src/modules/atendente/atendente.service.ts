@@ -10,7 +10,7 @@ import { Vagas } from '../mister/mister-laco';
 import { MAX_BYTES_DA_MIDIA, MIMES_DO_AUDIO, OQueOuviu, PREFIXO_DA_CHAVE_DO_AUDIO, AUDIO_MAX_SEGUNDOS, duracaoDoOggOpus, oQueOGraphOuviu, tipoDoAudio } from '../mister/mister-midia.regras';
 import { definirMotorDoAtendente } from '../whatsapp/entregar-ao-robo';
 import { semResposta, tirarOQueChegou } from '../whatsapp/resposta-em-andamento';
-import { separarCardapio } from '../whatsapp/formato-da-resposta';
+import { separarCardapio, soReacaoQueNaoVale } from '../whatsapp/formato-da-resposta';
 import {
   AUDIO_SEM_ENTENDER,
   INSTRUCOES_DE_RESERVA,
@@ -722,6 +722,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // O mesmo menu da resposta anterior não sai de novo (A1/A2/A5/C2 da 6ª rodada) — só no envio: a memória guarda o menu, para o
     // número que o cliente mandar depois ainda achar a opção (`dicaDoNumeroDoMenu`).
     const paraEnviar = veioDeAudio ? respostaDaIa : tirarMenuRepetido(respostaDaIa, vezes[vezes.length - 1]);
+    // ERR-2005 (25/12/2026): só uma reação que não vale ("REACAO: 🤝") — não há o que mandar e não é falha.
+    const soReacaoRecusada = !falha && soReacaoQueNaoVale(paraEnviar);
     let msVoz: number | null = null;
     let msPiso = 0;
     let falou = false;
@@ -729,8 +731,10 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     try {
       if (falha) {
         await this.caminhoDeFalha(msgDaResposta, jaChamou);
-      } else if (soOPasso) {
-        // Nada de novo para dizer: o cliente já recebeu a mensagem do passo. Só encerra a vez (o "digitando" e o que chegou).
+      } else if (soOPasso || soReacaoRecusada) {
+        // Nada de novo para dizer: o cliente já recebeu a mensagem do passo (ou a IA quis só reagir, com um emoji que não vale).
+        // Só encerra a vez (o "digitando" e o que chegou).
+        if (soReacaoRecusada) this.logger.warn(`a resposta era só uma reação que não vale; a vez encerrou sem texto: ${paraEnviar.trim().slice(0, 40)}`);
         await this.ferramentas.encerrarSemTexto({ instancia: msg.instancia, phoneNumberId: msg.phoneNumberId, para: msg.de });
       } else {
         const prep = prepararResposta({ bruto: paraEnviar, msg: msgDaResposta, pergunta: perguntaDaVez, tomDoCliente: tom });

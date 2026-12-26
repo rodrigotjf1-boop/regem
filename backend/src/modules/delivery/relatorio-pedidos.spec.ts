@@ -131,6 +131,18 @@ describe('pedidos do dia — a linha de um pedido', () => {
     expect(linhaDoRelatorio(pedido({ status: 'pronto', entregadorId: null, total: 30, formaPagamento: 'pix' })).semEntregador).toBe(false);
   });
 
+  // Pedido do dono (25/12/2026): o que saiu de graça não tem forma nenhuma, e finaliza sozinho como o pago.
+  it('sem custo: nenhuma forma, a marca e o "finaliza sozinho" 30 minutos depois de entregue', () => {
+    const deGraca = (x: Record<string, unknown> = {}) =>
+      pedido({ status: 'entregue', total: '0.00', desconto: '42.90', formaPagamento: 'a_combinar', pagamentos: [{ rotulo: 'a_combinar', valor: 0, prepago: false }], entregueEm: new Date('2026-12-07T22:00:00Z'), ...x });
+    expect(linhaDoRelatorio(deGraca())).toMatchObject({ semCusto: true, pago: false, partes: [], total: 0, finalizaSozinhoEm: '2026-12-07T22:30:00.000Z' });
+    // Finalizado, segue "Sem custo" (nada passou pelo caixa).
+    expect(linhaDoRelatorio(deGraca({ status: 'concluido', pago: true }))).toMatchObject({ semCusto: true, partes: [], recebidoEm: null });
+    // Com um item à parte tem o que receber: espera a loja. O total zero sem desconto também.
+    expect(linhaDoRelatorio(deGraca({ total: '8.00' }))).toMatchObject({ semCusto: false, finalizaSozinhoEm: null });
+    expect(linhaDoRelatorio(deGraca({ desconto: '0.00' }))).toMatchObject({ semCusto: false, finalizaSozinhoEm: null });
+  });
+
   it('o "finalizou sozinho" só vale no finalizado', () => {
     expect(linhaDoRelatorio(pedido({ pago: true, total: 1 }), [], true).finalizouSozinho).toBe(true);
     expect(linhaDoRelatorio(pedido({ status: 'entregue', pago: true, total: 1 }), [], true).finalizouSozinho).toBe(false);
@@ -281,6 +293,26 @@ describe('pedidos do dia — a impressão', () => {
     expect(linhas.filter((l) => l.startsWith('@LRDinheiro'))).toEqual([]);
     expect(linhas).toContain(linhaComValor('TOTAL 2 pedidos', '85,00'));
     expect(linhas.join('\n')).not.toContain('#264');
+  });
+
+  it('o pedido sem custo sai com "Sem custo" no lugar da forma, e não entra em nenhuma soma', () => {
+    const deGraca = pedido({ id: 'g', numero: 270, total: '0.00', desconto: '42.90', formaPagamento: 'a_combinar', pagamentos: [{ rotulo: 'a_combinar', valor: 0, prepago: false }], pago: true });
+    const r = montarRelatorio([deGraca].map((p) => linhaDoRelatorio(p)), {});
+    const linhas = linhasDaLista({
+      periodo,
+      filtros: {},
+      nomeDoEntregador: null,
+      pedidos: r.lista,
+      soma: r.soma,
+      cancelados: r.cancelados,
+      emAberto: null,
+      impressoPor: 'Ana',
+      agora,
+      comValores: true,
+    });
+    conferir(linhas);
+    expect(linhas).toContain(linhaComValor('#270 18:05 Sem custo', '0,00 FIN '));
+    expect(r.soma.formas).toEqual([]);
   });
 
   it('a lista vazia diz que não há pedido', () => {

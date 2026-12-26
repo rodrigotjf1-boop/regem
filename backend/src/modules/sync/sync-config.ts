@@ -156,6 +156,18 @@ export const TABELAS_SYNC: TabelaSync[] = [
   { tabela: 'vistoria', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'ocorrencia', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'pedido_manutencao', direcao: 'ambos', cursor: 'updated_at' },
+  // As medidas da cozinha (mig 622): a cozinha anota no servidor da loja, com ou sem internet, e o gerente vê e anota de fora →
+  // SOBE E DESCE. O id vem de quem anota (o do ajuste, da chave da loja). A medida, a versão das horas e a decisão só se
+  // acrescentam; o ajuste, o equipamento, o que esfria e a amostra mudam: a mais nova vence. `aparelho` é o cadastro único dos
+  // equipamentos da cozinha (a ficha da Manutenção entra nele). Sem chave entre elas: a ordem aqui é só o que a tela lê primeiro.
+  { tabela: 'aparelho', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'cozinha_config', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'cozinha_rotina', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'cozinha_esfriamento', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'cozinha_medida', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'cozinha_decisao', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'cozinha_oleo', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'cozinha_amostra', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'atendimento_chamado', direcao: 'ambos', cursor: 'atualizado_em' },
   { tabela: 'alerta_estoque', direcao: 'ambos', cursor: 'atualizado_em' },
   // Cupom: criado na nuvem (campanha/marketing) e precisa ser honrado no PDV local —
@@ -567,6 +579,10 @@ export const TABELAS_DESDE_ZERO = new Set<string>([
   // O "Também aparece em" (mig 610): o que a nuvem gravou antes de a loja receber o `.zip` desce (uma linha por produto e
   // categoria extra).
   'produto_categoria_extra',
+  // As medidas da cozinha (mig 622): o que a nuvem gravou antes de a loja receber o `.zip` desce, e a loja reinstalada recebe o
+  // histórico inteiro de volta (a planilha se guarda por meses, e fora da janela do espelho).
+  'aparelho', 'cozinha_config', 'cozinha_rotina', 'cozinha_esfriamento', 'cozinha_medida', 'cozinha_decisao', 'cozinha_oleo',
+  'cozinha_amostra',
 ]);
 
 // RESTAURAÇÃO (nuvem → edge, SÓ sob demanda): tabelas TRANSACIONAIS que podem ter
@@ -676,6 +692,9 @@ export const LOJA_COLUNA = new Set<string>([
   'pedido_trava',
   // Os avisos do KDS (mig 412): cada loja recebe os dela (e os da empresa inteira, sem loja).
   'alerta_kds',
+  // As medidas da cozinha (mig 622): tudo é de uma loja só.
+  'aparelho', 'cozinha_config', 'cozinha_rotina', 'cozinha_esfriamento', 'cozinha_medida', 'cozinha_decisao', 'cozinha_oleo',
+  'cozinha_amostra',
 ]);
 
 export const LOJA_PELO_PAI: Record<string, (uid: string) => SQL> = {

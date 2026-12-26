@@ -103,7 +103,10 @@ describe('o cadeado do aviso obrigatório', () => {
       const regra = { tipo: t.tipo, ligado: true, destinos: [...t.padrao.destinos], escalaMin: null, escalaPara: [], parametro: null };
       expect(conferirRegras({ regras: [{ ...regra, ligado: false }] })).toEqual({ erro: expect.stringContaining('obrigatório') });
       expect(conferirRegras({ regras: [{ ...regra, destinos: ['kds'] }] })).toEqual({ erro: expect.stringContaining('obrigatório') });
-      expect(conferirRegras({ regras: [{ ...regra, destinos: [...t.padrao.destinos, 'gerente'] }] })).toEqual([expect.objectContaining({ tipo: t.tipo })]);
+      // O repasse retido é só do presidente (CN-13): nem acrescentar pode.
+      expect(conferirRegras({ regras: [{ ...regra, destinos: [...t.padrao.destinos, 'gerente'] }] })).toEqual(
+        destinosAceitos(t.tipo).includes('gerente') ? [expect.objectContaining({ tipo: t.tipo })] : { erro: expect.stringContaining('só pelo WhatsApp do presidente') },
+      );
     }
   });
 

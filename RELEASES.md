@@ -22,6 +22,46 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **O pedido que o prêmio da fidelidade cobriu sai sem custo e sem forma de pagamento, e o desconto leva o nome do plano (25/12; sem
+  migration; ERR-1998 a ERR-2002) — depois do `.exe` 1.30.23; na nuvem com o deploy do merge.** Pedido do dono. **Na nuvem, na hora:** o
+  cardápio e o atendente ("Desconto plano fidelidade", "Nada a pagar", e a pergunta "como você quer pagar?" quando o cliente põe algo à
+  parte num pedido de graça) e a retirada que a Anota AI diz finalizada. **Só com o `.zip`,
+  no servidor da loja, onde o balcão trabalha:** a Retirada que entrega o pedido de R$ 0,00 com um toque, sem forma e sem caixa aberto
+  (até lá ela segue "cobrando" R$ 0,00); o "Sem custo" no Painel, no "Quem leva?", no KDS e no relatório; a entrega de graça que finaliza
+  sozinha em 30 minutos e sai do saldo do caixa; o pedido de graça reaberto, que volta a aceitar (e a cobrar) um item; o nome do desconto
+  e "NADA A COBRAR" na via; o "Finalizar" de vários que diz quantos finalizou e o motivo de cada um que ficou; e a faixa "Caixa de
+  entregas fechado" do Painel, que num celular estreito espremia o texto (ERR-2004). A forma de pagamento certa na nota fiscal vale nos
+  dois lados. Sem `.exe` e sem APK.
+- **A reação de tchau do atendente chega ao cliente (25/12; ERR-2005; sem migration) — só na nuvem, com o deploy do merge.** O 👋 não
+  estava na lista das reações: a linha saía e o cliente que se despediu não recebia nada. Nada a empacotar.
+- **As medidas da cozinha: a temperatura com hora marcada, o pedido no KDS e a planilha do mês (25/12; mig 622, das duas pontas,
+  sincroniza nos dois sentidos) — depois do `.exe` 1.30.23; PEDE `.zip` E `.exe`.** Nasce desligada em toda loja (Configurações ›
+  Cozinha e alimentos): desligada, nada muda. Na nuvem vale com o deploy do merge (a mig 622 aplicada antes). No servidor da loja: o
+  `.zip` leva a parte "Cozinha" de Checklist & registros, o bloco em Tarefas, o pedido no KDS com o teclado de números e a migration;
+  o `.exe` leva o `sync-daemon` com as oito tabelas no envio (`PUSH_TABLES`). **⚠️ Sem o `.exe`, a medida anotada NO servidor da loja
+  não sobe à nuvem, e a planilha vista de fora mostra em branco o que foi medido lá: só ligar a rotina de uma loja com servidor depois
+  do `.exe`.** O que já houver na nuvem desce inteiro (`TABELAS_DESDE_ZERO`). Loja com o servidor ainda na versão antiga e a rotina
+  ligada pela nuvem: a tela e a planilha funcionam pela nuvem, e o pedido no KDS só começa com a atualização (com o servidor ligado,
+  quem pede é ele). A foto do visor é lida só na nuvem, pelo DMS Graph, na mesma franquia das fotos dos clientes; sem internet, a foto
+  fica guardada e a pessoa digita. Sem variável nova no serviço. Sem APK.
+  O procedimento de recebimento que o assistente por ramo sugere também muda, nos dois lados: os −12 °C ou menos do congelado passam a
+  ser só os da chegada, e entra o passo "Guardar logo o que é do frio: na loja, o congelado fica a -18 °C ou menos."
+- **As listas no celular: os botões do cartão descem de linha (25/12; ERR-1986) — depois do `.exe` 1.30.23; vale na nuvem com o
+  deploy do merge.** Com três ações ou mais, ou um rótulo comprido, o texto de um botão ficava por cima do outro em tela estreita
+  (Estoque › Pedidos e as outras listas em cartões). Só tela. **O `.zip` acrescenta, no servidor da loja:** o mesmo. Sem migration, sem
+  `.exe` e sem APK.
+
+- **Conciliação de vendas, taxas e banco, fases CN1, CN2 e CN5 (25/12; mig 619, só nuvem; ERR-1973 e ERR-1994) — depois do `.exe`
+  1.30.23; vale na nuvem com o deploy do merge, desligada até `CONCILIACAO=1` no serviço `regem-api`; no servidor da loja não existe.
+  ⚠️ Pede `.exe`: as onze tabelas novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21).** Financeiro › Banco e repasses,
+  Formas de pagamento e o Mister só mudam com a chave; antes de ligar, a avaliação do Mister no Console. **Já vale com o deploy, sem a
+  chave:** o arquivo baixado (o recibo, o documento do entregador, a planilha do fiscal) chega com o nome que o servidor deu. **O `.zip`
+  acrescenta, no servidor da loja:** o mesmo nome do arquivo. Sem APK.
+
+- **A marcação que a gestão lança segue a régua do ajuste do ponto (25/12; ERR-1987) — depois do `.exe` 1.30.23; vale na nuvem com
+  o deploy do merge.** Em "Incluir marcação" (Pessoas › Gerenciamento de ponto), a pessoa é a da loja em uso ou quem trabalhou nela
+  naquele dia, e a loja informada é da empresa; quem bate o ponto por outra pessoa segue podendo ser de outra filial. Sem migration.
+  **O `.zip` acrescenta, no servidor da loja:** a mesma conferência. Sem `.exe` e sem APK.
 - **O leitor de documentos, fases LD1 a LD4 (25/12; mig 617, só nuvem; ERR-1947, ERR-1948, ERR-1953 e ERR-1963) — depois do `.exe`
   1.30.23; vale na nuvem com o deploy do merge, desligado até `LEITOR_DE_PAPEIS=1` no serviço `regem-api`. ⚠️ Pede `.exe`: as seis
   tabelas novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21).** O papel lido em campos com a página, as datas dele em
@@ -112,7 +152,9 @@
   ⚠️ Pede `.zip`: o papel sai do servidor da loja.** Na nuvem, vale com o deploy do merge. Sem APK.
 
 - **A ponte do chat 0.8.1, o chat que para de enviar e o entregador sem o app aberto (25/12; sem migration) — depois do `.exe` 1.30.23;
-  a parte da nuvem vale com o deploy do merge; a ponte nova só chega ao PC da loja com o próximo `.exe`.** Desde 09/12, às 19h30, nada
+  a parte da nuvem vale com o deploy do merge; a ponte nova chega ao PC da loja com o próximo `.exe`. ✅ Na loja-piloto desde 25/12,
+  12h04, só com a troca da pasta, e provada na mesma noite no iFood: até as 21h45, os seis envios saíram, em
+  segundos (falta provar na 99, fechada naquela noite, e a resposta do atendente a um cliente no chat do iFood).** Desde 09/12, às 19h30, nada
   do que o Regem escreve sai pelo chat do iFood: a tela do pedido no Gestor mudou, e a ponte 0.8.0 não acha mais o resumo (552
   mensagens perdidas até 24/12). Na 99, uma janela aberta na frente do chat cala a noite inteira. A **0.8.1** (`ponte-chat/`) lê a tela de
   antes e a nova, fecha sozinha as janelas da 99 que não pedem escolha e anota no diário a forma da tela que não reconheceu. **O `.zip`

@@ -412,6 +412,40 @@ describe('Q3 (o jeito): a mensagem do passo que o Regem já mandou — a 3ª rod
   });
 });
 
+// ERR-2005 (25/12/2026): o cliente se despediu e o atendente respondeu só "REACAO: 👋". O emoji não estava na lista: nada saía, e
+// o envio recusado ("Nada para enviar") virava erro no registro.
+describe('a resposta que é só uma reação', () => {
+  const tchau = { ...msg, texto: 'valeu, até mais' };
+
+  it('o tchau (👋) sai como reação', async () => {
+    const m = montar([texto('REACAO: 👋')]);
+    const trilha = await m.servico.responder(tchau);
+    expect(m.respondidos.map((d: any) => d.texto)).toEqual(['REACAO: 👋']);
+    expect(m.encerradas).toEqual([]);
+    expect(trilha.falha).toBeNull();
+  });
+
+  it('a reação que não vale não vai ao envio nem vira erro: a vez encerra sem texto', async () => {
+    const m = montar([texto('REACAO: 🤝')]);
+    const erros: string[] = [];
+    (m.servico as any).logger.error = (t: string) => void erros.push(t);
+    const trilha = await m.servico.responder(tchau);
+    expect(m.respondidos).toEqual([]);
+    expect(m.encerradas).toEqual([{ instancia: undefined, phoneNumberId: '123', para: msg.de }]);
+    expect(erros).toEqual([]);
+    expect(m.chamados).toEqual([]);
+    expect(trilha.falha).toBeNull();
+  });
+
+  it('com uma frase junto, a frase sai (o emoji que não vale fica de fora no envio)', async () => {
+    const m = montar([texto('REACAO: 🤝 Combinado, até mais!')]);
+    await m.servico.responder(tchau);
+    expect(m.respondidos).toHaveLength(1);
+    expect(m.respondidos[0].texto).toContain('Combinado, até mais!');
+    expect(m.encerradas).toEqual([]);
+  });
+});
+
 // Pedido do dono de 24/12/2026: "assim que o cliente faz o pedido e vem para o whatsapp, enviar o resumo do pedido dele". O botão
 // da confirmação do cardápio abre a conversa com a frase pronta: o Regem manda o resumo ANTES da IA, pela ferramenta dela.
 describe('o resumo na chegada: quem acabou de pedir no cardápio recebe o resumo antes da resposta da IA', () => {

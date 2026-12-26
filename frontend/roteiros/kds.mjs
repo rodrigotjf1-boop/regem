@@ -220,8 +220,8 @@ async function rotas(page) {
   });
 }
 
-// Barra lateral, texto cortado, peça fora da janela e toque < 48 px — dentro da tela do KDS.
-const medir = (page) =>
+// Barra lateral, texto cortado, peça fora da janela e toque < 48 px — dentro da tela do KDS. O `kds-medidas.mjs` usa a mesma medida.
+export const medir = (page) =>
   page.evaluate(() => {
     const doc = document.documentElement;
     const achados = [];

@@ -158,6 +158,13 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       // Leitor de documentos, LD3 e LD4 (25/12): o papel que espera na caixa do presidente e o consumo; a tela só os mostra com `LEITOR_DE_PAPEIS`.
       'papel_mandado',
       'consumo_fora_do_normal',
+      // Conciliação, fase CN5 (25/12): só ao presidente, e o repasse retido é obrigatório; a tela só os mostra com `CONCILIACAO`.
+      'conciliacao_nao_caiu',
+      'conciliacao_taxa',
+      'conciliacao_golpe',
+      'conciliacao_retido',
+      'conciliacao_mes',
+      'conciliacao_lembrete',
     ]);
     // LD-6 e LD-8: o papel mandado é só do presidente; o consumo vai também ao gerente. Nenhum é obrigatório.
     for (const [t, destinos] of [['papel_mandado', ['presidente']], ['consumo_fora_do_normal', ['presidente', 'gerente']]] as const)

@@ -10,9 +10,11 @@ import { dataHoraNoFuso } from '../../common/data';
 import type { Escolha } from '../../common/adicionais';
 import { canalNaVia, enderecoDoPedido, rotuloDoCanal, tipoDoPedido } from '../../common/via-do-pedido';
 import { textoNaVia } from '../../common/texto-na-via';
+import { DESCONTO_DA_FIDELIDADE, ehDescontoDaFidelidade, linhasDeDesconto } from '../../common/desconto-da-fidelidade';
 import { paraCentavos } from '../../util/dinheiro';
 import { calcularCobranca } from '../entregador/cobranca';
 import { adaptar } from './adapters';
+import { pedidoSemCusto } from './valor-na-porta';
 
 /** Os canais de fora cujo pacote (`raw`) o adaptador do aceite lê — o pedido do nosso cardápio guarda a referência na coluna. */
 const CANAIS_COM_O_ENDERECO_NO_PACOTE = new Set(['ifood', 'anotaai', 'cardapio_web', '99food']);
@@ -85,7 +87,8 @@ const centavos = (v: unknown) => paraCentavos(Number(v) || 0);
  * com as da Eclética): a via mostrava Subtotal R$ 81,98 e Entrega R$ 5,00 e pulava para TOTAL R$ 63,53, porque lia o campo
  * velho `desconto` (0 nos pedidos de canal: o detalhe da mig 241 fica em `descontos` e `taxas_extras_detalhe`). A conta
  * não fechava no papel. Agora: o desconto da LOJA, o que a PLATAFORMA pagou (a entrega grátis do iFood) e as taxas extras
- * com o rótulo gravado, até fechar no total que o cliente pagou (o mesmo do app dele).
+ * com o rótulo gravado, até fechar no total que o cliente pagou (o mesmo do app dele). O prêmio do plano da loja sai com o nome
+ * dele, "Desconto plano fidelidade" (pedido do dono, 25/12/2026), e não mais dentro do "Desconto da loja".
  *
  * Só vale se FECHAR, centavo a centavo. Duas leituras, nesta ordem: com todos os descontos; depois sem os de frete — no
  * 99Food a `taxa_entrega` já chega líquida da promoção de entrega (memória faturamento: o mesmo desconto não sai duas vezes).
@@ -108,6 +111,7 @@ export function linhasDoMeio(
   const somaTaxas = taxas.reduce((s, t) => s + paraCentavos(t.valor), 0);
   for (const semFrete of [false, true]) {
     const lista = (descontos ?? []).filter((d) => !(semFrete && d?.alvo === 'DELIVERY_FEE'));
+    let fidelidade = 0;
     let loja = 0;
     let freteDoCanal = 0;
     let outroDoCanal = 0;
@@ -116,13 +120,15 @@ export function linhasDoMeio(
       if (d?.quemBanca === 'marketplace') {
         if (d?.alvo === 'DELIVERY_FEE') freteDoCanal += v;
         else outroDoCanal += v;
-      } else loja += v;
+      } else if (ehDescontoDaFidelidade(d, p?.canal)) fidelidade += v;
+      else loja += v;
     }
     const linhas: LinhaDeValor[] = [];
+    if (fidelidade) linhas.push({ rotulo: DESCONTO_DA_FIDELIDADE, valor: fidelidade / 100 });
     if (loja) linhas.push({ rotulo: 'Desconto da loja', valor: loja / 100 });
     if (freteDoCanal) linhas.push({ rotulo: `Entrega gratis (${canal})`, valor: freteDoCanal / 100 });
     if (outroDoCanal) linhas.push({ rotulo: `Desconto ${canal}`, valor: outroDoCanal / 100 });
-    const conta = paraCentavos(subtotal) + paraCentavos(taxaEntrega) + somaTaxas - loja - freteDoCanal - outroDoCanal;
+    const conta = paraCentavos(subtotal) + paraCentavos(taxaEntrega) + somaTaxas - fidelidade - loja - freteDoCanal - outroDoCanal;
     if (conta === paraCentavos(total)) return { descontos: linhas, taxas };
     if (!descontos) break;
   }
@@ -155,6 +161,12 @@ export function dadosDaViaDoDelivery(
   const desconto = Number(p.desconto) || 0;
   const totalInformado = valorInformado(p.valorPagoCliente ?? p.total);
   const meio = linhasDoMeio(p, subtotal, taxa, totalInformado);
+  // As linhas do meio não fecharam, mas parte do desconto é o prêmio do plano: ele sai com o nome, separado do resto.
+  const separadas = !meio && desconto > 0 ? linhasDeDesconto(p) : [];
+  const comOPlano = separadas.some((l) => l.rotulo === DESCONTO_DA_FIDELIDADE) ? separadas : null;
+  const descontos = meio?.descontos ?? comOPlano ?? [];
+  // O pedido que saiu de graça não tem forma de pagamento (pedido do dono, 25/12/2026): nada de "Pagamento: A combinar" nem "PAGO".
+  const semCusto = pedidoSemCusto(p);
   return {
     nomeLoja: extra.nomeLoja,
     senha: extra.senha ?? null,
@@ -174,17 +186,18 @@ export function dadosDaViaDoDelivery(
     subtotal,
     taxaEntrega: taxa > 0 ? taxa : undefined,
     // Com as linhas do meio que fecham no total, elas substituem o "Desconto" único (que no canal era sempre 0).
-    desconto: meio ? undefined : desconto > 0 ? desconto : undefined,
-    descontos: meio?.descontos.length ? meio.descontos : undefined,
+    desconto: meio || comOPlano ? undefined : desconto > 0 ? desconto : undefined,
+    descontos: descontos.length ? descontos : undefined,
     taxasExtras: meio?.taxas.length ? meio.taxas : undefined,
     // O que o cliente paga — a mesma base da cobrança do entregador; sem ela, a conta da própria via.
     totalGeral: totalInformado ?? r2(subtotal + taxa - desconto),
     cobrarCliente: cobranca.aReceber,
-    pagamento: extra.forma || p.formaPagamento || undefined,
+    semCusto: semCusto || undefined,
+    pagamento: semCusto ? undefined : extra.forma || p.formaPagamento || undefined,
     // Troco só quando há o que levar (dinheiro na entrega, nota maior que o valor a receber).
     troco: cobranca.troco != null ? cobranca.trocoPara : undefined,
     trocoLevar: cobranca.troco ?? undefined,
-    bandeiras: p.bandeira || undefined,
+    bandeiras: semCusto ? undefined : p.bandeira || undefined,
     qrData: extra.qrData || undefined,
     fiscal: false,
   };

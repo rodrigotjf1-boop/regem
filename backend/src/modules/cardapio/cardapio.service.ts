@@ -14,6 +14,7 @@ import { metaDoFunil } from '../perfil-cliente/interacoes-do-cardapio';
 import { segredoDoRoboOk } from '../../common/segredo-robo';
 import { comNomeDoEntregadorParaOCliente } from '../../common/entregador-para-o-cliente';
 import { areaDaLinha, areaDoPonto, bairroDaLista, coberturaDoBairro, conferirAreas, marcaDoBairro, pontoNoContorno, recusaDaArea, type AreaDesenhada } from './area-de-entrega';
+import { faltaNoEndereco } from './endereco-da-entrega';
 import { entregaConferidaParaOCliente } from './entrega-pelo-bairro';
 import {
   ajusteRepetidoDaLinha,
@@ -82,6 +83,7 @@ import {
 } from '../../common/preco-do-canal';
 import { conferirCupomDoGestor, cupomDeFreteSemEfeito, cupomForaDeVigor, descontoDoCupomCent, usoDoCupomNaoCabe } from './regras-do-cupom';
 import { lerPagamentoDaAlteracao, pagamentoNaPorta } from '../pedido-alterado/pedido-alterado';
+import { DESCONTO_DA_FIDELIDADE } from '../../common/desconto-da-fidelidade';
 import { ratearCentavos } from '../../common/rateio';
 import { conferirEtapasDaLinha, regraDaEtapa, rotuloDaEscolha } from '../../common/adicionais';
 import { geocode, montarEndereco, pontoDoBairro, pontoDoEndereco } from '../../common/geocode';
@@ -6441,6 +6443,10 @@ export class CardapioService {
     let taxaCheia = 0; // frete antes das promoções (mig 241 — quem banca o frete grátis)
     let bairroNome: string | undefined;
     if (tipo === 'entrega') {
+      // A rua escrita e o número (ou o complemento): a mesma regra da tela, antes de o pedido existir (ERR-2008 — seis pedidos
+      // saíram só com "R" ou "T"). O atendente do WhatsApp tem a conferência dele (`enderecoConferido`).
+      const falta = (dto as any)._sistema || interno.telefoneVerificado === true ? null : faltaNoEndereco(dto);
+      if (falta) throw new BadRequestException({ statusCode: 400, code: 'ENDERECO_INCOMPLETO', message: `${falta.mensagem}.` });
       const t = await this.taxaDeEntrega(cfg, dto, total);
       ({ taxa, taxaCheia, bairroNome } = t);
       // Fora da área (ERR-470): recusa ANTES de o pedido existir — e, assim, antes do Pix. A ocorrência da recorrência
@@ -6562,7 +6568,7 @@ export class CardapioService {
       },
       {
         origem: 'fidelidade',
-        rotulo: premio.plano ? `Resgate · ${premio.plano}` : 'Resgate de fidelidade',
+        rotulo: DESCONTO_DA_FIDELIDADE,
         campanha: premio.plano as string | undefined,
         cent: paraCentavos(premio.desconto || 0),
       },

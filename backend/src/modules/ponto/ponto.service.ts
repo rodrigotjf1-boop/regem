@@ -14,9 +14,10 @@ import {
 import { MarcarPontoDto } from './dto/marcar-ponto.dto';
 import { IncluirMarcacaoDto } from './dto/incluir-marcacao.dto';
 import { CriarAjusteDto } from './dto/criar-ajuste.dto';
-import { exigirAlcanceDoAjuste } from './alcance-do-ajuste';
+import { exigirAlcanceDoAjuste, exigirLojaDaEmpresa, exigirPessoaDaEmpresa } from './alcance-do-ajuste';
 import { sqlUnidade } from '../../common/filtro-unidade';
 import { dataNoFuso, somarDias } from '../../common/data';
+import { ehDia } from '../../common/regras-escala';
 import { FUSO_SQL, noPeriodoDeDias } from '../../common/fuso-sql';
 import { MARGEM_DE_DIAS, jornadasDaPessoa, type TurnoPrevisto } from './jornadas';
 import { ModuloService } from '../modulo/modulo.service';
@@ -40,6 +41,12 @@ import { CODIGO_PRESTADOR_FORA_DO_PONTO, ehPrestador, MSG_PRESTADOR_FORA_DO_PONT
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const RETENCAO_FOTO_DIAS = 90; // LGPD: retenção da foto do ponto até o expurgo.
+/** O dia da marcação informada, no fuso da operação. O dia escrito que não existe (30/02) volta como veio, e a conferência recusa. */
+function diaDaMarcacao(marcadoEm: string): string {
+  const escrito = String(marcadoEm).slice(0, 10);
+  const instante = new Date(marcadoEm);
+  return ehDia(escrito) && Number.isFinite(instante.getTime()) ? dataNoFuso(instante) : escrito;
+}
 const ENTRA = new Set(['entrada', 'intervalo_fim']);
 const SAI = new Set(['saida', 'intervalo_inicio']);
 
@@ -192,7 +199,7 @@ export class PontoService {
       tipo: string;
       marcadoEm: Date;
       origem: string;
-      registradoPorId: string;
+      registradoPorId: string | null;
       obs?: string;
       unidadeId?: string;
       equipamentoId?: string;
@@ -315,6 +322,8 @@ export class PontoService {
     equipamentoId?: string,
     atual: string | null = null,
   ) {
+    if (dto.colaboradorId && dto.colaboradorId !== atorId) await exigirPessoaDaEmpresa(this.db, tenantId, dto.colaboradorId);
+    await exigirLojaDaEmpresa(this.db, tenantId, dto.unidadeId);
     // PS-4 (parte 2 do ponto oficial): na loja que bate o ponto na Secullum, o terminal e o "Meu ponto" NÃO marcam — 409
     // `PONTO_NA_SECULLUM` (ou `PONTO_DO_REGEM_DESLIGADO`, a loja que saiu com "continua sem marcar", PS-5). Vale na nuvem e no
     // servidor da loja sem internet (a marca desce para ele) e vem ANTES do módulo: o terminal recebe o motivo de verdade.
@@ -354,14 +363,19 @@ export class PontoService {
     return comp;
   }
 
-  // Inclusão manual de marcação esquecida (gestor) — append com origem 'ajuste'.
+  /**
+   * Inclusão manual de marcação esquecida (gestor) — append com origem 'ajuste'. De quem se inclui é a régua do ajuste, no dia da
+   * marcação. `atorId` nulo: quem incluiu foi o suporte da DMS (`idDoAutor`).
+   */
   async incluirMarcacao(
     tenantId: string,
-    atorId: string,
+    atorId: string | null,
     atorPerfil: string,
     dto: IncluirMarcacaoDto,
     atual: string | null = null,
   ) {
+    await exigirAlcanceDoAjuste(this.db, tenantId, atual, { colaboradorId: dto.colaboradorId, data: diaDaMarcacao(dto.marcadoEm) });
+    await exigirLojaDaEmpresa(this.db, tenantId, dto.unidadeId);
     await this.exigirInclusaoForaDaSecullum(tenantId, [atual, dto.unidadeId], new Date(dto.marcadoEm));
     const row = await this.gravarMarcacao(tenantId, {
       colaboradorId: dto.colaboradorId,

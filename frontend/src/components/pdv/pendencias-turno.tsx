@@ -23,7 +23,7 @@ export interface PendenciasDoTurno {
   bloqueia: boolean;
   gestor: boolean;
   justificativaMinima: number;
-  itens: { id: string; numero: string | null; canal: string; tipo: string; status: string; clienteNome: string | null; total: number; pago: boolean; criadoEm: string; agendamento: string | null; antiga: boolean }[];
+  itens: { id: string; numero: string | null; canal: string; tipo: string; status: string; clienteNome: string | null; total: number; pago: boolean; aReceber?: boolean; criadoEm: string; agendamento: string | null; antiga: boolean }[];
 }
 
 const brl = (n: number) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -105,7 +105,7 @@ export function PendenciasTurno({
                 </td>
                 <td className="py-1.5 pl-1 pr-2 text-right align-top">
                   <div className="font-mono text-xs">{brl(p.total)}</div>
-                  {!p.pago && <div className="text-[11px] font-semibold text-warn">a receber</div>}
+                  {(p.aReceber ?? !p.pago) && <div className="text-[11px] font-semibold text-warn">a receber</div>}
                 </td>
               </tr>
             ))}

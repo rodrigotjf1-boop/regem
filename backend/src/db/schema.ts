@@ -4396,6 +4396,167 @@ export const vencimentoEvento = pgTable('vencimento_evento', {
   criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
 });
 
+// AS MEDIDAS DA COZINHA (mig 622; `modules/cozinha`). Sincronizam nos dois sentidos com o servidor da loja, com o id de quem anota.
+// `aparelho` = o cadastro único dos equipamentos da cozinha (a ficha da Manutenção entra nele; computador, tela e impressora são da
+// `equipamento`). A medida, a versão das horas e a decisão só se acrescentam.
+export const aparelho = pgTable('aparelho', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').notNull(),
+  nome: text('nome').notNull(),
+  tipo: text('tipo').notNull(), // a cozinha mede: frio | gelo | quente | balcao_frio; a Manutenção usa outros
+  emUso: boolean('em_uso').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  deletedAt: timestamp('deleted_at', { withTimezone: true }),
+});
+
+export const cozinhaConfig = pgTable('cozinha_config', {
+  id: uuid('id').primaryKey(), // idConfigDaLoja('cozinha_config', …)
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').notNull(),
+  ligada: boolean('ligada').notNull().default(false),
+  horasFrio: jsonb('horas_frio').notNull().default(['10:00', '17:00']),
+  expostoMinutos: integer('exposto_minutos').notNull().default(120),
+  deNovoMinutos: integer('de_novo_minutos').notNull().default(30),
+  frioMax: numeric('frio_max', { precision: 4, scale: 1 }),
+  guardarDias: integer('guardar_dias').notNull().default(180),
+  oleoProdutos: jsonb('oleo_produtos').notNull().default([]),
+  oleoInsumoId: uuid('oleo_insumo_id'),
+  amostra: boolean('amostra').notNull().default(false),
+  mudadoPor: uuid('mudado_por'),
+  mudadoPorNome: text('mudado_por_nome'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cozinhaRotina = pgTable('cozinha_rotina', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').notNull(),
+  aparelhoId: uuid('aparelho_id').notNull(),
+  desde: timestamp('desde', { withTimezone: true }).notNull(),
+  horas: jsonb('horas').notNull().default([]), // já resolvidas; vazia = não se mede
+  limite: numeric('limite', { precision: 4, scale: 1 }), // o da loja, com o número dentro; nulo = o da regra do dia
+  folgas: jsonb('folgas').notNull().default([]), // 0 = domingo
+  horasProprias: jsonb('horas_proprias'),
+  limiteProprio: numeric('limite_proprio', { precision: 4, scale: 1 }),
+  servicoDe: text('servico_de'),
+  servicoAte: text('servico_ate'),
+  por: uuid('por'),
+  porNome: text('por_nome'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cozinhaMedida = pgTable('cozinha_medida', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').notNull(),
+  aparelhoId: uuid('aparelho_id'),
+  esfriamentoId: uuid('esfriamento_id'),
+  valor: numeric('valor', { precision: 5, scale: 1 }).notNull(),
+  lido: numeric('lido', { precision: 5, scale: 1 }),
+  limite: numeric('limite', { precision: 4, scale: 1 }),
+  limiteExclui: boolean('limite_exclui').notNull().default(false),
+  fora: boolean('fora').notNull().default(false),
+  medidoEm: timestamp('medido_em', { withTimezone: true }).notNull(),
+  horaDoAparelho: boolean('hora_do_aparelho').notNull().default(false),
+  margemMs: integer('margem_ms'),
+  origem: text('origem').notNull().default('tela'), // tela | kds | foto | mister
+  por: uuid('por'),
+  porNome: text('por_nome'),
+  registradoPor: uuid('registrado_por'),
+  fotoRef: text('foto_ref'),
+  corrigeId: uuid('corrige_id'),
+  motivo: text('motivo'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cozinhaDecisao = pgTable('cozinha_decisao', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').notNull(),
+  aparelhoId: uuid('aparelho_id'),
+  esfriamentoId: uuid('esfriamento_id'),
+  medidaId: uuid('medida_id'), // a primeira medida da vez em que saiu da faixa
+  destino: text('destino'), // segue | separei | descartei
+  nota: text('nota'),
+  por: uuid('por'),
+  porNome: text('por_nome'),
+  registradoPor: uuid('registrado_por'), // a pessoa da sessão: no KDS, quem decidiu é escolhido na lista
+  em: timestamp('em', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cozinhaOleo = pgTable('cozinha_oleo', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').notNull(),
+  tipo: text('tipo').notNull(), // trocou | filtrou | nada
+  em: timestamp('em', { withTimezone: true }).notNull(),
+  porcoes: numeric('porcoes', { precision: 12, scale: 3 }), // desde a troca de antes, contadas na hora
+  insumoId: uuid('insumo_id'),
+  quantidade: numeric('quantidade', { precision: 12, scale: 3 }),
+  movimentoId: uuid('movimento_id'),
+  por: uuid('por'),
+  porNome: text('por_nome'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cozinhaEsfriamento = pgTable('cozinha_esfriamento', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').notNull(),
+  nome: text('nome').notNull(),
+  saiuEm: timestamp('saiu_em', { withTimezone: true }).notNull(),
+  alvo: numeric('alvo', { precision: 4, scale: 1 }).notNull(),
+  minutos: integer('minutos').notNull(),
+  por: uuid('por'),
+  porNome: text('por_nome'),
+  canceladoEm: timestamp('cancelado_em', { withTimezone: true }),
+  canceladoPor: uuid('cancelado_por'),
+  canceladoPorNome: text('cancelado_por_nome'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const cozinhaAmostra = pgTable('cozinha_amostra', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id').notNull(),
+  colhidaEm: timestamp('colhida_em', { withTimezone: true }).notNull(),
+  guardarAte: timestamp('guardar_ate', { withTimezone: true }).notNull(),
+  gramas: integer('gramas').notNull(),
+  pratos: jsonb('pratos').notNull().default([]),
+  por: uuid('por'),
+  porNome: text('por_nome'),
+  descartadaEm: timestamp('descartada_em', { withTimezone: true }),
+  descartadaPor: uuid('descartada_por'),
+  descartadaPorNome: text('descartada_por_nome'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 // O cardápio de papel (mig 616): cada folha que a loja baixou, com as opções e os preços que ela escreveu. Só nuvem.
 export const cardapioPapel = pgTable('cardapio_papel', {
   id: uuid('id').primaryKey().defaultRandom(),

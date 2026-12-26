@@ -161,7 +161,7 @@ export default function PessoasPage() {
             <div className="mb-4 rounded-lg border border-warn/30 bg-warn/10 px-4 py-2.5 text-xs text-warn">
               ⚠️ Ponto de <strong>gestão de jornada</strong> (lógica da Portaria
               671, registro imutável com NSR). Não substitui um REP-P homologado
-              (AFD/AEJ + certificação) — no backlog.
+              (AFD/AEJ + certificação).
             </div>
           )}
 

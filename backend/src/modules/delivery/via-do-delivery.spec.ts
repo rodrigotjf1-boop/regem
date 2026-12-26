@@ -381,6 +381,43 @@ describe('via do delivery — as linhas entre a entrega e o total fecham no que 
     expect(d.totalGeral).toBe(27);
   });
 
+  // O PLANO DE FIDELIDADE NA VIA (pedido do dono, 25/12/2026: "o desconto entra com o desconto 'Plano fidelidade desconto'… a nota sai
+  // zerada, sem custo. E como não tem custo, não tem forma de pagamento nesses casos"). Antes: "Desconto da loja" e "PAGO".
+  const doPlano = { alvo: 'ITEM', valor: 40.99, origem: 'fidelidade', rotulo: 'Fidelidade', quemBanca: 'loja' };
+  const doCardapio = { canal: 'cardapio', displayId: '98', tipo: 'entrega', taxaEntrega: '5.00', desconto: '44.99', total: '41.99', valorPagoCliente: '41.99', formaPagamento: 'dinheiro', pago: false };
+
+  it('o prêmio do plano sai com o nome dele, antes do resto que a loja descontou', () => {
+    const cupom = { alvo: 'ITEM', valor: 4, origem: 'cupom', rotulo: 'Cupom NATAL', quemBanca: 'loja' };
+    const d: any = dadosDaViaDoDelivery({ ...doCardapio, descontos: [cupom, doPlano], pagamentos: [{ rotulo: 'Dinheiro', valor: 41.99, prepago: false }] }, trio, { forma: 'Dinheiro' });
+    expect(d.descontos).toEqual([
+      { rotulo: 'Desconto plano fidelidade', valor: 40.99 },
+      { rotulo: 'Desconto da loja', valor: 4 },
+    ]);
+    expect(d.semCusto).toBeUndefined();
+    const linhas = render(d);
+    for (const l of ['Desconto plano fidelidade: -R$ 40,99', 'Desconto da loja: -R$ 4,00', '@BD TOTAL: R$ 41,99', 'Pagamento: Dinheiro']) expect(linhas).toContain(l);
+    // A conta das linhas não fecha com o total informado: o prêmio sai com o nome assim mesmo, separado do resto do desconto.
+    const naoFecha: any = dadosDaViaDoDelivery({ ...doCardapio, total: '43.00', valorPagoCliente: '43.00', descontos: [cupom, doPlano] }, trio);
+    expect(naoFecha.desconto).toBeUndefined();
+    expect(naoFecha.descontos).toEqual([
+      { rotulo: 'Desconto plano fidelidade', valor: 40.99 },
+      { rotulo: 'Desconto', valor: 4 },
+    ]);
+  });
+
+  it.each([
+    ['do cardápio (a forma gravada é "a combinar")', { canal: 'cardapio', desconto: '81.98', formaPagamento: 'a_combinar', pagamentos: [{ rotulo: 'a_combinar', valor: 0, prepago: false }] }],
+    ['da Anota AI (só o detalhe do desconto, e "Dinheiro" de R$ 0,00)', { canal: 'anotaai', desconto: '0.00', formaPagamento: 'Dinheiro', pagamentos: [{ codigo: 'money', rotulo: 'Dinheiro', valor: 0, prepago: false }] }],
+  ])('a retirada que o prêmio cobriu inteira, %s: "NADA A COBRAR", sem forma de pagamento e sem "PAGO"', (_nome, extra) => {
+    const p = { displayId: '99', tipo: 'retirada', taxaEntrega: '0', total: '0.00', valorPagoCliente: '0.00', pago: false, bandeira: 'Visa', trocoPara: '50', descontos: [{ ...doPlano, valor: 81.98 }], ...extra };
+    const d: any = dadosDaViaDoDelivery(p, trio, { forma: 'Dinheiro' });
+    expect(d).toMatchObject({ semCusto: true, totalGeral: 0, cobrarCliente: 0, descontos: [{ rotulo: 'Desconto plano fidelidade', valor: 81.98 }] });
+    expect([d.pagamento, d.bandeiras, d.troco, d.trocoLevar]).toEqual([undefined, undefined, undefined, undefined]);
+    const linhas = render(d);
+    for (const l of ['Subtotal: R$ 81,98', 'Desconto plano fidelidade: -R$ 81,98', '@BD TOTAL: R$ 0,00', '@CB NADA A COBRAR']) expect(linhas).toContain(l);
+    expect(linhas.join('\n')).not.toMatch(/PAGO|Pagamento|Bandeira|Troco|TROCO/);
+  });
+
   it('não fecha (pedido antigo, sem o detalhe, ou detalhe que não bate): a via sai como antes, com o "Desconto" único', () => {
     const semDetalhe: any = dadosDaViaDoDelivery({ ...ifood9295, descontos: null, taxasExtrasDetalhe: null, desconto: '2' }, trio);
     expect(semDetalhe.descontos).toBeUndefined();

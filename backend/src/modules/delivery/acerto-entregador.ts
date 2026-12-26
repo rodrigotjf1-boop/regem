@@ -2,7 +2,7 @@
 import { calcularCobranca } from '../entregador/cobranca';
 import { modoEntrega, nomeDoCanal } from '../entregador/modo-entrega';
 import { normalizarFormaPagamento } from '../../common/formas-pagamento-normaliza';
-import { centavosDevidosNaPorta } from './valor-na-porta';
+import { centavosDevidosNaPorta, pedidoSemCusto } from './valor-na-porta';
 import { pedeCodigoNaEntrega } from './codigo-na-conclusao';
 
 // O ACERTO DO ENTREGADOR COM A LOJA (frente 2, protótipo `mockups/regem-acerto-entregador.html`, aprovado em 07/12/2026).
@@ -245,13 +245,19 @@ export function fraseJaTemQuemLeva(nome: string | null | undefined): string {
   return `${n || 'Alguém'} leu o QR deste pedido e vai levá-lo.`;
 }
 
+/**
+ * O pedido que saiu de graça vai marcado: sem a marca, "nada a receber" lia-se "Pago online" no KDS e no "Quem leva?" (pedido do
+ * dono, 25/12/2026: "não tem custo, não tem forma de pagamento"). Só nele — a resposta dos outros segue como era.
+ */
+const marcaSemCusto = (p: any): { semCusto?: true } => (pedidoSemCusto(p) ? { semCusto: true } : {});
+
 /** O cartão do pedido no KDS de despacho (AE-8): a MESMA comanda do acerto ("A receber: R$ 55,00 · Dinheiro · levar troco R$ 45,00"). */
-export function aReceberNoDespacho(p: any): { pedeQuemLeva: boolean; aReceber: number; troco: number; formas: string[] } {
+export function aReceberNoDespacho(p: any): { pedeQuemLeva: boolean; aReceber: number; troco: number; formas: string[]; semCusto?: true } {
   const pede = pedeQuemLeva(p);
   // O pago não tem nada a receber, mesmo com a parcela "na entrega" gravada antes do pagamento.
-  if (p?.pago === true) return { pedeQuemLeva: pede, aReceber: 0, troco: 0, formas: [] };
+  if (p?.pago === true) return { pedeQuemLeva: pede, aReceber: 0, troco: 0, formas: [], ...marcaSemCusto(p) };
   const c = comandaDoAcerto(p);
-  return { pedeQuemLeva: pede, aReceber: c.aReceber, troco: c.troco, formas: c.partes.map((x) => x.rotulo) };
+  return { pedeQuemLeva: pede, aReceber: c.aReceber, troco: c.troco, formas: c.partes.map((x) => x.rotulo), ...marcaSemCusto(p) };
 }
 
 /** Uma forma do pedido no "Quem leva?" do Painel: a venda nela e, no dinheiro, a nota do cliente e o troco a levar. */
@@ -268,11 +274,11 @@ export interface ParteNoDespacho {
  * nota do cliente e o troco a levar ("A receber na porta: R$ 55,00 em dinheiro · troco para R$ 100,00 · levar troco R$ 45,00").
  * O pago não tem nada a receber.
  */
-export function aReceberNoPainel(p: any): { pedeQuemLeva: boolean; aReceber: number; troco: number; partes: ParteNoDespacho[] } {
+export function aReceberNoPainel(p: any): { pedeQuemLeva: boolean; aReceber: number; troco: number; partes: ParteNoDespacho[]; semCusto?: true } {
   const base = aReceberNoDespacho(p);
-  if (p?.pago === true) return { pedeQuemLeva: base.pedeQuemLeva, aReceber: 0, troco: 0, partes: [] };
+  if (p?.pago === true) return { pedeQuemLeva: base.pedeQuemLeva, aReceber: 0, troco: 0, partes: [], ...marcaSemCusto(p) };
   const partes = comandaDoAcerto(p).partes.map((x) => ({ grupo: x.grupo, rotulo: x.rotulo, valor: x.valor, troco: x.troco, trocoPara: x.trocoPara }));
-  return { pedeQuemLeva: base.pedeQuemLeva, aReceber: base.aReceber, troco: base.troco, partes };
+  return { pedeQuemLeva: base.pedeQuemLeva, aReceber: base.aReceber, troco: base.troco, partes, ...marcaSemCusto(p) };
 }
 
 /** `e=<entregador>;dinheiro=5500+4500,credito=7400` — o entregador, cada forma (venda + troco, em centavos), na ordem. */

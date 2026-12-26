@@ -71,6 +71,19 @@ describe('o resumo do pedido já feito (textoDoPedidoFeito)', () => {
     expect(textoDoPedidoFeito({ ...PEDIDO, canal: 'ifood' }).texto).toContain('Pedido feito pelo iFood');
   });
 
+  // Pedido do dono (25/12/2026): a retirada de graça da Anota AI só traz o detalhe do desconto (a coluna fica zerada). O resumo pulava do
+  // "Subtotal: R$ 57,00" para o "Total: R$ 0,00", com "Dinheiro" no pagamento.
+  it('o pedido que o prêmio cobriu inteiro: a linha "Desconto plano fidelidade" e "Nada a pagar", também o da Anota AI', () => {
+    const deGraca = {
+      ...PEDIDO, canal: 'anotaai', tipo: 'retirada', taxaEntrega: '0', desconto: '0.00', total: '0.00', formaPagamento: 'Dinheiro', trocoPara: '100',
+      descontos: [{ origem: 'fidelidade', quemBanca: 'loja', rotulo: 'loyalty', valor: 57 }],
+    };
+    const t = textoDoPedidoFeito(deGraca).texto;
+    expect(t).toContain('Subtotal: R$ 57,00\nDesconto plano fidelidade: −R$ 57,00\n💰 *Total: R$ 0,00*');
+    expect(t).toContain('💳 *Pagamento*\nNada a pagar neste pedido 🎉');
+    expect(t).not.toMatch(/Dinheiro|[Tt]roco/);
+  });
+
   it('o bairro marcado com "~" (o que o cliente digitou, fora do cadastro) não aparece', () => {
     expect(textoDoPedidoFeito({ ...PEDIDO, enderecoBairro: '~Bairro digitado' }).texto).not.toContain('Bairro digitado');
   });
