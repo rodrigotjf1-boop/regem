@@ -34500,6 +34500,700 @@
         ]
       }
     },
+    "/api/v1/governo/disponivel": {
+      "get": {
+        "operationId": "GovernoController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/certidoes": {
+      "get": {
+        "operationId": "GovernoController_listarCertidoes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/certidoes/{id}": {
+      "get": {
+        "operationId": "GovernoController_certidao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/certidoes/{id}/documentos/{docId}/arquivo": {
+      "get": {
+        "operationId": "GovernoController_arquivo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "docId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/certidoes/ler": {
+      "post": {
+        "operationId": "GovernoController_lerCertidao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/certidoes/{id}/enviar": {
+      "post": {
+        "operationId": "GovernoController_enviar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/certidoes/{id}/documentos/{docId}/apagar": {
+      "post": {
+        "operationId": "GovernoController_apagarArquivo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "docId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/certidoes/{id}/tirando": {
+      "post": {
+        "operationId": "GovernoController_tirando",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/certidoes/{id}/modo": {
+      "post": {
+        "operationId": "GovernoController_mudarModo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/certidoes/{id}/liberar": {
+      "post": {
+        "operationId": "GovernoController_liberar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/certidoes/{id}/precisa": {
+      "post": {
+        "operationId": "GovernoController_precisa",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/certidoes/{id}/pendencia": {
+      "post": {
+        "operationId": "GovernoController_naoSaiu",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/certidoes/{id}/pendencia/{pendenciaId}/resolvida": {
+      "post": {
+        "operationId": "GovernoController_resolvida",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pendenciaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/certidoes/{id}/contador": {
+      "post": {
+        "operationId": "GovernoController_perguntarAoContador",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/dependencias": {
+      "post": {
+        "operationId": "GovernoController_criarDependencia",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/dependencias/{id}/encerrar": {
+      "post": {
+        "operationId": "GovernoController_encerrarDependencia",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/caixas": {
+      "get": {
+        "operationId": "GovernoController_listarCaixas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/caixas/{caixa}": {
+      "get": {
+        "operationId": "GovernoController_caixa",
+        "parameters": [
+          {
+            "name": "caixa",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/caixas/{caixa}/olhada": {
+      "post": {
+        "operationId": "GovernoController_olhada",
+        "parameters": [
+          {
+            "name": "caixa",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/caixas/{caixa}/perguntar": {
+      "post": {
+        "operationId": "GovernoController_perguntar",
+        "parameters": [
+          {
+            "name": "caixa",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/banco-central/relatorio": {
+      "post": {
+        "operationId": "GovernoController_relatorio",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/diario": {
+      "get": {
+        "operationId": "GovernoController_listarDiario",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/diario/{id}": {
+      "get": {
+        "operationId": "GovernoController_publicacao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/diario/{id}/da-empresa": {
+      "post": {
+        "operationId": "GovernoController_daEmpresa",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/diario/{id}/nao-e": {
+      "post": {
+        "operationId": "GovernoController_naoE",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/diario/{id}/perguntar-de-novo": {
+      "post": {
+        "operationId": "GovernoController_perguntarDeNovo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/diario/{id}/advogado": {
+      "post": {
+        "operationId": "GovernoController_aoAdvogado",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/tarefas": {
+      "get": {
+        "operationId": "GovernoController_listarTarefas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/tarefas/{id}/feita": {
+      "post": {
+        "operationId": "GovernoController_tarefaFeita",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/ajustes": {
+      "get": {
+        "operationId": "GovernoController_ajustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      },
+      "post": {
+        "operationId": "GovernoController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
+    "/api/v1/governo/pin": {
+      "get": {
+        "operationId": "GovernoController_pin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Governo"
+        ]
+      }
+    },
     "/api/v1/cardapio-papel": {
       "get": {
         "operationId": "CardapioPapelController_situacao",
