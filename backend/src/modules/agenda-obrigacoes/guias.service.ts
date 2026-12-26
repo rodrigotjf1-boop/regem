@@ -43,7 +43,7 @@ export type GuiaMandada = {
 export type GuiaLancada = SaidaDaAgenda & { conta: { id: string | null; jaEstava: boolean } };
 
 type Origem = GuiaNaAgenda['origem'];
-type Nova = { lida: GuiaLida; origem: Origem; fotoRef: string | null };
+type Nova = { lida: GuiaLida; origem: Origem; fotoRef: string | null; ficaOArquivo: boolean };
 type Guardada = { g: GuiaConferida; guardada: boolean; jaEstava: boolean };
 
 /** De onde a guia veio: o PDF é o arquivo do contador, a imagem é a foto, e sem nenhum dos dois a pessoa digitou. Sai do que está guardado. */
@@ -74,8 +74,11 @@ export class GuiasDaAgendaService {
     private readonly contas: GuiaNasContasService,
   ) {}
 
-  /** "Enviar a guia": o que a pessoa conferiu entra na agenda já comparado com ela, venha da mão, da foto ou do PDF lidos. */
-  async registrar(user: AuthUser, unidade: string | null, corpo: unknown): Promise<GuiaMandada> {
+  /**
+   * "Enviar a guia": o que a pessoa conferiu entra na agenda já comparado com ela, venha da mão, da foto ou do PDF lidos. `ficaOArquivo`: a
+   * mesma guia, mandada de novo pela conversa, fica com o arquivo que já tinha, e o botão da primeira mensagem continua valendo.
+   */
+  async registrar(user: AuthUser, unidade: string | null, corpo: unknown, { ficaOArquivo = false } = {}): Promise<GuiaMandada> {
     exigirAgenda();
     exigirPresidente(user);
     const d = lerPelaPorta(GuiaDto, corpo);
@@ -83,7 +86,7 @@ export class GuiasDaAgendaService {
     if (!l.ok) recusar(l.motivo, l.code);
     const quem = quemFaz(user);
     const fotoRef = documentoDaEmpresa(d.fotoRef, quem.tenantId);
-    const nova: Nova = { lida: l.guia, origem: origemDaGuia(fotoRef), fotoRef };
+    const nova: Nova = { lida: l.guia, origem: origemDaGuia(fotoRef), fotoRef, ficaOArquivo };
     const { v, o } = await this.base.achar(user, unidade, d.obrigacaoId);
     if (!OBRIGACOES[o.tipo].guia) recusar('Esta obrigação não tem guia para enviar.', 'SEM_GUIA');
     if (nova.lida.pix && !chaveSegredosDisponivel())
@@ -121,8 +124,8 @@ export class GuiasDaAgendaService {
     const voltou = ja?.agora === 'descartada';
     const deNovo = !ja || deOutra || voltou;
     const lida = ja && !voltou ? juntarAsGuias(ja.lida, nova.lida, ja.id === igual?.id) : nova.lida;
-    const fotoRef = nova.fotoRef ?? ja?.fotoRef ?? null;
     const mudou = deNovo || ja.fechada || !isDeepStrictEqual(lida, ja.lida);
+    const fotoRef = (nova.ficaOArquivo && !mudou && ja?.fotoRef) || (nova.fotoRef ?? ja?.fotoRef ?? null);
     if (viva && !mudou && fotoRef === viva.fotoRef) return { g: viva, guardada: true, jaEstava: true };
 
     const id = ja?.id ?? randomUUID();
@@ -193,6 +196,19 @@ export class GuiasDaAgendaService {
     exigirAgenda();
     exigirPresidente(user);
     const d = lerPelaPorta(LancarGuiaDto, corpo);
+    return this.porNasContas(user, unidade, guiaId, d, (id, o) => this.pin.conferir(user, `guia:${id}`, d.pin, ['presidente'], o.lojaId));
+  }
+
+  /** O mesmo, pela página do PIN do Mister: quem confere o PIN é ela, com o teto de tentativas dela. */
+  async lancarComOPinConferido(user: AuthUser, unidade: string | null, guiaId: string, d: { versao: string }): Promise<GuiaLancada> {
+    exigirAgenda();
+    exigirPresidente(user);
+    return this.porNasContas(user, unidade, guiaId, d, null);
+  }
+
+  private async porNasContas(
+    user: AuthUser, unidade: string | null, guiaId: string, d: { versao: string; contadorConfirmou?: boolean }, conferirOPin: ((id: string, o: Obrigacao) => Promise<unknown>) | null,
+  ): Promise<GuiaLancada> {
     const quem = quemFaz(user);
     const { id, obrigacao } = await this.dona(quem.tenantId, guiaId);
     let lugar: Lugar | null = null;
@@ -209,7 +225,7 @@ export class GuiasDaAgendaService {
             throw conflito(g.resultado.texto, 'GUIA_SEGURADA', { confere: g.resultado.situacao, motivos: g.resultado.motivos.map((m) => m.motivo) });
         },
         antes: async (o) => {
-          await this.pin.conferir(user, `guia:${id}`, d.pin, ['presidente'], o.lojaId);
+          await conferirOPin?.(id, o);
           lugar = await this.contas.lugarDaLoja(quem.tenantId, o.lojaDaConta);
         },
         gravar: async (tx, o, depois) => {

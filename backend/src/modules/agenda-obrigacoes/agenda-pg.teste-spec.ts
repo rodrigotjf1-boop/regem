@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { crc16Pix } from '../../common/boleto';
 import { montarContas, type EmpresaDeTeste } from '../contas-a-pagar/contas-pg.teste-spec';
 import { GuiaNasContasService } from '../contas-a-pagar/guia-nas-contas.service';
@@ -7,12 +8,14 @@ import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.
 import { AgendaLeituraService } from './agenda-leitura.service';
 import { AgendaObrigacoesService } from './agenda-obrigacoes.service';
 import { AgendaParaAvisarService } from './agenda-para-avisar.service';
+import { ArquivosDaAgendaService } from './arquivos-da-agenda.service';
 import { BaseDaAgenda } from './base-da-agenda.service';
 import { CaixaDaAgendaService } from './caixa-da-agenda.service';
 import { ContaDaJanelaService } from './conta-da-janela.service';
 import { ContadorDaAgendaService } from './contador-da-agenda.service';
 import { GravacaoDaAgenda } from './gravacao-da-agenda.service';
 import { GuiasDaAgendaService } from './guias.service';
+import { PerguntaAoContadorService } from './pergunta-ao-contador.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -41,16 +44,28 @@ const DA_AGENDA = [
 /** Do banco de teste, que é de todas as specs: saem antes das lojas e das pessoas. */
 const DE_FORA_DO_SCHEMA = ['comanda', 'contador', 'fiscal_config'];
 
-class BaseComRelogio extends BaseDaAgenda {
+export class BaseComRelogio extends BaseDaAgenda {
   relogio = new Date(`${HOJE}T13:00:00Z`);
   agora(): Date {
     return this.relogio;
   }
 }
 
+/** O WhatsApp da loja nas specs: guarda o que sairia ou, com `recusa`, recusa como o de verdade recusaria. */
+export class WhatsappDeTeste {
+  readonly mandadas: { tenantId: string; numero: string; texto: string }[] = [];
+  recusa: Error | null = null;
+  async enviar(tenantId: string, numero: string, texto: string): Promise<{ ok: true; id: null }> {
+    if (this.recusa) throw this.recusa;
+    this.mandadas.push({ tenantId, numero, texto });
+    return { ok: true, id: null };
+  }
+}
+
 export type EmpresaDaAgendaDeTeste = EmpresaDeTeste & { contador: string };
 
-export function montarAgenda(nome: string, o: { conexoes?: number } = {}) {
+/** `ia`: a leitura da guia. Sem ela, a agenda responde que não consegue ler agora. */
+export function montarAgenda(nome: string, o: { conexoes?: number; ia?: any } = {}) {
   const contas = montarContas(nome, o);
   const { db, q } = contas;
   const regras = new VencimentoRegrasService(db);
@@ -66,12 +81,31 @@ export function montarAgenda(nome: string, o: { conexoes?: number } = {}) {
   const paraAvisar = new AgendaParaAvisarService(db, base, caixa);
   const fiscal = new FiscalConferenciaDentroForaService(db, relatorios);
   const conta = new ContaDaJanelaService(base, fiscal);
+  const whatsapp = new WhatsappDeTeste();
+  const perguntas = new PerguntaAoContadorService(db, base, gravacao, whatsapp as any);
+  /** O arquivo guardado, com o endereço que a mídia da empresa devolve. */
+  const guardados: { tenantId: string; url: string; bytes: Buffer }[] = [];
+  const midia = {
+    uploadDocumento: async (tenantId: string, bytes: Buffer) => {
+      const url = `https://midia.exemplo.com/regem/${tenantId}/${randomUUID()}.${bytes.subarray(0, 4).toString('latin1') === '%PDF' ? 'pdf' : 'jpg'}`;
+      guardados.push({ tenantId, url, bytes });
+      return { url };
+    },
+    remover: async (url: string) => {
+      const i = guardados.findIndex((g) => g.url === url);
+      if (i >= 0) guardados.splice(i, 1);
+      return i >= 0;
+    },
+  } as any;
+  const arquivos = new ArquivosDaAgendaService(db, base, midia, o.ia);
   const antes = process.env.AGENDA_OBRIGACOES;
   const empresas: string[] = [];
 
   return {
     ...contas,
-    agenda: { base, leitura, obrigacoes, guias, contador, caixa, conta, fiscal, paraAvisar },
+    agenda: { base, leitura, gravacao, obrigacoes, guias, contador, caixa, conta, fiscal, paraAvisar, perguntas, arquivos, midia },
+    whatsapp,
+    guardados,
 
     async subir(): Promise<void> {
       await contas.subir();

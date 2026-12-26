@@ -90,6 +90,8 @@ create table if not exists obrigacao (
   recibo_por_nome       text,
   -- "Confirmada no governo": só a consulta oficial (fase O4) grava.
   confirmada_em         date,
+  -- A pergunta ao contador está saindo pelo WhatsApp da loja, ou acabou de sair: por dois minutos, outro toque não manda de novo.
+  perguntando_em        timestamptz,
   criado_em             timestamptz not null default clock_timestamp(),
   updated_at            timestamptz not null default clock_timestamp(),
   constraint ck_obrigacao_competencia check (competencia ~ '^20[0-9]{2}(-(0[1-9]|1[0-2]))?$'),

@@ -11,7 +11,7 @@ jest.setTimeout(60_000);
 
 (URL_PG ? describe : describe.skip)('a agenda com uma conexão só (Postgres)', () => {
   const m = montarAgenda('agendaumaconexao', { conexoes: 1 });
-  const { leitura, obrigacoes, guias, contador, caixa } = m.agenda;
+  const { leitura, obrigacoes, guias, contador, caixa, perguntas } = m.agenda;
 
   beforeAll(() => m.subir(), 120_000);
   afterAll(() => m.descer(), 60_000);
@@ -60,15 +60,16 @@ jest.setTimeout(60_000);
     expect([await m.eventos(e.t), await m.titulos(e.t)]).toEqual([['guia_chegou', 'guia_descartada', 'guia_voltou', 'guia_lancada'], [expect.objectContaining({ valor: '14862.35', status: 'aberto' })]]);
   });
 
-  it('os ajustes, o contato com o PIN, a resposta e o mês com o contador', async () => {
+  it('os ajustes, o contato com o PIN, a pergunta mandada pelo Regem, a resposta e o mês com o contador', async () => {
     const e = await m.empresaDaAgenda({ umaLojaSo: true });
     const ajustes = async (): Promise<any> => contador.ajustes(e.paulo);
     await contador.mudarAjustes(e.paulo, { versao: (await ajustes()).versao, diaDaGuia: 18 });
     await contador.mudarContador(e.paulo, { nome: 'Contábil de Teste', whatsapp: '(11) 90000-0001', versao: (await ajustes()).contador.versao, pin: PIN });
+    expect(await perguntas.mandar(e.paulo, null, 'das.2026-11.empresa')).toMatchObject({ contato: 'confirmado', anotada: true });
     await contador.responder(e.paulo, { lugar: 'empresa', pergunta: 'parcelamento', resposta: 'sim', contadorConfirmou: true });
     await contador.mandei(e.paulo, '2026-12');
     const mes: any = await contador.mes(e.paulo, '2026-12');
     expect(await contador.conferir(e.paulo, '2026-12', { versao: mes.versao, itens: mes.itens.map((i: any) => ({ id: i.id, disse: 'confere' })) })).toMatchObject({ concluida: true });
-    expect((await m.eventos(e.t)).filter((a) => a !== 'contador_confere')).toEqual(['ajustes_mudaram', 'contador_mudou', 'respondeu', 'mes_mandado', 'mes_conferido']);
+    expect((await m.eventos(e.t)).filter((a) => a !== 'contador_confere')).toEqual(['ajustes_mudaram', 'contador_mudou', 'perguntou', 'respondeu', 'mes_mandado', 'mes_conferido']);
   });
 });

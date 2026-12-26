@@ -148,7 +148,7 @@ describe('nada aqui paga nem transmite (portão da AG8)', () => {
       expect(achados.map((a) => alcancados.get(join(SRC, a)))).toEqual([]);
     });
 
-    it('nenhum arquivo daqui fala com a rede; só o que lê e guarda a guia carrega quem fala, e é a mídia da empresa', () => {
+    it('nenhum arquivo daqui fala com a rede; carrega quem fala só o que lê e guarda a guia (a mídia) e o que pergunta ao contador (o WhatsApp da loja)', () => {
       const falam = NOSSOS.filter((a) => FALA_COM_A_REDE.test(ler(a).texto)).map(curto);
       const carregam = NOSSOS.flatMap((a) => ler(a).imports.filter((b) => FALA_COM_A_REDE.test(ler(b).texto)).map((b) => `${curto(a)} → ${curto(b)}`));
       expect({ falam, carregam: carregam.sort() }).toEqual({
@@ -156,11 +156,12 @@ describe('nada aqui paga nem transmite (portão da AG8)', () => {
         carregam: [
           'modules/agenda-obrigacoes/arquivo-da-agenda.ts → modules/midia/midia.service.ts',
           'modules/agenda-obrigacoes/arquivos-da-agenda.service.ts → modules/midia/midia.service.ts',
+          'modules/agenda-obrigacoes/pergunta-ao-contador.service.ts → modules/whatsapp/whatsapp.service.ts',
         ],
       });
-      // Da mídia, a agenda só guarda o arquivo; da IA, só pede a leitura.
+      // Da mídia, a agenda só guarda o arquivo; da IA, só pede a leitura; do WhatsApp da loja, só manda o texto da pergunta.
       const chamadas = (quem: string) => [...new Set(NOSSOS.flatMap((a) => [...ler(a).texto.matchAll(new RegExp(`this\\.${quem}\\??\\s*\\.\\s*(\\w+)`, 'g'))].map((m) => m[1])))].sort();
-      expect([chamadas('midia'), chamadas('ia')]).toEqual([['uploadDocumento'], ['pedir', 'temAcesso']]);
+      expect([chamadas('midia'), chamadas('ia'), chamadas('whatsapp')]).toEqual([['uploadDocumento'], ['pedir', 'temAcesso'], ['enviar']]);
     });
 
     it('grava só nas tabelas da agenda e no cadastro do contador, e não apaga nada', () => {

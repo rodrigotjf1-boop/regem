@@ -1,7 +1,7 @@
 import { CNPJ } from '../agenda-obrigacoes/agenda-pg.teste-spec';
 import { contaDeConsumo, PIN } from '../contas-a-pagar/contas-pg.teste-spec';
 import { as, montarAgendaNoMister, titulos, URL_PG, type CasaDaAgenda, type Dita } from './mister-agenda-pg.teste-spec';
-import { botoesDoAvisoDaAgenda } from './mister-avisos-agenda';
+import { botoesDoAvisoDaAgenda, marcaDaEmpresa } from './mister-avisos-agenda';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -24,7 +24,7 @@ jest.setTimeout(120_000);
   const cabecas = (x: readonly Dita[]): string[] => x.map((d) => d.texto.split('\n')[0]);
   const abertosDo = async (e: CasaDaAgenda): Promise<any[]> => doDas(await m.avisosDe(e.t));
   /** Os botões que o aviso aberto leva agora, como o "Para você" os mostra. */
-  const botoesDe = (a: any): string[] => titulos({ botoes: botoesDoAvisoDaAgenda(a, 'presidente') });
+  const botoesDe = (a: any): string[] => titulos({ botoes: botoesDoAvisoDaAgenda({ ...a, tenantId: '' }, 'presidente') });
   const mandarOBoleto = async (e: CasaDaAgenda): Promise<{ id: string; versao: string }> => {
     const r: any = await guias.registrar(e.paulo, null, {
       obrigacaoId: DAS, mes: '2026-11', documento: CNPJ, quemRecebe: 'Receita Federal', vencimento: '2026-12-20',
@@ -36,13 +36,14 @@ jest.setTimeout(120_000);
   it('a guia que não chegou: só ao presidente, uma vez, e depois o obrigatório, com a frase fixa', async () => {
     const e = await m.casaDaAgenda();
     const paulo = e.tel.get(e.paulo.colaboradorId)!;
+    const marca = marcaDaEmpresa(e.t);
     const dia15 = await m.volta(e, as('2026-12-15', '09:05'));
     expect(doDas(dia15)).toEqual([
       {
         para: paulo,
         texto:
           '🧾 DAS de novembro: a guia não chegou.\n\nVence segunda, 21/12. O dia 20 cai no domingo, e a data vai para o dia útil seguinte. Ela costuma chegar até 15/12, e ainda não chegou.\n\nPergunto ao contador?',
-        botoes: [{ id: `agd:pergunta:${DAS}`, titulo: 'Pergunta ao contador' }, { id: `agd:cuido:${DAS}`, titulo: 'Eu cuido' }],
+        botoes: [{ id: `agd:pergunta:${DAS}@${marca}`, titulo: 'Pergunta ao contador' }, { id: `agd:cuido:${DAS}@${marca}`, titulo: 'Eu cuido' }],
       },
     ]);
     // Nem o gerente do Centro nem a da Praia recebem coisa alguma da agenda.
@@ -56,7 +57,7 @@ jest.setTimeout(120_000);
         para: paulo,
         texto:
           '⚠️ DAS de novembro · a guia não chegou.\n\nVence segunda, 21/12. Último dia seguro: sexta, 18/12. De 19/12 a 20/12 não há banco.\n\nA guia precisa chegar até sexta, 18/12 para o pagamento sair a tempo. Pergunto ao contador?',
-        botoes: [{ id: `agd:pergunta:${DAS}`, titulo: 'Pergunta ao contador' }, { id: `agd:cuido:${DAS}`, titulo: 'A guia está comigo' }],
+        botoes: [{ id: `agd:pergunta:${DAS}@${marca}`, titulo: 'Pergunta ao contador' }, { id: `agd:cuido:${DAS}:comigo@${marca}`, titulo: 'A guia está comigo' }],
       },
     ]);
     // O da guia se fechou calado, e o obrigatório é o único aberto. Ele não se repete; no dia em que vence, o lembrete sai uma vez.
@@ -198,7 +199,7 @@ jest.setTimeout(120_000);
     await m.pedido(e, e.greta, `salario.2026-12.${e.praia}`, { nome: 'Salários de dezembro (Praia)', faixa: 'Vence em 15 dias.', haDias: 3 });
     const doPedido = (x: readonly Dita[]): Dita[] => x.filter((d) => /pediu para você olhar/.test(d.texto));
     expect(doPedido(await m.volta(e, as('2026-12-23', '10:00')))).toEqual([
-      { para: e.tel.get(e.paulo.colaboradorId), texto: '🙋 Salários de dezembro (Centro): Gerson pediu para você olhar.\n\nVence em 15 dias. Falta o total da folha.', botoes: [{ id: `agd:ver:${id}`, titulo: 'Ver na agenda' }] },
+      { para: e.tel.get(e.paulo.colaboradorId), texto: '🙋 Salários de dezembro (Centro): Gerson pediu para você olhar.\n\nVence em 15 dias. Falta o total da folha.', botoes: [{ id: `agd:ver:${id}@${marcaDaEmpresa(e.t)}`, titulo: 'Ver na agenda' }] },
     ]);
     expect(doPedido(await m.volta(e, as('2026-12-23', '10:01')))).toEqual([]);
     const abertos = async (): Promise<number> => (await m.avisosDe(e.t)).filter((a) => a.tipo === 'obrigacao_pedido').length;

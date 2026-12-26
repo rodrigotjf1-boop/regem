@@ -32,8 +32,8 @@ export const ehAvisoDaAgenda = (t: unknown): t is TipoDaAgenda => (TIPOS_DA_AGEN
 /** Este aviso pode ir a esta pessoa? A mesma régua na entrega, no toque e no "Para você". */
 export const agendaPodeIrA = (a: { tipo: string }, nivel: string | null | undefined): boolean => !ehAvisoDaAgenda(a.tipo) || nivel === 'presidente';
 
-type Botao = { id: string; titulo: string };
-/** Os botões da agenda começam assim: `agd:<ação>[:<a obrigação, a guia ou o dia>[:<a versão>]]`. */
+export type Botao = { id: string; titulo: string };
+/** Os botões da agenda começam assim: `agd:<ação>[:<a obrigação, a guia ou o dia>[:<a versão>]][@<a marca da empresa>]`. */
 export const PREFIXO_DA_AGENDA = 'agd:';
 const botao = (acao: string, titulo: string, ...partes: string[]): Botao => ({ id: `${PREFIXO_DA_AGENDA}${[acao, ...partes].join(':')}`, titulo });
 export const BOTOES_DA_AGENDA = {
@@ -46,7 +46,7 @@ export const BOTOES_DA_AGENDA = {
   mandarAoContador: (obrigacaoId: string) => botao('pergunta', 'Mandar ao contador', obrigacaoId),
   verAsPerguntas: (obrigacaoId: string) => botao('perguntas', 'Ver as perguntas', obrigacaoId),
   euCuido: (obrigacaoId: string) => botao('cuido', 'Eu cuido', obrigacaoId),
-  comigo: (obrigacaoId: string) => botao('cuido', 'A guia está comigo', obrigacaoId),
+  comigo: (obrigacaoId: string) => botao('cuido', 'A guia está comigo', obrigacaoId, 'comigo'),
   lancar: (guiaId: string, versao: string) => botao('lancar', 'Lançar', guiaId, versao),
   agoraNao: (guiaId: string) => botao('agoranao', 'Agora não', guiaId),
   ver: (obrigacaoId: string) => botao('ver', 'Ver na agenda', obrigacaoId),
@@ -56,6 +56,9 @@ export const BOTOES_DA_AGENDA = {
   lembraODecimo: () => botao('decimotodomes', 'Me lembra todo dia 5'),
   deixa: () => botao('deixa', 'Agora não'),
 } as const;
+/** O id da obrigação existe em qualquer empresa, e um telefone pode ter duas: o botão diz de qual delas ele é, pelo começo do id da empresa. */
+export const marcaDaEmpresa = (tenantId: string): string => tenantId.toLowerCase().replace(/-/g, '').slice(0, 8);
+export const daEmpresa = (tenantId: string, botoes: readonly Botao[]): Botao[] => botoes.map((b) => ({ ...b, id: `${b.id}@${marcaDaEmpresa(tenantId)}` }));
 
 // ─── O que os fatos dizem ─────────────────────────────────────────────────────────────
 
@@ -361,8 +364,9 @@ export function situacoesDaEmpresa(e: EmpresaParaAvisar, agora: Date, mais: Quem
 
 const texto = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
 /** Os botões de um aviso aberto. Quem toca é conferido de novo na hora. */
-export function botoesDoAvisoDaAgenda(a: { tipo: string; dados?: any }, nivel: string | null | undefined): Botao[] {
-  if (!ehAvisoDaAgenda(a.tipo) || nivel !== 'presidente') return [];
+export const botoesDoAvisoDaAgenda = (a: { tipo: string; tenantId: string; dados?: any }, nivel: string | null | undefined): Botao[] =>
+  ehAvisoDaAgenda(a.tipo) && nivel === 'presidente' ? daEmpresa(a.tenantId, botoesDe(a)) : [];
+function botoesDe(a: { tipo: string; dados?: any }): Botao[] {
   const d = a.dados ?? {};
   if (a.tipo === 'obrigacao_caixa') return [BOTOES_DA_AGENDA.verOCaixa(), ...(ehDia(d.lembrar) ? [BOTOES_DA_AGENDA.lembraEm(d.lembrar)] : [])];
   if (a.tipo === 'obrigacao_decimo') return [BOTOES_DA_AGENDA.verODecimo()];
@@ -402,7 +406,7 @@ export function seNinguemResponderDaAgenda(a: { tipo: string; dados?: any }, hoj
 
 /** Ver não pede resposta; perguntar, cuidar e lançar pedem. */
 const SO_MOSTRAM: ReadonlySet<string> = new Set(['ver', 'perguntas', 'caixa', 'decimo']);
-const soMostra = (b: { id: string }): boolean => SO_MOSTRAM.has(b.id.slice(PREFIXO_DA_AGENDA.length).split(':')[0]);
+const soMostra = (b: { id: string }): boolean => SO_MOSTRAM.has(b.id.slice(PREFIXO_DA_AGENDA.length).split(/[:@]/)[0]);
 /** Pela conexão por QR Code não há botão: o aviso sai com o lugar de responder (a régua das notas de compra). */
 export function agendaPelaConexao<B extends { id: string }>(a: { tipo: string }, r: { texto: string; botoes: B[] }, semJanela: boolean): { texto: string; botoes: B[] } {
   if (!semJanela || !ehAvisoDaAgenda(a.tipo)) return r;

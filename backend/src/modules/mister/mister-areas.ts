@@ -127,6 +127,7 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   conta_lancar: 'Financeiro',
   conta_liberar: 'Financeiro',
   conta_baixa: 'Financeiro',
+  lancar_guia: 'Contabilidade',
   confirmar_notas: 'Fiscal',
   nao_conheco_nota: 'Fiscal',
 };

@@ -332,7 +332,7 @@ export class MisterGuardadosService implements OnModuleInit {
         // Notas de compra (N3), fiscal do restaurante (FR4) e contas a pagar (C3): pela conexão por QR, sem os botões e com o lugar de
         // responder — como quando o aviso abre.
         const inteiro = `Você pediu para eu voltar a falar disto:\n\n${oTextoDela(e, a)}${proposta ? `\n\n${proposta.pergunta}` : ''}`;
-        const doAviso = proposta ? proposta.botoes : this.avisos.botoesDoAviso(a, e.nivel);
+        const doAviso = proposta ? proposta.botoes : this.avisos.botoesDoAviso({ ...a, tenantId: p.tenantId }, e.nivel);
         const semJanela = await this.numero.semJanela();
         const { texto, botoes } = ehDeUmaConta(a)
           ? contaPelaConexao(inteiro, doAviso, semJanela)

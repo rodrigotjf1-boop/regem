@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { linkDoWhatsapp, telefoneParaWhatsapp } from '../compras/pedido-texto';
 import { micros } from '../contas-a-pagar/conta-agora';
 import { conflito, linhas, type Executor, type QuemFaz } from '../contas-a-pagar/contas.comum';
 import { telefoneComMascara } from '../contrato/textos/comum';
 import { deFora } from '../fiscal-conferencia/fiscal-conferencia.textos';
+import { perguntaAoContador, saudacao } from './agenda.textos';
 import type { Ajuste, PerguntaDaAgenda } from './cadastro-da-agenda';
 import { dataPlausivel, diaEscrito, mesDoDia, mesSeguinte } from './datas-das-obrigacoes';
 import type { Autor } from './guias-da-agenda';
@@ -63,8 +65,18 @@ export function fraseDoContato(contato: EstadoDoContato, confirmado: Ajuste['con
  */
 export type ParaQuemVai = { para: string | null; numero: string | null; contato: EstadoDoContato };
 export const paraQuemVai = (c: ContadorDaEmpresa, confirmado: Ajuste['contador']): ParaQuemVai => ({ para: c.nome, numero: numeroEscrito(c.whatsapp), contato: estadoDoContato(c, confirmado) });
+/** Qual contato a pessoa viu, em 12 letras: o que ninguém confirmou ainda só recebe se for este. */
+export const marcaDoContato = (c: Pick<ContadorDaEmpresa, 'id' | 'whatsapp' | 'email'>): string => createHash('sha256').update([c.id, c.whatsapp, c.email].join('|')).digest('hex').slice(0, 12);
 /** "(11) 90000-0000" */
 export const numeroEscrito = (whatsapp: string | null): string | null => whatsapp && telefoneComMascara(whatsapp.replace(/^55(?=\d{10,11}$)/, ''));
+
+/** O que cabe numa pergunta ao contador: o mesmo teto do que a pessoa pode mandar. */
+export const LETRAS_DA_PERGUNTA = 600;
+/** A pergunta pronta desta obrigação. Da guia segurada vai o que não bate, nunca o valor que a loja esperava. */
+export function textoDaPergunta(c: ContadorDaEmpresa, confirmado: Ajuste['contador'], o: Obrigacao): string {
+  const naoBate = o.parada === 'segurada' ? (o.guias.find((g) => g.agora === 'chegou' && g.resultado.situacao !== 'confere')?.resultado.motivos ?? []) : [];
+  return perguntaAoContador(o, saudacao(confirmado.quem ?? c.nome, c.empresa), naoBate).slice(0, LETRAS_DA_PERGUNTA);
+}
 
 /** Sem o telefone, o WhatsApp abre com o texto pronto e a pessoa escolhe para quem mandar. */
 export const linkParaPerguntar = (c: ContadorDaEmpresa, texto: string): string =>

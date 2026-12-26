@@ -187,7 +187,7 @@ export function eventoNaTela(e: EventoDaAgenda, o: { eu: string; veValores: bool
     baixa_desfeita: () => 'a baixa foi desfeita, e a obrigação voltou para a agenda',
     recibo: () => `o contador entregou em ${dia(d.entregueEm)}, e o recibo foi anotado`,
     recibo_desfeito: () => 'o recibo foi tirado, e a obrigação voltou para a agenda',
-    perguntou: () => 'a pergunta ao contador foi aberta no WhatsApp',
+    perguntou: () => (d.mandada ? 'a pergunta foi mandada ao contador, pelo WhatsApp da loja' : 'a pergunta ao contador foi aberta no WhatsApp'),
     contador_confere: () => 'o contador confirmou a data',
     contador_outra_data: () => `o contador disse outra data: ${dia(d.data)}`,
     contador_nao_tem: () => 'o contador disse que a empresa não tem esta obrigação',

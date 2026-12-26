@@ -621,7 +621,7 @@ export class MisterAvisosService implements OnModuleInit {
    * o boleto ("Já paguei"), o arquivo do ponto do mês ("Enviar ao contador" e "Ver antes"), o celular ligado ("Não reconheço"),
    * o pedido atrasado ("Já chegou" e "Mudar a previsão"), o feriado e a senha da Secullum ("Como religar?", que só pergunta).
    */
-  botoesDoAviso(a: { id: string; tipo: string; dados?: any }, nivel: string): { id: string; titulo: string }[] {
+  botoesDoAviso(a: { id: string; tenantId: string; tipo: string; dados?: any }, nivel: string): { id: string; titulo: string }[] {
     const presidente = nivel === 'presidente';
     switch (a.tipo) {
       case 'boleto_vencendo':

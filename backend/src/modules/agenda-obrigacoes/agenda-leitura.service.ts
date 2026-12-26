@@ -10,17 +10,15 @@ import {
 } from './agenda-na-tela';
 import { exigirAgenda, lerATrilha } from './agenda.comum';
 import { acoesDaObrigacao, contarObrigacoes, filtrarObrigacoes, oQuePedeVoce, ordenarObrigacoes, periodosDaAgenda } from './agenda.regras';
-import { faixaDaObrigacao, perguntaAoContador, saudacao } from './agenda.textos';
+import { faixaDaObrigacao } from './agenda.textos';
 import { BaseDaAgenda, type Vista } from './base-da-agenda.service';
 import { disseSim, perguntasDaAgenda } from './cadastro-da-agenda';
-import { estadoDoContato, lerContador, lerMes, paraQuemVai } from './contador-e-mes';
+import { estadoDoContato, lerContador, lerMes, paraQuemVai, textoDaPergunta } from './contador-e-mes';
 import { mesDoDia, mesEscrito, mesSeguinte } from './datas-das-obrigacoes';
 import { ListarAgendaDto } from './dto/agenda-obrigacoes.dto';
 import { nomeCompleto, type Obrigacao } from './obrigacao-da-agenda';
 
 const POR_PAGINA = 50;
-/** O que cabe numa pergunta ao contador: o mesmo teto do que a pessoa pode mandar. */
-export const LETRAS_DA_PERGUNTA = 600;
 
 /** A lista e a gaveta de Financeiro › Impostos e obrigações. Só lê. */
 @Injectable()
@@ -117,11 +115,7 @@ export class AgendaLeituraService {
   /** O texto pronto da pergunta, e para quem vai: a pessoa lê os dois, muda o texto e manda. */
   private async pergunta(tenantId: string, v: Vista, o: Obrigacao) {
     const contador = await lerContador(this.db, tenantId);
-    const naoBate = o.parada === 'segurada' ? (o.guias.find((g) => g.agora === 'chegou' && g.resultado.situacao !== 'confere')?.resultado.motivos ?? []) : [];
-    return {
-      texto: perguntaAoContador(o, saudacao(v.ajuste.contador.quem ?? contador.nome, contador.empresa), naoBate).slice(0, LETRAS_DA_PERGUNTA),
-      ...paraQuemVai(contador, v.ajuste.contador),
-    };
+    return { texto: textoDaPergunta(contador, v.ajuste.contador, o), ...paraQuemVai(contador, v.ajuste.contador) };
   }
 }
 

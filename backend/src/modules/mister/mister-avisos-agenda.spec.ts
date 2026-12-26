@@ -5,9 +5,10 @@ import { avisosEmVigor } from '../agenda-obrigacoes/ajustes-da-agenda';
 import { CENTRO, da, guia, montar } from '../agenda-obrigacoes/montagem.teste-spec';
 import { OBRIGACOES, temAvisoObrigatorio, type Tipo } from '../agenda-obrigacoes/obrigacoes';
 import {
-  agendaPelaConexao, agendaPodeIrA, BOTOES_DA_AGENDA, botoesDoAvisoDaAgenda, chaveDoDiaSeguro, diaDeLembrar, diasDePerguntar, ehAvisoDaAgenda, jaNoObrigatorio, prazoDoAvisoDaAgenda,
+  agendaPelaConexao, agendaPodeIrA, BOTOES_DA_AGENDA, botoesDoAvisoDaAgenda, chaveDoDiaSeguro, daEmpresa, diaDeLembrar, diasDePerguntar, ehAvisoDaAgenda, jaNoObrigatorio, prazoDoAvisoDaAgenda,
   seNinguemResponderDaAgenda, situacaoDoPedidoDaAgenda, situacoesDaEmpresa, TIPOS_DA_AGENDA, type QuemMaisAvisa,
 } from './mister-avisos-agenda';
+import type { Situacao } from './mister-avisos.regras';
 
 // Os avisos da agenda de impostos (AO-3, AO-9 a AO-11 e AO-15), sem banco: em que dia sai cada um, para quem e com que botões. O calendário é
 // o do protótipo: 20/12/2026 é domingo, 25/12 é sexta, e o dia 31/12 não tem banco.
@@ -26,9 +27,11 @@ const as10 = (dia: string): Date => new Date(`${dia}T13:00:00Z`);
 const doPix = (centavos = 1_500_00) => ({ linhaDigitavel: undefined, vencimento: '2026-12-18', pixCopiaECola: pixDeCobranca('pix.exemplo.gov.br/v2/abc', centavos) });
 const mandadaEm = (dia: string) => ({ mandada: { nome: 'Paulo', em: `${dia}T15:00:00.000Z` } });
 
-function avisosEm(dia: string, o: Identidade, m: Montagem = {}, mais: { o?: Partial<ObrigacaoParaAvisar>; e?: Partial<EmpresaParaAvisar>; q?: Partial<QuemMaisAvisa>; hora?: Date } = {}) {
+/** Todo aviso da agenda leva os dados dele. */
+type Saiu = Situacao & { dados: Record<string, any> };
+function avisosEm(dia: string, o: Identidade, m: Montagem = {}, mais: { o?: Partial<ObrigacaoParaAvisar>; e?: Partial<EmpresaParaAvisar>; q?: Partial<QuemMaisAvisa>; hora?: Date } = {}): Saiu[] {
   const obrigacao: ObrigacaoParaAvisar = { ...montar(o, { ...m, hoje: dia }), perguntouEm: null, doPapel: false, ...mais.o };
-  return situacoesDaEmpresa({ ...PADRAO, obrigacoes: [obrigacao], ...mais.e }, mais.hora ?? as10(dia), { ...NINGUEM, ...mais.q });
+  return situacoesDaEmpresa({ ...PADRAO, obrigacoes: [obrigacao], ...mais.e }, mais.hora ?? as10(dia), { ...NINGUEM, ...mais.q }) as Saiu[];
 }
 /** O que sai em cada dia: "o tipo e o marco". O marco novo é o que manda a mensagem de novo. */
 const calendario = (dias: string[], ...x: [Identidade, Montagem?, Parameters<typeof avisosEm>[3]?]): string[][] =>
@@ -109,7 +112,7 @@ describe('quem já mexeu não ouve de novo no mesmo dia', () => {
     const [s] = avisosEm('2026-12-13', FGTS, chegou('2026-12-12'));
     expect(s).toMatchObject({ tipo: 'obrigacao_vence', dados: { acoes: ['lancar', 'ver'], guia: { id: 'guia-1', versao: '77' } } });
     expect(s.detalhe).toContain('A guia chegou, R$ 1.500,00, e bate com a agenda. Lanço nas contas a pagar?');
-    expect(botoesDoAvisoDaAgenda(s, 'presidente')[0]).toEqual({ id: 'agd:lancar:guia-1:77', titulo: 'Lançar' });
+    expect(botoesDoAvisoDaAgenda(s, 'presidente')[0]).toEqual({ id: 'agd:lancar:guia-1:77@empresad', titulo: 'Lançar' });
   });
 });
 
@@ -232,7 +235,7 @@ describe('a janela, o caixa e o 13º', () => {
     faixa: { titulo: 'Em 07/01, o caixa fica R$ 8.100,00 negativo', texto: 'No dia 08/01 o saldo volta a ficar positivo.' }, semValor: [], falta: { dia: '2027-01-07', centavos: 8_100_00, folha: true },
     dias: [{ dia: '2027-01-07', saem: [{ nome: 'Salários de dezembro', centavos: 53_200_00 }, { nome: 'Aluguel', centavos: 9_000_00 }, { nome: 'Energia', centavos: 3_000_00 }, { nome: 'Gás', centavos: 900_00 }] }],
   } as any;
-  const daEmpresa = (dia: string, e: Partial<EmpresaParaAvisar>) => situacoesDaEmpresa({ ...PADRAO, ...e }, as10(dia), NINGUEM);
+  const daEmpresa = (dia: string, e: Partial<EmpresaParaAvisar>): Saiu[] => situacoesDaEmpresa({ ...PADRAO, ...e }, as10(dia), NINGUEM) as Saiu[];
   it('o caixa que não cobre: uma vez por semana, com o que sai no dia e a oferta de lembrar', () => {
     const [s] = daEmpresa('2026-12-23', { caixa });
     expect(s).toMatchObject({ tipo: 'obrigacao_caixa', chave: 'caixa', unidadeId: null, titulo: 'O caixa não cobre os salários de 07/01', dados: { marco: '2026-12-21', lembrar: '2027-01-04', prazo: '2027-01-07' } });
@@ -271,7 +274,7 @@ describe('para quem vai, os botões e o "Para você"', () => {
     for (const s of todas) {
       expect(s.titulo).not.toMatch(/R\$|\n/);
       expect(`${s.titulo} ${s.detalhe}`).not.toContain('—');
-      expect(s.dados.soPresidente).toBe(true);
+      expect(s.dados?.soPresidente).toBe(true);
       expect([agendaPodeIrA(s, 'presidente'), agendaPodeIrA(s, 'gerente'), agendaPodeIrA(s, null)]).toEqual([true, false, false]);
       expect(botoesDoAvisoDaAgenda(s, 'gerente')).toEqual([]);
     }
@@ -282,16 +285,23 @@ describe('para quem vai, os botões e o "Para você"', () => {
     const botoes = todas.map((s) => botoesDoAvisoDaAgenda(s, 'presidente'));
     expect(Math.max(...botoes.map((b) => b.length))).toBeLessThanOrEqual(3);
     expect(botoes.every((b) => b.length > 0)).toBe(true);
-    const soltos = [...botoes.flat(), BOTOES_DA_AGENDA.podeMandar(`taxa_prefeitura.2027.${CENTRO}`, 'abcdef123456'), BOTOES_DA_AGENDA.verOCaixa(), BOTOES_DA_AGENDA.lembraEm('2027-01-04'), BOTOES_DA_AGENDA.lembraODecimo(), BOTOES_DA_AGENDA.deixa()];
+    const soltos = [
+      ...botoes.flat(),
+      ...daEmpresa('0A1B2C3D-0000-4000-8000-000000000000', [
+        BOTOES_DA_AGENDA.podeMandar(`taxa_prefeitura.2027.${CENTRO}`, 'abcdef123456'), BOTOES_DA_AGENDA.verOCaixa(), BOTOES_DA_AGENDA.lembraEm('2027-01-04'),
+        BOTOES_DA_AGENDA.lembraODecimo(), BOTOES_DA_AGENDA.deixa(),
+      ]),
+    ];
     for (const b of soltos) {
       expect(b.titulo.length).toBeLessThanOrEqual(20);
       expect(b.id.length).toBeLessThanOrEqual(120);
-      expect(b.id).toMatch(/^agd:[a-z]+(:[\w.:-]+)?$/);
+      expect(b.id).toMatch(/^agd:[a-z]+(:[\w.:-]+)?@(t|empresad|0a1b2c3d)$/);
       expect(b.titulo).not.toMatch(/\bpag(a|ar|ue)\b/i);
     }
-    expect(botoesDoAvisoDaAgenda({ tipo: 'obrigacao_caixa', dados: { lembrar: '2027-01-04' } }, 'presidente').map((b) => b.id)).toEqual(['agd:caixa', 'agd:lembra:2027-01-04']);
+    const ids = (a: { tipo: string; dados: object }): string[] => botoesDoAvisoDaAgenda({ ...a, tenantId: PADRAO.tenantId }, 'presidente').map((b) => b.id);
+    expect(ids({ tipo: 'obrigacao_caixa', dados: { lembrar: '2027-01-04' } })).toEqual(['agd:caixa@empresad', 'agd:lembra:2027-01-04@empresad']);
     // O aviso velho, sem a guia, não oferece lançar.
-    expect(botoesDoAvisoDaAgenda({ tipo: 'obrigacao_vence', dados: { obrigacaoId: 'das.2026-11.empresa', acoes: ['lancar', 'ver', 'inventada'] } }, 'presidente').map((b) => b.id)).toEqual(['agd:ver:das.2026-11.empresa']);
+    expect(ids({ tipo: 'obrigacao_vence', dados: { obrigacaoId: 'das.2026-11.empresa', acoes: ['lancar', 'ver', 'inventada'] } })).toEqual(['agd:ver:das.2026-11.empresa@empresad']);
   });
 
   it('no "Para você", uma obrigação é um cartão: o obrigatório aberto fica no lugar dos outros', () => {

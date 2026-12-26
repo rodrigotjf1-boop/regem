@@ -71,14 +71,14 @@ interface Comprovante extends ComprovanteGuardado { fotoRef: string | null }
 const texto = (v: unknown): string => (v == null ? '' : String(v)).replace(/\s+/g, ' ').trim();
 
 /** O motivo que o serviço da tela deu (a recusa dele, 4xx); erro de verdade não vira frase. */
-function motivoDaTela(e: unknown): { frase: string; codigo: string | null; detalhes: any } | null {
+export function motivoDaTela(e: unknown): { frase: string; codigo: string | null; detalhes: any } | null {
   if (!(e instanceof HttpException) || e.getStatus() >= 500) return null;
   const r = e.getResponse() as any;
   const frase = typeof r === 'string' ? r : r?.message;
   return typeof frase === 'string' && frase ? { frase, codigo: r?.code ?? null, detalhes: r?.details ?? null } : null;
 }
 
-const usuarioDaTela = (e: EscopoDoMister): AuthUser => ({ tenantId: e.tenantId, colaboradorId: e.colaboradorId, categoria: e.nivel, unidadeId: e.presa, nome: e.nome, permissoes: e.permissoes });
+export const usuarioDaTela = (e: EscopoDoMister): AuthUser => ({ tenantId: e.tenantId, colaboradorId: e.colaboradorId, categoria: e.nivel, unidadeId: e.presa, nome: e.nome, permissoes: e.permissoes });
 const pessoa = (e: EscopoDoMister): PessoaDoMister => ({ tenantId: e.tenantId, colaboradorId: e.colaboradorId, nivel: e.nivel, loja: e.presa, nome: e.nome, veValores: e.verValores });
 
 @Injectable()
