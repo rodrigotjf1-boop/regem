@@ -28,6 +28,9 @@
   Console (quinze perguntas novas). **Sem a chave, nada muda** em Vencimentos nem no Mister. O `.zip` não acrescenta nada no servidor da
   loja. Sem APK.
 
+- **As listas que passavam 1 a 3 px do cartão viram cartões, em vez de rolar para o lado (26/12; ERR-2031) — depois do `.exe` 1.30.23.**
+  Só a tela mudou: na nuvem vale com o deploy, e a tela do servidor da loja, com o `.zip`. Sem migration, sem `.exe` e sem APK.
+
 - **Agenda de impostos e obrigações, fases O1 a O3 (26/12; mig 620, só nuvem) — depois do `.exe` 1.30.23; vale na nuvem com o
   deploy do merge, desligada até `AGENDA_OBRIGACOES=1` no serviço `regem-api` (com `CONTAS_CONFERIDAS=1` ligada ANTES dela); no
   servidor da loja não existe. ⚠️ Pede `.exe`: as seis tabelas novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs`
