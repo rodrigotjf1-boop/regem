@@ -648,10 +648,15 @@ export const TABELAS_EXCLUIVEIS_PELA_LOJA = new Set(
 // (23505), a linha era ignorada para sempre e a exclusão depois apagava a antiga: o destino sumia da nuvem (KDS MONTAGEM
 // BALCAO do setor "Montagem", 03/12). Aqui a linha que sobe ADOTA o par: sai a cópia de mesmo par e outro id, entra a da
 // loja. O mesmo do pull do servidor da loja (`edge/pull-chave-de-negocio.mjs`, ERR-616). Só entra tabela que ninguém
-// referencia pelo id e cuja linha não tem nada além do par (não há o que "vencer" por data).
+// referencia pelo id e cuja linha não tem nada além do par (não há o que "vencer" por data) — ou que só muda sendo recriada.
 export const PAR_UNICO_NO_ENVIO: Readonly<Record<string, readonly string[]>> = {
   produto_destino_producao: ['produto_id', 'equipamento_id'],
   setor_destino_producao: ['setor_id', 'equipamento_id'],
+  // ERR-2034: os vínculos de função (pessoa × função, função × setor) têm a mesma forma — só o par e a data em que nasceram.
+  colaborador_funcao: ['colaborador_id', 'funcao_id'],
+  funcao_setor: ['funcao_id', 'setor_id'],
+  // O "Peça também" leva também a ordem: mudar a ordem recria a linha (a tabela não tem `updated_at`), e vale a que chega.
+  produto_sugestao: ['produto_id', 'sugerido_id'],
 };
 
 // O CADASTRO que passou a subir na fase 3B (decisão do dono, 23/10/2026: "sobe também, com travas"). Nestas, o push da

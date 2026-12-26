@@ -746,6 +746,8 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     r = await robo.mexerNosItens(c, { acao: 'trocar_pelo_trio', linha: 1 });
     expect(r.pedido.itens[0]).toMatchObject({ linha: 1, quantidade: 2, item: 'Trio X-Bacon' });
     expect(r.pedido.proximo).toMatchObject({ campo: 'linha 1', opcoes: ['Coca-Cola', 'Guaraná'] });
+    // ERR-2036: o adicional que saiu com a troca vai no aviso — antes ele sumia calado do pedido.
+    expect(r.aviso).toBe('Avise o cliente: o Trio X-Bacon não tem Bacon extra — com a troca, saiu do item.');
 
     // Outro pedido da mesma cliente (sem bebida): a sugestão traz primeiro a bebida que ela costuma pedir.
     await robo.cancelar(c);

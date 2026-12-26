@@ -3985,6 +3985,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
    */
   private async trocarPeloTrio(ctx: Contexto, menu: any, dto: any, produtos: Map<string, any>) {
     let trioNome = '';
+    let aviso: string | null = null;
     const r = await this.mudar(ctx, (c) => {
       const linhas = this.linhasDe(c);
       const l = Number(dto?.linha) > 0 ? linhas.find((x) => Number(x.linha) === Number(dto.linha)) : linhas.find((x) => !!trioDoLanche(menu, produtos.get(x.produtoId)));
@@ -3997,9 +3998,16 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         .map((id) => (lanche?.grupos ?? []).flatMap((g: any) => g?.opcoes ?? []).find((o: any) => o.id === id)?.nome)
         .filter(Boolean);
       const esc = montarEscolhas(trio, nomes);
+      // O item mudou de produto: o que entrou sozinho, o que não repete e o adicional que o trio não tem (e por isso saiu) vão no
+      // aviso, como no adicionar e no alterar (ERR-2036) — o cliente não descobre na entrega.
+      const saiu = [...new Set(esc.naoAchei)];
+      aviso = juntarAvisos(
+        saiu.length ? `Avise o cliente: o ${trioNome} não tem ${saiu.join(', ')} — com a troca, ${saiu.length > 1 ? 'saíram' : 'saiu'} do item.` : null,
+        this.avisoDoQueNaoRepete(trio, esc.naoRepete, esc.entrouSozinha),
+      );
       return { itens: linhas.map((x) => (x === l ? { ...l, produtoId: trio.id, variacaoId: null, complementos: esc.complementos, extras: true } : x)) };
     });
-    return this.responder(ctx, menu, r, r.recusa ? undefined : `trocado pelo ${trioNome}`);
+    return this.responder(ctx, menu, r, r.recusa ? undefined : `trocado pelo ${trioNome}`, aviso);
   }
 
   /** A observação GERAL do pedido ("interfone ruim, ligar ao chegar") — pedido do dono. "Nenhuma" apaga. */

@@ -909,6 +909,32 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
       expect(saidas[0].texto).toBe('*Pedido cancelado*\nSeu pedido #66 foi cancelado. Motivo: cliente nao retirou pedido.');
     });
 
+    // ERR-2037: a regra contava do pronto também na entrega que já tinha saído — o cliente em casa não era avisado.
+    it('entrega pronta há mais de 2 h que saiu há pouco e foi cancelada: o cliente É avisado; saída há mais de 2 h, não', async () => {
+      const t = await loja('cloud');
+      await conversa(t, 1);
+      const entrega = async (saiuHaMin: number) =>
+        (
+          await q(
+            `insert into pedido_externo (tenant_id, canal, display_id, cliente_nome, cliente_telefone, tipo, itens, total, status,
+               pronto_em, despachado_em, cancelado_em, motivo_cancelamento)
+             values ($1,'cardapio','67','Rodrigo Teste','21987654321','entrega','[]'::jsonb,30,'cancelado',
+               now() - interval '4 hours', now() - make_interval(mins => $2::int), now(), 'endereço não encontrado')
+             returning id::text as id`,
+            [t, saiuHaMin],
+          )
+        )[0].id as string;
+      await svc.enviarAvisoStatus(t, await linhaDe(await entrega(20)));
+      expect(saidas).toHaveLength(1);
+      expect(saidas[0].texto).toContain('*Pedido cancelado*');
+      const tarde = await entrega(130);
+      await svc.enviarAvisoStatus(t, await linhaDe(tarde));
+      expect(saidas).toHaveLength(1);
+      expect(doWhatsapp(await registros(tarde, 1))).toEqual([
+        { destino: 'cliente_whatsapp', acao: 'cancelado', resultado: 'nao_enviado', motivo: MOTIVO_CANCELADO_TARDE },
+      ]);
+    });
+
     it('loja na Evolution: o n8n também não recebe o cancelamento do acerto', async () => {
       const t = await loja('evolution');
       const n8n = jest.spyOn(svc, 'notificarN8n').mockResolvedValue({ saiu: true });
