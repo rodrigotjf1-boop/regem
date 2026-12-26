@@ -45,7 +45,7 @@ const DA_RETIRADA = () => [
 // ── Clientes ────────────────────────────────────────────────────────────────────────────────────────────────────
 const noDia = (d) => new Date(Date.now() - d * 86_400_000).toISOString();
 const linha = (extra) => ({
-  clienteId: null, unidadeId: 'u1', unidadeNome: 'Loja Centro de Teste', aMao: false, motivo: null, decididoPor: null, decididoEm: null, pagaAntes: true, historico: [], ...extra,
+  clienteId: null, unidadeId: 'u1', unidadeNome: 'Loja Centro de Teste', aMao: false, motivo: null, decididoPor: null, decididoEm: null, pagaAntes: false, historico: [], ...extra,
 });
 const falta = (id, dias, conta = true) => ({ id, numero: `9${id}`, total: 54.9, em: noDia(dias), porNome: 'Bia Teste', conta });
 const LISTA = () => ({
@@ -54,7 +54,7 @@ const LISTA = () => ({
   linhas: [
     linha({ chave: '21900000001', telefone: '21900000001', nome: 'Carla Menezes de Teste', situacao: 'bloqueado', pedidos: 3, historico: [falta('1', 2), falta('2', 20), falta('3', 41)] }),
     linha({
-      chave: '21900000002', telefone: '21900000002', nome: null, situacao: 'bloqueado', aMao: true, pedidos: 0, decididoPor: 'Ana Teste', decididoEm: noDia(3),
+      chave: '21900000002', telefone: '21900000002', nome: null, situacao: 'bloqueado', aMao: true, pedidos: 0, pagaAntes: true, decididoPor: 'Ana Teste', decididoEm: noDia(3),
       motivo: 'pediu com o número de outra pessoa duas vezes seguidas e ninguém conhecia o pedido na portaria',
     }),
     linha({ chave: '21900000003', telefone: '21900000003', nome: 'Bruno Alerta de Teste', situacao: 'alerta', pedidos: 2, historico: [falta('4', 5), falta('5', 30)] }),
@@ -81,7 +81,7 @@ const FILA = {
 // ── os ajustes ──────────────────────────────────────────────────────────────────────────────────────────────────
 const AJUSTES = {
   ajuste99: null, conectado99: false, conectadoIfood: false, horasPermitidas: [1, 2, 4], minutosDoAviso: [1, 2, 3], fila: { avisarGerenteMin: 0, dizerPosicao: false },
-  retirada: { avisaCliente: false, abreCaso: false, prazo1Min: 10, prazo2Min: 20, contaDe: 'prometida', bloqueia: false, bloqueiaCom: 3, bloqueadoPagaAntes: true, temCardapio: true },
+  retirada: { avisaCliente: false, abreCaso: false, prazo1Min: 10, prazo2Min: 20, contaDe: 'prometida', bloqueia: false, bloqueiaCom: 3, bloqueadoPagaAntes: false, temCardapio: true },
   retiradaOpcoes: { prazos1: [5, 10, 15, 20, 30], prazos2: [10, 15, 20, 30, 40, 60], bloqueiaCom: [2, 3, 4, 5] },
 };
 const ROTULOS = [
@@ -248,7 +248,8 @@ export default async function roteiroRetiradaSemBuscar({ nav, base, ok, foto, la
       try {
         await page.getByText('3 pedidos não buscados em 6 meses').first().waitFor({ timeout: 30000 });
         const t = limpo(await page.locator('main').innerText());
-        ok(t.includes('Retirada a pagar na loja') && t.includes('Loja Centro de Teste · cardápio online e WhatsApp'), `${w}px · Clientes: o bloqueado mostra onde está bloqueado`);
+        ok(t.includes('Toda retirada') && t.includes('Loja Centro de Teste · cardápio online e WhatsApp'), `${w}px · Clientes: o bloqueado mostra onde está bloqueado (toda retirada)`);
+        ok(t.includes('Retirada a pagar na loja'), `${w}px · Clientes: na loja que ligou o ajuste, só a retirada a pagar na loja`);
         ok(t.includes('Bloqueado por Ana Teste') && t.includes('pediu com o número de outra pessoa'), `${w}px · Clientes: o bloqueio à mão mostra quem e o motivo`);
         ok(!t.includes('Bruno Alerta de Teste'), `${w}px · Clientes: abre nos bloqueados`);
         await semSobra(page, `${w}px · Clientes`);
@@ -261,7 +262,7 @@ export default async function roteiroRetiradaSemBuscar({ nav, base, ok, foto, la
         const gaveta = page.getByRole('dialog').first();
         await gaveta.getByText('O que ele ainda pode').waitFor({ timeout: 10000 });
         const g = limpo(await gaveta.innerText());
-        ok(g.includes('retirar pagando antes no Pix') && (g.match(/cancelado por Bia Teste/g) ?? []).length === 3, `${w}px · Clientes: a gaveta traz o histórico e o que ele ainda pode`);
+        ok(g.includes('Pedir para entregar. No iFood') && !g.includes('Pix') && (g.match(/cancelado por Bia Teste/g) ?? []).length === 3, `${w}px · Clientes: a gaveta traz o histórico e o que ele ainda pode`);
         await semSobra(page, `${w}px · Clientes, gaveta aberta`);
         await gaveta.getByRole('button', { name: 'Liberar', exact: true }).click();
         const dialogo = page.getByRole('dialog', { name: /^Liberar Carla Menezes/ });
