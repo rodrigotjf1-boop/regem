@@ -15,7 +15,7 @@ const [CENTRO, NORTE, SERRA] = ['11111111-1111-4111-8111-111111111111', '2222222
 const loja = (id: string, nome: string, empresa = EMPRESA): LojaDaAgenda =>
   ({ id, nome, fuso: null, hoje: HOJE, empresa, cnpj: null, pessoas: 7, empregados: 7, folhaDasAdmissoes: null, feriados: [], taxa: { datas: [], papel: null, falta: null } });
 const empresa = (lojas: LojaDaAgenda[], mais: Partial<EmpresaDaAgenda> = {}): EmpresaDaAgenda =>
-  ({ lugar: EMPRESA, escopo: 'Empresa toda', cnpj: null, regime: regimeDaEmpresa([1]), fuso: null, hoje: HOJE, empregados: 7, lojas, ...mais });
+  ({ lugar: EMPRESA, escopo: 'Empresa toda', cnpj: null, regime: regimeDaEmpresa([1]), fuso: null, hoje: HOJE, empregados: 7, lojas, matriz: lojas[0].id, ...mais });
 const UMA: Cadastro = { lojas: [loja(CENTRO, 'Loja Centro')], empresas: [empresa([loja(CENTRO, 'Loja Centro')])] };
 const LOJAS = [loja(CENTRO, 'Loja Centro'), loja(NORTE, 'Loja Norte')];
 const DUAS: Cadastro = { lojas: LOJAS, empresas: [empresa(LOJAS)] };

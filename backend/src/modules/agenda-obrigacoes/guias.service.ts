@@ -53,7 +53,7 @@ const origemDaGuia = (arquivo: string | null): Origem => (!arquivo ? 'digitada' 
 export function paraAsContas(o: Obrigacao, g: GuiaConferida): GuiaAprovada {
   const { lida } = g;
   return {
-    id: g.id, lojaId: o.lojaId, categoria: OBRIGACOES[o.tipo].area === 'taxa' ? 'taxa' : 'imposto', descricao: cortar(nomeCompleto(o), 120),
+    id: g.id, lojaId: o.lojaDaConta, categoria: OBRIGACOES[o.tipo].area === 'taxa' ? 'taxa' : 'imposto', descricao: cortar(nomeCompleto(o), 120),
     valorCentavos: lida.valorCentavos as number,
     vencimento: !lida.vencimento ? o.vence : lida.vencimento === o.daRegra.naRegra ? o.daRegra.vence : lida.vencimento,
     quemRecebe: lida.quemRecebe, codigoDeBarras: lida.codigoDeBarras, linhaDigitavel: lida.linhaDigitavel, segmento: lida.segmento === 'banco' ? null : lida.segmento,
@@ -169,7 +169,7 @@ export class GuiasDaAgendaService {
   private soConferir(o: Travada, nova: Nova): GuiaConferida {
     const solta: GuiaNaAgenda = {
       ...nova, id: '', obrigacaoId: o.linha.id, versao: '', agora: 'chegou', fechada: false, identidade: '', mandada: null, confirmada: null, lancada: null, contaId: null, tituloId: null,
-      naContaCentavos: null, naContaVence: null, pagaEm: null, pagaCentavos: null,
+      naContaLoja: null, naContaCentavos: null, naContaVence: null, pagaEm: null, pagaCentavos: null,
     };
     return daqui(montarObrigacao(o, o.linha, [...o.guias, solta]), '') as GuiaConferida;
   }
@@ -210,7 +210,7 @@ export class GuiasDaAgendaService {
         },
         antes: async (o) => {
           await this.pin.conferir(user, `guia:${id}`, d.pin, ['presidente'], o.lojaId);
-          lugar = await this.contas.lugarDaLoja(quem.tenantId, o.lojaId);
+          lugar = await this.contas.lugarDaLoja(quem.tenantId, o.lojaDaConta);
         },
         gravar: async (tx, o, depois) => {
           const g = daqui(o, id) as GuiaConferida;

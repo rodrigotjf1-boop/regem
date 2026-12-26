@@ -52,6 +52,8 @@ export type EmpresaDaAgenda = {
   /** Com quem não está em loja nenhuma. */
   empregados: number;
   lojas: LojaDaAgenda[];
+  /** A loja da matriz ou, sem ela aberta, a mais antiga: é por ela que a guia da empresa toda entra em Contas a pagar. */
+  matriz: string;
 };
 export type Cadastro = { lojas: LojaDaAgenda[]; empresas: EmpresaDaAgenda[] };
 
@@ -175,6 +177,8 @@ export async function lerCadastro(
         hoje: dela[0].hoje,
         empregados: dela.reduce((s, l) => s + l.empregados, 0) + (lugar === EMPRESA ? semLoja : 0),
         lojas: dela,
+        // No CNPJ, as quatro posições depois da raiz dizem o estabelecimento: 0001 é a matriz.
+        matriz: (dela.find((l) => l.cnpj?.slice(8, 12) === '0001') ?? dela[0]).id,
       };
     }),
   };

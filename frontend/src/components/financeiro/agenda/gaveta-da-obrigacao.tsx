@@ -128,7 +128,7 @@ export function GavetaDaObrigacao({ id, aoFechar, aoMudar, aoEnviarGuia, aoVerNa
   // Com a guia pronta para lançar, é ela que pede a pessoa: os outros botões ficam ao lado. O que está em Contas a pagar e não aparece
   // nesta loja não ganha um caminho que não chega.
   const botoes = (o ? botoesDaObrigacao(o) : [])
-    .filter((b) => b.acao !== 'ver_em_contas' || !o?.contaSoEmTodas)
+    .filter((b) => b.acao !== 'ver_em_contas' || !o?.contaEm)
     .map((b, i) => (b.tom === 'perigo' ? b : { ...b, tom: i === 0 && !paraLancar ? ('principal' as const) : ('normal' as const) }));
   const nasContas = (g?: GuiaNaTela) => aoVerNasContas(g?.contaId ?? guias.find((x) => x.contaId)?.contaId ?? null);
   const tocar = (acao: AcaoDaObrigacao) => {
@@ -198,7 +198,7 @@ export function GavetaDaObrigacao({ id, aoFechar, aoMudar, aoEnviarGuia, aoVerNa
             {x.guia.guias.map((g) => (
               <div key={g.id ?? g.titulo} className="min-w-0 rounded-md border border-border p-3 text-sm">
                 <AGuia g={g} soPix={soPorPix(x.id)}>
-                  {(g.acoes.includes('lancar_com_o_contador') || g.acoes.includes('descartar') || (g.acoes.includes('ver_em_contas') && !x.contaSoEmTodas)) && (
+                  {(g.acoes.includes('lancar_com_o_contador') || g.acoes.includes('descartar') || (g.acoes.includes('ver_em_contas') && !x.contaEm)) && (
                     <div className="flex flex-wrap gap-2">
                       {g.acoes.includes('lancar_com_o_contador') && (
                         <Button type="button" variant="outline" className={BOTAO_DO_PE} onClick={() => setDialogo({ qual: 'lancar', guia: g })}>
@@ -210,7 +210,7 @@ export function GavetaDaObrigacao({ id, aoFechar, aoMudar, aoEnviarGuia, aoVerNa
                           Descartar a guia
                         </Button>
                       )}
-                      {g.acoes.includes('ver_em_contas') && !x.contaSoEmTodas && (
+                      {g.acoes.includes('ver_em_contas') && !x.contaEm && (
                         <Button type="button" variant="outline" className={BOTAO_DO_PE} onClick={() => nasContas(g)}>
                           Abrir esta conta
                         </Button>
@@ -232,8 +232,12 @@ export function GavetaDaObrigacao({ id, aoFechar, aoMudar, aoEnviarGuia, aoVerNa
                 </Par>
               ))}
             </Pares>
-            {x.contaSoEmTodas && x.guia?.guias.some((g) => g.contaId) && (
-              <Faixa tom="neutro">Esta conta é da empresa toda. Para ver em Contas a pagar, escolha &quot;Todas as lojas&quot; no alto da página.</Faixa>
+            {x.contaEm && (
+              <Faixa tom="neutro">
+                {x.contaEm.loja
+                  ? `Para ver esta conta em Contas a pagar, escolha "${x.contaEm.loja}" no alto da página.`
+                  : 'Esta conta não está em nenhuma loja aberta, e Contas a pagar só mostra as da loja escolhida no alto. Quando pagar, conte ao Mister: ele dá a baixa.'}
+              </Faixa>
             )}
             {x.comprovanteRef && <VerArquivo url={x.comprovanteRef}>Ver o comprovante</VerArquivo>}
           </Secao>

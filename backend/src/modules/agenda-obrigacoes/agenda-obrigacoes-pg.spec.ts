@@ -1,6 +1,6 @@
 import { somarDias } from '../../common/data';
 import { boletoDeTeste, codigo, contaDeConsumo, PIN, PIN_DO_GERENTE, PIN_ERRADO, URL_PG } from '../contas-a-pagar/contas-pg.teste-spec';
-import { CNPJ, HOJE, montarAgenda, pixDeCobranca, type EmpresaDaAgendaDeTeste } from './agenda-pg.teste-spec';
+import { CNPJ, FILIAL, HOJE, montarAgenda, pixDeCobranca, type EmpresaDaAgendaDeTeste } from './agenda-pg.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -83,9 +83,13 @@ jest.setTimeout(60_000);
       const r = await lista(e.paulo, e.praia);
       expect(r.itens.filter((i: any) => i.lojaId).every((i: any) => i.lojaId === e.praia)).toBe(true);
       expect(r.itens.some((i: any) => i.id === 'das.2026-11.empresa')).toBe(true);
-      // A conta da empresa toda só aparece em "Todas as lojas": a gaveta diz isso no lugar do caminho até ela.
-      const soEmTodas = async (loja: string | null, id: string) => ((await leitura.abrir(e.paulo, loja, id)) as any).contaSoEmTodas;
-      expect([await soEmTodas(e.praia, 'das.2026-11.empresa'), await soEmTodas(null, 'das.2026-11.empresa'), await soEmTodas(e.praia, `salario.2026-12.${e.praia}`)]).toEqual([true, false, false]);
+      expect(r.cabecalho.at(-1)).toBe('só o que é da Praia e da empresa dela; para ver outra loja, escolha no alto da página');
+      const so = await m.empresaDaAgenda({ umaLojaSo: true });
+      expect((await lista(so.paulo, so.centro)).cabecalho.at(-1)).toBe('consulta oficial desligada');
+      // A lista é a da loja escolhida; o link de um aviso abre a obrigação de qualquer loja do presidente. A do gerente é sempre a dele.
+      expect(r.itens.some((i: any) => i.id === `salario.2026-12.${e.centro}`)).toBe(false);
+      expect(await leitura.abrir(e.paulo, e.praia, `salario.2026-12.${e.centro}`)).toMatchObject({ lojaId: e.centro, escopo: 'Centro', contaEm: null });
+      await expect(leitura.abrir(e.greta, e.praia, `salario.2026-12.${e.centro}`)).rejects.toMatchObject(codigo('OBRIGACAO_NAO_ENCONTRADA'));
     });
 
     it('a gaveta diz a regra, a data desta vez, as fontes e o que fazer', async () => {
@@ -531,7 +535,7 @@ jest.setTimeout(60_000);
         const outra = (await mandar(doDas({ obrigacaoId: DEZEMBRO, mes: '2026-12', vencimento: '2027-01-20' }))).guia;
         const feito = await lancar(outra);
         const titulo = (await m.titulos(n.t)).find((t) => t.descricao === 'DAS de dezembro de 2026');
-        expect(titulo).toMatchObject({ status: 'aberto', valor: '14862.35', vencimento: '2027-01-20', categoria: 'imposto da empresa', unidade_id: null });
+        expect(titulo).toMatchObject({ status: 'aberto', valor: '14862.35', vencimento: '2027-01-20', categoria: 'imposto da empresa', unidade_id: n.centro });
         expect(feito).toMatchObject({ conta: { id: titulo.id, jaEstava: false }, obrigacao: { guia: { guias: [{ situacao: 'lancada', contaId: titulo.id }] } } });
         expect(await m.contaDoTitulo(titulo.id)).toBeUndefined();
       } finally {
@@ -539,14 +543,33 @@ jest.setTimeout(60_000);
       }
     });
 
-    it('com duas empresas na conta, a guia da empresa vai sem loja, e o nome diz de qual é; a taxa da prefeitura é da loja', async () => {
+    it('a guia da empresa toda entra em Contas a pagar pela loja da matriz: o presidente a acha lá, e de outra loja a agenda diz qual escolher', async () => {
+      const d = await m.empresaDaAgenda();
+      // A mais antiga virou filial: quem manda é o CNPJ, não a ordem em que as lojas nasceram.
+      await q(`update fiscal_config set cnpj = case when unidade_id = $2 then $3 else $4 end where tenant_id = $1`, [d.t, d.centro, FILIAL, CNPJ]);
+      const { guia }: any = await guias.registrar(d.paulo, d.centro, doDas());
+      const { conta }: any = await guias.lancar(d.paulo, d.centro, guia.id, { versao: guia.versao, pin: PIN });
+      expect(await m.titulos(d.t)).toMatchObject([{ descricao: 'DAS de novembro de 2026', unidade_id: d.praia }]);
+      const daGaveta = async (loja: string | null): Promise<any> => ((await leitura.abrir(d.paulo, loja, DAS)) as any).contaEm;
+      expect([await daGaveta(d.centro), await daGaveta(d.praia), await daGaveta(null)]).toEqual([{ loja: 'Praia' }, null, null]);
+      expect(await m.leitura.ver(d.paulo, d.praia, conta.id)).toMatchObject({ id: conta.id });
+      await expect(m.leitura.ver(d.paulo, d.centro, conta.id)).rejects.toBeDefined();
+      // O imposto é do presidente: a gerente da matriz não o vê.
+      await expect(m.leitura.ver(d.greta, d.praia, conta.id)).rejects.toBeDefined();
+      // A que o Mister lançou antes sem saber a loja não é de lista nenhuma: a gaveta diz isso, em vez de mandar a um lugar vazio.
+      await q(`update titulo_financeiro set unidade_id = null where tenant_id = $1`, [d.t]);
+      await q(`update conta_pagar set unidade_id = null where tenant_id = $1`, [d.t]);
+      expect(await daGaveta(d.praia)).toEqual({ loja: null });
+    });
+
+    it('com duas empresas na conta, a guia vai pela loja de cada uma, e o nome diz de qual é; a taxa da prefeitura é da loja', async () => {
       const d = await m.empresaDaAgenda();
       await q(`update fiscal_config set cnpj = '11222333000181' where tenant_id = $1 and unidade_id = $2`, [d.t, d.praia]);
       const r: any = await leitura.listar(d.paulo, null, { periodo: '2026-12' });
       const daPraia = r.itens.find((i: any) => i.nome === 'DAS de novembro' && i.escopo === 'Empresa de Praia');
       const { guia }: any = await guias.registrar(d.paulo, null, doDas({ obrigacaoId: daPraia.id, documento: '11222333000181' }));
       expect(await guias.lancar(d.paulo, null, guia.id, { versao: guia.versao, pin: PIN })).toMatchObject({ ok: true, obrigacao: { id: daPraia.id } });
-      expect(await m.titulos(d.t)).toMatchObject([{ descricao: 'DAS de novembro de 2026 (Empresa de Praia)', unidade_id: null }]);
+      expect(await m.titulos(d.t)).toMatchObject([{ descricao: 'DAS de novembro de 2026 (Empresa de Praia)', unidade_id: d.praia }]);
 
       const taxa = `taxa_prefeitura.2027.${d.praia}`;
       const { data }: any = await leitura.abrir(d.paulo, null, taxa);

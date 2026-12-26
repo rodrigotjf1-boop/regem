@@ -27,8 +27,8 @@ import { QuemRecebeService, type Cobranca, type Lugar } from './quem-recebe.serv
 export interface GuiaAprovada {
   /** O id da guia: a conta dela tem sempre o mesmo id. */
   id: string;
-  /** Nula = da empresa toda. */
-  lojaId: string | null;
+  /** Sempre uma loja: a guia da empresa toda entra pela matriz, porque a lista das contas é de uma loja por vez. */
+  lojaId: string;
   categoria: 'imposto' | 'taxa';
   descricao: string;
   valorCentavos: number;

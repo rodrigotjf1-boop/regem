@@ -93,6 +93,8 @@ export type GuiaNaAgenda = {
   lancada: Autor | null;
   contaId: string | null;
   tituloId: string | null;
+  /** A loja da conta a pagar. Nula: ainda não há conta, ou ela foi lançada sem loja (a foto que o Mister lançou). */
+  naContaLoja: string | null;
   /** O valor e o vencimento da conta a pagar: podem ter sido corrigidos lá. */
   naContaCentavos: number | null;
   naContaVence: string | null;
@@ -134,7 +136,7 @@ export async function lerGuias(ex: Executor, tenantId: string, quais: { obrigaco
              to_char(g.vencimento, 'YYYY-MM-DD') as vencimento, g.valor_centavos as valor, g.linha_digitavel as "linhaDigitavel", g.pix, g.foto_ref as "fotoRef",
              g.mandada_em as "mandadaEm", g.mandada_por_nome as "mandadaPor", g.confirmada_em as "confirmadaEm", g.confirmada_por_nome as "confirmadaPor",
              coalesce(c.lancada_em, g.lancada_em) as "lancadaEm", coalesce(c.lancada_por_nome, g.lancada_por_nome) as "lancadaPor",
-             c.id::text as conta, c.situacao as "contaSituacao", t.id::text as titulo, t.valor as "tituloValor", to_char(t.vencimento, 'YYYY-MM-DD') as "tituloVence",
+             c.id::text as conta, c.situacao as "contaSituacao", coalesce(c.unidade_id, t.unidade_id)::text as "contaLoja", t.id::text as titulo, t.valor as "tituloValor", to_char(t.vencimento, 'YYYY-MM-DD') as "tituloVence",
              case when t.id is not null then ${STATUS_DO_TITULO} end as "tituloStatus",
              p.centavos as pago, to_char(p.dia, 'YYYY-MM-DD') as "pagoEm"
         from obrigacao_guia g
@@ -152,7 +154,7 @@ export async function lerGuias(ex: Executor, tenantId: string, quais: { obrigaco
     return {
       id: l.id, obrigacaoId: l.obrigacao, versao: String(l.versao), agora, ...reler(l), identidade: l.identidade, origem: l.origem, fotoRef: texto(l.fotoRef),
       mandada: autor(l.mandadaPor, l.mandadaEm), confirmada: autor(l.confirmadaPor, l.confirmadaEm), lancada: agora === 'lancada' || agora === 'paga' ? autor(l.lancadaPor, l.lancadaEm) : null,
-      contaId: texto(l.conta), tituloId: texto(l.titulo), naContaCentavos: l.titulo ? centavos(l.tituloValor) : null, naContaVence: l.titulo ? texto(l.tituloVence) : null,
+      contaId: texto(l.conta), tituloId: texto(l.titulo), naContaLoja: texto(l.contaLoja), naContaCentavos: l.titulo ? centavos(l.tituloValor) : null, naContaVence: l.titulo ? texto(l.tituloVence) : null,
       pagaEm: agora === 'paga' ? texto(l.pagoEm) : null, pagaCentavos: agora === 'paga' ? inteiro(l.pago) : null,
     };
   });

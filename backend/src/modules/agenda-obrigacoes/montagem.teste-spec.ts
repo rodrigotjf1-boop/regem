@@ -17,7 +17,7 @@ export const loja = (o: Partial<LojaDaAgenda> = {}): LojaDaAgenda => ({
   id: CENTRO, nome: 'Loja Centro', fuso: null, hoje: HOJE, empresa: EMPRESA, cnpj: CNPJ, pessoas: 7, empregados: 7, folhaDasAdmissoes: null, feriados: [], taxa: { datas: [], papel: null, falta: 'falta a data' }, ...o,
 });
 export const empresa = (lojas: LojaDaAgenda[], o: Partial<EmpresaDaAgenda> = {}): EmpresaDaAgenda => ({
-  lugar: EMPRESA, escopo: 'Empresa toda', cnpj: CNPJ, regime: regimeDaEmpresa([1]), fuso: null, hoje: HOJE, empregados: lojas.reduce((s, l) => s + l.empregados, 0), lojas, ...o,
+  lugar: EMPRESA, escopo: 'Empresa toda', cnpj: CNPJ, regime: regimeDaEmpresa([1]), fuso: null, hoje: HOJE, empregados: lojas.reduce((s, l) => s + l.empregados, 0), lojas, matriz: lojas[0].id, ...o,
 });
 export const cadastro = (lojas: LojaDaAgenda[], o: Partial<EmpresaDaAgenda> = {}): Cadastro => ({ lojas, empresas: [empresa(lojas, o)] });
 export const sim = (...L: [string, string][]): Respostas => new Map(L.map(([lugar, p]) => [`${lugar}.${p}`, { resposta: 'sim', em: '2026-12-01T12:00:00Z', contadorEm: null }]));
@@ -40,7 +40,7 @@ export function guia(d: GuiaDigitada = {}, mais: Partial<GuiaNaAgenda> = {}): Gu
   if (!lida.ok) throw new Error(lida.motivo);
   return {
     id: `g${++nGuia}`, obrigacaoId: 'l1', versao: '1', agora: 'chegou', lida: lida.guia, fechada: false, identidade: `i${nGuia}`, origem: 'digitada', fotoRef: null, mandada: null, confirmada: null,
-    lancada: null, contaId: null, tituloId: null, naContaCentavos: null, naContaVence: null, pagaEm: null, pagaCentavos: null, ...mais,
+    lancada: null, contaId: null, tituloId: null, naContaLoja: null, naContaCentavos: null, naContaVence: null, pagaEm: null, pagaCentavos: null, ...mais,
   };
 }
 /** Uma obrigação da empresa de uma loja só, como a leitura a monta. */

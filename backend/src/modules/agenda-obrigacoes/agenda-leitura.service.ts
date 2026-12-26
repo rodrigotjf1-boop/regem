@@ -5,7 +5,7 @@ import { dataNoFusoDaLoja } from '../../common/data';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import {
-  cabecalhoDaAgenda, dataNaTela, deOndeNaTela, extrasNaTela, FILTRO_DE_QUEM, filtroDeLoja, filtrosPara, folhaNaTela, guiasNaTela, legendaPara, naLista, oQueENaTela, oQueFalta, pagamentoNaTela,
+  cabecalhoDaAgenda, contaEmOutraLoja, dataNaTela, deOndeNaTela, extrasNaTela, FILTRO_DE_QUEM, filtroDeLoja, filtrosPara, folhaNaTela, guiasNaTela, legendaPara, naLista, oQueENaTela, oQueFalta, pagamentoNaTela,
   provaDaObrigacao, quantoNaTela, seAtrasarNaTela,
 } from './agenda-na-tela';
 import { exigirAgenda, lerATrilha } from './agenda.comum';
@@ -54,7 +54,10 @@ export class AgendaLeituraService {
       comecouEm: ajuste.comecouEm,
       presidente,
       veValores,
-      cabecalho: cabecalhoDaAgenda(v, { empresas, varias, lojas, hoje, conferidoEm: conferida && dataNoFusoDaLoja(new Date(conferida.em), fuso), conferirComContador: ajuste.conferirComContador }),
+      cabecalho: cabecalhoDaAgenda(v, {
+        empresas, varias, lojas, hoje, conferidoEm: conferida && dataNoFusoDaLoja(new Date(conferida.em), fuso), conferirComContador: ajuste.conferirComContador,
+        soUmaLoja: unidade !== null && cadastro.lojas.length > 1,
+      }),
       pede: oQuePedeVoce(vivas, presidente),
       filtros: filtrosPara(presidente, n),
       legenda: legendaPara(presidente),
@@ -102,8 +105,7 @@ export class AgendaLeituraService {
       extras: extrasNaTela(o, v, disseSim(v.respostas, o.empresa, 'consignado')),
       seAtrasar: seAtrasarNaTela(o),
       deOnde: deOndeNaTela(o, v, v.lojas.find((l) => l.id === o.lojaId)?.taxa ?? null, v.ajuste.conferirComContador),
-      // A conta da empresa toda não é de loja nenhuma: com uma loja no seletor, Contas a pagar não a mostra.
-      contaSoEmTodas: presidente && o.lojaId === null && unidade !== null && v.cadastro.lojas.length > 1,
+      contaEm: contaEmOutraLoja(o, v, unidade),
       comprovanteRef: presidente ? (o.linha?.comprovanteRef ?? null) : null,
       reciboRef: presidente ? (o.linha?.reciboRef ?? null) : null,
       pergunta: acoes.includes('perguntar') ? await this.pergunta(user.tenantId, v, o) : null,

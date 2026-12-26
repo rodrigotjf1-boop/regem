@@ -88,7 +88,7 @@ export function GavetaDaGuia({ comGuia, inicial, hoje, aoFechar, aoMudar, aoAbri
       const l = await apiAgenda.lerGuia(escolhido, f.obrigacaoId);
       if (minha !== vez.current) return;
       setLida(l);
-      if (!l.ok && l.especie !== 'sem_leitura') {
+      if (l.especie !== 'guia' && l.especie !== 'sem_leitura') {
         // O que não é guia sai daqui na hora, e não chega a ser guardado.
         setArquivo(null);
         setPasso('parou');
@@ -202,10 +202,10 @@ export function GavetaDaGuia({ comGuia, inicial, hoje, aoFechar, aoMudar, aoAbri
     corpo = (
       <>
         <h3 ref={alto} tabIndex={-1} className="font-display text-base font-bold outline-none">
-          {lida?.ok ? 'O que o Regem leu' : 'Os campos da guia'}
+          {lida?.especie === 'guia' ? 'O que o Regem leu' : 'Os campos da guia'}
         </h3>
         {lida && (
-          <Faixa tom={lida.ok ? 'info' : 'aviso'} titulo={lida.titulo}>
+          <Faixa tom={lida.especie === 'guia' ? 'info' : 'aviso'} titulo={lida.titulo}>
             {lida.texto}
           </Faixa>
         )}

@@ -15,6 +15,8 @@ import { podeVirAcima, valorEsperado, type DeOndeVem, type ValorEsperado } from 
 export type Prevista = Identidade & {
   id: string;
   lojaId: string | null;
+  /** A loja da conta a pagar: a dela ou, na da empresa toda, a matriz. Conta sem loja não aparece para ninguém em Contas a pagar. */
+  lojaDaConta: string;
   /** De que empresa: a dela, ou a da loja. */
   empresa: string;
   nome: string;
@@ -188,6 +190,7 @@ export function prever(
     ...o,
     id: idDaObrigacao(o),
     lojaId: loja?.id ?? null,
+    lojaDaConta: loja?.id ?? empresa.matriz,
     empresa: empresa.lugar,
     nome: t.nome(contexto),
     sub: t.sub(contexto),

@@ -7,7 +7,7 @@ import {
 import { paraQuemLe } from './agenda.textos';
 import type { Cadastro, EmpresaDaAgenda, LojaDaAgenda } from './cadastro-da-agenda';
 import { destaVez, diaEscrito, mesEscrito } from './datas-das-obrigacoes';
-import type { GuiaConferida, Obrigacao } from './obrigacao-da-agenda';
+import { nasContas, type GuiaConferida, type Obrigacao } from './obrigacao-da-agenda';
 import { FONTES_LIDAS_EM, fontesPorId, OBRIGACOES, QUEM_CURTO, temAvisoObrigatorio, type QuemFazAObrigacao } from './obrigacoes';
 
 // O QUE A TELA RECEBE de cada obrigação: a linha da lista e as partes da gaveta, com os textos prontos. Funções puras. A tela mostra o que
@@ -69,7 +69,11 @@ export const filtroDeLoja = (c: Cadastro, lojas: readonly { id: string; nome: st
 /** As frases da linha do alto. O gerente recebe a que diz o que ele vê, e nenhuma do imposto. */
 export function cabecalhoDaAgenda(
   v: QuemOlha,
-  o: { empresas: readonly EmpresaDaAgenda[]; varias: boolean; lojas: readonly { nome: string }[]; hoje: string; conferidoEm: string | null; conferirComContador: boolean },
+  o: {
+    empresas: readonly EmpresaDaAgenda[]; varias: boolean; lojas: readonly { nome: string }[]; hoje: string; conferidoEm: string | null; conferirComContador: boolean;
+    /** O presidente com uma loja escolhida no alto da página, quando há outras: a lista não mostra o que é delas. */
+    soUmaLoja: boolean;
+  },
 ): string[] {
   if (!v.presidente)
     return [`Você vê as datas da ${o.lojas.map((l) => deFora(l.nome, 40)).join(' e ') || 'sua loja'} que pedem algo de você: o salário, o 13º e a taxa da prefeitura. Imposto da empresa fica com o presidente e o contador.`];
@@ -79,6 +83,7 @@ export function cabecalhoDaAgenda(
     `datas lidas nas fontes oficiais em ${diaBr(FONTES_LIDAS_EM)}`,
     ...(o.conferidoEm ? [`${mes} conferido com o contador em ${diaBr(o.conferidoEm)}`] : o.conferirComContador ? [`${mes} ainda não conferido com o contador`] : []),
     'consulta oficial desligada',
+    ...(o.soUmaLoja && o.lojas[0] ? [`só o que é da ${deFora(o.lojas[0].nome, 40)} e da empresa dela; para ver outra loja, escolha no alto da página`] : []),
   ];
 }
 
@@ -165,6 +170,12 @@ function textoDaGuia(o: Obrigacao, v: QuemOlha): string {
 /** Nula no que não tem o que pagar. O gerente recebe só o texto: a guia e a conferência dela são do presidente. */
 export const guiasNaTela = (o: Obrigacao, v: QuemOlha): { texto: string; guias: GuiaNaTela[] } | null =>
   OBRIGACOES[o.tipo].especie !== 'pagar' ? null : { texto: textoDaGuia(o, v), guias: v.presidente ? o.guias.map((g) => guiaNaTela(g, o.fuso)) : [] };
+
+/** A conta da guia, quando não aparece daqui: Contas a pagar mostra as da loja escolhida no alto. `loja` nula: a conta não tem loja aberta. */
+export function contaEmOutraLoja(o: Obrigacao, v: { presidente: boolean; cadastro: Cadastro }, unidade: string | null): { loja: string | null } | null {
+  const g = v.presidente && unidade !== null ? o.guias.find(nasContas) : undefined;
+  return !g || g.naContaLoja === unidade ? null : { loja: v.cadastro.lojas.find((l) => l.id === g.naContaLoja)?.nome ?? null };
+}
 
 export type LinhaDoPagamento = { titulo: string; valor: string; detalhe: string };
 export function pagamentoNaTela(o: Obrigacao, v: QuemOlha): LinhaDoPagamento[] | null {

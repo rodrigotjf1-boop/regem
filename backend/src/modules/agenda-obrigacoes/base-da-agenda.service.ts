@@ -69,9 +69,12 @@ export class BaseDaAgenda {
     };
   }
 
-  /** Uma obrigação do que a pessoa vê. A de outra loja, a de outra empresa e a que não existe respondem igual. */
+  /**
+   * Uma obrigação do que a pessoa vê. O presidente abre a de qualquer loja dele, seja qual for a escolhida no alto: é para onde o link do
+   * aviso leva. A de outra loja (para o gerente), a de outra empresa e a que não existe respondem igual.
+   */
   async achar(user: AuthUser, unidade: string | null, id: string): Promise<{ v: Vista; o: Obrigacao }> {
-    const v = await this.vista(user, unidade);
+    const v = await this.vista(user, ehPresidente(user) ? null : unidade);
     const o = v.obrigacoes.find((x) => x.id === id && !x.fora);
     if (!o) throw naoAchei(TEXTOS_DA_AGENDA.naoAchei, 'OBRIGACAO_NAO_ENCONTRADA');
     return { v, o };

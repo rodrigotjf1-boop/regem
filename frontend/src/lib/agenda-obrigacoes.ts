@@ -181,8 +181,8 @@ export interface ObrigacaoAberta extends ObrigacaoNaLista {
   extras: { titulo: string; textos: string[] }[];
   seAtrasar: { texto: string; fontes: Fonte[] } | null;
   deOnde: { texto: string | null; fontes: Fonte[]; contador: { texto: string; detalhe: string | null } | null };
-  /** A conta da empresa toda, com uma loja no seletor: em Contas a pagar ela só aparece em "Todas as lojas". */
-  contaSoEmTodas: boolean;
+  /** A conta da guia não aparece daqui: Contas a pagar mostra as da loja escolhida no alto. `loja` nula: a conta não tem loja aberta. */
+  contaEm: { loja: string | null } | null;
   comprovanteRef: string | null;
   reciboRef: string | null;
   pergunta: { texto: string; para: string | null; numero: string | null; contato: EstadoDoContato } | null;
@@ -283,7 +283,7 @@ export interface CamposLidos {
   pixCopiaECola: string | null;
 }
 export interface GuiaLida {
-  ok: boolean;
+  ok: true;
   especie: 'guia' | 'recibo' | 'comprovante' | 'saude' | 'outro' | 'sem_leitura';
   titulo: string;
   texto: string;

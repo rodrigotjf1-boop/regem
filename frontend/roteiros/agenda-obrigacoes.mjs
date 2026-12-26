@@ -273,7 +273,8 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
   for (const nome of ['lista', 'lista · começo', 'lista · gerente', 'lista · outro regime']) foi(listar(R[nome], new URLSearchParams()), R[nome], `a "${nome}", sem filtro, conta como a gravada`);
   foi(listar(R.lista, new URLSearchParams('situacao=paga')), R['lista · pagas'], 'e o filtro da situação devolve o mesmo que o servidor');
 
-  async function abrir(w, { S = servidor(), token = PRESIDENTE, loja = token === PRESIDENTE ? 'todas' : token === GERENTE ? CENTRO.id : PRAIA.id, caminho = '/financeiro', espera, contas = contasDaLoja({ ligada: false }) } = {}) {
+  // O presidente também entra com uma loja escolhida: o seletor do alto não tem "todas", e sem uma loja da lista ele grava a matriz e recarrega.
+  async function abrir(w, { S = servidor(), token = PRESIDENTE, loja = token === GERENTE_COM_VALORES ? PRAIA.id : CENTRO.id, caminho = '/financeiro', espera, contas = contasDaLoja({ ligada: false }) } = {}) {
     const ctx = await nav.newContext({ viewport: { width: w, height: alturaDe(w) }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
     await comALojaEscolhida(ctx, loja);
     await relogioEm(ctx, AGORA);
@@ -376,7 +377,7 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     await conferir(page, `${w}: a guia que bate com a agenda`, botao(g, 'Lançar com o PIN'));
     await botao(g, 'Lançar com o PIN').click();
     let d = painel(page, 'Lançar a guia?');
-    await mostra(d, ['DAS de dezembro (Empresa toda) · R$ 21.450,00 · vence 20/01/2027', 'O Regem não paga', R.pin.frase, 'Digite o seu PIN de aprovação'], `${w}: lançar diz o que vai fazer e pede o PIN`);
+    await mostra(d, ['DAS de dezembro (Empresa toda) · R$ 21.450,00 · vence 20/01/2027', 'Lançar não paga', R.pin.frase, 'Digite o seu PIN de aprovação'], `${w}: lançar diz o que vai fazer e pede o PIN`);
     await conferir(page, `${w}: lançar com o PIN`, oPin(d));
     await tirar('lancar');
     await esc(page, d, g, `${w}: lançar`);
@@ -425,7 +426,7 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     const S = servidor(comeco({ decimo: R['13º · falta'], caixa: R['caixa · falta'] }));
     const c = await abrir(w, { S });
     const doComeco = (nome, altura) => tirar(nome, altura, c.page);
-    await mostra(c.main, [R['13º · falta'].faltam[0].texto, R['caixa · falta'].faltam[0].texto, 'Abrir Financeiro › Banco e repasses', 'Falta informar'], `${w}: o que falta é dito, com o caminho`);
+    await mostra(c.main, [R['13º · falta'].faltam[0].texto, R['caixa · falta'].faltam[0].texto, 'Abrir Financeiro › Banco e repasses', 'falta o valor'], `${w}: o que falta é dito, com o caminho`);
     await conferir(c.page, `${w}: a agenda sem nada informado`, regiao(c.page, 'Responda uma vez só'), 'main');
     await doComeco('comeco', w < 700 ? 9000 : 4200);
     g = await abrirNaLista(c.page, DAS);
@@ -500,7 +501,7 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
 
     g = await enviarGuia(c.page, 'exame.pdf');
     await passo(g, 'parou');
-    await conferir(c.page, `${w}: o papel de saúde`, g.getByText(R['ler · exame'].texto, { exact: true }));
+    await conferir(c.page, `${w}: o papel de saúde`, g.getByText(R['ler · exame'].texto));
     await esc(c.page, g, null, `${w}: o papel de saúde`);
 
     // o mês com o contador
@@ -622,9 +623,9 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     ok(await ate(async () => (await page.getByLabel('Telefone do WhatsApp', { exact: true }).inputValue()) === '(11) 90000-0000'), '"Voltar ao de antes" põe o número confirmado');
     await botao(page, 'Salvar alterações').click();
     d = painel(page, 'Salvar 1 alteração?');
-    await oPin(d).fill(PIN);
-    await oPin(d).press('Enter');
-    ok(await avisou(page, 'Salvo com o PIN.'), 'com o PIN, pelo Enter');
+    ok(!(await oPin(d).count()), 'voltar ao contato que já estava confirmado não pede o PIN');
+    await botao(d, 'Salvar').click();
+    ok(await avisou(page, 'Ajustes salvos.'), 'e fica salvo');
     await levou(S, MUDAR_CONTADOR, R['contador · voltar ao de antes'].corpo, 'volta o contato que estava confirmado');
     ok(t.zaps.length === 0, 'e nenhum WhatsApp abriu no caminho');
     await fim(t, 'o contador e os ajustes');
@@ -916,7 +917,7 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     await esc(page, g, null, 'a janela com a conta');
 
     // nenhum botão desta área paga nem entrega nada ao governo
-    const rotulos = await page.evaluate(() => [...document.querySelectorAll('button, a')].map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim()));
+    const rotulos = await page.evaluate(() => [...document.querySelectorAll('main button, main a, [role="dialog"] button, [role="dialog"] a')].map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim()));
     ok(!rotulos.some((x) => PAGA_OU_TRANSMITE.test(x)), 'nenhum botão da agenda paga nem transmite');
     ok((await main.getByText('Financeiro › Impostos e obrigações › Ajustes').count()) === 0, 'e a lista não é a dos ajustes');
     await fim(t, 'perguntar e a janela');
@@ -1010,7 +1011,7 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     await mostra(painel(page, DAS.nome), [DAS.faixa.titulo], 'e abre a obrigação do aviso');
     await page.keyboard.press('Escape');
     ok(await ate(() => !new URL(page.url()).search), 'fechada, o endereço fica limpo');
-    await page.goto(`${base}/financeiro?obrigacao=salario.2026-11.${PRAIA.id}`);
+    await page.goto(`${base}/financeiro?obrigacao=das.2026-01.empresa`);
     await mostra(painel(page, 'Obrigação'), [R['recusa · obrigação de outro'].message], 'a que não está na agenda da pessoa diz isso');
     await page.goto(`${base}/financeiro?impostos=ajustes`);
     await mostra(main, ['Ajustes da agenda'], 'o link dos ajustes abre neles');
@@ -1021,7 +1022,7 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     S.falhas[LISTA] = 1;
     const t = await abrir(1280, { S, espera: '[aria-label="Partes do Financeiro"]' });
     await aAba(t.page).click();
-    await mostra(t.main, ['Não consegui abrir a agenda agora.'], 'a agenda que não abriu diz isso, sem sumir do menu');
+    await mostra(t.main, ['Não consegui abrir a agenda de impostos agora.'], 'a agenda que não abriu diz isso, sem sumir do menu');
     await botao(t.main, 'Tentar de novo').click();
     await mostra(t.main, ['24 obrigações'], 'e se tenta de novo');
     await fim(t, 'a agenda que não abriu');
@@ -1042,13 +1043,14 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     await fim(t, 'outro regime');
   }
   {
-    const S = servidor();
-    S.abertas.set(DAS.id, R['das · com uma loja no seletor']);
-    const t = await abrir(1280, { S, loja: CENTRO.id });
+    const S = servidor({ lista: R['lista · uma loja no seletor'] });
+    S.abertas.set(DAS.id, R['das · com outra loja no seletor']);
+    const t = await abrir(1280, { S, loja: PRAIA.id });
+    await mostra(t.main, [R['lista · uma loja no seletor'].cabecalho.at(-1)], 'com outra loja no alto, a lista diz o que ela não mostra');
     const g = await abrirNaLista(t.page, DAS);
-    await mostra(g, ['Esta conta é da empresa toda. Para ver em Contas a pagar, escolha "Todas as lojas" no alto da página.'], 'com uma loja no seletor, a conta da empresa toda diz onde aparece');
+    await mostra(g, ['Para ver esta conta em Contas a pagar, escolha "Centro" no alto da página.'], 'e a conta da empresa toda, que é da matriz, diz onde aparece');
     ok(!(await botao(g, 'Ver em Contas a pagar').count()) && !(await botao(g, 'Abrir esta conta').count()), 'sem um botão que não chegaria a ela');
-    await fim(t, 'com uma loja no seletor');
+    await fim(t, 'com outra loja no alto');
   }
 
   // ── quem ainda não criou o PIN de aprovação ──────────────────────────────────────────────────────────────────

@@ -247,7 +247,9 @@ jest.mock('../../common/leituras-de-midia', () => ({ ...jest.requireActual('../.
     await listar('lista · pagas', e.paulo, null, { situacao: 'paga' });
     await abrir('salário · o caixa não cobre', `salario.2026-12.${e.centro}`);
     await abrir('salário · pago', `salario.2026-11.${e.centro}`);
-    await abrir('das · com uma loja no seletor', DAS, e.paulo, e.centro);
+    // O app abre sempre com uma loja escolhida no alto. A guia da empresa toda é uma conta da matriz, o Centro: da Praia, a gaveta diz isso.
+    await listar('lista · uma loja no seletor', e.paulo, e.praia);
+    await abrir('das · com outra loja no seletor', DAS, e.paulo, e.praia);
 
     const antes = base.relogio;
     base.relogio = new Date('2027-01-18T13:00:00Z');
