@@ -1,7 +1,7 @@
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsOptional } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, registerDecorator } from 'class-validator';
 import { ehDia } from '../../../common/regras-escala';
+import { GRUPOS_DE_PRAZO, SITUACOES, type Contrato, type GrupoDePrazo, type SituacaoDoPrazo } from '../linhas-dos-prazos';
 import { recusa, UUID } from '../prazos-pessoas.comum';
-import type { Contrato } from '../linhas-dos-prazos';
 
 // AS PORTAS DOS PRAZOS DAS PESSOAS (fase D1) — V100 e V158: o corpo e a consulta chegam crus e são conferidos pela classe, que recusa o campo
 // de fora (`lerPelaPorta`, `convocacao/dto/oferta.dto.ts`): 400 com o nome, nada lido nem gravado. Quem manda cada campo é a tela Pessoas ›
@@ -16,10 +16,107 @@ import type { Contrato } from '../linhas-dos-prazos';
 // |                                      |                                     |  .salarioCentavos? | inteiro, até R$ 100.000, ou nulo (só o presidente) |
 // |                                      |                                     |  .ultimasFerias? | o primeiro dia delas, ou nulo          |
 // |                                      |                                     |  .nuncaTirou? | sim ou não                                |
+// | GET  / (consulta)                    | os filtros da lista                 | situacao?     | passou, chegando, falta ou emdia          |
+// |                                      |                                     | tipo?         | ferias, exper, rescisao, afasta, base, falta |
+// |                                      |                                     | loja?         | uuid                                      |
+// |                                      |                                     | busca?        | até 80 letras                             |
+// | POST /prazos/:id/anotar              | os botões "já fiz" da gaveta        | acao          | um dos de ANOTAVEIS                       |
+// |                                      |                                     | dia?          | AAAA-MM-DD, quando o diálogo pede         |
+// | POST /prazos/:id/adiar               | "Lembrar depois"                    | ate           | AAAA-MM-DD                                |
+// | POST /prazos/:id/decidir             | Renovar, Renovou a tempo e Encerrar | decisao       | renovar, renovou_a_tempo ou encerrar      |
+// |                                      |                                     | dia?          | o da assinatura, em "Renovou a tempo"     |
+// |                                      |                                     | pin           | o PIN de aprovação                        |
+// | POST /prazos/:id/pagamento (arquivo) | "Já paguei"                         | dia           | AAAA-MM-DD                                |
+// |                                      |                                     | arquivo?      | o comprovante: foto ou PDF, até 10 MB     |
+// | (as quatro de cima)                  |                                     | versao        | a que a tela mostrou                      |
+// |                                      |                                     | pedido        | uuid novo a cada toque                    |
+// | POST /eventos/:id/desfazer           | "Desfazer", no histórico            | (nada)        | o evento vem no endereço                  |
 
 const lista = (l: readonly string[]) => l as unknown as string[];
 const invalido = (message: string) => recusa(message, 'CORPO_INVALIDO');
 const VERSAO = /^[0-9a-f]{24}$/;
+
+/** Um dia que existe no calendário (o `Date.parse` aceita 30/02). */
+const Dia = (): PropertyDecorator => (alvo, campo) =>
+  registerDecorator({
+    name: 'dia', target: alvo.constructor, propertyName: String(campo),
+    options: { message: `${String(campo)}: um dia que existe, no formato AAAA-MM-DD.` }, validator: { validate: (v: unknown) => typeof v === 'string' && ehDia(v) },
+  });
+
+// ─── A lista ────────────────────────────────────────────────────────────────────────
+
+export class FiltroDosPrazosDto {
+  @IsOptional()
+  @IsIn(lista(SITUACOES), { message: `situacao: uma destas: ${SITUACOES.join(', ')}.` })
+  situacao?: SituacaoDoPrazo;
+
+  @IsOptional()
+  @IsIn(lista(GRUPOS_DE_PRAZO), { message: `tipo: um destes: ${GRUPOS_DE_PRAZO.join(', ')}.` })
+  tipo?: GrupoDePrazo;
+
+  @IsOptional()
+  @IsUUID('loose', { message: 'loja: a loja vem pelo id dela.' })
+  loja?: string;
+
+  @IsOptional()
+  @IsString({ message: 'busca: o texto da busca.' })
+  @MaxLength(80, { message: 'busca: até 80 letras.' })
+  busca?: string;
+}
+
+// ─── O que se faz na gaveta ─────────────────────────────────────────────────────────────
+
+/** Os que gravam na hora, sem o PIN. */
+export const ANOTAVEIS = [
+  'ja_avisei', 'turnos_cobertos', 'salario_certo', 'reajuste_feito', 'papel_entregue', 'ferias_pagas', 'segue', 'fica', 'virou_normal', 'conta_chegou', 'exame_feito', 'papeis_entregues',
+] as const;
+export const DECISOES = ['renovar', 'renovou_a_tempo', 'encerrar'] as const;
+
+/** O que a pessoa viu, e a chave deste toque: a rede que repete não grava duas vezes (V141, V149). */
+class DoToque {
+  @Matches(VERSAO, { message: 'versao: a que a tela mostrou.' })
+  versao!: string;
+
+  @IsUUID('loose', { message: 'pedido: um código novo a cada toque.' })
+  pedido!: string;
+}
+
+export class AnotarDto extends DoToque {
+  @IsIn(lista(ANOTAVEIS), { message: `acao: uma destas: ${ANOTAVEIS.join(', ')}.` })
+  acao!: (typeof ANOTAVEIS)[number];
+
+  @IsOptional()
+  @Dia()
+  dia?: string;
+}
+
+export class AdiarDto extends DoToque {
+  @Dia()
+  ate!: string;
+}
+
+export class DecidirDto extends DoToque {
+  @IsIn(lista(DECISOES), { message: `decisao: uma destas: ${DECISOES.join(', ')}.` })
+  decisao!: (typeof DECISOES)[number];
+
+  @IsOptional()
+  @Dia()
+  dia?: string;
+
+  @IsString({ message: 'pin: o seu PIN de aprovação.' })
+  @MaxLength(20, { message: 'pin: o seu PIN de aprovação.' })
+  pin!: string;
+}
+
+export class PagamentoDto extends DoToque {
+  @Dia()
+  dia!: string;
+}
+
+/** A porta que não recebe nada: um campo no corpo é engano de quem chamou. */
+export function exigirSemCorpo(corpo: unknown): void {
+  if (corpo != null && (typeof corpo !== 'object' || Object.keys(corpo).length > 0)) throw invalido('Esta porta não recebe nada no corpo.');
+}
 
 // ─── Os dados de cada pessoa ──────────────────────────────────────────────────────
 

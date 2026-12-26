@@ -2,7 +2,7 @@ import { somarDias } from '../../common/data';
 import { prazosDaExperiencia } from '../contrato/experiencia';
 import type { ItemDigitado } from './convencao';
 import { folgasPelaEscala, type Impedimentos } from './ferias';
-import { NADA_FEITO, SEM_RESPOSTAS, type ConvencaoDosPrazos, type ExperienciaDela, type LojaDosPrazos, type PessoaDosPrazos, type RegrasDaLista } from './linhas-dos-prazos';
+import { NADA_FEITO, SEM_RESPOSTAS, type ConvencaoDosPrazos, type ExperienciaDela, type LojaDosPrazos, type PessoaDosPrazos, type RegrasDaLista, type SituacaoDoPrazo } from './linhas-dos-prazos';
 
 // A EQUIPE DO PROTÓTIPO (`GENTE`, em `mockups/regem-prazos-das-pessoas.html`): as mesmas pessoas, inventadas, no mesmo dia. É com ela que as
 // contas do servidor são provadas contra as do desenho. Não é um arquivo de teste: as specs o usam.
@@ -90,6 +90,15 @@ export const impedimentos = (id: string): Impedimentos => {
 
 export const COM_VALORES: RegrasDaLista = { ...SEM_RESPOSTAS, comValores: true, afastamentoCom: 13 };
 export const SEM_VALORES: RegrasDaLista = { ...COM_VALORES, comValores: false };
+
+/** As 15 linhas do desenho, na ordem dele: a linha, a situação, o último dia seguro e a data da lei. */
+export const LISTA_DO_PROTOTIPO: ReadonlyArray<readonly [string, SituacaoDoPrazo, string | null, string | null]> = [
+  ['ferias_davi', 'passou', '2026-12-08', '2027-02-09'], ['exper_ana', 'chegando', '2026-12-28', '2026-12-31'], ['ferias_bruno', 'chegando', '2026-12-30', '2027-03-03'],
+  ['rescisao_igor', 'chegando', '2026-12-30', '2027-01-01'], ['piso_elisa', 'chegando', '2027-01-04', '2027-01-07'], ['pai_otavio', 'chegando', '2027-01-05', '2027-01-20'],
+  ['afasta_fabio', 'chegando', null, '2027-01-08'], ['exper_gustavo', 'chegando', '2027-01-08', '2027-01-11'], ['falta_helena', 'falta', null, null],
+  ['falta_joao', 'falta', null, null], ['base_rio', 'emdia', '2027-01-30', '2027-03-01'], ['ferias_elisa', 'emdia', '2027-03-11', '2027-05-11'],
+  ['ferias_carla', 'emdia', '2027-06-01', '2027-07-31'], ['ferias_fabio', 'emdia', '2027-07-14', '2027-09-14'], ['ferias_otavio', 'emdia', '2027-08-03', '2027-10-05'],
+];
 
 /** Um dia tantos dias depois de hoje. */
 export const daqui = (dias: number): string => somarDias(HOJE, dias);

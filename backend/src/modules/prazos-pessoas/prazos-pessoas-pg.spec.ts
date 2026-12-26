@@ -5,10 +5,14 @@ import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { DE_FABRICA } from './ajustes';
 import { BancoDosPrazos, recusaDe, SCHEMA, SO_O_RELOGIO, URL_PG, type Cenario } from './banco-dos-prazos.teste-spec';
-import { EQUIPE } from './equipe-do-prototipo.teste-spec';
+import { convencaoDaLoja, lerConvencoes } from './convencao.leitura';
+import { EQUIPE, LISTA_DO_PROTOTIPO } from './equipe-do-prototipo.teste-spec';
+import { PrazosPessoasAcoesService } from './prazos-pessoas-acoes.service';
 import { PrazosPessoasDadosService } from './prazos-pessoas-dados.service';
+import { PrazosPessoasPinService } from './prazos-pessoas-pin.service';
 import { oQueVe, travaDaEmpresa } from './prazos-pessoas.comum';
 import { lerEquipe, lerLojas } from './prazos-pessoas.leitura';
+import { PrazosPessoasService } from './prazos-pessoas.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -22,6 +26,7 @@ jest.setTimeout(90_000);
 
 const HOJE = '2026-12-28';
 const MEIO_DIA = new Date(`${HOJE}T15:00:00Z`);
+const PIN = '730951';
 
 descrever('prazos das pessoas e sindicato (Postgres real)', () => {
   const banco = new BancoDosPrazos();
@@ -51,6 +56,10 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
     jest.setSystemTime(MEIO_DIA);
     await banco.limpar();
   });
+
+  /** A trilha, da mais nova à mais antiga: o que é só do presidente vem com o começo dele. */
+  const trilha = (acao: string) =>
+    q(`select acao, detalhe, entidade_id::text as de from audit_log where tenant_id = $1 and acao in ($2, 'so_presidente_' || $2) order by seq desc limit 5`, [T, `prazos_pessoas_${acao}`]);
 
   // ───────────────────────────── a migration 625 ─────────────────────────────
 
@@ -160,7 +169,6 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       return servico.gravar(u, u.unidadeId ?? null, { pessoas: ditos.map((d) => ({ versao: pessoas.find((p) => p.id === d.id)?.versao ?? '0'.repeat(24), ...d })), ...extra });
     };
     const eventos = () => q(`select acao, campos, so_presidente, quem_nome from prazo_pessoa_evento where tenant_id = $1 and quem_id is not null order by ordem`, [T]);
-    const trilha = (acao: string) => q(`select detalhe, entidade_id::text as de from audit_log where tenant_id = $1 and acao = $2 order by seq desc limit 5`, [T, acao]);
 
     it('a equipe lida do banco é a do protótipo, pessoa por pessoa', async () => {
       const lida = await lerEquipe(banco.db, await oQueVe(banco.db, c.presidente, null), await lerLojas(banco.db, T, MEIO_DIA), MEIO_DIA);
@@ -214,10 +222,10 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
         // Só o salário: a gerência não recebe nem que alguém mexeu.
         { acao: 'dados', campos: ['salario'], so_presidente: true, ...por },
       ]);
-      const [ultima, , primeira] = await trilha('prazos_pessoas_dados');
-      expect(ultima).toEqual({ detalhe: { quantos: 1, pessoas: ['João Teles'], dados: ['salario'], origem: 'informado' }, de: c.gente.joao });
-      expect(primeira.detalhe).toMatchObject({ quantos: 2, dados: ['admissao', 'ferias'] });
-      expect(semSorteio(await trilha('prazos_pessoas_dados'))).not.toMatch(/18[23]000/);
+      const [ultima, , primeira] = await trilha('dados');
+      expect(ultima).toEqual({ acao: 'so_presidente_prazos_pessoas_dados', detalhe: { quantos: 1, pessoas: ['João Teles'], dados: ['salario'], origem: 'informado' }, de: c.gente.joao });
+      expect(primeira).toMatchObject({ acao: 'prazos_pessoas_dados', detalhe: { quantos: 2, dados: ['admissao', 'ferias'] } });
+      expect(semSorteio(await trilha('dados'))).not.toMatch(/18[23]000/);
     });
 
     it('a rede que repete não grava de novo, e quem mudou no meio volta com o que é agora', async () => {
@@ -432,13 +440,465 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       // A tela estava na Loja Centro; a planilha é da empresa, e João é da Norte.
       expect(await naTela(c.gente.joao)).toMatchObject({ falta: [], admissao: { origem: 'planilha' }, contrato: { valor: 'clt', origem: 'planilha' }, salario: { valor: 182000, origem: 'planilha' } });
       expect(await naTela(c.gente.bruno)).toMatchObject({ admissao: { origem: 'informado' }, salario: { valor: 230000, origem: 'planilha' } });
-      expect((await trilha('prazos_pessoas_dados'))[0].detalhe).toMatchObject({ quantos: 2, origem: 'planilha' });
+      expect((await trilha('dados'))[0].detalhe).toMatchObject({ quantos: 2, origem: 'planilha' });
     });
 
     it('só o presidente abre a planilha, e o arquivo que não serve diz o que fazer', async () => {
       await recusaDe(servico.previa(c.gerente, planilha(['João Teles', '', '07/04/2025', '', '', ''])), 'SO_PRESIDENTE');
       await recusaDe(servico.previa(c.presidente, undefined), 'PLANILHA_FALTA');
       expect((await recusaDe(servico.previa(c.presidente, { buffer: Buffer.from('%PDF-1.7'), originalname: 'folha.pdf' }), 'PLANILHA_INVALIDA')).message).toMatch(/^Envie em Excel/);
+    });
+  });
+
+  // ───────────────────────────── a lista e a gaveta ─────────────────────────────
+
+  /** O id da linha pelo apelido do desenho ("ferias_davi", "base_rio"), e a volta. */
+  const idDa = (c: Cenario, nome: string): string => {
+    const [tipo, quem] = nome.split('_');
+    return `${tipo}_${quem === 'rio' ? c.convencao : c.gente[quem]}`;
+  };
+  const apelidoDe = (c: Cenario, id: string): string => {
+    const [tipo, de] = id.split('_');
+    return `${tipo}_${de === c.convencao ? 'rio' : (Object.keys(c.gente).find((k) => c.gente[k] === de) ?? de)}`;
+  };
+  /** Tudo o que a gerência não pode receber, como o servidor o escreveria. */
+  const VALORES = /R\$|215000|205000|185000|181000|182000|190762|173345|45000|2\.150|1\.907|1\.733/;
+
+  describe('a lista e a gaveta', () => {
+    let c: Cenario;
+    let prazos: PrazosPessoasService;
+    beforeEach(async () => {
+      c = await banco.equipeDoPrototipo();
+      prazos = new PrazosPessoasService(banco.db);
+    });
+    const lista = (u: AuthUser = c.presidente, consulta: object = {}) => prazos.lista(u, u.unidadeId ?? null, consulta);
+    const abrir = (nome: string, u: AuthUser = c.presidente) => prazos.gaveta(u, u.unidadeId ?? null, idDa(c, nome));
+    const parteDa = (g: { partes: Array<{ titulo: string; pares: any[]; textos: any[] }> }, titulo: string) => g.partes.find((p) => p.titulo === titulo)!;
+
+    it('a lista lida do banco é a do protótipo, na mesma ordem, com as duas datas e quem pede', async () => {
+      const r = await lista();
+      expect(r.linhas.map((l) => [apelidoDe(c, l.id), l.situacao, l.seguro?.dia ?? null, l.data?.dia ?? null])).toEqual(LISTA_DO_PROTOTIPO);
+      expect(r).toMatchObject({
+        hoje: HOJE, comValores: true, podeGravar: true, proximo: null, foraDaLista: [], dados: { todos: 10, faltam: 2 }, contagem: { todos: 15, passou: 1, chegando: 7, falta: 2, emdia: 5 },
+        lojas: [{ id: banco.centro.id, nome: 'Loja Centro' }, { id: banco.norte.id, nome: 'Loja Norte' }],
+      });
+      expect(r.pedem).toEqual({
+        quantos: 4, ate: '2026-12-30',
+        itens: [
+          { id: idDa(c, 'ferias_davi'), quem: 'Davi Rocha', frase: 'férias: entregar o papel do aviso. O dia seguro passou há 20 dias.' },
+          { id: idDa(c, 'exper_ana'), quem: 'Ana Souza', frase: 'experiência: renovar ou encerrar, hoje.' },
+          { id: idDa(c, 'ferias_bruno'), quem: 'Bruno Nunes', frase: 'férias: entregar o papel do aviso, em 2 dias.' },
+          { id: idDa(c, 'rescisao_igor'), quem: 'Igor Martins', frase: 'pagar a rescisão e entregar os papéis, em 2 dias.' },
+        ],
+      });
+      expect(r.linhas[0]).toMatchObject({
+        quem: 'Davi Rocha', meta: 'Auxiliar de cozinha · Loja Norte', seguro: { dia: '2026-12-08', quando: 'terça, há 20 dias' }, data: { dia: '2027-02-09', quando: 'terça, em 43 dias' },
+      });
+      expect(r.linhas.find((l) => l.tipo === 'afasta')).toMatchObject({ marca: '13 de 15 dias', seguro: null });
+    });
+
+    it('os filtros escolhem o que aparece; a contagem segue os outros filtros, e o que pede agora não muda', async () => {
+      const nomes = async (consulta: object) => {
+        const r = await lista(c.presidente, consulta);
+        expect(r.pedem.quantos).toBe(4);
+        return [r.linhas.map((l) => apelidoDe(c, l.id)), r.contagem.todos];
+      };
+      expect(await nomes({ situacao: 'passou' })).toEqual([['ferias_davi'], 15]);
+      expect(await nomes({ tipo: 'exper' })).toEqual([['exper_ana', 'exper_gustavo'], 2]);
+      expect(await nomes({ loja: banco.norte.id, tipo: 'ferias' })).toEqual([['ferias_davi', 'ferias_fabio'], 2]);
+      expect(await nomes({ busca: 'otavio' })).toEqual([['pai_otavio', 'ferias_otavio'], 2]);
+      for (const fora of [{ situacao: 'x' }, { tipo: 'pai' }, { loja: 'x' }, { ordem: 'nome' }, { busca: 'a'.repeat(81) }]) await recusaDe(lista(c.presidente, fora), 'CORPO_INVALIDO');
+      // A loja escolhida no topo do app recorta tudo, e some o filtro de loja.
+      const norte = await prazos.lista(c.presidente, banco.norte.id, {});
+      expect([norte.lojas, norte.linhas.map((l) => apelidoDe(c, l.id))]).toEqual([
+        [], ['ferias_davi', 'afasta_fabio', 'exper_gustavo', 'falta_joao', 'base_rio', 'ferias_fabio'],
+      ]);
+    });
+
+    it('o gerente vê as datas da loja dele, sem o piso, sem valor nenhum e sem o nome da outra loja', async () => {
+      const r = await lista(c.gerente);
+      expect(r.linhas.map((l) => apelidoDe(c, l.id))).toEqual([
+        'exper_ana', 'ferias_bruno', 'rescisao_igor', 'pai_otavio', 'falta_helena', 'base_rio', 'ferias_elisa', 'ferias_carla', 'ferias_otavio',
+      ]);
+      expect(r).toMatchObject({ comValores: false, podeGravar: true, lojas: [], contagem: { todos: 9 }, dados: { todos: 6, faltam: 1 } });
+      expect(r.linhas.find((l) => l.tipo === 'base')!.meta).toBe('Loja Centro');
+      const tudo = [r, ...(await Promise.all(r.linhas.map((l) => prazos.gaveta(c.gerente, c.gerente.unidadeId ?? null, l.id))))];
+      expect(semSorteio(tudo)).not.toMatch(VALORES);
+      expect(JSON.stringify(tudo)).not.toMatch(/Loja Norte|Davi Rocha|Fábio|Gustavo|João Teles/);
+      // A data-base ele só lê.
+      expect((await abrir('base_rio', c.gerente)).acoes.map((a) => a.chave)).toEqual(['ver_convencao']);
+    });
+
+    it('a gaveta traz a mesma linha, com o diálogo de cada botão e o que aconteceu', async () => {
+      const [daLista] = (await lista()).linhas.filter((l) => l.id === idDa(c, 'exper_ana'));
+      const g = await abrir('exper_ana');
+      expect(g).toMatchObject({ ...daLista, topo: { titulo: '45 dias em quinta, 31/12' }, comComprovante: false, historico: { total: 0, itens: [] } });
+      expect(g.acoes.map((a) => [a.chave, a.pin, a.dialogo?.titulo ?? null])).toEqual([
+        ['renovar', true, 'Renovar a experiência de Ana?'], ['encerrar', true, 'Encerrar no dia 31/12/2026?'], ['adiar', false, 'Lembrar depois'],
+      ]);
+      // O histórico do dado que faltava, com quem disse.
+      await banco.novo('prazo_pessoa_evento', { tenant_id: T, colaborador_id: c.gente.helena, tipo: 'falta', chave: `falta:${c.gente.helena}`, acao: 'dados', campos: ['ferias', 'salario'], dia: HOJE, quem_id: c.gerente.colaboradorId, quem_nome: 'Gil Gerente', perfil: 'gerente' });
+      expect((await abrir('falta_helena')).historico.itens).toMatchObject([{ texto: 'Informou as últimas férias e o salário', quem: 'Gil Gerente, gerente', podeDesfazer: false }]);
+      expect((await abrir('falta_helena', c.gerente)).historico.itens).toMatchObject([{ texto: 'Informou as últimas férias', quem: 'você' }]);
+    });
+
+    it('o que o ponto e a Escala mostram: faltas, atrasos, tarefas, quem mais está de férias e os turnos na licença', async () => {
+      const { ana, bruno, otavio } = c.gente;
+      expect(parteDa(await abrir('exper_ana'), 'O que o ponto mostra').pares.map((p) => p.valor)).toEqual(['Não consegui ler', 'Não consegui ler', 'Nenhuma tarefa no período']);
+      await banco.alocada(ana, banco.centro, '2026-12-02');
+      await banco.alocada(ana, banco.centro, '2026-12-03');
+      await banco.alocada(ana, banco.centro, '2026-12-04', 'falta_injustificada');
+      await banco.alocada(ana, banco.centro, '2026-12-05', 'falta_justificada');
+      // Uma batida no terminal do Regem, vinte minutos depois; a outra, no relógio da Secullum, na hora.
+      await banco.novo('ponto_marcacao', { tenant_id: T, colaborador_id: ana, nsr: 1, tipo: 'entrada', marcado_em: '2026-12-02T21:20:00Z' });
+      await banco.novo('colaborador_dados_pessoais', { colaborador_id: ana, tenant_id: T, cpf: '52998224725' });
+      await banco.novo('secullum_marcacao', { tenant_id: T, banco_id: 1, fonte_id: 1, cpf: '52998224725', data: '2026-12-03', hora: '17:58', tipo: 1 });
+      for (const [dia, estado] of [['2026-12-02', 'feita'], ['2026-12-03', 'nao_feita'], ['2026-12-04', 'feita'], ['2026-12-05', 'impossibilitada'], [HOJE, 'pendente']])
+        await banco.novo('tarefa_instancia', { tenant_id: T, unidade_id: banco.centro.id, data: dia, estado, colaborador_resolvido_id: ana });
+      const g = await abrir('exper_ana', c.gerente);
+      // A tarefa de hoje ainda não venceu, e a que ninguém podia fazer não conta contra ela.
+      expect(parteDa(g, 'O que o ponto mostra').pares).toEqual([
+        { nome: 'Faltas sem justificativa', valor: '1 falta', nota: null }, { nome: 'Atrasos', valor: '1 atraso', nota: null }, { nome: 'Tarefas', valor: '67% feitas', nota: null },
+      ]);
+
+      const rui = await banco.pessoa(T, 'Rui Santos', banco.centro, { funcao: 'Cozinheiro' });
+      await banco.novo('dia_especial', { tenant_id: T, unidade_id: banco.centro.id, data: '2027-01-11', data_fim: '2027-02-09', tipo: 'ferias', nome: 'Férias', colaborador_id: rui });
+      expect(parteDa(await abrir('ferias_bruno'), 'Para conferir').textos.map((t) => t.texto).join(' ')).toContain('Rui Santos');
+
+      const naLicenca = async () => JSON.stringify((await abrir('pai_otavio')).partes);
+      expect(await naLicenca()).toContain('Os dias ainda não estão montados na escala.');
+      await banco.alocada(bruno, banco.centro, '2027-01-21');
+      expect(await naLicenca()).toContain('Nenhum turno marcado nesses dias.');
+      for (const dia of ['2027-01-20', '2027-01-22', '2027-02-05']) await banco.alocada(otavio, banco.centro, dia);
+      expect(await naLicenca()).toContain('2 turnos ficam sem gente.');
+    });
+
+    it('férias marcadas direto na Escala viram o papel e o pagamento, e o papel sai para imprimir', async () => {
+      const de = await banco.novo('dia_especial', { tenant_id: T, unidade_id: banco.centro.id, data: '2027-01-27', data_fim: '2027-02-25', tipo: 'ferias', nome: 'Férias', colaborador_id: c.gente.bruno });
+      const ids = (await lista()).linhas.filter((l) => l.colaboradorId === c.gente.bruno).map((l) => l.id);
+      expect(ids).toEqual([`papel_${de}`, `pagar_${de}`]);
+      await recusaDe(abrir('ferias_bruno'), 'PRAZO_NAO_ENCONTRADO');
+      const papel = await prazos.papel(c.gerente, c.gerente.unidadeId ?? null, `papel_${de}`);
+      expect(papel).toMatchObject({ titulo: 'Aviso de férias', vias: 2, assinaturas: ['Bar do Teste', 'Bruno Nunes'] });
+      expect(papel.linhas.map((l) => l.valor)).toEqual(expect.arrayContaining(['Loja Centro', 'Quarta, 27/01/2027', 'Quinta, 25/02/2027', 'Segunda, 25/01/2027']));
+      expect(JSON.stringify(papel)).not.toMatch(VALORES);
+      await recusaDe(prazos.papel(c.presidente, null, `pagar_${de}`), 'SEM_PAPEL');
+      await recusaDe(prazos.papel(c.presidente, null, idDa(c, 'exper_ana')), 'SEM_PAPEL');
+    });
+
+    it('nada pedindo: a frase diz o próximo; quem só lê não recebe botão que grave', async () => {
+      await q(`update colaborador set status = 'bloqueado', desligamento_data = null where tenant_id = $1 and vinculo = 'clt'`, [T]);
+      expect(await lista()).toMatchObject({ pedem: { quantos: 0, itens: [] }, proximo: 'O próximo é a data-base da convenção, em segunda, 01/03/2027.', contagem: { todos: 1 } });
+      const suporte = { ...c.gerente, categoria: 'suporte', colaboradorId: randomUUID() } as unknown as AuthUser;
+      await q(`update colaborador set status = 'ativo' where tenant_id = $1`, [T]);
+      expect(await lista(suporte)).toMatchObject({ comValores: false, podeGravar: false });
+      expect((await abrir('exper_ana', suporte)).acoes).toEqual([]);
+    });
+
+    it('de outra loja, de outra empresa, resolvido ou inventado: a mesma resposta', async () => {
+      const outra = await banco.usuario(T2, 'Dona da outra', 'presidente', null);
+      for (const [u, id] of [
+        [c.gerente, idDa(c, 'ferias_davi')], [outra, idDa(c, 'ferias_davi')], [outra, idDa(c, 'base_rio')], [c.presidente, `exper_${c.gente.carla}`], [c.presidente, `exper_${randomUUID()}`],
+        [c.presidente, 'ferias_'], [c.presidente, `x' or 1=1 --`], [c.gerente, `piso_${c.gente.elisa}`],
+      ] as Array<[AuthUser, string]>)
+        await recusaDe(prazos.gaveta(u, u.unidadeId ?? null, id), 'PRAZO_NAO_ENCONTRADO');
+      expect((await lista(outra)).linhas).toEqual([]);
+    });
+
+    it('o que avisar hoje é da empresa inteira, com a chave de cada aviso', async () => {
+      // No último dia seguro da rescisão, o aviso dela não se desliga.
+      const avisos = await prazos.paraAvisar(T, new Date('2026-12-30T15:00:00Z'));
+      expect(avisos.length).toBeGreaterThan(3);
+      expect(new Set(avisos.map((a) => a.chave)).size).toBe(avisos.length);
+      const doIgor = avisos.find((a) => a.chave.includes(c.gente.igor))!;
+      expect(doIgor.obrigatorio).toBe(true);
+      expect(await prazos.paraAvisar(T2)).toEqual([]);
+      process.env.PRAZOS_DAS_PESSOAS = '';
+      await recusaDe(prazos.paraAvisar(T), 'PRAZOS_INDISPONIVEIS');
+      await recusaDe(lista(), 'PRAZOS_INDISPONIVEIS');
+      await recusaDe(abrir('exper_ana'), 'PRAZOS_INDISPONIVEIS');
+      process.env.PRAZOS_DAS_PESSOAS = '1';
+    });
+  });
+
+  // ───────────────────────────── os botões da gaveta ─────────────────────────────
+
+  describe('os botões da gaveta', () => {
+    let c: Cenario;
+    let prazos: PrazosPessoasService;
+    let acoes: PrazosPessoasAcoesService;
+    beforeEach(async () => {
+      c = await banco.equipeDoPrototipo();
+      prazos = new PrazosPessoasService(banco.db);
+      acoes = new PrazosPessoasAcoesService(banco.db, auditoria, prazos, new PrazosPessoasPinService(banco.db, auditoria));
+    });
+    const loja = (u: AuthUser) => u.unidadeId ?? null;
+    const abrir = (nome: string, u: AuthUser = c.presidente) => prazos.gaveta(u, loja(u), idDa(c, nome));
+    /** Um toque como a tela o manda: a versão que ela mostrou agora e um código novo. */
+    const toque = async (nome: string, corpo: object, u: AuthUser = c.presidente) => ({ versao: (await abrir(nome, u)).versao, pedido: randomUUID(), ...corpo });
+    const anotarNa = async (nome: string, corpo: object, u: AuthUser = c.presidente) => acoes.anotar(u, loja(u), idDa(c, nome), await toque(nome, corpo, u));
+    const naLista = async (u: AuthUser = c.presidente) => (await prazos.lista(u, loja(u), {})).linhas.map((l) => apelidoDe(c, l.id));
+    const eventos = () => q(`select tipo, acao, to_char(dia, 'YYYY-MM-DD') as dia, to_char(ate, 'YYYY-MM-DD') as ate, so_presidente from prazo_pessoa_evento where tenant_id = $1 and quem_id is not null order by ordem`, [T]);
+    const PDF = Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF');
+    const comprovante = (bytes = PDF) => ({ buffer: bytes, originalname: 'Pix do Igor.pdf' });
+
+    it('"já fiz" resolve o prazo: ele sai da lista, fica no histórico e na trilha, e a rede que repete não grava de novo', async () => {
+      const corpo = await toque('afasta_fabio', { acao: 'ja_avisei' });
+      const id = idDa(c, 'afasta_fabio');
+      const r = await acoes.anotar(c.presidente, null, id, corpo);
+      expect(r).toEqual({ feito: true, repetido: false, evento: { id: expect.any(String), podeDesfazer: true }, gaveta: null });
+      expect(await naLista()).not.toContain('afasta_fabio');
+      expect(await acoes.anotar(c.presidente, null, id, corpo)).toEqual({ ...r, repetido: true });
+      expect(await eventos()).toEqual([{ tipo: 'afasta', acao: 'feito', dia: HOJE, ate: null, so_presidente: false }]);
+      expect(await trilha('ja_avisei')).toEqual([{ acao: 'prazos_pessoas_ja_avisei', detalhe: { prazo: '2 afastamentos somam 13 dias', quem: 'Fábio Lima', dia: HOJE }, de: c.gente.fabio }]);
+
+      // O mesmo código em outra coisa não é a rede: é outro pedido.
+      await recusaDe(acoes.anotar(c.presidente, null, idDa(c, 'piso_elisa'), { ...corpo, acao: 'salario_certo' }), 'PEDIDO_USADO');
+      await recusaDe(acoes.adiar(c.presidente, null, id, { versao: corpo.versao, pedido: corpo.pedido, ate: '2026-12-30' }), 'PEDIDO_USADO');
+      // Outro toque no que já saiu da lista: nada é gravado.
+      expect((await recusaDe(acoes.anotar(c.presidente, null, id, { ...corpo, pedido: randomUUID() }), 'PRAZO_MUDOU')).details).toEqual({ gaveta: null });
+      expect(await eventos()).toHaveLength(1);
+    });
+
+    it('dois ao mesmo tempo: um grava, o outro recebe a gaveta de agora', async () => {
+      const [um, dois] = [await toque('exper_gustavo', { acao: 'fica' }), await toque('exper_gustavo', { ate: '2026-12-31' })];
+      const id = idDa(c, 'exper_gustavo');
+      const r = await banco.aoMesmoTempo<unknown>((x) => x.query('select pg_advisory_xact_lock(hashtext($1), 0)', [travaDaEmpresa(T)]), [
+        () => acoes.anotar(c.presidente, null, id, um), () => acoes.adiar(c.presidente, null, id, dois),
+      ]);
+      expect(r.map((x) => x.status).sort()).toEqual(['fulfilled', 'rejected']);
+      expect((r.find((x) => x.status === 'rejected') as PromiseRejectedResult).reason.getResponse().code).toBe('PRAZO_MUDOU');
+      expect(await eventos()).toHaveLength(1);
+    });
+
+    it('a tela velha não grava: volta com o prazo como está agora', async () => {
+      const velho = await toque('exper_ana', { ate: '2026-12-31' });
+      await q(`update prazo_pessoa_dados set admissao = '2026-11-20' where colaborador_id = $1`, [c.gente.ana]);
+      const { details, message } = await recusaDe(acoes.adiar(c.presidente, null, idDa(c, 'exper_ana'), velho), 'PRAZO_MUDOU');
+      expect(message).toBe('Este prazo mudou depois que você abriu. Nada foi gravado: confira de novo.');
+      expect(details.gaveta).toMatchObject({ id: idDa(c, 'exper_ana'), data: { dia: '2027-01-03' } });
+      expect(details.gaveta.versao).not.toBe(velho.versao);
+      expect(await eventos()).toEqual([]);
+    });
+
+    it('"lembrar depois" tira o prazo do que pede agora, e ele continua na lista com a mesma data', async () => {
+      const id = idDa(c, 'rescisao_igor');
+      for (const [ate, code] of [[HOJE, 'DIA_FORA'], ['2026-12-31', 'DIA_FORA'], ['2026-12-32', 'CORPO_INVALIDO']]) await recusaDe(acoes.adiar(c.presidente, null, id, await toque('rescisao_igor', { ate })), code);
+      const r = await acoes.adiar(c.presidente, null, id, await toque('rescisao_igor', { ate: '2026-12-30' }));
+      expect(r.gaveta).toMatchObject({ adiadoAte: '2026-12-30', seguro: { dia: '2026-12-30' }, historico: { itens: [{ texto: 'Pediu para lembrar em 30/12/2026', quem: 'você', podeDesfazer: true }] } });
+      const l = await prazos.lista(c.presidente, null, {});
+      expect([l.pedem.itens.map((x) => x.quem), l.linhas.some((x) => x.id === id)]).toEqual([['Davi Rocha', 'Ana Souza', 'Bruno Nunes'], true]);
+      // No dia escolhido ele volta a pedir.
+      const no = await prazos.lista(c.presidente, null, {}, new Date('2026-12-30T15:00:00Z'));
+      expect(no.pedem.itens.map((x) => x.quem)).toContain('Igor Martins');
+    });
+
+    it('renovar a experiência pede o PIN do presidente, e a gaveta passa para a segunda parte', async () => {
+      const id = idDa(c, 'exper_ana');
+      await recusaDe(acoes.decidir(c.gerente, loja(c.gerente), id, await toque('exper_ana', { decisao: 'renovar', pin: PIN }, c.gerente)), 'SO_PRESIDENTE');
+      await recusaDe(acoes.decidir(c.presidente, null, id, await toque('exper_ana', { decisao: 'renovar', pin: PIN })), 'SEM_PIN');
+      await banco.comPin(c.presidente, PIN);
+      expect((await recusaDe(acoes.decidir(c.presidente, null, id, await toque('exper_ana', { decisao: 'renovar', pin: '111222' })), 'PIN_ERRADO')).details).toEqual({ restam: 4 });
+      // A tela velha é recusada antes de gastar uma tentativa.
+      await recusaDe(acoes.decidir(c.presidente, null, id, { decisao: 'renovar', pin: '111222', versao: '0'.repeat(24), pedido: randomUUID() }), 'PRAZO_MUDOU');
+      expect(await eventos()).toEqual([]);
+
+      const corpo = await toque('exper_ana', { decisao: 'renovar', pin: PIN });
+      const r = await acoes.decidir(c.presidente, null, id, corpo);
+      expect(r).toMatchObject({ repetido: false, gaveta: { titulo: 'Experiência: fica ou encerra', data: { dia: '2027-02-14' }, historico: { total: 1 } } });
+      expect(r.gaveta!.acoes.map((a) => a.chave)).toEqual(['fica', 'encerrar', 'imprimir', 'recado_renovacao', 'adiar']);
+      expect((await acoes.decidir(c.presidente, null, id, corpo)).repetido).toBe(true);
+      expect(await eventos()).toEqual([{ tipo: 'exper', acao: 'renovou', dia: HOJE, ate: '2027-02-14', so_presidente: false }]);
+      expect((await prazos.papel(c.presidente, null, id)).titulo).toMatch(/renova/i);
+      // O PIN certo devolveu a tentativa, e a errada ficou contada, sem dizer de quem era o prazo.
+      expect(await q(`select erros from prazo_pessoa_pin where tenant_id = $1`, [T])).toEqual([{ erros: 1 }]);
+      expect(await trilha('pin_errado')).toEqual([{ acao: 'prazos_pessoas_pin_errado', detalhe: { em: 'decidir', restam: 4 }, de: null }]);
+    });
+
+    it('cinco PIN errados travam, também para quem acerta depois', async () => {
+      await banco.comPin(c.presidente, PIN);
+      const tentar = async (pin: string) => acoes.decidir(c.presidente, null, idDa(c, 'exper_ana'), await toque('exper_ana', { decisao: 'encerrar', pin }));
+      for (let n = 4; n >= 1; n--) expect((await recusaDe(tentar('111222'), 'PIN_ERRADO')).details).toEqual({ restam: n });
+      await recusaDe(tentar('111222'), 'PIN_BLOQUEADO');
+      await recusaDe(tentar(PIN), 'PIN_BLOQUEADO');
+      expect(await eventos()).toEqual([]);
+    });
+
+    it('a renovação esquecida só entra com o dia da assinatura, de antes do fim', async () => {
+      await banco.comPin(c.presidente, PIN);
+      const depois = new Date('2027-01-04T15:00:00Z');
+      jest.setSystemTime(depois);
+      const id = idDa(c, 'exper_ana');
+      const com = async (extra: object) => acoes.decidir(c.presidente, null, id, await toque('exper_ana', { decisao: 'renovou_a_tempo', pin: PIN, ...extra }));
+      await recusaDe(com({}), 'DIA_FALTA');
+      await recusaDe(com({ dia: '2027-01-02' }), 'DIA_FORA');
+      expect((await com({ dia: '2026-12-30' })).gaveta).toMatchObject({ titulo: 'Experiência: fica ou encerra', historico: { itens: [{ texto: expect.stringMatching(/^Renovou a experiência até 14\/02\/2027/) }] } });
+    });
+
+    it('a rescisão fecha com o pagamento, o comprovante, o exame e os papéis; o comprovante só o presidente abre', async () => {
+      const id = idDa(c, 'rescisao_igor');
+      const pagar = async (corpo: object, arquivo?: { buffer: Buffer; originalname: string }) => acoes.pagamento(c.presidente, null, id, await toque('rescisao_igor', corpo), arquivo);
+      await recusaDe(acoes.comprovante(c.presidente, id), 'SEM_COMPROVANTE');
+      await recusaDe(pagar({ dia: '2026-12-29' }), 'DIA_FORA');
+      await recusaDe(pagar({ dia: HOJE }, { buffer: Buffer.from('MZ programa'), originalname: 'comprovante.pdf' }), 'ARQUIVO_INVALIDO');
+
+      // Pago, e o comprovante vem depois.
+      expect((await pagar({ dia: '2026-12-27' })).gaveta).toMatchObject({ comComprovante: false, titulo: 'Rescisão: falta o comprovante, o exame de saída e entregar os papéis' });
+      await recusaDe(pagar({ dia: '2026-12-27' }), 'COMPROVANTE_FALTA');
+      const comArquivo = await toque('rescisao_igor', { dia: '2026-12-27' });
+      const r = await acoes.pagamento(c.presidente, null, id, comArquivo, comprovante());
+      expect(r.gaveta!.comComprovante).toBe(true);
+      expect((await acoes.pagamento(c.presidente, null, id, comArquivo, comprovante())).repetido).toBe(true);
+      await recusaDe(acoes.pagamento(c.presidente, null, id, comArquivo, comprovante(Buffer.concat([PDF, Buffer.from('outro')]))), 'PEDIDO_USADO');
+      expect((await eventos()).map((e) => [e.acao, e.dia])).toEqual([['pago', '2026-12-27'], ['comprovante', null]]);
+      const aberto = await acoes.comprovante(c.presidente, id);
+      expect([aberto.arquivo, aberto.mime, aberto.bytes.equals(PDF)]).toEqual(['Pix do Igor.pdf', 'application/pdf', true]);
+      const outra = await banco.usuario(T2, 'Dona da outra', 'presidente', null);
+      await recusaDe(acoes.comprovante(outra, id), 'SEM_COMPROVANTE');
+      await recusaDe(acoes.comprovante(c.gerente, id), 'SO_PRESIDENTE');
+      expect((await abrir('rescisao_igor', c.gerente)).comComprovante).toBe(false);
+
+      // O exame e os papéis são do gerente também; o pagamento, não.
+      await recusaDe(anotarNa('rescisao_igor', { acao: 'conta_chegou', dia: HOJE }, c.gerente), 'SO_PRESIDENTE');
+      expect((await anotarNa('rescisao_igor', { acao: 'exame_feito', dia: '2026-12-23' }, c.gerente)).gaveta).not.toBeNull();
+      expect((await anotarNa('rescisao_igor', { acao: 'papeis_entregues', dia: HOJE }, c.gerente)).gaveta).toBeNull();
+      expect(await naLista()).not.toContain('rescisao_igor');
+      // A trilha diz que veio o comprovante, sem o nome do arquivo.
+      expect((await trilha('paguei')).map((x) => x.detalhe.comComprovante ?? false)).toEqual([true, false]);
+      expect(JSON.stringify(await trilha('paguei'))).not.toContain('Pix do Igor');
+    });
+
+    it('desfazer volta o prazo e deixa escrito o que foi desfeito; duas vezes não desfaz outra coisa', async () => {
+      const { evento } = await anotarNa('afasta_fabio', { acao: 'ja_avisei' });
+      const r = await acoes.desfazer(c.presidente, null, evento.id, undefined);
+      expect(r).toMatchObject({ feito: true, repetido: false, gaveta: { id: idDa(c, 'afasta_fabio'), historico: { total: 2 } } });
+      expect(r.gaveta!.historico.itens.map((x) => [x.texto, x.podeDesfazer])).toEqual([['Desfez: avisou a contabilidade', false], [expect.stringMatching(/^Avisou a contabilidade/), false]]);
+      expect((await acoes.desfazer(c.presidente, null, evento.id, {})).repetido).toBe(true);
+      expect(await eventos()).toHaveLength(2);
+      expect((await trilha('desfez'))[0].detalhe).toEqual({ prazo: 'afasta', passo: 'feito', quem: 'Fábio Lima', dia: HOJE });
+      await recusaDe(acoes.desfazer(c.presidente, null, evento.id, { motivo: 'x' }), 'CORPO_INVALIDO');
+      for (const id of [randomUUID(), 'x']) await recusaDe(acoes.desfazer(c.presidente, null, id, {}), 'EVENTO_NAO_ENCONTRADO');
+      const outra = await banco.usuario(T2, 'Dona da outra', 'presidente', null);
+      await recusaDe(acoes.desfazer(outra, null, evento.id, {}), 'EVENTO_NAO_ENCONTRADO');
+    });
+
+    it('o gerente desfaz o que poderia ter feito, na loja dele; o que é do presidente, não', async () => {
+      const exame = await anotarNa('rescisao_igor', { acao: 'exame_feito', dia: HOJE });
+      const conta = await anotarNa('rescisao_igor', { acao: 'conta_chegou', dia: HOJE });
+      const daNorte = await anotarNa('afasta_fabio', { acao: 'ja_avisei' });
+      const piso = await anotarNa('piso_elisa', { acao: 'salario_certo' });
+      const desfazer = (id: string) => acoes.desfazer(c.gerente, loja(c.gerente), id, {});
+      expect((await desfazer(exame.evento.id)).gaveta).toMatchObject({ id: idDa(c, 'rescisao_igor') });
+      await recusaDe(desfazer(conta.evento.id), 'SO_PRESIDENTE');
+      // Da outra loja, e do que ele nem sabe que existe.
+      for (const id of [daNorte.evento.id, piso.evento.id]) await recusaDe(desfazer(id), 'EVENTO_NAO_ENCONTRADO');
+      // O salário certo não aparece para ele nem na tela da Auditoria.
+      expect(await naLista()).not.toContain('piso_elisa');
+      const doGerente = (await auditoria.listar(T, { ehPresidente: false })).registros.map((x: any) => x.acao);
+      const doPresidente = (await auditoria.listar(T, { ehPresidente: true })).registros.map((x: any) => x.acao);
+      expect(doGerente).toContain('prazos_pessoas_ja_avisei');
+      expect(doGerente.filter((a: string) => a.startsWith('so_presidente_'))).toEqual([]);
+      expect(doPresidente).toContain('so_presidente_prazos_pessoas_salario_certo');
+      expect(JSON.stringify(await auditoria.listar(T, {}))).not.toContain('salario_certo');
+    });
+
+    it('quem está no mesmo nível, quem só lê e quem não é gerência não mexem; e só vale o que a gaveta oferece', async () => {
+      const colega = await banco.usuario(T, 'Gisa Gerente', 'gerente', banco.centro, 'clt');
+      await banco.ditos(T, colega.colaboradorId!, { admissao: '2026-11-17', contrato: 'experiencia', salario: 300000 });
+      const id = `exper_${colega.colaboradorId}`;
+      const g = await prazos.gaveta(c.gerente, loja(c.gerente), id);
+      expect(g.acoes).toEqual([]);
+      const corpo = { versao: g.versao, pedido: randomUUID(), ate: '2026-12-31' };
+      await recusaDe(acoes.adiar(c.gerente, loja(c.gerente), id, corpo), 'NIVEL');
+      expect((await acoes.adiar(c.presidente, null, id, corpo)).feito).toBe(true);
+      const suporte = { ...c.gerente, categoria: 'suporte', colaboradorId: randomUUID() } as unknown as AuthUser;
+      await recusaDe(acoes.adiar(suporte, loja(suporte), id, corpo), 'SO_LEITURA');
+      // Um botão que existe em outro prazo, ou que não é desta hora.
+      for (const [nome, acao] of [['exper_ana', 'fica'], ['afasta_fabio', 'reajuste_feito'], ['base_rio', 'ja_avisei'], ['ferias_bruno', 'papel_entregue']]) await recusaDe(anotarNa(nome, { acao, ...(acao === 'papel_entregue' ? { dia: HOJE } : {}) }), 'PRAZO_MUDOU');
+      for (const corpoRuim of [{ acao: 'renovar' }, { acao: 'ja_avisei', motivo: 'x' }, { acao: 'ja_avisei', dia: '2026-02-30' }, { acao: 'ja_avisei', pedido: 'x' }]) await recusaDe(anotarNa('afasta_fabio', corpoRuim), 'CORPO_INVALIDO');
+      await recusaDe(anotarNa('afasta_fabio', { acao: 'ja_avisei', dia: HOJE }), 'CORPO_INVALIDO');
+      process.env.PRAZOS_DAS_PESSOAS = '';
+      await recusaDe(acoes.anotar(c.presidente, null, id, {}), 'PRAZOS_INDISPONIVEIS');
+      await recusaDe(acoes.desfazer(c.presidente, null, randomUUID(), {}), 'PRAZOS_INDISPONIVEIS');
+      await recusaDe(acoes.comprovante(c.presidente, id), 'PRAZOS_INDISPONIVEIS');
+      process.env.PRAZOS_DAS_PESSOAS = '1';
+    });
+
+    it('a trilha que falha desfaz tudo: ou os dois, ou nenhum', async () => {
+      const corpo = await toque('afasta_fabio', { acao: 'ja_avisei' });
+      const semTrilha = { registrarNaTransacao: async () => { throw new Error('falha de propósito'); }, registrar: async () => undefined } as unknown as AuditoriaService;
+      await expect(new PrazosPessoasAcoesService(banco.db, semTrilha, prazos, new PrazosPessoasPinService(banco.db, auditoria)).anotar(c.presidente, null, idDa(c, 'afasta_fabio'), corpo)).rejects.toThrow('falha de propósito');
+      expect(await eventos()).toEqual([]);
+    });
+  });
+
+  // ───────────────────────────── a convenção, lida ─────────────────────────────
+
+  describe('a convenção que vale para as contas', () => {
+    let c: Cenario;
+    beforeEach(async () => {
+      c = await banco.equipeDoPrototipo();
+    });
+    const ler = async (comValores = true) => lerConvencoes(banco.db, { tenantId: T, comValores }, await lerLojas(banco.db, T, MEIO_DIA));
+    const conferir = async (id: string) => q(`update prazo_pessoa_convencao set conferida_em = now(), conferida_resumo = $2 where id = $1`, [id, (await ler()).find((x) => x.id === id)!.resumo]);
+    const temAData = async () => (await new PrazosPessoasService(banco.db).lista(c.presidente, null, {})).linhas.filter((l) => l.tipo === 'base').map((l) => l.data?.dia ?? null);
+    const papel = (nome: string, extra: object = {}) =>
+      banco.novo('vencimento_papel', { tenant_id: T, unidade_id: banco.centro.id, tipo: 'convencao', categoria: 'contrato_seguro', quem_abre: 'presidente', nome, ...extra });
+    const campo = (chave: string, partes: object, clausula: string) => ({ chave, rotulo: chave, partes, texto: 'do papel', pagina: 3, clausula, onde: `Cláusula ${clausula}, página 3`, trecho: 'o trecho', duasVezes: true, origem: 'papel', noArquivo: true });
+    const ficha = (papelId: string, campos: object[], extra: object = {}) =>
+      banco.novo('vencimento_ficha', { papel_id: papelId, tenant_id: T, familia: 'convencao', versao: 1, campos: JSON.stringify(campos), ...extra });
+
+    it('mudou uma cláusula depois da conferência: a data-base e a multa saem das contas até alguém conferir de novo', async () => {
+      expect(await temAData()).toEqual(['2027-03-01']);
+      const [antesDe] = await ler();
+      expect([antesDe.conferida?.nome, antesDe.mudouDepois, antesDe.valores.multa, antesDe.lojas.length]).toEqual(['Paula Presidente', false, 45000, 2]);
+      await q(`update prazo_pessoa_convencao set itens = jsonb_set(itens, '{4,partes,valor}', '500') where id = $1`, [c.convencao]);
+      expect(await temAData()).toEqual([]);
+      const [mudou] = await ler();
+      expect([mudou.conferida, mudou.mudouDepois]).toEqual([null, true]);
+      await conferir(c.convencao);
+      expect([await temAData(), (await ler())[0].valores.multa]).toEqual([['2027-03-01'], 50000]);
+    });
+
+    it('a cláusula do papel vence a digitada, o aditivo vence o papel, e tudo continua com o leitor desligado', async () => {
+      delete process.env.LEITOR_DE_PAPEIS;
+      const principal = await papel('Convenção 2026/2028');
+      const aditivo = await papel('Aditivo de 2027');
+      await ficha(principal, [campo('vig', { inicio: '2026-03-01', fim: '2028-02-29', dataBaseDia: 1, dataBaseMes: 5 }, '1ª'), campo('multa', { valor: 500, por: 'trabalhador' }, '40ª')]);
+      await ficha(aditivo, [campo('multa', { valor: 600, por: 'trabalhador' }, '2ª')], { aditivo_de: principal });
+      await q(`update prazo_pessoa_convencao set papel_id = $2 where id = $1`, [c.convencao, principal]);
+      const [lida] = await ler();
+      expect(lida.papel).toEqual({ id: principal, nome: 'Convenção 2026/2028', temArquivo: false, lido: true, maisNovo: null });
+      expect([lida.valores.dataBase, lida.valores.multa, lida.valores.homologaDepoisDe, lida.mudouDepois]).toEqual([{ dia: 1, mes: 5 }, 60000, 1, true]);
+      // O papel suspeito não vale, e o apagado também não: volta o que foi digitado.
+      await q(`update vencimento_ficha set suspeito = true where papel_id = $1`, [aditivo]);
+      expect((await ler())[0].valores.multa).toBe(50000);
+      await q(`update vencimento_papel set apagado_em = now() where id = $1`, [principal]);
+      const [semPapel] = await ler();
+      expect([semPapel.papel, semPapel.valores.multa, semPapel.mudouDepois]).toEqual([null, 45000, false]);
+    });
+
+    it('chegou outra no lugar: a tela fica sabendo qual é', async () => {
+      const velha = await papel('Convenção 2026/2028');
+      const nova = await papel('Convenção 2028/2030', { substitui_id: velha });
+      await q(`update prazo_pessoa_convencao set papel_id = $2 where id = $1`, [c.convencao, velha]);
+      expect((await ler())[0].papel).toMatchObject({ id: velha, lido: false, maisNovo: { id: nova, nome: 'Convenção 2028/2030' } });
+    });
+
+    it('a gerência não recebe piso, multa nem nada em reais; e uma loja só segue a dela', async () => {
+      const [dela] = await ler(false);
+      expect(semSorteio(dela)).not.toMatch(VALORES);
+      expect(dela.itens.map((i) => i.chave)).not.toContain('piso_garcom');
+      expect(dela.digitados).toEqual([]);
+      const lojas = await lerLojas(banco.db, T, MEIO_DIA);
+      const todas = await ler();
+      expect(convencaoDaLoja(todas, banco.norte.id, lojas)?.id).toBe(c.convencao);
+      // Sem loja: só quando todas seguem a mesma.
+      expect(convencaoDaLoja(todas, null, lojas)?.id).toBe(c.convencao);
+      await q(`delete from prazo_pessoa_convencao_loja where unidade_id = $1`, [banco.norte.id]);
+      const so = await ler();
+      expect([convencaoDaLoja(so, banco.norte.id, lojas), convencaoDaLoja(so, null, lojas)]).toEqual([null, null]);
+      expect(convencaoDaLoja(so, banco.centro.id, lojas)?.id).toBe(c.convencao);
     });
   });
 });

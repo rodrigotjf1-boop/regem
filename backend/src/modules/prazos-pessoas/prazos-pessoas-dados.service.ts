@@ -86,7 +86,7 @@ export class PrazosPessoasDadosService {
       await anotar(
         this.auditoria, tx, u, 'dados',
         { quantos: nomes.length, pessoas: nomes.slice(0, NOMES_NA_TRILHA), dados: [...new Set(mudancas.flatMap((m) => m.campos))].sort(), origem },
-        mudancas.length === 1 ? { colaboradorId: mudancas[0].x.p.id, unidadeId: mudancas[0].x.loja.id } : {},
+        { ...(mudancas.length === 1 ? { colaboradorId: mudancas[0].x.p.id, unidadeId: mudancas[0].x.loja.id } : {}), soPresidente: mudancas.some((m) => m.campos.includes('salario')) },
       );
       return mudancas.length;
     });

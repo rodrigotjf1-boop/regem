@@ -7,7 +7,7 @@ import { idDoAutor, nomeDoAutor } from '../../common/autor-da-acao';
 import { ehServidorLocal } from '../../common/modo';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import type { DrizzleDB } from '../../db/drizzle.module';
-import type { AuditoriaService } from '../auditoria/auditoria.service';
+import { SO_O_PRESIDENTE_LE, type AuditoriaService } from '../auditoria/auditoria.service';
 import { conflito, ehGerente, ehPresidente, linhas, proibido, UUID, type Executor } from '../fiscal-conferencia/fiscal-conferencia.comum';
 import { DE_FABRICA, type AjustesDosPrazos } from './ajustes';
 
@@ -105,12 +105,17 @@ export const travaDaEmpresa = (tenantId: string): string => `prazos-pessoas:${te
 /** A assinatura curta do que a pessoa viu: mudou depois, a gravação volta com o estado de agora (V141). */
 export const versaoDe = (oQueViu: unknown): string => createHash('sha256').update(JSON.stringify(oQueViu)).digest('hex').slice(0, 24);
 
-/** A linha da auditoria entra na mesma transação: ou as duas, ou nenhuma. Sempre a ÚLTIMA instrução (ela segura a corrente da empresa). */
+/**
+ * A linha da auditoria entra na mesma transação: ou as duas, ou nenhuma. Sempre a ÚLTIMA instrução (ela segura a corrente da empresa).
+ * `soPresidente`: a gerência não a vê na tela da Auditoria.
+ */
 export async function anotar(
-  auditoria: Pick<AuditoriaService, 'registrarNaTransacao'>, tx: Executor, u: AuthUser, acao: string, detalhe: Record<string, unknown>, de?: { colaboradorId?: string | null; unidadeId?: string | null },
+  auditoria: Pick<AuditoriaService, 'registrarNaTransacao'>, tx: Executor, u: AuthUser, acao: string, detalhe: Record<string, unknown>,
+  de?: { colaboradorId?: string | null; unidadeId?: string | null; soPresidente?: boolean },
 ): Promise<void> {
   await auditoria.registrarNaTransacao(tx, {
-    tenantId: u.tenantId, atorId: idDoAutor(u), atorPerfil: u.categoria, tipo: 'colaborador', acao: `prazos_pessoas_${acao}`, detalhe, origem: u.origem ?? 'web',
+    tenantId: u.tenantId, atorId: idDoAutor(u), atorPerfil: u.categoria, tipo: 'colaborador', acao: `${de?.soPresidente ? SO_O_PRESIDENTE_LE : ''}prazos_pessoas_${acao}`,
+    detalhe, origem: u.origem ?? 'web',
     unidadeId: de?.unidadeId ?? null, entidadeTipo: de?.colaboradorId ? 'colaborador' : null, entidadeId: de?.colaboradorId ?? null,
   });
 }

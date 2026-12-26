@@ -1,4 +1,4 @@
-import { CENTRO, COM_VALORES, CONVENCAO, daqui, EQUIPE, HOJE, NORTE, pessoa, SEM_VALORES } from './equipe-do-prototipo.teste-spec';
+import { CENTRO, COM_VALORES, CONVENCAO, daqui, EQUIPE, HOJE, LISTA_DO_PROTOTIPO, NORTE, pessoa, SEM_VALORES } from './equipe-do-prototipo.teste-spec';
 import {
   frasePedindo, linhaDaConvencao, linhasDaPessoa, NADA_FEITO, naOrdem, oQueFalta, ondeVale, pedeAgora, recortar, situacaoDoPrazo,
   type LinhaDoPrazo, type LojaDosPrazos, type PessoaDosPrazos, type RegrasDaLista,
@@ -17,23 +17,7 @@ const so = (p: PessoaDosPrazos, tipo: LinhaDoPrazo['tipo'], hoje = HOJE, regras:
 
 describe('a lista do protótipo', () => {
   it('as 15 linhas, na ordem do desenho, com o último dia seguro e a data da lei', () => {
-    expect(todas().map(resumo)).toEqual([
-      ['ferias_davi', 'passou', '2026-12-08', '2027-02-09'],
-      ['exper_ana', 'chegando', '2026-12-28', '2026-12-31'],
-      ['ferias_bruno', 'chegando', '2026-12-30', '2027-03-03'],
-      ['rescisao_igor', 'chegando', '2026-12-30', '2027-01-01'],
-      ['piso_elisa', 'chegando', '2027-01-04', '2027-01-07'],
-      ['pai_otavio', 'chegando', '2027-01-05', '2027-01-20'],
-      ['afasta_fabio', 'chegando', null, '2027-01-08'],
-      ['exper_gustavo', 'chegando', '2027-01-08', '2027-01-11'],
-      ['falta_helena', 'falta', null, null],
-      ['falta_joao', 'falta', null, null],
-      ['base_rio', 'emdia', '2027-01-30', '2027-03-01'],
-      ['ferias_elisa', 'emdia', '2027-03-11', '2027-05-11'],
-      ['ferias_carla', 'emdia', '2027-06-01', '2027-07-31'],
-      ['ferias_fabio', 'emdia', '2027-07-14', '2027-09-14'],
-      ['ferias_otavio', 'emdia', '2027-08-03', '2027-10-05'],
-    ]);
+    expect(todas().map(resumo)).toEqual(LISTA_DO_PROTOTIPO);
   });
 
   it('as palavras de cada linha', () => {

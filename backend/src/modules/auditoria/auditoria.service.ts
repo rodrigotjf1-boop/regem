@@ -52,6 +52,12 @@ export const CADEIA_DA_NUVEM = 'nuvem';
 export const PREFIXO_DA_LOJA = 'loja-';
 type Elo = { cadeia: string; seq: number; hash: string };
 
+/**
+ * A trilha é da empresa inteira, e a gerência também a lê. O que só o presidente pode saber (salário abaixo do piso, quanto custa um
+ * desligamento) é gravado com este começo na ação, e a listagem não o entrega a mais ninguém.
+ */
+export const SO_O_PRESIDENTE_LE = 'so_presidente_';
+
 export type AuditEntry = {
   tenantId: string;
   atorId?: string | null;
@@ -251,9 +257,10 @@ export class AuditoriaService {
   // Devolve os registros e os tipos distintos existentes (para os chips do front).
   async listar(
     tenantId: string,
-    f: { tipo?: string; busca?: string; de?: string; ate?: string } = {},
+    f: { tipo?: string; busca?: string; de?: string; ate?: string; ehPresidente?: boolean } = {},
   ) {
     const cond = [sql`a.tenant_id = ${tenantId}`];
+    if (!f.ehPresidente) cond.push(sql`left(a.acao, ${SO_O_PRESIDENTE_LE.length}::int) <> ${SO_O_PRESIDENTE_LE}`);
     if (f.tipo) cond.push(sql`a.tipo = ${f.tipo}`);
     if (f.de) cond.push(sql`a.created_at::date >= ${f.de}`);
     if (f.ate) cond.push(sql`a.created_at::date <= ${f.ate}`);

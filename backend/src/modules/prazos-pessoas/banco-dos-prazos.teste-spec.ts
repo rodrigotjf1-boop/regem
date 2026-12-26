@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import * as bcrypt from 'bcryptjs';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,7 +10,8 @@ import type { AuthUser } from '../../auth/auth-user';
 import { perfilPadrao } from '../../auth/permissoes';
 import { apagarEsquemaDeTeste, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import * as schema from '../../db/schema';
-import { EQUIPE, FERIADOS, FERIADOS_DA_CIDADE, HOJE, RIO } from './equipe-do-prototipo.teste-spec';
+import { itensDaConvencao, resumoDaConvencao, type ItemDigitado } from './convencao';
+import { EQUIPE, FERIADOS, FERIADOS_DA_CIDADE, HOJE, ITENS_DO_RIO, RIO } from './equipe-do-prototipo.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -29,8 +31,8 @@ const PASTA = join(__dirname, '../../../../database/migrations');
 /** Na ordem em que a nuvem as recebeu. */
 const CADEIA = [
   '389_vagas_e_candidatos', '397_candidato_distancia', '427_candidato_confirmacao', '430_vaga_abertura', '461_calendario_da_loja',
-  '576_colaborador_dados_pessoais', '580_pre_entrevista', '581_vaga_clt', '583_admissao', '584_contrato', '598_mister_pin_de_aprovacao',
-  '602_vencimentos', '617_leitor_de_documentos',
+  '576_colaborador_dados_pessoais', '580_pre_entrevista', '581_vaga_clt', '583_admissao', '584_contrato', '588_ponto_secullum',
+  '598_mister_pin_de_aprovacao', '602_vencimentos', '617_leitor_de_documentos',
 ];
 export const DESTA_FRENTE = '625_prazos_das_pessoas';
 
@@ -38,7 +40,7 @@ export const DESTA_FRENTE = '625_prazos_das_pessoas';
 const ENTRE_UM_E_OUTRO = [
   'prazo_pessoa_evento', 'prazo_pessoa_comprovante', 'prazo_pessoa_ferias', 'prazo_pessoa_convencao_loja', 'prazo_pessoa_convencao',
   'prazo_pessoa_dados', 'prazo_pessoa_ajuste', 'prazo_pessoa_pin', 'mister_aprovacao', 'vencimento_papel', 'contrato_envelope', 'admissao',
-  'ponto_afastamento', 'funcao_piso', 'evento_loja', 'comanda', 'tarefa_instancia', 'ponto_marcacao', 'dia_especial', 'escala_alocacao', 'escala_regra',
+  'ponto_afastamento', 'funcao_piso', 'evento_loja', 'comanda', 'tarefa_instancia', 'ponto_marcacao', 'secullum_marcacao', 'dia_especial', 'escala_alocacao', 'escala_regra',
   'contador', 'colaborador',
 ];
 
@@ -51,9 +53,10 @@ export interface LojaDoTeste {
   setor: string;
 }
 
-/** Quem está na empresa: a equipe do protótipo pelo apelido do desenho, e quem mexe na tela. */
+/** Quem está na empresa: a equipe do protótipo pelo apelido do desenho, a convenção que as duas lojas seguem, e quem mexe na tela. */
 export interface Cenario {
   gente: Record<string, string>;
+  convencao: string;
   presidente: AuthUser;
   /** Da Loja Centro. Presta serviço como PJ: ele mesmo não tem prazo nenhum. */
   gerente: AuthUser;
@@ -158,6 +161,19 @@ export class BancoDosPrazos {
     } as AuthUser;
   }
 
+  /** O PIN de aprovação dela. */
+  async comPin(u: AuthUser, pin: string): Promise<void> {
+    await this.novo('mister_aprovacao', { tenant_id: u.tenantId, colaborador_id: u.colaboradorId, pin_hash: await bcrypt.hash(pin, 4), frase: 'v1:teste' });
+  }
+
+  /** Um turno dela na Escala, já com a presença. */
+  async alocada(colaboradorId: string, loja: LojaDoTeste, dia: string, presenca = 'presente'): Promise<string> {
+    const [{ t, etiqueta }] = await this.q(
+      `select c.tenant_id::text as t, (select r.etiqueta_id::text from escala_regra r where r.colaborador_id = c.id limit 1) as etiqueta from colaborador c where c.id = $1`, [colaboradorId],
+    );
+    return this.novo('escala_alocacao', { tenant_id: t, unidade_id: loja.id, data: dia, turno_id: loja.turno, etiqueta_id: etiqueta, colaborador_id: colaboradorId, presenca });
+  }
+
   /** Os dias em que ela folga, pela regra da Escala. */
   async escala(colaboradorId: string, loja: LojaDoTeste, folgas: readonly number[], jornada = '5x2', inicio = '2024-01-01'): Promise<string> {
     const [{ t, funcao }] = await this.q(`select tenant_id::text as t, funcao_id::text as funcao from colaborador where id = $1`, [colaboradorId]);
@@ -191,6 +207,17 @@ export class BancoDosPrazos {
     });
   }
 
+  /** A convenção do protótipo: digitada, conferida como está e seguida pelas duas lojas. */
+  async convencao(o: { itens?: ItemDigitado[]; conferida?: boolean; lojas?: LojaDoTeste[]; papel?: string } = {}): Promise<string> {
+    const { itens = ITENS_DO_RIO, conferida = true, lojas = [this.centro, this.norte], papel = null } = o;
+    const id = await this.novo('prazo_pessoa_convencao', {
+      tenant_id: this.T, nome: 'Convenção do Rio', papel_id: papel, itens: JSON.stringify(itens), guardada_em: '2026-12-22', conferida_em: conferida ? '2026-12-22T15:00:00Z' : null,
+      conferida_por_nome: conferida ? 'Paula Presidente' : null, conferida_resumo: conferida ? resumoDaConvencao(itensDaConvencao([], itens)) : null,
+    });
+    for (const l of lojas) await this.novo('prazo_pessoa_convencao_loja', { unidade_id: l.id, tenant_id: this.T, convencao_id: id });
+    return id;
+  }
+
   /**
    * A equipe do protótipo (`equipe-do-prototipo.teste-spec.ts`) gravada pelas tabelas de onde o servidor a lê: o cadastro, a Escala, o
    * piso, os afastamentos, o desligamento, os feriados da cidade e o que a loja disse.
@@ -213,7 +240,7 @@ export class BancoDosPrazos {
     for (const funcao of ['Garçonete', 'Garçom'])
       await this.novo('funcao_piso', { tenant_id: T, funcao_id: await this.funcao(T, funcao), valor_mes: RIO.piso / 100, vigencia_inicio: RIO.inicio });
     for (const dia of FERIADOS_DA_CIDADE) await this.novo('dia_especial', { tenant_id: T, data: dia, tipo: 'feriado', nome: FERIADOS.get(dia) });
-    return { gente, presidente: await this.usuario(T, 'Paula Presidente', 'presidente', null), gerente: await this.usuario(T, 'Gil Gerente', 'gerente', this.centro) };
+    return { gente, convencao: await this.convencao(), presidente: await this.usuario(T, 'Paula Presidente', 'presidente', null), gerente: await this.usuario(T, 'Gil Gerente', 'gerente', this.centro) };
   }
 
   // ─── O que dá errado, e o que acontece junto ──────────────────────────────────────────────
