@@ -11,17 +11,21 @@ import { CLOUD_ONLY } from '../../common/cloud-only.decorator';
 import { comprasProntasLigada } from '../../common/compras-prontas';
 import { CLOUD_ONLY_MODULES } from '../../edge-manifest';
 import { ComprasAjustesService } from './compras-ajustes.service';
+import { ComprasPinService } from './compras-pin.service';
 import { ComprasProntasController } from './compras-prontas.controller';
 import { ConabRotina } from './conab.rotina';
 import { ContaDaLojaService } from './conta-da-loja.service';
+import { EnviosRotina } from './envio/envios.rotina';
+import { EnviosService } from './envio/envios.service';
+import { ModeloDoPedidoService } from './envio/modelo.service';
 import { PedidosProntosRotina } from './pedidos-prontos.rotina';
 import { PedidosProntosService } from './pedidos-prontos.service';
 import { PrecosService } from './precos.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// AS ROTAS DE COMPRAS PRONTAS (mig 623): só na nuvem, com login, papel e permissão. O serviço confere de novo quem é presidente e quem vê
-// valores: as specs com Postgres chamam por dentro, sem o guarda.
+// AS ROTAS DE COMPRAS PRONTAS (mig 623): só na nuvem, com login, papel e permissão. O serviço confere de novo quem é presidente, quem manda e
+// quem vê valores: as specs com Postgres chamam por dentro, sem o guarda.
 
 const proto = ComprasProntasController.prototype as any;
 const daRota = (chave: string, metodo: string) => Reflect.getMetadata(chave, proto[metodo]) ?? Reflect.getMetadata(chave, ComprasProntasController);
@@ -44,38 +48,51 @@ describe('as rotas de compras prontas', () => {
     expect(Reflect.getMetadata(GUARDS_METADATA, ComprasProntasController)).toEqual([JwtAuthGuard, RolesGuard, PermissoesGuard]);
   });
 
-  it('quem lê, quem muda e quem ajusta', () => {
+  it('quem lê, quem muda, quem manda e quem ajusta', () => {
     const deQuem: Record<string, string[]> = {};
     for (const r of ROTAS) (deQuem[r.quem] ??= []).push(r.rota);
     expect(deQuem).toEqual({
       'presidente, gerente, supervisao · estoque ver': ['GET disponivel', 'GET pedidos', 'POST pedidos/refazer', 'GET pedidos/:id', 'GET precos', 'GET precos/:itemId', 'GET precos/:itemId/mercado'],
       'presidente, gerente, supervisao · estoque criar': [
-        'POST pedidos/:id/quantidades', 'POST pedidos/:id/voltar', 'POST pedidos/:id/abrir', 'POST precos/:itemId/mercado', 'POST precos/:itemId/de-proposito',
+        'POST pedidos/:id/quantidades', 'POST pedidos/:id/voltar', 'POST pedidos/:id/abrir', 'POST envios/:id/resposta', 'POST precos/:itemId/mercado',
+        'POST precos/:itemId/de-proposito',
       ],
-      'presidente · estoque ver': ['GET ajustes', 'POST ajustes'],
+      'presidente, gerente · estoque criar': ['POST pedidos/:id/pedir-ao-presidente', 'POST envios/previa', 'POST envios', 'POST envios/:id/resolver'],
+      'presidente, gerente · estoque ver': ['GET pin'],
+      'presidente · estoque ver': ['GET ajustes', 'POST ajustes', 'GET modelo', 'POST modelo'],
       'presidente, gerente, supervisao · cadastros': ['GET fornecedores/:id/entrega'],
-      'presidente, gerente · cadastros': ['POST fornecedores/:id/entrega'],
+      'presidente, gerente · cadastros': ['POST fornecedores/:id/entrega', 'POST fornecedores/:id/aceite'],
     });
   });
 
   it('toda gravação tem limite por minuto', () => {
-    expect(ROTAS.filter((r) => r.rota.startsWith('POST') && !(r.porMinuto && r.porMinuto <= 30)).map((r) => r.rota)).toEqual([]);
+    // A tela repete o mesmo toque enquanto não sabe no que deu: a prévia e o envio têm folga, e a repetição não manda de novo.
+    const folga = ['POST envios/previa', 'POST envios'];
+    const passa = (r: (typeof ROTAS)[number]) => !!r.porMinuto && r.porMinuto <= (folga.includes(r.rota) ? 60 : 30);
+    expect(ROTAS.filter((r) => r.rota.startsWith('POST') && !passa(r)).map((r) => r.rota)).toEqual([]);
   });
 
-  it('nada daqui manda pedido nem muda o contato do fornecedor', () => {
-    const arquivos = readdirSync(__dirname, { recursive: true, encoding: 'utf8' }).filter((a) => a.endsWith('.ts') && !a.endsWith('spec.ts'));
-    expect(arquivos.length).toBeGreaterThan(15);
+  it('a mensagem ao fornecedor sai de um lugar só, e nada daqui muda o cadastro dele', () => {
+    const arquivos = readdirSync(__dirname, { recursive: true, encoding: 'utf8' })
+      .map((a) => a.replace(/\\/g, '/'))
+      .filter((a) => a.endsWith('.ts') && !a.endsWith('spec.ts'));
+    expect(arquivos.length).toBeGreaterThan(30);
     const codigo = arquivos.map((a) => [a, readFileSync(join(__dirname, a), 'utf8')] as const);
-    for (const [a, texto] of codigo) {
-      // Nem WhatsApp, nem e-mail, nem fila de saída, nem IA.
-      expect([a, [...texto.matchAll(/from '([^']+)'/g)].map((m) => m[1]).filter((i) => /whatsapp|mailer|evolution|mensag|anthropic|ia-empresa|fetch-externo/.test(i))]).toEqual([a, []]);
+    const quem = (r: RegExp) => codigo.filter(([, t]) => r.test(t)).map(([a]) => a).sort();
+    for (const [a, texto] of codigo)
       expect([a, /\b(insert into|update|delete from) (fornecedor|item_estoque|movimento_estoque)\b/i.test(texto)]).toEqual([a, false]);
-    }
-    // Do pedido de sempre, uma função só: a que cria a lista.
-    const pedidos = codigo.find(([a]) => a === 'pedidos-prontos.service.ts')![1];
-    expect([...new Set([...pedidos.matchAll(/this\.compras\s*\.\s*(\w+)/g)].map((m) => m[1]))]).toEqual(['createLista']);
+    // Quem conhece o WhatsApp e o e-mail: a entrega (que manda), os canais (que dizem se dá) e o modelo que a Meta aprova.
+    expect(quem(/from '[^']*(whatsapp|mailer|evolution|fetch-externo)[^']*'/)).toEqual([
+      'compras-prontas.module.ts', 'envio/canais.ts', 'envio/entrega.service.ts', 'envio/modelo.service.ts',
+    ]);
+    expect(quem(/\bmandarEmail\(|\.enviar(Texto|Documento|DocumentoPdf|ModeloComPdf|Modelo)?\(/)).toEqual(['envio/entrega.service.ts']);
+    // E quem pede a entrega: só o toque da pessoa. A rotina completa o pedido e nunca manda.
+    expect(quem(/\.entregarTodas\(/)).toEqual(['envio/envios.service.ts']);
+    expect(quem(/import \{[^}]*\bEntregaService\b[^}]*\} from/)).toEqual(['compras-prontas.module.ts', 'envio/envios.service.ts']);
+    // Do pedido de sempre, só o que cria a lista e o que a marca como enviada.
+    expect(quem(/\bcompras\s*\.\s*(?!createLista|marcarEnviado|map|every|flatMap|length)\w+\(/)).toEqual([]);
     // A rede, só na leitura da Conab, e pelo caminho que confere o endereço.
-    expect(codigo.filter(([, t]) => /\bfetch\(|buscarUrlPublica/.test(t)).map(([a]) => a)).toEqual(['conab.rotina.ts']);
+    expect(quem(/\bfetch\(|buscarUrlPublica/)).toEqual(['conab.rotina.ts']);
   });
 });
 
@@ -105,8 +122,10 @@ describe('a chave de ligar', () => {
     // Sem banco nenhum por trás: quem passasse da chave quebraria com outro erro.
     const nada = null as any;
     const conta = new ContaDaLojaService(nada);
+    const pedidos = new PedidosProntosService(nada, conta, nada, nada);
     const porta: any = new ComprasProntasController(
-      new PedidosProntosService(nada, conta, nada, nada), new PrecosService(nada, nada), new ComprasAjustesService(nada, nada),
+      pedidos, new PrecosService(nada, nada), new ComprasAjustesService(nada, nada, nada), new EnviosService(nada, pedidos, nada, nada, nada, nada),
+      new ComprasPinService(nada, nada), new ModeloDoPedidoService(nada, nada, nada),
     );
     const quem = { tenantId: 'empresa', colaboradorId: 'pessoa', categoria: 'presidente', nome: 'Paulo' };
     for (const { metodo } of ROTAS.filter((r) => r.metodo !== 'disponivel')) {
@@ -115,6 +134,7 @@ describe('a chave de ligar', () => {
     }
     expect(porta.disponivel()).toEqual({ ligado: false });
     await expect(new PedidosProntosRotina(nada, conta).rodar()).resolves.toBeUndefined();
+    await expect(new EnviosRotina(nada, nada).rodar()).resolves.toBeUndefined();
     await expect(new ConabRotina(nada).rodar()).resolves.toBeUndefined();
   });
 });

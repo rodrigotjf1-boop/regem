@@ -4,6 +4,7 @@ import {
   chegouOuPediram, entregaDe, mudarQuantidades, nomeDoPedido, planejar, proximaConta, soInteira, totalDasLinhas,
   type Gravar, type InsumoDaConta, type LinhaDoRascunho, type OQueHa, type RascunhoAberto,
 } from './pedidos-prontos';
+import type { DoEnvio } from './envio/envio.telas';
 import { naGaveta, naLista, porQueFechou, soInteiraPorExtenso } from './pedidos-prontos.telas';
 import { embalagemDaCompra, usoPorDia, type Base, type Entrega, type Evento, type PedidoAberto } from './quanto-pedir';
 import type { RascunhoLido } from './rascunhos.banco';
@@ -34,7 +35,7 @@ const com = (mudados: Record<string, Partial<InsumoDaConta>>) => DO_PEDIDO.map((
 /** O que foi planejado, como estaria no banco na vez seguinte. */
 const aberto = (g: Gravar, o: Partial<RascunhoAberto> = {}): RascunhoAberto => ({
   id: `r-${g.fornecedorId}`, numero: 4, versao: g.versao, fornecedorId: g.fornecedorId, entregaEm: g.quando.chega, entregaAs: g.entregaAs, seguinteEm: g.quando.volta,
-  limiteDia: g.quando.limiteDia, limiteHora: g.quando.limiteHora, mexido: false, linhas: g.linhas, ...o,
+  limiteDia: g.quando.limiteDia, limiteHora: g.quando.limiteHora, mexido: false, preso: false, linhas: g.linhas, ...o,
 });
 const doFornecedor = (p: { gravar: Gravar[] }, id: string) => p.gravar.find((g) => g.fornecedorId === id) as Gravar;
 const primeiro = () => planejar(ha()).gravar.map((g) => aberto(g));
@@ -220,29 +221,32 @@ describe('o que a pessoa escreve', () => {
 
 describe('como a pessoa vê o pedido', () => {
   const LOJA = { fuso: null };
+  /** Quem manda, sem nada mandado ainda. O que muda aqui está em `envio/envio.telas.spec.ts`. */
+  const ENVIO: DoEnvio = { acao: 'mandar', porque: null, pediu: null, ultimo: null };
   /** O rascunho do plano como o banco o devolve. */
   const lido = (g: Gravar, o: Partial<RascunhoLido> = {}): RascunhoLido => ({
     ...aberto(g), numero: 4, situacao: 'aberto', loja: { id: 'centro', nome: 'Loja Centro' },
     fornecedor: { id: 'litoral', nome: 'Bebidas Litoral', contato: 'Caio', telefone: null, email: null },
-    totalCentavos: g.totalCentavos, contaEm: AGORA.toISOString(), mexidoEm: null, mexidoPorNome: null, fechadoEm: null, fechadoPorNome: null, listaId: null,
+    totalCentavos: g.totalCentavos, contaEm: AGORA.toISOString(), mexidoEm: null, mexidoPorNome: null, pediu: null, fechadoEm: null, fechadoPorNome: null, listaId: null,
     linhas: g.linhas.map((l) => ({ ...l, nome: insumo(l.itemId).nome, marcas: [] })), ...o,
   });
   const litoral = () => planejar(ha()).gravar[0];
 
   it('a linha da lista', () => {
-    expect(naLista(lido(litoral()), LOJA, AGORA, true)).toEqual({
+    expect(naLista(lido(litoral()), LOJA, AGORA, true, ENVIO)).toEqual({
       id: 'r-litoral', numero: 4, versao: 1, loja: { id: 'centro', nome: 'Loja Centro' }, fornecedor: { id: 'litoral', nome: 'Bebidas Litoral' },
       produtos: ['Refrigerante em lata', 'Cerveja long neck'], entrega: { dia: '2027-01-13', hora: '09:00' },
       limite: { dia: HOJE, hora: '15:00', passou: false, texto: 'Mande até hoje, 15:00' }, totalCentavos: 183540, semPreco: 0, mexido: false,
+      envio: ENVIO,
     });
     // Depois da hora (só o mexido fica): a tela diz que passou.
-    expect(naLista(lido(litoral(), { mexido: true }), LOJA, new Date('2027-01-12T18:00:00Z'), true).limite).toMatchObject({
+    expect(naLista(lido(litoral(), { mexido: true }), LOJA, new Date('2027-01-12T18:00:00Z'), true, ENVIO).limite).toMatchObject({
       passou: true, texto: 'Era para mandar até hoje, 15:00',
     });
   });
 
   it('a gaveta: cada quantidade com a conta aberta, e o jogo explicado uma vez', () => {
-    const g = naGaveta(lido(litoral()), LOJA, new Date('2027-01-12T12:30:00Z'), true);
+    const g = naGaveta(lido(litoral()), LOJA, new Date('2027-01-12T12:30:00Z'), true, ENVIO);
     expect(g).toMatchObject({
       situacao: 'aberto', fechado: null, listaId: null, chega: 'Chega em quarta, 13/01, às 09:00. A entrega seguinte é em quarta, 20/01.',
       contaEm: 'hoje, às 07:00', quemMexeu: null,
@@ -258,13 +262,13 @@ describe('como a pessoa vê o pedido', () => {
   });
 
   it('quem não vê valores recebe o mesmo pedido sem nenhum valor em reais', () => {
-    const g = naGaveta(lido(litoral()), LOJA, AGORA, false);
+    const g = naGaveta(lido(litoral()), LOJA, AGORA, false, ENVIO);
     expect([g.totalCentavos, ...g.itens.flatMap((i) => [i.precoCentavos, i.totalCentavos])]).toEqual(Array(7).fill(null));
-    expect(naLista(lido(litoral()), LOJA, AGORA, false).totalCentavos).toBeNull();
+    expect(naLista(lido(litoral()), LOJA, AGORA, false, ENVIO).totalCentavos).toBeNull();
     expect(JSON.stringify(g)).not.toMatch(/R\$|3780|94500|183540/);
     expect(g.itens[0].conta).toContain('em fardo de 12: 300');
     // Sem o total à vista, o aviso do que ficou fora dele não diz nada; o do mínimo continua.
-    const semPreco = naGaveta(lido(planejar(ha({ insumos: com({ refri: { minimo: 0, preco: null } }) })).gravar[0]), LOJA, AGORA, false);
+    const semPreco = naGaveta(lido(planejar(ha({ insumos: com({ refri: { minimo: 0, preco: null } }) })).gravar[0]), LOJA, AGORA, false, ENVIO);
     expect(semPreco.itens[0].avisos).toEqual(['Sem mínimo no cadastro: a conta não deixa folga.']);
   });
 
@@ -273,7 +277,7 @@ describe('como a pessoa vê o pedido', () => {
     const insumos = com({
       refri: { minimo: 0, preco: null, saldo: -3, saidas: { venda: 1000, producao: 40, perda: 6 }, pedidos: [esquecido, { ...esquecido, nome: 'Sem loja', daLoja: false }] },
     });
-    const g = naGaveta(lido(planejar(ha({ insumos })).gravar[0]), LOJA, AGORA, true);
+    const g = naGaveta(lido(planejar(ha({ insumos })).gravar[0]), LOJA, AGORA, true, ENVIO);
     expect(g.itens[0]).toMatchObject({ tem: '0 latas', precoCentavos: null, totalCentavos: null });
     expect(g.itens[0].saidas).toBe('No período olhado, saíram 1.000 latas na venda e 40 latas na produção. A perda de 6 latas ficou fora da conta.');
     expect(g.itens[0].avisos).toEqual([
@@ -290,7 +294,7 @@ describe('como a pessoa vê o pedido', () => {
     const r = mexido([{ itemId: 'refri', embalagens: 30 }]);
     const g = naGaveta(
       lido(litoral(), { ...r, mexidoEm: '2027-01-11T19:20:00.000Z', mexidoPorNome: 'Bruna', linhas: r.linhas.map((l) => ({ ...l, nome: insumo(l.itemId).nome, marcas: [] })) }),
-      LOJA, AGORA, true,
+      LOJA, AGORA, true, ENVIO,
     );
     expect(g.quemMexeu).toEqual({ nome: 'Bruna', quando: 'ontem, às 16:20' });
     expect(g.itens.map((i) => i.quemMudou)).toEqual(['Bruna', null, null]);

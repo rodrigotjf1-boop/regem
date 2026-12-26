@@ -4,6 +4,7 @@ import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { somarDias } from '../perfil-cliente/calendario-regra';
 import { ComprasAjustesService } from './compras-ajustes.service';
+import { ComprasPinService } from './compras-pin.service';
 import {
   abrirABancada, arquivosDaConab, inserir, inserirVarias, receberNota, semearALojaDoPrototipo, semearOsPratos, type Bancada, type LojaDoPrototipo,
 } from './compras-prontas.semente.teste-spec';
@@ -52,7 +53,7 @@ descrever('o preço de cada insumo (Postgres)', () => {
     const auditoria = new AuditoriaService(bancada.db);
     precos = new PrecosService(bancada.db, auditoria);
     conab = new ConabRotina(bancada.db);
-    ajustes = new ComprasAjustesService(bancada.db, auditoria);
+    ajustes = new ComprasAjustesService(bancada.db, auditoria, new ComprasPinService(bancada.db, auditoria));
     await esvaziarAConab();
 
     await q(`insert into empresa (id, nome) values ($1, 'Lanchonete de Teste'), ($2, 'Vizinha de Teste')`, [T, V]);

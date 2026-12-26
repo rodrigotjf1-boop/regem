@@ -25,6 +25,12 @@ import { FONTES, type Fonte } from '../conab';
 // |                                       |                                         | janelaSemanas? | 2, 4 ou 8                                |
 // |                                       |                                         | avisarAcimaPontos? | 3, 5 ou 10                           |
 // |                                       |                                         | altasSeguidas? | 0 (não avisar), 3 ou 5                   |
+// |                                       |                                         | tetoDiaCentavos? | 0 (sem teto), 100.000, 250.000 ou 500.000 |
+// |                                       |                                         | gerenteManda?  | ligado ou desligado                      |
+// |                                       |                                         | mandarPor?     | email, whatsapp ou so_email              |
+// |                                       |                                         | responderEm?   | 2h, 4h ou 1d                             |
+// |                                       |                                         | cotarCom?      | 2 ou 3                                   |
+// |                                       |                                         | pin?           | o de aprovação, quando o teto muda       |
 // | POST /fornecedores/:id/entrega        | Cadastros › Fornecedores › "Quando entrega" | versao     | a que a tela mostrou (0 = nada gravado)  |
 // |                                       |                                         | dias           | 0 (domingo) a 6 (sábado), sem repetir; vazio = tirar |
 // |                                       |                                         | entregaAs, pedeAte | HH:MM ou nulo                        |
@@ -36,7 +42,7 @@ export const MAX_EMBALAGENS = 100_000;
 const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
 const lista = (l: readonly unknown[]) => l as unknown[];
 
-class ComVersao {
+export class ComVersao {
   @IsInt({ message: 'versao: a que a tela mostrou.' })
   @Min(0, { message: 'versao: a que a tela mostrou.' })
   versao!: number;
@@ -64,7 +70,7 @@ export class QuantidadesDto extends ComVersao {
 
 export class VoltarDto extends ComVersao {}
 
-class MarcaDoItem {
+export class MarcaDoItem {
   @IsUUID('loose', { message: 'marcas: cada insumo vem pelo id dele.' })
   itemId!: string;
 
@@ -109,6 +115,11 @@ export class DePropositoDto {
 export const JANELAS = [2, 4, 8] as const;
 export const PONTOS = [3, 5, 10] as const;
 export const ALTAS = [0, 3, 5] as const;
+/** Em centavos, por dia e por loja; zero é sem teto. */
+export const TETOS = [0, 100_000, 250_000, 500_000] as const;
+export const MANDAR_POR = ['email', 'whatsapp', 'so_email'] as const;
+export const RESPONDER_EM = ['2h', '4h', '1d'] as const;
+export const COTAR_COM = [2, 3] as const;
 
 export class AjustesDasComprasDto {
   @IsOptional()
@@ -130,6 +141,31 @@ export class AjustesDasComprasDto {
   @IsOptional()
   @IsIn(lista(ALTAS), { message: `altasSeguidas: ${ALTAS.join(', ')}.` })
   altasSeguidas?: (typeof ALTAS)[number];
+
+  @IsOptional()
+  @IsIn(lista(TETOS), { message: `tetoDiaCentavos: ${TETOS.join(', ')}.` })
+  tetoDiaCentavos?: (typeof TETOS)[number];
+
+  @IsOptional()
+  @IsBoolean({ message: 'gerenteManda: ligado ou desligado.' })
+  gerenteManda?: boolean;
+
+  @IsOptional()
+  @IsIn(lista(MANDAR_POR), { message: `mandarPor: ${MANDAR_POR.join(', ')}.` })
+  mandarPor?: (typeof MANDAR_POR)[number];
+
+  @IsOptional()
+  @IsIn(lista(RESPONDER_EM), { message: `responderEm: ${RESPONDER_EM.join(', ')}.` })
+  responderEm?: (typeof RESPONDER_EM)[number];
+
+  @IsOptional()
+  @IsIn(lista(COTAR_COM), { message: `cotarCom: ${COTAR_COM.join(', ')}.` })
+  cotarCom?: (typeof COTAR_COM)[number];
+
+  @IsOptional()
+  @IsString({ message: 'pin: o PIN de aprovação.' })
+  @MaxLength(12, { message: 'pin: o PIN de aprovação.' })
+  pin?: string;
 }
 
 export class EntregaDoFornecedorDto extends ComVersao {

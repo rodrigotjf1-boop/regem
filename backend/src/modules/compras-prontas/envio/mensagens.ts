@@ -1,0 +1,73 @@
+import { sql } from 'drizzle-orm';
+import { linhas, type Executor } from '../compras-prontas.comum';
+import { marcasDoPedido, oQueVai, type MarcaEscolhida } from '../pedido-que-vai';
+import { totalDasLinhas } from '../pedidos-prontos';
+import { embalagensPorExtenso, emLista } from '../quanto-pedir.textos';
+import type { LinhaLida, RascunhoLido } from '../rascunhos.banco';
+import { conferirTextoDoPedido } from './envio';
+import { assuntoDoPedido, quemPede, textoDoPedido } from './envio.textos';
+
+// A MENSAGEM DE UM RASCUNHO, montada com o que o banco tem agora: a mesma na tela, antes de mandar, e na reserva, com o rascunho travado.
+
+export type Mensagem = {
+  tipo: 'pedido' | 'cotacao';
+  rascunhoId: string;
+  numero: number;
+  versao: number;
+  fornecedor: { id: string; nome: string };
+  assunto: string;
+  texto: string;
+  arquivo: string;
+  /** As do modelo da Meta: quem recebe, quem pede e o que é. */
+  variaveis: string[];
+  /** O que conta no teto do dia; nulo: a mensagem não compra nada. */
+  valorCentavos: number | null;
+  /** Os produtos sem preço de nota: o valor deles ninguém sabe. */
+  semPreco: string[];
+  /** A marca de cada produto, para o pedido que nasce depois de a mensagem ir. */
+  marcas: ReadonlyMap<string, string>;
+  /** Os que têm duas marcas ou mais e nenhuma escolhida: a pessoa escolhe antes. */
+  semMarca: LinhaLida[];
+  /** Por que este texto não pode ir; nulo: pode. */
+  conferir: (escrito: string) => string | null;
+};
+
+/** "Burger da Praça, loja Centro": quem o fornecedor lê que está pedindo. */
+export async function lerQuemPede(ex: Executor, tenantId: string, loja: string): Promise<string> {
+  const [e] = linhas(await ex.execute(sql`select nome from empresa where id = ${tenantId}::uuid`));
+  return quemPede(String(e?.nome ?? ''), loja);
+}
+
+export function mensagemDoPedido(r: RascunhoLido, de: string, escolhidas: readonly MarcaEscolhida[]): Mensagem {
+  const vao = oQueVai(r);
+  const { marcas, faltam } = marcasDoPedido(vao, escolhidas);
+  const partes = {
+    numero: r.numero, de, fornecedor: r.fornecedor.nome, contato: r.fornecedor.contato, entregaEm: r.entregaEm, entregaAs: r.entregaAs,
+    linhas: vao.map((l) => ({ nome: l.nome, marca: marcas.get(l.itemId) ?? null, quanto: embalagensPorExtenso(l.embalagens, l.conta.conta.embalagem, l.conta.unidade) })),
+  };
+  const texto = textoDoPedido(partes);
+  return {
+    tipo: 'pedido',
+    rascunhoId: r.id,
+    numero: r.numero,
+    versao: r.versao,
+    fornecedor: { id: r.fornecedorId, nome: r.fornecedor.nome },
+    assunto: assuntoDoPedido(partes),
+    texto,
+    arquivo: `pedido-de-compra-${r.numero}.pdf`,
+    variaveis: [r.fornecedor.contato || r.fornecedor.nome, de, `o pedido de compra nº ${r.numero}`],
+    valorCentavos: totalDasLinhas(vao),
+    semPreco: vao.filter((l) => l.precoCentavos === null).map((l) => l.nome),
+    marcas,
+    semMarca: faltam,
+    conferir: (escrito) => {
+      const { faltam: tirou, sobram: pos } = conferirTextoDoPedido(texto, escrito);
+      if (!tirou.length && !pos.length) return null;
+      return [
+        'O produto e a quantidade mudam no pedido, não no texto.',
+        ...(tirou.length ? [`Falta: ${emLista(tirou)}.`] : []),
+        ...(pos.length ? [`Não está no pedido: ${emLista(pos)}.`] : []),
+      ].join(' ');
+    },
+  };
+}

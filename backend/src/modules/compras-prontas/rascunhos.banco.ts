@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { sql, type SQL } from 'drizzle-orm';
+import type { AuthUser } from '../../auth/auth-user';
 import { linhas, listaPg, sqlInstante, type Executor, type Loja } from './compras-prontas.comum';
 import { marcasDe } from './insumos-da-loja.leitura';
 import { entregaDe, type ContaGuardada, type LinhaDoRascunho, type Plano, type RascunhoAberto } from './pedidos-prontos';
@@ -15,7 +16,8 @@ const hora = (c: SQL): SQL => sql`to_char(${c}, 'HH24:MI')`;
 const COLUNAS = sql`
   r.id::text as id, r.numero, r.versao, r.situacao, r.fornecedor_id::text as fornecedor_id, ${dia(sql`r.entrega_em`)} as entrega_em,
   ${hora(sql`r.entrega_as`)} as entrega_as, ${dia(sql`r.seguinte_em`)} as seguinte_em, ${dia(sql`r.limite_dia`)} as limite_dia,
-  ${hora(sql`r.limite_hora`)} as limite_hora, r.mexido_em is not null as mexido`;
+  ${hora(sql`r.limite_hora`)} as limite_hora, r.mexido_em is not null as mexido,
+  exists (select 1 from compra_envio e where e.rascunho_id = r.id and e.situacao in ('mandando', 'mandado', 'nao_sei')) as preso`;
 
 const montar = (r: any): Omit<RascunhoAberto, 'linhas'> => ({
   id: r.id,
@@ -28,6 +30,7 @@ const montar = (r: any): Omit<RascunhoAberto, 'linhas'> => ({
   limiteDia: r.limite_dia,
   limiteHora: r.limite_hora ?? null,
   mexido: !!r.mexido,
+  preso: !!r.preso,
 });
 
 // ─── Ler ─────────────────────────────────────────────────────────────────────
@@ -78,6 +81,7 @@ export async function lerRascunhosAbertos(tx: Executor, tenantId: string, lojaId
 }
 
 export type Quem = { id: string | null; nome: string | null };
+export const quemE = (u: Pick<AuthUser, 'colaboradorId' | 'nome'>): Quem => ({ id: u.colaboradorId ?? null, nome: u.nome ?? null });
 
 /** O rascunho com tudo o que a tela mostra, em qualquer situação. */
 export type RascunhoLido = Omit<RascunhoAberto, 'linhas'> & {
@@ -88,6 +92,8 @@ export type RascunhoLido = Omit<RascunhoAberto, 'linhas'> & {
   contaEm: string;
   mexidoEm: string | null;
   mexidoPorNome: string | null;
+  /** Passa do teto, e quem não pode mandar pediu ao presidente. */
+  pediu: { em: string; nome: string | null } | null;
   fechadoEm: string | null;
   fechadoPorNome: string | null;
   /** O pedido em Estoque › Pedidos que nasceu dele, enquanto existir: excluído, volta nulo. */
@@ -102,7 +108,8 @@ export async function lerRascunhos(ex: Executor, tenantId: string, lojas: readon
     await ex.execute(sql`
       select ${COLUNAS}, r.unidade_id::text as loja, f.nome as fornecedor, f.contato, f.telefone, f.email, r.total_centavos,
              ${sqlInstante(sql`r.conta_em`)} as conta_em, ${sqlInstante(sql`r.mexido_em`)} as mexido_em, r.mexido_por_nome,
-             ${sqlInstante(sql`r.fechado_em`)} as fechado_em, r.fechado_por_nome, l.id::text as lista_id
+             ${sqlInstante(sql`r.pediu_em`)} as pediu_em, r.pediu_por_nome, ${sqlInstante(sql`r.fechado_em`)} as fechado_em, r.fechado_por_nome,
+             l.id::text as lista_id
         from compra_rascunho r join fornecedor f on f.id = r.fornecedor_id and f.tenant_id = r.tenant_id
         left join compra_lista l on l.id = r.compra_lista_id and l.tenant_id = r.tenant_id and l.deleted_at is null
        where r.tenant_id = ${tenantId}::uuid and r.unidade_id = any(${listaPg(lojas.map((l) => l.id))}::uuid[]) and r.tipo = 'pedido'
@@ -119,6 +126,7 @@ export async function lerRascunhos(ex: Executor, tenantId: string, lojas: readon
     contaEm: r.conta_em,
     mexidoEm: r.mexido_em ?? null,
     mexidoPorNome: r.mexido_por_nome ?? null,
+    pediu: r.pediu_em ? { em: r.pediu_em, nome: r.pediu_por_nome ?? null } : null,
     fechadoEm: r.fechado_em ?? null,
     fechadoPorNome: r.fechado_por_nome ?? null,
     listaId: r.lista_id ?? null,
@@ -169,6 +177,22 @@ export async function fecharRascunhos(
   await tx.execute(sql`
     update compra_rascunho_item set vale = false
      where tenant_id = ${tenantId}::uuid and rascunho_id = any(${listaPg(fechar.map((f) => f.id))}::uuid[]) and vale`);
+}
+
+/** A marca que a pessoa escolheu ao mandar: o pedido que nasce depois do envio lê daqui. */
+export async function gravarMarcas(tx: Executor, tenantId: string, rascunhoId: string, marcas: ReadonlyMap<string, string>): Promise<void> {
+  if (!marcas.size) return;
+  await tx.execute(sql`
+    update compra_rascunho_item x set marca = m.marca
+      from jsonb_to_recordset(${JSON.stringify([...marcas].map(([item, marca]) => ({ item, marca })))}::jsonb) as m(item uuid, marca text)
+     where x.rascunho_id = ${rascunhoId}::uuid and x.tenant_id = ${tenantId}::uuid and x.item_id = m.item`);
+}
+
+/** Quem não pode mandar pediu ao presidente. Quem pediu primeiro fica. */
+export async function gravarQuemPediu(tx: Executor, tenantId: string, rascunhoId: string, agora: Date, quem: Quem): Promise<void> {
+  await tx.execute(sql`
+    update compra_rascunho set pediu_em = ${agora.toISOString()}::timestamptz, pediu_por = ${quem.id}::uuid, pediu_por_nome = ${quem.nome}::text
+     where id = ${rascunhoId}::uuid and tenant_id = ${tenantId}::uuid and pediu_em is null`);
 }
 
 /** Troca as linhas dos rascunhos por estas. Primeiro saem as de todos: o insumo que mudou de fornecedor não esbarra no índice. */

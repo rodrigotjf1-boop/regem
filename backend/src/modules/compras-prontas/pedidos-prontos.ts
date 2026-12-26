@@ -16,6 +16,7 @@ import {
 //  • ninguém mexeu: a conta nova passa por cima, e ele se fecha sozinho quando a hora passa ou quando nada mais falta;
 //  • alguém mexeu: as quantidades ficam como a pessoa deixou. A conta ao lado se atualiza, o insumo novo entra com zero, e ele só se
 //    fecha depois do dia da entrega;
+//  • está preso (a mensagem dele está saindo, ou não se sabe se foi): nada muda até o dia da entrega, e nada dele entra em outro;
 //  • cada insumo vale em um rascunho só: o que está num rascunho mexido não entra em outro (V148).
 
 /** Quantos dias antes do último dia de pedir o rascunho aparece: dois, para o fim de semana não esconder o de segunda cedo. */
@@ -62,6 +63,8 @@ export type RascunhoAberto = {
   limiteDia: string;
   limiteHora: string | null;
   mexido: boolean;
+  /** Há um envio de pé (`DE_PE`): o fornecedor pode já ter lido este pedido. */
+  preso: boolean;
   linhas: LinhaDoRascunho[];
 };
 
@@ -147,11 +150,13 @@ export function planejar(h: OQueHa): Plano {
   const fechar: Fechar[] = [];
   const gravar: Gravar[] = [];
   const entregam = new Map(h.fornecedores.map((f) => [f.id, f]));
+  const parados = new Map<string, RascunhoAberto>();
   const mexidos = new Map<string, RascunhoAberto>();
   const livres = new Map<string, RascunhoAberto>();
   for (const r of h.abertos) {
-    if (r.mexido && agora.dia <= r.entregaEm) mexidos.set(r.fornecedorId, r);
-    else if (r.mexido || (entregam.has(r.fornecedorId) && passouDaHora(r, agora))) fechar.push({ id: r.id, situacao: 'passou' });
+    if (r.preso && agora.dia <= r.entregaEm) parados.set(r.fornecedorId, r);
+    else if (r.mexido && agora.dia <= r.entregaEm) mexidos.set(r.fornecedorId, r);
+    else if (r.preso || r.mexido || (entregam.has(r.fornecedorId) && passouDaHora(r, agora))) fechar.push({ id: r.id, situacao: 'passou' });
     else if (!entregam.has(r.fornecedorId)) fechar.push({ id: r.id, situacao: 'descartado' });
     else livres.set(r.fornecedorId, r);
   }
@@ -160,6 +165,8 @@ export function planejar(h: OQueHa): Plano {
   /** Quem a pessoa já pôs num pedido: vale ali, e em nenhum outro. */
   const presos = new Map<string, string>();
   for (const r of mexidos.values()) for (const l of r.linhas) if (l.embalagens > 0 && insumos.has(l.itemId)) presos.set(l.itemId, r.id);
+  // O parado não é regravado: a linha dele fica no banco, também a de quantidade zero, e o insumo não cabe em outro.
+  for (const r of parados.values()) for (const l of r.linhas) presos.set(l.itemId, r.id);
   const doFornecedor = (id: string, rascunho: string | null) =>
     h.insumos.filter((i) => (presos.has(i.id) ? presos.get(i.id) === rascunho : i.fornecedorId === id));
 
@@ -206,7 +213,7 @@ export function planejar(h: OQueHa): Plano {
 
   // ── Os outros: a conta de agora inteira ──
   for (const f of h.fornecedores) {
-    if (mexidos.has(f.id)) continue;
+    if (mexidos.has(f.id) || parados.has(f.id)) continue;
     const r = livres.get(f.id) ?? null;
     const quando = quandoPedir(f, agora);
     if (!quando || diasEntre(agora.dia, quando.limiteDia) > ANTECEDENCIA || h.resolvidas.has(entregaDe(f.id, quando.chega))) {

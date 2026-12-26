@@ -1,4 +1,5 @@
 import { agoraNaLoja, type Agora, type Loja } from './compras-prontas.comum';
+import type { DoEnvio } from './envio/envio.telas';
 import { passouDaHora, soInteira, type ContaGuardada, type LinhaDoRascunho } from './pedidos-prontos';
 import { DIAS_DE_ATRASO, type PedidoAberto } from './quanto-pedir';
 import {
@@ -24,6 +25,7 @@ export type PedidoNaLista = {
   /** Quantos vão sem preço de nota: ficam fora do total. */
   semPreco: number;
   mexido: boolean;
+  envio: DoEnvio;
 };
 
 export type ItemDoPedido = {
@@ -75,7 +77,7 @@ export type PedidoNaGaveta = Omit<PedidoNaLista, 'fornecedor' | 'produtos'> & {
 const dinheiro = (centavos: number | null, ver: boolean): number | null => (ver ? centavos : null);
 const vao = (r: RascunhoLido): LinhaLida[] => r.linhas.filter((l) => l.embalagens > 0);
 
-function comum(r: RascunhoLido, agora: Agora, ver: boolean) {
+function comum(r: RascunhoLido, agora: Agora, ver: boolean, envio: DoEnvio) {
   const passou = passouDaHora(r, agora);
   return {
     id: r.id,
@@ -87,6 +89,7 @@ function comum(r: RascunhoLido, agora: Agora, ver: boolean) {
     totalCentavos: dinheiro(r.totalCentavos, ver),
     semPreco: vao(r).filter((l) => l.precoCentavos === null).length,
     mexido: r.mexido,
+    envio,
   };
 }
 
@@ -95,14 +98,14 @@ type DaLoja = Pick<Loja, 'fuso'>;
 export const quandoNaLoja = (em: string, loja: DaLoja, instante: Date): string =>
   quandoPorExtenso(agoraNaLoja(loja.fuso, new Date(em)), agoraNaLoja(loja.fuso, instante).dia);
 
-export const naLista = (r: RascunhoLido, loja: DaLoja, instante: Date, ver: boolean): PedidoNaLista => ({
-  ...comum(r, agoraNaLoja(loja.fuso, instante), ver),
+export const naLista = (r: RascunhoLido, loja: DaLoja, instante: Date, ver: boolean, envio: DoEnvio): PedidoNaLista => ({
+  ...comum(r, agoraNaLoja(loja.fuso, instante), ver, envio),
   fornecedor: { id: r.fornecedor.id, nome: r.fornecedor.nome },
   produtos: vao(r).map((l) => l.nome),
 });
 
-export const naGaveta = (r: RascunhoLido, loja: DaLoja, instante: Date, ver: boolean): PedidoNaGaveta => ({
-  ...comum(r, agoraNaLoja(loja.fuso, instante), ver),
+export const naGaveta = (r: RascunhoLido, loja: DaLoja, instante: Date, ver: boolean, envio: DoEnvio): PedidoNaGaveta => ({
+  ...comum(r, agoraNaLoja(loja.fuso, instante), ver, envio),
   fornecedor: r.fornecedor,
   situacao: r.situacao,
   fechado: porQueFechou(r),
@@ -183,7 +186,7 @@ export function porQueFechou(r: Pick<RascunhoLido, 'situacao' | 'fechadoPorNome'
       if (!r.listaId) return 'O pedido que nasceu dele foi excluído. Se ainda faltar alguma coisa, sai outro pedido pronto, com outro número.';
       return `Já virou pedido${r.fechadoPorNome ? `: quem abriu foi ${r.fechadoPorNome}` : ''}. Ele está em Estoque › Pedidos.`;
     case 'enviado':
-      return 'Já foi enviado ao fornecedor.';
+      return `Já foi enviado ao fornecedor.${r.listaId ? ' Ele está em Estoque › Pedidos.' : ''}`;
     case 'passou':
       return 'A hora de pedir para esta entrega passou.';
     case 'sem_itens':

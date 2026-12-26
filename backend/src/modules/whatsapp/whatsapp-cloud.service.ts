@@ -1930,6 +1930,37 @@ export class WhatsappCloudService {
   }
 
   /**
+   * UM PDF NO CABEÇALHO DE UM MODELO APROVADO (o pedido de compra ao fornecedor, `compras-prontas/envio`): vale também fora da janela de
+   * 24 h, onde a Meta não aceita o documento solto. Sobe o arquivo e manda pelo id. Entra na caixa de conversas com o texto do pedido, que
+   * é o que a loja lê ali. Lança na recusa, como os outros envios.
+   */
+  async enviarModeloComPdf(
+    tenantId: string,
+    numero: string,
+    m: { modelo: string; variaveis: string[]; pdf: Buffer; arquivo: string; texto: string },
+  ) {
+    const para = soDigitos(numero);
+    if (!para) throw new BadRequestException('Número inválido.');
+    if (!m.pdf?.length) throw new BadRequestException('Documento vazio.');
+    const cfg = await this.cfgDoEnvio(tenantId);
+    const midiaId = await this.subirPdf(cfg.waCloudPhoneId!, m.pdf, m.arquivo);
+    const r = await this.postarMensagem(cfg.waCloudPhoneId!, {
+      to: para,
+      type: 'template',
+      template: {
+        name: m.modelo,
+        language: { code: 'pt_BR' },
+        components: [
+          { type: 'header', parameters: [{ type: 'document', document: { id: midiaId, filename: m.arquivo } }] },
+          ...componentesDoModelo(m.variaveis),
+        ],
+      },
+    });
+    await this.gravar({ tenantId, telefone: para, direcao: 'saida', tipo: 'document', texto: m.texto, midiaId, wamid: r.wamid, status: r.status });
+    return { ok: true, id: r.wamid };
+  }
+
+  /**
    * UM PDF COM O BOTÃO DE LINK (contratação, frente 3, fase 8: o recibo da conta do dia), dentro da janela de 24 h: a mensagem
    * interativa `cta_url` com o documento no cabeçalho [o documento pelo id nesse cabeçalho: confirmar na doc da Meta]. Se a Meta
    * RECUSAR essa forma, o mesmo PDF vai como documento, com o texto e o endereço na legenda; sem resposta, não repete (pode ter

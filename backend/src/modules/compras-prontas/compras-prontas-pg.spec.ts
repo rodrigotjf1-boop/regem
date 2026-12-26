@@ -9,6 +9,7 @@ import { FornecedorService } from '../fornecedor/fornecedor.service';
 import { ModuloService } from '../modulo/modulo.service';
 import { somarDias } from '../perfil-cliente/calendario-regra';
 import { ComprasAjustesService, DE_FABRICA } from './compras-ajustes.service';
+import { ComprasPinService } from './compras-pin.service';
 import type { Loja } from './compras-prontas.comum';
 import {
   abrirABancada, acertarOSaldo, aoMeioDia, apagarOsJogos, inserir, inserirVarias, linhaDoMovimento, receberNota, semearALojaDoPrototipo, semearOsJogos,
@@ -78,7 +79,7 @@ descrever('compras e fornecedores (Postgres)', () => {
     conta = new ContaDaLojaService(db);
     compras = new ComprasService(db, { emit: () => true } as any, auditoria);
     pedidos = new PedidosProntosService(db, conta, compras, auditoria);
-    ajustes = new ComprasAjustesService(db, auditoria);
+    ajustes = new ComprasAjustesService(db, auditoria, new ComprasPinService(db, auditoria));
     rotina = new PedidosProntosRotina(db, conta);
 
     await q(`insert into empresa (id, nome) values ($1, 'Lanchonete de Teste'), ($2, 'Vizinha de Teste'), ($3, 'Loja Grande de Teste')`, [T, V, G]);
@@ -244,6 +245,7 @@ descrever('compras e fornecedores (Postgres)', () => {
       ligado: true,
       conta: { em: 'hoje, às 07:00', proxima: 'amanhã, às 07:00', falhou: false },
       pedidos: [],
+      enviados: [],
       falta: { fornecedores: { quantos: 1, nomes: ['Atacado da Vizinha'] }, comeco: { semMinimo: 1, semFicha: 1 } },
     });
   });
@@ -271,7 +273,7 @@ descrever('compras e fornecedores (Postgres)', () => {
     }
     await recusa(pedidos.ver(renata, p.centro, 'nada', AGORA), 'RASCUNHO_NAO_ENCONTRADO');
     // Quem não tem loja no cadastro: a tela segue como sempre, e a ação diz o motivo.
-    expect(await pedidos.listar({ ...bruna, unidadeId: null } as AuthUser, NIL_UUID, AGORA)).toEqual({ ligado: false, conta: null, pedidos: [], falta: null });
+    expect(await pedidos.listar({ ...bruna, unidadeId: null } as AuthUser, NIL_UUID, AGORA)).toEqual({ ligado: false, conta: null, pedidos: [], enviados: [], falta: null });
     await recusa(pedidos.refazer(bruna, NIL_UUID, AGORA), 'SEM_LOJA');
   });
 
@@ -568,7 +570,7 @@ descrever('compras e fornecedores (Postgres)', () => {
   it('"Deixar o pedido pronto" desligado: nada aparece, nada se apaga, e a tela velha é recusada', async () => {
     const g = await pronto('litoral');
     await ajustes.salvar(renata, { deixarPronto: false }, AGORA);
-    expect(await pedidos.listar(renata, p.centro, AGORA)).toEqual({ ligado: false, conta: null, pedidos: [], falta: null });
+    expect(await pedidos.listar(renata, p.centro, AGORA)).toEqual({ ligado: false, conta: null, pedidos: [], enviados: [], falta: null });
     for (const tentar of [
       () => pedidos.refazer(renata, p.centro, AGORA), () => pedidos.abrir(renata, p.centro, g.id, { versao: 1 }, AGORA),
       () => pedidos.mudarQuantidades(renata, p.centro, g.id, { versao: 1, itens: [{ itemId: p.item.refri, embalagens: 1 }] }, AGORA),
@@ -584,10 +586,11 @@ descrever('compras e fornecedores (Postgres)', () => {
   it('os dias de entrega: quem salvou por último viu o que valia, e a conta passa a usar o fornecedor', async () => {
     const id = p.fornecedor.adega;
     desfazer.push(() => q('delete from compra_fornecedor where fornecedor_id = $1', [id]));
-    expect(await ajustes.lerEntrega(bruna, id)).toEqual({ versao: 0, dias: [], entregaAs: null, pedeAte: null, quem: null, em: null });
+    const doCadastro = { telefone: '(21) 90000-0000', aceite: null };
+    expect(await ajustes.lerEntrega(bruna, id)).toEqual({ versao: 0, dias: [], entregaAs: null, pedeAte: null, quem: null, em: null, ...doCadastro });
     await refazer();
     const novo = { versao: 0, dias: [5, 3], entregaAs: '09:30', pedeAte: null };
-    expect(await ajustes.salvarEntrega(bruna, id, novo, AGORA)).toEqual({ versao: 1, dias: [3, 5], entregaAs: '09:30', pedeAte: null, quem: 'Bruna', em: AGORA.toISOString() });
+    expect(await ajustes.salvarEntrega(bruna, id, novo, AGORA)).toEqual({ versao: 1, dias: [3, 5], entregaAs: '09:30', pedeAte: null, quem: 'Bruna', em: AGORA.toISOString(), ...doCadastro });
     expect(await ajustes.salvarEntrega(bruna, id, novo, depois(1))).toMatchObject({ versao: 1, em: AGORA.toISOString() });
     await recusa(ajustes.salvarEntrega(renata, id, { ...novo, dias: [1] }, depois(1)), 'ENTREGA_MUDOU', { entrega: expect.objectContaining({ versao: 1, dias: [3, 5] }) });
     await recusa(ajustes.salvarEntrega(renata, id, { versao: 1, dias: [], entregaAs: '09:30', pedeAte: null }, depois(1)), 'SEM_DIA_DE_ENTREGA');

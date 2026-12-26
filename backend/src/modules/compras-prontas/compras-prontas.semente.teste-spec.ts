@@ -36,7 +36,8 @@ export async function inserir(q: Consulta, tabela: string, linha: Linha): Promis
 const CHAVES_DO_AMBIENTE = ['EDGE_MODE', 'COMPRAS_PRONTAS', 'NOTAS_SEFAZ'];
 /** O que as specs daqui deixam em cada empresa, na ordem em que sai. */
 const TABELAS = [
-  'compra_rascunho', 'compra_rascunho_loja', 'compra_fornecedor', 'compra_insumo', 'compra_ajuste', 'compra_item', 'compra_lista', 'movimento_estoque', 'recebimento_item',
+  'compra_envio', 'compra_rascunho', 'compra_cotacao', 'compra_rascunho_loja', 'compra_fornecedor', 'compra_insumo', 'compra_ajuste', 'compra_pin', 'compra_item', 'compra_lista',
+  'movimento_estoque', 'recebimento_item',
   'recebimento', 'produto', 'ficha_ingrediente', 'ficha_tecnica', 'item_fornecedor', 'item_conversao', 'item_estoque_unidade', 'item_estoque', 'fornecedor', 'comanda',
   'fiscal_config', 'cardapio_config', 'evento_loja', 'colaborador', 'funcao', 'unidade',
 ];

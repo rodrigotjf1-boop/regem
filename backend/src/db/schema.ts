@@ -4405,9 +4405,9 @@ export const cardapioPapel = pgTable('cardapio_papel', {
   dispensadoPor: uuid('dispensado_por'),
 });
 
-// ===== O pedido pronto e o preço de cada insumo (mig 623, @cloud-only; protótipo `mockups/regem-compras-e-fornecedores.html`) =====
-// O que a pessoa disse, o rascunho que ela viu e o preço público do mercado. O consumo, o saldo e as notas não se copiam: saem dos
-// movimentos na hora da conta (`modules/compras-prontas`). O que cada coluna quer dizer está no cabeçalho da migration.
+// ===== O pedido pronto, o preço, o envio e a cotação (mig 623, @cloud-only; protótipo `mockups/regem-compras-e-fornecedores.html`) =====
+// O que a pessoa disse, o rascunho que ela viu, o que saiu ao fornecedor e o preço público do mercado. O consumo, o saldo e as notas não se
+// copiam: saem dos movimentos na hora da conta (`modules/compras-prontas`). O que cada coluna quer dizer está no cabeçalho da migration.
 export const compraAjuste = pgTable('compra_ajuste', {
   tenantId: uuid('tenant_id')
     .primaryKey()
@@ -4417,7 +4417,11 @@ export const compraAjuste = pgTable('compra_ajuste', {
   contarEventos: boolean('contar_eventos').notNull().default(true),
   avisarAcimaPontos: smallint('avisar_acima_pontos').notNull().default(5), // 3 | 5 | 10
   altasSeguidas: smallint('altas_seguidas').notNull().default(3), // 3 | 5 | 0 = não avisar
-  outros: jsonb('outros').notNull().default({}),
+  tetoDiaCentavos: bigint('teto_dia_centavos', { mode: 'number' }).notNull().default(0), // por loja; 0 = sem teto
+  gerenteManda: boolean('gerente_manda').notNull().default(true),
+  mandarPor: text('mandar_por').notNull().default('email'), // email | whatsapp | so_email
+  responderEm: text('responder_em').notNull().default('4h'), // 2h | 4h | 1d
+  cotarCom: smallint('cotar_com').notNull().default(3), // 2 | 3
   ultimoNumero: integer('ultimo_numero').notNull().default(0), // o contador dos rascunhos da empresa: só cresce
   versao: integer('versao').notNull().default(0), // 0 = ninguém salvou ajuste ainda
   quemId: uuid('quem_id'),
@@ -4435,11 +4439,14 @@ export const compraFornecedor = pgTable('compra_fornecedor', {
   dias: smallint('dias').array().notNull().default([]), // 0 = domingo … 6 = sábado
   entregaAs: time('entrega_as'),
   pedeAte: time('pede_ate'),
-  outros: jsonb('outros').notNull().default({}),
-  versao: integer('versao').notNull().default(1),
+  versao: integer('versao').notNull().default(1), // a dos dias de entrega; 0 = só o aceite foi anotado
   quemId: uuid('quem_id'),
   quemNome: text('quem_nome'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  aceiteEm: date('aceite_em'), // o dia em que aceitou receber pelo WhatsApp da loja
+  aceiteChave: text('aceite_chave'), // em qual número (common/telefone-chave.ts)
+  aceitePor: uuid('aceite_por'),
+  aceitePorNome: text('aceite_por_nome'),
 });
 
 export const compraInsumo = pgTable('compra_insumo', {
@@ -4460,6 +4467,30 @@ export const compraInsumo = pgTable('compra_insumo', {
   umSoPor: uuid('um_so_por'),
   umSoPorNome: text('um_so_por_nome'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const compraCotacao = pgTable('compra_cotacao', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  itemId: uuid('item_id')
+    .notNull()
+    .references(() => itemEstoque.id, { onDelete: 'cascade' }),
+  situacao: text('situacao').notNull().default('aberta'), // aberta | virou_pedido | encerrada | venceu
+  versao: integer('versao').notNull().default(1),
+  quantidade: numeric('quantidade').notNull(), // na unidade do estoque
+  chave: uuid('chave').notNull(),
+  criadaEm: timestamp('criada_em', { withTimezone: true }).notNull().defaultNow(),
+  criadaPor: uuid('criada_por'),
+  criadaPorNome: text('criada_por_nome'),
+  venceEm: timestamp('vence_em', { withTimezone: true }).notNull(),
+  fechadaEm: timestamp('fechada_em', { withTimezone: true }),
+  fechadaPor: uuid('fechada_por'),
+  fechadaPorNome: text('fechada_por_nome'),
 });
 
 export const compraRascunho = pgTable('compra_rascunho', {
@@ -4485,7 +4516,11 @@ export const compraRascunho = pgTable('compra_rascunho', {
   mexidoEm: timestamp('mexido_em', { withTimezone: true }),
   mexidoPor: uuid('mexido_por'),
   mexidoPorNome: text('mexido_por_nome'),
+  pediuEm: timestamp('pediu_em', { withTimezone: true }), // passa do teto: esperando o presidente
+  pediuPor: uuid('pediu_por'),
+  pediuPorNome: text('pediu_por_nome'),
   compraListaId: uuid('compra_lista_id').references(() => compraLista.id, { onDelete: 'set null' }),
+  cotacaoId: uuid('cotacao_id').references(() => compraCotacao.id, { onDelete: 'set null' }),
   dados: jsonb('dados').notNull().default({}),
   criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
   fechadoEm: timestamp('fechado_em', { withTimezone: true }),
@@ -4531,6 +4566,45 @@ export const compraRascunhoLoja = pgTable('compra_rascunho_loja', {
   refeitoEm: timestamp('refeito_em', { withTimezone: true }),
   proximaEm: timestamp('proxima_em', { withTimezone: true }).notNull().defaultNow(),
   falhas: smallint('falhas').notNull().default(0),
+});
+
+export const compraEnvio = pgTable('compra_envio', {
+  id: uuid('id').primaryKey(), // nasce antes do envio: é a chave de repetição que vai ao provedor do e-mail
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  rascunhoId: uuid('rascunho_id')
+    .notNull()
+    .references(() => compraRascunho.id, { onDelete: 'cascade' }),
+  fornecedorId: uuid('fornecedor_id')
+    .notNull()
+    .references(() => fornecedor.id, { onDelete: 'cascade' }),
+  tentativa: uuid('tentativa').notNull(),
+  versao: integer('versao').notNull(),
+  canal: text('canal').notNull(), // email | whatsapp
+  para: text('para').notNull(),
+  paraChave: text('para_chave'),
+  email: text('email'), // o contato do cadastro naquela hora
+  telefone: text('telefone'),
+  contato: text('contato'),
+  assunto: text('assunto').notNull(),
+  texto: text('texto').notNull(),
+  valorCentavos: bigint('valor_centavos', { mode: 'number' }),
+  dia: date('dia').notNull(),
+  situacao: text('situacao').notNull().default('mandando'), // mandando | mandado | nao_saiu | nao_sei | nao_entregue
+  motivo: text('motivo'),
+  provedorId: text('provedor_id'),
+  reservadoEm: timestamp('reservado_em', { withTimezone: true }).notNull().defaultNow(),
+  terminouEm: timestamp('terminou_em', { withTimezone: true }),
+  fechouEm: timestamp('fechou_em', { withTimezone: true }), // o pedido nasceu e está como enviado; nulo num mandado = a rotina completa
+  responderAte: timestamp('responder_ate', { withTimezone: true }),
+  respondidoEm: timestamp('respondido_em', { withTimezone: true }),
+  respostas: jsonb('respostas').notNull().default([]),
+  quemId: uuid('quem_id'),
+  quemNome: text('quem_nome'),
 });
 
 export const compraPin = pgTable(
