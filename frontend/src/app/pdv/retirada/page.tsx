@@ -42,7 +42,8 @@ const NIVEIS: { v: NivelDaEspera; rotulo: string; tom: 'aviso' | 'critico' }[] =
 ];
 const COR_DA_ESPERA: Record<NivelDaEspera, string> = {
   no_prazo: 'bg-muted text-muted-foreground',
-  atencao: 'bg-warn/20 text-foreground',
+  // Amarelo, como o dono pediu (o `warn` do Regem é laranja) e como está no protótipo.
+  atencao: 'bg-yellow-400 text-yellow-950',
   nao_buscou: 'bg-destructive text-white',
 };
 
@@ -602,7 +603,7 @@ function PedidoCard({
   const marca = p.status !== 'concluido' && p.status !== 'cancelado' ? marcaDoCliente(p.naoBusca) : null;
   const avisos = linhaDosAvisos(p.avisadoProntoEm, p.espera);
   const passou = espera !== null && espera.nivel !== 'no_prazo';
-  const contorno = chegou ? 'ring-2 ring-primary' : espera?.nivel === 'nao_buscou' ? 'ring-2 ring-destructive' : espera?.nivel === 'atencao' ? 'ring-2 ring-warn' : '';
+  const contorno = chegou ? 'ring-2 ring-primary' : espera?.nivel === 'nao_buscou' ? 'ring-2 ring-destructive' : espera?.nivel === 'atencao' ? 'ring-2 ring-yellow-500' : '';
   // Quem responde pelo WhatsApp é a gestão, nos pedidos em que a conversa é a da loja.
   const zap = String(p.clienteTelefone ?? '').replace(/\D/g, '');
   const conversa = passou && ehGestor && zap.length >= 10 && CONVERSA_DA_LOJA.includes(String(p.canal ?? '')) ? `/whatsapp?numero=${zap.length <= 11 ? `55${zap}` : zap}` : null;

@@ -90,7 +90,7 @@ export function RetiradaDoCaso({
         (situacao || marca) && (
           <p className="flex flex-wrap gap-1.5 text-xs font-semibold">
             {situacao && (
-              <span className={`rounded-full px-2.5 py-1 ${situacao.nivel === 'nao_buscou' ? 'bg-destructive text-white' : 'bg-warn/20 text-foreground'}`}>
+              <span className={`rounded-full px-2.5 py-1 ${situacao.nivel === 'nao_buscou' ? 'bg-destructive text-white' : 'bg-yellow-400 text-yellow-950'}`}>
                 ⏱ {situacao.texto}
               </span>
             )}

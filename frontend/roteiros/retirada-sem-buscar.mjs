@@ -199,6 +199,8 @@ export default async function roteiroRetiradaSemBuscar({ nav, base, ok, foto, la
           `${w}px · Retirada: cada cartão na situação dele`,
         );
         ok(limpo(await cartao('Bruno Atenção').innerText()).includes('A caminho · espera até'), `${w}px · Retirada: "Estou a caminho" aparece com a hora`);
+        const corDoAtencao = await cartao('Bruno Atenção').getByText(/Atenção · há/).evaluate((el) => getComputedStyle(el).backgroundColor);
+        ok(corDoAtencao === 'rgb(250, 204, 21)', `${w}px · Retirada: "Atenção" em amarelo, como o dono pediu (${corDoAtencao})`);
         const doApp = limpo(await cartao('Davi Aplicativo').innerText());
         ok(!doApp.includes('Falar com o cliente'), `${w}px · Retirada: no iFood, sem "Falar com o cliente" (quem fala é o aplicativo)`);
         await semSobra(page, `${w}px · Retirada`);
