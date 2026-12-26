@@ -8,7 +8,7 @@ import { semOsDados } from '../contas-a-pagar/contas-pelo-mister.service';
 import { acabou } from './agenda.regras';
 import { avisosEmVigor, type AvisosDaAgenda } from './ajustes-da-agenda';
 import { BaseDaAgenda } from './base-da-agenda.service';
-import { CaixaDaAgendaService } from './caixa-da-agenda.service';
+import { CaixaDaAgendaService, decimoNaTela } from './caixa-da-agenda.service';
 import { estadoDoContato, lerContador, type EstadoDoContato } from './contador-e-mes';
 import type { Obrigacao } from './obrigacao-da-agenda';
 
@@ -33,7 +33,7 @@ export type ObrigacaoParaAvisar = Obrigacao & {
   doPapel: boolean;
 };
 export type CaixaParaAvisar = NonNullable<Awaited<ReturnType<CaixaDaAgendaService['caixaDe']>>['conta']>;
-export type DecimoParaAvisar = { ano: number; conta: NonNullable<ReturnType<CaixaDaAgendaService['decimoDe']>['conta']> };
+export type DecimoParaAvisar = { ano: number; conta: NonNullable<ReturnType<typeof decimoNaTela>['conta']> };
 export type EmpresaParaAvisar = {
   tenantId: string;
   /** O fuso da loja mais antiga, que é o da empresa. */
@@ -105,7 +105,7 @@ export class AgendaParaAvisarService {
     const abertas = lida.obrigacoes.filter((o) => !o.fora && !acabou(o.situacao) && o.vence >= ajuste.comecouEm);
     const perguntas = await this.perguntas(tenantId, abertas.flatMap((o) => o.linha?.id ?? []));
     const papeis = new Map(cadastro.lojas.map((l) => [l.id, l.taxa.papel]));
-    const decimo = avisos.decimo ? this.caixa.decimoDe({ ...lida, lojas: cadastro.lojas }) : null;
+    const decimo = avisos.decimo ? decimoNaTela({ ...lida, lojas: cadastro.lojas }) : null;
     return {
       tenantId, fuso: cadastro.empresas[0]?.fuso ?? null, comecouEm: ajuste.comecouEm, avisos, diaDaGuia: ajuste.diaDaGuia,
       contador: { contato: estadoDoContato(contador, ajuste.contador), pelaLoja: ajuste.misterPergunta },

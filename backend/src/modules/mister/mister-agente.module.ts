@@ -32,6 +32,7 @@ import { MisterTelasService } from './mister-telas.service';
 import { MisterTarefasService } from './mister-tarefas.service';
 import { MisterEscalaService } from './mister-escala.service';
 import { MisterContasService } from './mister-contas.service';
+import { MisterAgendaConsultaService } from './mister-agenda-consulta.service';
 import { MisterAgendaService } from './mister-agenda.service';
 import { MisterPinFaladoService } from './mister-pin-falado.service';
 import { MisterAprendizadoService } from './mister-aprendizado.service';
@@ -159,6 +160,7 @@ import { MisterModule } from './mister.module';
     MisterContasService,
     // A agenda de impostos (fase O3): a guia pela foto, o PIN, a pergunta ao contador e os botões dela, pelos serviços da tela.
     MisterAgendaService,
+    MisterAgendaConsultaService,
     // Versão 10, C5: falar o PIN (ligar pela página do PIN; o áudio conferido pelo código, antes da fila e da IA).
     MisterPinFaladoService,
     // Versão 10, C7: aprender pela tarefa feita (os exemplos da empresa; Mister › O que aprendi).

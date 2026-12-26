@@ -140,7 +140,10 @@ describe('nada aqui paga (portão da AG8)', () => {
 
     it('as portas que recebem o PIN já conferido são só do Mister, que o confere na proposta: nenhuma rota chega a elas', () => {
       const PORTA_SEM_PIN = /\.(lancarAMao|lancar|liberar|baixa)ComOPinConferido\s*\(/;
-      expect(arquivosDe(join(SRC, 'modules')).filter((a) => PORTA_SEM_PIN.test(ler(a).texto)).map(curto).sort()).toEqual(['modules/mister/mister-contas.service.ts']);
+      expect(arquivosDe(join(SRC, 'modules')).filter((a) => PORTA_SEM_PIN.test(ler(a).texto)).map(curto).sort()).toEqual([
+        'modules/mister/mister-agenda.service.ts', // a guia do contador pela conversa: a porta dela é a da agenda, com o PIN na proposta
+        'modules/mister/mister-contas.service.ts',
+      ]);
     });
   });
 

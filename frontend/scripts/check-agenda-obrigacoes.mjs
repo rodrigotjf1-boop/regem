@@ -348,6 +348,7 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
   const ONDE = {
     'Financeiro › Impostos e obrigações': () => menu.includes("href: '/financeiro', label: 'Contas a pagar'") && ler(join(front, 'app', 'financeiro', 'page.tsx')).includes("label: 'Impostos e obrigações'"),
     'Financeiro › Impostos e obrigações › Ajustes': () => />\s*Ajustes\s*</.test(ler(join(pasta, 'secao-da-agenda.tsx'))),
+    'Financeiro › Contas a pagar': () => menu.includes("href: '/financeiro', label: 'Contas a pagar'"),
     'Financeiro › Configuração': () => menu.includes("href: '/fiscal-config', label: 'Configuração'"),
     'Financeiro › Banco e repasses': () => menu.includes("label: 'Banco e repasses'"),
     'Financeiro › Notas fiscais › Por dentro × por fora': () => menu.includes("label: 'Notas fiscais'") && ler(join(front, 'lib', 'conferencia-fiscal.ts')).includes("conta: 'Por dentro × por fora'"),
@@ -357,7 +358,7 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
   const citados = new Set();
   for (const texto of [...telas.map(ler), servidor])
     for (const linha of texto.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)))
-      for (const [achado] of linha.matchAll(/(Financeiro|Cadastros|Pessoas|Mister) › [A-ZÀ-Ú][^."'`<>,;:()&{}]*/g)) citados.add(achado.trim());
+      for (const [achado] of linha.matchAll(/(Financeiro|Cadastros|Pessoas|Mister) › [A-ZÀ-Ú][^."'`<>,;:()&{}$]*/g)) citados.add(achado.trim());
   assert.ok(citados.size >= 5, 'achei os caminhos citados');
   for (const x of citados) {
     const conhecido = Object.keys(ONDE).filter((k) => x === k || x.startsWith(`${k} `)).sort((m, n) => n.length - m.length)[0];

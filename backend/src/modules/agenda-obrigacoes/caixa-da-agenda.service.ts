@@ -24,6 +24,78 @@ import { decimoDaAgenda } from './valores-da-agenda';
 
 type AsContas = { abertos: Titulo[]; pagos: Titulo[]; semVencimento: string[] };
 
+/** O total da folha se informa no salário do mês que ainda está em aberto. */
+function faltaAFolha(v: Pick<Vista, 'obrigacoes'>, l: LojaDaAgenda): Falta {
+  const [salario] = v.obrigacoes.filter((o) => o.tipo === 'salario' && o.lojaId === l.id && !o.fora && !acabou(o.situacao)).sort((a, b) => (a.vence < b.vence ? -1 : 1));
+  return {
+    oQue: 'folha', texto: `Falta a folha bruta da ${deFora(l.nome, 40)}. Informe o total que o contador mandou${salario ? ` em "${salario.nome}"` : ''}.`, onde: null,
+    ...(salario ? { obrigacaoId: salario.id } : {}),
+  };
+}
+
+/** A conta do 13º, com a agenda já lida: a tela, a conversa, o aviso e a avaliação do Mister dizem o mesmo número. */
+export function decimoNaTela(v: Pick<Vista, 'dinheiro' | 'lojas' | 'obrigacoes'> & { ajuste: Pick<Vista['ajuste'], 'comecouEm'> }) {
+  const { conta, folhas, semFolha } = decimoDaAgenda(v.lojas, v.dinheiro, v.ajuste.comecouEm);
+  const ano = anoDoDecimo(v.dinheiro.hoje);
+  const comGente = v.lojas.filter((l) => l.pessoas > 0);
+  const [vencimento] = comGente.flatMap((l) => dataDaObrigacao('decimo_1', String(ano), { feriadosDaCidade: l.feriados })?.vence ?? []).sort();
+  const deOnde = new Set(folhas.map((f) => f.de)).size > 1 ? folhas.map((f) => `${deFora(f.loja, 40)}, ${f.de}`).join('; ') : (folhas[0]?.de ?? '');
+  return {
+    hoje: v.dinheiro.hoje,
+    ano,
+    conta: conta && {
+      frase: fraseDoDecimo(conta, vencimento),
+      ...conta,
+      linhas: [
+        { titulo: 'As duas parcelas', centavos: conta.folhaCentavos, detalhe: `${comMaiuscula(deOnde)}. Sem o reajuste da convenção.` },
+        { titulo: 'O FGTS do 13º', centavos: conta.fgtsCentavos, detalhe: '8% da folha.' },
+        { titulo: 'Total', centavos: conta.totalCentavos, detalhe: null },
+        {
+          titulo: 'Por mês', centavos: conta.porMesCentavos,
+          detalhe: conta.refeita ? 'Refeita com a folha de agosto, descontado o que já devia estar separado.' : conta.de < `${ano}-09` ? 'Em setembro, a conta é refeita com a folha de agosto.' : null,
+        },
+      ],
+    },
+    folhas,
+    faltam: comGente.length ? semFolha.map((l) => faltaAFolha(v, l)) : [
+      { oQue: 'equipe', texto: 'Ninguém está na folha do mês no cadastro. Com a equipe lá, a conta do 13º aparece aqui.', onde: EM_COLABORADORES } satisfies Falta,
+    ],
+  };
+}
+
+/** O caixa dia a dia, com o extrato e as contas já lidos. */
+export function caixaNaTela({ hoje, ate, extrato, saidas: s, semVencimento }: {
+  hoje: string; ate: string; extrato: ReturnType<typeof oQueOExtratoDiz>; saidas: ReturnType<typeof saidasDoCaixa>; semVencimento: readonly string[];
+}) {
+  const [desde] = extrato.contas.map((c) => c.saldoEm).sort();
+  const faltam = [...extrato.faltam, ...s.faltam];
+  const comum = { hoje, ate, faltam, dica: comoSeFazOCaixa(extrato.contas) };
+  if (faltam.length || !desde) return { ...comum, conta: null };
+
+  const c = caixaDiaADia({ hoje, ate, contas: extrato.contas, saidas: s.saidas });
+  return {
+    ...comum,
+    conta: {
+      faixa: faixaDoCaixa(c, hoje, { temFolha: s.saidas.some((x) => x.folha), semValor: s.semValor.length > 0 }),
+      saldo: {
+        centavos: extrato.contas.reduce((total, x) => total + x.saldoCentavos, 0),
+        texto: `Saldo do extrato importado até ${diaCurto(desde)}`,
+        contas: extrato.contas.map((x) => ({ lojaId: x.lojaId, loja: x.loja, centavos: x.saldoCentavos, em: x.saldoEm })),
+      },
+      dias: c.dias.map((d) => ({
+        ...d,
+        quando: d.dia === hoje ? `Hoje, ${diaCurto(hoje)}` : diaEscrito(d.dia),
+        saem: d.saem.map(({ dia, paga, ...x }) => ({ ...x, detalhe: paga ? `Pago em ${diaCurto(dia)}, depois do dia do extrato` : dia < hoje ? `Venceu em ${diaCurto(dia)}` : null })),
+      })),
+      menor: c.menor,
+      falta: c.falta,
+      naoCobre: c.naoCobre,
+      semValor: s.semValor.map((i) => ({ obrigacaoId: i.o.id, nome: i.nome, vence: i.o.vence })),
+      avisos: [...extrato.avisos, ...s.avisos, ...(semVencimento.length ? [`Sem vencimento em Contas a pagar, e fora da conta: ${nomes(semVencimento)}.`] : [])],
+    },
+  };
+}
+
 /** Quanto guardar para o 13º (AO-10) e o caixa dia a dia (AO-11). Só o presidente vê, e aqui nada se grava. */
 @Injectable()
 export class CaixaDaAgendaService {
@@ -37,46 +109,7 @@ export class CaixaDaAgendaService {
   async decimoTerceiro(user: AuthUser, unidade: string | null) {
     exigirAgenda();
     exigirPresidente(user);
-    return this.decimoDe(await this.base.vista(user, unidade));
-  }
-
-  /** A mesma conta, com a agenda já lida: a tela, a conversa e o aviso dizem o mesmo número. */
-  decimoDe(v: Pick<Vista, 'ajuste' | 'dinheiro' | 'lojas' | 'obrigacoes'>) {
-    const { conta, folhas, semFolha } = decimoDaAgenda(v.lojas, v.dinheiro, v.ajuste.comecouEm);
-    const ano = anoDoDecimo(v.dinheiro.hoje);
-    const comGente = v.lojas.filter((l) => l.pessoas > 0);
-    const [vencimento] = comGente.flatMap((l) => dataDaObrigacao('decimo_1', String(ano), { feriadosDaCidade: l.feriados })?.vence ?? []).sort();
-    const deOnde = new Set(folhas.map((f) => f.de)).size > 1 ? folhas.map((f) => `${deFora(f.loja, 40)}, ${f.de}`).join('; ') : (folhas[0]?.de ?? '');
-    return {
-      hoje: v.dinheiro.hoje,
-      ano,
-      conta: conta && {
-        frase: fraseDoDecimo(conta, vencimento),
-        ...conta,
-        linhas: [
-          { titulo: 'As duas parcelas', centavos: conta.folhaCentavos, detalhe: `${comMaiuscula(deOnde)}. Sem o reajuste da convenção.` },
-          { titulo: 'O FGTS do 13º', centavos: conta.fgtsCentavos, detalhe: '8% da folha.' },
-          { titulo: 'Total', centavos: conta.totalCentavos, detalhe: null },
-          {
-            titulo: 'Por mês', centavos: conta.porMesCentavos,
-            detalhe: conta.refeita ? 'Refeita com a folha de agosto, descontado o que já devia estar separado.' : conta.de < `${ano}-09` ? 'Em setembro, a conta é refeita com a folha de agosto.' : null,
-          },
-        ],
-      },
-      folhas,
-      faltam: comGente.length ? semFolha.map((l) => this.faltaAFolha(v, l)) : [
-        { oQue: 'equipe', texto: 'Ninguém está na folha do mês no cadastro. Com a equipe lá, a conta do 13º aparece aqui.', onde: EM_COLABORADORES } satisfies Falta,
-      ],
-    };
-  }
-
-  /** O total da folha se informa no salário do mês que ainda está em aberto. */
-  private faltaAFolha(v: Pick<Vista, 'obrigacoes'>, l: LojaDaAgenda): Falta {
-    const [salario] = v.obrigacoes.filter((o) => o.tipo === 'salario' && o.lojaId === l.id && !o.fora && !acabou(o.situacao)).sort((a, b) => (a.vence < b.vence ? -1 : 1));
-    return {
-      oQue: 'folha', texto: `Falta a folha bruta da ${deFora(l.nome, 40)}. Informe o total que o contador mandou${salario ? ` em "${salario.nome}"` : ''}.`, onde: null,
-      ...(salario ? { obrigacaoId: salario.id } : {}),
-    };
+    return decimoNaTela(await this.base.vista(user, unidade));
   }
 
   /** Sempre da empresa inteira, qualquer que seja a loja do seletor: a folha de uma loja sai do mesmo caixa que o DAS. */
@@ -93,32 +126,7 @@ export class CaixaDaAgendaService {
     const [desde] = extrato.contas.map((c) => c.saldoEm).sort();
     const contas = await this.asContas(tenantId, hoje, ate, desde ?? hoje);
     const s = saidasDoCaixa({ hoje, ate, cadastro, obrigacoes, contas: extrato.contas, abertos: contas.abertos, pagos: contas.pagos });
-    const faltam = [...extrato.faltam, ...s.faltam];
-    const comum = { hoje, ate, faltam, dica: comoSeFazOCaixa(extrato.contas) };
-    if (faltam.length || !desde) return { ...comum, conta: null };
-
-    const c = caixaDiaADia({ hoje, ate, contas: extrato.contas, saidas: s.saidas });
-    return {
-      ...comum,
-      conta: {
-        faixa: faixaDoCaixa(c, hoje, { temFolha: s.saidas.some((x) => x.folha), semValor: s.semValor.length > 0 }),
-        saldo: {
-          centavos: extrato.contas.reduce((total, x) => total + x.saldoCentavos, 0),
-          texto: `Saldo do extrato importado até ${diaCurto(desde)}`,
-          contas: extrato.contas.map((x) => ({ lojaId: x.lojaId, loja: x.loja, centavos: x.saldoCentavos, em: x.saldoEm })),
-        },
-        dias: c.dias.map((d) => ({
-          ...d,
-          quando: d.dia === hoje ? `Hoje, ${diaCurto(hoje)}` : diaEscrito(d.dia),
-          saem: d.saem.map(({ dia, paga, ...x }) => ({ ...x, detalhe: paga ? `Pago em ${diaCurto(dia)}, depois do dia do extrato` : dia < hoje ? `Venceu em ${diaCurto(dia)}` : null })),
-        })),
-        menor: c.menor,
-        falta: c.falta,
-        naoCobre: c.naoCobre,
-        semValor: s.semValor.map((i) => ({ obrigacaoId: i.o.id, nome: i.nome, vence: i.o.vence })),
-        avisos: [...extrato.avisos, ...s.avisos, ...(contas.semVencimento.length ? [`Sem vencimento em Contas a pagar, e fora da conta: ${nomes(contas.semVencimento)}.`] : [])],
-      },
-    };
+    return caixaNaTela({ hoje, ate, extrato, saidas: s, semVencimento: contas.semVencimento });
   }
 
   /**

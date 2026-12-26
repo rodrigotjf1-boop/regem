@@ -15,7 +15,7 @@ import { alcanca, arquivosDe, curto, FALA_COM_A_REDE, ler, QUEM_MOVE_DINHEIRO, r
 import { CLOUD_ONLY_MODULES } from '../../edge-manifest';
 import { MAPA_DO_REGEM } from '../mister/mapa/mapa-do-regem';
 import { TAREFAS_ABERTAS } from '../mister/mapa/tarefas-abertas';
-import { FERRAMENTAS } from '../mister/mister-agente.regras';
+import { ehConsulta, FERRAMENTAS } from '../mister/mister-agente.regras';
 import { ACOES_DO_MISTER } from '../mister/mister-acoes';
 import { AgendaLeituraService } from './agenda-leitura.service';
 import { AgendaObrigacoesController } from './agenda-obrigacoes.controller';
@@ -195,12 +195,28 @@ describe('nada aqui paga nem transmite (portão da AG8)', () => {
       expect(daArea.filter((f) => /\b(paga o|pagar o (das|fgts|inss)|fazer o pagamento|transferir|mandar o pix|transmitir|entregar a declaração)\b/i.test(f.frase))).toEqual([]);
     });
 
-    it('nenhuma ferramenta e nenhuma ação dele é desta área; quem criar uma escreve aqui o que ela faz', () => {
-      const DA_AREA = /obrigac|imposto|tribut|fgts|inss|^das(_|$)|_das$|(^|_)(guia|darf|dctf|defis)(_|$)|declarac|transmit|ecac|serpro|procurac|caixa_postal|mensagem_do_governo/;
-      expect(['guia_do_das', 'das', 'candidatos_das_vagas'].filter((n) => DA_AREA.test(n))).toEqual(['guia_do_das', 'das']);
+    it('desta área ele tem uma ferramenta, que só lê, e nenhuma ação; quem criar outra escreve aqui o que ela faz', () => {
+      const DA_AREA = /obrigac|imposto|tribut|fgts|inss|^das(_|$)|_das$|_agenda$|(^|_)(guia|darf|dctf|defis)(_|$)|declarac|transmit|ecac|serpro|procurac|caixa_postal|mensagem_do_governo/;
+      expect(['guia_do_das', 'das', 'candidatos_das_vagas', 'consultar_agenda', 'agenda_de_encomendas'].filter((n) => DA_AREA.test(n))).toEqual(['guia_do_das', 'das', 'consultar_agenda']);
       expect(FERRAMENTAS.length).toBeGreaterThan(40);
-      expect(FERRAMENTAS.map((f) => String(f.name)).filter((n) => DA_AREA.test(n))).toEqual([]);
+      expect(FERRAMENTAS.map((f) => String(f.name)).filter((n) => DA_AREA.test(n))).toEqual(['consultar_agenda']);
+      expect(ehConsulta('consultar_agenda')).toBe(true);
       expect(ACOES_DO_MISTER.filter((a) => DA_AREA.test(a))).toEqual([]);
+    });
+
+    it('o que ele chama daqui: a consulta só lê; a conversa guarda a guia, lança depois do PIN e pergunta ao contador depois do toque', () => {
+      const pasta = join(SRC, 'modules', 'mister');
+      const chama = (arquivo: string) => [...new Set([...ler(join(pasta, arquivo)).texto.matchAll(/\bthis\.(base|caixa|guias|perguntas|ajustes|arquivos)\.(\w+)\(/g)].map((m) => `${m[1]}.${m[2]}`))].sort();
+      expect(chama('mister-agenda-consulta.service.ts')).toEqual(['base.vista', 'caixa.caixa', 'caixa.decimoTerceiro', 'perguntas.preparar']);
+      expect(chama('mister-agenda.service.ts')).toEqual([
+        'ajustes.mudarAjustes', 'arquivos.ler', 'base.achar', 'base.vista', 'caixa.caixa', 'caixa.decimoTerceiro', 'guias.lancarComOPinConferido', 'guias.registrar', 'perguntas.mandar',
+        'perguntas.preparar',
+      ]);
+      // Dos serviços daqui, só estes arquivos do Mister usam algum: o terceiro lê o que os avisos dizem.
+      const usam = arquivosDe(pasta).filter((a) => /import \{[^}]*\b(\w+Service|BaseDaAgenda|GravacaoDaAgenda)\b[^}]*\} from '\.\.\/agenda-obrigacoes\//.test(ler(a).texto));
+      expect(usam.map(curto).sort()).toEqual([
+        'modules/mister/mister-agenda-consulta.service.ts', 'modules/mister/mister-agenda.service.ts', 'modules/mister/mister-avisos.service.ts',
+      ]);
     });
   });
 

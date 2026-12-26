@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
 import { montarAgenda, type EmpresaDaAgendaDeTeste } from '../agenda-obrigacoes/agenda-pg.teste-spec';
+import { MisterAgendaConsultaService } from './mister-agenda-consulta.service';
 import { MisterAgendaService } from './mister-agenda.service';
 import type { Botao } from './mister-avisos-agenda';
 import { situacoesDaAgenda } from './mister-avisos-agenda.leitura';
@@ -106,6 +107,7 @@ export function montarAgendaNoMister(nome: string) {
   const daAgenda = new MisterAgendaService(
     db, ferramentas, propostas, entrada, documentos, numero, vigia, casa.pin, agenda.midia, agenda.base, agenda.arquivos, agenda.guias, agenda.perguntas, agenda.caixa, agenda.contador,
   );
+  const daConsulta = new MisterAgendaConsultaService(ferramentas, numero, agenda.base, agenda.caixa, agenda.perguntas);
   const semOGraph: any = { ligacaoParaFoto: async () => ({}), analisar: async () => null };
   const midia = new MisterMidiaService(numero, iaDaEmpresa, entrada, semOGraph, undefined, undefined, undefined, undefined, daAgenda);
   const antes: Record<string, string | undefined> = {};
@@ -187,7 +189,7 @@ export function montarAgendaNoMister(nome: string) {
       Object.assign(process.env, AMBIENTE);
       await casa.subir();
       await casa.aplicar(DO_MISTER);
-      for (const s of [propostas, documentos, daAgenda]) s.onModuleInit();
+      for (const s of [propostas, documentos, daAgenda, daConsulta]) s.onModuleInit();
       jest.useFakeTimers({ doNotFake: SO_O_RELOGIO, now: casa.agenda.base.relogio });
     },
 
