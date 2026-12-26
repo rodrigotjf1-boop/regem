@@ -29,8 +29,11 @@
   no servidor da loja, onde o balcão trabalha:** a Retirada que entrega o pedido de R$ 0,00 com um toque, sem forma e sem caixa aberto
   (até lá ela segue "cobrando" R$ 0,00); o "Sem custo" no Painel, no "Quem leva?", no KDS e no relatório; a entrega de graça que finaliza
   sozinha em 30 minutos e sai do saldo do caixa; o pedido de graça reaberto, que volta a aceitar (e a cobrar) um item; o nome do desconto
-  e "NADA A COBRAR" na via; e o "Finalizar" de vários que diz quantos finalizou e o motivo de cada um que ficou. A forma de pagamento
-  certa na nota fiscal vale nos dois lados. Sem `.exe` e sem APK.
+  e "NADA A COBRAR" na via; o "Finalizar" de vários que diz quantos finalizou e o motivo de cada um que ficou; e a faixa "Caixa de
+  entregas fechado" do Painel, que num celular estreito espremia o texto (ERR-2004). A forma de pagamento certa na nota fiscal vale nos
+  dois lados. Sem `.exe` e sem APK.
+- **A reação de tchau do atendente chega ao cliente (25/12; ERR-2005; sem migration) — só na nuvem, com o deploy do merge.** O 👋 não
+  estava na lista das reações: a linha saía e o cliente que se despediu não recebia nada. Nada a empacotar.
 - **As medidas da cozinha: a temperatura com hora marcada, o pedido no KDS e a planilha do mês (25/12; mig 622, das duas pontas,
   sincroniza nos dois sentidos) — depois do `.exe` 1.30.23; PEDE `.zip` E `.exe`.** Nasce desligada em toda loja (Configurações ›
   Cozinha e alimentos): desligada, nada muda. Na nuvem vale com o deploy do merge (a mig 622 aplicada antes). No servidor da loja: o
@@ -149,7 +152,9 @@
   ⚠️ Pede `.zip`: o papel sai do servidor da loja.** Na nuvem, vale com o deploy do merge. Sem APK.
 
 - **A ponte do chat 0.8.1, o chat que para de enviar e o entregador sem o app aberto (25/12; sem migration) — depois do `.exe` 1.30.23;
-  a parte da nuvem vale com o deploy do merge; a ponte nova só chega ao PC da loja com o próximo `.exe`.** Desde 09/12, às 19h30, nada
+  a parte da nuvem vale com o deploy do merge; a ponte nova chega ao PC da loja com o próximo `.exe`. ✅ Na loja-piloto desde 25/12,
+  12h04, só com a troca da pasta, e provada na mesma noite no iFood: até as 21h45, os seis envios saíram, em
+  segundos (falta provar na 99, fechada naquela noite, e a resposta do atendente a um cliente no chat do iFood).** Desde 09/12, às 19h30, nada
   do que o Regem escreve sai pelo chat do iFood: a tela do pedido no Gestor mudou, e a ponte 0.8.0 não acha mais o resumo (552
   mensagens perdidas até 24/12). Na 99, uma janela aberta na frente do chat cala a noite inteira. A **0.8.1** (`ponte-chat/`) lê a tela de
   antes e a nova, fecha sozinha as janelas da 99 que não pedem escolha e anota no diário a forma da tela que não reconheceu. **O `.zip`

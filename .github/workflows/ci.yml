@@ -129,10 +129,14 @@ jobs:
       # O jest reparte as specs pela quantidade, não pelo tempo: ~332 das 996 em cada parte, e as 3 juntas são a suíte
       # inteira. O kit de conformidade do Padrão DMS (Hub DMS, em dms-id.http.spec.ts) roda direto no Node 24
       # (TypeScript sem compilar), na parte em que cair; com KIT_DMS_OBRIGATORIO, se ele fosse pulado, seria falha.
+      # Cada processo do jest pode ir a 6 GB (o padrão do Node é 4; a máquina do GitHub tem 16): o `workerIdleMemoryLimit` só
+      # troca o processo ENTRE um arquivo e outro, e no meio de um deles o teto de 4 GB derrubou a parte com "Jest worker ran
+      # out of memory and crashed", sem nenhum teste vermelho (ERR-2006).
       - name: Test (parte ${{ matrix.parte }} de 3)
         working-directory: backend
         run: npm test -- --shard="$PARTE/3"
         env:
+          NODE_OPTIONS: --max-old-space-size=6144
           PARTE: ${{ matrix.parte }}
           TEST_PG_URL: postgresql://postgres:postgres@localhost:5432/regem_ci
           KIT_DMS_OBRIGATORIO: 'true'

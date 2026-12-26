@@ -16,6 +16,7 @@ import {
   comOCaminhoDaLocalizacao,
   separarPrint,
   separarReacao,
+  soReacaoQueNaoVale,
   urlDoPrint,
   PASSOS_DO_PRINT,
 } from './formato-da-resposta';
@@ -90,6 +91,19 @@ describe('formato da resposta do robô (17/11/2026)', () => {
     it('emoji fora da lista: a linha sai e não reage', () => {
       expect(separarReacao('Valeu!\nREACAO: 🍆')).toEqual({ texto: 'Valeu!', reacao: null });
       expect(separarReacao('REACAO: obrigado')).toEqual({ texto: '', reacao: null });
+    });
+
+    // ERR-2005 (25/12/2026): o cliente se despediu e o atendente respondeu só "REACAO: 👋" — a linha saía e ele não recebia nada.
+    it('o tchau (👋) é uma reação que vale, sozinho ou com a frase', () => {
+      expect(separarReacao('REACAO: 👋')).toEqual({ texto: '', reacao: '👋' });
+      expect(separarReacao('Até mais!\nREACAO: 👋')).toEqual({ texto: 'Até mais!', reacao: '👋' });
+      expect(separarReacao('REACAO: 👋🏽')).toEqual({ texto: '', reacao: null }); // com a cor de pele é outro emoji
+    });
+
+    it('soReacaoQueNaoVale: só a resposta sem nada além da reação recusada', () => {
+      for (const t of ['REACAO: 🤝', 'REAÇÃO: nenhuma', '\nREACAO: 🍆\n', 'REACAO: 👋🏽']) expect([t, soReacaoQueNaoVale(t)]).toEqual([t, true]);
+      for (const t of ['REACAO: 👋', 'REACAO: ❤️', 'Valeu!\nREACAO: 🤝', 'REACAO: 🤝 Combinado', 'REACAO: 🤝\nOPCOES: A | B', 'REACAO: 🤝\nCARDAPIO: imagem', 'Oi', '', '  \n ', null, undefined])
+        expect([t, soReacaoQueNaoVale(t)]).toEqual([t, false]);
     });
 
     it('vale a primeira que serve; a linha das opções que vem depois continua', () => {
