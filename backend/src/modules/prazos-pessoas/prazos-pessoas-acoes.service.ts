@@ -242,7 +242,7 @@ export class PrazosPessoasAcoesService {
   /** Dois botões mudam mais que o histórico: o "Nasceu" grava o dia, e o "Desfazer" tira as férias daqui e da Escala. */
   private async mudar(tx: Executor, u: AuthUser, { l, x }: PrazoAberto, t: Toque): Promise<Partial<NovoEvento>> {
     if (t.chave === 'nasceu') {
-      await anotarLicenca(tx, u, x!.p.id, { certa: t.dito! });
+      await anotarLicenca(tx, u, x!.p.id, { dia: t.dito!, certa: true, anotadaEm: x!.loja.hoje });
       return { campos: ['certa'] };
     }
     if (t.chave === 'desfazer_ferias') return { desfaz: await tirarFerias(tx, u, x!.p.id, x!.p.naEscala.find((m) => l.id.endsWith(m.id))!) };

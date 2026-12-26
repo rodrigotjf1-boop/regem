@@ -10,7 +10,9 @@ import { EQUIPE, LISTA_DO_PROTOTIPO } from './equipe-do-prototipo.teste-spec';
 import { PrazosPessoasAcoesService } from './prazos-pessoas-acoes.service';
 import { PrazosPessoasDadosService } from './prazos-pessoas-dados.service';
 import { PrazosPessoasFeriasService } from './prazos-pessoas-ferias.service';
+import { PrazosPessoasLicencaService } from './prazos-pessoas-licenca.service';
 import { PrazosPessoasPinService } from './prazos-pessoas-pin.service';
+import { PrazosPessoasSaidaService } from './prazos-pessoas-saida.service';
 import { oQueVe, travaDaEmpresa } from './prazos-pessoas.comum';
 import { lerEquipe, lerLojas } from './prazos-pessoas.leitura';
 import { PrazosPessoasService } from './prazos-pessoas.service';
@@ -61,6 +63,11 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
   /** A trilha, da mais nova à mais antiga: o que é só do presidente vem com o começo dele. */
   const trilha = (acao: string) =>
     q(`select acao, detalhe, entidade_id::text as de from audit_log where tenant_id = $1 and acao in ($2, 'so_presidente_' || $2) order by seq desc limit 5`, [T, `prazos_pessoas_${acao}`]);
+
+  /** A trilha só cresce, de um teste para o outro: o que se prova é quantas entraram. */
+  const quantasNaTrilha = async (acao: string): Promise<number> =>
+    (await q(`select count(*)::int as n from audit_log where tenant_id = $1 and acao in ($2, 'so_presidente_' || $2)`, [T, `prazos_pessoas_${acao}`]))[0].n;
+  const semTrilha = { registrarNaTransacao: async () => { throw new Error('falha de propósito'); }, registrar: async () => undefined } as unknown as AuditoriaService;
 
   // ───────────────────────────── a migration 625 ─────────────────────────────
 
@@ -827,7 +834,6 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
 
     it('a trilha que falha desfaz tudo: ou os dois, ou nenhum', async () => {
       const corpo = await toque('afasta_fabio', { acao: 'ja_avisei' });
-      const semTrilha = { registrarNaTransacao: async () => { throw new Error('falha de propósito'); }, registrar: async () => undefined } as unknown as AuditoriaService;
       await expect(new PrazosPessoasAcoesService(banco.db, semTrilha, prazos, new PrazosPessoasPinService(banco.db, auditoria)).anotar(c.presidente, null, idDa(c, 'afasta_fabio'), corpo)).rejects.toThrow('falha de propósito');
       expect(await eventos()).toEqual([]);
     });
@@ -1064,6 +1070,207 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       expect((await acoes.nasceu(c.gerente, loja(c.gerente), id, corpo)).repetido).toBe(true);
       expect(r.gaveta!.acoes.map((a) => a.chave)).not.toContain('nasceu');
       expect((await trilha('nasceu'))[0].detalhe).toMatchObject({ quem: 'Otávio Reis', dia: '2027-01-17' });
+    });
+  });
+
+  // ───────────────────────────── antes de desligar, a proteção e a licença do pai ─────────────────────────────
+
+  describe('antes de desligar, a proteção e a licença do pai', () => {
+    let c: Cenario;
+    let prazos: PrazosPessoasService;
+    let saida: PrazosPessoasSaidaService;
+    let licenca: PrazosPessoasLicencaService;
+    beforeEach(async () => {
+      c = await banco.equipeDoPrototipo();
+      prazos = new PrazosPessoasService(banco.db);
+      saida = new PrazosPessoasSaidaService(banco.db, auditoria);
+      licenca = new PrazosPessoasLicencaService(banco.db, auditoria, prazos);
+    });
+    const loja = (u: AuthUser) => u.unidadeId ?? null;
+    const ver = (quem: string, consulta: object = {}, u: AuthUser = c.presidente) => saida.ver(u, loja(u), c.gente[quem], consulta);
+    const toque = async (quem: string, ate: string | null) => ({ ate, versao: (await ver(quem)).protecao.versao, pedido: randomUUID() });
+    const proteger = async (quem: string, ate: string | null) => saida.proteger(c.presidente, null, c.gente[quem], await toque(quem, ate));
+    const eventos = (tipo: string) =>
+      q(`select acao, chave, to_char(dia, 'YYYY-MM-DD') as dia, campos, so_presidente from prazo_pessoa_evento where tenant_id = $1 and tipo = $2 and quem_id is not null order by ordem`, [T, tipo]);
+    const daLicenca = async (quem: string, u: AuthUser = c.presidente) => (await licenca.ver(u, loja(u))).pessoas.find((x) => x.id === c.gente[quem]);
+    const anotar = async (quem: string, dia: string | null, u: AuthUser = c.presidente) =>
+      licenca.anotar(u, loja(u), c.gente[quem], { dia, versao: (await daLicenca(quem, u))?.versao ?? '0'.repeat(24), pedido: randomUUID() });
+    const datas = async (quem: string) =>
+      (await q(
+        `select to_char(licenca_prevista, 'YYYY-MM-DD') as prevista, to_char(licenca_certa, 'YYYY-MM-DD') as certa, to_char(licenca_anotada_em, 'YYYY-MM-DD') as anotada from prazo_pessoa_dados where colaborador_id = $1`,
+        [c.gente[quem]],
+      ))[0];
+
+    it('a conta de uma pessoa num dia: sem o dia, só os campos; com ele, o que pesa e o custo, e a consulta fica na trilha sem o valor', async () => {
+      const sem = await ver('bruno');
+      expect(sem).toMatchObject({
+        hoje: HOJE, pessoa: { nome: 'Bruno Nunes', meta: 'Cozinheiro · Loja Centro' }, dia: null, conta: null, semConta: null, comRecado: true, fontes: [],
+        campo: { rotulo: 'Dia da demissão, sem justa causa', min: HOJE, max: '2027-12-28', valor: null }, protecao: { ate: null, dialogo: { titulo: 'Anotar uma proteção' } },
+      });
+      const antesDela = await quantasNaTrilha('antes_de_desligar');
+
+      const com = await ver('bruno', { dia: HOJE });
+      expect(com).toMatchObject({ dia: HOJE, campo: { valor: HOJE }, conta: { total: 'R$ 15.018,96', resumo: expect.stringMatching(/^Aviso de 36 dias/) } });
+      expect(com.conta!.pesa.map((x) => x.titulo)).toEqual(['O aviso termina perto do reajuste', 'A saída é homologada no sindicato']);
+      expect((await trilha('antes_de_desligar'))[0]).toEqual({ acao: 'so_presidente_prazos_pessoas_antes_de_desligar', detalhe: { quem: 'Bruno Nunes', dia: HOJE }, de: c.gente.bruno });
+      // Quem não tem os dados não gera conta nem trilha: a tela leva ao que falta.
+      expect(await ver('helena', { dia: HOJE })).toMatchObject({ conta: null, semConta: { tom: 'ouro', completar: `falta_${c.gente.helena}` } });
+      expect(await quantasNaTrilha('antes_de_desligar')).toBe(antesDela + 1);
+      // Sem conseguir gravar a trilha, a conta não aparece.
+      await expect(new PrazosPessoasSaidaService(banco.db, semTrilha).ver(c.presidente, null, c.gente.bruno, { dia: HOJE })).rejects.toThrow('falha de propósito');
+    });
+
+    it('a lista de quem se escolhe tem só os nomes, sem quem já saiu; e nunca a conta de mais de uma pessoa', async () => {
+      const { pessoas } = await saida.pessoas(c.presidente, null);
+      expect(pessoas.map((x) => x.nome)).toEqual([
+        'Ana Souza', 'Bruno Nunes', 'Carla Dias', 'Davi Rocha', 'Elisa Prado', 'Fábio Lima', 'Gustavo Alves', 'Helena Castro', 'João Teles', 'Otávio Reis',
+      ]);
+      expect([...new Set(pessoas.flatMap((x) => Object.keys(x)))].sort()).toEqual(['id', 'meta', 'nome']);
+      expect((await saida.pessoas(c.presidente, banco.norte.id)).pessoas.map((x) => x.nome)).toEqual(['Davi Rocha', 'Fábio Lima', 'Gustavo Alves', 'João Teles']);
+    });
+
+    it('só o presidente: o gerente, quem só lê, outra empresa e a frente desligada não chegam', async () => {
+      const suporte = { ...c.gerente, categoria: 'suporte', colaboradorId: randomUUID() } as unknown as AuthUser;
+      const corpo = await toque('bruno', '2027-05-10');
+      const antesDela = await quantasNaTrilha('antes_de_desligar');
+      for (const u of [c.gerente, suporte]) {
+        await recusaDe(saida.pessoas(u, loja(u)), 'SO_PRESIDENTE');
+        const e = await recusaDe(ver('bruno', { dia: HOJE }, u), 'SO_PRESIDENTE');
+        expect(semSorteio(e)).not.toMatch(VALORES);
+        await recusaDe(saida.proteger(u, loja(u), c.gente.bruno, corpo), 'SO_PRESIDENTE');
+      }
+      const outra = await banco.usuario(T2, 'Dona da outra', 'presidente', null);
+      await recusaDe(ver('bruno', { dia: HOJE }, outra), 'PESSOA_NAO_ENCONTRADA');
+      await recusaDe(saida.proteger(outra, null, c.gente.bruno, corpo), 'PESSOA_NAO_ENCONTRADA');
+      // Quem já saiu tem a rescisão, na lista.
+      await recusaDe(ver('igor', { dia: HOJE }), 'PESSOA_NAO_ENCONTRADA');
+      await recusaDe(saida.ver(c.presidente, null, "x' or 1=1", {}), 'PESSOA_NAO_ENCONTRADA');
+      for (const dia of ['2026-12-27', '2027-12-29']) await recusaDe(ver('bruno', { dia }), 'DIA_FORA');
+      for (const ruim of [{ dia: '2027-02-30' }, { dia: HOJE, motivo: 'x' }, { com: 'carla' }]) await recusaDe(ver('bruno', ruim), 'CORPO_INVALIDO');
+      expect(await quantasNaTrilha('antes_de_desligar')).toBe(antesDela);
+      process.env.PRAZOS_DAS_PESSOAS = '';
+      await recusaDe(saida.pessoas(c.presidente, null), 'PRAZOS_INDISPONIVEIS');
+      await recusaDe(ver('bruno'), 'PRAZOS_INDISPONIVEIS');
+      await recusaDe(saida.proteger(c.presidente, null, c.gente.bruno, corpo), 'PRAZOS_INDISPONIVEIS');
+      await recusaDe(licenca.ver(c.presidente, null), 'PRAZOS_INDISPONIVEIS');
+      await recusaDe(licenca.anotar(c.presidente, null, c.gente.bruno, {}), 'PRAZOS_INDISPONIVEIS');
+      process.env.PRAZOS_DAS_PESSOAS = '1';
+    });
+
+    it('a proteção é só uma data: aparece na conta, a rede que repete não grava de novo, e dá para tirar', async () => {
+      const corpo = await toque('bruno', '2027-05-10');
+      const r = await saida.proteger(c.presidente, null, c.gente.bruno, corpo);
+      expect(r).toMatchObject({ feito: true, repetido: false, protecao: { ate: '2027-05-10', dialogo: { dia: { valor: '2027-05-10' } } } });
+      expect((await ver('bruno', { dia: HOJE })).conta!.pesa.map((x) => x.titulo)).toContain('Tem proteção até segunda, 10/05/2027');
+      expect(await saida.proteger(c.presidente, null, c.gente.bruno, corpo)).toEqual({ ...r, repetido: true });
+      await recusaDe(saida.proteger(c.presidente, null, c.gente.bruno, { ...corpo, ate: '2027-05-11' }), 'PEDIDO_USADO');
+      await recusaDe(saida.proteger(c.presidente, null, c.gente.carla, corpo), 'PEDIDO_USADO');
+      // A tela velha volta com a proteção de agora.
+      const { details } = await recusaDe(saida.proteger(c.presidente, null, c.gente.bruno, { ...corpo, pedido: randomUUID() }), 'PROTECAO_MUDOU');
+      expect(details).toEqual({ protecao: r.protecao });
+      await proteger('bruno', null);
+      expect((await ver('bruno', { dia: HOJE })).conta!.pesa.map((x) => x.titulo)).not.toContain('Tem proteção até segunda, 10/05/2027');
+      await recusaDe(proteger('bruno', null), 'DIA_FALTA');
+      expect(await eventos('saida')).toEqual([
+        { acao: 'protecao', chave: `saida:${c.gente.bruno}`, dia: '2027-05-10', campos: null, so_presidente: true },
+        { acao: 'protecao', chave: `saida:${c.gente.bruno}`, dia: null, campos: null, so_presidente: true },
+      ]);
+      expect((await trilha('protecao')).slice(0, 2).map((x) => x.detalhe)).toEqual([{ quem: 'Bruno Nunes', ate: null }, { quem: 'Bruno Nunes', ate: '2027-05-10' }]);
+    });
+
+    it('o motivo não tem campo: escrito no corpo, é recusado; e o dia de fora também', async () => {
+      const corpo = await toque('elisa', '2027-05-10');
+      for (const ruim of [{ motivo: 'qualquer' }, { observacao: 'x' }, { ate: undefined }, { ate: '' }, { ate: '10/05/2027' }, { versao: 'x' }, { pedido: 'x' }])
+        await recusaDe(saida.proteger(c.presidente, null, c.gente.elisa, { ...corpo, ...ruim }), 'CORPO_INVALIDO');
+      for (const ate of ['2026-12-27', '2029-12-28']) await recusaDe(saida.proteger(c.presidente, null, c.gente.elisa, { ...corpo, ate }), 'DIA_FORA');
+      expect(await eventos('saida')).toEqual([]);
+    });
+
+    it('a gerência nunca fica sabendo que há uma proteção, nem que alguém consultou uma saída', async () => {
+      await proteger('bruno', '2027-06-17');
+      await ver('bruno', { dia: HOJE });
+      const lista = await prazos.lista(c.gerente, loja(c.gerente), {});
+      const gavetas = await Promise.all(lista.linhas.map((l) => prazos.gaveta(c.gerente, loja(c.gerente), l.id)));
+      const lida = await auditoria.listar(T, {});
+      // (A gaveta da licença do pai fala da proteção da lei, que é a mesma para todos.)
+      const tudo = semSorteio([lista, gavetas.filter((g) => g.tipo !== 'pai'), lida.registros]);
+      expect(tudo.match(/.{0,60}(prote[cç][aã]o até|tem proteção|2027-06-17|17\/06|antes_de_desligar|prazos_pessoas_protecao).{0,20}/gi)).toBeNull();
+      // O presidente lê as duas na Auditoria.
+      const doPresidente = (await auditoria.listar(T, { ehPresidente: true })).registros.map((x: { acao: string }) => x.acao);
+      expect(doPresidente).toEqual(expect.arrayContaining(['so_presidente_prazos_pessoas_protecao', 'so_presidente_prazos_pessoas_antes_de_desligar']));
+    });
+
+    it('a gerência anota a licença do pai de quem é da loja dela: a prevista abre o prazo, e o dia certo refaz as datas', async () => {
+      const tela = await licenca.ver(c.gerente, loja(c.gerente));
+      expect(tela).toMatchObject({ hoje: HOJE, campo: { rotulo: 'O bebê chega ou nasceu em', min: '2026-10-29', max: '2027-10-24' } });
+      expect(tela.pessoas.map((x) => [x.nome, x.texto])).toEqual([
+        ['Ana Souza', null], ['Bruno Nunes', null], ['Carla Dias', null], ['Elisa Prado', null], ['Helena Castro', null], ['Otávio Reis', 'Data prevista: 20/01/2027'],
+      ]);
+      const corpo = { dia: '2027-02-15', versao: tela.pessoas[1].versao, pedido: randomUUID() };
+      const r = await licenca.anotar(c.gerente, loja(c.gerente), c.gente.bruno, corpo);
+      expect(r).toMatchObject({
+        feito: true, repetido: false, linha: `pai_${c.gente.bruno}`,
+        gaveta: { id: `pai_${c.gente.bruno}`, historico: { itens: [{ texto: expect.stringMatching(/15\/02\/2027/), quem: 'você' }] } },
+      });
+      expect(semSorteio(r)).not.toMatch(VALORES);
+      expect(await datas('bruno')).toEqual({ prevista: '2027-02-15', certa: null, anotada: HOJE });
+      expect(await licenca.anotar(c.gerente, loja(c.gerente), c.gente.bruno, corpo)).toEqual({ ...r, repetido: true });
+      await recusaDe(licenca.anotar(c.gerente, loja(c.gerente), c.gente.bruno, { ...corpo, dia: '2027-02-16' }), 'PEDIDO_USADO');
+      expect((await recusaDe(licenca.anotar(c.gerente, loja(c.gerente), c.gente.bruno, { ...corpo, pedido: randomUUID() }), 'LICENCA_MUDOU')).details).toMatchObject({
+        pessoa: { nome: 'Bruno Nunes', dia: '2027-02-15', texto: 'Data prevista: 15/02/2027' },
+      });
+
+      // Nasceu antes do previsto: o dia certo entra, e a prevista e o dia em que a loja soube ficam.
+      jest.setSystemTime(new Date('2027-02-10T15:00:00Z'));
+      await anotar('bruno', '2027-02-09', c.gerente);
+      expect(await datas('bruno')).toEqual({ prevista: '2027-02-15', certa: '2027-02-09', anotada: HOJE });
+      expect(await daLicenca('bruno', c.gerente)).toMatchObject({ dia: '2027-02-09', texto: 'Nasceu em 09/02/2027' });
+      expect((await eventos('pai')).map((e) => [e.dia, e.campos])).toEqual([['2027-02-15', ['prevista']], ['2027-02-09', ['certa']]]);
+      expect((await trilha('licenca_do_pai')).slice(0, 2).map((x) => x.detalhe)).toEqual([
+        { quem: 'Bruno Nunes', dia: '2027-02-09', certa: true }, { quem: 'Bruno Nunes', dia: '2027-02-15', certa: false },
+      ]);
+    });
+
+    it('tirar a data some com o prazo, e a licença de um filho seguinte não herda nada da anterior', async () => {
+      await anotar('otavio', null);
+      expect(await datas('otavio')).toEqual({ prevista: null, certa: null, anotada: null });
+      expect((await prazos.lista(c.presidente, null, {})).linhas.map((l) => l.id)).not.toContain(`pai_${c.gente.otavio}`);
+      await recusaDe(anotar('otavio', null), 'DIA_FALTA');
+      // Uma licença antiga, já terminada, não aparece como a de agora; a nova começa do zero.
+      await banco.q(`update prazo_pessoa_dados set licenca_prevista = '2026-02-01', licenca_certa = '2026-02-03', licenca_anotada_em = '2025-12-01' where colaborador_id = $1`, [c.gente.otavio]);
+      expect(await daLicenca('otavio')).toMatchObject({ dia: null, texto: null });
+      await anotar('otavio', '2026-12-26');
+      expect(await datas('otavio')).toEqual({ prevista: null, certa: '2026-12-26', anotada: HOJE });
+    });
+
+    it('de outra loja, do mesmo nível, de quem só lê ou com o corpo errado: a licença não é anotada', async () => {
+      const corpo = { dia: '2027-02-15', versao: (await daLicenca('davi'))!.versao, pedido: randomUUID() };
+      const outra = await banco.usuario(T2, 'Dona da outra', 'presidente', null);
+      for (const u of [c.gerente, outra]) await recusaDe(licenca.anotar(u, loja(u), c.gente.davi, corpo), 'PESSOA_NAO_ENCONTRADA');
+      const colega = await banco.usuario(T, 'Gil Colega', 'gerente', banco.centro, 'clt');
+      await banco.ditos(T, colega.colaboradorId!, { admissao: '2025-03-04', contrato: 'clt' });
+      c.gente.colega = colega.colaboradorId!;
+      expect(await daLicenca('colega', c.gerente)).toBeUndefined();
+      await recusaDe(anotar('colega', '2027-02-15', c.gerente), 'NIVEL');
+      const suporte = { ...c.gerente, categoria: 'suporte', colaboradorId: randomUUID() } as unknown as AuthUser;
+      expect((await licenca.ver(suporte, loja(suporte))).pessoas).toEqual([]);
+      await recusaDe(licenca.anotar(suporte, loja(suporte), c.gente.bruno, corpo), 'SO_LEITURA');
+      for (const ruim of [{ dia: undefined }, { dia: '' }, { dia: '2027-02-30' }, { motivo: 'x' }, { certa: true }])
+        await recusaDe(licenca.anotar(c.presidente, null, c.gente.davi, { ...corpo, ...ruim }), 'CORPO_INVALIDO');
+      for (const dia of ['2026-10-28', '2027-10-25']) await recusaDe(licenca.anotar(c.presidente, null, c.gente.davi, { ...corpo, dia }), 'DIA_FORA');
+      expect(await eventos('pai')).toEqual([]);
+    });
+
+    it('a trilha que falha desfaz tudo: nem a proteção nem a licença ficam pela metade', async () => {
+      const daProtecao = await toque('bruno', '2027-05-10');
+      const doPai = { dia: '2027-02-15', versao: (await daLicenca('bruno'))!.versao, pedido: randomUUID() };
+      for (const [db, trilhaDela] of [[banco.queFalha('insert into prazo_pessoa_evento'), auditoria], [banco.db, semTrilha]] as const) {
+        await expect(new PrazosPessoasSaidaService(db, trilhaDela).proteger(c.presidente, null, c.gente.bruno, daProtecao)).rejects.toThrow('falha de propósito');
+        await expect(new PrazosPessoasLicencaService(db, trilhaDela, prazos).anotar(c.presidente, null, c.gente.bruno, doPai)).rejects.toThrow('falha de propósito');
+      }
+      expect([(await ver('bruno')).protecao.ate, (await daLicenca('bruno'))!.dia, await eventos('saida'), await eventos('pai')]).toEqual([null, null, [], []]);
+      expect(await saida.proteger(c.presidente, null, c.gente.bruno, daProtecao)).toMatchObject({ repetido: false });
+      expect(await licenca.anotar(c.presidente, null, c.gente.bruno, doPai)).toMatchObject({ repetido: false });
     });
   });
 

@@ -39,6 +39,10 @@ import { FERIAS } from '../regras-dos-prazos';
 // | POST /ferias/:pessoa/combinar        | "Combinei com…"                     | comeca        | AAAA-MM-DD                                |
 // |                                      |                                     | dias          | inteiro, de 5 a 30                        |
 // |                                      |                                     | versao, pedido | como na gaveta                           |
+// | GET  /antes-de-desligar/:pessoa      | "Quem e quando"                     | dia?          | AAAA-MM-DD, de hoje a um ano              |
+// | POST /protecao/:pessoa               | "Anotar uma proteção"               | ate           | AAAA-MM-DD, ou nulo (tirar)               |
+// | POST /licenca-pai/:pessoa            | "Anotar a licença do pai"           | dia           | AAAA-MM-DD, ou nulo (tirar)               |
+// | (as duas de cima)                    |                                     | versao, pedido | como na gaveta                           |
 
 const lista = (l: readonly string[]) => l as unknown as string[];
 const invalido = (message: string) => recusa(message, 'CORPO_INVALIDO');
@@ -49,6 +53,14 @@ const Dia = (): PropertyDecorator => (alvo, campo) =>
   registerDecorator({
     name: 'dia', target: alvo.constructor, propertyName: String(campo),
     options: { message: `${String(campo)}: um dia que existe, no formato AAAA-MM-DD.` }, validator: { validate: (v: unknown) => typeof v === 'string' && ehDia(v) },
+  });
+
+/** Um dia, ou nulo para tirar o que havia. O que não veio é recusado: nulo é uma escolha. */
+const DiaOuNulo = (): PropertyDecorator => (alvo, campo) =>
+  registerDecorator({
+    name: 'diaOuNulo', target: alvo.constructor, propertyName: String(campo),
+    options: { message: `${String(campo)}: um dia que existe, no formato AAAA-MM-DD, ou nulo para tirar.` },
+    validator: { validate: (v: unknown) => v === null || (typeof v === 'string' && ehDia(v)) },
   });
 
 // ─── A lista ────────────────────────────────────────────────────────────────────────
@@ -150,6 +162,25 @@ export class CombinarFeriasDto extends DoToque {
   @Min(FERIAS.menorParte, { message: 'dias: quantos dias, de 5 a 30.' })
   @Max(FERIAS.dias, { message: 'dias: quantos dias, de 5 a 30.' })
   dias!: number;
+}
+
+// ─── Antes de desligar, a proteção e a licença do pai ────────────────────────────────
+
+export class SaidaDto {
+  @IsOptional()
+  @Dia()
+  dia?: string;
+}
+
+/** Só a data. Não há campo para o motivo, e o de fora é recusado. */
+export class ProtecaoDto extends DoToque {
+  @DiaOuNulo()
+  ate!: string | null;
+}
+
+export class LicencaDoPaiDto extends DoToque {
+  @DiaOuNulo()
+  dia!: string | null;
 }
 
 /** A porta que não recebe nada: um campo no corpo é engano de quem chamou. */

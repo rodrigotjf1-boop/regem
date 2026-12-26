@@ -78,7 +78,7 @@ function semODia(e: Pick<EventoGravado, 'tipo' | 'acao' | 'dia' | 'ate' | 'assun
       return quais.length ? `Informou ${nomes(quais, 5)}` : 'Mudou os dados';
     }
     case 'licenca':
-      return `${e.campos.includes('certa') ? 'Anotou o dia do nascimento' : 'Anotou a data prevista da licença do pai'}${e.dia ? `: ${diaBr(e.dia)}` : ''}`;
+      return e.dia ? `${e.campos.includes('certa') ? 'Anotou o dia do nascimento' : 'Anotou a data prevista da licença do pai'}: ${diaBr(e.dia)}` : 'Tirou a data da licença do pai';
     case 'protecao':
       return e.dia ? `Anotou que tem proteção até ${diaBr(e.dia)}` : 'Tirou a data da proteção';
     default:

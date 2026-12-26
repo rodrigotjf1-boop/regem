@@ -157,6 +157,14 @@ export interface ListaDosPrazos {
   foraDaLista: ReturnType<typeof foraDaLista>;
 }
 
+/** A pessoa no seletor de uma tela: "Bruno Nunes", "Cozinheiro · Loja Centro". */
+export interface CartaoDaPessoa {
+  id: string;
+  nome: string;
+  meta: string;
+}
+export const cartaoDaPessoa = ({ p, loja }: PessoaLida): CartaoDaPessoa => ({ id: p.id, nome: p.nome, meta: [p.funcao, loja.nome].filter(Boolean).join(' · ') });
+
 const diaNaTela = (dia: string | null, hoje: string): DiaNaTela | null =>
   dia ? { dia, quando: `${SEMANA[new Date(`${dia}T12:00:00Z`).getUTCDay()]}, ${quantoFalta(dia, hoje)}` } : null;
 

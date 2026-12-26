@@ -20,24 +20,19 @@ import {
   type Executor, type Visao,
 } from './prazos-pessoas.comum';
 import type { PessoaLida } from './prazos-pessoas.leitura';
-import { lerODia, PrazosPessoasService, type GavetaDoPrazo, type ODia } from './prazos-pessoas.service';
+import { cartaoDaPessoa, lerODia, PrazosPessoasService, type CartaoDaPessoa, type GavetaDoPrazo, type ODia } from './prazos-pessoas.service';
 import { FONTES, type Fonte } from './regras-dos-prazos';
 import { diaBr, plural, primeiroNome } from './textos';
 
 // ESCOLHER E COMBINAR AS FÉRIAS. A tela e a gravação passam pela mesma conta (`escolherAsFerias`), com a versão que a pessoa viu. O
 // calendário da loja, a folga e as férias que já existem são lidos de novo na hora de gravar, com a vez da empresa.
 
-interface NaTela {
-  id: string;
-  nome: string;
-  meta: string;
-}
 export interface FeriasNaTela {
   hoje: string;
   comValores: boolean;
   /** Quem tem férias para marcar: o seletor da tela, sempre com a pessoa aberta. */
-  quem: NaTela[];
-  pessoa: NaTela;
+  quem: CartaoDaPessoa[];
+  pessoa: CartaoDaPessoa;
   /** Por que não há data para escolher agora. Quando vem, o resto da escolha vem vazio. */
   semEscolha: SemEscolha | null;
   periodo: { inicio: string; fim: string; limite: string; semData: number; partes: Array<{ dias: number; de: string; ate: string }> } | null;
@@ -166,7 +161,7 @@ export class PrazosPessoasFeriasService {
     const comLinha = new Set(dia.linhas.filter((l) => l.tipo === 'ferias').map((l) => l.colaboradorId));
     const quem = dia.equipe.pessoas.filter((y) => comLinha.has(y.p.id) || y.p.id === id);
     const tela = {
-      hoje: x.loja.hoje, comValores: visao.comValores, quem: quem.map(cartao), pessoa: cartao(x), semEscolha: sem, versao,
+      hoje: x.loja.hoje, comValores: visao.comValores, quem: quem.map(cartaoDaPessoa), pessoa: cartaoDaPessoa(x), semEscolha: sem, versao,
       fontes: [FONTES.clt, FONTES.inicioDasFerias, FONTES.feriasEmDobro],
     };
     if (!e)
@@ -194,8 +189,6 @@ export class PrazosPessoasFeriasService {
     return e;
   }
 }
-
-const cartao = ({ p, loja }: PessoaLida): NaTela => ({ id: p.id, nome: p.nome, meta: [p.funcao, loja.nome].filter(Boolean).join(' · ') });
 
 /** Só passa a data que a tela ofereceria agora a esta pessoa, com a versão que ela viu. */
 function exigirQueDe(a: Aberta, q: { comeca: string; dias: number }, versao: string): EscolhaDasFerias {

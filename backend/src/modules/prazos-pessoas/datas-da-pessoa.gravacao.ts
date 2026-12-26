@@ -5,19 +5,22 @@ import { quemFaz, type Executor } from './prazos-pessoas.comum';
 // AS DATAS QUE SE ANOTAM DE UMA PESSOA, sem nenhum porquê: a licença do pai (a prevista e a certa) e até quando ela tem proteção. São só dias:
 // o motivo não tem coluna, e ninguém o pergunta (DP-8). Quem chama grava o histórico e a trilha na mesma transação.
 
-/** A data prevista ou a certa. `anotadaEm`: o dia da loja em que ela soube, que a primeira anotação guarda. */
-export async function anotarLicenca(tx: Executor, u: AuthUser, pessoa: string, q: { prevista: string; anotadaEm: string } | { certa: string }): Promise<void> {
+/** Entre a data prevista e o nascimento cabem até tantos dias. Mais que isso, é outra licença. */
+const MESMA_LICENCA = 120;
+
+/** A data prevista ou o dia certo. `anotadaEm`: o dia da loja em que ela soube. Nulo: tira a data. */
+export async function anotarLicenca(tx: Executor, u: AuthUser, pessoa: string, q: { dia: string; certa: boolean; anotadaEm: string } | null): Promise<void> {
   const quem = quemFaz(u);
-  const agora = sql`atualizado_em = clock_timestamp(), atualizado_por = ${quem.id}::uuid, atualizado_por_nome = ${quem.nome}`;
-  if ('certa' in q) {
-    await tx.execute(sql`update prazo_pessoa_dados set licenca_certa = ${q.certa}::date, ${agora} where colaborador_id = ${pessoa}::uuid and tenant_id = ${u.tenantId}::uuid`);
-    return;
-  }
-  // Uma data prevista nova é outra licença: a certa de antes não vale para ela.
+  const [prevista, certa] = !q ? [null, null] : q.certa ? [null, q.dia] : [q.dia, null];
+  // O dia certo da licença que já estava anotada guarda a data prevista e o dia em que a loja soube. A prevista nova começa outra.
+  const aMesma = sql`abs(excluded.licenca_certa - coalesce(d.licenca_certa, d.licenca_prevista)) <= ${MESMA_LICENCA}::int`;
   await tx.execute(sql`
-    insert into prazo_pessoa_dados (tenant_id, colaborador_id, licenca_prevista, licenca_anotada_em, atualizado_por, atualizado_por_nome)
-    values (${u.tenantId}::uuid, ${pessoa}::uuid, ${q.prevista}::date, ${q.anotadaEm}::date, ${quem.id}::uuid, ${quem.nome})
-    on conflict (colaborador_id) do update set licenca_prevista = excluded.licenca_prevista, licenca_certa = null, licenca_anotada_em = excluded.licenca_anotada_em, ${agora}`);
+    insert into prazo_pessoa_dados as d (tenant_id, colaborador_id, licenca_prevista, licenca_certa, licenca_anotada_em, atualizado_por, atualizado_por_nome)
+    values (${u.tenantId}::uuid, ${pessoa}::uuid, ${prevista}::date, ${certa}::date, ${q?.anotadaEm ?? null}::date, ${quem.id}::uuid, ${quem.nome})
+    on conflict (colaborador_id) do update
+       set licenca_prevista = case when ${aMesma} then d.licenca_prevista else excluded.licenca_prevista end, licenca_certa = excluded.licenca_certa,
+           licenca_anotada_em = case when ${aMesma} then d.licenca_anotada_em else excluded.licenca_anotada_em end,
+           atualizado_em = clock_timestamp(), atualizado_por = excluded.atualizado_por, atualizado_por_nome = excluded.atualizado_por_nome`);
 }
 
 /** Até quando ela tem proteção. Nulo: tira a data. */

@@ -121,6 +121,7 @@ describe('o histórico', () => {
     expect(t({ tipo: 'falta', acao: 'dados', campos: [] })).toBe('Mudou os dados');
     expect(t({ tipo: 'pai', acao: 'licenca', campos: ['certa'], dia: '2027-01-18' })).toBe('Anotou o dia do nascimento: 18/01/2027');
     expect(t({ tipo: 'pai', acao: 'licenca', campos: ['prevista'], dia: '2027-01-20' })).toBe('Anotou a data prevista da licença do pai: 20/01/2027');
+    expect(t({ tipo: 'pai', acao: 'licenca', campos: ['prevista'], dia: null })).toBe('Tirou a data da licença do pai');
     expect([t({ tipo: 'saida', acao: 'protecao', dia: '2027-05-10' }), t({ tipo: 'saida', acao: 'protecao', dia: null })]).toEqual(['Anotou que tem proteção até 10/05/2027', 'Tirou a data da proteção']);
     expect(t({ acao: 'recado', assunto: 'rescisao' })).toBe('Cobrou a conta da rescisão da contabilidade');
     const antes = { tipo: 'rescisao' as const, acao: 'pago' as const, dia: '2026-12-26', ate: null, assunto: null, campos: [], em: `${HOJE}T12:14:00.000Z` };
