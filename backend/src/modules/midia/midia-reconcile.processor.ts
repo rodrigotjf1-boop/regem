@@ -5,12 +5,13 @@ import { sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { MidiaService } from './midia.service';
 
-// Colunas de imagem do catálogo que o edge reconcilia (local → nuvem).
+// Colunas de imagem que o edge reconcilia (local → nuvem): as do catálogo e a foto do visor de uma medida da cozinha (mig 622).
 const ALVOS: { tabela: string; col: string }[] = [
   { tabela: 'produto', col: 'imagem_ref' },
   { tabela: 'categoria_produto', col: 'imagem_ref' },
   { tabela: 'opcao', col: 'imagem_ref' },
   { tabela: 'cardapio_config', col: 'logo_ref' },
+  { tabela: 'cozinha_medida', col: 'foto_ref' },
 ];
 
 /**

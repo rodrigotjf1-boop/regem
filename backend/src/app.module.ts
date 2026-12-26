@@ -60,6 +60,7 @@ import { DesligamentoModule } from './modules/desligamento/desligamento.module';
 import { EtiquetaValidadeModule } from './modules/etiqueta-validade/etiqueta-validade.module';
 import { ProducaoPedidoModule } from './modules/producao-pedido/producao-pedido.module';
 import { TelaSenhasModule } from './modules/tela-senhas/tela-senhas.module';
+import { CozinhaModule } from './modules/cozinha/cozinha.module';
 import { ImpressaoModule } from './modules/impressao/impressao.module';
 import { FiscalModule } from './modules/fiscal/fiscal.module';
 import { IbptModule } from './modules/fiscal/ibpt/ibpt.module';
@@ -125,6 +126,7 @@ import { AvaliacaoPedidoModule } from './modules/avaliacao-pedido/avaliacao-pedi
 import { AtendenteModule } from './modules/atendente/atendente.module';
 import { TempoEstimadoModule } from './modules/tempo-estimado/tempo-estimado.module';
 import { RelatoDaTelaModule } from './modules/relato-da-tela/relato-da-tela.module';
+import { ConciliacaoModule } from './modules/conciliacao/conciliacao.module';
 import { AuthModule } from './auth/auth.module';
 
 // Split de build (Fase 1.4): no EDGE_MODE, os módulos CLOUD_ONLY não são
@@ -203,6 +205,8 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       TempoEstimadoModule,
       // Os relatos da política de segurança da tela (A33, mig 587): o navegador manda sozinho; só a contagem. Tabela só da nuvem.
       RelatoDaTelaModule,
+      // Financeiro › Banco e repasses › Conciliação (fase CN1, mig 619): a venda, a taxa e o banco, só do presidente — tabelas só da nuvem.
+      ConciliacaoModule,
     ];
 
 @Module({
@@ -261,6 +265,7 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
     EtiquetaValidadeModule,
     ProducaoPedidoModule,
     TelaSenhasModule, // a TV de senhas (Cozinha em estações, entrega 4; mig 337)
+    CozinhaModule, // Checklist & registros › Cozinha: as medidas dos equipamentos (mig 622), nos dois lados — a cozinha mede sem internet
     AvisosNaTelaModule, // os avisos do Mister na tela da loja (F1.4): nos dois lados — no servidor da loja, pede à nuvem
     NoticiasRamoModule, // Relatórios › Notícias do ramo (mig 494): nos dois lados — no servidor da loja, pede à nuvem
     AvaliacaoPedidoModule, // a nota do pedido (mig 453): a página do pedido só na nuvem; Delivery › Avaliações pede à nuvem

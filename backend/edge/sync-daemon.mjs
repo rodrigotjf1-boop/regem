@@ -354,6 +354,15 @@ const PUSH_TABLES = [
   { tabela: 'vistoria', cursor: 'updated_at' },
   { tabela: 'ocorrencia', cursor: 'updated_at' },
   { tabela: 'pedido_manutencao', cursor: 'updated_at' },
+  // As medidas da cozinha (mig 622): anotadas aqui, com ou sem internet, sobem com a hora delas; o id vem de quem anotou.
+  { tabela: 'aparelho', cursor: 'updated_at' },
+  { tabela: 'cozinha_config', cursor: 'updated_at' },
+  { tabela: 'cozinha_rotina', cursor: 'updated_at' },
+  { tabela: 'cozinha_esfriamento', cursor: 'updated_at' },
+  { tabela: 'cozinha_medida', cursor: 'updated_at' },
+  { tabela: 'cozinha_decisao', cursor: 'updated_at' },
+  { tabela: 'cozinha_oleo', cursor: 'updated_at' },
+  { tabela: 'cozinha_amostra', cursor: 'updated_at' },
   { tabela: 'atendimento_chamado', cursor: 'atualizado_em' },
   // O "São dois pedidos" do pedido igual (mig 360): confirmado aqui, sobe; a linha tem o id pela chave do pedido.
   { tabela: 'pedido_repetido_ok', cursor: 'updated_at' },
@@ -4437,6 +4446,20 @@ const SO_NUVEM = new Set([
   'vencimento_consumo',
   'vencimento_leitura_ajuste',
   'ponto_afastamento',
+  // A conciliação de vendas, taxas e banco (fase CN1, mig 619, @cloud-only; CN-17): os ajustes, a taxa combinada com o contrato,
+  // o que cada canal informou, e o que a pessoa decidiu (o casamento, o ajuste, a marca e o mês fechado). O extrato do banco só
+  // existe na nuvem (mig 499), e só ela grava e lê.
+  'conciliacao_config',
+  'conciliacao_pin',
+  'taxa_combinada',
+  'conciliacao_informado',
+  'conciliacao_informado_item',
+  'conciliacao_casamento',
+  'conciliacao_ajuste',
+  'conciliacao_marca',
+  'conciliacao_mes',
+  'conciliacao_fechamento',
+  'conciliacao_fechamento_item',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que

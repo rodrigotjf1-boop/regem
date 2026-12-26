@@ -2,6 +2,7 @@ import { contasConferidasLigada } from '../../common/contas-conferidas';
 import { somarDias } from '../../common/data';
 import { linhaEntra, type CanalDaFicha } from '../../common/embalagem-da-ficha';
 import { custoDaLinhaDaFicha } from '../../common/regras-negocio';
+import { conciliacaoDisponivel } from '../conciliacao/conciliacao.regras';
 import type { ProdutosDosCombos } from '../produto/custo-do-combo';
 import { diaMes } from './mister-agente.regras';
 import { emLista, semAcentoMinusculo } from './mister-analises';
@@ -564,18 +565,20 @@ export function indicadorDeCaixa(o: EntradaDoCaixa): Record<string, unknown> {
 // ───────────────────────────── os que ainda não têm dado ─────────────────────────────
 
 export function indicadorSemDado(foco: 'margem_liquida' | 'giro_de_recebiveis'): Record<string, unknown> {
+  // Com a conciliação ligada, o Regem já lê parte disso (`conciliacao_do_banco`): dizer que ele não lê seria mentira.
+  const quem = conciliacaoDisponivel() ? 'este cálculo ainda não usa' : 'o Regem ainda não lê';
   return foco === 'margem_liquida'
     ? {
         semDados: true,
         margemLiquida: null,
         oQueE: 'O que sobra da venda depois de todas as despesas.',
-        oQueFalta: ['O custo da mercadoria (a margem bruta).', 'A folha de pessoal.', 'Os impostos.', 'As taxas do iFood, da 99 e do cartão, que o Regem ainda não lê.'],
+        oQueFalta: ['O custo da mercadoria (a margem bruta).', 'A folha de pessoal.', 'Os impostos.', `As taxas do iFood, da 99 e do cartão, que ${quem}.`],
       }
     : {
         semDados: true,
         giroDeRecebiveis: null,
         oQueE: 'Em quantos dias a venda vira dinheiro na conta.',
-        oQueFalta: ['Os repasses do iFood, da 99 e do cartão, que o Regem ainda não lê.'],
+        oQueFalta: [`Os repasses do iFood, da 99 e do cartão, que ${quem}.`],
       };
 }
 

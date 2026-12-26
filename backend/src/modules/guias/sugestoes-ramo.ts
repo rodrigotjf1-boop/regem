@@ -40,7 +40,9 @@ export const SUGESTOES_POP: Record<string, SugestaoPop[]> = {
       frequencia: 'sob_demanda',
       passos: [
         'Conferir nota fiscal x pedido (itens, quantidades, preços).',
-        'Verificar temperatura de refrigerados (≤ 5 °C) e congelados (≤ -12 °C).',
+        // Os -12 °C são o da CHEGADA; guardado, o congelado fica a -18 °C ou menos (Anvisa, RDC 216/2004, item 4.8.16).
+        'Verificar a temperatura na chegada: refrigerados ≤ 5 °C e congelados ≤ -12 °C.',
+        'Guardar logo o que é do frio: na loja, o congelado fica a -18 °C ou menos.',
         'Checar validade, integridade da embalagem e ausência de pragas.',
         'Pesar/contar e registrar divergências.',
         'Armazenar seguindo FEFO (o que vence primeiro sai primeiro).',

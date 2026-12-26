@@ -74,6 +74,13 @@ const DO_AVISO: Record<string, Area> = {
   conta_nao_chegou: 'Financeiro',
   conta_no_extrato: 'Financeiro',
   conta_golpe_do_pix: 'Financeiro',
+  // Conciliação (CN5).
+  conciliacao_nao_caiu: 'Financeiro',
+  conciliacao_taxa: 'Financeiro',
+  conciliacao_golpe: 'Financeiro',
+  conciliacao_retido: 'Financeiro',
+  conciliacao_mes: 'Financeiro',
+  conciliacao_lembrete: 'Financeiro',
   // Notas de compra (N3): o que chega ao gerente fica em Compras (ele não vê a área Fiscal); responder à SEFAZ é Fiscal.
   nota_compra_prontas: 'Fiscal',
   nota_compra_desconhecido: 'Fiscal',
@@ -120,5 +127,7 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   conta_baixa: 'Financeiro',
   confirmar_notas: 'Fiscal',
   nao_conheco_nota: 'Fiscal',
+  aceitar_diferenca: 'Financeiro',
+  fechar_conciliacao: 'Financeiro',
 };
 export const areaDoProcedimento = (procedimento: unknown): Area | null => DO_PROCEDIMENTO[String(procedimento)] ?? null;

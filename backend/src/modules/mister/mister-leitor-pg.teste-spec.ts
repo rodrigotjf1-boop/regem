@@ -187,9 +187,9 @@ export function montarOLeitor(nome: string) {
     const daCaixa = new MisterLeitorCaixaService(db, ferramentas, propostas, numero, conversa, leitor, caixa, modulos);
     const respostas = new MisterLeitorConsultaService(db, ferramentas, numero, conversa, daCaixa, leitor, consulta, venc);
     const doVencimento = new MisterVencimentosService(db, ferramentas, propostas, numero, venc, leitura, entrada, caixa, conversa);
-    // O construtor das ações tem 25 peças; aqui valem o banco, as ferramentas, as propostas, o número, a auditoria e os papéis (a 22ª).
+    // O construtor das ações tem 26 peças; aqui valem o banco, as ferramentas, as propostas, o número, a auditoria e os papéis (a 22ª).
     const acoes: MisterAcoesService = new (MisterAcoesService as any)(db, ferramentas, propostas, numero, undefined, undefined, registrar, ...Array(14).fill(undefined), doVencimento);
-    // E o dos avisos, 16: a caixa do presidente é a última.
+    // E o dos avisos, 17: a caixa do presidente é a 16ª.
     const avisos: MisterAvisosService = new (AvisosSoDoLeitor as any)(db, new MisterAvisosConfigService(db, registrar), numero, modulos, undefined, undefined, entrada, propostas, ...Array(7).fill(undefined), daCaixa);
     const midia = new MisterMidiaService(numero, iaDaEmpresa, entrada, { ligacaoParaFoto: async () => ({}), analisar: async () => null } as any, undefined, undefined, doVencimento, conversa);
     for (const s of [propostas, conversa, daCaixa, respostas, doVencimento, acoes]) s.onModuleInit();

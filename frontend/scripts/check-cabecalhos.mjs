@@ -9,11 +9,14 @@
 //      `script-src` — programa novo sem a política reprova aqui;
 //   6) toda leitura do navegador (`fetch`) vai à API do Regem ou a um endereço do `connect-src`; a que recebe o endereço
 //      pronto está na lista, com onde ele é conferido, e a foto lida direto é a mesma que a política libera;
-//   7) os mapas embutidos (`lib/geo.ts`) estão no `frame-src`, e toda moldura da tela é um deles.
+//   7) os mapas embutidos (`lib/geo.ts`) estão no `frame-src`, e toda moldura da tela é um deles;
+//   8) o repasse que serve o app aos roteiros com a política (`roteiros/como-na-nuvem.mjs`) não perde o pedido que sai pela
+//      conexão que o Next acabou de fechar (ERR-1997).
 // O que só aparece com a tela aberta (o Next, a janela de impressão, o PDF) é do roteiro `politica-da-tela`.
 // Uso: npm run check:cabecalhos
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
+import http from 'node:http';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
@@ -181,6 +184,30 @@ for (const origem of mapas) assert.ok(frameSrc.some((f) => casa(`${origem}/`, f)
 for (const { nome, texto } of arquivos) {
   const molduras = (texto.match(/<iframe\b|createElement\(['"]iframe['"]\)/g) ?? []).length;
   if (molduras) assert.ok(texto.includes('mapaEmbedUrl('), `${nome}: moldura que não é o mapa — a origem está no frame-src? Ponha a conferência aqui`);
+}
+
+{
+  const { servirComoNaNuvem } = await import(pathToFileURL(join(raiz, 'roteiros', 'como-na-nuvem.mjs')).href);
+  // O Next do PC que fecha a conexão guardada no instante em que o pedido seguinte chega por ela.
+  const usadas = new Set();
+  const doPc = http.createServer((req, res) => {
+    if (usadas.has(req.socket)) return req.socket.destroy();
+    usadas.add(req.socket);
+    res.end(req.url);
+  });
+  await new Promise((ok) => doPc.listen(0, '127.0.0.1', ok));
+  const repasse = await servirComoNaNuvem(`http://127.0.0.1:${doPc.address().port}`);
+  const pedir = async (caminho, opcoes) => {
+    const r = await fetch(repasse.base + caminho, opcoes);
+    return `${r.status} ${await r.text()}`;
+  };
+  assert.equal(await pedir('/a'), '200 /a', 'o repasse entrega a página');
+  assert.equal(await pedir('/b'), '200 /b', 'o pedido que saiu pela conexão recém-fechada vai de novo');
+  assert.equal(await pedir('/c'), '200 /c', 'e o seguinte também chega');
+  assert.match(await pedir('/d', { method: 'POST', body: 'x' }), /^502 /, 'o envio com corpo não se repete');
+  repasse.fechar();
+  doPc.closeAllConnections();
+  doPc.close();
 }
 
 console.log(

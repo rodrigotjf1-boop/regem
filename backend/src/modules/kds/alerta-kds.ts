@@ -21,6 +21,8 @@ export type AvisoDaTela = {
   fica: boolean;
   em: string;
   origem: string | null;
+  /** Só no aviso da medida da cozinha: o que ele pede e de quem, para a tela abrir o teclado certo (`cozinha-pedidos.ts`). */
+  ref?: string;
 };
 
 /** Os KDS de um aviso: só ids válidos, no máximo 50; vazio = todos (nulo). */
@@ -31,6 +33,11 @@ export function kdsDoAviso(kds: unknown): string[] | null {
 
 /** Quanto tempo fica no rodapé: de 3 s a 1 h (60 s sem número). */
 export const duracaoDoAviso = (s: unknown): number => Math.max(3, Math.min(3600, Number(s) || 60));
+
+/** O começo do `ref` do aviso que pede uma medida da cozinha. */
+export const PEDE_A_MEDIDA = 'medir:';
+/** O pedido de medida sai das telas com a MEDIDA, anotada em qualquer lugar: o "Ciente" nele esconderia o que ninguém mediu. */
+export const soSaiComAMedida = (a: { tipo?: unknown; ref?: unknown }): boolean => a.tipo === 'medida' && String(a.ref ?? '').startsWith(PEDE_A_MEDIDA);
 
 /** A linha guardada (`alerta_kds`, como o drizzle devolve ou em snake_case do SQL cru) → o aviso da tela. */
 export function avisoDaLinha(r: any): AvisoDaTela {
@@ -47,6 +54,7 @@ export function avisoDaLinha(r: any): AvisoDaTela {
     fica: (r.fica ?? false) === true,
     em: em instanceof Date ? em.toISOString() : new Date(em ?? Date.now()).toISOString(),
     origem: r.origem ?? null,
+    ...(r.tipo === 'medida' && r.ref ? { ref: String(r.ref) } : {}),
   };
 }
 

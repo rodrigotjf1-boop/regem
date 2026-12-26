@@ -31,6 +31,30 @@
   sozinha em 30 minutos e sai do saldo do caixa; o pedido de graça reaberto, que volta a aceitar (e a cobrar) um item; o nome do desconto
   e "NADA A COBRAR" na via; e o "Finalizar" de vários que diz quantos finalizou e o motivo de cada um que ficou. A forma de pagamento
   certa na nota fiscal vale nos dois lados. Sem `.exe` e sem APK.
+- **As medidas da cozinha: a temperatura com hora marcada, o pedido no KDS e a planilha do mês (25/12; mig 622, das duas pontas,
+  sincroniza nos dois sentidos) — depois do `.exe` 1.30.23; PEDE `.zip` E `.exe`.** Nasce desligada em toda loja (Configurações ›
+  Cozinha e alimentos): desligada, nada muda. Na nuvem vale com o deploy do merge (a mig 622 aplicada antes). No servidor da loja: o
+  `.zip` leva a parte "Cozinha" de Checklist & registros, o bloco em Tarefas, o pedido no KDS com o teclado de números e a migration;
+  o `.exe` leva o `sync-daemon` com as oito tabelas no envio (`PUSH_TABLES`). **⚠️ Sem o `.exe`, a medida anotada NO servidor da loja
+  não sobe à nuvem, e a planilha vista de fora mostra em branco o que foi medido lá: só ligar a rotina de uma loja com servidor depois
+  do `.exe`.** O que já houver na nuvem desce inteiro (`TABELAS_DESDE_ZERO`). Loja com o servidor ainda na versão antiga e a rotina
+  ligada pela nuvem: a tela e a planilha funcionam pela nuvem, e o pedido no KDS só começa com a atualização (com o servidor ligado,
+  quem pede é ele). A foto do visor é lida só na nuvem, pelo DMS Graph, na mesma franquia das fotos dos clientes; sem internet, a foto
+  fica guardada e a pessoa digita. Sem variável nova no serviço. Sem APK.
+  O procedimento de recebimento que o assistente por ramo sugere também muda, nos dois lados: os −12 °C ou menos do congelado passam a
+  ser só os da chegada, e entra o passo "Guardar logo o que é do frio: na loja, o congelado fica a -18 °C ou menos."
+- **As listas no celular: os botões do cartão descem de linha (25/12; ERR-1986) — depois do `.exe` 1.30.23; vale na nuvem com o
+  deploy do merge.** Com três ações ou mais, ou um rótulo comprido, o texto de um botão ficava por cima do outro em tela estreita
+  (Estoque › Pedidos e as outras listas em cartões). Só tela. **O `.zip` acrescenta, no servidor da loja:** o mesmo. Sem migration, sem
+  `.exe` e sem APK.
+
+- **Conciliação de vendas, taxas e banco, fases CN1, CN2 e CN5 (25/12; mig 619, só nuvem; ERR-1973 e ERR-1994) — depois do `.exe`
+  1.30.23; vale na nuvem com o deploy do merge, desligada até `CONCILIACAO=1` no serviço `regem-api`; no servidor da loja não existe.
+  ⚠️ Pede `.exe`: as onze tabelas novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21).** Financeiro › Banco e repasses,
+  Formas de pagamento e o Mister só mudam com a chave; antes de ligar, a avaliação do Mister no Console. **Já vale com o deploy, sem a
+  chave:** o arquivo baixado (o recibo, o documento do entregador, a planilha do fiscal) chega com o nome que o servidor deu. **O `.zip`
+  acrescenta, no servidor da loja:** o mesmo nome do arquivo. Sem APK.
+
 - **A marcação que a gestão lança segue a régua do ajuste do ponto (25/12; ERR-1987) — depois do `.exe` 1.30.23; vale na nuvem com
   o deploy do merge.** Em "Incluir marcação" (Pessoas › Gerenciamento de ponto), a pessoa é a da loja em uso ou quem trabalhou nela
   naquele dia, e a loja informada é da empresa; quem bate o ponto por outra pessoa segue podendo ser de outra filial. Sem migration.

@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { lerConciliacaoDisponivel } from '@/lib/api-conciliacao';
 import { diasAtrasNaLoja, hojeNaLoja } from '@/lib/hoje-na-loja';
 import { toast } from '@/lib/toast';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
 import { UserMinus } from 'lucide-react';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -56,7 +58,7 @@ export function DesligamentoCard() {
       </button>
 
       {aberto && (
-        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
           <DesligarForm colabs={colabs} contadores={contadores} onDone={reload} />
           <ContadoresManager contadores={contadores} onChange={reload} />
         </div>
@@ -140,7 +142,7 @@ function DesligarForm({ colabs, contadores, onDone }: { colabs: any[]; contadore
             Aviso prévio trabalhado (Art. 488 CLT). A escala é ajustada sozinha no período. O dia da conversa não entra na conta: o
             aviso começa no dia seguinte.
           </p>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div className="space-y-1">
               <Label htmlFor="dini" className="text-[11px]">Primeiro dia do aviso</Label>
               <Input id="dini" type="date" value={avisoInicio} onChange={(e) => setAvisoInicio(e.target.value)} className="h-9" />
@@ -201,20 +203,81 @@ function DesligarForm({ colabs, contadores, onDone }: { colabs: any[]; contadore
   );
 }
 
+const EH_EMAIL = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]{2,}$/;
+
+/** O e-mail só serve ao resumo do mês da conciliação: sem ela neste ambiente, o cadastro é o de sempre (nome e WhatsApp). */
+function useComEmail(): boolean {
+  const [sim, setSim] = useState(false);
+  useEffect(() => {
+    if (NO_SERVIDOR_DA_LOJA) return;
+    let vale = true;
+    void lerConciliacaoDisponivel().then((d) => {
+      if (vale) setSim(d);
+    });
+    return () => {
+      vale = false;
+    };
+  }, []);
+  return sim;
+}
+
+/** O e-mail de um contador que já está no cadastro: aparece, e muda sem mexer no nome nem no WhatsApp. */
+function EmailDoContador({ contador, onChange }: { contador: any; onChange: () => void }) {
+  const [email, setEmail] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function salvar(e: React.FormEvent) {
+    e.preventDefault();
+    const novo = (email ?? '').trim();
+    if (novo && !EH_EMAIL.test(novo)) return toast.error('Confira o e-mail: ele é como nome@escritorio.com.br.');
+    setBusy(true);
+    try {
+      await api.salvarContador({ id: contador.id, nome: contador.nome, whatsapp: contador.whatsapp, email: novo || null });
+      toast.success(novo ? 'E-mail salvo.' : 'E-mail tirado.');
+      setEmail(null);
+      onChange();
+    } catch (err: any) {
+      toast.error(err?.message || 'Falha ao salvar.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (email === null)
+    return (
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+        <span className="min-w-0 break-words">{contador.email || 'Sem e-mail'}</span>
+        <button type="button" onClick={() => setEmail(contador.email ?? '')} className="font-semibold underline" aria-label={`${contador.email ? 'Mudar' : 'Pôr'} o e-mail de ${contador.nome}`}>
+          {contador.email ? 'mudar' : 'pôr o e-mail'}
+        </button>
+      </p>
+    );
+  return (
+    <form onSubmit={salvar} className="flex flex-wrap items-center gap-2">
+      <Input className="min-w-0 flex-1 basis-40" inputMode="email" autoComplete="off" autoFocus maxLength={160} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="nome@escritorio.com.br" aria-label={`E-mail de ${contador.nome}`} />
+      <Button type="submit" size="sm" variant="outline" disabled={busy}>{busy ? 'Salvando…' : 'Salvar'}</Button>
+      <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setEmail(null)}>Cancelar</Button>
+    </form>
+  );
+}
+
 function ContadoresManager({ contadores, onChange }: { contadores: any[]; onChange: () => void }) {
   const [nome, setNome] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
+  const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
+  const comEmail = useComEmail();
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
     if (!nome.trim() || !whatsapp.trim()) return toast.error('Nome e WhatsApp são obrigatórios.');
+    const doContador = comEmail ? email.trim() : '';
+    if (doContador && !EH_EMAIL.test(doContador)) return toast.error('Confira o e-mail: ele é como nome@escritorio.com.br.');
     setBusy(true);
     try {
-      await api.salvarContador({ nome, whatsapp });
+      await api.salvarContador({ nome, whatsapp, ...(doContador ? { email: doContador } : {}) });
       toast.success('Contador cadastrado.');
       setNome('');
       setWhatsapp('');
+      setEmail('');
       onChange();
     } catch (err: any) {
       toast.error(err?.message || 'Falha ao salvar.');
@@ -241,21 +304,30 @@ function ContadoresManager({ contadores, onChange }: { contadores: any[]; onChan
           <p className="text-xs text-muted-foreground">Nenhum contador cadastrado.</p>
         )}
         {contadores.map((c) => (
-          <div key={c.id} className="flex items-center justify-between gap-2 rounded border border-border px-2 py-1.5 text-sm">
-            <span className={`min-w-0 truncate ${c.ativo ? '' : 'text-muted-foreground line-through'}`}>
-              {c.nome} · {c.whatsapp}
-            </span>
-            {c.ativo && (
-              <button type="button" onClick={() => remover(c.id)} className="text-xs text-destructive">remover</button>
-            )}
+          <div key={c.id} className="space-y-1 rounded border border-border px-2 py-1.5 text-sm">
+            <div className="flex items-center justify-between gap-2">
+              <span className={`min-w-0 truncate ${c.ativo ? '' : 'text-muted-foreground line-through'}`}>
+                {c.nome} · {c.whatsapp}
+              </span>
+              {c.ativo && (
+                <button type="button" onClick={() => remover(c.id)} className="text-xs text-destructive">remover</button>
+              )}
+            </div>
+            {comEmail && c.ativo && <EmailDoContador contador={c} onChange={onChange} />}
           </div>
         ))}
       </div>
       <form onSubmit={add} className="space-y-2">
         <Input value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Nome do contador / escritório" />
         <Input value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} placeholder="WhatsApp (com DDD)" />
+        {comEmail && <Input inputMode="email" autoComplete="off" maxLength={160} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="E-mail (opcional)" />}
         <Button type="submit" variant="outline" size="sm" disabled={busy}>Adicionar contador</Button>
       </form>
+      {comEmail && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          O e-mail recebe o resumo do mês fechado da conciliação, se o presidente ligar e confirmar o endereço em Financeiro › Banco e repasses › Ajustes.
+        </p>
+      )}
     </div>
   );
 }

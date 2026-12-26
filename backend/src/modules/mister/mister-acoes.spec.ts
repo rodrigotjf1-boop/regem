@@ -70,8 +70,11 @@ describe('Mister · ações — o catálogo e os canais', () => {
       // Notas de compra pela SEFAZ, fase N3 (24/12): só do presidente, sempre com o PIN de aprovação.
       'confirmar_notas',
       'nao_conheco_nota',
+      // Conciliação de vendas, taxas e banco, fase CN5 (25/12): só do presidente, sempre com o PIN de aprovação.
+      'aceitar_diferenca',
+      'fechar_conciliacao',
     ]);
-    for (const a of ['confirmar_notas', 'nao_conheco_nota'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'pin', prazoMin: 15 });
+    for (const a of ['confirmar_notas', 'nao_conheco_nota', 'aceitar_diferenca', 'fechar_conciliacao'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'pin', prazoMin: 15 });
     expect(ACOES.criar_tarefa).toMatchObject({ nivel: 'botao', permissao: 'checklist' });
     for (const a of ['corrigir_fiscal', 'corrigir_confirmados'] as const) expect(ACOES[a]).toMatchObject({ nivel: 'pin', permissao: 'conferencia_fiscal', prazoMin: 15 });
     expect(ACOES.mandar_ao_contador).toMatchObject({ nivel: 'botao', permissao: 'conferencia_fiscal', prazoMin: 24 * 60 });
