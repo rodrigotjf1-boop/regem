@@ -150,9 +150,17 @@ export async function abrirALoja(url: string) {
   const naHora = (pedidoId: string, quando: Date): Promise<void> =>
     semTravas(async (c) => {
       const deAgora = (coluna: string) => `${coluna} between now() - interval '10 minutes' and now() + interval '1 minute'`;
-      const muda = (tabela: string, id: string, coluna: string, antes = '') => c.query(`update ${tabela} set ${antes}${coluna} = $2 where ${id} = $1 and ${deAgora(coluna)}`, [pedidoId, quando]);
+      const muda = (tabela: string, id: string, coluna: string) => c.query(`update ${tabela} set ${coluna} = $2 where ${id} = $1 and ${deAgora(coluna)}`, [pedidoId, quando]);
       for (const coluna of ['aberto_em', 'saiu_em']) await muda('dados_arquivo', 'pedido_id', coluna);
-      for (const tabela of ['dados_codigo', 'dados_arquivo']) await muda(tabela, 'pedido_id', 'criado_em', `vence_em = $2::timestamptz + date_trunc('second', vence_em - criado_em + interval '0.5 second'), `);
+      // O código e o arquivo que valem são o último gravado: ele vai para `quando`, e o de antes continua antes. No mesmo instante, o sorteio do id escolhia.
+      for (const tabela of ['dados_codigo', 'dados_arquivo']) {
+        await c.query(
+          `update ${tabela} t set vence_em = d.para + date_trunc('second', t.vence_em - t.criado_em + interval '0.5 second'), criado_em = d.para
+             from (select id, $2::timestamptz - (max(criado_em) over () - criado_em) as para from ${tabela} where pedido_id = $1 and ${deAgora('criado_em')}) d
+            where t.id = d.id`,
+          [pedidoId, quando],
+        );
+      }
       await muda('dados_pedido', 'id', 'feito_em');
       await muda('dados_pedido_evento', 'pedido_id', 'criado_em');
     });
