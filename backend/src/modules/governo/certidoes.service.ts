@@ -99,7 +99,8 @@ export class CertidoesService {
     const fichas = await this.fichas(u.tenantId, de.certidoes);
     // O presidente com uma loja no seletor vê as da empresa toda e as dela.
     const lojas = dono && unidade ? de.lojas.filter((l) => l.id === unidade) : de.lojas;
-    const noSeletor = de.certidoes.filter((c) => !c.loja || lojas.some((l) => l.id === c.loja!.id)).sort((a, b) => this.emOrdem(a, b));
+    // As empatadas ficam na ordem de sempre: as da empresa toda, depois as de cada loja, como na conversa do Mister.
+    const noSeletor = de.certidoes.filter((c) => !c.loja || lojas.some((l) => l.id === c.loja!.id)).sort((a, b) => ordemDaCertidao(a.conta, b.conta));
 
     const precisas = noSeletor.filter((c) => c.precisa);
     const busca = nomeParaComparar(q.busca ?? '');
@@ -130,11 +131,6 @@ export class CertidoesService {
       naoPrecisa: dono ? noSeletor.filter((c) => !c.precisa).map((c) => ({ ...curto(c), versao: c.versao })) : [],
       contador: dono ? contadorNaTela(contador) : null,
     };
-  }
-
-  private emOrdem(a: Certidao, b: Certidao): number {
-    const s = ordemDaCertidao({ situacao: a.conta.situacao, diaSeguro: a.conta.diaSeguro }, { situacao: b.conta.situacao, diaSeguro: b.conta.diaSeguro });
-    return s || (a.id < b.id ? -1 : 1);
   }
 
   /** Uma linha, com as mesmas chaves dos papéis de Vencimentos: a tela mostra as duas listas juntas. */

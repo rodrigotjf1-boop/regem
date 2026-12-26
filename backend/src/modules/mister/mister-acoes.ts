@@ -26,6 +26,7 @@ import { conferirFiscal, ehAcaoFiscal, PRAZO_DA_MENSAGEM_MIN, SIGA_DO_CONTADOR, 
 import { conferirPapel, ehAcaoDoPapel, type ParametrosDoPapel } from './mister-acoes-vencimentos';
 import { conferirNota, ehAcaoDaNota, type ParametrosDaNota } from './mister-acoes-notas-compra';
 import { conferirConciliacao, ehAcaoDaConciliacao, type ParametrosDaConciliacao } from './mister-acoes-recebiveis';
+import { ACOES_DO_GOVERNO, conferirGoverno, DEFINICOES_DO_GOVERNO, ehAcaoDoGoverno, sigaDoGoverno, type ParametrosDoGoverno } from './mister-acoes-governo';
 import { pareceDadoPessoalNaImagem } from './mister-imagem-numeros';
 import { NOMES_DOS_DIAS, ehHoraDoDia, horasDaJanela, lerDiaDaSemana, textoDaJanela, type JanelaDoDia } from '../../common/horarios-da-loja';
 
@@ -114,6 +115,8 @@ export const ACOES_DO_MISTER = [
   // Conciliação (CN5): aceitar a diferença de um recebível e fechar o mês. Só o presidente, com o PIN de aprovação.
   'aceitar_diferenca',
   'fechar_conciliacao',
+  // Certidões e caixas do governo (G3): o que a pessoa olhou, leu ou decidiu, anotado pelo serviço da tela.
+  ...ACOES_DO_GOVERNO,
 ] as const;
 export type AcaoDoMister = (typeof ACOES_DO_MISTER)[number];
 export const ehAcaoDoMister = (p: unknown): p is AcaoDoMister => (ACOES_DO_MISTER as readonly string[]).includes(String(p));
@@ -129,7 +132,7 @@ export interface DefinicaoDaAcao {
   /** O tamanho do risco (decisão do plano): o botão de quem pediu, ou o PIN pelo link para preço, horário e dinheiro. */
   nivel: 'botao' | 'pin';
   /** A permissão do perfil — a MESMA da rota da tela. O presidente pode tudo. */
-  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos' | 'notas_compra' | 'conferencia_fiscal' | 'conciliacao';
+  permissao: 'delivery' | 'meu_dia' | 'loja' | 'checklist' | 'estoque' | 'financeiro' | 'cupons' | 'cadastros' | 'escalas' | 'pdv' | 'ponto' | 'vencimentos' | 'notas_compra' | 'conferencia_fiscal' | 'conciliacao' | 'governo';
   /** Por quanto tempo a pergunta vale. */
   prazoMin: number;
   /** O nome curto, para a auditoria e o histórico das propostas. */
@@ -228,6 +231,7 @@ export const ACOES: Record<AcaoDoMister, DefinicaoDaAcao> = {
   nao_conheco_nota: { id: 'nao_conheco_nota', nivel: 'pin', permissao: 'notas_compra', prazoMin: 15, nome: 'dizer à SEFAZ que a loja não conhece uma compra' },
   aceitar_diferenca: { id: 'aceitar_diferenca', nivel: 'pin', permissao: 'conciliacao', prazoMin: 15, nome: 'aceitar uma diferença da conciliação' },
   fechar_conciliacao: { id: 'fechar_conciliacao', nivel: 'pin', permissao: 'conciliacao', prazoMin: 15, nome: 'fechar o mês da conciliação' },
+  ...DEFINICOES_DO_GOVERNO,
 };
 
 /** As ações de PIN: o link vai a quem pediu (o presidente ou o gerente com a permissão), e o PIN é o dessa pessoa. */
@@ -244,7 +248,9 @@ export const PEDIDO_DA_IMAGEM_MAX = 800;
 export const BOTOES_DA_IMAGEM = { autorizar: 'Gerar', naoAgora: 'Mudar' } as const;
 /** O que a IA faz com a resposta da ação. */
 export const sigaDaAcao = (acao: AcaoDoMister): string =>
-  ehDadoInformado(acao)
+  ehAcaoDoGoverno(acao)
+    ? sigaDoGoverno(acao)
+    : ehDadoInformado(acao)
     ? 'Mostre o "oQueVouFazer" como veio e diga que os botões "Guardar" e "Corrigir" chegam logo abaixo. Nada fica guardado antes do toque. Não diga que guardou.'
     : acao === 'pagar_conta'
     ? 'Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN. O Regem só registra a baixa: nunca diga que pagou, transferiu ou fez Pix, e nunca peça o PIN na conversa.'
@@ -756,7 +762,8 @@ export type ParametrosDaAcao =
   | ParametrosDaPrevisao
   | ParametrosDoPapel
   | ParametrosDaNota
-  | ParametrosDaConciliacao;
+  | ParametrosDaConciliacao
+  | ParametrosDoGoverno;
 
 const TEMPOS_TEXTO = `cardápio digital e iFood: ${TEMPOS_DO_CARDAPIO.join(', ')} min ou "até HH:MM"; 99: ${TEMPOS_DA_99.join(', ')} min ou até o fim do dia`;
 
@@ -780,6 +787,7 @@ export function conferirAcao(acao: unknown, en: Record<string, unknown>, agora: 
   if (ehAcaoDoPapel(acao)) return conferirPapel(acao, en);
   if (ehAcaoDaNota(acao)) return conferirNota(acao, en);
   if (ehAcaoDaConciliacao(acao)) return conferirConciliacao(acao, en);
+  if (ehAcaoDoGoverno(acao)) return conferirGoverno(acao, en);
   if (acao === 'criar_categoria' || acao === 'criar_produto' || acao === 'promocao_do_produto') return conferirCardapio(acao, en);
   if (acao === 'pausar_campanha' || acao === 'repetir_campanha') return conferirCampanha(acao, en);
   if (acao === 'pausar_canal' || acao === 'reabrir_canal') {

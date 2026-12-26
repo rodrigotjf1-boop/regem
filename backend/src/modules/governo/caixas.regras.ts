@@ -204,13 +204,13 @@ export function fichaDaCaixa(caixa: Caixa, quem: QuemOlha): FichaDaCaixa {
         sistema: 'Registrato',
         regra:
           'Mostra as contas, as dívidas e as chaves Pix no nome da empresa. Grátis; entra quem a empresa cadastrou no gov.br, com prata ou ouro e a verificação em duas etapas.',
-        sabe: 'O que você anotar do relatório: o banco, o tipo e desde quando. Nunca os saldos.',
+        sabe: 'Só o banco, o tipo e desde quando: o que você anotar, ou o que o Mister ler do PDF. Nunca os saldos.',
         recesso: null,
         endereco: 'https://www.bcb.gov.br/meubc/registrato',
         passos: [
           passo('Entre no Registrato, do Banco Central', 'Com o gov.br prata ou ouro e a verificação em duas etapas.'),
           passo('Peça o relatório de contas e o de empréstimos'),
-          passo('Anote aqui as contas e as dívidas', 'Só o banco, o tipo e desde quando. Os saldos não entram.'),
+          passo('Mande os PDFs ao Mister, ou marque "Já li o relatório" e anote as contas e as dívidas', 'Só o banco, o tipo e desde quando. Os saldos não entram.'),
         ],
       };
   }

@@ -165,6 +165,10 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'conciliacao_retido',
       'conciliacao_mes',
       'conciliacao_lembrete',
+      // Certidões e caixas do governo, fase G3 (26/12): só ao presidente, e nenhum é obrigatório; a tela só os mostra com `CERTIDOES_E_CAIXAS`.
+      'governo_certidao',
+      'governo_caixa',
+      'governo_justica',
     ]);
     // LD-6 e LD-8: o papel mandado é só do presidente; o consumo vai também ao gerente. Nenhum é obrigatório.
     for (const [t, destinos] of [['papel_mandado', ['presidente']], ['consumo_fora_do_normal', ['presidente', 'gerente']]] as const)

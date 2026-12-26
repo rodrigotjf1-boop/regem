@@ -264,6 +264,10 @@ descrever('certidões e caixas do governo (Postgres)', () => {
       expect(r.itens[4]).toMatchObject({ orgao: 'São Paulo · ICMS e dívida ativa', emAndamento: true, andamentoAte: '2026-12-28', modo: 'sempre', dependeAte: '2027-01-15' });
       expect(r).toMatchObject({ hoje: HOJE, empresa: 'Burger da Praça', total: 7, naoPrecisa: [], contador: { nome: 'Contabilidade Exemplo', temWhatsapp: true } });
       expect(JSON.stringify(r)).not.toContain('99999');
+      // Empatadas, a ordem é a de sempre, igual em toda empresa: quem está começando vê a federal primeiro.
+      expect((await certidoes.listar(vera, null, {}, AGORA)).itens.map((i) => [i.nome, i.situacao])).toEqual([
+        ['Certidão federal', 'faltando'], ['Certidão trabalhista', 'faltando'], ['Certidão da cidade', 'faltando'], ['Certidão do FGTS', 'pedir'], ['Certidão do estado', 'pedir'],
+      ]);
     });
 
     it('os filtros mudam a lista e as contagens; o seletor de loja deixa as da empresa toda e as dela', async () => {

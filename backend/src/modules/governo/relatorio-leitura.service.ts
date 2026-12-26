@@ -21,6 +21,8 @@ export type RelatorioLido =
       situacao: 'lido';
       /** A lista inteira, como ficaria guardada. `conhecida` nula = não estava na última: só a pessoa sabe. */
       itens: ItemComparado[];
+      /** O que este arquivo traz: contas, dívidas ou as duas. */
+      traz: EspecieDoItem[];
       /** Só do que veio neste arquivo. */
       contas: number;
       bancos: number;
@@ -92,6 +94,7 @@ export class RelatorioLeituraService {
     return {
       situacao: 'lido',
       itens: compararComAUltima(lida.itens, lida.traz, ultima.itens),
+      traz: lida.traz,
       contas: contas.length,
       bancos: quantosBancos(contas),
       dividas: lida.itens.length - contas.length,

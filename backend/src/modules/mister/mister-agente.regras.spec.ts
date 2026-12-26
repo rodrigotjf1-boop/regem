@@ -295,6 +295,8 @@ describe('Mister — o que o modelo recebe', () => {
       'conferencia_fiscal',
       // Conciliação de vendas, taxas e banco, fase CN5 (fora da conversa até `CONCILIACAO=1`).
       'conciliacao_do_banco',
+      // Certidões e caixas do governo, fase G3 (fora da conversa até `CERTIDOES_E_CAIXAS=1`).
+      'certidoes_e_caixas',
       'como_usar_o_regem',
       'conversas_anteriores',
       'anotar_o_que_falta',

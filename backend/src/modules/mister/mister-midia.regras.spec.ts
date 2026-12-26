@@ -126,6 +126,24 @@ describe('a foto no Mister (M5a): as regras', () => {
     expect(com.filter((l, i) => l !== sem[i])).toHaveLength(1);
   });
 
+  it('a certidão da empresa e o relatório do Banco Central só têm nome próprio com a chave deles; sem ela, a pergunta e a leitura são as de antes', () => {
+    for (const comContas of [false, true])
+      for (const comLeitor of [false, true]) {
+        const [sem, com] = [instrucoesDaFotoDoMister(comContas, comLeitor), instrucoesDaFotoDoMister(comContas, comLeitor, true)];
+        expect(sem).toContain(`TIPO: boleto | nota | ${comContas ? 'comprovante | ' : ''}papel | saude | outro   (`);
+        expect(sem).not.toMatch(/certidao|registrato|Banco Central/i);
+        expect(com.replace('certidao | registrato | ', '').replace(/certidão de regularidade da empresa.*?= registrato; /, '')).toBe(sem);
+      }
+    for (const titulo of ['CERTIDÃO NEGATIVA DE DÉBITOS TRABALHISTAS', 'REGISTRATO · RELATÓRIO DE CONTAS']) {
+      const dados = doGraph([{ tipo: 'Documento', titulo, contexto: 'CNPJ 12.345.678/0001-95' }]);
+      expect(oQueOGraphViu(dados)).not.toHaveProperty('governo');
+      expect(oQueOGraphViu(dados, false, false, true)).toMatchObject({ governo: titulo.startsWith('CERTIDÃO') ? 'certidao' : 'relatorio' });
+    }
+    const daIa = (tipo: string) => `RESUMO: um papel\nTIPO: ${tipo}\nDESCRICAO: um papel com um CNPJ`;
+    expect(lerOQueAIaViu(daIa('certidao'), true)).not.toHaveProperty('governo');
+    expect(['certidao', 'registrato', 'papel', 'boleto'].map((t) => lerOQueAIaViu(daIa(t), true, true)?.governo ?? null)).toEqual(['certidao', 'relatorio', null, null]);
+  });
+
   // Vencimentos, fase V2 (VD-9): o papel da loja segue para a leitura dos campos; o de saúde para aqui, sem nada do texto.
   it('o papel da loja (alvará, AVCB, dedetização) é marcado; o boleto e a nota continuam financeiros, nunca papel', () => {
     expect(oQueOGraphViu(doGraph([{ tipo: 'Documento', titulo: 'Alvará de Funcionamento', contexto: 'Prefeitura do Rio' }]))).toMatchObject({ papel: true, financeiro: false });

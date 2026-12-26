@@ -8,6 +8,8 @@ import { RolesGuard } from '../../auth/roles.guard';
 import { CLOUD_ONLY } from '../../common/cloud-only.decorator';
 import { CLOUD_ONLY_MODULES } from '../../edge-manifest';
 import { MAPA_DO_REGEM } from '../mister/mapa/mapa-do-regem';
+import { ACOES, ACOES_DO_MISTER } from '../mister/mister-acoes';
+import { FERRAMENTAS } from '../mister/mister-agente.regras';
 import { CaixasService } from './caixas.service';
 import { CertidoesService } from './certidoes.service';
 import { DiarioFonte } from './diario.fonte';
@@ -107,7 +109,7 @@ describe('o Regem não entra no governo', () => {
     for (const a of DA_PESSOA) expect(readFileSync(join(SRC, a), 'utf8')).not.toMatch(REDE);
   });
 
-  it('o Mister não usa nenhuma destas rotas, e nada dele nem do atendente lê estas tabelas', () => {
+  it('nada do Mister nem do atendente chama estas rotas ou lê estas tabelas; o atendente e os agentes nem usam o módulo', () => {
     const doMapa = MAPA_DO_REGEM.filter((f) => f.rota.includes('/api/v1/governo/'));
     expect(doMapa.map((f) => f.rota).sort()).toEqual(
       ROTAS.map((r) => r.rota.replace(' ', ' /api/v1/governo/').replace(/:(\w+)/g, '{$1}')).sort(),
@@ -115,10 +117,33 @@ describe('o Regem não entra no governo', () => {
     expect(doMapa.filter((f) => f.marca !== 'tela' && f.marca !== 'interna')).toEqual([]);
 
     const TABELAS = 'certidao(_\\w+)?|governo_(caixa_olhada|bc_item|ajuste|tarefa|evento|pin)|diario_(publicacao|leitura)|advogado';
+    const DAQUI = / from '(?:\.\.\/)+governo\/[\w./-]+'/g;
     const usa = new RegExp(`/governo/|\\b(from|join|into|update)\\s+(${TABELAS})\\b`, 'i');
     const outros = ['modules/mister', 'modules/atendente', 'modules/atendimento', 'modules/agentes'].flatMap(codigo);
     expect(outros.length).toBeGreaterThan(100);
-    expect(outros.filter(([a, texto]) => a !== 'modules/mister/mapa/mapa-do-regem.ts' && usa.test(texto)).map(([a]) => a)).toEqual([]);
+    // No Mister, `from '../governo/…'` é o código daqui, que o próximo teste confere; nos outros três, nem isso.
+    const semOsImports = ([a, texto]: [string, string]) => (a.startsWith('modules/mister/') ? texto.replace(DAQUI, '') : texto);
+    expect(outros.filter((x) => x[0] !== 'modules/mister/mapa/mapa-do-regem.ts' && usa.test(semOsImports(x))).map(([a]) => a)).toEqual([]);
+  });
+
+  it('o Mister lê e anota pelo serviço da tela, e só isto: nada dele abre, responde, tira ou fala com um órgão', () => {
+    const doMister = codigo('modules/mister').filter(([, texto]) => / from '(?:\.\.\/)+governo\//.test(texto));
+    const usados = (re: RegExp) => [...new Set(doMister.flatMap(([, texto]) => [...texto.matchAll(re)].map((m) => m.slice(1).join('.'))))].sort();
+    // Uma porta só: o `GovernoMisterService`. Dos outros serviços, o que vem é tipo ou conta pura.
+    expect(usados(/^import \{ (\w+Service)\b[^\n]* from '(?:\.\.\/)+governo\//gm)).toEqual(['GovernoMisterService']);
+    // Cada chamada aqui é um botão que a pessoa já tem em Vencimentos. Chamada nova só entra depois de aprovada (CG-5).
+    expect(usados(/\bs\.(certidoes|caixas|diario|tarefas|relatorio)\.(\w+)\(/g)).toEqual([
+      'caixas.detalhe', 'caixas.olhada', 'caixas.perguntar', 'caixas.relatorio', 'certidoes.detalhe', 'certidoes.enviar', 'certidoes.ler', 'certidoes.listar',
+      'certidoes.naoSaiu', 'certidoes.perguntarAoContador', 'diario.daEmpresa', 'diario.naoE', 'relatorio.ler', 'tarefas.marcar',
+    ]);
+    // Os arquivos só desta parte não têm rede: o arquivo que a pessoa manda baixa pelo mesmo caminho das outras fotos.
+    const daParte = doMister.filter(([a]) => /governo/.test(a.split('/').pop()!));
+    expect(daParte.length).toBeGreaterThan(8);
+    expect(daParte.filter(([, texto]) => REDE.test(texto)).map(([a]) => a)).toEqual([]);
+
+    const doGoverno = ACOES_DO_MISTER.filter((a) => ACOES[a].permissao === 'governo');
+    expect(doGoverno).toEqual(['caixa_olhada', 'publicacao_da_empresa', 'publicacao_nao_e', 'guardar_lista_do_bc', 'guardar_certidao', 'certidao_nao_saiu']);
+    expect(FERRAMENTAS.map((f) => f.name).filter((n) => /certid|caixas?_do_gov|governo|diario_da|receita|registrato/.test(n))).toEqual(['certidoes_e_caixas']);
   });
 });
 

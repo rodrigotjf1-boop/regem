@@ -45,6 +45,7 @@ import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
 import { ehAvisoDoFiscal, fiscalPodeIrA, prazoDoFiscal, semRespostaNoFiscal, soDaConversaNoFiscal } from './mister-avisos-fiscal';
 import { conciliacaoPodeIrA, prazoDaConciliacao, semRespostaNaConciliacao, soDaConversaNaConciliacao } from './mister-avisos-recebiveis';
 import { conciliacaoDisponivel } from '../conciliacao/conciliacao.regras';
+import { governoPodeIrA, prazoDoGoverno, semRespostaNoGoverno, soDaConversaNoGoverno } from './mister-avisos-governo';
 import { dataNaTela } from '../vencimentos/vencimentos.regras';
 import { trilhaDoAviso } from './mister-avisos-historico.service';
 import { NOME_DO_DESTINO, RegraDoAviso, TIPOS_DA_DISTRIBUICAO, TipoDeAviso, ehAvisoDeSeguranca, ehAvisoDoMarketing, ehTipoDeAviso, tipoDoAviso } from './mister-avisos.regras';
@@ -319,6 +320,8 @@ export class MisterParaVoceService {
     if (!leitorPodeIrA(a, e)) return false;
     // Conciliação (CN5): os repasses e o banco, também.
     if (!conciliacaoPodeIrA(a, e.nivel)) return false;
+    // Certidões e caixas do governo (G3), também.
+    if (!governoPodeIrA(a, e.nivel)) return false;
     if (ehAvisoDeSeguranca(a.tipo)) return e.nivel === 'presidente';
     if (a.barrou || a.entregas.some((x) => x.colaboradorId === e.colaboradorId)) return true;
     const r = ehTipoDeAviso(a.tipo) ? regras.get(a.tipo) : undefined;
@@ -343,7 +346,7 @@ export class MisterParaVoceService {
     const pendente = p && p.situacao === 'proposta' && new Date(p.venceEm).getTime() > agora.getTime() ? p : undefined;
     // Notas de compra (N3): o "Não conheço" (a IA pergunta o motivo) e o "Agora não" (a tela tem o dela) só valem na conversa. O "Agora não" do
     // fiscal e o "Mando a foto" das contas a pagar (C3) também.
-    const soNaConversa = (id: string) => (ehAvisoDeNotaDeCompra(a.tipo) && botaoSoDaConversa(id)) || soDaConversaNoFiscal(id) || contaSoNaConversa(id) || soDaConversaNaConciliacao(id);
+    const soNaConversa = (id: string) => (ehAvisoDeNotaDeCompra(a.tipo) && botaoSoDaConversa(id)) || soDaConversaNoFiscal(id) || contaSoNaConversa(id) || soDaConversaNaConciliacao(id) || soDaConversaNoGoverno(id);
     const doAviso = a.tipo === 'ponto_oficial_parou' ? [] : this.avisos.botoesDoAviso(a, e.nivel).filter((b) => !soNaConversa(b.id));
     const botoes = !a.aberto || situacao === 'guardado' ? [] : pendente ? pendente.botoes : doAviso;
     const adiado = situacao === 'andamento' && !lido.ciente ? ordens.calados.find((c) => c.escopo === 'caso' && c.alvo === a.id) : undefined;
@@ -410,7 +413,7 @@ export class MisterParaVoceService {
     }
     // Contas a pagar (C3) e conciliação (CN5): o que acontece com o dinheiro, e nunca "eu pago".
     return (
-      semRespostaDoLeitor(a) || seNinguemResponderAConta(a, hojeISO()) || (ehAvisoDoFiscal(a.tipo) && semRespostaNoFiscal(a.dados)) || semRespostaNaConciliacao(a) || 'continua aberto até se resolver'
+      semRespostaDoLeitor(a) || seNinguemResponderAConta(a, hojeISO()) || (ehAvisoDoFiscal(a.tipo) && semRespostaNoFiscal(a.dados)) || semRespostaNaConciliacao(a) || semRespostaNoGoverno(a) || 'continua aberto até se resolver'
     );
   }
 
@@ -934,7 +937,7 @@ const frase = (t: string | null): string => {
 function diaDoPrazo(a: AvisoDoBanco): string | null {
   if (ehAvisoDasContas(a.tipo)) return prazoDoAvisoDaConta(a);
   if (ehAvisoDoLeitor(a.tipo)) return prazoDoAvisoDoLeitor(a);
-  const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : (prazoDoFiscal(a) ?? prazoDaConciliacao(a));
+  const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : (prazoDoFiscal(a) ?? prazoDaConciliacao(a) ?? prazoDoGoverno(a));
   return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
 }
 /** O nome do aviso como "Avisos e relatórios" mostra; a sugestão não tem um. */

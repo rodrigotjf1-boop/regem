@@ -59,10 +59,11 @@ export interface RetratoDoGoverno {
 /** Quantas publicações sem resposta o retrato leva. Além disso, a pessoa responde pela tela. */
 export const PUBLICACOES_NO_RETRATO = 50;
 
-export async function lerPublicacoesSemResposta(ex: Executor, tenantId: string): Promise<PublicacaoNoRetrato[]> {
+/** `id`: só esta. Sem linha nenhuma, ela já foi respondida ou não é desta empresa. */
+export async function lerPublicacoesSemResposta(ex: Executor, tenantId: string, id: string | null = null): Promise<PublicacaoNoRetrato[]> {
   const r = linhas(await ex.execute(sql`
     select id::text as id, versao, dia::text as dia, tribunal, tipo, igual, case when igual then nome_achado end as nome, conhecida
-      from diario_publicacao where tenant_id = ${tenantId}::uuid and situacao = 'a_confirmar'
+      from diario_publicacao where tenant_id = ${tenantId}::uuid and situacao = 'a_confirmar' ${id ? sql`and id = ${id}::uuid` : sql``}
      order by dia desc, criado_em desc, id limit ${PUBLICACOES_NO_RETRATO}`));
   return r.map((l) => ({
     id: String(l.id), versao: Number(l.versao), dia: String(l.dia), tribunal: deFora(l.tribunal, 80), tipo: deFora(l.tipo, 60) || null, igual: !!l.igual,

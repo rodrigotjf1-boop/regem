@@ -12,6 +12,8 @@ import { leitorLigado } from '../vencimentos/leitor/leitor.regras';
 import { ehAvisoDoLeitor } from './mister-avisos-leitor';
 import { conciliacaoDisponivel } from '../conciliacao/conciliacao.regras';
 import { ehAvisoDaConciliacao } from './mister-avisos-recebiveis';
+import { governoDisponivel } from '../governo/governo.comum';
+import { comACaixaDoTrabalho, ehAvisoDoGoverno } from './mister-avisos-governo';
 import { ehAvisoObrigatorio } from './mister-travas';
 import { Destino, NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, destinosAceitos, ehTipoDeAviso, regraQueVale, tiposNaTela } from './mister-avisos.regras';
 
@@ -122,12 +124,14 @@ export class MisterAvisosConfigService {
           (!ehAvisoDeNotaDeCompra(t.tipo) || notasSefazDisponivel()) &&
           (!ehAvisoDoFiscal(t.tipo) || conferenciaFiscalDisponivel()) &&
           (!ehAvisoDoLeitor(t.tipo) || leitorLigado()) &&
-          (!ehAvisoDaConciliacao(t.tipo) || conciliacaoDisponivel()),
+          (!ehAvisoDaConciliacao(t.tipo) || conciliacaoDisponivel()) &&
+          // Certidões e caixas do governo (G3): só com `CERTIDOES_E_CAIXAS` ligada.
+          (!ehAvisoDoGoverno(t.tipo) || governoDisponivel()),
       ).map((t) => ({
         tipo: t.tipo,
         grupo: t.grupo,
         titulo: t.titulo,
-        descricao: t.descricao,
+        descricao: comACaixaDoTrabalho(t, governoDisponivel()).descricao,
         jaFunciona: t.jaFunciona,
         destinosAceitos: destinosAceitos(t.tipo),
         regra: regraQueVale(t.tipo, salvas.get(t.tipo)),

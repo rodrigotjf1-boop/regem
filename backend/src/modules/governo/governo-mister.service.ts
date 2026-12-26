@@ -6,7 +6,7 @@ import { CaixasService } from './caixas.service';
 import { CertidoesService } from './certidoes.service';
 import { DiarioService } from './diario.service';
 import { codigoDoErro, governoDisponivel, linhas, listaPg } from './governo.comum';
-import { lerRetrato, type RetratoDoGoverno } from './governo.retrato';
+import { lerPublicacoesSemResposta, lerRetrato, type PublicacaoNoRetrato, type RetratoDoGoverno } from './governo.retrato';
 import { GovernoTarefasService } from './governo-tarefas.service';
 import { RelatorioLeituraService } from './relatorio-leitura.service';
 
@@ -43,6 +43,11 @@ export class GovernoMisterService {
   /** Uma empresa, agora: para a conversa. */
   retrato(tenantId: string, agora: Date): Promise<RetratoDoGoverno> {
     return lerRetrato(this.db, tenantId, agora);
+  }
+
+  /** A publicação do Diário que ainda pergunta "é a sua empresa?"; `null` = já foi respondida, ou não é desta empresa. */
+  async publicacao(tenantId: string, id: string): Promise<PublicacaoNoRetrato | null> {
+    return (await lerPublicacoesSemResposta(this.db, tenantId, id))[0] ?? null;
   }
 
   /**
