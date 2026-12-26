@@ -1638,7 +1638,7 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       expect(await viasDoCaixa(p.comandaId, '@CBD AGORA E RETIRADA')).toBeGreaterThan(0);
     });
 
-    it('entrega → retirada de quem não busca os pedidos (mig 629): recusa com o motivo, sem chamar a equipe; o que já está pago vira', async () => {
+    it('entrega → retirada de quem não busca os pedidos (mig 629): recusa com o motivo, sem chamar a equipe, mesmo o já pago (mig 630); na loja que ligou o ajuste, o já pago vira', async () => {
       const l = await loja();
       await q(`update cardapio_config set retirada_bloqueia = true where tenant_id = $1`, [l.t]);
       const p = await pedidoAceito(l);
@@ -1655,7 +1655,11 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       const [{ fone: f2 }] = await q(`select cliente_telefone as fone from pedido_externo where id = $1`, [pp.id]);
       for (let i = 0; i < 3; i++)
         await q(`insert into retirada_nao_buscada (id, tenant_id, telefone_chave, canal) values ($1,$2,$3,'cardapio')`, [randomUUID(), pago.t, String(f2).slice(-11)]);
-      const rp: any = await robo.mexerNosItens(await pago.ctx(), { acao: 'pedido_virar_retirada' });
+      let rp: any = await robo.mexerNosItens(await pago.ctx(), { acao: 'pedido_virar_retirada' });
+      expect(rp).toMatchObject({ ok: false, motivo: 'retirada_bloqueada', mensagem: expect.stringContaining('não foram buscados') });
+      expect((await q(`select tipo from pedido_externo where id = $1`, [pp.id]))[0].tipo).toBe('entrega');
+      await q(`update cardapio_config set retirada_bloqueado_paga_antes = true where tenant_id = $1`, [pago.t]);
+      rp = await robo.mexerNosItens(await pago.ctx(), { acao: 'pedido_virar_retirada' });
       expect([rp.motivo, rp.mensagem, rp.proximo?.campo]).toEqual([undefined, undefined, 'confirmar_mudanca']);
     });
 
