@@ -137,7 +137,7 @@ export class EvolutionEntradaService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly evolution: WhatsappService,
-    // O aviso em tempo real do chamado que o detector do robô do outro lado abre (opcional: os testes não passam).
+    // O aviso em tempo real dos casos que a entrada abre ou devolve à fila (opcional: os testes não passam).
     @Optional() private readonly events?: EventEmitter2,
     // O gestor que liga ou para os avisos pelo WhatsApp (mig 375) fica na auditoria. Opcional, como o de cima.
     @Optional() private readonly auditoria?: AuditoriaService,
@@ -404,18 +404,17 @@ export class EvolutionEntradaService {
     // atendente não vê. Depois da pausa; falhou, segue ao robô.
     if (await this.respostaAPreEntrevista(cfg, de, lida, !roboLigado)) return;
     if (!roboLigado) return;
-    // Do outro lado parece um robô (robo-do-outro-lado.ts, Bloco 4): o robô cala e a equipe confere. Se a conferência
-    // falhar, o robô responde (o detector é melhoria) e o motivo vai para o log.
+    // Do outro lado parece um robô (robo-do-outro-lado.ts, Bloco 4): a mensagem dele fica sem resposta, e nenhum caso é aberto
+    // (dono, 26/12/2026). Se a conferência falhar, o robô responde (o detector é melhoria) e o motivo vai para o log.
     try {
-      const r = await portaoDoRoboDoOutroLado(this.db, (ev, p) => this.events?.emit(ev, p), {
+      const r = await portaoDoRoboDoOutroLado(this.db, {
         tenantId: cfg.tenantId,
-        unidadeId: cfg.unidadeId ?? null,
         telefone: de,
-        nome: data.pushName ?? null,
         conversa: conversaNaMemoria(chaveDaConversa),
+        atual: { texto: lida.texto, tipo: lida.tipo },
       });
       if (r.calar) {
-        this.logger.log(`sem encaminhar (parece um robô do outro lado${r.abriuChamado ? '; chamado aberto' : ''}) de=${mascarar(de)}`);
+        this.logger.log(`sem encaminhar (parece um robô do outro lado: ${[r.porque, ...r.avaliacao.sinais].join(', ')}) de=${mascarar(de)}`);
         return;
       }
     } catch (e: any) {

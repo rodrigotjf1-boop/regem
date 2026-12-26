@@ -9,14 +9,18 @@ import {
   EquipeChamada,
   JANELA_DOS_PEDIDOS_MS,
   PedidoDoComprovante,
+  PixDaMudanca,
   TIPOS_DE_COMPROVANTE,
   decidirComprovante,
+  situacaoDoPixDaMudanca,
   telefoneParecido,
   textoDoAguardando,
   textoDoAguardandoComEquipe,
   textoDoCancelado,
   textoDoNaEntrega,
   textoDoPago,
+  textoDoPixDaMudancaAguardando,
+  textoDoPixDaMudancaPago,
   textoDoSemPedido,
 } from '../../common/comprovante-do-cliente';
 import { AtendimentoService } from '../atendimento/atendimento.service';
@@ -24,6 +28,7 @@ import { resumoDoRobo } from '../atendimento/resumo-do-robo';
 import { sinal } from '../../common/triagem';
 import { definirPorteiroDoComprovante } from '../whatsapp/juntar-mensagens';
 import { RoboRespostaService } from '../whatsapp/robo-resposta.service';
+import { AdicionalPixService } from './adicional-pix.service';
 import { CardapioService } from './cardapio.service';
 import { textoParaOAtendente } from '../../common/foto-do-cliente';
 import { FotoDoClienteService } from './foto-do-cliente.service';
@@ -36,7 +41,7 @@ export const SILENCIO_DO_COMPROVANTE_MS = 60 * 1000;
 export const INSISTENCIA_DO_COMPROVANTE_MS = 2 * 60 * 1000;
 const MEMORIA_MAX = 5000;
 
-type Lembranca = { em: number; caso: DecisaoDoComprovante['caso']; pedidoId: string | null };
+type Lembranca = { em: number; caso: DecisaoDoComprovante['caso'] | 'pix_da_mudanca'; pedidoId: string | null };
 
 /**
  * O COMPROVANTE QUE O CLIENTE MANDA NO WHATSAPP (16/11/2026 — pedido do dono; as regras e os textos em
@@ -45,6 +50,7 @@ type Lembranca = { em: number; caso: DecisaoDoComprovante['caso']; pedidoId: str
  *  • pago: a mensagem positiva ("✅ Pagamento confirmado… seu pedido nº X já está em produção");
  *  • Pix esperando: consulta o provedor NA HORA (o mesmo "Verificar pagamento" da página do pedido); confirmou = a
  *    positiva; não confirmou = avisa e, se o cliente mandar de novo depois de 2 minutos, chama a equipe;
+ *  • o Pix de uma MUDANÇA do pedido (mig 373) esperando: o mesmo, com a consulta e a insistência dele (25/12/2026);
  *  • pedido para pagar na entrega, pedido cancelado sem pagamento confirmado, ou NENHUM pedido com este telefone (o pedido
  *    fica ligado ao número informado na hora de pedir): chama a equipe, com o que achou — inclusive o pedido recente de um
  *    telefone QUASE igual (um dígito trocado), que só a equipe vê. Ao cliente, nunca nada do pedido de outro número.
@@ -64,6 +70,8 @@ export class ComprovanteDoClienteService implements OnModuleInit, OnModuleDestro
     private readonly atendimento: AtendimentoService,
     // A leitura da foto por IA (nasce desligada — `foto-do-cliente.service.ts`). Opcional: os testes do comprovante vivem sem ela.
     @Optional() private readonly foto?: FotoDoClienteService,
+    // O Pix de uma mudança do pedido (mig 373): a consulta ao provedor na hora do comprovante.
+    @Optional() private readonly adicional?: AdicionalPixService,
   ) {}
 
   onModuleInit(): void {
@@ -92,7 +100,10 @@ export class ComprovanteDoClienteService implements OnModuleInit, OnModuleDestro
       const pedidos = await this.pedidosDoTelefone(tenantId, chave, agora);
       const contexto = { tipo: msg.tipo, legenda: msg?.texto, antes, arquivoNome: msg?.arquivoNome, pedidos, agora };
       let d = decidirComprovante(contexto);
-      if (d.caso === 'nao_e') {
+      // O Pix de uma mudança esperando: a foto é o comprovante dele, como a do Pix do pedido (que vem antes, se estiver esperando).
+      const mudanca = d.caso === 'aguardando' ? null : await this.pixDaMudanca(tenantId, pedidos);
+      const esperaODaMudanca = situacaoDoPixDaMudanca(mudanca, agora) === 'aguardando';
+      if (d.caso === 'nao_e' && !esperaODaMudanca) {
         // Pelo contexto não é comprovante: a LEITURA DA FOTO por IA (quando ligada). Comprovante sem contexto entra no
         // caminho de baixo; o resto (print do cardápio, pedido recebido, outra coisa) vai ao atendente COM a descrição.
         const analise = (await this.foto?.olhar(msg)) ?? null;
@@ -108,11 +119,33 @@ export class ComprovanteDoClienteService implements OnModuleInit, OnModuleDestro
 
       const enviar = (texto: string) =>
         this.resposta.responderDoRegem({ instancia: msg?.instancia ?? undefined, phoneNumberId: msg?.phoneNumberId ?? undefined, para: de, texto });
-      const lembrar = (caso: DecisaoDoComprovante['caso'], pedidoId: string | null) => {
+      const lembrar = (caso: Lembranca['caso'], pedidoId: string | null) => {
         if (this.memoria.size >= MEMORIA_MAX) this.memoria.clear();
         this.memoria.set(k, { em: agora.getTime(), caso, pedidoId });
       };
       const cliente = { nome: msg?.nome ?? null, telefone: de };
+
+      if (mudanca && (esperaODaMudanca || (d.caso === 'na_entrega' && d.pedido.id === mudanca.pedido.id && situacaoDoPixDaMudanca(mudanca, agora) === 'pago'))) {
+        const anotar = () => lembrar('pix_da_mudanca', mudanca.pedido.id);
+        const atual = esperaODaMudanca ? await this.conferirODaMudanca(tenantId, mudanca, pedidos) : mudanca;
+        // Entrou no pedido agora (ou venceu agora): o próprio Pix da mudança já avisou o cliente, na mesma conversa.
+        if (esperaODaMudanca && !['aguardando', 'pago', 'pedido_a_loja'].includes(atual.situacao)) {
+          anotar();
+          return 'respondido';
+        }
+        if (atual.situacao !== 'aguardando') return this.fechar(await enviar(textoDoPixDaMudancaPago(atual)), anotar);
+        const insistiu =
+          antesDisso?.caso === 'pix_da_mudanca' &&
+          antesDisso.pedidoId === atual.pedido.id &&
+          agora.getTime() - antesDisso.em >= INSISTENCIA_DO_COMPROVANTE_MS;
+        if (!insistiu) return this.fechar(await enviar(textoDoPixDaMudancaAguardando(atual)), anotar);
+        const c = await this.chamarEquipe(tenantId, token, cliente, atual.pedido, {
+          motivo: `mandou o comprovante 2 vezes e o Pix da mudança do pedido nº ${atual.pedido.numero} não confirmou no provedor`,
+          quer: 'confirmar o pagamento',
+          jaFez: 'consultei o provedor do Pix duas vezes: segue aguardando. Conferir se pagou por outra chave',
+        });
+        return this.fechar(await enviar(textoDoAguardandoComEquipe(atual.pedido, c)), anotar, !!c);
+      }
 
       if (d.caso === 'pago') return this.fechar(await enviar(textoDoPago(d.pedido)), () => lembrar('pago', d.pedido.id));
 
@@ -205,6 +238,40 @@ export class ComprovanteDoClienteService implements OnModuleInit, OnModuleDestro
       .orderBy(desc(pedidoExterno.criadoEm))
       .limit(10);
     return rows.map((r: any) => this.paraARegra(r));
+  }
+
+  /** O Pix de mudança mais novo dos pedidos (não cancelados) deste telefone — null sem nenhum, ou sem a tabela. */
+  private async pixDaMudanca(tenantId: string, pedidos: PedidoDoComprovante[]): Promise<PixDaMudanca | null> {
+    const ids = pedidos.filter((p) => p.status !== 'cancelado').map((p) => p.id);
+    if (!ids.length) return null;
+    try {
+      const r: any = await this.db.execute(sql`
+        select pedido_id, valor, situacao, expira_em, pago_em, gateway_payment_id
+          from pedido_adicional_pix
+         where tenant_id = ${tenantId}::uuid and pedido_id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})
+         order by criado_em desc
+         limit 1`);
+      const l = (Array.isArray(r) ? r : (r?.rows ?? []))[0];
+      const pedido = l && pedidos.find((p) => p.id === l.pedido_id);
+      if (!pedido) return null;
+      return {
+        pedido,
+        valor: Number(l.valor),
+        situacao: String(l.situacao),
+        expiraEm: new Date(l.expira_em),
+        pagoEm: l.pago_em ? new Date(l.pago_em) : null,
+        pagamentoId: l.gateway_payment_id ?? null,
+      };
+    } catch (e: any) {
+      if ((e?.code ?? e?.cause?.code) !== '42P01') this.logger.warn(`o Pix da mudança não foi lido (segue sem ele): ${e?.code ?? e?.message ?? e}`);
+      return null;
+    }
+  }
+
+  /** Consulta o provedor AGORA (o mesmo caminho do aviso do gateway) e devolve como o Pix da mudança ficou. */
+  private async conferirODaMudanca(tenantId: string, pix: PixDaMudanca, pedidos: PedidoDoComprovante[]): Promise<PixDaMudanca> {
+    if (pix.pagamentoId && this.adicional) await this.adicional.confirmarPeloAviso(pix.pagamentoId).catch(() => undefined);
+    return (await this.pixDaMudanca(tenantId, pedidos)) ?? pix;
   }
 
   private paraARegra(r: any): PedidoDoComprovante {

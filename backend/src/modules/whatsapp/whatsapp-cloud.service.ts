@@ -565,7 +565,7 @@ export class WhatsappCloudService {
   private readonly logger = new Logger('WhatsappCloud');
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
-    // O aviso em tempo real do chamado que o detector do robô do outro lado abre (opcional: os testes passam só o banco).
+    // O aviso em tempo real dos casos que a entrada abre ou devolve à fila (opcional: os testes passam só o banco).
     @Optional() private readonly events?: EventEmitter2,
     // O gestor que liga ou para os avisos pelo WhatsApp (mig 375) fica na auditoria. Opcional, como o de cima.
     @Optional() private readonly auditoria?: AuditoriaService,
@@ -764,21 +764,19 @@ export class WhatsappCloudService {
   // Do outro lado parece um robô? (robo-do-outro-lado.ts). Pela conversa gravada dos últimos 30 minutos. Se a consulta
   // falhar, o robô responde — como antes — e o motivo vai para o log: o detector é melhoria, não pode calar a loja.
   // A conversa lida fica em `lida.conversa` (Q7: o impaciente se conta por ela, sem ler o banco de novo).
-  private async roboDoOutroLado(cfg: any, de: string, nome: string | null, lida: { conversa?: MensagemDaConversa[] } = {}): Promise<boolean> {
+  private async roboDoOutroLado(cfg: any, de: string, m: any, lida: { conversa?: MensagemDaConversa[] } = {}): Promise<boolean> {
     try {
       const conversa = await conversaRecenteOficial(this.db, cfg.tenantId, de);
       lida.conversa = conversa;
-      const r = await portaoDoRoboDoOutroLado(this.db, (ev, p) => this.events?.emit(ev, p), {
+      const r = await portaoDoRoboDoOutroLado(this.db, {
         tenantId: cfg.tenantId,
-        unidadeId: cfg.unidadeId ?? null,
         telefone: de,
-        nome,
         conversa,
+        atual: { texto: this.textoDe(m), tipo: String(m?.type ?? 'text') },
+        gravada: true,
       });
       if (r.calar)
-        this.logger.log(
-          `sem encaminhar (parece um robô do outro lado${r.abriuChamado ? `: ${[...(r.avaliacao?.sinais ?? []), ...(r.avaliacao?.teto ? ['teto'] : [])].join(', ')}; chamado aberto` : ''}) de=${mascarar(de)}`,
-        );
+        this.logger.log(`sem encaminhar (parece um robô do outro lado: ${[r.porque, ...r.avaliacao.sinais].join(', ')}) de=${mascarar(de)}`);
       return r.calar;
     } catch (e: any) {
       this.logger.warn(`robô do outro lado não conferido para ${mascarar(de)} (o robô responde): ${e?.message ?? e}`);
@@ -1366,9 +1364,10 @@ export class WhatsappCloudService {
           // assunto"). Depois da pausa (com a equipe na conversa, o portão não responde). Falhou: segue ao atendente.
           if (await this.respostaAPreEntrevista(cfg, de, m, opcaoDaResposta)) continue;
 
-          // PORTÃO 4 — do outro lado parece um robô (robo-do-outro-lado.ts, Bloco 4): o robô cala e a equipe confere.
+          // PORTÃO 4 — do outro lado parece um robô (robo-do-outro-lado.ts, Bloco 4): a mensagem dele fica sem resposta, e nenhum
+          // caso é aberto (dono, 26/12/2026). A de uma pessoa do mesmo número segue.
           const lida: { conversa?: MensagemDaConversa[] } = {};
-          if (await this.roboDoOutroLado(cfg, de, nome, lida)) continue;
+          if (await this.roboDoOutroLado(cfg, de, m, lida)) continue;
           // Q7 — o cliente IMPACIENTE (a régua da TR-12, pelos ajustes da loja): o atendente responde curto (e em áudio, com o
           // ajuste ligado). Pela conversa que o portão acabou de ler. Nunca rejeita.
           const impaciente = lida.conversa ? await impacienteNaEntrada(this.db, cfg.tenantId, cfg.unidadeId ?? null, lida.conversa) : null;

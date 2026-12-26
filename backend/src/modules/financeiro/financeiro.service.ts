@@ -1974,8 +1974,9 @@ export class FinanceiroService {
           autorizadoPor: liberou?.nome,
         },
         null,
-        // O caixa do delivery tem o lugar dele em "Onde cada documento sai" (pedido do dono, 22/12/2026).
-        { documento: s.origem === 'delivery' ? 'caixa_delivery' : undefined },
+        // A sangria e o suprimento do caixa do delivery saem NO DELIVERY (pedido do dono, 26/12/2026; ERR-2023): iam para a lista
+        // do "Caixa do delivery", que a loja pôs no balcão para o cancelamento e o fechamento.
+        { documento: s.origem === 'delivery' ? 'sangria_delivery' : undefined },
       );
     } catch (e: any) {
       this.logger.warn(`caixa ${s.id}: o comprovante de ${dto.tipo} não saiu (${e?.message ?? e})`);

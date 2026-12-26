@@ -22,6 +22,16 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **O pedido de cancelamento da venda e as vias depois da noite de Natal (26/12; mig 626, das duas pontas; ERR-2018 a ERR-2026) — depois
+  do `.exe` 1.30.23; quase tudo só vale na loja com o `.zip`; pede também o próximo `.exe`.** Dez pedidos do dono de 26/12. **Só com o `.zip`, no servidor da loja,
+  onde o caixa e as impressoras trabalham:** a Execução pede o cancelamento em Cupons ou no Balcão, e quem libera responde (a migration 626
+  vai junto); a bebida e a batata do combo uma vez só na via do entregador; "Pago no app" no iFood pago online; o localizador do iFood; a
+  taxa de entrega com o desconto logo em seguida; "Pago em…" e "Pagamento recebido caixa" na retirada; a via do totem em dinheiro no PDV
+  que recebeu; a sangria do delivery no delivery; o login no lugar do nome completo; e a via de produção da retirada quando o "Pronto"
+  vem do Painel. **Na nuvem, com o deploy:** as mesmas telas para quem trabalha por ela. **Da sua parte, na loja:** ligar "Cupons" no
+  perfil Execução (Acessos). A linha "Caixa do delivery" pode ficar no ATENDIMENTO 1: com esta versão a sangria não segue mais essa
+  linha. Tocou `edge/sync-daemon.mjs` (a venda cancelada não volta a "fechada" pela cópia do outro lado): o `.zip` já o leva, e o
+  próximo `.exe` também. Sem APK.
 - **O pedido que o prêmio da fidelidade cobriu sai sem custo e sem forma de pagamento, e o desconto leva o nome do plano (25/12; sem
   migration; ERR-1998 a ERR-2002) — depois do `.exe` 1.30.23; na nuvem com o deploy do merge.** Pedido do dono. **Na nuvem, na hora:** o
   cardápio e o atendente ("Desconto plano fidelidade", "Nada a pagar", e a pergunta "como você quer pagar?" quando o cliente põe algo à
@@ -32,6 +42,10 @@
   e "NADA A COBRAR" na via; o "Finalizar" de vários que diz quantos finalizou e o motivo de cada um que ficou; e a faixa "Caixa de
   entregas fechado" do Painel, que num celular estreito espremia o texto (ERR-2004). A forma de pagamento certa na nota fiscal vale nos
   dois lados. Sem `.exe` e sem APK.
+- **A noite de Natal do atendente e o robô do outro lado (26/12; ERR-2009 a ERR-2017; sem migration) — só na nuvem, com o deploy do
+  merge.** O robô de outra empresa não abre mais caso para a equipe; o pedido que começou antes do fechamento termina também com o
+  agendado ligado; o horário do feriado dentro da semana; a retirada pronta com a loja fechada; o que a equipe respondeu; o bairro
+  atendido só em parte; o link inventado; o comprovante do Pix de uma mudança; e a conta do resumo do Anota Aí. Nada a empacotar.
 - **A reação de tchau do atendente chega ao cliente (25/12; ERR-2005; sem migration) — só na nuvem, com o deploy do merge.** O 👋 não
   estava na lista das reações: a linha saía e o cliente que se despediu não recebia nada. Nada a empacotar.
 - **As medidas da cozinha: a temperatura com hora marcada, o pedido no KDS e a planilha do mês (25/12; mig 622, das duas pontas,
@@ -296,7 +310,7 @@
   papel saiu"; o fechamento que não imprimiu avisa. **Só com o `.zip`:** a via da venda feita pela nuvem na impressora do PDV que
   vendeu (o servidor da loja refaz a via com o terminal), a conta da mesa no PDV do caixa que recebeu, e as vias da regra no papel
   que vem por comando (o servidor antigo imprime as do cadastro). **Da sua parte, na loja:** escolher a impressora do PDV
-  ATENDIMENTO 1 na linha "Caixa do delivery". E a dica de Delivery › Configurações › Cashback diz que só o pedido do Regem ganha.
+  ATENDIMENTO 1 na linha "Caixa do delivery" (até a versão com o ERR-2023, a sangria e o suprimento do delivery vão junto para lá). E a dica de Delivery › Configurações › Cashback diz que só o pedido do Regem ganha.
 
 - **Caixa: em branco não é zero, o papel do fechamento por forma e o pedido de outro dia avisado (22/12; mig 611, das duas
   pontas, aplicada na nuvem antes do merge; ERR-1887; #1869) — depois do `.exe` 1.30.22; vale na nuvem com o deploy do

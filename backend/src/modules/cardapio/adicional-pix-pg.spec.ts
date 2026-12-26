@@ -15,6 +15,7 @@ import { VendasService } from '../vendas/vendas.service';
 import { CardapioService } from './cardapio.service';
 import { RoboPedidoService } from './robo-pedido.service';
 import { AdicionalPixService } from './adicional-pix.service';
+import { ComprovanteDoClienteService, INSISTENCIA_DO_COMPROVANTE_MS } from './comprovante-do-cliente.service';
 import { DevolucaoPixService } from './devolucao-pix.service';
 import { alertasDoAdicionalPix } from './adicional-pix-alertas';
 import { EstornoPixService } from './estorno-pix.service';
@@ -294,6 +295,72 @@ descrever('o robô põe item no pedido já pago no Pix (Postgres)', () => {
     const [pix] = await q(`select * from pedido_adicional_pix where tenant_id = $1 and copia_cola is not null order by criado_em desc limit 1`, [l.t]);
     return { c, pix };
   }
+  // 25/12/2026: o cliente trocou o dinheiro pelo Pix, pagou e mandou o comprovante segundos antes da confirmação — ouviu que o pedido
+  // estava "para pagar na entrega" e virou um caso Imediato. O comprovante é o do Pix da mudança: consulta na hora e, sem confirmar, avisa.
+  it('o comprovante do Pix da mudança: esperando, avisa sem caso; de novo depois de 2 min, a equipe; confirmado, o próprio Pix avisa', async () => {
+    const l = await loja();
+    await pedidoPagoNoPix(l);
+    const { pix } = await ateOPix(l);
+    const casos: any[] = [];
+    const respostas: string[] = [];
+    const comprovante = new ComprovanteDoClienteService(
+      db,
+      cardapio,
+      { responderDoRegem: async (p: any) => (respostas.push(p.texto), { ok: true, enviado: true }) } as any,
+      { abrirPeloRobo: async (_t: string, _u: any, d: any) => (casos.push(d), { ok: true, id: 'c1', posicao: 1 }) } as any,
+      undefined,
+      adicional,
+    );
+    const [{ token }] = await q(`select token from cardapio_config where tenant_id = $1`, [l.t]);
+    const foto = { tenantId: l.t, cardapioToken: token, phoneNumberId: 'PID', de: l.celular, nome: 'Marina', tipo: 'image', texto: '' };
+    const agora = new Date();
+    // A foto SEM legenda: com o Pix da mudança esperando, é o comprovante dele (consultou o provedor, que ainda não confirmou).
+    expect(await comprovante.decidir(foto, [], agora)).toBe('respondido');
+    expect(gw.consultas).toContain(pix.gateway_payment_id);
+    expect(respostas[0]).toContain('O Pix de *R$ 12,00* do pedido nº 57 ainda está sendo confirmado por aqui');
+    expect(casos).toEqual([]);
+    // De novo, depois de 2 minutos, e ainda sem confirmar: a equipe.
+    const depois = new Date(agora.getTime() + INSISTENCIA_DO_COMPROVANTE_MS + 1_000);
+    expect(await comprovante.decidir(foto, [], depois)).toBe('respondido');
+    expect(casos).toHaveLength(1);
+    expect(casos[0].resumo.motivo).toContain('o Pix da mudança do pedido nº 57 não confirmou');
+    // Confirmou na consulta do comprovante: o item entra e quem avisa é o próprio Pix (o comprovante não fala por cima).
+    gw.pagos.add(pix.gateway_payment_id);
+    const antesDeEnviar = enviados.length;
+    expect(await comprovante.decidir(foto, [], new Date(depois.getTime() + 90_000))).toBe('respondido');
+    expect((await pixDe(pix.id)).situacao).toBe('aplicado');
+    expect(respostas).toHaveLength(2);
+    expect(enviados.length).toBeGreaterThan(antesDeEnviar);
+    expect(casos).toHaveLength(1);
+  });
+
+  // …e o do pedido para pagar na entrega que passou a Pix e já confirmou: "pago", nunca "está marcado para pagar na entrega".
+  it('o comprovante depois que o Pix da troca de pagamento confirmou: a resposta é a de pago, sem caso', async () => {
+    const l = await loja();
+    const p = await pedidoPagoNoPix(l);
+    await q(`update pedido_externo set pago = false, status_pagamento = 'na_entrega', gateway_payment_id = null, gateway_provider = null where id = $1`, [p.id]);
+    await q(
+      `insert into pedido_adicional_pix (id, tenant_id, unidade_id, pedido_id, telefone, descricao, mudanca, valor, situacao, expira_em, pago_em)
+       values (gen_random_uuid(), $1, $2, $3, $4, 'pagar no Pix', '{}'::jsonb, 45, 'aplicado', now() + interval '5 minutes', now() - interval '1 minute')`,
+      [l.t, l.u, p.id, l.celular],
+    );
+    const casos: any[] = [];
+    const respostas: string[] = [];
+    const comprovante = new ComprovanteDoClienteService(
+      db,
+      cardapio,
+      { responderDoRegem: async (x: any) => (respostas.push(x.texto), { ok: true, enviado: true }) } as any,
+      { abrirPeloRobo: async (_t: string, _u: any, d: any) => (casos.push(d), { ok: true, id: 'c1' }) } as any,
+      undefined,
+      adicional,
+    );
+    const [{ token }] = await q(`select token from cardapio_config where tenant_id = $1`, [l.t]);
+    const foto = { tenantId: l.t, cardapioToken: token, phoneNumberId: 'PID', de: l.celular, nome: 'Marina', tipo: 'image', texto: 'segue o comprovante do pix' };
+    expect(await comprovante.decidir(foto, [], new Date())).toBe('respondido');
+    expect(respostas[0]).toContain('✅ *Pix de R$ 45,00 confirmado*, Marina!');
+    expect(casos).toEqual([]);
+  });
+
   const pixDe = async (id: string) => (await q(`select * from pedido_adicional_pix where id = $1`, [id]))[0];
   const totais = async (p: { id: string; comandaId: string }) => {
     const [pe] = await q(`select total::float8 as total, valor_pago_cliente::float8 as pago, pagamentos from pedido_externo where id = $1`, [p.id]);
