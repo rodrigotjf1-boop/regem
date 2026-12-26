@@ -417,11 +417,11 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <div class="linhas">
       <article class="lin"><div><b>Davi de Teste</b><small>(21) 90000-0002</small></div>
         <div><span class="rot">Motivo</span>3 pedidos não buscados em 6 meses<small>o último em 26/12, R$ 54,90</small></div>
-        <div><span class="rot">Bloqueado onde</span>Retirada a pagar na loja<small>Loja Centro · cardápio online e WhatsApp</small></div>
+        <div><span class="rot">Bloqueado onde</span>Toda retirada<small>Loja Centro · cardápio online e WhatsApp</small></div>
         <div class="acoes-l" style="margin:0"><button type="button" class="bt-a" data-grupo="cli" data-valor="gaveta">Ver</button><button type="button" class="bt-a" data-grupo="cli" data-valor="liberar">Liberar</button></div></article>
       <article class="lin"><div><b>Lia de Teste</b><small>(21) 90000-0003</small></div>
         <div><span class="rot">Motivo</span>Bloqueada pela Ana (gerente)<small>"passou o número errado duas vezes" · 20/12</small></div>
-        <div><span class="rot">Bloqueado onde</span>Retirada a pagar na loja<small>Loja Centro · cardápio online e WhatsApp</small></div>
+        <div><span class="rot">Bloqueado onde</span>Toda retirada<small>Loja Centro · cardápio online e WhatsApp</small></div>
         <div class="acoes-l" style="margin:0"><button type="button" class="bt-a">Ver</button><button type="button" class="bt-a">Liberar</button></div></article>
     </div>
   </div>
@@ -434,7 +434,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
         <li><time>12/12</time><span>#3980 · R$ 32,00 · Loja Centro · cancelado por Ana</span></li>
         <li><time>02/11</time><span>#3107 · R$ 41,50 · Loja Centro · cancelado por Caio</span></li>
       </ul></div>
-    <div class="gav-sec"><h3>O que ele ainda pode</h3><p class="resumo">Pedir para entregar, e retirar pagando antes no Pix. No iFood, na 99 e no Anota Aí o bloqueio não alcança: quem recebe o pedido ali é o aplicativo. O do Anota Aí chega com a marca no cartão.</p></div>
+    <div class="gav-sec"><h3>O que ele ainda pode</h3><p class="resumo">Pedir para entregar. No iFood, na 99 e no Anota Aí o bloqueio não alcança: quem recebe o pedido ali é o aplicativo. O do Anota Aí chega com a marca no cartão.</p></div>
     <div class="gav-sec"><div class="acoes-l" style="margin:0"><button type="button" class="bt-a pri" data-grupo="cli" data-valor="liberar">Liberar</button><button type="button" class="bt-a">Abrir a ficha</button></div></div>
   </div>
 
@@ -454,8 +454,8 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
   <h1 id="t-pedir">O cliente bloqueado pede de novo</h1>
   <p class="intro">O bloqueio só aparece depois que o cliente se identifica pelo telefone, e só para ele. A entrega continua como sempre.</p>
   <div class="ctls"><div class="ctl"><span>Retirar pagando antes no Pix:</span>
-    <button type="button" data-grupo="pixok" data-valor="sim">pode (recomendado)</button>
-    <button type="button" data-grupo="pixok" data-valor="nao">não pode</button></div></div>
+    <button type="button" data-grupo="pixok" data-valor="nao">não pode (de fábrica)</button>
+    <button type="button" data-grupo="pixok" data-valor="sim">pode, se a loja ligar</button></div></div>
   <div class="fones">
     <article class="caso"><h2><span class="n">1</span> No cardápio online</h2>
       <div class="fone"><div class="vidro">
@@ -497,7 +497,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
       <div class="aj-linha"><div><b>Contar o tempo a partir de</b><p>Do "Pronto", ou da hora prometida, se for mais tarde.</p></div><span class="sel" style="display:inline-flex;align-items:center">O que for mais tarde</span></div>
       <div class="aj-linha"><div><b>Bloquear a retirada de quem não busca</b><p>Com 3 pedidos em 6 meses. Com 1 é atenção; com 2, alerta.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Bloquear a retirada de quem não busca"></button></div>
       <div class="aj-linha"><div><b>Quantos pedidos sem buscar bloqueiam</b></div><span class="sel" style="display:inline-flex;align-items:center">3</span></div>
-      <div class="aj-linha"><div><b>Bloqueado ainda retira se pagar antes no Pix</b><p>Precisa do Pix ligado no cardápio online.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Bloqueado ainda retira se pagar antes no Pix"></button></div>
+      <div class="aj-linha"><div><b>Bloqueado ainda retira se pagar antes no Pix</b><p>Desligado de fábrica: quem está bloqueado só pede para entregar.</p></div><button type="button" class="sw" role="switch" aria-checked="false" aria-label="Bloqueado ainda retira se pagar antes no Pix"></button></div>
     </div>
     <p class="mini">O lembrete, o aviso ao atendimento e o bloqueio nascem desligados; o contador do cartão vale para todas as lojas. O tempo só está certo se a equipe tocar em "Entregar" quando o cliente leva o pedido.</p>
   </div>
@@ -509,10 +509,10 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <h1 id="t-notas">Notas e decisões</h1>
     <p class="intro">O pedido do dono (26/12/2026): 10 minutos sem retirar, atenção em amarelo e o alerta ao cliente de que em mais 10 o pedido vai ser cancelado; aos 20, alertar o atendimento; e classificar quem não busca: 1 atenção, 2 alerta, 3 bloqueado, com um local em Clientes que mostra os motivos e onde estão bloqueados.</p>
 
-    <h2>Uma decisão muda o que foi pedido</h2>
-    <div class="dec"><h3>RS-1 · O bloqueado pode retirar se pagar antes no Pix? <span class="dono">confirmar com o dono</span></h3>
-      <ol><li>Pode. O bloqueio vale para a retirada a pagar na loja. <span class="rec">recomendada</span></li><li>Não pode retirar de jeito nenhum, como no pedido.</li></ol>
-      <p class="mini">Por quê: o Código de Defesa do Consumidor (<a href="https://www.planalto.gov.br/ccivil_03/leis/l8078compilado.htm">Lei 8.078/1990, art. 39, IX</a>) põe entre as práticas abusivas recusar a venda "diretamente a quem se disponha a adquiri-los mediante pronto pagamento". E o prejuízo é o lanche feito sem pagar: pago antes, ele não existe. As duas ficam no ajuste.</p></div>
+    <h2>A decisão do dono (26/12/2026)</h2>
+    <div class="dec"><h3>RS-1 · O bloqueado pode retirar se pagar antes no Pix? <span class="dono">decidida pelo dono</span></h3>
+      <ol><li>Não pode retirar de jeito nenhum. <span class="rec">escolhida</span> "Tem cliente que mesmo pagando não vai retirar: produzimos e depois quer estorno."</li><li>Pode. O bloqueio vale só para a retirada a pagar na loja.</li></ol>
+      <p class="mini">O aviso que fica: o Código de Defesa do Consumidor (<a href="https://www.planalto.gov.br/ccivil_03/leis/l8078compilado.htm">Lei 8.078/1990, art. 39, IX</a>) põe entre as práticas abusivas recusar a venda "diretamente a quem se disponha a adquiri-los mediante pronto pagamento". A entrega continua liberada para ele, e a loja que preferir a segunda opção liga o ajuste.</p></div>
 
     <h2>As outras, com a recomendada primeiro</h2>
     <div class="dec"><h3>RS-2 · De quando conta o tempo</h3><ol><li>Do "Pronto", ou da hora prometida, se for mais tarde. <span class="rec">recomendada</span></li><li>Sempre do "Pronto". Nos 14 dias medidos, 34 das 52 passariam de 10 minutos, contra 23.</li></ol></div>
@@ -539,7 +539,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
 </main>
 <script>
 (() => {
-  const estado = { vista: 'achei', min: '13', resp: 'nada', pago: 'loja', vezes: '1', wa: 'caminho', cli: 'lista', pixok: 'sim' };
+  const estado = { vista: 'achei', min: '13', resp: 'nada', pago: 'loja', vezes: '1', wa: 'caminho', cli: 'lista', pixok: 'nao' };
   const vale = (cond) => cond.trim().split(/\s+/).every((c) => {
     const [g, v] = c.split(':');
     return v.split('|').includes(estado[g]);
