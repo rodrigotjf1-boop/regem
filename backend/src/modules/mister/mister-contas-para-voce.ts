@@ -7,6 +7,8 @@ import { porqueAConferir } from '../contas-a-pagar/contas-na-conversa';
 import { centavos, inteiro, linhas, listaPg } from '../contas-a-pagar/contas.comum';
 import { categoriaDe, soDoPresidente, type Categoria } from '../contas-a-pagar/contas.regras';
 import { textoDoMotivo, type Motivo, type Porque } from '../contas-a-pagar/quem-recebe';
+import { ehDaAgenda } from './mister-agenda';
+import { ehAvisoDaAgenda } from './mister-avisos-agenda';
 import { BOTOES, botoesDoAvisoDasContas, ehDeUmaConta, reaisDe, situacaoDaContaSegurada, venceEm } from './mister-avisos-contas';
 import { ehDasContas, podeNasContas } from './mister-contas';
 import type { EscopoDoMister } from './mister-ferramentas.service';
@@ -81,13 +83,16 @@ export async function lerContasNaEspera(db: DrizzleDB, e: EscopoDoMister): Promi
 
 const asDuasChaves = (x: { contaId?: unknown; tituloId?: unknown } | null | undefined): string[] => [x?.contaId, x?.tituloId].filter((v): v is string => typeof v === 'string' && v !== '');
 
-/** As contas com um pedido de PIN de pé: o cartão do pedido é o da conta. */
+/** As contas, e as guias da agenda, com um pedido de PIN de pé: o cartão do pedido é o delas. */
 export function contasNoPedido(pedidos: readonly { procedimento: string; parametros?: any }[]): ReadonlySet<string> {
-  return new Set(pedidos.filter((p) => ehDasContas(p.procedimento) || p.procedimento === 'pagar_conta').flatMap((p) => asDuasChaves(p.parametros)));
+  return new Set(
+    pedidos.flatMap((p) => (ehDaAgenda(p.procedimento) ? daGuia(p.parametros?.guiaId) : ehDasContas(p.procedimento) || p.procedimento === 'pagar_conta' ? asDuasChaves(p.parametros) : [])),
+  );
 }
-/** O aviso de uma conta que já está no pedido do PIN sai da lista; o obrigatório, nunca. */
+const daGuia = (id: unknown): string[] => (typeof id === 'string' && id ? [id] : []);
+/** O aviso de uma conta, ou de uma guia, que já está no pedido do PIN sai da lista; o obrigatório, nunca. */
 export const avisoJaNoPedido = (a: { tipo: string; dados?: any }, noPedido: ReadonlySet<string>): boolean =>
-  ehDeUmaConta(a) && !ehAvisoObrigatorio(a.tipo) && asDuasChaves(a.dados).some((id) => noPedido.has(id));
+  !ehAvisoObrigatorio(a.tipo) && (ehAvisoDaAgenda(a.tipo) ? daGuia(a.dados?.guia?.id) : ehDeUmaConta(a) ? asDuasChaves(a.dados) : []).some((id) => noPedido.has(id));
 /** As que ainda não têm cartão. `comAviso` = as contas com o aviso da segurada aberto nesta lista. */
 export const semOutroCartao = (contas: readonly ContaNaEspera[], noPedido: ReadonlySet<string>, comAviso: ReadonlySet<string>): ContaNaEspera[] =>
   contas.filter((c) => !noPedido.has(c.id) && !(c.tituloId && noPedido.has(c.tituloId)) && !(c.situacao === 'segurada' && comAviso.has(c.id)));

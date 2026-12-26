@@ -1,11 +1,17 @@
 import {
+  anteciparAoBanco,
+  diaDeBancoAntes,
   diaValido,
   eventosDaRegra,
   feriadosNacionais,
   lerEventoDaLoja,
   ocorrencias,
+  parcelaDoDecimoTerceiro,
   pascoa,
+  passarAoBanco,
   quintoDiaUtil,
+  semBanco,
+  ultimoDiaDeBanco,
 } from './calendario-regra';
 
 // A regra fixa do calendário da loja (F2 do plano do perfil do cliente): datas conferidas à mão contra o calendário.
@@ -45,6 +51,49 @@ describe('calendário da loja — a regra fixa', () => {
     expect(quintoDiaUtil(2027, 1)).toBe('2027-01-07'); // 01/01 não conta
     expect(quintoDiaUtil(2026, 4)).toBe('2026-04-07'); // 03/04 (Paixão) não conta
     expect(quintoDiaUtil(2026, 9)).toBe('2026-09-05');
+    // O feriado da cidade adia um dia; o que cai num domingo não muda nada.
+    expect(quintoDiaUtil(2027, 1, ['2027-01-06'])).toBe('2027-01-08');
+    expect(quintoDiaUtil(2027, 1, ['2027-01-03'])).toBe('2027-01-07');
+    // O Carnaval não é feriado: conta para o salário, embora o banco não abra.
+    expect(quintoDiaUtil(2027, 2)).toBe('2027-02-05');
+  });
+
+  it('o dia sem banco: fim de semana, feriado nacional, Carnaval, Corpus Christi e o último dia útil do ano', () => {
+    expect(['2026-12-19', '2026-12-20', '2026-12-25', '2026-12-31', '2027-02-08', '2027-02-09', '2027-05-27'].map(semBanco)).toEqual(Array(7).fill(true));
+    // A Quarta-feira de Cinzas e o dia 24/12 abrem em horário menor: são dias com banco. O feriado da cidade não entra na régua do país.
+    expect(['2026-12-18', '2026-12-24', '2026-12-30', '2027-01-20', '2027-02-10'].map(semBanco)).toEqual(Array(5).fill(false));
+    // 31/12/2028 é domingo: o último dia útil do ano, sem atendimento, é a sexta, 29.
+    expect([semBanco('2028-12-29'), semBanco('2028-12-28')]).toEqual([true, false]);
+  });
+
+  it('o que antecipa, o que passa e o último dia com banco', () => {
+    // Domingo: 20/12/2026 e 20/06/2027.
+    expect([anteciparAoBanco('2026-12-20'), passarAoBanco('2026-12-20')]).toEqual(['2026-12-18', '2026-12-21']);
+    expect([anteciparAoBanco('2027-06-20'), passarAoBanco('2027-06-20')]).toEqual(['2027-06-18', '2027-06-21']);
+    // Segunda de Carnaval: quem passa usa a Quarta de Cinzas, quem antecipa não conta com ela.
+    expect([anteciparAoBanco('2023-02-20'), passarAoBanco('2023-02-20'), anteciparAoBanco('2023-02-22')]).toEqual(['2023-02-17', '2023-02-22', '2023-02-17']);
+    // Corpus Christi numa quinta, dia 20.
+    expect([anteciparAoBanco('2030-06-20'), passarAoBanco('2030-06-20')]).toEqual(['2030-06-19', '2030-06-21']);
+    // O dia com banco fica onde está; o dia seguro é sempre antes dele.
+    expect([anteciparAoBanco('2027-01-20'), passarAoBanco('2027-01-20'), diaDeBancoAntes('2027-01-20')]).toEqual(['2027-01-20', '2027-01-20', '2027-01-19']);
+    expect(diaDeBancoAntes('2026-12-28')).toBe('2026-12-24');
+    expect(diaDeBancoAntes('2027-01-20', ['2027-01-19'])).toBe('2027-01-18');
+    expect([ultimoDiaDeBanco(2026, 12), ultimoDiaDeBanco(2028, 12), ultimoDiaDeBanco(2027, 1), ultimoDiaDeBanco(2028, 2)]).toEqual([
+      '2026-12-30', '2028-12-28', '2027-01-29', '2028-02-25',
+    ]);
+  });
+
+  it('as parcelas do 13º: até o último dia com banco antes de 30/11 e de 20/12, também no calendário', () => {
+    expect([parcelaDoDecimoTerceiro(2026, 1), parcelaDoDecimoTerceiro(2024, 1)]).toEqual(['2026-11-30', '2024-11-29']);
+    expect([parcelaDoDecimoTerceiro(2026, 2), parcelaDoDecimoTerceiro(2026, 2, ['2026-12-18'])]).toEqual(['2026-12-18', '2026-12-17']);
+    const dinheiro = (feriados?: string[]) => eventosDaRegra('2026-12-01', '2027-01-15', feriados).filter((e) => e.tipo === 'dinheiro').map((e) => `${e.dia} ${e.nome}`);
+    expect(dinheiro()).toEqual([
+      '2026-12-05 Salário: 5º dia útil', '2026-12-18 13º salário — prazo da 2ª parcela', '2026-12-20 Vale (adiantamento) do dia 20', '2027-01-07 Salário: 5º dia útil',
+    ]);
+    // Com o feriado da cidade, o salário e o 13º mudam; o vale é costume e fica no dia 20.
+    expect(dinheiro(['2026-12-04', '2026-12-18', '2027-01-06'])).toEqual([
+      '2026-12-07 Salário: 5º dia útil', '2026-12-17 13º salário — prazo da 2ª parcela', '2026-12-20 Vale (adiantamento) do dia 20', '2027-01-08 Salário: 5º dia útil',
+    ]);
   });
 
   it('o 13º, o vale do dia 20 (costume) e a ordem por dia', () => {
@@ -57,7 +106,9 @@ describe('calendário da loja — a regra fixa', () => {
       '2026-11-30 dinheiro',
     ]);
     expect(nov.find((e) => e.nome.startsWith('Vale'))).toMatchObject({ confianca: 'costume' });
-    expect(eventosDaRegra('2026-12-20', '2026-12-20').map((e) => e.nome)).toEqual(['Vale (adiantamento) do dia 20', '13º salário — prazo da 2ª parcela']);
+    // 20/12/2026 é domingo: o 13º é pago pelo banco até a sexta; o vale fica no dia do costume.
+    expect(eventosDaRegra('2026-12-20', '2026-12-20').map((e) => e.nome)).toEqual(['Vale (adiantamento) do dia 20']);
+    expect(eventosDaRegra('2026-12-18', '2026-12-18').map((e) => e.nome)).toEqual(['13º salário — prazo da 2ª parcela']);
     // A chave é estável: o mesmo evento no mesmo ano dá sempre a mesma.
     expect(eventosDaRegra('2026-11-20', '2026-11-20')[0].chave).toBe('regra:feriado:consciencia-negra:2026');
   });

@@ -4399,6 +4399,15 @@ const SO_NUVEM = new Set([
   'conta_pagar_evento',
   'conta_pagar_baixa',
   'conta_pagar_pin',
+  // A agenda de impostos e obrigações (mig 620, @cloud-only; fase O1, AO-16): o que a pessoa disse ou fez de cada obrigação, a guia que
+  // chegou (o Pix cifrado), a trilha, as respostas da empresa, o mês conferido com o contador e os ajustes. A folha e o contato do
+  // contador não descem ao computador da loja. A guia lançada é um título a pagar, e ele segue no sync de sempre.
+  'obrigacao_ajuste',
+  'obrigacao',
+  'obrigacao_guia',
+  'obrigacao_evento',
+  'obrigacao_pergunta',
+  'obrigacao_mes',
   // Os repasses da 99 pela Financial API (R4a da versão 8 do Mister, mig 549, @cloud-only): a fatura de cada pedido, os
   // repasses semanais e a situação da leitura. Quem lê a 99 é a nuvem — a loja não tem estas tabelas.
   'repasse_99_pedido',

@@ -84,6 +84,7 @@ import { REGRAS_DO_VIGIA } from '../vigia/vigia.regras';
 import { diasParaVencer } from '../fiscal/certificado';
 import { POLLER_ERRO_APOS_MS } from '../../common/falhas-do-poller';
 import type { ChatMudo } from '../ponte-chat/canal-mudo';
+import { TIPOS_DA_AGENDA } from './mister-avisos-agenda';
 import { GUIA_DE_USO } from './mister-guia-de-uso';
 
 // Os avisos do Mister (mig 419): o padrão aprovado pelo dono em 14/11/2026, a conferência do que a tela salva, de onde vem
@@ -168,10 +169,22 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'conciliacao_retido',
       'conciliacao_mes',
       'conciliacao_lembrete',
+      // Agenda de impostos, O3 (25/12): o último dia seguro é obrigatório; a tela só os mostra com `AGENDA_OBRIGACOES`.
+      'obrigacao_dia_seguro',
+      'obrigacao_sem_guia',
+      'obrigacao_vence',
+      'obrigacao_declaracao',
+      'obrigacao_janela',
+      'obrigacao_caixa',
+      'obrigacao_decimo',
+      'obrigacao_pedido',
     ]);
     // CD-13: a gerência faz a parte dela; apagar e entregar são do presidente. Nenhum é obrigatório: o prazo da lei é o `vencimento_da_lei`.
     for (const [t, destinos] of [['dados_parte_da_loja', ['gerente']], ['dados_pedido_pronto', ['presidente']]] as const)
       expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Documentos e dinheiro', padrao: { ligado: true, destinos, escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
+    // AO-15: o imposto da empresa fica com o presidente. Todos ligados, e só a ele.
+    for (const t of TIPOS_DA_AGENDA)
+      expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Documentos e dinheiro', padrao: { ligado: true, destinos: ['presidente'], escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
     // LD-6 e LD-8: o papel mandado é só do presidente; o consumo vai também ao gerente. Nenhum é obrigatório.
     for (const [t, destinos] of [['papel_mandado', ['presidente']], ['consumo_fora_do_normal', ['presidente', 'gerente']]] as const)
       expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Documentos e dinheiro', padrao: { ligado: true, destinos, escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
@@ -317,6 +330,13 @@ describe('Mister — os avisos: o que a tela manda salvar', () => {
     // Desligar é uma escolha da loja.
     expect(salva('papel_mandado', { ligado: false, destinos: [] })).not.toHaveProperty('erro');
     expect([destinosAceitos('papel_mandado'), destinosAceitos('consumo_fora_do_normal')]).toEqual([['presidente'], ['presidente', 'gerente']]);
+    // Os da agenda de impostos seguem a mesma régua (AO-15).
+    for (const t of TIPOS_DA_AGENDA) {
+      expect(destinosAceitos(t)).toEqual(['presidente']);
+      expect(salva(t)).toEqual([{ tipo: t, regra }]);
+      expect(salva(t, { destinos: ['presidente', 'gerente'] }).erro).toContain('vai só pelo WhatsApp do presidente, sem "se ninguém resolver".');
+      expect(salva(t, { escalaMin: 15, escalaPara: ['presidente'] }).erro).toContain('sem "se ninguém resolver"');
+    }
   });
   it('os do pedido de dados não vão à tela do salão, e o pronto é só do presidente', () => {
     const regra = { ligado: true, destinos: ['gerente'], escalaMin: null, escalaPara: [], parametro: null };

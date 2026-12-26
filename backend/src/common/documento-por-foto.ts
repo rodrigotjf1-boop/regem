@@ -205,7 +205,7 @@ export function lerLeituraDaFoto(texto: unknown): LeituraDaFoto | null {
  * de uma vez. Tenta o texto como veio, sem as quebras de linha da transcrição e sem espaço nenhum; vale o primeiro cujo
  * CRC16 confere. Nenhum confere → null.
  */
-function pixDaTranscricao(v: unknown): string | null {
+export function pixDaTranscricao(v: unknown): string | null {
   const t = String(v ?? '').trim();
   if (!t) return null;
   for (const c of [t, t.replace(/[\r\n]+/g, ''), t.replace(/\s+/g, '')]) {
