@@ -22,6 +22,7 @@ import { Button } from '@/components/ui/button';
 import { Selo, texto2 } from '@/components/ui/lista';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Gaveta } from '@/components/ui/sobreposto';
+import { useAvisarOPresidente } from '../contas/avisar';
 import { BOTAO_DO_PE, Faixa, Par, Pares, Secao } from '../contas/pecas';
 import { AContaDaJanela } from './a-conta-da-janela';
 import { AGuia } from './a-guia';
@@ -121,6 +122,8 @@ export function GavetaDaObrigacao({ id, aoFechar, aoMudar, aoEnviarGuia, aoVerNa
     carregar();
     return () => ler.invalidar();
   }, [carregar, ler]);
+  // O gerente só pede: a gaveta é lida de novo para "O que aconteceu" mostrar o pedido.
+  const { avisando, avisar } = useAvisarOPresidente(carregar);
 
   const o = estado.tipo === 'pronto' ? estado.o : null;
   const guias = o?.guia?.guias ?? [];
@@ -135,6 +138,7 @@ export function GavetaDaObrigacao({ id, aoFechar, aoMudar, aoEnviarGuia, aoVerNa
     if (!o) return;
     if (acao === 'enviar_guia') aoEnviarGuia({ id: o.id, nome: o.nome, escopo: o.escopo });
     else if (acao === 'ver_em_contas') nasContas();
+    else if (acao === 'avisar_presidente') void avisar(() => apiAgenda.avisarPresidente(o.id));
     else
       setDialogo({
         qual: ({ informar_folha: 'folha', dar_baixa: 'baixa', desfazer_baixa: 'desfazer_baixa', juntar_recibo: 'recibo', desfazer_recibo: 'desfazer_recibo', perguntar: 'perguntar' } as const)[acao],
@@ -319,9 +323,10 @@ export function GavetaDaObrigacao({ id, aoFechar, aoMudar, aoEnviarGuia, aoVerNa
                 type="button"
                 variant={b.tom === 'principal' ? 'default' : b.tom === 'perigo' ? 'destructive' : 'outline'}
                 className={BOTAO_DO_PE}
+                disabled={b.acao === 'avisar_presidente' && avisando}
                 onClick={() => tocar(b.acao)}
               >
-                {b.rotulo}
+                {b.acao === 'avisar_presidente' && avisando ? 'Um instante…' : b.rotulo}
               </Button>
             ))}
             {paraLancar && (

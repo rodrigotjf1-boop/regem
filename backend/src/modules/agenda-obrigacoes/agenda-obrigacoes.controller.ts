@@ -18,6 +18,8 @@ import { CaixaDaAgendaService } from './caixa-da-agenda.service';
 import { ContaDaJanelaService } from './conta-da-janela.service';
 import { ContadorDaAgendaService } from './contador-da-agenda.service';
 import { GuiasDaAgendaService } from './guias.service';
+import { PedidoAoPresidenteService } from './pedido-ao-presidente.service';
+import { PerguntaAoContadorService } from './pergunta-ao-contador.service';
 
 /** O freio das portas que pedem o PIN; quem conta as tentativas erradas é o banco (`contas-a-pagar/pin-das-contas.service.ts`). */
 const COM_PIN = { default: { ttl: 60000, limit: 10 } };
@@ -25,8 +27,8 @@ const COM_PIN = { default: { ttl: 60000, limit: 10 } };
 // Financeiro › Impostos e obrigações (protótipo `mockups/regem-agenda-obrigacoes.html`, AO-1 a AO-16; mig 620). Só NUVEM (AO-16):
 // registrado em CLOUD_ONLY_IMPORTS do `app.module.ts`, e no servidor da loja a rota nem existe.
 //
-//  • O gerente só lê, com a permissão "financeiro", e só o salário, o 13º e a taxa da loja dele (AO-15; a régua é da `BaseDaAgenda`). Tudo o
-//    mais é do presidente: o `@Roles` do método, e o serviço confere de novo.
+//  • O gerente só lê, com a permissão "financeiro", e só o salário, o 13º e a taxa da loja dele (AO-15; a régua é da `BaseDaAgenda`); do que vê,
+//    ele pode pedir que o presidente olhe. Tudo o mais é do presidente: o `@Roles` do método, e o serviço confere de novo.
 //  • Os corpos e a consulta são conferidos campo a campo (`dto/agenda-obrigacoes.dto.ts`, com a tabela de quem manda o quê).
 //  • Com `AGENDA_OBRIGACOES` desligada, a lista responde `{ ligada: false }` e o resto recusa com 409.
 //  • NENHUMA rota daqui paga, transmite declaração ou abre mensagem do governo: a baixa e o recibo registram o que já foi feito, e a guia vira
@@ -45,6 +47,8 @@ export class AgendaObrigacoesController {
     private readonly dinheiro: CaixaDaAgendaService,
     private readonly arquivos: ArquivosDaAgendaService,
     private readonly conta: ContaDaJanelaService,
+    private readonly perguntas: PerguntaAoContadorService,
+    private readonly pedido: PedidoAoPresidenteService,
   ) {}
 
   @Get()
@@ -222,5 +226,21 @@ export class AgendaObrigacoesController {
   @Roles('presidente')
   perguntar(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() corpo: unknown) {
     return this.obrigacoes.perguntar(user, unidade, id, corpo);
+  }
+
+  // A mesma pergunta, mandada pelo Regem no WhatsApp da loja: só com o toque da pessoa, e só para o contato que ela viu.
+  @Post(':id/mandar-pergunta')
+  @HttpCode(200)
+  @Roles('presidente')
+  mandarPergunta(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() corpo: unknown) {
+    return this.perguntas.pelaTela(user, unidade, id, corpo);
+  }
+
+  // O gerente pede que o presidente olhe. Quem leva o aviso é o Mister, e a resposta diz se há quem receba.
+  @Post(':id/avisar-presidente')
+  @HttpCode(200)
+  @Roles('gerente')
+  avisarPresidente(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
+    return this.pedido.avisar(user, unidade, id);
   }
 }

@@ -199,9 +199,8 @@ export class MisterAgendaService implements OnModuleInit {
   // ── o 13º e o lembrete ────────────────────────────────────────────────────────────────
 
   private async oDecimo(e: EscopoDoMister): Promise<Resposta> {
-    const user = usuarioDaTela(e);
-    const { ajuste } = await this.base.vista(user, null);
-    return respostaDoDecimo(await this.caixa.decimoTerceiro(user, null), avisosEmVigor(ajuste.avisos).decimo === true);
+    const d = await this.caixa.decimoTerceiro(usuarioDaTela(e), null);
+    return respostaDoDecimo(d, d.lembrete.ligado);
   }
 
   /** O mesmo ajuste da tela: quem lembra todo dia 5 é o aviso da agenda. */

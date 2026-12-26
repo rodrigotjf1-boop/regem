@@ -109,7 +109,7 @@ export const nomeComEscopo = (o: { nome: string; escopo: string }): string => `$
 // ─────────────────────────────── a gaveta ───────────────────────────────
 
 export type AcaoDaObrigacao =
-  | 'enviar_guia' | 'informar_folha' | 'dar_baixa' | 'desfazer_baixa' | 'juntar_recibo' | 'desfazer_recibo' | 'perguntar' | 'ver_em_contas';
+  | 'enviar_guia' | 'informar_folha' | 'dar_baixa' | 'desfazer_baixa' | 'juntar_recibo' | 'desfazer_recibo' | 'perguntar' | 'ver_em_contas' | 'avisar_presidente';
 export type AcaoDaGuia = 'lancar' | 'lancar_com_o_contador' | 'descartar' | 'ver_em_contas';
 export type TomDaFaixa = 'critico' | 'atencao' | 'info' | 'ouro' | 'ok';
 /** O amarelo da casa é um só: o "ouro" e o "atenção" do protótipo caem nele. */
@@ -185,7 +185,8 @@ export interface ObrigacaoAberta extends ObrigacaoNaLista {
   contaEm: { loja: string | null } | null;
   comprovanteRef: string | null;
   reciboRef: string | null;
-  pergunta: { texto: string; para: string | null; numero: string | null; contato: EstadoDoContato } | null;
+  /** `peloRegem`: dá para o Regem mandar, pelo WhatsApp da loja. `marca`: qual contato a pessoa está vendo; vai junto, e só ele recebe. */
+  pergunta: { texto: string; para: string | null; numero: string | null; contato: EstadoDoContato; marca: string; peloRegem: boolean } | null;
   oQueAconteceu: { em: string; texto: string }[];
   acoes: AcaoDaObrigacao[];
 }
@@ -206,13 +207,14 @@ export function botoesDaObrigacao(o: Pick<ObrigacaoAberta, 'acoes' | 'situacao' 
     juntar_recibo: 'Juntar o recibo',
     perguntar: o.quemFaz === 'janela' ? 'As perguntas para o contador' : 'Perguntar ao contador',
     ver_em_contas: 'Ver em Contas a pagar',
+    avisar_presidente: 'Avisar o presidente',
     desfazer_baixa: 'Desfazer a baixa',
     desfazer_recibo: 'Tirar o recibo',
   };
   const ordem: AcaoDaObrigacao[] = [
     'ver_em_contas', 'enviar_guia', 'juntar_recibo',
     ...(o.situacao === 'atrasada' || !semFolha ? (['dar_baixa', 'informar_folha'] as const) : (['informar_folha', 'dar_baixa'] as const)),
-    'perguntar', 'desfazer_baixa', 'desfazer_recibo',
+    'perguntar', 'avisar_presidente', 'desfazer_baixa', 'desfazer_recibo',
   ];
   const perigo = (a: AcaoDaObrigacao): boolean => a === 'desfazer_baixa' || a === 'desfazer_recibo';
   return ordem.filter((a) => o.acoes.includes(a)).map((acao, i) => ({ acao, rotulo: nomes[acao], tom: perigo(acao) ? 'perigo' : i === 0 ? 'principal' : 'normal' }));
@@ -221,7 +223,7 @@ export function botoesDaObrigacao(o: Pick<ObrigacaoAberta, 'acoes' | 'situacao' 
 /** O que o servidor recusa porque a tela está velha: ela fecha o diálogo e lê de novo. */
 export const PEDE_RELER: ReadonlySet<string> = new Set([
   'OBRIGACAO_MUDOU', 'OBRIGACAO_NAO_ENCONTRADA', 'GUIA_MUDOU', 'GUIA_NAO_ENCONTRADA', 'GUIA_SEGURADA', 'CONTA_SEGURADA', 'CONTA_DE_OUTRA_GUIA', 'NAS_CONTAS', 'NAO_DA_AGORA',
-  'JA_PAGA', 'JA_ENTREGUE', 'AGENDA_DESLIGADA',
+  'JA_PAGA', 'JA_ENTREGUE', 'AGENDA_DESLIGADA', 'CONFIRA_O_CONTATO',
 ]);
 
 // ─────────────────────────────── a conta da janela, o 13º e o caixa ───────────────────────────────
@@ -250,6 +252,8 @@ export interface DecimoTerceiro {
   } | null;
   folhas: { lojaId: string; loja: string; centavos: number; de: string }[];
   faltam: Falta[];
+  /** O de todo dia 5, que é um dos avisos dos ajustes. `chega`: algum presidente recebe este aviso pelo Mister hoje. */
+  lembrete: { ligado: boolean; chega: boolean; versao: string };
 }
 
 export interface SaidaDoDia { nome: string; centavos: number; estimado: boolean; ids: string[]; folha: boolean; detalhe: string | null }

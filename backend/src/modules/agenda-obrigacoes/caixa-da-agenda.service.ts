@@ -5,6 +5,7 @@ import { somarDias } from '../../common/data';
 import { diaCurto } from '../../common/horario-da-data';
 import { SALDO_DEVIDO, SALDO_DO_TITULO } from '../../common/saldo-do-titulo';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { AvisoAoPresidenteService } from '../contas-a-pagar/aviso-ao-presidente.service';
 import { exigirPresidente, linhas, listaPg } from '../contas-a-pagar/contas.comum';
 import { FinanceiroService, FORA_DE_PAR_DE_ESTORNO } from '../financeiro/financeiro.service';
 import { comMaiuscula, deFora, nomes } from '../fiscal-conferencia/fiscal-conferencia.textos';
@@ -13,6 +14,7 @@ import { EM_COLABORADORES, type Falta } from './agenda-na-tela';
 import { exigirAgenda } from './agenda.comum';
 import { acabou } from './agenda.regras';
 import { faixaDoCaixa, fraseDoDecimo } from './agenda.textos';
+import { avisosEmVigor } from './ajustes-da-agenda';
 import { BaseDaAgenda, type Base, type Vista } from './base-da-agenda.service';
 import { comoSeFazOCaixa, DIAS_DE_EXTRATO, oQueOExtratoDiz, saidasDoCaixa, type Titulo } from './caixa-da-agenda';
 import type { LojaDaAgenda } from './cadastro-da-agenda';
@@ -103,13 +105,19 @@ export class CaixaDaAgendaService {
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly base: BaseDaAgenda,
     private readonly financeiro: FinanceiroService,
+    private readonly aviso: AvisoAoPresidenteService,
   ) {}
 
-  /** Com uma loja no seletor, a conta é a dela. Falta a folha de uma loja: não há conta, que pela metade enganaria. */
+  /**
+   * Com uma loja no seletor, a conta é a dela. Falta a folha de uma loja: não há conta, que pela metade enganaria. O `lembrete` é o de todo
+   * dia 5, da empresa inteira: ligado nos ajustes, e se ele chega hoje a algum presidente pelo Mister.
+   */
   async decimoTerceiro(user: AuthUser, unidade: string | null) {
     exigirAgenda();
     exigirPresidente(user);
-    return decimoNaTela(await this.base.vista(user, unidade));
+    const v = await this.base.vista(user, unidade);
+    const ligado = avisosEmVigor(v.ajuste.avisos).decimo === true;
+    return { ...decimoNaTela(v), lembrete: { ligado, chega: ligado && (await this.aviso.recebe(user.tenantId, null, 'obrigacao_decimo')), versao: v.ajuste.versao } };
   }
 
   /** Sempre da empresa inteira, qualquer que seja a loja do seletor: a folha de uma loja sai do mesmo caixa que o DAS. */

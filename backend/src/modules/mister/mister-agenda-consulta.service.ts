@@ -3,7 +3,7 @@ import type { AuthUser } from '../../auth/auth-user';
 import { podeAcessar } from '../../auth/permissoes';
 import { agendaObrigacoesLigada } from '../../common/agenda-obrigacoes';
 import { horaNoFuso } from '../../common/data';
-import { avisosEmVigor } from '../agenda-obrigacoes/ajustes-da-agenda';
+
 import { BaseDaAgenda } from '../agenda-obrigacoes/base-da-agenda.service';
 import { CaixaDaAgendaService } from '../agenda-obrigacoes/caixa-da-agenda.service';
 import { PerguntaAoContadorService } from '../agenda-obrigacoes/pergunta-ao-contador.service';
@@ -75,7 +75,7 @@ export class MisterAgendaConsultaService implements OnModuleInit {
 
   private async oDecimo(e: EscopoDoMister, user: AuthUser, loja: Loja, onde: Onde): Promise<ResultadoDaFerramenta> {
     const d = await this.caixa.decimoTerceiro(user, loja.atual);
-    const ligado = avisosEmVigor((await this.base.vista(user, null)).ajuste.avisos).decimo === true;
+    const { ligado } = d.lembrete;
     const oferece = !ligado && d.conta !== null && (await this.comBotoes(e));
     return {
       ok: true, dados: sobreODecimo(d, onde, ligado ? 'ligado' : oferece ? 'com_botoes' : 'pela_tela'), ...(oferece ? { mensagens: [ofertaDoLembrete(e.tenantId)] } : {}),

@@ -34,7 +34,7 @@ import { GavetaDaGuia } from './gaveta-da-guia';
 import { GavetaDaObrigacao } from './gaveta-da-obrigacao';
 import { GavetaDoMes } from './gaveta-do-mes';
 import type { PortaDaAgenda } from './porta';
-import { CaixaDiaADia, OQueFalta, OQuePedeVoce, PerguntasDeUmaVez, QuantoGuardar } from './quadros';
+import { CaixaDiaADia, LembreteDoDecimo, OQueFalta, OQuePedeVoce, PerguntasDeUmaVez, QuantoGuardar } from './quadros';
 
 // FINANCEIRO › IMPOSTOS E OBRIGAÇÕES (protótipo `mockups/regem-agenda-obrigacoes.html`, aba "A agenda"; AO-1 a AO-16). O modelo do Estoque:
 // o que pede a pessoa e o dinheiro no alto, as situações contadas no SERVIDOR (que filtram), a busca, o período, quem faz e a loja, e
@@ -78,7 +78,9 @@ function ODinheiro({ vez, aoAbrir, aoAjustes, aoSaber }: { vez: number; aoAbrir:
   useEffect(() => aoSaber(naoCobre ?? []), [aoSaber, naoCobre]);
   return (
     <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-      <QuantoGuardar l={decimo.l} tentar={decimo.carregar} aoAbrir={aoAbrir} aoAjustes={aoAjustes} />
+      <QuantoGuardar l={decimo.l} tentar={decimo.carregar} aoAbrir={aoAbrir} aoAjustes={aoAjustes}>
+        {decimo.l.tipo === 'ok' && decimo.l.v.conta && <LembreteDoDecimo lembrete={decimo.l.v.lembrete} aoMudar={decimo.carregar} />}
+      </QuantoGuardar>
       <CaixaDiaADia l={caixa.l} tentar={caixa.carregar} aoAbrir={aoAbrir} aoAjustes={aoAjustes} />
     </div>
   );

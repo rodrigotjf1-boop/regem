@@ -1,6 +1,6 @@
 import {
   acoesDaObrigacao, casaComABusca, chipsDaObrigacao, contarObrigacoes, filtrarObrigacoes, idDaObrigacao, oQuePedeVoce, ordenarObrigacoes, pedeVoce, periodosDaAgenda, quandoDaObrigacao,
-  regimeDaEmpresa, situacaoDaObrigacao, type Fatos, type LinhaDaAgenda,
+  regimeDaEmpresa, situacaoDaObrigacao, SITUACOES, type Fatos, type LinhaDaAgenda,
 } from './agenda.regras';
 import { eventoNaTela, faixaDaObrigacao, mensagemDoMes, paraQuemLe, perguntaAoContador, saudacao } from './agenda.textos';
 import { quemFazAObrigacao } from './obrigacoes';
@@ -121,7 +121,7 @@ describe('agenda de impostos e obrigações: a lista', () => {
     ]);
   });
 
-  it('o que dá para fazer em cada situação, e o gerente só olha', () => {
+  it('o que dá para fazer em cada situação; o gerente só olha e, do que ainda vem, avisa o presidente', () => {
     const de = (mais: Partial<LinhaDaAgenda>) => acoesDaObrigacao(linha(mais), true);
     expect(de({})).toEqual(['enviar_guia', 'dar_baixa', 'perguntar']);
     expect(de({ tipo: 'salario' })).toEqual(['informar_folha', 'dar_baixa', 'perguntar']);
@@ -129,7 +129,9 @@ describe('agenda de impostos e obrigações: a lista', () => {
     expect([de({ situacao: 'paga', pagaEm: '2027-01-19' }), de({ situacao: 'confirmada', pagaEm: '2027-01-19' })]).toEqual([['desfazer_baixa'], []]);
     expect([de({ tipo: 'dctfweb' }), de({ tipo: 'dctfweb', situacao: 'entregue', entregueEm: '2026-12-20' })]).toEqual([['juntar_recibo', 'perguntar'], ['desfazer_recibo']]);
     expect([de({ tipo: 'janela_ibs_cbs' }), de({ tipo: 'janela_ibs_cbs', situacao: 'fechada' })]).toEqual([['perguntar'], ['perguntar']]);
-    expect(acoesDaObrigacao(linha({ tipo: 'salario' }), false)).toEqual([]);
+    const doGerente = SITUACOES.map((situacao) => [situacao, acoesDaObrigacao(linha({ tipo: 'salario', situacao }), false)] as const).filter(([, acoes]) => acoes.length);
+    expect(doGerente).toEqual([['vencelogo', ['avisar_presidente']], ['prevista', ['avisar_presidente']]]);
+    expect(SITUACOES.flatMap((situacao) => de({ tipo: 'salario', situacao }))).not.toContain('avisar_presidente');
     // Para o gerente, a frase diz com quem está.
     const L = [linha({ tipo: 'salario', situacao: 'atrasada', vence: '2026-12-07' }), linha({ tipo: 'taxa_prefeitura', competencia: '2027', parada: 'para_lancar' })];
     expect(oQuePedeVoce(L, false).itens.map((i) => i.porque)).toEqual(['Venceu segunda, 07/12 · fale com o presidente', 'A guia chegou: falta o presidente lançar · vence quarta, 20/01']);
@@ -225,5 +227,6 @@ describe('agenda de impostos e obrigações: as frases', () => {
     const e = { acao: 'baixa' as const, quemId: 'eu', quemNome: 'Alex', detalhe: { pagoEm: '2026-12-18', valorCentavos: 1_512_000 }, em: '2026-12-18T15:00:00.000Z', dia: '2026-12-18' };
     expect(eventoNaTela(e, { eu: 'eu', veValores: true }).texto).toBe('18/12/2026: paga em 18/12/2026, R$ 15.120,00, declarado com o PIN (você).');
     expect(eventoNaTela(e, { eu: 'outra', veValores: false }).texto).toBe('18/12/2026: paga em 18/12/2026, declarado com o PIN (Alex).');
+    expect(eventoNaTela({ ...e, acao: 'avisou_o_presidente', detalhe: {} }, { eu: 'outra', veValores: true }).texto).toBe('18/12/2026: o gerente pediu que o presidente olhe (Alex).');
   });
 });

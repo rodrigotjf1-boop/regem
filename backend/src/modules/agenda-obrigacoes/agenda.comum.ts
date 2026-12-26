@@ -55,6 +55,11 @@ export async function lerATrilha(
   });
 }
 
+/** "Avisar o presidente", tocado pelo gerente: a chave da linha que guarda o pedido entre os avisos do Mister. */
+export const chaveDoPedido = (obrigacaoId: string): string => `pediu:${obrigacaoId}`;
+/** Quanto tempo o pedido fica nos avisos, e quanto tempo o mesmo pedido não se repete. */
+export const DIAS_DO_PEDIDO = 2;
+
 /** O nome de quem fez, como fica gravado: o do acesso ou, sem ele, o do cadastro. */
 export const nomeDeQuem = (quem: QuemFaz) =>
   sql`coalesce(${quem.nome}::text, (select nome from colaborador where id = ${quem.colaboradorId}::uuid and tenant_id = ${quem.tenantId}::uuid))`;

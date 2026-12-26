@@ -8,7 +8,7 @@ import { PinDasContasService } from '../contas-a-pagar/pin-das-contas.service';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import { anotarNaAgenda, exigirAgenda, nomeDeQuem } from './agenda.comum';
 import { BaseDaAgenda } from './base-da-agenda.service';
-import { acabouDeMandar, exigirContatoDeAntes, lerContador, linkParaPerguntar, paraQuemVai, type ParaQuemVai } from './contador-e-mes';
+import { acabouDeMandar, exigirContatoDeAntes, lerContador, linkParaPerguntar, paraQuemVai, perguntaEscrita, type ParaQuemVai } from './contador-e-mes';
 import { diaEscrito } from './datas-das-obrigacoes';
 import { BaixaDto, FolhaDto, PerguntarDto, ReciboDto, VersaoDto } from './dto/agenda-obrigacoes.dto';
 import { exigirAcao, exigirVersao, GravacaoDaAgenda, travar, type SaidaDaAgenda } from './gravacao-da-agenda.service';
@@ -185,9 +185,7 @@ export class AgendaObrigacoesService {
   async perguntar(user: AuthUser, unidade: string | null, id: string, corpo: unknown): Promise<SaidaDaAgenda & ParaQuemVai & { link: string }> {
     exigirAgenda();
     exigirPresidente(user);
-    const d = lerPelaPorta(PerguntarDto, corpo);
-    const texto = d.texto.trim();
-    if (!texto) recusar('Escreva a pergunta.', 'CORPO_INVALIDO');
+    const texto = perguntaEscrita(lerPelaPorta(PerguntarDto, corpo).texto);
     const quem = quemFaz(user);
     const { v, o } = await this.base.achar(user, unidade, id);
     exigirAcao(o, 'perguntar');

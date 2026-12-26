@@ -152,9 +152,10 @@ export function chipsDaObrigacao(l: LinhaDaAgenda): Chip[] {
 }
 
 /** O que a pessoa pode fazer com ela agora. A gravação confere pela mesma função: o botão que não aparece também não funciona. */
-export type Acao = 'enviar_guia' | 'informar_folha' | 'dar_baixa' | 'desfazer_baixa' | 'juntar_recibo' | 'desfazer_recibo' | 'perguntar' | 'ver_em_contas';
+export type Acao = 'enviar_guia' | 'informar_folha' | 'dar_baixa' | 'desfazer_baixa' | 'juntar_recibo' | 'desfazer_recibo' | 'perguntar' | 'ver_em_contas' | 'avisar_presidente';
 export function acoesDaObrigacao(l: Pick<LinhaDaAgenda, 'tipo' | 'situacao' | 'parada' | 'naConta'>, presidente: boolean): Acao[] {
-  if (!presidente) return [];
+  // O gerente não muda nada aqui: do que vence logo ou está previsto na loja dele, ele pede que o presidente olhe.
+  if (!presidente) return l.situacao === 'vencelogo' || l.situacao === 'prevista' ? ['avisar_presidente'] : [];
   const { especie, area, guia } = OBRIGACOES[l.tipo];
   const aberta = !acabou(l.situacao);
   const acoes: Acao[] = [];

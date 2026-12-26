@@ -162,7 +162,7 @@ export function mensagemDoMes(mes: string, L: readonly Pick<LinhaDaAgenda, 'nome
 /** Cada mudança vira um evento, que não se apaga. O detalhe nunca leva documento, telefone, código de pagamento nem chave Pix. */
 export const ACOES_DA_AGENDA = [
   'guia_chegou', 'guia_segurada', 'guia_reconferida', 'guia_voltou', 'guia_mudou', 'guia_descartada', 'guia_lancada', 'guia_na_conferencia',
-  'folha', 'baixa', 'baixa_desfeita', 'recibo', 'recibo_desfeito', 'perguntou',
+  'folha', 'baixa', 'baixa_desfeita', 'recibo', 'recibo_desfeito', 'perguntou', 'avisou_o_presidente',
   'contador_confere', 'contador_outra_data', 'contador_nao_tem',
   'comecou', 'mes_mandado', 'mes_conferido', 'contador_mudou', 'ajustes_mudaram', 'respondeu',
 ] as const;
@@ -188,6 +188,7 @@ export function eventoNaTela(e: EventoDaAgenda, o: { eu: string; veValores: bool
     recibo: () => `o contador entregou em ${dia(d.entregueEm)}, e o recibo foi anotado`,
     recibo_desfeito: () => 'o recibo foi tirado, e a obrigação voltou para a agenda',
     perguntou: () => (d.mandada ? 'a pergunta foi mandada ao contador, pelo WhatsApp da loja' : 'a pergunta ao contador foi aberta no WhatsApp'),
+    avisou_o_presidente: () => 'o gerente pediu que o presidente olhe',
     contador_confere: () => 'o contador confirmou a data',
     contador_outra_data: () => `o contador disse outra data: ${dia(d.data)}`,
     contador_nao_tem: () => 'o contador disse que a empresa não tem esta obrigação',

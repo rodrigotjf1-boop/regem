@@ -186,6 +186,37 @@ export function QuantoGuardar({ l, tentar, aoAbrir, aoAjustes, children }: {
   );
 }
 
+/** O lembrete de todo dia 5: o mesmo aviso dos ajustes, ligado daqui. Ele só diz que chega quando há um presidente que o recebe. */
+export function LembreteDoDecimo({ lembrete, aoMudar }: { lembrete: DecimoTerceiro['lembrete']; aoMudar: () => void }) {
+  const [enviando, setEnviando] = useState(false);
+  const ligar = async () => {
+    if (enviando) return;
+    setEnviando(true);
+    try {
+      await apiAgenda.mudarAjustes({ versao: lembrete.versao, avisos: { decimo: true } });
+      toast.success('Lembrete ligado. Separar o dinheiro é com você, no banco.', 7000);
+    } catch (e) {
+      toast.error(handleApiError(e, 'Não consegui ligar o lembrete agora. Tente de novo.'), 9000);
+    } finally {
+      setEnviando(false);
+      aoMudar();
+    }
+  };
+  if (!lembrete.ligado)
+    return (
+      <Button type="button" variant="outline" size="sm" className="h-auto min-h-9 whitespace-normal" disabled={enviando} onClick={() => void ligar()}>
+        {enviando ? 'Um instante…' : 'Me lembrar todo dia 5'}
+      </Button>
+    );
+  return (
+    <p className={`break-words text-sm ${texto2}`}>
+      {lembrete.chega
+        ? 'Todo dia 5, de janeiro a novembro, o Mister lembra quanto separar. Separar é com você, no banco.'
+        : 'O lembrete de todo dia 5 está ligado, mas hoje nenhum presidente recebe este aviso. Veja em Mister › Avisos e relatórios.'}
+    </p>
+  );
+}
+
 const diaMes = (iso: string): string => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 
 /** O caixa da empresa inteira, só com os dias em que sai alguma coisa. Cada número diz de onde vem. */

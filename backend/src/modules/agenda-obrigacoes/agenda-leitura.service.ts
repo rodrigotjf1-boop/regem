@@ -13,7 +13,7 @@ import { acoesDaObrigacao, contarObrigacoes, filtrarObrigacoes, oQuePedeVoce, or
 import { faixaDaObrigacao } from './agenda.textos';
 import { BaseDaAgenda, type Vista } from './base-da-agenda.service';
 import { disseSim, perguntasDaAgenda } from './cadastro-da-agenda';
-import { estadoDoContato, lerContador, lerMes, paraQuemVai, textoDaPergunta } from './contador-e-mes';
+import { estadoDoContato, lerContador, lerMes, perguntaParaLer } from './contador-e-mes';
 import { mesDoDia, mesEscrito, mesSeguinte } from './datas-das-obrigacoes';
 import { ListarAgendaDto } from './dto/agenda-obrigacoes.dto';
 import { nomeCompleto, type Obrigacao } from './obrigacao-da-agenda';
@@ -114,8 +114,7 @@ export class AgendaLeituraService {
 
   /** O texto pronto da pergunta, e para quem vai: a pessoa lê os dois, muda o texto e manda. */
   private async pergunta(tenantId: string, v: Vista, o: Obrigacao) {
-    const contador = await lerContador(this.db, tenantId);
-    return { texto: textoDaPergunta(contador, v.ajuste.contador, o), ...paraQuemVai(contador, v.ajuste.contador) };
+    return perguntaParaLer(await lerContador(this.db, tenantId), v.ajuste, o);
   }
 }
 

@@ -12,7 +12,7 @@ jest.setTimeout(60_000);
 (URL_PG ? describe : describe.skip)('a agenda de impostos e obrigações (Postgres)', () => {
   const m = montarAgenda('agenda');
   const { q, agenda } = m;
-  const { leitura, base, obrigacoes, guias, contador, caixa, conta, fiscal } = agenda;
+  const { leitura, base, obrigacoes, guias, contador, caixa, conta, fiscal, perguntas, pedidos } = agenda;
   let e: EmpresaDaAgendaDeTeste;
 
   beforeAll(async () => {
@@ -101,7 +101,7 @@ jest.setTimeout(60_000);
       expect(g.data.destaVez).toBe('O dia 20 cai no domingo: passa para segunda, 21/12.');
       expect(g.pergunta).toMatchObject({ para: 'Contábil de Teste', contato: 'nao_confirmado', texto: expect.stringContaining('Sobre: DAS de novembro, que venceu segunda, 21/12. Já consta o pagamento? Se não, pode mandar a guia atualizada?') });
       const doGerente: any = await leitura.abrir(e.gerson, e.centro, `salario.2026-12.${e.centro}`);
-      expect(doGerente).toMatchObject({ acoes: [], pergunta: null, folha: null, quemCurto: 'O presidente paga', quanto: { semValor: 'oculto', valorCentavos: null } });
+      expect(doGerente).toMatchObject({ acoes: ['avisar_presidente'], pergunta: null, folha: null, quemCurto: 'O presidente paga', quanto: { semValor: 'oculto', valorCentavos: null } });
       // Nenhuma frase manda o gerente fazer o que só o presidente faz.
       expect([doGerente.pagamento[1].detalhe, doGerente.deOnde.contador.detalhe]).toEqual(['Quem dá a baixa é o presidente, com o PIN', 'O presidente manda o mês para ele conferir data por data']);
     });
@@ -1120,6 +1120,7 @@ jest.setTimeout(60_000);
         () => guias.registrar(u, null, corpo), () => guias.lancar(u, null, nova.t, corpo), () => guias.descartar(u, null, nova.t, corpo),
         () => contador.ajustes(u), () => contador.mudarAjustes(u, corpo), () => contador.mudarContador(u, corpo), () => contador.responder(u, corpo), () => contador.mes(u, '2026-12'),
         () => contador.mandei(u, '2026-12'), () => contador.conferir(u, '2026-12', corpo), () => caixa.caixa(u), () => caixa.decimoTerceiro(u, null), () => conta.ler(u, null, das),
+        () => perguntas.pelaTela(u, null, das, corpo), () => pedidos.avisar(u, null, das),
       ];
       delete process.env.AGENDA_OBRIGACOES;
       for (const porta of portas) await expect((async () => porta())()).rejects.toMatchObject(codigo('AGENDA_DESLIGADA'));

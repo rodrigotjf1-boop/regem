@@ -159,6 +159,8 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
     [() => apiAgenda.juntarRecibo(DAS, a.corpoDoRecibo({ entregueEm: '2026-12-15', recibo: ' ', reciboRef: 'https://exemplo.invalid/a.pdf' }, v)), 'POST /agenda-obrigacoes/:id/recibo', 'ReciboDto', ['reciboRef']],
     [() => apiAgenda.desfazerRecibo(DAS, v), 'POST /agenda-obrigacoes/:id/desfazer-recibo', 'VersaoDto', []],
     [() => apiAgenda.perguntar(DAS, 'Pode me mandar a guia?'), 'POST /agenda-obrigacoes/:id/perguntar', 'PerguntarDto', []],
+    [() => apiAgenda.mandarPergunta(DAS, 'Pode me mandar a guia?', '0123456789ab'), 'POST /agenda-obrigacoes/:id/mandar-pergunta', 'MandarPerguntaDto', []],
+    [() => apiAgenda.avisarPresidente(DAS), 'POST /agenda-obrigacoes/:id/avisar-presidente', null, []],
     [() => apiAgenda.lerGuia(pdf, ''), 'POST /agenda-obrigacoes/guias/ler', 'LerGuiaDto', ['arquivo']],
     [() => apiAgenda.lerGuia(pdf, DAS), 'POST /agenda-obrigacoes/guias/ler', 'LerGuiaDto', ['arquivo', 'obrigacaoId']],
     [() => apiAgenda.guardarArquivo(pdf), 'POST /agenda-obrigacoes/arquivos', 'so_o_arquivo', ['arquivo']],
@@ -256,9 +258,9 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
   assert.deepEqual(botoes({ acoes: ['informar_folha', 'dar_baixa'], folha: semFolha, situacao: 'atrasada' }), ['Já foi paga: dar baixa (principal)', 'Informar o total da folha']);
   assert.deepEqual(botoes({ acoes: ['desfazer_baixa'], situacao: 'paga' }), ['Desfazer a baixa (perigo)']);
   assert.deepEqual(botoes({ acoes: ['perguntar'], quemFaz: 'janela' }), ['As perguntas para o contador (principal)']);
-  // Todas as gavetas gravadas: cada ação da porta vira um botão, e o gerente não recebe nenhuma.
+  // Todas as gavetas gravadas: cada ação da porta vira um botão, e o gerente só pede que o presidente olhe.
   for (const [nome, o] of Object.entries(R).filter(([, x]) => x && Array.isArray(x.acoes) && x.faixa)) assert.equal(a.botoesDaObrigacao(o).length, o.acoes.length, `${nome}: um botão por ação`);
-  assert.deepEqual([R['salário · gerente'].acoes, R['taxa · gerente'].acoes], [[], []], 'o gerente olha; quem mexe é o presidente');
+  for (const nome of ['salário · gerente', 'taxa · gerente']) assert.deepEqual(botoes(R[nome]), ['Avisar o presidente (principal)'], `${nome}: ele olha e avisa; quem mexe é o presidente`);
 
   // ── A guia ──
   assert.equal(a.tomDaGuia({ situacao: 'chegou', confere: 'confere' }), 'ok');

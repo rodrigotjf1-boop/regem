@@ -4,6 +4,7 @@ import { agendaObrigacoesLigada } from '../../common/agenda-obrigacoes';
 import { contasConferidasLigada } from '../../common/contas-conferidas';
 import type { DrizzleDB } from '../../db/drizzle.module';
 import type { AgendaParaAvisar, AgendaParaAvisarService } from '../agenda-obrigacoes/agenda-para-avisar.service';
+import { DIAS_DO_PEDIDO } from '../agenda-obrigacoes/agenda.comum';
 import { linhas, listaPg } from '../contas-a-pagar/contas.comum';
 import { semOsDados } from '../contas-a-pagar/contas-pelo-mister.service';
 import { conferenciaFiscalDisponivel } from '../fiscal-conferencia/fiscal-conferencia.comum';
@@ -16,8 +17,6 @@ import type { Situacao } from './mister-avisos.regras';
 //  • O que não deu para ler continua como está: o aviso aberto volta igual, e a rotina não o fecha (V37).
 //  • Com a agenda desligada, nada: o que estava aberto se fecha calado.
 
-/** Quanto tempo o pedido do gerente fica nos avisos (e quanto tempo o mesmo pedido não se repete). */
-export const DIAS_DO_PEDIDO = 2;
 
 export async function situacoesDaAgenda(
   db: Pick<DrizzleDB, 'execute'>, agenda: AgendaParaAvisarService | undefined, empresas: readonly string[] | undefined, agora: Date,

@@ -339,8 +339,7 @@ export function situacaoDoDecimo(e: EmpresaParaAvisar, agora: Date): Situacao | 
 
 // ─── O pedido do gerente ───────────────────────────────────────────────────────────────
 
-/** "Avisar o presidente", na gaveta do que vence logo: a linha fechada que guarda o pedido, e o aviso que sai dela. */
-export const chaveDoPedidoDaAgenda = (obrigacaoId: string): string => `pediu:${obrigacaoId}`;
+/** "Avisar o presidente", na gaveta: a linha fechada que guarda o pedido (`agenda-obrigacoes/pedido-ao-presidente.service.ts`), e o aviso que sai dela. */
 export type PedidoDoGerente = { tenantId: string; id: string; unidadeId: string | null; obrigacaoId: string; nome: string; quem: string | null; faixa: string };
 export const situacaoDoPedidoDaAgenda = (p: PedidoDoGerente): Situacao => ({
   tenantId: p.tenantId, unidadeId: p.unidadeId, tipo: 'obrigacao_pedido', chave: `pedido:${p.id}`,

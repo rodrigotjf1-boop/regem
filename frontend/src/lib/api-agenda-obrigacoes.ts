@@ -26,6 +26,7 @@ import type {
   SaidaDaAgenda,
 } from './agenda-obrigacoes';
 import { ApiError, MSG_MUITAS_CHAMADAS, apiBase, clearToken, getJwt, getUnidadeAtual } from './api';
+import type { RespostaDoPedido } from './contas-a-pagar';
 import type { PinDaPagina } from './mister-link';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -109,6 +110,8 @@ export const apiAgenda = {
   juntarRecibo: (id: string, corpo: ReturnType<typeof corpoDoRecibo>) => enviar<SaidaDaAgenda>('POST', da(id, 'recibo'), corpo),
   desfazerRecibo: (id: string, versao: string) => enviar<SaidaDaAgenda>('POST', da(id, 'desfazer-recibo'), { versao }),
   perguntar: (id: string, texto: string) => enviar<SaidaDaAgenda & { link: string }>('POST', da(id, 'perguntar'), { texto }),
+  mandarPergunta: (id: string, texto: string, contato: string) => enviar<SaidaDaAgenda & { para: string | null; anotada: boolean }>('POST', da(id, 'mandar-pergunta'), { texto, contato }),
+  avisarPresidente: (id: string) => enviar<RespostaDoPedido>('POST', da(id, 'avisar-presidente')),
 
   lerGuia: (arquivo: File, obrigacaoId: string) => comArquivo<GuiaLida>(`${BASE}/guias/ler`, arquivo, obrigacaoId ? { obrigacaoId } : {}),
   guardarArquivo: (arquivo: File) => comArquivo<{ ok: true; ref: string }>(`${BASE}/arquivos`, arquivo),

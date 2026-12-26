@@ -3,12 +3,14 @@ import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { conflito, exigirPresidente, linhas, quemFaz, type QuemFaz } from '../contas-a-pagar/contas.comum';
+import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { anotarNaAgenda, exigirAgenda } from './agenda.comum';
 import { nomeNaMensagem, ONDE_FICAM_OS_AJUSTES } from './agenda.textos';
 import { BaseDaAgenda } from './base-da-agenda.service';
-import { exigirContatoDeAntes, lerContador, linkParaPerguntar, marcaDoContato, paraQuemVai, textoDaPergunta, type ParaQuemVai } from './contador-e-mes';
-import { exigirAcao, GravacaoDaAgenda, travar } from './gravacao-da-agenda.service';
+import { exigirContatoDeAntes, lerContador, linkParaPerguntar, marcaDoContato, perguntaEscrita, perguntaParaLer, type ParaQuemVai, type PerguntaParaLer } from './contador-e-mes';
+import { MandarPerguntaDto } from './dto/agenda-obrigacoes.dto';
+import { exigirAcao, GravacaoDaAgenda, travar, type SaidaDaAgenda } from './gravacao-da-agenda.service';
 import type { Obrigacao } from './obrigacao-da-agenda';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -29,8 +31,8 @@ const TEXTOS = {
   falhou: `O WhatsApp da loja recusou a mensagem. Nada foi mandado: confira em ${ONDE_LIGAR} se ele está ligado, ou mande do seu.`,
 } as const;
 
-/** A pergunta pronta, para a pessoa ler antes. `marca`: qual contato é este. `peloRegem`: dá para o Regem mandar; sem isso, o `link` abre o dela. */
-export type PerguntaPronta = ParaQuemVai & { obrigacao: Obrigacao; nome: string; texto: string; marca: string; peloRegem: boolean; link: string };
+/** A pergunta pronta, para a pessoa ler antes. Quando não dá para o Regem mandar, o `link` abre o WhatsApp dela. */
+export type PerguntaPronta = PerguntaParaLer & { obrigacao: Obrigacao; nome: string; link: string };
 /** `repetida`: o pedido de agora há pouco, já mandado. `anotada: false`: a mensagem foi, e o que não deu foi registrar. */
 export type PerguntaMandada = ParaQuemVai & { texto: string; repetida: boolean; anotada: boolean };
 
@@ -51,23 +53,30 @@ export class PerguntaAoContadorService {
     const { v, o } = await this.base.achar(user, unidade, obrigacaoId);
     exigirAcao(o, 'perguntar');
     const contador = await lerContador(this.db, user.tenantId);
-    const vai = paraQuemVai(contador, v.ajuste.contador);
-    const texto = textoDaPergunta(contador, v.ajuste.contador, o);
-    return {
-      ...vai, obrigacao: o, nome: nomeNaMensagem(o), texto, marca: marcaDoContato(contador),
-      peloRegem: v.ajuste.misterPergunta && !!contador.whatsapp && vai.contato !== 'mudou', link: linkParaPerguntar(contador, texto),
-    };
+    const p = perguntaParaLer(contador, v.ajuste, o);
+    return { ...p, obrigacao: o, nome: nomeNaMensagem(o), link: linkParaPerguntar(contador, p.texto) };
   }
 
-  /** `contato`: a marca do que a pessoa viu. O contato que o presidente já confirmou com o PIN não precisa dela; o que ninguém confirmou, sim. */
+  /** "Mandar" na tela: o texto que a pessoa leu e mudou, só para o contato que ela viu. Devolve a gaveta de agora. */
+  async pelaTela(user: AuthUser, unidade: string | null, id: string, corpo: unknown): Promise<SaidaDaAgenda & ParaQuemVai & { anotada: boolean }> {
+    exigirAgenda();
+    exigirPresidente(user);
+    const d = lerPelaPorta(MandarPerguntaDto, corpo);
+    const { para, numero, contato, repetida, anotada } = await this.mandar(user, unidade, id, { contato: d.contato, texto: perguntaEscrita(d.texto) });
+    return { ...(await this.gravacao.saida(user, unidade, id, repetida)), para, numero, contato, anotada };
+  }
+
+  /** `contato`: a marca do que a pessoa viu; se já é outro, não vai. Sem ela, só para o contato que o presidente confirmou com o PIN. */
   async mandar(user: AuthUser, unidade: string | null, obrigacaoId: string, pedido: { contato?: string | null; texto?: string | null } = {}): Promise<PerguntaMandada> {
     const p = await this.preparar(user, unidade, obrigacaoId);
     exigirContatoDeAntes(p.contato);
     if (!p.numero) throw conflito(TEXTOS.semContato, 'SEM_CONTATO');
     if (!p.peloRegem) throw conflito(TEXTOS.desligada, 'PERGUNTA_DESLIGADA');
     const { para, numero, contato, marca } = p;
-    if (contato !== 'confirmado' && pedido.contato !== marca)
-      throw conflito(`Ninguém confirmou este contato ainda. Confira se é ele mesmo: ${[para, numero].filter(Boolean).join(', ')}.`, 'CONFIRA_O_CONTATO', { para, numero, marca });
+    if (pedido.contato ? pedido.contato !== marca : contato !== 'confirmado') {
+      const porque = contato === 'confirmado' ? 'O contato do contador mudou depois que você abriu.' : 'Ninguém confirmou este contato ainda.';
+      throw conflito(`${porque} Confira se é ele mesmo: ${[para, numero].filter(Boolean).join(', ')}.`, 'CONFIRA_O_CONTATO', { para, numero, marca });
+    }
 
     const texto = pedido.texto?.trim() || p.texto;
     const quem = quemFaz(user);

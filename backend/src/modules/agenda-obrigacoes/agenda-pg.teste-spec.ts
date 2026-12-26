@@ -15,6 +15,7 @@ import { ContaDaJanelaService } from './conta-da-janela.service';
 import { ContadorDaAgendaService } from './contador-da-agenda.service';
 import { GravacaoDaAgenda } from './gravacao-da-agenda.service';
 import { GuiasDaAgendaService } from './guias.service';
+import { PedidoAoPresidenteService } from './pedido-ao-presidente.service';
 import { PerguntaAoContadorService } from './pergunta-ao-contador.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -77,12 +78,13 @@ export function montarAgenda(nome: string, o: { conexoes?: number; ia?: any } = 
   const nasContas = new GuiaNasContasService(contas.quemRecebe, contas.gravacao, contas.financeiro, contas.auditoria);
   const guias = new GuiasDaAgendaService(db, base, gravacao, contas.pin, nasContas);
   const contador = new ContadorDaAgendaService(db, base, gravacao, contas.pin);
-  const caixa = new CaixaDaAgendaService(db, base, contas.financeiro);
+  const caixa = new CaixaDaAgendaService(db, base, contas.financeiro, contas.aviso);
   const paraAvisar = new AgendaParaAvisarService(db, base, caixa);
   const fiscal = new FiscalConferenciaDentroForaService(db, relatorios);
   const conta = new ContaDaJanelaService(base, fiscal);
   const whatsapp = new WhatsappDeTeste();
   const perguntas = new PerguntaAoContadorService(db, base, gravacao, whatsapp as any);
+  const pedidos = new PedidoAoPresidenteService(base, gravacao, contas.aviso);
   /** O arquivo guardado, com o endereço que a mídia da empresa devolve. */
   const guardados: { tenantId: string; url: string; bytes: Buffer }[] = [];
   const midia = {
@@ -103,7 +105,7 @@ export function montarAgenda(nome: string, o: { conexoes?: number; ia?: any } = 
 
   return {
     ...contas,
-    agenda: { base, leitura, gravacao, obrigacoes, guias, contador, caixa, conta, fiscal, paraAvisar, perguntas, arquivos, midia },
+    agenda: { base, leitura, gravacao, obrigacoes, guias, contador, caixa, conta, fiscal, paraAvisar, perguntas, pedidos, arquivos, midia },
     whatsapp,
     guardados,
 

@@ -14,7 +14,8 @@
 //    nenhum texto vazando nem esmagado; o Esc fecha só o painel de cima.
 //  • Numa largura: o corpo de cada envio, campo a campo; o PIN errado; a guia de outro mês sem o botão de lançar; "conferir lá"; só a
 //    resposta da última pergunta (V64); a falha que não vira "vazio" (V37); o que outra pessoa já mudou (V141); o toque duplo (V149); o
-//    WhatsApp com o link que o servidor montou; nenhum botão que paga.
+//    WhatsApp com o link que o servidor montou; a pergunta que sai pela loja, uma vez só e para o contato que a pessoa viu; o lembrete do
+//    13º, que só promete o que chega; o pedido do gerente ao presidente; nenhum botão que paga.
 import { readFileSync } from 'node:fs';
 import { comALojaEscolhida, responder, tokenFalso, umaLinha } from './comum.mjs';
 import { ligarServidor, outraConta, servidor as contasDaLoja } from './contas-simuladas.mjs';
@@ -34,6 +35,8 @@ const DAS = R['das · sem a guia'];
 const SALARIO = R['salário · sem a folha'];
 const ATRASADO = R['salário · atrasado'];
 const JANELA = R['janela · IBS e CBS'];
+/** O salário como o gerente o vê depois de pedir que o presidente olhe. */
+const PEDIDO = R['salário · gerente depois de avisar'];
 
 const PERM = { financeiro: { ver: true, criar: true, editar: true }, ponto_gerencial: { ver: true, editar: true }, ponto: { ver: true, editar: true }, ver_financeiro: true };
 const PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', nome: 'Paulo Exemplo', perm: PERM });
@@ -66,6 +69,8 @@ const DESFAZER_BAIXA = 'POST /agenda-obrigacoes/:id/desfazer-baixa';
 const RECIBO = 'POST /agenda-obrigacoes/:id/recibo';
 const DESFAZER_RECIBO = 'POST /agenda-obrigacoes/:id/desfazer-recibo';
 const PERGUNTAR = 'POST /agenda-obrigacoes/:id/perguntar';
+const MANDAR_PERGUNTA = 'POST /agenda-obrigacoes/:id/mandar-pergunta';
+const AVISAR = 'POST /agenda-obrigacoes/:id/avisar-presidente';
 
 /** Que leitura volta, pelo nome do arquivo que a pessoa escolheu. */
 const LEITURA_DE = {
@@ -83,8 +88,9 @@ const GRAVADOS = {
   [RECIBO]: ['recibo · juntar'],
   [DESFAZER_RECIBO]: ['recibo · desfazer'],
   [PERGUNTAR]: ['pergunta · mandar'],
+  [MANDAR_PERGUNTA]: ['pergunta · pelo Regem'],
   [MUDAR_CONTADOR]: ['contador · confirmar', 'contador · com a Rita', 'contador · voltar ao de antes'],
-  [MUDAR_AJUSTES]: ['ajustes · salvar'],
+  [MUDAR_AJUSTES]: ['ajustes · salvar', 'lembrete · ligar'],
   [RESPONDER]: ['pergunta · consignado', 'pergunta · DeSTDA', 'pergunta · regime'],
   [CONFERIR]: ['mês · conferir'],
 };
@@ -111,6 +117,8 @@ const servidor = (mudou = {}) => ({
   /** O que a tela pediu e este servidor não conhece: nunca pode ter nada. */
   desconhecidos: [],
   decimo: R['13º'], caixa: R.caixa, conta: R['conta · pronta'], pin: R.pin,
+  /** O que volta para o gerente que pede que o presidente olhe. */
+  aviso: R['avisar · combinado'],
   /** rota → a promessa que a PRÓXIMA chamada espera (`segurar`). */
   portoes: {},
   /** rota → quantas vezes ainda responde 500. */
@@ -187,6 +195,7 @@ function enviado(S, rota, corpo) {
   if (r.ajustes) S.ajustes = r.ajustes;
   if (rota === CONFERIR) S.mes = r;
   if (nome === 'pergunta · consignado') S.lista = R['lista · consignado respondido'];
+  if (nome === 'lembrete · ligar') S.decimo = R['13º · com o lembrete'];
   return r;
 }
 
@@ -237,6 +246,9 @@ async function atender(route, S) {
       return responder(route, R[LEITURA_DE[corpo.arquivo]]);
     case GUARDAR:
       return responder(route, R.arquivo);
+    case AVISAR:
+      if (S.aviso.avisado) S.abertas.set(PEDIDO.id, PEDIDO);
+      return responder(route, S.aviso);
   }
   if (GRAVADOS[rota]) return devolver(route, enviado(S, rota, corpo));
   S.desconhecidos.push(rota);
@@ -438,8 +450,8 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     await esc(c.page, d, g, `${w}: dar baixa`);
     await botao(g, 'Perguntar ao contador').click();
     d = painel(c.page, 'Perguntar ao contador');
-    await mostra(d, ['Confira o número antes de mandar', DAS.pergunta.numero, 'Quem envia é você.'], `${w}: o contato não confirmado aparece com o número`);
-    await conferir(c.page, `${w}: perguntar ao contador`, d.getByLabel('A mensagem', { exact: true }));
+    await mostra(d, ['Confira o número antes de mandar', DAS.pergunta.numero, 'O Regem manda agora'], `${w}: o contato não confirmado aparece com o número`);
+    await conferir(c.page, `${w}: perguntar ao contador`, botao(d, 'Mandar do meu WhatsApp'));
     await doComeco('perguntar');
     await esc(c.page, d, g, `${w}: perguntar ao contador`);
     await esc(c.page, g, null, `${w}: a atrasada`);
@@ -534,7 +546,7 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     await conferir(doGerente.page, `${w}: a lista do gerente`, doGerente.page.locator('#agenda-titulo'), 'main');
     await tirar('gerente', w < 700 ? 3000 : 1400, doGerente.page);
     g = await abrirNaLista(doGerente.page, R['taxa · gerente']);
-    await conferir(doGerente.page, `${w}: a obrigação do gerente`, g.locator('[data-obrigacao]'));
+    await conferir(doGerente.page, `${w}: a obrigação do gerente`, botao(g, 'Avisar o presidente'));
     await fim(doGerente, `${w}, o gerente`);
   }
 
@@ -888,12 +900,42 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     const t = await abrir(1280, { S });
     const { page, main } = t;
     let g = await abrirNaLista(page, R['dctfweb · do contador']);
-    await botao(g, 'Perguntar ao contador').click();
     const d = painel(page, 'Perguntar ao contador');
+    const perguntar = async (como, { corpo } = R['pergunta · pelo Regem']) => {
+      await botao(g, 'Perguntar ao contador').click();
+      await d.getByLabel('A mensagem', { exact: true }).fill(corpo.texto);
+      await botao(d, como).click();
+    };
+    const pelaLoja = R['pergunta · pelo Regem'];
+    const soltarAPergunta = segurar(S, MANDAR_PERGUNTA);
+    await perguntar('Mandar ao contador');
     ok(!(await d.getByText('Confira o número antes de mandar').count()), 'com o contato confirmado, sem aviso no diálogo');
-    await d.getByLabel('A mensagem', { exact: true }).fill(R['pergunta · mandar'].corpo.texto);
-    await botao(d, 'Abrir o WhatsApp').click();
-    ok(await avisou(page, 'O texto está pronto no WhatsApp. Falta você enviar.'), 'perguntar abre o WhatsApp com o texto');
+    ok(await ate(() => botao(d, 'Mandar do meu WhatsApp').isDisabled()), 'enquanto a pergunta sai, não dá para mandar outra pelo outro caminho');
+    soltarAPergunta();
+    ok(await avisou(page, `A pergunta foi para ${pelaLoja.resposta.para}, pelo WhatsApp da loja.`), 'o Regem manda a pergunta, e diz a quem');
+    foi(envios(S, MANDAR_PERGUNTA), [pelaLoja.corpo], 'uma vez só, com o texto que a pessoa deixou e a marca do contato que ela viu');
+    ok(!t.zaps.length && !envios(S, PERGUNTAR).length, 'e nenhum WhatsApp abre no aparelho dela');
+    await semAvisos(page);
+    // o segundo toque, a anotação que falhou e o contato que mudou com a tela aberta
+    for (const [resposta, aviso, rotulo] of [
+      [R['pergunta · pelo Regem, de novo'].resposta, 'Esta pergunta acabou de sair. Não mandei de novo.', 'a pergunta que acabou de sair não vai de novo'],
+      [{ ...pelaLoja.resposta, anotada: false }, 'Não mande de novo.', 'a que foi sem ficar anotada pede para não repetir'],
+      [R['recusa · confira o contato'].resposta, R['recusa · confira o contato'].resposta.message, 'o contato que mudou não recebe, e a tela diz qual é o de agora'],
+    ]) {
+      const leituras = S.pedidos.filter((x) => x === `GET /agenda-obrigacoes/${pelaLoja.resposta.obrigacao.id}`).length;
+      S.recusas[MANDAR_PERGUNTA] = [resposta];
+      await perguntar('Mandar ao contador');
+      ok(await avisou(page, aviso), rotulo);
+      ok(await sumiu(d), 'e o diálogo fecha');
+      if (resposta.code) ok(await ate(() => S.pedidos.filter((x) => x === `GET /agenda-obrigacoes/${pelaLoja.resposta.obrigacao.id}`).length > leituras), 'com a obrigação lida de novo, já com o contato certo');
+      await semAvisos(page);
+    }
+    // a loja sem WhatsApp ligado: o motivo fica no diálogo, com o outro caminho ao lado
+    S.recusas[MANDAR_PERGUNTA] = [{ status: 409, code: 'LOJA_SEM_WHATSAPP', message: 'O WhatsApp da loja não está ligado.' }];
+    await perguntar('Mandar ao contador', R['pergunta · mandar']);
+    await mostra(d, ['O WhatsApp da loja não está ligado.'], 'a pergunta que não saiu diz o motivo no diálogo');
+    await botao(d, 'Mandar do meu WhatsApp').click();
+    ok(await avisou(page, 'O texto está pronto no WhatsApp. Falta você enviar.'), 'e dá para mandar do próprio WhatsApp');
     await levou(S, PERGUNTAR, R['pergunta · mandar'].corpo, 'e o texto que a pessoa deixou é o que fica anotado');
     ok(await ate(() => decodeURIComponent(t.zaps.at(-1) ?? '') === decodeURIComponent(R['pergunta · mandar'].resposta.link)), 'pelo link que o servidor montou');
     await semAvisos(page);
@@ -992,6 +1034,33 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     await fim(t, 'os quadros que falham');
   }
 
+  // ── o lembrete do 13º ────────────────────────────────────────────────────────────────────────────────────────
+  {
+    const S = servidor({ decimo: R['13º · sem o lembrete'] });
+    const t = await abrir(1280, { S });
+    const quadro = regiao(t.page, `Quanto guardar para o 13º de ${R['13º'].ano}`);
+    const lembrar = botao(quadro, 'Me lembrar todo dia 5');
+    // os ajustes mudaram noutra tela: ela diz, e o quadro é lido de novo com a versão certa
+    S.recusas[MUDAR_AJUSTES] = [R['recusa · ajustes mudaram'].resposta];
+    await lembrar.click();
+    ok(await avisou(t.page, R['recusa · ajustes mudaram'].resposta.message), 'os ajustes que mudaram noutra tela são ditos');
+    ok(await ate(() => S.pedidos.filter((x) => x === DECIMO).length === 2), 'e o quadro é lido de novo');
+    await semAvisos(t.page);
+    await lembrar.click();
+    ok(await avisou(t.page, 'Lembrete ligado. Separar o dinheiro é com você, no banco.'), '"Me lembrar todo dia 5" liga o lembrete');
+    await levou(S, MUDAR_AJUSTES, R['lembrete · ligar'].corpo, 'que é o aviso do 13º, dos ajustes');
+    await mostra(quadro, ['Todo dia 5, de janeiro a novembro, o Mister lembra quanto separar.'], 'e o quadro passa a dizer quando ele vem');
+    ok(await sumiu(lembrar), 'sem o botão de ligar');
+    await fim(t, 'o lembrete do 13º');
+    const calado = await abrir(1280, { S: servidor() });
+    await mostra(calado.main, ['O lembrete de todo dia 5 está ligado, mas hoje nenhum presidente recebe este aviso.'], 'ligado, e sem ninguém ligado ao Mister, a tela não promete');
+    await fim(calado, 'o lembrete que não chega');
+    const falta = await abrir(1280, { S: servidor({ decimo: R['13º · falta'] }) });
+    await mostra(falta.main, [R['13º · falta'].faltam[0].texto], 'sem a conta, o quadro diz o que falta');
+    ok(!(await falta.main.getByText('todo dia 5').count()), 'e não fala do lembrete');
+    await fim(falta, 'o 13º sem a conta');
+  }
+
   // ── o título do caixa quando a folha é que fica descoberta ──
   {
     const falta = { ...R.caixa.conta.falta, dia: '2027-01-07', folha: true };
@@ -1078,7 +1147,22 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     if (token === GERENTE) {
       const g = await abrirNaLista(page, R['salário · gerente']);
       await mostra(g, [R['salário · gerente'].faixa.titulo], 'o gerente abre o salário da loja');
-      ok((await g.getByRole('button').count()) === 2, 'e só pode fechar');
+      ok((await g.getByRole('button').count()) === 2 && (await botao(g, 'Avisar o presidente').count()) === 1, 'e só pode fechar ou avisar o presidente');
+      const pediu = PEDIDO.oQueAconteceu.at(-1).texto;
+      ok(!R['salário · gerente'].oQueAconteceu.some((x) => x.texto === pediu), 'antes do pedido, "O que aconteceu" não fala dele');
+      S.aviso = R['avisar · ninguém recebe'];
+      await botao(g, 'Avisar o presidente').click();
+      ok(await avisou(page, S.aviso.frase), 'quando nenhum presidente recebe pelo Mister, a tela não promete');
+      await semAvisos(page);
+      S.aviso = R['avisar · combinado'];
+      const soltar = segurar(S, AVISAR);
+      await botao(g, 'Avisar o presidente').click();
+      ok(await ate(() => botao(g, 'Um instante…').isDisabled()), 'enquanto o pedido vai, o botão espera');
+      soltar();
+      ok(await avisou(page, S.aviso.frase), 'e o pedido feito é dito');
+      await mostra(g, [pediu], 'com ele em "O que aconteceu"');
+      ok(envios(S, AVISAR).length === 2 && envios(S, AVISAR).every((c) => !Object.keys(c).length), 'cada toque é um pedido, sem levar nada junto');
+      await semAvisos(page);
     }
     await fim(t, `o gerente ${nome}`);
   }

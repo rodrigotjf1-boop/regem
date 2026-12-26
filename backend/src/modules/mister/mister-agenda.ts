@@ -1,7 +1,7 @@
 import type { LeituraDaFoto } from '../../common/documento-por-foto';
 import { fraseDaGuia, type GuiaNaConversa } from '../agenda-obrigacoes/agenda-na-conversa';
 import { nomeNaMensagem, ONDE_FICA_A_AGENDA, ONDE_FICAM_OS_AJUSTES } from '../agenda-obrigacoes/agenda.textos';
-import type { CaixaDaAgendaService } from '../agenda-obrigacoes/caixa-da-agenda.service';
+import type { CaixaDaAgendaService, decimoNaTela } from '../agenda-obrigacoes/caixa-da-agenda.service';
 import { diaEscrito } from '../agenda-obrigacoes/datas-das-obrigacoes';
 import type { Obrigacao } from '../agenda-obrigacoes/obrigacao-da-agenda';
 import { OBRIGACOES } from '../agenda-obrigacoes/obrigacoes';
@@ -140,7 +140,7 @@ export const TEXTOS_DA_PERGUNTA = {
 // ─────────────────────────────── o caixa e o 13º ───────────────────────────────
 
 export type CaixaNaConversa = Awaited<ReturnType<CaixaDaAgendaService['caixa']>>;
-export type DecimoNaConversa = Awaited<ReturnType<CaixaDaAgendaService['decimoTerceiro']>>;
+export type DecimoNaConversa = ReturnType<typeof decimoNaTela>;
 
 /** Quantas linhas a mensagem mostra; o resto está na tela. */
 const DIAS_NA_CONVERSA = 8;

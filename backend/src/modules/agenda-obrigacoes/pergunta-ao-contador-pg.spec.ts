@@ -77,6 +77,36 @@ jest.setTimeout(60_000);
     expect(whatsapp.mandadas).toHaveLength(1);
   });
 
+  it('pela tela: vai o texto que a pessoa leu e mudou, só ao contato que ela viu, e volta a gaveta de agora', async () => {
+    const pelaTela = async (corpo: unknown, quem = n.paulo): Promise<any> => perguntas.pelaTela(quem, null, DAS, corpo);
+    await confirmar();
+    const { pergunta }: any = await leitura.abrir(n.paulo, null, DAS);
+    expect(pergunta).toEqual({
+      para: 'Contábil de Teste', numero: '(11) 90000-0000', contato: 'confirmado', texto: expect.stringMatching(/^Olá, Contábil de Teste! /), marca: expect.stringMatching(/^[0-9a-f]{12}$/), peloRegem: true,
+    });
+    const { texto, marca } = pergunta;
+    for (const torto of [{ texto }, { contato: marca }, { texto, contato: 'x' }, { texto, contato: marca, numero: '11911111111' }, { texto: '   ', contato: marca }, { texto: 'a'.repeat(601), contato: marca }])
+      await expect(pelaTela(torto)).rejects.toMatchObject(codigo('CORPO_INVALIDO'));
+    await expect(pelaTela({ texto, contato: marca }, n.gerson)).rejects.toMatchObject(codigo('SO_PRESIDENTE'));
+    expect([whatsapp.mandadas, await m.eventos(n.t)]).toEqual([[], []]);
+
+    const r = await pelaTela({ texto: '  Já saiu a guia? ', contato: marca });
+    expect(r).toEqual({ ok: true, para: 'Contábil de Teste', numero: '(11) 90000-0000', contato: 'confirmado', anotada: true, obrigacao: expect.objectContaining({ id: DAS }) });
+    expect(r.obrigacao.oQueAconteceu.map((x: any) => x.texto)).toEqual([expect.stringMatching(/a pergunta foi mandada ao contador, pelo WhatsApp da loja \(você\)\.$/)]);
+    expect(whatsapp.mandadas).toEqual([{ tenantId: n.t, numero: '5511900000000', texto: 'Já saiu a guia?' }]);
+    expect(await pelaTela({ texto, contato: marca })).toMatchObject({ ok: true, repetido: true, anotada: true });
+    expect(whatsapp.mandadas).toHaveLength(1);
+
+    // Trocado e confirmado de novo com a tela aberta: a pessoa olha antes para quem vai.
+    await comecouHa(3);
+    await q(`update contador set whatsapp = '11911111111' where id = $1`, [n.contador]);
+    await q(`update obrigacao_ajuste set contador_whatsapp = '5511911111111' where tenant_id = $1`, [n.t]);
+    const recusa: any = await pelaTela({ texto, contato: marca }).catch((x) => x);
+    expect(recusa).toMatchObject(codigo('CONFIRA_O_CONTATO'));
+    expect(recusa.response.message).toBe('O contato do contador mudou depois que você abriu. Confira se é ele mesmo: Contábil de Teste, (11) 91111-1111.');
+    expect(whatsapp.mandadas).toHaveLength(1);
+  });
+
   it('trocado entre a leitura e o envio, o contato novo não recebe', async () => {
     await confirmar();
     const achar = agenda.gravacao.naVez.bind(agenda.gravacao);

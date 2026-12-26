@@ -16,13 +16,14 @@ jest.mock('../../common/leituras-de-midia', () => ({ ...jest.requireActual('../.
 (URL_PG ? describe : describe.skip)('as respostas do roteiro de tela da agenda (Postgres)', () => {
   const m = montarAgenda('respostas');
   const { q, agenda } = m;
-  const { leitura, base, obrigacoes, guias, contador, caixa, conta } = agenda;
+  const { leitura, base, obrigacoes, guias, contador, caixa, conta, perguntas, pedidos } = agenda;
   const guardar = respostasDoRoteiro('agenda-obrigacoes-respostas.json');
   const fiscalDeAntes = process.env.FISCAL_CONFERENCIA;
   let e: EmpresaDaAgendaDeTeste;
 
   beforeAll(async () => {
     await m.subir();
+    await m.aplicar(['417_mister_numero_e_entrada.sql', '418_mister_perguntas.sql', '419_mister_avisos.sql', '446_mister_aviso_valores.sql']);
     process.env.FISCAL_CONFERENCIA = '1';
     e = await m.empresaDaAgenda();
   }, 120_000);
@@ -47,6 +48,12 @@ jest.mock('../../common/leituras-de-midia', () => ({ ...jest.requireActual('../.
     const resposta = await f(corpo).catch(recusa);
     guardar(nome, { corpo, resposta });
     return resposta;
+  };
+  /** Com um presidente que recebe os avisos do Mister. Sem isto, nesta empresa ninguém está ligado a ele. */
+  const comQuemReceba = async (f: () => Promise<unknown>): Promise<void> => {
+    const recebe = jest.spyOn(m.aviso, 'recebe').mockResolvedValue(true);
+    await f();
+    recebe.mockRestore();
   };
   const listar = (nome: string, quem: any, unidade: string | null = null, consulta: object = {}) => ler(nome, () => leitura.listar(quem, unidade, consulta));
   const abrir = (nome: string, id: string, quem: any = e.paulo, unidade: string | null = null) => ler(nome, () => leitura.abrir(quem, unidade, id));
@@ -77,6 +84,13 @@ jest.mock('../../common/leituras-de-midia', () => ({ ...jest.requireActual('../.
     await abrir('taxa · gerente', `taxa_prefeitura.2027.${e.centro}`, e.gerson, e.centro);
     await abrir('recusa · obrigação de outro', DAS, e.gerson, e.centro);
     await ler('recusa · só o presidente', () => contador.ajustes(e.gerson));
+    const avisar = (nome: string) => ler(nome, () => pedidos.avisar(e.gerson, e.centro, `salario.2026-12.${e.centro}`));
+    await avisar('avisar · ninguém recebe');
+    await comQuemReceba(async () => {
+      await avisar('avisar · combinado');
+      await avisar('avisar · já avisado');
+    });
+    await abrir('salário · gerente depois de avisar', `salario.2026-12.${e.centro}`, e.gerson, e.centro);
   });
 
   it('o contato do contador, os ajustes e o que a empresa responde uma vez só', async () => {
@@ -202,6 +216,12 @@ jest.mock('../../common/leituras-de-midia', () => ({ ...jest.requireActual('../.
     await enviar('recibo · desfazer', { versao: entregue.obrigacao.versao }, (c) => obrigacoes.desfazerRecibo(e.paulo, null, esocial, c));
     const dctf = await abrir('dctfweb · do contador', 'dctfweb.2026-11.empresa');
     await enviar('pergunta · mandar', { texto: dctf.pergunta.texto }, (c) => obrigacoes.perguntar(e.paulo, null, 'dctfweb.2026-11.empresa', c));
+    // A mesma pergunta pelo WhatsApp da loja: o segundo toque não manda outra, e o contato que mudou com a tela aberta não recebe.
+    const peloRegem = (nome: string, contato: string) =>
+      enviar(nome, { texto: dctf.pergunta.texto, contato }, (c) => perguntas.pelaTela(e.paulo, null, 'dctfweb.2026-11.empresa', c));
+    await peloRegem('pergunta · pelo Regem', dctf.pergunta.marca);
+    await peloRegem('pergunta · pelo Regem, de novo', dctf.pergunta.marca);
+    await peloRegem('recusa · confira o contato', '0'.repeat(12));
   });
 
   it('a gaveta de cada tipo, com as janelas e a conta do Fiscal', async () => {
@@ -241,7 +261,12 @@ jest.mock('../../common/leituras-de-midia', () => ({ ...jest.requireActual('../.
     await titulo('Internet', '2026-12-15', 10_000);
     await titulo('Aluguel', '2027-01-10', 300_000);
     await titulo('Reforma', null, 700_000);
-    await ler('13º', () => caixa.decimoTerceiro(e.paulo, null));
+    const decimo = (nome: string) => ler(nome, () => caixa.decimoTerceiro(e.paulo, null));
+    const { versao } = (await decimo('13º')).lembrete;
+    await comQuemReceba(() => decimo('13º · com o lembrete'));
+    await contador.mudarAjustes(e.paulo, { versao, avisos: { decimo: false } });
+    const { lembrete } = await decimo('13º · sem o lembrete');
+    await enviar('lembrete · ligar', { versao: lembrete.versao, avisos: { decimo: true } }, (c) => contador.mudarAjustes(e.paulo, c));
     await ler('caixa', () => caixa.caixa(e.paulo));
     await listar('lista', e.paulo);
     await listar('lista · pagas', e.paulo, null, { situacao: 'paga' });

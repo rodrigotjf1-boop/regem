@@ -1,5 +1,5 @@
 import { CNPJ } from '../agenda-obrigacoes/agenda-pg.teste-spec';
-import { contaDeConsumo, PIN } from '../contas-a-pagar/contas-pg.teste-spec';
+import { codigo, contaDeConsumo, PIN } from '../contas-a-pagar/contas-pg.teste-spec';
 import { as, montarAgendaNoMister, titulos, URL_PG, type CasaDaAgenda, type Dita } from './mister-agenda-pg.teste-spec';
 import { botoesDoAvisoDaAgenda, marcaDaEmpresa } from './mister-avisos-agenda';
 
@@ -13,7 +13,7 @@ jest.setTimeout(120_000);
 (URL_PG ? describe : describe.skip)('os avisos da agenda no Mister (Postgres)', () => {
   const m = montarAgendaNoMister('agenda_avisos');
   const { q } = m;
-  const { base, caixa, contador, guias, obrigacoes } = m.agenda;
+  const { base, caixa, contador, guias, obrigacoes, pedidos } = m.agenda;
 
   beforeAll(() => m.subir(), 240_000);
   afterAll(() => m.descer(), 60_000);
@@ -194,12 +194,12 @@ jest.setTimeout(120_000);
   it('o pedido do gerente chega ao presidente uma vez, dura dois dias, e sai quando a obrigação acaba', async () => {
     const e = await m.casaDaAgenda();
     const id = `salario.2026-12.${e.centro}`;
-    const nome = 'Salários de dezembro (Centro)';
-    await m.pedido(e, e.gerson, id, { nome, faixa: 'Vence em 15 dias. Falta o total da folha.' });
-    await m.pedido(e, e.greta, `salario.2026-12.${e.praia}`, { nome: 'Salários de dezembro (Praia)', faixa: 'Vence em 15 dias.', haDias: 3 });
+    m.relogio(as('2026-12-23', '10:00'));
+    expect(await pedidos.avisar(e.gerson, e.centro, id)).toEqual({ avisado: true, frase: 'Combinado: aviso o presidente agora, com a data.' });
+    await m.pedido(e, e.greta, `salario.2026-12.${e.praia}`, { nome: 'Salários de dezembro (Praia)', faixa: 'Vencem quinta, 07/01.', haDias: 3 });
     const doPedido = (x: readonly Dita[]): Dita[] => x.filter((d) => /pediu para você olhar/.test(d.texto));
     expect(doPedido(await m.volta(e, as('2026-12-23', '10:00')))).toEqual([
-      { para: e.tel.get(e.paulo.colaboradorId), texto: '🙋 Salários de dezembro (Centro): Gerson pediu para você olhar.\n\nVence em 15 dias. Falta o total da folha.', botoes: [{ id: `agd:ver:${id}@${marcaDaEmpresa(e.t)}`, titulo: 'Ver na agenda' }] },
+      { para: e.tel.get(e.paulo.colaboradorId), texto: '🙋 Salários de dezembro (Centro): Gerson pediu para você olhar.\n\nVencem quinta, 07/01.', botoes: [{ id: `agd:ver:${id}@${marcaDaEmpresa(e.t)}`, titulo: 'Ver na agenda' }] },
     ]);
     expect(doPedido(await m.volta(e, as('2026-12-23', '10:01')))).toEqual([]);
     const abertos = async (): Promise<number> => (await m.avisosDe(e.t)).filter((a) => a.tipo === 'obrigacao_pedido').length;
@@ -207,6 +207,50 @@ jest.setTimeout(120_000);
     await obrigacoes.darBaixa(e.paulo, null, id, { versao: '0', pagoEm: '2026-12-23', pin: PIN });
     expect(await m.volta(e, as('2026-12-23', '10:02'))).toEqual([]);
     expect(await abertos()).toBe(0);
+  });
+
+  it('"Avisar o presidente": sem quem receba, nada se guarda, e o gerente sabe; dois toques são um pedido só; do que não é dele, ou já passou, não', async () => {
+    const e = await m.casaDaAgenda();
+    m.relogio(as('2026-12-23', '10:00'));
+    const id = `salario.2026-12.${e.centro}`;
+    const avisar = async (quem = e.gerson, loja: string | null = e.centro, qual = id): Promise<any> => pedidos.avisar(quem, loja, qual);
+    const guardados = (): Promise<any[]> => q(`select chave, unidade_id::text as loja, situacao, dados from mister_aviso where tenant_id = $1 and tipo = 'obrigacao_pedido'`, [e.t]);
+    const pausar = (quando: string): Promise<any> => q(`update mister_vinculo set pausado_em = ${quando} where tenant_id = $1 and colaborador_id = $2`, [e.t, e.paulo.colaboradorId]);
+    await pausar('now()');
+    expect(await avisar()).toEqual({ avisado: false, frase: 'O presidente não recebe este aviso pelo Mister. Conte a ele você mesmo.' });
+    expect([await guardados(), await m.eventos(e.t)]).toEqual([[], []]);
+    await pausar('null');
+
+    const r = await m.juntos(...m.vez(e.t), [() => avisar(), () => avisar()]);
+    expect(r.map((x: any) => x.value.frase).sort()).toEqual(['Combinado: aviso o presidente agora, com a data.', 'O presidente já foi avisado.']);
+    expect(await guardados()).toEqual([
+      { chave: `pediu:${id}`, loja: e.centro, situacao: 'resolvido', dados: { obrigacaoId: id, nome: 'Salários de dezembro (Centro)', faixa: 'Vencem quinta, 07/01.', quem: 'Gerson' } },
+    ]);
+    expect(await m.eventos(e.t)).toEqual(['avisou_o_presidente']);
+    expect(m.auditados.filter((a) => a.tenantId === e.t).map((a) => [a.acao, a.atorPerfil, a.unidadeId])).toEqual([['agenda_avisou_o_presidente', 'gerente', e.centro]]);
+
+    for (const [quem, loja, qual, recusa] of [
+      [e.greta, e.praia, id, 'OBRIGACAO_NAO_ENCONTRADA'], [e.gerson, e.centro, 'das.2026-12.empresa', 'OBRIGACAO_NAO_ENCONTRADA'],
+      [e.gerson, e.centro, `salario.2026-11.${e.centro}`, 'NAO_DA_AGORA'], [e.paulo, null, id, 'NAO_DA_AGORA'],
+    ] as const)
+      await expect(avisar(quem, loja, qual)).rejects.toMatchObject(codigo(recusa));
+    expect(await guardados()).toHaveLength(1);
+  });
+
+  it('o lembrete do 13º: ligado de fábrica; a tela sabe se ele chega a alguém, e liga de novo pelo mesmo ajuste', async () => {
+    const e = await m.casaDaAgenda();
+    m.relogio(as('2026-12-23', '10:00'));
+    const lembrete = async (): Promise<any> => ((await caixa.decimoTerceiro(e.paulo, null)) as any).lembrete;
+    const deFabrica = await lembrete();
+    expect(deFabrica).toEqual({ ligado: true, chega: true, versao: expect.any(String) });
+    await q(`update mister_vinculo set pausado_em = now() where tenant_id = $1`, [e.t]);
+    expect(await lembrete()).toEqual({ ...deFabrica, chega: false });
+    await q(`update mister_vinculo set pausado_em = null where tenant_id = $1`, [e.t]);
+    await contador.mudarAjustes(e.paulo, { versao: deFabrica.versao, avisos: { decimo: false } });
+    const desligado = await lembrete();
+    expect([desligado.ligado, desligado.chega, desligado.versao === deFabrica.versao]).toEqual([false, false, false]);
+    await contador.mudarAjustes(e.paulo, { versao: desligado.versao, avisos: { decimo: true } });
+    expect(await lembrete()).toMatchObject({ ligado: true, chega: true });
   });
 
   it('com a agenda desligada, nada sai, e o que estava aberto se fecha calado', async () => {

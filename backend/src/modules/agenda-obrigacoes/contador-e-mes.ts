@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { linkDoWhatsapp, telefoneParaWhatsapp } from '../compras/pedido-texto';
 import { micros } from '../contas-a-pagar/conta-agora';
-import { conflito, linhas, type Executor, type QuemFaz } from '../contas-a-pagar/contas.comum';
+import { conflito, linhas, recusar, type Executor, type QuemFaz } from '../contas-a-pagar/contas.comum';
 import { telefoneComMascara } from '../contrato/textos/comum';
 import { deFora } from '../fiscal-conferencia/fiscal-conferencia.textos';
 import { perguntaAoContador, saudacao } from './agenda.textos';
@@ -81,6 +81,15 @@ export function textoDaPergunta(c: ContadorDaEmpresa, confirmado: Ajuste['contad
 /** Sem o telefone, o WhatsApp abre com o texto pronto e a pessoa escolhe para quem mandar. */
 export const linkParaPerguntar = (c: ContadorDaEmpresa, texto: string): string =>
   c.whatsapp ? linkDoWhatsapp(c.whatsapp, texto) : `https://wa.me/?text=${encodeURIComponent(texto)}`;
+
+/** A pergunta para a pessoa ler antes. `marca`: qual contato é este. `peloRegem`: dá para o Regem mandar, pelo WhatsApp da loja. */
+export type PerguntaParaLer = ParaQuemVai & { texto: string; marca: string; peloRegem: boolean };
+export function perguntaParaLer(c: ContadorDaEmpresa, ajuste: Pick<Ajuste, 'contador' | 'misterPergunta'>, o: Obrigacao): PerguntaParaLer {
+  const vai = paraQuemVai(c, ajuste.contador);
+  return { ...vai, texto: textoDaPergunta(c, ajuste.contador, o), marca: marcaDoContato(c), peloRegem: ajuste.misterPergunta && !!c.whatsapp && vai.contato !== 'mudou' };
+}
+/** O que a pessoa leu e mudou, sem as pontas. */
+export const perguntaEscrita = (texto: string): string => texto.trim() || recusar('Escreva a pergunta.', 'CORPO_INVALIDO');
 
 /** AO-4: o golpe do contato novo. */
 export function exigirContatoDeAntes(contato: EstadoDoContato): void {

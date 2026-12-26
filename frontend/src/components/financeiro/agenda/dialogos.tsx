@@ -412,11 +412,27 @@ function Perguntar(props: Props) {
   const aviso = pergunta ? avisoDoContato(pergunta.contato) : null;
   // Sem o número, ou com ele mudado por fora, nada sai daqui: o contato se confirma nos ajustes, com o PIN.
   const parada = !pergunta || pergunta.contato === 'mudou' || pergunta.contato === 'falta';
+  const peloRegem = !parada && pergunta.peloRegem;
+  const abrirOMeu = () =>
+    envio.mandar(
+      () => abrirOWhatsapp(() => apiAgenda.perguntar(o.id, texto.trim())),
+      () => toast.success('O texto está pronto no WhatsApp. Falta você enviar.', 7000),
+    );
+  // A mensagem que foi não se manda de novo: nem no segundo toque, nem quando só a anotação falhou.
+  const mandarPelaLoja = (marca: string) =>
+    envio.mandar(
+      () => apiAgenda.mandarPergunta(o.id, texto.trim(), marca),
+      (s) => {
+        if (s.repetido) toast.info('Esta pergunta acabou de sair. Não mandei de novo.', 7000);
+        else if (!s.anotada) toast.info('A pergunta foi, mas não consegui anotar na agenda. Não mande de novo.', 12000);
+        else toast.success(`A pergunta foi para ${s.para ?? 'o contador'}, pelo WhatsApp da loja.`, 7000);
+      },
+    );
   return (
     <Quadro
       titulo={janela ? 'As perguntas para o contador' : 'Perguntar ao contador'}
       resumo={resumoDa(o)}
-      botao={parada ? 'Ir aos ajustes' : 'Abrir o WhatsApp'}
+      botao={parada ? 'Ir aos ajustes' : peloRegem ? 'Mandar ao contador' : 'Abrir o WhatsApp'}
       pronto={parada || !!texto.trim()}
       envio={envio}
       aoFechar={aoFechar}
@@ -424,12 +440,7 @@ function Perguntar(props: Props) {
         if (parada) {
           aoFechar();
           aoAjustes();
-          return;
-        }
-        void envio.mandar(
-          () => abrirOWhatsapp(() => apiAgenda.perguntar(o.id, texto.trim())),
-          () => toast.success('O texto está pronto no WhatsApp. Falta você enviar.', 7000),
-        );
+        } else void (peloRegem ? mandarPelaLoja(pergunta.marca) : abrirOMeu());
       }}
     >
       {janela && <p>A escolha é sua com o contador. O Regem leva as perguntas e não escolhe.</p>}
@@ -449,7 +460,7 @@ function Perguntar(props: Props) {
                 </span>
               )}
             </Par>
-            <Par rotulo="Por onde">Pelo seu WhatsApp, com o texto pronto. Quem envia é você.</Par>
+            <Par rotulo="Por onde">{peloRegem ? 'Pelo WhatsApp da loja. O Regem manda agora, com o texto abaixo.' : 'Pelo seu WhatsApp, com o texto pronto. Quem envia é você.'}</Par>
           </Pares>
           <div className="space-y-1">
             <Label htmlFor={`${id}-texto`}>A mensagem</Label>
@@ -466,6 +477,11 @@ function Perguntar(props: Props) {
               {texto.length} de {LETRAS_DA_PERGUNTA} letras. Quando a guia chegar, mande em &quot;Enviar a guia&quot;: o Regem confere com a agenda antes de lançar.
             </p>
           </div>
+          {peloRegem && (
+            <Button type="button" variant="outline" className={BOTAO_DO_PE} disabled={!texto.trim() || envio.enviando} onClick={() => void abrirOMeu()}>
+              Mandar do meu WhatsApp
+            </Button>
+          )}
         </>
       )}
     </Quadro>

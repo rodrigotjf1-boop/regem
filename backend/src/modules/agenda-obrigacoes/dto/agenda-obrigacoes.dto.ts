@@ -56,7 +56,10 @@ import { PERGUNTAS, QUEM_CURTO, type Pergunta, type QuemFazAObrigacao } from '..
 // |                                       |                                      | recibo?, reciboRef?           | o número até 60, ou a foto: ao menos um dos dois |
 // |                                       |                                      | versao                        | a da gaveta                                    |
 // | POST /:id/desfazer-baixa, desfazer-recibo | os botões da gaveta              | versao                        | a da gaveta                                    |
-// | POST /:id/perguntar                   | "Perguntar ao contador"              | texto                         | 1 a 600 letras, o que a pessoa leu e mudou     |
+// | POST /:id/perguntar                   | "Perguntar ao contador", do WhatsApp dela | texto                    | 1 a 600 letras, o que a pessoa leu e mudou     |
+// | POST /:id/mandar-pergunta             | o mesmo, pelo WhatsApp da loja       | texto                         | 1 a 600 letras, o que a pessoa leu e mudou     |
+// |                                       |                                      | contato                       | a marca do contato que veio na gaveta          |
+// | POST /:id/avisar-presidente           | "Avisar o presidente", o gerente     | (nenhum)                      |                                                |
 
 const VERSAO = /^\d{1,20}$/;
 /** R$ 99.999.999,99 */
@@ -340,4 +343,10 @@ export class PerguntarDto {
   @IsString({ message: 'texto: a pergunta.' })
   @Length(1, 600, { message: 'texto: de 1 a 600 letras.' })
   texto!: string;
+}
+
+export class MandarPerguntaDto extends PerguntarDto {
+  @IsString({ message: 'contato: a marca que veio na gaveta.' })
+  @Matches(/^[0-9a-f]{12}$/, { message: 'contato: a marca que veio na gaveta.' })
+  contato!: string;
 }
