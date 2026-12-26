@@ -12,6 +12,7 @@ const rotuloDoTipo = <String, String>{
   'reembolso_99': 'Reembolso pedido à 99',
   // Os da tela do computador que o app ainda não conhecia (1.1) — `frontend/src/lib/atendimento.ts`.
   'avaliacao': 'Avaliação',
+  'retirada': 'Retirada não buscada',
   'chat': 'Mensagem no chat',
   'instagram': 'Mensagem no Direct',
   'instagram_comentario': 'Comentário no post',
@@ -405,6 +406,7 @@ const prontasDoTipo = <String, List<String>>{
   'mudanca': ['Consigo ver a mudança, sim. Me confirma o que você quer trocar?', 'Já estou verificando se ainda dá para mudar e te respondo em instantes.'],
   'humano': ['Oi! Aqui é da equipe da loja. Em que posso ajudar?', 'Já estou verificando e te respondo em instantes.'],
   'outro': ['Recebi, obrigado! Já estou verificando e te respondo em instantes.', 'O entregador já foi avisado.'],
+  'retirada': ['Oi! Seu pedido está pronto aqui na loja. Você ainda vem buscar?', 'Sem problema, guardamos o seu pedido por mais alguns minutos.', 'Conseguimos entregar no seu endereço, se preferir. Quer que eu veja a taxa?'],
 };
 
 /// Os motivos do iFood (`negotiationReasons` e os de aceite), como a equipe fala (os mesmos da tela).

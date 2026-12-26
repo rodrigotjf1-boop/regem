@@ -2973,6 +2973,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (!f) return this.semPedidoFeito(ctx, await this.clienteDaConversa(ctx), 'mudar'); // o de outro canal: o motivo certo (ERR-1892)
     const motivo = motivoParaNaoMudar(f.p, null, 'forma');
     if (motivo) return this.naoMuda(motivo);
+    // Quem só retira pagando antes (mig 629) não troca o Pix que ainda espera pelo pagamento no balcão.
+    if (f.p.tipo === 'retirada' && f.p.pixAguardando) {
+      const naRetirada = await this.recusaDaRetirada(ctx, false);
+      if (naRetirada) return this.naoMuda({ motivo: 'retirada_paga_antes', mensagem: naRetirada.message, chamaEquipe: false });
+    }
     // P1b (FP-2, FP-7b): o Pix AGORA vale com o pedido na loja, "O robô cobra no Pix" ligado e o serviço do Pix do item novo.
     // P1b-2: o pedido que ainda espera o Pix dele não ganha outro — o código que já saiu vale.
     const semPix = f.p.pixAguardando
@@ -3138,6 +3143,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (f.p.tipo === 'retirada') return recusa('ja_e_retirada', `O ${noPedido(f.p.numero)} já é para retirar na loja.`);
     const motivo = motivoParaNaoMudar(f.p, null, 'tipo');
     if (motivo) return this.naoMuda(motivo);
+    // Quem não busca os pedidos (mig 629): o que já está pago pode virar retirada; o outro, só pagando antes no Pix.
+    const naRetirada = await this.recusaDaRetirada(ctx, f.p.quitado);
+    if (naRetirada)
+      return this.naoMuda({ motivo: 'retirada_bloqueada', mensagem: `${naRetirada.message} O ${noPedido(f.p.numero)} continua para entregar.`, chamaEquipe: false });
     const enderecoDaLoja = String(menu?.loja?.endereco?.texto ?? '').trim() || null;
     const m: MudancaDoRobo = {
       id: randomUUID(),
@@ -4033,6 +4042,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     return { oferecidos, abertos };
   }
 
+  /** Quem não busca os pedidos (mig 629): este cliente pode pedir para retirar? A MESMA regra do registro (`receberPedido`). */
+  private recusaDaRetirada(ctx: Contexto, pagaAntes: boolean) {
+    return this.cardapio.recusaDaRetirada(ctx.cfg, ctx.conversa.chave, { pagaAntes, provado: true });
+  }
+
   async definirEntrega(
     ctx: Contexto,
     dto: { tipo?: string; endereco?: unknown; rua?: string; numero?: string; bairro?: string; referencia?: string; localizacao?: string; lat?: unknown; lng?: unknown },
@@ -4101,6 +4115,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     }
     const avisoDoFechamento = tolerancia ? textoDoFechamento(tolerancia) : null;
     if (tipo === 'retirada') {
+      const naRetirada = await this.recusaDaRetirada(ctx, false);
+      if (naRetirada?.code === 'RETIRADA_INDISPONIVEL') return this.semMudar(ctx, menu, recusa('retirada_indisponivel', naRetirada.message));
       const r = await this.mudar(ctx, (c) => ({ entrega: { tipo: 'retirada', ...comAgendamento(c) }, ...this.fechaSeSoFaltaOMaisAlgo(c, menu) }));
       return this.responder(ctx, menu, r, 'retirada na loja', avisoDoFechamento);
     }
@@ -4340,7 +4356,10 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       meio = antes.meio ?? null;
     } else {
       // O pedido AGENDADO com o Pix online (D4c, G5): só o Pix.
-      const f = acharForma(menu, tipo, dto?.forma, soPixNoPedido(menu, atual));
+      // Quem só retira pagando antes (mig 629): também só o Pix, com o motivo.
+      const naRetirada = tipo === 'retirada' ? await this.recusaDaRetirada(ctx, false) : null;
+      const f = acharForma(menu, tipo, dto?.forma, soPixNoPedido(menu, atual) || naRetirada?.code === 'RETIRADA_PAGAR_ANTES');
+      if (!f.ok && naRetirada?.code === 'RETIRADA_PAGAR_ANTES') return this.semMudar(ctx, menu, recusa('forma', naRetirada.message, { formas: f.opcoes }));
       if (!f.ok) {
         const link = this.cardapio.linkDoCardapio(ctx.token);
         return this.semMudar(
@@ -4685,7 +4704,6 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const { oferecidos, abertos: abertosAgora } = this.tipos(menu);
     // O pedido AGENDADO (D4c): os tipos que a loja oferece valem — ele é para depois, não importa se fecha agora.
     const abertos = agendamentoDoCarrinho(c) ? oferecidos : abertosAgora;
-    const soPix = soPixNoPedido(menu, c);
     const agendadoPara = agendadoParaTexto(c);
     const en: any = c?.entrega ?? null;
     let tipo: 'entrega' | 'retirada' | null = en?.tipo === 'entrega' || en?.tipo === 'retirada' ? en.tipo : null;
@@ -4705,6 +4723,13 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
         if (!tolerancia || ate.ate < tolerancia.ate) tolerancia = ate;
       }
     const abertosDoPedido = [...abertos, ...naTolerancia];
+    // Quem não busca os pedidos (mig 629): só o Pix agora, ou a retirada não vale — a mesma regra do registro, dita aqui antes.
+    const naRetirada = tipo === 'retirada' ? await this.recusaDaRetirada(ctx, false) : null;
+    const soPix = soPixNoPedido(menu, c) || naRetirada?.code === 'RETIRADA_PAGAR_ANTES';
+    if (naRetirada?.code === 'RETIRADA_INDISPONIVEL') {
+      avisos.push(naRetirada.message);
+      bloqueado = true;
+    }
     if (tipo && !abertosDoPedido.includes(tipo)) {
       avisos.push(menu?.pausa ? textoDaRecusa(menu.pausa) : `${tipo === 'entrega' ? 'A entrega' : 'A retirada'} está fechada agora.`);
       bloqueado = true;
@@ -4831,6 +4856,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     const pg = (c?.pagamento as PagamentoDoCarrinho | null) ?? null;
     const formas = formasDoRobo(menu, tipo, soPix);
     const formaServe = !!pg && formas.some((f) => f.forma === pg.forma);
+    if (naRetirada?.code === 'RETIRADA_PAGAR_ANTES' && !formaServe && !nadaAPagar) avisos.push(naRetirada.message);
     let trocoRuim = false;
     if (pg && formaServe && !nadaAPagar && pg.trocoPara != null && pg.trocoPara < total) {
       avisos.push(`O troco para ${reais(pg.trocoPara)} não cobre o total de ${reais(total)}: pergunte de novo.`);
