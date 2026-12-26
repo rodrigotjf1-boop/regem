@@ -1,15 +1,37 @@
 import { diaCurto, diaDaSemanaDe } from '../../common/horario-da-data';
 import { diaBr } from '../contas-a-pagar/contas.regras';
 import { comMaiuscula, deFora, emReais, nomes } from '../fiscal-conferencia/fiscal-conferencia.textos';
-import { eVenceNoDia, guiaDoContador, guiaPassou, type LinhaDaAgenda } from './agenda.regras';
-import { diaEscrito, mesEscrito } from './datas-das-obrigacoes';
+import { EMPRESA_TODA, eVenceNoDia, guiaDoContador, guiaPassou, type LinhaDaAgenda } from './agenda.regras';
+import { diaEscrito, mesEscrito, porqueMudou, type DataDaObrigacao } from './datas-das-obrigacoes';
 import type { CaixaDiaADia, GuardarParaODecimo } from './dinheiro-da-agenda';
 import type { Motivo } from './guia.regras';
-import { OBRIGACOES, PERGUNTAS_DA_JANELA, type Tipo } from './obrigacoes';
+import { OBRIGACOES, PERGUNTAS_DA_JANELA, temAvisoObrigatorio, type Tipo } from './obrigacoes';
 
 // AS FRASES DA AGENDA — funções puras. A tela, a conversa com o contador e o Mister mostram o que sai daqui; ninguém monta a frase de novo.
 
 export type Faixa = { tom: 'critico' | 'atencao' | 'info' | 'ouro' | 'ok'; titulo: string; texto: string };
+
+/** O caminho da tela, como no menu. */
+export const ONDE_FICA_A_AGENDA = 'Financeiro › Impostos e obrigações';
+export const ONDE_FICAM_OS_AJUSTES = `${ONDE_FICA_A_AGENDA} › Ajustes`;
+
+/** "Salários de novembro" e "INSS e IR descontados de novembro": o verbo da frase concorda com o nome. */
+const NO_PLURAL: ReadonlySet<Tipo> = new Set<Tipo>(['salario', 'inss_ir']);
+export const oVerbo = (tipo: Tipo, passou: boolean): string => (NO_PLURAL.has(tipo) ? (passou ? 'venceram' : 'vencem') : passou ? 'venceu' : 'vence');
+
+/** "DAS de novembro", "Salários de novembro (Loja Centro)": como se fala dela numa mensagem. A empresa só entra quando há mais de uma. */
+export function nomeNaMensagem(l: Pick<LinhaDaAgenda, 'tipo' | 'nome' | 'sub' | 'escopo'>): string {
+  const nome = l.tipo === 'parcelamento' ? `${l.nome}, ${l.sub.charAt(0).toLowerCase()}${l.sub.slice(1)}` : l.nome;
+  return l.escopo === EMPRESA_TODA ? nome : `${nome} (${deFora(l.escopo, 40)})`;
+}
+
+/** "Vence sexta, 18/12. O dia 20 cai no domingo, e a data vem antes." */
+export function fraseDoVencimento(l: { tipo: Tipo; vence: string; daRegra: DataDaObrigacao }, hoje: string): string {
+  const quando = `${comMaiuscula(oVerbo(l.tipo, l.vence < hoje))} ${diaEscrito(l.vence)}`;
+  if (l.vence !== l.daRegra.vence) return `${quando}, a data que o contador disse.`;
+  const porque = porqueMudou(l.daRegra);
+  return porque && l.vence >= hoje ? `${quando}. ${porque}, e a data ${l.daRegra.mudou === 'antecipou' ? 'vem antes' : 'vai para o dia útil seguinte'}.` : `${quando}.`;
+}
 
 /** "na quinta, 07/01" */
 const noDiaEscrito = (dia: string): string => `${[0, 6].includes(diaDaSemanaDe(dia)) ? 'no' : 'na'} ${diaEscrito(dia)}`;
@@ -54,7 +76,10 @@ export function faixaDaObrigacao(l: LinhaDaAgenda, presidente: boolean, prova: s
   if (l.parada === 'para_lancar')
     return { tom: 'ouro', titulo: 'A guia chegou e bate com a agenda', texto: `Vence ${vence}. ${presidente ? 'Lance com o PIN' : 'O presidente lança com o PIN'}, e ela entra em Contas a pagar.` };
   if (l.situacao === 'semguia')
-    return { tom: 'atencao', titulo: 'A guia não chegou', texto: `Vence ${vence}. O último dia seguro é ${diaEscrito(l.ultimoDiaSeguro as string)}: o aviso deste dia é obrigatório.` };
+    return {
+      tom: 'atencao', titulo: 'A guia não chegou',
+      texto: `Vence ${vence}. O último dia seguro é ${diaEscrito(l.ultimoDiaSeguro as string)}${temAvisoObrigatorio(l.tipo) ? ': o aviso deste dia é obrigatório' : ''}.`,
+    };
   if (l.situacao === 'lancada')
     return { tom: 'info', titulo: 'A guia chegou e está em Contas a pagar', texto: `Vence ${vence}. Lançar não paga: quem paga é ${presidente ? 'você' : 'o presidente'}, no banco.` };
   if (l.situacao === 'vencelogo')
@@ -97,9 +122,6 @@ export const saudacao = (quem: string | null, empresa: string): string => {
   return `Olá${nome ? `, ${nome}` : ''}!${casa ? ` Aqui é da ${casa}.` : ''}`;
 };
 
-/** "Salários de novembro" e "INSS e IR descontados de novembro": o verbo da frase concorda com o nome. */
-const NO_PLURAL: ReadonlySet<Tipo> = new Set<Tipo>(['salario', 'inss_ir']);
-
 /** O que perguntar do que se paga. A guia que já está na mão não se pede de novo, nem o total que já foi informado. */
 function pedeDoQueSePaga(l: LinhaDaAgenda): string {
   const maisNada = 'Falta mais alguma coisa?';
@@ -115,7 +137,7 @@ function pedeDoQueSePaga(l: LinhaDaAgenda): string {
 export function perguntaAoContador(l: LinhaDaAgenda, inicio: string, segurada: readonly Motivo[] = []): string {
   if (l.situacao === 'fechada') return `${inicio} Sobre: ${l.nome}. A janela fechou em ${diaBr(l.vence)}. O que ficou escolhido para a empresa?`;
   if (l.quemFaz === 'janela') return perguntasDaJanela(l.tipo, l, inicio);
-  const venceu = `que ${l.situacao === 'atrasada' ? (NO_PLURAL.has(l.tipo) ? 'venceram' : 'venceu') : NO_PLURAL.has(l.tipo) ? 'vencem' : 'vence'}`;
+  const venceu = `que ${oVerbo(l.tipo, l.situacao === 'atrasada')}`;
   const naoBate = segurada.map((m) => m.aoContador ?? m.texto).filter(Boolean);
   const pede = naoBate.length ? `A guia que chegou não bate com a agenda. ${naoBate.join(' ')} Pode conferir?`
     : l.quemFaz === 'contador' ? (l.situacao === 'atrasada' ? 'Já foi entregue? Pode me mandar o recibo?' : 'Pode me mandar o recibo quando entregar?')

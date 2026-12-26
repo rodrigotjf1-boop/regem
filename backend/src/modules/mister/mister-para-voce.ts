@@ -206,6 +206,8 @@ export const OBRIGATORIOS_DAS_CONTAS: ReadonlyArray<{ texto: string; aQualquerHo
   { texto: 'Chegou um aviso de corte de luz, água, gás ou internet', aQualquerHora: false },
   { texto: 'Mudou a conta, o CNPJ ou o Pix em que um fornecedor recebe', aQualquerHora: false },
 ];
+/** Agenda de impostos e obrigações (O3, AO-9): entra na lista só com a agenda ligada (`AGENDA_OBRIGACOES`). */
+export const OBRIGATORIO_DA_AGENDA: { texto: string; aQualquerHora: boolean } = { texto: 'Chegou o último dia seguro para pagar imposto, FGTS, salário ou 13º', aQualquerHora: false };
 
 /** "Neste mês: 6 avisos, 5 já resolvidos." — pura, com o zero dito. */
 export function contaDoMes(total: number, resolvidos: number): string {

@@ -8,7 +8,7 @@ const LIGADO = [{ valor: true, nome: 'Avisar' }, { valor: false, nome: 'Não avi
 
 export const AVISOS = {
   das: {
-    nome: 'DAS', explica: 'No mês em que ele vence, até a guia estar paga.', padrao: '10-15-18',
+    nome: 'DAS', explica: 'No mês em que ele vence e no dia, até a guia ser lançada. Depois, quem avisa é Contas a pagar.', padrao: '10-15-18',
     opcoes: [{ valor: '10-15-18', nome: 'Dias 10, 15 e 18' }, { valor: '15-18', nome: 'Dias 15 e 18' }, { valor: '18', nome: 'Só no dia 18' }],
   },
   fgtsInss: {

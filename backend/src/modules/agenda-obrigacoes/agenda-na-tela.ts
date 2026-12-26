@@ -8,7 +8,7 @@ import { paraQuemLe } from './agenda.textos';
 import type { Cadastro, EmpresaDaAgenda, LojaDaAgenda } from './cadastro-da-agenda';
 import { destaVez, diaEscrito, mesEscrito } from './datas-das-obrigacoes';
 import type { GuiaConferida, Obrigacao } from './obrigacao-da-agenda';
-import { FONTES_LIDAS_EM, fontesPorId, OBRIGACOES, QUEM_CURTO, type QuemFazAObrigacao } from './obrigacoes';
+import { FONTES_LIDAS_EM, fontesPorId, OBRIGACOES, QUEM_CURTO, temAvisoObrigatorio, type QuemFazAObrigacao } from './obrigacoes';
 
 // O QUE A TELA RECEBE de cada obrigação: a linha da lista e as partes da gaveta, com os textos prontos. Funções puras. A tela mostra o que
 // sai daqui; o que falta é dito com palavras, e o que a pessoa não pode ver nem chega a ela.
@@ -99,7 +99,7 @@ export function dataNaTela(o: Obrigacao) {
     regra: t.regra,
     destaVez: destaVez(o.tipo, o.daRegra, o.feriados),
     contadorDisse: o.linha?.disse === 'outra_data' ? `O contador disse ${diaEscrito(o.vence)}. É a data que vale aqui.` : null,
-    ultimoDiaSeguro: seguro && { dia: seguro, texto: `${diaEscrito(seguro)}. O aviso deste dia é obrigatório: sai mesmo com os avisos em pausa.` },
+    ultimoDiaSeguro: seguro && { dia: seguro, texto: `${diaEscrito(seguro)}.${temAvisoObrigatorio(o.tipo) ? ' O aviso deste dia é obrigatório: sai mesmo com os avisos em pausa.' : ''}` },
     confirmar: t.confirmar ? `A confirmar com o contador: ${t.confirmar}.` : null,
   };
 }

@@ -21,6 +21,7 @@ import {
   OBRIGATORIOS_DAS_CONTAS,
   OBRIGATORIOS_NA_TELA,
   OBRIGATORIO_DAS_NOTAS,
+  OBRIGATORIO_DA_AGENDA,
   SituacaoDaProposta,
   areaDaProposta,
   areasDe,
@@ -37,6 +38,8 @@ import {
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { contaPodeIrA, contaSoNaConversa, ehAvisoDasContas, ehDeUmaConta, paraEstaPessoa, prazoDoAvisoDaConta, seNinguemResponderAConta } from './mister-avisos-contas';
 import { ehAvisoDoLeitor, leitorPodeIrA, prazoDoAvisoDoLeitor, semRespostaDoLeitor } from './mister-avisos-leitor';
+import { agendaObrigacoesLigada } from '../../common/agenda-obrigacoes';
+import { agendaPodeIrA, ehAvisoDaAgenda, jaNoObrigatorio, prazoDoAvisoDaAgenda, seNinguemResponderDaAgenda } from './mister-avisos-agenda';
 import { recebeOAvisoDoMarketing } from './mister-avisos-marketing';
 import { adiarAteODiaSeguro, botaoSoDaConversa, ehAvisoDeNotaDeCompra, notaPodeIrA, notasDoAviso } from './mister-avisos-notas-compra';
 import { ehAvisoDeVencimento, semRespostaDasDatas, vencimentoPodeIrA } from './mister-avisos-vencimentos';
@@ -241,7 +244,8 @@ export class MisterParaVoceService {
     const saida: CartaoParaVoce[] = [];
     const naEspera = new Set<string>();
     for (const a of avisos) {
-      if (a.aberto && avisoJaNoPedido(a, noPedido)) continue;
+      // Agenda de obrigações (O3): uma obrigação, um cartão. O lembrete do dia em que vence já está no obrigatório.
+      if (a.aberto && (avisoJaNoPedido(a, noPedido) || jaNoObrigatorio(a, avisos))) continue;
       const c = this.cartaoDoAviso(e, a, ordens, regras.get(a.tipo as TipoDeAviso), doAviso.get(a.id), agora);
       if (!c) continue;
       saida.push({ ...c, loja: loja(a.unidadeId) });
@@ -314,6 +318,8 @@ export class MisterParaVoceService {
     if (!contaPodeIrA(a, e.nivel)) return false;
     // Leitor de documentos (LD3 e LD4): o papel mandado, também, e o consumo a quem guardou a conta.
     if (!leitorPodeIrA(a, e)) return false;
+    // Agenda de obrigações (O3): o imposto da empresa é só do presidente.
+    if (!agendaPodeIrA(a, e.nivel)) return false;
     if (ehAvisoDeSeguranca(a.tipo)) return e.nivel === 'presidente';
     if (a.barrou || a.entregas.some((x) => x.colaboradorId === e.colaboradorId)) return true;
     const r = ehTipoDeAviso(a.tipo) ? regras.get(a.tipo) : undefined;
@@ -404,7 +410,7 @@ export class MisterParaVoceService {
       return volta ? `nada vai à SEFAZ, e eu volto a falar em ${dataNaTela(volta.fala)}, o último dia seguro` : 'nada vai à SEFAZ; continua aberto até a nota ser respondida';
     }
     // Contas a pagar (C3): o que acontece com a conta, e nunca "eu pago".
-    return semRespostaDoLeitor(a) || seNinguemResponderAConta(a, hojeISO()) || (ehAvisoDoFiscal(a.tipo) && semRespostaNoFiscal(a.dados)) || 'continua aberto até se resolver';
+    return seNinguemResponderDaAgenda(a, hojeISO()) || semRespostaDoLeitor(a) || seNinguemResponderAConta(a, hojeISO()) || (ehAvisoDoFiscal(a.tipo) && semRespostaNoFiscal(a.dados)) || 'continua aberto até se resolver';
   }
 
   // ───────────────────────────── as autorizações, os documentos e as sugestões ─────────────────────────────
@@ -880,8 +886,11 @@ export class MisterParaVoceService {
         }),
       ],
       // Notas de compra (N3): o último dia seguro da nota só entra na lista com as notas pela SEFAZ ligadas. Contas a pagar (C3): o de
-      // corte e o do fornecedor, com a conferência ligada.
-      obrigatorios: [...OBRIGATORIOS_NA_TELA, ...(notasSefazDisponivel() ? [OBRIGATORIO_DAS_NOTAS] : []), ...(contasConferidasLigada() ? OBRIGATORIOS_DAS_CONTAS : [])],
+      // corte e o do fornecedor, com a conferência ligada. Agenda de obrigações (O3): o do que vence, com a agenda ligada.
+      obrigatorios: [
+        ...OBRIGATORIOS_NA_TELA, ...(notasSefazDisponivel() ? [OBRIGATORIO_DAS_NOTAS] : []), ...(contasConferidasLigada() ? OBRIGATORIOS_DAS_CONTAS : []),
+        ...(agendaObrigacoesLigada() ? [OBRIGATORIO_DA_AGENDA] : []),
+      ],
       // O que o Mister gastou da chave de IA da empresa no mês, pela tabela de preços (o mesmo número de "IA e uso").
       iaDoMesUsd: ia.itens.filter((i) => i.origem === 'lojista' && i.recurso.startsWith('mister')).reduce((s, i) => s + (i.custoEstimadoUsd ?? 0), 0),
     };
@@ -922,6 +931,7 @@ const frase = (t: string | null): string => {
 function diaDoPrazo(a: AvisoDoBanco): string | null {
   if (ehAvisoDasContas(a.tipo)) return prazoDoAvisoDaConta(a);
   if (ehAvisoDoLeitor(a.tipo)) return prazoDoAvisoDoLeitor(a);
+  if (ehAvisoDaAgenda(a.tipo)) return prazoDoAvisoDaAgenda(a);
   const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : prazoDoFiscal(a);
   return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
 }

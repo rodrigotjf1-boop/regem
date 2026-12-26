@@ -8,6 +8,7 @@ import { VencimentoRegrasModule } from '../vencimento-regras/vencimento-regras.m
 import { AgendaLeituraService } from './agenda-leitura.service';
 import { AgendaObrigacoesController } from './agenda-obrigacoes.controller';
 import { AgendaObrigacoesService } from './agenda-obrigacoes.service';
+import { AgendaParaAvisarService } from './agenda-para-avisar.service';
 import { ArquivosDaAgendaService } from './arquivos-da-agenda.service';
 import { BaseDaAgenda } from './base-da-agenda.service';
 import { CaixaDaAgendaService } from './caixa-da-agenda.service';
@@ -20,13 +21,17 @@ import { GuiasDaAgendaService } from './guias.service';
 // loja o importa (ERR-321). O PIN de aprovação e a porta da guia vêm de Contas a pagar, que é global; a venda do mês é a dos Relatórios, a
 // data da taxa é a das regras por cidade, e do Financeiro ela só lê as contas que se repetem. A guia é lida pela IA da empresa, e o arquivo
 // dela fica na mídia. A conta "por dentro × por fora" é o serviço do Fiscal, que só depende do banco e dos Relatórios: entra aqui por ele
-// mesmo, porque o módulo do Fiscal não é importado por nenhum outro.
+// mesmo, porque o módulo do Fiscal não é importado por nenhum outro. O Mister importa este módulo e usa os serviços da tela; daqui, ninguém
+// conhece o Mister.
 @Module({
   imports: [FinanceiroModule, IaModule, MidiaModule, RelatoriosModule, VencimentoRegrasModule],
   controllers: [AgendaObrigacoesController],
   providers: [
     BaseDaAgenda, AgendaLeituraService, GravacaoDaAgenda, AgendaObrigacoesService, GuiasDaAgendaService, ContadorDaAgendaService, CaixaDaAgendaService, ArquivosDaAgendaService,
-    ContaDaJanelaService, FiscalConferenciaDentroForaService,
+    ContaDaJanelaService, FiscalConferenciaDentroForaService, AgendaParaAvisarService,
+  ],
+  exports: [
+    BaseDaAgenda, AgendaLeituraService, AgendaObrigacoesService, GuiasDaAgendaService, ContadorDaAgendaService, CaixaDaAgendaService, ArquivosDaAgendaService, AgendaParaAvisarService,
   ],
 })
 export class AgendaObrigacoesModule {}

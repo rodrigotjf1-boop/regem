@@ -9,6 +9,7 @@ import { fiscalPelaConexao } from './mister-avisos-fiscal';
 import { Destino, dentroDaJanelaDoWhatsapp, textoDoAviso } from './mister-avisos.regras';
 import { contaPelaConexao, ehDeUmaConta, paraEstaPessoa, pixDaConta } from './mister-avisos-contas';
 import { avisoPelaConexao } from './mister-avisos-notas-compra';
+import { agendaPelaConexao } from './mister-avisos-agenda';
 import { leitorPelaConexao } from './mister-avisos-leitor';
 import { Entrega, avisosLigados, MisterAvisosService } from './mister-avisos.service';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
@@ -335,7 +336,7 @@ export class MisterGuardadosService implements OnModuleInit {
         const semJanela = await this.numero.semJanela();
         const { texto, botoes } = ehDeUmaConta(a)
           ? contaPelaConexao(inteiro, doAviso, semJanela)
-          : leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, inteiro, doAviso, semJanela), semJanela), semJanela);
+          : agendaPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, inteiro, doAviso, semJanela), semJanela), semJanela), semJanela);
         // Leitor de documentos (LD3): o papel que espera na caixa vai com o cartão inteiro, montado agora; o que já saiu dela não volta.
         const daCaixa = await this.avisos.papelDaCaixa(a, { tenantId: p.tenantId, colaboradorId: p.colaboradorId, telefone: p.telefone }, `Você pediu para eu voltar a falar disto: ${a.titulo}.`);
         if (daCaixa === null) entrega.motivo = 'saiu_da_caixa';

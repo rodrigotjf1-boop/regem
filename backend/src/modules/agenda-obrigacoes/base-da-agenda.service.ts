@@ -77,13 +77,25 @@ export class BaseDaAgenda {
     return { v, o };
   }
 
+  /** O DAS é do presidente: para outra pessoa, a venda não muda nada do que se lê. */
   async ler(user: AuthUser): Promise<Base> {
     const quem = quemFaz(user);
-    const { tenantId } = quem;
-    const agora = this.agora();
+    return this.montar(quem.tenantId, this.agora(), (hoje) => this.ajuste(quem, hoje), ehPresidente(user));
+  }
+
+  /**
+   * A empresa inteira, sem ninguém pedindo: é dela que saem os avisos. Nula se ninguém abriu a agenda ali, e nada se grava. Sem as vendas, o
+   * DAS que não chegou fica sem o valor estimado: só o caixa precisa dele.
+   */
+  async lerDaEmpresa(tenantId: string, agora: Date, comVendas: boolean): Promise<Base | null> {
+    const ajuste = await lerAjuste(this.db, tenantId);
+    return ajuste && this.montar(tenantId, agora, async () => ajuste, comVendas);
+  }
+
+  private async montar(tenantId: string, agora: Date, lerOAjuste: (hoje: string) => Promise<Ajuste>, comVendas: boolean): Promise<Base> {
     const lidas = await lerLojas(this.db, tenantId, agora);
     const hoje = lidas.find((l) => !l.saiu)?.hoje ?? dataNoFuso(agora);
-    const ajuste = await this.ajuste(quem, hoje);
+    const ajuste = await lerOAjuste(hoje);
     const janela = janelaDaAgenda(ajuste.comecouEm, hoje);
     // Os feriados vêm dos meses inteiros: o do dia 30 muda a parcela que vence dia 27.
     const cadastro = await lerCadastro(this.db, this.regras, tenantId, lidas, `${mesDoDia(janela.de)}-01`, janela.ateDoAno);
@@ -97,8 +109,7 @@ export class BaseDaAgenda {
     const dinheiro: DeOndeVem = {
       hoje, ...antes,
       ditaAoMister: comGente.length === 1 ? (await lerSaldoEFolha(this.db, tenantId)).folha : null,
-      // O DAS é do presidente: sem ele, a venda não muda nada do que se lê.
-      vendas: ehPresidente(user)
+      vendas: comVendas
         ? await this.vendas(tenantId, cadastro, hoje, antes.impostos, existem.flatMap(({ o }) => (o.tipo === 'das' && !estaPaga(porId.get(idDaObrigacao(o))) ? [o] : [])))
         : new Map(),
     };

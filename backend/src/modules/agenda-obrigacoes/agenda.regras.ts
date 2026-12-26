@@ -12,6 +12,8 @@ import { OBRIGACOES, TIPOS, type QuemFazAObrigacao, type Tipo } from './obrigaco
 
 /** O imposto e a declaração são da empresa (o CNPJ inteiro); o salário, o 13º e a taxa, de cada loja. */
 export const EMPRESA = 'empresa';
+/** O nome da empresa, quando é a única da conta. */
+export const EMPRESA_TODA = 'Empresa toda';
 /** O `lugar` da obrigação de uma loja é o id dela; o da empresa, `empresa` ou, na segunda empresa do mesmo dono, a raiz do CNPJ. */
 export type Identidade = { tipo: Tipo; competencia: string; lugar: string };
 

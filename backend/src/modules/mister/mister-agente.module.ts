@@ -78,6 +78,7 @@ import { MisterNotasCompraService } from './mister-notas-compra.service';
 import { MisterFiscalAvisosService } from './mister-fiscal-avisos.service';
 import { MisterFiscalService } from './mister-fiscal.service';
 import { VencimentosModule } from '../vencimentos/vencimentos.module';
+import { AgendaObrigacoesModule } from '../agenda-obrigacoes/agenda-obrigacoes.module';
 import { MisterModule } from './mister.module';
 
 // O AGENTE DE IA DO MISTER (mig 418; `docs/plano-mister.md`, F2): responde às perguntas da fila.
@@ -136,6 +137,8 @@ import { MisterModule } from './mister.module';
     PerfilClienteModule,
     // Vencimentos, fase V2: guardar o papel pela foto, consultar e o "Estou resolvendo" pelo MESMO serviço da tela.
     VencimentosModule,
+    // Agenda de impostos e obrigações, fase O3: os avisos, a guia pela foto e as perguntas, pelos MESMOS serviços da tela.
+    AgendaObrigacoesModule,
   ],
   // Os relatórios (mig 420) moram aqui: escrevem pelo mesmo agente das perguntas. As propostas (F4.1, mig 428) também:
   // os avisos as criam e elas executam pelos serviços das telas.

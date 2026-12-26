@@ -9,6 +9,8 @@ import { ehAvisoDeNotaDeCompra } from './mister-avisos-notas-compra';
 import { conferenciaFiscalDisponivel } from '../fiscal-conferencia/fiscal-conferencia.comum';
 import { ehAvisoDoFiscal } from './mister-avisos-fiscal';
 import { leitorLigado } from '../vencimentos/leitor/leitor.regras';
+import { agendaObrigacoesLigada } from '../../common/agenda-obrigacoes';
+import { ehAvisoDaAgenda } from './mister-avisos-agenda';
 import { ehAvisoDoLeitor } from './mister-avisos-leitor';
 import { ehAvisoObrigatorio } from './mister-travas';
 import { Destino, NOME_DO_DESTINO, RegraDoAviso, TIPOS_DE_AVISO, TipoDeAviso, conferirRegras, destinosAceitos, ehTipoDeAviso, regraQueVale, tiposNaTela } from './mister-avisos.regras';
@@ -112,13 +114,15 @@ export class MisterAvisosConfigService {
     const salvas = await this.salvas(tenantId);
     return {
       destinos: Object.entries(NOME_DO_DESTINO).map(([id, nome]) => ({ id, nome })),
-      // Os avisos das notas de compra (N3), do fiscal do restaurante (FR4), das contas a pagar (C3) e do leitor de documentos (LD3) só
-      // aparecem com a chave de cada um ligada (`NOTAS_SEFAZ`, `FISCAL_CONFERENCIA`, `CONTAS_CONFERIDAS` e `LEITOR_DE_PAPEIS`).
+      // Os avisos das notas de compra (N3), do fiscal do restaurante (FR4), das contas a pagar (C3), do leitor de documentos (LD3) e da
+      // agenda de obrigações (O3) só aparecem com a chave de cada um ligada (`NOTAS_SEFAZ`, `FISCAL_CONFERENCIA`, `CONTAS_CONFERIDAS`,
+      // `LEITOR_DE_PAPEIS` e `AGENDA_OBRIGACOES`).
       avisos: tiposNaTela(contasConferidasLigada()).filter(
         (t) =>
           (!ehAvisoDeNotaDeCompra(t.tipo) || notasSefazDisponivel()) &&
           (!ehAvisoDoFiscal(t.tipo) || conferenciaFiscalDisponivel()) &&
-          (!ehAvisoDoLeitor(t.tipo) || leitorLigado()),
+          (!ehAvisoDoLeitor(t.tipo) || leitorLigado()) &&
+          (!ehAvisoDaAgenda(t.tipo) || agendaObrigacoesLigada()),
       ).map((t) => ({
         tipo: t.tipo,
         grupo: t.grupo,

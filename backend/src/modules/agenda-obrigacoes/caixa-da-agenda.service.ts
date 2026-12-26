@@ -13,7 +13,7 @@ import { EM_COLABORADORES, type Falta } from './agenda-na-tela';
 import { exigirAgenda } from './agenda.comum';
 import { acabou } from './agenda.regras';
 import { faixaDoCaixa, fraseDoDecimo } from './agenda.textos';
-import { BaseDaAgenda, type Vista } from './base-da-agenda.service';
+import { BaseDaAgenda, type Base, type Vista } from './base-da-agenda.service';
 import { comoSeFazOCaixa, DIAS_DE_EXTRATO, oQueOExtratoDiz, saidasDoCaixa, type Titulo } from './caixa-da-agenda';
 import type { LojaDaAgenda } from './cadastro-da-agenda';
 import { dataDaObrigacao, diaEscrito } from './datas-das-obrigacoes';
@@ -37,7 +37,11 @@ export class CaixaDaAgendaService {
   async decimoTerceiro(user: AuthUser, unidade: string | null) {
     exigirAgenda();
     exigirPresidente(user);
-    const v = await this.base.vista(user, unidade);
+    return this.decimoDe(await this.base.vista(user, unidade));
+  }
+
+  /** A mesma conta, com a agenda já lida: a tela, a conversa e o aviso dizem o mesmo número. */
+  decimoDe(v: Pick<Vista, 'ajuste' | 'dinheiro' | 'lojas' | 'obrigacoes'>) {
     const { conta, folhas, semFolha } = decimoDaAgenda(v.lojas, v.dinheiro, v.ajuste.comecouEm);
     const ano = anoDoDecimo(v.dinheiro.hoje);
     const comGente = v.lojas.filter((l) => l.pessoas > 0);
@@ -67,7 +71,7 @@ export class CaixaDaAgendaService {
   }
 
   /** O total da folha se informa no salário do mês que ainda está em aberto. */
-  private faltaAFolha(v: Vista, l: LojaDaAgenda): Falta {
+  private faltaAFolha(v: Pick<Vista, 'obrigacoes'>, l: LojaDaAgenda): Falta {
     const [salario] = v.obrigacoes.filter((o) => o.tipo === 'salario' && o.lojaId === l.id && !o.fora && !acabou(o.situacao)).sort((a, b) => (a.vence < b.vence ? -1 : 1));
     return {
       oQue: 'folha', texto: `Falta a folha bruta da ${deFora(l.nome, 40)}. Informe o total que o contador mandou${salario ? ` em "${salario.nome}"` : ''}.`, onde: null,
@@ -79,11 +83,15 @@ export class CaixaDaAgendaService {
   async caixa(user: AuthUser) {
     exigirAgenda();
     exigirPresidente(user);
-    const { hoje, cadastro, obrigacoes } = await this.base.ler(user);
+    return this.caixaDe(user.tenantId, await this.base.ler(user));
+  }
+
+  /** O mesmo caixa, com a agenda já lida. */
+  async caixaDe(tenantId: string, { hoje, cadastro, obrigacoes }: Pick<Base, 'hoje' | 'cadastro' | 'obrigacoes'>) {
     const ate = fimDoCaixa(hoje);
-    const extrato = oQueOExtratoDiz(await lerCaixaDoBanco(this.db, user.tenantId, somarDias(hoje, -DIAS_DE_EXTRATO), hoje), cadastro.empresas, hoje);
+    const extrato = oQueOExtratoDiz(await lerCaixaDoBanco(this.db, tenantId, somarDias(hoje, -DIAS_DE_EXTRATO), hoje), cadastro.empresas, hoje);
     const [desde] = extrato.contas.map((c) => c.saldoEm).sort();
-    const contas = await this.asContas(user.tenantId, hoje, ate, desde ?? hoje);
+    const contas = await this.asContas(tenantId, hoje, ate, desde ?? hoje);
     const s = saidasDoCaixa({ hoje, ate, cadastro, obrigacoes, contas: extrato.contas, abertos: contas.abertos, pagos: contas.pagos });
     const faltam = [...extrato.faltam, ...s.faltam];
     const comum = { hoje, ate, faltam, dica: comoSeFazOCaixa(extrato.contas) };

@@ -121,11 +121,13 @@ function porqueSemBanco(dia: string): string {
   return semBanco(dia) ? 'é o último dia útil do ano, sem atendimento nos bancos' : 'é feriado na cidade';
 }
 
+/** "O dia 20 cai no domingo". Nulo: a data desta vez é a da regra. */
+export const porqueMudou = (d: DataDaObrigacao): string | null => (d.naRegra ? `O dia ${Number(d.naRegra.slice(8))} ${porqueSemBanco(d.naRegra)}` : null);
+
 /** "O dia 20 cai no domingo: antecipa para sexta, 18/12." — a regra aplicada a esta vez. */
 export function destaVez(tipo: Tipo, d: DataDaObrigacao, feriadosDaCidade: readonly string[] = []): string {
   if (d.abre) return `Abre ${diaEscrito(d.abre)}, e fecha ${diaEscrito(d.vence)}.`;
-  if (d.naRegra)
-    return `O dia ${Number(d.naRegra.slice(8))} ${porqueSemBanco(d.naRegra)}: ${d.mudou === 'antecipou' ? 'antecipa' : 'passa'} para ${diaEscrito(d.vence)}.`;
+  if (d.naRegra) return `${porqueMudou(d)}: ${d.mudou === 'antecipou' ? 'antecipa' : 'passa'} para ${diaEscrito(d.vence)}.`;
   const { quando } = OBRIGACOES[tipo];
   if (quando.cada === 'mes' && quando.dia === 'quinto_dia_util') {
     const semCidade = quintoDiaUtil(Number(d.vence.slice(0, 4)), Number(d.vence.slice(5, 7)));

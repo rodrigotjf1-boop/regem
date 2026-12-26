@@ -170,7 +170,8 @@ create table if not exists obrigacao_evento (
 );
 alter table obrigacao_evento enable row level security;
 create index if not exists ix_obrigacao_evento_obrigacao on obrigacao_evento (obrigacao_id, criado_em, id) where obrigacao_id is not null;
-create index if not exists ix_obrigacao_evento_empresa on obrigacao_evento (tenant_id, criado_em desc, id) where obrigacao_id is null;
+-- O último passo da empresa inteira diz aos avisos que a agenda mudou.
+create index if not exists ix_obrigacao_evento_empresa on obrigacao_evento (tenant_id, criado_em desc, id);
 
 create table if not exists obrigacao_pergunta (
   tenant_id            uuid not null references empresa(id) on delete cascade,

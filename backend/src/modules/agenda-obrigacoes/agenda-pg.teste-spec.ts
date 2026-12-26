@@ -6,6 +6,7 @@ import { RelatoriosService } from '../relatorios/relatorios.service';
 import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
 import { AgendaLeituraService } from './agenda-leitura.service';
 import { AgendaObrigacoesService } from './agenda-obrigacoes.service';
+import { AgendaParaAvisarService } from './agenda-para-avisar.service';
 import { BaseDaAgenda } from './base-da-agenda.service';
 import { CaixaDaAgendaService } from './caixa-da-agenda.service';
 import { ContaDaJanelaService } from './conta-da-janela.service';
@@ -62,6 +63,7 @@ export function montarAgenda(nome: string, o: { conexoes?: number } = {}) {
   const guias = new GuiasDaAgendaService(db, base, gravacao, contas.pin, nasContas);
   const contador = new ContadorDaAgendaService(db, base, gravacao, contas.pin);
   const caixa = new CaixaDaAgendaService(db, base, contas.financeiro);
+  const paraAvisar = new AgendaParaAvisarService(db, base, caixa);
   const fiscal = new FiscalConferenciaDentroForaService(db, relatorios);
   const conta = new ContaDaJanelaService(base, fiscal);
   const antes = process.env.AGENDA_OBRIGACOES;
@@ -69,7 +71,7 @@ export function montarAgenda(nome: string, o: { conexoes?: number } = {}) {
 
   return {
     ...contas,
-    agenda: { base, leitura, obrigacoes, guias, contador, caixa, conta, fiscal },
+    agenda: { base, leitura, obrigacoes, guias, contador, caixa, conta, fiscal, paraAvisar },
 
     async subir(): Promise<void> {
       await contas.subir();

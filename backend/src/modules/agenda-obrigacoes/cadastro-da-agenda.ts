@@ -10,7 +10,7 @@ import { feriadosDaCidade } from '../perfil-cliente/feriados-da-cidade';
 import { FRASE_SEM_REGRA, proximaData, regraDoLugar, type RegraEscolhida } from '../vencimento-regras/vencimento-regras';
 import type { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
 import { nomeDeQuem } from './agenda.comum';
-import { EMPRESA, regimeDaEmpresa, type Regime } from './agenda.regras';
+import { EMPRESA, EMPRESA_TODA, regimeDaEmpresa, type Regime } from './agenda.regras';
 import { lojasEscritas } from './agenda.textos';
 import { OBRIGACOES, TEXTO_DA_PERGUNTA, type Pergunta, type Tipo } from './obrigacoes';
 
@@ -20,8 +20,6 @@ import { OBRIGACOES, TEXTO_DA_PERGUNTA, type Pergunta, type Tipo } from './obrig
 // prefeitura, os ajustes e o que se perguntou uma vez. Nada disto é digitado aqui: vem da configuração fiscal, dos colaboradores, das
 // admissões e de Vencimentos, pelas mesmas leituras das outras telas.
 
-/** O nome da empresa, quando é a única da conta. */
-export const EMPRESA_TODA = 'Empresa toda';
 
 export type LojaLida = { id: string; nome: string; fuso: string | null; hoje: string; saiu: boolean };
 export type LojaDaAgenda = {

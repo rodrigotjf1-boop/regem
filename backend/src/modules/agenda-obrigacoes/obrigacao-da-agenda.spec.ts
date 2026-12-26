@@ -1,37 +1,13 @@
-import { contaDeConsumo } from '../contas-a-pagar/contas-pg.teste-spec';
 import type { RegraEscolhida } from '../vencimento-regras/vencimento-regras';
 import { pixDeCobranca } from './agenda-pg.teste-spec';
-import { EMPRESA, idDaObrigacao, regimeDaEmpresa, type Identidade } from './agenda.regras';
-import {
-  aEmpresaTem, aLojaTem, chaveDaPergunta, datasDaTaxa, empresaDeCadaLoja, perguntasDaAgenda, type Cadastro, type EmpresaDaAgenda, type LojaDaAgenda, type Respostas,
-} from './cadastro-da-agenda';
+import { EMPRESA, idDaObrigacao, regimeDaEmpresa } from './agenda.regras';
+import { aEmpresaTem, aLojaTem, chaveDaPergunta, datasDaTaxa, empresaDeCadaLoja, perguntasDaAgenda, type Cadastro, type Respostas } from './cadastro-da-agenda';
 import type { DoMes } from './dinheiro-da-agenda';
-import { lerGuia, type GuiaDigitada } from './guia.regras';
-import type { GuiaNaAgenda, LinhaGravada } from './guias-da-agenda';
-import { montarObrigacao, prever, quaisExistem, type Gravada } from './obrigacao-da-agenda';
-import type { Tipo } from './obrigacoes';
-import { decimoDaAgenda, folhaBruta, historico, podeVirAcima, valorEsperado, vendaQueODasPede, type DeOndeVem } from './valores-da-agenda';
+import { CENTRO, CNPJ, HOJE, NENHUMA, NORTE, cadastro, da, dinheiro, doMes, empresa, guia, linha, loja, montar, sim } from './montagem.teste-spec';
+import { quaisExistem, type Gravada } from './obrigacao-da-agenda';
+import { decimoDaAgenda, folhaBruta, historico, podeVirAcima, valorEsperado, vendaQueODasPede } from './valores-da-agenda';
 
 // Do cadastro à obrigação pronta: o que a empresa tem, quanto deve dar e o que o gravado muda. "Hoje" é o do protótipo.
-const HOJE = '2026-12-23';
-const CNPJ = '12345678000195';
-const [CENTRO, NORTE] = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
-
-const loja = (o: Partial<LojaDaAgenda> = {}): LojaDaAgenda => ({
-  id: CENTRO, nome: 'Loja Centro', fuso: null, hoje: HOJE, empresa: EMPRESA, cnpj: CNPJ, pessoas: 7, empregados: 7, folhaDasAdmissoes: null, feriados: [], taxa: { datas: [], papel: null, falta: 'falta a data' }, ...o,
-});
-const empresa = (lojas: LojaDaAgenda[], o: Partial<EmpresaDaAgenda> = {}): EmpresaDaAgenda => ({
-  lugar: EMPRESA, escopo: 'Empresa toda', cnpj: CNPJ, regime: regimeDaEmpresa([1]), fuso: null, hoje: HOJE, empregados: lojas.reduce((s, l) => s + l.empregados, 0), lojas, ...o,
-});
-const cadastro = (lojas: LojaDaAgenda[], o: Partial<EmpresaDaAgenda> = {}): Cadastro => ({ lojas, empresas: [empresa(lojas, o)] });
-const sim = (...L: [string, string][]): Respostas => new Map(L.map(([lugar, p]) => [`${lugar}.${p}`, { resposta: 'sim', em: '2026-12-01T12:00:00Z', contadorEm: null }]));
-const NENHUMA: Respostas = new Map();
-const doMes = (mes: string, centavos: number): DoMes => ({ mes, centavos });
-const dinheiro = (o: { liquidas?: [string, DoMes[]][]; brutas?: [string, DoMes[]][]; impostos?: [string, DoMes[]][]; dita?: number; vendas?: [string, number][]; hoje?: string } = {}): DeOndeVem => ({
-  hoje: o.hoje ?? HOJE, liquidas: new Map(o.liquidas), brutas: new Map(o.brutas), impostos: new Map(o.impostos),
-  ditaAoMister: o.dita ? { centavos: o.dita, dia: '2026-12-02' } : null, vendas: new Map([[EMPRESA, new Map(o.vendas)]]),
-});
-const da = (tipo: Tipo, competencia: string, lugar = EMPRESA): Identidade => ({ tipo, competencia, lugar });
 
 describe('de que empresa é cada loja', () => {
   it('a principal é a da loja mais antiga com CNPJ; a filial é a mesma empresa, e a loja sem CNPJ fica com ela', () => {
@@ -158,28 +134,6 @@ describe('quanto guardar para o 13º', () => {
 
 // ─── A montagem ─────────────────────────────────────────────────────────────────────────────────────
 
-const linha = (o: Identidade, mais: Partial<LinhaGravada> = {}): LinhaGravada => ({
-  ...o, id: 'l1', versao: '0', lojaId: o.lugar === EMPRESA ? null : o.lugar, disse: null, contadorData: null, contador: null, valorCentavos: null, brutaCentavos: null, valor: null,
-  pagaEm: null, pagaCentavos: null, comprovanteRef: null, baixa: null, entregueEm: null, recibo: null, reciboRef: null, entrega: null, confirmadaEm: null, ...mais,
-});
-const DAS = contaDeConsumo({ segmento: 5, empresa: '0328', centavos: 1_200_000 });
-let nGuia = 0;
-function guia(d: GuiaDigitada = {}, mais: Partial<GuiaNaAgenda> = {}): GuiaNaAgenda {
-  const lida = lerGuia({ mes: '2026-11', documento: '12.345.678/0001-95', vencimento: '2026-12-21', linhaDigitavel: DAS.linhaDigitavel, ...d });
-  if (!lida.ok) throw new Error(lida.motivo);
-  return {
-    id: `g${++nGuia}`, obrigacaoId: 'l1', versao: '1', agora: 'chegou', lida: lida.guia, fechada: false, identidade: `i${nGuia}`, origem: 'digitada', fotoRef: null, mandada: null, confirmada: null,
-    lancada: null, contaId: null, tituloId: null, naContaCentavos: null, naContaVence: null, pagaEm: null, pagaCentavos: null, ...mais,
-  };
-}
-/** Uma obrigação da empresa de uma loja só, como a leitura a monta. */
-function montar(o: Identidade, { l = null, guias = [], h = dinheiro(), r = NENHUMA, hoje = HOJE }: { l?: Partial<LinhaGravada> | null; guias?: GuiaNaAgenda[]; h?: DeOndeVem; r?: Respostas; hoje?: string } = {}) {
-  const lojas = [loja({ hoje })];
-  const c = cadastro(lojas, { hoje });
-  const gravada = l || guias.length ? { linha: linha(o, l ?? {}), guias } : null;
-  const [x] = quaisExistem(c, r, { de: '2026-12-01', ateDoMes: '2027-01-31', ateDoAno: '2027-12-31' }, gravada ? [gravada] : []).filter((e) => idDaObrigacao(e.o) === idDaObrigacao(o));
-  return montarObrigacao(prever(x, r, h, 15), gravada?.linha ?? null, guias);
-}
 const NOVEMBRO = da('das', '2026-11');
 
 describe('a obrigação, da regra ao que está gravado', () => {

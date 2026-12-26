@@ -304,6 +304,10 @@ export const OBRIGACOES: Readonly<Record<Tipo, TipoDeObrigacao>> = {
   },
 };
 
+/** AO-9: o que se paga e tem multa. O aviso do último dia seguro destas sai sempre; o das outras é um aviso comum. */
+const COM_AVISO_OBRIGATORIO: ReadonlySet<Tipo> = new Set<Tipo>(['salario', 'fgts', 'inss_ir', 'das', 'inss_13', 'decimo_1', 'decimo_2', 'decimo_variavel']);
+export const temAvisoObrigatorio = (tipo: Tipo): boolean => COM_AVISO_OBRIGATORIO.has(tipo);
+
 /** AO-15: o que o gerente vê da loja dele. O imposto da empresa não sai para ele em lista, contagem, busca nem aviso. */
 export const gerenteVe = (tipo: Tipo): boolean => OBRIGACOES[tipo].area === 'folha' || OBRIGACOES[tipo].area === 'taxa';
 

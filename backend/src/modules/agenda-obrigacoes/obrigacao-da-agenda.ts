@@ -1,7 +1,7 @@
 import {
-  idDaObrigacao, situacaoDaObrigacao, TIPOS_DA_LISTA, type GuiaParada, type Identidade, type LinhaDaAgenda,
+  EMPRESA_TODA, idDaObrigacao, situacaoDaObrigacao, TIPOS_DA_LISTA, type GuiaParada, type Identidade, type LinhaDaAgenda,
 } from './agenda.regras';
-import { aEmpresaTem, aLojaTem, disseSim, EMPRESA_TODA, type Cadastro, type EmpresaDaAgenda, type LojaDaAgenda, type Respostas } from './cadastro-da-agenda';
+import { aEmpresaTem, aLojaTem, disseSim, type Cadastro, type EmpresaDaAgenda, type LojaDaAgenda, type Respostas } from './cadastro-da-agenda';
 import { dataDaObrigacao, guiaEsperadaAte, mesDoDia, mesEscrito, queVencem, ultimoDiaSeguro, type DataDaObrigacao } from './datas-das-obrigacoes';
 import { conferirGuia, type Esperado, type ResultadoDaGuia } from './guia.regras';
 import { temMarca, type GuiaNaAgenda, type LinhaGravada } from './guias-da-agenda';

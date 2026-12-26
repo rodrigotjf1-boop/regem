@@ -74,6 +74,15 @@ const DO_AVISO: Record<string, Area> = {
   conta_nao_chegou: 'Financeiro',
   conta_no_extrato: 'Financeiro',
   conta_golpe_do_pix: 'Financeiro',
+  // Agenda de impostos e obrigações (O3): o caixa e o 13º são dinheiro; o resto se resolve com o contador.
+  obrigacao_dia_seguro: 'Contabilidade',
+  obrigacao_sem_guia: 'Contabilidade',
+  obrigacao_vence: 'Contabilidade',
+  obrigacao_declaracao: 'Contabilidade',
+  obrigacao_janela: 'Contabilidade',
+  obrigacao_pedido: 'Contabilidade',
+  obrigacao_caixa: 'Financeiro',
+  obrigacao_decimo: 'Financeiro',
   // Notas de compra (N3): o que chega ao gerente fica em Compras (ele não vê a área Fiscal); responder à SEFAZ é Fiscal.
   nota_compra_prontas: 'Fiscal',
   nota_compra_desconhecido: 'Fiscal',
