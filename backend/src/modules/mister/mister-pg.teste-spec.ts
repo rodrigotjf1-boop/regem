@@ -4912,6 +4912,17 @@ export function testesDoMisterComPostgres(): void {
         c199: { acao: 'fechar_conciliacao', mesDaConciliacao: '2026-10' },
         c200: { acao: 'aceitar_diferenca', recebivelDaConciliacao: '2026-11|99:00000000-0000-4000-8000-000020261102', motivoDaDiferenca: 'a comissão subiu e eu já tinha combinado com eles' },
         c203: { canalDaConciliacao: 'vale' },
+        // O3: a agenda de impostos. O caixa e o 13º são assuntos próprios: sem dizer qual, vem a lista, e o número da resposta fica sem origem.
+        c220: { obrigacao: 'das' },
+        c221: { vence: 'esta_semana' },
+        c222: { obrigacao: 'fgts' },
+        c223: { assunto: 'caixa' },
+        c224: { assunto: 'decimo' },
+        c225: { assunto: 'contador', obrigacao: 'fgts' },
+        c227: { vence: 'este_mes' },
+        c229: { obrigacao: 'salario' },
+        c230: { obrigacao: 'fgts' },
+        c231: { obrigacao: 'janela_ibs_cbs' },
         // AG2, passo 5: os avisos da própria pessoa.
         c149: { acao: 'por_que', trecho: 'impressora' },
         c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },

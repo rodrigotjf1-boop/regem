@@ -38,6 +38,7 @@ import {
 } from '../../common/ponto-na-secullum';
 import { ConflictException, Logger } from '@nestjs/common';
 import { CODIGO_PRESTADOR_FORA_DO_PONTO, ehPrestador, MSG_PRESTADOR_FORA_DO_PONTO } from '../../common/prestador';
+import { exigirContatoComPin } from '../../common/agenda-obrigacoes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const RETENCAO_FOTO_DIAS = 90; // LGPD: retenção da foto do ponto até o expurgo.
@@ -888,6 +889,7 @@ export class PontoService {
     let contadorId = opts.contadorId ?? null;
     let telefone = '';
     if (opts.nome && opts.telefone) {
+      exigirContatoComPin(true);
       const r: any = await this.db.execute(sql`
         insert into contador (tenant_id, nome, whatsapp, cadastrado_por_id)
         values (${tenantId}, ${opts.nome}, ${opts.telefone}, ${atorId})

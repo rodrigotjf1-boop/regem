@@ -139,8 +139,12 @@ export async function telefoneDoCadastro(ex: Executor, tenantId: string, fornece
 }
 
 const ARQUIVO_DE_FOTO = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.(jpg|png|webp|gif)$/i;
+const ARQUIVO_DE_DOCUMENTO = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.(jpg|png|webp|gif|pdf)$/i;
 /** A referência de uma foto que ESTA empresa enviou — o endereço que o envio de mídia devolve. Outro endereço não entra nas contas. */
-export function fotoDaEmpresa(ref: string | null | undefined, tenantId: string): string | null {
+export const fotoDaEmpresa = (ref: string | null | undefined, tenantId: string): string | null => arquivoDaEmpresa(ref, tenantId, ARQUIVO_DE_FOTO, 'A foto');
+/** A mesma conferência, onde o papel também pode ser um PDF (a guia, o comprovante e o recibo da agenda de impostos). */
+export const documentoDaEmpresa = (ref: string | null | undefined, tenantId: string): string | null => arquivoDaEmpresa(ref, tenantId, ARQUIVO_DE_DOCUMENTO, 'O arquivo');
+function arquivoDaEmpresa(ref: string | null | undefined, tenantId: string, nome: RegExp, oQue: string): string | null {
   if (!ref) return null;
   let partes: string[] = [];
   try {
@@ -149,7 +153,7 @@ export function fotoDaEmpresa(ref: string | null | undefined, tenantId: string):
   } catch {
     partes = [];
   }
-  if (partes[partes.length - 2] !== tenantId || !ARQUIVO_DE_FOTO.test(partes[partes.length - 1] ?? '')) recusar('A foto não veio pelo Regem. Envie de novo.', 'FOTO_INVALIDA');
+  if (partes[partes.length - 2] !== tenantId || !nome.test(partes[partes.length - 1] ?? '')) recusar(`${oQue} não veio pelo Regem. Envie de novo.`, 'FOTO_INVALIDA');
   return ref;
 }
 

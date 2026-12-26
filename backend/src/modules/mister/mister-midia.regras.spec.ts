@@ -126,6 +126,35 @@ describe('a foto no Mister (M5a): as regras', () => {
     expect(com.filter((l, i) => l !== sem[i])).toHaveLength(1);
   });
 
+  it('a guia de imposto, de FGTS ou de taxa só tem nome próprio com a agenda de impostos ligada (O3)', () => {
+    for (const tipo of ['DARF', 'Documento de Arrecadação do Simples Nacional', 'Guia de recolhimento', 'Guia do FGTS Digital', 'Guia de Pagamento', 'Taxa de fiscalização de estabelecimentos']) {
+      const dados = doGraph([{ tipo, titulo: '11/2026', contexto: 'R$ 480,00' }]);
+      expect([tipo, oQueOGraphViu(dados, true)!.guia, oQueOGraphViu(dados, true, true, true)!.guia]).toEqual([tipo, undefined, true]);
+    }
+    for (const tipo of ['Conta de luz', 'Boleto bancário', 'Nota fiscal', 'Alvará de funcionamento', 'Guia turístico', 'Cardápio']) expect([tipo, oQueOGraphViu(doGraph([{ tipo, titulo: 'x', contexto: 'x' }]), true, true, true)!.guia]).toEqual([tipo, undefined]);
+
+    const daIa = 'RESUMO: Guia do Simples Nacional\nTIPO: guia\nDESCRICAO: DAS 11/2026';
+    expect(lerOQueAIaViu(daIa, true, true)).toMatchObject({ guia: true, financeiro: true });
+    // Sem a conferência das contas, a que a agenda não reconhece segue como foto; sem a agenda, "guia" não é um tipo.
+    expect(lerOQueAIaViu(daIa, false, true)).toMatchObject({ guia: true, financeiro: false });
+    expect([lerOQueAIaViu(daIa, true)!.guia, lerOQueAIaViu(daIa, true)!.financeiro]).toEqual([undefined, false]);
+    // O papel de saúde para antes.
+    expect(lerOQueAIaViu('RESUMO: Atestado médico\nTIPO: guia\nDESCRICAO: Fulano', true, true)).toMatchObject({ saude: true });
+
+    // Desligada, a IA lê as instruções de sempre; ligada, só a linha do TIPO muda.
+    const tipoDe = (...x: Parameters<typeof instrucoesDaFotoDoMister>): string => instrucoesDaFotoDoMister(...x).split('\n')[3];
+    expect(tipoDe(false)).toMatch(/^TIPO: boleto \| nota \| papel \| saude \| outro {3}\(boleto bancário = boleto; nota fiscal de fornecedor = nota; /);
+    expect(tipoDe(true)).toMatch(
+      /^TIPO: boleto \| nota \| comprovante \| papel \| saude \| outro {3}\(boleto bancário, conta de luz, água, gás, internet ou telefone, guia de imposto ou taxa e aviso de corte = boleto; comprovante de um pagamento, uma transferência ou um Pix JÁ feito = comprovante; nota fiscal de fornecedor = nota; /,
+    );
+    for (const [contas, leitor] of [[false, false], [true, false], [true, true]]) {
+      const [sem, com] = [instrucoesDaFotoDoMister(contas, leitor).split('\n'), instrucoesDaFotoDoMister(contas, leitor, true).split('\n')];
+      expect(com.flatMap((l, i) => (l === sem[i] ? [] : [i]))).toEqual([3]);
+      expect(com[3]).toContain('guia para pagar imposto, INSS, FGTS, Simples Nacional (DAS) ou taxa da prefeitura = guia;');
+      expect(com[3]).not.toContain('guia de imposto ou taxa e aviso de corte');
+    }
+  });
+
   // Vencimentos, fase V2 (VD-9): o papel da loja segue para a leitura dos campos; o de saúde para aqui, sem nada do texto.
   it('o papel da loja (alvará, AVCB, dedetização) é marcado; o boleto e a nota continuam financeiros, nunca papel', () => {
     expect(oQueOGraphViu(doGraph([{ tipo: 'Documento', titulo: 'Alvará de Funcionamento', contexto: 'Prefeitura do Rio' }]))).toMatchObject({ papel: true, financeiro: false });
