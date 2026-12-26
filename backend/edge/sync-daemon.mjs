@@ -4437,6 +4437,17 @@ const SO_NUVEM = new Set([
   'vencimento_consumo',
   'vencimento_leitura_ajuste',
   'ponto_afastamento',
+  // Prazos das pessoas e sindicato (fase D1, mig 625): os dados que faltavam de cada pessoa, o histórico do que foi feito e
+  // adiado, o comprovante da rescisão, as férias combinadas, a convenção que cada loja segue, os ajustes e o teto do PIN. Só a
+  // nuvem grava e lê. As férias combinadas descem ao servidor da loja pelo `dia_especial`, como as marcadas na Escala.
+  'prazo_pessoa_dados',
+  'prazo_pessoa_evento',
+  'prazo_pessoa_comprovante',
+  'prazo_pessoa_ferias',
+  'prazo_pessoa_convencao',
+  'prazo_pessoa_convencao_loja',
+  'prazo_pessoa_ajuste',
+  'prazo_pessoa_pin',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que
