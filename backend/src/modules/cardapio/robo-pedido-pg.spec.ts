@@ -823,6 +823,58 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(acoes).toEqual(['dia_especial_criado', 'dia_especial_alterado', 'dia_especial_alterado', 'dia_especial_excluido']);
   });
 
+  // 26/12/2026, o dono: "horário normal ele tinha que entender que é o que já está cadastrado na data. Não dá para cadastrar uma
+  // hora para delivery e uma para retirada pela caixa". Um dia só na tela; o cardápio lê a hora de cada um.
+  it('dias especiais: uma hora para o delivery e outra para a retirada na mesma caixa; o horário normal é o cadastrado de cada um', async () => {
+    const l = await loja();
+    const hoje = agoraEmSaoPaulo().dia;
+    const dias = new DiasEspeciaisService(db, new AuditoriaService(db));
+    const quem: any = { tenantId: l.t, colaboradorId: null, categoria: 'presidente' };
+    const todoDia = (fecha: string) => JSON.stringify([0, 1, 2, 3, 4, 5, 6].map((d) => ({ dia: d, abre: '00:00', fecha, ativo: true })));
+    await q(`update cardapio_config set horarios = $2::jsonb, horarios_retirada = $3::jsonb, horario_unico = false where tenant_id = $1`, [l.t, todoDia('23:56'), todoDia('23:57')]);
+    const fechaAs = async () => ((await cardapio.menu(l.token)) as any).fechaAs;
+    const noBanco = async () =>
+      (await q(`select conjunto, fecha, nome, feriado_chave from horario_especial where tenant_id = $1 and deleted_at is null order by conjunto`, [l.t])).map((x: any) => [x.conjunto, x.fecha, x.nome, x.feriado_chave].join(' '));
+    const daLista = async () => {
+      const r: any = await dias.listar(l.t, l.u);
+      return { proximos: r.contagem.proximos, itens: r.itens.map((x: any) => ({ id: x.id, conjunto: x.conjunto, fecha: x.fecha, retirada: x.retirada })) };
+    };
+
+    // "Horário normal": o que já está cadastrado para o dia, o do delivery e o da retirada
+    const criado: any = await dias.criar(quem, l.u, { data: hoje, nome: 'Festa de teste', funcionamento: 'normal', feriadoChave: 'festa' });
+    expect(await fechaAs()).toEqual({ entrega: '23:56', retirada: '23:57' });
+
+    // Uma hora para cada: duas linhas no banco, um dia na lista, e o cardápio com a de cada um
+    const horas = { funcionamento: 'horario', abre: '00:00', fecha: '23:58', abreRetirada: '00:00', fechaRetirada: '23:59' };
+    await dias.editar(quem, criado.id, horas);
+    expect(await noBanco()).toEqual(['entrega 23:58 Festa de teste festa', 'retirada 23:59 Festa de teste festa']);
+    expect(await daLista()).toEqual({ proximos: 1, itens: [{ id: criado.id, conjunto: 'todos', fecha: '23:58', retirada: { abre: '00:00', fecha: '23:59' } }] });
+    expect(await fechaAs()).toEqual({ entrega: '23:58', retirada: '23:59' });
+    expect(((await cardapio.menu(l.token)) as any).diasEspeciais.hoje).toMatchObject({ conjunto: 'entrega', fecha: '23:58', retirada: { fecha: '23:59' } });
+
+    // Mudar só o nome (o Mister) muda o dia todo; outro dia na mesma data continua recusado
+    await dias.editar(quem, criado.id, { nome: 'Festa da rua' });
+    expect(await noBanco()).toEqual(['entrega 23:58 Festa da rua festa', 'retirada 23:59 Festa da rua festa']);
+    await expect(dias.criar(quem, l.u, { data: hoje, nome: 'Outro', funcionamento: 'fechada', conjunto: 'retirada' })).rejects.toThrow(/Já há um dia especial/);
+
+    // As duas iguais voltam a ser um horário só; "só o delivery" deixa a retirada no de sempre
+    await dias.editar(quem, criado.id, { ...horas, fechaRetirada: '23:58' });
+    expect(await noBanco()).toEqual(['todos 23:58 Festa da rua festa']);
+    await dias.editar(quem, criado.id, horas);
+    await dias.editar(quem, criado.id, { funcionamento: 'horario', conjunto: 'entrega', abreRetirada: null, fechaRetirada: null });
+    expect(await noBanco()).toEqual(['entrega 23:58 Festa da rua festa']);
+    expect(await fechaAs()).toEqual({ entrega: '23:58', retirada: '23:57' });
+
+    // Excluir o dia tira os dois
+    await dias.editar(quem, criado.id, { ...horas, conjunto: 'todos' });
+    expect(await noBanco()).toHaveLength(2);
+    await dias.excluir(quem, criado.id);
+    expect(await noBanco()).toEqual([]);
+    expect(await fechaAs()).toEqual({ entrega: '23:56', retirada: '23:57' });
+    const novo: any = await dias.criar(quem, l.u, { data: hoje, nome: 'Nova', ...horas });
+    expect(await daLista()).toMatchObject({ proximos: 1, itens: [{ id: novo.id, retirada: { fecha: '23:59' } }] });
+  });
+
   // H2b: o Mister (C4) muda o dia especial mandando só o que muda — o serviço mantém o resto (V16): o período, a pausa, o
   // aviso, o "vale para" e o feriado ligado não voltam ao padrão.
   it('dias especiais: mudar só o nome ou só a hora mantém o resto; virar "outro horário" sem as horas é recusado', async () => {

@@ -1,5 +1,5 @@
 import type { DiaEspecialDoHorario } from '../../common/horario-da-data';
-import { conferirDiaEspecial, linhaDoAtendente, situacaoDosDiasEspeciais, textoDoAviso } from './dias-especiais';
+import { conferirDiaEspecial, juntarOsPares, linhaDoAtendente, linhasDoDia, situacaoDosDiasEspeciais, textoDoAviso } from './dias-especiais';
 import { situacaoAgoraParaAsInstrucoes } from './situacao-agora';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -27,6 +27,43 @@ describe('conferir o dia especial (o que a tela manda)', () => {
     expect(r.v).toMatchObject({ abre: '18:00', fecha: '21:00', avisoAntes: false, pausarCanais: true });
     const n: any = conferirDiaEspecial({ data: '2026-12-31', nome: 'Réveillon', funcionamento: 'normal', avisoAntes: true }, HOJE);
     expect(n.v).toMatchObject({ funcionamento: 'normal', avisoAntes: false, pausarCanais: false, abre: null });
+  });
+
+  // 26/12/2026, o dono: "não dá para cadastrar uma hora para delivery e uma para retirada pela caixa".
+  it('uma hora para o delivery e outra para a retirada: um dia só na tela, uma linha para cada no banco', () => {
+    const base = { data: '2026-12-31', nome: 'Véspera', funcionamento: 'horario', abre: '19:00', fecha: '22:00' };
+    const v = (dto: any) => (conferirDiaEspecial({ ...base, ...dto }, HOJE) as any).v;
+    const dois = v({ abreRetirada: '19:00', fechaRetirada: '00:30' });
+    expect(dois).toMatchObject({ conjunto: 'todos', abre: '19:00', fecha: '22:00', retirada: { abre: '19:00', fecha: '00:30' } });
+    expect(linhasDoDia(dois).map((l) => [l.conjunto, l.abre, l.fecha, l.nome])).toEqual([['entrega', '19:00', '22:00', 'Véspera'], ['retirada', '19:00', '00:30', 'Véspera']]);
+    // Só "a retirada fecha às 00:30": ela abre com o delivery.
+    expect(v({ fechaRetirada: '00:30' }).retirada).toEqual({ abre: '19:00', fecha: '00:30' });
+    // Iguais, vazias, só para um dos dois ou fora do "outro horário": um horário só.
+    for (const dto of [
+      { abreRetirada: '19:00', fechaRetirada: '22:00' },
+      { abreRetirada: null, fechaRetirada: null },
+      { abreRetirada: '', fechaRetirada: '' },
+      { conjunto: 'entrega', abreRetirada: '19:00', fechaRetirada: '00:30' },
+      { funcionamento: 'fechada', abreRetirada: '19:00', fechaRetirada: '00:30' },
+      { funcionamento: 'normal', abreRetirada: '19:00', fechaRetirada: '00:30' },
+    ]) {
+      expect(v(dto).retirada).toBeUndefined();
+      expect(linhasDoDia(v(dto))).toHaveLength(1);
+    }
+    expect(conferirDiaEspecial({ ...base, abreRetirada: '19h', fechaRetirada: '00:30' }, HOJE)).toEqual({ ok: false, erro: 'Escolha a hora em que a retirada abre e a hora em que ela fecha.' });
+    expect(conferirDiaEspecial({ ...base, abreRetirada: '20:00', fechaRetirada: '20:00' }, HOJE)).toEqual({ ok: false, erro: 'A hora de abrir e a de fechar da retirada são iguais.' });
+  });
+
+  it('a lista junta o par da mesma data e do mesmo nome; o que não é par fica como está', () => {
+    const horario = { funcionamento: 'horario' as const, abre: '19:00', fecha: '22:00' };
+    const e = esp({ ...horario, id: 'e', conjunto: 'entrega' });
+    const r = esp({ ...horario, id: 'r', conjunto: 'retirada', fecha: '00:30' });
+    for (const lista of [[e, r], [r, e]])
+      expect(juntarOsPares(lista)).toEqual([{ ...e, conjunto: 'todos', retirada: { abre: '19:00', fecha: '00:30' } }]);
+    for (const outro of [{ data: '2026-12-26' }, { dataFim: '2026-12-26' }, { nome: 'Obra' }, { funcionamento: 'fechada' as const }, { conjunto: 'entrega' as const }])
+      expect(juntarOsPares([e, { ...r, ...outro }])).toEqual([e, { ...r, ...outro }]);
+    // O par em dobro (a loja e a nuvem criaram o mesmo, ERR-640): um para cada, nenhum some.
+    expect(juntarOsPares([e, r, { ...e, id: 'e2' }, { ...r, id: 'r2' }])).toHaveLength(2);
   });
 
   it('as recusas: passado, data inválida, "até" antes do dia, período longo, nome vazio ou longo, liga/desliga fora de true/false', () => {

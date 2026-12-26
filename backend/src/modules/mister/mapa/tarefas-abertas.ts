@@ -84,6 +84,9 @@ function camposDoDiaEspecial(criar: boolean): readonly CampoDaTarefa[] {
     // Criar sem dizer vale para os dois, como na tela, e o "Vou fazer" diz isso: na loja em que a retirada fecha mais tarde que
     // o delivery, o dia com outro horário corta a retirada (ERR-1980). Mudar sem dizer mantém o de antes.
     { nome: 'conjunto', tipo: 'opcao', rotulo: 'Vale para', opcoes: VALE_PARA, ...(criar ? { padrao: 'todos' } : {}) },
+    // Uma hora para o delivery e outra para a retirada no mesmo dia (26/12/2026): "abre" e "fecha" são as do delivery.
+    { nome: 'abreRetirada', tipo: 'hora', rotulo: 'A retirada abre às' },
+    { nome: 'fechaRetirada', tipo: 'hora', rotulo: 'A retirada fecha às' },
     { nome: 'avisoAntes', tipo: 'booleano', rotulo: 'Avisar no cardápio 3 dias antes' },
     { nome: 'feriadoChave', tipo: 'texto', rotulo: 'Feriado respondido (a chave da lista "sem resposta")', maxLetras: 80 },
   ];

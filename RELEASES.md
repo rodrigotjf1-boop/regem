@@ -83,6 +83,10 @@
   e "NADA A COBRAR" na via; o "Finalizar" de vários que diz quantos finalizou e o motivo de cada um que ficou; e a faixa "Caixa de
   entregas fechado" do Painel, que num celular estreito espremia o texto (ERR-2004). A forma de pagamento certa na nota fiscal vale nos
   dois lados. Sem `.exe` e sem APK.
+- **O dia especial com uma hora para o delivery e outra para a retirada (26/12; ERR-2033; sem migration) — vale na nuvem com o deploy do
+  merge; a tela do servidor da loja leva com o `.zip`.** O dia salvo pela nuvem desce para a loja como duas linhas que a 1.30.23 já
+  entende (uma da entrega, uma da retirada): o cardápio, a escala e a cozinha dela seguem certos. Até o `.zip`, a tela aberta pelo
+  servidor da loja mostra esse dia em duas linhas e a caixa dela só aceita uma hora. Sem `.exe` e sem APK.
 - **A noite de Natal do atendente e o robô do outro lado (26/12; ERR-2009 a ERR-2017; sem migration) — só na nuvem, com o deploy do
   merge.** O robô de outra empresa não abre mais caso para a equipe; o pedido que começou antes do fechamento termina também com o
   agendado ligado; o horário do feriado dentro da semana; a retirada pronta com a loja fechada; o que a equipe respondeu; o bairro
