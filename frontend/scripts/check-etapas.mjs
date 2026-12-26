@@ -14,6 +14,9 @@ const tmp = mkdtempSync(join(tmpdir(), 'check-etapas-'));
 const arquivos = [
   ['br', join(raiz, '..', '..', '..', 'lib', 'br.ts')],
   ['tipos-template', join(raiz, 'tipos-template.ts')],
+  ['endereco-da-entrega', join(raiz, 'endereco-da-entrega.ts')],
+  // A mesma regra no servidor: as duas têm de responder igual (ERR-2008).
+  ['endereco-do-servidor', join(raiz, '..', '..', '..', '..', '..', 'backend', 'src', 'modules', 'cardapio', 'endereco-da-entrega.ts')],
   ['etapas', join(raiz, 'etapas.ts')],
 ];
 for (const [nome, caminho] of arquivos) {
@@ -21,11 +24,14 @@ for (const [nome, caminho] of arquivos) {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
   })
     .outputText.replace("'./tipos-template'", "'./tipos-template.mjs'")
+    .replace("'./endereco-da-entrega'", "'./endereco-da-entrega.mjs'")
     .replace("'@/lib/br'", "'./br.mjs'");
   writeFileSync(join(tmp, `${nome}.mjs`), js);
 }
 const { etapasAtivas, falta, faltaNoPedido, rotuloAvancar, tituloEtapa, foraDaAreaDoRaio, consultaDaRua, chaveDoBairro, pedeBairro } = await import(pathToFileURL(join(tmp, 'etapas.mjs')).href);
 const { templateDe, ehTemplate, dadosNaEntrega } = await import(pathToFileURL(join(tmp, 'tipos-template.mjs')).href);
+const daTela = await import(pathToFileURL(join(tmp, 'endereco-da-entrega.mjs')).href);
+const doServidor = await import(pathToFileURL(join(tmp, 'endereco-do-servidor.mjs')).href);
 
 let n = 0;
 const caso = (nome, fn) => {
@@ -54,6 +60,23 @@ const est = (p = {}, chk = {}) => ({
 });
 
 try {
+  caso('ERR-2008: a rua com uma letra só ("R", "T") ou só o tipo não fecha o endereço, e a tela responde como o servidor', () => {
+    const sem = ['R', 'T', 'r', 'G', ' R ', 'R.', 'Rua', 'RUA ', 'Av', 'Av.', 'Avenida da', 'Travessa', 'Rua do', 'Praça', '-', '.', 'É'];
+    const com = ['Rua G', 'R. T', 'Rua E', 'Rua 12', '16', 'Penha', 'Av. Brasil', 'Rua da Paz', 'Travessa São José', 'R 7', 'Estrada do Portela', 'Rua Ó'];
+    for (const rua of sem) {
+      assert.equal(daTela.ruaEscrita(rua), false, rua);
+      assert.deepEqual(falta('entrega', est({}, { rua })), { campo: 'rua', mensagem: 'Escreva o nome da rua completo' }, rua);
+    }
+    for (const rua of com) {
+      assert.equal(daTela.ruaEscrita(rua), true, rua);
+      assert.equal(falta('entrega', est({}, { rua })), null, rua);
+    }
+    for (const rua of [...sem, ...com, '', null, undefined, 7])
+      for (const numero of ['', '10', null])
+        for (const referencia of ['', 'portão azul', undefined])
+          assert.deepEqual(daTela.faltaNoEndereco({ rua, numero, referencia }), doServidor.faltaNoEndereco({ rua, numero, referencia }), String(rua));
+  });
+
   caso('template: valor desconhecido ou layout antigo cai no Regem Fluxo', () => {
     for (const v of ['classic', 'fastfood', 'grid', '', null, undefined, 7]) assert.equal(templateDe(v), 'fluxo');
     for (const v of ['galeria', 'balcao', 'oferta', 'fluxo']) assert.equal(templateDe(v), v);
@@ -92,7 +115,10 @@ try {
     assert.equal(falta('entrega', est({}, { bairroId: '' })).campo, 'bairroId');
     assert.equal(falta('entrega', est({ temBairros: false }, { bairroId: '' })).mensagem, 'Esta loja ainda não tem área de entrega');
     assert.equal(falta('entrega', est({}, { rua: '  ' })).campo, 'rua');
-    assert.equal(falta('entrega', est({}, { numero: '' })), null);
+    // sem o número, só com o complemento (a casa sem número)
+    assert.equal(falta('entrega', est({}, { numero: '' })).campo, 'numero');
+    assert.equal(falta('entrega', est({}, { numero: '', referencia: 'Lote 7, portão azul' })), null);
+    assert.equal(falta('revisar', est({}, { numero: '' })).campo, 'numero');
   });
 
   caso('entrega por raio: não pede bairro, pede a localização', () => {
