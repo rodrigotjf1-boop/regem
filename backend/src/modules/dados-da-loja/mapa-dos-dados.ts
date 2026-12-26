@@ -264,8 +264,8 @@ const OUTROS: LinhaDoMapa[] = [
   ...fica('outros', 'O fornecedor e quem recebe da loja.',
     'fornecedor', 'fornecedor_recebe', 'fornecedor_recebe_historico', 'conta_pagar', 'conta_pagar_evento', 'conta_pagar_baixa', 'conta_todo_mes', 'titulo_financeiro',
     'nota_compra', 'nota_compra_evento', 'nota_compra_resposta', 'mister_de_para', 'quem_cobra'),
-  ...fica('outros', 'O contador da loja.', 'contador', 'fiscal_conferencia_lote', 'conciliacao_config', 'conciliacao_fechamento'),
-  ...fica('outros', 'O papel da loja: alvará, contrato, seguro, conta.', 'vencimento_papel', 'vencimento_mandado', 'vencimento_ficha', 'taxa_combinada'),
+  ...fica('outros', 'O contador da loja.', 'contador', 'fiscal_conferencia_lote', 'conciliacao_config', 'conciliacao_fechamento', 'obrigacao_ajuste'),
+  ...fica('outros', 'O papel da loja: alvará, contrato, seguro, conta, guia de imposto.', 'vencimento_papel', 'vencimento_mandado', 'vencimento_ficha', 'taxa_combinada', 'obrigacao_guia'),
   ...fica('outros', 'O entregador da plataforma, que não é cliente da loja.', 'pedido_logistica'),
   ...fica('outros', 'Quem trabalha na DMS.', 'usuario_distribuicao', 'distribuicao_auditoria', 'suporte_sessao', 'dependencia_vencida', 'revenda'),
 ];
@@ -282,6 +282,7 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
     'impressao_edge_feito', 'lancamento_caixa', 'dados_pedido_evento', 'dados_codigo',
   ],
   'a data e a conta tiradas de um papel da loja': ['vencimento_data', 'vencimento_consumo'],
+  'o passo da agenda de impostos (data, valor e código) e o sim ou não da empresa sobre eles': ['obrigacao_evento', 'obrigacao_pergunta'],
   'o extrato do banco, com o nome de quem pagou já escondido na gravação': ['banco_lancamento'],
   // Quem gravar o relatório da maquininha ou do vale em `conciliacao_informado_item` tira o nome de quem pagou, como no extrato.
   'a conta do repasse, com o número do pedido, o valor, a data e o motivo que a loja escreveu': [
