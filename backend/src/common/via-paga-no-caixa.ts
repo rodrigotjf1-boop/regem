@@ -22,7 +22,8 @@ const NOMES: Record<string, string> = {
 export function nomeDaForma(forma?: string | null): string {
   const t = String(forma ?? '').trim();
   if (!t) return 'Dinheiro';
-  return NOMES[t.toLowerCase()] ?? t;
+  // O pagamento dividido vem junto ("dinheiro + pix"): cada parte com o seu nome.
+  return t.split(' + ').map((x) => NOMES[x.trim().toLowerCase()] ?? x.trim()).join(' + ');
 }
 
 /**

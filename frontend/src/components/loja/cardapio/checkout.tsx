@@ -6,15 +6,16 @@ import { tempoDaArea } from '@/lib/area-entrega';
 import { AvisoOrigem } from '@/components/loja/aviso-origem';
 import type { Cardapio } from './use-cardapio';
 import { EvTrilha } from '../eventos/contexto';
+import { faltaNoEndereco } from './endereco-da-entrega';
 import { rotuloAvancar, tituloEtapa, type Etapa } from './etapas';
 import { OPCOES_TEMPLATE } from './tipos-template';
 import { brl, Caixa, Foto, Ic, irAoCampo, Qtd, type NomeIcone } from './partes';
 import { PedidoIgualDialogo } from './pedido-igual-dialogo';
 import { AgendadoJanelas } from './agendado-janelas';
-import { premioNestePedido } from '@/lib/premio-do-plano';
 import { PremioNaSacola, PremioNoPagamento } from './premio-no-fechamento';
 import { PontoNoFechamento } from './ponto-no-fechamento';
 import { esperaDoMinimo, guardadoNoCampo, rotuloDoCupom, textoDaEspera } from './cupom-na-tela';
+import { textoDaRecusa, TITULO_DA_RECUSA } from './retirada-recusada';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -174,6 +175,25 @@ export function Checkout({ c }: { c: Cardapio }) {
           <p role="alert" className="p-erro">
             {c.erroEnvio}
           </p>
+        )}
+        {/* A retirada de quem não busca (mig 629): só com o Pix pago agora, ou só a entrega. Não conta o motivo (V79). */}
+        {c.recusaRetirada && (etapa === 'entrega' || etapa === 'pagamento' || etapa === 'revisar') && (
+          <div role="alert" className="p-erro" data-retirada-recusada={c.recusaRetirada}>
+            <b className="block">{TITULO_DA_RECUSA[c.recusaRetirada]}</b>
+            <span className="block font-normal">{textoDaRecusa(c.recusaRetirada, c.dispEntrega)}</span>
+            <span className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+              {c.recusaRetirada === 'indisponivel' && c.dispEntrega && (
+                <button type="button" className="min-h-8 underline underline-offset-2" onClick={() => c.setChk((s: any) => ({ ...s, tipo: 'entrega' }))}>
+                  Pedir para entregar
+                </button>
+              )}
+              {c.loja?.whatsapp && (
+                <a className="flex min-h-8 items-center underline underline-offset-2" href={`https://wa.me/${soNumeros(c.loja.whatsapp)}`} target="_blank" rel="noreferrer">
+                  Falar com a loja
+                </a>
+              )}
+            </span>
+          </div>
         )}
         {/* Pedido igual (mig 360): depois do "Não, foi engano" — nada foi enviado e o carrinho continua. */}
         {c.avisoRepetido && (
@@ -464,7 +484,7 @@ function Resumo({ c, completo }: { c: Cardapio; completo: boolean }) {
       )}
       {c.premioDesc > 0 && (
         <div className="gr">
-          <span>Prêmio · {c.premioItem?.nome ?? premioNestePedido(c.premio.recompensa)}</span>
+          <span>Desconto plano fidelidade{c.premioItem ? ` · ${c.premioItem.nome}` : ''}</span>
           <span>− {brl(c.premioDesc)}</span>
         </div>
       )}
@@ -637,7 +657,6 @@ function TipoRecebimento({ c }: { c: Cardapio }) {
 
 function Endereco({ c }: { c: Cardapio }) {
   const set = (patch: any) => c.setChk((s: any) => ({ ...s, ...patch }));
-  const [editar, setEditar] = useState(false);
   const [geo, setGeo] = useState('');
   const [cepAberto, setCepAberto] = useState(false);
   const [cep, setCep] = useState('');
@@ -649,8 +668,11 @@ function Endereco({ c }: { c: Cardapio }) {
   const localOk = c.areaRaio ? !!(c.chk.lat && c.chk.lng) || !!c.entregaPeloBairro : !!c.chk.bairroId;
   // A rua fora do mapa, entregue pelo bairro: o ponto de referência deixa de ser opcional (a regra do servidor).
   const referenciaObrigatoria = !!c.entregaPeloBairro?.peloBairro;
-  const completo = !!String(c.chk.rua ?? '').trim() && localOk;
-  // Regem Fluxo: endereço já conhecido aparece resumido, com "Trocar".
+  const completo = !faltaNoEndereco(c.chk) && localOk;
+  // Regem Fluxo: o endereço que JÁ estava completo ao abrir a etapa aparece resumido, com "Trocar". O formulário aberto só
+  // fecha saindo da etapa: antes, a primeira letra da rua o fechava, e o pedido saía com "R" no endereço (ERR-2008).
+  const [editar, setEditar] = useState(!completo);
+  if (!completo && !editar) setEditar(true);
   const resumido = c.template === 'fluxo' && completo && !editar && c.temCliente;
   const ehSalvo = (e: any) => (e.logradouro ?? '') === (c.chk.rua ?? '') && String(e.numero ?? '') === String(c.chk.numero ?? '');
   const jaSalvo = salvos.some(ehSalvo);
@@ -777,7 +799,7 @@ function Endereco({ c }: { c: Cardapio }) {
             placeholder={referenciaObrigatoria ? 'Perto de quê? Cor do portão, comércio ao lado' : 'Apto, bloco, referência'}
           />
         </div>
-        <div className="c-f">
+        <div className="c-f" data-campo="numero">
           <label htmlFor="lp-num">Número</label>
           <input
             id="lp-num"
@@ -1046,9 +1068,11 @@ function PromocoesCaixa({ c }: { c: Cardapio }) {
 }
 
 function SecaoDados({ c }: { c: Cardapio }) {
-  const [editar, setEditar] = useState(false);
   const ok = !!String(c.chk.nome ?? '').trim() && soNumeros(c.chk.telefone).length >= 10;
-  // Regem Fluxo: cliente reconhecido vê os dados resumidos, com "Trocar".
+  // Regem Fluxo: cliente reconhecido vê os dados resumidos, com "Trocar" — os que já estavam completos ao abrir a etapa (a
+  // primeira letra do nome fechava o formulário, como a da rua: ERR-2008).
+  const [editar, setEditar] = useState(!ok);
+  if (!ok && !editar) setEditar(true);
   if (c.template === 'fluxo' && c.temCliente && ok && !editar) {
     return (
       <div className="c-sec">

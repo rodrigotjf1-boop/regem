@@ -14,6 +14,7 @@ import { metaDoFunil } from '../perfil-cliente/interacoes-do-cardapio';
 import { segredoDoRoboOk } from '../../common/segredo-robo';
 import { comNomeDoEntregadorParaOCliente } from '../../common/entregador-para-o-cliente';
 import { areaDaLinha, areaDoPonto, bairroDaLista, coberturaDoBairro, conferirAreas, marcaDoBairro, pontoNoContorno, recusaDaArea, type AreaDesenhada } from './area-de-entrega';
+import { faltaNoEndereco } from './endereco-da-entrega';
 import { entregaConferidaParaOCliente } from './entrega-pelo-bairro';
 import {
   ajusteRepetidoDaLinha,
@@ -47,6 +48,8 @@ import {
 } from '../../common/pedido-agendado';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ChegadaService } from '../chegada/chegada.service';
+import { type Recusa as RecusaDaRetirada } from '../retirada-nao-buscada/retirada-nao-buscada';
+import { RetiradaNaoBuscadaService } from '../retirada-nao-buscada/retirada-nao-buscada.service';
 import { AniversarioService } from '../aniversario/aniversario.service';
 import { palavrasDe, type DadosDaBusca } from './robo-busca';
 import { MAIS_PEDIDOS_DIAS, type VendidoNoPeriodo } from './robo-mais-pedidos';
@@ -83,6 +86,7 @@ import {
 } from '../../common/preco-do-canal';
 import { conferirCupomDoGestor, cupomDeFreteSemEfeito, cupomForaDeVigor, descontoDoCupomCent, usoDoCupomNaoCabe } from './regras-do-cupom';
 import { lerPagamentoDaAlteracao, pagamentoNaPorta } from '../pedido-alterado/pedido-alterado';
+import { DESCONTO_DA_FIDELIDADE } from '../../common/desconto-da-fidelidade';
 import { ratearCentavos } from '../../common/rateio';
 import { conferirEtapasDaLinha, regraDaEtapa, rotuloDaEscolha } from '../../common/adicionais';
 import { geocode, montarEndereco, pontoDoBairro, pontoDoEndereco } from '../../common/geocode';
@@ -318,7 +322,23 @@ export class CardapioService {
     @Optional() private readonly messenger?: MessengerService,
     // A página de vagas no assunto "vaga" (F3 de Vagas): o robô só manda o link com o módulo "vagas" ligado na loja.
     @Optional() private readonly modulos?: ModuloService,
+    // Quem não busca os pedidos (mig 629): o bloqueio da retirada. Opcional: sem ela, uma instância só com o banco.
+    @Optional() private readonly retiradaInj?: RetiradaNaoBuscadaService,
   ) {}
+
+  private retiradaLocal?: RetiradaNaoBuscadaService;
+  /**
+   * Este telefone pode pedir para RETIRAR nesta loja (mig 629)? `null` = pode. A mesma porta para o checkout do cardápio online e o
+   * atendente do WhatsApp (V169); a loja que não ligou o bloqueio nunca recusa. O pedido lançado à mão pela loja não passa aqui.
+   */
+  async recusaDaRetirada(cfg: any, telefone: unknown, o: { pagaAntes: boolean; provado: boolean; temPix?: boolean }): Promise<RecusaDaRetirada | null> {
+    this.retiradaLocal ??= this.retiradaInj ?? new RetiradaNaoBuscadaService(this.db);
+    return this.retiradaLocal.recusa(cfg.tenantId, cfg.unidadeId ?? null, telefone, {
+      ...o,
+      temPix: async () => o.temPix ?? (await this.temPixOnlineNoCardapio(cfg)),
+      temEntrega: cfg.tipoDelivery !== false,
+    });
+  }
 
   private chegadaLocal?: ChegadaService;
   private get chegada(): ChegadaService {
@@ -4458,6 +4478,11 @@ export class CardapioService {
     if (p.status === 'cancelado') return { situacao: 'cancelado' };
     if (p.canal !== 'cardapio' || p.status !== 'novo' || p.statusPagamento !== 'aguardando' || (p.sinalStatus && p.sinalStatus !== 'nao'))
       throw new ConflictException({ statusCode: 409, code: 'PIX_NAO_AGUARDA', message: 'Este pedido não está esperando o Pix.' });
+    // Quem só retira pagando antes (mig 629) não troca o Pix pelo balcão depois de pedir.
+    if (p.tipo === 'retirada') {
+      const naRetirada = await this.recusaDaRetirada({ tenantId, unidadeId: p.unidadeId ?? null }, p.clienteTelefone, { pagaAntes: false, provado: true, temPix: true });
+      if (naRetirada) throw new ConflictException({ statusCode: 409, code: naRetirada.code, message: naRetirada.message });
+    }
 
     // 1. O Pix no banco: sem cobrança gerada, nada a cancelar.
     if (p.gatewayPaymentId) {
@@ -6449,6 +6474,10 @@ export class CardapioService {
     let taxaCheia = 0; // frete antes das promoções (mig 241 — quem banca o frete grátis)
     let bairroNome: string | undefined;
     if (tipo === 'entrega') {
+      // A rua escrita e o número (ou o complemento): a mesma regra da tela, antes de o pedido existir (ERR-2008 — seis pedidos
+      // saíram só com "R" ou "T"). O atendente do WhatsApp tem a conferência dele (`enderecoConferido`).
+      const falta = (dto as any)._sistema || interno.telefoneVerificado === true ? null : faltaNoEndereco(dto);
+      if (falta) throw new BadRequestException({ statusCode: 400, code: 'ENDERECO_INCOMPLETO', message: `${falta.mensagem}.` });
       const t = await this.taxaDeEntrega(cfg, dto, total);
       ({ taxa, taxaCheia, bairroNome } = t);
       // Fora da área (ERR-470): recusa ANTES de o pedido existir — e, assim, antes do Pix. A ocorrência da recorrência
@@ -6549,6 +6578,12 @@ export class CardapioService {
           ? 'Esta encomenda pede um sinal online, e a loja não está recebendo pagamento online agora. Fale com a loja.'
           : 'Esta loja não está recebendo pagamento online agora. Escolha outra forma de pagamento.',
       );
+    // O cliente bloqueado para retirada (mig 629): antes de gravar. O pedido que saiu de graça não tem o que pagar antes. A
+    // ocorrência da recorrência (`_sistema`) já foi combinada na assinatura.
+    if (tipo === 'retirada' && !orcamento && !(dto as any)._sistema) {
+      const naRetirada = await this.recusaDaRetirada(cfg, dto.telefone, { pagaAntes: online || nadaAPagar, provado: interno.telefoneVerificado === true });
+      if (naRetirada) throw new BadRequestException({ statusCode: 400, code: naRetirada.code, message: naRetirada.message });
+    }
 
     // O pedido do cardápio tem UM número: o do Regem, que o `ingest` reserva com a trava da empresa e grava também como código
     // (pedido do dono, 24/12/2026: "nao tem logica ter dois numeros"). Até lá o cliente recebia um contador só do cardápio
@@ -6570,7 +6605,7 @@ export class CardapioService {
       },
       {
         origem: 'fidelidade',
-        rotulo: premio.plano ? `Resgate · ${premio.plano}` : 'Resgate de fidelidade',
+        rotulo: DESCONTO_DA_FIDELIDADE,
         campanha: premio.plano as string | undefined,
         cent: paraCentavos(premio.desconto || 0),
       },

@@ -408,6 +408,17 @@ describe('pedido alterado — a forma de pagar na porta (C14)', () => {
     expect(pagamentoNaPorta(naEntrega(), [{ forma: 'entrega', meio: 'cartao', valor: null, troco: null }], 0)).toMatchObject({ ok: false, recusa: { code: 'PAGO_ONLINE' } });
   });
 
+  // 25/12/2026: o prêmio da fidelidade cobriu tudo — ninguém pagou, e não há o que devolver; com um item à parte, a forma entra.
+  it('o pedido sem custo não é "já pago": a recusa diz que não há nada a pagar; com algo à parte, a forma vale para ele', () => {
+    const deGraca = naEntrega({ total: 0, desconto: 50, trocoPara: null, formaPagamento: 'a_combinar', pagamentos: [{ rotulo: 'a_combinar', valor: 0, prepago: false }] });
+    const cartao = [{ forma: 'entrega', meio: 'cartao' as const, valor: null, troco: null }];
+    const r: any = pagamentoNaPorta(deGraca, cartao, 0);
+    expect(r).toMatchObject({ ok: false, recusa: { code: 'SEM_CUSTO' } });
+    expect(r.recusa.message).toBe('Este pedido saiu sem custo: não há nada a pagar.');
+    const comItem: any = pagamentoNaPorta({ ...deGraca, total: 7, pagamentos: [{ rotulo: 'a_combinar', valor: 7, prepago: false }] }, cartao, 700);
+    expect(comItem).toMatchObject({ ok: true, valores: { aReceber: 7, mudanca: { de: 'A combinar', para: 'Cartão (maquininha)' } } });
+  });
+
   it('a parte pré-paga fica como está; a nota igual ao valor é "sem troco"; o pedido já assim é "igual"', () => {
     const misto = naEntrega({
       total: 80,

@@ -6,6 +6,7 @@ import { DRIZZLE, DrizzleDB } from '../../../db/drizzle.module';
 import { ehServidorLocal } from '../../../common/modo';
 import { fetchExterno } from '../../../common/fetch-externo';
 import { hojeISO, somarDias } from '../../../common/data';
+import { JANELA_DO_CASAR } from '../../banco-repasses/casar-pelo-valor';
 import {
   DIAS_DAS_SEMANAS,
   HORAS_ENTRE_LEITURAS,
@@ -413,7 +414,7 @@ export class Food99RepassesService {
                 on l.tenant_id = p.tenant_id
                and (p.unidade_id is null or l.unidade_id = p.unidade_id)
                and l.valor_centavos = p.valor_centavos
-               and l.data between p.saque_em - 2 and p.saque_em + 5
+               and l.data between p.saque_em - ${JANELA_DO_CASAR.antes}::int and p.saque_em + ${JANELA_DO_CASAR.depois}::int
                and l.situacao in ('a_conferir', 'so_no_banco')
                and l.retificado_em is null
                and (l.tipo is null or l.tipo = 'venda_99')

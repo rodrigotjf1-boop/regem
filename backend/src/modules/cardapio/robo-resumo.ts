@@ -3,7 +3,10 @@ import { BadRequestException } from '@nestjs/common';
 import { paraCentavos, paraReais } from '../../util/dinheiro';
 import { inicioDoPreparo, preparoDoTipo, quandoDaCozinha, quandoDoAgendado } from '../../common/pedido-agendado';
 import { reais } from './robo-consultas';
+import { linhasDeDesconto } from '../../common/desconto-da-fidelidade';
 import { nomeDaForma } from '../../common/via-paga-no-caixa';
+import { pedidoSemCusto } from '../delivery/valor-na-porta';
+import { linhasDoMeio } from '../delivery/via-do-delivery';
 
 // O RESUMO DO PEDIDO REGISTRADO PELO ROBÔ (Fase 5, F4 — pedido do dono de 30/10/2026): o texto que o cliente recebe no
 // WhatsApp quando o pedido entra no Regem. Sai do pedido GRAVADO (`pedido_externo`), nunca do que a IA lembra: número,
@@ -53,8 +56,25 @@ export type ParaConferir = {
 /** No lugar da forma de pagamento, quando o desconto cobriu o pedido inteiro (ERR-1978). */
 export const NADA_A_PAGAR = 'Nada a pagar neste pedido 🎉';
 
-/** O pedido GRAVADO saiu de graça: o desconto (o prêmio da fidelidade, os vales) cobriu o total. */
-const saiuDeGraca = (ped: any): boolean => ped?.total != null && !(Number(ped.total) > 0) && Number(ped?.desconto) > 0;
+/** O desconto do pedido gravado, uma linha por nome: "Desconto plano fidelidade" separado do cupom e do cashback. */
+const linhasDoDesconto = (ped: any): string[] => linhasDeDesconto(ped).map((d) => `${d.rotulo}: −${reais(d.valor)}`);
+
+/**
+ * O que fica entre o subtotal com a entrega e o total, no pedido JÁ FEITO: a conta que o cliente confere tem de fechar. O pedido de
+ * canal (Anota Aí, iFood, 99) guarda o desconto e a taxa de serviço só no detalhe: em 25/12/2026 o resumo de um pedido do Anota Aí
+ * saiu com subtotal R$ 88,00, entrega R$ 14,00 e total R$ 94,50, sem o frete grátis de R$ 7,50. Quando as linhas de sempre não
+ * fecham, valem as da via do entregador (`linhasDoMeio`), que só voltam quando fecham. O desconto da entrega vem primeiro, logo
+ * abaixo da linha da taxa, como na via (pedido do dono, 26/12/2026) — só quando a taxa escrita é a cheia: a líquida já saiu com ele.
+ */
+function linhasEntreSubtotalETotal(ped: any, subtotal: number, taxa: number, total: number): string[] {
+  const somaCent = linhasDeDesconto(ped).reduce((s, d) => s + paraCentavos(d.valor), 0);
+  if (paraCentavos(subtotal) + paraCentavos(taxa) - somaCent === paraCentavos(total)) return linhasDoDesconto(ped);
+  const meio = linhasDoMeio(ped, subtotal, taxa, total);
+  if (!meio) return linhasDoDesconto(ped);
+  const menos = (d: { rotulo: string; valor: number }) => `${d.rotulo}: −${reais(d.valor)}`;
+  const daEntrega = meio.entrega && paraCentavos(meio.entrega.cheia) === paraCentavos(taxa) ? meio.entrega.descontos : [];
+  return [...daEntrega.map(menos), ...meio.taxas.map((t) => `${t.rotulo}: ${reais(t.valor)}`), ...meio.descontos.map(menos)];
+}
 
 /** As opções do resumo para conferir (os três botões). */
 export const OPCOES_DA_CONFERENCIA = ['Pode registrar', 'Pôr observação', 'Quero mudar algo'];
@@ -312,11 +332,10 @@ export function resumoDoPedido(
   l.push('');
   const subtotal = ped?.valorBruto != null ? Number(ped.valorBruto) : paraReais(somaCent);
   const taxa = Number(ped?.taxaEntrega) || 0;
-  const desconto = Number(ped?.desconto) || 0;
   const total = Number(ped?.total) || 0;
   l.push(`Subtotal: ${reais(subtotal)}`);
   if (ped?.tipo === 'entrega') l.push(taxa > 0 ? `Taxa de entrega: ${reais(taxa)}` : 'Entrega: *grátis* 🎉');
-  if (desconto > 0) l.push(`Desconto: −${reais(desconto)}`);
+  l.push(...linhasDoDesconto(ped));
   l.push(`💰 *Total: ${reais(total)}*`);
   const ganho = linhaDoGanho(opts.ganho?.valor, opts.ganho?.pontos, true);
   if (ganho) l.push(ganho);
@@ -336,9 +355,10 @@ export function resumoDoPedido(
     l.push(`⏱️ ${ped?.tipo === 'entrega' ? 'Previsão de entrega' : 'Fica pronto em'}: até ${Number(opts.tempoMin)} min`);
   l.push('');
   l.push('💳 *Pagamento*');
-  l.push(saiuDeGraca(ped) ? NADA_A_PAGAR : opts.formaNome || String(ped?.formaPagamento ?? 'a combinar'));
+  const deGraca = pedidoSemCusto(ped);
+  l.push(deGraca ? NADA_A_PAGAR : opts.formaNome || String(ped?.formaPagamento ?? 'a combinar'));
   const troco = ped?.trocoPara != null ? Number(ped.trocoPara) : null;
-  if (troco != null && troco > 0) l.push(linhaDoTroco(troco, total));
+  if (!deGraca && troco != null && troco > 0) l.push(linhaDoTroco(troco, total));
   // A observação geral do pedido (F5): a gravada, quando o pedido tiver o campo; senão a do carrinho.
   const obs = String(ped?.observacao ?? opts.observacao ?? '').trim();
   if (obs) {
@@ -388,7 +408,7 @@ const CANAL_PARA_O_CLIENTE: Record<string, string> = {
  * "Ifood-online-pix-payin", "OTHER"): o pago online diz que está pago, o Pix diz se caiu, o código cru nunca aparece.
  */
 export function formaDoPedidoParaOCliente(ped: any): string {
-  if (saiuDeGraca(ped)) return NADA_A_PAGAR;
+  if (pedidoSemCusto(ped)) return NADA_A_PAGAR;
   const f = String(ped?.formaPagamento ?? '').trim();
   if (!f) return 'a combinar';
   // O online que ainda não caiu (o Pix automático do Cardápio Web) não está pago.
@@ -468,11 +488,10 @@ export function textoDoPedidoFeito(ped: any, opts: { tempoMin?: number | null; a
   l.push('');
   const subtotal = ped?.valorBruto != null ? Number(ped.valorBruto) : paraReais(somaCent);
   const taxa = Number(ped?.taxaEntrega) || 0;
-  const desconto = Number(ped?.desconto) || 0;
   const total = Number(ped?.total) || 0;
   if (subtotal > 0) l.push(`Subtotal: ${reais(subtotal)}`);
   if (ped?.tipo === 'entrega') l.push(taxa > 0 ? `Taxa de entrega: ${reais(taxa)}` : 'Entrega: *grátis* 🎉');
-  if (desconto > 0) l.push(`Desconto: −${reais(desconto)}`);
+  l.push(...linhasEntreSubtotalETotal(ped, subtotal, ped?.tipo === 'entrega' ? taxa : 0, total));
   l.push(`💰 *Total: ${reais(total)}*`);
   l.push('');
   if (ped?.tipo === 'entrega') {
@@ -490,7 +509,7 @@ export function textoDoPedidoFeito(ped: any, opts: { tempoMin?: number | null; a
   l.push('💳 *Pagamento*');
   l.push(formaDoPedidoParaOCliente(ped));
   const troco = ped?.trocoPara != null ? Number(ped.trocoPara) : null;
-  if (troco != null && troco > 0) l.push(linhaDoTroco(troco, total));
+  if (!pedidoSemCusto(ped) && troco != null && troco > 0) l.push(linhaDoTroco(troco, total));
   const obs = String(ped?.observacao ?? '').trim();
   if (obs) {
     l.push('');

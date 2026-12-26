@@ -33,7 +33,7 @@ export type Destino = 'sai' | 'sem_nome' | 'fica';
 export type Meio = 'cadastro' | 'telefone' | 'chave' | 'pedido' | 'comanda' | 'cozinha' | 'candidato' | 'conversa';
 
 /** A linha da lista "O que a loja tem" em que a tabela entra. */
-export type Parte = 'cadastro' | 'conversas' | 'pedidos' | 'cashback' | 'pontos' | 'avaliacoes' | 'casos' | 'notas' | 'promocao' | 'vaga' | 'decisao';
+export type Parte = 'cadastro' | 'conversas' | 'pedidos' | 'cashback' | 'pontos' | 'avaliacoes' | 'casos' | 'retirada' | 'notas' | 'promocao' | 'vaga' | 'decisao';
 
 export interface LinhaDoMapa {
   tabela: string;
@@ -170,6 +170,10 @@ const CLIENTE: LinhaDoMapa[] = [
   sai('cliente', 'pontos', 'clube_direito', { cadastro: 'cliente_id', chave: 'chave_telefone' }, 'Os prêmios do Clube.'),
   // O cupom que só ela usava perde a regra E sai do ar (`apagar-pelo-mapa.ts`): sem a regra, ele valeria para qualquer um.
   sai('cliente', 'pontos', 'cupom_regra', { cadastro: 'cliente_id', chave: 'chave_telefone' }, 'Para quem o cupom vale.'),
+
+  // ── A RETIRADA QUE NINGUÉM BUSCOU ─────────────────────────────────────────────────────────────────────────────────────────────────
+  sai('cliente', 'retirada', 'retirada_nao_buscada', { pedido: 'id', cadastro: 'cliente_id', chave: 'telefone_chave' }, 'Os pedidos prontos que a pessoa não foi buscar.'),
+  sai('cliente', 'retirada', 'retirada_cliente', { chave: 'telefone_chave' }, 'Se a pessoa pode retirar na loja, e o motivo que a loja escreveu.'),
 
   // ── O PEDIDO DE DADOS: a prova fica, sem o nome ──────────────────────────────────────────────────────────────────────────────────
   sai('cliente', 'cadastro', 'dados_arquivo', { cadastro: 'cliente_id', candidato: 'candidato_id' }, 'A cópia dos dados que ainda valia.'),

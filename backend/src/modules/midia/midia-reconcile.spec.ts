@@ -50,7 +50,7 @@ descrever('a réplica das imagens do catálogo (Postgres)', () => {
 
   afterAll(async () => {
     for (const T of empresas) {
-      for (const tab of ['produto', 'categoria_produto', 'opcao', 'cardapio_config']) await q(`delete from ${tab} where tenant_id = $1`, [T]).catch(() => undefined);
+      for (const tab of ['produto', 'categoria_produto', 'opcao', 'cardapio_config', 'cozinha_medida']) await q(`delete from ${tab} where tenant_id = $1`, [T]).catch(() => undefined);
       await q(`delete from empresa where id = $1`, [T]).catch(() => undefined);
     }
     if (antes === undefined) delete process.env.EDGE_MODE;
@@ -108,6 +108,23 @@ descrever('a réplica das imagens do catálogo (Postgres)', () => {
     await m.produto(id, 'trocado', local(T));
     await m.proc.reconciliar([T]);
     expect(await m.refs()).toEqual([['trocado', `${STORAGE}/t/foto-nova.jpg`]]);
+  });
+
+  it('a foto do visor de uma medida da cozinha também sobe: muda só o endereço dela, com o carimbo que a leva à nuvem', async () => {
+    const m = await montar(async (ref) => `${STORAGE}/t/${ref.split('/').pop()}`);
+    const [comFoto, semFoto] = [randomUUID(), randomUUID()].sort();
+    const foto = local(m.T);
+    for (const [id, ref] of [[comFoto, foto], [semFoto, null]])
+      await q(
+        `insert into cozinha_medida (id, tenant_id, unidade_id, valor, medido_em, foto_ref, updated_at) values ($1, $2, $3, 3.8, '2027-01-19T13:40:00Z', $4, '2027-01-19T13:40:00Z')`,
+        [id, m.T, randomUUID(), ref],
+      );
+    await m.proc.reconciliar([m.T]);
+    expect(m.pedidos).toEqual([foto]);
+    expect(await q(`select id, valor::float8 as valor, foto_ref, updated_at <> '2027-01-19T13:40:00Z' as carimbada from cozinha_medida where tenant_id = $1 order by id`, [m.T])).toEqual([
+      { id: comFoto, valor: 3.8, foto_ref: `${STORAGE}/t/${foto.split('/').pop()}`, carimbada: true },
+      { id: semFoto, valor: 3.8, foto_ref: null, carimbada: false },
+    ]);
   });
 
   it('só a empresa pedida é tocada; e fora do servidor da loja o processo não faz nada', async () => {

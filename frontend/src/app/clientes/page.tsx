@@ -108,11 +108,16 @@ export default function ClientesPage() {
   // Perfil do cliente (F1b): só presidente e gerente, com o módulo ligado na loja (o servidor confere de novo).
   const [perfilLigado, setPerfilLigado] = useState(false);
   const [ehPresidente, setEhPresidente] = useState(false);
+  const [veRetiradas, setVeRetiradas] = useState(false);
   const [perfilDe, setPerfilDe] = useState<any | null>(null);
   useEffect(() => {
     setPodeExportar(getCategoria() === 'presidente' || !!getPermissoes()?.clientes_exportar);
     setPodeImportar(getCategoria() === 'presidente' || !!getPermissoes()?.clientes_importar);
     setEhPresidente(getCategoria() === 'presidente');
+    setVeRetiradas(['presidente', 'gerente', 'supervisao'].includes(String(getCategoria())));
+    // "Abrir a ficha", das Retiradas não buscadas, chega com o telefone na busca.
+    const pedida = new URLSearchParams(window.location.search).get('busca');
+    if (pedida) setBusca(pedida.slice(0, 60));
     if (['presidente', 'gerente'].includes(String(getCategoria())))
       api.modulosMeus().then((m: any) => setPerfilLigado(m?.perfil_cliente === true)).catch(() => setPerfilLigado(false));
     // A Saúde da base aponta para uma aba "pelo perfil" (?seg=perfil_atrasado): só as abas conhecidas.
@@ -570,6 +575,15 @@ export default function ClientesPage() {
           <Button variant="outline" onClick={abrirCampanhas}>
             Campanhas
           </Button>
+          {/* A retirada que ninguém busca (mig 629): os bloqueados, o motivo e onde. O servidor confere o papel de novo. */}
+          {veRetiradas && (
+            <Link
+              href="/clientes/retiradas"
+              className="inline-flex h-11 items-center rounded-md border border-input bg-card px-4 text-sm font-semibold hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Retiradas não buscadas
+            </Link>
+          )}
           {/* O calendário de eventos (F2 do perfil do cliente): só com o módulo ligado — o servidor confere de novo. */}
           {perfilLigado && !NO_SERVIDOR_DA_LOJA && (
             <Link

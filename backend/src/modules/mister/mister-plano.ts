@@ -1,6 +1,7 @@
 import { ACOES, type AcaoDoMister, ehAcaoDoMister, ehDadoInformado } from './mister-acoes';
 import { ehAcaoDaNota } from './mister-acoes-notas-compra';
 import { ehAcaoFiscal } from './mister-acoes-fiscal';
+import { ehAcaoDaConciliacao } from './mister-acoes-recebiveis';
 import { botoesDaProposta } from './mister-procedimentos';
 
 // VÁRIAS TAREFAS NUM PEDIDO (versão 7, V7c; decisões V7-1, V7-2 e V7-3; protótipo `mockups/regem-mister-v7.html`, "Várias
@@ -67,6 +68,8 @@ export function lerPassos(bruto: unknown): { passos: Record<string, unknown>[] }
     if (ehAcaoDaNota(passo.acao)) return { erro: `Passo ${i + 1}: responder à SEFAZ vai num pedido à parte, com o PIN de aprovação. Proponha os outros passos sem ele.` };
     // Fiscal do restaurante (FR4): a mensagem mostra os códigos, ou o texto ao contador, antes do PIN ou do toque.
     if (ehAcaoFiscal(passo.acao)) return { erro: `Passo ${i + 1}: o fiscal vai num pedido à parte, com a confirmação dele. Proponha os outros passos sem ele.` };
+    // Conciliação (CN5): a página do PIN mostra o recebível e o motivo, ou a conta do mês.
+    if (ehAcaoDaConciliacao(passo.acao)) return { erro: `Passo ${i + 1}: a conciliação vai num pedido à parte, com o PIN de aprovação. Proponha os outros passos sem ela.` };
     // A loja é uma só para o plano inteiro: um passo não escolhe outra.
     if (passo.loja !== undefined && passo.loja !== null && passo.loja !== '') return { erro: `Passo ${i + 1}: a loja vai no plano, não em cada passo.` };
     passos.push(passo);

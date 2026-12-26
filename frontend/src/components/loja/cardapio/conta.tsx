@@ -15,6 +15,8 @@ import { EscolhasDaEntrada, type Promocoes } from './escolhas-da-entrada';
 import { AlbumDaConta, type AlbumDoCliente } from './album-da-conta';
 import { MetaDaConta, type MetaDoCliente } from './meta-da-conta';
 import { dataCivil, rotuloDoCupom } from './cupom-na-tela';
+import { faltaNoEndereco } from './endereco-da-entrega';
+import { descontoEmLinhas } from '@/lib/descontos-do-pedido';
 import { emPontos, faltamPontos, itemQuePontua, nomeDoPlano, premioNestePedido, regraDoPonto } from '@/lib/premio-do-plano';
 import { diaDoPrazo, EscolherProdutoDoPremio } from './premio-no-fechamento';
 
@@ -461,7 +463,6 @@ function PedidoDetalhe({ c, pedido, onFechar, onMudou }: { c: Cardapio; pedido: 
   const [detalhe, setDetalhe] = useState('');
   const ct = getClienteToken(token) ?? '';
   const fin = finalizado(pedido.status);
-  const desconto = Number(pedido.desconto ?? 0);
   const taxa = Number(pedido.taxaEntrega ?? 0);
   // Busca o status completo (traz agendamento + sinal + prazo de cancelamento).
   const [full, setFull] = useState<any>(null);
@@ -572,10 +573,10 @@ function PedidoDetalhe({ c, pedido, onFechar, onMudou }: { c: Cardapio; pedido: 
               <dd>{hhmm(pedido.canceladoEm)}</dd>
             </div>
           )}
-          {(pedido.formaPagamento || pedido.bandeira) && (
+          {(pedido.semCusto || pedido.formaPagamento || pedido.bandeira) && (
             <div>
               <dt>Pagamento</dt>
-              <dd>{pedido.bandeira || pedido.formaPagamento}</dd>
+              <dd>{pedido.semCusto ? 'Nada a pagar' : pedido.bandeira || pedido.formaPagamento}</dd>
             </div>
           )}
         </dl>
@@ -594,12 +595,15 @@ function PedidoDetalhe({ c, pedido, onFechar, onMudou }: { c: Cardapio; pedido: 
               <span>{brl(taxa)}</span>
             </div>
           )}
-          {desconto > 0 && (
-            <div className="gr">
-              <span>Desconto{pedido.cupom ? ` (${pedido.cupom})` : ''}</span>
-              <span>− {brl(desconto)}</span>
+          {descontoEmLinhas(pedido).map((d) => (
+            <div key={d.rotulo} className="gr">
+              <span>
+                {d.rotulo}
+                {pedido.cupom && d.rotulo === 'Desconto' ? ` (${pedido.cupom})` : ''}
+              </span>
+              <span>− {brl(d.valor)}</span>
             </div>
-          )}
+          ))}
           <div className="tt">
             <span>Total</span>
             <span>{brl(Number(pedido.total))}</span>
@@ -623,7 +627,9 @@ function PedidoDetalhe({ c, pedido, onFechar, onMudou }: { c: Cardapio; pedido: 
                   <div className="c-pay">
                     <button type="button" className="p-btn2" disabled={busy} onClick={() => solicitarAlteracao('endereco')}>Endereço de entrega</button>
                     <button type="button" className="p-btn2" disabled={busy} onClick={() => solicitarAlteracao('pedido')}>Itens do pedido</button>
-                    <button type="button" className="p-btn2" disabled={busy} onClick={() => solicitarAlteracao('pagamento')}>Forma de pagamento</button>
+                    {!pedido.semCusto && (
+                      <button type="button" className="p-btn2" disabled={busy} onClick={() => solicitarAlteracao('pagamento')}>Forma de pagamento</button>
+                    )}
                   </div>
                   <button type="button" className="c-link" onClick={() => setAlterar(false)}>Desistir da alteração</button>
                 </div>
@@ -1025,6 +1031,8 @@ function AbaPerfil({
   const [novoEnd, setNovoEnd] = useState(false);
   const VAZIO = { apelido: '', cep: '', logradouro: '', numero: '', bairro: '', bairroId: '', complemento: '', referencia: '', lat: '', lng: '' };
   const [end, setEnd] = useState<any>(VAZIO);
+  // O endereço salvo serve para o próximo pedido: a mesma conferência do fechamento (ERR-2008).
+  const faltaEnd = faltaNoEndereco({ rua: end.logradouro, numero: end.numero, referencia: end.referencia });
   const [geoMsg, setGeoMsg] = useState('');
   // Promoções pelo WhatsApp: a chave aparece LIGADA para quem não pediu para sair; desligar vale
   // na hora. `acabouDeDesligar` troca o texto pela confirmação.
@@ -1229,7 +1237,8 @@ function AbaPerfil({
               </label>
               <input id="lp-e-ref" className="c-in" value={end.referencia} onChange={(e) => setEnd({ ...end, referencia: e.target.value })} />
             </div>
-            <button type="button" className="p-btn c" onClick={addEndereco} disabled={!String(end.logradouro ?? '').trim()}>
+            {faltaEnd && !!String(end.logradouro ?? '').trim() && <p className="c-note" role="status">{faltaEnd.mensagem}.</p>}
+            <button type="button" className="p-btn c" onClick={addEndereco} disabled={!!faltaEnd}>
               Salvar endereço
             </button>
           </>

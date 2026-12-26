@@ -105,6 +105,7 @@ const STEPS: Step[] = [
     p: 'No menu PDV · Balcão, a aba Retirada / Encomendas junta os pedidos externos por origem (seu cardápio, integrados e marketplaces) para o atendente entregar no balcão:',
     ul: [
       'Pago online: só “Entregar” e concluir — o valor não entra no caixa (já foi pago).',
+      'Sem custo (o prêmio da fidelidade, o cupom ou o cashback cobriu tudo): só “Entregar” — não pede forma nem caixa.',
       'A pagar: “Cobrar e entregar” — escolha a forma; o valor cai no seu turno de caixa aberto.',
       '“Avisar pronto” notifica o cliente (robô) ou marca pronto no canal integrado.',
       'Ao cancelar, informe se os insumos já preparados foram reaproveitados ou viraram perda.',

@@ -50,6 +50,8 @@ describe('Mister — os avisos obrigatórios', () => {
       'acesso_encerrado',
       'certificado',
       'chave_ia',
+      // Conciliação (CN-11): o repasse retido.
+      'conciliacao_retido',
       // Contas a pagar (CB-10 e CB-7): o último dia seguro antes do corte, e a conta de um fornecedor que mudou no cadastro.
       'conta_aviso_de_corte',
       'conta_fornecedor_mudou',

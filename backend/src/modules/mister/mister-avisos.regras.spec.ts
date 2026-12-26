@@ -161,6 +161,13 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       // Dados pessoais da loja, CD1 (26/12): a parte da gerência num pedido de dados, e o que já é do presidente.
       'dados_parte_da_loja',
       'dados_pedido_pronto',
+      // Conciliação, fase CN5 (25/12): só ao presidente, e o repasse retido é obrigatório; a tela só os mostra com `CONCILIACAO`.
+      'conciliacao_nao_caiu',
+      'conciliacao_taxa',
+      'conciliacao_golpe',
+      'conciliacao_retido',
+      'conciliacao_mes',
+      'conciliacao_lembrete',
     ]);
     // CD-13: a gerência faz a parte dela; apagar e entregar são do presidente. Nenhum é obrigatório: o prazo da lei é o `vencimento_da_lei`.
     for (const [t, destinos] of [['dados_parte_da_loja', ['gerente']], ['dados_pedido_pronto', ['presidente']]] as const)

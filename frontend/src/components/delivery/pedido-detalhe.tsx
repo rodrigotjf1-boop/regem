@@ -17,12 +17,15 @@ import { avisarComprovante } from '@/lib/comprovante';
 import { ItensDoPedido } from './itens-do-pedido';
 import { horaCurta, textoDoOutroPedido } from '@/lib/pedido-repetido';
 import { ItensDaPerda, type MarcaDaPerda } from './itens-da-perda';
+import { MotivoDoCancelamento, useMotivoDoCancelamento } from './motivo-do-cancelamento';
 import { AlteracaoDoPedido } from './alteracao-do-pedido';
 import { MudarHorarioGaveta } from './mudar-horario-gaveta';
 import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
 import { canalDoPedidoDoDelivery } from '@/lib/preco-do-canal';
 import { numerosDoCartao } from '@/lib/numero-do-pedido';
+import { descontoEmLinhas } from '@/lib/descontos-do-pedido';
+import { nadaAReceberNaPorta, pedidoSemCusto } from '@/lib/valor-na-porta';
 
 // Os canais em que quem manda no pedido é a plataforma: o Regem não altera (a mesma lista do servidor,
 // `CANAIS_SEM_ALTERACAO` em `backend/src/modules/pedido-alterado/pedido-alterado.ts`).
@@ -82,6 +85,7 @@ export function PedidoDetalhe({
   // "Mudar o horário" do pedido agendado (mig 455): a gaveta.
   const [mudarHorario, setMudarHorario] = useState(false);
   // cancelar
+  const aoCancelar = useMotivoDoCancelamento(p, modo === 'cancelar'); // "Por quê?", com a conta de quem não busca (mig 629)
   const [motivo, setMotivo] = useState('');
   const [senha, setSenha] = useState('');
   const campoSenha = useSenhaSemSalvar(); // o navegador não oferece guardar a senha do gestor (PC da loja)
@@ -230,7 +234,7 @@ export function PedidoDetalhe({
     if (!senha.trim()) return toast.error('Informe a senha do gestor.');
     setBusy(true);
     try {
-      const r: any = await api.cancelarDelivery(p.id, motivo.trim() || undefined, senha, reaproveitado, reaproveitado ? null : perda);
+      const r: any = await api.cancelarDelivery(p.id, aoCancelar.escolha.motivo || undefined, senha, reaproveitado, reaproveitado ? null : perda, aoCancelar.escolha.naoRetirou);
       toast.success(r?.estoqueAviso ? `Pedido cancelado. ${r.estoqueAviso}` : 'Pedido cancelado.');
       avisarEstornoGogem(r);
       avisarComprovante(r);
@@ -403,7 +407,7 @@ export function PedidoDetalhe({
                     size="sm"
                     variant="destructive"
                     onClick={() => {
-                      setMotivo('pedido do cliente');
+                      aoCancelar.setDetalhe('pedido do cliente');
                       setModo('cancelar');
                     }}
                     disabled={busy}
@@ -483,11 +487,16 @@ export function PedidoDetalhe({
                   <span className="font-semibold">📝 Observação do pedido:</span> {p.observacao}
                 </p>
               )}
-              <p className="text-xs">
-                {p.pago ? <span className="font-bold text-ok">Pago</span> : <span className="font-bold text-warn">Paga na entrega</span>}
-                {p.formaPagamento ? ` · ${p.formaPagamento}` : ''}
-                {p.trocoPara != null && Number(p.trocoPara) > 0 ? ` · troco p/ ${brl(Number(p.trocoPara))}` : ''}
-              </p>
+              {/* O pedido que o prêmio, o cupom ou o cashback cobriu inteiro não tem forma de pagamento (25/12/2026). */}
+              {pedidoSemCusto(p) ? (
+                <p className="text-xs font-bold text-ok">Sem custo: nada a cobrar</p>
+              ) : (
+                <p className="text-xs">
+                  {nadaAReceberNaPorta(p) ? <span className="font-bold text-ok">Pago</span> : <span className="font-bold text-warn">Paga na entrega</span>}
+                  {p.formaPagamento ? ` · ${p.formaPagamento}` : ''}
+                  {p.trocoPara != null && Number(p.trocoPara) > 0 ? ` · troco p/ ${brl(Number(p.trocoPara))}` : ''}
+                </p>
+              )}
               {p.entregadorNome && p.logistica?.modo !== 'logistica_canal' && (
                 <p className="text-xs font-medium">🛵 {p.entregadorNome}{p.entregadorTelefone ? ` · 📞 ${p.entregadorTelefone}` : ''}</p>
               )}
@@ -526,9 +535,9 @@ export function PedidoDetalhe({
 
             {/* Totais */}
             <div className="mt-2 space-y-0.5 border-t border-border pt-2 text-xs text-muted-foreground">
-              {Number(p.desconto) > 0 && (
-                <div className="flex justify-between"><span>Desconto</span><span>- {brl(Number(p.desconto))}</span></div>
-              )}
+              {descontoEmLinhas(p).map((d) => (
+                <div key={d.rotulo} className="flex justify-between gap-2"><span>{d.rotulo}</span><span className="whitespace-nowrap">- {brl(d.valor)}</span></div>
+              ))}
               {Number(p.taxaEntrega) > 0 && (
                 <div className="flex justify-between"><span>Taxa de entrega</span><span>{brl(Number(p.taxaEntrega))}</span></div>
               )}
@@ -607,10 +616,7 @@ export function PedidoDetalhe({
               Confirmar cancelamento? Esta ação não pode ser desfeita: a venda é estornada, a cozinha é avisada e o pedido não pode ser reaberto.
             </p>
             <div className="mt-3 space-y-3">
-              <div className="space-y-1">
-                <Label htmlFor="pedido-cancelar-motivo" className="text-xs">Motivo</Label>
-                <Input id="pedido-cancelar-motivo" value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex.: cliente desistiu" autoFocus />
-              </div>
+              <MotivoDoCancelamento id="pedido-cancelar-motivo" m={aoCancelar} exemplo="Ex.: cliente desistiu" />
               <div className="space-y-1">
                 <Label htmlFor="pedido-cancelar-senha" className="text-xs">Senha de quem libera (presidente, gerente ou supervisão)</Label>
                 <Input {...campoSenha} id="pedido-cancelar-senha" aria-label="Senha de quem libera (presidente, gerente ou supervisão)" value={senha} onChange={(e) => setSenha(e.target.value)} placeholder="senha de quem libera" />

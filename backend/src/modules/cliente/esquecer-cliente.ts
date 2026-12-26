@@ -10,8 +10,9 @@ import { linhasDaLimpeza } from '../dados-da-loja/mapa-dos-dados';
  * tela da loja (Configurações › Dados e câmeras).
  *
  * O QUE SAI é o que o mapa manda (`dados-da-loja/mapa-dos-dados.ts`), numa transação só: o cadastro, os endereços, a conversa, o cashback, os
- * pontos e os avisos saem; o pedido, a venda, o cartão da cozinha e o caso ficam sem o nome, o telefone, o endereço e o recado. Quem é a
- * pessoa: `dados-da-loja/a-pessoa.ts` (o telefone escrito de qualquer jeito; o nome nunca).
+ * pontos, os avisos, os pedidos não buscados e a decisão sobre a retirada (mig 629) saem; o pedido, a venda, o cartão da cozinha e o caso
+ * ficam sem o nome, o telefone, o endereço e o recado. Quem é a pessoa: `dados-da-loja/a-pessoa.ts` (o telefone escrito de qualquer jeito; o
+ * nome nunca).
  *
  * FICA, porque a lei manda guardar ou porque não é dado pessoal:
  *   - a NFC-e (`nota_fiscal`: XML autorizado com CPF, nome e endereço do destinatário, chave e protocolo) — é o documento fiscal, de guarda

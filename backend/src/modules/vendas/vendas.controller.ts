@@ -14,7 +14,7 @@ import { PermissoesGuard } from '../../auth/permissoes.guard';
 import { ModuloGuard } from '../../auth/modulo.guard';
 import { RequireModulo } from '../../auth/require-modulo.decorator';
 import { Roles } from '../../auth/roles.decorator';
-import { RequirePerm } from '../../auth/require-perm.decorator';
+import { RequirePerm, RequirePermUmaDe } from '../../auth/require-perm.decorator';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { TerminalAtual } from '../../auth/terminal-atual.decorator';
@@ -277,6 +277,33 @@ export class VendasController {
     return this.service.listarCupons(user.tenantId);
   }
 
+  // Os pedidos de cancelamento em aberto (mig 626): quem não cancela sozinho pede; o gerente ou o presidente responde. Antes de
+  // :id, como a busca.
+  @Get('cupons/pedidos-de-cancelamento')
+  @RequirePerm('cupons')
+  pedidosDeCancelamento(@CurrentUser() user: AuthUser, @UnidadeAtual() unidadeId: string | null) {
+    return this.service.pedidosDeCancelamento(user.tenantId, unidadeId);
+  }
+
+  // Pede do próprio caixa também ("Buscar / cancelar cupom" do Balcão): basta uma das áreas.
+  @Post('cupons/:id/pedir-cancelamento')
+  @RequirePermUmaDe('pdv', 'mesas', 'cupons')
+  pedirCancelamento(
+    @CurrentUser() user: AuthUser,
+    @UnidadeAtual() unidadeId: string | null,
+    @Param('id') id: string,
+    @Body() dto: any,
+  ) {
+    return this.service.pedirCancelamento(user, unidadeId, id, dto?.motivo);
+  }
+
+  // O gestor recusa; quem pediu desiste (o serviço confere qual dos dois).
+  @Post('cupons/:id/tirar-pedido-de-cancelamento')
+  @RequirePermUmaDe('pdv', 'mesas', 'cupons')
+  tirarPedidoDeCancelamento(@CurrentUser() user: AuthUser, @UnidadeAtual() unidadeId: string | null, @Param('id') id: string) {
+    return this.service.tirarPedidoDeCancelamento(user, unidadeId, id);
+  }
+
   // Busca por senha — precisa vir ANTES de :id p/ não ser capturada pela rota.
   @Get('cupons/busca')
   buscarCupom(@CurrentUser() user: AuthUser, @Query('senha') senha: string) {
@@ -291,7 +318,7 @@ export class VendasController {
   // As partes de cada item da venda (o lanche, a batata, a bebida do trio) para a perda do cancelamento — pedido do dono,
   // 06/12/2026. A mesma permissão de quem cancela (`comandas/:id/cancelar`).
   @Get('cupons/:id/perda/partes')
-  @RequirePerm('mesas')
+  @RequirePermUmaDe('pdv', 'mesas', 'cupons')
   partesDaPerda(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.partesDaPerda(user.tenantId, id);
   }
@@ -309,8 +336,10 @@ export class VendasController {
     return this.service.reimprimirCupom(user.tenantId, user.colaboradorId, id, dto?.equipamentoId ?? null, terminalId);
   }
 
+  // O botão está em Cupons e no "Buscar / cancelar cupom" do Balcão: basta uma das áreas (pedido do dono, 26/12/2026 — só com "Mesas" a Execução nem
+  // chegava ao aviso). Quem decide se a pessoa cancela sozinha é o serviço: o gestor, o cancelamento livre ou a senha de quem libera.
   @Post('comandas/:id/cancelar')
-  @RequirePerm('mesas')
+  @RequirePermUmaDe('pdv', 'mesas', 'cupons')
   cancelar(
     @CurrentUser() user: AuthUser,
     @TerminalAtual() terminalId: string | null,

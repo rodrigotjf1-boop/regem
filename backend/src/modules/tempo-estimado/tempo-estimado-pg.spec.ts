@@ -951,7 +951,7 @@ descrever('tempo estimado — a rotina em modo sombra (Postgres)', () => {
       const resposta = (status: number, j: any) => ({ ok: status < 300, status, json: async () => j, text: async () => JSON.stringify(j) });
       // A nuvem de mentira: as rotas do token do sincronismo, pelo serviço de verdade (a loja do token é a E).
       loja.transporteDaNuvem = async (url, pedido) => {
-        const corpo = pedido.body ? JSON.parse(pedido.body) : undefined;
+        const corpo = pedido.body ? JSON.parse(String(pedido.body)) : undefined;
         pedidos.push({ url, corpo });
         const u = new URL(url);
         try {

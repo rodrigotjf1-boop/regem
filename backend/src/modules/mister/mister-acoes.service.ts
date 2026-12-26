@@ -122,6 +122,8 @@ import { BOTOES_DO_PAPEL, TEXTOS_DO_VENCIMENTO, ehAcaoDoPapel, type ParametrosDo
 import { MisterVencimentosService } from './mister-vencimentos.service';
 import { TEXTOS_DA_NOTA_NO_MISTER, ehAcaoDaNota, type ParametrosDaNota } from './mister-acoes-notas-compra';
 import { MisterNotasCompraService } from './mister-notas-compra.service';
+import { TEXTOS_DA_CONCILIACAO_NO_MISTER, ehAcaoDaConciliacao, type ParametrosDaConciliacao } from './mister-acoes-recebiveis';
+import { MisterRecebiveisService } from './mister-recebiveis.service';
 import { MisterContasService } from './mister-contas.service';
 import { contasConferidasLigada, RECUSAS_DA_CONTA } from '../../common/contas-conferidas';
 import { NOME_DA_CATEGORIA } from '../contas-a-pagar/contas.regras';
@@ -227,6 +229,8 @@ export class MisterAcoesService implements OnModuleInit {
     @Optional() private readonly fiscal?: MisterFiscalService,
     // Contas a pagar conferidas, fase C3: lançar e dar baixa pela porta que confere quem recebe (só com `CONTAS_CONFERIDAS`).
     @Optional() private readonly contas?: MisterContasService,
+    // Conciliação, fase CN5: aceitar a diferença e fechar o mês pelos MESMOS serviços da tela.
+    @Optional() private readonly recebiveis?: MisterRecebiveisService,
   ) {}
 
   onModuleInit(): void {
@@ -262,6 +266,9 @@ export class MisterAcoesService implements OnModuleInit {
           });
           return { ...comMotivo(pronta.erro, pronta.motivo), ...(oferta ? { mensagens: [oferta] } : {}) };
         }
+        // Conciliação (CN-13): os repasses e o banco são do presidente. O gerente recebe o motivo sem número nenhum e a oferta de avisar
+        // que ele perguntou; o pedido da ação (C6b) levaria o recebível, que ele não vê.
+        if (e.nivel === 'gerente' && ehAcaoDaConciliacao(en.acao) && this.recebiveis) return await this.recebiveis.aoGerente(e);
         // Versão 10, C6b: o gerente pediu o que o perfil dele não faz — se a MESMA ação passa como o presidente, o pedido a ele
         // vai junto da recusa ("Pedir ao presidente" e "Agora não", depois da resposta). Nasce desligado.
         if (pronta.motivo?.motivo === 'perfil' && e.nivel === 'gerente' && pedirAoPresidenteLigado()) {
@@ -619,6 +626,17 @@ export class MisterAcoesService implements OnModuleInit {
         // o motivo do "Não conheço" é o que a PESSOA disse (V132). Quem responde à SEFAZ é o serviço da tela, com esta proposta.
         if (!this.notas) return recusa(TEXTOS_DA_NOTA_NO_MISTER.indisponivel);
         const r = await this.notas.preparar(e, c.parametros as ParametrosDaNota, loja, origemDe(en.__origem).falas);
+        if ('erro' in r) return recusa(r.erro);
+        Object.assign(parametros, r.parametros);
+        resumo = r.resumo;
+        alvo = r.alvo;
+        unidadeId = r.unidadeId;
+      }
+      if (ehAcaoDaConciliacao(c.parametros.acao)) {
+        // Conciliação (CN5): o recebível que a consulta mostrou, com o motivo que a PESSOA disse (V132), ou o mês que já pode fechar. Quem
+        // grava é o serviço da tela, com esta proposta.
+        if (!this.recebiveis) return recusa(TEXTOS_DA_CONCILIACAO_NO_MISTER.indisponivel);
+        const r = await this.recebiveis.preparar(e, c.parametros as ParametrosDaConciliacao, origemDe(en.__origem).falas);
         if ('erro' in r) return recusa(r.erro);
         Object.assign(parametros, r.parametros);
         resumo = r.resumo;
@@ -2720,6 +2738,7 @@ export class MisterAcoesService implements OnModuleInit {
     // V7f: o perfil pode ter mudado entre a pergunta e o toque.
     if (def.soPresidente && (!e || e.nivel !== 'presidente' || e.presa)) return { feita: false, texto: 'só o presidente da empresa guarda esse dado. Nada foi gravado.' };
     if (ehAcaoFiscal(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: 'corrigir os códigos fiscais e mandar ao contador é só do presidente. Nada foi feito.' };
+    if (ehAcaoDaConciliacao(p.procedimento) && (!e || !podeFazer(e, def))) return { feita: false, texto: 'aceitar a diferença e fechar o mês é só do presidente. Nada foi feito.' };
     if (!e || !podeFazer(e, def)) {
       const a = def.id === 'mudar_horario' ? 'às configurações da loja' : def.id === 'pagar_conta' ? 'ao Financeiro' : def.pedeVerValores ? 'à mudança de preço' : def.permissao === 'meu_dia' ? 'às Tarefas' : def.permissao === 'loja' ? 'ao cadastro dos produtos' : def.permissao === 'estoque' ? 'ao lançamento do estoque' : def.permissao === 'vencimentos' ? 'a Vencimentos' : def.permissao === 'notas_compra' ? 'à resposta à SEFAZ (é só do presidente)' : 'ao Delivery';
       return { feita: false, texto: `o seu perfil não dá mais acesso ${a}. Nada foi feito.` };
@@ -2759,6 +2778,11 @@ export class MisterAcoesService implements OnModuleInit {
     if (ehAcaoDaNota(parametros.acao)) {
       if (!this.notas) return { feita: false, texto: 'as notas de compra não estão disponíveis agora. Nada foi enviado à SEFAZ.' };
       return this.notas.executar(p, e);
+    }
+    // Conciliação (CN5): o serviço da tela lê a proposta autorizada e faz só o que ela mostrou.
+    if (ehAcaoDaConciliacao(parametros.acao)) {
+      if (!this.recebiveis) return { feita: false, texto: 'a conciliação não está disponível agora. Nada foi feito.' };
+      return this.recebiveis.executar(p, e);
     }
     if (ehCadastro(parametros.acao)) return this.aplicarCadastro(p, parametros as any, e, quem);
     if (ehDaLoja(parametros.acao)) return this.aplicarDaLoja(p, parametros as any, e, quem);

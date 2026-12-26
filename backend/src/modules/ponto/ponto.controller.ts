@@ -106,7 +106,7 @@ export class PontoController {
     return this.service.pessoas(user.tenantId, data ?? hojeISO(), atual);
   }
 
-  // Gestão de ponto: incluir marcação esquecida (permissão ponto.criar).
+  // Gestão de ponto: incluir marcação esquecida (permissão ponto.criar), de quem está ao alcance da loja em uso.
   @Post('marcacao-manual')
   @RequirePerm('ponto', 'criar')
   incluirMarcacao(
@@ -116,7 +116,7 @@ export class PontoController {
   ) {
     return this.service.incluirMarcacao(
       user.tenantId,
-      user.colaboradorId,
+      idDoAutor(user),
       user.categoria,
       dto,
       atual,

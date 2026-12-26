@@ -55,6 +55,27 @@ describe('o que o cliente e o atendente leem', () => {
     expect(textoDoAviso(esp({ funcionamento: 'horario', abre: '20:00', fecha: '02:00' }))).toContain('das 20:00 às 02:00 do dia seguinte');
   });
 
+  // A madrugada de 26/12/2026: à meia-noite o Natal saía de tudo e o atendente respondia pelo horário das sextas comuns.
+  it('o dia especial de ontem vale até o meio-dia (a loja que fecha de madrugada); sem um, o campo nem vem', () => {
+    const natal = esp({ funcionamento: 'horario', abre: '19:00', fecha: '00:30' });
+    const s = situacaoDosDiasEspeciais([natal], em('2026-12-26', '00:50'));
+    expect(s.hoje).toBeNull();
+    expect(s.proximos).toEqual([]);
+    expect(s.ontem).toEqual([{ data: '2026-12-25', dataFim: null, nome: 'Natal', funcionamento: 'horario', abre: '19:00', fecha: '00:30', conjunto: 'todos' }]);
+    expect(situacaoDosDiasEspeciais([natal], em('2026-12-26', '12:00'))).not.toHaveProperty('ontem');
+    expect(situacaoDosDiasEspeciais([natal], em('2026-12-25', '10:00'))).not.toHaveProperty('ontem');
+    // o período que ainda vale hoje não é "de ontem"
+    expect(situacaoDosDiasEspeciais([esp({ dataFim: '2026-12-27' })], em('2026-12-26', '00:50'))).not.toHaveProperty('ontem');
+    // nas instruções: a noite que passou, e não a lista dos próximos
+    const t = situacaoAgoraParaAsInstrucoes(
+      { tipos: { delivery: true, retirada: true }, abertoPorTipo: { entrega: false, retirada: false }, proximaAbertura: { entrega: 'hoje 19:00', retirada: 'hoje 19:00' }, loja: { pagamentos: [] }, diasEspeciais: s } as any,
+      null,
+      em('2026-12-26', '00:50'),
+    );
+    expect(t).toContain('- A noite que passou teve horário especial:');
+    expect(t).toContain('00:30');
+  });
+
   it('a situação: hoje, o aviso só nos 3 dias antes (e só com o aviso ligado), e o "horário normal" fora da lista', () => {
     const lista = [
       esp({}),

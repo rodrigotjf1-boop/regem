@@ -19,6 +19,7 @@ import { type EmailPronto, escaparHtml } from '../../common/email-a-diretoria';
 import { recebedorDoPix } from '../../common/documento-por-foto';
 import { diasParaVencer } from '../fiscal/certificado';
 import { ehAvisoDoFiscal } from './mister-avisos-fiscal';
+import { ehAvisoDaConciliacao, type TipoDaConciliacao } from './mister-avisos-recebiveis';
 import { pedidoComoNoQuadro } from './mister-agente.regras';
 import { RELATORIO_NA_TELA, TEXTO_CORTADO, diaMesDoRelatorio, ehSemanal, ehTipoDeRelatorio } from './mister-relatorios.regras';
 import { GUIA_DE_USO } from './mister-guia-de-uso';
@@ -153,7 +154,9 @@ export type TipoDeAviso =
   | TipoDoLeitor
   // Dados pessoais da loja, fase CD1 (protótipo `regem-dados-da-loja.html`; `mister-avisos-dados-da-loja.ts`): a parte da gerência num
   // pedido de dados, e o pedido que só espera o presidente. O último dia seguro dele é o `vencimento_da_lei`.
-  | TipoDosDados;
+  | TipoDosDados
+  // Conciliação, fase CN5 (protótipo `regem-conciliacao.html`; `mister-avisos-recebiveis.ts`): só com `CONCILIACAO` ligada.
+  | TipoDaConciliacao;
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -667,6 +670,57 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
+  // Conciliação, fase CN5 (protótipo `regem-conciliacao.html`, "No celular" e Ajustes; CN-10 a CN-12). Texto fixo, sem IA. A tela só os
+  // mostra com `CONCILIACAO` ligada; os dias de espera, o valor mínimo e o dia de lembrar são os da conciliação.
+  {
+    tipo: 'conciliacao_nao_caiu',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Repasse ou recebimento que não caiu',
+    descricao:
+      'Quando o extrato já passou do dia previsto e dos dias de espera, e o dinheiro não está nele. Um aviso por recebimento, até 5 novos por dia. Os dias e o valor mínimo mudam em Financeiro › Banco e repasses › Ajustes.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'conciliacao_taxa',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Taxa acima do combinado',
+    descricao: 'Quando quem paga a loja cobra mais do que o combinado: quanto foi a mais, e em quais vendas. O valor mínimo muda em Financeiro › Banco e repasses › Ajustes.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'conciliacao_golpe',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Pix de cliente devolvido por suspeita de golpe',
+    descricao: 'Quando o Pix de um pedido é devolvido porque quem pagou disse que foi golpe, com o prazo para contestar. E de novo dez dias antes de o prazo acabar.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'conciliacao_retido',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Repasse retido',
+    descricao: 'Quando quem paga a loja informa que segurou um repasse, com o motivo informado e a pergunta se você reconhece o contrato. Aviso obrigatório: não desliga.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'conciliacao_mes',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'O mês bateu com o extrato',
+    descricao: 'Quando o extrato cobre o mês inteiro e nada pede você, com o botão para fechar o mês com o PIN. E de novo no dia de lembrar, em Financeiro › Banco e repasses › Ajustes.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'conciliacao_lembrete',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Lembrete do extrato e do mês em aberto',
+    descricao: 'Quando o extrato do banco ficou para trás, quando o mês já coberto por ele ainda tem recebimento esperando você, e quando a gerência pergunta dos repasses e pede para avisar você. Os dias mudam em Financeiro › Banco e repasses › Ajustes.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
 ];
 
 /** Notas de compra (N3): para onde cada aviso pode ir — o que é só do presidente (`NOTAS_SO_DO_PRESIDENTE`) e o resto ao gerente também. */
@@ -817,7 +871,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDoMarketing(tipo)) return [...DESTINOS_DO_MARKETING];
   if (ehAvisoDeCandidato(tipo)) return [...DESTINOS_DE_CANDIDATO];
   if (ehAvisoDaRotina(tipo)) return [...DESTINOS_DA_ROTINA];
-  if (ehAvisoDoFiscal(tipo)) return ['presidente'];
+  if (ehAvisoDoFiscal(tipo) || ehAvisoDaConciliacao(tipo)) return ['presidente'];
   return [...DESTINOS];
 }
 
@@ -936,6 +990,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // Fiscal do restaurante (FR4): quem corrige e manda ao contador é o presidente, e o aviso não tem a quem mais subir.
     if (ehAvisoDoFiscal(tipo) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver": quem corrige os códigos é ele.` };
+    // Conciliação (CN5): os repasses e o banco são do presidente (CN-13).
+    if (ehAvisoDaConciliacao(tipo) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver": os repasses e o banco ficam com ele.` };
     // Frente 1 da contratação: o nome do candidato só no WhatsApp de quem pode ver os candidatos.
     if (ehAvisoDeCandidato(tipo) && destinos.some((d) => !(DESTINOS_DE_CANDIDATO as string[]).includes(d)))
       return {
@@ -2258,6 +2315,9 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   nota_compra_diferenca: '📦',
   nota_compra_faltou: '📦',
   nota_compra_desconhecido: '❓',
+  // Conciliação (CN5): o mês que bateu e o lembrete. O dinheiro que falta, a taxa, o golpe e o retido são alerta (⚠️).
+  conciliacao_mes: '📊',
+  conciliacao_lembrete: '📅',
 };
 
 /** A mensagem do lembrete (o aviso continua aberto e chegou a outro marco, como o certificado a 7 dias). */

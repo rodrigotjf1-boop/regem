@@ -1593,6 +1593,205 @@
   overflow-wrap: anywhere;
 }
 
+/* ── as medidas da cozinha (mig 622): o quadro do "Anotar" e do "Abrir", com o teclado de números da tela. A cor só na barra e no
+   título do que o quadro diz; o texto, na tinta. ── */
+.k-fbts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+.k-fbts .k-fbt {
+  margin-left: 0;
+}
+/* o título recebe o foco quando o quadro não tem campo: ele não é um botão, e não precisa da moldura */
+.k-medida h2:focus,
+.k-medida h2:focus-visible {
+  outline: 0;
+}
+.k-medida h3 {
+  margin: 0;
+  font: 800 17px/1.25 var(--fd);
+}
+.k-medida ul {
+  margin: 0;
+  padding-left: 20px;
+  list-style: disc;
+}
+.k-medida section {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--k-line);
+}
+.k-medida p,
+.k-medida li {
+  overflow-wrap: anywhere;
+}
+.k-medida > .k-gpe {
+  position: sticky;
+  bottom: 0;
+}
+.k-medida > .k-gpe .k-bt {
+  min-height: 56px;
+  min-width: 0;
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+.k-medida .k-bt:disabled {
+  border-color: var(--k-line);
+  background: var(--k-panel-2);
+  color: var(--k-muted);
+}
+.k-mede {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'dados' 'visor' 'dito' 'quem';
+  gap: 12px 20px;
+  padding: 10px 16px 14px;
+  font-size: 16px;
+}
+.k-mede-dados { grid-area: dados; min-width: 0; }
+.k-mede-visor { grid-area: visor; min-width: 0; display: grid; gap: 6px; align-content: start; }
+.k-mede-dito { grid-area: dito; min-width: 0; min-height: 74px; }
+.k-mede-quem { grid-area: quem; min-width: 0; }
+.k-pares {
+  margin: 0;
+  display: grid;
+}
+.k-pares > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--k-line);
+}
+.k-pares dt {
+  color: var(--k-muted);
+}
+.k-pares dd {
+  margin: 0;
+  min-width: 0;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+.k-mede-visor > label {
+  font-weight: 800;
+}
+.k-visor {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  border: 2px solid var(--k-ink);
+  background: var(--k-panel-2);
+}
+.k-visor input {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 68px;
+  padding: 0 4px 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--k-ink);
+  font: 800 40px var(--fm);
+  text-align: right;
+}
+/* a moldura do foco fica em volta do visor inteiro, e não só do pedaço em que se escreve */
+.k-visor:focus-within {
+  outline: 3px solid #2f7fd8;
+  outline-offset: 2px;
+}
+.k-visor input:focus-visible {
+  outline: 0;
+}
+.k-visor > span {
+  align-self: center;
+  padding-right: 10px;
+  font: 800 24px var(--fm);
+}
+.k-visor button {
+  min-width: 56px;
+  border: 0;
+  border-left: 1px solid var(--k-line);
+  background: var(--k-panel);
+  color: var(--k-ink);
+  font-size: 22px;
+}
+.k-visor button:disabled {
+  color: var(--k-muted);
+}
+.k-teclas {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.k-teclas button {
+  min-height: 64px;
+  border: 1px solid var(--k-line);
+  background: var(--k-panel-2);
+  color: var(--k-ink);
+  font: 800 26px var(--fm);
+  touch-action: manipulation;
+}
+.k-teclas button:active {
+  background: var(--k-ink);
+  color: var(--k-panel);
+}
+.k-dito {
+  --pc: var(--k-info);
+  padding: 8px 12px;
+  border: 1px solid var(--k-line);
+  border-left: 6px solid var(--pc);
+  overflow-wrap: anywhere;
+}
+.k-dito[data-tom='critico'] { --pc: var(--k-urg); }
+.k-dito[data-tom='aviso'] { --pc: var(--k-aten); }
+.k-dito[data-tom='ok'] { --pc: var(--k-ok); }
+.k-dito > b {
+  display: block;
+  color: var(--pc);
+  font: 800 18px/1.3 var(--fd);
+}
+.k-dito .k-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.k-quem {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.k-quem .k-seg2 button {
+  min-height: 56px;
+  font-size: 16px;
+}
+.k-destinos {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  gap: 8px;
+}
+.k-destinos .k-bt {
+  min-height: 56px;
+  font-size: 17px;
+}
+@media (min-width: 760px) {
+  .k-medida.larga {
+    width: min(860px, calc(100vw - 24px));
+  }
+  .k-mede {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 320px);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-areas: 'dados visor' 'quem visor' 'dito visor';
+  }
+}
+@media (max-height: 640px) {
+  .k-visor input { min-height: 56px; font-size: 34px; }
+  .k-teclas button { min-height: 52px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .kds-app *,
   .kds-app *::before,

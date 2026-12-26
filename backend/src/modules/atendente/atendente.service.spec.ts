@@ -58,6 +58,7 @@ function montar(
     dados?: (nome: string) => any;
     limite?: number;
     ultimasFalas?: string[];
+    depois?: string;
     recusa?: string[];
   } = {},
 ) {
@@ -119,6 +120,8 @@ function montar(
     },
     // O papo fora do assunto (mig 575): o ajuste da loja, as últimas falas da conferência e a vez calada.
     limiteDoPapo: async () => extra.limite ?? 3,
+    // O que a loja fez depois da última resposta (26/12/2026).
+    oQueAconteceuDepois: async () => extra.depois ?? '',
     ultimasFalas: async () => extra.ultimasFalas ?? [],
     guardarCalado: async (...a: any[]) => {
       calados.push(a);
@@ -412,6 +415,40 @@ describe('Q3 (o jeito): a mensagem do passo que o Regem já mandou — a 3ª rod
   });
 });
 
+// ERR-2005 (25/12/2026): o cliente se despediu e o atendente respondeu só "REACAO: 👋". O emoji não estava na lista: nada saía, e
+// o envio recusado ("Nada para enviar") virava erro no registro.
+describe('a resposta que é só uma reação', () => {
+  const tchau = { ...msg, texto: 'valeu, até mais' };
+
+  it('o tchau (👋) sai como reação', async () => {
+    const m = montar([texto('REACAO: 👋')]);
+    const trilha = await m.servico.responder(tchau);
+    expect(m.respondidos.map((d: any) => d.texto)).toEqual(['REACAO: 👋']);
+    expect(m.encerradas).toEqual([]);
+    expect(trilha.falha).toBeNull();
+  });
+
+  it('a reação que não vale não vai ao envio nem vira erro: a vez encerra sem texto', async () => {
+    const m = montar([texto('REACAO: 🤝')]);
+    const erros: string[] = [];
+    (m.servico as any).logger.error = (t: string) => void erros.push(t);
+    const trilha = await m.servico.responder(tchau);
+    expect(m.respondidos).toEqual([]);
+    expect(m.encerradas).toEqual([{ instancia: undefined, phoneNumberId: '123', para: msg.de }]);
+    expect(erros).toEqual([]);
+    expect(m.chamados).toEqual([]);
+    expect(trilha.falha).toBeNull();
+  });
+
+  it('com uma frase junto, a frase sai (o emoji que não vale fica de fora no envio)', async () => {
+    const m = montar([texto('REACAO: 🤝 Combinado, até mais!')]);
+    await m.servico.responder(tchau);
+    expect(m.respondidos).toHaveLength(1);
+    expect(m.respondidos[0].texto).toContain('Combinado, até mais!');
+    expect(m.encerradas).toEqual([]);
+  });
+});
+
 // Pedido do dono de 24/12/2026: "assim que o cliente faz o pedido e vem para o whatsapp, enviar o resumo do pedido dele". O botão
 // da confirmação do cardápio abre a conversa com a frase pronta: o Regem manda o resumo ANTES da IA, pela ferramenta dela.
 describe('o resumo na chegada: quem acabou de pedir no cardápio recebe o resumo antes da resposta da IA', () => {
@@ -518,6 +555,25 @@ describe('o link na resposta (A9 e A10 da 9ª rodada, 03/12/2026)', () => {
     expect(m.respondidos[0].texto).toBe(`Combinado! Pode montar por este link 👇\n${LINK}`);
     expect(m.guardados[0][2].resposta).toBe(`Combinado! Pode montar por este link 👇\n${LINK}\nOPCOES: Ver no cardápio | Prefiro falar com alguém`);
     expect(trilha.falha).toBeNull();
+  });
+
+  // 25/12/2026: "https://app.dmsregem.com/cardapio" — a IA inventou o caminho e o cliente abriu uma página que não existe.
+  it('o link inventado do nosso site é trocado pelo do cliente, buscado na hora; o que o Regem devolveu fica', async () => {
+    const m = montar([usar('buscar_no_cardapio'), texto('Dá uma olhada aqui: https://app.dmsregem.com/cardapio')], { dados: comLink });
+    await m.servico.responder({ ...msg, texto: 'o que tem?' });
+    expect(m.executadas).toEqual(['buscar_no_cardapio', 'link_personalizado']);
+    expect(m.respondidos[0].texto).toBe(`Dá uma olhada aqui: ${LINK}`);
+    const certo = montar([usar('consultar_loja'), texto('Dá uma olhada aqui: https://app.dmsregem.com/c/tok')], { dados: comLink });
+    await certo.servico.responder({ ...msg, texto: 'o que tem?' });
+    expect(certo.executadas).toEqual(['consultar_loja']);
+    expect(certo.respondidos[0].texto).toBe('Dá uma olhada aqui: https://app.dmsregem.com/c/tok');
+  });
+
+  it('o que a loja fez depois da última resposta vai à IA no bloco da conversa (depois das instruções em cache)', async () => {
+    const m = montar([texto('Que bom que resolveram!')], { depois: 'DEPOIS DA SUA ÚLTIMA RESPOSTA (…)\n- 21:14, a loja: "Já troquei"' });
+    await m.servico.responder({ ...msg, texto: 'obrigada' });
+    const pedido = JSON.stringify(m.perguntas[0]);
+    expect(pedido).toContain('a loja: \\"Já troquei\\"');
   });
 
   it('o link do cliente vale mais que o da loja; sem link buscado nesta resposta, nada entra', async () => {
