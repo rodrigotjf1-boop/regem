@@ -138,7 +138,7 @@ export class QuemEService {
       if (!tentou) return { recusa: TEXTOS.codigoFechou, code: 'CODIGO_FECHOU' };
       if (bate) {
         await tx.execute(sql`update dados_codigo set usado_em = now(), erros = erros - 1 where id = ${c.id}::uuid`);
-        const campos = [sql`prova = 'codigo', prova_dia = ${p.hoje}::date, prova_em = now(), prova_recusada_em = null`, this.vez.quem('prova_por', u)];
+        const campos = [sql`prova = 'codigo', prova_dia = ${p.hoje}::date, prova_em = now(), prova_recusada_dia = null`, this.vez.quem('prova_por', u)];
         return this.vez.mudar(tx, p, u, campos, { tipo: 'conferiu', detalhe: { como: 'codigo', dia: p.hoje } }, 'dados.conferiu');
       }
       const restam = ERROS_DO_CODIGO - Number(tentou.erros);

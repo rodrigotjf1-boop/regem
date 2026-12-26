@@ -17,7 +17,7 @@ const base: PedidoLido = {
   id: 'p', tenantId: 't', numero: 51, versao: 1, lojaId: 'centro', loja: 'Loja Centro', fuso: 'America/Sao_Paulo', quem: 'cliente', quer: 'apagar', porOnde: 'whatsapp',
   nome: 'Bruna Teles', clienteId: 'c', candidatoId: null, colaboradorId: null, pediuDia: '2027-05-12', pediuHora: '19:40',
   gravadoDia: null, gravadoDe: null, gravadoAte: null, gravadoOnde: null, guardaDias: null,
-  prova: null, provaDia: null, provaPor: null, provaPorNome: null, recusouEm: null,
+  prova: null, provaDia: null, provaPor: null, provaPorNome: null, recusouDia: null,
   separadoDia: null, separadoOnde: null, separadoPor: null, separadoPorNome: null, lembrarEm: null,
   desfecho: null, feitoDia: null, resultado: {}, entregaPapel: null, entregaRecebeu: null, criadoPor: null, criadoPorNome: null,
 };
@@ -182,9 +182,8 @@ describe('"O pedido", "Quem é" e "O prazo"', () => {
     expect(f.quemE(visto, MARINA, false).texto).toBe('Você viu o documento, na loja, em terça, 18/05. Sem foto.');
     expect(f.quemE(caio(), PRESIDENTE, true)).toEqual({ estado: 'falta', texto: 'Mande um código ao telefone do cadastro, ou veja o documento, na loja, sem tirar foto.' });
     expect(f.quemE(caio(), PRESIDENTE, false).texto).toBe('Veja o documento, na loja, sem tirar foto.');
-    // 01h30 de quarta em Londres ainda é terça na loja.
-    expect(f.quemE(caio({ recusouEm: new Date('2027-05-19T01:30:00Z') }), PRESIDENTE, true).texto).toBe(
-      'Em terça, 18/05 o documento não bateu, ou a pessoa não quis mostrar. Nada sai até alguém conferir.',
+    expect(f.quemE(caio({ recusouDia: '2027-05-18' }), PRESIDENTE, true).texto).toBe(
+      'Em terça, 18/05, o documento não bateu, ou a pessoa não quis mostrar. Nada sai até alguém conferir.',
     );
     expect(f.quemE(fabiana(), PRESIDENTE, false)).toEqual({ estado: 'nao_precisa', texto: 'A gravação não vai para quem pediu. Vai para a polícia ou a Justiça.' });
     // Fechado sem ninguém conferir: não há mais o que mandar fazer.

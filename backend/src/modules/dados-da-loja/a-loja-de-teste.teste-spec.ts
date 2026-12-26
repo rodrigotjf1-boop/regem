@@ -31,6 +31,8 @@ import { VoltaDosDadosService } from './volta-dos-dados.service';
 export const PIN = '730951';
 export const PIN_ERRADO = '111222';
 export const codigo = (code: string, details?: Record<string, unknown>) => ({ response: expect.objectContaining({ code, ...(details ? { details } : {}) }) });
+/** Um PNG de um ponto só: abre em qualquer leitor, e é pelos primeiros bytes que o arquivo se conhece. */
+export const FOTO = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 /** Quarta, 19/05/2027, às 09:20 da loja: o "hoje" do protótipo. */
 export const HOJE = new Date('2027-05-19T12:20:00Z');
 /** O dia e a hora no relógio da loja. */
@@ -144,6 +146,16 @@ export async function abrirALoja(url: string) {
       await c.query(`set local session_replication_role = 'replica'`);
       await fn(c);
     });
+  /** O banco grava com o relógio de hoje, e a história se passa em maio de 2027: o que acabou de ser gravado neste pedido vai para a hora dela. O prazo segue o mesmo. */
+  const naHora = (pedidoId: string, quando: Date): Promise<void> =>
+    semTravas(async (c) => {
+      const deAgora = (coluna: string) => `${coluna} between now() - interval '10 minutes' and now() + interval '1 minute'`;
+      const muda = (tabela: string, id: string, coluna: string, antes = '') => c.query(`update ${tabela} set ${antes}${coluna} = $2 where ${id} = $1 and ${deAgora(coluna)}`, [pedidoId, quando]);
+      for (const coluna of ['aberto_em', 'saiu_em']) await muda('dados_arquivo', 'pedido_id', coluna);
+      for (const tabela of ['dados_codigo', 'dados_arquivo']) await muda(tabela, 'pedido_id', 'criado_em', `vence_em = $2::timestamptz + date_trunc('second', vence_em - criado_em + interval '0.5 second'), `);
+      await muda('dados_pedido', 'id', 'feito_em');
+      await muda('dados_pedido_evento', 'pedido_id', 'criado_em');
+    });
   /** Quantas sessões daqui estão presas numa trava (V72: só as daqui, o servidor é dividido). */
   const presas = async (): Promise<number> => (await q(`select count(*)::int as n from pg_stat_activity where application_name = $1 and wait_event_type = 'Lock'`, [NOME]))[0].n;
   /** Força o cruzamento: segura a linha, espera TODAS as chamadas ficarem presas atrás dela e só então solta. */
@@ -177,7 +189,7 @@ export async function abrirALoja(url: string) {
   const s = montarServicos(drizzle(pool), mandadas, envio, fotos);
   const daEmpresa = new PoolComEmpresa({ connectionString: url, max: 6, application_name: NOME });
   return {
-    ...s, url, pool, q, T, OUTRA, CENTRO, NORTE, DA_OUTRA, paulo, sonia, marina, nilo, vizinho, suporte, mandadas, envio, fotos, semTravas, juntas, presas, equipe, cliente, candidato,
+    ...s, url, pool, q, T, OUTRA, CENTRO, NORTE, DA_OUTRA, paulo, sonia, marina, nilo, vizinho, suporte, mandadas, envio, fotos, semTravas, naHora, juntas, presas, equipe, cliente, candidato,
     ligarWhatsapp, escreveu,
     /** Os mesmos serviços, com a separação por empresa ligada no banco: chamar dentro de `comEmpresaNoBanco`. */
     comBarreira: montarServicos(drizzle(daEmpresa), mandadas, envio, fotos),

@@ -4,7 +4,7 @@ import { ESCOLHAS } from '../perfil-cliente/escolhas-do-cliente';
 import { cifrar } from '../../common/cifra-segredo';
 import { comEmpresaNoBanco } from '../../db/pool-com-empresa';
 import { acharAPessoa } from './a-pessoa';
-import { HOJE, LojaDeTeste, PIN, PIN_ERRADO, abrirALoja, celular, codigo, em, insere, novo } from './a-loja-de-teste.teste-spec';
+import { FOTO, HOJE, LojaDeTeste, PIN, PIN_ERRADO, abrirALoja, celular, codigo, em, insere, novo } from './a-loja-de-teste.teste-spec';
 import { CHAVES_DO_QUE_CONTOU, ESCOLHAS_COM_NOME, lerACopia } from './copia';
 import type { Secao } from './copia-blocos';
 import { TEXTOS } from './dados.comum';
@@ -21,8 +21,6 @@ import { VoltaDosDadosService } from './volta-dos-dados.service';
 
 // A CÓPIA DOS DADOS, com o banco: o que vai no papel, os dois jeitos de entregar, a página que a pessoa abre e o fim do prazo.
 
-/** Um PNG de um ponto só: abre em qualquer leitor. */
-const FOTO = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const UM_DIA = 24 * 3600;
 
 export function provaDaCopia(url: () => string): void {

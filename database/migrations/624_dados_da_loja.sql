@@ -77,7 +77,7 @@ create table if not exists dados_pedido (
   prova_por          uuid,
   prova_por_nome     text,
   -- O documento não bateu, ou a pessoa não quis mostrar: a cópia não sai até alguém conferir de novo.
-  prova_recusada_em  timestamptz,
+  prova_recusada_dia date,
   separado_dia       date,
   separado_onde      text check (separado_onde in ('pendrive', 'computador')),
   separado_em        timestamptz,

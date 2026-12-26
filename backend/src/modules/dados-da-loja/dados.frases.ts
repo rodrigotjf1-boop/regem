@@ -96,7 +96,7 @@ export function quemE(p: PedidoComConta, eu: string, temCelular: boolean): QuemE
   if (p.prova === 'documento') return { estado: 'conferido', texto: `${quemFez(p.provaPor, p.provaPorNome, eu)} viu o documento, na loja, em ${dia}. Sem foto.` };
   if (p.feitoDia) return { estado: 'nao_precisa', texto: 'Por este pedido, ninguém conferiu quem é.' };
   const vejam = 'veja o documento, na loja, sem tirar foto';
-  if (p.recusouEm) return { estado: 'falta', texto: `Em ${diaComSemana(naLoja(p.recusouEm, p.fuso).dia, p.hoje)} o documento não bateu, ou a pessoa não quis mostrar. Nada sai até alguém conferir.` };
+  if (p.recusouDia) return { estado: 'falta', texto: `Em ${diaComSemana(p.recusouDia, p.hoje)}, o documento não bateu, ou a pessoa não quis mostrar. Nada sai até alguém conferir.` };
   return { estado: 'falta', texto: temCelular ? `Mande um código ao telefone do cadastro, ou ${vejam}.` : `${maiuscula(vejam)}.` };
 }
 

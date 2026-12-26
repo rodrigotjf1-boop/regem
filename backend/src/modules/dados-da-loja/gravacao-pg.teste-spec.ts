@@ -1,6 +1,6 @@
 import { comEmpresaNoBanco } from '../../db/pool-com-empresa';
 import type { AuthUser } from '../../auth/auth-user';
-import { HOJE, LojaDeTeste, PIN, PIN_ERRADO, abrirALoja, celular, codigo, novo } from './a-loja-de-teste.teste-spec';
+import { FOTO, HOJE, LojaDeTeste, PIN, PIN_ERRADO, abrirALoja, celular, codigo, novo } from './a-loja-de-teste.teste-spec';
 import * as f from './dados.frases';
 import type { EntregarGravacaoDto } from './dto/dados-da-loja.dto';
 import { conferirPeloCodigo } from './os-seis-pedidos.teste-spec';
@@ -11,8 +11,6 @@ import { semEspacos, textoDoPdf } from './texto-do-pdf.teste-spec';
 
 // ENTREGAR A GRAVAÇÃO e A PROVA, com o banco: a quem a gravação pode ir, o papel que se guarda e o que a prova diz (e não diz).
 
-/** Os primeiros bytes de cada tipo: é por eles que o arquivo se conhece. */
-const FOTO = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const DE_SABADO: Partial<PedidoNovo> = { nome: 'Fabiana Luz', quer: 'gravacao', porOnde: 'loja', dia: '2027-05-16', gravadoDia: '2027-05-15', gravadoDe: '20:00', gravadoAte: '21:00', gravadoOnde: 'salão', guardaDias: 30 };
 
 export function provaDaGravacao(url: () => string): void {

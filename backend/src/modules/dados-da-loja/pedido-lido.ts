@@ -42,7 +42,7 @@ export interface PedidoLido {
   provaDia: string | null;
   provaPor: string | null;
   provaPorNome: string | null;
-  recusouEm: Date | null;
+  recusouDia: string | null;
   separadoDia: string | null;
   separadoOnde: OndeFicou | null;
   separadoPor: string | null;
@@ -78,7 +78,7 @@ const COLUNAS = sql`
   p.nome, p.cliente_id::text as cliente_id, p.candidato_id::text as candidato_id, p.colaborador_id::text as colaborador_id,
   p.pediu_dia::text as pediu_dia, to_char(p.pediu_hora, 'HH24:MI') as pediu_hora,
   p.gravado_dia::text as gravado_dia, to_char(p.gravado_de, 'HH24:MI') as gravado_de, to_char(p.gravado_ate, 'HH24:MI') as gravado_ate, p.gravado_onde, p.guarda_dias,
-  p.prova, p.prova_dia::text as prova_dia, p.prova_por::text as prova_por, p.prova_por_nome, p.prova_recusada_em,
+  p.prova, p.prova_dia::text as prova_dia, p.prova_por::text as prova_por, p.prova_por_nome, p.prova_recusada_dia::text as prova_recusada_dia,
   p.separado_dia::text as separado_dia, p.separado_onde, p.separado_por::text as separado_por, p.separado_por_nome, p.lembrar_em,
   p.desfecho, p.feito_dia::text as feito_dia, p.resultado, p.entrega_papel, p.entrega_recebeu, p.criado_por::text as criado_por, p.criado_por_nome`;
 
@@ -88,7 +88,7 @@ const daLinha = (l: any): PedidoLido => ({
   id: l.id, tenantId: l.tenant_id, numero: Number(l.numero), versao: Number(l.versao), lojaId: l.loja_id, loja: l.loja, fuso: l.fuso, quem: l.quem, quer: l.quer, porOnde: l.por_onde,
   nome: l.nome, clienteId: l.cliente_id, candidatoId: l.candidato_id, colaboradorId: l.colaborador_id, pediuDia: l.pediu_dia, pediuHora: l.pediu_hora,
   gravadoDia: l.gravado_dia, gravadoDe: l.gravado_de, gravadoAte: l.gravado_ate, gravadoOnde: l.gravado_onde, guardaDias: l.guarda_dias == null ? null : Number(l.guarda_dias),
-  prova: l.prova, provaDia: l.prova_dia, provaPor: l.prova_por, provaPorNome: l.prova_por_nome, recusouEm: instante(l.prova_recusada_em),
+  prova: l.prova, provaDia: l.prova_dia, provaPor: l.prova_por, provaPorNome: l.prova_por_nome, recusouDia: l.prova_recusada_dia,
   separadoDia: l.separado_dia, separadoOnde: l.separado_onde, separadoPor: l.separado_por, separadoPorNome: l.separado_por_nome, lembrarEm: instante(l.lembrar_em),
   desfecho: l.desfecho, feitoDia: l.feito_dia, resultado: l.resultado ?? {}, entregaPapel: l.entrega_papel, entregaRecebeu: l.entrega_recebeu,
   criadoPor: l.criado_por, criadoPorNome: l.criado_por_nome,

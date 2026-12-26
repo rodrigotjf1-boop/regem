@@ -69,16 +69,26 @@ export async function quemTrabalhou(l: LojaDeTeste, colaboradorId: string): Prom
 export async function conferirPeloCodigo(l: LojaDeTeste, pedidoId: string, agora: Date): Promise<void> {
   const { versao } = await l.pedido(pedidoId);
   await l.quemE.mandar(l.paulo, null, pedidoId, versao, agora);
+  await l.naHora(pedidoId, new Date(agora.getTime() - 2 * 60_000));
   await l.quemE.conferir(l.paulo, null, pedidoId, l.mandadas[l.mandadas.length - 1].codigo, agora);
+  await l.naHora(pedidoId, agora);
 }
 
-export async function semearOsSeis(l: LojaDeTeste): Promise<OsSeis> {
-  const fones = { renato: celular(), caio: celular(), bruna: celular(), talita: celular(), joao: celular() };
+const sorteados = (): OsSeis['fones'] => ({ renato: celular(), caio: celular(), bruna: celular(), talita: celular(), joao: celular() });
+
+export async function semearOsSeis(l: LojaDeTeste, fones: OsSeis['fones'] = sorteados()): Promise<OsSeis> {
   await l.ligarWhatsapp('cloud');
+  /** Marina anota o pedido no balcão. */
+  const noBalcao = async (d: Parameters<typeof novo>[0], agora: Date): Promise<string> => {
+    const { id } = await l.pedidos.criar(l.marina, l.CENTRO, novo({ porOnde: 'loja', ...d }), agora);
+    await l.naHora(id, agora);
+    return id;
+  };
   /** A própria pessoa, pela conversa com o atendente. */
   const pelaConversa = async (d: Parameters<typeof novo>[0], lojaId: string, hora: string): Promise<string> => {
     const r = await l.pedidos.registrar({ tenantId: l.T, colaboradorId: null, categoria: null }, novo({ porOnde: 'whatsapp', ...d }), { lojaId, hora });
     if (r.tipo !== 'guardado') throw new Error('o pedido do desenho já estava aberto');
+    await l.naHora(r.pedido.id, em(d!.dia!, hora));
     return r.pedido.id;
   };
 
@@ -90,19 +100,18 @@ export async function semearOsSeis(l: LojaDeTeste): Promise<OsSeis> {
   await conferirPeloCodigo(l, doRenato, em('2027-04-13', '11:24'));
   const { numero, versao } = await l.pedido(doRenato);
   const { link } = await l.copia.entregar(l.paulo, null, doRenato, { como: 'link', escrito: `entregar ${numero}`, pin: PIN, versao }, em('2027-04-22', '15:00'));
+  await l.naHora(doRenato, em('2027-04-22', '15:00'));
   await l.copiaPublica.abrir(link!.url.split('/d/')[1], { codigo: link!.codigo });
+  await l.naHora(doRenato, em('2027-04-22', '15:32'));
   await l.q(`update dados_arquivo set vence_em = now() where pedido_id = $1`, [doRenato]);
   await l.volta.tirarAsVencidas(l.T);
-  // O banco grava com o relógio de hoje; no desenho, foi em abril.
-  await l.q(`update dados_pedido set feito_em = $2 where id = $1`, [doRenato, em('2027-04-22', '15:00')]);
-  await l.q(`update dados_arquivo set criado_em = $2, vence_em = $3, saiu_em = $3 where pedido_id = $1`, [doRenato, em('2027-04-22', '15:00'), em('2027-04-29', '15:00')]);
+  await l.naHora(doRenato, em('2027-04-29', '15:00'));
+  await l.q(`update dados_arquivo set vence_em = saiu_em where pedido_id = $1`, [doRenato]);
 
   // Caio trabalhou na Loja Centro; Marina anotou, e falta ver o documento.
   const caio = await l.equipe('Caio Moura', l.CENTRO, { funcao: 'Chapeiro', telefone: fones.caio, saiu: true });
   await quemTrabalhou(l, caio);
-  const doCaio = (await l.pedidos.criar(
-    l.marina, l.CENTRO, novo({ nome: 'Caio Moura', quem: 'equipe', quer: 'copia', porOnde: 'loja', dia: '2027-05-06', telefone: fones.caio }), em('2027-05-06', '16:10'),
-  )).id;
+  const doCaio = await noBalcao({ nome: 'Caio Moura', quem: 'equipe', quer: 'copia', dia: '2027-05-06', telefone: fones.caio }, em('2027-05-06', '16:10'));
 
   // Bruna, cliente da Loja Centro: tudo pronto para apagar.
   const bruna = await l.cliente('Bruna Teles', fones.bruna);
@@ -114,11 +123,9 @@ export async function semearOsSeis(l: LojaDeTeste): Promise<OsSeis> {
   await conferirPeloCodigo(l, daBruna, em('2027-05-18', '20:10'));
 
   // Fabiana comeu no salão e quer a gravação; não tem cadastro.
-  const daFabi = (await l.pedidos.criar(
-    l.marina, l.CENTRO,
-    novo({ nome: 'Fabiana Luz', quer: 'gravacao', porOnde: 'loja', dia: '2027-05-16', gravadoDia: '2027-05-15', gravadoDe: '20:00', gravadoAte: '21:00', gravadoOnde: 'salão', guardaDias: 30 }),
-    em('2027-05-16', '12:30'),
-  )).id;
+  const daFabi = await noBalcao(
+    { nome: 'Fabiana Luz', quer: 'gravacao', dia: '2027-05-16', gravadoDia: '2027-05-15', gravadoDe: '20:00', gravadoAte: '21:00', gravadoOnde: 'salão', guardaDias: 30 }, em('2027-05-16', '12:30'),
+  );
 
   // Talita mandou a ficha da vaga da Loja Norte: pronta para apagar.
   const talita = await l.candidato('Talita Souza', fones.talita, l.NORTE);

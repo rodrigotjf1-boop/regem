@@ -445,14 +445,17 @@ export function provaDosPedidos(url: () => string): void {
       await expect(ver({}, l.suporte, null)).rejects.toMatchObject(codigo('SO_DA_LOJA'));
       for (const dia of ['2027-05-11', '2027-05-20']) await expect(ver({ dia })).rejects.toMatchObject(codigo('DIA_INVALIDO'));
 
-      expect(await ver({ ehEla: false })).toMatchObject({ versao: 2 });
-      expect(await l.pedido(p.id)).toMatchObject({ prova: null, prova_recusada_em: expect.anything() });
-      expect(await ver({ ehEla: false })).toMatchObject({ versao: 2 });
+      // Anotado na quarta, do que aconteceu na terça: vale o dia que a pessoa escolheu.
+      const naTerca = { ehEla: false, dia: '2027-05-18' };
+      expect(await ver(naTerca)).toMatchObject({ versao: 2 });
+      expect(await l.pedido(p.id)).toMatchObject({ prova: null, prova_recusada_dia: '2027-05-18' });
+      expect((await l.leitura.abrir(l.paulo, null, p.id, HOJE)).quemE.texto).toMatch(/^Em terça, 18\/05, o documento não bateu,/);
+      expect(await ver(naTerca)).toMatchObject({ versao: 2 });
       await expect(ver({})).rejects.toMatchObject(codigo('MUDOU', { versao: 2 }));
 
       const r = await l.juntas(LINHA(p.id), () => ver({ versao: 2 }), () => ver({ versao: 2 }));
       expect(r.map((x) => (x.status === 'fulfilled' ? x.value.versao : x.reason))).toEqual([3, 3]);
-      expect(await l.pedido(p.id)).toMatchObject({ prova: 'documento', prova_por: l.marina.colaboradorId, prova_por_nome: 'Marina Alves', prova_recusada_em: null });
+      expect(await l.pedido(p.id)).toMatchObject({ prova: 'documento', prova_por: l.marina.colaboradorId, prova_por_nome: 'Marina Alves', prova_recusada_dia: null });
       expect(await quantos(p.id, 'conferiu')).toBe(1);
       // Outra pessoa, na mesma versão, não é a repetição da primeira.
       await expect(ver({ versao: 2 }, l.paulo)).rejects.toMatchObject(codigo('MUDOU'));

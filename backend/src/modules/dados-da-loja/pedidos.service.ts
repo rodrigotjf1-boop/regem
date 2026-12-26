@@ -183,9 +183,9 @@ export class PedidosService {
       this.vez.conferirVersao(p, d.versao);
       this.vez.conferirAcao(v, u, 'documento');
       this.entre(d.dia, p.pediuDia, p.hoje, 'O documento foi visto entre o dia do pedido e hoje.');
-      if (!d.ehEla) return this.vez.mudar(tx, p, u, [sql`prova_recusada_em = now()`], evento, 'dados.nao_conferiu');
+      if (!d.ehEla) return this.vez.mudar(tx, p, u, [sql`prova_recusada_dia = ${d.dia}::date`], evento, 'dados.nao_conferiu');
       await this.vez.fecharCodigo(tx, p);
-      const campos = [sql`prova = 'documento', prova_dia = ${d.dia}::date, prova_em = now(), prova_recusada_em = null`, this.vez.quem('prova_por', u)];
+      const campos = [sql`prova = 'documento', prova_dia = ${d.dia}::date, prova_em = now(), prova_recusada_dia = null`, this.vez.quem('prova_por', u)];
       return this.vez.mudar(tx, p, u, campos, evento, 'dados.conferiu');
     });
     return d.ehEla ? this.recebe.daParteFeita(u, loja, feito) : feito;

@@ -253,9 +253,15 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
   assert.deepEqual(['k7px9mtr', 'K7PX-9MTR', ' k7px 9mtr 5', 'k7p', ''].map(c.codigoDaCopia), ['K7PX-9MTR', 'K7PX-9MTR', 'K7PX-9MTR', 'K7P', '']);
 
   // ── Por onde pedir: o que a loja escolheu chega ao cardápio e à página de vagas, e o caminho que ela não preencheu não aparece ──
-  const { ondePedirOsDados } = await abrir('onde', join(front, 'lib', 'pedir-dados.ts'));
+  await abrir('caso', join(front, 'lib', 'endereco-do-caso.ts'));
+  const { ondePedirOsDados } = await abrir('onde', join(front, 'lib', 'pedir-dados.ts'), { './endereco-do-caso': 'caso' });
   assert.deepEqual(ondePedirOsDados(null, undefined), []);
-  assert.deepEqual(ondePedirOsDados('+55 (11) 90000-0000', '').map((o) => o.href.split('?')[0]), ['https://wa.me/5511900000000']);
+  // O WhatsApp de Configurações › Loja é campo livre: com ou sem o 55, celular ou fixo. O que não é um número não vira link.
+  for (const [gravado, link] of [
+    ['+55 (11) 90000-0000', 'https://wa.me/5511900000000'], ['(11) 90000-0000', 'https://wa.me/5511900000000'],
+    ['55 11 3000-0000', 'https://wa.me/551130000000'], ['11 3000-0000', 'https://wa.me/551130000000'], ['90000-0000', undefined], ['a combinar', undefined],
+  ])
+    assert.deepEqual([gravado, ondePedirOsDados(gravado, '')[0]?.href.split('?')[0]], [gravado, link]);
   assert.deepEqual(ondePedirOsDados('', ' a@loja.invalid ').map((o) => [o.rotulo, o.href.split('?')[0]]), [['a@loja.invalid', 'mailto:a@loja.invalid']]);
   for (const onde of ['cardapio/cardapio.service.ts', 'vagas/vagas.service.ts']) {
     const texto = ler(join(back, 'modules', ...onde.split('/')));
