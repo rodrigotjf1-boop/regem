@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { chaveTelefone } from '../../common/telefone-chave';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -12,7 +13,8 @@ import { sql } from 'drizzle-orm';
  *      (texto e campos) e o `raw` (o payload do canal repete tudo isso, em formatos que mudam
  *      de canal para canal — só apagando inteiro não sobra nada);
  *   2. o cadastro é apagado (endereços salvos e link mágico vão em cascata; a exclusão desce
- *      para o servidor da loja pelo `sync_exclusao`, mig 262).
+ *      para o servidor da loja pelo `sync_exclusao`, mig 262);
+ *   3. saem os pedidos não buscados e a decisão sobre a retirada ligados ao telefone dele (mig 629).
  *
  * FICA, porque a lei manda guardar ou porque não é dado pessoal:
  *   - a NFC-e (`nota_fiscal`: XML autorizado com CPF, nome e endereço do destinatário, chave e
@@ -63,7 +65,7 @@ export async function esquecerCliente(
     // Trava o cadastro: o vínculo de um pedido que chegue agora (CRM do ingest) espera esta
     // transação terminar — e, depois dela, não acha mais o cliente.
     const trava: any = await tx.execute(sql`
-      select id from cliente where id = ${clienteId} and tenant_id = ${tenantId} for update`);
+      select id, telefone from cliente where id = ${clienteId} and tenant_id = ${tenantId} for update`);
     if (!(trava.rows ?? trava).length) return { pedidosAnonimizados: 0, clienteApagado: false };
 
     const r: any = await tx.execute(sql`
@@ -99,6 +101,12 @@ export async function esquecerCliente(
       // Lançar aqui desfaz a anonimização acima junto: nada muda.
       if (e?.code === '23503' || e?.cause?.code === '23503') throw new PedidoEmAndamentoError();
       throw e;
+    }
+    // Quem não busca a retirada (mig 629) é guardado pela chave do telefone: sai junto, nos dois lados (a exclusão desce).
+    const chave = chaveTelefone((trava.rows ?? trava)[0]?.telefone);
+    if (chave) {
+      await tx.execute(sql`delete from retirada_nao_buscada where tenant_id = ${tenantId} and telefone_chave = ${chave}`);
+      await tx.execute(sql`delete from retirada_cliente where tenant_id = ${tenantId} and telefone_chave = ${chave}`);
     }
     // Os eventos de consentimento de marketing do cadastro (mig 300, só nuvem) guardam o telefone
     // e o texto aceito: saem junto. A lista de exclusão fica (C3c) — é ela que garante que a

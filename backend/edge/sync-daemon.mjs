@@ -366,6 +366,10 @@ const PUSH_TABLES = [
   { tabela: 'atendimento_chamado', cursor: 'atualizado_em' },
   // O "São dois pedidos" do pedido igual (mig 360): confirmado aqui, sobe; a linha tem o id pela chave do pedido.
   { tabela: 'pedido_repetido_ok', cursor: 'updated_at' },
+  // Quem pede para retirar e não busca (mig 629): o pedido cancelado aqui com esse motivo e o "Liberar"/"Bloquear" dado aqui
+  // sobem; os ids são o do pedido e a chave do cliente, os mesmos dos dois lados.
+  { tabela: 'retirada_nao_buscada', cursor: 'updated_at' },
+  { tabela: 'retirada_cliente', cursor: 'updated_at' },
   // O histórico do pedido alterado (mig 362): alterado aqui, sobe; o id vem de quem pediu a alteração.
   { tabela: 'pedido_alteracao', cursor: 'updated_at' },
   // A trava do pedido em alteração (mig 517): o "Liberar o pedido" dado aqui sobe (a nuvem descarta a mudança e avisa o
@@ -4046,6 +4050,8 @@ const VOLTA_DA_NUVEM = new Set([
   'pedido_logistica',
   // O "Cheguei" do cliente da retirada (mig 354): só a nuvem escreve, só desce.
   'pedido_chegada',
+  // A espera do pedido de retirada pronto (mig 629): só a nuvem escreve, só desce.
+  'retirada_espera',
   // O "Perdi o celular" (Mister v6, M6c, mig 473): o corte das sessões de uma pessoa — só a nuvem escreve, só desce.
   'sessao_corte',
   // O sinal da escala de cada pessoa (mig 577: o domingo a cada 2 semanas das empregadas, CLT art. 386) — só a nuvem escreve

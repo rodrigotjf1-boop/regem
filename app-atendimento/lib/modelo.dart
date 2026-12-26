@@ -12,6 +12,7 @@ const rotuloDoTipo = <String, String>{
   'reembolso_99': 'Reembolso pedido à 99',
   // Os da tela do computador que o app ainda não conhecia (1.1) — `frontend/src/lib/atendimento.ts`.
   'avaliacao': 'Avaliação',
+  'retirada': 'Retirada não buscada',
   'chat': 'Mensagem no chat',
   'instagram': 'Mensagem no Direct',
   'instagram_comentario': 'Comentário no post',

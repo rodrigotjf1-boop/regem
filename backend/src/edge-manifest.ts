@@ -68,6 +68,8 @@ export const EDGE_CORE_MODULES = [
                     // a INGESTÃO de integração é da nuvem → endpoints @CloudOnly pontuais.
   'ChegadaModule', // "Cheguei" na retirada (mig 354): a Retirada, o KDS e o aviso leem no edge; o botão do cliente
                    // e a rota que o servidor da loja chama são @CloudOnly (só a nuvem escreve a chegada).
+  'RetiradaNaoBuscadaModule', // a retirada que ninguém busca (mig 629): o contador e a lista leem no edge; o "Esperar mais" pede
+                              // à nuvem (só ela escreve a espera)
 ] as const;
 
 // Existem nos DOIS; a nuvem é master e replica pro edge (PULL). Entram no bundle,

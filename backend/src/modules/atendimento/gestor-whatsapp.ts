@@ -45,6 +45,7 @@ const ROTULO_DO_TIPO: Record<string, string> = {
   outro: 'Atendimento',
   disputa: 'Disputa',
   avaliacao: 'Avaliação',
+  retirada: 'Retirada não buscada',
   cancelamento_99: 'Cancelamento pedido à 99',
   reembolso_99: 'Reembolso pedido à 99',
   chat: 'Mensagem no chat',

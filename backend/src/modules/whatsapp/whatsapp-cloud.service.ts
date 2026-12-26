@@ -24,6 +24,8 @@ import {
 } from '../avaliacao-pedido/formulario-da-nota';
 import { limparMarcasDoRobo } from './mensagens-do-robo';
 import { ChegadaService } from '../chegada/chegada.service';
+import { BOTOES_DO_AVISO } from '../retirada-nao-buscada/retirada-nao-buscada';
+import { RetiradaNaoBuscadaService } from '../retirada-nao-buscada/retirada-nao-buscada.service';
 import { clienteRespondeu } from '../atendimento/abrir-chamado';
 import { conferirMensagensSeguidas } from '../atendimento/sinais-do-caso';
 import { impacienteNaEntrada, type Impaciente } from '../atendimento/impaciente';
@@ -181,6 +183,15 @@ export const CATALOGO_UTILIDADE: Array<{
   // palavra "Cheguei" e o portão do WhatsApp avisa a loja. Nome NOVO (o seed não troca modelo que a loja já tem): sai
   // quando a loja liga o "Cheguei" e a Meta aprova; senão vai o de cima.
   { nome: 'pedido_pronto_cheguei', evento: 'pronto_retirada_cheguei', cabecalho: 'Pedido pronto', corpo: 'Oi {{1}}, seu pedido na {loja} está PRONTO para retirada! 🎉 Quando chegar, toque em Cheguei.', botoes: [{ tipo: 'quick_reply', texto: 'Cheguei' }] },
+  // A retirada que ninguém busca (mig 629): o aviso do primeiro prazo fora da janela de 24 h, só no pedido AINDA NÃO pago (o pago
+  // recebe de novo o "pronto", que não fala em cancelamento — RS-4). Os botões voltam com o texto e o portão responde.
+  {
+    nome: 'pedido_esperando_retirada',
+    evento: 'retirada_esperando',
+    cabecalho: 'Pedido esperando você',
+    corpo: 'Oi {{1}}, seu pedido na {loja} está pronto e esperando você. Se ninguém vier buscar nos próximos minutos, ele será cancelado. Já está vindo?',
+    botoes: BOTOES_DO_AVISO.map((b) => ({ tipo: 'quick_reply', texto: b.titulo })),
+  },
   { nome: 'pedido_saiu_entrega', evento: 'saiu_entrega', cabecalho: 'Saiu para entrega', corpo: 'Oi {{1}}, seu pedido saiu para entrega! 🛵 Acompanhe a chegada em tempo real pelo botão abaixo.', botoes: [{ tipo: 'rastreio', texto: 'Acompanhar entrega' }] },
   // A VEZ DO CLIENTE (pedido do dono, 07/12/2026 — `delivery/vez-do-cliente.ts`): o pedido saiu com o entregador junto com outros
   // e agora ele terminou a entrega de antes e vem para este cliente. Fora da janela de 24 h é este modelo; nome NOVO (o seed não
@@ -891,6 +902,26 @@ export class WhatsappCloudService {
     }
   }
 
+  // A resposta ao aviso da RETIRADA QUE NINGUÉM BUSCA (mig 629): "Estou a caminho" e "Não vou buscar", pelo botão ou escrito. Só de
+  // quem recebeu o aviso e ainda não buscou; não é, ou a conferência falhou: segue o caminho de sempre.
+  private retiradaSvc?: RetiradaNaoBuscadaService;
+  private async respostaARetirada(cfg: any, de: string, texto: string, opcaoId: string | null): Promise<boolean> {
+    try {
+      this.retiradaSvc ??= new RetiradaNaoBuscadaService(this.db);
+      const r = await this.retiradaSvc.porWhatsapp((ev, p) => this.events?.emit(ev, p), { tenantId: cfg.tenantId, telefone: de, texto, opcaoId });
+      if (!r.tratou) return false;
+      this.logger.log(`resposta ao aviso da retirada (pedido ${(r.pedidoIds ?? []).join(',')}), sem robô — de=${mascarar(de)}`);
+      if (r.responder)
+        await this.enviarTexto(cfg.tenantId, de, r.responder).catch((e: any) =>
+          this.logger.warn(`a frase da resposta da retirada não saiu para ${mascarar(de)}: ${e?.message ?? e}`),
+        );
+      return true;
+    } catch (e: any) {
+      this.logger.warn(`resposta da retirada não conferida para ${mascarar(de)} (segue o caminho de sempre): ${e?.message ?? e}`);
+      return false;
+    }
+  }
+
   // É a resposta ao "Chegou tudo certo?" (conferir-entrega.ts, B1)? Se for: agradece, ou abre o caso na central
   // (problema / não chegou), e o robô NÃO recebe a mensagem. Se a conferência falhar, a mensagem segue ao robô.
   private async respostaAConferencia(cfg: any, de: string, nome: string | null, texto: string, opcaoId: string | null): Promise<boolean> {
@@ -1331,6 +1362,9 @@ export class WhatsappCloudService {
           // "Cheguei" na retirada (Onda 3, mig 354): o botão do aviso de pronto ou o cliente escrevendo — avisa a loja e
           // responde, com o robô ligado ou não. Antes do B1 (cuja resposta "chegou" é de entrega, não de retirada).
           if (await this.chegueiPeloWhatsapp(cfg, de, this.textoDe(m))) continue;
+
+          // "Estou a caminho" / "Não vou buscar" (mig 629), depois do "Cheguei" (quem chegou não está a caminho).
+          if (await this.respostaARetirada(cfg, de, this.textoDe(m), String(m?.interactive?.button_reply?.id ?? '') || null)) continue;
 
           // A resposta do formulário da nota (fase A2, mig 456): grava a nota e responde — antes do robô, ligado ou não.
           if (await this.respostaDoFormulario(cfg, de, nome, m)) continue;

@@ -90,6 +90,7 @@ import { EntregadorModule } from './modules/entregador/entregador.module';
 import { AtendimentoModule } from './modules/atendimento/atendimento.module';
 import { PonteChatModule } from './modules/ponte-chat/ponte-chat.module';
 import { ChegadaModule } from './modules/chegada/chegada.module';
+import { RetiradaNaoBuscadaModule } from './modules/retirada-nao-buscada/retirada-nao-buscada.module';
 import { FidelidadeModule } from './modules/fidelidade/fidelidade.module';
 import { CashbackModule } from './modules/cashback/cashback.module';
 import { IntegracoesModule } from './modules/integracoes/integracoes.module';
@@ -279,6 +280,7 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
     DeliveryModule,
     // "Cheguei" na retirada (mig 354): nos dois lados — a nuvem escreve a chegada, a loja lê (e pede à nuvem a mais nova).
     ChegadaModule,
+    RetiradaNaoBuscadaModule,
     TefModule,
     FidelidadeModule,
     CashbackModule,

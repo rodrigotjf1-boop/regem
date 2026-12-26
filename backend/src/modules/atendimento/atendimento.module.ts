@@ -16,6 +16,7 @@ import { IntegracoesModule } from '../integracoes/integracoes.module';
 import { EquipamentoModule } from '../equipamento/equipamento.module';
 import { SyncTokenGuard } from '../sync/sync-token.guard';
 import { ChegadaModule } from '../chegada/chegada.module';
+import { RetiradaNaoBuscadaModule } from '../retirada-nao-buscada/retirada-nao-buscada.module';
 import { PedidoRepetidoService } from '../pedido-repetido/pedido-repetido.service';
 import { ProducaoPedidoModule } from '../producao-pedido/producao-pedido.module';
 import { WhatsappModule } from '../whatsapp/whatsapp.module';
@@ -35,13 +36,14 @@ import { TreinoDoAtendenteService } from './treino.service';
   // Integrações: a resposta à disputa do iFood (IfoodService). forwardRef: integrações e delivery já se referem.
   // Equipamento + SyncTokenGuard: as rotas que o servidor da loja chama na nuvem (AtendimentoLojaController), como no Delivery.
   // ChegadaModule: o grupo "Retirada · cliente chegou" dos ajustes (mig 354).
+  // RetiradaNaoBuscadaModule: o grupo "Retirada · pedido que ninguém busca" dos ajustes (mig 629).
   // ProducaoPedidoModule: o grupo "Pedido alterado" dos ajustes — o som do KDS mora no ajuste do KDS (mig 362).
   // WhatsappModule: "Endereço atualizado!" ao cliente pela via da conversa (PR 3b-2) — o módulo já sobe com o Delivery.
   // PonteChatModule: o grupo "iFood e 99 · chat pela ponte" dos ajustes e a faixa da ponte na fila (mig 366, parte A2).
   // InstagramModule (migs 377/378): o Direct — o grupo dos ajustes, a conversa do caso e da loja, e "Conversas agora".
   // MessengerModule (mig 386): o Messenger do Facebook — o grupo dos ajustes, a conversa do caso e da loja, "Conversas agora".
   // IaModule (mig 415): a IA da empresa — o copiloto pede a sugestão pela chave do lojista (ou a da distribuição) e soma no medidor.
-  imports: [DeliveryModule, forwardRef(() => IntegracoesModule), EquipamentoModule, ChegadaModule, ProducaoPedidoModule, WhatsappModule, PonteChatModule, InstagramModule, MessengerModule, IaModule],
+  imports: [DeliveryModule, forwardRef(() => IntegracoesModule), EquipamentoModule, ChegadaModule, RetiradaNaoBuscadaModule, ProducaoPedidoModule, WhatsappModule, PonteChatModule, InstagramModule, MessengerModule, IaModule],
   // AtendimentoAppController: o app "Regem Atendimento" (mig 353) — entrar com o PIN e "Disponível / Ocupado". O
   // AuthService vem do AuthModule (global); o EquipamentoService, do EquipamentoModule (o celular pareado).
   // TreinoDoAtendenteController (mig 382): "Testar o atendente" e "O que ele aprendeu" (gerente e presidente, só a nuvem).
