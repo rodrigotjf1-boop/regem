@@ -1,12 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { api, getCategoria } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { avisarEstornoGogem } from '@/lib/estorno-gogem';
 import { Shell } from '@/components/app-shell/shell';
 import { Card } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { CaixaPanel } from '@/components/pdv/caixa-panel';
 import { PedidoDetalhe } from '@/components/delivery/pedido-detalhe';
@@ -14,6 +15,8 @@ import { SplitPagamento, montarPagamentos } from '@/components/pdv/split-pagamen
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { avisarComprovante, avisarViaDaRetirada } from '@/lib/comprovante';
 import { ItensDaPerda, type MarcaDaPerda } from '@/components/delivery/itens-da-perda';
+import { MotivoDoCancelamento, useMotivoDoCancelamento } from '@/components/delivery/motivo-do-cancelamento';
+import { SituacoesContadas } from '@/components/ui/lista';
 import { ClientesEsperando, minutosDesde, ondeDaChegada } from '@/components/pdv/clientes-esperando';
 import { avisarTotemMudou } from '@/components/pdv/totem-a-pagar-dados';
 import { aguardaAgendado, esperaPagamentoOnline, horaDe } from '@/lib/agendado-aguarda';
@@ -24,9 +27,24 @@ import { numerosDoCartao, pedidoCasaNaBusca, pedidoNoTitulo } from '@/lib/numero
 import { PedidoNaLojaDialogo } from '@/components/delivery/pedido-na-loja-dialogo';
 import { recusouPorEstarNaLoja, type PedidoNaLoja } from '@/lib/pedido-na-loja';
 import { nadaAReceberNaPorta, pedidoSemCusto } from '@/lib/valor-na-porta';
+import { horaDaEspera, linhaDosAvisos, marcaDoCliente, situacaoDaEspera, type NivelDaEspera } from '@/lib/retirada-espera';
 
 /* "Cheguei" na retirada (mig 354): o pedido que ainda espera o cliente e já tem a chegada dele. */
 const esperandoCliente = (p: any) => !!p?.chegada && p.status !== 'concluido' && p.status !== 'cancelado';
+
+/* A espera do pedido pronto que ninguém buscou (mig 629). Quem tocou em "Cheguei" sai do contador: está na loja. */
+const esperaDe = (p: any, agora: number) => (esperandoCliente(p) ? null : situacaoDaEspera(p.espera, agora));
+/* Os canais em que a conversa com o cliente é a do WhatsApp da loja; no iFood, na 99 e no Anota Aí quem fala é o aplicativo. */
+const CONVERSA_DA_LOJA = ['cardapio', 'manual', 'n8n', 'whatsapp'];
+const NIVEIS: { v: NivelDaEspera; rotulo: string; tom: 'aviso' | 'critico' }[] = [
+  { v: 'atencao', rotulo: 'Atenção', tom: 'aviso' },
+  { v: 'nao_buscou', rotulo: 'Não buscou', tom: 'critico' },
+];
+const COR_DA_ESPERA: Record<NivelDaEspera, string> = {
+  no_prazo: 'bg-muted text-muted-foreground',
+  atencao: 'bg-warn/20 text-foreground',
+  nao_buscou: 'bg-destructive text-white',
+};
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -110,6 +128,8 @@ export default function RetiradaPage() {
   // Regem, pela senha (a do papel e do KDS), pelo código da 99 ou pelo nome (`lib/numero-do-pedido.ts`).
   const [busca, setBusca] = useState('');
   const buscando = busca.trim() !== '';
+  // Todas (-1), Atenção (0) ou Não buscou (1): a retirada pronta que ninguém busca (mig 629).
+  const [nivel, setNivel] = useState(-1);
 
   // O ícone e a faixa do totem relêem na hora quando a lista do totem muda aqui (pagou, cancelou, entregou).
   const totemVisto = useRef<string | null>(null);
@@ -146,6 +166,7 @@ export default function RetiradaPage() {
     } catch (e: any) {
       // A leitura periódica tenta de novo; até lá, a tela diz que não leu (a lista que já estava fica, marcada).
       setSemLeitura(e?.message || 'Não foi possível ler os pedidos de retirada.');
+      setAgora(Date.now()); // o contador da espera anda mesmo sem a leitura
     } finally {
       setCarregando(false);
     }
@@ -164,7 +185,9 @@ export default function RetiradaPage() {
   const porGrupo = useMemo(() => {
     const m: Record<string, any[]> = { regem: [], integrado: [], marketplace: [], totem: [] };
     const aguarda = (p: any) => !esperandoCliente(p) && aguardaAgendado(p, agora);
-    const daBusca = busca.trim() ? pedidos.filter((p) => pedidoCasaNaBusca(p, busca)) : pedidos;
+    const daBusca = (busca.trim() ? pedidos.filter((p) => pedidoCasaNaBusca(p, busca)) : pedidos).filter(
+      (p) => nivel < 0 || esperaDe(p, agora)?.nivel === NIVEIS[nivel].v,
+    );
     const ordem = [
       ...daBusca.filter(esperandoCliente).sort((a, b) => Date.parse(a.chegada.chegouEm) - Date.parse(b.chegada.chegouEm)),
       ...daBusca.filter((p) => !esperandoCliente(p) && !aguarda(p)),
@@ -172,7 +195,8 @@ export default function RetiradaPage() {
     ];
     for (const p of ordem) (m[p.grupoCanal] ?? m.regem).push(p);
     return m;
-  }, [pedidos, agora, busca]);
+  }, [pedidos, agora, busca, nivel]);
+  const porNivel = NIVEIS.map((x) => pedidos.filter((p) => esperaDe(p, agora)?.nivel === x.v).length);
 
   // "Clientes esperando": de quem esperou mais para quem chegou agora.
   const esperando = useMemo(
@@ -185,7 +209,7 @@ export default function RetiradaPage() {
   // (edge sem as tabelas de config), mostra só as que têm pedido.
   // Com a busca, só as colunas que têm o pedido procurado (uma coluna "Vazio" ao lado confundiria).
   const gruposVisiveis = GRUPOS.filter(
-    (g) => (!buscando && origensEmUso[g.key]) || porGrupo[g.key].length > 0,
+    (g) => (!buscando && nivel < 0 && origensEmUso[g.key]) || porGrupo[g.key].length > 0,
   );
   const achados = GRUPOS.reduce((s, g) => s + porGrupo[g.key].length, 0);
 
@@ -217,6 +241,20 @@ export default function RetiradaPage() {
       await reload();
     } catch (e: any) {
       toast.error(e?.message || 'Falha ao avisar.');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  // "Esperar mais 10 min" (mig 629): o pedido fica guardado, e o caso aberto no Atendimento sai da fila até o prazo novo.
+  async function esperarMais(p: any) {
+    setBusy(p.id);
+    try {
+      const r: any = await api.esperarMaisRetirada(p.id);
+      setPedidos((l) => l.map((x) => (x.id === p.id && x.espera ? { ...x, espera: { ...x.espera, guardadoAte: r?.guardadoAte ?? null, adiadoPor: 'loja' } } : x)));
+      toast.success(`O pedido fica guardado até as ${horaDaEspera(r?.guardadoAte)}.`);
+    } catch (e: any) {
+      toast.error(e?.message || 'Não foi possível guardar o pedido por mais tempo.');
     } finally {
       setBusy(null);
     }
@@ -329,6 +367,17 @@ export default function RetiradaPage() {
         </div>
       )}
 
+      {!carregando && (nivel >= 0 || porNivel.some((n) => n > 0)) && (
+        <div className="mb-4">
+          <SituacoesContadas
+            todas={{ rotulo: 'Todas', n: pedidos.length }}
+            opcoes={NIVEIS.map((x, i) => ({ rotulo: x.rotulo, n: porNivel[i], tom: x.tom }))}
+            valor={nivel}
+            aoMudar={setNivel}
+          />
+        </div>
+      )}
+
       {carregando ? (
         <p className="text-sm text-muted-foreground">Carregando…</p>
       ) : semLeitura && pedidos.length === 0 ? (
@@ -350,6 +399,13 @@ export default function RetiradaPage() {
           <p className="mt-1 text-sm">Vale o nº que o cliente recebeu, a senha do papel, o nº do Regem ou o nome do cliente.</p>
           <Button className="mt-4" variant="outline" onClick={() => setBusca('')}>
             Limpar a busca
+          </Button>
+        </Card>
+      ) : nivel >= 0 && achados === 0 ? (
+        <Card className="p-8 text-center text-muted-foreground">
+          <p className="text-lg">Nenhum pedido em “{NIVEIS[nivel].rotulo}”.</p>
+          <Button className="mt-4" variant="outline" onClick={() => setNivel(-1)}>
+            Ver todas
           </Button>
         </Card>
       ) : (
@@ -414,6 +470,8 @@ export default function RetiradaPage() {
                     totemAposPagamento={totemAposPagamento}
                     totemAlertaMin={totemAlertaMin}
                     agora={agora}
+                    ehGestor={ehGestor}
+                    onEsperar={() => esperarMais(p)}
                     onAbrir={() => setDetalhe(p)}
                     onAceitar={() => aceitar(p)}
                     onReceber={() => receberPagamento(p)}
@@ -495,9 +553,10 @@ function ChipCanal({ canal }: { canal: string }) {
 }
 
 function PedidoCard({
-  p, busy, totemAposPagamento, totemAlertaMin, agora, onAbrir, onAceitar, onReceber, onAvisar, onEntregar, onCancelar,
+  p, busy, totemAposPagamento, totemAlertaMin, agora, ehGestor, onEsperar, onAbrir, onAceitar, onReceber, onAvisar, onEntregar, onCancelar,
 }: {
-  p: any; busy: boolean; totemAposPagamento: boolean; totemAlertaMin: number; agora: number;
+  p: any; busy: boolean; totemAposPagamento: boolean; totemAlertaMin: number; agora: number; ehGestor: boolean;
+  onEsperar: () => void;
   onAbrir: () => void;
   onAceitar: () => void; onReceber: () => void; onAvisar: () => void; onEntregar: () => void; onCancelar: () => void;
 }) {
@@ -538,12 +597,22 @@ function PedidoCard({
   // "Cheguei" (mig 354): o cliente já está na loja — o cartão ganha a marca e o contorno dourado.
   const chegou = esperandoCliente(p);
   const chegouMin = chegou ? minutosDesde(p.chegada.chegouEm, agora) : 0;
+  // O contador do pronto que ninguém buscou, a marca de quem já deixou pedido para trás e o que foi dito ao cliente (mig 629).
+  const espera = esperaDe(p, agora);
+  const marca = p.status !== 'concluido' && p.status !== 'cancelado' ? marcaDoCliente(p.naoBusca) : null;
+  const avisos = linhaDosAvisos(p.avisadoProntoEm, p.espera);
+  const passou = espera !== null && espera.nivel !== 'no_prazo';
+  const contorno = chegou ? 'ring-2 ring-primary' : espera?.nivel === 'nao_buscou' ? 'ring-2 ring-destructive' : espera?.nivel === 'atencao' ? 'ring-2 ring-warn' : '';
+  // Quem responde pelo WhatsApp é a gestão, nos pedidos em que a conversa é a da loja.
+  const zap = String(p.clienteTelefone ?? '').replace(/\D/g, '');
+  const conversa = passou && ehGestor && zap.length >= 10 && CONVERSA_DA_LOJA.includes(String(p.canal ?? '')) ? `/whatsapp?numero=${zap.length <= 11 ? `55${zap}` : zap}` : null;
   // O número em destaque é o que o CLIENTE traz (o do app; no totem, a senha impressa); a senha da venda (a do papel no saco e
   // do KDS) e o nº do Regem vão embaixo, pequenos (pedido do dono, 24/12/2026).
   const nums = numerosDoCartao(p);
   return (
     <Card
-      className={`cursor-pointer p-3 transition-colors hover:bg-secondary/40 ${chegou ? 'ring-2 ring-primary' : ''}`}
+      className={`cursor-pointer p-3 transition-colors hover:bg-secondary/40 ${contorno}`}
+      data-espera={espera?.nivel}
       role="button"
       tabIndex={0}
       onClick={onAbrir}
@@ -605,6 +674,16 @@ function PedidoCard({
         </div>
       </div>
 
+      {(espera || marca) && (
+        <div className="mt-2 flex flex-wrap gap-1.5 text-xs font-semibold">
+          {espera && <span className={`rounded-full px-2.5 py-1 ${COR_DA_ESPERA[espera.nivel]}`}>⏱ {espera.texto}</span>}
+          {espera?.apoio && <span className="rounded-full bg-info/10 px-2.5 py-1 text-foreground">{espera.apoio}</span>}
+          {marca && (
+            <span className={`rounded-full px-2.5 py-1 text-foreground ${p.naoBusca?.classe === 'bloqueado' ? 'bg-destructive/15' : 'bg-warn/15'}`}>{marca}</span>
+          )}
+        </div>
+      )}
+
       <ul className="mt-2 space-y-0.5 text-xs text-muted-foreground">
         {itens.slice(0, 4).map((it, i) => (
           <li key={i} className="truncate">
@@ -639,9 +718,7 @@ function PedidoCard({
         )}
       </div>
 
-      {p.avisadoProntoEm && (
-        <p className="mt-1 text-[11px] text-primary">🔔 Cliente avisado às {hora(p.avisadoProntoEm)}</p>
-      )}
+      {avisos && <p className="mt-1 break-words text-[11px] text-primary">{avisos}</p>}
 
       {p.status !== 'concluido' && p.status !== 'cancelado' && (
         <div className="mt-3 flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
@@ -660,14 +737,25 @@ function PedidoCard({
               {/* Totem: cliente está no balcão (e sem telefone) — "Avisar pronto" (WhatsApp)
                   não faz sentido, então some no card do totem. O agendado que ainda não começou também não: o aviso
                   chamaria o cliente antes da hora marcada. */}
-              {p.grupoCanal !== 'totem' && !aguarda && (
-                <Button size="sm" variant="outline" onClick={onAvisar} disabled={busy}>
-                  Avisar pronto
-                </Button>
+              {conversa ? (
+                <Link href={conversa} className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+                  Falar com o cliente
+                </Link>
+              ) : (
+                p.grupoCanal !== 'totem' && !aguarda && (
+                  <Button size="sm" variant="outline" onClick={onAvisar} disabled={busy}>
+                    Avisar pronto
+                  </Button>
+                )
               )}
               <Button size="sm" onClick={onEntregar} disabled={busy}>
                 {nadaAReceber ? 'Entregar' : 'Cobrar e entregar'}
               </Button>
+              {espera?.nivel === 'nao_buscou' && (
+                <Button size="sm" variant="outline" onClick={onEsperar} disabled={busy}>
+                  Esperar mais 10 min
+                </Button>
+              )}
             </>
           )}
           <Button size="sm" variant="ghost" onClick={onCancelar} disabled={busy}>
@@ -789,7 +877,7 @@ function CancelarModal({
 }: {
   pedido: any; onClose: () => void; onDone: () => void;
 }) {
-  const [motivo, setMotivo] = useState('');
+  const motivo = useMotivoDoCancelamento(pedido);
   const [senha, setSenha] = useState('');
   const campoSenha = useSenhaSemSalvar(); // o navegador não oferece guardar a senha do gestor (PC da loja)
   const [reaproveitado, setReaproveitado] = useState(true);
@@ -802,7 +890,7 @@ function CancelarModal({
     if (!senha) return toast.error('Informe a senha de quem libera.');
     setBusy(true);
     try {
-      const r: any = await api.cancelarDelivery(pedido.id, motivo, senha, reaproveitado, reaproveitado ? null : perda);
+      const r: any = await api.cancelarDelivery(pedido.id, motivo.escolha.motivo, senha, reaproveitado, reaproveitado ? null : perda, motivo.escolha.naoRetirou);
       toast.success(r?.estoqueAviso || 'Pedido cancelado.');
       avisarEstornoGogem(r);
       avisarComprovante(r);
@@ -815,8 +903,7 @@ function CancelarModal({
 
   return (
     <Modal onClose={onClose} titulo={`Cancelar pedido ${pedidoNoTitulo(pedido)}`}>
-      <label htmlFor="retirada-motivo" className="block text-sm font-medium">Motivo</label>
-      <Input id="retirada-motivo" value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Motivo do cancelamento" />
+      <MotivoDoCancelamento id="retirada-motivo" m={motivo} />
 
       {jaProduziu && (
         <>
@@ -865,7 +952,7 @@ function Modal({ titulo, children, onClose }: { titulo: string; children: React.
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-t-2xl bg-background p-4 shadow-xl sm:rounded-2xl"
+        className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-background p-4 shadow-xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <h3 className="mb-3 text-base font-bold">{titulo}</h3>

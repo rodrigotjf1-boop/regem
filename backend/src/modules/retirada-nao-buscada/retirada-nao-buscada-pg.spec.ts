@@ -15,7 +15,7 @@ import { FidelidadeService } from '../fidelidade/fidelidade.service';
 import { FiscalService } from '../fiscal/fiscal.service';
 import { ProducaoPedidoService } from '../producao-pedido/producao-pedido.service';
 import { VendasService } from '../vendas/vendas.service';
-import { RetiradaNaoBuscadaService } from './retirada-nao-buscada.service';
+import { LIMITE_DA_LISTA, RetiradaNaoBuscadaService } from './retirada-nao-buscada.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -272,6 +272,25 @@ descrever('retirada que ninguém busca (Postgres)', () => {
     expect(await q('select 1 from retirada_cliente where tenant_id = $1', [l.t])).toHaveLength(1);
   });
 
+  it('a lista que passa do teto nunca deixa um bloqueado de fora, por mais antigo que ele seja (V39)', async () => {
+    const l = await loja();
+    // Mil e poucos clientes com UM pedido de hoje; o bloqueado à mão e o de 3 pedidos são os mais antigos.
+    await q(
+      `insert into retirada_nao_buscada (id, tenant_id, unidade_id, telefone_chave, numero, total, canal, em)
+       select gen_random_uuid(), $1, $2, '219' || lpad(n::text, 8, '0'), n::text, 10, 'cardapio', now() from generate_series(1, $3::int) n`,
+      [l.t, l.u, LIMITE_DA_LISTA + 5],
+    );
+    for (let i = 0; i < 3; i++) await marca(l, { diasAtras: 170 });
+    await svc.decidir(pessoa(l), l.u, { telefone: '21 97777-0000', situacao: 'bloqueado', motivo: 'trote' });
+    await q(`update retirada_cliente set em = now() - interval '300 days' where tenant_id = $1`, [l.t]);
+    const lista = await svc.lista(l.t, l.u);
+    expect(lista.cortada).toBe(true);
+    expect(lista.linhas).toHaveLength(LIMITE_DA_LISTA);
+    expect(lista.linhas.filter((x) => x.situacao === 'bloqueado').map((x) => x.chave).sort()).toEqual(['21977770000', TEL].sort());
+    // na tela, o mais recente continua em cima
+    expect(lista.linhas.at(-1)?.chave).toBe('21977770000');
+  });
+
   it('cancelar com "O cliente não veio buscar" conta uma vez na ficha dele; só vale para a retirada pronta', async () => {
     const l = await loja();
     const cancelar = (id: string, naoRetirou: boolean) =>
@@ -287,6 +306,19 @@ descrever('retirada que ninguém busca (Postgres)', () => {
     expect(m).toMatchObject({ id: p, unidade_id: l.u, telefone_chave: TEL, numero: '46', por_nome: 'Ana' });
     expect(Number(m.total)).toBe(32);
     await expect(cancelar(p, true)).rejects.toThrow('já cancelado');
+  });
+
+  it('o pedido do iFood traz o 0800 da central: fica anotado, sem contar para ninguém (V161)', async () => {
+    const l = await loja();
+    const central = '0800 200 1234';
+    const ids = [await pedido(l, { canal: 'ifood', tel: central }), await pedido(l, { canal: 'ifood', tel: central, display: '47' })];
+    const novo = await pedido(l, { canal: 'ifood', tel: central, display: '48' });
+    for (const id of ids)
+      await delivery.cancelar(l.t, randomUUID(), 'gerente', id, 'O cliente não veio buscar', undefined, true, null, null, { id: randomUUID(), nome: 'Ana' }, true);
+    const marcas = await q('select telefone_chave from retirada_nao_buscada where tenant_id = $1', [l.t]);
+    expect(marcas.map((m: any) => m.telefone_chave)).toEqual([null, null]);
+    expect(await svc.doPedido(l.t, l.u, novo)).toMatchObject({ espera: { prazo1Min: 10 }, cliente: null });
+    expect((await svc.lista(l.t, l.u)).linhas).toEqual([]);
   });
 
   it('a lista da Retirada traz o contador do pronto e a marca do cliente, também do pedido que ainda está na cozinha', async () => {

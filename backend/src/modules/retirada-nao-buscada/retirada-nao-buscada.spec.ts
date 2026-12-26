@@ -1,6 +1,7 @@
 import {
   ajusteDaLinha,
   AJUSTE_DA_RETIRADA_PADRAO as PADRAO,
+  chaveDoCliente,
   classeDe,
   conferirPrazos,
   lerAjusteDaRetirada,
@@ -33,6 +34,19 @@ describe('retirada que ninguém busca (regras)', () => {
     // a decisão de uma pessoa vence a conta
     const d = { situacao: 'bloqueado' as const, motivo: 'trote', em: '2026-12-26T12:00:00Z', porNome: 'Ana' };
     expect(situacaoDe(0, d, PADRAO)).toMatchObject({ classe: 'bloqueado', aMao: true, motivo: 'trote' });
+  });
+
+  it('quem é o cliente: a central do iFood e o número virtual da 99 são de muitos, e não contam para ninguém (V161)', () => {
+    const da99 = (phone: string, virtual: string) => ({ canal: '99food', clienteTelefone: phone, raw: { receive_address: { phone, virtual_phone_number: virtual, calling_code: '+55' } } });
+    expect(chaveDoCliente({ canal: 'cardapio', clienteTelefone: '+55 (21) 98765-4321' })).toBe('21987654321');
+    expect(chaveDoCliente({ canal: 'anotaai', clienteTelefone: '2133334444' })).toBe('2133334444');
+    for (const canal of ['ifood', 'anotaai', 'cardapio', 'manual'])
+      for (const central of ['0800 200 1234', '08007001234', '4004-1234', '0300 789 1234']) expect(chaveDoCliente({ canal, clienteTelefone: central })).toBeNull();
+    expect(chaveDoCliente({ canal: 'ifood', clienteTelefone: '21987654321' })).toBeNull();
+    expect(chaveDoCliente(da99('02123456789', '02123456789'))).toBeNull();
+    expect(chaveDoCliente(da99('21987654321', '02123456789'))).toBe('21987654321');
+    expect(chaveDoCliente({ canal: 'canal_novo', clienteTelefone: '21987654321' })).toBeNull();
+    expect(chaveDoCliente({ canal: 'cardapio', clienteTelefone: null })).toBeNull();
   });
 
   it('o bloqueado: paga antes no Pix ou não retira; o motivo só para quem provou que o número é dele', () => {

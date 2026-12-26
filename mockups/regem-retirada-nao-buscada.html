@@ -316,8 +316,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
         <div class="opcoes" role="radiogroup" aria-label="Motivo">
           <span class="op on">● O cliente não veio buscar</span><span class="op">○ O cliente desistiu</span><span class="op">○ Outro motivo</span>
         </div>
-        <p class="mini" style="margin:8px 0">Conta para a Marina: <b data-mostra="vezes:0">é a 1ª vez (atenção)</b><b data-mostra="vezes:1">é a 2ª vez (alerta)</b><b data-mostra="vezes:2">é a 3ª vez: ela fica bloqueada para retirar sem pagar antes</b>.</p>
-        <p class="mini" style="margin:8px 0" data-mostra="pago:pix">O Pix de R$ 54,90 volta para a conta dela.</p>
+        <p class="mini" style="margin:8px 0">Conta para Marina: <b data-mostra="vezes:0">é a 1ª vez (atenção)</b><b data-mostra="vezes:1">é a 2ª vez (alerta)</b><b data-mostra="vezes:2">é a 3ª vez, e o cadastro fica bloqueado para retirada</b>.</p>
         <span class="campo">O que aconteceu com os itens?</span>
         <div class="opcoes"><span class="op on">● Perdeu</span><span class="op">○ Dá para aproveitar</span></div>
         <span class="campo">Senha de quem libera</span><span class="inp" style="display:flex;align-items:center">••••</span>
@@ -325,7 +324,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
       </div>
     </div>
   </div>
-  <p class="mini">O motivo "O cliente não veio buscar" já vem marcado quando passou do segundo prazo. Só ele conta para a classificação. Pedido do totem não entra: o cliente está na loja.</p>
+  <p class="mini">O motivo "O cliente não veio buscar" já vem marcado quando passou do segundo prazo. Só ele conta para a classificação. No iFood e na 99 o telefone do pedido é o da central: o motivo fica anotado e não conta para ninguém. Pedido do totem não entra: o cliente está na loja.</p>
 </section>
 
 <!-- ═════════════ 3. NO WHATSAPP ═════════════ -->
@@ -435,7 +434,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
         <li><time>12/12</time><span>#3980 · R$ 32,00 · Loja Centro · cancelado por Ana</span></li>
         <li><time>02/11</time><span>#3107 · R$ 41,50 · Loja Centro · cancelado por Caio</span></li>
       </ul></div>
-    <div class="gav-sec"><h3>O que ele ainda pode</h3><p class="resumo">Pedir para entregar, e retirar pagando antes no Pix. No iFood, na 99 e no Anota Aí o bloqueio não alcança: o cartão do pedido chega com o aviso.</p></div>
+    <div class="gav-sec"><h3>O que ele ainda pode</h3><p class="resumo">Pedir para entregar, e retirar pagando antes no Pix. No iFood, na 99 e no Anota Aí o bloqueio não alcança: quem recebe o pedido ali é o aplicativo. O do Anota Aí chega com a marca no cartão.</p></div>
     <div class="gav-sec"><div class="acoes-l" style="margin:0"><button type="button" class="bt-a pri" data-grupo="cli" data-valor="liberar">Liberar</button><button type="button" class="bt-a">Abrir a ficha</button></div></div>
   </div>
 
@@ -490,15 +489,17 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
     <p class="migalha">Delivery › Configurações › Atendimento</p>
     <h1 id="t-aj">Ajustes</h1>
     <div class="grupo">
-      <div class="g-cab"><span>Retirada · pedido que ninguém busca <span class="novo-tag">novo</span></span><span class="cont">7 ajustes</span></div>
-      <div class="aj-linha"><div><b>Avisar o cliente que o pedido espera</b><p>Uma vez por pedido, no primeiro prazo.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Avisar o cliente que o pedido espera"></button></div>
-      <div class="aj-linha"><div><b>Primeiro prazo</b><p>O cartão fica amarelo e o cliente é avisado.</p></div><span class="sel" style="display:inline-flex;align-items:center">10 min</span></div>
-      <div class="aj-linha"><div><b>Segundo prazo</b><p>O cartão fica vermelho e a equipe recebe o caso. Conta desde o começo.</p></div><span class="sel" style="display:inline-flex;align-items:center">20 min</span></div>
-      <div class="aj-linha"><div><b>Contar a partir de</b><p>Do "Pronto", ou da hora prometida, se for mais tarde.</p></div><span class="sel" style="display:inline-flex;align-items:center">O que for mais tarde</span></div>
-      <div class="aj-linha"><div><b>Bloquear quem não busca</b><p>Com 3 pedidos em 6 meses. Com 1 é atenção; com 2, alerta.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Bloquear quem não busca"></button></div>
-      <div class="aj-linha"><div><b>Quantos pedidos bloqueiam</b></div><span class="sel" style="display:inline-flex;align-items:center">3</span></div>
-      <div class="aj-linha"><div><b>Bloqueado pode retirar pagando antes no Pix</b><p>Precisa do Pix ligado no cardápio online.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Bloqueado pode retirar pagando antes no Pix"></button></div>
+      <div class="g-cab"><span>Retirada · pedido que ninguém busca <span class="novo-tag">novo</span></span><span class="cont">8 ajustes</span></div>
+      <div class="aj-linha"><div><b>Lembrar o cliente que não veio buscar</b><p>Uma vez por pedido, no primeiro prazo.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Lembrar o cliente que não veio buscar"></button></div>
+      <div class="aj-linha"><div><b>Avisar o atendimento no segundo prazo</b><p>O pedido vira um caso. O Regem nunca cancela sozinho.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Avisar o atendimento no segundo prazo"></button></div>
+      <div class="aj-linha"><div><b>Primeiro prazo (atenção)</b><p>O cartão fica amarelo.</p></div><span class="sel" style="display:inline-flex;align-items:center">10 min</span></div>
+      <div class="aj-linha"><div><b>Segundo prazo (não buscou)</b><p>O cartão fica vermelho. Conta desde o começo.</p></div><span class="sel" style="display:inline-flex;align-items:center">20 min</span></div>
+      <div class="aj-linha"><div><b>Contar o tempo a partir de</b><p>Do "Pronto", ou da hora prometida, se for mais tarde.</p></div><span class="sel" style="display:inline-flex;align-items:center">O que for mais tarde</span></div>
+      <div class="aj-linha"><div><b>Bloquear a retirada de quem não busca</b><p>Com 3 pedidos em 6 meses. Com 1 é atenção; com 2, alerta.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Bloquear a retirada de quem não busca"></button></div>
+      <div class="aj-linha"><div><b>Quantos pedidos sem buscar bloqueiam</b></div><span class="sel" style="display:inline-flex;align-items:center">3</span></div>
+      <div class="aj-linha"><div><b>Bloqueado ainda retira se pagar antes no Pix</b><p>Precisa do Pix ligado no cardápio online.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Bloqueado ainda retira se pagar antes no Pix"></button></div>
     </div>
+    <p class="mini">O lembrete, o aviso ao atendimento e o bloqueio nascem desligados; o contador do cartão vale para todas as lojas. O tempo só está certo se a equipe tocar em "Entregar" quando o cliente leva o pedido.</p>
   </div>
 </section>
 
@@ -530,7 +531,7 @@ main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
         <li><b>Servidor:</b> o prazo, o aviso, o caso, a contagem, o bloqueio no cardápio e no atendente.</li>
         <li><b>Telas:</b> a Retirada, o cancelamento com o motivo, Clientes, os ajustes e o checkout.</li>
       </ul>
-      <span class="mig">1 migration, na nuvem e no servidor da loja</span> <span class="zip">pede o .zip: o contador e o motivo do cancelamento na loja</span></div>
+      <span class="mig">1 migration, na nuvem e no servidor da loja</span> <span class="zip">pede o .zip e o .exe: o contador e o motivo do cancelamento na loja, e o sync das duas tabelas</span></div>
     <h2>Fica de fora</h2>
     <ul><li>Multa ou cobrança do cliente que não buscou.</li><li>Bloquear a entrega: o pedido é só da retirada.</li><li>Trocar o bloqueio entre empresas: cada empresa vê só os seus clientes.</li></ul>
   </div>

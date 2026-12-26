@@ -22,6 +22,17 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **A retirada que ninguém busca: o contador, o lembrete, o caso e o bloqueio de quem não vem (26/12; mig 629, das duas pontas) — depois do
+  `.exe` 1.30.23; PEDE `.zip` E `.exe`.** Pedido do dono de 26/12. **Na nuvem, com o deploy (a mig 629 aplicada antes):** o lembrete ao
+  cliente no primeiro prazo, o caso em Atendimento no segundo, o bloqueio no cardápio online e no atendente do WhatsApp, Delivery ›
+  Clientes › Retiradas não buscadas e os 8 ajustes. **O lembrete, o caso e o bloqueio nascem desligados** (Delivery › Configurações ›
+  Atendimento › "Retirada · pedido que ninguém busca"). **Só com o `.zip`, no servidor da loja, onde o balcão trabalha:** o contador no
+  cartão de Balcão › Retirada / Encomendas (amarelo aos 10 minutos, vermelho aos 20), "Esperar mais 10 min" (pede à nuvem) e o motivo "O
+  cliente não veio buscar" no cancelamento — o único que conta. **⚠️ Enquanto a loja cancelar pelo servidor na versão antiga, nenhum
+  cancelamento conta para a classificação do cliente.** **O `.exe`** leva o `sync-daemon` com `retirada_nao_buscada` e
+  `retirada_cliente` no envio (`PUSH_TABLES`) e `retirada_espera` na descida: sem ele, o que for marcado no servidor da loja não sobe.
+  App de atendimento: o tipo "Retirada não buscada" e as respostas prontas vão no próximo APK (sem ele, o caso aparece com o nome
+  genérico).
 - **O pedido de cancelamento da venda e as vias depois da noite de Natal (26/12; mig 626, das duas pontas; ERR-2018 a ERR-2026) — depois
   do `.exe` 1.30.23; quase tudo só vale na loja com o `.zip`; pede também o próximo `.exe`.** Dez pedidos do dono de 26/12. **Só com o `.zip`, no servidor da loja,
   onde o caixa e as impressoras trabalham:** a Execução pede o cancelamento em Cupons ou no Balcão, e quem libera responde (a migration 626

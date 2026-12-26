@@ -1,6 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import { exigirBooleano } from '../../common/exigir';
+import { chaveTelefone } from '../../common/telefone-chave';
+import { semCelularDa99 } from '../../common/telefone-da-99';
 import { MENSAGEM_MAX, normalizar, primeiroNome } from '../chegada/chegada';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -139,6 +141,25 @@ export function sqlPrazo(c: string, qual: 1 | 2): SQL {
   return qual === 1
     ? sql`(case when ${vale} then ${b}.retirada_prazo1_min else ${AJUSTE_DA_RETIRADA_PADRAO.prazo1Min}::int end)`
     : sql`(case when ${vale} then ${b}.retirada_prazo2_min else ${AJUSTE_DA_RETIRADA_PADRAO.prazo2Min}::int end)`;
+}
+
+// ───────────────────────── quem é o cliente ─────────────────────────
+
+/** Os canais em que o telefone do pedido é o do próprio cliente. A 99 entra à parte, só quando manda o celular. */
+const CANAIS_COM_O_TELEFONE_DELE: readonly string[] = ['cardapio', 'manual', 'n8n', 'whatsapp', 'anotaai', 'cardapio_web'];
+/** DDD e número: celular (9 dígitos) ou fixo. O 0800, o 4004 e o 0300 não passam. */
+const NUMERO_DE_GENTE = /^[1-9][0-9](9[0-9]{8}|[2-8][0-9]{7})$/;
+
+/**
+ * A chave do cliente DESTE pedido, ou null quando o telefone não é dele (V161): no iFood é sempre o 0800 da central, e na 99 pode ser
+ * o número virtual — os dois são de muitos clientes, e a conta juntaria todos numa pessoa só. Sem a chave, o pedido não conta para
+ * ninguém nem mostra marca. Canal novo fica de fora até alguém conferir de quem é o telefone que ele manda.
+ */
+export function chaveDoCliente(p: { canal?: unknown; raw?: unknown; clienteTelefone?: unknown }): string | null {
+  const canal = String(p.canal ?? '').trim().toLowerCase();
+  if (canal === '99food' ? semCelularDa99(p.raw) : !CANAIS_COM_O_TELEFONE_DELE.includes(canal)) return null;
+  const chave = chaveTelefone(p.clienteTelefone);
+  return chave && NUMERO_DE_GENTE.test(chave) ? chave : null;
 }
 
 // ───────────────────────── a classificação ─────────────────────────

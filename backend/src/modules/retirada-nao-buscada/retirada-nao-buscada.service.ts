@@ -13,6 +13,7 @@ import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
 import {
   ajusteDaLinha,
   type AjusteDaRetirada,
+  chaveDoCliente,
   classeDe,
   type Classe,
   COLUNAS_DO_AJUSTE,
@@ -264,11 +265,11 @@ export class RetiradaNaoBuscadaService {
   /** O cliente de cada pedido da lista. Leitura de apoio: falhando, a lista segue sem a marca. */
   async clientesDosPedidos(
     tenantId: string,
-    pedidos: { id: string; unidadeId?: string | null; clienteTelefone?: string | null }[],
+    pedidos: { id: string; unidadeId?: string | null; canal?: unknown; raw?: unknown; clienteTelefone?: string | null }[],
   ): Promise<Map<string, ClienteNaTela>> {
     const saida = new Map<string, ClienteNaTela>();
     const pares = pedidos.flatMap((p) => {
-      const chave = chaveTelefone(p.clienteTelefone);
+      const chave = chaveDoCliente(p);
       return chave ? [{ id: String(p.id), chave, loja: p.unidadeId ?? null }] : [];
     });
     if (!pares.length) return saida;
@@ -326,7 +327,7 @@ export class RetiradaNaoBuscadaService {
     const n = p.pedido.displayId ?? (p.pedido.numero != null ? String(p.pedido.numero) : null);
     await tx.execute(sql`
       insert into retirada_nao_buscada (id, tenant_id, unidade_id, telefone_chave, cliente_id, numero, total, canal, em, por_id, por_nome)
-      values (${p.pedido.id}::uuid, ${p.tenantId}::uuid, ${p.pedido.unidadeId ?? null}::uuid, ${chaveTelefone(p.pedido.clienteTelefone)},
+      values (${p.pedido.id}::uuid, ${p.tenantId}::uuid, ${p.pedido.unidadeId ?? null}::uuid, ${chaveDoCliente(p.pedido)},
               ${p.pedido.clienteId ?? null}::uuid, ${n}, ${String(Number(p.pedido.total) || 0)}::numeric, ${p.pedido.canal ?? null}, now(),
               ${p.por.id && UUID.test(p.por.id) ? p.por.id : null}::uuid, ${p.por.nome})
       on conflict (id) do nothing`);
@@ -360,18 +361,23 @@ export class RetiradaNaoBuscadaService {
                                                 'conta', x.no_prazo and (d.situacao is distinct from 'liberado' or x.em > d.em))
                              order by x.em desc, x.id) as historico,
                    (array_agg(x.cliente_id order by x.em desc, x.id) filter (where x.cliente_id is not null))[1] as cliente_id,
-                   max(x.em) as ultimo
+                   max(x.em) as ultimo,
+                   count(*) filter (where x.no_prazo and (d.situacao is distinct from 'liberado' or x.em > d.em)) as contam
               from m x where x.telefone_chave = k.chave and x.unidade_id is not distinct from k.loja) h on true
           left join cliente cl on cl.id = h.cliente_id and cl.tenant_id = ${tenantId}::uuid
           left join lateral (select c.id, c.nome from cliente c
                               where cl.id is null and c.tenant_id = ${tenantId}::uuid and c.telefone in (k.chave, '55' || k.chave)
                               order by c.id limit 1) cl2 on true
-         order by greatest(h.ultimo, d.em) desc nulls last, k.chave, k.loja
+         -- O corte nunca deixa um bloqueado de fora (V39): os bloqueados à mão e quem tem mais pedidos sem buscar vêm antes.
+         order by coalesce(d.situacao = 'bloqueado', false) desc, h.contam desc, greatest(h.ultimo, d.em) desc nulls last, k.chave, k.loja
          limit ${LIMITE_DA_LISTA + 1}`),
     );
+    const cortada = lidas.length > LIMITE_DA_LISTA;
     const ajustes = new Map<string, AjusteDaRetirada>();
     const linhas: LinhaDaLista[] = [];
-    for (const l of lidas.slice(0, LIMITE_DA_LISTA)) {
+    // Na tela, o que aconteceu por último vem primeiro.
+    const quando = (l: any) => Math.max(new Date(l.ultimo ?? 0).getTime(), new Date(l.decidido_em ?? 0).getTime());
+    for (const l of lidas.slice(0, LIMITE_DA_LISTA).sort((a, b) => quando(b) - quando(a))) {
       const lojaDaLinha = l.loja ? String(l.loja) : null;
       if (!ajustes.has(lojaDaLinha ?? '')) ajustes.set(lojaDaLinha ?? '', await this.ajusteDaLoja(tenantId, lojaDaLinha));
       const aj = ajustes.get(lojaDaLinha ?? '') as AjusteDaRetirada;
@@ -405,7 +411,7 @@ export class RetiradaNaoBuscadaService {
         historico: historico.slice(0, 30),
       });
     }
-    return { linhas, cortada: lidas.length > LIMITE_DA_LISTA, dias: DIAS_QUE_CONTAM };
+    return { linhas, cortada, dias: DIAS_QUE_CONTAM };
   }
 
   /** "Liberar" e "Bloquear" (RS-9): gerente e presidente, com o motivo. Liberado, a contagem recomeça daqui. */
@@ -533,7 +539,8 @@ export class RetiradaNaoBuscadaService {
     try {
       const ped = await this.pedidoDoCaso(p);
       if (!ped) return false;
-      const vezes = (await this.situacaoDoTelefone(p.tenantId, ped.unidade_id ?? null, ped.cliente_telefone)).pedidos;
+      const chave = chaveDoCliente({ canal: ped.canal, raw: ped.raw, clienteTelefone: ped.cliente_telefone });
+      const vezes = chave ? (await this.situacaoDoTelefone(p.tenantId, ped.unidade_id ?? null, chave)).pedidos : 0;
       await abrirChamado(
         this.db,
         emitir,
@@ -748,7 +755,7 @@ export class RetiradaNaoBuscadaService {
     if (!UUID.test(String(pedidoId ?? ''))) throw new NotFoundException('Pedido não encontrado.');
     const p = rows(
       await this.db.execute(sql`
-        select p.id, p.unidade_id, p.cliente_telefone, ${sqlEsperaOCliente('p')} as espera from pedido_externo p
+        select p.id, p.unidade_id, p.canal, p.raw, p.cliente_telefone, ${sqlEsperaOCliente('p')} as espera from pedido_externo p
          where p.id = ${pedidoId}::uuid and p.tenant_id = ${tenantId}::uuid
            ${unidadeId ? sql`and (p.unidade_id = ${unidadeId}::uuid or p.unidade_id is null)` : sql``}`),
     )[0];
@@ -757,7 +764,7 @@ export class RetiradaNaoBuscadaService {
     if (!p.espera) return { espera: null, cliente: null };
     const [esperas, clientes] = await Promise.all([
       this.esperas(tenantId, [id]),
-      this.clientesDosPedidos(tenantId, [{ id, unidadeId: p.unidade_id ?? null, clienteTelefone: p.cliente_telefone }]),
+      this.clientesDosPedidos(tenantId, [{ id, unidadeId: p.unidade_id ?? null, canal: p.canal, raw: p.raw, clienteTelefone: p.cliente_telefone }]),
     ]);
     return { espera: esperas.get(id) ?? null, cliente: clientes.get(id) ?? null };
   }
