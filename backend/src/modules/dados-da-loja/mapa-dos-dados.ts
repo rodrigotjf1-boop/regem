@@ -249,7 +249,8 @@ const EQUIPE: LinhaDoMapa[] = [
     'entregador_saida', 'entregador_oferta', 'entregador_fila', 'entregador_preferencia', 'entregador_dispositivo', 'entregador_posicao', 'entregador_localizacao'),
   ...fica('equipe', USO,
     'ciencia', 'comunicado_leitura', 'clima_participacao', 'clima_resposta', 'equipe_membro', 'atendimento_presenca', 'bot_atendimento', 'desperdicio', 'ocorrencia',
-    'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'conciliacao_pin', 'dados_pin', 'gestor_whatsapp', 'aviso_gestor_whatsapp',
+    'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'conciliacao_pin', 'dados_pin', 'governo_pin', 'governo_tarefa',
+    'gestor_whatsapp', 'aviso_gestor_whatsapp',
     'graph_clique_pedido', 'orzuni_clique_pedido', 'messenger_escolha', 'integracao_autorizacao_trava', 'pedido_manutencao', 'sessao_corte'),
   ...fica('equipe', 'A planilha da cozinha, com quem anotou e a foto do visor: a Vigilância pede para ver.', 'cozinha_medida', 'cozinha_decisao'),
   ...fica('equipe', 'A trilha de quem fez o quê: não se apaga.', 'audit_log'),
@@ -260,12 +261,16 @@ const EQUIPE: LinhaDoMapa[] = [
 ];
 
 const OUTROS: LinhaDoMapa[] = [
-  ...fica('outros', 'O dono e a empresa.', 'empresa', 'unidade', 'cardapio_config', 'fiscal_config', 'cadastro_pendente', 'secullum_ligacao', 'dados_ajuste'),
+  ...fica('outros', 'O dono e a empresa.', 'empresa', 'unidade', 'cardapio_config', 'fiscal_config', 'cadastro_pendente', 'secullum_ligacao', 'dados_ajuste',
+    'governo_ajuste', 'governo_bc_item', 'diario_leitura'),
   ...fica('outros', 'O fornecedor e quem recebe da loja.',
     'fornecedor', 'fornecedor_recebe', 'fornecedor_recebe_historico', 'conta_pagar', 'conta_pagar_evento', 'conta_pagar_baixa', 'conta_todo_mes', 'titulo_financeiro',
     'nota_compra', 'nota_compra_evento', 'nota_compra_resposta', 'mister_de_para', 'quem_cobra'),
   ...fica('outros', 'O contador da loja.', 'contador', 'fiscal_conferencia_lote', 'conciliacao_config', 'conciliacao_fechamento', 'obrigacao_ajuste'),
-  ...fica('outros', 'O papel da loja: alvará, contrato, seguro, conta, guia de imposto.', 'vencimento_papel', 'vencimento_mandado', 'vencimento_ficha', 'taxa_combinada', 'obrigacao_guia'),
+  ...fica('outros', 'O papel da loja: alvará, contrato, seguro, conta, certidão, guia de imposto.',
+    'vencimento_papel', 'vencimento_mandado', 'vencimento_ficha', 'taxa_combinada', 'obrigacao_guia', 'certidao_documento', 'certidao_pendencia', 'governo_evento'),
+  ...fica('outros', 'O advogado e o contador da loja, com quem olhou cada caixa do governo.', 'advogado', 'governo_caixa_olhada'),
+  ...fica('outros', 'O que saiu no Diário da Justiça com o nome da empresa ou com um parecido: é público, traz gente de fora da loja e pode ser um processo dela.', 'diario_publicacao'),
   ...fica('outros', 'O entregador da plataforma, que não é cliente da loja.', 'pedido_logistica'),
   ...fica('outros', 'Quem trabalha na DMS.', 'usuario_distribuicao', 'distribuicao_auditoria', 'suporte_sessao', 'dependencia_vencida', 'revenda'),
 ];
@@ -283,6 +288,7 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
   ],
   'a data e a conta tiradas de um papel da loja': ['vencimento_data', 'vencimento_consumo'],
   'o passo da agenda de impostos (data, valor e código) e o sim ou não da empresa sobre eles': ['obrigacao_evento', 'obrigacao_pergunta'],
+  'a certidão da empresa e para que ela foi pedida: data, situação e código': ['certidao', 'certidao_dependencia'],
   'o extrato do banco, com o nome de quem pagou já escondido na gravação': ['banco_lancamento'],
   // Quem gravar o relatório da maquininha ou do vale em `conciliacao_informado_item` tira o nome de quem pagou, como no extrato.
   'a conta do repasse, com o número do pedido, o valor, a data e o motivo que a loja escreveu': [
