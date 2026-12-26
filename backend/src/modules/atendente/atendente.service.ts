@@ -39,10 +39,13 @@ import {
   perguntaDoAudio,
   perguntaDoNumeroDoMenu,
   perguntaDoTexto,
+  paginasDosLinks,
   porOLinkAnunciado,
   prepararResposta,
   pedidoDoChatParaAIa,
   resumoDoCliente,
+  temLinkInventado,
+  trocarLinkInventado,
   separarAgoraDasInstrucoes,
   simultaneasDoAtendente,
   sistemaDaConversa,
@@ -437,6 +440,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // figurinha, reação ou áudio ouvido, e sem nada da loja em aberto (pedido sendo montado, pedido feito, contexto não lido).
     // Depois da despedida, a mensagem nova passa pela conferência leve: segue fora do assunto, o atendente fica calado.
     const canal = canalDaMensagem(msg);
+    // O que a loja mandou e o caso que a equipe encerrou depois da última resposta (só no WhatsApp de telefone; nunca lança).
+    const depois = canal === 'whatsapp' ? await this.memoria.oQueAconteceuDepois(tenantId, String(msg.de ?? ''), vezes[vezes.length - 1]?.em ?? null) : '';
     // A FALA QUE NÃO ESPERA A IA (AG5 do plano dos agentes, `atendimento/fala-delicada.ts`): alguém passou mal, menor de 18 com
     // bebida alcoólica, os dados pessoais. Ela nunca é "papo fora do assunto" e a equipe é chamada antes de a IA responder.
     const falasDeAntes = vezes.map((v) => v.pergunta);
@@ -526,6 +531,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         impaciente: msg?.impaciente,
         pedidoDoChat: pedidoDoChatParaAIa(msg, cobrir),
       }),
+      depois,
       veu ? AVISO_DO_VEU : '',
     ]
       .filter(Boolean)
@@ -548,6 +554,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     let linkDeAcompanharDaVez: string | null = null;
     // C16 da 22ª rodada (ERR-1444): o aviso "chegando" do mesmo pedido — `semAviso` = nada garante o aviso.
     let semAvisoDaVez = false;
+    // Os links que o Regem devolveu nesta conversa: um endereço do nosso site fora daqui a IA inventou (`trocarLinkInventado`).
+    const linksDoRegem = paginasDosLinks(instrucoes, contexto, depois, resumoDaChegada?.dados, ...vezes.map((v) => v.resposta));
     const executarAFerramenta = async (nome: string, entrada: unknown) => {
       if (nome === 'ver_pedido' && contextoVale) return { ok: true, dados: structuredClone(contexto) };
       // A equipe já foi chamada nesta resposta: a IA recebe o mesmo retorno. Uma segunda chamada acharia a conversa "já com a
@@ -563,6 +571,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
       const feito = await this.ferramentas.executar(nome, daVez, c);
       const mandado = textoQueOSistemaMandou(feito?.dados);
       if (mandado) mandados.push(mandado);
+      for (const p of paginasDosLinks(feito?.dados)) linksDoRegem.add(p);
       const dados: any = feito?.ok ? feito.dados : null;
       if (nome === 'link_personalizado' && typeof dados?.url === 'string') linkDaVez = dados.url;
       else if (nome === 'consultar_loja' && typeof dados?.linkCardapio === 'string') linkDaLoja = dados.linkCardapio;
@@ -701,6 +710,15 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     if (!falha && !linkDaVez && !linkDaLoja && !vaoAsImagens && noWhatsapp && anunciaLinkDoCardapioSemEndereco(semEco, linkDeAcompanharDaVez)) {
       const l: any = await this.ferramentas.executar('link_personalizado', {}, c).catch(() => null);
       if (l?.ok && typeof l?.dados?.url === 'string') linkDaVez = l.dados.url;
+    }
+    // O link do nosso site que ninguém devolveu: vai o do cliente (buscado agora, se preciso) no lugar.
+    if (!falha && temLinkInventado(semEco, linksDoRegem)) {
+      if (!linkDaVez && !linkDaLoja && noWhatsapp) {
+        const l: any = await this.ferramentas.executar('link_personalizado', {}, c).catch(() => null);
+        if (l?.ok && typeof l?.dados?.url === 'string') linkDaVez = l.dados.url;
+      }
+      this.logger.warn(`a resposta trazia um link do nosso site que o Regem não devolveu: ${linkDaVez ?? linkDaLoja ? 'foi trocado pelo do cardápio' : 'saiu'}`);
+      semEco = trocarLinkInventado(semEco, linksDoRegem, linkDaVez ?? linkDaLoja);
     }
     const comOLink = vaoAsImagens ? semEco : porOLinkAnunciado(semEco, linkDaVez ?? linkDaLoja, linkDeAcompanharDaVez, !!linkDaVez);
     // A 10ª rodada (03/12/2026): o "1" que escolhe "Ver cardápio" pede o link e a recusa do link na conversa vale (A11, F3); a

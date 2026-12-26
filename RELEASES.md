@@ -42,6 +42,10 @@
   e "NADA A COBRAR" na via; o "Finalizar" de vários que diz quantos finalizou e o motivo de cada um que ficou; e a faixa "Caixa de
   entregas fechado" do Painel, que num celular estreito espremia o texto (ERR-2004). A forma de pagamento certa na nota fiscal vale nos
   dois lados. Sem `.exe` e sem APK.
+- **A noite de Natal do atendente e o robô do outro lado (26/12; ERR-2009 a ERR-2017; sem migration) — só na nuvem, com o deploy do
+  merge.** O robô de outra empresa não abre mais caso para a equipe; o pedido que começou antes do fechamento termina também com o
+  agendado ligado; o horário do feriado dentro da semana; a retirada pronta com a loja fechada; o que a equipe respondeu; o bairro
+  atendido só em parte; o link inventado; o comprovante do Pix de uma mudança; e a conta do resumo do Anota Aí. Nada a empacotar.
 - **A reação de tchau do atendente chega ao cliente (25/12; ERR-2005; sem migration) — só na nuvem, com o deploy do merge.** O 👋 não
   estava na lista das reações: a linha saía e o cliente que se despediu não recebia nada. Nada a empacotar.
 - **As medidas da cozinha: a temperatura com hora marcada, o pedido no KDS e a planilha do mês (25/12; mig 622, das duas pontas,

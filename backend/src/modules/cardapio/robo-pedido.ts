@@ -2,7 +2,7 @@
 import { REGRA_COM_REPETICAO } from '../../common/adicionais';
 import { contaDoPremio, produtosDoPremio, type LinhaDoPremio, type PremioDoPlano } from '../fidelidade/premio-do-plano';
 import { GRUPOS, formas, nomeJunto, palavrasComNumero, palavrasDe } from './robo-busca';
-import { normalizar, reais } from './robo-consultas';
+import { nomeDoBairroLimpo, normalizar, reais } from './robo-consultas';
 
 // O PEDIDO MONTADO PELO ROBÔ (Fase 5, F3 — pedido do dono de 30/10/2026). As regras puras do carrinho que fica no Regem
 // (`robo_carrinho`, mig 344): achar o produto, a versão e os adicionais pelo NOME que o cliente disse ("x-bacon" =
@@ -537,7 +537,11 @@ export function acharBairro(menu: any, nome: unknown): { ok: true; bairro: { id:
   const t = texto(nome, 80);
   const q = normalizar(t);
   if (!q) return { ok: false, parecidos: [] };
-  const exato = bairros.find((b) => normalizar(b.nome) === q) ?? (UUID.test(t) ? bairros.find((b) => b.id === t) : null);
+  // "Ramos (Parcial Consultar area)" é o bairro Ramos: a marca da loja não é parte do nome que o cliente diz.
+  const exato =
+    bairros.find((b) => normalizar(b.nome) === q) ??
+    bairros.find((b) => normalizar(nomeDoBairroLimpo(b.nome)) === q) ??
+    (UUID.test(t) ? bairros.find((b) => b.id === t) : null);
   if (exato) return { ok: true, bairro: { id: exato.id, nome: exato.nome } };
   const parecidos = bairros
     .filter((b) => {

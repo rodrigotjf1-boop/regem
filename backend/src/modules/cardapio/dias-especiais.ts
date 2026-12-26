@@ -21,6 +21,8 @@ export const LIMITE_DO_NOME = 40;
 export const DIAS_A_FRENTE = 60;
 /** O aviso no cardápio, quando ligado no dia especial: este número de dias antes (decisão 6). */
 export const DIAS_DO_AVISO = 3;
+/** Até esta hora, a noite de ontem ainda é assunto: a loja que fecha de madrugada e quem escreve logo depois. */
+export const MANHA_SEGUINTE = '12:00';
 /** O período mais longo de um dia especial (férias coletivas, reforma). */
 export const PERIODO_MAXIMO = 60;
 
@@ -135,7 +137,21 @@ export type SituacaoDosDiasEspeciais = {
   /** O aviso dos próximos `DIAS_DO_AVISO` dias (o primeiro com o aviso ligado), já com o texto. */
   aviso: { data: string; nome: string; texto: string } | null;
   /** Os próximos 30 dias, para o atendente e o "Para quando?". O "horário normal" não entra: não muda nada para o cliente. */
-  proximos: Array<{ data: string; dataFim: string | null; nome: string; funcionamento: FuncionamentoEspecial; abre: string | null; fecha: string | null; conjunto: string }>;
+  proximos: DiaEspecialNaLista[];
+  /**
+   * O dia especial de ONTEM, só até o meio-dia (`MANHA_SEGUINTE`) e só quando houve um: à meia-noite ele saía de `hoje` e de
+   * `proximos`, e às 00:50 da madrugada do Natal o atendente passava a responder pelo horário das sextas comuns.
+   */
+  ontem?: DiaEspecialNaLista[];
+};
+type DiaEspecialNaLista = {
+  data: string;
+  dataFim: string | null;
+  nome: string;
+  funcionamento: FuncionamentoEspecial;
+  abre: string | null;
+  fecha: string | null;
+  conjunto: string;
 };
 
 /** O que o cardápio público e o atendente recebem dos dias especiais da loja. */
@@ -144,7 +160,7 @@ export function situacaoDosDiasEspeciais(
   agora: Date = new Date(),
   oferece: OQueALojaOferece = { entrega: true, retirada: true },
 ): SituacaoDosDiasEspeciais {
-  const { dia } = agoraEmSaoPaulo(agora);
+  const { dia, hhmm } = agoraEmSaoPaulo(agora);
   // A loja de um jeito só (só entrega, ou só retirada): o dia especial desse jeito é o da loja toda ("Fechado hoje"), e o do
   // jeito que ela não oferece não muda nada para o cliente.
   const deUmSo = oferece.entrega !== oferece.retirada ? (oferece.entrega ? 'entrega' : 'retirada') : null;
@@ -163,12 +179,25 @@ export function situacaoDosDiasEspeciais(
     comAviso.find((e) => e.data === primeiro!.data && e.dataFim === primeiro!.dataFim && (e.conjunto === 'todos' || e.conjunto === c)) ?? null;
   const aviso = primeiro ? juntos(doPar('entrega'), doPar('retirada')) : null;
   const ate30 = somarDias(dia, 30);
+  const naLista = (e: DiaEspecialDoHorario): DiaEspecialNaLista => ({
+    data: e.data,
+    dataFim: e.dataFim,
+    nome: e.nome,
+    funcionamento: e.funcionamento,
+    abre: e.abre,
+    fecha: e.fecha,
+    conjunto: e.conjunto,
+  });
+  const diaDeOntem = somarDias(dia, -1);
+  // O período que ainda vale hoje já está em `proximos`: só o que terminou ontem.
+  const ontem = hhmm < MANHA_SEGUINTE ? valem.filter((e) => (e.dataFim ?? e.data) === diaDeOntem).map(naLista) : [];
   return {
     hoje: hoje ? { ...campos(hoje.e), conjunto: hoje.e.conjunto, ...(hoje.outro ? { retirada: campos(hoje.outro) } : {}) } : null,
     aviso: aviso ? { data: aviso.e.data, nome: aviso.e.nome, texto: textoDoAviso(aviso.e, aviso.outro) } : null,
     proximos: valem
       .filter((e) => (e.dataFim ?? e.data) >= dia && e.data <= ate30)
-      .map((e) => ({ data: e.data, dataFim: e.dataFim, nome: e.nome, funcionamento: e.funcionamento, abre: e.abre, fecha: e.fecha, conjunto: e.conjunto })),
+      .map(naLista),
+    ...(ontem.length ? { ontem } : {}),
   };
 }
 
@@ -185,7 +214,7 @@ export function comoFicaHoje(h: NonNullable<SituacaoDosDiasEspeciais['hoje']>): 
 }
 
 /** Uma linha do atendente: "sex 25/12 (Natal) — fechada" ou "qui 24/12 (Véspera de Natal) — das 18:00 às 21:00". */
-export function linhaDoAtendente(e: SituacaoDosDiasEspeciais['proximos'][number]): string {
+export function linhaDoAtendente(e: DiaEspecialNaLista): string {
   const quando = e.dataFim && e.dataFim !== e.data ? `de ${diaPorExtenso(e.data)} a ${diaPorExtenso(e.dataFim)}` : diaPorExtenso(e.data);
   const como = e.funcionamento === 'fechada' ? 'fechada' : faixaDeHoras(String(e.abre), String(e.fecha));
   const so = e.conjunto === 'entrega' ? ' (só a entrega)' : e.conjunto === 'retirada' ? ' (só a retirada)' : '';

@@ -183,7 +183,7 @@ export class RoboConsultasController {
       };
       return taxaDoEndereco(menu, t, soBairro, { soOBairro: true });
     }
-    return taxaDoBairro(menu, String(bairro ?? '').slice(0, 80));
+    return taxaDoBairro(menu, String(bairro ?? '').slice(0, 80), { localizacao: !!ponto, rua: !!r });
   }
 
   // As instruções do agente (a "mensagem do sistema") para o fluxo do n8n que pede — robo-instrucoes.ts. Uma por

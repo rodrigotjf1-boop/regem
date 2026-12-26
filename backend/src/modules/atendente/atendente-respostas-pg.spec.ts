@@ -362,7 +362,7 @@ descrever('as respostas em andamento do atendente no Postgres (mig 522)', () => 
       // A porta de verdade do "chamar atendente", na loja do cardápio da conversa.
       chamarAEquipe: (c: any, corpo: any) => abrirChamadoPeloRobo(db, () => undefined, t, c.cardapioToken === tok('a') ? lojaA : lojaB, corpo),
     };
-    const memoria: any = { ler: async () => [], guardar: async () => undefined, limiteDoPapo: async () => 0, ultimasFalas: async () => [], guardarCalado: async () => undefined };
+    const memoria: any = { ler: async () => [], oQueAconteceuDepois: async () => '', guardar: async () => undefined, limiteDoPapo: async () => 0, ultimasFalas: async () => [], guardarCalado: async () => undefined };
     const atendente = new AtendenteService(ia, ferramentas, memoria, respostas, contas);
     const casos = async () => (await pool.query(`select unidade_id, telefone, mensagem, status, responsavel_id, prioridade from atendimento_chamado where tenant_id = $1 order by criado_em`, [t])).rows;
 

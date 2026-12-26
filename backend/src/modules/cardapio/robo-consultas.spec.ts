@@ -1,4 +1,4 @@
-import { buscarNoCardapio, normalizar, reais, regraDaPausa, resumoDaLoja, taxaDoBairro } from './robo-consultas';
+import { bairroSoEmParte, buscarNoCardapio, nomeDoBairroLimpo, normalizar, reais, regraDaPausa, resumoDaLoja, taxaDoBairro } from './robo-consultas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -228,5 +228,100 @@ describe('consultas do robô — o que faltava no teste de 29/10', () => {
     expect(r.entregaPorDistancia).toBeNull();
     expect(taxaDoBairro(menu, 'copacabana')).toMatchObject({ modo: 'mapa', encontrado: false, taxas: ['grátis', 'R$ 5,00', 'R$ 7,00'] });
     expect(resumoDaLoja(MENU, 'x').entregaPorArea).toBeNull();
+  });
+});
+
+// A NOITE DE NATAL DA LOJA-PILOTO (25/12/2026). A tabela da semana ia ao lado da lista dos dias especiais: 25 conversas ouviram "retirada
+// até 02:30" (o horário das outras sextas) numa noite que ia até 00:30. Nomes e bairros fictícios.
+describe('o dia especial dentro da semana (semanaComOsDiasEspeciais)', () => {
+  const dia = (d: number, fecha: string) => ({ dia: d, ativo: true, abre: '19:00', fecha });
+  const natal = (x: any = {}) => ({ data: '2026-12-25', dataFim: null, nome: 'Natal', funcionamento: 'horario', abre: '19:00', fecha: '00:30', conjunto: 'todos', ...x });
+  const menu = (diasEspeciais: any, x: any = {}) => ({
+    ...MENU,
+    horarios: [dia(5, '01:00'), dia(6, '01:00')],
+    horariosRetirada: [dia(5, '02:30'), dia(6, '02:30')],
+    diasEspeciais,
+    ...x,
+  });
+  const em = (iso: string) => new Date(`${iso}:00-03:00`);
+  const resumo = (m: any, iso: string): any => resumoDaLoja(m, 'x', em(iso));
+
+  it('hoje: a sexta é a do Natal, com a data e o horário das outras semanas; o sábado fica como é', () => {
+    const r = resumo(menu({ hoje: null, aviso: null, proximos: [natal()] }), '2026-12-25T20:00');
+    const sexta = { dia: 'sexta', abre: '19:00', fecha: '00:30', fechaNoDiaSeguinte: true, soNestaData: '25/12 (Natal)' };
+    expect(r.horariosDaSemana).toEqual([
+      { ...sexta, nasOutrasSemanas: 'das 19:00 às 01:00 do dia seguinte' },
+      { dia: 'sábado', abre: '19:00', fecha: '01:00', fechaNoDiaSeguinte: true },
+    ]);
+    expect(r.horariosDaRetirada).toEqual([
+      { ...sexta, nasOutrasSemanas: 'das 19:00 às 02:30 do dia seguinte' },
+      { dia: 'sábado', abre: '19:00', fecha: '02:30', fechaNoDiaSeguinte: true },
+    ]);
+  });
+
+  it('00:50 da madrugada: a noite do Natal ainda é a de ontem; depois do meio-dia, a sexta volta a ser a comum', () => {
+    const madrugada = resumo(menu({ hoje: null, aviso: null, proximos: [], ontem: [natal()] }), '2026-12-26T00:50');
+    expect(madrugada.horariosDaRetirada[0]).toMatchObject({ dia: 'sexta', fecha: '00:30', soNestaData: '25/12 (Natal)' });
+    expect(madrugada.horariosDaRetirada[1]).toEqual({ dia: 'sábado', abre: '19:00', fecha: '02:30', fechaNoDiaSeguinte: true });
+    const tarde = resumo(menu({ hoje: null, aviso: null, proximos: [] }), '2026-12-26T15:00');
+    expect(tarde.horariosDaRetirada[0]).toEqual({ dia: 'sexta', abre: '19:00', fecha: '02:30', fechaNoDiaSeguinte: true });
+  });
+
+  it('fechada, o dia que a semana não tem e o que só vale para um jeito de receber', () => {
+    // 31/12/2026 é quinta (a loja não abre às quintas) e 01/01/2027, sexta, fechada.
+    const virada = [
+      natal({ data: '2026-12-31', nome: 'Réveillon', abre: '18:00', fecha: '22:00' }),
+      natal({ data: '2027-01-01', nome: 'Ano-Novo', funcionamento: 'fechada', abre: null, fecha: null }),
+    ];
+    const r = resumo(menu({ hoje: null, aviso: null, proximos: virada }), '2026-12-30T20:00');
+    expect(r.horariosDaSemana[0]).toEqual({ dia: 'quinta', abre: '18:00', fecha: '22:00', fechaNoDiaSeguinte: false, soNestaData: '31/12 (Réveillon)', nasOutrasSemanas: 'fechada' });
+    expect(r.horariosDaSemana[1]).toEqual({ dia: 'sexta', fechada: true, soNestaData: '01/01 (Ano-Novo)', nasOutrasSemanas: 'das 19:00 às 01:00 do dia seguinte' });
+    // só a retirada: a tabela da entrega não muda; na tabela única, a linha comum leva a atenção
+    const soRetirada = { hoje: null, aviso: null, proximos: [natal({ conjunto: 'retirada' })] };
+    const dois = resumo(menu(soRetirada), '2026-12-25T20:00');
+    expect(dois.horariosDaSemana[0]).toEqual({ dia: 'sexta', abre: '19:00', fecha: '01:00', fechaNoDiaSeguinte: true });
+    expect(dois.horariosDaRetirada[0]).toMatchObject({ fecha: '00:30', soNestaData: '25/12 (Natal)' });
+    const unica = resumo(menu(soRetirada, { horariosRetirada: null }), '2026-12-25T20:00');
+    expect(unica.horariosDaSemana[0]).toMatchObject({ fecha: '01:00', atencao: expect.stringContaining('Natal') });
+    // o dia especial da semana que vem não muda a linha desta
+    expect(resumo(menu({ hoje: null, aviso: null, proximos: [natal()] }), '2026-12-17T20:00').horariosDaSemana[0]).toEqual({ dia: 'sexta', abre: '19:00', fecha: '01:00', fechaNoDiaSeguinte: true });
+  });
+});
+
+// O bairro que a loja marca como atendido só em parte ("Vila Exemplo (Parcial Consultar área)", taxa 0): em 25/12/2026 o cliente ouviu
+// "R$ 0,00". E a localização numa loja que cobra por bairro: três clientes ouviram "não consegui confirmar".
+describe('a taxa por bairro: em parte, e quem manda só a localização', () => {
+  const M: any = { ...MENU, bairros: [...MENU.bairros, { nome: 'Vila Exemplo (Parcial Consultar área)', taxa: 0 }, { nome: 'Jardim Teste - parcial', taxa: 14 }] };
+
+  it('o nome sem a marca da loja; o bairro comum fica como está', () => {
+    expect(nomeDoBairroLimpo('Vila Exemplo (Parcial Consultar área)')).toBe('Vila Exemplo');
+    expect(nomeDoBairroLimpo('Jardim Teste - parcial')).toBe('Jardim Teste');
+    expect(nomeDoBairroLimpo('Bairro Modelo Parcial')).toBe('Bairro Modelo');
+    expect(nomeDoBairroLimpo('Vila São José (Fundos)')).toBe('Vila São José (Fundos)');
+    expect(bairroSoEmParte('Parque das Partes')).toBe(false);
+  });
+
+  it('sem a taxa no cadastro: "a equipe confirma", nunca R$ 0,00; com a taxa, as duas coisas', () => {
+    const semTaxa: any = taxaDoBairro(M, 'vila exemplo');
+    expect(semTaxa).toMatchObject({ encontrado: true, bairro: 'Vila Exemplo', soEmParte: true, taxa: 'a equipe confirma' });
+    expect(semTaxa.comoResponder).toContain('chamar_atendente');
+    expect(JSON.stringify(semTaxa)).not.toContain('0,00');
+    const comTaxa: any = taxaDoBairro(M, 'Jardim Teste');
+    expect(comTaxa).toMatchObject({ encontrado: true, bairro: 'Jardim Teste', soEmParte: true, taxa: 'R$ 14,00' });
+    expect(comTaxa.comoResponder).toContain('só em parte do bairro Jardim Teste, com a taxa de R$ 14,00');
+    // a lista de bairros do resumo e os parecidos também
+    expect((resumoDaLoja(M, 'x') as any).bairros.slice(-2)).toEqual([
+      { nome: 'Vila Exemplo', taxa: 'a equipe confirma', soEmParte: true },
+      { nome: 'Jardim Teste', taxa: 'R$ 14,00', soEmParte: true },
+    ]);
+  });
+
+  it('só a localização (ou a rua): pede o bairro — com a lista, e sem dizer que não deu para confirmar', () => {
+    const r: any = taxaDoBairro(M, '', { localizacao: true });
+    expect(r).toMatchObject({ modo: 'bairro', encontrado: false, precisa: 'bairro' });
+    expect(r.comoResponder).toContain('Agradeça a localização e pergunte só em que bairro fica');
+    expect(r.bairros).toHaveLength(5);
+    expect(taxaDoBairro(M, '', { rua: true })).toMatchObject({ precisa: 'bairro', comoResponder: expect.not.stringContaining('localização e pergunte') });
+    expect(taxaDoBairro(M, '')).not.toHaveProperty('precisa');
   });
 });

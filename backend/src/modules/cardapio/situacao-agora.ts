@@ -34,6 +34,16 @@ export function situacaoAgoraParaAsInstrucoes(menu: any, conferida: SituacaoConf
   const hoje = esp.hoje;
   const proximos: any[] = Array.isArray(esp.proximos) ? esp.proximos : [];
   const linhaDeHoje = hoje ? `- Hoje é dia especial (${hoje.nome}): ${comoFicaHoje(hoje)}. Diga o motivo e quando volta.` : null;
+  const ontem: any[] = Array.isArray(esp.ontem) ? esp.ontem : [];
+  const linhaDeOntem = ontem.length
+    ? `- A noite que passou teve horário especial: ${ontem.map(linhaDoAtendente).join('; ')}. É ele que responde "até que horas foi hoje?", não o horário das outras semanas.`
+    : null;
+  // Noite de 25/12/2026: dois pedidos de retirada PRONTOS, e o atendente mandou os clientes voltarem no dia seguinte, às 19h, porque
+  // a retirada estava "fechada agora". O horário é o de receber pedido.
+  const linhaDaRetiradaAceita =
+    tipos.retirada && (fechadaPelosApps || !porTipo.retirada)
+      ? '- O horário acima é para PEDIDO NOVO. Quem tem um pedido de retirada feito nas últimas 3 horas e já aceito (em produção ou pronto) pode vir buscar agora: diga isso, com a situação do pedido. Se ele só puder vir mais tarde ou achar a porta fechada, chame a equipe.'
+      : null;
   const linhaDosDias = proximos.length
     ? `- Dias especiais (nestas datas vale este horário, não o da semana): ${proximos.slice(0, 8).map(linhaDoAtendente).join('; ')}. Feriado ou data que não está aqui: vale o horário daquele dia da semana.`
     : '- Nenhum dia especial nos próximos 30 dias: feriado ou data comemorativa segue o horário daquele dia da semana.';
@@ -44,7 +54,9 @@ export function situacaoAgoraParaAsInstrucoes(menu: any, conferida: SituacaoConf
     pausa
       ? `- Pedidos pausados pela loja${pausa.rotulo ? ` (${pausa.rotulo})` : ''}${pausa.volta?.texto ? `, voltam ${pausa.volta.texto}` : ''}. ${regraDaPausa(!!menu?.loja?.agendado?.ativo)}`
       : null,
+    linhaDaRetiradaAceita,
     linhaDeHoje,
+    linhaDeOntem,
     linhaDosDias,
     fechadaPelosApps && conferida?.comoResponder ? `- ${conferida.comoResponder}` : null,
     conferida?.veredito === 'incerta' && conferida.comoResponder ? `- ${conferida.comoResponder}` : null,

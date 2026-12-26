@@ -115,6 +115,21 @@ export function decidirComprovante(e: {
   return { caso: 'sem_pedido' };
 }
 
+/** O Pix de uma MUDANÇA do pedido (mig 373): o item a mais do pedido pago, a troca para pagar no Pix, a taxa da entrega. */
+export type PixDaMudanca = { pedido: PedidoDoComprovante; valor: number; situacao: string; expiraEm: Date; pagoEm: Date | null; pagamentoId: string | null };
+
+/**
+ * O comprovante é do Pix de uma mudança? (25/12/2026: o cliente trocou o dinheiro pelo Pix, pagou, mandou o comprovante e ouviu que o
+ * pedido "está marcado para pagar na entrega" — com um caso Imediato aberto; o Pix confirmou segundos depois.) `aguardando` = o Pix
+ * ainda vale e não confirmou: a foto é o comprovante dele, como no Pix do pedido. `pago` = confirmou há pouco.
+ */
+export function situacaoDoPixDaMudanca(p: Pick<PixDaMudanca, 'situacao' | 'expiraEm' | 'pagoEm'> | null, agora: Date = new Date()): 'aguardando' | 'pago' | null {
+  if (!p) return null;
+  if (p.situacao === 'aguardando') return p.expiraEm.getTime() > agora.getTime() ? 'aguardando' : null;
+  if (!['pago', 'pedido_a_loja', 'aplicado'].includes(p.situacao) || !p.pagoEm) return null;
+  return agora.getTime() - p.pagoEm.getTime() <= JANELA_DO_PAGO_MS ? 'pago' : null;
+}
+
 /**
  * O telefone do pedido é quase o da conversa? (um dígito trocado, dois vizinhos invertidos, um dígito a mais ou a menos) —
  * o sinal de "digitou o número errado na hora de pedir". Os dois pela CHAVE (`chaveTelefone`). Iguais = não é "quase".
@@ -197,6 +212,23 @@ export function textoDoAguardando(p: PedidoDoComprovante): string {
 /** O Pix continua sem confirmar e o cliente mandou o comprovante de novo: a equipe confere. */
 export function textoDoAguardandoComEquipe(p: PedidoDoComprovante, c: EquipeChamada): string {
   return [`O pagamento do pedido nº ${p.numero} ainda não confirmou por aqui.`, fraseDaEquipe(c)].join('\n');
+}
+
+const emReais = (v: number) => `R$ ${(Math.round(v * 100) / 100).toFixed(2).replace('.', ',')}`;
+
+/** O Pix da mudança ainda não confirmou no provedor (a 1ª vez: só informa; a confirmação avisa sozinha nesta conversa). */
+export function textoDoPixDaMudancaAguardando(p: PixDaMudanca): string {
+  return [
+    'Recebi seu comprovante 🙌',
+    `O Pix de *${emReais(p.valor)}* do pedido nº ${p.pedido.numero} ainda está sendo confirmado por aqui — pode levar alguns instantes. Assim que cair, eu te aviso nesta conversa.`,
+    'Se não confirmar em alguns minutos, me manda o comprovante de novo que a equipe confere.',
+  ].join('\n');
+}
+
+/** O Pix da mudança confirmou. */
+export function textoDoPixDaMudancaPago(p: PixDaMudanca): string {
+  const nome = primeiroNome(p.pedido.clienteNome);
+  return [`✅ *Pix de ${emReais(p.valor)} confirmado*${nome ? `, ${nome}` : ''}!`, `Seu pedido nº ${p.pedido.numero} ${situacaoDoPedido(p.pedido)}.`, 'Obrigado pela preferência 🙌'].join('\n');
 }
 
 /** O pedido é para pagar na entrega: a equipe confere o Pix (senão o entregador cobraria de novo). */
