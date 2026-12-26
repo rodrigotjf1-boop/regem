@@ -26,6 +26,7 @@ export const TEXTOS = {
   codigoHaPouco: 'Um código saiu há menos de um minuto. Espere chegar.',
   muitosCodigos: 'Já saíram 5 códigos para este pedido hoje. Veja o documento na loja, ou tente amanhã.',
   soEmGravacao: 'O dia, a hora e a câmera só entram no pedido de uma gravação.',
+  faltaOEmail: 'Escreva o e-mail da loja por onde as pessoas pedem.',
   ajustesMudaram: 'Os ajustes mudaram enquanto você olhava. Veja como estão agora e salve de novo.',
   contagemMudou: 'O que a loja tem desta pessoa mudou enquanto você olhava. Veja a lista de agora e tente de novo.',
   jaAberto: 'Esta pessoa já tem um pedido igual aberto.',

@@ -3,6 +3,7 @@ import * as bcrypt from 'bcryptjs';
 import type { AuthUser } from '../../auth/auth-user';
 import { cifrar } from '../../common/cifra-segredo';
 import { HOJE, LojaDeTeste, PIN, PIN_ERRADO, abrirALoja, celular, codigo, insere, novo } from './a-loja-de-teste.teste-spec';
+import { comoPedirOsDados } from './os-ajustes';
 import type { PedidoNovo } from './pedidos.service';
 import { textoDoCodigo } from './quem-e.service';
 
@@ -269,16 +270,24 @@ export function provaDeQuemE(url: () => string): void {
     afterAll(() => l?.fechar());
 
     it('os de fábrica; salvar só o que mudou deixa o resto como está; o repetido não grava de novo', async () => {
-      const FABRICA = { porOnde: 'whatsapp', oferecerCardapio: true, folgaDias: 5, diasDaLei: 15, versao: 1, quem: null, quando: null };
+      const FABRICA = { porOnde: 'whatsapp', email: null, oferecerCardapio: true, folgaDias: 5, diasDaLei: 15, versao: 1, quem: null, quando: null };
       expect(await l.ajustes.ver(l.paulo, HOJE)).toEqual(FABRICA);
       const r = await l.ajustes.salvar(l.paulo, { versao: 1, folgaDias: 7 }, HOJE);
       expect(r).toEqual({ ...FABRICA, folgaDias: 7, versao: 2, quem: 'Paulo Reis', quando: expect.any(String) });
       expect(await l.ajustes.salvar(l.paulo, { versao: 1, folgaDias: 7 }, HOJE)).toEqual(r);
-      expect(await l.ajustes.salvar(l.sonia, { versao: 2, oferecerCardapio: false, porOnde: 'email' }, HOJE)).toMatchObject({ folgaDias: 7, oferecerCardapio: false, porOnde: 'email', versao: 3, quem: 'Sônia Prado' });
+      // Pelo e-mail, sem dizer qual: nada muda. Com ele, vale, e o que a pessoa vê é só o que a loja escolheu.
+      await expect(l.ajustes.salvar(l.sonia, { versao: 2, oferecerCardapio: false, porOnde: 'email' }, HOJE)).rejects.toMatchObject(codigo('FALTA_O_EMAIL'));
+      expect(await l.ajustes.ver(l.paulo, HOJE)).toEqual(r);
+      expect(await comoPedirOsDados(l.db, l.T)).toEqual({ whatsapp: true, email: null });
+      const email = 'contato@loja.exemplo';
+      expect(await l.ajustes.salvar(l.sonia, { versao: 2, oferecerCardapio: false, porOnde: 'email', email }, HOJE)).toMatchObject({ folgaDias: 7, oferecerCardapio: false, porOnde: 'email', email, versao: 3, quem: 'Sônia Prado' });
+      expect(await comoPedirOsDados(l.db, l.T)).toEqual({ whatsapp: false, email });
       await expect(l.ajustes.salvar(l.paulo, { versao: 2, folgaDias: 3 }, HOJE)).rejects.toMatchObject(codigo('MUDOU', { versao: 3 }));
       expect(await l.ajustes.ver(l.vizinho, HOJE)).toEqual(FABRICA);
       const trilha = await l.q(`select detalhe from audit_log where tenant_id = $1 and acao = 'dados.ajustes' order by seq`, [l.T]);
-      expect(trilha.map((t) => t.detalhe)).toEqual([{ folgaDias: { de: 5, para: 7 } }, { porOnde: { de: 'whatsapp', para: 'email' }, oferecerCardapio: { de: true, para: false } }]);
+      expect(trilha.map((t) => t.detalhe)).toEqual([
+        { folgaDias: { de: 5, para: 7 } }, { porOnde: { de: 'whatsapp', para: 'email' }, email: { mudou: true }, oferecerCardapio: { de: true, para: false } },
+      ]);
     });
 
     it('duas pessoas salvando juntas, da mesma versão: uma salva, e a outra vê o que mudou', async () => {
@@ -289,6 +298,17 @@ export function provaDeQuemE(url: () => string): void {
       );
       expect(r.map((x) => (x.status === 'fulfilled' ? 'ok' : (x.reason as any).getResponse().code)).sort()).toEqual(['MUDOU', 'ok']);
       expect((await l.ajustes.ver(l.paulo, HOJE)).versao).toBe(versao + 1);
+    });
+
+    it('o e-mail guardado continua com a volta ao WhatsApp, sem aparecer; tirar o e-mail de quem pede por ele é recusado', async () => {
+      const agora = async () => (await l.ajustes.ver(l.paulo, HOJE)).versao;
+      const email = 'dados@loja.exemplo';
+      await l.ajustes.salvar(l.paulo, { versao: await agora(), porOnde: 'dois', email }, HOJE);
+      expect(await comoPedirOsDados(l.db, l.T)).toEqual({ whatsapp: true, email });
+      await expect(l.ajustes.salvar(l.paulo, { versao: await agora(), email: '' }, HOJE)).rejects.toMatchObject(codigo('FALTA_O_EMAIL'));
+      expect(await l.ajustes.salvar(l.paulo, { versao: await agora(), porOnde: 'whatsapp' }, HOJE)).toMatchObject({ porOnde: 'whatsapp', email });
+      expect(await comoPedirOsDados(l.db, l.T)).toEqual({ whatsapp: true, email: null });
+      expect(await l.ajustes.salvar(l.paulo, { versao: await agora(), email: '' }, HOJE)).toMatchObject({ porOnde: 'whatsapp', email: null });
     });
 
     it('só o presidente e o C&O; e a folga muda o dia seguro de todo pedido aberto, para os dois lados da loja', async () => {

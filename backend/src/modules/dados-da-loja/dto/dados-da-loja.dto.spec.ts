@@ -40,7 +40,7 @@ const CERTOS: [string, Classe, Record<string, unknown>][] = [
   ['apagar', d.ApagarDadosDto, { versao: 1, visto: CONTAGEM, escrito: 'apagar 51', pin: '482913' }],
   ['a cópia', d.EntregarCopiaDto, { versao: 1, como: 'link', escrito: 'entregar 51', pin: '482913' }],
   ['a gravação', d.EntregarGravacaoDto, { versao: '4', a: 'policia', papel: 'BO 1234/2027', recebeu: 'Marcos Lima', dia: '2027-05-19', pin: '482913' }],
-  ['os ajustes', d.SalvarAjustesDto, { versao: 1, porOnde: 'dois', oferecerCardapio: false, folgaDias: 7 }],
+  ['os ajustes', d.SalvarAjustesDto, { versao: 1, porOnde: 'dois', email: 'contato@loja.exemplo', oferecerCardapio: false, folgaDias: 7 }],
   ['a página da cópia', d.AbrirCopiaDto, { codigo: '7KQ2-MWXP' }],
 ];
 /** O que cada porta aceita que falte. */
@@ -50,7 +50,7 @@ const OPCIONAIS: Record<string, string[]> = {
   'alguém pediu': ['lojaId', 'telefone', 'colaboradorId', 'gravadoDia', 'gravadoDe', 'gravadoAte', 'gravadoOnde', 'guardaDias'],
   'achar o cadastro': ['telefone', 'colaboradorId'],
   fechar: ['nome'],
-  'os ajustes': ['porOnde', 'oferecerCardapio', 'folgaDias'],
+  'os ajustes': ['porOnde', 'email', 'oferecerCardapio', 'folgaDias'],
 };
 /** O que nenhum campo daquele nome aceita, em porta nenhuma. */
 const TORTOS: Record<string, unknown[]> = {
@@ -60,7 +60,7 @@ const TORTOS: Record<string, unknown[]> = {
   gravadoDia: ['2027-13-01', 'ontem'], gravadoDe: ['24:00', '8:00', '20h', 20], gravadoAte: ['21:60', '9:5'], gravadoOnde: ['x', 'x'.repeat(61), 4], guardaDias: [0, 366, 7.5, '30'],
   codigo: [12345, null], ehEla: ['sim', 1, 'true', null], onde: ['nuvem', null], como: ['apagado', 'email', null], escrito: ['x'.repeat(41), 51, null], pin: ['1'.repeat(13), 482913, null],
   texto: ['curto', 'x'.repeat(701), null], a: ['advogado', null], papel: ['x', 'x'.repeat(61), null], recebeu: ['x', 'x'.repeat(81), null],
-  oferecerCardapio: ['sim', 1, 'false'], folgaDias: [4, '5', 0, -3],
+  email: ['contato', 'a@b', 'a b@loja.exemplo', `${'x'.repeat(120)}@loja.exemplo`, 5, null], oferecerCardapio: ['sim', 1, 'false'], folgaDias: [4, '5', 0, -3],
   visto: [null, [], 'tudo', { ...CONTAGEM, cadastros: '1' }, { ...CONTAGEM, cadastros: -1 }, { ...CONTAGEM, cadastros: 1.5 }, { ...CONTAGEM, cpf: 1 }, { cadastros: 1 }],
 };
 

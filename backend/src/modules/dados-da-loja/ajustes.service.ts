@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { dataNoFuso } from '../../common/data';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
-import { TEXTOS, conflito, exigirPresidente, nomeDoAutor } from './dados.comum';
+import { TEXTOS, conflito, exigirPresidente, nomeDoAutor, recusar } from './dados.comum';
 import { diaCurto } from './dados.frases';
 import { DIAS_DA_LEI } from './dados.regras';
 import type { SalvarAjustesDto } from './dto/dados-da-loja.dto';
@@ -18,7 +18,7 @@ export interface AjustesNaTela extends OsAjustes {
   quando: string | null;
 }
 
-const CAMPOS = ['porOnde', 'oferecerCardapio', 'folgaDias'] as const;
+const CAMPOS = ['porOnde', 'email', 'oferecerCardapio', 'folgaDias'] as const;
 
 @Injectable()
 export class AjustesDosDadosService {
@@ -40,16 +40,20 @@ export class AjustesDosDadosService {
       await tx.execute(sql`insert into dados_ajuste (tenant_id) values (${u.tenantId}::uuid) on conflict (tenant_id) do nothing`);
       await tx.execute(sql`select 1 from dados_ajuste where tenant_id = ${u.tenantId}::uuid for update`);
       const antes = await lerAjustes(tx, u.tenantId);
-      const novo: OsAjustes = { porOnde: d.porOnde ?? antes.porOnde, oferecerCardapio: d.oferecerCardapio ?? antes.oferecerCardapio, folgaDias: d.folgaDias ?? antes.folgaDias };
+      const novo: OsAjustes = {
+        porOnde: d.porOnde ?? antes.porOnde, email: d.email === undefined ? antes.email : d.email.trim() || null,
+        oferecerCardapio: d.oferecerCardapio ?? antes.oferecerCardapio, folgaDias: d.folgaDias ?? antes.folgaDias,
+      };
       const mudou = CAMPOS.filter((k) => novo[k] !== antes[k]);
       // O toque repetido chega com tudo já como ele pediu: não há o que gravar, nem o que recusar.
       if (!mudou.length) return;
       if (antes.versao !== d.versao) throw conflito(TEXTOS.ajustesMudaram, 'MUDOU', { versao: antes.versao });
+      if (novo.porOnde !== 'whatsapp' && !novo.email) recusar(TEXTOS.faltaOEmail, 'FALTA_O_EMAIL');
       await tx.execute(sql`
-        update dados_ajuste set por_onde = ${novo.porOnde}, oferecer_cardapio = ${novo.oferecerCardapio}, folga_dias = ${novo.folgaDias}, versao = versao + 1,
+        update dados_ajuste set por_onde = ${novo.porOnde}, email = ${novo.email}, oferecer_cardapio = ${novo.oferecerCardapio}, folga_dias = ${novo.folgaDias}, versao = versao + 1,
                quem_id = ${u.colaboradorId}::uuid, quem_nome = ${nomeDoAutor(u)}, updated_at = now()
          where tenant_id = ${u.tenantId}::uuid`);
-      await this.vez.trilha(tx, u, 'dados.ajustes', null, Object.fromEntries(mudou.map((k) => [k, { de: antes[k], para: novo[k] }])));
+      await this.vez.trilha(tx, u, 'dados.ajustes', null, Object.fromEntries(mudou.map((k) => [k, k === 'email' ? { mudou: true } : { de: antes[k], para: novo[k] }])));
     });
     return this.ver(u, agora);
   }

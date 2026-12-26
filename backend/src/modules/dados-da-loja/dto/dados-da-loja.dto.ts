@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import {
-  IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, Validate, type ValidationArguments, ValidatorConstraint, ValidatorConstraintInterface,
+  IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, Validate, ValidateIf, type ValidationArguments, ValidatorConstraint,
+  ValidatorConstraintInterface,
 } from 'class-validator';
 import { ehDia } from '../../../common/regras-escala';
 import { IsTelefoneBr } from '../../../common/validadores-br';
@@ -32,7 +33,7 @@ import type { OndeFicou } from '../pedido-lido';
 // | POST /pedidos/:id/documento                | "Eu vi o documento"                      | ehEla, dia                | true ou false; dia                     |
 // | POST /pedidos/:id/separei                  | "Já separei"                             | onde, dia                 | pendrive ou computador; dia            |
 // | POST /pedidos/:id/lembrar                  | "Lembrar a gerência"                     | versao                    |                                        |
-// | POST /pedidos/:id/fechar                   | "Fechar o pedido", "Já corrigi"          | como                      | os 5 jeitos de fechar                  |
+// | POST /pedidos/:id/fechar                   | "Encerrar o pedido", "Já corrigi"        | como                      | os 5 jeitos de fechar                  |
 // |                                            |                                          | nome?                     | 2 a 120 (só em "corrigido")            |
 // | POST /pedidos/:id/cashback                 | "Avisar do cashback"                     | texto, escrito            | 10 a 700; "enviar N"                   |
 // | POST /pedidos/:id/apagar                   | "Apagar"                                 | visto                     | a contagem da gaveta, chave a chave    |
@@ -43,7 +44,7 @@ import type { OndeFicou } from '../pedido-lido';
 // |                                            |                                          | dia, pin                  | dia; o PIN de aprovação                |
 // | GET  /dados-da-loja/equipe (consulta)      | a lista de quem trabalha ou trabalhou    | busca?                    | texto até 80                           |
 // | PUT  /dados-da-loja/ajustes                | Ajustes › "Salvar"                       | porOnde?, folgaDias?,     | as listas; ausente = não muda          |
-// |                                            |                                          | oferecerCardapio?         | true ou false                          |
+// |                                            |                                          | oferecerCardapio?, email? | true ou false; e-mail, ou vazio        |
 // | POST /publico/dados/:endereco/abrir        | a página da cópia                        | codigo                    | 8 letras e números                     |
 
 const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -267,6 +268,7 @@ export class EntregarGravacaoDto {
 }
 
 export const POR_ONDE_PEDEM = ['whatsapp', 'email', 'dois'] as const;
+const EMAIL_OU_VAZIO = /^(?:[^\s@"'<>]+@[^\s@"'<>]+\.[^\s@"'<>]{2,})?$/;
 export class SalvarAjustesDto {
   @IsInt({ message: 'versao: a que veio com os ajustes.' })
   @Min(1, { message: 'versao: a que veio com os ajustes.' })
@@ -275,6 +277,13 @@ export class SalvarAjustesDto {
   @IsOptional()
   @umDe('porOnde', POR_ONDE_PEDEM)
   porOnde?: (typeof POR_ONDE_PEDEM)[number];
+
+  /** Vazio tira o e-mail. */
+  @ValidateIf((o: SalvarAjustesDto) => o.email !== undefined)
+  @IsString({ message: 'email: o e-mail da loja, ou vazio.' })
+  @MaxLength(120, { message: 'email: até 120 letras.' })
+  @Matches(EMAIL_OU_VAZIO, { message: 'email: o e-mail da loja, ou vazio.' })
+  email?: string;
 
   @IsOptional()
   @IsBoolean({ message: 'oferecerCardapio: true ou false.' })

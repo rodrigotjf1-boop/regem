@@ -21,6 +21,7 @@ import { contratarComVinculo, MODULO_CONTRATACAO, type DepsDoContratar } from '.
 import { soDaFicha } from '../dados-da-loja/a-pessoa';
 import { apagarPeloMapa } from '../dados-da-loja/apagar-pelo-mapa';
 import { linhasDaLimpeza } from '../dados-da-loja/mapa-dos-dados';
+import { comoPedirOsDados } from '../dados-da-loja/os-ajustes';
 import { pendenciasDoCandidato } from './pendencias';
 import { entraNaNoite, telefoneMascarado, travadoPelaIdade } from './decisao/decisao';
 import { lerDadosDoRetorno, linkDaLinha } from './decisao/decisao.service';
@@ -126,7 +127,7 @@ export class VagasService {
   async lojaPublica(tenantId: string, unidadeId: string) {
     const r: any = await this.db.execute(sql`
       select c.unidade_id is null as "daEmpresa", c.nome_publico as "nomePublico", c.logo_ref as "logoRef",
-             c.logo_emoji as "logoEmoji", c.tema_config->>'corPrimaria' as "corPrimaria"
+             c.logo_emoji as "logoEmoji", c.tema_config->>'corPrimaria' as "corPrimaria", c.whatsapp
         from cardapio_config c
        where c.tenant_id = ${tenantId} and (c.unidade_id is null or c.unidade_id = ${unidadeId}::uuid)`);
     const ls = linhas(r) as any[];
@@ -141,7 +142,7 @@ export class VagasService {
       const l = linhas(n)[0] ?? {};
       nome = String(l.unidade ?? '').trim() || String(l.empresa ?? '').trim() || 'a loja';
     }
-    return { nome, logoRef: campo('logoRef'), logoEmoji: campo('logoEmoji'), corPrimaria: campo('corPrimaria') };
+    return { nome, logoRef: campo('logoRef'), logoEmoji: campo('logoEmoji'), corPrimaria: campo('corPrimaria'), whatsapp: campo('whatsapp') };
   }
 
   /** A página pelo código público — só ligada e com o módulo ligado na loja (senão, "não encontrada", sem dizer por quê). */
@@ -159,7 +160,13 @@ export class VagasService {
   async paginaPublica(codigo: string) {
     const { linha, pagina } = await this.paginaPorCodigo(codigo);
     const loja = await this.lojaPublica(linha.tenant_id, linha.unidade_id);
+    // Por onde pedir os dados da ficha (mig 624), como a loja escolheu. Falhou: a página só não mostra a linha.
+    const pedir = await comoPedirOsDados(this.db, linha.tenant_id).catch((e: any) => {
+      this.log.warn(`Página de vagas: por onde pedir os dados não foi lido (${e?.message ?? e}).`);
+      return null;
+    });
     return {
+      pedirDados: pedir && { whatsapp: pedir.whatsapp ? loja.whatsapp : null, email: pedir.email },
       loja: { nome: loja.nome, logoRef: loja.logoRef, logoEmoji: loja.logoEmoji },
       cores: { principal: pagina.corPrincipal ?? loja.corPrimaria ?? null, destaque: pagina.corDestaque },
       pagina: {

@@ -8,7 +8,7 @@ import { Pessoa, acharAPessoa, uuids } from './a-pessoa';
 import { TEXTOS, UUID, ehPresidente, ehSuporte, exigirPresidente, lerEventos, linhas, naoAchei, recorteDe, type Executor, type Loja } from './dados.comum';
 import * as f from './dados.frases';
 import {
-  AcaoDoPedido, ERROS_DA_COPIA, ERROS_DO_CODIGO, Fecho, GUARDA_PADRAO, NOME_DE_QUEM, PedidoParaAsAcoes, SituacaoDoPedido, acoesDoPedido, compararPedidos, contarSituacoes, fechosDoPedido,
+  AcaoDoPedido, ERROS_DA_COPIA, ERROS_DO_CODIGO, Fecho, GUARDA_PADRAO, NOME_DE_QUEM, PedidoParaAsAcoes, Quem, Quer, SituacaoDoPedido, acoesDoPedido, compararPedidos, contarSituacoes, fechosDoPedido,
   proximosDias,
 } from './dados.regras';
 import type { ListarPedidosDto } from './dto/dados-da-loja.dto';
@@ -88,6 +88,9 @@ export interface Gaveta {
   numero: number | null;
   versao: number;
   situacao: SituacaoDoPedido;
+  /** Na palavra do banco: quem trabalha na loja se acha pelo nome, e os outros pelo telefone. */
+  quem: Quem;
+  quer: Quer;
   titulo: string;
   subtitulo: string;
   topo: f.Faixa;
@@ -288,7 +291,7 @@ export class PedidosLeituraService {
     const aviso = p.quer === 'apagar' && pessoa && p.situacao !== 'feito' ? f.seguraPeloPedido(pessoa.emAndamento) : null;
     const copia = arquivos.find((a) => a.tipo === 'copia');
     return {
-      tipo: 'pedido', id: p.id, numero: p.numero, versao: p.versao, situacao: p.situacao,
+      tipo: 'pedido', id: p.id, numero: p.numero, versao: p.versao, situacao: p.situacao, quem: p.quem, quer: p.quer,
       titulo: f.tituloDoPedido(p),
       subtitulo: [f.oQueQuer(p), p.loja].filter(Boolean).join(' · '),
       topo: f.topoDoPedido(p),
@@ -407,7 +410,7 @@ export class PedidosLeituraService {
     const porOnde = DE_ONDE_SAIU[l.origem] ?? 'Na loja';
     const quando = f.quandoFoi(em, FUSO_OPERACAO, hoje);
     return {
-      tipo: 'saida', id: l.id, numero: null, versao: 0, situacao: 'feito', titulo: nomeDaSaida(l), subtitulo: f.oQueQuer({ quem: 'cliente', quer: 'promocao' }),
+      tipo: 'saida', id: l.id, numero: null, versao: 0, situacao: 'feito', quem: 'cliente', quer: 'promocao', titulo: nomeDaSaida(l), subtitulo: f.oQueQuer({ quem: 'cliente', quer: 'promocao' }),
       topo: { tom: 'ok', titulo: 'Feito na hora', texto: 'Para parar mensagem, basta pedir.' },
       oPedido: [
         { rotulo: 'Quem', valor: 'Cliente' }, { rotulo: 'Quer', valor: f.oQueQuer({ quem: 'cliente', quer: 'promocao' }) },

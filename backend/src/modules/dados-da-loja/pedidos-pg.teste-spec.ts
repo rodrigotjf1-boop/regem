@@ -151,7 +151,7 @@ export function provaDosPedidos(url: () => string): void {
         '', 'De agosto de 2026 a abril de 2027', '9 meses', 'Só as dos últimos 90 dias. As outras já saíram', 'O Regem não guarda. Estão com Rita', 'Aparece na escala. Sai coberto',
       ]);
       expect(g.acoes).toEqual(['lembrar', 'codigo', 'documento', 'cadastro', 'responder', 'fechar']);
-      expect(g).toMatchObject({ contagem: null, quemE: { estado: 'falta' }, tem: { titulo: 'O que vai na cópia' } });
+      expect(g).toMatchObject({ quem: 'equipe', quer: 'copia', contagem: null, quemE: { estado: 'falta' }, tem: { titulo: 'O que vai na cópia' } });
       expect(g.oPedido[3].valor).toBe('Na loja, com Marina');
     });
 
@@ -175,7 +175,7 @@ export function provaDosPedidos(url: () => string): void {
       expect(g).toMatchObject({ situacao: 'feito', acoes: ['prova'], fechos: [], prazo: [], textos: { resposta: null } });
 
       const j = await l.leitura.abrirSaida(l.paulo, s.ids.joao, HOJE);
-      expect(j).toMatchObject({ tipo: 'saida', titulo: 'João Prado', acoes: [], quemE: { estado: 'nao_precisa' }, tem: { titulo: 'O que mudou' } });
+      expect(j).toMatchObject({ tipo: 'saida', quem: 'cliente', quer: 'promocao', titulo: 'João Prado', acoes: [], quemE: { estado: 'nao_precisa' }, tem: { titulo: 'O que mudou' } });
       expect(j.topo.titulo).toBe(noDesenho<string[]>(`topoPed(pedido('joao'))`)[1]);
       expect(j.oPedido.map((x) => x.valor)).toEqual(['Cliente', 'Não receber promoção', 'terça, 18/05, às 20:02', 'WhatsApp da loja']);
     });

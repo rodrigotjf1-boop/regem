@@ -35,6 +35,8 @@ create table if not exists dados_ajuste (
   tenant_id          uuid primary key references empresa(id) on delete cascade,
   -- Por onde as pessoas pedem (aparece no cardápio e na página de vagas).
   por_onde           text not null default 'whatsapp' check (por_onde in ('whatsapp', 'email', 'dois')),
+  -- O e-mail da loja para esses pedidos. O WhatsApp é o de Configurações › Loja.
+  email              text check (email is null or length(email) between 5 and 120),
   -- Oferecer primeiro o cardápio, onde o cliente apaga sozinho (CD-3).
   oferecer_cardapio  boolean not null default true,
   -- Dias de folga antes do último (CD-5).
@@ -43,7 +45,9 @@ create table if not exists dados_ajuste (
   versao             integer not null default 1,
   quem_id            uuid,
   quem_nome          text,
-  updated_at         timestamptz not null default clock_timestamp()
+  updated_at         timestamptz not null default clock_timestamp(),
+  -- Sem o endereço, a escolha não teria o que mostrar.
+  constraint dados_ajuste_email_da_escolha check (por_onde = 'whatsapp' or email is not null)
 );
 alter table dados_ajuste enable row level security;
 
