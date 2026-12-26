@@ -31,6 +31,7 @@ import { ComprovanteDoClienteService } from './comprovante-do-cliente.service';
 import { FotoDoClienteService } from './foto-do-cliente.service';
 import { IaModule } from '../ia/ia.module';
 import { ChegadaModule } from '../chegada/chegada.module';
+import { RetiradaNaoBuscadaModule } from '../retirada-nao-buscada/retirada-nao-buscada.module';
 import { AniversarioModule } from '../aniversario/aniversario.module';
 import { InstagramModule } from '../instagram/instagram.module';
 import { MessengerModule } from '../messenger/messenger.module';
@@ -51,6 +52,7 @@ import { CARDAPIO_EM_IMAGEM } from '../../common/cardapio-em-imagem';
 @Module({
   // WhatsappModule: o resumo do pedido feito pelo robô sai por escrito pela via da loja (robo-pedido.service.ts).
   // ChegadaModule: o "Cheguei" da página do pedido (mig 354).
+  // RetiradaNaoBuscadaModule: quem não busca os pedidos e o bloqueio da retirada (mig 629), no fechamento e no atendente.
   // AniversarioModule: o cupom pessoal e o "só aniversariantes" (mig 357).
   // InstagramModule (mig 378): o "chamar atendente" do robô no Direct do Instagram abre o caso do Direct.
   // MessengerModule (mig 386): o "chamar atendente" do robô no Messenger abre o caso do Messenger; as consultas pela chave fb:.
@@ -59,7 +61,7 @@ import { CARDAPIO_EM_IMAGEM } from '../../common/cardapio-em-imagem';
   // GraphModule (mig 450): a foto vai primeiro ao DMS Graph, com a ligação da empresa; a IA da empresa fica de reserva.
   // IntegracoesModule e OrzuniModule (05/12/2026): o consultar_loja com aplicativo confere a 99 (Food99Service) e o iFood pelo
   // Orzuni (OrzuniPausaService) na hora — SituacaoNoAplicativoService.
-  imports: [VendasModule, DeliveryModule, AtendimentoModule, FidelidadeModule, CashbackModule, WhatsappModule, ChegadaModule, AniversarioModule, InstagramModule, MessengerModule, ModuloModule, IaModule, GraphModule, MidiaModule, PedidoTravaModule, IntegracoesModule, OrzuniModule],
+  imports: [VendasModule, DeliveryModule, AtendimentoModule, FidelidadeModule, CashbackModule, WhatsappModule, ChegadaModule, RetiradaNaoBuscadaModule, AniversarioModule, InstagramModule, MessengerModule, ModuloModule, IaModule, GraphModule, MidiaModule, PedidoTravaModule, IntegracoesModule, OrzuniModule],
   // DiasEspeciaisController (mig 512, H1): os dias especiais do horário da loja.
   // RoboVozController (27/11, fase A do "atendente com o jeito do Mister"): a voz do atendente pelo DMS Graph.
   controllers: [CardapioController, BannerIaController, CardapioPublicoController, EventosCardapioController, RoboConsultasController, RoboPedidoController, DiasEspeciaisController, RoboVozController],

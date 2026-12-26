@@ -32,6 +32,7 @@ import {
   type Falta,
 } from './etapas';
 import { ruaEscrita } from './endereco-da-entrega';
+import { formasComARecusa, recusaDaRetirada, recusaQueVale, type RetiradaRecusada } from './retirada-recusada';
 import { templateDe, type TemplateChave } from './tipos-template';
 import { useInteresseDoCardapio } from './interesse-do-cardapio';
 import { chaveDaConferencia, codigoDoCupom, conferirNoEnvio, cupomNoEnvio, guardadoNoCampo, type CupomConferido } from './cupom-na-tela';
@@ -99,6 +100,8 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
    * link/conta — só então vêm o número, a hora e a situação do outro pedido (V79).
    */
   const [repetido, setRepetido] = useState<PedidoRepetidoPergunta | null>(null);
+  /** A retirada recusada para este telefone (mig 629): só com o Pix pago agora, ou nenhuma. Trocou o telefone, não vale mais. */
+  const [retiradaRecusada, setRetiradaRecusada] = useState<RetiradaRecusada | null>(null);
   /** O aviso depois do "Não, foi engano" (some ao enviar de novo). */
   const [avisoRepetido, setAvisoRepetido] = useState('');
   const [cat, setCat] = useState('');
@@ -716,10 +719,16 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
   // G5 (mig 455): o pedido agendado vai no Pix na hora quando a loja tem o Pix online — as outras formas saem da lista
   // (a escolhida que não serve é desfeita; o servidor recusa de novo).
   const soPix = agendar && agAtivo && modoAgenda === 'agendado' && agendado?.pixObrigatorio === true;
-  const pagamentosDoPedido: string[] = soPix ? (loja?.pagamentos ?? []).filter((p: string) => p === 'pix') : loja?.pagamentos ?? [];
+  // A retirada de quem não busca (mig 629): a recusa do servidor vale para este telefone, na retirada; "pagar antes" deixa só o Pix.
+  const recusaRetirada = isServico ? null : recusaQueVale(retiradaRecusada, chk);
+  const pagamentosDoPedido: string[] = formasComARecusa(
+    soPix ? (loja?.pagamentos ?? []).filter((p: string) => p === 'pix') : loja?.pagamentos ?? [],
+    recusaRetirada,
+  );
+  const soOPix = soPix || recusaRetirada === 'pagar_antes';
   useEffect(() => {
-    if (soPix) setChk((s: any) => (s.forma && s.forma !== 'pix' ? { ...s, forma: '', bandeira: '' } : s));
-  }, [soPix]);
+    if (soOPix) setChk((s: any) => (s.forma && s.forma !== 'pix' ? { ...s, forma: '', bandeira: '' } : s));
+  }, [soOPix]);
   // Loja fechada com encomenda: "o quanto antes" não existe.
   useEffect(() => {
     if (soAgendado) setChk((s: any) => (s.quando === 'agendar' ? s : { ...s, quando: 'agendar' }));
@@ -1107,7 +1116,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     horarioLabel: menu?.horarioLabel ?? null,
     pausada: !!menu?.pausa,
     precisaAgendar: agendar,
-    tipoDisponivel,
+    tipoDisponivel: tipoDisponivel && recusaRetirada !== 'indisponivel',
     pagamentos: pagamentosDoPedido,
     formasCartao: loja?.formasCartao ?? [],
     nadaAPagar,
@@ -1342,8 +1351,14 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
       // PEDIDO IGUAL (mig 360): não é erro — o servidor pergunta. Nada foi gravado; o mesmo `clientRef` segue livre.
       const daApi = e instanceof ApiError ? e : null;
       const pergunta = perguntaDoRepetido(daApi);
+      const naRetirada = recusaDaRetirada(daApi, chk.telefone);
       if (pergunta) setRepetido(pergunta);
-      else {
+      else if (naRetirada) {
+        // A RETIRADA DE QUEM NÃO BUSCA (mig 629): nada foi gravado. A tela volta à etapa em que o cliente resolve — a forma de
+        // pagamento (só o Pix) ou o tipo do pedido (a entrega) —, com o aviso no rodapé.
+        setRetiradaRecusada(naRetirada);
+        trocarNoExpresso(naRetirada.tipo === 'pagar_antes' ? 'pagamento' : 'entrega');
+      } else {
         // O TOTAL MUDOU (ERR-1977): nada foi gravado, e a mensagem traz o motivo e o total novo. O prêmio que caiu sai da conta, a forma de
         // pagamento volta a ser pedida e os saldos são relidos.
         if (daApi?.code === 'TOTAL_MUDOU') {
@@ -1505,7 +1520,7 @@ export function useCardapio(token: string, mesa: string, search: { get(nome: str
     estadoOrigem, recusarOrigemPedido, desfazerRecusaOrigem,
     perguntaPromocoes, promoLoja, promoMarcada, setPromoMarcada,
     submitPedido, enviando, erroEnvio, setErroEnvio,
-    repetido, repetidoSim, repetidoNao, avisoRepetido,
+    repetido, repetidoSim, repetidoNao, avisoRepetido, recusaRetirada,
     // pós-pedido
     ped, agora, verificando, verificarPagamento, novoPedido,
   };

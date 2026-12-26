@@ -368,6 +368,12 @@ export const TABELAS_SYNC: TabelaSync[] = [
   // Uma linha por pedido, só de inclusão, com o id pela chave do pedido (a loja e a nuvem criam o MESMO id). À parte de
   // `pedido_externo` pelo mesmo motivo da `pedido_logistica`: a última-escrita da linha do pedido apagaria a confirmação.
   { tabela: 'pedido_repetido_ok', direcao: 'ambos', cursor: 'updated_at' },
+  // A retirada que ninguém busca (mig 629). A espera do pedido pronto (o aviso, a resposta do cliente, até quando fica guardado):
+  // só a NUVEM escreve → só DESCE. A marca do pedido não buscado (cancela-se na loja OU na nuvem, uma linha por pedido, só de
+  // inclusão) e a decisão sobre o cliente (o id é a chave empresa + loja + telefone) → SOBEM E DESCEM.
+  { tabela: 'retirada_espera', direcao: 'desce', cursor: 'updated_at' },
+  { tabela: 'retirada_nao_buscada', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'retirada_cliente', direcao: 'ambos', cursor: 'updated_at' },
   // O histórico do pedido ALTERADO (mig 362): a equipe altera no computador da loja OU na tela da nuvem (e o robô, na
   // nuvem) → SOBE E DESCE. Uma linha por alteração, com o id de quem pede. À parte de `pedido_externo` pelo mesmo motivo.
   { tabela: 'pedido_alteracao', direcao: 'ambos', cursor: 'updated_at' },
@@ -563,6 +569,8 @@ export const TABELAS_DESDE_ZERO = new Set<string>([
   'delivery_config',
   // O "São dois pedidos" do pedido igual (mig 360): o que a tela da nuvem confirmou antes de a loja receber o `.zip` desce.
   'pedido_repetido_ok',
+  // Quem pede para retirar e não busca (mig 629): o que a nuvem marcou antes de a loja receber o `.zip` desce (poucas linhas).
+  'retirada_nao_buscada', 'retirada_cliente',
   // O histórico do pedido alterado (mig 362): o que a nuvem gravou antes de a loja receber o `.zip` desce.
   'pedido_alteracao',
   // A trava do pedido em alteração (mig 517): idem (poucas linhas, de vida curta).
@@ -686,6 +694,8 @@ export const LOJA_COLUNA = new Set<string>([
   'pedido_chegada',
   // O "São dois pedidos" do pedido igual (mig 360): também cresce com os pedidos de cada loja.
   'pedido_repetido_ok',
+  // A retirada que ninguém busca (mig 629): idem (cada loja conta e decide só o que aconteceu nela — RS-8).
+  'retirada_espera', 'retirada_nao_buscada', 'retirada_cliente',
   // O histórico do pedido alterado (mig 362): idem.
   'pedido_alteracao',
   // A trava do pedido em alteração (mig 517): idem.

@@ -14,6 +14,7 @@ import { algarismosDaBusca, casaPeloNumero } from '@/lib/busca-de-conversa';
 import { ChipDoCanal } from '@/components/atendimento/chip-do-canal';
 import { DecidirCancelamento } from '@/components/atendimento/decidir-cancelamento';
 import { DevolucaoPixDoCaso, ehCasoDaDevolucaoPix } from '@/components/atendimento/devolucao-pix-do-caso';
+import { RetiradaDoCaso } from '@/components/atendimento/retirada-do-caso';
 import { DisputaIfood } from '@/components/atendimento/disputa-ifood';
 import { AvaliacaoIfood } from '@/components/atendimento/avaliacao-ifood';
 import { Pedido99 } from '@/components/atendimento/pedido-99';
@@ -993,6 +994,17 @@ function Caso({
             <h4 className="font-display text-sm font-bold">Responder ao pedido de cancelamento</h4>
             <DecidirCancelamento caso={c} aoDecidir={() => void aoMudar()} />
           </section>
+        )}
+
+        {/* A retirada que ninguém buscou (mig 629): falar, ligar, esperar mais 10 minutos ou cancelar com o motivo que conta. */}
+        {c.tipo === 'retirada' && aberto && c.pedidoId && (
+          <RetiradaDoCaso
+            key={`retirada-${c.id}`}
+            caso={c}
+            agora={agora ?? 0}
+            aoMudar={aoMudar}
+            aoFalar={c.telefone && c.canal === 'whatsapp' && podeResponder ? (texto) => setRascunho((r) => ({ texto, n: (r?.n ?? 0) + 1 })) : undefined}
+          />
         )}
 
         {/* A devolução no Pix que não saiu (mig 557): conferir no banco, "Já devolvi à mão" e "Tentar de novo pelo Regem". */}

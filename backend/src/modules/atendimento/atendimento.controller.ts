@@ -40,6 +40,8 @@ import { DisputaIfoodService, RespostaDaDisputa } from './disputa-ifood.service'
 import { ChatIfoodService, lerAjusteIfood } from './chat-ifood.service';
 import { FilaEAvisosService, lerAjusteDaFila, MINUTOS_DO_AVISO, TEMPO_MEDIO_MAX, TEMPO_MEDIO_MIN } from './fila-e-avisos.service';
 import { ChegadaService } from '../chegada/chegada.service';
+import { BLOQUEIA_COM, lerAjusteDaRetirada, PRAZOS_1, PRAZOS_2 } from '../retirada-nao-buscada/retirada-nao-buscada';
+import { RetiradaNaoBuscadaService } from '../retirada-nao-buscada/retirada-nao-buscada.service';
 import { lerAjusteCheguei, MINUTOS_DE_NOVO } from '../chegada/chegada';
 import { PedidoRepetidoService } from '../pedido-repetido/pedido-repetido.service';
 import { lerAjusteRepetido } from '../pedido-repetido/pedido-repetido';
@@ -113,6 +115,8 @@ export class AtendimentoController {
     // A devolução no Pix que não saiu (09/12/2026): o serviço mora no módulo do cardápio (só nuvem, que importa este módulo) —
     // pego na hora pelo ModuleRef; no servidor da loja as rotas repassam à nuvem.
     @Optional() private readonly modulos?: ModuleRef,
+    // A retirada que ninguém busca (mig 629): o grupo "Retirada · pedido que ninguém busca" dos ajustes.
+    @Optional() private readonly retirada?: RetiradaNaoBuscadaService,
   ) {}
 
   private devolucoesPix(): DevolucaoPixService {
@@ -442,6 +446,8 @@ export class AtendimentoController {
     // A TRIAGEM (mig 534, T2): os tempos-alvo, a subida, o aviso ao gerente por nível e os sinais — os da loja em uso.
     // (a leitura nunca falha — sem ajuste, os padrões; o `?.` é para os testes que montam a rota sem o serviço)
     const triagem = (await this.service.ajustesDaTriagem?.(user, unidade))?.triagem ?? null;
+    // "Retirada · pedido que ninguém busca" (mig 629): os da loja em uso (sem linha dela, os da empresa).
+    const retirada = (await this.retirada?.ajustes(user.tenantId, unidade)) ?? null;
     const alterado = {
       som,
       sons: SONS_DO_ALTERADO,
@@ -475,6 +481,8 @@ export class AtendimentoController {
       tempoMedioOpcoes: { min: TEMPO_MEDIO_MIN, max: TEMPO_MEDIO_MAX },
       ...doIfood,
       cheguei,
+      retirada,
+      retiradaOpcoes: { prazos1: PRAZOS_1, prazos2: PRAZOS_2, bloqueiaCom: BLOQUEIA_COM },
       minutosDeNovoCheguei: MINUTOS_DE_NOVO,
       repetido,
       alterado,
@@ -510,6 +518,9 @@ export class AtendimentoController {
     const foraDoAssunto = dto?.foraDoAssunto !== undefined ? lerLimiteDoForaDoAssunto(dto.foraDoAssunto?.limite) : null;
     if (dto?.ifood !== undefined) lerAjusteIfood(dto.ifood);
     const cheguei = dto?.cheguei !== undefined ? lerAjusteCheguei(dto.cheguei) : null;
+    // "Retirada · pedido que ninguém busca" (mig 629): cada campo e os dois prazos com o que já está gravado (V86).
+    const retirada = dto?.retirada !== undefined && this.retirada ? lerAjusteDaRetirada(dto.retirada) : null;
+    if (retirada) await this.retirada?.conferirAjustes(user.tenantId, unidade, retirada);
     const repetido = dto?.repetido !== undefined ? lerAjusteRepetido(dto.repetido) : null;
     const alterado = dto?.alterado !== undefined ? lerAjusteAlterado(dto.alterado) : null;
     const gestorWa = dto?.gestorWa !== undefined ? lerAjusteGestorWa(dto.gestorWa) : null;
@@ -541,6 +552,7 @@ export class AtendimentoController {
     if (foraDoAssunto !== null) await this.filaEAvisos.salvarForaDoAssunto(user, foraDoAssunto);
     if (dto?.ifood !== undefined) await this.chatIfood.salvarAjustes(user, dto.ifood);
     if (cheguei) await this.chegada.salvarAjustes(user, unidade, cheguei);
+    if (retirada) await this.retirada?.salvarAjustes(user, unidade, retirada);
     if (repetido) await this.repetido.salvarAjustes(user, unidade, repetido);
     if (alterado?.som !== undefined)
       await this.producao.salvarSomDoAlterado(user.tenantId, unidade, alterado.som, { id: user.colaboradorId, perfil: user.categoria });
