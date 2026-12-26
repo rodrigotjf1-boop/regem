@@ -2,7 +2,8 @@
 // tabela de 720 px), Relatórios de entrega (`/delivery/relatorios`, tabela por entregador de 640 px) e o Relatório das
 // Ordens de produção (`/ordens-producao`, tabela de 520 px). A API simulada.
 // Confere: em cada largura, nenhuma barra lateral e nada fora da janela; a tabela na tela larga e os cartões no celular;
-// nos cartões, "Editar" abre a forma e "N bairro(s)" abre os bairros do entregador.
+// nos cartões, "Editar" abre a forma e "N bairro(s)" abre os bairros do entregador. Em volta da largura em que a tabela vira
+// cartões, 1 px por vez: nenhuma barra, nem de 1 px (ERR-2031).
 import { responder, tokenFalso } from './comum.mjs';
 
 // `ver_financeiro`: a coluna "Ganhos" de Relatórios de entrega só aparece com "Ver valores em R$" (REL-R1-L2) — com ela, a
@@ -70,6 +71,25 @@ const ORDENS = {
   ],
 };
 
+/** As mesmas ordens com a medida comprida: a tabela pede mais espaço que a da janela de 1280 px, e a virada é pela largura dela. */
+const ORDENS_COMPRIDAS = { ...ORDENS, itens: ORDENS.itens.map((o) => ({ ...o, unidade: 'pacotes de 500 gramas', planejada: 123456.5, produzida: 123456.5, quebra: 1234.5 })) };
+
+/** Dois quadros depois: a lista está em tabela? E que caixas rolam para o lado, nem que seja 1 px? */
+const formaDaLista = (page) =>
+  page.evaluate(
+    () =>
+      new Promise((pronto) => {
+        const ver = () =>
+          pronto({
+            tabela: !!document.querySelector('main table'),
+            rolam: [...document.querySelectorAll('main *')]
+              .filter((el) => el.scrollWidth > el.clientWidth && ['auto', 'scroll'].includes(getComputedStyle(el).overflowX))
+              .map((el) => `${el.tagName.toLowerCase()} ${el.scrollWidth}>${el.clientWidth}`),
+          });
+        requestAnimationFrame(() => requestAnimationFrame(ver));
+      }),
+  );
+
 const medir = (page) =>
   page.evaluate(() => {
     const achados = [];
@@ -96,7 +116,7 @@ const medir = (page) =>
   });
 
 export default async function roteiroListasLargas({ nav, base, ok, foto, larguras }) {
-  async function abrir(w, caminho, esperar) {
+  async function abrir(w, caminho, esperar, ordens = ORDENS) {
     const ctx = await nav.newContext({ viewport: { width: w, height: w < 700 ? 820 : 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
     await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), TOKEN);
     const page = await ctx.newPage();
@@ -109,7 +129,7 @@ export default async function roteiroListasLargas({ nav, base, ok, foto, largura
       if (p === '/entregador/relatorio') return responder(route, RELATORIO);
       // A parte "Pedidos" dos Relatórios de entrega (AE-15) abre primeiro e lê esta rota: vazia, como num dia sem pedidos.
       if (p === '/delivery/relatorio/pedidos') return responder(route, PEDIDOS_VAZIO());
-      if (p === '/ordens-producao/relatorio') return responder(route, ORDENS);
+      if (p === '/ordens-producao/relatorio') return responder(route, ordens);
       if (p === '/ordens-producao') return responder(route, []);
       return responder(route, {});
     });
@@ -159,6 +179,36 @@ export default async function roteiroListasLargas({ nav, base, ok, foto, largura
       ok(erros.length === 0, `${t.nome} ${w}: sem erro (${erros.join(' | ')})`);
       await ctx.close();
     }
+  }
+
+  // ── a virada da tabela para os cartões, 1 px por vez (ERR-2031): a barra de 1 a 3 px só aparecia em 3 larguras, sempre fora das 16 ──
+  for (const t of TELAS) {
+    const { ctx, page, erros } = await abrir(1720, t.caminho, t.esperar, ORDENS_COMPRIDAS);
+    if (t.antes) await t.antes(page);
+    const rolaram = [];
+    const em = async (w) => {
+      await page.setViewportSize({ width: w, height: 900 });
+      let f = await formaDaLista(page);
+      // A barra do instante antes da medida não conta: ela tem de sumir.
+      for (let i = 0; i < 20 && f.rolam.length; i++) {
+        await page.waitForTimeout(25);
+        f = await formaDaLista(page);
+      }
+      if (f.rolam.length) rolaram.push(`${w}: ${f.rolam[0]}`);
+      return f.tabela;
+    };
+    const viradas = [];
+    let antes = await em(1720);
+    for (let w = 1712; w >= 648; w -= 8) {
+      const agora = await em(w);
+      if (agora !== antes) viradas.push(w);
+      antes = agora;
+    }
+    for (const v of viradas) for (let w = v + 10; w >= v - 2; w--) await em(w);
+    ok(viradas.some((v) => t.nome !== 'ordens' || v > 1288), `${t.nome}: a lista muda de forma pela largura da tabela (em ${viradas.join(', ') || 'nenhuma'})`);
+    ok(!rolaram.length, `${t.nome}: em volta da mudança, 1 px por vez, nenhuma barra ${rolaram.slice(0, 5).join(' | ')}`);
+    ok(erros.length === 0, `${t.nome}, na mudança: sem erro (${erros.join(' | ')})`);
+    await ctx.close();
   }
 
   // ── Ordens › Relatório (EST-R2-24 e EST-R1-97 da rodada 2): os totais por unidade em linhas separadas (nunca um número que
