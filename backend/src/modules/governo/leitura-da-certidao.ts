@@ -105,8 +105,10 @@ const SEM_LEITURA = new Map<string, string>([
   [FRASES_DA_LEITURA.demorou, 'A leitura demorou demais.'],
   ['cifrado', 'Este PDF vem protegido, e a leitura não abre.'],
 ]);
-export const semLeitura = (motivo?: string): string =>
-  `${SEM_LEITURA.get(motivo ?? '') ?? 'Não consegui ler o arquivo agora.'} Preencha os campos com a certidão na mão: o arquivo vai junto ao guardar.`;
+export const porQueNaoLeu = (motivo?: string): string => SEM_LEITURA.get(motivo ?? '') ?? 'Não consegui ler o arquivo agora.';
+/** O que a tela diz depois do porquê. Na conversa não há campos: quem lê por lá tira esta parte. */
+export const PREENCHA_OS_CAMPOS = ' Preencha os campos com a certidão na mão: o arquivo vai junto ao guardar.';
+export const semLeitura = (motivo?: string): string => `${porQueNaoLeu(motivo)}${PREENCHA_OS_CAMPOS}`;
 
 export const NAO_E_CERTIDAO = {
   saude: 'Parece papel de saúde de uma pessoa. A leitura parou aí, e nada foi copiado nem guardado.',
