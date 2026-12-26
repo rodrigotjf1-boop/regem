@@ -3,7 +3,7 @@ import {
   abaixoDoPiso, afastamentosDeHoje, anosDeCasa, decidirAExperienciaAte, licencaDoPai, margemDaDataBase, prazoDaRescisao, proximoPagamento, somarDias,
 } from './contas-dos-prazos';
 import { semBanco } from './dia-de-banco';
-import { cedoParaComecar, datasDasFerias, diasEmDobro, periodoDeFerias, proximoDiaQueServe, valorDasFerias, type Impedimentos } from './ferias';
+import { cedoParaComecar, datasDasFerias, diasEmDobro, periodoDeFerias, proximoDiaQueServe, valorDasFerias, type DatasDasFerias, type Impedimentos } from './ferias';
 import { diasDas, prazoDoPapel } from './ferias-em-aberto';
 import {
   faltaNaRescisao, feriasDaPessoa, oQueFalta, oQueFaltaEscrito, parteDaExperiencia, type LinhaDoPrazo, type LojaDosPrazos, type PessoaDosPrazos,
@@ -457,6 +457,17 @@ const ferias: Montar = (l, p, c) => {
   };
 };
 
+/** As quatro datas de umas férias, na gaveta e na escolha do dia. `cobra`: a que está sendo cobrada. `valor`: só para quem vê valores. */
+export const datasDasFeriasNaTela = (d: DatasDasFerias, hoje: string, o: { cobra?: 'papel' | 'pagar'; valor?: number | null } = {}): DataDaGaveta[] => {
+  const tom = (qual: 'papel' | 'pagar'): Tom | undefined => (o.cobra !== qual ? undefined : d[qual] < hoje ? 'crit' : 'warn');
+  return datas(hoje, [
+    ['Entregar o papel', d.papel, 'Em duas vias, com a assinatura', tom('papel')],
+    ['Pagar', d.pagar, `Até 2 dias antes, em dia de banco${o.valor == null ? '' : `. Cerca de ${emReais(o.valor)}`}`, tom('pagar')],
+    ['Primeiro dia', d.comeca, SEMANA[new Date(`${d.comeca}T12:00:00Z`).getUTCDay()]],
+    ['Volta ao trabalho', d.volta, 'Ou no primeiro dia escalado depois dele'],
+  ]);
+};
+
 /** Férias que já têm data: entregar o papel, ou pagar. */
 const comData = (oQue: 'papel' | 'pagar'): Montar => (l, p, c) => {
   const { hoje, loja } = c;
@@ -477,14 +488,7 @@ const comData = (oQue: 'papel' | 'pagar'): Montar => (l, p, c) => {
       texto: oQue === 'pagar' && valor !== null ? `${quando} Cerca de ${emReais(valor)}. O valor certo é o da contabilidade.` : quando,
     },
     partes: [
-      parte('As datas', {
-        datas: datas(hoje, [
-          ['Entregar o papel', d.papel, 'Em duas vias, com a assinatura', oQue === 'papel' ? (d.papel < hoje ? 'crit' : 'warn') : undefined],
-          ['Pagar', d.pagar, 'Até 2 dias antes, em dia de banco', oQue === 'pagar' ? (d.pagar < hoje ? 'crit' : 'warn') : undefined],
-          ['Primeiro dia', d.comeca, SEMANA[new Date(`${d.comeca}T12:00:00Z`).getUTCDay()]],
-          ['Volta ao trabalho', d.volta, 'Ou no primeiro dia escalado depois dele'],
-        ] as LinhaDeData[]),
-      }),
+      parte('As datas', { datas: datasDasFeriasNaTela(d, hoje, { cobra: oQue }) }),
       ...(m.combinada ? [] : [parte('Para conferir', { textos: nomear([['De onde veio', 'Estas férias foram marcadas direto na Escala. Para mudar ou tirar, é por lá.']]) })]),
     ],
     acoes: acoes(c, [

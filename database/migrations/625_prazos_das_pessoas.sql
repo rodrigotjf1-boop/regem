@@ -222,9 +222,10 @@ create table if not exists prazo_pessoa_ferias (
 );
 alter table prazo_pessoa_ferias enable row level security;
 
--- As férias na Escala são de um combinado só, e a mesma pessoa não combina duas no mesmo dia.
+-- As férias na Escala são de um combinado só. Duas no mesmo dia não se impedem por índice: se a Escala tirar ou mudar as férias por lá, o
+-- registro daqui fica, e a mesma data tem de poder ser combinada de novo. Quem impede é a gravação, que confere a Escala na vez da empresa.
 create unique index if not exists uq_prazo_pessoa_ferias_escala on prazo_pessoa_ferias (dia_especial_id) where desfeita_em is null;
-create unique index if not exists uq_prazo_pessoa_ferias_comeca on prazo_pessoa_ferias (tenant_id, colaborador_id, comeca) where desfeita_em is null;
+create index if not exists ix_prazo_pessoa_ferias_pessoa on prazo_pessoa_ferias (tenant_id, colaborador_id);
 
 create table if not exists prazo_pessoa_ajuste (
   tenant_id              uuid primary key references empresa(id) on delete cascade,
@@ -278,10 +279,10 @@ select m.nome as objeto,
   from minhas m
 union all
 select 'os índices que não deixam repetir',
-       (select count(*) = 6 from pg_indexes x
+       (select count(*) = 5 from pg_indexes x
          where x.schemaname = current_schema()
            and x.indexname in ('uq_prazo_pessoa_convencao_papel', 'uq_prazo_pessoa_evento_desfaz', 'uq_prazo_pessoa_evento_pedido',
-                               'uq_prazo_pessoa_comprovante_chave', 'uq_prazo_pessoa_ferias_escala', 'uq_prazo_pessoa_ferias_comeca'))
+                               'uq_prazo_pessoa_comprovante_chave', 'uq_prazo_pessoa_ferias_escala'))
 union all
 select 'o gatilho do histórico que só cresce',
        exists (select 1 from pg_trigger g where g.tgname = 'trg_prazo_pessoa_evento_so_acrescenta' and g.tgrelid = to_regclass('prazo_pessoa_evento'))

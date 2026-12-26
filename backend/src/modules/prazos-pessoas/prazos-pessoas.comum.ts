@@ -8,7 +8,7 @@ import { ehServidorLocal } from '../../common/modo';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import type { DrizzleDB } from '../../db/drizzle.module';
 import { SO_O_PRESIDENTE_LE, type AuditoriaService } from '../auditoria/auditoria.service';
-import { conflito, ehGerente, ehPresidente, linhas, proibido, UUID, type Executor } from '../fiscal-conferencia/fiscal-conferencia.comum';
+import { conflito, ehGerente, ehPresidente, linhas, naoAchei, proibido, UUID, type Executor } from '../fiscal-conferencia/fiscal-conferencia.comum';
 import { DE_FABRICA, type AjustesDosPrazos } from './ajustes';
 
 // As peças que os serviços dos prazos dividem: a chave de ligar, quem está pedindo e o que ele pode ver, a vez de quem grava, a versão do
@@ -86,6 +86,13 @@ export function exigirQueGrave(u: AuthUser): void {
 /** A hierarquia de sempre (V96): ninguém anota de si mesmo, nem de quem está no mesmo nível ou acima. */
 export const podeMexer = (u: AuthUser, pessoa: { id: string; nivel: string }): boolean =>
   u.colaboradorId !== pessoa.id && podeEditarNivel(u.categoria, pessoa.nivel);
+
+/** O id da pessoa, do endereço da rota. O que não é um id não é ninguém. */
+export function idDaPessoa(v: unknown): string {
+  const id = String(v ?? '').toLowerCase();
+  if (!UUID.test(id)) throw naoAchei('Esta pessoa não está na equipe de hoje.', 'PESSOA_NAO_ENCONTRADA');
+  return id;
+}
 
 // ─── A vez de quem grava ───────────────────────────────────────────────────────────
 

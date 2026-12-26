@@ -55,7 +55,7 @@ const FEITO: Partial<Record<TipoDoEvento, string>> = {
 };
 const DITO: Partial<Record<AcaoDoEvento, string>> = {
   segue: 'Segue até o 90º dia', fica: 'Fica na equipe', normal: 'Já é contrato normal', conta: 'A conta da rescisão chegou', pago: 'Pagou a rescisão',
-  comprovante: 'Guardou o comprovante do pagamento', exame: 'O exame de saída foi feito', papeis: 'Entregou os papéis da saída', protecao: 'Anotou até quando tem proteção',
+  comprovante: 'Guardou o comprovante do pagamento', exame: 'O exame de saída foi feito', papeis: 'Entregou os papéis da saída',
 };
 const NOME_DO_DADO: Record<string, string> = { admissao: 'o dia da admissão', contrato: 'o contrato', salario: 'o salário', ferias: 'as últimas férias' };
 
@@ -78,7 +78,9 @@ function semODia(e: Pick<EventoGravado, 'tipo' | 'acao' | 'dia' | 'ate' | 'assun
       return quais.length ? `Informou ${nomes(quais, 5)}` : 'Mudou os dados';
     }
     case 'licenca':
-      return e.campos.includes('certa') ? 'Anotou o dia do nascimento' : 'Anotou a data prevista da licença do pai';
+      return `${e.campos.includes('certa') ? 'Anotou o dia do nascimento' : 'Anotou a data prevista da licença do pai'}${e.dia ? `: ${diaBr(e.dia)}` : ''}`;
+    case 'protecao':
+      return e.dia ? `Anotou que tem proteção até ${diaBr(e.dia)}` : 'Tirou a data da proteção';
     default:
       return DITO[e.acao] ?? 'Mudou o prazo';
   }

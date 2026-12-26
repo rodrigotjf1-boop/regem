@@ -141,12 +141,12 @@ export function dialogoDa(chave: ChaveDaAcao, l: LinhaDoPrazo, c: Contexto): Dia
   return montar && c.pessoa ? fechado(montar(primeiroNome(c.pessoa.nome), c.pessoa, l, c)) : null;
 }
 
-/** O que cada botão grava no histórico, e em que tipo de prazo ele existe. Os outros gravam por outra porta, ou não gravam. */
+/** O que cada botão grava no histórico, e em que tipo de prazo ele existe. Os outros só mostram, levam a outra tela ou mandam um recado. */
 export const O_QUE_GRAVA: Partial<Record<ChaveDaAcao, readonly [acao: AcaoDoEvento, tipo: LinhaDoPrazo['tipo'] | null]>> = {
   ja_avisei: ['feito', 'afasta'], turnos_cobertos: ['feito', 'pai'], salario_certo: ['feito', 'piso'], reajuste_feito: ['feito', 'base'], papel_entregue: ['feito', 'papel'],
   ferias_pagas: ['feito', 'pagar'], renovar: ['renovou', 'exper'], renovou_a_tempo: ['renovou', 'exper'], segue: ['segue', 'exper'], fica: ['fica', 'exper'],
   virou_normal: ['normal', 'exper'], encerrar: ['encerra', 'exper'], conta_chegou: ['conta', 'rescisao'], paguei: ['pago', 'rescisao'], exame_feito: ['exame', 'rescisao'],
-  papeis_entregues: ['papeis', 'rescisao'], adiar: ['adiado', null],
+  papeis_entregues: ['papeis', 'rescisao'], nasceu: ['licenca', 'pai'], desfazer_ferias: ['desfeito', null], adiar: ['adiado', null],
 };
 
 /** O evento de um botão: o dia dito (ou o de hoje) e até quando. */

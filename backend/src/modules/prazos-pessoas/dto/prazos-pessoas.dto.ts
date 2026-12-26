@@ -1,7 +1,8 @@
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, registerDecorator } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, registerDecorator } from 'class-validator';
 import { ehDia } from '../../../common/regras-escala';
 import { GRUPOS_DE_PRAZO, SITUACOES, type Contrato, type GrupoDePrazo, type SituacaoDoPrazo } from '../linhas-dos-prazos';
 import { recusa, UUID } from '../prazos-pessoas.comum';
+import { FERIAS } from '../regras-dos-prazos';
 
 // AS PORTAS DOS PRAZOS DAS PESSOAS (fase D1) — V100 e V158: o corpo e a consulta chegam crus e são conferidos pela classe, que recusa o campo
 // de fora (`lerPelaPorta`, `convocacao/dto/oferta.dto.ts`): 400 com o nome, nada lido nem gravado. Quem manda cada campo é a tela Pessoas ›
@@ -28,9 +29,16 @@ import { recusa, UUID } from '../prazos-pessoas.comum';
 // |                                      |                                     | pin           | o PIN de aprovação                        |
 // | POST /prazos/:id/pagamento (arquivo) | "Já paguei"                         | dia           | AAAA-MM-DD                                |
 // |                                      |                                     | arquivo?      | o comprovante: foto ou PDF, até 10 MB     |
-// | (as quatro de cima)                  |                                     | versao        | a que a tela mostrou                      |
+// | POST /prazos/:id/nasceu              | "Nasceu: anotar o dia"              | dia           | AAAA-MM-DD                                |
+// | POST /prazos/:id/desfazer-ferias     | "Desfazer" as férias combinadas     | (só o de baixo) |                                         |
+// | (as seis de cima)                    |                                     | versao        | a que a tela mostrou                      |
 // |                                      |                                     | pedido        | uuid novo a cada toque                    |
 // | POST /eventos/:id/desfazer           | "Desfazer", no histórico            | (nada)        | o evento vem no endereço                  |
+// | GET  /ferias/:pessoa (consulta)      | "Escolher a data"                   | comeca?       | AAAA-MM-DD                                |
+// |                                      |                                     | dias?         | 1 ou 2 algarismos: o jeito de tirar       |
+// | POST /ferias/:pessoa/combinar        | "Combinei com…"                     | comeca        | AAAA-MM-DD                                |
+// |                                      |                                     | dias          | inteiro, de 5 a 30                        |
+// |                                      |                                     | versao, pedido | como na gaveta                           |
 
 const lista = (l: readonly string[]) => l as unknown as string[];
 const invalido = (message: string) => recusa(message, 'CORPO_INVALIDO');
@@ -111,6 +119,37 @@ export class DecidirDto extends DoToque {
 export class PagamentoDto extends DoToque {
   @Dia()
   dia!: string;
+}
+
+export class NasceuDto extends DoToque {
+  @Dia()
+  dia!: string;
+}
+
+/** Só a versão e o toque: o que desfazer vem no endereço. */
+export class DesfazerFeriasDto extends DoToque {}
+
+// ─── As férias ──────────────────────────────────────────────────────────────────────
+
+/** A consulta chega em texto: o número é conferido como texto. */
+export class EscolhaDasFeriasDto {
+  @IsOptional()
+  @Dia()
+  comeca?: string;
+
+  @IsOptional()
+  @Matches(/^\d{1,2}$/, { message: 'dias: quantos dias de uma vez.' })
+  dias?: string;
+}
+
+export class CombinarFeriasDto extends DoToque {
+  @Dia()
+  comeca!: string;
+
+  @IsInt({ message: 'dias: quantos dias, de 5 a 30.' })
+  @Min(FERIAS.menorParte, { message: 'dias: quantos dias, de 5 a 30.' })
+  @Max(FERIAS.dias, { message: 'dias: quantos dias, de 5 a 30.' })
+  dias!: number;
 }
 
 /** A porta que não recebe nada: um campo no corpo é engano de quem chamou. */

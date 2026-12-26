@@ -9,6 +9,7 @@ import { convencaoDaLoja, lerConvencoes } from './convencao.leitura';
 import { EQUIPE, LISTA_DO_PROTOTIPO } from './equipe-do-prototipo.teste-spec';
 import { PrazosPessoasAcoesService } from './prazos-pessoas-acoes.service';
 import { PrazosPessoasDadosService } from './prazos-pessoas-dados.service';
+import { PrazosPessoasFeriasService } from './prazos-pessoas-ferias.service';
 import { PrazosPessoasPinService } from './prazos-pessoas-pin.service';
 import { oQueVe, travaDaEmpresa } from './prazos-pessoas.comum';
 import { lerEquipe, lerLojas } from './prazos-pessoas.leitura';
@@ -829,6 +830,240 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       const semTrilha = { registrarNaTransacao: async () => { throw new Error('falha de propósito'); }, registrar: async () => undefined } as unknown as AuditoriaService;
       await expect(new PrazosPessoasAcoesService(banco.db, semTrilha, prazos, new PrazosPessoasPinService(banco.db, auditoria)).anotar(c.presidente, null, idDa(c, 'afasta_fabio'), corpo)).rejects.toThrow('falha de propósito');
       expect(await eventos()).toEqual([]);
+    });
+  });
+
+  // ───────────────────────────── as férias ─────────────────────────────
+
+  describe('as férias: escolher, combinar e desfazer', () => {
+    let c: Cenario;
+    let prazos: PrazosPessoasService;
+    let ferias: PrazosPessoasFeriasService;
+    let acoes: PrazosPessoasAcoesService;
+    beforeEach(async () => {
+      c = await banco.equipeDoPrototipo();
+      prazos = new PrazosPessoasService(banco.db);
+      ferias = new PrazosPessoasFeriasService(banco.db, auditoria, prazos);
+      acoes = new PrazosPessoasAcoesService(banco.db, auditoria, prazos, new PrazosPessoasPinService(banco.db, auditoria));
+    });
+    const loja = (u: AuthUser) => u.unidadeId ?? null;
+    const ver = (quem: string, consulta: object = {}, u: AuthUser = c.presidente) => ferias.ver(u, loja(u), c.gente[quem], consulta);
+    /** Um toque como a tela o manda: a versão que ela mostrou agora e um código novo. */
+    const toque = async (quem: string, comeca: string, dias = 30, u: AuthUser = c.presidente) => ({ comeca, dias, versao: (await ver(quem, {}, u)).versao, pedido: randomUUID() });
+    const combinar = async (quem: string, comeca: string, dias = 30, u: AuthUser = c.presidente) => ferias.combinar(u, loja(u), c.gente[quem], await toque(quem, comeca, dias, u));
+    const linhasDe = async (quem: string) => (await prazos.lista(c.presidente, null, {})).linhas.filter((l) => l.colaboradorId === c.gente[quem]).map((l) => l.id);
+    const naEscala = (quem: string) =>
+      q(`select id::text as id, to_char(data, 'YYYY-MM-DD') as de, to_char(data_fim, 'YYYY-MM-DD') as ate, tipo, nome from dia_especial where colaborador_id = $1 and deleted_at is null`, [c.gente[quem]]);
+    const turnosDe = async (quem: string) =>
+      (await q(`select to_char(data, 'YYYY-MM-DD') as dia from escala_alocacao where colaborador_id = $1 and deleted_at is null order by data`, [c.gente[quem]])).map((l) => l.dia);
+
+    it('a tela traz quem tem férias para marcar, os dias que servem e o que muda na Escala; a gerência, sem valor nenhum', async () => {
+      for (const dia of ['2027-01-27', '2027-02-25', '2027-02-26']) await banco.alocada(c.gente.bruno, banco.centro, dia);
+      const f = await ver('bruno', { comeca: '2027-01-27' });
+      expect(f).toMatchObject({
+        hoje: HOJE, comValores: true, semEscolha: null, dias: 30, comeca: '2027-01-27', resultado: { tom: 'ok' }, aviso: null,
+        periodo: { inicio: '2025-03-04', fim: '2026-03-03', limite: '2027-03-03', semData: 30, partes: [] },
+        dialogo: { titulo: 'Já combinou com Bruno?', textos: ['Bruno sai da Escala nesses dias. 2 turnos já marcados ficam sem gente.', expect.any(String)] },
+      });
+      expect(f.servem.map((x) => x.dia)).toEqual(['2027-01-27', '2027-01-28', '2027-01-29']);
+      expect(f.quem.map((x) => x.nome)).toEqual(['Bruno Nunes', 'Carla Dias', 'Davi Rocha', 'Elisa Prado', 'Fábio Lima', 'Otávio Reis']);
+      expect(semSorteio(f)).toMatch(/2\.866/);
+      const doGerente = await ver('bruno', { comeca: '2027-01-27' }, c.gerente);
+      expect(doGerente).toMatchObject({ comValores: false, resultado: { tom: 'ok' }, dialogo: { confirmar: 'Combinei com Bruno' } });
+      expect(doGerente.quem.map((x) => x.nome)).toEqual(['Bruno Nunes', 'Carla Dias', 'Elisa Prado', 'Otávio Reis']);
+      expect(semSorteio(doGerente)).not.toMatch(VALORES);
+      expect(semSorteio(doGerente)).not.toMatch(/2\.866|Loja Norte|Davi/);
+      // Quem não tem o que marcar continua aberto, com o porquê.
+      expect(await ver('igor')).toMatchObject({ semEscolha: { titulo: 'Igor já saiu' }, periodo: null, jeitos: [], servem: [], dialogo: null });
+    });
+
+    it('combinar põe as férias na Escala, abre o papel e o pagamento e fica na trilha; a rede que repete não combina de novo', async () => {
+      for (const dia of ['2027-01-26', '2027-01-27', '2027-02-25']) await banco.alocada(c.gente.bruno, banco.centro, dia);
+      const corpo = await toque('bruno', '2027-01-27', 30, c.gerente);
+      const mandar = (dito: object = {}) => ferias.combinar(c.gerente, loja(c.gerente), c.gente.bruno, { ...corpo, ...dito });
+      const r = await mandar();
+      const [m, ...outras] = await naEscala('bruno');
+      expect([m, outras]).toEqual([{ id: expect.any(String), de: '2027-01-27', ate: '2027-02-25', tipo: 'ferias', nome: 'Férias — Bruno Nunes' }, []]);
+      expect(r).toMatchObject({
+        feito: true, repetido: false, linha: `papel_${m.id}`, frase: 'Combinado: Bruno sai da Escala de 27/01/2027 a 25/02/2027. 2 turnos ficaram sem gente.',
+        gaveta: { id: `papel_${m.id}`, seguro: { dia: HOJE }, historico: { total: 1, itens: [{ quem: 'você', podeDesfazer: false }] } },
+      });
+      expect([await turnosDe('bruno'), await linhasDe('bruno')]).toEqual([['2027-01-26'], [`papel_${m.id}`, `pagar_${m.id}`]]);
+      expect(await q(`select periodo, dias, to_char(comeca, 'YYYY-MM-DD') as comeca, combinada_por_nome, desfeita_em from prazo_pessoa_ferias where tenant_id = $1`, [T])).toEqual([
+        { periodo: 1, dias: 30, comeca: '2027-01-27', combinada_por_nome: 'Gil Gerente', desfeita_em: null },
+      ]);
+      expect(await trilha('combinou_ferias')).toEqual([
+        { acao: 'prazos_pessoas_combinou_ferias', detalhe: { quem: 'Bruno Nunes', de: '2027-01-27', ate: '2027-02-25', dias: 30, turnosSemGente: 2 }, de: c.gente.bruno },
+      ]);
+      expect(semSorteio(r)).not.toMatch(VALORES);
+
+      expect(await mandar()).toEqual({ ...r, repetido: true, frase: 'Combinado: Bruno sai da Escala de 27/01/2027 a 25/02/2027.' });
+      // O mesmo código com outra data não é a rede: é outro pedido.
+      await recusaDe(mandar({ comeca: '2027-01-28' }), 'PEDIDO_USADO');
+      await recusaDe(ferias.combinar(c.gerente, loja(c.gerente), c.gente.carla, corpo), 'PEDIDO_USADO');
+      // Outro toque de uma tela velha volta com o que é agora.
+      const { details } = await recusaDe(mandar({ pedido: randomUUID() }), 'FERIAS_MUDARAM');
+      expect(details.ferias).toMatchObject({ pessoa: { nome: 'Bruno Nunes' }, semEscolha: { titulo: 'Bruno não tem férias para marcar agora' } });
+      expect(await naEscala('bruno')).toHaveLength(1);
+    });
+
+    it('dois toques ao mesmo tempo: as férias entram uma vez só', async () => {
+      const [um, dois] = [await toque('bruno', '2027-01-27'), await toque('bruno', '2027-01-29')];
+      const r = await banco.aoMesmoTempo<unknown>((x) => x.query('select pg_advisory_xact_lock(hashtext($1), 0)', [travaDaEmpresa(T)]), [
+        () => ferias.combinar(c.presidente, null, c.gente.bruno, um), () => ferias.combinar(c.presidente, null, c.gente.bruno, dois),
+        () => ferias.combinar(c.presidente, null, c.gente.bruno, um),
+      ]);
+      expect(await naEscala('bruno')).toHaveLength(1);
+      const recusas = r.filter((x): x is PromiseRejectedResult => x.status === 'rejected').map((x) => x.reason.getResponse().code);
+      // O mesmo toque duas vezes vale um. O outro fica sabendo.
+      expect(recusas.every((x) => x === 'FERIAS_MUDARAM')).toBe(true);
+      expect([1, 2]).toContain(recusas.length);
+      expect(await q(`select count(*)::int as n from prazo_pessoa_evento where tenant_id = $1 and acao = 'combinou'`, [T])).toEqual([{ n: 1 }]);
+    });
+
+    it('desfazer volta os dois, e a mesma data pode ser combinada de novo', async () => {
+      await banco.alocada(c.gente.bruno, banco.centro, '2027-01-28');
+      const { linha, gaveta } = await combinar('bruno', '2027-01-27');
+      expect(gaveta!.acoes.find((a) => a.chave === 'desfazer_ferias')!.dialogo).toMatchObject({
+        titulo: 'Desfazer as férias de Bruno?', textos: ['Elas saem daqui e da Escala: de 27/01/2027 a 25/02/2027. Os turnos que saíram desses dias não voltam sozinhos.'],
+      });
+      const corpo = { versao: gaveta!.versao, pedido: randomUUID() };
+      const desfazer = (u: AuthUser, dito: object = {}) => acoes.desfazerFerias(u, loja(u), linha, { ...corpo, ...dito });
+      await recusaDe(desfazer(c.presidente, { motivo: 'x' }), 'CORPO_INVALIDO');
+      // Quem combinou foi o presidente; o gerente da loja também combina, e por isso também desfaz.
+      const r = await desfazer(c.gerente);
+      expect(r).toMatchObject({ feito: true, repetido: false, gaveta: null });
+      expect([await naEscala('bruno'), await linhasDe('bruno'), await turnosDe('bruno')]).toEqual([[], [`ferias_${c.gente.bruno}`], []]);
+      expect((await desfazer(c.gerente)).repetido).toBe(true);
+      await recusaDe(desfazer(c.gerente, { pedido: randomUUID() }), 'PRAZO_MUDOU');
+      expect(await q(`select desfeita_por_nome from prazo_pessoa_ferias where tenant_id = $1`, [T])).toEqual([{ desfeita_por_nome: 'Gil Gerente' }]);
+      expect((await trilha('desfazer_ferias'))[0].detalhe).toMatchObject({ quem: 'Bruno Nunes' });
+
+      await combinar('bruno', '2027-01-27');
+      // As férias também podem sair direto pela Escala: aqui elas voltam a faltar, e a mesma data serve de novo.
+      await q(`update dia_especial set deleted_at = now() where colaborador_id = $1`, [c.gente.bruno]);
+      expect(await linhasDe('bruno')).toEqual([`ferias_${c.gente.bruno}`]);
+      const deNovo = await combinar('bruno', '2027-01-27');
+      const COMBINOU = 'Combinou as férias de 27/01/2027 a 25/02/2027';
+      expect(deNovo.gaveta!.historico.itens.map((x) => x.texto.replace(/, no dia .*/, ''))).toEqual([
+        COMBINOU, COMBINOU, `Desfez: c${COMBINOU.slice(1)}`, COMBINOU,
+      ]);
+    });
+
+    it('em partes: a segunda segue a divisão da lei, e as duas aparecem', async () => {
+      await combinar('elisa', '2027-01-28', 14);
+      const f = await ver('elisa');
+      expect(f).toMatchObject({ periodo: { semData: 16, partes: [{ dias: 14, de: '2027-01-28', ate: '2027-02-10' }] }, dias: 16, jeitos: [{ dias: 16, nome: 'Os 16 dias que faltam' }, { dias: 10 }] });
+      expect((await linhasDe('elisa')).filter((id) => !id.startsWith('piso_')).map((id) => id.split('_')[0]).sort()).toEqual(['ferias', 'pagar', 'papel']);
+      // Um jeito que a lei não aceita, ou os dias já marcados: a data não serve.
+      await recusaDe(combinar('elisa', '2027-02-18', 12), 'DATA_NAO_SERVE');
+      await recusaDe(combinar('elisa', '2027-02-04', 16), 'DATA_NAO_SERVE');
+      expect(await naEscala('elisa')).toHaveLength(1);
+    });
+
+    it('com dia em dobro, só o presidente combina, e a trilha diz quantos dias, sem valor', async () => {
+      const daNorte = await banco.usuario(T, 'Nina Gerente', 'gerente', banco.norte);
+      const f = await ver('davi', { comeca: '2027-01-27' }, daNorte);
+      expect(f).toMatchObject({ resultado: { titulo: '16 dias passam do limite' }, dialogo: null });
+      expect(semSorteio(f)).not.toMatch(VALORES);
+      await recusaDe(combinar('davi', '2027-01-27', 30, daNorte), 'SO_PRESIDENTE');
+      expect(await naEscala('davi')).toEqual([]);
+      await combinar('davi', '2027-01-27');
+      expect((await trilha('combinou_ferias'))[0].detalhe).toEqual({ quem: 'Davi Rocha', de: '2027-01-27', ate: '2027-02-25', dias: 30, turnosSemGente: 0, diasEmDobro: 16 });
+    });
+
+    it('uma falha no meio não deixa nada pela metade: nem na Escala, nem aqui', async () => {
+      await banco.alocada(c.gente.bruno, banco.centro, '2027-01-28');
+      const corpo = await toque('bruno', '2027-01-27');
+      for (const trecho of ['insert into prazo_pessoa_ferias', 'insert into prazo_pessoa_evento'])
+        await expect(new PrazosPessoasFeriasService(banco.queFalha(trecho), auditoria, prazos).combinar(c.presidente, null, c.gente.bruno, corpo)).rejects.toThrow('falha de propósito');
+      expect([await naEscala('bruno'), await turnosDe('bruno')]).toEqual([[], ['2027-01-28']]);
+      // Desfazer também é tudo ou nada.
+      const { linha, gaveta } = await ferias.combinar(c.presidente, null, c.gente.bruno, corpo);
+      const quebrado = new PrazosPessoasAcoesService(banco.queFalha('insert into prazo_pessoa_evento'), auditoria, prazos, new PrazosPessoasPinService(banco.db, auditoria));
+      await expect(quebrado.desfazerFerias(c.presidente, null, linha, { versao: gaveta!.versao, pedido: randomUUID() })).rejects.toThrow('falha de propósito');
+      expect([await naEscala('bruno'), await q(`select desfeita_em from prazo_pessoa_ferias where tenant_id = $1`, [T])]).toMatchObject([[{ de: '2027-01-27' }], [{ desfeita_em: null }]]);
+    });
+
+    it('de outra loja, de outra empresa, de quem está no mesmo nível ou só lê: não combinam', async () => {
+      const outra = await banco.usuario(T2, 'Dona da outra', 'presidente', null);
+      const corpo = await toque('davi', '2027-01-27');
+      for (const u of [c.gerente, outra]) {
+        await recusaDe(ver('davi', {}, u), 'PESSOA_NAO_ENCONTRADA');
+        await recusaDe(ferias.meses(u, loja(u), c.gente.davi), 'PESSOA_NAO_ENCONTRADA');
+        await recusaDe(ferias.combinar(u, loja(u), c.gente.davi, corpo), 'PESSOA_NAO_ENCONTRADA');
+      }
+      for (const id of ['x', randomUUID(), "' or 1=1 --"]) await recusaDe(ferias.ver(c.presidente, null, id, {}), 'PESSOA_NAO_ENCONTRADA');
+      const colega = await banco.usuario(T, 'Gisa Gerente', 'gerente', banco.centro, 'clt');
+      await banco.ditos(T, colega.colaboradorId!, { admissao: '2025-03-04', contrato: 'clt' });
+      await banco.escala(colega.colaboradorId!, banco.centro, [1, 2]);
+      c.gente.gisa = colega.colaboradorId!;
+      expect(await ver('gisa', { comeca: '2027-01-27' }, c.gerente)).toMatchObject({ resultado: { texto: expect.stringMatching(/Quem combina as férias de Gisa é o presidente\.$/) }, dialogo: null });
+      await recusaDe(combinar('gisa', '2027-01-27', 30, c.gerente), 'NIVEL');
+      const suporte = { ...c.gerente, categoria: 'suporte', colaboradorId: randomUUID() } as unknown as AuthUser;
+      expect((await ver('bruno', { comeca: '2027-01-27' }, suporte)).dialogo).toBeNull();
+      await recusaDe(combinar('bruno', '2027-01-27', 30, suporte), 'SO_LEITURA');
+      for (const ruim of [{ comeca: '27/01/2027' }, { dias: 4 }, { dias: 31 }, { dias: 14.5 }, { versao: 'x' }, { pedido: 'x' }, { motivo: 'x' }])
+        await recusaDe(ferias.combinar(c.presidente, null, c.gente.bruno, { ...(await toque('bruno', '2027-01-27')), ...ruim }), 'CORPO_INVALIDO');
+      for (const ruim of [{ comeca: '2027-02-30' }, { dias: 'x' }, { motivo: 'x' }]) await recusaDe(ver('bruno', ruim), 'CORPO_INVALIDO');
+      expect(await q(`select count(*)::int as n from prazo_pessoa_ferias where tenant_id = $1`, [T])).toEqual([{ n: 0 }]);
+      process.env.PRAZOS_DAS_PESSOAS = '';
+      await recusaDe(ver('bruno'), 'PRAZOS_INDISPONIVEIS');
+      await recusaDe(ferias.meses(c.presidente, null, c.gente.bruno), 'PRAZOS_INDISPONIVEIS');
+      await recusaDe(ferias.combinar(c.presidente, null, c.gente.bruno, {}), 'PRAZOS_INDISPONIVEIS');
+      process.env.PRAZOS_DAS_PESSOAS = '1';
+    });
+
+    it('quem mais está de férias na loja aparece no aviso, conforme o ajuste', async () => {
+      await combinar('carla', '2027-01-27');
+      expect((await ver('bruno', { comeca: '2027-01-27' })).aviso).toBe('Nesses dias, Carla também está de férias. Nos ajustes, a loja deixa 1 pessoa por vez.');
+      // Na outra loja é outra equipe.
+      expect((await ver('davi', { comeca: '2027-01-27' })).aviso).toBeNull();
+      await banco.novo('prazo_pessoa_ajuste', { tenant_id: T, ferias_juntas: 0 });
+      expect((await ver('bruno', { comeca: '2027-01-27' })).aviso).toBeNull();
+    });
+
+    it('o movimento dos meses sai da venda da loja, e com menos de 12 meses a tela diz que ainda não dá', async () => {
+      expect(await ferias.meses(c.presidente, null, c.gente.bruno)).toMatchObject({ mostrar: true, meses: [], semDado: expect.stringMatching(/ainda não tem/) });
+      // Doze meses de venda na loja dele: janeiro vale 80, fevereiro 60 e o resto 106. Na outra loja, o contrário.
+      const vender = (l: typeof banco.centro, dia: string, total: number, extra: object = {}) =>
+        banco.novo('comanda', { tenant_id: T, unidade_id: l.id, status: 'fechada', fechada_em: `${dia}T22:00:00Z`, total, ...extra });
+      for (let n = 0; n < 12; n++) {
+        const mes = `${n === 0 ? 2025 : 2026}-${String(n === 0 ? 12 : n).padStart(2, '0')}`;
+        await vender(banco.centro, `${mes}-02`, n === 1 ? 800 : n === 2 ? 600 : 1060);
+        await vender(banco.norte, `${mes}-02`, n === 1 ? 2000 : 500);
+      }
+      // Fora da conta: a comanda cancelada, a deste mês e a de dois anos atrás.
+      await vender(banco.centro, '2026-01-10', 9000, { status: 'cancelada' });
+      await vender(banco.centro, '2026-12-05', 9000);
+      await vender(banco.centro, '2025-01-05', 9000);
+      const r = await ferias.meses(c.gerente, loja(c.gerente), c.gente.elisa);
+      expect(r.semDado).toBeNull();
+      expect(r.meses.map((m) => [m.nome, m.indice, m.nota])).toEqual([['janeiro', 80, null], ['fevereiro', 60, 'O de menos movimento'], ['março', 106, null], ['abril', 106, null]]);
+      // O número do mês é uma proporção: a venda em reais não vai para a tela.
+      expect(JSON.stringify(r)).not.toMatch(/R\$|800|1060/);
+      expect((await ferias.meses(c.presidente, null, c.gente.davi)).meses.map((m) => m.nome)).toEqual(['janeiro']);
+      await banco.novo('prazo_pessoa_ajuste', { tenant_id: T, mostrar_meses: false });
+      expect(await ferias.meses(c.presidente, null, c.gente.bruno)).toMatchObject({ mostrar: false, meses: [] });
+    });
+
+    it('"Nasceu": o dia certo refaz as datas da licença, e os turnos se conferem de novo', async () => {
+      const id = `pai_${c.gente.otavio}`;
+      jest.setSystemTime(new Date('2027-01-18T15:00:00Z'));
+      const agora = () => prazos.gaveta(c.gerente, loja(c.gerente), id);
+      const g = await agora();
+      const dizer = async (dito: object) => acoes.nasceu(c.gerente, loja(c.gerente), id, { versao: (await agora()).versao, pedido: randomUUID(), ...dito });
+      await recusaDe(dizer({ dia: '2027-01-19' }), 'DIA_FORA');
+      await recusaDe(dizer({}), 'CORPO_INVALIDO');
+      const corpo = { versao: g.versao, pedido: randomUUID(), dia: '2027-01-17' };
+      const r = await acoes.nasceu(c.gerente, loja(c.gerente), id, corpo);
+      expect(r).toMatchObject({ repetido: false, gaveta: { id, historico: { itens: [{ texto: 'Anotou o dia do nascimento: 17/01/2027', podeDesfazer: false }] } } });
+      expect(await q(`select to_char(licenca_prevista, 'YYYY-MM-DD') as prevista, to_char(licenca_certa, 'YYYY-MM-DD') as certa from prazo_pessoa_dados where colaborador_id = $1`, [c.gente.otavio])).toEqual([
+        { prevista: '2027-01-20', certa: '2027-01-17' },
+      ]);
+      expect((await acoes.nasceu(c.gerente, loja(c.gerente), id, corpo)).repetido).toBe(true);
+      expect(r.gaveta!.acoes.map((a) => a.chave)).not.toContain('nasceu');
+      expect((await trilha('nasceu'))[0].detalhe).toMatchObject({ quem: 'Otávio Reis', dia: '2027-01-17' });
     });
   });
 

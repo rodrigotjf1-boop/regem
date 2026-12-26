@@ -52,7 +52,6 @@ describe('o diálogo de cada botão', () => {
           expect([onde, JSON.stringify(d).match(/undefined|null null|NaN|[—–]/)]).toEqual([onde, null]);
           if (d.dia) expect([onde, d.dia.min <= (d.dia.valor ?? d.dia.max) && (d.dia.valor ?? d.dia.min) <= d.dia.max]).toEqual([onde, true]);
           const grava = eventoDa(chave, d.dia?.valor ?? d.dia?.max ?? null, c);
-          // As férias desfeitas e o "nasceu" gravam por outra porta.
           expect([onde, grava !== null]).toEqual([onde, O_QUE_GRAVA[chave] !== undefined]);
           if (O_QUE_GRAVA[chave]?.[1]) expect([onde, O_QUE_GRAVA[chave]![1]]).toEqual([onde, l.tipo]);
         }
@@ -120,7 +119,9 @@ describe('o histórico', () => {
     expect(t({ tipo: 'falta', acao: 'dados', campos: ['admissao', 'contrato', 'ferias'] })).toBe('Informou o dia da admissão, o contrato e as últimas férias');
     // Quem não vê o salário recebe a lista sem ele: a frase não diz que há mais alguma coisa.
     expect(t({ tipo: 'falta', acao: 'dados', campos: [] })).toBe('Mudou os dados');
-    expect(t({ tipo: 'pai', acao: 'licenca', campos: ['certa'] })).toBe('Anotou o dia do nascimento');
+    expect(t({ tipo: 'pai', acao: 'licenca', campos: ['certa'], dia: '2027-01-18' })).toBe('Anotou o dia do nascimento: 18/01/2027');
+    expect(t({ tipo: 'pai', acao: 'licenca', campos: ['prevista'], dia: '2027-01-20' })).toBe('Anotou a data prevista da licença do pai: 20/01/2027');
+    expect([t({ tipo: 'saida', acao: 'protecao', dia: '2027-05-10' }), t({ tipo: 'saida', acao: 'protecao', dia: null })]).toEqual(['Anotou que tem proteção até 10/05/2027', 'Tirou a data da proteção']);
     expect(t({ acao: 'recado', assunto: 'rescisao' })).toBe('Cobrou a conta da rescisão da contabilidade');
     const antes = { tipo: 'rescisao' as const, acao: 'pago' as const, dia: '2026-12-26', ate: null, assunto: null, campos: [], em: `${HOJE}T12:14:00.000Z` };
     expect(t({ acao: 'desfeito', desfez: antes })).toBe('Desfez: pagou a rescisão');

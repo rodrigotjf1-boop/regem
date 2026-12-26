@@ -5,10 +5,12 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import { mimeDoPapel, nomeDoArquivoDoPapel, sha256, type MimeDoPapel } from '../vencimentos/arquivo-do-papel';
+import { anotarLicenca } from './datas-da-pessoa.gravacao';
 import { colunasDoEvento, comoEvento } from './detalhes-da-gaveta';
 import { dialogoDa, eventoDa, O_QUE_GRAVA } from './dialogos-da-gaveta';
-import { AdiarDto, AnotarDto, DecidirDto, exigirSemCorpo, PagamentoDto } from './dto/prazos-pessoas.dto';
-import { doMesmoToque, gravarEvento, linhaDoEvento, pedidoUsado } from './eventos.gravacao';
+import { AdiarDto, AnotarDto, DecidirDto, DesfazerFeriasDto, exigirSemCorpo, NasceuDto, PagamentoDto } from './dto/prazos-pessoas.dto';
+import { doMesmoToque, gravarEvento, linhaDoEvento, pedidoUsado, type NovoEvento } from './eventos.gravacao';
+import { tirarFerias } from './ferias.gravacao';
 import { ACOES_DA_GERENCIA, type ChaveDaAcao } from './gaveta-do-prazo';
 import { podeDesfazer, type EventoGravado } from './historico-dos-prazos';
 import {
@@ -92,6 +94,20 @@ export class PrazosPessoasAcoesService {
     exigirPresidente(u);
     const { dia, versao, pedido } = lerPelaPorta(PagamentoDto, corpo);
     return this.fazer(u, unidade, id, { chave: 'paguei', dito: dia, versao, pedido, comprovante: comoComprovante(arquivo) }, agora);
+  }
+
+  /** "Nasceu": o dia certo da licença do pai. As datas dela são refeitas, e os turnos se conferem de novo. */
+  async nasceu(u: AuthUser, unidade: string | null, id: string, corpo: unknown, agora = new Date()): Promise<Feito> {
+    this.exigirQuemMexe(u);
+    const { dia, versao, pedido } = lerPelaPorta(NasceuDto, corpo);
+    return this.fazer(u, unidade, id, { chave: 'nasceu', dito: dia, versao, pedido }, agora);
+  }
+
+  /** Desfaz as férias combinadas por aqui, antes de começarem: elas saem daqui e da Escala, e a pessoa volta a ter o que marcar. */
+  async desfazerFerias(u: AuthUser, unidade: string | null, id: string, corpo: unknown, agora = new Date()): Promise<Feito> {
+    this.exigirQuemMexe(u);
+    const { versao, pedido } = lerPelaPorta(DesfazerFeriasDto, corpo);
+    return this.fazer(u, unidade, id, { chave: 'desfazer_ferias', dito: null, versao, pedido }, agora);
   }
 
   /** O comprovante guardado, o da saída mais nova. Só o presidente abre: ele traz valor. */
@@ -201,7 +217,7 @@ export class PrazosPessoasAcoesService {
     const comum = { tipo: l.tipo, chave: l.chave, colaboradorId: l.colaboradorId, convencaoId: x ? null : a.c!.id, soPresidente };
     // O dia do pagamento já anotado não se repete: só entra o comprovante.
     const soComprovante = t.chave === 'paguei' && x!.p.rescisao.pagoEm === t.dito;
-    let id = soComprovante ? null : await gravarEvento(tx, u, { ...comum, ...e, pedido: t.pedido });
+    let id = soComprovante ? null : await gravarEvento(tx, u, { ...comum, ...e, ...(await this.mudar(tx, u, a, t)), pedido: t.pedido });
     if (t.comprovante) {
       const { bytes, nome, mime, sha256: resumo } = t.comprovante;
       const quem = quemFaz(u);
@@ -221,6 +237,16 @@ export class PrazosPessoasAcoesService {
       { colaboradorId: l.colaboradorId, unidadeId: l.unidadeId, soPresidente },
     );
     return comoEvento(gravado);
+  }
+
+  /** Dois botões mudam mais que o histórico: o "Nasceu" grava o dia, e o "Desfazer" tira as férias daqui e da Escala. */
+  private async mudar(tx: Executor, u: AuthUser, { l, x }: PrazoAberto, t: Toque): Promise<Partial<NovoEvento>> {
+    if (t.chave === 'nasceu') {
+      await anotarLicenca(tx, u, x!.p.id, { certa: t.dito! });
+      return { campos: ['certa'] };
+    }
+    if (t.chave === 'desfazer_ferias') return { desfaz: await tirarFerias(tx, u, x!.p.id, x!.p.naEscala.find((m) => l.id.endsWith(m.id))!) };
+    return {};
   }
 
   /** O que este mesmo toque já gravou. O mesmo código com outro conteúdo é recusado: não é a rede, é outra coisa. */
