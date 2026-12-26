@@ -263,6 +263,13 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
   ])
     assert.deepEqual([gravado, ondePedirOsDados(gravado, '')[0]?.href.split('?')[0]], [gravado, link]);
   assert.deepEqual(ondePedirOsDados('', ' a@loja.invalid ').map((o) => [o.rotulo, o.href.split('?')[0]]), [['a@loja.invalid', 'mailto:a@loja.invalid']]);
+  // Os botões de WhatsApp do cardápio passam pela mesma conta: com o número salvo só com o DDD, eles abriam conversa com outro país (ERR-2039).
+  for (const tela of ['checkout.tsx', 'confirmacao.tsx', 'folhas.tsx']) {
+    const links = [...ler(join(front, 'components', 'loja', 'cardapio', tela)).matchAll(/wa\.me\/\$\{([^}]*)\}/g)].map((m) => m[1]);
+    assert.ok(links.length, `${tela} tem o botão do WhatsApp da loja`);
+    for (const l of links) assert.ok(l === 'zap' || l.startsWith('numeroDoWhatsapp('), `${tela} monta o link do WhatsApp pelo número inteiro, com o 55: ${l}`);
+  }
+  assert.ok(ler(join(front, 'components', 'loja', 'cardapio', 'folhas.tsx')).includes('const zap = numeroDoWhatsapp('), 'folhas.tsx monta o número da loja com o 55');
   for (const onde of ['cardapio/cardapio.service.ts', 'vagas/vagas.service.ts']) {
     const texto = ler(join(back, 'modules', ...onde.split('/')));
     assert.ok(texto.includes('comoPedirOsDados(') && /\bpedirDados:/.test(texto), `${onde} manda por onde pedir`);

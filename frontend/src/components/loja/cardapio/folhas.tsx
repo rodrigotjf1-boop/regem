@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { cnpjComMascara } from '@/lib/br';
+import { numeroDoWhatsapp } from '@/lib/endereco-do-caso';
 import { localizacaoAtual } from '@/lib/geo';
 import { ondePedirOsDados } from '@/lib/pedir-dados';
 import { CaminhosDosDados } from '@/components/loja/pedir-dados';
@@ -64,7 +65,7 @@ export function InfoLoja({ c }: { c: Cardapio }) {
   const horarios: any[] = (c.menu?.horarios ?? []).filter((h: any) => h.ativo && h.abre && h.fecha);
   const porDia = DIAS.map((nome, d) => ({ nome, janelas: horarios.filter((h) => Number(h.dia) === d).map((h) => `${h.abre} às ${h.fecha}`) })).filter((x) => x.janelas.length);
   const formas: string[] = loja.pagamentos ?? [];
-  const zap = String(loja.whatsapp ?? '').replace(/\D/g, '');
+  const zap = numeroDoWhatsapp(loja.whatsapp);
   const insta = String(loja.instagram ?? '').trim().replace(/^@/, '');
   const site = String(loja.site ?? '').trim();
   // Quem vende (Decreto 7.962/2013, art. 2º, I): a razão social e o CNPJ. O servidor só manda CNPJ — nunca o CPF do dono.
