@@ -560,6 +560,9 @@ export class DeliveryController {
       terminalId,
       // Perda parcial (dono, 28/10/2026): os itens marcados como perdidos; sem a lista, o pedido inteiro.
       lerItensDaPerda(dto?.perdaItens),
+      null,
+      // "O cliente não veio buscar" (mig 629): conta na ficha do cliente. Ausente = não (a tela antiga).
+      dto?.naoRetirou === undefined ? false : exigirBooleano(dto.naoRetirou, 'O cliente não veio buscar'),
     );
   }
 

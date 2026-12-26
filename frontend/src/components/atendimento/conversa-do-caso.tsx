@@ -29,6 +29,8 @@ const PRONTAS: Record<string, string[]> = {
   mudanca: ['Consigo ver a mudança, sim. Me confirma o que você quer trocar?', 'Já estou verificando se ainda dá para mudar e te respondo em instantes.'],
   humano: ['Oi! Aqui é da equipe da loja. Em que posso ajudar?', 'Já estou verificando e te respondo em instantes.'],
   outro: ['Recebi, obrigado! Já estou verificando e te respondo em instantes.', 'O entregador já foi avisado.'],
+  // A retirada que ninguém buscou (mig 629).
+  retirada: ['Oi! Seu pedido está pronto aqui na loja. Você ainda vem buscar?', 'Sem problema, guardamos o seu pedido por mais alguns minutos.', 'Conseguimos entregar no seu endereço, se preferir. Quer que eu veja a taxa?'],
 };
 
 /**

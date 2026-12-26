@@ -13,6 +13,7 @@ import { ehReacao, entregarJuntando } from './juntar-mensagens';
 import { anotarNaMemoria, chaveDaMemoria, conversaNaMemoria, portaoDoRoboDoOutroLado } from './robo-do-outro-lado';
 import { portaoDaRespostaAoSemContato, registrarConfirmacao } from './resposta-ao-sem-contato';
 import { ChegadaService } from '../chegada/chegada.service';
+import { RetiradaNaoBuscadaService } from '../retirada-nao-buscada/retirada-nao-buscada.service';
 import { clienteRespondeu } from '../atendimento/abrir-chamado';
 import { conferirMensagensSeguidas } from '../atendimento/sinais-do-caso';
 import { impacienteNaEntrada } from '../atendimento/impaciente';
@@ -133,6 +134,7 @@ export class EvolutionEntradaService {
   private readonly logger = new Logger('EvolutionEntrada');
   private readonly recebidas = new Map<string, number>(); // instância:id → até quando lembrar
   private chegadaSvc?: ChegadaService; // o "Cheguei" na retirada (só precisa do banco)
+  private retiradaSvc?: RetiradaNaoBuscadaService; // a resposta ao aviso da retirada que ninguém busca (só precisa do banco)
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
@@ -355,6 +357,27 @@ export class EvolutionEntradaService {
       }
     } catch (e: any) {
       this.logger.warn(`"cheguei" não conferido para ${mascarar(de)} (segue como antes): ${e?.message ?? e}`);
+    }
+
+    // A resposta ao aviso da retirada que ninguém busca (mig 629), como na API oficial (`respostaARetirada`).
+    try {
+      this.retiradaSvc ??= new RetiradaNaoBuscadaService(this.db);
+      const rt = await this.retiradaSvc.porWhatsapp((ev, p) => this.events?.emit(ev, p), {
+        tenantId: cfg.tenantId,
+        telefone: de,
+        texto: lida.texto,
+        opcaoId: lida.opcaoId ?? null,
+      });
+      if (rt.tratou) {
+        this.logger.log(`resposta ao aviso da retirada (pedido ${(rt.pedidoIds ?? []).join(',')}), sem robô — de=${mascarar(de)}`);
+        if (rt.responder)
+          await this.evolution
+            .enviar(cfg.tenantId, de, rt.responder)
+            .catch((e: any) => this.logger.warn(`a frase da resposta da retirada não saiu para ${mascarar(de)}: ${e?.message ?? e}`));
+        return;
+      }
+    } catch (e: any) {
+      this.logger.warn(`resposta da retirada não conferida para ${mascarar(de)} (segue como antes): ${e?.message ?? e}`);
     }
 
     // O "Posso" / "Não posso" do turno oferecido e o "Aceito" / "Não aceito" da convocação (contratação, frente 3), como na
