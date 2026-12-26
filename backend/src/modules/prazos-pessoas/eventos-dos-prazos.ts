@@ -5,7 +5,7 @@ import type { PassosDaRescisao, Respostas } from './linhas-dos-prazos';
 
 export const ACOES_DO_EVENTO = [
   'feito', 'adiado', 'desfeito', 'renovou', 'segue', 'fica', 'normal', 'encerra', 'conta', 'pago', 'comprovante', 'exame', 'papeis', 'recado', 'combinou',
-  'dados', 'protecao', 'licenca',
+  'dados', 'protecao', 'licenca', 'guardou', 'mudou', 'conferiu', 'confirmou', 'apagou',
 ] as const;
 export type AcaoDoEvento = (typeof ACOES_DO_EVENTO)[number];
 
@@ -15,6 +15,10 @@ export type DecisaoDaExperiencia = (typeof DECISOES_DA_EXPERIENCIA)[number];
 /** O que já foi feito da rescisão, cada um com o dia. */
 export const PASSOS_DA_RESCISAO = ['conta', 'pago', 'exame', 'papeis'] as const;
 export type PassoDaRescisao = (typeof PASSOS_DA_RESCISAO)[number];
+
+/** O que se faz com a convenção guardada. */
+export const PASSOS_DA_CONVENCAO = ['guardou', 'mudou', 'conferiu', 'confirmou', 'apagou'] as const;
+export type PassoDaConvencao = (typeof PASSOS_DA_CONVENCAO)[number];
 
 /** Os que dizem como um prazo está agora. */
 export const QUE_DIZEM_COMO_ESTA: readonly AcaoDoEvento[] = ['feito', 'adiado', ...DECISOES_DA_EXPERIENCIA, ...PASSOS_DA_RESCISAO];

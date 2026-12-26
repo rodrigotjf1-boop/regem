@@ -31,6 +31,7 @@ export const ONDE = {
   desligamento: { texto: 'Pessoas › Gerenciamento de ponto › Registrar desligamento', rota: '/pessoas' },
   colaboradores: { texto: 'Cadastros › Colaboradores', rota: '/cadastros' },
   contratacao: { texto: 'Pessoas › Contratação', rota: '/contratacao' },
+  pisos: { texto: 'Pessoas › Contratação › Ajustes', rota: '/contratacao?parte=ajustes' },
   vencimentos: { texto: 'Vencimentos', rota: '/vencimentos' },
   prazos: { texto: 'Pessoas › Prazos e sindicato', rota: '/prazos-pessoas' },
 } as const;

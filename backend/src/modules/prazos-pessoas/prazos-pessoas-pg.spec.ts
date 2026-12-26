@@ -7,12 +7,14 @@ import { DE_FABRICA } from './ajustes';
 import { BancoDosPrazos, recusaDe, SCHEMA, SO_O_RELOGIO, URL_PG, type Cenario } from './banco-dos-prazos.teste-spec';
 import { convencaoDaLoja, lerConvencoes } from './convencao.leitura';
 import { EQUIPE, LISTA_DO_PROTOTIPO } from './equipe-do-prototipo.teste-spec';
+import { ACOES_DO_EVENTO } from './eventos-dos-prazos';
 import { PrazosPessoasAcoesService } from './prazos-pessoas-acoes.service';
 import { PrazosPessoasDadosService } from './prazos-pessoas-dados.service';
 import { PrazosPessoasFeriasService } from './prazos-pessoas-ferias.service';
 import { PrazosPessoasLicencaService } from './prazos-pessoas-licenca.service';
 import { PrazosPessoasPinService } from './prazos-pessoas-pin.service';
 import { PrazosPessoasSaidaService } from './prazos-pessoas-saida.service';
+import { PrazosPessoasSindicatoService } from './prazos-pessoas-sindicato.service';
 import { oQueVe, travaDaEmpresa } from './prazos-pessoas.comum';
 import { lerEquipe, lerLojas } from './prazos-pessoas.leitura';
 import { PrazosPessoasService } from './prazos-pessoas.service';
@@ -136,6 +138,14 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       // A pessoa excluída de vez leva o histórico dela, sem o gatilho segurar.
       await q(`delete from colaborador where id = $1`, [maria]);
       expect(await q(`select 1 from prazo_pessoa_evento where tenant_id = $1`, [T])).toEqual([]);
+    });
+
+    it('as ações que o banco aceita são as do código, nem uma a mais', async () => {
+      const [{ regra }] = await q(
+        `select pg_get_constraintdef(oid) as regra from pg_constraint where conname = 'ck_prazo_pessoa_evento_acao' and connamespace = $1::regnamespace`, [SCHEMA],
+      );
+      const aceitas = [...String(regra).matchAll(/'([a-z_]+)'::text/g)].map((x) => x[1]);
+      expect(aceitas.sort()).toEqual([...ACOES_DO_EVENTO].sort());
     });
 
     it('cada dado tem de onde veio, e nenhum entra pela metade', async () => {
@@ -1274,6 +1284,205 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
     });
   });
 
+  // ───────────────────────────── a ficha do sindicato ─────────────────────────────
+
+  describe('a ficha do sindicato', () => {
+    let c: Cenario;
+    let sindicato: PrazosPessoasSindicatoService;
+    beforeEach(async () => {
+      c = await banco.equipeDoPrototipo();
+      sindicato = new PrazosPessoasSindicatoService(banco.db, auditoria);
+    });
+    const ver = (u: AuthUser = c.presidente, loja: string | null = u.unidadeId ?? null) => sindicato.ver(u, loja);
+    const daLista = async (tipo: string) => (await new PrazosPessoasService(banco.db).lista(c.presidente, null, {})).linhas.filter((l) => l.tipo === tipo).map((l) => l.id);
+    const conferirTudo = async (id: string, extra: object = {}) => {
+      const t = (await ver()).convencoes.find((x) => x.id === id)!;
+      return sindicato.conferir(c.presidente, null, id, { versao: t.versao, pedido: randomUUID(), conferidos: t.paraConferir.map((i) => i.chave), ...extra });
+    };
+    const daMao = (extra: object = {}) => ({
+      nome: 'Convenção de Niterói', papelId: null, lojas: [banco.norte.id], pedido: randomUUID(),
+      itens: [{ chave: 'vig', partes: { inicio: '2026-05-01', fim: '2027-04-30', dataBaseDia: 1, dataBaseMes: 5 }, clausula: '1', pagina: 1 }], ...extra,
+    });
+    const historico = () => q(`select acao, tipo, chave, to_char(dia, 'YYYY-MM-DD') as dia from prazo_pessoa_evento where tenant_id = $1 and tipo = 'convencao' order by ordem`, [T]);
+    const lojasDe = async (id: string) => (await ver()).convencoes.find((x) => x.id === id)?.lojas.texto ?? null;
+
+    it('a do protótipo: as faixas, a ficha, as datas, quem está abaixo do piso e o que mais ela manda', async () => {
+      const s = await ver();
+      expect([s.hoje, s.podeMudar, s.comRecado, s.semConvencao, s.convencoes.length]).toEqual([HOJE, true, true, [], 1]);
+      const [t] = s.convencoes;
+      expect(t.faixas).toEqual([{ tom: 'ok', titulo: 'Conferida por Paula Presidente em 22/12', texto: 'A contabilidade ainda não confirmou que é a das duas lojas.' }]);
+      expect(t.ficha.map((i) => [i.nome, i.valor])).toEqual([
+        ['Convenção', 'Convenção do Rio'], ['Lojas', 'As duas lojas'], ['Vale', '01/03/2026 a 29/02/2028'], ['Data-base', '1º de março'], ['Último reajuste', '4,5%, em 01/03/2026'],
+        ['Multa por descumprir', 'R$ 450,00 por trabalhador'],
+      ]);
+      expect(t.datas.map((d) => d.dia)).toEqual(['2027-01-30', '2027-03-01', '2027-12-31', '2028-02-29']);
+      expect(t.pisos!.map((l) => [l.funcao, l.piso, l.quem, l.situacao.texto, l.detalhe])).toEqual([
+        ['Garçonete', 'R$ 1.907,62', 'Elisa', '1 abaixo', 'Elisa: R$ 57,62'], ['Atendente', null, 'Ana, Gustavo e Helena', 'Sem o piso para comparar', null],
+        ['Auxiliar de cozinha', null, 'Davi e João', 'Sem o piso para comparar', null], ['Caixa', null, 'Carla', 'Sem o piso para comparar', null],
+        ['Cozinheiro', null, 'Bruno', 'Sem o piso para comparar', null], ['Garçom', 'R$ 1.907,62', 'Fábio e Otávio', 'Acima do piso', null],
+      ]);
+      expect(t.paraConferir).toHaveLength(9);
+      expect(s.formulario!.lojas.map((l) => [l.nome, l.convencao?.nome])).toEqual([['Loja Centro', 'Convenção do Rio'], ['Loja Norte', 'Convenção do Rio']]);
+      // A loja escolhida em cima não esconde a convenção da outra: ela é da empresa.
+      expect((await ver(c.presidente, banco.norte.id)).convencoes.map((x) => x.id)).toEqual([c.convencao]);
+    });
+
+    it('guardada à mão, ela só entra nas contas depois de conferida campo a campo; e sai quando uma cláusula muda', async () => {
+      const r = await sindicato.guardar(c.presidente, null, daMao());
+      expect([r.feito, r.repetido]).toEqual([true, false]);
+      const dela = (s = r.sindicato) => s.convencoes.find((x) => x.id === r.id)!;
+      expect(dela().faixas.map((f) => f.titulo)).toEqual(['Falta conferir campo a campo']);
+      // (O relógio do banco é o de verdade: o final ", no dia …" do histórico não entra na conferência.)
+      expect(dela().historico.itens.map((h) => [h.texto, h.quem])).toEqual([[expect.stringMatching(/^Guardou a convenção/), 'você']]);
+      expect(await daLista('base')).toEqual([`base_${c.convencao}`]);
+
+      await recusaDe(conferirTudo(r.id, { conferidos: [] }), 'FALTA_CONFERIR');
+      await recusaDe(conferirTudo(r.id, { conferidos: ['vig', 'multa'] }), 'FALTA_CONFERIR');
+      const conferida = await conferirTudo(r.id);
+      expect(dela(conferida.sindicato)).toMatchObject({ conferida: true, confirmada: false, faixas: [{ tom: 'ok', titulo: 'Conferida por você hoje às 12:00' }] });
+      expect(await daLista('base')).toEqual(expect.arrayContaining([`base_${r.id}`]));
+
+      const mudada = daMao({ versao: dela(conferida.sindicato).versao, itens: [{ chave: 'vig', partes: { inicio: '2026-05-01', fim: '2027-04-30', dataBaseDia: 1, dataBaseMes: 4 }, clausula: '1', pagina: 1 }] });
+      const depois = await sindicato.mudar(c.presidente, null, r.id, mudada);
+      expect(dela(depois.sindicato)).toMatchObject({ conferida: false, faixas: [{ tom: 'warn', titulo: 'Mudou depois da conferência' }] });
+      expect(await daLista('base')).not.toContain(`base_${r.id}`);
+      expect((await historico()).map((e) => [e.acao, e.chave, e.dia])).toEqual([
+        ['guardou', `convencao:${r.id}`, HOJE], ['conferiu', `convencao:${r.id}`, HOJE], ['mudou', `convencao:${r.id}`, HOJE],
+      ]);
+      expect((await trilha('convencao_guardou'))[0].detalhe).toEqual({ nome: 'Convenção de Niterói', lojas: ['Loja Norte'], comPapel: false, itens: ['vig'] });
+    });
+
+    it('uma loja segue uma convenção só: a nova tira a loja da outra, e outra loja pede a confirmação da contabilidade de novo', async () => {
+      const [rio] = (await ver()).convencoes;
+      const sim = await sindicato.confirmada(c.presidente, null, rio.id, { versao: rio.versao, pedido: randomUUID() });
+      expect(sim.sindicato.convencoes[0].faixas[0].texto).toBe('A contabilidade confirmou que é a das duas lojas, hoje às 12:00.');
+      await recusaDe(sindicato.confirmada(c.presidente, null, rio.id, { versao: sim.sindicato.convencoes[0].versao, pedido: randomUUID() }), 'JA_CONFIRMADA');
+
+      const { id, sindicato: s } = await sindicato.guardar(c.presidente, null, daMao());
+      expect([await lojasDe(rio.id), await lojasDe(id)]).toEqual(['Loja Centro', 'Loja Norte']);
+      // A do Rio perdeu uma loja: quem a abriu antes disso confere de novo antes de mexer. A confirmação dela continua valendo para a que ficou.
+      const doRio = s.convencoes.find((x) => x.id === rio.id)!;
+      expect(doRio.versao).not.toBe(sim.sindicato.convencoes[0].versao);
+      expect(doRio.faixas[0].texto).toBe('A contabilidade confirmou que é a de Loja Centro, hoje às 12:00.');
+      // De volta às duas lojas: a confirmação era só da que ficou.
+      const { nome, digitados } = doRio;
+      const volta = await sindicato.mudar(c.presidente, null, rio.id, { nome, papelId: null, lojas: [banco.centro.id, banco.norte.id], itens: digitados, versao: doRio.versao, pedido: randomUUID() });
+      expect(volta.sindicato.convencoes.map((x) => [x.nome, x.lojas.texto, x.confirmada, x.conferida])).toEqual([['Convenção do Rio', 'As duas lojas', false, true], ['Convenção de Niterói', 'Nenhuma loja ainda', false, false]]);
+      await recusaDe(sindicato.confirmada(c.presidente, null, id, { versao: volta.sindicato.convencoes[1].versao, pedido: randomUUID() }), 'SEM_LOJA');
+    });
+
+    it('a rede que repete não grava duas vezes, a tela velha volta com o que há agora, e o mesmo toque não serve para outra coisa', async () => {
+      const corpo = daMao({ itens: [...daMao().itens, { chave: 'gorj', partes: { resumo: 'até 20% para os encargos' } }] });
+      const r = await sindicato.guardar(c.presidente, null, corpo);
+      expect(await sindicato.guardar(c.presidente, null, corpo)).toEqual({ ...r, repetido: true });
+      await recusaDe(sindicato.guardar(c.presidente, null, { ...corpo, nome: 'Outra' }), 'PEDIDO_USADO');
+      await recusaDe(sindicato.apagar(c.presidente, null, r.id, { versao: r.sindicato.convencoes[1].versao, pedido: corpo.pedido }), 'PEDIDO_USADO');
+      expect(await q(`select count(*)::int as n from prazo_pessoa_convencao where tenant_id = $1`, [T])).toEqual([{ n: 2 }]);
+
+      const velha = r.sindicato.convencoes.find((x) => x.id === r.id)!.versao;
+      const { sindicato: s } = await conferirTudo(r.id);
+      const { details } = await recusaDe(sindicato.apagar(c.presidente, null, r.id, { versao: velha, pedido: randomUUID() }), 'SINDICATO_MUDOU');
+      expect(details).toEqual({ sindicato: s });
+      // Dois toques ao mesmo tempo, da mesma tela: um grava, e o outro recebe o estado de agora.
+      const agora = s.convencoes.find((x) => x.id === r.id)!.versao;
+      const dois = await Promise.allSettled([1, 2].map(() => sindicato.apagar(c.presidente, null, r.id, { versao: agora, pedido: randomUUID() })));
+      expect(dois.map((x) => x.status).sort()).toEqual(['fulfilled', 'rejected']);
+      expect((await historico()).map((e) => e.acao)).toEqual(['guardou', 'conferiu', 'apagou']);
+    });
+
+    it('o papel de Vencimentos entra com o que o leitor tirou dele: só o papel vivo, principal e que ninguém usa', async () => {
+      const papel = (nome: string, extra: object = {}, t = T) =>
+        banco.novo('vencimento_papel', { tenant_id: t, unidade_id: t === T ? banco.centro.id : null, tipo: 'convencao', categoria: 'contrato_seguro', quem_abre: 'presidente', nome, ...extra });
+      const ficha = (id: string, campos: object[], extra: object = {}) =>
+        banco.novo('vencimento_ficha', { papel_id: id, tenant_id: T, familia: 'convencao', versao: 1, campos: JSON.stringify(campos), ...extra });
+      const campo = (chave: string, partes: object, texto: string) =>
+        ({ chave, rotulo: 'Piso do garçom', partes, texto, pagina: 5, clausula: '3ª', onde: 'Cláusula 3ª, página 5', trecho: 'Garçom: R$ 2.000,00', duasVezes: true, origem: 'papel', noArquivo: true });
+      const bom = await papel('Convenção 2026/2028');
+      const aditivo = await papel('Aditivo');
+      const apagado = await papel('Velha', { apagado_em: MEIO_DIA });
+      await ficha(bom, [campo('piso_garcom', { funcao: 'garcom', valor: 2000, especial: null }, 'R$ 2.000,00')]);
+      await ficha(aditivo, [], { aditivo_de: bom });
+
+      expect((await ver()).formulario!.papeis.map((p) => [p.nome, p.de, p.itens.map((i) => [i.valor, i.trecho])])).toEqual([['Convenção 2026/2028', null, [['R$ 2.000,00', 'Garçom: R$ 2.000,00']]]]);
+      for (const outro of [aditivo, apagado, randomUUID()]) await recusaDe(sindicato.guardar(c.presidente, null, daMao({ papelId: outro })), 'PAPEL_NAO_ENCONTRADO');
+      const digitado = { chave: 'piso_garcom', partes: { funcao: 'garcom', valor: 1500, especial: null } };
+      const { id, sindicato: s } = await sindicato.guardar(c.presidente, null, daMao({ papelId: bom, itens: [...daMao().itens, digitado] }));
+      const dela = s.convencoes.find((x) => x.id === id)!;
+      expect(dela.papel).toEqual({ id: bom, nome: 'Convenção 2026/2028', temArquivo: false, pdf: false });
+      expect(dela.paraConferir.map((i) => [i.chave, i.valor, i.origem])).toEqual([['vig', '01/05/2026 a 30/04/2027; data-base em 1º de maio', 'digitado'], ['piso_garcom', 'R$ 2.000,00', 'papel']]);
+      expect(s.formulario!.papeis[0].de).toBe(id);
+      await recusaDe(sindicato.guardar(c.presidente, null, daMao({ papelId: bom })), 'PAPEL_DE_OUTRA');
+    });
+
+    it('o piso da convenção é proposta: some quando o presidente o anota na Contratação, e o salário passa a ser comparado', async () => {
+      await q(`delete from funcao_piso where tenant_id = $1`, [T]);
+      const garcom = async () => (await ver()).convencoes[0].pisos!.find((l) => l.funcao === 'Garçom')!;
+      const { proposta, situacao } = await garcom();
+      expect([situacao.texto, proposta!.frase, proposta!.lojas.map((l) => l.nome)]).toEqual(['Sem o piso para comparar', 'A convenção diz R$ 1.907,62, na cláusula 3ª.', ['Loja Centro', 'Loja Norte']]);
+      // Como a porta da Contratação grava: uma loja por vez.
+      const anotar = (loja: string) =>
+        banco.novo('funcao_piso', { tenant_id: T, unidade_id: loja, funcao_id: proposta!.funcaoId, valor_mes: proposta!.opcoes[0].valorMes, vigencia_inicio: proposta!.vigenciaInicio, fonte: proposta!.fonte });
+      await anotar(banco.centro.id);
+      const porLoja = (await ver()).convencoes[0].pisos!.filter((l) => l.funcao === 'Garçom');
+      expect(porLoja.map((l) => [l.lojas, l.quem, l.situacao.texto, l.proposta?.lojas.map((x) => x.nome) ?? null])).toEqual([
+        ['Loja Centro', 'Otávio', 'Acima do piso', null], ['Loja Norte', 'Fábio', 'Sem o piso para comparar', ['Loja Norte']],
+      ]);
+      await anotar(banco.norte.id);
+      expect(await garcom()).toMatchObject({ lojas: null, quem: 'Fábio e Otávio', piso: 'R$ 1.907,62', proposta: null });
+    });
+
+    it('a gerência lê o que a convenção manda na rotina da loja dela, e mais nada; quem grava é o presidente', async () => {
+      const s = await ver(c.gerente);
+      expect(semSorteio(s)).not.toMatch(VALORES);
+      expect(semSorteio(s)).not.toMatch(/R\$|reajuste|Multa|Norte/);
+      expect([s.podeMudar, s.comValores, s.comRecado, s.formulario]).toEqual([false, false, false, null]);
+      const [t] = s.convencoes;
+      expect([t.pisos, t.papel, t.paraConferir, t.digitados, t.lojas]).toEqual([null, null, [], [], { ids: [banco.centro.id], texto: 'Loja Centro' }]);
+      expect(t.mais.map((i) => i.nome)).toEqual(['Atestado que vale', 'Gorjeta', 'Rescisão', 'Quebra de material']);
+      const suporte = { ...c.gerente, categoria: 'suporte', colaboradorId: randomUUID() } as unknown as AuthUser;
+      for (const u of [c.gerente, suporte]) {
+        await recusaDe(sindicato.guardar(u, u.unidadeId ?? null, daMao()), 'SO_PRESIDENTE');
+        for (const fazer of [sindicato.mudar, sindicato.conferir, sindicato.confirmada, sindicato.apagar])
+          await recusaDe(fazer.call(sindicato, u, u.unidadeId ?? null, c.convencao, { versao: t.versao, pedido: randomUUID() }), 'SO_PRESIDENTE');
+      }
+      await q(`delete from prazo_pessoa_convencao_loja where unidade_id = $1`, [banco.centro.id]);
+      expect(await ver(c.gerente)).toMatchObject({ convencoes: [], semConvencao: [{ nome: 'Loja Centro' }] });
+    });
+
+    it('tirada, ela some das contas; o papel e o piso ficam; de outra empresa ninguém vê nem mexe', async () => {
+      const outra = await banco.usuario(T2, 'Dona da outra', 'presidente', null);
+      expect((await ver(outra)).convencoes).toEqual([]);
+      const { versao } = (await ver()).convencoes[0];
+      for (const id of [c.convencao, 'x'])
+        await recusaDe(sindicato.apagar(outra, null, id, { versao, pedido: randomUUID() }), 'CONVENCAO_NAO_ENCONTRADA');
+      await recusaDe(sindicato.guardar(outra, null, daMao()), 'LOJA_INVALIDA');
+
+      const pisosAntes = await q(`select count(*)::int as n from funcao_piso where tenant_id = $1 and excluido_em is null`, [T]);
+      const r = await sindicato.apagar(c.presidente, null, c.convencao, { versao, pedido: randomUUID() });
+      expect(r.sindicato).toMatchObject({ convencoes: [], semConvencao: [{ nome: 'Loja Centro' }, { nome: 'Loja Norte' }] });
+      expect(await daLista('base')).toEqual([]);
+      expect(await q(`select count(*)::int as n from funcao_piso where tenant_id = $1 and excluido_em is null`, [T])).toEqual(pisosAntes);
+      expect((await trilha('convencao_apagou'))[0].detalhe).toEqual({ nome: 'Convenção do Rio', lojas: ['Loja Centro', 'Loja Norte'] });
+      await recusaDe(sindicato.apagar(c.presidente, null, c.convencao, { versao, pedido: randomUUID() }), 'CONVENCAO_NAO_ENCONTRADA');
+    });
+
+    it('o que não cabe volta com o campo, e nada fica pela metade', async () => {
+      for (const ruim of [{ motivo: 'x' }, { nome: undefined }, { papelId: undefined }, { papelId: 'x' }, { lojas: [] }, { lojas: ['x'] }, { lojas: [banco.norte.id, banco.norte.id] }, { itens: 'x' }, { pedido: 'x' }])
+        await recusaDe(sindicato.guardar(c.presidente, null, daMao(ruim)), 'CORPO_INVALIDO');
+      await recusaDe(sindicato.guardar(c.presidente, null, daMao({ nome: '  ' })), 'NOME_FALTA');
+      await recusaDe(sindicato.guardar(c.presidente, null, daMao({ lojas: [randomUUID()] })), 'LOJA_INVALIDA');
+      const e = await recusaDe(sindicato.guardar(c.presidente, null, daMao({ itens: [{ chave: 'multa', partes: { valor: 'muito' } }] })), 'ITEM_INVALIDO');
+      expect(e.message).toContain('Multa por descumprir');
+      for (const [db, trilhaDela] of [[banco.queFalha('insert into prazo_pessoa_evento'), auditoria], [banco.db, semTrilha]] as const)
+        await expect(new PrazosPessoasSindicatoService(db, trilhaDela).guardar(c.presidente, null, daMao())).rejects.toThrow('falha de propósito');
+      expect([await historico(), await lojasDe(c.convencao), (await ver()).convencoes.length]).toEqual([[], 'As duas lojas', 1]);
+      process.env.PRAZOS_DAS_PESSOAS = '';
+      await recusaDe(ver(), 'PRAZOS_INDISPONIVEIS');
+      await recusaDe(sindicato.guardar(c.presidente, null, daMao()), 'PRAZOS_INDISPONIVEIS');
+      process.env.PRAZOS_DAS_PESSOAS = '1';
+    });
+  });
+
   // ───────────────────────────── a convenção, lida ─────────────────────────────
 
   describe('a convenção que vale para as contas', () => {
@@ -1310,7 +1519,7 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       await ficha(aditivo, [campo('multa', { valor: 600, por: 'trabalhador' }, '2ª')], { aditivo_de: principal });
       await q(`update prazo_pessoa_convencao set papel_id = $2 where id = $1`, [c.convencao, principal]);
       const [lida] = await ler();
-      expect(lida.papel).toEqual({ id: principal, nome: 'Convenção 2026/2028', temArquivo: false, lido: true, maisNovo: null });
+      expect(lida.papel).toEqual({ id: principal, nome: 'Convenção 2026/2028', temArquivo: false, pdf: false, lido: true, maisNovo: null });
       expect([lida.valores.dataBase, lida.valores.multa, lida.valores.homologaDepoisDe, lida.mudouDepois]).toEqual([{ dia: 1, mes: 5 }, 60000, 1, true]);
       // O papel suspeito não vale, e o apagado também não: volta o que foi digitado.
       await q(`update vencimento_ficha set suspeito = true where papel_id = $1`, [aditivo]);

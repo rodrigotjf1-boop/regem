@@ -25,7 +25,16 @@ export interface QuemFez {
 export interface ConvencaoLida {
   id: string;
   nome: string;
-  papel: { id: string; nome: string; temArquivo: boolean; /** O leitor tirou as cláusulas dele. */ lido: boolean; /** Chegou outro no lugar. */ maisNovo: { id: string; nome: string } | null } | null;
+  papel: {
+    id: string;
+    nome: string;
+    temArquivo: boolean;
+    pdf: boolean;
+    /** O leitor tirou as cláusulas dele. */
+    lido: boolean;
+    /** Chegou outro no lugar. */
+    maisNovo: { id: string; nome: string } | null;
+  } | null;
   itens: ItemDaConvencao[];
   digitados: ItemDigitado[];
   resumo: string;
@@ -74,7 +83,8 @@ export async function lerConvencoes(ex: Executor, v: Pick<Visao, 'tenantId' | 'c
       select c.id::text as id, c.nome, c.itens, to_char(c.guardada_em, 'YYYY-MM-DD') as guardada_em, c.atualizado_em,
              c.conferida_em, c.conferida_por::text as conferida_por, c.conferida_por_nome, c.conferida_resumo,
              c.confirmada_em, c.confirmada_por::text as confirmada_por, c.confirmada_por_nome,
-             p.id::text as papel_id, p.nome as papel_nome, (p.arquivo_bytes is not null) as tem_arquivo, n.id::text as novo_id, n.nome as novo_nome,
+             p.id::text as papel_id, p.nome as papel_nome, (p.arquivo_bytes is not null) as tem_arquivo, (p.arquivo_mime = 'application/pdf') as pdf,
+             n.id::text as novo_id, n.nome as novo_nome,
              (select array_agg(l.unidade_id::text) from prazo_pessoa_convencao_loja l where l.convencao_id = c.id and l.tenant_id = c.tenant_id) as lojas
         from prazo_pessoa_convencao c
         left join vencimento_papel p on p.id = c.papel_id and p.tenant_id = c.tenant_id and p.tipo = 'convencao' and p.apagado_em is null
@@ -98,13 +108,40 @@ export async function lerConvencoes(ex: Executor, v: Pick<Visao, 'tenantId' | 'c
     return {
       id: l.id, nome: l.nome,
       papel: l.papel_id
-        ? { id: l.papel_id, nome: l.papel_nome, temArquivo: l.tem_arquivo === true, lido: doPapel.length > 0, maisNovo: l.novo_id ? { id: l.novo_id, nome: l.novo_nome } : null }
+        ? {
+            id: l.papel_id, nome: l.papel_nome, temArquivo: l.tem_arquivo === true, pdf: l.tem_arquivo === true && l.pdf === true, lido: doPapel.length > 0,
+            maisNovo: l.novo_id ? { id: l.novo_id, nome: l.novo_nome } : null,
+          }
         : null,
       itens, digitados: v.comValores ? digitados : [], resumo, conferida: vale ? conferida : null, mudouDepois: conferida !== null && !vale,
       confirmada: quemFez(l.confirmada_em, l.confirmada_por, l.confirmada_por_nome), guardadaEm: l.guardada_em, lojas: delas, valores: valoresDaConvencao(itens),
       versao: versaoDe([l.id, new Date(l.atualizado_em).toISOString(), l.papel_id, resumo, delas]),
     };
   });
+}
+
+/** Um papel de Vencimentos que pode ser o de uma convenção, com o que o leitor já tirou dele. */
+export interface PapelDeConvencao {
+  id: string;
+  nome: string;
+  temArquivo: boolean;
+  /** A convenção guardada que já o usa. */
+  de: string | null;
+  itens: ItemDaConvencao[];
+}
+/** Os papéis de convenção guardados em Vencimentos, do mais novo ao mais velho. O aditivo não entra: ele vem junto com o papel dele. */
+export async function lerPapeisDeConvencao(ex: Executor, tenantId: string): Promise<PapelDeConvencao[]> {
+  const lidos = linhas(
+    await ex.execute(sql`
+      select p.id::text as id, p.nome, (p.arquivo_bytes is not null) as tem_arquivo, c.id::text as de
+        from vencimento_papel p
+        left join prazo_pessoa_convencao c on c.papel_id = p.id and c.tenant_id = p.tenant_id and c.apagada_em is null
+       where p.tenant_id = ${tenantId}::uuid and p.tipo = 'convencao' and p.apagado_em is null
+         and not exists (select 1 from vencimento_ficha f where f.papel_id = p.id and f.tenant_id = p.tenant_id and f.aditivo_de is not null)
+       order by p.criado_em desc, p.id`),
+  );
+  const fichas = await lerFichas(ex, tenantId, lidos.map((l) => l.id as string));
+  return lidos.map((l): PapelDeConvencao => ({ id: l.id, nome: l.nome, temArquivo: l.tem_arquivo === true, de: l.de ?? null, itens: itensDaConvencao(fichas.get(l.id) ?? [], []) }));
 }
 
 /** A convenção que uma loja segue. Quem não tem loja só tem a dele quando todas as lojas seguem a mesma. */

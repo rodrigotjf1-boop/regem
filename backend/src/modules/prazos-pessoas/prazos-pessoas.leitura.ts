@@ -207,6 +207,29 @@ function comAsRespostas(id: string, x: ExperienciaDela, estado: EstadoDosPrazos)
   };
 }
 
+// ─── O piso de cada função ─────────────────────────────────────────────────────
+
+/** O piso anotado em Pessoas › Contratação › Ajustes: é o único lugar dele. */
+export interface PisoAnotado {
+  funcao: string;
+  /** Nula: vale em todas. */
+  loja: string | null;
+  centavos: number;
+  desde: string;
+}
+/** Todos, com os que ainda vão começar, do maior ao menor. Só para quem vê valores. */
+export async function lerPisos(ex: Executor, tenantId: string): Promise<PisoAnotado[]> {
+  return linhas(
+    await ex.execute(sql`
+      select funcao_id::text as funcao, unidade_id::text as loja, valor_mes, to_char(vigencia_inicio, 'YYYY-MM-DD') as desde
+        from funcao_piso where tenant_id = ${tenantId}::uuid and excluido_em is null
+       order by valor_mes desc, vigencia_inicio desc, id`),
+  ).map((x): PisoAnotado => ({ funcao: x.funcao, loja: x.loja ?? null, centavos: Math.round(Number(x.valor_mes) * 100), desde: x.desde }));
+}
+/** O maior que vale neste dia para a função naquela loja: a mesma escolha de `maiorPisoNaData`, da Contratação. */
+export const pisoDaFuncao = (pisos: readonly PisoAnotado[], funcao: string | null, loja: string | null, dia: string): PisoAnotado | null =>
+  (funcao && pisos.find((x) => x.funcao === funcao && x.desde <= dia && (!x.loja || x.loja === loja))) || null;
+
 /**
  * A equipe que quem pede vê: quem trabalha hoje, com vínculo de empregado, e quem saiu e ainda tem a rescisão. O sócio (nível
  * presidente) não tem prazo nenhum aqui, mas quem está no cadastro como empregado não some calado: vai em `presidentes`. `pessoas`: só estas.
@@ -303,20 +326,12 @@ export async function lerEquipe(ex: Executor, v: Visao, lojas: Lojas, agora: Dat
   const comprovantes = new Set(
     linhas(await ex.execute(sql`select chave from prazo_pessoa_comprovante where tenant_id = ${t} and colaborador_id = ${ids}`)).map((x) => String(x.chave)),
   );
-  // O maior piso que vale hoje para a função naquela loja: a mesma escolha de `maiorPisoNaData`, para todos de uma vez.
-  const pisos = v.comValores
-    ? linhas(
-        await ex.execute(sql`
-          select funcao_id::text as funcao, unidade_id::text as loja, valor_mes, ${dia(sql`vigencia_inicio`)} as desde
-            from funcao_piso where tenant_id = ${t} and excluido_em is null and vigencia_inicio <= ${hoje}::date
-           order by valor_mes desc, vigencia_inicio desc, id`),
-      )
-    : [];
+  const pisos = v.comValores ? await lerPisos(ex, v.tenantId) : [];
 
   for (const x of achadas) {
     const { p } = x;
     const r = escalas.get(p.id)?.[0];
-    const piso = x.funcaoId ? pisos.find((y) => y.funcao === x.funcaoId && (!y.loja || y.loja === x.loja.id)) : undefined;
+    const piso = pisoDaFuncao(pisos, x.funcaoId, x.loja.id, hoje);
     x.p = {
       ...p,
       experiencia: p.experiencia && comAsRespostas(p.id, p.experiencia, estado),
@@ -326,7 +341,7 @@ export async function lerEquipe(ex: Executor, v: Visao, lojas: Lojas, agora: Dat
       folgas: r ? folgasPelaEscala({ jornadaTipo: String(r.jornada_tipo), folgasSemana: diasDaSemana(r.folgas_semana), dataInicio: r.inicio }) : null,
       afastamentos: (afastamentos.get(p.id) ?? []).map((a): Periodo => ({ primeiroDia: a.primeiro_dia, dias: Number(a.dias) })),
       rescisao: p.saiuEm ? passosDaRescisao(chaveDaRescisao(p.id, p.saiuEm), estado, comprovantes) : NADA_FEITO,
-      piso: piso ? { centavos: Math.round(Number(piso.valor_mes) * 100), desde: piso.desde } : null,
+      piso: piso ? { centavos: piso.centavos, desde: piso.desde } : null,
     };
   }
   return { pessoas: achadas, estado, bloqueados, presidentes };

@@ -56,6 +56,8 @@ const FEITO: Partial<Record<TipoDoEvento, string>> = {
 const DITO: Partial<Record<AcaoDoEvento, string>> = {
   segue: 'Segue até o 90º dia', fica: 'Fica na equipe', normal: 'Já é contrato normal', conta: 'A conta da rescisão chegou', pago: 'Pagou a rescisão',
   comprovante: 'Guardou o comprovante do pagamento', exame: 'O exame de saída foi feito', papeis: 'Entregou os papéis da saída',
+  guardou: 'Guardou a convenção', mudou: 'Mudou a convenção', conferiu: 'Conferiu a convenção, campo a campo', confirmou: 'Anotou que a contabilidade confirmou a convenção',
+  apagou: 'Tirou a convenção',
 };
 const NOME_DO_DADO: Record<string, string> = { admissao: 'o dia da admissão', contrato: 'o contrato', salario: 'o salário', ferias: 'as últimas férias' };
 

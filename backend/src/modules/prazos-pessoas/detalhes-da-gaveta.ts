@@ -6,7 +6,7 @@ import { janelaDoTurno } from '../ponto-oficial/dados';
 import { TOLERANCIA_POR_MARCACAO_MIN } from '../ponto-oficial/regras';
 import { licencaDoPai } from './contas-dos-prazos';
 import { SEM_DETALHES, type DetalhesDaGaveta } from './gaveta-do-prazo';
-import { familiaDoHistorico, passoDoHistorico, podeDesfazer, type EventoGravado, type PassoDoHistorico } from './historico-dos-prazos';
+import { familiaDoHistorico, passoDoHistorico, podeDesfazer, type EventoGravado, type PassoDoHistorico, type TipoDoEvento } from './historico-dos-prazos';
 import { feriasDaPessoa, type LinhaDoPrazo } from './linhas-dos-prazos';
 import { ehPresidente, linhas, listaPg, type Executor, type Visao } from './prazos-pessoas.comum';
 import type { PessoaLida } from './prazos-pessoas.leitura';
@@ -140,25 +140,42 @@ export const comoEvento = (l: { [coluna: string]: any }, desfez: EventoGravado['
   por: l.por ?? null, nome: l.nome ?? null, perfil: l.perfil ?? null, em: new Date(l.em).toISOString(), foiDesfeito: l.foi_desfeito === true, desfez,
 });
 
-/** O que aconteceu com este prazo e com os parentes dele, do mais novo ao mais antigo. O que é só do presidente nem é lido para os outros. */
-export async function lerHistorico(ex: Executor, u: AuthUser, v: Visao, l: LinhaDoPrazo, mexe: boolean, hoje: string, agora: Date): Promise<{ total: number; itens: PassoDoHistorico[] }> {
-  const deQuem = l.colaboradorId ? sql`e.colaborador_id = ${l.colaboradorId}::uuid` : sql`e.convencao_id = ${l.id.split('_')[1]}::uuid`;
+export interface Historico {
+  /** Quantos passos há ao todo: a tela mostra os mais novos. */
+  total: number;
+  itens: PassoDoHistorico[];
+}
+
+/** O que aconteceu com este prazo e com os parentes dele, do mais novo ao mais antigo. */
+export const lerHistorico = (ex: Executor, u: AuthUser, v: Visao, l: LinhaDoPrazo, mexe: boolean, hoje: string, agora: Date): Promise<Historico> =>
+  lerPassos(ex, u, v, l.colaboradorId ? { pessoa: l.colaboradorId } : { convencao: l.id.split('_')[1] }, familiaDoHistorico(l.tipo), { mexe, chave: l.chave }, hoje, agora);
+
+/** O que aconteceu com uma convenção: na ficha dela, nada se desfaz. */
+export const lerHistoricoDaConvencao = (ex: Executor, u: AuthUser, v: Visao, convencao: string, hoje: string, agora: Date): Promise<Historico> =>
+  lerPassos(ex, u, v, { convencao }, familiaDoHistorico('base'), { mexe: false, chave: null }, hoje, agora);
+
+/** O que é só do presidente nem é lido para os outros. */
+async function lerPassos(
+  ex: Executor, u: AuthUser, v: Visao, de: { pessoa: string } | { convencao: string }, tipos: readonly TipoDoEvento[], agoraE: { mexe: boolean; chave: string | null },
+  hoje: string, agora: Date,
+): Promise<Historico> {
+  const deQuem = 'pessoa' in de ? sql`e.colaborador_id = ${de.pessoa}::uuid` : sql`e.convencao_id = ${de.convencao}::uuid`;
   const lidos = linhas(
     await ex.execute(sql`
       select ${colunasDoEvento(sql`e`, v.comValores)}, (count(*) over ())::int as total, x.id is not null as desfez,
              x.tipo as x_tipo, x.acao as x_acao, to_char(x.dia, 'YYYY-MM-DD') as x_dia, to_char(x.ate, 'YYYY-MM-DD') as x_ate, x.criado_em as x_em
         from prazo_pessoa_evento e
         left join prazo_pessoa_evento x on x.id = e.desfaz and x.tenant_id = e.tenant_id
-       where e.tenant_id = ${v.tenantId}::uuid and ${deQuem} and e.tipo = any(${listaPg(familiaDoHistorico(l.tipo))}::text[])
+       where e.tenant_id = ${v.tenantId}::uuid and ${deQuem} and e.tipo = any(${listaPg(tipos)}::text[])
          ${v.comValores ? sql`` : sql`and not e.so_presidente`}
        order by e.ordem desc limit ${PASSOS_NA_GAVETA}`),
   );
-  const quem = { mexe, ehPresidente: ehPresidente(u) };
+  const quem = { mexe: agoraE.mexe, ehPresidente: ehPresidente(u) };
   return {
     total: Number(lidos[0]?.total ?? 0),
     itens: lidos.map((y) => {
       const e = comoEvento(y, y.desfez ? { tipo: y.x_tipo, acao: y.x_acao, dia: y.x_dia ?? null, ate: y.x_ate ?? null, assunto: null, campos: [], em: new Date(y.x_em).toISOString() } : null);
-      return passoDoHistorico(e, u.colaboradorId, hoje, podeDesfazer(e, quem, l.chave, agora));
+      return passoDoHistorico(e, u.colaboradorId, hoje, podeDesfazer(e, quem, agoraE.chave, agora));
     }),
   };
 }

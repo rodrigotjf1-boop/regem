@@ -151,7 +151,7 @@ create table if not exists prazo_pessoa_evento (
   constraint ck_prazo_pessoa_evento_chave check (char_length(chave) between 1 and 120),
   constraint ck_prazo_pessoa_evento_acao check (acao in
     ('feito', 'adiado', 'desfeito', 'renovou', 'segue', 'fica', 'normal', 'encerra', 'conta', 'pago', 'comprovante', 'exame', 'papeis',
-     'recado', 'combinou', 'dados', 'protecao', 'licenca')),
+     'recado', 'combinou', 'dados', 'protecao', 'licenca', 'guardou', 'mudou', 'conferiu', 'confirmou', 'apagou')),
   constraint ck_prazo_pessoa_evento_ate check (ate is null or acao in ('adiado', 'combinou', 'renovou')),
   constraint ck_prazo_pessoa_evento_adiado check (acao <> 'adiado' or ate is not null),
   constraint ck_prazo_pessoa_evento_assunto check ((acao = 'recado') = (assunto is not null)

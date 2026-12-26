@@ -1,4 +1,6 @@
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, registerDecorator } from 'class-validator';
+import {
+  ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, registerDecorator, ValidateIf,
+} from 'class-validator';
 import { ehDia } from '../../../common/regras-escala';
 import { GRUPOS_DE_PRAZO, SITUACOES, type Contrato, type GrupoDePrazo, type SituacaoDoPrazo } from '../linhas-dos-prazos';
 import { recusa, UUID } from '../prazos-pessoas.comum';
@@ -43,6 +45,16 @@ import { FERIAS } from '../regras-dos-prazos';
 // | POST /protecao/:pessoa               | "Anotar uma proteção"               | ate           | AAAA-MM-DD, ou nulo (tirar)               |
 // | POST /licenca-pai/:pessoa            | "Anotar a licença do pai"           | dia           | AAAA-MM-DD, ou nulo (tirar)               |
 // | (as duas de cima)                    |                                     | versao, pedido | como na gaveta                           |
+// | POST /sindicato                      | "Guardar a convenção"               | nome          | até 120 letras                            |
+// | POST /sindicato/:id                  | "Mudar"                             | papelId       | uuid do papel de Vencimentos, ou nulo     |
+// |                                      |                                     | lojas         | 1 a 200 uuids, sem repetir                |
+// |                                      |                                     | itens         | até 60 { chave, partes, clausula, pagina }, conferidos um a um (`convencao.ts`) |
+// |                                      |                                     | pedido        | uuid novo a cada toque                    |
+// |                                      |                                     | versao        | só a segunda: a que a tela mostrou        |
+// | POST /sindicato/:id/conferir         | "Conferi tudo"                      | conferidos    | a chave de cada item marcado              |
+// | POST /sindicato/:id/confirmada       | "A contabilidade confirmou"         | (só o de baixo) |                                         |
+// | POST /sindicato/:id/apagar           | "Tirar a convenção"                 | (só o de baixo) |                                         |
+// | (as três de cima)                    |                                     | versao, pedido | como na gaveta                           |
 
 const lista = (l: readonly string[]) => l as unknown as string[];
 const invalido = (message: string) => recusa(message, 'CORPO_INVALIDO');
@@ -182,6 +194,49 @@ export class LicencaDoPaiDto extends DoToque {
   @DiaOuNulo()
   dia!: string | null;
 }
+
+// ─── A convenção do sindicato ──────────────────────────────────────────────────────────
+
+/** Os itens são conferidos um a um por `lerItensDigitados`, que diz qual campo não cabe. */
+export class GuardarConvencaoDto {
+  @IsString({ message: 'nome: o nome da convenção.' })
+  @MaxLength(120, { message: 'nome: até 120 letras.' })
+  nome!: string;
+
+  @ValidateIf((o: { papelId?: unknown }) => o.papelId !== null)
+  @IsUUID('loose', { message: 'papelId: o papel de Vencimentos vem pelo id dele, ou nulo.' })
+  papelId!: string | null;
+
+  @IsArray({ message: 'lojas: as lojas que a seguem.' })
+  @ArrayMinSize(1, { message: 'lojas: marque ao menos uma.' })
+  @ArrayMaxSize(200, { message: 'lojas: até 200.' })
+  @ArrayUnique({ message: 'lojas: a mesma loja veio duas vezes.' })
+  @IsUUID('loose', { each: true, message: 'lojas: cada uma vem pelo id dela.' })
+  lojas!: string[];
+
+  @IsArray({ message: 'itens: o que você preencheu.' })
+  itens!: unknown[];
+
+  @IsUUID('loose', { message: 'pedido: um código novo a cada toque.' })
+  pedido!: string;
+}
+
+export class MudarConvencaoDto extends GuardarConvencaoDto {
+  @Matches(VERSAO, { message: 'versao: a que a tela mostrou.' })
+  versao!: string;
+}
+
+export class ConferirConvencaoDto extends DoToque {
+  @IsArray({ message: 'conferidos: os itens que você conferiu.' })
+  @ArrayMaxSize(80, { message: 'conferidos: até 80.' })
+  @ArrayUnique({ message: 'conferidos: o mesmo item veio duas vezes.' })
+  @IsString({ each: true, message: 'conferidos: cada item vem pela chave dele.' })
+  @MaxLength(60, { each: true, message: 'conferidos: cada item vem pela chave dele.' })
+  conferidos!: string[];
+}
+
+/** Só a versão e o toque: a convenção vem no endereço. */
+export class PassoDaConvencaoDto extends DoToque {}
 
 /** A porta que não recebe nada: um campo no corpo é engano de quem chamou. */
 export function exigirSemCorpo(corpo: unknown): void {
