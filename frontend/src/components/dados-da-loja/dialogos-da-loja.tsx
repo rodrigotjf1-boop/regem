@@ -227,7 +227,7 @@ export function BuscaDaEquipe({ id, pessoa, aoEscolher }: { id: string; pessoa: 
           {pessoa.detalhe && <span className={`block text-xs font-normal ${texto2}`}>{pessoa.detalhe}</span>}
         </span>
         <Button type="button" size="sm" variant="outline" onClick={() => aoEscolher(null)}>
-          Trocar
+          Escolher outra
         </Button>
       </div>
     );

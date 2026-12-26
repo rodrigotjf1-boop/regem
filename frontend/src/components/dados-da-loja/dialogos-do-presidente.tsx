@@ -63,7 +63,7 @@ export function DialogoApagar({ alvo, aberto, aoFechar, aoMudar }: DoDialogo & {
   const [visto] = useState({ itens: aberto.tem.itens, contagem: aberto.contagem ?? {}, depois: aberto.textos.depois });
   if (recado) return <RecadoPorConta titulo="A resposta à pessoa" feito="Apagado. A prova ficou guardada." recado={recado} aoFechar={aoFechar} />;
 
-  const pronto = confirmouEscrevendo('apagar', alvo.numero, escrito) && p.completo;
+  const pronto = confirmouEscrevendo('apagar', alvo.numero, escrito) && p.completo && !p.travado;
   const apagar = () => {
     if (!pronto) return;
     void envio.mandar(
@@ -139,7 +139,7 @@ export function DialogoDaCopia({ alvo, aberto, aoFechar, aoMudar }: DoDialogo & 
   const [link, setLink] = useState<LinkDaCopia | null>(null);
   if (link) return <LinkECodigo link={link} aoFechar={aoFechar} />;
 
-  const pronto = confirmouEscrevendo('entregar', alvo.numero, escrito) && p.completo;
+  const pronto = confirmouEscrevendo('entregar', alvo.numero, escrito) && p.completo && !p.travado;
   const entregar = () => {
     if (!pronto) return;
     void envio.mandar(
@@ -336,7 +336,7 @@ export function DialogoEntregarGravacao({ alvo, trecho, de, hoje, aoFechar, aoMu
   const [foto, setFoto] = useState<File | null>(null);
   const [lendo, setLendo] = useState(false);
   const [erroDaFoto, setErroDaFoto] = useState('');
-  const pronto = !!a && papel.trim().length >= 2 && recebeu.trim().length >= 2 && diaCabe(dia, de, hoje) && !lendo && !erroDaFoto && p.completo;
+  const pronto = !!a && papel.trim().length >= 2 && recebeu.trim().length >= 2 && diaCabe(dia, de, hoje) && !lendo && !erroDaFoto && p.completo && !p.travado;
   const escolher = async (arquivo: File | null) => {
     setFoto(null);
     setErroDaFoto('');
