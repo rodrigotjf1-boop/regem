@@ -207,17 +207,22 @@ descrever('sangria que pede a senha de quem libera (Postgres real)', () => {
   // Pedido do dono (22/12/2026): "via que cancela no pdv delivery e de fechamento no pdv delivery saia no pdv atendimento 1".
   // O caixa do delivery (um para a empresa, sem loja) sai na impressora escolhida em Onde cada documento sai › "Caixa do
   // delivery" — também quando o PC que pede tem impressora própria. E o fechamento que não imprime avisa (era `catch {}` mudo).
-  it('caixa do delivery: sangria, suprimento e fechamento saem na impressora escolhida; o fechamento sem papel avisa e fecha', async () => {
+  // Pedido do dono (26/12/2026, ERR-2023): a SANGRIA e o SUPRIMENTO do delivery saíam no balcão por causa dessa escolha — saem onde
+  // sai a via do delivery, uma via só.
+  it('caixa do delivery: o fechamento na impressora escolhida, a sangria e o suprimento na do delivery; o fechamento sem papel avisa e fecha', async () => {
     const l = await loja();
-    const escolhida = await um(
-      `insert into equipamento (tenant_id, unidade_id, tipo, nome, token, ativo, conexao, host, porta, faz_cupom)
-       values ($1,$2,'impressora','PDV atendimento',$3,true,'rede','10.0.0.31',9100,true) returning id`,
-      [l.t, l.u, 'tok-' + randomUUID()],
-    );
-    await q(`insert into delivery_config (tenant_id, impressao_regras) values ($1,$2::jsonb)`, [
-      l.t,
-      JSON.stringify({ caixa_delivery: { impressoras: [{ id: escolhida, vias: 1 }] } }),
-    ]);
+    const impressora = (nome: string, host: string) =>
+      um(
+        `insert into equipamento (tenant_id, unidade_id, tipo, nome, token, ativo, conexao, host, porta, faz_cupom)
+         values ($1,$2,'impressora',$3,$4,true,'rede',$5,9100,true) returning id`,
+        [l.t, l.u, nome, 'tok-' + randomUUID(), host],
+      );
+    const escolhida = await impressora('PDV atendimento', '10.0.0.31');
+    const doDelivery = await impressora('Caixa delivery', '10.0.0.32');
+    const regras = (r: any) => q(`update delivery_config set impressao_regras = $2::jsonb where tenant_id = $1`, [l.t, JSON.stringify(r)]);
+    await q(`insert into delivery_config (tenant_id) values ($1)`, [l.t]);
+    const caixa_delivery = { impressoras: [{ id: escolhida, vias: 1 }] };
+    await regras({ caixa_delivery, delivery: { impressoras: [{ id: doDelivery, vias: 2 }] } });
     const abrir = () =>
       q(`insert into caixa_sessao (tenant_id, unidade_id, terminal_id, origem, status, valor_abertura, aberta_por_id, turno_numero) values ($1,null,null,'delivery','aberta',100,$2,1)`, [
         l.t, l.presidente,
@@ -231,7 +236,16 @@ descrever('sangria que pede a senha de quem libera (Postgres real)', () => {
     }
     const f: any = await fin.fecharSessao(l.t, l.presidente, 'presidente', { origem: 'delivery', terminalId: l.pdv, valoresInformados: { dinheiro: 100 } });
     expect(f.comprovante).toMatchObject({ enfileirados: 1, aviso: null });
-    expect(await ondeSaiu()).toEqual([escolhida, escolhida, escolhida]);
+    expect(await ondeSaiu()).toEqual([doDelivery, doDelivery, escolhida]);
+    expect((await q(`select vias from impressao_job where tenant_id = $1 and equipamento_id = $2`, [l.t, doDelivery])).map((j: any) => j.vias)).toEqual([1, 1]);
+
+    // Sem a regra da via do delivery: a impressora do PC que pediu, como sempre — nunca a escolhida para o fechamento.
+    await q(`delete from impressao_job where tenant_id = $1`, [l.t]);
+    await regras({ caixa_delivery });
+    await abrir();
+    await fin.movimentarCaixa(l.t, l.presidente, 'presidente', { tipo: 'sangria', valor: 10, descricao: 'teste', origem: 'delivery', terminalId: l.pdv });
+    expect(await ondeSaiu()).toEqual([l.imp]);
+    await fin.fecharSessao(l.t, l.presidente, 'presidente', { origem: 'delivery', terminalId: l.pdv, valoresInformados: { dinheiro: 90 } });
 
     // O caixa do BALCÃO não usa a escolha do delivery: a impressora do PC, como sempre.
     await q(`delete from impressao_job where tenant_id = $1`, [l.t]);

@@ -6,6 +6,7 @@ import type { AberturasDaPagina, AvisoDoBanco, ConducaoDosAprovados } from './va
 import type { PinDaPagina, VistaDoLinkDoMister } from './mister-link';
 import type { VistaDoRelatorioPublico } from './mister-relatorio';
 import type { RepasseDa99 } from './banco-repasses';
+import type { PedidoDeCancelamento } from './pedidos-de-cancelamento';
 import type { AjustesDaLoja, AjustesDoTempo, RelatorioDaSombra, TempoAgora } from './tempo-estimado';
 import type { RecadoNaLoja } from './recado-da-entrega';
 import type { Conferencia, RegraDaEscala, RegrasDaEscala } from './regras-da-escala';
@@ -1633,6 +1634,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  // O pedido de cancelamento de quem não cancela sozinho (mig 626): pedir, a lista em aberto, e recusar ou desistir.
+  pedidosDeCancelamento: (): Promise<PedidoDeCancelamento[]> => req('/vendas/cupons/pedidos-de-cancelamento'),
+  pedirCancelamentoDaVenda: (id: string, motivo: string) =>
+    req(`/vendas/cupons/${id}/pedir-cancelamento`, { method: 'POST', body: JSON.stringify({ motivo }) }),
+  tirarPedidoDeCancelamento: (id: string) => req(`/vendas/cupons/${id}/tirar-pedido-de-cancelamento`, { method: 'POST' }),
   // As partes de cada item da venda do balcão, para marcar a perda do cancelamento (o lanche, a batata, a bebida do trio).
   partesDaPerdaVenda: (id: string): Promise<ItemComPartesDaPerda[]> => req(`/vendas/cupons/${id}/perda/partes`),
   // Mesas (Fase F2)
