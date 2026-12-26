@@ -44,9 +44,9 @@ const NA_COLUNA: Record<string, (c: CertidaoDaLista) => React.ReactNode> = {
         <DoisAndares d={valeAteDaCertidao(c)} />
       </span>
     ) : (
-      <span className={texto2}>—</span>
+      <span className={texto2}>Sem data</span>
     ),
   'Quem cuida': (c) => c.quemTira,
 };
 export const comAsCertidoes = (colunas: readonly Coluna<PapelDaLista>[]): Coluna<LinhaDeVencimentos>[] =>
-  colunas.map((c) => ({ ...c, celula: (r: LinhaDeVencimentos) => (ehCertidao(r) ? (NA_COLUNA[c.titulo]?.(r) ?? '—') : c.celula(r)) }));
+  colunas.map((c) => ({ ...c, celula: (r: LinhaDeVencimentos) => (ehCertidao(r) ? (NA_COLUNA[c.titulo]?.(r) ?? null) : c.celula(r)) }));

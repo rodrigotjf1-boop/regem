@@ -69,7 +69,7 @@ const escrito = (t, onde) => assert.ok(typeof t === 'string' && !/undefined|null
 const duasLinhas = (d, onde) => {
   escrito(d.em, onde);
   escrito(d.sub, onde);
-  assert.match(d.em, /^(\d{2}\/\d{2}\/\d{4}|—)$/, onde);
+  assert.match(d.em, /^(\d{2}\/\d{2}\/\d{4}|Sem data)$/, onde);
 };
 const ids = (l) => l.map((x) => x.id);
 
@@ -84,15 +84,15 @@ await parte('1) as palavras', () => {
   assert.equal(G.nomeComLoja({ nome: 'Certidão da cidade', loja: 'Loja Norte' }), 'Certidão da cidade · Loja Norte');
 
   const seguro = (mudou) => G.diaSeguroDaCertidao(certidao(mudou));
-  assert.deepEqual(seguro({ situacao: 'faltando' }), { em: '—', sub: 'Ninguém guardou' });
-  assert.deepEqual(seguro({ situacao: 'pedir', diaSeguro: '2027-01-10' }), { em: '—', sub: 'Só quando pedirem' });
+  assert.deepEqual(seguro({ situacao: 'faltando' }), { em: 'Sem data', sub: 'Ninguém guardou' });
+  assert.deepEqual(seguro({ situacao: 'pedir', diaSeguro: '2027-01-10' }), { em: 'Sem data', sub: 'Só quando pedirem' });
   assert.deepEqual(seguro({ situacao: 'pendencia', diaSeguro: '2026-12-20', pendencia: { dia: '2026-12-21', motivo: null } }), { em: '20/12/2026', sub: 'Não saiu em 21/12/2026' });
-  assert.deepEqual(seguro({ situacao: 'pendencia' }), { em: '—', sub: 'Não saiu' }, 'para o gerente, sem o dia');
+  assert.deepEqual(seguro({ situacao: 'pendencia' }), { em: 'Sem data', sub: 'Não saiu' }, 'para o gerente, sem o dia');
   assert.deepEqual(seguro({ situacao: 'andamento', diaSeguro: '2026-12-20', andamentoAte: '2026-12-28' }), { em: '28/12/2026', sub: 'Você tira até lá' });
   assert.deepEqual(seguro({ situacao: 'andamento', diaSeguro: '2026-12-20' }), { em: '20/12/2026', sub: 'Já estão tirando' }, 'o dia combinado é do presidente');
   assert.deepEqual(seguro({ diaSeguro: '2027-01-10' }), { em: '10/01/2027', sub: 'em 18 dias' });
   const vale = (mudou) => G.valeAteDaCertidao(certidao(mudou));
-  assert.deepEqual(vale({}), { em: '—', sub: '' });
+  assert.deepEqual(vale({}), { em: 'Sem data', sub: '' });
   assert.deepEqual(vale({ venceEm: '2027-01-22' }), { em: '22/01/2027', sub: 'vence em 30 dias' });
   assert.deepEqual(vale({ venceEm: HOJE }), { em: '23/12/2026', sub: 'vence hoje' }, 'no dia do vencimento ainda vale');
   assert.deepEqual(vale({ situacao: 'pendencia', venceEm: '2026-12-01' }), { em: '01/12/2026', sub: 'a última, venceu há 22 dias' });
@@ -186,13 +186,13 @@ await parte('4) as caixas, o relatório e o Diário', () => {
   assert.deepEqual([G.quemE('presidente', 'Fulano'), G.quemE('contador', null), G.quemE('advogado', null), G.quemE('contador', 'Rita')], ['você', 'o contador', 'o advogado', 'Rita']);
   const receita = R['caixas'].itens.find((c) => c.caixa === 'receita');
   const caixa = (mudou) => ({ ...receita, relatorio: false, situacao: 'em_dia', ultima: null, piorCaso: null, lembrete: null, ...mudou });
-  assert.deepEqual(G.ultimaOlhada(caixa({})), { em: '—', sub: 'Ninguém marcou' });
+  assert.deepEqual(G.ultimaOlhada(caixa({})), { em: 'Sem data', sub: 'Ninguém marcou' });
   assert.deepEqual(G.ultimaOlhada(caixa({ ultima: { dia: '2026-12-14', resultado: 'nada', prazo: null, quem: 'presidente', nome: 'Paula' } })), { em: '14/12/2026', sub: 'por Paula' }, 'o nome de quem marcou, e não "você"');
-  assert.deepEqual(G.piorCaso(caixa({ relatorio: true })), { em: '—', sub: 'É uma consulta' });
-  assert.deepEqual(G.piorCaso(caixa({})), { em: '—', sub: 'Sem uma olhada, não dá para contar' });
+  assert.deepEqual(G.piorCaso(caixa({ relatorio: true })), { em: 'Sem data', sub: 'É uma consulta' });
+  assert.deepEqual(G.piorCaso(caixa({})), { em: 'Sem data', sub: 'Sem uma olhada, não dá para contar' });
   assert.deepEqual(G.piorCaso(caixa({ caixa: 'justica', piorCaso: '2027-01-26' })).sub, 'fim dos 3 dias úteis');
-  assert.deepEqual(G.proximoLembrete(caixa({ situacao: 'chegou' }), HOJE), { em: '—', sub: 'Falta abrir a mensagem' });
-  assert.deepEqual(G.proximoLembrete(caixa({}), HOJE), { em: '—', sub: 'Marque a primeira olhada' });
+  assert.deepEqual(G.proximoLembrete(caixa({ situacao: 'chegou' }), HOJE), { em: 'Sem data', sub: 'Falta abrir a mensagem' });
+  assert.deepEqual(G.proximoLembrete(caixa({}), HOJE), { em: 'Sem data', sub: 'Marque a primeira olhada' });
   assert.deepEqual(G.proximoLembrete(caixa({ lembrete: '2026-12-21' }), HOJE), { em: '21/12/2026', sub: 'passou há 2 dias' });
 
   // A lista do Banco Central só vai se a pessoa mexeu nela; em branco, "desde" vai nulo.

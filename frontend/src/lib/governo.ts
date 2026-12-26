@@ -30,7 +30,7 @@ export const noMeio = (nome: string): string => nome.charAt(0).toLowerCase() + n
 
 /** Uma data e, embaixo, a frase dela. */
 export type DuasLinhas = { em: string; sub: string };
-const SEM_DATA = '—';
+const SEM_DATA = 'Sem data';
 
 // ─── As certidões ────────────────────────────────────────────────────────────────────────────────────────────────────────
 

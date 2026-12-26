@@ -216,10 +216,13 @@ const abrirODocumento = (certidaoId: string, d: DocumentoDaCertidao) => void abr
 function Dados({ c, presidente, abrir }: { c: CertidaoAberta; presidente: boolean; abrir: (j: JanelaAberta) => void }) {
   const d = c.documento;
   const gerente = c.loja ? `o gerente da ${c.loja}` : 'os gerentes';
+  // Na linha de baixo: ao lado de um texto curto ("Só você"), o botão ficava colado nele.
   const botao = (rotulo: string, j: JanelaAberta) => (
-    <Button type="button" size="sm" variant="outline" className="mt-1" onClick={() => abrir(j)}>
-      {rotulo}
-    </Button>
+    <span className="mt-1 block">
+      <Button type="button" size="sm" variant="outline" onClick={() => abrir(j)}>
+        {rotulo}
+      </Button>
+    </span>
   );
   return (
     <Secao titulo="A certidão">

@@ -68,15 +68,14 @@ export function Tarefas({ itens, hoje, aoAbrir, aoMudar }: { itens: readonly Tar
 /** No alto da aba, só o que está aberto. Sem nada para fazer, não aparece. */
 export function ParaFazer({ origem, vez, aoAbrir, aoMudar }: { origem: Tarefa['origem']; vez: number; aoAbrir: (t: Tarefa) => void; aoMudar: () => void }) {
   const { l, carregar } = useLeitura(apiGoverno.tarefas, vez, 'Não consegui ler as tarefas agora.');
-  if (l.tipo === 'erro') return <Falhou msg={l.msg} tentar={carregar} />;
   const abertas = l.tipo === 'ok' ? l.v.itens.filter((t) => t.origem === origem && t.situacao === 'aberta') : [];
-  if (l.tipo !== 'ok' || !abertas.length) return null;
+  if (l.tipo === 'lendo' || (l.tipo === 'ok' && !abertas.length)) return null;
   return (
     <section aria-labelledby="gov-fazer" className="space-y-2">
       <h3 id="gov-fazer" className="font-display text-base font-bold">
         Para fazer
       </h3>
-      <Tarefas itens={abertas} hoje={l.v.hoje} aoAbrir={aoAbrir} aoMudar={aoMudar} />
+      {l.tipo === 'erro' ? <Falhou msg={l.msg} tentar={carregar} /> : <Tarefas itens={abertas} hoje={l.v.hoje} aoAbrir={aoAbrir} aoMudar={aoMudar} />}
     </section>
   );
 }
