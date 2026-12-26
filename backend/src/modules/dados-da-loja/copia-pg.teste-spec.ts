@@ -122,6 +122,7 @@ export function provaDaCopia(url: () => string): void {
         const { contagem, secoes } = await ler({ clienteId });
         expect([contagem.naoBuscadas, contagem.decisaoRetirada]).toEqual([1, 2]);
         expect(linhasDe(secoes, 'naoBuscadas')[0].linhas).toEqual([{ forte: '10/05/2027, pedido 57, Loja Centro', texto: 'O pedido ficou pronto e não foi buscado. Total: R$ 42,50.' }]);
+        expect(linhasDe(secoes, 'naoBuscadas')[0].nota).toBe('Por esta conta, a loja pode bloquear a retirada neste cadastro.');
         expect(linhasDe(secoes, 'decisaoRetirada')[0].linhas).toEqual([
           { forte: '12/05/2027, Loja Norte', texto: 'A loja liberou a retirada neste cadastro. Motivo: ligou e explicou.' },
           { forte: '11/05/2027, Loja Centro', texto: 'A loja bloqueou a retirada neste cadastro. Motivo: deixou o pedido pronto.' },

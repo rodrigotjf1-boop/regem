@@ -242,7 +242,7 @@ async function oAtendimento(l: Leitor): Promise<Secao[]> {
       linhas: naoBuscadas.map((r): Linha => ({
         forte: comVirgula(r.dia, r.numero && `pedido ${r.numero}`, r.loja), texto: emFrases('O pedido ficou pronto e não foi buscado', `Total: ${dinheiro(r.total)}`),
       })),
-      nota: 'Por esta conta, a loja pode pedir que a retirada seja paga antes.',
+      nota: 'Por esta conta, a loja pode bloquear a retirada neste cadastro.',
     }),
     ...secao('Decisão sobre a retirada', {
       chave: 'decisaoRetirada',
