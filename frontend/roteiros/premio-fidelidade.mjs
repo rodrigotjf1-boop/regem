@@ -442,6 +442,7 @@ export default async function roteiroPremioFidelidade({ nav, base, ok, foto, lar
     const entrega = await irAte(page, 'Entrega e contato');
     await entrega.locator('#lp-bairro').selectOption(BAIRRO);
     await entrega.locator('[data-campo="rua"]').first().fill('Rua de Exemplo');
+    await entrega.locator('#lp-num').fill('45'); // a rua sozinha não basta mais: número ou complemento (ERR-2008)
     const pagamento = await irAte(page, PAGAMENTO);
     const resumo = await resumoDa(pagamento);
     ok(resumo.endsWith(`Total ${reais(TAXA)}`), `${onde} · o trio sai e a taxa fica (${resumo})`);
