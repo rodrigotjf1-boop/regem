@@ -182,6 +182,25 @@ caso('o "outro horário" para os dois diz o que muda em cada um, e a saída quan
   assert.equal(aviso('18:00', '00:00', { data: '' }), null);
 });
 
+caso('uma hora para cada na mesma caixa: começa pelas de sempre e só avisa o que mudou (26/12/2026)', () => {
+  // As horas de sempre de cada um; quem não abre no dia começa pelas do outro; sem horário nenhum, 18:00 às 22:00.
+  assert.deepEqual(tela.horasDeSempre(DOIS, '2026-12-25'), { entrega: { abre: '18:00', fecha: '00:00' }, retirada: { abre: '18:00', fecha: '02:00' } });
+  assert.deepEqual(tela.horasDeSempre(DOIS, '2026-12-21'), { entrega: { abre: '18:00', fecha: '22:00' }, retirada: { abre: '18:00', fecha: '22:00' } });
+  assert.deepEqual(tela.horasDeSempre(DOIS, '2026-12-23'), { entrega: { abre: '18:00', fecha: '23:00' }, retirada: { abre: '18:00', fecha: '23:00' } });
+  assert.deepEqual(tela.horasDeSempre({ ...DOIS, horarioUnico: true }, '2026-12-25').retirada, { abre: '18:00', fecha: '00:00' });
+  assert.deepEqual(tela.horasDeSempre({}, '').entrega, { abre: '18:00', fecha: '22:00' });
+  const aviso = (fecha, daRetirada, p = {}) => tela.avisoDosDoisHorarios(DOIS, { data: '2026-12-25', dataFim: null, abre: '18:00', fecha, conjunto: 'todos', retirada: { abre: '18:00', fecha: daRetirada }, ...p });
+  assert.equal(aviso('00:00', '02:00'), null, 'as de sempre: nada muda');
+  assert.deepEqual(aviso('00:00', '01:00'), { encurta: ['retirada'], texto: 'Nesse dia, a retirada fecha às 01:00 (o normal é 02:00).', dica: 'O delivery não muda. Se a loja abre como sempre, marque "Horário normal".' });
+  assert.equal(aviso('22:00', '02:00').texto, 'Nesse dia, o delivery fecha às 22:00 (o normal é 00:00).');
+  assert.equal(aviso('22:00', '01:00').texto, 'Nesse dia, o delivery fecha às 22:00 (o normal é 00:00), e a retirada fecha às 01:00 (o normal é 02:00).');
+  // As duas iguais: o aviso de sempre. Falta uma hora: nada a dizer ainda.
+  assert.equal(aviso('00:00', '00:00').texto, 'Nesse dia, a retirada fecha às 00:00 (o normal é 02:00).');
+  assert.equal(aviso('00:00', ''), null);
+  // O domingo é igual nos dois na semana: com uma hora para cada, o que mudou aparece.
+  assert.equal(aviso('21:00', '23:00', { data: '2026-12-27' }).texto, 'Nesse dia, o delivery fecha às 21:00 (o normal é 23:00).');
+});
+
 caso('o cardápio de um dia especial só da entrega (ou só da retirada) diz qual (ERR-1981)', () => {
   assert.deepEqual(tela.textosDoOutroHorario('Natal', '18:00', '21:00', 'entrega'), { titulo: 'Hoje entregamos das 18:00 às 21:00', texto: 'Horário especial de Natal.' });
   assert.deepEqual(tela.textosDoOutroHorario('Natal', '18:00', '02:00', 'retirada'), { titulo: 'Hoje a retirada é das 18:00 às 02:00 do dia seguinte', texto: 'Horário especial de Natal.' });
