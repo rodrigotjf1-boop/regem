@@ -11,7 +11,7 @@
 //  • Em cada largura, com CADA peça ABERTA: a lista com o dinheiro do alto, a legenda, as gavetas (guia segurada, guia para lançar, janela
 //    com a conta, paga, sem a guia), os diálogos, o que falta, a leitura da guia passo a passo (lendo, os campos, bate, segurada, de outro
 //    mês, só por Pix, papel de saúde), o mês com o contador, os ajustes e a vista do gerente — sem barra para o lado, nada fora da janela,
-//    nenhum texto vazando nem esmagado; o Esc fecha só o painel de cima.
+//    nenhum texto vazando nem esmagado, nenhum valor partido na lista; o Esc fecha só o painel de cima.
 //  • Numa largura: o corpo de cada envio, campo a campo; o PIN errado; a guia de outro mês sem o botão de lançar; "conferir lá"; só a
 //    resposta da última pergunta (V64); a falha que não vira "vazio" (V37); o que outra pessoa já mudou (V141); o toque duplo (V149); o
 //    WhatsApp com o link que o servidor montou; a pergunta que sai pela loja, uma vez só e para o contato que a pessoa viu; o lembrete do
@@ -377,6 +377,20 @@ export default async function roteiroAgendaObrigacoes({ nav, base, ok, foto, lar
     ok(umaForma, `${w}: a lista numa forma só (${cartoes} em cartões e ${tabela} em tabela)`);
     await main.locator('summary', { hasText: 'O que cada situação quer dizer' }).click();
     await conferir(page, `${w}: a lista, com a legenda aberta`, main.getByText(R.lista.legenda[1].texto, { exact: true }), 'main');
+    // O navegador quebra a linha depois do hífen: o "-" ficava sozinho em cima, e o que falta no caixa lia como o que sobra.
+    const partidos = await page.evaluate(() => {
+      const achados = [];
+      const textos = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT);
+      while (textos.nextNode())
+        for (const m of textos.currentNode.textContent.matchAll(/-?R\$\s?[\d.]+,\d{2}/g)) {
+          const r = document.createRange();
+          r.setStart(textos.currentNode, m.index);
+          r.setEnd(textos.currentNode, m.index + m[0].length);
+          if (new Set([...r.getClientRects()].filter((c) => c.width > 0).map((c) => Math.round(c.top))).size > 1) achados.push(m[0]);
+        }
+      return achados;
+    });
+    ok(partidos.length === 0, `${w}: nenhum valor partido em duas linhas, nem o sinal longe do número (${partidos.join(' | ')})`);
     await tirar('lista', w < 700 ? 9000 : 4200);
 
     let g = await abrirNaLista(page, R['fgts · segurado nas contas']);

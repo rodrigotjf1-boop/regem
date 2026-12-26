@@ -236,7 +236,7 @@ export function CaixaDiaADia({ l, tentar, aoAbrir, aoAjustes }: { l: Leitura<Cai
                 {conta.faixa.texto}
               </Faixa>
               <p className="break-words text-sm">
-                {conta.saldo.texto}: <b className="font-mono font-semibold">{emReais(conta.saldo.centavos)}</b>
+                {conta.saldo.texto}: <b className="whitespace-nowrap font-mono font-semibold">{emReais(conta.saldo.centavos)}</b>
                 {conta.saldo.contas.length > 1 && (
                   <span className={`block text-xs ${texto2}`}>{conta.saldo.contas.map((c) => `${c.loja ?? 'Conta'}: ${emReais(c.centavos)}, em ${diaMes(c.em)}`).join(' · ')}</span>
                 )}
@@ -249,7 +249,8 @@ export function CaixaDiaADia({ l, tentar, aoAbrir, aoAjustes }: { l: Leitura<Cai
                 colunas={[
                   { titulo: 'Dia', celula: (d) => <b className="font-semibold">{d.quando}</b> },
                   {
-                    titulo: 'O que sai', inteira: true,
+                    // Sem este mínimo, o nome da conta sai espremido antes de a tabela virar cartões.
+                    titulo: 'O que sai', inteira: true, classe: 'min-w-56',
                     celula: (d) => (
                       <ul className="space-y-1">
                         {d.saem.map((s, i) => (
@@ -266,7 +267,7 @@ export function CaixaDiaADia({ l, tentar, aoAbrir, aoAjustes }: { l: Leitura<Cai
                   {
                     titulo: 'Saldo depois',
                     celula: (d) => (
-                      <span className={cn('font-mono font-semibold', d.saldoCentavos < 0 && 'rounded bg-destructive/15 px-1.5 py-0.5')}>
+                      <span className={cn('whitespace-nowrap font-mono font-semibold', d.saldoCentavos < 0 && 'rounded bg-destructive/15 px-1.5 py-0.5')}>
                         {emReais(d.saldoCentavos)}
                         {d.saldoCentavos < 0 && <span className="sr-only"> (não cobre)</span>}
                       </span>

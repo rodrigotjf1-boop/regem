@@ -14766,6 +14766,76 @@
         ]
       }
     },
+    "/api/v1/vendas/cupons/pedidos-de-cancelamento": {
+      "get": {
+        "operationId": "VendasController_pedidosDeCancelamento",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Vendas"
+        ]
+      }
+    },
+    "/api/v1/vendas/cupons/{id}/pedir-cancelamento": {
+      "post": {
+        "operationId": "VendasController_pedirCancelamento",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Vendas"
+        ]
+      }
+    },
+    "/api/v1/vendas/cupons/{id}/tirar-pedido-de-cancelamento": {
+      "post": {
+        "operationId": "VendasController_tirarPedidoDeCancelamento",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Vendas"
+        ]
+      }
+    },
     "/api/v1/vendas/cupons/busca": {
       "get": {
         "operationId": "VendasController_buscarCupom",
@@ -38141,6 +38211,608 @@
         },
         "tags": [
           "FornecedorRecebe"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes": {
+      "get": {
+        "operationId": "AgendaObrigacoesController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/pin": {
+      "get": {
+        "operationId": "AgendaObrigacoesController_pin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/decimo-terceiro": {
+      "get": {
+        "operationId": "AgendaObrigacoesController_decimoTerceiro",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/caixa": {
+      "get": {
+        "operationId": "AgendaObrigacoesController_caixa",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/ajustes": {
+      "get": {
+        "operationId": "AgendaObrigacoesController_ajustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      },
+      "put": {
+        "operationId": "AgendaObrigacoesController_mudarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/contador": {
+      "put": {
+        "operationId": "AgendaObrigacoesController_mudarContador",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/perguntas": {
+      "put": {
+        "operationId": "AgendaObrigacoesController_responder",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/mes/{mes}": {
+      "get": {
+        "operationId": "AgendaObrigacoesController_mes",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/mes/{mes}/mandei": {
+      "post": {
+        "operationId": "AgendaObrigacoesController_mandei",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/mes/{mes}/conferir": {
+      "post": {
+        "operationId": "AgendaObrigacoesController_conferir",
+        "parameters": [
+          {
+            "name": "mes",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/guias/ler": {
+      "post": {
+        "operationId": "AgendaObrigacoesController_lerGuia",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/arquivos": {
+      "post": {
+        "operationId": "AgendaObrigacoesController_guardarArquivo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/guias": {
+      "post": {
+        "operationId": "AgendaObrigacoesController_registrarGuia",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/guias/{guiaId}/lancar": {
+      "post": {
+        "operationId": "AgendaObrigacoesController_lancarGuia",
+        "parameters": [
+          {
+            "name": "guiaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/guias/{guiaId}/descartar": {
+      "post": {
+        "operationId": "AgendaObrigacoesController_descartarGuia",
+        "parameters": [
+          {
+            "name": "guiaId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/{id}": {
+      "get": {
+        "operationId": "AgendaObrigacoesController_abrir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/{id}/conta": {
+      "get": {
+        "operationId": "AgendaObrigacoesController_contaDaJanela",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/{id}/folha": {
+      "put": {
+        "operationId": "AgendaObrigacoesController_informarFolha",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/{id}/baixa": {
+      "post": {
+        "operationId": "AgendaObrigacoesController_darBaixa",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/{id}/desfazer-baixa": {
+      "post": {
+        "operationId": "AgendaObrigacoesController_desfazerBaixa",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/{id}/recibo": {
+      "post": {
+        "operationId": "AgendaObrigacoesController_juntarRecibo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/{id}/desfazer-recibo": {
+      "post": {
+        "operationId": "AgendaObrigacoesController_desfazerRecibo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/{id}/perguntar": {
+      "post": {
+        "operationId": "AgendaObrigacoesController_perguntar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/{id}/mandar-pergunta": {
+      "post": {
+        "operationId": "AgendaObrigacoesController_mandarPergunta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
+        ]
+      }
+    },
+    "/api/v1/agenda-obrigacoes/{id}/avisar-presidente": {
+      "post": {
+        "operationId": "AgendaObrigacoesController_avisarPresidente",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AgendaObrigacoes"
         ]
       }
     },

@@ -17,7 +17,6 @@ import type { Situacao } from './mister-avisos.regras';
 //  • O que não deu para ler continua como está: o aviso aberto volta igual, e a rotina não o fecha (V37).
 //  • Com a agenda desligada, nada: o que estava aberto se fecha calado.
 
-
 export async function situacoesDaAgenda(
   db: Pick<DrizzleDB, 'execute'>, agenda: AgendaParaAvisarService | undefined, empresas: readonly string[] | undefined, agora: Date,
 ): Promise<Situacao[]> {

@@ -3,7 +3,6 @@ import type { AuthUser } from '../../auth/auth-user';
 import { podeAcessar } from '../../auth/permissoes';
 import { agendaObrigacoesLigada } from '../../common/agenda-obrigacoes';
 import { horaNoFuso } from '../../common/data';
-
 import { BaseDaAgenda } from '../agenda-obrigacoes/base-da-agenda.service';
 import { CaixaDaAgendaService } from '../agenda-obrigacoes/caixa-da-agenda.service';
 import { PerguntaAoContadorService } from '../agenda-obrigacoes/pergunta-ao-contador.service';
