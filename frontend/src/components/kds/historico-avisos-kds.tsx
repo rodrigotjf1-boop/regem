@@ -70,7 +70,9 @@ export function HistoricoAvisosKds({ avisos, kdsId }: { avisos: AvisosDoKds; kds
     () =>
       (rows ?? []).map((a) => {
         const s = situacaoDoAviso(a, avisos, kdsId);
-        return { ...a, ...s, urg: a.prioridade === 'danger' || a.fica === true, ic: AVISOS_DA_TELA.find((t) => t.k === a.tipo)?.ic ?? '🔔' };
+        // O pedido de medida fica até alguém anotar, e não é urgente (a mesma conta do servidor).
+        const urg = a.prioridade === 'danger' || (a.fica === true && a.tipo !== 'medida');
+        return { ...a, ...s, urg, ic: AVISOS_DA_TELA.find((t) => t.k === a.tipo)?.ic ?? '🔔' };
       }),
     [rows, avisos, kdsId],
   );

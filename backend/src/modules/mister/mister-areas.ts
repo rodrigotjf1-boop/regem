@@ -74,6 +74,13 @@ const DO_AVISO: Record<string, Area> = {
   conta_nao_chegou: 'Financeiro',
   conta_no_extrato: 'Financeiro',
   conta_golpe_do_pix: 'Financeiro',
+  // Conciliação (CN5).
+  conciliacao_nao_caiu: 'Financeiro',
+  conciliacao_taxa: 'Financeiro',
+  conciliacao_golpe: 'Financeiro',
+  conciliacao_retido: 'Financeiro',
+  conciliacao_mes: 'Financeiro',
+  conciliacao_lembrete: 'Financeiro',
   // Agenda de impostos e obrigações (O3): o caixa e o 13º são dinheiro; o resto se resolve com o contador.
   obrigacao_dia_seguro: 'Contabilidade',
   obrigacao_sem_guia: 'Contabilidade',
@@ -130,5 +137,7 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   lancar_guia: 'Contabilidade',
   confirmar_notas: 'Fiscal',
   nao_conheco_nota: 'Fiscal',
+  aceitar_diferenca: 'Financeiro',
+  fechar_conciliacao: 'Financeiro',
 };
 export const areaDoProcedimento = (procedimento: unknown): Area | null => DO_PROCEDIMENTO[String(procedimento)] ?? null;

@@ -12,7 +12,7 @@
 //   • o PRAZO É TOTAL (V106): cada tentativa recebe só o que sobrou dele; a pausa que não cabe no que sobrou não acontece.
 // As três regras (`opcoesDoAgente`, `ehFalhaDeAbertura`, `pausaAntesDeTentarDeNovo`) são CÓPIA das do `rede-regras.mjs` (o daemon
 // é ESM e roda fora da API); o `painel-r1.spec.ts` confere as duas na MESMA tabela de casos e o texto das expressões (V74).
-import { Agent, fetch as fetchDoUndici } from 'undici';
+import { Agent, fetch as fetchDoUndici, type FormData } from 'undici';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -67,7 +67,13 @@ export function ehTransitorio(causa: string): boolean {
 const GATEWAY_5XX = new Set([502, 503, 504]);
 
 export type RespostaDaNuvem = { ok: boolean; status: number; json(): Promise<any>; text(): Promise<string> };
-export type PedidoDaNuvem = { method: 'GET' | 'POST'; headers: Record<string, string>; body?: string; signal: AbortSignal };
+/**
+ * O que vai no corpo: texto (o JSON já escrito) ou um formulário com arquivo. O formulário é o `FormData` do PACOTE `undici`: o `fetch`
+ * dele não reconhece o global do Node e mandaria o texto "[object FormData]". Ele se lê de novo a cada tentativa: a que falhou na
+ * abertura não gasta o arquivo. Com ele, o `content-type` fica por conta do `fetch` (é lá que vai a divisão das partes).
+ */
+export type CorpoDaChamada = string | FormData;
+export type PedidoDaNuvem = { method: 'GET' | 'POST'; headers: Record<string, string>; body?: CorpoDaChamada; signal: AbortSignal };
 /** Quem leva o pedido (o spec troca por um falso; na API, o fetch do undici com o agente único). */
 export type Transporte = (url: string, pedido: PedidoDaNuvem) => Promise<RespostaDaNuvem>;
 
@@ -94,7 +100,7 @@ export class ErroDaNuvem extends Error {
 export type OpcoesDaChamada = {
   metodo?: 'GET' | 'POST';
   headers?: Record<string, string>;
-  corpo?: string;
+  corpo?: CorpoDaChamada;
   /** O prazo TOTAL, somadas as tentativas e as pausas (V106). */
   prazoTotalMs: number;
   tentativas?: number;

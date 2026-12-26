@@ -162,6 +162,8 @@ import {
 } from './mister-avisos-notas-compra';
 import { botoesDoFiscal, fiscalPelaConexao, fiscalPodeIrA, TIPOS_DO_FISCAL } from './mister-avisos-fiscal';
 import { MisterFiscalAvisosService } from './mister-fiscal-avisos.service';
+import { botoesDaConciliacao, conciliacaoPelaConexao, conciliacaoPodeIrA, TIPOS_DA_CONCILIACAO } from './mister-avisos-recebiveis';
+import { MisterRecebiveisAvisosService } from './mister-recebiveis-avisos.service';
 import { botoesDoVencimento } from './mister-acoes-vencimentos';
 import { marcoDoConsignado, semanaDoDet, situacaoDoConsignado, situacaoDoDet } from './mister-lembretes-do-trabalho';
 import {
@@ -266,6 +268,8 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DA_AGENDA,
   // Notas de compra (N3): a nota respondida, a que mudou e a que chegou ao último dia seguro também saem caladas.
   ...TIPOS_DE_NOTA_DE_COMPRA,
+  // Conciliação (CN5): o que caiu, o que a pessoa respondeu e o mês fechado também — quem respondeu já viu na hora.
+  ...TIPOS_DA_CONCILIACAO,
 ];
 /** O e-mail à Diretoria que falhou: quantas vezes tentar (uma por volta), e quanto esperar pela réplica que abriu o aviso. */
 const TENTATIVAS_DO_EMAIL = 3;
@@ -369,6 +373,8 @@ export class MisterAvisosService implements OnModuleInit {
     @Optional() private readonly contas?: ContasParaAvisarService,
     // Leitor de documentos (LD3): o cartão do papel que espera na caixa do presidente, montado na hora do envio.
     @Optional() private readonly caixa?: MisterLeitorCaixaService,
+    // Conciliação (CN5): o repasse que não caiu, a taxa, o golpe, o retido e o mês. Sem ele, ou com a conciliação desligada, nada.
+    @Optional() private readonly daConciliacao?: MisterRecebiveisAvisosService,
     // Agenda de impostos e obrigações (O3): o que vence, a guia que não chegou e o caixa, lidos pelo serviço dela.
     @Optional() private readonly agenda?: AgendaParaAvisarService,
   ) {}
@@ -568,6 +574,8 @@ export class MisterAvisosService implements OnModuleInit {
     if (!notaPodeIrA(a, String(v!.nivel ?? ''))) return false;
     // Leitor de documentos (LD3): o papel mandado, também. A agenda de obrigações (O3), inteira.
     if (!leitorPodeIrA(a, v!) || !agendaPodeIrA(a, v!.nivel)) return false;
+    // Conciliação (CN5): os repasses e o banco, também.
+    if (!conciliacaoPodeIrA(a, String(v!.nivel ?? ''))) return false;
     const fim =a.resolvidoEm ? new Date(a.resolvidoEm).getTime() : Date.now();
     const texto =
       // O consumo fora do normal não se "resolve": quem toca depois lê a mesma conta.
@@ -657,8 +665,10 @@ export class MisterAvisosService implements OnModuleInit {
       case 'fiscal_datas':
         return botoesDoFiscal(a, nivel);
       default:
+        if (ehAvisoDasContas(a.tipo)) return botoesDoAvisoDasContas(a, nivel);
         if (ehAvisoDaAgenda(a.tipo)) return botoesDoAvisoDaAgenda(a, nivel);
-        return ehAvisoDasContas(a.tipo) ? botoesDoAvisoDasContas(a, nivel) : botoesDoAvisoDoLeitor(a, nivel);
+        // Conciliação (CN5): o texto para quem paga, "Reconheço", fechar o mês com o PIN e a tela.
+        return ehAvisoDoLeitor(a.tipo) ? botoesDoAvisoDoLeitor(a, nivel) : botoesDaConciliacao(a, nivel);
     }
   }
 
@@ -1015,7 +1025,10 @@ export class MisterAvisosService implements OnModuleInit {
     // 21) Contas a pagar (C3; protótipo `regem-contas-a-pagar.html`): o que vence, a segurada, o aviso de corte, a de todo mês que não
     //     chegou, o pagamento no extrato, o fornecedor que mudou e a devolução do Pix. Só com `CONTAS_CONFERIDAS` ligada.
     if (dasContas) fora.push(...dasContas);
-    // 22) A agenda de impostos e obrigações (O3; protótipo `regem-agenda-obrigacoes.html`): o último dia seguro, a guia que não chegou, o que
+    // 22) A conciliação (CN5; protótipo `regem-conciliacao.html`): um aviso por recebimento que pede o presidente, o mês que bateu e o
+    //     extrato que ficou para trás. A leitura que falha não fecha o que está aberto.
+    if (this.daConciliacao) fora.push(...(await this.daConciliacao.situacoes(soEmpresas, agora)));
+    // 23) A agenda de impostos e obrigações (O3; protótipo `regem-agenda-obrigacoes.html`): o último dia seguro, a guia que não chegou, o que
     //     vence, a declaração sem recibo, a janela, o caixa e o 13º. Só com `AGENDA_OBRIGACOES` ligada.
     fora.push(...(await situacoesDaAgenda(this.db, this.agenda, soEmpresas, agora)));
     return fora;
@@ -2392,11 +2405,11 @@ export class MisterAvisosService implements OnModuleInit {
       // Vencimentos (V1, VD-2): o papel da loja também (contrato e seguro só o presidente vê).
       // Notas de compra (N3): também — o que é só do presidente, e o nome que o fornecedor escreveu na nota (texto de fora).
       // Fiscal do restaurante (FR4): também, que é só do presidente. Contas a pagar (C3): também — o aluguel, o seguro e a suspeita são
-      // só do presidente, e o nome de quem cobra vem de fora. Leitor de documentos (LD3): também — o papel mandado é só do presidente. Agenda
-      // de obrigações (O3): também, que é só do presidente.
+      // só do presidente, e o nome de quem cobra vem de fora. Leitor de documentos (LD3): também — o papel mandado é só do presidente.
+      // Conciliação (CN5): também — os repasses e o banco são só do presidente. Agenda de obrigações (O3): também, que é só dele.
       const sensiveis = [
         ...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO, ...TIPOS_DE_NOTA_DE_COMPRA, ...TIPOS_DO_FISCAL, ...TIPOS_DAS_CONTAS, ...AVISOS_DO_LEITOR,
-        ...TIPOS_DA_AGENDA,
+        ...TIPOS_DA_CONCILIACAO, ...TIPOS_DA_AGENDA,
       ];
       const abertos = linhas(
         await this.db.execute(sql`
@@ -2498,8 +2511,9 @@ export class MisterAvisosService implements OnModuleInit {
       notaPodeIrA(a, l.nivel) &&
       fiscalPodeIrA(a, l.nivel) &&
       contaPodeIrA(a, l.nivel) &&
-      agendaPodeIrA(a, l.nivel) &&
-      leitorPodeIrA(a, l);
+      leitorPodeIrA(a, l) &&
+      conciliacaoPodeIrA(a, l.nivel) &&
+      agendaPodeIrA(a, l.nivel);
     const alvo = new Map<string, { destino: Destino; l: any; motivo?: string }>();
     const pausados = new Map<string, any>();
     for (const papel of papeis) {
@@ -2594,11 +2608,11 @@ export class MisterAvisosService implements OnModuleInit {
         const podePausar = l.nivel === 'presidente' || podeAcessar((l.permissoes ?? perfilPadrao(l.nivel).permissoes) as any, 'delivery');
         const daPausa = !parado && a.tipo === 'servidor_sem_sinal' && (fase === 'abriu' || fase === 'escalou') && !semJanela && podePausar ? botoesDoServidorSemSinal() : [];
         const doAviso = daPausa.length ? daPausa : !valeComOMisterParado(a.tipo, parado) || (a.tipo === 'ponto_oficial_parou' && semJanela) ? [] : this.botoesDoAviso(a, String(l.nivel ?? ''));
-        // Notas de compra (N3), fiscal do restaurante (FR4), contas a pagar (C3) e agenda de obrigações (O3): pela conexão por QR, sem os botões
-        // e com o lugar de responder.
+        // Notas de compra (N3), fiscal do restaurante (FR4), contas a pagar (C3), conciliação (CN5) e agenda de obrigações (O3): pela conexão
+        // por QR, sem os botões e com o lugar de responder.
         const { texto, botoes } = ehDeUmaConta(a)
           ? contaPelaConexao(paraEsta, doAviso, semJanela)
-          : agendaPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela);
+          : agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela);
         await this.numero.enviar(
           l.telefone,
           daCaixa ? daCaixa.resposta : comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },

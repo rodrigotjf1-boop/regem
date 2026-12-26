@@ -93,9 +93,9 @@ export function montarAgendaNoMister(nome: string) {
     }
   }
   const propostas = new MisterPropostasService(db, numero, entrada, undefined, casa.auditoria, modulos);
-  // O construtor dos avisos tem 17 peças; a agenda é a última.
+  // O construtor dos avisos tem 18 peças; a agenda é a última.
   const avisos: MisterAvisosService = new (AvisosSoDaAgenda as any)(
-    db, new MisterAvisosConfigService(db, casa.auditoria), numero, modulos, undefined, undefined, entrada, propostas, ...Array(8).fill(undefined), casa.agenda.paraAvisar,
+    db, new MisterAvisosConfigService(db, casa.auditoria), numero, modulos, undefined, undefined, entrada, propostas, ...Array(9).fill(undefined), casa.agenda.paraAvisar,
   );
   const { agenda } = casa;
   const ferramentas: MisterFerramentasService = new (MisterFerramentasService as any)(db, modulos, ...Array(9).fill({}));

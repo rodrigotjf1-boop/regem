@@ -75,6 +75,10 @@ describe('os botões e os minutos', () => {
     expect(pedidoJaPago({ pago: false, total: '50.00', pagamentos: [{ rotulo: 'pix', valor: 30, prepago: true }, { rotulo: 'dinheiro', valor: 20 }] })).toBe(false);
     expect(pedidoJaPago({ pago: false, total: 50, pagamentos: null })).toBe(false); // paga na entrega
     expect(pedidoJaPago({ pago: false, total: 0 })).toBe(false); // total zerado: o lado seguro
+    // O prêmio da fidelidade cobriu tudo (25/12/2026): nada a receber na porta, então "Deixe na portaria" aparece.
+    expect(pedidoJaPago({ pago: false, total: '0.00', desconto: '42.90' })).toBe(true);
+    expect(pedidoJaPago({ pago: false, total: '0.00', desconto: '0.00', descontos: [{ origem: 'fidelidade', quemBanca: 'loja', valor: 42.9 }] })).toBe(true);
+    expect(pedidoJaPago({ pago: false, total: '8.00', desconto: '42.90' })).toBe(false); // o item à parte se paga na porta
     expect(pedidoJaPago({} as any)).toBe(false);
   });
 

@@ -2,6 +2,7 @@ import { paraOWhatsapp } from '../whatsapp/formato-da-resposta';
 import type { GrupoDeAvisoEscrito } from './mister-conversa-config.service';
 import { TIPOS_DO_FISCAL } from './mister-avisos-fiscal';
 import { AVISOS_DO_LEITOR } from './mister-avisos-leitor';
+import { TIPOS_DA_CONCILIACAO } from './mister-avisos-recebiveis';
 import { TIPOS_DE_AVISO, type TipoDeAviso } from './mister-avisos.regras';
 
 // OS AVISOS ESCRITOS PELO MISTER (versão 4, fase M4c; protótipo `mockups/regem-mister-jeito-memoria.html`, aprovado pelo
@@ -33,9 +34,10 @@ const GRUPO_ESCRITO: Record<string, GrupoDeAvisoEscrito> = {
 /**
  * Os avisos que ficam SEMPRE no texto fixo, mesmo no grupo escrito (o protótipo diz "Sem IA: o texto é fixo"). Os do fiscal levam o
  * código, a conta e o "enviar N": nada disso se reescreve, e o nome do produto não vai à IA que escreve. Os do leitor de documentos levam
- * o que saiu de um papel, com a data e a conta feitas pelo Regem.
+ * o que saiu de um papel, com a data e a conta feitas pelo Regem. Os da conciliação, também: o que caiu no banco não vai à IA sem alguém
+ * perguntar (CN-18).
  */
-const SEMPRE_FIXO = new Set<string>(['feriado_chegando', ...TIPOS_DO_FISCAL, ...AVISOS_DO_LEITOR]);
+const SEMPRE_FIXO = new Set<string>(['feriado_chegando', ...TIPOS_DO_FISCAL, ...AVISOS_DO_LEITOR, ...TIPOS_DA_CONCILIACAO]);
 export function grupoEscritoDoTipo(tipo: string): GrupoDeAvisoEscrito | null {
   if (SEMPRE_FIXO.has(tipo)) return null;
   const t = TIPOS_DE_AVISO.find((x) => x.tipo === tipo);

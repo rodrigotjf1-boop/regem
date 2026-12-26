@@ -192,6 +192,20 @@ describe('resumo do pedido registrado pelo robô', () => {
     expect(resumoDoPedido({ ...deGraca, desconto: '0' }, { formaNome: 'Dinheiro' }).texto).toContain('💳 *Pagamento*\nDinheiro');
   });
 
+  // O NOME DO DESCONTO (pedido do dono, 25/12/2026): o do plano de fidelidade sai com o nome, separado do cupom e do cashback.
+  it('o desconto do plano sai como "Desconto plano fidelidade", separado do resto; de graça, nem forma nem troco', () => {
+    const doPlano = { origem: 'fidelidade', quemBanca: 'loja', rotulo: 'Fidelidade', valor: 60 };
+    const dois = resumoDoPedido({ ...PED, desconto: '64.00', total: '6.80', descontos: [doPlano, { origem: 'cupom', quemBanca: 'loja', rotulo: 'Cupom X', valor: 4 }] });
+    expect(dois.texto).toContain('\nDesconto plano fidelidade: −R$ 60,00\nDesconto: −R$ 4,00\n💰 *Total: R$ 6,80*');
+    const deGraca = resumoDoPedido(
+      { ...PED, tipo: 'retirada', taxaEntrega: '0', trocoPara: '100', desconto: '65.80', total: '0', formaPagamento: 'dinheiro', descontos: [{ ...doPlano, valor: 65.8 }] },
+      { formaNome: 'Dinheiro' },
+    );
+    expect(deGraca.texto).toContain('\nDesconto plano fidelidade: −R$ 65,80\n💰 *Total: R$ 0,00*');
+    expect(deGraca.texto).toContain('💳 *Pagamento*\nNada a pagar neste pedido 🎉');
+    expect(deGraca.texto).not.toMatch(/Dinheiro|[Tt]roco/);
+  });
+
   // UM AVISO SÓ NO ACEITE (regra do dono, 05/12/2026): o pedido do atendente aceito na hora é avisado por este resumo — o código
   // de entrega vem aqui (o Delivery não manda o "em produção" nem o código à parte). Não aceito, o código vai no aviso do aceite.
   it('aceito na hora, entrega: o código de entrega no fim do resumo (e o aviso que ele levou); não aceito ou retirada, sem código', () => {

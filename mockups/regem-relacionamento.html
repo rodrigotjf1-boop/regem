@@ -939,6 +939,9 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px;overflow-wrap:anyw
     { id: '43', senha: 'D-43', regem: '43', nome: 'Caio', status: 'preparo', pago: true, itens: '1 Combo Smash', total: 'R$ 42,50' },
     { id: '44', senha: '', regem: '44', nome: 'Júlia', status: 'novo', pago: true, itens: '2 X-Salada · 1 Refri lata', total: 'R$ 61,80' },
     { id: '40', senha: 'D-40', regem: '40', nome: 'Renata', status: 'pronto', pago: false, itens: '1 Combo Duplo', total: 'R$ 47,00' },
+    // Sem custo (pedido do dono, 25/12/2026): o prêmio do plano de fidelidade cobriu o pedido. Não tem forma de pagamento, e a loja
+    // entrega com um toque, também com o caixa fechado.
+    { id: '46', senha: 'D-46', regem: '46', nome: 'Téo', status: 'pronto', pago: false, semCusto: true, itens: '1 Trio X-Bacon', total: 'R$ 0,00' },
     { id: '321', senha: 'D-45', regem: '45', canal: 'integrado', nome: 'Sofia', status: 'preparo', pago: true, itens: '1 X-Frango · 1 Suco', total: 'R$ 36,90' },
   ];
   // A busca (a mesma regra de `frontend/src/lib/numero-do-pedido.ts`): algarismos casam com o começo do nº do app, do nº do
@@ -968,7 +971,7 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px;overflow-wrap:anyw
   function acaoDe(p) {
     if (p.status === 'novo') return `<button type="button" class="bt pri" data-acao="aceitar" data-id="${p.id}">Aceitar</button>`;
     if (p.status === 'preparo') return `<button type="button" class="bt" data-acao="pronto" data-id="${p.id}">Avisar que está pronto</button>`;
-    return p.pago
+    return p.pago || p.semCusto
       ? `<button type="button" class="bt ok" data-acao="entregar" data-id="${p.id}">Entregar ao cliente</button>`
       : `<button type="button" class="bt ok" data-acao="cobrar" data-id="${p.id}">Cobrar e entregar</button>`;
   }
@@ -983,7 +986,7 @@ h1{font-family:var(--display);font-size:26px;margin:2px 0 4px;overflow-wrap:anyw
     return `<article class="hcard${c ? ' chegou' : ''}" aria-label="Pedido ${p.id}"><div class="l1"><b class="num" title="O número que o cliente recebeu">#${p.id}</b><span class="selo ${p.status === 'pronto' ? 'ok' : 'neutro'}">${STATUS[p.status]}</span><span class="dir">${p.total}</span></div>
       ${apoio ? `<span class="apoio" title="A senha do papel e do KDS e o nº do pedido no Regem">${esc(apoio)}</span>` : ''}
       ${c ? `<span class="marca-chegou">🙋 Chegou há ${minDesde(c.desde)} min · ${esc(ondeTxt(c))}</span>` : ''}
-      <div class="nome">${esc(p.nome)} · ${p.pago ? 'pago online' : 'paga na retirada'}</div><div class="itens-p">${esc(p.itens)}</div>${acaoDe(p)}</article>`;
+      <div class="nome">${esc(p.nome)} · ${p.semCusto ? 'sem custo' : p.pago ? 'pago online' : 'paga na retirada'}</div><div class="itens-p">${esc(p.itens)}</div>${acaoDe(p)}</article>`;
   }
   function desenharLoja() {
     const vivos = PEDIDOS.filter((p) => !p.entregue);

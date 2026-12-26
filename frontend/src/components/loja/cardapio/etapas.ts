@@ -5,6 +5,7 @@
 // o botão sem dizer por quê); `submitPedido()` e o servidor continuam conferindo tudo de novo.
 
 import { cnpjComLetras } from '@/lib/br';
+import { faltaNoEndereco } from './endereco-da-entrega';
 import { dadosNaEntrega, type TemplateChave } from './tipos-template';
 
 export type Etapa = 'sacola' | 'entrega' | 'dados' | 'pagamento' | 'revisar';
@@ -143,7 +144,9 @@ function faltaEntrega(s: EstadoFalta): Falta {
       if (!s.areaRaio && !c.bairroId) {
         return { campo: 'bairroId', mensagem: s.temBairros ? 'Escolha o bairro' : 'Esta loja ainda não tem área de entrega' };
       }
-      if (!String(c.rua ?? '').trim()) return { campo: 'rua', mensagem: 'Informe a rua' };
+      // A rua escrita e o número (ou o complemento, na casa sem número): a mesma regra do servidor (ERR-2008).
+      const endereco = faltaNoEndereco(c);
+      if (endereco) return endereco;
       if (s.areaRaio && !(c.lat && c.lng) && !s.entregaPeloBairro) {
         if (s.pedeBairro)
           return {

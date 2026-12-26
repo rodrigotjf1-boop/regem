@@ -152,7 +152,7 @@ describe('o drop do schema próprio de uma spec trava as tabelas de fora primeir
     expect(trava).toContain("n.nspname = 'teste_x_1'");
     expect(trava).toContain('r.relnamespace <> n.oid'); // só as de FORA do schema
     expect(trava).toContain('order by 1'); // da mais antiga para a mais nova: a mãe antes da filha
-    expect(trava).toContain('in access exclusive mode'); // o modo que o drop pede para tirar a FK
+    expect(trava).toContain('in access exclusive mode nowait'); // o modo que o drop pede para tirar a FK, sem esperar (ERR-1991)
     expect(apagarEsquemaDeTeste('teste_x_1')).toBe(`${trava};\ndrop schema if exists teste_x_1 cascade`);
   });
 
@@ -238,6 +238,49 @@ descreverPg('a trava da empresa contra a limpeza em cascata (ERR-377, Postgres)'
     } finally {
       await m.query('rollback').catch(() => {});
       await m.query('delete from empresa where id = $1', [t]).catch(() => {});
+      await m.end();
+      await d.end();
+    }
+  }, 60_000);
+
+  // Duas tabelas de fora (ERR-1991): a transação de outra spec gravou na segunda e vai ler a primeira. Quem apaga o schema
+  // não pode segurar a primeira enquanto a segunda está ocupada. As tabelas são só deste teste: nada do banco dividido trava.
+  it('o drop não segura uma tabela de fora enquanto espera a outra: a transação da outra spec segue, e o schema sai depois', async () => {
+    const sufixo = randomUUID().replace(/-/g, '').slice(0, 12);
+    const [fora, esq] = [`teste_fora_${sufixo}`, `teste_err1991_${sufixo}`];
+    const m = new Client({ connectionString: URL_PG }); // a spec que apaga o schema dela
+    const d = new Client({ connectionString: URL_PG }); // a outra spec, com a transação aberta
+    await m.connect();
+    await d.connect();
+    try {
+      await m.query(`create schema ${fora}`);
+      await m.query(`create table ${fora}.primeira (id int primary key)`);
+      await m.query(`create table ${fora}.segunda (id int primary key)`);
+      await m.query(`create schema ${esq}`);
+      await m.query(`create table ${esq}.filha (a int references ${fora}.primeira(id), b int references ${fora}.segunda(id))`);
+      const [{ pid }] = (await m.query('select pg_backend_pid() as pid')).rows;
+
+      await d.query('begin');
+      await d.query(`insert into ${fora}.segunda (id) values (1)`);
+      const apagar = m.query(apagarEsquemaDeTeste(esq));
+      apagar.catch(() => undefined); // quem confere é o `await` do fim
+      // Espera quem apaga esbarrar na segunda: dormindo entre uma volta e outra, ou (como era antes) na fila da trava.
+      let esbarrou = false;
+      for (let i = 0; i < 200 && !esbarrou; i++) {
+        await new Promise((r) => setTimeout(r, 20));
+        esbarrou = (await d.query(`select 1 from pg_stat_activity where pid = $1 and (wait_event = 'PgSleep' or wait_event_type = 'Lock')`, [pid])).rows.length > 0;
+      }
+      expect(esbarrou).toBe(true);
+      // Aqui estava o impasse: a primeira, presa por quem apaga, e quem apaga esperando a segunda.
+      await d.query(`set local lock_timeout = '900ms'`);
+      expect((await d.query(`select count(*)::int as n from ${fora}.primeira`)).rows).toEqual([{ n: 0 }]);
+      await d.query('commit');
+      await apagar;
+      expect((await d.query('select 1 from pg_namespace where nspname = $1', [esq])).rows).toEqual([]);
+    } finally {
+      await d.query('rollback').catch(() => {});
+      await m.query(apagarEsquemaDeTeste(esq)).catch(() => {});
+      await m.query(apagarEsquemaDeTeste(fora)).catch(() => {});
       await m.end();
       await d.end();
     }

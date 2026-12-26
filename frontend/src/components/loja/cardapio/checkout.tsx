@@ -6,12 +6,12 @@ import { tempoDaArea } from '@/lib/area-entrega';
 import { AvisoOrigem } from '@/components/loja/aviso-origem';
 import type { Cardapio } from './use-cardapio';
 import { EvTrilha } from '../eventos/contexto';
+import { faltaNoEndereco } from './endereco-da-entrega';
 import { rotuloAvancar, tituloEtapa, type Etapa } from './etapas';
 import { OPCOES_TEMPLATE } from './tipos-template';
 import { brl, Caixa, Foto, Ic, irAoCampo, Qtd, type NomeIcone } from './partes';
 import { PedidoIgualDialogo } from './pedido-igual-dialogo';
 import { AgendadoJanelas } from './agendado-janelas';
-import { premioNestePedido } from '@/lib/premio-do-plano';
 import { PremioNaSacola, PremioNoPagamento } from './premio-no-fechamento';
 import { PontoNoFechamento } from './ponto-no-fechamento';
 import { esperaDoMinimo, guardadoNoCampo, rotuloDoCupom, textoDaEspera } from './cupom-na-tela';
@@ -464,7 +464,7 @@ function Resumo({ c, completo }: { c: Cardapio; completo: boolean }) {
       )}
       {c.premioDesc > 0 && (
         <div className="gr">
-          <span>Prêmio · {c.premioItem?.nome ?? premioNestePedido(c.premio.recompensa)}</span>
+          <span>Desconto plano fidelidade{c.premioItem ? ` · ${c.premioItem.nome}` : ''}</span>
           <span>− {brl(c.premioDesc)}</span>
         </div>
       )}
@@ -637,7 +637,6 @@ function TipoRecebimento({ c }: { c: Cardapio }) {
 
 function Endereco({ c }: { c: Cardapio }) {
   const set = (patch: any) => c.setChk((s: any) => ({ ...s, ...patch }));
-  const [editar, setEditar] = useState(false);
   const [geo, setGeo] = useState('');
   const [cepAberto, setCepAberto] = useState(false);
   const [cep, setCep] = useState('');
@@ -649,8 +648,11 @@ function Endereco({ c }: { c: Cardapio }) {
   const localOk = c.areaRaio ? !!(c.chk.lat && c.chk.lng) || !!c.entregaPeloBairro : !!c.chk.bairroId;
   // A rua fora do mapa, entregue pelo bairro: o ponto de referência deixa de ser opcional (a regra do servidor).
   const referenciaObrigatoria = !!c.entregaPeloBairro?.peloBairro;
-  const completo = !!String(c.chk.rua ?? '').trim() && localOk;
-  // Regem Fluxo: endereço já conhecido aparece resumido, com "Trocar".
+  const completo = !faltaNoEndereco(c.chk) && localOk;
+  // Regem Fluxo: o endereço que JÁ estava completo ao abrir a etapa aparece resumido, com "Trocar". O formulário aberto só
+  // fecha saindo da etapa: antes, a primeira letra da rua o fechava, e o pedido saía com "R" no endereço (ERR-2008).
+  const [editar, setEditar] = useState(!completo);
+  if (!completo && !editar) setEditar(true);
   const resumido = c.template === 'fluxo' && completo && !editar && c.temCliente;
   const ehSalvo = (e: any) => (e.logradouro ?? '') === (c.chk.rua ?? '') && String(e.numero ?? '') === String(c.chk.numero ?? '');
   const jaSalvo = salvos.some(ehSalvo);
@@ -777,7 +779,7 @@ function Endereco({ c }: { c: Cardapio }) {
             placeholder={referenciaObrigatoria ? 'Perto de quê? Cor do portão, comércio ao lado' : 'Apto, bloco, referência'}
           />
         </div>
-        <div className="c-f">
+        <div className="c-f" data-campo="numero">
           <label htmlFor="lp-num">Número</label>
           <input
             id="lp-num"
@@ -1046,9 +1048,11 @@ function PromocoesCaixa({ c }: { c: Cardapio }) {
 }
 
 function SecaoDados({ c }: { c: Cardapio }) {
-  const [editar, setEditar] = useState(false);
   const ok = !!String(c.chk.nome ?? '').trim() && soNumeros(c.chk.telefone).length >= 10;
-  // Regem Fluxo: cliente reconhecido vê os dados resumidos, com "Trocar".
+  // Regem Fluxo: cliente reconhecido vê os dados resumidos, com "Trocar" — os que já estavam completos ao abrir a etapa (a
+  // primeira letra do nome fechava o formulário, como a da rua: ERR-2008).
+  const [editar, setEditar] = useState(!ok);
+  if (!ok && !editar) setEditar(true);
   if (c.template === 'fluxo' && c.temCliente && ok && !editar) {
     return (
       <div className="c-sec">

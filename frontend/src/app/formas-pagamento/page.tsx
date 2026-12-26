@@ -10,6 +10,8 @@ import { mudancasDaForma } from '@/lib/forma-pagamento';
 import { BANDEIRA_MAX_LETRAS, bandeirasDoTipo, chaveDaBandeira, porOutraBandeira, textoDasBandeiras } from '@/lib/bandeiras';
 import { uuid } from '@/lib/uuid';
 import { Shell } from '@/components/app-shell/shell';
+import { AbasDasFormas } from '@/components/conciliacao/abas-das-formas';
+import { OCombinadoDaForma } from '@/components/conciliacao/o-combinado-da-forma';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -219,6 +221,7 @@ export default function FormasPagamentoPage() {
 
   return (
     <Shell eyebrow="Financeiro" title="Formas de pagamento">
+      <AbasDasFormas>
       <div className="space-y-6">
         {/* ── Pagamento online (vitrine — integração em breve) ── */}
         <section className="space-y-3">
@@ -339,6 +342,7 @@ export default function FormasPagamentoPage() {
           </Card>
         </section>
       </div>
+      </AbasDasFormas>
 
       {/* A chave remonta a janela quando ela troca de forma (a gravada que volta no FORMA_JA_CRIADA abre limpa). */}
       {edit && <ModalForma key={edit.id ?? edit.chave ?? 'nova'} forma={edit} onFechar={() => !salvando && setEdit(null)} onSalvar={salvar} onRemover={remover} salvando={salvando} />}
@@ -538,6 +542,8 @@ function ModalForma({ forma, onFechar, onSalvar, onRemover, salvando }: any) {
             </p>
           </div>
         )}
+
+        <OCombinadoDaForma tipo={f.tipo} />
       </div>
     </Dialogo>
   );

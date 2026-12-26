@@ -27,9 +27,9 @@ import { linhaTaxaServico } from './taxa-servico';
 const XSD = join(__dirname, 'xsd');
 const arquivo = (nome: string) => ({ fileName: nome, contents: readFileSync(join(XSD, nome), 'utf8') });
 
-async function validar(xml: string) {
+async function validar(...xmls: string[]) {
   const r = await validateXML({
-    xml: [{ fileName: 'nfe.xml', contents: xml }],
+    xml: xmls.map((contents, i) => ({ fileName: i ? `nfe-${i}.xml` : 'nfe.xml', contents })),
     schema: [arquivo('nfe_v4.00.xsd')],
     preload: [
       'leiauteNFe_v4.00.xsd',
@@ -119,6 +119,19 @@ describe('o XML que emitimos passa no schema oficial da NF-e 4.00', () => {
     );
     expect(await validar(xml)).toEqual({ valido: true, erros: '' });
     expect(xml).toContain('<xCpl>LOJA 02</xCpl>'); // recebido da config e escrito de verdade
+  }, 120000);
+
+  // O MEIO DE PAGAMENTO (25/12/2026): a venda do delivery guarda a forma pelo nome, e cada uma tem de passar no esquema — o 99 com a
+  // descrição no lugar dela (entre o meio e o valor), o cartão e o Pix com o grupo card, e a nota que o prêmio da fidelidade zerou.
+  it('cada forma de pagamento gravada na venda, e a nota de R$ 0,00, passam no esquema', async () => {
+    const formas = ['Dinheiro', 'Cartão de crédito', 'Cartão de débito', 'Pix', 'Vale-refeição', 'Vale-alimentação', 'Pago online', 'A combinar', 'multiplo', 'Conta do mês & "cia" 🎉'];
+    const notas = formas.map((forma) => assinada(entrada({ forma })));
+    const deGraca = assinada(entrada({ forma: 'A combinar', desconto: 1 }));
+    expect(deGraca).toContain('<vNF>0.00</vNF>');
+    expect(await validar(...notas, deGraca)).toEqual({ valido: true, erros: '' });
+    // O esquema vê a descrição fora do lugar: é ele que segura a ordem.
+    const trocada = assinada(entrada({ forma: 'Pago online' })).replace(/(<xPag>[^<]*<\/xPag>)(<vPag>[^<]*<\/vPag>)/, '$2$1');
+    expect((await validar(trocada)).valido).toBe(false);
   }, 120000);
 
   // O grupo `dest` e o `infIntermed` são novos no nosso XML, e é justamente aí que o schema

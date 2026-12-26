@@ -16,6 +16,7 @@ import { TelemetriaLogger } from './common/telemetria-logger';
 import { rotinasDesligadas } from './common/rotinas';
 import { TelemetriaExceptionFilter } from './common/telemetria-exception.filter';
 import { aceitarRelatosDoNavegador } from './common/corpo-do-relato';
+import { opcoesDeCors } from './common/cors';
 import { ROTAS_FORA_DO_PREFIXO } from './modules/integracao-api/ligacao.regras';
 import { setDefaultResultOrder } from 'node:dns';
 
@@ -139,13 +140,7 @@ async function bootstrap() {
       '[SEGURANÇA] CORS_ORIGIN="*" na nuvem — troque pela lista dos seus domínios (ex.: https://app.dmsregem.com).',
     );
   }
-  app.enableCors(
-    !corsOrigin
-      ? { origin: true, credentials: true } // dev: reflete a origem e permite cookie
-      : corsOrigin.trim() === '*'
-        ? { origin: true } // edge/LAN: '*' NÃO pode ir com credentials → Bearer, não cookie
-        : { origin: corsOrigin.split(',').map((o) => o.trim()), credentials: true }, // nuvem: cookie httpOnly (app.→api.)
-  );
+  app.enableCors(opcoesDeCors(corsOrigin));
 
   // Prefixo versionado da API: /api/v1/* — menos os metadados do recurso protegido do Hub DMS
   // (RFC 9728: `/.well-known/oauth-protected-resource/api/v1/integracao`, na raiz do domínio).

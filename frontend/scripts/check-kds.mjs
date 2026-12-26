@@ -456,6 +456,24 @@ try {
     assert.equal(k.escolherAlertaDoRodape([]), null);
   });
 
+  // As medidas da cozinha (mig 622): o pedido de medir um equipamento fica no rodapé até alguém anotar, então espera atrás de todos, até do
+  // positivo; a comida que esfria tem 2 horas e segue a prioridade dela. O que a tela esconde não está na faixa: o de trás conta o tempo.
+  caso('rodapé: o pedido de medir um equipamento espera atrás de todos, e o escondido não segura ninguém', () => {
+    const medir = { id: 'm', prioridade: 'alta', em: '2026-11-11T10:09:00Z', ref: 'medir:aparelho:x:1', restanteSeg: 0, fica: true };
+    const esfria = { id: 'e', prioridade: 'alta', em: '2026-11-11T10:08:00Z', ref: 'medir:esfriamento:x:1', restanteSeg: 0, fica: true };
+    const fora = { id: 'f', prioridade: 'alta', em: '2026-11-11T10:07:00Z', ref: 'fora:aparelho:x:1', restanteSeg: 0, fica: true };
+    const info = { id: 'i', prioridade: 'info', em: '2026-11-11T10:01:00Z', restanteSeg: 5 };
+    const ok = { id: 'o', prioridade: 'ok', em: '2026-11-11T10:00:00Z', restanteSeg: 5 };
+    assert.deepEqual(k.ordenarAlertas([medir, ok, fora, esfria, info]).map((a) => a.id), ['e', 'f', 'i', 'o', 'm']);
+    assert.equal(k.escolherAlertaDoRodape([medir]).id, 'm', 'sozinho, ele aparece');
+    const contar = (as, naTela) => k.passarUmSegundo(as, naTela).map((a) => `${a.id}:${a.restanteSeg}`);
+    assert.deepEqual(contar([medir, ok]), ['m:0', 'o:4'], 'o que sai sozinho passa na frente e conta');
+    assert.deepEqual(contar([esfria, info]), ['e:0', 'i:5'], 'o que esfria segura os outros, como todo o que fica');
+    assert.deepEqual(contar([esfria, info], (a) => a.id !== 'e'), ['e:0', 'i:4'], 'escondido: não está na faixa');
+    const soEscondido = [esfria];
+    assert.equal(k.passarUmSegundo(soEscondido, () => false), soEscondido, 'nada na faixa, nada muda');
+  });
+
   caso('aviso: o texto é título — detalhe; a prioridade se lê pela palavra (desconhecida = atenção)', () => {
     assert.equal(k.textoDoAlerta({ titulo: 'Pedido alterado', detalhe: 'Senha D-12' }), 'Pedido alterado — Senha D-12');
     assert.equal(k.textoDoAlerta({ titulo: 'Lavar as mãos' }), 'Lavar as mãos');
@@ -739,6 +757,23 @@ try {
     assert.equal(k.situacaoDoAviso({ tipo: 'loja', em, duracaoSeg: 120 }, preparo, null, hora).texto, 'Saiu sozinho depois de 120 s');
     assert.equal(k.tempoDepois(em, '2026-11-12T20:00:12.000Z'), '12 s depois');
     assert.equal(k.tempoDepois(em, '2026-11-12T22:00:00.000Z'), '2 h depois');
+  });
+
+  // As medidas da cozinha (mig 622): o pedido sai com a medida, e não com o "Ciente"; sem resposta, quando deixa de valer.
+  caso('histórico: o pedido de medida diz quem anotou, o que ainda espera e o que saiu sem resposta', () => {
+    const recebe = k.avisosDoKds('producao', null);
+    const em = '2026-11-12T20:00:00.000Z';
+    const situacao = (a, avisos = recebe) => k.situacaoDoAviso({ tipo: 'medida', em, ...a }, avisos, null, () => '20:01');
+    const [medir, fora] = [{ ref: 'medir:aparelho:x:1' }, { ref: 'fora:aparelho:x:1' }];
+    const quem = (quando) => ({ ciente: { em: quando, por: 'Rafael' } });
+    assert.deepEqual(situacao({ ...medir, fica: true }), { texto: 'Esperando: fica no rodapé até alguém anotar a medida', mostrado: true, semCiente: true });
+    assert.deepEqual(situacao({ ...fora, fica: true }), { texto: 'Esperando: fica no rodapé até alguém dizer o que foi feito', mostrado: true, semCiente: true });
+    assert.deepEqual(situacao({ ...medir, fica: false }), { texto: 'Saiu sem resposta', mostrado: true, semCiente: false });
+    assert.equal(situacao({ ...medir, fica: true, ...quem('2026-11-12T20:04:00.000Z') }).texto, 'Anotado: Rafael às 20:01 (4 min depois)');
+    assert.equal(situacao({ ...fora, fica: true, ...quem('2026-11-12T20:04:00.000Z') }).texto, 'Respondido: Rafael às 20:01 (4 min depois)');
+    // Quem mediu 2 minutos antes da hora já tinha respondido: nada de "0 s depois".
+    assert.equal(situacao({ ...medir, ...quem('2026-11-12T19:58:00.000Z') }).texto, 'Anotado: Rafael às 20:01');
+    assert.equal(situacao({ ...medir, fica: true }, { ...recebe, medida: false }).texto, 'Não mostrado: esta tela não recebe "Medidas da cozinha"');
   });
 
   // 16/11/2026, pedido do dono: o cartão cancelado ficava preso — o Enter da senha o pulava ("não está na fila").
@@ -1215,7 +1250,7 @@ try {
   // login, a tela usava a seleção da estação; o aparelho (token) pedia os tipos do PADRÃO e, ao vivo, mostrava e tocava o do
   // Farol e descartava o de Gestão.
   caso('KDS-R1-49: o KDS físico usa os tipos do KDS dele (vêm na fila) na recuperação e ao vivo, e espera até saber', () => {
-    const daEstacao = { loja: true, farol: false, pausa: true, estoque: true, chegou: false, gestao: true };
+    const daEstacao = { loja: true, farol: false, pausa: true, estoque: true, chegou: false, gestao: true, medida: false };
     // os tipos da fila do aparelho: só o mapa inteiro com verdadeiro/falso vale; servidor antigo → null (o padrão)
     assert.deepEqual(k.avisosDaFilaDoAparelho(daEstacao), daEstacao);
     assert.notEqual(k.avisosDaFilaDoAparelho(daEstacao), daEstacao, 'uma cópia');
@@ -1225,6 +1260,10 @@ try {
     assert.equal(k.avisosDaFilaDoAparelho({ ...daEstacao, farol: 'nao' }), null);
     const { gestao: _g, ...semGestao } = daEstacao;
     assert.equal(k.avisosDaFilaDoAparelho(semGestao), null);
+    // o tipo que nasceu depois (as medidas da cozinha, mig 622): o servidor de antes não o manda, e os outros continuam valendo
+    const { medida: _m, ...deAntes } = daEstacao;
+    assert.deepEqual(k.avisosDaFilaDoAparelho(deAntes), { ...daEstacao, medida: true });
+    assert.equal(k.avisosDaFilaDoAparelho({ ...daEstacao, medida: 'nao' }), null);
     const farol = { tipo: 'farol', kds: null };
     const gestao = { tipo: 'gestao', kds: null };
     const cancelado = { tipo: 'cancelado', kds: null };

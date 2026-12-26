@@ -4,16 +4,16 @@ import { TIPOS_DE_AVISO, avisosDoKds, avisosPadrao, ehTipoDeAviso, lerAvisosDoKd
 // gestão desligados nas telas de preparo e ligados no despacho).
 describe('avisos do KDS', () => {
   it('preparo: sem os avisos de gestão e sem o "cliente chegou"; o resto ligado', () => {
-    expect(avisosPadrao('producao')).toEqual({ loja: true, farol: true, pausa: true, estoque: true, chegou: false, gestao: false });
+    expect(avisosPadrao('producao')).toEqual({ loja: true, farol: true, pausa: true, estoque: true, chegou: false, gestao: false, medida: true });
   });
 
   it('despacho, entrega e a tela de avisos: tudo ligado', () => {
     for (const escopo of ['despacho', 'entrega', 'avisos'])
-      expect(avisosPadrao(escopo)).toEqual({ loja: true, farol: true, pausa: true, estoque: true, chegou: true, gestao: true });
+      expect(avisosPadrao(escopo)).toEqual({ loja: true, farol: true, pausa: true, estoque: true, chegou: true, gestao: true, medida: true });
   });
 
   it('loja com um KDS só (nenhum escolhido): preparo e entrega ao mesmo tempo — só sem os de gestão', () => {
-    expect(avisosPadrao(null)).toEqual({ loja: true, farol: true, pausa: true, estoque: true, chegou: true, gestao: false });
+    expect(avisosPadrao(null)).toEqual({ loja: true, farol: true, pausa: true, estoque: true, chegou: true, gestao: false, medida: true });
     expect(avisosPadrao('')).toEqual(avisosPadrao(undefined));
   });
 
@@ -39,7 +39,7 @@ describe('avisos do KDS', () => {
   });
 
   it('os tipos', () => {
-    expect([...TIPOS_DE_AVISO]).toEqual(['loja', 'farol', 'pausa', 'estoque', 'chegou', 'gestao']);
+    expect([...TIPOS_DE_AVISO]).toEqual(['loja', 'farol', 'pausa', 'estoque', 'chegou', 'gestao', 'medida']);
     expect(ehTipoDeAviso('gestao')).toBe(true);
     expect(ehTipoDeAviso('cancelado')).toBe(false);
     expect(ehTipoDeAviso(undefined)).toBe(false);
