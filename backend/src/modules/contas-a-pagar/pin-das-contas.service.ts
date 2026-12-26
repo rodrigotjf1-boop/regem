@@ -11,8 +11,10 @@ import { conflito, linhas, proibido, recusar, TEXTOS_DAS_CONTAS } from './contas
 /** Quantas vezes o PIN pode ser errado na mesma coisa, por pessoa, em 24 horas. */
 export const TENTATIVAS_DO_PIN = 5;
 
-/** Em que a pessoa está usando o PIN: cada um tem o seu teto (o do dia, por pessoa, soma todos). */
-export type AlvoDoPin = `conta:${string}` | `fornecedor:${string}` | `quem_cobra:${string}` | 'lancar_a_mao';
+/** Em que a pessoa está usando o PIN: cada um tem o seu teto (o do dia, por pessoa, soma todos). A agenda de obrigações usa o mesmo. */
+export type AlvoDoPin =
+  | `conta:${string}` | `fornecedor:${string}` | `quem_cobra:${string}` | 'lancar_a_mao'
+  | `guia:${string}` | `obrigacao:${string}` | 'contador';
 
 /**
  * O PIN DE APROVAÇÃO nas contas a pagar (CB-3, CB-4, CB-6, CB-7, CB-14): quem confere é o mesmo lugar de sempre

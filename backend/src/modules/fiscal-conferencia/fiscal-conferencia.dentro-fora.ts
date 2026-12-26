@@ -31,7 +31,7 @@ export const impostoPorFora = (centavos: number, aliquota: bigint): number =>
 
 type DiasDaJanela = { de: string; ate: string; vale: string; cancelar: string };
 /** Quando a empresa escolhe, para quais meses, e quando dá para voltar (Resolução CGSN 140/2018, mudada pela 190 e pela 196 de 2026). */
-const JANELAS: readonly DiasDaJanela[] = [
+export const JANELAS: readonly DiasDaJanela[] = [
   { de: '2027-03-01', ate: '2027-03-31', vale: 'de julho a dezembro de 2027', cancelar: 'de 01 a 31/05/2027' },
   { de: '2027-09-01', ate: '2027-09-30', vale: 'de janeiro a junho de 2028', cancelar: 'de 01 a 30/11/2027' },
 ];

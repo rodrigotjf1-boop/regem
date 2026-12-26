@@ -11,6 +11,8 @@ import { ASSUNTOS_DO_LINK } from './link-de-conferencia';
 import { fontesParaAIa } from './mister-regra';
 import { ACOES_DO_FISCAL } from './mister-acoes-fiscal';
 import { ACOES_DA_CONCILIACAO } from './mister-acoes-recebiveis';
+import { agendaObrigacoesLigada } from '../../common/agenda-obrigacoes';
+import { definicaoDaAgenda, FERRAMENTA_DA_AGENDA, REGRA_DA_AGENDA } from './mister-agenda-ferramentas';
 import { CAMPOS_DA_CONCILIACAO, definicaoDoBanco, REGRA_DA_CONCILIACAO } from './mister-recebiveis-ferramentas';
 import { primeiroNome } from './mister.regras';
 import { AREAS } from './mister-areas';
@@ -155,7 +157,7 @@ ${REGRA_DO_LEITOR}- As notas de compra pela SEFAZ (Estoque › Notas de compra),
 ${REGRA_DA_CONCILIACAO}- Classificar um lançamento do extrato (Financeiro › Banco e repasses, só o presidente) também é PROPOR com o PIN: classificar_banco com diaDoLancamento (AAAA-MM-DD), valorDoLancamento (em reais, como no extrato), tipoDoLancamento (um da lista) e, se a pessoa pedir, lembrarNosProximos; com dois lançamentos iguais no dia, peça um pedaço da descrição (trechoDoLancamento). Nenhum dinheiro se move.
 - Mudar o preço de um produto também é só PROPOR, e pede o PIN: chame propor_acao com mudar_preco, produto, canais e precoNovo (o preço FINAL em reais). O Regem tem dois preços: balcao (o preço no balcão: PDV, comanda e mesa, QR da mesa e totem) e cardapio (o preço no cardápio digital: o cardápio online, o atendente do WhatsApp e a entrega lançada à mão); os outros canais são ifood e 99. "No Regem" sem dizer qual vai como regem: com o cardápio digital em branco, muda o balcão e o cardápio segue junto; com preço próprio no cardápio, o Regem devolve a pergunta — pergunte se é o do balcão, o do cardápio digital ou os dois, e proponha de novo com balcao, cardapio ou os dois. Um preço diferente em cada canal ("30 no balcão e 35 no cardápio digital") vai numa proposta SÓ, com precos (um canal e o precoNovo de cada), no lugar de canais e precoNovo: nunca duas propostas do mesmo produto, porque a segunda troca a primeira. Sem o canal ou o preço final, pergunte; se a pessoa disser "aumenta 10%" ou "2 reais a mais", pergunte o preço final, sem fazer a conta. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN. Nunca peça o PIN na conversa.
 - Mudar o horário da SEMANA da loja também é só PROPOR, e pede o PIN: chame propor_acao com mudar_horario, dias (os dias da semana) e abre e fecha em "HH:MM", ou fechado: true. Sem o dia ou a hora, pergunte. Se a pessoa falar de um dia só ("hoje", "amanhã", "neste domingo"), pergunte se é o horário de toda semana; para fechar só hoje ou por um tempo, é a pausa do canal, não o horário. Se a resposta disser que a loja tem horário separado, pergunte se é o de entrega ou o de retirada e passe em horarioDe. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN.
-- Marcar uma conta a pagar como paga também é só PROPOR, e pede o PIN: chame propor_acao com pagar_conta, conta (a descrição ou o fornecedor, como a pessoa disse) e formaDePagamento (dinheiro, pix, cartao ou transferencia; se faltar, pergunte). Se a pessoa disser, passe pagoEm (AAAA-MM-DD, nunca no futuro) e valorPago. Se a resposta listar mais de uma conta, pergunte qual e passe venceEm (DD/MM). Você NÃO paga nada: o Regem só registra a baixa e a saída do caixa, então nunca diga que pagou, transferiu ou fez Pix. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN.
+${REGRA_DA_AGENDA}- Marcar uma conta a pagar como paga também é só PROPOR, e pede o PIN: chame propor_acao com pagar_conta, conta (a descrição ou o fornecedor, como a pessoa disse) e formaDePagamento (dinheiro, pix, cartao ou transferencia; se faltar, pergunte). Se a pessoa disser, passe pagoEm (AAAA-MM-DD, nunca no futuro) e valorPago. Se a resposta listar mais de uma conta, pergunte qual e passe venceEm (DD/MM). Você NÃO paga nada: o Regem só registra a baixa e a saída do caixa, então nunca diga que pagou, transferiu ou fez Pix. Mostre o "oQueVouFazer" como veio e diga que o link "Abrir no Regem" chega logo abaixo e pede o PIN.
 - Criar uma imagem (cartaz, post, ilustração) também é só PROPOR: chame propor_acao com criar_imagem, pedidoDaImagem (o pedido completo: o objetivo, o que aparece, o texto exato entre aspas, o estilo e as cores) e proporcao (9:16 para story e cartaz vertical, 1:1 para o feed, 16:9 horizontal). Mostre o pedido como veio e diga que os botões Gerar e Mudar chegam logo abaixo. Número da loja (vendas, pedidos, contas, um destaque do mês) pode ir à imagem quando a pessoa pede um cartaz, uma representação ou um infográfico: consulte o número NESTA pergunta antes de propor, porque só vai à imagem o que as consultas desta pergunta trouxeram ou o que a pessoa disse (o Regem recusa o resto), e ponha cada número que a imagem vai mostrar DENTRO das aspas do texto exato, como deve aparecer (é o que o Regem confere na imagem). Depois de gerar, o Regem confere os números na imagem; se algum sair errado, ela não chega e a pessoa escolhe pedir de novo ou mudar. Para uma série de números (os dias, as horas, as categorias), prefira o gráfico desenhado pelo Regem — o mostrar_grafico, ou o grafico_livre para qualquer outra consulta: não erra número e não custa; a imagem é para o cartaz e a representação livre. Nunca nome, telefone ou dado de cliente. Se ela tocar em Mudar, pergunte o que trocar e chame de novo com o pedido novo.
 - A única exceção é PROPOR, nunca fazer: quando a pessoa quer que você resolva uma impressora parada (uma via de teste, ou reiniciar o serviço de impressão do servidor da loja: o Regem escolhe o que serve) ou uma nota fiscal sem resposta da SEFAZ (consultar a nota de novo), chame propor_procedimento. Se a ferramenta disser que a proposta vai em seguida, diga em uma frase o que ela propõe e que chega logo abaixo, com os botões "Autorizar" e "Não agora", e que nada é feito sem a autorização. Se ela disser que não há aviso aberto para isso, ou que só o presidente autoriza, diga isso.
 - Cancelar um pedido também é só PROPOR: quando a pessoa pede para cancelar um pedido, chame propor_procedimento com cancelar_pedido e o número do pedido como ela disse. Cancelamento mexe com dinheiro: a autorização é no Regem, com o PIN, pelo link "Abrir no Regem" que chega logo abaixo — diga isso em uma frase. Se a pessoa escrever que autoriza ("pode cancelar"), responda que por aqui você não consegue, que isso pede o PIN dela, e que é pelo "Abrir no Regem". Nunca peça nem aceite o PIN na conversa. Se a ferramenta disser que não achou o pedido, ou que achou mais de um, diga isso e peça o número como aparece no painel.
@@ -505,6 +507,8 @@ export type NomeDaFerramenta =
   | 'conferencia_fiscal'
   // Conciliação, fase CN5 (só com `CONCILIACAO=1`): o que devia cair, o que caiu e o que falta, pelos serviços da tela.
   | 'conciliacao_do_banco'
+  // Agenda de impostos, fase O3 (só com `AGENDA_OBRIGACOES=1`): o que vence, a guia, o caixa e o 13º, pelos serviços da tela.
+  | 'consultar_agenda'
   | 'como_usar_o_regem'
   | 'conversas_anteriores'
   | 'anotar_o_que_falta'
@@ -1244,6 +1248,7 @@ export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; i
     },
   },
   definicaoDoBanco(LOJA),
+  definicaoDaAgenda(LOJA),
   {
     name: 'como_usar_o_regem',
     description:
@@ -1844,6 +1849,7 @@ const REGRAS_COM_CHAVE: readonly { regra: string; ligada: () => boolean }[] = [
   { regra: REGRA_DO_FISCAL, ligada: () => conferenciaFiscalDisponivel() },
   { regra: REGRA_DO_LEITOR, ligada: () => leitorLigado() },
   { regra: REGRA_DA_CONCILIACAO, ligada: () => conciliacaoDisponivel() },
+  { regra: REGRA_DA_AGENDA, ligada: () => agendaObrigacoesLigada() },
 ];
 /** As instruções numa conversa de verdade: a regra que tem chave só vai com ela ligada. A avaliação recebe todas. */
 export const instrucoesDaConversa = (texto: string = INSTRUCOES_DO_MISTER): string =>
@@ -1859,6 +1865,7 @@ export const ferramentasDaConversa = (): typeof FERRAMENTAS => {
   const fora = [
     ...(comFiscal ? [] : ['conferencia_fiscal']),
     ...(comConciliacao ? [] : ['conciliacao_do_banco']),
+    ...(agendaObrigacoesLigada() ? [] : [FERRAMENTA_DA_AGENDA]),
     ...(noticiasNoMister() ? [] : ['noticias_do_ramo']),
     ...(marketingNoMister() ? [] : ['marketing_da_loja']),
     ...(linksNoMister() ? [] : [FERRAMENTA_DE_ABRIR]),

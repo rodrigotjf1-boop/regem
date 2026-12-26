@@ -6,6 +6,7 @@ import { api } from '@/lib/api';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { ContatoPedePin, contatoPedeOPin } from '@/components/financeiro/agenda/contato-pede-pin';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const MESES = [
@@ -34,6 +35,7 @@ export function FechamentoPontoCard({
   const [pedindoResp, setPedindoResp] = useState(false);
   const [respNome, setRespNome] = useState('');
   const [respTel, setRespTel] = useState('');
+  const [pedePin, setPedePin] = useState('');
 
   const carregar = useCallback(async () => {
     try {
@@ -73,6 +75,7 @@ export function FechamentoPontoCard({
     resp?: { nome: string; telefone: string },
   ) {
     setBusy(true);
+    setPedePin('');
     try {
       const r: any = await api.enviarEspelhoPonto(competencia, resp);
       if (r?.precisaResponsavel) {
@@ -84,6 +87,8 @@ export function FechamentoPontoCard({
         await carregar();
       }
     } catch (e) {
+      const frase = contatoPedeOPin(e);
+      if (frase) return setPedePin(frase);
       alert(e instanceof Error ? e.message : 'Erro ao encaminhar');
     } finally {
       setBusy(false);
@@ -242,6 +247,7 @@ export function FechamentoPontoCard({
               Enviar ao RH
             </Button>
           </div>
+          {pedePin && <ContatoPedePin frase={pedePin} />}
         </div>
       )}
 

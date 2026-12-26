@@ -25,12 +25,15 @@ const MIME_EXT: Record<string, string> = {
 };
 
 const MAX_BYTES = 8 * 1024 * 1024; // 8 MB (alinhado ao limite do FileInterceptor)
+/** O teto da foto ou do PDF de um documento: o mesmo das fotos. Quem recebe o arquivo põe este limite no multer. */
+export const LIMITE_DO_DOCUMENTO = MAX_BYTES;
 
 const EXT_MIME: Record<string, string> = {
   jpg: 'image/jpeg',
   png: 'image/png',
   webp: 'image/webp',
   gif: 'image/gif',
+  pdf: 'application/pdf',
 };
 
 // Segmento de URL das imagens servidas localmente (modo offline/edge).
@@ -38,6 +41,8 @@ const LOCAL_PREFIX = '/api/v1/publico/midia/';
 // tenant = uuid; arquivo = uuid.ext — trava caminho (sem "..", sem barras extras).
 const TENANT_RE = /^[0-9a-fA-F-]{36}$/;
 const ARQUIVO_RE = /^[0-9a-fA-F-]{36}\.(jpg|png|webp|gif)$/;
+// O documento (`uploadDocumento`) também pode ser PDF. Só para abrir e apagar o que está no disco: a réplica da loja à nuvem é só de imagem.
+const DOCUMENTO_RE = /^[0-9a-fA-F-]{36}\.(jpg|png|webp|gif|pdf)$/;
 
 // Detecta o tipo REAL da imagem pelos magic bytes (não confia no mimetype do
 // cliente, que é forjável). Retorna o mime canônico ou null se não for imagem.
@@ -104,6 +109,21 @@ export class MidiaService {
       return this.uploadLocal(tenantId, file, ext, tipoReal);
     }
     return this.subirSupabase(tenantId, new Uint8Array(file.buffer), tipoReal, ext, file.size);
+  }
+
+  /**
+   * A foto OU o PDF de um documento (a guia de imposto, o comprovante, o recibo), guardado como as fotos: na pasta da empresa, com o nome
+   * opaco, e o tipo pelos bytes. É o único caminho por onde um PDF entra aqui; `upload` e o envio da loja continuam só com imagem.
+   */
+  async uploadDocumento(tenantId: string, buffer?: Buffer) {
+    if (!buffer?.length) throw new BadRequestException('Arquivo ausente.');
+    if (buffer.length > LIMITE_DO_DOCUMENTO) throw new BadRequestException('Arquivo maior que o limite de 8 MB.');
+    const pdf = buffer.toString('latin1', 0, 5) === '%PDF-';
+    const tipoReal = pdf ? 'application/pdf' : detectarImagem(buffer);
+    if (!tipoReal) throw new BadRequestException('Arquivo não é uma foto nem um PDF. Use JPG, PNG, WEBP ou PDF.');
+    const ext = pdf ? 'pdf' : MIME_EXT[tipoReal];
+    if (this.ehEdge() || !this.temNuvem()) return this.uploadLocal(tenantId, { originalname: '', mimetype: tipoReal, buffer, size: buffer.length }, ext, tipoReal);
+    return this.subirSupabase(tenantId, new Uint8Array(buffer), tipoReal, ext, buffer.length);
   }
 
   // Sobe um buffer para o Supabase Storage e devolve a URL pública. Lança em falha
@@ -175,13 +195,13 @@ export class MidiaService {
     return { url: `${this.localBase()}/${path}`, path, mime, tamanho: file.size };
   }
 
-  // Lê uma imagem local para a rota pública de servir. Valida tenant/arquivo contra
-  // path traversal (só uuid + extensão de imagem). 404 se não existir.
+  // Lê uma imagem (ou o PDF de um documento) local para a rota pública de servir. Valida tenant/arquivo contra
+  // path traversal (só uuid + extensão conhecida). 404 se não existir.
   async lerLocal(
     tenant: string,
     arquivo: string,
   ): Promise<{ buffer: Buffer; mime: string }> {
-    if (!TENANT_RE.test(tenant) || !ARQUIVO_RE.test(arquivo)) {
+    if (!TENANT_RE.test(tenant) || !DOCUMENTO_RE.test(arquivo)) {
       throw new NotFoundException('Mídia não encontrada.');
     }
     const alvo = join(this.localDir(), tenant, arquivo);
@@ -207,7 +227,7 @@ export class MidiaService {
     if (li >= 0) {
       const rel = publicUrl.slice(li + LOCAL_PREFIX.length); // tenant/arquivo
       const [tenant, arquivo] = rel.split('/');
-      if (!tenant || !arquivo || !TENANT_RE.test(tenant) || !ARQUIVO_RE.test(arquivo)) {
+      if (!tenant || !arquivo || !TENANT_RE.test(tenant) || !DOCUMENTO_RE.test(arquivo)) {
         return false;
       }
       return fs
