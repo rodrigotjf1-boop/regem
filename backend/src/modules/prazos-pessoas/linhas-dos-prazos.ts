@@ -207,6 +207,10 @@ function semIsso(d: readonly DadoQueFalta[]): string {
 
 // ─── Cada prazo ──────────────────────────────────────────────────────────────
 
+/** As chaves que o histórico guarda: deste prazo, desta vez. */
+export const chaveDaExperiencia = (id: string, fim: string): string => `exper:${id}:${fim}`;
+export const chaveDaRescisao = (id: string, saiuEm: string): string => `rescisao:${id}:${saiuEm}`;
+
 /** Em que parte da experiência a pessoa está hoje, e o último dia dela. */
 export function parteDaExperiencia(e: ExperienciaDela, hoje: string): { parte: 1 | 2; fim: string } {
   return e.renovada || (e.renovaSozinha && hoje > e.fim1) ? { parte: 2, fim: e.fim2 } : { parte: 1, fim: e.fim1 };
@@ -217,7 +221,7 @@ function experiencia(p: PessoaDosPrazos, hoje: string): Rascunho | null {
   if (!e) return null;
   const { parte, fim } = parteDaExperiencia(e, hoje);
   if (e.ficaDepoisDe === fim) return null;
-  const linha = { id: `exper_${p.id}`, chave: `exper:${p.id}:${fim}`, tipo: 'exper' as const, data: fim };
+  const linha = { id: `exper_${p.id}`, chave: chaveDaExperiencia(p.id, fim), tipo: 'exper' as const, data: fim };
   if (e.encerraEm === fim)
     return hoje > somarDias(fim, FICA_NA_LISTA)
       ? null
@@ -253,7 +257,7 @@ function rescisao(p: PessoaDosPrazos, saiuEm: string, loja: LojaDosPrazos): Rasc
   // Uma saída antiga em que ninguém mexeu por aqui foi resolvida fora: não é cobrada. A que começou, só sai pronta.
   if (!falta.length || (!comecou && loja.hoje > somarDias(prazo, FICA_NA_LISTA))) return null;
   return {
-    id: `rescisao_${p.id}`, chave: `rescisao:${p.id}:${saiuEm}`, tipo: 'rescisao', data: prazo, seguro,
+    id: `rescisao_${p.id}`, chave: chaveDaRescisao(p.id, saiuEm), tipo: 'rescisao', data: prazo, seguro,
     titulo: p.rescisao.pagoEm ? `Rescisão: falta ${nomes(falta, falta.length)}` : 'Pagar a rescisão e entregar os papéis',
     sub: '10 dias depois da saída',
   };

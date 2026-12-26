@@ -9,6 +9,7 @@ import type { AuthUser } from '../../auth/auth-user';
 import { perfilPadrao } from '../../auth/permissoes';
 import { apagarEsquemaDeTeste, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import * as schema from '../../db/schema';
+import { EQUIPE, FERIADOS, FERIADOS_DA_CIDADE, HOJE, RIO } from './equipe-do-prototipo.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -33,13 +34,30 @@ const CADEIA = [
 ];
 export const DESTA_FRENTE = '625_prazos_das_pessoas';
 
-/** O que a spec apaga entre um teste e outro, dos filhos para os pais. */
-const DAQUI = [
+/** O que a spec apaga entre um teste e outro, dos filhos para os pais. As lojas, os turnos e as funções ficam. */
+const ENTRE_UM_E_OUTRO = [
   'prazo_pessoa_evento', 'prazo_pessoa_comprovante', 'prazo_pessoa_ferias', 'prazo_pessoa_convencao_loja', 'prazo_pessoa_convencao',
-  'prazo_pessoa_dados', 'prazo_pessoa_ajuste', 'prazo_pessoa_pin',
+  'prazo_pessoa_dados', 'prazo_pessoa_ajuste', 'prazo_pessoa_pin', 'mister_aprovacao', 'vencimento_papel', 'contrato_envelope', 'admissao',
+  'ponto_afastamento', 'funcao_piso', 'evento_loja', 'comanda', 'tarefa_instancia', 'ponto_marcacao', 'dia_especial', 'escala_alocacao', 'escala_regra',
+  'contador', 'colaborador',
 ];
 
 export type LinhaDaConferencia = { objeto: string; ok: boolean };
+
+/** Uma loja com o que a escala dela precisa. */
+export interface LojaDoTeste {
+  id: string;
+  turno: string;
+  setor: string;
+}
+
+/** Quem está na empresa: a equipe do protótipo pelo apelido do desenho, e quem mexe na tela. */
+export interface Cenario {
+  gente: Record<string, string>;
+  presidente: AuthUser;
+  /** Da Loja Centro. Presta serviço como PJ: ele mesmo não tem prazo nenhum. */
+  gerente: AuthUser;
+}
 
 export class BancoDosPrazos {
   admin!: Pool;
@@ -49,6 +67,10 @@ export class BancoDosPrazos {
   readonly T = randomUUID();
   readonly T2 = randomUUID();
   conferencia: LinhaDaConferencia[] = [];
+  /** As duas do protótipo. */
+  centro!: LojaDoTeste;
+  norte!: LojaDoTeste;
+  private readonly funcoes = new Map<string, string>();
 
   q = async (texto: string, valores: any[] = []): Promise<any[]> => (await this.pool.query(texto, valores)).rows as any[];
 
@@ -62,6 +84,8 @@ export class BancoDosPrazos {
     const r = await this.aplicar(DESTA_FRENTE);
     this.conferencia = (Array.isArray(r) ? r[r.length - 1] : r).rows;
     await this.q(`insert into empresa (id, nome) values ($1, 'Bar do Teste'), ($2, 'Outra empresa do teste')`, [this.T, this.T2]);
+    this.centro = await this.loja(this.T, 'Loja Centro');
+    this.norte = await this.loja(this.T, 'Loja Norte');
   }
 
   async desmontar(): Promise<void> {
@@ -76,9 +100,9 @@ export class BancoDosPrazos {
     await this.admin.end();
   }
 
-  /** Entre um teste e outro: tudo o que os prazos guardam, e mais o que o teste disser. */
-  async limpar(...outras: string[]): Promise<void> {
-    for (const t of [...DAQUI, ...outras]) await this.q(`delete from ${t} where tenant_id = any($1::uuid[])`, [[this.T, this.T2]]);
+  /** Entre um teste e outro, ninguém e nada do anterior. */
+  async limpar(): Promise<void> {
+    for (const t of ENTRE_UM_E_OUTRO) await this.q(`delete from ${t} where tenant_id = any($1::uuid[])`, [[this.T, this.T2]]);
   }
 
   private aplicar(nome: string): Promise<any> {
@@ -101,28 +125,95 @@ export class BancoDosPrazos {
 
   // ─── Quem existe na empresa ─────────────────────────────────────────────────────────
 
-  async loja(t: string, nome: string): Promise<string> {
-    return (await this.q(`insert into unidade (tenant_id, nome) values ($1, $2) returning id::text as id`, [t, nome]))[0].id;
-  }
-
-  /** Uma pessoa com a função do nível dela: os guardas leem o perfil no banco a cada sessão, não no token. */
-  async pessoa(t: string, nome: string, loja: string | null, o: { nivel?: string; vinculo?: string; funcao?: string; funcaoId?: string } = {}): Promise<string> {
-    const funcaoId =
-      o.funcaoId ??
-      (await this.q(`insert into funcao (tenant_id, nome, categoria) values ($1, $2, $3) returning id::text as id`, [t, o.funcao ?? `Função de ${nome}`, o.nivel ?? 'execucao']))[0].id;
-    const [{ id }] = await this.q(
-      `insert into colaborador (tenant_id, nome, unidade_id, funcao_id, vinculo) values ($1, $2, $3, $4, $5) returning id::text as id`,
-      [t, nome, loja, funcaoId, o.vinculo ?? 'clt'],
-    );
+  /** Grava uma linha com estes campos e devolve o id dela. */
+  async novo(tabela: string, campos: Record<string, unknown>): Promise<string> {
+    const nomes = Object.keys(campos);
+    const [{ id }] = await this.q(`insert into ${tabela} (${nomes.join(', ')}) values (${nomes.map((_, i) => `$${i + 1}`).join(', ')}) returning *`, Object.values(campos));
     return id;
   }
 
-  /** Quem entra no app, com as permissões de fábrica do nível. */
-  async usuario(t: string, nome: string, nivel: 'presidente' | 'gerente' | 'supervisao' | 'execucao', loja: string | null): Promise<AuthUser> {
+  async loja(t: string, nome: string): Promise<LojaDoTeste> {
+    const id = await this.novo('unidade', { tenant_id: t, nome });
+    const turno = await this.novo('turno', { tenant_id: t, unidade_id: id, nome: 'Noite', hora_inicio: '18:00', hora_fim: '23:00' });
+    return { id, turno, setor: await this.novo('setor', { tenant_id: t, unidade_id: id, nome: 'Salão' }) };
+  }
+
+  /** A função pelo nome, uma por empresa: os guardas leem o nível no banco a cada sessão, não no token. */
+  async funcao(t: string, nome: string, nivel = 'execucao'): Promise<string> {
+    const chave = `${t} ${nome} ${nivel}`;
+    if (!this.funcoes.has(chave)) this.funcoes.set(chave, await this.novo('funcao', { tenant_id: t, nome, categoria: nivel }));
+    return this.funcoes.get(chave)!;
+  }
+
+  async pessoa(t: string, nome: string, loja: LojaDoTeste | null, o: { nivel?: string; vinculo?: string; funcao?: string } = {}): Promise<string> {
+    const funcaoId = await this.funcao(t, o.funcao ?? 'Atendente', o.nivel);
+    return this.novo('colaborador', { tenant_id: t, nome, unidade_id: loja?.id ?? null, funcao_id: funcaoId, vinculo: o.vinculo ?? 'clt' });
+  }
+
+  /** Quem entra no app, com as permissões de fábrica do nível. Sem vínculo de empregado, para não ter prazo nenhum. */
+  async usuario(t: string, nome: string, nivel: 'presidente' | 'gerente' | 'supervisao' | 'execucao', loja: LojaDoTeste | null, vinculo = 'pj'): Promise<AuthUser> {
     return {
-      tenantId: t, colaboradorId: await this.pessoa(t, nome, loja, { nivel }), categoria: nivel, nome, unidadeId: loja,
+      tenantId: t, colaboradorId: await this.pessoa(t, nome, loja, { nivel, vinculo, funcao: `Quem é ${nivel}` }), categoria: nivel, nome, unidadeId: loja?.id ?? null,
       permissoes: perfilPadrao(nivel).permissoes,
     } as AuthUser;
+  }
+
+  /** Os dias em que ela folga, pela regra da Escala. */
+  async escala(colaboradorId: string, loja: LojaDoTeste, folgas: readonly number[], jornada = '5x2', inicio = '2024-01-01'): Promise<string> {
+    const [{ t, funcao }] = await this.q(`select tenant_id::text as t, funcao_id::text as funcao from colaborador where id = $1`, [colaboradorId]);
+    const etiqueta = await this.novo('etiqueta', { tenant_id: t, unidade_id: loja.id, setor_id: loja.setor, funcao_id: funcao, sigla: 'T', contador: 1 + this.etiquetas++ });
+    return this.novo('escala_regra', {
+      tenant_id: t, unidade_id: loja.id, colaborador_id: colaboradorId, etiqueta_id: etiqueta, turno_id: loja.turno, jornada_tipo: jornada,
+      folgas_semana: JSON.stringify(folgas), data_inicio: inicio, data_fim: '2030-12-31',
+    });
+  }
+  private etiquetas = 0;
+
+  /** A admissão feita pela Contratação do Regem. */
+  async contratada(t: string, colaboradorId: string, o: { inicio: string | null; vinculo?: string; salario?: number; situacao?: string }): Promise<string> {
+    const { vinculo = 'clt_5x2', situacao = 'pronta' } = o;
+    const intermitente = vinculo === 'intermitente';
+    return this.novo('admissao', {
+      tenant_id: t, colaborador_id: colaboradorId, vinculo, funcao_nome: 'Atendente', situacao, data_inicio: o.inicio,
+      salario_mes_centavos: intermitente ? null : (o.salario ?? 190000), hora_dia_centavos: intermitente ? 1000 : null, hora_noite_centavos: intermitente ? 1200 : null,
+      pronta_em: situacao === 'pronta' ? `${HOJE}T12:00:00Z` : null,
+      encerrada_em: situacao === 'encerrada' ? `${HOJE}T12:00:00Z` : null, encerramento_motivo: situacao === 'encerrada' ? 'desistiu' : null,
+    });
+  }
+
+  /** O que a loja disse de uma pessoa, já gravado. */
+  async ditos(t: string, colaboradorId: string, d: { admissao?: string | null; contrato?: string | null; salario?: number | null; ferias?: string | null; licenca?: string | null }): Promise<void> {
+    const com = (v: unknown): string | null => (v == null ? null : 'informado');
+    await this.novo('prazo_pessoa_dados', {
+      tenant_id: t, colaborador_id: colaboradorId, admissao: d.admissao ?? null, admissao_origem: com(d.admissao), contrato: d.contrato ?? null, contrato_origem: com(d.contrato),
+      salario_centavos: d.salario ?? null, salario_origem: com(d.salario), ultimas_ferias: d.ferias ?? null, ferias_origem: com(d.ferias),
+      licenca_prevista: d.licenca ?? null, licenca_anotada_em: d.licenca ? '2026-12-18' : null,
+    });
+  }
+
+  /**
+   * A equipe do protótipo (`equipe-do-prototipo.teste-spec.ts`) gravada pelas tabelas de onde o servidor a lê: o cadastro, a Escala, o
+   * piso, os afastamentos, o desligamento, os feriados da cidade e o que a loja disse.
+   */
+  async equipeDoPrototipo(): Promise<Cenario> {
+    const { T } = this;
+    const gente: Record<string, string> = {};
+    for (const { loja, p } of EQUIPE) {
+      const dela = loja.id === 'centro' ? this.centro : this.norte;
+      const id = (gente[p.id] = await this.pessoa(T, p.nome, dela, { funcao: p.funcao }));
+      if (p.admissao || p.salario !== null)
+        await this.ditos(T, id, { admissao: p.admissao, contrato: p.contrato, salario: p.salario, ferias: p.ultimasFerias, licenca: p.licenca?.dia });
+      if (p.folgas) await this.escala(id, dela, p.folgas.diasDaSemana);
+      for (const a of p.afastamentos) await this.novo('ponto_afastamento', { tenant_id: T, colaborador_id: id, primeiro_dia: a.primeiroDia, dias: a.dias });
+      if (p.saiuEm) await this.q(`update colaborador set desligamento_data = $2, desligamento_tipo = 'sem_justa_causa' where id = $1`, [id, p.saiuEm]);
+      // A loja disse o contrato dele já na segunda parte da experiência.
+      if (p.experiencia?.renovada)
+        await this.novo('prazo_pessoa_evento', { tenant_id: T, colaborador_id: id, tipo: 'falta', chave: `falta:${id}`, acao: 'dados', campos: ['contrato'], dia: '2026-12-22' });
+    }
+    for (const funcao of ['Garçonete', 'Garçom'])
+      await this.novo('funcao_piso', { tenant_id: T, funcao_id: await this.funcao(T, funcao), valor_mes: RIO.piso / 100, vigencia_inicio: RIO.inicio });
+    for (const dia of FERIADOS_DA_CIDADE) await this.novo('dia_especial', { tenant_id: T, data: dia, tipo: 'feriado', nome: FERIADOS.get(dia) });
+    return { gente, presidente: await this.usuario(T, 'Paula Presidente', 'presidente', null), gerente: await this.usuario(T, 'Gil Gerente', 'gerente', this.centro) };
   }
 
   // ─── O que dá errado, e o que acontece junto ──────────────────────────────────────────────

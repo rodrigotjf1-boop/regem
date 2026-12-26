@@ -54,7 +54,7 @@ export const EQUIPE: ReadonlyArray<{ loja: LojaDosPrazos; p: PessoaDosPrazos }> 
   { loja: NORTE, p: { ...BASE, id: 'gustavo', nome: 'Gustavo Alves', funcao: 'Atendente', contrato: 'experiencia', admissao: '2026-10-14', salario: 179000, folgas: folga(3, 4), experiencia: experiencia('2026-10-14', true) } },
   { loja: CENTRO, p: { ...BASE, id: 'helena', nome: 'Helena Castro', funcao: 'Atendente', salario: 181000 } },
   { loja: CENTRO, p: { ...BASE, id: 'igor', nome: 'Igor Martins', funcao: 'Cozinheiro', admissao: '2024-08-19', salario: 215000, saiuEm: '2026-12-22' } },
-  { loja: NORTE, p: { ...BASE, id: 'joao', nome: 'João Teles', funcao: 'Auxiliar de cozinha' } },
+  { loja: NORTE, p: { ...BASE, id: 'joao', nome: 'João Teles', funcao: 'Auxiliar de cozinha', contrato: null } },
   {
     loja: CENTRO,
     p: {
