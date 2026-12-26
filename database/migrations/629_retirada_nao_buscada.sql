@@ -104,7 +104,14 @@ alter table cardapio_config add column if not exists retirada_bloqueia boolean n
 alter table cardapio_config add column if not exists retirada_bloqueia_com integer not null default 3;
 alter table cardapio_config add column if not exists retirada_bloqueado_paga_antes boolean not null default true;
 
--- ===== Conferência (no mesmo Run): as quatro linhas têm de vir com `ok = true` =====
+-- A separação por empresa dentro do banco (mig 615, só na nuvem): as tabelas novas recebem a regra.
+do $$ begin
+  if to_regprocedure('public.barreira_por_empresa(text,text)') is not null then
+    perform public.barreira_por_empresa();
+  end if;
+end $$;
+
+-- ===== Conferência (no mesmo Run): as cinco linhas têm de vir com `ok = true` =====
 select 'tabelas (3)' as objeto,
        (select count(*) from information_schema.tables
          where table_schema = current_schema()
@@ -123,6 +130,12 @@ select 'RLS ligada nas três',
        (select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
          where n.nspname = current_schema()
            and c.relname in ('retirada_espera', 'retirada_nao_buscada', 'retirada_cliente') and c.relrowsecurity) = 3
+union all
+select 'separação por empresa nas três (na nuvem)',
+       to_regprocedure('public.barreira_por_empresa(text,text)') is null
+       or (select count(distinct p.tablename) from pg_policies p
+            where p.schemaname = current_schema()
+              and p.tablename in ('retirada_espera', 'retirada_nao_buscada', 'retirada_cliente')) = 3
 union all
 select 'colunas do ajuste em cardapio_config (8)',
        (select count(*) from information_schema.columns
