@@ -20,7 +20,7 @@ export const ESCOPOS_INTEGRACAO = [
   'catalogo.ler',
   'fichas.ler',
   'producao.ler',
-  // GoGeM (mig 323): as cinco rotas que a nuvem do totem chama — o catálogo COM preço, a pausa de
+  // GoGeM (mig 323): as seis rotas que a nuvem do totem chama — o catálogo COM preço, a pausa de
   // item e o lançamento da venda (paga, falha e dinheiro). Não leem a API de integração.
   'totem.catalogo.ler',
   'totem.produtos.pausar',
@@ -98,7 +98,8 @@ export const ROTULO_ESCOPO: Record<EscopoIntegracao, string> = {
   'producao.ler': 'Pedidos na fila de produção (sem o cliente e sem valores)',
   'totem.catalogo.ler': 'Catálogo do totem, com preço (GET /sync/catalogo)',
   'totem.produtos.pausar': 'Pausar e despausar item no canal do totem (POST /sync/produtos/pausa)',
-  'totem.vendas.lancar': 'Lançar a venda do totem: paga, falha e dinheiro (POST /vendas/externa-pdv e /delivery/totem-dinheiro)',
+  'totem.vendas.lancar':
+    'Lançar a venda do totem: a conferência antes de cobrar, paga, falha e dinheiro (POST /vendas/externa-pdv e /delivery/totem-dinheiro)',
   'catalogo.ifood.ler': 'Preço do iFood e se o produto está no cardápio do iFood, no catálogo (junto de catalogo.ler)',
   'atendimento.canais.ler':
     'As contas do Instagram e as páginas do Facebook que a Central de atendimento atende (sem mensagens nem dados de cliente)',

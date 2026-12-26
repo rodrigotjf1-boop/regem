@@ -253,6 +253,8 @@ export function grupoDoPlacar(l: LinhaDoCaso): GrupoDosCasos | null {
   if (l.tipo === 'instagram_comentario') return null;
   // O caso do Messenger do Facebook (mig 386) também não é do WhatsApp: fica fora do placar até ter a linha dele.
   if (l.tipo === 'messenger') return null;
+  // O pedido pronto que ninguém buscou (mig 629): quem abre é a rotina, não o cliente — não há resposta a medir.
+  if (l.tipo === 'retirada') return null;
   if (l.paraOResponsavel) return null; // o recado para o responsável (mig 381) não conta no tempo de espera
   if (l.tipo === 'disputa') return 'disputa';
   if (l.tipo === 'cancelamento_99' || l.tipo === 'reembolso_99') return 'pedido99';

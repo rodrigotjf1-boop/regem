@@ -357,13 +357,15 @@ export async function apagarBandeirasDaAvaliacao(db: DrizzleDB): Promise<number>
  * no fim por qualquer caminho (`apagarVitrineEBeneficiosDaAvaliacao`), com id fixo:
  *  • a Batata com preço de promoção (R$ 12,00 → R$ 9,90) e um banner com a chamada dela (o "tem promoção?" — A14);
  *  • o cashback de 5% sem o frete, válido por 45 dias (o saldo do cliente da A12 nasce no preparo, pelo movimento — o gatilho soma);
- *  • a fidelidade ligada, com o plano "A cada 10 pedidos, R$ 20 de desconto" (os pontos do cliente da A13 nascem no preparo).
+ *  • a fidelidade ligada, com o plano "A cada 10 pedidos, um lanche por nossa conta": 100% em três produtos marcados, como o da
+ *    loja-piloto (ERR-1977, 25/12/2026 — antes era R$ 20 de desconto, e a rodada não via o prêmio que a loja dá). Os pontos do cliente
+ *    da A13 e o prêmio do da B21 nascem no preparo.
  */
 export const VITRINE_DA_AVALIACAO = {
   promocao: { produto: 'batata', preco: 9.9 },
   banner: { titulo: 'Batata em promoção', textoTitulo: 'Batata por R$ 9,90', textoChamada: 'Só no cardápio online', imagemRef: 'avaliacao/banner-batata.png' },
   cashback: { percentual: 5, base: 'sem_frete', prazoDias: 45 },
-  fidelidade: { nome: 'A cada 10 pedidos, R$ 20 de desconto', meta: 10, desconto: 20, prazoDias: 30 },
+  fidelidade: { nome: 'A cada 10 pedidos, um lanche por nossa conta', meta: 10, percentual: 100, produtos: ['x-bacon', 'x-salada', 'trio'], prazoDias: 30 },
 } as const;
 
 export const idDoBannerDaAvaliacao = (): string => id('banner', 'promocao');
@@ -398,10 +400,12 @@ export async function cadastrarVitrineEBeneficiosDaAvaliacao(db: DrizzleDB): Pro
       insert into fidelidade_plano (id, tenant_id, nome, ativo, status, qualificador_tipo, qualificador_ids, pontos_meta, recompensa_tipo,
                                     recompensa_valor, recompensa_produtos, prazo_resgate_dias)
       values (${idDaFidelidadeDaAvaliacao()}::uuid, ${t}::uuid, ${V.fidelidade.nome}, true, 'ativo', 'qualquer', '[]'::jsonb, ${V.fidelidade.meta},
-              'valor_fixo', ${V.fidelidade.desconto}, '[]'::jsonb, ${V.fidelidade.prazoDias})
+              'percentual_produtos', ${V.fidelidade.percentual}, ${JSON.stringify(V.fidelidade.produtos.map((p) => idDoProduto(p)))}::jsonb,
+              ${V.fidelidade.prazoDias})
       on conflict (id) do update
          set nome = excluded.nome, ativo = true, status = 'ativo', qualificador_tipo = 'qualquer', pontos_meta = excluded.pontos_meta,
              recompensa_tipo = excluded.recompensa_tipo, recompensa_valor = excluded.recompensa_valor,
+             recompensa_produtos = excluded.recompensa_produtos,
              prazo_resgate_dias = excluded.prazo_resgate_dias
        where fidelidade_plano.tenant_id = ${t}::uuid`);
     await tx.execute(sql`

@@ -10,8 +10,12 @@
 // dela, a linha das opções chegaria escrita ao cliente).
 // Os links nunca são mexidos: saem do texto antes das trocas e voltam iguais (um `_` no meio do endereço não é itálico).
 
-/** As reações que o robô pode mandar (as instruções listam estas). Outra coisa na linha REACAO: a linha sai e não reage. */
-export const REACOES = ['❤️', '👍', '😊', '🙏', '😄', '🎉', '😋', '👏', '🔥'] as const;
+/**
+ * As reações que o robô pode mandar. As instruções citam as de todo dia; o 👋 é o tchau que o modelo manda quando o cliente
+ * se despede (ERR-2005 — fora da lista, a linha saía e o cliente ficava sem nada). Outra coisa na linha REACAO: a linha sai
+ * e não reage.
+ */
+export const REACOES = ['❤️', '👍', '😊', '🙏', '😄', '🎉', '😋', '👏', '🔥', '👋'] as const;
 export type Reacao = (typeof REACOES)[number];
 
 /** Texto com menos letras que isso vai num balão só (a resposta curta não se parte). */
@@ -210,6 +214,16 @@ export function separarReacao(texto: unknown): { texto: string; reacao: Reacao |
     if (partida.resto) linhas.push(partida.resto);
   }
   return { texto: linhas.join('\n').replace(/\n{3,}/g, '\n\n').trim(), reacao };
+}
+
+/**
+ * A resposta que é SÓ uma reação que não vale ("REACAO: 🤝", "REACAO: nenhuma"): tirada a linha, não sobra nada para mandar.
+ * Quem responde encerra a vez sem texto — antes o envio recusava com "Nada para enviar" e virava erro no registro (ERR-2005).
+ */
+export function soReacaoQueNaoVale(texto: unknown): boolean {
+  if (!String(texto ?? '').trim()) return false;
+  const { texto: resto, reacao } = separarReacao(texto);
+  return !resto && !reacao;
 }
 
 /**

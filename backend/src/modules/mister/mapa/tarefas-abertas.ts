@@ -34,6 +34,11 @@ export interface CampoDaTarefa {
   obrigatorio?: boolean;
   /** `opcao`: os valores aceitos (e o rótulo de cada um, para o "Vou fazer"). */
   opcoes?: Readonly<Record<string, string>>;
+  /**
+   * `opcao`: o valor que vale quando ninguém diz — o mesmo que o serviço assumiria calado. Vai no corpo e aparece no "Vou
+   * fazer": a pessoa autoriza sabendo (ERR-1980).
+   */
+  padrao?: string;
   /** `inteiro` e `numero`: o mínimo e o máximo. */
   min?: number;
   max?: number;
@@ -76,7 +81,9 @@ function camposDoDiaEspecial(criar: boolean): readonly CampoDaTarefa[] {
     { nome: 'funcionamento', tipo: 'opcao', rotulo: 'Como a loja fica', obrigatorio: criar, opcoes: COMO_A_LOJA_FICA },
     { nome: 'abre', tipo: 'hora', rotulo: 'Abre às' },
     { nome: 'fecha', tipo: 'hora', rotulo: 'Fecha às' },
-    { nome: 'conjunto', tipo: 'opcao', rotulo: 'Vale para', opcoes: VALE_PARA },
+    // Criar sem dizer vale para os dois, como na tela, e o "Vou fazer" diz isso: na loja em que a retirada fecha mais tarde que
+    // o delivery, o dia com outro horário corta a retirada (ERR-1980). Mudar sem dizer mantém o de antes.
+    { nome: 'conjunto', tipo: 'opcao', rotulo: 'Vale para', opcoes: VALE_PARA, ...(criar ? { padrao: 'todos' } : {}) },
     { nome: 'avisoAntes', tipo: 'booleano', rotulo: 'Avisar no cardápio 3 dias antes' },
     { nome: 'feriadoChave', tipo: 'texto', rotulo: 'Feriado respondido (a chave da lista "sem resposta")', maxLetras: 80 },
   ];

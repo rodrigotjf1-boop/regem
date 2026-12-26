@@ -1,7 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
-import { Emitir, JANELA_DO_MESMO_CHAMADO_H, abrirChamadoPeloRobo } from '../atendimento/abrir-chamado';
-import type { ResumoDoRobo } from '../atendimento/resumo-do-robo';
+import { chaveTelefone } from '../../common/telefone-chave';
 import { normalizar } from '../cardapio/robo-consultas';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -11,16 +9,26 @@ import { normalizar } from '../cardapio/robo-consultas';
 // (o WhatsApp Business de um fornecedor, um menu "digite 1", outro assistente virtual) — e os dois robôs ficam
 // respondendo um ao outro sem fim, pelo número da loja.
 //
-// A regra aprovada: DOIS sinais diferentes, ou o TETO de mensagens, e o robô cala nesta conversa e abre um chamado para a
-// equipe conferir. Um sinal sozinho nunca basta: gente de verdade escreve "não entendi sua mensagem", cola um endereço
-// comprido logo depois da pergunta ou manda a mesma pergunta duas vezes. Os sinais:
-//   • texto de resposta automática ("mensagem automática", "digite 1", "opção inválida", "em breve retornaremos", um menu
-//     numerado de 3 linhas ou mais);
+// A regra aprovada: DOIS sinais diferentes, ou o TETO de mensagens, e o Regem deixa a mensagem do robô SEM RESPOSTA. Um sinal
+// sozinho nunca basta: gente de verdade escreve "não entendi sua mensagem", cola um endereço comprido logo depois da pergunta ou
+// manda a mesma pergunta duas vezes. Os sinais:
+//   • texto de resposta automática ("mensagem automática", "digite 1", "opção inválida", "em breve retornaremos", "estou
+//     processando sua mensagem", um menu numerado de 3 linhas ou mais);
 //   • rapidez: duas mensagens compridas que chegam poucos segundos depois da nossa — mais rápido do que alguém lê e digita
 //     (botão tocado e mensagem curta não contam);
 //   • repetição: a mesma mensagem comprida chegando de novo (o menu que volta, o "opção inválida").
 // O teto é o laço que nenhum pedido de verdade alcança: mensagens demais nossas ou dele em 10 minutos.
-// Só olha o que CHEGOU (as nossas respostas nunca contam como sinal) e só a conversa recente. Sem banco aqui.
+// Só olha o que CHEGOU (as nossas respostas nunca contam como sinal).
+//
+// NENHUM CASO NO ATENDIMENTO (dono, 26/12/2026): "quando detectar um robô não tem necessidade de jogar para atendimento". Até ali o
+// detector abria um chamado "Parece um atendimento automático do outro lado" e a conversa ficava calada até alguém resolver — o
+// mesmo robô escrevia às 7h e às 21h, todo dia, e a equipe tinha 8 desses casos num mês; e a PESSOA que escreveu depois do robô, do
+// mesmo número, ficou sem resposta. Agora a decisão é por MENSAGEM, sem nada gravado:
+//   • a mensagem que parece do robô fica sem resposta (só o log);
+//   • a que parece de uma PESSOA — curta, tocada, falada, ou escrita sem pressa — é respondida, mesmo com o robô na conversa
+//     (`deUmaPessoa`), com um teto menor de respostas nossas (`TETO_COM_SINAIS`), para um robô de frases curtas não segurar a gente;
+//   • o robô JÁ CONHECIDO fica sem resposta desde a primeira mensagem do dia: o mesmo texto automático que este número já mandou
+//     duas vezes ou mais nos últimos 30 dias (`textosAutomaticosDoNumero`; só na API oficial, a que grava a conversa).
 
 export type MensagemDaConversa = { direcao: 'entrada' | 'saida'; texto: string | null; tipo?: string | null; em: Date };
 
@@ -33,6 +41,12 @@ export const CARACTERES_DA_REPETIDA = 15;
 /** O teto em 10 minutos. Um pedido inteiro conduzido pelo Regem leva umas 15 respostas nossas. */
 export const TETO_SAIDAS = 30;
 export const TETO_ENTRADAS = 40;
+/** Com os sinais de robô na conversa, as respostas nossas em 10 minutos param aqui (a pessoa que assumiu cabe nelas). */
+export const TETO_COM_SINAIS = 8;
+/** Texto que chega em até 1 minuto depois da nossa, comprido: não dá para dizer que é de uma pessoa. */
+export const SEM_PRESSA_MS = 60_000;
+/** O robô já conhecido: o mesmo texto automático nos últimos 30 dias. */
+export const DIAS_DO_CONHECIDO = 30;
 const DEZ_MIN = 10 * 60_000;
 
 export type Sinal = 'texto_automatico' | 'rapidez' | 'repeticao';
@@ -52,6 +66,8 @@ const AUTOMATICA: RegExp[] = [
   /\b(nosso|o) horario de atendimento\b/,
   /\bfora do (nosso )?horario\b/,
   /\bprotocolo( de atendimento)?( n| numero)? ?\d{4,}/,
+  // O robô que avisa que está pensando (25 e 26/12/2026: "Aguarde um momento, estou processando sua mensagem 🤖").
+  /\b(estou|estamos) processando (a )?sua (mensagem|solicitacao|resposta)\b/,
 ];
 
 /** "1 - Pedidos / 2 - Financeiro / 3 - Falar com…": três linhas ou mais começando por número (ou 1️⃣) e um separador. */
@@ -117,33 +133,37 @@ export function avaliarRoboDoOutroLado(conversa: MensagemDaConversa[], agora: Da
   return { robo: teto || sinais.length >= 2, sinais, teto };
 }
 
-/** O começo fixo da mensagem do chamado — é por ele que o Regem sabe que a conversa está calada por isso. */
-export const MARCA_DO_CHAMADO = 'Parece um atendimento automático do outro lado';
+/** A mensagem que acabou de chegar, como o portão a recebe. */
+export type MensagemDeAgora = { texto: string | null; tipo?: string | null };
 
-const NOME_DO_SINAL: Record<Sinal, string> = {
-  texto_automatico: 'texto de resposta automática',
-  rapidez: 'respostas compridas em poucos segundos',
-  repeticao: 'a mesma mensagem chegando de novo',
-};
+/** Chega ao Regem sem conteúdo nenhum: o WhatsApp não entrega o que é (enquete, lista de outro robô…). */
+const SEM_CONTEUDO = new Set(['unsupported', 'unknown', 'system']);
 
-const oQueSeViu = (a: Avaliacao) => [...a.sinais.map((s) => NOME_DO_SINAL[s]), ...(a.teto ? ['mensagens demais em 10 minutos'] : [])].join(', ');
-
-/** A mensagem do chamado: o que se viu e o que a equipe faz (baixa prioridade — não é cliente esperando). */
-export function mensagemDoChamado(a: Avaliacao): string {
-  return (
-    `${MARCA_DO_CHAMADO} (baixa prioridade): ${oQueSeViu(a)}. O robô parou de responder nesta conversa. ` +
-    'Se for uma pessoa, resolva este chamado e o robô volta a atender.'
-  );
+/**
+ * Com o robô na conversa, ESTA mensagem é de uma pessoa? A que foi tocada, falada ou é uma foto ou localização; a escrita curta
+ * ("oi", "tem alguém aí?"); e a comprida que não chegou logo depois da nossa. Nunca a que não trouxe conteúdo, a de texto
+ * automático e a que repete, palavra por palavra, outra que este número já mandou.
+ */
+export function deUmaPessoa(atual: MensagemDeAgora, conversa: MensagemDaConversa[], agora: Date = new Date()): boolean {
+  const tipo = String(atual?.tipo ?? 'text');
+  if (SEM_CONTEUDO.has(tipo)) return false;
+  if (tipo !== 'text') return true;
+  const texto = String(atual?.texto ?? '').trim();
+  if (!texto || textoAutomatico(texto)) return false;
+  const t = normalizar(texto);
+  if (t.length >= CARACTERES_DA_REPETIDA && conversa.filter((m) => m.direcao === 'entrada' && normalizar(m.texto) === t).length >= 2) return false;
+  if (texto.length < CARACTERES_DA_RAPIDA) return true;
+  const nossas = conversa.filter((m) => m.direcao === 'saida' && m.em.getTime() <= agora.getTime()).map((m) => m.em.getTime());
+  return !nossas.length || agora.getTime() - Math.max(...nossas) > SEM_PRESSA_MS;
 }
 
-/** O resumo do caso na central (Onda 1, PR 4): o que se viu e o que o robô fez. */
-export function resumoDoChamado(a: Avaliacao): ResumoDoRobo {
-  return {
-    motivo: `${MARCA_DO_CHAMADO}: ${oQueSeViu(a)}`.slice(0, 300),
-    quer: null,
-    jaFez: 'Parou de responder nesta conversa. Se for uma pessoa, resolva o caso e o robô volta a atender.',
-    humor: null,
-  };
+/** As nossas mensagens dos últimos 10 minutos. */
+const nossasEmDezMin = (conversa: MensagemDaConversa[], agora: Date) =>
+  conversa.filter((m) => m.direcao === 'saida' && m.em.getTime() >= agora.getTime() - DEZ_MIN).length;
+
+/** Vale perguntar ao histórico se é um robô já conhecido? Só a mensagem sem conteúdo e a de texto automático (o resto não consulta). */
+export function podeSerRoboConhecido(atual: MensagemDeAgora): boolean {
+  return SEM_CONTEUDO.has(String(atual?.tipo ?? 'text')) || textoAutomatico(atual?.texto);
 }
 
 // ───────────────────────── a conversa recente ─────────────────────────
@@ -206,41 +226,44 @@ export function esquecerConversas(): void {
 
 // ───────────────────────── calar ─────────────────────────
 
-/** Já está calado por isso? O chamado com a marca ainda aberto — resolver o chamado devolve a conversa ao robô. */
-export async function caladoPorRobo(db: any, tenantId: string, telefone: string): Promise<boolean> {
-  const k = chaveTelefone(telefone);
-  if (!k) return false;
+/**
+ * API oficial: este número já mandou o MESMO texto automático duas vezes ou mais nos últimos 30 dias? São os dois sinais de sempre
+ * (texto automático e repetição), lidos do que ficou gravado: o robô que escreve todo dia fica sem resposta desde a primeira
+ * mensagem. Uma consulta pelo índice da conversa, e só quando a mensagem pode ser de robô (`podeSerRoboConhecido`).
+ */
+export async function roboJaConhecido(db: any, tenantId: string, telefone: string): Promise<boolean> {
   const r = await db.execute(sql`
-    select 1 from atendimento_chamado
-     where tenant_id = ${tenantId}::uuid and status = 'aberto'
-       and criado_em >= now() - make_interval(hours => ${JANELA_DO_MESMO_CHAMADO_H}::int)
-       and ${sqlChaveTelefone(sql`telefone`)} = ${k}
-       and position(${MARCA_DO_CHAMADO} in coalesce(mensagem, '')) > 0
-     limit 1`);
-  return linhasDe(r).length > 0;
+    select texto, count(*)::int as vezes
+      from whatsapp_mensagem
+     where tenant_id = ${tenantId}::uuid and telefone = ${telefone} and direcao = 'entrada' and tipo = 'text' and texto is not null
+       and criado_em >= now() - make_interval(days => ${DIAS_DO_CONHECIDO}::int)
+     group by texto
+    having count(*) >= 2
+     order by 2 desc, 1
+     limit 50`);
+  return linhasDe(r).some((x: any) => normalizar(x.texto).length >= CARACTERES_DA_REPETIDA && textoAutomatico(x.texto));
 }
 
+export type PorQueCalou = 'robo' | 'robo_conhecido' | 'teto';
+
 /**
- * O portão do robô do outro lado, nas duas vias: calado por isso, ou a conversa recente diz que é robô (abre o chamado
- * para a equipe conferir — o mesmo chamado aberto do número recebe a mensagem, como o "chamar atendente") → `calar`.
- * O chamado aberto também cala o robô pelo tempo da loja (robo-pausa.ts); depois disso, a marca segura até alguém
- * resolver.
+ * O portão do robô do outro lado, nas duas vias: a mensagem que acabou de chegar fica sem resposta? Nada é gravado e nenhum caso é
+ * aberto — a próxima mensagem é decidida de novo. `gravada` = a conversa está no banco (API oficial), e o robô já conhecido
+ * pode ser procurado nela.
  */
 export async function portaoDoRoboDoOutroLado(
   db: any,
-  emitir: Emitir,
-  e: { tenantId: string; unidadeId: string | null; telefone: string; nome?: string | null; conversa: MensagemDaConversa[] },
-): Promise<{ calar: boolean; avaliacao: Avaliacao | null; abriuChamado: boolean }> {
-  if (await caladoPorRobo(db, e.tenantId, e.telefone)) return { calar: true, avaliacao: null, abriuChamado: false };
+  e: { tenantId: string; telefone: string; conversa: MensagemDaConversa[]; atual: MensagemDeAgora; gravada?: boolean },
+): Promise<{ calar: boolean; porque: PorQueCalou | null; avaliacao: Avaliacao }> {
   const agora = new Date(Math.max(Date.now(), ...e.conversa.map((m) => m.em.getTime())));
-  const a = avaliarRoboDoOutroLado(e.conversa, agora);
-  if (!a.robo) return { calar: false, avaliacao: a, abriuChamado: false };
-  await abrirChamadoPeloRobo(db, emitir, e.tenantId, e.unidadeId, {
-    tipo: 'outro',
-    cliente: e.nome?.trim() || undefined,
-    telefone: e.telefone,
-    mensagem: mensagemDoChamado(a),
-    resumo: resumoDoChamado(a),
-  });
-  return { calar: true, avaliacao: a, abriuChamado: true };
+  const avaliacao = avaliarRoboDoOutroLado(e.conversa, agora);
+  if (avaliacao.teto) return { calar: true, porque: 'teto', avaliacao };
+  if (avaliacao.robo) {
+    if (!deUmaPessoa(e.atual, e.conversa, agora)) return { calar: true, porque: 'robo', avaliacao };
+    const demais = nossasEmDezMin(e.conversa, agora) >= TETO_COM_SINAIS;
+    return { calar: demais, porque: demais ? 'teto' : null, avaliacao };
+  }
+  if (e.gravada && podeSerRoboConhecido(e.atual) && (await roboJaConhecido(db, e.tenantId, e.telefone)))
+    return { calar: true, porque: 'robo_conhecido', avaliacao };
+  return { calar: false, porque: null, avaliacao };
 }

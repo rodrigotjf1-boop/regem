@@ -132,6 +132,7 @@ import { FRANQUIA_DO_ATENDIMENTO, FRASE_DO_ESTIMADO, LinhaSomada, mesesAntes, pr
 import { ASSUNTOS_DO_LINK, AssuntoDoLink, TELA_DO_ASSUNTO, acharPessoa, enderecoDoApp, mensagemDoLink, resumoDaContagem } from './link-de-conferencia';
 import { FERRAMENTAS_DA_ESCALA, type FerramentaDaEscala } from './mister-escala';
 import type { FerramentaDasContas } from './mister-contas';
+import type { FerramentaDoLeitor } from './mister-leitor-ferramentas';
 import { MisterPropostasService, PropostaPendente } from './mister-propostas.service';
 import { MisterTelasService } from './mister-telas.service';
 import { MOTIVO_NAO_TEM, SIGA_DO_QUE_FALTA, comMotivo, motivoDoPerfil } from './mister-motivo';
@@ -260,6 +261,11 @@ interface PortaDasContas {
   atender(nome: FerramentaDasContas, e: EscopoDoMister, en: Record<string, unknown>): Promise<ResultadoDaFerramenta>;
   resumo(e: EscopoDoMister, lojaId: string | null, busca: string): Promise<Record<string, unknown> | null>;
 }
+/** O que o `MisterLeitorConsultaService` oferece aqui (LD3): as duas ferramentas e o papel que espera, para o "TRABALHO EM ANDAMENTO". */
+interface PortaDoLeitor {
+  atender(nome: FerramentaDoLeitor, e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }): Promise<ResultadoDaFerramenta>;
+  emAndamento(e: EscopoDoMister): Promise<string[]>;
+}
 
 /** Versão 6, M6d: as consultas que trazem dados de pessoas — esperam o PIN quando a sessão está pendente. */
 /** Versão 6, M6j lote 6: os grupos de clientes, com os nomes de Delivery › Clientes. */
@@ -296,7 +302,14 @@ export interface ResultadoDaFerramenta {
    * Versão 6, M6g: as mensagens que a ação manda DEPOIS da resposta (a primeira pergunta da lista de compras, com os
    * botões) — NÃO vão ao modelo; o agente as manda na ordem, como a proposta.
    */
-  mensagens?: { texto: string; botoes?: { id: string; titulo: string }[]; /** Com a mesma chave, só a última sai (ERR-594). */ chave?: string }[];
+  mensagens?: {
+    texto: string;
+    botoes?: { id: string; titulo: string }[];
+    /** Com a mesma chave, só a última sai (ERR-594). */
+    chave?: string;
+    /** O que fica na memória da conversa no lugar do texto (LD3: o que está escrito num papel não volta à IA pela citação). */
+    memoria?: string;
+  }[];
   /** M3d: a imagem da tela do "como faço" (o endereço público do PNG dos roteiros) — NÃO vai ao modelo; vai antes do texto. */
   imagens?: { url: string; legenda: string }[];
   /**
@@ -720,6 +733,8 @@ export class MisterFerramentasService {
         return this.vencimentosEVersoes(e, loja);
       case 'conferencia_fiscal':
         return this.conferenciaFiscal ? this.conferenciaFiscal(e, en, loja) : Promise.resolve(recusa('A conferência fiscal ainda não está disponível neste servidor.'));
+      case 'conciliacao_do_banco':
+        return this.conciliacaoDoBanco ? this.conciliacaoDoBanco(e, en, loja) : Promise.resolve(recusa('A conciliação ainda não está disponível neste servidor.'));
       case 'conciliacao_do_periodo':
         return this.conciliacao(e, en, loja);
       case 'contas_a_pagar_e_receber':
@@ -796,6 +811,9 @@ export class MisterFerramentasService {
       case 'golpe_na_cobranca':
       case 'conta_do_fornecedor_mudou':
         return this.contas ? this.contas.atender(nome, e, en) : Promise.resolve(recusa('A conferência das contas a pagar ainda não está disponível neste servidor.'));
+      case 'ficha_do_papel':
+      case 'mexer_no_papel':
+        return this.leitorDePapeis ? this.leitorDePapeis.atender(nome, e, en, loja) : Promise.resolve(recusa('A leitura de papéis ainda não está disponível neste servidor.'));
     }
   }
 
@@ -957,6 +975,11 @@ export class MisterFerramentasService {
   registrarConferenciaFiscal(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
     this.conferenciaFiscal = f;
   }
+  // Conciliação, fase CN5: a consulta `conciliacao_do_banco`, pelo `MisterRecebiveisService`.
+  private conciliacaoDoBanco: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarConciliacaoDoBanco(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.conciliacaoDoBanco = f;
+  }
   // Vencimentos, fase V2: os papéis da loja na consulta `vencimentos_e_versoes`, pelo `MisterVencimentosService`.
   private papeis:
     | ((e: EscopoDoMister, loja: { atual: string | null; nome: string }) => Promise<{ dados: Record<string, unknown>; atencao: string[] } | null>)
@@ -983,6 +1006,15 @@ export class MisterFerramentasService {
   private contas: PortaDasContas | null = null;
   registrarContas(f: PortaDasContas): void {
     this.contas = f;
+  }
+  // O leitor de papéis (fase LD3), pelo `MisterLeitorConsultaService`: o que está escrito nos papéis da loja e o que a pessoa pede sobre eles.
+  private leitorDePapeis: PortaDoLeitor | null = null;
+  registrarLeitorDePapeis(f: PortaDoLeitor): void {
+    this.leitorDePapeis = f;
+  }
+  /** O papel da loja que espera esta pessoa, em uma linha cada. Nunca lança. */
+  papeisEmAndamento(e: EscopoDoMister): Promise<string[]> {
+    return this.leitorDePapeis ? this.leitorDePapeis.emAndamento(e) : Promise.resolve([]);
   }
 
   /**

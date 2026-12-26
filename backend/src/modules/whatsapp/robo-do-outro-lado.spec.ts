@@ -1,14 +1,16 @@
 import {
-  MARCA_DO_CHAMADO,
   MensagemDaConversa,
+  TETO_COM_SINAIS,
   TETO_SAIDAS,
   anotarNaMemoria,
   avaliarRoboDoOutroLado,
   chaveDaMemoria,
   conversaNaMemoria,
+  deUmaPessoa,
   esquecerConversas,
   menuNumerado,
-  mensagemDoChamado,
+  podeSerRoboConhecido,
+  portaoDoRoboDoOutroLado,
   textoAutomatico,
 } from './robo-do-outro-lado';
 
@@ -75,11 +77,53 @@ describe('robô do outro lado', () => {
     expect(avaliarRoboDoOutroLado(conversa, em(40 * 60))).toMatchObject({ robo: false, sinais: ['texto_automatico'] });
   });
 
-  it('a mensagem do chamado começa pela marca e diz o que se viu', () => {
-    const m = mensagemDoChamado({ robo: true, sinais: ['texto_automatico', 'rapidez'], teto: false });
-    expect(m.startsWith(MARCA_DO_CHAMADO)).toBe(true);
-    expect(m).toContain('(baixa prioridade): texto de resposta automática, respostas compridas em poucos segundos.');
-    expect(m).toContain('resolva este chamado e o robô volta a atender');
+  // O robô que escreve todo dia (25 e 26/12/2026): avisa que está pensando e manda o resto num formato que o WhatsApp não entrega.
+  const PENSANDO = 'Aguarde um momento, estou processando sua mensagem 🤖';
+
+  it('"estou processando sua mensagem" é texto de robô; a pessoa que pede para esperar, não', () => {
+    expect(textoAutomatico(PENSANDO)).toBe(true);
+    for (const t of ['aguarde um momento por favor', 'espera um pouco que estou vendo com minha esposa', 'ainda estão processando meu pedido?'])
+      expect(textoAutomatico(t)).toBe(false);
+  });
+
+  it('com o robô na conversa, a mensagem de uma pessoa se separa da dele', () => {
+    const conversa = [dele(0, MENU), nossa(3), dele(5, MENU), nossa(8)];
+    const agora = em(12);
+    const da = (texto: string | null, tipo = 'text', quando = agora) => deUmaPessoa({ texto, tipo }, [...conversa, { direcao: 'entrada', texto, tipo, em: quando }], quando);
+    // De uma pessoa: a curta, a tocada, o áudio, a foto, a localização e a comprida escrita sem pressa.
+    expect(da('tem alguém aí?')).toBe(true);
+    expect(da('Ver o cardápio', 'interactive')).toBe(true);
+    expect(da(null, 'audio')).toBe(true);
+    expect(da(null, 'image')).toBe(true);
+    expect(da('[localização] -22.9,-43.2', 'location')).toBe(true);
+    expect(da('Boa noite, aqui é a dona da farmácia, queria fazer um pedido para a equipe', 'text', em(8 + 61))).toBe(true);
+    // Do robô: a sem conteúdo, a automática, a que se repete e a comprida logo depois da nossa.
+    expect(da('', 'unsupported')).toBe(false);
+    expect(da(MENU)).toBe(false);
+    expect(da(PENSANDO)).toBe(false);
+    expect(da('Boa noite, aqui é a farmácia, para falar com o balcão espere na linha')).toBe(false);
+    const repetida = 'nosso telefone mudou';
+    expect(deUmaPessoa({ texto: repetida }, [...conversa, dele(9, repetida), dele(12, repetida)], agora)).toBe(false);
+  });
+
+  it('o portão: a do robô fica sem resposta, a da pessoa que assumiu passa, e o robô de frases curtas para no teto menor', async () => {
+    const semBanco = { execute: () => Promise.reject(new Error('não consulta')) };
+    const T0real = Date.now();
+    const agora = (m: MensagemDaConversa): MensagemDaConversa => ({ ...m, em: new Date(T0real - 100_000 + (m.em.getTime() - T0)) });
+    const base = [dele(0, MENU), nossa(3), dele(60, MENU), nossa(63)].map(agora);
+    const portao = (texto: string, conversa: MensagemDaConversa[]) =>
+      portaoDoRoboDoOutroLado(semBanco, { tenantId: 't', telefone: '5521987654321', conversa: [...conversa, agora(dele(100, texto))], atual: { texto } });
+    expect(await portao(MENU, base)).toMatchObject({ calar: true, porque: 'robo' });
+    expect(await portao('oi, sou eu mesmo', base)).toMatchObject({ calar: false, porque: null });
+    const muitas = [...base, ...Array.from({ length: TETO_COM_SINAIS - 2 }, (_, i) => agora(nossa(70 + i)))];
+    expect(await portao('oi, sou eu mesmo', muitas)).toMatchObject({ calar: true, porque: 'teto' });
+  });
+
+  it('o histórico só é consultado para a mensagem sem conteúdo ou de texto automático', () => {
+    expect(podeSerRoboConhecido({ texto: '', tipo: 'unsupported' })).toBe(true);
+    expect(podeSerRoboConhecido({ texto: PENSANDO, tipo: 'text' })).toBe(true);
+    expect(podeSerRoboConhecido({ texto: 'quero um x-bacon', tipo: 'text' })).toBe(false);
+    expect(podeSerRoboConhecido({ texto: null, tipo: 'audio' })).toBe(false);
   });
 
   it('a conversa na memória (Evolution): pela instância e pela chave do telefone; o que passou da janela sai', () => {

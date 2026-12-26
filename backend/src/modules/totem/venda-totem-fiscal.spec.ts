@@ -402,6 +402,108 @@ descrever('venda do totem com NFC-e (Postgres real)', () => {
     expect(r.nfce.status).toBe('contingencia');
   });
 
+  // ── D. antes de cobrar: a nota desta venda sairia? ────────────────────────────────────────
+  // Até 24/12/2026 a nota que não ia sair só era descoberta com o cartão cobrado: a venda era desfeita e o cliente ficava
+  // esperando o estorno. A pergunta agora vem antes, pela MESMA conferência da emissão.
+  describe('antes de o cliente pagar', () => {
+    const XB1 = [{ codigoPdv: 'XB1', quantidade: 1 }];
+    const CERTO = { ncm: '21069090', cfop: '5102', csosn: '102' };
+    const doTotem = () => ({ unidadeId: unidade, equipamentoId: totem });
+    const conferir = () => vendas.conferirVendaTotem(tenant, doTotem(), { itens: XB1, totalCentavos: 2000 } as any) as Promise<any>;
+    const antesDePagar = (formaPagamento: string) =>
+      delivery.criarPedidoTotemRetido(tenant, doTotem(), { idempotencyKey: randomUUID(), formaPagamento, itens: XB1, totalCentavos: 2000 } as any) as Promise<any>;
+    const cadastrar = (c: { ncm: string | null; cfop: string; csosn: string }) =>
+      pool.query(`update produto set ncm = $2, cfop = $3, csosn = $4 where tenant_id = $1 and codigo = 'XB1'`, [tenant, c.ncm, c.cfop, c.csosn]);
+    const gasto = async () => ({
+      numeros: await linhas(`select serie, proximo_numero from fiscal_serie where tenant_id = $1 order by serie`, [tenant]),
+      notas: await linhas(`select count(*)::int as n from nota_fiscal where tenant_id = $1`, [tenant]),
+    });
+    afterEach(async () => {
+      jest.restoreAllMocks();
+      await cadastrar(CERTO);
+    });
+
+    it('tudo em ordem: confere, sem gastar número e sem falar com a SEFAZ', async () => {
+      const antes = await gasto();
+      expect(await conferir()).toEqual({ confere: true, totalCentavos: 2000, pausados: [] });
+      expect(await gasto()).toEqual(antes);
+      expect(chamarSefaz).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['sem NCM', { ...CERTO, ncm: null }, 'sem NCM (obrigatório p/ NFC-e): X-Burguer'],
+      ['com ICMS já pago (CSOSN 500) e o CFOP de venda comum', { ...CERTO, csosn: '500' }, 'o CFOP tem de ser 5405'],
+      ['com CFOP de venda para outro estado', { ...CERTO, cfop: '6102' }, 'CFOP 6102 fora da lista da UF'],
+    ])('produto %s: não deixa cobrar, com a mesma frase que a emissão daria depois', async (_caso, cadastro, trecho) => {
+      sefazOk();
+      await cadastrar(cadastro);
+      const antes = await gasto();
+      const conferido = await conferir();
+      expect(conferido).toEqual({ confere: false, code: 'NOTA_FISCAL_NAO_SAIRIA', message: expect.stringContaining(trecho) });
+      expect(await gasto()).toEqual(antes);
+      // Como era: o pagamento aprovado, e só então a recusa.
+      const { nfce } = await liberar(await pedidoRetido());
+      expect(nfce).toMatchObject({ status: 'nao_emitida', erro: { motivo: conferido.message } });
+      expect(chamarSefaz).not.toHaveBeenCalled();
+    });
+
+    it('certificado vencido: não deixa cobrar', async () => {
+      jest.useFakeTimers({
+        now: Date.now() + 90 * 86_400_000,
+        doNotFake: [
+          'hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate',
+          'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout',
+        ],
+      });
+      try {
+        expect(await conferir()).toMatchObject({ confere: false, code: 'NOTA_FISCAL_NAO_SAIRIA', message: expect.stringMatching(/vencido/) });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('SEFAZ fora, com a loja em contingência: a nota sai pela contingência, então pode cobrar', async () => {
+      chamarSefaz.mockRejectedValue(new SefazInalcancavel('timeout'));
+      expect((await liberar(await pedidoRetido())).nfce.status).toBe('contingencia');
+      expect((await conferir()).confere).toBe(true);
+    });
+
+    it('banco fora do ar não é "a nota não sairia": a falha sobe, e o totem segue como sempre', async () => {
+      jest.spyOn(fiscal as any, 'configDaEmissao').mockRejectedValueOnce(new Error('banco fora'));
+      await expect(conferir()).rejects.toThrow('banco fora');
+    });
+
+    it('loja sem fiscal, ou este totem que não emite: o cadastro fiscal do produto não segura a venda', async () => {
+      await cadastrar({ ...CERTO, ncm: null });
+      await pool.query(`update equipamento set emite_nfce = false where id = $1`, [totem]);
+      try {
+        expect((await conferir()).confere).toBe(true);
+      } finally {
+        await pool.query(`update equipamento set emite_nfce = null where id = $1`, [totem]);
+      }
+      await pool.query(`update fiscal_config set ativo = false where tenant_id = $1`, [tenant]);
+      try {
+        expect((await conferir()).confere).toBe(true);
+      } finally {
+        await pool.query(`update fiscal_config set ativo = true where tenant_id = $1`, [tenant]);
+      }
+      expect((await conferir()).confere).toBe(false);
+    });
+
+    it('o pedido no cartão para antes da senha; no dinheiro a nota é do caixa, e o pedido entra', async () => {
+      await cadastrar({ ...CERTO, ncm: null });
+      const pedidos = () => linhas(`select count(*)::int as n from pedido_externo where tenant_id = $1`, [tenant]);
+      const antes = await pedidos();
+      const recusa = await antesDePagar('cartao').then(
+        () => null,
+        (e) => e,
+      );
+      expect([recusa?.getStatus?.(), recusa?.getResponse?.()?.code]).toEqual([400, 'NOTA_FISCAL_NAO_SAIRIA']);
+      expect(await pedidos()).toEqual(antes);
+      expect(await antesDePagar('dinheiro')).toMatchObject({ senha: expect.any(Number), senhaPrefixo: 'T' });
+    });
+  });
+
   // ── C. a repetição nunca perde o DANFE ───────────────────────────────────────────────────
 
   it('REPETIÇÃO da liberação: a MESMA nfce, com o MESMO danfe (remontado do XML) — sem emitir de novo', async () => {

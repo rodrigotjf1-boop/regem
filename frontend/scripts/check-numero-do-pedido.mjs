@@ -27,7 +27,7 @@ const carregar = async (origem, nome, ajustar = (js) => js) => {
   writeFileSync(join(tmp, nome), ajustar(js));
   return import(pathToFileURL(join(tmp, nome)).href);
 };
-const { codigoExterno, numeroDoCliente, numerosDoCartao, pedidoCasaNaBusca } = await carregar(join(src, 'lib', 'numero-do-pedido.ts'), 'numero-do-pedido.mjs');
+const { codigoExterno, numeroDoCliente, numerosDoCartao, pedidoCasaNaBusca, pedidoNoTitulo } = await carregar(join(src, 'lib', 'numero-do-pedido.ts'), 'numero-do-pedido.mjs');
 // A regra do servidor, a de verdade: a via impressa e o grupo do canal. O `sql` do Drizzle, que aquele arquivo importa para outra
 // função, não está instalado aqui e não entra na conta.
 let servidor = null;
@@ -57,7 +57,9 @@ const semVenda = { numero: 40, displayId: '248', senha: null, senhaPrefixo: null
 const daRede = { numero: 55, displayId: '#55', clienteNome: 'Cliente de teste', grupoCanal: 'regem' };
 const noventaENove = { numero: 47, displayId: '5764608203', codigoRetirada: '8812', senha: 46, senhaPrefixo: 'D', clienteNome: 'Davi', grupoCanal: 'marketplace' };
 const totem = { numero: 48, displayId: '12', senha: 12, senhaPrefixo: 'T', clienteNome: null, grupoCanal: 'totem' };
-const totemAPagar = { numero: 49, displayId: '13', senha: null, senhaPrefixo: null, grupoCanal: 'totem' };
+// O a pagar ainda não é venda: a senha sai do próprio pedido (`backend/.../delivery/pedido-do-totem.ts`).
+const totemAPagar = { numero: 49, displayId: '13', senha: 13, senhaPrefixo: 'T', grupoCanal: 'totem' };
+const totemSemLetra = { numero: 50, displayId: '14', senha: null, senhaPrefixo: null, grupoCanal: 'totem' }; // servidor antigo
 const antigo = { numero: 1042, clienteNome: 'Sem app', grupoCanal: 'regem' };
 
 caso('o número em destaque é o que o cliente recebeu (o do app), sem o "#"; sem ele, o nº do Regem', () => {
@@ -143,9 +145,18 @@ if (servidor)
     assert.ok(comparados > 1500, `só ${comparados} combinações comparadas`);
   });
 
-caso('no totem, o destaque é a senha que o cliente leva impressa (antes e depois de pagar), sem números de apoio', () => {
-  assert.deepEqual(numerosDoCartao(totem), { rotulo: 'Senha', principal: '12', apoio: [] });
-  assert.deepEqual(numerosDoCartao(totemAPagar), { rotulo: 'Senha', principal: '13', apoio: [] });
+caso('no totem, o destaque é a senha que o cliente leva impressa, com a letra (antes e depois de pagar), sem apoio', () => {
+  assert.deepEqual(numerosDoCartao(totem), { rotulo: 'Senha', principal: 'T-12', apoio: [] });
+  assert.deepEqual(numerosDoCartao(totemAPagar), { rotulo: 'Senha', principal: 'T-13', apoio: [] });
+  assert.deepEqual(numerosDoCartao(totemSemLetra), { rotulo: 'Senha', principal: '14', apoio: [] });
+});
+
+caso('o pedido no título das janelas: pela senha com a letra no totem, pelo nº do app nos outros', () => {
+  assert.equal(pedidoNoTitulo(totem), 'da senha T-12');
+  assert.equal(pedidoNoTitulo(totemAPagar), 'da senha T-13');
+  assert.equal(pedidoNoTitulo(totemSemLetra), 'da senha 14');
+  assert.equal(pedidoNoTitulo(anota), '#321');
+  assert.equal(pedidoNoTitulo(antigo), '#1042');
 });
 
 caso('a busca vazia mostra todos', () => {
@@ -171,6 +182,10 @@ caso('a busca pela senha da venda: só o número casa com qualquer série; com a
   assert.equal(pedidoCasaNaBusca(anota, 'B43'), false);
   assert.equal(pedidoCasaNaBusca(totem, 'T12'), true);
   assert.equal(pedidoCasaNaBusca(totem, 'B12'), false);
+  // quem ainda vai pagar também é achado pelo que está no papel dele
+  assert.equal(pedidoCasaNaBusca(totemAPagar, 'T-13'), true);
+  assert.equal(pedidoCasaNaBusca(totemAPagar, '13'), true);
+  assert.equal(pedidoCasaNaBusca(totemAPagar, 'B13'), false);
   assert.equal(pedidoCasaNaBusca(semVenda, 'D4'), false);
 });
 
@@ -199,6 +214,7 @@ caso('PDV › Retirada: o cartão, as janelas e a busca pela regra', () => {
   // O nº do Regem cru em destaque (o "#46" que o cliente não conhece) não volta, nem nos títulos das janelas.
   assert.doesNotMatch(t, /#\{p\.numero \?\? p\.displayId/, 'o cartão voltou a destacar o nº do Regem');
   assert.doesNotMatch(t, /#\$\{pedido\.numero \?\? ''\}/, 'uma janela voltou ao nº do Regem no título');
+  assert.equal((t.match(/pedidoNoTitulo\((?:pedido|naLoja\.pedido)\)/g) ?? []).length, 3, 'uma janela não monta o título pela regra');
   // O campo de busca com o rótulo ligado (V101).
   assert.match(t, /htmlFor="busca-da-retirada"/, 'o rótulo "Buscar pedido" não está ligado ao campo');
   assert.match(t, /id="busca-da-retirada"/, 'o campo de busca sem o id do rótulo');

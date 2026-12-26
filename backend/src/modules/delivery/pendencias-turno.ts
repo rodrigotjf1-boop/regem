@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, isNull, lt, lte, ne, or, sql, type SQL } from 'd
 import type { DrizzleDB } from '../../db/drizzle.module';
 import { pedidoExterno } from '../../db/schema';
 import { condUnidadeOuRede } from '../../common/filtro-unidade';
+import { nadaAReceberNaPorta } from './valor-na-porta';
 
 // PENDÊNCIAS DO TURNO — os pedidos que ainda não foram baixados (concluídos ou cancelados) na hora
 // de fechar o caixa. Decisão do dono (02/10/2026):
@@ -32,6 +33,8 @@ export interface PendenciaTurno {
   clienteNome: string | null;
   total: number;
   pago: boolean;
+  /** Há o que receber do cliente? O pedido que saiu de graça não está "pago", mas também não tem nada a receber. */
+  aReceber: boolean;
   criadoEm: Date;
   agendamento: Date | null;
   /** Parado há mais de 24 h. */
@@ -138,6 +141,13 @@ export async function pendenciasDoTurno(db: DrizzleDB, tenantId: string, unidade
       clienteNome: pedidoExterno.clienteNome,
       total: pedidoExterno.total,
       pago: pedidoExterno.pago,
+      // O que a conta do "a receber" lê (não vai na resposta).
+      desconto: pedidoExterno.desconto,
+      descontos: pedidoExterno.descontos,
+      statusPagamento: pedidoExterno.statusPagamento,
+      pagamentos: pedidoExterno.pagamentos,
+      sinalValor: pedidoExterno.sinalValor,
+      sinalStatus: pedidoExterno.sinalStatus,
       criadoEm: pedidoExterno.criadoEm,
       agendamento: pedidoExterno.agendamento,
     })
@@ -155,6 +165,7 @@ export async function pendenciasDoTurno(db: DrizzleDB, tenantId: string, unidade
     clienteNome: p.clienteNome,
     total: Number(p.total) || 0,
     pago: p.pago,
+    aReceber: !nadaAReceberNaPorta(p),
     criadoEm: p.criadoEm,
     agendamento: p.agendamento,
     antiga: (p.agendamento ?? p.criadoEm).getTime() < corte.getTime(),

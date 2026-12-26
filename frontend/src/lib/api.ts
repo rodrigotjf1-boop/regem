@@ -6,6 +6,7 @@ import type { AberturasDaPagina, AvisoDoBanco, ConducaoDosAprovados } from './va
 import type { PinDaPagina, VistaDoLinkDoMister } from './mister-link';
 import type { VistaDoRelatorioPublico } from './mister-relatorio';
 import type { RepasseDa99 } from './banco-repasses';
+import type { PedidoDeCancelamento } from './pedidos-de-cancelamento';
 import type { AjustesDaLoja, AjustesDoTempo, RelatorioDaSombra, TempoAgora } from './tempo-estimado';
 import type { RecadoNaLoja } from './recado-da-entrega';
 import type { Conferencia, RegraDaEscala, RegrasDaEscala } from './regras-da-escala';
@@ -1633,6 +1634,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  // O pedido de cancelamento de quem não cancela sozinho (mig 626): pedir, a lista em aberto, e recusar ou desistir.
+  pedidosDeCancelamento: (): Promise<PedidoDeCancelamento[]> => req('/vendas/cupons/pedidos-de-cancelamento'),
+  pedirCancelamentoDaVenda: (id: string, motivo: string) =>
+    req(`/vendas/cupons/${id}/pedir-cancelamento`, { method: 'POST', body: JSON.stringify({ motivo }) }),
+  tirarPedidoDeCancelamento: (id: string) => req(`/vendas/cupons/${id}/tirar-pedido-de-cancelamento`, { method: 'POST' }),
   // As partes de cada item da venda do balcão, para marcar a perda do cancelamento (o lanche, a batata, a bebida do trio).
   partesDaPerdaVenda: (id: string): Promise<ItemComPartesDaPerda[]> => req(`/vendas/cupons/${id}/perda/partes`),
   // Mesas (Fase F2)
@@ -1681,17 +1687,26 @@ export const api = {
     }),
   // `reaproveitado` (mig 128): insumo já baixado voltou ao estoque (true) ou virou perda (false).
   // `perdaItens`: na perda, os itens marcados como perdidos (perda parcial, 28/10/2026); ausente = o pedido inteiro.
+  // `naoRetirou` (mig 629): "O cliente não veio buscar" — só ele conta para a classificação de quem não busca.
   cancelarDelivery: (
     id: string,
     motivo?: string,
     senha?: string,
     reaproveitado?: boolean,
     perdaItens?: ItemDaPerdaMarcado[] | null,
+    naoRetirou?: boolean,
   ) =>
     req(`/delivery/pedidos/${id}/cancelar`, {
       method: 'POST',
-      body: JSON.stringify({ motivo, senha, reaproveitado, ...(perdaItens ? { perdaItens } : {}) }),
+      body: JSON.stringify({ motivo, senha, reaproveitado, ...(perdaItens ? { perdaItens } : {}), ...(naoRetirou ? { naoRetirou: true } : {}) }),
     }),
+  // A retirada que ninguém busca (mig 629): a espera e o cliente de um pedido, "Esperar mais 10 min", e Clientes › Retiradas não
+  // buscadas (a lista e a decisão de liberar ou bloquear, com o motivo).
+  retiradaDoPedido: (id: string) => req(`/delivery/pedidos/${id}/retirada`),
+  esperarMaisRetirada: (id: string) => req(`/delivery/pedidos/${id}/retirada/esperar`, { method: 'POST', body: '{}' }),
+  retiradasNaoBuscadas: () => req('/delivery/retirada/nao-buscadas'),
+  decidirRetirada: (dto: { telefone: string; unidadeId?: string | null; situacao: 'liberado' | 'bloqueado'; motivo: string }) =>
+    req('/delivery/retirada/nao-buscadas/decidir', { method: 'POST', body: JSON.stringify(dto) }),
   // "Registrar perda" do pedido que o canal, o cliente ou o sistema cancelou.
   registrarPerdaDelivery: (id: string, itens: ItemDaPerdaMarcado[], senha: string) =>
     req(`/delivery/pedidos/${id}/perda`, { method: 'POST', body: JSON.stringify({ itens, senha }) }),

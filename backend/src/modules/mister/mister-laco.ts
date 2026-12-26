@@ -30,6 +30,7 @@ import { MARCA_1_HORA, MARCA_5_MIN, comMarcaNaUltima } from '../ia/marca-de-cach
 import type { ResultadoDaFerramenta } from './mister-ferramentas.service';
 import type { Trilha } from './mister-fila.service';
 import { FERRAMENTA_DE_CONFERIR } from './mister-contas';
+import { FERRAMENTA_DO_PAPEL } from './mister-leitor-ferramentas';
 import { falaDaPessoa } from './mister-midia.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -262,7 +263,9 @@ export async function responderComFerramentas(portas: PortasDoLaco, memoria: Tro
       const entradaDe = (p: any) => {
         if (!p.input || typeof p.input !== 'object') return p.input;
         if (p.name === FERRAMENTA_DE_CONFERIR) return { ...p.input, __origem: { textos } };
-        return p.name === 'propor_acao' || p.name === 'grafico_livre' || p.name === 'fazer_no_regem' || p.name === 'regras_da_escala' ? { ...p.input, __origem: { resultados: [...resultados], falas } } : p.input;
+        // LD3: a correção de um papel só vale com o que a pessoa disse.
+        const comOrigem = ['propor_acao', 'grafico_livre', 'fazer_no_regem', 'regras_da_escala', FERRAMENTA_DO_PAPEL].includes(p.name);
+        return comOrigem ? { ...p.input, __origem: { resultados: [...resultados], falas } } : p.input;
       };
       const rodados = await rodarNaOrdem(
         aRodar.map(({ p }) => async () => {

@@ -58,6 +58,7 @@ function montar(
     dados?: (nome: string) => any;
     limite?: number;
     ultimasFalas?: string[];
+    depois?: string;
     recusa?: string[];
   } = {},
 ) {
@@ -119,6 +120,8 @@ function montar(
     },
     // O papo fora do assunto (mig 575): o ajuste da loja, as últimas falas da conferência e a vez calada.
     limiteDoPapo: async () => extra.limite ?? 3,
+    // O que a loja fez depois da última resposta (26/12/2026).
+    oQueAconteceuDepois: async () => extra.depois ?? '',
     ultimasFalas: async () => extra.ultimasFalas ?? [],
     guardarCalado: async (...a: any[]) => {
       calados.push(a);
@@ -412,6 +415,40 @@ describe('Q3 (o jeito): a mensagem do passo que o Regem já mandou — a 3ª rod
   });
 });
 
+// ERR-2005 (25/12/2026): o cliente se despediu e o atendente respondeu só "REACAO: 👋". O emoji não estava na lista: nada saía, e
+// o envio recusado ("Nada para enviar") virava erro no registro.
+describe('a resposta que é só uma reação', () => {
+  const tchau = { ...msg, texto: 'valeu, até mais' };
+
+  it('o tchau (👋) sai como reação', async () => {
+    const m = montar([texto('REACAO: 👋')]);
+    const trilha = await m.servico.responder(tchau);
+    expect(m.respondidos.map((d: any) => d.texto)).toEqual(['REACAO: 👋']);
+    expect(m.encerradas).toEqual([]);
+    expect(trilha.falha).toBeNull();
+  });
+
+  it('a reação que não vale não vai ao envio nem vira erro: a vez encerra sem texto', async () => {
+    const m = montar([texto('REACAO: 🤝')]);
+    const erros: string[] = [];
+    (m.servico as any).logger.error = (t: string) => void erros.push(t);
+    const trilha = await m.servico.responder(tchau);
+    expect(m.respondidos).toEqual([]);
+    expect(m.encerradas).toEqual([{ instancia: undefined, phoneNumberId: '123', para: msg.de }]);
+    expect(erros).toEqual([]);
+    expect(m.chamados).toEqual([]);
+    expect(trilha.falha).toBeNull();
+  });
+
+  it('com uma frase junto, a frase sai (o emoji que não vale fica de fora no envio)', async () => {
+    const m = montar([texto('REACAO: 🤝 Combinado, até mais!')]);
+    await m.servico.responder(tchau);
+    expect(m.respondidos).toHaveLength(1);
+    expect(m.respondidos[0].texto).toContain('Combinado, até mais!');
+    expect(m.encerradas).toEqual([]);
+  });
+});
+
 // Pedido do dono de 24/12/2026: "assim que o cliente faz o pedido e vem para o whatsapp, enviar o resumo do pedido dele". O botão
 // da confirmação do cardápio abre a conversa com a frase pronta: o Regem manda o resumo ANTES da IA, pela ferramenta dela.
 describe('o resumo na chegada: quem acabou de pedir no cardápio recebe o resumo antes da resposta da IA', () => {
@@ -520,6 +557,25 @@ describe('o link na resposta (A9 e A10 da 9ª rodada, 03/12/2026)', () => {
     expect(trilha.falha).toBeNull();
   });
 
+  // 25/12/2026: "https://app.dmsregem.com/cardapio" — a IA inventou o caminho e o cliente abriu uma página que não existe.
+  it('o link inventado do nosso site é trocado pelo do cliente, buscado na hora; o que o Regem devolveu fica', async () => {
+    const m = montar([usar('buscar_no_cardapio'), texto('Dá uma olhada aqui: https://app.dmsregem.com/cardapio')], { dados: comLink });
+    await m.servico.responder({ ...msg, texto: 'o que tem?' });
+    expect(m.executadas).toEqual(['buscar_no_cardapio', 'link_personalizado']);
+    expect(m.respondidos[0].texto).toBe(`Dá uma olhada aqui: ${LINK}`);
+    const certo = montar([usar('consultar_loja'), texto('Dá uma olhada aqui: https://app.dmsregem.com/c/tok')], { dados: comLink });
+    await certo.servico.responder({ ...msg, texto: 'o que tem?' });
+    expect(certo.executadas).toEqual(['consultar_loja']);
+    expect(certo.respondidos[0].texto).toBe('Dá uma olhada aqui: https://app.dmsregem.com/c/tok');
+  });
+
+  it('o que a loja fez depois da última resposta vai à IA no bloco da conversa (depois das instruções em cache)', async () => {
+    const m = montar([texto('Que bom que resolveram!')], { depois: 'DEPOIS DA SUA ÚLTIMA RESPOSTA (…)\n- 21:14, a loja: "Já troquei"' });
+    await m.servico.responder({ ...msg, texto: 'obrigada' });
+    const pedido = JSON.stringify(m.perguntas[0]);
+    expect(pedido).toContain('a loja: \\"Já troquei\\"');
+  });
+
   it('o link do cliente vale mais que o da loja; sem link buscado nesta resposta, nada entra', async () => {
     const m = montar([usar('consultar_loja'), usar('link_personalizado'), texto('Aqui está o cardápio com os seus dados 👇')], { dados: comLink });
     await m.servico.responder({ ...msg, texto: 'quero pedir' });
@@ -543,6 +599,25 @@ describe('o link na resposta (A9 e A10 da 9ª rodada, 03/12/2026)', () => {
     await m.servico.responder({ ...msg, texto: 'e se eu não puder descer na hora?' });
     expect(m.respondidos[0].texto).toBe(`Pelo link de acompanhamento você vê a posição do pedido: 👇\n${ACOMPANHAR}\n\nVale descer quando ele estiver perto.`);
     expect(m.respondidos[0].opcoes ?? []).toEqual([]);
+  });
+
+  it('C18 da rodada de 25/12 (ERR-1984): com o pedido consultado, "pelo link você vê a situação" leva o de acompanhar — nunca o do cardápio', async () => {
+    const ACOMPANHAR = 'https://app.dmsregem.com/r/tok-56';
+    const dados = (nome: string) => (nome === 'pedidos_do_cliente' ? [{ numero: 56, status: 'despachado', acompanhar: { linkAcompanhar: ACOMPANHAR } }] : comLink(nome));
+    const ia = 'Sim, o seu pedido nº 56 já saiu e está com o entregador.\n\nEnquanto isso, pelo link você vê a situação do pedido.';
+    const m = montar([usar('pedidos_do_cliente'), texto(ia)], { dados });
+    await m.servico.responder({ ...msg, texto: 'quanto tempo mais ou menos?' });
+    expect(m.executadas).toEqual(['pedidos_do_cliente']); // o link do cardápio nem é buscado
+    expect(m.respondidos[0].texto).toBe(`${ia}\n${ACOMPANHAR}`);
+    // A loja consultada na mesma resposta (o horário) traz o link do cardápio: ele não entra na resposta sobre o pedido.
+    const comALoja = montar([usar('consultar_loja'), usar('pedidos_do_cliente'), texto('Já saiu! É só abrir o link 👇')], { dados });
+    await comALoja.servico.responder({ ...msg, texto: 'cadê meu lanche?' });
+    expect(comALoja.respondidos[0].texto).toBe(`Já saiu! É só abrir o link 👇\n${ACOMPANHAR}`);
+    // O de acompanhar que já foi nesta conversa não se repete, e o do cardápio não entra no lugar.
+    const memoria = [{ pergunta: 'cadê meu lanche?', resposta: `Já está com o entregador.\n${ACOMPANHAR}`, consultas: ['pedidos_do_cliente'], hora: '12:50', em: new Date(Date.now() - 60_000) }];
+    const deNovo = montar([usar('pedidos_do_cliente'), texto(ia)], { dados, memoria });
+    await deNovo.servico.responder({ ...msg, texto: 'quanto tempo mais ou menos?' });
+    expect(deNovo.respondidos[0].texto).toBe(ia);
   });
 
   // O pedido pelo número que o cliente disse (22/12/2026): o link de acompanhar é só o do pedido achado NESTE telefone — nunca

@@ -6,14 +6,23 @@ import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { InputMoeda } from '@/components/ui/input-moeda';
+import { brl } from '@/components/ui/lista';
+import { ehProdutoDeGraca, produtosDoPremio } from '@/lib/premio-do-plano';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-const RECOMPENSA_LBL: Record<string, string> = {
-  percentual_proximo: '% no próximo pedido',
-  percentual_produtos: '% em produtos selecionados',
-  valor_fixo: 'R$ fixo no próximo pedido',
-};
+const numero = (v: unknown) => Number(String(v ?? '').replace(',', '.')) || 0;
+
+/** O prêmio em palavras, do jeito que ele sai (ERR-1977): "100% % em produtos selecionados" não dizia que o cliente leva UM, nem entre quantos. */
+function premioEmPalavras(p: any, produtos: any[]): string {
+  if (p.recompensaTipo === 'valor_fixo') return `${brl(numero(p.recompensaValor))} de desconto no próximo pedido`;
+  const desconto = `${String(numero(p.recompensaValor)).replace('.', ',')}% de desconto`;
+  if (p.recompensaTipo !== 'percentual_produtos') return `${desconto} no próximo pedido`;
+  const marcados = produtosDoPremio(p);
+  const nome = marcados.length === 1 ? (produtos.find((x) => x.id === marcados[0])?.nome ?? 'o produto marcado') : null;
+  if (!ehProdutoDeGraca(p)) return `${desconto} em ${nome ?? `${marcados.length} produtos marcados`}`;
+  return nome ? `1 ${nome}, por conta da loja` : `1 produto por conta da loja, à escolha do cliente entre ${marcados.length} marcados`;
+}
 
 // Lista com filtro por digitação + seleção múltipla (categorias/produtos).
 function ListaFiltravel({
@@ -104,6 +113,12 @@ export function FidelidadePanel({ pode }: { pode: boolean }) {
       return toast.error('Escolha o produto que dá ponto.');
     if (form.qualificadorTipo === 'categoria' && !(form.qualificadorIds?.length))
       return toast.error('Escolha ao menos uma categoria que dá ponto.');
+    // As recusas do prêmio são as do servidor (`salvarPlano`), com as mesmas frases.
+    const recompensaValor = numero(form.recompensaValor);
+    if (recompensaValor <= 0) return toast.error('Informe quanto o prêmio dá de desconto.');
+    if (form.recompensaTipo !== 'valor_fixo' && recompensaValor > 100) return toast.error('O desconto em porcentagem vai até 100%.');
+    if (form.recompensaTipo === 'percentual_produtos' && !form.recompensaProdutos.length)
+      return toast.error('Marque ao menos um produto para o prêmio.');
     setSalvando(true);
     try {
       await api.salvarFidelidadePlano({
@@ -125,7 +140,7 @@ export function FidelidadePanel({ pode }: { pode: boolean }) {
               : [],
         pontosMeta: Number(form.pontosMeta) || 1,
         recompensaTipo: form.recompensaTipo,
-        recompensaValor: Number(String(form.recompensaValor).replace(',', '.')) || 0,
+        recompensaValor,
         recompensaProdutos: form.recompensaTipo === 'percentual_produtos' ? form.recompensaProdutos : [],
         prazoResgateDias: form.semPrazo ? null : Number(form.prazoResgateDias) || null,
       });
@@ -160,6 +175,8 @@ export function FidelidadePanel({ pode }: { pode: boolean }) {
       toast.error(e instanceof Error ? e.message : 'Erro');
     }
   }
+
+  const deGraca = ehProdutoDeGraca({ recompensaTipo: form.recompensaTipo, recompensaValor: numero(form.recompensaValor) });
 
   return (
     <div className="space-y-4">
@@ -240,10 +257,15 @@ export function FidelidadePanel({ pode }: { pode: boolean }) {
                     <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
                   </div>
                 )}
+                {deGraca && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    O cliente leva 1 dos produtos marcados, à escolha dele. Com mais de um no pedido, sai o mais caro; os adicionais pagos continuam cobrados.
+                  </p>
+                )}
               </div>
               {form.recompensaTipo === 'percentual_produtos' && (
                 <div role="group" aria-labelledby="fidelidade-produtos-rotulo">
-                  <label id="fidelidade-produtos-rotulo" className="mb-1 block text-xs text-muted-foreground">Produtos com desconto</label>
+                  <label id="fidelidade-produtos-rotulo" className="mb-1 block text-xs text-muted-foreground">{deGraca ? 'Produtos que o cliente pode escolher' : 'Produtos com desconto'}</label>
                   <ListaFiltravel itens={produtos} selecionados={form.recompensaProdutos} onChange={(ids) => set({ recompensaProdutos: ids })} disabled={!pode} placeholder="Filtrar produto…" />
                 </div>
               )}
@@ -286,8 +308,8 @@ export function FidelidadePanel({ pode }: { pode: boolean }) {
                     {!p.ativo && p.status !== 'finalizando' && <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">inativo</span>}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    {p.pontosMeta} pts · {Number(p.recompensaValor)}{p.recompensaTipo === 'valor_fixo' ? ' R$' : '%'} {RECOMPENSA_LBL[p.recompensaTipo]}
-                    {p.prazoResgateDias ? ` · resgate em ${p.prazoResgateDias}d` : ' · sem prazo'}
+                    {p.pontosMeta} {p.pontosMeta === 1 ? 'ponto' : 'pontos'} · {premioEmPalavras(p, produtos)}
+                    {p.prazoResgateDias ? ` · resgate em até ${p.prazoResgateDias} dias` : ' · sem prazo'}
                   </p>
                 </div>
                 {pode && (

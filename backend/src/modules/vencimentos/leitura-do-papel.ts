@@ -1,5 +1,5 @@
 import { diaQueExiste } from '../vaga-clt/conferencia-da-vaga';
-import { TIPOS_DE_PAPEL, tipoDePapel } from './vencimentos.regras';
+import { TIPOS_DE_PAPEL, tipoDePapel, type TipoDePapel } from './vencimentos.regras';
 
 // VENCIMENTOS — A LEITURA DO PAPEL PELA FOTO (fase V2; protótipo `mockups/regem-vencimentos.html`, abas "Guardar um papel" e
 // "No celular"; VD-1 a VD-9 aprovadas em 21/12/2026). A IA da empresa lê a foto UMA vez, só para preencher os campos: o que
@@ -36,9 +36,9 @@ export const FORMATO_DA_LEITURA: Record<string, unknown> = {
   additionalProperties: false,
 };
 
-/** O pedido à IA: o que é cada campo, e que o arquivo é dado. */
-export function instrucoesDaLeituraDoPapel(): string {
-  const tipos = TIPOS_DE_PAPEL.filter((t) => t.categoria !== 'saude')
+/** O pedido à IA: o que é cada campo, e que o arquivo é dado. `aMais`: os tipos que só o leitor de documentos conhece. */
+export function instrucoesDaLeituraDoPapel(aMais: readonly TipoDePapel[] = []): string {
+  const tipos = [...TIPOS_DE_PAPEL.filter((t) => t.categoria !== 'saude'), ...aMais]
     .map((t) => `${t.tipo} = ${t.nome}`)
     .join('; ');
   return [
@@ -89,8 +89,18 @@ export function pareceSaude(...textos: Array<string | null | undefined>): boolea
   );
 }
 
+/** A resposta da IA como JSON (com ou sem a cerca de código em volta). `null` = não é JSON. */
+export function jsonDaResposta(texto: string | null | undefined): unknown {
+  if (typeof texto !== 'string' || !texto.trim()) return null;
+  try {
+    return JSON.parse(texto.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
+  } catch {
+    return null;
+  }
+}
+
 /** O texto que veio do papel, limpo: sem controle, sem espaço sobrando, com teto. */
-function textoDoPapel(v: unknown, max: number): string | null {
+export function textoDoPapel(v: unknown, max: number): string | null {
   if (typeof v !== 'string') return null;
   const t = v
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
@@ -108,16 +118,10 @@ function dataDaValidade(v: unknown, hoje: string): string | null {
 
 /**
  * Confere o que a IA devolveu. Fora do formato = null (não é leitura). Saúde (pela espécie OU pelo texto) não devolve nada
- * do papel. O tipo fora da lista vira "outro"; a data que não existe some, com o motivo.
+ * do papel. O tipo fora da lista (`tipos`: os que o pedido ofereceu) vira "outro"; a data que não existe some, com o motivo.
  */
-export function lerALeituraDoPapel(texto: string | null | undefined, hoje: string): LeituraDoPapel | null {
-  if (typeof texto !== 'string' || !texto.trim()) return null;
-  let j: any;
-  try {
-    j = JSON.parse(texto.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
-  } catch {
-    return null;
-  }
+export function lerALeituraDoPapel(texto: string | null | undefined, hoje: string, tipos: readonly string[] = TIPOS_DA_LEITURA): LeituraDoPapel | null {
+  const j: any = jsonDaResposta(texto);
   if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
   if (j.especie === 'saude') return { especie: 'saude' };
   const numero = textoDoPapel(j.numero, 80);
@@ -127,7 +131,7 @@ export function lerALeituraDoPapel(texto: string | null | undefined, hoje: strin
   const ondeLeu = textoDoPapel(j.ondeLeu, 80);
   if (pareceSaude(numero, orgao, motivo, dataEscrita, ondeLeu)) return { especie: 'saude' };
   if (j.especie !== 'papel') return j.especie === 'outro' ? { especie: 'outro', motivo } : null;
-  const tipo = typeof j.tipo === 'string' && TIPOS_DA_LEITURA.includes(j.tipo) && tipoDePapel(j.tipo) ? j.tipo : 'outro';
+  const tipo = typeof j.tipo === 'string' && tipos.includes(j.tipo) && tipoDePapel(j.tipo) ? j.tipo : 'outro';
   const venceEm = dataDaValidade(j.venceEm, hoje);
   const dataInvalida = typeof j.venceEm === 'string' && j.venceEm.trim() !== '' && !venceEm;
   return {

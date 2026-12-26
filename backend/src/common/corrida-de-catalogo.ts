@@ -75,18 +75,34 @@ export const comTravaDaEmpresa = (sql: string): string => (semInstrucao(sql) ? s
 // drop da `whatsapp-gasto-pg`). Aqui as tabelas de fora são travadas PRIMEIRO, no modo que o drop vai pedir, da mais
 // antiga para a mais nova (a mãe nasce antes da filha): quem apaga espera na porta, sem segurar filha nenhuma — a mesma
 // ordem da cascata. Schema sem FK para fora não trava nada. Na nuvem não existe: só spec cria schema próprio.
+//
+// Travar uma por uma e ESPERAR na segunda já segurando a primeira ainda fecha o ciclo com a transação de verdade de outra
+// spec, que não segue ordem nenhuma: ela gravou na segunda e vai ler a primeira (ERR-1991; CI de 25/12, a nota do Mister
+// contra o fim da `volta-das-contas-pg`, com a `unidade` no meio). Por isso o drop pede todas sem esperar, dentro de um
+// ponto de volta: uma ocupada, solta as que pegou, dorme um pouco e pede de novo. Quem espera nunca segura nada. Só
+// depois de muitas voltas ele entra na fila como antes, para uma transação esquecida não prender a bateria aqui.
 
 const NOME_DE_SCHEMA_DE_TESTE = /^[a-z_][a-z0-9_]*$/;
+
+/** Quantas vezes o drop pede as tabelas de fora sem esperar, com 50 a 150 ms entre uma e outra (uns 10 segundos ao todo). */
+export const VOLTAS_SEM_ESPERAR = 100;
 
 /** A trava das tabelas de fora que o schema de teste aponta, antes do drop. Só o bloco: serve ao teste da porta. */
 export function travaParaApagarEsquema(esquema: string): string {
   if (!NOME_DE_SCHEMA_DE_TESTE.test(esquema)) throw new Error(`nome de schema de teste fora do padrão: ${esquema}`);
   return [
-    'do $trava_do_drop$ declare alvo regclass; begin',
-    '  for alvo in select distinct c.confrelid::regclass from pg_constraint c',
+    'do $trava_do_drop$ declare alvos regclass[]; alvo regclass; begin',
+    '  alvos := array(select distinct c.confrelid::regclass from pg_constraint c',
     '      join pg_namespace n on n.oid = c.connamespace join pg_class r on r.oid = c.confrelid',
-    `     where n.nspname = '${esquema}' and c.contype = 'f' and r.relnamespace <> n.oid order by 1`,
-    "  loop execute format('lock table %s in access exclusive mode', alvo); end loop;",
+    `     where n.nspname = '${esquema}' and c.contype = 'f' and r.relnamespace <> n.oid order by 1);`,
+    `  for volta in 1..${VOLTAS_SEM_ESPERAR} loop`,
+    '    begin',
+    "      foreach alvo in array alvos loop execute format('lock table %s in access exclusive mode nowait', alvo); end loop;",
+    '      return;',
+    '    exception when lock_not_available then perform pg_sleep(0.05 + random() * 0.1);',
+    '    end;',
+    '  end loop;',
+    "  foreach alvo in array alvos loop execute format('lock table %s in access exclusive mode', alvo); end loop;",
     'end $trava_do_drop$',
   ].join('\n');
 }

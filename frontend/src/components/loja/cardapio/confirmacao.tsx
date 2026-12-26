@@ -1,5 +1,6 @@
 'use client';
 
+import { emPontos, premioNestePedido } from '@/lib/premio-do-plano';
 import type { Cardapio } from './use-cardapio';
 import { brl, Ic } from './partes';
 import { EvApoioOk, EvChamadaOk, EvSeloOk, EvTopo, useEventoNoAr } from '../eventos/contexto';
@@ -11,7 +12,7 @@ import { TEXTO_DO_ESTORNO } from './texto-do-estorno';
 // PEDIDO ENVIADO (base §5.7 e 05 §2.7). Os estados são os de sempre: Pix aguardando (QR, copia e
 // cola, 10 minutos, "já paguei"), Pix expirado, Pix indisponível, pagamento confirmado, linha do
 // tempo do status, avisos do servidor, link de acompanhamento e WhatsApp. O que mudou: a previsão
-// de horário e os pontos "a caminho" (antes a tela dizia "você tem 0 pontos" logo após o pedido).
+// de horário e o ponto da fidelidade, que é o que o servidor somou (ERR-1979: a tela prometia pontos pelo total).
 
 const PASSOS = ['novo', 'confirmado', 'pronto', 'despachado', 'concluido'];
 
@@ -61,7 +62,9 @@ export function Confirmacao({ c }: { c: Cardapio }) {
     !mesa && !agendado && !ped.orcamento && !aguardandoPag && !cancelado && resumo.tempoMin != null && resumo.enviadoEm
       ? new Date(resumo.enviadoEm + Number(resumo.tempoMin) * 60000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
       : null;
-  const temPontos = !!loja?.fidelidadeAtiva && !mesa && !ped.orcamento && !cancelado && !expirado;
+  // Com o Pix pendente (ou vencido) o ponto ainda pode cair: a tela só o conta com o pedido garantido.
+  const fidelidade = aguardandoPag || cancelado || expirado ? null : ped.fidelidade;
+  const ganhou = fidelidade?.premios?.[0] ?? null;
   // Evento sazonal: a comemoração (chamada, selo, partículas) só vale com o pedido garantido — com
   // o Pix pendente, vencido ou o pedido cancelado, a tela fica limpa para o cliente resolver.
   const evento = useEventoNoAr();
@@ -199,12 +202,19 @@ export function Confirmacao({ c }: { c: Cardapio }) {
             </ol>
           )}
 
-          {temPontos && resumo.pontosPrevistos > 0 && (
+          {(ganhou || fidelidade?.pontosGanhos > 0) && (
             <div className="c-pts">
               <Ic n="gift" s={16} />
               <span>
-                <b>{resumo.pontosPrevistos} pontos a caminho.</b> Entram no seu saldo quando o pedido for concluído.
-                {ped.pontos != null && ped.pontos > 0 ? ` Saldo atual: ${ped.pontos} pontos.` : ''}
+                {ganhou ? (
+                  <>
+                    Você completou o plano e ganhou <b>{premioNestePedido(ganhou.recompensa)}</b>. Está guardado em Sua conta › Benefícios.
+                  </>
+                ) : (
+                  <>
+                    Este pedido somou <b>{emPontos(fidelidade.pontosGanhos)}</b> na fidelidade.
+                  </>
+                )}
               </span>
             </div>
           )}

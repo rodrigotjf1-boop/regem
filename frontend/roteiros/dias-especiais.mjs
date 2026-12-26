@@ -7,9 +7,12 @@
 //    agendados" e "Salvar mesmo assim", o PATCH que leva a pausa e o feriado de volta); excluir em diálogo (o horário da
 //    semana que volta, o DELETE no id); a recusa do servidor na gaveta; "não leu" com "Tentar de novo"; o vazio; o gerente
 //    de supervisão sem os botões; e as 16 larguras com a gaveta e cada diálogo abertos (nenhuma barra para o lado);
+//  • a loja com um horário para o delivery e outro para a retirada (ERR-1980): o normal com os dois, o selo "encurta a
+//    retirada", o aviso do que o "outro horário" muda em cada um (e que some com "Só o delivery"), a prévia, o corpo e o
+//    horário que volta ao excluir; as 16 larguras são medidas com ela, que tem os textos mais compridos;
 //  • o cardápio do cliente (nos 4 modelos): "Fechado hoje · Natal" no topo e na faixa com "Voltamos sáb às 18:00.", o dia
 //    de outro horário ("Hoje abrimos das 18:00 às 21:00 · Horário especial de Véspera de Natal.") e o aviso de 3 dias antes,
-//    em cada largura, sem barra para o lado.
+//    em cada largura, sem barra para o lado; e o dia especial só da entrega, que nunca diz que a loja fechou (ERR-1981).
 import { MENU as MENU_BASE } from './cardapio-para-voce.mjs';
 import { responder, tokenFalso, umaLinha } from './comum.mjs';
 
@@ -26,6 +29,8 @@ const SEMANA = [
   { dia: 5, abre: '18:00', fecha: '00:00', ativo: true },
   { dia: 6, abre: '18:00', fecha: '00:00', ativo: true },
 ];
+// A retirada com o horário dela: abre na segunda, vai até as 02:00 e no domingo é igual ao delivery.
+const RETIRADA = SEMANA.map((h) => (h.dia === 0 ? h : { ...h, ativo: true, fecha: '02:00' }));
 const dia = (p) => ({ dataFim: null, abre: null, fecha: null, conjunto: 'todos', avisoAntes: true, pausarCanais: true, feriadoChave: null, origem: 'tela', criadoEm: '2026-11-27T12:00:00Z', agendados: 0, ...p });
 function servidor() {
   return {
@@ -55,6 +60,20 @@ function servidor() {
     falharLista: false,
     recusar: null,
   };
+}
+
+/** A mesma loja com um horário para o delivery e outro para a retirada: o "outro horário" para os dois muda os dois. */
+function comDoisHorarios() {
+  const S = servidor();
+  S.config = { ...S.config, horarioUnico: false, horariosRetirada: RETIRADA };
+  S.proximos.splice(
+    2,
+    0,
+    dia({ id: 'd-seguinte', data: '2026-12-26', nome: 'Dia seguinte', funcionamento: 'horario', abre: '18:00', fecha: '00:00', avisoAntes: false }),
+    dia({ id: 'd-balcao', data: '2026-12-30', nome: 'Obra no balcão', funcionamento: 'fechada', conjunto: 'retirada' }),
+  );
+  S.feriados[0].normal = '18:00 às 23:00 no delivery e 18:00 às 02:00 na retirada';
+  return S;
 }
 
 const medir = (page) =>
@@ -391,10 +410,57 @@ export default async function roteiroDiasEspeciais({ nav, base, ok, foto, largur
     await ctx.close();
   }
 
+  // ── um horário para o delivery e outro para a retirada (ERR-1980) ──
+  {
+    const { ctx, page, erros, S } = await abrir(1280, 1100, comDoisHorarios());
+    await page.waitForSelector('text=Sábado, 26/12 · Dia seguinte', { timeout: 10000 });
+    const textos = (await linhas(page).allInnerTexts()).map((t) => umaLinha(t, 400));
+    const linhaDe = (nome) => textos.find((t) => t.includes(nome)) ?? '';
+    ok(/o normal é das 18:00 às 23:00 no delivery e das 18:00 às 02:00 na retirada · delivery e retirada/.test(linhaDe('Véspera')) && !/encurta/.test(linhaDe('Véspera')), `a véspera: o normal dos dois, sem o selo (muda os dois) (${linhaDe('Véspera')})`);
+    ok(/o normal é das 18:00 às 00:00 no delivery e das 18:00 às 02:00 na retirada/.test(linhaDe('Dia seguinte')) && /encurta a retirada/.test(linhaDe('Dia seguinte')), `o dia que corta só a retirada leva o selo (${linhaDe('Dia seguinte')})`);
+    ok(/Fechada o dia todo · só a retirada/.test(linhaDe('Obra')) && !/encurta/.test(linhaDe('Obra')), `o dia só da retirada diz que é só dela (${linhaDe('Obra')})`);
+    // Criar: começa pelo normal do delivery, e a gaveta diz o que isso faz com a retirada.
+    await page.click('button:has-text("＋ Adicionar dia especial")');
+    const g = gaveta(page);
+    await g.waitFor();
+    await g.locator('input[type="date"]').first().fill('2027-01-02');
+    await g.locator('input[placeholder="Ex.: Natal"]').fill('Sábado de janeiro');
+    await g.locator('label:has-text("Outro horário")').click();
+    const aviso = g.locator('[role="status"]:has-text("Nesse dia")');
+    const doAviso = async () => umaLinha(await aviso.innerText(), 400);
+    ok((await doAviso()) === 'Nesse dia, a retirada fecha às 00:00 (o normal é 02:00). O delivery não muda. Se a loja abre como sempre, marque "Horário normal".', `o aviso do que muda na retirada (${await doAviso()})`);
+    ok(/O normal de sábado é das 18:00 às 00:00 no delivery e das 18:00 às 02:00 na retirada\./.test(await g.innerText()), 'o normal do dia com os dois horários');
+    ok(/Horas diferentes para cada um\? Salve um dia especial para o delivery e outro para a retirada\./.test(await g.innerText()), 'a ajuda do "Vale para"');
+    await page.screenshot({ path: foto('dois-horarios-1280.png') });
+    await g.locator('input[type="time"]').nth(1).fill('21:00');
+    ok((await doAviso()) === 'Nesse dia, o delivery fecha às 21:00 (o normal é 00:00), e a retirada fecha às 21:00 (o normal é 02:00).', `mudando os dois, o aviso diz os dois (${await doAviso()})`);
+    // "Só o delivery": a pessoa já escolheu, e a prévia do cardápio diz que é a entrega.
+    await g.locator('label:has-text("Só o delivery")').click();
+    ok((await aviso.count()) === 0, 'com "Só o delivery", o aviso some');
+    ok(/Hoje entregamos das 18:00 às 21:00 · Horário especial de Sábado de janeiro\./.test(await g.innerText()), 'a prévia diz "entregamos", nunca "abrimos"');
+    await g.locator('label:has-text("Fechada o dia todo")').click();
+    const fechada = await g.innerText();
+    ok(/O cardápio não aceita entrega nesse dia; a retirada segue o horário dela\./.test(fechada), 'a opção "Fechada" diz que a retirada segue');
+    ok(/Hoje sem entrega · Sábado de janeiro\. A retirada abre às 18:00\. A entrega volta dom às 18:00\./.test(fechada), `a prévia da entrega fechada (${fechada.match(/Hoje sem entrega[^\n]*/)?.[0]})`);
+    await g.locator('button:has-text("Salvar dia")').click();
+    await page.waitForSelector('[role="dialog"]', { state: 'detached', timeout: 5000 });
+    ok(S.posts.at(-1)?.conjunto === 'entrega' && S.posts.at(-1)?.funcionamento === 'fechada', `o corpo leva só a entrega (${JSON.stringify(S.posts.at(-1))})`);
+    // Excluir: o horário que volta é o de quem o dia especial mudou.
+    const excluir = page.locator('[role="alertdialog"]');
+    await page.click('button[aria-label="Excluir Sábado, 26/12 · Dia seguinte"]');
+    ok(/A loja volta ao horário de sábado: das 18:00 às 00:00 no delivery e das 18:00 às 02:00 na retirada\./.test(await excluir.innerText()), 'excluir diz os dois horários que voltam');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[role="alertdialog"]', { state: 'detached', timeout: 5000 });
+    await page.click('button[aria-label="Excluir Quarta, 30/12 · Obra no balcão"]');
+    ok(/A retirada volta ao horário de quarta: das 18:00 às 02:00 do dia seguinte\./.test(await excluir.innerText()), 'excluir o dia só da retirada diz que é ela que volta');
+    ok(erros.length === 0, `sem erro de script (${erros.join(' | ')})`);
+    await ctx.close();
+  }
+
   // ── as larguras: a lista, a gaveta, o diálogo dos agendados e o de excluir ──
   for (const w of larguras) {
-    // Com a pausa automática ligada: o selo comprido e a chave da gaveta entram na medida.
-    const SL = servidor();
+    // Com a pausa automática ligada e um horário para cada (delivery e retirada): os textos mais compridos entram na medida.
+    const SL = comDoisHorarios();
     SL.pausaAutomatica = true;
     SL.proximos = SL.proximos.map((x) => (x.id === 'd-natal' ? { ...x, pausas: [{ canal: 'ifood', desde: '18:00', ate: '00:00' }, { canal: 'food99', desde: '18:00', ate: null }] } : x));
     const { ctx, page, erros } = await abrir(w, 900, SL);
@@ -424,6 +490,15 @@ export default async function roteiroDiasEspeciais({ nav, base, ok, foto, largur
     await page.waitForSelector('[role="alertdialog"]');
     achados = await medir(page);
     ok(!achados.length, `${w}px: com o diálogo de excluir aberto (${achados.join(' | ')})`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[role="alertdialog"]', { state: 'detached', timeout: 5000 });
+    await page.click('button[aria-label="Editar Sábado, 26/12 · Dia seguinte"]');
+    const avisoDosDois = gaveta(page).locator('[role="status"]:has-text("a retirada fecha às 00:00")');
+    await avisoDosDois.waitFor({ timeout: 5000 });
+    await avisoDosDois.scrollIntoViewIfNeeded();
+    achados = await medir(page);
+    ok(!achados.length && (await avisoDosDois.isVisible()), `${w}px: com o aviso dos dois horários na gaveta (${achados.join(' | ')})`);
+    if (w === 375) await page.screenshot({ path: foto('dois-horarios-375.png') });
     ok(erros.length === 0, `${w}px: sem erro de script (${erros.join(' | ')})`);
     await ctx.close();
   }
@@ -449,6 +524,21 @@ export default async function roteiroDiasEspeciais({ nav, base, ok, foto, largur
     ...MENU_TIPOS,
     diasEspeciais: { hoje: null, aviso: { data: '2026-12-25', nome: 'Natal', texto: 'Sexta, 25/12, estaremos fechados (Natal).' }, proximos: [] },
   };
+  // Só a entrega com o dia especial (ERR-1981): a retirada ainda abre hoje, e o cardápio não diz que a loja fechou.
+  const soAEntregaFechada = {
+    ...fechadoHoje,
+    horarioLabel: 'Abre 18:00',
+    proximaAbertura: { entrega: 'sáb 18:00', retirada: '18:00' },
+    diasEspeciais: { hoje: { nome: 'Natal', funcionamento: 'fechada', abre: null, fecha: null, conjunto: 'entrega' }, aviso: null, proximos: [] },
+  };
+  const umParaCada = {
+    ...outroHorario,
+    diasEspeciais: {
+      hoje: { nome: 'Véspera de Natal', funcionamento: 'horario', abre: '18:00', fecha: '21:00', conjunto: 'entrega', retirada: { nome: 'Véspera de Natal', funcionamento: 'horario', abre: '18:00', fecha: '23:00' } },
+      aviso: null,
+      proximos: [],
+    },
+  };
   async function abrirCardapio(w, tema, menu) {
     const ctx = await nav.newContext({ viewport: { width: w, height: 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
     const page = await ctx.newPage();
@@ -469,10 +559,12 @@ export default async function roteiroDiasEspeciais({ nav, base, ok, foto, largur
     { nome: 'fechado hoje', menu: fechadoHoje, titulo: 'Fechado hoje · Natal', texto: 'Voltamos sáb às 18:00.' },
     { nome: 'outro horário', menu: outroHorario, titulo: 'Hoje abrimos das 18:00 às 21:00', texto: 'Horário especial de Véspera de Natal.' },
     { nome: 'aviso 3 dias antes', menu: avisoAntes, titulo: 'Sexta, 25/12, estaremos fechados (Natal).', texto: '' },
+    { nome: 'só a entrega fechada', menu: soAEntregaFechada, titulo: 'Hoje sem entrega · Natal', texto: 'A retirada abre às 18:00. A entrega volta sáb às 18:00.', topo: 'Fechada agora · retirada às 18:00', larguras: [320, 375, 1280] },
+    { nome: 'um horário para cada', menu: umParaCada, titulo: 'Hoje entregamos das 18:00 às 21:00', texto: 'A retirada é das 18:00 às 23:00. Horário especial de Véspera de Natal.', larguras: [320, 375, 1280] },
   ];
   for (const tema of ['fluxo', 'galeria', 'balcao', 'oferta'])
     for (const c of casos)
-      for (const w of tema === 'fluxo' ? larguras : [375, 1280]) {
+      for (const w of c.larguras ? (tema === 'fluxo' ? c.larguras : [375]) : tema === 'fluxo' ? larguras : [375, 1280]) {
         const { ctx, page, erros } = await abrirCardapio(w, tema, c.menu);
         const avisos = (await page.locator('.p-aviso').allInnerTexts()).map((t) => umaLinha(t, 300));
         const certo = avisos.find((t) => t.includes(c.titulo));
@@ -480,6 +572,10 @@ export default async function roteiroDiasEspeciais({ nav, base, ok, foto, largur
         if (c.nome === 'fechado hoje') {
           const topo = await page.locator('text=Fechado hoje · Natal').count();
           ok(topo >= 2, `${tema} ${w}px · fechado hoje: também no status do topo (${topo} lugares)`);
+        }
+        if (c.topo) {
+          ok((await page.locator(`text=${c.topo}`).count()) >= 1, `${tema} ${w}px · ${c.nome}: o status do topo diz quando a retirada abre`);
+          ok((await page.locator('text=Fechado hoje').count()) === 0, `${tema} ${w}px · ${c.nome}: nenhum "Fechado hoje"`);
         }
         const achados = await medir(page);
         ok(!achados.length, `${tema} ${w}px · ${c.nome}: sem barra para o lado (${achados.join(' | ')})`);

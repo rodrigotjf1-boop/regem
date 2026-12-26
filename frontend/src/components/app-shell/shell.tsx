@@ -46,6 +46,7 @@ import {
   ShoppingCart,
   Star,
   Store,
+  Thermometer,
   UserPlus,
   Users,
   Wallet,
@@ -68,6 +69,9 @@ import { AlertaDeAtendimento, SinoDoAtendimento } from '@/components/atendimento
 import { ChipDeAvisos, FaixaDeAvisos, LeitorDeAvisos } from '@/components/mister/faixa-de-avisos';
 import { FaixaDoMisterParado, LeitorDosAgentesParados } from '@/components/agentes/faixas-dos-agentes';
 import { FaixaDoFeriado } from '@/components/delivery/faixa-do-feriado';
+import { ChipDeCancelamentosPedidos } from '@/components/pdv/pedidos-de-cancelamento';
+import { recusaPedido } from '@/lib/pedidos-de-cancelamento';
+import { MedidasSobemSozinhas } from '@/components/cozinha/sobe-sozinha';
 import { useUiPrefs } from '@/hooks/use-ui-prefs';
 import { AccountMenu } from './account-menu';
 import { UnidadeSeletor } from './unidade-seletor';
@@ -212,6 +216,8 @@ const NAV: NavNode[] = [
       // Terminais de PDV e de ponto, KDS, impressoras e servidor local. Mesma permissão da API.
       { href: '/equipamentos', label: 'Equipamentos', icon: MonitorSmartphone, perm: 'servidor' },
       { href: '/impressao', label: 'Impressoras e cupons', icon: Printer, perm: 'impressoras' },
+      // A rotina das medidas, as faixas e o tempo de guardar: o gerente cuida da loja dele. As medidas ficam em Checklist & registros.
+      { href: '/config/cozinha', label: 'Cozinha e alimentos', icon: Thermometer, perm: 'checklist', soGestao: true },
       // Os ajustes do pedido pronto e do aviso de preço (compras prontas, mig 623).
       { href: '/compras-config', label: 'Compras', icon: PackageCheck, perm: 'estoque', soPres: true, soNuvem: true, soLigado: 'compras_prontas' },
       // Ordens de produção fica só em Tarefas → "Pedidos de produção" (decisão do dono, 07/10/2026):
@@ -539,6 +545,8 @@ export function Shell({
         <AlertaDeAtendimento ativo={!!cat && temPerm('pedidos', perms, cat === 'presidente')} />
         {/* Os avisos do Mister na tela da loja (F1.4): para todos que estão logados; o servidor filtra a loja e o módulo. */}
         <LeitorDeAvisos ativo={!!cat} />
+        {/* A temperatura anotada sem conexão fica guardada neste aparelho e sobe de qualquer tela, sem ninguém voltar à cozinha. */}
+        {!!cat && temPerm('checklist', perms, cat === 'presidente') && <MedidasSobemSozinhas />}
         {/* O Mister e o atendente parados (hub da DMS): a gestão em toda tela; os outros perfis, só em Atendimento. */}
         <LeitorDosAgentesParados ativo={cat === 'presidente' || cat === 'gerente' || (!!cat && path === '/atendimento')} />
         {!fill && (
@@ -567,6 +575,8 @@ export function Shell({
               {/* O totem em dinheiro a pagar (16/11/2026): só nas telas do PDV — o ícone some fora delas e sem pedido. */}
               {!!cat && temPerm('delivery', perms, cat === 'presidente') && <TotemAPagarIcone />}
               {!!cat && temPerm('pedidos', perms, cat === 'presidente') && <SinoDoAtendimento />}
+              {/* Os cancelamentos de venda pedidos por quem não cancela sozinho: só para quem responde (mig 626). */}
+              {recusaPedido(cat) && temPerm('cupons', perms, cat === 'presidente') && <ChipDeCancelamentosPedidos />}
               {!!cat && <ChipDeAvisos />}
               {actions}
               {prefs.side === 'right' && burger}

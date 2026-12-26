@@ -241,6 +241,10 @@ descrever('venda do totem com adicional (Postgres real)', () => {
   it('o pedido de 21/12: três combos com a batata e a bebida de código de produto entram como escolhas (R$ 103, não R$ 157)', async () => {
     const l = await lojaDoCombo();
     const linhas = ['CB1', 'BT1', 'RF1', 'CB2', 'BT1', 'RF1', 'CB2', 'BT1', 'RF2'].map((codigoPdv) => ({ codigoPdv, quantidade: 1 }));
+    // Antes de cobrar (24/12/2026): a conferência dá o sim para o que a venda aceita, e o não que faltou em 21/12.
+    const conferir = (totalCentavos: number) => vendas.conferirVendaTotem(l.t, ctx(l), { itens: linhas, totalCentavos } as any);
+    expect(await conferir(10300)).toMatchObject({ confere: true });
+    expect(await conferir(15700)).toMatchObject({ confere: false, code: 'TOTAL_DIFERENTE_DO_COBRADO' });
     const r = await vender(l, linhas, 103);
     expect(r.total).toBe(103); // (28 + 5) + (30 + 5) + (30 + 5)
     const itens = await itensDaVenda(r.comandaId);

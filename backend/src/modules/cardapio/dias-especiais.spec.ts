@@ -55,6 +55,27 @@ describe('o que o cliente e o atendente leem', () => {
     expect(textoDoAviso(esp({ funcionamento: 'horario', abre: '20:00', fecha: '02:00' }))).toContain('das 20:00 às 02:00 do dia seguinte');
   });
 
+  // A madrugada de 26/12/2026: à meia-noite o Natal saía de tudo e o atendente respondia pelo horário das sextas comuns.
+  it('o dia especial de ontem vale até o meio-dia (a loja que fecha de madrugada); sem um, o campo nem vem', () => {
+    const natal = esp({ funcionamento: 'horario', abre: '19:00', fecha: '00:30' });
+    const s = situacaoDosDiasEspeciais([natal], em('2026-12-26', '00:50'));
+    expect(s.hoje).toBeNull();
+    expect(s.proximos).toEqual([]);
+    expect(s.ontem).toEqual([{ data: '2026-12-25', dataFim: null, nome: 'Natal', funcionamento: 'horario', abre: '19:00', fecha: '00:30', conjunto: 'todos' }]);
+    expect(situacaoDosDiasEspeciais([natal], em('2026-12-26', '12:00'))).not.toHaveProperty('ontem');
+    expect(situacaoDosDiasEspeciais([natal], em('2026-12-25', '10:00'))).not.toHaveProperty('ontem');
+    // o período que ainda vale hoje não é "de ontem"
+    expect(situacaoDosDiasEspeciais([esp({ dataFim: '2026-12-27' })], em('2026-12-26', '00:50'))).not.toHaveProperty('ontem');
+    // nas instruções: a noite que passou, e não a lista dos próximos
+    const t = situacaoAgoraParaAsInstrucoes(
+      { tipos: { delivery: true, retirada: true }, abertoPorTipo: { entrega: false, retirada: false }, proximaAbertura: { entrega: 'hoje 19:00', retirada: 'hoje 19:00' }, loja: { pagamentos: [] }, diasEspeciais: s } as any,
+      null,
+      em('2026-12-26', '00:50'),
+    );
+    expect(t).toContain('- A noite que passou teve horário especial:');
+    expect(t).toContain('00:30');
+  });
+
   it('a situação: hoje, o aviso só nos 3 dias antes (e só com o aviso ligado), e o "horário normal" fora da lista', () => {
     const lista = [
       esp({}),
@@ -68,8 +89,67 @@ describe('o que o cliente e o atendente leem', () => {
     const s22 = situacaoDosDiasEspeciais(lista, em('2026-12-22', '19:00'));
     expect(s22.aviso).toEqual({ data: '2026-12-25', nome: 'Natal', texto: 'Sexta, 25/12, estaremos fechados (Natal).' });
     const s25 = situacaoDosDiasEspeciais(lista, em('2026-12-25', '19:00'));
-    expect(s25.hoje).toEqual({ nome: 'Natal', funcionamento: 'fechada', abre: null, fecha: null });
+    expect(s25.hoje).toEqual({ nome: 'Natal', funcionamento: 'fechada', abre: null, fecha: null, conjunto: 'todos' });
     expect(s25.aviso).toBeNull();
+  });
+
+  // ERR-1981: o dia especial só da entrega (ou só da retirada) saía ao cliente e ao atendente como se fosse a loja toda.
+  describe('o dia especial de um horário só (o delivery ou a retirada)', () => {
+    const entrega = esp({ conjunto: 'entrega' });
+    const retirada = esp({ conjunto: 'retirada' });
+    const as = (e: Partial<DiaEspecialDoHorario>, abre: string, fecha: string) => esp({ ...e, funcionamento: 'horario', abre, fecha });
+    const natal = em('2026-12-25', '15:00');
+    const vespera = em('2026-12-24', '15:00');
+
+    it('o aviso de 3 dias antes diz qual dos dois muda', () => {
+      expect(textoDoAviso(entrega)).toBe('Sexta, 25/12, não teremos entrega (Natal).');
+      expect(textoDoAviso(retirada)).toBe('Sexta, 25/12, não teremos retirada na loja (Natal).');
+      expect(textoDoAviso(as({ conjunto: 'entrega' }, '18:00', '21:00'))).toBe('Sexta, 25/12, entregaremos das 18:00 às 21:00 (Natal).');
+      expect(textoDoAviso(as({ conjunto: 'retirada' }, '18:00', '02:00'))).toBe('Sexta, 25/12, a retirada na loja será das 18:00 às 02:00 do dia seguinte (Natal).');
+    });
+
+    it('a situação de hoje leva a que horário vale', () => {
+      expect(situacaoDosDiasEspeciais([entrega], natal).hoje).toEqual({ nome: 'Natal', funcionamento: 'fechada', abre: null, fecha: null, conjunto: 'entrega' });
+      expect(situacaoDosDiasEspeciais([retirada], natal).hoje).toMatchObject({ conjunto: 'retirada' });
+    });
+
+    it('um para cada na mesma data: os dois juntos (no dia e no aviso), em qualquer ordem da lista; iguais, a loja toda', () => {
+      const daRetirada = as({ conjunto: 'retirada' }, '18:00', '21:00');
+      for (const lista of [[entrega, daRetirada], [daRetirada, entrega]]) {
+        expect(situacaoDosDiasEspeciais(lista, natal).hoje).toEqual({
+          nome: 'Natal', funcionamento: 'fechada', abre: null, fecha: null, conjunto: 'entrega',
+          retirada: { nome: 'Natal', funcionamento: 'horario', abre: '18:00', fecha: '21:00' },
+        });
+        expect(situacaoDosDiasEspeciais(lista, vespera).aviso?.texto).toBe('Sexta, 25/12, não teremos entrega e a retirada na loja será das 18:00 às 21:00 (Natal).');
+      }
+      // O da retirada sem o aviso ligado não entra na faixa: só se anuncia o que a loja pediu.
+      expect(situacaoDosDiasEspeciais([entrega, { ...daRetirada, avisoAntes: false }], vespera).aviso?.texto).toBe('Sexta, 25/12, não teremos entrega (Natal).');
+      expect(situacaoDosDiasEspeciais([entrega, retirada], natal).hoje).toEqual({ nome: 'Natal', funcionamento: 'fechada', abre: null, fecha: null, conjunto: 'todos' });
+      expect(situacaoDosDiasEspeciais([entrega, retirada], vespera).aviso?.texto).toBe('Sexta, 25/12, estaremos fechados (Natal).');
+    });
+
+    it('a loja de um jeito só: o da entrega vale para a loja toda, e o do jeito que ela não oferece não aparece', () => {
+      const soEntrega = { entrega: true, retirada: false };
+      expect(situacaoDosDiasEspeciais([entrega], natal, soEntrega).hoje).toMatchObject({ conjunto: 'todos' });
+      expect(situacaoDosDiasEspeciais([entrega], vespera, soEntrega).aviso?.texto).toBe('Sexta, 25/12, estaremos fechados (Natal).');
+      expect(situacaoDosDiasEspeciais([retirada], natal, soEntrega)).toEqual({ hoje: null, aviso: null, proximos: [] });
+      expect(situacaoDosDiasEspeciais([retirada], natal, { entrega: false, retirada: true }).hoje).toMatchObject({ conjunto: 'todos' });
+    });
+
+    it('o atendente: não diz que a loja não abre quando só a entrega fecha', () => {
+      const dizer = (lista: DiaEspecialDoHorario[]) =>
+        situacaoAgoraParaAsInstrucoes(
+          { tipos: { delivery: true, retirada: true }, abertoPorTipo: {}, proximaAbertura: {}, loja: { pagamentos: ['entrega'] }, diasEspeciais: situacaoDosDiasEspeciais(lista, natal) },
+          null,
+          natal,
+        );
+      const so = dizer([entrega]);
+      expect(so).toContain('- Hoje é dia especial (Natal): hoje não há entrega; a retirada segue o horário dela. Diga o motivo e quando volta.');
+      expect(so).not.toContain('a loja não abre hoje');
+      expect(dizer([as({ conjunto: 'retirada' }, '18:00', '21:00')])).toContain('(Natal): a retirada hoje é das 18:00 às 21:00; a entrega segue o horário dela.');
+      expect(dizer([entrega, as({ conjunto: 'retirada' }, '18:00', '21:00')])).toContain('(Natal): hoje não há entrega; a retirada hoje é das 18:00 às 21:00.');
+      expect(dizer([as({}, '18:00', '21:00')])).toContain('(Natal): a loja abre das 18:00 às 21:00.');
+    });
   });
 
   it('o atendente: a linha de cada dia e, nas instruções, a regra do feriado sem resposta (decisão 3)', () => {

@@ -23,7 +23,12 @@ import {
   MENSAGEM_NAO_SUPORTADA,
   porOLinkAnunciado,
   prepararResposta,
+  blocoDoQueAconteceuDepois,
+  paginasDosLinks,
   resumoDoCliente,
+  siteDoCardapio,
+  temLinkInventado,
+  trocarLinkInventado,
   separarAgoraDasInstrucoes,
   simultaneasDoAtendente,
   sistemaDaConversa,
@@ -1343,6 +1348,38 @@ describe('a 21ª rodada (.f78): o link de acompanhar (C2, C16), "amanhã" não �
     );
   });
 
+  it('C18 da rodada de 25/12 (ERR-1984): "pelo link você vê a situação do pedido" é de acompanhar — o do cardápio não é buscado nem entra', () => {
+    const c18 = 'Enquanto isso, pelo link você vê a situação do pedido. Como a chuva deixou a pista molhada, a entrega está levando um pouco mais.';
+    expect(anunciaLinkDoCardapioSemEndereco(c18)).toBe(false);
+    expect(porOLinkAnunciado(c18, CARDAPIO, null)).toBe(c18);
+    expect(porOLinkAnunciado(c18, CARDAPIO, ACOMPANHAR)).toBe(`${c18}\n${ACOMPANHAR}`);
+    for (const t of ['Por este link dá para ver o andamento.', 'Neste link você confere o status da entrega.', 'Pelo link aparece a situação dele.'])
+      expect([t, anunciaLinkDoCardapioSemEndereco(t)]).toEqual([t, false]);
+  });
+
+  it('ERR-1984: com o pedido consultado nesta resposta, a linha que não diz de que link fala leva o de acompanhar; a de pedir, o do cardápio', () => {
+    for (const t of ['É só abrir o link 👇', 'Por este link você vê tudo 👇']) {
+      expect([t, anunciaLinkDoCardapioSemEndereco(t, ACOMPANHAR)]).toEqual([t, false]);
+      // O link da loja, que veio junto do horário (consultar_loja), não vence o do pedido.
+      expect([t, porOLinkAnunciado(t, CARDAPIO, ACOMPANHAR, false)]).toEqual([t, t.replace('👇', `👇\n${ACOMPANHAR}`)]);
+      // A IA pediu o link do cardápio (link_personalizado): é dele que ela fala.
+      expect([t, porOLinkAnunciado(t, CARDAPIO, ACOMPANHAR)]).toEqual([t, t.replace('👇', `👇\n${CARDAPIO}`)]);
+      // Sem pedido consultado, como era.
+      expect([t, anunciaLinkDoCardapioSemEndereco(t)]).toEqual([t, true]);
+      expect([t, porOLinkAnunciado(t, CARDAPIO, null, false)]).toEqual([t, t.replace('👇', `👇\n${CARDAPIO}`)]);
+    }
+    for (const t of [
+      'Pode montar outro pedido por este link 👇',
+      'Para pedir de novo, é só abrir o link 👇',
+      'As fotos estão neste link 👇',
+      'Os acompanhamentos você vê por este link 👇',
+      'Aqui está o cardápio 👇',
+    ]) {
+      expect([t, anunciaLinkDoCardapioSemEndereco(t, ACOMPANHAR)]).toEqual([t, true]);
+      expect([t, porOLinkAnunciado(t, CARDAPIO, ACOMPANHAR, false)]).toEqual([t, t.replace('👇', `👇\n${CARDAPIO}`)]);
+    }
+  });
+
   it('B11: "Amanhã 10:45 da manhã" com a IA mandando "amanhã 10:45" — o "da manhã" vai junto (o "manha" de "amanhã" não conta)', () => {
     expect(horarioComOPeriodoDoCliente({ acao: 'agendar', observacao: 'amanhã 10:45' }, 'Amanhã 10:45 da manhã, por favor.')).toEqual({
       acao: 'agendar',
@@ -1477,4 +1514,61 @@ describe('a 25ª rodada (.f82): o convite para voltar repetido (C12)', () => {
     const combinado = 'Está no prazo. Se passar das 22h54, é só me chamar aqui que eu verifico.';
     expect(tirarOConviteRepetido(combinado, [antes])).toBe(combinado);
   });
+});
+
+// A noite de 25/12/2026: a equipe respondeu e encerrou o caso, e o atendente seguiu dizendo "a equipe já foi avisada".
+describe('o que aconteceu depois da última resposta (blocoDoQueAconteceuDepois)', () => {
+  const em = (hhmm: string) => new Date(`2026-12-25T${hhmm}:00-03:00`);
+  const loja = (hhmm: string, texto: string | null, tipo = 'text') => ({ daLoja: true, texto, tipo, em: em(hhmm) });
+  const cliente = (hhmm: string, texto: string) => ({ daLoja: false, texto, tipo: 'text', em: em(hhmm) });
+
+  it('as mensagens até a última da loja e o caso encerrado; a pergunta de agora fica de fora', () => {
+    const t = blocoDoQueAconteceuDepois({
+      mensagens: [loja('21:14', 'Oi! Seu lanche\n já saiu'), cliente('21:15', 'tá bom'), loja('21:16', null, 'image'), cliente('21:40', 'chegou frio')],
+      resolvidoEm: em('21:20'),
+    });
+    expect(t.split('\n')).toEqual([
+      expect.stringContaining('DEPOIS DA SUA ÚLTIMA RESPOSTA'),
+      '- 21:14, a loja: "Oi! Seu lanche já saiu"',
+      '- 21:15, o cliente: "tá bom"',
+      '- 21:16, a loja: [image]',
+      '- 21:20: a equipe encerrou o caso desta conversa.',
+      expect.stringContaining('Nunca diga que a equipe "já foi avisada"'),
+    ]);
+    expect(t).not.toContain('chegou frio');
+  });
+
+  it('sem nada da loja: vazio; só o caso encerrado; no máximo 8 mensagens', () => {
+    expect(blocoDoQueAconteceuDepois({ mensagens: [cliente('21:00', 'oi')], resolvidoEm: null })).toBe('');
+    expect(blocoDoQueAconteceuDepois({ mensagens: [cliente('21:00', 'oi')], resolvidoEm: em('20:50') })).not.toContain('"oi"');
+    const muitas = blocoDoQueAconteceuDepois({ mensagens: Array.from({ length: 12 }, (_, i) => loja('21:14', `m${i}`)), resolvidoEm: null });
+    expect(muitas).toContain('"m11"');
+    expect(muitas).not.toContain('"m3"');
+    expect(muitas).not.toContain('já foi avisada');
+  });
+});
+
+describe('o link inventado do nosso site (trocarLinkInventado)', () => {
+  const SITE = 'app.dmsregem.com';
+  const CERTO = 'https://app.dmsregem.com/c/tok?u=abc';
+  const conhecidas = paginasDosLinks({ linkCardapio: 'https://app.dmsregem.com/c/tok' }, 'acompanhe: https://app.dmsregem.com/r/xyz.');
+
+  it('o endereço que ninguém devolveu é trocado pelo certo; sem o certo, sai', () => {
+    expect(trocarLinkInventado('Dá uma olhada: https://app.dmsregem.com/cardapio.', conhecidas, CERTO, SITE)).toBe(`Dá uma olhada: ${CERTO}.`);
+    expect(trocarLinkInventado('Veja aqui\nhttps://app.dmsregem.com/cardapio\n\nQualquer coisa, me chama', conhecidas, null, SITE)).toBe('Veja aqui\n\nQualquer coisa, me chama');
+  });
+
+  it('o do cliente, o do produto, o de acompanhar e o de outro site ficam', () => {
+    for (const t of [`Peça por ${CERTO}`, 'Acompanhe em https://app.dmsregem.com/r/xyz', 'Siga https://www.instagram.com/loja', 'sem link'])
+      expect(trocarLinkInventado(t, conhecidas, CERTO, SITE)).toBe(t);
+    expect(temLinkInventado('https://app.dmsregem.com/c/outro', conhecidas, SITE)).toBe(true);
+    expect(siteDoCardapio({ CARDAPIO_PUBLIC_URL: 'https://www.pedir.exemplo.com/' } as any)).toBe('pedir.exemplo.com');
+    expect(siteDoCardapio({} as any)).toBe(SITE);
+  });
+});
+
+it('o pedido que ainda termina depois do fechamento vai no contexto do cliente (a "situação da loja" diz fechada)', () => {
+  const aviso = 'A loja fechou às 00:30, mas este pedido começou antes: dá para terminar até 00:40.';
+  expect(resumoDoCliente({ emCurso: true, pedido: { terminaDepoisDoFechamento: aviso } })).toContain(`- ${aviso}`);
+  expect(resumoDoCliente({ emCurso: false, pedido: { terminaDepoisDoFechamento: aviso } })).not.toContain('00:40');
 });

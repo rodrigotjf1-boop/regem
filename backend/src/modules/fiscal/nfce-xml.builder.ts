@@ -6,8 +6,9 @@
 
 import { ratearReais } from '../../common/rateio';
 import { cnpjValido, cpfValido } from '../../common/validadores-br';
-import { CadastroFiscalIncompativel, problemasDosItens, regrasDaUf } from './regras-uf';
+import { CadastroFiscalIncompativel, exigirCadastroDosItens, regrasDaUf } from './regras-uf';
 import { cnpjDaNfce } from './cnpj-na-nfce';
+import { meioDePagamentoNaNota } from './meio-de-pagamento';
 import {
   TabelaIbptDaNota,
   TributosDaNota,
@@ -33,15 +34,6 @@ const esc = (s: any) =>
 const n2 = (v: any) => Number(v || 0).toFixed(2);
 const n4 = (v: any) => Number(v || 0).toFixed(4);
 const soDig = (s: any) => String(s ?? '').replace(/\D/g, '');
-
-const TPAG: Record<string, string> = {
-  dinheiro: '01',
-  cartao: '03',
-  credito: '03',
-  debito: '04',
-  pix: '17',
-  transferencia: '18',
-};
 
 export interface NfceItem {
   codigo: string;
@@ -460,11 +452,7 @@ export function montarNfceXml(inp: NfceInput): string {
   // CSOSN e CFOP de cada item, pelas regras nacionais e pelas listas fechadas da UF. Cadastro
   // errado aqui é rejeição certa (383, 386) ou "dado incorreto" — no RJ, multa de 3% do valor
   // da operação (RICMS, art. 62-C, XI). Melhor a venda saber agora qual produto está errado.
-  const probsItens = problemasDosItens(c.uf, crt, inp.itens);
-  if (probsItens.length)
-    throw new CadastroFiscalIncompativel(
-      `Cadastro fiscal do produto incompativel com a NFC-e: ${probsItens.join('; ')}.`,
-    );
+  exigirCadastroDosItens(c.uf, crt, inp.itens);
 
   const indPres = inp.indPres === 4 ? 4 : 1;
   // Contingência: ou vêm os DOIS campos, ou a nota é normal. Meio grupo é rejeição 557.
@@ -543,7 +531,7 @@ export function montarNfceXml(inp: NfceInput): string {
     throw new CadastroFiscalIncompativel(
       `A soma dos itens (${deInteiro(ibscbs.vNFTot, 2)}) nao fecha com o total da nota (${n2(vNF)}).`,
     );
-  const tPag = TPAG[String(inp.forma || 'dinheiro')] || '99';
+  const meio = meioDePagamentoNaNota(inp.forma, vNF);
 
   const ide =
     `<ide>` +
@@ -638,8 +626,10 @@ export function montarNfceXml(inp: NfceInput): string {
   // vPag TEM de fechar com o vNF (regra YA09) — com desconto/frete na nota, pagar o
   // valor dos produtos deixaria a nota inconsistente.
   const pag =
-    `<pag><detPag><indPag>0</indPag><tPag>${tPag}</tPag><vPag>${n2(vNF)}</vPag>` +
-    grupoCard(tPag, inp.cartao) +
+    `<pag><detPag><indPag>0</indPag><tPag>${meio.tPag}</tPag>` +
+    (meio.xPag ? `<xPag>${esc(meio.xPag)}</xPag>` : '') +
+    `<vPag>${n2(vNF)}</vPag>` +
+    grupoCard(meio.tPag, inp.cartao) +
     `</detPag></pag>`;
 
   const infNFe =

@@ -8,6 +8,7 @@ import '../bordas.dart';
 import '../location.dart';
 import '../oferta.dart';
 import '../outbox.dart';
+import '../recursos.dart';
 import '../theme.dart';
 import '../widgets/regem_mark.dart';
 import '../widgets/cartao_do_acerto.dart';
@@ -21,6 +22,10 @@ import 'entregas_screen.dart';
 import 'login_screen.dart';
 import 'scanner_screen.dart';
 import 'pedido_screen.dart';
+
+/// Quem não usa a fila, no app sem as opções trabalhistas: o motivo e o que fazer, sem falar do vínculo.
+const kFilaNaoLiberada = 'A fila não está liberada para o seu cadastro';
+const kPedirALoja = 'Peça à loja para conferir. Enquanto isso, escaneie o cupom do pedido para levar uma entrega.';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -48,9 +53,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _filaBusy = false; // ação da fila em andamento (evita duplo toque)
   Timer? _filaTimer; // poll do estado da fila (posição/pronto) — do MEI prestador, o dos pedidos oferecidos
   // O MEI prestador (frente 5 da contratação) não entra na fila: fica disponível de onde estiver e aceita ou recusa o pedido que a
-  // loja oferece. Ficar disponível não lê nem manda a posição.
-  late final PainelDoPrestador _prestador = PainelDoPrestador(aoOferecer: _pedidoOferecido);
-  bool get _ehPrestador => _perfil?['prestador'] == true || _fila?['botao'] == 'prestador';
+  // loja oferece. Ficar disponível não lê nem manda a posição. SÓ no app gerado com as opções trabalhistas (`recursos.dart`): o que
+  // vai aos entregadores hoje não leva esta tela, e o servidor não a liga.
+  late final PainelDoPrestador? _prestador =
+      kTrabalhistasNoCodigo && opcoesTrabalhistas ? PainelDoPrestador(aoOferecer: _pedidoOferecido) : null;
+  bool get _ehPrestador => opcoesTrabalhistas && _semFila;
+
+  /// O cadastro da pessoa na loja é de quem não usa a fila (o MEI prestador). Vale a última resposta da fila; antes dela, o perfil.
+  bool get _semFila {
+    final fila = _fila;
+    if (fila != null) return fila['botao'] == 'prestador';
+    return _perfil?['prestador'] == true;
+  }
+
   bool _alertaProntoArmado = false; // já alertei p/ o pronto atual (não repete a cada poll)
   String? _erro;
   bool _carregando = true;
@@ -84,7 +99,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     Notificacoes.iniciar().then((_) => _carregarAvisos());
     _avisosTimer = Timer.periodic(const Duration(seconds: 20), (_) {
       _carregarAvisos();
-      if (_emSegundoPlano && _ehPrestador) _prestador.ler(); // na tela, quem lê é a volta de 8 s
+      if (kTrabalhistasNoCodigo && _emSegundoPlano && _ehPrestador) _prestador?.ler(); // na tela, quem lê é a volta de 8 s
     });
     _connSub = Connectivity().onConnectivityChanged.listen((r) {
       final on = r.any((x) => x != ConnectivityResult.none);
@@ -100,7 +115,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _filaTimer?.cancel();
     _avisosTimer?.cancel();
     _pedidosTimer?.cancel();
-    _prestador.dispose();
+    _prestador?.dispose();
     super.dispose();
   }
 
@@ -368,9 +383,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   // ===== Fila (Frente 2) — máquina de estados do botão =====
   Future<void> _carregarFila() async {
-    if (_ehPrestador) {
-      await _prestador.ler();
-      if (!mounted || !_prestador.naoEhPrestador) return;
+    final prestador = _prestador;
+    if (kTrabalhistasNoCodigo && _ehPrestador && prestador != null) {
+      await prestador.ler();
+      if (!mounted || !prestador.naoEhPrestador) return;
       // A loja mudou o vínculo com o app aberto: a fila volta a valer.
       setState(() {
         _perfil = _perfil == null ? null : {..._perfil!, 'prestador': false};
@@ -381,7 +397,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final f = await Api.estadoFila();
       if (mounted) setState(() => _fila = f);
       if (f['botao'] == 'prestador') {
-        await _prestador.ler();
+        await prestador?.ler();
         return;
       }
       // Frente 2d — alerta ao 1º da fila quando surge pedido pronto p/ puxar. Só quando a
@@ -421,7 +437,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     HapticFeedback.heavyImpact();
     Notificacoes.mostrar(
       tituloDaOferta(oferta),
-      '${ondeRetirar(oferta)} · responda em ${tempoQueFalta(_prestador.faltam(oferta))}',
+      '${ondeRetirar(oferta)} · responda em ${tempoQueFalta(_prestador?.faltam(oferta) ?? 0)}',
       canal: CanalDeAviso.pedidoOferecido,
     );
   }
@@ -574,8 +590,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         );
       case 'em_entrega':
         return const SizedBox.shrink(); // o roteiro da saída é mostrado abaixo
-      case 'prestador':
-        return const SizedBox.shrink(); // o MEI tem o próprio cartão, no alto
+      case 'prestador': // só chega aqui no app sem as opções trabalhistas: com elas, o cartão próprio fica no alto
+        return const Card(
+          child: ListTile(
+            leading: Icon(Icons.info_outline_rounded, color: kNavy),
+            title: Text(kFilaNaoLiberada, style: TextStyle(fontWeight: FontWeight.w800)),
+            subtitle: Text(kPedirALoja),
+          ),
+        );
       default: // entrar_fila
         return primary('Entrar na fila', Icons.login_rounded, _entrarFila);
     }
@@ -745,7 +767,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
         if (_perfil != null) ...[
           Text(
-              _ehPrestador
+              kTrabalhistasNoCodigo && _ehPrestador
                   ? '${_perfil!['nome'] ?? 'Entregador'} · MEI prestador'
                   : 'Olá, ${_perfil!['nome'] ?? 'entregador'}',
               style: Theme.of(context).textTheme.titleMedium),
@@ -760,9 +782,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           const SizedBox(height: 12),
         ],
         // O MEI prestador: no alto, porque o pedido oferecido tem prazo — também com uma entrega em andamento.
-        if (_perfil?['ehEntregador'] == true && _ehPrestador) ...[
+        if (kTrabalhistasNoCodigo && _perfil?['ehEntregador'] == true && _ehPrestador) ...[
           CartaoDoPrestador(
-            painel: _prestador,
+            painel: _prestador!,
             aoAceitar: () => _carregar(quieto: true),
           ),
           const SizedBox(height: 12),
@@ -851,9 +873,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               padding: const EdgeInsets.symmetric(vertical: 24),
               child: Center(
                 child: Text(
-                  _ehPrestador
+                  kTrabalhistasNoCodigo && _ehPrestador
                       ? 'Nenhum pedido em rota.\nAceite um pedido oferecido ou escaneie o cupom.'
-                      : 'Nenhum pedido em rota.\nEntre na fila e puxe ou escaneie os cupons.',
+                      : _semFila
+                          ? 'Nenhum pedido em rota.\nEscaneie o cupom do pedido.'
+                          : 'Nenhum pedido em rota.\nEntre na fila e puxe ou escaneie os cupons.',
                   textAlign: TextAlign.center,
                 ),
               ),

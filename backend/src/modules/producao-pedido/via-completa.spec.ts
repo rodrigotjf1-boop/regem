@@ -287,6 +287,117 @@ descrever('as vias do pedido: via do delivery e via de produção completa (Post
     expect((await jobs(entrega.comanda, 'cliente')).map((j) => j.eq)).toEqual([l.caixa]);
   });
 
+  // ERR-2021 (pedido do dono, 26/12/2026: "no despacho ao clicar em concluir ou entregue não imprimia a via de produção na cozinha e os
+  // colaboradores ficavam perdidos com os sanduíches prontos sem a via"). Com a via adiada até o KDS, o "Pronto" do Painel ou da
+  // Retirada e o "Entregar" fechavam o cartão sem ninguém tocar no KDS — e a via nunca saía.
+  describe('a via que esperava o KDS, quando o pedido anda por outro caminho (ERR-2021)', () => {
+    // A cozinha da loja do dono: a Montagem do balcão (imprime ao avançar, sem impressora escolhida) manda para o Despacho, que imprime
+    // no pronto. A via completa da retirada espera por ele.
+    async function cozinhaDoBalcao(naEntrega = true) {
+      const l = await loja(({ despacho }: any) => ({ producao_delivery: { impressoras: [despacho] } }));
+      await q(`update delivery_config set impressao_regras = $2::jsonb where tenant_id = $1`, [
+        l.t,
+        JSON.stringify({ retirada: { mesmasDoDelivery: true, impressoras: [], ...(naEntrega ? { naEntrega: true } : {}) } }),
+      ]);
+      const kds = (nome: string, extra: string, v: any[]) =>
+        um(
+          `insert into equipamento (tenant_id, unidade_id, tipo, nome, token, ativo, imprime_ao_avancar, imprime_no_status, ${extra})
+           values ($1,$2,'kds',$3,$4,true,true,'pronto'${v.map((_, i) => `,$${i + 5}`).join('')}) returning id`,
+          [l.t, l.u, nome, 'tok-' + randomUUID(), ...v],
+        );
+      const noDespacho = await kds('KDS despacho', 'escopo, impressora_destino_id', ['despacho', l.despacho]);
+      const montagem = await kds('KDS montagem', 'proximo_kds_id', [noDespacho]);
+      return { ...l, montagem, noDespacho };
+    }
+    const doDespacho = async (l: Loja, comanda: string) => (await jobs(comanda, 'producao')).filter((j) => j.eq === l.despacho);
+    const cartao = async (comanda: string) =>
+      (await q(`select id, status, pronto_em, destino_equipamento_id as destino from producao_pedido where comanda_id = $1 and destino_tipo = 'kds'`, [comanda]))[0];
+
+    it('o "Pronto" do Painel imprime, uma vez, a via que o KDS de despacho ia imprimir', async () => {
+      const l = await cozinhaDoBalcao();
+      const p = await aceitar(l, 'retirada', false);
+      expect(await doDespacho(l, p.comanda)).toEqual([]); // na chegada, ela espera o KDS
+      await delivery.avancar(l.t, p.pedido);
+      expect((await cartao(p.comanda)).status).toBe('pronto');
+      const via = await doDespacho(l, p.comanda);
+      expect(via).toHaveLength(1);
+      expect(via[0].linhas.join('\n')).toContain('Burger Fictício');
+      // Repetir o "Pronto" e entregar depois não imprimem de novo.
+      await producao.prontoPeloPedido(l.t, p.comanda);
+      await q(`update pedido_externo set pago = true where id = $1`, [p.pedido]);
+      await delivery.entregarBalcao(l.t, null, p.pedido, null);
+      expect(await producao.viasDoQueSaiuSemPronto([l.t])).toBe(0);
+      expect(await doDespacho(l, p.comanda)).toHaveLength(1);
+    });
+
+    it('o cartão que já passou da Montagem ao Despacho também: o "Pronto" do Painel imprime a via dele', async () => {
+      const l = await cozinhaDoBalcao();
+      const p = await aceitar(l, 'retirada', false);
+      const c = await cartao(p.comanda);
+      await producao.avancar(l.t, null as any, c.id, undefined, l.montagem); // começa na Montagem
+      await producao.avancar(l.t, null as any, c.id, undefined, l.montagem); // o "Pronto" dela passa ao Despacho
+      expect((await cartao(p.comanda)).destino).toBe(l.noDespacho);
+      expect(await doDespacho(l, p.comanda)).toEqual([]);
+      await delivery.avancar(l.t, p.pedido);
+      expect(await doDespacho(l, p.comanda)).toHaveLength(1);
+    });
+
+    it('o "Pronto" tocado no KDS continua imprimindo uma vez só, com o Painel junto', async () => {
+      const l = await cozinhaDoBalcao();
+      const p = await aceitar(l, 'retirada', false);
+      const c = await cartao(p.comanda);
+      await producao.avancar(l.t, null as any, c.id, undefined, l.noDespacho);
+      await producao.avancar(l.t, null as any, c.id, undefined, l.noDespacho);
+      expect((await cartao(p.comanda)).status).toBe('pronto');
+      expect(await doDespacho(l, p.comanda)).toHaveLength(1);
+      await delivery.avancar(l.t, p.pedido);
+      expect(await doDespacho(l, p.comanda)).toHaveLength(1);
+    });
+
+    it('"Entregar" no balcão sem ninguém dar o "Pronto": a via sai na entrega, e a volta de um minuto não a repete', async () => {
+      const l = await cozinhaDoBalcao();
+      const p = await aceitar(l, 'retirada', false);
+      await q(`update pedido_externo set pago = true where id = $1`, [p.pedido]);
+      await delivery.entregarBalcao(l.t, null, p.pedido, null);
+      expect(await cartao(p.comanda)).toMatchObject({ status: 'entregue', pronto_em: null });
+      expect(await doDespacho(l, p.comanda)).toHaveLength(1);
+      expect(await producao.viasDoQueSaiuSemPronto([l.t])).toBe(0);
+      expect(await producao.viaDoQueSaiuSemPronto(l.t, p.comanda)).toBe(0);
+      expect(await doDespacho(l, p.comanda)).toHaveLength(1);
+    });
+
+    it('o pedido concluído na nuvem (o canal finalizou) fecha o cartão pela sincronização: a volta do servidor da loja imprime a via', async () => {
+      const l = await cozinhaDoBalcao();
+      const p = await aceitar(l, 'retirada', false);
+      await q(`update pedido_externo set status = 'concluido', concluido_em = now() where id = $1`, [p.pedido]);
+      expect((await cartao(p.comanda)).status).toBe('entregue'); // o gatilho da mig 330
+      expect(await doDespacho(l, p.comanda)).toEqual([]);
+      expect(await producao.viasDoQueSaiuSemPronto([l.t])).toBe(1);
+      expect(await producao.viasDoQueSaiuSemPronto([l.t])).toBe(0);
+      expect(await doDespacho(l, p.comanda)).toHaveLength(1);
+      // Fora do servidor da loja (a nuvem), a volta não roda.
+      process.env.EDGE_MODE = 'false';
+      try {
+        expect(await producao.viasDoQueSaiuSemPronto([l.t])).toBe(0);
+      } finally {
+        process.env.EDGE_MODE = 'true';
+      }
+    });
+
+    it('a loja em que a via sai na chegada não ganha outra no "Pronto" nem na entrega', async () => {
+      const l = await cozinhaDoBalcao(false);
+      const p = await aceitar(l, 'retirada');
+      expect(await doDespacho(l, p.comanda)).toHaveLength(1);
+      await delivery.avancar(l.t, p.pedido);
+      const outro = await aceitar(l, 'retirada');
+      await q(`update pedido_externo set pago = true where id = $1`, [outro.pedido]);
+      await delivery.entregarBalcao(l.t, null, outro.pedido, null);
+      expect(await producao.viasDoQueSaiuSemPronto([l.t])).toBe(0);
+      expect(await doDespacho(l, p.comanda)).toHaveLength(1);
+      expect(await doDespacho(l, outro.comanda)).toHaveLength(1);
+    });
+  });
+
   it('a venda que desce da nuvem (servidor da loja) e a reimpressão saem iguais', async () => {
     const l = await loja(({ despacho }: any) => ({ producao_delivery: { impressoras: [despacho] } }));
     const { comanda } = await aceitar(l);

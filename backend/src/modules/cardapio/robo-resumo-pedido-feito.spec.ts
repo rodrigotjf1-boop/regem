@@ -64,11 +64,52 @@ describe('o resumo do pedido já feito (textoDoPedidoFeito)', () => {
     expect(t).not.toContain('Código de entrega'); // só na entrega aceita e ainda não entregue
   });
 
+  // 25/12/2026: o frete grátis e a taxa de serviço do Anota Aí só vêm no detalhe — o resumo pulava da taxa para um total que não fechava.
+  it('o pedido do Anota Aí com o desconto e a taxa só no detalhe: a conta fecha linha por linha; quando não fecha, fica como antes', () => {
+    const anota = {
+      ...PEDIDO,
+      canal: 'anotaai',
+      displayId: '243',
+      desconto: '0.00',
+      descontos: [{ alvo: 'DELIVERY_FEE', origem: 'frete', quemBanca: 'loja', rotulo: 'FRETEGRATI', valor: 7 }],
+      taxasExtrasDetalhe: [{ tipo: 'addition_pol', rotulo: 'Taxa de serviço', valor: 0.99 }],
+      total: '57.99', // 57 + 7 + 0,99 − 7
+    };
+    const t = textoDoPedidoFeito(anota).texto;
+    expect(t).toContain('Subtotal: R$ 57,00\nTaxa de entrega: R$ 7,00\nDesconto da entrega: −R$ 7,00\nTaxa de serviço: R$ 0,99\n💰');
+    expect(t).toContain('💰 *Total: R$ 57,99*');
+    const naoFecha = textoDoPedidoFeito({ ...anota, total: '50.00' }).texto;
+    expect(naoFecha).not.toContain('Taxa de serviço');
+    // quem bancou a entrega grátis aparece; e a taxa gravada já líquida (a 99) não leva o desconto dela de novo
+    const doCanal = [{ alvo: 'DELIVERY_FEE', origem: 'frete', quemBanca: 'marketplace', rotulo: 'x', valor: 7 }];
+    expect(textoDoPedidoFeito({ ...anota, canal: 'ifood', descontos: doCanal }).texto).toContain(
+      'Taxa de entrega: R$ 7,00\nDesconto da entrega (iFood): −R$ 7,00\nTaxa de serviço: R$ 0,99\n💰',
+    );
+    const liquida = textoDoPedidoFeito({ ...anota, canal: '99food', descontos: doCanal, taxaEntrega: '3.00', total: '60.99' }).texto;
+    expect(liquida).toContain('Taxa de entrega: R$ 3,00\nTaxa de serviço: R$ 0,99\n💰 *Total: R$ 60,99*');
+    expect(liquida).not.toContain('Desconto da entrega');
+    // o do cardápio, com o desconto na coluna, segue igual
+    expect(textoDoPedidoFeito(PEDIDO).texto).toContain('Taxa de entrega: R$ 7,00\nDesconto: −R$ 5,00\n');
+  });
+
   it('o pedido de outro canal diz de onde veio e nunca mostra o código de entrega (o canal avisa o dele)', () => {
     const t = textoDoPedidoFeito({ ...PEDIDO, canal: 'anotaai', displayId: '243' }).texto;
     expect(t).toContain('Pedido feito pelo Anota Aí');
     expect(t).not.toContain('Código de entrega');
     expect(textoDoPedidoFeito({ ...PEDIDO, canal: 'ifood' }).texto).toContain('Pedido feito pelo iFood');
+  });
+
+  // Pedido do dono (25/12/2026): a retirada de graça da Anota AI só traz o detalhe do desconto (a coluna fica zerada). O resumo pulava do
+  // "Subtotal: R$ 57,00" para o "Total: R$ 0,00", com "Dinheiro" no pagamento.
+  it('o pedido que o prêmio cobriu inteiro: a linha "Desconto plano fidelidade" e "Nada a pagar", também o da Anota AI', () => {
+    const deGraca = {
+      ...PEDIDO, canal: 'anotaai', tipo: 'retirada', taxaEntrega: '0', desconto: '0.00', total: '0.00', formaPagamento: 'Dinheiro', trocoPara: '100',
+      descontos: [{ origem: 'fidelidade', quemBanca: 'loja', rotulo: 'loyalty', valor: 57 }],
+    };
+    const t = textoDoPedidoFeito(deGraca).texto;
+    expect(t).toContain('Subtotal: R$ 57,00\nDesconto plano fidelidade: −R$ 57,00\n💰 *Total: R$ 0,00*');
+    expect(t).toContain('💳 *Pagamento*\nNada a pagar neste pedido 🎉');
+    expect(t).not.toMatch(/Dinheiro|[Tt]roco/);
   });
 
   it('o bairro marcado com "~" (o que o cliente digitou, fora do cadastro) não aparece', () => {
@@ -119,6 +160,9 @@ describe('a forma de pagamento para o cliente', () => {
     expect(formaDoPedidoParaOCliente({ formaPagamento: 'Pago online', statusPagamento: 'aguardando' })).toBe('Pagamento online — aguardando a confirmação');
     expect(formaDoPedidoParaOCliente({ formaPagamento: 'OTHER' })).toBe('Pago pelo aplicativo');
     expect(formaDoPedidoParaOCliente({ formaPagamento: '' })).toBe('a combinar');
+    // ERR-1978: o prêmio da fidelidade cobriu tudo (o pedido é gravado "a_combinar", com o desconto do tamanho dele).
+    expect(formaDoPedidoParaOCliente({ formaPagamento: 'a_combinar', total: '0.00', desconto: '35.00' })).toBe('Nada a pagar neste pedido 🎉');
+    expect(formaDoPedidoParaOCliente({ formaPagamento: 'dinheiro', total: '0.00', desconto: '0.00' })).not.toContain('Nada a pagar');
     expect(formaDoPedidoParaOCliente({ formaPagamento: 'cartao + dinheiro' })).toContain(' + ');
   });
 });

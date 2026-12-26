@@ -6,9 +6,11 @@ import { dataNoFuso, horaNoFuso, somarDias } from '../../common/data';
 import { ehServidorLocal } from '../../common/modo';
 import { areaDoAviso, ehArea } from './mister-areas';
 import { fiscalPelaConexao } from './mister-avisos-fiscal';
+import { conciliacaoPelaConexao } from './mister-avisos-recebiveis';
 import { Destino, dentroDaJanelaDoWhatsapp, textoDoAviso } from './mister-avisos.regras';
 import { contaPelaConexao, ehDeUmaConta, paraEstaPessoa, pixDaConta } from './mister-avisos-contas';
 import { avisoPelaConexao } from './mister-avisos-notas-compra';
+import { leitorPelaConexao } from './mister-avisos-leitor';
 import { Entrega, avisosLigados, MisterAvisosService } from './mister-avisos.service';
 import { MisterEntradaService, QuemTocou } from './mister-entrada.service';
 import { EscopoDoMister, MisterFerramentasService } from './mister-ferramentas.service';
@@ -327,16 +329,21 @@ export class MisterGuardadosService implements OnModuleInit {
       if (!vez.pode) entrega.motivo = MOTIVO_NA_TRILHA[vez.motivo];
       else if (await this.naJanela(p, agora)) {
         const proposta = e.nivel === 'presidente' ? await this.propostas?.propor({ id: a.id, tenantId: p.tenantId, unidadeId: a.unidadeId, tipo: a.tipo, chave: a.chave }) : null;
-        // Notas de compra (N3), fiscal do restaurante (FR4) e contas a pagar (C3): pela conexão por QR, sem os botões e com o lugar de
-        // responder — como quando o aviso abre.
+        // Notas de compra (N3), fiscal do restaurante (FR4), contas a pagar (C3) e conciliação (CN5): pela conexão por QR, sem os botões e
+        // com o lugar de responder — como quando o aviso abre.
         const inteiro = `Você pediu para eu voltar a falar disto:\n\n${oTextoDela(e, a)}${proposta ? `\n\n${proposta.pergunta}` : ''}`;
         const doAviso = proposta ? proposta.botoes : this.avisos.botoesDoAviso(a, e.nivel);
         const semJanela = await this.numero.semJanela();
         const { texto, botoes } = ehDeUmaConta(a)
           ? contaPelaConexao(inteiro, doAviso, semJanela)
-          : fiscalPelaConexao(a, avisoPelaConexao(a, inteiro, doAviso, semJanela), semJanela);
-        await this.numero.enviar(p.telefone, botoes.length ? { texto, botoes } : { texto }, guardar);
-        entrega.ok = true;
+          : conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, inteiro, doAviso, semJanela), semJanela), semJanela), semJanela);
+        // Leitor de documentos (LD3): o papel que espera na caixa vai com o cartão inteiro, montado agora; o que já saiu dela não volta.
+        const daCaixa = await this.avisos.papelDaCaixa(a, { tenantId: p.tenantId, colaboradorId: p.colaboradorId, telefone: p.telefone }, `Você pediu para eu voltar a falar disto: ${a.titulo}.`);
+        if (daCaixa === null) entrega.motivo = 'saiu_da_caixa';
+        else {
+          await this.numero.enviar(p.telefone, daCaixa ? daCaixa.resposta : botoes.length ? { texto, botoes } : { texto }, daCaixa ? { ...guardar, texto: daCaixa.memoria } : guardar);
+          entrega.ok = true;
+        }
         // O Pix da conta, na mensagem seguinte, como o texto do aviso diz (a falha dele não desfaz o aviso).
         const pix = pixDaConta(a);
         if (pix) await this.numero.enviar(p.telefone, { texto: pix }).catch((err: any) => this.logger.warn(`o Pix do aviso ${a.id}, adiado, não saiu — ${err?.motivo ?? err?.message ?? err}`));

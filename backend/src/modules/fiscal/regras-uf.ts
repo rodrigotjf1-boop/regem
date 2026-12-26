@@ -145,6 +145,15 @@ export function problemasDosItens(
   return itens.flatMap((it) => problemasDosCodigos(uf, crt, it).map((p) => `${it.descricao}: ${p.frase}`));
 }
 
+/** Recusa a nota com item fora das listas (`problemasDosItens`): a mesma frase na emissão e na conferência do totem. */
+export function exigirCadastroDosItens(...conferir: Parameters<typeof problemasDosItens>): void {
+  const probs = problemasDosItens(...conferir);
+  if (probs.length)
+    throw new CadastroFiscalIncompativel(
+      `Cadastro fiscal do produto incompativel com a NFC-e: ${probs.join('; ')}.`,
+    );
+}
+
 export type ProblemaDoNcm = 'sem_ncm' | 'ncm_incompleto';
 
 /**

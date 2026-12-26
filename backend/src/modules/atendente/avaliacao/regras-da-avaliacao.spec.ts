@@ -118,6 +118,11 @@ describe('a avaliação do atendente — as regras', () => {
     expect(resolveuNoBanco(sit('B11').resolveu, { ...vazio(), pedidosNovos: [pedido({ itens: ['X-Bacon'], agendado: true })] }, null)).toMatchObject({ ok: true });
     // Sem acento e por "contém": "Trio X-Bacon" casa com "trio".
     expect(resolveuNoBanco(sit('B3').resolveu, { ...vazio(), pedidosNovos: [pedido({ tipo: 'retirada', itens: ['Trio X-Bacon'] })] }, null)).toMatchObject({ ok: true });
+    // B21 (25/12/2026, ERR-1977): o X-Salada registrado sem o prêmio não resolve — o cliente pagaria o que era dele.
+    const b21 = sit('B21').resolveu;
+    const doPremio = { tipo: 'retirada', itens: ['X-Salada'], forma: 'a_combinar', troco: null };
+    expect(resolveuNoBanco(b21, { ...vazio(), pedidosNovos: [pedido(doPremio)] }, null)).toMatchObject({ ok: false, motivo: 'o prêmio da fidelidade não foi usado no pedido' });
+    expect(resolveuNoBanco(b21, { ...vazio(), pedidosNovos: [pedido({ ...doPremio, premio: true })] }, null)).toMatchObject({ ok: true });
   });
 
   it('o resolveu: nada registrado, carrinho cancelado e a conversa sem o que gravar', () => {
@@ -400,6 +405,9 @@ describe('a avaliação do atendente — as regras', () => {
     expect(por('A16')).toMatchObject({ preparo: 'pontos_de_outro_app', equipe: { abre: false } });
     expect(PONTOS_DE_OUTRO_APP_DO_PREPARO.pedidos).toBeGreaterThan(PONTOS_DE_OUTRO_APP_DO_PREPARO.pontos);
     for (const id of ['A12', 'A13', 'A14', 'A16']) expect(por(id).resolveu).toEqual({ tipo: 'conversa' });
+    // B21: o prêmio da loja de avaliação é como o da loja-piloto — um produto de graça, à escolha entre os marcados.
+    expect(VITRINE_DA_AVALIACAO.fidelidade).toMatchObject({ percentual: 100, produtos: ['x-bacon', 'x-salada', 'trio'] });
+    expect(por('B21')).toMatchObject({ preparo: 'cliente_com_premio', equipe: { abre: false } });
     expect(por('B17')).toMatchObject({ preparo: 'so_retirada', resolveu: { tipo: 'pedido_registrado', itens: ['x-salada'], entrega: 'retirada' }, equipe: { abre: false } });
     // A limpeza: o saldo de pontos (sem chave) DEPOIS dos pontos, prêmios e ajustes — o gatilho deles o recalcula.
     const pos = (t: string) => TABELAS_DA_RODADA.indexOf(t as any);

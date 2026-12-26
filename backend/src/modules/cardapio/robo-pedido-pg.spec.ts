@@ -170,7 +170,7 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     if (antes.cliente === undefined) delete process.env.CLIENTE_TOKEN_SECRET;
     else process.env.CLIENTE_TOKEN_SECRET = antes.cliente;
     if (empresas.length) {
-      for (const t of ['robo_carrinho', 'cupom_uso', 'cupom', 'cashback_vale', 'cashback_movimento', 'cashback_saldo', 'cashback_plano',
+      for (const t of ['retirada_nao_buscada', 'robo_carrinho', 'cupom_uso', 'cupom', 'cashback_vale', 'cashback_movimento', 'cashback_saldo', 'cashback_plano',
         'fidelidade_resgate', 'fidelidade_cliente', 'fidelidade_plano', 'cliente_endereco', 'pedido_envio', 'pedido_externo', 'cliente', 'cardapio_senha_seq', 'cardapio_bairro', 'cardapio_config',
         'complemento_opcao', 'complemento_grupo', 'produto_complemento', 'complemento_item', 'complemento', 'opcao', 'produto_variacao', 'produto',
         'categoria_produto', 'unidade'])
@@ -468,6 +468,35 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect((await robo.registrar(c, {})) as any).toMatchObject({ ok: true });
   });
 
+  it('quem deixou 3 retiradas sem buscar (mig 629): pelo WhatsApp, só no Pix, com o motivo; na loja que não deixa, só a entrega', async () => {
+    const l = await loja();
+    await q(`update cardapio_config set retirada_bloqueia = true where tenant_id = $1`, [l.t]);
+    for (let i = 0; i < 3; i++)
+      await q(`insert into retirada_nao_buscada (id, tenant_id, unidade_id, telefone_chave, canal) values ($1,$2,$3,$4,'cardapio')`, [randomUUID(), l.t, l.u, CELULAR.slice(2)]);
+    const c = await l.ctx();
+    await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata', quantidade: 4 });
+    await robo.mexerNosItens(c, { acao: 'fechar' });
+    let r: any = await robo.definirEntrega(c, { tipo: 'retirada' });
+    expect(r.ok).toBe(true);
+    expect(JSON.stringify(r)).toContain('não foram buscados'); // a IA sabe o porquê antes de perguntar o pagamento
+    await robo.definirNome(c, { nome: 'Caio' });
+    r = await robo.definirPagamento(c, { forma: 'Dinheiro', semTroco: true });
+    expect(r).toMatchObject({ ok: false, motivo: 'forma', mensagem: expect.stringContaining('Pix') });
+    expect(JSON.stringify(r.formas)).not.toMatch(/dinheiro|cart/i);
+    r = await robo.definirPagamento(c, { forma: 'pix' });
+    expect(r.ok).toBe(true);
+    expect(await l.responder('Pode registrar')).toBe(true);
+    expect((await robo.registrar(c, {})) as any).toMatchObject({ ok: true });
+    expect(await q(`select tipo, status_pagamento from pedido_externo where tenant_id = $1`, [l.t])).toEqual([{ tipo: 'retirada', status_pagamento: 'aprovado' }]);
+
+    await q(`update cardapio_config set retirada_bloqueado_paga_antes = false where tenant_id = $1`, [l.t]);
+    await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata', quantidade: 5 });
+    r = await robo.definirEntrega(c, { tipo: 'retirada' });
+    expect(r).toMatchObject({ ok: false, motivo: 'retirada_indisponivel', mensagem: expect.stringContaining('pedir para entregar') });
+    r = await robo.definirEntrega(c, { tipo: 'entrega', rua: 'Rua A', numero: '10', bairro: 'centro' });
+    expect(r.ok).toBe(true);
+  });
+
   it('a confirmação vale para o resumo que o cliente viu: mudou o pedido depois do "sim", o sim antigo não registra (mig 431)', async () => {
     const l = await loja();
     const c = await l.ctx();
@@ -758,7 +787,7 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     let menu: any = await cardapio.menu(l.token);
     expect(menu.abertaAgora).toBe(false);
     expect(menu.abertoPorTipo).toEqual({ entrega: false, retirada: false, local: false });
-    expect(menu.diasEspeciais.hoje).toEqual({ nome: 'Natal de teste', funcionamento: 'fechada', abre: null, fecha: null });
+    expect(menu.diasEspeciais.hoje).toEqual({ nome: 'Natal de teste', funcionamento: 'fechada', abre: null, fecha: null, conjunto: 'todos' });
     expect(menu.diasEspeciais.proximos.map((p: any) => p.nome)).toEqual(['Natal de teste']);
     // o robô recusa a retirada pela mesma regra (a recusa traz o pedido como está)
     await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'Coca lata', quantidade: 1 });
@@ -775,11 +804,21 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     menu = await cardapio.menu(l.token);
     expect(menu.abertoPorTipo.retirada).toBe(true);
     expect(menu.fechaAs).toEqual({ entrega: '23:59', retirada: '23:59' });
+    // só a entrega fechada (ERR-1981): a retirada segue aberta, e o cardápio diz a que horário o dia vale
+    await dias.editar(quem, criado.id, { funcionamento: 'fechada', conjunto: 'entrega' });
+    menu = await cardapio.menu(l.token);
+    expect(menu.tipos).toMatchObject({ delivery: true, retirada: true });
+    expect(menu.abertoPorTipo).toMatchObject({ entrega: false, retirada: true });
+    expect(menu.diasEspeciais.hoje).toEqual({ nome: 'Natal de teste', funcionamento: 'fechada', abre: null, fecha: null, conjunto: 'entrega' });
+    // a mesma loja sem retirada: o dia da entrega é o da loja toda
+    await q(`update cardapio_config set tipo_retirada = false, tipo_local = false where tenant_id = $1`, [l.t]);
+    expect(((await cardapio.menu(l.token)) as any).diasEspeciais.hoje).toMatchObject({ conjunto: 'todos' });
+    await q(`update cardapio_config set tipo_retirada = true where tenant_id = $1`, [l.t]);
     await dias.excluir(quem, criado.id);
     expect(((await cardapio.menu(l.token)) as any).diasEspeciais).toEqual({ hoje: null, aviso: null, proximos: [] });
     expect((await robo.definirEntrega(c, { tipo: 'retirada' })) as any).toMatchObject({ ok: true });
     const acoes = (await q(`select acao from audit_log where tenant_id = $1 and entidade_tipo = 'horario_especial' order by seq`, [l.t])).map((x: any) => x.acao);
-    expect(acoes).toEqual(['dia_especial_criado', 'dia_especial_alterado', 'dia_especial_excluido']);
+    expect(acoes).toEqual(['dia_especial_criado', 'dia_especial_alterado', 'dia_especial_alterado', 'dia_especial_excluido']);
   });
 
   // H2b: o Mister (C4) muda o dia especial mandando só o que muda — o serviço mantém o resto (V16): o período, a pausa, o
@@ -835,6 +874,10 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
       `${d20} Feriado longe de teste escala`,
     ]);
     expect(daLoja(r)[temCalendario ? 1 : 0]).toMatchObject({ normal: 'o dia inteiro' }); // a loja de teste não tem horário da semana
+    // um horário para o delivery e outro para a retirada (ERR-1980): a pergunta diz os dois
+    const todoDia = (abre: string, fecha: string) => JSON.stringify([0, 1, 2, 3, 4, 5, 6].map((d) => ({ dia: d, abre, fecha, ativo: true })));
+    await q(`update cardapio_config set horarios = $2::jsonb, horarios_retirada = $3::jsonb, horario_unico = false where tenant_id = $1`, [l.t, todoDia('18:00', '23:00'), todoDia('18:00', '01:00')]);
+    expect(daLoja(await dias.semResposta(l.t, l.u))[temCalendario ? 1 : 0]).toMatchObject({ normal: '18:00 às 23:00 no delivery e 18:00 às 01:00 na retirada' });
     // a janela da faixa (10 dias) não traz o de 20
     r = await dias.semResposta(l.t, l.u, 10);
     expect(daLoja(r).map((f: any) => f.data)).not.toContain(d20);
@@ -886,6 +929,58 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     await expect(
       cardapio.receberPedido(l.token, { tipo: 'retirada', cliente: 'Cliente', telefone: '21987650000', formaPagamento: 'entrega', itens: [{ produtoId: car.itens[0].produtoId, quantidade: 1 }] } as any),
     ).rejects.toThrow(/fechada no momento/);
+  });
+
+  // A noite de 25/12/2026: R$ 43,50 perdidos às 00:31. Com o pedido AGENDADO ligado, a condução via "nenhum tipo aberto" e trocava o
+  // pedido pronto para registrar pela pergunta do horário de amanhã — a tolerância só valia para o tipo já escolhido, e não nela.
+  it('a tolerância do fechamento com o pedido agendado ligado: o pedido segue até registrar, sem perguntar horário', async () => {
+    const l = await loja();
+    const c = await l.ctx();
+    const agora = Date.now();
+    const fecha = emSaoPaulo(new Date(agora - 5 * 60_000)).hora;
+    const abre = emSaoPaulo(new Date(agora - 3 * 3600_000)).hora;
+    const semana = JSON.stringify([0, 1, 2, 3, 4, 5, 6].map((dia) => ({ dia, abre, fecha, ativo: true })));
+    await q(
+      `update cardapio_config set horarios = $2::jsonb, horarios_retirada = $2::jsonb, agendado_ativo = true, agendado_antecedencia_min = 45,
+         agendado_dias = 1, agendado_limite_janela = 4 where tenant_id = $1`,
+      [l.t, semana],
+    );
+    await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'Coca lata', quantidade: 4 });
+    // O item acabou de entrar (depois do fechamento): a pergunta é o horário, como sempre.
+    let r: any = await robo.mexerNosItens(c, { acao: 'fechar' });
+    expect(r.pedido.proximo).toMatchObject({ campo: 'horario' });
+    expect(r.pedido).not.toHaveProperty('terminaDepoisDoFechamento');
+    // Entrou há 8 min (antes de fechar), ainda sem dizer se é entrega ou retirada: segue, com até quando.
+    await q(`update robo_carrinho set itens = jsonb_set(itens, '{0,em}', to_jsonb($2::text)) where tenant_id = $1 and status = 'aberto'`, [
+      l.t,
+      new Date(agora - 8 * 60_000).toISOString(),
+    ]);
+    r = await robo.mexerNosItens(c, { acao: 'fechar' });
+    expect(r.pedido.proximo).toMatchObject({ campo: 'tipo' });
+    expect(r.pedido.terminaDepoisDoFechamento).toContain(`A loja fechou às ${fecha}, mas este pedido começou antes`);
+    await robo.definirEntrega(c, { tipo: 'retirada' });
+    await robo.definirNome(c, { nome: 'Ana Maria' });
+    r = await robo.definirPagamento(c, { forma: 'Dinheiro', troco: 'não preciso' });
+    expect(r.pedido).toMatchObject({ falta: [], podeRegistrar: true });
+    expect(await l.responder('Pode registrar')).toBe(true);
+    expect((await robo.registrar(c, {})) as any).toMatchObject({ ok: true });
+    expect(await q(`select tipo, retirada_tipo from pedido_externo where tenant_id = $1`, [l.t])).toEqual([{ tipo: 'retirada', retirada_tipo: expect.not.stringMatching('agendado') }]);
+  });
+
+  // 25/12/2026: um bairro da loja se chama "… (Parcial Consultar area)" e está com a taxa zerada; o cliente ouviu "R$ 0,00".
+  it('o bairro atendido só em parte: sem a taxa no cadastro, a equipe confirma; com a taxa, o pedido segue com o aviso', async () => {
+    const l = await loja();
+    const c = await l.ctx();
+    await q(`insert into cardapio_bairro (tenant_id, unidade_id, nome, taxa) values ($1,$2,'Vila Exemplo (Parcial Consultar area)',0), ($1,$2,'Jardim Teste (Parcial)',14)`, [l.t, l.u]);
+    await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'Coca lata', quantidade: 4 });
+    let r: any = await robo.definirEntrega(c, { tipo: 'entrega', rua: 'Rua A', numero: '10', bairro: 'Vila Exemplo' });
+    expect(r).toMatchObject({ ok: false, motivo: 'bairro_a_confirmar', bairro: 'Vila Exemplo' });
+    expect(r.comoResponder).toContain('chamar_atendente (tipo outro) com o endereço (Rua A, 10, Vila Exemplo)');
+    r = await robo.definirEntrega(c, { tipo: 'entrega', rua: 'Rua A', numero: '10', bairro: 'jardim teste' });
+    expect(r.ok).toBe(true);
+    expect(JSON.stringify(r)).toContain('a loja entrega só em parte do bairro Jardim Teste');
+    expect(JSON.stringify(r)).not.toContain('(Parcial)');
+    expect(JSON.stringify(r.pedido)).toContain('R$ 14,00');
   });
 
   // ERR-629 (teste do dono, 27/11): o atendente seguiu com o horário e as formas de pagamento que tinha na memória. As
@@ -1044,11 +1139,11 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     await robo.mexerNosItens(c, { acao: 'fechar' });
     let r: any = await robo.definirEntrega(c, { tipo: 'retirada' });
     expect(r.pedido.falta.map((f: any) => f.campo)).toEqual(['premio', 'cashback', 'pagamento']);
-    expect(r.pedido.proximo).toMatchObject({ campo: 'premio', opcoes: ['Usar o prêmio — R$ 5.00 de desconto no próximo pedido', 'Deixar para depois'] });
+    expect(r.pedido.proximo).toMatchObject({ campo: 'premio', opcoes: ['Usar o prêmio — R$ 5,00 de desconto', 'Deixar para depois'] });
 
     r = await robo.mexerNosItens(c, { acao: 'usar_premio' });
     expect(r.ok).toBe(true);
-    expect(r.pedido.descontos).toEqual([{ rotulo: 'Prêmio · Clube do lanche', valor: '−R$ 5,00' }]);
+    expect(r.pedido.descontos).toEqual([{ rotulo: 'Desconto plano fidelidade', valor: '−R$ 5,00' }]);
     expect(r.pedido.total).toBe('R$ 19,00');
     expect(r.pedido.cashbackGanho).toBeUndefined(); // a loja não tem plano de cashback
     // O prêmio ganho foi resgatado agora (o passo do "Resgatar" do cardápio); o cashback pergunta sobre o resto.
@@ -1070,6 +1165,82 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect(await q(`select status, pedido_id from fidelidade_resgate where id = $1`, [premio.id])).toEqual([{ status: 'usado', pedido_id: ped.id }]);
     // O saldo guardado continua inteiro.
     expect(Number((await q(`select saldo from cashback_saldo where tenant_id = $1 and tipo = 'valor'`, [l.t]))[0].saldo)).toBeCloseTo(3, 2);
+  });
+
+  // O PRÊMIO QUE É UM PRODUTO (25/12/2026, ERR-1977 e ERR-1978): o plano da loja-piloto dá 100% num dos trios marcados. O atendente dizia
+  // só "100% OFF em produtos selecionados"; "quero usar o meu prêmio" sem o produto no pedido virava uma recusa; e o pedido que o prêmio
+  // cobria inteiro pedia a forma de pagamento — no Pix, esperava uma cobrança de R$ 0,00 que não existe.
+  it('ERR-1977: "quero usar o meu prêmio" sem nada no pedido — qual lanche, ele de graça e o pedido registrado sem perguntar pagamento', async () => {
+    const l = await loja();
+    await q(`update cardapio_config set fidelidade_ativa = true where tenant_id = $1`, [l.t]);
+    const idDe = async (nome: string) => (await q(`select id from produto where tenant_id = $1 and nome = $2`, [l.t, nome]))[0].id as string;
+    const [plano] = await q(
+      `insert into fidelidade_plano (tenant_id, nome, pontos_meta, recompensa_tipo, recompensa_valor, recompensa_produtos)
+       values ($1,'A cada 10 pedidos',10,'percentual_produtos',100,$2::jsonb) returning id`,
+      [l.t, JSON.stringify([await idDe('X-Bacon'), await idDe('Trio X-Bacon')])],
+    );
+    const clienteComPremio = async (tel: string, nome: string) => {
+      await q(`insert into cliente (tenant_id, nome, telefone) values ($1,$2,$3)`, [l.t, nome, tel]);
+      return (await q(`insert into fidelidade_resgate (tenant_id, plano_id, telefone) values ($1,$2,$3) returning id`, [l.t, plano.id, tel]))[0].id as string;
+    };
+    const umLanche = '1 produto à sua escolha, por nossa conta';
+    const premio = await clienteComPremio('21987654321', 'Edu');
+    const c = await l.ctx();
+
+    // "O que eu ganhei?": o prêmio como ele é, entre quais produtos, e a regra da entrega.
+    const visto: any = await robo.ver(c);
+    expect(visto.beneficios.premiosParaUsar).toEqual([{ premio: umLanche, escolhaEntre: ['Trio X-Bacon', 'X-Bacon'] }]);
+    expect(visto.beneficios.dica).toContain('nunca virado em um valor em reais');
+    expect(visto.beneficios.dica).toContain('Na entrega, usar o prêmio pede R$ 20,00 em itens');
+
+    // Nada no pedido ainda: a próxima pergunta é qual deles; "deixar para depois" volta ao pedido e o prêmio continua com ele.
+    let r: any = await robo.mexerNosItens(c, { acao: 'usar_premio' });
+    expect(r.ok).toBe(true);
+    expect(r.pedido.proximo).toMatchObject({ campo: 'premio_produto', opcoes: ['Trio X-Bacon', 'X-Bacon', 'Deixar para depois'] });
+    r = await robo.mexerNosItens(c, { acao: 'guardar_premio' });
+    expect(campo(r)).toBe('itens');
+    expect((await robo.ver(c) as any).beneficios.premiosParaUsar).toHaveLength(1);
+
+    r = await robo.mexerNosItens(c, { acao: 'usar_premio' });
+    r = await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'X-Bacon', quantidade: 1 });
+    expect(campo(r)).toBe('extras 1');
+    r = await robo.mexerNosItens(c, { acao: 'concluir' });
+    expect(campo(r)).toBe('mais_algo');
+    await robo.mexerNosItens(c, { acao: 'fechar' });
+    r = await robo.definirEntrega(c, { tipo: 'retirada' });
+    // O lanche saiu por conta da loja e não sobrou nada: sem pagamento nem troco, o Regem já mandou o resumo.
+    expect(r.pedido).toMatchObject({ total: 'R$ 0,00', falta: [], podeRegistrar: true, pagamento: null, resumoEnviado: true });
+    expect(r.pedido.descontos).toEqual([{ rotulo: 'Desconto plano fidelidade (X-Bacon)', valor: '−R$ 25,90' }]);
+    expect(r.pedido.nadaAPagar).toContain('não há o que pagar');
+    expect(enviados).toHaveLength(1);
+    expect(enviados[0].texto).toContain('Nada a pagar neste pedido 🎉');
+
+    expect(await l.responder('Pode registrar')).toBe(true);
+    const reg: any = await robo.registrar(c, {});
+    expect(reg.ok).toBe(true);
+    const [ped] = await q(`select id, total::float8 as total, desconto::float8 as desconto, forma_pagamento, status_pagamento, status from pedido_externo where tenant_id = $1`, [l.t]);
+    expect(ped).toMatchObject({ total: 0, desconto: 25.9, forma_pagamento: 'a_combinar', status_pagamento: 'na_entrega', status: 'confirmado' });
+    expect(enviados[1].texto).toContain('💳 *Pagamento*\nNada a pagar neste pedido 🎉');
+    expect(await q(`select status, pedido_id from fidelidade_resgate where id = $1`, [premio])).toEqual([{ status: 'usado', pedido_id: ped.id }]);
+
+    // Outro cliente, com o lanche já no pedido e um adicional pago: a pergunta diz o que sai de graça, e o bacon continua a pagar.
+    enviados.length = 0;
+    const premio2 = await clienteComPremio('21987650002', 'Bia');
+    const c2 = await l.ctx('5521987650002');
+    await robo.mexerNosItens(c2, { acao: 'adicionar', produto: 'X-Bacon', adicionais: ['bacon'] });
+    await robo.mexerNosItens(c2, { acao: 'fechar' });
+    r = await robo.definirEntrega(c2, { tipo: 'retirada' });
+    expect(r.pedido.proximo).toMatchObject({ campo: 'premio', opcoes: [`Usar o prêmio — ${umLanche}`, 'Deixar para depois'] });
+    expect(r.pedido.proximo.pergunta).toContain('(neste pedido, o X-Bacon sai por conta da loja (−R$ 25,90))');
+    r = await robo.mexerNosItens(c2, { acao: 'usar_premio' });
+    expect(r.pedido).toMatchObject({ total: 'R$ 4,00', proximo: { campo: 'pagamento' } });
+    expect(r.pedido.nadaAPagar).toBeUndefined();
+    r = await robo.definirPagamento(c2, { forma: 'cartão' });
+    expect(r.pedido).toMatchObject({ podeRegistrar: true, total: 'R$ 4,00' });
+    expect(await l.responder('Pode registrar', 'interactive', '5521987650002')).toBe(true);
+    expect(((await robo.registrar(c2, {})) as any).ok).toBe(true);
+    const [ped2] = await q(`select p.total::float8 as total, r.status from fidelidade_resgate r join pedido_externo p on p.id = r.pedido_id and p.tenant_id = r.tenant_id where r.id = $1`, [premio2]);
+    expect(ped2).toEqual({ total: 4, status: 'usado' });
   });
 
   // Caminho A dos adicionais (aprovado pelo dono em 31/10/2026): os botões do WhatsApp são de escolha única.

@@ -14,6 +14,7 @@ import { metaDoFunil } from '../perfil-cliente/interacoes-do-cardapio';
 import { segredoDoRoboOk } from '../../common/segredo-robo';
 import { comNomeDoEntregadorParaOCliente } from '../../common/entregador-para-o-cliente';
 import { areaDaLinha, areaDoPonto, bairroDaLista, coberturaDoBairro, conferirAreas, marcaDoBairro, pontoNoContorno, recusaDaArea, type AreaDesenhada } from './area-de-entrega';
+import { faltaNoEndereco } from './endereco-da-entrega';
 import { entregaConferidaParaOCliente } from './entrega-pelo-bairro';
 import {
   ajusteRepetidoDaLinha,
@@ -46,6 +47,8 @@ import {
 } from '../../common/pedido-agendado';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { ChegadaService } from '../chegada/chegada.service';
+import { type Recusa as RecusaDaRetirada } from '../retirada-nao-buscada/retirada-nao-buscada';
+import { RetiradaNaoBuscadaService } from '../retirada-nao-buscada/retirada-nao-buscada.service';
 import { AniversarioService } from '../aniversario/aniversario.service';
 import { palavrasDe, type DadosDaBusca } from './robo-busca';
 import { MAIS_PEDIDOS_DIAS, type VendidoNoPeriodo } from './robo-mais-pedidos';
@@ -71,7 +74,7 @@ import { cnpjComLetras } from '../../common/cnpj';
 import { verificarCliente, assinarCliente } from '../cliente/cliente-token';
 import { RECUSA_DA_QUANTIDADE, quantidadeDoCardapio } from './quantidade-do-cardapio';
 import { RECUSA_DO_ITEM_SEM_PRODUTO, ehUuid, itensParaPedirDeNovo } from './pedir-de-novo';
-import { paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
+import { formatarReais, paraCentavos, paraReais, somarCentavos } from '../../util/dinheiro';
 import {
   canalDoCardapio,
   mesaInformada,
@@ -82,6 +85,7 @@ import {
 } from '../../common/preco-do-canal';
 import { conferirCupomDoGestor, cupomDeFreteSemEfeito, cupomForaDeVigor, descontoDoCupomCent, usoDoCupomNaoCabe } from './regras-do-cupom';
 import { lerPagamentoDaAlteracao, pagamentoNaPorta } from '../pedido-alterado/pedido-alterado';
+import { DESCONTO_DA_FIDELIDADE } from '../../common/desconto-da-fidelidade';
 import { ratearCentavos } from '../../common/rateio';
 import { conferirEtapasDaLinha, regraDaEtapa, rotuloDaEscolha } from '../../common/adicionais';
 import { geocode, montarEndereco, pontoDoBairro, pontoDoEndereco } from '../../common/geocode';
@@ -175,6 +179,7 @@ import { AtendimentoService, prioridadeDe } from '../atendimento/atendimento.ser
 import { mensagemDoRobo, resumoDoRobo } from '../atendimento/resumo-do-robo';
 import { somarAFalaDelicada } from '../atendimento/sinais-do-caso';
 import { FidelidadeService } from '../fidelidade/fidelidade.service';
+import { premioNestePedido, type PremioDoPlano } from '../fidelidade/premio-do-plano';
 import { CashbackService } from '../cashback/cashback.service';
 
 import { dataNoFuso, hojeISO, horaNoFuso, somarDias } from '../../common/data';
@@ -262,6 +267,9 @@ function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): nu
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+/** Um prêmio da fidelidade que o cliente pode usar agora: o que ele dá, entre quais produtos escolhe e o plano para a conta (`contaDoPremio`). */
+export type PremioDoCliente = { id: string; nome: string; plano: string; prazoEm: Date | null; escolhaEntre: string[]; conta: PremioDoPlano | null };
+
 // Dados de estoque que o cardapio precisa para calcular "esgotado". Cacheados por
 // loja (ver mapasEstoque) porque a soma do saldo varre todo o historico.
 // Componente do combo: ficha OU item de revenda OU outro combo (`comboId`, EST-R1-01). Guardar só `fichaId` (como era)
@@ -313,7 +321,23 @@ export class CardapioService {
     @Optional() private readonly messenger?: MessengerService,
     // A página de vagas no assunto "vaga" (F3 de Vagas): o robô só manda o link com o módulo "vagas" ligado na loja.
     @Optional() private readonly modulos?: ModuloService,
+    // Quem não busca os pedidos (mig 629): o bloqueio da retirada. Opcional: sem ela, uma instância só com o banco.
+    @Optional() private readonly retiradaInj?: RetiradaNaoBuscadaService,
   ) {}
+
+  private retiradaLocal?: RetiradaNaoBuscadaService;
+  /**
+   * Este telefone pode pedir para RETIRAR nesta loja (mig 629)? `null` = pode. A mesma porta para o checkout do cardápio online e o
+   * atendente do WhatsApp (V169); a loja que não ligou o bloqueio nunca recusa. O pedido lançado à mão pela loja não passa aqui.
+   */
+  async recusaDaRetirada(cfg: any, telefone: unknown, o: { pagaAntes: boolean; provado: boolean; temPix?: boolean }): Promise<RecusaDaRetirada | null> {
+    this.retiradaLocal ??= this.retiradaInj ?? new RetiradaNaoBuscadaService(this.db);
+    return this.retiradaLocal.recusa(cfg.tenantId, cfg.unidadeId ?? null, telefone, {
+      ...o,
+      temPix: async () => o.temPix ?? (await this.temPixOnlineNoCardapio(cfg)),
+      temEntrega: cfg.tipoDelivery !== false,
+    });
+  }
 
   private chegadaLocal?: ChegadaService;
   private get chegada(): ChegadaService {
@@ -3287,6 +3311,9 @@ export class CardapioService {
         tempoEntregaMin: cfg.tempoEntregaMin,
         tempoRetiradaMin: cfg.tempoRetiradaMin,
         pedidoMinimo: cfg.pedidoMinimo != null ? Number(cfg.pedidoMinimo) : null,
+        // Nesta loja o cupom não soma com o prêmio da fidelidade (a regra do `descontosDoPedido`): o checkout avisa e mostra o
+        // total sem o cupom, em vez de o cliente descobrir depois do pedido feito (ERR-1977).
+        cupomNaoSomaComPremio: cfg.cupomBloqueiaComResgate === true,
         // Pedido agendado (mig 455, D4): o "Para quando?" com o dia e as janelas de 15 min (lidas em
         // `GET publico/cardapio/:token/agendado/janelas`). Só ligado e fora dos serviços; `pixObrigatorio` = G5.
         agendado:
@@ -3366,7 +3393,10 @@ export class CardapioService {
       ...this.situacaoComPausa(cfg, await pausaDoCardapio),
       // Os dias especiais (H1, mig 512): o de hoje ("Fechado hoje · Natal", "Hoje abrimos das 18:00 às 21:00"), o aviso dos
       // próximos 3 dias com o texto pronto e os próximos 30 dias (o "Para quando?" e o atendente).
-      diasEspeciais: situacaoDosDiasEspeciais((cfg as any).diasEspeciais ?? []),
+      diasEspeciais: situacaoDosDiasEspeciais((cfg as any).diasEspeciais ?? [], new Date(), {
+        entrega: cfg.tipoDelivery !== false,
+        retirada: !!cfg.tipoRetirada || !!cfg.tipoLocal,
+      }),
       // Evento sazonal no ar (Natal, Black Friday, Dia de jogo…) ou `null`. A tela só enfeita.
       evento: await this.eventoDoCardapio(cfg, previaEvento),
       // Contexto para o robô/atendimento (o n8n lê tudo com o token):
@@ -3431,6 +3461,8 @@ export class CardapioService {
           // abertas do "Também aparece em" (mig 610) — o mesmo produto em cada seção.
           categoriaId: ondeAparece.get(String(p.id))?.categoriaId ?? p.categoriaId,
           categoriasExtras: ondeAparece.get(String(p.id))?.categoriasExtras ?? [],
+          // A principal, só quando ela está fechada e o produto aparece por outra: é por ela que a fidelidade conta o ponto (ERR-1979).
+          ...(p.categoriaId && ondeAparece.get(String(p.id))?.categoriaId !== p.categoriaId ? { categoriaPrincipalId: p.categoriaId } : {}),
           imagemRef: p.imagemRef,
           selos: selosSemContradicao(p.selos, alergs.get(String(p.id))),
           // Alérgenos (mig 454, A4): só o produto "informado"; null = a página fica como é hoje.
@@ -3910,6 +3942,8 @@ export class CardapioService {
     // Encomenda com sinal pendente: cobra SÓ o valor do sinal (resto na entrega).
     const ehSinal = p.sinalStatus === 'pendente' && p.sinalValor != null;
     const aCobrar = ehSinal ? Number(p.sinalValor) : Number(p.total);
+    // Nada a cobrar (o prêmio da fidelidade cobriu tudo — ERR-1978): nenhum gateway gera um Pix de R$ 0,00.
+    if (!(aCobrar > 0)) return { ok: true, jaPago: true, statusPagamento: 'aprovado' };
 
     const gws = await this.resolveGateways(cfg.tenantId);
     if (!gws.length) {
@@ -4436,6 +4470,11 @@ export class CardapioService {
     if (p.status === 'cancelado') return { situacao: 'cancelado' };
     if (p.canal !== 'cardapio' || p.status !== 'novo' || p.statusPagamento !== 'aguardando' || (p.sinalStatus && p.sinalStatus !== 'nao'))
       throw new ConflictException({ statusCode: 409, code: 'PIX_NAO_AGUARDA', message: 'Este pedido não está esperando o Pix.' });
+    // Quem só retira pagando antes (mig 629) não troca o Pix pelo balcão depois de pedir.
+    if (p.tipo === 'retirada') {
+      const naRetirada = await this.recusaDaRetirada({ tenantId, unidadeId: p.unidadeId ?? null }, p.clienteTelefone, { pagaAntes: false, provado: true, temPix: true });
+      if (naRetirada) throw new ConflictException({ statusCode: 409, code: naRetirada.code, message: naRetirada.message });
+    }
 
     // 1. O Pix no banco: sem cobrança gerada, nada a cancelar.
     if (p.gatewayPaymentId) {
@@ -5694,10 +5733,10 @@ export class CardapioService {
         lote,
       );
       const qtd = Number(it.quantidade) || 1;
-      let preco = base + precoDelta;
       // Atacado por volume (mig 184): aplica a faixa "a partir de N un" sobre o
       // preço unitário da linha antes de somar o subtotal (base de cupom/cashback).
-      if (p.atacadoAtivo) preco = precoComAtacado(preco, faixasAtacado.get(p.id), qtd);
+      const noAtacado = (valor: number) => (p.atacadoAtivo ? precoComAtacado(valor, faixasAtacado.get(p.id), qtd) : valor);
+      const preco = noAtacado(base + precoDelta);
       totalCent += paraCentavos(preco) * qtd;
       itensOut.push({
         produtoId: it.produtoId,
@@ -5705,6 +5744,9 @@ export class CardapioService {
         descricao: labels.length ? `${desc} (${labels.join(', ')})` : desc,
         quantidade: qtd,
         precoUnitario: preco,
+        // Sem os adicionais pagos: o prêmio "por conta da loja" dá o produto, e o adicional continua cobrado (`premio-do-plano.ts`).
+        // Só para a conta: não vai ao pedido gravado (`adaptarGenerico`).
+        precoSemExtras: precoDelta > 0 ? noAtacado(base) : preco,
         observacao: it.observacao,
         opcaoIds: it.complementos ?? [], // ids das opções → roteamento por opção/etapa (Fase 1)
       });
@@ -5958,8 +6000,8 @@ export class CardapioService {
       if (total < minimo) {
         premio = { desconto: 0 };
         avisos.push(
-          `O resgate da fidelidade exige pedido mínimo de R$ ${minimo.toFixed(2)} em itens ` +
-            `(a taxa de entrega não conta). Complete o mínimo para usar o resgate.`,
+          `Na entrega, o prêmio da fidelidade pede ${formatarReais(paraCentavos(minimo))} em itens (a taxa de entrega não conta). ` +
+            'O prêmio continua guardado para outro pedido.',
         );
       }
     }
@@ -5988,8 +6030,9 @@ export class CardapioService {
     const semEfeito = cup.valido && cup.freteGratis ? cupomDeFreteSemEfeito(frete.tipo, frete.taxa) : null;
     if (semEfeito) cup = { valido: false, desconto: 0, freteGratis: false, motivo: semEfeito };
     if (cup.valido && cfg.cupomBloqueiaComResgate && temResgate) {
-      avisos.push('Cupom não pode ser usado em pedido com resgate de fidelidade.');
-      cup = { valido: false, desconto: 0, freteGratis: false, motivo: 'Cupom não pode ser usado em pedido com resgate de fidelidade.' };
+      const motivo = 'O cupom não soma com o prêmio da fidelidade: este pedido usa o prêmio.';
+      avisos.push(motivo);
+      cup = { valido: false, desconto: 0, freteGratis: false, motivo };
     }
     const cupomCentDe = (c: any) => (c.valido ? paraCentavos(c.desconto || 0) : 0);
     let cb = await cashbackSobre(cupomCentDe(cup));
@@ -6044,8 +6087,8 @@ export class CardapioService {
         saldoCashback: null as number | null,
         cashbackVenceEm: null as string | null,
         pontosCashback: null as number | null,
-        premios: [] as any[],
-        fidelidade: [] as { plano: string; pontos: number; meta: number; faltam: number; recompensa: string }[],
+        premios: [] as PremioDoCliente[],
+        fidelidade: [] as { plano: string; pontos: number; meta: number; faltam: number; recompensa: string; escolhaEntre?: string[] }[],
         fidelidadeNaoContou: null as { pedidos: Record<string, number>; regra: string } | null,
       };
     const [usar, fid, saldo, fidelidadeNaoContou] = await Promise.all([
@@ -6063,9 +6106,16 @@ export class CardapioService {
         : Promise.resolve(null),
     ]);
     const agora = Date.now();
-    const premios = ((fid as any)?.resgates ?? [])
-      .filter((r: any) => (r.status === 'disponivel' || r.status === 'resgatado') && (!r.prazoEm || new Date(r.prazoEm).getTime() >= agora))
-      .map((r: any) => ({ id: r.id, nome: String(r.recompensa || r.plano || 'Prêmio'), plano: r.plano ?? null, prazoEm: r.prazoEm ?? null }));
+    const premios: PremioDoCliente[] = (fid?.resgates ?? [])
+      .filter((r) => (r.status === 'disponivel' || r.status === 'resgatado') && (!r.prazoEm || new Date(r.prazoEm).getTime() >= agora))
+      .map((r) => ({
+        id: r.id,
+        nome: premioNestePedido(r.recompensa || r.plano),
+        plano: r.plano,
+        prazoEm: r.prazoEm ?? null,
+        escolhaEntre: r.produtosDoPremio,
+        conta: r.premio,
+      }));
     return {
       cashbackParaUsar: Number(usar.desconto) || 0,
       // Com `saldo` ("o que eu tenho?"): TODOS os vales disponíveis do cliente. Sem: só os que entram no pedido sobre `base`,
@@ -6076,14 +6126,22 @@ export class CardapioService {
       cashbackVenceEm: saldo ? ((saldo as any).valorVenceEm as string | null) ?? null : null,
       pontosCashback: saldo ? Number((saldo as any).pontos) || 0 : null,
       premios,
-      // Com `saldo`: os pontos de cada plano ativo da fidelidade e quanto falta para o prêmio.
+      // Com `saldo`: os pontos de cada plano ativo da fidelidade, quanto falta para o prêmio, o que ele dá e entre quais produtos
+      // o cliente escolhe (ERR-1977).
       fidelidade: opts.saldo
-        ? ((fid as any)?.planos ?? [])
-            .filter((p: any) => p.ativo)
-            .map((p: any) => {
+        ? (fid?.planos ?? [])
+            .filter((p) => p.ativo)
+            .map((p) => {
               const pontos = Number(p.pontos) || 0;
               const meta = Number(p.pontosMeta) || 0;
-              return { plano: String(p.nome), pontos, meta, faltam: Math.max(0, meta - pontos), recompensa: String(p.recompensa ?? '') };
+              return {
+                plano: p.nome,
+                pontos,
+                meta,
+                faltam: Math.max(0, meta - pontos),
+                recompensa: p.recompensa,
+                ...(p.produtosDoPremio.length ? { escolhaEntre: p.produtosDoPremio } : {}),
+              };
             })
         : [],
       // Os pedidos dele que não estão nesses pontos, contados pelo motivo, e a regra em uma frase (`quem-conta-ponto.ts`).
@@ -6103,6 +6161,17 @@ export class CardapioService {
     if (!r || (r.status !== 'disponivel' && r.status !== 'resgatado')) throw new BadRequestException('Esse prêmio não está disponível.');
     if (r.status === 'disponivel') await this.fidelidade.resgatar(cfg.tenantId, resgateId, telefone);
     return { id: r.id };
+  }
+
+  /**
+   * O prêmio escolhido é de um produto que ainda NÃO está no pedido? Então, quais são eles (os marcados no plano, à venda no
+   * cardápio) — para o atendente perguntar qual o cliente quer. `null` = não há o que perguntar: o prêmio é desconto, o produto já
+   * está no pedido, ou o prêmio não vale mais. `itens`: todas as linhas, também a que ainda espera uma escolha.
+   */
+  async produtoDoPremioQueFalta(cfg: any, resgateId: string, telefone: string, itens: { produtoId: string; quantidade: number }[]) {
+    if (!cfg.fidelidadeAtiva) return null;
+    const p = await this.fidelidade.avaliarPremio(cfg.tenantId, resgateId, telefone, itens.map((i) => ({ ...i, precoUnitario: 0 })), 0);
+    return p.semProduto ? { recompensa: premioNestePedido(p.recompensa ?? ''), produtos: p.semProduto } : null;
   }
 
   /** Quanto o pedido vai creditar de cashback na confirmação (a mesma conta do crédito) — para o resumo do robô. */
@@ -6135,6 +6204,11 @@ export class CardapioService {
       trocoPara?: number;
       cupom?: string;
       resgateId?: string; // prêmio de fidelidade a abater no pedido
+      // O que a TELA mostrou antes do "Enviar pedido" (ERR-1977): quanto o prêmio tirava, em reais, e se não havia nada a pagar
+      // (nesse caso ela nem pediu a forma). O servidor não acredita: refaz a conta e, se ela não se confirma, recusa com 409
+      // `TOTAL_MUDOU` antes de gravar. Ausentes = página de antes desta versão, que segue como era.
+      premioMostrado?: unknown;
+      nadaAPagar?: unknown;
       usarCashback?: boolean; // false = não usar o saldo de cashback
       agendamento?: string; // serviços: data/hora
       // Pedido agendado (mig 455, D4): 'agendado' = o pedido comum com hora marcada numa janela de 15 min (o agendamento
@@ -6392,6 +6466,10 @@ export class CardapioService {
     let taxaCheia = 0; // frete antes das promoções (mig 241 — quem banca o frete grátis)
     let bairroNome: string | undefined;
     if (tipo === 'entrega') {
+      // A rua escrita e o número (ou o complemento): a mesma regra da tela, antes de o pedido existir (ERR-2008 — seis pedidos
+      // saíram só com "R" ou "T"). O atendente do WhatsApp tem a conferência dele (`enderecoConferido`).
+      const falta = (dto as any)._sistema || interno.telefoneVerificado === true ? null : faltaNoEndereco(dto);
+      if (falta) throw new BadRequestException({ statusCode: 400, code: 'ENDERECO_INCOMPLETO', message: `${falta.mensagem}.` });
       const t = await this.taxaDeEntrega(cfg, dto, total);
       ({ taxa, taxaCheia, bairroNome } = t);
       // Fora da área (ERR-470): recusa ANTES de o pedido existir — e, assim, antes do Pix. A ocorrência da recorrência
@@ -6441,9 +6519,30 @@ export class CardapioService {
     const desconto = paraReais(descontoCent); // reais na fronteira (gravação/resposta)
     // Indústria (B2B): pedido é ORÇAMENTO — sem cobrança online, fatura por CNPJ.
     const orcamento = cfg.ramo === 'industria';
+    const grande = paraReais(Math.max(0, somarCentavos(totalCent, -descontoCent, paraCentavos(taxa))));
+    // O pedido que saiu de graça (o prêmio da fidelidade cobriu tudo) não tem o que cobrar (ERR-1978): com o Pix escolhido, nascia
+    // esperando um pagamento de R$ 0,00 que nenhum gateway gera, não ia à cozinha e a rotina do Pix não pago o cancelava. Entra como
+    // o "pagar na entrega", sem troco e sem sinal.
+    const nadaAPagar = !orcamento && grande <= 0;
+    // O TOTAL QUE O CLIENTE VIU (ERR-1977): a tela descontou o prêmio, ou disse "nada a pagar", e aqui a conta deu outra (o prêmio
+    // venceu ou foi usado em outro aparelho, o pedido mínimo mudou, o cupom acabou). Antes, o pedido entrava pelo preço cheio e o
+    // cliente lia o motivo depois. Agora nada é gravado: ele confere o total novo e pede de novo. O atendente do WhatsApp não passa
+    // por aqui — ele mostra o resumo do servidor antes de registrar.
+    const premioSumiu = paraCentavos(Number(dto.premioMostrado)) > 0 && !d.temResgate;
+    if (interno.telefoneVerificado !== true && (premioSumiu || (dto.nadaAPagar === true && !orcamento && !nadaAPagar))) {
+      const motivo = premioSumiu ? (avisos.find((a) => /fidelidade/i.test(a)) ?? 'O seu prêmio não vale mais neste pedido.') : (avisos[0] ?? '');
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'TOTAL_MUDOU',
+        message: `${motivo} O total agora é ${formatarReais(paraCentavos(grande))}: confira e envie de novo.`.trim(),
+        // A tela tira o prêmio da conta só quando foi ele que caiu; nos outros casos volta a pedir a forma de pagamento.
+        details: { premioSaiu: premioSumiu, total: grande },
+      });
+    }
+    const trocoPara = nadaAPagar ? undefined : dto.trocoPara;
     // Sem forma escolhida = "pagar na entrega, a combinar" (NÃO 'entrega', que é o
     // tipo de entrega e vazava no campo de pagamento).
-    const formaEscolhida = orcamento ? 'faturamento' : dto.formaPagamento ?? 'a_combinar';
+    const formaEscolhida = orcamento ? 'faturamento' : nadaAPagar ? 'a_combinar' : dto.formaPagamento ?? 'a_combinar';
     // A página aberta antes da correção do ERR-1468 manda o NOME da forma cadastrada do tipo Pix ("Pix"): na loja que cobra
     // online ele é o Pix online — a mesma regra do menu (`formasDoCardapio`); sem gateway, segue como forma de pagar na entrega.
     const forma =
@@ -6455,10 +6554,10 @@ export class CardapioService {
         ? 'pix'
         : formaEscolhida;
     // Encomenda com sinal (mig 188): força pagamento online do sinal (aguardando).
-    const exigeSinal = !!(sinalRule && sinalRule.exigeSinal && (Number(sinalRule.sinalPct) || 0) > 0);
+    const exigeSinal = !nadaAPagar && !!(sinalRule && sinalRule.exigeSinal && (Number(sinalRule.sinalPct) || 0) > 0);
     // G5 (mig 455): o pedido agendado vai pelo Pix na hora quando a loja tem o Pix online no cardápio — a cozinha produz
     // sem o cliente estar esperando; sem Pix online, vale o "na entrega".
-    if (ehAgendado && forma !== 'pix' && (await this.temPixOnlineNoCardapio(cfg)))
+    if (ehAgendado && !nadaAPagar && forma !== 'pix' && (await this.temPixOnlineNoCardapio(cfg)))
       throw new BadRequestException('O pedido agendado é pago no Pix, na hora do agendamento.');
     // Cartão online não existe ainda (CAR-B-06): o pedido não nasce esperando uma cobrança que viraria Pix.
     if (!orcamento && forma === 'cartao')
@@ -6471,7 +6570,12 @@ export class CardapioService {
           ? 'Esta encomenda pede um sinal online, e a loja não está recebendo pagamento online agora. Fale com a loja.'
           : 'Esta loja não está recebendo pagamento online agora. Escolha outra forma de pagamento.',
       );
-    const grande = paraReais(Math.max(0, somarCentavos(totalCent, -descontoCent, paraCentavos(taxa))));
+    // O cliente bloqueado para retirada (mig 629): antes de gravar. O pedido que saiu de graça não tem o que pagar antes. A
+    // ocorrência da recorrência (`_sistema`) já foi combinada na assinatura.
+    if (tipo === 'retirada' && !orcamento && !(dto as any)._sistema) {
+      const naRetirada = await this.recusaDaRetirada(cfg, dto.telefone, { pagaAntes: online || nadaAPagar, provado: interno.telefoneVerificado === true });
+      if (naRetirada) throw new BadRequestException({ statusCode: 400, code: naRetirada.code, message: naRetirada.message });
+    }
 
     // O pedido do cardápio tem UM número: o do Regem, que o `ingest` reserva com a trava da empresa e grava também como código
     // (pedido do dono, 24/12/2026: "nao tem logica ter dois numeros"). Até lá o cliente recebia um contador só do cardápio
@@ -6493,7 +6597,7 @@ export class CardapioService {
       },
       {
         origem: 'fidelidade',
-        rotulo: premio.plano ? `Resgate · ${premio.plano}` : 'Resgate de fidelidade',
+        rotulo: DESCONTO_DA_FIDELIDADE,
         campanha: premio.plano as string | undefined,
         cent: paraCentavos(premio.desconto || 0),
       },
@@ -6562,7 +6666,7 @@ export class CardapioService {
         descontos: descontosCanal,
         // Encomenda com sinal: o sinal é a parcela pré-paga e o resto é pago na porta (FIN-R1-01 — antes, o total inteiro ia
         // como pré-pago e a entrega não cobrava os outros 70%).
-        pagamentos: parcelasDoCheckout({ forma, total: grande, online, troco: dto.trocoPara ?? null, sinal: sinalDoCheckout }),
+        pagamentos: parcelasDoCheckout({ forma, total: grande, online, troco: trocoPara ?? null, sinal: sinalDoCheckout }),
         // Taxa de entrega do cardápio próprio é sempre da loja (ela definiu o valor).
         taxaEntregaDono: tipo === 'entrega' && taxa > 0 ? 'loja' : undefined,
         valorPagoCliente: grande,
@@ -6572,7 +6676,7 @@ export class CardapioService {
         taxaEntrega: taxa,
         cupom: cup.valido ? cup.codigo : undefined,
         desconto,
-        trocoPara: dto.trocoPara,
+        trocoPara,
         statusPagamento: orcamento
           ? 'orcamento'
           : online
@@ -6864,7 +6968,7 @@ export class CardapioService {
           : null,
       pontos: fidelidade?.pontosGanhos ?? undefined,
       fidelidade: fidelidade ?? null,
-      premioAplicado: (premio as any).desconto > 0 ? { plano: (premio as any).plano, desconto: (premio as any).desconto } : null,
+      premioAplicado: premio.desconto > 0 ? { plano: premio.plano, desconto: premio.desconto, produto: premio.produto ?? null } : null,
       avisos, // mensagens informativas (regras de cupom/resgate/pontuação) p/ o cliente
       clienteToken: clienteTokenOut, // identidade do cliente (guardar no navegador)
     };
@@ -6925,7 +7029,7 @@ export class CardapioService {
     if (!cfg.fidelidadeAtiva) return { ativo: false, planos: [], resgates: [] };
     const telefone = await this.telefoneDoTokenCliente(cfg.tenantId, clienteToken);
     if (!telefone) return { ativo: true, planos: [], resgates: [] };
-    return { ativo: true, ...(await this.fidelidade.statusCliente(cfg.tenantId, telefone)) };
+    return { ativo: true, ...(await this.fidelidade.statusCliente(cfg.tenantId, telefone, cfg.fidelidadeIntervaloHoras ?? 3)) };
   }
 
   // Público: resgata um prêmio de fidelidade — só o DONO do token (não por telefone).

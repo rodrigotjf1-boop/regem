@@ -9,6 +9,7 @@
 # 2. O binário: nenhuma chamada ao pedido "sempre"; o pedido "durante o uso" presente.
 # 3. O Info.plist que vai no app: as frases, o modo de segundo plano só de localização, a criptografia isenta, o iOS
 #    mínimo, só iPhone, e a versão do pubspec.yaml.
+# 4. As opções trabalhistas (a tela do MEI prestador) fora do app: lib/recursos.dart.
 set -euo pipefail
 REGISTRO="${1:?informe o registro do build}"
 APP="build/ios/iphoneos/Runner.app"
@@ -56,6 +57,10 @@ done
 [ "$(ler UIBackgroundModes:0)" = "location" ] && ! ler UIBackgroundModes:1 >/dev/null ||
   erro "o modo de segundo plano tem de ser só o de localização"
 [ "$(ler ITSAppUsesNonExemptEncryption)" = "false" ] || erro "ITSAppUsesNonExemptEncryption tem de ser false (só HTTPS)"
+
+# 4. As opções trabalhistas ficam fora do app enquanto o dono não liberar.
+bash ci/sem-opcoes-trabalhistas.sh "$APP/Frameworks/App.framework/App" ||
+  erro "o app leva as opções trabalhistas (lib/recursos.dart), ou não deu para conferir"
 
 echo "App: $(du -sh "$APP" | cut -f1) · versão $(ler CFBundleShortVersionString) ($(ler CFBundleVersion)) · iOS $(ler MinimumOSVersion)+"
 echo "O que o build mudou no projeto (a migração do Flutter, se houver):"

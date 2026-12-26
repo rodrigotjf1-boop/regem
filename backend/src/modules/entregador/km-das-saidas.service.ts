@@ -7,6 +7,7 @@ import { pontoDaLoja } from '../../common/ponto-da-loja';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { linhas } from './acesso-ao-motofrete';
 import { EntregadorService } from './entregador.service';
+import { sqlLojasQueMedem } from './lojas-que-medem';
 import {
   DISTANCIA_NAO_CONFERE,
   esperaDoKm,
@@ -23,6 +24,9 @@ import {
 // ou os pedidos que a loja despachou juntos — ganha a sua linha; (2) as linhas na vez são medidas pelas ruas, no mapa próprio: da
 // loja às paradas, na ordem, e de volta à loja. A medida que não sai fica pendente com o motivo e tenta de novo (`esperaDoKm`); nunca
 // é estimada pela linha reta.
+//
+// Só nas lojas com a Contratação ligada agora, e só a saída que começou depois de ligar (`lojas-que-medem.ts`): com o módulo desligado
+// não se junta a distância de ninguém.
 //
 // A rede nunca fica dentro de transação (V167): cada linha é reservada numa instrução, medida fora, e gravada noutra, conferindo que
 // a reserva ainda é desta tentativa. A falha de uma não para as outras (V84). O "agora" é o do banco (V144).
@@ -105,13 +109,14 @@ export class KmDasSaidasService {
     const lista = (itens: string[]): SQL => sql.join(itens.map((f) => sql`${f}`), sql`, `);
     const r = linhas(
       await this.db.execute(sql`
-        with pessoas as materialized (
+        with lojas as materialized (${sqlLojasQueMedem(soDaEmpresa)}),
+        pessoas as materialized (
           select c.tenant_id, c.id
             from colaborador c
             join funcao f on f.id = c.funcao_id and f.tenant_id = c.tenant_id
             left join entregador_cadastro ec on ec.colaborador_id = c.id and ec.tenant_id = c.tenant_id
            where c.vinculo::text in ('intermitente', 'clt', 'horista') and f.nome ilike '%entregador%'
-             and coalesce(ec.veiculo, 'moto') = 'moto' ${soDaEmpresa ? sql`and c.tenant_id = ${soDaEmpresa}::uuid` : sql``}),
+             and coalesce(ec.veiculo, 'moto') = 'moto' and c.tenant_id in (select l.tenant_id from lojas l)),
         medidos as materialized (
           select u.pedido
             from pessoas x
@@ -126,6 +131,7 @@ export class KmDasSaidasService {
                       then 1 else 0 end as virou
             from pessoas x
             join pedido_externo p on p.tenant_id = x.tenant_id and p.entregador_id = x.id
+            join lojas l on l.tenant_id = p.tenant_id and l.id is not distinct from p.unidade_id and p.despachado_em >= l.desde
             left join entregador_saida s on s.id = p.saida_id and s.tenant_id = p.tenant_id and s.colaborador_id = p.entregador_id
            where p.despachado_em >= now() - make_interval(days => ${DIAS_PARA_TRAS}::int)
              and p.criado_em >= now() - make_interval(days => ${DIAS_PARA_TRAS + DIAS_DA_ENCOMENDA}::int)
@@ -172,14 +178,19 @@ export class KmDasSaidasService {
     return r.length;
   }
 
-  /** As saídas na vez, reservadas numa instrução: outra réplica pula estas, e a que cair no meio volta sozinha quando a reserva vence. */
+  /**
+   * As saídas na vez, reservadas numa instrução: outra réplica pula estas, e a que cair no meio volta sozinha quando a reserva vence. A da
+   * loja que desligou a Contratação espera sem ocupar a vez das outras (V84).
+   */
   private async pegarAVez(soDaEmpresa?: string): Promise<any[]> {
     return linhas(
       await this.db.execute(sql`
+        with lojas as materialized (${sqlLojasQueMedem(soDaEmpresa)})
         update entregador_km k set tentativas = k.tentativas + 1, proxima_em = now() + make_interval(mins => ${MINUTOS_DA_RESERVA}::int)
-          from (select id from entregador_km
-                 where metros is null and proxima_em <= now() ${soDaEmpresa ? sql`and tenant_id = ${soDaEmpresa}::uuid` : sql``}
-                 order by proxima_em, id limit ${LOTE} for update skip locked) v
+          from (select e.id from entregador_km e
+                 where e.metros is null and e.proxima_em <= now()
+                   and exists (select 1 from lojas l where l.tenant_id = e.tenant_id and l.id is not distinct from e.unidade_id)
+                 order by e.proxima_em, e.id limit ${LOTE} for update skip locked) v
          where k.id = v.id
         returning k.id::text as id, k.tenant_id::text as tenant_id, k.unidade_id::text as unidade_id, k.tentativas,
                   k.pedidos::text[] as pedidos`),

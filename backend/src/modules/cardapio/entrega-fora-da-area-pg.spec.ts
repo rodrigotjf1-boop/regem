@@ -124,6 +124,24 @@ descrever('pedido de entrega fora da área (Postgres real)', () => {
     expect(await pedidos(l)).toBe(0);
   });
 
+  it('ERR-2008: a rua só com "R", ou sem número e sem complemento, é recusada antes de o pedido existir', async () => {
+    const l = await loja({ modo: 'bairro' });
+    const doBairro = { bairroId: l.bairro };
+    await expect(entrega(l, { ...doBairro, rua: 'R', numero: undefined })).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'ENDERECO_INCOMPLETO', message: 'Escreva o nome da rua completo.' }),
+    });
+    await expect(entrega(l, { ...doBairro, numero: undefined })).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'ENDERECO_INCOMPLETO', message: expect.stringContaining('Informe o número') }),
+    });
+    expect(await pedidos(l)).toBe(0);
+    // a casa sem número, com o complemento, entra
+    await entrega(l, { ...doBairro, numero: undefined, referencia: 'Lote 7, portão azul' });
+    expect(await pedidos(l)).toBe(1);
+    // a ocorrência da recorrência repete o endereço já combinado com a loja
+    await entrega(l, { ...doBairro, rua: 'R', numero: undefined, _sistema: true });
+    expect(await pedidos(l)).toBe(2);
+  });
+
   it('dentro das faixas: o pedido entra, com a taxa da faixa', async () => {
     const l = await loja({ modo: 'raio', raios: RAIOS });
     await entrega(l, PERTO);

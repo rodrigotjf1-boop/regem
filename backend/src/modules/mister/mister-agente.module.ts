@@ -71,9 +71,14 @@ import { MisterDecisaoService } from './mister-decisao.service';
 import { MisterGuardadosService } from './mister-guardados.service';
 import { MisterMeusAvisosService } from './mister-meus-avisos.service';
 import { MisterVencimentosService } from './mister-vencimentos.service';
+import { MisterLeitorService } from './mister-leitor.service';
+import { MisterLeitorCaixaService } from './mister-leitor-caixa.service';
+import { MisterLeitorConsultaService } from './mister-leitor-consulta.service';
 import { MisterNotasCompraService } from './mister-notas-compra.service';
 import { MisterFiscalAvisosService } from './mister-fiscal-avisos.service';
 import { MisterFiscalService } from './mister-fiscal.service';
+import { MisterRecebiveisAvisosService } from './mister-recebiveis-avisos.service';
+import { MisterRecebiveisService } from './mister-recebiveis.service';
 import { VencimentosModule } from '../vencimentos/vencimentos.module';
 import { MisterModule } from './mister.module';
 
@@ -199,6 +204,11 @@ import { MisterModule } from './mister.module';
     MisterPedidoPlanoService,
     // Vencimentos, fase V2: o papel da foto (a proposta "Guardar"), os botões do aviso do último dia seguro e a consulta.
     MisterVencimentosService,
+    // Leitor de documentos, fase LD3: o papel lido na conversa, o que espera na caixa do presidente e a pergunta sobre o que está escrito.
+    // Só com `LEITOR_DE_PAPEIS` ligada.
+    MisterLeitorService,
+    MisterLeitorCaixaService,
+    MisterLeitorConsultaService,
     // Notas de compra pela SEFAZ, fase N3: a consulta, as duas ações com o PIN (confirmar e "não conheço") e os botões dos avisos.
     // O serviço da tela é achado na hora pelo ModuleRef (o módulo das notas é só da nuvem — ERR-321).
     MisterNotasCompraService,
@@ -206,6 +216,9 @@ import { MisterModule } from './mister.module';
     // (`ModuleRef`): o módulo dela é só da nuvem e não entra aqui.
     MisterFiscalService,
     MisterFiscalAvisosService,
+    // Conciliação, fase CN5: a consulta, as duas ações com os botões, e os avisos. O módulo dela também é só da nuvem e é achado na hora.
+    MisterRecebiveisService,
+    MisterRecebiveisAvisosService,
   ],
   // F4.2a (mig 433): as rotas públicas da página do link com PIN (`/m/<código>`), que respondem pelo serviço das propostas.
   // M3a parte 3: a parte "Documentos" do Mister na loja (a lista e o "Desfazer o lançamento").

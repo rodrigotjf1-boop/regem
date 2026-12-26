@@ -16,7 +16,7 @@ export const chaves = (o) => Object.keys(o ?? {}).sort().join(',');
 // ── as medidas ───────────────────────────────────────────────────────────────────────────────────────────────────────
 /**
  * Nenhuma barra lateral, nada fora da janela, nenhum texto vazando da própria caixa (ERR-1748), na `main` e nos painéis. A caixa é a do
- * parágrafo: o valor na fonte de código, dentro dela, também conta.
+ * parágrafo: o valor na fonte de código, dentro dela, também conta. O botão conta sempre, também o que tem ícone (ERR-1986).
  */
 export const medir = (page) =>
   page.evaluate(() => {
@@ -40,7 +40,7 @@ export const medir = (page) =>
       if (
         /^(SPAN|P|B|STRONG|DD|DT|TD|TH|LABEL|H1|H2|H3|H4|A|LI|LEGEND|BUTTON|SUMMARY)$/.test(el.tagName) &&
         el.scrollWidth > el.clientWidth + 1 &&
-        soTexto(el) &&
+        (el.tagName === 'BUTTON' || soTexto(el)) &&
         cs.overflowX === 'visible' &&
         cs.display !== 'inline' &&
         el.clientWidth > 0 &&

@@ -185,6 +185,9 @@ export function resumoDoCliente(c: any): string {
     linhas.push(`- Pedido em andamento: nº ${c.pedidoFeito.numero} — ${c.pedidoFeito.situacao || 'veja a situação em pedidos_do_cliente'}.`);
   }
   if (c.emCurso) linhas.push('- Há um pedido sendo montado nesta conversa: continue por ver_pedido, sem mandar o link.');
+  // 25/12/2026: às 00:31, com o pedido pronto para registrar, a "situação da loja" dizia fechada e o atendente se despediu do cliente.
+  const ateQuando = typeof c.pedido?.terminaDepoisDoFechamento === 'string' ? c.pedido.terminaDepoisDoFechamento.trim() : '';
+  if (c.emCurso && ateQuando) linhas.push(`- ${ateQuando}`);
   const ult = c.ultimoPedido;
   if (ult && Array.isArray(ult.itens) && ult.itens.length) {
     linhas.push(`- Último pedido${ult.quando ? ` (${ult.quando})` : ''}: ${ult.itens.slice(0, 6).join(', ')}.`);
@@ -195,6 +198,34 @@ export function resumoDoCliente(c: any): string {
         ...linhas,
       ].join('\n')
     : '';
+}
+
+/** O que ficou gravado da conversa depois da última resposta do atendente (`AtendenteMemoriaService.oQueAconteceuDepois`). */
+export type DepoisDaUltimaResposta = {
+  mensagens: { daLoja: boolean; texto: string | null; tipo: string; em: Date }[];
+  resolvidoEm: Date | null;
+};
+const MENSAGENS_DO_DEPOIS = 8;
+
+/**
+ * O bloco que conta à IA o que a loja fez enquanto ela não falava: até as 8 últimas mensagens, terminando na última DA LOJA (o que o
+ * cliente escreveu depois dela é a pergunta de agora), e o caso que a equipe encerrou. Sem nada da loja, vazio.
+ */
+export function blocoDoQueAconteceuDepois(d: DepoisDaUltimaResposta): string {
+  const mensagens = Array.isArray(d?.mensagens) ? d.mensagens : [];
+  const ultimaDaLoja = mensagens.map((m) => m.daLoja).lastIndexOf(true);
+  if (ultimaDaLoja < 0 && !d?.resolvidoEm) return '';
+  const linhas = mensagens.slice(0, ultimaDaLoja + 1).slice(-MENSAGENS_DO_DEPOIS).map((m) => {
+    const texto = String(m.texto ?? '').replace(/\s+/g, ' ').trim();
+    return `- ${horaEmBrasilia(m.em)}, ${m.daLoja ? 'a loja' : 'o cliente'}: ${texto ? `"${texto.length > 220 ? `${texto.slice(0, 220)}…` : texto}"` : `[${m.tipo}]`}`;
+  });
+  return [
+    'DEPOIS DA SUA ÚLTIMA RESPOSTA (do sistema; o cliente já viu o que a loja mandou — a equipe pela tela ou um aviso automático):',
+    ...linhas,
+    ...(d.resolvidoEm ? [`- ${horaEmBrasilia(d.resolvidoEm)}: a equipe encerrou o caso desta conversa.`] : []),
+    'Continue daqui: não repita o que a loja já disse e não desdiga a equipe.' +
+      (d.resolvidoEm ? ' Nunca diga que a equipe "já foi avisada" nem que ela "vai responder" pelo caso encerrado: se o cliente ainda precisar dela, chame de novo.' : ''),
+  ].join('\n');
 }
 
 /** Os campos do pedido do chat que a IA lê (os mesmos que as instruções do chat citam — `robo-instrucoes.ts` › oPedidoNoChat). */
@@ -1093,9 +1124,21 @@ const ANUNCIA_LINK =
 // já devolvido pelo pedidos_do_cliente — o atendente teve de "corrigir o link" na vez seguinte. Acompanhar pelo/por este/neste link
 // (ou página), acompanhar em tempo real e "link para acompanhar" também são de acompanhar. "Acompanhamentos" (o que vem junto do
 // produto) não é o andamento do pedido.
+// ERR-1984 (C18 da rodada de 25/12/2026): "pelo link você vê a situação do pedido" não casava (o verbo era "ver") e levou o do CARDÁPIO —
+// a terceira frase que a lista não conhecia. Ver, conferir ou consultar a situação, o andamento e o status também são de acompanhar; e a
+// lista deixou de decidir sozinha (`assuntoDoLink`): com o pedido consultado nesta resposta, a linha que não diz de que link fala é dele.
 const FALA_DE_ACOMPANHAR =
-  /acompanhamento(?!s)|acompanh\p{L}*\s+(?:o\s+|a\s+|seu\s+|sua\s+|o\s+seu\s+|a\s+sua\s+)?(?:pedido|andamento|entrega|entregador|status|situa[cç][aã]o|trajeto|caminho|chegada)|acompanh\p{L}*\s+(?:tudo\s+)?(?:(?:por|pelo|pela|neste|nesse|no|na)\s+(?:este\s+|esse\s+)?(?:link|p[aá]gina)|em\s+tempo\s+real|ao\s+vivo)|link\s+(?:para|pra)\s+(?:voc[eê]\s+)?acompanh|rastrei|posi[cç][aã]o\s+do\s+(?:pedido|entregador)|onde\s+(?:o\s+pedido|ele|o\s+entregador)\s+est/iu;
+  /acompanhamento(?!s)|acompanh\p{L}*\s+(?:o\s+|a\s+|seu\s+|sua\s+|o\s+seu\s+|a\s+sua\s+)?(?:pedido|andamento|entrega|entregador|status|situa[cç][aã]o|trajeto|caminho|chegada)|acompanh\p{L}*\s+(?:tudo\s+)?(?:(?:por|pelo|pela|neste|nesse|no|na)\s+(?:este\s+|esse\s+)?(?:link|p[aá]gina)|em\s+tempo\s+real|ao\s+vivo)|link\s+(?:para|pra)\s+(?:voc[eê]\s+)?acompanh|rastrei|posi[cç][aã]o\s+do\s+(?:pedido|entregador)|onde\s+(?:o\s+pedido|ele|o\s+entregador)\s+est|(?<!\p{L})(?:v[eê](?:r|ja)?|olh\p{L}+|confer\p{L}+|consult\p{L}+|mostra\p{L}*|aparece\p{L}*|sab\p{L}+)\s+(?:a|o)\s+(?:situa[cç][aã]o|andamento|status)(?!\p{L})|(?<!\p{L})(?:situa[cç][aã]o|andamento|status)\s+(?:do|da|dele|dela)(?!\p{L})/iu;
 const CITA_O_CARDAPIO = /card[aá]pio/iu;
+/** A linha que fala de montar ou fazer o pedido, das fotos ou dos produtos: o link é o do cardápio, mesmo sem a palavra. */
+const FALA_DE_PEDIR =
+  /(?<!\p{L})(?:mont\p{L}+|escolh\p{L}+|ped(?:ir|e|indo)|pe[cç]a|compr\p{L}+|fotos?|produtos?|acompanhamentos|(?:fazer?|fa[cç]a|finaliz\p{L}+|fech\p{L}+)\s+(?:o\s+|um\s+|seu\s+|outro\s+|novo\s+)*pedido)(?!\p{L})/iu;
+/** De que link a linha fala: o de acompanhar o pedido, o do cardápio, ou nenhum dos dois ("é só abrir o link 👇"). */
+function assuntoDoLink(linha: string): 'acompanhar' | 'cardapio' | null {
+  if (CITA_O_CARDAPIO.test(linha)) return 'cardapio';
+  if (FALA_DE_ACOMPANHAR.test(linha)) return 'acompanhar';
+  return FALA_DE_PEDIR.test(linha) ? 'cardapio' : null;
+}
 /** …e a que fala do link que JÁ foi ("o link que te mandei acima", "👆"): não é um link novo. */
 const LINK_DE_ANTES = /\bque\s+(?:te\s+)?(?:mandei|enviei|passei)\b|\bacima\b|\bantes\b|👆/iu;
 
@@ -1109,9 +1152,12 @@ const LINK_DE_ANTES = /\bque\s+(?:te\s+)?(?:mandei|enviei|passei)\b|\bacima\b|\b
  * O LINK DE ACOMPANHAMENTO (F6 da 15ª rodada, 04/12/2026): "Pelo link de acompanhamento você vê a posição do pedido: 👇" saiu sem
  * o endereço — o `pedidos_do_cliente` tinha devolvido o `acompanhar.linkAcompanhar` do pedido, mas só o link do cardápio entrava
  * aqui. A linha que fala de acompanhar o pedido (acompanhamento, rastreio, a posição do pedido) sem citar o cardápio leva o link de
- * acompanhamento (`acompanhar`); a outra, o do cardápio (`url`). Sem o link certo para a linha, nada muda.
+ * acompanhamento (`acompanhar`); a de montar o pedido, o do cardápio (`url`). Sem o link certo para a linha, nada muda.
+ *
+ * A LINHA QUE NÃO DIZ DE QUE LINK FALA (C18, ERR-1984): com o pedido consultado nesta resposta, é o de acompanhar — a não ser que a IA
+ * tenha pedido o do cardápio (`cardapioPedido`: a link_personalizado; o que veio junto do horário, no consultar_loja, não conta).
  */
-export function porOLinkAnunciado(texto: string, url: string | null | undefined, acompanhar?: string | null): string {
+export function porOLinkAnunciado(texto: string, url: string | null | undefined, acompanhar?: string | null, cardapioPedido = true): string {
   const t = String(texto ?? '');
   const valido = (u: string | null | undefined) => {
     const s = String(u ?? '').trim();
@@ -1123,7 +1169,8 @@ export function porOLinkAnunciado(texto: string, url: string | null | undefined,
   const linhas = t.split('\n');
   const i = linhas.findIndex((l) => !OPC.test(l) && !REA.test(l) && ANUNCIA_LINK.test(l) && !LINK_DE_ANTES.test(l));
   if (i < 0) return t;
-  const link = !CITA_O_CARDAPIO.test(linhas[i]) && FALA_DE_ACOMPANHAR.test(linhas[i]) ? doAcompanhar : doCardapio;
+  const assunto = assuntoDoLink(linhas[i]) ?? (doAcompanhar && !(doCardapio && cardapioPedido) ? 'acompanhar' : 'cardapio');
+  const link = assunto === 'acompanhar' ? doAcompanhar : doCardapio;
   if (!link) return t;
   const seta = linhas[i].indexOf('👇');
   if (seta >= 0) {
@@ -1136,13 +1183,16 @@ export function porOLinkAnunciado(texto: string, url: string | null | undefined,
 /**
  * A resposta anuncia o link do CARDÁPIO ("Você pode ver as fotos e montar o pedido por este link:") sem endereço nenhum — a mesma
  * linha que o `porOLinkAnunciado` completaria (a de acompanhar o pedido não conta). A10 da 16ª rodada (04/12/2026): o modelo anunciou
- * o link sem chamar link_personalizado e o cliente recebeu a frase pendurada; quem chama busca o link para ele ir junto.
+ * o link sem chamar link_personalizado e o cliente recebeu a frase pendurada; quem chama busca o link para ele ir junto. Com o link de
+ * acompanhar já devolvido nesta resposta (`acompanhar`), a linha que não diz de que link fala é a dele (ERR-1984).
  */
-export function anunciaLinkDoCardapioSemEndereco(texto: string): boolean {
+export function anunciaLinkDoCardapioSemEndereco(texto: string, acompanhar?: string | null): boolean {
   const t = String(texto ?? '');
   if (TEM_ENDERECO.test(t)) return false;
   const linha = t.split('\n').find((l) => !OPC.test(l) && !REA.test(l) && ANUNCIA_LINK.test(l) && !LINK_DE_ANTES.test(l));
-  return linha != null && !(!CITA_O_CARDAPIO.test(linha) && FALA_DE_ACOMPANHAR.test(linha));
+  if (linha == null) return false;
+  const assunto = assuntoDoLink(linha);
+  return assunto === 'cardapio' || (assunto == null && !acompanhar);
 }
 
 /**
@@ -1170,6 +1220,51 @@ function paginaDoLink(endereco: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** As páginas dos links que aparecem num texto (ou num JSON): o que o Regem devolveu à IA nesta conversa. */
+export function paginasDosLinks(...textos: unknown[]): Set<string> {
+  const paginas = new Set<string>();
+  for (const t of textos)
+    for (const m of (typeof t === 'string' ? t : (JSON.stringify(t ?? '') ?? '')).matchAll(/https?:\/\/[^\s"'<>\\]+/gi)) {
+      const p = paginaDoLink(m[0]);
+      if (p) paginas.add(p);
+    }
+  return paginas;
+}
+
+/** O site das páginas do Regem (o mesmo de `CardapioService.linkDoCardapio`), sem o "www.". */
+export function siteDoCardapio(env: NodeJS.ProcessEnv = process.env): string {
+  try {
+    return new URL(env.CARDAPIO_PUBLIC_URL || env.APP_URL || 'https://app.dmsregem.com').hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return 'app.dmsregem.com';
+  }
+}
+
+/**
+ * O LINK INVENTADO (25/12/2026): a IA escreveu o endereço do site do Regem com um caminho que não existe ("…/cardapio") e o cliente
+ * abriu uma página em branco. Um link do NOSSO site só vale se o Regem o devolveu nesta conversa (`conhecidas`: as instruções, as
+ * ferramentas desta resposta, o que já foi mandado); os outros são trocados pelo certo — sem o certo, saem.
+ */
+export function temLinkInventado(texto: string, conhecidas: Set<string>, site: string = siteDoCardapio()): boolean {
+  return [...String(texto ?? '').matchAll(ENDERECO_NA_RESPOSTA)].some((m) => linkInventado(m[0], conhecidas, site));
+}
+function linkInventado(endereco: string, conhecidas: Set<string>, site: string): boolean {
+  const p = paginaDoLink(endereco);
+  return !!p && p.split(/[/?]/)[0] === site && !conhecidas.has(p);
+}
+export function trocarLinkInventado(texto: string, conhecidas: Set<string>, certo: string | null | undefined, site: string = siteDoCardapio()): string {
+  const t = String(texto ?? '');
+  if (!temLinkInventado(t, conhecidas, site)) return t;
+  return t
+    .replace(ENDERECO_NA_RESPOSTA, (l) => {
+      if (!linkInventado(l, conhecidas, site)) return l;
+      return certo ? `${certo}${/[).,!?;:*_]+$/.exec(l)?.[0] ?? ''}` : '';
+    })
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 /** O cliente fala do link agora ("cadê o link?", "manda o cardápio de novo", "não abriu"): o link pode ir de novo. */

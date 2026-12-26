@@ -14,8 +14,10 @@ import {
 import { MarcarPontoDto } from './dto/marcar-ponto.dto';
 import { IncluirMarcacaoDto } from './dto/incluir-marcacao.dto';
 import { CriarAjusteDto } from './dto/criar-ajuste.dto';
+import { exigirAlcanceDoAjuste, exigirLojaDaEmpresa, exigirPessoaDaEmpresa } from './alcance-do-ajuste';
 import { sqlUnidade } from '../../common/filtro-unidade';
 import { dataNoFuso, somarDias } from '../../common/data';
+import { ehDia } from '../../common/regras-escala';
 import { FUSO_SQL, noPeriodoDeDias } from '../../common/fuso-sql';
 import { MARGEM_DE_DIAS, jornadasDaPessoa, type TurnoPrevisto } from './jornadas';
 import { ModuloService } from '../modulo/modulo.service';
@@ -39,6 +41,12 @@ import { CODIGO_PRESTADOR_FORA_DO_PONTO, ehPrestador, MSG_PRESTADOR_FORA_DO_PONT
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const RETENCAO_FOTO_DIAS = 90; // LGPD: retenção da foto do ponto até o expurgo.
+/** O dia da marcação informada, no fuso da operação. O dia escrito que não existe (30/02) volta como veio, e a conferência recusa. */
+function diaDaMarcacao(marcadoEm: string): string {
+  const escrito = String(marcadoEm).slice(0, 10);
+  const instante = new Date(marcadoEm);
+  return ehDia(escrito) && Number.isFinite(instante.getTime()) ? dataNoFuso(instante) : escrito;
+}
 const ENTRA = new Set(['entrada', 'intervalo_fim']);
 const SAI = new Set(['saida', 'intervalo_inicio']);
 
@@ -191,7 +199,7 @@ export class PontoService {
       tipo: string;
       marcadoEm: Date;
       origem: string;
-      registradoPorId: string;
+      registradoPorId: string | null;
       obs?: string;
       unidadeId?: string;
       equipamentoId?: string;
@@ -314,6 +322,8 @@ export class PontoService {
     equipamentoId?: string,
     atual: string | null = null,
   ) {
+    if (dto.colaboradorId && dto.colaboradorId !== atorId) await exigirPessoaDaEmpresa(this.db, tenantId, dto.colaboradorId);
+    await exigirLojaDaEmpresa(this.db, tenantId, dto.unidadeId);
     // PS-4 (parte 2 do ponto oficial): na loja que bate o ponto na Secullum, o terminal e o "Meu ponto" NÃO marcam — 409
     // `PONTO_NA_SECULLUM` (ou `PONTO_DO_REGEM_DESLIGADO`, a loja que saiu com "continua sem marcar", PS-5). Vale na nuvem e no
     // servidor da loja sem internet (a marca desce para ele) e vem ANTES do módulo: o terminal recebe o motivo de verdade.
@@ -353,14 +363,19 @@ export class PontoService {
     return comp;
   }
 
-  // Inclusão manual de marcação esquecida (gestor) — append com origem 'ajuste'.
+  /**
+   * Inclusão manual de marcação esquecida (gestor) — append com origem 'ajuste'. De quem se inclui é a régua do ajuste, no dia da
+   * marcação. `atorId` nulo: quem incluiu foi o suporte da DMS (`idDoAutor`).
+   */
   async incluirMarcacao(
     tenantId: string,
-    atorId: string,
+    atorId: string | null,
     atorPerfil: string,
     dto: IncluirMarcacaoDto,
     atual: string | null = null,
   ) {
+    await exigirAlcanceDoAjuste(this.db, tenantId, atual, { colaboradorId: dto.colaboradorId, data: diaDaMarcacao(dto.marcadoEm) });
+    await exigirLojaDaEmpresa(this.db, tenantId, dto.unidadeId);
     await this.exigirInclusaoForaDaSecullum(tenantId, [atual, dto.unidadeId], new Date(dto.marcadoEm));
     const row = await this.gravarMarcacao(tenantId, {
       colaboradorId: dto.colaboradorId,
@@ -391,12 +406,15 @@ export class PontoService {
     return comp;
   }
 
+  /** `atorId` nulo: quem ajustou foi o suporte da DMS (`idDoAutor`). `atual` é a loja em uso, e decide de quem se ajusta o ponto. */
   async criarAjuste(
     tenantId: string,
-    atorId: string,
+    atorId: string | null,
     atorPerfil: string,
     dto: CriarAjusteDto,
+    atual: string | null = null,
   ) {
+    await exigirAlcanceDoAjuste(this.db, tenantId, atual, dto);
     const [row] = await this.db
       .insert(pontoAjuste)
       .values({
@@ -407,7 +425,6 @@ export class PontoService {
         marcacaoId: dto.marcacaoId,
         minutos: dto.minutos,
         justificativa: dto.justificativa,
-        atestadoRef: dto.atestadoRef,
         autorId: atorId,
       })
       .returning();
@@ -452,8 +469,9 @@ export class PontoService {
     colaboradorId: string | null,
     inicio: string,
     fim: string,
+    exec: any = this.db,
   ): Promise<Array<TurnoPrevisto & { colaboradorId: string; inicio: string; fim: string }>> {
-    const r: any = await this.db.execute(sql`
+    const r: any = await exec.execute(sql`
       select h.colaborador_id::text as "colaboradorId", h.data::text as "data", h.ini::text as "inicio", h.fim::text as "fim",
         ((h.data + h.ini) at time zone ${FUSO_SQL}) as "inicioEm",
         ((h.data + h.fim + case when h.fim <= h.ini then interval '1 day' else interval '0' end) at time zone ${FUSO_SQL}) as "fimEm"
@@ -469,19 +487,21 @@ export class PontoService {
     return r.rows ?? r;
   }
 
+  /** `exec`: o banco, ou a transação de quem grava em cima do que leu (o afastamento, V136). */
   async espelho(
     tenantId: string,
     colaboradorId: string,
     inicio: string,
     fim: string,
     atual: string | null = null,
+    exec: any = this.db,
   ) {
     // O dia da JORNADA (`jornadas.ts`, ERR-1827): a saída da madrugada é do dia em que a pessoa entrou — também na borda do
     // período (a saída do dia 1º é do último dia do mês anterior), por isso a leitura leva uma margem dos dois lados.
     const de = somarDias(inicio, -MARGEM_DE_DIAS);
     const ate = somarDias(fim, MARGEM_DE_DIAS);
     const noPeriodo = (dia: string) => dia >= inicio && dia <= fim;
-    const ms: any = await this.db.execute(sql`
+    const ms: any = await exec.execute(sql`
       select id, tipo, nsr, origem, marcado_em as "marcadoEm",
         (marcado_em at time zone ${FUSO_SQL})::date::text as "dataLocal"
       from ponto_marcacao
@@ -489,8 +509,8 @@ export class PontoService {
         and ${noPeriodoDeDias(sql`marcado_em`, de, ate)} ${sqlUnidade('unidade_id', atual)}
       order by marcado_em asc, nsr asc
     `);
-    const turnos = await this.turnosDaEscala(tenantId, colaboradorId, de, ate);
-    const aj: any = await this.db.execute(sql`
+    const turnos = await this.turnosDaEscala(tenantId, colaboradorId, de, ate, exec);
+    const aj: any = await exec.execute(sql`
       select id, data::text as "data", tipo, marcacao_id as "marcacaoId",
         minutos, justificativa, atestado_ref as "atestadoRef"
       from ponto_ajuste
@@ -498,7 +518,7 @@ export class PontoService {
         and data between ${de}::date and ${ate}::date
       order by created_at asc
     `);
-    const fe: any = await this.db.execute(sql`
+    const fe: any = await exec.execute(sql`
       select data::text as "data" from feriado
       where tenant_id = ${tenantId} and data between ${inicio} and ${fim}
     `);

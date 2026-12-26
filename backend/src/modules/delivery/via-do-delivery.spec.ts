@@ -320,24 +320,27 @@ describe('via do delivery — as linhas entre a entrega e o total fecham no que 
     taxasExtrasDetalhe: [{ tipo: 'RESTAURANT_SERVICE_FEE_FICT', valor: 1.55, rotulo: 'Taxa de serviço' }],
   };
 
-  it('iFood 9295: desconto da loja, entrega grátis do iFood e a taxa de serviço, e o total de R$ 63,53', () => {
+  // Pedido do dono (26/12/2026): "colocar o valor da taxa de entrega e logo em seguida o desconto da taxa de entrega", em qualquer
+  // canal — antes o desconto da entrega saía lá embaixo, junto dos outros ("Entrega gratis (iFood)").
+  it('iFood 9295: a entrega com o desconto dela logo embaixo, a taxa de serviço, o desconto da loja e o total de R$ 63,53', () => {
     const d: any = dadosDaViaDoDelivery(ifood9295, trio, { forma: 'Pix' });
     expect(d.subtotal).toBe(81.98);
     expect(d.desconto).toBeUndefined();
-    expect(d.descontos).toEqual([
-      { rotulo: 'Desconto da loja', valor: 20 },
-      { rotulo: 'Entrega gratis (iFood)', valor: 5 },
-    ]);
+    expect(d.descontos).toEqual([{ rotulo: 'Desconto da loja', valor: 20 }]);
+    expect(d.taxaEntrega).toBe(5);
+    expect(d.descontosDaEntrega).toEqual([{ rotulo: 'Desconto da entrega (iFood)', valor: 5 }]);
     expect(d.taxasExtras).toEqual([{ rotulo: 'Taxa de serviço', valor: 1.55 }]);
     expect(d.totalGeral).toBe(63.53);
     const linhas = render(d);
     const de = (t: string) => linhas.indexOf(t);
     // A conta no papel, na ordem: subtotal, entrega, taxa, descontos, total.
-    for (const l of ['Subtotal: R$ 81,98', 'Entrega: R$ 5,00', 'Taxa de serviço: R$ 1,55', 'Desconto da loja: -R$ 20,00', 'Entrega gratis (iFood): -R$ 5,00', '@BD TOTAL: R$ 63,53'])
+    for (const l of ['Subtotal: R$ 81,98', 'Entrega: R$ 5,00', 'Taxa de serviço: R$ 1,55', 'Desconto da loja: -R$ 20,00', '@BD TOTAL: R$ 63,53'])
       expect(linhas).toContain(l);
+    expect(linhas[de('Entrega: R$ 5,00') + 1]).toBe('Desconto da entrega (iFood): -R$ 5,00'); // logo em seguida
     expect(de('Subtotal: R$ 81,98')).toBeLessThan(de('Entrega: R$ 5,00'));
     expect(de('Taxa de serviço: R$ 1,55')).toBeLessThan(de('Desconto da loja: -R$ 20,00'));
-    expect(de('Entrega gratis (iFood): -R$ 5,00')).toBeLessThan(de('@BD TOTAL: R$ 63,53'));
+    expect(de('Desconto da loja: -R$ 20,00')).toBeLessThan(de('@BD TOTAL: R$ 63,53'));
+    expect(linhas.filter((l) => /entrega \(iFood\)|Entrega gratis/i.test(l))).toHaveLength(1); // o mesmo desconto não sai duas vezes
     expect(linhas).toContain('@CB PAGO - NADA A COBRAR');
   });
 
@@ -360,15 +363,13 @@ describe('via do delivery — as linhas entre a entrega e o total fecham no que 
         { quantidade: 1, descricao: 'Trio Kids Fictício', precoUnitario: 24.5 },
       ],
     );
-    expect(d.descontos).toEqual([
-      { rotulo: 'Desconto da loja', valor: 5 },
-      { rotulo: 'Entrega gratis (iFood)', valor: 6.5 },
-    ]);
+    expect(d.descontos).toEqual([{ rotulo: 'Desconto da loja', valor: 5 }]);
+    expect([d.taxaEntrega, d.descontosDaEntrega]).toEqual([6.5, [{ rotulo: 'Desconto da entrega (iFood)', valor: 6.5 }]]);
     expect(d.taxasExtras).toEqual([{ rotulo: 'Taxa de serviço', valor: 2.96 }]);
     expect(d.totalGeral).toBe(121.46);
   });
 
-  it('99Food: a entrega já vem líquida da promoção — o desconto de frete não sai de novo e a conta fecha sem ele', () => {
+  it('99Food: a entrega já vem líquida da promoção — a via mostra a taxa cheia e o desconto dela, e a conta fecha', () => {
     // itens 30 + entrega líquida 0 (era 4,50, a 99 pagou) − desconto da loja 3 = 27 pago pelo cliente.
     const d: any = dadosDaViaDoDelivery(
       {
@@ -379,6 +380,109 @@ describe('via do delivery — as linhas entre a entrega e o total fecham no que 
     );
     expect(d.descontos).toEqual([{ rotulo: 'Desconto da loja', valor: 3 }]);
     expect(d.totalGeral).toBe(27);
+    // Antes a taxa zerada não saía, e o entregador não via que a entrega teve desconto.
+    const linhas = render(d);
+    const i = linhas.indexOf('Entrega: R$ 4,50');
+    expect(i).toBeGreaterThan(-1);
+    expect(linhas[i + 1]).toMatch(/^Desconto da entrega \(99.*\): -R\$ 4,50$/);
+  });
+
+  it('entrega grátis do nosso cardápio (a taxa gravada é zero) e da Anota AI (a taxa gravada é a cheia): a taxa e o desconto dela', () => {
+    const gratis = { alvo: 'DELIVERY_FEE', valor: 7, origem: 'frete', rotulo: 'Frete grátis', quemBanca: 'loja' };
+    const doCardapio: any = dadosDaViaDoDelivery({ canal: 'cardapio', displayId: '46', taxaEntrega: '0.00', desconto: '0.00', total: '81.98', valorPagoCliente: '81.98', descontos: [gratis] }, trio);
+    const daAnotaAi: any = dadosDaViaDoDelivery({ canal: 'anotaai', displayId: '9', taxaEntrega: '7.00', desconto: '0.00', total: '81.98', valorPagoCliente: '81.98', descontos: [gratis] }, trio);
+    for (const d of [doCardapio, daAnotaAi]) {
+      expect([d.taxaEntrega, d.descontosDaEntrega, d.descontos]).toEqual([7, [{ rotulo: 'Desconto da entrega', valor: 7 }], undefined]);
+      const linhas = render(d);
+      expect(linhas[linhas.indexOf('Entrega: R$ 7,00') + 1]).toBe('Desconto da entrega: -R$ 7,00');
+    }
+    // A conta que não fecha (o canal arredondou um item): a taxa e o desconto dela estão gravados e saem do mesmo jeito.
+    const arredondado: any = dadosDaViaDoDelivery({ canal: '99food', displayId: '8', taxaEntrega: '0', total: '81.90', valorPagoCliente: '81.90', descontos: [gratis] }, trio);
+    expect([arredondado.taxaEntrega, arredondado.descontosDaEntrega]).toEqual([7, [{ rotulo: 'Desconto da entrega', valor: 7 }]]);
+    // Sem desconto na entrega, só a taxa; sem taxa e sem desconto, nada.
+    const cheia: any = dadosDaViaDoDelivery({ canal: 'anotaai', displayId: '9', taxaEntrega: '7.00', total: '88.98', valorPagoCliente: '88.98', descontos: [] }, trio);
+    expect([cheia.taxaEntrega, cheia.descontosDaEntrega]).toEqual([7, undefined]);
+    const nada: any = dadosDaViaDoDelivery({ canal: 'anotaai', displayId: '9', taxaEntrega: '0', total: '81.98', valorPagoCliente: '81.98', descontos: [] }, trio);
+    expect([nada.taxaEntrega, nada.descontosDaEntrega]).toEqual([undefined, undefined]);
+  });
+
+  // ERR-2019 (26/12/2026): "PAGO - NADA A COBRAR" e, embaixo, "Pagamento: A combinar". O iFood manda OTHER na forma que o app não detalha.
+  it('o iFood pago no app sem dizer a forma sai "Pagamento: Pago online", também na venda que já tinha "A combinar" gravado', () => {
+    for (const forma of ['A combinar', 'OTHER', 'Pago online']) {
+      const linhas = render(dadosDaViaDoDelivery(ifood9295, trio, { forma }));
+      expect(linhas).toEqual(expect.arrayContaining(['@CB PAGO - NADA A COBRAR', 'Pagamento: Pago online']));
+      expect(linhas.join('\n')).not.toMatch(/combinar|OTHER/i);
+    }
+    // A pagar na porta sem a forma combinada, continua como estava: aí é verdade.
+    const naPorta = render(dadosDaViaDoDelivery({ ...ifood9295, pago: false }, trio, { forma: 'A combinar' }));
+    expect(naPorta).toContain('Pagamento: A combinar');
+  });
+
+  // ERR-2020 (26/12/2026): o telefone do iFood é o 0800 da central, e ela pede o localizador do pedido.
+  it('o localizador do iFood logo abaixo do 0800; a 99 com o celular do cliente não tem; o pedido do cardápio também não', () => {
+    const doIfood = { ...ifood9295, clienteTelefone: '0800 000 0000', raw: { customer: { phone: { number: '0800 000 0000', localizer: '12345678' } } } };
+    const linhas = render(dadosDaViaDoDelivery(doIfood, trio, { forma: 'Pix' }));
+    const i = linhas.findIndex((l) => l.includes('0800 000 0000'));
+    expect(i).toBeGreaterThan(-1);
+    expect(linhas[i + 1]).toMatch(/Localizador: 1234 5678$/);
+    for (const canal of ['cardapio', '99food', 'anotaai'])
+      expect(render(dadosDaViaDoDelivery({ ...ifood9295, canal, clienteTelefone: '(00) 00000-0000', raw: {} }, trio)).join('\n')).not.toContain('Localizador');
+  });
+
+  // Pedido do dono (26/12/2026): na retirada, ao "entregar e receber", "Pago em [forma de pagamento]" e "Pagamento recebido caixa".
+  it('a retirada recebida no caixa: "Pago em Dinheiro" e "Pagamento recebido caixa", sem repetir a forma', () => {
+    const retirada = { canal: 'anotaai', displayId: '9', numero: 11, tipo: 'retirada', taxaEntrega: '0', total: '81.98', valorPagoCliente: '81.98', pago: true, bandeira: 'Visa', caixaSessaoId: 'turno', formaPagamento: 'dinheiro' };
+    const linhas = render(dadosDaViaDoDelivery(retirada, trio, { forma: 'Cartão de crédito' })); // a venda guarda a forma do aceite
+    const i = linhas.findIndex((l) => l.endsWith('Pago em Dinheiro'));
+    expect(i).toBeGreaterThan(-1);
+    expect(linhas[i + 1]).toMatch(/Pagamento recebido caixa$/);
+    expect(linhas.join('\n')).not.toMatch(/NADA A COBRAR|Pagamento: |Bandeira/);
+    // Dividido: cada parte com o nome dela.
+    expect(render(dadosDaViaDoDelivery({ ...retirada, formaPagamento: 'dinheiro + pix' }, trio)).some((l) => l.endsWith('Pago em Dinheiro + Pix'))).toBe(true);
+    // No modelo sem o "cobrar do cliente", sai no lugar da forma de pagamento.
+    const semCobrar = perfilEfetivo('entregador', { campos: [{ key: 'cobrarCliente', visivel: false }, { key: 'pagamento', visivel: true }, { key: 'itens', visivel: true }] } as any);
+    const outras = servico.renderCupomPerfil(semCobrar, dadosDaViaDoDelivery(retirada, trio)).split('\n');
+    expect(outras.filter((l) => /Pago em Dinheiro$|Pagamento recebido caixa$/.test(l))).toHaveLength(2);
+    // Paga no app (não passou pelo caixa), a pagar, ou entrega recebida do entregador: como sempre.
+    for (const p of [{ ...retirada, caixaSessaoId: null }, { ...retirada, pagoOnline: true }, { ...retirada, pago: false }, { ...retirada, tipo: 'entrega' }])
+      expect(render(dadosDaViaDoDelivery(p, trio)).join('\n')).not.toContain('Pagamento recebido caixa');
+  });
+
+  // O PLANO DE FIDELIDADE NA VIA (pedido do dono, 25/12/2026: "o desconto entra com o desconto 'Plano fidelidade desconto'… a nota sai
+  // zerada, sem custo. E como não tem custo, não tem forma de pagamento nesses casos"). Antes: "Desconto da loja" e "PAGO".
+  const doPlano = { alvo: 'ITEM', valor: 40.99, origem: 'fidelidade', rotulo: 'Fidelidade', quemBanca: 'loja' };
+  const doCardapio = { canal: 'cardapio', displayId: '98', tipo: 'entrega', taxaEntrega: '5.00', desconto: '44.99', total: '41.99', valorPagoCliente: '41.99', formaPagamento: 'dinheiro', pago: false };
+
+  it('o prêmio do plano sai com o nome dele, antes do resto que a loja descontou', () => {
+    const cupom = { alvo: 'ITEM', valor: 4, origem: 'cupom', rotulo: 'Cupom NATAL', quemBanca: 'loja' };
+    const d: any = dadosDaViaDoDelivery({ ...doCardapio, descontos: [cupom, doPlano], pagamentos: [{ rotulo: 'Dinheiro', valor: 41.99, prepago: false }] }, trio, { forma: 'Dinheiro' });
+    expect(d.descontos).toEqual([
+      { rotulo: 'Desconto plano fidelidade', valor: 40.99 },
+      { rotulo: 'Desconto da loja', valor: 4 },
+    ]);
+    expect(d.semCusto).toBeUndefined();
+    const linhas = render(d);
+    for (const l of ['Desconto plano fidelidade: -R$ 40,99', 'Desconto da loja: -R$ 4,00', '@BD TOTAL: R$ 41,99', 'Pagamento: Dinheiro']) expect(linhas).toContain(l);
+    // A conta das linhas não fecha com o total informado: o prêmio sai com o nome assim mesmo, separado do resto do desconto.
+    const naoFecha: any = dadosDaViaDoDelivery({ ...doCardapio, total: '43.00', valorPagoCliente: '43.00', descontos: [cupom, doPlano] }, trio);
+    expect(naoFecha.desconto).toBeUndefined();
+    expect(naoFecha.descontos).toEqual([
+      { rotulo: 'Desconto plano fidelidade', valor: 40.99 },
+      { rotulo: 'Desconto', valor: 4 },
+    ]);
+  });
+
+  it.each([
+    ['do cardápio (a forma gravada é "a combinar")', { canal: 'cardapio', desconto: '81.98', formaPagamento: 'a_combinar', pagamentos: [{ rotulo: 'a_combinar', valor: 0, prepago: false }] }],
+    ['da Anota AI (só o detalhe do desconto, e "Dinheiro" de R$ 0,00)', { canal: 'anotaai', desconto: '0.00', formaPagamento: 'Dinheiro', pagamentos: [{ codigo: 'money', rotulo: 'Dinheiro', valor: 0, prepago: false }] }],
+  ])('a retirada que o prêmio cobriu inteira, %s: "NADA A COBRAR", sem forma de pagamento e sem "PAGO"', (_nome, extra) => {
+    const p = { displayId: '99', tipo: 'retirada', taxaEntrega: '0', total: '0.00', valorPagoCliente: '0.00', pago: false, bandeira: 'Visa', trocoPara: '50', descontos: [{ ...doPlano, valor: 81.98 }], ...extra };
+    const d: any = dadosDaViaDoDelivery(p, trio, { forma: 'Dinheiro' });
+    expect(d).toMatchObject({ semCusto: true, totalGeral: 0, cobrarCliente: 0, descontos: [{ rotulo: 'Desconto plano fidelidade', valor: 81.98 }] });
+    expect([d.pagamento, d.bandeiras, d.troco, d.trocoLevar]).toEqual([undefined, undefined, undefined, undefined]);
+    const linhas = render(d);
+    for (const l of ['Subtotal: R$ 81,98', 'Desconto plano fidelidade: -R$ 81,98', '@BD TOTAL: R$ 0,00', '@CB NADA A COBRAR']) expect(linhas).toContain(l);
+    expect(linhas.join('\n')).not.toMatch(/PAGO|Pagamento|Bandeira|Troco|TROCO/);
   });
 
   it('não fecha (pedido antigo, sem o detalhe, ou detalhe que não bate): a via sai como antes, com o "Desconto" único', () => {

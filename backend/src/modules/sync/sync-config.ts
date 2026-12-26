@@ -156,6 +156,18 @@ export const TABELAS_SYNC: TabelaSync[] = [
   { tabela: 'vistoria', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'ocorrencia', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'pedido_manutencao', direcao: 'ambos', cursor: 'updated_at' },
+  // As medidas da cozinha (mig 622): a cozinha anota no servidor da loja, com ou sem internet, e o gerente vê e anota de fora →
+  // SOBE E DESCE. O id vem de quem anota (o do ajuste, da chave da loja). A medida, a versão das horas e a decisão só se
+  // acrescentam; o ajuste, o equipamento, o que esfria e a amostra mudam: a mais nova vence. `aparelho` é o cadastro único dos
+  // equipamentos da cozinha (a ficha da Manutenção entra nele). Sem chave entre elas: a ordem aqui é só o que a tela lê primeiro.
+  { tabela: 'aparelho', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'cozinha_config', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'cozinha_rotina', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'cozinha_esfriamento', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'cozinha_medida', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'cozinha_decisao', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'cozinha_oleo', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'cozinha_amostra', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'atendimento_chamado', direcao: 'ambos', cursor: 'atualizado_em' },
   { tabela: 'alerta_estoque', direcao: 'ambos', cursor: 'atualizado_em' },
   // Cupom: criado na nuvem (campanha/marketing) e precisa ser honrado no PDV local —
@@ -356,6 +368,12 @@ export const TABELAS_SYNC: TabelaSync[] = [
   // Uma linha por pedido, só de inclusão, com o id pela chave do pedido (a loja e a nuvem criam o MESMO id). À parte de
   // `pedido_externo` pelo mesmo motivo da `pedido_logistica`: a última-escrita da linha do pedido apagaria a confirmação.
   { tabela: 'pedido_repetido_ok', direcao: 'ambos', cursor: 'updated_at' },
+  // A retirada que ninguém busca (mig 629). A espera do pedido pronto (o aviso, a resposta do cliente, até quando fica guardado):
+  // só a NUVEM escreve → só DESCE. A marca do pedido não buscado (cancela-se na loja OU na nuvem, uma linha por pedido, só de
+  // inclusão) e a decisão sobre o cliente (o id é a chave empresa + loja + telefone) → SOBEM E DESCEM.
+  { tabela: 'retirada_espera', direcao: 'desce', cursor: 'updated_at' },
+  { tabela: 'retirada_nao_buscada', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'retirada_cliente', direcao: 'ambos', cursor: 'updated_at' },
   // O histórico do pedido ALTERADO (mig 362): a equipe altera no computador da loja OU na tela da nuvem (e o robô, na
   // nuvem) → SOBE E DESCE. Uma linha por alteração, com o id de quem pede. À parte de `pedido_externo` pelo mesmo motivo.
   { tabela: 'pedido_alteracao', direcao: 'ambos', cursor: 'updated_at' },
@@ -551,6 +569,8 @@ export const TABELAS_DESDE_ZERO = new Set<string>([
   'delivery_config',
   // O "São dois pedidos" do pedido igual (mig 360): o que a tela da nuvem confirmou antes de a loja receber o `.zip` desce.
   'pedido_repetido_ok',
+  // Quem pede para retirar e não busca (mig 629): o que a nuvem marcou antes de a loja receber o `.zip` desce (poucas linhas).
+  'retirada_nao_buscada', 'retirada_cliente',
   // O histórico do pedido alterado (mig 362): o que a nuvem gravou antes de a loja receber o `.zip` desce.
   'pedido_alteracao',
   // A trava do pedido em alteração (mig 517): idem (poucas linhas, de vida curta).
@@ -567,6 +587,10 @@ export const TABELAS_DESDE_ZERO = new Set<string>([
   // O "Também aparece em" (mig 610): o que a nuvem gravou antes de a loja receber o `.zip` desce (uma linha por produto e
   // categoria extra).
   'produto_categoria_extra',
+  // As medidas da cozinha (mig 622): o que a nuvem gravou antes de a loja receber o `.zip` desce, e a loja reinstalada recebe o
+  // histórico inteiro de volta (a planilha se guarda por meses, e fora da janela do espelho).
+  'aparelho', 'cozinha_config', 'cozinha_rotina', 'cozinha_esfriamento', 'cozinha_medida', 'cozinha_decisao', 'cozinha_oleo',
+  'cozinha_amostra',
 ]);
 
 // RESTAURAÇÃO (nuvem → edge, SÓ sob demanda): tabelas TRANSACIONAIS que podem ter
@@ -670,12 +694,17 @@ export const LOJA_COLUNA = new Set<string>([
   'pedido_chegada',
   // O "São dois pedidos" do pedido igual (mig 360): também cresce com os pedidos de cada loja.
   'pedido_repetido_ok',
+  // A retirada que ninguém busca (mig 629): idem (cada loja conta e decide só o que aconteceu nela — RS-8).
+  'retirada_espera', 'retirada_nao_buscada', 'retirada_cliente',
   // O histórico do pedido alterado (mig 362): idem.
   'pedido_alteracao',
   // A trava do pedido em alteração (mig 517): idem.
   'pedido_trava',
   // Os avisos do KDS (mig 412): cada loja recebe os dela (e os da empresa inteira, sem loja).
   'alerta_kds',
+  // As medidas da cozinha (mig 622): tudo é de uma loja só.
+  'aparelho', 'cozinha_config', 'cozinha_rotina', 'cozinha_esfriamento', 'cozinha_medida', 'cozinha_decisao', 'cozinha_oleo',
+  'cozinha_amostra',
 ]);
 
 export const LOJA_PELO_PAI: Record<string, (uid: string) => SQL> = {

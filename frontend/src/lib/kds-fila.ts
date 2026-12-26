@@ -98,14 +98,23 @@ export const prioridadeDoRodape = (p: unknown): PrioridadeKds =>
 const ROTULO_PRIORIDADE: Record<PrioridadeKds, string> = { danger: '⚠ Urgente', alta: '▲ Atenção', info: '● Aviso', ok: '✓ Positivo' };
 export const rotuloDaPrioridade = (p: unknown): string => ROTULO_PRIORIDADE[prioridadeDoRodape(p)];
 
+/**
+ * O pedido de medir um equipamento da cozinha (mig 622) espera atrás de todos: ele fica no rodapé até alguém anotar, e na
+ * frente prenderia por horas os que saem sozinhos.
+ */
+const esperaAtras = (a: { ref?: unknown }): boolean => typeof a.ref === 'string' && a.ref.startsWith('medir:aparelho:');
+
 /** Os avisos na ordem do rodapé e da lista "N avisos": o mais urgente primeiro; empate, o mais recente. */
-export function ordenarAlertas<T extends { prioridade: unknown; em: string }>(as: T[]): T[] {
+export function ordenarAlertas<T extends { prioridade: unknown; em: string; ref?: unknown }>(as: T[]): T[] {
   return [...as].sort(
-    (a, b) => rankDoAlerta(b.prioridade) - rankDoAlerta(a.prioridade) || new Date(b.em).getTime() - new Date(a.em).getTime(),
+    (a, b) =>
+      Number(esperaAtras(a)) - Number(esperaAtras(b)) ||
+      rankDoAlerta(b.prioridade) - rankDoAlerta(a.prioridade) ||
+      new Date(b.em).getTime() - new Date(a.em).getTime(),
   );
 }
 
-export function escolherAlertaDoRodape<T extends { prioridade: unknown; em: string }>(as: T[]): T | null {
+export function escolherAlertaDoRodape<T extends { prioridade: unknown; em: string; ref?: unknown }>(as: T[]): T | null {
   return as.length ? ordenarAlertas(as)[0] : null;
 }
 
@@ -113,9 +122,13 @@ export function escolherAlertaDoRodape<T extends { prioridade: unknown; em: stri
  * Um segundo do rodapé. Só o aviso MOSTRADO conta o tempo (o urgente que entra por cima "congela" o outro, que volta a
  * contar de onde parou); o que FICA até o "Ciente" (cancelado, alterado, urgente do Farol) não conta e não sai sozinho —
  * enquanto ele está na faixa, nenhum outro anda. Antes, sem "Ciente", um urgente de 1 h ocupava o rodapé por 1 h (A7).
+ * `naTela`: o aviso que a tela esconde (o pedido de medida já respondido nela, esperando a conexão) não está na faixa.
  */
-export function passarUmSegundo<T extends { prioridade: unknown; em: string; restanteSeg: number; fica?: boolean }>(as: T[]): T[] {
-  const mostrado = escolherAlertaDoRodape(as);
+export function passarUmSegundo<T extends { prioridade: unknown; em: string; restanteSeg: number; fica?: boolean; ref?: unknown }>(
+  as: T[],
+  naTela: (a: T) => boolean = () => true,
+): T[] {
+  const mostrado = escolherAlertaDoRodape(as.filter(naTela));
   if (!mostrado || mostrado.fica) return as;
   return as
     .map((a) => (a === mostrado ? { ...a, restanteSeg: a.restanteSeg - 1 } : a))
@@ -141,12 +154,12 @@ export function textoDoToque(
 // A MESMA regra do servidor (`backend/src/common/avisos-do-kds.ts` — o check:kds compara as duas): cada tela liga e desliga
 // os tipos; cancelado e alterado não desligam. Decisão do dono (a recomendada): os de gestão nascem desligados nas telas
 // de preparo e ligados no despacho; o "cliente chegou" é do despacho e do balcão. Loja com um KDS só: só sem os de gestão.
-export const TIPOS_DE_AVISO = ['loja', 'farol', 'pausa', 'estoque', 'chegou', 'gestao'] as const;
+export const TIPOS_DE_AVISO = ['loja', 'farol', 'pausa', 'estoque', 'chegou', 'gestao', 'medida'] as const;
 export type TipoDeAviso = (typeof TIPOS_DE_AVISO)[number];
 export type AvisosDoKds = Record<TipoDeAviso, boolean>;
 
 export function avisosPadrao(escopo: string | null | undefined): AvisosDoKds {
-  const tudo: AvisosDoKds = { loja: true, farol: true, pausa: true, estoque: true, chegou: true, gestao: true };
+  const tudo: AvisosDoKds = { loja: true, farol: true, pausa: true, estoque: true, chegou: true, gestao: true, medida: true };
   if (escopo == null || escopo === '') return { ...tudo, gestao: false };
   if (escopo === 'producao') return { ...tudo, gestao: false, chegou: false };
   return tudo;
@@ -213,13 +226,14 @@ export function destinoDoAlertaAoVivo(
  * rodada 1 de 03/12/2026, KDS-R1-49). O aparelho não lê a lista das telas: antes ficava com o padrão da loja de um KDS só e,
  * numa estação de preparo com "Gestão" ligado e "Farol" desligado, mostrava e tocava o do Farol e descartava o de Gestão.
  * Só vale o mapa inteiro, com verdadeiro/falso em cada tipo; servidor antigo (sem o campo, ou fora do formato) → null (a tela
- * fica com o padrão, como antes).
+ * fica com o padrão, como antes). A exceção é o tipo que nasceu depois (as medidas da cozinha, mig 622): o servidor de antes não o
+ * manda, e a falta dele não pode apagar os outros. Vale o padrão dele.
  */
 export function avisosDaFilaDoAparelho(x: unknown): AvisosDoKds | null {
   if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
   const r = {} as AvisosDoKds;
   for (const t of TIPOS_DE_AVISO) {
-    const v = (x as Record<string, unknown>)[t];
+    const v = (x as Record<string, unknown>)[t] ?? (t === 'medida' ? true : undefined);
     if (v !== true && v !== false) return null;
     r[t] = v;
   }
@@ -259,6 +273,7 @@ export const AVISOS_DA_TELA: { k: TipoDeAviso | 'cancelado' | 'alterado'; ic: st
   { k: 'estoque', ic: '🧊', nome: 'Estoque da cozinha', det: 'Produto esgotado, validade vencendo, ponto de pedido.', pri: 'Atenção' },
   { k: 'chegou', ic: '🙋', nome: 'Cliente chegou (retirada)', det: 'O "Cheguei" do cardápio e do WhatsApp. Útil no despacho e no balcão.', pri: 'Atenção' },
   { k: 'gestao', ic: '📦', nome: 'Avisos de gestão', det: 'Compra recebida, contagem, fechamento do ponto.', pri: 'Informativo' },
+  { k: 'medida', ic: '🌡', nome: 'Medidas da cozinha', det: 'A hora de medir geladeira, freezer e estufa, e a comida que está esfriando. Só na loja que ligou as medidas.', pri: 'Fica até alguém anotar' },
 ];
 
 /** A hora de um aviso no histórico: só a hora se for de hoje; senão o dia e a hora. */
@@ -277,10 +292,11 @@ export function tempoDepois(de: string, ate: string): string {
 /**
  * O que aconteceu com um aviso GUARDADO nesta tela (histórico da gaveta — onda 3 da auditoria do KDS, mig 412; protótipo,
  * aba 1): não mostrado (o tipo que a tela não recebe, o alerta de outro KDS) — para ninguém achar que o aviso sumiu —,
- * o "Ciente" (quem, quando e quanto depois), o que ainda espera o "Ciente" ou o que saiu sozinho no tempo dele.
+ * o "Ciente" (quem, quando e quanto depois), o que ainda espera o "Ciente" ou o que saiu sozinho no tempo dele. O pedido de
+ * medida da cozinha sai com a medida, e não com o "Ciente"; sem resposta, sai quando deixa de valer.
  */
 export function situacaoDoAviso(
-  a: { tipo?: unknown; kds?: unknown; fica?: boolean; duracaoSeg?: number; em: string; ciente?: { em: string; por?: string | null } | null },
+  a: { tipo?: unknown; ref?: unknown; kds?: unknown; fica?: boolean; duracaoSeg?: number; em: string; ciente?: { em: string; por?: string | null } | null },
   avisos: AvisosDoKds,
   kdsSel: string | null | undefined,
   hora: (iso: string) => string = horaDoAviso,
@@ -290,9 +306,24 @@ export function situacaoDoAviso(
     return { texto: `Não mostrado: esta tela não recebe "${nome}"`, mostrado: false, semCiente: false };
   }
   if (!alertaParaEstaTela(a, kdsSel)) return { texto: 'Não mostrado: o aviso é para outro KDS', mostrado: false, semCiente: false };
+  if (a.tipo === 'medida') return situacaoDoPedidoDeMedida(a, hora);
   if (a.ciente) return { texto: `Ciente: ${a.ciente.por || 'alguém'} às ${hora(a.ciente.em)} (${tempoDepois(a.em, a.ciente.em)})`, mostrado: true, semCiente: false };
   if (a.fica) return { texto: 'Ainda sem ciente: fica no rodapé até alguém tocar', mostrado: true, semCiente: true };
   return { texto: `Saiu sozinho depois de ${Number(a.duracaoSeg) || 60} s`, mostrado: true, semCiente: false };
+}
+
+function situacaoDoPedidoDeMedida(
+  a: { ref?: unknown; fica?: boolean; em: string; ciente?: { em: string; por?: string | null } | null },
+  hora: (iso: string) => string,
+): { texto: string; mostrado: boolean; semCiente: boolean } {
+  const mede = typeof a.ref === 'string' && a.ref.startsWith('medir:');
+  if (a.ciente) {
+    // Quem mediu um pouco antes de o aviso aparecer já tinha respondido a ele: não há "depois" a dizer.
+    const depois = Date.parse(a.ciente.em) > Date.parse(a.em) ? ` (${tempoDepois(a.em, a.ciente.em)})` : '';
+    return { texto: `${mede ? 'Anotado' : 'Respondido'}: ${a.ciente.por || 'alguém'} às ${hora(a.ciente.em)}${depois}`, mostrado: true, semCiente: false };
+  }
+  if (a.fica) return { texto: `Esperando: fica no rodapé até alguém ${mede ? 'anotar a medida' : 'dizer o que foi feito'}`, mostrado: true, semCiente: true };
+  return { texto: 'Saiu sem resposta', mostrado: true, semCiente: false };
 }
 
 // ── A faixa da pausa dos canais (onda 2; "incluir o status das lojas de delivery pausadas nos alertas") ──────────────────
