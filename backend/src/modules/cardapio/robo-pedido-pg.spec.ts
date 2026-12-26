@@ -468,9 +468,9 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect((await robo.registrar(c, {})) as any).toMatchObject({ ok: true });
   });
 
-  it('quem deixou 3 retiradas sem buscar (mig 629): pelo WhatsApp, só no Pix, com o motivo; na loja que não deixa, só a entrega', async () => {
+  it('quem deixou 3 retiradas sem buscar (migs 629 e 630): pelo WhatsApp, na loja que ligou o ajuste, só no Pix, com o motivo; de fábrica, só a entrega', async () => {
     const l = await loja();
-    await q(`update cardapio_config set retirada_bloqueia = true where tenant_id = $1`, [l.t]);
+    await q(`update cardapio_config set retirada_bloqueia = true, retirada_bloqueado_paga_antes = true where tenant_id = $1`, [l.t]);
     for (let i = 0; i < 3; i++)
       await q(`insert into retirada_nao_buscada (id, tenant_id, unidade_id, telefone_chave, canal) values ($1,$2,$3,$4,'cardapio')`, [randomUUID(), l.t, l.u, CELULAR.slice(2)]);
     const c = await l.ctx();
@@ -489,7 +489,7 @@ descrever('pedido pelo WhatsApp (Postgres)', () => {
     expect((await robo.registrar(c, {})) as any).toMatchObject({ ok: true });
     expect(await q(`select tipo, status_pagamento from pedido_externo where tenant_id = $1`, [l.t])).toEqual([{ tipo: 'retirada', status_pagamento: 'aprovado' }]);
 
-    await q(`update cardapio_config set retirada_bloqueado_paga_antes = false where tenant_id = $1`, [l.t]);
+    await q(`update cardapio_config set retirada_bloqueado_paga_antes = default where tenant_id = $1`, [l.t]);
     await robo.mexerNosItens(c, { acao: 'adicionar', produto: 'coca lata', quantidade: 5 });
     r = await robo.definirEntrega(c, { tipo: 'retirada' });
     expect(r).toMatchObject({ ok: false, motivo: 'retirada_indisponivel', mensagem: expect.stringContaining('pedir para entregar') });

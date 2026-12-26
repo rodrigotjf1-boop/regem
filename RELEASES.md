@@ -61,6 +61,8 @@
   `retirada_cliente` no envio (`PUSH_TABLES`) e `retirada_espera` na descida: sem ele, o que for marcado no servidor da loja não sobe.
   App de atendimento: o tipo "Retirada não buscada" e as respostas prontas vão no próximo APK (sem ele, o caso aparece com o nome
   genérico).
+  **Decisão do dono de 26/12 (mig 630, das duas pontas):** o cliente bloqueado não retira, nem pagando antes no Pix; o ajuste nasce
+  desligado. Na nuvem vale com o deploy; no servidor da loja a migration vai junto no `.zip` e no `.exe`.
 - **O pedido de cancelamento da venda e as vias depois da noite de Natal (26/12; mig 626, das duas pontas; ERR-2018 a ERR-2026) — depois
   do `.exe` 1.30.23; quase tudo só vale na loja com o `.zip`; pede também o próximo `.exe`.** Dez pedidos do dono de 26/12. **Só com o `.zip`, no servidor da loja,
   onde o caixa e as impressoras trabalham:** a Execução pede o cancelamento em Cupons ou no Balcão, e quem libera responde (a migration 626

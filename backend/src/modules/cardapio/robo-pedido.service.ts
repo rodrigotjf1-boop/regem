@@ -3143,7 +3143,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     if (f.p.tipo === 'retirada') return recusa('ja_e_retirada', `O ${noPedido(f.p.numero)} já é para retirar na loja.`);
     const motivo = motivoParaNaoMudar(f.p, null, 'tipo');
     if (motivo) return this.naoMuda(motivo);
-    // Quem não busca os pedidos (mig 629): o que já está pago pode virar retirada; o outro, só pagando antes no Pix.
+    // Quem não busca os pedidos (migs 629 e 630): não vira retirada. Na loja que ligou o ajuste, o que já está pago vira.
     const naRetirada = await this.recusaDaRetirada(ctx, f.p.quitado);
     if (naRetirada)
       return this.naoMuda({ motivo: 'retirada_bloqueada', mensagem: `${naRetirada.message} O ${noPedido(f.p.numero)} continua para entregar.`, chamaEquipe: false });
