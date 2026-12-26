@@ -420,17 +420,24 @@ export function provaDaCopia(url: () => string): void {
       expect(l.mandadas).toEqual([]);
     });
 
-    it('com a separação por empresa ligada no banco: entregar pelo link, a página, e o papel impresso', async () => {
+    it('com a separação por empresa ligada no banco: entregar pelo link, a página do link, o papel impresso e a volta', async () => {
       const [p, q] = [await pronto(), await pronto()];
-      const b = l.comBarreira;
+      const b = l.comoNoAr;
       const [dP, dQ] = [await corpo(p.id, 'link'), await corpo(q.id, 'impressa')];
       const link = (await comEmpresaNoBanco(l.T, () => b.copia.entregar(l.paulo, null, p.id, dP, HOJE))).link!;
-      // A página pública não tem empresa nenhuma: ela e a volta vão pela conexão de sempre.
-      expect(textoDoPdf(await l.copiaPublica.abrir(enderecoDe(link.url), { codigo: link.codigo }))).toContain('BrunaTeles');
+      // Quem abre o link não tem empresa no pedido: é o endereço que diz de quem é a cópia, como na página da admissão.
+      expect(await b.copiaPublica.ver(enderecoDe(link.url), HOJE)).toMatchObject({ loja: expect.any(String), ate: expect.any(String) });
+      expect(textoDoPdf(await b.copiaPublica.abrir(enderecoDe(link.url), { codigo: link.codigo }))).toContain('BrunaTeles');
       await comEmpresaNoBanco(l.T, async () => {
         await b.copia.entregar(l.paulo, null, q.id, dQ, HOJE);
         expect(textoDoPdf((await b.papeis.impressa(l.paulo, null, q.id)).bytes)).toContain('BrunaTeles');
       });
+      // A separação está mesmo valendo: no banco de outra empresa, o pedido não existe.
+      await expect(comEmpresaNoBanco(l.OUTRA, () => b.papeis.impressa(l.paulo, null, q.id))).rejects.toMatchObject(codigo('PEDIDO_NAO_ENCONTRADO'));
+      // A volta também roda sem empresa: tira as que venceram, e a página não abre mais.
+      await l.q(`update dados_arquivo set vence_em = now() - interval '1 minute' where pedido_id = any($1::uuid[])`, [[p.id, q.id]]);
+      expect(await b.volta.tirarAsVencidas(l.T)).toEqual({ sairam: 2, falharam: 0 });
+      await expect(b.copiaPublica.ver(enderecoDe(link.url))).rejects.toMatchObject(codigo('LINK_NAO_ABRE'));
     });
   });
 }

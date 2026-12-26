@@ -11,6 +11,7 @@ import { telefoneMascarado } from '../vagas/decisao/decisao';
 import { TEXTOS, anotarNoPedido, conflito, ehPresidente, exigirDaLoja, linhas } from './dados.comum';
 import { ERROS_DO_CODIGO, NOME_DO_QUE_QUER, Quer } from './dados.regras';
 import { PedidoLido } from './pedido-lido';
+import { ComOAviso, QuemRecebeService } from './quem-recebe.service';
 import { Guardado, VezDoPedidoService, oGuardado } from './vez-do-pedido.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -52,6 +53,7 @@ export class QuemEService {
     private readonly cloud: WhatsappCloudService,
     private readonly whatsapp: WhatsappService,
     private readonly clientes: ClienteService,
+    private readonly recebe: QuemRecebeService,
   ) {}
 
   /** Manda o código. A reserva fica gravada antes, e a rede vem depois do commit (V167): dois toques não mandam dois códigos. */
@@ -112,10 +114,12 @@ export class QuemEService {
    * Confere o que a pessoa disse. O erro é contado na mesma instrução que olha o teto (V98) e fica gravado mesmo quando a resposta é uma recusa: por
    * isso ela só é lançada depois do commit.
    */
-  async conferir(u: AuthUser, unidade: string | null, id: string, codigo: string, agora = new Date()): Promise<Guardado> {
+  async conferir(u: AuthUser, unidade: string | null, id: string, codigo: string, agora = new Date()): Promise<Guardado & ComOAviso> {
     exigirDaLoja(u);
+    let loja: string | null = null;
     const r = await this.vez.naVez(u, unidade, id, agora, async (tx, v): Promise<Guardado | { recusa: string; code: string; restam?: number }> => {
       const { p } = v;
+      loja = p.lojaId;
       const [c] = linhas(
         await tx.execute(sql`
           select id::text as id, codigo_hash, usado_em is not null as usado, vence_em <= now() as venceu, encerrado_em is not null as fechado from dados_codigo
@@ -149,6 +153,6 @@ export class QuemEService {
         : { recusa: TEXTOS.codigoFechou, code: 'CODIGO_FECHOU' };
     });
     if ('recusa' in r) throw conflito(r.recusa, r.code, r.restam === undefined ? undefined : { restam: r.restam });
-    return r;
+    return this.recebe.daParteFeita(u, loja, r);
   }
 }

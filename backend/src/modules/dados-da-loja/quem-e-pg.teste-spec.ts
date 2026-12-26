@@ -94,7 +94,8 @@ export function provaDeQuemE(url: () => string): void {
 
       // O fechado não segura o seguinte: dá para mandar outro na hora.
       await mandar(p.id);
-      expect(await conferir(p.id, ultima().codigo)).toEqual({ id: p.id, numero: p.numero, versao: 2 });
+      // `avisa`: ninguém desta empresa ligou o WhatsApp ao Mister; o presidente vê na tela.
+      expect(await conferir(p.id, ultima().codigo)).toEqual({ id: p.id, numero: p.numero, versao: 2, avisa: false });
       expect(await l.pedido(p.id)).toMatchObject({ prova: 'codigo', prova_por: l.marina.colaboradorId, prova_por_nome: 'Marina Alves' });
     });
 
@@ -109,7 +110,7 @@ export function provaDeQuemE(url: () => string): void {
       await mandar(p.id);
       const { codigo: novoCodigo } = ultima();
       const certos = await l.juntas(LINHA(p.id), () => conferir(p.id, novoCodigo), () => conferir(p.id, novoCodigo));
-      expect(certos.map((x) => (x as any).value)).toEqual([{ id: p.id, numero: p.numero, versao: 2 }, { id: p.id, numero: p.numero, versao: 2 }]);
+      expect(certos.map((x) => (x as any).value)).toEqual([{ id: p.id, numero: p.numero, versao: 2, avisa: false }, { id: p.id, numero: p.numero, versao: 2, avisa: false }]);
       expect((await tipos(p.id)).filter((t) => t === 'conferiu')).toHaveLength(1);
       await expect(conferir(p.id, outroQue(novoCodigo))).rejects.toMatchObject(codigo('JA_CONFERIDO'));
       await expect(mandar(p.id, 2)).rejects.toMatchObject(codigo('JA_CONFERIDO'));
@@ -184,7 +185,7 @@ export function provaDeQuemE(url: () => string): void {
       await expect(l.quemE.mandar(l.vizinho, null, p.id, 1, HOJE)).rejects.toMatchObject(codigo('PEDIDO_NAO_ENCONTRADO'));
       await expect(mandar(p.id, 9, l.marina)).rejects.toMatchObject(codigo('MUDOU', { versao: 1 }));
       expect(await mandar(p.id, 1, l.marina)).toEqual({ saiu: true });
-      expect(Object.keys(await conferir(p.id, ultima().codigo)).sort()).toEqual(['id', 'numero', 'versao']);
+      expect(Object.keys(await conferir(p.id, ultima().codigo)).sort()).toEqual(['avisa', 'id', 'numero', 'versao']);
 
       const trilha = await l.trilha(p.id);
       expect(trilha.map((t) => [t.acao, t.detalhe])).toEqual([

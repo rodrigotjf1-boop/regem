@@ -13,6 +13,7 @@ import { Fecho, GUARDA_PADRAO, fechosDoPedido } from './dados.regras';
 import type { DocumentoVistoDto, FecharPedidoDto, LigarCadastroDto, NovoPedidoDto, SepareiDto } from './dto/dados-da-loja.dto';
 import { Vinculo, acharCadastro } from './o-cadastro';
 import { PedidoLido, estaLigado, lerPedidos } from './pedido-lido';
+import { ComOAviso, QuemRecebeService } from './quem-recebe.service';
 import { Guardado, NaVez, VezDoPedidoService, oGuardado } from './vez-do-pedido.service';
 
 /** Quantos dias para trás a loja ainda anota um pedido (ou uma gravação) que ficou para depois. */
@@ -31,6 +32,7 @@ export class PedidosService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly vez: VezDoPedidoService,
+    private readonly recebe: QuemRecebeService,
   ) {}
 
   // ── alguém pediu ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -168,10 +170,12 @@ export class PedidosService {
   }
 
   /** "Eu vi o documento" (CD-4): quem viu, e o dia. Nunca a foto nem o número. */
-  async documento(u: AuthUser, unidade: string | null, id: string, d: DocumentoVistoDto, agora = new Date()): Promise<Guardado> {
+  async documento(u: AuthUser, unidade: string | null, id: string, d: DocumentoVistoDto, agora = new Date()): Promise<Guardado & ComOAviso> {
     exigirDaLoja(u);
-    return this.vez.naVez(u, unidade, id, agora, async (tx, v) => {
+    let loja: string | null = null;
+    const feito = await this.vez.naVez(u, unidade, id, agora, async (tx, v) => {
       const { p } = v;
+      loja = p.lojaId;
       const evento: { tipo: TipoDoEvento; detalhe: DetalheDoEvento } = d.ehEla
         ? { tipo: 'conferiu', detalhe: { como: 'documento', dia: d.dia } }
         : { tipo: 'nao_conferiu', detalhe: { dia: d.dia } };
@@ -184,13 +188,16 @@ export class PedidosService {
       const campos = [sql`prova = 'documento', prova_dia = ${d.dia}::date, prova_em = now(), prova_recusada_em = null`, this.vez.quem('prova_por', u)];
       return this.vez.mudar(tx, p, u, campos, evento, 'dados.conferiu');
     });
+    return d.ehEla ? this.recebe.daParteFeita(u, loja, feito) : feito;
   }
 
   /** "Já separei" (CD-10): onde ficou e em que dia. O vídeo nunca passa pelo Regem. */
-  async separei(u: AuthUser, unidade: string | null, id: string, d: SepareiDto, agora = new Date()): Promise<Guardado> {
+  async separei(u: AuthUser, unidade: string | null, id: string, d: SepareiDto, agora = new Date()): Promise<Guardado & ComOAviso> {
     exigirDaLoja(u);
-    return this.vez.naVez(u, unidade, id, agora, async (tx, v) => {
+    let loja: string | null = null;
+    const feito = await this.vez.naVez(u, unidade, id, agora, async (tx, v) => {
       const { p } = v;
+      loja = p.lojaId;
       const detalhe = { onde: d.onde, dia: d.dia };
       if (await this.vez.jaFoi(tx, p, u, d.versao, 'separou', detalhe)) return oGuardado(p);
       this.vez.conferirVersao(p, d.versao);
@@ -198,13 +205,16 @@ export class PedidosService {
       this.entre(d.dia, p.gravadoDia as string, p.ultimo < p.hoje ? p.ultimo : p.hoje, `O trecho se separa entre o dia gravado e o dia em que o gravador apaga (${f.diaCurto(p.ultimo, p.hoje)}).`);
       return this.vez.mudar(tx, p, u, [sql`separado_dia = ${d.dia}::date, separado_onde = ${d.onde}, separado_em = now()`, this.vez.quem('separado_por', u)], { tipo: 'separou', detalhe }, 'dados.separou');
     });
+    return this.recebe.daParteFeita(u, loja, feito);
   }
 
-  /** "Lembrar a gerência": o aviso da parte dela sai de novo, pelo Mister. */
-  async lembrar(u: AuthUser, unidade: string | null, id: string, versao: number, agora = new Date()): Promise<Guardado> {
+  /** "Lembrar a gerência": o aviso da parte dela sai de novo, pelo Mister. A resposta diz se alguém recebe. */
+  async lembrar(u: AuthUser, unidade: string | null, id: string, versao: number, agora = new Date()): Promise<Guardado & ComOAviso> {
     exigirPresidente(u);
-    return this.vez.naVez(u, unidade, id, agora, async (tx, v) => {
+    let loja: string | null = null;
+    const feito = await this.vez.naVez(u, unidade, id, agora, async (tx, v) => {
       const { p } = v;
+      loja = p.lojaId;
       if (await this.vez.jaFoi(tx, p, u, versao, 'lembrou')) return oGuardado(p);
       this.vez.conferirVersao(p, versao);
       this.vez.conferirAcao(v, u, 'lembrar');
@@ -212,6 +222,7 @@ export class PedidosService {
       if (cedo) throw conflito(TEXTOS.jaLembrei, 'JA_LEMBREI');
       return this.vez.mudar(tx, p, u, [sql`lembrar_em = now()`], { tipo: 'lembrou' }, 'dados.lembrou');
     });
+    return { ...feito, avisa: await this.recebe.gerencia(u.tenantId, loja) };
   }
 
   /**

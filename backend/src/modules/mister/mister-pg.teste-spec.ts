@@ -5114,7 +5114,8 @@ export function testesDoMisterComPostgres(): void {
       // E os dois da rotina da loja (AG5, 20/12) no fim: ao presidente, desligados.
       // E os dois do último dia seguro de Vencimentos (V1, 21/12) no fim: ao presidente e ao gerente, ligados; o da lei é
       // obrigatório.
-      expect(tela.avisos).toHaveLength(33);
+      // E os dois do pedido de dados (CD1, 26/12) no fim: a parte da gerência e o que já é do presidente, ligados.
+      expect(tela.avisos).toHaveLength(35);
       expect(tela.avisos.slice(17, 22).map((a) => [a.tipo, a.grupo, a.regra.destinos])).toEqual([
         ['marketing_conta_desconectada', 'Marketing (Liame)', ['presidente']],
         ['marketing_publicacao_falhou', 'Marketing (Liame)', ['presidente']],
@@ -5138,6 +5139,9 @@ export function testesDoMisterComPostgres(): void {
         // Vencimentos V1: o último dia seguro, LIGADOS, ao presidente e ao gerente.
         ['vencimento_da_lei', 'Documentos e dinheiro', ['presidente', 'gerente'], true],
         ['vencimento_dia_seguro', 'Documentos e dinheiro', ['presidente', 'gerente'], true],
+        // Dados pessoais da loja, CD1: cada um a quem age, LIGADOS.
+        ['dados_parte_da_loja', 'Documentos e dinheiro', ['gerente'], true],
+        ['dados_pedido_pronto', 'Documentos e dinheiro', ['presidente'], true],
       ]);
       // A tela, o KDS e o Atendimento não recebem marketing (o servidor recusa; D-PC-43).
       await expect(

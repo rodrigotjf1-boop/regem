@@ -5,8 +5,10 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Client, Pool } from 'pg';
 import type { AuthUser } from '../../auth/auth-user';
 import { cifrar } from '../../common/cifra-segredo';
+import { comCaminhoPorEmpresa } from '../../db/drizzle.module';
 import { PoolComEmpresa } from '../../db/pool-com-empresa';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { ModuloService } from '../modulo/modulo.service';
 import { AjustesDosDadosService } from './ajustes.service';
 import { ApagarService } from './apagar.service';
 import { CopiaPublicaService } from './copia-publica.service';
@@ -17,6 +19,7 @@ import { PedidosLeituraService } from './pedidos-leitura.service';
 import { PedidoNovo, PedidosService } from './pedidos.service';
 import { PinDosDadosService } from './pin-dos-dados.service';
 import { QuemEService } from './quem-e.service';
+import { QuemRecebeService } from './quem-recebe.service';
 import { VezDoPedidoService } from './vez-do-pedido.service';
 import { VoltaDosDadosService } from './volta-dos-dados.service';
 
@@ -75,8 +78,9 @@ export function montarServicos(db: any, mandadas: Mandada[], envio: Record<Manda
   const leitura = new PedidosLeituraService(db);
   const vez = new VezDoPedidoService(db, leitura, auditoria);
   const pin = new PinDosDadosService(db, auditoria);
+  const recebe = new QuemRecebeService(db, new ModuloService(db, auditoria));
   return {
-    db, leitura, vez, pin, pedidos: new PedidosService(db, vez), quemE: new QuemEService(db, vez, cloud as any, whatsapp as any, clientes as any), ajustes: new AjustesDosDadosService(db, vez),
+    db, leitura, vez, pin, pedidos: new PedidosService(db, vez, recebe), quemE: new QuemEService(db, vez, cloud as any, whatsapp as any, clientes as any, recebe), ajustes: new AjustesDosDadosService(db, vez),
     apagar: new ApagarService(db, vez, leitura, pin, cloud as any, whatsapp as any),
     copia: new CopiaService(db, vez, leitura, pin, midia as any), copiaPublica: new CopiaPublicaService(db), gravacao: new GravacaoService(db, vez, pin), papeis: new PapeisService(db, leitura),
     volta: new VoltaDosDadosService(db),
@@ -177,6 +181,8 @@ export async function abrirALoja(url: string) {
     ligarWhatsapp, escreveu,
     /** Os mesmos serviços, com a separação por empresa ligada no banco: chamar dentro de `comEmpresaNoBanco`. */
     comBarreira: montarServicos(drizzle(daEmpresa), mandadas, envio, fotos),
+    /** Como no ar com a separação ligada: o pedido com empresa vai pelo banco dela; a página pública e a rotina, sem empresa, pela conexão de sempre. */
+    comoNoAr: montarServicos(comCaminhoPorEmpresa(drizzle(pool) as any, drizzle(daEmpresa) as any), mandadas, envio, fotos),
     pedido: async (id: string) => (await q(`select * from dados_pedido where id = $1`, [id]))[0],
     eventos: async (id: string) => q(`select tipo, por_id, por_nome, detalhe from dados_pedido_evento where pedido_id = $1 order by ordem`, [id]),
     trilha: async (id: string) => q(`select acao, tipo, actor_id, actor_perfil, unidade_id, detalhe from audit_log where tenant_id = $1 and entidade_id = $2 order by seq`, [T, id]),

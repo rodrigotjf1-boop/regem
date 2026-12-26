@@ -100,8 +100,10 @@ export function quemE(p: PedidoComConta, eu: string, temCelular: boolean): QuemE
   return { estado: 'falta', texto: temCelular ? `Mande um código ao telefone do cadastro, ou ${vejam}.` : `${maiuscula(vejam)}.` };
 }
 
+/** O que basta saber de um pedido para dizer o que falta nele: a tela e o aviso do Mister usam a mesma frase (V74). */
+export type OQueFaltaSaber = Parameters<typeof paraAConta>[0] & Pick<PedidoComConta, 'quem' | 'ligado'>;
 /** O que ainda falta, numa frase curta: "Falta conferir quem é". */
-export function oQueFalta(p: PedidoComConta): string {
+export function oQueFalta(p: OQueFaltaSaber): string {
   const falta = parteDaLoja(paraAConta(p));
   if (falta) return falta === 'gravacao' ? 'Falta separar a gravação' : 'Falta conferir quem é';
   if (p.quer === 'gravacao') return 'Falta entregar a gravação';
@@ -109,16 +111,16 @@ export function oQueFalta(p: PedidoComConta): string {
   return { apagar: 'Falta apagar', copia: 'Falta entregar a cópia', corrigir: 'Falta corrigir' }[p.quer];
 }
 /** Conferido, mas sem o que apagar nem copiar: o presidente responde e fecha. */
-const soResponder = (p: PedidoComConta): boolean => !p.ligado || (p.quem === 'equipe' && p.quer === 'apagar');
+const soResponder = (p: Pick<PedidoComConta, 'ligado' | 'quem' | 'quer'>): boolean => !p.ligado || (p.quem === 'equipe' && p.quer === 'apagar');
 
 /** O que falta e até quando: a linha de "O que pede você". Passou do dia seguro: vale o último. */
 export function oQuePede(p: PedidoComConta): string {
   const falta = parteDaLoja(paraAConta(p));
   const passou = p.situacao === 'passou';
+  if (p.semPrazo) return 'A gravação está separada. Só sai para a polícia ou a Justiça';
   if (p.ultimo < p.hoje) return p.quer === 'gravacao' ? `${oQueFalta(p)}. O gravador já apagou em ${diaComSemana(p.ultimo, p.hoje)}` : `${oQueFalta(p)}. O último dia foi ${diaComSemana(p.ultimo, p.hoje)}`;
   const ate = diaComSemana(passou ? p.ultimo : p.seguro, p.hoje);
   if (falta || passou) return `${oQueFalta(p)}. Até ${ate}`;
-  if (p.quer === 'gravacao') return `A gravação está separada. O dia seguro é ${ate}`;
   const pronto = soResponder(p) ? 'responder' : { apagar: 'apagar', copia: 'entregar a cópia', corrigir: 'corrigir' }[p.quer];
   return `Pronto para ${pronto}, até ${ate}`;
 }
@@ -128,13 +130,13 @@ export const passouDoDia = (p: PedidoComConta): string =>
   `${tituloDoPedido(p)}: ${minuscula(oQueFalta(p))}. ${p.ultimo < p.hoje ? 'O último dia foi' : 'O último dia é'} ${diaComSemana(p.ultimo, p.hoje)}.`;
 
 /** Embaixo da situação, na lista: "Em 9 dias", "O último é em 2 dias", "Dia seguro: amanhã". */
-export function notaDaSituacao(p: Pick<PedidoComConta, 'situacao' | 'pediuDia' | 'feitoDia' | 'ultimo' | 'seguro' | 'hoje'>): string {
+export function notaDaSituacao(p: Pick<PedidoComConta, 'situacao' | 'pediuDia' | 'feitoDia' | 'ultimo' | 'seguro' | 'hoje' | 'semPrazo'>): string {
   if (p.situacao === 'feito') {
     const n = levouDias({ dia: p.pediuDia, feitoDia: p.feitoDia }) ?? 0;
     return n ? `Em ${plural(n, 'dia', 'dias')}` : 'Na hora';
   }
   if (p.situacao === 'passou') return `${p.ultimo < p.hoje ? 'O último foi' : 'O último é'} ${quandoCai(p.ultimo, p.hoje)}`;
-  return `Dia seguro: ${quandoCai(p.seguro, p.hoje)}`;
+  return p.semPrazo ? 'Já está separada' : `Dia seguro: ${quandoCai(p.seguro, p.hoje)}`;
 }
 
 /** A faixa do alto da tela: quantos passaram do dia seguro, e o que falta em cada um. */
@@ -185,9 +187,9 @@ export function topoDoPedido(p: PedidoComConta): Faixa {
   const ultimo = diaComSemana(p.ultimo, p.hoje);
   const seguro = diaComSemana(p.seguro, p.hoje);
   if (p.quer === 'gravacao') {
-    if (p.ultimo < p.hoje) return { tom: 'crit', titulo: 'O gravador já apagou', texto: p.separadoDia ? `O trecho foi separado antes, em ${diaComSemana(p.separadoDia, p.hoje)}.` : `Foi em ${ultimo}, e ninguém separou o trecho.` };
-    if (!p.separadoDia) return { tom: p.situacao === 'passou' ? 'warn' : 'info', titulo: 'Esperando a loja separar o trecho', texto: `O gravador apaga em ${ultimo}.` };
-    return { tom: 'info', titulo: 'A gravação está separada', texto: 'Ela só sai para a polícia ou a Justiça, com o pedido na mão.' };
+    if (p.semPrazo) return { tom: 'info', titulo: 'A gravação está separada', texto: `Ela só sai para a polícia ou a Justiça, com o pedido na mão.${p.ultimo < p.hoje ? ` No gravador, ela já foi apagada, em ${ultimo}.` : ''}` };
+    if (p.ultimo < p.hoje) return { tom: 'crit', titulo: 'O gravador já apagou', texto: `Foi em ${ultimo}, e ninguém separou o trecho.` };
+    return { tom: p.situacao === 'passou' ? 'warn' : 'info', titulo: 'Esperando a loja separar o trecho', texto: `O gravador apaga em ${ultimo}.` };
   }
   const n = diaDoPrazo(p.pediuDia, p.hoje);
   if (p.ultimo < p.hoje) return { tom: 'crit', titulo: 'O prazo da lei acabou', texto: `Foi em ${ultimo}, ${quandoCai(p.ultimo, p.hoje)}. ${oQueFalta(p)}.` };
@@ -219,7 +221,7 @@ export function oPrazo(p: PedidoComConta, folga: number): LinhaDeDados[] {
       { rotulo: 'Gravado em', valor: diaComSemana(p.gravadoDia as string, p.hoje) },
       { rotulo: 'O gravador guarda', valor: plural(p.guardaDias as number, 'dia', 'dias') },
       { rotulo: p.ultimo < p.hoje ? 'Apagou em' : 'Apaga em', valor: diaComSemana(p.ultimo, p.hoje) },
-      { rotulo: 'Dia seguro', valor: seguro, nota: 'O último dia com gente no escritório antes disso' },
+      p.semPrazo ? { rotulo: 'Separada em', valor: diaComSemana(p.separadoDia as string, p.hoje) } : { rotulo: 'Dia seguro', valor: seguro, nota: 'O último dia com gente no escritório antes disso' },
     ];
   }
   const puxado = diasEntre(p.seguro, p.ultimo) !== folga;

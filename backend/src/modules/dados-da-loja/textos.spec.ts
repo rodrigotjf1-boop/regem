@@ -7,6 +7,8 @@ import * as ts from 'typescript';
 
 const RAIZ = join(__dirname, '..', '..', '..', '..');
 const PASTAS = ['backend/src/modules/dados-da-loja'];
+/** O que fala do pedido de dados fora da pasta: o aviso do Mister. */
+const SOLTOS = ['backend/src/modules/mister/mister-avisos-dados-da-loja.ts'];
 
 interface Texto { onde: string; frase: string }
 
@@ -51,6 +53,12 @@ describe('os textos dos dados da loja', () => {
     expect(oQueNaoPode(textos)).toEqual([]);
     // A varredura está mesmo lendo os textos: se o jeito de escrever mudar, ela não passa em branco.
     expect(textos.length).toBeGreaterThan(300);
+  });
+
+  it.each(SOLTOS)('nem em %s', (arquivo) => {
+    const textos = textosDe(arquivo, readFileSync(join(RAIZ, arquivo), 'utf8'));
+    expect(oQueNaoPode(textos)).toEqual([]);
+    expect(textos.length).toBeGreaterThan(20);
   });
 
   it('a guarda reprova cada uma, também partida num modelo ou solta na tela, e deixa passar a que diz para não fazer', () => {

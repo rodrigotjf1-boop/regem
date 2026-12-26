@@ -117,3 +117,27 @@ export async function feriadosDaLoja(exec: any, tenantId: string, unidadeId: str
      order by 1`);
   return ((r?.rows ?? r ?? []) as any[]).map((l) => String(l.dia));
 }
+
+/** Uma pergunta de `feriadosDeCada`: a loja (ou a empresa inteira), os dias, e a chave com que a resposta volta. */
+export interface DiasDeUmaLoja {
+  chave: string;
+  tenantId: string;
+  unidadeId: string | null;
+  de: string;
+  ate: string;
+}
+/** O mesmo que `feriadosDaLoja`, para muitas lojas (de empresas diferentes) numa consulta só. Quem não tem feriado marcado não volta no mapa. */
+export async function feriadosDeCada(exec: any, perguntas: readonly DiasDeUmaLoja[]): Promise<Map<string, string[]>> {
+  const m = new Map<string, string[]>();
+  if (!perguntas.length) return m;
+  const r: any = await exec.execute(sql`
+    select distinct p.chave, to_char(g.d, 'YYYY-MM-DD') as dia
+      from jsonb_to_recordset(${JSON.stringify(perguntas)}::jsonb) as p(chave text, "tenantId" uuid, "unidadeId" uuid, de date, ate date)
+      join dia_especial x on x.tenant_id = p."tenantId" and x.tipo = 'feriado' and x.deleted_at is null and x.colaborador_id is null
+                         and (x.unidade_id is null or x.unidade_id = p."unidadeId")
+                         and x.data <= p.ate and coalesce(x.data_fim, x.data) >= p.de
+      cross join lateral generate_series(greatest(x.data, p.de)::timestamp, least(coalesce(x.data_fim, x.data), p.ate)::timestamp, interval '1 day') as g(d)
+     order by 1, 2`);
+  for (const l of (r?.rows ?? r ?? []) as any[]) m.set(String(l.chave), [...(m.get(String(l.chave)) ?? []), String(l.dia)]);
+  return m;
+}

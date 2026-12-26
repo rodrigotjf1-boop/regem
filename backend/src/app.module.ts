@@ -121,6 +121,7 @@ import { TempoAgoraModule } from './modules/tempo-estimado/tempo-agora.module';
 import { NoticiasRamoModule } from './modules/noticias-ramo/noticias-ramo.module';
 import { BancoRepassesModule } from './modules/banco-repasses/banco-repasses.module';
 import { ContasAPagarModule } from './modules/contas-a-pagar/contas-a-pagar.module';
+import { DadosDaLojaModule } from './modules/dados-da-loja/dados-da-loja.module';
 import { AvaliacaoPedidoModule } from './modules/avaliacao-pedido/avaliacao-pedido.module';
 import { AtendenteModule } from './modules/atendente/atendente.module';
 import { TempoEstimadoModule } from './modules/tempo-estimado/tempo-estimado.module';
@@ -191,6 +192,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // Financeiro › Contas a pagar com a conferência de quem recebe (fase C1, mig 613): tabelas só da nuvem; nasce desligada
       // (`CONTAS_CONFERIDAS`). Global: o Recebimento e os Pedidos leem pelo símbolo PORTA_DAS_CONTAS.
       ContasAPagarModule,
+      // Configurações › Dados e câmeras (fase CD1, mig 624): o pedido de quem quer ver, apagar ou corrigir os dados, a gravação da câmera e a
+      // página da cópia (`/d/`). Tabelas só da nuvem. Global: o Mister e o atendente recebem os mesmos serviços da tela.
+      DadosDaLojaModule,
       // O vigia do servidor da loja (mig 414): a nuvem recebe o sinal de todos os servidores; nasce desligado.
       VigiaModule,
       // O agente de IA do Mister (mig 418): responde às perguntas que chegam pelo número da distribuição. Só na nuvem.

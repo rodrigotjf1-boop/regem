@@ -169,6 +169,9 @@ describe('o dia do pedido e a gravação', () => {
     expect(diaSeguro(g, 7)).toBe('2027-06-17'); // a folga dos 15 dias não vale para a gravação
     expect(situacaoDoPedido(g, diaSeguro(g, 5), '2027-05-19')).toBe('loja');
     expect(situacaoDoPedido({ ...g, separado: true }, diaSeguro(g, 5), '2027-05-19')).toBe('pronto');
+    // O prazo é separar antes de o gravador apagar: com o trecho guardado, o pedido espera a polícia ou a Justiça sem data.
+    expect(situacaoDoPedido(g, diaSeguro(g, 5), '2027-06-18')).toBe('passou');
+    expect(situacaoDoPedido({ ...g, separado: true }, diaSeguro(g, 5), '2027-06-18')).toBe('pronto');
   });
 
   it('o gravador que guarda pouco aperta a data; sem saber, vale o de fábrica', () => {
@@ -203,6 +206,7 @@ describe('a situação e a parte da loja', () => {
     const x = (id: string): PedidoContado => ({ id, situacao: 'pronto', ultimo: '2027-06-01', seguro: '2027-05-26', feitoDia: null });
     expect([x('b'), x('c'), x('a')].sort(compararPedidos).map((p) => p.id)).toEqual(['a', 'b', 'c']);
     expect(compararPedidos(x('a'), x('a'))).toBe(0);
+    expect([{ ...x('a'), semPrazo: true }, x('b')].sort(compararPedidos).map((p) => p.id)).toEqual(['b', 'a']);
   });
 });
 

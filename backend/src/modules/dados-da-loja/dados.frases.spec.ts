@@ -66,7 +66,10 @@ describe('a faixa do alto da gaveta', () => {
     expect(f.topoDoPedido(caio({}, depois))).toEqual({ tom: 'crit', titulo: 'O prazo da lei acabou', texto: 'Foi em sexta, 21/05, há 3 dias. Falta conferir quem é.' });
     const junho = new Date('2027-06-20T12:00:00Z');
     expect(f.topoDoPedido(fabiana({}, junho))).toEqual({ tom: 'crit', titulo: 'O gravador já apagou', texto: 'Foi em segunda, 14/06, e ninguém separou o trecho.' });
-    expect(f.topoDoPedido(fabiana({ separadoDia: '2027-05-18', separadoOnde: 'computador' }, junho)).texto).toBe('O trecho foi separado antes, em terça, 18/05.');
+    // Separada antes, não há susto: ela está guardada.
+    expect(f.topoDoPedido(fabiana({ separadoDia: '2027-05-18', separadoOnde: 'computador' }, junho))).toEqual({
+      tom: 'info', titulo: 'A gravação está separada', texto: 'Ela só sai para a polícia ou a Justiça, com o pedido na mão. No gravador, ela já foi apagada, em segunda, 14/06.',
+    });
   });
 
   it('pronto para o presidente, conforme o que a pessoa quer', () => {
@@ -96,7 +99,13 @@ describe('"O que pede você" e a faixa do dia seguro', () => {
   });
 
   it('a gravação separada espera a polícia ou a Justiça; a que o gravador apagou diz quando', () => {
-    expect(f.oQuePede(fabiana({ separadoDia: '2027-05-18', separadoOnde: 'pendrive' }))).toBe('A gravação está separada. O dia seguro é sexta, 11/06');
+    for (const quando of [AGORA, new Date('2027-06-20T12:00:00Z')]) {
+      const p = fabiana({ separadoDia: '2027-05-18', separadoOnde: 'pendrive' }, quando);
+      expect([p.situacao, f.oQuePede(p), f.notaDaSituacao(p)]).toEqual(['pronto', 'A gravação está separada. Só sai para a polícia ou a Justiça', 'Já está separada']);
+      expect(f.faixaDosQuePassaram([p])).toBeNull();
+      expect(proximosDias([p], p.hoje)).toEqual([]);
+      expect(f.oPrazo(p, 5).at(-1)).toEqual({ rotulo: 'Separada em', valor: 'terça, 18/05' });
+    }
     expect(f.oQuePede(fabiana({}, new Date('2027-06-20T12:00:00Z')))).toBe('Falta separar a gravação. O gravador já apagou em segunda, 14/06');
     expect(f.oQuePede(caio({}, new Date('2027-05-24T12:00:00Z')))).toBe('Falta conferir quem é. O último dia foi sexta, 21/05');
   });

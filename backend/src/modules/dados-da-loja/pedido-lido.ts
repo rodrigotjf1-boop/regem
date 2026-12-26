@@ -4,7 +4,7 @@ import { feriadosDaLoja } from '../../common/dia-util';
 import { ACENTOS, SEM_ACENTOS, semAcento } from '../whatsapp/conversa-na-tela';
 import { TEXTOS, UUID, linhas, naoAchei, recorteDe, type Executor } from './dados.comum';
 import {
-  GUARDA_MAX, NOME_DE_QUEM, NOME_DO_QUE_QUER, PedidoContado, PedidoParaAConta, PorOnde, Prova, Quem, Quer, diaSeguro, situacaoDoPedido, ultimoDia,
+  GUARDA_MAX, NOME_DE_QUEM, NOME_DO_QUE_QUER, PedidoContado, PedidoParaAConta, PorOnde, Prova, Quem, Quer, diaSeguro, semMaisPrazo, situacaoDoPedido, ultimoDia,
 } from './dados.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -66,7 +66,7 @@ export interface PedidoComConta extends PedidoLido, PedidoContado {
 }
 
 /** O que as contas puras leem de um pedido. */
-export const paraAConta = (p: PedidoLido): PedidoParaAConta => ({
+export const paraAConta = (p: Pick<PedidoLido, 'quer' | 'pediuDia' | 'gravadoDia' | 'guardaDias' | 'feitoDia' | 'prova' | 'separadoDia'>): PedidoParaAConta => ({
   quer: p.quer, dia: p.pediuDia, gravadoDia: p.gravadoDia, guardaDias: p.guardaDias, feitoDia: p.feitoDia, conferido: !!p.prova, separado: !!p.separadoDia,
 });
 
@@ -137,7 +137,7 @@ export function comConta(p: PedidoLido, folga: number, feriados: FeriadosDasLoja
   const conta = paraAConta(p);
   const hoje = dataNoFusoDaLoja(agora, p.fuso);
   const seguro = diaSeguro(conta, folga, feriados.get(p.lojaId) ?? []);
-  return { ...p, hoje, ultimo: ultimoDia(conta), seguro, situacao: situacaoDoPedido(conta, seguro, hoje), ligado: estaLigado(p) };
+  return { ...p, hoje, ultimo: ultimoDia(conta), seguro, situacao: situacaoDoPedido(conta, seguro, hoje), semPrazo: semMaisPrazo(conta), ligado: estaLigado(p) };
 }
 
 /** Lê, conta e devolve. */

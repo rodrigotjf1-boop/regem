@@ -138,12 +138,18 @@ export function parteDaLoja(p: PedidoParaAConta): ParteDaLoja {
 }
 
 /**
+ * O prazo da gravação é separar o trecho antes de o gravador apagar. Com ele separado, não há mais data: leva quem trouxer o pedido da polícia
+ * ou da Justiça, no dia em que vier. Os dias deixam de contar na situação, na ordem, em "Os próximos dias" e no aviso (V74).
+ */
+export const semMaisPrazo = (p: Pick<PedidoParaAConta, 'quer' | 'separado'>): boolean => p.quer === 'gravacao' && p.separado === true;
+
+/**
  * A situação do pedido no dia `hoje` da loja. Feito é feito; passou do dia seguro vence tudo; enquanto falta a parte da loja
  * (conferir quem é, ou separar a gravação), "Esperando a loja"; o resto está pronto para o presidente.
  */
 export function situacaoDoPedido(p: PedidoParaAConta, seguro: string, hoje: string): SituacaoDoPedido {
   if (p.feitoDia) return 'feito';
-  if (seguro < hoje) return 'passou';
+  if (seguro < hoje && !semMaisPrazo(p)) return 'passou';
   return parteDaLoja(p) ? 'loja' : 'pronto';
 }
 
@@ -160,14 +166,18 @@ export interface PedidoContado {
   ultimo: string;
   seguro: string;
   feitoDia: string | null;
+  /** A gravação já separada: os dias não contam mais. */
+  semPrazo?: boolean;
 }
 
 const PESO: Record<SituacaoDoPedido, number> = { passou: 0, pronto: 1, loja: 2, feito: 3 };
+/** Sem data, vai depois dos que têm. */
+const ate = (p: PedidoContado): string => (p.semPrazo ? '9999-12-31' : p.seguro);
 /** O que vence primeiro em cima; os prontos, do mais novo ao mais antigo. O id desempata (a ordem é sempre a mesma — V168). */
 export function compararPedidos(a: PedidoContado, b: PedidoContado): number {
   const peso = PESO[a.situacao] - PESO[b.situacao];
   if (peso) return peso;
-  const [x, y] = a.situacao === 'feito' ? [b.feitoDia ?? '', a.feitoDia ?? ''] : [a.seguro, b.seguro];
+  const [x, y] = a.situacao === 'feito' ? [b.feitoDia ?? '', a.feitoDia ?? ''] : [ate(a), ate(b)];
   if (x !== y) return x < y ? -1 : 1;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
@@ -190,7 +200,7 @@ export interface EventoDoPrazo {
 /** "Os próximos dias": o dia seguro e o último de cada pedido aberto, de hoje até 14 dias à frente; no mesmo dia, o último antes. */
 export function proximosDias(l: readonly PedidoContado[], hoje: string): EventoDoPrazo[] {
   const e: EventoDoPrazo[] = [];
-  for (const p of [...l].filter((x) => x.situacao !== 'feito').sort(compararPedidos)) {
+  for (const p of [...l].filter((x) => x.situacao !== 'feito' && !x.semPrazo).sort(compararPedidos)) {
     for (const [qual, dia] of [['seguro', p.seguro], ['ultimo', p.ultimo]] as const) {
       const faltam = diasEntre(hoje, dia);
       if (faltam >= 0 && faltam <= DIAS_A_FRENTE) e.push({ id: p.id, dia, qual, faltam });
