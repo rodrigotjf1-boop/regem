@@ -1196,7 +1196,7 @@ export default async function roteiroCozinha({ nav, base, ok, foto, larguras }) 
     ok((await loja.inputValue()) === NORTE.id, 'a loja que estava aberta na aba vem escolhida');
     const amostra = main.getByRole('switch', { name: 'A loja serve por quilo, self-service ou bufê', exact: true });
     await amostra.click();
-    ok(await loja.isDisabled(), 'com alteração pendente, a loja não troca');
+    ok(await ate(() => loja.isDisabled()), 'com alteração pendente, a loja não troca');
     await botao(main, 'Descartar').click();
     ok(await ate(async () => !(await loja.isDisabled())), 'descartada, troca');
     await loja.selectOption(CENTRO.id);

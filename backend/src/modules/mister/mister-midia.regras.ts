@@ -15,6 +15,7 @@ export function tipoPelosBytes(buf: Buffer, declarado: string): string {
 }
 import { semDadoPessoal } from '../graph/graph.regras';
 import { pareceSaude } from '../vencimentos/leitura-do-papel';
+import { papelDoGovernoPeloTexto, type PapelDoGoverno } from './mister-governo-foto';
 
 // A FOTO NO MISTER (versão 5, fase M5a; protótipo `mockups/regem-mister-ouve-ve-mostra.html`, aprovado em 19/11/2026).
 // A foto (ou o PDF) que o presidente ou o gerente manda ao Mister vai primeiro ao DMS Graph; se ele não ler, à IA da
@@ -191,6 +192,8 @@ export type OQueViu = {
   saude?: boolean;
   /** Agenda de impostos (O3), só com ela ligada: uma guia de imposto, de FGTS ou de taxa. A leitura dos campos vem depois. */
   guia?: boolean;
+  /** Fase G3 das certidões: uma certidão da empresa (ou a tela dizendo que ela não saiu), ou o relatório do Banco Central. */
+  governo?: PapelDoGoverno;
 };
 
 /** VD-9: o que fica do papel de saúde — nada do texto dele. */
@@ -243,7 +246,7 @@ function primeiraFrase(t: string, max: number): string {
  * de uma nota): é o que a pessoa quer que o Mister leia. Nunca o dado pessoal (`semDadoPessoal`: e-mail e sequência de 9
  * dígitos ou mais — telefone, CPF, CNPJ, conta, a linha digitável).
  */
-export function oQueOGraphViu(dados: unknown, comContas = false, comLeitor = false, comAgenda = false): OQueViu | null {
+export function oQueOGraphViu(dados: unknown, comContas = false, comLeitor = false, comAgenda = false, comGoverno = false): OQueViu | null {
   if (!dados || typeof dados !== 'object' || Array.isArray(dados)) return null;
   const d = dados as Record<string, unknown>;
   if (!Array.isArray(d.resultados)) return null;
@@ -254,12 +257,15 @@ export function oQueOGraphViu(dados: unknown, comContas = false, comLeitor = fal
   let financeiro = false;
   let papel = false;
   let guia = false;
+  let governo: PapelDoGoverno | null = null;
   const partes: string[] = [];
   const todasAsLinhas: string[] = [];
   for (const doc of docs.slice(0, 3)) {
     const capa = [textoDe(doc.tipo), textoDe(doc.titulo)].filter(Boolean).join(' · ');
-    if (comAgenda && DE_GUIA.test(normal(capa))) guia = true;
-    if (DE_FINANCEIRO.test(normal(capa)) || (comContas && DE_CONTAS.test(normal(capa)))) financeiro = true;
+    const doGoverno = comGoverno ? papelDoGovernoPeloTexto(capa) : null;
+    if (comAgenda && !doGoverno && DE_GUIA.test(normal(capa))) guia = true;
+    if (doGoverno) governo ??= doGoverno;
+    else if (DE_FINANCEIRO.test(normal(capa)) || (comContas && DE_CONTAS.test(normal(capa)))) financeiro = true;
     else if (DE_PAPEL_DA_LOJA.test(normal(capa)) || (comLeitor && DE_PAPEL_DO_LEITOR.test(normal(capa)))) papel = true;
     const secoes = (Array.isArray(doc.secoes) ? (doc.secoes as unknown[]) : [])
       .map((s) => (s && typeof s === 'object' ? textoDe((s as Record<string, unknown>).texto) : ''))
@@ -282,6 +288,7 @@ export function oQueOGraphViu(dados: unknown, comContas = false, comLeitor = fal
     financeiro,
     ...(papel && !financeiro ? { papel: true } : {}),
     ...(guia ? { guia: true } : {}),
+    ...(governo ? { governo } : {}),
     ...(todasAsLinhas.length ? { transcricao: semDadoPessoal(todasAsLinhas.join('\n')).slice(0, TRANSCRICAO_MAX) } : {}),
   };
 }
@@ -291,9 +298,13 @@ export function oQueOGraphViu(dados: unknown, comContas = false, comLeitor = fal
  * consumo, a guia, o aviso de corte e o comprovante também têm nome (as contas a pagar conferidas, C3). `comLeitor`: o papel com prazo
  * (auto, notificação, contrato, convenção) também é `papel`, mesmo pedindo pagamento: quem confere é o leitor de documentos.
  * `comAgenda`: a guia de imposto, de FGTS ou de taxa tem nome próprio, e quem confere é a agenda de impostos.
+ * `comGoverno`: a certidão da empresa e o relatório do Banco Central têm nome próprio.
  */
-export function instrucoesDaFotoDoMister(comContas = false, comLeitor = false, comAgenda = false): string {
-  const TIPOS = `boleto | nota |${comAgenda ? ' guia |' : ''}${comContas ? ' comprovante |' : ''} papel | saude | outro`;
+export function instrucoesDaFotoDoMister(comContas = false, comLeitor = false, comAgenda = false, comGoverno = false): string {
+  const TIPOS = `boleto | nota |${comAgenda ? ' guia |' : ''}${comContas ? ' comprovante |' : ''} papel | ${comGoverno ? 'certidao | registrato | ' : ''}saude | outro`;
+  const DO_GOVERNO = comGoverno
+    ? 'certidão de regularidade da empresa (negativa de débitos, CND, CNDT, regularidade do FGTS), ou a tela do órgão dizendo que ela não foi emitida = certidao; relatório do Banco Central (Registrato) = registrato; '
+    : '';
   const DE_PAGAR = [
     comContas ? `boleto bancário, conta de luz, água, gás, internet ou telefone${comAgenda ? '' : ', guia de imposto ou taxa'} e aviso de corte = boleto` : 'boleto bancário = boleto',
     comAgenda && 'guia para pagar imposto, INSS, FGTS, Simples Nacional (DAS) ou taxa da prefeitura = guia',
@@ -306,7 +317,7 @@ export function instrucoesDaFotoDoMister(comContas = false, comLeitor = false, c
     'Você descreve fotos e arquivos para o Mister, o administrador virtual de um restaurante. Quem mandou é o dono ou o gerente.',
     'Responda SÓ neste formato, em português, sem nada antes nem depois:',
     'RESUMO: <uma frase curta: o que é a imagem e o que ela mostra>',
-    `TIPO: ${TIPOS}   (${DE_PAGAR}; nota fiscal de fornecedor = nota; ${DE_PAPEL}; exame, atestado, ASO, receita ou qualquer papel de saúde de uma pessoa = saude; o resto = outro)`,
+    `TIPO: ${TIPOS}   (${DE_PAGAR}; nota fiscal de fornecedor = nota; ${DO_GOVERNO}${DE_PAPEL}; exame, atestado, ASO, receita ou qualquer papel de saúde de uma pessoa = saude; o resto = outro)`,
     'Se o TIPO for saude, não copie nada do papel: RESUMO: papel de saúde, e DESCRICAO vazia.',
     'DESCRICAO: <o que aparece e TODOS os textos e números legíveis, linha por linha e na ordem, sem resumir e sem inventar>',
     'Onde não der para ler com certeza, não chute: escreva [ilegível] no lugar, ou [dúvida: 2 ou 7] com as opções que você enxerga.',
@@ -316,7 +327,7 @@ export function instrucoesDaFotoDoMister(comContas = false, comLeitor = false, c
 }
 
 /** A resposta da leitura de reserva → o que a foto mostra, ou null (fora do formato). */
-export function lerOQueAIaViu(texto: unknown, comContas = false, comAgenda = false): OQueViu | null {
+export function lerOQueAIaViu(texto: unknown, comContas = false, comAgenda = false, comGoverno = false): OQueViu | null {
   const t = String(texto ?? '');
   const resumo = /^\s*RESUMO:\s*(.+)$/im.exec(t)?.[1]?.trim() ?? '';
   if (!resumo) return null;
@@ -328,12 +339,14 @@ export function lerOQueAIaViu(texto: unknown, comContas = false, comAgenda = fal
   const guia = comAgenda && /^guia\b/.test(tipo);
   // Sem a conferência das contas, a guia que a agenda não reconhece segue como foto, como hoje.
   const financeiro = /^(boleto|nota)\b/.test(tipo) || (comContas && (guia || /^comprovante\b/.test(tipo)));
+  const governo: PapelDoGoverno | null = !comGoverno ? null : /^certidao\b/.test(tipo) ? 'certidao' : /^registrato\b/.test(tipo) ? 'relatorio' : null;
   return {
     resumo: primeiraFrase(semDadoPessoal(resumo), RESUMO_MAX),
     descricao: cortar(semDadoPessoal(desc.replace(/\s*\n\s*/g, ' / ')), DESCRICAO_MAX) || primeiraFrase(semDadoPessoal(resumo), RESUMO_MAX),
     financeiro,
     ...(!financeiro && /^papel\b/.test(tipo) ? { papel: true } : {}),
     ...(guia ? { guia: true } : {}),
+    ...(governo ? { governo } : {}),
   };
 }
 

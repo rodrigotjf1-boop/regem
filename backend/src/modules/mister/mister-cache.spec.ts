@@ -1,7 +1,9 @@
 import { RespostaDaIa } from '../ia/ia-empresa.service';
 import { ACOES_DA_CONCILIACAO } from './mister-acoes-recebiveis';
 import { FERRAMENTA_DA_AGENDA, REGRA_DA_AGENDA } from './mister-agenda-ferramentas';
+import { ACOES_DO_GOVERNO_NA_CONVERSA } from './mister-acoes-governo';
 import { FERRAMENTAS, INSTRUCOES_DO_MISTER, ferramentasDaConversa, instrucoesDaConversa } from './mister-agente.regras';
+import { CAMPOS_DO_GOVERNO, FERRAMENTA_DO_GOVERNO, REGRA_DO_GOVERNO } from './mister-governo-ferramentas';
 import { PortasDoLaco, cacheDeUmaHora, responderComFerramentas } from './mister-laco';
 import { REGRA_DO_LEITOR } from './mister-leitor-ferramentas';
 import { CAMPOS_DA_CONCILIACAO, FERRAMENTA_DO_BANCO, REGRA_DA_CONCILIACAO } from './mister-recebiveis-ferramentas';
@@ -94,12 +96,12 @@ describe('as marcas de cache do pedido do Mister', () => {
 });
 
 /**
- * O retrato do que vai em TODO pedido do Mister (medido em 11/12/2026; de novo em 20/12/2026, com a `meus_avisos` do AG2; em 22/12/2026, com os dois preços do Regem da mig 609; em 24/12/2026, com as notas de compra pela SEFAZ, fase N3; e em 25/12/2026, com a conferência fiscal, que só vai ao modelo com `FISCAL_CONFERENCIA=1`, as três ferramentas das contas a pagar, que só vão com `CONTAS_CONFERIDAS=1`, o leitor de papéis, que só vai com `LEITOR_DE_PAPEIS=1`, e a conciliação com o banco, que só vai com `CONCILIACAO=1`; em 26/12/2026, com a agenda de impostos, que só vai com `AGENDA_OBRIGACOES=1`). Tolerância de 2% para baixo e para cima: um ajuste
+ * O retrato do que vai em TODO pedido do Mister (medido em 11/12/2026; de novo em 20/12/2026, com a `meus_avisos` do AG2; em 22/12/2026, com os dois preços do Regem da mig 609; em 24/12/2026, com as notas de compra pela SEFAZ, fase N3; e em 25/12/2026, com a conferência fiscal, que só vai ao modelo com `FISCAL_CONFERENCIA=1`, as três ferramentas das contas a pagar, que só vão com `CONTAS_CONFERIDAS=1`, o leitor de papéis, que só vai com `LEITOR_DE_PAPEIS=1`, e a conciliação com o banco, que só vai com `CONCILIACAO=1`; em 26/12/2026, com a agenda de impostos, que só vai com `AGENDA_OBRIGACOES=1`, e com as certidões e as caixas do governo, que só vão com `CERTIDOES_E_CAIXAS=1`). Tolerância de 2% para baixo e para cima: um ajuste
  * pequeno passa; uma ferramenta nova ou um parágrafo novo pede atualizar o número aqui, no mesmo PR.
  */
 const RETRATO = {
-  letrasDasInstrucoes: 55_989,
-  letrasDasFerramentas: 128_104,
+  letrasDasInstrucoes: 57_611,
+  letrasDasFerramentas: 131_482,
   ferramentas: 75,
   ferramentasDaConversa: 56,
 };
@@ -187,6 +189,38 @@ describe('o retrato do pedido do Mister', () => {
     } finally {
       if (antes === undefined) delete process.env.AGENDA_OBRIGACOES;
       else process.env.AGENDA_OBRIGACOES = antes;
+    }
+  });
+
+  it('com as certidões e as caixas do governo desligadas, o pedido é letra por letra o de antes; ligadas, entram a regra, a consulta e as quatro ações', () => {
+    const antes = process.env.CERTIDOES_E_CAIXAS;
+    const DO_GOVERNO = [
+      FERRAMENTA_DO_GOVERNO, ...ACOES_DO_GOVERNO_NA_CONVERSA, ...Object.keys(CAMPOS_DO_GOVERNO), 'assuntoDoGoverno', 'certidaoDoGoverno', JSON.stringify(REGRA_DO_GOVERNO).slice(1, -1),
+    ];
+    const oQueVai = () => JSON.stringify(instrucoesDaConversa()) + JSON.stringify(ferramentasDaConversa());
+    try {
+      delete process.env.CERTIDOES_E_CAIXAS;
+      expect(DO_GOVERNO.filter((n) => oQueVai().includes(n))).toEqual([]);
+      const sem = { regras: instrucoesDaConversa(), ferramentas: ferramentasDaConversa() };
+      process.env.CERTIDOES_E_CAIXAS = '1';
+      expect(DO_GOVERNO.filter((n) => !oQueVai().includes(n))).toEqual([]);
+      // A certidão e o "não saiu" nascem do arquivo que a pessoa manda: a IA nem sabe que essas duas ações existem.
+      expect(['guardar_certidao', 'certidao_nao_saiu'].filter((n) => oQueVai().includes(n))).toEqual([]);
+      // Tirando a regra, a consulta e o que a `propor_acao` ganhou, o que vai é o de antes, letra por letra.
+      expect(instrucoesDaConversa().replace(REGRA_DO_GOVERNO, '')).toBe(sem.regras);
+      const semOGoverno = ferramentasDaConversa()
+        .filter((f) => f.name !== FERRAMENTA_DO_GOVERNO)
+        .map((f) => {
+          if (f.name !== 'propor_acao') return f;
+          const { acao, ...outros } = f.input_schema.properties as Record<string, any>;
+          for (const k of Object.keys(CAMPOS_DO_GOVERNO)) delete outros[k];
+          const enumDeAntes = acao.enum.filter((a: any) => !(ACOES_DO_GOVERNO_NA_CONVERSA as readonly string[]).includes(a));
+          return { ...f, input_schema: { ...f.input_schema, properties: { acao: { ...acao, enum: enumDeAntes }, ...outros } } };
+        });
+      expect(semOGoverno).toEqual(sem.ferramentas);
+    } finally {
+      if (antes === undefined) delete process.env.CERTIDOES_E_CAIXAS;
+      else process.env.CERTIDOES_E_CAIXAS = antes;
     }
   });
 });

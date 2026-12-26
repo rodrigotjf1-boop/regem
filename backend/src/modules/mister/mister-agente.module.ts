@@ -81,6 +81,9 @@ import { MisterFiscalAvisosService } from './mister-fiscal-avisos.service';
 import { MisterFiscalService } from './mister-fiscal.service';
 import { MisterRecebiveisAvisosService } from './mister-recebiveis-avisos.service';
 import { MisterRecebiveisService } from './mister-recebiveis.service';
+import { MisterGovernoAvisosService } from './mister-governo-avisos.service';
+import { MisterGovernoPapelService } from './mister-governo-papel.service';
+import { MisterGovernoService } from './mister-governo.service';
 import { VencimentosModule } from '../vencimentos/vencimentos.module';
 import { AgendaObrigacoesModule } from '../agenda-obrigacoes/agenda-obrigacoes.module';
 import { MisterModule } from './mister.module';
@@ -227,6 +230,10 @@ import { MisterModule } from './mister.module';
     // Conciliação, fase CN5: a consulta, as duas ações com os botões, e os avisos. O módulo dela também é só da nuvem e é achado na hora.
     MisterRecebiveisService,
     MisterRecebiveisAvisosService,
+    // Certidões e caixas do governo, fase G3: a consulta, o que a pessoa anota, o arquivo que chega e os avisos. O módulo é só da nuvem.
+    MisterGovernoService,
+    MisterGovernoPapelService,
+    MisterGovernoAvisosService,
   ],
   // F4.2a (mig 433): as rotas públicas da página do link com PIN (`/m/<código>`), que respondem pelo serviço das propostas.
   // M3a parte 3: a parte "Documentos" do Mister na loja (a lista e o "Desfazer o lançamento").

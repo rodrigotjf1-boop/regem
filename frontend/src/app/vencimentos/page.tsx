@@ -6,7 +6,7 @@ import { Shell } from '@/components/app-shell/shell';
 import { EmptyState } from '@/components/ui/empty-state';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
-import { Vencimentos } from '@/components/vencimentos/vencimentos';
+import { Vencimentos } from '@/components/vencimentos/vencimentos-em-partes';
 
 // VENCIMENTOS (fase V1; protótipo `mockups/regem-vencimentos.html`, aprovado em 21/12/2026 com VD-1 a VD-9; mig 602). Só
 // presidente e gerente (VD-2) e só na nuvem (VD-8): aqui a tela só explica; quem barra de verdade é o servidor, que nem

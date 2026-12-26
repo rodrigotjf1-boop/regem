@@ -175,6 +175,10 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'obrigacao_caixa',
       'obrigacao_decimo',
       'obrigacao_pedido',
+      // Certidões e caixas do governo, fase G3 (26/12): só ao presidente, e nenhum é obrigatório; a tela só os mostra com `CERTIDOES_E_CAIXAS`.
+      'governo_certidao',
+      'governo_caixa',
+      'governo_justica',
     ]);
     // AO-15: o imposto da empresa fica com o presidente. Todos ligados, e só a ele.
     for (const t of TIPOS_DA_AGENDA)
