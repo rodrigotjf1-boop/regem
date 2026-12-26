@@ -21,6 +21,7 @@ import { recebedorDoPix } from '../../common/documento-por-foto';
 import { diasParaVencer } from '../fiscal/certificado';
 import { ehAvisoDoFiscal } from './mister-avisos-fiscal';
 import { ehAvisoDaConciliacao, type TipoDaConciliacao } from './mister-avisos-recebiveis';
+import { ehAvisoDoGoverno, type TipoDoGoverno } from './mister-avisos-governo';
 import { pedidoComoNoQuadro } from './mister-agente.regras';
 import { RELATORIO_NA_TELA, TEXTO_CORTADO, diaMesDoRelatorio, ehSemanal, ehTipoDeRelatorio } from './mister-relatorios.regras';
 import { GUIA_DE_USO } from './mister-guia-de-uso';
@@ -160,7 +161,10 @@ export type TipoDeAviso =
   | TipoDaConciliacao
   // Agenda de impostos e obrigações, fase O3 (protótipo `regem-agenda-obrigacoes.html`; `mister-avisos-agenda.ts`): só com
   // `AGENDA_OBRIGACOES` ligada.
-  | TipoDaAgenda;
+  | TipoDaAgenda
+  // Certidões e caixas do governo, fase G3 (protótipo `regem-certidoes-e-caixas.html`; `mister-avisos-governo.ts`): só com
+  // `CERTIDOES_E_CAIXAS` ligada.
+  | TipoDoGoverno;
 
 export interface RegraDoAviso {
   ligado: boolean;
@@ -795,6 +799,35 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     padrao: regra(['presidente']),
     jaFunciona: true,
   },
+  // Certidões e caixas do governo, fase G3 (protótipo `regem-certidoes-e-caixas.html`, "No celular"; CG-12 e CG-13). Texto fixo, sem IA, só
+  // ao presidente, e nenhum obrigatório. A tela só os mostra com `CERTIDOES_E_CAIXAS` ligada.
+  {
+    tipo: 'governo_certidao',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Certidões da empresa',
+    descricao:
+      'Quando uma certidão falta, vence, chega ao último dia seguro ou não saiu, e mais cedo quando alguém vai pedir ela valendo. Também quando a gerência pede uma. Um aviso por certidão, até 3 novos por dia. A folga de cada uma muda em Vencimentos › Caixas do governo › Ajustes.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'governo_caixa',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Caixas do governo e relatório do Banco Central',
+    descricao:
+      'Quando ninguém marca que olhou a caixa da Receita, do Simples ou do Ministério do Trabalho, quando falta alguém abrir uma mensagem, antes do prazo que você anotou, e na hora do relatório do Banco Central. O Mister não abre a caixa nem vê dentro dela: só sabe pelo "Já olhei".',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  {
+    tipo: 'governo_justica',
+    grupo: 'Documentos e dinheiro',
+    titulo: 'Caixa da Justiça e Diário da Justiça',
+    descricao:
+      'Quando ninguém marca que olhou a caixa da Justiça, quando o Diário traz o nome da empresa ou um parecido, e antes do prazo que você anotou. O Mister não abre, não responde e não manda nada a ninguém sozinho.',
+    padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
 ];
 
 /** Notas de compra (N3): para onde cada aviso pode ir — o que é só do presidente (`NOTAS_SO_DO_PRESIDENTE`) e o resto ao gerente também. */
@@ -946,7 +979,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDoMarketing(tipo)) return [...DESTINOS_DO_MARKETING];
   if (ehAvisoDeCandidato(tipo)) return [...DESTINOS_DE_CANDIDATO];
   if (ehAvisoDaRotina(tipo)) return [...DESTINOS_DA_ROTINA];
-  if (ehAvisoDoFiscal(tipo) || ehAvisoDaConciliacao(tipo)) return ['presidente'];
+  if (ehAvisoDoFiscal(tipo) || ehAvisoDaConciliacao(tipo) || ehAvisoDoGoverno(tipo)) return ['presidente'];
   return [...DESTINOS];
 }
 
@@ -1068,6 +1101,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
     // Conciliação (CN5): os repasses e o banco são do presidente (CN-13).
     if (ehAvisoDaConciliacao(tipo) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver": os repasses e o banco ficam com ele.` };
+    // Certidões e caixas do governo (G3, CG-12): a gerência não recebe nada daqui.
+    if (ehAvisoDoGoverno(tipo) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver": as certidões e as caixas do governo ficam com ele.` };
     // Frente 1 da contratação: o nome do candidato só no WhatsApp de quem pode ver os candidatos.
     if (ehAvisoDeCandidato(tipo) && destinos.some((d) => !(DESTINOS_DE_CANDIDATO as string[]).includes(d)))
       return {
@@ -2403,6 +2439,10 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   obrigacao_janela: '📅',
   obrigacao_decimo: '📅',
   obrigacao_pedido: '🙋',
+  // Certidões e caixas do governo (G3): nenhum é alarme.
+  governo_certidao: '📄',
+  governo_caixa: '📬',
+  governo_justica: '⚖️',
 };
 
 /** A mensagem do lembrete (o aviso continua aberto e chegou a outro marco, como o certificado a 7 dias). */

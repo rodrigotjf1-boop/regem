@@ -178,6 +178,10 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       'obrigacao_caixa',
       'obrigacao_decimo',
       'obrigacao_pedido',
+      // Certidões e caixas do governo, fase G3 (26/12): só ao presidente, e nenhum é obrigatório; a tela só os mostra com `CERTIDOES_E_CAIXAS`.
+      'governo_certidao',
+      'governo_caixa',
+      'governo_justica',
     ]);
     // CD-13: a gerência faz a parte dela; apagar e entregar são do presidente. Nenhum é obrigatório: o prazo da lei é o `vencimento_da_lei`.
     for (const [t, destinos] of [['dados_parte_da_loja', ['gerente']], ['dados_pedido_pronto', ['presidente']]] as const)

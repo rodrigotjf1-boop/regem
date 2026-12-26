@@ -3,6 +3,7 @@ import { FUSO_OPERACAO } from '../../common/data';
 import { semDadoPessoal } from '../graph/graph.regras';
 import { palavrasDoTexto } from './mapa/busca-no-mapa';
 import { ehAcaoDoMister } from './mister-acoes';
+import { ACOES_DO_GOVERNO } from './mister-acoes-governo';
 import { semValoresNoTexto } from './mister-agente.regras';
 import { PROCEDIMENTO_DA_TAREFA } from './mister-tarefas';
 
@@ -41,6 +42,8 @@ const NAO_VIRAM_EXEMPLO = [
   'confirmar_notas', 'nao_conheco_nota',
   // Conciliação (CN5): cada uma é de um recebível ou de um mês só.
   'aceitar_diferenca', 'fechar_conciliacao',
+  // Certidões e caixas do governo (G3): o que havia numa caixa, numa publicação ou num relatório é só do presidente.
+  ...ACOES_DO_GOVERNO,
 ];
 
 /** O texto que fica guardado: sem dado pessoal (e-mail, 9 dígitos), uma linha, cortado. */

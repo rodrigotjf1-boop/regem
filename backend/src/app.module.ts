@@ -75,6 +75,7 @@ import { VagasModule } from './modules/vagas/vagas.module';
 import { VagaCltModule } from './modules/vaga-clt/vaga-clt.module';
 import { ContratacaoModule } from './modules/contratacao/contratacao.module';
 import { VencimentosModule } from './modules/vencimentos/vencimentos.module';
+import { GovernoModule } from './modules/governo/governo.module';
 import { CardapioPapelModule } from './modules/cardapio-papel/cardapio-papel.module';
 import { NotasCompraModule } from './modules/notas-compra/notas-compra.module';
 import { AdmissaoModule } from './modules/admissao/admissao.module';
@@ -170,6 +171,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       FiscalConferenciaModule,
       // Vencimentos e cofre de documentos (fase V1, mig 602): os papéis da loja com o último dia seguro — tabelas só da nuvem.
       VencimentosModule,
+      // As certidões, as caixas do governo e o Diário da Justiça (fase G1, mig 621) — tabelas só da nuvem; nasce desligado
+      // (`CERTIDOES_E_CAIXAS=1`), e a leitura do Diário também.
+      GovernoModule,
       // O cardápio de papel (mig 616): a folha da mesa, a lista da porta e o texto da gráfica de braile — tabela só da nuvem.
       CardapioPapelModule,
       // As notas de compra pela SEFAZ (fase N1, mig 612): a busca no Ambiente Nacional e as respostas — tabelas só da nuvem;

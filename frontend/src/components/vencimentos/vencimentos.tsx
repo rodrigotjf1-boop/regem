@@ -1,21 +1,45 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FolderOpen, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Filtros, FiltroBusca, FiltroSelect, ListaDados, NomeComApoio, Selo, SituacoesContadas, TituloLista, Vazio, texto2, type Coluna } from '@/components/ui/lista';
 import { Card } from '@/components/ui/card';
-import { apiVencimentos, type ListaDePapeis, type OpcoesDeVencimentos, type PapelDaLista, type PapelDetalhe, type SituacaoDoPapel } from '@/lib/api-vencimentos';
+import { apiGoverno, type Dependencia } from '@/lib/api-governo';
+import { apiVencimentos, type ListaDePapeis, type OpcoesDeVencimentos, type PapelDaLista, type PapelDetalhe } from '@/lib/api-vencimentos';
 import { emQuanto } from '@/lib/ficha-do-papel';
+import {
+  EMPRESA_TODA,
+  SITUACOES_DAS_CERTIDOES,
+  TIPO_CERTIDAO,
+  contagensJuntas,
+  daSituacao,
+  ehCertidao,
+  juntar,
+  nomeComLoja,
+  oQueLer,
+  primeiraVez,
+  situacaoCabe,
+  situacoesJuntas,
+  type LinhaDeVencimentos,
+  type SituacaoNaLista,
+} from '@/lib/governo';
 import type { OrigemDaLeitura } from '@/lib/guardar-papel';
+import { hojeNaLoja } from '@/lib/hoje-na-loja';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
-import { SELO_DA_SITUACAO, SITUACOES_COM_O_LEITOR, SITUACOES_DA_LISTA, dataCheia, diasEntre, quantoFalta } from './partes';
+import { SELO_DA_SITUACAO, SITUACOES_COM_O_LEITOR, SITUACOES_DA_LISTA, dataCheia, diasEntre, idDoEndereco, quantoFalta } from './partes';
 import { Faixa } from './pecas';
 import { GavetaDoPapel } from './gaveta-do-papel';
 import { GavetaGuardar, type Preenchido } from './gaveta-guardar';
 import { GavetaPrecisa } from './gaveta-precisa';
-import { AjustesDoLeitor } from './leitor/ajustes-do-leitor';
+import { MarcarQuemDepende, NaoDependeMais } from './governo/dialogos-da-certidao';
+import { EnviarACertidao } from './governo/enviar-certidao';
+import { GavetaDaCertidao } from './governo/gaveta-da-certidao';
+import { Carregando, DeAntes, NaoAbriu, useLista } from './governo/leitura';
+import { COLUNAS_DAS_CERTIDOES, comAsCertidoes } from './governo/lista-das-certidoes';
+import { CertidoesQuePrecisa } from './governo/precisa';
+import { QuadrosDasCertidoes } from './governo/quadros';
 import { CaixaDoPresidente } from './leitor/caixa-do-presidente';
 import { ConsumoDaLoja } from './leitor/consumo-da-loja';
 import { GavetaDoLeitor } from './leitor/gaveta-do-leitor';
@@ -28,8 +52,13 @@ import { GavetaDoLeitor } from './leitor/gaveta-do-leitor';
 // Com o leitor de documentos ligado (LD2; protótipo `mockups/regem-leitor-de-documentos.html`, "Depois de guardado"; mig 617), a
 // lista mostra a PRÓXIMA data de cada papel no lugar do vencimento e ganha duas situações, "Guardar um papel" começa pela foto, e
 // entram a caixa do que a gerência mandou, o consumo da loja e os ajustes da leitura. Desligado, a tela é a de antes.
+//
+// Com as certidões ligadas (protótipo `mockups/regem-certidoes-e-caixas.html`; mig 621), elas entram nesta lista, no lugar do último dia
+// seguro de cada uma, e o tipo "Certidão" mostra só elas. São duas leituras: a falha de uma não esconde a outra. O gerente vê só as que o
+// presidente liberou para ele.
 
-type Estado = { tipo: 'carregando' } | { tipo: 'erro' } | { tipo: 'pronto'; dados: ListaDePapeis };
+/** `soAContagem`: a situação escolhida é só das certidões, e dos papéis se pediu apenas quantos há em cada uma. */
+type Estado = { tipo: 'carregando' } | { tipo: 'erro' } | { tipo: 'pronto'; dados: ListaDePapeis; soAContagem: boolean };
 
 const LIMITE = 200;
 
@@ -113,11 +142,29 @@ const COLUNAS_COM_O_LEITOR: Coluna<PapelDaLista>[] = [
   COLUNA_QUEM_CUIDA,
 ];
 
-export function Vencimentos() {
-  const [opcoes, setOpcoes] = useState<OpcoesDeVencimentos | null>(null);
-  const [erroOpcoes, setErroOpcoes] = useState(false);
+export function PapeisEPrazos({
+  opcoes,
+  erroOpcoes,
+  carregarOpcoes,
+  governo,
+  vez,
+  escondida,
+  aoAjustar,
+}: {
+  opcoes: OpcoesDeVencimentos | null;
+  erroOpcoes: boolean;
+  /** `calada`: a releitura depois de gravar. Se ela falhar, valem as opções que já estão na tela. */
+  carregarOpcoes: (calada?: boolean) => void;
+  /** As certidões, para quem o servidor disse que estão ligadas. Sem elas, a lista é só a dos papéis. */
+  governo: { presidente: boolean } | null;
+  /** Muda quando os ajustes das certidões mudam: a folga e o modo refazem a situação de cada uma. */
+  vez: number;
+  /** Outra parte está na tela: esta não aparece, e guarda os filtros. */
+  escondida: boolean;
+  aoAjustar: (oQue: 'leitor' | 'governo') => void;
+}) {
   const [estado, setEstado] = useState<Estado>({ tipo: 'carregando' });
-  const [situacao, setSituacao] = useState<SituacaoDoPapel | null>(null);
+  const [situacao, setSituacao] = useState<SituacaoNaLista | null>(null);
   const [busca, setBusca] = useState('');
   const [buscaAplicada, setBuscaAplicada] = useState('');
   const [categoria, setCategoria] = useState('');
@@ -129,32 +176,35 @@ export function Vencimentos() {
   // Só com o leitor de documentos ligado:
   const [lendo, setLendo] = useState<OrigemDaLeitura | null>(null);
   const [caixa, setCaixa] = useState(false);
-  const [ajustando, setAjustando] = useState(false);
+  // Só com as certidões ligadas:
+  const [certidao, setCertidao] = useState<{ id: string; noCaminho?: boolean } | null>(null);
+  const [janela, setJanela] = useState<'enviar' | 'depende' | { tirar: Dependencia } | null>(null);
+  const [vezDaqui, setVezDaqui] = useState(0);
+  const [temLiberada, setTemLiberada] = useState(false);
   const lerLista = useRef(soAMaisNova()).current;
-  const lerOpcoes = useRef(soAMaisNova()).current;
-
-  /** `calada`: a releitura depois de gravar. Se ela falhar, valem as opções que já estão na tela. */
-  const carregarOpcoes = useCallback(
-    (calada = false) => {
-      if (!calada) setErroOpcoes(false);
-      lerOpcoes(
-        () => apiVencimentos.opcoes(),
-        (o) => setOpcoes(o),
-        () => {
-          if (!calada) setErroOpcoes(true);
-        },
-      );
-    },
-    [lerOpcoes],
+  const comOGoverno = !!governo;
+  const pede = oQueLer({ situacao, categoria, loja }, comOGoverno);
+  const { l: certidoes, carregar: lerCertidoes } = useLista(
+    (f) => apiGoverno.certidoes(f),
+    { busca: buscaAplicada, loja },
+    vez + vezDaqui,
+    comOGoverno && pede.certidoes,
   );
-  useEffect(() => carregarOpcoes(), [carregarOpcoes]);
 
   // V2: o "Ver o papel" do Mister abre `/vencimentos?papel=<id>` com a gaveta do papel. Quem pode ver é a régua do servidor
-  // (VD-2): o papel que a pessoa não vê volta 404 e a gaveta mostra a mensagem dele.
+  // (VD-2): o papel que a pessoa não vê volta 404 e a gaveta mostra a mensagem dele. A certidão é igual: `?certidao=<id>`.
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get('papel');
-    if (id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) setAberto(id);
+    const id = idDoEndereco('papel');
+    if (id) setAberto(id);
   }, []);
+  useEffect(() => {
+    const id = comOGoverno && idDoEndereco('certidao');
+    if (id) setCertidao({ id });
+  }, [comOGoverno]);
+  // O gerente sem nenhuma liberada vê a tela de sempre: quem diz é a leitura sem os filtros, a primeira que se faz.
+  useEffect(() => {
+    if (certidoes.tipo === 'ok' && !certidoes.filtros.busca && !certidoes.filtros.loja) setTemLiberada(certidoes.v.total > 0);
+  }, [certidoes]);
 
   // A busca espera a pessoa parar de digitar (uma leitura, não uma por letra).
   useEffect(() => {
@@ -162,14 +212,23 @@ export function Vencimentos() {
     return () => clearTimeout(t);
   }, [busca]);
 
+  const { papeis: lePapeis, soAContagem, situacaoDoPapel } = pede;
   useEffect(() => {
+    if (!lePapeis) return;
     setEstado((e) => (e.tipo === 'pronto' ? e : { tipo: 'carregando' }));
     lerLista(
-      () => apiVencimentos.listar({ situacao: situacao ?? undefined, categoria: categoria || undefined, unidadeId: loja || undefined, busca: buscaAplicada || undefined, limite: LIMITE }),
-      (dados) => setEstado({ tipo: 'pronto', dados }),
+      () =>
+        apiVencimentos.listar({
+          situacao: situacaoDoPapel,
+          categoria: categoria || undefined,
+          unidadeId: loja || undefined,
+          busca: buscaAplicada || undefined,
+          limite: soAContagem ? 1 : LIMITE,
+        }),
+      (dados) => setEstado({ tipo: 'pronto', dados, soAContagem }),
       () => setEstado({ tipo: 'erro' }),
     );
-  }, [lerLista, situacao, categoria, loja, buscaAplicada, recarga]);
+  }, [lerLista, lePapeis, soAContagem, situacaoDoPapel, categoria, loja, buscaAplicada, recarga]);
 
   const leitor = opcoes?.leitor;
   // O aviso do papel que a gerência mandou traz o presidente direto à caixa dele: `/vencimentos?caixa=1`. Para o gerente, e com o leitor
@@ -185,6 +244,11 @@ export function Vencimentos() {
     // Quantos papéis esperam na caixa vem nas opções.
     if (leitor) carregarOpcoes(true);
   };
+  const relerCertidoes = () => setVezDaqui((n) => n + 1);
+  const fecharERelerCertidoes = () => {
+    setJanela(null);
+    relerCertidoes();
+  };
   const limpar = () => {
     setSituacao(null);
     setBusca('');
@@ -192,10 +256,17 @@ export function Vencimentos() {
     setCategoria('');
     setLoja('');
   };
+  /** A situação e a "Empresa toda" que o tipo escolhido não tem saem junto. */
+  const mudarOTipo = (tipo: string) => {
+    setCategoria(tipo);
+    if (situacao && !situacaoCabe(situacao, tipo)) setSituacao(null);
+    if (loja === EMPRESA_TODA && tipo && tipo !== TIPO_CERTIDAO) setLoja('');
+  };
+  const lojaDosPapeis = loja === EMPRESA_TODA ? '' : loja;
 
   /** Com o leitor, o papel começa pela foto. O de saúde nunca passa por ela: só a data. */
   const guardarUm = (p?: Preenchido) => {
-    const preenchido = p ?? (loja ? { unidadeId: loja } : undefined);
+    const preenchido = p ?? (lojaDosPapeis ? { unidadeId: lojaDosPapeis } : undefined);
     const saude = opcoes?.tipos.find((t) => t.tipo === preenchido?.tipo)?.categoria === 'saude';
     if (leitor && !saude) setLendo({ de: 'novo', ...preenchido });
     else setGuardar({ preenchido });
@@ -205,41 +276,72 @@ export function Vencimentos() {
     setLendo(null);
     setAberto(id);
   };
-  const sairDosAjustes = () => {
-    setAjustando(false);
-    setTimeout(() => document.getElementById('venc-titulo')?.focus(), 0);
-  };
 
-  if (ajustando) return <AjustesDoLeitor aoVoltar={sairDosAjustes} aoSalvar={() => carregarOpcoes(true)} />;
+  if (escondida) return null;
 
   const variasLojas = (opcoes?.lojas.length ?? 0) > 1;
   const gerente = opcoes?.nivel === 'gerente';
+  const doPresidente = !!governo?.presidente;
   const comFiltro = !!(buscaAplicada || categoria || loja);
+  const comCertidoes = doPresidente || temLiberada;
+  const soCertidoes = categoria === TIPO_CERTIDAO;
 
-  let corpo: React.ReactNode;
-  if (estado.tipo === 'carregando') {
-    corpo = (
-      <div aria-busy="true">
-        <p className="sr-only" role="status">Carregando os papéis…</p>
-        <SkeletonList rows={4} />
-      </div>
-    );
-  } else if (estado.tipo === 'erro') {
-    corpo = (
-      <Card className="flex flex-wrap items-center gap-3 p-4 text-sm" role="alert">
-        <span className="min-w-0 flex-1 basis-60">Não consegui abrir os vencimentos agora. Os avisos do último dia seguro continuam saindo.</span>
-        <Button type="button" variant="outline" size="sm" onClick={recarregar}>
-          Tentar de novo
-        </Button>
-      </Card>
-    );
-  } else {
-    const { dados } = estado;
+  // Cada lado que os filtros pedem está pronto, vem vindo ou falhou. A situação que é só do outro lado não faz lista sozinha.
+  const osPapeis = lePapeis && estado.tipo === 'pronto' ? estado : null;
+  const asCertidoes = comCertidoes && pede.certidoes && certidoes.tipo === 'ok' ? certidoes.v : null;
+  const doLadoQueVeio = !situacao || (osPapeis && asCertidoes) || situacaoCabe(situacao, osPapeis ? 'papel' : TIPO_CERTIDAO);
+  const daParaListar = !!(osPapeis || asCertidoes) && !!doLadoQueVeio;
+  const faltaUmLado = (lePapeis && !osPapeis) || (comCertidoes && pede.certidoes && !asCertidoes);
+  const papeisNaTela = osPapeis && !osPapeis.soAContagem ? osPapeis.dados.itens : [];
+  const totalDosPapeis = osPapeis && !osPapeis.soAContagem ? osPapeis.dados.total : 0;
+  const certidoesNaTela = asCertidoes ? daSituacao(asCertidoes.itens, situacao) : [];
+  const dasCertidoes = asCertidoes?.itens ?? [];
+
+  const papeisVindo = lePapeis && estado.tipo === 'carregando' && (
+    <div aria-busy="true">
+      <p className="sr-only" role="status">Carregando os papéis…</p>
+      <SkeletonList rows={4} />
+    </div>
+  );
+  const papeisFalharam = lePapeis && estado.tipo === 'erro' && (
+    <Card className="flex flex-wrap items-center gap-3 p-4 text-sm" role="alert">
+      <span className="min-w-0 flex-1 basis-60">Não consegui abrir os vencimentos agora. Os avisos do último dia seguro continuam saindo.</span>
+      <Button type="button" variant="outline" size="sm" onClick={recarregar}>
+        Tentar de novo
+      </Button>
+    </Card>
+  );
+  // O gerente sem nenhuma liberada não espera por elas.
+  const certidoesVindo =
+    comCertidoes &&
+    pede.certidoes &&
+    certidoes.tipo === 'lendo' &&
+    (soCertidoes ? (
+      <Carregando oQue="Carregando as certidões…" />
+    ) : (
+      <p className={`text-sm ${texto2}`} role="status">
+        Lendo as certidões…
+      </p>
+    ));
+  const certidoesFalharam =
+    comOGoverno &&
+    pede.certidoes &&
+    (certidoes.tipo === 'erro' ? (
+      <NaoAbriu tentar={lerCertidoes}>Não consegui abrir as certidões agora. Os avisos do último dia seguro continuam saindo pelo Mister.</NaoAbriu>
+    ) : certidoes.tipo === 'ok' && certidoes.velha ? (
+      <DeAntes tentar={lerCertidoes} />
+    ) : null);
+
+  let corpo: React.ReactNode = null;
+  if (daParaListar) {
     // Quem diz se a lista veio com o que foi lido é ela mesma: as duas situações a mais vêm na contagem.
-    const comOLeitor = dados.contagens.para_conferir !== undefined;
-    const situacoes = comOLeitor ? SITUACOES_COM_O_LEITOR : SITUACOES_DA_LISTA;
-    const nada = dados.contagens.todos === 0 && !comFiltro;
-    corpo = nada ? (
+    const comOLeitor = osPapeis?.dados.contagens.para_conferir !== undefined;
+    const doPapel = comOLeitor ? SITUACOES_COM_O_LEITOR : SITUACOES_DA_LISTA;
+    const situacoes = !osPapeis ? SITUACOES_DAS_CERTIDOES : asCertidoes ? situacoesJuntas(doPapel) : doPapel;
+    const contagens = contagensJuntas(osPapeis?.dados.contagens ?? null, asCertidoes?.contagens ?? null);
+    const linhas: LinhaDeVencimentos[] = osPapeis ? juntar(papeisNaTela, certidoesNaTela) : certidoesNaTela;
+    const nada = osPapeis?.dados.contagens.todos === 0 && !comFiltro;
+    const semPapeis = (
       <Card className="flex flex-col items-center gap-3 p-8 text-center text-sm">
         <p className="font-display text-base font-bold">Nenhum papel guardado ainda</p>
         <p className={texto2}>
@@ -256,52 +358,65 @@ export function Vencimentos() {
           </Button>
         </div>
       </Card>
-    ) : (
+    );
+    const lista = (
       <div className="space-y-3">
         <SituacoesContadas
-          todas={{ rotulo: 'Todos', n: dados.contagens.todos }}
-          opcoes={situacoes.map((s) => ({ rotulo: s.rotulo, n: dados.contagens[s.id] ?? 0, tom: s.tom }))}
+          todas={{ rotulo: soCertidoes ? 'Todas' : 'Todos', n: contagens.todos }}
+          opcoes={situacoes.map((s) => ({ rotulo: s.rotulo, n: contagens[s.id] ?? 0, tom: s.tom }))}
           valor={situacoes.findIndex((s) => s.id === situacao)}
           aoMudar={(i) => setSituacao(i < 0 ? null : situacoes[i].id)}
         />
         <Filtros>
-          <FiltroBusca id="venc-busca" valor={busca} aoMudar={setBusca} placeholder="Buscar papel, número ou órgão" />
+          <FiltroBusca id="venc-busca" valor={busca} aoMudar={setBusca} placeholder={soCertidoes ? 'Buscar certidão, órgão ou loja' : 'Buscar papel, número ou órgão'} />
           <FiltroSelect
             id="venc-tipo"
             rotulo="Tipo"
             todos="Todos os tipos"
-            opcoes={(opcoes?.categorias ?? []).map((c) => ({ v: c.id, rotulo: c.nome }))}
+            opcoes={[...(opcoes?.categorias ?? []).map((c) => ({ v: c.id, rotulo: c.nome })), ...(comCertidoes ? [{ v: TIPO_CERTIDAO, rotulo: 'Certidão' }] : [])]}
             valor={categoria}
-            aoMudar={setCategoria}
+            aoMudar={mudarOTipo}
           />
           {variasLojas && (
             <FiltroSelect
               id="venc-loja"
               rotulo="Loja"
-              todos="Todas as lojas"
-              opcoes={(opcoes?.lojas ?? []).map((l) => ({ v: l.id, rotulo: l.nome }))}
+              todos={soCertidoes ? 'Empresa e lojas' : 'Todas as lojas'}
+              opcoes={[
+                ...(comCertidoes && pede.certidoes ? [{ v: EMPRESA_TODA, rotulo: 'Empresa toda' }] : []),
+                ...(opcoes?.lojas ?? []).map((l) => ({ v: l.id, rotulo: l.nome })),
+              ]}
               valor={loja}
               aoMudar={setLoja}
             />
           )}
         </Filtros>
-        {dados.itens.length === 0 ? (
+        {linhas.length === 0 ? (
           <Vazio>
             <span className="flex flex-col items-center gap-2">
-              <b className="text-foreground">Nenhum papel nesta situação</b>
-              Mude a situação, a busca ou o tipo.
+              <b className="text-foreground">{soCertidoes ? 'Nenhuma certidão nesta situação' : 'Nenhum papel nesta situação'}</b>
+              {soCertidoes ? 'Mude a situação, a busca ou a loja.' : 'Mude a situação, a busca ou o tipo.'}
               <Button type="button" variant="outline" size="sm" onClick={limpar}>
                 Limpar os filtros
               </Button>
             </span>
           </Vazio>
+        ) : soCertidoes ? (
+          <ListaDados
+            legenda="Certidões"
+            linhas={certidoesNaTela}
+            chave={(c) => c.id}
+            nome={nomeComLoja}
+            colunas={COLUNAS_DAS_CERTIDOES}
+            acoes={() => [{ rotulo: 'Abrir', icone: FolderOpen, aoClicar: (c) => setCertidao({ id: c.id }), tom: 'primaria' }]}
+          />
         ) : (
-          <ListaDados<PapelDaLista>
+          <ListaDados<LinhaDeVencimentos>
             legenda="Papéis e prazos"
-            linhas={dados.itens}
+            linhas={linhas}
             chave={(r) => r.id}
-            nome={(r) => `${r.nome} · ${r.loja}`}
-            colunas={[
+            nome={(r) => (ehCertidao(r) ? nomeComLoja(r) : `${r.nome} · ${r.loja}`)}
+            colunas={comAsCertidoes([
               {
                 titulo: 'Papel',
                 celula: (r) => (
@@ -321,34 +436,68 @@ export function Vencimentos() {
                 ),
               },
               ...(comOLeitor ? COLUNAS_COM_O_LEITOR : COLUNAS_DE_SEMPRE),
-            ]}
-            acoes={() => [{ rotulo: 'Abrir', icone: FolderOpen, aoClicar: (r) => setAberto(r.id), tom: 'primaria' }]}
+            ])}
+            acoes={() => [{ rotulo: 'Abrir', icone: FolderOpen, aoClicar: (r) => (ehCertidao(r) ? setCertidao({ id: r.id }) : setAberto(r.id)), tom: 'primaria' }]}
           />
         )}
-        {dados.total > dados.itens.length && (
+        {totalDosPapeis > papeisNaTela.length && (
           <p className={`text-sm ${texto2}`}>
-            Mostrando os {dados.itens.length} primeiros de {dados.total}, pelo último dia seguro. Use a busca ou os filtros para achar os outros.
+            {certidoesNaTela.length ? 'Mostrando as certidões e os' : 'Mostrando os'} {papeisNaTela.length} primeiros {certidoesNaTela.length ? 'dos' : 'de'} {totalDosPapeis}
+            {certidoesNaTela.length ? ' papéis' : ''}, pelo último dia seguro. Use a busca ou os filtros para achar os outros.
           </p>
         )}
       </div>
     );
+    corpo = (
+      <>
+        {nada && semPapeis}
+        {(!nada || !!asCertidoes?.contagens.todos) && lista}
+      </>
+    );
   }
 
-  const mostrando = estado.tipo === 'pronto' ? estado.dados.itens.length : 0;
-  const total = estado.tipo === 'pronto' ? estado.dados.total : 0;
+  const mostrando = papeisNaTela.length + certidoesNaTela.length;
+  const total = soCertidoes ? (asCertidoes?.contagens.todos ?? 0) : totalDosPapeis + certidoesNaTela.length;
 
   return (
     <div className="space-y-4">
-      <TituloLista id="venc-titulo" titulo="Papéis e prazos" total={total} mostrando={mostrando} um="papel" varios="papéis" semLeitura={estado.tipo !== 'pronto'}>
-        <Button type="button" onClick={() => guardarUm()} disabled={!opcoes}>
-          <Plus className="mr-1 h-4 w-4" aria-hidden="true" />
-          Guardar um papel
-        </Button>
+      {doPresidente && asCertidoes && (
+        <QuadrosDasCertidoes
+          l={asCertidoes}
+          comecando={!comFiltro && primeiraVez(dasCertidoes)}
+          aoAbrir={(id) => setCertidao({ id })}
+          aoEnviar={() => setJanela('enviar')}
+          aoVerOCaminho={(id) => setCertidao({ id, noCaminho: true })}
+          aoMarcar={() => setJanela('depende')}
+          aoTirar={(tirar) => setJanela({ tirar })}
+        />
+      )}
+      <TituloLista
+        id="venc-titulo"
+        titulo={soCertidoes ? 'Certidões' : 'Papéis e prazos'}
+        total={total}
+        mostrando={mostrando}
+        um={soCertidoes ? 'certidão' : 'papel'}
+        varios={soCertidoes ? 'certidões' : 'papéis'}
+        semLeitura={faltaUmLado}
+      >
+        {!soCertidoes && (
+          <Button type="button" onClick={() => guardarUm()} disabled={!opcoes}>
+            <Plus className="mr-1 h-4 w-4" aria-hidden="true" />
+            Guardar um papel
+          </Button>
+        )}
+        {doPresidente && (
+          <Button type="button" variant={soCertidoes ? 'default' : 'outline'} onClick={() => setJanela('enviar')}>
+            {soCertidoes && <Plus className="mr-1 h-4 w-4" aria-hidden="true" />}
+            Enviar a certidão
+          </Button>
+        )}
         <Button type="button" variant="outline" onClick={() => setPrecisa(true)} disabled={!opcoes}>
-          O que esta loja precisa ter
+          {doPresidente ? 'O que a empresa precisa ter' : 'O que esta loja precisa ter'}
         </Button>
-        {leitor && !gerente && (
-          <Button type="button" variant="outline" onClick={() => setAjustando(true)}>
+        {(doPresidente || (leitor && !gerente)) && (
+          <Button type="button" variant="outline" onClick={() => aoAjustar(leitor && !soCertidoes ? 'leitor' : 'governo')}>
             Ajustes
           </Button>
         )}
@@ -369,13 +518,22 @@ export function Vencimentos() {
           </Button>
         </Faixa>
       )}
+      {papeisVindo}
+      {papeisFalharam}
+      {certidoesVindo}
+      {certidoesFalharam}
       {corpo}
       {gerente && (
         <p className={`text-sm ${texto2}`}>
           {leitor ? 'Contrato, seguro, auto de infração e convenção ficam com o presidente e o C&O.' : 'Contratos, seguros e papéis de sócio não aparecem para o gerente.'}
         </p>
       )}
-      {leitor && <ConsumoDaLoja unidadeId={loja || null} variasLojas={variasLojas} recarga={recarga} aoVer={setAberto} />}
+      {comOGoverno && !doPresidente && temLiberada && (
+        <p className={`text-sm ${texto2}`}>
+          As certidões, as caixas do governo e o Diário da Justiça ficam com o presidente. As certidões desta lista foram liberadas para você.
+        </p>
+      )}
+      {leitor && !soCertidoes && <ConsumoDaLoja unidadeId={lojaDosPapeis || null} variasLojas={variasLojas} recarga={recarga} aoVer={setAberto} />}
 
       {/* Abrir um papel não depende das opções: sem elas, a gaveta mostra tudo e só "Editar" e "Guardar" esperam. */}
       {aberto && (
@@ -412,7 +570,18 @@ export function Vencimentos() {
       {precisa && opcoes && (
         <GavetaPrecisa
           opcoes={opcoes}
-          lojaInicial={loja || undefined}
+          lojaInicial={lojaDosPapeis || undefined}
+          certidoes={
+            doPresidente ? (
+              <CertidoesQuePrecisa
+                aoMudar={relerCertidoes}
+                aoAbrir={(id) => {
+                  setPrecisa(false);
+                  setCertidao({ id });
+                }}
+              />
+            ) : undefined
+          }
           aoFechar={() => setPrecisa(false)}
           aoMudar={recarregar}
           aoGuardar={(p) => {
@@ -420,6 +589,38 @@ export function Vencimentos() {
             guardarUm(p);
           }}
         />
+      )}
+      {certidao && governo && (
+        <GavetaDaCertidao
+          key={certidao.id}
+          id={certidao.id}
+          noCaminho={certidao.noCaminho}
+          presidente={governo.presidente}
+          lojas={opcoes?.lojas ?? []}
+          aoFechar={() => setCertidao(null)}
+          aoMudar={relerCertidoes}
+          aoAbrirOutra={(id) => setCertidao({ id })}
+        />
+      )}
+      {janela === 'enviar' && (
+        <EnviarACertidao
+          lojas={opcoes?.lojas ?? []}
+          hoje={certidoes.tipo === 'ok' ? certidoes.v.hoje : hojeNaLoja()}
+          aoFechar={() => setJanela(null)}
+          aoReler={fecharERelerCertidoes}
+          aoGuardar={(c) => {
+            fecharERelerCertidoes();
+            setCertidao({ id: c.id });
+          }}
+          aoAbrir={(id) => {
+            setJanela(null);
+            setCertidao({ id });
+          }}
+        />
+      )}
+      {janela === 'depende' && <MarcarQuemDepende aoFechar={() => setJanela(null)} aoMarcar={fecharERelerCertidoes} aoReler={fecharERelerCertidoes} />}
+      {janela && typeof janela === 'object' && (
+        <NaoDependeMais d={janela.tirar} aoFechar={() => setJanela(null)} aoTirar={fecharERelerCertidoes} aoReler={fecharERelerCertidoes} />
       )}
       {lendo && opcoes && leitor && (
         <GavetaDoLeitor opcoes={opcoes} leitor={leitor} origem={lendo} aoFechar={() => setLendo(null)} aoMudar={recarregar} aoVer={verNaLista} />

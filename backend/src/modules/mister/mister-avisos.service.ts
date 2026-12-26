@@ -166,6 +166,8 @@ import { botoesDoFiscal, fiscalPelaConexao, fiscalPodeIrA, TIPOS_DO_FISCAL } fro
 import { MisterFiscalAvisosService } from './mister-fiscal-avisos.service';
 import { botoesDaConciliacao, conciliacaoPelaConexao, conciliacaoPodeIrA, TIPOS_DA_CONCILIACAO } from './mister-avisos-recebiveis';
 import { MisterRecebiveisAvisosService } from './mister-recebiveis-avisos.service';
+import { botoesDoGoverno, governoPelaConexao, governoPodeIrA, TIPOS_DO_GOVERNO } from './mister-avisos-governo';
+import { MisterGovernoAvisosService } from './mister-governo-avisos.service';
 import { botoesDoVencimento } from './mister-acoes-vencimentos';
 import { marcoDoConsignado, semanaDoDet, situacaoDoConsignado, situacaoDoDet } from './mister-lembretes-do-trabalho';
 import {
@@ -274,6 +276,8 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DE_NOTA_DE_COMPRA,
   // Conciliação (CN5): o que caiu, o que a pessoa respondeu e o mês fechado também — quem respondeu já viu na hora.
   ...TIPOS_DA_CONCILIACAO,
+  // Certidões e caixas do governo (G3): a certidão que chegou, a caixa olhada e a publicação respondida também saem caladas.
+  ...TIPOS_DO_GOVERNO,
 ];
 /** O e-mail à Diretoria que falhou: quantas vezes tentar (uma por volta), e quanto esperar pela réplica que abriu o aviso. */
 const TENTATIVAS_DO_EMAIL = 3;
@@ -381,6 +385,8 @@ export class MisterAvisosService implements OnModuleInit {
     @Optional() private readonly daConciliacao?: MisterRecebiveisAvisosService,
     // Agenda de impostos e obrigações (O3): o que vence, a guia que não chegou e o caixa, lidos pelo serviço dela.
     @Optional() private readonly agenda?: AgendaParaAvisarService,
+    // Certidões e caixas do governo (G3): o que pede o presidente, só com `CERTIDOES_E_CAIXAS` ligada.
+    @Optional() private readonly doGoverno?: MisterGovernoAvisosService,
   ) {}
 
   private diasEspeciais(): DiasEspeciaisService | null {
@@ -582,6 +588,8 @@ export class MisterAvisosService implements OnModuleInit {
     if (!dadosPodeIrA(a, v!.nivel)) return false;
     // Conciliação (CN5): os repasses e o banco, também.
     if (!conciliacaoPodeIrA(a, String(v!.nivel ?? ''))) return false;
+    // Certidões e caixas do governo (G3), também.
+    if (!governoPodeIrA(a, String(v!.nivel ?? ''))) return false;
     const fim =a.resolvidoEm ? new Date(a.resolvidoEm).getTime() : Date.now();
     const texto =
       // O consumo fora do normal não se "resolve": quem toca depois lê a mesma conta.
@@ -670,6 +678,11 @@ export class MisterAvisosService implements OnModuleInit {
       case 'fiscal_contador':
       case 'fiscal_datas':
         return botoesDoFiscal(a, nivel);
+      // Certidões e caixas do governo (G3): "Ver o caminho", "Já olhei", "É a minha"… Nenhum abre mensagem do governo.
+      case 'governo_certidao':
+      case 'governo_caixa':
+      case 'governo_justica':
+        return botoesDoGoverno(a, nivel);
       default:
         if (ehAvisoDasContas(a.tipo)) return botoesDoAvisoDasContas(a, nivel);
         if (ehAvisoDaAgenda(a.tipo)) return botoesDoAvisoDaAgenda(a, nivel);
@@ -1040,6 +1053,9 @@ export class MisterAvisosService implements OnModuleInit {
     // 23) A agenda de impostos e obrigações (O3; protótipo `regem-agenda-obrigacoes.html`): o último dia seguro, a guia que não chegou, o que
     //     vence, a declaração sem recibo, a janela, o caixa e o 13º. Só com `AGENDA_OBRIGACOES` ligada.
     fora.push(...(await situacoesDaAgenda(this.db, this.agenda, soEmpresas, agora)));
+    // 24) As certidões, as caixas do governo e o Diário da Justiça (G3; protótipo `regem-certidoes-e-caixas.html`): só ao presidente. A
+    //     leitura que falha não fecha o que está aberto.
+    if (this.doGoverno) fora.push(...(await this.doGoverno.situacoes(soEmpresas, agora)));
     return fora;
   }
 
@@ -1253,9 +1269,12 @@ export class MisterAvisosService implements OnModuleInit {
       if (semTabela(e)) return [];
       throw e;
     }
+    // A caixa do Trabalho lembrada por Vencimentos › Caixas do governo (G3): um lembrete só, o de lá.
+    const doDet = semana ? ligados.filter((l) => l.tipo === 'det_semanal').map((l) => String(l.tenantId)) : [];
+    const porLa = doDet.length && this.doGoverno ? await this.doGoverno.lembramDoTrabalho(doDet) : new Set<string>();
     const fora: Situacao[] = [];
     for (const { tenantId, tipo } of ligados) {
-      if (tipo === 'det_semanal' && semana) fora.push(situacaoDoDet(String(tenantId), semana));
+      if (tipo === 'det_semanal' && semana && !porLa.has(String(tenantId))) fora.push(situacaoDoDet(String(tenantId), semana));
       if (tipo === 'consignado_do_mes' && consignado) fora.push(situacaoDoConsignado(String(tenantId), consignado));
     }
     return fora;
@@ -2421,6 +2440,8 @@ export class MisterAvisosService implements OnModuleInit {
       const sensiveis = [
         ...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO, ...TIPOS_DE_NOTA_DE_COMPRA, ...TIPOS_DO_FISCAL, ...TIPOS_DAS_CONTAS, ...AVISOS_DO_LEITOR, ...AVISOS_DOS_DADOS,
         ...TIPOS_DA_CONCILIACAO, ...TIPOS_DA_AGENDA,
+        // Certidões e caixas do governo (G3): também — é só do presidente, e o nome achado no Diário vem de fora.
+        ...TIPOS_DO_GOVERNO,
       ];
       const abertos = linhas(
         await this.db.execute(sql`
@@ -2525,7 +2546,8 @@ export class MisterAvisosService implements OnModuleInit {
       leitorPodeIrA(a, l) &&
       dadosPodeIrA(a, l.nivel) &&
       conciliacaoPodeIrA(a, l.nivel) &&
-      agendaPodeIrA(a, l.nivel);
+      agendaPodeIrA(a, l.nivel) &&
+      governoPodeIrA(a, l.nivel);
     const alvo = new Map<string, { destino: Destino; l: any; motivo?: string }>();
     const pausados = new Map<string, any>();
     for (const papel of papeis) {
@@ -2624,7 +2646,7 @@ export class MisterAvisosService implements OnModuleInit {
         // por QR, sem os botões e com o lugar de responder.
         const { texto, botoes } = ehDeUmaConta(a)
           ? contaPelaConexao(paraEsta, doAviso, semJanela)
-          : agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela);
+          : governoPelaConexao(a, agendaPelaConexao(a, conciliacaoPelaConexao(a, leitorPelaConexao(a, fiscalPelaConexao(a, avisoPelaConexao(a, paraEsta, doAviso, semJanela), semJanela), semJanela), semJanela), semJanela), semJanela);
         await this.numero.enviar(
           l.telefone,
           daCaixa ? daCaixa.resposta : comProposta ? { texto: `${texto}\n\n${proposta.pergunta}`, botoes: proposta.botoes } : botoes.length ? { texto: daPausa.length ? `${texto}\n\n${OFERTA_DA_PAUSA}` : texto, botoes } : { texto },
