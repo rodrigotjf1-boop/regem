@@ -1,0 +1,147 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { apiVencimentos, type OpcoesDeVencimentos } from '@/lib/api-vencimentos';
+import { CAIXAS_DO_GOVERNO } from '@/lib/governo';
+import { soAMaisNova } from '@/lib/leitura-mais-nova';
+import { Partes } from '@/components/ui/partes';
+import { AjustesDoGoverno } from './governo/ajustes-do-governo';
+import { CaixasDoGoverno } from './governo/caixas';
+import { DiarioDaJustica } from './governo/diario';
+import { Carregando, NaoAbriu } from './governo/leitura';
+import { SoDoPresidente } from './governo/pecas';
+import { usePortaDoGoverno } from './governo/porta';
+import { AjustesDoLeitor } from './leitor/ajustes-do-leitor';
+import { ehId } from './partes';
+import { PapeisEPrazos } from './vencimentos';
+
+// VENCIMENTOS EM PARTES (protótipo `mockups/regem-certidoes-e-caixas.html`): "Papéis e prazos", com as certidões no meio dos papéis, "Caixas
+// do governo" e "Diário da Justiça". A faixa das partes só existe para o presidente, e só com a frente ligada no servidor: sem isso, a tela
+// é só a lista dos papéis, como sempre foi. A lista dos papéis nunca sai da tela por dentro: os filtros dela ficam enquanto a pessoa vai a
+// outra parte ou aos ajustes.
+
+type Parte = 'papeis' | 'caixas' | 'diario';
+const PARTES: { key: Parte; label: string }[] = [
+  { key: 'papeis', label: 'Papéis e prazos' },
+  { key: 'caixas', label: 'Caixas do governo' },
+  { key: 'diario', label: 'Diário da Justiça' },
+];
+const TITULO: Record<Parte, string> = { papeis: 'venc-titulo', caixas: 'caixas-titulo', diario: 'diario-titulo' };
+const VOLTAR: Record<Parte, string> = { papeis: 'Voltar aos papéis', caixas: 'Voltar às caixas', diario: 'Voltar ao Diário' };
+
+/** O "Ver" do Mister: `?parte=caixas&abrir=receita` e `?parte=diario&abrir=<id>` já abrem na gaveta. */
+function doEndereco(): { parte: Parte; abrir: string | null } {
+  const q = new URLSearchParams(window.location.search);
+  return { parte: PARTES.find((p) => p.key === q.get('parte'))?.key ?? 'papeis', abrir: q.get('abrir') };
+}
+
+/** As lojas, os tipos de papel e o leitor. A lista, as gavetas e os ajustes usam os mesmos. */
+function useOpcoes() {
+  const [opcoes, setOpcoes] = useState<OpcoesDeVencimentos | null>(null);
+  const [erro, setErro] = useState(false);
+  const ler = useRef(soAMaisNova()).current;
+  /** `calada`: a releitura depois de gravar. Se ela falhar, valem as opções que já estão na tela. */
+  const carregar = useCallback(
+    (calada = false) => {
+      if (!calada) setErro(false);
+      ler(
+        () => apiVencimentos.opcoes(),
+        (o) => setOpcoes(o),
+        () => {
+          if (!calada) setErro(true);
+        },
+      );
+    },
+    [ler],
+  );
+  useEffect(() => carregar(), [carregar]);
+  return { opcoes, erro, carregar };
+}
+
+export function Vencimentos() {
+  const { opcoes, erro, carregar } = useOpcoes();
+  const { porta, tentar } = usePortaDoGoverno();
+  const [{ parte, abrir }, setAberta] = useState(doEndereco);
+  const [ajustando, setAjustando] = useState<'leitor' | 'governo' | null>(null);
+  const [vez, setVez] = useState(0);
+
+  const presidente = porta.tipo === 'ligada' && porta.presidente;
+  // Desligada ou sem resposta, só há os papéis. Enquanto o servidor não responde, a parte que o endereço pediu espera por ele.
+  const naTela: Parte | null = parte === 'papeis' || porta.tipo === 'desligada' || porta.tipo === 'erro' ? 'papeis' : porta.tipo === 'lendo' ? null : parte;
+  const ir = (para: Parte, oQueAbrir: string | null = null) => setAberta({ parte: para, abrir: oQueAbrir });
+  const ajustar = (oQue: 'leitor' | 'governo') => {
+    setAjustando(oQue);
+    // Na volta, a gaveta que o endereço abriu não abre de novo.
+    ir(parte);
+  };
+  const aosDoGoverno = () => ajustar('governo');
+  const sairDosAjustes = () => {
+    setAjustando(null);
+    setTimeout(() => document.getElementById(TITULO[naTela ?? 'papeis'])?.focus(), 0);
+  };
+
+  return (
+    <>
+      {presidente && !ajustando && (
+        <div className="mb-4">
+          <Partes partes={PARTES} ativa={parte} aoEscolher={(p) => ir(p)} rotulo="Partes de Vencimentos" />
+        </div>
+      )}
+      {porta.tipo === 'erro' && !ajustando && (
+        <div className="mb-4">
+          <NaoAbriu tentar={tentar}>
+            {porta.presidente ? 'Não consegui ver agora as certidões, as caixas do governo e o Diário da Justiça.' : 'Não consegui ver agora se há certidão liberada para você.'} Os papéis
+            abaixo não dependem disso.
+          </NaoAbriu>
+        </div>
+      )}
+      <PapeisEPrazos
+        opcoes={opcoes}
+        erroOpcoes={erro}
+        carregarOpcoes={carregar}
+        governo={porta.tipo === 'ligada' ? { presidente } : null}
+        vez={vez}
+        escondida={!!ajustando || naTela !== 'papeis'}
+        aoAjustar={ajustar}
+      />
+      {!ajustando && naTela === null && <Carregando oQue="Abrindo…" />}
+      {!ajustando && naTela === 'caixas' && (
+        presidente ? (
+          <CaixasDoGoverno inicial={CAIXAS_DO_GOVERNO.find((c) => c === abrir) ?? null} aoAjustar={aosDoGoverno} />
+        ) : (
+          <SoDoPresidente titulo="As caixas do governo ficam com o presidente" aoVoltar={() => ir('papeis')}>
+            Você vê os papéis da sua loja em Papéis e prazos. Chegou papel do governo na loja? {levarAoPresidente(opcoes)}
+          </SoDoPresidente>
+        )
+      )}
+      {!ajustando && naTela === 'diario' && (
+        presidente ? (
+          <DiarioDaJustica inicial={ehId(abrir) ? abrir : null} aoAjustar={aosDoGoverno} aoVerACaixaDaJustica={() => ir('caixas', 'justica')} />
+        ) : (
+          <SoDoPresidente titulo="O Diário da Justiça fica com o presidente" aoVoltar={() => ir('papeis')}>
+            Processo e publicação são da empresa. Recebeu um papel da Justiça na loja? {levarAoPresidente(opcoes)}
+          </SoDoPresidente>
+        )
+      )}
+      {ajustando === 'leitor' && (
+        <AjustesDoLeitor
+          aoVoltar={sairDosAjustes}
+          aoSalvar={() => carregar(true)}
+          outra={presidente ? { rotulo: 'Ajustes das certidões e das caixas', aoIr: aosDoGoverno } : undefined}
+        />
+      )}
+      {ajustando === 'governo' && (
+        <AjustesDoGoverno
+          voltar={VOLTAR[parte]}
+          aoVoltar={sairDosAjustes}
+          aoSalvar={() => setVez((n) => n + 1)}
+          outra={opcoes?.leitor ? { rotulo: 'Ajustes da leitura dos papéis', aoIr: () => ajustar('leitor') } : undefined}
+        />
+      )}
+    </>
+  );
+}
+
+/** O Mister só leva o papel do gerente ao presidente com o leitor de documentos ligado e o ajuste dele em pé. */
+const levarAoPresidente = (o: OpcoesDeVencimentos | null) =>
+  o?.leitor?.mandaAoPresidente.length ? 'Mande a foto ao Mister: ele leva ao presidente.' : 'Mostre ao presidente no mesmo dia: o prazo pode já estar contando.';

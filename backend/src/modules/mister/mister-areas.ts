@@ -90,6 +90,10 @@ const DO_AVISO: Record<string, Area> = {
   obrigacao_pedido: 'Contabilidade',
   obrigacao_caixa: 'Financeiro',
   obrigacao_decimo: 'Financeiro',
+  // Certidões e caixas do governo (G3): a caixa da Justiça e o Diário são do jurídico; o resto, da contabilidade.
+  governo_certidao: 'Contabilidade',
+  governo_caixa: 'Contabilidade',
+  governo_justica: 'Jurídico',
   // Notas de compra (N3): o que chega ao gerente fica em Compras (ele não vê a área Fiscal); responder à SEFAZ é Fiscal.
   nota_compra_prontas: 'Fiscal',
   nota_compra_desconhecido: 'Fiscal',
@@ -139,5 +143,11 @@ const DO_PROCEDIMENTO: Record<string, Area> = {
   nao_conheco_nota: 'Fiscal',
   aceitar_diferenca: 'Financeiro',
   fechar_conciliacao: 'Financeiro',
+  caixa_olhada: 'Contabilidade',
+  guardar_lista_do_bc: 'Contabilidade',
+  guardar_certidao: 'Contabilidade',
+  certidao_nao_saiu: 'Contabilidade',
+  publicacao_da_empresa: 'Jurídico',
+  publicacao_nao_e: 'Jurídico',
 };
 export const areaDoProcedimento = (procedimento: unknown): Area | null => DO_PROCEDIMENTO[String(procedimento)] ?? null;

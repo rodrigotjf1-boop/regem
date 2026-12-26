@@ -297,6 +297,8 @@ describe('Mister — o que o modelo recebe', () => {
       'conciliacao_do_banco',
       // Agenda de impostos, fase O3 (fora da conversa até `AGENDA_OBRIGACOES=1`).
       'consultar_agenda',
+      // Certidões e caixas do governo, fase G3 (fora da conversa até `CERTIDOES_E_CAIXAS=1`).
+      'certidoes_e_caixas',
       'como_usar_o_regem',
       'conversas_anteriores',
       'anotar_o_que_falta',
