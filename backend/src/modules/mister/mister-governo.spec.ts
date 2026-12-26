@@ -1,5 +1,5 @@
 // As certidões, as caixas do governo e o Diário pela conversa (G3): quem pode o quê, o que cada toque faz, o que fica anotado e o que a recusa
-// diz. Os serviços da tela aqui são de mentira; as frases e as contas são as de verdade. Com o banco, em `governo-pg.spec.ts`.
+// diz. Os serviços da tela aqui são de mentira; as frases e as contas são as de verdade. Com o banco, em `mister-governo-pg.spec.ts`.
 import { ConflictException, HttpException, Logger } from '@nestjs/common';
 import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
