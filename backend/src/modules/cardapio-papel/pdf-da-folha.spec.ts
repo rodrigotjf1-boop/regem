@@ -1,25 +1,10 @@
-import { inflateSync } from 'node:zlib';
+import { ASTERISCO } from '../../common/avisos-do-prato';
 import { desenharFolha, paraAFonte, quebrarLinhas, repartir, type CabecalhoDaFolha, type MedidaDaPeca } from './pdf-da-folha';
 import type { Folha, ItemDaFolha } from './folha';
+import { paginasDoPdf } from './paginas-do-pdf.teste-spec';
 
 // O PDF do cardápio de papel (PA-3, PA-4, PA-6 e PA-8): o que está escrito em cada página, e a divisão em colunas que nunca
 // separa o nome do preço, nem o título do primeiro item.
-
-/** O texto de cada página do PDF do pdfkit, na ordem (a letra padrão sai em hexadecimal, num trecho comprimido por página). */
-function paginasDoPdf(pdf: Buffer): string[] {
-  return [...pdf.toString('latin1').matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)]
-    .map((m) => {
-      try {
-        return inflateSync(Buffer.from(m[1], 'latin1')).toString('latin1');
-      } catch {
-        return '';
-      }
-    })
-    .filter((s) => /<[0-9a-f]+>/.test(s) && / Tf/.test(s))
-    .map((s) =>
-      [...s.matchAll(/\[([^\]]*)\] TJ/g)].map((t) => [...t[1].matchAll(/<([0-9a-f]+)>/g)].map((h) => Buffer.from(h[1], 'hex').toString('latin1')).join('')).join('\n'),
-    );
-}
 
 const item = (nome: string, centavos: number | null, mais: Partial<ItemDaFolha> = {}): ItemDaFolha => ({
   id: nome,
@@ -171,6 +156,16 @@ describe('desenharFolha', () => {
     expect(itens.filter((i) => !linhas.has(i.nome))).toEqual([]);
     // A letra grande gasta mais papel com o mesmo cardápio.
     expect(paginasDoPdf(await desenharFolha(grande, cab, 'grande')).length).toBeGreaterThan(paginas.length);
+  }, 30_000);
+
+  it('a frase do asterisco sai inteira no pé de toda página, na letra normal e na grande', async () => {
+    const itens = Array.from({ length: 90 }, (_, i) => item(i ? `Produto ${i + 1}` : 'Hambúrguer ao ponto *', 1000 + i));
+    for (const letra of ['normal', 'grande'] as const) {
+      const paginas = paginasDoPdf(await desenharFolha(folha([{ nome: 'Tudo', itens }]), { ...cab, asterisco: `* ${ASTERISCO}` }, letra));
+      expect(paginas.length).toBeGreaterThan(letra === 'normal' ? 0 : 1);
+      expect(paginas[0]).toContain('Hambúrguer ao ponto *');
+      for (const p of paginas) expect(p.replace(/\n/g, ' ')).toContain(`* ${ASTERISCO}`);
+    }
   }, 30_000);
 
   it('nome que a letra não escreve e logotipo que o PDF não lê não impedem a folha', async () => {

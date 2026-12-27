@@ -8,7 +8,10 @@ import { RequirePerm } from '../../auth/require-perm.decorator';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { AuthUser } from '../../auth/auth-user';
+import { idDaRota, lerPelaPorta } from '../cozinha/dto/cozinha.dto';
+import { fonteDaRota, PrazoDaEtiquetaDto } from './dto/prazo-da-etiqueta.dto';
 import { EtiquetaValidadeService } from './etiqueta-validade.service';
+import { PrazosDaEtiquetaService } from './prazos-da-etiqueta.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const GESTAO = ['presidente', 'gerente', 'supervisao'];
@@ -28,7 +31,10 @@ const TODOS = ['presidente', 'gerente', 'supervisao', 'execucao'];
 @Controller('etiquetas-validade')
 @UseGuards(JwtAuthGuard, RolesGuard, PermissoesGuard)
 export class EtiquetaValidadeController {
-  constructor(private readonly service: EtiquetaValidadeService) {}
+  constructor(
+    private readonly service: EtiquetaValidadeService,
+    private readonly prazos: PrazosDaEtiquetaService,
+  ) {}
 
   @Get('template')
   @Roles(...GESTAO)
@@ -49,6 +55,21 @@ export class EtiquetaValidadeController {
   @RequirePerm('estoque', 'ver')
   fontes(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null) {
     return this.service.fontes(user.tenantId, atual);
+  }
+
+  // O prazo cadastrado contra o máximo do estado da loja (mig 628): a tela avisa e propõe a troca; gerar a etiqueta não passa por aqui.
+  @Get('prazos')
+  @Roles(...GESTAO)
+  @RequirePerm('estoque', 'ver')
+  lerPrazos(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null) {
+    return this.prazos.ler(user.tenantId, atual);
+  }
+
+  @Put('prazos/:fonte/:id')
+  @Roles(...GESTAO)
+  @RequirePerm('estoque', 'editar')
+  mudarPrazo(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Param('fonte') fonte: string, @Param('id') id: string, @Body() dto: unknown) {
+    return this.prazos.mudar(user, atual, fonteDaRota(fonte), idDaRota(id), lerPelaPorta(PrazoDaEtiquetaDto, dto));
   }
 
   // `?situacao=vivas` = só as fechadas e em uso (a aba Etiquetas). Sem o parâmetro, as 300 mais

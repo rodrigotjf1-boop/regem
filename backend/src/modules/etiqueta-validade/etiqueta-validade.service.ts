@@ -93,8 +93,8 @@ const ehDia = (s: unknown): s is string =>
 // régua: antes a lista tirava o produto excluído e a geração aceitava o id dele — a gaveta aberta antes da exclusão gravava uma
 // etiqueta com o nome do produto removido. O que não entra aqui (a validade ou os dias cadastrados, o saldo do lote) a geração
 // confere com o motivo próprio ("Cadastre a validade…", "Este lote já acabou…").
-const produtoVivo = () => and(eq(produto.controlaValidade, true), isNull(produto.deletedAt));
-const fichaViva = () => and(eq(fichaTecnica.ativo, true), isNull(fichaTecnica.deletedAt));
+export const produtoVivo = () => and(eq(produto.controlaValidade, true), isNull(produto.deletedAt));
+export const fichaViva = () => and(eq(fichaTecnica.ativo, true), isNull(fichaTecnica.deletedAt));
 /** O insumo vivo desta loja ou da rede (EST-R1-31, V4). */
 const insumoVivo = (loja: string | null) => and(isNull(itemEstoque.deletedAt), condUnidadeOuRede(itemEstoque.unidadeId, loja));
 /** O lote vivo (com o `innerJoin` do insumo): não excluído nem esgotado, com validade, o insumo dele vivo, e os dois da loja. */

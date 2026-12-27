@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -23,7 +24,10 @@ import { AuthUser } from '../../auth/auth-user';
 import { EstoqueService } from './estoque.service';
 import { hojeISO, somarDias } from '../../common/data';
 import { ProdutosPlanilhaService } from './produtos-planilha.service';
+import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
+import { idDaRota } from '../cozinha/dto/cozinha.dto';
 import { MovimentacoesService } from './movimentacoes.service';
+import { ConferirRotuloDto } from './dto/conferir-rotulo.dto';
 import { CreateItemDto } from './dto/create-item.dto';
 import { CreateMovimentoDto } from './dto/create-movimento.dto';
 
@@ -70,6 +74,20 @@ export class EstoqueController {
     @Body() dto: CreateItemDto,
   ) {
     return this.service.updateItem(user.tenantId, id, dto, atual, user);
+  }
+
+  // "Conferi o rótulo", da tela Avisos ao cliente (mig 628): só os alérgenos e o álcool deste insumo, também do compartilhado pela rede.
+  @Post('itens/:id/rotulo')
+  @HttpCode(200)
+  @Roles('presidente', 'gerente', 'supervisao')
+  @RequirePerm('estoque', 'editar')
+  conferirRotulo(
+    @CurrentUser() user: AuthUser,
+    @UnidadeAtual() atual: string | null,
+    @Param('id') id: string,
+    @Body() dto: unknown,
+  ) {
+    return this.service.conferirRotulo(user.tenantId, idDaRota(id), lerPelaPorta(ConferirRotuloDto, dto), atual, user);
   }
 
   // Excluir produto: só gerente e presidente. A 1ª rota diz ANTES se pode e, se não, por quê

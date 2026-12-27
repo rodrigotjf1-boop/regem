@@ -169,6 +169,7 @@ export const CAMPOS_CATALOGO: { key: string; label: string; grupo: GrupoPerfil }
   { key: 'pagamento', label: 'Forma de pagamento (troco se dinheiro)', grupo: 'cliente' },
   { key: 'troco', label: 'Troco (dinheiro: valor e quanto levar)', grupo: 'cliente' },
   { key: 'bandeiras', label: 'Bandeiras', grupo: 'cliente' },
+  { key: 'pacote', label: 'Pacote da entrega (o que contém e o lacre)', grupo: 'cliente' },
   { key: 'avisoFiscal', label: 'Aviso fiscal / dados fiscais', grupo: 'cliente' },
   { key: 'qrcode', label: 'QR code (entregador/pesquisa/link)', grupo: 'cliente' },
   // Movimentos de caixa (sangria/suprimento/fechamento)
@@ -280,6 +281,9 @@ const ENTREGADOR: PerfilCupom = {
     C('pagamento', 'Forma de pagamento'),
     C('troco', 'Troco (dinheiro: valor e quanto levar)', { negrito: true }),
     C('bandeiras', 'Bandeiras'),
+    // O que o pacote contém e as duas frases (mig 628). Quem liga e desliga é Configurações › Cozinha e alimentos; desligado, o campo
+    // não imprime nada. Aqui a loja escolhe só o lugar e o tamanho.
+    C('pacote', 'Pacote da entrega (o que contém e o lacre)', { negrito: true, alinhamento: 'centro', fixo: true }),
     C('avisoFiscal', 'Aviso fiscal / dados fiscais', { negrito: true, alinhamento: 'centro', fixo: true }),
     C('qrcode', 'QR do entregador (avança p/ em rota)', { alinhamento: 'centro' }),
   ],

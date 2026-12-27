@@ -64,6 +64,9 @@ describe('cardápio em imagem — os nomes, a limpeza e as legendas', () => {
   it('o aviso da foto vai por último, só na última folha', () => {
     expect(legendasDasFolhas('L', 2, 'https://x', 0, '📷 dica')).toEqual(['Cardápio · L (1 de 2)', 'Cardápio · L (2 de 2)\nCom as fotos: https://x\n📷 dica']);
     expect(legendasDasFolhas('L', 1, 'https://x', 0, null)).toEqual(['Cardápio · L\nCom as fotos: https://x']);
+    // A frase do asterisco fecha a última, e só quando o cardápio tem algum prato cru ou mal passado.
+    expect(legendasDasFolhas('L', 2, 'https://x', 0, '📷 dica', 'A frase da regra.')).toEqual(['Cardápio · L (1 de 2)', 'Cardápio · L (2 de 2)\nCom as fotos: https://x\n📷 dica\n* A frase da regra.']);
+    expect(legendasDasFolhas('L', 1, 'https://x', 0, null, undefined)).toEqual(['Cardápio · L\nCom as fotos: https://x']);
   });
 });
 

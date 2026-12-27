@@ -26,6 +26,8 @@ export interface ItemDaFolha {
   preco: string;
   /** O preço de antes (a promoção), riscado ao lado; null sem promoção. */
   de: string | null;
+  /** Cru ou mal passado: o nome leva o asterisco, e a legenda da última folha, a frase dele. */
+  cru?: true;
 }
 
 /** Tudo o que a folha escreve — a "impressão digital" sai daqui: o mesmo conteúdo, as mesmas imagens. */
@@ -128,7 +130,12 @@ export function corLegivel(cor: unknown): string {
 export function folhaDoMenu(menu: any, link: string): FolhaDoCardapio {
   const produtos: any[] = Array.isArray(menu?.produtos) ? menu.produtos : [];
   const cats: any[] = Array.isArray(menu?.categorias) ? menu.categorias : [];
-  const item = (p: any): ItemDaFolha => ({ nome: textoDaFolha(p?.nome), desc: textoDaFolha(p?.descricao), ...precoDoItem(p) });
+  const item = (p: any): ItemDaFolha => ({
+    nome: textoDaFolha(p?.nome),
+    desc: textoDaFolha(p?.descricao),
+    ...precoDoItem(p),
+    ...(p?.avisos?.cru === true ? { cru: true as const } : {}),
+  });
   const conhecidas = new Set(cats.map((c) => c?.id));
   const extrasDe = (p: any): any[] => (Array.isArray(p?.categoriasExtras) ? p.categoriasExtras : []);
   const estaEm = (p: any, id: unknown) => p?.categoriaId === id || extrasDe(p).includes(id);
@@ -308,7 +315,9 @@ function desenharFolha(f: FolhaDoCardapio, paginas: Bloco[][][], p: number, comD
         t.retangulo(xDe - wDe, yDe + Math.round(t.baseDaLinha('peq') * 0.62), wDe, 2, CINZA);
         fimDoNome = xDe - wDe - 18;
       }
-      t.texto(t.caber(it.nome, 'item', Math.max(40, fimDoNome - x)), x, y, { tamanho: 'item', cor: TINTA });
+      // O asterisco vem depois do corte: o nome comprido perde letras, nunca a marca.
+      const marca = it.cru ? ' *' : '';
+      t.texto(`${t.caber(it.nome, 'item', Math.max(40, fimDoNome - x - (marca ? t.medir(marca, 'item') : 0)))}${marca}`, x, y, { tamanho: 'item', cor: TINTA });
       if (comDesc && it.desc) t.texto(t.caber(it.desc, 'desc', larguraCol), x, y + 33, { tamanho: 'desc', cor: CINZA });
       y += b.hi;
       t.retangulo(x, y - 9, larguraCol, 1, LINHA);

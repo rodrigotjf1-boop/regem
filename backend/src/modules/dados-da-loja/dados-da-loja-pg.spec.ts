@@ -1,0 +1,33 @@
+import { provaDoApagarPelaTela } from './apagar-pela-tela.teste-spec';
+import { provaDoApagarPeloMapa } from './apagar-pelo-mapa.teste-spec';
+import { provaDosAvisos } from './avisos-pg.teste-spec';
+import { BancoDaNuvem, bancoDaNuvem } from './banco-da-nuvem.teste-spec';
+import { provaDaCopia } from './copia-pg.teste-spec';
+import { provaDaGravacao } from './gravacao-pg.teste-spec';
+import { provaDosPedidos } from './pedidos-pg.teste-spec';
+import { provaDeQuemE } from './quem-e-pg.teste-spec';
+import { provaDasRespostas } from './respostas-pg.teste-spec';
+
+// A área inteira com Postgres, num banco só: montar todas as migrations no modo da nuvem é o que leva tempo, e as tabelas daqui são `@cloud-only`.
+// Cada prova abre a própria empresa e não vê as das outras.
+
+jest.setTimeout(60_000);
+const descrever = process.env.TEST_PG_URL ? describe : describe.skip;
+if (!process.env.TEST_PG_URL) console.warn('dados-da-loja-pg.spec: sem TEST_PG_URL, as provas com o banco foram PULADAS');
+
+descrever('dados da loja (Postgres com todas as migrations)', () => {
+  let banco: BancoDaNuvem;
+  beforeAll(async () => {
+    banco = await bancoDaNuvem('dados_loja');
+  }, 300_000);
+  afterAll(() => banco?.fechar(), 60_000);
+
+  provaDoApagarPeloMapa(() => banco.url);
+  provaDosPedidos(() => banco.url);
+  provaDeQuemE(() => banco.url);
+  provaDoApagarPelaTela(() => banco.url);
+  provaDaCopia(() => banco.url);
+  provaDaGravacao(() => banco.url);
+  provaDosAvisos(() => banco.url);
+  provaDasRespostas(() => banco.url);
+});

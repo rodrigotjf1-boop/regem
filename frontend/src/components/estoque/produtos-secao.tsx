@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { copiaParaDuplicar, marcasConhecidas, marcasDe, nomeDeApoio, nomeDeCompra, textoDeBusca } from '@/lib/produto-compra';
+import { rotuloDaCopia } from '@/lib/rotulo-do-insumo';
 import type { ListaDeUnidades } from '@/lib/unidade-da-lista';
 import { ProdutoForm, equivalencia, type FichaDoProduto } from './produto-form';
 import { ImportarProdutos } from './importar-produtos';
@@ -247,7 +248,7 @@ export function ProdutosSecao({
           </button>
         )}
         {podeCriar && (
-          <button type="button" className={neutro} title="Duplicar" aria-label={`Duplicar ${i.nome}`} onClick={() => setForm({ item: copiaParaDuplicar(i), chave: `duplicar-${i.id}` })}>
+          <button type="button" className={neutro} title="Duplicar" aria-label={`Duplicar ${i.nome}`} onClick={() => setForm({ item: { ...copiaParaDuplicar(i), ...rotuloDaCopia(i) }, chave: `duplicar-${i.id}` })}>
             <Copy className="h-4 w-4" aria-hidden="true" /><span className={rotulo}>Duplicar</span>
           </button>
         )}

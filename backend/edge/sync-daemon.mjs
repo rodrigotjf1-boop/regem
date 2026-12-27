@@ -4485,6 +4485,15 @@ const SO_NUVEM = new Set([
   'vencimento_consumo',
   'vencimento_leitura_ajuste',
   'ponto_afastamento',
+  // Dados pessoais e câmeras da loja (fase CD1, mig 624): os ajustes, o pedido de cada pessoa com a prova, o que aconteceu, o código
+  // no telefone do cadastro, a cópia cifrada e o teto do PIN. Só a nuvem grava e lê; a limpeza dos dados desce à loja pelas tabelas
+  // de sempre.
+  'dados_ajuste',
+  'dados_pedido',
+  'dados_pedido_evento',
+  'dados_codigo',
+  'dados_arquivo',
+  'dados_pin',
   // A conciliação de vendas, taxas e banco (fase CN1, mig 619, @cloud-only; CN-17): os ajustes, a taxa combinada com o contrato,
   // o que cada canal informou, e o que a pessoa decidiu (o casamento, o ajuste, a marca e o mês fechado). O extrato do banco só
   // existe na nuvem (mig 499), e só ela grava e lê.
@@ -4499,6 +4508,31 @@ const SO_NUVEM = new Set([
   'conciliacao_mes',
   'conciliacao_fechamento',
   'conciliacao_fechamento_item',
+  // Prazos das pessoas e sindicato (fase D1, mig 625): os dados que faltavam de cada pessoa, o histórico do que foi feito e
+  // adiado, o comprovante da rescisão, as férias combinadas, a convenção que cada loja segue, os ajustes e o teto do PIN. Só a
+  // nuvem grava e lê. As férias combinadas descem ao servidor da loja pelo `dia_especial`, como as marcadas na Escala.
+  'prazo_pessoa_dados',
+  'prazo_pessoa_evento',
+  'prazo_pessoa_comprovante',
+  'prazo_pessoa_ferias',
+  'prazo_pessoa_convencao',
+  'prazo_pessoa_convencao_loja',
+  'prazo_pessoa_ajuste',
+  'prazo_pessoa_pin',
+  // O pedido pronto, o preço, o envio e a cotação (Compras e fornecedores, mig 623, @cloud-only): os ajustes, os dias de entrega de
+  // cada fornecedor (fora de `fornecedor`, que sincroniza), o que a pessoa disse de cada insumo, os rascunhos, o que saiu a cada
+  // fornecedor e o preço público da Conab. Só a nuvem faz a conta e manda; o pedido vira `compra_lista`, que desce para a loja como sempre.
+  'compra_ajuste',
+  'compra_fornecedor',
+  'compra_insumo',
+  'compra_cotacao',
+  'compra_rascunho',
+  'compra_rascunho_item',
+  'compra_rascunho_loja',
+  'compra_envio',
+  'compra_pin',
+  'conab_preco',
+  'conab_leitura',
 ]);
 
 // LEGADO SEM USO: tabelas criadas nas migrations de fundação (002/003) para recursos que

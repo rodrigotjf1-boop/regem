@@ -12,6 +12,7 @@ import { DeliveryService } from '../delivery/delivery.service';
 import { EdgeAlteracoesProcessor } from '../delivery/edge-alteracoes.processor';
 import { EntregadorService } from '../entregador/entregador.service';
 import { comTravaDaEmpresa } from '../../common/corrida-de-catalogo';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -314,6 +315,25 @@ descrever('pedido alterado pela equipe (Postgres real)', () => {
     const kds = await cartaoNoKds(l, p.comandaId);
     expect(kds.cartoes[0]).toMatchObject({ alteracaoNaoVista: false, alteradoEm: null });
     expect(kds.cartoes[0].enderecoMudouEm).not.toBeNull();
+  });
+
+  it('a trilha diz QUE o endereço e o recado mudaram, sem o texto deles; o painel lê o texto da alteração', async () => {
+    const l = await loja();
+    const p = await pedidoAceito(l);
+    auditados.length = 0;
+    await delivery.alterar(equipe(l), p.id, {
+      endereco: { rua: 'Travessa do Teste', numero: '731', bairroId: l.jardim, referencia: 'portão verde' },
+      observacao: 'chamar pela Marina',
+    } as any);
+    const daMudanca = auditados.filter((a) => a.acao === 'alterou_pedido');
+    expect(daMudanca).toHaveLength(1);
+    expect(daMudanca[0].detalhe.mudanca).toBe('endereço novo · recado para o entregador');
+    expect(semSorteio(auditados)).not.toMatch(/Travessa|731|Jardim América|portão|Marina/i);
+    const [a] = (await delivery.alteracoesDoPedido(l.t, p.id) as any).alteracoes;
+    expect(a.mudanca).toMatchObject({
+      endereco: { para: 'Travessa do Teste, 731 · Jardim América', referencia: 'portão verde' },
+      observacao: { nova: 'chamar pela Marina' },
+    });
   });
 
   it('a mesma alteração mandada duas vezes entra uma vez; duas alterações juntas entram uma depois da outra', async () => {

@@ -12,10 +12,10 @@
 // assim que a regra de São Paulo entra sozinha em 01/02/2027, sem ninguém mexer em nada, e sem mudar o que já foi medido (a linha
 // da medida guarda o limite do dia dela). Sem saber o estado da loja, vale a nacional, e a tela diz que não sabe.
 //
-// PARA A S2 (as marcas "contém álcool" e "cru ou mal passado", e o prazo máximo da etiqueta por estado): acrescente o assunto em
-// `NUMEROS_DA_REGRA` com a mesma linha (norma, onde, página, valor) e, se precisar, a norma em `NORMAS`. O `ate` já existe para a
-// norma que deixa de valer (a de São Paulo que vale até 31/01/2027 é o caso). Texto de regra (o do asterisco, por exemplo) também
-// cita a norma por `citarNorma`.
+// ASSUNTO NOVO: a linha entra em `NUMEROS_DA_REGRA` (norma, onde, página, valor) e, se precisar, a norma em `NORMAS`. O `ate` já
+// existe para a norma que deixa de valer (a de São Paulo que vale até 31/01/2027 é o caso, e continua fora daqui: o texto oficial dela
+// ainda não foi lido). A regra que MANDA fazer, sem número (o lacre, o asterisco), é a linha de valor 1, e quem pergunta por ela usa
+// `exigencia`. Texto de regra também cita a norma por `citarNorma`.
 
 export interface Norma {
   id: string;
@@ -117,6 +117,27 @@ export const NUMEROS_DA_REGRA = {
   amostra_horas: [cvs('art. 99, VI', 21, 96)],
   amostra_min: [cvs('art. 99, VI', 21, -18)],
   amostra_max: [cvs('art. 99, VI', 21, 4)],
+  /** A ETIQUETA DE VALIDADE: por quantos dias, no máximo, vale o que a loja preparou ou abriu e guardou refrigerado, por tipo de comida.
+   *  A nacional dá um número só, para o alimento preparado e guardado a 4 °C ou menos. Quando o fabricante diz o prazo no rótulo, vale o
+   *  dele (art. 44, começo). O congelado usa `congelado_dias`. */
+  etiqueta_pronta: [rdc('item 4.8.17', 5), cvs('art. 44, II', 13, 3)],
+  etiqueta_maionese: [rdc('item 4.8.17', 5), cvs('art. 44, II', 13, 2)],
+  etiqueta_moida: [rdc('item 4.8.17', 5), cvs('art. 44, II', 13, 2)],
+  etiqueta_verdura: [rdc('item 4.8.17', 5), cvs('art. 44, II', 13, 3)],
+  etiqueta_doce: [rdc('item 4.8.17', 5), cvs('art. 44, II', 13, 3)],
+  etiqueta_peixe: [rdc('item 4.8.17', 5), cvs('art. 44, II', 13, 1)],
+  etiqueta_peixe_cru: [rdc('item 4.8.17', 5), cvs('art. 44, II', 13, 3)],
+  /** Até quantos graus esse prazo vale. */
+  etiqueta_graus: [rdc('item 4.8.17', 4), cvs('art. 44, II', 13, 4)],
+  etiqueta_graus_verdura: [rdc('item 4.8.17', 4), cvs('art. 44, II', 13, 5)],
+  etiqueta_graus_peixe: [rdc('item 4.8.17', 4), cvs('art. 44, II', 13, 2)],
+  /** O CARDÁPIO avisa os alérgenos; o glúten, a lactose e o álcool; e o que é cru ou mal passado, com o asterisco (1 = manda). */
+  avisar_alergenos: [cvs('art. 182', 33, 1)],
+  avisar_gluten_lactose_alcool: [cvs('art. 183', 33, 1)],
+  avisar_cru: [cvs('art. 65, II', 16, 1)],
+  /** O PACOTE DA ENTREGA leva o lacre, com o aviso de não consumir se ele estiver rompido, e a frase do consumo imediato (1 = manda). */
+  pacote_lacre: [cvs('art. 112', 23, 1)],
+  pacote_frase: [cvs('art. 113', 23, 1)],
 } as const satisfies Record<string, readonly LinhaDaRegra[]>;
 
 export type AssuntoDaRegra = keyof typeof NUMEROS_DA_REGRA;
@@ -161,6 +182,24 @@ export function normaQueVem(uf: string | null, dia: string): { norma: Norma; fal
   return { norma: futuras[0], faltam: dias(futuras[0].desde) - dias(dia) };
 }
 
+/** A regra que MANDA fazer (as linhas de valor 1): já vale na loja, vai valer, ou não pede. */
+export interface Exigencia {
+  situacao: 'vale' | 'vem' | 'nao_pede';
+  /** O primeiro dia em que vale, e quantos dias faltam (0 = já vale). */
+  desde: string | null;
+  faltam: number;
+  fonte: string | null;
+}
+export function exigencia(assunto: AssuntoDaRegra, uf: string | null, dia: string): Exigencia {
+  const hoje = numeroDaRegra(assunto, uf, dia);
+  if (hoje) return { situacao: 'vale', desde: hoje.norma.desde, faltam: 0, fonte: citarNorma(hoje) };
+  const vem = normaQueVem(uf, dia);
+  const depois = vem ? numeroDaRegra(assunto, uf, vem.norma.desde) : null;
+  return vem && depois
+    ? { situacao: 'vem', desde: vem.norma.desde, faltam: vem.faltam, fonte: citarNorma(depois) }
+    : { situacao: 'nao_pede', desde: null, faltam: 0, fonte: null };
+}
+
 /** A norma do estado em vigor no dia, ou nula (vale só a nacional). */
 export function normaDoEstado(uf: string | null, dia: string): Norma | null {
   if (!uf) return null;
@@ -174,6 +213,10 @@ export function normaDoEstado(uf: string | null, dia: string): Norma | null {
 const NORMAS_DE_FORA: readonly { nome: string; uf: string; ate: string }[] = [{ nome: 'Portaria CVS 5/2013', uf: 'SP', ate: '2027-01-31' }];
 export const normaDeFora = (uf: string | null, dia: string): { nome: string; ate: string } | null =>
   (uf && !normaDoEstado(uf, dia) && NORMAS_DE_FORA.find((n) => n.uf === uf && dia <= n.ate)) || null;
+
+/** Como a frase chama o estado que tem norma aqui. Estado sem norma na tabela não vira frase; se um dia virar, sai a sigla. */
+const NOMES_DOS_ESTADOS: Readonly<Record<string, string>> = { SP: 'São Paulo' };
+export const nomeDoEstadoDaNorma = (uf: string): string => NOMES_DOS_ESTADOS[uf] ?? uf;
 
 /** "RDC 216/2004, da Anvisa, item 4.8.16" ou "Portaria CVS 3/2026, de São Paulo, art. 48, página 13". */
 export function citarNorma(n: Pick<NumeroDaRegra, 'norma' | 'onde' | 'pagina'>): string {

@@ -138,6 +138,7 @@ export default async function roteiroClube({ nav, base, ok, foto: arquivoFoto, l
       if (p === '/marketing/clube/config' && metodo === 'PUT') {
         const corpo = JSON.parse(route.request().postData() || '{}');
         enviados.push(corpo);
+        if (o.presa) await o.presa; // a resposta segurada: a pessoa muda outra coisa no meio
         if (typeof corpo.minimo === 'number') minimo = corpo.minimo;
         if (corpo.surpresaForma) forma = corpo.surpresaForma;
         if (typeof corpo.albumSelos === 'number' || Array.isArray(corpo.albumPremios)) {
@@ -200,6 +201,29 @@ export default async function roteiroClube({ nav, base, ok, foto: arquivoFoto, l
   }
   const dialogo = (page) => page.waitForSelector('[role="dialog"], [role="alertdialog"]', { timeout: 10000 });
   const fechou = (page) => page.waitForSelector('[role="dialog"], [role="alertdialog"]', { state: 'detached', timeout: 5000 });
+
+  {
+    // O ajuste mudado ENQUANTO outro salva continua na tela, por salvar (ERR-2043).
+    let soltar = () => {};
+    const o = { presa: new Promise((r) => (soltar = r)) };
+    const { ctx, page, erros, enviados } = await abrir(1280, 900, o);
+    const minimo = page.getByLabel('Pedido mínimo para contar');
+    const album = page.getByRole('switch', { name: 'Álbum de selos' });
+    await minimo.waitFor({ timeout: 30000 });
+    await minimo.fill('40');
+    await page.getByRole('button', { name: 'Salvar alterações' }).click();
+    await page.getByRole('button', { name: 'Salvando' }).waitFor({ timeout: 5000 });
+    await album.click();
+    soltar();
+    await page.waitForSelector('text=Clube salvo.', { timeout: 5000 });
+    await page.waitForSelector('text=1 alteração ainda não salva', { timeout: 5000 });
+    ok((await album.getAttribute('aria-checked')) === 'true' && (await minimo.inputValue()) === '40', 'salvar um ajuste e mudar outro no meio: o que mudou no meio continua ligado, por salvar');
+    await page.getByRole('button', { name: 'Salvar alterações' }).click();
+    await page.waitForSelector('text=alteração ainda não salva', { state: 'detached', timeout: 5000 });
+    ok(JSON.stringify(enviados) === JSON.stringify([{ minimo: 40 }, { albumAtivo: true }]), `e se salva depois, sozinho (${umaLinha(JSON.stringify(enviados))})`);
+    ok(erros.length === 0, `sem erro na tela (${umaLinha(erros.join(' | '))})`);
+    await ctx.close();
+  }
 
   for (const w of larguras) {
     const { ctx, page, erros, enviados } = await abrir(w, 900);

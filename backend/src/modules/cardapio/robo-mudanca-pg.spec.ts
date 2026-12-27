@@ -86,7 +86,10 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
   const pool = new Pool({ connectionString: URL_PG });
   const db = drizzle(pool, { schema }) as any;
   const q = (s: string, p: any[] = []) => pool.query(s, p).then((r) => r.rows);
-  const auditoria = { registrar: async () => undefined } as any;
+  /** A trilha que os serviços gravariam: o texto da pessoa (o endereço, o motivo dela, a mensagem a ela) não entra. */
+  const trilha: any[] = [];
+  const daTrilha = (acao: string, entidadeId: string) => trilha.filter((x) => x.acao === acao && x.entidadeId === entidadeId);
+  const auditoria = { registrar: async (e: any) => void trilha.push(e) } as any;
   const eventos = { emit: () => true } as any;
   const fiscal = new FiscalService(db, auditoria);
   const producao = new ProducaoPedidoService(db, auditoria, eventos);
@@ -1043,6 +1046,10 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
     const [depois] = await casos(l);
     expect(depois.detalhe.endereco.mudado).toMatchObject({ taxa: 6, alteracaoId: a.id, porId: l.gestor });
     expect(depois.responsavel_id).toBe(l.gestor);
+    // A trilha aponta a alteração, onde o endereço está; ela mesma não o repete.
+    expect(daTrilha('mudou_endereco_depois_que_saiu', caso.id).map((x) => x.detalhe)).toEqual([
+      { pedido: expect.anything(), pedidoId: p.id, alteracao: a.id, situacao: 'aplicada', taxa: 6 },
+    ]);
 
     // Mudou na nuvem, na hora: o cliente recebe já — e a rotina não manda de novo (a marca é na alteração).
     const doCliente = await esperar(async () => l.doCliente(), (x) => x.length > 0);
@@ -1353,6 +1360,9 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       const r: any = await travas.liberar(quem, p.id, { senha: '4321', motivo: 'entregador já está aqui' });
       expect(r).toEqual({ ok: true, liberadas: 1, liberadoPor: 'Ana de teste' });
       expect((await travaDe(p.id))[0]).toMatchObject({ situacao: 'liberada', motivo: 'entregador já está aqui', por_nome: 'Ana de teste' });
+      const [daLiberacao] = daTrilha('pedido.trava.liberar', p.id);
+      expect(daLiberacao.detalhe).toMatchObject({ letras: 'entregador já está aqui'.length, liberadoPor: 'Ana de teste', travas: [(await travaDe(p.id))[0].id] });
+      expect(daLiberacao.detalhe).not.toHaveProperty('motivo');
       // Liberado: o pedido segue como estava (sem a batata).
       const pronto: any = await deliveryComTrava.avancar(l.t, p.id);
       expect(pronto.status).toBe('pronto');
@@ -1396,6 +1406,8 @@ descrever('o robô muda o pedido já feito (Postgres)', () => {
       expect(r).toMatchObject({ ok: true, numero: '57', cancelado: true, pixDevolvido: null });
       const [ped] = await q(`select status, motivo_cancelamento from pedido_externo where id = $1`, [p.id]);
       expect(ped).toEqual({ status: 'cancelado', motivo_cancelamento: 'Cancelado pelo cliente (WhatsApp): tive um imprevisto' });
+      // A trilha diz que foi o cliente; o que ele escreveu fica no pedido.
+      expect(daTrilha('cancelou_delivery', p.comandaId).map((x) => x.detalhe)).toEqual([{ motivo: 'Cancelado pelo cliente (WhatsApp)' }]);
       // A cozinha: os cartões saem da fila com o motivo (o aviso ao KDS leva só a marca "pelo cliente").
       const cartoes = await q(`select status, obs from producao_pedido where comanda_id = $1`, [p.comandaId]);
       expect(cartoes.length).toBeGreaterThan(0);

@@ -201,6 +201,7 @@ export default async function roteiroCardapioDePapel({ nav, base, ok, foto, larg
         'Pausados agora no Regem: Milk-shake de morango com calda da casa, Batata rústica, Onion rings, Suco de uva integral, Água com gás e mais 2.',
         'Sem preço no balcão, não entra na folha: Monte o seu lanche.',
         'O preço da folha é o do balcão.',
+        'Os alérgenos e avisos',
       ],
       `${w}: a gaveta`,
     );

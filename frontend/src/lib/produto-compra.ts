@@ -178,8 +178,9 @@ export function linhasDoPedido(
 /**
  * "Duplicar" em Estoque › Produtos (pedido do dono, 27/11/2026: "auxiliar cadastros novos de um mesmo produto, porém de
  * outra marca"): a gaveta abre como produto NOVO (sem id), com o nome "(cópia)" para trocar, as marcas em branco e o resto
- * igual (categoria, unidade, conversões, fornecedores, setores, mínimo, validade, alérgenos). Ficam de fora o que é do
- * produto de origem: a ficha técnica ligada, o custo e o mínimo por loja. O saldo começa do zero, como todo produto novo.
+ * igual (categoria, unidade, conversões, fornecedores, setores, mínimo, validade). Ficam de fora o que é do produto de
+ * origem: a ficha técnica ligada, o custo e o mínimo por loja. O saldo começa do zero, como todo produto novo. Os alérgenos e o
+ * álcool passam sem a conferência, porque o rótulo da outra marca ninguém olhou: `rotuloDaCopia` (`lib/rotulo-do-insumo.ts`).
  */
 export function copiaParaDuplicar<T extends Record<string, any>>(i: T): T {
   const nome = String(i?.nome ?? '').trim();

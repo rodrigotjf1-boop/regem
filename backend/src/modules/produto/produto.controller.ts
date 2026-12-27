@@ -305,7 +305,7 @@ export class ProdutoController {
     return this.service.setProdutoComplementos(user.tenantId, id, dto?.ids ?? []);
   }
 
-  // Alérgenos do cardápio (mig 454, A8): a conferência de Cadastros › Cardápio › Alérgenos e a gaveta de um produto.
+  // Alérgenos do cardápio (mig 454, A8): a conferência de Cadastros › Cardápio › Avisos ao cliente e a gaveta de um produto.
   @Get('alergenos')
   alergenos(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null) {
     return this.service.alergenosDoCardapio(user.tenantId, atual);

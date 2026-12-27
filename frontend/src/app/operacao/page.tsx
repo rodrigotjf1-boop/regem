@@ -15,10 +15,11 @@ import {
   type ListaLida,
 } from '@/lib/lista-lida';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
+import { lerComprasDisponiveis } from '@/lib/api-compras-prontas';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { SkeletonList } from '@/components/ui/skeleton';
-import { AbasEstoque, ehAbaEstoque, veAsNotas, type AbaEstoque } from '@/components/estoque/abas-estoque';
+import { AbasEstoque, ehAbaEstoque, veAsNotas, veOsPrecos, type AbaEstoque } from '@/components/estoque/abas-estoque';
 import { NotasCompraSecao } from '@/components/estoque/notas-compra-secao';
 import { EmptyState } from '@/components/ui/empty-state';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
@@ -26,6 +27,7 @@ import { ProdutosSecao } from '@/components/estoque/produtos-secao';
 import { PainelSecao } from '@/components/estoque/painel-secao';
 import { ContagemSecao } from '@/components/estoque/contagem-secao';
 import { ComprasSecao } from '@/components/estoque/compras-secao';
+import { PrecosSecao } from '@/components/estoque/precos-secao';
 import { EtiquetasSecao } from '@/components/estoque/etiquetas-secao';
 import { RecebimentoSecao } from '@/components/estoque/recebimento-secao';
 import { ValidadesSecao } from '@/components/estoque/validades-secao';
@@ -108,7 +110,10 @@ export default function EstoquePage() {
     // Quem vem de `/fichas` (ou de um link) chega com a aba na URL: `/operacao?aba=validades`.
     const pedida = new URLSearchParams(window.location.search).get('aba');
     // "Notas de compra" só para quem a porta deixa ler (presidente e gerente); os outros ficam no Painel.
-    if (ehAbaEstoque(pedida) && pedida !== 'fichas' && (pedida !== 'notas' || veAsNotas(getCategoria()))) setSecao(pedida);
+    // "Preços", só depois de o servidor dizer que a parte existe aqui; quem já trocou de aba fica onde está.
+    if (pedida === 'precos') {
+      if (veOsPrecos()) void lerComprasDisponiveis().then((d) => d && setSecao((s) => (s === 'painel' ? 'precos' : s)));
+    } else if (ehAbaEstoque(pedida) && pedida !== 'fichas' && (pedida !== 'notas' || veAsNotas(getCategoria()))) setSecao(pedida);
     reload();
     lerAutoPausa();
   }, [reload, router, lerAutoPausa]);
@@ -216,7 +221,13 @@ export default function EstoquePage() {
         {secao === 'contagem' && <ContagemSecao itens={itens} aoMudarEstoque={reload} />}
 
         {/* ---------- COMPRAS (E3) ---------- */}
-        {secao === 'compras' && <ComprasSecao itens={itens} fornecedores={fornecedores} aoMudarEstoque={reload} />}
+        {secao === 'compras' && (
+          <ComprasSecao itens={itens} fornecedores={fornecedores} aoMudarEstoque={reload}
+            aoIrPara={(onde) => (onde === 'minimo' ? setSecao('produtos') : router.push(onde === 'ficha' ? '/fichas' : '/cadastros?secao=fornecedor'))} />
+        )}
+
+        {/* ---------- PREÇOS (compras prontas) — a aba só aparece com a chave ligada ---------- */}
+        {secao === 'precos' && <PrecosSecao />}
 
         {/* ---------- RECEBIMENTO ---------- */}
         {secao === 'recebimento' && <RecebimentoSecao itens={itens} fornecedores={fornecedores} aoMudarEstoque={reload} />}
