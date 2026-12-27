@@ -1,8 +1,12 @@
 // O QUE O PACOTE GUARDA, lido e gravado: o mês, o retrato de cada parte, a lista dos arquivos e a história dos links. Toda consulta leva a empresa, e quem
 // chama decide a transação. Uma lista nunca lê o conteúdo de uma parte nem os bytes de um arquivo: só a gaveta, a comparação e quem baixa os abrem.
+import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
-import { linhas, listaDeTexto, listaPg, type Executor } from './fontes/comum';
-import type { TipoDeArquivo } from './pacote.fatos';
+import { cifrar } from '../../common/cifra-segredo';
+import { conflito } from '../governo/governo.comum';
+import { idDaLoja, linhas, listaDeTexto, listaPg, type Executor } from './fontes/comum';
+import { ehPessoal, ehRefeito, MIME } from './pacote.arquivos';
+import type { ArquivoDoPacote, TipoDeArquivo } from './pacote.fatos';
 import { PARTES, type Cuida, type ParteId } from './pacote.partes';
 import type { Correcao, Envio, Historico, Mudou, PorQueParou, Recibo } from './pacote.recebimento';
 import { abrir, fechar, type Conteudo, type Linhas, type Retrato } from './pacote.retrato';
@@ -82,7 +86,7 @@ export async function soEstasPartes(tx: Executor, tenantId: string, mesId: strin
   await tx.execute(sql`delete from pacote_parte where mes_id = ${mesId}::uuid and tenant_id = ${tenantId}::uuid and parte <> all(${listaDeTexto(ficam)}::text[])`);
 }
 
-// ─── A lista dos arquivos ────────────────────────────────────────────────────────────────────────────────────────────────
+// ─── Os arquivos ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export type ArquivoGuardado = {
   id: string; parte: ParteId; tipo: TipoDeArquivo; alvo: string | null; lojaId: string | null; nome: string; detalhe: string; mime: string; bytes: number | null; refeito: boolean;
@@ -95,6 +99,28 @@ export async function lerArquivos(ex: Executor, tenantId: string, mesId: string,
     select id::text as id, parte, tipo, alvo, unidade_id::text as "lojaId", nome, detalhe, mime, bytes, refeito, feito_em as "feitoEm", apagado_em is not null as apagado
       from pacote_arquivo where mes_id = ${mesId}::uuid and tenant_id = ${tenantId}::uuid and parte = any(${listaDeTexto(partes)}::text[]) order by ordem, id`));
   return naOrdem(r.map((a): ArquivoGuardado => ({ ...a, bytes: a.bytes === null ? null : Number(a.bytes), feitoEm: new Date(a.feitoEm) })));
+}
+
+/** `guardado` nulo: ele se refaz na hora de baixar, e aqui fica só o nome dele. */
+export type NovoArquivo = Pick<ArquivoGuardado, 'parte' | 'tipo' | 'alvo' | 'lojaId' | 'nome' | 'detalhe'> & { guardado: { conteudo: Buffer; bytes: number; sha256: string } | null };
+/** O maior que cabe, já cifrado: o original de uns 30 MB. */
+const CABE = 40 * 1024 * 1024;
+
+/** Cifrar é conta de processador, e pode demorar: quem chama faz isto ANTES da transação. */
+export function paraGuardar(parte: ParteId, { tipo, alvo, lojaId, nome, detalhe }: ArquivoDoPacote, original: Buffer | null): NovoArquivo {
+  const conteudo = original && Buffer.from(cifrar(original), 'utf8');
+  if (conteudo && conteudo.length > CABE) throw conflito(`O arquivo ${nome} ficou grande demais para o pacote. Fale com o suporte do Regem.`, 'ARQUIVO_GRANDE');
+  return { parte, tipo, alvo, lojaId: idDaLoja(lojaId), nome, detalhe, guardado: original && conteudo ? { conteudo, bytes: original.length, sha256: createHash('sha256').update(original).digest('hex') } : null };
+}
+
+/** Os arquivos destas partes passam a ser estes. */
+export async function gravarArquivos(tx: Executor, tenantId: string, mesId: string, partes: readonly ParteId[], arquivos: readonly NovoArquivo[]): Promise<void> {
+  await tx.execute(sql`delete from pacote_arquivo where mes_id = ${mesId}::uuid and tenant_id = ${tenantId}::uuid and parte = any(${listaDeTexto(partes)}::text[])`);
+  for (const [ordem, a] of arquivos.entries())
+    await tx.execute(sql`
+      insert into pacote_arquivo (tenant_id, mes_id, parte, tipo, alvo, unidade_id, ordem, nome, detalhe, mime, pessoal, refeito, conteudo, bytes, sha256)
+      values (${tenantId}::uuid, ${mesId}::uuid, ${a.parte}, ${a.tipo}, ${a.alvo}, ${a.lojaId}::uuid, ${ordem}, ${a.nome}, ${a.detalhe}, ${MIME[a.tipo]}, ${ehPessoal(a.parte)}, ${ehRefeito(a.tipo)},
+              ${a.guardado?.conteudo ?? null}::bytea, ${a.guardado?.bytes ?? null}, ${a.guardado?.sha256 ?? null})`);
 }
 
 // ─── A história dos links ────────────────────────────────────────────────────────────────────────────────────────────────

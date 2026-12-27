@@ -190,28 +190,31 @@ export class PacoteRecadosService {
     return r.canal === 'whatsapp' ? { para: r.para, whatsapp } : { para: r.para, email };
   }
 
-  /** O link do mês, o da correção, o outro link e a cobrança. */
+  /** O link do mês, o da correção, o outro link e a cobrança. `emDia`: a pessoa já confirmou o mês e cada correção das partes dela, e não há o que cobrar. */
   private async doEnvio(r: DaFila): Promise<Pronto | null> {
     const cobranca = r.tipo === 'cobranca';
     const [v] = linhas(await this.db.execute(sql`
-      select v.nome, v.tipo, v.partes, to_char(v.vale_ate, 'YYYY-MM-DD') as "valeAte", v.vence_em > now() as vale, m.mes, p.email, right(p.whatsapp, 2) as final, e.nome as empresa,
+      select v.nome, v.cuida, v.tipo, v.partes, to_char(v.vale_ate, 'YYYY-MM-DD') as "valeAte", v.vence_em > now() as vale, m.mes, p.email, right(p.whatsapp, 2) as final, e.nome as empresa,
              (select count(*)::int from pacote_mudanca x where x.correcao_id = v.correcao_id and x.parte = any(v.partes)) as linhas,
-             (select array_agg(q.parte) from pacote_parte q where q.mes_id = v.mes_id and not q.ligada and q.parte = any(v.partes)) as "semLigar",
-             exists (select 1 from pacote_recibo b where b.mes_id = v.mes_id and b.pessoa_id = v.pessoa_id and b.correcao_id is not distinct from v.correcao_id) as recebido
+             (select array_agg(q.parte) from pacote_parte q where q.mes_id = v.mes_id and not q.ligada) as "semLigar",
+             exists (select 1 from pacote_recibo b where b.mes_id = v.mes_id and b.pessoa_id = v.pessoa_id and b.correcao_id is null)
+               and not exists (
+                 select 1 from pacote_mudanca x where x.mes_id = v.mes_id and x.correcao_id is not null and x.parte = any(v.partes)
+                    and not exists (select 1 from pacote_recibo b where b.mes_id = v.mes_id and b.pessoa_id = v.pessoa_id and b.correcao_id = x.correcao_id)) as "emDia"
         from pacote_envio v
         join pacote_mes m on m.id = v.mes_id and m.tenant_id = v.tenant_id
         join pacote_pessoa p on p.id = v.pessoa_id and p.tenant_id = v.tenant_id and p.removida_em is null and p.confirmado_em is not null
         join empresa e on e.id = v.tenant_id and e.deleted_at is null
        where v.id = ${r.envioId}::uuid and v.tenant_id = ${r.tenantId}::uuid and v.parado_em is null`));
-    if (!v || (cobranca ? v.recebido : !v.vale)) return null;
+    if (!v || (cobranca ? v.emDia : !v.vale)) return null;
     const url = urlDoPacote(enderecoDe(r.envioId!));
     const d = { nome: v.nome, empresa: v.empresa, mes: v.mes, url, final: v.final, valeAte: v.valeAte, hoje: hojeISO() };
     if (cobranca) return { para: v.email, email: emailDaCobranca({ ...d, texto: r.texto ?? '', vale: v.vale }) };
     if (v.tipo === 'outro') return { para: v.email, email: emailDeOutroLink(d) };
     if (v.tipo === 'correcao') return { para: v.email, email: emailDaCorrecao({ ...d, linhas: Number(v.linhas) }) };
-    const [vao, semLigar] = [v.partes as ParteId[], (v.semLigar ?? []) as ParteId[]];
-    const naOrdem = (L: readonly ParteId[]) => partesNaFrase(PARTES.filter((p) => L.includes(p)));
-    return { para: v.email, email: emailDoMes({ ...d, partes: naOrdem(vao.filter((p) => !semLigar.includes(p))), semLigar: semLigar.length ? naOrdem(semLigar) : null }) };
+    const naOrdem = (L: readonly ParteId[]) => PARTES.filter((p) => L.includes(p));
+    const semLigar = partesDe(v.cuida as Cuida, naOrdem(v.semLigar ?? []));
+    return { para: v.email, email: emailDoMes({ ...d, partes: partesNaFrase(naOrdem(v.partes)), semLigar: semLigar.length ? partesNaFrase(semLigar) : null }) };
   }
 
   /** Em que pé está cada recado de um contato ou de um envio, para a tela. */

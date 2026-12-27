@@ -13,11 +13,12 @@ import { fraseDoRecado, PacotePessoasService, semCanal, type PessoaNaTela, type 
 import { PacotePinService } from './pacote-pin.service';
 import { PacoteRecadosService } from './pacote-recados.service';
 import { comporMes, faixaAntesDeMandar, partesNaFrase, porque, somaDoMes, type Faixa } from './pacote.composicao';
+import { ehRefeito, gerarArquivo } from './pacote.arquivos';
 import { exigirDisponivel } from './pacote.comum';
 import { conferidas, envioPrevisto, versaoDaCorrecao, versaoDoMes, type Previsto } from './pacote.envio';
 import type { Composta, Falta, Loja, Secao } from './pacote.fatos';
 import { EM_NOTAS } from './pacote.fiscal';
-import { historicoDe, lerArquivos, lerMes, lerRetratos, resumosDasPartes, type MesGuardado } from './pacote.guardado';
+import { historicoDe, lerArquivos, lerMes, lerRetratos, paraGuardar, resumosDasPartes, type MesGuardado, type NovoArquivo } from './pacote.guardado';
 import {
   avisosDoMandado, faixasDoMandado, linkNaTela, mudancaNaTela, oQueMudouNaParte, topoDaParte, type Aviso, type MudancaNaTela, type Topo,
 } from './pacote.mandado';
@@ -48,8 +49,8 @@ export type PessoaNoMandado = ParaQuem & {
   link: { situacao: SituacaoDoLink; valeAte: string; frase: string; pediuOutroEm: string | null; recado: string | null };
   /** Nulo: não há o que cobrar, ou ela não tem mais como abrir. */
   cobrar: { pode: boolean; porque: string | null; texto: string } | null;
-  /** Nulo: o contato dela não está conferido. */
-  outro: { pedePin: boolean; partes: ParteId[] } | null;
+  /** "Mandar outro". `pedePin`: vai alguma parte que ela ainda não recebeu neste mês. Nulo: o contato dela não está conferido. */
+  outro: { pedePin: boolean; partes: ParteId[]; frase: string } | null;
 };
 export type Pergunta = { id: string; pessoaId: string; nome: string; texto: string; em: string; resposta: string | null; respondidaEm: string | null; respondidaPor: string | null; versao: number };
 export type MesDoPresidente = NaTela & {
@@ -109,10 +110,26 @@ export class PacoteMesService {
       const lido = await this.fontes.ler(recorte, o.partes, o.comArquivos);
       return { lido, compostas: comporMes(o.partes, lido.fatos, { mes: o.mes, hoje, lojas: recorte.lojas, valores: o.valores ?? true }), soma: somaDoMes(lido.fatos) };
     } catch (e) {
-      if (e instanceof HttpException) throw e;
-      this.log.error(`O pacote de ${o.mes} da empresa ${o.tenantId} não foi montado: ${codigoDoErro(e)}`);
-      throw new ServiceUnavailableException({ message: NAO_MONTOU, code: 'NAO_MONTOU' });
+      throw this.semMontar(o.tenantId, o.mes, e);
     }
+  }
+
+  /** Os arquivos destas partes, já cifrados para guardar. Um de cada vez e antes da transação: planilha e PDF demoram, e ninguém espera por eles com a vez na mão. */
+  async escrever(lido: MesLido, partes: readonly Composta[]): Promise<NovoArquivo[]> {
+    try {
+      const L: NovoArquivo[] = [];
+      for (const c of partes) for (const a of c.arquivos) L.push(paraGuardar(c.id, a, ehRefeito(a.tipo) ? null : await gerarArquivo(a, lido, c)));
+      return L;
+    } catch (e) {
+      throw this.semMontar(lido.recorte.tenantId, lido.recorte.mes, e);
+    }
+  }
+
+  /** O que a tela diz de uma falha destas. O motivo vai ao log sem os valores da consulta: neles há nome, hora e dinheiro. */
+  private semMontar(tenantId: string, mes: string, e: unknown): HttpException {
+    if (e instanceof HttpException) return e;
+    this.log.error(`O pacote de ${mes} da empresa ${tenantId} não foi montado: ${codigoDoErro(e)}`);
+    return new ServiceUnavailableException({ message: NAO_MONTOU, code: 'NAO_MONTOU' });
   }
 
   /** O mês pedido, quando ele tem pacote: o último que fechou ou um que o Regem já montou. */
@@ -188,19 +205,20 @@ export class PacoteMesService {
       const e = noEnvio(r.parte, h);
       const situacao = situacaoDaParte({ ligada: r.ligada, faltas: r.faltas, ...e });
       const quemTem = quem.filter((q) => q.recebeu.includes(r.parte)).map(soQuem);
-      return naLista(r.parte, r.vai, situacao, situacao === 'mudou' ? oQueMudouNaParte(mudou.filter((x) => x.parte === r.parte)) : e.mandada ? null : 'Não foi: ninguém do escritório recebe esta parte', quemTem);
+      const naoFoi = r.ligada && !e.mandada ? 'Não foi: ninguém do escritório recebe esta parte' : null;
+      return naLista(r.parte, r.vai, situacao, situacao === 'mudou' ? oQueMudouNaParte(mudou.filter((x) => x.parte === r.parte)) : naoFoi, quemTem);
     }), filtros);
     const mudaram = new Set(pendentes.map((x) => x.parte));
     const recebemAsQueMudaram = quem.filter((q) => q.naLista && q.partes.some((p) => mudaram.has(p)) && conferidas(pessoas).some((p) => p.id === q.id));
     return {
       quem: 'presidente', mes: m.mes, nome: mesComAno(m.mes), situacao: 'mandado', topo: topoDaEmpresa(inicio), lidoEm: instante(m.lidoEm), soma: m.soma, partes, contagens, mudou, pin,
       faixas: faixasDoMandado({ mes: m.mes, hoje, mandadoEm: m.mandadoEm!, quem, mudou, gerente: false }), primeiraVez: null, envio: null,
-      mandado: { em: m.mandadoEm!.toISOString(), por: m.mandadoPor, vistoEm: m.lidoDia, ...(await this.cadaUm(tenantId, m.mes, h, quem, pessoas, resumos.map((r) => r.parte), hoje)) },
+      mandado: { em: m.mandadoEm!.toISOString(), por: m.mandadoPor, vistoEm: m.lidoDia, ...(await this.cadaUm(tenantId, m.mes, h, quem, pessoas, resumos.filter((r) => r.ligada).map((r) => r.parte), hoje)) },
       correcao: pendentes.length ? { para: recebemAsQueMudaram.map(soQuem), versao: versaoDaCorrecao(pendentes) } : null, perguntas, avisos: avisosDoMandado(quem, hoje),
     };
   }
 
-  /** Cada pessoa do escritório depois do envio: o que recebeu, o link, a cobrança e "mandar outro". */
+  /** Cada pessoa do escritório depois do envio: o que recebeu, o link, a cobrança e "mandar outro". `partes`: as do mês que têm de onde sair. */
   private async cadaUm(
     tenantId: string, mes: string, h: Historico, quem: readonly QuemRecebeu[], naListaHoje: readonly PessoaNaTela[], partes: readonly ParteId[], hoje: string,
   ): Promise<Pick<NonNullable<MesDoPresidente['mandado']>, 'pessoas' | 'faltaMandar'>> {
@@ -218,7 +236,7 @@ export class PacoteMesService {
           cobrar: q.espera && conferida && !q.envio.parado
             ? { pode: !cobradaHoje, porque: cobradaHoje ? 'A cobrança de hoje já foi.' : null, texto: textoDaCobranca({ nome: q.nome, mes, desde: dataNoFuso(q.espera === 'correcao' ? q.envio.em : q.desde), correcao: q.espera === 'correcao' }) }
             : null,
-          outro: conferida ? { pedePin: dela.some((p) => !q.recebeu.includes(p)), partes: dela } : null,
+          outro: conferida ? { pedePin: dela.some((p) => !q.recebeu.includes(p)), partes: dela, frase: partesNaFrase(dela) } : null,
         };
       }),
       faltaMandar: conferidasHoje.filter((p) => !quem.some((q) => q.id === p.id)).map((p) => {

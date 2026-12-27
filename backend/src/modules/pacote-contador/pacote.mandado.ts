@@ -5,7 +5,7 @@ import { porque, type Faixa } from './pacote.composicao';
 import type { Falta } from './pacote.fatos';
 import { PARTES, type ParteId, type Situacao } from './pacote.partes';
 import { situacaoDoLink, type Envio, type Mudou, type QuemRecebeu, type SituacaoDoLink } from './pacote.recebimento';
-import { comoChamarCada, diaEscrito, mesEscrito, nomes, quandoFoi } from './pacote.textos';
+import { comoChamarCada, diaEscrito, mesEscrito, noMeio, nomes, quandoFoi } from './pacote.textos';
 
 const noDia = (em: Date, hoje: string): string => diaEscrito(dataNoFuso(em), hoje);
 
@@ -99,6 +99,18 @@ export function topoDaParte(d: ParaOTopo): Topo {
   if (d.mandado) return { tom: 'aviso', titulo: 'Esta parte não foi', texto: 'Ninguém do escritório a recebe.' };
   if (situacao === 'falta') return { tom: 'ouro', titulo: porque(d.faltas)!, texto: 'O pacote pode ir assim. A página do contador diz o que falta.' };
   return { tom: 'ok', titulo: 'Pronta', texto: 'Nada falta nesta parte.' };
+}
+
+// ─── O que saiu ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export type LinkMandado = { pessoaId: string; nome: string; recado: string | null };
+/** Depois de mandar. `saiu`: a frase de quando todos os e-mails foram. Senão, a quem foi e a quem ainda não foi, sem prometer o que não aconteceu. */
+export function fraseDoQueSaiu(saiu: string, links: readonly LinkMandado[]): string {
+  const recados = [...new Set(links.flatMap((l) => l.recado ?? []))];
+  if (!recados.length) return saiu;
+  const chamar = comoChamarCada(links.map((l) => ({ id: l.pessoaId, nome: l.nome })));
+  const quais = (recado: string | null) => nomes(links.filter((l) => l.recado === recado).map((l) => chamar(l.pessoaId)), 5);
+  return [...(quais(null) ? [`Mandado a ${quais(null)}.`] : []), ...recados.map((r) => `${quais(r)}: ${noMeio(r)}`)].join(' ');
 }
 
 // ─── O link de cada pessoa ───────────────────────────────────────────────────────────────────────────────────────────────

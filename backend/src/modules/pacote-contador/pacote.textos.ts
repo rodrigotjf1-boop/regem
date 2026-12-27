@@ -7,7 +7,7 @@ import { comMaiuscula, nomes } from '../fiscal-conferencia/fiscal-conferencia.te
 import { diaBr, diaEscrito } from '../governo/governo.textos';
 
 export { comMaiuscula, emReais, ncmComPontos, nomes, type OndeFica } from '../fiscal-conferencia/fiscal-conferencia.textos';
-export { daPessoa, deFora, diaBr, diaEscrito } from '../governo/governo.textos';
+export { daPessoa, deFora, diaBr, diaEscrito, noMeio } from '../governo/governo.textos';
 export { horasEscritas } from '../mister/mister-ponto-do-mes';
 
 export const DIAS_DA_SEMANA: readonly string[] = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];

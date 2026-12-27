@@ -49,7 +49,7 @@ comBanco('quem recebe o pacote (Postgres)', () => {
     const mes = await casa.por('pacote_mes', { mes: '2026-11' });
     await q(
       `insert into pacote_envio (tenant_id, mes_id, pessoa_id, tipo, nome, cuida, partes, link_hash, vale_ate, vence_em, chave)
-       values ($1, $2, $3, 'mes', $4, $5, $6, $7, '2027-01-12', clock_timestamp() + interval '7 days', $8)`,
+       values ($1, $2, $3, 'mes', $4, $5, $6, $7, '2027-01-11', '2027-01-12 00:00-03', $8)`,
       [casa.t, mes, pessoa.id, pessoa.nome, pessoa.cuida, partes, randomUUID().replace(/-/g, '').repeat(2), randomUUID()],
     );
   };

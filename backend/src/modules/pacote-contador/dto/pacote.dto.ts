@@ -26,12 +26,19 @@ import { COBRANCAS, DIAS_DE_MONTAR, VALIDADES, type Cobranca } from '../pacote.p
 // |                                           | os filtros                          | situacao?, lado?  | um valor da lista de cada um            |
 // |                                           | a busca                             | busca?            | até 60                                  |
 // | GET    /mes/:mes/sem-nota                 | "Ver quais"                         | pagina?           | a partir de 1                           |
+// | POST   /mes/:mes/mandar                   | "Mandar com o PIN" e "Mandar assim mesmo" | chave       | uuid da tentativa                       |
+// |                                           |                                     | versao            | a do envio que a tela mostrou           |
+// |                                           |                                     | pin               | o de aprovação                          |
+// |                                           | só no primeiro envio da empresa     | confirmacao?      | "enviar" e o número de partes           |
 //
 // | Rota (sob /publico/pacote)                | Quem manda                          | Campo             | Regra                                   |
 // |-------------------------------------------|-------------------------------------|-------------------|-----------------------------------------|
 // | POST   /:endereco/contato                 | "Confirmar", na página do contato   | codigoEmail, codigoWhatsapp | seis números cada             |
 
 const VERSAO = 'versao: a que a tela mostrou.';
+const CHAVE = 'chave: o id desta tentativa.';
+const PIN = 'pin: o seu PIN de aprovação.';
+const CONFIRMACAO = 'confirmacao: "enviar" e o número de partes.';
 const lista = <T>(l: readonly T[]): T[] => l as T[];
 const simOuNao = (campo: string) => ({ message: `${campo}: sim ou não.` });
 /** Sem o campo, nada a conferir. Mandado em branco (`null`), é recusado: ele chegaria a uma coluna que não aceita vazio. */
@@ -103,7 +110,7 @@ class DaPessoaDto {
 }
 
 export class PessoaNovaDto extends DaPessoaDto {
-  @IsUUID(undefined, { message: 'chave: o id desta tentativa.' })
+  @IsUUID(undefined, { message: CHAVE })
   chave!: string;
 
   @IsIn(lista(CUIDA), { message: 'cuida: fiscal, folha ou tudo.' })
@@ -113,8 +120,8 @@ export class PessoaNovaDto extends DaPessoaDto {
   @Matches(/^[0-9a-f]{12}$/, { message: 'cadastro: a marca do contador que a tela mostrou.' })
   cadastro?: string;
 
-  @IsString({ message: 'pin: o seu PIN de aprovação.' })
-  @MaxLength(20, { message: 'pin: o seu PIN de aprovação.' })
+  @IsString({ message: PIN })
+  @MaxLength(20, { message: PIN })
   pin!: string;
 }
 
@@ -128,8 +135,8 @@ export class MudarPessoaDto extends DaPessoaDto {
   cuida?: Cuida;
 
   @Opcional()
-  @IsString({ message: 'pin: o seu PIN de aprovação.' })
-  @MaxLength(20, { message: 'pin: o seu PIN de aprovação.' })
+  @IsString({ message: PIN })
+  @MaxLength(20, { message: PIN })
   pin?: string;
 }
 
@@ -156,6 +163,25 @@ export class PaginaDto {
   @Opcional()
   @Matches(/^[1-9]\d{0,3}$/, { message: 'pagina: um número, a partir de 1.' })
   pagina?: string;
+}
+
+export class ChaveDto {
+  @IsUUID(undefined, { message: CHAVE })
+  chave!: string;
+}
+
+export class MandarDto extends ChaveDto {
+  @Matches(/^[0-9a-f]{32}$/, { message: VERSAO })
+  versao!: string;
+
+  @IsString({ message: PIN })
+  @MaxLength(20, { message: PIN })
+  pin!: string;
+
+  @Opcional()
+  @IsString({ message: CONFIRMACAO })
+  @MaxLength(40, { message: CONFIRMACAO })
+  confirmacao?: string;
 }
 
 export class ConfirmarContatoDto {

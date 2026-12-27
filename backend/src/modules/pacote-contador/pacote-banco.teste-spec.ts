@@ -4,6 +4,7 @@ import { PontoOficialConsultaService } from '../ponto-oficial/ponto-oficial-cons
 import { PontoService } from '../ponto/ponto.service';
 import { PacoteAjustesService } from './pacote-ajustes.service';
 import { correioDeMentira } from './pacote-correio.teste-spec';
+import { PacoteEnvioService } from './pacote-envio.service';
 import { PacoteFontesService } from './pacote-fontes.service';
 import { PacoteMesService } from './pacote-mes.service';
 import { PacotePessoasService } from './pacote-pessoas.service';
@@ -38,6 +39,26 @@ const DO_CENARIO = [
   'escala_regra', 'etiqueta', 'turno', 'setor', 'dia_especial', 'cardapio_config',
 ];
 
+/** O que o banco carimba no pacote com o relógio dele, e a tela mostra como dia e hora. */
+const CARIMBOS: Readonly<Record<string, readonly string[]>> = {
+  pacote_mes: ['mandado_em'], pacote_envio: ['criado_em', 'parado_em', 'pediu_outro_em'], pacote_arquivo: ['feito_em'], pacote_abertura: ['aberta_em'], pacote_recibo: ['recebido_em'],
+  pacote_correcao: ['mandada_em'], pacote_mudanca: ['vista_em'], pacote_pergunta: ['criado_em', 'respondida_em'], pacote_pedido: ['criado_em', 'resolvido_em'], pacote_recado: ['criado_em'],
+  pacote_evento: ['criado_em'],
+};
+/** Soma o primeiro argumento às outras colunas, quando elas acabaram de ser carimbadas (ou, no vencimento, sempre). */
+const ACERTAR_RELOGIO = `
+  create function acertar_relogio() returns trigger language plpgsql as $$
+  declare nova jsonb := to_jsonb(new); valor timestamptz;
+  begin
+    for i in 2 .. tg_nargs - 1 loop
+      valor := (nova ->> tg_argv[i])::timestamptz;
+      if tg_argv[1] = 'sempre' or abs(extract(epoch from (valor - clock_timestamp()))) < 60 then
+        nova := jsonb_set(nova, array[tg_argv[i]], to_jsonb(valor + tg_argv[0]::interval));
+      end if;
+    end loop;
+    return jsonb_populate_record(new, nova);
+  end $$`;
+
 /** Uma hora no relógio da loja. */
 export const as = (dia: string, hora = '12:00'): string => `${dia}T${hora}:00-03:00`;
 const CNPJ = '12345678000195';
@@ -64,6 +85,7 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   const pessoas = new PacotePessoasService(c.db, pin, recados, whatsapp, c.auditoria);
   const ajustes = new PacoteAjustesService(c.db, pessoas, pin, c.auditoria);
   const mes = new PacoteMesService(c.db, fontes, pessoas, recados, pin);
+  const envio = new PacoteEnvioService(c.db, mes, pessoas, pin, recados, c.auditoria);
   let n = 0;
 
   /** Uma linha, com o id dela de volta. O objeto e a lista vão como JSON. */
@@ -266,10 +288,23 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
     return { burger, refri, cerveja, taco, farinha, queijo, molho, helena, igor, paula, ana, fabio, carla, bruno, admissao, v: [v1, v2, v3, v4, v5, v6] };
   };
 
+  /**
+   * O relógio do JavaScript fica parado em `hoje`, e o do banco é o de verdade. O que o banco carimba passa ao dia do teste, na mesma ordem; e o vencimento de
+   * um link, que sai do dia do teste, passa ao relógio do banco, que é quem diz se ele ainda vale. Sem isto, a spec dependeria do dia em que roda.
+   */
+  const acertarRelogios = async (): Promise<void> => {
+    const [{ salto, volta }] = await q('select ($1::timestamptz - clock_timestamp())::text as salto, (clock_timestamp() - $1::timestamptz)::text as volta', [hoje]);
+    await q(ACERTAR_RELOGIO);
+    for (const [tabela, colunas] of Object.entries(CARIMBOS))
+      await q(`create trigger carimbo_no_dia_do_teste before insert or update on ${tabela} for each row execute function acertar_relogio('${salto}', 'agora', ${colunas.map((x) => `'${x}'`).join(', ')})`);
+    await q(`create trigger vence_no_relogio_do_banco before insert on pacote_envio for each row execute function acertar_relogio('${volta}', 'sempre', 'vence_em')`);
+  };
+
   const subir = async (): Promise<void> => {
     Object.assign(process.env, LIGADO);
     correio.ligar();
     await c.subir();
+    await acertarRelogios();
   };
   const descer = async (): Promise<void> => {
     correio.desligar();
@@ -282,7 +317,7 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   const { SCHEMA, pool, db, auditados, auditoria, relatorios, cruzar, auditou } = c;
   return {
     SCHEMA, pool, db, q, auditados, auditoria, relatorios, cruzar, auditou, fontes, secullum, inserir, novaEmpresa, semearDezembro, subir, descer,
-    correio, pin, whatsapp, recados, pessoas, ajustes, mes,
+    correio, pin, whatsapp, recados, pessoas, ajustes, mes, envio,
   };
 }
 export type CasaDoPacote = Awaited<ReturnType<ReturnType<typeof montarPacote>['novaEmpresa']>>;

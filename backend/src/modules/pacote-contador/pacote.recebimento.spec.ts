@@ -3,7 +3,7 @@ import { comporMes, semLigarNaFrase, type Fatos } from './pacote.composicao';
 import type { Composta } from './pacote.fatos';
 import { asQueVao, conferirOEnviar, envioPrevisto, versaoDaCorrecao, versaoDoMes, type ParaPrever, type PessoaDoEnvio } from './pacote.envio';
 import { CENTRO, DEZEMBRO, doPresidente, FATOS, NORTE } from './pacote.exemplo.teste-spec';
-import { avisosDoMandado, emQuePeEsta, faixasDoMandado, linkNaTela, mudancaNaTela, oQueMudouNaParte, topoDaParte, type ParaOTopo } from './pacote.mandado';
+import { avisosDoMandado, emQuePeEsta, faixasDoMandado, fraseDoQueSaiu, linkNaTela, mudancaNaTela, oQueMudouNaParte, topoDaParte, type ParaOTopo } from './pacote.mandado';
 import { partesDe, PARTES, situacaoDaParte, type Cuida, type ParteId } from './pacote.partes';
 import { aMandar, noEnvio, quemRecebeu, situacaoDoLink, situacaoDoMes, type Envio, type Historico, type Mudou } from './pacote.recebimento';
 
@@ -220,6 +220,18 @@ describe('o que o envio mostra antes de sair', () => {
     for (const certo of ['enviar 11', ' ENVIAR   11 ']) expect(() => conferirOEnviar(certo, 11)).not.toThrow();
     for (const errado of [undefined, '', '11', 'enviar', 'mandar 11', 'enviar onze', 'enviar 11 partes']) expect(() => conferirOEnviar(errado, 11)).toThrow(expect.objectContaining(codigo('CONFIRMACAO_INVALIDA')));
     expect(() => conferirOEnviar('enviar 10', 11)).toThrow(expect.objectContaining(codigo('NUMERO_DIFERENTE', { total: 11 })));
+  });
+
+  it('depois de mandar, a frase diz a quem o e-mail foi e a quem ainda não foi', () => {
+    const link = (nome: string, recado: string | null = null) => ({ pessoaId: nome, nome, recado });
+    const [ESPERA, DESISTIU] = ['O e-mail ainda não saiu. O Regem tenta de novo sozinho.', 'O e-mail não saiu. Confira o endereço e mande de novo.'];
+    const frase = (...L: ReturnType<typeof link>[]): string => fraseDoQueSaiu('Mandado.', L);
+    expect(frase(link('Rita Moraes'), link('Paulo Siqueira'))).toBe('Mandado.');
+    expect(frase(link('Rita Moraes'), link('Paulo Siqueira', ESPERA))).toBe('Mandado a Rita. Paulo: o e-mail ainda não saiu. O Regem tenta de novo sozinho.');
+    expect(frase(link('Rita Moraes', ESPERA), link('Paulo Siqueira', ESPERA))).toBe('Rita e Paulo: o e-mail ainda não saiu. O Regem tenta de novo sozinho.');
+    expect(frase(link('Rita Moraes', ESPERA), link('Paulo Siqueira', DESISTIU))).toBe(
+      'Rita: o e-mail ainda não saiu. O Regem tenta de novo sozinho. Paulo: o e-mail não saiu. Confira o endereço e mande de novo.',
+    );
   });
 
   it('a marca do que a tela mostrou muda com uma linha, com a validade e com quem recebe; com mais nada', () => {
