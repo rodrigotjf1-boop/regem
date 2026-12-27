@@ -6,8 +6,9 @@
 // vez, no corpo, e não ficam guardados aqui.
 import { nomeDoAnexo } from './anexo-do-servidor';
 import { ApiError, MSG_MUITAS_CHAMADAS, apiBase, clearToken, getJwt, getUnidadeAtual } from './api';
+import type { CamerasGuardadas, CamerasNaTela, corpoDasCameras, corpoDoAcerto } from './cameras-da-loja';
 import type {
-  AjustesDosDados, Apagado, CashbackAvisado, CodigoMandado, CopiaEntregue, corpoDoPedido, corpoDosAjustes, Fecho, FiltroDaSituacao, Guardado, ListaDosPedidos, PedidoAberto,
+  AjustesDosDados, Apagado, CashbackAvisado, CodigoMandado, CopiaEntregue, corpoDoPedido, corpoDosAjustes, Fecho, FiltroDaSituacao, FolhaDaLoja, Guardado, ListaDosPedidos, PedidoAberto,
   PedidoNoAtendimento, PessoaDaEquipe,
 } from './dados-da-loja';
 import type { PinDaPagina } from './mister-link';
@@ -61,10 +62,18 @@ const doPedido = <T>(id: string, acao: string, corpo: unknown): Promise<T> => en
 export interface Papel { blob: Blob; nome: string }
 /** O final do nome de cada tipo de arquivo, para o navegador que não mostra o cabeçalho do nome à página. */
 const FINAL: Readonly<Record<string, string>> = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
-async function papel(id: string, qual: 'copia' | 'prova' | 'pedido-assinado', nome: string): Promise<Papel> {
-  const res = await chamar(`/pedidos/${encodeURIComponent(id)}/${qual}`);
+async function papel(caminho: string, nome: string): Promise<Papel> {
+  const res = await chamar(caminho);
   const blob = await res.blob();
   return { blob, nome: nomeDoAnexo(res.headers.get('content-disposition')) ?? `${nome}.${FINAL[blob.type.split(';')[0]] ?? 'pdf'}` };
+}
+const papelDoPedido = (id: string, qual: 'copia' | 'prova' | 'pedido-assinado', nome: string): Promise<Papel> => papel(`/pedidos/${encodeURIComponent(id)}/${qual}`, nome);
+/** Os campos num formulário, com o arquivo no campo que a porta espera. */
+function comArquivo(campos: Record<string, string>, arquivo: File | null): FormData {
+  const f = new FormData();
+  for (const [campo, valor] of Object.entries(campos)) f.append(campo, valor);
+  if (arquivo) f.append('arquivo', arquivo, arquivo.name);
+  return f;
 }
 
 export interface FiltroDosPedidos { situacao: FiltroDaSituacao; busca: string; unidadeId: string; pagina: number }
@@ -99,16 +108,25 @@ export const apiDados = {
     doPedido<Apagado>(id, 'apagar', { versao: c.versao, visto: c.visto, escrito: c.escrito, pin: c.pin }),
   copia: (id: string, c: { versao: number; como: 'impressa' | 'link'; escrito: string; pin: string }) =>
     doPedido<CopiaEntregue>(id, 'copia', { versao: c.versao, como: c.como, escrito: c.escrito, pin: c.pin }),
-  entregarGravacao: (id: string, c: { versao: number; a: 'policia' | 'justica'; papel: string; recebeu: string; dia: string; pin: string }, foto: File | null) => {
-    const f = new FormData();
-    for (const [campo, valor] of Object.entries({ versao: String(c.versao), a: c.a, papel: c.papel, recebeu: c.recebeu, dia: c.dia, pin: c.pin })) f.append(campo, valor);
-    if (foto) f.append('arquivo', foto, foto.name);
-    return doPedido<Guardado>(id, 'entregar-gravacao', f);
-  },
+  entregarGravacao: (id: string, c: { versao: number; a: 'policia' | 'justica'; papel: string; recebeu: string; dia: string; pin: string }, foto: File | null) =>
+    doPedido<Guardado>(id, 'entregar-gravacao', comArquivo({ versao: String(c.versao), a: c.a, papel: c.papel, recebeu: c.recebeu, dia: c.dia, pin: c.pin }, foto)),
 
-  baixarCopia: (id: string, numero: number) => papel(id, 'copia', `copia-dos-dados-pedido-${numero}`),
-  baixarProva: (id: string, numero: number) => papel(id, 'prova', `prova-pedido-${numero}`),
-  baixarPedidoAssinado: (id: string, numero: number) => papel(id, 'pedido-assinado', `pedido-assinado-${numero}`),
+  baixarCopia: (id: string, numero: number) => papelDoPedido(id, 'copia', `copia-dos-dados-pedido-${numero}`),
+  baixarProva: (id: string, numero: number) => papelDoPedido(id, 'prova', `prova-pedido-${numero}`),
+  baixarPedidoAssinado: (id: string, numero: number) => papelDoPedido(id, 'pedido-assinado', `pedido-assinado-${numero}`),
+
+  // As câmeras de cada loja: só o que a loja combinou. A foto é a da câmera no teto ou a da placa na parede.
+  cameras: (lojaId: string | null) => ler<CamerasNaTela>(`/cameras${lojaId ? `?${new URLSearchParams({ lojaId }).toString()}` : ''}`),
+  mudarCameras: (corpo: ReturnType<typeof corpoDasCameras>) => enviar<CamerasGuardadas>('PUT', '/cameras', corpo),
+  acertarCamera: (campos: ReturnType<typeof corpoDoAcerto>, foto: File | null) => enviar<CamerasGuardadas>('POST', '/cameras/acerto', comArquivo(campos, foto)),
+  conferiCameras: (lojaId: string, versao: number) => enviar<CamerasGuardadas>('POST', '/cameras/conferi', { lojaId, versao }),
+  fotoDaCamera: (id: string) => papel(`/cameras/fotos/${encodeURIComponent(id)}`, 'foto'),
+  baixarPlaca: () => papel('/placa', 'placa-das-cameras-30x30cm'),
+
+  // O que a loja guarda: a folha, conferida uma vez por ano.
+  folha: () => ler<FolhaDaLoja>('/folha'),
+  conferiFolha: (visto: string) => enviar<{ dia: string; deNovo: string }>('POST', '/folha/conferi', { visto }),
+  baixarFolha: () => papel('/folha/pdf', 'o-que-a-loja-guarda'),
 
   ajustes: () => ler<AjustesDosDados>('/ajustes'),
   salvarAjustes: (corpo: ReturnType<typeof corpoDosAjustes>) => enviar<AjustesDosDados>('PUT', '/ajustes', corpo),
