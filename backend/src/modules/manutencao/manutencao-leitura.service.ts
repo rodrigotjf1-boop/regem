@@ -50,7 +50,7 @@ export class ManutencaoLeituraService {
     for (const s of servicos) {
       const loja = lojas.find((l) => l.id === s.lojaId)!;
       // Só o óleo usado sem número informado olha a venda, e uma vez por loja.
-      if (s.quandoEncher && s.porDia === null && !pelaVenda.has(loja.id)) pelaVenda.set(loja.id, await oleoPorDia(this.db, tenantId, loja.id, loja.agora));
+      if (s.quandoEncher && s.porDia === null && !pelaVenda.has(loja.id)) pelaVenda.set(loja.id, await oleoPorDia(this.db, tenantId, loja.id, loja.relogio, loja.agora));
       contas.push(contar(s, registros.get(s.id) ?? [], loja, pelaVenda.get(loja.id) ?? null));
     }
     return contas;
@@ -98,7 +98,7 @@ export class ManutencaoLeituraService {
       aparelhos: await lerAparelhos(this.db, u.tenantId, [id]),
       servicos: await lerServicos(this.db, u.tenantId, [id]),
       regras: await this.prazos.daLoja(u.tenantId, id, loja.hoje),
-      pelaVenda: await oleoPorDia(this.db, u.tenantId, id, agora),
+      pelaVenda: await oleoPorDia(this.db, u.tenantId, id, loja.relogio, agora),
     });
   }
 

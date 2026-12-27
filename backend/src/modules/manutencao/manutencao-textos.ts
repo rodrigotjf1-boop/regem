@@ -104,6 +104,41 @@ export function folgaDita(vale: number, escolhida: number, s: { empresa: boolean
 export const detalheDoServico = (e: EstadoDoServico, empresa: boolean): string =>
   [e.faltam === null ? '' : `${maiuscula(faltaDita(e.faltam))}.`, empresa ? 'Empresa' : 'A equipe'].filter(Boolean).join(' ');
 
+// ───────────────────────────────────────────── o aviso do Mister ─────────────────────────────────
+
+export interface ManutencaoNoAviso {
+  loja: string;
+  nome: string;
+  que: string;
+  situacao: 'hora' | 'atrasada';
+  proxima: string;
+  hoje: string;
+  empresa: boolean;
+  quandoEncher: boolean;
+  /** Como na lista: "A cada 90 dias". */
+  cada: string;
+  /** Como na lista: "Manual do fabricante", "Pela venda de fritura". A data nunca sai sem dizer de onde veio (MT-3). */
+  origem: string;
+}
+
+/** O que sai quando chega a hora e quando atrasa. O título vem sem o ponto final, que é da mensagem. */
+export function avisoDaManutencao(a: ManutencaoNoAviso): { titulo: string; detalhe: string } {
+  const atrasada = a.situacao === 'atrasada';
+  const noDia = a.proxima === a.hoje;
+  const dia = diaDito(a.proxima, a.hoje);
+  const data = a.quandoEncher
+    ? `${a.origem}, ${atrasada ? `encheu em ${dia}` : noDia ? `enche hoje, ${dia}` : `enche em ${dia}`}.`
+    : `${atrasada ? `Era em ${dia}` : `A data é ${noDia ? 'hoje, ' : ''}${dia}`}.`;
+  return {
+    titulo: `${a.loja} · ${atrasada ? 'manutenção atrasada' : 'chegou a hora da manutenção'}: ${a.que ? `${a.nome} (${minuscula(a.que)})` : a.nome}`,
+    detalhe: [
+      `${data} ${a.empresa ? 'A empresa leva dias para marcar.' : 'A equipe faz.'}`,
+      ...(a.quandoEncher ? [] : [`Prazo: ${minuscula(a.cada)}. ${comPonto(a.origem)}`]),
+      'Quando for feito, abra em Tarefas › Manutenção › Agenda e toque em "Já foi feito".',
+    ].join('\n\n'),
+  };
+}
+
 // ───────────────────────────────────────────── o prazo que não está dando (MT-4) ─────────────────────────────────────────────
 
 /** `falha` = o que aconteceu ("entupiu", "quebrou"). */

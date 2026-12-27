@@ -25,7 +25,7 @@ import {
   situacaoDoAparelho,
   somaDoAr,
 } from './manutencao-contas';
-import type { AjustesDaManutencao, AparelhoLido, ParadaLida, RegistroLido, ServicoLido, UltimaTarefa } from './manutencao-dados';
+import type { AjustesDaManutencao, AparelhoLido, ParadaLida, RegistroLido, ServicoLido, ServicoParaAConta, UltimaTarefa } from './manutencao-dados';
 import { DIAS_DA_MEDIA, DIAS_DA_TAREFA } from './manutencao-dados';
 import { prazosOferecidos, type RegrasDaLoja } from './manutencao-prazos.service';
 import {
@@ -286,9 +286,11 @@ export interface ServicoNaConta {
   pelaVenda: number | null;
 }
 
-const folgaEscolhida = (s: ServicoLido, ajustes: AjustesDaManutencao): number => (s.empresa ? (s.folga ?? FOLGA_DA_EMPRESA) : ajustes.folgaEquipe || FOLGA_DA_EQUIPE);
+type FolgaDaEquipe = Pick<AjustesDaManutencao, 'folgaEquipe'>;
+const folgaEscolhida = (s: ServicoParaAConta, ajustes: FolgaDaEquipe): number => (s.empresa ? (s.folga ?? FOLGA_DA_EMPRESA) : ajustes.folgaEquipe || FOLGA_DA_EQUIPE);
 
-export const paraAConta = (s: ServicoLido, ajustes: AjustesDaManutencao, pelaVenda: number | null): ServicoDaAgenda => ({
+/** A mesma para a tela e para o aviso do Mister (`manutencao-para-avisar.service.ts`). */
+export const paraAConta = (s: ServicoParaAConta, ajustes: FolgaDaEquipe, pelaVenda: number | null): ServicoDaAgenda => ({
   prazo: s.prazo,
   recipiente: s.quandoEncher ? { cabe: s.cabe, tem: s.tem, temNoDia: s.temNoDia, temEm: s.temEm, porDia: s.porDia ?? pelaVenda } : null,
   ultimaInformada: s.ultimaInformada,
@@ -320,7 +322,7 @@ export interface ServicoNaLista {
   detalhe: string;
 }
 
-const origemNaLista = (s: ServicoLido, pelaVenda: number | null): string => {
+export const origemNaLista = (s: ServicoParaAConta, pelaVenda: number | null): string => {
   if (s.quandoEncher) return s.porDia !== null ? 'Pelo que a loja informou' : pelaVenda !== null ? 'Pela venda de fritura' : 'Falta quanto entra por dia';
   return s.origemTexto && s.prazo ? origemCurta(s.origemTexto) : 'Falta dizer o prazo';
 };

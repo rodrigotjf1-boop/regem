@@ -67,6 +67,7 @@ const DO_AVISO: Record<string, Area> = {
   // Leitor de documentos (LD3 e LD4): o consumo é do gerente também, que não vê a área das contas; o que olhar é o aparelho e o vazamento.
   papel_mandado: 'Licenças e vistorias',
   consumo_fora_do_normal: 'Manutenção',
+  manutencao_na_hora: 'Manutenção',
   conta_aviso_de_corte: 'Financeiro',
   conta_fornecedor_mudou: 'Financeiro',
   conta_segurada: 'Financeiro',

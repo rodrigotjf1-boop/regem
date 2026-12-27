@@ -1,8 +1,9 @@
 import { sql } from 'drizzle-orm';
 import { fatorParaEstoque } from '../../common/conversao-unidade';
 import { somarDias } from '../../common/data';
+import type { RelogioDaLoja } from '../cozinha/cozinha-contas';
 import { lerAjustes as lerAjustesDaCozinha, lerPorcoesFritas } from '../cozinha/cozinha-dados';
-import { FOLGA_DA_EQUIPE, ORIGENS_DO_PRAZO, type OrigemDoPrazo, type Parada, type Prazo, prazoValido, type Registro } from './manutencao-contas';
+import { FOLGA_DA_EMPRESA, FOLGA_DA_EQUIPE, ORIGENS_DO_PRAZO, type OrigemDoPrazo, type Parada, type Prazo, prazoValido, type Registro } from './manutencao-contas';
 import { emMs, type Executor, linhas, listaPg, versaoDe } from './manutencao.comum';
 import { type TipoDeAparelho, tipoConhecido } from './prazos-sugeridos';
 
@@ -165,12 +166,37 @@ export interface ServicoLido {
   versao: string;
 }
 
+/** Do serviço, só o que decide a data e diz de onde ela veio. */
+export type ServicoParaAConta = Pick<
+  ServicoLido,
+  'prazo' | 'origemTexto' | 'empresa' | 'folga' | 'ultimaInformada' | 'quandoEncher' | 'cabe' | 'tem' | 'temNoDia' | 'temEm' | 'porDia'
+>;
+
 /** Sem a origem, não há prazo (MT-3): o número sozinho no banco não vale. */
 function prazoDaLinha(l: any): { prazo: Prazo | null; origem: OrigemDoPrazo | null } {
   const prazo: Prazo = { n: Number(l.prazoN), u: l.prazoUnidade };
   const origem = (ORIGENS_DO_PRAZO as readonly unknown[]).includes(l.origem) ? (l.origem as OrigemDoPrazo) : null;
   return l.prazoN !== null && prazoValido(prazo) && origem ? { prazo, origem } : { prazo: null, origem: null };
 }
+
+/** As colunas da conta: as mesmas para a tela e para o aviso do Mister. */
+const COLUNAS_DA_CONTA = sql`s.prazo_n as "prazoN", s.prazo_unidade as "prazoUnidade", s.origem, s.origem_texto as "origemTexto", s.empresa, s.folga,
+             s.ultima_em::text as "ultimaInformada", s.quando_encher as "quandoEncher", s.cabe::float8 as cabe, s.tem::float8 as tem, s.tem_dia::text as "temNoDia",
+             ${emMs(sql`s.tem_em`)} as "temEm", s.por_dia::float8 as "porDia"`;
+
+const daConta = (l: any): ServicoParaAConta & Pick<ServicoLido, 'origem'> => ({
+  ...prazoDaLinha(l),
+  origemTexto: texto(l.origemTexto),
+  empresa: l.empresa === true,
+  folga: num(l.folga),
+  ultimaInformada: texto(l.ultimaInformada),
+  quandoEncher: l.quandoEncher === true,
+  cabe: num(l.cabe),
+  tem: num(l.tem),
+  temNoDia: texto(l.temNoDia),
+  temEm: num(l.temEm),
+  porDia: num(l.porDia),
+});
 
 /**
  * O que está na agenda das lojas. O serviço de um aparelho tirado de uso sai da agenda sozinho, sem perder nada: volta quando ele volta.
@@ -187,9 +213,7 @@ export async function lerServicos(
   return linhas(
     await ex.execute(sql`
       select s.id::text as id, s.unidade_id::text as "lojaId", s.aparelho_id::text as "aparelhoId", a.tipo as "aparelhoTipo", s.chave, coalesce(a.nome, s.nome) as nome, s.que,
-             s.prazo_n as "prazoN", s.prazo_unidade as "prazoUnidade", s.origem, s.origem_texto as "origemTexto", s.origem_url as "origemUrl", s.empresa,
-             s.empresa_nome as "empresaNome", s.folga, s.ultima_em::text as "ultimaInformada", s.quando_encher as "quandoEncher", s.cabe::float8 as cabe, s.tem::float8 as tem,
-             s.tem_dia::text as "temNoDia", ${emMs(sql`s.tem_em`)} as "temEm", s.por_dia::float8 as "porDia", s.papel_tipo as "papelTipo", s.papel_id::text as "papelId",
+             ${COLUNAS_DA_CONTA}, s.origem_url as "origemUrl", s.empresa_nome as "empresaNome", s.papel_tipo as "papelTipo", s.papel_id::text as "papelId",
              s.em_uso as "emUso", (s.aparelho_id is null or coalesce(a.em_uso and a.deleted_at is null, false)) as "aparelhoEmUso",
              ${versaoDe(sql`s.updated_at`)} || '-' || (select count(*) from manutencao_registro r where r.servico_id = s.id and r.tenant_id = s.tenant_id) as versao
         from manutencao_servico s
@@ -206,19 +230,9 @@ export async function lerServicos(
     chave: String(l.chave),
     nome: String(l.nome),
     que: String(l.que),
-    ...prazoDaLinha(l),
-    origemTexto: texto(l.origemTexto),
+    ...daConta(l),
     origemUrl: texto(l.origemUrl),
-    empresa: l.empresa === true,
     empresaNome: texto(l.empresaNome),
-    folga: num(l.folga),
-    ultimaInformada: texto(l.ultimaInformada),
-    quandoEncher: l.quandoEncher === true,
-    cabe: num(l.cabe),
-    tem: num(l.tem),
-    temNoDia: texto(l.temNoDia),
-    temEm: num(l.temEm),
-    porDia: num(l.porDia),
     papelTipo: texto(l.papelTipo),
     papelId: texto(l.papelId),
     emUso: l.emUso === true,
@@ -268,17 +282,75 @@ export async function lerRegistros(ex: Executor, tenantId: string, servicos: rea
   return de;
 }
 
+// ───────────────────────────────────────────── o que o Mister avisa ─────────────────────────────────
+
+/** O que pode ter chegado à hora, com a loja dele e a última vez que foi feito. */
+export interface ServicoParaAvisar extends ServicoParaAConta {
+  id: string;
+  tenantId: string;
+  lojaId: string;
+  loja: string;
+  fuso: string | null;
+  /** O ajuste "Avisar a equipe antes" da loja. */
+  folgaEquipe: number;
+  nome: string;
+  que: string;
+  /** A última anotação de "feito" que vale. O dia contado no cadastro vem em `ultimaInformada`. */
+  feito: { id: string; dia: string; em: number } | null;
+}
+
+/**
+ * O que pode ter chegado à hora até o dia `ate`, nas lojas que ligaram o lembrete: uma consulta só, para todas as empresas, porque a volta
+ * dos avisos passa de minuto em minuto. O corte pela data é mais largo que a conta (a folga ainda encolhe no prazo curto): quem decide é
+ * `estadoDoServico`, como na tela. Quanto custou nem é lido (MT-13).
+ */
+export async function lerParaAvisar(ex: Executor, empresas: readonly string[] | null, ate: string): Promise<ServicoParaAvisar[]> {
+  return linhas(
+    await ex.execute(sql`
+      select s.id::text as id, s.tenant_id::text as "tenantId", s.unidade_id::text as "lojaId", u.nome as loja, u.timezone as fuso, c.folga_equipe as "folgaEquipe",
+             coalesce(a.nome, s.nome) as nome, s.que, ${COLUNAS_DA_CONTA}, f.id::text as "feitoId", f.dia::text as "feitoDia", ${emMs(sql`f.em`)} as "feitoEm"
+        from manutencao_config c
+        join empresa e on e.id = c.tenant_id and e.deleted_at is null
+        join unidade u on u.id = c.unidade_id and u.tenant_id = c.tenant_id and u.deleted_at is null
+        join manutencao_servico s on s.tenant_id = c.tenant_id and s.unidade_id = c.unidade_id and s.em_uso
+        left join aparelho a on a.id = s.aparelho_id and a.tenant_id = s.tenant_id
+        left join lateral (
+          select r.id, r.dia, r.em from manutencao_registro r
+           where r.servico_id = s.id and r.tenant_id = s.tenant_id and r.tipo = 'feito'
+             and not exists (select 1 from manutencao_registro d
+                              where d.servico_id = r.servico_id and d.tenant_id = r.tenant_id and d.tipo = 'desfez' and d.desfaz_id = r.id)
+           order by r.dia desc, r.em desc, r.id desc limit 1) f on true
+       where c.lembrar ${empresas ? sql`and c.tenant_id = any(${listaPg(empresas)}::uuid[])` : sql``}
+         and (s.aparelho_id is null or (a.em_uso and a.deleted_at is null))
+         and (s.quando_encher
+              or (greatest(f.dia, s.ultima_em) + case s.prazo_unidade when 'dia' then make_interval(days => s.prazo_n) when 'mes' then make_interval(months => s.prazo_n) end)::date
+                 - greatest(coalesce(s.folga, ${FOLGA_DA_EMPRESA}), c.folga_equipe) <= ${ate}::date)
+       order by s.id`),
+  ).map((l) => ({
+    id: String(l.id),
+    tenantId: String(l.tenantId),
+    lojaId: String(l.lojaId),
+    loja: String(l.loja),
+    fuso: texto(l.fuso),
+    folgaEquipe: Number(l.folgaEquipe),
+    nome: String(l.nome),
+    que: String(l.que),
+    ...daConta(l),
+    feito: l.feitoId ? { id: String(l.feitoId), dia: String(l.feitoDia), em: Number(l.feitoEm) } : null,
+  }));
+}
+
 // ───────────────────────────────────────────── o óleo usado, pela venda ────────────────────────────
 
-/** A média sai dos últimos dias inteiros: duas semanas juntam dois fins de semana. */
+/** Duas semanas juntam dois fins de semana. */
 export const DIAS_DA_MEDIA = 14;
-const DIA_MS = 86_400_000;
 
 /**
  * Quantos litros de óleo usado saem por dia, pela venda de fritura (fase S1 da cozinha): as porções dos últimos 14 dias × os litros por
  * porção das trocas anotadas. Nulo = a loja não marcou os produtos fritos, ou nenhuma troca disse quantos litros foram: ninguém estima.
+ * São dias inteiros da loja, até ontem: o número, e com ele a data, não muda no meio do expediente.
  */
-export async function oleoPorDia(ex: Executor, tenantId: string, lojaId: string, agora: number): Promise<number | null> {
+export async function oleoPorDia(ex: Executor, tenantId: string, lojaId: string, relogio: RelogioDaLoja, agora: number): Promise<number | null> {
   const { oleoProdutos } = await lerAjustesDaCozinha(ex, tenantId, lojaId);
   if (!oleoProdutos.length) return null;
   const trocas = linhas(
@@ -298,7 +370,8 @@ export async function oleoPorDia(ex: Executor, tenantId: string, lojaId: string,
     porcoes += Number(t.porcoes);
   }
   if (!(litros > 0) || !(porcoes > 0)) return null;
-  const vendidas = await lerPorcoesFritas(ex, tenantId, lojaId, oleoProdutos, agora - DIAS_DA_MEDIA * DIA_MS, agora);
+  const hoje = relogio.dia(agora);
+  const vendidas = await lerPorcoesFritas(ex, tenantId, lojaId, oleoProdutos, relogio.instante(somarDias(hoje, -DIAS_DA_MEDIA), '00:00'), relogio.instante(hoje, '00:00'));
   const porDia = Math.round(((vendidas * litros) / porcoes / DIAS_DA_MEDIA) * 100) / 100;
   return porDia > 0 ? porDia : null;
 }

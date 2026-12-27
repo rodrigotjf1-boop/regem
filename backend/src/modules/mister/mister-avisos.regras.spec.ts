@@ -142,6 +142,8 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
       // Vencimentos V1 (21/12): o último dia seguro — o da lei é obrigatório; ao presidente e ao gerente.
       'vencimento_da_lei',
       'vencimento_dia_seguro',
+      // Manutenção preventiva, M1 (27/12): a limpeza ou a revisão que chegou à hora; em "Na loja". Quem liga é a loja, no ajuste da área.
+      'manutencao_na_hora',
       // Notas de compra pela SEFAZ, fase N3 (24/12): o último dia seguro é obrigatório; a diferença vai ao gerente, o resto ao presidente.
       'nota_compra_prontas',
       'nota_compra_diferenca',
@@ -183,6 +185,11 @@ describe('Mister — os avisos: o padrão aprovado em 14/11', () => {
     // AO-15: o imposto da empresa fica com o presidente. Todos ligados, e só a ele.
     for (const t of TIPOS_DA_AGENDA)
       expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Documentos e dinheiro', padrao: { ligado: true, destinos: ['presidente'], escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
+    expect(TIPOS_DE_AVISO.find((x) => x.tipo === 'manutencao_na_hora')).toMatchObject({
+      grupo: 'Na loja',
+      padrao: { ligado: true, destinos: ['presidente', 'gerente'], escalaMin: null, escalaPara: [], parametro: null },
+      jaFunciona: true,
+    });
     // LD-6 e LD-8: o papel mandado é só do presidente; o consumo vai também ao gerente. Nenhum é obrigatório.
     for (const [t, destinos] of [['papel_mandado', ['presidente']], ['consumo_fora_do_normal', ['presidente', 'gerente']]] as const)
       expect(TIPOS_DE_AVISO.find((x) => x.tipo === t)).toMatchObject({ grupo: 'Documentos e dinheiro', padrao: { ligado: true, destinos, escalaMin: null, escalaPara: [], parametro: null }, jaFunciona: true });
@@ -328,6 +335,12 @@ describe('Mister — os avisos: o que a tela manda salvar', () => {
     // Desligar é uma escolha da loja.
     expect(salva('papel_mandado', { ligado: false, destinos: [] })).not.toHaveProperty('erro');
     expect([destinosAceitos('papel_mandado'), destinosAceitos('consumo_fora_do_normal')]).toEqual([['presidente'], ['presidente', 'gerente']]);
+    // O da manutenção (M1): ao presidente e ao gerente, um dos dois ou nenhum. A tela, o KDS e o Atendimento não recebem.
+    expect(destinosAceitos('manutencao_na_hora')).toEqual(['presidente', 'gerente']);
+    expect(salva('manutencao_na_hora', { destinos: ['gerente'] })).toEqual([{ tipo: 'manutencao_na_hora', regra: { ...regra, destinos: ['gerente'] } }]);
+    expect(salva('manutencao_na_hora', { ligado: false, destinos: [] })).not.toHaveProperty('erro');
+    for (const x of [{ destinos: ['tela'] }, { destinos: ['presidente', 'kds'] }, { destinos: ['atendimento'] }, { destinos: ['dms'] }, { escalaMin: 15, escalaPara: ['presidente'] }])
+      expect(salva('manutencao_na_hora', x).erro).toBe('"Manutenção na hora ou atrasada" vai só pelo WhatsApp do presidente ou do gerente da loja, sem "se ninguém resolver".');
     // Os da agenda de impostos seguem a mesma régua (AO-15).
     for (const t of TIPOS_DA_AGENDA) {
       expect(destinosAceitos(t)).toEqual(['presidente']);
