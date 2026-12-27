@@ -460,6 +460,8 @@ async function oEquipamento({ abrir, fim, ok }) {
   ok((await campo(d, 'CA, o número da etiqueta').inputValue()) === '12345' && (await chega(d, ['Sem o CA, o equipamento não vale como proteção.'])).ok, 'entrega: o CA fica só com os números');
   await campo(d, 'Quantas').fill('0');
   ok((await semEspera(botao(d, 'Entregar'))) && (await chega(d, ['De 1 a 50.'])).ok, 'entrega: de 1 a 50');
+  await campo(d, 'Quantas').fill('51');
+  ok(await semEspera(botao(d, 'Entregar')), 'entrega: 51 já é demais');
   await campo(d, 'Quantas').fill('1');
   await botao(d, 'Entregar').click();
   ok(await levou(S, rota, { peca: 'Luva de aço', dia: HOJE, quantidade: 1, versao: R.gavetas.bia.versao, ca: '12345' }), `entrega: a peça, o dia, quantas e o CA — ${texto(ultimo(S, rota))}`);
@@ -712,6 +714,9 @@ async function osGrupos({ abrir, fim, ok }) {
   g = painel(page, 'O grupo de cada função');
   await aparece(aFuncao(g, 'Garçom'));
   await aFuncao(g, 'Garçom').selectOption({ label: 'Cozinha e chapa' });
+  // a que voltou ao grupo de antes não mudou
+  await aFuncao(g, 'Auxiliar de limpeza').selectOption({ label: 'Cozinha e chapa' });
+  await aFuncao(g, 'Auxiliar de limpeza').selectOption({ label: 'Limpeza' });
   await page.keyboard.press('Escape');
   const d = alerta(page, 'Sair sem salvar?');
   ok((await chega(d, ['Ainda não salvei: 1 função mudada.'])).ok, 'funções: o Esc com algo por salvar pergunta antes');
@@ -801,6 +806,11 @@ async function osAjustes({ abrir, fim, ok }) {
   await botao(main, 'Salvar alterações').click();
   ok(await levou(S, rota, { versao: R.ajustes.versao, lembrar: true, confirma: 'papel' }), `ajustes: vai só o que mudou — ${texto(ultimo(S, rota))}`);
   ok((await avisou(page, 'Ajustes salvos.')) && (await sumiu(main.getByText('alterações ainda não salvas'))) && (await lembrar.getAttribute('aria-checked')) === 'true', 'ajustes: "Ajustes salvos.", e a escolha fica');
+  await semAvisos(page);
+  await page.locator(AJUSTE('guardarAnos')).selectOption('20');
+  await botao(main, 'Salvar alterações').click();
+  ok(await levou(S, rota, { versao: R['ajustes · salvos'].ajustes.versao, guardarAnos: 20 }), `ajustes: por quantos anos guardar vai em número — ${texto(ultimo(S, rota))}`);
+  await avisou(page, 'Ajustes salvos.');
   await semAvisos(page);
   // outra pessoa mudou os ajustes no meio
   S.ajustes.versao = 'outra-versao-qualquer-00';
