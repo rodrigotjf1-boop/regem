@@ -2,7 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { and, eq, isNull } from 'drizzle-orm';
 import { type MarcacaoDeAlergenos, marcacaoGravada } from '../../common/alergenos';
 import { type Alcool, lerAlcool } from '../../common/avisos-do-prato';
-import { type RetratoDoRotulo, retratoAoGravar, retratoGravado, trocaDoInsumo } from '../../common/rotulo-do-insumo';
+import { oQueTrocou, type RetratoDoRotulo, retratoAoGravar, retratoGravado, trocaDoInsumo } from '../../common/rotulo-do-insumo';
 import { colaborador, itemEstoque, itemFornecedor } from '../../db/schema';
 import { nomeComCaraDeAlcool } from '../cardapio/cara-de-alcool';
 
@@ -120,14 +120,18 @@ export async function avisosDoInsumoMudado(
   if (veio.conferiu === 'tudo' && !depois.marcacao?.conferido && !depois.alcool) throw semResposta();
   // Quem respondeu só do álcool não olhou os alérgenos: a conferência deles, se existe, continua sendo a que era.
   const conferiu = veio.conferiu === 'tudo' || (veio.conferiu === 'o_que_veio' && (!!veio.marcacao?.conferido || !depois.marcacao?.conferido));
-  // O "não contém álcool" que está gravado era do rótulo antigo. Quem conferiu só os alérgenos do novo não respondeu dele: volta a "ninguém
-  // disse", em vez de valer para uma embalagem que ninguém olhou.
-  const trocou = trocaDoInsumo({ marcacao: antes.marcacao, alcool: antes.alcool, rotulo: atual.rotulo, marcas: atual.marcas, fornecedorId: atual.fornecedorId });
-  const tiraONao = veio.conferiu === 'o_que_veio' && conferiu && veio.alcool === undefined && depois.alcool === 'nao' && trocou !== null;
-  if (tiraONao) depois.alcool = null;
   const em = new Date(Date.now()).toISOString();
   const rotulo = retratoAoGravar({ antes, depois, conferiu, em, por: autorId, porNome: null });
-  if (rotulo?.em === em) rotulo.porNome = await nomeDaPessoa(tx, tenantId, autorId);
+  const conferidoAgora = rotulo?.em === em && !rotulo.mudou;
+  if (rotulo && conferidoAgora) rotulo.porNome = await nomeDaPessoa(tx, tenantId, autorId);
+  // O "não contém álcool" que está gravado era do rótulo antigo. Quem conferiu só os alérgenos do novo, aqui ou no cadastro, não respondeu
+  // dele: volta a "ninguém disse", em vez de valer para uma embalagem que ninguém olhou. A troca pode ser a que já estava gravada ou a
+  // marca que entrou neste mesmo salvar.
+  const outroRotulo =
+    trocaDoInsumo({ marcacao: antes.marcacao, alcool: antes.alcool, rotulo: atual.rotulo, marcas: atual.marcas, fornecedorId: atual.fornecedorId }) !== null ||
+    oQueTrocou(antes.retrato ?? antes, depois) !== null;
+  const tiraONao = conferidoAgora && outroRotulo && veio.conferiu !== 'tudo' && veio.alcool === undefined && depois.alcool === 'nao';
+  if (tiraONao) depois.alcool = null;
   return {
     patch: { ...(veio.alcool !== undefined || tiraONao ? { alcool: depois.alcool } : {}), ...(rotulo !== undefined ? { rotulo } : {}) },
     mudou: comOQueMudou(antes.alcool, depois.alcool, rotulo, em),

@@ -451,6 +451,26 @@ descrever('os avisos do prato (Postgres)', () => {
       expect(await conferir('sim', 'carimbada')).toEqual(['sim', 'sim', ['Marca B'], null, 'sim', { rotulo: 'conferido' }]);
     });
 
+    it('marcar os alérgenos de novo pelo cadastro segue a mesma regra, também com a marca que entra no mesmo salvar', async () => {
+      const e = await c.empresa([{ nome: 'Loja Centro', uf: 'RJ' }]);
+      let vez = 0;
+      const salvar = async (antes: { marcas: string[] } | null, corpo: Record<string, unknown>) => {
+        const molho = await e.insumo(`Molho ${(vez += 1)}`, { alergenos: conferido(['Trigo']), alcool: 'nao', marcas: ['Marca A'] });
+        if (antes) await e.mudarInsumo(molho, antes);
+        await e.mudarInsumo(molho, { alergenos: conferido(['Trigo', 'Leite']), ...corpo });
+        const [g] = await c.q('select alcool, rotulo from item_estoque where id = $1', [molho]);
+        return [g.alcool, g.rotulo.marcas, g.rotulo.mudou];
+      };
+      expect(await salvar({ marcas: ['Marca B'] }, {})).toEqual([null, ['Marca B'], null]);
+      expect(await salvar(null, { marcas: ['Marca B'] })).toEqual([null, ['Marca B'], null]);
+      // Quem respondeu do álcool no mesmo salvar respondeu do rótulo que está na mão.
+      expect(await salvar({ marcas: ['Marca B'] }, { alcool: 'nao' })).toEqual(['nao', ['Marca B'], null]);
+      expect(await salvar(null, { marcas: ['Marca B'], alcool: 'nao' })).toEqual(['nao', ['Marca B'], null]);
+      // Sem rótulo novo, a resposta do álcool continua sendo a que era.
+      expect(await salvar(null, {})).toEqual(['nao', ['Marca A'], null]);
+      expect(await salvar(null, { marcas: [] })).toEqual(['nao', [], null]);
+    });
+
     it('o "não" que é a única resposta se confere de novo pela mesma pergunta', async () => {
       const e = await c.empresa([{ nome: 'Loja Centro', uf: 'RJ' }]);
       const extrato = await e.insumo('Extrato de baunilha', { alcool: 'nao', marcas: ['Marca A'] });
