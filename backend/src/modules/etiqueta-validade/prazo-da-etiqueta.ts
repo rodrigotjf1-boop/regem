@@ -61,12 +61,16 @@ const normal = (t: unknown): string =>
     .trim();
 
 const PEIXES = '(?:peixes?|pescad[oa]s?|salmao|atum|tilapias?|bacalhau|merluza|sardinhas?|namorado|robalo|camaro(?:es)?|camarao|lulas?|polvo|mariscos?|mexilhoes|ostras?|siri|caranguejo|frutos do mar)';
+/** "Bolo de carne", "mousse de salmão": a palavra é de sobremesa, e a comida é salgada. Segue para as regras seguintes. */
+const SALGADO =
+  '(?! (?:salgad[oa]s?|de (?:carne|frango|batata(?! doce)|linguica|calabresa|bacon|presunto|palmito|espinafre|legumes|gorgonzola|peixe|pescada|atum|sardinha|bacalhau|camarao|salmao))\\b)';
 /** Na ordem: o primeiro que casa responde. `null` = é comida pronta mesmo, e não o que o resto do nome lembra ("molho de tomate"). */
 const PELO_NOME: readonly (readonly [RegExp, TipoDeComida | null])[] = [
   [/\bcongelad[oa]s?\b/, 'congelado'],
   [/\b(?:maioneses?|aioli|tartaro)\b/, 'maionese'],
   [/^(?:molhos?|sopas?|caldos?|cremes? de (?!confeiteiro)|pures?|paes|pao|massas?|arroz|feijao|farofas?) ?/, null],
-  [/\b(?:brownies?|bolos?|pudim|pudins|mousses?|brigadeiros?|sobremesas?|chantilly|cheesecakes?|paves?|ganache|creme de confeiteiro|doce de leite|gelatinas?)\b/, 'doce'],
+  [new RegExp(`\\b(?:bolos?|pudim|pudins|mousses?|cheesecakes?|paves?)\\b${SALGADO}`), 'doce'],
+  [/\b(?:brownies?|brigadeiros?|sobremesas?|chantilly|ganache|creme de confeiteiro|doce de leite|gelatinas?)\b/, 'doce'],
   [/(?<!\b(?:batata|erva|milho|pimenta) )\bdoces?\b/, 'doce'],
   [new RegExp(`\\b(?:sashimis?|sushis?|ceviche|tartar[e]?|poke)\\b|\\b${PEIXES}(?: \\w+){0,2} crus?\\b`), 'peixe_cru'],
   [new RegExp(`\\b${PEIXES}\\b`), 'peixe'],

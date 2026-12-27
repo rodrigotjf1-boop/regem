@@ -677,6 +677,11 @@ export const itemEstoque = pgTable('item_estoque', {
   // Alérgenos pelo rótulo (mig 454): { conferido, contem[], podeConter[], gluten, lactose }; null = ninguém conferiu.
   // A regra (o produto herda pela ficha): `common/alergenos.ts`.
   alergenos: jsonb('alergenos'),
+  // Contém álcool (mig 628): 'sim' | 'nao' | null. null = NINGUÉM DISSE, e nunca "sem álcool" (`common/avisos-do-prato.ts`).
+  alcool: text('alcool'),
+  // O retrato do rótulo conferido (mig 628): marcas, fornecedores, quando, quem e a troca que pede outra conferência
+  // (`common/rotulo-do-insumo.ts`).
+  rotulo: jsonb('rotulo'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
@@ -1350,6 +1355,8 @@ export const fichaTecnica = pgTable('ficha_tecnica', {
   // Conversões do RENDIMENTO (mig 319): [{ unidadeDe: 'saco', fator: 1.5, unidadePara: 'kg' }]. A linha de
   // outra ficha que usa esta como sub-receita é gravada na unidade do rendimento (`fichas.service`).
   conversoes: jsonb('conversoes').$type<{ unidadeDe: string; fator: number; unidadePara: string }[]>().notNull().default([]),
+  // O tipo da comida e o prazo do fabricante, para conferir o prazo da etiqueta (mig 628; `etiqueta-validade/prazo-da-etiqueta.ts`).
+  etiqueta: jsonb('etiqueta'),
   ativo: boolean('ativo').notNull().default(true),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1491,6 +1498,13 @@ export const produto = pgTable('produto', {
   selos: jsonb('selos').notNull().default('[]'),
   // Ajuste à mão dos alérgenos (mig 454, A3): só soma ao que vem da ficha; no produto sem ficha é a marcação. null = sem ajuste.
   alergenosAjuste: jsonb('alergenos_ajuste'),
+  // Contém álcool, no próprio produto (mig 628): sem ficha, é a resposta dele; com ficha, só o 'sim' soma. null = NINGUÉM DISSE, e
+  // nunca "sem álcool". Quem precisa da resposta do prato lê `lerAlergenosDoCardapio` (a ficha entra na conta), não esta coluna.
+  alcool: text('alcool'),
+  // Cru ou mal passado (mig 628): leva o asterisco e a frase no pé do cardápio. null = ninguém disse.
+  cru: boolean('cru'),
+  // O tipo da comida e o prazo do fabricante, para conferir o prazo da etiqueta (mig 628; `etiqueta-validade/prazo-da-etiqueta.ts`).
+  etiqueta: jsonb('etiqueta'),
   // Canais de integração (delivery) em que o produto está pausado/oculto (mig 150).
   // Ex.: ['ifood','99food']. Vazio = disponível em todos os canais ativos.
   canaisPausados: jsonb('canais_pausados').notNull().default('[]'),
@@ -4495,6 +4509,10 @@ export const cozinhaConfig = pgTable('cozinha_config', {
   oleoProdutos: jsonb('oleo_produtos').notNull().default([]),
   oleoInsumoId: uuid('oleo_insumo_id'),
   amostra: boolean('amostra').notNull().default(false),
+  // Cardápio, etiqueta e entrega (mig 628).
+  avisarEtiqueta: boolean('avisar_etiqueta').notNull().default(true),
+  frasePacote: boolean('frase_pacote').notNull().default(false),
+  pacoteImpressoraId: uuid('pacote_impressora_id'),
   mudadoPor: uuid('mudado_por'),
   mudadoPorNome: text('mudado_por_nome'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
