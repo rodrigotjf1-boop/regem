@@ -152,10 +152,22 @@ export interface BlocoDaVia {
 }
 const SEM_BLOCO: BlocoDaVia = { naVia: [], etiquetas: [] };
 
-/** O bloco do pacote deste pedido, pronto para quem monta a via. Nunca lança. */
+/** Esta venda já tem a etiqueta do pacote na fila deste banco, esperando ou impressa. A que falhou e a descartada não contam. */
+const jaTemEtiqueta = async (db: DrizzleDB, tenantId: string, comandaId: string): Promise<boolean> =>
+  linhas(
+    await db.execute(sql`
+      select 1 from impressao_job
+       where tenant_id = ${tenantId}::uuid and comanda_id = ${comandaId}::uuid and via = 'etiqueta' and status not in ('erro', 'descartado')
+       limit 1`),
+  ).length > 0;
+
+/**
+ * O bloco do pacote deste pedido, pronto para quem monta a via. Nunca lança. `semRepetirEtiqueta`: a comanda do entregador, que sai depois
+ * do aceite, só manda a etiqueta que ainda falta; a reimpressão pedida e o "PEDIDO ALTERADO" mandam sempre.
+ */
 export async function blocoDaVia(
   db: DrizzleDB,
-  o: { tenantId: string; unidadeId: string | null; pedido: any; comandaId: string | null },
+  o: { tenantId: string; unidadeId: string | null; pedido: any; comandaId: string | null; semRepetirEtiqueta?: boolean },
 ): Promise<BlocoDaVia> {
   const tipo = String(o.pedido?.tipo ?? '').trim().toLowerCase();
   if (!o.pedido || (tipo && tipo !== 'entrega')) return SEM_BLOCO;
@@ -177,6 +189,7 @@ export async function blocoDaVia(
   const bloco = blocoDoPacote(conteudo.pratos, conteudo);
   if (!ajuste.impressora) return { naVia: bloco, etiquetas: [] };
   try {
+    if (o.semRepetirEtiqueta && o.comandaId && (await jaTemEtiqueta(db, o.tenantId, o.comandaId))) return SEM_BLOCO;
     const p = o.pedido;
     const { loja, tamanho } = await cabecaDaEtiqueta(db, o.tenantId, ajuste.lojaId);
     const etiquetas = etiquetasDoPacote({

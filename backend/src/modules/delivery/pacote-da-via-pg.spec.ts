@@ -423,6 +423,50 @@ descrever('o pacote da entrega na via do pedido (Postgres)', () => {
       expect((await papeis(rede.t)).map((x) => x.via).sort()).toEqual(['cliente', 'etiqueta']);
     });
 
+    it('a comanda do entregador não repete a etiqueta do aceite; a que falhou, a descartada e a que nunca saiu, ela manda', async () => {
+      const daComanda = (p: Pedido) => delivery.imprimirCupomEntregador(p.t, p.ped.unidadeId, p.id);
+      /** Quantas vias e quantas etiquetas esta venda tem na fila. */
+      const naFila = async (p: Pedido) =>
+        (await c.q(`select count(*) filter (where via = 'cliente')::int as vias, count(*) filter (where via = 'etiqueta')::int as etiquetas from impressao_job where comanda_id = $1`, [p.comanda]))[0];
+      const situacao = (p: Pedido, status: string) => c.q(`update impressao_job set status = $2 where comanda_id = $1 and via = 'etiqueta'`, [p.comanda, status]);
+      await ajustar(rede.t, rede.norte, true, etiquetadora);
+      const p = await pedido(rede.t, rede.norte, doPrototipo());
+      await aceitar(p);
+      await daComanda(p);
+      expect(await naFila(p)).toEqual({ vias: 2, etiquetas: 1 });
+      await situacao(p, 'impresso');
+      await daComanda(p);
+      expect(await naFila(p)).toEqual({ vias: 3, etiquetas: 1 });
+      await situacao(p, 'erro');
+      await daComanda(p);
+      expect(await naFila(p)).toEqual({ vias: 4, etiquetas: 2 });
+      await situacao(p, 'descartado');
+      await daComanda(p);
+      expect(await naFila(p)).toEqual({ vias: 5, etiquetas: 3 });
+      // Quem pede de novo, ou muda o pedido, recebe sempre a etiqueta nova.
+      await delivery.reimprimir(p.t, rede.marina.colaboradorId, p.id, caixa);
+      await alterar(p);
+      expect((await naFila(p)).etiquetas).toBe(5);
+
+      // Ligado depois do aceite: a venda ainda não tem etiqueta, e a de outra venda não conta por ela.
+      await ajustar(rede.t, rede.norte, false);
+      const depois = await pedido(rede.t, rede.norte, doPrototipo());
+      await aceitar(depois);
+      expect(await naFila(depois)).toEqual({ vias: 1, etiquetas: 0 });
+      await ajustar(rede.t, rede.norte, true, etiquetadora);
+      await daComanda(depois);
+      expect(await naFila(depois)).toEqual({ vias: 2, etiquetas: 1 });
+      // Sem etiquetadora, o bloco continua nas duas vias.
+      await papeis(rede.t);
+      await ajustar(rede.t, rede.norte, true);
+      await aceitar(p);
+      await daComanda(p);
+      expect((await papeis(rede.t)).map((x) => [x.via, bloco(x.conteudo)])).toEqual([
+        ['cliente', O_BLOCO],
+        ['cliente', O_BLOCO],
+      ]);
+    });
+
     it('desligada, sem endereço, de outra loja ou excluída, ela não segura a frase: o bloco volta para a via', async () => {
       await ajustar(rede.t, rede.norte, true, etiquetadora);
       const p = await pedido(rede.t, rede.norte, doPrototipo());

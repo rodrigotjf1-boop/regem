@@ -8009,8 +8009,9 @@ export class DeliveryService {
       : [];
     // Pedido IGUAL ainda sem o "São dois pedidos" (mig 360): o aviso no ALTO da comanda do entregador também.
     const repetido = await marcaAbertaDoPedido(this.db, tenantId, ped);
-    // O que o pacote contém e o lacre, na loja que ligou (mig 628): o mesmo bloco da via do aceite.
-    const pacote = await blocoDaVia(this.db, { tenantId, unidadeId: ped.unidadeId ?? unidadeId, pedido: ped, comandaId: ped.comandaId ?? null });
+    // O que o pacote contém e o lacre, na loja que ligou (mig 628): o mesmo bloco da via do aceite. Com etiquetadora, sai a etiqueta que
+    // esta venda ainda não tem: a do aceite já está no pacote.
+    const pacote = await blocoDaVia(this.db, { tenantId, unidadeId: ped.unidadeId ?? unidadeId, pedido: ped, comandaId: ped.comandaId ?? null, semRepetirEtiqueta: true });
     // Os mesmos dados da via do delivery (`via-do-delivery.ts`): endereço sem repetição, total com a taxa e o desconto,
     // valor a cobrar e troco pela conta do app do entregador. Antes o endereço repetia número e bairro (o texto inteiro
     // mais os campos separados) e o subtotal era o total do pedido.
