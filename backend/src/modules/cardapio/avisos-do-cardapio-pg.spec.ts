@@ -213,10 +213,47 @@ descrever('os avisos do prato (Postgres)', () => {
       const molho = await e.insumo('Molho pronto da casa', { alergenos: conferido(['Soja']) });
       await e.feitoNaLoja(molho, receita);
       await e.prato('Com o molho', { ficha: await e.ficha('Com o molho', [e.limpo, molho]) });
+      await e.prato('Só o molho', { item: molho }); // vendido sozinho: a mesma conta
       const t = await e.conferencia();
       expect(t.de('Com sub-receita').alcool).toMatchObject({ resposta: 'sim', de: ['Bourbon'] });
       expect(t.de('Com o molho')).toMatchObject({ aviso: 'ok', contem: ['Soja'], alcool: { resposta: 'sim', de: ['Bourbon'] } });
       expect(t.de('Com o molho').folhas.map((f: any) => f.nome).sort()).toEqual(['Carne', 'Molho pronto da casa']);
+      expect(t.de('Só o molho')).toMatchObject({ aviso: 'ok', contem: ['Soja'], alcool: { resposta: 'sim', de: ['Bourbon'], respondePorSi: false } });
+      expect(t.de('Só o molho').folhas.map((f: any) => f.nome)).toEqual(['Molho pronto da casa']);
+    });
+
+    it('o "não" do molho feito na loja vale até a receita dele o desmentir', async () => {
+      const e = await comBebidas();
+      const rum = await e.insumo('Rum envelhecido', { alergenos: conferido() });
+      /** O molho feito na loja, marcado "não", com esta receita; e o prato que o leva. */
+      const comReceita = async (nome: string, linhas: Parameters<typeof e.ficha>[1]) => {
+        const molho = await e.insumo(`Molho ${nome}`, { alergenos: conferido(['Soja']), alcool: 'nao' });
+        await e.feitoNaLoja(molho, await e.ficha(`Molho ${nome}`, linhas));
+        await e.prato(`Prato ${nome}`, { ficha: await e.ficha(`Prato ${nome}`, [e.limpo, molho]) });
+        await e.prato(`Pote ${nome}`, { item: molho });
+      };
+      await comReceita('simples', [e.limpo, e.semMarca]);
+      await comReceita('com bourbon', [e.limpo, e.bourbon]);
+      await comReceita('com bourbon por dentro', [e.limpo, { sub: await e.ficha('Base do molho', [e.bourbon]) }]);
+      await comReceita('com rum', [e.limpo, rum]);
+      let t = await e.conferencia();
+      const alcool = (nome: string) => t.de(`Prato ${nome}`).alcool;
+      // Uma pessoa respondeu pelo molho: o tempero sem marca, dentro dele, não reabre a pergunta.
+      expect(alcool('simples')).toMatchObject({ resposta: 'nao', de: [], falta: [] });
+      // No prato que o leva ou vendido sozinho, a resposta é a mesma.
+      const nosPotes = () => ['simples', 'com bourbon', 'com bourbon por dentro', 'com rum'].map((n) => [t.de(`Pote ${n}`).alcool.resposta, alcool(n).resposta]);
+      expect(nosPotes()).toEqual([['nao', 'nao'], ['sim', 'sim'], ['sim', 'sim'], ['nao_informado', 'nao_informado']]);
+      // O ingrediente marcado "contém" vence, também o que está numa sub-receita do molho.
+      expect(alcool('com bourbon')).toMatchObject({ resposta: 'sim', de: ['Bourbon'], falta: [] });
+      expect(alcool('com bourbon por dentro')).toMatchObject({ resposta: 'sim', de: ['Bourbon'], falta: [] });
+      expect(t.de('Prato com bourbon').texto).toBe('CONTÉM: SOJA. Contém álcool.');
+      // O nome de bebida que ninguém respondeu volta a ser pergunta, e o prato para de dizer "não".
+      expect(alcool('com rum')).toMatchObject({ resposta: 'nao_informado', de: [], falta: ['Rum envelhecido'], parece: ['Rum envelhecido'] });
+      expect(t.de('Prato com rum')).toMatchObject({ aviso: 'conferir', falta: 'Rum envelhecido parece ter álcool: confirme' });
+      await e.mudarInsumo(rum, { alcool: 'nao' });
+      t = await e.conferencia();
+      expect(alcool('com rum')).toMatchObject({ resposta: 'nao', falta: [], parece: [] });
+      expect(nosPotes()[3]).toEqual(['nao', 'nao']);
     });
 
     it('a revenda se marca no insumo, a embalagem fica fora, e o combo junta o que leva', async () => {

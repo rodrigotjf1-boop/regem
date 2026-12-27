@@ -3,6 +3,7 @@ import type { DrizzleDB } from '../../db/drizzle.module';
 import { marcacaoGravada, type MarcacaoDeAlergenos } from '../../common/alergenos';
 import { type Alcool, alcoolDoPrato, type AvisosDoPrato, avisosDoPrato, type FolhaDoPrato, lerAlcool, lerCru, type RespostaDoAlcool } from '../../common/avisos-do-prato';
 import { retratoGravado, trocaDoInsumo } from '../../common/rotulo-do-insumo';
+import { nomeComCaraDeAlcool } from './cara-de-alcool';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -16,6 +17,9 @@ import { retratoGravado, trocaDoInsumo } from '../../common/rotulo-do-insumo';
 // O ÁLCOOL (mig 628) vem pelo mesmo caminho, com uma diferença: a parada é outra. O insumo feito na loja com os alérgenos marcados e o
 // álcool em branco encerra a conta dos alérgenos nele, e a do álcool continua descendo pela ficha dele até o bourbon. Por isso a árvore
 // carrega as duas marcas (`pelo_alergeno`, `pelo_alcool`), e as respostas do álcool são uma lista à parte das folhas dos alérgenos.
+// O insumo feito na loja que respondeu "não" vale até a receita dele o desmentir (`sob_um_nao`): a árvore abre também a receita dele, e de
+// lá só fala o ingrediente marcado "sim" e o de nome de bebida que ninguém respondeu (o rum que entrou no molho depois da resposta).
+// Vendido sozinho (o produto sem ficha ligado a ele), o insumo feito na loja segue o mesmo caminho na conta do álcool.
 // QUEM DECIDE PELA MARCA DE ÁLCOOL lê `alcool` daqui: 'sim', 'nao' ou nulo — e nulo é "ninguém disse", nunca "sem álcool".
 
 export type FolhaDoProduto = FolhaDoPrato & {
@@ -36,6 +40,8 @@ export type AlergenosLidos = AvisosDoPrato & {
 const linhasDe = (r: any): any[] => (Array.isArray(r) ? r : (r?.rows ?? []));
 /** Profundidade máxima da árvore da ficha (a mesma da busca do robô). A linha que ficaria por abrir vira folha "não conferida". */
 const NIVEL_MAX = 5;
+/** O que está dentro de um insumo feito na loja que respondeu "não" e o desmente. O resto fica calado: uma pessoa já respondeu por ele. */
+const desmenteONao = (r: RespostaDoAlcool): boolean => r.alcool === 'sim' || (r.alcool === null && nomeComCaraDeAlcool(r.nome));
 
 /** O que a empresa já marcou, no insumo ou no produto: alguma coisa, e o álcool. */
 async function marcasDaEmpresa(db: DrizzleDB, tenantId: string): Promise<{ tem: boolean; alcool: boolean }> {
@@ -101,24 +107,30 @@ export async function lerAlergenosDoCardapio(
     // SEM marcação própria desce pela ficha dele. O resto é folha. A falta de marcação é de cada conta: a dos alérgenos e a do álcool.
     db.execute(sql`
       with recursive arvore as (
-        select p.id as produto_id, fi.item_id, fi.sub_ficha_id, fi.insumo_nome, 0 as nivel, true as pelo_alergeno, true as pelo_alcool
+        select p.id as produto_id, fi.item_id, fi.sub_ficha_id, fi.insumo_nome, 0 as nivel, true as pelo_alergeno, true as pelo_alcool, false as sob_um_nao
           from produto p
           join ficha_ingrediente fi on fi.ficha_id = p.ficha_id and fi.tenant_id = p.tenant_id
          where p.tenant_id = ${tenantId}::uuid and p.id in (${listaIds}) and p.ficha_id is not null
            and fi.deleted_at is null and not fi.somente_delivery and not fi.somente_balcao
         union all
+        select p.id, p.item_id, null, null, 0, false, true, false
+          from produto p
+          join item_estoque i on i.id = p.item_id and i.tenant_id = p.tenant_id and i.ficha_id is not null
+         where p.tenant_id = ${tenantId}::uuid and p.id in (${listaIds}) and p.ficha_id is null
+        union all
         select a.produto_id, fi.item_id, fi.sub_ficha_id, fi.insumo_nome, a.nivel + 1,
                a.pelo_alergeno and (a.sub_ficha_id is not null or ie.alergenos is null),
-               a.pelo_alcool and (a.sub_ficha_id is not null or ie.alcool is null)
+               a.pelo_alcool and (a.sub_ficha_id is not null or ie.alcool is distinct from 'sim'),
+               a.sob_um_nao or (a.sub_ficha_id is null and ie.alcool is not distinct from 'nao')
           from arvore a
           left join item_estoque ie on ie.id = a.item_id and ie.tenant_id = ${tenantId}::uuid
           join ficha_ingrediente fi
             on fi.tenant_id = ${tenantId}::uuid
-           and fi.ficha_id = coalesce(a.sub_ficha_id, case when (a.pelo_alergeno and ie.alergenos is null) or (a.pelo_alcool and ie.alcool is null) then ie.ficha_id end)
+           and fi.ficha_id = coalesce(a.sub_ficha_id, case when (a.pelo_alergeno and ie.alergenos is null) or (a.pelo_alcool and ie.alcool is distinct from 'sim') then ie.ficha_id end)
          where a.nivel < ${NIVEL_MAX} and fi.deleted_at is null and not fi.somente_delivery and not fi.somente_balcao
       )
       select a.produto_id, a.item_id, a.sub_ficha_id, a.nivel, coalesce(ie.nome, a.insumo_nome) as nome,
-             ie.alergenos, ie.alcool, ie.rotulo, ie.marcas, ie.fornecedor_id, ie.ficha_id as item_ficha_id, a.pelo_alergeno, a.pelo_alcool,
+             ie.alergenos, ie.alcool, ie.rotulo, ie.marcas, ie.fornecedor_id, ie.ficha_id as item_ficha_id, a.pelo_alergeno, a.pelo_alcool, a.sob_um_nao,
              exists (select 1 from ficha_ingrediente x
                       where x.tenant_id = ${tenantId}::uuid and x.deleted_at is null
                         and not x.somente_delivery and not x.somente_balcao
@@ -131,7 +143,7 @@ export async function lerAlergenosDoCardapio(
         left join item_estoque ie on ie.id = a.item_id and ie.tenant_id = ${tenantId}::uuid`),
     // O produto de revenda (sem ficha, ligado a um item do estoque): a folha é o próprio item.
     db.execute(sql`
-      select p.id as produto_id, ie.id as item_id, ie.nome, ie.alergenos, ie.alcool, ie.rotulo, ie.marcas, ie.fornecedor_id
+      select p.id as produto_id, ie.id as item_id, ie.nome, ie.alergenos, ie.alcool, ie.rotulo, ie.marcas, ie.fornecedor_id, ie.ficha_id as item_ficha_id
         from produto p
         join item_estoque ie on ie.id = p.item_id and ie.tenant_id = p.tenant_id
        where p.tenant_id = ${tenantId}::uuid and p.id in (${listaIds}) and p.ficha_id is null`),
@@ -159,12 +171,15 @@ export async function lerAlergenosDoCardapio(
     const noLimite = Number(r.nivel) >= NIVEL_MAX;
     if (r.pelo_alergeno === true && (r.abre !== true || noLimite))
       por(produtoId, r.abre === true ? { ...folha, marcacao: null, troca: null, conferidoPor: null, conferidoEm: null } : folha);
-    if (r.pelo_alcool === true && (r.abre_alcool !== true || noLimite)) responde(produtoId, r.abre_alcool === true ? { ...resposta, alcool: null, troca: null } : resposta);
+    if (r.pelo_alcool === true && (r.abre_alcool !== true || noLimite)) {
+      const dela: RespostaDoAlcool = r.abre_alcool === true ? { ...resposta, alcool: null, troca: null } : resposta;
+      if (r.sob_um_nao !== true || desmenteONao(dela)) responde(produtoId, dela);
+    }
   }
   for (const r of linhasDe(extrasR)) {
     const { folha, resposta } = doInsumo(r, String(r.nome ?? 'item sem nome'), String(r.item_id));
     por(String(r.produto_id), folha);
-    responde(String(r.produto_id), resposta);
+    if (!r.item_ficha_id) responde(String(r.produto_id), resposta); // o feito na loja já respondeu pela árvore
   }
 
   const ajustes = new Map<string, MarcacaoDeAlergenos | null>(prods.map((p) => [String(p.id), marcacaoGravada(p.alergenos_ajuste)]));
