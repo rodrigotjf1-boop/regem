@@ -9123,6 +9123,50 @@
         ]
       }
     },
+    "/api/v1/financeiro/pix-transferido": {
+      "get": {
+        "operationId": "PixTransferidoController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PixTransferido"
+        ]
+      }
+    },
+    "/api/v1/financeiro/pix-transferido/{id}/resposta": {
+      "post": {
+        "operationId": "PixTransferidoController_responder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PixTransferido"
+        ]
+      }
+    },
     "/api/v1/producao/fila": {
       "get": {
         "operationId": "ProducaoPedidoController_fila",
@@ -46898,6 +46942,10 @@
           },
           "recebidoForaDaMaquininha": {
             "type": "boolean"
+          },
+          "conferencia": {
+            "type": "object",
+            "additionalProperties": true
           }
         },
         "required": [
