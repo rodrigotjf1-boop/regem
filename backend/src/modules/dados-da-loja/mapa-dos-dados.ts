@@ -253,6 +253,7 @@ const EQUIPE: LinhaDoMapa[] = [
     'gestor_whatsapp', 'aviso_gestor_whatsapp',
     'graph_clique_pedido', 'orzuni_clique_pedido', 'messenger_escolha', 'integracao_autorizacao_trava', 'pedido_manutencao', 'sessao_corte'),
   ...fica('equipe', 'A planilha da cozinha, com quem anotou e a foto do visor: a Vigilância pede para ver.', 'cozinha_medida', 'cozinha_decisao'),
+  ...fica('equipe', 'O insumo do estoque, com quem conferiu o rótulo: é o que prova que alguém olhou.', 'item_estoque'),
   ...fica('equipe', 'A trilha de quem fez o quê: não se apaga.', 'audit_log'),
   ...fica('equipe', MISTER,
     'mister_aprendizado', 'mister_aprovacao', 'mister_calado', 'mister_conversa', 'mister_decisao', 'mister_diario', 'mister_documento', 'mister_enviada',
@@ -297,7 +298,7 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
   ],
   'a contagem de uma rotina, sem dizer de quem': ['cardapio_evento', 'perfil_cliente_execucao'],
   'nome de produto, insumo, categoria, escolha ou etiqueta': [
-    'produto', 'produto_variacao', 'categoria_item', 'categoria_produto', 'complemento', 'complemento_grupo', 'complemento_opcao', 'comanda_item_complemento', 'opcao', 'item_estoque',
+    'produto', 'produto_variacao', 'categoria_item', 'categoria_produto', 'complemento', 'complemento_grupo', 'complemento_opcao', 'comanda_item_complemento', 'opcao',
     'ficha_tecnica', 'ficha_ingrediente', 'etiqueta_template', 'mister_apelido', 'conferencia_app_ignorado', 'fiscal_conferencia_evento', 'clube_premio', 'fidelidade_plano', 'cupom',
     'cozinha_esfriamento', 'compra_insumo', 'conab_preco',
   ],
