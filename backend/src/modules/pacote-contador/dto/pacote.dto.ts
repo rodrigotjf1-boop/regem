@@ -131,7 +131,7 @@ class DaPessoaDto {
 }
 
 export class PessoaNovaDto extends DaPessoaDto {
-  @IsUUID(undefined, { message: CHAVE })
+  @IsUUID('loose', { message: CHAVE })
   chave!: string;
 
   @IsIn(lista(CUIDA), { message: 'cuida: fiscal, folha ou tudo.' })
@@ -193,7 +193,7 @@ export class PaginaDto {
 }
 
 export class ChaveDto {
-  @IsUUID(undefined, { message: CHAVE })
+  @IsUUID('loose', { message: CHAVE })
   chave!: string;
 }
 
@@ -214,7 +214,7 @@ export class MandarDto extends CorrecaoDto {
 }
 
 export class OutroLinkDto extends ChaveDto {
-  @IsUUID(undefined, { message: PESSOA })
+  @IsUUID('loose', { message: PESSOA })
   pessoaId!: string;
 
   @IsArray({ message: AS_PARTES })
@@ -230,7 +230,7 @@ export class OutroLinkDto extends ChaveDto {
 }
 
 export class CobrarDto extends ChaveDto {
-  @IsUUID(undefined, { message: PESSOA })
+  @IsUUID('loose', { message: PESSOA })
   pessoaId!: string;
 
   @IsString({ message: 'texto: a mensagem.' })

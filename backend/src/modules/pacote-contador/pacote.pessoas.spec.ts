@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
-import { AjustesDto, ConfirmarContatoDto, MudarPessoaDto, PessoaNovaDto } from './dto/pacote.dto';
+import { AjustesDto, ChaveDto, CobrarDto, ConfirmarContatoDto, MudarPessoaDto, OutroLinkDto, PessoaNovaDto } from './dto/pacote.dto';
 import { fraseDoRecado, fraseDosCodigos } from './pacote-pessoas.service';
 import { NAO_SAIU, porQueNaoSaiu } from './pacote-whatsapp.service';
 import { pacoteDisponivel } from './pacote.comum';
@@ -183,6 +183,19 @@ describe('a porta', () => {
       [MudarPessoaDto, { versao: 1, cuida: null }], [MudarPessoaDto, { nome: 'Rita' }], [ConfirmarContatoDto, { codigoEmail: '481205' }], [ConfirmarContatoDto, { codigoEmail: 481205, codigoWhatsapp: '930114' }],
     ];
     for (const [classe, corpo] of ruins) expect([corpo, lida(classe, corpo)]).toEqual([corpo, 'CORPO_INVALIDO']);
+  });
+
+  it('o id que o Regem gera pela chave passa (ERR-1015), e o texto que não é um id continua recusado', () => {
+    // Um id de `uuidDeChave` não tem a versão nem a variante que a forma estrita exige.
+    const daChave = 'd41d8cd9-8f00-b204-e980-0998ecf8427e';
+    const chave = randomUUID();
+    const campos: [any, object, string][] = [
+      [PessoaNovaDto, nova, 'chave'], [ChaveDto, {}, 'chave'], [OutroLinkDto, { chave, partes: ['ponto'] }, 'pessoaId'], [CobrarDto, { chave, texto: 'Pode conferir?' }, 'pessoaId'],
+    ];
+    for (const [classe, corpo, campo] of campos) {
+      const respostas = [daChave, randomUUID(), 'abc', 'zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz', '', null].map((v) => lida(classe, { ...corpo, [campo]: v }));
+      expect([classe.name, ...respostas]).toEqual([classe.name, 'passou', 'passou', ...Array(4).fill('CORPO_INVALIDO')]);
+    }
   });
 
   it('nasce desligado: só a variável do serviço liga, e nunca no servidor da loja', () => {
