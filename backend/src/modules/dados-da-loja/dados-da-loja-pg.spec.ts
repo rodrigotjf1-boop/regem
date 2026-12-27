@@ -3,6 +3,8 @@ import { provaDoApagarPeloMapa } from './apagar-pelo-mapa.teste-spec';
 import { provaDosAvisos } from './avisos-pg.teste-spec';
 import { BancoDaNuvem, bancoDaNuvem } from './banco-da-nuvem.teste-spec';
 import { provaDasCameras } from './cameras-pg.teste-spec';
+import { provaDaDecisao } from './casos-decisao-pg.teste-spec';
+import { provaDosCasos } from './casos-pg.teste-spec';
 import { provaDaCopia } from './copia-pg.teste-spec';
 import { provaDaFolha } from './folha-pg.teste-spec';
 import { provaDaGravacao } from './gravacao-pg.teste-spec';
@@ -35,5 +37,7 @@ descrever('dados da loja (Postgres com todas as migrations)', () => {
   provaDosAvisos(() => banco.url);
   provaDasCameras(() => banco.url);
   provaDaFolha(() => banco.url);
+  provaDosCasos(() => banco.url);
+  provaDaDecisao(() => banco.url);
   provaDasRespostas(() => banco.url);
 });

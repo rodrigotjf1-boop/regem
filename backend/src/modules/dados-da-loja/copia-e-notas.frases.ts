@@ -1,11 +1,10 @@
 import { BACKUP_VELHO_HORAS, CopiaDeSegurancaParaOMister } from '../licenca/saude-do-servidor';
 import type { LinhaDaLista } from './cameras.frases';
-import { deMesAMes, diaComSemana, mil, plural, quandoCai } from './dados.frases';
+import { deMesAMes, diaComSemana, maiuscula, mil, plural, quandoCai } from './dados.frases';
 
 // A CÓPIA DE SEGURANÇA E AS NOTAS DO MÊS, uma linha por loja (CD2, CD-14). O detalhe fica na tela de cada uma. A régua da cópia é a de sempre
 // (`licenca/saude-do-servidor.ts`): aqui só se escreve o que ela já decidiu, para o dono não ler "em dia" num lugar e "parada" no outro (V74).
 
-const maiuscula = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
 
 export interface CopiaDaLoja {
   lojaId: string;

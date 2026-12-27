@@ -7,6 +7,8 @@ import { telefoneMascarado } from '../vagas/decisao/decisao';
 import { Pessoa, acharAPessoa, uuids } from './a-pessoa';
 import { CamerasLidas, guardaDosGravadores, lerCameras } from './cameras-lidas';
 import { CamerasNaParteDela, camerasNaParteDaGerencia } from './cameras.frases';
+import { casoNosProximosDias } from './caso.frases';
+import { CasoQuePede, CasosDoPresidente, casosDaGerencia, casosDoPresidente } from './casos-em-pedidos';
 import { TEXTOS, UUID, ehPresidente, ehSuporte, exigirPresidente, lerEventos, linhas, naoAchei, recorteDe, type Executor, type Loja } from './dados.comum';
 import * as f from './dados.frases';
 import {
@@ -18,6 +20,7 @@ import { CadastroDoPedido, cadastrosDosPedidos, nomeDiferente, porQuem } from '.
 import { AjustesLidos, lerAjustes } from './os-ajustes';
 import { Contagem, contarDaEquipe, contarDaPessoa } from './o-que-tem';
 import { PedidoComConta, bateNoPedido, lerPedidos, limparBusca, paraAConta, pedidaPelaGerencia, pedidosComConta, sqlBateComABusca, umPedido } from './pedido-lido';
+import { juntarEventos } from './vazamento.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -62,8 +65,11 @@ export interface ListaDoPresidente {
   /** Ajuste: a dica de oferecer primeiro o cardápio, em "Alguém pediu" (CD-3). */
   oferecerCardapio: boolean;
   guarda: GuardaDaLoja[];
+  /** Os casos de vazamento com algo a fazer: a faixa e o "O que pede você" deles vêm antes dos pedidos. */
+  casos: CasosDoPresidente;
   faixa: f.Faixa | null;
   pede: { id: string; nome: string; texto: string }[];
+  /** Dos pedidos e dos casos, juntos. */
   dias: f.NosProximosDias[];
   contagem: Record<Filtro, number>;
   itens: LinhaDaLista[];
@@ -78,6 +84,8 @@ export interface ListaDaGerencia {
   loja: LojaNaTela | null;
   oferecerCardapio: boolean;
   guarda: GuardaDaLoja[];
+  /** Os casos da loja com passo por fazer: só quantos faltam. */
+  casos: CasoQuePede[];
   /** O que as câmeras da loja pedem a ela. Vazio também quando o ajuste deixa as câmeras só com o presidente. */
   cameras: CamerasNaParteDela[];
   /** `desde`: o primeiro dia que o diálogo aceita; `ate`, o último. `temCodigo`: o cadastro tem um celular para onde o código pode ir. */
@@ -177,15 +185,20 @@ export class PedidosLeituraService {
       itens.push(...r.map((l) => this.linhaFeita(l, hoje)));
     }
     const porId = new Map(abertos.map((p) => [p.id, p]));
+    const casos = await casosDoPresidente(this.db, u, onde, agora);
     return {
       papel: 'presidente',
       hoje,
       lojas: lojas.map((l) => naTela(l, agora)),
       oferecerCardapio,
       guarda: await this.guardas(tenantId, lojas, onde),
+      casos: { faixa: casos.faixa, pede: casos.pede },
       faixa: f.faixaDosQuePassaram(abertos),
       pede: abertos.filter((p) => p.situacao !== 'loja').map((p) => ({ id: p.id, nome: f.tituloDoPedido(p), texto: f.oQuePede(p) })),
-      dias: this.proximos(abertos).map((e) => f.nosProximosDias(e, porId.get(e.id) as PedidoComConta)),
+      dias: juntarEventos(casos.eventos, this.proximos(abertos)).map((e) => {
+        const caso = 'oQue' in e ? casos.porId.get(e.id) : undefined;
+        return 'oQue' in e && caso ? casoNosProximosDias(e, caso) : f.nosProximosDias(e, porId.get(e.id) as PedidoComConta);
+      }),
       contagem,
       itens,
       total: situacao === 'todos' ? contagem.todos : situacao === 'feito' ? quantosFeitos : daSituacao.length,
@@ -271,6 +284,7 @@ export class PedidosLeituraService {
       loja,
       oferecerCardapio: ajustes.oferecerCardapio,
       guarda: await this.guardas(tenantId, lojas, onde),
+      casos: await casosDaGerencia(this.db, tenantId, onde, agora),
       cameras: await this.camerasDela(tenantId, loja, ajustes),
       partes: minhas.map(({ p, parte }) => ({
         ...parte, id: p.id, numero: p.numero, versao: p.versao, nome: parte.tipo === 'documento' ? p.nome : null,

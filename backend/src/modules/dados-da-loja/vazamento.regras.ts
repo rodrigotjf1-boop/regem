@@ -167,11 +167,14 @@ const DO_CASO: Record<OQueHouve, readonly Passo[]> = {
     P('boletim', 'Fazer o boletim de ocorrência', 'Se foi crime, pela internet ou na delegacia'),
   ],
 };
+/** Os que a loja marca à mão, em qualquer caso. */
+export const PASSOS_DA_LOJA: readonly PassoDaLoja[] = [...new Set(Object.values(DO_CASO).flatMap((l) => l.map((p) => p.id)))].filter((id): id is PassoDaLoja => !ehDoRegem(id));
 /** O que o caso tem, para saber que passos cabem. */
 export interface OQueOCasoTem {
   oQue: OQueHouve;
-  /** Quem usava o Regem no aparelho foi escolhido? E um aparelho pareado? */
+  /** Quem usava o Regem no aparelho foi escolhido? Essa pessoa tinha PIN quando o caso abriu? E há um aparelho pareado? */
   temQuemUsava: boolean;
+  temPin: boolean;
   temAparelho: boolean;
   /** O WhatsApp da loja estava nele? Nulo: não se sabe, e o passo aparece. */
   whatsappNele: boolean | null;
@@ -179,7 +182,8 @@ export interface OQueOCasoTem {
 /** Os passos deste caso, na ordem de fazer. Passo que não tem em quem agir não aparece. */
 export const passosDoCaso = (c: OQueOCasoTem): Passo[] =>
   DO_CASO[c.oQue].filter((p) => {
-    if (p.id === 'sessoes' || p.id === 'pins') return c.temQuemUsava;
+    if (p.id === 'sessoes') return c.temQuemUsava;
+    if (p.id === 'pins') return c.temQuemUsava && c.temPin;
     if (p.id === 'aparelho') return c.temAparelho;
     return p.id === 'whatsapp' ? c.whatsappNele !== false : true;
   });
@@ -224,7 +228,7 @@ export interface Alcance {
   equipe: number | null;
   candidatos: number | null;
   notas: number | null;
-  /** Quem trabalha na loja com menos de 18 ou com 60 anos ou mais. Do cliente, o Regem só tem o dia e o mês. */
+  /** Entre a equipe e os candidatos, quem tem menos de 18 ou 60 anos ou mais. Do cliente, o Regem só tem o dia e o mês. */
   idade: number | null;
   /** Quantas pessoas, quando foi alguém que contou (o dado mandado à pessoa errada). Vale por cima da soma. */
   dito: number | null;

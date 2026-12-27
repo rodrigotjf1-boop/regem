@@ -28,6 +28,8 @@ export const diaCurto = (iso: string, hoje: string): string => `${iso.slice(8, 1
 export const dataInteira = (iso: string): string => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 /** "quarta, 19/05". */
 export const diaComSemana = (iso: string, hoje: string): string => `${SEMANA[diaDaSemana(iso)]}, ${diaCurto(iso, hoje)}`;
+/** Um "hoje" que nunca é o de ninguém: com ele, as datas de um papel que se guarda saem sempre com o ano. */
+export const COM_O_ANO = '0000-01-01';
 export const plural = (n: number, um: string, varios: string): string => `${n} ${n === 1 ? um : varios}`;
 /** "1.204". */
 export const mil = (n: number): string => n.toLocaleString('pt-BR');
@@ -42,9 +44,11 @@ export const horaCurta = (h: string): string => {
   return `${Number(a)}h${b === '00' ? '' : b}`;
 };
 export const reais = (centavos: number): string => `R$ ${reaisSemCifrao(centavos)}`;
-const maiuscula = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
+export const maiuscula = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
 const minuscula = (t: string): string => t.charAt(0).toLowerCase() + t.slice(1);
-const primeiroNome = (t: string | null | undefined): string => String(t ?? '').trim().split(/\s+/)[0] ?? '';
+export const primeiroNome = (t: string | null | undefined): string => String(t ?? '').trim().split(/\s+/)[0] ?? '';
+/** "a, b e c". */
+export const junta = (l: readonly string[]): string => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}`);
 /** O dia e a hora de um instante, no relógio da loja. */
 export function naLoja(em: Date, fuso: string | null): { dia: string; hora: string } {
   const timeZone = fusoValido(fuso);

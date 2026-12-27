@@ -73,13 +73,15 @@ export async function lerCameras(ex: Executor, tenantId: string, lojas: readonly
 
 /** Quem trabalha hoje: não saiu, nem foi desligado. */
 const trabalha = (c: string): SQL => sql`${sql.raw(c)}.deleted_at is null and ${sql.raw(c)}.status <> 'desligado'`;
-const NIVEL = sql`coalesce(p.nivel, f.categoria::text)`;
-const comNivel = (tenantId: string): SQL => sql`
+export const NIVEL = sql`coalesce(p.nivel, f.categoria::text)`;
+/** Toda pessoa da empresa, com a função e o perfil dela; `comNivel`, só quem trabalha hoje. */
+export const todaAEquipe = (tenantId: string): SQL => sql`
   colaborador c left join funcao f on f.id = c.funcao_id and f.tenant_id = c.tenant_id left join perfil_acesso p on p.id = c.perfil_acesso_id and p.tenant_id = c.tenant_id
-  where c.tenant_id = ${tenantId}::uuid and ${trabalha('c')}`;
+  where c.tenant_id = ${tenantId}::uuid`;
+const comNivel = (tenantId: string): SQL => sql`${todaAEquipe(tenantId)} and ${trabalha('c')}`;
 
 /** Quem pode entrar na lista de quem vê. O gerente escolhe entre os da loja dele, os sem loja e os presidentes; o presidente, entre todos. */
-export function quemPodeVer(u: { tenantId: string; categoria: string }, lojaId: string): SQL {
+export function quemPodeVer(u: { tenantId: string; categoria: string }, lojaId: string | null): SQL {
   const alcance = ehPresidente(u) ? sql`true` : sql`(c.unidade_id = ${lojaId}::uuid or c.unidade_id is null or ${NIVEL} = 'presidente')`;
   return sql`${comNivel(u.tenantId)} and ${alcance}`;
 }

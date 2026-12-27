@@ -2,7 +2,7 @@ import type { Permissoes } from '../../auth/permissoes';
 import { diasEntre } from '../perfil-cliente/calendario-regra';
 import { somarMeses } from '../vencimento-regras/vencimento-regras';
 import type { SituacaoDasCameras } from './cameras.regras';
-import { Faixa, dataInteira, diaComSemana } from './dados.frases';
+import { Faixa, dataInteira, diaComSemana, junta, maiuscula } from './dados.frases';
 import type { LinhaDoMapa } from './mapa-dos-dados';
 import { abre } from './quem-abre';
 
@@ -69,8 +69,7 @@ export function tempo(dias: number): string {
   if (dias >= 60 && dias % 30 === 0) return `${dias / 30} meses`;
   return dias === 1 ? '1 dia' : `${dias} dias`;
 }
-const junta = (l: readonly string[]): string => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}`);
-const maiuscula = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
+
 
 /** O prazo que vale na maior parte das lojas, e as lojas em que é outro: "30 dias. Na Loja Norte, ainda 90". */
 function porLoja(l: readonly { loja: string; valor: string }[], outra: (loja: string, valor: string) => string): string {

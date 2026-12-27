@@ -132,7 +132,7 @@ describe('onde o caso está', () => {
 });
 
 describe('os passos', () => {
-  const noAparelho: OQueOCasoTem = { oQue: 'aparelho', temQuemUsava: true, temAparelho: true, whatsappNele: null };
+  const noAparelho: OQueOCasoTem = { oQue: 'aparelho', temQuemUsava: true, temPin: true, temAparelho: true, whatsappNele: null };
   it('os do desenho estão todos, na mesma ordem e com as mesmas palavras', () => {
     const nossos = passosDoCaso(noAparelho);
     const doProto = noDesenho<{ o: string; sub: string }[]>('PASSOS.map(function (p) { return { o: p.o, sub: p.sub }; })');
@@ -146,6 +146,8 @@ describe('os passos', () => {
     const ids = (c: Partial<OQueOCasoTem>) => passosDoCaso({ ...noAparelho, ...c }).map((p) => p.id);
     expect(ids({})).toEqual(['sessoes', 'aparelho', 'whatsapp', 'chip', 'pins', 'senhas', 'boletim']);
     expect(ids({ temQuemUsava: false })).toEqual(['aparelho', 'whatsapp', 'chip', 'senhas', 'boletim']);
+    // Quem não tinha PIN não tem o que trocar.
+    expect(ids({ temPin: false })).toEqual(['sessoes', 'aparelho', 'whatsapp', 'chip', 'senhas', 'boletim']);
     expect(ids({ temAparelho: false })).not.toContain('aparelho');
     expect(ids({ whatsappNele: false })).not.toContain('whatsapp');
     expect(ids({ whatsappNele: true })).toContain('whatsapp');

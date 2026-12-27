@@ -1,17 +1,13 @@
 import {
   Acerto, AsCameras, NOME_DO_INTIMO, QuemVe, noLugar, nomeDaCamera, paraAcertar, perguntoDeNovo, placasDaLoja, situacaoDasCameras,
 } from './cameras.regras';
-import { Faixa, LinhaDeDados, Tom, dataInteira, diaComSemana, plural } from './dados.frases';
+import { Faixa, LinhaDeDados, Tom, dataInteira, diaComSemana, junta, maiuscula, plural, primeiroNome } from './dados.frases';
 
 // OS TEXTOS DAS CÂMERAS (CD2; protótipo `mockups/regem-dados-da-loja.html`, aba "Câmeras"): a faixa, onde tem câmera, a placa e o combinado. Funções
 // puras: o serviço lê o banco, e a tela, o aviso e o Mister mostram o que sai daqui.
 
 /** Uma linha das listas da tela: o nome, o detalhe e a marca do lado. */
 export interface LinhaDaLista { id: string; titulo: string; texto: string; tom: Tom; marca: string }
-
-const maiuscula = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
-const junta = (l: readonly string[]): string => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} e ${l[l.length - 1]}`);
-const primeiroNome = (t: string | null | undefined): string => String(t ?? '').trim().split(/\s+/)[0] ?? '';
 
 /** O título de um acerto, dito como ordem do dia: "Virar a câmera…" vira "Vire hoje a câmera…". */
 function mandaFazer(a: Acerto): string {

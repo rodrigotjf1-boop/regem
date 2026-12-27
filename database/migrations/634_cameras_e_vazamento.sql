@@ -194,7 +194,7 @@ create table if not exists dados_caso_evento (
   tenant_id  uuid not null references empresa(id) on delete cascade,
   caso_id    uuid not null references dados_caso(id) on delete cascade,
   tipo       text not null check (tipo in ('abriu', 'passo', 'desmarcou', 'sessoes', 'aparelho', 'pins', 'fotos', 'respostas', 'corrigiu', 'dms', 'advogado',
-                                           'decidiu', 'avisou', 'declarou', 'completou', 'anexo')),
+                                           'decidiu', 'avisou', 'declarou', 'completou')),
   por_id     uuid,
   por_nome   text,
   detalhe    jsonb not null default '{}'::jsonb,

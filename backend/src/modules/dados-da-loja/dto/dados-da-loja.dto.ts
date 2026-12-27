@@ -51,7 +51,7 @@ import type { OndeFicou } from '../pedido-lido';
 // |                                            |                                          | gerenteCameras?           | true ou false                          |
 // | POST /publico/dados/:endereco/abrir        | a página da cópia                        | codigo                    | 8 letras e números                     |
 
-const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 @ValidatorConstraint({ name: 'diaDoCalendario' })
 export class DiaDoCalendario implements ValidatorConstraintInterface {

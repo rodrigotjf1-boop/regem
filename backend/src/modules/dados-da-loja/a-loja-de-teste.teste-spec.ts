@@ -8,11 +8,18 @@ import { cifrar } from '../../common/cifra-segredo';
 import { comCaminhoPorEmpresa } from '../../db/drizzle.module';
 import { PoolComEmpresa } from '../../db/pool-com-empresa';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { EquipamentoService } from '../equipamento/equipamento.service';
+import { MisterNumeroService } from '../mister/mister-numero.service';
+import { MisterVinculoService } from '../mister/mister-vinculo.service';
 import { ModuloService } from '../modulo/modulo.service';
 import { VencimentoRegrasService } from '../vencimento-regras/vencimento-regras.service';
+import { AdvogadoDosDadosService } from './advogado-dos-dados.service';
 import { AjustesDosDadosService } from './ajustes.service';
 import { ApagarService } from './apagar.service';
 import { CamerasService } from './cameras.service';
+import { CasoEnviosService } from './caso-envios.service';
+import { CasosLeituraService } from './casos-leitura.service';
+import { CasosService } from './casos.service';
 import { CopiaPublicaService } from './copia-publica.service';
 import { CopiaService } from './copia.service';
 import { FolhaService } from './folha.service';
@@ -23,6 +30,7 @@ import { PedidoNovo, PedidosService } from './pedidos.service';
 import { PinDosDadosService } from './pin-dos-dados.service';
 import { QuemEService } from './quem-e.service';
 import { QuemRecebeService } from './quem-recebe.service';
+import { VezDoCasoService } from './vez-do-caso.service';
 import { VezDoPedidoService } from './vez-do-pedido.service';
 import { VoltaDosDadosService } from './volta-dos-dados.service';
 
@@ -84,11 +92,16 @@ export function montarServicos(db: any, mandadas: Mandada[], envio: Record<Manda
   const vez = new VezDoPedidoService(db, leitura, auditoria);
   const pin = new PinDosDadosService(db, auditoria);
   const recebe = new QuemRecebeService(db, new ModuloService(db, auditoria));
+  const vezDoCaso = new VezDoCasoService(db, vez);
+  // "Perdi o celular" é do Mister e se pega na hora, como no app: aqui, o serviço de verdade dele.
+  const perdiOCelular = new MisterVinculoService(db, new MisterNumeroService(db), auditoria);
   return {
     db, leitura, vez, pin, pedidos: new PedidosService(db, vez, recebe), quemE: new QuemEService(db, vez, cloud as any, whatsapp as any, clientes as any, recebe), ajustes: new AjustesDosDadosService(db, vez),
     apagar: new ApagarService(db, vez, leitura, pin, cloud as any, whatsapp as any),
     copia: new CopiaService(db, vez, leitura, pin, midia as any), copiaPublica: new CopiaPublicaService(db), gravacao: new GravacaoService(db, vez, pin), papeis: new PapeisService(db, leitura),
     volta: new VoltaDosDadosService(db), cameras: new CamerasService(db, vez, new VencimentoRegrasService(db)), folha: new FolhaService(db, vez, leitura),
+    casos: new CasosService(db, vezDoCaso, pin, new EquipamentoService(db, auditoria), { get: () => perdiOCelular } as any), casosLeitura: new CasosLeituraService(db),
+    casoEnvios: new CasoEnviosService(db, vezDoCaso, pin), advogado: new AdvogadoDosDadosService(db, auditoria, pin),
   };
 }
 
