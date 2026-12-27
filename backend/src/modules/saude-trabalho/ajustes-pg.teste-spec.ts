@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { codigos, recusou, type BancoDaSaude } from './banco-da-saude.teste-spec';
 import { AJUSTES_DE_FABRICA, DE_FABRICA } from './regras-da-saude';
 import { SaudeTrabalhoAjustesService } from './saude-trabalho-ajustes.service';
@@ -90,7 +91,7 @@ export function provaDosAjustes(banco: BancoDaSaude): void {
       expect(await mudar({ telefone: '(21) 97777-6666' })).toBe('mudou o WhatsApp');
       expect(await mudar({ telefone: '(21) 97777-6666', email: 'outra@clinica.exemplo.br' })).toBe('mudou o e-mail');
       expect(await mudar({ telefone: '(21) 97777-6666', email: 'outra@clinica.exemplo.br', nome: 'Outra' })).toBeUndefined();
-      const tudo = JSON.stringify((await q(`select detalhe from audit_log where tenant_id = $1 and acao = 'saude_trabalho_clinica'`, [T])).map((l: any) => l.detalhe));
+      const tudo = semSorteio((await q(`select detalhe from audit_log where tenant_id = $1 and acao = 'saude_trabalho_clinica'`, [T])).map((l: any) => l.detalhe));
       expect(tudo).not.toMatch(/7777|3333|@/);
     });
 
