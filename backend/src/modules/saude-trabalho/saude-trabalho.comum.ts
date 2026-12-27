@@ -86,6 +86,12 @@ export const naVezDaEmpresa = <T>(db: DrizzleDB, tenantId: string, fn: (tx: Exec
   );
 export const travaDaEmpresa = (tenantId: string): string => `saude-trabalho:${tenantId}`;
 
+/** O erro que vai ao log: só o código e a primeira linha, nada do que a consulta levava. */
+export function oErro(e: unknown): string {
+  const erro = ((e as { cause?: unknown } | null)?.cause ?? e) as { code?: string; message?: string } | null;
+  return `${erro?.code ? `[${erro.code}] ` : ''}${String(erro?.message ?? erro).split('\n')[0].slice(0, 200)}`;
+}
+
 /**
  * A linha da auditoria entra na mesma transação: ou as duas, ou nenhuma. Sempre a ÚLTIMA instrução (ela segura a corrente da empresa).
  * A trilha guarda QUE mudou, com o dia e o tipo. O que o papel do exame diz não vai para ela.

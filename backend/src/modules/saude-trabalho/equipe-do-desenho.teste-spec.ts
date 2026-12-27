@@ -1,8 +1,11 @@
+import type { LojaDosPrazos } from '../prazos-pessoas/linhas-dos-prazos';
+import { contaDaPessoa, mesmaPeca, type Exame, type OQueVale, type PecaEntregue, type PessoaDaSaude, type TreinoFeito } from './contas-da-saude';
 import { AJUSTE_DE_FABRICA, DE_FABRICA, type Grupo, type MotivoDaTroca } from './regras-da-saude';
-import type { Exame, OQueVale, PecaEntregue, PessoaDaSaude, TreinoFeito } from './contas-da-saude';
+import type { EntregaLida, ExameLido, PessoaLida, QuemSaiu, TreinoLido } from './saude-trabalho.leitura';
 
 // AS 16 PESSOAS DO DESENHO (`PES`, no script de `mockups/regem-saude-e-seguranca.html`), na forma que as contas pedem: nomes inventados,
-// as datas dele e o "hoje" dele. Quem usa: a prova das contas, a spec com banco e as respostas gravadas do roteiro de tela.
+// as datas dele e o "hoje" dele. Quem usa: a prova das contas, a da tela e a do aviso, a spec com banco e as respostas gravadas do roteiro
+// de tela. No fim do arquivo, as mesmas pessoas como a leitura do banco as entrega.
 
 export const HOJE_DO_DESENHO = '2027-02-23';
 export const V_DO_DESENHO: OQueVale = { hoje: HOJE_DO_DESENHO, ajuste: AJUSTE_DE_FABRICA, pede: DE_FABRICA };
@@ -62,3 +65,39 @@ export const EQUIPE_DO_DESENHO: PessoaDoDesenho[] = [
   p('norte', 'paulo', 'Paulo', 'Gerente', 'cozinha', { exame: '2026-08-05', fogo: '2026-07-08', pecas: kit('cozinha', '2026-07-08') }),
 ];
 export const doDesenho = (id: string): PessoaDoDesenho => EQUIPE_DO_DESENHO.find((x) => x.id === id)!;
+
+// ─── Como a leitura do banco as entrega ──────────────────────────────────────
+
+export const EM = new Date('2027-01-22T15:00:00Z');
+const FUSO = 'America/Sao_Paulo';
+const lojaDoDesenho = (l: PessoaDoDesenho['loja'], hoje = HOJE_DO_DESENHO): LojaDosPrazos => ({
+  id: l, nome: l === 'centro' ? 'Loja Centro' : 'Loja Norte', hoje, feriados: new Map(), feriadosDaCidade: [],
+});
+
+export type Resto = Partial<Omit<PessoaLida, 'p' | 'conta'>>;
+export function lida(p: PessoaDoDesenho, resto: Resto = {}, v: OQueVale = V_DO_DESENHO): PessoaLida {
+  const exames = resto.exames ?? p.exames.map((e, i): ExameLido => ({ ...e, id: `${p.id}-e${i}`, deOnde: 'aqui', por: 'Presidente', em: EM }));
+  const treinos =
+    resto.treinos ??
+    p.treinos.map((t, i): TreinoLido => ({
+      id: `${p.id}-t${i}`, treino: t.treino, como: t.treino === 'extintor' ? 'leitura' : 'pratica', dia: t.dia, ensinou: t.treino === 'extintor' ? null : 'Rafael',
+      licao: t.treino === 'extintor' ? 1 : null, ordem: t.ordem, por: 'Marina', em: EM, confirmadoEm: t.confirmado ? new Date(`${t.dia}T15:00:00Z`) : null,
+      confirmadoComo: t.confirmado ? 'celular' : null, papel: null,
+    }));
+  const entregas =
+    resto.entregas ??
+    p.pecas.map((x, i): EntregaLida => ({
+      id: `${p.id}-p${i}`, peca: x.peca, chave: mesmaPeca(x.peca), protecao: true, ca: '12345', dia: x.dia, quantidade: 1, trocaMotivo: null, trocar: x.trocar, por: 'Marina', em: EM,
+      confirmadoEm: x.confirmada ? EM : null, confirmadoComo: x.confirmada ? 'celular' : null, papel: null,
+    }));
+  return {
+    p, conta: contaDaPessoa(p, v), loja: lojaDoDesenho(p.loja, v.hoje), lojaDoCadastro: p.loja, fuso: FUSO, nivel: 'execucao', funcaoId: `f-${p.funcao}`, temTelefone: true, voltouDe: null,
+    sai: null, mudanca: p.mudanca ? { id: `${p.id}-m`, dia: p.mudanca.dia, funcaoId: 'f-nova', por: 'Presidente', em: EM } : null, marcacao: null, versao: 'v',
+    ...resto, exames, treinos, entregas,
+  };
+}
+/** Quem saiu, com estes exames. */
+export const saiuDaEquipe = (exames: ExameLido[], saiuEm = '2027-02-19', resto: Partial<QuemSaiu> = {}): QuemSaiu => ({
+  id: 'x', nome: 'Otávio', nivel: 'execucao', loja: lojaDoDesenho('centro'), lojaDoCadastro: 'centro', fuso: FUSO, saiuEm, exames, versao: 'v', ...resto,
+});
+export const feitoEm = (dia: string, tipo: ExameLido['tipo'] = 'rotina'): ExameLido => ({ ...exame(dia, { tipo }), id: `e-${dia}`, deOnde: 'aqui', por: 'Presidente', em: EM });

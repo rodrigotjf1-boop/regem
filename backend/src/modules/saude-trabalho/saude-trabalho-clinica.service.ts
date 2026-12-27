@@ -10,8 +10,8 @@ import { confirmouEscrevendo, fraseQueConfirma } from '../dados-da-loja/dados.re
 import { deFora } from '../fiscal-conferencia/fiscal-conferencia.textos';
 import { diaDaVolta } from '../ponto/afastamento';
 import { ONDE } from '../prazos-pessoas/textos';
-import { ausencias, ultimoExame } from './contas-da-saude';
-import { diaParaPedir, mensagemParaAClinica, type ExameParaPedir, type QuemVai } from './dia-calmo';
+import { ausencias } from './contas-da-saude';
+import { diaParaPedir, mensagemParaAClinica, queExame, type ExameParaPedir, type QuemVai } from './dia-calmo';
 import { MandarDto, MarcarDto } from './dto/saude-trabalho.dto';
 import { nomes, ONDE_FICA } from './frases-da-saude';
 import { conferirDia, pedidoUsado } from './gravacao-na-pessoa';
@@ -56,14 +56,6 @@ interface Montado {
   quem: Array<{ x: PessoaLida; exame: ExameParaPedir }>;
   /** Nulo: falta a clínica. */
   abrir: string | null;
-}
-
-/** O exame que a pessoa precisa agora. Se o papel do último disse que não pode, é outro do mesmo tipo. */
-function queExame({ conta: { antes }, p }: PessoaLida): ExameParaPedir {
-  if (antes?.porque === 'voltar') return 'volta';
-  if (antes?.porque === 'mudar' || antes?.porque === 'mudou') return 'mudanca';
-  const tipo = antes ? ultimoExame(p)?.tipo : null;
-  return tipo === 'volta' || tipo === 'mudanca' ? tipo : 'rotina';
 }
 
 @Injectable()

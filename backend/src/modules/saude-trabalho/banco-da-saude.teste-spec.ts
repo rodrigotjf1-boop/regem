@@ -12,11 +12,14 @@ import { travaDaEmpresa } from './saude-trabalho.comum';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // O banco de verdade da saúde e segurança: o dos prazos das pessoas (schema próprio, as mesmas empresas, lojas e pessoas) com as tabelas
-// daqui por cima, a página da pessoa sem login (590), o uniforme da loja (607) e as conversas do WhatsApp (215, 227 e 342).
+// daqui por cima, a página da pessoa sem login (590), o uniforme da loja (607), as conversas do WhatsApp (215, 227 e 342) e os avisos do
+// Mister (417, 419 e 446).
 
 export { recusaDe, SCHEMA, SO_O_RELOGIO, URL_PG, type LojaDoTeste } from '../prazos-pessoas/banco-dos-prazos.teste-spec';
 
 export const DESTA_FRENTE = '632_saude_e_seguranca';
+/** Fora do schema da spec: a configuração do WhatsApp e os módulos ligados. */
+const DO_BANCO_DIVIDIDO = ['cardapio_config', 'modulo_ativacao'];
 
 /** O que a recusa diz: o número, o código e a frase. */
 export async function recusou(p: Promise<unknown> | (() => unknown)): Promise<[number, string, string]> {
@@ -83,7 +86,8 @@ export class BancoDaSaude extends BancoDosPrazos {
 
   override async montar(): Promise<void> {
     await super.montar();
-    for (const nome of ['215_whatsapp_mensagem', '342_robo_pausa_e_config', '590_convocacao', '607_uniforme_da_loja', DESTA_FRENTE]) await this.aplicar(nome);
+    const deFora = ['215_whatsapp_mensagem', '342_robo_pausa_e_config', '417_mister_numero_e_entrada', '419_mister_avisos', '446_mister_aviso_valores', '590_convocacao', '607_uniforme_da_loja'];
+    for (const nome of [...deFora, DESTA_FRENTE]) await this.aplicar(nome);
     // Da 227, só a tabela: o resto dela mexe na `campanha`, que é do banco dividido com as outras specs.
     await this.q(readFileSync(join(__dirname, '../../../../database/migrations/227_whatsapp_template.sql'), 'utf8').match(/create table if not exists whatsapp_template [\s\S]*?\n\);/)![0]);
     const r = await this.aplicar(DESTA_FRENTE);
@@ -92,13 +96,15 @@ export class BancoDaSaude extends BancoDosPrazos {
 
   /** O que é de uma pessoa sai com ela; o que é da empresa e das funções, por aqui. */
   override async limpar(): Promise<void> {
-    for (const t of ['sst_ajuste', 'sst_clinica', 'sst_grupo', 'sst_funcao_grupo', 'trabalhador_link', 'contratacao_ajuste', 'whatsapp_mensagem', 'whatsapp_template', 'robo_pausa', 'cardapio_config'])
+    for (const t of [
+      'sst_ajuste', 'sst_clinica', 'sst_grupo', 'sst_funcao_grupo', 'trabalhador_link', 'contratacao_ajuste', 'whatsapp_mensagem', 'whatsapp_template', 'robo_pausa',
+      'mister_aviso', 'mister_aviso_regra', 'mister_vinculo', ...DO_BANCO_DIVIDIDO,
+    ])
       await this.q(`delete from ${t} where tenant_id = any($1::uuid[])`, [[this.T, this.T2]]);
     await super.limpar();
   }
-  /** A configuração do WhatsApp é do banco dividido com as outras specs. */
   override async desmontar(): Promise<void> {
-    await this.admin?.query(`delete from cardapio_config where tenant_id = any($1::uuid[])`, [[this.T, this.T2]]).catch(() => {});
+    for (const t of DO_BANCO_DIVIDIDO) await this.admin?.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [[this.T, this.T2]]).catch(() => {});
     await super.desmontar();
   }
 

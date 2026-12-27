@@ -1,5 +1,6 @@
 import { provaDosAjustes } from './ajustes-pg.teste-spec';
 import { provaDasAnotacoes } from './anotar-pg.teste-spec';
+import { provaDosAvisos } from './avisos-pg.teste-spec';
 import { BancoDaSaude, SO_O_RELOGIO, URL_PG } from './banco-da-saude.teste-spec';
 import { provaDoCelular } from './celular-pg.teste-spec';
 import { provaDaClinica } from './clinica-pg.teste-spec';
@@ -56,5 +57,6 @@ descrever('saúde e segurança do trabalho (Postgres real)', () => {
   provaDoCelular(banco);
   provaDaClinica(banco);
   provaDoExpurgo(banco);
+  provaDosAvisos(banco);
   provaDaPorta(banco);
 });

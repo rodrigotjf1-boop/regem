@@ -149,6 +149,8 @@ import { AVISOS_DO_LEITOR, botoesDoAvisoDoLeitor, ehAvisoDoLeitor, guardouAConta
 import { situacoesDoLeitor } from './mister-avisos-leitor.leitura';
 import { AVISOS_DOS_DADOS, CHAVE_DOS_DADOS, dadosPodeIrA } from './mister-avisos-dados-da-loja';
 import { situacoesDosDados } from './mister-avisos-dados-da-loja.leitura';
+import { AVISOS_DA_SAUDE, saudePodeIrA } from './mister-avisos-saude';
+import { situacoesDaSaude, type MemoriaDaSaude } from './mister-avisos-saude.leitura';
 import { AgendaParaAvisarService } from '../agenda-obrigacoes/agenda-para-avisar.service';
 import { agendaPelaConexao, agendaPodeIrA, botoesDoAvisoDaAgenda, ehAvisoDaAgenda, TIPOS_DA_AGENDA } from './mister-avisos-agenda';
 import { situacoesDaAgenda } from './mister-avisos-agenda.leitura';
@@ -244,6 +246,8 @@ export const PERMISSAO_DO_AVISO: Partial<Record<string, 'ver_financeiro' | 'pont
   candidato_quer_pessoa: 'candidatos',
   // Frente 3: o turno sem gente leva o nome de quem disse que pode e de quem não aceitou — só ao gerente que convoca.
   turno_sem_gente: 'admissoes',
+  // Saúde e segurança (SS1): o nome de alguém e a data do exame, só ao gerente que abre a tela da equipe.
+  saude_lembrete: 'ponto_gerencial',
 };
 const SEM_RESOLVIDO: string[] = [
   'boleto_vencendo', 'ponto_esquecido', 'ponto_do_mes', 'gasto_whatsapp', 'franquia_atendimento', 'telefone_ligado', 'acesso_encerrado', 'pin_de_aprovacao', 'feriado_chegando',
@@ -270,6 +274,8 @@ const SEM_RESOLVIDO: string[] = [
   ...AVISOS_DO_LEITOR,
   // Dados pessoais da loja (CD1): a parte feita e o pedido respondido saem calados — quem fez viu na tela.
   ...AVISOS_DOS_DADOS,
+  // Saúde e segurança (SS1): a data nova foi anotada por alguém na tela, ou a pessoa saiu da loja.
+  ...AVISOS_DA_SAUDE,
   // Agenda de impostos e obrigações (O3): a guia que chegou, a paga e a data que passou, também.
   ...TIPOS_DA_AGENDA,
   // Notas de compra (N3): a nota respondida, a que mudou e a que chegou ao último dia seguro também saem caladas.
@@ -353,6 +359,8 @@ const valeComOMisterParado = (tipo: string, parado: boolean): boolean => !parado
 export class MisterAvisosService implements OnModuleInit {
   private readonly logger = new Logger('MisterAvisos');
   private rodando = false;
+  /** Saúde e segurança (SS1): o que cada empresa tinha a avisar na última leitura, que vale por cinco minutos. */
+  private readonly memoriaDaSaude: MemoriaDaSaude = new Map();
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
@@ -586,6 +594,8 @@ export class MisterAvisosService implements OnModuleInit {
     if (!leitorPodeIrA(a, v!) || !agendaPodeIrA(a, v!.nivel)) return false;
     // Dados pessoais da loja (CD1): o pedido pronto, também.
     if (!dadosPodeIrA(a, v!.nivel)) return false;
+    // Saúde e segurança (SS1): o de quem é gerente, também.
+    if (!saudePodeIrA(a, v!.nivel)) return false;
     // Conciliação (CN5): os repasses e o banco, também.
     if (!conciliacaoPodeIrA(a, String(v!.nivel ?? ''))) return false;
     // Certidões e caixas do governo (G3), também.
@@ -1056,6 +1066,9 @@ export class MisterAvisosService implements OnModuleInit {
     // 24) As certidões, as caixas do governo e o Diário da Justiça (G3; protótipo `regem-certidoes-e-caixas.html`): só ao presidente. A
     //     leitura que falha não fecha o que está aberto.
     if (this.doGoverno) fora.push(...(await this.doGoverno.situacoes(soEmpresas, agora)));
+    // 25) A saúde e segurança (SS1; protótipo `regem-saude-e-seguranca.html`): o exame, o treino e a peça que chegaram à data, uma por
+    //     pessoa. Só com `SAUDE_E_SEGURANCA` ligada e o ajuste da empresa; a leitura que falha não fecha o que está aberto.
+    fora.push(...(await situacoesDaSaude(this.db, this.memoriaDaSaude, so, agora)));
     return fora;
   }
 
@@ -2545,6 +2558,7 @@ export class MisterAvisosService implements OnModuleInit {
       contaPodeIrA(a, l.nivel) &&
       leitorPodeIrA(a, l) &&
       dadosPodeIrA(a, l.nivel) &&
+      saudePodeIrA(a, l.nivel) &&
       conciliacaoPodeIrA(a, l.nivel) &&
       agendaPodeIrA(a, l.nivel) &&
       governoPodeIrA(a, l.nivel);

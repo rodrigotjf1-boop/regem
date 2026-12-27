@@ -61,6 +61,8 @@ const DO_AVISO: Record<string, Area> = {
   det_semanal: 'Pessoas',
   consignado_do_mes: 'Pessoas',
   ponto_oficial_parou: 'Pessoas',
+  // Saúde e segurança (SS1).
+  saude_lembrete: 'Pessoas',
   // Vencimentos (V1): o último dia seguro de um papel da loja.
   vencimento_da_lei: 'Licenças e vistorias',
   vencimento_dia_seguro: 'Licenças e vistorias',

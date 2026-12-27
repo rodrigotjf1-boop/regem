@@ -45,7 +45,7 @@ function grupos(clinicas: readonly ClinicaDaLoja[], aoMudarClinica: (c: ClinicaD
     {
       titulo: 'Exames',
       itens: [
-        { id: 'lembrar', rotulo: 'Lembrar dos exames, treinos e equipamentos', ajuda: 'Pelo Mister, a você e ao gerente da loja. Nasce desligado: ligue depois de preencher as datas.', tipo: 'chave' },
+        { id: 'lembrar', rotulo: 'Lembrar dos exames, treinos e equipamentos', ajuda: 'Pelo Mister, a você e ao gerente da loja que já ligaram o WhatsApp em Mister › Pessoas. Nasce desligado: ligue depois de preencher as datas.', tipo: 'chave' },
         {
           id: 'avisar', rotulo: 'Avisar antes de o exame vencer', ajuda: 'É também quando a pessoa passa para "Vence logo".', tipo: 'selecao',
           opcoes: [{ v: '45_15_3', rotulo: '45, 15 e 3 dias' }, { v: '30_7', rotulo: '30 e 7 dias' }, { v: '15', rotulo: '15 dias' }],

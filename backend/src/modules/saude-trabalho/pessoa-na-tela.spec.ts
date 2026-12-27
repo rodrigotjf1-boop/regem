@@ -1,41 +1,16 @@
-import { contaDaPessoa, mesmaPeca, type OQueVale } from './contas-da-saude';
-import { doDesenho, EQUIPE_DO_DESENHO, exame, HOJE_DO_DESENHO as HOJE, peca, treino, V_DO_DESENHO, type PessoaDoDesenho } from './equipe-do-desenho.teste-spec';
+import { mesmaPeca, type OQueVale } from './contas-da-saude';
+import { doDesenho, EM, EQUIPE_DO_DESENHO, exame, feitoEm, HOJE_DO_DESENHO as HOJE, lida, peca, saiuDaEquipe, treino, V_DO_DESENHO, type Resto } from './equipe-do-desenho.teste-spec';
 import {
   diasDaMudanca, diasQueValem, esperaPorEla, gavetaDaPessoa, gavetaDeQuemSaiu, linhaDaPessoa, pecasParaEntregar, tiposDeExame, type Botao, type GavetaDaPessoa, type OQueAGavetaUsa,
 } from './pessoa-na-tela';
 import { AJUSTE_DE_FABRICA, DE_FABRICA, PECAS_DE_ALGUNS } from './regras-da-saude';
-import type { EntregaLida, ExameLido, FuncaoLida, PessoaLida, QuemSaiu, TreinoLido } from './saude-trabalho.leitura';
+import type { FuncaoLida, TreinoLido } from './saude-trabalho.leitura';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // UMA PESSOA NA TELA, sem banco: a linha da lista e a gaveta das pessoas do desenho, o que cada diálogo já abre escolhido e o que só a
 // própria pessoa confirma.
 
-const EM = new Date('2027-01-22T15:00:00Z');
-const loja = (l: PessoaDoDesenho['loja'], hoje = HOJE): any => ({ id: l, nome: l === 'centro' ? 'Loja Centro' : 'Loja Norte', hoje, feriados: new Map(), feriadosDaCidade: false });
-
-type Resto = Partial<Omit<PessoaLida, 'p' | 'conta' | 'loja'>>;
-/** A pessoa como a leitura do banco a entrega, a partir da do desenho. */
-function lida(p: PessoaDoDesenho, resto: Resto = {}, v: OQueVale = V_DO_DESENHO): PessoaLida {
-  const exames = resto.exames ?? p.exames.map((e, i): ExameLido => ({ ...e, id: `${p.id}-e${i}`, deOnde: 'aqui', por: 'Presidente', em: EM }));
-  const treinos =
-    resto.treinos ??
-    p.treinos.map((t, i): TreinoLido => ({
-      id: `${p.id}-t${i}`, treino: t.treino, como: t.treino === 'extintor' ? 'leitura' : 'pratica', dia: t.dia, ensinou: t.treino === 'extintor' ? null : 'Rafael',
-      licao: t.treino === 'extintor' ? 1 : null, ordem: t.ordem, por: 'Marina', em: EM, confirmadoEm: t.confirmado ? new Date(`${t.dia}T15:00:00Z`) : null,
-      confirmadoComo: t.confirmado ? 'celular' : null, papel: null,
-    }));
-  const entregas =
-    resto.entregas ??
-    p.pecas.map((x, i): EntregaLida => ({
-      id: `${p.id}-p${i}`, peca: x.peca, chave: mesmaPeca(x.peca), protecao: true, ca: '12345', dia: x.dia, quantidade: 1, trocaMotivo: null, trocar: x.trocar, por: 'Marina', em: EM,
-      confirmadoEm: x.confirmada ? EM : null, confirmadoComo: x.confirmada ? 'celular' : null, papel: null,
-    }));
-  return {
-    p, conta: contaDaPessoa(p, v), loja: loja(p.loja, v.hoje), fuso: 'America/Sao_Paulo', nivel: 'execucao', funcaoId: `f-${p.funcao}`, temTelefone: true, voltouDe: null, sai: null,
-    mudanca: p.mudanca ? { id: `${p.id}-m`, dia: p.mudanca.dia, funcaoId: 'f-nova', por: 'Presidente', em: EM } : null, marcacao: null, versao: 'v', ...resto, exames, treinos, entregas,
-  };
-}
 const FUNCOES = new Map<string, FuncaoLida>(
   [['f-nova', 'Chapeiro', 'cozinha'], ['f-Atendente', 'Atendente', 'salao'], ['f-sem', 'Barman', null]].map(([id, nome, grupo]) => [id!, { id: id!, nome: nome!, grupo: grupo as any, excluida: false }]),
 );
@@ -259,33 +234,28 @@ describe('o que cada diálogo oferece', () => {
 });
 
 describe('quem saiu há pouco', () => {
-  const quem = (exames: ExameLido[], saiuEm = '2027-02-19'): QuemSaiu => ({
-    id: 'x', nome: 'Otávio', nivel: 'execucao', loja: loja('centro'), fuso: 'America/Sao_Paulo', saiuEm, exames, versao: 'v',
-  });
-  const feitoEm = (dia: string, tipo: ExameLido['tipo'] = 'rotina'): ExameLido => ({ ...exame(dia, { tipo }), id: `e-${dia}`, deOnde: 'aqui', por: 'Presidente', em: EM });
-
   it('falta o exame de saída: até quando, e de quando ele vale', () => {
-    const g = gavetaDeQuemSaiu(quem([feitoEm('2026-03-10')]), null, false);
+    const g = gavetaDeQuemSaiu(saiuDaEquipe([feitoEm('2026-03-10')]), null, false);
     expect(g.topo).toEqual({ tom: 'warn', titulo: 'Exame de saída até segunda, 01/03', texto: 'Saiu na sexta, 19/02.' });
     expect(rotulos(g.pe)).toEqual(['*Anotar o exame de saída']);
     expect(g.dialogos!.exame).toEqual({ de: '2026-10-08', ate: HOJE, tipos: [{ tipo: 'saida', nome: 'De saída', meses: null }] });
-    expect(gavetaDeQuemSaiu(quem([], '2027-02-01'), null, false).topo.tom).toBe('crit');
+    expect(gavetaDeQuemSaiu(saiuDaEquipe([], '2027-02-01'), null, false).topo.tom).toBe('crit');
   });
 
   it('com os prazos ligados, quem anota é a rescisão, e a gaveta só diz onde', () => {
-    const g = gavetaDeQuemSaiu(quem([feitoEm('2026-03-10')]), null, true);
+    const g = gavetaDeQuemSaiu(saiuDaEquipe([feitoEm('2026-03-10')]), null, true);
     expect(g.topo.texto).toBe('Saiu na sexta, 19/02. Anote na rescisão, em Pessoas › Prazos e sindicato.');
     expect([g.pe, g.dialogos]).toEqual([[], null]);
   });
 
   it('feito ou dispensado, diz e não pede nada', () => {
-    expect(gavetaDeQuemSaiu(quem([feitoEm('2027-02-22', 'saida')]), null, false).topo.titulo).toBe('O exame de saída está anotado');
-    expect(gavetaDeQuemSaiu(quem([feitoEm('2026-12-01')]), null, false).topo.titulo).toBe('Não precisa do exame de saída');
-    expect(gavetaDeQuemSaiu(quem([feitoEm('2026-12-01')]), null, false).pe).toEqual([]);
+    expect(gavetaDeQuemSaiu(saiuDaEquipe([feitoEm('2027-02-22', 'saida')]), null, false).topo.titulo).toBe('O exame de saída está anotado');
+    expect(gavetaDeQuemSaiu(saiuDaEquipe([feitoEm('2026-12-01')]), null, false).topo.titulo).toBe('Não precisa do exame de saída');
+    expect(gavetaDeQuemSaiu(saiuDaEquipe([feitoEm('2026-12-01')]), null, false).pe).toEqual([]);
   });
 
   it('para quem só lê, nenhum botão', () => {
-    const g = gavetaDeQuemSaiu(quem([feitoEm('2026-03-10')]), 'Você vê, e quem anota é o gerente da loja ou o presidente.', false);
+    const g = gavetaDeQuemSaiu(saiuDaEquipe([feitoEm('2026-03-10')]), 'Você vê, e quem anota é o gerente da loja ou o presidente.', false);
     expect([g.pe, g.dialogos, g.exame.anotados.flatMap((l) => l.botoes)]).toEqual([[], null, []]);
   });
 });

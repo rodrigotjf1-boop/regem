@@ -1,5 +1,6 @@
 import { somarDias } from '../../common/data';
 import { diaDaSemana } from '../perfil-cliente/calendario-regra';
+import { ultimoExame, type ContaDaPessoa, type PessoaDaSaude } from './contas-da-saude';
 import { comMaiuscula, diaComSemana, minuscula, nomes } from './frases-da-saude';
 
 // O DIA QUE A MENSAGEM PEDE À CLÍNICA (SST-6), e a mensagem. Conta fixa, sem IA: a manhã em que a loja menos vende, num dia útil em que quem
@@ -132,6 +133,13 @@ export function diaParaPedir({ hoje, quem, feriados, movimento, escolhido }: Par
 // ─── A mensagem ──────────────────────────────────────────────────────────────
 
 export type ExameParaPedir = 'rotina' | 'volta' | 'mudanca';
+/** O exame que a pessoa precisa agora. Se o papel do último disse que não pode, é outro do mesmo tipo. */
+export function queExame({ conta: { antes }, p }: { conta: Pick<ContaDaPessoa, 'antes'>; p: PessoaDaSaude }): ExameParaPedir {
+  if (antes?.porque === 'voltar') return 'volta';
+  if (antes?.porque === 'mudar' || antes?.porque === 'mudou') return 'mudanca';
+  const tipo = antes ? ultimoExame(p)?.tipo : null;
+  return tipo === 'volta' || tipo === 'mudanca' ? tipo : 'rotina';
+}
 const PARA_A_CLINICA: Record<ExameParaPedir, string> = { rotina: 'exame de rotina', volta: 'exame da volta ao trabalho', mudanca: 'exame de mudança de função' };
 
 export interface MensagemParaAClinica {

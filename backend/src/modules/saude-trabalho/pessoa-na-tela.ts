@@ -150,11 +150,16 @@ function linhaDoExame(e: ExameLido, hoje: string, fuso: string): LinhaDaGaveta {
 const doMaisNovo = <T extends { dia: string | null; ordem: number }>(lista: readonly T[]): T[] =>
   [...lista].sort((a, b) => (a.dia === b.dia ? b.ordem - a.ordem : (a.dia ?? '9999') < (b.dia ?? '9999') ? 1 : -1));
 
-/** O pedido à clínica que ainda vale: o dia não passou, e ninguém anotou o exame que ele pediu. */
-export function pedidoQueVale(x: Pick<PessoaLida, 'p' | 'loja' | 'fuso' | 'marcacao'>): MarcacaoLida | null {
+/** O último pedido à clínica, se ninguém anotou o exame que ele pediu. O dia pode já ter passado. */
+export function pedidoSemExame(x: Pick<PessoaLida, 'p' | 'fuso' | 'marcacao'>): MarcacaoLida | null {
   const m = x.marcacao;
   const ultimo = ultimoExame(x.p);
-  return m && m.paraODia >= x.loja.hoje && !(ultimo && ultimo.dia > dataNoFusoDaLoja(m.em, x.fuso)) ? m : null;
+  return m && !(ultimo && ultimo.dia > dataNoFusoDaLoja(m.em, x.fuso)) ? m : null;
+}
+/** O que ainda vale: o dia dele não passou. */
+export function pedidoQueVale(x: Pick<PessoaLida, 'p' | 'loja' | 'fuso' | 'marcacao'>): MarcacaoLida | null {
+  const m = pedidoSemExame(x);
+  return m && m.paraODia >= x.loja.hoje ? m : null;
 }
 
 function dadosDoExame(x: PessoaLida, v: OQueVale): DadoDaGaveta[] {

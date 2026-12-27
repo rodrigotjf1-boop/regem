@@ -128,6 +128,8 @@ export interface PessoaLida {
   p: PessoaDaSaude;
   conta: ContaDaPessoa;
   loja: LojaDosPrazos;
+  /** A loja do cadastro, também a que fechou: é por ela que a tela, e o aviso, decidem qual gerente vê. Nula: todos. */
+  lojaDoCadastro: string | null;
   fuso: string;
   /** O nível que vale: o do perfil de acesso, senão o da função. */
   nivel: string;
@@ -150,6 +152,7 @@ export interface QuemSaiu {
   nome: string;
   nivel: string;
   loja: LojaDosPrazos;
+  lojaDoCadastro: string | null;
   fuso: string;
   saiuEm: string;
   exames: ExameLido[];
@@ -351,7 +354,7 @@ export async function lerEquipeDaSaude(ex: Executor, v: Visao, agora: Date, pess
       pecas: asEntregas.map((x) => ({ peca: x.peca, dia: x.dia, confirmada: x.confirmadoEm !== null, trocar: x.trocar })),
     };
     return {
-      p, conta: contaDaPessoa(p, oQueVale(equipe, loja)), loja, fuso, nivel: String(l.nivel), funcaoId: l.funcao_id ?? null, temTelefone: l.tem_telefone, voltouDe, sai,
+      p, conta: contaDaPessoa(p, oQueVale(equipe, loja)), loja, lojaDoCadastro: l.loja_id ?? null, fuso, nivel: String(l.nivel), funcaoId: l.funcao_id ?? null, temTelefone: l.tem_telefone, voltouDe, sai,
       exames: osExames, treinos: osTreinos, entregas: asEntregas, mudanca, marcacao,
       versao: versaoDe([
         l.id, l.funcao_id, osExames.map((x) => [x.id, x.dia, x.tipo, x.pode]), osTreinos.map((x) => [x.id, x.dia, x.confirmadoEm, x.papel]),
@@ -365,7 +368,7 @@ export async function lerEquipeDaSaude(ex: Executor, v: Visao, agora: Date, pess
     sairam: foram.map(({ l, loja, saiuEm }) => {
       const osExames = semRepetir(exames(l.id));
       return {
-        id: l.id, nome: String(l.nome ?? '').trim(), nivel: String(l.nivel), loja, fuso: fusoValido(l.fuso), saiuEm, exames: osExames,
+        id: l.id, nome: String(l.nome ?? '').trim(), nivel: String(l.nivel), loja, lojaDoCadastro: l.loja_id ?? null, fuso: fusoValido(l.fuso), saiuEm, exames: osExames,
         versao: versaoDe([l.id, saiuEm, osExames.map((x) => [x.id, x.dia, x.tipo])]),
       };
     }),

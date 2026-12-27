@@ -9,7 +9,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { semTabela } from '../contas-a-pagar/contas.comum';
 import { somarMeses } from '../vencimento-regras/vencimento-regras';
 import { AJUSTES_DE_FABRICA, ANOS_GUARDADOS } from './regras-da-saude';
-import { linhas, naVezDaEmpresa, saudeESegurancaDisponivel } from './saude-trabalho.comum';
+import { linhas, naVezDaEmpresa, oErro, saudeESegurancaDisponivel } from './saude-trabalho.comum';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -90,10 +90,4 @@ function passouDoPrazo(hoje: string): SQL {
   const limite = sql.join(ANOS_GUARDADOS.map((anos) => sql`when ${anos}::int then ${somarMeses(hoje, -12 * anos)}::date`), sql` `);
   return sql`(c.status <> 'ativo' or c.deleted_at is not null)
     and coalesce(c.desligamento_data, ${noFuso('c.deleted_at')}::date) < case coalesce(a.guardar_anos, ${AJUSTES_DE_FABRICA.guardarAnos}::int)::int ${limite} end`;
-}
-
-/** Só o código e a primeira linha: nada do que a consulta levava. */
-function oErro(e: any): string {
-  const erro = e?.cause ?? e;
-  return `${erro?.code ? `[${erro.code}] ` : ''}${String(erro?.message ?? erro).split('\n')[0].slice(0, 200)}`;
 }

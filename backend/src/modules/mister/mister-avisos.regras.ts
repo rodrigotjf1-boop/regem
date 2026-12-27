@@ -10,6 +10,7 @@
 import { ehAvisoObrigatorio } from './mister-travas';
 import { ehAvisoDasContas, type TipoDasContas } from './mister-avisos-contas';
 import { ehAvisoDosDados, type TipoDosDados } from './mister-avisos-dados-da-loja';
+import { ehAvisoDaSaude, type TipoDaSaude } from './mister-avisos-saude';
 import { ehAvisoDoLeitor, type TipoDoLeitor } from './mister-avisos-leitor';
 import { ehAvisoDaAgenda, type TipoDaAgenda } from './mister-avisos-agenda';
 import { ehAvisoDeVencimento } from './mister-avisos-vencimentos';
@@ -157,6 +158,9 @@ export type TipoDeAviso =
   // Dados pessoais da loja, fase CD1 (protótipo `regem-dados-da-loja.html`; `mister-avisos-dados-da-loja.ts`): a parte da gerência num
   // pedido de dados, e o pedido que só espera o presidente. O último dia seguro dele é o `vencimento_da_lei`.
   | TipoDosDados
+  // Saúde e segurança, fase SS1 (protótipo `regem-saude-e-seguranca.html`; `mister-avisos-saude.ts`): o exame, o treino ou a peça de
+  // alguém que chegou à data. Só com `SAUDE_E_SEGURANCA` ligada, e com o ajuste da loja.
+  | TipoDaSaude
   // Conciliação, fase CN5 (protótipo `regem-conciliacao.html`; `mister-avisos-recebiveis.ts`): só com `CONCILIACAO` ligada.
   | TipoDaConciliacao
   // Agenda de impostos e obrigações, fase O3 (protótipo `regem-agenda-obrigacoes.html`; `mister-avisos-agenda.ts`): só com
@@ -496,6 +500,16 @@ export const TIPOS_DE_AVISO: TipoDoAviso[] = [
     descricao:
       'O ponto parou de chegar ao Regem porque a Secullum recusou a senha do usuário do Regem. Avisa uma vez; quando o presidente religa a Secullum, o aviso fecha. Só nas empresas com o ponto oficial ligado.',
     padrao: regra(['presidente']),
+    jaFunciona: true,
+  },
+  // Saúde e segurança (SS1; o ajuste "Lembrar dos exames, treinos e equipamentos", que nasce desligado): quem liga é ele.
+  {
+    tipo: 'saude_lembrete',
+    grupo: 'Pessoas e ponto',
+    titulo: 'Exame, treino ou equipamento da equipe',
+    descricao:
+      'Quando o exame ou o treino de alguém chega perto da data, e quando um equipamento espera a troca. Um aviso por pessoa e por data, das 9:00 às 20:00 da loja, sem o porquê do exame. Só sai com "Lembrar dos exames, treinos e equipamentos" ligado em Configurações › Saúde e segurança, onde também se escolhe quantos dias antes. Fora das 24 horas, vai pelo modelo de utilidade da Meta, pago como os outros avisos do Mister.',
+    padrao: regra(['presidente', 'gerente']),
     jaFunciona: true,
   },
   // AG5 do plano do ecossistema de agentes: as duas fontes do dia que a loja já grava (`mister-rotina-da-loja.ts`). Nascem
@@ -972,6 +986,7 @@ export function destinosAceitos(tipo: TipoDeAviso): Destino[] {
   if (ehAvisoDasContas(tipo)) return DO_GERENTE_TAMBEM.includes(tipo) ? ['presidente', 'gerente'] : ['presidente'];
   if (ehAvisoDoLeitor(tipo)) return tipo === 'papel_mandado' ? ['presidente'] : ['presidente', 'gerente'];
   if (ehAvisoDosDados(tipo)) return tipo === 'dados_pedido_pronto' ? ['presidente'] : ['presidente', 'gerente'];
+  if (ehAvisoDaSaude(tipo)) return ['presidente', 'gerente'];
   if (ehAvisoDaAgenda(tipo)) return ['presidente'];
   if (ehAvisoDeVencimento(tipo)) return [...DESTINOS_DO_VENCIMENTO];
   if (ehAvisoDeNotaDeCompra(tipo)) return destinosDaNotaDeCompra(tipo);
@@ -1127,6 +1142,9 @@ export function conferirRegras(dto: unknown): { tipo: TipoDeAviso; regra: RegraD
       return {
         erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente${tipo === 'dados_pedido_pronto' ? '' : ' ou do gerente da loja'}, sem "se ninguém resolver".`,
       };
+    // Saúde e segurança (SS1): a data do exame de alguém não vai à tela do salão, ao KDS nem ao Atendimento, e quem cobra é a marca seguinte.
+    if (ehAvisoDaSaude(tipo) && (destinos.some((d) => !(destinosAceitos(tipo) as string[]).includes(d)) || escalaMin !== null))
+      return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente ou do gerente da loja, sem "se ninguém resolver".` };
     // Agenda de impostos e obrigações (O3, AO-15): o imposto da empresa fica com o presidente, e o aviso não tem a quem mais subir.
     if (ehAvisoDaAgenda(tipo) && (destinos.some((d) => d !== 'presidente') || escalaMin !== null))
       return { erro: `"${tipoDoAviso(tipo).titulo}" vai só pelo WhatsApp do presidente, sem "se ninguém resolver".` };
@@ -2408,6 +2426,7 @@ const EMOJI_DO_AVISO: Record<string, string> = {
   papel_mandado: '📄',
   dados_parte_da_loja: '🔐',
   dados_pedido_pronto: '🔐',
+  saude_lembrete: '📅',
   // Fiscal do restaurante (FR4): o que trava a nota é alerta (⚠️).
   fiscal_contador: '🧾',
   fiscal_datas: '📅',
