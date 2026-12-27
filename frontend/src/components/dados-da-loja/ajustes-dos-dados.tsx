@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Lock } from 'lucide-react';
 import { ApiError, handleApiError } from '@/lib/api';
 import { apiDados } from '@/lib/api-dados-da-loja';
+import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { ajustesNaTela, corpoDosAjustes, faltaOEmail, FOLGAS, POR_ONDE_PEDEM, type AjustesDosDados } from '@/lib/dados-da-loja';
 import { toast } from '@/lib/toast';
 import { Parte } from '@/components/relatorios/bloco';
@@ -89,16 +90,17 @@ function Formulario({ dados, aoGravar, aoMudarPendentes }: { dados: AjustesDosDa
   const relerOsDeAgora = async () => {
     const novos = await apiDados.ajustes();
     aoGravar(novos);
-    setValores((v) => ({ ...ajustesNaTela(novos), ...Object.fromEntries(mudaram.map((id) => [id, v[id]])) }));
+    setValores((agora) => valoresDepoisDeSalvar(salvos, agora, ajustesNaTela(novos)));
   };
   const salvar = async () => {
     if (salvando || !pendentes) return;
+    const enviados = valores;
     setSalvando(true);
     setErro('');
     try {
       const novos = await apiDados.salvarAjustes(corpoDosAjustes(valores, mudaram, dados.versao));
       aoGravar(novos);
-      setValores(ajustesNaTela(novos));
+      setValores((agora) => valoresDepoisDeSalvar(enviados, agora, ajustesNaTela(novos)));
       toast.success('Ajustes salvos.');
       setTimeout(aoTitulo, 0);
     } catch (e) {
