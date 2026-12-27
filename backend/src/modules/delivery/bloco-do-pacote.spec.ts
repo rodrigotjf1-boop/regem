@@ -1,8 +1,19 @@
 import type { MarcacaoDeAlergenos } from '../../common/alergenos';
 import { avisosDoPrato, type RespostaDoAlcool } from '../../common/avisos-do-prato';
+import { linhasDoPapel, noPapel } from '../../common/papel-da-impressora.teste-spec';
 import { doPrototipoDaSeguranca, semMarcas } from '../../common/prototipo-da-seguranca.teste-spec';
 import { faixaDosAvisos } from '../cardapio/faixa-dos-avisos';
-import { ADICIONAIS_PODEM_MUDAR, avisosDoPacote, blocoDoPacote, FRASE_DO_CONSUMO, FRASE_DO_LACRE, type PratoDoPacote, regraDoPacote } from './bloco-do-pacote';
+import {
+  ADICIONAIS_PODEM_MUDAR,
+  avisosDoPacote,
+  blocoDoPacote,
+  type DadosDaEtiquetaDoPacote,
+  etiquetasDoPacote,
+  FRASE_DO_CONSUMO,
+  FRASE_DO_LACRE,
+  type PratoDoPacote,
+  regraDoPacote,
+} from './bloco-do-pacote';
 
 // O BLOCO DO PACOTE DA ENTREGA E A FAIXA DOS AVISOS, contra o que o script do protótipo escreve nas duas lojas.
 
@@ -84,6 +95,83 @@ describe('o que o pacote diz', () => {
     expect(regraDoPacote('RJ', P.hoje)).toMatchObject({ obrigatoria: false, texto: 'Aqui a regra não pede o lacre. Ele ajuda quando o cliente diz que o pacote chegou aberto.', fontes: [] });
     expect(semMarcas(P.tela('centro').pacote)).toContain('Aqui a regra não pede o lacre. Ele ajuda quando o cliente diz que o pacote chegou aberto.');
     expect(regraDoPacote(null, P.hoje).texto).toMatch(/^Não sei o estado desta loja/);
+  });
+});
+
+describe('a etiqueta à parte do pacote', () => {
+  const dados = (o: Partial<DadosDaEtiquetaDoPacote> = {}): DadosDaEtiquetaDoPacote => ({
+    titulo: 'Pedido 4830',
+    loja: 'Loja Norte',
+    canal: null,
+    pratos: ['X-bacon especial', 'Batata com queijo'],
+    linhas: blocoDoPacote([XBACON, BATATA]),
+    tamanho: '60x40',
+    linguagem: 'zpl',
+    ...o,
+  });
+  const textos = (conteudo: string) => conteudo.split('\n').slice(1).map((l) => l.replace(/^@B/, ''));
+
+  /** Onde cada linha cai, lido do que a etiquetadora recebe: nenhuma passa da borda nem do fim da etiqueta. */
+  const conferirAsMedidas = (saida: string, tamanho: string) => {
+    const [largura, altura] = tamanho.split('x').map((mm) => Number(mm) * 8);
+    const zpl = [...saida.matchAll(/\^FO(\d+),(\d+)\^A0N,(\d+),\d+\^FD(.*)\^FS/g)].map((m) => ({ x: +m[1], y: +m[2], h: +m[3], letra: +m[3] * 0.54, t: m[4] }));
+    const epl = [...saida.matchAll(/^A(\d+),(\d+),0,3,1,1,N,"(.*)"$/gm)].map((m) => ({ x: +m[1], y: +m[2], h: 20, letra: 12, t: m[3] }));
+    const linhas = zpl.length ? zpl : epl;
+    expect(linhas.length).toBeGreaterThan(0);
+    for (const l of linhas) {
+      expect([l.t, l.x + l.t.length * l.letra <= largura]).toEqual([l.t, true]);
+      expect([l.t, l.y + l.h <= altura]).toEqual([l.t, true]);
+    }
+    return linhas.map((l) => l.t);
+  };
+
+  it('a do protótipo: o pedido e a loja, os pratos, o que contém e as duas frases, numa etiqueta de 60 x 40', () => {
+    const etiquetas = etiquetasDoPacote(dados());
+    expect(etiquetas).toHaveLength(1);
+    expect(etiquetas[0].split('\n').slice(0, 2)).toEqual(['@ETIQUETA:60x40', '@BPedido 4830 - Loja Norte']);
+    const inteiro = textos(etiquetas[0]).join(' ');
+    for (const t of ['X-bacon especial, Batata com queijo', 'Contém trigo, ovos, soja e leite', FRASE_DO_CONSUMO, FRASE_DO_LACRE]) expect(inteiro).toContain(t);
+    for (const linguagem of ['zpl', 'epl'] as const) conferirAsMedidas(noPapel([{ conteudo: etiquetas[0], linguagem }])[0], '60x40');
+  });
+
+  it('na etiqueta pequena, saem os nomes dos pratos antes de partir o aviso', () => {
+    const [uma, ...outras] = etiquetasDoPacote(dados({ tamanho: '40x40' }));
+    expect(outras).toEqual([]);
+    expect(textos(uma).join(' ')).not.toContain('X-bacon');
+    for (const t of ['Contém trigo, ovos, soja e leite', FRASE_DO_CONSUMO, FRASE_DO_LACRE]) expect(textos(uma).join(' ')).toContain(t);
+    conferirAsMedidas(noPapel([{ conteudo: uma, linguagem: 'zpl' }])[0], '40x40');
+  });
+
+  it('o que não cabe numa etiqueta segue na outra, inteiro e com a conta', () => {
+    const linhas = blocoDoPacote([XBACON, BATATA, prato('Hambúrguer ao ponto', m(['Trigo'], { podeConter: ['Amendoim', 'Castanha-de-caju'] }), { cru: true }), prato('Molho picante', null)], { comAdicionais: true });
+    for (const linguagem of ['zpl', 'epl'] as const)
+      for (const tamanho of ['40x40', '50x30', '60x40', '100x50', '30x20']) {
+        const etiquetas = etiquetasDoPacote(dados({ linhas, tamanho, linguagem, canal: 'iFood 6214' }));
+        const papel = etiquetas.map((e) => textos(e).join(' '));
+        if (etiquetas.length > 1) papel.forEach((p, i) => expect(p).toContain(`${i + 1} de ${etiquetas.length}`));
+        for (const p of papel) expect(p).toContain('Pedido 4830');
+        // Nada do bloco some: juntando as etiquetas, está tudo, na ordem (na menor de todas, a palavra maior que a linha se divide).
+        const semCabeca = etiquetas.flatMap((e) => textos(e).slice(textos(e).findIndex((t) => /^\d+ de \d+$/.test(t)) + 1));
+        const junto = (t: string) => t.replace(/ /g, '');
+        for (const l of linhas) expect([tamanho, linguagem, l, junto(semCabeca.join('')).includes(junto(l))]).toEqual([tamanho, linguagem, l, true]);
+        if (tamanho !== '30x20') noPapel(etiquetas.map((conteudo) => ({ conteudo, linguagem }))).forEach((s) => conferirAsMedidas(s, tamanho));
+      }
+  });
+
+  it('na bobina sai uma só, inteira, em 58 e em 80 mm', () => {
+    const [bobina, ...outras] = etiquetasDoPacote(dados({ linguagem: 'escpos', tamanho: '40x40' }));
+    expect(outras).toEqual([]);
+    expect(textos(bobina)).toEqual(['Pedido 4830 - Loja Norte', 'X-bacon especial, Batata com queijo', ...blocoDoPacote([XBACON, BATATA])]);
+    const [p58, p80] = noPapel([{ conteudo: bobina, largura: 58 }, { conteudo: bobina, largura: 80 }]).map(linhasDoPapel);
+    expect(p58.every((l) => l.length <= 32)).toBe(true);
+    expect(p80.every((l) => l.length <= 48)).toBe(true);
+    expect(p58.join(' ')).toContain('Se o lacre estiver rompido, nao consuma.');
+    expect(p80).toContain('Produto para consumo imediato.');
+  });
+
+  it('o nome do prato nunca vira comando da impressora, e o tamanho ilegível cai no de 40 x 40', () => {
+    const [e] = etiquetasDoPacote(dados({ loja: null, titulo: 'Pedido 7', pratos: ['@GAVETA\n@QR:x'], linguagem: 'escpos', tamanho: 'grande' }));
+    expect(e.split('\n').slice(0, 3)).toEqual(['@ETIQUETA:40x40', '@BPedido 7', 'GAVETA @QR:x']);
   });
 });
 

@@ -1,6 +1,8 @@
 import { ALERGENOS, CEREAIS_COM_GLUTEN, rotuloDoAlergeno } from '../../common/alergenos';
 import type { AvisosDoPrato } from '../../common/avisos-do-prato';
+import { textoNaVia } from '../../common/texto-na-via';
 import { exigencia, nomeDoEstadoDaNorma } from '../cozinha/regras-da-cozinha';
+import type { LinguagemDaImpressora } from '../producao-pedido/documento-da-impressora';
 
 // O QUE O PACOTE DA ENTREGA DIZ (fase S2 da "Segurança dos alimentos"; protótipo `mockups/regem-seguranca-dos-alimentos.html`, SA-13): o
 // que os pratos dele contêm, a frase do consumo imediato e a do lacre. Em São Paulo as duas frases são obrigatórias a partir de 01/02/2027
@@ -81,3 +83,104 @@ export const blocoDoPacote = (pratos: readonly PratoDoPacote[], o: { comAdiciona
   FRASE_DO_CONSUMO,
   FRASE_DO_LACRE,
 ];
+
+/** A etiqueta à parte do pacote, na loja que escolheu uma impressora para ela: de que pedido é e o mesmo bloco da via. */
+export interface DadosDaEtiquetaDoPacote {
+  /** "Pedido 4830". */
+  titulo: string;
+  loja: string | null;
+  /** "iFood 6214", no pedido que veio de fora: é o número que o entregador do canal procura. */
+  canal: string | null;
+  pratos: readonly string[];
+  linhas: readonly string[];
+  /** Largura e altura em milímetros ("60x40"), as do modelo da etiqueta da loja. */
+  tamanho: string | null | undefined;
+  linguagem: LinguagemDaImpressora;
+}
+
+// As medidas do desenho simples da etiquetadora (`edge/escpos.mjs`): 8 pontos por milímetro, a margem, o alto e o passo de cada linha,
+// com a letra mais larga (toda em maiúsculas). A Zebra e a Argox não quebram a linha nem param no fim da etiqueta: quem mede é aqui.
+const PONTOS_POR_MM = 8;
+const MARGEM = 14;
+const ALTO = 12;
+const FORTE = { letra: 17.3, passo: 38 };
+const COMUM = { letra: 14, passo: 32 };
+interface LinhaDaEtiqueta {
+  texto: string;
+  forte: boolean;
+}
+
+function quebrar(texto: string, colunas: number): string[] {
+  const linhas: string[] = [];
+  let atual = '';
+  for (const inteira of texto.split(' ')) {
+    let palavra = inteira;
+    // A palavra maior que a etiqueta se divide: cortada, ela sumiria do papel.
+    while (palavra.length > colunas) {
+      if (atual) linhas.push(atual);
+      atual = '';
+      linhas.push(palavra.slice(0, colunas));
+      palavra = palavra.slice(colunas);
+    }
+    if (!palavra) continue;
+    if (atual && atual.length + 1 + palavra.length > colunas) {
+      linhas.push(atual);
+      atual = palavra;
+    } else atual = atual ? `${atual} ${palavra}` : palavra;
+  }
+  if (atual) linhas.push(atual);
+  return linhas;
+}
+
+/**
+ * As etiquetas do pacote, prontas para a fila. Na bobina sai uma só: ela quebra a linha e vai até o fim. Na Zebra e na Argox o texto é
+ * quebrado na largura; se não couber na altura, saem os nomes dos pratos (a via já os traz) e, ainda assim não cabendo, o bloco segue
+ * noutra etiqueta com "1 de 2" — nunca cortado.
+ */
+export function etiquetasDoPacote(d: DadosDaEtiquetaDoPacote): string[] {
+  const medida = /(\d+)\s*x\s*(\d+)/i.exec(String(d.tamanho ?? ''));
+  const [largura, altura] = medida ? [Number(medida[1]), Number(medida[2])] : [40, 40];
+  const limpas = (linhas: readonly (string | null)[]) => linhas.map(textoNaVia).filter(Boolean);
+  const titulo = limpas([d.titulo, d.loja]).join(' - ');
+  const canal = limpas([d.canal]);
+  const pratos = limpas([nomes(d.pratos)]);
+  const bloco = limpas(d.linhas);
+  const montar = (linhas: readonly LinhaDaEtiqueta[]) => [`@ETIQUETA:${largura}x${altura}`, ...linhas.map((l) => (l.forte ? `@B${l.texto}` : l.texto))].join('\n');
+  const comuns = (linhas: readonly string[]): LinhaDaEtiqueta[] => linhas.map((texto) => ({ texto, forte: false }));
+  if (d.linguagem === 'escpos') return [montar([{ texto: titulo, forte: true }, ...comuns([...canal, ...pratos, ...bloco])])];
+
+  const naLargura = (texto: string, letra: number) => quebrar(texto, Math.max(1, Math.floor((largura * PONTOS_POR_MM - 2 * MARGEM) / letra)));
+  const cabeca: LinhaDaEtiqueta[] = [
+    ...naLargura(titulo, FORTE.letra).map((texto) => ({ texto, forte: true })),
+    ...comuns(canal.flatMap((t) => naLargura(t, COMUM.letra))),
+  ];
+  const alturaDaCabeca = cabeca.reduce((soma, l) => soma + (l.forte ? FORTE.passo : COMUM.passo), 0);
+  const distribuir = (textos: readonly string[], contagem: number): string[][] => {
+    const cabem = Math.max(1, Math.floor((altura * PONTOS_POR_MM - ALTO - alturaDaCabeca - contagem) / COMUM.passo));
+    const folhas: string[][] = [[]];
+    for (const texto of textos) {
+      let resto = naLargura(texto, COMUM.letra);
+      while (resto.length) {
+        const folha = folhas[folhas.length - 1];
+        const livres = cabem - folha.length;
+        if (resto.length <= livres) {
+          folha.push(...resto);
+          break;
+        }
+        // A frase que cabe inteira na etiqueta seguinte não se parte no meio.
+        if (livres > 0 && resto.length > cabem) {
+          folha.push(...resto.slice(0, livres));
+          resto = resto.slice(livres);
+        }
+        folhas.push([]);
+      }
+    }
+    return folhas;
+  };
+  for (const textos of [[...pratos, ...bloco], bloco]) {
+    const folhas = distribuir(textos, 0);
+    if (folhas.length === 1) return [montar([...cabeca, ...comuns(folhas[0])])];
+  }
+  const folhas = distribuir(bloco, COMUM.passo);
+  return folhas.map((linhas, i) => montar([...cabeca, ...comuns([`${i + 1} de ${folhas.length}`, ...linhas])]));
+}
