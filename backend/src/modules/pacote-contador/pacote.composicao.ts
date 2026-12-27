@@ -75,9 +75,10 @@ export const faltamCoisas = (n: number): string => `${n === 1 ? 'Falta' : 'Falta
 export const listaDoQueFalta = (L: readonly Composta[]): { parte: ParteId; nome: string; texto: string }[] =>
   L.filter((p) => p.faltas.length).map((p) => ({ parte: p.id, nome: PARTE[p.id].nome, texto: porque(p.faltas)! }));
 
+export type FaltaDaGerencia = Falta & { parte: ParteId };
 /** O que o "Pedir à gerência" leva: só o que é das partes que a gerência vê, loja por loja. */
-export const paraAGerencia = (L: readonly Composta[], lojaId: string): Falta[] =>
-  L.filter((p) => daGerencia(p.id)).flatMap((p) => p.faltas).filter((f) => f.lojaId === lojaId);
+export const paraAGerencia = (L: readonly Composta[], lojaId: string): FaltaDaGerencia[] =>
+  L.filter((p) => daGerencia(p.id)).flatMap((p) => p.faltas.filter((f) => f.lojaId === lojaId).map((f) => ({ ...f, parte: p.id })));
 
 // ─── A faixa do alto ─────────────────────────────────────────────────────────────────────────────────────────────────────
 

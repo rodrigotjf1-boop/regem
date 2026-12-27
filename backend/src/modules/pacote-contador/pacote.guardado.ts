@@ -51,6 +51,13 @@ export async function gravarLeitura(tx: Executor, tenantId: string, mesId: strin
      where id = ${mesId}::uuid and tenant_id = ${tenantId}::uuid`);
 }
 
+/** A soma acompanha as vendas: quando elas só vão ao escritório depois do envio do mês, a soma passa a ser a da leitura que foi. */
+export async function gravarSoma(tx: Executor, tenantId: string, mesId: string, soma: ASoma): Promise<void> {
+  await tx.execute(sql`
+    update pacote_mes set numeros = numeros || ${JSON.stringify({ soma })}::jsonb, atualizado_em = clock_timestamp()
+     where id = ${mesId}::uuid and tenant_id = ${tenantId}::uuid`);
+}
+
 // ─── O retrato de cada parte ─────────────────────────────────────────────────────────────────────────────────────────────
 
 export type ResumoDaParte = { parte: ParteId; ligada: boolean; vai: [string, string]; faltas: number };

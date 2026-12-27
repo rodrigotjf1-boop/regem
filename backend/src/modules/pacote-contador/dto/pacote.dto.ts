@@ -1,5 +1,5 @@
-import { IsBoolean, IsIn, IsInt, IsString, IsUUID, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
-import { CUIDA, REGIMES, SITUACOES, type Cuida, type Lado, type Regime, type Situacao } from '../pacote.partes';
+import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsBoolean, IsIn, IsInt, IsString, IsUUID, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
+import { CUIDA, PARTES, REGIMES, SITUACOES, type Cuida, type Lado, type ParteId, type Regime, type Situacao } from '../pacote.partes';
 import { COBRANCAS, DIAS_DE_MONTAR, VALIDADES, type Cobranca } from '../pacote.prazos';
 
 // AS PORTAS DO PACOTE DO CONTADOR (fase P1) — V100 e V158: o corpo e a consulta chegam crus e são conferidos pela classe, que recusa o campo de fora
@@ -30,6 +30,14 @@ import { COBRANCAS, DIAS_DE_MONTAR, VALIDADES, type Cobranca } from '../pacote.p
 // |                                           |                                     | versao            | a do envio que a tela mostrou           |
 // |                                           |                                     | pin               | o de aprovação                          |
 // |                                           | só no primeiro envio da empresa     | confirmacao?      | "enviar" e o número de partes           |
+// | POST   /mes/:mes/link                     | "Mandar outro"                      | chave, pessoaId   | uuid da tentativa; quem recebe          |
+// |                                           |                                     | partes            | as que a tela mostrou                   |
+// |                                           | quando vai parte que ela ainda não recebeu | pin?       | o de aprovação                          |
+// | POST   /mes/:mes/cobrar                   | "Cobrar"                            | chave, pessoaId   | como acima                              |
+// |                                           |                                     | texto             | até 600                                 |
+// | POST   /mes/:mes/pedir                    | "Pedir à gerência"                  | chave             | uuid da tentativa                       |
+// | POST   /mes/:mes/perguntas/:id/responder  | "Responder"                         | versao            | a da pergunta que a tela mostrou        |
+// |                                           |                                     | texto             | até 1.000                               |
 //
 // | Rota (sob /publico/pacote)                | Quem manda                          | Campo             | Regra                                   |
 // |-------------------------------------------|-------------------------------------|-------------------|-----------------------------------------|
@@ -39,6 +47,8 @@ const VERSAO = 'versao: a que a tela mostrou.';
 const CHAVE = 'chave: o id desta tentativa.';
 const PIN = 'pin: o seu PIN de aprovação.';
 const CONFIRMACAO = 'confirmacao: "enviar" e o número de partes.';
+const PESSOA = 'pessoaId: quem recebe.';
+const AS_PARTES = 'partes: as que a tela mostrou.';
 const lista = <T>(l: readonly T[]): T[] => l as T[];
 const simOuNao = (campo: string) => ({ message: `${campo}: sim ou não.` });
 /** Sem o campo, nada a conferir. Mandado em branco (`null`), é recusado: ele chegaria a uma coluna que não aceita vazio. */
@@ -182,6 +192,37 @@ export class MandarDto extends ChaveDto {
   @IsString({ message: CONFIRMACAO })
   @MaxLength(40, { message: CONFIRMACAO })
   confirmacao?: string;
+}
+
+export class OutroLinkDto extends ChaveDto {
+  @IsUUID(undefined, { message: PESSOA })
+  pessoaId!: string;
+
+  @IsArray({ message: AS_PARTES })
+  @ArrayNotEmpty({ message: AS_PARTES })
+  @ArrayMaxSize(PARTES.length, { message: AS_PARTES })
+  @IsIn(lista(PARTES), { each: true, message: AS_PARTES })
+  partes!: ParteId[];
+
+  @Opcional()
+  @IsString({ message: PIN })
+  @MaxLength(20, { message: PIN })
+  pin?: string;
+}
+
+export class CobrarDto extends ChaveDto {
+  @IsUUID(undefined, { message: PESSOA })
+  pessoaId!: string;
+
+  @IsString({ message: 'texto: a mensagem.' })
+  @MaxLength(600, { message: 'texto: até 600 letras.' })
+  texto!: string;
+}
+
+export class ResponderDto extends VersaoDto {
+  @IsString({ message: 'texto: a resposta.' })
+  @MaxLength(1000, { message: 'texto: até 1.000 letras.' })
+  texto!: string;
 }
 
 export class ConfirmarContatoDto {

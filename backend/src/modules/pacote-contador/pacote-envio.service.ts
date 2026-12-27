@@ -2,11 +2,12 @@ import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { hojeISO } from '../../common/data';
+import { noPeriodoDeDias } from '../../common/fuso-sql';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
-import { conflito, exigirPresidente, linhas, mudou, quemFaz, type Executor } from '../governo/governo.comum';
-import { MandarDto } from './dto/pacote.dto';
+import { conflito, exigirPresidente, linhas, mudou, naoAchei, quemFaz, recusa, type Executor } from '../governo/governo.comum';
+import { CobrarDto, MandarDto, OutroLinkDto } from './dto/pacote.dto';
 import { lerAjustes } from './pacote-ajustes.service';
 import { PacoteMesService } from './pacote-mes.service';
 import { fraseDoRecado, PacotePessoasService, type PessoaNaTela } from './pacote-pessoas.service';
@@ -15,23 +16,31 @@ import { PacoteRecadosService } from './pacote-recados.service';
 import { quantasFaltam } from './pacote.composicao';
 import { anotar, auditar, exigirDisponivel, naVezDaEmpresa, origemDe } from './pacote.comum';
 import { asQueVao, conferidas, conferirOEnviar, semQuemRecebaEmPalavras, versaoDoMes } from './pacote.envio';
-import { gravarArquivos, gravarLeitura, gravarRetratos, lerMeses, mesPara, soEstasPartes, type MesGuardado } from './pacote.guardado';
+import { gravarArquivos, gravarLeitura, gravarRetratos, gravarSoma, historicoDe, lerMeses, mesPara, resumosDasPartes, soEstasPartes, type MesGuardado } from './pacote.guardado';
 import { mandarLink } from './pacote.links';
-import { fraseDoQueSaiu, type LinkMandado } from './pacote.mandado';
-import { partesDe, partesDoMes } from './pacote.partes';
+import { cobradaNoDia, fraseDoQueSaiu, naoCobra, type LinkMandado } from './pacote.mandado';
+import { partesDe, partesDoMes, type ParteId } from './pacote.partes';
+import { partesDoLink, quemRecebeu, type Envio, type PartesDoLink } from './pacote.recebimento';
 import { retratar } from './pacote.retrato';
-import { comMaiuscula, mesEscrito, quandoFoi } from './pacote.textos';
+import { comMaiuscula, daPessoa, mesEscrito, quandoFoi, soONome } from './pacote.textos';
 
 // O ENVIO (PC-5 a PC-7): o mês vira um link para cada pessoa do escritório, com as partes que ela cuida. Quem manda é o presidente, com o PIN de aprovação.
 //
 //  • O que vai é o que a tela mostrou: na hora de mandar, o mês é lido de novo e, se uma linha mudou, a tela mostra o de agora e nada sai.
 //  • O retrato, os arquivos, os links e os e-mails da fila entram numa transação só; a rede fica para depois dela (V167).
 //  • O mesmo toque duas vezes manda um, e a repetição responde o que a primeira fez, lido do banco (V149).
+//  • Depois do envio, "mandar outro" e "cobrar" fazem parte do que já foi aprovado. O PIN volta quando alguém vai receber uma parte que ainda não recebeu.
 
 /** `links`: a quem foi. `recado`: por que o e-mail ainda não saiu; nulo, saiu. */
 export type Mandado = { mes: string; frase: string; links: LinkMandado[] };
 
-const FOI = 'Mandado. Esta tela mostra quando cada um confirmar.';
+/** A cobrança de uma pessoa. `recado`: por que o e-mail ainda não saiu; nulo, saiu. */
+export type Cobrada = { mes: string; frase: string; recado: string | null };
+
+/** A mesma pessoa não recebe mais do que isto num dia: a caixa dela não é lugar de teste. */
+const LINKS_POR_DIA = 5;
+const asMesmas = (a: readonly string[], b: readonly string[]): boolean => [...new Set(a)].sort().join() === [...new Set(b)].sort().join();
+const chaveUsada = () => conflito('Este toque já foi usado para outra coisa. Abra de novo e repita.', 'CHAVE_USADA');
 
 @Injectable()
 export class PacoteEnvioService {
@@ -88,8 +97,135 @@ export class PacoteEnvioService {
     if (feito.mudou) throw mudou(await this.mes.ver(u, null, { mes }));
     await this.recados.levarJa(feito.recados!);
     await auditar(this.auditoria, tenantId, quem, 'envio', feito.mesId, { mes }, origemDe(u));
-    return this.oQueSaiu(tenantId, { id: feito.mesId!, mes }, d.chave);
+    return this.oQueSaiu(tenantId, { id: feito.mesId!, mes, chave: d.chave }, d.chave);
   }
+
+  /**
+   * "Mandar outro" (PC-4): o link novo de uma pessoa, com o que ela cuida hoje. O anterior para, e os arquivos são os do dia do envio. A parte que ainda não
+   * tinha ido a ninguém é lida e guardada agora: o que estava guardado dela nunca saiu daqui.
+   */
+  async outroLink(u: AuthUser, mesPedido: string, corpo: unknown): Promise<Mandado> {
+    exigirDisponivel();
+    exigirPresidente(u);
+    const d = lerPelaPorta(OutroLinkDto, corpo);
+    const { tenantId } = u;
+    const m = await this.oMandado(tenantId, mesPedido);
+    if (await this.jaSaiu(this.db, tenantId, m, d)) return this.oQueSaiu(tenantId, m, d.chave);
+
+    const pessoa = (await this.pessoas.lista(tenantId)).find((p) => p.id === d.pessoaId);
+    if (!pessoa) throw naoAchei('Esta pessoa não está na lista de quem recebe.', 'PESSOA_NAO_ENCONTRADA');
+    if (!conferidas([pessoa]).length) throw conflito(`${soONome(pessoa.nome)} ainda não confirmou o contato.`, 'CONTATO_NAO_CONFERIDO');
+    const { link, tinha } = await this.paraOutro(this.db, tenantId, m.id, pessoa);
+    if (!asMesmas(link.partes, d.partes)) throw mudou(await this.mes.ver(u, null, { mes: m.mes }));
+    await this.pessoas.exigirCanais(tenantId);
+    await this.cabeOutro(this.db, tenantId, pessoa);
+    if (link.novas.length) await this.pin.conferir(u, 'envio', d.pin ?? '');
+    const agora = link.nunca.length ? await this.lerAgora(tenantId, m.mes, link.nunca) : null;
+
+    const quem = quemFaz(u);
+    const feito = await naVezDaEmpresa(this.db, tenantId, async (tx) => {
+      if (await this.jaSaiu(tx, tenantId, m, d)) return {};
+      // Enquanto esta esperava a vez, podem ter mudado o contato, o que a pessoa cuida ou o que já foi a alguém.
+      const nesta = await this.paraOutro(tx, tenantId, m.id, pessoa);
+      if (!(await aMesma(tx, tenantId, pessoa)) || JSON.stringify(nesta.link) !== JSON.stringify(link)) return { mudou: true };
+      await this.cabeOutro(tx, tenantId, pessoa);
+      if (agora) {
+        await gravarRetratos(tx, tenantId, m.id, agora.compostas.map((c) => retratar(c, agora.lido, c.ligada)), agora.lido.lidoEm);
+        await gravarArquivos(tx, tenantId, m.id, link.nunca, agora.arquivos);
+        if (agora.soma) await gravarSoma(tx, tenantId, m.id, agora.soma);
+      }
+      const { validade } = await lerAjustes(tx, tenantId);
+      const partes = link.partes.filter((p) => agora?.compostas.find((c) => c.id === p)?.ligada !== false);
+      const recado = await mandarLink(tx, this.recados, { tenantId, mesId: m.id, pessoa, tipo: tinha ? 'outro' : 'mes', partes, validade, chave: d.chave, quem });
+      await anotar(tx, tenantId, quem, { acao: 'outro_link', mesId: m.id, pessoaId: pessoa.id, detalhe: { partes: partes.length, novas: link.novas.length, valeDias: validade } });
+      return { recado };
+    });
+    if (feito.mudou) throw mudou(await this.mes.ver(u, null, { mes: m.mes }));
+    if (feito.recado) {
+      await this.recados.levarJa([feito.recado]);
+      await auditar(this.auditoria, tenantId, quem, 'link', m.id, { mes: m.mes }, origemDe(u));
+    }
+    return this.oQueSaiu(tenantId, m, d.chave);
+  }
+
+  /** "Cobrar" (PC-10): o recibo que falta, por e-mail, uma vez por dia. Já faz parte do envio que o presidente aprovou, e não pede o PIN. */
+  async cobrar(u: AuthUser, mesPedido: string, corpo: unknown): Promise<Cobrada> {
+    exigirDisponivel();
+    exigirPresidente(u);
+    const d = lerPelaPorta(CobrarDto, corpo);
+    const texto = daPessoa(d.texto, 600);
+    if (!texto) throw recusa('Escreva a mensagem.', 'SEM_TEXTO');
+    const { tenantId } = u;
+    const m = await this.oMandado(tenantId, mesPedido);
+    await this.pessoas.exigirCanais(tenantId);
+
+    const quem = quemFaz(u);
+    const chave = `cobranca:mao:${d.chave}`;
+    const feito = await naVezDaEmpresa(this.db, tenantId, async (tx) => {
+      const [ja] = linhas(await tx.execute(sql`
+        select r.id::text as id, r.pessoa_id::text as "pessoaId", r.envio_id::text as "envioId", r.texto, v.mes_id::text as mes
+          from pacote_recado r join pacote_envio v on v.id = r.envio_id where r.tenant_id = ${tenantId}::uuid and r.chave = ${chave}`));
+      if (ja) {
+        if (ja.mes !== m.id || ja.pessoaId !== d.pessoaId || ja.texto !== texto) throw chaveUsada();
+        return { recado: ja.id as string, envioId: ja.envioId as string, nova: false };
+      }
+      const h = (await historicoDe(tx, tenantId, [m.id])).get(m.id)!;
+      const q = quemRecebeu(h).find((x) => x.id === d.pessoaId);
+      if (!q) throw naoAchei('O pacote deste mês não foi a esta pessoa.', 'PESSOA_NAO_ENCONTRADA');
+      const recados = await this.recados.situacoes(tx, tenantId, 'envio_id', h.envios.map((e) => e.id));
+      const nao = naoCobra(q, { conferida: await aMesma(tx, tenantId, { id: q.id }), cobradaHoje: cobradaNoDia(recados, q.id, hojeISO()) });
+      if (nao) throw conflito(nao.frase, nao.code);
+      const recado = await this.recados.porNaFila(tx, tenantId, { canal: 'email', tipo: 'cobranca', pessoaId: q.id, envioId: q.envio.id, texto, chave });
+      await anotar(tx, tenantId, quem, { acao: 'cobrada', mesId: m.id, pessoaId: q.id, detalhe: { de: q.espera } });
+      return { recado, envioId: q.envio.id, nova: true };
+    });
+    await this.recados.levarJa([feito.recado]);
+    if (feito.nova) await auditar(this.auditoria, tenantId, quem, 'cobranca', m.id, { mes: m.mes }, origemDe(u));
+    const r = (await this.recados.situacoes(this.db, tenantId, 'envio_id', [feito.envioId])).find((x) => x.id === feito.recado)!;
+    const [p] = linhas(await this.db.execute(sql`select nome from pacote_pessoa where id = ${d.pessoaId}::uuid and tenant_id = ${tenantId}::uuid`));
+    const recado = fraseDoRecado(r);
+    return { mes: m.mes, frase: fraseDoQueSaiu(`Cobrança mandada a ${soONome(p.nome)}.`, [{ pessoaId: d.pessoaId, nome: p.nome, recado }]), recado };
+  }
+
+  // ─── As conferências ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /** O mês que já foi. Antes do envio não há link para trocar nem recibo para cobrar. */
+  private async oMandado(tenantId: string, pedido: string): Promise<MesGuardado> {
+    const { mes, guardado } = await this.mes.oMes(tenantId, pedido);
+    if (!guardado?.mandadoEm) throw conflito(`${comMaiuscula(mesEscrito(mes))} ainda não foi mandado.`, 'AINDA_NAO_FOI');
+    return guardado;
+  }
+
+  /** Este toque já mandou um link? A mesma chave para outra pessoa, ou com outras partes, não é o mesmo toque. */
+  private async jaSaiu(ex: Executor, tenantId: string, m: MesGuardado, d: OutroLinkDto): Promise<boolean> {
+    const [foi] = linhas(await ex.execute(sql`
+      select pessoa_id::text as "pessoaId", partes from pacote_envio where mes_id = ${m.id}::uuid and tenant_id = ${tenantId}::uuid and chave = ${d.chave}::uuid`));
+    if (!foi) return false;
+    // A parte que deixou de ter de onde sair no meio do caminho pode ter ficado de fora do que foi.
+    if (m.chave === d.chave || foi.pessoaId !== d.pessoaId || !(foi.partes as ParteId[]).every((p) => d.partes.includes(p))) throw chaveUsada();
+    return true;
+  }
+
+  private async paraOutro(ex: Executor, tenantId: string, mesId: string, pessoa: PessoaNaTela): Promise<{ link: PartesDoLink; tinha: boolean }> {
+    const h = (await historicoDe(ex, tenantId, [mesId])).get(mesId)!;
+    const ligadas = (await resumosDasPartes(ex, tenantId, mesId)).filter((r) => r.ligada).map((r) => r.parte);
+    return { link: partesDoLink(h, ligadas, pessoa), tinha: h.envios.some((e) => e.pessoaId === pessoa.id) };
+  }
+
+  private async cabeOutro(ex: Executor, tenantId: string, pessoa: PessoaNaTela): Promise<void> {
+    const hoje = hojeISO();
+    const [{ n }] = linhas(await ex.execute(sql`
+      select count(*)::int as n from pacote_envio where tenant_id = ${tenantId}::uuid and pessoa_id = ${pessoa.id}::uuid and ${noPeriodoDeDias(sql`criado_em`, hoje, hoje)}`));
+    if (Number(n) >= LINKS_POR_DIA) throw conflito(`Já foram ${LINKS_POR_DIA} links a ${soONome(pessoa.nome)} hoje. Mande outro amanhã.`, 'MUITOS_LINKS');
+  }
+
+  /** As partes que vão ao escritório pela primeira vez, como estão agora, com os arquivos prontos para guardar. */
+  private async lerAgora(tenantId: string, mes: string, partes: readonly ParteId[]) {
+    const vivo = await this.mes.aoVivo({ tenantId, mes, partes, comArquivos: true });
+    return { ...vivo, arquivos: await this.mes.escrever(vivo.lido, vivo.compostas.filter((c) => c.ligada)) };
+  }
+
+  // ─── A resposta ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   /** O mês já foi: ao mesmo toque, a resposta do primeiro; a outro, quando foi e por quem. */
   private async jaFoi(tenantId: string, m: MesGuardado, chave: string): Promise<Mandado> {
@@ -99,17 +235,29 @@ export class PacoteEnvioService {
   }
 
   /** Os links de um toque e em que pé está o e-mail de cada um. */
-  private async oQueSaiu(tenantId: string, m: { id: string; mes: string }, chave: string): Promise<Mandado> {
+  private async oQueSaiu(tenantId: string, m: Pick<MesGuardado, 'id' | 'mes' | 'chave'>, chave: string): Promise<Mandado> {
     const envios = linhas(await this.db.execute(sql`
-      select x.id::text as id, x.pessoa_id::text as "pessoaId", p.nome from pacote_envio x join pacote_pessoa p on p.id = x.pessoa_id and p.tenant_id = x.tenant_id
+      select x.id::text as id, x.pessoa_id::text as "pessoaId", x.tipo, p.nome from pacote_envio x join pacote_pessoa p on p.id = x.pessoa_id and p.tenant_id = x.tenant_id
        where x.mes_id = ${m.id}::uuid and x.tenant_id = ${tenantId}::uuid and x.chave = ${chave}::uuid order by x.criado_em, x.id`));
     const recados = (await this.recados.situacoes(this.db, tenantId, 'envio_id', envios.map((e) => e.id))).filter((r) => r.tipo === 'link');
     const links = envios.map(({ id, pessoaId, nome }): LinkMandado => {
       const r = recados.find((x) => x.de === id);
       return { pessoaId, nome, recado: r ? fraseDoRecado(r) : null };
     });
-    return { mes: m.mes, frase: fraseDoQueSaiu(FOI, links), links };
+    const saiu = m.chave === chave ? 'Mandado. Esta tela mostra quando cada um confirmar.' : FOI_A_UM[envios[0].tipo as 'mes' | 'outro'](soONome(envios[0].nome));
+    return { mes: m.mes, frase: fraseDoQueSaiu(saiu, links), links };
   }
+}
+
+const FOI_A_UM: Readonly<Record<Exclude<Envio['tipo'], 'correcao'>, (nome: string) => string>> = {
+  mes: (nome) => `Mandado a ${nome}.`, outro: (nome) => `Link novo mandado a ${nome}. O anterior não abre mais.`,
+};
+
+/** Esta pessoa está na lista, com o contato conferido e, se a tela disse a versão, como a tela a mostrou. */
+async function aMesma(tx: Executor, tenantId: string, p: { id: string; versao?: number }): Promise<boolean> {
+  const [r] = linhas(await tx.execute(sql`
+    select versao from pacote_pessoa where id = ${p.id}::uuid and tenant_id = ${tenantId}::uuid and removida_em is null and confirmado_em is not null`));
+  return !!r && (p.versao === undefined || Number(r.versao) === p.versao);
 }
 
 /** Quem recebe e os ajustes ainda são os da conta que a tela mostrou. Na vez da empresa, ninguém mais mexe neles. */

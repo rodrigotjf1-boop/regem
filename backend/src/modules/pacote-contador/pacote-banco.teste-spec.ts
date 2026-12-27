@@ -6,6 +6,7 @@ import { PacoteAjustesService } from './pacote-ajustes.service';
 import { correioDeMentira } from './pacote-correio.teste-spec';
 import { PacoteEnvioService } from './pacote-envio.service';
 import { PacoteFontesService } from './pacote-fontes.service';
+import { PacoteLojaService } from './pacote-loja.service';
 import { PacoteMesService } from './pacote-mes.service';
 import { PacotePessoasService } from './pacote-pessoas.service';
 import { PacotePinService } from './pacote-pin.service';
@@ -86,6 +87,7 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   const ajustes = new PacoteAjustesService(c.db, pessoas, pin, c.auditoria);
   const mes = new PacoteMesService(c.db, fontes, pessoas, recados, pin);
   const envio = new PacoteEnvioService(c.db, mes, pessoas, pin, recados, c.auditoria);
+  const loja = new PacoteLojaService(c.db, mes, c.auditoria);
   let n = 0;
 
   /** Uma linha, com o id dela de volta. O objeto e a lista vão como JSON. */
@@ -317,7 +319,7 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   const { SCHEMA, pool, db, auditados, auditoria, relatorios, cruzar, auditou } = c;
   return {
     SCHEMA, pool, db, q, auditados, auditoria, relatorios, cruzar, auditou, fontes, secullum, inserir, novaEmpresa, semearDezembro, subir, descer,
-    correio, pin, whatsapp, recados, pessoas, ajustes, mes, envio,
+    correio, pin, whatsapp, recados, pessoas, ajustes, mes, envio, loja,
   };
 }
 export type CasaDoPacote = Awaited<ReturnType<ReturnType<typeof montarPacote>['novaEmpresa']>>;

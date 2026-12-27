@@ -3,9 +3,12 @@ import { comporMes, semLigarNaFrase, type Fatos } from './pacote.composicao';
 import type { Composta } from './pacote.fatos';
 import { asQueVao, conferirOEnviar, envioPrevisto, versaoDaCorrecao, versaoDoMes, type ParaPrever, type PessoaDoEnvio } from './pacote.envio';
 import { CENTRO, DEZEMBRO, doPresidente, FATOS, NORTE } from './pacote.exemplo.teste-spec';
-import { avisosDoMandado, emQuePeEsta, faixasDoMandado, fraseDoQueSaiu, linkNaTela, mudancaNaTela, oQueMudouNaParte, topoDaParte, type ParaOTopo } from './pacote.mandado';
+import {
+  avisosDoMandado, cobradaNoDia, cobrancaPara, emQuePeEsta, faixasDoMandado, fraseDaResposta, fraseDoQueSaiu, linkNaTela, mudancaNaTela, naoCobra, oQueMudouNaParte, topoDaParte,
+  type ParaOTopo,
+} from './pacote.mandado';
 import { partesDe, PARTES, situacaoDaParte, type Cuida, type ParteId } from './pacote.partes';
-import { aMandar, noEnvio, quemRecebeu, situacaoDoLink, situacaoDoMes, type Envio, type Historico, type Mudou } from './pacote.recebimento';
+import { aMandar, noEnvio, partesDoLink, quemRecebeu, situacaoDoLink, situacaoDoMes, type Envio, type Historico, type Mudou } from './pacote.recebimento';
 
 // QUEM RECEBEU, O QUE A TELA DIZ E O QUE O ENVIO MOSTRA ANTES DE SAIR, sem banco: o mês mandado do protótipo.
 
@@ -24,6 +27,7 @@ const mudou = (x: Partial<Mudou> = {}): Mudou => ({
   efeito: '1 hora extra a mais, no horário da noite', vistaEm: em('2027-01-07', '07:00'), correcaoId: null, ...x,
 });
 const CORRECAO = { id: 'c1', numero: 1, em: em('2027-01-07', '10:00') };
+const RITA_HOJE = { id: 'rita', cuida: 'fiscal' as const };
 const historia = (x: Partial<Historico> = {}): Historico => ({ envios: [PAULO, RITA], recibos: [{ pessoaId: 'paulo', correcaoId: null, em: em('2027-01-06', '09:02') }], correcoes: [], mudancas: [], ...x });
 const situacao = (parte: ParteId, h: Historico, loja?: string): string => situacaoDaParte({ ligada: true, faltas: 0, ...noEnvio(parte, h, loja) });
 
@@ -39,6 +43,12 @@ describe('quem recebeu e quem confirmou', () => {
     // Duas pessoas na mesma parte: falta a segunda.
     const duas = historia({ envios: [PAULO, envio('ivo', 'Ivo Braga', 'tudo')] });
     expect([situacao('ponto', duas), situacao('emitidas', duas)]).toEqual(['mandada', 'mandada']);
+  });
+  it('o próximo link leva o que a pessoa cuida hoje; o que ela não tinha pede o PIN, e o que ninguém tinha se lê de novo', () => {
+    const [h, ligadas] = [historia(), PARTES.filter((p) => p !== 'gorjeta')];
+    expect(partesDoLink(h, ligadas, RITA_HOJE)).toEqual({ partes: FISCAL, novas: [], nunca: [] });
+    expect(partesDoLink(h, ligadas, { id: 'rita', cuida: 'tudo' })).toEqual({ partes: ligadas, novas: ['ponto', 'equipe', 'jornada'], nunca: [] });
+    expect(partesDoLink(historia({ envios: [RITA] }), ligadas, { id: 'ivo', cuida: 'folha' })).toEqual({ partes: ['ponto', 'equipe', 'jornada'], novas: ['ponto', 'equipe', 'jornada'], nunca: ['ponto', 'equipe', 'jornada'] });
   });
   it('a parte que não foi a ninguém continua como antes do envio', () => {
     const so = historia({ envios: [PAULO] });
@@ -143,6 +153,36 @@ describe('o mês mandado, em palavras', () => {
   });
   it('a linha da lista diz o que mudou, ou quantas', () =>
     expect([oQueMudouNaParte(linhas), oQueMudouNaParte([...linhas, ...linhas])]).toEqual(['Helena Castro, segunda, 21/12', '2 linhas']));
+
+  it('cobra quem recebeu e não confirmou, uma vez por dia, e diz por que quando não dá', () => {
+    const [paulo, rita] = [PAULO, RITA].map((e) => quem().find((q) => q.id === e.pessoaId)!);
+    const pode = { conferida: true, cobradaHoje: false };
+    expect(naoCobra(rita, pode)).toBeNull();
+    expect(naoCobra(rita, { ...pode, cobradaHoje: true })).toEqual({ code: 'JA_COBROU_HOJE', frase: 'A cobrança de hoje já foi.' });
+    expect(naoCobra(rita, { ...pode, conferida: false })).toEqual({ code: 'CONTATO_NAO_CONFERIDO', frase: 'O contato de Rita não está conferido.' });
+    expect(naoCobra(paulo, pode)).toEqual({ code: 'NADA_A_COBRAR', frase: 'Paulo já confirmou.' });
+    // O link que venceu ainda se cobra (a página tem o "Pedir outro link"); o que parou não abre mais, e a cobrança levaria a nada.
+    const comO = (x: Partial<Envio>) => quem({ envios: [{ ...RITA, ...x }] })[0];
+    expect(naoCobra(comO({ venceu: true }), pode)).toBeNull();
+    expect(naoCobra(comO({ parado: 'erros', paradoEm: em('2027-01-06') }), pode)).toEqual({ code: 'LINK_PARADO', frase: 'O link de Rita parou. Mande outro antes de cobrar.' });
+  });
+  it('a cobrança de hoje conta pelo dia da loja, da tela ou da rotina; a que desistiu não conta', () => {
+    const r = (x: object) => [{ tipo: 'cobranca' as const, pessoaId: 'rita', situacao: 'mandado' as const, em: em(HOJE, '00:10'), ...x }];
+    expect(cobradaNoDia(r({}), 'rita', HOJE)).toBe(true);
+    for (const x of [{ em: em('2027-01-07', '23:50') }, { pessoaId: 'paulo' }, { tipo: 'link' }, { situacao: 'desistiu' }]) expect(cobradaNoDia(r(x), 'rita', HOJE)).toBe(false);
+  });
+  it('o texto da cobrança é o do mês, ou o da correção que falta confirmar, com o dia de cada uma', () => {
+    expect(cobrancaPara(quem().find((q) => q.id === 'rita')!, DEZEMBRO)).toBe(
+      'Olá, Rita. O pacote de dezembro está na sua página desde 05/01. Pode conferir e tocar em "Recebi"? Se faltar algo, escreva por lá mesmo.');
+    expect(cobrancaPara(quem({ correcoes: [CORRECAO], mudancas: [mudou({ correcaoId: 'c1' })] }).find((q) => q.id === 'paulo')!, DEZEMBRO)).toBe(
+      'Olá, Paulo. A correção de dezembro está na sua página desde 07/01. Pode conferir e tocar em "Recebi a correção"? Se faltar algo, escreva por lá mesmo.');
+  });
+  it('depois de responder, a loja sabe se quem perguntou ainda abre a página', () => {
+    const com = (x: Partial<Envio>) => fraseDaResposta(quem({ envios: [{ ...RITA, ...x }] })[0], HOJE);
+    expect(com({})).toBe('Respondido. Rita lê na página, até terça, 12/01.');
+    expect(com({ venceu: true })).toBe('Respondido. O link de Rita não abre mais: mande outro para a resposta chegar.');
+    for (const frase of [com({ naLista: false }), fraseDaResposta(null, HOJE)]) expect(frase).toBe('Respondido. Quem perguntou saiu da lista e não abre mais a página.');
+  });
 });
 
 describe('o topo da gaveta de cada parte', () => {

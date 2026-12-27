@@ -1,11 +1,13 @@
 // O MÊS DEPOIS DO ENVIO, EM PALAVRAS: as faixas do alto, o topo da gaveta de cada parte, o link de cada pessoa e o que pede alguém. Funções puras, sobre a
 // conta de `pacote.recebimento.ts`. O nome de quem recebe não diz se é "a" ou "o": as frases não precisam disso.
 import { dataNoFuso } from '../../common/data';
+import type { RecadoGuardado } from './pacote-recados.service';
 import { porque, type Faixa } from './pacote.composicao';
 import type { Falta } from './pacote.fatos';
 import { PARTES, type ParteId, type Situacao } from './pacote.partes';
+import { textoDaCobranca } from './pacote.recados';
 import { situacaoDoLink, type Envio, type Mudou, type QuemRecebeu, type SituacaoDoLink } from './pacote.recebimento';
-import { comoChamarCada, diaEscrito, mesEscrito, noMeio, nomes, quandoFoi } from './pacote.textos';
+import { comoChamarCada, diaEscrito, mesEscrito, noMeio, nomes, quandoFoi, soONome } from './pacote.textos';
 
 const noDia = (em: Date, hoje: string): string => diaEscrito(dataNoFuso(em), hoje);
 
@@ -58,6 +60,35 @@ export function faixasDoMandado(d: { mes: string; hoje: string; mandadoEm: Date;
   const L = d.mudou.length ? [faixaDoQueMudou(d.mudou, d.gerente)] : [];
   if (!d.gerente) return [...L, { tom: 'info', titulo: `Mandado em ${quandoFoi(d.mandadoEm, d.hoje)}`, texto: emQuePeEsta(d.quem, d.hoje) || null, lista: [] }];
   return L.length ? L : [{ tom: 'info', titulo: `O pacote de ${mesEscrito(d.mes)} já foi`, texto: 'Se alguma coisa da sua loja mudar, ela aparece aqui.', lista: [] }];
+}
+
+// ─── A cobrança do recibo (PC-10) ────────────────────────────────────────────────────────────────────────────────────────
+
+export type NaoCobra = { code: 'CONTATO_NAO_CONFERIDO' | 'NADA_A_COBRAR' | 'LINK_PARADO' | 'JA_COBROU_HOJE'; frase: string };
+/** Por que não dá para cobrar esta pessoa agora; nulo, dá. A tela, o toque e a rotina perguntam aqui. */
+export function naoCobra(q: QuemRecebeu, d: { conferida: boolean; cobradaHoje: boolean }): NaoCobra | null {
+  const n = soONome(q.nome);
+  if (!d.conferida) return { code: 'CONTATO_NAO_CONFERIDO', frase: `O contato de ${n} não está conferido.` };
+  if (!q.espera) return { code: 'NADA_A_COBRAR', frase: q.confirmouEm ? `${n} já confirmou.` : `${n} não tem o que confirmar agora.` };
+  if (q.envio.parado) return { code: 'LINK_PARADO', frase: `O link de ${n} parou. Mande outro antes de cobrar.` };
+  return d.cobradaHoje ? { code: 'JA_COBROU_HOJE', frase: 'A cobrança de hoje já foi.' } : null;
+}
+/** Uma por dia para cada pessoa, venha ela da tela ou da rotina. A que não teve como sair não conta. */
+export const cobradaNoDia = (recados: readonly Pick<RecadoGuardado, 'tipo' | 'pessoaId' | 'situacao' | 'em'>[], pessoaId: string, dia: string): boolean =>
+  recados.some((r) => r.tipo === 'cobranca' && r.pessoaId === pessoaId && r.situacao !== 'desistiu' && dataNoFuso(r.em) === dia);
+/** O que a cobrança diz, do mês ou da correção que ela ainda não confirmou. */
+export function cobrancaPara(q: QuemRecebeu, mes: string): string {
+  const correcao = q.espera === 'correcao' ? q.correcoes.find((c) => !c.confirmouEm) : undefined;
+  return textoDaCobranca({ nome: q.nome, mes, desde: dataNoFuso(correcao?.em ?? q.desde), correcao: !!correcao });
+}
+
+/** Depois de responder a pergunta do escritório: quem perguntou ainda tem como ler? */
+export function fraseDaResposta(q: QuemRecebeu | null, hoje: string): string {
+  if (!q?.naLista) return 'Respondido. Quem perguntou saiu da lista e não abre mais a página.';
+  const n = soONome(q.nome);
+  return situacaoDoLink(q.envio) === 'vale'
+    ? `Respondido. ${n} lê na página, até ${diaEscrito(q.envio.valeAte, hoje)}.`
+    : `Respondido. O link de ${n} não abre mais: mande outro para a resposta chegar.`;
 }
 
 // ─── A gaveta de uma parte ───────────────────────────────────────────────────────────────────────────────────────────────

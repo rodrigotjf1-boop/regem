@@ -1,6 +1,6 @@
 // QUEM RECEBEU, QUEM ABRIU E QUEM CONFIRMOU (PC-4, PC-9 e PC-10): a conta sobre os links mandados, os recibos e as correções de um mês. Funções puras: a
 // lista das partes, a gaveta, os meses, a cobrança e a página do escritório perguntam aqui, e a resposta é uma só (V74).
-import { cuidaDe, PARTES, type Cuida, type EstadoDaParte, type ParteId } from './pacote.partes';
+import { cuidaDe, PARTES, partesDe, type Cuida, type EstadoDaParte, type ParteId } from './pacote.partes';
 
 /** Por que um link parou: cinco códigos errados, outro no lugar dele, o contato ou o que a pessoa cuida mudou, ou ela saiu da lista. */
 export type PorQueParou = 'erros' | 'outro' | 'contato' | 'cuida' | 'removida';
@@ -87,6 +87,16 @@ export function quemRecebeu(h: Historico): QuemRecebeu[] {
       abriuEm: maisNova(envios.map((e) => e.abriuEm)), confirmouEm, correcoes, espera,
     };
   });
+}
+
+/** `novas`: ela ainda não recebeu neste mês, e mandar pede o PIN. `nunca`: não foram a ninguém, e o que está guardado delas é do dia do envio. */
+export type PartesDoLink = { partes: ParteId[]; novas: ParteId[]; nunca: ParteId[] };
+/** O que vai no próximo link de uma pessoa: o que ela cuida hoje, das partes do mês que têm de onde sair. */
+export function partesDoLink(h: Pick<Historico, 'envios'>, ligadas: readonly ParteId[], pessoa: { id: string; cuida: Cuida }): PartesDoLink {
+  const partes = partesDe(pessoa.cuida, ligadas);
+  const foi = (L: readonly Envio[], p: ParteId): boolean => L.some((e) => e.partes.includes(p));
+  const aEla = h.envios.filter((e) => e.pessoaId === pessoa.id);
+  return { partes, novas: partes.filter((p) => !foi(aEla, p)), nunca: partes.filter((p) => !foi(h.envios, p)) };
 }
 
 /** Esta pessoa já confirmou esta parte, com as correções dela? */

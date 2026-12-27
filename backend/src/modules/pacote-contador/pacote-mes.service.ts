@@ -18,16 +18,16 @@ import { exigirDisponivel } from './pacote.comum';
 import { conferidas, envioPrevisto, versaoDaCorrecao, versaoDoMes, type Previsto } from './pacote.envio';
 import type { Composta, Falta, Loja, Secao } from './pacote.fatos';
 import { EM_NOTAS } from './pacote.fiscal';
+import { lerGerentes, pedidoDePe, pedirNaTela, ultimosPedidos, type PedirAGerencia } from './pacote.gerencia';
 import { historicoDe, lerArquivos, lerMes, lerRetratos, paraGuardar, resumosDasPartes, type MesGuardado, type NovoArquivo } from './pacote.guardado';
 import {
-  avisosDoMandado, faixasDoMandado, linkNaTela, mudancaNaTela, oQueMudouNaParte, topoDaParte, type Aviso, type MudancaNaTela, type Topo,
+  avisosDoMandado, cobradaNoDia, cobrancaPara, faixasDoMandado, linkNaTela, mudancaNaTela, naoCobra, oQueMudouNaParte, topoDaParte, type Aviso, type MudancaNaTela, type Topo,
 } from './pacote.mandado';
-import { cuidaDe, ehParte, filtrarPartes, O_QUE_CUIDA, PARTE, partesDe, partesDoMes, ROTULO, situacaoDaParte, type Cuida, type Filtros, type ParteId, type Situacao } from './pacote.partes';
+import { cuidaDe, ehParte, filtrarPartes, O_QUE_CUIDA, PARTE, partesDoMes, ROTULO, situacaoDaParte, type Cuida, type Filtros, type ParteId, type Situacao } from './pacote.partes';
 import { ehMes, mesFechado } from './pacote.prazos';
-import { aMandar, noEnvio, quemRecebeu, type Historico, type QuemRecebeu, type SituacaoDoLink } from './pacote.recebimento';
-import { textoDaCobranca } from './pacote.recados';
+import { aMandar, noEnvio, partesDoLink, quemRecebeu, type Historico, type QuemRecebeu, type SituacaoDoLink } from './pacote.recebimento';
 import type { ASoma, SemNota } from './pacote.soma';
-import { comoChamarCada, emReais, mesComAno, nomes, quantos, type OndeFica } from './pacote.textos';
+import { comoChamarCada, diaEscrito, emReais, mesComAno, nomes, quantos, type OndeFica } from './pacote.textos';
 
 // O MÊS NA TELA: as partes com a situação de cada uma, a soma, o que falta, o que vai no envio e, depois dele, quem recebeu, quem confirmou e o que mudou.
 // Ler não grava nada.
@@ -58,6 +58,8 @@ export type MesDoPresidente = NaTela & {
   /** Antes de alguém ser escolhido: o contador do cadastro, para aproveitar. */
   primeiraVez: { sugestao: Sugestao | null } | null;
   envio: (Previsto & { versao: string }) | null;
+  /** "Pedir à gerência". Nulo: desligado nos ajustes, ou não há o que pedir. */
+  pedir: PedirAGerencia | null;
   mandado: { em: string; por: string | null; vistoEm: string | null; pessoas: PessoaNoMandado[]; faltaMandar: (ParaQuem & { partes: ParteId[]; frase: string })[] } | null;
   correcao: { para: ParaQuem[]; versao: string } | null;
   perguntas: Pergunta[];
@@ -152,7 +154,7 @@ export class PacoteMesService {
     const [{ mes, guardado }, inicio] = await Promise.all([this.oMes(u.tenantId, c.mes), this.inicio(u.tenantId)]);
     if (loja) return this.doGerente(u.tenantId, loja, mes, guardado, filtros, inicio);
     if (guardado?.mandadoEm) return this.depoisDoEnvio(u, guardado, filtros, inicio);
-    return inicio.temAlguem || inicio.jaMandou ? this.antesDoEnvio(u, mes, filtros, inicio) : this.primeiraVez(u, mes, inicio);
+    return inicio.temAlguem || inicio.jaMandou ? this.antesDoEnvio(u, mes, guardado, filtros, inicio) : this.primeiraVez(u, mes, inicio);
   }
 
   private async inicio(tenantId: string): Promise<Inicio> {
@@ -172,15 +174,18 @@ export class PacoteMesService {
 
   private async primeiraVez(u: AuthUser, mes: string, inicio: Inicio): Promise<MesDoPresidente> {
     const [sugestao, pin] = await Promise.all([this.pessoas.sugestao(u.tenantId), this.pin.pagina(u)]);
-    return { ...this.vazio(mes, topoDaEmpresa(inicio)), quem: 'presidente', situacao: 'primeira_vez', soma: null, pin, primeiraVez: { sugestao }, envio: null, mandado: null, correcao: null, perguntas: [], avisos: [] };
+    return { ...this.vazio(mes, topoDaEmpresa(inicio)), quem: 'presidente', situacao: 'primeira_vez', soma: null, pin, primeiraVez: { sugestao }, envio: null, pedir: null, mandado: null, correcao: null, perguntas: [], avisos: [] };
   }
   private vazio(mes: string, topo: string): Omit<NaTela, 'situacao'> {
     return { mes, nome: mesComAno(mes), topo, lidoEm: null, faixas: [], partes: [], contagens: NENHUMA, mudou: [] };
   }
 
-  private async antesDoEnvio(u: AuthUser, mes: string, filtros: Filtros, inicio: Inicio): Promise<MesDoPresidente> {
+  private async antesDoEnvio(u: AuthUser, mes: string, guardado: MesGuardado | null, filtros: Filtros, inicio: Inicio): Promise<MesDoPresidente> {
     const { tenantId } = u;
-    const [ajustes, pessoas, canais, pin] = await Promise.all([lerAjustes(this.db, tenantId), this.pessoas.lista(tenantId), this.pessoas.canais(tenantId), this.pin.pagina(u)]);
+    const [ajustes, pessoas, canais, pin, gerentes, pedidos] = await Promise.all([
+      lerAjustes(this.db, tenantId), this.pessoas.lista(tenantId), this.pessoas.canais(tenantId), this.pin.pagina(u), lerGerentes(this.db, tenantId),
+      guardado ? ultimosPedidos(this.db, tenantId, guardado.id) : [],
+    ]);
     const { lido, compostas, soma } = await this.aoVivo({ tenantId, mes, partes: partesDoMes(mes, ajustes) });
     const { recorte, fatos, lidoEm } = lido;
     const previsto = envioPrevisto({ hoje: recorte.hoje, validade: ajustes.validade, compostas, fatos, pessoas, primeiro: !inicio.jaMandou, semCanal: semCanal(canais) });
@@ -188,7 +193,7 @@ export class PacoteMesService {
     return {
       quem: 'presidente', mes, nome: mesComAno(mes), situacao: previsto.falta ? 'falta' : 'pronto', topo: topoDaEmpresa(inicio), lidoEm: lidoEm.toISOString(), soma, partes, contagens, mudou: [], pin,
       faixas: [faixaAntesDeMandar(compostas, recorte, false)], primeiraVez: null, envio: { ...previsto, versao: versaoDoMes({ mes, validade: ajustes.validade, compostas, pessoas }) },
-      mandado: null, correcao: null, perguntas: [], avisos: [],
+      pedir: ajustes.pedirGerencia ? pedirNaTela(compostas, recorte.lojas, gerentes, pedidos) : null, mandado: null, correcao: null, perguntas: [], avisos: [],
     };
   }
 
@@ -212,7 +217,7 @@ export class PacoteMesService {
     const recebemAsQueMudaram = quem.filter((q) => q.naLista && q.partes.some((p) => mudaram.has(p)) && conferidas(pessoas).some((p) => p.id === q.id));
     return {
       quem: 'presidente', mes: m.mes, nome: mesComAno(m.mes), situacao: 'mandado', topo: topoDaEmpresa(inicio), lidoEm: instante(m.lidoEm), soma: m.soma, partes, contagens, mudou, pin,
-      faixas: faixasDoMandado({ mes: m.mes, hoje, mandadoEm: m.mandadoEm!, quem, mudou, gerente: false }), primeiraVez: null, envio: null,
+      faixas: faixasDoMandado({ mes: m.mes, hoje, mandadoEm: m.mandadoEm!, quem, mudou, gerente: false }), primeiraVez: null, envio: null, pedir: null,
       mandado: { em: m.mandadoEm!.toISOString(), por: m.mandadoPor, vistoEm: m.lidoDia, ...(await this.cadaUm(tenantId, m.mes, h, quem, pessoas, resumos.filter((r) => r.ligada).map((r) => r.parte), hoje)) },
       correcao: pendentes.length ? { para: recebemAsQueMudaram.map(soQuem), versao: versaoDaCorrecao(pendentes) } : null, perguntas, avisos: avisosDoMandado(quem, hoje),
     };
@@ -228,20 +233,18 @@ export class PacoteMesService {
       pessoas: quem.map((q): PessoaNoMandado => {
         const conferida = conferidasHoje.some((p) => p.id === q.id);
         const doEmail = recados.filter((r) => r.de === q.envio.id && r.tipo === 'link').at(-1);
-        const cobradaHoje = recados.some((r) => r.tipo === 'cobranca' && r.pessoaId === q.id && dataNoFuso(r.em) === hoje);
-        const dela = partesDe(q.cuida, partes);
+        const nao = naoCobra(q, { conferida, cobradaHoje: cobradaNoDia(recados, q.id, hoje) });
+        const link = partesDoLink(h, partes, q);
         return {
           ...soQuem(q), naLista: q.naLista, recebeu: partesNaFrase(q.recebeu), abriu: q.abriuEm ? { vezes: q.aberturas, em: q.abriuEm.toISOString() } : null, confirmouEm: instante(q.confirmouEm), espera: q.espera,
           link: { ...linkNaTela(q.envio, hoje), pediuOutroEm: instante(q.envio.pediuOutroEm), recado: doEmail ? fraseDoRecado(doEmail) : null },
-          cobrar: q.espera && conferida && !q.envio.parado
-            ? { pode: !cobradaHoje, porque: cobradaHoje ? 'A cobrança de hoje já foi.' : null, texto: textoDaCobranca({ nome: q.nome, mes, desde: dataNoFuso(q.espera === 'correcao' ? q.envio.em : q.desde), correcao: q.espera === 'correcao' }) }
-            : null,
-          outro: conferida ? { pedePin: dela.some((p) => !q.recebeu.includes(p)), partes: dela, frase: partesNaFrase(dela) } : null,
+          cobrar: nao && nao.code !== 'JA_COBROU_HOJE' ? null : { pode: !nao, porque: nao?.frase ?? null, texto: cobrancaPara(q, mes) },
+          outro: conferida ? { pedePin: link.novas.length > 0, partes: link.partes, frase: partesNaFrase(link.partes) } : null,
         };
       }),
       faltaMandar: conferidasHoje.filter((p) => !quem.some((q) => q.id === p.id)).map((p) => {
-        const dela = partesDe(p.cuida, partes);
-        return { ...soQuem(p), partes: dela, frase: partesNaFrase(dela) };
+        const link = partesDoLink(h, partes, p);
+        return { ...soQuem(p), partes: link.partes, frase: partesNaFrase(link.partes) };
       }),
     };
   }
@@ -265,11 +268,15 @@ export class PacoteMesService {
       };
     const { lido, compostas } = await this.daLoja(tenantId, loja, mes, await lerAjustes(this.db, tenantId));
     const h = mandado ? (await historicoDe(this.db, tenantId, [guardado!.id])).get(guardado!.id)! : null;
+    const pediu = guardado && !mandado ? pedidoDePe(await ultimosPedidos(this.db, tenantId, guardado.id), loja.id, compostas.flatMap((c) => c.faltas)) : null;
+    const antesDeIr = faixaAntesDeMandar(compostas, lido.recorte, true);
     const mudou = h ? this.oQueOGerenteVe(h, loja) : [];
     const { linhas: partes, contagens } = filtrarPartes(compostas.map((c) => (h ? this.depois(c, h, loja, mudou) : antes(c, []))), { ...filtros, lado: null });
     return {
       quem: 'gerente', mes, nome: mesComAno(mes), situacao: mandado ? 'mandado' : compostas.some((c) => c.faltas.length) ? 'falta' : 'pronto', topo: loja.nome, lidoEm: lido.lidoEm.toISOString(),
-      faixas: h ? faixasDoMandado({ mes, hoje: hojeISO(), mandadoEm: guardado!.mandadoEm!, quem: [], mudou, gerente: true }) : [faixaAntesDeMandar(compostas, lido.recorte, true)],
+      faixas: h
+        ? faixasDoMandado({ mes, hoje: hojeISO(), mandadoEm: guardado!.mandadoEm!, quem: [], mudou, gerente: true })
+        : [pediu ? { ...antesDeIr, texto: `O presidente pediu em ${diaEscrito(dataNoFuso(pediu), hojeISO())}.` } : antesDeIr],
       partes, contagens, mudou,
     };
   }
