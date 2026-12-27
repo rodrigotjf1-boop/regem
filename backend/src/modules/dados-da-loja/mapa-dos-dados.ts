@@ -244,6 +244,8 @@ const EQUIPE: LinhaDoMapa[] = [
     'conta_do_dia_lancamento', 'vale_transporte_do_turno', 'ponto_marcacao', 'ponto_marcacao_recusada', 'ponto_ajuste', 'secullum_pessoa', 'secullum_marcacao',
     'secullum_calculo', 'secullum_cartao', 'ponto_fechamento', 'ponto_afastamento', 'colaborador_regra_trabalho', 'escala_alocacao', 'escala_regra', 'escala_regra_loja', 'escala_montagem', 'ausencia',
     'dia_especial', 'prazo_pessoa_dados', 'prazo_pessoa_evento', 'prazo_pessoa_comprovante', 'prazo_pessoa_ferias'),
+  ...fica('equipe', 'O dia do exame, o treino e o equipamento de proteção entregue: é como a loja prova que cumpriu a norma. Sai sozinho, anos depois da saída.',
+    'sst_exame', 'sst_mudanca', 'sst_treino', 'sst_entrega', 'sst_papel', 'sst_marcacao'),
   ...fica('equipe', 'O pagamento das entregas e os papéis do veículo de quem entrega.',
     'entregador_cadastro', 'entregador_documento', 'entregador_nfse', 'entregador_substituto', 'entregador_fechamento', 'entregador_perfil_pagamento', 'entregador_km',
     'entregador_saida', 'entregador_oferta', 'entregador_fila', 'entregador_preferencia', 'entregador_dispositivo', 'entregador_posicao', 'entregador_localizacao'),
@@ -272,6 +274,7 @@ const OUTROS: LinhaDoMapa[] = [
     'vencimento_papel', 'vencimento_mandado', 'vencimento_ficha', 'taxa_combinada', 'obrigacao_guia', 'certidao_documento', 'certidao_pendencia', 'governo_evento'),
   ...fica('outros', 'O advogado e o contador da loja, com quem olhou cada caixa do governo.', 'advogado', 'governo_caixa_olhada'),
   ...fica('outros', 'O que saiu no Diário da Justiça com o nome da empresa ou com um parecido: é público, traz gente de fora da loja e pode ser um processo dela.', 'diario_publicacao'),
+  ...fica('outros', 'A clínica que faz os exames da equipe.', 'sst_clinica'),
   ...fica('outros', 'O entregador da plataforma, que não é cliente da loja.', 'pedido_logistica'),
   ...fica('outros', 'Quem trabalha na DMS.', 'usuario_distribuicao', 'distribuicao_auditoria', 'suporte_sessao', 'dependencia_vencida', 'revenda'),
 ];
