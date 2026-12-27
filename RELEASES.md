@@ -22,6 +22,27 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Compras e fornecedores, fases F1 a F3: o pedido pronto por fornecedor, o preço de cada insumo, mandar o pedido pelo Regem e a cotação
+  (27/12; mig 623, só nuvem) — depois do `.exe` 1.30.24; vale na nuvem com o deploy do merge, desligada até `COMPRAS_PRONTAS=1` no serviço
+  `regem-api`; no servidor da loja não existe, e Estoque › Pedidos lá segue como hoje. ⚠️ Pede `.exe`: as 11 tabelas novas entram no
+  `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21).** Com a chave: Estoque › Pedidos com "Prontos para mandar" (a conta de cada quantidade a
+  um toque; "enviar" e o número manda; acima do teto do dia, também o PIN de aprovação); a aba Estoque › Preços, com a cotação (só para quem tem
+  "Ver valores em R$"); Configurações › Compras (só o presidente); e "Quando entrega" em Cadastros › Fornecedores.
+  **Para a conta sair, a loja preenche** os dias de entrega de cada fornecedor (Cadastros › Fornecedores › "Quando entrega"), a embalagem de
+  compra e o mínimo de cada insumo (Estoque › Produtos) e a ficha técnica do que vende (é dela que sai o consumo); o preço do mercado usa o
+  estado da loja (Configurações › Loja). O consumo começa a valer com o que já está gravado: não precisa esperar. A primeira leitura da Conab
+  sai no dia em que a chave é ligada, na primeira hora cheia depois das 5h35.
+  **Para o pedido sair pelo Regem:** por e-mail, o contato no cadastro do fornecedor e o `RESEND_API_KEY` com o `MAIL_FROM` que o serviço já usa
+  nos outros e-mails; pelo WhatsApp da loja, o "sim" do fornecedor em "Quando entrega" e, na API oficial da Meta, o modelo `pedido_de_compra`,
+  que o presidente manda para aprovar em Configurações › Compras › "Modelo do WhatsApp" (depois do deploy da tela: a Meta baixa dela o PDF de
+  exemplo). O teto do dia nasce em zero: até o presidente pôr um valor, todo pedido pede o PIN de aprovação.
+  Sem APK, sem chave nova além da variável, sem custo fixo (a mensagem de modelo da Meta é cobrada por ela, e "Ler a resposta" da cotação usa a
+  chave de IA da empresa, só no toque).
+
+- **O cursor depois de salvar, na Rota da cozinha e na parte "Para você" do Mister (27/12; ERR-1993) — depois do `.exe` 1.30.24; vale na nuvem com o deploy do merge,
+  com ou sem a chave; a Rota da cozinha, na tela do servidor da loja, com o próximo `.zip`.** O cursor espera a tela mostrar a mudança e fica no
+  botão ou no título certo, em vez de se perder. Sem migration, sem `.exe` e sem APK.
+
 - **Dados pessoais da loja, fase CD1: o pedido, o prazo, quem é a pessoa, o apagar e a cópia (27/12; mig 624, só nuvem) — depois do
   `.exe` 1.30.24; vale na nuvem com o deploy do merge. PEDE `.zip` E `.exe`, os da versão seguinte à 1.30.24.** Configurações › Dados e
   câmeras só existe na nuvem; no servidor da loja o item não aparece no menu. **Só com o `.zip`, no servidor da loja:** a trilha dos pedidos

@@ -249,7 +249,7 @@ const EQUIPE: LinhaDoMapa[] = [
     'entregador_saida', 'entregador_oferta', 'entregador_fila', 'entregador_preferencia', 'entregador_dispositivo', 'entregador_posicao', 'entregador_localizacao'),
   ...fica('equipe', USO,
     'ciencia', 'comunicado_leitura', 'clima_participacao', 'clima_resposta', 'equipe_membro', 'atendimento_presenca', 'bot_atendimento', 'desperdicio', 'ocorrencia',
-    'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'conciliacao_pin', 'dados_pin', 'governo_pin', 'governo_tarefa',
+    'vistoria', 'ordem_producao', 'tarefa_instancia', 'marketing_pedido_plano', 'conta_pagar_pin', 'fiscal_conferencia_pin', 'conciliacao_pin', 'compra_pin', 'dados_pin', 'governo_pin', 'governo_tarefa',
     'gestor_whatsapp', 'aviso_gestor_whatsapp',
     'graph_clique_pedido', 'orzuni_clique_pedido', 'messenger_escolha', 'integracao_autorizacao_trava', 'pedido_manutencao', 'sessao_corte'),
   ...fica('equipe', 'A planilha da cozinha, com quem anotou e a foto do visor: a Vigilância pede para ver.', 'cozinha_medida', 'cozinha_decisao'),
@@ -265,7 +265,8 @@ const OUTROS: LinhaDoMapa[] = [
     'governo_ajuste', 'governo_bc_item', 'diario_leitura'),
   ...fica('outros', 'O fornecedor e quem recebe da loja.',
     'fornecedor', 'fornecedor_recebe', 'fornecedor_recebe_historico', 'conta_pagar', 'conta_pagar_evento', 'conta_pagar_baixa', 'conta_todo_mes', 'titulo_financeiro',
-    'nota_compra', 'nota_compra_evento', 'nota_compra_resposta', 'mister_de_para', 'quem_cobra'),
+    'nota_compra', 'nota_compra_evento', 'nota_compra_resposta', 'mister_de_para', 'quem_cobra',
+    'compra_envio', 'compra_rascunho', 'compra_fornecedor'),
   ...fica('outros', 'O contador da loja.', 'contador', 'fiscal_conferencia_lote', 'conciliacao_config', 'conciliacao_fechamento', 'obrigacao_ajuste'),
   ...fica('outros', 'O papel da loja: alvará, contrato, seguro, conta, certidão, guia de imposto.',
     'vencimento_papel', 'vencimento_mandado', 'vencimento_ficha', 'taxa_combinada', 'obrigacao_guia', 'certidao_documento', 'certidao_pendencia', 'governo_evento'),
@@ -298,7 +299,7 @@ export const SEM_PESSOA: Readonly<Record<string, readonly string[]>> = {
   'nome de produto, insumo, categoria, escolha ou etiqueta': [
     'produto', 'produto_variacao', 'categoria_item', 'categoria_produto', 'complemento', 'complemento_grupo', 'complemento_opcao', 'comanda_item_complemento', 'opcao', 'item_estoque',
     'ficha_tecnica', 'ficha_ingrediente', 'etiqueta_template', 'mister_apelido', 'conferencia_app_ignorado', 'fiscal_conferencia_evento', 'clube_premio', 'fidelidade_plano', 'cupom',
-    'cozinha_esfriamento',
+    'cozinha_esfriamento', 'compra_insumo', 'conab_preco',
   ],
   'nome de setor, função, turno, lugar, aparelho, lista ou regra da loja': [
     'entregador_config', 'etiqueta', 'setor', 'funcao', 'esocial_funcao', 'turno', 'equipe', 'equipamento', 'aparelho', 'perfil_acesso', 'mesa', 'checklist', 'checklist_item', 'contagem_lista', 'compra_lista', 'janela_pico',
