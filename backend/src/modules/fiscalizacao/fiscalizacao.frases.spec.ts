@@ -136,6 +136,12 @@ describe('o que o desenho não mostra', () => {
     expect([topo(sem), f.notaDaSituacao(sem), f.oQuePede(sem, NOMES), f.ultimoNaLista(sem)]).toEqual([
       'crit | Falta conferir o prazo | Ele já pode estar correndo. Veja no papel quanto tempo a loja tem, e em que dia ele chegou.', 'Falta conferir o prazo', 'Falta conferir o prazo', 'Falta conferir',
     ]);
+    // Quem já conferiu e viu que o papel não diz o prazo não é mandado de volta ao papel.
+    const naoDiz = doDesenho('vigi', { prazo: 'sem' });
+    expect([topo(naoDiz), f.notaDaSituacao(naoDiz), f.ultimoNaLista(naoDiz), f.faixaDosUrgentes([naoDiz], NOMES).texto]).toEqual([
+      'crit | O papel não diz o prazo | Ele já pode estar correndo. Pergunte a quem responde quanto tempo a loja tem, e anote aqui.', 'O papel não diz o prazo', 'Sem prazo',
+      'Vigilância Sanitária: o papel não diz o prazo.',
+    ]);
     const caixa = doDesenho('vigi', { papel: 'na_caixa', prazo: null });
     expect([topo(caixa), f.queEhIsto(caixa), f.faixaDosUrgentes([caixa], NOMES).texto]).toEqual([
       'crit | Falta conferir o papel | O prazo já pode estar correndo. Abra o papel e guarde com as datas.', 'Papel esperando você', 'Vigilância Sanitária: falta conferir o papel.',
@@ -189,10 +195,28 @@ describe('o que o papel diz', () => {
     });
     const com = f.oQueDiz(doDesenho('dez', { multa: 420000, desconto: { porcento: 20, ate: '2027-01-10', desiste: true } })).linhas;
     expect(com.slice(1, 3)).toEqual([{ rotulo: 'Multa', valor: 'R$ 4.200,00' }, { rotulo: 'Desconto', valor: '20% até 10/01', nota: 'É desistir da defesa' }]);
+    expect(f.oQueDiz(doDesenho('vigi', { multa: 0 })).linhas[1]).toEqual({ rotulo: 'Multa', valor: 'O papel não traz multa' });
   });
   it('o pedido de informação pede, e a visita sem papel só falou', () => {
     expect(f.oQueDiz(doDesenho('procon')).linhas[0]).toEqual({ rotulo: 'Pede', valor: 'Destilados vendidos de janeiro a março' });
     expect(f.oQueDiz(doDesenho('bal'))).toEqual({ titulo: 'O que ele falou', linhas: [{ rotulo: 'Deixou papel?', valor: 'Não' }, { rotulo: 'Pediu', valor: 'Selo da balança' }] });
+  });
+});
+
+describe('o recado para quem responde', () => {
+  it('diz o que chegou, quando e as duas datas, e nada do que o papel aponta', () => {
+    expect(f.recadoParaQuemResponde(doDesenho('vigi'))).toBe(
+      'Chegou um papel de fiscal na Loja Norte. Vigilância Sanitária: Auto de infração nº 0112/2027, recebido em terça, 06/04, às 14:40. O prazo escrito é de 10 dias. Pela minha conta, o último dia é sexta, 16/04, e quero deixar tudo com você até sexta, 09/04. Posso mandar o papel?',
+    );
+    const comTudo = f.recadoParaQuemResponde(doDesenho('vigi', { multa: 420_000, assunto: 'Câmara fria com porta sem vedação' }));
+    expect(comTudo).not.toMatch(/4\.200|420000|Câmara|vedação/);
+  });
+  it('com o dia seguro já passado, sem o prazo e com o papel que não diz', () => {
+    expect(f.recadoParaQuemResponde(doDesenho('vigi', {}, { dia: '2027-04-12', hora: '10:20' }))).toMatch(/o último dia é sexta, 16\/04\. Posso mandar o papel\?$/);
+    expect(f.recadoParaQuemResponde(doDesenho('vigi', { prazo: null }))).toMatch(/Ainda não confirmei o prazo\. Posso mandar o papel\?$/);
+    expect(f.recadoParaQuemResponde(doDesenho('vigi', { prazo: 'sem', numero: null, recebidoDia: null }))).toBe(
+      'Chegou um papel de fiscal na Loja Norte. Vigilância Sanitária: Auto de infração. Ele não diz prazo. Posso mandar o papel?',
+    );
   });
 });
 
@@ -234,7 +258,7 @@ describe('a parte da loja', () => {
   const ponto = (p: Partial<f.PontoDito>): f.PontoDito => ({ texto: 'Etiquetar as 2 carnes', ate: null, feitoDia: null, comFoto: false, com: 'Paulo', ...p });
   it('o que falta, até quando, e o que já foi feito', () => {
     const r = (p: Partial<f.PontoDito>) => { const x = f.rotuloDoPonto(ponto(p), HOJE); return `${x.tom} | ${x.texto} | ${f.detalheDoPonto(ponto(p), HOJE)}`; };
-    expect([r({ ate: '2027-04-09' }), r({ ate: HOJE }), r({ ate: '2027-04-07' }), r({})]).toEqual(['warn | Até 09/04 | Com Paulo', 'warn | Até hoje | Com Paulo', 'crit | Era até 07/04 | Com Paulo', 'warn | Falta arrumar | Com Paulo']);
+    expect([r({ ate: '2027-04-09' }), r({ ate: HOJE }), r({ ate: '2027-04-07' }), r({})]).toEqual(['warn | Até sexta, 09/04 | Com Paulo', 'warn | Até hoje | Com Paulo', 'crit | Era até quarta, 07/04 | Com Paulo', 'warn | Falta arrumar | Com Paulo']);
     expect([r({ feitoDia: '2026-12-22', comFoto: true }), r({ feitoDia: '2027-04-06' })]).toEqual(['ok | Com foto | Feito em 22/12/2026', 'neu | Sem foto | Feito em 06/04']);
   });
   it('a faixa do gerente é a do desenho, e a lista dele só tem o órgão e o dia', () => {

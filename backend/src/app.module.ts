@@ -128,6 +128,7 @@ import { NoticiasRamoModule } from './modules/noticias-ramo/noticias-ramo.module
 import { BancoRepassesModule } from './modules/banco-repasses/banco-repasses.module';
 import { ContasAPagarModule } from './modules/contas-a-pagar/contas-a-pagar.module';
 import { DadosDaLojaModule } from './modules/dados-da-loja/dados-da-loja.module';
+import { FiscalizacaoModule } from './modules/fiscalizacao/fiscalizacao.module';
 import { AgendaObrigacoesModule } from './modules/agenda-obrigacoes/agenda-obrigacoes.module';
 import { AvaliacaoPedidoModule } from './modules/avaliacao-pedido/avaliacao-pedido.module';
 import { AtendenteModule } from './modules/atendente/atendente.module';
@@ -212,6 +213,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // Configurações › Dados e câmeras (fase CD1, mig 624): o pedido de quem quer ver, apagar ou corrigir os dados, a gravação da câmera e a
       // página da cópia (`/d/`). Tabelas só da nuvem. Global: o Mister e o atendente recebem os mesmos serviços da tela.
       DadosDaLojaModule,
+      // Vencimentos › Fiscalização (fase QF1, mig 633): o papel que o fiscal deixou, com o último dia e o dia seguro, o que a loja arruma e o protocolo.
+      // Tabelas só da nuvem; nasce desligada (`FISCALIZACAO`). Nenhum outro módulo o importa.
+      FiscalizacaoModule,
       // Financeiro › Impostos e obrigações (fase O1, mig 620): o que a empresa deve e quando, a guia e o mês que o contador confere —
       // tabelas só da nuvem; nasce desligada (`AGENDA_OBRIGACOES`).
       AgendaObrigacoesModule,

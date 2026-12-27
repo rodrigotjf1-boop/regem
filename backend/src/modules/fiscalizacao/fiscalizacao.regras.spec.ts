@@ -185,13 +185,16 @@ describe('a situação', () => {
 });
 
 describe('o que cabe em cada caso', () => {
-  const cabe = (papel: 'na_caixa' | 'papel' | 'sem_papel', entregueDia: string | null = null, encerradoDia: string | null = null) => acoesDoCaso({ papel, entregueDia, encerradoDia });
+  const cabe = (papel: 'na_caixa' | 'papel' | 'sem_papel', entregueDia: string | null = null, encerradoDia: string | null = null, passos = 0) => acoesDoCaso({ papel, entregueDia, encerradoDia, passos });
   it('a conta só para com o protocolo; a decisão vem depois; e o último passo se desfaz', () => {
-    expect(cabe('na_caixa')).toEqual(['conferir']);
+    expect(cabe('na_caixa')).toEqual(['conferir', 'descartar']);
     expect(cabe('papel')).toEqual(['protocolo', 'ponto', 'editar']);
     expect(cabe('papel', '2027-04-08')).toEqual(['decisao', 'ponto', 'desfazer']);
     expect(cabe('papel', '2027-04-08', '2027-05-10')).toEqual(['desfazer']);
-    expect(cabe('sem_papel')).toEqual(['ponto', 'editar']);
+    expect(cabe('sem_papel')).toEqual(['ponto', 'editar', 'descartar']);
+  });
+  it('com o prazo aberto de novo, "pediram mais papéis" tocado por engano ainda volta', () => {
+    expect(cabe('papel', null, null, 2)).toEqual(['protocolo', 'ponto', 'editar', 'desfazer']);
   });
 });
 

@@ -8,7 +8,9 @@ import { PedidoManutencaoService } from '../pedido-manutencao/pedido-manutencao.
 import { idDoAutor, nomeDoAutor } from '../../common/autor-da-acao';
 import { dataNoFusoDaLoja } from '../../common/data';
 import { fusoValido } from '../../common/dia-util';
+import { fiscalizacaoLigada } from '../../common/fiscalizacao-ligada';
 import { ehServidorLocal } from '../../common/modo';
+import { aDataMudou, aFichaMudou, acaoDoPapelDeFiscal, oPapelSaiu } from '../fiscalizacao/alinhar';
 import { diaQueExiste } from '../vaga-clt/conferencia-da-vaga';
 import { AJUDA_DA_CIDADE, FRASE_SEM_REGRA, type RegraParaALoja, regraDoLugar, regraParaALoja } from '../vencimento-regras/vencimento-regras';
 import { VencimentoRegrasService, temRegra } from '../vencimento-regras/vencimento-regras.service';
@@ -195,6 +197,12 @@ export const sqlSituacao = sql.raw(`case
   when p.vence_em - p.folga_dias <= h.hoje + ${CHEGANDO_DIAS} then 'chegando'
   else 'em_dia' end`);
 
+/**
+ * Com o leitor de documentos desligado: a Fiscalização (mig 633) também encerra o auto, e o que já foi respondido não pede mais data. Sem a peça ligada, a regra é
+ * a de sempre.
+ */
+const situacaoSemLeitura = () => (fiscalizacaoLigada() ? sql`case when p.encerrado_em is not null then 'em_dia' else ${sqlSituacao} end` : sqlSituacao);
+
 @Injectable()
 export class VencimentosService {
   private readonly log = new Logger('Vencimentos');
@@ -373,7 +381,7 @@ export class VencimentosService {
           : sql``
       }`;
     const base = sql`from vencimento_papel p join ${hoje} on h.unidade_id = p.unidade_id ${comLeitura ? juntarALeitura : sql``}
-      cross join lateral (select ${comLeitura ? sqlSituacaoComLeitura : sqlSituacao} as situacao) s`;
+      cross join lateral (select ${comLeitura ? sqlSituacaoComLeitura : situacaoSemLeitura()} as situacao) s`;
     const vence = sql.raw(comLeitura ? VENCE : 'p.vence_em');
     const folga = sql.raw(comLeitura ? FOLGA : 'p.folga_dias');
 
@@ -393,7 +401,7 @@ export class VencimentosService {
                    ? sql`coalesce(ad.vence_em, p.vence_em)::text as "venceNoPapel", n.nome as "proximaNome", n.dia::text as "proximaDia",
                          coalesce(f.suspeito, false) as suspeito, f.papel_id is not null as "temFicha", cardinality(ad.ids) as aditivos,
                          ${sqlParaOAdvogado} as "paraOAdvogado", ${sqlEncerramento} as encerrado,`
-                   : sql``
+                   : fiscalizacaoLigada() ? sql`${sqlEncerramento} as encerrado,` : sql``
                }
                p.colaborador_id::text as "colaboradorId", col.nome as pessoa,
                p.andamento_desde is not null as "emAndamento", p.arquivo_bytes is not null as "temArquivo", h.hoje::text as hoje
@@ -404,7 +412,7 @@ export class VencimentosService {
          order by ${comLeitura ? sqlOrdemComLeitura : sql`(p.vence_em - p.folga_dias) asc nulls last, p.nome collate "C", p.id`}
          limit ${limite} offset ${deslocamento}`),
     );
-    return { ...vazio, itens: itens.map((i) => ({ ...this.linhaDaLista(i), ...(comLeitura ? this.leituraDaLinha(i) : {}) })), total };
+    return { ...vazio, itens: itens.map((i) => ({ ...this.linhaDaLista(i), ...(comLeitura ? this.leituraDaLinha(i) : this.encerradoNaLinha(i)) })), total };
   }
 
   private linhaDaLista(i: any) {
@@ -453,6 +461,12 @@ export class VencimentosService {
       encerrado,
       ...(encerrado ? { diaSeguro: null } : {}),
     };
+  }
+
+  /** Sem o leitor, só o auto que a Fiscalização encerrou tem o que dizer a mais. */
+  private encerradoNaLinha(i: any) {
+    const encerrado = encerramentoNaTela(i.encerrado, i.hoje);
+    return encerrado ? { encerrado, diaSeguro: null } : {};
   }
 
   // ───────────────────────────── as opções da gaveta ─────────────────────────────
@@ -742,6 +756,7 @@ export class VencimentosService {
       }
       await this.anotar(tx, user, papelId, marca ? 'guardou_a_marca' : 'guardou', { comArquivo: !!arq, venceEm: c.venceEm });
       if (junto) await junto.dentro(tx, papelId, loja);
+      if (c.t.tipo === 'auto_infracao') await aFichaMudou(tx, user, papelId);
       return { id: papelId };
     });
     if (jaGuardado) {
@@ -866,8 +881,9 @@ export class VencimentosService {
       );
       if (!feito.length) throw new ConflictException({ message: 'O papel mudou enquanto você editava. Abra de novo.', code: 'VENCIMENTO_MUDOU' });
       await this.anotar(tx, user, atual.id, 'editou', { campos });
+      if (atual.tipo === 'auto_infracao') await aDataMudou(tx, user, atual.id, atual.venceEm, novo.venceEm);
     });
-    await this.auditar(user, atual.unidadeId, 'vencimento.editar', atual.id, { campos });
+    await this.auditar(user, atual.unidadeId, 'vencimento.editar', atual.id, { campos }, atual.tipo);
     return { id: atual.id, mudou: campos };
   }
 
@@ -897,7 +913,7 @@ export class VencimentosService {
       return r[0]?.desde ?? null;
     });
     if (!marcado) return { id: p.id, jaEstava: true };
-    await this.auditar(user, p.unidadeId, 'vencimento.resolvendo', p.id, {});
+    await this.auditar(user, p.unidadeId, 'vencimento.resolvendo', p.id, {}, p.tipo);
     return { id: p.id, andamentoDesde: marcado, jaEstava: false };
   }
 
@@ -956,7 +972,7 @@ export class VencimentosService {
       if (junto) await junto.dentro(tx, novo.id, travado.loja);
       return novo.id as string;
     });
-    await this.auditar(user, p.unidadeId, 'vencimento.renovar', novoId, { anterior: p.id, venceEm, comArquivo: !!arq });
+    await this.auditar(user, p.unidadeId, 'vencimento.renovar', novoId, { anterior: p.id, venceEm, comArquivo: !!arq }, p.tipo);
     return { id: novoId, anterior: p.id, venceEm, diaSeguro: diaSeguro(venceEm, junto?.folgaDias ?? p.folgaDias) };
   }
 
@@ -1020,6 +1036,7 @@ export class VencimentosService {
       );
       if (!r.length) return;
       await this.anotar(tx, user, p.id, 'apagou', {});
+      if (p.tipo === 'auto_infracao') await oPapelSaiu(tx, user, p.id);
       if (contrato) await this.anotar(tx, user, contrato, 'perdeu_aditivo', { aditivo: p.nome });
     });
     await this.auditar(user, p.unidadeId, 'vencimento.apagar', p.id, { tipo: p.tipo });
@@ -1162,14 +1179,15 @@ export class VencimentosService {
               ${user.categoria ?? null}, ${JSON.stringify(detalhe)}::jsonb)`);
   }
 
-  async auditar(user: AuthUser, unidadeId: string | null, acao: string, entidadeId: string | null, detalhe: Record<string, unknown>) {
+  /** `tipo`: o do papel, quando o detalhe não diz. O que fala de um auto a gerência não lê na trilha (com a Fiscalização ligada). */
+  async auditar(user: AuthUser, unidadeId: string | null, acao: string, entidadeId: string | null, detalhe: Record<string, unknown>, tipo: unknown = detalhe.tipo) {
     await this.auditoria.registrar({
       tenantId: user.tenantId,
       unidadeId,
       atorId: idDoAutor(user),
       atorPerfil: user.categoria,
       tipo: 'gestao',
-      acao,
+      acao: acaoDoPapelDeFiscal(acao, tipo),
       entidadeTipo: 'vencimento_papel',
       entidadeId,
       detalhe,

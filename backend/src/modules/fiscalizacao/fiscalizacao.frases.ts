@@ -59,7 +59,7 @@ export const orgaoELoja = (c: Caso): string => `${nomeDoOrgao(c)}, ${c.loja}`;
 // ── o que falta, em uma frase ─────────────────────────────────────────────────────────────────────────────
 
 /** Por que ainda não há data: o papel espera na caixa, ou ninguém disse o prazo. */
-const faltaAData = (c: Caso): string => (c.papel === 'na_caixa' ? 'Falta conferir o papel' : 'Falta conferir o prazo');
+const faltaAData = (c: Caso): string => (c.papel === 'na_caixa' ? 'Falta conferir o papel' : c.prazo === 'sem' ? 'O papel não diz o prazo' : 'Falta conferir o prazo');
 const faltaArrumar = (c: Caso): string => `Falta arrumar ${plural(c.pontos.total - c.pontos.feitos, 'coisa', 'coisas')}`;
 
 /** Na faixa vermelha, depois do nome do órgão. */
@@ -177,7 +177,10 @@ export function topoDoCaso(c: Caso): Faixa {
     return { tom, titulo: faltaArrumar(c), texto: `${ate}${A_PROXIMA_PODE_MULTAR}` };
   }
   if (c.papel === 'na_caixa') return { tom: 'crit', titulo: 'Falta conferir o papel', texto: 'O prazo já pode estar correndo. Abra o papel e guarde com as datas.' };
-  if (!c.ultimo || !c.seguro) return { tom: 'crit', titulo: 'Falta conferir o prazo', texto: 'Ele já pode estar correndo. Veja no papel quanto tempo a loja tem, e em que dia ele chegou.' };
+  if (!c.ultimo || !c.seguro) {
+    const comoSaber = c.prazo === 'sem' ? 'Pergunte a quem responde quanto tempo a loja tem, e anote aqui.' : 'Veja no papel quanto tempo a loja tem, e em que dia ele chegou.';
+    return { tom: 'crit', titulo: faltaAData(c), texto: `Ele já pode estar correndo. ${comoSaber}` };
+  }
   const ultimo = emQue(c.ultimo, hoje);
   if (passou(c.ultimo, c.agora)) return { tom: 'crit', titulo: `O prazo acabou em ${ultimo}`, texto: `Se a ${saiu} já saiu, anote o protocolo. Se não saiu, fale hoje com quem responde.` };
   if (faltaSoResponder(c)) return { tom, titulo: 'Já está arrumado. Falta responder', texto: `Até ${ultimo}. O ${osDois(c).seguro.toLowerCase()} ${passou(c.seguro, c.agora) ? 'passou' : `é ${emQue(c.seguro, hoje)}`}.` };
@@ -193,7 +196,7 @@ export function oQueDiz(c: Caso): { titulo: string; linhas: LinhaDeDados[] } {
   const linhas: LinhaDeDados[] = [];
   if (c.papel === 'sem_papel') linhas.push({ rotulo: 'Deixou papel?', valor: 'Não' });
   if (c.assunto) linhas.push({ rotulo: c.papel === 'sem_papel' ? 'Pediu' : c.tipo === 'informacao' ? 'Pede' : 'Diz que', valor: c.assunto });
-  if (c.papel === 'papel' && c.tipo === 'auto') linhas.push({ rotulo: 'Multa', valor: c.multa ? reais(c.multa) : 'O papel não diz o valor' });
+  if (c.papel === 'papel' && c.tipo === 'auto') linhas.push({ rotulo: 'Multa', valor: c.multa ? reais(c.multa) : c.multa === 0 ? 'O papel não traz multa' : 'O papel não diz o valor' });
   if (c.desconto) {
     const ate = c.desconto.ate ? ` até ${diaCurto(c.desconto.ate, hoje)}` : '';
     linhas.push({ rotulo: 'Desconto', valor: `${String(c.desconto.porcento).replace('.', ',')}%${ate}`, ...(c.desconto.desiste ? { nota: 'É desistir da defesa' } : {}) });
@@ -293,15 +296,30 @@ export function aCaixaDoMinisterio(c: Caso): string | null {
   return `${entrou}. Depois de 15 dias, em ${diaComSemana(lido, hoje)}, ele vale como lido mesmo fechado: é desse dia que o prazo conta.`;
 }
 
+/**
+ * O recado a quem responde: o que chegou, quando, e as duas datas. Só fatos: nem o que o papel aponta, nem o valor, nem uma opinião sobre a multa. Quem
+ * manda é a pessoa, com o papel junto.
+ */
+export function recadoParaQuemResponde(c: Caso): string {
+  const hoje = c.agora.dia;
+  const oPapel = `${NOME_DO_TIPO[c.tipo]}${c.numero ? ` nº ${c.numero}` : ''}${c.recebidoDia ? `, recebido em ${emQue({ dia: c.recebidoDia, hora: c.recebidoHora }, hoje)}` : ''}`;
+  const chegou = `Chegou um papel de fiscal na ${c.loja}. ${nomeDoOrgao(c)}: ${oPapel}.`;
+  if (!c.ultimo || !c.seguro) return `${chegou} ${c.prazo === 'sem' ? 'Ele não diz prazo' : 'Ainda não confirmei o prazo'}. Posso mandar o papel?`;
+  const p = c.prazo;
+  const escrito = p && p !== 'sem' ? ('ate' in p ? '' : ` O prazo escrito é de ${quantoTempo(p.quantos, p.unidade)}.`) : '';
+  const { ultimo } = osDois(c);
+  return `${chegou}${escrito} Pela minha conta, o ${ultimo.toLowerCase()} é ${emQue(c.ultimo, hoje)}${passou(c.seguro, c.agora) ? '' : `, e quero deixar tudo com você até ${emQue(c.seguro, hoje)}`}. Posso mandar o papel?`;
+}
+
 // ── a parte da loja ────────────────────────────────────────────────────────────────────────────────────────
 
 export interface PontoDito { texto: string; ate: string | null; feitoDia: string | null; comFoto: boolean; com: string | null }
-/** "Até 09/04", "Hoje", "Atrasado: era até 07/04"; feito, "Com foto" ou "Sem foto". */
+/** "Até sexta, 09/04", "Até hoje", "Era até quarta, 07/04"; feito, "Com foto" ou "Sem foto". */
 export function rotuloDoPonto(p: PontoDito, hoje: string): { texto: string; tom: Tom } {
   if (p.feitoDia) return p.comFoto ? { texto: 'Com foto', tom: 'ok' } : { texto: 'Sem foto', tom: 'neu' };
   if (!p.ate) return { texto: 'Falta arrumar', tom: 'warn' };
-  if (p.ate < hoje) return { texto: `Era até ${diaCurto(p.ate, hoje)}`, tom: 'crit' };
-  return { texto: p.ate === hoje ? 'Até hoje' : `Até ${diaCurto(p.ate, hoje)}`, tom: 'warn' };
+  if (p.ate < hoje) return { texto: `Era até ${diaComSemana(p.ate, hoje)}`, tom: 'crit' };
+  return { texto: p.ate === hoje ? 'Até hoje' : `Até ${diaComSemana(p.ate, hoje)}`, tom: 'warn' };
 }
 export const detalheDoPonto = (p: PontoDito, hoje: string): string => (p.feitoDia ? `Feito em ${diaCurto(p.feitoDia, hoje)}` : p.com ? `Com ${p.com}` : 'Com quem cuida da loja');
 

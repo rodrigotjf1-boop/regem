@@ -1,0 +1,29 @@
+import { BancoDaNuvem, bancoDaNuvem } from '../dados-da-loja/banco-da-nuvem.teste-spec';
+import { provaDaLista } from './lista-pg.teste-spec';
+import { provaComVencimentos } from './com-vencimentos-pg.teste-spec';
+import { provaDosPapeis } from './papeis-pg.teste-spec';
+import { provaDasRespostas } from './respostas-pg.teste-spec';
+import { provaDosPontos } from './pontos-pg.teste-spec';
+import { provaDeQuemVe } from './quem-ve-pg.teste-spec';
+
+// A área inteira com Postgres, num banco só: montar todas as migrations no modo da nuvem é o que leva tempo, e as tabelas daqui são `@cloud-only`.
+// Cada prova abre a própria empresa e não vê as das outras. O relógio do Regem para no "agora" do protótipo; o do banco segue.
+
+jest.setTimeout(60_000);
+const descrever = process.env.TEST_PG_URL ? describe : describe.skip;
+if (!process.env.TEST_PG_URL) console.warn('fiscalizacao-pg.spec: sem TEST_PG_URL, as provas com o banco foram PULADAS');
+
+descrever('quando o fiscal chega (Postgres com todas as migrations)', () => {
+  let banco: BancoDaNuvem;
+  beforeAll(async () => {
+    banco = await bancoDaNuvem('fiscalizacao');
+  }, 300_000);
+  afterAll(() => banco?.fechar(), 60_000);
+
+  provaDaLista(() => banco.url);
+  provaDosPapeis(() => banco.url);
+  provaDasRespostas(() => banco.url);
+  provaDosPontos(() => banco.url);
+  provaDeQuemVe(() => banco.url);
+  provaComVencimentos(() => banco.url);
+});

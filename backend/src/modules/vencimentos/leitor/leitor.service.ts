@@ -8,6 +8,7 @@ import { feriadosDaLoja } from '../../../common/dia-util';
 import { exigirBooleano } from '../../../common/exigir';
 import { repetirNoImpasse } from '../../../common/repetir-no-impasse';
 import { AuditoriaService } from '../../auditoria/auditoria.service';
+import { aFichaMudou } from '../../fiscalizacao/alinhar';
 import type { MimeDoPapel } from '../arquivo-do-papel';
 import { FRASES_DA_LEITURA } from '../leitura-do-papel';
 import { VencimentoLeituraService } from '../vencimento-leitura.service';
@@ -881,6 +882,7 @@ export class LeitorService {
                    numero = coalesce(numero, ${daFicha.numero}::text), orgao = coalesce(orgao, ${daFicha.orgao}::text), atualizado_em = clock_timestamp()
              where id = ${p.id}::uuid and tenant_id = ${user.tenantId}::uuid`);
           await this.gravar(tx, user, p.loja, p.id, { tipo: p.tipo, ficha, leitura, suspeito, aditivoDe: contrato?.id ?? null, paginas, trocarConta });
+          if (p.tipo === 'auto_infracao') await aFichaMudou(tx, user, p.id);
         }),
       { aoRepetir: (n, e: any) => this.log.warn(`a ficha do papel repetiu a gravação (${n}): ${e?.code ?? e?.message}`) },
     );

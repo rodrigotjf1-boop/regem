@@ -258,15 +258,22 @@ export function contarSituacoes(l: readonly { situacao: Situacao }[]): Record<Si
 
 /** `na_caixa`: a foto que a loja mandou ainda espera o presidente. `sem_papel`: a visita só orientou. */
 export type EstadoDoPapel = 'na_caixa' | 'papel' | 'sem_papel';
-/** `conferir`: guardar o papel com as datas. `desfazer`: voltar o último passo, o protocolo ou a decisão. */
-export type AcaoDoCaso = 'conferir' | 'editar' | 'ponto' | 'protocolo' | 'decisao' | 'desfazer';
+/**
+ * `conferir`: guardar o papel com as datas. `desfazer`: voltar o último passo, o protocolo ou a decisão. `descartar`: a foto errada que espera na caixa, ou a
+ * visita que foi engano. O papel já guardado se apaga em Vencimentos.
+ */
+export type AcaoDoCaso = 'conferir' | 'editar' | 'ponto' | 'protocolo' | 'decisao' | 'desfazer' | 'descartar';
 
-/** O que o presidente pode fazer agora. A gaveta mostra e a escrita confere pela mesma conta (V74). */
-export function acoesDoCaso(c: { papel: EstadoDoPapel; entregueDia: string | null; encerradoDia: string | null }): AcaoDoCaso[] {
-  if (c.papel === 'na_caixa') return ['conferir'];
-  if (c.papel === 'sem_papel') return ['ponto', 'editar'];
+/**
+ * O que o presidente pode fazer agora. A gaveta mostra e a escrita confere pela mesma conta (V74). `passos` é quantos dá para voltar: com o prazo aberto de
+ * novo ("pediram mais papéis"), a decisão tocada por engano também volta.
+ */
+export function acoesDoCaso(c: { papel: EstadoDoPapel; entregueDia: string | null; encerradoDia: string | null; passos: number }): AcaoDoCaso[] {
+  if (c.papel === 'na_caixa') return ['conferir', 'descartar'];
+  if (c.papel === 'sem_papel') return ['ponto', 'editar', 'descartar'];
   if (c.encerradoDia) return ['desfazer'];
-  return c.entregueDia ? ['decisao', 'ponto', 'desfazer'] : ['protocolo', 'ponto', 'editar'];
+  if (c.entregueDia) return ['decisao', 'ponto', 'desfazer'];
+  return c.passos > 0 ? ['protocolo', 'ponto', 'editar', 'desfazer'] : ['protocolo', 'ponto', 'editar'];
 }
 
 // ─────────────── os próximos dias ───────────────
