@@ -9,10 +9,12 @@ import { convencaoDaLoja, lerConvencoes } from './convencao.leitura';
 import { EQUIPE, LISTA_DO_PROTOTIPO } from './equipe-do-prototipo.teste-spec';
 import { ACOES_DO_EVENTO } from './eventos-dos-prazos';
 import { PrazosPessoasAcoesService } from './prazos-pessoas-acoes.service';
+import { PrazosPessoasAjustesService } from './prazos-pessoas-ajustes.service';
 import { PrazosPessoasDadosService } from './prazos-pessoas-dados.service';
 import { PrazosPessoasFeriasService } from './prazos-pessoas-ferias.service';
 import { PrazosPessoasLicencaService } from './prazos-pessoas-licenca.service';
 import { PrazosPessoasPinService } from './prazos-pessoas-pin.service';
+import { PrazosPessoasRecadoService } from './prazos-pessoas-recado.service';
 import { PrazosPessoasSaidaService } from './prazos-pessoas-saida.service';
 import { PrazosPessoasSindicatoService } from './prazos-pessoas-sindicato.service';
 import { oQueVe, travaDaEmpresa } from './prazos-pessoas.comum';
@@ -1480,6 +1482,195 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       await recusaDe(ver(), 'PRAZOS_INDISPONIVEIS');
       await recusaDe(sindicato.guardar(c.presidente, null, daMao()), 'PRAZOS_INDISPONIVEIS');
       process.env.PRAZOS_DAS_PESSOAS = '1';
+    });
+  });
+
+  // ───────────────────────────── o recado e os ajustes ─────────────────────────────
+
+  describe('o recado à contabilidade e os ajustes', () => {
+    let c: Cenario;
+    let prazos: PrazosPessoasService;
+    let recado: PrazosPessoasRecadoService;
+    let ajustes: PrazosPessoasAjustesService;
+    beforeEach(async () => {
+      c = await banco.equipeDoPrototipo();
+      prazos = new PrazosPessoasService(banco.db);
+      recado = new PrazosPessoasRecadoService(banco.db, auditoria, prazos, new PrazosPessoasPinService(banco.db, auditoria));
+      ajustes = new PrazosPessoasAjustesService(banco.db, auditoria);
+    });
+    const RITA = 'Rita Moraes, Contábil Horizonte';
+    const comContador = (whatsapp = '21900000001', nome = RITA) => banco.novo('contador', { tenant_id: T, nome, whatsapp });
+    const ver = (assunto: string, de?: string, extra: object = {}, u: AuthUser = c.presidente) => recado.ver(u, u.unidadeId ?? null, { assunto, ...(de ? { de } : {}), ...extra });
+    /** O que a tela manda: a mensagem que ela mostrou, a versão dela e o PIN. */
+    const corpo = async (assunto: string, de?: string, extra: Record<string, unknown> = {}) => {
+      const { versao, texto } = await ver(assunto, de, extra.dia ? { dia: extra.dia } : {});
+      return { assunto, ...(de ? { de } : {}), versao, texto, pin: PIN, pedido: randomUUID(), ...extra };
+    };
+    const mandar = (dto: object, u: AuthUser = c.presidente) => recado.mandar(u, u.unidadeId ?? null, dto);
+    const eventos = () => q(`select tipo, chave, acao, assunto, to_char(dia, 'YYYY-MM-DD') as dia, so_presidente from prazo_pessoa_evento where tenant_id = $1 and acao = 'recado' order by ordem`, [T]);
+    const mudar = async (o: object, u: AuthUser = c.presidente) => ajustes.salvar(u, { versao: (await ajustes.ler(c.presidente)).versao, ...o });
+
+    it('a mensagem de cada prazo sai pronta, com as datas e os números dele e o nome de quem recebe', async () => {
+      await comContador();
+      const de = (nome: string) => idDa(c, nome);
+      const textos = [
+        await ver('rescisao', de('rescisao_igor')), await ver('previdencia', de('afasta_fabio')), await ver('piso', de('piso_elisa')), await ver('dados', de('falta_helena')),
+        await ver('custo', c.gente.bruno, { dia: '2026-12-30' }), await ver('convencao', c.convencao), await ver('convencao'),
+      ];
+      expect(textos.map((t) => [t.titulo, t.texto])).toEqual([
+        ['Cobrar a contabilidade?', 'Olá, Rita. Falta a conta da rescisão de Igor Martins, que saiu em 22/12/2026, e a guia do FGTS. O prazo é 01/01/2027. Ele cai no feriado de Ano-Novo, e na véspera os bancos não atendem. Preciso pagar até quarta, 30/12. Consegue mandar hoje?'],
+        ['Avisar a contabilidade?', 'Olá, Rita. Fábio Lima teve 13 dias de afastamento em 60: 9 dias a partir de 09/11/2026 e 4 dias a partir de 15/12/2026. Pode conferir, pelos atestados que estão com vocês, se é caso de Previdência?'],
+        ['Mandar à contabilidade?', 'Olá, Rita. O salário de Elisa Prado está em R$ 1.850,00, e o piso de garçonete na convenção é R$ 1.907,62. A loja pode usar o piso especial, de R$ 1.733,45? Se não, corrija no pagamento de 07/01/2027 e me diga quanto devemos desde março.'],
+        ['Pedir os dados à contabilidade?', expect.stringMatching(/^Olá, Rita\. Pode me mandar .+ de Helena Castro\?$/)],
+        ['Pedir a conta certa?', 'Olá, Rita. Quanto ficaria a rescisão de Bruno Nunes, sem justa causa, em 30/12/2026? Ainda não decidi: é só para eu saber o valor.'],
+        ['Confirmar com a contabilidade?', 'Olá, Rita. Qual convenção coletiva vale para cada loja nossa? A que eu tenho é a Convenção do Rio. E a loja pode usar o piso especial, se ela tiver um?'],
+        ['Perguntar à contabilidade?', 'Olá, Rita. Qual convenção coletiva vale para cada loja nossa? E a loja pode usar o piso especial, se ela tiver um?'],
+      ]);
+      expect(new Set(textos.map((t) => `${t.para} ${t.falta} ${t.confirmar}`))).toEqual(new Set([`${RITA} null Mandar`]));
+      expect([textos[0].porQuePin, textos[5].porQuePin]).toEqual(['Vai o nome de uma pessoa da equipe. Por isso pede o PIN.', 'O recado vai em nome da loja. Por isso pede o PIN.']);
+      // Ler não grava nada, nem gasta o PIN.
+      expect([await eventos(), await q(`select 1 from prazo_pessoa_pin where tenant_id = $1`, [T])]).toEqual([[], []]);
+    });
+
+    it('mandar pede o PIN, abre o WhatsApp de quem pediu com o número do cadastro, e só o assunto fica guardado', async () => {
+      await comContador();
+      await banco.comPin(c.presidente, PIN);
+      const id = idDa(c, 'rescisao_igor');
+      const dto = await corpo('rescisao', id);
+      const daPessoa = `${dto.texto} Também falta o termo.`;
+      expect((await recusaDe(mandar({ ...dto, pin: '111222' }), 'PIN_ERRADO')).details).toEqual({ restam: 4 });
+      expect(await eventos()).toEqual([]);
+
+      const r = await mandar({ ...dto, texto: `  ${daPessoa}  ` });
+      const url = new URL(r.whatsapp);
+      expect([url.origin, url.pathname, url.searchParams.get('text')]).toEqual(['https://wa.me', '/5521900000001', daPessoa]);
+      expect(r).toMatchObject({ feito: true, repetido: false, gaveta: { id, historico: { total: 1, itens: [{ texto: 'Cobrou a conta da rescisão da contabilidade', quem: 'você', podeDesfazer: false }] } } });
+      expect(await eventos()).toEqual([{ tipo: 'rescisao', chave: `rescisao:${c.gente.igor}:2026-12-22`, acao: 'recado', assunto: 'rescisao', dia: HOJE, so_presidente: false }]);
+      const naTrilha = await trilha('recado');
+      expect(naTrilha[0]).toEqual({ acao: 'prazos_pessoas_recado', detalhe: { assunto: 'Cobrou a conta da rescisão da contabilidade', quem: 'Igor Martins', para: RITA }, de: c.gente.igor });
+      expect(JSON.stringify([naTrilha, await q(`select * from prazo_pessoa_evento where tenant_id = $1`, [T])])).not.toMatch(/Também falta/);
+
+      // A rede que repete recebe o mesmo endereço, sem gastar o PIN nem escrever outra linha.
+      const quantas = await quantasNaTrilha('recado');
+      expect(await mandar({ ...dto, texto: daPessoa, pin: '111222' })).toEqual({ ...r, repetido: true });
+      expect([await quantasNaTrilha('recado') - quantas, (await eventos()).length]).toEqual([0, 1]);
+      await recusaDe(mandar({ ...dto, assunto: 'dados' }), 'PEDIDO_USADO');
+      await recusaDe(mandar({ ...dto, de: idDa(c, 'rescisao_igor').replace(c.gente.igor, c.gente.bruno) }), 'PEDIDO_USADO');
+    });
+
+    it('a conta da saída e o piso são só do presidente também no histórico e na trilha; a pergunta da convenção fica na ficha', async () => {
+      await comContador();
+      await banco.comPin(c.presidente, PIN);
+      expect((await mandar(await corpo('custo', c.gente.bruno, { dia: '2026-12-30' }))).gaveta).toBeNull();
+      await mandar(await corpo('piso', idDa(c, 'piso_elisa')));
+      await mandar(await corpo('convencao', c.convencao));
+      await mandar(await corpo('convencao'));
+      expect(await eventos()).toEqual([
+        { tipo: 'saida', chave: `saida:${c.gente.bruno}`, acao: 'recado', assunto: 'custo', dia: HOJE, so_presidente: true },
+        { tipo: 'piso', chave: expect.stringContaining(`piso:${c.gente.elisa}`), acao: 'recado', assunto: 'piso', dia: HOJE, so_presidente: true },
+        { tipo: 'convencao', chave: `convencao:${c.convencao}`, acao: 'recado', assunto: 'convencao', dia: HOJE, so_presidente: false },
+        { tipo: 'convencao', chave: 'convencao:nenhuma', acao: 'recado', assunto: 'convencao', dia: HOJE, so_presidente: false },
+      ]);
+      expect((await trilha('recado')).slice(0, 4).map((l) => l.acao)).toEqual(['prazos_pessoas_recado', 'prazos_pessoas_recado', 'so_presidente_prazos_pessoas_recado', 'so_presidente_prazos_pessoas_recado']);
+      const ficha = await new PrazosPessoasSindicatoService(banco.db, auditoria).ver(c.presidente, null);
+      expect(ficha.convencoes[0].historico.itens[0].texto).toBe('Perguntou à contabilidade qual é a convenção');
+    });
+
+    it('sem o contador ou sem o WhatsApp dele, a mensagem aparece e não sai; trocado no meio, a pessoa confere de novo', async () => {
+      await banco.comPin(c.presidente, PIN);
+      const id = idDa(c, 'rescisao_igor');
+      const sem = await ver('rescisao', id);
+      expect([sem.para, sem.falta, sem.texto.slice(0, 20)]).toEqual([
+        null, { tom: 'ouro', titulo: 'Falta o contador', texto: 'Cadastre em Pessoas › Gerenciamento de ponto › Desligamento de colaborador.' }, 'Olá. Falta a conta d',
+      ]);
+      expect((await recusaDe(mandar(await corpo('rescisao', id)), 'SEM_CONTADOR')).message).toBe('Falta o contador. Cadastre em Pessoas › Gerenciamento de ponto › Desligamento de colaborador.');
+      const contador = await comContador('');
+      expect((await ver('rescisao', id)).falta?.titulo).toBe(`Falta o WhatsApp de ${RITA}`);
+      await recusaDe(mandar(await corpo('rescisao', id)), 'SEM_WHATSAPP');
+
+      // Alguém mudou o número entre abrir e mandar: nada sai para um contato que a pessoa não viu.
+      await q(`update contador set whatsapp = '21900000001' where id = $1`, [contador]);
+      const dto = await corpo('rescisao', id);
+      await q(`update contador set whatsapp = '21900000009' where id = $1`, [contador]);
+      const { details } = await recusaDe(mandar(dto), 'RECADO_MUDOU');
+      expect([details.recado.assunto, details.recado.versao === dto.versao]).toEqual(['rescisao', false]);
+      expect([await eventos(), await q(`select 1 from prazo_pessoa_pin where tenant_id = $1`, [T])]).toEqual([[], []]);
+    });
+
+    it('só o recado que o prazo oferece agora, só o presidente, e nunca com campo de fora', async () => {
+      await comContador();
+      await banco.comPin(c.presidente, PIN);
+      const id = idDa(c, 'rescisao_igor');
+      const dto = await corpo('rescisao', id);
+      // A gaveta da rescisão não oferece o recado do piso; e o prazo de quem já não está na lista não tem recado.
+      expect((await recusaDe(ver('piso', id), 'PRAZO_MUDOU')).details.gaveta.id).toBe(id);
+      expect((await recusaDe(ver('rescisao', `rescisao_${c.gente.bruno}`), 'PRAZO_MUDOU')).details).toEqual({ gaveta: null });
+      await recusaDe(ver('convencao', randomUUID()), 'CONVENCAO_NAO_ENCONTRADA');
+      await recusaDe(ver('custo', c.gente.igor, { dia: '2026-12-30' }), 'PESSOA_NAO_ENCONTRADA');
+      await recusaDe(ver('custo', c.gente.bruno), 'DIA_FALTA');
+      await recusaDe(ver('custo', c.gente.bruno, { dia: '2026-12-27' }), 'DIA_FORA');
+      for (const ruim of [{ assunto: 'rescisao' }, { assunto: 'saude', de: id }, { assunto: 'rescisao', de: 'rescisao_1' }, { assunto: 'rescisao', de: id, dia: HOJE }, { assunto: 'rescisao', de: id, para: 'outro' }])
+        await recusaDe(recado.ver(c.presidente, null, ruim), 'CORPO_INVALIDO');
+      await recusaDe(mandar({ ...dto, texto: '   ' }), 'TEXTO_FALTA');
+      await recusaDe(mandar({ ...dto, texto: 'a'.repeat(1001) }), 'CORPO_INVALIDO');
+      await recusaDe(mandar({ ...dto, whatsapp: '21911111111' }), 'CORPO_INVALIDO');
+
+      for (const u of [c.gerente, await banco.usuario(T, 'Suporte', 'supervisao', banco.centro)]) {
+        await recusaDe(ver('rescisao', id, {}, u), 'SO_PRESIDENTE');
+        await recusaDe(mandar(dto, u), 'SO_PRESIDENTE');
+      }
+      const deFora = await banco.usuario(T2, 'Outra Presidente', 'presidente', null);
+      expect((await recusaDe(ver('rescisao', id, {}, deFora), 'PRAZO_MUDOU')).details).toEqual({ gaveta: null });
+      expect(await eventos()).toEqual([]);
+    });
+
+    it('os ajustes: só o que veio muda, com quem e quando na trilha; a tela velha volta com os de agora', async () => {
+      const antes = await ajustes.ler(c.presidente);
+      expect(antes).toEqual({
+        versao: expect.stringMatching(/^[0-9a-f]{24}$/), valores: DE_FABRICA,
+        contador: { nome: null, temWhatsapp: false, onde: { texto: 'Pessoas › Gerenciamento de ponto › Desligamento de colaborador', rota: '/pessoas' } },
+      });
+      const r = await ajustes.salvar(c.presidente, { versao: antes.versao, feriasJuntas: 0, afastamentoCom: 10 });
+      expect(r).toMatchObject({ feito: true, repetido: false, ajustes: { valores: { ...DE_FABRICA, feriasJuntas: 0, afastamentoCom: 10 } } });
+      expect((await trilha('ajustes'))[0]).toEqual({ acao: 'prazos_pessoas_ajustes', detalhe: { de: { afastamentoCom: 13, feriasJuntas: 1 }, para: { afastamentoCom: 10, feriasJuntas: 0 } }, de: null });
+      // A rede que repete: já está como ela pediu, e nada é escrito de novo.
+      const quantas = await quantasNaTrilha('ajustes');
+      expect(await ajustes.salvar(c.presidente, { versao: antes.versao, feriasJuntas: 0, afastamentoCom: 10 })).toEqual({ ...r, repetido: true });
+      const { details } = await recusaDe(ajustes.salvar(c.presidente, { versao: antes.versao, feriasJuntas: 2 }), 'AJUSTES_MUDARAM');
+      expect(details.ajustes).toEqual(r.ajustes);
+      expect(await quantasNaTrilha('ajustes')).toBe(quantas);
+
+      for (const ruim of [{}, { feriasJuntas: 3 }, { feriasJuntas: '1' }, { avisoDaExperiencia: 11 }, { gerenciaVe: 'sim' }, { gerenciaVe: null }, { mostrarSalarioAoGerente: true }])
+        await recusaDe(mudar(ruim), 'CORPO_INVALIDO');
+      await recusaDe(ajustes.ler(c.gerente), 'SO_PRESIDENTE');
+      await recusaDe(mudar({ gerenciaVe: true }, c.gerente), 'SO_PRESIDENTE');
+      // Os de uma empresa não são os da outra.
+      expect((await ajustes.ler(await banco.usuario(T2, 'Outra Presidente', 'presidente', null))).valores).toEqual(DE_FABRICA);
+    });
+
+    it('cada ajuste vale na hora: a gerência perde a tela, e os recados somem dos botões', async () => {
+      await comContador();
+      const id = idDa(c, 'rescisao_igor');
+      const chaves = async () => (await prazos.gaveta(c.presidente, null, id)).acoes.map((a) => a.chave);
+      expect(await chaves()).toContain('recado_rescisao');
+      await mudar({ prepararRecado: false });
+      expect(await chaves()).not.toContain('recado_rescisao');
+      await recusaDe(ver('rescisao', id), 'RECADO_DESLIGADO');
+      await recusaDe(ver('convencao'), 'RECADO_DESLIGADO');
+
+      expect((await prazos.lista(c.gerente, c.gerente.unidadeId!, {})).linhas.length).toBeGreaterThan(0);
+      await mudar({ gerenciaVe: false });
+      await recusaDe(prazos.lista(c.gerente, c.gerente.unidadeId!, {}), 'SO_PRESIDENTE');
+    });
+
+    it('a trilha que falha desfaz tudo: nem o recado nem o ajuste ficam', async () => {
+      await comContador();
+      await banco.comPin(c.presidente, PIN);
+      const dto = await corpo('previdencia', idDa(c, 'afasta_fabio'));
+      const comFalha = new PrazosPessoasRecadoService(banco.db, semTrilha, prazos, new PrazosPessoasPinService(banco.db, auditoria));
+      await expect(comFalha.mandar(c.presidente, null, dto)).rejects.toThrow('falha de propósito');
+      await expect(new PrazosPessoasAjustesService(banco.db, semTrilha).salvar(c.presidente, { versao: (await ajustes.ler(c.presidente)).versao, gerenciaVe: false })).rejects.toThrow('falha de propósito');
+      expect([await eventos(), (await ajustes.ler(c.presidente)).valores]).toEqual([[], DE_FABRICA]);
     });
   });
 

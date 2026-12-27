@@ -221,13 +221,18 @@ const experiencia: Montar = (_l, p, c) => {
 };
 
 const ehFimDeSemana = (dia: string): boolean => [0, 6].includes(new Date(`${dia}T12:00:00Z`).getUTCDay());
-function porQueAntes(prazo: string, loja: LojaDosPrazos, hoje: string): string {
+/** Por que o prazo não é um dia de banco: "cai no feriado de Natal, e na véspera os bancos não atendem". Nulo: é dia de banco. */
+export function foraDoBanco(prazo: string, loja: Pick<LojaDosPrazos, 'feriados'>): string | null {
   const vespera = somarDias(prazo, -1);
   const semVespera = semBanco(vespera) && !ehFimDeSemana(vespera) ? ', e na véspera os bancos não atendem' : '';
   const feriado = loja.feriados.get(prazo);
-  if (feriado) return `O prazo cai no feriado de ${feriado}${semVespera}.`;
-  if (ehFimDeSemana(prazo)) return `O prazo cai no fim de semana${semVespera}.`;
-  return `O prazo da lei é ${diaComSemana(prazo, hoje)}. São ${RESCISAO.folga} dias de folga.`;
+  if (feriado) return `cai no feriado de ${feriado}${semVespera}`;
+  return ehFimDeSemana(prazo) ? `cai no fim de semana${semVespera}` : null;
+}
+
+function porQueAntes(prazo: string, loja: LojaDosPrazos, hoje: string): string {
+  const cai = foraDoBanco(prazo, loja);
+  return cai ? `O prazo ${cai}.` : `O prazo da lei é ${diaComSemana(prazo, hoje)}. São ${RESCISAO.folga} dias de folga.`;
 }
 
 const rescisao: Montar = (_l, p, c) => {

@@ -1,9 +1,10 @@
+import { comoChamar } from '../fiscal-conferencia/fiscal-conferencia.telas';
 import type { Periodo } from '../ponto/afastamento';
-import { deFora, diaBr, diaComSemana, emReais, mesEscrito, nomes, plural, primeiroNome } from './textos';
+import { deFora, diaBr, diaComSemana, emReais, mesEscrito, nomes, plural } from './textos';
 
 // OS RECADOS À CONTABILIDADE: a mensagem pronta de cada prazo, com as datas e os números do Regem. Funções puras. Nada sai sozinho: a pessoa
-// lê, muda se quiser, e o WhatsApp dela abre com o texto. O que leva o nome de alguém da equipe pede o PIN de aprovação (protótipo,
-// "Mandar dado de uma pessoa"). O texto que sai não é guardado: só o assunto e o dia.
+// lê, muda se quiser, confirma com o PIN de aprovação, e o WhatsApp dela abre com o texto. O texto que sai não é guardado: só o assunto e o
+// dia.
 
 export const ASSUNTOS_DO_RECADO = ['dados', 'renovacao', 'encerramento', 'rescisao', 'previdencia', 'piso', 'ferias', 'custo', 'convencao'] as const;
 export type AssuntoDoRecado = (typeof ASSUNTOS_DO_RECADO)[number];
@@ -17,6 +18,14 @@ export const NOME_DO_RECADO: Record<AssuntoDoRecado, string> = {
   rescisao: 'Cobrou a conta da rescisão da contabilidade', previdencia: 'Avisou a contabilidade dos afastamentos', piso: 'Mandou o salário e o piso à contabilidade',
   ferias: 'Avisou a contabilidade das férias', custo: 'Pediu a conta da saída à contabilidade', convencao: 'Perguntou à contabilidade qual é a convenção',
 };
+
+const TITULO: Record<AssuntoDoRecado, string> = {
+  dados: 'Pedir os dados à contabilidade?', renovacao: 'Avisar a contabilidade?', encerramento: 'Avisar a contabilidade?', rescisao: 'Cobrar a contabilidade?',
+  previdencia: 'Avisar a contabilidade?', piso: 'Mandar à contabilidade?', ferias: 'Avisar a contabilidade?', custo: 'Pedir a conta certa?',
+  convencao: 'Confirmar com a contabilidade?',
+};
+/** A pergunta do diálogo, com a palavra do botão que o abriu. */
+export const tituloDoRecado = (r: Recado): string => (r.assunto === 'convencao' && !r.atual ? 'Perguntar à contabilidade?' : TITULO[r.assunto]);
 
 /** O nome de alguém na mensagem: sem nada que vire link nem formatação. */
 const n = (nome: string): string => deFora(nome);
@@ -69,6 +78,6 @@ function corpo(r: Recado, hoje: string): string {
 
 /** A mensagem inteira, com o cumprimento a quem vai ler. */
 export function textoDoRecado(r: Recado, contador: string | null, hoje: string): string {
-  const quem = contador ? primeiroNome(deFora(contador)) : '';
+  const quem = contador ? comoChamar(deFora(contador)) : null;
   return `Olá${quem ? `, ${quem}` : ''}. ${corpo(r, hoje)}`;
 }

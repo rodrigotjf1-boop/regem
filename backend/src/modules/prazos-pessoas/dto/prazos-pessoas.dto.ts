@@ -1,9 +1,11 @@
 import {
-  ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, registerDecorator, ValidateIf,
+  ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, registerDecorator, ValidateIf,
 } from 'class-validator';
 import { ehDia } from '../../../common/regras-escala';
+import { AFASTAMENTO_COM, AVISO_DA_EXPERIENCIA, FERIAS_JUNTAS, PRIMEIRO_AVISO_DE_FERIAS, type AjustesDosPrazos } from '../ajustes';
 import { GRUPOS_DE_PRAZO, SITUACOES, type Contrato, type GrupoDePrazo, type SituacaoDoPrazo } from '../linhas-dos-prazos';
 import { recusa, UUID } from '../prazos-pessoas.comum';
+import { ASSUNTOS_DO_RECADO, type AssuntoDoRecado } from '../recados';
 import { FERIAS } from '../regras-dos-prazos';
 
 // AS PORTAS DOS PRAZOS DAS PESSOAS (fase D1) — V100 e V158: o corpo e a consulta chegam crus e são conferidos pela classe, que recusa o campo
@@ -55,6 +57,18 @@ import { FERIAS } from '../regras-dos-prazos';
 // | POST /sindicato/:id/confirmada       | "A contabilidade confirmou"         | (só o de baixo) |                                         |
 // | POST /sindicato/:id/apagar           | "Tirar a convenção"                 | (só o de baixo) |                                         |
 // | (as três de cima)                    |                                     | versao, pedido | como na gaveta                           |
+// | GET  /recado (consulta)              | os botões que falam com a contabilidade | assunto   | um dos de ASSUNTOS_DO_RECADO              |
+// | POST /recado                         | "Mandar"                            | de?           | a linha da lista, a pessoa (custo) ou a convenção; só a pergunta "qual é a convenção" vai sem |
+// |                                      |                                     | dia?          | AAAA-MM-DD, só na conta da saída          |
+// |                                      |                                     | texto         | só no POST: a mensagem, até 1.000 letras  |
+// |                                      |                                     | pin           | só no POST: o PIN de aprovação            |
+// |                                      |                                     | versao, pedido | só no POST, como na gaveta               |
+// | POST /ajustes                        | "Salvar", nos Ajustes               | versao        | a que a tela mostrou                      |
+// |                                      |                                     | avisoDaExperiencia? | 15, 10 ou 3                         |
+// |                                      |                                     | primeiroAvisoDeFerias? | 120, 90 ou 60                    |
+// |                                      |                                     | afastamentoCom? | 10 ou 13                                |
+// |                                      |                                     | feriasJuntas? | 0 (sem limite), 1 ou 2                    |
+// |                                      |                                     | lembrarDoReajuste?, mostrarOsMeses?, gerenciaVe?, prepararRecado? | sim ou não |
 
 const lista = (l: readonly string[]) => l as unknown as string[];
 const invalido = (message: string) => recusa(message, 'CORPO_INVALIDO');
@@ -94,6 +108,83 @@ export class FiltroDosPrazosDto {
   @IsString({ message: 'busca: o texto da busca.' })
   @MaxLength(80, { message: 'busca: até 80 letras.' })
   busca?: string;
+}
+
+// ─── O recado à contabilidade ───────────────────────────────────────────────────────────
+
+/** O começo é o tipo da linha: `rescisao_<pessoa>`. A conta da saída e a convenção vêm só com o id. */
+const DE_QUEM = /^(?:[a-z]+_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const LETRAS_DO_RECADO = 1000;
+
+export class RecadoDto {
+  @IsIn(lista(ASSUNTOS_DO_RECADO), { message: `assunto: um destes: ${ASSUNTOS_DO_RECADO.join(', ')}.` })
+  assunto!: AssuntoDoRecado;
+
+  @ValidateIf((o: RecadoDto) => o.assunto !== 'convencao' || o.de !== undefined)
+  @Matches(DE_QUEM, { message: 'de: de qual prazo, pessoa ou convenção é o recado.' })
+  de?: string;
+
+  @IsOptional()
+  @Dia()
+  dia?: string;
+}
+
+export class MandarRecadoDto extends RecadoDto {
+  @IsString({ message: 'texto: a mensagem.' })
+  @MaxLength(LETRAS_DO_RECADO, { message: `texto: a mensagem tem até ${LETRAS_DO_RECADO.toLocaleString('pt-BR')} letras.` })
+  texto!: string;
+
+  @IsString({ message: 'pin: o seu PIN de aprovação.' })
+  @MaxLength(20, { message: 'pin: o seu PIN de aprovação.' })
+  pin!: string;
+
+  @Matches(VERSAO, { message: 'versao: a que a tela mostrou.' })
+  versao!: string;
+
+  @IsUUID('loose', { message: 'pedido: um código novo a cada toque.' })
+  pedido!: string;
+}
+
+// ─── Os ajustes ─────────────────────────────────────────────────────────────────────────
+
+/** O que não veio fica como está; nulo não é um valor (V16). */
+const SeVeio = (): PropertyDecorator => ValidateIf((_o, v) => v !== undefined);
+const UmDe = (campo: string, valores: readonly number[]): PropertyDecorator => (alvo, nome) => {
+  SeVeio()(alvo, nome);
+  IsIn(valores as unknown as number[], { message: `${campo}: um destes: ${valores.join(', ')}.` })(alvo, nome);
+};
+const SimOuNao = (campo: string): PropertyDecorator => (alvo, nome) => {
+  SeVeio()(alvo, nome);
+  IsBoolean({ message: `${campo}: sim ou não.` })(alvo, nome);
+};
+
+export class SalvarAjustesDto implements Partial<AjustesDosPrazos> {
+  @Matches(VERSAO, { message: 'versao: a que a tela mostrou.' })
+  versao!: string;
+
+  @UmDe('avisoDaExperiencia', AVISO_DA_EXPERIENCIA)
+  avisoDaExperiencia?: AjustesDosPrazos['avisoDaExperiencia'];
+
+  @UmDe('primeiroAvisoDeFerias', PRIMEIRO_AVISO_DE_FERIAS)
+  primeiroAvisoDeFerias?: AjustesDosPrazos['primeiroAvisoDeFerias'];
+
+  @UmDe('afastamentoCom', AFASTAMENTO_COM)
+  afastamentoCom?: AjustesDosPrazos['afastamentoCom'];
+
+  @UmDe('feriasJuntas', FERIAS_JUNTAS)
+  feriasJuntas?: AjustesDosPrazos['feriasJuntas'];
+
+  @SimOuNao('lembrarDoReajuste')
+  lembrarDoReajuste?: boolean;
+
+  @SimOuNao('mostrarOsMeses')
+  mostrarOsMeses?: boolean;
+
+  @SimOuNao('gerenciaVe')
+  gerenciaVe?: boolean;
+
+  @SimOuNao('prepararRecado')
+  prepararRecado?: boolean;
 }
 
 // ─── O que se faz na gaveta ─────────────────────────────────────────────────────────────
