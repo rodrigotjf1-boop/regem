@@ -3290,6 +3290,29 @@
         ]
       }
     },
+    "/api/v1/estoque/itens/{id}/rotulo": {
+      "post": {
+        "operationId": "EstoqueController_conferirRotulo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Estoque"
+        ]
+      }
+    },
     "/api/v1/estoque/itens/{id}/exclusao": {
       "get": {
         "operationId": "EstoqueController_exclusaoDoItem",
@@ -10757,6 +10780,51 @@
         ]
       }
     },
+    "/api/v1/etiquetas-validade/prazos": {
+      "get": {
+        "operationId": "EtiquetaValidadeController_lerPrazos",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EtiquetaValidade"
+        ]
+      }
+    },
+    "/api/v1/etiquetas-validade/prazos/{fonte}/{id}": {
+      "put": {
+        "operationId": "EtiquetaValidadeController_mudarPrazo",
+        "parameters": [
+          {
+            "name": "fonte",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EtiquetaValidade"
+        ]
+      }
+    },
     "/api/v1/etiquetas-validade": {
       "get": {
         "operationId": "EtiquetaValidadeController_listar",
@@ -17113,6 +17181,34 @@
         ]
       }
     },
+    "/api/v1/pacote-da-entrega": {
+      "get": {
+        "operationId": "PacoteDaEntregaController_ler",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PacoteDaEntrega"
+        ]
+      }
+    },
+    "/api/v1/pacote-da-entrega/teste": {
+      "post": {
+        "operationId": "PacoteDaEntregaController_imprimirTeste",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PacoteDaEntrega"
+        ]
+      }
+    },
     "/api/v1/cashback/planos": {
       "get": {
         "operationId": "CashbackController_planos",
@@ -18899,6 +18995,48 @@
         },
         "tags": [
           "GraphClique"
+        ]
+      }
+    },
+    "/api/v1/rotulos/foto": {
+      "post": {
+        "operationId": "RotuloController_ler",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Rotulo"
+        ]
+      }
+    },
+    "/api/v1/rotulos/foto/da-loja": {
+      "post": {
+        "operationId": "RotuloDaLojaController_daLoja",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "RotuloDaLoja"
         ]
       }
     },
@@ -44672,6 +44810,17 @@
             "additionalProperties": true,
             "nullable": true
           },
+          "alcool": {
+            "nullable": true,
+            "enum": [
+              "sim",
+              "nao"
+            ],
+            "type": "string"
+          },
+          "rotuloConferido": {
+            "type": "boolean"
+          },
           "fichaId": {
             "type": "string",
             "nullable": true,
@@ -45887,6 +46036,18 @@
             "additionalProperties": true,
             "nullable": true
           },
+          "alcool": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "sim",
+              "nao"
+            ]
+          },
+          "cru": {
+            "type": "boolean",
+            "nullable": true
+          },
           "canaisPausados": {
             "type": "array",
             "items": {
@@ -46103,6 +46264,18 @@
           "alergenosAjuste": {
             "type": "object",
             "additionalProperties": true,
+            "nullable": true
+          },
+          "alcool": {
+            "nullable": true,
+            "enum": [
+              "sim",
+              "nao"
+            ],
+            "type": "string"
+          },
+          "cru": {
+            "type": "boolean",
             "nullable": true
           },
           "canaisPausados": {
