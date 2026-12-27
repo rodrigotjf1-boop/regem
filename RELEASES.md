@@ -22,6 +22,24 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **O que o prato avisa, o prazo da etiqueta e a frase do lacre no pacote da entrega (27/12; mig 628, das duas pontas, só colunas novas em
+  tabelas que já sincronizam) — depois do `.exe` 1.30.24; PEDE `.zip`, e não pede `.exe`.** Na nuvem vale com o deploy do merge (a mig 628
+  aplicada antes). **Quem não marcou nada não vê diferença nenhuma** no cardápio digital, no de papel, no em imagem, no PDF do WhatsApp, na
+  página dos assistentes, na resposta do atendente, nas vias e nas etiquetas: provado contra as saídas de antes. O que muda para todos é a
+  tela: em Cadastros › Cardápio, a parte "Alérgenos" vira "Avisos ao cliente"; em Estoque › Produtos, a pergunta "Contém álcool?" e, no insumo
+  de todas as lojas aberto de dentro de uma, o que o rótulo diz salvo junto com o estoque mínimo (antes só o mínimo ficava, e a marcação dos
+  alérgenos feita ali se perdia); em Estoque › Etiquetas, uma linha quando algum prazo passa do máximo do estado da loja; e, em Configurações ›
+  Cozinha e alimentos, o grupo "Cardápio, etiqueta e entrega", com a frase do pacote desligada de fábrica. **A empresa que já marcou algum
+  alérgeno** passa a mostrar "Alérgenos: não informado." nos pratos que ninguém marcou, no cardápio digital e no de papel (até aqui, nesses
+  pratos, não aparecia nada).
+  No servidor da loja, o `.zip` leva a migration, as telas e o bloco do pacote na via. **Loja com servidor ainda na versão anterior:** a venda,
+  a via e a etiqueta seguem como hoje; a frase do pacote ligada pela nuvem só sai no papel depois da atualização, porque quem imprime é o
+  servidor da loja; e o insumo copiado ("Duplicar") no PC da loja nasce sem a resposta do álcool, isto é, "não informado". A foto do rótulo é
+  lida só na nuvem, pelo DMS Graph, na mesma franquia das fotos dos clientes, com teto de 150 por dia por empresa; sem internet, a pessoa marca à
+  mão. Sem variável nova no serviço. Sem APK.
+  A instrução e as ferramentas do atendente NÃO mudaram; o que muda é o conteúdo do campo dos alérgenos que ele já recebia, e só na empresa que
+  responder do álcool ou marcar um prato cru: vale rodar a avaliação do atendente no Console antes de a primeira loja começar a marcar.
+
 - **Prazos das pessoas e sindicato, fases D1 a D3 (27/12; mig 625, só nuvem) — depois do `.exe` 1.30.24; vale na nuvem com o
   deploy do merge, desligada até `PRAZOS_DAS_PESSOAS=1` no serviço `regem-api`; no servidor da loja não existe. ⚠️ Pede `.exe`: as
   oito tabelas novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21).** Com ela ligada: o item Pessoas › Prazos e
