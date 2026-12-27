@@ -15,6 +15,7 @@ import { ContasPeloMisterService } from './contas-pelo-mister.service';
 import { FornecedorRecebeController } from './fornecedor-recebe.controller';
 import { FornecedorRecebeService } from './fornecedor-recebe.service';
 import { GravacaoDasContas } from './gravacao-das-contas.service';
+import { GuiaNasContasService } from './guia-nas-contas.service';
 import { PinDasContasService } from './pin-das-contas.service';
 import { QuemCobraService } from './quem-cobra.service';
 import { QuemRecebeService } from './quem-recebe.service';
@@ -43,11 +44,12 @@ import { VoltaDasContasService } from './volta-das-contas.service';
     ContasAPagarRotina,
     ContasParaAvisarService,
     AvisoAoPresidenteService,
+    GuiaNasContasService,
     { provide: PORTA_DAS_CONTAS, useExisting: QuemRecebeService },
   ],
   exports: [
     PORTA_DAS_CONTAS, ContasLeituraService, ContasPeloMisterService, ContasAPagarService, ContasDeTodoMesService, QuemCobraService, PinDasContasService, ContasParaAvisarService,
-    AvisoAoPresidenteService,
+    AvisoAoPresidenteService, GuiaNasContasService,
   ],
 })
 export class ContasAPagarModule {}

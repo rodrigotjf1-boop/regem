@@ -897,7 +897,7 @@ export function AjustesDoAtendimento() {
         rotulo: 'Bloqueado ainda retira se pagar antes no Pix',
         tipo: 'chave',
         ajuda:
-          'Ligado, quem está bloqueado só perde o "pagar na retirada". Desligado, ele só pede para entregar. O Código de Defesa do Consumidor (art. 39, IX) proíbe recusar a venda a quem se dispõe a pagar na hora.',
+          'Desligado (padrão), quem está bloqueado só pede para entregar, mesmo que queira pagar antes. Ligado, ele só perde o "pagar na retirada". Vale saber: o Código de Defesa do Consumidor (art. 39, IX) trata como abusivo recusar a venda a quem se dispõe a pagar na hora.',
         palavras: 'retirada bloqueado pagar antes pix online',
       },
     ],

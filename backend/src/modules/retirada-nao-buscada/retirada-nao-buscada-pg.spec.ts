@@ -101,7 +101,7 @@ descrever('retirada que ninguém busca (Postgres)', () => {
       `insert into cardapio_config (tenant_id, unidade_id, token, ativo, modo, provedor, wa_cloud_phone_id, tempo_retirada_min, cheguei_ativo, retirada_avisa_cliente,
          retirada_abre_caso, retirada_conta_de, retirada_bloqueia, retirada_bloqueia_com, retirada_bloqueado_paga_antes)
        values ($1,$2,$3,true,'retirada','cloud',$4,$5,true,$6,$7,$8,$9,$10,$11)`,
-      [t, u, token, `ph-${randomUUID().slice(0, 12)}`, aj.preparo ?? 20, aj.avisa ?? true, aj.caso ?? true, aj.conta ?? 'pronto', aj.bloqueia ?? true, aj.com ?? 3, aj.pagaAntes ?? true],
+      [t, u, token, `ph-${randomUUID().slice(0, 12)}`, aj.preparo ?? 20, aj.avisa ?? true, aj.caso ?? true, aj.conta ?? 'pronto', aj.bloqueia ?? true, aj.com ?? 3, aj.pagaAntes ?? false],
     );
     await q(`insert into whatsapp_mensagem (tenant_id, telefone, direcao, texto, criado_em) values ($1,$2,'entrada','oi', now() - interval '1 hour')`, [t, `55${TEL}`]);
     return { t, u, token };
@@ -377,9 +377,9 @@ descrever('retirada que ninguém busca (Postgres)', () => {
     }
     const recusado = (code: string) => ({ response: expect.objectContaining({ code }) });
 
-    it('em alerta, pede; bloqueado, só pagando antes no Pix — e o texto não conta o motivo a quem digitou o número', async () => {
+    it('na loja que ligou o ajuste: em alerta, pede; bloqueado, só pagando antes no Pix — e o texto não conta o motivo a quem digitou o número', async () => {
       temPix = true;
-      const l = await comLanche();
+      const l = await comLanche({ pagaAntes: true });
       await marca(l);
       await marca(l);
       await l.pedir();
@@ -395,15 +395,19 @@ descrever('retirada que ninguém busca (Postgres)', () => {
       expect(await cardapio.recusaDaRetirada({ tenantId: l.t, unidadeId: l.u }, TEL, { pagaAntes: true, provado: false })).toBeNull();
     });
 
-    it('a loja sem Pix, ou que escolheu não deixar: a retirada não vale para ele; com o bloqueio desligado, vale', async () => {
+    it('de fábrica (decisão do dono, mig 630), nem pagando antes; a loja que ligou o ajuste e não tem Pix, também não; com o bloqueio desligado, vale', async () => {
+      const [{ d }] = await q(`select column_default as d from information_schema.columns where table_name = 'cardapio_config' and column_name = 'retirada_bloqueado_paga_antes'`);
+      expect(d).toBe('false');
       temPix = false;
-      const semPix = await comLanche();
+      const semPix = await comLanche({ pagaAntes: true });
       for (let i = 0; i < 3; i++) await marca(semPix);
       await expect(semPix.pedir()).rejects.toMatchObject(recusado('RETIRADA_INDISPONIVEL'));
       temPix = true;
-      const fechada = await comLanche({ pagaAntes: false });
+      const fechada = await comLanche();
       for (let i = 0; i < 3; i++) await marca(fechada);
       await expect(fechada.pedir()).rejects.toMatchObject(recusado('RETIRADA_INDISPONIVEL'));
+      expect(await fechada.n()).toBe(0); // nada gravado
+      expect(await cardapio.recusaDaRetirada({ tenantId: fechada.t, unidadeId: fechada.u }, TEL, { pagaAntes: true, provado: false })).toMatchObject({ code: 'RETIRADA_INDISPONIVEL' });
       const desligado = await comLanche({ bloqueia: false });
       for (let i = 0; i < 4; i++) await marca(desligado);
       await desligado.pedir();

@@ -51,8 +51,8 @@ export interface ContasDoMister {
 
 // ─────────────────────────────── a página do PIN ───────────────────────────────
 
-const daLoja = (loja: string | null): string | null => (loja ? (/^loja\b/i.test(loja) ? loja : `Loja ${loja}`) : null);
-const resumo = (titulo: string, itens: (string | null | false | undefined)[]): string =>
+export const daLoja = (loja: string | null): string | null => (loja ? (/^loja\b/i.test(loja) ? loja : `Loja ${loja}`) : null);
+export const resumo = (titulo: string, itens: (string | null | false | undefined)[]): string =>
   [`${titulo}.`, ...itens.filter((i): i is string => !!i).map((i) => `• ${i}`)].join('\n');
 
 type DoResumo = Pick<ContaAgora, 'quem' | 'vencimento' | 'loja'>;

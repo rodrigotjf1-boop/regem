@@ -95,5 +95,12 @@ export function mensagemDoErro(e: unknown, reserva: string): string {
   return e instanceof Error && e.message ? e.message : reserva;
 }
 
+export const ehId = (v: string | null): v is string => !!v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+/** O id que o endereço pede para abrir (`/vencimentos?papel=<id>`, o "Ver" do Mister). O que não tem forma de id é ignorado. */
+export function idDoEndereco(nome: string): string | null {
+  const id = new URLSearchParams(window.location.search).get(nome);
+  return ehId(id) ? id : null;
+}
+
 /** Os tipos de arquivo que o servidor aceita (a conferência de verdade é pelos bytes, no servidor). */
 export const ACEITA_O_ARQUIVO = 'image/jpeg,image/png,image/webp,application/pdf';

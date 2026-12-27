@@ -1,14 +1,18 @@
 import {
   acharNoExtrato,
   casaComABusca,
+  CATEGORIA_NO_TITULO,
   categoriaDe,
+  CATEGORIAS,
   chipsDaConta,
   contaQueNaoChegou,
   contarContas,
   diaAprendido,
   diaNoMes,
+  ehCategoria,
   filtrarContas,
   fraseDoPrimeiro,
+  GRUPOS_DA_CATEGORIA,
   identidadeDaCobranca,
   oQuePagaPrimeiro,
   ordenarContas,
@@ -54,10 +58,19 @@ describe('a categoria escrita à mão entra no grupo dela', () => {
   it.each([
     ['fornecedor', 'fornecedor'], ['Energia elétrica', 'luz'], ['LUZ', 'luz'], ['Água e esgoto', 'agua'], ['Gás de cozinha', 'gas'], ['internet', 'internet'], ['Aluguel', 'aluguel'], ['condomínio', 'aluguel'],
     ['Seguro da loja', 'seguro'], ['IPTU 2027', 'taxa'], ['impostos', 'taxa'], ['marketing', 'outra'], ['', 'outra'], [null, 'outra'], ['gasolina', 'outra'], ['segurança', 'outra'],
+    ['imposto da empresa', 'imposto'], ['Imposto da Empresa', 'imposto'], ['imposto da empresa de fora', 'taxa'],
   ])('%s → %s', (texto, cat) => expect(categoriaDe(texto as any)).toBe(cat));
 
   it('aluguel e seguro são só do presidente', () => {
     expect(['aluguel', 'seguro', 'luz', 'fornecedor'].map((c) => soDoPresidente(c as any))).toEqual([true, true, false, false]);
+  });
+
+  it('o imposto da empresa é só do presidente, ninguém o escolhe na tela, e o que se grava na conta volta a ser ele', () => {
+    expect(soDoPresidente('imposto')).toBe(true);
+    expect(soDoPresidente('taxa')).toBe(false);
+    expect([ehCategoria('imposto'), ehCategoria('taxa'), (CATEGORIAS as readonly string[]).includes('imposto')]).toEqual([false, true, false]);
+    expect(categoriaDe(CATEGORIA_NO_TITULO.imposto)).toBe('imposto');
+    expect(GRUPOS_DA_CATEGORIA.taxa).toEqual(['taxa', 'imposto']);
   });
 });
 

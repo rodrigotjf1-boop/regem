@@ -1,4 +1,4 @@
-import { encerraNoRegistro, lerDesligamento, ultimoDiaEncerrado } from './desligamento.regras';
+import { encerraNoRegistro, lerDesligamento, mudaOContato, ultimoDiaEncerrado, type ContatoDoContador } from './desligamento.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -12,6 +12,19 @@ const recusado = (corpo: any): any => {
   throw new Error('era para recusar');
 };
 const AVISO = { tipo: 'sem_justa_causa', avisoInicio: '2026-12-29', avisoOpcao: '7dias', avisoDias: 36 };
+
+describe('o contato do contador', () => {
+  it('muda com outro número, outro e-mail ou o cadastro antigo de volta; não com o mesmo número escrito de outro jeito', () => {
+    const era: ContatoDoContador = { whatsapp: '(11) 90000-0000', email: 'fiscal@horizonte.exemplo', ativo: true };
+    const muda = (depois: Partial<ContatoDoContador>, antes = era) => mudaOContato(antes, { ...antes, ...depois });
+    for (const igual of [{}, { whatsapp: '+55 11 90000-0000' }, { whatsapp: '5511900000000' }, { email: ' Fiscal@Horizonte.exemplo ' }, { ativo: false }])
+      expect([igual, muda(igual)]).toEqual([igual, false]);
+    for (const outro of [{ whatsapp: '(11) 90000-0001' }, { whatsapp: 'a conferir' }, { email: 'novo@horizonte.exemplo' }, { email: null }])
+      expect([outro, muda(outro)]).toEqual([outro, true]);
+    expect(muda({ ativo: true }, { ...era, ativo: false })).toBe(true);
+    expect(muda({ email: '' }, { ...era, email: null })).toBe(false);
+  });
+});
 
 describe('lerDesligamento: o que a tela manda', () => {
   it('o aviso trabalhado: o primeiro dia é o 1º da conta, e o último dia é o fim do aviso', () => {

@@ -208,6 +208,8 @@ export const OBRIGATORIOS_DAS_CONTAS: ReadonlyArray<{ texto: string; aQualquerHo
 ];
 /** Conciliação (CN5, CN-11): entra na lista só com ela ligada (`CONCILIACAO`). */
 export const OBRIGATORIO_DA_CONCILIACAO: { texto: string; aQualquerHora: boolean } = { texto: 'Um repasse ficou retido', aQualquerHora: false };
+/** Agenda de impostos e obrigações (O3, AO-9): entra na lista só com a agenda ligada (`AGENDA_OBRIGACOES`). */
+export const OBRIGATORIO_DA_AGENDA: { texto: string; aQualquerHora: boolean } = { texto: 'Chegou o último dia seguro para pagar imposto, FGTS, salário ou 13º', aQualquerHora: false };
 
 /** "Neste mês: 6 avisos, 5 já resolvidos." — pura, com o zero dito. */
 export function contaDoMes(total: number, resolvidos: number): string {

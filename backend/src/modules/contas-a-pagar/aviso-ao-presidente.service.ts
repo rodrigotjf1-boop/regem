@@ -21,7 +21,7 @@ import { GravacaoDasContas } from './gravacao-das-contas.service';
 
 /** O mesmo pedido, sobre o mesmo fornecedor, não se repete neste tempo. */
 const DIAS_DO_PEDIDO = 2;
-type Aviso = 'conta_segurada' | 'conta_fornecedor_pediu' | 'conta_aviso_de_corte';
+type Aviso = 'conta_segurada' | 'conta_fornecedor_pediu' | 'conta_aviso_de_corte' | 'obrigacao_pedido' | 'obrigacao_decimo';
 export interface RespostaDoPedido { avisado: boolean; frase: string }
 
 export const FRASES_DO_PEDIDO = {

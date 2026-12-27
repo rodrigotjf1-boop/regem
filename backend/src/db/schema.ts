@@ -3626,7 +3626,7 @@ export const cardapioConfig = pgTable('cardapio_config', {
   retiradaContaDe: text('retirada_conta_de').notNull().default('prometida'), // 'prometida' | 'pronto'
   retiradaBloqueia: boolean('retirada_bloqueia').notNull().default(false),
   retiradaBloqueiaCom: integer('retirada_bloqueia_com').notNull().default(3),
-  retiradaBloqueadoPagaAntes: boolean('retirada_bloqueado_paga_antes').notNull().default(true),
+  retiradaBloqueadoPagaAntes: boolean('retirada_bloqueado_paga_antes').notNull().default(false),
   // A pausa dos pedidos, F2 (mig 393): o painel avisa N min antes de reabrir (0 = não avisa) com o som escolhido.
   pausaAvisoMin: integer('pausa_aviso_min').notNull().default(5),
   pausaSom: text('pausa_som').notNull().default('bipe'),

@@ -86,6 +86,8 @@ export const ACAO_PIN_ERRADO_NA_NOTA = 'nota_compra_pin_errado';
 export const ACAO_PIN_ERRADO_NO_FISCAL = 'fiscal_conferencia_pin_errado';
 /** E nas decisões da conciliação (mig 619). */
 export const ACAO_PIN_ERRADO_NA_CONCILIACAO = 'conciliacao_pin_errado';
+/** E ao mudar o contato do advogado da empresa (mig 621). */
+export const ACAO_PIN_ERRADO_NO_GOVERNO = 'governo_pin_errado';
 /** E ao mandar um pedido de compra ao fornecedor, ou mudar o teto do dia (mig 623). */
 export const ACAO_PIN_ERRADO_NA_COMPRA = 'compra_pin_errado';
 
@@ -101,7 +103,8 @@ export async function pinTravadoNoDia(db: any, tenantId: string, colaboradorId: 
        where tenant_id = ${tenantId}::uuid and created_at > now() - interval '24 hours'
          and actor_id = ${colaboradorId}::uuid
          and acao in ('mister_proposta_pin_errado', ${ACAO_PIN_ERRADO_NA_ESCALA}, ${ACAO_PIN_ERRADO_NA_CONTA}, ${ACAO_PIN_ERRADO_NA_NOTA},
-                      ${ACAO_PIN_ERRADO_NO_FISCAL}, ${ACAO_PIN_ERRADO_NA_CONCILIACAO}, ${ACAO_PIN_ERRADO_NA_COMPRA})`),
+                      ${ACAO_PIN_ERRADO_NO_FISCAL}, ${ACAO_PIN_ERRADO_NA_CONCILIACAO}, ${ACAO_PIN_ERRADO_NO_GOVERNO},
+                      ${ACAO_PIN_ERRADO_NA_COMPRA})`),
   );
   return Number(l?.n ?? 0) >= PIN_ERRADOS_NO_DIA;
 }

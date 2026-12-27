@@ -735,6 +735,10 @@ export class MisterFerramentasService {
         return this.conferenciaFiscal ? this.conferenciaFiscal(e, en, loja) : Promise.resolve(recusa('A conferência fiscal ainda não está disponível neste servidor.'));
       case 'conciliacao_do_banco':
         return this.conciliacaoDoBanco ? this.conciliacaoDoBanco(e, en, loja) : Promise.resolve(recusa('A conciliação ainda não está disponível neste servidor.'));
+      case 'consultar_agenda':
+        return this.agenda ? this.agenda(e, en, loja) : Promise.resolve(recusa('A agenda de impostos ainda não está disponível neste servidor.'));
+      case 'certidoes_e_caixas':
+        return this.certidoesECaixas ? this.certidoesECaixas(e, en, loja) : Promise.resolve(recusa('As certidões e as caixas do governo ainda não estão disponíveis neste servidor.'));
       case 'conciliacao_do_periodo':
         return this.conciliacao(e, en, loja);
       case 'contas_a_pagar_e_receber':
@@ -980,6 +984,16 @@ export class MisterFerramentasService {
   registrarConciliacaoDoBanco(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
     this.conciliacaoDoBanco = f;
   }
+  // Agenda de impostos, fase O3: a consulta `consultar_agenda`, pelo `MisterAgendaConsultaService`.
+  private agenda: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarAgenda(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.agenda = f;
+  }
+  // Certidões e caixas do governo, fase G3: a consulta `certidoes_e_caixas`, pelo `MisterGovernoService`.
+  private certidoesECaixas: ((e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>) | null = null;
+  registrarCertidoesECaixas(f: (e: EscopoDoMister, en: Record<string, unknown>, loja: { atual: string | null; nome: string }) => Promise<ResultadoDaFerramenta>): void {
+    this.certidoesECaixas = f;
+  }
   // Vencimentos, fase V2: os papéis da loja na consulta `vencimentos_e_versoes`, pelo `MisterVencimentosService`.
   private papeis:
     | ((e: EscopoDoMister, loja: { atual: string | null; nome: string }) => Promise<{ dados: Record<string, unknown>; atencao: string[] } | null>)
@@ -1012,9 +1026,15 @@ export class MisterFerramentasService {
   registrarLeitorDePapeis(f: PortaDoLeitor): void {
     this.leitorDePapeis = f;
   }
+  // O que mais espera uma palavra da pessoa (as certidões e as caixas do governo, G3): uma linha por pedido.
+  private readonly andamentos: ((e: EscopoDoMister) => Promise<string[]>)[] = [];
+  registrarAndamento(f: (e: EscopoDoMister) => Promise<string[]>): void {
+    this.andamentos.push(f);
+  }
   /** O papel da loja que espera esta pessoa, em uma linha cada. Nunca lança. */
-  papeisEmAndamento(e: EscopoDoMister): Promise<string[]> {
-    return this.leitorDePapeis ? this.leitorDePapeis.emAndamento(e) : Promise.resolve([]);
+  async papeisEmAndamento(e: EscopoDoMister): Promise<string[]> {
+    const doLeitor = this.leitorDePapeis ? this.leitorDePapeis.emAndamento(e) : [];
+    return (await Promise.all([doLeitor, ...this.andamentos.map((f) => f(e))])).flat();
   }
 
   /**

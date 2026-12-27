@@ -31,13 +31,21 @@ describe('as notícias do ramo no Mister', () => {
   const antesDaConferencia = process.env.FISCAL_CONFERENCIA;
   const antesDasNotas = process.env.NOTAS_SEFAZ;
   const antesDasContas = process.env.CONTAS_CONFERIDAS;
+  const antesDoGoverno = process.env.CERTIDOES_E_CAIXAS;
+  afterEach(() => {
+    if (antesDoGoverno === undefined) delete process.env.CERTIDOES_E_CAIXAS;
+    else process.env.CERTIDOES_E_CAIXAS = antesDoGoverno;
+  });
   const antesDoLeitor = process.env.LEITOR_DE_PAPEIS;
   afterEach(() => {
     if (antesDoLeitor === undefined) delete process.env.LEITOR_DE_PAPEIS;
     else process.env.LEITOR_DE_PAPEIS = antesDoLeitor;
   });
+  const antesDaAgenda = process.env.AGENDA_OBRIGACOES;
   const antesDaConciliacao = process.env.CONCILIACAO;
   afterEach(() => {
+    if (antesDaAgenda === undefined) delete process.env.AGENDA_OBRIGACOES;
+    else process.env.AGENDA_OBRIGACOES = antesDaAgenda;
     if (antesDaConciliacao === undefined) delete process.env.CONCILIACAO;
     else process.env.CONCILIACAO = antesDaConciliacao;
     if (antesDaConferencia === undefined) delete process.env.FISCAL_CONFERENCIA;
@@ -73,8 +81,10 @@ describe('as notícias do ramo no Mister', () => {
     process.env.NOTAS_SEFAZ = '1';
     process.env.CONTAS_CONFERIDAS = '1';
     process.env.FISCAL_CONFERENCIA = '1';
+    process.env.CERTIDOES_E_CAIXAS = '1';
     process.env.LEITOR_DE_PAPEIS = '1';
     process.env.CONCILIACAO = '1';
+    process.env.AGENDA_OBRIGACOES = '1';
     expect(noticiasNoMister()).toBe(false);
     expect(ferramentasDaConversa().map((f) => f.name)).not.toContain('noticias_do_ramo');
     expect(FERRAMENTAS.map((f) => f.name)).toContain('noticias_do_ramo');

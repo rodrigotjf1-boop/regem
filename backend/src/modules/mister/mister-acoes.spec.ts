@@ -73,6 +73,13 @@ describe('Mister · ações — o catálogo e os canais', () => {
       // Conciliação de vendas, taxas e banco, fase CN5 (25/12): só do presidente, sempre com o PIN de aprovação.
       'aceitar_diferenca',
       'fechar_conciliacao',
+      // Certidões e caixas do governo, fase G3 (26/12): só do presidente. As duas últimas nascem do arquivo que ele mandou.
+      'caixa_olhada',
+      'publicacao_da_empresa',
+      'publicacao_nao_e',
+      'guardar_lista_do_bc',
+      'guardar_certidao',
+      'certidao_nao_saiu',
     ]);
     for (const a of ['confirmar_notas', 'nao_conheco_nota', 'aceitar_diferenca', 'fechar_conciliacao'] as const) expect(ACOES[a]).toMatchObject({ id: a, nivel: 'pin', prazoMin: 15 });
     expect(ACOES.criar_tarefa).toMatchObject({ nivel: 'botao', permissao: 'checklist' });

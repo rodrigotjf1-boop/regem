@@ -120,6 +120,15 @@ export const INTEGRACOES_EM_USO: IntegracaoEmUso[] = [
     base: 'https://www1.nfe.fazenda.gov.br',
   },
   {
+    // A leitura diária do Diário da Justiça (fase G1, mig 621): só consulta, de graça e sem cadastro, até 20 chamadas por minuto.
+    // Nasce desligada (`CERTIDOES_E_CAIXAS=1` no serviço da nuvem) e só procura os nomes que o presidente confirmou.
+    id: 'diario-da-justica',
+    nome: 'CNJ · Diário de Justiça Eletrônico Nacional',
+    tipo: 'plataforma',
+    usamos: 'as publicações com o nome da empresa, pela consulta pública de comunicações processuais (só leitura)',
+    base: 'https://comunicaapi.pje.jus.br',
+  },
+  {
     // O preço do mercado em Estoque › Preços (fase F1 de Compras, mig 623): arquivos públicos, sem chave. Nasce desligado
     // (`COMPRAS_PRONTAS=1`). O formato é conferido a cada leitura: se mudar, o preço guardado continua com a data dele.
     id: 'conab',

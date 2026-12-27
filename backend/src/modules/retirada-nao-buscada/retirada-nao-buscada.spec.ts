@@ -49,17 +49,24 @@ describe('retirada que ninguém busca (regras)', () => {
     expect(chaveDoCliente({ canal: 'cardapio', clienteTelefone: null })).toBeNull();
   });
 
-  it('o bloqueado: paga antes no Pix ou não retira; o motivo só para quem provou que o número é dele', () => {
+  it('o bloqueado não retira, nem pagando antes (decisão do dono, mig 630); na loja que liga o ajuste, só no Pix; o motivo só para quem provou que o número é dele', () => {
     const o = { pagaAntes: false, provado: false, temPix: true, temEntrega: true };
     const bloqueado = { classe: 'bloqueado' as const };
+    expect(PADRAO.bloqueadoPagaAntes).toBe(false);
+    // a linha sem o valor (a coluna que ainda não chegou à loja) também não abre
+    expect([undefined, null, false, true].map((v) => ajusteDaLinha({ retirada_bloqueado_paga_antes: v }).bloqueadoPagaAntes)).toEqual([false, false, false, true]);
+    for (const pagaAntes of [true, false])
+      for (const temPix of [true, false])
+        expect(recusaDaRetirada(bloqueado, PADRAO, { ...o, pagaAntes, temPix })).toMatchObject({ code: 'RETIRADA_INDISPONIVEL', message: expect.not.stringContaining('Pix') });
+    const LIGADO = { bloqueadoPagaAntes: true };
     expect(recusaDaRetirada({ classe: 'alerta' }, PADRAO, o)).toBeNull();
-    for (const temPix of [true, false]) expect(recusaDaRetirada(bloqueado, PADRAO, { ...o, pagaAntes: true, temPix })).toBeNull(); // já pago: não depende do Pix da loja
-    const noSite = recusaDaRetirada(bloqueado, PADRAO, o)!;
+    for (const temPix of [true, false]) expect(recusaDaRetirada(bloqueado, LIGADO, { ...o, pagaAntes: true, temPix })).toBeNull(); // já pago: não depende do Pix da loja
+    const noSite = recusaDaRetirada(bloqueado, LIGADO, o)!;
     expect(noSite.code).toBe('RETIRADA_PAGAR_ANTES');
     expect(noSite.message).not.toContain('não foram buscados');
-    expect(recusaDaRetirada(bloqueado, PADRAO, { ...o, provado: true })!.message).toContain('não foram buscados');
-    // a loja sem Pix, ou que escolheu não deixar: nem pagando
-    for (const r of [recusaDaRetirada(bloqueado, PADRAO, { ...o, temPix: false }), recusaDaRetirada(bloqueado, { bloqueadoPagaAntes: false }, { ...o, pagaAntes: true })])
+    for (const a of [LIGADO, PADRAO]) expect(recusaDaRetirada(bloqueado, a, { ...o, provado: true })!.message).toContain('não foram buscados');
+    // a loja que ligou o ajuste e não tem Pix, e a que não ligou: nem pagando
+    for (const r of [recusaDaRetirada(bloqueado, LIGADO, { ...o, temPix: false }), recusaDaRetirada(bloqueado, PADRAO, { ...o, pagaAntes: true })])
       expect(r).toMatchObject({ code: 'RETIRADA_INDISPONIVEL', message: expect.stringContaining('pedir para entregar') });
     expect(recusaDaRetirada(bloqueado, PADRAO, { ...o, temPix: false, temEntrega: false })!.message).not.toContain('entregar');
   });

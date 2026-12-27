@@ -5,6 +5,7 @@ import { cnpjLimpo } from '../../common/cnpj';
 import { sqlCnpjLimpo } from '../../common/cnpj-sql';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
+import { transacaoComDepois, type Depois } from '../../common/transacao-com-depois';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { FinanceiroService } from '../financeiro/financeiro.service';
@@ -38,8 +39,7 @@ type Coluna =
   | 'corte_aviso_em' | 'corte_recebido_em' | 'corte_a_partir_de' | 'corte_ultimo_dia';
 export type Campos = Partial<Record<Coluna, SQL>>;
 
-/** O que fica para depois de confirmar a transação (a auditoria). */
-export type Depois = (f: () => Promise<unknown>) => void;
+export type { Depois };
 
 const texto = (v: string | null | undefined): SQL => sql`${v ?? null}::text`;
 const uuid = (v: string | null | undefined): SQL => sql`${v ?? null}::uuid`;
@@ -181,14 +181,8 @@ export class GravacaoDasContas {
   ) {}
 
   /** Uma transação que se repete no impasse (nada saiu dela antes de confirmar). */
-  async emTransacao<T>(fn: (tx: DrizzleDB, depois: Depois) => Promise<T>): Promise<T> {
-    let fila: (() => Promise<unknown>)[] = [];
-    const r = await repetirNoImpasse(() => {
-      fila = [];
-      return this.db.transaction((tx) => fn(tx as unknown as DrizzleDB, (f) => void fila.push(f)));
-    });
-    for (const f of fila) await f();
-    return r;
+  emTransacao<T>(fn: (tx: DrizzleDB, depois: Depois) => Promise<T>): Promise<T> {
+    return transacaoComDepois(this.db, fn);
   }
 
   /**
