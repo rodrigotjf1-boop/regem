@@ -1,6 +1,7 @@
 'use client';
 
 import { useId, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Quadro } from '@/components/cozinha/pecas';
 import { AREA_DE_TEXTO, BOTAO_DO_PE, Faixa, Secao } from '@/components/financeiro/contas/pecas';
 import { Falhou } from '@/components/financeiro/contas/leitura';
@@ -32,6 +33,11 @@ export function GavetaDoAparelho({ id, nome, vez, aoMudar, aoFechar, voltarPara 
   useFocoNoTopo(d);
   const fecharQuadro = () => setQuadro(null);
   const comum = { aoFechar: fecharQuadro, aoMudar };
+  // Na outra loja o aparelho é uma linha nova: a que abriu a ficha some na releitura, e o foco já fica no título da lista.
+  const sair = () => {
+    flushSync(aoFechar);
+    document.getElementById(voltarPara)?.focus();
+  };
   return (
     <>
       <Gaveta
@@ -65,7 +71,7 @@ export function GavetaDoAparelho({ id, nome, vez, aoMudar, aoFechar, voltarPara 
       </Gaveta>
       {quadro?.que === 'parada' && <DialogoDaParada d={quadro.d} {...comum} />}
       {quadro?.que === 'conserto' && <DialogoDoConserto d={quadro.d} {...comum} />}
-      {quadro?.que === 'loja' && <DialogoDaLoja d={quadro.d} aoMudar={aoMudar} aoFechar={fecharQuadro} aoSair={aoFechar} />}
+      {quadro?.que === 'loja' && <DialogoDaLoja d={quadro.d} aoMudar={aoMudar} aoFechar={fecharQuadro} aoSair={sair} />}
       {quadro?.que === 'uso' && <DialogoDoUso d={quadro.d} {...comum} />}
       {(quadro?.que === 'ficha' || quadro?.que === 'etiqueta') && <MudarAFicha d={quadro.d} naFoto={quadro.que === 'etiqueta'} {...comum} />}
       {quadro?.que === 'servico' && <FormularioDoServico aparelho={{ id: quadro.d.id, lojaId: quadro.d.loja.id }} {...comum} />}

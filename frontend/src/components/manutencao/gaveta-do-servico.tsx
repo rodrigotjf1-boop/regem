@@ -14,7 +14,7 @@ import { Gaveta } from '@/components/ui/sobreposto';
 import { apiManutencao } from '@/lib/api-manutencao';
 import { corpoDaProposta, corpoDoFeito, emFrase, lerLitros, noCampo, notaCurta, TOM_NA_TELA, VALOR_ATE, type AnotacaoNaTela, type TelaDoServico } from '@/lib/manutencao';
 import { FormularioDoServico } from './formulario-do-servico';
-import { Alto, CampoDaFoto, Carregando, DialogoDaFoto, LinhasDaFicha, useEnvio, useFocoNoTopo, useFoto, useTela } from './pecas';
+import { Alto, CampoDaFoto, Carregando, DialogoDaFoto, LinhasDaFicha, useEnvio, useFocoNoTopo, useFoto, useTela, type DaGaveta } from './pecas';
 
 // A GAVETA DE UMA MANUTENÇÃO (protótipo `mockups/regem-manutencao-preventiva.html`): quando é a próxima, de onde veio o prazo, a última vez, o
 // papel que fica em Vencimentos e tudo o que foi anotado. Anotar é de quem está na loja; mudar o prazo e tirar da agenda, do gerente e do

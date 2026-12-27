@@ -215,8 +215,9 @@ const NAV: NavNode[] = [
       { href: '/impressao', label: 'Impressoras e cupons', icon: Printer, perm: 'impressoras' },
       // A rotina das medidas, as faixas e o tempo de guardar: o gerente cuida da loja dele. As medidas ficam em Checklist & registros.
       { href: '/config/cozinha', label: 'Cozinha e alimentos', icon: Thermometer, perm: 'checklist', soGestao: true },
-      // O lembrete da agenda, a folga da equipe e quem vê quanto custou: só o presidente muda, e a página diz isso ao gerente.
-      { href: '/config/manutencao', label: 'Manutenção', icon: Wrench, perm: 'manutencao', soGestao: true },
+      // O lembrete da agenda, a folga da equipe e quem vê quanto custou: só o presidente muda, e só ele vê o item. A página diz isso a quem
+      // chegar pelo endereço.
+      { href: '/config/manutencao', label: 'Manutenção', icon: Wrench, perm: 'manutencao', soPres: true },
       // Ordens de produção fica só em Tarefas → "Pedidos de produção" (decisão do dono, 07/10/2026):
       // aparecia aqui de novo, com outro nome, apontando para a mesma tela.
       { href: '/wizard', label: 'Config. por ramo', icon: Wand2, perm: 'config_ramo' },
