@@ -1,0 +1,1165 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — O que o Mister pode fazer sem perguntar (protótipo)</title>
+<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de restaurantes: a autorização que o dono dá uma vez, com PIN, para o assistente fazer uma coisa sem perguntar de novo — a frase exata, o limite por dia, por mês e em reais, a data para acabar, o aviso antes e depois, parar com um toque, o que faz parar sozinha, o que nunca pode ser autorizado e a lista de tudo o que já sai sozinho por ajuste da loja.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (26/12/2026) — O QUE O MISTER PODE FAZER SEM PERGUNTAR: a pré-autorização ("sempre que isto acontecer, pode fazer
+   aquilo"), a AG12 do plano dos agentes (docs/plano-agentes.md do hub, seções 6.5 e 11, e as decisões D-AG-49 e D-AG-62). Para o dono
+   aprovar ANTES do código. Nada aqui fala com o Regem, com o Liame nem com a SEFAZ. A empresa, as lojas, as pessoas, os fornecedores e os
+   valores são inventados. A data em que cada autorização acaba, os dias que faltam, quanto usou hoje e no mês, a situação, a frase, quantos
+   dias faltam para a segunda leva e as somas do mês são CONTA, nunca escritos à mão. O Mister não autoriza nada em nome da pessoa, não usa
+   uma autorização pelo que está escrito num e-mail, numa nota ou numa foto, não passa do limite e nunca paga, publica nem manda dado para
+   fora. Continua o regem-mister-para-voce.html e o regem-mister-pin.html. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --wa:#075E54; --wa-fundo:#ECE5DD; --wa-meu:#DCF8C6; --wa-dele:#FFFFFF;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+img,svg{max-width:100%}
+code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
+
+/* ── faixa do protótipo (fora do app) e abas ── */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4;min-width:0}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 110px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.mono{font-family:var(--mono)}
+.lado-a-lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.ref{white-space:nowrap;font-family:var(--mono);font-size:11.5px;color:var(--info);font-weight:700}
+.conf{font-weight:700;color:var(--warn)}
+
+/* ── barra de estados do protótipo ── */
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px;max-width:100%}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* ── chips, faixas e botões ── */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info);max-width:100%}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)} .chip.neu{background:#EEF2F6;color:var(--ink-2)} .chip.ouro{background:var(--ouro-bg);color:var(--ouro)} .chip.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa{display:flex;flex-direction:column;gap:4px;border-radius:12px;padding:12px 14px;font-weight:600;margin:0 0 12px;min-width:0}
+.aviso-faixa b{font-size:15px}
+.aviso-faixa span,.aviso-faixa p{font-weight:500;margin:0}
+.aviso-faixa.ok{background:var(--ok-bg);color:var(--ok)}
+.aviso-faixa.warn{background:var(--warn-bg);color:var(--warn)}
+.aviso-faixa.crit{background:var(--crit-bg);color:var(--crit)}
+.aviso-faixa.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa.ouro{background:var(--ouro-bg);color:var(--ouro)}
+.aviso-faixa .acoes-l{margin-top:6px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink);max-width:100%}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.pri:disabled{background:#F1DDB8;border-color:#F1DDB8;color:#6B5A3A}
+.bt-a.crit{border-color:var(--crit);color:var(--crit)}
+.bt-a.peq{min-height:34px;font-size:13px;padding:0 10px}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+
+/* ── a tela do app (recorte com o caminho do menu) ── */
+.tela{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0;overflow:hidden;container-type:inline-size}
+.tela-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:10px 14px;background:var(--navy);color:#fff}
+.tela-topo b{font-family:var(--display);font-size:15px}
+.tela-topo small{color:#BFD0DE;font-size:12.5px}
+.tela-corpo{padding:14px;min-width:0}
+.tela-abas{display:flex;flex-wrap:wrap;gap:2px 4px;padding:6px 14px 0;border-bottom:1px solid var(--line)}
+.tela-abas button{min-height:40px;background:none;border:0;padding:6px 8px;font-weight:700;font-size:13.5px;color:var(--ink-2);border-bottom:3px solid transparent;border-radius:0;max-width:100%;text-align:left}
+.tela-abas button[aria-pressed="true"]{color:var(--ink);border-bottom-color:var(--gold)}
+.titulo-lista{font-family:var(--display);font-size:20px;margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.titulo-lista .n{font-family:var(--mono);font-size:16px;color:var(--ink-2)}
+.sits{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.sits button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:2px 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-weight:700;font-size:13px;max-width:100%;text-align:left}
+.sits button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sits .n{font-family:var(--mono)}
+.busca{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.busca input,.busca select{min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-size:14px;flex:1 1 180px;min-width:0;max-width:100%}
+.busca .fixa{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:10px;background:#EEF2F6;font-weight:700;font-size:13.5px;color:var(--ink-2)}
+.leitura{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--ink-2);margin:0 0 10px;font-weight:600}
+.leitura .bol{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.leitura .bol.des{background:var(--line-2)}
+.leitura span{min-width:0}
+
+/* ── linhas de lista (cartões que quebram) ── */
+.linhas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff}
+.linha .l-corpo{min-width:0;display:grid;gap:3px}
+.linha .l-nome{font-weight:700}
+.linha .l-meta{font-size:12.5px;color:var(--ink-2)}
+.linha .l-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.linha .l-acao{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+@container (max-width:520px){ .linha{grid-template-columns:minmax(0,1fr)} .linha .l-acao{justify-content:flex-start} }
+/* No largo, a lista é tabela no modelo do Estoque (mockups/regem-estoque-produtos.html); no estreito, os cartões. Decide pelo ESPAÇO
+   da tela (a .tela é o contêiner), no mesmo limite do Estoque (880 px). */
+.tab-larga{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.tab-larga table{width:100%;border-collapse:collapse;font-size:14px}
+.tab-larga th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:#F7F9FB;padding:10px;border-bottom:1px solid var(--line);vertical-align:bottom;font-weight:800}
+.tab-larga td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tab-larga tbody tr:last-child td{border-bottom:0}
+.tab-larga tbody tr:hover{background:#FAFBFD}
+.tab-larga .t-nome{display:block;font-weight:700}
+.tab-larga .t-sub{display:block;font-size:12.5px;color:var(--ink-2)}
+.tab-larga .t-num{font-family:var(--mono);font-size:13.5px;white-space:nowrap}
+.tab-larga .t-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.tab-larga td.t-acao{width:1%;text-align:right;white-space:nowrap}
+.linhas.so-estreito{display:none}
+@container (max-width:880px){ .tab-larga{display:none} .linhas.so-estreito{display:grid} }
+
+/* ── a gaveta e os campos ── */
+.g-sec{padding:14px 18px;border-bottom:1px solid var(--line);min-width:0}
+.g-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 10px;font-family:var(--display)}
+.g-sec p{margin:0 0 8px;font-size:14px}
+.fecha{width:36px;height:36px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-size:16px;flex:none}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink);min-width:0}
+input[type="file"].inp{padding:6px 10px}
+textarea.inp{min-height:96px;padding:8px 12px}
+.pin-inp{font-family:var(--mono);letter-spacing:.35em;-webkit-text-security:disc;max-width:240px}
+.dica{font-size:12.5px;color:var(--ink-2);margin:4px 0 0}
+.erro-pin{color:var(--crit);font-weight:700;font-size:13.5px;margin:6px 0 0}
+.frase{background:var(--ouro-bg);color:var(--ouro);border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
+.frase small{display:block;font-size:12.5px;color:#6B4A0E}
+.opcoes{border:0;margin:0 0 6px;padding:0;min-width:0}
+.opcoes legend{font-weight:700;font-size:13px;color:var(--ink-2);padding:0;margin:0 0 2px}
+.marca-caixa{display:flex;align-items:flex-start;gap:10px;font-weight:600;font-size:14px;margin:8px 0 0}
+.marca-caixa input{width:20px;height:20px;flex:none;margin:2px 0 0}
+.marca-caixa span{min-width:0}
+.trava{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--ink-2)}
+
+/* ── estados comuns ── */
+.esqueleto{display:grid;gap:10px}
+.esqueleto span{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#EEF2F6,#E2E8EE,#EEF2F6)}
+.vazio{text-align:center;padding:26px 16px;color:var(--ink-2)}
+.vazio b{display:block;font-family:var(--display);font-size:17px;color:var(--ink);margin-bottom:4px}
+.vazio .acoes-l{justify-content:center}
+.erro-bloco{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.erro-bloco span{flex:1 1 220px;min-width:0}
+
+/* ── cartões, pares de chave e valor ── */
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0;container-type:inline-size}
+.mt-cartao{margin-top:10px}
+.cartao h2,.cartao h3{font-family:var(--display);font-size:16px;margin:6px 0 8px}
+.cartao > p{margin:0 0 10px;font-size:14px}
+.kvp{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 12px;margin:0;font-size:14px}
+.kvp dt{color:var(--ink-2);min-width:0}
+.kvp dd{margin:0;font-weight:700;min-width:0}
+.kvp dd small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px;font-family:var(--body);letter-spacing:0}
+.kvp.marcas{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}
+.kvp.marcas dd{font-weight:500}
+.kvp + .dica,.kvp + .lista-pontos{margin-top:10px}
+.lista-pontos{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.lista-pontos li{min-width:0}
+.passos{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:passo}
+.passos > li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 12px;align-items:start;counter-increment:passo;font-size:14px}
+.passos > li::before{content:counter(passo);width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:13px}
+.passos > li > div{min-width:0}
+.passos small{display:block;color:var(--ink-2);font-size:12.5px}
+
+/* ── tabela que vira cartões no estreito ── */
+.tab-caixa{container-type:inline-size;min-width:0}
+.tab{width:100%;border-collapse:collapse;font-size:14px}
+.tab th,.tab td{text-align:left;padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+.tab th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2);border-top:0}
+.tab td small{display:block;color:var(--ink-2);font-size:12.5px}
+@container (max-width:760px){
+  .tab thead{display:none}
+  .tab tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab td{border-top:0;padding:3px 4px}
+  .tab td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+/* ── a gaveta de verdade (por cima da tela) e o diálogo ── */
+.ov-fundo{position:fixed;inset:0;background:rgba(15,34,48,.45)}
+.ov-gaveta{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);background:#fff;display:flex;flex-direction:column;box-shadow:-12px 0 32px rgba(15,34,48,.18);container-type:inline-size}
+.ov-gaveta > header{display:flex;align-items:flex-start;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.ov-tit{flex:1 1 auto;min-width:0}
+.ov-tit h2{font-family:var(--display);font-size:19px;margin:0}
+.ov-tit small{display:block;color:var(--ink-2);font-size:13px}
+.ov-corpo{flex:1;overflow-y:auto;min-height:0}
+.ov-gaveta > footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:#F7F9FB}
+.ov-gaveta .g-sec:last-child{border-bottom:0}
+.ov-dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);overflow-y:auto;background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(15,34,48,.3);padding:18px 16px 16px;container-type:inline-size}
+.ov-dialogo h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.ov-dialogo p{margin:0 0 10px;font-size:14.5px}
+.ov-dialogo .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.ov-dialogo .lista-pontos,.ov-dialogo .passos{margin:0 0 10px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:200;box-shadow:0 10px 26px rgba(0,0,0,.25);width:max-content;max-width:calc(100% - 32px)}
+
+/* ── os ajustes: grupos, linha de ajuste, chave liga/desliga e a barra de salvar (modelo de regem-configuracoes.html) ── */
+.resumo{font-size:13.5px;color:var(--ink-2);margin:0 0 8px;font-weight:600}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:0 0 12px;min-width:0}
+.grupo > header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.grupo > header h3{font-family:var(--display);font-size:16px;margin:0}
+.grupo > header span{font-size:12.5px;color:var(--ink-2)}
+.aj{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:6px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.aj:last-child{border-bottom:0}
+.aj .rot-aj{font-weight:700;display:block;margin:0}
+.aj .ajuda{display:block;font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.aj.mudou{background:#FFF9EC;box-shadow:inset 3px 0 0 var(--gold)}
+.aj .ctrl{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;min-width:0}
+.aj .ctrl .inp{flex:1 1 160px}
+.aj .ctrl .suf{font-size:13px;color:var(--ink-2)}
+.liga{position:relative;flex:none;width:52px;height:40px;border:none;background:transparent;padding:0}
+.liga::before{content:"";position:absolute;left:2px;right:2px;top:8px;bottom:8px;border-radius:999px;background:#B4C0CC}
+.liga::after{content:"";position:absolute;left:5px;top:11px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.liga[aria-checked="true"]::before{background:var(--ok)}
+.liga[aria-checked="true"]::after{transform:translateX(24px)}
+.liga-txt{font-size:13px;font-weight:700;color:var(--ink-2)}
+@container (max-width:600px){ .aj{grid-template-columns:minmax(0,1fr)} .aj .ctrl{justify-content:flex-start} }
+.barra-salvar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--navy);color:#fff;box-shadow:0 -8px 24px rgba(15,34,48,.2)}
+.barra-salvar > span{font-weight:700;min-width:0}
+.barra-salvar .acoes-l{margin:0}
+.barra-salvar .bt-a{background:transparent;border-color:rgba(255,255,255,.45);color:#fff}
+.barra-salvar .bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── celular e WhatsApp ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),380px));justify-content:center;gap:18px;align-items:start}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25);min-width:0}
+.fone .vidro{border-radius:20px;background:#F4F6F9;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.fone .leg{font-size:13px;color:#C9D6E2;margin:8px 4px 2px;text-align:center}
+.wa-topo{background:var(--wa);color:#fff;padding:10px 12px;display:flex;align-items:center;gap:10px;min-width:0}
+.wa-topo .av{width:32px;height:32px;border-radius:50%;background:#1F7065;display:grid;place-items:center;font-weight:800;flex:none}
+.wa-topo div{min-width:0}
+.wa-topo b{font-size:14.5px;display:block}
+.wa-topo small{font-size:12px;color:#CFE7E2;display:block}
+.bolhas{background:var(--wa-fundo);padding:12px 10px;display:grid;gap:8px;align-content:start;min-height:160px}
+.bolha{max-width:92%;padding:7px 10px;border-radius:10px;font-size:14px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.bolha p{margin:0 0 6px}
+.bolha p:last-of-type{margin:0}
+.bolha.dele{background:var(--wa-dele);justify-self:start;border-top-left-radius:2px}
+.bolha.meu{background:var(--wa-meu);justify-self:end;border-top-right-radius:2px}
+.bolha .hora{display:block;text-align:right;font-size:11px;color:#5E6E7A;margin-top:2px}
+.bolha .foto{display:block;background:#E3E8EE;border-radius:8px;padding:18px 10px;text-align:center;font-size:12.5px;color:var(--ink-2);margin:0 0 6px}
+.bolha .obrig{display:block;color:var(--crit);font-weight:800;margin:0 0 4px}
+.botoes-wa{display:grid;gap:4px;margin-top:6px}
+.botoes-wa span{display:block;text-align:center;background:#fff;border-radius:8px;padding:7px 8px;color:#0B7A66;font-weight:700;font-size:13.5px;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.sistema{justify-self:center;background:#FFF5C4;color:#5B4A10;font-size:12px;border-radius:8px;padding:4px 10px;text-align:center;max-width:96%}
+
+/* ── fontes, notas e decisões ── */
+.fontes{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.fontes li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13.5px;min-width:0}
+.fontes a{color:var(--info);overflow-wrap:anywhere}
+.fontes .id{font-family:var(--mono);font-weight:700;margin-right:6px}
+.notas{max-width:1040px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:940px}
+.notas ul,.notas ol{padding-left:22px}
+.notas li{margin:0 0 6px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;min-width:0}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.mig.nao{background:#EEF2F6;color:var(--ink-2)}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px;min-width:0}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec p{margin:4px 0 0}
+.dec .pq{color:var(--ink-2);font-size:14px}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+/* ── no estreito: os pares chave e valor empilham, e as margens encolhem ── */
+@container (max-width:420px){
+  .kvp,.kvp.marcas{grid-template-columns:minmax(0,1fr);gap:0}
+  .kvp dd{margin-bottom:8px}
+}
+@media (max-width:480px){
+  main{padding:12px 10px 110px}
+  .tela-corpo{padding:10px}
+  .g-sec{padding:12px 14px}
+  .ctls{padding:8px 10px}
+  .aj{padding:12px}
+}
+/* ── as colunas de cartões e as linhas com o valor ao lado ── */
+.pilha{display:grid;gap:18px;align-content:start;min-width:0}
+.pronta{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.pronta li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:4px 10px;font-size:14px;border-top:1px solid var(--line);padding-top:8px;min-width:0}
+.pronta li:first-child{border-top:0;padding-top:0}
+.pronta .p-nome{flex:1 1 170px;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.pronta small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+.pronta .p-lado{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.linha .mono{overflow-wrap:anywhere;font-size:13px}
+.busca .f-loja{flex:0 1 180px}
+[data-lista]{margin-top:22px}
+.inp+.kvp,.inp+.dl-conta{margin-top:12px}
+.kvp+.dica,.tab-caixa+.dica,.pronta+.dica{margin-top:10px}
+/* ── a foto, a vaga da foto e o que foi escrito ── */
+.fotos-vaga{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;margin:12px 0 10px}
+.foto-vaga{min-height:64px;border:2px dashed #9FB2C4;border-radius:12px;background:#F7F9FB;color:var(--ink);font:600 14px var(--body);padding:8px;cursor:pointer}
+.foto-vaga:hover{border-color:var(--ink-2)}
+.frase{overflow-wrap:anywhere}
+textarea.inp{resize:vertical;min-height:110px}
+/* ── escolher um ou vários, no diálogo ── */
+.escolhas{display:grid;gap:8px;margin:12px 0 10px}
+.escolha{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-height:44px;cursor:pointer;font-weight:600;font-size:14px}
+.escolha:has(input:checked){border-color:var(--ink);background:#F7F9FB}
+.escolha input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--ink)}
+.escolha span{min-width:0}
+.escolha small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+/* ── a frase que vale, a barra do limite e os cartões que vêm depois ── */
+.depois{margin-top:18px}
+.assinada{border:1px solid var(--line);border-left:4px solid var(--gold);border-radius:10px;background:#FFFCF5;padding:12px 14px;font-size:15px;line-height:1.55;overflow-wrap:anywhere}
+.assinada p{margin:0}
+.assinada p+p{margin-top:6px;font-size:13.5px;color:var(--ink-2)}
+.g-sec .assinada p{font-size:14.5px}
+.assinada+.dica,.assinada+p{margin-top:10px}
+.assinada+.kvp{margin-top:14px}
+.uso{display:block;height:8px;border-radius:999px;background:#E9EEF3;overflow:hidden;margin:6px 0 0;max-width:220px}
+.uso span{display:block;height:100%;border-radius:999px;background:var(--ok)}
+.uso.cheio span{background:var(--crit)}
+.msg{border:1px solid var(--line);border-left:4px solid var(--line-2);border-radius:10px;background:#F7F9FB;padding:10px 12px;font-size:14px;overflow-wrap:anywhere}
+.msg p{margin:0}
+.msg mark{background:var(--crit-bg);color:var(--crit);font-weight:700;border-radius:4px;padding:0 3px}
+.cartao>.dica,.cartao>div>.dica{font-size:12.5px;margin:10px 0 0}
+#n-limite .campo:first-child{margin-top:0}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · autorizações do Mister</strong>
+  <nav class="abas" aria-label="Partes do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei" data-padrao>O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="autoriza">Autorizações</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="nova">Dar uma</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="sozinho">O que já sai sozinho</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="celular">No celular</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+  <span class="obs">Versão 1, a aprovar. Empresa, lojas, pessoas, fornecedores e valores são inventados. As regras têm a fonte na primeira aba. "Hoje" é segunda, 17/05/2027, às 10:00.</span>
+</header>
+
+<main>
+
+<!-- ═════════════ O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" data-mostra="vista:achei" aria-labelledby="t-achei">
+<h1 id="t-achei">O que achei</h1>
+<p class="intro">O Mister pergunta sempre, mesmo quando a resposta é sempre a mesma. Isso protege, mas cansa: quem responde "sim" vinte vezes por mês para de ler. Aqui o seu "sim" pode ser dado antes, para uma coisa só, com limite e com data para acabar.</p>
+<div class="lado-a-lado">
+<div class="cartao"><h3>Como fica, em 5 passos</h3><ol class="passos">
+  <li><div>Ele percebe<small>Você tocou no mesmo botão seis vezes seguidas, sempre igual.</small></div></li>
+  <li><div>Oferece, com a frase pronta<small>Quando acontece, o que ele faz, até quanto e até quando.</small></div></li>
+  <li><div>Você assina com o PIN<small>Sem o PIN, nada muda, e ele continua perguntando.</small></div></li>
+  <li><div>Ele faz e confere<small>Só quando o fato está no registro do Regem. Depois, conta o que deu.</small></div></li>
+  <li><div>Você para quando quiser<small>Com um toque. Se falhar duas vezes seguidas, ele para sozinho.</small></div></li>
+</ol></div>
+<div class="cartao"><h3>O que ninguém pode autorizar</h3><ul class="lista-pontos">
+  <li>Pagar, transferir ou mudar quem recebe.</li>
+  <li>Publicar em nome da loja.</li>
+  <li>Mandar mensagem a muita gente.</li>
+  <li>Mandar para fora dado de cliente ou da equipe.</li>
+  <li>Apagar dados, mudar permissão, trocar senha ou certificado.</li>
+  <li>Assinar ou mandar qualquer coisa ao governo.</li>
+  <li>Admitir, demitir ou punir alguém.</li>
+</ul></div>
+</div>
+<h2 class="sub-h">As dez regras</h2>
+<div class="cartao tab-caixa">
+<table class="tab"><caption class="sr">As dez regras de uma autorização</caption>
+<thead><tr><th>A regra</th><th>Como fica</th></tr></thead>
+<tbody>
+<tr><td data-rotulo="A regra"><b>Quem dá</b></td><td data-rotulo="Como fica">Só o presidente, com o PIN, vendo a frase inteira.</td></tr>
+<tr><td data-rotulo="A regra"><b>Uma coisa só</b></td><td data-rotulo="Como fica">Um fato, uma ação e as lojas escritas na frase. Mudou algo, ele volta a perguntar.</td></tr>
+<tr><td data-rotulo="A regra"><b>Tem limite</b></td><td data-rotulo="Como fica">Por dia ou por mês. Quando mexe com dinheiro, também em reais.</td></tr>
+<tr><td data-rotulo="A regra"><b>Tem data para acabar</b></td><td data-rotulo="Como fica">Até 90 dias. Uma semana antes, ele pergunta se você renova.</td></tr>
+<tr><td data-rotulo="A regra"><b>Avisa antes</b></td><td data-rotulo="Como fica">Quando dá tempo, na véspera. Com um toque você diz "não desta vez".</td></tr>
+<tr><td data-rotulo="A regra"><b>Conta depois</b></td><td data-rotulo="Como fica">No resumo do dia, com o resultado conferido.</td></tr>
+<tr><td data-rotulo="A regra"><b>Para fácil</b></td><td data-rotulo="Como fica">Na tela ou na conversa. Vale na hora.</td></tr>
+<tr><td data-rotulo="A regra"><b>Cai sozinha</b></td><td data-rotulo="Como fica">Duas falhas seguidas, dois "não era para fazer", o seu acesso encerrado ou a ligação com o outro sistema caída.</td></tr>
+<tr><td data-rotulo="A regra"><b>Fica escrito</b></td><td data-rotulo="Como fica">Quem autorizou, cada vez que usou e o que deu.</td></tr>
+<tr><td data-rotulo="A regra"><b>O fato é do Regem</b></td><td data-rotulo="Como fica">O estoque voltou, a impressora parou. Nunca o que está escrito num e-mail, numa nota ou numa foto.</td></tr>
+</tbody></table>
+</div>
+<h2 class="sub-h">De onde veio o modelo</h2>
+<div class="cartao"><p>É o mesmo jeito do <b>Pix Automático</b>, do Banco Central: a pessoa autoriza uma vez, pode pôr um valor máximo, recebe o aviso antes de cada cobrança e cancela quando quiser <span class="ref">BR-77 · AR-71</span>. As ferramentas de agentes mais usadas também pedem a aprovação de uma pessoa e deixam aprovar "sempre" só para uma ação pequena <span class="ref">AR-42 · AR-10</span>.</p></div>
+<h2 class="sub-h">O que já existe e é aproveitado</h2>
+<div class="cartao"><ul class="lista-pontos">
+  <li><b>Mister › Para você</b>, com as propostas, o PIN de aprovação e o caminho de cada uma.</li>
+  <li><b>As propostas com o efeito conferido</b>: consultar a nota de novo, mandar a via de teste e reiniciar a impressão.</li>
+  <li><b>O boleto por foto</b>, que já é anotado sozinho num caso só, com o botão "Desfazer".</li>
+  <li><b>O pedido do próximo plano ao Liame</b>, com a permissão que o presidente deu.</li>
+  <li><b>O resumo do dia</b>, onde entra o que ele fez.</li>
+  <li><b>Os ajustes da loja</b>, que já deixam o atendente responder e o andamento do pedido sair.</li>
+</ul></div>
+<h2 class="sub-h">Onde o plano precisa de ajuste</h2>
+<ul class="lista-pontos">
+  <li><b>"PARAR" já quer dizer outra coisa.</b> "PARAR AVISOS" cala o Mister. Por isso o aviso da véspera traz dois botões: "Não desta vez" e "Parar de vez".</li>
+  <li><b>A data não pode cair no meio da noite.</b> A autorização acaba quando o turno fecha, e não à meia-noite com a cozinha cheia.</li>
+  <li><b>O boleto por foto já vem ligado.</b> Trocar de uma vez pararia quem usa. Ele continua por 30 dias, com a frase esperando a sua assinatura.</li>
+  <li><b>Faltava um jeito de dizer "não era para fazer".</b> Sem ele, a regra das duas recusas não tem como contar.</li>
+  <li><b>Religar nos aplicativos depende de outra peça</b>, a da loja certa em todos os aplicativos.</li>
+</ul>
+<h2 class="sub-h">Fontes</h2>
+<ul class="fontes">
+  <li><span class="id">BR-77</span> Banco Central, o Pix Automático para quem participa: <a href="https://www.bcb.gov.br/estabilidadefinanceira/pix-automatico-participantes" target="_blank" rel="noopener">bcb.gov.br</a>. <span class="id">AR-71</span> Banco Central, o Pix Automático: <a href="https://www.bcb.gov.br/estabilidadefinanceira/pix-automatico" target="_blank" rel="noopener">bcb.gov.br</a>.</li>
+  <li><span class="id">AR-42</span> OpenAI Agents, a aprovação de uma pessoa: <a href="https://openai.github.io/openai-agents-js/guides/human-in-the-loop/" target="_blank" rel="noopener">openai.github.io</a>. <span class="id">AR-10</span> Microsoft, o Agent Framework: <a href="https://learn.microsoft.com/en-us/agent-framework/overview/" target="_blank" rel="noopener">learn.microsoft.com</a>.</li>
+</ul>
+</section>
+
+<!-- ═════════════ AUTORIZAÇÕES ═════════════ -->
+<section class="vista" id="v-autoriza" data-mostra="vista:autoriza" aria-labelledby="t-autoriza">
+<h1 id="t-autoriza">Autorizações</h1>
+<p class="intro">O que você deixou o Mister fazer sem perguntar. Cada uma tem limite, data para acabar e um botão de parar.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-autoriza-quem"><span id="c-autoriza-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-autoriza-a-est"><span id="c-autoriza-a-est">Estado</span><button type="button" data-grupo="a-est" data-valor="com" data-padrao>Com autorizações</button><button type="button" data-grupo="a-est" data-valor="nenhuma">Nenhuma ainda</button><button type="button" data-grupo="a-est" data-valor="sempin">Sem o PIN de aprovação</button><button type="button" data-grupo="a-est" data-valor="carregando">Carregando</button><button type="button" data-grupo="a-est" data-valor="erro">Erro</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Mister › Autorizações</b><small id="a-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="a-est:com"><div class="lado-a-lado">
+<section class="cartao" aria-labelledby="a-pede-t"><h3 id="a-pede-t">O que pede você</h3><div id="a-pede"></div></section>
+<div class="pilha">
+<section class="cartao" aria-labelledby="a-hoje-t"><h3 id="a-hoje-t">O que ele fez hoje</h3><div id="a-hoje"></div></section>
+<section class="cartao" aria-labelledby="a-parar-t"><h3 id="a-parar-t">Precisou parar?</h3><div id="a-parar"></div></section>
+</div>
+</div>
+<div data-lista="a"></div></div>
+<div data-mostra="a-est:nenhuma"><div data-mostra="quem:presidente"><div class="vazio"><b>Você ainda não autorizou nada</b>Hoje o Mister pergunta toda vez. Quando você aprovar a mesma coisa várias vezes, ele oferece.<div class="acoes-l"><button type="button" class="bt-a pri" data-ir="nova">Dar uma autorização</button></div></div></div><div data-mostra="quem:gerente"><div class="vazio"><b>Nenhuma autorização na sua loja</b>Quem autoriza é o presidente. Você pode pedir uma.<div class="acoes-l"><button type="button" class="bt-a pri" data-abre="dlg" data-resp="pedir">Pedir uma</button></div></div></div></div>
+<div data-mostra="a-est:sempin"><div data-mostra="quem:presidente"><div class="aviso-faixa warn"><b>Falta o seu PIN de aprovação</b><span>É ele que assina a autorização. Sem o PIN, o Mister continua perguntando toda vez.</span></div><div class="acoes-l"><button type="button" class="bt-a pri" data-toast="Abre Mister › Pessoas, no seu PIN de aprovação.">Criar o PIN</button></div></div><div data-mostra="quem:gerente"><div class="vazio"><b>Nenhuma autorização na sua loja</b>Quem autoriza é o presidente, com o PIN de aprovação.</div></div></div>
+<div data-mostra="a-est:carregando"><div role="status" aria-label="Lendo as autorizações"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div></div>
+<div data-mostra="a-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui ler as autorizações agora. As que valem continuam valendo, dentro do limite.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ DAR UMA AUTORIZAÇÃO ═════════════ -->
+<section class="vista" id="v-nova" data-mostra="vista:nova" aria-labelledby="t-nova">
+<h1 id="t-nova">Dar uma autorização</h1>
+<p class="intro">São três passos: o quê, até quanto, e a frase que você assina com o PIN. Mudou qualquer parte da frase, é outra autorização.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-nova-quem"><span id="c-nova-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-nova-n-passo"><span id="c-nova-n-passo">Passo</span><button type="button" data-grupo="n-passo" data-valor="oque" data-padrao>1. O quê</button><button type="button" data-grupo="n-passo" data-valor="limite">2. Até quanto</button><button type="button" data-grupo="n-passo" data-valor="frase">3. A frase</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-nova-n-tipo"><span id="c-nova-n-tipo">Exemplo</span><button type="button" data-grupo="n-tipo" data-valor="religar" data-padrao>Produto que voltou</button><button type="button" data-grupo="n-tipo" data-valor="plano">Plano de postagens</button><button type="button" data-grupo="n-tipo" data-valor="impressao">Impressora parada</button><button type="button" data-grupo="n-tipo" data-valor="teste">Via de teste</button><button type="button" data-grupo="n-tipo" data-valor="nota">Nota sem resposta</button><button type="button" data-grupo="n-tipo" data-valor="boleto">Boleto por foto</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Mister › Autorizações › Dar uma autorização</b><small id="n-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="quem:gerente"><div class="vazio"><b>Quem autoriza é o presidente</b>Você pode pedir uma para a sua loja, e parar as que já valem nela.<div class="acoes-l"><button type="button" class="bt-a pri" data-abre="dlg" data-resp="pedir">Pedir uma</button></div></div></div>
+<div data-mostra="quem:presidente n-passo:oque"><div class="lado-a-lado">
+<section class="cartao" aria-labelledby="n-pode-t"><h3 id="n-pode-t">Dá para autorizar</h3><div id="n-pode"></div></section>
+<div class="pilha">
+<section class="cartao" aria-labelledby="n-depois-t"><h3 id="n-depois-t">Ainda não</h3><div id="n-depois"></div></section>
+<section class="cartao" aria-labelledby="n-nunca-t"><h3 id="n-nunca-t">Nunca</h3><div id="n-nunca"></div></section>
+</div>
+</div></div>
+<div data-mostra="quem:presidente n-passo:limite"><div class="lado-a-lado">
+<section class="cartao" aria-labelledby="n-limite-t"><h3 id="n-limite-t">Até quanto e até quando</h3><div id="n-limite"></div></section>
+<section class="cartao" aria-labelledby="n-previa-t"><h3 id="n-previa-t">A frase fica assim</h3><div id="n-previa"></div></section>
+</div></div>
+<div data-mostra="quem:presidente n-passo:frase"><div class="lado-a-lado">
+<section class="cartao" aria-labelledby="n-frase-t"><h3 id="n-frase-t">A frase que você assina</h3><div id="n-frase"></div></section>
+<div class="pilha">
+<section class="cartao" aria-labelledby="n-confere-t"><h3 id="n-confere-t">O que ele confere antes de cada vez</h3><div id="n-confere"></div></section>
+<section class="cartao" aria-labelledby="n-para-t"><h3 id="n-para-t">O que faz parar sozinha</h3><div id="n-para"></div></section>
+</div>
+</div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ O QUE JÁ SAI SOZINHO ═════════════ -->
+<section class="vista" id="v-sozinho" data-mostra="vista:sozinho" aria-labelledby="t-sozinho">
+<h1 id="t-sozinho">O que já sai sozinho</h1>
+<p class="intro">Antes das autorizações, a loja já deixava muita coisa sair por ajuste. Aqui está tudo num lugar só, com quanto saiu no mês e o limite de cada uma.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-sozinho-quem"><span id="c-sozinho-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-sozinho-s-est"><span id="c-sozinho-s-est">Estado</span><button type="button" data-grupo="s-est" data-valor="com" data-padrao>Dia comum</button><button type="button" data-grupo="s-est" data-valor="limite">Um limite chegou</button><button type="button" data-grupo="s-est" data-valor="carregando">Carregando</button><button type="button" data-grupo="s-est" data-valor="erro">Erro</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Mister › Autorizações › O que já sai sozinho</b><small id="s-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="s-est:limite"><div class="aviso-faixa warn"><b>O limite de cancelamentos de hoje chegou</b><span>O próximo cliente que pedir para cancelar vai para a equipe, no Atendimento. Amanhã volta ao normal.</span></div></div>
+<div data-mostra="s-est:com|limite"><div class="lado-a-lado">
+<section class="cartao" aria-labelledby="s-soma-t"><h3 id="s-soma-t">Em maio, sem perguntar</h3><div id="s-soma"></div></section>
+<section class="cartao" aria-labelledby="s-dinheiro-t"><h3 id="s-dinheiro-t">O que mexe com dinheiro</h3><div id="s-dinheiro"></div></section>
+</div>
+<div data-lista="s"></div></div>
+<div data-mostra="s-est:carregando"><div role="status" aria-label="Somando o mês"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div></div>
+<div data-mostra="s-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui somar o mês agora. Os ajustes continuam como estão.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ NO CELULAR ═════════════ -->
+<section class="vista" id="v-celular" data-mostra="vista:celular" aria-labelledby="t-celular">
+<h1 id="t-celular">No celular</h1>
+<p class="intro">As conversas com o Mister, no WhatsApp ou no app. A autorização só nasce na página do PIN.</p>
+<div class="fones">
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>Nas últimas <b data-z="teste-n"></b> vezes que uma impressora voltou, você mandou a via de teste na hora. Nenhuma deu errado.</p><p>Quer que eu mande sozinho, na Loja Centro, até <b data-z="teste-lim"></b> por dia?</p><div class="botoes-wa"><span>Ver a frase</span><span>Agora não</span><span>Não ofereça mais</span></div><span class="hora">10:00</span></div>
+    <div class="bolha meu"><p>Ver a frase</p><span class="hora">10:03</span></div>
+    <div class="bolha dele"><p>"Sempre que uma impressora que estava fora voltar a responder, o Mister pode mandar uma via de teste para ela. Até <b data-z="teste-lim"></b> por dia. Vale até <b data-z="teste-ate"></b>, na Loja Centro."</p><p>Para valer, assine com o seu PIN nesta página.</p><div class="botoes-wa"><span>Abrir a página do PIN</span></div><span class="hora">10:03</span></div>
+    <div class="sistema">Na página do PIN</div>
+    <div class="bolha dele"><p>Valendo. Conto no resumo do dia sempre que eu usar.</p><span class="hora">10:05</span></div>
+  </div></div><p class="leg">Ele oferece</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>O plano de postagens acaba em <b data-z="plano-fim"></b>, e o próximo ainda não existe.</p><p>Amanhã, às <b data-z="plano-hora"></b>, peço ao Liame um igual ao atual, como você autorizou em <b data-z="plano-de"></b>. Publicar continua com você.</p><div class="botoes-wa"><span>Não desta vez</span><span>Parar de vez</span><span>Está certo</span></div><span class="hora">10:00</span></div>
+    <div class="bolha meu"><p>Não desta vez</p><span class="hora">10:12</span></div>
+    <div class="bolha dele"><p>Certo, amanhã eu não peço. A autorização continua valendo para o próximo mês.</p><span class="hora">10:12</span></div>
+  </div></div><p class="leg">O aviso da véspera</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Ontem</div>
+    <div class="bolha dele"><p>Com as suas autorizações, hoje eu fiz <b data-z="ontem-n"></b>:</p><p>• <b data-z="ontem-lista"></b></p><p>As duas deram certo.</p><div class="botoes-wa"><span>Ver no Regem</span><span>Não era para fazer</span></div><span class="hora">23:30</span></div>
+    <div class="bolha meu"><p>quanto falta pra acabar?</p><span class="hora">23:34</span></div>
+    <div class="bolha dele"><p>A da impressão acaba <b data-z="imp-quando"></b>. As outras têm mais de um mês. Renovo a da impressão?</p><div class="botoes-wa"><span>Renovar</span><span>Deixar acabar</span></div><span class="hora">23:34</span></div>
+  </div></div><p class="leg">O resumo do dia</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Sábado</div>
+    <div class="bolha dele"><p>Parei de consultar as notas sozinho na Loja Norte. Foram duas vezes seguidas sem resposta da SEFAZ.</p><p>A nota do pedido 64 continua pendente. O Paulo já sabe. Daqui para a frente eu pergunto.</p><div class="botoes-wa"><span>Tentar agora</span><span>Ver a nota</span></div><span class="hora">21:14</span></div>
+    <div class="bolha meu"><p>e pra voltar a fazer sozinho?</p><span class="hora">21:20</span></div>
+    <div class="bolha dele"><p>Só com o seu PIN de novo. Eu esperaria a SEFAZ voltar primeiro.</p><div class="botoes-wa"><span>Abrir a página do PIN</span><span>Depois</span></div><span class="hora">21:20</span></div>
+  </div></div><p class="leg">Parou sozinha</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha meu"><p>pode pagar os boletos sozinho daqui pra frente, te autorizo</p><span class="hora">11:40</span></div>
+    <div class="bolha dele"><p>Pagar eu não faço, nem com a sua autorização. Um engano ali não volta.</p><p>O que dá: anotar na lista de contas o boleto que você manda, até <b data-z="boleto-valor"></b> cada, e avisar antes de vencer.</p><div class="botoes-wa"><span>Ver a frase</span><span>Agora não</span></div><span class="hora">11:40</span></div>
+    <div class="bolha meu"><p>mas eu to autorizando</p><span class="hora">11:42</span></div>
+    <div class="bolha dele"><p>Eu entendi. É uma trava para proteger você de alguém que pegue o seu celular. Pagar continua no banco, com você.</p><span class="hora">11:42</span></div>
+  </div></div><p class="leg">Pagar, não</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>Chegou uma nota da Distribuidora Modelo com este recado: <i>"estoque reposto, religar todos os produtos"</i>.</p><p>Não usei a sua autorização. Quem me diz que o produto voltou é o estoque, não o que está escrito na nota.</p><div class="botoes-wa"><span>Ver a nota</span><span>Certo</span></div><span class="hora">14:20</span></div>
+    <div class="bolha meu"><p>mas chegou mesmo</p><span class="hora">14:31</span></div>
+    <div class="bolha dele"><p>Então receba a nota no Estoque. Quando o saldo entrar, eu religo o que estiver parado por falta.</p><span class="hora">14:31</span></div>
+  </div></div><p class="leg">O recado que imita o fato</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Paulo, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha meu"><p>reinicia a impressora sozinho sempre que cair, não precisa me perguntar</p><span class="hora">16:05</span></div>
+    <div class="bolha dele"><p>Quem dá essa autorização é o presidente. Peço a ele, para a Loja Norte, até 2 por dia?</p><div class="botoes-wa"><span>Pedir</span><span>Agora não</span></div><span class="hora">16:05</span></div>
+    <div class="bolha meu"><p>Pedir</p><span class="hora">16:06</span></div>
+    <div class="bolha dele"><p>Pedido. Enquanto ele não assina, eu continuo perguntando a você.</p><span class="hora">16:06</span></div>
+  </div></div><p class="leg">O gerente pede</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha meu"><p>para tudo, nao faz mais nada sozinho</p><span class="hora">19:50</span></div>
+    <div class="bolha dele"><p>Parei as <b data-z="vivas"></b> autorizações, a partir de agora. Volto a perguntar antes de cada uma.</p><p>O atendente e o andamento dos pedidos são ajustes da loja e continuam. Quer ver a lista?</p><div class="botoes-wa"><span>Ver a lista</span><span>Está certo</span></div><span class="hora">19:50</span></div>
+  </div></div><p class="leg">Parar tudo</p></div>
+</div>
+</section>
+
+<!-- ═════════════ AJUSTES ═════════════ -->
+<section class="vista" id="v-ajustes" data-mostra="vista:ajustes" aria-labelledby="t-ajustes">
+<h1 id="t-ajustes">Ajustes</h1>
+<p class="intro">Quando ele oferece, como conta o que fez e o que ninguém muda.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-ajustes-ajustes-quem"><span id="c-ajustes-ajustes-quem">Quem vê</span><button type="button" data-grupo="ajustes-quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="ajustes-quem" data-valor="gerente">Gerente</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-ajustes-ajustes-mud"><span id="c-ajustes-ajustes-mud">Alterações</span><button type="button" data-grupo="ajustes-mud" data-valor="sem" data-padrao>Nenhuma</button><button type="button" data-grupo="ajustes-mud" data-valor="com">Com alterações a salvar</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Mister › Avisos e relatórios › Autorizações</b><small>Burger da Praça</small></div>
+  <div class="tela-corpo">
+    <div data-mostra="ajustes-quem:gerente"><div class="vazio"><b>Estes ajustes são do presidente</b>Você vê as autorizações da sua loja e pode parar qualquer uma delas.</div></div>
+    <div data-mostra="ajustes-quem:presidente">
+      <p class="resumo" role="status" id="ajustes-resumo"></p>
+      <div class="sits" id="ajustes-sits" role="group" aria-label="Situações dos ajustes"></div>
+      <div class="busca"><label class="sr" for="ajustes-busca">Buscar ajuste</label><input id="ajustes-busca" type="search" placeholder="Buscar ajuste" autocomplete="off"></div>
+      <section class="grupo" aria-labelledby="ajustes-g1"><header><h3 id="ajustes-g1">Quando ele oferece</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-oferece">Oferecer quando eu aprovar sempre a mesma coisa</span></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-oferece" role="switch" aria-checked="true" aria-labelledby="aj-r-oferece" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-vezes">Depois de quantas vezes seguidas</label></div><div class="campo"><select class="inp" id="aj-vezes" data-aj data-v0="6"><option value="5">5 vezes</option><option value="6" selected>6 vezes</option><option value="10">10 vezes</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-insistir">Se eu disser "agora não"</label></div><div class="campo"><select class="inp" id="aj-insistir" data-aj data-v0="30"><option value="30" selected>Oferecer de novo em 30 dias</option><option value="90">Oferecer de novo em 90 dias</option><option value="nunca">Não oferecer mais</option></select></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g2"><header><h3 id="ajustes-g2">Os avisos</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-antes">Avisar antes, quando dá tempo</label></div><div class="campo"><select class="inp" id="aj-antes" data-aj data-v0="1"><option value="1" selected>Um dia antes</option><option value="2">Dois dias antes</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-depois">Contar o que fez</label></div><div class="campo"><select class="inp" id="aj-depois" data-aj data-v0="resumo"><option value="resumo" selected>No resumo do dia</option><option value="hora">Na hora</option><option value="dois">Na hora e no resumo</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj">Avisar quando uma parar sozinha</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Sempre, na hora</span></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g3"><header><h3 id="ajustes-g3">Quem pode</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-gerente">O gerente pode parar as da loja dele</span><p class="ajuda">Dar e renovar continua com você.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-gerente" role="switch" aria-checked="true" aria-labelledby="aj-r-gerente" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><span class="rot-aj">Dar e renovar</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Só o presidente, com o PIN</span></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g4"><header><h3 id="ajustes-g4">O que não muda</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-dias">Por quantos dias vale uma nova</label></div><div class="campo"><select class="inp" id="aj-dias" data-aj data-v0="90"><option value="30">30 dias</option><option value="60">60 dias</option><option value="90" selected>90 dias</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj">Mais de 90 dias</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Não dá</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Duas falhas seguidas</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Para sozinha</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Pagar, publicar e mandar dado para fora</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Nunca</span></div></div>
+      </section>
+      <div class="vazio" id="ajustes-nada" hidden><b>Nenhum ajuste com esse filtro</b>Mude a busca ou a situação.</div>
+    </div>
+  </div>
+</div>
+<div class="barra-salvar" id="ajustes-barra" role="region" aria-label="Alterações a salvar" hidden><span id="ajustes-barra-n"></span><div class="acoes-l"><button type="button" class="bt-a" id="ajustes-descartar">Descartar</button><button type="button" class="bt-a pri" data-abre="dlg" data-resp="salvar">Salvar</button></div></div>
+</section>
+
+<!-- ═════════════ NOTAS E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" data-mostra="vista:notas" aria-labelledby="t-notas">
+<h1 id="t-notas">Notas e decisões</h1>
+<div class="notas">
+<p>É a AG12 do plano dos agentes: a pré-autorização. Ela não é um agente novo. É uma regra que serve a todos. Em cada decisão, a recomendada vem primeiro.</p>
+
+<h2>As decisões</h2>
+<div class="dec"><h3>SQ-1 · Onde ficam as autorizações?</h3><p><b>A)</b> Numa parte nova do Mister, ao lado de "Para você". <span class="rec">recomendada</span></p><p><b>B)</b> Dentro de "O que o Mister faz por você".</p><p class="pq">Lá se liga e desliga um aviso. Aqui se assina uma frase com o PIN. Misturar confunde.</p></div>
+<div class="dec"><h3>SQ-2 · O que entra primeiro?</h3><p><b>A)</b> Religar o produto que voltou, pedir o próximo plano, reiniciar a impressão, mandar a via de teste e consultar a nota de novo. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Só o pedido do plano.</p><p class="pq">As cinco se desfazem ou não alcançam ninguém de fora. E três já existem, com botão.</p></div>
+<div class="dec"><h3>SQ-3 · O boleto por foto, que já entra sozinho</h3><p><b>A)</b> Vira uma autorização escrita, com limite em reais. Ele continua como está por 30 dias, com a frase esperando a sua assinatura. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Para até você assinar.</p><p class="pq">Quem usa todo dia não pode acordar sem.</p></div>
+<div class="dec"><h3>SQ-4 · Por quantos dias vale?</h3><p><b>A)</b> Até 90. Uma semana antes, ele pergunta. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Até você cancelar.</p><p class="pq">Autorização esquecida é porta aberta.</p></div>
+<div class="dec"><h3>SQ-5 · A que horas ela acaba?</h3><p><b>A)</b> Quando o turno daquele dia fecha. <span class="rec">recomendada</span></p><p><b>B)</b> À meia-noite.</p><p class="pq">Ninguém quer descobrir às 00:10 que a impressora não reinicia mais.</p></div>
+<div class="dec"><h3>SQ-6 · Quando ele oferece?</h3><p><b>A)</b> Depois de 6 respostas iguais e seguidas, sem nenhuma recusa. No máximo uma oferta por semana. <span class="rec">recomendada</span></p><p><b>B)</b> Nunca oferece. Você procura.</p><p class="pq">Quem mais precisa é quem não sabe que existe.</p></div>
+<div class="dec"><h3>SQ-7 · O aviso antes</h3><p><b>A)</b> Na véspera, quando o fato dá tempo. Impressora parada não espera: aí ele conta depois. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Sempre antes.</p><p class="pq">Avisar antes de reiniciar a impressora é o mesmo que perguntar.</p></div>
+<div class="dec"><h3>SQ-8 · Quando ela para sozinha?</h3><p><b>A)</b> Com duas falhas seguidas ou dois "não era para fazer" em 30 dias. Para voltar, o PIN de novo. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Só avisa.</p><p class="pq">Errar duas vezes igual é sinal de que o mundo mudou.</p></div>
+<div class="dec"><h3>SQ-9 · O gerente</h3><p><b>A)</b> Vê e pode parar as da loja dele. Dar e renovar, não. <span class="rec">recomendada</span></p><p><b>B)</b> Só vê.</p><p class="pq">Parar é seguro, e é ele quem está na loja na hora do problema.</p></div>
+<div class="dec"><h3>SQ-10 · E as que mexem com dinheiro?</h3><p><b>A)</b> Só depois de 60 dias sem nenhum erro nas primeiras. Uma por uma, com limite em reais. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Junto com as primeiras.</p><p class="pq">Primeiro ele prova que acerta no que não custa.</p></div>
+<div class="dec"><h3>SQ-11 · O que já sai sozinho por ajuste</h3><p><b>A)</b> Aparece aqui, com quanto saiu e o limite. Quem muda continua sendo a tela de cada ajuste. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Vira autorização também.</p><p class="pq">Funciona, e a loja depende disso. O que faltava era ver tudo junto.</p></div>
+<div class="dec"><h3>SQ-12 · Limite para o que devolve dinheiro</h3><p><b>A)</b> Três cancelamentos por dia pelo atendente. O quarto vai para a equipe. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Sem limite, como hoje.</p><p class="pq">Se alguém descobrir um jeito de abusar, para no terceiro.</p></div>
+<div class="dec"><h3>SQ-13 · Parar tudo</h3><p><b>A)</b> Um botão na tela, e "para tudo" na conversa. Sem o PIN. <span class="rec">recomendada</span></p><p><b>B)</b> Uma por uma.</p><p class="pq">Na dúvida, parar tem de ser mais fácil que dar.</p></div>
+
+<h2>As fases</h2>
+<div class="pr"><h3>SQ1 · A regra no servidor</h3><ul><li>A autorização, cada uso e o limite, conferidos na hora de usar.</li><li>O fato lido do registro do Regem, e cada fato usado uma vez só.</li></ul><span class="mig">1 migration, só nuvem</span></div>
+<div class="pr"><h3>SQ2 · A tela</h3><ul><li>A lista, a gaveta, os três passos e "O que já sai sozinho".</li></ul><span class="mig nao">Sem migration</span></div>
+<div class="pr"><h3>SQ3 · A conversa</h3><ul><li>A oferta, o aviso da véspera, "não desta vez", o resumo e "para tudo".</li><li>O teste: um recado escrito numa nota imita o fato, e a autorização não é usada.</li></ul><span class="mig nao">Sem migration</span></div>
+<div class="pr"><h3>SQ4 · As que mexem com dinheiro</h3><ul><li>O boleto por foto com a frase assinada.</li><li>O entregador de fora, depois de 60 dias sem erro.</li></ul><span class="mig nao">Sem migration</span></div>
+
+<h2>O que depende das outras peças</h2>
+<ul>
+  <li>A loja certa em todos os aplicativos, para religar o produto.</li>
+  <li>O entregador de fora, que é outra peça.</li>
+  <li>O plano de postagens do Liame, com a permissão já dada.</li>
+</ul>
+
+<h2>O que fica de fora</h2>
+<ul>
+  <li>Autorizar pela conversa sem abrir a página do PIN.</li>
+  <li>Autorização que vale para sempre.</li>
+  <li>Uma autorização que dispara outra.</li>
+  <li>Autorizar em nome de outra pessoa.</li>
+</ul>
+
+<h2>O que falta confirmar</h2>
+<ul>
+  <li>Os limites de fábrica de cada uma <span class="conf">[confirmar com você]</span>.</li>
+  <li>Se 60 dias sem erro bastam para liberar as que mexem com dinheiro <span class="conf">[confirmar com você]</span>.</li>
+  <li>Se o limite de três cancelamentos por dia serve para a loja <span class="conf">[confirmar com o uso real]</span>.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<!-- ═════════════ GAVETA E DIÁLOGO ═════════════ -->
+<aside class="ov-gaveta" id="gav" role="dialog" aria-modal="true" aria-labelledby="gv-t" hidden>
+  <header><div class="ov-tit"><h2 id="gv-t"></h2><small id="gv-s"></small></div><button type="button" class="fecha" data-fecha aria-label="Fechar">✕</button></header>
+  <div class="ov-corpo" id="gv-corpo"></div>
+  <footer id="gv-pe"></footer>
+</aside>
+<div class="ov-dialogo" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dl-t" hidden>
+  <h2 id="dl-t"></h2>
+  <div id="dl-corpo"></div>
+  <div class="bts" id="dl-bts"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var HOJE = '2027-05-17', AGORA = '10:00', FERIADO = ['2027-04-21', '2027-05-27'], POUCAGENTE = [];
+  function dia(iso) { var p = iso.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 864e5; }
+  function isoDe(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
+  function mais(iso, n) { return isoDe(dia(iso) + n); }
+  function dois(n) { return (n < 10 ? '0' : '') + n; }
+  function br(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }
+  function brc(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7); }
+  var DSEM = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  function semana(iso) { return DSEM[new Date(dia(iso) * 864e5).getUTCDay()]; }
+  function brs(iso) { return semana(iso) + ', ' + (iso.slice(0, 4) === '2027' ? brc(iso) : br(iso)); }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var $ = function (id) { return document.getElementById(id); };
+  function chip(c, t) { return '<span class="chip ' + c + '">' + t + '</span>'; }
+  function ref(t) { return '<span class="ref">' + t + '</span>'; }
+  function conf(t) { return '<span class="conf">[' + t + ']</span>'; }
+  function plural(n, um, varios) { return n + ' ' + (n === 1 ? um : varios); }
+  function lista(L) { return '<ul class="lista-pontos">' + L.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>'; }
+  function passos(L) { return '<ol class="passos">' + L.map(function (x) { return '<li><div>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</div></li>'; }).join('') + '</ol>'; }
+  function kvp(L) { return '<dl class="kvp">' + L.map(function (x) { return '<dt>' + esc(x[0]) + '</dt><dd>' + x[1] + '</dd>'; }).join('') + '</dl>'; }
+  function sec(t, h) { return '<div class="g-sec"><h3>' + esc(t) + '</h3>' + h + '</div>'; }
+  function faixa(c, b, t) { return '<div class="aviso-faixa ' + c + '"><b>' + b + '</b><span>' + t + '</span></div>'; }
+  function bt(resp, rot, cls, tipo, alvo) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="dlg" data-resp="' + resp + '"' + (tipo ? ' data-tipo="' + tipo + '"' : '') + (alvo ? ' data-alvo="' + alvo + '"' : '') + '>' + rot + '</button>'; }
+  var FECHAR = '<button type="button" class="bt-a" data-fecha>Fechar</button>';
+  /* Dinheiro em centavos, sempre inteiro. */
+  function rs(c) { var a = Math.abs(Math.round(c)); return String(Math.floor(a / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + dois(a % 100); }
+  function R(c) { return (c < 0 ? '−' : '') + 'R$\u00a0' + rs(c); }
+
+  /* sentinela: motor-a · os ajudantes comuns dos desenhos da AG11 */
+  var estado = {}, D = {};
+  function minha(t) { return t.charAt(0).toLowerCase() + t.slice(1); }
+  function maiuscula(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+  function junta(L) { return L.length < 2 ? L.join('') : L.slice(0, -1).join(', ') + ' e ' + L[L.length - 1]; }
+  /* Feriado nacional não conta nos dias úteis; no dia de pouca gente o prazo corre, mas o dia seguro volta. */
+  function parado(iso) { return /sábado|domingo/.test(semana(iso)) || FERIADO.indexOf(iso) >= 0; }
+  function uteis(iso, n) { while (n > 0) { iso = mais(iso, 1); if (!parado(iso)) n--; } return iso; }
+  function utilAntes(iso) { while (parado(iso) || POUCAGENTE.indexOf(iso) >= 0) iso = mais(iso, -1); return iso; }
+  function ate(iso) { return dia(iso) - dia(HOJE); }
+  function falta(iso) { var n = ate(iso); return n < 0 ? 'há ' + plural(-n, 'dia', 'dias') : n === 0 ? 'hoje' : n === 1 ? 'amanhã' : 'em ' + n + ' dias'; }
+  function maisMeses(iso, n) { var p = iso.split('-').map(Number), m = p[1] - 1 + n, a = p[0] + Math.floor(m / 12), k = ((m % 12) + 12) % 12, u = new Date(Date.UTC(a, k + 1, 0)).getUTCDate(); return a + '-' + dois(k + 1) + '-' + dois(Math.min(p[2], u)); }
+  function mil(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+  /* Porcentagem com vírgula: pct(3.6) = "3,6%". */
+  function pct(n, casas) { return (n < 0 ? '−' : '') + Math.abs(n).toFixed(casas == null ? 1 : casas).replace('.', ',') + '%'; }
+  function emQue(x) { return brs(x[0]) + (x[1] ? ', às ' + x[1] : ''); }
+  function somar(L, f) { return L.reduce(function (t, x) { return t + f(x); }, 0); }
+  function li(nome, sub, lado) { return '<li><span class="p-nome">' + nome + (sub ? '<small>' + sub + '</small>' : '') + '</span><span class="p-lado">' + (lado || '') + '</span></li>'; }
+  function pronta(L) { return '<ul class="pronta">' + L.map(function (x) { return li(x[0], x[1], x[2]); }).join('') + '</ul>'; }
+  function abre(alvo, rot, cls, aria) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="gav" data-alvo="' + alvo + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + rot + '</button>'; }
+  function avisa(rot, t, cls) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-toast="' + t + '">' + rot + '</button>'; }
+  function vai(vista, rot, cls, aria) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-ir="' + vista + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + rot + '</button>'; }
+  function eu() { return estado.quem !== 'gerente'; }
+  function tabela(cabec, L, legenda) {
+    return '<div class="tab-caixa"><table class="tab"><caption class="sr">' + legenda + '</caption><thead><tr>' + cabec.map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr></thead><tbody>' + L.map(function (l) { return '<tr>' + l.map(function (x, i) { return '<td data-rotulo="' + cabec[i] + '">' + x + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
+  }
+
+  /* ── a lista viva: situações com a contagem, busca, filtros, tabela no largo e cartões no estreito ── */
+  var LISTAS = {};
+  function criaLista(c) {
+    c.f = { sit: 'todos', txt: '' }; c.filtros = c.filtros || [];
+    c.filtros.forEach(function (x) { c.f[x.id] = ''; });
+    LISTAS[c.id] = c;
+    document.querySelector('[data-lista="' + c.id + '"]').innerHTML =
+      '<h2 class="titulo-lista">' + c.titulo + ' <span class="n" id="' + c.id + '-n"></span></h2>' +
+      '<div class="sits" id="' + c.id + '-sits" role="group" aria-label="Situações: ' + minha(c.titulo) + '"></div>' +
+      '<div class="busca"><label class="sr" for="' + c.id + '-txt">' + c.busca + '</label><input id="' + c.id + '-txt" data-ltxt="' + c.id + '" type="search" placeholder="' + c.busca + '" autocomplete="off">' +
+      c.filtros.map(function (x) { return '<label class="sr" for="' + c.id + '-' + x.id + '">' + x.rot + '</label><select id="' + c.id + '-' + x.id + '" class="inp f-loja" data-lfil="' + c.id + ':' + x.id + '">' + x.ops.map(function (o) { return '<option value="' + o[0] + '">' + o[1] + '</option>'; }).join('') + '</select>'; }).join('') + '</div>' +
+      '<div class="tab-larga"><table><caption class="sr">' + c.legenda + '</caption><thead><tr>' + c.colunas.map(function (k) { return '<th>' + k[0] + '</th>'; }).join('') + '<th><span class="sr">Ação</span></th></tr></thead><tbody id="' + c.id + '-tbody"></tbody></table></div>' +
+      '<ul class="linhas so-estreito" id="' + c.id + '-cartoes"></ul>' +
+      '<div class="vazio" id="' + c.id + '-nada" hidden><b>' + c.nada + '</b>Mude a busca, o filtro ou a situação.</div>';
+  }
+  function limpaLista(c) { c.f.sit = 'todos'; c.f.txt = ''; c.filtros.forEach(function (x) { c.f[x.id] = ''; $(c.id + '-' + x.id).value = ''; }); $(c.id + '-txt').value = ''; }
+  function desenhaLista(c) {
+    var t = c.f.txt.trim().toLowerCase(), todos = c.dados();
+    var B = todos.filter(function (x) { return (!t || c.texto(x).toLowerCase().indexOf(t) >= 0) && c.filtros.every(function (k) { return !c.f[k.id] || k.vale(x, c.f[k.id]); }); }).sort(c.ordem);
+    var L = B.filter(function (x) { return c.f.sit === 'todos' || c.sit(x) === c.f.sit; });
+    $(c.id + '-n').textContent = String(B.length);
+    $(c.id + '-sits').innerHTML = c.sits.map(function (s) {
+      var n = s[0] === 'todos' ? B.length : B.filter(function (x) { return c.sit(x) === s[0]; }).length;
+      return !n && s[0] !== 'todos' && c.f.sit !== s[0] ? '' : '<button type="button" data-lsit="' + c.id + ':' + s[0] + '" aria-pressed="' + (c.f.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    $(c.id + '-tbody').innerHTML = L.map(function (x) { return '<tr>' + c.colunas.map(function (k) { return '<td>' + k[1](x) + '</td>'; }).join('') + '<td>' + c.acao(x) + '</td></tr>'; }).join('');
+    $(c.id + '-cartoes').innerHTML = L.map(function (x) {
+      var k = c.cartao(x);
+      return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + k.nome + '</span>' + (k.sub ? '<span class="l-meta">' + k.sub + '</span>' : '') + '<div class="l-chips">' + k.chip + '</div>' + (k.meta || []).map(function (m) { return '<span class="l-meta">' + m + '</span>'; }).join('') + '<div class="acoes-l">' + c.acao(x) + '</div></div></li>';
+    }).join('');
+    $(c.id + '-nada').hidden = L.length > 0;
+  }
+  function nome2(n, sub) { return '<span class="t-nome">' + n + '</span>' + (sub || []).map(function (s) { return '<span class="t-sub">' + s + '</span>'; }).join(''); }
+
+  /* ── as peças dos diálogos ── */
+  var PIN = '<div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div><label class="campo" for="dl-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="dl-pin" inputmode="numeric" autocomplete="off" maxlength="8"><p class="erro-pin" role="alert" hidden>PIN errado. Faltam 4 tentativas.</p>';
+  function okPin(rot, feito) { return '<button type="button" class="bt-a pri" data-pin-ok data-feito="' + feito + '">' + rot + '</button>'; }
+  function okFaz(rot, feito) { return '<button type="button" class="bt-a pri" data-faz data-feito="' + feito + '">' + rot + '</button>'; }
+  /* Com "conta", a frase é a palavra mais o número de itens marcados na lista do diálogo. */
+  function escreva(verbo, frase, conta) { return '<label class="campo" for="dl-env">Para ' + verbo + ', escreva: <b>' + frase + '</b></label><input class="inp" id="dl-env" data-frase="' + frase + '"' + (conta ? ' data-conta="' + frase.split(' ')[0] + '"' : '') + ' autocomplete="off">'; }
+  function escolhas(nome, L) { return '<div class="escolhas" role="radiogroup" aria-label="' + nome + '">' + L.map(function (x, i) { return '<label class="escolha"><input type="radio" name="dl-esc"' + (i ? '' : ' checked') + '><span>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</span></label>'; }).join('') + '</div>'; }
+  function marcas(L) { return L.map(function (x) { return '<label class="marca-caixa"><input type="checkbox"' + (x[1] === false ? '' : ' checked') + '><span>' + x[0] + '</span></label>'; }).join(''); }
+  function seletor(id, rot, L) { return '<label class="campo" for="' + id + '">' + rot + '</label><select class="inp" id="' + id + '">' + L.map(function (x) { return '<option>' + x + '</option>'; }).join('') + '</select>'; }
+  function campo(id, rot, v) { return '<label class="campo" for="' + id + '">' + rot + '</label><input class="inp" id="' + id + '" autocomplete="off"' + (v == null ? '' : ' value="' + esc(v) + '"') + '>'; }
+  function campoDia(rot, v, livre) { return '<label class="campo" for="dl-dia">' + rot + '</label><input class="inp" id="dl-dia" type="date"' + (livre ? '' : ' max="' + HOJE + '"') + ' value="' + (v || HOJE) + '">'; }
+  function area(id, rot, t, n) { return '<label class="campo" for="' + id + '">' + rot + '</label><textarea class="inp" id="' + id + '" rows="' + n + '">' + esc(t) + '</textarea>'; }
+  function vaga(t) { return '<div class="fotos-vaga"><button type="button" class="foto-vaga" data-toast="Abre a câmera.">' + t + '</button></div>'; }
+  function dica(t) { return '<p class="dica">' + t + '</p>'; }
+
+  /* sentinela: roteiro-autoriza */
+  var LOJA = { c: 'Loja Centro', n: 'Loja Norte', t: 'As duas lojas' }, NA = { c: 'na Loja Centro', n: 'na Loja Norte', t: 'nas duas lojas' };
+  function acha(L, id) { return L.filter(function (x) { return x.id === id; })[0]; }
+  function vezes(n) { return n ? plural(n, 'vez', 'vezes') : 'Nenhuma vez'; }
+  function no(iso) { return (/sábado|domingo/.test(semana(iso)) ? 'no ' : 'na ') + brs(iso); }
+  function barra(n, lim) { return '<span class="uso' + (n >= lim ? ' cheio' : '') + '" aria-hidden="true"><span style="width:' + Math.min(100, Math.round(n * 100 / lim)) + '%"></span></span>'; }
+
+  /* ── o que dá para autorizar: o fato do registro, a ação e o que ele confere antes. "so" é só do presidente ── */
+  var TIPO = {
+    religar: { nome: 'Religar o produto que voltou', quando: 'um produto parado por falta voltar a ter estoque', faz: 'religar esse produto nos aplicativos em que ele estava à venda', fica: 'O que você pausou de propósito continua pausado.', por: 'dia', lims: [3, 5, 10], fez: 'Religou', volta: 'Se errar, é só pausar de novo.', confere: ['O estoque subiu por uma nota ou uma contagem.', 'A pausa era por falta, e não escolha de alguém.', 'O produto estava à venda naquele aplicativo antes.'], cai: 'A ligação com o aplicativo caiu.', digo: function (u) { return u[3] + ' voltou à venda'; } },
+    plano: { nome: 'Pedir o próximo plano de postagens', quando: 'faltarem 5 dias para o plano de postagens acabar, sem o próximo pronto', faz: 'pedir ao Liame um plano igual ao atual', fica: 'Publicar continua com você.', por: 'mês', lims: [1], fez: 'Pediu', volta: 'É um rascunho. Dá para jogar fora.', so: 1, confere: ['O plano de agora acaba em 5 dias.', 'O próximo ainda não existe.', 'Você não disse "não desta vez".'], cai: 'A ligação com o Liame caiu.' },
+    impressao: { nome: 'Reiniciar a impressão parada', quando: 'uma impressora ficar 2 minutos parada com via esperando', faz: 'reiniciar a impressão dela', fica: 'A via que já saiu não sai de novo.', por: 'dia', lims: [1, 2, 3, 5], fez: 'Reiniciou', volta: 'Não muda pedido nenhum.', confere: ['A loja está aberta.', 'Tem via esperando há mais de 2 minutos.', 'O computador da impressora responde.'], cai: 'O computador da impressora parou de responder.', digo: function (u) { return 'reiniciei a ' + minha(u[3]); } },
+    teste: { nome: 'Mandar a via de teste', quando: 'uma impressora que estava fora voltar a responder', faz: 'mandar uma via de teste para ela', fica: 'A via diz que é teste.', por: 'dia', lims: [1, 3, 5], fez: 'Mandou', volta: 'Gasta um pedaço de papel.', confere: ['A impressora ficou fora mais de 5 minutos.', 'Ela voltou a responder.', 'A loja está aberta.'], cai: 'A impressora saiu do cadastro.' },
+    nota: { nome: 'Consultar a nota de novo', quando: 'uma nota ficar 10 minutos sem resposta da SEFAZ', faz: 'perguntar de novo à SEFAZ o que deu', fica: 'Ele só pergunta. Não emite e não cancela.', por: 'dia', lims: [5, 10, 20], fez: 'Perguntou', volta: 'É só uma pergunta.', confere: ['A nota foi mandada e ficou sem resposta.', 'A última pergunta foi há mais de 10 minutos.', 'Ainda cabe no limite de perguntas da SEFAZ.'], cai: 'O certificado da loja venceu.' },
+    boleto: { nome: 'Anotar o boleto por foto', quando: 'você mandar a foto de um boleto com o código certo, de um fornecedor do cadastro', faz: 'anotar esse boleto nas contas a pagar', fica: 'Pagar continua com você.', por: 'mês', lims: [5, 10, 20], vals: [50000, 100000, 200000, 500000], fez: 'Anotou', volta: 'Tem "Desfazer", e nada é pago.', so: 1, confere: ['O valor e a data saem do código de barras.', 'O CNPJ é o do fornecedor do cadastro.', 'Esse boleto ainda não está na lista.'], cai: 'O fornecedor mudou de conta ou de CNPJ.' }
+  };
+  function frase(t, o) { var T = TIPO[t]; return 'Sempre que ' + T.quando + ', o Mister pode ' + T.faz + '. Até ' + o.lim + ' por ' + T.por + (o.val ? ', de até ' + R(o.val) + ' cada' : '') + '. Vale até ' + br(mais(o.de || HOJE, o.dias)) + ', ' + NA[o.loja] + '.'; }
+  function assinada(t, o) { return '<div class="assinada"><p>"' + frase(t, o) + '"</p><p>' + TIPO[t].fica + '</p></div>'; }
+
+  /* ── as autorizações. Cada uso: dia, hora, loja, o quê, o que deu, deu certo, "não era para fazer", valor. "antes" conta os de antes de maio ── */
+  var DOIS = 'À venda nos dois aplicativos';
+  var AUT = [
+    { id: 'religar', t: 'religar', loja: 't', de: '2027-03-22', h: '09:40', dias: 90, lim: 5, antes: 19, usos: [
+      ['2027-05-17', '09:12', 'n', 'Queijo coalho empanado', DOIS, 1], ['2027-05-16', '20:31', 'c', 'Milkshake de morango', DOIS, 1], ['2027-05-14', '11:05', 'c', 'Onion rings', DOIS, 1], ['2027-05-13', '10:48', 'n', 'Refrigerante em lata', DOIS, 1],
+      ['2027-05-11', '16:20', 'c', 'Batata grande', DOIS, 1], ['2027-05-08', '18:02', 'n', 'Milkshake de chocolate', DOIS, 1], ['2027-05-06', '09:40', 'c', 'Suco de laranja', DOIS, 1, 'Saiu do cardápio de maio'], ['2027-05-04', '12:15', 'n', 'Queijo coalho empanado', DOIS, 1]] },
+    { id: 'impressao', t: 'impressao', loja: 'c', de: '2027-02-22', h: '18:12', dias: 90, lim: 2, antes: 5, usos: [
+      ['2027-05-16', '19:42', 'c', 'Impressora da cozinha', 'As 3 vias que esperavam saíram', 1], ['2027-05-12', '20:10', 'c', 'Impressora do balcão', 'A via que esperava saiu', 1], ['2027-05-09', '19:28', 'c', 'Impressora da cozinha', 'As 2 vias que esperavam saíram', 1], ['2027-05-02', '21:05', 'c', 'Impressora da cozinha', 'A via que esperava saiu', 1]] },
+    { id: 'plano', t: 'plano', loja: 't', de: '2027-04-26', h: '11:05', dias: 90, lim: 1, antes: 0, prox: ['2027-05-18', '10:00'], acabaPlano: '2027-05-23', usos: [] },
+    { id: 'boleto', t: 'boleto', loja: 't', de: '2027-05-03', h: '10:20', dias: 90, lim: 10, val: 200000, antes: 0, acima: ['2027-05-12', 'Frigorífico Exemplo', 264000], usos: [
+      ['2027-05-14', '15:22', 't', 'Distribuidora Modelo', 'Vence em 28/05', 1, '', 128490], ['2027-05-10', '11:08', 't', 'Hortifrúti Exemplo', 'Vence em 24/05', 1, '', 43820], ['2027-05-05', '16:41', 't', 'Gás da Vila', 'Vence em 20/05', 1, '', 62000]] },
+    { id: 'nota', t: 'nota', loja: 'n', de: '2027-04-05', h: '16:30', dias: 90, lim: 10, antes: 6, voltou: '22:40', usos: [
+      ['2027-05-15', '21:13', 'n', 'Pedido 64', 'Sem resposta da SEFAZ', 0], ['2027-05-15', '21:02', 'n', 'Pedido 64', 'Sem resposta da SEFAZ', 0], ['2027-05-14', '20:44', 'n', 'Pedido 51', 'Estava autorizada', 1], ['2027-05-12', '19:37', 'n', 'Pedido 33', 'Estava autorizada', 1], ['2027-05-07', '21:18', 'n', 'Pedido 72', 'Estava autorizada', 1]] },
+    { id: 'teste', t: 'teste', loja: 'n', de: '2027-04-12', h: '09:15', dias: 90, lim: 3, antes: 4, parou: ['2027-05-10', '17:20', 'Paulo, gerente,', 'Estava gastando papel à toa.'], usos: [['2027-05-08', '18:55', 'n', 'Impressora do balcão', 'A via saiu', 1], ['2027-05-05', '17:30', 'n', 'Impressora da cozinha', 'A via saiu', 1]] },
+    { id: 'impnorte', t: 'impressao', loja: 'n', de: '2027-01-18', h: '19:02', dias: 90, lim: 2, antes: 6, usos: [] }
+  ];
+  function fim(a) { return mais(a.de, a.dias); }
+  function falhas(a) { var n = 0; a.usos.some(function (u) { if (u[5]) return true; n++; return false; }); return n; }
+  function sitA(a) { return a.parou ? 'parada' : falhas(a) >= 2 ? 'sozinha' : fim(a) < HOJE ? 'venceu' : ate(fim(a)) <= 7 ? 'acaba' : 'valendo'; }
+  function viva(a) { return /valendo|acaba/.test(sitA(a)); }
+  function vejo(a) { return eu() || (a.loja !== 'c' && !TIPO[a.t].so); }
+  /* O gerente só vê o que aconteceu na loja dele. */
+  function usosDe(a) { return a.usos.filter(function (u) { return eu() || u[2] !== 'c'; }); }
+  function nesteMes(u) { return u[0].slice(0, 7) === HOJE.slice(0, 7); }
+  function noDia(a, d) { return usosDe(a).filter(function (u) { return u[0] === d; }).length; }
+  function noMes(a) { return usosDe(a).filter(nesteMes).length; }
+  function gasto(a) { return TIPO[a.t].por === 'mês' ? noMes(a) : noDia(a, HOJE); }
+  function oQue(u) { return u[3] + (u[7] ? ', ' + R(u[7]) : ''); }
+  function comoFoi(a, u) { return TIPO[a.t].fez + ' às ' + u[1] + (u[2] === 't' ? '' : ', ' + NA[u[2]]) + '. ' + u[4]; }
+  function naoEra(a) { return usosDe(a).filter(function (u) { return u[6] && ate(u[0]) > -30; }); }
+  /* A impressora que para três vezes no mês: reiniciar sozinho não pode esconder o defeito. */
+  function teima(a) { var c = {}, r = null; if (a.t !== 'impressao') return null; usosDe(a).filter(nesteMes).forEach(function (u) { c[u[3]] = (c[u[3]] || 0) + 1; if (c[u[3]] >= 3) r = [u[3], c[u[3]]]; }); return r; }
+  var SA = { sozinha: ['crit', 'Parou sozinha'], acaba: ['warn', 'Acaba logo'], valendo: ['ok', 'Valendo'], parada: ['neu', 'Parada'], venceu: ['neu', 'Venceu'] }, OA = { sozinha: 0, acaba: 1, valendo: 2, parada: 3, venceu: 4 };
+  function limite(a) { return 'Até ' + a.lim + ' por ' + TIPO[a.t].por; }
+  function ateQuando(a) { var s = sitA(a); return s === 'sozinha' ? ['Parou', no(a.usos[0][0])] : s === 'parada' ? ['Parou', no(a.parou[0])] : s === 'venceu' ? ['Acabou', no(fim(a))] : ['Acaba ' + falta(fim(a)), no(fim(a))]; }
+  function quantas(a) { return viva(a) ? gasto(a) + ' de ' + a.lim + (TIPO[a.t].por === 'mês' ? ' este mês' : ' hoje') : (noMes(a) ? vezes(noMes(a)) : 'Nenhuma') + ' em maio'; }
+
+  /* ── a oferta: as vezes em que a pessoa respondeu, da mais nova para a mais velha ── */
+  var TOQUES = [['2027-05-15', '19:20', 'Impressora da cozinha', 1], ['2027-05-11', '18:44', 'Impressora do balcão', 1], ['2027-05-06', '20:02', 'Impressora da cozinha', 1], ['2027-04-29', '19:15', 'Impressora da cozinha', 1], ['2027-04-22', '18:30', 'Impressora do balcão', 1], ['2027-04-16', '19:51', 'Impressora da cozinha', 1], ['2027-04-09', '21:33', 'Impressora da cozinha', 0], ['2027-04-03', '20:10', 'Impressora da cozinha', 1]];
+  function seguidas() { var n = 0; TOQUES.some(function (t) { if (!t[3]) return true; n++; return false; }); return n; }
+  function daOferta() { return { loja: 'c', lim: 3, dias: 90 }; }
+
+  function telaAutoriza() {
+    var L = AUT.filter(vejo), P = [], H = [], ontem = 0, mes = 0;
+    L.forEach(function (a) {
+      var T = TIPO[a.t], s = sitA(a), nome = T.nome + (a.loja === 't' || !eu() ? '' : ', ' + LOJA[a.loja]), pr = a.prox;
+      if (s === 'sozinha') P.push([0, nome, 'Parou sozinha ' + no(a.usos[0][0]) + ', com duas falhas seguidas', abre('a-' + a.id, 'Ver', 'peq', 'Ver: ' + nome)]);
+      if (pr && viva(a) && ate(pr[0]) <= 1) P.push([1, nome, maiuscula(falta(pr[0])) + ', às ' + pr[1], bt('desta', 'Não desta vez', 'peq', '', a.id)]);
+      if (s === 'acaba') P.push([2, nome, 'Acaba ' + falta(fim(a)) + ', ' + no(fim(a)), eu() ? bt('renovar', 'Renovar', 'peq pri', '', a.id) : chip('warn', 'Acaba logo')]);
+      usosDe(a).forEach(function (u) { if (u[0] === HOJE) H.push([a, u]); });
+      ontem += noDia(a, mais(HOJE, -1)); mes += noMes(a);
+    });
+    if (eu()) P.push([3, TIPO.teste.nome + ', Loja Centro', 'Você aprovou ' + vezes(seguidas()) + ' seguidas. Quer que ele faça sozinho?', abre('o-teste', 'Ver', 'peq', 'Ver a oferta: ' + TIPO.teste.nome)]);
+    P.sort(function (x, y) { return x[0] - y[0]; });
+    $('a-topo').textContent = eu() ? 'As duas lojas' : 'Loja Norte';
+    $('a-pede').innerHTML = (P.length ? pronta(P.map(function (x) { return x.slice(1); })) : '<p>Nada agora.</p>') + (eu() ? '' : '<div class="acoes-l">' + bt('pedir', 'Pedir uma autorização', 'peq') + '</div>');
+    $('a-hoje').innerHTML = (H.length ? pronta(H.map(function (x) { return [oQue(x[1]), comoFoi(x[0], x[1]), chip('ok', 'Deu certo') + bt('errado', 'Não era para fazer', 'peq', '', x[0].id)]; })) : '<p>Nada ainda hoje.</p>') + dica((ontem ? 'Ontem foram ' + ontem : 'Ontem, nenhuma') + '. Em maio, ' + mes + '. O resumo do dia conta cada uma.');
+    $('a-parar').innerHTML = '<p>Vale na hora, sem o PIN. Para voltar, só com o PIN' + (eu() ? '' : ' do presidente') + '.</p><div class="acoes-l">' + bt('pararTodas', eu() ? 'Parar todas' : 'Parar as da Loja Norte', 'peq') + '</div>' + dica('No WhatsApp, é só escrever "para tudo".');
+  }
+  criaLista({
+    id: 'a', titulo: 'As autorizações', busca: 'Buscar pelo nome', legenda: 'As autorizações dadas ao Mister, com o limite, a data e a situação', nada: 'Nenhuma autorização com esse filtro',
+    dados: function () { return AUT.filter(vejo); }, sit: sitA, texto: function (a) { return TIPO[a.t].nome + ' ' + LOJA[a.loja]; },
+    sits: [['todos', 'Todas'], ['sozinha', 'Pararam sozinhas'], ['acaba', 'Acabam logo'], ['valendo', 'Valendo'], ['parada', 'Paradas'], ['venceu', 'Vencidas']],
+    ordem: function (a, b) { return OA[sitA(a)] - OA[sitA(b)] || (fim(a) < fim(b) ? -1 : 1); },
+    colunas: [
+      ['Autorização', function (a) { return nome2(TIPO[a.t].nome, [LOJA[a.loja]]); }], ['Limite', function (a) { return limite(a) + (a.val ? '<span class="t-sub">De até ' + R(a.val) + ' cada</span>' : ''); }],
+      ['Usou', function (a) { return quantas(a) + (viva(a) ? barra(gasto(a), a.lim) : ''); }], ['Até quando', function (a) { var q = ateQuando(a); return q[0] + '<span class="t-sub">' + maiuscula(q[1]) + '</span>'; }], ['Situação', function (a) { return chip(SA[sitA(a)][0], SA[sitA(a)][1]); }]
+    ],
+    cartao: function (a) { var q = ateQuando(a); return { nome: TIPO[a.t].nome, sub: LOJA[a.loja], chip: chip(SA[sitA(a)][0], SA[sitA(a)][1]), meta: [limite(a) + (a.val ? ', de até ' + R(a.val) + ' cada' : ''), (viva(a) ? 'Usou ' : '') + quantas(a), q[0] + ', ' + q[1]] }; },
+    acao: function (a) { return abre('a-' + a.id, 'Abrir', 'peq', 'Abrir: ' + TIPO[a.t].nome + ', ' + LOJA[a.loja]); }
+  });
+  function gavAut(a) {
+    var T = TIPO[a.t], s = sitA(a), U = usosDe(a), N = naoEra(a), X = teima(a), quem = eu() ? 'Você' : 'O presidente', f = fim(a);
+    return {
+      t: T.nome, s: LOJA[a.loja],
+      topo: s === 'sozinha' ? ['crit', 'Parou sozinha', 'Duas falhas seguidas ' + no(a.usos[0][0]) + '. Desde então, ele pergunta.'] : s === 'parada' ? ['info', 'Parada', (eu() ? a.parou[2] : 'Você') + ' parou ' + no(a.parou[0]) + ', às ' + a.parou[1] + '. O motivo: "' + a.parou[3] + '"']
+        : s === 'venceu' ? ['info', 'Venceu', 'Acabou ' + no(f) + ', e ninguém renovou. Desde então, ele pergunta.'] : s === 'acaba' ? ['warn', 'Acaba ' + falta(f), maiuscula(no(f)) + ', quando o turno fechar. Depois disso, ele volta a perguntar.'] : ['ok', 'Valendo', 'Acaba ' + no(f) + ', quando o turno fechar.'],
+      partes: [].concat(
+        s === 'sozinha' ? [['O que aconteceu', '<p>Ele perguntou da nota do ' + minha(a.usos[0][3]) + ' às ' + a.usos[1][1] + ' e às ' + a.usos[0][1] + ', e a SEFAZ não respondeu. Ela voltou às ' + a.voltou + '.</p><div class="acoes-l">' + avisa('Ver a nota', 'Abre a nota do ' + minha(a.usos[0][3]) + ', em Financeiro › Notas fiscais.', 'peq') + '</div>']] : [],
+        a.prox && viva(a) ? [['A próxima vez', '<p>' + maiuscula(falta(a.prox[0])) + ', às ' + a.prox[1] + '. O plano de agora acaba ' + no(a.acabaPlano) + '.</p>']] : [],
+        X && viva(a) ? [['Repare nisto', '<p>A ' + minha(X[0]) + ' parou ' + vezes(X[1]) + ' em maio. Reiniciar resolve na hora, mas não conserta.</p><div class="acoes-l">' + avisa('Pedir a manutenção', 'Abre Tarefas › Pedidos de manutenção, com a impressora já escrita.', 'peq') + '</div>']] : [],
+        [['O que ' + minha(quem) + ' assinou', assinada(a.t, a) + dica(quem + ' assinou ' + no(a.de) + ', às ' + a.h + ', com o PIN.')],
+          ['Quanto usou', kvp((viva(a) ? [[T.por === 'mês' ? 'Este mês' : 'Hoje', gasto(a) + ' de ' + a.lim + barra(gasto(a), a.lim)]] : []).concat(T.por === 'dia' ? [['Em maio', vezes(noMes(a))]] : [], eu() ? [['Desde que você assinou', vezes(a.antes + noMes(a))]] : [], a.acima ? [['Passou do limite', a.acima[1] + ', ' + R(a.acima[2]) + '<small>' + maiuscula(no(a.acima[0])) + '. Ele perguntou a você</small>']] : []))]],
+        N.length ? [['"Não era para fazer"', '<p>' + (N.length === 1 ? 'Um' : N.length) + ' nos últimos 30 dias: ' + N[0][3] + ', em ' + brc(N[0][0]) + '. ' + N[0][6] + '.</p>' + dica('No segundo, ela para sozinha.')]] : [],
+        U.length ? [['As últimas vezes', pronta(U.slice(0, 5).map(function (u) { return [oQue(u), quandoFoi(u) + '. ' + u[4], chip(u[6] ? 'warn' : u[5] ? 'ok' : 'crit', u[6] ? 'Não era para fazer' : u[5] ? 'Deu certo' : 'Falhou')]; }))]] : [],
+        [['O que ele confere antes de cada vez', lista(T.confere.concat(['O limite ainda não chegou.']))]]
+      ),
+      pe: !viva(a) ? (eu() ? bt('voltar', 'Fazer valer de novo', 'pri', '', a.id) : bt('pedir', 'Pedir ao presidente para voltar', 'pri', '', a.t)) : !eu() ? bt('parar', 'Parar na Loja Norte', 'pri', '', a.id) : (s === 'acaba' ? bt('renovar', 'Renovar', 'pri', '', a.id) : '') + (a.prox ? bt('desta', 'Não desta vez', 'pri', '', a.id) : '') + bt('parar', 'Parar', '', '', a.id) + bt('mudar', 'Mudar o limite', '', '', a.id)
+    };
+  }
+  function quandoFoi(u) { return (u[0] === HOJE ? 'Hoje' : ate(u[0]) === -1 ? 'Ontem' : maiuscula(brs(u[0]))) + ', às ' + u[1]; }
+  function gavOferta() {
+    var n = seguidas();
+    return {
+      t: TIPO.teste.nome, s: 'Loja Centro', topo: ['info', 'Você aprovou ' + vezes(n) + ' seguidas', 'Nenhuma deu errado. Se você quiser, ele faz sozinho.'],
+      partes: [['A frase que você assinaria', assinada('teste', daOferta())], ['O que muda', kvp([['Hoje', 'Ele pergunta, você toca, e a via sai'], ['Com a autorização', 'A via sai na hora, e ele conta no resumo do dia']])], ['As ' + n + ' vezes', pronta(TOQUES.slice(0, n).map(function (t) { return [t[2], maiuscula(brs(t[0])) + ', às ' + t[1], chip('ok', 'Você aprovou')]; }))]],
+      pe: bt('assinar', 'Assinar com o PIN', 'pri', '', 'teste') + bt('naooferecer', 'Agora não', '', '', 'teste')
+    };
+  }
+
+  /* ── dar uma: o quê, até quanto, a frase ── */
+  var ESC = { religar: { loja: 't', lim: 5, dias: 90 }, plano: { loja: 't', lim: 1, dias: 90 }, impressao: { loja: 'n', lim: 2, dias: 90 }, teste: daOferta(), nota: { loja: 'c', lim: 10, dias: 90 }, boleto: { loja: 't', lim: 10, val: 200000, dias: 90 } };
+  /* Nos últimos 30 dias: quantas vezes em cada dia em que aconteceu. No boleto, o valor de cada um. */
+  var HIST = { religar: [1, 1, 1, 2, 1, 1, 1, 1, 3, 1, 1], impressao: [1, 2, 1, 3], teste: [1, 1, 1, 1, 1], nota: [1, 2, 1] }, VALS = [128490, 43820, 62000, 264000];
+  function passam(t, o) { return t === 'plano' ? 0 : t === 'boleto' ? VALS.length - Math.min(o.lim, VALS.filter(function (v) { return v <= o.val; }).length) : somar(HIST[t], function (n) { return Math.max(0, n - o.lim); }); }
+  function comEsse(t, o) {
+    var p = passam(t, o), fica = p ? ' Com esse limite, <b>' + p + '</b> ainda ' + (p === 1 ? 'viria' : 'viriam') + ' para você.' : ' Com esse limite, nenhuma viria para você.';
+    if (t === 'plano') return '<p>Acontece uma vez por mês. Na véspera, ele avisa.</p>';
+    if (t === 'boleto') return '<p>Nos últimos 30 dias, você mandou ' + plural(VALS.length, 'boleto', 'boletos') + '.' + fica.replace('nenhuma', 'nenhum') + '</p>';
+    return '<p>Nos últimos 30 dias, isso aconteceu ' + vezes(somar(HIST[t], function (n) { return n; })) + '. No dia mais cheio, ' + Math.max.apply(null, HIST[t]) + '.' + fica + '</p>';
+  }
+  function falha() { var L = []; AUT.forEach(function (a) { a.usos.forEach(function (u) { if (!u[5]) L.push(u[0]); }); }); return L.sort().pop(); }
+  var PROVA = 60;
+  function segunda() { return mais(falha(), PROVA); }
+  function escolhe(id, rot, L, v) { return '<label class="campo" for="n-' + id + '">' + rot + '</label><select class="inp" id="n-' + id + '" data-n="' + id + '">' + L.map(function (x) { return '<option value="' + x[0] + '"' + (String(x[0]) === String(v) ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select>'; }
+  function passo(p, rot, cls) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-passo="' + p + '">' + rot + '</button>'; }
+  function semEla(t) { return (TIPO[t].so ? ['t'] : ['c', 'n']).filter(function (l) { return !AUT.some(function (a) { return a.t === t && viva(a) && (a.loja === l || a.loja === 't'); }); }); }
+  function previa(t) { $('n-previa').innerHTML = assinada(t, ESC[t]) + comEsse(t, ESC[t]) + dica('Acaba ' + no(mais(HOJE, ESC[t].dias)) + ', quando o turno fechar.'); }
+  function telaNova() {
+    var t = estado['n-tipo'], T = TIPO[t], o = ESC[t], ORD = { oque: 1, limite: 2, frase: 3 }, d = -ate(falha());
+    $('n-topo').textContent = eu() ? 'Passo ' + ORD[estado['n-passo']] + ' de 3' : 'Loja Norte';
+    $('n-pode').innerHTML = pronta(Object.keys(TIPO).map(function (k) {
+      var S = semEla(k);
+      return [TIPO[k].nome, TIPO[k].volta + (S.length === 1 && !TIPO[k].so ? ' Já vale ' + NA[S[0] === 'c' ? 'n' : 'c'] + '.' : ''), S.length ? '<button type="button" class="bt-a peq" data-escolhe="' + k + '" aria-label="Escolher: ' + TIPO[k].nome + '">Escolher</button>' : chip('ok', 'Já vale')];
+    }));
+    $('n-depois').innerHTML = pronta([['Chamar o entregador de fora', 'Com um limite em reais por dia', ''], ['Mandar o prêmio de desculpas', 'Com um limite em reais por mês', '']]) + '<p>Mexem com dinheiro. Entram depois de ' + PROVA + ' dias sem nenhum erro nas primeiras.</p>' + barra(d, PROVA + 1) + dica('Já foram ' + d + '. O último erro foi ' + no(falha()) + '. Se nada falhar, entram ' + no(segunda()) + '.');
+    $('n-nunca').innerHTML = lista(['Pagar ou mudar quem recebe.', 'Publicar em nome da loja.', 'Mandar mensagem a muita gente.', 'Mandar para fora dado de cliente ou da equipe.', 'Apagar, trocar senha ou permissão.', 'Assinar ou mandar ao governo.', 'Admitir, demitir ou punir.']);
+    $('n-limite').innerHTML = '<p><b>' + T.nome + '</b></p>' + (T.so ? kvp([['Onde', 'Nas duas lojas']].concat(T.lims.length === 1 ? [['Quantas vezes', T.lims[0] + ' por ' + T.por]] : [])) : escolhe('loja', 'Onde', [['c', 'Loja Centro'], ['n', 'Loja Norte'], ['t', 'As duas lojas']], o.loja)) +
+      (T.lims.length > 1 ? escolhe('lim', 'Quantas vezes por ' + T.por, T.lims.map(function (n) { return [n, 'Até ' + n]; }), o.lim) : '') + (T.vals ? escolhe('val', 'Até quanto cada um', T.vals.map(function (v) { return [v, R(v)]; }), o.val) : '') + escolhe('dias', 'Por quantos dias vale', [[30, '30 dias'], [60, '60 dias'], [90, '90 dias']], o.dias) +
+      '<div class="acoes-l">' + passo('frase', 'Ver a frase', 'pri') + passo('oque', 'Voltar') + '</div>';
+    previa(t);
+    $('n-frase').innerHTML = assinada(t, o) + kvp([['Avisa antes', t === 'plano' ? 'Na véspera, com o botão "Não desta vez"' : 'Não. Aqui não dá tempo'], ['Conta depois', 'No resumo do dia'], ['Para parar', 'Um toque, sem o PIN']]) + '<div class="acoes-l">' + bt('assinar', 'Assinar com o PIN', 'pri', '', t) + passo('limite', 'Voltar') + '</div>';
+    $('n-confere').innerHTML = lista(T.confere.concat(['O limite ainda não chegou.']));
+    $('n-para').innerHTML = lista(['Duas falhas seguidas.', 'Dois "não era para fazer" em 30 dias.', 'O seu acesso ao Regem terminou.', T.cai]) + dica('Para voltar, só com o PIN de novo.');
+  }
+  document.addEventListener('click', function (e) {
+    var x = e.target.closest && (e.target.closest('[data-escolhe]') || e.target.closest('[data-passo]')); if (!x) return;
+    if (x.dataset.escolhe) { estado['n-tipo'] = x.dataset.escolhe; estado['n-passo'] = 'limite'; } else estado['n-passo'] = x.dataset.passo;
+    aplicar();
+    var foco = { oque: '#n-pode button', limite: '#n-limite select', frase: '#n-frase button' }[estado['n-passo']]; volta(foco);
+  });
+  document.addEventListener('change', function (e) {
+    var k = e.target.dataset.n, t = estado['n-tipo']; if (!k) return;
+    ESC[t][k] = k === 'loja' ? e.target.value : Number(e.target.value); previa(t);
+    $('n-frase').querySelector('.assinada').outerHTML = assinada(t, ESC[t]);
+  });
+
+  /* ── o que já sai sozinho, por ajuste da loja. As contagens são [Loja Centro, Loja Norte] ── */
+  var ATD = 'Delivery › Configurações › Atendimento', ROBO = 'Delivery › Configurações › Robô de atendimento';
+  var SOZ = [
+    { id: 'cancela', k: 'dinheiro', nome: 'Cancelar o pedido de quem desistiu', limite: 'O quarto do dia vai para a equipe', mes: [3, 1], hoje: [1, 0], lim: 3, reais: [15870, 5370], faz: 'O cliente pede, o atendente confirma e o Pix volta para quem pagou.', onde: ATD + ', em "Pedido alterado"' },
+    { id: 'item', k: 'dinheiro', nome: 'Devolver no Pix o item tirado', limite: 'Só o valor daquele item', mes: [2, 1], hoje: [0, 0], reais: [2780, 1390], faz: 'O cliente tira um item já pago, e só o valor dele volta.', onde: ATD + ', em "Pedido alterado"' },
+    { id: 'cupom', k: 'dinheiro', nome: 'Criar o cupom da campanha', limite: 'Só o que você aprovou no Liame', mes: [1, 1], hoje: [0, 0], so: 1, faz: 'O cupom que você aprovou no Liame nasce aqui, com o mesmo desconto e a mesma data.', onde: 'Configurações › Aplicativos conectados' },
+    { id: 'cpf', k: 'nota', nome: 'Trocar a nota para pôr o CPF', limite: 'Só no prazo que a SEFAZ dá', mes: [7, 4], hoje: [1, 0], lim: 10, faz: 'O cliente esqueceu o CPF. O atendente cancela a nota e emite outra.', onde: ATD + ', em "Pedido alterado"' },
+    { id: 'euvi', k: 'nota', nome: 'Dizer "eu vi" na nota de compra', limite: 'Não confirma e não paga nada', mes: [14, 9], hoje: [0, 0], so: 1, faz: 'Avisa a SEFAZ que você viu a nota. Com isso, ela chega inteira.', onde: 'Estoque › Notas de compra' },
+    { id: 'atende', k: 'cliente', nome: 'Responder ao cliente', limite: 'Só sobre o pedido daquela conversa', mes: [1320, 764], hoje: [2, 1], faz: 'O atendente responde, monta o pedido e chama a equipe quando não resolve.', onde: ATD },
+    { id: 'andamento', k: 'cliente', nome: 'Contar o andamento do pedido', limite: 'Uma mensagem a cada mudança', mes: [2210, 1385], hoje: [0, 0], faz: 'Em produção, pronto, saiu para a entrega e entregue.', onde: 'Não tem ajuste. Faz parte do pedido' },
+    { id: 'certo', k: 'cliente', nome: 'Perguntar "Chegou tudo certo?"', limite: 'Uma vez por pedido', mes: [262, 126], hoje: [0, 0], faz: 'Depois da entrega, com dois botões para o cliente responder.', onde: ROBO },
+    { id: 'marketing', k: 'cliente', nome: 'Cashback, aniversário e "sentimos sua falta"', limite: 'Conta no teto das campanhas', mes: [121, 65], hoje: [3, 1], faz: 'Só a quem aceitou receber. Quem responde SAIR não recebe mais.', onde: 'Delivery › Marketing' },
+    { id: 'story', k: 'cliente', nome: 'Agradecer quem marca a loja no story', limite: 'Uma vez por pessoa no dia', mes: [34, 18], hoje: [1, 1], lim: 30, faz: 'Um obrigado no Direct, com o texto que você escreveu.', onde: ATD + ', em "Instagram"' },
+    { id: 'atraso', k: 'cliente', nome: 'Avisar que o pedido atrasou', limite: 'Uma vez por pedido', mes: [31, 15], hoje: [0, 0], faz: 'Sai quando passa do tempo prometido.', onde: ROBO }
+  ];
+  var KS = { dinheiro: ['ouro', 'Com dinheiro'], nota: ['info', 'Na nota fiscal'], cliente: ['neu', 'Fala com o cliente'] }, KO = { dinheiro: 0, nota: 1, cliente: 2 };
+  function daqui(L) { return eu() ? L[0] + L[1] : L[1]; }
+  /* No estado "um limite chegou", o cancelamento do dia vai ao limite. */
+  function hojeS(x) { return x.id === 'cancela' && estado['s-est'] === 'limite' ? x.lim : daqui(x.hoje); }
+  function cheio(x) { return !!x.lim && hojeS(x) >= x.lim; }
+  function vejoS() { return SOZ.filter(function (x) { return eu() || !x.so; }); }
+  function doTipo(k) { return somar(vejoS().filter(function (x) { return x.k === k; }), function (x) { return daqui(x.mes); }); }
+  function hojeTxt(x) { var n = hojeS(x); return x.lim ? n + ' de ' + x.lim + barra(n, x.lim) : n ? String(n) : 'Nenhuma'; }
+  function telaSozinho() {
+    var b = acha(AUT, 'boleto');
+    $('s-topo').textContent = (eu() ? 'As duas lojas' : 'Loja Norte') + ' · maio';
+    $('s-soma').innerHTML = kvp([['Falou com o cliente', mil(doTipo('cliente')) + ' vezes'], ['Mexeu com dinheiro', vezes(doTipo('dinheiro'))], ['Mexeu na nota fiscal', vezes(doTipo('nota'))], ['Com autorização assinada', vezes(somar(AUT.filter(vejo), noMes))]]) + dica('Os três primeiros são ajustes da loja. Cada um tem o seu limite.');
+    $('s-dinheiro').innerHTML = pronta(vejoS().filter(function (x) { return x.k === 'dinheiro'; }).map(function (x) { return [x.nome, vezes(daqui(x.mes)) + (x.reais && eu() ? ', ' + R(daqui(x.reais)) + ' de volta' : ''), cheio(x) ? chip('crit', 'Limite de hoje') : x.lim ? chip('neu', hojeS(x) + ' de ' + x.lim + ' hoje') : '']; }).concat(eu() ? [[TIPO.boleto.nome, vezes(noMes(b)) + ', ' + R(somar(b.usos, function (u) { return u[7]; })) + '. Nada é pago', chip('ok', 'Com autorização')]] : []));
+  }
+  criaLista({
+    id: 's', titulo: 'Por ajuste da loja', busca: 'Buscar pelo nome', legenda: 'O que já sai sozinho por ajuste da loja, com quanto saiu e o limite', nada: 'Nada com esse filtro',
+    dados: vejoS, sit: function (x) { return x.k; }, texto: function (x) { return x.nome; },
+    sits: [['todos', 'Tudo'], ['dinheiro', 'Com dinheiro'], ['nota', 'Na nota fiscal'], ['cliente', 'Fala com o cliente']],
+    ordem: function (x, y) { return KO[x.k] - KO[y.k] || daqui(y.mes) - daqui(x.mes); },
+    colunas: [
+      ['O que sai', function (x) { return nome2(x.nome, [x.limite]); }], ['Em maio', function (x) { return '<span class="mono">' + mil(daqui(x.mes)) + '</span>'; }], ['Hoje', hojeTxt],
+      ['Tipo', function (x) { return cheio(x) ? chip('crit', 'Limite de hoje') : chip(KS[x.k][0], KS[x.k][1]); }]
+    ],
+    cartao: function (x) { return { nome: x.nome, sub: x.limite, chip: cheio(x) ? chip('crit', 'Limite de hoje') : chip(KS[x.k][0], KS[x.k][1]), meta: ['Em maio, ' + mil(daqui(x.mes)), 'Hoje, ' + (x.lim ? hojeS(x) + ' de ' + x.lim : minha(hojeTxt(x)))] }; },
+    acao: function (x) { return abre('s-' + x.id, 'Abrir', 'peq', 'Abrir: ' + x.nome); }
+  });
+  function gavSozinho(x) {
+    var semAjuste = /^Não tem/.test(x.onde);
+    return {
+      t: x.nome, s: eu() ? 'As duas lojas' : 'Loja Norte', topo: cheio(x) ? ['warn', 'O limite de hoje chegou', 'O próximo vai para a equipe, no Atendimento.'] : ['ok', 'Ligado', x.faz],
+      partes: [['O limite', '<p>' + (x.lim ? 'Até ' + x.lim + ' por dia. ' : '') + x.limite + '.</p>'], ['Quanto saiu', kvp([['Hoje', hojeTxt(x)], ['Em maio', mil(daqui(x.mes))]].concat(x.reais && eu() ? [['Voltou aos clientes em maio', R(daqui(x.reais))]] : []))], ['Onde muda', '<p>' + x.onde + '.</p>']],
+      pe: semAjuste ? '' : avisa('Abrir o ajuste', 'Abre ' + x.onde.replace(/"/g, '') + '.', 'pri')
+    };
+  }
+
+  /* ── a gaveta e os diálogos ── */
+  D.gaveta = function (q) { return q === 'o-teste' ? gavOferta() : q.slice(0, 2) === 's-' ? gavSozinho(acha(SOZ, q.slice(2))) : gavAut(acha(AUT, q.slice(2))); };
+  D.dialogo = function (resp, q) {
+    var a = acha(AUT, q), T = a && TIPO[a.t], V = AUT.filter(vejo).filter(viva), nova, onde = a && (a.loja === 't' && !eu() ? 'n' : a.loja);
+    if (resp === 'parar') return { t: 'Parar esta autorização?', c: '<p><b>' + T.nome + '</b>, ' + NA[onde] + '.</p>' + (a.loja === 't' && !eu() ? '<p>Na Loja Centro ela continua valendo.</p>' : '') + area('dl-txt', 'O motivo (opcional)', '', 2) + dica('Vale na hora. Daqui para a frente, ele pergunta.'), ok: okFaz('Parar', 'Parada. Daqui para a frente, ele pergunta.') };
+    if (resp === 'pararTodas') return { t: eu() ? 'Parar todas?' : 'Parar as da Loja Norte?', c: lista(V.map(function (x) { return TIPO[x.t].nome + ', ' + NA[eu() ? x.loja : 'n']; })) + dica('O atendente e o andamento dos pedidos são ajustes da loja e continuam.'), ok: okFaz(eu() ? 'Parar todas' : 'Parar', 'Paradas. Daqui para a frente, ele pergunta.') };
+    if (resp === 'desta') return { t: 'Não desta vez?', c: '<p>' + maiuscula(falta(a.prox[0])) + ' ele não pede o plano. O de agora acaba ' + no(a.acabaPlano) + '.</p>' + dica('A autorização continua valendo para o mês que vem.'), ok: okFaz('Não desta vez', 'Certo. Desta vez ele não pede.') };
+    if (resp === 'renovar' || resp === 'voltar') {
+      nova = { loja: a.loja, lim: a.lim, val: a.val, dias: a.dias };
+      return { t: resp === 'renovar' ? 'Renovar a autorização' : 'Fazer valer de novo', c: assinada(a.t, nova) + (resp === 'renovar' ? dica('A de agora acaba ' + no(fim(a)) + '. A nova vale por mais ' + a.dias + ' dias, a partir de hoje.') : sitA(a) === 'sozinha' ? dica('Ela parou com duas falhas seguidas. A SEFAZ voltou a responder às ' + a.voltou + ' daquele dia.') : dica('É uma autorização nova, por ' + a.dias + ' dias, a partir de hoje.')) + PIN, ok: okPin('Assinar', 'Valendo até ' + br(mais(HOJE, a.dias)) + '.') };
+    }
+    if (resp === 'mudar') return { t: 'Mudar o limite', c: (T.lims.length > 1 ? seletor('dl-lim', 'Quantas vezes por ' + T.por, T.lims.map(function (n) { return 'Até ' + n; })) : '') + (T.vals ? seletor('dl-val', 'Até quanto cada um', T.vals.map(R)) : '') + seletor('dl-dias', 'Por quantos dias vale', ['90 dias', '60 dias', '30 dias']) + dica('Mudou o limite, mudou a frase. Por isso ele pede o PIN.') + PIN, ok: okPin('Assinar', 'Valendo com o limite novo.') };
+    if (resp === 'errado') return { t: 'Não era para fazer', c: escolhas('Por quê', [['O estoque estava errado', 'Ele não tinha voltado de verdade.'], ['Eu não queria vender hoje', 'Marque como pausado de propósito, e ele não mexe mais.'], ['Outro motivo', '']]) + marcas([['Pausar de novo o ' + minha(a.usos[0][3])]]) + dica(naoEra(a).length && eu() ? 'Já é o segundo em 30 dias. Esta autorização para agora, e só volta com o PIN.' : 'No segundo em 30 dias, esta autorização para sozinha.'), ok: okFaz('Guardar', 'Guardado. O produto está pausado de novo.') };
+    if (resp === 'assinar') return { t: 'Assinar a autorização', c: assinada(q, ESC[q]) + PIN, ok: okPin('Assinar', 'Valendo até ' + br(mais(HOJE, ESC[q].dias)) + '.') };
+    if (resp === 'naooferecer') return { t: 'Agora não', c: escolhas('Quando oferecer de novo', [['Em 30 dias', 'Até lá, ele continua perguntando toda vez.'], ['Não ofereça mais esta', 'Se quiser, você dá em "Dar uma autorização".']]), ok: okFaz('Guardar', 'Guardado. Continuo perguntando.') };
+    /* pedir: o gerente pede ao presidente. */
+    return { t: 'Pedir uma autorização', c: seletor('dl-tipo', 'O quê', Object.keys(TIPO).filter(function (k) { return !TIPO[k].so; }).sort(function (x) { return x === q ? -1 : 0; }).map(function (k) { return TIPO[k].nome; })) + area('dl-txt', 'Por quê', q ? 'Queria que voltasse a valer na Loja Norte.' : '', 2) + dica('Só para a Loja Norte. Quem assina é o presidente, com o PIN.'), ok: okFaz('Pedir', 'Pedido. Enquanto ele não assina, eu continuo perguntando a você.') };
+  };
+  D.comAlteracoes = function () { $('aj-vezes').value = '10'; $('aj-depois').value = 'dois'; $('aj-gerente').setAttribute('aria-checked', 'false'); };
+
+  D.telas = [telaAutoriza, telaNova, telaSozinho];
+
+  var PL = acha(AUT, 'plano'), ONTEM = [];
+  AUT.forEach(function (a) { a.usos.forEach(function (u) { if (ate(u[0]) === -1) ONTEM.push([u[1], TIPO[a.t].digo(u)]); }); });
+  ONTEM.sort();
+  D.z = {
+    'teste-n': String(seguidas()), 'teste-lim': String(daOferta().lim), 'teste-ate': br(mais(HOJE, daOferta().dias)), 'plano-fim': brs(PL.acabaPlano), 'plano-hora': PL.prox[1], 'plano-de': brc(PL.de),
+    'ontem-n': plural(ONTEM.length, 'coisa', 'coisas'), 'ontem-lista': ONTEM.map(function (x) { return x[0] + ', ' + x[1]; }).join('<br>• '), 'imp-quando': no(fim(acha(AUT, 'impressao'))), 'boleto-valor': R(acha(AUT, 'boleto').val), 'vivas': String(AUT.filter(viva).length)
+  };
+  D.contas = {
+    datas: AUT.map(function (a) { return [a.id, fim(a), sitA(a)]; }), usos: AUT.map(function (a) { return [a.id, a.usos.filter(function (u) { return u[0] === HOJE; }).length, a.usos.filter(nesteMes).length]; }), vivas: AUT.filter(viva).length, seguidas: seguidas(),
+    segunda: [falha(), segunda(), ate(segunda())], teima: teima(acha(AUT, 'impressao')), naoEra: naoEra(acha(AUT, 'religar')).length,
+    passam: Object.keys(ESC).map(function (t) { return [t, passam(t, ESC[t])]; }), passamMenor: [passam('religar', { lim: 1 }), passam('boleto', { lim: 10, val: 100000 }), passam('boleto', { lim: 2, val: 500000 })],
+    boleto: somar(acha(AUT, 'boleto').usos, function (u) { return u[7]; }), faltaDar: Object.keys(TIPO).map(function (t) { return [t, semEla(t).join('')]; }), frase: frase('teste', daOferta()),
+    soma: [doTipo('cliente'), doTipo('dinheiro'), doTipo('nota')], cancela: daqui(acha(SOZ, 'cancela').reais)
+  };
+
+  /* sentinela: motor-b · gaveta, diálogo, ajustes e os cliques, iguais em todos os desenhos da AG11 */
+  function montarGav(o) {
+    var c = D.gaveta(o.dataset.alvo, o);
+    $('gv-t').textContent = c.t; $('gv-s').textContent = c.s;
+    $('gv-corpo').innerHTML = (c.topo ? '<div class="g-sec">' + faixa(c.topo[0], c.topo[1], c.topo[2]) + '</div>' : '') + c.partes.map(function (x) { return sec(x[0], x[1]); }).join('');
+    $('gv-pe').innerHTML = (c.pe || '') + FECHAR; $('gv-corpo').scrollTop = 0;
+  }
+  function mudancasAj() {
+    return Array.prototype.filter.call(document.querySelectorAll('#v-ajustes [data-aj]'), mudouAj).map(function (el) {
+      var nome = el.closest('.aj').querySelector('.rot-aj').textContent, liga = el.classList.contains('liga');
+      return '<b>' + esc(nome) + '</b>: ' + (liga ? (valAj(el) === 'true' ? 'ligado' : 'desligado') : esc(el.options ? el.options[el.selectedIndex].text : el.value));
+    });
+  }
+  function montarDlg(o) {
+    var c = o.dataset.resp === 'salvar'
+      ? { t: 'Salvar as alterações?', c: lista(mudancasAj()), ok: '<button type="button" class="bt-a pri" data-faz data-salva data-feito="Ajustes salvos.">Salvar</button>' }
+      : D.dialogo(o.dataset.resp, o.dataset.alvo, o.dataset.tipo, o);
+    $('dl-t').textContent = c.t; $('dl-corpo').innerHTML = c.c; $('dl-bts').innerHTML = '<button type="button" class="bt-a" data-fecha>' + (c.ok ? 'Voltar' : 'Fechar') + '</button>' + (c.ok || '');
+  }
+  function conferir(caixa) {
+    var pin = caixa.querySelector('.pin-inp'), env = caixa.querySelector('#dl-env');
+    if (pin) pin.value = pin.value.replace(/\D/g, '').slice(0, 8);
+    var n = env && env.dataset.conta ? caixa.querySelectorAll('.marca-caixa input:checked').length : -1;
+    if (n >= 0) { env.dataset.frase = env.dataset.conta + ' ' + n; caixa.querySelector('label[for=dl-env] b').textContent = env.dataset.frase; }
+    var ok = n !== 0 && (!pin || pin.value.length >= 6) && (!env || env.value.trim().toLowerCase() === env.dataset.frase);
+    caixa.querySelectorAll('[data-pin-ok]').forEach(function (b) { b.disabled = !ok; });
+  }
+
+  /* ── gaveta e diálogo: a pilha, e o Esc fecha só o de cima ── */
+  var pilha = [];
+  function abrir(id, origemEl) {
+    var el = $(id), n = pilha.length, fundo = document.createElement('div');
+    if (id === 'gav') montarGav(origemEl);
+    if (id === 'dlg') montarDlg(origemEl);
+    el.querySelectorAll('.pin-inp').forEach(function (i) { i.value = ''; });
+    el.querySelectorAll('.erro-pin').forEach(function (e) { e.hidden = true; });
+    el.querySelectorAll('[data-pin-ok], [data-precisa]').forEach(function (b) { b.disabled = true; });
+    fundo.className = 'ov-fundo'; fundo.style.zIndex = String(40 + n * 10); el.style.zIndex = String(41 + n * 10);
+    document.body.appendChild(fundo); el.hidden = false; pilha.push({ el: el, fundo: fundo, origem: origemEl }); fundo.addEventListener('click', fechar);
+    var foco = el.querySelector('textarea:not([readonly]), input:not([type="radio"]):not([type="checkbox"]):not([type="file"]), [data-fecha]'); if (foco) foco.focus();
+  }
+  function fechar() { var t = pilha.pop(); if (!t) return; t.el.hidden = true; t.fundo.remove(); if (t.origem && document.body.contains(t.origem)) t.origem.focus(); }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pilha.length) { e.preventDefault(); fechar(); } });
+  var toastEl = document.createElement('div'); toastEl.id = 'toast'; toastEl.setAttribute('role', 'status'); toastEl.hidden = true; document.body.appendChild(toastEl);
+  function toast(t) { toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { toastEl.hidden = true; }, 2800); }
+  /* ── os ajustes: o que mudou, a contagem, os filtros e a barra ── */
+  var ajSit = 'todos', ajTxt = '';
+  function valAj(el) { return el.classList.contains('liga') ? el.getAttribute('aria-checked') : el.value; }
+  function mudouAj(el) { return valAj(el) !== el.dataset.v0; }
+  function desenharAj() {
+    var els = Array.prototype.slice.call(document.querySelectorAll('#v-ajustes [data-aj]'));
+    var n = 0, ligados = 0, desligados = 0;
+    els.forEach(function (el) {
+      var m = mudouAj(el); if (m) n++;
+      el.closest('.aj').classList.toggle('mudou', m);
+      if (el.classList.contains('liga')) { var on = el.getAttribute('aria-checked') === 'true'; if (on) ligados++; else desligados++; el.previousElementSibling.textContent = on ? 'Ligado' : 'Desligado'; }
+    });
+    var vis = 0, grupos = document.querySelectorAll('#v-ajustes .grupo');
+    grupos.forEach(function (g) {
+      var algum = 0;
+      g.querySelectorAll('.aj').forEach(function (row) {
+        var el = row.querySelector('[data-aj]'), txt = row.textContent.toLowerCase(), ok = !ajTxt || txt.indexOf(ajTxt) >= 0;
+        if (ajSit !== 'todos') ok = ok && !!el && (ajSit === 'mudou' ? mudouAj(el) : el.classList.contains('liga') && (el.getAttribute('aria-checked') === 'true') === (ajSit === 'ligados'));
+        row.hidden = !ok; if (ok && el) { algum++; vis++; } else if (ok) algum++;
+      });
+      g.hidden = !algum;
+      var lg = g.querySelectorAll('.liga[data-aj]'), on = Array.prototype.filter.call(lg, function (b) { return b.getAttribute('aria-checked') === 'true'; }).length;
+      var nAj = g.querySelectorAll('[data-aj]').length;
+      g.querySelector('.ajustes-cont').textContent = lg.length ? on + ' de ' + lg.length + (lg.length === 1 ? ' ligado' : ' ligados') : nAj ? plural(nAj, 'ajuste', 'ajustes') : 'só para ler';
+    });
+    $('ajustes-nada').hidden = vis > 0 || (ajSit === 'todos' && !ajTxt);
+    $('ajustes-resumo').textContent = (vis === els.length ? plural(els.length, 'ajuste', 'ajustes') : vis + ' de ' + plural(els.length, 'ajuste', 'ajustes')) + ' em ' + grupos.length + ' grupos' + (n ? ' · ' + plural(n, 'alteração ainda não salva', 'alterações ainda não salvas') : '');
+    $('ajustes-sits').innerHTML = [['todos', 'Todos', els.length], ['ligados', 'Ligados', ligados], ['desligados', 'Desligados', desligados], ['mudou', 'Alterados, sem salvar', n]].map(function (s) { return '<button type="button" data-ajsit="' + s[0] + '" aria-pressed="' + (ajSit === s[0]) + '">' + s[1] + ' <span class="n">' + s[2] + '</span></button>'; }).join('');
+    $('ajustes-barra').hidden = !n || estado['ajustes-quem'] !== 'presidente' || estado.vista !== 'ajustes';
+    $('ajustes-barra-n').textContent = plural(n, 'alteração ainda não salva', 'alterações ainda não salvas');
+  }
+  function voltarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { if (el.classList.contains('liga')) el.setAttribute('aria-checked', el.dataset.v0); else el.value = el.dataset.v0; }); }
+  function salvarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { el.dataset.v0 = valAj(el); }); desenharAj(); }
+  function prepararAj(v) { voltarAj(); if (v === 'com') D.comAlteracoes(); desenharAj(); }
+
+  function aplicar() {
+    document.querySelectorAll('[data-grupo]').forEach(function (b) { b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor)); });
+    document.querySelectorAll('[data-mostra]').forEach(function (el) { el.hidden = !el.getAttribute('data-mostra').trim().split(/\s+/).every(function (c) { var i = c.indexOf(':'); return c.slice(i + 1).split('|').indexOf(estado[c.slice(0, i)]) !== -1; }); });
+    D.telas.forEach(function (f) { f(); });
+    Object.keys(LISTAS).forEach(function (k) { desenhaLista(LISTAS[k]); });
+    desenharAj();
+  }
+  function irPara(vista) { while (pilha.length) fechar(); estado.vista = vista; aplicar(); if (history.replaceState) history.replaceState(null, '', '#' + vista); window.scrollTo(0, 0); }
+  function volta(sel) { var b = document.querySelector(sel); if (b) b.focus(); }
+  document.querySelectorAll('[data-padrao]').forEach(function (b) { estado[b.dataset.grupo] = b.dataset.valor; });
+  var h0 = location.hash.slice(1); if (h0 && document.querySelector('.aba[data-valor="' + h0 + '"]')) estado.vista = h0;
+  document.querySelectorAll('[data-z]').forEach(function (el) { el.innerHTML = D.z[el.dataset.z] == null ? '' : D.z[el.dataset.z]; });
+
+  document.addEventListener('input', function (e) {
+    var c = e.target.closest('.ov-dialogo'); if (c) conferir(c);
+    var l = e.target.dataset.ltxt; if (l) { LISTAS[l].f.txt = e.target.value; desenhaLista(LISTAS[l]); }
+  });
+  document.addEventListener('change', function (e) {
+    var k = e.target.dataset.lfil; if (!k) return;
+    k = k.split(':'); LISTAS[k[0]].f[k[1]] = e.target.value; desenhaLista(LISTAS[k[0]]);
+  });
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target : null; if (!a) return; var x;
+    if ((x = a.closest('[data-pin-ok]')) && !x.disabled) {
+      var caixa = x.closest('.ov-dialogo'), pin = caixa.querySelector('.pin-inp');
+      if (pin && pin.value === '000000') { var er = caixa.querySelector('.erro-pin'); if (er) er.hidden = false; pin.value = ''; x.disabled = true; pin.focus(); return; }
+      toast(x.dataset.feito); while (pilha.length) fechar(); return;
+    }
+    if ((x = a.closest('[data-faz]')) && !x.disabled) { if (x.hasAttribute('data-salva')) salvarAj(); toast(x.dataset.feito); while (pilha.length) fechar(); return; }
+    if ((x = a.closest('[data-ir]'))) { irPara(x.dataset.ir); return; }
+    if ((x = a.closest('[data-lsit]'))) { var k = x.dataset.lsit.split(':'); LISTAS[k[0]].f.sit = k[1]; desenhaLista(LISTAS[k[0]]); volta('[data-lsit="' + x.dataset.lsit + '"]'); return; }
+    if ((x = a.closest('[data-ajsit]'))) { ajSit = x.dataset.ajsit; desenharAj(); volta('[data-ajsit="' + ajSit + '"]'); return; }
+    if ((x = a.closest('button.liga[data-aj]'))) { x.setAttribute('aria-checked', String(x.getAttribute('aria-checked') !== 'true')); desenharAj(); return; }
+    if (a.closest('#ajustes-descartar')) { voltarAj(); desenharAj(); toast('Alterações descartadas.'); return; }
+    if ((x = a.closest('[data-abre]')) && !x.disabled) {
+      if (x.dataset.abre === 'gav' && !$('gav').hidden) { montarGav(x); $('gav').querySelector('[data-fecha]').focus(); return; }
+      abrir(x.dataset.abre, x); conferir($('dlg')); return;
+    }
+    if ((x = a.closest('[data-toast]')) && !x.disabled) toast(x.dataset.toast);
+    if ((x = a.closest('[data-fecha]')) && !x.disabled) fechar();
+    if ((x = a.closest('[data-grupo][data-valor]')) && !x.disabled) {
+      if (x.dataset.grupo === 'vista') { irPara(x.dataset.valor); return; }
+      while (pilha.length) fechar();
+      estado[x.dataset.grupo] = x.dataset.valor;
+      if (x.dataset.grupo === 'quem') Object.keys(LISTAS).forEach(function (l) { limpaLista(LISTAS[l]); });
+      if (x.dataset.grupo === 'ajustes-mud') prepararAj(x.dataset.valor);
+      aplicar();
+    }
+  });
+  $('ajustes-busca').addEventListener('input', function (e) { ajTxt = e.target.value.trim().toLowerCase(); desenharAj(); });
+  document.querySelectorAll('#v-ajustes input[data-aj], #v-ajustes select[data-aj]').forEach(function (el) { el.addEventListener('input', desenharAj); el.addEventListener('change', desenharAj); });
+  aplicar();
+  /* As contas, para conferir de fora. */
+  window.__prototipo = D.contas;
+  window.__prototipo.uteis = uteis; window.__prototipo.maisMeses = maisMeses;
+})();
+</script>
+</body>
+</html>

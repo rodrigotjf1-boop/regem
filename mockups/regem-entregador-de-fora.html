@@ -1,0 +1,1101 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Entregador de fora, quando falta o da casa (protótipo)</title>
+<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de restaurantes: o pedido pronto que ninguém da casa leva a tempo, com o preço e a hora de cada serviço de entrega, o teto por pedido e por dia, a aprovação com o PIN, o acompanhamento até a porta e a conta de quando vale ter mais um entregador da casa.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (26/12/2026) — ENTREGADOR DE FORA, QUANDO FALTA O DA CASA: a quarta e última peça da AG13 do plano dos agentes (o agente
+   entrega-sob-demanda; docs/plano-agentes.md do hub, seções 6.5 e 15). Para o dono aprovar ANTES do código. Nada aqui fala com o Regem nem
+   com nenhum serviço de entrega. A empresa, as lojas, as pessoas e os números são inventados. Quem leva cada pedido, a hora em que chega,
+   o melhor preço que chega a tempo, o gasto do dia e quando vale ter mais um da casa são CONTA, nunca escritos à mão. Nada é chamado sem o
+   PIN ou fora da autorização assinada, nem acima do teto. O serviço recebe só o endereço e o contato da entrega. Continua o "Quem leva?"
+   do regem-acerto-entregador.html. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --wa:#075E54; --wa-fundo:#ECE5DD; --wa-meu:#DCF8C6; --wa-dele:#FFFFFF;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+img,svg{max-width:100%}
+code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
+
+/* ── faixa do protótipo (fora do app) e abas ── */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4;min-width:0}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 110px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.mono{font-family:var(--mono)}
+.lado-a-lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.ref{white-space:nowrap;font-family:var(--mono);font-size:11.5px;color:var(--info);font-weight:700}
+.conf{font-weight:700;color:var(--warn)}
+
+/* ── barra de estados do protótipo ── */
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px;max-width:100%}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* ── chips, faixas e botões ── */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info);max-width:100%}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)} .chip.neu{background:#EEF2F6;color:var(--ink-2)} .chip.ouro{background:var(--ouro-bg);color:var(--ouro)} .chip.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa{display:flex;flex-direction:column;gap:4px;border-radius:12px;padding:12px 14px;font-weight:600;margin:0 0 12px;min-width:0}
+.aviso-faixa b{font-size:15px}
+.aviso-faixa span,.aviso-faixa p{font-weight:500;margin:0}
+.aviso-faixa.ok{background:var(--ok-bg);color:var(--ok)}
+.aviso-faixa.warn{background:var(--warn-bg);color:var(--warn)}
+.aviso-faixa.crit{background:var(--crit-bg);color:var(--crit)}
+.aviso-faixa.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa.ouro{background:var(--ouro-bg);color:var(--ouro)}
+.aviso-faixa .acoes-l{margin-top:6px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink);max-width:100%}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.pri:disabled{background:#F1DDB8;border-color:#F1DDB8;color:#6B5A3A}
+.bt-a.crit{border-color:var(--crit);color:var(--crit)}
+.bt-a.peq{min-height:34px;font-size:13px;padding:0 10px}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+
+/* ── a tela do app (recorte com o caminho do menu) ── */
+.tela{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0;overflow:hidden;container-type:inline-size}
+.tela-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:10px 14px;background:var(--navy);color:#fff}
+.tela-topo b{font-family:var(--display);font-size:15px}
+.tela-topo small{color:#BFD0DE;font-size:12.5px}
+.tela-corpo{padding:14px;min-width:0}
+.tela-abas{display:flex;flex-wrap:wrap;gap:2px 4px;padding:6px 14px 0;border-bottom:1px solid var(--line)}
+.tela-abas button{min-height:40px;background:none;border:0;padding:6px 8px;font-weight:700;font-size:13.5px;color:var(--ink-2);border-bottom:3px solid transparent;border-radius:0;max-width:100%;text-align:left}
+.tela-abas button[aria-pressed="true"]{color:var(--ink);border-bottom-color:var(--gold)}
+.titulo-lista{font-family:var(--display);font-size:20px;margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.titulo-lista .n{font-family:var(--mono);font-size:16px;color:var(--ink-2)}
+.sits{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.sits button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:2px 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-weight:700;font-size:13px;max-width:100%;text-align:left}
+.sits button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sits .n{font-family:var(--mono)}
+.busca{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.busca input,.busca select{min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-size:14px;flex:1 1 180px;min-width:0;max-width:100%}
+.busca .fixa{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:10px;background:#EEF2F6;font-weight:700;font-size:13.5px;color:var(--ink-2)}
+.leitura{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--ink-2);margin:0 0 10px;font-weight:600}
+.leitura .bol{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.leitura .bol.des{background:var(--line-2)}
+.leitura span{min-width:0}
+
+/* ── linhas de lista (cartões que quebram) ── */
+.linhas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff}
+.linha .l-corpo{min-width:0;display:grid;gap:3px}
+.linha .l-nome{font-weight:700}
+.linha .l-meta{font-size:12.5px;color:var(--ink-2)}
+.linha .l-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.linha .l-acao{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+@container (max-width:520px){ .linha{grid-template-columns:minmax(0,1fr)} .linha .l-acao{justify-content:flex-start} }
+/* No largo, a lista é tabela no modelo do Estoque (mockups/regem-estoque-produtos.html); no estreito, os cartões. Decide pelo ESPAÇO
+   da tela (a .tela é o contêiner), no mesmo limite do Estoque (880 px). */
+.tab-larga{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.tab-larga table{width:100%;border-collapse:collapse;font-size:14px}
+.tab-larga th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:#F7F9FB;padding:10px;border-bottom:1px solid var(--line);vertical-align:bottom;font-weight:800}
+.tab-larga td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tab-larga tbody tr:last-child td{border-bottom:0}
+.tab-larga tbody tr:hover{background:#FAFBFD}
+.tab-larga .t-nome{display:block;font-weight:700}
+.tab-larga .t-sub{display:block;font-size:12.5px;color:var(--ink-2)}
+.tab-larga .t-num{font-family:var(--mono);font-size:13.5px;white-space:nowrap}
+.tab-larga .t-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.tab-larga td.t-acao{width:1%;text-align:right;white-space:nowrap}
+.linhas.so-estreito{display:none}
+@container (max-width:880px){ .tab-larga{display:none} .linhas.so-estreito{display:grid} }
+
+/* ── a gaveta e os campos ── */
+.g-sec{padding:14px 18px;border-bottom:1px solid var(--line);min-width:0}
+.g-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 10px;font-family:var(--display)}
+.g-sec p{margin:0 0 8px;font-size:14px}
+.fecha{width:36px;height:36px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-size:16px;flex:none}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink);min-width:0}
+input[type="file"].inp{padding:6px 10px}
+textarea.inp{min-height:96px;padding:8px 12px}
+.pin-inp{font-family:var(--mono);letter-spacing:.35em;-webkit-text-security:disc;max-width:240px}
+.dica{font-size:12.5px;color:var(--ink-2);margin:4px 0 0}
+.erro-pin{color:var(--crit);font-weight:700;font-size:13.5px;margin:6px 0 0}
+.frase{background:var(--ouro-bg);color:var(--ouro);border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
+.frase small{display:block;font-size:12.5px;color:#6B4A0E}
+.opcoes{border:0;margin:0 0 6px;padding:0;min-width:0}
+.opcoes legend{font-weight:700;font-size:13px;color:var(--ink-2);padding:0;margin:0 0 2px}
+.marca-caixa{display:flex;align-items:flex-start;gap:10px;font-weight:600;font-size:14px;margin:8px 0 0}
+.marca-caixa input{width:20px;height:20px;flex:none;margin:2px 0 0}
+.marca-caixa span{min-width:0}
+.trava{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--ink-2)}
+
+/* ── estados comuns ── */
+.esqueleto{display:grid;gap:10px}
+.esqueleto span{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#EEF2F6,#E2E8EE,#EEF2F6)}
+.vazio{text-align:center;padding:26px 16px;color:var(--ink-2)}
+.vazio b{display:block;font-family:var(--display);font-size:17px;color:var(--ink);margin-bottom:4px}
+.vazio .acoes-l{justify-content:center}
+.erro-bloco{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.erro-bloco span{flex:1 1 220px;min-width:0}
+
+/* ── cartões, pares de chave e valor ── */
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0;container-type:inline-size}
+.mt-cartao{margin-top:10px}
+.cartao h2,.cartao h3{font-family:var(--display);font-size:16px;margin:6px 0 8px}
+.cartao > p{margin:0 0 10px;font-size:14px}
+.kvp{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 12px;margin:0;font-size:14px}
+.kvp dt{color:var(--ink-2);min-width:0}
+.kvp dd{margin:0;font-weight:700;min-width:0}
+.kvp dd small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px;font-family:var(--body);letter-spacing:0}
+.kvp.marcas{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}
+.kvp.marcas dd{font-weight:500}
+.kvp + .dica,.kvp + .lista-pontos{margin-top:10px}
+.lista-pontos{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.lista-pontos li{min-width:0}
+.passos{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:passo}
+.passos > li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 12px;align-items:start;counter-increment:passo;font-size:14px}
+.passos > li::before{content:counter(passo);width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:13px}
+.passos > li > div{min-width:0}
+.passos small{display:block;color:var(--ink-2);font-size:12.5px}
+
+/* ── tabela que vira cartões no estreito ── */
+.tab-caixa{container-type:inline-size;min-width:0}
+.tab{width:100%;border-collapse:collapse;font-size:14px}
+.tab th,.tab td{text-align:left;padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+.tab th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2);border-top:0}
+.tab td small{display:block;color:var(--ink-2);font-size:12.5px}
+@container (max-width:760px){
+  .tab thead{display:none}
+  .tab tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab td{border-top:0;padding:3px 4px}
+  .tab td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+/* ── a gaveta de verdade (por cima da tela) e o diálogo ── */
+.ov-fundo{position:fixed;inset:0;background:rgba(15,34,48,.45)}
+.ov-gaveta{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);background:#fff;display:flex;flex-direction:column;box-shadow:-12px 0 32px rgba(15,34,48,.18);container-type:inline-size}
+.ov-gaveta > header{display:flex;align-items:flex-start;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.ov-tit{flex:1 1 auto;min-width:0}
+.ov-tit h2{font-family:var(--display);font-size:19px;margin:0}
+.ov-tit small{display:block;color:var(--ink-2);font-size:13px}
+.ov-corpo{flex:1;overflow-y:auto;min-height:0}
+.ov-gaveta > footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:#F7F9FB}
+.ov-gaveta .g-sec:last-child{border-bottom:0}
+.ov-dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);overflow-y:auto;background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(15,34,48,.3);padding:18px 16px 16px;container-type:inline-size}
+.ov-dialogo h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.ov-dialogo p{margin:0 0 10px;font-size:14.5px}
+.ov-dialogo .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.ov-dialogo .lista-pontos,.ov-dialogo .passos{margin:0 0 10px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:200;box-shadow:0 10px 26px rgba(0,0,0,.25);width:max-content;max-width:calc(100% - 32px)}
+
+/* ── os ajustes: grupos, linha de ajuste, chave liga/desliga e a barra de salvar (modelo de regem-configuracoes.html) ── */
+.resumo{font-size:13.5px;color:var(--ink-2);margin:0 0 8px;font-weight:600}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:0 0 12px;min-width:0}
+.grupo > header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.grupo > header h3{font-family:var(--display);font-size:16px;margin:0}
+.grupo > header span{font-size:12.5px;color:var(--ink-2)}
+.aj{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:6px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.aj:last-child{border-bottom:0}
+.aj .rot-aj{font-weight:700;display:block;margin:0}
+.aj .ajuda{display:block;font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.aj.mudou{background:#FFF9EC;box-shadow:inset 3px 0 0 var(--gold)}
+.aj .ctrl{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;min-width:0}
+.aj .ctrl .inp{flex:1 1 160px}
+.aj .ctrl .suf{font-size:13px;color:var(--ink-2)}
+.liga{position:relative;flex:none;width:52px;height:40px;border:none;background:transparent;padding:0}
+.liga::before{content:"";position:absolute;left:2px;right:2px;top:8px;bottom:8px;border-radius:999px;background:#B4C0CC}
+.liga::after{content:"";position:absolute;left:5px;top:11px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.liga[aria-checked="true"]::before{background:var(--ok)}
+.liga[aria-checked="true"]::after{transform:translateX(24px)}
+.liga-txt{font-size:13px;font-weight:700;color:var(--ink-2)}
+@container (max-width:600px){ .aj{grid-template-columns:minmax(0,1fr)} .aj .ctrl{justify-content:flex-start} }
+.barra-salvar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--navy);color:#fff;box-shadow:0 -8px 24px rgba(15,34,48,.2)}
+.barra-salvar > span{font-weight:700;min-width:0}
+.barra-salvar .acoes-l{margin:0}
+.barra-salvar .bt-a{background:transparent;border-color:rgba(255,255,255,.45);color:#fff}
+.barra-salvar .bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── celular e WhatsApp ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),380px));justify-content:center;gap:18px;align-items:start}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25);min-width:0}
+.fone .vidro{border-radius:20px;background:#F4F6F9;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.fone .leg{font-size:13px;color:#C9D6E2;margin:8px 4px 2px;text-align:center}
+.wa-topo{background:var(--wa);color:#fff;padding:10px 12px;display:flex;align-items:center;gap:10px;min-width:0}
+.wa-topo .av{width:32px;height:32px;border-radius:50%;background:#1F7065;display:grid;place-items:center;font-weight:800;flex:none}
+.wa-topo div{min-width:0}
+.wa-topo b{font-size:14.5px;display:block}
+.wa-topo small{font-size:12px;color:#CFE7E2;display:block}
+.bolhas{background:var(--wa-fundo);padding:12px 10px;display:grid;gap:8px;align-content:start;min-height:160px}
+.bolha{max-width:92%;padding:7px 10px;border-radius:10px;font-size:14px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.bolha p{margin:0 0 6px}
+.bolha p:last-of-type{margin:0}
+.bolha.dele{background:var(--wa-dele);justify-self:start;border-top-left-radius:2px}
+.bolha.meu{background:var(--wa-meu);justify-self:end;border-top-right-radius:2px}
+.bolha .hora{display:block;text-align:right;font-size:11px;color:#5E6E7A;margin-top:2px}
+.bolha .foto{display:block;background:#E3E8EE;border-radius:8px;padding:18px 10px;text-align:center;font-size:12.5px;color:var(--ink-2);margin:0 0 6px}
+.bolha .obrig{display:block;color:var(--crit);font-weight:800;margin:0 0 4px}
+.botoes-wa{display:grid;gap:4px;margin-top:6px}
+.botoes-wa span{display:block;text-align:center;background:#fff;border-radius:8px;padding:7px 8px;color:#0B7A66;font-weight:700;font-size:13.5px;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.sistema{justify-self:center;background:#FFF5C4;color:#5B4A10;font-size:12px;border-radius:8px;padding:4px 10px;text-align:center;max-width:96%}
+
+/* ── fontes, notas e decisões ── */
+.fontes{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.fontes li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13.5px;min-width:0}
+.fontes a{color:var(--info);overflow-wrap:anywhere}
+.fontes .id{font-family:var(--mono);font-weight:700;margin-right:6px}
+.notas{max-width:1040px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:940px}
+.notas ul,.notas ol{padding-left:22px}
+.notas li{margin:0 0 6px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;min-width:0}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.mig.nao{background:#EEF2F6;color:var(--ink-2)}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px;min-width:0}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec p{margin:4px 0 0}
+.dec .pq{color:var(--ink-2);font-size:14px}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+/* ── no estreito: os pares chave e valor empilham, e as margens encolhem ── */
+@container (max-width:420px){
+  .kvp,.kvp.marcas{grid-template-columns:minmax(0,1fr);gap:0}
+  .kvp dd{margin-bottom:8px}
+}
+@media (max-width:480px){
+  main{padding:12px 10px 110px}
+  .tela-corpo{padding:10px}
+  .g-sec{padding:12px 14px}
+  .ctls{padding:8px 10px}
+  .aj{padding:12px}
+}
+/* ── as colunas de cartões e as linhas com o valor ao lado ── */
+.pilha{display:grid;gap:18px;align-content:start;min-width:0}
+.pronta{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.pronta li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:4px 10px;font-size:14px;border-top:1px solid var(--line);padding-top:8px;min-width:0}
+.pronta li:first-child{border-top:0;padding-top:0}
+.pronta .p-nome{flex:1 1 170px;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.pronta small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+.pronta .p-lado{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.linha .mono{overflow-wrap:anywhere;font-size:13px}
+.busca .f-loja{flex:0 1 180px}
+[data-lista]{margin-top:22px}
+.inp+.kvp,.inp+.dl-conta{margin-top:12px}
+.kvp+.dica,.tab-caixa+.dica,.pronta+.dica{margin-top:10px}
+/* ── a foto, a vaga da foto e o que foi escrito ── */
+.fotos-vaga{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;margin:12px 0 10px}
+.foto-vaga{min-height:64px;border:2px dashed #9FB2C4;border-radius:12px;background:#F7F9FB;color:var(--ink);font:600 14px var(--body);padding:8px;cursor:pointer}
+.foto-vaga:hover{border-color:var(--ink-2)}
+.frase{overflow-wrap:anywhere}
+textarea.inp{resize:vertical;min-height:110px}
+/* ── escolher um ou vários, no diálogo ── */
+.escolhas{display:grid;gap:8px;margin:12px 0 10px}
+.escolha{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-height:44px;cursor:pointer;font-weight:600;font-size:14px}
+.escolha:has(input:checked){border-color:var(--ink);background:#F7F9FB}
+.escolha input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--ink)}
+.escolha span{min-width:0}
+.escolha small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+/* ── barras e a linha do tempo ── */
+.barras{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.barras li{display:grid;grid-template-columns:minmax(0,150px) minmax(40px,1fr) auto;gap:10px;align-items:center;font-size:14px}
+.barras .b-dia{min-width:0;overflow-wrap:anywhere}
+.barras .b-dia small{display:block;color:var(--ink-2);font-size:12.5px}
+.barras .b-fundo{display:block;height:10px;border-radius:999px;background:#E9EEF3;overflow:hidden}
+.barras .b-cheio{display:block;height:100%;border-radius:999px;background:#8FA3B5}
+.barras .alvo .b-cheio{background:var(--ok)}
+.barras .b-valor{white-space:nowrap;font-size:13px}
+.uso{display:block;height:10px;border-radius:999px;background:#E9EEF3;overflow:hidden;margin-top:8px}
+.uso span{display:block;height:100%;border-radius:999px;background:#8FA3B5}
+.trajeto{list-style:none;margin:0;padding:0;display:grid;gap:0}
+.trajeto li{display:grid;grid-template-columns:52px minmax(0,1fr);gap:12px;padding:7px 0;border-left:2px solid var(--line);padding-left:14px;margin-left:5px;font-size:14px;position:relative}
+.trajeto li::before{content:"";position:absolute;left:-6px;top:13px;width:10px;height:10px;border-radius:50%;background:#8FA3B5}
+.trajeto li.feito::before{background:var(--ok)}
+.trajeto li.ruim::before{background:var(--crit)}
+.trajeto time{font-family:var(--mono);font-size:13px;color:var(--ink-2)}
+.barras+.dica,.barras+p,.kvp+.dica,.inp+.dica,.pronta+.dica,.uso+.dica,ul+.dica{margin-top:10px}
+.inp+.campo{margin-top:14px}
+.cartao>.dica,.cartao>div>.dica{font-size:12.5px;margin:10px 0 0}
+#r-pede .cartao{margin-bottom:14px}
+.tela-corpo>div>.lado-a-lado+.lado-a-lado{margin-top:18px}
+.fones .fone{align-self:start}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · entregador de fora</strong>
+  <nav class="abas" aria-label="Partes do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei" data-padrao>O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="chamar">Chamar</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="corridas">As corridas</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="quanto">Quanto custa</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="celular">No celular</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+  <span class="obs">Versão 1, a aprovar. Empresa, lojas, pessoas e números são inventados. As regras têm a fonte na primeira aba. "Hoje" é sexta, 17/09/2027, às 20:14.</span>
+</header>
+
+<main>
+
+<!-- ═════════════ O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" data-mostra="vista:achei" aria-labelledby="t-achei">
+<h1 id="t-achei">O que achei</h1>
+<p class="intro">O motoboy faltou, choveu ou veio tudo junto: o pedido fica pronto e esfria no balcão. Hoje a loja pega o telefone e procura alguém. O Regem já sabe o que está pronto, quem está na rua e a que horas volta.</p>
+<div class="lado-a-lado">
+<div class="cartao"><h3>Como fica, em 5 passos</h3><ol class="passos">
+  <li><div>O Regem faz a conta dos da casa<small>Quem volta, a que horas, e quais pedidos chegam a tempo.</small></div></li>
+  <li><div>Para o que não chega, ele pede o preço<small>Com a hora de chegada de cada serviço.</small></div></li>
+  <li><div>Você aprova com o PIN<small>Ou deixa um limite assinado, por pedido e por dia.</small></div></li>
+  <li><div>O cliente fica sabendo<small>Quem leva e a que horas chega.</small></div></li>
+  <li><div>No fim do mês, a conta<small>O de fora contra o da casa, por entrega.</small></div></li>
+</ol></div>
+<div class="cartao"><h3>O que ele nunca faz</h3><ul class="lista-pontos">
+  <li>Chamar sem a sua aprovação, ou acima do teto.</li>
+  <li>Mandar para cobrar na porta. O entregador do iFood não recebe cheque nem vale-refeição <span class="ref">BC-107</span>.</li>
+  <li>Passar ao serviço mais que o endereço e o contato da entrega.</li>
+  <li>Cobrar a diferença do cliente. Ele paga a taxa que já viu.</li>
+  <li>Mexer na escala dos da casa.</li>
+</ul></div>
+</div>
+<h2 class="sub-h">Quem pode entregar</h2>
+<div class="cartao tab-caixa">
+<table class="tab"><caption class="sr">Os serviços de entrega, como se chama cada um e quanto custa</caption>
+<thead><tr><th>Serviço</th><th>Como se chama</th><th>Preço</th><th>Neste plano</th></tr></thead>
+<tbody>
+<tr><td data-rotulo="Serviço"><b>iFood Sob Demanda</b></td><td data-rotulo="Como se chama">Pela porta oficial, depois de contratar no Portal <span class="ref">BC-11</span></td><td data-rotulo="Preço">Por distância. Pelo Gestor de Pedidos, mais 4% do pedido, de R$ 0,20 a R$ 6,70. Sem mensalidade <span class="ref">BC-107</span></td><td data-rotulo="Neste plano">Primeiro</td></tr>
+<tr><td data-rotulo="Serviço"><b>Lalamove</b></td><td data-rotulo="Como se chama">Pela porta oficial, em 9 capitais <span class="ref">BC-93</span></td><td data-rotulo="Preço">Por corrida. O preço vale por 5 minutos <span class="ref">BC-93</span></td><td data-rotulo="Neste plano">Depois</td></tr>
+<tr><td data-rotulo="Serviço"><b>Uber Direct</b></td><td data-rotulo="Como se chama">Tem porta. Se abre conta nova no Brasil, só perguntando à Uber <span class="ref">BC-141</span> <span class="conf">[confirmar]</span></td><td data-rotulo="Preço">Não publicado</td><td data-rotulo="Neste plano">Esperar a resposta</td></tr>
+<tr><td data-rotulo="Serviço"><b>Loggi e 99Entrega</b></td><td data-rotulo="Como se chama">Só uma pessoa, pelo aplicativo deles <span class="ref">BC-142 · BC-22</span></td><td data-rotulo="Preço">No aplicativo</td><td data-rotulo="Neste plano">Fora</td></tr>
+</tbody></table>
+</div>
+<h2 class="sub-h">O que já existe e é aproveitado</h2>
+<div class="cartao"><ul class="lista-pontos">
+  <li><b>O "Quem leva?"</b> do despacho, que já aceita "Sem entregador (de fora)" no pedido pago.</li>
+  <li><b>A hora prometida e o tempo de caminho</b> de cada pedido.</li>
+  <li><b>O mapa ao vivo</b>, que diz quem está na rua.</li>
+  <li><b>A troca para o Pix</b> pelo atendente, no pedido que ia ser pago na porta.</li>
+  <li><b>As autorizações com limite</b>, da peça anterior deste plano.</li>
+</ul></div>
+<h2 class="sub-h">Onde o plano precisa de ajuste</h2>
+<ul class="lista-pontos">
+  <li><b>Primeiro a conta dos da casa.</b> Muitas vezes alguém volta em 5 minutos, e chamar é dinheiro à toa.</li>
+  <li><b>Pedido a receber não vai com o de fora.</b> O atendente oferece o Pix antes. Se o cliente não quiser, espera o da casa.</li>
+  <li><b>O preço vence.</b> Na Lalamove, em 5 minutos <span class="ref">BC-93</span>. Se vencer, o Regem pede outro, e só chama se couber no que você aprovou.</li>
+  <li><b>Mais um da casa nem sempre compensa.</b> A conta mostra a partir de quantas corridas.</li>
+  <li><b>O pedido do iFood e da 99 fica de fora.</b> Cada um tem o seu jeito de chamar entregador <span class="conf">[confirmar]</span>.</li>
+</ul>
+<h2 class="sub-h">Fontes</h2>
+<ul class="fontes">
+  <li><span class="id">BC-11</span> iFood, a entrega Sob Demanda por programa: <a href="https://developer.ifood.com.br/pt-BR/docs/guides/modules/shipping/intro.md" target="_blank" rel="noopener">developer.ifood.com.br</a>. <span class="id">BC-107</span> iFood, Sob Demanda: <a href="https://blog-parceiros.ifood.com.br/sob-demanda/" target="_blank" rel="noopener">blog-parceiros.ifood.com.br</a>.</li>
+  <li><span class="id">BC-93</span> Lalamove, a porta para programas: <a href="https://developers.lalamove.com/" target="_blank" rel="noopener">developers.lalamove.com</a>. <span class="id">BC-141</span> Uber Direct: <a href="https://developer.uber.com/docs/deliveries/get-started" target="_blank" rel="noopener">developer.uber.com</a>.</li>
+  <li><span class="id">BC-142</span> Loggi Expresso: <a href="https://www.loggi.com/loggiexpresso/" target="_blank" rel="noopener">loggi.com</a>. <span class="id">BC-22</span> 99, entrega com a 99Entrega: <a href="https://99app.com/99food/restaurantes/guias/entrega-com-parceiros-99entrega-guia-do-parceiro/" target="_blank" rel="noopener">99app.com</a>.</li>
+</ul>
+</section>
+
+<!-- ═════════════ CHAMAR ═════════════ -->
+<section class="vista" id="v-chamar" data-mostra="vista:chamar" aria-labelledby="t-chamar">
+<h1 id="t-chamar">Chamar</h1>
+<p class="intro">Pedido pronto e ninguém da casa a tempo: ele mostra quem pode levar, a que horas chega e quanto custa.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-chamar-quem"><span id="c-chamar-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-chamar-c-aut"><span id="c-chamar-c-aut">Autorização</span><button type="button" data-grupo="c-aut" data-valor="sem" data-padrao>Sem: pede o PIN</button><button type="button" data-grupo="c-aut" data-valor="com">Com limite assinado</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-chamar-c-est"><span id="c-chamar-c-est">Estado</span><button type="button" data-grupo="c-est" data-valor="com" data-padrao>Com pedido parado</button><button type="button" data-grupo="c-est" data-valor="nada">Os da casa dão conta</button><button type="button" data-grupo="c-est" data-valor="sem">Nenhum serviço ligado</button><button type="button" data-grupo="c-est" data-valor="carregando">Carregando</button><button type="button" data-grupo="c-est" data-valor="erro">Erro</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Delivery › Painel › Quem leva?</b><small id="c-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="c-est:com"><div id="c-aviso"></div><div class="lado-a-lado">
+<section class="cartao" aria-labelledby="c-pede-t"><h3 id="c-pede-t">O que pede você</h3><div id="c-pede"></div></section>
+<div class="pilha">
+<section class="cartao" aria-labelledby="c-casa-t"><h3 id="c-casa-t">Os da casa</h3><div id="c-casa"></div></section>
+<section class="cartao" aria-labelledby="c-gasto-t"><h3 id="c-gasto-t">O gasto de hoje</h3><div id="c-gasto"></div></section>
+</div>
+</div>
+<div data-lista="c"></div></div>
+<div data-mostra="c-est:nada"><div class="vazio"><b>Os da casa dão conta</b>Todo pedido pronto tem quem leve a tempo. Aviso se mudar.</div></div>
+<div data-mostra="c-est:sem"><div class="vazio"><b>Nenhum serviço ligado</b>O iFood Sob Demanda se contrata no Portal do Parceiro, sem mensalidade. Depois, é só ligar aqui.<div class="acoes-l"><button type="button" class="bt-a pri" data-abre="dlg" data-resp="contratar">Como contratar</button></div></div></div>
+<div data-mostra="c-est:carregando"><div role="status" aria-label="Pedindo os preços"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div></div>
+<div data-mostra="c-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui pedir os preços agora. O despacho com os da casa continua normal.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ AS CORRIDAS ═════════════ -->
+<section class="vista" id="v-corridas" data-mostra="vista:corridas" aria-labelledby="t-corridas">
+<h1 id="t-corridas">As corridas</h1>
+<p class="intro">Cada entrega de fora, do chamado até a porta do cliente.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-corridas-quem"><span id="c-corridas-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-corridas-r-est"><span id="c-corridas-r-est">Estado</span><button type="button" data-grupo="r-est" data-valor="com" data-padrao>Com corridas</button><button type="button" data-grupo="r-est" data-valor="nada">Nenhuma ainda</button><button type="button" data-grupo="r-est" data-valor="carregando">Carregando</button><button type="button" data-grupo="r-est" data-valor="erro">Erro</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Delivery › Entregadores › De fora</b><small id="r-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="r-est:com"><div id="r-pede"></div>
+<div data-lista="r"></div></div>
+<div data-mostra="r-est:nada"><div class="vazio"><b>Nenhuma corrida ainda</b>Quando faltar entregador, o Regem propõe um de fora no Painel.</div></div>
+<div data-mostra="r-est:carregando"><div role="status" aria-label="Buscando as corridas"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div></div>
+<div data-mostra="r-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui ler as corridas agora. As que estão na rua continuam.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ QUANTO CUSTA ═════════════ -->
+<section class="vista" id="v-quanto" data-mostra="vista:quanto" aria-labelledby="t-quanto">
+<h1 id="t-quanto">Quanto custa</h1>
+<p class="intro">O de fora e o da casa, por entrega. E quando vale ter mais um na escala.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-quanto-quem"><span id="c-quanto-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-quanto-q-est"><span id="c-quanto-q-est">Estado</span><button type="button" data-grupo="q-est" data-valor="com" data-padrao>Com 4 semanas</button><button type="button" data-grupo="q-est" data-valor="pouco">Ainda é pouco</button><button type="button" data-grupo="q-est" data-valor="carregando">Carregando</button><button type="button" data-grupo="q-est" data-valor="erro">Erro</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Delivery › Relatórios de entrega › De fora</b><small id="q-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="q-est:com"><div class="lado-a-lado">
+<section class="cartao" aria-labelledby="q-por-t"><h3 id="q-por-t">Por entrega</h3><div id="q-por"></div></section>
+<section class="cartao" aria-labelledby="q-dia-t"><h3 id="q-dia-t">Em que dia</h3><div id="q-dia"></div></section>
+</div>
+<div class="lado-a-lado">
+<section class="cartao" aria-labelledby="q-vale-t"><h3 id="q-vale-t">Vale ter mais um da casa?</h3><div id="q-vale"></div></section>
+<section class="cartao" aria-labelledby="q-pos-t"><h3 id="q-pos-t">O que a loja pôs</h3><div id="q-pos"></div></section>
+</div></div>
+<div data-mostra="q-est:pouco"><div class="vazio"><b>Ainda é pouco para comparar</b>Com 4 semanas de corridas, eu mostro se vale ter mais um da casa.</div></div>
+<div data-mostra="q-est:carregando"><div role="status" aria-label="Somando as corridas"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div></div>
+<div data-mostra="q-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui somar agora. Tente de novo.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ NO CELULAR ═════════════ -->
+<section class="vista" id="v-celular" data-mostra="vista:celular" aria-labelledby="t-celular">
+<h1 id="t-celular">No celular</h1>
+<p class="intro">As conversas com o Mister, e o que o atendente diz ao cliente.</p>
+<div class="fones">
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>Dois pedidos prontos na Loja Centro, há <b data-z="e1"></b> e <b data-z="e2"></b> minutos, e ninguém da casa chega a tempo.</p><p>São do mesmo bairro. Um de fora leva os dois por <b data-z="jp"></b>, e chega na loja em <b data-z="jm"></b> minutos. Chamo?</p><div class="botoes-wa"><span>Chamar com o PIN</span><span>Esperar os da casa</span></div><span class="hora">20:14</span></div>
+    <div class="bolha meu"><p>Chamar com o PIN</p><span class="hora">20:15</span></div>
+    <div class="bolha dele"><p>Chamado. Ele chega às <b data-z="jh"></b>. Já avisei os dois clientes.</p><span class="hora">20:16</span></div>
+  </div></div><p class="leg">Dois prontos, ninguém na loja</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Marina, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha meu"><p>a sara faltou e o leo ta na rua, chama alguem pro 209</p><span class="hora">20:13</span></div>
+    <div class="bolha dele"><p>O Léo volta às <b data-z="leo"></b>, e o 209 chegaria <b data-z="at209"></b> minutos depois do prometido. Um de fora sai por <b data-z="p209"></b>. Pedi a aprovação ao presidente.</p><span class="hora">20:14</span></div>
+    <div class="bolha dele"><p>Aprovado. O entregador chega às <b data-z="h209"></b>.</p><span class="hora">20:15</span></div>
+  </div></div><p class="leg">O gerente pede</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>O 322 vai longe, 8,4 km. O mais barato sai por <b data-z="p322"></b>, e o seu teto é <b data-z="teto"></b>.</p><p>A Rita volta às <b data-z="rita"></b> e entrega às <b data-z="c322"></b>, <b data-z="at322"></b> minutos depois do prometido. Espero por ela e aviso o cliente?</p><div class="botoes-wa"><span>Esperar a Rita</span><span>Mudar o teto</span></div><span class="hora">20:14</span></div>
+    <div class="bolha meu"><p>Esperar a Rita</p><span class="hora">20:15</span></div>
+  </div></div><p class="leg">Passa do teto</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Sábado</div>
+    <div class="bolha dele"><p>O preço que você aprovou venceu antes de alguém aceitar. O novo é R$ 10,40, e você aprovou até R$ 9,80. Chamo?</p><div class="botoes-wa"><span>Chamar com o PIN</span><span>Esperar os da casa</span></div><span class="hora">21:08</span></div>
+  </div></div><p class="leg">O preço venceu</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Sábado</div>
+    <div class="bolha dele"><p>Ninguém aceitou a corrida do 298 em 5 minutos, em nenhum dos dois serviços. Nada foi cobrado.</p><p>O Carlos chega à loja em 4 minutos. Deixei com ele, e avisei o cliente.</p><span class="hora">20:55</span></div>
+  </div></div><p class="leg">Ninguém aceitou</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">LC</span><div><b>Loja Centro</b><small>atendente da loja · cliente</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>Seu pedido vai com um entregador parceiro da Lalamove. Deve chegar perto das <b data-z="c318"></b>. Se for prédio, aguarde na portaria, por favor.</p><span class="hora">20:16</span></div>
+    <div class="bolha meu"><p>blz obrigado</p><span class="hora">20:17</span></div>
+  </div></div><p class="leg">O cliente fica sabendo</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">LC</span><div><b>Loja Centro</b><small>atendente da loja · cliente</small></div></div><div class="bolhas">
+    <div class="sistema">Sexta passada</div>
+    <div class="bolha dele"><p>O nosso entregador vai demorar. Se quiser pagar agora no Pix, mando por um parceiro e chega mais cedo. O valor é o mesmo.</p><div class="botoes-wa"><span>Pagar no Pix</span><span>Prefiro esperar</span></div><span class="hora">21:01</span></div>
+    <div class="bolha meu"><p>Pagar no Pix</p><span class="hora">21:02</span></div>
+  </div></div><p class="leg">Falta pagar</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Segunda</div>
+    <div class="bolha dele"><p>Nas últimas 4 sextas, você aprovou <b data-z="sextas"></b> corridas na Loja Centro, e não recusou nenhuma.</p><p>Quer deixar um limite assinado? Até <b data-z="teto"></b> por pedido e <b data-z="dia"></b> por dia, por 30 dias.</p><div class="botoes-wa"><span>Ver a frase</span><span>Não, me pergunte</span></div><span class="hora">10:00</span></div>
+  </div></div><p class="leg">Quer deixar autorizado?</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Segunda</div>
+    <div class="bolha meu"><p>nao vale mais contratar mais um motoboy na sexta?</p><span class="hora">10:05</span></div>
+    <div class="bolha dele"><p>Ainda não. São <b data-z="media"></b> corridas de fora por sexta. Mais um da casa só sai mais barato a partir de <b data-z="vira"></b>.</p><span class="hora">10:05</span></div>
+  </div></div><p class="leg">Mais um na sexta?</p></div>
+</div>
+</section>
+
+<!-- ═════════════ AJUSTES ═════════════ -->
+<section class="vista" id="v-ajustes" data-mostra="vista:ajustes" aria-labelledby="t-ajustes">
+<h1 id="t-ajustes">Ajustes</h1>
+<p class="intro">Quando ele propõe, até quanto e com quem.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-ajustes-ajustes-quem"><span id="c-ajustes-ajustes-quem">Quem vê</span><button type="button" data-grupo="ajustes-quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="ajustes-quem" data-valor="gerente">Gerente</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-ajustes-ajustes-mud"><span id="c-ajustes-ajustes-mud">Alterações</span><button type="button" data-grupo="ajustes-mud" data-valor="sem" data-padrao>Nenhuma</button><button type="button" data-grupo="ajustes-mud" data-valor="com">Com alterações a salvar</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Delivery › Configurações › Entregador de fora</b><small>Burger da Praça</small></div>
+  <div class="tela-corpo">
+    <div data-mostra="ajustes-quem:gerente"><div class="vazio"><b>Estes ajustes são do presidente</b>Você pede uma corrida para a sua loja, e chama direto quando houver um limite assinado.</div></div>
+    <div data-mostra="ajustes-quem:presidente">
+      <p class="resumo" role="status" id="ajustes-resumo"></p>
+      <div class="sits" id="ajustes-sits" role="group" aria-label="Situações dos ajustes"></div>
+      <div class="busca"><label class="sr" for="ajustes-busca">Buscar ajuste</label><input id="ajustes-busca" type="search" placeholder="Buscar ajuste" autocomplete="off"></div>
+      <section class="grupo" aria-labelledby="ajustes-g1"><header><h3 id="ajustes-g1">Quando propor</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-espera">Pedido pronto há</label><p class="ajuda">E só se ninguém da casa chegar a tempo.</p></div><div class="campo"><select class="inp" id="aj-espera" data-aj data-v0="0"><option value="0" selected>Na hora em que fica pronto</option><option value="5">5 minutos</option><option value="8">8 minutos</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-junta">Juntar pedidos do mesmo bairro</span><p class="ajuda">Só quando os dois chegam a tempo.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-junta" role="switch" aria-checked="true" aria-labelledby="aj-r-junta" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-pix">Oferecer o Pix no pedido a receber</span><p class="ajuda">O cliente escolhe. O valor não muda.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-pix" role="switch" aria-checked="true" aria-labelledby="aj-r-pix" data-aj data-v0="true"></button></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g2"><header><h3 id="ajustes-g2">Até quanto</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-teto">Por pedido</label></div><div class="campo"><select class="inp" id="aj-teto" data-aj data-v0="1500"><option value="1200">Até R$ 12,00</option><option value="1500" selected>Até R$ 15,00</option><option value="2000">Até R$ 20,00</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-dia">Por dia, em cada loja</label></div><div class="campo"><select class="inp" id="aj-dia" data-aj data-v0="6000"><option value="4000">Até R$ 40,00</option><option value="6000" selected>Até R$ 60,00</option><option value="10000">Até R$ 100,00</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-escolha">Qual serviço</label></div><div class="campo"><select class="inp" id="aj-escolha" data-aj data-v0="barato"><option value="barato" selected>O mais barato que chega a tempo</option><option value="rapido">O que chega primeiro</option></select></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g3"><header><h3 id="ajustes-g3">Os serviços</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-ifood">iFood Sob Demanda</span><p class="ajuda">Contratado no Portal, em cada loja.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-ifood" role="switch" aria-checked="true" aria-labelledby="aj-r-ifood" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-lala">Lalamove</span><p class="ajuda">Só nas 9 capitais onde ela atende.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-lala" role="switch" aria-checked="true" aria-labelledby="aj-r-lala" data-aj data-v0="true"></button></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g4"><header><h3 id="ajustes-g4">O que não muda</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj">Chamar sem aprovação</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Nunca</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Pedido a receber na porta</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Só com os da casa</span></div></div>
+        <div class="aj"><div><span class="rot-aj">O que o serviço recebe</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Endereço e contato</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Pedido do iFood e da 99</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Fica de fora</span></div></div>
+      </section>
+      <div class="vazio" id="ajustes-nada" hidden><b>Nenhum ajuste com esse filtro</b>Mude a busca ou a situação.</div>
+    </div>
+  </div>
+</div>
+<div class="barra-salvar" id="ajustes-barra" role="region" aria-label="Alterações a salvar" hidden><span id="ajustes-barra-n"></span><div class="acoes-l"><button type="button" class="bt-a" id="ajustes-descartar">Descartar</button><button type="button" class="bt-a pri" data-abre="dlg" data-resp="salvar">Salvar</button></div></div>
+</section>
+
+<!-- ═════════════ NOTAS E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" data-mostra="vista:notas" aria-labelledby="t-notas">
+<h1 id="t-notas">Notas e decisões</h1>
+<div class="notas">
+<p>É a quarta e última peça da AG13. É um agente só, que aparece no despacho da loja. Em cada decisão, a recomendada vem primeiro.</p>
+
+<h2>As decisões</h2>
+<div class="dec"><h3>EF-1 · Quem chama?</h3><p><b>A)</b> O presidente, com o PIN. O gerente pede, ou chama dentro de um limite assinado. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> O gerente, sem limite.</p><p class="pq">É dinheiro que sai na hora.</p></div>
+<div class="dec"><h3>EF-2 · Qual serviço?</h3><p><b>A)</b> O mais barato que chega a tempo. <span class="rec">recomendada</span></p><p><b>B)</b> Sempre o mesmo.</p><p class="pq">O preço muda com a chuva e com a hora.</p></div>
+<div class="dec"><h3>EF-3 · Até quanto?</h3><p><b>A)</b> R$ 15 por pedido e R$ 60 por dia, em cada loja. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Só um limite por mês.</p><p class="pq">Um pedido caro não pode passar despercebido.</p></div>
+<div class="dec"><h3>EF-4 · Quando ele propõe?</h3><p><b>A)</b> Quando ninguém da casa chega a tempo. <span class="rec">recomendada</span></p><p><b>B)</b> Toda vez que há pedido parado.</p><p class="pq">Se alguém volta em 5 minutos, chamar é dinheiro à toa.</p></div>
+<div class="dec"><h3>EF-5 · E o pedido a receber na porta?</h3><p><b>A)</b> Não vai. O atendente oferece o Pix antes. <span class="rec">recomendada</span></p><p><b>B)</b> Vai com o do iFood.</p><p class="pq">O dinheiro ficaria com outra empresa até o repasse.</p></div>
+<div class="dec"><h3>EF-6 · Juntar dois pedidos?</h3><p><b>A)</b> Só do mesmo bairro, e se os dois chegam a tempo. <span class="rec">recomendada</span></p><p><b>B)</b> Sempre que der.</p><p class="pq">Economia que atrasa o segundo vira reclamação.</p></div>
+<div class="dec"><h3>EF-7 · Quem paga a diferença?</h3><p><b>A)</b> A loja. O cliente paga a taxa que já viu. <span class="rec">recomendada</span></p><p><b>B)</b> Avisar o cliente do preço novo.</p><p class="pq">O preço combinado não muda depois do pedido.</p></div>
+<div class="dec"><h3>EF-8 · O que o serviço recebe?</h3><p><b>A)</b> O endereço, o primeiro nome e o telefone. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> O pedido inteiro.</p><p class="pq">É o que ele precisa para entregar.</p></div>
+<div class="dec"><h3>EF-9 · E se o preço vencer?</h3><p><b>A)</b> Pede outro, e só chama se couber no que você aprovou. <span class="rec">recomendada</span></p><p><b>B)</b> Chama com o preço novo.</p><p class="pq">O PIN vale para aquele valor.</p></div>
+<div class="dec"><h3>EF-10 · E se ninguém aceitar?</h3><p><b>A)</b> Tenta o outro serviço. Em 5 minutos, volta para os da casa e avisa. <span class="rec">recomendada</span></p><p><b>B)</b> Continua tentando.</p><p class="pq">O pedido está esfriando.</p></div>
+<div class="dec"><h3>EF-11 · O cliente fica sabendo?</h3><p><b>A)</b> Sim: quem leva e a que horas. <span class="rec">recomendada</span></p><p><b>B)</b> Só se perguntar.</p><p class="pq">Quem espera um motoboy da loja estranha outro na porta.</p></div>
+<div class="dec"><h3>EF-12 · E a escala?</h3><p><b>A)</b> Ele mostra quando vale ter mais um. Não cria turno. <span class="rec">recomendada</span></p><p><b>B)</b> Ele oferece o turno.</p><p class="pq">A escala tem o lugar dela.</p></div>
+<div class="dec"><h3>EF-13 · Por qual começa?</h3><p><b>A)</b> Pelo iFood Sob Demanda. <span class="rec">recomendada</span></p><p><b>B)</b> Pelos dois juntos.</p><p class="pq">A loja já tem o contrato e o Portal.</p></div>
+
+<h2>As fases</h2>
+<div class="pr"><h3>EF1 · A conta</h3><ul><li>Quem da casa chega a tempo em cada pedido.</li><li>A comparação por entrega, sem chamar ninguém.</li></ul><span class="mig">1 migration, só nuvem</span></div>
+<div class="pr"><h3>EF2 · O iFood</h3><ul><li>O preço, o chamado com o PIN e o acompanhamento.</li><li>O aviso ao cliente.</li></ul><span class="mig nao">Sem migration</span></div>
+<div class="pr"><h3>EF3 · A Lalamove</h3><ul><li>O segundo serviço e os dois pedidos na mesma corrida.</li></ul><span class="mig nao">Sem migration</span></div>
+<div class="pr"><h3>EF4 · O Mister e o limite</h3><ul><li>As conversas.</li><li>A autorização com limite, para não pedir o PIN a cada chuva.</li></ul><span class="mig nao">Sem migration</span></div>
+
+<h2>O que depende das outras peças</h2>
+<ul>
+  <li>Contratar o Sob Demanda no Portal, em cada loja.</li>
+  <li>A aprovação do iFood para o Regem usar essa porta <span class="conf">[confirmar]</span>.</li>
+  <li>As autorizações com limite, da peça anterior.</li>
+</ul>
+
+<h2>O que fica de fora</h2>
+<ul>
+  <li>Contratar ou pagar entregador da casa.</li>
+  <li>Cobrar na porta com o de fora.</li>
+  <li>Loggi e 99Entrega, que só têm aplicativo.</li>
+  <li>Pedido que veio do iFood ou da 99.</li>
+</ul>
+
+<h2>O que falta confirmar</h2>
+<ul>
+  <li>Se o Uber Direct abre conta nova no Brasil <span class="conf">[só perguntando à Uber]</span>.</li>
+  <li>Se o iFood aceita dois pedidos na mesma corrida <span class="conf">[confirmar]</span>.</li>
+  <li>Quanto custa cancelar depois que alguém aceitou <span class="conf">[confirmar]</span>.</li>
+  <li>Quem paga se o pedido se perde no caminho <span class="conf">[ler os contratos]</span>.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<!-- ═════════════ GAVETA E DIÁLOGO ═════════════ -->
+<aside class="ov-gaveta" id="gav" role="dialog" aria-modal="true" aria-labelledby="gv-t" hidden>
+  <header><div class="ov-tit"><h2 id="gv-t"></h2><small id="gv-s"></small></div><button type="button" class="fecha" data-fecha aria-label="Fechar">✕</button></header>
+  <div class="ov-corpo" id="gv-corpo"></div>
+  <footer id="gv-pe"></footer>
+</aside>
+<div class="ov-dialogo" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dl-t" hidden>
+  <h2 id="dl-t"></h2>
+  <div id="dl-corpo"></div>
+  <div class="bts" id="dl-bts"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var HOJE = '2027-09-17', AGORA = '20:14', FERIADO = [], POUCAGENTE = [];
+  function dia(iso) { var p = iso.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 864e5; }
+  function isoDe(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
+  function mais(iso, n) { return isoDe(dia(iso) + n); }
+  function dois(n) { return (n < 10 ? '0' : '') + n; }
+  function br(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }
+  function brc(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7); }
+  var DSEM = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  function semana(iso) { return DSEM[new Date(dia(iso) * 864e5).getUTCDay()]; }
+  function brs(iso) { return semana(iso) + ', ' + (iso.slice(0, 4) === '2027' ? brc(iso) : br(iso)); }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var $ = function (id) { return document.getElementById(id); };
+  function chip(c, t) { return '<span class="chip ' + c + '">' + t + '</span>'; }
+  function ref(t) { return '<span class="ref">' + t + '</span>'; }
+  function conf(t) { return '<span class="conf">[' + t + ']</span>'; }
+  function plural(n, um, varios) { return n + ' ' + (n === 1 ? um : varios); }
+  function lista(L) { return '<ul class="lista-pontos">' + L.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>'; }
+  function passos(L) { return '<ol class="passos">' + L.map(function (x) { return '<li><div>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</div></li>'; }).join('') + '</ol>'; }
+  function kvp(L) { return '<dl class="kvp">' + L.map(function (x) { return '<dt>' + esc(x[0]) + '</dt><dd>' + x[1] + '</dd>'; }).join('') + '</dl>'; }
+  function sec(t, h) { return '<div class="g-sec"><h3>' + esc(t) + '</h3>' + h + '</div>'; }
+  function faixa(c, b, t) { return '<div class="aviso-faixa ' + c + '"><b>' + b + '</b><span>' + t + '</span></div>'; }
+  function bt(resp, rot, cls, tipo, alvo) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="dlg" data-resp="' + resp + '"' + (tipo ? ' data-tipo="' + tipo + '"' : '') + (alvo ? ' data-alvo="' + alvo + '"' : '') + '>' + rot + '</button>'; }
+  var FECHAR = '<button type="button" class="bt-a" data-fecha>Fechar</button>';
+  /* Dinheiro em centavos, sempre inteiro. */
+  function rs(c) { var a = Math.abs(Math.round(c)); return String(Math.floor(a / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + dois(a % 100); }
+  function R(c) { return (c < 0 ? '−' : '') + 'R$\u00a0' + rs(c); }
+
+  /* sentinela: motor-a · os ajudantes comuns dos desenhos da AG11 */
+  var estado = {}, D = {};
+  function minha(t) { return t.charAt(0).toLowerCase() + t.slice(1); }
+  function maiuscula(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+  function junta(L) { return L.length < 2 ? L.join('') : L.slice(0, -1).join(', ') + ' e ' + L[L.length - 1]; }
+  /* Feriado nacional não conta nos dias úteis; no dia de pouca gente o prazo corre, mas o dia seguro volta. */
+  function parado(iso) { return /sábado|domingo/.test(semana(iso)) || FERIADO.indexOf(iso) >= 0; }
+  function uteis(iso, n) { while (n > 0) { iso = mais(iso, 1); if (!parado(iso)) n--; } return iso; }
+  function utilAntes(iso) { while (parado(iso) || POUCAGENTE.indexOf(iso) >= 0) iso = mais(iso, -1); return iso; }
+  function ate(iso) { return dia(iso) - dia(HOJE); }
+  function falta(iso) { var n = ate(iso); return n < 0 ? 'há ' + plural(-n, 'dia', 'dias') : n === 0 ? 'hoje' : n === 1 ? 'amanhã' : 'em ' + n + ' dias'; }
+  function maisMeses(iso, n) { var p = iso.split('-').map(Number), m = p[1] - 1 + n, a = p[0] + Math.floor(m / 12), k = ((m % 12) + 12) % 12, u = new Date(Date.UTC(a, k + 1, 0)).getUTCDate(); return a + '-' + dois(k + 1) + '-' + dois(Math.min(p[2], u)); }
+  function mil(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+  /* Porcentagem com vírgula: pct(3.6) = "3,6%". */
+  function pct(n, casas) { return (n < 0 ? '−' : '') + Math.abs(n).toFixed(casas == null ? 1 : casas).replace('.', ',') + '%'; }
+  function emQue(x) { return brs(x[0]) + (x[1] ? ', às ' + x[1] : ''); }
+  function somar(L, f) { return L.reduce(function (t, x) { return t + f(x); }, 0); }
+  function li(nome, sub, lado) { return '<li><span class="p-nome">' + nome + (sub ? '<small>' + sub + '</small>' : '') + '</span><span class="p-lado">' + (lado || '') + '</span></li>'; }
+  function pronta(L) { return '<ul class="pronta">' + L.map(function (x) { return li(x[0], x[1], x[2]); }).join('') + '</ul>'; }
+  function abre(alvo, rot, cls, aria) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="gav" data-alvo="' + alvo + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + rot + '</button>'; }
+  function avisa(rot, t, cls) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-toast="' + t + '">' + rot + '</button>'; }
+  function vai(vista, rot, cls, aria) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-ir="' + vista + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + rot + '</button>'; }
+  function eu() { return estado.quem !== 'gerente'; }
+  function tabela(cabec, L, legenda) {
+    return '<div class="tab-caixa"><table class="tab"><caption class="sr">' + legenda + '</caption><thead><tr>' + cabec.map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr></thead><tbody>' + L.map(function (l) { return '<tr>' + l.map(function (x, i) { return '<td data-rotulo="' + cabec[i] + '">' + x + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
+  }
+
+  /* ── a lista viva: situações com a contagem, busca, filtros, tabela no largo e cartões no estreito ── */
+  var LISTAS = {};
+  function criaLista(c) {
+    c.f = { sit: 'todos', txt: '' }; c.filtros = c.filtros || [];
+    c.filtros.forEach(function (x) { c.f[x.id] = ''; });
+    LISTAS[c.id] = c;
+    document.querySelector('[data-lista="' + c.id + '"]').innerHTML =
+      '<h2 class="titulo-lista">' + c.titulo + ' <span class="n" id="' + c.id + '-n"></span></h2>' +
+      '<div class="sits" id="' + c.id + '-sits" role="group" aria-label="Situações: ' + minha(c.titulo) + '"></div>' +
+      '<div class="busca"><label class="sr" for="' + c.id + '-txt">' + c.busca + '</label><input id="' + c.id + '-txt" data-ltxt="' + c.id + '" type="search" placeholder="' + c.busca + '" autocomplete="off">' +
+      c.filtros.map(function (x) { return '<label class="sr" for="' + c.id + '-' + x.id + '">' + x.rot + '</label><select id="' + c.id + '-' + x.id + '" class="inp f-loja" data-lfil="' + c.id + ':' + x.id + '">' + x.ops.map(function (o) { return '<option value="' + o[0] + '">' + o[1] + '</option>'; }).join('') + '</select>'; }).join('') + '</div>' +
+      '<div class="tab-larga"><table><caption class="sr">' + c.legenda + '</caption><thead><tr>' + c.colunas.map(function (k) { return '<th>' + k[0] + '</th>'; }).join('') + '<th><span class="sr">Ação</span></th></tr></thead><tbody id="' + c.id + '-tbody"></tbody></table></div>' +
+      '<ul class="linhas so-estreito" id="' + c.id + '-cartoes"></ul>' +
+      '<div class="vazio" id="' + c.id + '-nada" hidden><b>' + c.nada + '</b>Mude a busca, o filtro ou a situação.</div>';
+  }
+  function limpaLista(c) { c.f.sit = 'todos'; c.f.txt = ''; c.filtros.forEach(function (x) { c.f[x.id] = ''; $(c.id + '-' + x.id).value = ''; }); $(c.id + '-txt').value = ''; }
+  function desenhaLista(c) {
+    var t = c.f.txt.trim().toLowerCase(), todos = c.dados();
+    var B = todos.filter(function (x) { return (!t || c.texto(x).toLowerCase().indexOf(t) >= 0) && c.filtros.every(function (k) { return !c.f[k.id] || k.vale(x, c.f[k.id]); }); }).sort(c.ordem);
+    var L = B.filter(function (x) { return c.f.sit === 'todos' || c.sit(x) === c.f.sit; });
+    $(c.id + '-n').textContent = String(B.length);
+    $(c.id + '-sits').innerHTML = c.sits.map(function (s) {
+      var n = s[0] === 'todos' ? B.length : B.filter(function (x) { return c.sit(x) === s[0]; }).length;
+      return !n && s[0] !== 'todos' && c.f.sit !== s[0] ? '' : '<button type="button" data-lsit="' + c.id + ':' + s[0] + '" aria-pressed="' + (c.f.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    $(c.id + '-tbody').innerHTML = L.map(function (x) { return '<tr>' + c.colunas.map(function (k) { return '<td>' + k[1](x) + '</td>'; }).join('') + '<td>' + c.acao(x) + '</td></tr>'; }).join('');
+    $(c.id + '-cartoes').innerHTML = L.map(function (x) {
+      var k = c.cartao(x);
+      return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + k.nome + '</span>' + (k.sub ? '<span class="l-meta">' + k.sub + '</span>' : '') + '<div class="l-chips">' + k.chip + '</div>' + (k.meta || []).map(function (m) { return '<span class="l-meta">' + m + '</span>'; }).join('') + '<div class="acoes-l">' + c.acao(x) + '</div></div></li>';
+    }).join('');
+    $(c.id + '-nada').hidden = L.length > 0;
+  }
+  function nome2(n, sub) { return '<span class="t-nome">' + n + '</span>' + (sub || []).map(function (s) { return '<span class="t-sub">' + s + '</span>'; }).join(''); }
+
+  /* ── as peças dos diálogos ── */
+  var PIN = '<div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div><label class="campo" for="dl-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="dl-pin" inputmode="numeric" autocomplete="off" maxlength="8"><p class="erro-pin" role="alert" hidden>PIN errado. Faltam 4 tentativas.</p>';
+  function okPin(rot, feito) { return '<button type="button" class="bt-a pri" data-pin-ok data-feito="' + feito + '">' + rot + '</button>'; }
+  function okFaz(rot, feito) { return '<button type="button" class="bt-a pri" data-faz data-feito="' + feito + '">' + rot + '</button>'; }
+  /* Com "conta", a frase é a palavra mais o número de itens marcados na lista do diálogo. */
+  function escreva(verbo, frase, conta) { return '<label class="campo" for="dl-env">Para ' + verbo + ', escreva: <b>' + frase + '</b></label><input class="inp" id="dl-env" data-frase="' + frase + '"' + (conta ? ' data-conta="' + frase.split(' ')[0] + '"' : '') + ' autocomplete="off">'; }
+  function escolhas(nome, L) { return '<div class="escolhas" role="radiogroup" aria-label="' + nome + '">' + L.map(function (x, i) { return '<label class="escolha"><input type="radio" name="dl-esc"' + (i ? '' : ' checked') + '><span>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</span></label>'; }).join('') + '</div>'; }
+  function marcas(L) { return L.map(function (x) { return '<label class="marca-caixa"><input type="checkbox"' + (x[1] === false ? '' : ' checked') + '><span>' + x[0] + '</span></label>'; }).join(''); }
+  function seletor(id, rot, L) { return '<label class="campo" for="' + id + '">' + rot + '</label><select class="inp" id="' + id + '">' + L.map(function (x) { return '<option>' + x + '</option>'; }).join('') + '</select>'; }
+  function campo(id, rot, v) { return '<label class="campo" for="' + id + '">' + rot + '</label><input class="inp" id="' + id + '" autocomplete="off"' + (v == null ? '' : ' value="' + esc(v) + '"') + '>'; }
+  function campoDia(rot, v, livre) { return '<label class="campo" for="dl-dia">' + rot + '</label><input class="inp" id="dl-dia" type="date"' + (livre ? '' : ' max="' + HOJE + '"') + ' value="' + (v || HOJE) + '">'; }
+  function area(id, rot, t, n) { return '<label class="campo" for="' + id + '">' + rot + '</label><textarea class="inp" id="' + id + '" rows="' + n + '">' + esc(t) + '</textarea>'; }
+  function vaga(t) { return '<div class="fotos-vaga"><button type="button" class="foto-vaga" data-toast="Abre a câmera.">' + t + '</button></div>'; }
+  function dica(t) { return '<p class="dica">' + t + '</p>'; }
+
+  /* sentinela: roteiro-moto */
+  var LOJA = { c: 'Loja Centro', n: 'Loja Norte' }, SERV = { ifood: 'iFood', lala: 'Lalamove' }, DS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  function acha(L, id) { return L.filter(function (x) { return x.id === id; })[0]; }
+  function vejo(x) { return eu() || x.lj === 'n'; }
+  function onde(x) { return eu() ? ', ' + LOJA[x.lj] : ''; }
+  function lojas() { return eu() ? ['c', 'n'] : ['n']; }
+  function hm(t) { var p = t.split(':'); return p[0] * 60 + +p[1]; }
+  function rel(m) { return dois(Math.floor(m / 60) % 24) + ':' + dois(m % 60); }
+  function km(v) { return String(v).replace('.', ',') + ' km'; }
+  function min(n) { return plural(n, 'minuto', 'minutos'); }
+  function barras(L) { var M = Math.max.apply(null, L.map(function (x) { return x[2]; })) || 1; return '<ul class="barras">' + L.map(function (x) { return '<li' + (x[4] ? ' class="' + x[4] + '"' : '') + '><span class="b-dia">' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</span><span class="b-fundo" aria-hidden="true"><span class="b-cheio" style="width:' + Math.round(x[2] * 100 / M) + '%"></span></span><b class="b-valor">' + x[3] + '</b></li>'; }).join('') + '</ul>'; }
+
+  /* ── os da casa: a hora em que cada um volta para a loja ── */
+  var AG = hm(AGORA), TETO = 1500, DIA = 6000, ACEITA = 5;
+  var CASA = [{ id: 'carlos', lj: 'c', n: 'Carlos', volta: '20:28' }, { id: 'rita', lj: 'c', n: 'Rita', volta: '20:41' }, { id: 'bruno', lj: 'c', n: 'Bruno', faltou: 1 }, { id: 'leo', lj: 'n', n: 'Léo', volta: '20:19' }, { id: 'sara', lj: 'n', n: 'Sara', faltou: 1 }];
+  /* Os pedidos prontos. "q" = o preço que cada serviço deu: [minutos até a loja, centavos]. */
+  var PED = [
+    { id: '316', lj: 'c', pronto: '20:04', prom: '20:40', km: 1.8, bairro: 'Centro', taxa: 600, receber: 'dinheiro' },
+    { id: '318', lj: 'c', pronto: '20:06', prom: '20:45', km: 2.1, bairro: 'Jardim Velho', taxa: 800, q: { ifood: [6, 1100], lala: [9, 980] } },
+    { id: '321', lj: 'c', pronto: '20:09', prom: '20:50', km: 2.6, bairro: 'Jardim Velho', taxa: 800, q: { ifood: [6, 1150], lala: [9, 1010] } },
+    { id: '322', lj: 'c', pronto: '20:11', prom: '21:05', km: 8.4, bairro: 'Praia Grande', taxa: 1400, q: { ifood: [8, 1890], lala: [11, 1750] } },
+    { id: '207', lj: 'n', pronto: '20:05', prom: '20:38', km: 3.2, bairro: 'Porto', taxa: 900, q: { ifood: [7, 1210], lala: [12, 1120] } },
+    { id: '209', lj: 'n', pronto: '20:12', prom: '20:45', km: 1.2, bairro: 'Vila Nova', taxa: 500, q: { ifood: [7, 890], lala: [12, 860] } }
+  ];
+  /* Dois pedidos na mesma corrida: o preço que o serviço deu para os dois, e os minutos entre uma porta e a outra. */
+  var JUNTO = [{ ids: ['318', '321'], s: 'lala', q: [9, 1290], entre: 5 }];
+  function viagem(k) { return Math.round(4 + k * 2.6); }
+
+  /* Quem da casa leva cada pedido: pela hora prometida, o que volta primeiro. Só conta quem chega a tempo; senão, o entregador continua livre. */
+  function plano() {
+    var livre = {}, P = {};
+    CASA.forEach(function (e) { if (!e.faltou) livre[e.id] = Math.max(AG, hm(e.volta)); });
+    PED.slice().sort(function (a, b) { return hm(a.prom) - hm(b.prom); }).forEach(function (p) {
+      var L = CASA.filter(function (e) { return e.lj === p.lj && !e.faltou; }).sort(function (a, b) { return livre[a.id] - livre[b.id]; }), e = L[0], sai = livre[e.id], chega = sai + viagem(p.km), ok = chega <= hm(p.prom);
+      P[p.id] = { quem: e, sai: sai, chega: chega, ok: ok, atraso: chega - hm(p.prom) };
+      if (ok) livre[e.id] = sai + 2 * viagem(p.km) + 3;
+    });
+    return P;
+  }
+  var PLANO = plano();
+  function ofertas(p) { return Object.keys(p.q || {}).map(function (s) { var m = p.q[s][0]; return { s: s, min: m, preco: p.q[s][1], naLoja: AG + m, chega: AG + m + viagem(p.km), ok: AG + m + viagem(p.km) <= hm(p.prom), cabe: p.q[s][1] <= TETO }; }).sort(function (a, b) { return a.preco - b.preco; }); }
+  function melhor(p) { return ofertas(p).filter(function (o) { return o.ok && o.cabe; })[0] || null; }
+  function juntoDe(p) {
+    var j = JUNTO.filter(function (x) { return x.ids.indexOf(p.id) >= 0; })[0], a, b, c; if (!j) return null; a = acha(PED, j.ids[0]); b = acha(PED, j.ids[1]);
+    if (PLANO[a.id].ok || PLANO[b.id].ok || a.receber || b.receber) return null;
+    c = AG + j.q[0] + viagem(a.km); return c <= hm(a.prom) && c + j.entre <= hm(b.prom) && j.q[1] <= TETO && j.q[1] < melhor(a).preco + melhor(b).preco ? { ids: j.ids, s: j.s, min: j.q[0], preco: j.q[1], naLoja: AG + j.q[0], chega: [c, c + j.entre], soltos: melhor(a).preco + melhor(b).preco, taxa: a.taxa + b.taxa } : null;
+  }
+  function sitC(p) { return p.receber || PLANO[p.id].ok ? 'casa' : melhor(p) ? 'fora' : 'teto'; }
+  var SC = { fora: ['warn', 'Chamar de fora'], teto: ['crit', 'Passa do teto'], casa: ['ok', 'Os da casa'] }, OC = { fora: 0, teto: 1, casa: 2 };
+  function espera(p) { return AG - hm(p.pronto); }
+  function autorizado() { return estado['c-aut'] === 'com'; }
+  /* O botão muda com quem vê: o presidente aprova com o PIN; o gerente pede, ou chama dentro do limite assinado. */
+  function botaoC(alvo, preco, cls) { return autorizado() ? bt('chamar', 'Chamar', cls, '', alvo) : eu() ? bt('chamar', 'Chamar', cls, '', alvo) : bt('pedir', 'Pedir', cls, '', alvo); }
+  function proposta(p) {
+    var c = PLANO[p.id], j = juntoDe(p), m = melhor(p);
+    if (sitC(p) === 'casa') return c.quem.n + ', às ' + rel(c.sai);
+    if (sitC(p) === 'teto') return 'Esperar ' + c.quem.n;
+    return j ? SERV[j.s] + ', junto com o ' + j.ids.filter(function (x) { return x !== p.id; })[0] : SERV[m.s] + ', em ' + min(m.min);
+  }
+  function telaChamar() {
+    var L = PED.filter(vejo), F = L.filter(function (p) { return sitC(p) === 'fora'; }), T = L.filter(function (p) { return sitC(p) === 'teto'; }), feito = {}, Q = [];
+    $('c-topo').textContent = eu() ? 'As duas lojas' : 'Loja Norte';
+    $('c-aviso').innerHTML = autorizado() ? faixa('info', 'Limite assinado até 30/09', 'Até ' + R(TETO) + ' por pedido e ' + R(DIA) + ' por dia, em cada loja. Dentro dele, não pede o PIN.') : '';
+    F.forEach(function (p) {
+      var j = juntoDe(p), m = melhor(p); if (feito[p.id]) return;
+      if (j) { j.ids.forEach(function (x) { feito[x] = 1; }); Q.push(['Os pedidos ' + j.ids.join(' e ') + onde(p), 'Mesmo bairro, prontos há ' + j.ids.map(function (x) { return espera(acha(PED, x)); }).join(' e ') + ' minutos. ' + SERV[j.s] + ' leva os dois por ' + R(j.preco) + ' e chega em ' + min(j.min) + '.', botaoC(j.ids.join('-'), j.preco, 'peq pri')]); }
+      else Q.push(['O pedido ' + p.id + onde(p), 'Pronto há ' + min(espera(p)) + '. ' + SERV[m.s] + ' leva por ' + R(m.preco) + ' e chega em ' + min(m.min) + '.', botaoC(p.id, m.preco, 'peq pri')]);
+    });
+    T.forEach(function (p) { Q.push(['O pedido ' + p.id + onde(p), 'Vai a ' + km(p.km) + '. O mais barato sai por ' + R(ofertas(p)[0].preco) + ', acima do teto. ' + PLANO[p.id].quem.n + ' entrega ' + min(PLANO[p.id].atraso) + ' depois do prometido.', bt('esperar', 'Esperar', 'peq', '', p.id)]); });
+    $('c-pede').innerHTML = pronta(Q);
+    $('c-casa').innerHTML = pronta(CASA.filter(vejo).map(function (e) { return [e.n, eu() ? LOJA[e.lj] : '', e.faltou ? chip('neu', 'Faltou') : 'Volta às ' + e.volta]; }));
+    $('c-gasto').innerHTML = lojas().map(function (l) { var g = gasto(l); return '<p>' + LOJA[l] + ': <b>' + R(g) + ' de ' + R(DIA) + '</b></p><span class="uso" aria-hidden="true"><span style="width:' + Math.round(g * 100 / DIA) + '%"></span></span>'; }).join('') + dica('Passou do limite do dia, só com o PIN do presidente e um limite novo.');
+  }
+  criaLista({
+    id: 'c', titulo: 'Os pedidos prontos', busca: 'Buscar pelo número ou pelo bairro', legenda: 'Os pedidos prontos, a hora prometida e quem pode levar', nada: 'Nenhum pedido com esse filtro',
+    dados: function () { return PED.filter(vejo); }, sit: sitC, texto: function (p) { return p.id + ' ' + p.bairro + ' ' + LOJA[p.lj]; },
+    sits: [['todos', 'Todos'], ['fora', 'Chamar de fora'], ['teto', 'Passa do teto'], ['casa', 'Os da casa']],
+    ordem: function (a, b) { return OC[sitC(a)] - OC[sitC(b)] || hm(a.prom) - hm(b.prom); },
+    colunas: [
+      ['Pedido', function (p) { return nome2(p.id, [p.bairro + ', ' + km(p.km) + onde(p)]); }],
+      ['Prometido', function (p) { return p.prom + '<span class="t-sub">Pronto há ' + min(espera(p)) + '</span>'; }],
+      ['Quem leva', proposta],
+      ['Situação', function (p) { return chip(SC[sitC(p)][0], SC[sitC(p)][1]); }]
+    ],
+    cartao: function (p) { return { nome: p.id, sub: p.bairro + ', ' + km(p.km) + onde(p), chip: chip(SC[sitC(p)][0], SC[sitC(p)][1]), meta: ['Prometido às ' + p.prom + ', pronto há ' + min(espera(p)), proposta(p)] }; },
+    acao: function (p) { return abre('c-' + p.id, 'Abrir', 'peq', 'Abrir: pedido ' + p.id + ', ' + LOJA[p.lj]); }
+  });
+  function aTempo(ch, p) { var a = ch - hm(p.prom); return 'Chega às ' + rel(ch) + (a > 0 ? ', ' + min(a) + ' depois do prometido' : ', a tempo'); }
+  function gavC(p) {
+    var s = sitC(p), c = PLANO[p.id], j = juntoDe(p), m = melhor(p), of = ofertas(p), O = [], poe;
+    O.push([c.quem.n + ', da casa', 'Sai às ' + rel(c.sai) + '. ' + aTempo(c.chega, p) + '.', s === 'casa' ? chip('ok', 'Melhor') : s === 'teto' ? chip('ok', 'Melhor') : '']);
+    if (j) O.push([SERV[j.s] + ', com o ' + j.ids.filter(function (x) { return x !== p.id; })[0], 'Na loja às ' + rel(j.naLoja) + '. ' + aTempo(j.chega[j.ids.indexOf(p.id)], p) + '.', '<b>' + R(j.preco) + '</b> pelos dois ' + chip('ok', 'Melhor')]);
+    if (!p.receber) of.forEach(function (o) { O.push([SERV[o.s], 'Na loja às ' + rel(o.naLoja) + '. ' + aTempo(o.chega, p) + '.' + (o.s === 'lala' ? ' O preço vale até ' + rel(AG + 5) + '.' : ''), '<b>' + R(o.preco) + '</b>' + (o.cabe ? !j && s === 'fora' && o === m ? ' ' + chip('ok', 'Melhor') : '' : ' ' + chip('crit', 'Acima do teto'))]); });
+    poe = j ? j.preco - j.taxa : m ? m.preco - p.taxa : 0;
+    return {
+      t: 'Pedido ' + p.id, s: LOJA[p.lj] + ', ' + p.bairro + ', ' + km(p.km),
+      topo: s === 'casa' ? ['ok', 'Os da casa dão conta', c.quem.n + ' entrega às ' + rel(c.chega) + ', e o prometido é ' + p.prom + '.'] : s === 'teto' ? ['crit', 'Passa do teto', 'O mais barato é ' + R(of[0].preco) + ', e o teto é ' + R(TETO) + '.'] : ['warn', 'Ninguém da casa chega a tempo', 'Pronto há ' + min(espera(p)) + ', prometido às ' + p.prom + '.'],
+      partes: [].concat(
+        [['Quem pode levar', pronta(O)]],
+        p.receber ? [['Falta receber', '<p>O cliente paga em ' + p.receber + ' na porta. Por isso só vai com os da casa.</p>' + '<div class="acoes-l">' + avisa('Oferecer o Pix', 'O atendente ofereceu o Pix ao cliente.', 'peq') + '</div>']] : [],
+        s === 'fora' ? [['Quem paga', kvp([['O cliente já pagou de taxa', R(j ? j.taxa : p.taxa) + (j ? ', nos dois' : '')], ['A corrida', R(j ? j.preco : m.preco)], [poe > 0 ? 'A loja põe' : 'Sobra', R(Math.abs(poe))]])]] : [],
+        s === 'fora' ? [['O que o serviço recebe', lista(['O endereço da entrega.', 'O primeiro nome e o telefone do cliente.']) + dica('O pedido e o valor não vão.')]] : []
+      ),
+      pe: s === 'casa' ? '' : s === 'teto' ? bt('esperar', 'Esperar ' + c.quem.n, 'pri', '', p.id) + (eu() ? vai('ajustes', 'Mudar o teto') : '') : botaoC(j ? j.ids.join('-') : p.id, j ? j.preco : m.preco, 'pri') + bt('esperar', 'Esperar ' + c.quem.n, '', '', p.id)
+    };
+  }
+
+  /* ── as corridas: as horas de cada passo; a situação sai delas ── */
+  var COR = [
+    { id: 'r3', lj: 'c', ped: ['314'], s: 'ifood', d: '2027-09-17', pediu: '20:09', aceitou: '20:10', vem: '20:17', prom: '20:42', preco: 1120, taxa: 800, quem: 'pin' },
+    { id: 'r2', lj: 'n', ped: ['201', '202'], s: 'lala', d: '2027-09-17', pediu: '19:44', aceitou: '19:46', loja: '19:55', prom: '20:25', preco: 1240, taxa: 1400, quem: 'pin' },
+    { id: 'r1', lj: 'c', ped: ['309'], s: 'ifood', d: '2027-09-17', pediu: '19:31', aceitou: '19:32', loja: '19:38', fim: '19:55', prom: '20:05', preco: 1050, taxa: 800, quem: 'pin' },
+    { id: 'r4', lj: 'c', ped: ['298'], s: 'lala', d: '2027-09-11', pediu: '20:50', nao: '20:55', prom: '21:20', preco: 0, taxa: 800, quem: 'pin' },
+    { id: 'r5', lj: 'c', ped: ['277'], s: 'ifood', d: '2027-09-10', pediu: '21:02', aceitou: '21:04', loja: '21:15', fim: '21:40', prom: '21:35', preco: 1180, taxa: 800, quem: 'pin' },
+    { id: 'r6', lj: 'n', ped: ['188'], s: 'lala', d: '2027-09-10', pediu: '20:31', aceitou: '20:33', loja: '20:41', voltou: '21:12', porque: 'O cliente não atendeu', prom: '21:00', preco: 1480, taxa: 700, quem: 'pin' },
+    { id: 'r7', lj: 'c', ped: ['270'], s: 'lala', d: '2027-09-10', pediu: '20:20', aceitou: '20:22', cancelou: '20:24', porque: 'O Carlos voltou antes', prom: '20:55', preco: 0, taxa: 800, quem: 'pin' },
+    { id: 'r8', lj: 'c', ped: ['263', '265'], s: 'lala', d: '2027-09-10', pediu: '19:58', aceitou: '20:00', loja: '20:08', fim: '20:31', prom: '20:40', preco: 1310, taxa: 1600, quem: 'pin' }
+  ];
+  function sitR(r) { return r.cancelou ? 'cancelada' : r.voltou ? 'voltou' : r.nao ? 'ninguem' : r.fim ? 'entregue' : r.loja ? 'rua' : 'vindo'; }
+  var SR = { voltou: ['crit', 'Voltou'], vindo: ['info', 'Vindo para a loja'], rua: ['info', 'Com o pedido'], ninguem: ['warn', 'Ninguém aceitou'], entregue: ['ok', 'Entregue'], cancelada: ['neu', 'Cancelada'] }, OR = { vindo: 0, rua: 1, voltou: 2, ninguem: 3, entregue: 4, cancelada: 5 };
+  function gasto(l) { return somar(COR.filter(function (r) { return r.lj === l && r.d === HOJE; }), function (r) { return r.preco; }); }
+  function pedidos(r) { return r.ped.length > 1 ? 'Pedidos ' + r.ped.join(' e ') : 'Pedido ' + r.ped[0]; }
+  function chegouEm(r) { var a; if (sitR(r) !== 'entregue') return sitR(r) === 'vindo' ? 'Na loja às ' + r.vem : sitR(r) === 'rua' ? 'Saiu às ' + r.loja : sitR(r) === 'voltou' ? 'Voltou às ' + r.voltou : sitR(r) === 'cancelada' ? 'Cancelada às ' + r.cancelou : 'Até as ' + r.nao; a = hm(r.fim) - hm(r.prom); return 'Às ' + r.fim + (a > 0 ? ', ' + min(a) + ' depois' : ', a tempo'); }
+  function telaCorridas() {
+    var L = COR.filter(vejo).filter(function (r) { return sitR(r) === 'vindo' || sitR(r) === 'rua' || sitR(r) === 'voltou'; }).sort(function (a, b) { return OR[sitR(a)] - OR[sitR(b)]; });
+    $('r-topo').textContent = eu() ? 'As duas lojas' : 'Loja Norte';
+    $('r-pede').innerHTML = '<section class="cartao" aria-labelledby="r-pede-t"><h3 id="r-pede-t">Agora</h3>' + pronta(L.map(function (r) {
+      var s = sitR(r); return [pedidos(r) + onde(r), s === 'vindo' ? SERV[r.s] + '. Chega na loja às ' + r.vem + '. Deixe o pedido no balcão.' : s === 'rua' ? SERV[r.s] + '. Com o pedido desde ' + r.loja + '. Prometido às ' + r.prom + '.' : r.porque + ', ' + brs(r.d) + '. O pedido voltou às ' + r.voltou + '.', abre('r-' + r.id, 'Ver', 'peq' + (s === 'voltou' ? ' pri' : ''), 'Ver: ' + pedidos(r))];
+    })) + '</section>';
+  }
+  criaLista({
+    id: 'r', titulo: 'As corridas', busca: 'Buscar pelo pedido', legenda: 'As corridas de entregadores de fora, com o serviço, a hora e o preço', nada: 'Nenhuma corrida com esse filtro',
+    dados: function () { return COR.filter(vejo); }, sit: sitR, texto: function (r) { return pedidos(r) + ' ' + SERV[r.s] + ' ' + LOJA[r.lj]; },
+    sits: [['todos', 'Todas'], ['vindo', 'Vindo para a loja'], ['rua', 'Com o pedido'], ['voltou', 'Voltaram'], ['ninguem', 'Ninguém aceitou'], ['entregue', 'Entregues'], ['cancelada', 'Canceladas']],
+    ordem: function (a, b) { return a.d + a.pediu < b.d + b.pediu ? 1 : -1; },
+    colunas: [
+      ['Pedido', function (r) { return nome2(pedidos(r), [SERV[r.s] + onde(r)]); }],
+      ['Quando', function (r) { return (r.d === HOJE ? 'Hoje' : maiuscula(brs(r.d))) + '<span class="t-sub">Às ' + r.pediu + '</span>'; }],
+      ['Entrega', chegouEm],
+      ['Preço', function (r) { return r.preco ? R(r.preco) : 'Nada'; }],
+      ['Situação', function (r) { return chip(SR[sitR(r)][0], SR[sitR(r)][1]); }]
+    ],
+    cartao: function (r) { return { nome: pedidos(r), sub: SERV[r.s] + onde(r), chip: chip(SR[sitR(r)][0], SR[sitR(r)][1]), meta: [(r.d === HOJE ? 'Hoje' : maiuscula(brs(r.d))) + ', às ' + r.pediu, chegouEm(r), r.preco ? R(r.preco) : 'Nada foi cobrado'] }; },
+    acao: function (r) { return abre('r-' + r.id, 'Ver', 'peq', 'Ver: ' + pedidos(r) + ', ' + brc(r.d)); }
+  });
+  function gavR(r) {
+    var s = sitR(r), T = [], a = r.fim ? hm(r.fim) - hm(r.prom) : 0, poe = r.preco - r.taxa;
+    function t(h, x, c) { T.push('<li' + (c ? ' class="' + c + '"' : '') + '><time>' + h + '</time><span>' + x + '</span></li>'); }
+    t(r.pediu, 'Você aprovou com o PIN, e o Regem chamou', 'feito'); if (r.aceitou) t(r.aceitou, 'Um entregador aceitou', 'feito'); if (r.nao) t(r.nao, 'Ninguém aceitou em ' + ACEITA + ' minutos. Voltou para os da casa', 'ruim'); if (r.cancelou) t(r.cancelou, 'Cancelada: ' + minha(r.porque), ''); if (r.vem && !r.loja) t(r.vem, 'Deve chegar na loja', ''); if (r.loja) t(r.loja, 'Pegou o pedido na loja', 'feito'); if (r.fim) t(r.fim, 'Entregue', a > 0 ? 'ruim' : 'feito'); if (r.voltou) t(r.voltou, 'Voltou: ' + minha(r.porque), 'ruim'); if (!r.fim && !r.voltou && !r.nao && !r.cancelou) t(r.prom, 'A hora prometida ao cliente', '');
+    return {
+      t: pedidos(r), s: SERV[r.s] + ', ' + LOJA[r.lj] + ', ' + brs(r.d),
+      topo: s === 'voltou' ? ['crit', 'O pedido voltou', r.porque + '.'] : s === 'ninguem' ? ['warn', 'Ninguém aceitou', 'Nada foi cobrado.'] : s === 'cancelada' ? ['info', 'Cancelada', r.porque + '. Nada foi cobrado.'] : s === 'entregue' ? a > 0 ? ['warn', 'Entregue com atraso', min(a) + ' depois do prometido.'] : ['ok', 'Entregue', min(-a) + ' antes do prometido.'] : ['info', SR[s][1], s === 'vindo' ? 'Chega na loja às ' + r.vem + '.' : 'O cliente acompanha pela página do pedido.'],
+      partes: [].concat(
+        [['O caminho', '<ul class="trajeto">' + T.join('') + '</ul>']],
+        r.preco ? [['Quanto custou', kvp([['A corrida', R(r.preco)], ['O cliente pagou de taxa', R(r.taxa) + (r.ped.length > 1 ? ', nos dois' : '')], [poe > 0 ? 'A loja pôs' : 'Sobrou', R(Math.abs(poe))]])]] : [],
+        [['O que o serviço recebeu', '<p>O endereço, o primeiro nome e o telefone do cliente.</p>']],
+        s === 'voltou' ? [['E agora', '<p>O atendente já mandou mensagem ao cliente. A corrida foi cobrada.</p>']] : []
+      ),
+      pe: s === 'vindo' ? bt('cancelar', 'Cancelar a corrida', 'pri', '', r.id) : s === 'voltou' ? bt('denovo', 'Mandar de novo', 'pri', '', r.id) : s === 'entregue' && a > 0 ? bt('reclamar', 'Reclamar com o serviço', 'pri', '', r.id) : ''
+    };
+  }
+
+  /* ── a conta das últimas 4 semanas ── */
+  var DE = '2027-08-20', DIARIA = 6000, POR = 600;
+  var HIST = {
+    c: { medio: 1080, dias: { '2027-08-20': 5, '2027-08-21': 2, '2027-08-24': 1, '2027-08-27': 6, '2027-08-28': 3, '2027-09-01': 1, '2027-09-03': 4, '2027-09-04': 2, '2027-09-08': 1, '2027-09-10': 7, '2027-09-11': 3 }, noites: 58, entregas: 1190, taxa: 800 },
+    n: { medio: 920, dias: { '2027-08-20': 1, '2027-08-21': 1, '2027-08-28': 1, '2027-09-03': 1, '2027-09-10': 1, '2027-09-11': 1 }, noites: 30, entregas: 540, taxa: 700 }
+  };
+  function dow(iso) { return new Date(dia(iso) * 864e5).getUTCDay(); }
+  function corr(l, d) { return somar(Object.keys(HIST[l].dias), function (x) { return d == null || dow(x) === d ? HIST[l].dias[x] : 0; }); }
+  function daCasa(l) { return Math.round((HIST[l].noites * DIARIA + HIST[l].entregas * POR) / HIST[l].entregas); }
+  /* A partir de quantas corridas numa noite um a mais da casa (a diária e o valor de cada entrega) sai mais barato. */
+  function vira(l) { return Math.floor(DIARIA / (HIST[l].medio - POR)) + 1; }
+  function telaQuanto() {
+    var L = lojas(), T = DS.map(function (n, d) { return [n, somar(L, function (l) { return corr(l, d); })]; }).filter(function (x) { return x[1]; }).sort(function (a, b) { return b[1] - a[1]; });
+    $('q-topo').textContent = (eu() ? 'As duas lojas' : 'Loja Norte') + ', desde ' + brc(DE);
+    $('q-por').innerHTML = L.map(function (l) { return barras([[eu() ? LOJA[l] : 'De fora', eu() ? 'De fora' : corr(l) + ' corridas', HIST[l].medio, R(HIST[l].medio)], [eu() ? '' : 'Da casa', eu() ? 'Da casa' : HIST[l].entregas + ' entregas', daCasa(l), R(daCasa(l)), 'alvo']]); }).join('<br>') + dica('O da casa é a diária mais o valor de cada entrega, dividido pelas entregas que ele fez.');
+    $('q-dia').innerHTML = barras(T.map(function (x) { return [maiuscula(x[0]), '', x[1], plural(x[1], 'corrida', 'corridas')]; }));
+    $('q-vale').innerHTML = L.map(function (l) { var d = DS.map(function (n, i) { return [i, corr(l, i)]; }).sort(function (a, b) { return b[1] - a[1]; })[0], n = Object.keys(HIST[l].dias).filter(function (x) { return dow(x) === d[0]; }).length, m = d[1] / 4, v = vira(l); return '<p><b>' + LOJA[l] + ': ' + (m >= v ? 'vale' : 'ainda não') + '.</b> Na ' + DS[d[0]] + ', o dia de mais corridas, são ' + String(Math.round(m * 10) / 10).replace('.', ',') + ' por noite. Um a mais da casa só sai mais barato a partir de ' + v + '.</p>'; }).join('') + dica('Diária de ' + R(DIARIA) + ' e ' + R(POR) + ' por entrega. Eu não mexo na escala.');
+    $('q-pos').innerHTML = pronta(L.map(function (l) { var x = HIST[l].medio - HIST[l].taxa; return [LOJA[l], plural(corr(l), 'corrida', 'corridas') + ', ' + R(corr(l) * HIST[l].medio) + '. A taxa do cliente cobriu ' + R(corr(l) * HIST[l].taxa) + '.', '<b>' + R(corr(l) * x) + '</b>']; })) + dica('É a corrida menos a taxa que o cliente pagou.');
+  }
+
+  D.gaveta = function (g) { var id = g.slice(2); return g.charAt(0) === 'c' ? gavC(acha(PED, id)) : gavR(acha(COR, id)); };
+  D.dialogo = function (resp, a) {
+    var ids = (a || '').split('-'), p = acha(PED, ids[0]), r = acha(COR, a), j, m, o, linhas;
+    if (resp === 'chamar' || resp === 'pedir') {
+      j = ids.length > 1 ? juntoDe(p) : null; m = melhor(p); o = j || m;
+      linhas = kvp([['Quem', SERV[o.s]], [j ? 'Os pedidos' : 'O pedido', ids.join(' e ') + ', ' + LOJA[p.lj]], ['Chega na loja', 'Às ' + rel(o.naLoja)], ['Entrega', j ? 'Às ' + j.chega.map(rel).join(' e às ') : 'Às ' + rel(o.chega)], ['Preço', R(o.preco) + (j ? ', contra ' + R(j.soltos) + ' em duas corridas' : '')], ['Hoje na loja', R(gasto(p.lj) + o.preco) + ' de ' + R(DIA)]]);
+      if (resp === 'pedir') return { t: 'Pedir ao presidente', c: linhas + dica('Ele recebe no celular e aprova com o PIN.'), ok: okFaz('Pedir', 'Pedido mandado ao presidente.') };
+      return autorizado() ? { t: 'Chamar', c: linhas + dica('Está dentro do limite assinado.'), ok: okFaz('Chamar por ' + R(o.preco), 'Chamado. O cliente já foi avisado.') } : { t: 'Chamar', c: linhas + (o.s === 'lala' ? dica('O preço vale até ' + rel(AG + 5) + '.') : '') + PIN, ok: okPin('Chamar', 'Chamado. O cliente já foi avisado.') };
+    }
+    if (resp === 'esperar') { o = PLANO[p.id]; return { t: 'Esperar ' + o.quem.n, c: '<p>Entrega às ' + rel(o.chega) + ', ' + min(o.atraso) + ' depois do prometido.</p>' + marcas([['Avisar o cliente da hora nova', true]]), ok: okFaz('Esperar', 'Fica com ' + o.quem.n + '. O cliente foi avisado.') }; }
+    if (resp === 'cancelar') return { t: 'Cancelar a corrida', c: '<p>O entregador já aceitou. O serviço pode cobrar uma taxa.</p>' + escolhas('Por quê', [['Um da casa voltou'], ['O cliente cancelou'], ['Outro motivo']]), ok: okFaz('Cancelar a corrida', 'Corrida cancelada.') };
+    if (resp === 'denovo') return { t: 'Mandar de novo', c: '<p>' + pedidos(r) + '. Confirme com o cliente antes. É outra corrida, com outro preço.</p>' + escolhas('Quem leva', [['Um da casa'], ['Um de fora', 'Peço o preço, e você aprova.']]), ok: okFaz('Continuar', 'Voltou para o Painel, em "Quem leva?".') };
+    if (resp === 'reclamar') return { t: 'Reclamar com o serviço', c: area('dl-txt', 'A mensagem', pedidos(r) + ', em ' + br(r.d) + '. O entregador chegou à loja às ' + r.loja + ' e entregou às ' + r.fim + '. O prometido era ' + r.prom + '.', 4) + dica('Copie e mande pelo atendimento do serviço.'), ok: okFaz('Copiar', 'Mensagem copiada.') };
+    return { t: 'Contratar o iFood Sob Demanda', c: lista(['Entre no Portal do Parceiro, com a conta da loja.', 'Procure "Sob Demanda" e aceite o contrato.', 'Volte aqui e toque em "Já contratei".']) + dica('Não tem mensalidade. Só paga por corrida.'), ok: okFaz('Já contratei', 'Vou conferir com o iFood.') };
+  };
+  D.comAlteracoes = function () { $('aj-teto').value = '2000'; $('aj-espera').value = '5'; $('aj-junta').setAttribute('aria-checked', 'false'); };
+  D.telas = [telaChamar, telaCorridas, telaQuanto];
+
+  var P18 = acha(PED, '318'), P21 = acha(PED, '321'), P22 = acha(PED, '322'), P09 = acha(PED, '209'), J = juntoDe(P18);
+  D.z = {
+    e1: String(espera(P18)), e2: String(espera(P21)), jp: R(J.preco), jm: String(J.min), jh: rel(J.naLoja), leo: rel(PLANO['209'].sai), at209: String(PLANO['209'].atraso), p209: R(melhor(P09).preco), h209: rel(melhor(P09).naLoja),
+    p322: R(ofertas(P22)[0].preco), teto: R(TETO), dia: R(DIA), rita: rel(PLANO['322'].sai), c322: rel(PLANO['322'].chega), at322: String(PLANO['322'].atraso), c318: rel(J.chega[0]), sextas: String(corr('c', 5)), media: String(corr('c', 5) / 4).replace('.', ','), vira: String(vira('c'))
+  };
+  D.contas = {
+    plano: PED.map(function (p) { var c = PLANO[p.id]; return [p.id, c.quem.id, rel(c.sai), rel(c.chega), c.ok, sitC(p)]; }), melhor: PED.map(function (p) { var m = p.receber ? null : melhor(p); return [p.id, m && m.s, m && m.preco]; }), junto: J, gasto: [gasto('c'), gasto('n')],
+    corridas: COR.map(function (r) { return [r.id, sitR(r)]; }), casa: [daCasa('c'), daCasa('n')], vira: [vira('c'), vira('n')], sextas: [corr('c', 5), corr('n', 5)], z: D.z
+  };
+
+  /* sentinela: motor-b · gaveta, diálogo, ajustes e os cliques, iguais em todos os desenhos da AG11 */
+  function montarGav(o) {
+    var c = D.gaveta(o.dataset.alvo, o);
+    $('gv-t').textContent = c.t; $('gv-s').textContent = c.s;
+    $('gv-corpo').innerHTML = (c.topo ? '<div class="g-sec">' + faixa(c.topo[0], c.topo[1], c.topo[2]) + '</div>' : '') + c.partes.map(function (x) { return sec(x[0], x[1]); }).join('');
+    $('gv-pe').innerHTML = (c.pe || '') + FECHAR; $('gv-corpo').scrollTop = 0;
+  }
+  function mudancasAj() {
+    return Array.prototype.filter.call(document.querySelectorAll('#v-ajustes [data-aj]'), mudouAj).map(function (el) {
+      var nome = el.closest('.aj').querySelector('.rot-aj').textContent, liga = el.classList.contains('liga');
+      return '<b>' + esc(nome) + '</b>: ' + (liga ? (valAj(el) === 'true' ? 'ligado' : 'desligado') : esc(el.options ? el.options[el.selectedIndex].text : el.value));
+    });
+  }
+  function montarDlg(o) {
+    var c = o.dataset.resp === 'salvar'
+      ? { t: 'Salvar as alterações?', c: lista(mudancasAj()), ok: '<button type="button" class="bt-a pri" data-faz data-salva data-feito="Ajustes salvos.">Salvar</button>' }
+      : D.dialogo(o.dataset.resp, o.dataset.alvo, o.dataset.tipo, o);
+    $('dl-t').textContent = c.t; $('dl-corpo').innerHTML = c.c; $('dl-bts').innerHTML = '<button type="button" class="bt-a" data-fecha>' + (c.ok ? 'Voltar' : 'Fechar') + '</button>' + (c.ok || '');
+  }
+  function conferir(caixa) {
+    var pin = caixa.querySelector('.pin-inp'), env = caixa.querySelector('#dl-env');
+    if (pin) pin.value = pin.value.replace(/\D/g, '').slice(0, 8);
+    var n = env && env.dataset.conta ? caixa.querySelectorAll('.marca-caixa input:checked').length : -1;
+    if (n >= 0) { env.dataset.frase = env.dataset.conta + ' ' + n; caixa.querySelector('label[for=dl-env] b').textContent = env.dataset.frase; }
+    var ok = n !== 0 && (!pin || pin.value.length >= 6) && (!env || env.value.trim().toLowerCase() === env.dataset.frase);
+    caixa.querySelectorAll('[data-pin-ok]').forEach(function (b) { b.disabled = !ok; });
+  }
+
+  /* ── gaveta e diálogo: a pilha, e o Esc fecha só o de cima ── */
+  var pilha = [];
+  function abrir(id, origemEl) {
+    var el = $(id), n = pilha.length, fundo = document.createElement('div');
+    if (id === 'gav') montarGav(origemEl);
+    if (id === 'dlg') montarDlg(origemEl);
+    el.querySelectorAll('.pin-inp').forEach(function (i) { i.value = ''; });
+    el.querySelectorAll('.erro-pin').forEach(function (e) { e.hidden = true; });
+    el.querySelectorAll('[data-pin-ok], [data-precisa]').forEach(function (b) { b.disabled = true; });
+    fundo.className = 'ov-fundo'; fundo.style.zIndex = String(40 + n * 10); el.style.zIndex = String(41 + n * 10);
+    document.body.appendChild(fundo); el.hidden = false; pilha.push({ el: el, fundo: fundo, origem: origemEl }); fundo.addEventListener('click', fechar);
+    var foco = el.querySelector('textarea:not([readonly]), input:not([type="radio"]):not([type="checkbox"]):not([type="file"]), [data-fecha]'); if (foco) foco.focus();
+  }
+  function fechar() { var t = pilha.pop(); if (!t) return; t.el.hidden = true; t.fundo.remove(); if (t.origem && document.body.contains(t.origem)) t.origem.focus(); }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pilha.length) { e.preventDefault(); fechar(); } });
+  var toastEl = document.createElement('div'); toastEl.id = 'toast'; toastEl.setAttribute('role', 'status'); toastEl.hidden = true; document.body.appendChild(toastEl);
+  function toast(t) { toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { toastEl.hidden = true; }, 2800); }
+  /* ── os ajustes: o que mudou, a contagem, os filtros e a barra ── */
+  var ajSit = 'todos', ajTxt = '';
+  function valAj(el) { return el.classList.contains('liga') ? el.getAttribute('aria-checked') : el.value; }
+  function mudouAj(el) { return valAj(el) !== el.dataset.v0; }
+  function desenharAj() {
+    var els = Array.prototype.slice.call(document.querySelectorAll('#v-ajustes [data-aj]'));
+    var n = 0, ligados = 0, desligados = 0;
+    els.forEach(function (el) {
+      var m = mudouAj(el); if (m) n++;
+      el.closest('.aj').classList.toggle('mudou', m);
+      if (el.classList.contains('liga')) { var on = el.getAttribute('aria-checked') === 'true'; if (on) ligados++; else desligados++; el.previousElementSibling.textContent = on ? 'Ligado' : 'Desligado'; }
+    });
+    var vis = 0, grupos = document.querySelectorAll('#v-ajustes .grupo');
+    grupos.forEach(function (g) {
+      var algum = 0;
+      g.querySelectorAll('.aj').forEach(function (row) {
+        var el = row.querySelector('[data-aj]'), txt = row.textContent.toLowerCase(), ok = !ajTxt || txt.indexOf(ajTxt) >= 0;
+        if (ajSit !== 'todos') ok = ok && !!el && (ajSit === 'mudou' ? mudouAj(el) : el.classList.contains('liga') && (el.getAttribute('aria-checked') === 'true') === (ajSit === 'ligados'));
+        row.hidden = !ok; if (ok && el) { algum++; vis++; } else if (ok) algum++;
+      });
+      g.hidden = !algum;
+      var lg = g.querySelectorAll('.liga[data-aj]'), on = Array.prototype.filter.call(lg, function (b) { return b.getAttribute('aria-checked') === 'true'; }).length;
+      var nAj = g.querySelectorAll('[data-aj]').length;
+      g.querySelector('.ajustes-cont').textContent = lg.length ? on + ' de ' + lg.length + (lg.length === 1 ? ' ligado' : ' ligados') : nAj ? plural(nAj, 'ajuste', 'ajustes') : 'só para ler';
+    });
+    $('ajustes-nada').hidden = vis > 0 || (ajSit === 'todos' && !ajTxt);
+    $('ajustes-resumo').textContent = (vis === els.length ? plural(els.length, 'ajuste', 'ajustes') : vis + ' de ' + plural(els.length, 'ajuste', 'ajustes')) + ' em ' + grupos.length + ' grupos' + (n ? ' · ' + plural(n, 'alteração ainda não salva', 'alterações ainda não salvas') : '');
+    $('ajustes-sits').innerHTML = [['todos', 'Todos', els.length], ['ligados', 'Ligados', ligados], ['desligados', 'Desligados', desligados], ['mudou', 'Alterados, sem salvar', n]].map(function (s) { return '<button type="button" data-ajsit="' + s[0] + '" aria-pressed="' + (ajSit === s[0]) + '">' + s[1] + ' <span class="n">' + s[2] + '</span></button>'; }).join('');
+    $('ajustes-barra').hidden = !n || estado['ajustes-quem'] !== 'presidente' || estado.vista !== 'ajustes';
+    $('ajustes-barra-n').textContent = plural(n, 'alteração ainda não salva', 'alterações ainda não salvas');
+  }
+  function voltarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { if (el.classList.contains('liga')) el.setAttribute('aria-checked', el.dataset.v0); else el.value = el.dataset.v0; }); }
+  function salvarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { el.dataset.v0 = valAj(el); }); desenharAj(); }
+  function prepararAj(v) { voltarAj(); if (v === 'com') D.comAlteracoes(); desenharAj(); }
+
+  function aplicar() {
+    document.querySelectorAll('[data-grupo]').forEach(function (b) { b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor)); });
+    document.querySelectorAll('[data-mostra]').forEach(function (el) { el.hidden = !el.getAttribute('data-mostra').trim().split(/\s+/).every(function (c) { var i = c.indexOf(':'); return c.slice(i + 1).split('|').indexOf(estado[c.slice(0, i)]) !== -1; }); });
+    D.telas.forEach(function (f) { f(); });
+    Object.keys(LISTAS).forEach(function (k) { desenhaLista(LISTAS[k]); });
+    desenharAj();
+  }
+  function irPara(vista) { while (pilha.length) fechar(); estado.vista = vista; aplicar(); if (history.replaceState) history.replaceState(null, '', '#' + vista); window.scrollTo(0, 0); }
+  function volta(sel) { var b = document.querySelector(sel); if (b) b.focus(); }
+  document.querySelectorAll('[data-padrao]').forEach(function (b) { estado[b.dataset.grupo] = b.dataset.valor; });
+  var h0 = location.hash.slice(1); if (h0 && document.querySelector('.aba[data-valor="' + h0 + '"]')) estado.vista = h0;
+  document.querySelectorAll('[data-z]').forEach(function (el) { el.innerHTML = D.z[el.dataset.z] == null ? '' : D.z[el.dataset.z]; });
+
+  document.addEventListener('input', function (e) {
+    var c = e.target.closest('.ov-dialogo'); if (c) conferir(c);
+    var l = e.target.dataset.ltxt; if (l) { LISTAS[l].f.txt = e.target.value; desenhaLista(LISTAS[l]); }
+  });
+  document.addEventListener('change', function (e) {
+    var k = e.target.dataset.lfil; if (!k) return;
+    k = k.split(':'); LISTAS[k[0]].f[k[1]] = e.target.value; desenhaLista(LISTAS[k[0]]);
+  });
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target : null; if (!a) return; var x;
+    if ((x = a.closest('[data-pin-ok]')) && !x.disabled) {
+      var caixa = x.closest('.ov-dialogo'), pin = caixa.querySelector('.pin-inp');
+      if (pin && pin.value === '000000') { var er = caixa.querySelector('.erro-pin'); if (er) er.hidden = false; pin.value = ''; x.disabled = true; pin.focus(); return; }
+      toast(x.dataset.feito); while (pilha.length) fechar(); return;
+    }
+    if ((x = a.closest('[data-faz]')) && !x.disabled) { if (x.hasAttribute('data-salva')) salvarAj(); toast(x.dataset.feito); while (pilha.length) fechar(); return; }
+    if ((x = a.closest('[data-ir]'))) { irPara(x.dataset.ir); return; }
+    if ((x = a.closest('[data-lsit]'))) { var k = x.dataset.lsit.split(':'); LISTAS[k[0]].f.sit = k[1]; desenhaLista(LISTAS[k[0]]); volta('[data-lsit="' + x.dataset.lsit + '"]'); return; }
+    if ((x = a.closest('[data-ajsit]'))) { ajSit = x.dataset.ajsit; desenharAj(); volta('[data-ajsit="' + ajSit + '"]'); return; }
+    if ((x = a.closest('button.liga[data-aj]'))) { x.setAttribute('aria-checked', String(x.getAttribute('aria-checked') !== 'true')); desenharAj(); return; }
+    if (a.closest('#ajustes-descartar')) { voltarAj(); desenharAj(); toast('Alterações descartadas.'); return; }
+    if ((x = a.closest('[data-abre]')) && !x.disabled) {
+      if (x.dataset.abre === 'gav' && !$('gav').hidden) { montarGav(x); $('gav').querySelector('[data-fecha]').focus(); return; }
+      abrir(x.dataset.abre, x); conferir($('dlg')); return;
+    }
+    if ((x = a.closest('[data-toast]')) && !x.disabled) toast(x.dataset.toast);
+    if ((x = a.closest('[data-fecha]')) && !x.disabled) fechar();
+    if ((x = a.closest('[data-grupo][data-valor]')) && !x.disabled) {
+      if (x.dataset.grupo === 'vista') { irPara(x.dataset.valor); return; }
+      while (pilha.length) fechar();
+      estado[x.dataset.grupo] = x.dataset.valor;
+      if (x.dataset.grupo === 'quem') Object.keys(LISTAS).forEach(function (l) { limpaLista(LISTAS[l]); });
+      if (x.dataset.grupo === 'ajustes-mud') prepararAj(x.dataset.valor);
+      aplicar();
+    }
+  });
+  $('ajustes-busca').addEventListener('input', function (e) { ajTxt = e.target.value.trim().toLowerCase(); desenharAj(); });
+  document.querySelectorAll('#v-ajustes input[data-aj], #v-ajustes select[data-aj]').forEach(function (el) { el.addEventListener('input', desenharAj); el.addEventListener('change', desenharAj); });
+  aplicar();
+  /* As contas, para conferir de fora. */
+  window.__prototipo = D.contas;
+  window.__prototipo.uteis = uteis; window.__prototipo.maisMeses = maisMeses;
+})();
+</script>
+</body>
+</html>
