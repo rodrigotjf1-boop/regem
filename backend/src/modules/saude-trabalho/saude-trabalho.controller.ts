@@ -1,0 +1,48 @@
+import { Controller, Get, Header, Param, Query, UseGuards } from '@nestjs/common';
+import { AuthUser } from '../../auth/auth-user';
+import { CurrentUser } from '../../auth/current-user.decorator';
+import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { PermissoesGuard } from '../../auth/permissoes.guard';
+import { RequirePerm } from '../../auth/require-perm.decorator';
+import { Roles } from '../../auth/roles.decorator';
+import { RolesGuard } from '../../auth/roles.guard';
+import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
+import { CloudOnly } from '../../common/cloud-only.decorator';
+import { SaudeTrabalhoService } from './saude-trabalho.service';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// Pessoas › Saúde e segurança (fase SS1; protótipo `mockups/regem-saude-e-seguranca.html`, SST-1 a SST-14; mig 632). Só NUVEM: registrado
+// em CLOUD_ONLY_IMPORTS do `app.module.ts`, no servidor da loja a rota nem existe. Sem `SAUDE_E_SEGURANCA=1` todas respondem 409
+// `SAUDE_INDISPONIVEL`, menos a `disponivel`.
+//
+// O presidente e o gerente com a permissão "Gerenciamento de ponto". O gerente vê as datas de quem é da loja dele e de quem ainda não tem
+// loja: quem decide isso é o serviço, que nem busca no banco o que é de outra. O que é só do presidente leva o `@Roles` do método, e o
+// serviço confere de novo. A consulta e o corpo chegam crus e são conferidos campo a campo pela porta (`dto/saude-trabalho.dto.ts`,
+// V100/V158).
+@Controller('saude-trabalho')
+@CloudOnly()
+@UseGuards(JwtAuthGuard, RolesGuard, PermissoesGuard)
+@RequirePerm('ponto_gerencial')
+@Roles('presidente', 'gerente')
+export class SaudeTrabalhoController {
+  constructor(private readonly equipe: SaudeTrabalhoService) {}
+
+  @Get()
+  @Header('Cache-Control', 'no-store')
+  lista(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Query() q: any) {
+    return this.equipe.lista(user, unidade, q);
+  }
+
+  // A leitura leve do menu: o item só aparece com a peça ligada.
+  @Get('disponivel')
+  disponivel() {
+    return this.equipe.disponibilidade();
+  }
+
+  @Get('pessoas/:id')
+  @Header('Cache-Control', 'no-store')
+  gaveta(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
+    return this.equipe.gaveta(user, unidade, id);
+  }
+}

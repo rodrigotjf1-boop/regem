@@ -12,6 +12,18 @@ export { recusaDe, SCHEMA, SO_O_RELOGIO, URL_PG, type LojaDoTeste } from '../pra
 
 export const DESTA_FRENTE = '632_saude_e_seguranca';
 
+/** O que a recusa diz: o número, o código e a frase. */
+export async function recusou(p: Promise<unknown> | (() => unknown)): Promise<[number, string, string]> {
+  try {
+    const v = await (typeof p === 'function' ? p() : p);
+    throw new Error(`não recusou: ${JSON.stringify(v)?.slice(0, 200)}`);
+  } catch (e) {
+    const x = e as { getStatus?(): number; getResponse?(): { code: string; message: string } };
+    if (!x.getResponse) throw e;
+    return [x.getStatus!(), x.getResponse().code, x.getResponse().message];
+  }
+}
+
 /** Quem mexe na tela, com a equipe do desenho gravada pelo apelido dela. */
 export interface CenarioDaSaude {
   gente: Record<string, string>;

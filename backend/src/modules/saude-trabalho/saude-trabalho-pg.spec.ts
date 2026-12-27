@@ -1,6 +1,7 @@
 import { BancoDaSaude, SO_O_RELOGIO, URL_PG } from './banco-da-saude.teste-spec';
 import { HOJE_DO_DESENHO } from './equipe-do-desenho.teste-spec';
 import { provaDaLeitura } from './leitura-pg.teste-spec';
+import { provaDaLista } from './lista-pg.teste-spec';
 
 // SAÚDE E SEGURANÇA DO TRABALHO (fase SS1, mig 632), contra o Postgres de verdade: o que se grava, o que não se grava, quem vê e o que
 // acontece com dois ao mesmo tempo. As contas têm a prova delas, sem banco, em `contas-da-saude.spec.ts`. Um banco só para a área inteira:
@@ -41,4 +42,5 @@ descrever('saúde e segurança do trabalho (Postgres real)', () => {
   });
 
   provaDaLeitura(banco);
+  provaDaLista(banco);
 });

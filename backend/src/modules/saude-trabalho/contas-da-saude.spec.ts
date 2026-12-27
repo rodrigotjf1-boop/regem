@@ -361,6 +361,16 @@ describe('a tela com datas diferentes', () => {
       ['Falta dizer o grupo de 2 funções', 'Chapeiro e Caixa. É ele que diz o exame, os treinos e o equipamento', null],
     ]);
   });
+
+  it('pedido à clínica, o de rotina para de pedir você até o dia passar; o exame antes continua, com o dia pedido', () => {
+    const pedido = (x: PessoaNaTela, dia: string): PessoaNaTela => ({ ...x, pedidoPara: dia });
+    const [p0, p1] = lista(['2026-03-10', '2026-03-10']);
+    expect(oQuePedeVoce([pedido(p0, '2027-03-02'), p1], [], []).map((x) => [x.titulo, x.pessoas])).toEqual([['Exame de P1', ['p1']]]);
+    const caique = naTela([doDesenho('caique')])[0];
+    expect(oQuePedeVoce([pedido(caique, '2027-02-24')], [], [])).toMatchObject([
+      { titulo: 'Caíque volta na quinta, 25/02', texto: 'Pedido à clínica para quarta, 24/02. Sem o exame, não ponha na escala', fazer: 'ver' },
+    ]);
+  });
 });
 
 describe('as regras', () => {

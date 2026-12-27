@@ -8,7 +8,7 @@ import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import type { DrizzleDB } from '../../db/drizzle.module';
 import type { AuditoriaService } from '../auditoria/auditoria.service';
 import { ehGerente } from '../fiscal-conferencia/fiscal-conferencia.comum';
-import { conflito, ehPresidente, proibido, UUID, type Executor } from '../prazos-pessoas/prazos-pessoas.comum';
+import { conflito, ehPresidente, podeGravar, podeMexer, proibido, UUID, type Executor } from '../prazos-pessoas/prazos-pessoas.comum';
 
 // As peças que os serviços da saúde e segurança dividem: a chave de ligar, quem está pedindo e o que ele vê, a vez de quem grava e a trilha.
 // As que não falam de saúde (as recusas, a hierarquia, a versão do que a pessoa viu) são as dos prazos das pessoas.
@@ -59,6 +59,17 @@ export const oQueVeDaPessoa = (u: AuthUser, unidade: string | null): Visao => {
   const v = oQueVe(u, unidade);
   return v.presidente ? { ...v, unidade: null } : v;
 };
+
+/** Por que quem pede só lê os dados desta pessoa. Nulo: pode anotar. É a frase da gaveta e a da recusa. */
+export function porQueSoLe(u: AuthUser, pessoa: { id: string; nivel: string }): string | null {
+  if (!podeGravar(u)) return 'Você vê, e quem anota é o presidente ou o gerente da loja.';
+  if (podeMexer(u, pessoa)) return null;
+  return u.colaboradorId === pessoa.id ? 'Os seus dados quem anota é o presidente.' : 'Os dados de quem é do seu nível, quem anota é o presidente.';
+}
+export function exigirQueMexa(u: AuthUser, pessoa: { id: string; nivel: string }): void {
+  const porque = porQueSoLe(u, pessoa);
+  if (porque) throw proibido(porque, 'NIVEL');
+}
 
 // ─── A vez de quem grava ───────────────────────────────────────────────────────────
 

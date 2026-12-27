@@ -1,6 +1,7 @@
 import { diaCurto } from '../../common/horario-da-data';
 import { diasEntre } from '../../common/regras-escala';
 import { comMaiuscula, diaBr, diaComSemana, noDia, nomes, plural } from '../fiscal-conferencia/fiscal-conferencia.textos';
+import { ONDE } from '../prazos-pessoas/textos';
 import {
   pecasQueFaltam, treinosFeitos, treinosQueFaltam, type ContaDaPessoa, type ExameAntes, type Falta, type OQueVale, type PessoaDaSaude, type Situacao,
 } from './contas-da-saude';
@@ -133,6 +134,10 @@ export interface PessoaNaTela {
   p: Pick<PessoaDaSaude, 'id' | 'nome' | 'usou'>;
   conta: ContaDaPessoa;
   loja: { id: string | null; hoje: string };
+  /** O dia já pedido à clínica, de hoje em diante, sem exame nenhum anotado depois do pedido. */
+  pedidoPara?: string | null;
+  /** Quem pede não mexe nos dados dela (é do mesmo nível, ou é ele mesmo): o exame de rotina não pede ele. */
+  comOutro?: boolean;
 }
 
 /** "Caíque volta em 25/02" · "Igor muda para a chapa em 01/03", com a data do jeito que o lugar pede. */
@@ -146,7 +151,7 @@ function emUmaFrase(x: PessoaNaTela, quando: (dia: string) => string): string {
   return passou ? `A mudança de ${nome} era ${quando(a.dia)}` : `${nome} muda para ${a.para} ${quando(a.dia)}`;
 }
 
-/** Quantos nomes a faixa escreve antes do "mais N". */
+/** Quantas frases a faixa escreve antes do "mais N". */
 const NA_FAIXA = 4;
 const ate = (frases: string[]): string =>
   frases.length > NA_FAIXA ? `${frases.slice(0, NA_FAIXA - 1).join(' ')} E mais ${frases.length - NA_FAIXA + 1}.` : frases.join(' ');
@@ -190,11 +195,12 @@ function doAntes(x: PessoaNaTela): PedeVoce {
   const a = x.conta.antes!;
   const { hoje, id } = x.loja;
   const passou = a.porque === 'mudou' || (a.dia !== null && a.dia < hoje);
-  const texto = a.porque === 'papel' ? 'Só um exame novo muda isso' : passou ? 'O exame era antes. Marque logo' : 'O exame é antes. Sem ele, não ponha na escala';
+  const semPedido = a.porque === 'papel' ? 'Só um exame novo muda isso' : passou ? 'O exame era antes. Marque logo' : 'O exame é antes. Sem ele, não ponha na escala';
+  const texto = x.pedidoPara ? `Pedido à clínica para ${diaComSemana(x.pedidoPara, hoje)}. Sem o exame, não ponha na escala` : semPedido;
   return { chave: `antes:${x.p.id}`, titulo: emUmaFrase(x, (dia) => noDia(dia, hoje)), texto, fazer: 'ver', pessoas: [x.p.id], loja: id };
 }
 
-/** Os exames de rotina de uma loja vão numa mensagem só: a clínica é uma por loja. */
+/** Os exames de rotina de uma loja vão numa mensagem só: a clínica é uma por loja. Os já pedidos não pedem você de novo até o dia passar. */
 function doVencimento(daLoja: readonly PessoaNaTela[]): PedeVoce {
   const { id, hoje } = daLoja[0].loja;
   const primeiro = valeDe(daLoja[0]);
@@ -221,7 +227,7 @@ export interface ExameDeSaidaNaTela {
 export function oQuePedeVoce(lista: readonly PessoaNaTela[], saidas: readonly ExameDeSaidaNaTela[], funcoes: readonly string[]): PedeVoce[] {
   const r = lista.filter((x) => x.conta.antes).map(doAntes);
   const porLoja = new Map<string | null, PessoaNaTela[]>();
-  for (const x of lista) if (x.conta.exameVence) porLoja.set(x.loja.id, [...(porLoja.get(x.loja.id) ?? []), x]);
+  for (const x of lista) if (x.conta.exameVence && !x.pedidoPara && !x.comOutro) porLoja.set(x.loja.id, [...(porLoja.get(x.loja.id) ?? []), x]);
   r.push(...[...porLoja.values()].map(doVencimento));
   for (const x of lista)
     if (x.p.usou && x.conta.faltas.some((f) => f.tipo === 'usou'))
@@ -238,4 +244,21 @@ export function oQuePedeVoce(lista: readonly PessoaNaTela[], saidas: readonly Ex
       chave: 'grupos', titulo: `Falta dizer o grupo de ${plural(funcoes.length, 'função', 'funções')}`, texto: `${nomes(funcoes)}. É ele que diz o exame, os treinos e o equipamento`, fazer: 'grupos', pessoas: [], loja: null,
     });
   return r;
+}
+
+// ─── Quem não aparece ────────────────────────────────────────────────────────
+
+/** Quem está no cadastro como empregado e fica fora da lista: quem é, por quê e onde se arruma. Ninguém some calado. */
+export function foraDaLista(e: { bloqueados: readonly string[]; presidentes: readonly string[] }): Array<{ motivo: 'bloqueado' | 'presidente'; quem: string; texto: string }> {
+  const { bloqueados: b, presidentes: p } = e;
+  return [
+    {
+      motivo: 'bloqueado' as const, quantos: b.length, quem: nomes(b),
+      texto: `${plural(b.length, 'pessoa está', 'pessoas estão')} com o acesso bloqueado e sem a saída registrada. Registre em ${ONDE.desligamento.texto}.`,
+    },
+    {
+      motivo: 'presidente' as const, quantos: p.length, quem: nomes(p),
+      texto: `${plural(p.length, 'pessoa fica', 'pessoas ficam')} fora por ter o acesso de presidente. ${p.length === 1 ? 'Se é empregada, mude a função dela' : 'Se alguma é empregada, mude a função dela'} em ${ONDE.colaboradores.texto}.`,
+    },
+  ].flatMap(({ quantos, ...x }) => (quantos ? [x] : []));
 }
