@@ -209,6 +209,7 @@ comBanco('o que a tela recebe (Postgres, pelas portas)', () => {
     // ─── Mandado: a página de cada um ───
     const mandado = await certo('mês · mandado', sofia, 'GET mes');
     await asPartes('partes · mandadas', sofia, mandado);
+    await varias('como vê · mandado', sofia, [rita, paulo].map((x) => [x.id === rita.id ? 'rita' : 'paulo', `GET mes/${DEZEMBRO}/contador/${x.id}`]));
     await certo('sem nota · mandado', sofia, `GET mes/${DEZEMBRO}/sem-nota`);
     await certo('gerente · mandado', marina, 'GET mes');
     await certo('página · código', null, `GET ${rita.endereco}`);
@@ -254,6 +255,7 @@ comBanco('o que a tela recebe (Postgres, pelas portas)', () => {
     await certo('feito · correção', sofia, `POST mes/${DEZEMBRO}/correcao`, { corpo: { chave: randomUUID(), versao: mudou.correcao.versao, pin: PIN } });
     paulo.endereco = correio.enderecoPara(paulo.email);
     await certo('mês · correção mandada', sofia, 'GET mes');
+    await varias('partes · correção mandada', sofia, [['ponto', `GET mes/${DEZEMBRO}/partes/ponto`]]);
     const comCorrecao = await abrir(casa, paulo, 'página · com a correção');
     await certo('página · recebi a correção', null, `POST ${paulo.endereco}/recebi`, { sessao: comCorrecao.sessao });
     await certo('mês por dentro · com correção', sofia, `GET meses/${DEZEMBRO}`);
@@ -299,7 +301,15 @@ comBanco('o que a tela recebe (Postgres, pelas portas)', () => {
     await certo('feito · pediu outro link', null, `POST ${rita.endereco}/outro-link`);
     await certo('página · venceu, já pediu', null, `GET ${rita.endereco}`);
     await casa.recebe('Ivo Braga', 'tudo', as('2027-01-04', '08:00'));
-    await certo('mês · com avisos', sofia, 'GET mes');
+    const [ivo] = (await certo('mês · com avisos', sofia, 'GET mes')).mandado.faltaMandar;
+    await certo('feito · mandado a quem faltava', sofia, `POST mes/${DEZEMBRO}/link`, { corpo: { chave: randomUUID(), pessoaId: ivo.id, partes: ivo.partes, pin: PIN } });
+    await certo('mês · mandado a quem faltava', sofia, 'GET mes');
+
+    // O código do contato novo também não sai fora das 24 horas: a página dela dá o "oi", e os ajustes dizem por quê.
+    const nara = { nome: 'Nara Lopes', cuida: 'folha', email: 'nara@contabilhorizonte.exemplo', whatsapp: '21 5555-0166' };
+    await certo(null, sofia, 'POST pessoas', { corpo: { chave: randomUUID(), ...nara, pin: PIN } });
+    await certo('página · contato sem o código', null, `GET ${correio.enderecoPara(nara.email)}`);
+    await certo('ajustes · o código não saiu', sofia, 'GET ajustes');
   });
 
   it('os meses mandados, com o pacote de dezembro pronto e sem nada faltando', async () => {
@@ -357,6 +367,7 @@ comBanco('o que a tela recebe (Postgres, pelas portas)', () => {
     await varias('meses por dentro', sofia, ['2026-10', '2026-11'].map((x) => [x, `GET meses/${x}`]));
     await certo('mês · novembro, já mandado', sofia, 'GET mes?mes=2026-11');
     await certo('feito · mandado sem o número', sofia, `POST mes/${DEZEMBRO}/mandar`, { corpo: { chave: randomUUID(), versao: pronto.envio.versao, pin: PIN } });
+    await certo('mês · mandado sem o número', sofia, 'GET mes');
   });
 
   it('nada do que a tela recebe leva o motivo de um afastamento, de uma saída ou de um cancelamento, nem o endereço de um link', async () => {
