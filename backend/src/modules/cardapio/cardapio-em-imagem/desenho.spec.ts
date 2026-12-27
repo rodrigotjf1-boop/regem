@@ -1,3 +1,4 @@
+import { ASTERISCO, avisosDoPrato, avisosParaOCardapio } from '../../../common/avisos-do-prato';
 import { brl, corLegivel, desenharCardapio, folhaDoMenu, impressaoDaFolha, planoDasFolhas, precoDoItem, textoDaFolha } from './desenho';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -101,6 +102,37 @@ describe('cardápio em imagem — a folha do cardápio público', () => {
     const outro = menuCom(10);
     outro.produtos[3].precoVenda = 99;
     expect(impressaoDaFolha(folhaDoMenu(outro, 'https://app.dmsregem.com/c/abc'))).not.toBe(a);
+  });
+});
+
+describe('cardápio em imagem — o prato cru ou mal passado (SA-9)', () => {
+  const LINK = 'https://app.dmsregem.com/c/abc';
+  const marcado = (cru: boolean | null) => {
+    const m: any = menuCom(10);
+    for (const p of m.produtos) p.avisos = avisosParaOCardapio(avisosDoPrato({ folhas: [], ajuste: null, respostasDoAlcool: [], alcool: null, cru: p.id === 'p3' ? cru : null }));
+    return folhaDoMenu(m, LINK);
+  };
+
+  it('só ele ganha a marca; sem nenhum, a folha e as imagens guardadas são as de sempre', () => {
+    expect(marcado(true).categorias[0].itens.map((i) => i.cru === true)).toEqual(Array.from({ length: 10 }, (_, i) => i === 3));
+    expect(marcado(null)).toEqual(folhaCom(10));
+    expect(impressaoDaFolha(marcado(false))).toBe(impressaoDaFolha(folhaCom(10)));
+    expect(impressaoDaFolha(marcado(true))).not.toBe(impressaoDaFolha(folhaCom(10)));
+  });
+
+  it('a folha sabe escrever o asterisco, também depois de um nome que não cabe', async () => {
+    expect(textoDaFolha('Hambúrguer ao ponto *')).toBe('Hambúrguer ao ponto *');
+    const comNome = (cru: boolean) => {
+      const f = marcado(cru);
+      f.categorias[0].itens[3].nome = 'Hambúrguer artesanal ao ponto da casa com queijo, cebola caramelizada, bacon e molho especial';
+      return f;
+    };
+    const [a, b] = [(await desenharCardapio(comNome(true))).pngs[0], (await desenharCardapio(comNome(false))).pngs[0]];
+    expect(a.equals(b)).toBe(false);
+  }, 30_000);
+
+  it('a frase da regra cabe na legenda do WhatsApp (até 1.024 letras) com tudo o que ela já leva', () => {
+    expect(ASTERISCO.length).toBeLessThan(500);
   });
 });
 

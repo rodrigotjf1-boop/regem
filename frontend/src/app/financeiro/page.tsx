@@ -659,6 +659,17 @@ export default function FinanceiroPage() {
     />
   );
 
+  // Sem a permissão "financeiro" não há abas: o pacote do contador, que o gerente também vê, vem embaixo do aviso; ou antes de tudo, quando
+  // foi por ele que a pessoa veio (o item "Pacote do contador" do menu).
+  const doGerente = isPresidente === false && temPacote && (
+    <section className="space-y-3" aria-labelledby="pacote-do-contador">
+      <h2 id="pacote-do-contador" className="font-display text-xl font-bold">
+        {PACOTE.label}
+      </h2>
+      <AbaDoPacote porta={pacote.porta} tentar={pacote.tentar} presidente={presidente} />
+    </section>
+  );
+
   // A lista que a porta já leu, uma vez só: voltar para "A pagar" depois lê de novo.
   const usada = useRef<ListaDeContas | null>(null);
   const primeira = () => {
@@ -670,6 +681,7 @@ export default function FinanceiroPage() {
   return (
     <Shell eyebrow="Gestão · financeiro" title="Financeiro">
       <div className="space-y-5">
+        {noPacote && doGerente}
         <FormasPagamentoCard />
 
         {isPresidente === false && (
@@ -679,15 +691,7 @@ export default function FinanceiroPage() {
             opera o caixa/turno no PDV.
           </Card>
         )}
-        {/* Sem a permissão "financeiro" não há abas: o pacote do contador, que o gerente também vê, vem logo abaixo. */}
-        {isPresidente === false && (pacote.porta.tipo === 'ligada' || pacote.porta.tipo === 'erro') && (
-          <section className="space-y-3" aria-labelledby="pacote-do-contador">
-            <h2 id="pacote-do-contador" className="font-display text-xl font-bold">
-              {PACOTE.label}
-            </h2>
-            <AbaDoPacote porta={pacote.porta} tentar={pacote.tentar} presidente={presidente} />
-          </section>
-        )}
+        {!noPacote && doGerente}
 
         {isPresidente && porta.tipo === 'lendo' && <SkeletonList rows={6} />}
 

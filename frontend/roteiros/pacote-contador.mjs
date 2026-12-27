@@ -628,6 +628,20 @@ async function oGerente(C) {
   ok(await ate(() => leituras(a.S).at(-1) === 'GET /pacote-contador/mes?busca=ponto'), 'gerente: a busca dele também é do servidor');
   ok((await a.page.locator('#pacote-lado').count()) === 0, 'gerente: sem o filtro de quem recebe');
   await fim(a, 'gerente, a busca');
+
+  // O menu: o gerente que não vê "Contas a pagar" chega por um item próprio, e o pacote vem antes de tudo.
+  for (const [token, como, noMenu] of [[GERENTE, 'sem a permissão "financeiro"', true], [GERENTE_DO_FINANCEIRO, 'com a permissão "financeiro"', false]]) {
+    const m = await abrir(1280, { token, S: servidor({ nivel: 'gerente', noMenu }) });
+    const doMenu = m.page.locator('aside a[href^="/financeiro"] >> visible=true').filter({ hasText: /^(Contas a pagar|Pacote do contador)$/ });
+    const certo = noMenu ? 'Pacote do contador (aqui)' : 'Contas a pagar (aqui)';
+    const lidos = async () => (await doMenu.evaluateAll((els) => els.map((e) => `${e.textContent.trim()}${e.getAttribute('aria-current') === 'page' ? ' (aqui)' : ''}`))).join(' | ');
+    ok(await ate(async () => (await lidos()) === certo), `gerente ${como}, o menu: ${certo} — ${await lidos()}`);
+    if (noMenu) {
+      const alto = async (nome) => (await m.page.getByRole('heading', { name: nome, exact: true, level: 2 }).boundingBox())?.y ?? NaN;
+      ok((await alto('Pacote do contador')) < (await alto('Formas de pagamento')), 'gerente que veio pelo menu: o pacote é a primeira coisa da tela');
+    }
+    await fim(m, `gerente ${como}, o menu`);
+  }
 }
 
 // ── os meses mandados ───────────────────────────────────────────────────────────────────────────────

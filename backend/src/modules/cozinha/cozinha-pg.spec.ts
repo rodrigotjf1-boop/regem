@@ -315,7 +315,7 @@ descrever('as medidas da cozinha (Postgres)', () => {
         titulo: 'A terceira vez',
         texto: 'Conferir não resolveu. Chame quem conserta.',
         aberto: null,
-        pedido: { titulo: 'Geladeira dos molhos: fora da faixa', equipamentoRef: 'Geladeira dos molhos' },
+        pedido: { titulo: 'Geladeira dos molhos: fora da faixa', equipamentoRef: 'Geladeira dos molhos', aparelhoId: geladeira },
       });
       expect(gaveta.conserto?.pedido.descricao).toContain('Saiu da faixa 3 vezes neste mês.');
       expect(gaveta.antes.map((a) => a.grau)).toEqual(['9,1 °C', '9,1 °C']);
@@ -324,15 +324,18 @@ descrever('as medidas da cozinha (Postgres)', () => {
     const pedidosDeManutencao = () => new PedidoManutencaoService(c.db, { emit: () => true } as any, { registrar: async () => undefined } as any);
 
     it('com um pedido de conserto aberto para ele, a gaveta diz desde quando em vez de oferecer outro', async () => {
-      const { t, loja, rafael, geladeira } = await naTerceiraVez();
+      const { t, loja, rafael, geladeira, freezer } = await naTerceiraVez();
       const manutencao = pedidosDeManutencao();
       const noDia = (id: string, quando: string) => c.q(`update pedido_manutencao set created_at = $2::timestamptz where id = $1`, [id, quando]);
       const conserto = async () => (await rafael.gaveta(geladeira)).conserto;
       const pedido = (await conserto())!.pedido;
-      const passar = (id: string, status: string) => manutencao.mudarStatus(t, rafael.u.colaboradorId!, 'gerente', id, status);
+      const quem = { tenantId: t, atorId: rafael.u.colaboradorId, atorPerfil: 'gerente', loja: null };
+      const passar = (id: string, status: string) => manutencao.mudarStatus(quem, id, status);
 
-      // O pedido nasce do que a gaveta escreveu. Na empresa de uma loja só, ele nasce sem a loja.
-      const deAntes = await manutencao.criar(t, rafael.u.colaboradorId, pedido, null);
+      // O pedido nasce do que a gaveta escreveu, ligado ao aparelho. O aberto pela lista, na empresa de uma loja só, nasce sem a loja e só
+      // com o nome.
+      const { aparelhoId: _deste, ...peloNome } = pedido;
+      const deAntes = await manutencao.criar(t, rafael.u.colaboradorId, peloNome, null);
       await noDia(deAntes.id, '2026-12-23T17:00:00Z');
       const deHoje = await manutencao.criar(t, rafael.u.colaboradorId, pedido, loja);
       await noDia(deHoje.id, '2027-01-19T13:20:00Z');
@@ -344,16 +347,25 @@ descrever('as medidas da cozinha (Postgres)', () => {
       expect((await conserto())?.aberto).toBe('Já há um pedido aberto desde hoje, às 10:20');
       await noDia(deHoje.id, '2027-01-16T02:30:00Z'); // 23:30 do dia 15, na hora da loja
       expect((await conserto())?.aberto).toBe('Já há um pedido aberto desde 15/01');
+      // O equipamento que mudou de nome continua com o pedido dele; o que ficou só com o nome de antes, não.
+      await passar(deAntes.id, 'aberto');
+      const chamar = (nome: string) => c.q(`update aparelho set nome = $2 where id = $1`, [geladeira, nome]);
+      await chamar('Geladeira grande');
+      expect((await conserto())?.aberto).toBe('Já há um pedido aberto desde 15/01');
+      await chamar('Geladeira dos molhos');
+      expect((await conserto())?.aberto).toBe('Já há um pedido aberto desde 23/12/2026');
+      await passar(deAntes.id, 'cancelado');
       await passar(deHoje.id, 'concluido');
       expect(await conserto()).toMatchObject({ aberto: null, texto: 'Conferir não resolveu. Chame quem conserta.' });
 
       // O de outro equipamento, o excluído, o de outra loja e o que não diz a loja (já com duas) não são deste.
-      await manutencao.criar(t, rafael.u.colaboradorId, { ...pedido, equipamentoRef: 'Freezer da batata' }, loja);
+      await manutencao.criar(t, rafael.u.colaboradorId, { ...peloNome, equipamentoRef: 'Freezer da batata' }, loja);
+      await manutencao.criar(t, rafael.u.colaboradorId, { ...pedido, aparelhoId: freezer }, loja);
       const excluido = await manutencao.criar(t, rafael.u.colaboradorId, pedido, loja);
-      await manutencao.excluir(t, rafael.u.colaboradorId!, 'gerente', excluido.id, 'Aberto em dobro');
+      await manutencao.excluir(quem, excluido.id, 'Aberto em dobro');
       const [norte] = await c.q(`insert into unidade (tenant_id, nome) values ($1, 'Loja Norte') returning id`, [t]);
-      await manutencao.criar(t, rafael.u.colaboradorId, pedido, norte.id);
-      await manutencao.criar(t, rafael.u.colaboradorId, pedido, null);
+      await manutencao.criar(t, rafael.u.colaboradorId, peloNome, norte.id);
+      await manutencao.criar(t, rafael.u.colaboradorId, peloNome, null);
       expect((await conserto())?.aberto).toBeNull();
     });
 

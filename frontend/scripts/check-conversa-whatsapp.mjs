@@ -10,6 +10,8 @@
 //      conversa (nada de "[mídia]"), a localização vira o link do mapa, o arquivo vira bytes e o nome do arquivo baixado;
 //   4) as telas usam isso: Delivery › WhatsApp (sem o filtro antigo, com a busca no servidor), a conversa do caso no Atendimento
 //      (a conversa pelo número em todo o histórico), a Central (o número com sinais) e o repasse do servidor da loja leva a busca.
+//   5) a bolinha da conversa (26/12/2026, a tela do dono com "�"): o nome só de emoji mostra o emoji inteiro, e o nome sem nada que
+//      se veja cai no telefone.
 // Uso: npm run check:conversa-whatsapp
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -323,6 +325,27 @@ try {
     assert.match(caixa, /caminho: 'midia', query: \{ id, jid, fromMe \}, prazoMs: PRAZO_DO_REPASSE_DA_MIDIA_MS/);
     const daLoja = doServidor('modules', 'whatsapp', 'whatsapp-da-loja.controller.ts');
     assert.match(daLoja, /conversas\(@SyncCtx\(\) ctx: SyncCtxData, @Query\('busca'\) busca\?: string\)/);
+  });
+
+  writeFileSync(join(tmp, 'inicial.mjs'), transpilar(ler('lib', 'inicial-do-nome.ts')));
+  const I = await import(pathToFileURL(join(tmp, 'inicial.mjs')).href);
+  caso('a bolinha: o emoji inteiro (nunca "�"), a primeira letra, e o telefone quando o nome não tem nada que se veja', () => {
+    const casos = [
+      ['Angelica', 'A'], ['kethellyn💔', 'K'], ['💕 Fá', 'F'], ['💋💋', '💋'], ['🅰️', '🅰'], ['érica', 'É'], ['  ana', 'A'],
+      ['\u3164', '+'], ['\u200e\u2800', '+'], ['', '+'], [null, '+'],
+    ];
+    for (const [nome, esperado] of casos) {
+      const letra = I.inicialDoNome(nome, '+');
+      assert.equal(letra, esperado, `inicial de ${JSON.stringify(nome)}`);
+      assert.ok(letra.isWellFormed(), `meio emoji na bolinha de ${JSON.stringify(nome)}`);
+    }
+    assert.equal(I.inicialDoNome('\u3164', '5521900000000'), '5');
+    assert.equal(I.inicialDoNome(null, null), '?');
+    assert.equal(I.nomeVisivel(' \u3164\u200b '), '');
+    assert.equal(I.nomeVisivel(' 💕 Fá '), '💕 Fá');
+    const pagina = ler('app', 'whatsapp', 'page.tsx');
+    assert.match(pagina, /\{inicialDoNome\(nome, telefone\)\}/);
+    assert.match(pagina, /nomeVisivel\(c\?\.nome\) \|\| foneFmt/);
   });
 
   console.log(`\ncheck:conversa-whatsapp — ${n} casos ok`);

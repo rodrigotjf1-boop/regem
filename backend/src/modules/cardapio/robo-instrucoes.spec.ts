@@ -172,6 +172,16 @@ describe('instruções do robô', () => {
     }
   });
 
+  // .f97 (27/12/2026, ERR-2055): o aviso de pronto só no pedido do canal do Regem.
+  it('.f97: "me avisa quando ficar pronto?" pelo avisaAqui — promete só com true, e no de outro aplicativo oferece o link', () => {
+    expect(VERSAO_INSTRUCOES >= '2026-12-27.f97').toBe(true);
+    for (const fluxo of ['1', '2']) {
+      const t = instrucoesDoRobo({ loja: 'Mister Burguer' }, fluxo).texto;
+      expect(t).toContain('"Me avisa quando ficar pronto?" / "vou receber mensagem?": pelo acompanhar.avisaAqui — true:');
+      expect(t).toContain('false (pedido feito em outro aplicativo, como o Anota Aí): diga que por aqui esse aviso não chega e ofereça o linkAcompanhar');
+    }
+  });
+
   // .f96 (26/12/2026): a noite de Natal da loja-piloto.
   it('.f96: o dia especial na linha dele, o pedido que ainda termina, o bairro em parte, o endereço do pedido e o print dos canais', () => {
     expect(VERSAO_INSTRUCOES >= '2026-12-26.f96').toBe(true);

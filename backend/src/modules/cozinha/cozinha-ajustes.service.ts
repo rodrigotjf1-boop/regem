@@ -6,6 +6,8 @@ import { idConfigDaLoja, uuidDeChave } from '../../common/id-deterministico';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { regraDoPacote } from '../delivery/bloco-do-pacote';
+import { impressorasDoPacote } from '../delivery/pacote-da-via';
 import { semAcento, sqlSemAcento } from '../whatsapp/conversa-na-tela';
 import {
   ehExposto,
@@ -121,6 +123,7 @@ export class CozinhaAjustesService {
              where p.tenant_id = ${t}::uuid and p.id = any(${listaPg(a.oleoProdutos)}::uuid[]) and p.deleted_at is null order by lower(p.nome) collate "C", p.id`),
         ).map((p) => ({ id: String(p.id), nome: String(p.nome) }))
       : [];
+    const impressoras = await impressorasDoPacote(this.db, t, l, a.pacoteImpressoraId);
     const minimo = numeroDaRegra('medir_vezes_por_dia', uf, hoje);
     const vem = normaQueVem(uf, hoje);
     const minimoQueVem = vem ? numeroDaRegra('medir_vezes_por_dia', uf, vem.norma.desde) : null;
@@ -140,6 +143,10 @@ export class CozinhaAjustesService {
         oleoProdutos: a.oleoProdutos.filter((id) => produtos.some((p) => p.id === id)),
         oleoInsumoId: a.oleoInsumoId,
         amostra: a.amostra,
+        avisarEtiqueta: a.avisarEtiqueta,
+        frasePacote: a.frasePacote,
+        // A impressora excluída do cadastro não existe mais para a tela: sem ela, o bloco já sai na via do pedido.
+        pacoteImpressoraId: impressoras.some((i) => i.id === a.pacoteImpressoraId) ? a.pacoteImpressoraId : null,
       },
       mudado: a.mudadoEm !== null && a.versao !== '0' ? { por: a.mudadoPor, dia: relogio.dia(a.mudadoEm), hora: relogio.hora(a.mudadoEm) } : null,
       opcoes: {
@@ -152,6 +159,8 @@ export class CozinhaAjustesService {
         guardarRegra: textoDeGuardar(a.guardarDias, uf, hoje).regra,
         /** A amostra que a regra dali pede; nula = o ajuste nem aparece. */
         amostra: amostraDaRegra(uf, hoje),
+        /** O que a regra dali diz do pacote da entrega, e onde a etiqueta dele pode sair. */
+        pacote: { ...regraDoPacote(uf, hoje), impressoras },
         tipos: TIPOS_DE_EQUIPAMENTO.map((id) => ({
           id,
           nome: NOME_DO_TIPO[id],
@@ -236,14 +245,16 @@ export class CozinhaAjustesService {
         await this.conferirAjustes(tx, { tenantId: u.tenantId, loja, uf, hoje: relogioDaLoja(loja.fuso).dia(agora), antes, depois, mudancas });
         await tx.execute(sql`
           insert into cozinha_config (id, tenant_id, unidade_id, ligada, horas_frio, exposto_minutos, de_novo_minutos, frio_max, guardar_dias, oleo_produtos, oleo_insumo_id,
-                                      amostra, mudado_por, mudado_por_nome)
+                                      amostra, avisar_etiqueta, frase_pacote, pacote_impressora_id, mudado_por, mudado_por_nome)
           values (${idConfigDaLoja('cozinha_config', u.tenantId, loja.id)}::uuid, ${u.tenantId}::uuid, ${loja.id}::uuid, ${depois.ligada}, ${JSON.stringify(depois.horasFrio)}::jsonb,
                   ${depois.expostoMinutos}, ${depois.deNovoMinutos}, ${depois.frioMax}::numeric, ${depois.guardarDias}, ${JSON.stringify(depois.oleoProdutos)}::jsonb,
-                  ${depois.oleoInsumoId}::uuid, ${depois.amostra}, ${u.colaboradorId}::uuid, ${u.nome ?? null}::text)
+                  ${depois.oleoInsumoId}::uuid, ${depois.amostra}, ${depois.avisarEtiqueta}, ${depois.frasePacote}, ${depois.pacoteImpressoraId}::uuid,
+                  ${u.colaboradorId}::uuid, ${u.nome ?? null}::text)
           on conflict (tenant_id, unidade_id) do update set
             ligada = excluded.ligada, horas_frio = excluded.horas_frio, exposto_minutos = excluded.exposto_minutos, de_novo_minutos = excluded.de_novo_minutos,
             frio_max = excluded.frio_max, guardar_dias = excluded.guardar_dias, oleo_produtos = excluded.oleo_produtos, oleo_insumo_id = excluded.oleo_insumo_id,
-            amostra = excluded.amostra, mudado_por = excluded.mudado_por, mudado_por_nome = excluded.mudado_por_nome, updated_at = now()`);
+            amostra = excluded.amostra, avisar_etiqueta = excluded.avisar_etiqueta, frase_pacote = excluded.frase_pacote,
+            pacote_impressora_id = excluded.pacote_impressora_id, mudado_por = excluded.mudado_por, mudado_por_nome = excluded.mudado_por_nome, updated_at = now()`);
         await acertarRotinas(tx, { tenantId: u.tenantId, lojaId: loja.id, agora, quem: { id: u.colaboradorId, nome: u.nome ?? null } });
         await this.auditoria.registrarNaTransacao(tx, {
           tenantId: u.tenantId,
@@ -289,6 +300,9 @@ export class CozinhaAjustesService {
     }
     if (mudancas.oleoInsumoId && !(await lerInsumo(tx, tenantId, loja.id, mudancas.oleoInsumoId))) recusar('O óleo escolhido não está mais no estoque desta loja.', 'INSUMO_INVALIDO');
     if (mudancas.amostra === true && !antes.amostra && !amostraDaRegra(uf, hoje)) recusar('A regra do estado desta loja não pede a amostra.', 'AMOSTRA_SEM_REGRA');
+    const impressora = mudancas.pacoteImpressoraId;
+    if (impressora && impressora !== antes.pacoteImpressoraId && !(await impressorasDoPacote(tx, tenantId, loja.id, null)).some((i) => i.id === impressora.toLowerCase()))
+      recusar('Esta impressora não está em uso nesta loja. Confira em Configurações › Equipamentos.', 'IMPRESSORA_INVALIDA');
     if (liga) {
       const ultimas = await lerUltimasRotinas(tx, tenantId, loja.id);
       const folgas = folgasDaSemana(await lerSemana(tx, tenantId, loja.id));

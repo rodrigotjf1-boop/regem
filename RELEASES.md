@@ -22,6 +22,169 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Pacote do contador, fases P1 a P3: o mês junto em onze partes, mandado por um link com código, com o recibo de cada pessoa e o que mudou
+  depois (27/12; mig 631, só nuvem) — depois do `.exe` 1.30.24; PEDE `.exe` só pela lista do `backend/edge/sync-daemon.mjs` (as 17 tabelas
+  novas entram no `SO_NUVEM`); não pede `.zip`.** Vale na nuvem com o deploy do merge (a mig 631 aplicada antes: a conferência dela devolve 80
+  linhas, e as 17 de `tabela` com `rls=true`). **Nasce desligado:** sem `PACOTE_DO_CONTADOR=1` no serviço `regem-api`, a aba não aparece, as
+  portas respondem que a peça ainda não está disponível, a rotina não monta mês nenhum e o ponto do mês continua indo como hoje.
+  **O que muda para todos, sem ligar nada:** Financeiro › Contas a pagar pergunta, ao abrir, se a peça está ligada; a Auditoria sabe o nome de
+  onze ações novas; e, nas telas de ajustes, uma palavra comprida na explicação (um e-mail) quebra a linha em vez de passar da caixa.
+  **Para ligar (o dono):** a variável `PACOTE_DO_CONTADOR=1` no `regem-api`, que já precisa ter a `SEGREDOS_CHAVE` (a mesma dos certificados:
+  sem ela, a peça diz que não tem como guardar o pacote). Cada empresa precisa do PIN de aprovação do presidente e do WhatsApp da loja ligado,
+  porque o código da página sai por ele. Daí, Financeiro › Contas a pagar › Pacote do contador: escolher quem recebe no escritório, e a própria
+  pessoa confirma o contato com os dois códigos. O envio só abre depois disso. O gerente sem a permissão "Financeiro (DRE)", que é o de fábrica,
+  ganha com a peça ligada o item Financeiro › Pacote do contador, com o que falta da loja dele.
+  **O que ainda não faz:** receber as guias pela página (P4) e conversar sobre o pacote com o Mister (P5). Até a P5, quem ligar a peça continua
+  recebendo no Mister o aviso "Arquivo do ponto do mês", além de o ponto ir no pacote: para não mandar duas vezes, desligar esse aviso em Mister ›
+  Avisos e relatórios, ou o ajuste "O ponto vai dentro do pacote".
+  No servidor da loja a peça não existe, e nada muda lá, nem na versão anterior. Sem APK. A instrução e as ferramentas do Mister e do atendente
+  não mudaram: entram no mapa do Mister as 29 rotas novas.
+
+- **Saúde e segurança do trabalho, fase SS1: o que cada função pede, o exame, os treinos e o equipamento de proteção de cada pessoa (27/12;
+  mig 632, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, desligada até `SAUDE_E_SEGURANCA=1` no serviço
+  `regem-api`, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja ela não existe: nem as tabelas, nem as rotas, nem o item
+  do menu, nem o bloco de Tarefas. O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as dez tabelas
+  novas (V21): vai junto no próximo `.exe`, sem pressa, porque a loja não cria tabela `@cloud-only`.
+  Com ela ligada: Pessoas › Saúde e segurança, para o presidente e para o gerente da loja que tem "Gerenciamento de ponto" no perfil,
+  com a lista da equipe (Exame antes, Vence logo, Falta algo, Em dia), a gaveta de cada pessoa, o grupo de cada função, "Preencher as datas" e
+  "Marcar o exame" — a mensagem à clínica abre no WhatsApp ou no e-mail de quem pede, e quem manda é a pessoa —; Configurações › Saúde e segurança, só do
+  presidente; e, em Tarefas e na página do link da pessoa, o que só ela confirma: que leu o texto do extintor, fez o treino ou recebeu o equipamento.
+  **Para começar:** (1) dizer o grupo de cada função e, se houver o programa de riscos, de quantos em quantos meses é o exame; (2) "Preencher as
+  datas" do último exame de cada um (quem entrou pela Contratação já vem); (3) a clínica de cada loja, em Configurações › Saúde e segurança; (4) por
+  último, ligar "Lembrar dos exames, treinos e equipamentos", que nasce desligado. Ao ligar, o que já venceu ou está perto avisa de uma vez, uma
+  mensagem por pessoa, até o limite de mensagens do Mister; recebe quem já ligou o WhatsApp em Mister › Pessoas.
+  **O pedido de confirmação no celular da pessoa** sai pelo WhatsApp oficial da loja, com o modelo que a convocação já usa (`convocacao_aviso`):
+  nenhum modelo novo na Meta. Quem entra no Regem confirma em Tarefas, sem mensagem nenhuma.
+  **Vale já no deploy, com a frente desligada:** só as frases gerais da página do link do trabalhador ("Página só sua · link seguro"), que passa a
+  servir também a quem não é intermitente. Sem outra variável, sem APK, sem IA e sem custo fixo (a mensagem de modelo da Meta é cobrada por ela).
+
+- **Manutenção preventiva, fase M1: a ficha de cada aparelho, a agenda das limpezas e revisões e o "já foi feito" (27/12; mig 627, das duas
+  pontas, sincroniza nos dois sentidos) — depois do `.exe` 1.30.24; PEDE `.zip` E `.exe`.** Na nuvem vale com o deploy do merge (a mig 627
+  aplicada antes: a conferência dela devolve seis linhas com `ok = true`). A agenda nasce vazia e o lembrete nasce desligado em toda loja:
+  **quem não usar não vê diferença**, fora o nome do menu, que passa de "Pedidos de manutenção" a "Manutenção" (Tarefas), com três partes —
+  Pedidos (a tela de sempre), Agenda e Aparelhos —, e o item novo Configurações › Manutenção, só do presidente.
+  **O que muda para todos, sem ligar nada:** no pedido de manutenção, delegar, mudar a situação, decidir os 15 dias e excluir passam a valer
+  só na loja em uso; os 15 dias contam pelo dia da loja; o pedido pode apontar o aparelho, e o aberto pela tela da cozinha já aponta. Em
+  Vencimentos, um tipo de papel novo, "Calibração do termômetro", e duas regras por lugar: a calibração todo ano (cidade de São Paulo e Rio
+  Grande do Sul) e a limpeza geral do ar-condicionado todo ano (estado do Rio: o papel desse tipo passa a mostrar 12 meses). Em Mister ›
+  Avisos e relatórios, a linha "Manutenção na hora ou atrasada", que só avisa das lojas que ligarem o lembrete.
+  **No servidor da loja:** o `.zip` leva a migration e as telas (a equipe anota sem internet); o `.exe` leva o `sync-daemon` com as quatro
+  tabelas novas no envio (`PUSH_TABLES`). **⚠️ Sem o `.exe`, o que for anotado NO servidor da loja não sobe à nuvem, e o Mister lembraria do que
+  já foi feito: só ligar o lembrete de uma loja com servidor depois do `.exe`.** O que já houver na nuvem desce inteiro
+  (`TABELAS_DESDE_ZERO`). Loja com o servidor ainda na versão antiga: as telas novas funcionam pela nuvem, e no servidor da loja continua a
+  tela de pedidos de sempre. A foto da etiqueta é lida só na nuvem, pelo DMS Graph, na mesma franquia das fotos dos clientes, com teto de 60
+  por dia por empresa; sem internet, a foto fica guardada e a pessoa escreve. Sem variável nova no serviço. Sem APK.
+  A instrução e as ferramentas do Mister NÃO mudaram (nada pela conversa nesta fase): muda o nome do menu no "como faço" e entram no mapa as
+  rotas novas, todas "só na tela".
+
+- **O caixa que bate e o Pix transferido (27/12, ERR-2061; migs 638, das duas pontas, e 639, só nuvem) — depois do `.exe` 1.30.24; PEDE `.zip` e
+  `.exe`** (a tabela nova da 639 entra no `SO_NUVEM` do `backend/edge/sync-daemon.mjs`). O caixa, o Painel e a Retirada da loja rodam no servidor dela: **até a
+  1.30.25, nada disto muda na loja com servidor.** Muda para todos, sem ajuste: (1) "Finalizar e pagar" e "Cobrar e entregar" abrem com a forma que o cliente
+  escolheu no pedido, e não mais em Dinheiro; (2) o fechamento pergunta "Como a maquininha mostrou os valores?" e abre em "Um total só", quando a loja tem mais
+  de uma forma que passa por ela; (3) Relatórios › Turnos explica o turno em que o total da maquininha foi digitado em Cartão, sem mudar o que foi gravado;
+  (4) a comanda abre sem forma marcada e mostra as formas do cadastro. ⚠️ **O Pix transferido nasce desligado: o presidente só deve criar a forma
+  (Financeiro › Formas de pagamento) depois de a loja estar na 1.30.25.** O servidor na versão anterior recebe a forma pela sincronização, mas não conhece a
+  regra: o valor entraria na conta do turno. Sem variável nova, sem APK.
+
+- **A instalação com banco novo não reimprime mais os cupons da noite (27/12, ERR-2060; sem migration) — depois do `.exe` 1.30.24; PEDE `.exe`
+  e `.zip`.** Ao instalar a 1.30.24 no servidor da loja-piloto, em 27/12 às 06:35, a carga da nuvem trouxe as vendas da noite e 335 cupons
+  saíram de novo no papel: a memória do que já foi impresso é só da máquina. Agora o serviço de sincronização anota quando o banco nasceu, antes
+  de qualquer dado chegar, e a impressão ignora a venda fechada mais de 20 minutos antes disso. A venda feita na nuvem durante a instalação e a
+  mesa paga depois ainda saem. **Banco que já existia não muda nada** (a atualização pelo `.zip` não cria a marca). **Até a 1.30.25:** instalar
+  o `.exe` com banco novo menos de 12 horas depois de a loja vender ainda reimprime; ou se espera, ou se desligam as impressoras durante a carga.
+  Sem variável nova, sem APK.
+- **O combo que aparecia "Esgotado" no totem e "No ar" na Gestão do catálogo (27/12; sem migration) — depois do `.exe` 1.30.24; vale na nuvem com o deploy do
+  merge; no servidor da loja, com o `.zip`.** O catálogo do totem diz quais etapas deixam repetir a opção; a Gestão mostra "Aparece esgotado" com o motivo; e o
+  cardápio digital esgota o produto com etapa que não dá para completar. ⚠️ No totem, repetir a opção pede o app GoGeM 0.6.15; até lá, o combo que pede mais
+  escolhas do que tem opções segue "Esgotado". Sem `.exe` e sem APK do Regem.
+
+- **O que o prato avisa, o prazo da etiqueta e a frase do lacre no pacote da entrega (27/12; mig 628, das duas pontas, só colunas novas em
+  tabelas que já sincronizam) — depois do `.exe` 1.30.24; PEDE `.zip`, e não pede `.exe`.** Na nuvem vale com o deploy do merge (a mig 628
+  aplicada antes). **Quem não marcou nada não vê diferença nenhuma** no cardápio digital, no de papel, no em imagem, no PDF do WhatsApp, na
+  página dos assistentes, na resposta do atendente, nas vias e nas etiquetas: provado contra as saídas de antes. O que muda para todos é a
+  tela: em Cadastros › Cardápio, a parte "Alérgenos" vira "Avisos ao cliente"; em Estoque › Produtos, a pergunta "Contém álcool?" e, no insumo
+  de todas as lojas aberto de dentro de uma, o que o rótulo diz salvo junto com o estoque mínimo (antes só o mínimo ficava, e a marcação dos
+  alérgenos feita ali se perdia); em Estoque › Etiquetas, uma linha quando algum prazo passa do máximo do estado da loja; e, em Configurações ›
+  Cozinha e alimentos, o grupo "Cardápio, etiqueta e entrega", com a frase do pacote desligada de fábrica. **A empresa que já marcou algum
+  alérgeno** passa a mostrar "Alérgenos: não informado." nos pratos que ninguém marcou, no cardápio digital e no de papel (até aqui, nesses
+  pratos, não aparecia nada).
+  No servidor da loja, o `.zip` leva a migration, as telas e o bloco do pacote na via. **Loja com servidor ainda na versão anterior:** a venda,
+  a via e a etiqueta seguem como hoje; a frase do pacote ligada pela nuvem só sai no papel depois da atualização, porque quem imprime é o
+  servidor da loja; e o insumo copiado ("Duplicar") no PC da loja nasce sem a resposta do álcool, isto é, "não informado". A foto do rótulo é
+  lida só na nuvem, pelo DMS Graph, na mesma franquia das fotos dos clientes, com teto de 150 por dia por empresa; sem internet, a pessoa marca à
+  mão. Sem variável nova no serviço. Sem APK.
+  A instrução e as ferramentas do atendente NÃO mudaram; o que muda é o conteúdo do campo dos alérgenos que ele já recebia, e só na empresa que
+  responder do álcool ou marcar um prato cru: vale rodar a avaliação do atendente no Console antes de a primeira loja começar a marcar.
+
+- **Prazos das pessoas e sindicato, fases D1 a D3 (27/12; mig 625, só nuvem) — depois do `.exe` 1.30.24; vale na nuvem com o
+  deploy do merge, desligada até `PRAZOS_DAS_PESSOAS=1` no serviço `regem-api`; no servidor da loja não existe. ⚠️ Pede `.exe`: as
+  oito tabelas novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21).** Com ela ligada: o item Pessoas › Prazos e
+  sindicato, para o presidente e, se ele deixar, para o gerente da loja; as férias, a experiência, a rescisão, os afastamentos, a
+  licença do pai, o piso e o reajuste, cada um com a data da lei e o último dia seguro; os papéis da renovação, do encerramento e do
+  aviso de férias em duas vias; o recado à contabilidade pelo WhatsApp de quem manda; a conta de "Antes de desligar", só do
+  presidente; os dados que faltam, na tela ou pela planilha; e a convenção do sindicato, conferida campo a campo, com o salário de cada
+  função contra o piso. Vale já no deploy, com a frente desligada: na Auditoria, a gerência deixa de ver as linhas que são só do
+  presidente (hoje, nenhuma existe), e em Pessoas › Gerenciamento de ponto as datas "De" e "Até" do Espelho cabem inteiras no campo
+  (na tela do servidor da loja, só com o `.zip`). Sem APK. Os avisos do Mister e a gorjeta vêm nas fases seguintes.
+
+- **O ajuste que a pessoa muda enquanto outro salva não se perde mais (27/12; ERR-2043) — depois do `.exe` 1.30.24; vale na nuvem com o
+  deploy do merge; na tela do servidor da loja, com o próximo `.zip`.** Em 14 telas de ajustes (Atendimento, Contratação, Tempo estimado,
+  Conferência fiscal, Certidões e caixas, Leitor de documentos, Mister, Clube, Página de vagas, Loja, Produção & KDS e Contas a pagar), a
+  mudança feita antes de o "Salvar alterações" terminar voltava ao que era, sem aviso. Agora ela fica na tela, por salvar. Sem migration, sem
+  `.exe` e sem APK.
+
+- **Compras e fornecedores, fases F1 a F3: o pedido pronto por fornecedor, o preço de cada insumo, mandar o pedido pelo Regem e a cotação
+  (27/12; mig 623, só nuvem) — depois do `.exe` 1.30.24; vale na nuvem com o deploy do merge, desligada até `COMPRAS_PRONTAS=1` no serviço
+  `regem-api`; no servidor da loja não existe, e Estoque › Pedidos lá segue como hoje. ⚠️ Pede `.exe`: as 11 tabelas novas entram no
+  `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21).** Com a chave: Estoque › Pedidos com "Prontos para mandar" (a conta de cada quantidade a
+  um toque; "enviar" e o número manda; acima do teto do dia, também o PIN de aprovação); a aba Estoque › Preços, com a cotação (só para quem tem
+  "Ver valores em R$"); Configurações › Compras (só o presidente); e "Quando entrega" em Cadastros › Fornecedores.
+  **Para a conta sair, a loja preenche** os dias de entrega de cada fornecedor (Cadastros › Fornecedores › "Quando entrega"), a embalagem de
+  compra e o mínimo de cada insumo (Estoque › Produtos) e a ficha técnica do que vende (é dela que sai o consumo); o preço do mercado usa o
+  estado da loja (Configurações › Loja). O consumo começa a valer com o que já está gravado: não precisa esperar. A primeira leitura da Conab
+  sai no dia em que a chave é ligada, na primeira hora cheia depois das 5h35.
+  **Para o pedido sair pelo Regem:** por e-mail, o contato no cadastro do fornecedor e o `RESEND_API_KEY` com o `MAIL_FROM` que o serviço já usa
+  nos outros e-mails; pelo WhatsApp da loja, o "sim" do fornecedor em "Quando entrega" e, na API oficial da Meta, o modelo `pedido_de_compra`,
+  que o presidente manda para aprovar em Configurações › Compras › "Modelo do WhatsApp" (depois do deploy da tela: a Meta baixa dela o PDF de
+  exemplo). O teto do dia nasce em zero: até o presidente pôr um valor, todo pedido pede o PIN de aprovação.
+  Sem APK, sem chave nova além da variável, sem custo fixo (a mensagem de modelo da Meta é cobrada por ela, e "Ler a resposta" da cotação usa a
+  chave de IA da empresa, só no toque).
+
+- **O cursor depois de salvar, na Rota da cozinha e na parte "Para você" do Mister (27/12; ERR-1993) — depois do `.exe` 1.30.24; vale na nuvem com o deploy do merge,
+  com ou sem a chave; a Rota da cozinha, na tela do servidor da loja, com o próximo `.zip`.** O cursor espera a tela mostrar a mudança e fica no
+  botão ou no título certo, em vez de se perder. Sem migration, sem `.exe` e sem APK.
+
+- **Dados pessoais da loja, fase CD1: o pedido, o prazo, quem é a pessoa, o apagar e a cópia (27/12; mig 624, só nuvem) — depois do
+  `.exe` 1.30.24; vale na nuvem com o deploy do merge. PEDE `.zip` E `.exe`, os da versão seguinte à 1.30.24.** Configurações › Dados e
+  câmeras só existe na nuvem; no servidor da loja o item não aparece no menu. **Só com o `.zip`, no servidor da loja:** a trilha dos pedidos
+  passa a guardar o fato da mudança ("endereço novo") no lugar do texto, e a da decisão sobre a retirada (mig 629), só o tamanho do motivo;
+  o Painel segue mostrando a alteração inteira. **Com o `.exe`:** o `sync-daemon` conhece as seis tabelas novas (`SO_NUVEM`, V21), que nunca
+  descem. O que alguém pede para apagar na nuvem desce à loja pelas tabelas de sempre, sem esperar versão nova.
+  **Da sua parte:** com o deploy, o cardápio e a página de vagas de toda loja com WhatsApp em Configurações › Loja
+  passam a dizer com quem falar para ver, corrigir ou apagar os dados; o caminho (WhatsApp, e-mail ou os dois) se escolhe em Dados e câmeras ›
+  Ajustes. Sem variável nova no serviço. Sem APK.
+- **O atendente depois da noite de 26 para 27/12 (ERR-2049 a ERR-2057; sem migration) — depois do `.exe` 1.30.24; só na nuvem, com o deploy do merge.** Dividir o
+  pagamento com "cartão", o Pix de novo, a mensagem corrigida, o horário por tipo, o motivo do cancelamento, o aviso de pronto, o pedido do Anota AI que ainda está
+  entrando e os 15 minutos de silêncio quando ninguém da equipe aparece. Rodar a avaliação do atendente no Console depois do deploy (instruções .f97). A tela do
+  servidor da loja leva o texto novo do ajuste com o `.zip`. Sem `.exe` e sem APK.
+
+- **Achados do vigia de código (26/12; ERR-2034 a ERR-2038; sem migration) — depois do `.exe` 1.30.24; PEDE `.zip` E `.exe`.** **No servidor
+  da loja:** a função de cada pessoa, o setor de cada função e o "Peça também" deixam de sumir depois de salvar o cadastro na nuvem — a loja adota a
+  linha recriada (`edge/pull-chave-de-negocio.mjs`) e relê as três tabelas do zero UMA vez na primeira partida (`reparo_vinculos_de_funcao_v1`, poucas
+  linhas), o que devolve os vínculos que ela já tinha pulado. **Na nuvem, com o deploy:** salvar o cadastro não recria mais o vínculo que não mudou (já
+  basta para não perder outros, mesmo com a loja na versão antiga); o atendente avisa o que mudou na troca pelo trio (rodar a avaliação do atendente no
+  Console depois do deploy); a entrega cancelada logo depois de sair volta a avisar o cliente; o código de entrega do iFood sai da telemetria. Sem APK.
+
+- **O dia especial com uma hora para o delivery e outra para a retirada (26/12; ERR-2033; sem migration) — depois do `.exe` 1.30.24; vale na nuvem com o deploy do
+  merge; a tela do servidor da loja leva com o `.zip`.** O dia salvo pela nuvem desce para a loja como duas linhas que a 1.30.23 já
+  entende (uma da entrega, uma da retirada): o cardápio, a escala e a cozinha dela seguem certos. Até o `.zip`, a tela aberta pelo
+  servidor da loja mostra esse dia em duas linhas e a caixa dela só aceita uma hora. Sem `.exe` e sem APK.
+
+- **A resposta do atendente que saía cortada quando o link virava botão, e a bolinha das conversas (26/12; ERR-2041; sem migration) — depois do
+  `.exe` 1.30.24; o atendente só na nuvem, com o deploy do merge; a tela do servidor da loja leva a bolinha com o `.zip`.** "Quer pedir pelo cardápio
+  online? É só" volta a sair inteira ("É só pelo botão abaixo."). Na lista de Delivery › WhatsApp, o nome só de emoji mostra o emoji, e
+  não "�", e o nome que não se vê mostra o telefone. Sem `.exe` e sem APK.
+
 - **Certidões, caixas do governo e o Diário da Justiça, fases G1 a G3 (26/12; mig 621, só nuvem) — depois do `.exe` 1.30.23; vale na
   nuvem com o deploy do merge, desligada até `CERTIDOES_E_CAIXAS=1` no serviço `regem-api`; no servidor da loja não existe. ⚠️ Pede
   `.exe`: as tabelas novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21).** Antes de ligar: a avaliação do Mister no
@@ -1917,6 +2080,11 @@ loja:** 622, 626, 629 e 630 (as outras, 612 a 614 e 616 a 621, são só da nuvem
 `.exe`. **Instalação na loja piloto:** a fazer, depois do expediente de 26/12; o resultado entra na próxima PR que mexer neste arquivo.
 **Depois de instalar:** a linha "Caixa do delivery" (Impressão) volta à impressora do Atendimento 1, como o dono pediu em 22/12: em
 26/12, às 18h54, ela foi para a Caixa delivery só para a sangria da 1.30.23 sair no lugar certo.
+
+  **INSTALADA no servidor da loja-piloto em 27/12 às 06:35:36**, com a loja fechada, de casa, por cima da 1.30.23: 4 migrations (622, 626, 629 e
+  630), os 5 serviços de pé, o `/ping` na 1.30.24 com o banco, Node 24.24.0, Postgres 17.12, as 3 tarefas do Windows, a carga da nuvem completa
+  às 06:36 (91.121 linhas, sem erro) e o `edge_status` em `sync_ok`. A ponte do chat e o ícone foram reabertos às 06:42. A carga reimprimiu
+  335 cupons da noite (ERR-2060).
 
 ## Release anterior: `1.30.23` — gerada em 24/12/2026 às 21h57 da `origin/main` `80c3f8f8c` (depois do #1888), **SÓ `.exe` COMPILADO**
 

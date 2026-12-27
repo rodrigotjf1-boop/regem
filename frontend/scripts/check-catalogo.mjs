@@ -1022,6 +1022,19 @@ try {
     assert.deepEqual(c.totemETvDaLeitura({ ok: true, valor: { totem: null, tv: 'sim' } }), { totem: null, tv: null });
     assert.deepEqual(c.totemETvDaLeitura({ ok: false, recusada: true }), { totem: false, tv: false });
     assert.deepEqual(c.totemETvDaLeitura({ ok: false, recusada: false }), { totem: null, tv: null });
+    // TT-11: o produto que o totem mostra como esgotado porque uma etapa não tem opções que bastem.
+    const trava = { p1: { etapa: 'Sanduíches', pede: 4, tem: 3 } };
+    assert.deepEqual(c.naoFechamDaLeitura({ ok: true, valor: { totem: true, tv: false, naoFecham: trava } }), trava);
+    assert.deepEqual(c.naoFechamDaLeitura({ ok: true, valor: { totem: true, naoFecham: { ...trava, p2: { etapa: 'X' }, p3: null } } }), trava);
+    assert.deepEqual(c.naoFechamDaLeitura({ ok: true, valor: { totem: false } }), {});
+    assert.deepEqual(c.naoFechamDaLeitura({ ok: false, recusada: true }), {});
+    // Não veio nesta leitura (servidor antigo, a consulta falhou): a tela fica com a última, nunca com "nenhum".
+    assert.equal(c.naoFechamDaLeitura({ ok: true, valor: { totem: true, tv: false } }), null);
+    assert.equal(c.naoFechamDaLeitura({ ok: true, valor: { totem: null, naoFecham: ['x'] } }), null);
+    assert.equal(c.naoFechamDaLeitura({ ok: false, recusada: false }), null);
+    assert.equal(c.fraseDaEtapaQueTrava(trava.p1), 'a etapa “Sanduíches” pede 4 opções diferentes e só 3 estão à venda. Acerte em Cadastros › Cardápio.');
+    assert.equal(c.fraseDaEtapaQueTrava({ etapa: 'Molhos', pede: 2, tem: 1 }), 'a etapa “Molhos” pede 2 opções diferentes e só 1 está à venda. Acerte em Cadastros › Cardápio.');
+    assert.equal(c.fraseDaEtapaQueTrava({ etapa: 'Bebida', pede: 1, tem: 0 }), 'a etapa “Bebida” não tem opção à venda. Acerte em Cadastros › Cardápio.');
     assert.equal(c.avisoDaLeituraDoTotemETv({ totem: true, tv: false }, { totem: true, tv: true }), null);
     assert.equal(
       c.avisoDaLeituraDoTotemETv({ totem: null, tv: null }, { totem: false, tv: false }),

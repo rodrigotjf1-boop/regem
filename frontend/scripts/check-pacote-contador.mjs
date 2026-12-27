@@ -411,6 +411,9 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   // ── V65: cada caminho de menu dos textos, da tela, do servidor e das respostas, existe com esse nome e leva para lá ──
   const menu = ler(join(front, 'components', 'app-shell', 'shell.tsx'));
   const noMenu = (nome, rota) => new RegExp(`href: '${rota ?? '[^\']+'}', label: '${nome}'`).test(menu);
+  // O gerente que não vê "Contas a pagar" chega por um item próprio, que só o servidor liga.
+  assert.match(menu, /href: '\/financeiro\?pacote=mes', label: 'Pacote do contador',.*soGestao: true, soNuvem: true, soLigado: 'pacote_contador'/);
+  assert.match(ler(join(front, '..', '..', 'backend', 'src', 'modules', 'modulo', 'modulo.service.ts')), /pacoteDisponivel\(\)\) out\.pacote_contador = true/);
   const abasDoEstoque = ler(join(front, 'components', 'estoque', 'abas-estoque.tsx'));
   const cadastros = ler(join(front, 'components', 'cadastros', 'build-secoes.ts'));
   /** `rota` nula: o texto só cita o caminho. */

@@ -168,6 +168,13 @@ export const TABELAS_SYNC: TabelaSync[] = [
   { tabela: 'cozinha_decisao', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'cozinha_oleo', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'cozinha_amostra', direcao: 'ambos', cursor: 'updated_at' },
+  // A manutenção preventiva (mig 627): a equipe anota o que foi feito no servidor da loja, com ou sem internet, e o presidente vê e
+  // muda de fora → SOBE E DESCE. O id vem de quem anota (o do ajuste, da chave da loja). O registro e a parada só se acrescentam;
+  // o ajuste e o serviço mudam: o mais novo vence.
+  { tabela: 'manutencao_config', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'manutencao_servico', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'manutencao_registro', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'aparelho_parada', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'atendimento_chamado', direcao: 'ambos', cursor: 'atualizado_em' },
   { tabela: 'alerta_estoque', direcao: 'ambos', cursor: 'atualizado_em' },
   // Cupom: criado na nuvem (campanha/marketing) e precisa ser honrado no PDV local —
@@ -591,6 +598,8 @@ export const TABELAS_DESDE_ZERO = new Set<string>([
   // histórico inteiro de volta (a planilha se guarda por meses, e fora da janela do espelho).
   'aparelho', 'cozinha_config', 'cozinha_rotina', 'cozinha_esfriamento', 'cozinha_medida', 'cozinha_decisao', 'cozinha_oleo',
   'cozinha_amostra',
+  // A manutenção preventiva (mig 627): idem (poucas linhas; a última limpeza pode ser de um ano atrás, fora da janela do espelho).
+  'manutencao_config', 'manutencao_servico', 'manutencao_registro', 'aparelho_parada',
 ]);
 
 // RESTAURAÇÃO (nuvem → edge, SÓ sob demanda): tabelas TRANSACIONAIS que podem ter
@@ -648,10 +657,15 @@ export const TABELAS_EXCLUIVEIS_PELA_LOJA = new Set(
 // (23505), a linha era ignorada para sempre e a exclusão depois apagava a antiga: o destino sumia da nuvem (KDS MONTAGEM
 // BALCAO do setor "Montagem", 03/12). Aqui a linha que sobe ADOTA o par: sai a cópia de mesmo par e outro id, entra a da
 // loja. O mesmo do pull do servidor da loja (`edge/pull-chave-de-negocio.mjs`, ERR-616). Só entra tabela que ninguém
-// referencia pelo id e cuja linha não tem nada além do par (não há o que "vencer" por data).
+// referencia pelo id e cuja linha não tem nada além do par (não há o que "vencer" por data) — ou que só muda sendo recriada.
 export const PAR_UNICO_NO_ENVIO: Readonly<Record<string, readonly string[]>> = {
   produto_destino_producao: ['produto_id', 'equipamento_id'],
   setor_destino_producao: ['setor_id', 'equipamento_id'],
+  // ERR-2034: os vínculos de função (pessoa × função, função × setor) têm a mesma forma — só o par e a data em que nasceram.
+  colaborador_funcao: ['colaborador_id', 'funcao_id'],
+  funcao_setor: ['funcao_id', 'setor_id'],
+  // O "Peça também" leva também a ordem: mudar a ordem recria a linha (a tabela não tem `updated_at`), e vale a que chega.
+  produto_sugestao: ['produto_id', 'sugerido_id'],
 };
 
 // O CADASTRO que passou a subir na fase 3B (decisão do dono, 23/10/2026: "sobe também, com travas"). Nestas, o push da
@@ -705,6 +719,8 @@ export const LOJA_COLUNA = new Set<string>([
   // As medidas da cozinha (mig 622): tudo é de uma loja só.
   'aparelho', 'cozinha_config', 'cozinha_rotina', 'cozinha_esfriamento', 'cozinha_medida', 'cozinha_decisao', 'cozinha_oleo',
   'cozinha_amostra',
+  // A manutenção preventiva (mig 627): idem.
+  'manutencao_config', 'manutencao_servico', 'manutencao_registro', 'aparelho_parada',
 ]);
 
 export const LOJA_PELO_PAI: Record<string, (uid: string) => SQL> = {

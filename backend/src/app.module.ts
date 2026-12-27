@@ -56,15 +56,19 @@ import { ProducaoModule } from './modules/producao/producao.module';
 import { KdsModule } from './modules/kds/kds.module';
 import { OrdemProducaoModule } from './modules/ordem-producao/ordem-producao.module';
 import { PedidoManutencaoModule } from './modules/pedido-manutencao/pedido-manutencao.module';
+import { ManutencaoModule } from './modules/manutencao/manutencao.module';
 import { DesligamentoModule } from './modules/desligamento/desligamento.module';
 import { EtiquetaValidadeModule } from './modules/etiqueta-validade/etiqueta-validade.module';
 import { ProducaoPedidoModule } from './modules/producao-pedido/producao-pedido.module';
 import { TelaSenhasModule } from './modules/tela-senhas/tela-senhas.module';
 import { CozinhaModule } from './modules/cozinha/cozinha.module';
+import { RotuloModule } from './modules/rotulo/rotulo.module';
 import { ImpressaoModule } from './modules/impressao/impressao.module';
 import { FiscalModule } from './modules/fiscal/fiscal.module';
 import { IbptModule } from './modules/fiscal/ibpt/ibpt.module';
 import { FiscalConferenciaModule } from './modules/fiscal-conferencia/fiscal-conferencia.module';
+import { PrazosPessoasModule } from './modules/prazos-pessoas/prazos-pessoas.module';
+import { SaudeTrabalhoModule } from './modules/saude-trabalho/saude-trabalho.module';
 import { DeliveryModule } from './modules/delivery/delivery.module';
 import { TefModule } from './modules/tef/tef.module';
 import { CardapioModule } from './modules/cardapio/cardapio.module';
@@ -78,6 +82,7 @@ import { VencimentosModule } from './modules/vencimentos/vencimentos.module';
 import { GovernoModule } from './modules/governo/governo.module';
 import { CardapioPapelModule } from './modules/cardapio-papel/cardapio-papel.module';
 import { NotasCompraModule } from './modules/notas-compra/notas-compra.module';
+import { ComprasProntasModule } from './modules/compras-prontas/compras-prontas.module';
 import { AdmissaoModule } from './modules/admissao/admissao.module';
 import { ContratoModule } from './modules/contrato/contrato.module';
 import { EsocialModule } from './modules/esocial/esocial.module';
@@ -124,6 +129,7 @@ import { TempoAgoraModule } from './modules/tempo-estimado/tempo-agora.module';
 import { NoticiasRamoModule } from './modules/noticias-ramo/noticias-ramo.module';
 import { BancoRepassesModule } from './modules/banco-repasses/banco-repasses.module';
 import { ContasAPagarModule } from './modules/contas-a-pagar/contas-a-pagar.module';
+import { DadosDaLojaModule } from './modules/dados-da-loja/dados-da-loja.module';
 import { AgendaObrigacoesModule } from './modules/agenda-obrigacoes/agenda-obrigacoes.module';
 import { PacoteContadorModule } from './modules/pacote-contador/pacote-contador.module';
 import { AvaliacaoPedidoModule } from './modules/avaliacao-pedido/avaliacao-pedido.module';
@@ -169,6 +175,12 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       ContratacaoModule,
       // A conferência fiscal dos produtos (Financeiro › Notas fiscais › Conferência, fase FR1, mig 614) — tabelas só da nuvem.
       FiscalConferenciaModule,
+      // Pessoas › Prazos e sindicato (fase D1, mig 625): os prazos de cada pessoa, a convenção e o recado à contabilidade — tabelas só da nuvem;
+      // nasce desligado (`PRAZOS_DAS_PESSOAS=1`).
+      PrazosPessoasModule,
+      // Pessoas › Saúde e segurança (fase SS1, mig 632): o exame, os treinos e o equipamento de cada pessoa, só as datas — tabelas só da nuvem;
+      // nasce desligada (`SAUDE_E_SEGURANCA=1`).
+      SaudeTrabalhoModule,
       // Vencimentos e cofre de documentos (fase V1, mig 602): os papéis da loja com o último dia seguro — tabelas só da nuvem.
       VencimentosModule,
       // As certidões, as caixas do governo e o Diário da Justiça (fase G1, mig 621) — tabelas só da nuvem; nasce desligado
@@ -179,6 +191,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // As notas de compra pela SEFAZ (fase N1, mig 612): a busca no Ambiente Nacional e as respostas — tabelas só da nuvem;
       // a rotina nasce desligada (`NOTAS_SEFAZ=1`).
       NotasCompraModule,
+      // O pedido pronto por fornecedor e o preço de cada insumo (fase F1, mig 623) — tabelas só da nuvem; nasce desligado
+      // (`COMPRAS_PRONTAS=1`).
+      ComprasProntasModule,
       // A admissão, o contrato e o registro no eSocial (frente 2 da contratação, migs 582 a 585) — tabelas só da nuvem.
       AdmissaoModule,
       ContratoModule,
@@ -200,6 +215,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // Financeiro › Contas a pagar com a conferência de quem recebe (fase C1, mig 613): tabelas só da nuvem; nasce desligada
       // (`CONTAS_CONFERIDAS`). Global: o Recebimento e os Pedidos leem pelo símbolo PORTA_DAS_CONTAS.
       ContasAPagarModule,
+      // Configurações › Dados e câmeras (fase CD1, mig 624): o pedido de quem quer ver, apagar ou corrigir os dados, a gravação da câmera e a
+      // página da cópia (`/d/`). Tabelas só da nuvem. Global: o Mister e o atendente recebem os mesmos serviços da tela.
+      DadosDaLojaModule,
       // Financeiro › Impostos e obrigações (fase O1, mig 620): o que a empresa deve e quando, a guia e o mês que o contador confere —
       // tabelas só da nuvem; nasce desligada (`AGENDA_OBRIGACOES`).
       AgendaObrigacoesModule,
@@ -274,11 +292,13 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
     KdsModule,
     OrdemProducaoModule,
     PedidoManutencaoModule,
+    ManutencaoModule, // Tarefas › Manutenção: a agenda e os aparelhos (mig 627), nos dois lados — a loja anota sem internet
     DesligamentoModule,
     EtiquetaValidadeModule,
     ProducaoPedidoModule,
     TelaSenhasModule, // a TV de senhas (Cozinha em estações, entrega 4; mig 337)
     CozinhaModule, // Checklist & registros › Cozinha: as medidas dos equipamentos (mig 622), nos dois lados — a cozinha mede sem internet
+    RotuloModule, // a foto do rótulo do insumo (Avisos ao cliente): nos dois lados — no servidor da loja, pede à nuvem
     AvisosNaTelaModule, // os avisos do Mister na tela da loja (F1.4): nos dois lados — no servidor da loja, pede à nuvem
     NoticiasRamoModule, // Relatórios › Notícias do ramo (mig 494): nos dois lados — no servidor da loja, pede à nuvem
     AvaliacaoPedidoModule, // a nota do pedido (mig 453): a página do pedido só na nuvem; Delivery › Avaliações pede à nuvem

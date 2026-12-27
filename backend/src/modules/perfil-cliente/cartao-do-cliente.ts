@@ -14,10 +14,10 @@ import { clienteFoiAvisado } from './aviso-do-perfil';
 // O jeito "aprendido" das conversas (nível C) não entra: só o que o cliente PEDIU (nível B, `cliente_declarado`); o jeito
 // da conversa em curso (nível A) a IA lê na própria conversa.
 
-const FAIXA: Record<string, string> = {
+export const FAIXA: Record<string, string> = {
   madrugada: 'de madrugada', manha: 'de manhã', almoco: 'no almoço', tarde: 'à tarde', inicio_noite: 'no início da noite', noite: 'à noite',
 };
-const DIA = ['', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo'];
+export const DIA = ['', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo'];
 const JEITO: Record<string, string> = {
   respostas_curtas: 'pediu respostas curtas',
   prefere_audio: 'prefere que respondam em áudio',

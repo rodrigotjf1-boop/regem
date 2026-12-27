@@ -210,7 +210,7 @@ export interface GavetaDoEquipamento {
   /** Só fora da faixa: a comida que estava dentro (SA-6). */
   comida: { medidaId: string; regra: TextoComFonte; quemDecide: string; destinos: { id: string; nome: string }[]; feito: string | null } | null;
   /** Da terceira vez no mês em diante: chamar quem conserta, com o texto do pedido já pronto. `aberto`: o que já foi pedido, e desde quando. */
-  conserto: { titulo: string; texto: string; aberto: string | null; pedido: { titulo: string; descricao: string; equipamentoRef: string } } | null;
+  conserto: { titulo: string; texto: string; aberto: string | null; pedido: { titulo: string; descricao: string; equipamentoRef: string; aparelhoId: string } } | null;
   hoje: LinhaDeHoje[];
   antes: { id: string; quando: string; grau: string; texto: string }[];
   regra: TextoComFonte & { vem: string | null };
@@ -329,6 +329,7 @@ export function gavetaDoEquipamento(e: EquipamentoDaLoja, r: RetratoDaCozinha, d
                 ...doMes.map((v) => `${maiuscula(diaDito(r.relogio.dia(v.medidas[0].em), r.hoje))}, às ${r.relogio.hora(v.medidas[0].em)}: ${grau(v.medidas[0].valor)}.`),
               ].join('\n'),
               equipamentoRef: e.nome,
+              aparelhoId: e.id,
             },
           }
         : null,

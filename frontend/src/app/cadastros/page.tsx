@@ -23,6 +23,9 @@ export default function CadastrosPage() {
       router.replace('/entrar');
       return;
     }
+    // Quem vem de outra tela preencher uma parte do cadastro chega nela: `/cadastros?secao=fornecedor`.
+    const pedida = new URLSearchParams(window.location.search).get('secao');
+    if (pedida) setSel(pedida);
     reload();
   }, [reload, router]);
 

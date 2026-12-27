@@ -1,9 +1,10 @@
 /**
- * Um spec solto em segundos, para a volta curta de quem está escrevendo: `npm run test:rapido -- <spec>`.
+ * A configuração de sempre (jest.config.js) sem conferir os tipos. O ts-jest comum monta o programa inteiro do backend
+ * antes do primeiro teste, o que leva mais de um minuto e uns 3 GB até para um spec sem banco.
  *
- * É a configuração de sempre (jest.config.js) sem conferir os tipos: o ts-jest comum monta o programa inteiro do backend
- * antes do primeiro teste, o que leva mais de um minuto e uns 3 GB até para um spec sem banco. Quem confere os tipos é o
- * `npm run build` e o `npm test`, que o CI roda inteiro. Passar aqui não substitui nenhum dos dois.
+ * Serve a dois: um spec solto em segundos, para quem está escrevendo (`npm run test:rapido -- <spec>`), e a bateria do
+ * GitHub, desde 27/12/2026. Quem confere os tipos lá é o job do build, uma vez, com as specs dentro
+ * (`tsc --noEmit -p tsconfig.json`). Passar aqui não substitui essa conferência.
  */
 const base = require('./jest.config.js');
 

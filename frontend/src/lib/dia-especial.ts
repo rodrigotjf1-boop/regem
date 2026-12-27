@@ -155,26 +155,41 @@ function efeitoNo(normal: Abertura[] | 'dia_inteiro', e: Abertura): Efeito {
   return { encurta, frase: `fica ${faixa} (o normal é ${emTexto(normal, true)})` };
 }
 
+/**
+ * As horas com que o "outro horário" começa, para cada um: as que a loja já tem cadastradas para aquele dia da semana. Quem não
+ * abre nesse dia começa pelas do outro (a pessoa ajusta, ou escolhe "Só o delivery" / "Só a retirada").
+ */
+export function horasDeSempre(s: SemanaDaLoja, d: string): { entrega: Abertura; retirada: Abertura } {
+  const de = (c: 'entrega' | 'retirada') => (dataValida(d) ? normalDoDia(semanaDe(s, c), d) : null);
+  const [entrega, retirada] = [de('entrega'), de('retirada')];
+  const padrao = { abre: '18:00', fecha: '22:00' };
+  return { entrega: entrega ?? retirada ?? padrao, retirada: retirada ?? entrega ?? padrao };
+}
+
 export type AvisoDosDoisHorarios = { encurta: ('entrega' | 'retirada')[]; texto: string; dica: string };
 /**
- * O aviso da gaveta: a loja tem dois horários, eles são diferentes nesse dia e o "outro horário" vale para os dois — então ele
- * muda pelo menos um. Diz o que muda em cada um e, quando o outro fica como sempre, a saída ("Horário normal"). `encurta` = os que
- * perdem hora (o selo da lista). `null` = nada a avisar: um horário só, os dois iguais, ou a pessoa já escolheu um dos dois.
+ * O aviso da gaveta: a loja tem dois horários e o "outro horário" vale para os dois. Diz o que muda em cada um e, quando o outro
+ * fica como sempre, a saída ("Horário normal"). `retirada` = a hora própria dela (26/12/2026: uma para cada na mesma caixa); sem ela,
+ * a mesma dos dois. `encurta` = os que perdem hora (o selo da lista). `null` = nada a avisar: um horário só, nada muda, os dois
+ * iguais no dia (com uma hora só), ou a pessoa já escolheu um dos dois.
  */
 export function avisoDosDoisHorarios(
   s: SemanaDaLoja,
-  p: { data: string; dataFim?: string | null; abre?: string | null; fecha?: string | null; conjunto: ConjuntoDoDia },
+  p: { data: string; dataFim?: string | null; abre?: string | null; fecha?: string | null; conjunto: ConjuntoDoDia; retirada?: { abre: string; fecha: string } | null },
 ): AvisoDosDoisHorarios | null {
   const especial = { abre: String(p.abre), fecha: String(p.fecha) };
-  if (s.horarioUnico !== false || p.conjunto !== 'todos' || !dataValida(p.data) || !HORA.test(especial.abre) || !HORA.test(especial.fecha)) return null;
+  const daRetirada = p.retirada ?? especial;
+  const horas = [especial.abre, especial.fecha, daRetirada.abre, daRetirada.fecha];
+  if (s.horarioUnico !== false || p.conjunto !== 'todos' || !dataValida(p.data) || horas.some((h) => !HORA.test(h))) return null;
+  const umaParaCada = daRetirada.abre !== especial.abre || daRetirada.fecha !== especial.fecha;
   const fim = p.dataFim && dataValida(p.dataFim) && p.dataFim > p.data ? p.dataFim : p.data;
   const dias: { data: string; iguais: boolean; entrega: Efeito; retirada: Efeito }[] = [];
   for (let d = p.data; d <= fim && dias.length < 62; d = somarDias(d, 1)) {
     const entrega = aberturasDaSemana(s.horarios, d);
     const retirada = aberturasDaSemana(s.horariosRetirada, d);
-    dias.push({ data: d, iguais: emTexto(entrega) === emTexto(retirada), entrega: efeitoNo(entrega, especial), retirada: efeitoNo(retirada, especial) });
+    dias.push({ data: d, iguais: emTexto(entrega) === emTexto(retirada), entrega: efeitoNo(entrega, especial), retirada: efeitoNo(retirada, daRetirada) });
   }
-  const comAviso = dias.filter((x) => !x.iguais);
+  const comAviso = dias.filter((x) => (umaParaCada ? !!x.entrega.frase || !!x.retirada.frase : !x.iguais));
   if (!comAviso.length) return null;
   const x = comAviso[0];
   const quando = fim === p.data ? 'Nesse dia' : `${[0, 6].includes(diaDaSemana(x.data)) ? 'No' : 'Na'} ${minusculo(porExtenso(x.data))}`;

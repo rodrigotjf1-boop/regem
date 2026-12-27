@@ -147,6 +147,10 @@ import { TIPOS_DAS_CONTAS, botoesDoAvisoDasContas, contaPelaConexao, contaPodeIr
 import { situacoesDasContas } from './mister-avisos-contas.leitura';
 import { AVISOS_DO_LEITOR, botoesDoAvisoDoLeitor, ehAvisoDoLeitor, guardouAConta, leitorPelaConexao, leitorPodeIrA } from './mister-avisos-leitor';
 import { situacoesDoLeitor } from './mister-avisos-leitor.leitura';
+import { AVISOS_DOS_DADOS, CHAVE_DOS_DADOS, dadosPodeIrA } from './mister-avisos-dados-da-loja';
+import { situacoesDosDados } from './mister-avisos-dados-da-loja.leitura';
+import { AVISOS_DA_SAUDE, saudePodeIrA } from './mister-avisos-saude';
+import { situacoesDaSaude, type MemoriaDaSaude } from './mister-avisos-saude.leitura';
 import { AgendaParaAvisarService } from '../agenda-obrigacoes/agenda-para-avisar.service';
 import { agendaPelaConexao, agendaPodeIrA, botoesDoAvisoDaAgenda, ehAvisoDaAgenda, TIPOS_DA_AGENDA } from './mister-avisos-agenda';
 import { situacoesDaAgenda } from './mister-avisos-agenda.leitura';
@@ -166,6 +170,9 @@ import { botoesDaConciliacao, conciliacaoPelaConexao, conciliacaoPodeIrA, TIPOS_
 import { MisterRecebiveisAvisosService } from './mister-recebiveis-avisos.service';
 import { botoesDoGoverno, governoPelaConexao, governoPodeIrA, TIPOS_DO_GOVERNO } from './mister-avisos-governo';
 import { MisterGovernoAvisosService } from './mister-governo-avisos.service';
+import { ManutencaoParaAvisarService } from '../manutencao/manutencao-para-avisar.service';
+import { ehAvisoDaManutencao, TEXTOS_DO_AVISO_DA_MANUTENCAO, TIPOS_DA_MANUTENCAO } from './mister-avisos-manutencao';
+import { situacoesDaManutencaoNaVolta } from './mister-avisos-manutencao.leitura';
 import { botoesDoVencimento } from './mister-acoes-vencimentos';
 import { marcoDoConsignado, semanaDoDet, situacaoDoConsignado, situacaoDoDet } from './mister-lembretes-do-trabalho';
 import {
@@ -232,7 +239,7 @@ const MODULO = 'mister';
  * gasto do WhatsApp (G2: fecham na virada do mês — não há o que resolver).
  */
 /** MIS-I-08 (ERR-661): a permissão que o gerente precisa para receber o aviso com dado sensível (o presidente recebe sempre). */
-export const PERMISSAO_DO_AVISO: Partial<Record<string, 'ver_financeiro' | 'ponto_gerencial' | 'candidatos' | 'admissoes' | 'financeiro'>> = {
+export const PERMISSAO_DO_AVISO: Partial<Record<string, 'ver_financeiro' | 'ponto_gerencial' | 'candidatos' | 'admissoes' | 'financeiro' | 'manutencao'>> = {
   boleto_vencendo: 'ver_financeiro',
   // Contas a pagar (C3): perguntar por uma conta é a quem tem Financeiro no perfil. O aviso de corte vai a todo gerente da loja.
   conta_nao_chegou: 'financeiro',
@@ -242,6 +249,10 @@ export const PERMISSAO_DO_AVISO: Partial<Record<string, 'ver_financeiro' | 'pont
   candidato_quer_pessoa: 'candidatos',
   // Frente 3: o turno sem gente leva o nome de quem disse que pode e de quem não aceitou — só ao gerente que convoca.
   turno_sem_gente: 'admissoes',
+  // Manutenção preventiva (M1): a agenda é de quem tem Manutenção no perfil.
+  manutencao_na_hora: 'manutencao',
+  // Saúde e segurança (SS1): o nome de alguém e a data do exame, só ao gerente que abre a tela da equipe.
+  saude_lembrete: 'ponto_gerencial',
 };
 const SEM_RESOLVIDO: string[] = [
   'boleto_vencendo', 'ponto_esquecido', 'ponto_do_mes', 'gasto_whatsapp', 'franquia_atendimento', 'telefone_ligado', 'acesso_encerrado', 'pin_de_aprovacao', 'feriado_chegando',
@@ -266,6 +277,10 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DAS_CONTAS,
   // Leitor de documentos (LD3 e LD4): o papel que saiu da caixa já teve a resposta, e a conta do mês deixa de ser novidade.
   ...AVISOS_DO_LEITOR,
+  // Dados pessoais da loja (CD1): a parte feita e o pedido respondido saem calados — quem fez viu na tela.
+  ...AVISOS_DOS_DADOS,
+  // Saúde e segurança (SS1): a data nova foi anotada por alguém na tela, ou a pessoa saiu da loja.
+  ...AVISOS_DA_SAUDE,
   // Agenda de impostos e obrigações (O3): a guia que chegou, a paga e a data que passou, também.
   ...TIPOS_DA_AGENDA,
   // Notas de compra (N3): a nota respondida, a que mudou e a que chegou ao último dia seguro também saem caladas.
@@ -274,6 +289,8 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DA_CONCILIACAO,
   // Certidões e caixas do governo (G3): a certidão que chegou, a caixa olhada e a publicação respondida também saem caladas.
   ...TIPOS_DO_GOVERNO,
+  // Manutenção preventiva (M1): a que foi anotada como feita, também — e a que só mudou de data não foi resolvida.
+  ...TIPOS_DA_MANUTENCAO,
 ];
 /** O e-mail à Diretoria que falhou: quantas vezes tentar (uma por volta), e quanto esperar pela réplica que abriu o aviso. */
 const TENTATIVAS_DO_EMAIL = 3;
@@ -349,6 +366,8 @@ const valeComOMisterParado = (tipo: string, parado: boolean): boolean => !parado
 export class MisterAvisosService implements OnModuleInit {
   private readonly logger = new Logger('MisterAvisos');
   private rodando = false;
+  /** Saúde e segurança (SS1): o que cada empresa tinha a avisar na última leitura, que vale por cinco minutos. */
+  private readonly memoriaDaSaude: MemoriaDaSaude = new Map();
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
@@ -383,6 +402,8 @@ export class MisterAvisosService implements OnModuleInit {
     @Optional() private readonly agenda?: AgendaParaAvisarService,
     // Certidões e caixas do governo (G3): o que pede o presidente, só com `CERTIDOES_E_CAIXAS` ligada.
     @Optional() private readonly doGoverno?: MisterGovernoAvisosService,
+    // Manutenção preventiva (M1): o que chegou à hora na agenda, pela mesma conta da tela. Sem ele, nada.
+    @Optional() private readonly manutencao?: ManutencaoParaAvisarService,
   ) {}
 
   private diasEspeciais(): DiasEspeciaisService | null {
@@ -580,10 +601,16 @@ export class MisterAvisosService implements OnModuleInit {
     if (!notaPodeIrA(a, String(v!.nivel ?? ''))) return false;
     // Leitor de documentos (LD3): o papel mandado, também. A agenda de obrigações (O3), inteira.
     if (!leitorPodeIrA(a, v!) || !agendaPodeIrA(a, v!.nivel)) return false;
+    // Dados pessoais da loja (CD1): o pedido pronto, também.
+    if (!dadosPodeIrA(a, v!.nivel)) return false;
+    // Saúde e segurança (SS1): o de quem é gerente, também.
+    if (!saudePodeIrA(a, v!.nivel)) return false;
     // Conciliação (CN5): os repasses e o banco, também.
     if (!conciliacaoPodeIrA(a, String(v!.nivel ?? ''))) return false;
     // Certidões e caixas do governo (G3), também.
     if (!governoPodeIrA(a, String(v!.nivel ?? ''))) return false;
+    // Manutenção preventiva (M1): só a quem ainda tem Manutenção no perfil.
+    if (ehAvisoDaManutencao(a.tipo) && !(await this.temNoPerfil(a.tenantId, v!, 'manutencao'))) return false;
     const fim =a.resolvidoEm ? new Date(a.resolvidoEm).getTime() : Date.now();
     const texto =
       // O consumo fora do normal não se "resolve": quem toca depois lê a mesma conta.
@@ -591,7 +618,9 @@ export class MisterAvisosService implements OnModuleInit {
         ? paraEstaPessoa(textoDoAviso(a), a, { nivel: v!.nivel, veValores: (ehAvisoDasContas(a.tipo) || ehAvisoDoLeitor(a.tipo)) && (v!.nivel === 'presidente' || (await this.veValores(a.tenantId, v!.colaboradorId))) })
         : a.tipo === 'papel_mandado'
           ? TEXTOS_DO_PAPEL.saiuDaCaixa
-          : textoDoDesfecho(a, Math.max(1, Math.round((fim - new Date(a.abertoEm).getTime()) / 60_000)));
+          : ehAvisoDaManutencao(a.tipo)
+            ? TEXTOS_DO_AVISO_DA_MANUTENCAO.saiu
+            : textoDoDesfecho(a, Math.max(1, Math.round((fim - new Date(a.abertoEm).getTime()) / 60_000)));
     // Com o Mister parado, só o obrigatório, e sem nada que ele mesmo faria; os outros continuam em Mister › Para você.
     const parado = !!(await this.travas?.misterParado(a));
     if (parado && !ehAvisoObrigatorio(a.tipo)) return true;
@@ -1029,6 +1058,9 @@ export class MisterAvisosService implements OnModuleInit {
     // 18b) O leitor de documentos (LD3 e LD4; protótipo `regem-leitor-de-documentos.html`): o papel que o gerente mandou ao presidente e
     //      o consumo de luz, água ou gás fora do normal. Só com `LEITOR_DE_PAPEIS` ligada.
     fora.push(...(await situacoesDoLeitor(this.db, so, (tenantId, unidadeId) => this.modulos.ativo(tenantId, unidadeId, MODULO).catch(() => false), agora)));
+    // 18c) Os pedidos de dados (CD1; protótipo `regem-dados-da-loja.html`): o último dia seguro (obrigatório), a parte da gerência e o
+    //      que está pronto para o presidente. Sem pedido aberto, nada; a leitura que falha não fecha o que está aberto.
+    fora.push(...(await situacoesDosDados(this.db, so, agora)));
     // 19) As notas de compra pela SEFAZ (N3; protótipo `regem-notas-de-compra-sefaz.html`): as que bateram, a diferença, o "não
     //     chegou", o fornecedor fora do cadastro e o último dia seguro. Só das lojas com a busca ligada.
     fora.push(...(await this.notasNasSituacoes(soEmpresas, agora)));
@@ -1047,6 +1079,12 @@ export class MisterAvisosService implements OnModuleInit {
     // 24) As certidões, as caixas do governo e o Diário da Justiça (G3; protótipo `regem-certidoes-e-caixas.html`): só ao presidente. A
     //     leitura que falha não fecha o que está aberto.
     if (this.doGoverno) fora.push(...(await this.doGoverno.situacoes(soEmpresas, agora)));
+    // 25) A manutenção preventiva (M1; protótipo `regem-manutencao-preventiva.html`): a limpeza ou a revisão que chegou à hora, e o lembrete
+    //     quando atrasa. Só das lojas que ligaram o lembrete em Configurações › Manutenção.
+    fora.push(...(await situacoesDaManutencaoNaVolta(this.db, this.manutencao, soEmpresas, agora)));
+    // 26) A saúde e segurança (SS1; protótipo `regem-saude-e-seguranca.html`): o exame, o treino e a peça que chegaram à data, uma por
+    //     pessoa. Só com `SAUDE_E_SEGURANCA` ligada e o ajuste da empresa; a leitura que falha não fecha o que está aberto.
+    fora.push(...(await situacoesDaSaude(this.db, this.memoriaDaSaude, so, agora)));
     return fora;
   }
 
@@ -1196,7 +1234,9 @@ export class MisterAvisosService implements OnModuleInit {
           select tenant_id::text as "tenantId", unidade_id::text as "unidadeId", tipo, chave, titulo, detalhe,
                  coalesce(dados, '{}'::jsonb) - 'marcoAnterior' - 'cientes' as dados
             from mister_aviso
-           where situacao = 'aberto' and tipo in (${sql.join(TIPOS_DE_VENCIMENTO.map((t) => sql`${t}`), sql`, `)}) ${so('tenant_id')}`),
+           where situacao = 'aberto' and tipo in (${sql.join(TIPOS_DE_VENCIMENTO.map((t) => sql`${t}`), sql`, `)})
+             -- O do pedido de dados usa o mesmo tipo e tem leitura própria: duas vezes na mesma volta, a gravação recusaria todas.
+             and chave not like ${`${CHAVE_DOS_DADOS}%`} ${so('tenant_id')}`),
       );
       return abertos.map((a) => ({ ...a, unidadeId: a.unidadeId ?? null }) as Situacao);
     }
@@ -2427,7 +2467,7 @@ export class MisterAvisosService implements OnModuleInit {
       // só do presidente, e o nome de quem cobra vem de fora. Leitor de documentos (LD3): também — o papel mandado é só do presidente.
       // Conciliação (CN5): também — os repasses e o banco são só do presidente. Agenda de obrigações (O3): também, que é só dele.
       const sensiveis = [
-        ...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO, ...TIPOS_DE_NOTA_DE_COMPRA, ...TIPOS_DO_FISCAL, ...TIPOS_DAS_CONTAS, ...AVISOS_DO_LEITOR,
+        ...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO, ...TIPOS_DE_NOTA_DE_COMPRA, ...TIPOS_DO_FISCAL, ...TIPOS_DAS_CONTAS, ...AVISOS_DO_LEITOR, ...AVISOS_DOS_DADOS,
         ...TIPOS_DA_CONCILIACAO, ...TIPOS_DA_AGENDA,
         // Certidões e caixas do governo (G3): também — é só do presidente, e o nome achado no Diário vem de fora.
         ...TIPOS_DO_GOVERNO,
@@ -2473,14 +2513,19 @@ export class MisterAvisosService implements OnModuleInit {
   }
 
   /** A pessoa pode pausar os canais AGORA? O presidente, ou quem tem o Delivery no perfil (a régua da ação `pausar_canal`). */
-  private async podePausarOsCanais(tenantId: string, v: { colaboradorId: string; nivel: string }): Promise<boolean> {
+  private podePausarOsCanais(tenantId: string, v: { colaboradorId: string; nivel: string }): Promise<boolean> {
+    return this.temNoPerfil(tenantId, v, 'delivery');
+  }
+
+  /** O perfil de AGORA tem esta permissão? O presidente tem todas. */
+  private async temNoPerfil(tenantId: string, v: { colaboradorId: string; nivel: string }, permissao: 'delivery' | 'manutencao'): Promise<boolean> {
     if (v.nivel === 'presidente') return true;
     const [p] = linhas(
       await this.db.execute(sql`
         select p.permissoes from colaborador c left join perfil_acesso p on p.id = c.perfil_acesso_id
          where c.id = ${v.colaboradorId}::uuid and c.tenant_id = ${tenantId}::uuid`),
     );
-    return !!p && podeAcessar((p.permissoes ?? perfilPadrao(v.nivel as any).permissoes) as any, 'delivery');
+    return !!p && podeAcessar((p.permissoes ?? perfilPadrao(v.nivel as any).permissoes) as any, permissao);
   }
 
   /**
@@ -2533,6 +2578,8 @@ export class MisterAvisosService implements OnModuleInit {
       fiscalPodeIrA(a, l.nivel) &&
       contaPodeIrA(a, l.nivel) &&
       leitorPodeIrA(a, l) &&
+      dadosPodeIrA(a, l.nivel) &&
+      saudePodeIrA(a, l.nivel) &&
       conciliacaoPodeIrA(a, l.nivel) &&
       agendaPodeIrA(a, l.nivel) &&
       governoPodeIrA(a, l.nivel);

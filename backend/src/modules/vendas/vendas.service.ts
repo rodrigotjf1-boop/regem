@@ -27,6 +27,7 @@ import { ehGestor } from '../../auth/niveis';
 import { and, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { perfilEfetivo } from '../delivery/cupom-perfis';
+import { blocoDaVia } from '../delivery/pacote-da-via';
 import { dadosDaViaDoDelivery } from '../delivery/via-do-delivery';
 import { recusarSeEstaNaLoja } from '../delivery/pedido-na-loja';
 import { linhasDaViaDoRepetido, marcaAbertaDoPedido } from '../pedido-repetido/pedido-repetido';
@@ -78,6 +79,7 @@ import {
   codigosDasEscolhasDoCanal,
   escolhasDoCanalQueFaltam,
   escolhasDoTexto,
+  MAX_REPETICAO_SEM_LIMITE,
   REGRA_COM_REPETICAO,
   SEPARADOR_ESCOLHAS,
   rotuloDaEscolha,
@@ -133,12 +135,11 @@ import { exigirSemCobrancaSemVenda } from '../tef/cobranca-sem-venda';
 import { configTefEfetiva } from '../tef/config-efetiva';
 import { autorizarPorSenhaDeGestor, NIVEIS_QUE_LIBERAM } from '../../common/autorizacao-gestor';
 import { dataDaLoja } from '../../common/data-da-loja';
+import { conferirPixTransferido, type PixTransferidoConferido } from '../../common/pix-transferido';
 import { precoBaseDoCanal, type CanalDoPreco } from '../../common/preco-do-canal';
+import { motivoDoCancelamentoNaTrilha } from '../../common/cancelamento-pelo-cliente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-
-// Etapa sem máximo: até quantas vezes a mesma opção pode ser repetida num item.
-const MAX_REPETICAO_SEM_LIMITE = 99;
 
 /** O teto da quantidade de uma linha (unidade, quilo ou litro). */
 export const QUANTIDADE_MAXIMA_DA_LINHA = 100_000;
@@ -1371,6 +1372,8 @@ export class VendasService {
     // quem liberou. A tela manda a senha só quando o diálogo pediu.
     const senhaGestor = typeof (dto as any).senhaGestor === 'string' ? (dto as any).senhaGestor : '';
     const gestorDaParteFora = senhaGestor ? await autorizarPorSenhaDeGestor(this.db, tenantId, senhaGestor, atorId) : null;
+    // O Pix transferido (27/12/2026): o comprovante visto e a resposta do dono, antes de gravar qualquer coisa.
+    const pixTransferido = await conferirPixTransferido(this.db, tenantId, dto.pagamentos?.length ? dto.pagamentos : [{ forma: dto.forma }]);
 
     // Encomendas de atacado a criar APÓS o commit (evita ordem órfã se a venda
     // falhar/rolar back). Preenchido no loop de itens quando há split.
@@ -1660,8 +1663,10 @@ export class VendasService {
             forma: p.forma,
             descricao: descBase,
             criadoPorId: atorId,
+            conferencia: pixTransferido[i]?.conferencia ?? null,
           });
         }
+        await this.anotarPagador(tx, tenantId, cmd.id, pixTransferido);
       } else {
         // A cobrança sem venda gravada da loja para também este caminho (I3 — rodada 12; a mesma regra do da lista).
         await exigirSemCobrancaSemVenda(tx, { tenantId, unidadeId: dto.unidadeId ?? null });
@@ -1872,6 +1877,8 @@ export class VendasService {
     const perfis = ((linhaCfg?.cupomPerfis as any) ?? {}) as Record<string, any>;
     // Pedido de canal → perfil "Cliente — delivery"; o resto (balcão, mesa, totem) → "Cliente — balcão" (Fase 3).
     const perfil = perfilEfetivo(pedidoDeCanal ? 'entregador' : 'caixa', pedidoDeCanal ? perfis.entregador : perfis.caixa);
+    // O que o pacote da entrega contém e o lacre, na loja que ligou (mig 628): na própria via ou na etiqueta que sai junto com ela.
+    const pacote = pedidoDeCanal ? await blocoDaVia(this.db, { tenantId, unidadeId, pedido: pedidoDeCanal, comandaId }) : null;
     let conteudo = pedidoDeCanal
       ? this.producao.renderCupomPerfil(
           perfil,
@@ -1882,6 +1889,7 @@ export class VendasService {
             nomeLoja: (typeof layout.cabecalho === 'string' && layout.cabecalho.trim()) || undefined,
             qrData,
             mostrarValoresItem: layout.mostrarValoresItem !== false,
+            pacote: pacote?.naVia,
           }),
           undefined,
           typeof layout.rodape === 'string' ? layout.rodape : undefined,
@@ -1905,7 +1913,7 @@ export class VendasService {
       alvoPreferido,
       'cliente',
       perfil.impressoras, // S5 — impressoras direcionadas ao perfil ("caixa" ou "entregador")
-      opcoes,
+      pacote?.etiquetas.length ? { ...opcoes, junto: [...(opcoes.junto ?? []), ...pacote.etiquetas] } : opcoes,
     );
   }
 
@@ -3103,7 +3111,7 @@ export class VendasService {
       acao: rotulo.acao ?? 'cancelou_delivery',
       entidadeTipo: 'comanda',
       entidadeId: comandaId,
-      detalhe: { motivo },
+      detalhe: { motivo: motivoDoCancelamentoNaTrilha(motivo) },
     });
     return { ok: true, saidasDaVenda };
   }
@@ -4152,9 +4160,10 @@ export class VendasService {
     atorId: string,
     atorPerfil: string,
     mesaId: string,
-    dto: { forma?: string; taxaServicoPct?: number },
+    dto: { forma?: string; taxaServicoPct?: number; conferencia?: unknown },
     terminalId?: string | null,
   ) {
+    await conferirPixTransferido(this.db, tenantId, [dto ?? {}]); // antes de mexer na primeira comanda da mesa
     const [m] = await this.db
       .select()
       .from(mesa)
@@ -4576,14 +4585,25 @@ export class VendasService {
     return res;
   }
 
+  /** Quem pagou em Pix transferido vira o nome da venda que ainda não tem um: é o que o dono procura no extrato dele. */
+  private async anotarPagador(tx: any, tenantId: string, comandaId: string, partes: readonly (PixTransferidoConferido | null)[]): Promise<void> {
+    const pagador = partes.find((p) => p?.pagador)?.pagador;
+    if (!pagador) return;
+    await tx
+      .update(comanda)
+      .set({ cliente: pagador })
+      .where(and(eq(comanda.id, comandaId), eq(comanda.tenantId, tenantId), sql`coalesce(btrim(${comanda.cliente}), '') = ''`));
+  }
+
   async fecharComanda(
     tenantId: string,
     atorId: string,
     atorPerfil: string,
     comandaId: string,
-    dto: { forma?: string; taxaServicoPct?: number },
+    dto: { forma?: string; taxaServicoPct?: number; conferencia?: unknown },
     terminalId?: string | null,
   ) {
+    const [pixTransferido] = await conferirPixTransferido(this.db, tenantId, [dto ?? {}]);
     // Sub-PDV salão: o fechamento cai no caixa do PDV main (não no ponto do salão).
     const caixaTerminalId = await this.terminalCaixa(tenantId, terminalId);
     const salao = await this.pontoSalao(tenantId, terminalId);
@@ -4665,8 +4685,9 @@ export class VendasService {
       const totalTexto = (conta.totalCentavos / 100).toFixed(2);
       // Sub-PDV de salão (mig 143): o dinheiro fica com o garçom, então NÃO entra
       // no caixa agora — vira pendência de acerto. O caixa responsável confere
-      // quando receber e só aí lança. Fechamento no próprio PDV entra direto.
-      if (salao) {
+      // quando receber e só aí lança. Fechamento no próprio PDV entra direto — e o Pix transferido também, no salão: ele foi para a
+      // conta do dono, o garçom não tem nada a acertar.
+      if (salao && !pixTransferido) {
         await tx.insert(acertoSubpdv).values({
           tenantId,
           // Nunca nulo: sem a loja, a pendência sumiria da fila filtrada por
@@ -4693,7 +4714,9 @@ export class VendasService {
           forma: dto.forma,
           descricao: c.mesa ? `Comanda · mesa ${c.mesa}` : 'Comanda',
           criadoPorId: atorId,
+          conferencia: pixTransferido?.conferencia ?? null,
         });
+        await this.anotarPagador(tx, tenantId, comandaId, [pixTransferido]);
       }
       await tx
         .update(comanda)

@@ -25,6 +25,9 @@ type Loja = {
   site?: Valor;
   lojaLat?: Valor;
   lojaLng?: Valor;
+  /** As frases que acompanham os avisos dos pratos: a cautela da loja (mig 454) e a do asterisco (mig 628). */
+  fraseDeCautela?: Valor;
+  asterisco?: Valor;
 };
 type Horario = { dia?: Valor; abre?: Valor; fecha?: Valor; ativo?: Valor };
 type DiaEspecial = { data?: Valor; dataFim?: Valor; funcionamento?: Valor; abre?: Valor; fecha?: Valor; conjunto?: Valor };
@@ -39,6 +42,8 @@ type Produto = {
   imagemRef?: Valor;
   esgotado?: Valor;
   alergenos?: { gluten?: Valor; lactose?: Valor } | null;
+  /** O que o cliente lê do prato (mig 628): só na loja que marcou algum aviso. */
+  avisos?: { texto?: Valor; aConferir?: Valor; cru?: Valor } | null;
 };
 export type CardapioPublico = {
   loja?: Loja | null;
@@ -190,11 +195,20 @@ function diasEspeciais(proximos: DiaEspecial[] | null | undefined) {
   return saida;
 }
 
+/** A descrição e, na loja que marcou algum aviso, o mesmo texto que a página escreve — nunca cortado, com o ponto que os separa. */
+function descricaoDoItem(p: Produto): string {
+  const desc = texto(p?.descricao, 300);
+  const avisos = [texto(p?.avisos?.texto, 2000), texto(p?.avisos?.aConferir, 300)].filter(Boolean).join(' ');
+  if (!desc || !avisos) return desc || avisos;
+  return `${/[.!?…]$/.test(desc) ? desc : `${desc}.`} ${avisos}`;
+}
+
 function item(p: Produto) {
   const nome = texto(p?.nome, 160);
   if (!nome) return null;
-  const out: Record<string, unknown> = { '@type': 'MenuItem', name: nome };
-  const desc = texto(p?.descricao, 300);
+  // O asterisco do prato cru ou mal passado, como na página: a frase dele vai na descrição do cardápio.
+  const out: Record<string, unknown> = { '@type': 'MenuItem', name: p?.avisos?.cru === true ? `${nome} *` : nome };
+  const desc = descricaoDoItem(p);
   if (desc) out.description = desc;
   const img = urlPublica(p?.imagemRef);
   if (img) out.image = img;
@@ -208,10 +222,17 @@ function item(p: Produto) {
     };
   }
   // Só o alérgeno INFORMADO chega aqui (a API manda `null` no não informado): "não" vira a dieta; o "sim" e o "pode conter"
-  // não têm campo no schema.org e ficam na página.
+  // não têm campo no schema.org e vão no texto dos avisos, na descrição.
   const dietas = [p?.alergenos?.gluten === 'nao' ? 'https://schema.org/GlutenFreeDiet' : '', p?.alergenos?.lactose === 'nao' ? 'https://schema.org/LowLactoseDiet' : ''].filter(Boolean);
   if (dietas.length) out.suitableForDiet = dietas;
   return out;
+}
+
+/** O que vale para todos os avisos dos pratos: os adicionais, a cautela da loja e a frase do asterisco. Sem nenhum aviso, nada. */
+function notaDosAvisos(m: CardapioPublico): string {
+  if (!(m.produtos ?? []).some((p) => texto(p?.avisos?.texto))) return '';
+  const asterisco = texto(m.loja?.asterisco, 1000);
+  return ['Os avisos valem para o produto como vem; os adicionais podem mudar.', texto(m.loja?.fraseDeCautela, 400), asterisco ? `* ${asterisco}` : ''].filter(Boolean).join(' ');
 }
 
 function cardapio(m: CardapioPublico) {
@@ -231,7 +252,8 @@ function cardapio(m: CardapioPublico) {
     restam -= itens.length;
     secoes.push({ '@type': 'MenuSection', name: nome, hasMenuItem: itens });
   }
-  return secoes.length ? { '@type': 'Menu', name: 'Cardápio', hasMenuSection: secoes } : null;
+  const nota = notaDosAvisos(m);
+  return secoes.length ? { '@type': 'Menu', name: 'Cardápio', ...(nota ? { description: nota } : {}), hasMenuSection: secoes } : null;
 }
 
 /** Os dados schema.org da loja. Sem o nome da loja, `null` (nada sai). */

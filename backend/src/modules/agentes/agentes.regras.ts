@@ -80,6 +80,7 @@ export const RECURSOS_SEM_AGENTE: Readonly<Record<string, string>> = {
   copiloto: 'sugestão de resposta que o atendente humano pede na Central',
   'banner-melhorar-pedido': 'o texto do banner que a pessoa pede na tela',
   escala: 'a conversa das regras da escala que a pessoa pede na tela (Escalas › Montar escala)',
+  cotacao_resposta: 'a leitura da resposta do fornecedor que a pessoa pede na tela (Estoque › Preços › Cotação)',
   // A pré-entrevista do candidato tem o próprio portão, e não está entre os agentes aprovados.
   pre_entrevista_ia: 'pré-entrevista do candidato (portão próprio)',
   pre_entrevista_resumo: 'resumo da pré-entrevista (portão próprio)',

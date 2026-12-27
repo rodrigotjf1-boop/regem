@@ -3290,6 +3290,29 @@
         ]
       }
     },
+    "/api/v1/estoque/itens/{id}/rotulo": {
+      "post": {
+        "operationId": "EstoqueController_conferirRotulo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Estoque"
+        ]
+      }
+    },
     "/api/v1/estoque/itens/{id}/exclusao": {
       "get": {
         "operationId": "EstoqueController_exclusaoDoItem",
@@ -9100,6 +9123,50 @@
         ]
       }
     },
+    "/api/v1/financeiro/pix-transferido": {
+      "get": {
+        "operationId": "PixTransferidoController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PixTransferido"
+        ]
+      }
+    },
+    "/api/v1/financeiro/pix-transferido/{id}/resposta": {
+      "post": {
+        "operationId": "PixTransferidoController_responder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PixTransferido"
+        ]
+      }
+    },
     "/api/v1/producao/fila": {
       "get": {
         "operationId": "ProducaoPedidoController_fila",
@@ -10747,6 +10814,51 @@
       "get": {
         "operationId": "EtiquetaValidadeController_fontes",
         "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EtiquetaValidade"
+        ]
+      }
+    },
+    "/api/v1/etiquetas-validade/prazos": {
+      "get": {
+        "operationId": "EtiquetaValidadeController_lerPrazos",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "EtiquetaValidade"
+        ]
+      }
+    },
+    "/api/v1/etiquetas-validade/prazos/{fonte}/{id}": {
+      "put": {
+        "operationId": "EtiquetaValidadeController_mudarPrazo",
+        "parameters": [
+          {
+            "name": "fonte",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -17113,6 +17225,34 @@
         ]
       }
     },
+    "/api/v1/pacote-da-entrega": {
+      "get": {
+        "operationId": "PacoteDaEntregaController_ler",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PacoteDaEntrega"
+        ]
+      }
+    },
+    "/api/v1/pacote-da-entrega/teste": {
+      "post": {
+        "operationId": "PacoteDaEntregaController_imprimirTeste",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PacoteDaEntrega"
+        ]
+      }
+    },
     "/api/v1/cashback/planos": {
       "get": {
         "operationId": "CashbackController_planos",
@@ -18127,6 +18267,517 @@
         ]
       }
     },
+    "/api/v1/manutencao/agenda": {
+      "get": {
+        "operationId": "ManutencaoController_agenda",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      },
+      "post": {
+        "operationId": "ManutencaoController_incluirServico",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/agenda/turno": {
+      "get": {
+        "operationId": "ManutencaoController_turno",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/agenda/opcoes": {
+      "get": {
+        "operationId": "ManutencaoController_opcoes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/agenda/{id}": {
+      "get": {
+        "operationId": "ManutencaoController_servico",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      },
+      "put": {
+        "operationId": "ManutencaoController_mudarServico",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/agenda/{id}/feito": {
+      "post": {
+        "operationId": "ManutencaoController_feito",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/agenda/{id}/falha": {
+      "post": {
+        "operationId": "ManutencaoController_falha",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/agenda/{id}/desfazer": {
+      "post": {
+        "operationId": "ManutencaoController_desfazer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/aparelhos": {
+      "get": {
+        "operationId": "ManutencaoController_aparelhos",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      },
+      "post": {
+        "operationId": "ManutencaoController_incluirAparelho",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/aparelhos/{id}": {
+      "get": {
+        "operationId": "ManutencaoController_aparelho",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      },
+      "put": {
+        "operationId": "ManutencaoController_mudarAparelho",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/aparelhos/etiqueta": {
+      "post": {
+        "operationId": "ManutencaoController_lerAEtiqueta",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/aparelhos/{id}/parada": {
+      "post": {
+        "operationId": "ManutencaoController_parada",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/aparelhos/{id}/loja": {
+      "post": {
+        "operationId": "ManutencaoController_mudarDeLoja",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/ajustes": {
+      "get": {
+        "operationId": "ManutencaoController_lerAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      },
+      "put": {
+        "operationId": "ManutencaoController_mudarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/ajustes/procurar": {
+      "get": {
+        "operationId": "ManutencaoController_procurar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Manutencao"
+        ]
+      }
+    },
+    "/api/v1/manutencao/aparelhos/etiqueta/da-loja": {
+      "post": {
+        "operationId": "ManutencaoEtiquetaDaLojaController_daLoja",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ManutencaoEtiquetaDaLoja"
+        ]
+      }
+    },
+    "/api/v1/graph/clique/situacao": {
+      "get": {
+        "operationId": "GraphCliqueController_situacao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "GraphClique"
+        ]
+      }
+    },
+    "/api/v1/graph/clique/iniciar": {
+      "post": {
+        "operationId": "GraphCliqueController_iniciar",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IniciarGraphDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "GraphClique"
+        ]
+      }
+    },
+    "/api/v1/graph/clique/concluir": {
+      "post": {
+        "operationId": "GraphCliqueController_concluir",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConcluirGraphDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "GraphClique"
+        ]
+      }
+    },
+    "/api/v1/graph/clique/desligar": {
+      "post": {
+        "operationId": "GraphCliqueController_desligar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "GraphClique"
+        ]
+      }
+    },
     "/api/v1/contadores": {
       "get": {
         "operationId": "DesligamentoController_listar",
@@ -18812,9 +19463,9 @@
         ]
       }
     },
-    "/api/v1/graph/clique/situacao": {
-      "get": {
-        "operationId": "GraphCliqueController_situacao",
+    "/api/v1/rotulos/foto": {
+      "post": {
+        "operationId": "RotuloController_ler",
         "parameters": [],
         "responses": {
           "200": {
@@ -18829,48 +19480,14 @@
           }
         },
         "tags": [
-          "GraphClique"
+          "Rotulo"
         ]
       }
     },
-    "/api/v1/graph/clique/iniciar": {
+    "/api/v1/rotulos/foto/da-loja": {
       "post": {
-        "operationId": "GraphCliqueController_iniciar",
+        "operationId": "RotuloDaLojaController_daLoja",
         "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/IniciarGraphDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "GraphClique"
-        ]
-      }
-    },
-    "/api/v1/graph/clique/concluir": {
-      "post": {
-        "operationId": "GraphCliqueController_concluir",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConcluirGraphDto"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "",
@@ -18884,21 +19501,7 @@
           }
         },
         "tags": [
-          "GraphClique"
-        ]
-      }
-    },
-    "/api/v1/graph/clique/desligar": {
-      "post": {
-        "operationId": "GraphCliqueController_desligar",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "GraphClique"
+          "RotuloDaLoja"
         ]
       }
     },
@@ -33892,6 +34495,1545 @@
         ]
       }
     },
+    "/api/v1/prazos-pessoas": {
+      "get": {
+        "operationId": "PrazosPessoasController_lista",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/disponivel": {
+      "get": {
+        "operationId": "PrazosPessoasController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/pin": {
+      "get": {
+        "operationId": "PrazosPessoasController_pin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/prazos/{id}": {
+      "get": {
+        "operationId": "PrazosPessoasController_gaveta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/prazos/{id}/papel": {
+      "get": {
+        "operationId": "PrazosPessoasController_papel",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/prazos/{id}/comprovante": {
+      "get": {
+        "operationId": "PrazosPessoasController_comprovante",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/prazos/{id}/anotar": {
+      "post": {
+        "operationId": "PrazosPessoasController_anotar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/prazos/{id}/adiar": {
+      "post": {
+        "operationId": "PrazosPessoasController_adiar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/prazos/{id}/decidir": {
+      "post": {
+        "operationId": "PrazosPessoasController_decidir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/prazos/{id}/pagamento": {
+      "post": {
+        "operationId": "PrazosPessoasController_pagamento",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/prazos/{id}/nasceu": {
+      "post": {
+        "operationId": "PrazosPessoasController_nasceu",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/prazos/{id}/desfazer-ferias": {
+      "post": {
+        "operationId": "PrazosPessoasController_desfazerFerias",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/eventos/{id}/desfazer": {
+      "post": {
+        "operationId": "PrazosPessoasController_desfazer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/dados": {
+      "get": {
+        "operationId": "PrazosPessoasController_dados",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      },
+      "post": {
+        "operationId": "PrazosPessoasController_gravarDados",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/dados/planilha/previa": {
+      "post": {
+        "operationId": "PrazosPessoasController_previaDaPlanilha",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/ferias/{pessoa}": {
+      "get": {
+        "operationId": "PrazosPessoasController_verFerias",
+        "parameters": [
+          {
+            "name": "pessoa",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/ferias/{pessoa}/meses": {
+      "get": {
+        "operationId": "PrazosPessoasController_meses",
+        "parameters": [
+          {
+            "name": "pessoa",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/ferias/{pessoa}/combinar": {
+      "post": {
+        "operationId": "PrazosPessoasController_combinar",
+        "parameters": [
+          {
+            "name": "pessoa",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/antes-de-desligar/pessoas": {
+      "get": {
+        "operationId": "PrazosPessoasController_pessoasDaSaida",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/antes-de-desligar/{pessoa}": {
+      "get": {
+        "operationId": "PrazosPessoasController_antesDeDesligar",
+        "parameters": [
+          {
+            "name": "pessoa",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/protecao/{pessoa}": {
+      "post": {
+        "operationId": "PrazosPessoasController_proteger",
+        "parameters": [
+          {
+            "name": "pessoa",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/licenca-pai": {
+      "get": {
+        "operationId": "PrazosPessoasController_licencas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/licenca-pai/{pessoa}": {
+      "post": {
+        "operationId": "PrazosPessoasController_anotarLicenca",
+        "parameters": [
+          {
+            "name": "pessoa",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/sindicato": {
+      "get": {
+        "operationId": "PrazosPessoasController_sindicato",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      },
+      "post": {
+        "operationId": "PrazosPessoasController_guardarConvencao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/sindicato/{id}": {
+      "post": {
+        "operationId": "PrazosPessoasController_mudarConvencao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/sindicato/{id}/conferir": {
+      "post": {
+        "operationId": "PrazosPessoasController_conferirConvencao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/sindicato/{id}/confirmada": {
+      "post": {
+        "operationId": "PrazosPessoasController_convencaoConfirmada",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/sindicato/{id}/apagar": {
+      "post": {
+        "operationId": "PrazosPessoasController_apagarConvencao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/recado": {
+      "get": {
+        "operationId": "PrazosPessoasController_recado",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      },
+      "post": {
+        "operationId": "PrazosPessoasController_mandarRecado",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/ajustes": {
+      "get": {
+        "operationId": "PrazosPessoasController_ajustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      },
+      "post": {
+        "operationId": "PrazosPessoasController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_lista",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/disponivel": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_gaveta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/exame": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_exame",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/mudanca": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_mudanca",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/desfazer": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_desfazer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/treino": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_treino",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/entrega": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_entrega",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/trocar": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_trocar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/extintor": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_extintor",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/pedir": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_pedir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/papel/{que}/{linha}": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_guardarPapel",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "que",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "linha",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/papel/{papel}": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_verPapel",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "papel",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/marcar": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_verMensagem",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      },
+      "post": {
+        "operationId": "SaudeTrabalhoController_marcar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/datas": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_verDatas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      },
+      "post": {
+        "operationId": "SaudeTrabalhoController_salvarDatas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/funcoes": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_verFuncoes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      },
+      "post": {
+        "operationId": "SaudeTrabalhoController_dizerOGrupo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/grupos/{grupo}": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_mudarGrupo",
+        "parameters": [
+          {
+            "name": "grupo",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/ajustes": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_verAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      },
+      "post": {
+        "operationId": "SaudeTrabalhoController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/clinicas/{loja}": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_salvarClinica",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/minha-saude": {
+      "get": {
+        "operationId": "MinhaSaudeController_ver",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MinhaSaude"
+        ]
+      }
+    },
+    "/api/v1/minha-saude/{que}/{id}/confirmar": {
+      "post": {
+        "operationId": "MinhaSaudeController_confirmar",
+        "parameters": [
+          {
+            "name": "que",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MinhaSaude"
+        ]
+      }
+    },
+    "/api/v1/publico/trabalhador/{codigo}/saude": {
+      "get": {
+        "operationId": "SaudeDoTrabalhadorController_ver",
+        "parameters": [
+          {
+            "name": "codigo",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeDoTrabalhador"
+        ]
+      }
+    },
+    "/api/v1/publico/trabalhador/{codigo}/saude/{que}/{id}/confirmar": {
+      "post": {
+        "operationId": "SaudeDoTrabalhadorController_confirmar",
+        "parameters": [
+          {
+            "name": "codigo",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "que",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeDoTrabalhador"
+        ]
+      }
+    },
     "/api/v1/vencimentos/leitor/ajustes": {
       "get": {
         "operationId": "LeitorController_ajustes",
@@ -35525,6 +37667,822 @@
         },
         "tags": [
           "NotasCompra"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/disponivel": {
+      "get": {
+        "operationId": "ComprasProntasController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/pedidos": {
+      "get": {
+        "operationId": "ComprasProntasController_listarPedidos",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/pedidos/refazer": {
+      "post": {
+        "operationId": "ComprasProntasController_refazer",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/pedidos/{id}": {
+      "get": {
+        "operationId": "ComprasProntasController_verPedido",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/pedidos/{id}/quantidades": {
+      "post": {
+        "operationId": "ComprasProntasController_mudarQuantidades",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/pedidos/{id}/voltar": {
+      "post": {
+        "operationId": "ComprasProntasController_voltarAConta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/pedidos/{id}/abrir": {
+      "post": {
+        "operationId": "ComprasProntasController_abrirPedido",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/pedidos/{id}/pedir-ao-presidente": {
+      "post": {
+        "operationId": "ComprasProntasController_pedirAoPresidente",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/envios/previa": {
+      "post": {
+        "operationId": "ComprasProntasController_previaDoEnvio",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/envios": {
+      "post": {
+        "operationId": "ComprasProntasController_mandar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/envios/{id}/resolver": {
+      "post": {
+        "operationId": "ComprasProntasController_resolverEnvio",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/envios/{id}/resposta": {
+      "post": {
+        "operationId": "ComprasProntasController_marcarResposta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/pin": {
+      "get": {
+        "operationId": "ComprasProntasController_lerPin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/precos": {
+      "get": {
+        "operationId": "ComprasProntasController_listarPrecos",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/precos/{itemId}": {
+      "get": {
+        "operationId": "ComprasProntasController_verPreco",
+        "parameters": [
+          {
+            "name": "itemId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/precos/{itemId}/mercado": {
+      "get": {
+        "operationId": "ComprasProntasController_procurarNoMercado",
+        "parameters": [
+          {
+            "name": "itemId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      },
+      "post": {
+        "operationId": "ComprasProntasController_ligarAoMercado",
+        "parameters": [
+          {
+            "name": "itemId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/precos/{itemId}/de-proposito": {
+      "post": {
+        "operationId": "ComprasProntasController_dizerDeProposito",
+        "parameters": [
+          {
+            "name": "itemId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/cotacoes": {
+      "get": {
+        "operationId": "ComprasProntasController_listarCotacoes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      },
+      "post": {
+        "operationId": "ComprasProntasController_criarCotacao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/cotacoes/preparar/{itemId}": {
+      "get": {
+        "operationId": "ComprasProntasController_prepararCotacao",
+        "parameters": [
+          {
+            "name": "itemId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/cotacoes/{id}": {
+      "get": {
+        "operationId": "ComprasProntasController_verCotacao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/cotacoes/{id}/propostas/{texto}/ler": {
+      "post": {
+        "operationId": "ComprasProntasController_lerProposta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "texto",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/cotacoes/{id}/propostas/{texto}": {
+      "post": {
+        "operationId": "ComprasProntasController_anotarProposta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "texto",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/cotacoes/{id}/pedir": {
+      "post": {
+        "operationId": "ComprasProntasController_pedirComACotacao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/cotacoes/{id}/encerrar": {
+      "post": {
+        "operationId": "ComprasProntasController_encerrarCotacao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/ajustes": {
+      "get": {
+        "operationId": "ComprasProntasController_lerAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      },
+      "post": {
+        "operationId": "ComprasProntasController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/modelo": {
+      "get": {
+        "operationId": "ComprasProntasController_lerModelo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      },
+      "post": {
+        "operationId": "ComprasProntasController_mandarModelo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/fornecedores/{id}/entrega": {
+      "get": {
+        "operationId": "ComprasProntasController_lerEntrega",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      },
+      "post": {
+        "operationId": "ComprasProntasController_salvarEntrega",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/fornecedores/{id}/aceite": {
+      "post": {
+        "operationId": "ComprasProntasController_salvarAceite",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ComprasProntas"
         ]
       }
     },
@@ -38996,6 +41954,645 @@
         ]
       }
     },
+    "/api/v1/dados-da-loja/pedidos": {
+      "get": {
+        "operationId": "DadosDaLojaController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      },
+      "post": {
+        "operationId": "DadosDaLojaController_criar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}": {
+      "get": {
+        "operationId": "DadosDaLojaController_abrir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/saidas/{id}": {
+      "get": {
+        "operationId": "DadosDaLojaController_abrirSaida",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/no-atendimento": {
+      "get": {
+        "operationId": "DadosDaLojaController_noAtendimento",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/equipe": {
+      "get": {
+        "operationId": "DadosDaLojaController_equipe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pin": {
+      "get": {
+        "operationId": "DadosDaLojaController_comoPedirOPin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/cadastro": {
+      "post": {
+        "operationId": "DadosDaLojaController_ligar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/fechar": {
+      "post": {
+        "operationId": "DadosDaLojaController_fechar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/codigo": {
+      "post": {
+        "operationId": "DadosDaLojaController_mandarOCodigo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/conferir-codigo": {
+      "post": {
+        "operationId": "DadosDaLojaController_conferirOCodigo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/documento": {
+      "post": {
+        "operationId": "DadosDaLojaController_documento",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/separei": {
+      "post": {
+        "operationId": "DadosDaLojaController_separei",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/lembrar": {
+      "post": {
+        "operationId": "DadosDaLojaController_lembrar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/entregar-gravacao": {
+      "post": {
+        "operationId": "DadosDaLojaController_entregarAGravacao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/pedido-assinado": {
+      "get": {
+        "operationId": "DadosDaLojaController_pedidoAssinado",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/cashback": {
+      "post": {
+        "operationId": "DadosDaLojaController_avisarDoCashback",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/apagar": {
+      "post": {
+        "operationId": "DadosDaLojaController_apagar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/copia": {
+      "post": {
+        "operationId": "DadosDaLojaController_entregarACopia",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      },
+      "get": {
+        "operationId": "DadosDaLojaController_copiaImpressa",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/prova": {
+      "get": {
+        "operationId": "DadosDaLojaController_prova",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/ajustes": {
+      "get": {
+        "operationId": "DadosDaLojaController_verAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      },
+      "put": {
+        "operationId": "DadosDaLojaController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/publico/dados/{endereco}": {
+      "get": {
+        "operationId": "CopiaPublicaController_ver",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "CopiaPublica"
+        ]
+      }
+    },
+    "/api/v1/publico/dados/{endereco}/abrir": {
+      "post": {
+        "operationId": "CopiaPublicaController_abrir",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CopiaPublica"
+        ]
+      }
+    },
     "/api/v1/agenda-obrigacoes": {
       "get": {
         "operationId": "AgendaObrigacoesController_listar",
@@ -42394,6 +45991,17 @@
             "additionalProperties": true,
             "nullable": true
           },
+          "alcool": {
+            "nullable": true,
+            "enum": [
+              "sim",
+              "nao"
+            ],
+            "type": "string"
+          },
+          "rotuloConferido": {
+            "type": "boolean"
+          },
           "fichaId": {
             "type": "string",
             "nullable": true,
@@ -43609,6 +47217,18 @@
             "additionalProperties": true,
             "nullable": true
           },
+          "alcool": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "sim",
+              "nao"
+            ]
+          },
+          "cru": {
+            "type": "boolean",
+            "nullable": true
+          },
           "canaisPausados": {
             "type": "array",
             "items": {
@@ -43827,6 +47447,18 @@
             "additionalProperties": true,
             "nullable": true
           },
+          "alcool": {
+            "nullable": true,
+            "enum": [
+              "sim",
+              "nao"
+            ],
+            "type": "string"
+          },
+          "cru": {
+            "type": "boolean",
+            "nullable": true
+          },
           "canaisPausados": {
             "type": "array",
             "items": {
@@ -44026,6 +47658,10 @@
           },
           "recebidoForaDaMaquininha": {
             "type": "boolean"
+          },
+          "conferencia": {
+            "type": "object",
+            "additionalProperties": true
           }
         },
         "required": [

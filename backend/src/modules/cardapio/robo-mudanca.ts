@@ -101,6 +101,8 @@ export type PedidoFeito = {
    */
   pixAguardando?: boolean;
   pixCancelavel?: boolean;
+  /** Até quando o Pix do pedido vale ("22h31"), só enquanto ele espera o pagamento e o prazo não acabou (`pixDoPedidoValeAte`). */
+  pixValeAte?: string | null;
   /**
    * ERR-1909 (24/12/2026): a situação na nuvem ainda é "novo", mas o servidor da loja JÁ ACEITOU — o aviso do aceite passou pela
    * nuvem (`aceiteJaAvisado`) e a situação, a venda e os itens sobem no ciclo do sync. Não está "chegando à loja": está entrando
@@ -282,7 +284,17 @@ export type PedidoDeOutroCanal = { canal?: unknown; displayId?: unknown; numero?
  * se foi pelo iFood ou pela 99 é pelo app" — e a IA, sem o motivo certo, se contradisse ("foi pelo nosso cardápio"). Com o
  * pedido de outro canal achado, diz qual é, de onde veio e quem resolve: o app (iFood, 99, Keeta, Rappi) ou a equipe da loja.
  */
-export function semPedidoFeitoPorAqui(outro: PedidoDeOutroCanal | null, quer: 'cancelar' | 'mudar'): MotivoParaNaoMudar {
+export function semPedidoFeitoPorAqui(outro: PedidoDeOutroCanal | null, quer: 'cancelar' | 'mudar', venceuNoPix: { numero: string | null } | null = null): MotivoParaNaoMudar {
+  // O pedido que o cliente quer mudar já não existe: o Pix dele venceu (ERR-2050). "Não achei pedido" deixava a venda morrer ali.
+  if (!outro && venceuNoPix)
+    return {
+      motivo: 'pix_venceu',
+      mensagem:
+        quer === 'cancelar'
+          ? `O ${noPedido(venceuNoPix.numero)} já está cancelado: o Pix não foi pago no prazo de 10 minutos. Nada foi cobrado.`
+          : `O ${noPedido(venceuNoPix.numero)} foi cancelado porque o Pix não foi pago no prazo de 10 minutos. ${REFAZER_O_QUE_VENCEU}`,
+      chamaEquipe: false,
+    };
   if (!outro) {
     return quer === 'cancelar'
       ? {
@@ -312,6 +324,10 @@ export function semPedidoFeitoPorAqui(outro: PedidoDeOutroCanal | null, quer: 'c
     chamaEquipe: true,
   };
 }
+
+/** O que fazer com o pedido que o prazo do Pix cancelou: os mesmos itens, com outra forma de pagar (ou um Pix novo). */
+export const REFAZER_O_QUE_VENCEU =
+  'Diga isso e ofereça refazer igual: se o cliente quiser, mexer_no_pedido com acao = repetir põe os mesmos itens, e ele escolhe a forma de pagar (na entrega ou na retirada, ou um Pix novo).';
 
 /** "pelo Anota Aí", "pela 99", "por novo_canal" — a origem com o artigo (`pediuPorDoCanal`) contraída. */
 function pelo(origem: string): string {
@@ -1074,6 +1090,12 @@ export function visaoDoPedidoFeito(p: PedidoFeito, situacaoParaOCliente: string,
       ? {
           comoPorObservacao:
             'Observação para o entregador (não buzinar, interfone, ligar ao chegar): mexer_no_pedido com acao = pedido_observacao e observacao = o texto, como o cliente disse.',
+        }
+      : {}),
+    // O cliente que não achou, não copiou ou perdeu o código (a noite de 26/12/2026 — ERR-2050): o mesmo Pix, de novo.
+    ...(p.pixAguardando && p.pixValeAte
+      ? {
+          comoMandarOPixDeNovo: `O cliente pediu o Pix, o código ou a chave deste pedido: mexer_no_pedido com acao = pedido_pagamento e observacao = "pix" — o Regem manda o MESMO código de novo, sem conferência. Ele vale até ${p.pixValeAte}; sem o pagamento, o pedido é cancelado sozinho.`,
         }
       : {}),
     // C14 (FP-1, FP-7): mudar a forma de pagar na porta (também com o pedido na rua).

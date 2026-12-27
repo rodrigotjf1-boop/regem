@@ -12,6 +12,8 @@ import { cn } from '@/lib/utils';
 import { ACOES_EQUIPAMENTO } from '@/lib/auditoria-equipamentos';
 import { ACOES_KDS } from '@/lib/auditoria-kds';
 import { ACOES_DO_PACOTE } from '@/lib/auditoria-pacote';
+import { ACOES_DOS_PRAZOS } from '@/lib/auditoria-prazos';
+import { ACOES_DA_SAUDE } from '@/lib/auditoria-saude';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -80,6 +82,10 @@ const ACAO_LABEL: Record<string, string> = {
   ...ACOES_EQUIPAMENTO,
   // KDS: finalizar a tela, cancelar pedido, etapas, destinos e alertas (as mesmas do histórico do KDS)
   ...ACOES_KDS,
+  // prazos das pessoas e sindicato
+  ...ACOES_DOS_PRAZOS,
+  // saúde e segurança do trabalho
+  ...ACOES_DA_SAUDE,
   // o pacote do contador: quem recebe, o envio, a correção, o link, a cobrança, a resposta e os ajustes
   ...ACOES_DO_PACOTE,
 };

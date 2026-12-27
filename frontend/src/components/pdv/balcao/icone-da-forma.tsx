@@ -1,6 +1,6 @@
 'use client';
 
-import { Banknote, CreditCard, QrCode, Ticket, Wallet } from 'lucide-react';
+import { Banknote, CreditCard, QrCode, Smartphone, Ticket, Wallet } from 'lucide-react';
 
 /**
  * O ícone de cada forma de pagamento no Balcão, pelo TIPO do cadastro (Financeiro › Formas de pagamento) — o nome é o que a
@@ -13,6 +13,8 @@ export function IconeDaForma({ tipo, className = 'h-5 w-5' }: { tipo?: string | 
       ? Banknote
       : tipo === 'pix'
         ? QrCode
+        : tipo === 'pix_transferido'
+          ? Smartphone
         : tipo === 'credito' || tipo === 'debito' || tipo === 'cartao'
           ? CreditCard
           : tipo === 'vr' || tipo === 'va'

@@ -11,6 +11,7 @@ import {
   Briefcase,
   Building2,
   ScanLine,
+  Cctv,
   CalendarClock,
   CalendarDays,
   ChevronDown,
@@ -23,7 +24,9 @@ import {
   Route,
   FileText,
   Flame,
+  FolderArchive,
   HardDrive,
+  HardHat,
   Headset,
   Printer,
   History,
@@ -84,7 +87,8 @@ type NavSub = {
   href: string;
   label: string;
   icon: LucideIcon;
-  perm: string;
+  // Sem ela, quem decide é a gestão (`soGestao`), como nos itens de 1º nível.
+  perm?: string;
   soPres?: boolean;
   // Só gerente e presidente (a tela tem valor em R$ — o servidor confere; aqui o menu só esconde).
   soGestao?: boolean;
@@ -94,6 +98,9 @@ type NavSub = {
   semModuloParaGestao?: boolean;
   // Tela que só existe na nuvem: no servidor da loja o item nem aparece.
   soNuvem?: boolean;
+  // Parte que nasce desligada: o item só aparece depois de `/modulos/meus` dizer que ela está ligada. Ao contrário do `modulo`,
+  // não saber é não mostrar.
+  soLigado?: string;
   // Outras rotas que fazem parte desta tela (ex.: o Mapa de calor abre de dentro dos relatórios).
   tambem?: string[];
 };
@@ -157,7 +164,7 @@ const NAV: NavNode[] = [
       { href: '/meu-ponto', label: 'Meu ponto', icon: Clock, perm: 'meu_dia' },
       { href: '/meu-dia', label: 'Tarefas', icon: ListChecks, perm: 'meu_dia' },
       { href: '/ordens-producao', label: 'Pedidos de produção', icon: Flame, perm: 'producao_kds' },
-      { href: '/manutencao', label: 'Pedidos de manutenção', icon: Wrench, perm: 'manutencao' },
+      { href: '/manutencao', label: 'Manutenção', icon: Wrench, perm: 'manutencao' },
     ],
   },
   { href: '/escala', label: 'Escalas', icon: CalendarDays, perm: 'escalas', tambem: ['/escala/regras', '/escala/montar'] },
@@ -177,6 +184,9 @@ const NAV: NavNode[] = [
       // As contas a pagar e a receber (a tela já existia sem item no menu — decisão 12 da versão 3 do Mister, 17/11/2026:
       // o "Ver nas contas a pagar" do boleto lançado por foto abre aqui). Mesma permissão da API (`financeiro`).
       { href: '/financeiro', label: 'Contas a pagar', icon: Banknote, perm: 'financeiro', soGestao: true },
+      // O gerente sem a permissão "financeiro" (o de fábrica) não vê o item de cima: a aba do pacote do contador, com o que falta da loja
+      // dele, abre por aqui. O servidor só liga este item para ele (`modulo.service.ts`).
+      { href: '/financeiro?pacote=mes', label: 'Pacote do contador', icon: FolderArchive, soGestao: true, soNuvem: true, soLigado: 'pacote_contador', tambem: ['/financeiro'] },
       // O extrato do banco (R1 da versão 8 do Mister, mig 499): só o presidente (V8-2, o servidor recusa) e só na nuvem.
       { href: '/financeiro/banco', label: 'Banco e repasses', icon: Landmark, perm: 'financeiro', soPres: true, soNuvem: true },
       { href: '/formas-pagamento', label: 'Formas de pagamento', icon: CreditCard, perm: 'formas_pagamento' },
@@ -198,6 +208,10 @@ const NAV: NavNode[] = [
       // ou o acordo coletivo, a assinatura e o eSocial). A admissão nasce de um candidato, por isso o item segue a
       // permissão e o módulo dos candidatos. Presidente e gerente; o servidor confere tudo de novo.
       { href: '/contratacao', label: 'Contratação', icon: Briefcase, perm: 'candidatos', modulo: 'vagas', soNuvem: true, soGestao: true },
+      // Os prazos de cada pessoa e a convenção do sindicato (mig 625, `mockups/regem-prazos-das-pessoas.html`). A gerência, se o presidente deixa.
+      { href: '/prazos-pessoas', label: 'Prazos e sindicato', icon: CalendarClock, perm: 'ponto_gerencial', soNuvem: true, soGestao: true, soLigado: 'prazos_pessoas' },
+      // O exame, os treinos e o equipamento de cada pessoa (mig 632, `mockups/regem-saude-e-seguranca.html`). A gerência vê a loja dela.
+      { href: '/saude-trabalho', label: 'Saúde e segurança', icon: HardHat, perm: 'ponto_gerencial', soNuvem: true, soGestao: true, soLigado: 'saude_seguranca' },
     ],
   },
   {
@@ -215,6 +229,13 @@ const NAV: NavNode[] = [
       { href: '/impressao', label: 'Impressoras e cupons', icon: Printer, perm: 'impressoras' },
       // A rotina das medidas, as faixas e o tempo de guardar: o gerente cuida da loja dele. As medidas ficam em Checklist & registros.
       { href: '/config/cozinha', label: 'Cozinha e alimentos', icon: Thermometer, perm: 'checklist', soGestao: true },
+      // O lembrete da agenda, a folga da equipe e quem vê quanto custou: só o presidente muda, e só ele vê o item. A página diz isso a quem
+      // chegar pelo endereço.
+      { href: '/config/manutencao', label: 'Manutenção', icon: Wrench, perm: 'manutencao', soPres: true },
+      // Os ajustes do pedido pronto e do aviso de preço (compras prontas, mig 623).
+      { href: '/compras-config', label: 'Compras', icon: PackageCheck, perm: 'estoque', soPres: true, soNuvem: true, soLigado: 'compras_prontas' },
+      // O aviso, a clínica de cada loja e como a pessoa confirma (saúde e segurança, mig 632). A equipe fica em Pessoas.
+      { href: '/config/saude', label: 'Saúde e segurança', icon: HardHat, perm: 'ponto_gerencial', soPres: true, soNuvem: true, soLigado: 'saude_seguranca' },
       // Ordens de produção fica só em Tarefas → "Pedidos de produção" (decisão do dono, 07/10/2026):
       // aparecia aqui de novo, com outro nome, apontando para a mesma tela.
       { href: '/wizard', label: 'Config. por ramo', icon: Wand2, perm: 'config_ramo' },
@@ -222,6 +243,8 @@ const NAV: NavNode[] = [
       { href: '/config/acessos', label: 'Acessos & perfis', icon: ShieldCheck, perm: 'acessos' },
       // Quem lê os dados das lojas com a autorização do presidente (Liame…): ver e revogar.
       { href: '/integracoes', label: 'Aplicativos conectados', icon: Plug, perm: 'loja', soPres: true, soNuvem: true },
+      // Quem pediu os dados, com o prazo (mig 624). O gerente entra só na parte dele, que o servidor separa; fica na nuvem.
+      { href: '/dados-da-loja', label: 'Dados e câmeras', icon: Cctv, soGestao: true, soNuvem: true },
       { href: '/servidor', label: 'Servidor local', icon: HardDrive, perm: 'servidor' },
     ],
   },
@@ -465,7 +488,8 @@ export function Shell({
                   (temModulo(c.modulo, modulos) || (!!c.semModuloParaGestao && (isPres || cat === 'gerente'))) &&
                   (!c.soPres || isPres) &&
                   (!c.soGestao || isPres || cat === 'gerente') &&
-                  (!c.soNuvem || process.env.NEXT_PUBLIC_EDGE !== '1'),
+                  (!c.soNuvem || process.env.NEXT_PUBLIC_EDGE !== '1') &&
+                  (!c.soLigado || modulos?.[c.soLigado] === true),
               );
               if (kids.length === 0) return null;
               const temAtivo = kids.some((c) => c.href === path || !!c.tambem?.includes(path ?? ''));

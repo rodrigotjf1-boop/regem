@@ -51,6 +51,9 @@ export type ColaboradorCriado = {
   [coluna: string]: unknown;
 };
 
+const MSG_EMAIL_EM_USO = 'Este e-mail já está em uso por outro colaborador.';
+const emailDe = (bruto?: string | null) => bruto?.trim().toLowerCase() || undefined;
+
 // Colunas públicas: nunca expõe senha_hash / pin_hash.
 const publicCols = {
   id: colaborador.id,
@@ -96,16 +99,25 @@ export class ColaboradorService {
 
   // O login casa por e-mail (sem filtro de tenant), então o e-mail precisa ser
   // único no sistema. Rejeita se já usado por outro colaborador.
-  // `conn` = a conexão de quem chama (o `tx` do `criarNaTransacao` — V136; nada de pool no meio da transação).
-  private async emailLivre(email: string, exceptId?: string, conn: any = this.db) {
-    const rows: { id: string }[] = await foraDaEmpresa<any, { id: string }[]>(this.db, conn, (c) =>
+  // Sempre FORA de uma transação aberta (ERR-2035): a conferência olha as outras empresas (`foraDaEmpresa`), e com a separação
+  // por empresa ligada isso é outra conexão do pool — dentro da transação, a V136 (as duas esperando uma pela outra). Quem grava
+  // dentro da transação conta com o índice único (`uq_colaborador_email`), que vale para todas as empresas: `recusaDoEmail`.
+  private async emailLivre(email: string, exceptId?: string) {
+    const rows: { id: string }[] = await foraDaEmpresa<any, { id: string }[]>(this.db, this.db, (c) =>
       c
         .select({ id: colaborador.id })
         .from(colaborador)
         .where(and(eq(colaborador.email, email), isNull(colaborador.deletedAt))),
     );
     if (rows.some((r) => r.id !== exceptId))
-      throw new BadRequestException('Este e-mail já está em uso por outro colaborador.');
+      throw new BadRequestException(MSG_EMAIL_EM_USO);
+  }
+
+  /** A gravação que bateu no índice único do e-mail (dois cadastros ao mesmo tempo) recusa com a mesma frase; o resto segue. */
+  private recusaDoEmail(e: any): never {
+    const pg = e?.cause ?? e;
+    if (pg?.code === '23505' && pg?.constraint === 'uq_colaborador_email') throw new BadRequestException(MSG_EMAIL_EM_USO);
+    throw e;
   }
 
   // Apelido de login (mig 141): letras/números/._- , único DENTRO da empresa.
@@ -307,6 +319,8 @@ export class ColaboradorService {
     unidadeAtual?: string | null,
     ator?: Ator,
   ) {
+    const email = emailDe(dto.email);
+    if (email) await this.emailLivre(email);
     // O PIN é único por pessoa na empresa (A17, `auth/pin-da-empresa.ts`): o grosso das comparações sai aqui, fora da
     // transação; a gravação vai numa transação que trava a empresa e confere de novo só o que mudou nesse meio.
     const pinsVistos = dto.pin ? await conferirPinLivre(this.db, tenantId, dto.pin, null) : null;
@@ -367,8 +381,7 @@ export class ColaboradorService {
     // loja na versão que conhece o valor (`colaborador/vinculo.ts`).
     await conferirVinculo(conn, tenantId, null, dto.vinculo);
     const pinHash = dto.pin ? await bcrypt.hash(dto.pin, 12) : undefined;
-    const email = dto.email?.trim().toLowerCase() || undefined;
-    if (email) await this.emailLivre(email, undefined, conn);
+    const email = emailDe(dto.email); // livre? conferido no `create`, antes da transação; aqui, o índice único decide
 
     // Só aceita funções deste tenant (evita vínculo cross-tenant).
     const pedidas = [
@@ -472,7 +485,8 @@ export class ColaboradorService {
         // só no local por padrão e o presidente libera depois (Config → Acessos).
         podeNuvem: nivelFinal === 'presidente',
       })
-      .returning(publicCols);
+      .returning(publicCols)
+      .catch((e: any) => this.recusaDoEmail(e));
 
     if (validas.length) {
       await conn
@@ -657,19 +671,23 @@ export class ColaboradorService {
           })
         : await gravar(this.db);
 
-    // Substitui os vínculos de função quando o campo é enviado.
+    // Substitui os vínculos de função quando o campo é enviado — só a DIFERENÇA (ERR-2034): apagar tudo e criar de novo trocava
+    // o id do vínculo que não mudou, e o outro lado do sincronismo recebia o novo antes da exclusão do antigo. Numa transação, com
+    // a pessoa travada: uma falha no meio não a deixa sem função, e dois salvamentos juntos não somam os dois.
     if (dto.funcaoIds !== undefined || dto.funcaoId !== undefined) {
-      await this.db
-        .delete(colaboradorFuncao)
-        .where(eq(colaboradorFuncao.colaboradorId, id));
-      if (validas.length) {
-        await this.db
-          .insert(colaboradorFuncao)
-          .values(
-            validas.map((funcaoId) => ({ tenantId, colaboradorId: id, funcaoId })),
-          )
-          .onConflictDoNothing();
-      }
+      await this.db.transaction(async (tx: any) => {
+        await tx.execute(sql`select 1 from colaborador where tenant_id = ${tenantId}::uuid and id = ${id}::uuid for no key update`);
+        const destaPessoa = and(eq(colaboradorFuncao.tenantId, tenantId), eq(colaboradorFuncao.colaboradorId, id));
+        const lidas: string[] = (await tx.select({ id: colaboradorFuncao.funcaoId }).from(colaboradorFuncao).where(destaPessoa)).map(
+          (r: any) => r.id,
+        );
+        const sair = lidas.filter((f) => !validas.includes(f));
+        const entrar = validas.filter((f) => !lidas.includes(f));
+        if (sair.length) await tx.delete(colaboradorFuncao).where(and(destaPessoa, inArray(colaboradorFuncao.funcaoId, sair)));
+        // O sincronismo grava estes vínculos por fora da trava: o que já chegou não vira erro.
+        if (entrar.length)
+          await tx.insert(colaboradorFuncao).values(entrar.map((funcaoId) => ({ tenantId, colaboradorId: id, funcaoId }))).onConflictDoNothing();
+      });
     }
     // Auditoria: colaborador editado.
     await this.auditoria.registrar({

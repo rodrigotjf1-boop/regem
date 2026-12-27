@@ -18,6 +18,14 @@ describe('o cancelamento marcado tarde', () => {
     expect(canceladoTardeDepoisDoPronto('', depois(400))).toBe(false);
     expect(canceladoTardeDepoisDoPronto(pronto, null)).toBe(false);
   });
+
+  // ERR-2037: pronto às 23:00, saiu às 00:50 e cancelado às 01:10 — o cliente está esperando em casa.
+  it('o pedido que já saiu conta da SAÍDA: 20 minutos depois de sair avisa, mesmo pronto há mais de 2 h', () => {
+    expect(canceladoTardeDepoisDoPronto(pronto, depois(130), depois(110))).toBe(false);
+    expect(canceladoTardeDepoisDoPronto(pronto, depois(231), depois(110))).toBe(true);
+    expect(canceladoTardeDepoisDoPronto(null, depois(130), depois(5))).toBe(true); // sem o pronto, a saída basta
+    expect(canceladoTardeDepoisDoPronto(pronto, depois(130), null)).toBe(true); // a retirada não sai: segue pelo pronto
+  });
 });
 
 // A entrega marcada no acerto, horas depois da saída (noite de 22/12/2026, ERR-1891): a mensagem ao cliente sobre a chegada não

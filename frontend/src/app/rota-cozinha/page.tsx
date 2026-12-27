@@ -6,6 +6,7 @@ import { ArrowRight, Check, Pencil, Plus } from 'lucide-react';
 import { api, getToken } from '@/lib/api';
 import { gravacaoDaSelecao } from '@/lib/leitura-mais-nova';
 import { toast } from '@/lib/toast';
+import { useLevarOFoco } from '@/lib/use-levar-o-foco';
 import { Shell } from '@/components/app-shell/shell';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -31,6 +32,9 @@ const semInert = {};
 // O leitor de tela e o Tab pulam a parte esmaecida. No React 19 o `inert` é booleano: a string vazia do React 18
 // (`inert: ''`) passou a valer "desligado" — o roteiro `rota-cozinha` pegou na ida para o Next 15.
 const inerte = { inert: true };
+/** Quem recebe o foco quando a edição começa e quando ela termina. */
+const BOTAO_SALVAR = 'rota-salvar';
+const BOTAO_EDITAR = 'rota-editar';
 
 // Configurações › Rota da cozinha (onda 2 da auditoria do KDS, mig 410; protótipo aprovado `mockups/regem-kds-cozinha.html`,
 // aba 2). A corrente inteira num lugar só: as etapas (colunas, na ordem desta cozinha), o "vai para" e a impressão de cada
@@ -52,10 +56,9 @@ export default function RotaCozinhaPage() {
   const [configurando, setConfigurando] = useState<KdsDaRota | null>(null);
   const [largura, setLargura] = useState(0);
   const leitura = useRef(0);
-  const botaoEditar = useRef<HTMLButtonElement | null>(null);
+  const irPara = useLevarOFoco();
   // A rota como estava ao começar a edição: vai junto no salvar (o servidor recusa se outra tela mudou depois — KDS-R2-09).
   const base = useRef<ReturnType<typeof baseDaRota> | null>(null);
-  const botaoSalvar = useRef<HTMLButtonElement | null>(null);
   const observador = useRef<ResizeObserver | null>(null);
   // O salvamento preso à loja e à edição do clique (KDS-R1-46): a resposta de A, chegando com B na tela, não pinta nada.
   const guarda = useRef(gravacaoDaSelecao()).current;
@@ -141,14 +144,14 @@ export default function RotaCozinhaPage() {
     setJuntoDe(null);
     setIncluindo(false);
     setRenomeia(null);
-    requestAnimationFrame(() => botaoSalvar.current?.focus());
+    irPara(BOTAO_SALVAR);
   };
   const cancelar = () => {
     guarda.novaEdicao();
     setEd(null);
     setDialogo(false);
     toast.info('Edição cancelada: nada mudou.');
-    requestAnimationFrame(() => botaoEditar.current?.focus());
+    irPara(BOTAO_EDITAR);
   };
   const aplicar = (novo: Edicao, aviso?: string) => {
     setEd(novo);
@@ -194,7 +197,7 @@ export default function RotaCozinhaPage() {
       setEd(null);
       setDialogo(false);
       toast.success('Ordem da rota salva.');
-      requestAnimationFrame(() => botaoEditar.current?.focus());
+      irPara(BOTAO_EDITAR);
     } catch (e) {
       if (guarda.vale(meu)) setErroSalvar(e instanceof Error && e.message ? e.message : 'Não consegui salvar a ordem.');
     } finally {
@@ -330,7 +333,7 @@ export default function RotaCozinhaPage() {
             pedido passa, na ordem desta cozinha.
           </p>
           {!editando && (
-            <Button ref={botaoEditar} type="button" variant="outline" onClick={comecar} disabled={!rota.editavel || !kds.length}>
+            <Button id={BOTAO_EDITAR} type="button" variant="outline" onClick={comecar} disabled={!rota.editavel || !kds.length}>
               <Pencil className="h-4 w-4" aria-hidden="true" /> Editar a ordem
             </Button>
           )}
@@ -351,7 +354,7 @@ export default function RotaCozinhaPage() {
             <Button type="button" variant="outline" onClick={cancelar}>
               Cancelar
             </Button>
-            <Button ref={botaoSalvar} type="button" onClick={pedirSalvar}>
+            <Button id={BOTAO_SALVAR} type="button" onClick={pedirSalvar}>
               Salvar a ordem
             </Button>
             {incluindo && (

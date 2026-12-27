@@ -202,6 +202,7 @@ export function dadosDaViaDoDelivery(
     qrData?: string | null;
     forma?: string | null; // a forma já traduzida da venda ("Dinheiro", "PIX"); sem ela, a do canal
     mostrarValoresItem?: boolean;
+    pacote?: readonly string[]; // o que o pacote contém e as duas frases (`blocoDaVia`); vazio = a via de sempre
   } = {},
 ): Record<string, unknown> {
   const p = ped ?? {};
@@ -262,6 +263,7 @@ export function dadosDaViaDoDelivery(
     // Cobrado no caixa, a bandeira que o cliente escolheu no pedido pode não ser a que passou (nem ter sido cartão).
     bandeiras: semCusto || pagoNoCaixa ? undefined : p.bandeira || undefined,
     qrData: extra.qrData || undefined,
+    pacote: extra.pacote?.length ? extra.pacote : undefined,
     fiscal: false,
   };
 }

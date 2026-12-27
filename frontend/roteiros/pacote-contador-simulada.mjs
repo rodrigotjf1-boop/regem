@@ -92,7 +92,7 @@ export function filtrar(partes, { situacao = '', busca = '', lado = '' } = {}) {
 // ── o estado ────────────────────────────────────────────────────────────────────────────────────────
 export function servidor(campos = {}) {
   return {
-    nivel: 'presidente', disponivel: { ...R.porta }, cena: 'falta',
+    nivel: 'presidente', disponivel: { ...R.porta }, cena: 'falta', noMenu: false,
     /** O mês como o servidor o tem agora, quando já não é o da cena. */
     oMes: null, ajustes: null,
     /** Entre a pessoa abrir o diálogo e mandar: outra venda entrou, ou alguém já mandou. */
@@ -374,6 +374,8 @@ async function atender(route, S) {
   const lado = DO_PACOTE.exec(caminho);
   if (!lado) {
     S.outros.push(`${metodo} ${caminho}`);
+    // O que o servidor põe no menu (`ModuloService.meus`, provado em `pacote-telas-pg.spec.ts`): só do gerente sem a permissão "financeiro".
+    if (caminho === '/modulos/meus' && S.noMenu) return responder(route, { pacote_contador: true });
     return caminho === '/unidades' ? responder(route, LOJAS.map((l) => ({ ...l, cidade: null, endereco: null }))) : route.fallback();
   }
   const publica = lado[1] === 'publico/pacote';

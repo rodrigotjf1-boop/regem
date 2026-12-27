@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { api, getCategoria } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -231,12 +232,13 @@ export function AjustesDoTempo() {
       setValores(salvos);
       return;
     }
+    const enviados = valores;
     setSalvando(true);
     setErro('');
     try {
       const r = (await api.tempoAjustesSalvar(corpo)) as AjustesDaLoja;
       setResp(r);
-      setValores(paraValores(r));
+      setValores((agora) => valoresDepoisDeSalvar(enviados, agora, paraValores(r)));
       setSalvos(paraValores(r));
       toast.success('Ajustes do tempo estimado salvos. Valem na próxima conta (em até 5 min).');
       lerFoto();

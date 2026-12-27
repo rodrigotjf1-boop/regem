@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, isNull, ne, sql } from 'drizzle-orm';
 import { ehGestor } from '../../auth/niveis';
 import { autorizarPorSenhaDeGestor } from '../../common/autorizacao-gestor';
 import { exigirContaConferida, type OpcoesDaPorta } from '../../common/contas-conferidas';
@@ -35,8 +35,26 @@ import { SALDO_DEVIDO, SALDO_DO_TITULO } from '../../common/saldo-do-titulo';
 import { uuidDeChave } from '../../common/id-deterministico';
 import { sqlUnidade, condUnidade } from '../../common/filtro-unidade';
 import { gorjetaComanda, gorjetaPedido } from '../../common/faturamento';
-import { formaDoCaixa, somarPorFormaDoCaixa } from '../../common/forma-do-caixa';
-import { esperadoPorFormaDaSessao, lerMovimentoDaSessao, lerRecebimentosDeOutroDia, rotuloDaFormaDoCaixa } from '../../common/apuracao-do-caixa';
+import { exigirBooleano } from '../../common/exigir';
+import { formaDoCaixa, naoEntraNoCaixa, somarPorFormaDoCaixa } from '../../common/forma-do-caixa';
+import {
+  esperadoPorFormaDaSessao,
+  foraDoCaixaDaSessao,
+  lerForaDoCaixaDasSessoes,
+  lerMovimentoDaSessao,
+  lerRecebimentosDeOutroDia,
+  rotuloDaFormaDoCaixa,
+} from '../../common/apuracao-do-caixa';
+import {
+  juntarMaquininha,
+  lerCartaoComoMaquininha,
+  MAQUININHA,
+  passaNaMaquininha,
+  recalculadoComoOGravado,
+  trocaEntreFormas,
+} from '../../common/maquininha-no-fechamento';
+import { ehPixTransferido, NOME_DO_PIX_TRANSFERIDO, PIX_TRANSFERIDO } from '../../common/pix-transferido';
+import { fraseDosAtrasados, servidoresAtrasados } from '../../common/servidores-da-empresa';
 import {
   apurarFechamento,
   contadosDoFechamento,
@@ -67,6 +85,9 @@ import { agendadosParaDepois, baixarPendenciasAntigas, escopoDoTurno, EVENTO_CAN
  * recusava por falta de saldo. O livro (os lançamentos) não muda.
  */
 const STATUS_EFETIVO = sql`(case when t.status = 'aberto' and ${SALDO_DO_TITULO} <= 0 then 'pago' else t.status end)`;
+
+/** A versão do servidor da loja que sabe deixar o Pix transferido fora da conta do turno (mig 638). */
+const VERSAO_MINIMA_PIX_TRANSFERIDO = '1.30.25';
 
 /** Tamanho mínimo do motivo para o gestor fechar o turno do delivery com entrega pendente. */
 const JUSTIFICATIVA_MINIMA = 10;
@@ -1541,6 +1562,14 @@ export class FinanceiroService {
       limiteHoras: TURNO_LIMITE_HORAS,
       formasParaContar: await this.formasParaContar(tenantId, s.id),
       recebidosOutroDia: { pedidos: deOutroDia.pedidos, valor: verValores ? paraReais(deOutroDia.valor) : null },
+      // O que foi recebido no turno e NÃO entra na contagem (o Pix transferido, PX-1): a tela diz quantas vendas, para ninguém
+      // procurar esse dinheiro na gaveta. O valor, com a mesma régua de cima.
+      foraDoCaixa: foraDoCaixaDaSessao(await lerMovimentoDaSessao(this.db, tenantId, s.id)).map((x) => ({
+        chave: x.chave,
+        rotulo: rotuloDaFormaDoCaixa(x.chave),
+        vendas: x.vendas,
+        valor: verValores ? paraReais(x.valor) : null,
+      })),
       // A MESMA regra da gravação (pedido do dono, 23/12/2026): o campo da senha aparece antes de confirmar, nos dois tipos.
       pedeSenha: ator ? await this.pedeSenhaNoCaixa(tenantId, ator.id, ator.perfil) : null,
     };
@@ -1554,19 +1583,20 @@ export class FinanceiroService {
    *
    * Com o turno (`sessaoId`), também cada forma que JÁ ENTROU nele (FIN-R2-14 da auditoria de 29/11/2026): o gestor que
    * desativa o vale-refeição no meio do turno tirava o campo da contagem, e os R$ 42 recebidos viravam falta de −R$ 42.
+   *
+   * `naMaquininha` diz quais entram no total único da maquininha (FT-2, 27/12/2026). O Pix transferido não se conta: foi direto para a
+   * conta do dono (PX-1).
    */
-  async formasParaContar(tenantId: string, sessaoId?: string | null): Promise<{ chave: string; rotulo: string }[]> {
+  async formasParaContar(tenantId: string, sessaoId?: string | null): Promise<{ chave: string; rotulo: string; naMaquininha: boolean }[]> {
     const saida = [
-      { chave: 'dinheiro', rotulo: 'Dinheiro na gaveta' },
-      { chave: 'cartao', rotulo: 'Cartão (terminal)' },
-      { chave: 'pix', rotulo: 'Pix' },
+      { chave: 'dinheiro', rotulo: 'Dinheiro na gaveta', naMaquininha: false },
+      { chave: 'cartao', rotulo: 'Cartão (terminal)', naMaquininha: true },
+      { chave: 'pix', rotulo: 'Pix', naMaquininha: true },
     ];
     const vistas = new Set(saida.map((f) => f.chave));
-    const ativas = await this.db
-      .select({ nome: formaPagamento.nome })
-      .from(formaPagamento)
-      .where(and(eq(formaPagamento.tenantId, tenantId), eq(formaPagamento.ativo, true)))
-      .orderBy(formaPagamento.ordem, formaPagamento.nome);
+    const cadastro = await this.formasDoCadastro(tenantId);
+    const passa = this.quaisPassamNaMaquininha(cadastro);
+    const ativas = cadastro.filter((f) => f.ativo);
     const doTurno: { nome: string }[] = [];
     if (sessaoId) {
       const r: any = await this.db.execute(sql`
@@ -1577,11 +1607,27 @@ export class FinanceiroService {
     }
     for (const f of [...ativas, ...doTurno]) {
       const chave = formaDoCaixa(f.nome);
-      if (chave === 'online' || vistas.has(chave)) continue;
+      if (chave === 'online' || naoEntraNoCaixa(chave) || vistas.has(chave)) continue;
       vistas.add(chave);
-      saida.push({ chave, rotulo: chave === 'vr' ? 'Vale-refeição' : String(f.nome).trim() });
+      saida.push({ chave, rotulo: chave === 'vr' ? 'Vale-refeição' : String(f.nome).trim(), naMaquininha: passa(chave) });
     }
     return saida;
+  }
+
+  /** As formas do cadastro, também as desativadas: o turno pode ter recebido numa que saiu no meio dele. */
+  private formasDoCadastro(tenantId: string): Promise<{ nome: string; tipo: string; ativo: boolean }[]> {
+    return this.db
+      .select({ nome: formaPagamento.nome, tipo: formaPagamento.tipo, ativo: formaPagamento.ativo })
+      .from(formaPagamento)
+      .where(eq(formaPagamento.tenantId, tenantId))
+      .orderBy(formaPagamento.ordem, formaPagamento.nome);
+  }
+
+  /** Quais formas do caixa passam na maquininha, com o tipo do cadastro para a de nome próprio da loja ("Voucher", "Ticket"). */
+  private quaisPassamNaMaquininha(cadastro: { nome: string; tipo: string }[]): (chave: string) => boolean {
+    const tipos = new Map<string, string>();
+    for (const f of cadastro) if (!tipos.has(formaDoCaixa(f.nome))) tipos.set(formaDoCaixa(f.nome), f.tipo);
+    return (chave) => passaNaMaquininha(chave, tipos.get(chave));
   }
 
   // Config do caixa (presidente/C&O): atendente pode sangrar/suprir sem autorização?
@@ -1657,7 +1703,7 @@ export class FinanceiroService {
 
   // Normaliza os campos ricos vindos do dto (compartilhado por criar/atualizar).
   private valsForma(dto: any) {
-    const tipos = ['dinheiro', 'pix', 'credito', 'debito', 'vr', 'outro'];
+    const tipos = ['dinheiro', 'pix', PIX_TRANSFERIDO, 'credito', 'debito', 'vr', 'outro'];
     const tiposPed = ['delivery', 'retirada', 'balcao'];
     const vals: Record<string, unknown> = {};
     if (dto.nome != null) vals.nome = String(dto.nome).trim();
@@ -1677,14 +1723,51 @@ export class FinanceiroService {
     return vals;
   }
 
+  /**
+   * O Pix transferido no cadastro (mig 638; PX-1 e PX-5): uma forma só, com o nome fixo — o caixa, a nota e a lista do dono o
+   * reconhecem pelo nome —, nunca oferecida no cardápio digital. E nenhuma outra forma pode ter esse nome: o dinheiro dela sairia da
+   * contagem do turno. Confere o que vai gravar (`vals`) contra a forma como está (`antes`, na edição); a recusa vem antes da gravação.
+   */
+  private conferirPixTransferidoNoCadastro(vals: Record<string, unknown>, antes: { nome: string; tipo: string } | null): void {
+    const tipo = (vals.tipo as string | undefined) ?? antes?.tipo ?? 'outro';
+    const nome = (vals.nome as string | undefined) ?? antes?.nome ?? '';
+    if (antes && antes.tipo !== tipo && (antes.tipo === PIX_TRANSFERIDO || tipo === PIX_TRANSFERIDO))
+      throw new BadRequestException(
+        'O tipo do Pix transferido não muda: as vendas já recebidas nele contariam no caixa. Desative esta forma e crie outra.',
+      );
+    if (tipo !== PIX_TRANSFERIDO) {
+      if (ehPixTransferido(nome))
+        throw new BadRequestException(`O nome "${NOME_DO_PIX_TRANSFERIDO}" é da forma que não entra no caixa. Escolha o tipo Pix transferido, ou outro nome.`);
+      return;
+    }
+    if (vals.nome !== undefined && !ehPixTransferido(nome))
+      throw new BadRequestException(`Esta forma se chama sempre "${NOME_DO_PIX_TRANSFERIDO}".`);
+    if (vals.cardapio === true)
+      throw new BadRequestException('O Pix transferido é recebido por quem está na loja: ele não aparece no cardápio digital.');
+    if (vals.nome !== undefined) vals.nome = NOME_DO_PIX_TRANSFERIDO;
+  }
+
   // A forma nova com a chave da janela (FIN-R3-15 da auditoria de 29/11/2026): dois cliques em "Salvar", ou o reenvio depois de
   // a resposta se perder, criavam duas formas iguais. Com a chave, nasce com o id dela e a repetição devolve a mesma.
-  async criarFormaPagamento(tenantId: string, dto: any) {
-    if (!dto.nome?.trim()) throw new BadRequestException('Informe o nome.');
-    const idDaChave = chaveDaIntencao(dto.chave) ? uuidDeChave('criar-forma-pagamento', tenantId, dto.chave) : null;
+  async criarFormaPagamento(tenantId: string, dto: any, perfil?: string) {
+    const novo = this.valsForma(dto);
+    const transferido = novo.tipo === PIX_TRANSFERIDO;
+    if (transferido && !novo.nome) novo.nome = NOME_DO_PIX_TRANSFERIDO;
+    if (!novo.nome) throw new BadRequestException('Informe o nome.');
+    this.conferirPixTransferidoNoCadastro(novo, null);
+    if (transferido) {
+      this.exigirPresidenteNoPixTransferido(perfil);
+      await this.exigirPodeTerPixTransferido(tenantId);
+    }
+    // O Pix transferido é um por empresa: o id sai dela, e a segunda criação (outra tela, a nuvem e a loja juntas) acha a primeira.
+    const idDaChave = transferido
+      ? uuidDeChave('forma-pix-transferido', tenantId)
+      : chaveDaIntencao(dto.chave)
+        ? uuidDeChave('criar-forma-pagamento', tenantId, dto.chave)
+        : null;
     const [row] = await this.db
       .insert(formaPagamento)
-      .values({ ...(idDaChave ? { id: idDaChave } : {}), tenantId, ...this.valsForma(dto) } as any)
+      .values({ ...(idDaChave ? { id: idDaChave } : {}), tenantId, ...novo } as any)
       .onConflictDoNothing({ target: formaPagamento.id })
       .returning({ ...getTableColumns(formaPagamento), versao: VERSAO_DA_FORMA });
     if (row) return row;
@@ -1698,8 +1781,7 @@ export class FinanceiroService {
     // A chave vale para AQUELE conteúdo (FIN-R3-15, parcial da rodada 4): a resposta de R$ 2,50 se perdeu, a pessoa trocou a
     // taxa para R$ 7,50 e salvou de novo — o servidor dizia "repetido" e a janela fechava com sucesso, gravado R$ 2,50. Com o
     // conteúdo diferente, 409 com o que ficou gravado (a tela abre a forma gravada para corrigir pela edição).
-    const pedido = this.valsForma(dto);
-    const diferentes = Object.keys(pedido).filter((k) => !mesmoValorDaForma(k, (ja as any)[k], pedido[k]));
+    const diferentes = Object.keys(novo).filter((k) => !mesmoValorDaForma(k, (ja as any)[k], novo[k]));
     if (diferentes.length)
       throw new ConflictException({
         message: `Esta forma já foi criada${(ja as any).taxaExtra != null ? ` com taxa extra de ${formatarReais(Math.round(Number((ja as any).taxaExtra) * 100))}` : ''}. Abra "${ja.nome}" na lista para corrigir.`,
@@ -1709,12 +1791,36 @@ export class FinanceiroService {
     return { ...ja, repetido: true };
   }
 
+  /** Quem liga o Pix transferido é o presidente: a conta é dele, e a forma tira da contagem do turno o que for recebido nela. */
+  private exigirPresidenteNoPixTransferido(perfil: string | undefined): void {
+    if (perfil !== 'presidente') throw new ForbiddenException('Só o presidente liga o Pix transferido: o dinheiro vai direto para a conta dele.');
+  }
+
+  /**
+   * O Pix transferido só nasce com o servidor da loja na versão que o deixa fora da conta (V53, V20): na anterior, "Pix transferido"
+   * somaria no Pix da maquininha e o turno fecharia com falta. E a forma antiga com esse nome (de outro tipo) se renomeia antes.
+   */
+  private async exigirPodeTerPixTransferido(tenantId: string): Promise<void> {
+    const atrasados = await servidoresAtrasados(this.db, tenantId, VERSAO_MINIMA_PIX_TRANSFERIDO);
+    if (atrasados.length)
+      throw new ConflictException({
+        message: `Para usar o Pix transferido, ${fraseDosAtrasados(atrasados, VERSAO_MINIMA_PIX_TRANSFERIDO)}. Até lá, ele entraria na conta do caixa.`,
+        code: 'SERVIDOR_DA_LOJA_ATRASADO',
+      });
+    const mesmoNome = (await this.formasDoCadastro(tenantId)).find((x) => x.tipo !== PIX_TRANSFERIDO && ehPixTransferido(x.nome));
+    if (mesmoNome)
+      throw new ConflictException({
+        message: `Já existe uma forma chamada "${mesmoNome.nome}" de outro tipo. Mude o nome dela antes de criar o Pix transferido.`,
+        code: 'FORMA_COM_ESTE_NOME',
+      });
+  }
+
   // Editar com a VERSÃO lida (FIN-R3-11): a tela manda só o que mudou e a versão de quando abriu a janela; outra tela que
   // salvou depois muda a versão e esta edição é recusada (409) — salvar a observação não traz de volta a taxa antiga. Sem
   // versão: o pedido PARCIAL (outro chamador) passa como antes, mas o formulário COMPLETO sem versão é a tela antiga que
   // ficou aberta durante a atualização (parcial da rodada 4: ela mandava a forma inteira e devolvia a taxa velha) — recusado,
   // pedindo para reler a forma.
-  async atualizarFormaPagamento(tenantId: string, id: string, dto: any) {
+  async atualizarFormaPagamento(tenantId: string, id: string, dto: any, perfil?: string) {
     const vals = this.valsForma(dto);
     if (Object.keys(vals).length === 0) throw new BadRequestException('Nada para atualizar.');
     const versao = dto?.versao == null || dto.versao === '' ? null : String(dto.versao);
@@ -1724,6 +1830,18 @@ export class FinanceiroService {
         message: 'Esta tela está com a forma de antes. Recarregue a página para ver o que está gravado e edite de novo.',
         code: 'FORMA_RELER',
       });
+    if (vals.nome !== undefined || vals.tipo !== undefined || vals.cardapio === true || vals.ativo === true || vals.obs !== undefined) {
+      const [antes] = await this.db
+        .select({ nome: formaPagamento.nome, tipo: formaPagamento.tipo, ativo: formaPagamento.ativo, obs: formaPagamento.obs })
+        .from(formaPagamento)
+        .where(and(eq(formaPagamento.id, id), eq(formaPagamento.tenantId, tenantId)));
+      if (!antes) throw new BadRequestException('Forma não encontrada.');
+      this.conferirPixTransferidoNoCadastro(vals, antes);
+      // A chave que o cliente usa mora na observação: trocá-la é trocar a conta em que o dinheiro cai.
+      const religa = vals.ativo === true && !antes.ativo;
+      const trocaAChave = vals.obs !== undefined && (vals.obs ?? null) !== (antes.obs ?? null);
+      if (antes.tipo === PIX_TRANSFERIDO && (religa || trocaAChave)) this.exigirPresidenteNoPixTransferido(perfil);
+    }
     const [row] = await this.db
       .update(formaPagamento)
       .set(vals)
@@ -1752,16 +1870,32 @@ export class FinanceiroService {
     return row;
   }
 
+  // O Pix transferido se desativa, não se remove: sem a forma, a lista do que o dono ainda tem a conferir sumia da tela.
   async removerFormaPagamento(tenantId: string, id: string) {
     const [row] = await this.db
       .delete(formaPagamento)
-      .where(and(eq(formaPagamento.id, id), eq(formaPagamento.tenantId, tenantId)))
+      .where(and(eq(formaPagamento.id, id), eq(formaPagamento.tenantId, tenantId), ne(formaPagamento.tipo, PIX_TRANSFERIDO)))
       .returning();
-    if (!row) throw new BadRequestException('Forma não encontrada.');
+    if (!row) {
+      const [ficou] = await this.db
+        .select({ id: formaPagamento.id })
+        .from(formaPagamento)
+        .where(and(eq(formaPagamento.id, id), eq(formaPagamento.tenantId, tenantId)));
+      throw new BadRequestException(
+        ficou ? 'O Pix transferido não se remove: a lista do que já entrou na conta do dono fica nele. Desative a forma.' : 'Forma não encontrada.',
+      );
+    }
     return { ok: true };
   }
 
-  async setFormaPagamentoAtiva(tenantId: string, id: string, ativo: boolean) {
+  async setFormaPagamentoAtiva(tenantId: string, id: string, ativo: boolean, perfil?: string) {
+    if (ativo && perfil !== 'presidente') {
+      const [antes] = await this.db
+        .select({ tipo: formaPagamento.tipo })
+        .from(formaPagamento)
+        .where(and(eq(formaPagamento.id, id), eq(formaPagamento.tenantId, tenantId)));
+      if (antes?.tipo === PIX_TRANSFERIDO) this.exigirPresidenteNoPixTransferido(perfil);
+    }
     // Devolve a forma como ficou gravada (a tela mostra este `ativo`, FIN-R3-16) e a versão nova.
     const [row] = await this.db
       .update(formaPagamento)
@@ -2080,6 +2214,8 @@ export class FinanceiroService {
       valoresInformados?: Record<string, number | string | null>;
       /** As formas que a pessoa escolheu fechar sem contar ("Fechar sem contar Cartão e Pix"), pela chave da forma. */
       fecharSemContar?: string[];
+      /** Quem fecha contou a maquininha num total só (FT-2): o contado traz a chave `maquininha` no lugar de cartão, Pix e vale. */
+      maquininhaJunta?: boolean;
       obs?: string;
       origem?: string;
       terminalId?: string | null;
@@ -2113,7 +2249,14 @@ export class FinanceiroService {
     // o esperado dela (o Pix de R$ 574 da loja-piloto, o turno de R$ 7.341 com tudo em branco). Texto que não é número: 400.
     const contados = contadosDoFechamento(dto.valoresInformados, dto.valorInformado);
     const semContarPedidas = formasSemContarEscolhidas(dto.fecharSemContar);
+    if (Object.keys(contados).some(naoEntraNoCaixa))
+      throw new BadRequestException('O Pix transferido não entra na contagem do turno: ele foi direto para a conta do dono.');
+    const maquininhaJunta = dto.maquininhaJunta === undefined ? false : exigirBooleano(dto.maquininhaJunta, 'maquininhaJunta');
     this.exigeDonoDoTurno(s, atorId, atorPerfil);
+    // Um total só da maquininha (FT-2): o que entra nele é decidido pelo cadastro, e o total ao lado de uma das formas dele é recusado
+    // aqui, antes de travar o caixa.
+    const passaNela = maquininhaJunta ? this.quaisPassamNaMaquininha(await this.formasDoCadastro(tenantId)) : null;
+    if (passaNela) juntarMaquininha({}, contados, passaNela);
     // Cada forma escolhida sem contar é DO TURNO (revisão de 22/12/2026, V74): as que a contagem pede (com as que já entraram nele)
     // e as do próprio contado — conferida pela forma, não pelo tamanho do nome (o teto de 60 letras recusava a forma de nome
     // longo do cadastro). A leitura só acontece quando há escolha; a recusa vem antes de qualquer gravação.
@@ -2121,7 +2264,7 @@ export class FinanceiroService {
       ? formasSemContarDoTurno(semContarPedidas, [
           ...(await this.formasParaContar(tenantId, s.id)).map((f) => f.chave),
           ...Object.keys(contados),
-        ])
+        ]).filter((chave) => !passaNela || chave === MAQUININHA || !passaNela(chave))
       : [];
 
     // Turno do DELIVERY só fecha sem entrega pendente (decisão do dono, 02/10/2026). O operador é
@@ -2190,11 +2333,16 @@ export class FinanceiroService {
       // A apuração do turno é a de `common/apuracao-do-caixa.ts` — a mesma que o cupom do turno em Relatórios mostra
       // (REL-R1-02): entrada − saída por forma, pela chave de conferência ("Dinheiro" e "dinheiro" são a mesma linha,
       // PDV-C-01), com a abertura no dinheiro.
-      const espCent = esperadoPorFormaDaSessao(await lerMovimentoDaSessao(tx, tenantId, s.id), s.valorAbertura);
+      const movimento = await lerMovimentoDaSessao(tx, tenantId, s.id);
+      const porForma = esperadoPorFormaDaSessao(movimento, s.valorAbertura);
+      // Contada num total só, a maquininha se compara com o esperado de todas as formas dela juntas (FT-2).
+      const junta = passaNela ? juntarMaquininha(porForma, contados, passaNela) : null;
+      const espCent = junta?.esperado ?? porForma;
+      const foraDoCaixa = foraDoCaixaDaSessao(movimento);
       // A forma em branco é NÃO CONFERIDA (frente do caixa, 22/12/2026): o contado e a diferença dela são `null`, ela fica fora
       // da diferença do turno e da ocorrência, e o fechamento diz quais ficaram assim (`naoConferidas`). A escolhida sem contar
       // na tela também entra na lista (mesmo sem esperado), para o registro dizer o que a pessoa decidiu.
-      const ap = apurarFechamento(espCent, contados, semContarEscolhidas);
+      const ap = apurarFechamento(espCent, junta?.contados ?? contados, semContarEscolhidas);
       const formas = ap.formas.map((f) => f.chave);
       const esperadoPorForma: Record<string, number> = {};
       const informadoPorForma: Record<string, number | null> = {};
@@ -2213,6 +2361,10 @@ export class FinanceiroService {
       const informado = paraReais(ap.contado);
       const diferenca = paraReais(ap.diferenca);
       if (Math.abs(ap.diferenca) > limiteCent) excedeu = true;
+      // Falta numa forma e a mesma sobra em outra, com o turno batendo no total (FT-4): a venda foi registrada numa e paga na outra. Não
+      // sumiu dinheiro — a tela explica, a auditoria guarda, e ninguém ganha ocorrência de diferença de caixa por isso.
+      const troca = trocaEntreFormas(ap.formas, limiteCent);
+      if (troca) excedeu = false;
       const naoConferidas = ap.naoConferidas.map((f) => ({ chave: f.chave, rotulo: f.rotulo, esperado: paraReais(f.esperado) }));
       const recebidosOutroDia = await lerRecebimentosDeOutroDia(tx, tenantId, s.id);
       const dinheiro = ap.formas.find((f) => f.chave === 'dinheiro');
@@ -2259,11 +2411,18 @@ export class FinanceiroService {
       return {
         row, ap, formas, esperadoPorForma, informadoPorForma, diferencaPorForma, esperado, esperadoContado, informado, diferenca, excedeu,
         fechouComPendencias, ocorrenciaRegistrada, naoConferidas, recebidosOutroDia,
+        juntasNaMaquininha: junta?.juntas ?? null,
+        foraDoCaixa: foraDoCaixa.map((x) => ({ chave: x.chave, rotulo: rotuloDaFormaDoCaixa(x.chave), vendas: x.vendas, valor: paraReais(x.valor) })),
+        troca: troca && {
+          registradoEm: rotuloDaFormaDoCaixa(troca.registradoEm),
+          pagoEm: rotuloDaFormaDoCaixa(troca.pagoEm),
+          valor: paraReais(troca.valor),
+        },
       };
     });
     const {
       row, ap, formas, esperadoPorForma, informadoPorForma, diferencaPorForma, esperado, esperadoContado, informado, diferenca, excedeu,
-      fechouComPendencias, ocorrenciaRegistrada, naoConferidas, recebidosOutroDia,
+      fechouComPendencias, ocorrenciaRegistrada, naoConferidas, recebidosOutroDia, juntasNaMaquininha, foraDoCaixa, troca,
     } = fechou;
 
     await this.auditoria.registrar({
@@ -2279,6 +2438,9 @@ export class FinanceiroService {
         esperado, esperadoContado, informado, diferenca, esperadoPorForma, informadoPorForma, diferencaPorForma,
         naoConferidas: naoConferidas.map((f) => f.chave),
         recebidosOutroDia: { pedidos: recebidosOutroDia.pedidos, valor: paraReais(recebidosOutroDia.valor) },
+        ...(juntasNaMaquininha ? { juntasNaMaquininha } : {}),
+        ...(foraDoCaixa.length ? { foraDoCaixa } : {}),
+        ...(troca ? { trocaEntreFormas: troca } : {}),
       },
     });
     // A FORMA FECHADA SEM CONTAR na trilha, à parte (frente do caixa, 22/12/2026): quais, com o esperado de cada uma, e se a
@@ -2352,6 +2514,7 @@ export class FinanceiroService {
           recebidosOutroDia: recebidosOutroDia.pedidos
             ? { pedidos: recebidosOutroDia.pedidos, valor: paraReais(recebidosOutroDia.valor) }
             : null,
+          foraDoCaixa,
         },
         null,
         // O caixa do delivery tem o lugar dele em "Onde cada documento sai" (pedido do dono, 22/12/2026).
@@ -2370,6 +2533,9 @@ export class FinanceiroService {
       naoConferidas,
       // Os pedidos de dias anteriores recebidos neste turno (quantos e quanto entrou por eles).
       recebidosOutroDia: { pedidos: recebidosOutroDia.pedidos, valor: paraReais(recebidosOutroDia.valor) },
+      // O que não entra na conta (o Pix transferido, PX-1) e a venda registrada numa forma e paga em outra (FT-4).
+      foraDoCaixa,
+      trocaEntreFormas: troca,
       formas, alertou: excedeu, limite: paraReais(limiteCent),
       // A tela só diz "ocorrência registrada" com `true` (null = não precisou: a diferença ficou no limite).
       ocorrenciaRegistrada,
@@ -2450,7 +2616,7 @@ export class FinanceiroService {
     // era lido no fuso da sessão do banco (UTC na nuvem) e o corte em 23:59:59 perdia o fim do dia.
     if (inicio) cond.push(sql`${caixaSessao.fechadaEm} >= ${instanteDe(`${inicio.slice(0, 10)} 00:00:00`)}`);
     if (fim) cond.push(sql`${caixaSessao.fechadaEm} <= ${instanteDe(`${fim.slice(0, 10)} 23:59:59.999999`)}`);
-    return this.db
+    const linhas = await this.db
       .select({
         id: caixaSessao.id,
         origem: caixaSessao.origem,
@@ -2461,6 +2627,7 @@ export class FinanceiroService {
         valorEsperado: caixaSessao.valorEsperado,
         valorInformado: caixaSessao.valorInformado,
         diferenca: caixaSessao.diferenca,
+        valoresInformados: caixaSessao.valoresInformados,
         esperadoPorForma: caixaSessao.esperadoPorForma,
         diferencaPorForma: caixaSessao.diferencaPorForma,
         operador: colaborador.nome,
@@ -2471,6 +2638,24 @@ export class FinanceiroService {
       .where(and(...cond))
       .orderBy(desc(caixaSessao.fechadaEm))
       .limit(300);
+    const fora = await lerForaDoCaixaDasSessoes(this.db, tenantId, linhas.map((l) => l.id));
+    // A leitura do turno em que o Cartão contado parece ser o total da maquininha (FT-5): só explica, o fechamento gravado não muda.
+    return linhas.map(({ valoresInformados, ...f }) => {
+      const l = lerCartaoComoMaquininha(valoresInformados, f.esperadoPorForma);
+      return {
+        ...f,
+        foraDoCaixa: (fora.get(f.id) ?? []).map((x) => ({ chave: x.chave, rotulo: rotuloDaFormaDoCaixa(x.chave), vendas: x.vendas, valor: paraReais(x.valor) })),
+        leitura: l && {
+          juntas: l.juntas.map(rotuloDaFormaDoCaixa),
+          contado: paraReais(l.contado),
+          esperadoSoCartao: paraReais(l.esperadoSoCartao),
+          esperadoJunto: paraReais(l.esperadoJunto),
+          diferenca: paraReais(l.diferenca),
+          diferencaDaMaquininha: paraReais(l.diferencaDaMaquininha),
+          diferencaDasOutras: paraReais(l.diferencaDasOutras),
+        },
+      };
+    });
   }
 
   // ===== Verificador de reconciliação (P3) =====
@@ -2491,7 +2676,7 @@ export class FinanceiroService {
     // Recompute idêntico ao fecharSessao — a MESMA função (`common/apuracao-do-caixa.ts`): (entrada − saída) por forma, pela
     // chave de conferência dos dois lados (PDV-C-01: o fechamento antigo gravou "Dinheiro" e "dinheiro" separados), + abertura
     // em dinheiro.
-    const recalcCent = esperadoPorFormaDaSessao(await lerMovimentoDaSessao(this.db, tenantId, s.id), s.valorAbertura);
+    const recalculado = esperadoPorFormaDaSessao(await lerMovimentoDaSessao(this.db, tenantId, s.id), s.valorAbertura);
 
     // Gravado no fechamento (jsonb por forma; fallback legado = só dinheiro).
     const gravado: Record<string, number> =
@@ -2500,6 +2685,11 @@ export class FinanceiroService {
     const gravadoCrus: Record<string, number> = {};
     for (const [f, v] of Object.entries(gravado)) gravadoCrus[f] = paraCentavos(v);
     const gravadoCent = somarPorFormaDoCaixa(gravadoCrus);
+    // O turno fechado com a maquininha num total só guarda o esperado junto: o recalculado se junta igual antes de comparar.
+    const recalcCent =
+      MAQUININHA in gravadoCent
+        ? recalculadoComoOGravado(recalculado, gravadoCent, this.quaisPassamNaMaquininha(await this.formasDoCadastro(tenantId)))
+        : recalculado;
 
     const formas = Array.from(new Set([...Object.keys(recalcCent), ...Object.keys(gravadoCent)])).sort();
     const porForma = formas.map((f) => {

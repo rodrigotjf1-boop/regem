@@ -925,7 +925,8 @@ export class ClienteService {
         total: rows.length,
         filtros: {
           segmento: opts.segmento || null,
-          busca: opts.busca || null,
+          // o que foi buscado pode ser o nome ou o telefone de alguém: na trilha vai só que houve busca
+          comBusca: !!String(opts.busca ?? '').trim(),
           canal: opts.canal || null,
           bairro: opts.bairro || null,
           selecionados: opts.ids?.length ?? null,

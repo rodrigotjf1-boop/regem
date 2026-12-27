@@ -285,6 +285,7 @@ tr.grupo-cat th .sub{display:inline;margin-left:6px}
           <li><b>TT-8 · "Conferir com os apps".</b> Não ganha o totem nem a TV: os dois seguem o Regem (o totem pelo código; a TV pelo vínculo do painel dela) — não há o que conciliar. O GoGeM tem a própria conferência dos produtos novos e sem par.<span class="rec">recomendada</span></li>
           <li><b>TT-9 · Situações.</b> "Pausados em algum canal" conta o totem e a TV; os botões "Totem" e "TV" filtram o que está pausado em cada um.<span class="rec">recomendada</span></li>
           <li><b>TT-10 · Editar o produto.</b> O "Ao salvar" ganha as linhas do totem (vai o nome, a descrição e o preço, e o Regem publica na hora) e da TV (nada muda na TV). As linhas do iFood e da 99 seguem como aprovadas na versão 8.<span class="rec">recomendada</span></li>
+          <li><b>TT-11 · O produto que não dá para completar (27/12/2026).</b> Pergunta do dono de 26/12: "por que alguns combos no totem estão como esgotado? … no gestor do catálogo, no totem, está no ar". O totem tira de venda o produto com uma etapa que pede mais opções diferentes do que há à venda; a célula agora diz "Aparece esgotado", o motivo e onde acertar. A mesma conta passa a valer no cardápio digital, que antes deixava o cliente abrir o produto e travar na etapa. A etapa "Mais de uma (com repetição)" fecha com uma opção só: o totem ganha o − 1 + (app 0.6.15 do GoGeM).</li>
         </ol>
         <h3>Fases</h3>
         <ul>
@@ -329,6 +330,7 @@ tr.grupo-cat th .sub{display:inline;margin-left:6px}
     { id: 'p4', nome: 'Onion rings', desc: '12 anéis empanados', cat: 'Acompanhamentos', pdv: '3012', preco: 15.9, ifood: 19.9, n99: null, pausa: {}, onde: { ifood: true, n99: false } },
     { id: 'p5', nome: 'Refrigerante lata 350 ml', desc: '', cat: 'Bebidas', pdv: '4001', preco: 6.9, ifood: 8.9, n99: 7.9, pausa: { tv: true }, onde: { ifood: true, n99: true } },
     { id: 'p6', nome: 'Milkshake de Ovomaltine', desc: '400 ml', cat: 'Sobremesas', pdv: '5003', preco: 19.9, ifood: 24.9, n99: 22.9, pausa: { totem: true }, onde: { ifood: true, n99: true }, pausaPeloGogem: true },
+    { id: 'p8', nome: 'Combo quatro sanduíches', desc: 'Escolha 4 diferentes', cat: 'Burgers', pdv: '2090', preco: 89.9, ifood: null, n99: null, pausa: {}, onde: { ifood: false, n99: false }, trava: { etapa: 'Escolha os sanduíches', pede: 4, tem: 3 } },
     { id: 'p7', nome: 'Brownie com sorvete', desc: 'Sem código PDV ainda', cat: 'Sobremesas', pdv: null, preco: 16.9, ifood: null, n99: null, pausa: {}, onde: { ifood: false, n99: false } },
   ];
 
@@ -372,6 +374,8 @@ tr.grupo-cat th .sub{display:inline;margin-left:6px}
       chip = `<button type="button" class="chip" data-pausa="${chv}" aria-pressed="${pz}" aria-label="Esgotado na TV: ${esc(p.nome)}"><span class="bol" aria-hidden="true"></span>${pz ? 'Esgotado na TV' : 'À venda na TV'}</button>`;
     } else {
       chip = `<button type="button" class="chip" data-pausa="${chv}" aria-pressed="${pz}" aria-label="Pausado ${C.no}: ${esc(p.nome)}"><span class="bol" aria-hidden="true"></span>${pz ? 'Pausado' : 'No ar'}</button>`;
+      // TT-11: no ar no Regem, mas o totem mostra esgotado — uma etapa que ninguém consegue completar.
+      if (k === 'totem' && p.trava && !pz) chip += `<span class="selo warn">Aparece esgotado</span><span class="sub">a etapa “${esc(p.trava.etapa)}” pede ${p.trava.pede} opções diferentes e só ${p.trava.tem} estão à venda. Acerte em Cadastros › Cardápio.</span>`;
     }
     const origem = k === 'totem' && pz && p.pausaPeloGogem ? '<span class="sub">pausado pelo painel do GoGeM</span>' : '';
     const nota = k === 'tv' && !p.esgotado ? '<span class="sub">nas TVs em que ele aparece</span>' : '';

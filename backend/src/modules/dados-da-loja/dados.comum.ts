@@ -1,0 +1,126 @@
+import { SQL, sql } from 'drizzle-orm';
+import { UUID, ehPresidente, linhas, lojasVisiveis, proibido, type Executor, type Loja } from '../contas-a-pagar/contas.comum';
+
+// As peças que os serviços do pedido de dados dividem: quem está pedindo, que pedidos ele alcança, as recusas com o motivo em `code` e "O que
+// aconteceu". Nada de regra de negócio aqui (`dados.regras.ts`), nem de frase (`dados.frases.ts`).
+
+export {
+  conflito, ehPresidente, linhas, lojaDaEscrita, lojasVisiveis, naoAchei, proibido, recusar, repetiuChave, semTabela, UUID, type Executor, type Loja,
+} from '../contas-a-pagar/contas.comum';
+
+export const TEXTOS = {
+  soPresidente: 'Só o presidente e o C&O fazem isto.',
+  soDaLoja: 'Os pedidos de dados são da loja. O suporte da DMS não vê nem mexe.',
+  naoAchei: 'Pedido não encontrado.',
+  mudou: 'Este pedido mudou enquanto você olhava. Veja como ele está agora e tente de novo.',
+  jaFeito: 'Este pedido já está feito.',
+  naoCabe: 'Isto não cabe neste pedido, do jeito que ele está agora.',
+  faltaConferir: 'Falta conferir quem é. Sem isso, nada sai e nada se entrega.',
+  jaConferido: 'Já conferiram quem é.',
+  jaSeparada: 'A gravação já foi separada.',
+  jaLembrei: 'A gerência já foi lembrada há pouco. Espere uma hora para lembrar de novo.',
+  semCadastro: 'Não achei esse cadastro nesta empresa. Confira o número.',
+  semCodigo: 'Não há código esperando resposta. Mande outro.',
+  codigoVenceu: 'O código venceu. Mande outro.',
+  codigoFechou: 'Três códigos errados. Mande outro, ou veja o documento na loja.',
+  codigoHaPouco: 'Um código saiu há menos de um minuto. Espere chegar.',
+  muitosCodigos: 'Já saíram 5 códigos para este pedido hoje. Veja o documento na loja, ou tente amanhã.',
+  soEmGravacao: 'O dia, a hora e a câmera só entram no pedido de uma gravação.',
+  faltaOEmail: 'Escreva o e-mail da loja por onde as pessoas pedem.',
+  ajustesMudaram: 'Os ajustes mudaram enquanto você olhava. Veja como estão agora e salve de novo.',
+  contagemMudou: 'O que a loja tem desta pessoa mudou enquanto você olhava. Veja a lista de agora e tente de novo.',
+  jaAberto: 'Esta pessoa já tem um pedido igual aberto.',
+  chaveUsada: 'Este pedido já tinha sido guardado, com outros dados. Veja como ele ficou.',
+  bloqueadoPeloPin: 'O PIN foi errado 5 vezes aqui. Tente de novo amanhã.',
+  travadoNoDia: 'O PIN de aprovação foi errado vezes demais hoje. Tente de novo amanhã.',
+  semPin: 'Crie antes o seu PIN de aprovação.',
+  semChave: 'Não deu para guardar o arquivo com segurança agora. Nada mudou. Fale com o suporte da DMS.',
+  linkNaoAbre: 'Este link não abre mais. Peça outro à loja.',
+  codigoDaCopia: 'O código tem 8 letras e números.',
+  copiaFechou: 'Cinco códigos errados. O link fechou, e a cópia saiu daqui. Peça outra à loja.',
+  copiaSaiu: 'Esta cópia já saiu do Regem. Para fazer outra, anote um pedido novo.',
+  diaDaEntrega: 'O dia da entrega vai do dia da gravação até hoje.',
+  fotoDoPedido: 'Mande uma foto (JPG, PNG ou WebP) ou um PDF.',
+  semFotoDoPedido: 'Este pedido não tem a foto do papel.',
+} as const;
+
+/** Quem fez: alguém da equipe (a pessoa logada serve como está), ou ninguém — a própria pessoa, pela conversa com o atendente. */
+export interface Autor {
+  tenantId: string;
+  colaboradorId: string | null;
+  categoria: string | null;
+  nome?: string | null;
+}
+/** O nome de quem fez: o do acesso; sem ele, o do cadastro. */
+export const nomeDoAutor = (q: Autor): SQL =>
+  sql`coalesce(${q.nome ?? null}::text, (select nome from colaborador where id = ${q.colaboradorId}::uuid and tenant_id = ${q.tenantId}::uuid))`;
+
+/** A sessão de suporte da DMS entra em outras telas como gerência; aqui, não: os dados são das pessoas, e quem responde por eles é a loja. */
+export const ehSuporte = (u: { categoria: string }): boolean => u.categoria === 'suporte';
+export function exigirDaLoja(u: { categoria: string }): void {
+  if (ehSuporte(u)) throw proibido(TEXTOS.soDaLoja, 'SO_DA_LOJA');
+}
+export function exigirPresidente(u: { categoria: string }): void {
+  if (!ehPresidente(u)) throw proibido(TEXTOS.soPresidente, 'SO_PRESIDENTE');
+}
+
+/** O papel que a pessoa tem nesta tela: quem não é presidente (nem C&O) é tratado como a gerência, com a vista e a parte dela. */
+export const papelDe = (u: { categoria: string }): 'presidente' | 'gerente' => (ehPresidente(u) ? 'presidente' : 'gerente');
+
+export interface Recorte {
+  lojas: Loja[];
+  /** A condição sobre `dados_pedido p`: os pedidos que esta pessoa alcança. */
+  onde: SQL;
+}
+
+/**
+ * Os pedidos que a pessoa alcança. O presidente em "todas as lojas" vê todos; com uma loja escolhida, os dela e os que não têm loja (V4). O
+ * gerente, só os da loja dele; os sem loja, só quando a empresa tem uma loja só. Quem não tem loja nenhuma não alcança nada.
+ */
+export async function recorteDe(ex: Executor, u: { tenantId: string; categoria: string }, unidade: string | null): Promise<Recorte> {
+  exigirDaLoja(u);
+  const lojas = await lojasVisiveis(ex, u, unidade);
+  // O cabeçalho da loja vem do navegador: sem a forma de um id, não alcança nada.
+  if (unidade !== null && !UUID.test(unidade)) return { lojas: [], onde: sql`false` };
+  if (ehPresidente(u)) return { lojas, onde: unidade ? sql`(p.unidade_id = ${unidade}::uuid or p.unidade_id is null)` : sql`true` };
+  if (lojas.length !== 1) return { lojas: [], onde: sql`false` };
+  // `unidade` nula, para quem não é presidente, é a loja única da empresa.
+  return { lojas, onde: unidade === null ? sql`true` : sql`p.unidade_id = ${lojas[0].id}::uuid` };
+}
+
+export type TipoDoEvento =
+  | 'pediu' | 'achou_cadastro' | 'codigo_mandado' | 'codigo_nao_saiu' | 'codigo_errado' | 'codigo_fechou' | 'conferiu' | 'nao_conferiu' | 'lembrou' | 'separou'
+  | 'cashback_avisado' | 'copia_pronta' | 'copia_aberta' | 'copia_venceu' | 'fechou' | 'respondeu';
+
+/** O que se anota sem mudar o pedido: a versão continua a mesma, e a última mudança é a que veio antes. */
+export const NAO_MUDA_O_PEDIDO: ReadonlySet<TipoDoEvento> = new Set<TipoDoEvento>([
+  'codigo_mandado', 'codigo_nao_saiu', 'codigo_errado', 'codigo_fechou', 'copia_aberta', 'copia_venceu', 'respondeu',
+]);
+
+/** O detalhe do evento: só escolha fechada, número e dia. O nome e a fala da pessoa nunca entram. */
+export type DetalheDoEvento = Readonly<Record<string, string | number | boolean | null>>;
+
+/** Escreve em "O que aconteceu" (só acréscimo). */
+export async function anotarNoPedido(ex: Executor, pedidoId: string, quem: Autor, tipo: TipoDoEvento, detalhe: DetalheDoEvento = {}): Promise<void> {
+  await ex.execute(sql`
+    insert into dados_pedido_evento (tenant_id, pedido_id, tipo, por_id, por_nome, detalhe)
+    values (${quem.tenantId}::uuid, ${pedidoId}::uuid, ${tipo}, ${quem.colaboradorId}::uuid, ${nomeDoAutor(quem)}, ${JSON.stringify(detalhe)}::jsonb)`);
+}
+
+export interface EventoLido {
+  tipo: TipoDoEvento;
+  porId: string | null;
+  porNome: string | null;
+  detalhe: Record<string, any>;
+  em: Date;
+}
+
+/** "O que aconteceu", na ordem em que foi gravado. */
+export async function lerEventos(ex: Executor, tenantId: string, pedidoId: string): Promise<EventoLido[]> {
+  const r = linhas(
+    await ex.execute(sql`
+      select tipo, por_id::text as por_id, por_nome, detalhe, criado_em from dados_pedido_evento
+       where tenant_id = ${tenantId}::uuid and pedido_id = ${pedidoId}::uuid order by ordem`),
+  );
+  return r.map((l) => ({ tipo: l.tipo, porId: l.por_id, porNome: l.por_nome, detalhe: l.detalhe ?? {}, em: new Date(l.criado_em) }));
+}

@@ -7,6 +7,7 @@ import type { AuthUser } from '../../auth/auth-user';
 import { RolesGuard } from '../../auth/roles.guard';
 import { respostasDoRoteiro } from '../../common/respostas-do-roteiro.teste-spec';
 import { PIN, PIN_ERRADO, URL_PG } from '../conciliacao/conciliacao-pg.teste-spec';
+import { ModuloService } from '../modulo/modulo.service';
 import { PacoteAjustesService } from './pacote-ajustes.service';
 import { as, DEZEMBRO, HOJE, montarPacote, SEGREDOS, type CasaDoPacote } from './pacote-banco.teste-spec';
 import { cenasDoPacote, type Pessoa } from './pacote-cena.teste-spec';
@@ -368,6 +369,20 @@ comBanco('o que a tela recebe (Postgres, pelas portas)', () => {
     await certo('mês · novembro, já mandado', sofia, 'GET mes?mes=2026-11');
     await certo('feito · mandado sem o número', sofia, `POST mes/${DEZEMBRO}/mandar`, { corpo: { chave: randomUUID(), versao: pronto.envio.versao, pin: PIN } });
     await certo('mês · mandado sem o número', sofia, 'GET mes');
+  });
+
+  it('o item do menu é só do gerente que não chega ao pacote por Contas a pagar, e só com a peça ligada', async () => {
+    const { sofia, marina } = await empresa();
+    const marcas = (u: unknown) => new ModuloService(p.db, p.auditoria).meus(u as AuthUser);
+    const comFinanceiro = { ...marina, permissoes: { ...marina.permissoes, financeiro: true } };
+    const lidas = await Promise.all([sofia, marina, comFinanceiro, { ...marina, categoria: 'supervisao' }].map(marcas));
+    expect(lidas.map((m) => m.pacote_contador)).toEqual([undefined, true, undefined, undefined]);
+    delete process.env.PACOTE_DO_CONTADOR;
+    try {
+      expect(Object.keys(await marcas(marina))).not.toContain('pacote_contador');
+    } finally {
+      process.env.PACOTE_DO_CONTADOR = '1';
+    }
   });
 
   it('nada do que a tela recebe leva o motivo de um afastamento, de uma saída ou de um cancelamento, nem o endereço de um link', async () => {

@@ -159,13 +159,14 @@ export class DeliveryController {
   finalizar(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
-    @Body() dto: { forma?: string; valorRecebido?: number; pagamentos?: any[] },
+    @Body() dto: { forma?: string; valorRecebido?: number; pagamentos?: any[]; conferencia?: unknown },
   ) {
     // Os campos um a um: o `quem` sai do token — nunca do corpo (um `quem` no corpo não vira presidente).
     return this.service.finalizar(user.tenantId, user.colaboradorId, id, {
       forma: dto?.forma,
       valorRecebido: dto?.valorRecebido,
       pagamentos: dto?.pagamentos,
+      conferencia: dto?.conferencia,
       quem: quemConclui(user),
     });
   }
@@ -280,6 +281,7 @@ export class DeliveryController {
     return this.service.entregarBalcao(user.tenantId, user.colaboradorId, id, terminalId, {
       forma: dto?.forma ?? null,
       pagamentos: dto?.pagamentos ?? undefined,
+      conferencia: dto?.conferencia,
       quem: quemConclui(user),
     });
   }
@@ -302,6 +304,7 @@ export class DeliveryController {
       terminalId,
       dto?.forma ?? null,
       dto?.pagamentos ?? undefined,
+      dto?.conferencia,
     );
   }
 

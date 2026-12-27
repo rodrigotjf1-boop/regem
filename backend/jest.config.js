@@ -26,5 +26,7 @@ module.exports = {
   // voltam à memória no fim dele: o trabalhador cresce até cair ("Jest worker ran out of memory and crashed", 5 suítes
   // no CI, perto dos ~4 GB do V8). Acima do limite, o jest troca o trabalhador entre um arquivo e outro. Com 1 GB ele
   // trocava quase a cada arquivo (o trabalhador já passa disso no começo) e cada parte do CI foi de ~5 a ~30 minutos.
+  // Em 27/12/2026 o programa de tipos passou dos 2.560 MB e o mesmo aconteceu de novo: subir o número só adiaria. A
+  // bateria do GitHub passou a rodar pelo jest.rapido.config.js, sem os tipos, que o job do build confere (ERR-2063).
   workerIdleMemoryLimit: '2560MB',
 };

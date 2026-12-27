@@ -87,6 +87,35 @@ export function totemETvDaLeitura(l: { ok: true; valor: unknown } | { ok: false;
   return { totem: um(v?.totem), tv: um(v?.tv) };
 }
 
+/** A etapa que ninguém consegue completar com as opções à venda (a conta é do servidor: `etapaSemComoFechar`). */
+export type EtapaQueTrava = { etapa: string; pede: number; tem: number };
+
+/**
+ * Os produtos que o totem mostra como "Esgotado" sem pausa nem estoque (`naoFecham` da mesma leitura): o combo que pede 4
+ * opções diferentes e tem 3 à venda saía "No ar" na Gestão (pergunta do dono, 26/12/2026). `null` = não veio nesta leitura (a
+ * tela fica com a última); recusada ou sem o totem = nenhum.
+ */
+export function naoFechamDaLeitura(l: { ok: true; valor: unknown } | { ok: false; recusada: boolean }): Record<string, EtapaQueTrava> | null {
+  if (!l.ok) return l.recusada ? {} : null;
+  const v = l.valor as any;
+  if (v?.totem === false) return {};
+  if (!v?.naoFecham || typeof v.naoFecham !== 'object' || Array.isArray(v.naoFecham)) return null;
+  return Object.fromEntries(
+    Object.entries(v.naoFecham as Record<string, any>).filter(
+      ([, t]) => typeof t?.etapa === 'string' && Number.isInteger(t?.pede) && Number.isInteger(t?.tem),
+    ),
+  );
+}
+
+/** A frase da célula do totem: por que ele mostra o produto como esgotado e onde a loja acerta. */
+export function fraseDaEtapaQueTrava(t: EtapaQueTrava): string {
+  const motivo =
+    t.tem === 0
+      ? `a etapa “${t.etapa}” não tem opção à venda`
+      : `a etapa “${t.etapa}” pede ${t.pede} opções diferentes e só ${t.tem} ${t.tem === 1 ? 'está' : 'estão'} à venda`;
+  return `${motivo}. Acerte em Cadastros › Cardápio.`;
+}
+
 /**
  * A faixa quando a ligação do totem ou da TV não foi lida agora. `jaLido` = a parte que tem uma leitura boa anterior (a tela
  * segue com ela). `null` = nada a dizer.

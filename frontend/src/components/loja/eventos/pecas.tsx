@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import '@/app/c/[token]/temas/eventos.css';
 import type { Cardapio } from '../cardapio/use-cardapio';
-import { Foto, Ic, Preco } from '../cardapio/partes';
+import { Foto, Ic, NomeDoPrato, Preco } from '../cardapio/partes';
 import { ART, ovo } from './arte';
 import { EVENTOS, contagemAoVivo, contagemDoEvento, textosDaFaixa, type EventoDoMenu } from './catalogo';
 import { enfeiteDoTopo } from './guirlanda';
@@ -238,7 +238,7 @@ export function FaixaEColecao({ c, e }: { c: Cardapio; e: EventoNoAr }) {
                 >
                   <Ic n="plus" s={16} />
                 </span>
-                <b>{p.nome}</b>
+                <b><NomeDoPrato p={p} /></b>
                 <small>
                   <Preco p={p} />
                 </small>

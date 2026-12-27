@@ -1,8 +1,10 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { getCategoria } from '@/lib/api';
+import { getCategoria, podeVerFinanceiro } from '@/lib/api';
 import { lerNotasDisponiveis } from '@/lib/api-notas-compra';
+import { veAsCompras } from '@/lib/compras-prontas';
+import { useComprasLigadas } from '@/components/compras/use-compras-ligadas';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
 
 // A faixa de abas do Estoque. É a mesma em `/operacao` (onde as abas trocam a seção) e em `/fichas`
@@ -14,6 +16,9 @@ export const ABAS_ESTOQUE = [
   { key: 'fichas', label: 'Fichas técnicas' },
   { key: 'contagem', label: 'Contagem' },
   { key: 'compras', label: 'Pedidos' }, // pedidos de compra (a chave continua `compras`: links e `?aba=`)
+  // O preço de cada insumo, nota contra nota e contra o que a Conab publica (compras prontas): só para quem vê valores, só na nuvem
+  // e só com a chave ligada (`/compras-prontas/disponivel`).
+  { key: 'precos', label: 'Preços' },
   { key: 'recebimento', label: 'Recebimento' },
   // As notas de compra pela SEFAZ (NS-1): só presidente e gerente (a porta recusa os outros; o suporte entra como gerente), só na
   // nuvem e só onde a busca existe (`/notas-compra/disponivel`).
@@ -29,6 +34,8 @@ export const ehAbaEstoque = (v: unknown): v is AbaEstoque => ABAS_ESTOQUE.some((
 /** Os perfis que veem a aba "Notas de compra" (os mesmos da porta `/notas-compra`). */
 export const VEEM_AS_NOTAS = ['presidente', 'gerente', 'suporte'];
 export const veAsNotas = (categoria: string | null) => VEEM_AS_NOTAS.includes(categoria ?? '');
+/** Quem a porta dos preços deixa ler. A chave de ligar é outra pergunta (`lerComprasDisponiveis`). */
+export const veOsPrecos = () => !NO_SERVIDOR_DA_LOJA && veAsCompras(getCategoria()) && podeVerFinanceiro();
 
 export function AbasEstoque({ ativa, aoEscolher }: { ativa: AbaEstoque; aoEscolher: (aba: AbaEstoque) => void }) {
   const faixa = useRef<HTMLDivElement>(null);
@@ -46,7 +53,9 @@ export function AbasEstoque({ ativa, aoEscolher }: { ativa: AbaEstoque; aoEscolh
       viva = false;
     };
   }, []);
-  const abas = ABAS_ESTOQUE.filter((a) => a.key !== 'notas' || notas);
+  // A chave só chega depois de montar: até lá, o primeiro desenho é o do servidor.
+  const precos = useComprasLigadas() && veOsPrecos();
+  const abas = ABAS_ESTOQUE.filter((a) => (a.key !== 'notas' || notas) && (a.key !== 'precos' || precos));
   // No celular a faixa rola na horizontal: a aba ligada precisa estar à vista. Quem chega por
   // `?aba=` ou pelo atalho de outra aba cairia numa aba que não aparece. Rola só a faixa
   // (`scrollIntoView` rolaria a página junto).
@@ -58,7 +67,7 @@ export function AbasEstoque({ ativa, aoEscolher }: { ativa: AbaEstoque; aoEscolh
     const b = f.getBoundingClientRect();
     if (a.right > b.right) f.scrollLeft += a.right - b.right + 8;
     else if (a.left < b.left) f.scrollLeft -= b.left - a.left + 8;
-  }, [ativa, notas]);
+  }, [ativa, notas, precos]);
 
   return (
     // Quebra a linha no computador; na tela estreita desliza para o lado, sem barra de rolagem à mostra.

@@ -32,9 +32,12 @@ export const CLOUD_ONLY_MODULES = [
   'ConvocacaoModule', // o turno oferecido aos intermitentes e a página `/t/` do trabalhador (avisos e links só-nuvem, mig 590; as contagens da 589 descem)
   'ContaDoDiaModule', // a conta do dia, o pagamento lançado, o recibo e o vale do turno do intermitente (tabelas só-nuvem, mig 591)
   'NotasCompraModule', // as notas de compra pela SEFAZ: a busca no Ambiente Nacional, as respostas e o uso do certificado (tabelas só-nuvem, mig 612)
+  'ComprasProntasModule', // o pedido pronto por fornecedor, o preço de cada insumo e a leitura diária da Conab (tabelas só-nuvem, mig 623)
   'PerfilClienteModule', // o perfil do cliente: cálculo, ficha e o calendário da loja (tabelas só-nuvem, mig 459 e 461)
   'ClubeModule', // o Clube de recompra: a configuração e o catálogo de prêmios (tabelas só-nuvem, mig 471)
   'FiscalConferenciaModule', // Financeiro › Notas fiscais › Conferência: os códigos dos produtos, o contador e o PIN (tabelas só-nuvem, mig 614)
+  'PrazosPessoasModule', // Pessoas › Prazos e sindicato: os prazos de cada pessoa, a convenção e o recado à contabilidade (tabelas só-nuvem, mig 625)
+  'SaudeTrabalhoModule', // Pessoas › Saúde e segurança: o exame, os treinos e o equipamento de cada pessoa, só as datas (tabelas só-nuvem, mig 632)
   'GovernoModule', // as certidões, as caixas do governo e o Diário da Justiça (tabelas só-nuvem, mig 621)
   'VigiaModule', // vigia do servidor da loja: episódios de incidente a partir do sinal dos servidores (tabela só-nuvem, mig 414)
   'VigiaCodigoModule', // vigia de código: a entrega da rotina na nuvem e a aba do console (tabelas só-nuvem, mig 572)
@@ -44,6 +47,7 @@ export const CLOUD_ONLY_MODULES = [
   'PulsoModule', // a base de eventos e o clima: só a nuvem lê o Pulso (tabelas só-nuvem, mig 470)
   'BancoRepassesModule', // Financeiro › Banco e repasses: o extrato do banco, só do presidente (tabelas só-nuvem, mig 499)
   'ContasAPagarModule', // Financeiro › Contas a pagar com a conferência de quem recebe, e como cada fornecedor recebe (tabelas só-nuvem, mig 613)
+  'DadosDaLojaModule', // Configurações › Dados e câmeras: os pedidos de dados, a gravação entregue e a página `/d/` da cópia (tabelas só-nuvem, mig 624)
   'AgendaObrigacoesModule', // Financeiro › Impostos e obrigações: as datas, a guia, o contador, o 13º e o caixa (tabelas só-nuvem, mig 620)
   'PacoteContadorModule', // Financeiro › Pacote do contador: o mês em 11 partes, o envio e a página `/k/` do escritório (tabelas só-nuvem, mig 631)
   'TempoEstimadoModule', // o tempo estimado automático: a rotina que mede cada loja em modo sombra (tabelas só-nuvem, mig 560)
@@ -63,6 +67,7 @@ export const EDGE_CORE_MODULES = [
   'DesligamentoModule', 'EtiquetaModule', 'EtiquetaValidadeModule',
   'TelaSenhasModule', // a TV de senhas (mig 337): mostra a cozinha do servidor da loja, na hora
   'CozinhaModule', // as medidas da cozinha (mig 622): anotadas na loja, também sem internet; só a leitura da foto do visor vai à nuvem
+  'ManutencaoModule', // a agenda da manutenção e os aparelhos (mig 627): anotados na loja, também sem internet; a foto da etiqueta se lê na nuvem
   'AvisosNaTelaModule', // os avisos do Mister na tela da loja (F1.4): no servidor da loja, pede à nuvem (a tabela é de lá)
   'NoticiasRamoModule', // Relatórios › Notícias do ramo (mig 494): no servidor da loja, pede à nuvem (a cópia é de lá)
   'AvaliacaoPedidoModule', // Delivery › Avaliações (mig 453): no servidor da loja, pede à nuvem; a página do pedido é @CloudOnly

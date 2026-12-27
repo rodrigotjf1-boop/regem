@@ -261,6 +261,45 @@ descrever('venda do totem com adicional (Postgres real)', () => {
     ]);
   });
 
+  // Pergunta do dono (26/12/2026): o combo de 4 sanduíches com 3 opções. O totem passa a deixar repetir e manda uma linha por
+  // escolha, com a quantidade do item; o código de cada sanduíche é também o do produto avulso, e um deles tem preço na opção.
+  it('o combo de 4 sanduíches com 3 opções: a mesma opção repetida, em linhas separadas, são duas escolhas do combo', async () => {
+    const l = await loja();
+    const categoria = (await q(`select id from categoria_produto where tenant_id = $1 limit 1`, [l.t]))[0].id as string;
+    const produto = async (codigo: string, nome: string, preco: number) =>
+      (await q(
+        `insert into produto (tenant_id, codigo, nome, categoria_id, preco_venda, vai_para_producao, controla_estoque)
+         values ($1,$2,$3,$4,$5,false,false) returning id`,
+        [l.t, codigo, nome, categoria, preco],
+      ))[0].id as string;
+    const combo = await produto('CQ1', 'Combo de quatro de teste', 60);
+    const itensDaEtapa: any[] = [];
+    for (const [n, preco] of [[1, 0], [2, 4], [3, 0]] as const) {
+      await produto(`SD${n}`, `Sanduíche ${n} de teste`, 25);
+      const op: any = await produtos.criarOpcaoCatalogo(l.t, { nome: `Sanduíche ${n} de teste`, codigoPdv: `SD${n}` });
+      itensDaEtapa.push({ opcaoId: op.id, preco });
+    }
+    const etapa: any = await produtos.criarComplemento(l.t, { nome: 'Sanduíches de teste', regra: 'varias_com_repeticao', obrigatorio: true, min: 4, max: 4, itens: itensDaEtapa });
+    await produtos.setProdutoComplementos(l.t, combo, [etapa.id]);
+    // 2 combos, cada um com 1 do primeiro, 2 do segundo (+ R$ 4 cada) e 1 do terceiro.
+    const linhas = ['CQ1', 'SD1', 'SD2', 'SD2', 'SD3'].map((codigoPdv) => ({ codigoPdv, quantidade: 2 }));
+    expect(await vendas.conferirVendaTotem(l.t, ctx(l), { itens: linhas, totalCentavos: 13600 } as any)).toMatchObject({ confere: true });
+    const r = await vender(l, linhas, 136); // 2 × (60 + 4 + 4)
+    const itens = await itensDaVenda(r.comandaId);
+    expect(itens.map((i: any) => [i.descricao, i.preco, i.quantidade])).toEqual([['Combo de quatro de teste', 68, 2]]);
+    expect((await escolhasDoItem(itens[0].id)).map((e: any) => [e.nome, e.precoDelta])).toEqual([
+      ['Sanduíche 1 de teste', 0],
+      ['Sanduíche 2 de teste', 4],
+      ['Sanduíche 2 de teste', 4],
+      ['Sanduíche 3 de teste', 0],
+    ]);
+    // A cozinha lê "2x", numa linha só.
+    expect(((await vendas.getComanda(l.t, r.comandaId)) as any).itens[0].complementosTexto).toContain('2x Sanduíche 2 de teste');
+    // A quinta escolha não cabe no combo: é o sanduíche avulso (R$ 25).
+    const r2 = await vender(l, ['CQ1', 'SD1', 'SD1', 'SD1', 'SD1', 'SD1'].map((codigoPdv) => ({ codigoPdv, quantidade: 1 })), 85);
+    expect((await itensDaVenda(r2.comandaId)).map((i: any) => [i.descricao, i.preco])).toEqual([['Combo de quatro de teste', 60], ['Sanduíche 1 de teste', 25]]);
+  });
+
   it('dois combos de quantidade 2 com as escolhas: cada escolha conta por unidade do item', async () => {
     const l = await lojaDoCombo();
     const r = await vender(l, [

@@ -9,6 +9,9 @@
 
 export const REGRA_COM_REPETICAO = 'varias_com_repeticao';
 
+/** Etapa com repetição e sem máximo cadastrado: quantas vezes a mesma opção conta, no máximo (a venda e o totem). */
+export const MAX_REPETICAO_SEM_LIMITE = 99;
+
 export type Escolha = { tipo?: string | null; nome: string };
 
 // Quantas vezes cada opção foi escolhida, na ordem em que aparece pela primeira vez.
@@ -42,6 +45,27 @@ export interface EtapaDaLinha {
   regra: string | null | undefined;
 }
 
+/** Quantas escolhas a etapa exige do cliente (`obrigatorio` = ao menos 1; 0 = pode pular). */
+export function minimoDaEtapa(e: Pick<EtapaDaLinha, 'min' | 'obrigatorio'>): number {
+  return e.obrigatorio ? Math.max(1, e.min ?? 1) : (e.min ?? 0);
+}
+
+/**
+ * A etapa que NINGUÉM consegue completar com as opções à venda agora — o produto sai como "Esgotado" (o combo que pede 4
+ * sanduíches diferentes e tem 3 à venda). Sem repetição, precisa de tantas opções quantas exige; com repetição, basta uma.
+ * A ÚNICA conta: o cardápio digital (`menu`), a Gestão do catálogo (`produtosQueNaoFecham`) e, pelo `regra` do catálogo, o
+ * totem. `null` = dá para completar (ou a etapa não exige nada).
+ */
+export function etapaSemComoFechar(
+  e: Pick<EtapaDaLinha, 'min' | 'obrigatorio' | 'regra'>,
+  opcoesAVenda: number,
+): { pede: number; tem: number } | null {
+  const pede = minimoDaEtapa(e);
+  if (pede <= 0) return null;
+  const bastam = e.regra === REGRA_COM_REPETICAO ? 1 : pede;
+  return opcoesAVenda >= bastam ? null : { pede, tem: opcoesAVenda };
+}
+
 /** A primeira etapa que não fecha, na ordem das etapas: o mínimo (`obrigatorio` = ao menos 1) ou o máximo. */
 export type EtapaQueNaoFecha = { tipo: 'minimo'; etapa: EtapaDaLinha; min: number } | { tipo: 'maximo'; etapa: EtapaDaLinha; max: number };
 
@@ -64,7 +88,7 @@ export function conferirEtapasDaLinha(
   }
   for (const g of etapas) {
     const n = somaDaEtapa.get(g.id) ?? 0;
-    const min = g.obrigatorio ? Math.max(1, g.min ?? 1) : (g.min ?? 0);
+    const min = minimoDaEtapa(g);
     if (n < min) return { vezes, naoFecha: { tipo: 'minimo', etapa: g, min } };
     if (g.max != null && n > g.max) return { vezes, naoFecha: { tipo: 'maximo', etapa: g, max: g.max } };
   }

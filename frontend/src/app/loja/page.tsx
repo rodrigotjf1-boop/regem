@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { api, getToken, getCategoria } from '@/lib/api';
 import { toast } from '@/lib/toast';
+import { useLevarOFoco } from '@/lib/use-levar-o-foco';
 import { buscarCep, geocodificar, localizacaoAtual, mapaEmbedUrl } from '@/lib/geo';
 import { Shell } from '@/components/app-shell/shell';
 import { Ajustes, alterados, type GrupoDeAjustes, type Valor, type Valores } from '@/components/ui/ajustes';
@@ -37,11 +39,13 @@ export default function LojaPage() {
   const [erro, setErro] = useState('');
   const [copiado, setCopiado] = useState(false);
   const [msgMapa, setMsgMapa] = useState('');
+  const irPara = useLevarOFoco();
 
-  const receber = useCallback((cfg: any) => {
+  /** `enviados`: a resposta de um salvar. O que a pessoa mudou enquanto ela vinha continua na tela, por salvar. */
+  const receber = useCallback((cfg: any, enviados?: Valores) => {
     const r = retrato(cfg);
     setSalvos(r);
-    setValores(r);
+    setValores((agora) => (enviados ? valoresDepoisDeSalvar(enviados, agora, r) : r));
     setIdLoja(cfg?.id ?? '');
   }, []);
   const carregar = useCallback(async () => {
@@ -179,9 +183,9 @@ export default function LojaPage() {
     setErro('');
     setSalvando(true);
     try {
-      receber(await api.setCardapioConfig(Object.fromEntries(chaves.map((k) => [k, valores[k]]))));
+      receber(await api.setCardapioConfig(Object.fromEntries(chaves.map((k) => [k, valores[k]]))), valores);
       toast.success('Loja salva.');
-      document.getElementById('loja-titulo')?.focus(); // a barra de salvar (e o botão) sai da tela
+      irPara('loja-titulo', true); // a barra sai com o botão tocado; quem já está em outro ajuste continua nele
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao salvar');
     } finally {

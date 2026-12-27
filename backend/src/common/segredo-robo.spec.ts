@@ -125,4 +125,16 @@ describe('endereço no log', () => {
     expect(paginaParaLog(`${app}/tarefas`)).toBe(`${app}/tarefas`);
     expect(paginaParaLog(`${app}/turnos/x`)).toBe(`${app}/turnos/x`);
   });
+
+  it('dados da loja: a página da cópia (`/d/<endereço>`) e a API dela saem sem o endereço', () => {
+    const endereco = 'Q7kP2xZ9aB3cD4eF5gH6iJ7kL8mN9oP0';
+    expect(urlParaLog(`/api/v1/publico/dados/${endereco}`)).toBe('/api/v1/publico/dados/***');
+    expect(urlParaLog(`/api/v1/publico/dados/${endereco}/abrir?x=1`)).toBe('/api/v1/publico/dados/***/abrir?x=1');
+    const app = 'https://app.dmsregem.com';
+    expect(paginaParaLog(`${app}/d/${endereco}?x=1#topo`)).toBe(`${app}/d/***?x=1`);
+    expect(paginaParaLog(`/d/${endereco}`)).toBe('/d/***');
+    // as páginas que só começam por "d", e a tela dos pedidos, não mudam
+    for (const p of ['delivery', 'diretoria/x', 'configuracoes/dados']) expect(paginaParaLog(`${app}/${p}`)).toBe(`${app}/${p}`);
+    expect(urlParaLog('/api/v1/dados-da-loja/pedidos')).toBe('/api/v1/dados-da-loja/pedidos');
+  });
 });

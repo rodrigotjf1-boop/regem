@@ -152,7 +152,7 @@ descrever('perfil do cliente — o cálculo (Postgres)', () => {
       );
       return (r.rows ?? r)[0].forma as string;
     };
-    const NA_FICHA: Record<TipoForma, string> = { dinheiro: 'Dinheiro', pix: 'Pix', credito: 'Cartão', debito: 'Cartão', vr: 'Vale-refeição', online: 'Pago online', outro: 'Outro' };
+    const NA_FICHA: Record<TipoForma, string> = { dinheiro: 'Dinheiro', pix: 'Pix', pix_transferido: 'Pix', credito: 'Cartão', debito: 'Cartão', vr: 'Vale-refeição', online: 'Pago online', outro: 'Outro' };
     const codigos = [
       'Dinheiro', 'money', 'CASH', 'Pix', 'pix_auto', 'ifood-online-pix-payin', 'Cartão', 'cartao', 'Cartão de crédito', 'Cartão de débito',
       'card', 'credit_card', 'debit_card', 'CREDIT', 'DEBIT', 'vr', 'Vale-refeição', 'MEAL_VOUCHER', 'online', 'Pago online', 'DIGITAL_WALLET',

@@ -199,6 +199,26 @@ describe('catalogoParaGogem (R3)', () => {
     expect(catalogoParaGogem(trio([{ ...coca, disponivel: false }, guarana], 2) as any, null, 1).snapshot.produtos[0].disponivel).toBe(false);
   });
 
+  // Pergunta do dono (26/12/2026): o combo de 4 sanduíches com 3 opções, que deixa repetir, saía "Esgotado" no totem.
+  it('a etapa que deixa repetir: vai marcada, fecha com uma opção só e, sem máximo, usa o teto da venda', () => {
+    const combo = (grupo: any) =>
+      catalogoParaGogem(
+        { categorias: base.categorias, produtos: [{ ...base.produtos[0], grupos: [{ id: 'gs', nome: 'Sanduíches', tipo: 'escolha', min: 4, max: 4, obrigatorio: true, ordem: 0, ...grupo }] }] } as any,
+        null,
+        1,
+      ).snapshot.produtos[0];
+    const tres = [1, 2, 3].map((n) => ({ id: `s${n}`, nome: `Sanduíche ${n}`, precoDelta: '0', codigoPdv: `80${n}`, ordem: n }));
+    const comRepeticao = combo({ regra: 'varias_com_repeticao', opcoes: tres });
+    expect(comRepeticao).toMatchObject({ disponivel: true, grupos: [{ permiteRepetir: true, min: 4, max: 4 }] });
+    expect(combo({ regra: 'varias_com_repeticao', opcoes: tres.slice(0, 1) }).disponivel).toBe(true);
+    // Sem repetição, 3 opções não fecham 4 escolhas; o catálogo antigo (sem a regra) vale como sem repetição.
+    for (const regra of ['varias_sem_repeticao', undefined])
+      expect(combo({ regra, opcoes: tres })).toMatchObject({ disponivel: false, grupos: [{ permiteRepetir: false }] });
+    // Sem máximo: com repetição, o teto da venda; sem ela, o número de opções.
+    expect(combo({ regra: 'varias_com_repeticao', max: null, opcoes: tres }).grupos[0].max).toBe(99);
+    expect(combo({ regra: 'varias_sem_repeticao', min: 0, max: null, opcoes: tres }).grupos[0].max).toBe(3);
+  });
+
   it('catálogo de versão anterior (sem `imagem` e `disponivel` na opção): tudo como antes', () => {
     const p = catalogoParaGogem(base as any, null, 1).snapshot.produtos[0];
     expect(p.grupos[0].opcoes.map((o) => [o.id, o.imagemUrl])).toEqual([

@@ -1434,6 +1434,24 @@ describe('a 22ª rodada (.f79): a promessa de aviso sem aviso e o "não prometa"
     expect(tirarAPromessaDeAviso(opcoes, true)).toBe('Saiu às 23h03.\nOPCOES: Acompanhar pedido');
   });
 
+  // ERR-2055 (a noite de 26/12/2026): o pedido do Anota AI não recebe aviso nenhum por aqui — nem o de pronto, nem o de saiu.
+  it('o aviso de PRONTO no pedido de outro aplicativo sai; no do Regem, fica', () => {
+    for (const f of [
+      'Quando estiver pronto, você recebe o aviso aqui.',
+      'Te aviso assim que ficar pronto!',
+      'A loja manda as atualizações de status por aqui conforme ele avança.',
+      'Assim que sair para a entrega, você recebe um aviso aqui.',
+    ]) {
+      const t = `O pedido está em produção. ${f}`;
+      expect([f, tirarAPromessaDeAviso(t, false, true)]).toEqual([f, 'O pedido está em produção.']);
+      expect(tirarAPromessaDeAviso(t, false, false)).toBe(t);
+    }
+    const nega = 'Por aqui não chega aviso quando ficar pronto, mas dá para acompanhar pelo link.';
+    expect(tirarAPromessaDeAviso(nega, false, true)).toBe(nega);
+    const daEquipe = 'Assim que a equipe confirmar, você recebe o aviso aqui.';
+    expect(tirarAPromessaDeAviso(`Pedi à equipe. ${daEquipe}`, false, true)).toBe(`Pedi à equipe. ${daEquipe}`);
+  });
+
   it('C16: "…então não prometa que vai receber um aviso por aqui" é a instrução escrita ao cliente — a frase sai', () => {
     const vazou =
       'Entendo, Beatriz. Preciso corrigir o que eu disse antes: não consigo garantir aviso quando ele estiver saindo ou chegando, então não prometa que vai receber um aviso por aqui.\n\nVocê pode acompanhar a entrega em tempo real';
@@ -1545,6 +1563,22 @@ describe('o que aconteceu depois da última resposta (blocoDoQueAconteceuDepois)
     expect(muitas).toContain('"m11"');
     expect(muitas).not.toContain('"m3"');
     expect(muitas).not.toContain('já foi avisada');
+  });
+
+  // ERR-2057 (a noite de 26/12/2026): o robô volta quando ninguém da equipe aparece — e precisa saber que o caso segue aberto.
+  it('o caso que segue aberto: desde quando, se alguém pegou, sem prometer hora e sem abrir outro', () => {
+    const nada = { mensagens: [cliente('21:00', 'oi')], resolvidoEm: null };
+    const t = blocoDoQueAconteceuDepois({ ...nada, casoAberto: { desde: em('21:10'), assumido: false } });
+    expect(t).toContain('a equipe foi chamada às 21:10');
+    expect(t).toContain('ninguém da equipe respondeu ainda');
+    expect(t).toContain('nunca diga em quanto tempo ela responde');
+    expect(t).toContain('Não chame a equipe de novo pelo mesmo assunto');
+    expect(t).not.toContain('DEPOIS DA SUA ÚLTIMA RESPOSTA');
+    const pego = blocoDoQueAconteceuDepois({ mensagens: [loja('21:14', 'já vejo')], resolvidoEm: null, casoAberto: { desde: em('21:10'), assumido: true } });
+    expect(pego).toContain('DEPOIS DA SUA ÚLTIMA RESPOSTA');
+    expect(pego).toContain('alguém já pegou o caso');
+    expect(pego).not.toContain('ninguém da equipe respondeu');
+    expect(blocoDoQueAconteceuDepois({ ...nada, casoAberto: null })).toBe('');
   });
 });
 

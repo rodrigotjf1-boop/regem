@@ -18,6 +18,7 @@ import { clienteRespondeu } from '../atendimento/abrir-chamado';
 import { conferirMensagensSeguidas } from '../atendimento/sinais-do-caso';
 import { impacienteNaEntrada } from '../atendimento/impaciente';
 import { avisarPelaMensagemDoCliente } from '../../common/aviso-ao-entregador';
+import { portaoDoFornecedor } from '../../common/resposta-do-fornecedor';
 import { portaoDoGestor } from '../atendimento/gestor-whatsapp-entrada';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { assinarConversa, ehChaveDeTeste, ehChaveDoChat, ehChaveDoComentario, ehChaveDoMessenger } from '../../common/conversa-do-robo';
@@ -298,6 +299,8 @@ export class EvolutionEntradaService {
         .catch((e: any) => this.logger.warn(`resposta do PRIVACIDADE a ${mascarar(de)} não enviada: ${e?.message ?? e}`));
       return;
     }
+    // O FORNECEDOR que ainda deve resposta ao pedido da loja: o mesmo da API oficial (common/resposta-do-fornecedor.ts). Nunca rejeita.
+    if (await portaoDoFornecedor(this.db, { tenantId: cfg.tenantId, telefone: de, texto: lida.texto, tipo: lida.tipo, id })) return;
 
     // A conversa recente fica na memória (a Evolution não é gravada): é dela que o detector do robô do outro lado lê.
     const chaveDaConversa = chaveDaMemoria(instancia, de);

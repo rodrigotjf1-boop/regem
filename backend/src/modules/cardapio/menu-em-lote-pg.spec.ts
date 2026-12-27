@@ -228,10 +228,21 @@ descrever('a montagem do cardápio agrupa etapas, opções e variações uma vez
     const f = await l.produto('F mínimo', 9);
     const fMin = await l.etapa(f, 'Mínimo', { min: 1, max: 2 });
     await l.opcaoNa(fMin, 'Só esgotada', { origem: inativa });
+    // G: pede 4 opções DIFERENTES e tem 3 à venda → esgotado (o cliente abria e não saía da etapa — 26/12/2026).
+    const g = await l.produto('G quatro diferentes', 60);
+    const gQuatro = await l.etapa(g, 'Sanduíches', { obrigatorio: true, min: 4, max: 4 });
+    for (const [i, nome] of ['Um', 'Dois', 'Três'].entries()) await l.opcaoNa(gQuatro, nome, { ordem: i });
+    await l.opcaoNa(gQuatro, 'Quatro', { origem: esgotada, ordem: 3 });
+    // H: os mesmos 4, com repetição → uma opção já basta.
+    const h = await l.produto('H quatro com repetição', 60);
+    const hQuatro = await l.etapa(h, 'Sanduíches', { origem: repete, obrigatorio: true, min: 4, max: 4 });
+    await l.opcaoNa(hQuatro, 'Um', {});
 
     const menu: any = await cardapio.menu(l.token);
     const porNome = new Map(menu.produtos.map((p: any) => [p.nome, p]));
-    expect(menu.produtos.map((p: any) => p.nome)).toEqual(['A lanche', 'B suco', 'C combo', 'D água', 'E torta', 'F mínimo']);
+    expect(menu.produtos.map((p: any) => p.nome)).toEqual(['A lanche', 'B suco', 'C combo', 'D água', 'E torta', 'F mínimo', 'G quatro diferentes', 'H quatro com repetição']);
+    expect(porNome.get('G quatro diferentes')).toMatchObject({ id: g, esgotado: true });
+    expect(porNome.get('H quatro com repetição')).toMatchObject({ id: h, esgotado: false });
     const so = (p: any) => ({ id: p.id, esgotado: p.esgotado, grupos: p.grupos, variacoes: [...p.variacoes].sort((x: any, y: any) => x.nome.localeCompare(y.nome)) });
     expect(so(porNome.get('A lanche'))).toEqual({
       id: a,
