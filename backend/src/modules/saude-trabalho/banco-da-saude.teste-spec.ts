@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
+import { AuditoriaService } from '../auditoria/auditoria.service';
 import { BancoDosPrazos, type LinhaDaConferencia, type LojaDoTeste } from '../prazos-pessoas/banco-dos-prazos.teste-spec';
 import { mesmaPeca, type Exame, type PecaEntregue, type TreinoFeito } from './contas-da-saude';
 import { EQUIPE_DO_DESENHO } from './equipe-do-desenho.teste-spec';
 import type { Grupo, MotivoDaTroca } from './regras-da-saude';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
 
 // O banco de verdade da saúde e segurança: o dos prazos das pessoas (schema próprio, as mesmas empresas, lojas e pessoas) com as tabelas
 // daqui por cima, a página da pessoa sem login (590) e o uniforme da loja (607).
@@ -35,6 +38,24 @@ export interface CenarioDaSaude {
 
 export class BancoDaSaude extends BancoDosPrazos {
   conferenciaDaSaude: LinhaDaConferencia[] = [];
+
+  // ─── A trilha ──────────────────────────────────────────────────────────────────────
+
+  private daAuditoria?: AuditoriaService;
+  get auditoria(): AuditoriaService {
+    return (this.daAuditoria ??= new AuditoriaService(this.db));
+  }
+  /** A trilha que falha: ou as duas gravações, ou nenhuma. */
+  readonly semTrilha = {
+    registrarNaTransacao: async () => {
+      throw new Error('falha de propósito');
+    },
+  } as unknown as AuditoriaService;
+  /** O que a trilha diz de uma ação, da mais nova à mais antiga. Ela só cresce, de um teste para o outro. */
+  trilha = (acao: string): Promise<any[]> =>
+    this.q(`select detalhe, entidade_id::text as de, unidade_id::text as loja from audit_log where tenant_id = $1 and acao = $2 order by seq desc limit 5`, [this.T, `saude_trabalho_${acao}`]);
+  naTrilha = async (acao: string): Promise<number> =>
+    (await this.q(`select count(*)::int as n from audit_log where tenant_id = $1 and acao = $2`, [this.T, `saude_trabalho_${acao}`]))[0].n;
 
   override async montar(): Promise<void> {
     await super.montar();

@@ -1,4 +1,4 @@
-import { Controller, Get, Header, Param, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { AuthUser } from '../../auth/auth-user';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
@@ -8,6 +8,8 @@ import { Roles } from '../../auth/roles.decorator';
 import { RolesGuard } from '../../auth/roles.guard';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { CloudOnly } from '../../common/cloud-only.decorator';
+import { SaudeTrabalhoAjustesService } from './saude-trabalho-ajustes.service';
+import { SaudeTrabalhoGruposService } from './saude-trabalho-grupos.service';
 import { SaudeTrabalhoService } from './saude-trabalho.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -26,7 +28,11 @@ import { SaudeTrabalhoService } from './saude-trabalho.service';
 @RequirePerm('ponto_gerencial')
 @Roles('presidente', 'gerente')
 export class SaudeTrabalhoController {
-  constructor(private readonly equipe: SaudeTrabalhoService) {}
+  constructor(
+    private readonly equipe: SaudeTrabalhoService,
+    private readonly grupos: SaudeTrabalhoGruposService,
+    private readonly ajustes: SaudeTrabalhoAjustesService,
+  ) {}
 
   @Get()
   @Header('Cache-Control', 'no-store')
@@ -44,5 +50,51 @@ export class SaudeTrabalhoController {
   @Header('Cache-Control', 'no-store')
   gaveta(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string) {
     return this.equipe.gaveta(user, unidade, id);
+  }
+
+  // ─── O que cada função pede ──────────────────────────────────────────────
+
+  @Get('funcoes')
+  @Header('Cache-Control', 'no-store')
+  @Roles('presidente')
+  verFuncoes(@CurrentUser() user: AuthUser) {
+    return this.grupos.ler(user);
+  }
+
+  @Post('funcoes')
+  @HttpCode(200)
+  @Roles('presidente')
+  dizerOGrupo(@CurrentUser() user: AuthUser, @Body() dto: any) {
+    return this.grupos.dizerOGrupo(user, dto);
+  }
+
+  @Post('grupos/:grupo')
+  @HttpCode(200)
+  @Roles('presidente')
+  mudarGrupo(@CurrentUser() user: AuthUser, @Param('grupo') grupo: string, @Body() dto: any) {
+    return this.grupos.mudar(user, grupo, dto);
+  }
+
+  // ─── Os ajustes ──────────────────────────────────────────────────────────
+
+  @Get('ajustes')
+  @Header('Cache-Control', 'no-store')
+  @Roles('presidente')
+  verAjustes(@CurrentUser() user: AuthUser) {
+    return this.ajustes.ler(user);
+  }
+
+  @Post('ajustes')
+  @HttpCode(200)
+  @Roles('presidente')
+  salvarAjustes(@CurrentUser() user: AuthUser, @Body() dto: any) {
+    return this.ajustes.salvar(user, dto);
+  }
+
+  @Post('clinicas/:loja')
+  @HttpCode(200)
+  @Roles('presidente')
+  salvarClinica(@CurrentUser() user: AuthUser, @Param('loja') loja: string, @Body() dto: any) {
+    return this.ajustes.salvarClinica(user, loja, dto);
   }
 }
