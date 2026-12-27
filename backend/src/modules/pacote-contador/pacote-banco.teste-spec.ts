@@ -7,6 +7,8 @@ import { PontoService } from '../ponto/ponto.service';
 import { PacoteAjustesService } from './pacote-ajustes.service';
 import { PacoteArquivosService } from './pacote-arquivos.service';
 import { PacoteBaixarService } from './pacote-baixar.service';
+import { PacoteComparacaoService } from './pacote-comparacao.service';
+import { PacoteCorrecaoService } from './pacote-correcao.service';
 import { correioDeMentira } from './pacote-correio.teste-spec';
 import { PacoteEnvioService } from './pacote-envio.service';
 import { PacoteFontesService } from './pacote-fontes.service';
@@ -91,7 +93,9 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   const pessoas = new PacotePessoasService(c.db, pin, recados, whatsapp, c.auditoria);
   const ajustes = new PacoteAjustesService(c.db, pessoas, pin, c.auditoria);
   const mes = new PacoteMesService(c.db, fontes, pessoas, recados, pin);
-  const envio = new PacoteEnvioService(c.db, mes, pessoas, pin, recados, c.auditoria);
+  const comparacao = new PacoteComparacaoService(c.db, mes);
+  const envio = new PacoteEnvioService(c.db, mes, comparacao, pessoas, pin, recados, c.auditoria);
+  const correcao = new PacoteCorrecaoService(c.db, comparacao, envio, mes, pessoas, pin, recados, c.auditoria);
   const loja = new PacoteLojaService(c.db, mes, c.auditoria);
   /** O lugar das fotos, de mentira: cada empresa só abre a dela. */
   const fotos = { foraDoAr: false };
@@ -334,7 +338,7 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   const { SCHEMA, pool, db, auditados, auditoria, relatorios, cruzar, auditou } = c;
   return {
     SCHEMA, pool, db, q, auditados, auditoria, relatorios, cruzar, auditou, fontes, secullum, inserir, novaEmpresa, semearDezembro, subir, descer,
-    correio, pin, whatsapp, recados, pessoas, ajustes, mes, envio, loja, fotos, arquivos, baixar, pagina,
+    correio, pin, whatsapp, recados, pessoas, ajustes, mes, comparacao, envio, correcao, loja, fotos, arquivos, baixar, pagina,
   };
 }
 export type CasaDoPacote = Awaited<ReturnType<ReturnType<typeof montarPacote>['novaEmpresa']>>;

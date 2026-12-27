@@ -35,6 +35,9 @@ import { COBRANCAS, DIAS_DE_MONTAR, VALIDADES, type Cobranca } from '../pacote.p
 // |                                           | quando vai parte que ela ainda não recebeu | pin?       | o de aprovação                          |
 // | POST   /mes/:mes/cobrar                   | "Cobrar"                            | chave, pessoaId   | como acima                              |
 // |                                           |                                     | texto             | até 600                                 |
+// | POST   /mes/:mes/correcao                 | "Mandar a correção"                 | chave             | uuid da tentativa                       |
+// |                                           |                                     | versao            | a da correção que a tela mostrou        |
+// |                                           |                                     | pin               | o de aprovação                          |
 // | POST   /mes/:mes/pedir                    | "Pedir à gerência"                  | chave             | uuid da tentativa                       |
 // | POST   /mes/:mes/perguntas/:id/responder  | "Responder"                         | versao            | a da pergunta que a tela mostrou        |
 // |                                           |                                     | texto             | até 1.000                               |
@@ -186,14 +189,16 @@ export class ChaveDto {
   chave!: string;
 }
 
-export class MandarDto extends ChaveDto {
+export class CorrecaoDto extends ChaveDto {
   @Matches(/^[0-9a-f]{32}$/, { message: VERSAO })
   versao!: string;
 
   @IsString({ message: PIN })
   @MaxLength(20, { message: PIN })
   pin!: string;
+}
 
+export class MandarDto extends CorrecaoDto {
   @Opcional()
   @IsString({ message: CONFIRMACAO })
   @MaxLength(40, { message: CONFIRMACAO })

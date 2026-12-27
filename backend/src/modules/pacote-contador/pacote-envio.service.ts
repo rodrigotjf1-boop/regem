@@ -9,17 +9,20 @@ import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import { conflito, exigirPresidente, linhas, mudou, naoAchei, quemFaz, recusa, type Executor } from '../governo/governo.comum';
 import { CobrarDto, MandarDto, OutroLinkDto } from './dto/pacote.dto';
 import { lerAjustes } from './pacote-ajustes.service';
+import { PacoteComparacaoService, type Refeitos } from './pacote-comparacao.service';
 import { PacoteMesService } from './pacote-mes.service';
 import { fraseDoRecado, PacotePessoasService, type PessoaNaTela } from './pacote-pessoas.service';
 import { PacotePinService } from './pacote-pin.service';
 import { PacoteRecadosService } from './pacote-recados.service';
-import { quantasFaltam } from './pacote.composicao';
+import { partesNaFrase, quantasFaltam } from './pacote.composicao';
 import { anotar, auditar, exigirDisponivel, naVezDaEmpresa, origemDe } from './pacote.comum';
 import { asQueVao, conferidas, conferirOEnviar, semQuemRecebaEmPalavras, versaoDoMes } from './pacote.envio';
-import { gravarArquivos, gravarLeitura, gravarRetratos, gravarSoma, historicoDe, lerMeses, mesPara, resumosDasPartes, soEstasPartes, type MesGuardado } from './pacote.guardado';
+import {
+  gravarArquivos, gravarLeitura, gravarRetratos, gravarSoma, historicoDe, lerArquivos, lerMes, lerMeses, mesPara, resumosDasPartes, soEstasPartes, type MesGuardado,
+} from './pacote.guardado';
 import { mandarLink } from './pacote.links';
-import { cobradaNoDia, fraseDoQueSaiu, naoCobra, type LinkMandado } from './pacote.mandado';
-import { partesDe, partesDoMes, type ParteId } from './pacote.partes';
+import { cobradaNoDia, fraseDoQueSaiu, mudouDepoisDoEnvio, naoCobra, type LinkMandado } from './pacote.mandado';
+import { PARTES, partesDe, partesDoMes, type ParteId } from './pacote.partes';
 import { partesDoLink, quemRecebeu, type Envio, type PartesDoLink } from './pacote.recebimento';
 import { retratar } from './pacote.retrato';
 import { comMaiuscula, daPessoa, mesEscrito, quandoFoi, soONome } from './pacote.textos';
@@ -40,13 +43,14 @@ export type Cobrada = { mes: string; frase: string; recado: string | null };
 /** A mesma pessoa não recebe mais do que isto num dia: a caixa dela não é lugar de teste. */
 const LINKS_POR_DIA = 5;
 const asMesmas = (a: readonly string[], b: readonly string[]): boolean => [...new Set(a)].sort().join() === [...new Set(b)].sort().join();
-const chaveUsada = () => conflito('Este toque já foi usado para outra coisa. Abra de novo e repita.', 'CHAVE_USADA');
+export const chaveUsada = () => conflito('Este toque já foi usado para outra coisa. Abra de novo e repita.', 'CHAVE_USADA');
 
 @Injectable()
 export class PacoteEnvioService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly mes: PacoteMesService,
+    private readonly comparacao: PacoteComparacaoService,
     private readonly pessoas: PacotePessoasService,
     private readonly pin: PacotePinService,
     private readonly recados: PacoteRecadosService,
@@ -101,8 +105,8 @@ export class PacoteEnvioService {
   }
 
   /**
-   * "Mandar outro" (PC-4): o link novo de uma pessoa, com o que ela cuida hoje. O anterior para, e os arquivos são os do dia do envio. A parte que ainda não
-   * tinha ido a ninguém é lida e guardada agora: o que estava guardado dela nunca saiu daqui.
+   * "Mandar outro" (PC-4): o link novo de uma pessoa, com o que ela cuida hoje. O anterior para, e os arquivos são os do dia do envio; os da equipe, que já se
+   * apagaram, saem de novo se nada mudou neles. A parte que ainda não tinha ido a ninguém é lida e guardada agora: o que estava guardado dela nunca saiu daqui.
    */
   async outroLink(u: AuthUser, mesPedido: string, corpo: unknown): Promise<Mandado> {
     exigirDisponivel();
@@ -119,6 +123,8 @@ export class PacoteEnvioService {
     if (!asMesmas(link.partes, d.partes)) throw mudou(await this.mes.ver(u, null, { mes: m.mes }));
     await this.pessoas.exigirCanais(tenantId);
     await this.cabeOutro(this.db, tenantId, pessoa);
+    const jaForam = link.partes.filter((p) => !link.nunca.includes(p));
+    const refeitos = await this.refazerOsApagados(u, m, jaForam);
     if (link.novas.length) await this.pin.conferir(u, 'envio', d.pin ?? '');
     const agora = link.nunca.length ? await this.lerAgora(tenantId, m.mes, link.nunca) : null;
 
@@ -128,7 +134,11 @@ export class PacoteEnvioService {
       // Enquanto esta esperava a vez, podem ter mudado o contato, o que a pessoa cuida ou o que já foi a alguém.
       const nesta = await this.paraOutro(tx, tenantId, m.id, pessoa);
       if (!(await aMesma(tx, tenantId, pessoa)) || JSON.stringify(nesta.link) !== JSON.stringify(link)) return { mudou: true };
+      // Uma correção no meio do caminho já refez os arquivos com o que mudou, e a rotina pode ter acabado de apagar os que ainda estavam aqui.
+      const osMesmos = asMesmas(await this.comparacao.apagadas(tx, tenantId, m.id, jaForam), refeitos?.apagadas ?? []);
+      if (!osMesmos || (refeitos && (await lerMes(tx, tenantId, m.mes, true))?.versao !== m.versao)) return { mudou: true };
       await this.cabeOutro(tx, tenantId, pessoa);
+      if (refeitos?.partes.length) await gravarArquivos(tx, tenantId, m.id, refeitos.partes, refeitos.arquivos);
       if (agora) {
         await gravarRetratos(tx, tenantId, m.id, agora.compostas.map((c) => retratar(c, agora.lido, c.ligada)), agora.lido.lidoEm);
         await gravarArquivos(tx, tenantId, m.id, link.nunca, agora.arquivos);
@@ -189,8 +199,8 @@ export class PacoteEnvioService {
 
   // ─── As conferências ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** O mês que já foi. Antes do envio não há link para trocar nem recibo para cobrar. */
-  private async oMandado(tenantId: string, pedido: string): Promise<MesGuardado> {
+  /** O mês que já foi. Antes do envio não há link para trocar, recibo para cobrar nem correção para mandar. */
+  async oMandado(tenantId: string, pedido: string): Promise<MesGuardado> {
     const { mes, guardado } = await this.mes.oMes(tenantId, pedido);
     if (!guardado?.mandadoEm) throw conflito(`${comMaiuscula(mesEscrito(mes))} ainda não foi mandado.`, 'AINDA_NAO_FOI');
     return guardado;
@@ -199,11 +209,26 @@ export class PacoteEnvioService {
   /** Este toque já mandou um link? A mesma chave para outra pessoa, ou com outras partes, não é o mesmo toque. */
   private async jaSaiu(ex: Executor, tenantId: string, m: MesGuardado, d: OutroLinkDto): Promise<boolean> {
     const [foi] = linhas(await ex.execute(sql`
-      select pessoa_id::text as "pessoaId", partes from pacote_envio where mes_id = ${m.id}::uuid and tenant_id = ${tenantId}::uuid and chave = ${d.chave}::uuid`));
+      select v.pessoa_id::text as "pessoaId", v.partes, exists (select 1 from pacote_correcao c where c.mes_id = v.mes_id and c.tenant_id = v.tenant_id and c.chave = v.chave) as correcao
+        from pacote_envio v where v.mes_id = ${m.id}::uuid and v.tenant_id = ${tenantId}::uuid and v.chave = ${d.chave}::uuid`));
     if (!foi) return false;
     // A parte que deixou de ter de onde sair no meio do caminho pode ter ficado de fora do que foi.
-    if (m.chave === d.chave || foi.pessoaId !== d.pessoaId || !(foi.partes as ParteId[]).every((p) => d.partes.includes(p))) throw chaveUsada();
+    if (m.chave === d.chave || foi.correcao || foi.pessoaId !== d.pessoaId || !(foi.partes as ParteId[]).every((p) => d.partes.includes(p))) throw chaveUsada();
     return true;
+  }
+
+  /** Os arquivos da equipe se apagam quando os links vencem. Com diferença desde o envio, eles só voltam pela correção: por aqui, a mudança entraria calada. */
+  private async refazerOsApagados(u: AuthUser, m: MesGuardado, partes: readonly ParteId[]): Promise<(Refeitos & { apagadas: ParteId[] }) | null> {
+    const { tenantId } = u;
+    const apagadas = await this.comparacao.apagadas(this.db, tenantId, m.id, partes);
+    if (!apagadas.length) return null;
+    const c = await this.comparacao.comparar(tenantId, m, { partes: apagadas, comArquivos: true });
+    const mudaram = c.partes.filter((p) => p.mudancas.length).map((p) => p.id);
+    if (mudaram.length) {
+      await this.comparacao.gravar(tenantId, c);
+      throw conflito(`${mudouDepoisDoEnvio(mudaram)}. Mande a correção antes, com o antes e o depois.`, 'MUDOU_DEPOIS', { agora: await this.mes.ver(u, null, { mes: m.mes }) });
+    }
+    return { ...(await this.comparacao.refazer(c, apagadas)), apagadas };
   }
 
   private async paraOutro(ex: Executor, tenantId: string, mesId: string, pessoa: PessoaNaTela): Promise<{ link: PartesDoLink; tinha: boolean }> {
@@ -234,18 +259,22 @@ export class PacoteEnvioService {
     throw conflito(`${comMaiuscula(mesEscrito(m.mes))} já foi mandado em ${quando}${m.mandadoPor ? `, por ${m.mandadoPor}` : ''}.`, 'JA_MANDADO', { em: m.mandadoEm!.toISOString(), por: m.mandadoPor });
   }
 
-  /** Os links de um toque e em que pé está o e-mail de cada um. */
-  private async oQueSaiu(tenantId: string, m: Pick<MesGuardado, 'id' | 'mes' | 'chave'>, chave: string): Promise<Mandado> {
+  /** Os links de um toque e em que pé está o e-mail de cada um. `saiu`: a frase de quando todos foram, quando ela não é a do envio nem a do link de uma pessoa. */
+  async oQueSaiu(tenantId: string, m: Pick<MesGuardado, 'id' | 'mes' | 'chave'>, chave: string, saiu?: string): Promise<Mandado> {
     const envios = linhas(await this.db.execute(sql`
-      select x.id::text as id, x.pessoa_id::text as "pessoaId", x.tipo, p.nome from pacote_envio x join pacote_pessoa p on p.id = x.pessoa_id and p.tenant_id = x.tenant_id
+      select x.id::text as id, x.pessoa_id::text as "pessoaId", x.tipo, x.partes, x.vence_em > now() as vale, p.nome
+        from pacote_envio x join pacote_pessoa p on p.id = x.pessoa_id and p.tenant_id = x.tenant_id
        where x.mes_id = ${m.id}::uuid and x.tenant_id = ${tenantId}::uuid and x.chave = ${chave}::uuid order by x.criado_em, x.id`));
     const recados = (await this.recados.situacoes(this.db, tenantId, 'envio_id', envios.map((e) => e.id))).filter((r) => r.tipo === 'link');
     const links = envios.map(({ id, pessoaId, nome }): LinkMandado => {
       const r = recados.find((x) => x.de === id);
       return { pessoaId, nome, recado: r ? fraseDoRecado(r) : null };
     });
-    const saiu = m.chave === chave ? 'Mandado. Esta tela mostra quando cada um confirmar.' : FOI_A_UM[envios[0].tipo as 'mes' | 'outro'](soONome(envios[0].nome));
-    return { mes: m.mes, frase: fraseDoQueSaiu(saiu, links), links };
+    const foi = saiu ?? (m.chave === chave ? 'Mandado. Esta tela mostra quando cada um confirmar.' : FOI_A_UM[envios[0].tipo as 'mes' | 'outro'](soONome(envios[0].nome)));
+    // Com o link valendo, nenhum arquivo se apaga: o que falta aqui já faltava, e não deu para refazer.
+    const semArquivo = await this.comparacao.apagadas(this.db, tenantId, m.id, PARTES.filter((p) => envios.some((e) => e.vale && e.partes.includes(p))));
+    const falta = semArquivo.length ? ` O arquivo se apagou, e agora não deu para fazer de novo: ${partesNaFrase(semArquivo)}.` : '';
+    return { mes: m.mes, frase: fraseDoQueSaiu(foi, links) + falta, links };
   }
 }
 
@@ -254,7 +283,7 @@ const FOI_A_UM: Readonly<Record<Exclude<Envio['tipo'], 'correcao'>, (nome: strin
 };
 
 /** Esta pessoa está na lista, com o contato conferido e, se a tela disse a versão, como a tela a mostrou. */
-async function aMesma(tx: Executor, tenantId: string, p: { id: string; versao?: number }): Promise<boolean> {
+export async function aMesma(tx: Executor, tenantId: string, p: { id: string; versao?: number }): Promise<boolean> {
   const [r] = linhas(await tx.execute(sql`
     select versao from pacote_pessoa where id = ${p.id}::uuid and tenant_id = ${tenantId}::uuid and removida_em is null and confirmado_em is not null`));
   return !!r && (p.versao === undefined || Number(r.versao) === p.versao);
