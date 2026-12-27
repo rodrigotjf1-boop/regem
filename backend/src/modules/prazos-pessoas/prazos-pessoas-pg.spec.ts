@@ -9,6 +9,7 @@ import { escreverXlsx } from '../../common/escrever-planilha';
 import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { DRIZZLE } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { ModuloService } from '../modulo/modulo.service';
 import { DE_FABRICA } from './ajustes';
 import { BancoDosPrazos, recusaDe, SCHEMA, SO_O_RELOGIO, URL_PG, type Cenario } from './banco-dos-prazos.teste-spec';
 import { convencaoDaLoja, lerConvencoes } from './convencao.leitura';
@@ -25,6 +26,7 @@ import { PrazosPessoasSaidaService } from './prazos-pessoas-saida.service';
 import { PrazosPessoasSindicatoService } from './prazos-pessoas-sindicato.service';
 import { PrazosPessoasController } from './prazos-pessoas.controller';
 import { PrazosPessoasModule } from './prazos-pessoas.module';
+import { gravarRespostas } from './prazos-pessoas.respostas.teste-spec';
 import { oQueVe, travaDaEmpresa } from './prazos-pessoas.comum';
 import { lerEquipe, lerLojas } from './prazos-pessoas.leitura';
 import { PrazosPessoasService } from './prazos-pessoas.service';
@@ -1888,10 +1890,22 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
 
     it('o menu da gerência segue o ajuste do presidente, e a loja escolhida em cima recorta a lista dele', async () => {
       const menu = async (u: AuthUser) => (await pedir(u, 'GET /disponivel')).corpo.disponivel;
+      // O item do menu sai da resposta que ele já lê. Quem não tem o item não recebe nem a chave.
+      const chaves = async () =>
+        Promise.all([c.presidente, c.gerente, { ...c.gerente, categoria: 'supervisao' }].map(async (u) => (await new ModuloService(banco.db, semTrilha).meus(u as AuthUser)).prazos_pessoas));
       expect([await menu(c.presidente), await menu(c.gerente)]).toEqual([true, true]);
+      expect(await chaves()).toEqual([true, true, undefined]);
       const { versao } = (await pedir(c.presidente, 'GET /ajustes')).corpo;
       expect((await pedir(c.presidente, 'POST /ajustes', { corpo: { versao, gerenciaVe: false } })).status).toBe(200);
       expect([await menu(c.presidente), await menu(c.gerente)]).toEqual([true, false]);
+      expect(await chaves()).toEqual([true, undefined, undefined]);
+      process.env.PRAZOS_DAS_PESSOAS = '';
+      try {
+        const desligada = await new ModuloService(banco.db, semTrilha).meus(c.presidente);
+        expect(Object.keys(desligada)).not.toContain('prazos_pessoas');
+      } finally {
+        process.env.PRAZOS_DAS_PESSOAS = '1';
+      }
       expect(await pedir(c.gerente, 'GET /')).toMatchObject({ status: 403, corpo: { code: 'SO_PRESIDENTE' } });
 
       const quantas = async (loja?: string) => (await pedir(c.presidente, 'GET /', { loja })).corpo.contagem.todos;
@@ -1966,6 +1980,10 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       expect(grande).toMatchObject({ status: 413, corpo: { code: 'PLANILHA_GRANDE', message: expect.stringMatching(/^A planilha passa de 2 MB\./) } });
       const demais = await pedir(c.presidente, 'POST /prazos/:id/pagamento', { ...igor, corpo: envio({ dia: HOJE, versao, pedido: randomUUID() }, Buffer.alloc(10 * 1024 * 1024 + 1), 'foto.jpg') });
       expect(demais.status).toBe(413);
+    });
+
+    it('cada tela do roteiro recebe o que a porta devolve de verdade', async () => {
+      await gravarRespostas(banco, { pedir, envio, idDa, apelidoDe }, { hoje: HOJE, pin: PIN, pdf: PDF });
     });
   });
 
