@@ -11,6 +11,7 @@ import { ResponsiveTable, type Column } from '@/components/ui/responsive-table';
 import { cn } from '@/lib/utils';
 import { ACOES_EQUIPAMENTO } from '@/lib/auditoria-equipamentos';
 import { ACOES_KDS } from '@/lib/auditoria-kds';
+import { ACOES_DO_PACOTE } from '@/lib/auditoria-pacote';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -38,6 +39,7 @@ const TIPO_LABEL: Record<string, string> = {
   gamificacao: 'Gamificação',
   modulos: 'Módulos & apps',
   producao: 'Produção',
+  pacote_contador: 'Pacote do contador',
 };
 const tipoLabel = (t?: string | null) =>
   (t && (TIPO_LABEL[t] ?? t)) || '—';
@@ -78,6 +80,8 @@ const ACAO_LABEL: Record<string, string> = {
   ...ACOES_EQUIPAMENTO,
   // KDS: finalizar a tela, cancelar pedido, etapas, destinos e alertas (as mesmas do histórico do KDS)
   ...ACOES_KDS,
+  // o pacote do contador: quem recebe, o envio, a correção, o link, a cobrança, a resposta e os ajustes
+  ...ACOES_DO_PACOTE,
 };
 const acaoLabel = (a: string) => ACAO_LABEL[a] ?? a.replace(/_/g, ' ');
 
