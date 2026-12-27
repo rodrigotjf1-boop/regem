@@ -27,6 +27,7 @@ import { FichasService } from '../fichas/fichas.service';
 import { exigirUnidade, unidadeOuPadrao } from '../estoque/unidades';
 import { arredondarEstoque, chaveUnidade, fatorParaEstoque, unidadesDoProduto } from '../../common/conversao-unidade';
 import { exigirBooleano } from '../../common/exigir';
+import { regraDaEtapa } from '../../common/adicionais';
 import { alergenosDoProduto, lerMarcacaoDeAlergenos, seloQueContradiz, type MarcacaoDeAlergenos } from '../../common/alergenos';
 import { lerAlergenosDoCardapio } from '../cardapio/alergenos-do-cardapio';
 import { linhaDaConferencia } from '../cardapio/conferencia-dos-avisos';
@@ -2019,10 +2020,18 @@ export class ProdutoService {
     // PDV) e a mesma régua de "fora de venda" do cardápio (`origensForaDeVenda`: a opção de origem desativada, esgotada,
     // apagada ou pausada no Regem — V74). Duas leituras a mais cada, no lote — o poller do GoGeM tem 15 s.
     const origensDasOpcoes = [...new Set(opcoes.map((o) => o.origemOpcaoId).filter(Boolean))] as string[];
-    const [fotosDasOpcoes, foraDeVenda] = await Promise.all([
+    const origensDasEtapas = [...new Set(grupos.map((g) => g.origemComplementoId).filter(Boolean))] as string[];
+    const [fotosDasOpcoes, foraDeVenda, etapasDeOrigem] = await Promise.all([
       this.fotosDasOpcoes(tenantId, opcoes),
       origensForaDeVenda(this.db, tenantId, origensDasOpcoes),
+      origensDasEtapas.length
+        ? this.db
+            .select({ id: complemento.id, regra: complemento.regra })
+            .from(complemento)
+            .where(and(eq(complemento.tenantId, tenantId), inArray(complemento.id, origensDasEtapas)))
+        : Promise.resolve([] as { id: string; regra: string }[]),
     ]);
+    const regraDaOrigem = new Map(etapasDeOrigem.map((c) => [c.id, c.regra]));
     // Pausa por estoque DA LOJA do dispositivo (mig 260); sem loja, o campo antigo.
     const pausasCat = unidadeId ? await pausasPorProduto(this.db, tenantId) : null;
     const itens = (produtos as any[]).map((p) => {
@@ -2055,6 +2064,9 @@ export class ProdutoService {
           max: g.max,
           obrigatorio: g.obrigatorio,
           ordem: g.ordem,
+          // uma | varias_sem_repeticao | varias_com_repeticao (a mesma do cardápio digital). Só em 'varias_com_repeticao' o cliente
+          // escolhe a mesma opção mais de uma vez — o combo de 4 sanduíches com 3 opções saía "Esgotado" no totem (26/12/2026).
+          regra: regraDaEtapa(g.origemComplementoId ? regraDaOrigem.get(g.origemComplementoId) : null, g.max),
           opcoes: (opcoesPorGrupo.get(g.id) ?? []).map((o) => ({
             id: o.id,
             nome: o.nome,

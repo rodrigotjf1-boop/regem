@@ -682,7 +682,68 @@ descrever('"Publicar nas integrações" (Postgres real)', () => {
     expect((await svc.canais(t2, us2[0])).tv).toBe(false);
     // O totem: o registro dos avisos do GoGeM (da empresa inteira, aqui).
     await gogemRegistrado(t);
-    expect(await svc.canais(t, us[0])).toEqual({ totem: true, tv: false, semConexao: false });
+    expect(await svc.canais(t, us[0])).toEqual({ totem: true, tv: false, semConexao: false, naoFecham: {} });
+  });
+
+  // Pergunta do dono (26/12/2026): "por que alguns combos no totem estão como esgotado? … no gestor do catálogo, no totem, está
+  // no ar". A Gestão só olhava a pausa e o estoque; o totem tira de venda o produto com etapa que não dá para completar.
+  it('com o totem ligado, diz os produtos que ele mostra como esgotado porque a etapa não tem opções que bastem', async () => {
+    const { t, us } = await empresa(1);
+    const { t: outra } = await empresa(1);
+    let n = 0;
+    const monta = async (
+      emp: string,
+      nome: string,
+      etapas: { nome: string; regra?: string; min?: number; max?: number; obrigatorio?: boolean; opcoes: ('à venda' | 'esgotada' | 'apagada')[] }[],
+      ativo = true,
+    ) => {
+      const p = await produto(emp, nome);
+      if (!ativo) await q(`update produto set ativo = false where id = $1`, [p]);
+      for (const [i, e] of etapas.entries()) {
+        const origem = e.regra
+          ? (await q(`insert into complemento (tenant_id, nome, regra) values ($1, $2, $3) returning id`, [emp, e.nome, e.regra]))[0].id
+          : null;
+        const g = (
+          await q(
+            `insert into complemento_grupo (tenant_id, produto_id, nome, tipo, min, max, obrigatorio, ordem, origem_complemento_id)
+             values ($1, $2, $3, 'adicionar', $4, $5, $6, $7, $8) returning id`,
+            [emp, p, e.nome, e.min ?? 0, e.max ?? null, e.obrigatorio ?? false, i, origem],
+          )
+        )[0].id;
+        for (const o of e.opcoes) {
+          n += 1;
+          const orig = (await q(`insert into opcao (tenant_id, nome, esgotado) values ($1, $2, $3) returning id`, [emp, `Opção ${n}`, o === 'esgotada']))[0].id;
+          await q(
+            `insert into complemento_opcao (tenant_id, grupo_id, nome, origem_opcao_id, deleted_at) values ($1, $2, $3, $4, case when $5 then now() end)`,
+            [emp, g, `Opção ${n}`, orig, o === 'apagada'],
+          );
+        }
+      }
+      return p;
+    };
+    const v = 'à venda' as const;
+    // Pede 4 diferentes e tem 3 à venda (uma esgotada, uma apagada): ninguém completa.
+    const trava = await monta(t, 'Quatro diferentes', [{ nome: 'Sanduíches', regra: 'varias_sem_repeticao', min: 4, max: 4, opcoes: [v, v, v, 'esgotada', 'apagada'] }]);
+    // A mesma conta com repetição: com uma opção já dá.
+    await monta(t, 'Quatro com repetição', [{ nome: 'Sanduíches', regra: 'varias_com_repeticao', min: 4, max: 4, opcoes: [v] }]);
+    // Com repetição e nenhuma à venda; e a 1ª etapa que trava, na ordem, é a que aparece.
+    const semNada = await monta(t, 'Nenhuma à venda', [
+      { nome: 'Extras', opcoes: ['esgotada'] },
+      { nome: 'Bebida', regra: 'varias_com_repeticao', obrigatorio: true, max: 2, opcoes: ['esgotada'] },
+      { nome: 'Molho', regra: 'uma', obrigatorio: true, max: 1, opcoes: ['esgotada'] },
+    ]);
+    // Exatamente o que pede; o opcional; o inativo; e o de outra empresa: fora da lista.
+    await monta(t, 'Bastam', [{ nome: 'Dois sabores', min: 2, max: 2, opcoes: [v, v] }]);
+    await monta(t, 'Opcional', [{ nome: 'Extras', max: 5, opcoes: [] }]);
+    await monta(t, 'Inativo', [{ nome: 'Bebida', obrigatorio: true, opcoes: [] }], false);
+    await monta(outra, 'De outra empresa', [{ nome: 'Bebida', obrigatorio: true, opcoes: [] }]);
+    // Sem o totem ligado, a lista nem vai.
+    expect(await svc.canais(t, us[0])).toEqual({ totem: false, tv: false, semConexao: false });
+    await gogemRegistrado(t);
+    expect((await svc.canais(t, us[0])).naoFecham).toEqual({
+      [trava]: { etapa: 'Sanduíches', pede: 4, tem: 3 },
+      [semNada]: { etapa: 'Bebida', pede: 1, tem: 0 },
+    });
   });
 
   it('TT-3, na nuvem: o GoGeM registrado recebe o "leia agora"; sem registro, nada sai; a recusa e a falta de confirmação ficam "guardado"', async () => {
@@ -778,6 +839,11 @@ descrever('"Publicar nas integrações" (Postgres real)', () => {
       corpoDaNuvem = { tenantId: t, totem: true, tv: false, semConexao: false };
       expect(await svc.canaisDaTela(t, us[0], nuvem)).toEqual({ totem: true, tv: false, semConexao: false });
       expect(pedidos[pedidos.length - 1].url).toBe(`https://nuvem.exemplo.test/api/v1/integracoes/loja/publicar/canais?unidade=${us[0]}`);
+      // Os produtos que o totem mostra como esgotado passam como a nuvem disse; forma errada não entra.
+      corpoDaNuvem = { tenantId: t, totem: true, tv: false, naoFecham: { [p]: { etapa: 'Bebida', pede: 1, tem: 0 } } };
+      expect(await svc.canaisDaTela(t, us[0], nuvem)).toEqual({ totem: true, tv: false, semConexao: false, naoFecham: { [p]: { etapa: 'Bebida', pede: 1, tem: 0 } } });
+      corpoDaNuvem = { tenantId: t, totem: true, tv: false, naoFecham: ['x'] };
+      expect(await svc.canaisDaTela(t, us[0], nuvem)).toEqual({ totem: true, tv: false, semConexao: false });
       const caiu = (async () => {
         throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
       }) as any;

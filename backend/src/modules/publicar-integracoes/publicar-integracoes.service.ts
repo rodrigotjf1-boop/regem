@@ -4,6 +4,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { ehServidorLocal } from '../../common/modo';
 import { ifoodPeloOrzuniLigado } from '../../common/ifood-pelo-orzuni';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { produtosQueNaoFecham } from '../cardapio/etapas-sem-como-fechar';
 import { lerRegistroDoGogem, registroDoGogem } from '../gogem/credencial-gogem';
 import { GogemPublishService } from '../gogem/gogem-publish.service';
 import { CLIENTE_DA_TV } from '../integracao-api/catalogo-integracao';
@@ -344,7 +345,8 @@ export class PublicarIntegracoesService {
       this.log.warn(`canais da Gestão do catálogo sem a nuvem (${r.ok ? 'a nuvem respondeu sem o totem e a TV' : r.motivo})`);
       return { totem: null, tv: null, semConexao: true };
     }
-    return { totem: r.corpo.totem, tv: r.corpo.tv, semConexao: false };
+    const { totem, tv, naoFecham } = r.corpo;
+    return { totem, tv, semConexao: false, ...(naoFecham && typeof naoFecham === 'object' && !Array.isArray(naoFecham) ? { naoFecham } : {}) };
   }
 
   /** Na nuvem: o registro de avisos do GoGeM (o mesmo do "Publicar") e o token do RegeMBoard com a disponibilidade. */
@@ -356,7 +358,14 @@ export class PublicarIntegracoesService {
         return null;
       }),
     ]);
-    return { totem: registro === 'nao_lido' ? null : registro != null, tv, semConexao: false };
+    const totem = registro === 'nao_lido' ? null : registro != null;
+    if (!totem) return { totem, tv, semConexao: false };
+    // O "Esgotado" do totem que não é pausa nem estoque: a etapa sem opções que bastem. A falha não derruba as colunas.
+    const naoFecham = await produtosQueNaoFecham(this.db, tenantId).catch((e: any) => {
+      this.log.warn(`as etapas sem como fechar não lidas (empresa ${tenantId}): ${e?.code ? `[${e.code}] ` : ''}${e?.message ?? e}`);
+      return undefined;
+    });
+    return { totem, tv, semConexao: false, ...(naoFecham ? { naoFecham } : {}) };
   }
 
   /**
