@@ -35528,6 +35528,822 @@
         ]
       }
     },
+    "/api/v1/compras-prontas/disponivel": {
+      "get": {
+        "operationId": "ComprasProntasController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/pedidos": {
+      "get": {
+        "operationId": "ComprasProntasController_listarPedidos",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/pedidos/refazer": {
+      "post": {
+        "operationId": "ComprasProntasController_refazer",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/pedidos/{id}": {
+      "get": {
+        "operationId": "ComprasProntasController_verPedido",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/pedidos/{id}/quantidades": {
+      "post": {
+        "operationId": "ComprasProntasController_mudarQuantidades",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/pedidos/{id}/voltar": {
+      "post": {
+        "operationId": "ComprasProntasController_voltarAConta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/pedidos/{id}/abrir": {
+      "post": {
+        "operationId": "ComprasProntasController_abrirPedido",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/pedidos/{id}/pedir-ao-presidente": {
+      "post": {
+        "operationId": "ComprasProntasController_pedirAoPresidente",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/envios/previa": {
+      "post": {
+        "operationId": "ComprasProntasController_previaDoEnvio",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/envios": {
+      "post": {
+        "operationId": "ComprasProntasController_mandar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/envios/{id}/resolver": {
+      "post": {
+        "operationId": "ComprasProntasController_resolverEnvio",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/envios/{id}/resposta": {
+      "post": {
+        "operationId": "ComprasProntasController_marcarResposta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/pin": {
+      "get": {
+        "operationId": "ComprasProntasController_lerPin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/precos": {
+      "get": {
+        "operationId": "ComprasProntasController_listarPrecos",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/precos/{itemId}": {
+      "get": {
+        "operationId": "ComprasProntasController_verPreco",
+        "parameters": [
+          {
+            "name": "itemId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/precos/{itemId}/mercado": {
+      "get": {
+        "operationId": "ComprasProntasController_procurarNoMercado",
+        "parameters": [
+          {
+            "name": "itemId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      },
+      "post": {
+        "operationId": "ComprasProntasController_ligarAoMercado",
+        "parameters": [
+          {
+            "name": "itemId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/precos/{itemId}/de-proposito": {
+      "post": {
+        "operationId": "ComprasProntasController_dizerDeProposito",
+        "parameters": [
+          {
+            "name": "itemId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/cotacoes": {
+      "get": {
+        "operationId": "ComprasProntasController_listarCotacoes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      },
+      "post": {
+        "operationId": "ComprasProntasController_criarCotacao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/cotacoes/preparar/{itemId}": {
+      "get": {
+        "operationId": "ComprasProntasController_prepararCotacao",
+        "parameters": [
+          {
+            "name": "itemId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/cotacoes/{id}": {
+      "get": {
+        "operationId": "ComprasProntasController_verCotacao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/cotacoes/{id}/propostas/{texto}/ler": {
+      "post": {
+        "operationId": "ComprasProntasController_lerProposta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "texto",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/cotacoes/{id}/propostas/{texto}": {
+      "post": {
+        "operationId": "ComprasProntasController_anotarProposta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "texto",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/cotacoes/{id}/pedir": {
+      "post": {
+        "operationId": "ComprasProntasController_pedirComACotacao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/cotacoes/{id}/encerrar": {
+      "post": {
+        "operationId": "ComprasProntasController_encerrarCotacao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/ajustes": {
+      "get": {
+        "operationId": "ComprasProntasController_lerAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      },
+      "post": {
+        "operationId": "ComprasProntasController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/modelo": {
+      "get": {
+        "operationId": "ComprasProntasController_lerModelo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      },
+      "post": {
+        "operationId": "ComprasProntasController_mandarModelo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/fornecedores/{id}/entrega": {
+      "get": {
+        "operationId": "ComprasProntasController_lerEntrega",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      },
+      "post": {
+        "operationId": "ComprasProntasController_salvarEntrega",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
+    "/api/v1/compras-prontas/fornecedores/{id}/aceite": {
+      "post": {
+        "operationId": "ComprasProntasController_salvarAceite",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ComprasProntas"
+        ]
+      }
+    },
     "/api/v1/admissoes/previa": {
       "post": {
         "operationId": "AdmissaoController_previa",
