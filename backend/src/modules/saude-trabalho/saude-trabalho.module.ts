@@ -11,6 +11,7 @@ import { SaudeTrabalhoEntregasService } from './saude-trabalho-entregas.service'
 import { SaudeTrabalhoGruposService } from './saude-trabalho-grupos.service';
 import { SaudeTrabalhoPapelService } from './saude-trabalho-papel.service';
 import { SaudeTrabalhoController } from './saude-trabalho.controller';
+import { SaudeTrabalhoRotina } from './saude-trabalho.rotina';
 import { SaudeTrabalhoService } from './saude-trabalho.service';
 
 // Saúde e segurança do trabalho (fase SS1, mig 632): o exame, os treinos e o equipamento de cada pessoa, só as datas. Só NUVEM: registrado
@@ -22,7 +23,7 @@ import { SaudeTrabalhoService } from './saude-trabalho.service';
   controllers: [SaudeTrabalhoController, MinhaSaudeController, SaudeDoTrabalhadorController],
   providers: [
     SaudeTrabalhoService, SaudeTrabalhoAnotarService, SaudeTrabalhoEntregasService, SaudeTrabalhoPapelService, SaudeTrabalhoCelularService, SaudeTrabalhoClinicaService,
-    SaudeTrabalhoDatasService, SaudeTrabalhoGruposService, SaudeTrabalhoAjustesService, MinhaSaudeService,
+    SaudeTrabalhoDatasService, SaudeTrabalhoGruposService, SaudeTrabalhoAjustesService, MinhaSaudeService, SaudeTrabalhoRotina,
   ],
 })
 export class SaudeTrabalhoModule {}

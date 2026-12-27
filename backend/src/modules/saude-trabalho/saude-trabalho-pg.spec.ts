@@ -5,6 +5,7 @@ import { provaDoCelular } from './celular-pg.teste-spec';
 import { provaDaClinica } from './clinica-pg.teste-spec';
 import { provaDasDatasEDoPapel } from './datas-e-papel-pg.teste-spec';
 import { HOJE_DO_DESENHO } from './equipe-do-desenho.teste-spec';
+import { provaDoExpurgo } from './expurgo-pg.teste-spec';
 import { provaDaLeitura } from './leitura-pg.teste-spec';
 import { provaDaLista } from './lista-pg.teste-spec';
 
@@ -53,4 +54,5 @@ descrever('saúde e segurança do trabalho (Postgres real)', () => {
   provaDasDatasEDoPapel(banco);
   provaDoCelular(banco);
   provaDaClinica(banco);
+  provaDoExpurgo(banco);
 });
