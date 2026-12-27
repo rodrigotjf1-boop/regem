@@ -65,6 +65,7 @@ import { ImpressaoModule } from './modules/impressao/impressao.module';
 import { FiscalModule } from './modules/fiscal/fiscal.module';
 import { IbptModule } from './modules/fiscal/ibpt/ibpt.module';
 import { FiscalConferenciaModule } from './modules/fiscal-conferencia/fiscal-conferencia.module';
+import { PrazosPessoasModule } from './modules/prazos-pessoas/prazos-pessoas.module';
 import { DeliveryModule } from './modules/delivery/delivery.module';
 import { TefModule } from './modules/tef/tef.module';
 import { CardapioModule } from './modules/cardapio/cardapio.module';
@@ -166,6 +167,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       ContratacaoModule,
       // A conferência fiscal dos produtos (Financeiro › Notas fiscais › Conferência, fase FR1, mig 614) — tabelas só da nuvem.
       FiscalConferenciaModule,
+      // Pessoas › Prazos e sindicato (fase D1, mig 625): os prazos de cada pessoa, a convenção e o recado à contabilidade — tabelas só da nuvem;
+      // nasce desligado (`PRAZOS_DAS_PESSOAS=1`).
+      PrazosPessoasModule,
       // Vencimentos e cofre de documentos (fase V1, mig 602): os papéis da loja com o último dia seguro — tabelas só da nuvem.
       VencimentosModule,
       // O cardápio de papel (mig 616): a folha da mesa, a lista da porta e o texto da gráfica de braile — tabela só da nuvem.

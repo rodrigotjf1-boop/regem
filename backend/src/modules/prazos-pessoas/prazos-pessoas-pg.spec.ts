@@ -1,7 +1,13 @@
+import { Global, type INestApplication, Module, RequestMethod, ValidationPipe } from '@nestjs/common';
+import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import { APP_GUARD, NestFactory } from '@nestjs/core';
+import { JwtModule, JwtService } from '@nestjs/jwt';
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
+import { CloudOnlyGuard } from '../../common/cloud-only.guard';
 import { escreverXlsx } from '../../common/escrever-planilha';
 import { semSorteio } from '../../common/sem-sorteio.teste-spec';
+import { DRIZZLE } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { DE_FABRICA } from './ajustes';
 import { BancoDosPrazos, recusaDe, SCHEMA, SO_O_RELOGIO, URL_PG, type Cenario } from './banco-dos-prazos.teste-spec';
@@ -17,6 +23,8 @@ import { PrazosPessoasPinService } from './prazos-pessoas-pin.service';
 import { PrazosPessoasRecadoService } from './prazos-pessoas-recado.service';
 import { PrazosPessoasSaidaService } from './prazos-pessoas-saida.service';
 import { PrazosPessoasSindicatoService } from './prazos-pessoas-sindicato.service';
+import { PrazosPessoasController } from './prazos-pessoas.controller';
+import { PrazosPessoasModule } from './prazos-pessoas.module';
 import { oQueVe, travaDaEmpresa } from './prazos-pessoas.comum';
 import { lerEquipe, lerLojas } from './prazos-pessoas.leitura';
 import { PrazosPessoasService } from './prazos-pessoas.service';
@@ -1671,6 +1679,293 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       await expect(comFalha.mandar(c.presidente, null, dto)).rejects.toThrow('falha de propósito');
       await expect(new PrazosPessoasAjustesService(banco.db, semTrilha).salvar(c.presidente, { versao: (await ajustes.ler(c.presidente)).versao, gerenciaVe: false })).rejects.toThrow('falha de propósito');
       expect([await eventos(), (await ajustes.ler(c.presidente)).valores]).toEqual([[], DE_FABRICA]);
+    });
+  });
+
+  // ───────────────────────────── pela porta ─────────────────────────────
+
+  describe('pela porta da API, com os guardas de verdade', () => {
+    type Como = { vai?: string; consulta?: Record<string, string>; corpo?: object; loja?: string };
+    type Dita = { rota: string; status: number; corpo: any };
+    let app: INestApplication;
+    let jwt: JwtService;
+    let c: Cenario;
+
+    /** O módulo de verdade, com o banco e a trilha da spec. */
+    const subir = async (): Promise<INestApplication> => {
+      @Global()
+      @Module({ providers: [{ provide: DRIZZLE, useValue: banco.db }, { provide: AuditoriaService, useValue: auditoria }], exports: [DRIZZLE, AuditoriaService] })
+      class InfraTeste {}
+      @Module({
+        imports: [InfraTeste, JwtModule.register({ global: true, secret: 'segredo-do-teste-dos-prazos' }), PrazosPessoasModule], providers: [{ provide: APP_GUARD, useClass: CloudOnlyGuard }],
+      })
+      class AppTeste {}
+      const nova = await NestFactory.create(AppTeste, { logger: false });
+      nova.setGlobalPrefix('api/v1');
+      nova.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+      await nova.listen(0, '127.0.0.1');
+      return nova;
+    };
+    beforeAll(async () => {
+      app = await subir();
+      jwt = app.get(JwtService);
+    });
+    afterAll(() => app?.close());
+    beforeEach(async () => {
+      c = await banco.equipeDoPrototipo();
+    });
+
+    /** Cada rota como o controller a declara: a rota nova entra sozinha nas provas daqui. */
+    const ROTAS = Object.getOwnPropertyNames(PrazosPessoasController.prototype).flatMap((nome) => {
+      const metodo = nome === 'constructor' ? null : (PrazosPessoasController.prototype as any)[nome];
+      const caminho = metodo && Reflect.getMetadata(PATH_METADATA, metodo);
+      return typeof caminho === 'string' ? [`${RequestMethod[Reflect.getMetadata(METHOD_METADATA, metodo)]} /${caminho.replace(/^\//, '')}`] : [];
+    });
+    const SO_DO_PRESIDENTE = [
+      'GET /pin', 'GET /prazos/:id/comprovante', 'POST /prazos/:id/decidir', 'POST /prazos/:id/pagamento', 'POST /dados/planilha/previa', 'GET /antes-de-desligar/pessoas',
+      'GET /antes-de-desligar/:pessoa', 'POST /protecao/:pessoa', 'POST /sindicato', 'POST /sindicato/:id', 'POST /sindicato/:id/conferir', 'POST /sindicato/:id/confirmada',
+      'POST /sindicato/:id/apagar', 'GET /recado', 'POST /recado', 'GET /ajustes', 'POST /ajustes',
+    ];
+
+    const chamar = async (u: AuthUser | null, rota: string, { vai = '', consulta = {}, corpo, loja }: Como = {}, onde = app): Promise<Response> => {
+      const [metodo, caminho] = rota.split(' ');
+      const sessao = u && jwt.sign({ sub: u.colaboradorId, tenant: u.tenantId, cat: u.categoria, perm: u.permissoes, uni: u.unidadeId ?? undefined, nome: u.nome });
+      const arquivo = corpo instanceof FormData;
+      return fetch(`${await onde.getUrl()}/api/v1/prazos-pessoas${caminho.replace(/:\w+/, vai)}?${new URLSearchParams(consulta)}`, {
+        method: metodo,
+        headers: { ...(sessao ? { authorization: `Bearer ${sessao}` } : {}), ...(loja ? { 'x-unidade-id': loja } : {}), ...(corpo && !arquivo ? { 'content-type': 'application/json' } : {}) },
+        ...(corpo ? { body: arquivo ? corpo : JSON.stringify(corpo) } : {}),
+      });
+    };
+    const pedir = async (u: AuthUser | null, rota: string, como: Como = {}, onde = app): Promise<Dita> => {
+      const r = await chamar(u, rota, como, onde);
+      const texto = await r.text();
+      return { rota, status: r.status, corpo: /^[[{]/.test(texto) ? JSON.parse(texto) : texto };
+    };
+    const envio = (campos: Record<string, string>, bytes?: Buffer, nome = 'arquivo.pdf') => {
+      const f = new FormData();
+      for (const [k, v] of Object.entries(campos)) f.append(k, v);
+      if (bytes) f.append('arquivo', new Blob([new Uint8Array(bytes)]), nome);
+      return f;
+    };
+    const PDF = Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF');
+    const PLANILHA = escreverXlsx([['Nome', 'CPF', 'Admissão', 'Contrato', 'Salário', 'Últimas férias'], ['João Teles', '', '07/04/2025', 'CLT', 1820, ''], ['Fulano de Teste', '', '01/02/2025', 'CLT', 1900, '']]);
+
+    /** Uma volta por todas as rotas, com o corpo que a tela manda. Quem não pode recebe a recusa, que também é resposta. */
+    const umaVolta = async (u: AuthUser): Promise<Dita[]> => {
+      const ditas: Dita[] = [];
+      const faz = async (rota: string, como: Como = {}): Promise<any> => {
+        const r = await pedir(u, rota, como);
+        ditas.push(r);
+        return r.corpo;
+      };
+      const com = (versao?: string, extra: object = {}) => ({ versao: versao ?? '0'.repeat(24), pedido: randomUUID(), ...extra });
+      const id = (nome: string) => idDa(c, nome);
+      const { bruno, carla, helena } = c.gente;
+
+      await faz('GET /disponivel');
+      await faz('GET /pin');
+      const g: Record<string, any> = {};
+      for (const l of (await faz('GET /')).linhas) g[apelidoDe(c, l.id)] = await faz('GET /prazos/:id', { vai: l.id });
+      for (const nome of ['piso_elisa', 'ferias_davi']) await faz('GET /prazos/:id', { vai: id(nome) });
+
+      // A rescisão: o exame, a tela velha, o desfazer, o pagamento e o comprovante.
+      const igor = { vai: id('rescisao_igor') };
+      const exame = { acao: 'exame_feito', dia: HOJE };
+      const feito = await faz('POST /prazos/:id/anotar', { ...igor, corpo: com(g.rescisao_igor.versao, exame) });
+      await faz('POST /prazos/:id/anotar', { ...igor, corpo: com(g.rescisao_igor.versao, exame) });
+      const { gaveta } = await faz('POST /eventos/:id/desfazer', { vai: feito.evento.id, corpo: {} });
+      await faz('POST /prazos/:id/pagamento', { ...igor, corpo: envio({ dia: HOJE, versao: gaveta.versao, pedido: randomUUID() }, PDF, 'Pix da rescisão.pdf') });
+      await faz('GET /prazos/:id/comprovante', igor);
+
+      // A experiência: lembrar depois, renovar com o PIN e imprimir.
+      const ana = { vai: id('exper_ana') };
+      const { max } = g.exper_ana.acoes.find((a: any) => a.chave === 'adiar').dialogo.dia;
+      const adiada = await faz('POST /prazos/:id/adiar', { ...ana, corpo: com(g.exper_ana.versao, { ate: max }) });
+      await faz('POST /prazos/:id/decidir', { ...ana, corpo: com(adiada.gaveta.versao, { decisao: 'renovar', pin: PIN }) });
+      await faz('GET /prazos/:id/papel', ana);
+
+      // As férias: escolher, combinar, a tela velha, os dois papéis e o desfazer.
+      const data = { comeca: '2027-01-27', dias: 30 };
+      const { versao } = await faz('GET /ferias/:pessoa', { vai: bruno, consulta: { comeca: data.comeca } });
+      await faz('GET /ferias/:pessoa/meses', { vai: bruno });
+      const combinada = await faz('POST /ferias/:pessoa/combinar', { vai: bruno, corpo: com(versao, data) });
+      await faz('POST /ferias/:pessoa/combinar', { vai: bruno, corpo: com(versao, data) });
+      await faz('GET /prazos/:id/papel', { vai: combinada.linha });
+      await faz('GET /prazos/:id', { vai: combinada.linha.replace('papel_', 'pagar_') });
+      await faz('POST /prazos/:id/desfazer-ferias', { vai: combinada.linha, corpo: com(combinada.gaveta.versao) });
+
+      // A licença do pai: anotar, a tela velha e o dia em que nasceu.
+      const pai = { ...com((await faz('GET /licenca-pai')).pessoas.find((x: any) => x.id === bruno).versao), dia: '2027-02-15' };
+      await faz('POST /licenca-pai/:pessoa', { vai: bruno, corpo: pai });
+      await faz('POST /licenca-pai/:pessoa', { vai: bruno, corpo: { ...pai, pedido: randomUUID() } });
+      await faz('POST /prazos/:id/nasceu', { vai: id('pai_otavio'), corpo: com(g.pai_otavio.versao, { dia: HOJE }) });
+
+      // Os dados de cada pessoa, com e sem o salário, e a planilha.
+      const { pessoas } = await faz('GET /dados');
+      const de = (quem: string) => ({ id: quem, versao: pessoas.find((x: any) => x.id === quem).versao });
+      await faz('POST /dados', { corpo: { pessoas: [{ ...de(helena), admissao: '2024-02-05', ultimasFerias: '2025-03-10' }] } });
+      await faz('POST /dados', { corpo: { pessoas: [{ ...de(carla), salarioCentavos: 230000 }] } });
+      await faz('POST /dados/planilha/previa', { corpo: envio({}, PLANILHA, 'relação de dezembro.xlsx') });
+
+      // Antes de desligar e a proteção.
+      await faz('GET /antes-de-desligar/pessoas');
+      const conta = await faz('GET /antes-de-desligar/:pessoa', { vai: carla, consulta: { dia: HOJE } });
+      await faz('POST /protecao/:pessoa', { vai: carla, corpo: com(conta.protecao?.versao, { ate: '2027-06-17' }) });
+
+      // O sindicato: guardar, conferir, confirmar, mudar e tirar.
+      await faz('GET /sindicato');
+      const ficha = {
+        nome: 'Convenção de Niterói', papelId: null, lojas: [banco.norte.id],
+        itens: [{ chave: 'vig', partes: { inicio: '2026-05-01', fim: '2027-04-30', dataBaseDia: 1, dataBaseMes: 5 }, clausula: '1', pagina: 1 }],
+      };
+      const guardada = await faz('POST /sindicato', { corpo: { ...ficha, pedido: randomUUID() } });
+      const nova = { vai: guardada.id ?? c.convencao };
+      const dela = (r: any) => r.sindicato?.convencoes.find((x: any) => x.id === nova.vai);
+      const conferida = await faz('POST /sindicato/:id/conferir', { ...nova, corpo: com(dela(guardada)?.versao, { conferidos: ['vig'] }) });
+      const certa = await faz('POST /sindicato/:id/confirmada', { ...nova, corpo: com(dela(conferida)?.versao) });
+      const mudada = await faz('POST /sindicato/:id', { ...nova, corpo: com(dela(certa)?.versao, { ...ficha, nome: 'Convenção de Niterói e região' }) });
+      await faz('POST /sindicato/:id/apagar', { ...nova, corpo: com(dela(mudada)?.versao) });
+
+      // O recado à contabilidade e os ajustes.
+      const assunto = { assunto: 'previdencia', de: id('afasta_fabio') };
+      const recado = await faz('GET /recado', { consulta: assunto });
+      await faz('POST /recado', { corpo: com(recado.versao, { ...assunto, texto: recado.texto ?? 'Olá.', pin: PIN }) });
+      await faz('POST /ajustes', { corpo: { versao: (await faz('GET /ajustes')).versao ?? '0'.repeat(24), feriasJuntas: 2 } });
+      return ditas;
+    };
+    const recusadas = (ditas: Dita[]) => ditas.filter((d) => d.status !== 200).map((d) => [d.rota, d.status, d.corpo.code ?? d.corpo.message]);
+    const antesDaVolta = async () => {
+      await banco.novo('contador', { tenant_id: T, nome: 'Rita Moraes, Contábil Horizonte', whatsapp: '21900000001' });
+      await banco.comPin(c.presidente, PIN);
+    };
+
+    /** O que esta frente gravou, ao todo. */
+    const gravado = async () =>
+      (await q(
+        `select (select count(*) from prazo_pessoa_evento) + (select count(*) from prazo_pessoa_dados) + (select count(*) from prazo_pessoa_ajuste) + (select count(*) from prazo_pessoa_pin)
+              + (select count(*) from prazo_pessoa_convencao) + (select count(*) from audit_log where tenant_id = $1) as n`, [T],
+      ))[0].n;
+
+    it('quem entra: sem sessão, 401; supervisão, execução e a gerência sem o "Gerenciamento de ponto", 403', async () => {
+      const semPonto = await banco.usuario(T, 'Gerente sem o ponto', 'gerente', banco.centro);
+      const perfil = await banco.novo('perfil_acesso', { tenant_id: T, nome: 'Sem o ponto', nivel: 'gerente', permissoes: JSON.stringify({ ...semPonto.permissoes, ponto_gerencial: false }) });
+      await q(`update colaborador set perfil_acesso_id = $2 where id = $1`, [semPonto.colaboradorId, perfil]);
+      const quem = [null, await banco.usuario(T, 'Sara Supervisora', 'supervisao', banco.centro), await banco.usuario(T, 'Enzo Atendente', 'execucao', banco.centro), semPonto];
+      const antesDisso = await gravado();
+      for (const rota of ROTAS) expect([rota, ...(await Promise.all(quem.map(async (u) => (await pedir(u, rota, { vai: c.gente.bruno })).status)))]).toEqual([rota, 401, 403, 403, 403]);
+      expect(await gravado()).toBe(antesDisso);
+      await q(`update colaborador set perfil_acesso_id = null where id = $1`, [semPonto.colaboradorId]);
+      await q(`delete from perfil_acesso where id = $1`, [perfil]);
+    });
+
+    it('desligada, toda rota diz que não está disponível e nada muda; só a do menu responde, com não', async () => {
+      const antesDisso = await gravado();
+      process.env.PRAZOS_DAS_PESSOAS = '';
+      try {
+        for (const u of [c.presidente, c.gerente])
+          for (const rota of ROTAS) {
+            const { status, corpo } = await pedir(u, rota, { vai: c.gente.bruno });
+            if (u === c.gerente && SO_DO_PRESIDENTE.includes(rota)) expect([rota, status]).toEqual([rota, 403]);
+            else expect([rota, status, corpo.code ?? corpo]).toEqual(rota === 'GET /disponivel' ? [rota, 200, { disponivel: false }] : [rota, 409, 'PRAZOS_INDISPONIVEIS']);
+          }
+      } finally {
+        process.env.PRAZOS_DAS_PESSOAS = '1';
+      }
+      expect(await gravado()).toBe(antesDisso);
+    });
+
+    it('no servidor da loja as rotas não existem', async () => {
+      process.env.EDGE_MODE = 'true';
+      const daLoja = await subir();
+      try {
+        for (const rota of ROTAS) expect([rota, (await pedir(c.presidente, rota, { vai: c.gente.bruno }, daLoja)).status]).toEqual([rota, 404]);
+      } finally {
+        delete process.env.EDGE_MODE;
+        await daLoja.close();
+      }
+    });
+
+    it('o menu da gerência segue o ajuste do presidente, e a loja escolhida em cima recorta a lista dele', async () => {
+      const menu = async (u: AuthUser) => (await pedir(u, 'GET /disponivel')).corpo.disponivel;
+      expect([await menu(c.presidente), await menu(c.gerente)]).toEqual([true, true]);
+      const { versao } = (await pedir(c.presidente, 'GET /ajustes')).corpo;
+      expect((await pedir(c.presidente, 'POST /ajustes', { corpo: { versao, gerenciaVe: false } })).status).toBe(200);
+      expect([await menu(c.presidente), await menu(c.gerente)]).toEqual([true, false]);
+      expect(await pedir(c.gerente, 'GET /')).toMatchObject({ status: 403, corpo: { code: 'SO_PRESIDENTE' } });
+
+      const quantas = async (loja?: string) => (await pedir(c.presidente, 'GET /', { loja })).corpo.contagem.todos;
+      expect([await quantas(), await quantas(banco.norte.id)]).toEqual([15, 6]);
+    });
+
+    it('o presidente passa por todas: só a tela velha é recusada, com o estado de agora', async () => {
+      await antesDaVolta();
+      const ditas = await umaVolta(c.presidente);
+      expect(recusadas(ditas)).toEqual([
+        ['POST /prazos/:id/anotar', 409, 'PRAZO_MUDOU'], ['POST /ferias/:pessoa/combinar', 409, 'FERIAS_MUDARAM'], ['POST /licenca-pai/:pessoa', 409, 'LICENCA_MUDOU'],
+      ]);
+      expect(ditas.filter((d) => d.status === 409).map((d) => Object.keys(d.corpo.details))).toEqual([['gaveta'], ['ferias'], ['pessoa']]);
+      expect([...new Set(ditas.map((d) => d.rota))].sort()).toEqual([...ROTAS].sort());
+
+      // Os textos da área: português simples, sem travessão, sem saúde e sem dizer quem deve sair.
+      const frases = (v: any): string[] => (typeof v === 'string' ? (v.includes(' ') ? [v] : []) : v && typeof v === 'object' ? Object.values(v).flatMap(frases) : []);
+      const todas = [...new Set(ditas.filter((d) => typeof d.corpo !== 'string').flatMap((d) => frases(d.corpo)))];
+      expect(todas.length).toBeGreaterThan(300);
+      expect(todas.filter((t) => /[—–]|undefined|null|NaN|\[object|\bcolaborador_|\d{4}-\d{2}-\d{2}/.test(t))).toEqual([]);
+      // O motivo só aparece na regra da soma dos afastamentos e onde a tela diz que não pergunta nem guarda.
+      expect(todas.filter((t) => /gr[aá]vid|gesta|doen[çc]|doente|defici|motivo|\bcid\b|laudo/i.test(t))).toEqual([
+        'Se voltar a se afastar pelo mesmo motivo até sexta, 08/01/2027, do 16º dia em diante é com a Previdência.', 'É o mesmo motivo?',
+        'O Regem não sabe, e não guarda. Só o mesmo motivo se soma. A contabilidade confirma com o atestado que ela recebeu.', 'Só a data. Não escreva o motivo: o Regem não pergunta e não guarda.',
+      ]);
+      expect(todas.filter((t) => /dev(e|eria) (sair|ser deslig|ser demit)|melhor (deslig|demit)|recomend|suger|compar\w* (com )?(as|outras|duas) pessoas/i.test(t))).toEqual([]);
+    });
+
+    it('a gerência passa pelas mesmas portas e não recebe valor nenhum, nem na recusa; da outra loja e da proteção, nem o nome', async () => {
+      await antesDaVolta();
+      const { versao } = (await pedir(c.presidente, 'GET /antes-de-desligar/:pessoa', { vai: c.gente.bruno })).corpo.protecao;
+      expect((await pedir(c.presidente, 'POST /protecao/:pessoa', { vai: c.gente.bruno, corpo: { ate: '2027-06-17', versao, pedido: randomUUID() } })).status).toBe(200);
+
+      const ditas = await umaVolta(c.gerente);
+      expect([...new Set(ditas.map((d) => d.rota))].sort()).toEqual([...ROTAS].sort());
+      const doPresidente = ditas.filter((d) => SO_DO_PRESIDENTE.includes(d.rota));
+      expect(doPresidente.filter((d) => d.status !== 403)).toEqual([]);
+      expect(recusadas(ditas.filter((d) => !SO_DO_PRESIDENTE.includes(d.rota)))).toEqual([
+        ['GET /prazos/:id', 404, 'PRAZO_NAO_ENCONTRADO'], ['GET /prazos/:id', 404, 'PRAZO_NAO_ENCONTRADO'], ['POST /prazos/:id/anotar', 409, 'PRAZO_MUDOU'],
+        ['GET /prazos/:id/papel', 409, 'SEM_PAPEL'], ['POST /ferias/:pessoa/combinar', 409, 'FERIAS_MUDARAM'], ['POST /licenca-pai/:pessoa', 409, 'LICENCA_MUDOU'],
+        ['POST /dados', 403, 'SO_PRESIDENTE'],
+      ]);
+      for (const d of ditas) {
+        const texto = semSorteio(d.corpo);
+        expect([d.rota, texto.match(VALORES), texto.match(/.{0,40}(Loja Norte|Davi|Fábio|Gustavo|João Teles|2027-06-17|17\/06\/2027|230000|Rita).{0,20}/)]).toEqual([d.rota, null, null]);
+      }
+    });
+
+    it('o campo que ninguém espera é recusado pela porta, e nada é gravado', async () => {
+      const id = { vai: idDa(c, 'afasta_fabio') };
+      const { versao } = (await pedir(c.presidente, 'GET /prazos/:id', id)).corpo;
+      const antesDisso = await gravado();
+      const ruim = await pedir(c.presidente, 'POST /prazos/:id/anotar', { ...id, corpo: { acao: 'ja_avisei', versao, pedido: randomUUID(), motivo: 'x' } });
+      expect(ruim).toMatchObject({ status: 400, corpo: { code: 'CORPO_INVALIDO', message: expect.stringContaining('motivo') } });
+      expect(await pedir(c.presidente, 'GET /', { consulta: { ordem: 'nome' } })).toMatchObject({ status: 400, corpo: { code: 'CORPO_INVALIDO' } });
+      expect(await pedir(c.presidente, 'POST /dados/planilha/previa', { corpo: envio({ motivo: 'x' }, PLANILHA, 'relacao.xlsx') })).toMatchObject({ status: 400, corpo: { code: 'CORPO_INVALIDO' } });
+      expect(await gravado()).toBe(antesDisso);
+    });
+
+    it('os arquivos: o nome com acento sobe e desce inteiro, e o grande demais diz o que fazer', async () => {
+      const igor = { vai: idDa(c, 'rescisao_igor') };
+      const { versao } = (await pedir(c.presidente, 'GET /prazos/:id', igor)).corpo;
+      const pago = await pedir(c.presidente, 'POST /prazos/:id/pagamento', { ...igor, corpo: envio({ dia: HOJE, versao, pedido: randomUUID() }, PDF, 'Pix da rescisão.pdf') });
+      expect(pago).toMatchObject({ status: 200, corpo: { gaveta: { comComprovante: true } } });
+      const r = await chamar(c.presidente, 'GET /prazos/:id/comprovante', igor);
+      expect(Buffer.from(await r.arrayBuffer()).equals(PDF)).toBe(true);
+      expect(['content-type', 'content-disposition', 'x-content-type-options', 'cache-control'].map((k) => r.headers.get(k))).toEqual([
+        'application/pdf', `attachment; filename="Pix da rescis_o.pdf"; filename*=UTF-8''Pix%20da%20rescis%C3%A3o.pdf`, 'nosniff', 'no-store',
+      ]);
+
+      const grande = await pedir(c.presidente, 'POST /dados/planilha/previa', { corpo: envio({}, Buffer.alloc(2 * 1024 * 1024 + 1), 'relacao.xlsx') });
+      expect(grande).toMatchObject({ status: 413, corpo: { code: 'PLANILHA_GRANDE', message: expect.stringMatching(/^A planilha passa de 2 MB\./) } });
+      const demais = await pedir(c.presidente, 'POST /prazos/:id/pagamento', { ...igor, corpo: envio({ dia: HOJE, versao, pedido: randomUUID() }, Buffer.alloc(10 * 1024 * 1024 + 1), 'foto.jpg') });
+      expect(demais.status).toBe(413);
     });
   });
 

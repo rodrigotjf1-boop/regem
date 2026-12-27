@@ -20,7 +20,8 @@ import {
 import { papelDaRenovacao, papelDasFerias, papelDoFimDaExperiencia, type Papel, type QuemAssina } from './papeis';
 import { foraDaLista } from './prazos-pessoas-dados.service';
 import {
-  conflito, ehPresidente, empresaEContador, exigirDisponivel, lerAjustes, linhas, naoAchei, oQueVe, podeGravar, podeMexer, versaoDe, type Executor, type Visao,
+  conflito, ehPresidente, empresaEContador, exigirDisponivel, lerAjustes, linhas, naoAchei, oQueVe, podeGravar, podeMexer, prazosDasPessoasDisponivel, versaoDe,
+  type Executor, type Visao,
 } from './prazos-pessoas.comum';
 import { lerEquipe, lerLojas, type EquipeLida, type Lojas, type PessoaLida } from './prazos-pessoas.leitura';
 import { diaComSemana, quantoFalta, SEMANA } from './textos';
@@ -185,6 +186,12 @@ function fraseDoProximo(todas: readonly LinhaDoPrazo[], hoje: string): string | 
 @Injectable()
 export class PrazosPessoasService {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
+
+  /** Se o menu mostra a tela a esta pessoa: a frente ligada e, para quem não é o presidente, o ajuste dele. */
+  async disponibilidade(u: AuthUser): Promise<{ disponivel: boolean }> {
+    if (!prazosDasPessoasDisponivel()) return { disponivel: false };
+    return { disponivel: ehPresidente(u) || (await lerAjustes(this.db, u.tenantId)).gerenciaVe };
+  }
 
   /** A lista do filtro, com quantos há em cada situação e o que pede a pessoa agora. */
   async lista(u: AuthUser, unidade: string | null, consulta: unknown, agora = new Date()): Promise<ListaDosPrazos> {

@@ -5,7 +5,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import { diasEntre } from './contas-dos-prazos';
-import { GravarDadosDto, lerDadosDitos, type DadosDitos } from './dto/prazos-pessoas.dto';
+import { exigirSemCorpo, GravarDadosDto, lerDadosDitos, type DadosDitos } from './dto/prazos-pessoas.dto';
 import { oQueFalta, oQueFaltaEscrito, type Contrato, type DadoQueFalta } from './linhas-dos-prazos';
 import { casar, FRASE_DE_FORA, lerPlanilha, PlanilhaRecusada, type CampoDaPlanilha, type LinhaDaPlanilha } from './planilha-da-contabilidade';
 import {
@@ -175,9 +175,10 @@ export class PrazosPessoasDadosService {
    * A prévia da planilha: quem casou, o que ela diz de cada um e o que já estava dito diferente. Nada é gravado: o sim da pessoa volta pela
    * gravação dos dados, com o que ela marcou.
    */
-  async previa(u: AuthUser, arquivo: { buffer: Buffer; originalname: string } | undefined, agora = new Date()) {
+  async previa(u: AuthUser, arquivo: { buffer: Buffer; originalname: string } | undefined, corpo?: unknown, agora = new Date()) {
     exigirDisponivel();
     exigirPresidente(u);
+    exigirSemCorpo(corpo);
     if (!arquivo?.buffer?.length) throw recusa('Escolha a planilha da contabilidade.', 'PLANILHA_FALTA');
     const lojas = await lerLojas(this.db, u.tenantId, agora);
     const lida = this.abrir(arquivo, lojas.de(null).hoje);
