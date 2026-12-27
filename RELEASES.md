@@ -22,6 +22,11 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **O combo que aparecia "Esgotado" no totem e "No ar" na Gestão do catálogo (27/12; sem migration) — depois do `.exe` 1.30.24; vale na nuvem com o deploy do
+  merge; no servidor da loja, com o `.zip`.** O catálogo do totem diz quais etapas deixam repetir a opção; a Gestão mostra "Aparece esgotado" com o motivo; e o
+  cardápio digital esgota o produto com etapa que não dá para completar. ⚠️ No totem, repetir a opção pede o app GoGeM 0.6.15; até lá, o combo que pede mais
+  escolhas do que tem opções segue "Esgotado". Sem `.exe` e sem APK do Regem.
+
 - **O atendente depois da noite de 26 para 27/12 (ERR-2049 a ERR-2057; sem migration) — depois do `.exe` 1.30.24; só na nuvem, com o deploy do merge.** Dividir o
   pagamento com "cartão", o Pix de novo, a mensagem corrigida, o horário por tipo, o motivo do cancelamento, o aviso de pronto, o pedido do Anota AI que ainda está
   entrando e os 15 minutos de silêncio quando ninguém da equipe aparece. Rodar a avaliação do atendente no Console depois do deploy (instruções .f97). A tela do

@@ -4,6 +4,8 @@ import {
   agruparEscolhas,
   escolhasDoCanalQueFaltam,
   escolhasDoTexto,
+  etapaSemComoFechar,
+  minimoDaEtapa,
   PREFIXO_CONFERIR,
   descricaoTrazEscolhas,
   linhasDasEscolhas,
@@ -12,6 +14,27 @@ import {
   textoDasEscolhas,
   vezesPorOpcao,
 } from './adicionais';
+
+describe('a etapa que ninguém consegue completar (o "Esgotado" do totem e do cardápio)', () => {
+  const etapa = (o: { min?: number | null; obrigatorio?: boolean | null; regra?: string }) => ({ min: 0, obrigatorio: false, regra: 'varias_sem_repeticao', ...o });
+  it('o mínimo: "obrigatório" pede ao menos uma, também com o mínimo em branco ou zero', () => {
+    expect(minimoDaEtapa(etapa({}))).toBe(0);
+    expect(minimoDaEtapa(etapa({ min: null }))).toBe(0);
+    expect(minimoDaEtapa(etapa({ obrigatorio: true }))).toBe(1);
+    expect(minimoDaEtapa(etapa({ obrigatorio: true, min: null }))).toBe(1);
+    expect(minimoDaEtapa(etapa({ obrigatorio: true, min: 4 }))).toBe(4);
+    expect(minimoDaEtapa(etapa({ min: 2 }))).toBe(2);
+  });
+  it('sem repetição precisa de tantas opções quantas pede; com repetição, de uma', () => {
+    expect(etapaSemComoFechar(etapa({ min: 4 }), 3)).toEqual({ pede: 4, tem: 3 });
+    expect(etapaSemComoFechar(etapa({ min: 4 }), 4)).toBeNull();
+    expect(etapaSemComoFechar(etapa({ min: 4, regra: 'varias_com_repeticao' }), 1)).toBeNull();
+    expect(etapaSemComoFechar(etapa({ min: 4, regra: 'varias_com_repeticao' }), 0)).toEqual({ pede: 4, tem: 0 });
+    expect(etapaSemComoFechar(etapa({ obrigatorio: true, regra: 'uma' }), 0)).toEqual({ pede: 1, tem: 0 });
+    // A etapa que se pode pular nunca trava.
+    expect(etapaSemComoFechar(etapa({}), 0)).toBeNull();
+  });
+});
 
 describe('adicionais — repetição e texto das escolhas', () => {
   describe('vezesPorOpcao', () => {

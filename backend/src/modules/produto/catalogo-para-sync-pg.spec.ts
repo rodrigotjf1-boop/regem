@@ -87,6 +87,32 @@ descrever('catálogo do totem: foto e venda de cada opção', () => {
     expect(porNome.get('Bacon')).toMatchObject({ codigoPdv: 'B1', precoDelta: expect.anything(), ordem: 0 });
   });
 
+  // Pergunta do dono (26/12/2026): "por que alguns combos no totem estão como esgotado?". O combo pede 4 sanduíches, a etapa
+  // deixa repetir e tem 3 opções; sem a regra no catálogo, o totem contava opções diferentes (3 < 4) e o tirava de venda.
+  it('cada etapa leva a regra dela — a da etapa de origem; sem origem, deduzida do máximo', async () => {
+    const t = await um(`insert into empresa (nome) values ('teste catálogo do totem — regra da etapa') returning id`);
+    empresas.push(t);
+    const combo = await um(`insert into produto (tenant_id, nome, codigo) values ($1, 'Combo de quatro', 'CQ1') returning id`, [t]);
+    const regras = { Sanduíches: 'varias_com_repeticao', Molhos: 'varias_sem_repeticao', Bebida: 'uma' } as const;
+    for (const [i, [nome, regra]] of Object.entries(regras).entries()) {
+      const etapa = await um(`insert into complemento (tenant_id, nome, regra, obrigatorio, min, max) values ($1, $2, $3, true, 1, $4) returning id`, [t, nome, regra, regra === 'uma' ? 1 : 4]);
+      const op = await um(`insert into opcao (tenant_id, nome, codigo_pdv) values ($1, $2, $3) returning id`, [t, `Opção de ${nome}`, `OP${i}`]);
+      await q(`insert into complemento_item (tenant_id, complemento_id, opcao_id, preco, ordem) values ($1, $2, $3, 0, 0)`, [t, etapa, op]);
+      await q(`insert into produto_complemento (tenant_id, produto_id, complemento_id, ordem) values ($1, $2, $3, $4)`, [t, combo, etapa, i]);
+    }
+    await produtos.materializarProduto(t, combo);
+    // Grupos próprios do produto: sem etapa de origem.
+    await produtos.criarGrupo(t, combo, { nome: 'Ponto da carne', tipo: 'escolha', max: 1 } as any);
+    await produtos.criarGrupo(t, combo, { nome: 'Extras', tipo: 'escolha', max: 3 } as any);
+    const cat = await produtos.catalogoParaSync(t, null);
+    const doCombo = cat.produtos.find((p: any) => p.id === combo)!;
+    expect(Object.fromEntries(doCombo.grupos.map((g: any) => [g.nome, g.regra]))).toEqual({
+      ...regras,
+      'Ponto da carne': 'uma',
+      Extras: 'varias_sem_repeticao',
+    });
+  });
+
   it('a foto e a venda são da empresa do catálogo: a opção de mesmo código de outra empresa não entra', async () => {
     const t = await um(`insert into empresa (nome) values ('teste catálogo do totem — empresa A') returning id`);
     const outra = await um(`insert into empresa (nome) values ('teste catálogo do totem — empresa B') returning id`);

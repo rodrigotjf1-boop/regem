@@ -2,7 +2,7 @@
 
 import { brl, Selo, texto2 } from '@/components/ui/lista';
 import { ChipPausa } from '@/components/catalogo/chip-pausa';
-import { esgotado, esgotadoNaTv, pausadoNoTotem, vaiAoTotem } from '@/lib/catalogo-gestao';
+import { esgotado, esgotadoNaTv, type EtapaQueTrava, fraseDaEtapaQueTrava, pausadoNoTotem, vaiAoTotem } from '@/lib/catalogo-gestao';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -20,12 +20,15 @@ const linha = `block w-full text-xs ${texto2}`;
 export function CelulaTotem({
   p,
   envio,
+  naoFecha,
   ocupado,
   aoPausar,
   aoTentarDeNovo,
 }: {
   p: any;
   envio?: EnvioAoTotem;
+  /** Uma etapa que ninguém consegue completar: o totem mostra "Esgotado" mesmo no ar (TT-11). */
+  naoFecha?: EtapaQueTrava;
   ocupado: boolean;
   aoPausar: (pausado: boolean) => void;
   aoTentarDeNovo: () => void;
@@ -45,7 +48,15 @@ export function CelulaTotem({
           <span className={linha}>some do totem até repor{pz ? ' · também pausado no totem' : ''}</span>
         </>
       ) : (
-        <ChipPausa pausado={pz} onde="no totem" nome={p.nome} ocupado={ocupado} aoMudar={() => aoPausar(!pz)} />
+        <>
+          <ChipPausa pausado={pz} onde="no totem" nome={p.nome} ocupado={ocupado} aoMudar={() => aoPausar(!pz)} />
+          {naoFecha && !pz && (
+            <>
+              <Selo tom="aviso">Aparece esgotado</Selo>
+              <span className={`${linha} text-left`}>{fraseDaEtapaQueTrava(naoFecha)}</span>
+            </>
+          )}
+        </>
       )}
       {envio && (
         <span role="status" className="block w-full min-w-0 text-left text-xs">
