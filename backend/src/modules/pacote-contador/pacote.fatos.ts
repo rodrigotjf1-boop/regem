@@ -20,6 +20,10 @@ export type NotasDaLoja = {
   inutilizadas: number;
   /** Notas do mês que ainda não têm a resposta da SEFAZ. */
   esperando: number;
+  /** Os arquivos oficiais que o Regem guarda: o de cada nota autorizada e cancelada, o dos eventos e o das inutilizações. */
+  arquivos: number;
+  /** Notas autorizadas ou canceladas cujo arquivo oficial não está no Regem. */
+  semArquivo: number;
 };
 export type FatosEmitidas = { vendas: number; porLoja: NotasDaLoja[]; semNota: SemNota[] };
 
@@ -30,8 +34,18 @@ export type ComprasDaLoja = {
   soResumo: number;
   /** A busca dela não está trazendo notas: o porquê, em poucas palavras. Nulo: em dia. */
   parada: string | null;
+  /** Canceladas pelo fornecedor ou que a loja respondeu que não conhece: não vão. */
+  fora: number;
 };
-export type FatosCompra = { porLoja: ComprasDaLoja[]; cupons: Valor };
+export type FatosCompra = {
+  porLoja: ComprasDaLoja[];
+  /** As compras lançadas pela foto do cupom. */
+  cupons: Valor;
+  /** Quantos desses cupons não têm mais a foto: vão só na lista. */
+  semFoto: number;
+  /** A busca na SEFAZ não está ligada em loja nenhuma: vão só os cupons. */
+  semBusca: boolean;
+};
 
 export type VendasDaLoja = {
   loja: Loja;
@@ -46,7 +60,11 @@ export type VendasDaLoja = {
 export type FatosVendas = { porLoja: VendasDaLoja[]; canais: DoCanal[] };
 
 export type Bebida = { produtoId: string; nome: string; ncm: string; lojaId: string; loja: string; centavos: number; quantidade: number };
-export type FatosBebida = { itens: Bebida[] };
+export type FatosBebida = {
+  itens: Bebida[];
+  /** Produtos vendidos no mês sem o código fiscal, ou fora do cadastro: se houver bebida entre eles, ela não está na lista. */
+  semCodigo: number;
+};
 
 export type ContagemDaLoja = {
   loja: Loja;
@@ -57,7 +75,9 @@ export type ContagemDaLoja = {
 export type FatosEstoque = { ultimoDia: string; contaAte: string; porLoja: ContagemDaLoja[] };
 
 export type AReceber = { grupo: string; nome: string; lojaId: string; loja: string; centavos: number; porque: string };
-export type FatosAReceber = { itens: AReceber[]; ultimoDia: string };
+/** A venda do mês que não dá para dizer se já tinha caído, e o que falta: o prazo combinado, a forma de pagamento ou o repasse. */
+export type ForaDoAReceber = { motivo: 'prazo' | 'forma' | 'repasse'; nome: string; falta: string[]; loja: Loja; centavos: number };
+export type FatosAReceber = { ultimoDia: string; itens: AReceber[]; fora: ForaDoAReceber[] };
 
 export type ContaDoBanco = {
   id: string;
@@ -81,7 +101,7 @@ export type FatosExtrato = {
 
 // ─── Folha ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export type DiaIncompleto = { dia: string; falta: 'entrada' | 'saida' | 'intervalo'; detalhe: string | null };
+export type DiaIncompleto = { dia: string; falta: 'entrada' | 'saida' | 'intervalo' | 'todas'; detalhe: string | null };
 export type DiaNoPonto = {
   dia: string;
   batidas: Batida[];
@@ -95,6 +115,12 @@ export type PessoaNoPonto = {
   id: string;
   nome: string;
   loja: Loja;
+  /** Tem dia do ponto do Regem no mês: entra no espelho em PDF. */
+  noRegem: boolean;
+  /** Estava na escala e não há batida nenhuma dela no mês. */
+  semBatida: boolean;
+  /** O cálculo da Secullum ainda não trouxe as horas dela: não é zero, e a planilha deixa em branco. */
+  semHoras: boolean;
   extraMin: number;
   noiteMin: number;
   faltas: number;
@@ -102,10 +128,19 @@ export type PessoaNoPonto = {
   incompletos: DiaIncompleto[];
   dias: DiaNoPonto[];
 };
+/** Uma loja que bate o ponto na Secullum: as horas são do cálculo dela, e o arquivo oficial sai de lá. */
+export type LojaNaSecullum = {
+  loja: Loja;
+  /** Escalados no mês que não estão ligados ao cadastro da Secullum: as horas deles não chegam aqui. */
+  semLigacao: number;
+  /** Dias do mês, com gente na escala, que a leitura ainda não trouxe. Nunca contam como falta. */
+  semLeitura: string[];
+};
 export type FatosPonto = {
   pessoas: PessoaNoPonto[];
-  /** As lojas que batem o ponto na Secullum: as horas são do cálculo dela, e o arquivo oficial sai de lá. */
-  naSecullum: Loja[];
+  naSecullum: LojaNaSecullum[];
+  /** Lojas com gente na escala e nenhuma batida de ninguém no mês: as pessoas delas ficam fora da conta. */
+  semPonto: Loja[];
 };
 
 export type FatosGorjeta = { taxaDeServico: number; fechada: boolean; pessoas: { id: string; nome: string; loja: Loja; centavos: number }[] };
@@ -135,6 +170,8 @@ export type JornadaDaPessoa = {
   horasPorSemana: number | null;
   horario: string | null;
   folgas: string | null;
+  /** Sem as horas: o que falta é o tipo de jornada no cadastro ou o horário na Escala. */
+  falta: 'jornada' | 'horario' | null;
 };
 export type FatosJornada = { pessoas: JornadaDaPessoa[] };
 

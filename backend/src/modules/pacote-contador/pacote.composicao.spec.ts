@@ -17,7 +17,7 @@ describe('o dezembro do protótipo', () => {
       ['bebida', '14 produtos, R$ 21.480,30', 'Com o código fiscal de cada um'],
       ['estoque', '399 itens, R$ 33.074,45', 'As duas lojas'],
       ['areceber', 'R$ 42.851,70', 'O que não tinha caído até 31/12'],
-      ['extrato', '2 contas, no arquivo do banco', 'Com o que já foi conferido'],
+      ['extrato', '2 contas, no formato do banco', 'Com o que já foi conferido'],
       ['ponto', '14 pessoas', 'Horas extras, noturnas, faltas e atrasos'],
       ['gorjeta', 'R$ 9.318,20', 'A parte de cada pessoa'],
       ['equipe', '5 mudanças', 'Quem entrou, saiu e se afastou'],
@@ -175,7 +175,7 @@ describe('o que falta em cada parte', () => {
   });
   it('jornada: poucas pessoas pelo nome, muitas pela loja', () => {
     const L = FATOS.jornada.ligada ? FATOS.jornada.fatos.pessoas : [];
-    const sem = (n: number) => com('jornada', { pessoas: L.map((x, i) => (i < n ? { ...x, horasPorSemana: null } : x)) });
+    const sem = (n: number) => com('jornada', { pessoas: L.map((x, i) => (i < n ? { ...x, horasPorSemana: null, falta: 'jornada' as const } : x)) });
     expect(textos(sem(1))).toEqual(['Helena: a jornada não está no cadastro']);
     expect(textos(sem(9))).toEqual(['Loja Centro: 7 pessoas sem a jornada no cadastro', 'Loja Norte: 2 pessoas sem a jornada no cadastro']);
   });

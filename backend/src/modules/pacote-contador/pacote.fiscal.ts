@@ -3,7 +3,8 @@
 import { diaCurto } from '../../common/horario-da-data';
 import { EM_BANCO } from '../agenda-obrigacoes/agenda-na-tela';
 import type {
-  Composta, Contexto, ContaDoBanco, Falta, FatosAReceber, FatosBebida, FatosCompra, FatosEmitidas, FatosEstoque, FatosExtrato, FatosVendas, LinhaDaGaveta, Loja, Secao,
+  AReceber, Composta, Contexto, ContaDoBanco, Falta, FatosAReceber, FatosBebida, FatosCompra, FatosEmitidas, FatosEstoque, FatosExtrato, FatosVendas, ForaDoAReceber, LinhaDaGaveta,
+  Loja, Secao,
 } from './pacote.fatos';
 import type { LinhaGuardada } from './pacote.correcao';
 import { abaixoDeZero, totalDaContagem } from './pacote.contagem';
@@ -16,11 +17,16 @@ export const EM_NOTAS: OndeFica = { texto: 'Financeiro › Notas fiscais', rota:
 export const EM_NOTAS_DE_COMPRA: OndeFica = { texto: 'Estoque › Notas de compra', rota: '/operacao?aba=notas' };
 export const EM_CONTAGEM: OndeFica = { texto: 'Estoque › Contagem', rota: '/operacao?aba=contagem' };
 export const EM_MESAS: OndeFica = { texto: 'PDV · Balcão › Mesas e comandas', rota: '/mesas' };
+export const EM_PRODUTOS: OndeFica = { texto: 'Estoque › Produtos', rota: '/operacao?aba=produtos' };
+export const EM_FORMAS: OndeFica = { texto: 'Financeiro › Formas de pagamento', rota: '/formas-pagamento' };
 
 export const linha = (rotulo: string, o: Partial<LinhaDaGaveta> = {}): LinhaDaGaveta =>
   ({ rotulo, valor: null, centavos: null, detalhe: null, marca: null, ...o });
 export const secao = (titulo: string, linhas: LinhaDaGaveta[], texto: string | null = null): Secao => ({ titulo, texto, linhas });
 const paragrafo = (titulo: string, texto: string): Secao => secao(titulo, [], texto);
+/** O pedaço do nome de cada loja nos arquivos, também o da linha que veio sem loja e não está entre as de quem olha. */
+const arquivosDe = (c: Contexto, porLoja: readonly { loja: Loja }[]): Map<string, string> =>
+  nomesDeArquivo([...c.lojas, ...porLoja.map((l) => l.loja).filter((l) => !c.lojas.some((x) => x.id === l.id))]);
 /** "As duas lojas", "As 3 lojas" ou o nome da única. */
 const quaisLojas = (lojas: readonly Loja[]): string =>
   lojas.length === 1 ? lojas[0].nome : lojas.length === 2 ? 'As duas lojas' : `As ${lojas.length} lojas`;
@@ -28,18 +34,18 @@ const quaisLojas = (lojas: readonly Loja[]): string =>
 // ─── Notas emitidas ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export function emitidas(f: FatosEmitidas, c: Contexto): Composta {
-  const arquivoDe = nomesDeArquivo(c.lojas);
+  const arquivoDe = arquivosDe(c, f.porLoja);
   const autorizadas = somar(f.porLoja.map((l) => l.autorizadas));
   const conta = (k: 'canceladas' | 'inutilizadas'): number => f.porLoja.reduce((s, l) => s + l[k], 0);
   const semNota = somar(f.semNota.map((s) => ({ centavos: s.centavos, quantos: s.vendas })));
-  const oficiais = (l: (typeof f.porLoja)[number]): number => l.autorizadas.quantos + l.canceladas + l.inutilizadas;
   return {
     id: 'emitidas', ligada: true,
     vai: [quantos(autorizadas.quantos, 'autorizada', 'autorizadas'), quantos(conta('canceladas'), 'cancelada', 'canceladas')],
-    faltas: f.porLoja.filter((l) => l.esperando).map((l): Falta => ({
-      chave: `emitidas|esperando|${l.loja.id}`, lojaId: l.loja.id, onde: EM_NOTAS,
-      texto: `${l.loja.nome}: ${quantos(l.esperando, 'nota', 'notas')} sem a resposta da SEFAZ`,
-    })),
+    faltas: f.porLoja.flatMap((l): Falta[] => {
+      const falta = (oQue: string, quantas: number, texto: string): Falta[] =>
+        quantas ? [{ chave: `emitidas|${oQue}|${l.loja.id}`, lojaId: l.loja.id, onde: EM_NOTAS, texto: `${l.loja.nome}: ${quantos(quantas, 'nota', 'notas')} ${texto}` }] : [];
+      return [...falta('esperando', l.esperando, 'sem a resposta da SEFAZ'), ...falta('semArquivo', l.semArquivo, 'sem o arquivo oficial no Regem')];
+    }),
     secoes: [
       secao('A conta', [
         linha('Vendas no Regem', { valor: milhar(f.vendas) }),
@@ -52,9 +58,9 @@ export function emitidas(f: FatosEmitidas, c: Contexto): Composta {
       paragrafo('Para conferir', 'As vendas sem nota vão numa folha à parte. O Regem não emite nota atrasada.'),
     ],
     arquivos: [
-      ...f.porLoja.filter(oficiais).map((l) => ({
+      ...f.porLoja.filter((l) => l.arquivos).map((l) => ({
         tipo: 'xml_emitidas' as const, alvo: l.loja.id, lojaId: l.loja.id, nome: `notas-emitidas-${arquivoDe.get(l.loja.id)}.zip`,
-        detalhe: `${quantos(oficiais(l), 'arquivo oficial', 'arquivos oficiais')}, ${l.loja.nome}`,
+        detalhe: `${quantos(l.arquivos, 'arquivo oficial', 'arquivos oficiais')}, ${l.loja.nome}`,
       })),
       { tipo: 'relacao', alvo: null, lojaId: null, nome: 'relacao-das-notas.xlsx', detalhe: 'Número, data, valor e situação, com as vendas sem nota' },
     ],
@@ -76,10 +82,14 @@ export function emitidas(f: FatosEmitidas, c: Contexto): Composta {
 export function compra(f: FatosCompra, _c: Contexto): Composta {
   const notas = somar(f.porLoja.map((l) => l.notas));
   const cupons = f.cupons;
+  const conta = (k: 'soResumo' | 'fora'): number => f.porLoja.reduce((s, l) => s + l[k], 0);
+  // A nota que chegou só com o resumo conta no total, e o arquivo oficial dela ainda não existe no Regem.
+  const oficiais = notas.quantos - conta('soResumo');
+  const fotos = cupons.quantos - f.semFoto;
   return {
     id: 'compra', ligada: true,
     vai: [
-      `${quantos(notas.quantos, 'nota', 'notas')}, ${emReais(notas.centavos)}`,
+      f.semBusca ? 'A busca na SEFAZ ainda não está ligada' : `${quantos(notas.quantos, 'nota', 'notas')}, ${emReais(notas.centavos)}`,
       cupons.quantos ? `${quantos(cupons.quantos, 'cupom de atacarejo', 'cupons de atacarejo')}, por foto` : 'Nenhum cupom de atacarejo por foto',
     ],
     faltas: f.porLoja.flatMap((l): Falta[] => [
@@ -93,15 +103,22 @@ export function compra(f: FatosCompra, _c: Contexto): Composta {
     ]),
     secoes: [
       secao('A conta', [
-        linha(f.porLoja.length === 1 ? 'Notas contra o CNPJ da loja' : `Notas contra os ${f.porLoja.length} CNPJs`, { valor: `${quantos(notas.quantos, 'nota', 'notas')}, ${emReais(notas.centavos)}` }),
-        linha('Cupons de atacarejo', { valor: cupons.quantos ? `${quantos(cupons.quantos, 'foto', 'fotos')}, ${emReais(cupons.centavos)}` : 'Nenhum' }),
+        ...(f.semBusca
+          ? []
+          : [linha(f.porLoja.length === 1 ? 'Notas contra o CNPJ da loja' : `Notas contra os ${f.porLoja.length} CNPJs`, { valor: `${quantos(notas.quantos, 'nota', 'notas')}, ${emReais(notas.centavos)}` })]),
+        linha('Cupons de atacarejo', {
+          valor: cupons.quantos ? `${f.semFoto ? quantos(cupons.quantos, 'cupom', 'cupons') : quantos(fotos, 'foto', 'fotos')}, ${emReais(cupons.centavos)}` : 'Nenhum',
+          detalhe: f.semFoto ? `${quantos(f.semFoto, 'cupom', 'cupons')} sem a foto guardada: ${f.semFoto === 1 ? 'vai' : 'vão'} só na lista` : null,
+        }),
         linha('Total', { centavos: notas.centavos + cupons.centavos }),
+        ...(conta('fora') ? [linha('Fora do pacote', { valor: quantos(conta('fora'), 'nota', 'notas'), detalhe: 'Cancelada pelo fornecedor, ou a loja respondeu que não conhece' })] : []),
       ]),
+      ...(f.semBusca ? [paragrafo('As notas pela SEFAZ', 'A busca ainda não está ligada. Vão só os cupons lançados pela foto.')] : []),
       paragrafo('Para conferir', 'O cupom do atacarejo sai sem o CNPJ da loja. Se ela pedir a nota no caixa, a compra chega sozinha.'),
     ],
     arquivos: [
-      ...(notas.quantos ? [{ tipo: 'xml_compra' as const, alvo: null, lojaId: null, nome: 'notas-de-compra.zip', detalhe: quantos(notas.quantos, 'arquivo oficial', 'arquivos oficiais') }] : []),
-      ...(cupons.quantos ? [{ tipo: 'cupons' as const, alvo: null, lojaId: null, nome: 'cupons-do-atacarejo.pdf', detalhe: `${quantos(cupons.quantos, 'foto', 'fotos')}, ${emReais(cupons.centavos)}` }] : []),
+      ...(oficiais > 0 ? [{ tipo: 'xml_compra' as const, alvo: null, lojaId: null, nome: 'notas-de-compra.zip', detalhe: quantos(oficiais, 'arquivo oficial', 'arquivos oficiais') }] : []),
+      ...(cupons.quantos ? [{ tipo: 'cupons' as const, alvo: null, lojaId: null, nome: 'cupons-do-atacarejo.pdf', detalhe: `${f.semFoto ? quantos(cupons.quantos, 'cupom', 'cupons') : quantos(fotos, 'foto', 'fotos')}, ${emReais(cupons.centavos)}` }] : []),
     ],
     acao: null,
     linhas: [
@@ -114,9 +131,9 @@ export function compra(f: FatosCompra, _c: Contexto): Composta {
 // ─── Vendas do mês ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Junta as lojas por uma chave, na ordem em que aparecem. */
-function juntar<T extends { nome: string; centavos: number }>(L: readonly T[], chave: (x: T) => string): { nome: string; centavos: number }[] {
-  const m = new Map<string, { nome: string; centavos: number }>();
-  for (const x of L) m.set(chave(x), { nome: x.nome, centavos: (m.get(chave(x))?.centavos ?? 0) + x.centavos });
+function juntar<T extends { centavos: number }>(L: readonly T[], chave: (x: T) => string): T[] {
+  const m = new Map<string, T>();
+  for (const x of L) m.set(chave(x), { ...x, centavos: (m.get(chave(x))?.centavos ?? 0) + x.centavos });
   return [...m.values()];
 }
 
@@ -183,11 +200,16 @@ export function bebida(f: FatosBebida, _c: Contexto): Composta {
     vai: L.length ? [`${quantos(L.length, 'produto', 'produtos')}, ${emReais(total)}`, 'Com o código fiscal de cada um'] : ['Nenhuma bebida de revenda vendida', 'O pacote diz isso ao contador'],
     faltas: [],
     secoes: [
-      secao('Os maiores', [
-        ...maiores.map((p) => linha(p.nome, { centavos: p.centavos, detalhe: ncmComPontos(p.ncm) })),
-        ...(outros.length ? [linha(outros.length === 1 ? 'Outro produto' : `Outros ${outros.length} produtos`, { centavos: outros.reduce((s, p) => s + p.centavos, 0), detalhe: 'Todos na planilha' })] : []),
-        linha('Total', { centavos: total, detalhe: quantos(L.length, 'produto', 'produtos') }),
-      ]),
+      ...(L.length
+        ? [secao('Os maiores', [
+            ...maiores.map((p) => linha(p.nome, { centavos: p.centavos, detalhe: ncmComPontos(p.ncm) })),
+            ...(outros.length ? [linha(outros.length === 1 ? 'Outro produto' : `Outros ${outros.length} produtos`, { centavos: outros.reduce((s, p) => s + p.centavos, 0), detalhe: 'Todos na planilha' })] : []),
+            linha('Total', { centavos: total, detalhe: quantos(L.length, 'produto', 'produtos') }),
+          ])]
+        : []),
+      ...(f.semCodigo
+        ? [secao('Fora da lista', [linha('Vendidos sem o código fiscal', { valor: quantos(f.semCodigo, 'produto', 'produtos'), detalhe: 'Se houver bebida entre eles, ela não está aqui' })])]
+        : []),
       paragrafo('Por que vai separado', 'O fabricante já pagou o PIS e a Cofins destas bebidas. No Simples, essa parte não se paga de novo. Dezembro é o último mês: a regra acaba em 2027.'),
     ],
     arquivos: L.length ? [{ tipo: 'bebida', alvo: null, lojaId: null, nome: A_BEBIDA, detalhe: quantos(L.length, 'produto', 'produtos') }] : [],
@@ -218,9 +240,11 @@ export function estoque(f: FatosEstoque, c: Contexto): Composta {
       if (!l.itens.length)
         return [falta('contagem', c.hoje <= f.contaAte ? `a contagem ainda não foi feita. Ela vale até ${diaCurto(f.contaAte)}` : `ninguém contou até ${diaCurto(f.contaAte)}`)];
       const menos = abaixoDeZero(l.itens);
+      const semCusto = c.valores ? l.itens.filter((i) => i.custo <= 0 && i.quantidade > 0).length : 0;
       return [
         ...(l.semContar ? [falta('semContar', quantos(l.semContar, 'item com saldo ficou sem contar', 'itens com saldo ficaram sem contar'))] : []),
         ...(menos ? [falta('menosQueZero', quantos(menos, 'item deu menos que zero na virada', 'itens deram menos que zero na virada'))] : []),
+        ...(semCusto ? [{ ...falta('semCusto', quantos(semCusto, 'item sem o custo entra valendo zero', 'itens sem o custo entram valendo zero')), onde: EM_PRODUTOS }] : []),
       ];
     }),
     secoes: [
@@ -257,27 +281,47 @@ export function estoque(f: FatosEstoque, c: Contexto): Composta {
 
 // ─── Vendido e não recebido ──────────────────────────────────────────────────────────────────────────────────────────────
 
+const minuscula = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1);
+/** Por que aquele dinheiro ainda não tinha caído. Duas lojas com motivos diferentes: o de cada uma. */
+function porqueDoGrupo(L: readonly AReceber[]): string | null {
+  const porques = [...new Set(L.map((i) => i.porque).filter(Boolean))];
+  if (porques.length < 2) return porques[0] ?? null;
+  return L.length === 2 ? L.map((i) => `${i.loja}: ${minuscula(i.porque)}`).join('. ') : null;
+}
+const SEM_SABER: Readonly<Record<ForaDoAReceber['motivo'], string>> = {
+  prazo: 'Sem o prazo combinado, não dá para dizer se já tinha caído',
+  forma: 'Sem saber como foi pago, não dá para dizer se já tinha caído',
+  repasse: 'O repasse da última semana ainda não foi informado',
+};
+
 export function areceber(f: FatosAReceber, _c: Contexto): Composta {
-  const grupos = new Map<string, { nome: string; centavos: number; porques: Set<string> }>();
-  for (const i of f.itens) {
-    const g = grupos.get(i.grupo) ?? { nome: i.nome, centavos: 0, porques: new Set<string>() };
-    g.centavos += i.centavos;
-    if (i.porque) g.porques.add(i.porque);
-    grupos.set(i.grupo, g);
-  }
+  const porGrupo = new Map<string, AReceber[]>();
+  for (const i of f.itens) porGrupo.set(i.grupo, [...(porGrupo.get(i.grupo) ?? []), i]);
+  const grupos = [...porGrupo.values()].map((L) => ({ nome: L[0].nome, centavos: L.reduce((s, i) => s + i.centavos, 0), porque: porqueDoGrupo(L) }));
   const total = f.itens.reduce((s, i) => s + i.centavos, 0);
+  const lojasDe = (motivo: ForaDoAReceber['motivo']): { loja: Loja; falta: string[] }[] => {
+    const m = new Map<string, { loja: Loja; falta: string[] }>();
+    for (const x of f.fora.filter((y) => y.motivo === motivo)) m.set(x.loja.id, { loja: x.loja, falta: [...new Set([...(m.get(x.loja.id)?.falta ?? []), ...x.falta])] });
+    return [...m.values()];
+  };
   return {
     id: 'areceber', ligada: true,
     vai: [emReais(total), `O que não tinha caído até ${diaCurto(f.ultimoDia)}`],
-    faltas: [],
+    faltas: [
+      ...lojasDe('prazo').map(({ loja, falta }): Falta => ({ chave: `areceber|prazo|${loja.id}`, lojaId: loja.id, onde: EM_FORMAS, texto: `${loja.nome}: falta o prazo de ${nomes(falta, 6)}` })),
+      ...lojasDe('repasse').map(({ loja }): Falta => ({ chave: `areceber|repasse|${loja.id}`, lojaId: loja.id, onde: EM_BANCO, texto: `${loja.nome}: a 99 ainda não informou o repasse da última semana` })),
+    ],
     secoes: [
-      secao('O que faltava cair', [
-        ...[...grupos.values()].map((g) => linha(g.nome, { centavos: g.centavos, detalhe: g.porques.size === 1 ? [...g.porques][0] : null })),
-        linha('Total', { centavos: total }),
-      ]),
+      secao('O que faltava cair', [...grupos.map((g) => linha(g.nome, { centavos: g.centavos, detalhe: g.porque })), linha('Total', { centavos: total })]),
+      ...(f.fora.length
+        ? [secao('Fora da conta', juntar(f.fora, (x) => `${x.motivo}|${x.nome}`).map((x) => linha(x.nome, { centavos: x.centavos, detalhe: SEM_SABER[x.motivo] })))]
+        : []),
+      paragrafo('Como é a conta', 'Cada venda cai no prazo combinado com quem paga, e o valor é o da venda, sem tirar a taxa. O repasse que atrasou se vê em Banco e repasses.'),
       paragrafo('Para conferir', `Só interessa se a empresa estava no regime de caixa. Nele, o que não foi recebido até ${diaCurto(f.ultimoDia)}/${f.ultimoDia.slice(0, 4)} entra na conta de dezembro. Confirme com a contabilidade.`),
     ],
-    arquivos: total ? [{ tipo: 'areceber', alvo: null, lojaId: null, nome: 'a-receber-em-31-12.xlsx', detalhe: comMaiuscula(nomes([...grupos.values()].map((g) => g.nome), 6)) }] : [],
+    arquivos: total || f.fora.length
+      ? [{ tipo: 'areceber', alvo: null, lojaId: null, nome: 'a-receber-em-31-12.xlsx', detalhe: total ? comMaiuscula(nomes(grupos.map((g) => g.nome), 6)) : 'Só o que ficou fora da conta' }]
+      : [],
     acao: null,
     linhas: f.itens.map((i): LinhaGuardada => ({ c: `${i.lojaId}|${i.grupo}`, l: i.lojaId, o: `${i.loja}, ${i.nome}`, v: emReais(i.centavos), n: { centavos: i.centavos } })),
   };
@@ -306,7 +350,7 @@ export function extrato(f: FatosExtrato, c: Contexto): Composta {
   const doMes = mesEscrito(c.mes);
   return {
     id: 'extrato', ligada: true,
-    vai: [`${quantos(f.contas.length, 'conta', 'contas')}, no arquivo do banco`, 'Com o que já foi conferido'],
+    vai: [`${quantos(f.contas.length, 'conta', 'contas')}, no formato do banco`, 'Com o que já foi conferido'],
     faltas: f.contas.filter((x) => x.faltam.length).map((x): Falta => ({
       chave: `extrato|${x.id}`, lojaId: x.lojaId, onde: EM_BANCO,
       texto: x.ate === null ? `${x.nome}: o extrato de ${doMes} não foi importado` : `${x.nome}: ${x.faltam.length === 1 ? 'falta' : 'faltam'} ${diasJuntos(x.faltam)}`,
@@ -321,6 +365,7 @@ export function extrato(f: FatosExtrato, c: Contexto): Composta {
             marca: f.conciliacao.fechada ? { tom: 'ok', texto: 'Fechada' } : { tom: 'ouro', texto: 'Ainda não fechada' },
           })], f.conciliacao.fechada ? null : 'O mês ainda não foi fechado na conciliação. O extrato vai assim mesmo, e o pacote diz isso.')]
         : []),
+      paragrafo('O arquivo', 'O Regem não guarda o arquivo que veio do banco. Ele escreve outro, no mesmo formato, com o dia, o valor e a descrição de cada movimento, sem o nome nem o documento de quem pagou ou recebeu.'),
       paragrafo('O que não vai', `O que você marcou como "não é da loja" fica de fora. ${fora ? `O pacote diz quantos movimentos saíram: ${milhar(fora)}.` : 'Neste mês, nada saiu.'}`),
     ],
     arquivos: f.contas.filter((x) => x.movimentos).map((x) => ({

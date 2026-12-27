@@ -8,7 +8,7 @@ import { areceber, bebida, compra, emitidas, estoque, extrato, vendas } from './
 import { equipe, gorjeta, jornada, ponto } from './pacote.folha';
 import { cuidaDe, PARTE, PARTES, type Cuida, type ParteId } from './pacote.partes';
 import { folhaFecha } from './pacote.prazos';
-import { somar } from './pacote.soma';
+import { aSoma, somar, type ASoma } from './pacote.soma';
 import { comMaiuscula, diaEscrito, emQueDias, emReais, mesEscrito, nomes, quantos, type OndeFica } from './pacote.textos';
 
 /** Cada parte: os fatos dela, ou o porquê de ainda não estar ligada. */
@@ -49,6 +49,17 @@ export function comporParte<P extends ParteId>(id: P, f: Fatos[P], c: Contexto):
 }
 export const comporMes = (partes: readonly ParteId[], f: Partial<Fatos>, c: Contexto): Composta[] =>
   PARTES.filter((p) => partes.includes(p) && f[p]).map((p) => comporParte(p, f[p] as Fatos[typeof p], c));
+
+/** A soma do alto da tela, dos mesmos fatos das partes. Nula sem as vendas: o gerente não a recebe. */
+export function somaDoMes(f: Partial<Fatos>): ASoma | null {
+  if (!f.vendas?.ligada) return null;
+  const { porLoja, canais } = f.vendas.fatos;
+  const nf = f.emitidas?.ligada ? f.emitidas.fatos : null;
+  return aSoma({
+    venda: somar(porLoja.map((l) => l.venda)), canais, formas: porLoja.flatMap((l) => l.formas), taxaDeServico: porLoja.reduce((s, l) => s + l.taxaDeServico, 0),
+    notas: nf && { autorizadas: somar(nf.porLoja.map((l) => l.autorizadas)), semNota: nf.semNota },
+  });
+}
 
 // ─── O que falta ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 

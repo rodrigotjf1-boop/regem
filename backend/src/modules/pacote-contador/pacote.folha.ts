@@ -2,12 +2,16 @@
 // entrega (`fontes/`). O motivo de um afastamento não chega aqui: não há campo para ele.
 import { EM_COLABORADORES } from '../agenda-obrigacoes/agenda-na-tela';
 import type { LinhaGuardada } from './pacote.correcao';
-import type { Composta, Contexto, DiaIncompleto, DiaNoPonto, Falta, FatosEquipe, FatosGorjeta, FatosJornada, FatosPonto, MudancaDaEquipe, PessoaNoPonto } from './pacote.fatos';
+import type {
+  Composta, Contexto, DiaIncompleto, DiaNoPonto, Falta, FatosEquipe, FatosGorjeta, FatosJornada, FatosPonto, JornadaDaPessoa, LinhaDaGaveta, Loja, MudancaDaEquipe,
+  PessoaNoPonto,
+} from './pacote.fatos';
 import { linha, secao } from './pacote.fiscal';
 import { JORNADA_ATE } from './pacote.prazos';
 import { comMaiuscula, comoChamarCada, diaDoMes, diaEscrito, diasJuntos, emReais, horasEscritas, mesEscrito, nomes, nomesDeArquivo, quantos, type OndeFica } from './pacote.textos';
 
 export const EM_PONTO: OndeFica = { texto: 'Pessoas › Gerenciamento de ponto', rota: '/pessoas' };
+export const EM_ESCALAS: OndeFica = { texto: 'Escalas', rota: '/escala' };
 
 // ─── Ponto do mês ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -15,28 +19,58 @@ const O_QUE_FALTA: Readonly<Record<DiaIncompleto['falta'], { frase: string; marc
   entrada: { frase: 'sem a entrada', marca: 'Sem entrada' },
   saida: { frase: 'sem a saída', marca: 'Sem saída' },
   intervalo: { frase: 'com o intervalo pela metade', marca: 'Intervalo pela metade' },
+  todas: { frase: 'sem nenhuma batida', marca: 'Sem batida' },
 };
 /** "sem a saída em 14 e 21/12", juntando os dias do mesmo problema. */
 function doQueFalta(p: PessoaNoPonto): string {
+  if (p.semBatida) return 'nenhuma batida no mês';
   const tipos = (Object.keys(O_QUE_FALTA) as DiaIncompleto['falta'][]).filter((t) => p.incompletos.some((i) => i.falta === t));
   return nomes(tipos.map((t) => `${O_QUE_FALTA[t].frase} em ${diasJuntos(p.incompletos.filter((i) => i.falta === t).map((i) => i.dia))}`));
 }
 const O_DIA_VALE: Readonly<Record<DiaNoPonto['vale'], string>> = { trabalhado: 'Dia trabalhado', falta: 'Falta', abonado: 'Dia abonado' };
 
+/** O que falta da loja inteira: ninguém bateu o ponto, ou a leitura da Secullum ainda não está completa. */
+function dasLojasNoPonto(f: FatosPonto, c: Contexto): { loja: Loja; chave: string; texto: string }[] {
+  return [
+    ...f.semPonto.map((loja) => ({ loja, chave: 'loja', texto: `ninguém bateu o ponto em ${mesEscrito(c.mes)}` })),
+    ...f.naSecullum.flatMap(({ loja, semLigacao, semLeitura }) => {
+      const semHoras = f.pessoas.filter((p) => p.semHoras && p.loja.id === loja.id).length;
+      return [
+        ...(semLeitura.length ? [{ loja, chave: 'leitura', texto: `o ponto de ${diasJuntos(semLeitura)} ainda não chegou da Secullum` }] : []),
+        ...(semHoras ? [{ loja, chave: 'horas', texto: `${quantos(semHoras, 'pessoa ainda sem', 'pessoas ainda sem')} as horas da Secullum` }] : []),
+        ...(semLigacao ? [{ loja, chave: 'ligacao', texto: `${quantos(semLigacao, 'pessoa não está ligada', 'pessoas não estão ligadas')} na Secullum` }] : []),
+      ];
+    }),
+  ];
+}
+/** As lojas do pacote e, no fim, a "Sem loja" de quem está sem a loja no cadastro. */
+const lojasDasPessoas = (pessoas: readonly { loja: Loja }[], c: Contexto): Loja[] =>
+  [...new Map([...c.lojas, ...pessoas.map((p) => p.loja)].map((l) => [l.id, l])).values()];
+
 export function ponto(f: FatosPonto, c: Contexto): Composta {
   const chamar = comoChamarCada(f.pessoas);
-  const arquivoDe = nomesDeArquivo(c.lojas);
+  const lojas = lojasDasPessoas(f.pessoas, c);
+  const arquivoDe = nomesDeArquivo(lojas);
   const soma = (k: 'extraMin' | 'noiteMin' | 'faltas' | 'atrasos'): number => f.pessoas.reduce((s, p) => s + p[k], 0);
-  const comFalta = f.pessoas.filter((p) => p.incompletos.length);
-  const porLoja = c.lojas.map((l) => ({ loja: l, pessoas: f.pessoas.filter((p) => p.loja.id === l.id).length })).filter((l) => l.pessoas);
+  const comFalta = f.pessoas.filter((p) => p.semBatida || p.incompletos.length);
+  const daLoja = dasLojasNoPonto(f, c);
+  const porLoja = lojas.map((l) => ({ loja: l, pessoas: f.pessoas.filter((p) => p.noRegem && p.loja.id === l.id).length })).filter((l) => l.pessoas);
   return {
     id: 'ponto', ligada: true,
-    vai: [quantos(f.pessoas.length, 'pessoa', 'pessoas'), 'Horas extras, noturnas, faltas e atrasos'],
-    faltas: comFalta.map((p): Falta => ({ chave: `ponto|${p.id}`, lojaId: p.loja.id, onde: EM_PONTO, texto: `${chamar(p.id)}: ${doQueFalta(p)}` })),
+    vai: [f.pessoas.length ? quantos(f.pessoas.length, 'pessoa', 'pessoas') : 'Ninguém ainda', 'Horas extras, noturnas, faltas e atrasos'],
+    faltas: [
+      ...comFalta.map((p): Falta => ({ chave: `ponto|${p.id}`, lojaId: p.loja.id, onde: EM_PONTO, texto: `${chamar(p.id)}: ${doQueFalta(p)}` })),
+      ...daLoja.map((x): Falta => ({ chave: `ponto|${x.chave}|${x.loja.id}`, lojaId: x.loja.id, onde: EM_PONTO, texto: `${x.loja.nome}: ${x.texto}` })),
+    ],
     secoes: [
-      ...(comFalta.length
-        ? [secao('O que falta', comFalta.flatMap((p) => p.incompletos.map((i) =>
-            linha(p.nome, { detalhe: `${comMaiuscula(diaDoMes(i.dia))}${i.detalhe ? `. ${i.detalhe}` : ''}`, marca: { tom: 'ouro', texto: O_QUE_FALTA[i.falta].marca } }))))]
+      ...(comFalta.length || daLoja.length
+        ? [secao('O que falta', [
+            ...comFalta.flatMap((p): LinhaDaGaveta[] => (p.semBatida
+              ? [linha(p.nome, { detalhe: 'Estava na escala', marca: { tom: 'ouro', texto: 'Nenhuma batida no mês' } })]
+              : p.incompletos.map((i) =>
+                  linha(p.nome, { detalhe: `${comMaiuscula(diaDoMes(i.dia))}${i.detalhe ? `. ${i.detalhe}` : ''}`, marca: { tom: 'ouro', texto: O_QUE_FALTA[i.falta].marca } })))),
+            ...daLoja.map((x) => linha(x.loja.nome, { detalhe: comMaiuscula(x.texto), marca: { tom: 'ouro', texto: 'Falta' } })),
+          ])]
         : []),
       secao('O mês', [
         linha('Horas extras', { valor: horasEscritas(soma('extraMin')) }),
@@ -47,7 +81,7 @@ export function ponto(f: FatosPonto, c: Contexto): Composta {
       secao('Para conferir', [], [
         'Vai o espelho de cada pessoa. A foto da batida não vai.',
         ...(f.naSecullum.length
-          ? [`${nomes(f.naSecullum.map((l) => l.nome))} ${f.naSecullum.length === 1 ? 'bate' : 'batem'} o ponto na Secullum: as horas são do cálculo dela, e o arquivo oficial sai de lá.`]
+          ? [`${nomes(f.naSecullum.map((l) => l.loja.nome))} ${f.naSecullum.length === 1 ? 'bate' : 'batem'} o ponto na Secullum: as horas são do cálculo dela, e o arquivo oficial sai de lá.`]
           : []),
       ].join(' ')),
     ],
@@ -57,11 +91,14 @@ export function ponto(f: FatosPonto, c: Contexto): Composta {
           { tipo: 'horas' as const, alvo: null, lojaId: null, nome: 'horas-e-faltas.xlsx', detalhe: 'Uma linha por pessoa' },
         ]
       : [],
-    acao: comFalta.length ? { texto: 'Corrigir as batidas', onde: EM_PONTO } : null,
-    linhas: f.pessoas.flatMap((p) => p.dias.map((d): LinhaGuardada => ({
-      c: `${p.id}|${d.dia}`, l: p.loja.id, p: p.id, o: diaDoMes(d.dia), v: O_DIA_VALE[d.vale], b: d.batidas,
-      n: { extra: d.extraMin, noite: d.noiteMin, falta: d.vale === 'falta' ? 1 : 0, atraso: d.atraso ? 1 : 0 },
-    }))),
+    acao: comFalta.length || daLoja.length ? { texto: comFalta.length ? 'Corrigir as batidas' : 'Abrir o ponto', onde: EM_PONTO } : null,
+    linhas: f.pessoas.flatMap((p) => [
+      ...(p.semBatida ? [{ c: `${p.id}|mes`, l: p.loja.id, p: p.id, o: mesEscrito(c.mes), v: 'Nenhuma batida no mês' }] : []),
+      ...p.dias.map((d): LinhaGuardada => ({
+        c: `${p.id}|${d.dia}`, l: p.loja.id, p: p.id, o: diaDoMes(d.dia), v: O_DIA_VALE[d.vale], b: d.batidas,
+        n: { extra: d.extraMin, noite: d.noiteMin, falta: d.vale === 'falta' ? 1 : 0, atraso: d.atraso ? 1 : 0 },
+      })),
+    ]),
   };
 }
 
@@ -126,20 +163,25 @@ export function equipe(f: FatosEquipe, c: Contexto): Composta {
 // ─── Jornada nova ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const PELO_NOME = 3;
+const SEM_AS_HORAS: Readonly<Record<NonNullable<JornadaDaPessoa['falta']>, { uma: string; varias: [string, string]; linha: string; onde: OndeFica }>> = {
+  jornada: { uma: 'a jornada não está no cadastro', varias: ['pessoa sem a jornada no cadastro', 'pessoas sem a jornada no cadastro'], linha: 'Sem a jornada no cadastro', onde: EM_COLABORADORES },
+  horario: { uma: 'o horário não está na Escala', varias: ['pessoa sem o horário na Escala', 'pessoas sem o horário na Escala'], linha: 'Sem o horário na Escala', onde: EM_ESCALAS },
+};
+const TIPOS_DE_FALTA = Object.keys(SEM_AS_HORAS) as NonNullable<JornadaDaPessoa['falta']>[];
+
 export function jornada(f: FatosJornada, c: Contexto): Composta {
   const chamar = comoChamarCada(f.pessoas);
-  const semJornada = f.pessoas.filter((p) => p.horasPorSemana === null);
-  const falta = (chave: string, lojaId: string | null, texto: string): Falta => ({ chave, lojaId, onde: EM_COLABORADORES, texto });
+  const semJornada = f.pessoas.flatMap((p) => (p.falta ? [{ ...p, falta: p.falta }] : []));
   // Poucas pessoas, uma falta para cada; muitas, uma por loja: a lista não vira um cadastro inteiro.
   const faltas = semJornada.length <= PELO_NOME
-    ? semJornada.map((p) => falta(`jornada|${p.id}`, p.loja.id, `${chamar(p.id)}: a jornada não está no cadastro`))
-    : c.lojas.flatMap((l) => {
-        const n = semJornada.filter((p) => p.loja.id === l.id).length;
-        return n ? [falta(`jornada|loja|${l.id}`, l.id, `${l.nome}: ${quantos(n, 'pessoa sem a jornada no cadastro', 'pessoas sem a jornada no cadastro')}`)] : [];
-      });
+    ? semJornada.map((p): Falta => ({ chave: `jornada|${p.id}`, lojaId: p.loja.id, onde: SEM_AS_HORAS[p.falta].onde, texto: `${chamar(p.id)}: ${SEM_AS_HORAS[p.falta].uma}` }))
+    : lojasDasPessoas(semJornada, c).flatMap((l) => TIPOS_DE_FALTA.flatMap((qual): Falta[] => {
+        const n = semJornada.filter((p) => p.loja.id === l.id && p.falta === qual).length;
+        return n ? [{ chave: `jornada|${qual}|${l.id}`, lojaId: l.id, onde: SEM_AS_HORAS[qual].onde, texto: `${l.nome}: ${quantos(n, ...SEM_AS_HORAS[qual].varias)}` }] : [];
+      }));
   return {
     id: 'jornada', ligada: true,
-    vai: [quantos(f.pessoas.length, 'pessoa', 'pessoas'), 'Horas por semana e as duas folgas'],
+    vai: [f.pessoas.length ? quantos(f.pessoas.length, 'pessoa', 'pessoas') : 'Ninguém', 'Horas por semana e as duas folgas'],
     faltas,
     secoes: [
       secao('O que vai', [
@@ -150,10 +192,10 @@ export function jornada(f: FatosJornada, c: Contexto): Composta {
       secao('Quem manda ao governo', [], 'A contabilidade. Só fica de fora quem já estava lá com até 42 horas e em 12x36, ou em outra jornada especial.'),
     ],
     arquivos: f.pessoas.length ? [{ tipo: 'jornada', alvo: null, lojaId: null, nome: 'jornada-nova.xlsx', detalhe: quantos(f.pessoas.length, 'pessoa', 'pessoas') }] : [],
-    acao: semJornada.length ? { texto: 'Completar as jornadas', onde: EM_COLABORADORES } : null,
+    acao: semJornada.length ? { texto: 'Completar as jornadas', onde: SEM_AS_HORAS[semJornada[0].falta].onde } : null,
     linhas: f.pessoas.map((p): LinhaGuardada => ({
       c: p.id, p: p.id, l: p.loja.id, o: 'jornada',
-      v: p.horasPorSemana === null ? 'Sem a jornada no cadastro' : [`${p.horasPorSemana.toLocaleString('pt-BR')} horas por semana`, p.horario, p.folgas].filter(Boolean).join(', '),
+      v: p.falta ? SEM_AS_HORAS[p.falta].linha : [`${(p.horasPorSemana ?? 0).toLocaleString('pt-BR')} horas por semana`, p.horario, p.folgas && `folga: ${p.folgas}`].filter(Boolean).join(', '),
     })),
   };
 }

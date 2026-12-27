@@ -44,7 +44,7 @@ function contados(loja: string, dia: string, quantos: number, total: number): It
 /** `quantas` pessoas de uma loja que, juntas, somam as horas, as faltas e os atrasos; a primeira leva tudo. */
 function pessoas(loja: typeof CENTRO, nomes: string[], extraMin: number, noiteMin: number, faltas: number, atrasos: number): PessoaNoPonto[] {
   return nomes.map((nome, i) => ({
-    id: nome.toLowerCase().replace(/ /g, '-'), nome, loja, incompletos: [], dias: [],
+    id: nome.toLowerCase().replace(/ /g, '-'), nome, loja, noRegem: true, semBatida: false, semHoras: false, incompletos: [], dias: [],
     extraMin: i ? 0 : extraMin, noiteMin: i ? 0 : noiteMin, faltas: i ? 0 : faltas, atrasos: i ? 0 : atrasos,
   }));
 }
@@ -62,18 +62,18 @@ const EM_COLABORADORES = { texto: 'Cadastros › Colaboradores', rota: '/cadastr
 
 export const FATOS: Fatos = {
   emitidas: { ligada: true, fatos: { vendas: 8416, semNota: SEM_NOTA, porLoja: [
-    { loja: CENTRO, autorizadas: { centavos: 19407580, quantos: 4736 }, canceladas: 22, inutilizadas: 0, esperando: 0 },
-    { loja: NORTE, autorizadas: { centavos: 14905810, quantos: 3667 }, canceladas: 16, inutilizadas: 0, esperando: 0 },
+    { loja: CENTRO, autorizadas: { centavos: 19407580, quantos: 4736 }, canceladas: 22, inutilizadas: 0, esperando: 0, arquivos: 4758, semArquivo: 0 },
+    { loja: NORTE, autorizadas: { centavos: 14905810, quantos: 3667 }, canceladas: 16, inutilizadas: 0, esperando: 0, arquivos: 3683, semArquivo: 0 },
   ] } },
-  compra: { ligada: true, fatos: { cupons: { centavos: 128640, quantos: 5 }, porLoja: [
-    { loja: CENTRO, notas: { centavos: 4500000, quantos: 40 }, soResumo: 0, parada: null },
-    { loja: NORTE, notas: { centavos: 2620488, quantos: 24 }, soResumo: 0, parada: null },
+  compra: { ligada: true, fatos: { cupons: { centavos: 128640, quantos: 5 }, semFoto: 0, semBusca: false, porLoja: [
+    { loja: CENTRO, notas: { centavos: 4500000, quantos: 40 }, soResumo: 0, parada: null, fora: 0 },
+    { loja: NORTE, notas: { centavos: 2620488, quantos: 24 }, soResumo: 0, parada: null, fora: 0 },
   ] } },
   vendas: { ligada: true, fatos: { canais: CANAIS, porLoja: [
     { loja: CENTRO, venda: { centavos: 19446710, quantos: 4745 }, formas: DO_CENTRO, cancelamentos: { centavos: 120000, quantos: 25 }, descontos: 400000, taxaDeServico: 600000, abertas: 0 },
     { loja: NORTE, venda: { centavos: 14921460, quantos: 3671 }, formas: DO_NORTE, cancelamentos: { centavos: 73240, quantos: 16 }, descontos: 241890, taxaDeServico: 331820, abertas: 0 },
   ] } },
-  bebida: { ligada: true, fatos: { itens: [
+  bebida: { ligada: true, fatos: { semCodigo: 0, itens: [
     ['Refrigerante em lata', '22021000', 984020], ['Cerveja long neck', '22030000', 691560], ['Chá e energético', '22029900', 231040], ['Refrigerante de 600 ml', '22021000', 162410],
     ...Array.from({ length: 10 }, (_, i): [string, string, number] => [`Bebida ${i + 1}`, '22021000', 7900]),
   ].map(([nome, ncm, centavos]) => ({ produtoId: String(nome), nome: String(nome), ncm: String(ncm), centavos: Number(centavos), quantidade: 1, lojaId: 'centro', loja: 'Loja Centro' })) } },
@@ -81,7 +81,7 @@ export const FATOS: Fatos = {
     { loja: CENTRO, itens: contados('centro', '2027-01-02', 212, 1820435), semContar: 0 },
     { loja: NORTE, itens: contados('norte', '2027-01-03', 187, 1487010), semContar: 0 },
   ] } },
-  areceber: { ligada: true, fatos: { ultimoDia: '2026-12-31', itens: [
+  areceber: { ligada: true, fatos: { ultimoDia: '2026-12-31', fora: [], itens: [
     ['ifood', 'iFood', 1360240, 'O repasse da última semana'], ['n99', '99', 211830, 'O repasse da última semana'], ['credito', 'Cartão de crédito', 2194470, 'A Loja Norte recebe em 30 dias'],
     ['debito', 'Cartão de débito', 188020, 'As vendas de 31/12'], ['vale', 'Vale', 330610, 'As operadoras pagam em janeiro'],
   ].map(([grupo, nome, centavos, porque]) => ({ grupo: String(grupo), nome: String(nome), centavos: Number(centavos), porque: String(porque), lojaId: 'norte', loja: 'Loja Norte' })) } },
@@ -89,7 +89,7 @@ export const FATOS: Fatos = {
     { id: 'c1', nome: 'Loja Centro', final: '1010', lojaId: 'centro', ate: '2026-12-31', faltam: [], movimentos: 342, foraDaLoja: 4 },
     { id: 'c2', nome: 'Loja Norte', final: '2020', lojaId: 'norte', ate: '2026-12-29', faltam: ['2026-12-30', '2026-12-31'], movimentos: 287, foraDaLoja: 2 },
   ] } },
-  ponto: { ligada: true, fatos: { naSecullum: [], pessoas: [...EQUIPE_DO_CENTRO, ...EQUIPE_DO_NORTE] } },
+  ponto: { ligada: true, fatos: { naSecullum: [], semPonto: [], pessoas: [...EQUIPE_DO_CENTRO, ...EQUIPE_DO_NORTE] } },
   gorjeta: { ligada: true, fatos: { taxaDeServico: 931820, fechada: false, pessoas: [], onde: { texto: 'Pessoas › Prazos e sindicato', rota: '/pessoas/prazos' } } },
   equipe: { ligada: true, fatos: { mudancas: [
     { chave: 'paula|entrou', pessoaId: 'paula', nome: 'Paula Ferraz', loja: NORTE, tipo: 'entrou', dia: '2026-12-07', texto: 'Entrou em 07/12/2026', detalhe: 'Atendente, CLT, em experiência', falta: null, onde: null },
@@ -99,7 +99,7 @@ export const FATOS: Fatos = {
     { chave: 'carla|afastou', pessoaId: 'carla', nome: 'Carla Dias', loja: CENTRO, tipo: 'afastou', dia: '2026-12-29', texto: 'Afastada desde 29/12', detalhe: null, falta: 'o dia da volta', onde: EM_COLABORADORES },
   ] } },
   jornada: { ligada: true, fatos: { pessoas: [...EQUIPE_DO_CENTRO.filter((p) => p.nome !== 'Igor Martins'), ...EQUIPE_DO_NORTE].map((p) => ({
-    id: p.id, nome: p.nome, loja: p.loja, funcao: 'Atendente', horasPorSemana: 40, horario: '14:00 às 22:00', folgas: 'segunda e terça',
+    id: p.id, nome: p.nome, loja: p.loja, funcao: 'Atendente', horasPorSemana: 40, horario: '14:00 às 22:00', folgas: 'segunda e terça', falta: null,
   })) } },
 };
 
@@ -107,7 +107,7 @@ export const FATOS: Fatos = {
 export const FATOS_DO_CENTRO: Fatos = {
   ...FATOS,
   estoque: { ligada: true, fatos: { ultimoDia: '2026-12-31', contaAte: '2027-01-05', porLoja: [{ loja: CENTRO, itens: contados('centro', '2027-01-02', 212, 1820435), semContar: 0 }] } },
-  ponto: { ligada: true, fatos: { naSecullum: [], pessoas: EQUIPE_DO_CENTRO } },
+  ponto: { ligada: true, fatos: { naSecullum: [], semPonto: [], pessoas: EQUIPE_DO_CENTRO } },
   equipe: { ligada: true, fatos: { mudancas: (FATOS.equipe.ligada ? FATOS.equipe.fatos.mudancas : []).filter((m) => m.loja.id === 'centro') } },
   jornada: { ligada: true, fatos: { pessoas: (FATOS.jornada.ligada ? FATOS.jornada.fatos.pessoas : []).filter((p) => p.loja.id === 'centro') } },
 };

@@ -10,7 +10,7 @@ export { comMaiuscula, emReais, ncmComPontos, nomes, type OndeFica } from '../fi
 export { daPessoa, deFora, diaBr, diaEscrito } from '../governo/governo.textos';
 export { horasEscritas } from '../mister/mister-ponto-do-mes';
 
-const DIAS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+export const DIAS_DA_SEMANA: readonly string[] = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
 
 /** "8.403". */
 export const milhar = (n: number): string => Math.round(n).toLocaleString('pt-BR');
@@ -23,7 +23,7 @@ export const mesEscrito = (mes: string): string => MESES[Number(mes.slice(5, 7))
 export const mesComAno = (mes: string): string => `${comMaiuscula(mesEscrito(mes))} de ${mes.slice(0, 4)}`;
 
 /** "segunda, 21/12": um dia do próprio mês do pacote, sem o ano. */
-export const diaDoMes = (dia: string): string => `${DIAS[diaDaSemanaDe(dia)]}, ${diaCurto(dia)}`;
+export const diaDoMes = (dia: string): string => `${DIAS_DA_SEMANA[diaDaSemanaDe(dia)]}, ${diaCurto(dia)}`;
 /** "terça, 05/01, às 11:21". */
 export const quandoFoi = (em: Date, hoje: string): string => `${diaEscrito(dataNoFuso(em), hoje)}, às ${horaNoFuso(em)}`;
 
