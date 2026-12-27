@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ApiError, handleApiError } from '@/lib/api';
 import { apiCompras } from '@/lib/api-compras-prontas';
-import { DIAS_DA_SEMANA, entregaPorExtenso, mesmaEntrega, type EntregaDoFornecedor } from '@/lib/compras-prontas';
+import { DIAS_DA_SEMANA, entregaDaRecusa, entregaPorExtenso, mesmaEntrega, type EntregaDoFornecedor } from '@/lib/compras-prontas';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { dataCompleta, horaNaLoja } from '@/lib/notas-compra';
 import { toast } from '@/lib/toast';
@@ -15,18 +15,14 @@ import { SkeletonList } from '@/components/ui/skeleton';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { Faixa } from '@/components/fiscal/conferencia/faixa';
 import { BOTAO_DO_PE, Secao } from '@/components/financeiro/contas/pecas';
+import { AceiteDoWhatsapp } from './aceite-do-whatsapp';
 
-// "QUANDO ENTREGA", no cadastro do fornecedor (Cadastros › Fornecedores; mig 623): os dias em que ele entrega, a hora em que chega e
-// até que hora da véspera ele aceita o pedido. É o que a conta do pedido pronto precisa saber do fornecedor, e nada mais: o CNPJ, o
-// contato e a conta continuam em "Como ele recebe".
+// "QUANDO ENTREGA", no cadastro do fornecedor (Cadastros › Fornecedores; mig 623): os dias em que ele entrega, a hora em que chega, até
+// que hora da véspera ele aceita o pedido, e se aceita receber pelo WhatsApp da loja. É o que o pedido pronto precisa saber do
+// fornecedor, e nada mais: o CNPJ, o contato e a conta continuam em "Como ele recebe".
 
 type NaTela = Pick<EntregaDoFornecedor, 'dias' | 'entregaAs' | 'pedeAte'>;
 type Estado = { tipo: 'carregando' } | { tipo: 'erro'; msg: string; sumiu: boolean } | { tipo: 'pronto'; e: EntregaDoFornecedor };
-
-const daRecusa = (details: unknown): EntregaDoFornecedor | null => {
-  const e = (details as { entrega?: EntregaDoFornecedor } | null | undefined)?.entrega;
-  return e && Array.isArray(e.dias) ? e : null;
-};
 
 export function QuandoEntrega({ id, nome, aoFechar }: { id: string; nome: string; aoFechar: () => void }) {
   const base = useId();
@@ -69,7 +65,7 @@ export function QuandoEntrega({ id, nome, aoFechar }: { id: string; nome: string
       toast.success(semDia ? 'Dias de entrega apagados.' : 'Dias de entrega guardados. O próximo pedido pronto já usa.');
       aoFechar();
     } catch (x) {
-      const agora = x instanceof ApiError ? daRecusa(x.details) : null;
+      const agora = x instanceof ApiError ? entregaDaRecusa(x.details) : null;
       if (agora) {
         mostrar(agora);
         setAviso(handleApiError(x, 'Mudaram os dias de entrega enquanto você olhava.'));
@@ -138,6 +134,8 @@ export function QuandoEntrega({ id, nome, aoFechar }: { id: string; nome: string
             <p className="break-words text-sm">{entregaPorExtenso(novo)}</p>
             {gravada.em && <p className={`break-words text-xs ${texto2}`}>Mudado {gravada.quem ? `por ${gravada.quem} ` : ''}em {dataCompleta(gravada.em)}, às {horaNaLoja(gravada.em)}.</p>}
           </Secao>
+          {/* O aceite se guarda sozinho: os dias que a pessoa ainda não guardou, e a versão deles, ficam como estão. */}
+          <AceiteDoWhatsapp fornecedorId={id} e={gravada} aoMudar={({ telefone, aceite }) => setEstado({ tipo: 'pronto', e: { ...gravada, telefone, aceite } })} />
         </div>
       )}
     </Gaveta>

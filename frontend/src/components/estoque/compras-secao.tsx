@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { CalendarClock, Check, ClipboardList, List, ListPlus, Plus, Send, Sparkles, Trash2 } from 'lucide-react';
+import { CalendarClock, Check, ClipboardList, List, ListPlus, MessageSquareText, Plus, Send, Sparkles, Trash2 } from 'lucide-react';
 import { api, getCategoria, getColaboradorDaSessao, getUnidadeAtual, handleApiError, podePerm, podeVerFinanceiro } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
@@ -22,9 +22,13 @@ import { PreviaDoPedido } from './pedido-previa';
 import { FaixaDosProntos, type OndePreencher } from './pedidos-prontos/faixa-dos-prontos';
 import { GavetaDoPronto } from './pedidos-prontos/gaveta-do-pronto';
 import { buscaDoPronto, comOsProntos, linhaDoPronto } from './pedidos-prontos/linhas-dos-prontos';
+import { GavetaDoCaminho } from '@/components/compras/envio/gaveta-do-caminho';
 import { useComprasLigadas } from '@/components/compras/use-compras-ligadas';
 import { useLeitura } from '@/components/relatorios/leitura';
 import { apiCompras } from '@/lib/api-compras-prontas';
+import { mandaAoFornecedor, minuscula } from '@/lib/compras-prontas';
+import { TOM_DO_ENVIO } from '@/lib/envio-ao-fornecedor';
+import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 import {
   FiltroBusca, FiltroSelect, Filtros, ListaDados, NomeComApoio, PERIODOS, PERIODO_PADRAO, Selo, Situacoes, TituloLista, Vazio,
   brl, consultaDoPeriodo, dataBr, diasAte, distintos, semAcento, texto2, type Situacao,
@@ -52,6 +56,8 @@ const SITUACOES: Situacao<any>[] = [
 // O pedido que o Regem deixou pronto (compras prontas, mig 623): ainda não é pedido de compra, e só existe com a chave ligada.
 const PRONTOS: Situacao<any> = { rotulo: 'Prontos para mandar', filtro: (l) => !!l.pronto, tom: 'aviso' };
 const ID_TITULO = 'compras-titulo';
+/** Enquanto uma mensagem ainda está saindo, a lista pergunta no que deu. */
+const RELER_MS = 5_000;
 
 // Aba Pedidos (até 10/10/2026 se chamava "Compras"; a chave e as rotas continuam `compras`): os
 // pedidos de compra — os que aguardam (sempre à vista, com os atrasados) e os recebidos no período,
@@ -88,6 +94,8 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque, aoIrPara }: 
   const prontas = useComprasLigadas();
   const leituraDosProntos = useLeitura(apiCompras.pedidos, 'prontos', prontas);
   const [pronto, setPronto] = useState<string | null>(null);
+  // O pedido que o Regem mandou, aberto em "O caminho".
+  const [mandado, setMandado] = useState<any>(null);
   const [refazendo, setRefazendo] = useState(false);
   // O que a pessoa acabou de resolver sai da tela quando os prontos releem: o foco que estava ali vai ao título, em vez de se perder.
   const resolveu = useRef(false);
@@ -101,6 +109,11 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque, aoIrPara }: 
     resolveu.current = false;
     if (document.activeElement === document.body) document.getElementById(ID_TITULO)?.focus();
   }, [lendoProntos]);
+  const { dados: daConta, recarregar: relerAConta } = leituraDosProntos;
+  const saindo = !!daConta && [...daConta.pedidos.map((p) => p.envio.ultimo), ...daConta.enviados].some((e) => e?.situacao === 'mandando');
+  const relerJa = useRef(relerAConta);
+  relerJa.current = relerAConta;
+  useEffect(() => (saindo ? lerComAbaVisivel(() => relerJa.current(), RELER_MS) : undefined), [saindo]);
 
   const carregar = useCallback(async () => {
     const meu = ++pedido.current; // trocar o período depressa: só a última resposta vale
@@ -117,6 +130,15 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque, aoIrPara }: 
     }
   }, [periodo]);
   useEffect(() => { carregar(); }, [carregar]);
+  // A mensagem que acabou de sair pôs o pedido em Estoque › Pedidos, e ele ainda não está nesta lista: relê uma vez por pedido.
+  const jaProcurados = useRef(new Set<string>());
+  useEffect(() => {
+    if (!listas) return;
+    const faltam = (daConta?.enviados ?? []).flatMap(({ listaId }) => (listaId && !jaProcurados.current.has(listaId) && !listas.some((l) => l.id === listaId) ? [listaId] : []));
+    if (!faltam.length) return;
+    for (const id of faltam) jaProcurados.current.add(id);
+    void carregar();
+  }, [daConta, listas, carregar]);
 
   async function abrir(l: any, para: 'conferir' | 'ver' | 'faltou' | 'validade') {
     try {
@@ -170,8 +192,15 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque, aoIrPara }: 
   const nomeForn = (l: any) => l.fornecedorNome ?? 'Sem fornecedor';
   const nomeResp = (l: any) => l.delegadoNome ?? 'Sem conferente';
   const b = semAcento(busca);
-  const daConta = leituraDosProntos.dados;
   const prontos = daConta?.ligado ? daConta.pedidos.map(linhaDoPronto) : [];
+  // A mensagem que o Regem mandou por este pedido, até ele chegar.
+  const caminhos = new Map((daConta?.enviados ?? []).map((e) => [e.listaId, e]));
+  const caminhoDe = (l: any) => (recebida(l) ? undefined : caminhos.get(l.id));
+  const seloDoCaminho = (l: any) => {
+    const e = caminhoDe(l);
+    return e && <span className="mt-1 block"><Selo tom={TOM_DO_ENVIO[e.situacao]}>{minuscula(e.selo)}</Selo></span>;
+  };
+  const manda = mandaAoFornecedor(getCategoria());
   const todas: any[] = [...prontos, ...listas];
   const situacoes = daConta?.ligado ? [PRONTOS, ...SITUACOES] : SITUACOES;
   const sit = situacoes.findIndex((s) => s.rotulo === situacao);
@@ -251,6 +280,7 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque, aoIrPara }: 
               celula: (l) => (
                 <>
                   {recebida(l) ? <Selo tom="ok">recebido</Selo> : atrasada(l) ? <Selo tom="critico">atrasado</Selo> : <Selo tom="aviso">aguardando</Selo>}
+                  {seloDoCaminho(l)}
                   {comFalta(l) > 0 && (
                     <span className="mt-0.5 block text-xs font-semibold">
                       {comFalta(l)} {comFalta(l) === 1 ? 'item' : 'itens'} com falta{l.temListaDoQueFaltou ? ' · já pedido de novo' : ''}
@@ -269,6 +299,7 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque, aoIrPara }: 
           acoes={(l) => l.pronto ? [{ rotulo: 'Abrir', icone: ClipboardList, aoClicar: (x: any) => setPronto(x.pronto.id), tom: 'primaria' as const }] : [
             ...(!recebida(l) && podeReceber ? [{ rotulo: 'Conferir e receber', icone: Check, aoClicar: (x: any) => abrir(x, 'conferir'), tom: 'primaria' as const }] : []),
             ...(pendentes(l) > 0 && podeReceber ? [{ rotulo: 'Informar a validade', icone: CalendarClock, aoClicar: (x: any) => abrir(x, 'validade'), tom: 'primaria' as const }] : []),
+            ...(caminhoDe(l) ? [{ rotulo: 'Ver o caminho', icone: MessageSquareText, aoClicar: setMandado }] : []),
             ...(comFalta(l) > 0 && !l.temListaDoQueFaltou && podeCriar ? [{ rotulo: 'Gerar pedido com o que faltou', icone: ListPlus, aoClicar: (x: any) => abrir(x, 'faltou') }] : []),
             ...(!recebida(l) && podeCriar ? [{ rotulo: 'Enviar ao fornecedor', icone: Send, aoClicar: setEnviando }] : []),
             { rotulo: 'Ver itens', icone: List, aoClicar: (x: any) => abrir(x, 'ver') },
@@ -292,7 +323,13 @@ export function ComprasSecao({ itens, fornecedores, aoMudarEstoque, aoIrPara }: 
       )}
       {pronto && (
         <GavetaDoPronto key={pronto} id={pronto} podePedir={podeCriar} voltarPara={ID_TITULO} aoFechar={() => setPronto(null)} aoMudar={relerProntos}
-          aoEscrever={(feito) => { setPronto(null); setEnviando(feito); carregar(); }} />
+          aoEscrever={(feito) => { setPronto(null); setEnviando(feito); carregar(); }}
+          aoMandar={() => { setPronto(null); relerProntos(); carregar(); }} />
+      )}
+      {mandado && caminhoDe(mandado) && (
+        <GavetaDoCaminho key={mandado.id} nome={mandado.nome} envio={caminhoDe(mandado)!} manda={manda} voltarPara={ID_TITULO} aoFechar={() => setMandado(null)} aoMudar={relerAConta}
+          aoReceber={podeReceber ? () => { setMandado(null); abrir(mandado, 'conferir'); } : undefined}
+          aoEscrever={podeCriar ? () => { setMandado(null); setEnviando(mandado); } : undefined} />
       )}
       {conferindo && (
         <ConferirCompra lista={conferindo} fornecedores={fornecedores} aoFechar={() => setConferindo(null)}

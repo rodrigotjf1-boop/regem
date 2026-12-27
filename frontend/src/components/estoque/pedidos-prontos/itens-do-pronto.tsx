@@ -1,6 +1,6 @@
 'use client';
 
-import { emLista, marcaQueVai, noCampo, porQueFicouDeFora, reaisDe, vaiNoPedido, type ItemDoPedido, type PedidoNaGaveta } from '@/lib/compras-prontas';
+import { deOndeSaiOTotal, emLista, marcaQueVai, noCampo, porQueFicouDeFora, reaisDe, vaiNoPedido, type ItemDoPedido, type PedidoNaGaveta } from '@/lib/compras-prontas';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
@@ -75,9 +75,7 @@ export function ItensDoPronto({ p, marcas, idDaMarca, aoEscolherMarca }: {
               <li className={`${CARTAO} flex flex-wrap items-baseline justify-between gap-x-3 bg-secondary`}>
                 <span className="min-w-0">
                   <b className="block">Total</b>
-                  <span className={`block break-words text-xs ${texto2}`}>
-                    Pelos preços da última nota{p.semPreco ? `. ${p.semPreco === 1 ? 'Um produto ficou fora: não tem' : `${p.semPreco} produtos ficaram fora: não têm`} preço de nota` : ''}
-                  </span>
+                  <span className={`block break-words text-xs ${texto2}`}>{deOndeSaiOTotal(p)}</span>
                 </span>
                 <b className="whitespace-nowrap font-mono">{reaisDe(p.totalCentavos)}</b>
               </li>

@@ -102,11 +102,11 @@ export const doEvento = (extras: readonly Pick<Extra, 'tipo'>[]): string =>
 /** "hoje já saíram 30", "hoje já saiu 1": sem isto, a conta do meio do dia parece errada. */
 const saiuHoje = (n: number): string => `hoje já ${n < 2 ? 'saiu' : 'saíram'} ${numero(n)}`;
 
-/** A conta inteira numa linha: "usa 6 por dia, até sábado, 16/01, são 24, tem 5, mínimo 4 → 23, em caixa de 12: 24". */
 /** O dia em que a loja não abre, dito na conta. As férias coletivas não cabem dia a dia: viram um número. */
 const semOsFechados = (dias: readonly string[]): string =>
   dias.length > 3 ? `sem ${dias.length} dias de loja fechada` : `sem ${emLista(dias.map(diaBr))} (a loja fica fechada)`;
 
+/** A conta inteira numa linha: "usa 6 por dia, até sábado, 16/01, são 24, tem 5, mínimo 4 → 23, em caixa de 12: 24". */
 export function contaPorExtenso(c: Conta, extras: readonly Pick<Extra, 'tipo'>[]): string {
   const partes = [
     ...(c.usaPorDia === null

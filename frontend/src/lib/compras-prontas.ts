@@ -1,13 +1,17 @@
 // COMPRAS PRONTAS (fase F1; protótipo `mockups/regem-compras-e-fornecedores.html`, CF-1 a CF-15; mig 623, só nuvem): os corpos que a
 // porta `/compras-prontas` devolve e as regras puras das telas (Estoque › Pedidos, Estoque › Preços, Configurações › Compras e "Quando
-// entrega" no cadastro do fornecedor). As contas e as frases são do servidor (V74): aqui só se junta, se ordena o que a pessoa escreveu
-// e se diz o que falta. O `npm run check:compras-prontas` compara as listas daqui com as da porta.
+// entrega" no cadastro do fornecedor). O envio mora em `envio-ao-fornecedor.ts`, e a cotação, em `cotacoes.ts`. As contas e as frases são
+// do servidor (V74): aqui só se junta, se ordena o que a pessoa escreveu e se diz o que falta. O `npm run check:compras-prontas` compara
+// as listas daqui com as da porta.
+import { quemPediu, type DoEnvio, type EnvioNaTela } from './envio-ao-fornecedor';
 
 // ─── Quem vê ─────────────────────────────────────────────────────────────────
 
 /** Os perfis da porta `/compras-prontas` (o suporte entra como quem ele atende). */
 export const VEEM_AS_COMPRAS: readonly string[] = ['presidente', 'gerente', 'supervisao', 'suporte'];
 export const veAsCompras = (categoria: string | null): boolean => VEEM_AS_COMPRAS.includes(categoria ?? '');
+/** Quem manda mensagem ao fornecedor. O teto do dia e os ajustes do presidente ainda podem segurar, e quem diz é a porta. */
+export const mandaAoFornecedor = (categoria: string | null): boolean => veAsCompras(categoria) && categoria !== 'supervisao';
 
 // ─── Os pedidos prontos ──────────────────────────────────────────────────────
 
@@ -25,6 +29,8 @@ export type PedidoNaLista = {
   totalCentavos: number | null;
   semPreco: number;
   mexido: boolean;
+  /** Quem manda, quem já pediu ao presidente e a mensagem que não fechou o pedido. */
+  envio: DoEnvio;
 };
 export type OQueFalta = {
   fornecedores: { quantos: number; nomes: string[] };
@@ -36,6 +42,8 @@ export type ListaDosProntos = {
   conta: { em: string | null; proxima: string | null; falhou: boolean } | null;
   pedidos: PedidoNaLista[];
   falta: OQueFalta | null;
+  /** O último envio de cada pedido que já está em Estoque › Pedidos e ainda não chegou. Vem também com a conta desligada. */
+  enviados: EnvioNaTela[];
 };
 
 export type ItemDoPedido = {
@@ -58,9 +66,13 @@ export type ItemDoPedido = {
   marcas: string[];
   precoCentavos: number | null;
   totalCentavos: number | null;
+  /** O frete que veio com o preço da cotação: soma no total do pedido, e não no do produto. */
+  freteCentavos: number | null;
 };
 export type PedidoNaGaveta = Omit<PedidoNaLista, 'fornecedor' | 'produtos'> & {
   situacao: string;
+  /** O preço e a quantidade de algum produto vieram da cotação: não há conta do Regem para onde voltar. */
+  daCotacao: boolean;
   fechado: string | null;
   listaId: string | null;
   fornecedor: { id: string; nome: string; contato: string | null; telefone: string | null; email: string | null };
@@ -122,9 +134,33 @@ export type ProcuraNoMercado = { produtos: ProdutoProposto[]; mais: boolean };
 
 // ─── Os ajustes e a entrega do fornecedor ────────────────────────────────────
 
-export type AjustesDasCompras = { deixarPronto: boolean; janelaSemanas: number; contarEventos: boolean; avisarAcimaPontos: number; altasSeguidas: number };
+export type MandarPor = 'email' | 'whatsapp' | 'so_email';
+export type ResponderEm = '2h' | '4h' | '1d';
+export type AjustesDasCompras = {
+  deixarPronto: boolean;
+  janelaSemanas: number;
+  contarEventos: boolean;
+  avisarAcimaPontos: number;
+  altasSeguidas: number;
+  /** Zero: sem teto, e todo pedido pede o PIN. */
+  tetoDiaCentavos: number;
+  gerenteManda: boolean;
+  mandarPor: MandarPor;
+  responderEm: ResponderEm;
+  cotarCom: number;
+};
 export type AjustesLidos = { valores: AjustesDasCompras; deFabrica: AjustesDasCompras };
-export type EntregaDoFornecedor = { versao: number; dias: number[]; entregaAs: string | null; pedeAte: string | null; quem: string | null; em: string | null };
+export type EntregaDoFornecedor = {
+  versao: number;
+  dias: number[];
+  entregaAs: string | null;
+  pedeAte: string | null;
+  quem: string | null;
+  em: string | null;
+  telefone: string | null;
+  /** O dia em que ele disse que aceita receber pelo WhatsApp da loja. `vale`: o telefone do cadastro ainda é o daquele dia. */
+  aceite: { em: string; quem: string | null; vale: boolean } | null;
+};
 
 // ─── Frases ──────────────────────────────────────────────────────────────────
 
@@ -133,6 +169,7 @@ export const emLista = (l: readonly string[]): string => (l.length < 2 ? (l[0] ?
 const plural = (n: number, um: string, varios: string): string => `${n} ${n === 1 ? um : varios}`;
 export const reaisDe = (centavos: number): string => (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const maiuscula = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
+export const minuscula = (t: string): string => t.charAt(0).toLowerCase() + t.slice(1);
 const DIAS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
 
 const NOMES_NA_LINHA = 3;
@@ -170,7 +207,7 @@ export function faixaDosProntos(l: ListaDosProntos): FaixaDosProntos | null {
       titulo: `${plural(l.pedidos.length, 'pedido pronto', 'pedidos prontos')}${total ? ` · ${total}` : ''}`,
       linhas: l.pedidos.map((p) => ({
         id: p.id, nome: variasLojas ? `${p.fornecedor.nome}, ${p.loja.nome}` : p.fornecedor.nome,
-        texto: `${p.limite.texto.charAt(0).toLowerCase()}${p.limite.texto.slice(1)}.`, passou: p.limite.passou,
+        texto: [`${minuscula(p.limite.texto)}.`, quemPediu(p.envio.pediu)].filter(Boolean).join(' '), passou: p.limite.passou,
       })),
     };
   }
@@ -232,6 +269,15 @@ export const faltamMarcas = (itens: readonly ItemDoPedido[], escolhidas: Readonl
 export function porQueFicouDeFora(i: Pick<ItemDoPedido, 'daConta' | 'embalagem' | 'quemMudou' | 'tem' | 'dura'>): string {
   if (i.daConta > 0) return `${i.quemMudou ? `${i.quemMudou} tirou` : 'Tirado'} do pedido. A conta pede ${noCampo(i.daConta)} (${i.embalagem}).`;
   return `Tem ${i.tem}. ${i.dura}.`;
+}
+
+/** De onde saiu o total, o frete que está nele e o que ficou fora por não ter preço. */
+export function deOndeSaiOTotal(p: Pick<PedidoNaGaveta, 'daCotacao' | 'semPreco' | 'itens'>): string {
+  const vao = p.itens.filter(vaiNoPedido);
+  const frete = vao.reduce((s, i) => s + (i.freteCentavos ?? 0), 0);
+  const preco = !p.daCotacao ? 'Pelos preços da última nota' : vao.length === 1 ? 'Pelo preço da cotação' : 'Pelos preços da cotação e da última nota';
+  const fora = p.semPreco ? `. ${p.semPreco === 1 ? 'Um produto ficou fora: não tem' : `${p.semPreco} produtos ficaram fora: não têm`} preço de nota` : '';
+  return `${preco}${frete ? `, com ${reaisDe(frete)} de frete` : ''}${fora}`;
 }
 
 /** O botão diz por onde a mensagem abre: pelo contato que o cadastro tem. */
@@ -319,25 +365,53 @@ export const OPCOES_DA_JANELA = JANELAS.map((n) => ({ v: String(n), rotulo: `Úl
 export const OPCOES_DOS_PONTOS = PONTOS.map((n) => ({ v: String(n), rotulo: `${n} pontos` }));
 export const OPCOES_DAS_ALTAS = ALTAS.map((n) => ({ v: String(n), rotulo: n ? `A partir da ${n}ª seguida` : 'Não avisar' }));
 
+/** Em centavos; zero é sem teto. */
+export const TETOS = [0, 100_000, 250_000, 500_000] as const;
+export const COTAR_COM = [2, 3] as const;
+const ROTULO_DO_CANAL: Readonly<Record<MandarPor, string>> = {
+  email: 'E-mail, e WhatsApp se não houver',
+  whatsapp: 'WhatsApp, e e-mail se não houver',
+  so_email: 'Só e-mail',
+};
+const ROTULO_DO_PRAZO: Readonly<Record<ResponderEm, string>> = { '2h': '2 horas', '4h': '4 horas', '1d': '1 dia' };
+const opcoesDe = (rotulos: Readonly<Record<string, string>>) => Object.entries(rotulos).map(([v, rotulo]) => ({ v, rotulo }));
+export const rotuloDoTeto = (centavos: number): string => reaisDe(centavos).replace(/,00$/, '');
+export const OPCOES_DO_TETO = TETOS.map((n) => ({ v: String(n), rotulo: n ? rotuloDoTeto(n) : 'Sem teto: sempre com o PIN' }));
+export const OPCOES_DO_CANAL = opcoesDe(ROTULO_DO_CANAL);
+export const OPCOES_DO_PRAZO = opcoesDe(ROTULO_DO_PRAZO);
+export const OPCOES_DE_COTAR = COTAR_COM.map((n) => ({ v: String(n), rotulo: `Até ${n} fornecedores` }));
+
 type NaTela = Record<string, string | number | boolean>;
+/** O que vai à porta como número: a seleção da tela guarda texto. */
+const NUMEROS: readonly string[] = ['janelaSemanas', 'avisarAcimaPontos', 'altasSeguidas', 'tetoDiaCentavos', 'cotarCom'];
 export const ajustesNaTela = (a: AjustesDasCompras): NaTela => ({
   deixarPronto: a.deixarPronto,
   janelaSemanas: String(a.janelaSemanas),
   contarEventos: a.contarEventos,
+  tetoDiaCentavos: String(a.tetoDiaCentavos),
+  gerenteManda: a.gerenteManda,
   avisarAcimaPontos: String(a.avisarAcimaPontos),
   altasSeguidas: String(a.altasSeguidas),
+  cotarCom: String(a.cotarCom),
+  mandarPor: a.mandarPor,
+  responderEm: a.responderEm,
 });
 /** Só o que mudou vai à porta (V16): dois presidentes na tela não desfazem um o do outro. */
 export function corpoDosAjustes(valores: NaTela, mudaram: readonly string[]): Partial<AjustesDasCompras> {
-  const corpo: Record<string, boolean | number> = {};
-  for (const chave of mudaram) {
-    if (chave === 'deixarPronto' || chave === 'contarEventos') corpo[chave] = !!valores[chave];
-    else if (chave === 'janelaSemanas' || chave === 'avisarAcimaPontos' || chave === 'altasSeguidas') corpo[chave] = Number(valores[chave]);
-  }
+  const corpo: NaTela = {};
+  for (const chave of mudaram) if (chave in valores) corpo[chave] = NUMEROS.includes(chave) ? Number(valores[chave]) : valores[chave];
   return corpo as Partial<AjustesDasCompras>;
 }
+/** Subir ou tirar o teto deixa mais dinheiro sair sem o PIN: a porta pede o PIN para mudar. */
+export const mudouOTeto = (corpo: Partial<AjustesDasCompras>): boolean => corpo.tetoDiaCentavos !== undefined;
 
 // ─── "Quando entrega", no cadastro do fornecedor ─────────────────────────────
+
+/** Como está agora, na recusa de quem salvou por cima de outra pessoa. */
+export function entregaDaRecusa(details: unknown): EntregaDoFornecedor | null {
+  const e = (details as { entrega?: EntregaDoFornecedor } | null | undefined)?.entrega;
+  return e && Array.isArray(e.dias) ? e : null;
+}
 
 /** De segunda a domingo, como a semana da loja; o número é o da porta (0 = domingo). */
 export const DIAS_DA_SEMANA = [1, 2, 3, 4, 5, 6, 0].map((dia) => ({ dia, nome: DIAS[dia] }));

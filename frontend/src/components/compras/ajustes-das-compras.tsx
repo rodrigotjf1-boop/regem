@@ -4,7 +4,10 @@ import { useEffect, useState } from 'react';
 import { PackageCheck } from 'lucide-react';
 import { getCategoria, handleApiError } from '@/lib/api';
 import { apiCompras, perguntarPelasCompras } from '@/lib/api-compras-prontas';
-import { OPCOES_DAS_ALTAS, OPCOES_DA_JANELA, OPCOES_DOS_PONTOS, ajustesNaTela, corpoDosAjustes, type AjustesLidos } from '@/lib/compras-prontas';
+import {
+  OPCOES_DAS_ALTAS, OPCOES_DA_JANELA, OPCOES_DE_COTAR, OPCOES_DO_CANAL, OPCOES_DO_PRAZO, OPCOES_DO_TETO, OPCOES_DOS_PONTOS, ajustesNaTela, corpoDosAjustes, mudouOTeto,
+  type AjustesLidos,
+} from '@/lib/compras-prontas';
 import { toast } from '@/lib/toast';
 import { Ajustes, alterados, type GrupoDeAjustes, type Valores } from '@/components/ui/ajustes';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -12,11 +15,15 @@ import { SkeletonList } from '@/components/ui/skeleton';
 import { NO_SERVIDOR_DA_LOJA } from '@/components/ui/so-pela-nuvem';
 import { Parte } from '@/components/relatorios/bloco';
 import { useLeitura } from '@/components/relatorios/leitura';
+import { DialogoDoTeto } from './dialogo-do-teto';
+import { ModeloDaMeta } from './envio/modelo-da-meta';
 
 // CONFIGURAÇÕES › COMPRAS (protótipo `mockups/regem-compras-e-fornecedores.html`, "Ajustes"), só do presidente: o que a conta do pedido
-// olha e quando a tela de Preços pede atenção. Nenhum destes ajustes manda nada a ninguém. Só o que mudou vai à porta (V16).
+// olha, quem manda e até quanto, quando a tela de Preços pede atenção e por onde a mensagem sai. Nenhum destes ajustes manda nada a
+// fornecedor nenhum. Só o que mudou vai à porta (V16), e mudar o teto pede o PIN de aprovação.
 
 const ID = 'compras-ajustes';
+const cadeado = (texto: string) => () => <span className="block text-sm font-semibold">🔒 {texto}</span>;
 
 const GRUPOS: GrupoDeAjustes[] = [
   {
@@ -30,8 +37,22 @@ const GRUPOS: GrupoDeAjustes[] = [
         rotulo: 'Fechar a compra',
         ajuda: 'Ele deixa pronto. Quem manda é a pessoa.',
         tipo: 'livre',
-        desenhar: () => <span className="block text-sm font-semibold">🔒 Nunca fecha sozinho</span>,
+        desenhar: cadeado('Nunca fecha sozinho'),
       },
+    ],
+  },
+  {
+    titulo: 'Quem manda e quanto',
+    itens: [
+      {
+        id: 'tetoDiaCentavos',
+        rotulo: 'Teto de pedidos por dia, em cada loja',
+        ajuda: 'Dentro dele, basta "enviar" e o número. Acima, pede também o PIN. Mudar o teto pede o PIN.',
+        tipo: 'selecao',
+        opcoes: OPCOES_DO_TETO,
+      },
+      { id: 'gerenteManda', rotulo: 'O gerente manda o da loja dele', ajuda: 'Só dentro do teto. Acima, o pedido espera por você.', tipo: 'chave' },
+      { id: 'novo', rotulo: 'Fornecedor novo ou contato que mudou', ajuda: 'Vale para pedido e cotação.', tipo: 'livre', desenhar: cadeado('Sempre com o PIN') },
     ],
   },
   {
@@ -40,6 +61,28 @@ const GRUPOS: GrupoDeAjustes[] = [
     itens: [
       { id: 'avisarAcimaPontos', rotulo: 'Avisar quando subir acima do mercado', ajuda: 'Em pontos: a alta da sua nota menos a do mercado.', tipo: 'selecao', opcoes: OPCOES_DOS_PONTOS },
       { id: 'altasSeguidas', rotulo: 'Avisar altas pequenas seguidas', ajuda: 'Nenhuma assusta sozinha, e juntas pesam.', tipo: 'selecao', opcoes: OPCOES_DAS_ALTAS },
+      { id: 'cotarCom', rotulo: 'Cotar com', ajuda: 'Os já cadastrados para aquele insumo vêm primeiro.', tipo: 'selecao', opcoes: OPCOES_DE_COTAR },
+    ],
+  },
+  {
+    titulo: 'As mensagens',
+    itens: [
+      {
+        id: 'mandarPor',
+        rotulo: 'Mandar por',
+        ajuda: 'O e-mail é grátis. Pelo WhatsApp da loja, a Meta cobra R$ 0,035 por aviso, e o vendedor precisa ter aceitado.',
+        tipo: 'selecao',
+        opcoes: OPCOES_DO_CANAL,
+      },
+      { id: 'responderEm', rotulo: 'Avisar se o fornecedor não responder em', ajuda: 'Quem liga é a pessoa. Ele não cobra resposta sozinho.', tipo: 'selecao', opcoes: OPCOES_DO_PRAZO },
+      {
+        id: 'modelo',
+        rotulo: 'Modelo do WhatsApp',
+        ajuda: 'A Meta aprova uma vez o texto que acompanha o pedido.',
+        tipo: 'livre',
+        palavras: 'Meta aprovar',
+        desenhar: () => <ModeloDaMeta />,
+      },
     ],
   },
 ];
@@ -88,20 +131,27 @@ function Formulario({ dados, aoSalvo }: { dados: AjustesLidos; aoSalvo: (d: Ajus
   const salvos: Valores = ajustesNaTela(dados.valores);
   const [valores, setValores] = useState<Valores>(salvos);
   const [salvando, setSalvando] = useState(false);
+  const [comOPin, setComOPin] = useState(false);
   const [erro, setErro] = useState('');
   const mudaram = alterados(GRUPOS, valores, salvos);
   const irParaOTitulo = () => document.getElementById(`${ID}-titulo`)?.focus();
+  const corpo = corpoDosAjustes(valores, mudaram);
 
+  const gravar = async (pin?: string) => {
+    const novos = await apiCompras.salvarAjustes(corpo, pin);
+    aoSalvo(novos);
+    setValores(ajustesNaTela(novos.valores));
+    setComOPin(false);
+    toast.success('Ajustes salvos.');
+    irParaOTitulo();
+  };
   const salvar = async () => {
     if (salvando || !mudaram.length) return;
-    setSalvando(true);
     setErro('');
+    if (mudouOTeto(corpo)) return setComOPin(true);
+    setSalvando(true);
     try {
-      const novos = await apiCompras.salvarAjustes(corpoDosAjustes(valores, mudaram));
-      aoSalvo(novos);
-      setValores(ajustesNaTela(novos.valores));
-      toast.success('Ajustes salvos.');
-      irParaOTitulo();
+      await gravar();
     } catch (e) {
       setErro(handleApiError(e, 'tente de novo.'));
     } finally {
@@ -110,21 +160,26 @@ function Formulario({ dados, aoSalvo }: { dados: AjustesLidos; aoSalvo: (d: Ajus
   };
 
   return (
-    <Ajustes
-      id={ID}
-      titulo="Ajustes de compras"
-      grupos={GRUPOS}
-      valores={valores}
-      salvos={salvos}
-      aoMudar={(chave, valor) => setValores((v) => ({ ...v, [chave]: valor }))}
-      aoSalvar={() => void salvar()}
-      aoDescartar={() => {
-        setValores(salvos);
-        setErro('');
-        irParaOTitulo();
-      }}
-      salvando={salvando}
-      erro={erro}
-    />
+    <>
+      <Ajustes
+        id={ID}
+        titulo="Ajustes de compras"
+        grupos={GRUPOS}
+        valores={valores}
+        salvos={salvos}
+        aoMudar={(chave, valor) => setValores((v) => ({ ...v, [chave]: valor }))}
+        aoSalvar={() => void salvar()}
+        aoDescartar={() => {
+          setValores(salvos);
+          setErro('');
+          irParaOTitulo();
+        }}
+        salvando={salvando}
+        erro={erro}
+      />
+      {comOPin && corpo.tetoDiaCentavos !== undefined && (
+        <DialogoDoTeto de={dados.valores.tetoDiaCentavos} para={corpo.tetoDiaCentavos} outras={mudaram.length - 1} aoSalvar={gravar} aoFechar={() => setComOPin(false)} />
+      )}
+    </>
   );
 }

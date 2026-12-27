@@ -1,10 +1,7 @@
-// Roteiro de tela — COMPRAS E FORNECEDORES, fase F1 (mig 623 — `mockups/regem-compras-e-fornecedores.html`, CF-1 a CF-15): Estoque ›
-// Pedidos com os "Prontos para mandar" e a gaveta com a conta de cada quantidade, Estoque › Preços, Configurações › Compras e "Quando
-// entrega" no cadastro do fornecedor. Nesta fase nada sai do Regem, e com a chave desligada tudo é como antes.
-//
-// AS RESPOSTAS SÃO AS DO SERVIDOR: `pedidos-prontos-respostas.json` e `precos-respostas.json` guardam o que a API devolveu num banco de
-// teste, gravados pela `compras-prontas-pg.spec.ts` e pela `precos-pg.spec.ts` (GRAVAR_RESPOSTAS=1), que também reprovam se um campo mudar
-// (V47, ERR-1919). Nomes e números são inventados. Só duas listas são montadas aqui, a partir das gravadas (`DE_DUAS_LOJAS` e `MUITOS`).
+// Roteiro de tela — COMPRAS E FORNECEDORES, o pedido pronto (mig 623 — `mockups/regem-compras-e-fornecedores.html`, CF-1 a CF-15):
+// Estoque › Pedidos com os "Prontos para mandar" e a gaveta com a conta de cada quantidade, Estoque › Preços, Configurações › Compras e
+// "Quando entrega" no cadastro do fornecedor. Com a chave desligada, tudo é como antes. Mandar pelo Regem está em `compras-envio.mjs`, e a
+// cotação em `compras-cotacao.mjs`; o servidor simulado e os passos comuns, em `compras-simuladas.mjs`.
 //
 //  • Em cada largura, com CADA peça ABERTA: a lista com a faixa e a gaveta do pedido, as quantidades (com o erro e com tudo em zero), o pedido
 //    que mudou enquanto a pessoa olhava, a marca que falta, o que já virou pedido e a mensagem ao fornecedor; a conta que não saiu, nada a
@@ -12,308 +9,34 @@
 //    tela do gerente, sem valores.
 //  • Numa largura: o corpo de cada envio, campo a campo (V100, V158); o que a pessoa escreveu não se perde (V141); o toque duplo (V149); a
 //    falha que não vira "nada a pedir" (V37); o que cada perfil vê; e a chave desligada, em que só uma pergunta sai.
-import { readFileSync } from 'node:fs';
-import { comALojaEscolhida, responder, tokenFalso, umaLinha } from './comum.mjs';
-import { ate, avisou, botao, chega, conferencias, espacos, focoEm, igual, painel, relogioEm, semAvisos, sumiu } from './medidas.mjs';
-
-const respostas = (nome) => JSON.parse(readFileSync(new URL(`./${nome}-respostas.json`, import.meta.url), 'utf8'));
-const P = respostas('pedidos-prontos');
-const V = respostas('precos');
-/** O relógio do navegador fica na manhã das respostas: "hoje" e o atraso de cada pedido saem dele. */
-const AGORA = Date.parse('2027-01-12T07:40:00-03:00');
-const LARGURAS_DA_FOTO = [320, 375, 1440];
-const alturaDe = (w) => (w < 700 ? 820 : 900);
+import { umaLinha } from './comum.mjs';
+import { ate, avisou, botao, focoEm, painel, semAvisos, sumiu } from './medidas.mjs';
+import {
+  ABRIR, AJUSTES, DE_PROPOSITO, DISPONIVEL, ENTREGA, LISTA, MERCADO, NORTE, P, PEDIDO, PERM, PRECOS, PROCURAR, QUANTIDADES, REFAZER, V, VOLTAR,
+  aba, botoesApertados, campo, comOAparelhoOcupado, daLoja, dasCompras, envios, focoNaFaixa, focoNo, passosDasCompras, quantos, segurar, servidor, situacao, vezes,
+} from './compras-simuladas.mjs';
 
 const [LITORAL, HORTI] = P.lista.pedidos;
-const CENTRO = LITORAL.loja;
-const NORTE = { id: '00000000-0000-4000-8000-0000000000aa', nome: 'Norte' };
+// Só duas listas são montadas aqui, a partir das gravadas.
 /** Duas lojas, um pedido que passou da hora e um produto sem preço de nota: o que nenhuma resposta gravada junta. */
 const DE_DUAS_LOJAS = {
   ...P.lista,
   pedidos: P.lista.pedidos.map((p) => (p === HORTI ? { ...p, loja: NORTE, semPreco: 1, limite: { ...p.limite, hora: '07:00', passou: true, texto: 'Era para mandar até hoje, 07:00' } } : p)),
 };
 const MUITOS = { ...P.lista, pedidos: Array.from({ length: 7 }, (_, i) => ({ ...LITORAL, id: LITORAL.id.replace(/..$/, `b${i}`), numero: 10 + i })) };
-const sem = (lista, id) => ({ ...lista, pedidos: lista.pedidos.filter((p) => p.id !== id) });
 const item = (pedido, nome) => pedido.itens.find((i) => i.nome === nome).itemId;
 const REFRI = item(P['pedido · litoral'], 'Refrigerante em lata');
 const MUCARELA = V['insumo · mucarela'].itemId;
 const fornecedor = (nome) => P.fornecedores.find((f) => f.nome === nome);
 
-const PERM = { estoque: { ver: true, criar: true, editar: true, excluir: true }, cadastros: { ver: true, criar: true, editar: true }, ver_financeiro: true };
-const PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', nome: 'Renata Exemplo', perm: PERM });
-const daLoja = (cat, perm = { ...PERM, ver_financeiro: false }) => tokenFalso({ cat, perfil: cat, nome: 'Rui Exemplo', uni: CENTRO.id, perm });
-
-// ── o servidor simulado ─────────────────────────────────────────────────────────────────────────�
-const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
-const DISPONIVEL = 'GET /compras-prontas/disponivel';
-const LISTA = 'GET /compras-prontas/pedidos';
-const PEDIDO = 'GET /compras-prontas/pedidos/:id';
-const REFAZER = 'POST /compras-prontas/pedidos/refazer';
-const QUANTIDADES = 'POST /compras-prontas/pedidos/:id/quantidades';
-const VOLTAR = 'POST /compras-prontas/pedidos/:id/voltar';
-const ABRIR = 'POST /compras-prontas/pedidos/:id/abrir';
-const PRECOS = 'GET /compras-prontas/precos';
-const PRECO = 'GET /compras-prontas/precos/:id';
-const PROCURAR = 'GET /compras-prontas/precos/:id/mercado';
-const MERCADO = 'POST /compras-prontas/precos/:id/mercado';
-const DE_PROPOSITO = 'POST /compras-prontas/precos/:id/de-proposito';
-const LER_AJUSTES = 'GET /compras-prontas/ajustes';
-const AJUSTES = 'POST /compras-prontas/ajustes';
-const LER_ENTREGA = 'GET /compras-prontas/fornecedores/:id/entrega';
-const ENTREGA = 'POST /compras-prontas/fornecedores/:id/entrega';
-const NAO_ACHEI = { status: 404, message: 'Pedido não encontrado.', code: 'RASCUNHO_NAO_ENCONTRADO' };
-
-const servidor = (mudou = {}) => ({
-  ligado: true,
-  /** Cada chamada, com a consulta: "GET /compras/listas?dias=30". */
-  pedidos: [],
-  /** Cada envio: a rota (com `:id`), o id e o corpo, campo a campo. */
-  envios: [],
-  /** O que a tela pediu e este servidor não conhece: nunca pode ter nada. */
-  desconhecidos: [],
-  prontos: P.lista,
-  listas: P.listas,
-  rascunhos: new Map(['litoral', 'horti', 'mesa'].map((n) => [P[`pedido · ${n}`].id, P[`pedido · ${n}`]])),
-  precos: V.lista,
-  insumos: new Map(['mucarela', 'oleo', 'gin', 'alface', 'agua'].map((n) => [V[`insumo · ${n}`].itemId, V[`insumo · ${n}`]])),
-  ajustes: P.ajustes,
-  entrega: P.entrega,
-  /** rota → a promessa que a PRÓXIMA chamada espera (`segurar`). */
-  portoes: {},
-  /** rota → quantas vezes ainda responde 500. */
-  falhas: {},
-  /** rota → as recusas que as próximas chamadas devolvem. */
-  recusas: {},
-  ...mudou,
-});
-/** A próxima chamada da rota fica sem resposta até o `soltar()`. */
-function segurar(S, rota) {
-  let soltar;
-  S.portoes[rota] = new Promise((r) => {
-    soltar = r;
-  });
-  return soltar;
-}
-/** A recusa leva a situação dela; o resto é 200. */
-function devolver(route, r) {
-  if (!r.code) return responder(route, r);
-  const { status, ...corpo } = r;
-  return responder(route, { statusCode: status, ...corpo }, status);
-}
-
-async function atender(route, S) {
-  const req = route.request();
-  const u = new URL(req.url());
-  const p = u.pathname.replace(/^.*\/api\/v1/, '');
-  const metodo = req.method();
-  const rota = `${metodo} ${p.replace(UUID, ':id')}`;
-  const id = p.match(UUID)?.[0];
-  S.pedidos.push(`${metodo} ${p}${u.search}`);
-  const corpo = metodo === 'GET' ? null : (req.postDataJSON() ?? {});
-  if (corpo) S.envios.push({ rota, id, corpo });
-  if (S.portoes[rota]) {
-    const portao = S.portoes[rota];
-    delete S.portoes[rota];
-    await portao;
-  }
-  if (S.falhas[rota] > 0) {
-    S.falhas[rota]--;
-    return responder(route, { statusCode: 500, message: 'Internal server error' }, 500);
-  }
-  if (S.recusas[rota]?.length) return devolver(route, S.recusas[rota].shift());
-
-  switch (rota) {
-    case DISPONIVEL:
-      return responder(route, { ligado: S.ligado });
-    case LISTA:
-      return responder(route, S.prontos);
-    case REFAZER:
-      S.prontos = P['lista · refeita'];
-      return responder(route, S.prontos);
-    case PEDIDO:
-      return devolver(route, S.rascunhos.get(id) ?? NAO_ACHEI);
-    case QUANTIDADES:
-      if (corpo.itens.every((i) => i.embalagens === 0)) {
-        S.prontos = sem(S.prontos, id);
-        return responder(route, P['pedido · não pede']);
-      }
-      return responder(route, P['pedido · mudado']);
-    case VOLTAR:
-      return responder(route, P['pedido · de volta à conta']);
-    case ABRIR:
-      S.prontos = P['lista · depois de abrir'];
-      S.listas = P['listas · depois de abrir'];
-      return responder(route, P.abrir);
-    case PRECOS:
-      return responder(route, S.precos);
-    case PRECO:
-      return devolver(route, S.insumos.get(id) ?? { status: 404, message: 'Insumo não encontrado.', code: 'INSUMO_NAO_ENCONTRADO' });
-    case PROCURAR:
-      return responder(route, V[u.searchParams.get('busca') === 'carne' ? 'procura' : 'procura · nada']);
-    case MERCADO:
-      return responder(route, V[`insumo · ${corpo.fonte === null ? 'a confirmar' : corpo.fonte === 'nenhum' ? 'sem preço público' : 'mucarela'}`]);
-    case DE_PROPOSITO:
-      return responder(route, V[corpo.vale ? 'insumo · de propósito' : 'insumo · mucarela']);
-    case LER_AJUSTES:
-      return responder(route, S.ajustes);
-    case AJUSTES:
-      S.ajustes = { ...S.ajustes, valores: { ...S.ajustes.valores, ...corpo } };
-      return responder(route, S.ajustes);
-    case LER_ENTREGA:
-      return responder(route, S.entrega);
-    case ENTREGA:
-      return responder(route, P['entrega · guardada']);
-    case 'GET /compras/listas':
-      return responder(route, S.listas);
-    case 'GET /compras/listas/:id/envio':
-      return responder(route, P['pedido para enviar']);
-    case 'GET /fornecedores':
-      return responder(route, P.fornecedores);
-    case 'GET /unidades':
-      return responder(route, [{ ...CENTRO, tipo: 'matriz' }, { ...NORTE, tipo: 'filial' }]);
-    case 'GET /modulos/meus':
-      return responder(route, { compras_prontas: S.ligado });
-    // O cartão do alto do Estoque, em toda aba.
-    case 'GET /cardapio/auto-pausa':
-      return responder(route, { ativo: false });
-  }
-  if (p.startsWith('/compras-prontas')) {
-    S.desconhecidos.push(rota);
-    return responder(route, { statusCode: 404, message: `Cannot ${metodo} /api/v1${p}` }, 404);
-  }
-  return responder(route, metodo === 'GET' ? [] : {});
-}
-
-const envios = (S, rota) => S.envios.filter((e) => e.rota === rota).map((e) => e.corpo);
-const vezes = (S, rota) => S.pedidos.filter((x) => x.split('?')[0].replace(UUID, ':id') === rota).length;
-const dasCompras = (S) => S.pedidos.filter((x) => x.includes('/compras-prontas'));
-
-const aba = (page, nome) => botao(page.getByRole('group', { name: 'Seções do estoque', exact: true }), nome);
-const situacao = (page, rotulo) => page.getByRole('group', { name: 'Situação', exact: true }).getByRole('button', { name: new RegExp(`^${rotulo}\\s*\\d+$`) });
-const quantos = async (loc) => Number(/\d+$/.exec(espacos(await loc.textContent().catch(() => '')))?.[0] ?? -1);
-/** O campo que está com o foco, pelo rótulo dele. */
-const focoNo = (page, rotulo) => ate(async () => espacos(await page.evaluate(() => document.activeElement?.labels?.[0]?.textContent ?? '')) === rotulo, 3000);
-/** O foco está na faixa que começa com esta frase. */
-const focoNaFaixa = (page, frase) => ate(async () => espacos(await page.evaluate(() => document.activeElement?.textContent ?? '')).startsWith(frase), 3000);
-const campo = (g, nome) => g.getByLabel(nome, { exact: true });
-/** O aparelho ocupado: o quadro seguinte chega antes de a tela mostrar a mudança. Quem pede o foco nele perde o que acabou de nascer (ERR-1993). */
-async function comOAparelhoOcupado(page, fazer) {
-  await page.evaluate(() => {
-    window.quadroDeVerdade = window.requestAnimationFrame;
-    window.requestAnimationFrame = (f) => {
-      f(performance.now());
-      return 0;
-    };
-  });
-  await fazer();
-  await page.evaluate(() => {
-    window.requestAnimationFrame = window.quadroDeVerdade;
-  });
-}
-/** O texto que passa da borda do próprio botão: a medida comum pula o botão que tem ícone (ERR-1986). */
-const botoesApertados = (page) =>
-  page.evaluate(() =>
-    [...document.querySelectorAll('main button, [role="dialog"] button')]
-      .filter((b) => b.getClientRects().length && b.scrollWidth > b.clientWidth + 1)
-      .map((b) => `${(b.textContent ?? '').trim().slice(0, 30)} ${b.scrollWidth}>${b.clientWidth}`),
-  );
-
 export default async function roteiroComprasProntas({ nav, base, ok, foto, larguras }) {
-  const { conferir, esc } = conferencias(ok);
-  /** Os trechos na tela, até o prazo. */
-  const mostra = async (loc, trechos, rotulo, prazo) => {
-    const r = await chega(loc, trechos, prazo);
-    ok(r.ok, `${rotulo}${r.ok ? '' : ` (falta: ${umaLinha(r.faltam.join(' | '), 300)})`}`);
-  };
-  /** O corpo de um envio, campo a campo. */
-  const foi = (veio, esperado, rotulo) => ok(igual(veio, esperado), `${rotulo}${igual(veio, esperado) ? '' : ` (foi: ${umaLinha(JSON.stringify(veio), 420)})`}`);
-  const naoDiz = async (loc, trechos, rotulo) => {
-    const t = espacos(await loc.textContent().catch(() => ''));
-    const achou = trechos.filter((x) => t.includes(x));
-    ok(t && !achou.length, `${rotulo}${achou.length ? ` (apareceu: ${achou.join(', ')})` : ''}`);
-  };
-
-  /** Vai ao endereço e espera a tela dele. A que não vem para o roteiro com o que ficou no lugar: "tempo estourado" não conta nada. */
-  async function irA({ page, S, erros }, caminho, espera) {
-    await page.goto(base + caminho);
-    const veio = await page
-      .locator(espera)
-      .first()
-      .waitFor({ state: 'visible', timeout: 20000 })
-      .then(() => true, () => false);
-    if (veio) return;
-    const ficou = umaLinha(await page.locator('body').innerText().catch((e) => e?.message), 400);
-    throw new Error(`${caminho} não abriu. Na tela: ${ficou}. Últimos pedidos: ${S.pedidos.slice(-5).join(', ')}. Erros: ${umaLinha(erros.join(' | '), 200) || 'nenhum'}`);
-  }
-
-  async function abrir(w, { S = servidor(), token = PRESIDENTE, caminho = '/operacao?aba=compras', espera = '#compras-titulo' } = {}) {
-    const ctx = await nav.newContext({ viewport: { width: w, height: alturaDe(w) }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
-    await comALojaEscolhida(ctx, CENTRO.id);
-    await relogioEm(ctx, AGORA);
-    await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), token);
-    const page = await ctx.newPage();
-    const erros = [];
-    page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
-    await page.route('**/socket.io/**', (r) => r.abort());
-    // Um erro aqui dentro deixaria a tela esperando para sempre: ele aparece no fim da parte.
-    await page.route('**/api/v1/**', (route) =>
-      atender(route, S).catch((e) => {
-        if (!/closed|handled/i.test(String(e?.message))) S.desconhecidos.push(umaLinha(e?.message, 120));
-      }),
-    );
-    await irA({ page, S, erros }, caminho, espera);
-    return { ctx, page, erros, S, main: page.locator('main') };
-  }
-  /** O fim de cada parte: nenhum erro na página e nada pedido fora do que o servidor tem. */
-  async function fim({ ctx, page, erros, S }, onde) {
-    ok(!erros.length, `${onde}: sem erro na página${erros.length ? ` (${umaLinha(erros.join(' | '), 300)})` : ''}`);
-    ok(!S.desconhecidos.length, `${onde}: nada pedido fora das rotas${S.desconhecidos.length ? ` (${umaLinha(S.desconhecidos.join(', '), 300)})` : ''}`);
-    await page.close();
-    await ctx.close();
-  }
-
-  /** A aba de novo, com outra resposta do servidor: trocar de aba remonta a tela e relê. */
-  async function deNovo({ page, S }, qual, mudou) {
-    const [outra, espera] = qual === 'Pedidos' ? ['Preços', '#compras-titulo'] : ['Pedidos', 'main'];
-    await aba(page, outra).click();
-    Object.assign(S, mudou);
-    await aba(page, qual).click();
-    await page.locator(espera).first().waitFor({ state: 'visible', timeout: 8000 });
-  }
-  async function abrirPedido(page, nome = 'Bebidas Litoral') {
-    await botao(page.locator('main'), `Abrir: ${nome}`).click();
-    const g = painel(page, nome);
-    await g.locator('[data-pedido-pronto]').waitFor({ state: 'visible', timeout: 8000 });
-    return g;
-  }
-  async function abrirPreco(page, nome) {
-    await botao(page.locator('main'), `Abrir: ${nome}`).click();
-    const g = painel(page, nome);
-    await g.locator('[data-preco]').waitFor({ state: 'visible', timeout: 8000 });
-    return g;
-  }
-  /** Começa a mudar: o foco vai ao primeiro campo, e escrever antes disso cairia no campo errado. */
-  async function mudar(page, g) {
-    await botao(g, 'Mudar as quantidades').click();
-    await ate(() => page.evaluate(() => !!document.activeElement?.closest('[data-pedido-pronto="mudando"]')), 3000);
-  }
-  async function abrirEntrega(page, nome = 'Bebidas Litoral') {
-    await botao(page.locator('main'), `Quando entrega: ${nome}`).click();
-    const g = painel(page, `Quando entrega: ${nome}`);
-    await g.getByRole('heading', { name: 'Como fica', exact: true }).waitFor({ state: 'visible', timeout: 8000 });
-    return g;
-  }
+  const { conferir, esc, mostra, foi, naoDiz, irA, abrir, fim, deNovo, abrirPedido, abrirPreco, mudar, abrirEntrega, fotosDe } = passosDasCompras({ nav, base, ok, foto });
 
   // ── em cada largura, cada peça aberta ──
   for (const w of larguras) {
     const t = await abrir(w);
     const { page, S, main } = t;
-    const tirar = async (nome, altura, naPagina = page) => {
-      if (!LARGURAS_DA_FOTO.includes(w)) return;
-      if (altura) await naPagina.setViewportSize({ width: w, height: altura });
-      await naPagina.screenshot({ path: foto(`${nome}-${w}.png`) });
-      if (altura) await naPagina.setViewportSize({ width: w, height: alturaDe(w) });
-    };
+    const tirar = fotosDe(w, page);
     const naTela = (rotulo, frase) => conferir(page, `${w}: ${rotulo}`, main.getByText(frase, { exact: true }).first(), 'main');
 
     // os pedidos prontos, na faixa e na lista de sempre
@@ -322,7 +45,7 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
       [
         '7 pedidos', 'R$ 2.479,00 a receber', '3 pedidos prontos · R$ 5.162,90', 'Bebidas Litoral: mande até hoje, 15:00.', 'Distribuidora Boa Mesa: mande até amanhã, 13/01, 12:00.',
         'Sem dia de entrega no cadastro: Adega Porto Novo. Os pedidos dele seguem como hoje.', 'Rascunho 4 · Cerveja long neck e Refrigerante em lata', 'às 09:00', 'Sem conferente', 'R$ 1.835,40',
-        'pelos preços da última nota', 'pronto para mandar', 'Mande até hoje, 15:00', 'Carne para sexta', '1 dia de atraso',
+        'estimado', 'pronto para mandar', 'Mande até hoje, 15:00', 'Carne para sexta', '1 dia de atraso',
       ],
       `${w}: a lista com os prontos em cima e os pedidos de sempre`,
     );
@@ -345,7 +68,8 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
       [
         'Rascunho 4 · Centro', 'Mande até hoje, 15:00', 'Chega em quarta, 13/01, às 09:00. A entrega seguinte é em quarta, 20/01.', '7 caixas', 'Caixa de 24 garrafas, 168 garrafas ao todo', 'R$ 890,40',
         '25 fardos', 'Acaba em quinta, 14/01.', 'mais 40 do jogo, tem 96, mínimo 48 → 296, em fardo de 12: 300.', 'Pelos preços da última nota', 'Ficou de fora', 'Tem 140 garrafas. Dura 11 dias.',
-        'Domingo, 17/01, tem jogo (Azulão x Estrela). Pelos dias parecidos, somei 60 garrafas e 40 latas.', 'Quem atende', 'Caio', 'litoral@exemplo.test', 'Quem manda é você.', 'Conta feita hoje, às 07:00.',
+        'Domingo, 17/01, tem jogo (Azulão x Estrela). Pelos dias parecidos, somei 60 garrafas e 40 latas.', 'Quem atende', 'Caio', 'litoral@exemplo.test', 'Em "Mandar", a mensagem sai pelo Regem, depois de você conferir.',
+        'Em "Abrir no meu WhatsApp", o pedido vai para Estoque › Pedidos com a mensagem pronta: quem manda é você.', 'Conta feita hoje, às 07:00.',
       ],
       `${w}: a gaveta com a conta, o que ficou de fora e para quem vai`,
     );
@@ -490,7 +214,7 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     await irA(t, '/compras-config', '#compras-ajustes-titulo');
     await mostra(
       main,
-      ['Ajustes de compras', '6 ajustes em 2 grupos', 'Deixar o pedido pronto', 'Contar jogo e feriado', '🔒 Nunca fecha sozinho', 'O aviso aparece em Estoque › Preços, para quem vê valores.', 'Avisar altas pequenas seguidas'],
+      ['Ajustes de compras', '13 ajustes em 4 grupos', 'Deixar o pedido pronto', 'Contar jogo e feriado', '🔒 Nunca fecha sozinho', 'O aviso aparece em Estoque › Preços, para quem vê valores.', 'Avisar altas pequenas seguidas'],
       `${w}: os ajustes de compras`,
     );
     await page.locator('#compras-ajustes-janelaSemanas').selectOption('8');
@@ -775,11 +499,11 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     const t = await abrir(W, { S, token: daLoja('gerente', { ...PERM, estoque: { ver: true } }), caminho: '/operacao?aba=precos', espera: '#precos-titulo' });
     const g = await abrirPreco(t.page, 'Muçarela');
     await mostra(g, ['Ninguém disse ainda qual é este produto na Conab.'], 'quem só vê lê que ninguém respondeu');
-    ok(!(await g.getByRole('button', { name: /É este|Procurar|propósito|Não tem preço/ }).count()), 'e não tem o que responder');
+    ok(!(await g.getByRole('button', { name: /É este|Procurar|propósito|Não tem preço|Pedir cotação/ }).count()), 'e não tem o que responder');
     await t.page.keyboard.press('Escape');
     await aba(t.page, 'Pedidos').click();
     const gp = await abrirPedido(t.page);
-    ok(!(await gp.getByRole('button', { name: /Mudar|Abrir no|Voltar à conta/ }).count()), 'no pedido, quem só vê também não muda nem abre');
+    ok(!(await gp.getByRole('button', { name: /Mudar|Abrir no|Voltar à conta|Mandar|Pedir ao presidente/ }).count()), 'no pedido, quem só vê também não muda, não abre nem manda');
     await fim(t, 'quem só vê');
   }
   {

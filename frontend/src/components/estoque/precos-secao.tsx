@@ -2,20 +2,23 @@
 
 import { useState } from 'react';
 import { LineChart, TrendingUp } from 'lucide-react';
-import { podePerm } from '@/lib/api';
+import { getCategoria, podePerm } from '@/lib/api';
 import { apiCompras } from '@/lib/api-compras-prontas';
-import { SITUACOES_DO_PRECO, faixaDosPrecos, situacaoDoPreco, type ListaDosPrecos, type PrecoNaLista } from '@/lib/compras-prontas';
+import { SITUACOES_DO_PRECO, faixaDosPrecos, mandaAoFornecedor, situacaoDoPreco, type ListaDosPrecos, type PrecoNaLista } from '@/lib/compras-prontas';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { FiltroBusca, Filtros, ListaDados, NomeComApoio, Selo, Situacoes, TituloLista, Vazio, semAcento, texto2, type Situacao } from '@/components/ui/lista';
 import { SkeletonList } from '@/components/ui/skeleton';
+import { CotacoesAbertas } from '@/components/compras/cotacao/cotacoes-abertas';
+import { GavetaDaCotacao } from '@/components/compras/cotacao/gaveta-da-cotacao';
+import type { CotacaoAAbrir } from '@/components/compras/cotacao/nova-cotacao';
 import { Faixa } from '@/components/fiscal/conferencia/faixa';
 import { useLeitura } from '@/components/relatorios/leitura';
 import { GavetaDoPreco } from './precos/gaveta-do-preco';
 
 // ESTOQUE › PREÇOS (protótipo `mockups/regem-compras-e-fornecedores.html`, "Preços e cotação"; CF-6 e CF-7): o preço da última nota de
-// cada insumo contra a nota anterior e contra o que a Conab publica no estado da loja. As contas e as frases são do servidor; aqui se
-// procura, se filtra e se abre a gaveta. Só para quem tem "Ver valores em R$": a porta recusa os outros.
+// cada insumo contra a nota anterior e contra o que a Conab publica no estado da loja, e as cotações abertas. As contas e as frases são
+// do servidor; aqui se procura, se filtra e se abre a gaveta. Só para quem tem "Ver valores em R$": a porta recusa os outros.
 
 const ID_TITULO = 'precos-titulo';
 const SITUACOES: Situacao<PrecoNaLista>[] = SITUACOES_DO_PRECO.map(({ id, rotulo, tom }) => ({
@@ -27,7 +30,9 @@ const embaixo = `block text-xs ${texto2}`;
 
 export function PrecosSecao() {
   const leitura = useLeitura(apiCompras.precos, 'precos');
+  const cotacoes = useLeitura(apiCompras.cotacoes, 'cotacoes');
   const [aberto, setAberto] = useState<Pick<PrecoNaLista, 'itemId' | 'nome'> | null>(null);
+  const [cotacao, setCotacao] = useState<CotacaoAAbrir | null>(null);
   const podeMudar = podePerm('estoque', 'criar');
   const { dados, erro, carregando, falhaAoAtualizar, semAcesso, recarregar } = leitura;
 
@@ -54,15 +59,27 @@ export function PrecosSecao() {
           <Faixa tom="aviso" alerta titulo="Não consegui atualizar os preços." texto={`${falhaAoAtualizar} Aparecem os da última leitura.`}>{deNovo}</Faixa>
         </div>
       )}
-      <ListaDePrecos lista={dados} aoAbrir={setAberto} />
+      <ListaDePrecos lista={dados} aoAbrir={setAberto}>
+        <CotacoesAbertas leitura={cotacoes} podeCotar={podeMudar && dados.precos.length > 0} aoAbrir={setCotacao} />
+      </ListaDePrecos>
       {aberto && (
-        <GavetaDoPreco key={aberto.itemId} itemId={aberto.itemId} nome={aberto.nome} podeMudar={podeMudar} voltarPara={ID_TITULO} aoFechar={() => setAberto(null)} aoMudar={recarregar} />
+        <GavetaDoPreco key={aberto.itemId} itemId={aberto.itemId} nome={aberto.nome} podeMudar={podeMudar} voltarPara={ID_TITULO} aoFechar={() => setAberto(null)} aoMudar={recarregar}
+          aoCriarCotacao={cotacoes.recarregar}
+          aoCotar={(c) => {
+            setAberto(null);
+            setCotacao(c);
+            cotacoes.recarregar();
+          }} />
+      )}
+      {cotacao && (
+        <GavetaDaCotacao key={cotacao.id} abrir={cotacao} podeMudar={podeMudar} manda={mandaAoFornecedor(getCategoria())} voltarPara={ID_TITULO} aoFechar={() => setCotacao(null)}
+          aoMudar={cotacoes.recarregar} />
       )}
     </>
   );
 }
 
-function ListaDePrecos({ lista, aoAbrir }: { lista: ListaDosPrecos; aoAbrir: (p: PrecoNaLista) => void }) {
+function ListaDePrecos({ lista, aoAbrir, children }: { lista: ListaDosPrecos; aoAbrir: (p: PrecoNaLista) => void; children: React.ReactNode }) {
   const [busca, setBusca] = useState('');
   const [sit, setSit] = useState(-1);
   const { precos, semPrecoNovo, semMercado } = lista;
@@ -75,6 +92,7 @@ function ListaDePrecos({ lista, aoAbrir }: { lista: ListaDosPrecos; aoAbrir: (p:
   return (
     <section className="space-y-3" aria-labelledby={ID_TITULO}>
       <TituloLista id={ID_TITULO} titulo="Preços" total={precos.length} mostrando={linhas.length} um="insumo" varios="insumos" extra="pela última nota de cada um" />
+      {children}
       {precos.length === 0 ? (
         <EmptyState icon={<TrendingUp className="h-6 w-6" aria-hidden="true" />} title="Ainda não há o que comparar"
           description="O preço de cada insumo aparece quando uma nota com valor entra no estoque, e a comparação começa na segunda." />

@@ -1,6 +1,7 @@
 'use client';
 
-import { produtosNaLinha, reaisDe, type PedidoNaLista } from '@/lib/compras-prontas';
+import { minuscula, produtosNaLinha, reaisDe, type PedidoNaLista } from '@/lib/compras-prontas';
+import { quemPediu, TOM_DO_ENVIO } from '@/lib/envio-ao-fornecedor';
 import { NomeComApoio, Selo, dataBr, texto2, type Coluna } from '@/components/ui/lista';
 
 // O PEDIDO PRONTO como linha da lista de Estoque › Pedidos: a mesma tabela, com o que ele tem de seu em cada coluna. Ele ainda não é um
@@ -31,14 +32,16 @@ const DO_PRONTO: Record<string, (p: PedidoNaLista, comLoja: boolean) => React.Re
     p.totalCentavos === null ? null : (
       <>
         <span className="whitespace-nowrap font-mono">{reaisDe(p.totalCentavos)}</span>
-        <span className={embaixo}>pelos preços da última nota</span>
+        <span className={embaixo}>estimado</span>
         {p.semPreco > 0 && <span className={embaixo}>{p.semPreco === 1 ? '1 produto sem preço' : `${p.semPreco} produtos sem preço`}</span>}
       </>
     ),
-  Situação: (p) => (
+  // A mensagem que não fechou o pedido vem primeiro: não saiu, está saindo, ou não se sabe se foi.
+  Situação: ({ limite, envio: { ultimo, pediu } }) => (
     <>
-      <Selo tom={p.limite.passou ? 'aviso' : 'info'}>pronto para mandar</Selo>
-      <span className="mt-0.5 block text-xs font-semibold">{p.limite.texto}</span>
+      {ultimo ? <Selo tom={TOM_DO_ENVIO[ultimo.situacao]}>{minuscula(ultimo.selo)}</Selo> : <Selo tom={limite.passou ? 'aviso' : 'info'}>pronto para mandar</Selo>}
+      <span className="mt-0.5 block text-xs font-semibold">{limite.texto}</span>
+      {pediu && <span className={embaixo}>{quemPediu(pediu)}</span>}
     </>
   ),
 };

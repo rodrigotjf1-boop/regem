@@ -1,7 +1,10 @@
-// CLIENTE DA API DAS COMPRAS PRONTAS (fase F1; `backend/src/modules/compras-prontas`). Só nuvem e desligadas de fábrica: a tela pergunta
-// `disponivel` antes de mostrar qualquer coisa. Os corpos levam só os campos que a porta lê (V100, V158 — a tabela está no alto de
-// `dto/compras-prontas.dto.ts`, e o `npm run check:compras-prontas` compara).
+// CLIENTE DA API DAS COMPRAS PRONTAS (fases F1 a F3; `backend/src/modules/compras-prontas`). Só nuvem e desligadas de fábrica: a tela
+// pergunta `disponivel` antes de mostrar qualquer coisa. Os corpos levam só os campos que a porta lê (V100, V158 — a tabela está no alto
+// de `dto/compras-prontas.dto.ts`, `dto/envio.dto.ts` e `dto/cotacao.dto.ts`, e o `npm run check:compras-prontas` compara).
 import { ApiError, api } from './api';
+import type { CotacaoNaLista, CotacaoNaTela, CotacaoNova, ParaCotar, PediuCom, PropostaAnotada, RespostaLida } from './cotacoes';
+import { corpoDaPrevia, type CorpoDoEnvio, type EnvioNaTela, type Mandado, type ModeloNaTela, type PreviaDoEnvio, type QuemVai } from './envio-ao-fornecedor';
+import type { PinDaPagina } from './mister-link';
 import type {
   AjustesDasCompras,
   AjustesLidos,
@@ -57,6 +60,28 @@ export const apiCompras = {
   abrir: (id: string, versao: number, marcas: MarcaDoItem[]) =>
     mandar<{ listaId: string; nome: string }>(`/pedidos/${no(id)}/abrir`, marcas.length ? { versao, marcas } : { versao }),
 
+  // O envio (F2). O PIN de aprovação é o do Mister, lido por esta porta: quem manda pedido não tem o Financeiro.
+  pin: () => ler<PinDaPagina>('/pin'),
+  previa: (itens: readonly QuemVai[]) => mandar<PreviaDoEnvio>('/envios/previa', corpoDaPrevia(itens)),
+  mandar: (corpo: CorpoDoEnvio) => mandar<Mandado>('/envios', corpo),
+  /** Não se sabe se foi: a pessoa conferiu com o fornecedor, e diz. */
+  resolver: (envioId: string, recebeu: boolean) => mandar<Mandado>(`/envios/${no(envioId)}/resolver`, { recebeu }),
+  /** "Ele respondeu": a resposta veio por fora do Regem. */
+  respondeu: (envioId: string, texto: string) => mandar<EnvioNaTela>(`/envios/${no(envioId)}/resposta`, texto ? { texto } : {}),
+  pedirAoPresidente: (id: string, versao: number) => mandar<PedidoNaGaveta>(`/pedidos/${no(id)}/pedir-ao-presidente`, { versao }),
+  modelo: () => ler<ModeloNaTela>('/modelo'),
+  mandarOModelo: () => mandar<ModeloNaTela>('/modelo'),
+
+  // A cotação (F3).
+  cotacoes: () => ler<{ cotacoes: CotacaoNaLista[] }>('/cotacoes').then((r) => r.cotacoes),
+  prepararCotacao: (itemId: string) => ler<ParaCotar>(`/cotacoes/preparar/${no(itemId)}`),
+  criarCotacao: (nova: CotacaoNova) => mandar<CotacaoNaTela>('/cotacoes', { ...nova }),
+  cotacao: (id: string) => ler<CotacaoNaTela>(`/cotacoes/${no(id)}`),
+  lerResposta: (id: string, rascunhoId: string, texto: string) => mandar<RespostaLida>(`/cotacoes/${no(id)}/propostas/${no(rascunhoId)}/ler`, texto ? { texto } : {}),
+  anotarProposta: (id: string, rascunhoId: string, p: PropostaAnotada) => mandar<CotacaoNaTela>(`/cotacoes/${no(id)}/propostas/${no(rascunhoId)}`, { ...p }),
+  pedirCom: (id: string, versao: number, rascunhoId: string) => mandar<PediuCom>(`/cotacoes/${no(id)}/pedir`, { versao, rascunhoId }),
+  encerrarCotacao: (id: string, versao: number) => mandar<CotacaoNaTela>(`/cotacoes/${no(id)}/encerrar`, { versao }),
+
   precos: () => ler<ListaDosPrecos>('/precos'),
   preco: (itemId: string) => ler<PrecoNaGaveta>(`/precos/${no(itemId)}`),
   procurarNoMercado: (itemId: string, busca: string) => ler<ProcuraNoMercado>(`/precos/${no(itemId)}/mercado?${new URLSearchParams({ busca: busca.slice(0, 80) })}`),
@@ -66,8 +91,11 @@ export const apiCompras = {
   deProposito: (itemId: string, vale: boolean) => mandar<PrecoNaGaveta>(`/precos/${no(itemId)}/de-proposito`, { vale }),
 
   ajustes: () => ler<AjustesLidos>('/ajustes'),
-  salvarAjustes: (mudou: Partial<AjustesDasCompras>) => mandar<AjustesLidos>('/ajustes', { ...mudou }),
+  salvarAjustes: (mudou: Partial<AjustesDasCompras>, pin = '') => mandar<AjustesLidos>('/ajustes', { ...mudou, ...(pin ? { pin } : {}) }),
   entrega: (fornecedorId: string) => ler<EntregaDoFornecedor>(`/fornecedores/${no(fornecedorId)}/entrega`),
   salvarEntrega: (fornecedorId: string, e: Pick<EntregaDoFornecedor, 'versao' | 'dias' | 'entregaAs' | 'pedeAte'>) =>
     mandar<EntregaDoFornecedor>(`/fornecedores/${no(fornecedorId)}/entrega`, { versao: e.versao, dias: e.dias, entregaAs: e.entregaAs, pedeAte: e.pedeAte }),
+  /** O dia em que ele aceitou receber pelo WhatsApp, no telefone que a tela mostrou; `em` nulo desfaz. */
+  anotarAceite: (fornecedorId: string, em: string | null, telefone: string | null) =>
+    mandar<EntregaDoFornecedor>(`/fornecedores/${no(fornecedorId)}/aceite`, { em, telefone }),
 };
