@@ -25,6 +25,10 @@ export const EVENTOS_SO_INFORMATIVOS = new Set([
   'SPS', 'SEPARATION_STARTED', 'SPE', 'SEPARATION_ENDED', 'CAR', 'CANCELLATION_REQUESTED',
   'ADR', 'ASSIGN_DRIVER', 'GTO', 'GOING_TO_ORIGIN', 'AAO', 'ARRIVED_AT_ORIGIN', 'CLT', 'COLLECTED', 'AAD', 'ARRIVED_AT_DESTINATION',
   'RPS', 'RECOMMENDED_PREPARATION_START', 'PRS', 'PREPARATION_STARTED', 'DGAC', 'DELIVERY_GROUP_ASSOCIATED', 'KEEPALIVE',
+  // 26/12/2026 (ERR-2038): o código que o cliente diz ao entregador — o iFood avisa que o pedido pede o código (DDCR) e que ele
+  // foi validado (DDCS). Vêm sem nenhum campo, e o Regem já valida o código por `verifyDeliveryCode` na conclusão. O de código
+  // RECUSADO, se existir, não está aqui de propósito: continua indo à telemetria.
+  'DDCR', 'DELIVERY_DROP_CODE_REQUESTED', 'DDCS', 'DELIVERY_DROP_CODE_VALIDATION_SUCCESS',
 ]);
 
 const codigoDe = (ev: any) => String(ev?.code ?? ev?.fullCode ?? '').toUpperCase();

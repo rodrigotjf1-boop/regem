@@ -591,6 +591,7 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
       if (p === '/mister/avisos' && metodo === 'PATCH') {
         const corpo = JSON.parse(req.postData() || '{}');
         S.salvamentos.push(corpo);
+        if (S.presa) await S.presa; // a resposta segurada: a pessoa muda outra coisa no meio
         if (S.recusaDosAvisos) return responder(route, { statusCode: 400, message: S.recusaDosAvisos }, 400);
         for (const r of corpo.regras ?? []) {
           const a = S.avisos.avisos.find((x) => x.tipo === r.tipo);
@@ -1350,6 +1351,31 @@ export default async function roteiroMister({ nav, base, ok, foto, larguras }) {
     S.recusaDosAvisos = null;
     await page.click("button:has-text(\"Descartar\")");
     await page.waitForSelector("text=ainda não salva", { state: "detached" });
+    // Um aviso mudado ENQUANTO outro salva continua mudado, por salvar (ERR-2043).
+    {
+      const caixa = page.locator('button[role="switch"][aria-label*="Caixa aberto há mais de 24 horas"]');
+      const impressora = page.locator('button[role="switch"][aria-label*="Impressora parada"]');
+      const [caixaAntes, impressoraAntes] = [await caixa.getAttribute('aria-checked'), await impressora.getAttribute('aria-checked')];
+      let soltar = () => {};
+      S.presa = new Promise((r) => (soltar = r));
+      const jaForam = S.salvamentos.length;
+      await caixa.click();
+      await page.click('button:has-text("Salvar alterações")');
+      await page.waitForSelector('button:has-text("Salvando")');
+      await impressora.click();
+      soltar();
+      S.presa = null;
+      await page.waitForSelector('text=Avisos do Mister salvos.');
+      await page.waitForSelector('text=1 alteração ainda não salva');
+      ok((await caixa.getAttribute('aria-checked')) !== caixaAntes && (await impressora.getAttribute('aria-checked')) !== impressoraAntes, 'avisos: mudar um aviso enquanto outro salva não se perde: fica na barra, por salvar');
+      ok(S.salvamentos.length === jaForam + 1 && S.salvamentos.at(-1).regras.length === 1, 'avisos: e o primeiro salvar levou só o aviso dele');
+      await page.click('button:has-text("Descartar")');
+      await page.waitForSelector('text=ainda não salva', { state: 'detached' });
+      await caixa.click();
+      await Promise.all([page.waitForResponse((r) => r.url().endsWith('/mister/avisos') && r.request().method() === 'PATCH'), page.click('button:has-text("Salvar alterações")')]);
+      await page.waitForSelector('text=ainda não salva', { state: 'detached' });
+      S.salvamentos.splice(jaForam);
+    }
     const avisosAntes = S.salvamentos.length;
     await page.fill('input[type="time"] >> nth=0', '22:00');
     await page.click('button[role="switch"][aria-label*="Resumo do dia"]');

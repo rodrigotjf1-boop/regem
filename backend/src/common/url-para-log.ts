@@ -24,15 +24,16 @@ const PESSOAIS = new Set(['telefone', 'para', 'numero', 'cpf', 'documento']);
 // Mister (`/publico/mister/relatorio/<código>`, `/publico/mister/link/<código>`) e o rastreio do pedido (`/rastreio/<token>`).
 // Num 500, o log e a telemetria guardavam o código, e quem os lê abria a página. O token do cardápio é público: fica.
 // Contratação, frente 2 (18/12/2026): a página da admissão por link (`/publico/admissao/<código>`) entra junto. Frente 3
-// (19/12/2026): a página do trabalhador (`/publico/trabalhador/<código>` e `/publico/trabalhador/<código>/ofertas/<id>`).
-const CODIGO_NO_CAMINHO = /(\/(?:publico\/mister\/(?:relatorio|link)|publico\/admissao|publico\/trabalhador|rastreio)\/)[^/?#]+/gi;
+// (19/12/2026): a página do trabalhador (`/publico/trabalhador/<código>` e `/publico/trabalhador/<código>/ofertas/<id>`). Dados da
+// loja (26/12/2026): a página da cópia dos dados da pessoa (`/publico/dados/<endereço>` e `/publico/dados/<endereço>/abrir`).
+const CODIGO_NO_CAMINHO = /(\/(?:publico\/mister\/(?:relatorio|link)|publico\/admissao|publico\/trabalhador|publico\/dados|rastreio)\/)[^/?#]+/gi;
 
 // As PÁGINAS da tela abertas por um código no caminho (`frontend/src/app/<x>/[codigo]`): a admissão (`/a/`), o link e o
 // relatório do Mister (`/m/`, `/m/r/`), o PIN (`/p/`), a visualização (`/v/`), o entregador (`/e/`), o acompanhamento do
-// pedido (`/r/`) e a página do trabalhador (`/t/`, frente 3). A telemetria do navegador manda o endereço da página: sem isto,
-// quem lê a telemetria abria a página da pessoa (contratação, frente 2). O cardápio (`/c/<token>`) é público e fica. O `m\/r`
-// vem antes do `m`.
-const CODIGO_NA_PAGINA = /^((?:https?:\/\/[^/?#]+)?\/(?:a|m\/r|m|p|v|e|r|t)\/)[^/?#]+/i;
+// pedido (`/r/`), a página do trabalhador (`/t/`, frente 3) e a da cópia dos dados (`/d/`). A telemetria do navegador manda o
+// endereço da página: sem isto, quem lê a telemetria abria a página da pessoa (contratação, frente 2). O cardápio (`/c/<token>`)
+// é público e fica. O `m\/r` vem antes do `m`.
+const CODIGO_NA_PAGINA = /^((?:https?:\/\/[^/?#]+)?\/(?:a|m\/r|m|p|v|e|r|t|d)\/)[^/?#]+/i;
 
 /** O endereço de uma PÁGINA da tela pronto para a telemetria: sem o código do caminho, sem o `#…` e com a consulta pela
  *  {@link urlParaLog}. */

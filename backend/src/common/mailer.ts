@@ -13,31 +13,69 @@ export async function enviarEmail(
   assunto: string,
   html: string,
   texto?: string,
+  /** Para quem a pessoa responde: sem ele, a resposta vai ao remetente do Regem, que ninguém lê. */
+  responderPara?: string,
 ): Promise<boolean> {
-  const key = process.env.RESEND_API_KEY?.trim();
-  const from = process.env.MAIL_FROM?.trim() || 'Regem <nao-responda@dmsregem.com>';
-  if (!key) {
+  if (!emailLigado()) {
     // Dev/local: sem provider configurado, apenas registra (permite testar o fluxo).
     logger.warn(`[DEV] RESEND_API_KEY ausente — e-mail não enviado. para=${para} assunto="${assunto}"`);
     return false;
   }
+  return (await mandarEmail({ para, assunto, html, texto, responderPara })).situacao === 'mandado';
+}
+
+/** Este servidor manda e-mail? */
+export const emailLigado = (): boolean => !!process.env.RESEND_API_KEY?.trim();
+
+export type EmailParaMandar = {
+  para: string;
+  assunto: string;
+  html: string;
+  texto?: string;
+  responderPara?: string;
+  /** O mesmo envio com a mesma chave não sai duas vezes em 24 horas (`Idempotency-Key` do Resend, até 256 letras). */
+  chave?: string;
+};
+/**
+ * `recusado`: nada saiu. `nao_sei`: o Resend pode ter recebido, e a resposta dele se perdeu — quem chama não manda de novo por conta
+ * própria (V142). O `motivo` é técnico e vai sem o endereço.
+ */
+export type EmailMandado = { situacao: 'mandado'; id: string | null } | { situacao: 'recusado' | 'nao_sei'; motivo: string };
+
+/** O pedido nem chegou ao Resend: a conexão não abriu. */
+const NAO_ABRIU = /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|CONNECT_TIMEOUT|CERT_|TLS/;
+const semEndereco = (t: string): string => t.replace(/[^\s"'<>@]+@[^\s"'<>@]+/g, '(e-mail)').slice(0, 200);
+
+/** Nunca lança. */
+export async function mandarEmail(e: EmailParaMandar): Promise<EmailMandado> {
+  const from = process.env.MAIL_FROM?.trim() || 'Regem <nao-responda@dmsregem.com>';
+  if (!emailLigado()) return { situacao: 'recusado', motivo: 'RESEND_API_KEY ausente' };
   try {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from, to: [para], subject: assunto, html, ...(texto ? { text: texto } : {}) }),
+      headers: {
+        Authorization: `Bearer ${process.env.RESEND_API_KEY?.trim()}`,
+        'Content-Type': 'application/json',
+        ...(e.chave ? { 'Idempotency-Key': e.chave } : {}),
+      },
+      body: JSON.stringify({
+        from, to: [e.para], subject: e.assunto, html: e.html, ...(e.texto ? { text: e.texto } : {}), ...(e.responderPara ? { reply_to: e.responderPara } : {}),
+      }),
       // Sem prazo, o Resend parado segurava quem chamou (a volta dos avisos, o cadastro) até os 5 min do Node.
       signal: AbortSignal.timeout(15_000),
     });
-    if (!res.ok) {
-      const t = await res.text().catch(() => '');
-      logger.warn(`Resend falhou (${res.status}): ${t.slice(0, 200)}`);
-      return false;
+    if (res.ok) {
+      const corpo = (await res.json().catch(() => null)) as { id?: unknown } | null;
+      return { situacao: 'mandado', id: typeof corpo?.id === 'string' ? corpo.id : null };
     }
-    return true;
-  } catch (e: any) {
-    logger.warn(`Resend erro: ${e?.message ?? e}`); // eslint-disable-line @typescript-eslint/no-explicit-any
-    return false;
+    const motivo = `(${res.status}): ${semEndereco(await res.text().catch(() => ''))}`;
+    logger.warn(`Resend falhou ${motivo}`);
+    // 409: a mesma chave já está sendo (ou já foi) usada. 408 e 5xx: ele pode ter aceitado antes de falhar.
+    return { situacao: res.status === 408 || res.status === 409 || res.status >= 500 ? 'nao_sei' : 'recusado', motivo };
+  } catch (erro: any) {
+    const causa = `${erro?.cause?.code ?? erro?.code ?? ''} ${erro?.message ?? erro}`.trim(); // eslint-disable-line @typescript-eslint/no-explicit-any
+    logger.warn(`Resend erro: ${semEndereco(causa)}`);
+    return { situacao: NAO_ABRIU.test(causa) ? 'recusado' : 'nao_sei', motivo: semEndereco(causa) };
   }
 }
 

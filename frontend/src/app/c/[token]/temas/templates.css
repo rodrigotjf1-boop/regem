@@ -240,7 +240,7 @@ body.tema-escuro .p-root.tpl-fluxo{--p-bg:#0B1620;--p-surf:#12212E;--p-card:#0F1
 .p-root .g-top{display:flex;align-items:center;gap:12px;padding:18px 16px 12px}
 .p-root .g-logo{width:46px;height:46px;border-radius:50%;background:var(--p-inv);color:var(--p-inv-ink);overflow:hidden;display:grid;place-items:center;font:800 15px var(--p-disp);flex:none}
 .p-root .g-id{flex:1;min-width:0}
-.p-root .g-id b{display:block;font:800 17px/1.15 var(--p-disp);letter-spacing:-.01em}
+.p-root .g-id b{display:block;font:800 17px/1.15 var(--p-disp);letter-spacing:-.01em;overflow-wrap:anywhere}
 .p-root .g-id span{font-size:12px;color:var(--p-mut);display:flex;align-items:center;gap:6px}
 .p-root .dot{width:7px;height:7px;border-radius:50%;background:#1BA672;display:inline-block}
 .p-root .g-ic{width:42px;height:42px;border-radius:50%;background:var(--p-surf);display:grid;place-items:center;flex:none}
@@ -576,7 +576,7 @@ body.tema-escuro .p-root.tpl-fluxo{--p-bg:#0B1620;--p-surf:#12212E;--p-card:#0F1
 .p-root .f-top .f-logo{width:46px;height:46px;border-radius:12px;overflow:hidden;background:var(--p-art);display:grid;place-items:center;flex:none;align-self:flex-start}
 .p-root.tem-cab .o-frete,.p-root.tem-cab .p-aviso{margin-top:12px}
 .p-root .f-tit{flex:1;min-width:0;text-align:left}
-.p-root .f-tit h1{margin:0;font:800 23px/1.1 var(--p-disp);letter-spacing:-.015em}
+.p-root .f-tit h1{margin:0;font:800 23px/1.1 var(--p-disp);letter-spacing:-.015em;overflow-wrap:anywhere}
 .p-root .f-tit p{margin:6px 0 0;font-size:13px;color:var(--p-mut)}
 .p-root .f-tit p .dot{margin-right:6px;vertical-align:1px}
 .p-root .f-tabs{margin-top:12px}

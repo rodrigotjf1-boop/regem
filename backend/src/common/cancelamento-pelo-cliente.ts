@@ -45,12 +45,18 @@ export function caminhoDoCancelamento(status: unknown, tipo: unknown, clienteCan
 /** As situações em que o atendente pode cancelar sozinho — a gravação confere de novo (o pronto que chega no meio vence). */
 export const SITUACOES_QUE_O_CLIENTE_CANCELA = ['novo', 'confirmado'] as const;
 
+/** O começo do motivo do cancelamento pelo WhatsApp. As contas do atendente procuram por ele: o que a pessoa escreveu vem depois. */
+export const CANCELADO_PELO_CLIENTE = 'Cancelado pelo cliente (WhatsApp)';
+
 /** O motivo gravado no pedido (aparece no painel, no relatório e no aviso do KDS). */
 export function motivoDoCancelamentoPeloCliente(dito: unknown): string {
   const t = String(dito ?? '').replace(/\s+/g, ' ').trim().slice(0, 140);
-  return t ? `Cancelado pelo cliente (WhatsApp): ${t}` : 'Cancelado pelo cliente (WhatsApp)';
+  return t ? `${CANCELADO_PELO_CLIENTE}: ${t}` : CANCELADO_PELO_CLIENTE;
 }
 export const ehCanceladoPeloCliente = (motivo: unknown): boolean => /^cancelado pelo cliente\b/i.test(String(motivo ?? '').trim());
+
+/** O motivo PARA A TRILHA, que não se apaga: do cancelamento pelo WhatsApp vai o fato, e as palavras da pessoa ficam no pedido. */
+export const motivoDoCancelamentoNaTrilha = <T>(motivo: T): T | string => (String(motivo ?? '').startsWith(CANCELADO_PELO_CLIENTE) ? CANCELADO_PELO_CLIENTE : motivo);
 
 /**
  * "Seguir com o pedido" (CP-5): a equipe não cancelou — o cliente recebe a mensagem que ela escreveu no "Liberar o pedido"

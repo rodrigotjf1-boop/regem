@@ -16,6 +16,7 @@ import { MandarFoto, colarEArrastarFoto, type MandarFotoRef } from '@/components
 import { AVISO_FORA_DA_JANELA, foraDaJanela, motivoDaFalha } from '@/lib/whatsapp-entrega';
 import { textoDoCardapioEnviado } from '@/lib/cardapio-enviado';
 import { BUSCA_MAX, ESPERA_DA_BUSCA_MS, buscaParaOServidor, casaNaLista, juntarConversas, mesmoTelefone } from '@/lib/busca-de-conversa';
+import { inicialDoNome, nomeVisivel } from '@/lib/inicial-do-nome';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const hora = (ts: number) =>
@@ -42,7 +43,7 @@ const foneFmt = (f: string) => {
   if (d.length >= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
   return f || '—';
 };
-const inicial = (s: string) => (s ?? '?').trim().slice(0, 1).toUpperCase() || '?';
+
 // "1 h", "30 min", "até você retomar" — os tempos de pausa do robô (mig 342).
 const rotuloMin = (min: number) => (!min ? 'até você retomar' : min < 60 ? `${min} min` : Number.isInteger(min / 60) ? `${min / 60} h` : `${min} min`);
 const ROTULO_CHAMADO: Record<string, string> = {
@@ -73,7 +74,7 @@ function Avatar({ nome, telefone, foto, tam = 40 }: { nome?: string; telefone?: 
   }
   return (
     <span className="grid shrink-0 place-items-center rounded-full bg-emerald-500/15 font-semibold text-emerald-600" style={{ width: tam, height: tam }}>
-      {inicial(nome || telefone || '?')}
+      {inicialDoNome(nome, telefone)}
     </span>
   );
 }
@@ -396,7 +397,7 @@ export default function WhatsappPage() {
     }
   }
 
-  const nomeConversa = (c: any) => c?.nome || foneFmt(c?.telefone ?? '');
+  const nomeConversa = (c: any) => nomeVisivel(c?.nome) || foneFmt(c?.telefone ?? '');
 
   return (
     <Shell

@@ -6,6 +6,8 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { AuthUser } from '../../auth/auth-user';
 import { RAMO_DA_EMPRESA_COM_BOLETIM } from '../pulso/pulso.regras';
 import { MARCA_DO_PONTO_OFICIAL } from '../../common/ponto-na-secullum';
+import { comprasProntasLigada } from '../../common/compras-prontas';
+import { prazosParaEla } from '../prazos-pessoas/prazos-pessoas.comum';
 
 // Módulos ativáveis do produto. `padrao` = estado quando nada foi configurado (sem `padrao`, o módulo nasce LIGADO).
 export const MODULOS: { chave: string; label: string; emoji: string; padrao?: boolean }[] = [
@@ -201,6 +203,8 @@ export class ModuloService {
     // Notícias do ramo não é módulo contratado: o item do menu só existe para o ramo que tem boletim (o servidor confere).
     const [e] = await this.db.select({ ramo: empresa.ramo }).from(empresa).where(eq(empresa.id, user.tenantId));
     out.noticias_ramo = e?.ramo === RAMO_DA_EMPRESA_COM_BOLETIM;
+    // O pedido pronto e os preços também não são módulo: a chave liga a parte inteira, e só com ela existe Configurações › Compras.
+    out.compras_prontas = comprasProntasLigada();
     // O ponto oficial (PS-3/PS-4): a loja da pessoa bate o ponto na Secullum — o menu mostra Gerenciamento de ponto mesmo sem o
     // Terminal de Ponto. Sem loja fixa (o presidente), alguma loja da empresa. Não é módulo: é a marca que a ligação grava.
     const r: any = await this.db.execute(sql`
@@ -208,6 +212,9 @@ export class ModuloService {
                       where tenant_id = ${user.tenantId}::uuid and modulo = ${MARCA_DO_PONTO_OFICIAL} and ativo
                         ${user.unidadeId ? sql`and unidade_id = ${user.unidadeId}::uuid` : sql``}) as ok`);
     out.ponto_oficial = !!(r?.rows ?? r)?.[0]?.ok;
+    // Prazos das pessoas (mig 625) não é módulo: a chave só vem com a frente ligada e para quem tem o item no menu. Sem isso, a resposta
+    // é a de sempre, sem chave nova.
+    if (['presidente', 'gerente'].includes(user.categoria) && (await prazosParaEla(this.db, user))) out.prazos_pessoas = true;
     return out;
   }
 

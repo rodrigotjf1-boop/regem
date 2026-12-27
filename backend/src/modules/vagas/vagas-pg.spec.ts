@@ -991,10 +991,15 @@ descrever('vagas · página, ficha e base (Postgres)', () => {
     }
   });
 
-  it('"Apagar dados" leva a ficha e tudo dela; a auditoria não guarda nome nem telefone', async () => {
+  it('"Apagar dados" leva a ficha e tudo dela, com a entrevista e os avisos de vaga; a auditoria não guarda nome nem telefone', async () => {
+    const [entrevista] = await q(
+      `insert into pre_entrevista (tenant_id, unidade_id, telefone, candidato_id, passo, canal, situacao, expurgo_em)
+       select tenant_id, unidade_id, telefone, id, 'fim', 'cloud', 'concluida', current_date + 90 from candidato where id = $1 returning id`, [idMaria]);
+    await q(`insert into vaga_aviso (tenant_id, unidade_id, candidato_id, funcao, telefone) select tenant_id, unidade_id, id, 'Atendente', telefone from candidato where id = $1`, [idMaria]);
     await svc.apagar(gerente(), lojaA, idMaria);
     expect(await q(`select id from candidato where id = $1`, [idMaria])).toEqual([]);
-    for (const tab of ['candidato_experiencia', 'candidato_curso', 'candidato_evento']) expect(await contar(tab, idMaria)).toBe(0);
+    expect(await q(`select id from pre_entrevista where id = $1`, [entrevista.id])).toEqual([]);
+    for (const tab of ['candidato_experiencia', 'candidato_curso', 'candidato_evento', 'vaga_aviso']) expect(await contar(tab, idMaria)).toBe(0);
     expect(auditoria.map((a) => a.acao)).toEqual(['candidato.apagar']);
     const registro = JSON.stringify(auditoria[0]);
     expect(registro).not.toContain('Maria');

@@ -62,14 +62,7 @@ export default function CandidatosPage() {
         {parte !== 'lista' && semLoja && <Vazio>{semLoja}</Vazio>}
         {parte !== 'lista' && !semLoja && !dados && <SkeletonList />}
         {parte === 'pagina' && dados && (
-          <AjustesDaPagina
-            dados={dados}
-            aoPendentes={aoPendentes}
-            aoSalvo={(d) => {
-              setDados(d);
-              setPendentes(0);
-            }}
-          />
+          <AjustesDaPagina dados={dados} aoPendentes={aoPendentes} aoSalvo={setDados} />
         )}
         {parte === 'qr' && dados && <QrCodes dados={dados} />}
       </div>

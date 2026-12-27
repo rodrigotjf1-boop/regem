@@ -129,6 +129,15 @@ test('rascunho no campo / a pessoa voltou a mexer / conferência que falhou: vol
 
 test('a tela ficou ocupada DEPOIS de pegar: espera (dentro do prazo) e envia quando libera; se não libera, devolve sem ser definitivo', async () => {
   const m = montar({ telas: [{ ok: true }, { ok: false, motivo: 'alguém está usando o Gestor agora' }, { ok: false, motivo: 'x' }, { ok: true }] });
+  // quem TEM de enviar leva prazo folgado: com 60 ms, uma pausa do PC reprovava o teste no meio do corte do instalador (ERR-2040)
+  m.s.esperaTelaMs = 5000;
+  const ler = m.s.telaLivre;
+  let leituras = 0;
+  m.s.telaLivre = async () => {
+    leituras += 1;
+    if (leituras === 2) await new Promise((r) => setTimeout(r, 150)); // a pausa
+    return ler();
+  };
   await m.s.volta();
   assert.deepEqual(m.enviados, [ID(1)]);
   const n = montar({ telas: [{ ok: true }, { ok: false, motivo: 'há um texto no campo de mensagem (de alguém da loja)' }] });

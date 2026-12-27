@@ -54,12 +54,52 @@ export function soLinksDaLoja(
   return { texto: saida, trocados };
 }
 
-// O que costuma vir logo antes do link ("acesse", "no link", "por aqui:") e sobra solto quando o link vira botão.
-const CHAMADA_DO_LINK = /(?:\s|^)(?:acesse(?: o link)?|clique(?: aqui| no link)?|pelo link|no link|neste link|nesse link|por aqui|aqui|em|no|pelo)\s*:?\s*$/i;
+// O LINK VIRA BOTÃO, E A FRASE PASSA A DIZER O BOTÃO (26/12/2026, ERR-2041). O que apresentava o link ("pelo link", "aqui",
+// "acesse") era APAGADO, e a frase ficava pela metade: "Quer pedir pelo cardápio online? É só" (era "É só pelo link: …"), "Quando
+// quiser pedir, o cardápio está" (era "está no link: …"). Apagar só serve na frase que já terminava antes; trocar serve em todas.
+const SETA_NO_FIM = '((?:[ \\t]*👇)*)\\s*$';
+/** O rótulo solto que a IA põe na frente do link, como nas linhas de controle: "… acompanha o pedido.\nLINK: https://…". */
+const ROTULO_DO_LINK = /(^|[.!?…)\n]|\p{Extended_Pictographic}\uFE0F?)\s*link[ \t]*:\s*$/iu;
+/** As palavras que NOMEIAM o link: "pelo link", "por este link abaixo:", "no link", "acesse o link". */
+const NOMEIA_O_LINK = new RegExp(
+  `(?<!\\p{L})(pelo|por[ \\t]+est[ea]|por[ \\t]+ess[ea]|no|nest[ea]|ness[ea]|acesse[ \\t]+o)[ \\t]+link(?:[ \\t]+(?:abaixo|aqui(?:[ \\t]+embaixo)?|a[ \\t]+seguir))?[ \\t]*:?${SETA_NO_FIM}`,
+  'iu',
+);
+/**
+ * As que só APONTAM para ele: "por aqui:", "aqui", "em". Com o link na linha de baixo, só com os dois-pontos ou a seta: em "qualquer
+ * dúvida, me chama aqui" e o link embaixo, o "aqui" é a conversa.
+ */
+const APONTA_O_LINK = /(?<!\p{L})(por[ \t]+aqui|aqui|em|no|pelo)(?:[ \t]*:((?:[ \t]*👇)*)\s*|((?:[ \t]*👇)+)\s*|[ \t]+)$/iu;
+/** "Para acompanhar, use este link:" — vira "use o botão abaixo". ("é só abrir este link", com o botão embaixo, já se entende.) */
+const USA_O_LINK = new RegExp(`(?<!\\p{L})(use|usar)[ \\t]+(?:o|est[ea]|ess[ea])[ \\t]+link(?:[ \\t]+abaixo)?[ \\t]*:?${SETA_NO_FIM}`, 'iu');
+/** O verbo colado no link: "Para ver as fotos, acesse https://…". */
+const MANDA_ABRIR = new RegExp(`(?<!\\p{L})(acesse|clique|toque)[ \\t]*:?${SETA_NO_FIM}`, 'iu');
+/** Depois destas palavras é "no botão" ("está no botão abaixo", "é só clicar no botão abaixo"); nas outras, "pelo botão". */
+const PEDE_NO = /(?<!\p{L})(?:est[aáã]o?|t[aá]|ficam?|segue[m]?|cli(?:que|car|ca)|to(?:que|car|ca)|entr(?:e|ar|a))(?:[ \t]+(?:tudo|tamb[eé]m))?[ \t]+$/iu;
+
+/** O trecho antes do link com a chamada trocada pelo botão. `trocou` = a frase agora fala do botão. */
+function chamadaPeloBotao(antes: string): { texto: string; trocou: boolean } {
+  const semRotulo = antes.replace(/\s*🔗\s*$/u, '').replace(ROTULO_DO_LINK, '$1');
+  if (semRotulo !== antes) return { texto: semRotulo, trocou: false };
+  const usa = USA_O_LINK.exec(antes);
+  if (usa) return { texto: `${antes.slice(0, usa.index)}${usa[1]} o botão abaixo${usa[2].trim() ? ` ${usa[2].trim()}` : ''}`, trocou: true };
+  const nomeia = NOMEIA_O_LINK.exec(antes);
+  const aponta = nomeia ? null : APONTA_O_LINK.exec(antes);
+  const m = nomeia ?? aponta ?? MANDA_ABRIR.exec(antes);
+  if (!m) return { texto: antes, trocou: false };
+  const comeco = antes.slice(0, m.index);
+  const verbo = /^(?:acesse|clique|toque)(?!\p{L})/iu.exec(m[1])?.[0];
+  const no = verbo ? !/^acesse$/i.test(verbo) : nomeia ? /^n/i.test(m[1]) : PEDE_NO.test(comeco);
+  let botao = `${verbo ? `${verbo} ` : ''}${no ? 'no' : 'pelo'} botão abaixo`;
+  if (!verbo && /^\p{Lu}/u.test(m[1])) botao = `${botao[0].toUpperCase()}${botao.slice(1)}`;
+  const seta = (m[2] ?? m[3] ?? '').trim();
+  return { texto: `${comeco}${botao}${seta ? ` ${seta}` : ''}`, trocou: true };
+}
 
 /**
  * BOTÃO "VER CARDÁPIO" (API oficial, 30/10/2026): acha no texto o primeiro link do site do cardápio da loja (o
- * personalizado também — mesmo site) e devolve o texto SEM ele, para o link ir num botão. Sem link da loja: null.
+ * personalizado também — mesmo site) e devolve o texto SEM ele, para o link ir num botão: a frase que o apresentava passa a falar do
+ * botão (`chamadaPeloBotao`). Sem link da loja: null.
  */
 export function separarLinkDoCardapio(texto: string, linkDaLoja: string): { corpo: string; url: string } | null {
   const hostDaLoja = hostDe(linkDaLoja);
@@ -78,13 +118,14 @@ export function separarLinkDoCardapio(texto: string, linkDaLoja: string): { corp
   if (!achado) return null;
   const depois = t.slice(achado.fim);
   // O link no fim da linha: a vírgula ou os dois-pontos que o apresentavam sobram soltos (B9 da 16ª rodada, 04/12/2026: "Se
-  // preferir, pode pedir pelo cardápio," e o botão embaixo). Só na linha do link — os dois-pontos de uma lista em outra linha ficam.
+  // preferir, pode pedir pelo cardápio," e o botão embaixo). Só os que vinham colados no link, na linha dele ou na de cima ("já com os seus dados:\nhttps://…") — os de uma lista em outra linha ficam.
   const linkFechaALinha = /^[ \t]*(?:\n|$)/.test(depois);
-  const antes = t
-    .slice(0, achado.inicio)
-    .replace(CHAMADA_DO_LINK, '')
-    .replace(linkFechaALinha ? /[ \t]*[,;:][ \t]*$/ : /$^/, '');
+  const chamada = chamadaPeloBotao(t.slice(0, achado.inicio));
+  const antes = chamada.trocou
+    ? `${chamada.texto}${linkFechaALinha && !chamada.texto.endsWith('👇') ? '.' : ''}`
+    : chamada.texto.replace(linkFechaALinha ? /[ \t]*[,;:][ \t]*(\n\s*)?$/ : /$^/, '$1');
   const corpo = (antes + depois)
+    .replace(/[ \t]*\(\s*\)/g, '')
     .replace(/[ \t]+([.,;:!?])/g, '$1')
     .replace(/,\s*([.!?])/g, '$1')
     .replace(/:\s*([.!?])/g, '$1')

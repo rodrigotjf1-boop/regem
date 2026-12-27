@@ -2320,17 +2320,24 @@ export class ProdutoService {
     return rows.map((r) => r.sugeridoId);
   }
 
-  // Substitui (replace-all) as sugestões vinculadas ao produto.
+  // Substitui as sugestões vinculadas ao produto — só o que mudou (ERR-2034): a que continua no mesmo lugar não é tocada; a que
+  // muda de lugar é recriada (a tabela viaja pela data em que a linha nasceu, sem `updated_at`). Numa transação, com o produto
+  // travado: uma falha no meio não deixa o produto sem sugestão.
   async setSugestoes(tenantId: string, produtoId: string, sugeridoIds: string[]) {
-    await this.db
-      .delete(produtoSugestao)
-      .where(and(eq(produtoSugestao.tenantId, tenantId), eq(produtoSugestao.produtoId, produtoId)));
     const limpos = [...new Set((sugeridoIds ?? []).filter((s) => s && s !== produtoId))];
-    if (limpos.length) {
-      await this.db.insert(produtoSugestao).values(
-        limpos.map((sugeridoId, ordem) => ({ tenantId, produtoId, sugeridoId, ordem })),
-      );
-    }
+    await this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`select 1 from produto where tenant_id = ${tenantId}::uuid and id = ${produtoId}::uuid for no key update`);
+      const deste = and(eq(produtoSugestao.tenantId, tenantId), eq(produtoSugestao.produtoId, produtoId));
+      const lidas: { id: string; sugeridoId: string; ordem: number }[] = await tx
+        .select({ id: produtoSugestao.id, sugeridoId: produtoSugestao.sugeridoId, ordem: produtoSugestao.ordem })
+        .from(produtoSugestao)
+        .where(deste);
+      const ficam = new Set(lidas.filter((l) => limpos[l.ordem] === l.sugeridoId).map((l) => l.sugeridoId));
+      const sair = lidas.filter((l) => !ficam.has(l.sugeridoId)).map((l) => l.id);
+      const entrar = limpos.map((sugeridoId, ordem) => ({ tenantId, produtoId, sugeridoId, ordem })).filter((l) => !ficam.has(l.sugeridoId));
+      if (sair.length) await tx.delete(produtoSugestao).where(and(deste, inArray(produtoSugestao.id, sair)));
+      if (entrar.length) await tx.insert(produtoSugestao).values(entrar);
+    });
   }
 
   // ===== Faixas de preço por volume (B2B) =====

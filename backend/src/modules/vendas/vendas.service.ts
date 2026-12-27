@@ -135,6 +135,7 @@ import { configTefEfetiva } from '../tef/config-efetiva';
 import { autorizarPorSenhaDeGestor, NIVEIS_QUE_LIBERAM } from '../../common/autorizacao-gestor';
 import { dataDaLoja } from '../../common/data-da-loja';
 import { precoBaseDoCanal, type CanalDoPreco } from '../../common/preco-do-canal';
+import { motivoDoCancelamentoNaTrilha } from '../../common/cancelamento-pelo-cliente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -3107,7 +3108,7 @@ export class VendasService {
       acao: rotulo.acao ?? 'cancelou_delivery',
       entidadeTipo: 'comanda',
       entidadeId: comandaId,
-      detalhe: { motivo },
+      detalhe: { motivo: motivoDoCancelamentoNaTrilha(motivo) },
     });
     return { ok: true, saidasDaVenda };
   }

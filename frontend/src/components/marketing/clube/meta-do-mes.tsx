@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -42,7 +43,6 @@ export function MetaDoMes({
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
   const [gaveta, setGaveta] = useState<number | null>(null);
-  useEffect(() => setValores(salvos), [salvos]);
 
   // Só os prêmios que o cliente pode escolher (o produto grátis gravado antes não entra na escolha).
   const nomes = (n: number) =>
@@ -148,10 +148,13 @@ export function MetaDoMes({
         premios: lista(valores[`nivel${n}Premios`]),
       }));
     if (mudou.includes('metaValidadeDias')) corpo.metaValidadeDias = Number(valores.metaValidadeDias);
+    const enviados = valores;
     setErro('');
     setSalvando(true);
     try {
-      aoMudar((await api.clubeSalvarConfig(corpo)) as PainelDoClube);
+      const novo = (await api.clubeSalvarConfig(corpo)) as PainelDoClube;
+      aoMudar(novo);
+      setValores((agora) => valoresDepoisDeSalvar(enviados, agora, valoresDe(novo)));
       toast.success('Meta salva.');
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Não foi possível salvar a meta.';

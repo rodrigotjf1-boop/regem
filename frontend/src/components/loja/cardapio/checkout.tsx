@@ -3,6 +3,7 @@
 import { useRef, useState, type JSX } from 'react';
 import { buscarCep, localizacaoAtual } from '@/lib/geo';
 import { tempoDaArea } from '@/lib/area-entrega';
+import { numeroDoWhatsapp } from '@/lib/endereco-do-caso';
 import { AvisoOrigem } from '@/components/loja/aviso-origem';
 import type { Cardapio } from './use-cardapio';
 import { EvTrilha } from '../eventos/contexto';
@@ -188,7 +189,7 @@ export function Checkout({ c }: { c: Cardapio }) {
                 </button>
               )}
               {c.loja?.whatsapp && (
-                <a className="flex min-h-8 items-center underline underline-offset-2" href={`https://wa.me/${soNumeros(c.loja.whatsapp)}`} target="_blank" rel="noreferrer">
+                <a className="flex min-h-8 items-center underline underline-offset-2" href={`https://wa.me/${numeroDoWhatsapp(c.loja.whatsapp)}`} target="_blank" rel="noreferrer">
                   Falar com a loja
                 </a>
               )}

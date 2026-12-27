@@ -25,6 +25,7 @@ import {
 } from '../pedido-repetido/pedido-repetido';
 import { exigirBooleano } from '../../common/exigir';
 import { identidadeDaLoja, type LinhaFiscal } from './identidade-da-loja';
+import { comoPedirOsDados } from '../dados-da-loja/os-ajustes';
 import {
   ANTECEDENCIAS_MIN,
   DIAS_A_FRENTE,
@@ -3140,6 +3141,11 @@ export class CardapioService {
     const promocoes = promocoesDaLoja(this.db, cfg.tenantId, cfg.nomePublico);
     // Os cliques do cardápio (F4 do perfil do cliente): só com o módulo ligado a tela os manda. Falhou, não manda.
     const interesse = perfilLigado(this.db, cfg.tenantId).catch(() => false);
+    // Por onde a pessoa pede os próprios dados (mig 624, Configurações › Dados e câmeras). Falhou: a página só não mostra a linha.
+    const pedirDados = comoPedirOsDados(this.db, cfg.tenantId).catch((e) => {
+      this.logger.warn(`menu: por onde pedir os dados não foi lido (${e?.message ?? e}); segue sem a linha`);
+      return null;
+    });
 
     // Esta loja emite cupom fiscal? É isso que decide se o checkout pode oferecer a nota com
     // CPF — oferecer sem emitir seria prometer ao cliente um documento que nunca chega.
@@ -3312,6 +3318,8 @@ export class CardapioService {
         promocoes: await promocoes,
         // `true` = o cardápio manda os cliques (produto aberto, carrinho, busca) — módulo "Perfil do cliente" ligado.
         interesse: await interesse,
+        // `{ whatsapp, email }`: por onde pedir uma cópia, corrigir ou apagar os dados; `null` = a página não mostra.
+        pedirDados: await pedirDados,
         tempoEntregaMin: cfg.tempoEntregaMin,
         tempoRetiradaMin: cfg.tempoRetiradaMin,
         pedidoMinimo: cfg.pedidoMinimo != null ? Number(cfg.pedidoMinimo) : null,

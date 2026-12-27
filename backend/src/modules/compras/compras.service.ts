@@ -66,13 +66,15 @@ export class ComprasService {
     tenantId: string,
     dto: CreateCompraListaDto,
     escopoUnidadeId: string | null = null,
+    // A transação de quem chama (o pedido pronto, `compras-prontas`): dentro dela, nada passa por outra conexão (V136).
+    exec: Pick<DrizzleDB, 'select' | 'transaction'> = this.db,
   ) {
     // Unidade da lista: a do usuário vence o corpo; a informada pela rede é conferida
     // contra o tenant. Sem isso a lista nascia sem loja — e o LOTE criado no
     // recebimento herdava essa ausência, ficando fora do escopo de qualquer filial.
     let unidadeIdLista = escopoUnidadeId ?? dto.unidadeId ?? null;
     if (!escopoUnidadeId && dto.unidadeId) {
-      const [u] = await this.db
+      const [u] = await exec
         .select({ id: unidade.id })
         .from(unidade)
         .where(and(eq(unidade.id, dto.unidadeId), eq(unidade.tenantId, tenantId)));
@@ -87,7 +89,7 @@ export class ComprasService {
           throw new BadRequestException('Quantidade e custo do pedido não podem ser negativos (custo R$ 0 vale para bonificação).');
     const ids = dto.itens.map((i) => i.itemId);
     const produtos = (
-        await this.db
+        await exec
           .select({ id: itemEstoque.id, nome: itemEstoque.nome, nomeComercial: itemEstoque.nomeComercial, marcas: itemEstoque.marcas })
           .from(itemEstoque)
           .where(
@@ -138,14 +140,14 @@ export class ComprasService {
     // O pedido INTEIRO conferido antes de gravar (EST-R1-44): o fornecedor e o responsável vinham só com `@IsUUID` — o id de OUTRA
     // empresa passava (e a lista mostrava o nome dele, a junção é só pelo id). Mesma regra do `conferirDonos` da nota avulsa.
     if (dto.fornecedorId) {
-      const [f] = await this.db
+      const [f] = await exec
         .select({ id: fornecedor.id })
         .from(fornecedor)
         .where(and(eq(fornecedor.id, dto.fornecedorId), eq(fornecedor.tenantId, tenantId)));
       if (!f) throw new BadRequestException('Fornecedor inválido.');
     }
     if (dto.delegadoId) {
-      const [c] = await this.db
+      const [c] = await exec
         .select({ id: colaborador.id })
         .from(colaborador)
         .where(and(eq(colaborador.id, dto.delegadoId), eq(colaborador.tenantId, tenantId)));
@@ -171,10 +173,10 @@ export class ComprasService {
     };
     const idDoPedido = chaveDoPedido(dto.chave) ? uuidDeChave('compra_lista', tenantId, String(dto.chave)) : null;
     if (idDoPedido) {
-      const ja = await this.pedidoDaChave(this.db, tenantId, idDoPedido);
-      if (ja) return this.mesmoPedidoOuConflito(this.db, tenantId, ja, valores, linhas);
+      const ja = await this.pedidoDaChave(exec, tenantId, idDoPedido);
+      if (ja) return this.mesmoPedidoOuConflito(exec, tenantId, ja, valores, linhas);
     }
-    return this.db.transaction(async (tx) => {
+    return exec.transaction(async (tx) => {
       // Os insumos em fila com a troca da unidade e a unidade que a gaveta mostrou conferida (EST-R1-72): o pedido aberto segura a
       // troca (`estoque.updateItem`); a gaveta aberta em kg e salva depois da troca para grama é recusada (409), nunca "2 g".
       await travarEConferirUnidadesVistas(tx, tenantId, dto.itens ?? []);

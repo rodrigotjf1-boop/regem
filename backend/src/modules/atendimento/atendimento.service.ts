@@ -656,7 +656,8 @@ export class AtendimentoService {
       acao: para < antes.nivel ? 'subiu_nivel_do_caso' : 'desceu_nivel_do_caso',
       entidadeTipo: 'atendimento_chamado',
       entidadeId: id,
-      detalhe: { de: antes.nivel, para, motivo, sinais: manual.sinais },
+      // o motivo que a pessoa escreveu fica no caso (`nivel_manual`): a trilha, que não se apaga, leva só o tamanho dele
+      detalhe: { de: antes.nivel, para, letras: motivo.length, sinais: manual.sinais },
       origem: 'web',
     });
     this.avisar(user.tenantId, id, 'nivel');
@@ -814,7 +815,8 @@ export class AtendimentoService {
       acao: 'mudou_endereco_depois_que_saiu',
       entidadeTipo: 'atendimento_chamado',
       entidadeId: id,
-      detalhe: { pedido: e.numero, pedidoId: e.pedidoId, alteracao: alteracaoId, situacao, taxa: t.taxa, para: enderecoEmUmaLinha(e.para) },
+      // o endereço novo está na alteração (`pedido_alteracao`), que o `alteracao` aponta
+      detalhe: { pedido: e.numero, pedidoId: e.pedidoId, alteracao: alteracaoId, situacao, taxa: t.taxa },
       origem: 'web',
     });
     this.avisar(user.tenantId, id, 'endereco_mudado');

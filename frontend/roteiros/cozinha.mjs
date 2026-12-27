@@ -123,6 +123,8 @@ const servidor = (mudou = {}) => ({
   proximas: {},
   /** O aparelho sem conexão com o servidor: nada da cozinha chega. */
   semRede: false,
+  /** O que a tela tentou sem conexão, e não chegou: "POST /cozinha/medidas". */
+  tentou: [],
   /** Quanto o relógio do servidor está na frente do deste aparelho. */
   naFrente: 0,
   inicio: Date.now(),
@@ -197,7 +199,10 @@ async function atender(route, S) {
   const metodo = req.method();
   const rota = `${metodo} ${p.replace(UUID, ':id')}`;
   if (!/^\/cozinha(\/|$)/.test(p) && rota !== CONSERTO) return doResto(route, S, metodo, p);
-  if (S.semRede) return route.abort('internetdisconnected');
+  if (S.semRede) {
+    S.tentou.push(rota);
+    return route.abort('internetdisconnected');
+  }
 
   S.pedidos.push(`${metodo} ${p}${u.search}`);
   const corpo = metodo === 'GET' ? null : corpoDo(req);
@@ -816,9 +821,12 @@ export default async function roteiroCozinha({ nav, base, ok, foto, larguras }) 
     ok(!(await page.evaluate(() => JSON.stringify(Object.entries(localStorage)).includes('18,4'))), 'e a medida não fica no localStorage');
 
     // o aparelho recarrega, ainda sem conexão
+    S.tentou = [];
     await page.reload();
     await mostra(main, ['1 medida guardada neste aparelho', 'Freezer da batata: −18,4 °C', 'As medidas feitas sem conexão ficam guardadas neste aparelho e sobem sozinhas.'], 'a página recarregada sem conexão continua com a medida');
     ok(!(await main.locator('#cozinha-equipamentos').count()), 'e a lista que não foi lida não vira "nenhum equipamento"');
+    // A medida aparece antes de a primeira tentativa sair. Se a conexão voltasse aqui, a tela de quem saiu ainda a mandaria no meio da troca (ERR-2047).
+    ok(await ate(() => S.tentou.includes(ANOTAR)), 'a página recarregada tenta mandar, e a medida continua no aparelho');
 
     // quem é da outra loja entra no mesmo aparelho: a medida não é dela
     const trocarDePessoa = async (quem) => {
