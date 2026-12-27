@@ -75,12 +75,14 @@ export interface ItemNaTela {
   nota: string | null;
   /** "Cláusula 4ª, página 2". */
   onde: string | null;
+  /** Para o PDF abrir nela. */
+  pagina: number | null;
   /** O que está escrito no papel, copiado pelo leitor. */
   trecho: string | null;
   origem: ItemDaConvencao['origem'] | null;
 }
 
-export const itemNaTela = (i: ItemDaConvencao): ItemNaTela => ({ chave: i.chave, nome: i.rotulo, valor: i.texto, nota: null, onde: i.onde, trecho: i.trecho, origem: i.origem });
+export const itemNaTela = (i: ItemDaConvencao): ItemNaTela => ({ chave: i.chave, nome: i.rotulo, valor: i.texto, nota: null, onde: i.onde, pagina: i.pagina, trecho: i.trecho, origem: i.origem });
 
 /** O que vai na ficha de cima; o resto vai em "o que mais ela manda", menos os pisos, que têm a tabela deles. */
 const NA_FICHA = ['reajuste', 'multa'];
@@ -89,10 +91,8 @@ const FALTA_PREENCHER = 'Falta preencher';
 export function fichaDaConvencao(c: Pick<ConvencaoLida, 'nome' | 'itens' | 'valores' | 'papel'>, onde: OndeVale): ItemNaTela[] {
   const { inicio, fim, dataBase } = c.valores;
   const vig = c.itens.find((i) => i.chave === 'vig');
-  const daVigencia = (chave: string, nome: string, valor: string | null): ItemNaTela => ({
-    chave, nome, valor: valor ?? FALTA_PREENCHER, nota: null, onde: valor ? (vig?.onde ?? null) : null, trecho: valor ? (vig?.trecho ?? null) : null, origem: valor ? (vig?.origem ?? null) : null,
-  });
-  const so = (chave: string, nome: string, valor: string, nota: string | null): ItemNaTela => ({ chave, nome, valor, nota, onde: null, trecho: null, origem: null });
+  const so = (chave: string, nome: string, valor: string, nota: string | null): ItemNaTela => ({ chave, nome, valor, nota, onde: null, pagina: null, trecho: null, origem: null });
+  const daVigencia = (chave: string, nome: string, valor: string | null): ItemNaTela => (vig && valor ? { ...itemNaTela(vig), chave, nome, valor } : so(chave, nome, valor ?? FALTA_PREENCHER, null));
   return [
     so('nome', 'Convenção', c.nome, c.papel ? (c.papel.pdf ? 'PDF guardado em Vencimentos' : 'Papel guardado em Vencimentos') : 'Preenchida à mão'),
     so('lojas', 'Lojas', ondeVale(onde), null),

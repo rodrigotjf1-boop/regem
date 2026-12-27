@@ -133,7 +133,7 @@ function nomeDoCampo(campo: CampoDoCatalogo, item: string | null): string {
 export type CampoQueFalta = { chave: string; rotulo: string; grupo: string | null };
 
 /** O que ainda dá para acrescentar: os campos do papel que não estão na lista. */
-export function camposQueFaltam(itens: readonly ItemDaFicha[], catalogo: readonly CampoDoCatalogo[]): CampoQueFalta[] {
+export function camposQueFaltam(itens: readonly Pick<ItemDaFicha, 'chave'>[], catalogo: readonly CampoDoCatalogo[]): CampoQueFalta[] {
   const tem = new Set(itens.map((i) => i.chave));
   return catalogo.flatMap((campo): CampoQueFalta[] => {
     if (!campo.lista) return tem.has(campo.chave) ? [] : [{ chave: campo.chave, rotulo: campo.rotulo, grupo: null }];
@@ -148,7 +148,7 @@ export function camposQueFaltam(itens: readonly ItemDaFicha[], catalogo: readonl
 export const chavesQueDecidem = (catalogo: readonly CampoDoCatalogo[]): string[] => catalogo.filter((c) => c.decide && !c.lista).map((c) => c.chave);
 
 /** De que campo é a recusa do servidor: a mensagem começa pelo nome dele ("Prazo da defesa: confira …"). */
-export function campoDaRecusa(mensagem: string, itens: readonly ItemDaFicha[]): string | null {
+export function campoDaRecusa(mensagem: string, itens: readonly Pick<ItemDaFicha, 'chave' | 'rotulo'>[]): string | null {
   const certos = itens.filter((i) => mensagem.startsWith(`${i.rotulo}:`));
   // Dois nomes parecidos ("Multa" e "Multa de saída"): vale o mais comprido.
   return certos.sort((a, b) => b.rotulo.length - a.rotulo.length)[0]?.chave ?? null;

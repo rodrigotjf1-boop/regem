@@ -107,15 +107,15 @@ function lerParteDaqui(p: ParteDaqui, v: unknown): ValorDaParte | undefined {
 
 function lerPartesDaqui(chave: string, v: unknown): { partes: Partes } | { erro: string } {
   const d = DAQUI[chave];
-  if (!ehObjeto(v)) return { erro: `${d.rotulo}: preencha o campo.` };
-  if (Object.keys(v).some((k) => !d.partes.some((p) => p.chave === k))) return { erro: `${d.rotulo}: há um dado que este campo não tem.` };
+  if (!ehObjeto(v)) return { erro: `${d.pergunta}: preencha o campo.` };
+  if (Object.keys(v).some((k) => !d.partes.some((p) => p.chave === k))) return { erro: `${d.pergunta}: há um dado que este campo não tem.` };
   const partes: Partes = {};
   for (const p of d.partes) {
     const lido = lerParteDaqui(p, v[p.chave]);
-    if (lido === undefined) return { erro: `${d.rotulo}: confira "${p.nome}".` };
+    if (lido === undefined) return { erro: `${d.pergunta}: confira "${p.nome}".` };
     partes[p.chave] = lido;
   }
-  return d.precisa(partes) ? { partes } : { erro: `${d.rotulo}: falta preencher.` };
+  return d.precisa(partes) ? { partes } : { erro: `${d.pergunta}: falta preencher.` };
 }
 
 /** O que veio do formulário, campo a campo. O que não cabe volta com a frase que diz qual campo é, e nada é gravado. */
@@ -164,7 +164,8 @@ export interface ItemDaConvencao {
 
 const doLeitor = (chave: string, partes: Partes, l: Pick<ItemDaConvencao, 'clausula' | 'pagina'> = { clausula: null, pagina: null }): CampoLido | null =>
   campoPronto(TIPO, chave, partes, { ...l, trecho: null, duasVezes: false, origem: 'pessoa', noArquivo: null });
-const rotuloDe = (chave: string, partes: Partes): string => (ehDaqui(chave) ? DAQUI[chave].rotulo : (doLeitor(chave, partes)?.rotulo ?? 'Convenção'));
+/** O nome com que o formulário chama o campo: é por ele que a tela acha de qual é a recusa. */
+const rotuloDe = (chave: string, partes: Partes): string => (ehDaqui(chave) ? DAQUI[chave].pergunta : (doLeitor(chave, partes)?.rotulo ?? 'Convenção'));
 
 function ondeEstaEscrito(clausula: string | null, pagina: number | null): string | null {
   const c = clausula ? `${/,| e /.test(clausula) ? 'Cláusulas' : 'Cláusula'} ${clausula}` : '';

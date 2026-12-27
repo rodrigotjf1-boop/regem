@@ -61,8 +61,8 @@ describe('a convenção digitada', () => {
     expect(erroDe(vig({ dataBaseDia: 31, dataBaseMes: 4 }))).toBe('Vigência e data-base: a data-base não existe no calendário.');
     expect(erroDe(vig({ fim: '2028-02-30' }))).toMatch(/^Vigência e data-base: confira "Fim"/);
     expect(erroDe([{ chave: 'reajuste', partes: { porcento: '4,5', desde: '2026-02-30' } }])).toBe('Último reajuste: confira "Desde".');
-    expect(erroDe([{ chave: 'homologacao', partes: { anos: '11' } }])).toMatch(/^Rescisão: confira /);
-    expect(erroDe([{ chave: 'homologacao', partes: { anos: 1, motivo: 'x' } }])).toBe('Rescisão: há um dado que este campo não tem.');
+    expect(erroDe([{ chave: 'homologacao', partes: { anos: '11' } }])).toMatch(/^Homologação da saída no sindicato: confira /);
+    expect(erroDe([{ chave: 'homologacao', partes: { anos: 1, motivo: 'x' } }])).toBe('Homologação da saída no sindicato: há um dado que este campo não tem.');
     expect(erroDe([{ chave: 'refeicao', partes: { resumo: '' } }])).toBe('Refeição: falta preencher.');
     expect(erroDe([{ chave: 'refeicao', partes: { resumo: 'na loja' }, clausula: 'a terceira' }])).toBe(
       'Refeição: confira o número da cláusula. Exemplo: 3ª, ou 30ª, 33ª e 37ª.',

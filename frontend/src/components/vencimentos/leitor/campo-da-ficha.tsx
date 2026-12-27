@@ -23,7 +23,8 @@ const NAO_LI: Record<PerguntaDoPapel['motivo'], string> = {
 
 const LINK = 'min-h-11 rounded-sm text-sm font-semibold underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-pressed:text-foreground';
 
-function Caixa({ id, parte, valor, ruim, descrita, aoMudar }: { id: string; parte: ParteDoCampo; valor: string; ruim: boolean; descrita?: string; aoMudar: (v: string) => void }) {
+/** A caixa de uma parte, pelo tipo dela. A ficha da convenção (Pessoas › Prazos e sindicato) usa a mesma. */
+export function Caixa({ id, parte, valor, ruim, descrita, aoMudar }: { id: string; parte: ParteDoCampo; valor: string; ruim: boolean; descrita?: string; aoMudar: (v: string) => void }) {
   const comum = { id, value: valor, 'aria-invalid': ruim || undefined, 'aria-describedby': descrita };
   if (parte.tipo === 'sim' || parte.tipo === 'opcao') {
     const opcoes = parte.tipo === 'sim' ? [{ valor: 'sim', nome: 'Sim' }, { valor: 'nao', nome: 'Não' }] : (parte.opcoes ?? []);
