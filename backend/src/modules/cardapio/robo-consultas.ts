@@ -184,7 +184,24 @@ export function regraDaPausa(agendadoAtivo: boolean): string {
 export const CONTA_DA_ENTREGA = 'da entrada do pedido (quando é registrado), já com o preparo, até chegar ao cliente';
 export const CONTA_DA_RETIRADA = 'da entrada do pedido (quando é registrado) até ficar pronto para retirar';
 
+/**
+ * Cada tipo AGORA, por escrito (a noite de 26/12/2026 — ERR-2052): o `abertaAgora` e o `horario` do cardápio são os da ENTREGA. À
+ * 01h53, com a retirada recebendo pedido até 02:30, o atendente leu "abertaAgora: false" e "Abre às 19:00" e disse que a retirada
+ * também só abria às 19h. Só na loja que tem os dois tipos e horário próprio da retirada (com um horário só, os dois coincidem).
+ */
+export function abertaAgoraPorTipo(menu: any): string | null {
+  const tipos = menu?.tipos ?? {};
+  if (!tipos.retirada || tipos.delivery === false || !Array.isArray(menu?.horariosRetirada)) return null;
+  const de = (rotulo: string, t: 'entrega' | 'retirada') => {
+    if (menu?.abertoPorTipo?.[t]) return `${rotulo}: ABERTA agora${menu?.fechaAs?.[t] ? `, recebe pedido até ${menu.fechaAs[t]}` : ''}`;
+    const volta = String(menu?.proximaAbertura?.[t] ?? '');
+    return `${rotulo}: fechada agora${volta ? `, abre ${volta.includes(' ') ? volta : `às ${volta}`}` : ''}`;
+  };
+  return `${de('Entrega', 'entrega')}. ${de('Retirada', 'retirada')}. O abertaAgora e o horario são só os da entrega.`;
+}
+
 export function resumoDaLoja(menu: any, linkCardapio: string, agora: Date = new Date()) {
+  const porTipoPorEscrito = abertaAgoraPorTipo(menu);
   const loja = menu?.loja ?? {};
   const tipos = menu?.tipos ?? {};
   const porTipo = menu?.abertoPorTipo ?? {};
@@ -194,7 +211,8 @@ export function resumoDaLoja(menu: any, linkCardapio: string, agora: Date = new 
     nome: loja.nome ?? null,
     agora: agoraEmSaoPaulo(agora),
     abertaAgora: !!menu?.abertaAgora,
-    horario: menu?.horarioLabel ?? null,
+    abertaAgoraPorTipo: porTipoPorEscrito,
+    horario: menu?.horarioLabel ? `${menu.horarioLabel}${porTipoPorEscrito ? ' (entrega)' : ''}` : null,
     proximaAbertura: menu?.proximaAbertura ?? null,
     // Com o dia especial dentro da linha dele (`semanaComOsDiasEspeciais`): o que vale nesta semana, e como são as outras.
     horariosDaSemana: semanaComOsDiasEspeciais(
