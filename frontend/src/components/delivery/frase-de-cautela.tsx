@@ -14,7 +14,7 @@ export function FraseDeCautela({ valor, aoMudar, pode }: { valor: string | null 
         <h3 id="frase-cautela-titulo" className="text-sm font-bold">Alérgenos</h3>
         <p className="text-xs text-muted-foreground">
           A frase de cautela da loja aparece embaixo dos alérgenos na página do produto e no fim da resposta do atendente virtual
-          sobre alergia. Vale para a loja inteira. Os alérgenos de cada produto se conferem em Cadastros › Cardápio › Alérgenos.
+          sobre alergia. Vale para a loja inteira. Os alérgenos de cada produto se conferem em Cadastros › Cardápio › Avisos ao cliente.
         </p>
       </div>
       <label htmlFor="frase-cautela" className="text-sm font-medium">Frase de cautela da loja</label>

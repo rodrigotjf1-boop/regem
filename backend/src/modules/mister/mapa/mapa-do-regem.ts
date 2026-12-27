@@ -728,7 +728,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/produtos/{id}/complementos-catalogo', marca: 'le', frase: 'As etapas de complementos ligadas a um produto' },
   { rota: 'GET /api/v1/produtos/{id}/faixas', marca: 'le', frase: 'As faixas de preço por quantidade de um produto (atacado)' },
   { rota: 'GET /api/v1/produtos/{id}/ifood-envios', marca: 'le', frase: 'O último envio de um produto ao iFood (deu certo ou não)' },
-  { rota: 'GET /api/v1/produtos/alergenos', marca: 'le', frase: 'Alérgenos do cardápio: os produtos com alérgeno informado e os sem informação' },
+  { rota: 'GET /api/v1/produtos/alergenos', marca: 'le', frase: 'Avisos ao cliente: os alérgenos, o álcool e o prato cru de cada produto do cardápio, o que falta conferir e o texto que o cliente lê' },
   { rota: 'GET /api/v1/produtos/categorias', marca: 'le', frase: 'As categorias do cardápio' },
   { rota: 'GET /api/v1/produtos/complementos-catalogo', marca: 'le', frase: 'As etapas de complementos reutilizáveis do cardápio' },
   { rota: 'GET /api/v1/produtos/complementos-catalogo/{id}/destinos', marca: 'le', frase: 'Para onde vai na cozinha uma etapa de complementos' },

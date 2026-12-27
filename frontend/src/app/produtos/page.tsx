@@ -27,8 +27,8 @@ import { CardapioDePapel } from '@/components/produtos/cardapio-de-papel';
 import { PapelComPrecoAntigo } from '@/components/produtos/papel-com-preco-antigo';
 import { JuntarCopias } from '@/components/produtos/juntar-copias';
 import { PublicarIntegracoes } from '@/components/produtos/publicar-integracoes';
-import { AlergenosConferencia } from '@/components/produtos/alergenos-conferencia';
-import { AlergenosProdutoCard } from '@/components/produtos/alergenos-produto-card';
+import { AvisosAoCliente } from '@/components/produtos/avisos-ao-cliente';
+import { AvisosDoProdutoCard } from '@/components/produtos/avisos-do-produto-card';
 import { BarraCodigosPdv } from '@/components/produtos/barra-codigos-pdv';
 import { useCodigosPdv } from '@/components/produtos/use-codigos-pdv';
 import { setorDoProdutoNovo } from '@/lib/setor-do-produto-novo';
@@ -65,7 +65,7 @@ export default function ProdutosPage() {
 
   const [f, setF] = useState<any>(vazio());
   const [editId, setEditId] = useState<string | null>(null);
-  const [aba, setAba] = useState<'produtos' | 'complementos' | 'opcoes' | 'alergenos'>('produtos');
+  const [aba, setAba] = useState<'produtos' | 'complementos' | 'opcoes' | 'avisos'>('produtos');
   const [formAberto, setFormAberto] = useState(false); // cadastro/edição em modal
   const [modalAba, setModalAba] = useState<'info' | 'complementos' | 'disponibilidade'>('info');
   const [catSel, setCatSel] = useState<string>(''); // categoria selecionada (filtra a grade)
@@ -855,10 +855,8 @@ export default function ProdutosPage() {
                   principalSalva={editId ? principalLida : null}
                 />
               )}
-              {/* Alérgenos do produto (mig 454): a situação e a gaveta de marcar — só no produto já salvo. */}
-              {modalAba === 'info' && editId && (
-                <AlergenosProdutoCard produtoId={editId} />
-              )}
+              {/* Avisos ao cliente (mig 454 e 628): a situação e a gaveta de marcar, só no produto já salvo. */}
+              {modalAba === 'info' && editId && <AvisosDoProdutoCard key={editId} produtoId={editId} />}
 
               {modalAba === 'complementos' && editId && (
                 <div className="space-y-4">
@@ -923,7 +921,7 @@ export default function ProdutosPage() {
           /* ---------- Lista / abas do catálogo ---------- */
           <>
             <div className="flex flex-wrap items-center gap-1 border-b border-border">
-              {([['produtos', 'Produtos'], ['complementos', 'Complementos'], ['opcoes', 'Opções'], ['alergenos', 'Alérgenos']] as const).map(([k, label]) => (
+              {([['produtos', 'Produtos'], ['complementos', 'Complementos'], ['opcoes', 'Opções'], ['avisos', 'Avisos ao cliente']] as const).map(([k, label]) => (
                 <button
                   key={k}
                   type="button"
@@ -934,7 +932,7 @@ export default function ProdutosPage() {
                 </button>
               ))}
               <div className="mb-1 ml-auto flex flex-wrap items-center justify-end gap-2">
-                {aba !== 'alergenos' && (
+                {aba !== 'avisos' && (
                   <label
                     title={codigos.ligado && codigos.pendentes.length ? 'Salve ou descarte os códigos antes de esconder.' : undefined}
                     className="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold transition-colors hover:border-primary"
@@ -966,8 +964,8 @@ export default function ProdutosPage() {
 
             {aba === 'opcoes' && <div className="scroll-fino min-h-0 flex-1 overflow-y-auto pr-1"><OpcoesCard ifoodLigado={ifoodLigado} codigos={codigos} /></div>}
             {aba === 'complementos' && <div className="scroll-fino min-h-0 flex-1 overflow-y-auto pr-1"><ComplementosCatalogoCard codigos={codigos} /></div>}
-            {/* Alérgenos (mig 454, A8): a conferência do que o cardápio diz ao cliente. */}
-            {aba === 'alergenos' && <div className="scroll-fino min-h-0 flex-1 overflow-y-auto pr-1"><AlergenosConferencia /></div>}
+            {/* Avisos ao cliente (mig 454 e 628): o que o cardápio diz de cada prato, o prazo da etiqueta e o pacote da entrega. */}
+            {aba === 'avisos' && <div className="scroll-fino min-h-0 flex-1 overflow-y-auto pr-1"><AvisosAoCliente /></div>}
 
             {aba === 'produtos' && (
               <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(240px,320px)_minmax(0,1fr)]">
