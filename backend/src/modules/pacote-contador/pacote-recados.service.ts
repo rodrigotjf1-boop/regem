@@ -40,6 +40,10 @@ const TENTATIVAS = ESPERAS_MIN.length + 1;
 /** Quem reservou e não voltou caiu no meio: o prazo da rede é bem menor que isto. */
 const CAIU_DEPOIS_DE_MIN = 10;
 const SEM_JEITO = new Set(['sem_whatsapp', 'numero']);
+/** Até quantas vezes o mesmo recado sai, contando as que a pessoa pede. */
+const VEZES_NO_MAXIMO = 15;
+/** Entre um que saiu e o seguinte. O que não saiu não faz esperar: quem mandou o "oi" pede de novo na hora. */
+const SEGUNDOS_ENTRE_UM_E_OUTRO = 60;
 
 @Injectable()
 export class PacoteRecadosService {
@@ -59,6 +63,18 @@ export class PacoteRecadosService {
     if (novo) return novo.id;
     const [ja] = linhas(await tx.execute(sql`select id::text as id from pacote_recado where tenant_id = ${tenantId}::uuid and chave = ${r.chave}`));
     return ja.id;
+  }
+
+  /** O mesmo recado de novo, a pedido de quem o espera: ele volta para a vez, e `levarJa` o leva. */
+  async outraVez(tenantId: string, chave: string): Promise<{ id: string } | 'acabou_de_sair' | 'vezes_demais'> {
+    const [r] = linhas(await this.db.execute(sql`
+      update pacote_recado set situacao = 'na_fila', proxima_em = clock_timestamp(), fechado_em = null
+       where tenant_id = ${tenantId}::uuid and chave = ${chave} and tentativas < ${VEZES_NO_MAXIMO} and situacao <> 'mandando'
+         and (situacao <> 'mandado' or pego_em < clock_timestamp() - make_interval(secs => ${SEGUNDOS_ENTRE_UM_E_OUTRO}::int))
+      returning id::text as id`));
+    if (r) return { id: r.id };
+    const [foi] = linhas(await this.db.execute(sql`select tentativas from pacote_recado where tenant_id = ${tenantId}::uuid and chave = ${chave}`));
+    return Number(foi?.tentativas ?? 0) >= VEZES_NO_MAXIMO ? 'vezes_demais' : 'acabou_de_sair';
   }
 
   /** Logo depois do commit: estes recados, ao mesmo tempo, com quem pediu esperando a resposta. */
@@ -118,7 +134,7 @@ export class PacoteRecadosService {
     try {
       await this.db.execute(sql`
         update pacote_recado
-           set situacao = ${situacao}, erro = ${porque}, pego_em = null,
+           set situacao = ${situacao}, erro = ${porque},
                ${situacao === 'na_fila' ? sql`proxima_em = clock_timestamp() + make_interval(mins => ${espera}::int)` : sql`fechado_em = clock_timestamp(), para = null`}
          where id = ${r.id}::uuid and situacao = 'mandando' and pego_em = ${r.pegoEm}::timestamptz`);
     } catch (e) {
@@ -131,7 +147,7 @@ export class PacoteRecadosService {
   /** O WhatsApp de quem caiu no meio: pode ter saído, e não se manda outro sozinho. */
   private async fecharOsQueCairam(dela: ReturnType<typeof sql>): Promise<void> {
     await this.db.execute(sql`
-      update pacote_recado r set situacao = 'nao_se_sabe', erro = 'nao_respondeu', pego_em = null, fechado_em = clock_timestamp(), para = null
+      update pacote_recado r set situacao = 'nao_se_sabe', erro = 'nao_respondeu', fechado_em = clock_timestamp(), para = null
        where r.situacao = 'mandando' and r.canal = 'whatsapp' and r.pego_em < clock_timestamp() - make_interval(mins => ${CAIU_DEPOIS_DE_MIN}::int) ${dela}`);
   }
 

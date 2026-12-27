@@ -4,7 +4,7 @@ import type { AuthUser } from '../../auth/auth-user';
 import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { codigo, PIN, PIN_ERRADO, recusou, URL_PG } from '../conciliacao/conciliacao-pg.teste-spec';
 import { montarPacote, type CasaDoPacote } from './pacote-banco.teste-spec';
-import { NAO_SAIU } from './pacote-whatsapp.service';
+import { NAO_CHEGOU, NAO_SAIU } from './pacote-whatsapp.service';
 import { AJUSTES_DE_FABRICA } from './pacote-ajustes.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -78,9 +78,13 @@ comBanco('quem recebe o pacote (Postgres)', () => {
       try {
         const portas = [
           () => pessoas.criar(paulo, nova()), () => pessoas.mudar(paulo, randomUUID(), {}), () => pessoas.mandarCodigos(paulo, randomUUID(), {}), () => pessoas.remover(paulo, randomUUID(), {}),
-          () => pessoas.confirmar('x', {}), () => ajustes.ver(paulo), () => ajustes.mudar(paulo, {}), () => p.pin.pagina(paulo),
+          () => pessoas.conferencia('A'.repeat(32)), () => pessoas.codigoDeNovo('A'.repeat(32)), () => pessoas.confirmar('A'.repeat(32), {}), () => ajustes.ver(paulo), () => ajustes.mudar(paulo, {}), () => p.pin.pagina(paulo),
         ];
+        // Nem o banco: cada porta recusa antes da primeira consulta.
+        const lido = jest.spyOn(p.db, 'execute');
         for (const porta of portas) await expect(porta()).rejects.toMatchObject(codigo('PACOTE_INDISPONIVEL'));
+        expect(lido).not.toHaveBeenCalled();
+        lido.mockRestore();
       } finally {
         process.env.PACOTE_DO_CONTADOR = '1';
       }
@@ -138,7 +142,7 @@ comBanco('quem recebe o pacote (Postgres)', () => {
       const { pessoa } = await pessoas.criar(paulo, nova());
       const [endereco, certos] = [correio.enderecoPara(RITA.email), correio.codigosPara(RITA.email, NUMERO)];
       const outro = (c: string) => String((Number(c) + 1) % 1_000_000).padStart(6, '0');
-      expect(await pessoas.conferencia(endereco)).toEqual({ empresa: 'Rede de Teste', nome: 'Rita Moraes', finalDoWhatsapp: '42', valeAte: expect.any(String), restam: 5 });
+      expect(await pessoas.conferencia(endereco)).toEqual({ empresa: 'Rede de Teste', nome: 'Rita Moraes', finalDoWhatsapp: '42', valeAte: expect.any(String), restam: 5, codigo: { saiu: true, frase: null, oi: null } });
       const erros = [{ ...certos, codigoEmail: outro(certos.codigoEmail) }, { ...certos, codigoWhatsapp: outro(certos.codigoWhatsapp) }, { codigoEmail: certos.codigoWhatsapp, codigoWhatsapp: certos.codigoEmail }];
       for (const [i, c] of erros.entries())
         await expect(pessoas.confirmar(endereco, c)).rejects.toMatchObject({ response: { code: 'CODIGO_ERRADO', details: { restam: 4 - i }, message: `Um dos códigos não confere. Restam ${4 - i} tentativas.` } });
@@ -177,13 +181,50 @@ comBanco('quem recebe o pacote (Postgres)', () => {
       expect([correio.enderecoPara(RITA.email) === endereco, await confirmar()]).toEqual([false, expect.objectContaining({ confirmado: true })]);
     });
 
+    it('fora das 24 horas do WhatsApp oficial, a página dá o "oi" pronto, e o código sai quando ela pede de novo', async () => {
+      await casa.peloOficial();
+      await q(`update cardapio_config set wa_cloud_numero = '+55 21 5555-0100' where tenant_id = $1`, [casa.t]);
+      await pessoas.criar(paulo, nova());
+      const endereco = correio.enderecoPara(RITA.email);
+      const oi = { numero: '(21) 5555-0100', link: 'https://wa.me/552155550100?text=Oi!%20Preciso%20do%20c%C3%B3digo%20para%20abrir%20o%20pacote%20do%20contador.' };
+      const naoSaiu = { saiu: false, frase: NAO_CHEGOU.fora_da_janela, oi };
+      expect([(await pessoas.conferencia(endereco))?.codigo, await pessoas.codigoDeNovo(endereco), correio.whatsapps.length]).toEqual([naoSaiu, naoSaiu, 0]);
+      // Ela manda o "oi" e pede na hora: o que não saiu não faz esperar.
+      await casa.por('whatsapp_mensagem', { telefone: NUMERO, direcao: 'entrada', texto: 'Oi! Preciso do código para abrir o pacote do contador.' });
+      const saiu = { saiu: true, frase: null, oi: null };
+      expect([await pessoas.codigoDeNovo(endereco), (await pessoas.conferencia(endereco))?.codigo, correio.whatsapps.map((w) => w.por)]).toEqual([saiu, saiu, ['oficial']]);
+      await expect(pessoas.codigoDeNovo(endereco)).rejects.toMatchObject(codigo('ESPERE'));
+      await confirmar();
+      await expect(pessoas.codigoDeNovo(endereco)).rejects.toMatchObject(codigo('LINK_VENCIDO'));
+      // Sem o número guardado, fica a frase; e a loja sem WhatsApp não manda ninguém escrever para ela.
+      await q('update cardapio_config set wa_cloud_numero = null where tenant_id = $1', [casa.t]);
+      expect([await p.whatsapp.oi(casa.t), await casa.semWhatsapp(), await p.whatsapp.oi(casa.t)]).toEqual([null, [], null]);
+    });
+
+    it('o código pedido de novo é o mesmo, sai uma vez por minuto, e para de sair quando já foi vezes demais', async () => {
+      await pessoas.criar(paulo, nova());
+      const [endereco, certos] = [correio.enderecoPara(RITA.email), correio.codigosPara(RITA.email, NUMERO)];
+      await expect(pessoas.codigoDeNovo(endereco)).rejects.toMatchObject(codigo('ESPERE'));
+      const passouUmMinuto = () => q(`update pacote_recado set pego_em = pego_em - interval '61 seconds' where tenant_id = $1 and canal = 'whatsapp'`, [casa.t]);
+      await passouUmMinuto();
+      // Três toques juntos são uma mensagem: quem não a levou lê que o código está saindo, ou que acabou de sair.
+      const r = await Promise.allSettled([pessoas.codigoDeNovo(endereco), pessoas.codigoDeNovo(endereco), pessoas.codigoDeNovo(endereco)]);
+      expect([r.map(recusou).includes('passou'), correio.whatsapps.length, correio.codigosPara(RITA.email, NUMERO)]).toEqual([true, 2, certos]);
+      await q(`update pacote_recado set tentativas = 15 where tenant_id = $1 and canal = 'whatsapp'`, [casa.t]);
+      await passouUmMinuto();
+      await expect(pessoas.codigoDeNovo(endereco)).rejects.toMatchObject(codigo('MUITOS_CODIGOS'));
+      expect([correio.whatsapps.length, await confirmar()]).toEqual([2, expect.objectContaining({ confirmado: true })]);
+    });
+
     it('o endereço que não existe, o vencido e o de outra coisa têm a mesma resposta', async () => {
       await pessoas.criar(paulo, nova());
       const [endereco, certos] = [correio.enderecoPara(RITA.email), correio.codigosPara(RITA.email, NUMERO)];
       const outro = 'A'.repeat(32);
       expect([await pessoas.conferencia(outro), await pessoas.conferencia(`${endereco}/x`), await pessoas.conferencia("' or 1=1")]).toEqual([null, null, null]);
       await q(`update pacote_contato set vence_em = clock_timestamp() - interval '1 second' where tenant_id = $1`, [casa.t]);
-      const respostas = await Promise.allSettled([pessoas.confirmar(outro, certos), pessoas.confirmar(endereco, certos), pessoas.confirmar('curto', certos)]);
+      const respostas = await Promise.allSettled([
+        pessoas.confirmar(outro, certos), pessoas.confirmar(endereco, certos), pessoas.confirmar('curto', certos), pessoas.codigoDeNovo(outro), pessoas.codigoDeNovo(endereco), pessoas.codigoDeNovo('curto'),
+      ]);
       expect(new Set(respostas.map((r: any) => JSON.stringify(r.reason.response))).size).toBe(1);
       expect([await pessoas.conferencia(endereco), (await pessoas.lista(casa.t))[0].situacao]).toEqual([null, 'venceu']);
     });

@@ -12,7 +12,7 @@ import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import { ConfirmarContatoDto, MudarPessoaDto, PessoaNovaDto, VersaoDto } from './dto/pacote.dto';
 import { PacotePinService } from './pacote-pin.service';
 import { PacoteRecadosService, type Canal, type Levado, type SituacaoDoRecado } from './pacote-recados.service';
-import { NAO_SAIU, PacoteWhatsappService, type PorQueNao } from './pacote-whatsapp.service';
+import { NAO_SAIU, PacoteWhatsappService, type CodigoNaPagina, type PorQueNao } from './pacote-whatsapp.service';
 import { anotar, auditar, doEscritorio, exigirChave, exigirDisponivel, linkVencido, naVezDaEmpresa, origemDe } from './pacote.comum';
 import { codigoDigitado, codigoDoContato, ehEndereco, enderecoDe, mesmoResumo, resumoDe, resumoDoCodigo } from './pacote.link';
 import type { Cuida } from './pacote.partes';
@@ -41,7 +41,7 @@ export type Sugestao = { nome: string; email: string | null; finalDoWhatsapp: st
 /** O aviso ao endereço que deixou de valer. Nulo: não havia ninguém conferido para avisar. */
 export type AvisoAoAntigo = 'avisado' | 'ainda_nao' | null;
 export type RespostaDaPessoa = { pessoa: PessoaNaTela; frase: string; antigo: AvisoAoAntigo };
-export type ConferenciaNaPagina = { empresa: string; nome: string; finalDoWhatsapp: string; valeAte: string; restam: number };
+export type ConferenciaNaPagina = { empresa: string; nome: string; finalDoWhatsapp: string; valeAte: string; restam: number; codigo: CodigoNaPagina };
 
 const CONFIRMADO = { confirmado: true, frase: 'Contato confirmado. O link do próximo pacote chega no seu e-mail.' } as const;
 
@@ -211,14 +211,37 @@ export class PacotePessoasService {
 
   /** O que a página mostra antes dos códigos. Nulo: o endereço não é de uma conferência viva. Ler não tem efeito nenhum. */
   async conferencia(endereco: string): Promise<ConferenciaNaPagina | null> {
+    exigirDisponivel();
+    const c = await this.aberta(endereco);
+    if (!c) return null;
+    const r = (await this.recados.situacoes(this.db, c.tenantId, 'contato_id', [c.id])).find((x) => x.canal === 'whatsapp');
+    return {
+      empresa: c.empresa, nome: c.nome, finalDoWhatsapp: c.final, valeAte: instante(c.venceEm)!, restam: Math.max(ERROS_NO_MAXIMO - Number(c.erros), 0),
+      codigo: await this.whatsapp.naPagina(c.tenantId, r?.situacao === 'mandado', r?.porque ?? null),
+    };
+  }
+
+  /** O código do WhatsApp outra vez, pedido na página por quem não o recebeu. É o mesmo: ele sai do link, que também é o mesmo. */
+  async codigoDeNovo(endereco: string): Promise<CodigoNaPagina> {
+    exigirDisponivel();
+    const c = await this.aberta(endereco);
+    if (!c) throw linkVencido();
+    const vez = await this.recados.outraVez(c.tenantId, `contato:${c.id}:whatsapp`);
+    if (vez === 'acabou_de_sair') throw conflito('O código acabou de sair. Espere um minuto para pedir outro.', 'ESPERE');
+    if (vez === 'vezes_demais') throw conflito('O código já foi pedido vezes demais por aqui. Peça à loja para mandar outro link.', 'MUITOS_CODIGOS');
+    const [r] = await this.recados.levarJa([vez.id]);
+    return this.whatsapp.naPagina(c.tenantId, r?.situacao === 'mandado', r?.porque ?? null);
+  }
+
+  private async aberta(endereco: string): Promise<{ id: string; tenantId: string; empresa: string; nome: string; final: string; venceEm: Date; erros: number } | null> {
     if (!ehEndereco(endereco)) return null;
     const [c] = linhas(await this.db.execute(sql`
-      select e.nome as empresa, p.nome, right(p.whatsapp, 2) as final, c.vence_em as "venceEm", c.erros
+      select c.id::text as id, c.tenant_id::text as "tenantId", e.nome as empresa, p.nome, right(p.whatsapp, 2) as final, c.vence_em as "venceEm", c.erros
         from pacote_contato c
         join pacote_pessoa p on p.id = c.pessoa_id and p.tenant_id = c.tenant_id and p.removida_em is null and p.contato_versao = c.contato_versao
         join empresa e on e.id = c.tenant_id and e.deleted_at is null
        where c.link_hash = ${resumoDe(endereco)} and c.usado_em is null and c.parado_em is null and c.vence_em > now()`));
-    return c ? { empresa: c.empresa, nome: c.nome, finalDoWhatsapp: c.final, valeAte: instante(c.venceEm)!, restam: Math.max(ERROS_NO_MAXIMO - Number(c.erros), 0) } : null;
+    return c ?? null;
   }
 
   /** Os dois códigos juntos: errado um deles, a resposta não diz qual. */
