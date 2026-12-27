@@ -57,7 +57,7 @@ descrever('exclusão vinda da loja e linha recusada no envio (push na nuvem)', (
     await q('delete from sync_push_lock where equipamento_id = $1', [SERVIDOR]).catch(() => undefined);
     for (const t of [
       'sync_exclusao', 'delivery_config', 'categoria_item', 'modulo_ativacao',
-      'setor_destino_producao', 'produto_destino_producao', 'setor', 'produto', 'unidade', 'equipamento',
+      'colaborador_funcao', 'funcao_setor', 'produto_sugestao', 'colaborador', 'funcao', 'setor_destino_producao', 'produto_destino_producao', 'setor', 'produto', 'unidade', 'equipamento',
     ])
       await q(`delete from ${t} where tenant_id = $1`, [T]).catch(() => undefined);
     await q('delete from empresa where id = $1', [T]).catch(() => undefined);
@@ -144,5 +144,33 @@ descrever('exclusão vinda da loja e linha recusada no envio (push na nuvem)', (
       expect((await q(`select id from ${tabela} where ${coluna} = $1 and equipamento_id = $2`, [dono, MONTAGEM])).rows).toEqual([{ id: nova }]);
     }
     expect(log).toHaveBeenCalledWith(expect.stringMatching(/push setor_destino_producao: 1 linha\(s\) com o mesmo par entraram com o id da loja \(ERR-1316\)/));
+  });
+
+  // ERR-2034 (20 a 22/12/2026): salvar o cadastro da pessoa apagava e recriava o vínculo com a função; o novo chegava antes da
+  // exclusão do antigo, era ignorado, e a exclusão levava o antigo — a pessoa ficava sem a função do outro lado.
+  it('vínculo de função apagado e recriado (mesmo par, id novo) sobe antes da exclusão do antigo e NÃO se perde', async () => {
+    const U = randomUUID();
+    await q(`insert into unidade (id, tenant_id, nome) values ($1,$2,'Loja dos vínculos')`, [U, T]);
+    const SETOR = (await q(`insert into setor (tenant_id, unidade_id, nome) values ($1,$2,'Salão') returning id`, [T, U])).rows[0].id;
+    const FUNCAO = (await q(`insert into funcao (tenant_id, nome, categoria) values ($1,'Atendente','execucao') returning id`, [T])).rows[0].id;
+    const produto = async (nome: string) => (await q(`insert into produto (tenant_id, nome) values ($1,$2) returning id`, [T, nome])).rows[0].id;
+    const LANCHE = await produto('X-salada');
+    const BATATA = await produto('Batata');
+    const PESSOA = (await q(`insert into colaborador (tenant_id, nome, funcao_id) values ($1,'Pessoa de teste',$2) returning id`, [T, FUNCAO])).rows[0].id;
+    jest.spyOn((svc as any).logger, 'log').mockImplementation(() => undefined);
+    jest.spyOn((svc as any).logger, 'warn').mockImplementation(() => undefined);
+    for (const [tabela, a, idA, b, idB] of [
+      ['colaborador_funcao', 'colaborador_id', PESSOA, 'funcao_id', FUNCAO],
+      ['funcao_setor', 'funcao_id', FUNCAO, 'setor_id', SETOR],
+      ['produto_sugestao', 'produto_id', LANCHE, 'sugerido_id', BATATA],
+    ] as const) {
+      const antigo = randomUUID();
+      const novo = randomUUID();
+      await q(`insert into ${tabela} (id, tenant_id, ${a}, ${b}, created_at) values ($1,$2,$3,$4, now() - interval '1 minute')`, [antigo, T, idA, idB]);
+      const r: any = await enviar(tabela, [{ id: novo, [a]: idA, [b]: idB, created_at: new Date().toISOString() }]);
+      expect([tabela, r.resultado[tabela]]).toEqual([tabela, { aplicadas: 1, ignoradas: 0 }]);
+      await enviar('sync_exclusao', [exclusao(tabela, antigo)]);
+      expect([tabela, (await q(`select id from ${tabela} where ${a} = $1`, [idA])).rows]).toEqual([tabela, [{ id: novo }]]);
+    }
   });
 });

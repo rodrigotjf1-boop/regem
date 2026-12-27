@@ -14,6 +14,13 @@ export const CHAVES_DE_NEGOCIO = {
   // par na subida: `PAR_UNICO_NO_ENVIO` (sync-config.ts).
   produto_destino_producao: ['produto_id', 'equipamento_id'],
   setor_destino_producao: ['setor_id', 'equipamento_id'],
+  // ERR-2034 (20 a 22/12/2026): a função de cada pessoa e o setor de cada função — salvar o cadastro na nuvem apagava os
+  // vínculos e criava os mesmos com id novo; a loja recebia o novo antes da exclusão do antigo, pulava o novo (23505) e a
+  // exclusão depois apagava o antigo: a pessoa ficava sem a função no servidor da loja.
+  colaborador_funcao: ['colaborador_id', 'funcao_id'],
+  funcao_setor: ['funcao_id', 'setor_id'],
+  // O "Peça também" do produto: a mesma forma, com a ordem na linha — quem muda a ordem recria a linha, e vale a que chega.
+  produto_sugestao: ['produto_id', 'sugerido_id'],
 };
 
 /**
