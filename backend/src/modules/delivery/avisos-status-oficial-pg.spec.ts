@@ -930,7 +930,8 @@ descrever('avisos de status pela API oficial (Postgres)', () => {
       const tarde = await entrega(130);
       await svc.enviarAvisoStatus(t, await linhaDe(tarde));
       expect(saidas).toHaveLength(1);
-      expect(doWhatsapp(await registros(tarde, 1))).toEqual([
+      // Dois registros (o WhatsApp e o cardápio online), gravados em qualquer ordem: esperar só um lia antes da hora (ERR-2045).
+      expect(doWhatsapp(await registros(tarde, 2))).toEqual([
         { destino: 'cliente_whatsapp', acao: 'cancelado', resultado: 'nao_enviado', motivo: MOTIVO_CANCELADO_TARDE },
       ]);
     });
