@@ -184,7 +184,10 @@ export const ORIGENS: readonly { v: OrigemDoPrazo; rotulo: string }[] = [
 export const QUEM_ENSINOU = /^[\p{L}\p{M}][\p{L}\p{M} .'’-]{1,59}$/u;
 /** O nome de uma peça que o grupo pede, de 2 a 40. */
 export const NOME_DA_PECA = /^[\p{L}\p{M}\d][\p{L}\p{M}\d .,'’/()°-]{1,39}$/u;
-export const LIMITES = { pecasDoGrupo: 20, pessoasNaMensagem: 30, datasPorVez: 500, unidades: 50, prazoMenor: 1, prazoMaior: 24, busca: 80 } as const;
+export const LIMITES = {
+  pecasDoGrupo: 20, pessoasNaMensagem: 30, datasPorVez: 500, funcoesPorVez: 200, unidades: 50, prazoMenor: 1, prazoMaior: 24, busca: 80,
+  nomeDaClinica: 80, telefoneDaClinica: 30, emailDaClinica: 120,
+} as const;
 
 /** Onde cada coisa fica, como o menu escreve. */
 export const ONDE_FICA = {

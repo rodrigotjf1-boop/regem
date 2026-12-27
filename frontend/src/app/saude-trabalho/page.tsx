@@ -1,11 +1,16 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { Settings } from 'lucide-react';
 import { getCategoria, getToken } from '@/lib/api';
 import { apiSaude } from '@/lib/api-saude-trabalho';
+import { ONDE_FICA } from '@/lib/saude-trabalho';
+import { cn } from '@/lib/utils';
 import { Shell } from '@/components/app-shell/shell';
 import { Falhou, useLeitura } from '@/components/financeiro/contas/leitura';
 import { EquipeDaSaude } from '@/components/saude-trabalho/equipe';
+import { buttonVariants } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { SkeletonList } from '@/components/ui/skeleton';
@@ -32,7 +37,19 @@ function DaGestao({ presidente }: { presidente: boolean }) {
         description={presidente ? 'A saúde e segurança ainda não está disponível na sua empresa.' : 'Fale com o presidente da empresa se você precisa ver as datas da sua loja.'}
       />
     );
-  return <EquipeDaSaude />;
+  return (
+    <>
+      {presidente && (
+        <div className="flex justify-end">
+          <Link href={ONDE_FICA.ajustes.rota} className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'min-h-11')}>
+            <Settings className="mr-1.5 h-4 w-4" aria-hidden="true" />
+            Ajustes
+          </Link>
+        </div>
+      )}
+      <EquipeDaSaude />
+    </>
+  );
 }
 
 export default function SaudeESegurancaPage() {

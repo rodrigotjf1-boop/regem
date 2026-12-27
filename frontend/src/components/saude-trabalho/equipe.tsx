@@ -5,7 +5,7 @@ import { FolderOpen } from 'lucide-react';
 import { handleApiError } from '@/lib/api';
 import { apiSaude, type FiltroDaEquipe } from '@/lib/api-saude-trabalho';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
-import { LIMITES, SITUACOES, type LinhaDaPessoa, type ListaDaEquipe, type PedeVoce } from '@/lib/saude-trabalho';
+import { LIMITES, SITUACOES, type Grupo, type LinhaDaPessoa, type ListaDaEquipe, type PedeVoce } from '@/lib/saude-trabalho';
 import { cn } from '@/lib/utils';
 import { Falhou } from '@/components/financeiro/contas/leitura';
 import { ForaDaListaDosPrazos } from '@/components/prazos-pessoas/fora-da-lista';
@@ -17,9 +17,12 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { FiltroBusca, Filtros, FiltroSelect, ListaDados, NomeComApoio, SituacoesContadas, texto2, TituloLista } from '@/components/ui/lista';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { GavetaDaPessoa } from './gaveta-da-pessoa';
+import { GrupoDasFuncoes } from './grupo-das-funcoes';
 import { MarcarNaClinica } from './marcar-na-clinica';
+import { MudarOGrupo } from './mudar-o-grupo';
 import { OQueCadaFuncaoPede, OQuePedeVoce } from './o-que-pede';
 import { Dica } from './pecas';
+import { PreencherAsDatas } from './preencher-as-datas';
 
 // PESSOAS › SAÚDE E SEGURANÇA, a equipe (protótipo `mockups/regem-saude-e-seguranca.html`; SST-1 a SST-7), no modelo do Estoque: quem precisa
 // do exame antes no alto, o que pede você, o que cada função pede, as situações contadas no SERVIDOR (que filtram), a busca, a loja e cada
@@ -31,7 +34,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Filtro = Required<FiltroDaEquipe>;
 const SEM_FILTRO: Filtro = { situacao: '', loja: '', busca: '' };
 const CAMPOS = Object.keys(SEM_FILTRO) as (keyof Filtro)[];
-const comFiltro = (f: Filtro) => CAMPOS.some((k) => !!f[k]);
 const mesmoFiltro = (a: Filtro, b: Filtro) => CAMPOS.every((k) => a[k] === b[k]);
 const daBusca = (texto: string): string => texto.trim().slice(0, LIMITES.busca);
 
@@ -40,7 +42,7 @@ type Estado =
   | { tipo: 'erro'; msg: string }
   /** `filtro`: aquele com que a lista foi LIDA (V64). `velha`: a releitura falhou de passagem, e a lista é a de antes. */
   | { tipo: 'pronto'; d: ListaDaEquipe; filtro: Filtro; velha?: string };
-type Aberta = { v: 'pessoa'; id: string } | { v: 'marcar'; pessoas: string[] } | null;
+type Aberta = { v: 'pessoa'; id: string } | { v: 'marcar'; pessoas: string[] } | { v: 'datas' } | { v: 'funcoes' } | { v: 'grupo'; grupo: Grupo; nome: string } | null;
 
 export function EquipeDaSaude() {
   const [estado, setEstado] = useState<Estado>({ tipo: 'lendo' });
@@ -97,11 +99,16 @@ export function EquipeDaSaude() {
 
   const tocar = (p: PedeVoce) => {
     if (p.fazer === 'marcar') setAberta({ v: 'marcar', pessoas: p.pessoas.slice(0, LIMITES.pessoasNaMensagem) });
+    else if (p.fazer === 'grupos') setAberta({ v: 'funcoes' });
     else if (p.pessoas[0]) setAberta({ v: 'pessoa', id: p.pessoas[0] });
   };
 
   const d = estado.tipo === 'pronto' ? estado.d : null;
   const conhecida = d ?? base.current;
+  // Dizer o grupo de cada função e mudar o que ele pede é só do presidente; quem só lê não muda nada.
+  const manda = !!d?.presidente && d.podeGravar;
+  const faltaData = !!d?.podeGravar && d.datas.semNenhuma > 0;
+  const primeiraVez = !!d && d.datas.pessoas > 0 && d.datas.semNenhuma === d.datas.pessoas;
   const lojas = conhecida?.lojas ?? [];
   const filtros = conhecida && conhecida.datas.pessoas > 0 && (
     <Filtros>
@@ -197,23 +204,50 @@ export function EquipeDaSaude() {
 
   return (
     <div className="space-y-4">
-      {d?.faixa && (
-        <Faixa tom={d.faixa.tom} titulo={d.faixa.titulo}>
-          {d.faixa.texto}
-        </Faixa>
+      {primeiraVez ? (
+        <EmptyState
+          title="Nenhuma data de exame ainda"
+          description="Preencha numa tela só: uma linha por pessoa, com o dia do último exame. Está no atestado que ficou com você ou com o contador. Quem entrou pela Contratação já vem pronto."
+          action={
+            faltaData && (
+              <Button type="button" className="h-auto min-h-11 whitespace-normal" onClick={() => setAberta({ v: 'datas' })}>
+                Preencher as datas
+              </Button>
+            )
+          }
+        />
+      ) : (
+        d?.faixa && (
+          <Faixa tom={d.faixa.tom} titulo={d.faixa.titulo}>
+            {d.faixa.texto}
+          </Faixa>
+        )
       )}
       {d && d.datas.pessoas > 0 && (
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
           <OQuePedeVoce d={d} aoTocar={tocar} />
-          <OQueCadaFuncaoPede grupos={d.cadaFuncao} />
+          <OQueCadaFuncaoPede
+            grupos={d.cadaFuncao}
+            aoMudar={manda ? (g) => setAberta({ v: 'grupo', grupo: g.grupo, nome: g.nome }) : undefined}
+            aoDizer={manda ? () => setAberta({ v: 'funcoes' }) : undefined}
+          />
         </div>
       )}
-      <TituloLista id={TITULO} titulo="Pessoas" total={d?.datas.pessoas ?? 0} mostrando={d?.linhas.length ?? 0} um="pessoa" varios="pessoas" semLeitura={!d} />
+      <TituloLista id={TITULO} titulo="Pessoas" total={d?.datas.pessoas ?? 0} mostrando={d?.linhas.length ?? 0} um="pessoa" varios="pessoas" semLeitura={!d}>
+        {faltaData && !primeiraVez && (
+          <Button type="button" variant="outline" className="h-auto min-h-11 whitespace-normal" onClick={() => setAberta({ v: 'datas' })}>
+            Preencher as datas
+          </Button>
+        )}
+      </TituloLista>
       {corpo}
       {d && <ForaDaListaDosPrazos itens={d.foraDaLista} />}
       {d && <Dica>Aqui ficam só datas. O resultado de um exame e o motivo de um afastamento não têm onde ser guardados.</Dica>}
       {aberta?.v === 'pessoa' && <GavetaDaPessoa key={aberta.id} id={aberta.id} voltarPara={TITULO} aoFechar={fechar} aoMudar={recarregar} />}
       {aberta?.v === 'marcar' && <MarcarNaClinica pessoas={aberta.pessoas} voltarPara={TITULO} aoFechar={fechar} aoMudar={recarregar} />}
+      {aberta?.v === 'datas' && <PreencherAsDatas voltarPara={TITULO} aoFechar={fechar} aoMudar={recarregar} />}
+      {aberta?.v === 'funcoes' && <GrupoDasFuncoes voltarPara={TITULO} aoFechar={fechar} aoMudar={recarregar} />}
+      {aberta?.v === 'grupo' && <MudarOGrupo key={aberta.grupo} grupo={aberta.grupo} nome={aberta.nome} voltarPara={TITULO} aoFechar={fechar} aoMudar={recarregar} />}
     </div>
   );
 }
