@@ -154,6 +154,7 @@ describe('a linha da tela', () => {
       maximo: 'O máximo em São Paulo, a até 4 °C',
       aviso: 'Esta etiqueta sai com 5 dias. O máximo de São Paulo para comida pronta é de 3 dias.',
       regra: 'Portaria CVS 3/2026, de São Paulo, art. 44, II, página 13',
+      doFabricante: null,
     });
     const dentro = linha('Arroz cozido', 5, 'pronta', 'RJ', DEPOIS);
     expect([dentro.pedeAtencao, dentro.mudarPara, dentro.maximo, dentro.aviso, dentro.regra]).toEqual([false, null, null, null, 'RDC 216/2004, da Anvisa, item 4.8.17']);
@@ -163,6 +164,13 @@ describe('a linha da tela', () => {
     const maionese = linha('Maionese da casa', 3, null, 'SP', DEPOIS);
     expect([maionese.situacao, maionese.sugestao]).toEqual(['dentro', { tipo: 'maionese', texto: 'Parece maionese da casa. Nesse tipo, o máximo é 2.', passa: true }]);
     // Antes de a regra começar, o que vem.
+    // Por que a data é a do fabricante: só o que uma pessoa disse pode ser desfeito na tela.
+    const dito = { tipo: null, fabricante: { fechado: 30, aberto: null } };
+    expect([
+      linha('Cheddar fatiado', 30, null, 'SP', DEPOIS, { compradoPronto: true }).doFabricante,
+      linha('Cheddar fatiado', 30, null, 'SP', DEPOIS, { etiqueta: dito }).doFabricante,
+      linha('Cheddar fatiado', 30, null, 'SP', DEPOIS, { compradoPronto: true, uso: 'aberto' }).doFabricante,
+    ]).toEqual(['comprado_pronto', 'dito', null]);
     expect(linha('Maionese da casa', 3, null, 'SP', '2027-01-19').sugestao).toEqual({ tipo: 'maionese', texto: 'Parece maionese da casa. Nesse tipo, o máximo será 2, a partir de 01/02.', passa: true });
     // O congelado guardado como comida pronta: a troca para 3 dias seria errada, e a sugestão diz por quê.
     const gelo = linha('Hambúrguer congelado', 60, null, 'SP', DEPOIS);

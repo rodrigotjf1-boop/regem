@@ -217,6 +217,8 @@ export interface LinhaDoPrazo {
   aviso: string | null;
   /** A norma do máximo que a tela mostra. */
   regra: string | null;
+  /** Por que a data é a do fabricante: comprado pronto e ainda fechado, ou porque a pessoa disse que este número é o dele. */
+  doFabricante: 'comprado_pronto' | 'dito' | null;
 }
 export function linhaDoPrazo(nome: string, p: PrazoAConferir): { conferido: PrazoConferido; linha: LinhaDoPrazo } {
   const c = conferirPrazo(p);
@@ -249,6 +251,7 @@ export function linhaDoPrazo(nome: string, p: PrazoAConferir): { conferido: Praz
       maximo: textoDoMaximo(c),
       aviso: avisoAoImprimir(c),
       regra: comparouPrazo(c) ? ((c.mudarPara !== null && c.depois?.dias === c.mudarPara ? c.depois : usado)?.fonte ?? null) : null,
+      doFabricante: c.situacao !== 'fabricante' ? null : p.compradoPronto && p.uso === 'fechado' ? 'comprado_pronto' : 'dito',
     },
   };
 }

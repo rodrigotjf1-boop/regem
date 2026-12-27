@@ -922,6 +922,8 @@ export const api = {
     req(path, { method: 'POST', body: JSON.stringify(body) }),
   patch: (path: string, body: Record<string, unknown>) =>
     req(path, { method: 'PATCH', body: JSON.stringify(body) }),
+  put: (path: string, body: Record<string, unknown>) =>
+    req(path, { method: 'PUT', body: JSON.stringify(body) }),
   del: (path: string) => req(path, { method: 'DELETE' }),
   // Workspace da empresa: pelo e-mail da loja, devolve nome, unidades e os
   // módulos do plano. É o passo anterior ao login (não exige sessão).
