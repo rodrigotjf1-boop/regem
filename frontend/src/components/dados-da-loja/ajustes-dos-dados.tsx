@@ -5,7 +5,7 @@ import { Lock } from 'lucide-react';
 import { ApiError, handleApiError } from '@/lib/api';
 import { apiDados } from '@/lib/api-dados-da-loja';
 import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
-import { ajustesNaTela, corpoDosAjustes, faltaOEmail, FOLGAS, POR_ONDE_PEDEM, type AjustesDosDados } from '@/lib/dados-da-loja';
+import { ajustesNaTela, corpoDosAjustes, faltaOEmail, FOLGAS, GUARDAS_DO_COMBINADO, MESES_DE_NOVO, POR_ONDE_PEDEM, type AjustesDosDados } from '@/lib/dados-da-loja';
 import { toast } from '@/lib/toast';
 import { Parte } from '@/components/relatorios/bloco';
 import { useLeitura } from '@/components/relatorios/leitura';
@@ -14,8 +14,9 @@ import { Button } from '@/components/ui/button';
 import { texto2 } from '@/components/ui/lista';
 import { Dialogo } from '@/components/ui/sobreposto';
 
-// OS AJUSTES (protótipo `mockups/regem-dados-da-loja.html`, "Ajustes"), só do presidente: por onde as pessoas pedem, o cardápio oferecido primeiro e os
-// dias de folga. O que é da lei e o que é de quem decide aparece com o cadeado. No modelo de Configurações, com a barra do que ainda não foi salvo.
+// OS AJUSTES (protótipo `mockups/regem-dados-da-loja.html`, "Ajustes"), só do presidente: por onde as pessoas pedem, o cardápio oferecido primeiro, os
+// dias de folga e o combinado das câmeras. O que é da lei e o que é de quem decide aparece com o cadeado. No modelo de Configurações, com a barra do que
+// ainda não foi salvo.
 
 const ID = 'dados-ajustes';
 
@@ -61,7 +62,33 @@ const gruposDe = (a: AjustesDosDados, porOnde: string): GrupoDeAjustes[] => [
       fixo('diasDaLei', 'Prazo que ele conta', `${a.diasDaLei} dias`, 'Mesmo que a empresa pequena possa ter o dobro.'),
     ],
   },
-  { titulo: 'Gerente', itens: [fixo('quemDecide', 'Ver, entregar ou apagar dado de alguém', 'Só presidente e C&O')] },
+  {
+    titulo: 'Câmeras',
+    itens: [
+      {
+        id: 'guardaImagemDias',
+        rotulo: 'Guardar as imagens por',
+        ajuda: 'O combinado. Quem ajusta o gravador é a loja.',
+        tipo: 'selecao',
+        opcoes: GUARDAS_DO_COMBINADO.map((n) => ({ v: String(n), rotulo: `${n} dias` })),
+      },
+      {
+        id: 'perguntarMeses',
+        rotulo: 'Perguntar de novo a cada',
+        ajuda: 'Se as câmeras, a placa e quem vê ainda são os mesmos.',
+        tipo: 'selecao',
+        opcoes: MESES_DE_NOVO.map((n) => ({ v: String(n), rotulo: `${n} meses` })),
+      },
+      fixo('ondeNunca', 'Banheiro, vestiário e provador', 'Nunca'),
+    ],
+  },
+  {
+    titulo: 'Gerente',
+    itens: [
+      { id: 'gerenteCameras', rotulo: 'Cuida das câmeras da loja dele', ajuda: 'Diz onde tem câmera e acerta o que falta. Desligado, só o presidente.', tipo: 'chave' },
+      fixo('quemDecide', 'Ver, entregar ou apagar dado de alguém', 'Só presidente e C&O'),
+    ],
+  },
 ];
 
 export function AjustesDosDados({ aoMudarPendentes }: { aoMudarPendentes: (n: number) => void }) {
@@ -165,6 +192,7 @@ function Formulario({ dados, aoGravar, aoMudarPendentes }: { dados: AjustesDosDa
             ))}
           </ul>
           {mudaram.includes('folgaDias') && <p className={`mt-3 text-sm ${texto2}`}>Vale também para os pedidos que já chegaram, menos os de gravação.</p>}
+          {mudaram.includes('guardaImagemDias') && <p className={`mt-3 text-sm ${texto2}`}>O Regem não mexe no gravador. A loja que guarda mais do que isso aparece em Câmeras, para acertar.</p>}
         </Dialogo>
       )}
     </>

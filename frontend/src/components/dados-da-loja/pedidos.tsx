@@ -32,7 +32,8 @@ type Estado =
   | { tipo: 'fora'; msg: string }
   | { tipo: 'pronto'; dados: ListaDosPedidos; filtro: FiltroDosPedidos; velha: boolean };
 
-export function Pedidos() {
+/** `aoIrParaCameras`: a linha da gerência que se responde na outra parte da tela. */
+export function Pedidos({ aoIrParaCameras }: { aoIrParaCameras: () => void }) {
   const [estado, setEstado] = useState<Estado>({ tipo: 'carregando' });
   const [f, setF] = useState<FiltroDosPedidos>(TODOS);
   const [texto, setTexto] = useState('');
@@ -139,7 +140,7 @@ export function Pedidos() {
           </Card>
         )}
         {estado.dados.papel === 'gerente' ? (
-          <ParteDaGerencia dados={estado.dados} botao={botaoNovo} aoMudar={recarregar} />
+          <ParteDaGerencia dados={estado.dados} botao={botaoNovo} aoMudar={recarregar} aoIrParaCameras={aoIrParaCameras} />
         ) : estado.dados.contagem.todos === 0 && !estado.filtro.busca && !estado.filtro.unidadeId ? (
           <NinguemPediu botao={botaoNovo} />
         ) : (

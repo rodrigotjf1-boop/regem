@@ -1,8 +1,8 @@
-// Confere Configurações › Dados e câmeras (`src/lib/dados-da-loja.ts` e `src/lib/api-dados-da-loja.ts`; protótipo `regem-dados-da-loja`, CD-1 a
-// CD-14; mig 624): as listas da tela contra as do servidor, com os nomes (V74); cada chamada do cliente contra a rota e o DTO dela (o caminho existe,
-// e o corpo leva todos os campos obrigatórios e nenhum a mais — V100, V158); toda ação que o servidor devolve tem onde aparecer na gaveta; os códigos
-// de recusa que a tela trata; os caminhos de menu dos textos (V65); a página da cópia, aberta com o código (V127); e o "por onde pedir", que o
-// cardápio e a página de vagas mostram.
+// Confere Configurações › Dados e câmeras (`src/lib/dados-da-loja.ts`, `src/lib/cameras-da-loja.ts` e `src/lib/api-dados-da-loja.ts`; protótipo
+// `regem-dados-da-loja`, CD-1 a CD-14; migs 624 e 634): as listas da tela contra as do servidor, com os nomes (V74); cada chamada do cliente contra a
+// rota e o DTO dela (o caminho existe, e o corpo leva todos os campos obrigatórios e nenhum a mais — V100, V158); toda ação que o servidor devolve tem
+// onde aparecer na gaveta; a gaveta das câmeras, campo a campo; os códigos de recusa que a tela trata; os caminhos de menu dos textos (V65); a página
+// da cópia, aberta com o código (V127); e o "por onde pedir", que o cardápio e a página de vagas mostram.
 // Uso: npm run check:dados-da-loja
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,6 +16,7 @@ const front = join(aqui, '..', 'src');
 const back = join(aqui, '..', '..', 'backend', 'src');
 const porta = join(back, 'modules', 'dados-da-loja');
 const dto = join(porta, 'dto', 'dados-da-loja.dto.ts');
+const dtoDasCameras = join(porta, 'dto', 'cameras.dto.ts');
 const tmp = mkdtempSync(join(tmpdir(), 'check-dados-da-loja-'));
 
 const ler = (arquivo) => readFileSync(arquivo, 'utf8').replace(/\r\n/g, '\n');
@@ -30,15 +31,17 @@ function uniaoDe(arquivo, nome) {
   assert.ok(lista && !lista.includes(null), `${nome} em ${arquivo}: só textos`);
   return lista;
 }
-/** Os campos de um DTO, com os da classe de que ele herda: `{ campo: obrigatório? }`. */
+const dtos = readdirSync(join(porta, 'dto')).filter((a) => a.endsWith('.dto.ts')).map((a) => join(porta, 'dto', a));
+/** Os campos de um DTO da área, com os da classe de que ele herda: `{ campo: obrigatório? }`. */
 function camposDoDto(classe) {
   let campos = null;
-  fonteDe(dto).forEachChild((n) => {
-    if (!ts.isClassDeclaration(n) || n.name?.text !== classe) return;
-    const mae = n.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression.getText();
-    campos = mae ? camposDoDto(mae) : {};
-    for (const m of n.members) if (ts.isPropertyDeclaration(m)) campos[m.name.getText()] = !m.questionToken;
-  });
+  for (const arquivo of dtos)
+    fonteDe(arquivo).forEachChild((n) => {
+      if (!ts.isClassDeclaration(n) || n.name?.text !== classe) return;
+      const mae = n.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression.getText();
+      campos = mae ? camposDoDto(mae) : {};
+      for (const m of n.members) if (ts.isPropertyDeclaration(m)) campos[m.name.getText()] = !m.questionToken;
+    });
   assert.ok(campos, `${classe} não está nos DTOs`);
   return campos;
 }
@@ -63,7 +66,7 @@ const trechos = (pasta) => readdirSync(pasta, { withFileTypes: true }).flatMap((
 
 try {
   // O servidor de verdade nas contas puras: só o calendário, que esta conferência não usa, fica de fora.
-  writeFileSync(join(tmp, 'calendario.mjs'), ['somarDias', 'diaDaSemana', 'diasEntre', 'eventosDaRegra'].map((f) => `export const ${f} = () => { throw new Error('o calendário não entra nesta conferência'); };`).join('\n'));
+  writeFileSync(join(tmp, 'calendario.mjs'), ['somarDias', 'somarMeses', 'diaDaSemana', 'diasEntre', 'eventosDaRegra'].map((f) => `export const ${f} = () => { throw new Error('o calendário não entra nesta conferência'); };`).join('\n'));
   const s = await abrir('regras', join(porta, 'dados.regras.ts'), { '../../common/data': 'calendario', '../perfil-cliente/calendario-regra': 'calendario' });
   await abrir('br', join(front, 'lib', 'br.ts'));
   const c = await abrir('dados', join(front, 'lib', 'dados-da-loja.ts'), { './br': 'br' });
@@ -85,6 +88,21 @@ try {
   // O e-mail se confere igual nos dois lados: o que a tela deixa salvar, a porta aceita.
   const forma = /EMAIL_OU_VAZIO = \/\^\(\?:(.+)\)\?\$\//.exec(ler(dto))?.[1];
   assert.ok(forma && ler(tipos).includes(`!/^${forma}$/.test(`), 'a forma do e-mail é a da porta');
+
+  // ── As câmeras: os lugares com o nome e a frase, quem vê, o que se acerta, o texto da placa e os limites ──
+  const [telaDasCameras, regrasDasCameras] = [join(front, 'lib', 'cameras-da-loja.ts'), join(porta, 'cameras.regras.ts')];
+  const cam = await abrir('cameras', telaDasCameras);
+  const sc = await abrir('regras-das-cameras', regrasDasCameras, { '../vencimento-regras/vencimento-regras': 'calendario', './dados.regras': 'regras' });
+  assert.deepEqual(cam.LUGARES.map((l) => [l.v, l.rotulo]), sc.LUGARES.map((l) => [l, sc.NOME_DO_LUGAR[l]]), 'os lugares, na ordem, com o nome');
+  assert.deepEqual(cam.LUGARES_DA_PLACA.map((l) => [l.v, l.no]), sc.LUGARES_DA_PLACA.map((l) => [l, sc.noLugar(l)]), 'como o lugar entra na frase');
+  for (const l of cam.LUGARES) assert.equal(sc.lugarIntimo(l.rotulo), null, `a lista não oferece ${l.rotulo}`);
+  assert.deepEqual(['equipe', ...cam.DE_FORA.map((x) => x.v)], [...sc.PAPEIS_DE_QUEM_VE], 'quem vê as imagens');
+  for (const nome of ['SituacaoDasCameras', 'TipoDeAcerto', 'FaltaDizer', 'PapelDeQuemVe']) assert.deepEqual(ordenada(uniaoDe(telaDasCameras, nome)), ordenada(uniaoDe(regrasDasCameras, nome)), nome);
+  assert.equal(cam.TEXTO_DA_PLACA.join(' '), sc.TEXTO_DA_PLACA, 'o texto da placa');
+  assert.deepEqual([[...c.GUARDAS_DO_COMBINADO], [...c.MESES_DE_NOVO]], [[...sc.GUARDAS_DO_COMBINADO], [...sc.MESES_DE_NOVO]], 'os dias e os meses que os ajustes oferecem');
+  const numeroDe = (arquivo, nome) => Number(new RegExp(`const ${nome} = (\\d+)`).exec(ler(arquivo))?.[1]);
+  for (const nome of ['MAX_CAMERAS', 'MAX_DE_QUEM_VE']) assert.equal(cam[nome], numeroDe(dtoDasCameras, nome), nome);
+  assert.equal(numeroDe(telaDasCameras, 'GUARDA_MAX'), s.GUARDA_MAX, 'quantos dias o gravador pode guardar');
 
   // ── Toda ação que o servidor devolve tem onde aparecer na gaveta ──
   const gaveta = ler(join(front, 'components', 'dados-da-loja', 'gaveta-do-pedido.tsx'));
@@ -134,7 +152,8 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
     chamadas.push({ metodo: o.method ?? 'GET', url: String(url), corpo, opcoes: o });
     return { ok: true, status: 200, headers: new Headers(), json: async () => ({}), blob: async () => new Blob(['x'], { type: 'application/pdf' }) };
   };
-  const rotas = [...rotasDe(join(porta, 'dados-da-loja.controller.ts')), ...rotasDe(join(porta, 'copia-publica.controller.ts'))];
+  const controladores = readdirSync(porta).filter((a) => a.endsWith('.controller.ts')).map((a) => join(porta, a));
+  const rotas = controladores.flatMap(rotasDe);
   assert.equal(new Set(rotas).size, rotas.length, 'nenhuma rota repetida');
 
   const HOJE = '2027-05-20';
@@ -148,8 +167,17 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
   const foto = new File(['x'], 'pedido.pdf', { type: 'application/pdf' });
   const FILTRO = { situacao: 'pronto', busca: 'ana', unidadeId: 'l1', pagina: 2 };
   const ENTREGA = { versao, a: 'policia', papel: 'BO 1', recebeu: 'Investigador', dia: HOJE, pin };
+  // Uma loja com tudo: as câmeras guardadas e uma nova, quem é da equipe e quem é de fora, a placa posta e a que falta.
+  const ESTADO = {
+    cameras: [{ id: 'c1', lugar: 'salao', nome: null, mostra: 'Mesas e entrada', pegaPorta: false }, { id: 'c2', lugar: 'outro', nome: 'Varanda', mostra: null, pegaPorta: false }],
+    quem: [{ id: 'q1', papel: 'equipe', nome: 'Paulo Reis', colaboradorId: 'p1' }, { id: 'q2', papel: 'instalou', nome: null, colaboradorId: null }],
+    placas: [{ lugar: 'entrada', postaEm: '2027-03-09' }], guardaDias: 30, som: false, avisoDocumentoId: 'd1',
+  };
+  const aberta = cam.formDasCameras({ tem: true, estado: ESTADO });
+  const cheia = { ...aberta, cameras: [...aberta.cameras, { ...cam.cameraEmBranco('n1'), lugar: 'fundos', mostra: ' Entrega ' }], quem: [...aberta.quem, { chave: 'n2', id: null, papel: 'equipe', nome: 'Marina', colaboradorId: 'p2' }] };
   const base = 'GET /dados-da-loja';
   const post = (acao) => `POST /dados-da-loja/pedidos/:id/${acao}`;
+  const AJUSTES = { porOnde: 'dois', email: 'a@loja.invalid', oferecerCardapio: false, folgaDias: '3', guardaImagemDias: '15', perguntarMeses: '12', gerenteCameras: false };
   /** [a chamada, a rota, o DTO, quais campos opcionais vão] */
   const CASOS = [
     [() => apiDados.listar(), `${base}/pedidos`, null, []],
@@ -184,11 +212,26 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
     [() => apiDados.baixarProva('x1', 51), `${base}/pedidos/:id/prova`, null, []],
     [() => apiDados.baixarPedidoAssinado('x1', 51), `${base}/pedidos/:id/pedido-assinado`, null, []],
     [() => apiDados.ajustes(), `${base}/ajustes`, null, []],
-    [() => apiDados.salvarAjustes(c.corpoDosAjustes({ porOnde: 'dois', email: 'a@loja.invalid', oferecerCardapio: false, folgaDias: '3' }, ['porOnde', 'email', 'oferecerCardapio', 'folgaDias'], versao)), 'PUT /dados-da-loja/ajustes', 'SalvarAjustesDto', ['porOnde', 'email', 'oferecerCardapio', 'folgaDias']],
+    [() => apiDados.salvarAjustes(c.corpoDosAjustes(AJUSTES, Object.keys(AJUSTES), versao)), 'PUT /dados-da-loja/ajustes', 'SalvarAjustesDto', Object.keys(AJUSTES)],
+    [() => apiDados.cameras(null), `${base}/cameras`, null, []],
+    [() => apiDados.cameras('l1'), `${base}/cameras`, 'VerCamerasDto', ['lojaId']],
+    [() => apiDados.mudarCameras(cam.corpoDasCameras(cheia, 'l1', versao)), 'PUT /dados-da-loja/cameras', 'MudarCamerasDto', ['lojaId']],
+    [() => apiDados.mudarCameras(cam.corpoDasCameras(cam.SEM_CAMERA, 'l1', 0)), 'PUT /dados-da-loja/cameras', 'MudarCamerasDto', ['lojaId']],
+    [() => apiDados.acertarCamera(cam.corpoDoAcerto({ tipo: 'som', alvo: null }, 'l1', HOJE), null), 'POST /dados-da-loja/cameras/acerto', 'AcertarCameraDto', ['lojaId']],
+    [() => apiDados.acertarCamera(cam.corpoDoAcerto({ tipo: 'gravador', alvo: null, dias: 30 }, 'l1', HOJE), null), 'POST /dados-da-loja/cameras/acerto', 'AcertarCameraDto', ['lojaId', 'dias']],
+    [() => apiDados.acertarCamera(cam.corpoDoAcerto({ tipo: 'placa', alvo: 'fundos' }, 'l1', HOJE), foto), 'POST /dados-da-loja/cameras/acerto', 'AcertarCameraDto', ['lojaId', 'alvo', 'arquivo']],
+    [() => apiDados.conferiCameras('l1', versao), 'POST /dados-da-loja/cameras/conferi', 'ConferiCamerasDto', ['lojaId']],
+    [() => apiDados.fotoDaCamera('f1'), `${base}/cameras/fotos/:id`, null, []],
+    [() => apiDados.baixarPlaca(), `${base}/placa`, null, []],
+    [() => apiDados.folha(), `${base}/folha`, null, []],
+    [() => apiDados.conferiFolha('a1b2'), 'POST /dados-da-loja/folha/conferi', 'ConferiFolhaDto', []],
+    [() => apiDados.baixarFolha(), `${base}/folha/pdf`, null, []],
     [() => publica.verCopia('e1'), 'GET /publico/dados/:endereco', null, []],
     [() => publica.abrirCopia('e1', 'K7PX-9MTR'), 'POST /publico/dados/:endereco/abrir', 'AbrirCopiaDto', []],
   ];
-  assert.ok(ler(join(porta, 'dados-da-loja.controller.ts')).includes('@UseInterceptors(...ENVIO_DA_ADMISSAO)'), 'o papel do pedido entra pelo mesmo envio dos papéis da admissão');
+  /** As portas em que um arquivo pode ir junto: ele chega ao lado dos campos, e não é um deles. */
+  const COM_ARQUIVO = { EntregarGravacaoDto: 'dados-da-loja.controller.ts', AcertarCameraDto: 'cameras.controller.ts' };
+  for (const onde of Object.values(COM_ARQUIVO)) assert.ok(ler(join(porta, onde)).includes('@UseInterceptors(...ENVIO_DA_ADMISSAO)'), `${onde}: o arquivo entra pelo mesmo envio dos papéis da admissão`);
   assert.ok(ler(join(back, 'modules', 'admissao', 'arquivo-da-admissao.ts')).includes("FileInterceptor('arquivo'"), 'o campo do arquivo é o que a porta espera');
   const caminho = (rota) => new RegExp(`^${rota.replace(/^\w+ /, '').replace(/:\w+/g, '[^/?]+')}$`);
   for (const [chamar, rota, classe, opcionais] of CASOS) {
@@ -204,7 +247,7 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
       assert.ok(!consulta && Object.keys(corpo ?? {}).length === 0, `${rota}: não leva nada`);
       continue;
     }
-    const campos = { ...camposDoDto(classe), ...(classe === 'EntregarGravacaoDto' ? { arquivo: false } : {}) };
+    const campos = { ...camposDoDto(classe), ...(COM_ARQUIVO[classe] ? { arquivo: false } : {}) };
     const mandados = consulta ? [...new URLSearchParams(consulta).keys()] : Object.keys(corpo);
     const obrigatorios = Object.keys(campos).filter((k) => campos[k]);
     assert.deepEqual(ordenada(mandados), ordenada([...obrigatorios, ...opcionais]), `${rota}: os campos que vão e os de ${classe}`);
@@ -221,7 +264,48 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
   assert.equal(c.corpoDoPedido({ ...filmado, quer: 'copia' }, 'k').gravadoDia, undefined, 'o que sobrou da gravação não vai com outro pedido');
   assert.equal(branco.guardaDias, '15', 'o gravador guarda o que o último pedido da loja disse');
   assert.equal(c.pedidoEmBranco([...lojas, { ...lojas[0], id: 'l2' }], [], HOJE).lojaId, '', 'com duas lojas, a pessoa escolhe');
-  assert.deepEqual(c.corpoDosAjustes({ porOnde: 'dois', email: ' a@loja.invalid ', oferecerCardapio: false, folgaDias: '3' }, ['email', 'folgaDias'], 4), { versao: 4, email: 'a@loja.invalid', folgaDias: 3 }, 'vai só o que mudou');
+  assert.deepEqual(c.corpoDosAjustes({ ...AJUSTES, email: ' a@loja.invalid ' }, ['email', 'folgaDias', 'guardaImagemDias', 'gerenteCameras'], 4), { versao: 4, email: 'a@loja.invalid', folgaDias: 3, guardaImagemDias: 15, gerenteCameras: false }, 'vai só o que mudou');
+  const lidos = { ...AJUSTES, email: null, folgaDias: 3, guardaImagemDias: 15, perguntarMeses: 12 };
+  assert.deepEqual(c.ajustesNaTela(lidos), { ...AJUSTES, email: '' }, 'cada ajuste salvo volta à tela com o mesmo valor');
+  // O gravador que está em Câmeras manda: quem anota o pedido não diz de novo, e o servidor recusaria um número velho.
+  const registrado = { ...filmado, ...c.guardaDaLoja([{ lojaId: 'l1', dias: 45, registrado: true }, { lojaId: 'l2', dias: 20, registrado: false }], 'l1') };
+  assert.deepEqual([registrado.guardaDias, registrado.guardaRegistrada, 'guardaDias' in c.corpoDoPedido(registrado, 'k')], ['45', true, false]);
+  assert.deepEqual(c.guardaDaLoja([{ lojaId: 'l1', dias: 45, registrado: true }], 'l2'), { guardaDias: '30', guardaRegistrada: false }, 'a loja que ninguém contou pergunta');
+
+  // ── A gaveta das câmeras: a loja inteira vai de uma vez, e cada linha leva só o que a porta lê ──
+  const daLoja = cam.corpoDasCameras(cheia, 'l1', versao);
+  assert.deepEqual(daLoja, {
+    lojaId: 'l1', versao, tem: true, guardaDias: 30, som: false, avisoDocumentoId: 'd1',
+    cameras: [
+      { id: 'c1', lugar: 'salao', nome: null, mostra: 'Mesas e entrada', pegaPorta: false },
+      { id: 'c2', lugar: 'outro', nome: 'Varanda', mostra: null, pegaPorta: false },
+      { lugar: 'fundos', nome: null, mostra: 'Entrega', pegaPorta: false },
+    ],
+    quem: [{ id: 'q1', papel: 'equipe', colaboradorId: 'p1' }, { id: 'q2', papel: 'instalou', nome: null }, { papel: 'equipe', colaboradorId: 'p2' }],
+    placas: [{ lugar: 'entrada', postaEm: '2027-03-09' }],
+  });
+  for (const [lista, classe] of [['cameras', 'CameraDto'], ['quem', 'QuemVeDto'], ['placas', 'PlacaDto']]) {
+    const campos = camposDoDto(classe);
+    for (const linha of daLoja[lista]) {
+      assert.deepEqual(Object.keys(linha).filter((k) => !(k in campos)), [], `${classe}: nenhum campo a mais`);
+      assert.deepEqual(Object.keys(campos).filter((k) => campos[k] && !(k in linha)), [], `${classe}: nenhum campo a menos`);
+    }
+  }
+  assert.deepEqual(cam.corpoDasCameras({ ...cheia, tem: false }, 'l1', 3), { lojaId: 'l1', versao: 3, tem: false, cameras: [], quem: [], placas: [], guardaDias: null, som: null, avisoDocumentoId: null }, 'a loja sem câmera vai vazia');
+  assert.deepEqual(cam.placasNaTela(cheia), [{ lugar: 'entrada', postaEm: '2027-03-09' }, { lugar: 'fundos', postaEm: '' }], 'a dos fundos aparece quando há câmera lá');
+  const faltaNaLoja = (campos) => Object.keys(cam.faltaNasCameras({ ...cheia, ...campos }, HOJE));
+  assert.deepEqual(faltaNaLoja({}), []);
+  assert.deepEqual(faltaNaLoja({ tem: null }), ['tem']);
+  assert.deepEqual(faltaNaLoja({ tem: false, guardaDias: '999' }), [], 'sem câmera, nada segura');
+  assert.deepEqual(faltaNaLoja({ cameras: [cam.cameraEmBranco('n1')] }), ['n1-lugar']);
+  assert.deepEqual(faltaNaLoja({ cameras: [{ ...cam.cameraEmBranco('n1'), lugar: 'outro', mostra: 'a' }] }), ['n1-nome', 'n1-mostra']);
+  assert.deepEqual(faltaNaLoja({ quem: [{ chave: 'n2', id: null, papel: 'empresa', nome: 'V', colaboradorId: null }] }), ['n2-quem']);
+  assert.deepEqual(faltaNaLoja({ placas: [{ lugar: 'entrada', postaEm: '2027-05-21' }] }), ['placa-entrada'], 'a placa não é de amanhã');
+  assert.deepEqual([faltaNaLoja({ guardaDias: '' }), faltaNaLoja({ guardaDias: '0' }), faltaNaLoja({ guardaDias: '366' })], [[], ['guardaDias'], ['guardaDias']], 'em branco é "ninguém sabe ainda"');
+  const nomes = [{ ...cam.cameraEmBranco('n1'), lugar: 'salao' }, { ...cam.cameraEmBranco('n2'), lugar: 'salao' }, { ...cam.cameraEmBranco('n3'), lugar: 'caixa' }];
+  assert.deepEqual(nomes.map((x) => cam.pedeNome(x, nomes)), [true, true, false], 'duas no mesmo lugar pedem o nome');
+  assert.equal(cam.pedeNome({ ...nomes[2], comNome: true }, nomes), true, 'o campo que apareceu não some enquanto a pessoa escreve');
+  assert.deepEqual(['dizer_onde', 'dizer_quem', 'virei', 'placa'].map((tipo) => cam.soFaltaDizer({ tipo })), [true, true, false, false]);
 
   // ── O que falta em cada formulário ──
   const falta = (campos) => Object.keys(c.faltaNoPedido({ ...comTelefone, ...campos }, HOJE));
@@ -279,7 +363,7 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
 
   // ── Os arquivos das telas ──
   const telas = [
-    ...['dados-da-loja.ts', 'api-dados-da-loja.ts', 'api-copia-publica.ts', 'pedir-dados.ts'].map((a) => join(front, 'lib', a)),
+    ...['dados-da-loja.ts', 'cameras-da-loja.ts', 'api-dados-da-loja.ts', 'api-copia-publica.ts', 'pedir-dados.ts'].map((a) => join(front, 'lib', a)),
     ...['dados-da-loja', 'copia-publica'].flatMap((p) => trechos(join(front, 'components', p))),
     ...trechos(join(front, 'app', 'dados-da-loja')),
     ...trechos(join(front, 'app', 'd')),
@@ -304,16 +388,23 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
   // ── V65: cada caminho de menu escrito nos textos existe com esse nome ──
   const menu = ler(join(front, 'components', 'app-shell', 'shell.tsx'));
   assert.match(menu, /\{ href: '\/dados-da-loja', label: 'Dados e câmeras',[^}]*soGestao: true, soNuvem: true \}/, 'o item do menu, só da gestão e só na nuvem');
+  /** O item de um grupo do menu, pelo nome dos dois. */
+  const noMenu = (grupo, item) => () => menu.includes(`label: '${grupo}'`) && menu.includes(`label: '${item}'`);
   const ONDE = {
-    'Configurações › Dados e câmeras': () => menu.includes("label: 'Configurações'") && menu.includes("label: 'Dados e câmeras'"),
-    'Configurações › Loja': () => menu.includes("label: 'Configurações'") && /label: 'Loja'/.test(menu),
+    'Configurações › Dados e câmeras': noMenu('Configurações', 'Dados e câmeras'),
+    'Configurações › Loja': noMenu('Configurações', 'Loja'),
+    'Configurações › Servidor local': noMenu('Configurações', 'Servidor local'),
+    'Configurações › Acessos & perfis': noMenu('Configurações', 'Acessos & perfis'),
+    'Financeiro › Notas fiscais': noMenu('Financeiro', 'Notas fiscais'),
+    'Delivery › WhatsApp': noMenu('Delivery', 'WhatsApp'),
+    'Pessoas › Saúde e segurança': noMenu('Pessoas', 'Saúde e segurança'),
     'Cadastros › Colaboradores': () => menu.includes("label: 'Cadastros'") && /titulo: 'Colaboradores'/.test(ler(join(front, 'components', 'cadastros', 'build-secoes.ts'))),
   };
   const citados = new Set();
   const doMister = ler(join(back, 'modules', 'mister', 'mister-avisos-dados-da-loja.ts'));
   for (const texto of [...telas.map(ler), servidor, doMister])
-    for (const linha of texto.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)))
-      for (const [achado] of linha.matchAll(/(Configurações|Cadastros|Pessoas|Atendimento|Delivery|Mister|Financeiro|Estoque) › [A-ZÀ-Ú][^."'`<>,;:()&{}]*/g)) citados.add(achado.trim());
+    for (const linha of texto.replaceAll('&quot;', '"').split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)))
+      for (const [achado] of linha.matchAll(/(Configurações|Cadastros|Pessoas|Atendimento|Delivery|Mister|Financeiro|Estoque) › [A-ZÀ-Ú][^."'`<>,;:(){}]*/g)) citados.add(achado.trim());
   assert.ok(citados.size >= 3, 'achei os caminhos citados');
   for (const x of citados) {
     const conhecido = Object.keys(ONDE).filter((k) => x === k || x.startsWith(`${k} `)).sort((a, b) => b.length - a.length)[0];

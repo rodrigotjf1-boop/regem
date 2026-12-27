@@ -75,7 +75,7 @@ interface OEstado {
   quem: readonly { id: string | null; papel: PapelDeQuemVe; nome: string | null; colaboradorId: string | null }[];
   placas: readonly { lugar: LugarDaPlaca; postaEm: string }[];
 }
-/** O estado inteiro num texto só, sem os ids: dois iguais são o mesmo "Salvar" (V149). */
+/** O estado inteiro num texto só, sem os ids: dois iguais são o mesmo "Guardar" (V149). */
 const resumo = (x: OEstado): string =>
   JSON.stringify([
     x.tem, x.guardaDias, x.som, x.avisoId,
@@ -198,7 +198,7 @@ export class CamerasService {
     return { versao: Number(l.versao) };
   }
 
-  /** "Mudar" › "Salvar": a loja inteira de uma vez. O que saiu da lista sai com o dia, e a foto dele some. */
+  /** "Mudar" › "Guardar": a loja inteira de uma vez. O que saiu da lista sai com o dia, e a foto dele some. */
   async mudar(u: AuthUser, unidade: string | null, d: MudarCamerasDto, agora = new Date()): Promise<{ versao: number }> {
     await this.exigirQueCuida(u);
     const novo = this.oQueVeio(d);

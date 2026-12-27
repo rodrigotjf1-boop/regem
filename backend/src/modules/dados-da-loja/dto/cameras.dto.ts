@@ -10,7 +10,7 @@ import { DiaDoCalendario, umDe } from './dados-da-loja.dto';
 // | Rota (sob /dados-da-loja)      | Quem manda (a tela)                   | Campo              | Regra                                             |
 // |--------------------------------|---------------------------------------|--------------------|---------------------------------------------------|
 // | GET  /cameras (consulta)       | a escolha da loja                     | lojaId?            | uuid; sem ela, a que mais precisa de alguém       |
-// | PUT  /cameras                  | "Mudar" › "Salvar"                    | lojaId?, versao    | uuid; a que a tela mostrou (0 = ninguém respondeu) |
+// | PUT  /cameras                  | "Mudar" › "Guardar"                   | lojaId?, versao    | uuid; a que a tela mostrou (0 = ninguém respondeu) |
 // |                                |                                       | tem                | true ou false                                     |
 // |                                |                                       | cameras            | até 60 { id?, lugar, nome?, mostra?, pegaPorta }  |
 // |                                |                                       | quem               | até 30 { id?, papel, nome?, colaboradorId? }      |

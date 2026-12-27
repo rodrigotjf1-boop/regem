@@ -159,18 +159,24 @@ export function AlguemPediu({
             <Campo id="dados-onde" rotulo="Qual câmera" dica="Salão, caixa, entrada." erro={erro.gravadoOnde}>
               <Input id="dados-onde" value={f.gravadoOnde} maxLength={60} autoComplete="off" onChange={(e) => mudar({ gravadoOnde: e.target.value })} {...ligado('dados-onde', { dica: true, erro: erro.gravadoOnde })} />
             </Campo>
-            <Campo id="dados-guarda" rotulo="Por quantos dias o gravador guarda" dica="É esse dia que manda no prazo: depois dele, a gravação some." erro={erro.guardaDias}>
-              <Input
-                id="dados-guarda"
-                className="max-w-28"
-                inputMode="numeric"
-                autoComplete="off"
-                maxLength={String(GUARDA_MAX).length}
-                value={f.guardaDias}
-                onChange={(e) => mudar({ guardaDias: soNumeros(e.target.value, 3) })}
-                {...ligado('dados-guarda', { dica: true, erro: erro.guardaDias })}
-              />
-            </Campo>
+            {f.guardaRegistrada ? (
+              <Faixa tom="info">
+                O gravador desta loja guarda {f.guardaDias} dias, como está em Câmeras. É esse dia que manda no prazo: depois dele, a gravação some.
+              </Faixa>
+            ) : (
+              <Campo id="dados-guarda" rotulo="Por quantos dias o gravador guarda" dica="É esse dia que manda no prazo: depois dele, a gravação some." erro={erro.guardaDias}>
+                <Input
+                  id="dados-guarda"
+                  className="max-w-28"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={String(GUARDA_MAX).length}
+                  value={f.guardaDias}
+                  onChange={(e) => mudar({ guardaDias: soNumeros(e.target.value, 3) })}
+                  {...ligado('dados-guarda', { dica: true, erro: erro.guardaDias })}
+                />
+              </Campo>
+            )}
           </fieldset>
         )}
         <Campo id="dados-por-onde" rotulo="Por onde pediu">
@@ -188,7 +194,7 @@ export function AlguemPediu({
               id="dados-loja"
               className={SELECIONA}
               value={f.lojaId}
-              onChange={(e) => mudar({ lojaId: e.target.value, guardaDias: String(guardaDaLoja(guarda, e.target.value)) })}
+              onChange={(e) => mudar({ lojaId: e.target.value, ...guardaDaLoja(guarda, e.target.value) })}
               {...ligado('dados-loja', { erro: erro.lojaId })}
             >
               <option value="">Escolha a loja</option>

@@ -180,29 +180,39 @@ export function Quadro({
   );
 }
 
-/** Uma escolha só, em cartões. */
+/** Uma escolha só, em cartões. `foco`: quem abriu a gaveta veio por causa desta pergunta. */
 export function Escolhas<K extends string>({
   legenda,
   opcoes,
   valor,
   aoMudar,
+  foco = false,
 }: {
   legenda: string;
   opcoes: readonly { v: K; rotulo: string; dica?: string }[];
   valor: K | null;
   aoMudar: (v: K) => void;
+  foco?: boolean;
 }) {
   const nome = useId();
   return (
     <fieldset className="min-w-0 space-y-2">
       <legend className="mb-1 text-sm font-semibold">{legenda}</legend>
-      {opcoes.map((o) => (
+      {opcoes.map((o, i) => (
         <label
           key={o.v}
           htmlFor={`${nome}-${o.v}`}
           className={cn('flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3 text-sm', valor === o.v ? 'border-primary bg-primary/10' : 'border-input bg-card')}
         >
-          <input id={`${nome}-${o.v}`} type="radio" name={nome} checked={valor === o.v} onChange={() => aoMudar(o.v)} className="mt-0.5 h-4 w-4 flex-none accent-[hsl(var(--primary))]" />
+          <input
+            id={`${nome}-${o.v}`}
+            type="radio"
+            name={nome}
+            checked={valor === o.v}
+            data-foco-inicial={foco && (valor === null ? i === 0 : valor === o.v) ? '' : undefined}
+            onChange={() => aoMudar(o.v)}
+            className="mt-0.5 h-4 w-4 flex-none accent-[hsl(var(--primary))]"
+          />
           <span className="min-w-0 break-words font-semibold">
             {o.rotulo}
             {o.dica && <span className={`block text-xs font-normal ${texto2}`}>{o.dica}</span>}

@@ -110,8 +110,8 @@ const GUARDA_MAX = 365;
 /** Antes disso, a data de uma placa é engano de digitação. */
 export const DESDE_SEMPRE = '2000-01-01';
 
-/** `chave`: a linha na tela. A que ainda não foi guardada não tem `id`. */
-export interface CameraNoForm { chave: string; id: string | null; lugar: LugarDaCamera | ''; nome: string; mostra: string; pegaPorta: boolean }
+/** `chave`: a linha na tela. A que ainda não foi guardada não tem `id`. `comNome`: o campo do nome já apareceu, e não some enquanto a pessoa escreve. */
+export interface CameraNoForm { chave: string; id: string | null; lugar: LugarDaCamera | ''; nome: string; comNome: boolean; mostra: string; pegaPorta: boolean }
 export interface QuemNoForm { chave: string; id: string | null; papel: PapelDeQuemVe; nome: string; colaboradorId: string | null }
 export interface PlacaNoForm { lugar: LugarDaPlaca; postaEm: string }
 export interface FormDasCameras {
@@ -124,13 +124,13 @@ export interface FormDasCameras {
   avisoId: string;
 }
 
-export const cameraEmBranco = (chave: string): CameraNoForm => ({ chave, id: null, lugar: '', nome: '', mostra: '', pegaPorta: false });
+export const cameraEmBranco = (chave: string): CameraNoForm => ({ chave, id: null, lugar: '', nome: '', comNome: false, mostra: '', pegaPorta: false });
 
 export function formDasCameras(l: Pick<CamerasDaLoja, 'tem' | 'estado'>): FormDasCameras {
   const e = l.estado;
   return {
     tem: l.tem,
-    cameras: e.cameras.map((c) => ({ chave: c.id, id: c.id, lugar: c.lugar, nome: c.nome ?? '', mostra: c.mostra ?? '', pegaPorta: c.pegaPorta })),
+    cameras: e.cameras.map((c) => ({ chave: c.id, id: c.id, lugar: c.lugar, nome: c.nome ?? '', comNome: !!c.nome, mostra: c.mostra ?? '', pegaPorta: c.pegaPorta })),
     quem: e.quem.map((q) => ({ chave: q.id, id: q.id, papel: q.papel, nome: q.nome ?? '', colaboradorId: q.colaboradorId })),
     placas: e.placas.map((p) => ({ ...p })),
     guardaDias: e.guardaDias === null ? '' : String(e.guardaDias),
@@ -146,7 +146,7 @@ export function placasNaTela(f: Pick<FormDasCameras, 'cameras' | 'placas'>): Pla
 }
 
 /** O nome da câmera só aparece quando o do lugar não basta: "outro lugar", duas no mesmo lugar, ou a que já tem nome. */
-export const pedeNome = (c: CameraNoForm, todas: readonly CameraNoForm[]): boolean => c.lugar === 'outro' || !!c.nome || (!!c.lugar && todas.filter((x) => x.lugar === c.lugar).length > 1);
+export const pedeNome = (c: CameraNoForm, todas: readonly CameraNoForm[]): boolean => c.lugar === 'outro' || c.comNome || (!!c.lugar && todas.filter((x) => x.lugar === c.lugar).length > 1);
 
 /** O que falta em cada campo, pela regra que o servidor confere de novo. A chave é a da linha, com o nome do campo. */
 export function faltaNasCameras(f: FormDasCameras, hoje: string): Record<string, string> {
