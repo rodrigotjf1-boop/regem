@@ -192,14 +192,14 @@ export class FinanceiroController {
   @Roles('presidente', 'gerente')
   @RequirePerm('formas_pagamento')
   criarFormaPagamento(@CurrentUser() user: AuthUser, @Body() dto: any) {
-    return this.service.criarFormaPagamento(user.tenantId, dto);
+    return this.service.criarFormaPagamento(user.tenantId, dto, user.categoria);
   }
 
   @Patch('formas-pagamento/:id')
   @Roles('presidente', 'gerente')
   @RequirePerm('formas_pagamento')
   atualizarFormaPagamento(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
-    return this.service.atualizarFormaPagamento(user.tenantId, id, dto);
+    return this.service.atualizarFormaPagamento(user.tenantId, id, dto, user.categoria);
   }
 
   @Delete('formas-pagamento/:id')
@@ -213,7 +213,7 @@ export class FinanceiroController {
   @Roles('presidente', 'gerente')
   @RequirePerm('formas_pagamento')
   ativarFormaPagamento(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
-    return this.service.setFormaPagamentoAtiva(user.tenantId, id, exigirBooleano(dto?.ativo, 'ativo'));
+    return this.service.setFormaPagamentoAtiva(user.tenantId, id, exigirBooleano(dto?.ativo, 'ativo'), user.categoria);
   }
 
   // Config do caixa: liberar sangria/suprimento pelo atendente (presidente).

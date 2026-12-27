@@ -8,6 +8,7 @@ import { hojeISO, somarDias } from '../../common/data';
 import { noFuso, noPeriodoAte } from '../../common/fuso-sql';
 import { periodoDaTela } from '../../common/periodo';
 import { apurarPorFormaDoCaixa, lerMovimentoDaSessao, rotuloDaFormaDoCaixa } from '../../common/apuracao-do-caixa';
+import { naoEntraNoCaixa } from '../../common/forma-do-caixa';
 import { paraCentavos } from '../../util/dinheiro';
 import {
   brutoPedido,
@@ -707,6 +708,9 @@ export class RelatoriosService {
       .filter((a) => a.qtdVendas + a.qtdEstornos + a.qtdOutrasSaidas > 0)
       .sort((a, b) => b.liquido - a.liquido || (a.chave < b.chave ? -1 : a.chave > b.chave ? 1 : 0));
     const reais = (centavos: number) => m((centavos / 100).toFixed(2));
+    // O Pix transferido foi direto para a conta do dono: não soma com o que o turno contou, e sai à parte (27/12/2026).
+    const noCaixa = apuracao.filter((a) => !naoEntraNoCaixa(a.chave));
+    const fora = apuracao.filter((a) => naoEntraNoCaixa(a.chave));
     // Quanto do que entrou na gaveta é taxa de serviço (gorjeta). O caixa recebe o valor
     // CHEIO — está certo, o dinheiro entra mesmo —, mas esse pedaço é repasse ao
     // funcionário e não faturamento. Sem a linha, o fechamento parece maior que a venda.
@@ -753,7 +757,8 @@ export class RelatoriosService {
         gorjeta: m(Number(gorj?.gorjeta ?? 0).toFixed(2)),
       },
       // `total` é o LÍQUIDO da forma (venda + estorno + outras saídas); `qtd`, as vendas. Estorno e outras saídas vêm negativos.
-      porForma: apuracao.map((a) => ({
+      foraDoCaixa: fora.map((a) => ({ forma: rotuloDaFormaDoCaixa(a.chave), chave: a.chave, qtd: a.qtdVendas, total: reais(a.liquido) })),
+      porForma: noCaixa.map((a) => ({
         forma: rotuloDaFormaDoCaixa(a.chave),
         chave: a.chave,
         qtd: a.qtdVendas,

@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — O caixa que bate e o Pix transferido (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (27/12/2026) — O CAIXA QUE BATE E O PIX TRANSFERIDO. Nada aqui fala com o Regem; a loja, as pessoas e os valores são
+   inventados. O estilo é o do regem-retirada-nao-buscada.html.
+   Pedidos do dono (27/12/2026): "rever o fechamento PDV. A colaboradora contou duas vezes como deu uma sobra tão grande?" e "temos que
+   adicionar uma forma de pagamento nova, o Pix transferido. Quando alguém faz pagamento mandando o Pix direto ao número ao invés de
+   QR Code. O colaborador confere pedindo visualização e confirmação do dono (…) esse pagamento, como vai direto na conta do dono, não
+   entra no caixa para cálculo."
+   Vistas: (1) O que achei; (2) Finalizar e pagar; (3) Fechar o turno; (4) Relatórios › Turnos; (5) Pix transferido; (6) O dono confere;
+   (7) Notas e decisões (FT-1 a FT-6 e PX-1 a PX-8). */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* faixa do protótipo (fora do app) */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.mini{font-size:13px;color:var(--ink-2);margin:8px 0 0}
+
+/* ── celulares ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),420px));justify-content:center;gap:18px;align-items:start}
+.caso h2{font-family:var(--display);font-size:16px;margin:0 0 8px;display:flex;gap:8px;align-items:center}
+.caso h2 .n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--navy);color:var(--gold);font-size:13px;flex:none}
+.leg{font-size:13px;color:var(--ink-2);margin:10px 2px 0}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25)}
+.fone .vidro{border-radius:20px;background:#FAFAFA;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.wa-topo,.app-topo{background:#008069;color:#fff;padding:10px 14px;display:flex;align-items:center;gap:10px}
+.app-topo{background:var(--navy)}
+.av{width:34px;height:34px;border-radius:50%;background:#0F2230;color:var(--gold);display:grid;place-items:center;font-family:var(--display);font-weight:800;font-size:12px;flex:none}
+.app-topo .av{background:var(--gold);color:var(--on-gold)}
+.wa-topo b,.app-topo b{display:block;font-size:15px} .wa-topo small,.app-topo small{font-size:12px;color:#E9FBF6}
+.wa{background:#EFEAE2;padding:12px 10px;display:flex;flex-direction:column;gap:6px}
+.bolha{max-width:88%;background:#fff;color:#111B21;border-radius:10px;padding:7px 9px;font-size:14px;box-shadow:0 1px 1px rgba(0,0,0,.08);overflow-wrap:anywhere}
+.bolha.eu{align-self:flex-end;background:#D9FDD3}
+.bolha p{margin:0 0 6px} .bolha p:last-of-type{margin-bottom:0}
+.bolha small{display:block;text-align:right;font-size:11px;color:#54656F;margin-top:2px}
+.wa-bts{display:flex;flex-direction:column;gap:2px;width:88%;max-width:88%}
+.wa-bts span{background:#fff;border-radius:10px;text-align:center;color:#00719F;font-weight:600;font-size:14px;padding:8px;box-shadow:0 1px 1px rgba(0,0,0,.08);overflow-wrap:anywhere}
+.wa-dia{align-self:center;background:#fff;border-radius:8px;font-size:12px;color:#54656F;padding:3px 10px;text-align:center;max-width:92%}
+.wa-escrever{background:#F0F2F5;padding:8px 10px;display:flex;gap:8px;align-items:center}
+.wa-escrever span{flex:1;background:#fff;border-radius:999px;padding:9px 14px;color:#54656F;font-size:14px}
+
+/* ── painel da loja e Atendimento ── */
+.gav{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 30px rgba(15,34,48,.08);max-width:660px;margin:0 auto}
+.gav-cab{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.gav-cab h2{font-family:var(--display);font-size:20px;margin:0;flex:1 1 auto}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info)}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)}
+.gav-sec{padding:14px 18px;border-bottom:1px solid var(--line)}
+.gav-sec:last-child{border-bottom:0}
+.gav-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 8px;font-family:var(--display)}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink)}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.perigo{color:var(--crit);border-color:#E7B8B8}
+.travado{display:flex;flex-direction:column;gap:6px;background:var(--warn-bg);color:var(--warn);border-radius:12px;padding:12px 14px;font-weight:600}
+.travado b{font-size:15px}
+.cancelado{display:flex;flex-direction:column;gap:6px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.cancelado b{font-size:15px}
+.dlg-fixo{position:relative;background:rgba(15,34,48,.08);border-radius:16px;padding:16px;display:flex;justify-content:center}
+.dlg{background:#fff;border-radius:16px;padding:18px 16px 16px;width:100%;max-width:460px;box-shadow:0 10px 30px rgba(15,34,48,.25)}
+.dlg h3{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.dlg p{margin:0 0 10px;font-size:14.5px}
+.dlg .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:6px}
+.linha-tempo{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.linha-tempo li{display:grid;grid-template-columns:4.5ch minmax(0,1fr);gap:10px;font-size:14px}
+.linha-tempo time{font-family:var(--mono);font-weight:700;color:var(--ink-2)}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink)}
+.resumo{font-family:var(--body);font-size:14px;background:var(--bg);border-radius:10px;padding:10px 12px;margin:0}
+.resumo b{display:inline-block;min-width:6ch}
+.conv{display:grid;gap:6px;font-size:14px}
+.conv p{margin:0;padding:6px 10px;border-radius:9px;background:var(--bg);max-width:92%}
+.conv p.cli{justify-self:end;background:#E7F6E1}
+.conv time{font-family:var(--mono);font-size:12px;color:var(--ink-2);margin-right:6px}
+
+/* ── app do entregador ── */
+.app-corpo{padding:14px;background:#F6F7F9;display:flex;flex-direction:column;gap:10px}
+.cartao-av{background:#fff;border:1px solid var(--line);border-left:5px solid var(--crit);border-radius:12px;padding:12px}
+.cartao-av h3{font-family:var(--display);font-size:16px;margin:0 0 6px}
+.cartao-av p{margin:0 0 8px;font-size:14px}
+.cartao-pd{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;font-size:14px}
+.cartao-pd b{font-family:var(--display)}
+.app-bts{display:flex;flex-wrap:wrap;gap:8px}
+.app-bts button{flex:1 1 140px;min-height:46px;border-radius:10px;font-weight:800;border:1.5px solid var(--line-2);background:#fff}
+.app-bts button.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── ajustes ── */
+.aj{max-width:880px;margin:0 auto}
+.migalha{font-size:13px;color:var(--ink-2);margin:0 0 4px}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:0 0 10px;overflow:hidden}
+.g-cab{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;padding:12px 16px;font-family:var(--display);font-weight:800}
+.g-cab .cont{font-family:var(--mono);font-size:12.5px;color:var(--ink-2);font-weight:700}
+.novo-tag{font-family:var(--body);font-size:11px;background:var(--ouro-bg);color:var(--ouro);border-radius:999px;padding:2px 8px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;margin-left:6px;vertical-align:2px}
+.aj-linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;align-items:center;padding:12px 16px;border-top:1px solid var(--line)}
+.aj-linha p{margin:2px 0 0;font-size:13px;color:var(--ink-2)}
+.aj-linha b{font-weight:700}
+@media (max-width:560px){.aj-linha{grid-template-columns:minmax(0,1fr)}}
+.sw{width:52px;height:30px;border-radius:999px;background:var(--line-2);border:0;position:relative;flex:none}
+.sw::after{content:'';position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .15s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.sw[aria-checked="true"]{background:var(--ok)}
+.sw[aria-checked="true"]::after{left:25px}
+.sel{min-height:42px;border:1px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-weight:600;max-width:100%}
+
+/* ── plano e decisões ── */
+.notas{max-width:1000px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:920px}
+.notas ul{padding-left:22px}
+.medidas{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:10px;margin:8px 0}
+.medida{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.medida b{display:block;font-family:var(--display);font-size:14.5px;margin-bottom:4px}
+.medida .num{display:block;font-family:var(--mono);font-size:24px;font-weight:700}
+.medida p{margin:4px 0 0;font-size:13.5px;color:var(--ink-2)}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--warn-bg);color:var(--warn);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.zip{display:inline-block;background:var(--info-bg);color:var(--info);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec ol{margin:4px 0 0;padding-left:22px}
+.dec li{margin:3px 0}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.dono{display:inline-block;background:var(--ouro-bg);color:var(--ouro);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.tabela-fluxo{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:14px}
+.tabela-fluxo th,.tabela-fluxo td{text-align:left;padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}
+.tabela-fluxo th{background:var(--bg);font-family:var(--display);font-size:13px}
+.rolavel{overflow-x:auto}
+@media (max-width:640px){
+  .tabela-fluxo thead{display:none}
+  .tabela-fluxo tr{display:grid;border-top:1px solid var(--line);padding:6px 0}
+  .tabela-fluxo td{border-top:0;padding:3px 12px}
+  .tabela-fluxo td::before{content:attr(data-rotulo);display:block;font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+/* ── retirada ── */
+.sub-t{font-family:var(--display);font-size:18px;margin:22px 0 8px}
+.lista{padding-left:22px;max-width:920px}
+.lista li{margin:4px 0}
+.filtros-r{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.fil{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-size:13.5px;font-weight:700}
+.fil b{font-family:var(--mono)}
+.fil.am{border-color:#D9A400;background:#FFF6D6;color:#5E4600}
+.fil.ve{border-color:#E7B8B8;background:var(--crit-bg);color:var(--crit)}
+.fil.on{box-shadow:inset 0 0 0 1.5px currentColor}
+.cartoes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),440px));gap:16px;align-items:start}
+.ped{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:14px;display:grid;gap:8px}
+.ped[data-cor="am"]{border-color:#D9A400;background:#FFFBEB}
+.ped[data-cor="ve"]{border-color:var(--crit);background:#FFF8F8}
+.ped[data-cor="ou"]{border-color:var(--gold);box-shadow:0 0 0 2px var(--gold)}
+.ped-l{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}
+.ped-n{font-family:var(--mono);font-size:20px;font-weight:700}
+.ped-c{margin:0;font-weight:700}
+.ped-i{list-style:none;margin:0;padding:0;font-size:14px;color:var(--ink-2);display:grid;gap:2px}
+.ped-v{font-family:var(--mono)}
+.ped .mini,.ped .acoes-l{margin:0}
+.conta{display:inline-flex;align-items:center;border-radius:999px;padding:4px 12px;font-size:13.5px;font-weight:800}
+.conta.neutro{background:#E9EEF3;color:var(--ink)}
+.conta.am{background:#F5C842;color:#2B2000}
+.conta.ve{background:var(--crit);color:#fff}
+.conta.ou{background:var(--ouro-bg);color:var(--ouro)}
+.opcoes{display:flex;flex-wrap:wrap;gap:6px}
+.op{border:1.5px solid var(--line-2);border-radius:10px;padding:8px 12px;font-size:14px;font-weight:600}
+.op.on{border-color:var(--navy);background:#F1F5F9}
+.linhas{display:grid;gap:8px}
+.lin{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:8px 16px;align-items:center;font-size:14.5px}
+.lin small{display:block;color:var(--ink-2);font-size:13px}
+.rot{display:block;font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+.linha-tempo li,.linha-tempo.dias li{grid-template-columns:auto minmax(0,1fr)}
+.vazio{background:var(--card);border:1.5px dashed var(--line-2);border-radius:14px;padding:28px 18px;text-align:center}
+.vazio p{margin:6px 0 12px;color:var(--ink-2)}
+.cartao-av.ouro{border-left-color:var(--gold)}
+.app-bts button:disabled{opacity:1;background:var(--line);color:var(--ink-2);text-decoration:line-through;cursor:not-allowed}
+.vista a{color:var(--info)}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · o caixa que bate e o Pix transferido</strong>
+  <span class="obs">versão 1 · 27/12/2026 · segue com as recomendadas · nada aqui fala com o Regem</span>
+  <nav class="abas" aria-label="Vistas do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei">O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="finalizar">Finalizar e pagar</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="fechar">Fechar o turno</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="turnos">Relatórios › Turnos</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="pix">Pix transferido</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="dono">O dono confere</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+</header>
+
+<main>
+
+<!-- ═════════════ 1. O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" aria-labelledby="t-achei">
+  <h1 id="t-achei">O que achei</h1>
+  <p class="intro">A pergunta do dono: "a colaboradora contou duas vezes, como deu uma sobra tão grande?". Ela não contou duas vezes. Medido na loja-piloto, só com contagens.</p>
+  <div class="medidas">
+    <div class="medida"><span class="num">4 de 5</span><b>últimos turnos da madrugada</b><p>tiveram o total da maquininha (cartão, Pix e voucher juntos) lançado inteiro em "Cartão". O Pix ficou em branco ou zero.</p></div>
+    <div class="medida"><span class="num">59</span><b>pedidos do delivery em 3 noites</b><p>eram em cartão ou voucher e entraram no caixa como dinheiro.</p></div>
+    <div class="medida"><span class="num">sempre</span><b>"Dinheiro" já vem marcado</b><p>em "Finalizar e pagar", seja qual for a forma do pedido. E não há a opção Voucher.</p></div>
+    <div class="medida"><span class="num">0</span><b>lugar para o Pix direto ao dono</b><p>Quando a maquininha trava, a venda entra numa forma errada, e o caixa acusa falta.</p></div>
+  </div>
+
+  <h2 class="sub-t">O mesmo turno, lido de dois jeitos</h2>
+  <table class="tabela-fluxo">
+    <thead><tr><th>Forma</th><th>Esperado</th><th>Como a tela leu</th><th>Lendo o total da maquininha</th></tr></thead>
+    <tbody>
+      <tr><td data-rotulo="Forma"><b>Dinheiro</b></td><td data-rotulo="Esperado">R$ 900,00</td><td data-rotulo="Como a tela leu">contou R$ 850,00 · faltam R$ 50,00</td><td data-rotulo="Lendo o total">faltam R$ 50,00</td></tr>
+      <tr><td data-rotulo="Forma"><b>Cartão</b></td><td data-rotulo="Esperado">R$ 200,00</td><td data-rotulo="Como a tela leu">contou R$ 750,00 · <b>sobram R$ 550,00</b></td><td data-rotulo="Lendo o total" rowspan="3">esperado R$ 700,00 · contou R$ 750,00 · sobram R$ 50,00</td></tr>
+      <tr><td data-rotulo="Forma"><b>Pix</b></td><td data-rotulo="Esperado">R$ 450,00</td><td data-rotulo="Como a tela leu">em branco</td></tr>
+      <tr><td data-rotulo="Forma"><b>Voucher</b></td><td data-rotulo="Esperado">R$ 50,00</td><td data-rotulo="Como a tela leu">em branco</td></tr>
+      <tr><td data-rotulo="Forma"><b>Total</b></td><td data-rotulo="Esperado">R$ 1.600,00</td><td data-rotulo="Como a tela leu"><b>sobra de R$ 500,00</b></td><td data-rotulo="Lendo o total"><b>zero.</b> R$ 50,00 foram registrados em dinheiro e pagos na maquininha</td></tr>
+    </tbody>
+  </table>
+
+  <h2 class="sub-t">O que já existe e é aproveitado</h2>
+  <ul class="lista">
+    <li>A contagem cega: quem fecha não vê o esperado antes de confirmar. Continua assim.</li>
+    <li>"Em branco não é zero", com a pergunta antes de fechar sem contar.</li>
+    <li>O valor pago no aplicativo (iFood, 99), que já fica fora da gaveta. O Pix transferido segue a mesma regra.</li>
+  </ul>
+</section>
+
+<!-- ═════════════ 2. FINALIZAR E PAGAR ═════════════ -->
+<section class="vista" id="v-finalizar" aria-labelledby="t-finalizar" hidden>
+  <h1 id="t-finalizar">Delivery › Painel › Finalizar e pagar</h1>
+  <p class="intro">A janela abre com a forma que o cliente escolheu no pedido. As opções são as formas ligadas em Financeiro › Formas de pagamento.</p>
+  <div class="ctls">
+    <div class="ctl"><span>O pedido era em:</span>
+      <button type="button" data-grupo="era" data-valor="cartao">cartão</button>
+      <button type="button" data-grupo="era" data-valor="voucher">voucher</button>
+      <button type="button" data-grupo="era" data-valor="dinheiro">dinheiro</button></div>
+    <div class="ctl"><span>Na porta, o cliente:</span>
+      <button type="button" data-grupo="porta" data-valor="igual">pagou como disse</button>
+      <button type="button" data-grupo="porta" data-valor="trocou">pagou de outro jeito</button></div>
+  </div>
+  <div class="dlg-fixo">
+    <div class="dlg" role="dialog" aria-labelledby="fin-t">
+      <h3 id="fin-t">Conferência do recebimento</h3>
+      <p>Pedido #4127 · a receber <b>R$ 58,00</b></p>
+      <p class="resumo"><b style="min-width:0">No pedido:</b>
+        <span data-mostra="era:cartao">Cartão · Visa débito</span>
+        <span data-mostra="era:voucher">Voucher · Ticket refeição</span>
+        <span data-mostra="era:dinheiro">Dinheiro, troco para R$ 100,00</span></p>
+      <span class="campo">Forma recebida</span>
+      <div class="opcoes" role="group" aria-label="Forma recebida">
+        <span class="op" data-on="fin:dinheiro">Dinheiro</span><span class="op" data-on="fin:pix">Pix</span><span class="op" data-on="fin:credito">Cartão de crédito</span><span class="op" data-on="fin:debito">Cartão de débito</span><span class="op" data-on="fin:voucher">Voucher</span><span class="op" data-on="fin:transf">Pix transferido</span>
+      </div>
+      <p class="mini" data-mostra="porta:trocou" style="margin:8px 0">Diferente do pedido. O caixa registra <b>Pix</b>.</p>
+      <span class="campo">Valor recebido</span><span class="inp" style="display:flex;align-items:center">58,00</span>
+      <div class="bts" style="margin-top:12px"><button type="button" class="bt-a">Cancelar</button><button type="button" class="bt-a pri">Confirmar recebimento</button></div>
+    </div>
+  </div>
+  <p class="mini">O cartão que veio sem dizer crédito ou débito abre sem nada marcado, e o botão espera a escolha. "Cobrar e entregar", em Balcão › Retirada, segue a mesma regra.</p>
+</section>
+
+<!-- ═════════════ 3. FECHAR O TURNO ═════════════ -->
+<section class="vista" id="v-fechar" aria-labelledby="t-fechar" hidden>
+  <h1 id="t-fechar">Fechar o turno</h1>
+  <p class="intro">A maquininha dá um total só no fim do dia. Quem fecha escolhe como contar, e o computador lembra a última escolha.</p>
+  <div class="ctls">
+    <div class="ctl"><span>A maquininha:</span>
+      <button type="button" data-grupo="maq" data-valor="junto">um total só</button>
+      <button type="button" data-grupo="maq" data-valor="separado">separado</button></div>
+    <div class="ctl" data-mostra="maq:separado"><span>Quem fechou:</span>
+      <button type="button" data-grupo="branco" data-valor="nao">contou tudo</button>
+      <button type="button" data-grupo="branco" data-valor="sim">só preencheu Cartão</button></div>
+    <div class="ctl"><span>A tela:</span>
+      <button type="button" data-grupo="passo" data-valor="contar">contando</button>
+      <button type="button" data-grupo="passo" data-valor="fim">depois de confirmar</button></div>
+  </div>
+  <div class="dlg-fixo">
+    <div class="dlg" role="dialog" aria-labelledby="fec-t" data-mostra="passo:contar">
+      <h3 id="fec-t">Fechar turno 01</h3>
+      <p class="mini" style="margin-top:0">Conte cada forma e informe o valor. A comparação aparece depois de confirmar.</p>
+      <span class="campo">Dinheiro na gaveta</span><span class="inp" style="display:flex;align-items:center">850,00</span>
+      <span class="campo">Como a maquininha mostrou os valores?</span>
+      <div class="opcoes" role="group" aria-label="Como a maquininha mostrou os valores">
+        <span class="op" data-on="maq:junto">Um total só</span><span class="op" data-on="maq:separado">Cartão, Pix e Voucher separados</span>
+      </div>
+      <div data-mostra="maq:junto">
+        <span class="campo">Total da maquininha</span><span class="inp" style="display:flex;align-items:center">750,00</span>
+        <p class="mini" style="margin:4px 0 0">Cartão, Pix e Voucher juntos.</p>
+      </div>
+      <div data-mostra="maq:separado">
+        <span class="campo">Cartão (crédito e débito)</span><span class="inp" style="display:flex;align-items:center"><span data-mostra="branco:nao">250,00</span><span data-mostra="branco:sim">750,00</span></span>
+        <span class="campo">Pix</span><span class="inp" style="display:flex;align-items:center"><span data-mostra="branco:nao">450,00</span><span data-mostra="branco:sim" style="color:var(--ink-2)">em branco = não conferido</span></span>
+        <span class="campo">Voucher</span><span class="inp" style="display:flex;align-items:center"><span data-mostra="branco:nao">50,00</span><span data-mostra="branco:sim" style="color:var(--ink-2)">em branco = não conferido</span></span>
+      </div>
+      <div class="travado" data-mostra="maq:separado branco:sim" style="margin-top:12px">
+        <b>O valor de Cartão já tem o Pix e o Voucher juntos?</b>
+        <span style="font-weight:500">Pix e Voucher ficaram em branco.</span>
+        <div class="acoes-l" style="margin:4px 0 0"><button type="button" class="bt-a pri">Sim, é o total da maquininha</button><button type="button" class="bt-a">Não, vou contar</button><button type="button" class="bt-a">Fechar sem contar Pix e Voucher</button></div>
+      </div>
+      <p class="resumo" style="margin-top:12px">Pix transferido neste turno: <b style="min-width:0">1 venda</b>. Foi direto para a conta do dono e não entra na contagem.</p>
+      <div class="bts" style="margin-top:12px"><button type="button" class="bt-a">Cancelar</button><button type="button" class="bt-a pri">Fechar turno</button></div>
+    </div>
+
+    <div class="dlg" role="dialog" aria-labelledby="fim-t" data-mostra="passo:fim">
+      <h3 id="fim-t" style="color:var(--ok)">Turno encerrado ✓</h3>
+      <div class="linhas">
+        <div class="lin"><div><b>Dinheiro</b><small>contado R$ 850,00 · esperado R$ 900,00</small></div><b class="ped-v" style="color:var(--crit)">−R$ 50,00</b></div>
+        <div class="lin"><div><b>Maquininha</b><small>Cartão, Pix e Voucher · contado R$ 750,00 · esperado R$ 700,00</small></div><b class="ped-v" style="color:var(--warn)">+R$ 50,00</b></div>
+        <div class="lin" style="background:var(--bg)"><div><b>Total</b><small>contado R$ 1.600,00 · esperado R$ 1.600,00</small></div><b class="ped-v" style="color:var(--ok)">R$ 0,00</b></div>
+      </div>
+      <p class="resumo" style="margin-top:10px"><b style="min-width:0">O turno bateu no total.</b> R$ 50,00 parecem ter sido registrados em Dinheiro e pagos na maquininha.</p>
+      <p class="mini">Fora do caixa: Pix transferido, R$ 80,00 em 1 venda.</p>
+      <div class="bts" style="margin-top:12px"><button type="button" class="bt-a pri">Concluir</button></div>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 4. TURNOS ═════════════ -->
+<section class="vista" id="v-turnos" aria-labelledby="t-turnos" hidden>
+  <h1 id="t-turnos">Relatórios › Turnos</h1>
+  <p class="intro">Os turnos já fechados não mudam. A gaveta ganha a leitura que explica a diferença.</p>
+  <div class="gav">
+    <div class="gav-cab"><h2>Fechamento do turno 01</h2><span class="chip warn">+R$ 500,00</span></div>
+    <div class="gav-sec">
+      <div class="travado"><b>O Cartão contado parece ser o total da maquininha</b>
+        <span style="font-weight:500">R$ 750,00 está mais perto de Cartão, Pix e Voucher juntos (R$ 700,00) do que só do Cartão (R$ 200,00). Lendo assim, o turno bate: faltam R$ 50,00 no dinheiro e sobram R$ 50,00 na maquininha.</span></div>
+      <p class="mini">É uma leitura. O que ficou gravado no fechamento não muda.</p>
+    </div>
+    <div class="gav-sec"><h3>Diferença por forma</h3>
+      <div class="linhas"><div class="lin"><b>Cartão</b><span class="ped-v">+R$ 550,00 · esperado R$ 200,00</span></div><div class="lin"><b>Dinheiro</b><span class="ped-v">−R$ 50,00 · esperado R$ 900,00</span></div></div></div>
+    <div class="gav-sec"><h3>Fora do caixa</h3>
+      <div class="lin"><div><b>Pix transferido</b><small>direto na conta do dono</small></div><span class="ped-v">R$ 80,00 em 1 venda</span></div></div>
+  </div>
+</section>
+
+<!-- ═════════════ 5. PIX TRANSFERIDO ═════════════ -->
+<section class="vista" id="v-pix" aria-labelledby="t-pix" hidden>
+  <h1 id="t-pix">Pix transferido</h1>
+  <p class="intro">O cliente manda o Pix direto para a chave do dono, porque a maquininha travou ou não gerou o QR Code. Quem atende olha o comprovante e pede a confirmação do dono.</p>
+  <div class="ctls">
+    <div class="ctl"><span>O dono:</span>
+      <button type="button" data-grupo="conf" data-valor="sim">confirmou</button>
+      <button type="button" data-grupo="conf" data-valor="ainda">ainda não respondeu</button></div>
+    <div class="ctl"><span>O comprovante:</span>
+      <button type="button" data-grupo="viu" data-valor="sim">foi visto</button>
+      <button type="button" data-grupo="viu" data-valor="nao">não foi visto</button></div>
+  </div>
+  <div class="cartoes">
+    <div class="ped">
+      <div class="ped-l"><b>Ligar a forma</b><span class="chip">Financeiro › Formas de pagamento</span></div>
+      <p class="mini" style="margin:0">Em "Nova forma", o tipo <b>Pix transferido</b>. O nome é fixo, para o caixa reconhecer.</p>
+      <span class="campo" style="margin:0">Tipo</span><span class="inp" style="display:flex;align-items:center">Pix transferido (direto na conta do dono)</span>
+      <span class="campo" style="margin:0">Chave que o cliente usa (opcional)</span><span class="inp" style="display:flex;align-items:center">(21) 90000-0000</span>
+      <p class="mini" style="margin:0">Aparece para quem atende, na hora de receber.</p>
+      <p class="mini" style="margin:0">Não aparece no cardápio digital, no totem nem no atendente do WhatsApp.</p>
+    </div>
+    <div class="dlg" role="dialog" aria-labelledby="px-t" style="max-width:none">
+      <h3 id="px-t">Receber R$ 80,00 em Pix transferido</h3>
+      <p class="resumo">Chave para o cliente: <b style="min-width:0;font-family:var(--mono)">(21) 90000-0000</b></p>
+      <span class="campo">Confira antes de entregar</span>
+      <div class="opcoes"><span class="op" data-on="viu:sim"><span data-mostra="viu:sim">☑</span><span data-mostra="viu:nao">☐</span> Vi o comprovante no celular do cliente</span></div>
+      <span class="campo">O dono confirmou que caiu na conta?</span>
+      <div class="opcoes" role="radiogroup" aria-label="O dono confirmou que caiu na conta"><span class="op" data-on="conf:sim">Sim, confirmou</span><span class="op" data-on="conf:ainda">Ainda não respondeu</span></div>
+      <span class="campo">Nome de quem pagou (opcional)</span><span class="inp" style="display:flex;align-items:center">Marina de Teste</span>
+      <p class="mini" data-mostra="conf:ainda" style="margin:8px 0 0">A venda fecha e fica em "Esperando você" para o dono.</p>
+      <p class="mini" data-mostra="viu:nao" style="margin:8px 0 0;color:var(--crit);font-weight:700">Olhe o comprovante no celular do cliente para continuar.</p>
+      <div class="bts" style="margin-top:12px"><button type="button" class="bt-a">Voltar</button><button type="button" class="bt-a pri">Confirmar e receber</button></div>
+    </div>
+  </div>
+  <p class="mini">Vale no balcão, nas mesas e comandas, na retirada e em "Finalizar e pagar" do delivery, também com a conta dividida em mais de uma forma.</p>
+</section>
+
+<!-- ═════════════ 6. O DONO CONFERE ═════════════ -->
+<section class="vista" id="v-dono" aria-labelledby="t-dono" hidden>
+  <h1 id="t-dono">Financeiro › Formas de pagamento › Pix transferido</h1>
+  <p class="intro">Só o presidente vê e responde. É a lista para bater com o extrato da conta dele.</p>
+  <div class="ctls">
+    <div class="ctl"><span>A lista:</span>
+      <button type="button" data-grupo="lst" data-valor="com">com pagamentos</button>
+      <button type="button" data-grupo="lst" data-valor="vazia">nenhum ainda</button>
+      <button type="button" data-grupo="lst" data-valor="erro">não carregou</button></div>
+  </div>
+  <div data-mostra="lst:com">
+    <div class="filtros-r" role="group" aria-label="Situações"><span class="fil am on">Esperando você <b>2</b></span><span class="fil">Confirmado <b>5</b></span><span class="fil ve">Não caiu <b>1</b></span><span class="fil">Todos <b>8</b></span></div>
+    <p class="mini" style="margin:0 0 10px">8 pagamentos nos últimos 30 dias · R$ 612,00</p>
+    <div class="linhas">
+      <div class="lin"><div><b class="ped-v">R$ 80,00</b><small>27/12, 03:41 · Balcão, senha 214</small></div><div>Marina de Teste<small>recebido por Bia · viu o comprovante</small></div><div><span class="chip warn">Esperando você</span></div><div class="acoes-l" style="margin:0"><button type="button" class="bt-a pri">Caiu na conta</button><button type="button" class="bt-a perigo">Não caiu</button></div></div>
+      <div class="lin"><div><b class="ped-v">R$ 45,00</b><small>27/12, 01:12 · Retirada, pedido #4119</small></div><div>Sem nome<small>recebido por Leo · viu o comprovante</small></div><div><span class="chip warn">Esperando você</span></div><div class="acoes-l" style="margin:0"><button type="button" class="bt-a pri">Caiu na conta</button><button type="button" class="bt-a perigo">Não caiu</button></div></div>
+      <div class="lin"><div><b class="ped-v">R$ 58,00</b><small>26/12, 23:05 · Delivery, pedido #4098</small></div><div>Rui de Teste<small>recebido por Bia · disse que o dono confirmou na hora</small></div><div><span class="chip ok">Confirmado na hora</span></div><div class="acoes-l" style="margin:0"><button type="button" class="bt-a">Mudar</button></div></div>
+      <div class="lin"><div><b class="ped-v">R$ 32,00</b><small>25/12, 22:40 · Balcão, senha 88</small></div><div>Caio de Teste<small>venda cancelada depois</small></div><div><span class="chip crit">Devolver ao cliente</span></div><div class="acoes-l" style="margin:0"><button type="button" class="bt-a">Já devolvi</button></div></div>
+    </div>
+  </div>
+  <div class="vazio" data-mostra="lst:vazia"><b>Nenhum Pix transferido nos últimos 30 dias</b><p>Quando alguém pagar direto na sua conta, aparece aqui para você conferir.</p></div>
+  <div class="cancelado" data-mostra="lst:erro"><b>Não deu para ler os pagamentos agora.</b><div class="acoes-l" style="margin:0"><button type="button" class="bt-a">Tentar de novo</button></div></div>
+  <p class="mini">"Não caiu" não cancela a venda: marca o pagamento e fica na auditoria, para o dono decidir com a equipe.</p>
+</section>
+
+<!-- ═════════════ 7. NOTAS E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" aria-labelledby="t-notas" hidden>
+  <div class="notas">
+    <h1 id="t-notas">Notas e decisões</h1>
+    <p class="intro">Os pedidos do dono (27/12/2026): rever o fechamento do PDV ("como deu uma sobra tão grande?") e a forma nova, "o Pix transferido (…) mandando o Pix direto ao número ao invés de QR Code. O colaborador confere pedindo visualização e confirmação do dono (…) vai direto na conta do dono, não entra no caixa para cálculo".</p>
+
+    <h2>O caixa que bate, com a recomendada primeiro</h2>
+    <div class="dec"><h3>FT-1 · A forma em "Finalizar e pagar"</h3><ol><li>Abre com a do pedido, e a pessoa troca se o cliente pagou de outro jeito. <span class="rec">recomendada</span></li><li>Abre sem nada marcado.</li></ol></div>
+    <div class="dec"><h3>FT-2 · A maquininha no fechamento</h3><ol><li>Quem fecha escolhe: um total só ou separado. O computador lembra. <span class="rec">recomendada</span></li><li>Sempre separado, como hoje.</li></ol><p class="mini">Com o total só, a diferença entre Cartão e Pix não aparece. O que falta na gaveta continua aparecendo.</p></div>
+    <div class="dec"><h3>FT-3 · Só o Cartão preenchido</h3><ol><li>Perguntar se é o total da maquininha, sem mostrar o esperado. <span class="rec">recomendada</span></li><li>Só avisar que ficou em branco, como hoje.</li></ol></div>
+    <div class="dec"><h3>FT-4 · Falta numa forma e sobra igual na outra</h3><ol><li>Dizer que o turno bateu no total e qual é a causa provável. <span class="rec">recomendada</span></li><li>Mostrar só as duas diferenças.</li></ol></div>
+    <div class="dec"><h3>FT-5 · Os turnos já fechados</h3><ol><li>Ficam como estão, com a leitura na gaveta. <span class="rec">recomendada</span></li><li>Regravar os fechamentos antigos. Fechamento é registro: não se muda depois.</li></ol></div>
+    <div class="dec"><h3>FT-6 · Os 59 pedidos que entraram como dinheiro</h3><ol><li>Ficam como estão. <span class="rec">recomendada</span> Alguém pode ter mesmo pago em dinheiro na porta.</li><li>Trocar pela forma do pedido.</li></ol></div>
+
+    <h2>O Pix transferido, com a recomendada primeiro</h2>
+    <div class="dec"><h3>PX-1 · Como entra no caixa</h3><ol><li>Fora da conta e da contagem do turno, com uma linha à parte. A venda conta no faturamento e na nota. <span class="rec">recomendada</span> <span class="dono">pedido do dono</span></li></ol></div>
+    <div class="dec"><h3>PX-2 · O dono ainda não respondeu</h3><ol><li>A venda fecha e fica "Esperando você". <span class="rec">recomendada</span></li><li>A venda espera. De madrugada, a fila para.</li></ol></div>
+    <div class="dec"><h3>PX-3 · O comprovante</h3><ol><li>Obrigatório marcar que viu. O nome de quem pagou é opcional. <span class="rec">recomendada</span></li><li>Guardar a foto do comprovante. Traz dado do banco do cliente para dentro do Regem.</li></ol></div>
+    <div class="dec"><h3>PX-4 · Quem responde "Caiu" ou "Não caiu"</h3><ol><li>Só o presidente: a conta é dele. <span class="rec">recomendada</span></li><li>Também o gerente.</li></ol></div>
+    <div class="dec"><h3>PX-5 · Onde a forma aparece</h3><ol><li>Só para quem recebe na loja. <span class="rec">recomendada</span></li><li>Também no cardápio e no atendente. O cliente escolheria sem ninguém para conferir.</li></ol></div>
+    <div class="dec"><h3>PX-6 · Na nota fiscal</h3><ol><li>Transferência bancária (código 18). <span class="rec">recomendada</span></li><li>Pix (código 17). Pede os dados da maquininha, que aqui não existem.</li></ol></div>
+    <div class="dec"><h3>PX-7 · Venda cancelada depois</h3><ol><li>Não mexe na gaveta. Fica "Devolver ao cliente" até o dono marcar "Já devolvi". <span class="rec">recomendada</span></li><li>Tirar o dinheiro da gaveta.</li></ol></div>
+    <div class="dec"><h3>PX-8 · O aviso ao dono na hora</h3><ol><li>Depois, pelo Mister no WhatsApp, com "Caiu" e "Não caiu". <span class="rec">recomendada</span></li><li>Já nesta entrega.</li></ol></div>
+
+    <h2>Como entra</h2>
+    <div class="pr"><h3>Uma entrega só</h3>
+      <ul>
+        <li><b>Servidor:</b> a conta da maquininha junta, a forma fora do caixa, a conferência do Pix transferido e a resposta do dono.</li>
+        <li><b>Telas:</b> "Finalizar e pagar", a retirada, o fechamento, Turnos, o balcão, as mesas e Formas de pagamento.</li>
+      </ul>
+      <span class="mig">2 migrations: uma na nuvem e no servidor da loja, outra só na nuvem</span> <span class="zip">pede o .zip e o .exe</span></div>
+    <h2>Fica de fora</h2>
+    <ul><li>Conferir sozinho no extrato do dono. Entra se ele importar o extrato em Banco e repasses.</li><li>Mostrar o esperado antes de contar: a contagem continua cega.</li></ul>
+  </div>
+</section>
+</main>
+<script>
+(() => {
+  const estado = { vista: 'achei', era: 'cartao', porta: 'igual', maq: 'junto', branco: 'nao', passo: 'contar', conf: 'sim', viu: 'sim', lst: 'com', fin: 'debito' };
+  const vale = (cond) => cond.trim().split(/\s+/).every((c) => {
+    const [g, v] = c.split(':');
+    return v.split('|').includes(estado[g]);
+  });
+  function aplicar() {
+    estado.fin = estado.porta === 'trocou' ? 'pix' : { cartao: 'debito', voucher: 'voucher', dinheiro: 'dinheiro' }[estado.era];
+    for (const el of document.querySelectorAll('[data-mostra]')) el.hidden = !vale(el.dataset.mostra);
+    for (const el of document.querySelectorAll('[data-on]')) el.classList.toggle('on', vale(el.dataset.on));
+    for (const b of document.querySelectorAll('[data-grupo][data-valor]')) b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor));
+    for (const s of document.querySelectorAll('.vista')) s.hidden = s.id !== 'v-' + estado.vista;
+  }
+  document.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-grupo][data-valor]');
+    if (g) { estado[g.dataset.grupo] = g.dataset.valor; aplicar(); }
+  });
+  aplicar();
+})();
+</script>
+</body>
+</html>

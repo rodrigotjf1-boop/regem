@@ -1138,6 +1138,7 @@ export const lancamentoCaixa = pgTable('lancamento_caixa', {
   sessaoId: uuid('sessao_id'),
   comandaId: uuid('comanda_id'), // venda que originou (p/ estorno no cancelamento)
   criadoPorId: uuid('criado_por_id'),
+  conferencia: jsonb('conferencia'), // só no Pix transferido: { viuComprovante, donoConfirmou } (mig 638)
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 

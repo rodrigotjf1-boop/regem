@@ -41,6 +41,15 @@
   A instrução e as ferramentas do Mister NÃO mudaram (nada pela conversa nesta fase): muda o nome do menu no "como faço" e entram no mapa as
   rotas novas, todas "só na tela".
 
+- **O caixa que bate e o Pix transferido (27/12, ERR-2061; migs 638, das duas pontas, e 639, só nuvem) — depois do `.exe` 1.30.24; PEDE `.zip` e
+  `.exe`** (a tabela nova da 639 entra no `SO_NUVEM` do `backend/edge/sync-daemon.mjs`). O caixa, o Painel e a Retirada da loja rodam no servidor dela: **até a
+  1.30.25, nada disto muda na loja com servidor.** Muda para todos, sem ajuste: (1) "Finalizar e pagar" e "Cobrar e entregar" abrem com a forma que o cliente
+  escolheu no pedido, e não mais em Dinheiro; (2) o fechamento pergunta "Como a maquininha mostrou os valores?" e abre em "Um total só", quando a loja tem mais
+  de uma forma que passa por ela; (3) Relatórios › Turnos explica o turno em que o total da maquininha foi digitado em Cartão, sem mudar o que foi gravado;
+  (4) a comanda abre sem forma marcada e mostra as formas do cadastro. ⚠️ **O Pix transferido nasce desligado: o presidente só deve criar a forma
+  (Financeiro › Formas de pagamento) depois de a loja estar na 1.30.25.** O servidor na versão anterior recebe a forma pela sincronização, mas não conhece a
+  regra: o valor entraria na conta do turno. Sem variável nova, sem APK.
+
 - **A instalação com banco novo não reimprime mais os cupons da noite (27/12, ERR-2060; sem migration) — depois do `.exe` 1.30.24; PEDE `.exe`
   e `.zip`.** Ao instalar a 1.30.24 no servidor da loja-piloto, em 27/12 às 06:35, a carga da nuvem trouxe as vendas da noite e 335 cupons
   saíram de novo no papel: a memória do que já foi impresso é só da máquina. Agora o serviço de sincronização anota quando o banco nasceu, antes

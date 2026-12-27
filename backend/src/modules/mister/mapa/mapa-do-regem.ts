@@ -1660,6 +1660,8 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/prazos-pessoas/recado', marca: 'pin', frase: 'prazos das pessoas: abrir o WhatsApp com a mensagem para a contabilidade (só o presidente, com o PIN de aprovação)' },
   { rota: 'GET /api/v1/prazos-pessoas/ajustes', marca: 'tela', frase: 'prazos das pessoas: os ajustes dos avisos, das férias e de quem vê o quê (só o presidente)' },
   { rota: 'POST /api/v1/prazos-pessoas/ajustes', marca: 'tela', frase: 'prazos das pessoas: mudar os ajustes (só o presidente)' },
+  { rota: 'GET /api/v1/financeiro/pix-transferido', marca: 'tela', frase: 'pix transferido: os pagamentos que foram direto para a conta do dono, com o que ele respondeu de cada um (só o presidente)' },
+  { rota: 'POST /api/v1/financeiro/pix-transferido/{id}/resposta', marca: 'tela', frase: 'pix transferido: dizer se caiu na conta, se não caiu ou se já foi devolvido ao cliente (só o presidente)' },
   { rota: 'GET /api/v1/conciliacao', marca: 'tela', frase: 'conciliação: o mês com o que devia cair, o que caiu e de que é feita a diferença, por canal e por recebível (só o presidente)' },
   { rota: 'GET /api/v1/conciliacao/disponivel', marca: 'interna', frase: 'conciliação: se ela existe nesta conta (a aba de Banco e repasses e as taxas do mês só aparecem com ela)' },
   { rota: 'GET /api/v1/conciliacao/pin', marca: 'interna', frase: 'conciliação: qual PIN os diálogos pedem' },

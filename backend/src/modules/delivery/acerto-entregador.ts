@@ -281,6 +281,25 @@ export function aReceberNoPainel(p: any): { pedeQuemLeva: boolean; aReceber: num
   return { pedeQuemLeva: base.pedeQuemLeva, aReceber: base.aReceber, troco: base.troco, partes, ...marcaSemCusto(p) };
 }
 
+/** Uma forma do pedido na porta, para a janela "Conferência do recebimento" e a cobrança da retirada abrirem nela. */
+export interface FormaNaPorta {
+  grupo: GrupoDaForma;
+  rotulo: string;
+  valor: number;
+  trocoPara: number | null;
+  bandeira: string | null;
+}
+
+/**
+ * Com que forma o pedido vai ser pago na porta (FT-1): a janela de receber abria sempre em Dinheiro, e o cartão, o Pix e o vale
+ * entravam na gaveta como dinheiro. É a MESMA leitura do acerto e do KDS de despacho (V74). Nada a receber: `null`.
+ */
+export function formasNaPorta(p: any): FormaNaPorta[] | null {
+  if (p?.pago === true || pedidoSemCusto(p)) return null;
+  const partes = comandaDoAcerto(p).partes;
+  return partes.length ? partes.map((x) => ({ grupo: x.grupo, rotulo: x.rotulo, valor: x.valor, trocoPara: x.trocoPara, bandeira: x.bandeira })) : null;
+}
+
 /** `e=<entregador>;dinheiro=5500+4500,credito=7400` — o entregador, cada forma (venda + troco, em centavos), na ordem. */
 export function versaoDaComanda(entregadorId: string | null, partes: Pick<ParteDaComanda, 'grupo' | 'valor' | 'troco'>[]): string {
   const formas = partes.map((x) => `${x.grupo}=${cent(x.valor)}${cent(x.troco) ? `+${cent(x.troco)}` : ''}`).join(',');

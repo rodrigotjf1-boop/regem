@@ -29,6 +29,9 @@ import { EditorDoItem, type EscolhaDoItem } from '@/components/pdv/balcao/editor
 import { CartaoDoProduto, CartaoDoProdutoCarregando, gradeDeProdutos as classeDaGrade, tamanhoDoCartao, type TamanhoDoCartao } from '@/components/pdv/balcao/cartao-do-produto';
 import { LinhaDoPedido, type ItemDoPedido } from '@/components/pdv/balcao/linha-do-pedido';
 import { IconeDaForma } from '@/components/pdv/balcao/icone-da-forma';
+import { ReceberPixTransferido } from '@/components/pdv/receber-pix-transferido';
+import { chaveDoDono } from '@/lib/forma-recebida';
+import { ehPixTransferido } from '@/lib/pix-transferido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const brl = (n: number) =>
@@ -66,6 +69,7 @@ export default function PdvPage() {
   const [formas, setFormas] = useState<any[]>([]); // formas de pagamento (cadastro)
   const [formaId, setFormaId] = useState(''); // forma selecionada (pgto único)
   const [dividindo, setDividindo] = useState(false); // janela "Dividir conta"
+  const [conferindoPix, setConferindoPix] = useState(false); // janela "Receber em Pix transferido"
   const [seletor, setSeletor] = useState<Seletor | null>(null);
   const [comprovante, setComprovante] = useState<any>(null);
   const [erro, setErro] = useState('');
@@ -519,6 +523,7 @@ export default function PdvPage() {
     if (r?.comandaId && r?.tefVinculados == null) for (const id of tefPagIds) if (!(await vincularTef(id, r.comandaId))) tefSolto = true;
     setComprovante({ ...r, mesaInformada, consumo, trocoInformado: ehDinheiro && pagamentos.length === 1 && troco > 0 ? troco : 0 });
     setDividindo(false);
+    setConferindoPix(false);
     limparPedido();
     if (tefSolto)
       toast.error('Venda registrada, mas o pagamento da maquininha não ficou ligado a ela. Avise o gerente para conferir o TEF desta venda.', 12000);
@@ -536,6 +541,11 @@ export default function PdvPage() {
       return;
     }
     if (enviando || recebendoRef.current) return;
+    // O Pix direto na conta do dono (PX-2, PX-3): a conferência do comprovante vem antes; a janela chama daqui com ela.
+    if (!pagamentos && ehPixTransferido(formaSel?.nome)) {
+      setConferindoPix(true);
+      return;
+    }
     setErro('');
     setEnviando(true);
     // FIN-R4-01: o recebimento em curso trava "guardar" (F8) e "trocar de pedido" até terminar, e a chave e os itens desta venda
@@ -1263,6 +1273,17 @@ export default function PdvPage() {
           aoConfirmar={confirmarSeletor}
           aoTirar={seletor.editando ? () => { const it = seletor.editando!; setSeletor(null); tirar(it); } : undefined}
           aoFechar={() => setSeletor(null)}
+        />
+      )}
+
+      {conferindoPix && formaSel && (
+        <ReceberPixTransferido
+          valor={total}
+          chave={chaveDoDono(formas)}
+          enviando={enviando}
+          voltarPara="busca-balcao"
+          aoFechar={() => setConferindoPix(false)}
+          aoConfirmar={(conferencia) => void finalizar([{ forma: formaSel.nome, valor: total, formaPagamentoId: formaSel.id, conferencia }])}
         />
       )}
 

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Download, Eye, Scale } from 'lucide-react';
 import { api, getCategoria, getToken } from '@/lib/api';
 import { baixarCsv } from '@/lib/csv';
+import { rotuloCurto, textoDaLeitura, vendasEm } from '@/lib/contagem-da-maquininha';
 import { dataHoraNaLoja } from '@/lib/hoje-na-loja';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import {
@@ -77,7 +78,7 @@ function SeloDiferenca({ valor, entreFormas = false, semContar = false }: { valo
 /** "não conferido: dinheiro, pix" — as formas que ficaram em branco no fechamento. */
 const textoNaoConferidas = (r: any): string => {
   const f = formasNaoConferidas(r);
-  return f.length ? `não conferido: ${f.join(', ')}` : '';
+  return f.length ? `não conferido: ${f.map((x) => rotuloCurto(x)).join(', ')}` : '';
 };
 
 export default function TurnosPage() {
@@ -169,7 +170,7 @@ export default function TurnosPage() {
     baixarCsv('turnos', linhas.map((r) => ({
       turno: numero(r), origem: origemDe(r), operador: r.operador ?? '', 'fechado em': quando(r.fechadaEm),
       abertura: Number(r.valorAbertura || 0), 'esperado (formas contadas)': esperado(r), contado: contado(r), diferenca: dif(r),
-      'nao conferido': formasNaoConferidas(r).join(', '),
+      'nao conferido': formasNaoConferidas(r).map((f) => rotuloCurto(f)).join(', '),
       'nao conferido (esperado)': formasNaoConferidas(r).length ? esperadoSemContar(r) : '',
       observacao: r.obs ?? '',
     })));
@@ -233,7 +234,7 @@ export default function TurnosPage() {
                       return (
                         <>
                           <SeloDiferenca valor={dif(r)} entreFormas={temDiferencaNaForma(r)} semContar={!!semContar} />
-                          {formas.length > 0 && <span className={`mt-0.5 block text-xs ${texto2}`}>{formas.map(([f, v]) => `${f} ${comSinal(v)}`).join(' · ')}</span>}
+                          {formas.length > 0 && <span className={`mt-0.5 block text-xs ${texto2}`}>{formas.map(([f, v]) => `${rotuloCurto(f)} ${comSinal(v)}`).join(' · ')}</span>}
                           {semContar && <span className="mt-0.5 block text-xs font-semibold text-warn">{semContar}</span>}
                         </>
                       );
@@ -280,9 +281,19 @@ export default function TurnosPage() {
               { rotulo: 'Contado', valor: brl(contado(vendo)) },
               { rotulo: 'Diferença', valor: <SeloDiferenca valor={dif(vendo)} entreFormas={temDiferencaNaForma(vendo)} semContar={formasNaoConferidas(vendo).length > 0} /> },
             ]} />
+            {/* FT-5: o Cartão contado era o total da maquininha. Só explica; o que foi gravado não muda. */}
+            {vendo.leitura && (
+              <div className="space-y-1" data-leitura>
+                <div role="note" className="rounded-md border-l-4 border-l-warn bg-warn/10 px-3 py-2">
+                  <p className="font-semibold">O Cartão contado parece ser o total da maquininha</p>
+                  <p className="mt-0.5">{textoDaLeitura(vendo.leitura, vendo.diferencaPorForma)}</p>
+                </div>
+                <p className={`text-xs ${texto2}`}>É uma leitura. O que ficou gravado no fechamento não muda.</p>
+              </div>
+            )}
             {formasNaoConferidas(vendo).length > 0 && (
               <div role="note" className="rounded-md border-l-4 border-l-warn bg-warn/10 px-3 py-2">
-                <p className="font-semibold">Ficou sem contar: {formasNaoConferidas(vendo).join(', ')}</p>
+                <p className="font-semibold">Ficou sem contar: {formasNaoConferidas(vendo).map((f) => rotuloCurto(f)).join(', ')}</p>
                 <p className={`mt-0.5 text-xs ${texto2}`}>
                   Quem fechou deixou em branco. O esperado, o contado e a diferença acima são só das formas contadas; o esperado de cada
                   forma sem contar está abaixo.
@@ -290,7 +301,7 @@ export default function TurnosPage() {
                 <ul className="mt-1 space-y-0.5">
                   {formasNaoConferidas(vendo).map((f) => (
                     <li key={f} className="flex flex-wrap items-baseline justify-between gap-x-3">
-                      <span>{f}</span>
+                      <span>{rotuloCurto(f)}</span>
                       <span className="font-mono">esperado {brl(vendo.esperadoPorForma?.[f] ?? 0)}</span>
                     </li>
                   ))}
@@ -311,7 +322,7 @@ export default function TurnosPage() {
                 <dl className="divide-y divide-border rounded-md border border-border">
                   {diferencasPorForma(vendo.diferencaPorForma).map(([f, v]) => (
                     <div key={f} className="flex flex-wrap items-baseline justify-between gap-x-3 px-3 py-2">
-                      <dt className="font-semibold">{f}</dt>
+                      <dt className="font-semibold">{rotuloCurto(f)}</dt>
                       <dd className="font-mono">
                         {comSinal(v)}{' '}
                         {vendo.esperadoPorForma?.[f] != null && <span className={`ml-1 text-xs ${texto2}`}>esperado {brl(vendo.esperadoPorForma[f])}</span>}
@@ -321,6 +332,19 @@ export default function TurnosPage() {
                 </dl>
               )}
             </div>
+            {(vendo.foraDoCaixa ?? []).length > 0 && (
+              <div className="space-y-1.5" data-fora-do-caixa>
+                <p className={`text-xs font-bold ${texto2}`}>Fora do caixa</p>
+                <dl className="divide-y divide-border rounded-md border border-border">
+                  {(vendo.foraDoCaixa as { chave: string; rotulo: string; vendas: number; valor: number }[]).map((f) => (
+                    <div key={f.chave} className="flex flex-wrap items-baseline justify-between gap-x-3 px-3 py-2">
+                      <dt><span className="font-semibold">{rotuloCurto(f.chave, f.rotulo)}</span> <span className={`block text-xs ${texto2}`}>direto na conta do dono</span></dt>
+                      <dd><span className="whitespace-nowrap font-mono">{brl(f.valor)}</span> em {vendasEm(f.vendas)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            )}
             {vendo.obs && (
               <div className="space-y-1">
                 <p className={`text-xs font-bold ${texto2}`}>Observação de quem fechou</p>
