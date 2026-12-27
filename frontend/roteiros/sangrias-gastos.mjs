@@ -22,7 +22,7 @@ const TIPOS = () => [
   tipo('t5', 'Passagem', 'Equipe', { ativo: false, usos: 1 }),
 ];
 const GRUPOS = ['Compras da loja', 'Entregadores', 'Equipe', 'Feira e insumos'];
-const comoLista = (tipos) => ({ tipos, grupos: [...new Set([...GRUPOS, ...tipos.filter((t) => t.contaComoGasto).map((t) => t.grupo)])].sort(), sugeridos: 7, maximo: 30 });
+const comoLista = (tipos) => ({ tipos, grupos: [...new Set([...GRUPOS, ...tipos.filter((t) => t.contaComoGasto).map((t) => t.grupo)])].sort(), sugeridos: 9, maximo: 20 });
 const noCaixa = (tipos) => tipos.filter((t) => t.ativo).map(({ id, nome, pedeDescricao }) => ({ id, nome, pedeDescricao }));
 
 // ── o que saiu do caixa ──
@@ -83,7 +83,11 @@ export default async function roteiroSangriasEGastos({ nav, base, ok, foto, larg
       if (resposta !== undefined) return responder(route, resposta);
       if (p === '/financeiro/caixa/pendencias') return responder(route, { total: 0, pedidos: [] });
       if (p === '/delivery/retirada') return responder(route, { pedidos: [], origensEmUso: { regem: true } });
-      if (['/unidades', '/financeiro/formas-pagamento', '/produtos/categorias', '/atendimento', '/delivery/pedidos'].includes(p)) return responder(route, []);
+      if (p === '/delivery/entregadores-ao-vivo/fila') return responder(route, { entregadores: [] });
+      if (p === '/delivery/config') return responder(route, { prepBalcaoMax: 25, prepDeliveryMax: 55 });
+      if (p === '/delivery/recados-da-entrega') return responder(route, { lido: true, recados: [] });
+      if (p === '/tef/config') return responder(route, { ativo: false });
+      if (['/financeiro/formas-pagamento', '/produtos/categorias', '/delivery/entregadores', '/atendimento', '/delivery/integracoes', '/vendas/acertos', '/delivery/pedidos'].includes(p)) return responder(route, []);
       return responder(route, {});
     });
     await page.goto(base + caminho);
@@ -107,7 +111,7 @@ export default async function roteiroSangriasEGastos({ nav, base, ok, foto, larg
   // ── NO CAIXA: a sangria diz para que é o dinheiro ───────────────────────────────────────────────────────────────────────────
   const turno = (tipos) => ({
     id: 'cx-1', status: 'aberta', origem: 'pdv', turnoNumero: 7, abertaEm: new Date(Date.now() - 3 * 3_600_000).toISOString(), operadorNome: 'Bia', horasAberto: 3, passouDoLimite: false,
-    limiteHoras: 24, formasParaContar: [], recebidosOutroDia: { pedidos: 0, valor: 0 }, foraDoCaixa: [], temOQueContar: true, tiposDeSangria: noCaixa(tipos),
+    limiteHoras: 24, pedeSenha: { sangria: false, suprimento: false }, formasParaContar: [], recebidosOutroDia: { pedidos: 0, valor: 0 }, foraDoCaixa: [], temOQueContar: true, tiposDeSangria: noCaixa(tipos),
   });
   async function abrirSangria(rotas) {
     const x = await abrir('/pdv/retirada', { cat: 'execucao', rotas });
@@ -120,7 +124,7 @@ export default async function roteiroSangriasEGastos({ nav, base, ok, foto, larg
     let tipos = TIPOS();
     const x = await abrirSangria((r, corpo, S) => {
       if (r === 'GET /financeiro/caixa') return turno(tipos);
-      if (r !== 'POST /financeiro/caixa/movimento') return undefined;
+      if (r !== 'POST /financeiro/caixa/movimentar') return undefined;
       // Na 1ª vez, a Feira saiu da lista com a janela aberta: o servidor recusa, e o turno relido traz a lista de agora.
       if (corpo.tipoSangriaId === 't1' && envios(S, r).length === 1) {
         tipos = tipos.map((t) => (t.id === 't1' ? { ...t, id: 't9', nome: 'Feira e hortifruti' } : t));
@@ -153,18 +157,18 @@ export default async function roteiroSangriasEGastos({ nav, base, ok, foto, larg
     await botao(janela, 'Feira e hortifruti').click();
     await botao(janela, 'Confirmar').click();
     ok(await sumiu(janela), 'caixa: registrada, a janela fecha');
-    const [, corpo] = envios(S, 'POST /financeiro/caixa/movimento');
+    const [, corpo] = envios(S, 'POST /financeiro/caixa/movimentar');
     ok(corpo?.tipoSangriaId === 't9' && corpo.valor === 84.5 && corpo.descricao === 'tomate e alface' && corpo.tipo === 'sangria', `caixa: vai o tipo, o valor e o texto (${JSON.stringify(corpo)})`);
     await fim(x, 'sangria com tipo');
   }
   {
-    const x = await abrirSangria((r) => (r === 'GET /financeiro/caixa' ? turno([]) : r === 'POST /financeiro/caixa/movimento' ? { ok: true, comprovante: { enfileirados: 1, aviso: null } } : undefined));
+    const x = await abrirSangria((r) => (r === 'GET /financeiro/caixa' ? turno([]) : r === 'POST /financeiro/caixa/movimentar' ? { ok: true, comprovante: { enfileirados: 1, aviso: null } } : undefined));
     const { S, janela } = x;
     ok((await janela.getByRole('group', { name: 'Para quê?' }).count()) === 0 && (await janela.getByLabel('Motivo (opcional)').count()) === 1, 'sem tipos: só o motivo, como sempre foi');
     await janela.getByLabel('Valor').fill('50');
     await botao(janela, 'Confirmar').click();
     ok(await sumiu(janela), 'sem tipos: a sangria sai como antes');
-    ok(!('tipoSangriaId' in (envios(S, 'POST /financeiro/caixa/movimento')[0] ?? { tipoSangriaId: 0 })), 'sem tipos: nada de tipo vai ao servidor');
+    ok(!('tipoSangriaId' in (envios(S, 'POST /financeiro/caixa/movimentar')[0] ?? { tipoSangriaId: 0 })), 'sem tipos: nada de tipo vai ao servidor');
     await fim(x, 'sangria sem tipos');
   }
 
@@ -298,7 +302,7 @@ export default async function roteiroSangriasEGastos({ nav, base, ok, foto, larg
     await page.getByRole('group', { name: 'Partes de Sangrias e gastos' }).getByRole('button', { name: /^Tipos de sangria/ }).click({ timeout: 20000 });
     await page.getByText('Nenhum tipo cadastrado').waitFor({ timeout: 8000 });
     await emCadaLargura(page, 'tipos-vazio', page.getByText('Nenhum tipo cadastrado'), 'main');
-    await botao(page, 'Começar com os 7 sugeridos').click();
+    await botao(page, 'Começar com os 9 sugeridos').click();
     const lista = page.getByRole('table', { name: 'Tipos de sangria' });
     await lista.waitFor({ timeout: 8000 });
     ok((await avisou(page, 'Tipos criados. Já valem no caixa.')) && (await lista.locator('tbody tr').count()) === 4, 'tipos: os sugeridos entram, e a lista mostra os que estão em uso');

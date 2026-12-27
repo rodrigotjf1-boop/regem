@@ -1080,7 +1080,7 @@ export const FERRAMENTAS: Array<{ name: NomeDaFerramenta; description: string; i
   {
     name: 'caixas_e_sangrias',
     description:
-      'Os caixas: quais estão abertos agora (quem abriu e desde quando), os turnos de caixa de um período (vendas, sangrias, suprimentos e a diferença no fechamento) as sangrias e os suprimentos por operador, e os gastos pelo caixa somados por grupo e por tipo (feira, diária de entregador, passagem), com o que foi para o cofre e o que está sem tipo. Use para "quanto gastei pelo caixa?" e "quanto saiu para a feira?". Sem período, hoje.',
+      'Os caixas: quais estão abertos agora (quem abriu e desde quando), os turnos de caixa de um período (vendas, sangrias, suprimentos e a diferença no fechamento), as sangrias e os suprimentos por operador, e os gastos pelo caixa somados por grupo e por tipo (feira, diária de entregador, passagem), com o que foi para o cofre e o que está sem tipo. Use para "quanto gastei pelo caixa?" e "quanto saiu para a feira?". Sem período, hoje.',
     input_schema: { type: 'object', properties: { ...PERIODO, loja: LOJA }, additionalProperties: false },
   },
   {

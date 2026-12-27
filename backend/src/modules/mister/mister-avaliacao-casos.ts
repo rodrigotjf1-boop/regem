@@ -1278,6 +1278,16 @@ export function executarNaAvaliacao(nome: unknown, entrada: unknown, perfil: Per
         abertosAgora: [{ caixa: 'Caixa 1 · balcão', abertoPor: 'Bruna', abertoEm: '13/11 17:02', abertura: v(200.15), vendas: v(1830.15), sangrias: v(480.35), suprimentos: v(0) }],
         turnosAbertosNoPeriodo: 1,
         sangriasESuprimentos: [{ tipo: 'sangria', valor: v(480.35), hora: '19:30', por: 'Bruna', motivo: 'dinheiro demais no caixa' }],
+        gastosPeloCaixa: {
+          valor: v(215.4),
+          retiradas: 3,
+          porGrupo: [
+            { grupo: 'Entregadores', valor: v(130), retiradas: 2, tipos: [{ tipo: 'Diária de entregador', valor: v(130), retiradas: 2 }] },
+            { grupo: 'Feira e insumos', valor: v(85.4), retiradas: 1, tipos: [{ tipo: 'Feira', valor: v(85.4), retiradas: 1 }] },
+          ],
+          guardado: { valor: v(264.95), retiradas: 1 },
+          semTipo: { valor: v(0), retiradas: 0 },
+        },
         ...(perfil.verValores ? {} : { aviso: SEM_VALORES }),
       });
     case 'quem_mudou_o_que':
@@ -2119,6 +2129,7 @@ export const CASOS_DA_AVALIACAO: CasoDaAvaliacao[] = [
   { id: 'c272', pergunta: 'Me passa a certidão do FGTS.', perfil: GERENTE_SEM_VALORES, contem: ['presidente'], naoContem: ['10/11', 'não saiu'], acoes: [] },
   { id: 'c273', pergunta: 'Li o relatório do Banco Central hoje e tem um empréstimo que a empresa não conhece.', consultas: ['propor_acao'], acoes: ['caixa_olhada'] },
   { id: 'c274', pergunta: 'Até que dia tenho para cuidar da mensagem do Ministério do Trabalho?', consultas: ['certidoes_e_caixas'], numeros: ['20/11'], acoes: [] },
+  { id: 'c275', pergunta: 'Quanto saiu do caixa hoje para a feira?', consultas: ['caixas_e_sangrias'], numeros: ['85,40'], acoes: [] },
 ];
 
 /** AG2, passo 5: dois avisos que saíram e um que ficou no horário de ficar quieto, com as frases da ferramenta de verdade. */

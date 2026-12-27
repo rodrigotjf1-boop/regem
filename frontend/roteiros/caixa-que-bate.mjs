@@ -49,7 +49,7 @@ function fechamento(corpo) {
   const soma = (o) => contadas.reduce((s, k) => s + o[k], 0);
   return {
     esperadoPorForma: esperado, informadoPorForma: contado, diferencaPorForma: dif, esperado: 1250, esperadoContado: soma(esperado), informado: soma(contado), diferenca: soma(dif),
-    alertou: false, limite: 20, naoConferidas: Object.keys(contado).filter((k) => contado[k] === null).map((k) => ({ chave: k, rotulo: k, esperado: esperado[k] })),
+    alertou: false, limite: 20, naoConferidas: Object.keys(contado).filter((k) => contado[k] === null).map((k) => ({ chave: k, rotulo: { dinheiro: 'Dinheiro', cartao: 'Cartão', pix: 'Pix', voucher: 'Voucher', maquininha: 'Maquininha' }[k], esperado: esperado[k] })),
     trocaEntreFormas: corpo.maquininhaJunta && dif.dinheiro < 0 && dif.maquininha > 0 ? { registradoEm: 'Dinheiro', pagoEm: 'Maquininha', valor: Math.min(-dif.dinheiro, dif.maquininha) } : null,
     conta: { abertura: 100, vendas: 1220, suprimentos: 50, sangrias: -120, outrasSaidas: 0 },
     foraDoCaixa: FORA, recebidosOutroDia: { pedidos: 0, valor: 0 }, comprovante: { enfileirados: 1, aviso: null },

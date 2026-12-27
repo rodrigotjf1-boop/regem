@@ -22,6 +22,20 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **O total decide o fechamento, e a sangria diz para que é o dinheiro (27/12; mig 640, das duas pontas) — depois do `.exe` 1.30.24; PEDE
+  `.zip` E `.exe`** (as duas tabelas novas entram no `sync-config` e no `backend/edge/sync-daemon.mjs`, e só descem para a loja). O caixa roda no servidor
+  da loja: **até a 1.30.25, nada muda no caixa da loja com servidor.** A nuvem recebe com o deploy do merge (a mig 640 aplicada antes: a conferência dela
+  devolve cinco linhas com `ok = true`).
+  **Muda para todos, sem ligar nada:** (1) o fechamento mostra primeiro "O caixa bateu", "Sobraram" ou "Faltaram", pela soma de tudo o que foi contado contra a
+  abertura, as vendas, os suprimentos e as sangrias, com a conta embaixo; a venda registrada numa forma e paga na outra é dita sem cor de erro; (2) a
+  ocorrência e o aviso à gestão saem só pelo total: a diferença de uma forma compensada em outra fica na auditoria; (3) zero em todos os campos, num turno que
+  tem o que contar, vira a pergunta "O turno foi contado?"; (4) Relatórios › Turnos, o relatório de vendas, o papel do fechamento e o Mister leem a diferença de
+  todas as formas, e não mais só a do dinheiro.
+  **A sangria com tipo nasce vazia:** sem nenhum tipo cadastrado, o caixa pede o motivo como sempre. Para começar: Financeiro › Sangrias e gastos › Tipos de
+  sangria › "Começar com os 9 sugeridos", ou criar os próprios. Daí em diante a sangria pede "Para quê?", e o que é gasto entra no resultado do mês, no grupo
+  dele. ⚠️ **Com tipos cadastrados e a loja ainda na 1.30.24**, a sangria feita lá sobe sem tipo e espera em "Sem tipo": dá para dizer o tipo pela tela, na
+  nuvem. O "Pagar entregador" passa a aparecer no resultado do mês como "Entregadores". Sem variável nova, sem APK.
+
 - **Saúde e segurança do trabalho, fase SS1: o que cada função pede, o exame, os treinos e o equipamento de proteção de cada pessoa (27/12;
   mig 632, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, desligada até `SAUDE_E_SEGURANCA=1` no serviço
   `regem-api`, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja ela não existe: nem as tabelas, nem as rotas, nem o item
