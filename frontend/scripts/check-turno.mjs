@@ -109,8 +109,12 @@ try {
     const painel = readFileSync(join(aqui, '..', 'src', 'components', 'pdv', 'caixa-panel.tsx'), 'utf8').split('\r\n').join('\n');
     assert.doesNotMatch(painel, /\bprompt\(/, 'caixa-panel.tsx: o troco de abertura voltou ao prompt()');
     assert.match(painel, /valoresInformados\[f\.chave\] = null;/, 'a forma em branco não vai como null');
-    assert.match(painel, /if \(emBranco\.length && !semContarEscolhidas\) \{\s*setSemContar\(emBranco\);\s*return;/, 'fecha com forma em branco sem perguntar');
-    assert.match(painel, /fecharSemContar: semContarEscolhidas \?\? emBranco\.map\(\(f\) => f\.chave\)/, 'a escolha não vai ao servidor');
+    assert.match(
+      painel,
+      /if \(emBranco\.some\(\(f\) => !escolhidas\.includes\(f\.chave\)\)\) \{[^}]*setSemContar\(outras\.length \? null : emBranco\);\s*return;\s*\}/,
+      'fecha com forma em branco sem perguntar',
+    );
+    assert.match(painel, /fecharSemContar: emBranco\.map\(\(f\) => f\.chave\)/, 'a escolha não vai ao servidor');
     assert.match(painel, /`Fechar sem contar \$\{listaDeRotulos\(semContar\)\}`/, 'o botão não diz quais formas ficam sem contar');
     assert.match(painel, /api\.caixaAnterior\(origem\)/, 'o diálogo de abrir não lê o turno anterior');
     const retirada = readFileSync(join(aqui, '..', 'src', 'app', 'pdv', 'retirada', 'page.tsx'), 'utf8');

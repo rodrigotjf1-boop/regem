@@ -22,6 +22,7 @@ import type {
   MedidaAnotada,
   OleoAnotado,
   PainelDaMedida,
+  PedidoDeConserto,
   PlanilhaAberta,
   TipoDoOleo,
   TurnoDaCozinha,
@@ -34,7 +35,7 @@ const NA_LOJA = process.env.NEXT_PUBLIC_EDGE === '1';
 const PRAZO_DA_MEDIDA = 8_000;
 const PRAZO = 20_000;
 /** A foto sobe e é lida antes da resposta. */
-const PRAZO_DA_FOTO = 45_000;
+export const PRAZO_DA_FOTO = 45_000;
 
 // ───────────────────────────────────────────── o relógio do servidor ─────────────────────────────────────────────
 
@@ -110,7 +111,8 @@ async function chamar<T>(caminho: string, o: Opcoes, ler: (res: Response) => Pro
   throw new ApiError({ status: res.status, message: res.status >= 500 && !corpo?.code ? '' : msg || `Erro ${res.status}`, code: corpo?.code, details: corpo?.details });
 }
 
-async function pedir<T>(caminho: string, o: Opcoes = {}): Promise<T> {
+// `pedir`, `enviar` e `consulta` servem também à Manutenção (`api-manutencao.ts`): as mesmas regras de prazo, de sessão e de loja.
+export async function pedir<T>(caminho: string, o: Opcoes = {}): Promise<T> {
   const enviadoEm = Date.now();
   return chamar(caminho, o, async (res) => {
     const recebidoEm = Date.now();
@@ -119,8 +121,8 @@ async function pedir<T>(caminho: string, o: Opcoes = {}): Promise<T> {
     return v as T;
   });
 }
-const enviar = <T>(metodo: 'POST' | 'PUT', caminho: string, corpo: unknown, o: Opcoes = {}) => pedir<T>(caminho, { ...o, metodo, corpo });
-const consulta = (campos: Record<string, string | null | undefined>): string => {
+export const enviar = <T>(metodo: 'POST' | 'PUT', caminho: string, corpo: unknown, o: Opcoes = {}) => pedir<T>(caminho, { ...o, metodo, corpo });
+export const consulta = (campos: Record<string, string | null | undefined>): string => {
   const q = new URLSearchParams(Object.entries(campos).filter((c): c is [string, string] => !!c[1]));
   return q.size ? `?${q}` : '';
 };
@@ -180,8 +182,8 @@ export const apiCozinha = {
     enviar<AjustesNaTela>('PUT', `/cozinha/equipamentos/${id(eq)}`, corpo),
 };
 
-/** O pedido de Tarefas › Pedidos de manutenção, na loja do equipamento (a do seletor pode ser outra). Ele não tem chave de repetição. */
-export const abrirConserto = (lojaId: string, pedido: { titulo: string; descricao: string; equipamentoRef: string }) => enviar<unknown>('POST', '/manutencao', pedido, { lojaId });
+/** O pedido de Tarefas › Manutenção, na loja do equipamento (a do seletor pode ser outra). O `id` é da tentativa: repetida, não abre outro. */
+export const abrirConserto = (lojaId: string, pedido: PedidoDeConserto & { id: string; prioridade?: string }) => enviar<unknown>('POST', '/manutencao', pedido, { lojaId });
 
 /**
  * A foto guardada no servidor da loja tem o endereço dele por dentro (`localhost`): de outro aparelho da loja, ela abre pelo mesmo servidor

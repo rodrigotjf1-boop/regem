@@ -10,7 +10,7 @@ import { EvTrilha } from '../eventos/contexto';
 import { faltaNoEndereco } from './endereco-da-entrega';
 import { rotuloAvancar, tituloEtapa, type Etapa } from './etapas';
 import { OPCOES_TEMPLATE } from './tipos-template';
-import { brl, Caixa, Foto, Ic, irAoCampo, Qtd, type NomeIcone } from './partes';
+import { brl, Caixa, Foto, Ic, irAoCampo, NomeDoPrato, Qtd, type NomeIcone } from './partes';
 import { PedidoIgualDialogo } from './pedido-igual-dialogo';
 import { AgendadoJanelas } from './agendado-janelas';
 import { PremioNaSacola, PremioNoPagamento } from './premio-no-fechamento';
@@ -310,7 +310,7 @@ function PecaTambem({ c }: { c: Cardapio }) {
                   <Ic n="plus" s={16} />
                 </span>
               </div>
-              <b>{p.nome}</b>
+              <b><NomeDoPrato p={p} /></b>
               <small>{Number(p.precoVenda) > 0 ? brl(p.precoVenda) : 'Monte o seu'}</small>
             </button>
           ))}
@@ -322,7 +322,7 @@ function PecaTambem({ c }: { c: Cardapio }) {
               <Foto src={p.imagemRef} />
             </span>
             <span>
-              <b>{p.nome}</b>
+              <b><NomeDoPrato p={p} /></b>
               <small>{Number(p.precoVenda) > 0 ? `+ ${brl(p.precoVenda)}` : 'Monte o seu'}</small>
             </span>
             <span>

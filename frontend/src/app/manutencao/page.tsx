@@ -4,11 +4,15 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, getCategoria } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Shell } from '@/components/app-shell/shell';
+import type { OQueAbre } from '@/components/manutencao/agenda';
+import { AgendaEAparelhos } from '@/components/manutencao/agenda-e-aparelhos';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ImageUpload } from '@/components/ui/image-upload';
+import { Partes } from '@/components/ui/partes';
+import { ehId } from '@/components/vencimentos/partes';
 import { Plus, Wrench, X } from 'lucide-react';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -24,10 +28,67 @@ const PRIORIDADE: Record<string, string> = {
 };
 const selectCls = 'flex h-11 w-full rounded-md border border-input bg-card px-3 text-sm';
 
+// TAREFAS › MANUTENÇÃO EM TRÊS PARTES (protótipo `mockups/regem-manutencao-preventiva.html`): os pedidos, como sempre foram, a agenda das
+// limpezas e revisões e a ficha dos aparelhos. Abre nos pedidos.
+type Parte = 'pedidos' | 'agenda' | 'aparelhos';
+const PARTES: { key: Parte; label: string }[] = [
+  { key: 'pedidos', label: 'Pedidos' },
+  { key: 'agenda', label: 'Agenda' },
+  { key: 'aparelhos', label: 'Aparelhos' },
+];
+interface NaTela {
+  parte: Parte;
+  inicio: OQueAbre | null;
+}
+
+/** O "Ver" de um aviso: `?parte=agenda&abrir=<id>` já abre na gaveta. */
+function doEndereco(): NaTela {
+  const q = new URLSearchParams(window.location.search);
+  const parte = PARTES.find((p) => p.key === q.get('parte'))?.key ?? 'pedidos';
+  const id = q.get('abrir');
+  if (parte === 'pedidos' || !ehId(id)) return { parte, inicio: null };
+  return { parte, inicio: parte === 'agenda' ? { que: 'servico', id, nome: 'Manutenção' } : { que: 'aparelho', id, nome: 'Aparelho' } };
+}
+
 export default function ManutencaoPage() {
+  const [naTela, setNaTela] = useState<NaTela | null>(null);
+  const [show, setShow] = useState(false);
+  // O endereço só existe no navegador: lê-se depois de a página montar.
+  useEffect(() => setNaTela(doEndereco()), []);
+  const parte = naTela?.parte ?? 'pedidos';
+  const ir = (para: Parte) => {
+    setShow(false);
+    setNaTela({ parte: para, inicio: null });
+  };
+
+  return (
+    <Shell
+      eyebrow="Tarefas"
+      title="Manutenção"
+      actions={
+        parte === 'pedidos' && (
+          <Button size="sm" onClick={() => setShow((v) => !v)}>
+            {show ? <><X className="h-4 w-4" /> Fechar</> : <><Plus className="h-4 w-4" /> Novo pedido</>}
+          </Button>
+        )
+      }
+    >
+      <div className="mb-4">
+        <Partes partes={PARTES} ativa={parte} aoEscolher={ir} rotulo="Partes de Manutenção" />
+      </div>
+      {naTela &&
+        (parte === 'pedidos' ? (
+          <Pedidos show={show} aoFechar={() => setShow(false)} />
+        ) : (
+          <AgendaEAparelhos key={parte} parte={parte} inicio={naTela.inicio} />
+        ))}
+    </Shell>
+  );
+}
+
+function Pedidos({ show, aoFechar }: { show: boolean; aoFechar: () => void }) {
   const [lista, setLista] = useState<any[]>([]);
   const [colabs, setColabs] = useState<any[]>([]);
-  const [show, setShow] = useState(false);
   const [loading, setLoading] = useState(true);
   const cat = typeof window !== 'undefined' ? getCategoria() : null;
   const ehCO = cat === 'presidente' || cat === 'gerente';
@@ -52,15 +113,7 @@ export default function ManutencaoPage() {
   }, [reload]);
 
   return (
-    <Shell
-      eyebrow="Tarefas"
-      title="Pedidos de manutenção"
-      actions={
-        <Button size="sm" onClick={() => setShow((v) => !v)}>
-          {show ? <><X className="h-4 w-4" /> Fechar</> : <><Plus className="h-4 w-4" /> Novo pedido</>}
-        </Button>
-      }
-    >
+    <>
       <p className="mb-4 max-w-2xl text-sm text-muted-foreground">
         Registre equipamentos com defeito, lâmpadas queimadas ou mau funcionamento (até 3 fotos).
         O presidente/C&O acompanha, delega ao gerente e conclui.
@@ -69,9 +122,9 @@ export default function ManutencaoPage() {
       {show && (
         <div className="mb-5 max-w-xl">
           <NovoPedidoForm
-            onCancel={() => setShow(false)}
+            onCancel={aoFechar}
             onCreated={() => {
-              setShow(false);
+              aoFechar();
               reload();
             }}
           />
@@ -99,7 +152,7 @@ export default function ManutencaoPage() {
           ))}
         </div>
       )}
-    </Shell>
+    </>
   );
 }
 

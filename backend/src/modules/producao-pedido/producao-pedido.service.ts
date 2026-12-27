@@ -2025,6 +2025,8 @@ export class ProducaoPedidoService {
               ? [`COBRAR ${money(dados.cobrarCliente)}`]
               : [dados.semCusto ? 'NADA A COBRAR' : 'PAGO - NADA A COBRAR'],
       bandeiras: () => (dados.bandeiras ? [`Bandeira: ${dados.bandeiras}`] : []),
+      // O pacote da entrega (mig 628): o que os pratos contêm e as duas frases, separado do pagamento por um traço.
+      pacote: () => (Array.isArray(dados.pacote) && dados.pacote.length ? ['-'.repeat(24), ...dados.pacote.map(textoNaVia)] : []),
       qrcode: () => (dados.qrData ? [`@QR:${dados.qrData}`] : []),
       // Movimentos de caixa (Fase 3 — sangria/suprimento/fechamento)
       tipoMovimento: () => (dados.tipoMovimento ? [String(dados.tipoMovimento)] : []),
@@ -2061,6 +2063,16 @@ export class ProducaoPedidoService {
           ? [
               'Pedidos de dias anteriores:',
               `${Number(dados.recebidosOutroDia.pedidos)} recebido${Number(dados.recebidosOutroDia.pedidos) === 1 ? '' : 's'} - ${money(dados.recebidosOutroDia.valor)}`,
+            ]
+          : [],
+      // O que foi recebido no turno e NÃO entra na contagem (o Pix transferido, 27/12/2026): quem confere o papel não o procura na gaveta.
+      foraDoCaixa: () =>
+        Array.isArray(dados.foraDoCaixa) && dados.foraDoCaixa.length
+          ? [
+              'Fora do caixa:',
+              ...dados.foraDoCaixa.map(
+                (f: any) => `${textoNaVia(f?.rotulo ?? '')}: ${money(f?.valor)} (${Number(f?.vendas)} venda${Number(f?.vendas) === 1 ? '' : 's'})`,
+              ),
             ]
           : [],
       sangriasTotal: () => (dados.sangriasTotal != null ? [`Sangrias: -${money(dados.sangriasTotal)}`] : []),

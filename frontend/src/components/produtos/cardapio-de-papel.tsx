@@ -174,8 +174,8 @@ function Formulario({ dados, opcoes, aoMudar }: { dados: DadosDaGaveta; opcoes: 
               {dados.temAlergenos && (
                 <Escolha
                   tipo="checkbox"
-                  titulo="Os alérgenos"
-                  dica="Só dos produtos informados, com o recado da loja."
+                  titulo="Os alérgenos e avisos"
+                  dica="Onde falta informação, sai &quot;não informado&quot;. O asterisco do prato cru sai sempre."
                   marcada={opcoes.alergenos}
                   aoMudar={(v) => aoMudar({ alergenos: v })}
                 />

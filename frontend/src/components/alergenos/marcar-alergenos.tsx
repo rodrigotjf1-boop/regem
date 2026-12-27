@@ -48,7 +48,7 @@ function Chips({ titulo, itens, marcados, travados = [], alternar, rotuloId }: {
   );
 }
 
-function SimNaoGrupo({ rotulo, valor, aoMudar, sim, nao, idBase }: {
+export function SimNaoGrupo({ rotulo, valor, aoMudar, sim, nao, idBase }: {
   rotulo: string; valor: SimNao | null; aoMudar: (v: SimNao | null) => void; sim: string; nao: string; idBase: string;
 }) {
   const rid = `${idBase}-rotulo`;
@@ -117,7 +117,8 @@ export function MarcarAlergenos({ valor, aoMudar, modo, temFicha = false, travad
         ))}
       </div>
 
-      {comPode ? (
+      {/* O "pode conter" que a foto do rótulo preencheu depois também aparece. */}
+      {comPode || valor.podeConter.length > 0 ? (
         <div className="space-y-3 border-t border-border pt-3">
           <p className="text-sm font-semibold">{insumo ? 'Pode conter (está escrito no rótulo)' : 'Pode conter (contato no preparo)'}</p>
           {GRUPOS_DE_ALERGENOS.map(([grupo, itens], i) => (

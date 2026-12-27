@@ -96,7 +96,7 @@ import {
   proximaConferencia, motivoParaEsperar, avisarFalha, listaDaNuvem,
   CHAVE_DA_POSICAO, posicaoDaLista, proximaPosicao, juntarListas, pagamentosDaLista,
 } from './sync-pedidos-rapido.mjs';
-import { SQL_CONTAGEM_DA_IMPRESSAO, SQL_TIPO_DO_ID, consultaDasLinhasPorId } from './sync-consultas.mjs';
+import { SQL_BANCO_DESDE, SQL_CONTAGEM_DA_IMPRESSAO, SQL_TIPO_DO_ID, consultaDasLinhasPorId } from './sync-consultas.mjs';
 carregarEnvLocal(import.meta.url);
 
 const EDGE_DB = req('EDGE_DATABASE_URL');
@@ -363,6 +363,11 @@ const PUSH_TABLES = [
   { tabela: 'cozinha_decisao', cursor: 'updated_at' },
   { tabela: 'cozinha_oleo', cursor: 'updated_at' },
   { tabela: 'cozinha_amostra', cursor: 'updated_at' },
+  // A manutenção preventiva (mig 627): o que foi feito aqui, com ou sem internet, sobe com a hora de quem anotou.
+  { tabela: 'manutencao_config', cursor: 'updated_at' },
+  { tabela: 'manutencao_servico', cursor: 'updated_at' },
+  { tabela: 'manutencao_registro', cursor: 'updated_at' },
+  { tabela: 'aparelho_parada', cursor: 'updated_at' },
   { tabela: 'atendimento_chamado', cursor: 'atualizado_em' },
   // O "São dois pedidos" do pedido igual (mig 360): confirmado aqui, sobe; a linha tem o id pela chave do pedido.
   { tabela: 'pedido_repetido_ok', cursor: 'updated_at' },
@@ -563,6 +568,7 @@ async function ensureState() {
   await pool.query(
     `create table if not exists sync_state (chave text primary key, valor text)`,
   );
+  await pool.query(SQL_BANCO_DESDE);
 }
 async function getState(k, d) {
   const r = await pool.query('select valor from sync_state where chave=$1', [k]);
@@ -3017,6 +3023,8 @@ async function restaurarSnapshot() {
   console.log('Restore (snapshot): baixando o arquivo da nuvem…');
   let total = 0, em = null, confirmada = false;
   try {
+    // O serviço que subiu com o banco fora não gravou quando ele nasceu (ERR-2060): grava aqui, antes de as vendas chegarem.
+    await pool.query(SQL_BANCO_DESDE);
     const res = await fetchT(`${CLOUD}/sync/snapshot`, { headers: { 'x-sync-token': TOKEN } }, SNAPSHOT_TIMEOUT_MS);
     if (!res.ok) throw new Error(`snapshot HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
     const gunzip = zlib.createGunzip();
@@ -4494,6 +4502,8 @@ const SO_NUVEM = new Set([
   'dados_codigo',
   'dados_arquivo',
   'dados_pin',
+  // O que o presidente respondeu de cada Pix transferido (mig 639, @cloud-only): a conta é dele, e a loja não tem esta tabela.
+  'pix_transferido_resposta',
   // A conciliação de vendas, taxas e banco (fase CN1, mig 619, @cloud-only; CN-17): os ajustes, a taxa combinada com o contrato,
   // o que cada canal informou, e o que a pessoa decidiu (o casamento, o ajuste, a marca e o mês fechado). O extrato do banco só
   // existe na nuvem (mig 499), e só ela grava e lê.

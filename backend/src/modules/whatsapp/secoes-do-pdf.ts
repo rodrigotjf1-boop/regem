@@ -23,7 +23,7 @@ export async function secoesDoPdf(db: { execute: (q: any) => Promise<any> }, ten
   const categorias: SecaoDoPdf[] = [];
   for (const c of linhas(catRows)) {
     const prods = await db.execute(sql`
-      select p.nome, p.descricao, ${sqlPrecoDoCardapio('p')} as "precoVenda",
+      select p.id, p.nome, p.descricao, ${sqlPrecoDoCardapio('p')} as "precoVenda",
              p.preco_promocional as "precoPromocional", p.imagem_ref as "imagemUrl"
         from produto p
        where p.tenant_id = ${tenantId} and p.deleted_at is null and coalesce(p.ativo, true) = true
@@ -39,7 +39,7 @@ export async function secoesDoPdf(db: { execute: (q: any) => Promise<any> }, ten
   // Produtos SEM categoria ativa nenhuma (nem a principal, nem uma do "Também aparece em") ficavam de fora — vão numa seção
   // "Outros" no fim, para o cardápio não sair incompleto.
   const semCat = await db.execute(sql`
-    select p.nome, p.descricao, ${sqlPrecoDoCardapio('p')} as "precoVenda",
+    select p.id, p.nome, p.descricao, ${sqlPrecoDoCardapio('p')} as "precoVenda",
            p.preco_promocional as "precoPromocional", p.imagem_ref as "imagemUrl"
       from produto p
      where p.tenant_id = ${tenantId} and p.deleted_at is null and coalesce(p.ativo, true) = true

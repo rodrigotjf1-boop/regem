@@ -12,12 +12,14 @@ import {
 } from '@/lib/leitura-da-etiqueta';
 import { dataParaEnviar } from '@/lib/dia-da-gaveta';
 import { chaveDaIntencao, donoDaIntencao, liberarIntencao, respostaDecidiu } from '@/lib/intencao-pendente';
+import { diasDesdeAFabricacao } from '@/lib/prazo-da-etiqueta';
 import { ErroDeLeitura } from '@/components/relatorios/pecas';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SkeletonList } from '@/components/ui/skeleton';
+import { AvisoDoPrazo, FaixaDoPrazo, podeVerPrazos, usePrazosDaEtiqueta, type LeituraDosPrazos } from './prazo-da-etiqueta';
 import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
 import {
   FiltroBusca, Filtros, ListaDados, NomeComApoio, Selo, Situacoes, TituloLista, Vazio,
@@ -256,6 +258,8 @@ export function EtiquetasSecao({
   // com "editar estoque"; ler, abrir, baixar e perda são do ponto de baixa (permissão "desperdício").
   const podeGerar = ['presidente', 'gerente', 'supervisao', 'suporte'].includes(getCategoria() ?? '') && podePerm('estoque', 'editar');
   const podeBaixar = podePerm('desperdicio');
+  // O prazo do cadastro contra o máximo do estado da loja (SA-7): lê à parte, e a falha dele não atrapalha a lista nem o "Gerar".
+  const prazos = usePrazosDaEtiqueta(podeVerPrazos());
   const ficha = (ligada: boolean) =>
     `min-h-10 whitespace-nowrap rounded-md border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
       ligada ? 'border-foreground bg-foreground text-background' : `border-input bg-card ${texto2} hover:text-foreground`
@@ -288,6 +292,7 @@ export function EtiquetasSecao({
               <Button type="button" variant="outline" size="sm" onClick={tentarDeNovo} disabled={tentando}>{tentando ? 'Tentando…' : 'Tentar de novo'}</Button>
             </div>
           )}
+          <FaixaDoPrazo leitura={prazos} voltarPara={ID_TITULO} />
           {podeBaixar && (
             <Card className="p-3">
               <form onSubmit={ler} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
@@ -355,7 +360,7 @@ export function EtiquetasSecao({
 
       {gerar && (
         <GerarEtiqueta fontes={fontes} fontesLidas={fontesLidas} erroFontes={erroFontes} aoTentarFontes={tentarDeNovo} tentando={tentando}
-          fonteInicial={gerar.fonte} aoFechar={() => setGerar(null)} aoGerar={() => { setGerar(null); reload(); }} />
+          prazos={prazos} fonteInicial={gerar.fonte} aoFechar={() => setGerar(null)} aoGerar={() => { setGerar(null); reload(); }} />
       )}
       {perda && (
         <PerdaDialogo etiqueta={perda} aoFechar={() => setPerda(null)}
@@ -399,13 +404,15 @@ function SituacoesDoServidor({ contagens, valor, aoMudar }: { contagens: Contage
 
 // ── gerar etiqueta (gaveta) ─────────────────────────────────────────────────────────────────
 function GerarEtiqueta({
-  fontes, fontesLidas, erroFontes, aoTentarFontes, tentando, fonteInicial, aoFechar, aoGerar,
+  fontes, fontesLidas, erroFontes, aoTentarFontes, tentando, prazos, fonteInicial, aoFechar, aoGerar,
 }: {
   fontes: Fontes;
   fontesLidas: boolean;
   erroFontes: string | null;
   aoTentarFontes: () => void;
   tentando: boolean;
+  /** O prazo de cada cadastro ao lado do máximo do estado (SA-7). Avisa; quem decide imprimir é a pessoa. */
+  prazos: LeituraDosPrazos;
   fonteInicial: string;
   aoFechar: () => void;
   aoGerar: () => void;
@@ -513,7 +520,8 @@ function GerarEtiqueta({
       rodape={
         <>
           <Button type="button" variant="outline" onClick={aoFechar}>{semFontes ? 'Fechar' : 'Cancelar'}</Button>
-          {!semFontes && <Button type="submit" form={formId} disabled={busy}>{busy ? 'Gerando…' : 'Gerar e imprimir'}</Button>}
+          {/* Com a troca do prazo a caminho, espera a resposta: a etiqueta sai com o prazo que a pessoa acabou de escolher. */}
+          {!semFontes && <Button type="submit" form={formId} disabled={busy || prazos.mudando}>{busy ? 'Gerando…' : prazos.mudando ? 'Mudando o prazo…' : 'Gerar e imprimir'}</Button>}
         </>
       }
     >
@@ -587,6 +595,8 @@ function GerarEtiqueta({
               Aberto: vale a data que vencer primeiro — hoje mais os dias depois de aberto ou a validade de fechado (no produto e na ficha, contada da fabricação).
             </p>
           )}
+          <AvisoDoPrazo leitura={prazos} fonteKey={fonteKey} tipoUso={tipoUso} desdeAFabricacao={diasDesdeAFabricacao(fabricacao, fontes.hoje)}
+            aoMudar={() => document.getElementById('etq-fonte')?.focus()} />
           <p className={`text-xs ${texto2}`}>A validade sai da fonte escolhida e o desenho, do modelo salvo em “Modelo”.</p>
           {erro && <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm font-medium">{erro}</p>}
         </form>

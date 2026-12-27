@@ -24,7 +24,7 @@ descrever('o recebimento do pedido entra inteiro ou não entra (Postgres)', () =
 
   afterAll(async () => {
     if (empresas.length) {
-      for (const t of ['pedido_externo_pagamento', 'pedido_externo', 'lancamento_caixa', 'comanda', 'caixa_sessao'])
+      for (const t of ['pedido_externo_pagamento', 'pedido_externo', 'lancamento_caixa', 'comanda', 'caixa_sessao', 'forma_pagamento'])
         await pool.query(`delete from ${t} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => {});
       await pool.query('delete from empresa where id = any($1::uuid[])', [empresas]).catch(() => {});
     }
@@ -98,6 +98,48 @@ descrever('o recebimento do pedido entra inteiro ou não entra (Postgres)', () =
     const x = await montar();
     await servico().finalizar(x.t, null, x.pedido, { pagamentos: DIVIDIDO });
     expect(await estado(x)).toEqual({ pago: true, forma: 'dinheiro + pix', divisao: 2, lancamentos: [{ s: x.sessao, forma: 'dinheiro', v: 25 }, { s: x.sessao, forma: 'pix', v: 15 }] });
+  });
+
+  // O PIX TRANSFERIDO (27/12/2026): vai direto para a conta do dono. A conferência (o comprovante visto) fica no lançamento, e sem ela nada
+  // é gravado — nem o aceite do pedido do totem, que vinha antes do recebimento.
+  const VISTA = { viuComprovante: true, donoConfirmou: true };
+  const conferencias = async (x: { t: string; comanda: string }) =>
+    q(`select forma, conferencia from lancamento_caixa where tenant_id = $1 and comanda_id = $2 order by lower(forma) collate "C"`, [x.t, x.comanda]);
+  const ligarPixTransferido = (t: string) => q(`insert into forma_pagamento (tenant_id, nome, tipo) values ($1, 'Pix transferido', 'pix_transferido')`, [t]);
+  const SEM_CONFERENCIA = { response: { code: 'PIX_TRANSFERIDO_SEM_CONFERENCIA' } };
+
+  it('Pix transferido na entrega: a forma única e a divisão guardam a conferência na linha certa', async () => {
+    const x = await montar();
+    await ligarPixTransferido(x.t);
+    await expect(servico().finalizar(x.t, null, x.pedido, { forma: 'Pix transferido' })).rejects.toMatchObject(SEM_CONFERENCIA);
+    await expect(servico().finalizar(x.t, null, x.pedido, { forma: 'Pix transferido', conferencia: { ...VISTA, pagador: 'Rui' } })).rejects.toMatchObject({ status: 400 });
+    expect(await estado(x)).toMatchObject({ pago: false, lancamentos: [{ s: null, forma: 'a_receber', v: 40 }] });
+    await servico().finalizar(x.t, null, x.pedido, { forma: 'Pix transferido', conferencia: VISTA });
+    expect(await estado(x)).toMatchObject({ pago: true, forma: 'pix transferido', lancamentos: [{ s: x.sessao, forma: 'pix transferido', v: 40 }] });
+    expect(await conferencias(x)).toEqual([{ forma: 'pix transferido', conferencia: VISTA }]);
+
+    const y = await montar();
+    await ligarPixTransferido(y.t);
+    await servico().finalizar(y.t, null, y.pedido, { pagamentos: [{ forma: 'dinheiro', valor: 25 }, { forma: 'Pix transferido', valor: 15, conferencia: VISTA }] });
+    expect(await conferencias(y)).toEqual([{ forma: 'dinheiro', conferencia: null }, { forma: 'Pix transferido', conferencia: VISTA }]);
+  });
+
+  it('Pix transferido na retirada e no totem pago no caixa: sem a conferência, o pedido não anda', async () => {
+    const x = await montar({ origem: 'pdv', status: 'pronto', tipo: 'retirada' });
+    await ligarPixTransferido(x.t);
+    await expect(servico().entregarBalcao(x.t, null, x.pedido, null, { forma: 'Pix transferido' })).rejects.toMatchObject(SEM_CONFERENCIA);
+    expect((await q(`select status from pedido_externo where id = $1`, [x.pedido]))[0].status).toBe('pronto');
+    await servico().entregarBalcao(x.t, null, x.pedido, null, { forma: 'Pix transferido', conferencia: VISTA });
+    expect(await conferencias(x)).toEqual([{ forma: 'Pix transferido', conferencia: VISTA }]);
+
+    const y = await montar({ origem: 'pdv', status: 'novo', tipo: 'retirada' });
+    await ligarPixTransferido(y.t);
+    await q(`update pedido_externo set canal = 'totem' where id = $1`, [y.pedido]);
+    await expect(servico().receberPagamentoTotem(y.t, null, y.pedido, null, 'Pix transferido', undefined)).rejects.toMatchObject(SEM_CONFERENCIA);
+    expect((await q(`select status from pedido_externo where id = $1`, [y.pedido]))[0].status).toBe('novo');
+    await q(`update pedido_externo set status = 'confirmado' where id = $1`, [y.pedido]);
+    await servico().receberPagamentoTotem(y.t, null, y.pedido, null, 'Pix transferido', undefined, VISTA);
+    expect((await conferencias(y))[0].conferencia).toEqual(VISTA);
   });
 
   it('a falha no meio não deixa pedido pago com o dinheiro fora do caixa, e a nova tentativa completa', async () => {

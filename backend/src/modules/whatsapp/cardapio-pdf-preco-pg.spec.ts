@@ -2,8 +2,10 @@
 // cliente do WhatsApp pede pelo cardápio digital, e o fechamento cobra o preço dele — o PDF com o do balcão anunciaria R$ 20 e o
 // pedido cobraria R$ 25. O desenho do PDF é trocado por um que só guarda o que recebeu; as consultas rodam no Postgres de verdade.
 const recebidos: any[] = [];
+const cabecalhos: any[] = [];
 jest.mock('./cardapio-pdf', () => ({
-  gerarCardapioPdf: jest.fn(async (_loja: unknown, categorias: unknown) => {
+  gerarCardapioPdf: jest.fn(async (loja: unknown, categorias: unknown) => {
+    cabecalhos.push(loja);
     recebidos.push(categorias);
     return Buffer.from('pdf');
   }),
@@ -12,7 +14,9 @@ jest.mock('./cardapio-pdf', () => ({
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { ASTERISCO } from '../../common/avisos-do-prato';
 import * as schema from '../../db/schema';
+import { paginasDoPdf } from '../cardapio-papel/paginas-do-pdf.teste-spec';
 import { WhatsappService } from './whatsapp.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -54,5 +58,26 @@ descrever('o PDF do cardápio pelo WhatsApp × o preço do cardápio digital (Po
     const precos = new Map<string, number>();
     for (const c of recebidos.at(-1)) for (const i of c.itens) precos.set(i.nome, Number(i.precoVenda));
     expect(Object.fromEntries(precos)).toEqual({ Lanche: 25, Refri: 8, Suco: 12 });
+    // Sem nenhuma marca, o PDF é o de sempre: nada no fim.
+    expect(cabecalhos.at(-1)).toEqual({ nome: 'Loja do PDF', logoUrl: null });
+  });
+
+  it('o prato cru ou mal passado leva o asterisco, nas duas consultas, e a frase da regra fecha o PDF', async () => {
+    const db = drizzle(pool, { schema }) as any;
+    await q(`update produto set cru = true where tenant_id = $1 and nome in ('Lanche', 'Suco')`, [T]);
+    try {
+      await (WhatsappService.prototype as any).pdfDoCardapio.call({ db }, T);
+      expect(recebidos.at(-1).flatMap((c: any) => c.itens.map((i: any) => i.nome)).sort()).toEqual(['Lanche *', 'Refri', 'Suco *']);
+      expect(cabecalhos.at(-1)).toEqual({ nome: 'Loja do PDF', logoUrl: null, pe: `* ${ASTERISCO}` });
+    } finally {
+      await q(`update produto set cru = null where tenant_id = $1`, [T]);
+    }
+    // O PDF de verdade: a frase inteira, também quando os itens enchem a página.
+    const { gerarCardapioPdf } = jest.requireActual('./cardapio-pdf');
+    for (const n of [1, 60]) {
+      const itens = Array.from({ length: n }, (_, i) => ({ nome: `Prato ${i + 1}`, precoVenda: 10 }));
+      const paginas = paginasDoPdf(await gerarCardapioPdf({ nome: 'Loja', pe: `* ${ASTERISCO}` }, [{ nome: 'Pratos', itens }]));
+      expect(paginas.join('\n').replace(/\s+/g, ' ')).toContain(`* ${ASTERISCO}`);
+    }
   });
 });

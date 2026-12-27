@@ -254,7 +254,7 @@ export function GavetaDoPapel({
             <Linha rotulo="Quem cuida">{p.quemCuida ?? 'Ninguém escolhido'}</Linha>
             <Linha rotulo="Quem abre">{p.quemAbreNaTela}</Linha>
           </dl>
-          {p.manutencaoPedida && <p className={`text-sm ${texto2}`}>Há um pedido de manutenção ligado a este papel (Tarefas › Pedidos de manutenção).</p>}
+          {p.manutencaoPedida && <p className={`text-sm ${texto2}`}>Há um pedido de manutenção ligado a este papel (Tarefas › Manutenção).</p>}
         </Secao>
 
         {p.historico.length > 0 && (

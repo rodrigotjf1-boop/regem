@@ -3,6 +3,7 @@ import {
   aReceberNoPainel,
   comandaDoAcerto,
   finalizaSozinhoEm,
+  formasNaPorta,
   fraseJaTemQuemLeva,
   grupoDaForma,
   oQueMudou,
@@ -351,5 +352,17 @@ describe('acerto do entregador — o cartão do KDS de despacho e o "Quem leva?"
   it('o "Quem leva?" do Painel com o pedido pago: nada a receber, nenhuma forma, e pode sair sem entregador', () => {
     const p = { ...entrega, pago: true, total: 40, formaPagamento: 'Dinheiro', pagamentos: [{ rotulo: 'Dinheiro', valor: 40, prepago: false }] };
     expect(aReceberNoPainel(p)).toEqual({ pedeQuemLeva: false, aReceber: 0, troco: 0, partes: [] });
+  });
+
+  // ERR-2061: "Finalizar e pagar" abria sempre em Dinheiro. A janela abre com a forma do pedido.
+  it.each([
+    ['Cartão de débito, com a bandeira', { formaPagamento: 'Cartão de débito', bandeira: 'Visa' }, [{ grupo: 'debito', rotulo: 'Débito', valor: 40, trocoPara: null, bandeira: 'Visa' }]],
+    ['o cartão que não diz qual', { formaPagamento: 'cartao' }, [{ grupo: 'cartao', rotulo: 'Cartão', valor: 40, trocoPara: null, bandeira: null }]],
+    ['Dinheiro com o troco', { formaPagamento: 'Dinheiro', trocoPara: '50.00' }, [{ grupo: 'dinheiro', rotulo: 'Dinheiro', valor: 40, trocoPara: 50, bandeira: null }]],
+    ['duas formas', { pagamentos: [{ rotulo: 'Pix', valor: 15, prepago: false }, { rotulo: 'MEAL_VOUCHER', valor: 25, prepago: false }] },
+      [{ grupo: 'pix', rotulo: 'Pix na maquininha', valor: 15, trocoPara: null, bandeira: null }, { grupo: 'vr', rotulo: 'Vale-refeição', valor: 25, trocoPara: null, bandeira: null }]],
+    ['já pago', { formaPagamento: 'Pix', pago: true }, null],
+  ])('a forma na porta: %s', (_, extra, partes) => {
+    expect(formasNaPorta({ ...entrega, total: '40.00', ...extra })).toEqual(partes);
   });
 });

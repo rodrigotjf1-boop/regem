@@ -11,18 +11,23 @@ import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo } from '@/components/ui/sobreposto';
 import { handleApiError } from '@/lib/api';
 import { apiCozinha } from '@/lib/api-cozinha';
-import type { Achado, Nomeado } from '@/lib/cozinha';
+import type { Nomeado } from '@/lib/cozinha';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 
 // ESCOLHER NO CADASTRO DA LOJA: os produtos do cardápio que vão na fritadeira (vários) ou o óleo do estoque (um). A busca é do servidor: o
-// cardápio inteiro não cabe na tela, e quando há mais do que aparece a tela diz.
+// cardápio inteiro não cabe na tela, e quando há mais do que aparece a tela diz. `procurar` troca a fonte (as tarefas do dia, na Manutenção).
 
 /** O óleo do estoque leva a unidade em que ele é contado. */
 export type Escolhido = Nomeado & { unidade?: string };
-type Leitura = { tipo: 'lendo' } | { tipo: 'erro'; msg: string } | { tipo: 'ok'; itens: Achado[]; temMais: boolean };
+type NaLista = Escolhido & { nota: string | null };
+type Leitura = { tipo: 'lendo' } | { tipo: 'erro'; msg: string } | { tipo: 'ok'; itens: NaLista[]; temMais: boolean };
 
 export function EscolherDoCadastro({
-  que,
+  que = 'produto',
+  procurar,
+  vazio,
+  maximo = Infinity,
+  feminino = false,
   titulo,
   rotulo,
   lojaId,
@@ -30,7 +35,14 @@ export function EscolherDoCadastro({
   aoEscolher,
   aoFechar,
 }: {
-  que: 'produto' | 'insumo';
+  que?: 'produto' | 'insumo';
+  procurar?: (busca: string) => Promise<{ itens: NaLista[]; temMais: boolean }>;
+  /** O que dizer quando a fonte não tem nada. */
+  vazio?: string;
+  /** Quantos cabem na escolha. */
+  maximo?: number;
+  /** "Nenhuma escolhida", "Usar estas". */
+  feminino?: boolean;
   titulo: string;
   rotulo: string;
   lojaId: string;
@@ -45,7 +57,11 @@ export function EscolherDoCadastro({
   const [l, setL] = useState<Leitura>({ tipo: 'lendo' });
   const [escolhidos, setEscolhidos] = useState<Escolhido[]>([...marcados]);
   const ler = useRef(soAMaisNova()).current;
+  const outraFonte = useRef(procurar);
+  outraFonte.current = procurar;
   const varios = que === 'produto';
+  const cheio = varios && escolhidos.length >= maximo;
+  const o = feminino ? 'a' : 'o';
 
   // Uma leitura quando a pessoa para de escrever, e não uma por letra.
   useEffect(() => {
@@ -55,7 +71,7 @@ export function EscolherDoCadastro({
   useEffect(() => {
     setL({ tipo: 'lendo' });
     void ler(
-      () => apiCozinha.procurar({ que, busca: pedida, lojaId }),
+      () => outraFonte.current?.(pedida) ?? apiCozinha.procurar({ que, busca: pedida, lojaId }),
       (r) => setL({ tipo: 'ok', ...r }),
       (e) => setL({ tipo: 'erro', msg: handleApiError(e, 'Não consegui procurar agora.') }),
     );
@@ -63,7 +79,7 @@ export function EscolherDoCadastro({
   }, [ler, que, pedida, lojaId, tentativa]);
 
   const tem = (id: string) => escolhidos.some((x) => x.id === id);
-  const marcar = ({ id, nome, unidade }: Achado) => setEscolhidos((antes) => (varios ? (tem(id) ? antes.filter((x) => x.id !== id) : [...antes, { id, nome }]) : [{ id, nome, unidade }]));
+  const marcar = ({ id, nome, unidade }: NaLista) => setEscolhidos((antes) => (varios ? (tem(id) ? antes.filter((x) => x.id !== id) : [...antes, { id, nome }]) : [{ id, nome, unidade }]));
   return (
     <Dialogo
       titulo={titulo}
@@ -83,7 +99,7 @@ export function EscolherDoCadastro({
               aoFechar();
             }}
           >
-            {varios ? 'Usar estes' : 'Usar este'}
+            {varios ? (feminino ? 'Usar estas' : 'Usar estes') : 'Usar este'}
           </Button>
         </>
       }
@@ -95,7 +111,8 @@ export function EscolherDoCadastro({
         </div>
         {varios && (
           <p className={texto2} role="status">
-            {escolhidos.length === 0 ? 'Nenhum escolhido.' : escolhidos.length === 1 ? '1 escolhido.' : `${escolhidos.length} escolhidos.`}
+            {escolhidos.length === 0 ? `Nenhum${feminino ? 'a' : ''} escolhid${o}.` : `${escolhidos.length} escolhid${o}${escolhidos.length === 1 ? '' : 's'}.`}
+            {cheio && ' É o máximo.'}
           </p>
         )}
         {l.tipo === 'lendo' && (
@@ -104,7 +121,7 @@ export function EscolherDoCadastro({
           </div>
         )}
         {l.tipo === 'erro' && <Falhou msg={l.msg} tentar={() => setTentativa((n) => n + 1)} />}
-        {l.tipo === 'ok' && !l.itens.length && <p>{pedida ? 'Nada com esse nome.' : varios ? 'Nenhum produto no cardápio desta loja.' : 'Nenhum insumo no estoque desta loja.'}</p>}
+        {l.tipo === 'ok' && !l.itens.length && <p>{pedida ? 'Nada com esse nome.' : (vazio ?? (varios ? 'Nenhum produto no cardápio desta loja.' : 'Nenhum insumo no estoque desta loja.'))}</p>}
         {l.tipo === 'ok' && l.itens.length > 0 && (
           <ul className="divide-y divide-border">
             {l.itens.map((x) => (
@@ -115,6 +132,7 @@ export function EscolherDoCadastro({
                     type={varios ? 'checkbox' : 'radio'}
                     name={varios ? undefined : grupo}
                     checked={tem(x.id)}
+                    disabled={cheio && !tem(x.id)}
                     onChange={() => marcar(x)}
                     className="mt-0.5 h-5 w-5 flex-none accent-[hsl(var(--primary))]"
                   />

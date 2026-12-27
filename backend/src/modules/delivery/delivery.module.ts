@@ -41,6 +41,8 @@ import { PagoEntregueProcessor } from './pago-entregue.processor';
 import { OfertaAoPrestadorController } from './oferta-ao-prestador.controller';
 import { OfertaAoPrestadorProcessor } from './oferta-ao-prestador.processor';
 import { OfertaAoPrestadorService } from './oferta-ao-prestador.service';
+import { PacoteDaEntregaController } from './pacote-da-entrega.controller';
+import { PacoteDaEntregaService } from './pacote-da-entrega.service';
 
 @Module({
   imports: [
@@ -62,7 +64,8 @@ import { OfertaAoPrestadorService } from './oferta-ao-prestador.service';
   controllers: [DeliveryController, DespachoPublicoController, DeliveryLojaController,
     EntregadoresAoVivoController,
     DeliveryAcertoController, // frente 2: o "Quem leva?", o acerto do entregador e os pedidos do dia e do turno
-    OfertaAoPrestadorController], // frente 5 da contratação: o pedido oferecido ao MEI prestador (mig 594)
+    OfertaAoPrestadorController, // frente 5 da contratação: o pedido oferecido ao MEI prestador (mig 594)
+    PacoteDaEntregaController], // o cartão "O pacote da entrega" de Avisos ao cliente e o papel de teste (mig 628)
   providers: [DeliveryService, SyncTokenGuard, CredencialDoTotemGuard, EdgePedidosProcessor,
     TotemExpiracaoProcessor, CloudFallbackProcessor, PedidoEnvioProcessor, EntregadoresAoVivoService,
     AvisoDeAtrasoProcessor, // o aviso automático de atraso (mig 347), só na nuvem
@@ -78,7 +81,8 @@ import { OfertaAoPrestadorService } from './oferta-ao-prestador.service';
     AcertoEntregadorService, // frente 2: o acerto do entregador com a loja e os pedidos do dia e do turno (sem migration)
     PagoEntregueProcessor, // AE-14: o pago entregue há 30 minutos finaliza sozinho, nos dois lados
     OfertaAoPrestadorService, // frente 5 da contratação: o pedido oferecido ao MEI prestador, nos dois lados (a loja pede à nuvem)
-    OfertaAoPrestadorProcessor], // a oferta que acabou sem resposta, só na nuvem
+    OfertaAoPrestadorProcessor, // a oferta que acabou sem resposta, só na nuvem
+    PacoteDaEntregaService], // o que o pacote da entrega contém e a frase do lacre, nos dois lados (mig 628)
   // PausaDoCanalService: o grupo "Pausa dos pedidos" dos ajustes do atendimento (F2, mig 393). AcertoEntregadorService: o que cada
   // entregador tem em aberto com a loja no fechamento do pagamento dele (AE-10, `EntregadorService.fechamentoEntregadores`).
   // OfertaAoPrestadorService: o MEI no app do entregador (`entregador/oferta-no-app.controller.ts` e a fila do `EntregadorService`).

@@ -7,9 +7,11 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
 import { comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
+import { ASTERISCO } from '../../common/avisos-do-prato';
 import { hojeISO } from '../../common/data';
 import { CardapioPapelController } from './cardapio-papel.controller';
 import { CardapioPapelService } from './cardapio-papel.service';
+import { paginasDoPdf } from './paginas-do-pdf.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -345,20 +347,43 @@ descrever('cardápio de papel (Postgres)', () => {
     await q(`delete from cardapio_config where tenant_id = $1`, [T]);
   });
 
-  it('com os alérgenos: só o produto informado leva a linha, e o pé manda perguntar', async () => {
+  it('o prato cru ou mal passado: o asterisco e a frase saem com ou sem os alérgenos, e nunca na lista da porta', async () => {
+    await q(`update produto set cru = true where id = $1`, [xBurger]);
+    try {
+      const braile = async (alergenos: boolean) => (await svc.gerar(pessoa(), lojaA, { ...MESA, tipo: 'braile', alergenos })).bytes.toString('utf8');
+      const sem = await braile(false);
+      expect(sem).toContain('X-Burger *. R$ 20,00.');
+      expect(sem).toContain(`\r\n* ${ASTERISCO}\r\n`);
+      expect(sem).not.toMatch(/alérgenos/i);
+      expect(await braile(true)).toContain('X-Burger *. R$ 20,00. Pão, carne e queijo. Adicionais: Bacon, mais R$ 5,00. Alérgenos: não informado.');
+      const pdf = async (tipo: string) => paginasDoPdf((await svc.gerar(pessoa(), lojaA, { ...MESA, tipo })).bytes).join('\n').replace(/\n/g, ' ');
+      expect(await pdf('mesa')).toContain(`* ${ASTERISCO}`);
+      const porta = await pdf('porta');
+      expect(porta).toContain('X-Burger');
+      expect(porta).not.toContain('*');
+      // O nome guardado com o preço é o puro: a marca não faz o papel parecer desatualizado.
+      const gravadas = await folhas();
+      for (const f of gravadas) expect(f.precos.map((p: any) => p.n)).toContain('X-Burger');
+    } finally {
+      await q(`update produto set cru = null where id = $1`, [xBurger]);
+    }
+  });
+
+  it('com os alérgenos: o informado diz o que contém, os outros "não informado", e o pé manda perguntar', async () => {
     const ajuste = { conferido: true, contem: ['Trigo', 'Leite'], podeConter: ['Soja'], gluten: 'sim', lactose: 'sim' };
     await q(`update produto set alergenos_ajuste = $2::jsonb where id = $1`, [xBurger, JSON.stringify(ajuste)]);
     try {
       expect((await svc.opcoes(pessoa())).temAlergenos).toBe(true);
       const texto = (await svc.gerar(pessoa(), lojaA, { ...MESA, tipo: 'braile', alergenos: true })).bytes.toString('utf8');
-      expect(texto).toContain('Contém trigo (glúten) e leite. Pode conter soja.');
-      expect(texto).toContain('Produto sem a linha dos alérgenos: pergunte à equipe. Os adicionais podem mudar os alérgenos. Nossa cozinha prepara');
+      expect(texto).toContain('CONTÉM: TRIGO, LEITE. PODE CONTER: SOJA. Contém glúten. Contém lactose.');
+      expect(texto).toContain('X-Salada. R$ 22,00. Alérgenos: não informado.');
+      expect(texto).toContain('Onde está "não informado" ou "a conferir", pergunte à equipe. Os adicionais podem mudar os alérgenos. Nossa cozinha prepara');
       expect(texto).not.toMatch(/não contém/i);
     } finally {
       await q(`update produto set alergenos_ajuste = null where id = $1`, [xBurger]);
     }
-    // Sem nenhum produto informado a folha não fala de alérgenos.
-    expect((await svc.gerar(pessoa(), lojaA, { ...MESA, tipo: 'braile', alergenos: true })).bytes.toString('utf8')).not.toContain('alérgenos');
+    // Quem não marcou nada recebe a folha de sempre: nenhuma palavra sobre alérgenos, nem "não informado".
+    expect((await svc.gerar(pessoa(), lojaA, { ...MESA, tipo: 'braile', alergenos: true })).bytes.toString('utf8')).not.toMatch(/alérgenos|não informado|\*/i);
   });
 
   it('sem produto para imprimir, diz por quê e não guarda folha', async () => {

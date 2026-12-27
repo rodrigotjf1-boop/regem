@@ -7,7 +7,7 @@ import { localizacaoAtual } from '@/lib/geo';
 import { ondePedirOsDados } from '@/lib/pedir-dados';
 import { CaminhosDosDados } from '@/components/loja/pedir-dados';
 import type { Cardapio } from './use-cardapio';
-import { brl, Foto, Ic, type NomeIcone } from './partes';
+import { brl, Foto, Ic, NomeDoPrato, type NomeIcone } from './partes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -42,7 +42,7 @@ export function Busca({ c }: { c: Cardapio }) {
                 <Foto src={p.imagemRef} />
               </span>
               <span>
-                <b>{p.nome}</b>
+                <b><NomeDoPrato p={p} /></b>
                 <small>{p.esgotado ? 'Esgotado' : brl(p.precoVenda)}</small>
               </span>
               <Ic n="chev" s={18} />

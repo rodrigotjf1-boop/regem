@@ -41,6 +41,8 @@ const FALA_NA_TELA = new Set(['text', 'interactive', 'button', 'template']);
 export function midiaNaTela(tipo: unknown, texto: unknown): string | null {
   const t = String(tipo ?? '').trim();
   if (!t || FALA_NA_TELA.has(t)) return null;
+  // A mensagem corrigida com o texto novo é fala ("✏️ …", `mensagem-corrigida.ts`); a antiga, gravada sem ele, segue com o aviso.
+  if (t === 'edit' && String(texto ?? '').trim()) return null;
   const nome = MIDIA_NA_TELA[t];
   if (nome) return nome;
   return String(texto ?? '').trim() ? null : 'outro';
@@ -66,7 +68,7 @@ export function previaNaLista(tipo: unknown, texto: unknown): string | null {
   const fala = String(texto ?? '').trim();
   if (!t || FALA_NA_TELA.has(t)) return fala || null;
   const rotulo = PREVIA[t];
-  if (!rotulo) return fala || null;
+  if (!rotulo || (t === 'edit' && fala)) return fala || null;
   // A localização guarda "[localização] lat,lng": a prévia fica só com o rótulo.
   return fala && t !== 'location' ? `${rotulo} · ${fala}` : rotulo;
 }

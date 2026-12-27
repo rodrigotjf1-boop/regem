@@ -8,6 +8,7 @@ import type { VistaDoRelatorioPublico } from './mister-relatorio';
 import type { RepasseDa99 } from './banco-repasses';
 import type { PedidoDeCancelamento } from './pedidos-de-cancelamento';
 import type { AjustesDaLoja, AjustesDoTempo, RelatorioDaSombra, TempoAgora } from './tempo-estimado';
+import type { CorpoDoRecebimento, ListaDoPix, PixRecebido, RespostaDoPix } from './pix-transferido';
 import type { RecadoNaLoja } from './recado-da-entrega';
 import type { Conferencia, RegraDaEscala, RegrasDaEscala } from './regras-da-escala';
 import type { ModoDaMontagem, Montagem, PreparoDaMontagem, Publicacao } from './escala-montagem';
@@ -918,10 +919,14 @@ async function uploadFile(path: string, file: File | null, campos?: Record<strin
 export const api = {
   get: (path: string) => req(path),
   upload: (file: File) => uploadFile('/midia/upload', file),
+  // A foto do rótulo de um insumo (Avisos ao cliente): só é lida, e não fica guardada.
+  fotoDoRotulo: (file: File) => uploadFile('/rotulos/foto', file) as unknown as Promise<unknown>,
   post: (path: string, body: Record<string, unknown>) =>
     req(path, { method: 'POST', body: JSON.stringify(body) }),
   patch: (path: string, body: Record<string, unknown>) =>
     req(path, { method: 'PATCH', body: JSON.stringify(body) }),
+  put: (path: string, body: Record<string, unknown>) =>
+    req(path, { method: 'PUT', body: JSON.stringify(body) }),
   del: (path: string) => req(path, { method: 'DELETE' }),
   // Workspace da empresa: pelo e-mail da loja, devolve nome, unidades e os
   // módulos do plano. É o passo anterior ao login (não exige sessão).
@@ -1184,7 +1189,13 @@ export const api = {
   // Gestão do catálogo › o totem (GoGeM) e a TV (RegeMBoard) — protótipo `regem-catalogo-totem-tv.html`. TT-1: a ligação
   // viva NESTA loja (`null` = não deu para ler agora; no servidor da loja vem da nuvem). Só gestão.
   canaisDoCatalogo: () =>
-    req('/integracoes/publicar/canais') as Promise<{ totem: boolean | null; tv: boolean | null; semConexao: boolean }>,
+    req('/integracoes/publicar/canais') as Promise<{
+      totem: boolean | null;
+      tv: boolean | null;
+      semConexao: boolean;
+      /** Só com o totem ligado: a etapa que ninguém completa, pelo id do produto (TT-11). */
+      naoFecham?: Record<string, { etapa: string; pede: number; tem: number }>;
+    }>,
   // TT-3/TT-10: depois de pausar, reativar ou editar, publica no totem na hora (no servidor da loja, os produtos sobem antes
   // para a nuvem). `publicado: false` = ficou guardado no Regem; a frase diz por quê.
   publicarNoTotem: (produtoIds: string[]) =>
@@ -1776,17 +1787,11 @@ export const api = {
   // Encomendas agrupadas por data (mig 186). data opcional (YYYY-MM-DD) filtra uma data.
   encomendasPorData: (data?: string) =>
     req(`/delivery/encomendas${data ? `?data=${encodeURIComponent(data)}` : ''}`),
-  entregarBalcao: (id: string, forma?: string, pagamentos?: { forma: string; valor: number; formaPagamentoId?: string }[]) =>
-    req(`/delivery/pedidos/${id}/entregar`, {
-      method: 'POST',
-      body: JSON.stringify({ forma, pagamentos }),
-    }),
+  entregarBalcao: (id: string, corpo: CorpoDoRecebimento = {}) =>
+    req(`/delivery/pedidos/${id}/entregar`, { method: 'POST', body: JSON.stringify(corpo) }),
   // Totem GoGeM (modo "após pagamento"): recebe o dinheiro e manda pra produção (sem concluir).
-  receberPagamentoTotem: (id: string, forma?: string, pagamentos?: { forma: string; valor: number; formaPagamentoId?: string }[]) =>
-    req(`/delivery/pedidos/${id}/receber-pagamento`, {
-      method: 'POST',
-      body: JSON.stringify({ forma, pagamentos }),
-    }),
+  receberPagamentoTotem: (id: string, corpo: CorpoDoRecebimento) =>
+    req(`/delivery/pedidos/${id}/receber-pagamento`, { method: 'POST', body: JSON.stringify(corpo) }),
   // Gestor alterna o modo de produção do totem (true = só após pagamento).
   setTotemModo: (aposPagamento: boolean) =>
     req('/delivery/totem-modo', {
@@ -1833,7 +1838,7 @@ export const api = {
       liberadoPor?: string;
       mensagem?: string;
     }>,
-  finalizarDelivery: (id: string, body?: { forma?: string; valorRecebido?: number; pagamentos?: { forma: string; valor: number; formaPagamentoId?: string }[] }) =>
+  finalizarDelivery: (id: string, body?: CorpoDoRecebimento) =>
     req(`/delivery/pedidos/${id}/finalizar`, { method: 'POST', body: JSON.stringify(body ?? {}) }),
   // Confirma a entrega por código: o do iFood/99 (validado no canal) e, desde 07/12/2026, o de 4 dígitos da entrega da loja.
   // Código certo → "entregue"; a conclusão segue no `finalizarDelivery`.
@@ -3109,6 +3114,10 @@ export const api = {
   empresaMinha: () => req('/empresas'),
   atualizarConfigEmpresa: (body: { mirrorDias?: number; snapshotHora?: string }) =>
     req('/empresas/config', { method: 'PATCH', body: JSON.stringify(body) }),
+  // O que foi direto para a conta do dono (Pix transferido): só o presidente, só na nuvem.
+  pixTransferido: () => req('/financeiro/pix-transferido') as Promise<ListaDoPix>,
+  responderPixTransferido: (id: string, body: { resposta: RespostaDoPix; versao: number }) =>
+    req(`/financeiro/pix-transferido/${id}/resposta`, { method: 'POST', body: JSON.stringify(body) }) as Promise<PixRecebido>,
   criarFormaPagamento: (body: Record<string, unknown>) =>
     req('/financeiro/formas-pagamento', { method: 'POST', body: JSON.stringify(body) }),
   atualizarFormaPagamento: (id: string, body: Record<string, unknown>) =>

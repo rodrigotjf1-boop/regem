@@ -9,6 +9,8 @@
 //    baixar o arquivo e ficavam restaurando=1 e pedido=0 — presos;
 //  • EDGE-R1-97 — a falha SÓ ao gravar `restaurado_em` (ou ao soltar a marca) depois do COMMIT: os dados ficavam no banco e a
 //    restauração constava como falha (e, no 2º caso, presa em "restaurando").
+//  • ERR-2060 (27/12/2026) — a instalação com banco novo: a carga trazia as vendas da noite e a rotina da impressão as mandava ao
+//    papel de novo (335 cupons), porque a memória do que já saiu é só da máquina.
 // O estado é conferido pela API de verdade (`EdgeService.statusRestauracao`/`solicitarRestauracao`) no mesmo banco.
 // `sync_state` não tem empresa e o daemon mexe nele: banco PRÓPRIO com as migrations do instalador (V6, ERR-329/ERR-451/ERR-990).
 // Prova no código antigo: `SYNC_DAEMON_DO_TESTE=<cópia do daemon de 345cb252 NA MESMA pasta>` — os casos do auditor reprovam e os
@@ -22,6 +24,8 @@ import { gzipSync } from 'node:zlib';
 import { Client, Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { EdgeService } from '../edge/edge.service';
+import { bancoDaLojaDesde } from '../../common/banco-da-loja';
+import { EdgeImpressaoProcessor } from '../vendas/edge-impressao.processor';
 
 const URL_PG = process.env.TEST_PG_URL;
 const descrever = URL_PG ? describe : describe.skip;
@@ -210,9 +214,10 @@ async function nuvemFalsa(op: { snapshot?: () => Buffer | null; aoPedir?: (camin
   return { srv, pedidos, url: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/v1` };
 }
 
-/** O arquivo da restauração: uma linha de `cliente`, com ou sem o marcador de fim. */
-function arquivoDeRestauracao(linha: any, comFim = true): Buffer {
-  const ndjson = [JSON.stringify({ __t: 'cliente' }), JSON.stringify(linha), ...(comFim ? [JSON.stringify({ __fim: true })] : [])].join('\n') + '\n';
+/** O arquivo da restauração: uma linha de `cliente` (ou as linhas de outra tabela), com ou sem o marcador de fim. */
+function arquivoDeRestauracao(linha: any, comFim = true, tabela = 'cliente'): Buffer {
+  const linhas = (Array.isArray(linha) ? linha : [linha]).map((l) => JSON.stringify(l));
+  const ndjson = [JSON.stringify({ __t: tabela }), ...linhas, ...(comFim ? [JSON.stringify({ __fim: true })] : [])].join('\n') + '\n';
   return gzipSync(Buffer.from(ndjson, 'utf8'));
 }
 
@@ -462,5 +467,100 @@ descrever('restauração no servidor da loja com o daemon de verdade (EDGE-R1-95
     expect(aplicada).toBe(true);
     expect(st).toMatchObject({ restaurando: false, livre: true, erro: null });
     expect(st.restauradoEm).toEqual(expect.any(String));
+  });
+
+  // ── ERR-2060: a instalação com banco novo não reimprime a noite ──────────────────────────────────────────
+
+  describe('ERR-2060 — a carga num banco novo e o papel', () => {
+    const MIN = 60_000;
+    const antes = (min: number) => new Date(Date.now() - min * MIN).toISOString();
+    const venda = (aberta: number, fechada: number) => ({
+      id: randomUUID(), tenant_id: empresa, status: 'fechada', total: '10.00',
+      aberta_em: antes(aberta), created_at: antes(aberta), fechada_em: antes(fechada), updated_at: antes(fechada),
+    });
+    const daNoite = () => venda(181, 180); // o servidor anterior imprimiu
+    const duranteAInstalacao = () => venda(6, 5); // feita na nuvem, com o servidor parado
+    const mesaPagaDepois = () => venda(200, 2); // aberta antes e paga na nuvem depois
+
+    /** O que a rotina de verdade manda ao papel agora (a montagem da via é outra peça: aqui só importa QUAIS vendas). */
+    async function noPapel(): Promise<string[]> {
+      const antesDoTeste = { modo: process.env.EDGE_MODE, loja: process.env.EDGE_UNIDADE_ID };
+      process.env.EDGE_MODE = 'true';
+      process.env.EDGE_UNIDADE_ID = '';
+      try {
+        const saiu: string[] = [];
+        const vendas: any = { materializarImpressaoLocal: async (_t: string, id: string) => (saiu.push(id), { enfileirados: 1, aviso: null }) };
+        await new EdgeImpressaoProcessor(drizzle(pool) as any, vendas).processar();
+        return saiu;
+      } finally {
+        if (antesDoTeste.modo === undefined) delete process.env.EDGE_MODE; else process.env.EDGE_MODE = antesDoTeste.modo;
+        if (antesDoTeste.loja === undefined) delete process.env.EDGE_UNIDADE_ID; else process.env.EDGE_UNIDADE_ID = antesDoTeste.loja;
+      }
+    }
+    async function carregar(linhas: any[]) {
+      await gravarEstado('restaurar_solicitado', '1');
+      await gravarEstado('restaurando', '0');
+      const nuvem = await nuvemFalsa({ snapshot: () => arquivoDeRestauracao(linhas, true, 'comanda') });
+      try {
+        const r = await umCiclo(URL_LOJA, nuvem.url);
+        expect(r.saida).toMatch(new RegExp(`Restore \\(snapshot\\) CONCLUÍDO — ${linhas.length} linha`));
+      } finally {
+        nuvem.srv.close();
+      }
+    }
+    const bancoNovo = () => q(`delete from sync_state where chave in ('batida_epoca', 'banco_desde')`);
+
+    beforeEach(async () => {
+      await gravarEstado('push_comanda', FUTURO);
+      await gravarEstado('push_comanda__id', 'ffffffff-ffff-ffff-ffff-ffffffffffff');
+      await q(`delete from impressao_edge_feito`);
+      await q(`delete from comanda where tenant_id = $1`, [empresa]);
+    });
+
+    it('banco novo: as vendas da noite não voltam ao papel; a feita durante a instalação e a mesa paga depois saem', async () => {
+      await bancoNovo();
+      const noite = [daNoite(), daNoite(), daNoite()];
+      const durante = duranteAInstalacao();
+      const mesa = mesaPagaDepois();
+      await carregar([...noite, durante, mesa]);
+      expect((await noPapel()).sort()).toEqual([durante.id, mesa.id].sort()); // antes: as cinco
+      expect(await noPapel()).toEqual([]); // e uma vez só
+    });
+
+    it('o banco que já existia fica sem a marca: a venda feita na nuvem numa queda longa continua saindo', async () => {
+      await bancoNovo();
+      await gravarEstado('batida_epoca', randomUUID());
+      const queda = daNoite();
+      await carregar([queda]);
+      expect(await bancoDaLojaDesde(drizzle(pool) as any)).toBeNull();
+      expect(await noPapel()).toEqual([queda.id]);
+    });
+
+    it('a marca é gravada uma vez: outra restauração, dias depois, não a muda', async () => {
+      await bancoNovo();
+      await gravarEstado('banco_desde', '2026-12-01T10:00:00Z');
+      await carregar([daNoite()]);
+      expect(await bancoDaLojaDesde(drizzle(pool) as any)).toBe('2026-12-01T10:00:00.000Z');
+      expect(await noPapel()).toHaveLength(1);
+    });
+
+    it('com o banco fora no começo do serviço, a restauração grava a marca antes de as vendas entrarem', async () => {
+      await bancoNovo();
+      await gravarEstado('restaurar_solicitado', '1');
+      await gravarEstado('restaurando', '0');
+      const px = await proxyDoBanco();
+      px.aberto = false;
+      const nuvem = await nuvemFalsa({ aoPedir: () => (px.aberto = true), snapshot: () => arquivoDeRestauracao([daNoite()], true, 'comanda') });
+      try {
+        const r = await servicoAte(urlPeloProxy(px), nuvem.url, 2).fim;
+        expect(r.saida).toMatch(/ensureState falhou no boot/);
+        expect(r.saida).toMatch(/Restore \(snapshot\) CONCLUÍDO — 1 linha/);
+      } finally {
+        nuvem.srv.close();
+        await px.fechar();
+      }
+      expect(await bancoDaLojaDesde(drizzle(pool) as any)).toEqual(expect.any(String));
+      expect(await noPapel()).toEqual([]);
+    });
   });
 });

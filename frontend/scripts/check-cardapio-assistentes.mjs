@@ -202,6 +202,39 @@ try {
     assert.deepEqual(secoes.map((s) => [s.name, s.hasMenuItem.map((i) => i.name)]), [['Bebidas', ['Milk-shake']], ['Sobremesas', ['Milk-shake']]]);
   });
 
+  await caso('os avisos do prato (mig 628): o mesmo texto da página, depois da descrição e nunca cortado; o asterisco no nome', () => {
+    const com = cardapio();
+    com.loja.fraseDeCautela = 'Em caso de alergia, fale com a equipe.';
+    com.loja.asterisco = `Estes itens são crus ou mal cozidos. ${'Consumo de risco. '.repeat(20)}`.trim();
+    com.produtos[0].avisos = { texto: 'CONTÉM: TRIGO, LEITE. Contém glúten. Contém lactose.', aConferir: 'A conferir: um ingrediente trocou de marca ou de fornecedor.', cru: false };
+    com.produtos[1].avisos = { texto: 'Nenhum alérgeno da lista, segundo os rótulos.', aConferir: null, cru: true };
+    com.produtos[2].avisos = { texto: 'Alérgenos: não informado.', aConferir: null, cru: false };
+    com.produtos[2].descricao = 'x'.repeat(400);
+    com.produtos[3].avisos = { texto: `CONTÉM: ${'CASTANHA-DE-CAJU, '.repeat(40)}SOJA.`, aConferir: null, cru: false };
+    const menu = C.dadosSchemaOrg(com, 'abc123def456').hasMenu;
+    const [xbacon, semGluten, monte] = menu.hasMenuSection[0].hasMenuItem;
+    assert.equal(xbacon.name, 'X-Bacon');
+    assert.equal(
+      xbacon.description,
+      'Pão brioche, 160 g, bacon e cheddar. CONTÉM: TRIGO, LEITE. Contém glúten. Contém lactose. A conferir: um ingrediente trocou de marca ou de fornecedor.',
+    );
+    assert.equal(semGluten.name, 'Burger sem glúten *');
+    assert.equal(semGluten.description, 'Nenhum alérgeno da lista, segundo os rótulos.');
+    assert.ok(monte.description.endsWith('… Alérgenos: não informado.'), 'a descrição comprida é cortada, o aviso não');
+    const refri = menu.hasMenuSection[1].hasMenuItem[0].description;
+    assert.ok(refri.startsWith('CONTÉM: ') && refri.endsWith(' SOJA.'), 'a lista de alérgenos sai inteira');
+    assert.equal(menu.description, `Os avisos valem para o produto como vem; os adicionais podem mudar. Em caso de alergia, fale com a equipe. * ${com.loja.asterisco}`);
+    // Sem ponto no fim da descrição, ele entra: o aviso é outra frase.
+    com.produtos[0].descricao = 'Pão, carne e queijo';
+    assert.ok(C.dadosSchemaOrg(com, 'abc123def456').hasMenu.hasMenuSection[0].hasMenuItem[0].description.startsWith('Pão, carne e queijo. CONTÉM: '));
+  });
+
+  await caso('a loja que não marcou nenhum aviso: os dados são os de sempre, sem palavra nova', () => {
+    const menu = C.dadosSchemaOrg(cardapio(), 'abc123def456').hasMenu;
+    assert.deepEqual(Object.keys(menu), ['@type', 'name', 'hasMenuSection']);
+    assert.doesNotMatch(JSON.stringify(menu), /não informado|avisos|\*/i);
+  });
+
   await caso('sem o nome da loja, nada de schema.org', () => {
     assert.equal(C.dadosSchemaOrg({ produtos: [] }, 'abc123def456'), null);
   });

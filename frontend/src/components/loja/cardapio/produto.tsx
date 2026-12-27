@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import type { CartItem } from '@/components/loja/tipos';
 import { OPCOES_TEMPLATE, type TemplateChave } from './tipos-template';
-import { brl, extrasDe, Foto, Ic, irAoCampo, pctDesconto, Preco, Qtd, selosDe } from './partes';
+import { brl, extrasDe, Foto, Ic, irAoCampo, NomeDoPrato, pctDesconto, Preco, Qtd, selosDe } from './partes';
 import { AlergenosDoProduto } from './alergenos-do-produto';
 import { precoNaTela } from './preco-anunciado';
 import { ehObrigatorio, etapaAtendida, linhaDaSacola, marcadasDeFabrica, permiteRepetir, quantasNaEtapa, type Escolhas } from './escolhas-do-produto';
@@ -258,12 +258,12 @@ export function ProdutoTela({
       {extras && <em>{extras}</em>}
     </div>
   );
-  // Alérgenos (mig 454, A4): só o produto "informado" traz o campo; os outros ficam como sempre. Os quatro modelos mostram
-  // o bloco logo depois dos selos.
+  // Alérgenos e avisos (mig 454 e 628): só na loja que marcou algum; as outras ficam como sempre. Os quatro modelos mostram o
+  // bloco logo depois dos selos.
   const linhaSelos = (
     <>
       {soSelos}
-      <AlergenosDoProduto a={sel.alergenos} frase={loja?.fraseDeCautela} />
+      <AlergenosDoProduto a={sel.alergenos} avisos={sel.avisos} frase={loja?.fraseDeCautela} asterisco={loja?.asterisco} />
     </>
   );
   const off = pctDesconto(anunciado);
@@ -302,7 +302,7 @@ export function ProdutoTela({
             </button>
           </div>
           <div className="g-pinfo">
-            <h2>{sel.nome}</h2>
+            <h2><NomeDoPrato p={sel} /></h2>
             {sel.descricao && <p>{sel.descricao}</p>}
             <span className="g-pr g-pr-g">
               <Preco p={anunciado} />
@@ -332,7 +332,7 @@ export function ProdutoTela({
             </div>
           )}
           <div className="b-pinfo">
-            <h2>{sel.nome}</h2>
+            <h2><NomeDoPrato p={sel} /></h2>
             {sel.descricao && <p>{sel.descricao}</p>}
             <span className="b-pr b-pr-g">
               {anunciado.precoDe != null && <s>{brl(anunciado.precoDe)}</s>}
@@ -363,7 +363,7 @@ export function ProdutoTela({
               </button>
             </div>
             <div className="o-pinfo">
-              <h2>{sel.nome}</h2>
+              <h2><NomeDoPrato p={sel} /></h2>
               {sel.descricao && <p>{sel.descricao}</p>}
               <span className="o-dp o-dp-g">
                 {anunciado.precoDe != null && <s>{brl(anunciado.precoDe)}</s>}
@@ -392,7 +392,7 @@ export function ProdutoTela({
               </div>
             )}
             <div>
-              <h2>{sel.nome}</h2>
+              <h2><NomeDoPrato p={sel} /></h2>
               {sel.descricao && <p>{sel.descricao}</p>}
               <span className="pr f-pr">
                 <Preco p={anunciado} />

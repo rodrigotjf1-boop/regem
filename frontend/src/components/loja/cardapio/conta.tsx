@@ -8,7 +8,7 @@ import { ondePedirOsDados } from '@/lib/pedir-dados';
 import { CaminhosDosDados } from '@/components/loja/pedir-dados';
 import { chaveDaIntencao, donoDaIntencao, liberarIntencao, respostaDecidiu, sessaoDoNavegador } from '@/lib/intencao-pendente';
 import type { Cardapio } from './use-cardapio';
-import { brl, Ic } from './partes';
+import { brl, Ic, NomeDoPrato } from './partes';
 import { AniversarioNoPerfil } from './aniversario-do-cliente';
 import { PrivacidadeNaConta } from './privacidade';
 import { EscolhasDaEntrada, type Promocoes } from './escolhas-da-entrada';
@@ -980,7 +980,7 @@ function AbaBeneficios({ c, perfil }: { c: Cardapio; perfil: any }) {
             <button key={p.id} type="button" className="c-card c-card-b" onClick={() => c.abrirProduto(p)}>
               <Ic n="tag" />
               <div>
-                <b>{p.nome}</b>
+                <b><NomeDoPrato p={p} /></b>
                 <small>
                   {brl(p.precoVenda)} · antes {brl(p.precoDe)}
                 </small>

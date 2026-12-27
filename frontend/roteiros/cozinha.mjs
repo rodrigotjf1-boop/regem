@@ -47,7 +47,7 @@ const PESSOAS = {
 };
 
 /** A "foto" do visor (PNG cinza com uma faixa clara): a tela a reduz de verdade antes de mandar. */
-function fotoDoVisor(nome = 'visor.png') {
+export function fotoDoVisor(nome = 'visor.png') {
   const [larg, alt] = [640, 480];
   const linhas = Buffer.alloc((larg + 1) * alt, 60);
   for (let y = 0; y < alt; y++) {
@@ -132,7 +132,7 @@ const servidor = (mudou = {}) => ({
 });
 const relogioDoServidor = (S) => AGORA + (Date.now() - S.inicio) + S.naFrente;
 /** A próxima chamada da rota fica sem resposta até o `soltar()`. */
-function segurar(S, rota) {
+export function segurar(S, rota) {
   let soltar;
   S.portoes[rota] = new Promise((r) => {
     soltar = r;
@@ -141,7 +141,7 @@ function segurar(S, rota) {
 }
 
 /** O corpo do envio: o arquivo pelo nome dele, ou o JSON. */
-function corpoDo(req) {
+export function corpoDo(req) {
   const cru = req.postDataBuffer();
   if (!cru?.length) return {};
   const fronteira = /boundary=(.+)$/.exec(req.headers()['content-type'] ?? '')?.[1];
@@ -301,6 +301,8 @@ function doResto(route, S, metodo, p) {
   if (p === '/modulos/meus') return responder(route, {});
   if (p === '/unidades') return responder(route, S.noAlto ? [{ ...soEsta(CENTRO)[0], tipo: 'matriz' }, { ...soEsta(NORTE)[0], tipo: 'filial' }] : []);
   if (p === '/tarefas-instancias/politica-foto') return responder(route, { conclusao: false, parcial: false });
+  // O cartão da manutenção, em Tarefas, com o lembrete da loja desligado.
+  if (p === '/manutencao/agenda/turno') return responder(route, { itens: [] });
   return responder(route, metodo === 'GET' ? [] : {});
 }
 
@@ -567,12 +569,13 @@ export default async function roteiroCozinha({ nav, base, ok, foto, larguras }) 
       main,
       [
         '5 equipamentos em uso', 'Horas de medir', '11:00, 13:00, 15:00 e 17:00', 'A rotina das medidas', 'Pedir as medidas', 'Fica em branco', 'As faixas', 'Você pode apertar, e não afrouxar.', 'Batata com queijo', 'Óleo de soja',
+        'Cardápio, etiqueta e entrega', 'Avisar na impressão da etiqueta', 'Frase do consumo imediato', 'Sai na via do pacote. Aqui a regra não pede.', 'Ligue a frase para escolher.', 'Sempre "não informado"',
         'Guardar as planilhas por', 'Sensor automático de temperatura', 'Última mudança dos ajustes: Marina Lopes',
       ],
       `${w}: os ajustes`,
     );
     await conferir(page, `${w}: os ajustes`, page.locator('#cozinha-ajustes-titulo'), 'main');
-    await tirar(page, 'ajustes', w < 700 ? 4600 : 2600);
+    await tirar(page, 'ajustes', w < 700 ? 5500 : 3200);
     g = await abrirPainel(page, botao(main, 'Incluir equipamento'), 'Incluir equipamento', `${w}: incluir equipamento`, ['Nome', 'Geladeira ou câmara fria', 'Freezer', 'Estufa ou balcão quente', 'Balcão frio']);
     await g.getByRole('radio', { name: /^Estufa ou balcão quente/ }).check();
     await mostra(g, ['Começo do serviço', 'Fim do serviço', 'No mínimo, em °C (opcional)', 'Em branco: acima de 60 °C.', 'Quente, acima de 60 °C, por até 6 horas.'], `${w}: a estufa pede o começo e o fim do serviço`);
@@ -693,14 +696,12 @@ export default async function roteiroCozinha({ nav, base, ok, foto, larguras }) 
     const conserto = secao(g, 'A terceira vez');
     S.cortes[CONSERTO] = 1;
     await botao(conserto, 'Abrir pedido de manutenção').click();
-    await mostra(conserto, ['Não deu para confirmar', 'O pedido pode ter entrado.'], 'sem resposta, a tela não abre outro pedido sozinha');
-    ok(!(await botao(conserto, 'Abrir pedido de manutenção').count()), 'nem oferece o botão de novo');
+    await mostra(conserto, ['Sem conexão com o servidor. Não deu para confirmar: tente de novo, e nada entra duas vezes.'], 'sem resposta, a tela não diz que abriu');
+    const doConserto = envios(S, CONSERTO)[0].id;
     await semAvisos(page);
-    await page.keyboard.press('Escape');
-    await botao(main, 'Abrir: Geladeira dos molhos').click();
     await botao(conserto, 'Abrir pedido de manutenção').click();
-    await mostra(conserto, ['Pedido aberto', 'Acompanhe em Tarefas › Pedidos de manutenção.'], 'o pedido de conserto abre');
-    await foi(() => envios(S, CONSERTO).at(-1), R['equipamento · molhos'].conserto.pedido, 'com as três medidas escritas e o equipamento');
+    await mostra(conserto, ['Pedido aberto', 'Acompanhe em Tarefas › Manutenção.'], 'o pedido de conserto abre');
+    ok((await mandou(() => envios(S, CONSERTO), R['equipamento · molhos'].conserto.pedido, 'com as três medidas escritas e o equipamento', 2)) === doConserto, 'e com o mesmo id da tentativa de antes');
     ok(S.envios.filter((e) => e.rota === CONSERTO).every((e) => e.loja === CENTRO.id), 'na loja do equipamento');
     await page.keyboard.press('Escape');
     await botao(main, 'Abrir: Geladeira dos molhos').click();
@@ -1212,6 +1213,40 @@ export default async function roteiroCozinha({ nav, base, ok, foto, larguras }) 
     ok(!(await amostra.count()), 'onde a regra não pede amostra, o ajuste não aparece');
     await foi(() => consultas(S, AJUSTES), [{ lojaId: NORTE.id }, { lojaId: CENTRO.id }], 'os ajustes de cada loja, pelo id');
     await fim(t, 'os ajustes das duas lojas');
+  }
+  {
+    // o aviso da etiqueta e a frase do pacote, que só escolhe a impressora depois de ligada
+    const t = await nosAjustes(1280, servidor(), NORTE.id);
+    const { page, S, main } = t;
+    const aviso = main.getByRole('switch', { name: 'Avisar na impressão da etiqueta', exact: true });
+    const frase = main.getByRole('switch', { name: 'Frase do consumo imediato', exact: true });
+    const onde = main.getByLabel('Onde a frase sai', { exact: true });
+    await mostra(
+      main,
+      ['Sai na via do pacote. Em São Paulo, é obrigatória a partir de 01/02.', 'A partir de 01/02, todo pacote leva o lacre e a frase.', 'Portaria CVS 3/2026', 'Ligue a frase para escolher.', 'É o que o cliente e o atendente leem.'],
+      'o que a regra do estado diz do pacote',
+    );
+    ok((await aviso.isChecked()) && !(await frase.isChecked()) && (await onde.isDisabled()), 'o aviso da etiqueta nasce ligado; a frase, desligada, e o lugar dela espera');
+    await frase.click();
+    ok(await ate(async () => !(await onde.isDisabled())), 'ligada a frase, dá para escolher onde ela sai');
+    const [balcao] = R['ajustes · Loja Norte'].opcoes.pacote.impressoras;
+    await onde.selectOption({ label: `Numa etiqueta, em ${balcao.nome}` });
+    await aviso.click();
+    await mostra(main, ['3 alterações ainda não salvas'], 'as três mudanças esperam na barra');
+    await botao(main, 'Salvar alterações').click();
+    ok(await avisou(page, 'Ajustes salvos.'), 'os ajustes do pacote foram salvos');
+    await foi(
+      () => envios(S, SALVAR),
+      [{ versao: R['ajustes · Loja Norte'].ajustes.versao, lojaId: NORTE.id, avisarEtiqueta: false, frasePacote: true, pacoteImpressoraId: balcao.id }],
+      'só os três ajustes vão ao servidor',
+    );
+    // a impressora escolhida saiu de uso: continua à vista, com o que acontece enquanto isso
+    const { opcoes } = S.ajustes[NORTE.id];
+    S.ajustes[NORTE.id] = { ...S.ajustes[NORTE.id], opcoes: { ...opcoes, pacote: { ...opcoes.pacote, impressoras: [{ ...balcao, emUso: false }] } } };
+    await page.reload();
+    await mostra(main, ['A impressora escolhida saiu de uso: a frase sai na via do pacote até você escolher outra.'], 'a impressora fora de uso é dita');
+    ok((await onde.evaluate((s) => s.selectedOptions[0].textContent)) === `${balcao.nome} (fora de uso)`, 'a escolha continua a que era');
+    await fim(t, 'os ajustes do pacote');
   }
   {
     // a leitura que falhou, e quem não pode

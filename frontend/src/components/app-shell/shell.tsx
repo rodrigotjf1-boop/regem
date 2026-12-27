@@ -163,7 +163,7 @@ const NAV: NavNode[] = [
       { href: '/meu-ponto', label: 'Meu ponto', icon: Clock, perm: 'meu_dia' },
       { href: '/meu-dia', label: 'Tarefas', icon: ListChecks, perm: 'meu_dia' },
       { href: '/ordens-producao', label: 'Pedidos de produção', icon: Flame, perm: 'producao_kds' },
-      { href: '/manutencao', label: 'Pedidos de manutenção', icon: Wrench, perm: 'manutencao' },
+      { href: '/manutencao', label: 'Manutenção', icon: Wrench, perm: 'manutencao' },
     ],
   },
   { href: '/escala', label: 'Escalas', icon: CalendarDays, perm: 'escalas', tambem: ['/escala/regras', '/escala/montar'] },
@@ -225,6 +225,9 @@ const NAV: NavNode[] = [
       { href: '/impressao', label: 'Impressoras e cupons', icon: Printer, perm: 'impressoras' },
       // A rotina das medidas, as faixas e o tempo de guardar: o gerente cuida da loja dele. As medidas ficam em Checklist & registros.
       { href: '/config/cozinha', label: 'Cozinha e alimentos', icon: Thermometer, perm: 'checklist', soGestao: true },
+      // O lembrete da agenda, a folga da equipe e quem vê quanto custou: só o presidente muda, e só ele vê o item. A página diz isso a quem
+      // chegar pelo endereço.
+      { href: '/config/manutencao', label: 'Manutenção', icon: Wrench, perm: 'manutencao', soPres: true },
       // Os ajustes do pedido pronto e do aviso de preço (compras prontas, mig 623).
       { href: '/compras-config', label: 'Compras', icon: PackageCheck, perm: 'estoque', soPres: true, soNuvem: true, soLigado: 'compras_prontas' },
       // O aviso, a clínica de cada loja e como a pessoa confirma (saúde e segurança, mig 632). A equipe fica em Pessoas.

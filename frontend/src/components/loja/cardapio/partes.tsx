@@ -50,6 +50,24 @@ export function Ic({ n, s = 20 }: { n: NomeIcone; s?: number }) {
 export { brl };
 
 /**
+ * O nome do prato como o cardápio escreve: o cru ou mal passado leva o asterisco (mig 628), com a frase dele no pé
+ * (`PeDosAvisos`). A sacola, o pedido, a cozinha e o texto dos botões ficam com o nome puro.
+ */
+export function NomeDoPrato({ p }: { p: any }) {
+  return (
+    <>
+      {p?.nome}
+      {p?.avisos?.cru === true && '\u00A0*'}
+    </>
+  );
+}
+
+/** A frase do asterisco, no pé da vitrine: só no cardápio em que algum nome o leva. */
+export function PeDosAvisos({ loja }: { loja: any }) {
+  return loja?.asterisco ? <p className="p-ast">* {loja.asterisco}</p> : null;
+}
+
+/**
  * Foto do produto; sem foto, um quadro neutro (nunca um emoji).
  * `enfeite` e `produtoId` só servem aos eventos sazonais (acessório em 1 a cada 3 fotos da vitrine
  * e o ovo da Páscoa): sem evento no ar, não desenham nada.

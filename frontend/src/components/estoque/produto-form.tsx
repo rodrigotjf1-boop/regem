@@ -14,7 +14,10 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Gaveta } from '@/components/ui/sobreposto';
 import { MarcarAlergenos } from '@/components/alergenos/marcar-alergenos';
-import { marcacaoDe, marcacaoVazia, type MarcacaoDeAlergenos } from '@/lib/alergenos';
+import { PerguntaDoAlcool } from '@/components/alergenos/pergunta-do-alcool';
+import { Faixa } from '@/components/financeiro/contas/pecas';
+import { marcacaoDe, type MarcacaoDeAlergenos, type SimNao } from '@/lib/alergenos';
+import { alcoolGravado, corpoDoCadastro, quemConferiu, trocaNoCadastro } from '@/lib/rotulo-do-insumo';
 import { arredondarInformado, unidadesDoProduto } from '@/lib/conversao-unidade';
 import { avisosDasConversoes, TOM_DO_AVISO } from '@/lib/aviso-conversao';
 import { MARCAS_MAX, MARCA_MAX, chaveDaMarca, juntarMarca, marcasDe } from '@/lib/produto-compra';
@@ -114,8 +117,10 @@ export function ProdutoForm({
   // Como o produto é COMPRADO (mig 311). O nome acima continua o da ficha técnica.
   const [nomeComercial, setNomeComercial] = useState<string>(item?.nomeComercial ?? '');
   const [marcas, setMarcas] = useState<string[]>(() => marcasDe(item));
-  // Alérgenos pelo rótulo (mig 454): a marcação vazia vai como null ("ninguém conferiu").
+  // O que o rótulo diz (migs 454 e 628): os alérgenos, o álcool e a conferência do rótulo novo. Sem resposta = "ninguém conferiu".
   const [alergenos, setAlergenos] = useState<MarcacaoDeAlergenos>(() => marcacaoDe(item?.alergenos));
+  const [alcool, setAlcool] = useState<SimNao | null>(() => alcoolGravado(item));
+  const [conferiu, setConferiu] = useState(false);
   const [novaMarca, setNovaMarca] = useState('');
   // FEITO NA LOJA (mig 314): a ficha técnica que produz este produto ('' = produto comprado).
   const [fichaId, setFichaId] = useState<string>(item?.fichaId ?? '');
@@ -211,6 +216,10 @@ export function ProdutoForm({
     }
   }
 
+  // A marca ainda em digitação não entra na pergunta: ela mudaria a cada letra.
+  const rotuloNovo = trocaNoCadastro(item, { marcas, fornecedorIds });
+  const conferidoPor = quemConferiu(item);
+
   function adicionarMarca() {
     setMarcas((l) => juntarMarca(l, novaMarca));
     setNovaMarca('');
@@ -228,7 +237,7 @@ export function ProdutoForm({
       nome: nome.trim(),
       nomeComercial: nomeComercial.trim(), // vazio limpa: a compra volta a usar o nome do produto
       marcas: juntarMarca(marcas, novaMarca), // a marca digitada e ainda não adicionada entra junto
-      alergenos: marcacaoVazia(alergenos) ? null : alergenos, // mig 454: null = ninguém conferiu
+      ...corpoDoCadastro(item, { alergenos, alcool, conferiu }, rotuloNovo), // migs 454 e 628: na edição, só o que mudou
       fichaId: fichaId || null, // null desfaz a ligação
       unidadeMedida: unidade || undefined,
       estoqueMinimo: estoqueMinimo ? Number(estoqueMinimo) : undefined,
@@ -472,7 +481,7 @@ export function ProdutoForm({
               )}
               {item?.minimoDaLoja && (
                 <p className={ajuda}>
-                  Mínimo desta loja.{item?.unidadeId == null ? ' Cadastro compartilhado: nesta loja só o estoque mínimo é salvo.' : ''}
+                  Mínimo desta loja.{item?.unidadeId == null ? ' Cadastro compartilhado: nesta loja só são salvos o estoque mínimo e o que o rótulo diz.' : ''}
                 </p>
               )}
             </div>
@@ -578,16 +587,29 @@ export function ProdutoForm({
           )}
         </div>
 
-        {/* Alérgenos pelo rótulo (mig 454, A1): marca-se aqui uma vez e todos os produtos do cardápio que usam este insumo
-            na ficha técnica herdam. */}
+        {/* Alérgenos e álcool pelo rótulo (mig 454, A1; mig 628): marca-se aqui uma vez e todos os produtos do cardápio que usam
+            este insumo na ficha técnica herdam. O rótulo de outra marca ou de outro fornecedor pede outra conferência. */}
         <section className="space-y-3 border-t border-border pt-4" aria-labelledby="item-estoque-alergenos-titulo">
           <div>
-            <h3 id="item-estoque-alergenos-titulo" className="font-display text-sm font-bold">Alérgenos e restrições</h3>
+            <h3 id="item-estoque-alergenos-titulo" className="font-display text-sm font-bold">Alérgenos, álcool e restrições</h3>
             <p className={ajuda}>
               Pelo rótulo. Os produtos do cardápio que usam este insumo na ficha técnica herdam o que você marcar aqui — e o
               atendente virtual responde por isso quando o cliente pergunta.
             </p>
           </div>
+          {rotuloNovo ? (
+            <Faixa tom="aviso" titulo="Olhe o rótulo novo">
+              <p>{rotuloNovo} Enquanto ninguém confere, o que o antigo diz que não contém deixa de valer.</p>
+              <label className="mt-1 flex min-h-11 items-center gap-2 font-medium">
+                <input type="checkbox" className="h-4 w-4 accent-primary" checked={conferiu} onChange={(e) => setConferiu(e.target.checked)} />
+                Conferi com o rótulo novo
+              </label>
+            </Faixa>
+          ) : (
+            conferidoPor && <p className={ajuda}>{conferidoPor}</p>
+          )}
+          {item?.pareceAlcool && <Faixa tom="info">O nome lembra bebida alcoólica, e ninguém respondeu. Responda abaixo.</Faixa>}
+          <PerguntaDoAlcool valor={alcool} aoMudar={setAlcool} />
           <MarcarAlergenos modo="insumo" valor={alergenos} aoMudar={setAlergenos} />
         </section>
 

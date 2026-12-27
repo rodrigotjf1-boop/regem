@@ -7,10 +7,12 @@ import { RequirePerm } from '../../auth/require-perm.decorator';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { AuthUser } from '../../auth/auth-user';
-import { PedidoManutencaoService } from './pedido-manutencao.service';
+import { PedidoManutencaoService, type QuemMuda } from './pedido-manutencao.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const CO = ['presidente', 'gerente'];
+/** Quem muda, e em qual loja: a do seletor (o presidente) ou a da pessoa. */
+const quem = (user: AuthUser, loja: string | null): QuemMuda => ({ tenantId: user.tenantId, atorId: user.colaboradorId ?? null, atorPerfil: user.categoria, loja });
 
 @Controller('manutencao')
 @UseGuards(JwtAuthGuard, RolesGuard, PermissoesGuard)
@@ -33,32 +35,32 @@ export class PedidoManutencaoController {
     return this.service.listar(user.tenantId, atual);
   }
 
-  // ---- Gestão (C&O / gerente delegado) ----
+  // ---- Gestão (C&O / gerente delegado) ---- Cada um só alcança o pedido da loja em uso, como na lista.
   @Post(':id/delegar')
   @UseGuards(RolesGuard)
   @Roles(...CO)
-  delegar(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
-    return this.service.delegar(user.tenantId, user.colaboradorId!, user.categoria, id, dto?.responsavelId);
+  delegar(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.service.delegar(quem(user, atual), id, dto?.responsavelId);
   }
 
   @Post(':id/status')
   @UseGuards(RolesGuard)
   @Roles(...CO)
-  status(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
-    return this.service.mudarStatus(user.tenantId, user.colaboradorId!, user.categoria, id, dto?.status, dto?.motivo);
+  status(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.service.mudarStatus(quem(user, atual), id, dto?.status, dto?.motivo);
   }
 
   @Post(':id/decisao-15d')
   @UseGuards(RolesGuard)
   @Roles(...CO)
-  decisao(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
-    return this.service.decidir15d(user.tenantId, user.colaboradorId!, user.categoria, id, dto?.decisao);
+  decisao(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.service.decidir15d(quem(user, atual), id, dto?.decisao);
   }
 
   @Post(':id/excluir')
   @UseGuards(RolesGuard)
   @Roles(...CO)
-  excluir(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
-    return this.service.excluir(user.tenantId, user.colaboradorId!, user.categoria, id, dto?.motivo);
+  excluir(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.service.excluir(quem(user, atual), id, dto?.motivo);
   }
 }

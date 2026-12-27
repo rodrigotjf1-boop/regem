@@ -4,6 +4,8 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { foraDaEmpresa } from '../../db/pool-com-empresa';
 import { cardapioConfig, pedidoExterno } from '../../db/schema';
 import { gerarCardapioPdf } from './cardapio-pdf';
+import { ASTERISCO, nomeNoCardapio } from '../../common/avisos-do-prato';
+import { lerAlergenosDoCardapio } from '../cardapio/alergenos-do-cardapio';
 import { fetchExterno } from '../../common/fetch-externo';
 import {
   CABECALHO_ASSINATURA_EVOLUTION,
@@ -72,6 +74,7 @@ import {
 } from './conversa-na-tela';
 import { lerCorpoAte } from '../../common/ssrf-guard';
 import { secoesDoPdf } from './secoes-do-pdf';
+import { motivoDoCancelamentoParaOCliente } from '../cardapio/motivo-do-cancelamento';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Onboarding do WhatsApp da loja via Evolution API (v2):
@@ -1039,9 +1042,16 @@ export class WhatsappService {
     if (!categorias.length)
       throw new BadRequestException('O cardápio não tem itens ativos para enviar.');
 
+    // Cru ou mal passado (SA-9 da segurança dos alimentos): o asterisco no nome e a frase da regra no fim, como no link. Sem
+    // conseguir ler as marcas, o PDF sai como antes: é um resumo que leva ao cardápio.
+    const avisos = await lerAlergenosDoCardapio(this.db, tenantId).catch((e: any) => {
+      this.logger.warn(`PDF do cardápio: as marcas dos pratos não foram lidas (${e?.message ?? e})`);
+      return null;
+    });
+    const cru = (i: any) => avisos?.get(String(i.id))?.cru === true;
     const pdf = await gerarCardapioPdf(
-      { nome: cfg.nome || 'Cardápio', logoUrl: cfg.logo },
-      categorias,
+      { nome: cfg.nome || 'Cardápio', logoUrl: cfg.logo, ...(categorias.some((c) => c.itens.some(cru)) ? { pe: `* ${ASTERISCO}` } : {}) },
+      categorias.map((c) => ({ ...c, itens: c.itens.map((i: any) => ({ ...i, nome: nomeNoCardapio(i.nome, { cru: cru(i) }) })) })),
     );
     const arquivo = `cardapio-${(cfg.nome || 'loja').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24)}.pdf`;
     return { pdf, arquivo, legenda: `Cardápio · ${cfg.nome || ''}`.trim(), itens: categorias.reduce((n, c) => n + c.itens.length, 0) };
@@ -1084,7 +1094,14 @@ export class WhatsappService {
   // ===== Resolver multi-tenant (o n8n chama por instância; protegido por secret) =====
   // Texto legível do status de um pedido (o robô repassa ao cliente).
   private textoStatusPedido(
-    p: { status: string; statusPagamento: string | null; tipo: string | null; retiradaTipo?: string | null; agendamento?: Date | string | null },
+    p: {
+      status: string;
+      statusPagamento: string | null;
+      tipo: string | null;
+      retiradaTipo?: string | null;
+      agendamento?: Date | string | null;
+      motivoCancelamento?: string | null;
+    },
     cfg?: { tempoEntregaMin?: number | null; tempoRetiradaMin?: number | null } | null,
   ): string {
     const entrega = p.tipo === 'entrega';
@@ -1094,9 +1111,14 @@ export class WhatsappService {
     if (p.status === 'cancelado') {
       // pago online: a nuvem pede o estorno total ao gateway sozinha (mig 372, `cardapio/estorno-pix.service.ts`) — o mesmo
       // texto da página do pedido (`frontend/.../texto-do-estorno.ts`)
+      // Por que foi cancelado (ERR-2054): a frase da lista, nunca o texto que a equipe escreveu (`motivo-do-cancelamento.ts`).
+      const porque = motivoDoCancelamentoParaOCliente(p.motivoCancelamento);
+      const cancelado = porque == null ? 'Seu pedido foi cancelado. O motivo quem explica é a equipe da loja.' : `Seu pedido foi cancelado${porque}.`;
       if (p.statusPagamento === 'aprovado')
-        return 'Seu pedido foi cancelado. O valor pago no Pix será devolvido automaticamente para a mesma conta, pela instituição financeira — costuma cair em poucos minutos.';
-      return `Seu pedido foi cancelado${p.statusPagamento === 'aguardando' ? ' por falta de pagamento no prazo' : ''}.`;
+        return `${cancelado} O valor pago no Pix será devolvido automaticamente para a mesma conta, pela instituição financeira — costuma cair em poucos minutos.`;
+      // O Pix que venceu; o cancelado pela loja ainda esperando o Pix leva o motivo dele.
+      if (p.statusPagamento === 'aguardando' && (!p.motivoCancelamento || /no prazo/i.test(p.motivoCancelamento))) return 'Seu pedido foi cancelado por falta de pagamento no prazo.';
+      return cancelado;
     }
     if (p.status === 'novo')
       return p.statusPagamento === 'aguardando'
@@ -1212,6 +1234,7 @@ export class WhatsappService {
             tipo: pedidoExterno.tipo,
             retiradaTipo: pedidoExterno.retiradaTipo,
             agendamento: pedidoExterno.agendamento,
+            motivoCancelamento: pedidoExterno.motivoCancelamento,
           })
           .from(pedidoExterno)
           .where(and(eq(pedidoExterno.tenantId, cfg.tenantId), onde, doTelefone))
@@ -1313,6 +1336,8 @@ export class WhatsappService {
       displayId: pedidoExterno.displayId,
       status: pedidoExterno.status,
       statusPagamento: pedidoExterno.statusPagamento,
+      // Por que foi cancelado: só a frase da lista vai ao robô, no `statusTexto` (ERR-2054). O texto da equipe não sai daqui.
+      motivoCancelamento: pedidoExterno.motivoCancelamento,
       tipo: pedidoExterno.tipo,
       total: pedidoExterno.total,
       entregadorId: pedidoExterno.entregadorId,
@@ -1348,7 +1373,7 @@ export class WhatsappService {
     const comNome = await comNomeDoEntregadorParaOCliente(this.db, cfg.tenantId, rows);
     return comNome.map((r: any) => {
       // O que só servia à conta não segue para o robô (o token, o pedido cru, o id, o nome do pedido).
-      const { id, canal: _c, raw: _r, rastreioToken: _t, confirmadoEm: _a, prontoEm: _p, despachadoEm: _d, agendamento: _g, retiradaTipo: _rt, unidadeId: _u, endereco: _e, enderecoReferencia: _er, clienteNome: _n, ...resto } = r;
+      const { id, canal: _c, raw: _r, rastreioToken: _t, confirmadoEm: _a, prontoEm: _p, despachadoEm: _d, agendamento: _g, retiradaTipo: _rt, unidadeId: _u, endereco: _e, enderecoReferencia: _er, clienteNome: _n, motivoCancelamento: _m, ...resto } = r;
       const a = acompanhar.get(String(id));
       // O número que o cliente recebeu e de onde ele pediu (ERR-1893): a senha do dia (`numero`) é da loja.
       // O endereço que está NO PEDIDO (25/12/2026): o resumo o mostrou e, minutos depois, o atendente disse que não conseguia vê-lo.

@@ -168,8 +168,11 @@ descrever('as respostas que os roteiros de tela da cozinha usam (Postgres)', () 
     guardar('planilha · janeiro', await marina.planilha());
     guardar('planilha · dezembro', await marina.planilha({ mes: '2026-12' }));
     guardar('planilha · Loja Norte', await semLoja.planilha({ lojaId: norte }));
+    for (const loja of e.lojas)
+      await c.q(`insert into equipamento (tenant_id, unidade_id, tipo, nome, token, host) values ($1, $2, 'impressora', 'Impressora do balcão', $3, '192.0.2.10')`, [e.t, loja, randomUUID()]);
     guardar('ajustes · Loja Centro', await semLoja.ajustes());
     guardar('ajustes · Loja Norte', await semLoja.ajustes({ lojaId: norte }));
+    await c.q(`update equipamento set ativo = false where tenant_id = $1 and unidade_id = $2`, [e.t, norte]); // mais abaixo, a Loja Norte pede a etiqueta sem impressora
 
     // ── cada anotação ──
     c.agora(`${HOJE} 10:41`);

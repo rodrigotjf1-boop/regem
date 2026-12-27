@@ -169,6 +169,7 @@ export const CAMPOS_CATALOGO: { key: string; label: string; grupo: GrupoPerfil }
   { key: 'pagamento', label: 'Forma de pagamento (troco se dinheiro)', grupo: 'cliente' },
   { key: 'troco', label: 'Troco (dinheiro: valor e quanto levar)', grupo: 'cliente' },
   { key: 'bandeiras', label: 'Bandeiras', grupo: 'cliente' },
+  { key: 'pacote', label: 'Pacote da entrega (o que contém e o lacre)', grupo: 'cliente' },
   { key: 'avisoFiscal', label: 'Aviso fiscal / dados fiscais', grupo: 'cliente' },
   { key: 'qrcode', label: 'QR code (entregador/pesquisa/link)', grupo: 'cliente' },
   // Movimentos de caixa (sangria/suprimento/fechamento)
@@ -183,6 +184,7 @@ export const CAMPOS_CATALOGO: { key: string; label: string; grupo: GrupoPerfil }
   { key: 'aberturaValor', label: 'Valor de abertura', grupo: 'caixa' },
   { key: 'totalPorForma', label: 'Por forma de pagamento (esperado, contado e diferença)', grupo: 'caixa' },
   { key: 'recebidosOutroDia', label: 'Pedidos de dias anteriores recebidos no turno', grupo: 'caixa' },
+  { key: 'foraDoCaixa', label: 'Recebido fora do caixa (Pix transferido)', grupo: 'caixa' },
   { key: 'sangriasTotal', label: 'Total de sangrias', grupo: 'caixa' },
   { key: 'suprimentosTotal', label: 'Total de suprimentos', grupo: 'caixa' },
   { key: 'esperado', label: 'Valor esperado', grupo: 'caixa' },
@@ -280,6 +282,9 @@ const ENTREGADOR: PerfilCupom = {
     C('pagamento', 'Forma de pagamento'),
     C('troco', 'Troco (dinheiro: valor e quanto levar)', { negrito: true }),
     C('bandeiras', 'Bandeiras'),
+    // O que o pacote contém e as duas frases (mig 628). Quem liga e desliga é Configurações › Cozinha e alimentos; desligado, o campo
+    // não imprime nada. Aqui a loja escolhe só o lugar e o tamanho.
+    C('pacote', 'Pacote da entrega (o que contém e o lacre)', { negrito: true, alinhamento: 'centro', fixo: true }),
     C('avisoFiscal', 'Aviso fiscal / dados fiscais', { negrito: true, alinhamento: 'centro', fixo: true }),
     C('qrcode', 'QR do entregador (avança p/ em rota)', { alinhamento: 'centro' }),
   ],
@@ -422,6 +427,8 @@ const FECHAMENTO: PerfilCupom = {
     // Os pedidos de dias anteriores recebidos no turno (frente do caixa, 22/12/2026): o perfil personalizado ganha o campo
     // logo depois do "por forma" (`perfilEfetivo`).
     C('recebidosOutroDia', 'Pedidos de dias anteriores recebidos no turno'),
+    // O Pix transferido do turno, que não entra na contagem (27/12/2026): o perfil personalizado também ganha o campo.
+    C('foraDoCaixa', 'Recebido fora do caixa (Pix transferido)'),
     C('sangriasTotal', 'Total de sangrias'),
     C('suprimentosTotal', 'Total de suprimentos'),
     C('esperado', 'Valor esperado (das formas contadas)', { negrito: true }),

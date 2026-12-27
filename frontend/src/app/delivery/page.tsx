@@ -22,6 +22,7 @@ import { ehPausaDeCancelar } from '@/lib/pausa-de-cancelar';
 import { useSenhaSemSalvar } from '@/lib/use-senha-sem-salvar';
 import { avisarComprovante } from '@/lib/comprovante';
 import { Dialogo } from '@/components/ui/sobreposto';
+import { ConferenciaDoRecebimento } from '@/components/delivery/conferencia-recebimento';
 import { useModoDaLista } from '@/components/ui/lista';
 import { ItensDoPedido } from '@/components/delivery/itens-do-pedido';
 import { AcertoGaveta } from '@/components/delivery/acerto-gaveta';
@@ -36,8 +37,7 @@ import { FaixasDaPausa } from '@/components/delivery/pausa/faixas-da-pausa';
 import { useTempoAgora } from '@/components/delivery/tempo/use-tempo-agora';
 import { FaixasDoTempo } from '@/components/delivery/tempo/faixas-do-tempo';
 import { BotaoDaChuva } from '@/components/delivery/tempo/botao-da-chuva';
-import { lerValorDigitado } from '@/lib/valor-digitado';
-import { centavosAReceber, nadaAReceberNaPorta, pedidoSemCusto } from '@/lib/valor-na-porta';
+import { nadaAReceberNaPorta, pedidoSemCusto } from '@/lib/valor-na-porta';
 import { descontoEmLinhas } from '@/lib/descontos-do-pedido';
 import { aguardaAgendado, horaDe, rotuloDoAgendado } from '@/lib/agendado-aguarda';
 import { textoDoTelefone } from '@/lib/telefone-do-pedido';
@@ -1159,20 +1159,18 @@ export default function DeliveryPage() {
 
       {/* Fila de conferência do recebimento (a-receber na entrega) — abre um por vez */}
       {filaConferencia.length > 0 && (
-        <ConferenciaModal
-          pedido={filaConferencia[0]}
-          restantes={filaConferencia.length}
+        <ConferenciaDoRecebimento
+          fila={filaConferencia}
           // A seleção perde só os pedidos desta conferência: os em rota que pedem o código continuam marcados (ERR-1886).
-          onFechar={async () => {
+          aoFechar={async () => {
             const ids = filaConferencia.map((p) => p.id);
             setFilaConferencia([]);
             setMarcadosAnd((s) => semOsMarcados(s, ids));
             await reload();
           }}
-          onConfirmar={async (forma, valorRecebido, pagamentos) => {
-            const atual = filaConferencia[0];
+          aoConfirmar={async (atual, corpo) => {
             try {
-              await api.finalizarDelivery(atual.id, { forma, valorRecebido, pagamentos });
+              await api.finalizarDelivery(atual.id, corpo);
             } catch (e) {
               toast.error(e instanceof Error ? e.message : 'Erro ao finalizar');
               return;
@@ -2148,127 +2146,6 @@ function EntregaComCodigoModal({
         )}
       </form>
     </Dialogo>
-  );
-}
-
-// ---- Modal de conferência do recebimento (entregador próprio, a-receber) ----
-function ConferenciaModal({ pedido, onFechar, onConfirmar, restantes = 1 }: {
-  pedido: any;
-  onFechar: () => void;
-  onConfirmar: (forma: string, valorRecebido: number, pagamentos?: { forma: string; valor: number }[]) => void;
-  restantes?: number;
-}) {
-  // O que o cliente deve na porta: o total (com o frete, sem o desconto) menos a parte já paga no canal (CAR-C-03/D-04). É o mesmo
-  // número que o servidor confere — e o valor que entra no caixa de entregas.
-  const totalCent = centavosAReceber(pedido);
-  const total = totalCent / 100;
-  const [forma, setForma] = useState('dinheiro');
-  const [valor, setValor] = useState(total.toFixed(2));
-  // Valor em reais pelo leitor comum (`lerValorDigitado`): "1.200,00" é R$ 1.200 e o que não é valor não vira zero calado.
-  const lido = lerValorDigitado(valor);
-  const recebidoCent = lido !== null && Number.isFinite(lido) ? Math.round(lido * 100) : 0;
-  const recebido = recebidoCent / 100;
-  const troco = forma === 'dinheiro' ? Math.max(0, recebidoCent - totalCent) / 100 : 0;
-  // Dinheiro a menos NÃO quita o pedido (CAR-C-04): o botão trava e o servidor também recusa.
-  const faltou = forma === 'dinheiro' && recebidoCent < totalCent;
-  const FORMAS: [string, string][] = [['dinheiro', 'Dinheiro'], ['cartao', 'Cartão'], ['pix', 'Pix']];
-  // Split de pagamento (mais de uma forma).
-  const [dividir, setDividir] = useState(false);
-  const [pagamentos, setPagamentos] = useState<{ forma: string; valor: string }[]>([{ forma: 'dinheiro', valor: total.toFixed(2) }]);
-  const centavosDaLinha = (v: string) => {
-    const n = lerValorDigitado(v);
-    return n !== null && Number.isFinite(n) ? Math.round(n * 100) : 0;
-  };
-  const somaCent = pagamentos.reduce((s, p) => s + centavosDaLinha(p.valor), 0);
-  const restanteCent = totalCent - somaCent;
-  const setLinha = (i: number, patch: any) => setPagamentos((ps) => ps.map((p, j) => (j === i ? { ...p, ...patch } : p)));
-  const addLinha = () => setPagamentos((ps) => [...ps, { forma: 'dinheiro', valor: restanteCent > 0 ? (restanteCent / 100).toFixed(2) : '' }]);
-  const delLinha = (i: number) => setPagamentos((ps) => ps.filter((_, j) => j !== i));
-  return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4" onClick={onFechar}>
-      <Card className="w-full max-w-sm p-5" onClick={(e) => e.stopPropagation()}>
-        <h3 className="font-display font-semibold">
-          Conferência do recebimento
-          {restantes > 1 && <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-bold text-primary">{restantes} na fila</span>}
-        </h3>
-        <p className="mb-3 mt-0.5 text-xs text-muted-foreground">
-          Pedido #{pedido.numero ?? '—'} · a receber <strong className="text-warn">{brl(total)}</strong>
-        </p>
-        <div className="space-y-3">
-          <label className="flex items-center gap-2 text-xs font-medium">
-            <input type="checkbox" className="h-4 w-4 accent-primary" checked={dividir} onChange={(e) => setDividir(e.target.checked)} />
-            Dividir pagamento (mais de uma forma)
-          </label>
-          {!dividir ? (
-            <>
-              <div>
-                <p className="mb-1 text-xs font-medium">Forma recebida</p>
-                <div className="inline-flex flex-wrap gap-1.5">
-                  {FORMAS.map(([k, lb]) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => setForma(k)}
-                      aria-pressed={forma === k}
-                      className={`rounded-lg border px-3 py-1.5 text-sm ${forma === k ? 'border-primary bg-primary/10 font-semibold' : 'border-border'}`}
-                    >
-                      {lb}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <label className="block">
-                <span className="mb-1 block text-xs font-medium">Valor recebido</span>
-                <Input value={valor} inputMode="decimal" onChange={(e) => setValor(e.target.value)} />
-              </label>
-              {forma === 'dinheiro' && (
-                <p className={`text-sm ${faltou ? 'text-destructive' : 'text-muted-foreground'}`}>
-                  {faltou ? `Faltam ${brl(total - recebido)}` : `Troco: ${brl(troco)}`}
-                </p>
-              )}
-            </>
-          ) : (
-            <div className="space-y-2">
-              {pagamentos.map((p, i) => (
-                <div key={i} className="flex items-center gap-2">
-                  <select className="flex-1 rounded-lg border border-border bg-card p-2 text-sm" value={p.forma} onChange={(e) => setLinha(i, { forma: e.target.value })}>
-                    {FORMAS.map(([k, lb]) => <option key={k} value={k}>{lb}</option>)}
-                  </select>
-                  <Input className="w-28 text-right" inputMode="decimal" placeholder="0,00" value={p.valor} onChange={(e) => setLinha(i, { valor: e.target.value })} aria-label="Valor da forma" />
-                  {pagamentos.length > 1 && <button type="button" onClick={() => delLinha(i)} className="px-1 text-destructive" aria-label="Remover">×</button>}
-                </div>
-              ))}
-              <div className="flex items-center justify-between text-xs">
-                <button type="button" onClick={addLinha} className="font-semibold text-primary">＋ adicionar forma</button>
-                <span className={restanteCent === 0 ? 'text-ok' : 'text-warn'}>
-                  {restanteCent === 0 ? 'fecha o total ✓' : `${restanteCent > 0 ? 'falta' : 'excede'} ${brl(Math.abs(restanteCent) / 100)}`}
-                </span>
-              </div>
-            </div>
-          )}
-        </div>
-        <div className="mt-4 flex gap-2">
-          <Button type="button" variant="ghost" className="flex-1" onClick={onFechar}>Cancelar</Button>
-          <Button
-            type="button"
-            className="flex-1"
-            disabled={dividir ? restanteCent !== 0 : faltou}
-            onClick={() => {
-              if (dividir) {
-                const pags = pagamentos
-                  .map((p) => ({ forma: p.forma, valor: centavosDaLinha(p.valor) / 100 }))
-                  .filter((p) => p.forma && p.valor > 0);
-                onConfirmar('', total, pags);
-              } else {
-                onConfirmar(forma, recebido);
-              }
-            }}
-          >
-            Confirmar recebimento
-          </Button>
-        </div>
-      </Card>
-    </div>
   );
 }
 

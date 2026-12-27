@@ -111,33 +111,38 @@ export async function lojaDaEscrita(ex: Executor, u: { tenantId: string; categor
  * O estado da loja, que decide qual regra vale: a configuração fiscal dela; depois, o endereço do cardápio. A da empresa inteira (sem
  * loja) só serve à empresa de uma loja — com duas, não se sabe de qual delas ela fala. É a ordem de `VencimentoRegrasService`, lida
  * aqui direto porque aquele módulo é só da nuvem e a cozinha roda também no servidor da loja (as duas tabelas existem nos dois lados).
- * Nulo = não se sabe: vale a regra nacional.
+ * Nulo = não se sabe: vale a regra nacional. Uma leitura para todas as lojas pedidas, na ordem delas.
  */
-export async function ufDaLoja(ex: Executor, tenantId: string, lojaId: string): Promise<string | null> {
+export async function ufsDasLojas(ex: Executor, tenantId: string, lojaIds: readonly string[]): Promise<(string | null)[]> {
   const cadastros = linhas(
     await ex.execute(sql`
       select 'fiscal' as de, unidade_id::text as loja, uf, codigo_municipio::text as codigo
-        from fiscal_config where tenant_id = ${tenantId}::uuid and (unidade_id = ${lojaId}::uuid or unidade_id is null)
+        from fiscal_config where tenant_id = ${tenantId}::uuid and (unidade_id = any(${listaPg(lojaIds)}::uuid[]) or unidade_id is null)
       union all
       select 'cardapio', unidade_id::text, end_estado, null
-        from cardapio_config where tenant_id = ${tenantId}::uuid and (unidade_id = ${lojaId}::uuid or unidade_id is null)`),
+        from cardapio_config where tenant_id = ${tenantId}::uuid and (unidade_id = any(${listaPg(lojaIds)}::uuid[]) or unidade_id is null)`),
   );
   const [{ n }] = linhas(await ex.execute(sql`select count(*)::int as n from unidade where tenant_id = ${tenantId}::uuid and deleted_at is null`));
-  const unica = Number(n) === 1;
-  for (const de of ['fiscal', 'cardapio'])
-    for (const daLoja of [true, false]) {
-      if (!daLoja && !unica) continue;
-      const c = cadastros.find((x) => x.de === de && (daLoja ? x.loja === lojaId : !x.loja));
-      if (!c) continue;
-      const uf = ufValida(c.uf);
-      const municipio = municipioValido(c.codigo);
-      // O estado e o município que não combinam não dizem nada: o cadastro seguinte decide.
-      if (uf && municipio && uf !== municipio.uf) continue;
-      const achado = municipio?.uf ?? uf;
-      if (achado) return achado;
-    }
-  return null;
+  const unica = Number(n) <= 1;
+  const daLojaPedida = (lojaId: string): string | null => {
+    for (const de of ['fiscal', 'cardapio'])
+      for (const daLoja of [true, false]) {
+        if (!daLoja && !unica) continue;
+        const c = cadastros.find((x) => x.de === de && (daLoja ? x.loja === lojaId : !x.loja));
+        if (!c) continue;
+        const uf = ufValida(c.uf);
+        const municipio = municipioValido(c.codigo);
+        // O estado e o município que não combinam não dizem nada: o cadastro seguinte decide.
+        if (uf && municipio && uf !== municipio.uf) continue;
+        const achado = municipio?.uf ?? uf;
+        if (achado) return achado;
+      }
+    return null;
+  };
+  return lojaIds.map(daLojaPedida);
 }
+/** O estado de uma loja (`ufsDasLojas`). */
+export const ufDaLoja = async (ex: Executor, tenantId: string, lojaId: string): Promise<string | null> => (await ufsDasLojas(ex, tenantId, [lojaId]))[0];
 
 /**
  * Uma mudança por vez nos ajustes de cada loja: o cadastro do equipamento, a hora e a faixa conversam entre si, e a versão da rotina
