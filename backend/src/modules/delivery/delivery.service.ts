@@ -6159,7 +6159,11 @@ export class DeliveryService {
     } else if (eventoStatus === 'cancelado') {
       // O CANCELAMENTO DO ACERTO (ERR-1899): a retirada que ninguém buscou, cancelada no fechamento horas depois do pronto — o
       // "Pedido cancelado" não sai de madrugada pelo WhatsApp; o cardápio online fica.
-      marcadaTarde = canceladoTardeDepoisDoPronto(ped.prontoEm ?? ped.pronto_em, ped.canceladoEm ?? ped.cancelado_em ?? new Date());
+      marcadaTarde = canceladoTardeDepoisDoPronto(
+        ped.prontoEm ?? ped.pronto_em,
+        ped.canceladoEm ?? ped.cancelado_em ?? new Date(),
+        ped.despachadoEm ?? ped.despachado_em, // quem já saiu conta da saída (ERR-2037)
+      );
       motivoDoTarde = MOTIVO_CANCELADO_TARDE;
     }
     // O resumo do atendente já avisou (com a situação e o código): nem o n8n nem o WhatsApp oficial mandam de novo.

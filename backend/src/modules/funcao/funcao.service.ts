@@ -32,16 +32,20 @@ export class FuncaoService {
     private readonly auditoria: AuditoriaService,
   ) {}
 
-  // Sincroniza os setores (N:N) de uma função com a lista informada.
+  // Sincroniza os setores (N:N) de uma função com a lista informada — só a DIFERENÇA, numa transação com a função travada
+  // (ERR-2034, a mesma régua do vínculo da pessoa e do destino do setor): apagar tudo e criar de novo trocava o id do vínculo
+  // que não mudou, e o outro lado do sincronismo o perdia.
   private async syncSetores(tenantId: string, funcaoId: string, setorIds: string[]) {
-    await this.db.delete(funcaoSetor).where(eq(funcaoSetor.funcaoId, funcaoId));
     const ids = [...new Set(setorIds.filter(Boolean))];
-    if (ids.length) {
-      await this.db
-        .insert(funcaoSetor)
-        .values(ids.map((setorId) => ({ tenantId, funcaoId, setorId })))
-        .onConflictDoNothing();
-    }
+    await this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`select 1 from funcao where tenant_id = ${tenantId}::uuid and id = ${funcaoId}::uuid for no key update`);
+      const desta = and(eq(funcaoSetor.tenantId, tenantId), eq(funcaoSetor.funcaoId, funcaoId));
+      const lidos: string[] = (await tx.select({ id: funcaoSetor.setorId }).from(funcaoSetor).where(desta)).map((r: any) => r.id);
+      const sair = lidos.filter((s) => !ids.includes(s));
+      const entrar = ids.filter((s) => !lidos.includes(s));
+      if (sair.length) await tx.delete(funcaoSetor).where(and(desta, inArray(funcaoSetor.setorId, sair)));
+      if (entrar.length) await tx.insert(funcaoSetor).values(entrar.map((setorId) => ({ tenantId, funcaoId, setorId }))).onConflictDoNothing();
+    });
   }
 
   async create(tenantId: string, dto: CreateFuncaoDto, ator?: Ator) {

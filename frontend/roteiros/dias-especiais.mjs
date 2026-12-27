@@ -31,6 +31,13 @@ const SEMANA = [
 ];
 // A retirada com o horário dela: abre na segunda, vai até as 02:00 e no domingo é igual ao delivery.
 const RETIRADA = SEMANA.map((h) => (h.dia === 0 ? h : { ...h, ativo: true, fecha: '02:00' }));
+/** O dia como o servidor devolve: com uma hora para cada, um dia só, com as da retirada em `retirada`. */
+const doCorpo = ({ abreRetirada, fechaRetirada, ...c }) => ({
+  ...c,
+  ...(c.funcionamento === 'horario' && c.conjunto === 'todos' && abreRetirada && (abreRetirada !== c.abre || fechaRetirada !== c.fecha)
+    ? { retirada: { abre: abreRetirada, fecha: fechaRetirada } }
+    : { retirada: undefined }),
+});
 const dia = (p) => ({ dataFim: null, abre: null, fecha: null, conjunto: 'todos', avisoAntes: true, pausarCanais: true, feriadoChave: null, origem: 'tela', criadoEm: '2026-11-27T12:00:00Z', agendados: 0, ...p });
 function servidor() {
   return {
@@ -71,6 +78,8 @@ function comDoisHorarios() {
     0,
     dia({ id: 'd-seguinte', data: '2026-12-26', nome: 'Dia seguinte', funcionamento: 'horario', abre: '18:00', fecha: '00:00', avisoAntes: false }),
     dia({ id: 'd-balcao', data: '2026-12-30', nome: 'Obra no balcão', funcionamento: 'fechada', conjunto: 'retirada' }),
+    dia({ id: 'd-cada', data: '2026-12-31', nome: 'Véspera de Ano-novo', funcionamento: 'horario', abre: '18:00', fecha: '21:00', retirada: { abre: '18:00', fecha: '23:30' }, avisoAntes: false }),
+    dia({ id: 'd-normal', data: '2027-01-08', nome: 'Festa da rua', funcionamento: 'normal', avisoAntes: false }),
   );
   S.feriados[0].normal = '18:00 às 23:00 no delivery e 18:00 às 02:00 na retirada';
   return S;
@@ -131,7 +140,7 @@ export default async function roteiroDiasEspeciais({ nav, base, ok, foto, largur
       if (p === '/cardapio/dias-especiais' && req.method() === 'POST') {
         S.posts.push(corpo);
         if (S.recusar) return responder(route, { statusCode: 409, message: S.recusar }, 409);
-        const novo = dia({ ...corpo, id: `d-novo-${S.posts.length}` });
+        const novo = dia({ ...doCorpo(corpo), id: `d-novo-${S.posts.length}` });
         S.proximos = [...S.proximos, novo].sort((a, b) => a.data.localeCompare(b.data));
         // A resposta tira o feriado da lista (o servidor: qualquer dia especial na data, ou a chave gravada).
         S.feriados = S.feriados.filter((f) => f.chave !== corpo?.feriadoChave && f.data !== corpo?.data);
@@ -140,8 +149,8 @@ export default async function roteiroDiasEspeciais({ nav, base, ok, foto, largur
       const m = p.match(/^\/cardapio\/dias-especiais\/([^/]+)$/);
       if (m && req.method() === 'PATCH') {
         S.patches.push({ id: m[1], corpo });
-        S.proximos = S.proximos.map((x) => (x.id === m[1] ? { ...x, ...corpo } : x));
-        return responder(route, { id: m[1], ...corpo });
+        S.proximos = S.proximos.map((x) => (x.id === m[1] ? { ...x, ...doCorpo(corpo) } : x));
+        return responder(route, { id: m[1], ...doCorpo(corpo) });
       }
       if (m && req.method() === 'DELETE') {
         S.deletes.push(m[1]);
@@ -419,24 +428,39 @@ export default async function roteiroDiasEspeciais({ nav, base, ok, foto, largur
     ok(/o normal é das 18:00 às 23:00 no delivery e das 18:00 às 02:00 na retirada · delivery e retirada/.test(linhaDe('Véspera')) && !/encurta/.test(linhaDe('Véspera')), `a véspera: o normal dos dois, sem o selo (muda os dois) (${linhaDe('Véspera')})`);
     ok(/o normal é das 18:00 às 00:00 no delivery e das 18:00 às 02:00 na retirada/.test(linhaDe('Dia seguinte')) && /encurta a retirada/.test(linhaDe('Dia seguinte')), `o dia que corta só a retirada leva o selo (${linhaDe('Dia seguinte')})`);
     ok(/Fechada o dia todo · só a retirada/.test(linhaDe('Obra')) && !/encurta/.test(linhaDe('Obra')), `o dia só da retirada diz que é só dela (${linhaDe('Obra')})`);
-    // Criar: começa pelo normal do delivery, e a gaveta diz o que isso faz com a retirada.
+    ok(/Delivery das 18:00 às 21:00 e retirada das 18:00 às 23:30 · o normal é das 18:00 às 23:00 no delivery e das 18:00 às 02:00 na retirada/.test(linhaDe('Ano-novo')) && !/encurta/.test(linhaDe('Ano-novo')), `uma hora para cada é um dia só, com as duas (${linhaDe('Ano-novo')})`);
+    ok(/Horário normal da semana \(confirmado\): das 18:00 às 00:00 no delivery e das 18:00 às 02:00 na retirada/.test(linhaDe('Festa da rua')), `o "horário normal" diz as horas do dia (${linhaDe('Festa da rua')})`);
+    // Criar: cada um começa pelo horário já cadastrado naquele dia da semana.
     await page.click('button:has-text("＋ Adicionar dia especial")');
     const g = gaveta(page);
     await g.waitFor();
     await g.locator('input[type="date"]').first().fill('2027-01-02');
     await g.locator('input[placeholder="Ex.: Natal"]').fill('Sábado de janeiro');
+    const normalDoSabado = 'das 18:00 às 00:00 no delivery e das 18:00 às 02:00 na retirada';
+    await g.locator('label:has-text("Horário normal")').click();
+    const comNormal = umaLinha(await g.innerText(), 3000);
+    ok(comNormal.includes(`Vale o que já está cadastrado para sábado: ${normalDoSabado}. O Regem para de perguntar sobre o feriado.`), 'o "Horário normal" diz as horas já cadastradas naquele dia');
+    ok(comNormal.includes(`Nada muda: vale o de sempre, ${normalDoSabado}.`), 'a prévia do "Horário normal" com as horas');
     await g.locator('label:has-text("Outro horário")').click();
     const aviso = g.locator('[role="status"]:has-text("Nesse dia")');
     const doAviso = async () => umaLinha(await aviso.innerText(), 400);
-    ok((await doAviso()) === 'Nesse dia, a retirada fecha às 00:00 (o normal é 02:00). O delivery não muda. Se a loja abre como sempre, marque "Horário normal".', `o aviso do que muda na retirada (${await doAviso()})`);
-    ok(/O normal de sábado é das 18:00 às 00:00 no delivery e das 18:00 às 02:00 na retirada\./.test(await g.innerText()), 'o normal do dia com os dois horários');
-    ok(/Horas diferentes para cada um\? Salve um dia especial para o delivery e outro para a retirada\./.test(await g.innerText()), 'a ajuda do "Vale para"');
+    const hora = (quem, qual) => g.locator(`[role="group"][aria-labelledby$="-${quem}-titulo"] input[type="time"]`).nth(qual === 'abre' ? 0 : 1);
+    const horas = async () => (await g.locator('input[type="time"]').evaluateAll((l) => l.map((x) => x.value))).join(' ');
+    ok((await horas()) === '18:00 00:00 18:00 02:00' && (await aviso.count()) === 0, `o delivery e a retirada começam pelos de sempre, sem aviso (${await horas()})`);
+    ok(new RegExp(`O normal de sábado é ${normalDoSabado}\\.`).test(await g.innerText()), 'o normal do dia com os dois horários');
+    // Trocar o dia refaz as horas enquanto ninguém mexeu nelas; depois de mexer, ficam.
+    await g.locator('input[type="date"]').first().fill('2027-01-03');
+    ok((await horas()) === '18:00 23:00 18:00 23:00', `no domingo, as horas do domingo (${await horas()})`);
+    await g.locator('input[type="date"]').first().fill('2027-01-02');
+    await hora('retirada', 'fecha').fill('01:00');
+    ok((await doAviso()) === 'Nesse dia, a retirada fecha às 01:00 (o normal é 02:00). O delivery não muda. Se a loja abre como sempre, marque "Horário normal".', `o aviso do que muda na retirada (${await doAviso()})`);
+    ok(/Hoje entregamos das 18:00 às 00:00 do dia seguinte · A retirada é das 18:00 às 01:00 do dia seguinte\. Horário especial de Sábado de janeiro\./.test(await g.innerText()), 'a prévia do cardápio com a hora de cada um');
     await page.screenshot({ path: foto('dois-horarios-1280.png') });
-    await g.locator('input[type="time"]').nth(1).fill('21:00');
-    ok((await doAviso()) === 'Nesse dia, o delivery fecha às 21:00 (o normal é 00:00), e a retirada fecha às 21:00 (o normal é 02:00).', `mudando os dois, o aviso diz os dois (${await doAviso()})`);
+    await hora('entrega', 'fecha').fill('21:00');
+    ok((await doAviso()) === 'Nesse dia, o delivery fecha às 21:00 (o normal é 00:00), e a retirada fecha às 01:00 (o normal é 02:00).', `mudando os dois, o aviso diz os dois (${await doAviso()})`);
     // "Só o delivery": a pessoa já escolheu, e a prévia do cardápio diz que é a entrega.
     await g.locator('label:has-text("Só o delivery")').click();
-    ok((await aviso.count()) === 0, 'com "Só o delivery", o aviso some');
+    ok((await aviso.count()) === 0 && (await horas()) === '18:00 21:00' && /A retirada segue o horário de sempre\./.test(await g.innerText()), `com "Só o delivery", só as horas dele, e a retirada segue (${await horas()})`);
     ok(/Hoje entregamos das 18:00 às 21:00 · Horário especial de Sábado de janeiro\./.test(await g.innerText()), 'a prévia diz "entregamos", nunca "abrimos"');
     await g.locator('label:has-text("Fechada o dia todo")').click();
     const fechada = await g.innerText();
@@ -444,7 +468,30 @@ export default async function roteiroDiasEspeciais({ nav, base, ok, foto, largur
     ok(/Hoje sem entrega · Sábado de janeiro\. A retirada abre às 18:00\. A entrega volta dom às 18:00\./.test(fechada), `a prévia da entrega fechada (${fechada.match(/Hoje sem entrega[^\n]*/)?.[0]})`);
     await g.locator('button:has-text("Salvar dia")').click();
     await page.waitForSelector('[role="dialog"]', { state: 'detached', timeout: 5000 });
-    ok(S.posts.at(-1)?.conjunto === 'entrega' && S.posts.at(-1)?.funcionamento === 'fechada', `o corpo leva só a entrega (${JSON.stringify(S.posts.at(-1))})`);
+    ok(S.posts.at(-1)?.conjunto === 'entrega' && S.posts.at(-1)?.funcionamento === 'fechada' && S.posts.at(-1)?.abreRetirada === null, `o corpo leva só a entrega (${JSON.stringify(S.posts.at(-1))})`);
+    // Uma hora para cada: um POST só, e a lista mostra um dia só.
+    await page.click('button:has-text("＋ Adicionar dia especial")');
+    await g.waitFor();
+    await g.locator('input[type="date"]').first().fill('2027-01-15');
+    await g.locator('input[placeholder="Ex.: Natal"]').fill('Uma para cada');
+    await g.locator('label:has-text("Outro horário")').click();
+    await hora('entrega', 'fecha').fill('22:00');
+    await hora('retirada', 'abre').fill('17:00');
+    await g.locator('button:has-text("Salvar dia")').click();
+    await page.waitForSelector('[role="dialog"]', { state: 'detached', timeout: 5000 });
+    const cada = S.posts.at(-1) ?? {};
+    ok(cada.conjunto === 'todos' && cada.abre === '18:00' && cada.fecha === '22:00' && cada.abreRetirada === '17:00' && cada.fechaRetirada === '02:00', `o corpo leva as quatro horas (${JSON.stringify(cada)})`);
+    await page.waitForSelector('text=Delivery das 18:00 às 22:00 e retirada das 17:00 às 02:00', { timeout: 5000 });
+    // Editar esse dia abre com as quatro horas; trocar o dia não mexe nelas, e "Horário normal" desfaz a hora própria.
+    await page.click('button[aria-label="Editar Sexta, 15/01 · Uma para cada"]');
+    await g.waitFor();
+    await g.locator('input[type="date"]').first().fill('2027-01-16');
+    ok((await horas()) === '18:00 22:00 17:00 02:00', `editar traz as horas de cada um e trocar o dia não mexe nelas (${await horas()})`);
+    await g.locator('label:has-text("Horário normal")').click();
+    await g.locator('button:has-text("Salvar dia")').click();
+    await page.waitForSelector('[role="dialog"]', { state: 'detached', timeout: 5000 });
+    const desfeito = S.patches.at(-1)?.corpo ?? {};
+    ok(desfeito.funcionamento === 'normal' && desfeito.abre === null && desfeito.abreRetirada === null && desfeito.fechaRetirada === null, `"Horário normal" tira as horas dos dois (${JSON.stringify(desfeito)})`);
     // Excluir: o horário que volta é o de quem o dia especial mudou.
     const excluir = page.locator('[role="alertdialog"]');
     await page.click('button[aria-label="Excluir Sábado, 26/12 · Dia seguinte"]');

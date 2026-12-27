@@ -5782,7 +5782,8 @@ export function testesDoMisterComPostgres(): void {
       await aviso(A, { tipo: 'caixa_24h', chave: `h2:${MARCA}`, titulo: 'Loja Centro · caixa do delivery aberto há 26 horas', situacao: 'resolvido', abertoHa: '2 days', resolvidoHa: '1 day', entregas: [{ destino: 'gerente', fase: 'abriu', em, ok: true, final: '4821' }] });
       await aviso(A, { tipo: 'chave_ia', chave: `h3:${MARCA}`, titulo: 'A IA do Mister parou: sem crédito', situacao: 'resolvido', abertoHa: '40 days', resolvidoHa: '39 days', entregas: [] });
       await aviso(A, { tipo: 'pedido_parado', chave: `h4:${MARCA}`, titulo: 'Loja Centro · pedido #9 sem aceite há mais de 20 min', abertoHa: '40 days', entregas: [] });
-      await aviso(A, { tipo: 'impressora', chave: `h5:${MARCA}`, titulo: 'Loja Centro · impressora Balcão parada', situacao: 'resolvido', abertoHa: '1 minute', resolvidoHa: '30 seconds', entregas: [], fechou: 'desligado' });
+      // Aberto AGORA: com "1 minuto atrás", no primeiro minuto depois da meia-noite ele era de ontem e o "hoje" não o contava (ERR-2045).
+      await aviso(A, { tipo: 'impressora', chave: `h5:${MARCA}`, titulo: 'Loja Centro · impressora Balcão parada', situacao: 'resolvido', abertoHa: '0 seconds', resolvidoHa: '0 seconds', entregas: [], fechou: 'desligado' });
       await aviso(B, { tipo: 'impressora', chave: `h6:${MARCA}`, titulo: 'Matriz · impressora parada', abertoHa: '5 minutes', entregas: [] });
       // Os do suporte da DMS (servidor técnico, servidor sem sinal).
       await aviso(A, { tipo: 'servidor_tecnico', chave: `d1:${MARCA}`, titulo: 'Loja Centro · disco do servidor quase cheio', abertoHa: '2 hours', entregas: [{ destino: 'dms', fase: 'abriu', em, ok: true }] });
