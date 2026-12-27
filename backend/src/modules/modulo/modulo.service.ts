@@ -6,6 +6,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { AuthUser } from '../../auth/auth-user';
 import { RAMO_DA_EMPRESA_COM_BOLETIM } from '../pulso/pulso.regras';
 import { MARCA_DO_PONTO_OFICIAL } from '../../common/ponto-na-secullum';
+import { prazosParaEla } from '../prazos-pessoas/prazos-pessoas.comum';
 
 // Módulos ativáveis do produto. `padrao` = estado quando nada foi configurado (sem `padrao`, o módulo nasce LIGADO).
 export const MODULOS: { chave: string; label: string; emoji: string; padrao?: boolean }[] = [
@@ -208,6 +209,9 @@ export class ModuloService {
                       where tenant_id = ${user.tenantId}::uuid and modulo = ${MARCA_DO_PONTO_OFICIAL} and ativo
                         ${user.unidadeId ? sql`and unidade_id = ${user.unidadeId}::uuid` : sql``}) as ok`);
     out.ponto_oficial = !!(r?.rows ?? r)?.[0]?.ok;
+    // Prazos das pessoas (mig 625) não é módulo: a chave só vem com a frente ligada e para quem tem o item no menu. Sem isso, a resposta
+    // é a de sempre, sem chave nova.
+    if (['presidente', 'gerente'].includes(user.categoria) && (await prazosParaEla(this.db, user))) out.prazos_pessoas = true;
     return out;
   }
 

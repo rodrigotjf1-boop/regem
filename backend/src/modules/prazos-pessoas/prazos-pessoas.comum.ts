@@ -52,6 +52,11 @@ export async function lerAjustes(ex: Executor, tenantId: string): Promise<Ajuste
   };
 }
 
+/** Se a tela existe para esta pessoa: a frente ligada e, para quem não é o presidente, o ajuste dele ("A gerência vê os prazos da loja dela"). */
+export async function prazosParaEla(ex: Executor, u: Pick<AuthUser, 'tenantId' | 'categoria'>): Promise<boolean> {
+  return prazosDasPessoasDisponivel() && (ehPresidente(u) || (await lerAjustes(ex, u.tenantId)).gerenciaVe);
+}
+
 /** O recorte de quem pede: a empresa, a loja e se os valores podem ir a ele. A leitura não busca no banco o que ele não pode ver. */
 export interface Visao {
   tenantId: string;

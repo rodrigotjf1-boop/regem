@@ -94,6 +94,8 @@ type NavSub = {
   semModuloParaGestao?: boolean;
   // Tela que só existe na nuvem: no servidor da loja o item nem aparece.
   soNuvem?: boolean;
+  // Frente que nasce desligada: o item só existe quando `/modulos/meus` traz esta chave ligada. Sem ela, ou sem resposta, o menu é o de sempre.
+  soComAChave?: string;
   // Outras rotas que fazem parte desta tela (ex.: o Mapa de calor abre de dentro dos relatórios).
   tambem?: string[];
 };
@@ -198,6 +200,8 @@ const NAV: NavNode[] = [
       // ou o acordo coletivo, a assinatura e o eSocial). A admissão nasce de um candidato, por isso o item segue a
       // permissão e o módulo dos candidatos. Presidente e gerente; o servidor confere tudo de novo.
       { href: '/contratacao', label: 'Contratação', icon: Briefcase, perm: 'candidatos', modulo: 'vagas', soNuvem: true, soGestao: true },
+      // Os prazos de cada pessoa e a convenção do sindicato (mig 625, `mockups/regem-prazos-das-pessoas.html`). A gerência, se o presidente deixa.
+      { href: '/prazos-pessoas', label: 'Prazos e sindicato', icon: CalendarClock, perm: 'ponto_gerencial', soNuvem: true, soGestao: true, soComAChave: 'prazos_pessoas' },
     ],
   },
   {
@@ -465,7 +469,8 @@ export function Shell({
                   (temModulo(c.modulo, modulos) || (!!c.semModuloParaGestao && (isPres || cat === 'gerente'))) &&
                   (!c.soPres || isPres) &&
                   (!c.soGestao || isPres || cat === 'gerente') &&
-                  (!c.soNuvem || process.env.NEXT_PUBLIC_EDGE !== '1'),
+                  (!c.soNuvem || process.env.NEXT_PUBLIC_EDGE !== '1') &&
+                  (!c.soComAChave || modulos?.[c.soComAChave] === true),
               );
               if (kids.length === 0) return null;
               const temAtivo = kids.some((c) => c.href === path || !!c.tambem?.includes(path ?? ''));

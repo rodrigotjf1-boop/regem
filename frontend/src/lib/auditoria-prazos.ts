@@ -1,0 +1,41 @@
+// O que os prazos das pessoas e o sindicato gravam na Auditoria, com o texto de cada ação. O servidor já não manda ao gerente as linhas que
+// são só do presidente: elas têm outro começo no nome.
+const ACOES: Record<string, string> = {
+  dados: 'Completou os dados dos prazos',
+  ja_avisei: 'Marcou que já avisou',
+  turnos_cobertos: 'Marcou os turnos como cobertos',
+  salario_certo: 'Confirmou o salário com a contabilidade',
+  reajuste_feito: 'Marcou o reajuste como feito',
+  papel_entregue: 'Entregou o aviso de férias',
+  ferias_pagas: 'Marcou as férias como pagas',
+  combinou_ferias: 'Combinou as férias',
+  desfazer_ferias: 'Desfez as férias',
+  renovar: 'Renovou a experiência',
+  renovou_a_tempo: 'Informou que renovou a experiência a tempo',
+  segue: 'Decidiu que a pessoa segue',
+  fica: 'Decidiu que a pessoa fica',
+  virou_normal: 'Marcou que o contrato virou normal',
+  encerrar: 'Decidiu encerrar a experiência',
+  conta_chegou: 'Marcou que a conta da rescisão chegou',
+  paguei: 'Marcou a rescisão como paga',
+  exame_feito: 'Marcou o exame como feito',
+  papeis_entregues: 'Marcou os papéis como entregues',
+  adiar: 'Pediu para lembrar depois',
+  licenca_do_pai: 'Anotou a licença do pai',
+  nasceu: 'Anotou o nascimento',
+  antes_de_desligar: 'Viu a conta de uma saída',
+  protecao: 'Anotou uma proteção',
+  recado: 'Mandou um recado à contabilidade',
+  desfez: 'Desfez um passo dos prazos',
+  pin_errado: 'Errou o PIN nos prazos',
+  convencao_guardou: 'Guardou a convenção',
+  convencao_mudou: 'Mudou a convenção',
+  convencao_conferiu: 'Conferiu a convenção',
+  convencao_confirmou: 'Confirmou a convenção com a contabilidade',
+  convencao_apagou: 'Apagou a convenção',
+  ajustes: 'Mudou os ajustes dos prazos',
+};
+
+export const ACOES_DOS_PRAZOS: Record<string, string> = Object.fromEntries(
+  Object.entries(ACOES).flatMap(([acao, texto]) => [`prazos_pessoas_${acao}`, `so_presidente_prazos_pessoas_${acao}`].map((nome) => [nome, texto])),
+);
