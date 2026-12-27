@@ -14,7 +14,8 @@ import { DIZ_QUEM_ESTA_APTO, falaDeSaude } from './so-datas';
 
 const RAIZ = join(__dirname, '..', '..', '..', '..');
 /** Cada pasta, com quantos textos ela tem no mínimo: se a varredura deixar de ler, ela não passa em branco. */
-const PASTAS: [string, number][] = [['backend/src/modules/saude-trabalho', 400]];
+const PASTAS: [string, number][] = [['backend/src/modules/saude-trabalho', 400], ['frontend/src/components/saude-trabalho', 400], ['frontend/src/app/saude-trabalho', 10], ['frontend/src/app/config/saude', 4]];
+const DA_TELA = ['frontend/src/lib/saude-trabalho.ts', 'frontend/src/lib/api-saude-trabalho.ts', 'frontend/src/lib/auditoria-saude.ts', 'frontend/src/components/tarefa/saude-para-confirmar.tsx'];
 const MIGRATION = 'database/migrations/632_saude_e_seguranca.sql';
 
 interface Achado {
@@ -62,6 +63,12 @@ describe('só datas', () => {
     const achados = daPasta(pasta).flatMap((a) => lerCodigo(a, readFileSync(join(RAIZ, a), 'utf8')));
     expect(achados.flatMap(oQueNaoPode)).toEqual([]);
     expect(achados.filter((x) => x.o === 'texto').length).toBeGreaterThan(minimo);
+  });
+
+  it('nem os arquivos soltos da tela', () => {
+    const achados = DA_TELA.flatMap((a) => lerCodigo(a, readFileSync(join(RAIZ, a), 'utf8')));
+    expect(achados.flatMap(oQueNaoPode)).toEqual([]);
+    expect(new Set(achados.map((x) => x.onde.split(':')[0]))).toEqual(new Set(DA_TELA));
   });
 
   it('a migration não tem coluna de motivo, a não ser o da troca de uma peça, e nenhuma palavra de saúde', () => {

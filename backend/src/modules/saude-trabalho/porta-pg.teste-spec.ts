@@ -14,13 +14,14 @@ import { WhatsappDeMentira, type BancoDaSaude, type CenarioDaSaude } from './ban
 import { HOJE_DO_DESENHO } from './equipe-do-desenho.teste-spec';
 import { DIZ_QUEM_ESTA_APTO, falaDeSaude } from './so-datas';
 import { SaudeTrabalhoModule } from './saude-trabalho.module';
+import { gravarRespostas } from './saude-trabalho.respostas.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // PELA PORTA DA API, com os guardas de verdade: quem entra em cada rota, a peça desligada, o servidor da loja, uma volta por todas as rotas
 // com o corpo que a tela manda, e a varredura do que volta. O WhatsApp é de mentira: nenhuma mensagem sai daqui.
 
-type Como = { vai?: string[]; consulta?: Record<string, string>; corpo?: object; loja?: string };
+export type Como = { vai?: string[]; consulta?: Record<string, string>; corpo?: object; loja?: string };
 export type Dita = { rota: string; status: number; corpo: any };
 export type Pedir = (u: AuthUser | null, rota: string, como?: Como) => Promise<Dita>;
 
@@ -342,6 +343,10 @@ export function provaDaPorta(banco: BancoDaSaude): void {
       expect(['content-type', 'content-disposition', 'x-content-type-options', 'cache-control'].map((k) => r.headers.get(k))).toEqual([
         'image/png', `attachment; filename="treino do moedor 2027-02-23.png"; filename*=UTF-8''treino%20do%20moedor%202027-02-23.png`, 'nosniff', 'no-store',
       ]);
+    });
+
+    it('as respostas que o roteiro de tela usa são as daqui (GRAVAR_RESPOSTAS=1 grava)', async () => {
+      await gravarRespostas(banco, { pedir, envio, foto: FOTO, sessaoDe, codigoDaMensagem }, c);
     });
 
     it('a trilha da Auditoria conta quem fez o quê e quando: nunca o que o papel do exame diz, nem nada da saúde de alguém', async () => {
