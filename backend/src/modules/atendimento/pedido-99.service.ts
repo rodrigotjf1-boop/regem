@@ -213,6 +213,8 @@ export class Pedido99Service {
       // A 99 aceitou: grava sempre (a resposta dela já vale).
       await this.db.execute(fechar);
     }
+    // o que a loja escreveu à 99 fica no caso: a trilha, que não se apaga, leva só o tamanho
+    const { explicacao, ...resumoDaTrilha } = m.resumo as Record<string, unknown>;
     await this.auditoria?.registrar({
       tenantId,
       unidadeId: c.unidadeId ?? null,
@@ -222,7 +224,13 @@ export class Pedido99Service {
       acao: 'respondeu_pedido_99',
       entidadeTipo: 'atendimento_chamado',
       entidadeId: c.id,
-      detalhe: { tipo: p.tipo, ...m.resumo, liberadoPor: quem.id || null, pedido99: p.pedidoExterno },
+      detalhe: {
+        tipo: p.tipo,
+        ...resumoDaTrilha,
+        ...(explicacao ? { letras: String(explicacao).length } : {}),
+        liberadoPor: quem.id || null,
+        pedido99: p.pedidoExterno,
+      },
       origem,
     });
     this.events.emit('atendimento.mudou', { tenantId, id: c.id, motivo: 'respondeu_pedido_99' });

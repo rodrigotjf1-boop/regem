@@ -16,6 +16,7 @@ import { lerComAbaVisivel } from '@/lib/leitura-com-aba-visivel';
 import { soAMaisNova } from '@/lib/leitura-mais-nova';
 import { SITUACOES, cabeNoAviso, instanteEscrito, linkDaConversa, rotaDoItem, semNegrito, type CartaoParaVoce, type ParaVoceLido, type RespostaDoMister, type SituacaoDoCartao } from '@/lib/para-voce';
 import { toast } from '@/lib/toast';
+import { useLevarOFoco } from '@/lib/use-levar-o-foco';
 
 // MISTER › PARA VOCÊ (AG2; protótipo `mockups/regem-mister-para-voce.html`, aprovado pelo dono em 20/12/2026 com as recomendadas, CP-1
 // a CP-9): o que espera uma resposta de quem está logado, o que está andando, o que já foi feito, o que ficou só aqui e o que
@@ -54,6 +55,7 @@ export function ParaVoce({ presidente, aoContar, aoIrParaPessoas }: { presidente
   const [aberto, setAberto] = useState<Aberto>(null);
   const [numero, setNumero] = useState<string | null>(null);
   const leitura = useRef(soAMaisNova()).current;
+  const irPara = useLevarOFoco();
   const contar = useRef(aoContar);
   contar.current = aoContar;
 
@@ -114,9 +116,7 @@ export function ParaVoce({ presidente, aoContar, aoIrParaPessoas }: { presidente
     } finally {
       await ler();
       setOcupado(null);
-      requestAnimationFrame(() => {
-        if (!document.activeElement || document.activeElement === document.body) document.getElementById('t-espera')?.focus();
-      });
+      irPara('t-espera', true);
     }
   };
 

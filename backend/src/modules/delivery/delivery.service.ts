@@ -201,6 +201,7 @@ import { validarTokenPagBank } from '../../common/pagbank';
 import {
   perfilEfetivo, listarPerfis, CAMPOS_CATALOGO, type PerfilCupom, aplicarNoPersonalizado, lerOperacaoNoPersonalizado, type OperacaoNoPersonalizado,
 } from './cupom-perfis';
+import { blocoDaVia, lerAjusteDoPacote } from './pacote-da-via';
 import { dadosDaViaDoDelivery, valorInformado } from './via-do-delivery';
 import { canalNaVia, codigoDoCanal, tipoDoPedido } from '../../common/via-do-pedido';
 import { emSaoPaulo, inicioDoPreparo, preparoDoTipo, quandoDoAgendado } from '../../common/pedido-agendado';
@@ -8012,6 +8013,9 @@ export class DeliveryService {
       : [];
     // Pedido IGUAL ainda sem o "São dois pedidos" (mig 360): o aviso no ALTO da comanda do entregador também.
     const repetido = await marcaAbertaDoPedido(this.db, tenantId, ped);
+    // O que o pacote contém e o lacre, na loja que ligou (mig 628): o mesmo bloco da via do aceite. Com etiquetadora, sai a etiqueta que
+    // esta venda ainda não tem: a do aceite já está no pacote.
+    const pacote = await blocoDaVia(this.db, { tenantId, unidadeId: ped.unidadeId ?? unidadeId, pedido: ped, comandaId: ped.comandaId ?? null, semRepetirEtiqueta: true });
     // Os mesmos dados da via do delivery (`via-do-delivery.ts`): endereço sem repetição, total com a taxa e o desconto,
     // valor a cobrar e troco pela conta do app do entregador. Antes o endereço repetia número e bairro (o texto inteiro
     // mais os campos separados) e o subtotal era o total do pedido.
@@ -8033,6 +8037,7 @@ export class DeliveryService {
           nomeLoja: (typeof cfg?.cupomLayout?.cabecalho === 'string' && cfg.cupomLayout.cabecalho.trim()) || undefined,
           qrData: `${base}/e/${token}`,
           mostrarValoresItem: cfg?.cupomLayout?.mostrarValoresItem !== false,
+          pacote: pacote.naVia,
         },
       ),
       undefined,
@@ -8040,7 +8045,10 @@ export class DeliveryService {
     );
     // Comanda do entregador: as impressoras da regra (padrão: as mesmas da via do delivery, decisão
     // 2A; mig 327). Sem regra, como sempre.
-    const res = await this.producao.enfileirarViaCliente(tenantId, unidadeId, ped.comandaId, conteudo, terminalId, null, 'cliente', null, { documento: 'entregador' });
+    const res = await this.producao.enfileirarViaCliente(tenantId, unidadeId, ped.comandaId, conteudo, terminalId, null, 'cliente', null, {
+      documento: 'entregador',
+      ...(pacote.etiquetas.length ? { junto: pacote.etiquetas } : {}),
+    });
     return { ok: true, token, ...res };
   }
 
@@ -8049,11 +8057,13 @@ export class DeliveryService {
   async getCupomPerfis(
     tenantId: string,
     unidadeId?: string | null,
-  ): Promise<{ perfis: PerfilCupom[]; campos: typeof CAMPOS_CATALOGO }> {
+  ): Promise<{ perfis: PerfilCupom[]; campos: typeof CAMPOS_CATALOGO; pacoteLigado: boolean }> {
     const cfg = await this.getConfig(tenantId, unidadeId);
+    // O bloco do pacote (mig 628) liga em Configurações › Cozinha e alimentos: a prévia do modelo só o mostra quando ele sai no papel.
+    const { ligado, impressora } = await lerAjusteDoPacote(this.db, tenantId, unidadeId ?? null);
     const ov = ((cfg?.cupomPerfis as any) ?? {}) as Record<string, any>;
     // Padrão (com override) + perfis personalizados da loja (Fase 3a).
-    return { perfis: listarPerfis(ov), campos: CAMPOS_CATALOGO };
+    return { perfis: listarPerfis(ov), campos: CAMPOS_CATALOGO, pacoteLigado: ligado && !impressora };
   }
 
   // A pausa da loja saiu daqui (mig 392): é por canal e por loja, em `pausa-do-canal.service.ts`. As colunas

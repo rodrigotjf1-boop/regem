@@ -918,10 +918,14 @@ async function uploadFile(path: string, file: File | null, campos?: Record<strin
 export const api = {
   get: (path: string) => req(path),
   upload: (file: File) => uploadFile('/midia/upload', file),
+  // A foto do rótulo de um insumo (Avisos ao cliente): só é lida, e não fica guardada.
+  fotoDoRotulo: (file: File) => uploadFile('/rotulos/foto', file) as unknown as Promise<unknown>,
   post: (path: string, body: Record<string, unknown>) =>
     req(path, { method: 'POST', body: JSON.stringify(body) }),
   patch: (path: string, body: Record<string, unknown>) =>
     req(path, { method: 'PATCH', body: JSON.stringify(body) }),
+  put: (path: string, body: Record<string, unknown>) =>
+    req(path, { method: 'PUT', body: JSON.stringify(body) }),
   del: (path: string) => req(path, { method: 'DELETE' }),
   // Workspace da empresa: pelo e-mail da loja, devolve nome, unidades e os
   // módulos do plano. É o passo anterior ao login (não exige sessão).

@@ -32,6 +32,7 @@ import { conferirMensagensSeguidas } from '../atendimento/sinais-do-caso';
 import { impacienteNaEntrada, type Impaciente } from '../atendimento/impaciente';
 import { avisarPelaMensagemDoCliente } from '../../common/aviso-ao-entregador';
 import { portaoDaPortaria } from '../../common/aviso-da-portaria';
+import { portaoDoFornecedor, statusDoPedidoDeCompra } from '../../common/resposta-do-fornecedor';
 import { portaoDoGestor } from '../atendimento/gestor-whatsapp-entrada';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
@@ -1156,6 +1157,8 @@ export class WhatsappCloudService {
           if (st?.id && st?.status && !ehServidorLocal()) await statusDaConvocacao(this.db, String(st.id), String(st.status));
           // O recibo da conta do dia (fase 8) que a Meta aceitou e depois não entregou: a tela mostra o `wa.me`. Nunca lança.
           if (st?.id && st?.status && !ehServidorLocal()) await statusDoRecibo(this.db, String(st.id), String(st.status));
+          // O pedido ao fornecedor (Compras e fornecedores, CF-2) que a Meta aceitou e depois não entregou: "não chegou". Nunca lança.
+          if (st?.id && st?.status && !ehServidorLocal()) await statusDoPedidoDeCompra(this.db, String(st.id), String(st.status));
         }
 
         // ERR-649 (rodada 7 de segurança, MIS-A-01): o número do Mister vem ANTES das lojas. Se uma loja tiver o identificador
@@ -1354,6 +1357,9 @@ export class WhatsappCloudService {
             }
             continue;
           }
+          // O FORNECEDOR que ainda deve resposta ao pedido da loja: a mensagem fica no pedido, só como dado, e o atendente se cala
+          // (common/resposta-do-fornecedor.ts). Com a chave das compras desligada, não consulta nada. Nunca rejeita.
+          if (await portaoDoFornecedor(this.db, { tenantId: cfg.tenantId, telefone: de, texto: this.textoDe(m), tipo: m?.type, id: m?.id, respondeA: m?.context?.id })) continue;
 
           // O cliente respondeu: o caso que esperava por ele volta para a fila da central (atendimento/abrir-chamado.ts).
           // Nunca rejeita — se falhar, a mensagem segue o caminho de sempre.
@@ -1984,6 +1990,37 @@ export class WhatsappCloudService {
     const midia: any = await up.json().catch(() => ({}));
     if (!midia?.id) throw new BadRequestException('A Meta não devolveu o id do documento.');
     return String(midia.id);
+  }
+
+  /**
+   * UM PDF NO CABEÇALHO DE UM MODELO APROVADO (o pedido de compra ao fornecedor, `compras-prontas/envio`): vale também fora da janela de
+   * 24 h, onde a Meta não aceita o documento solto. Sobe o arquivo e manda pelo id. Entra na caixa de conversas com o texto do pedido, que
+   * é o que a loja lê ali. Lança na recusa, como os outros envios.
+   */
+  async enviarModeloComPdf(
+    tenantId: string,
+    numero: string,
+    m: { modelo: string; variaveis: string[]; pdf: Buffer; arquivo: string; texto: string },
+  ) {
+    const para = soDigitos(numero);
+    if (!para) throw new BadRequestException('Número inválido.');
+    if (!m.pdf?.length) throw new BadRequestException('Documento vazio.');
+    const cfg = await this.cfgDoEnvio(tenantId);
+    const midiaId = await this.subirPdf(cfg.waCloudPhoneId!, m.pdf, m.arquivo);
+    const r = await this.postarMensagem(cfg.waCloudPhoneId!, {
+      to: para,
+      type: 'template',
+      template: {
+        name: m.modelo,
+        language: { code: 'pt_BR' },
+        components: [
+          { type: 'header', parameters: [{ type: 'document', document: { id: midiaId, filename: m.arquivo } }] },
+          ...componentesDoModelo(m.variaveis),
+        ],
+      },
+    });
+    await this.gravar({ tenantId, telefone: para, direcao: 'saida', tipo: 'document', texto: m.texto, midiaId, wamid: r.wamid, status: r.status });
+    return { ok: true, id: r.wamid };
   }
 
   /**

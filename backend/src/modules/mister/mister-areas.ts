@@ -67,6 +67,9 @@ const DO_AVISO: Record<string, Area> = {
   // Leitor de documentos (LD3 e LD4): o consumo é do gerente também, que não vê a área das contas; o que olhar é o aparelho e o vazamento.
   papel_mandado: 'Licenças e vistorias',
   consumo_fora_do_normal: 'Manutenção',
+  // Dados pessoais da loja (CD1): a gerência faz a parte dela e não vê a área Jurídico.
+  dados_parte_da_loja: 'Tecnologia e dados',
+  dados_pedido_pronto: 'Tecnologia e dados',
   conta_aviso_de_corte: 'Financeiro',
   conta_fornecedor_mudou: 'Financeiro',
   conta_segurada: 'Financeiro',

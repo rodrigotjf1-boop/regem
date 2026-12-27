@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Plus, Trash2 } from 'lucide-react';
+import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Ajustes, alterados, type GrupoDeAjustes, type Valor, type Valores } from '@/components/ui/ajustes';
@@ -192,15 +193,10 @@ function Dias({ v, m }: { v: Valor; m: (x: Valor) => void }) {
 }
 
 export function AjustesDaPagina({ dados, aoSalvo, aoPendentes }: { dados: AjustesDaLoja; aoSalvo: (d: AjustesDaLoja) => void; aoPendentes: (n: number) => void }) {
-  const inicial = useMemo(() => paraValores(dados.pagina), [dados]);
-  const [salvos, setSalvos] = useState<Valores>(inicial);
-  const [valores, setValores] = useState<Valores>(inicial);
+  const salvos = useMemo(() => paraValores(dados.pagina), [dados]);
+  const [valores, setValores] = useState<Valores>(salvos);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
-  useEffect(() => {
-    setSalvos(inicial);
-    setValores(inicial);
-  }, [inicial]);
 
   const link = dados.codigo && typeof window !== 'undefined' ? `${window.location.origin}/v/${dados.codigo}` : '';
   const grupos: GrupoDeAjustes[] = [
@@ -299,12 +295,14 @@ export function AjustesDaPagina({ dados, aoSalvo, aoPendentes }: { dados: Ajuste
   useEffect(() => aoPendentes(pendentes), [pendentes, aoPendentes]);
 
   const salvar = async () => {
+    const enviados = valores;
     setSalvando(true);
     setErro('');
     try {
       const r = (await api.vagasSalvarAjustes(paraCorpo(valores))) as AjustesDaLoja;
       toast.success(dados.criada ? 'Página de vagas salva.' : 'Página de vagas criada. O link e os QR codes já existem.');
       aoSalvo(r);
+      setValores((agora) => valoresDepoisDeSalvar(enviados, agora, paraValores(r.pagina)));
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não deu para salvar.');
     } finally {

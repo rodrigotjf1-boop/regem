@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { rotuloDoAlergeno, type AlergenosDoProduto } from '../../common/alergenos';
+import { ASTERISCO, nomeNoCardapio, textoCompletoDoAviso, type AvisosDoPrato } from '../../common/avisos-do-prato';
 import { exigirBooleano } from '../../common/exigir';
 import { minimoDasEscolhas } from '../../common/minimo-das-escolhas';
 import { precoBaseDoCanal } from '../../common/preco-do-canal';
@@ -14,7 +14,9 @@ import { opcaoForaDeVenda } from '../cardapio/opcao-fora-de-venda';
 // PA-1: o preço é o do BALCÃO (`precoBaseDoCanal('balcao')`), sem a promoção — ela só vale no cardápio digital (P-5).
 // PA-2: entra o produto ativo que a loja vende no balcão, em cada categoria ligada em que ele aparece (a principal e o "Também
 //       aparece em", mig 610). O esgotado por estoque continua (papel não muda por dia); o pausado à mão fica de fora, com aviso.
-// PA-5: alérgeno só do produto "informado"; a folha nunca escreve "não contém".
+// PA-5: os avisos do prato com o MESMO texto do cardápio digital (`common/avisos-do-prato.ts`): o que contém, ou "não informado"
+//       (SA-8 do `mockups/regem-seguranca-dos-alimentos.html`). A folha nunca escreve "não contém". O prato cru ou mal passado leva
+//       o asterisco no nome e a frase da regra no pé, também na folha sem os alérgenos (SA-9); a lista da porta não leva nenhum dos dois.
 // PA-7: cada folha guarda os preços que escreveu, para dizer depois o que mudou.
 // PA-11: os adicionais pagos numa linha só da categoria quando são os mesmos em todos os produtos dela.
 
@@ -256,6 +258,8 @@ export type ItemDaFolha = {
   variacoes: Array<{ nome: string; centavos: number }>;
   grupos: Array<{ nome: string; opcoes: Array<{ nome: string; centavos: number }> }>;
   alergenos: string | null;
+  /** O nome leva o asterisco: a folha escreve a frase dele no pé. */
+  cru?: true;
 };
 export type SecaoDaFolha = { id: string; nome: string; horario: string | null; grupos: ItemDaFolha['grupos']; itens: ItemDaFolha[] };
 /**
@@ -276,21 +280,12 @@ function encurtar(t: string): string {
   return `${(palavra > LETRAS_DA_DESCRICAO / 2 ? corte.slice(0, palavra) : corte).replace(/[\s.,;:–-]+$/, '')}…`;
 }
 
-/** O texto dos alérgenos de um produto na folha (PA-5): só o "informado", e só o que CONTÉM ou PODE conter. */
-export function alergenosNoPapel(a: AlergenosDoProduto | undefined): string | null {
-  if (!a || a.situacao !== 'informado') return null;
-  const nomes = (lista: string[]) => lista.map((x) => rotuloDoAlergeno(x).toLowerCase());
-  const contem = nomes(a.contem);
-  if (a.gluten === 'sim' && !contem.some((x) => x.includes('glúten'))) contem.push('glúten');
-  if (a.lactose === 'sim' && !a.contem.includes('Leite')) contem.push('lactose');
-  const partes: string[] = [];
-  if (contem.length) partes.push(`Contém ${juntar(contem)}.`);
-  if (a.podeConter.length) partes.push(`Pode conter ${juntar(nomes(a.podeConter))}.`);
-  return partes.length ? partes.join(' ') : null;
-}
+/** O que a folha escreve dos avisos de um produto (PA-5): o texto, o mesmo do cardápio digital, e se o nome leva o asterisco. */
+export type AvisoNaFolha = { texto: string; cru: boolean };
+export const avisoNaFolha = (a: AvisosDoPrato): AvisoNaFolha => ({ texto: textoCompletoDoAviso(a), cru: a.cru === true });
 
-/** Monta a folha do cadastro com as opções escolhidas. `alergenos`: o texto de cada produto (`alergenosNoPapel`). */
-export function montarFolha(c: CadastroLido, o: OpcoesDaFolha, alergenos: ReadonlyMap<string, string> = new Map()): Folha {
+/** Monta a folha do cadastro com as opções escolhidas. `avisos`: o de cada produto (`avisoNaFolha`), na empresa que marcou algum. */
+export function montarFolha(c: CadastroLido, o: OpcoesDaFolha, avisos: ReadonlyMap<string, AvisoNaFolha> = new Map()): Folha {
   const porCategoria = new Map<string, ProdutoLido[]>();
   for (const p of c.produtos) {
     if (!temPreco(p) || (p.pausado && !o.pausados)) continue;
@@ -324,15 +319,17 @@ export function montarFolha(c: CadastroLido, o: OpcoesDaFolha, alergenos: Readon
           else if (!ja.p.includes(x.centavos)) ja.p = [...ja.p, x.centavos].sort((a, b) => a - b);
         }
       }
+      const aviso = avisos.get(p.id);
       return {
         id: p.id,
-        nome: p.nome,
+        nome: nomeNoCardapio(p.nome, aviso),
         descricao: o.descricao && p.descricao ? encurtar(p.descricao) : null,
         centavos: p.variacoes.length ? null : p.centavos,
         aPartirDe: !p.variacoes.length && p.aPartirDe,
         variacoes: p.variacoes.map((v) => ({ nome: v.nome, centavos: v.centavos })),
         grupos,
-        alergenos: o.alergenos ? (alergenos.get(p.id) ?? null) : null,
+        alergenos: o.alergenos ? (aviso?.texto ?? null) : null,
+        ...(aviso?.cru ? { cru: true as const } : {}),
       };
     });
     // PA-11: os mesmos adicionais em todos os produtos (dois ou mais) saem uma vez, embaixo do título da categoria.
@@ -439,13 +436,25 @@ export const reais = (centavos: number) => (centavos / 100).toLocaleString('pt-B
 
 export const TAXA_OPCIONAL = 'A taxa de serviço de 10% é opcional.';
 
-/** A frase do pé da folha com alérgenos: o produto sem a linha pede a pergunta, os adicionais mudam a conta, a cautela da loja. */
-export function peDosAlergenos(cautela: string, comAdicionais: boolean): string {
-  return `Produto sem a linha dos alérgenos: pergunte à equipe.${comAdicionais ? ' Os adicionais podem mudar os alérgenos.' : ''} ${cautela}`;
+const itensDe = (f: Folha) => f.secoes.flatMap((s) => s.itens);
+
+/**
+ * A frase do pé da folha com os avisos: onde ainda há dúvida, a pergunta; os adicionais mudam a conta; e a cautela da loja. Sem nenhuma
+ * linha de aviso escrita, ela não teria a que se referir.
+ */
+export function peDosAlergenos(f: Folha, cautela: string): string | null {
+  const escritos = itensDe(f).filter((i) => i.alergenos);
+  if (!escritos.length) return null;
+  const emDuvida = escritos.some((i) => /não informado|a conferir/i.test(i.alergenos ?? ''));
+  const comAdicionais = f.secoes.some((s) => s.grupos.length) || itensDe(f).some((i) => i.grupos.length);
+  return [emDuvida ? 'Onde está "não informado" ou "a conferir", pergunte à equipe.' : '', comAdicionais ? 'Os adicionais podem mudar os alérgenos.' : '', cautela].filter(Boolean).join(' ');
 }
 
+/** A frase da regra, no pé da folha em que algum nome leva o asterisco (SA-9). */
+export const peDoAsterisco = (f: Folha): string | null => (itensDe(f).some((i) => i.cru) ? `* ${ASTERISCO}` : null);
+
 /** O texto corrido para a gráfica de braile (PA-3): sem tabela nem desenho, uma linha por produto. */
-export function textoParaBraile(f: Folha, cab: { loja: string; data: string; cautela: string | null; taxaServico: boolean }): string {
+export function textoParaBraile(f: Folha, cab: { loja: string; data: string; cautela: string | null; asterisco?: string | null; taxaServico: boolean }): string {
   const frase = (t: string) => (/[.!?]$/.test(t) ? t : `${t}.`);
   const grupos = (gs: ItemDaFolha['grupos']) => gs.map((g) => `${g.nome}: ${g.opcoes.map((x) => `${x.nome}, mais ${reais(x.centavos)}`).join('; ')}.`);
   const linhas: string[] = [cab.loja.toUpperCase(), `Cardápio com os preços de ${cab.data}`];
@@ -458,7 +467,7 @@ export function textoParaBraile(f: Folha, cab: { loja: string; data: string; cau
       linhas.push([frase(i.nome), preco, i.descricao ? frase(i.descricao) : '', ...grupos(i.grupos), i.alergenos ?? ''].filter(Boolean).join(' '));
     }
   }
-  const pe = [cab.taxaServico ? TAXA_OPCIONAL : '', cab.cautela ?? ''].filter(Boolean);
+  const pe = [cab.asterisco ?? '', cab.taxaServico ? TAXA_OPCIONAL : '', cab.cautela ?? ''].filter(Boolean);
   if (pe.length) linhas.push('', ...pe);
   return `\uFEFF${linhas.join('\r\n')}\r\n`;
 }

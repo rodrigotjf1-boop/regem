@@ -202,6 +202,10 @@ export interface AjustesDaCozinha {
   oleoProdutos: string[];
   oleoInsumoId: string | null;
   amostra: boolean;
+  avisarEtiqueta: boolean;
+  frasePacote: boolean;
+  /** A impressora da etiqueta do pacote; nula = a frase sai na via do pedido. */
+  pacoteImpressoraId: string | null;
 }
 export interface EquipamentoNoCadastro {
   id: string;
@@ -232,6 +236,8 @@ export interface AjustesNaTela {
     guardar: { dias: number; nome: string }[];
     guardarRegra: string;
     amostra: (TextoComFonte & { gramas: number; horas: number }) | null;
+    /** O que a regra dali diz do pacote da entrega, e onde a etiqueta dele pode sair. Ausente na leitura da API anterior a este grupo. */
+    pacote?: TextoComFonte & { obrigatoria: boolean; ajuda: string; impressoras: (Nomeado & { emUso: boolean })[] };
     tipos: { id: TipoDeEquipamento; nome: string; exposto: boolean; temDeFicar: string; regra: TextoComFonte }[];
   };
   equipamentos: EquipamentoNoCadastro[];
@@ -572,10 +578,23 @@ export function corpoDoEquipamentoMudado(antes: EquipamentoNoCadastro, c: Cadast
   return Object.keys(mudou).length ? { versao: antes.versao, ...mudou } : null;
 }
 
-const CAMPOS_DOS_AJUSTES = ['ligada', 'horasFrio', 'expostoMinutos', 'deNovoMinutos', 'frioMax', 'guardarDias', 'oleoProdutos', 'oleoInsumoId', 'amostra'] as const;
-/** Só os ajustes que mudaram, com a versão que a tela leu; nulo = nada mudou. */
+const CAMPOS_DOS_AJUSTES = [
+  'ligada',
+  'horasFrio',
+  'expostoMinutos',
+  'deNovoMinutos',
+  'frioMax',
+  'guardarDias',
+  'oleoProdutos',
+  'oleoInsumoId',
+  'amostra',
+  'avisarEtiqueta',
+  'frasePacote',
+  'pacoteImpressoraId',
+] as const;
+/** Só os ajustes que mudaram, com a versão que a tela leu; nulo = nada mudou. O que a leitura não trouxe a tela não mostrou: não vai. */
 export function corpoDosAjustes(lojaId: string, antes: AjustesDaCozinha, agora: AjustesDaCozinha) {
-  const mudou = CAMPOS_DOS_AJUSTES.filter((k) => JSON.stringify(antes[k]) !== JSON.stringify(agora[k]));
+  const mudou = CAMPOS_DOS_AJUSTES.filter((k) => antes[k] !== undefined && JSON.stringify(antes[k]) !== JSON.stringify(agora[k]));
   return mudou.length ? { versao: antes.versao, lojaId, ...(Object.fromEntries(mudou.map((k) => [k, agora[k]])) as Partial<Omit<AjustesDaCozinha, 'versao'>>) } : null;
 }
 
@@ -591,6 +610,9 @@ export const nosCampos = (a: AjustesDaCozinha): CamposDosAjustes => ({
   oleoProdutos: JSON.stringify(a.oleoProdutos),
   oleoInsumoId: a.oleoInsumoId ?? '',
   amostra: a.amostra,
+  avisarEtiqueta: a.avisarEtiqueta,
+  frasePacote: a.frasePacote,
+  pacoteImpressoraId: a.pacoteImpressoraId ?? '',
 });
 export const lerLista = (v: unknown): string[] => (typeof v === 'string' && v ? (JSON.parse(v) as string[]) : []);
 export const dosCampos = (versao: string, v: Readonly<Record<string, unknown>>): AjustesDaCozinha => ({
@@ -604,6 +626,9 @@ export const dosCampos = (versao: string, v: Readonly<Record<string, unknown>>):
   oleoProdutos: lerLista(v.oleoProdutos),
   oleoInsumoId: v.oleoInsumoId ? String(v.oleoInsumoId) : null,
   amostra: v.amostra === true,
+  avisarEtiqueta: v.avisarEtiqueta === true,
+  frasePacote: v.frasePacote === true,
+  pacoteImpressoraId: v.pacoteImpressoraId ? String(v.pacoteImpressoraId) : null,
 });
 /** Chegou leitura nova com alteração na tela, ou a resposta do que foi salvo: o que a pessoa mexeu fica, e o resto passa a ser o de agora. */
 export const juntarCampos = <T extends Readonly<Record<string, unknown>>>(naTela: T, antes: T, agora: T): T =>

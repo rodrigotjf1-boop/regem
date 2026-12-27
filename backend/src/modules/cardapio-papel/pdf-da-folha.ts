@@ -16,6 +16,8 @@ export type CabecalhoDaFolha = {
   data: string;
   /** A frase dos alérgenos no pé de cada página (só com os alérgenos na folha). */
   cautela: string | null;
+  /** A frase do asterisco, no pé de cada página (só com algum prato cru ou mal passado na folha). */
+  asterisco?: string | null;
   taxaServico: boolean;
 };
 
@@ -253,9 +255,9 @@ export async function desenharFolha(folha: Folha, cab: CabecalhoDaFolha, letra: 
     }
   }
 
-  // O pé, igual em toda página: a cautela, a taxa e a data dos preços.
+  // O pé, igual em toda página: a frase do asterisco, a cautela, a taxa e a data dos preços.
   const medirPe = medidor(COMUM, t.pe);
-  const doPe = [cab.cautela, cab.taxaServico ? TAXA_OPCIONAL : null].filter((x): x is string => !!x).flatMap((x) => quebrarLinhas(paraAFonte(x), largura, medirPe));
+  const doPe = [cab.asterisco, cab.cautela, cab.taxaServico ? TAXA_OPCIONAL : null].filter((x): x is string => !!x).flatMap((x) => quebrarLinhas(paraAFonte(x), largura, medirPe));
   const passoDoPe = entrelinha(t.pe);
   const alturaDoPe = (doPe.length + 1) * passoDoPe + 8;
   // O cabeçalho da primeira página.

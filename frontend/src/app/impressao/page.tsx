@@ -54,7 +54,7 @@ export default function ImpressaoPage() {
   const [setores, setSetores] = useState<any[]>([]);
   const [presenca, setPresenca] = useState<PresencaLida>(PRESENCA_AINDA_NAO_LIDA);
   const [relendoPresenca, setRelendoPresenca] = useState(false);
-  const [perfis, setPerfis] = useState<Fonte<{ perfis: any[]; campos: any[] }> | null>(null);
+  const [perfis, setPerfis] = useState<Fonte<{ perfis: any[]; campos: any[]; pacoteLigado: boolean }> | null>(null);
   const [texto, setTexto] = useState<Fonte<true> | null>(null);
   const [salvos, setSalvos] = useState<Valores>({});
   const [valores, setValores] = useState<Valores>({});
@@ -77,7 +77,7 @@ export default function ImpressaoPage() {
   const lerPerfis = useCallback(async () => {
     try {
       const r: any = await api.cupomPerfis();
-      setPerfis({ dado: { perfis: r?.perfis ?? [], campos: r?.campos ?? [] } });
+      setPerfis({ dado: { perfis: r?.perfis ?? [], campos: r?.campos ?? [], pacoteLigado: r?.pacoteLigado === true } });
     } catch (e) {
       setPerfis({ erro: motivo(e) });
     }
@@ -250,7 +250,7 @@ export default function ImpressaoPage() {
           ) : perfis.erro !== undefined ? (
             falhou('Perfis de cupom', perfis.erro, () => { setPerfis(null); void lerPerfis(); })
           ) : (
-            <PerfisCupom perfis={perfis.dado.perfis} catalogo={perfis.dado.campos} impressoras={impressoras?.dado ?? null} pode={pode} recarregar={lerPerfis} />
+            <PerfisCupom perfis={perfis.dado.perfis} catalogo={perfis.dado.campos} pacoteLigado={perfis.dado.pacoteLigado} impressoras={impressoras?.dado ?? null} pode={pode} recarregar={lerPerfis} />
           ))}
 
         {parte === 'texto' &&

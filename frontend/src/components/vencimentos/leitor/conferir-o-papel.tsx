@@ -63,8 +63,8 @@ export function Pontos({ linhas, children }: { linhas: Pick<ParaConferir, 'chave
   );
 }
 
-/** Pôr um campo que a leitura não trouxe. */
-function Acrescentar({ faltam, aoEscolher }: { faltam: ReturnType<typeof camposQueFaltam>; aoEscolher: (chave: string) => void }) {
+/** Pôr um campo que a leitura não trouxe. A ficha da convenção usa a mesma peça. */
+export function Acrescentar({ faltam, rotulo = 'Pôr outro campo do papel', aoEscolher }: { faltam: ReturnType<typeof camposQueFaltam>; rotulo?: string; aoEscolher: (chave: string) => void }) {
   const id = useId();
   const [chave, setChave] = useState('');
   const grupos = [...new Set(faltam.map((f) => f.grupo))];
@@ -75,7 +75,7 @@ function Acrescentar({ faltam, aoEscolher }: { faltam: ReturnType<typeof camposQ
   );
   return (
     <div className="space-y-1 pt-2">
-      <Label htmlFor={id}>Pôr outro campo do papel</Label>
+      <Label htmlFor={id}>{rotulo}</Label>
       <div className="flex flex-wrap gap-2">
         <Select id={id} className="min-w-0 flex-1 basis-48" value={chave} onChange={(e) => setChave(e.target.value)}>
           <option value="">Escolha o campo</option>

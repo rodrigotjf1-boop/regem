@@ -7,6 +7,7 @@ import { useLeitura, type Leitura } from '@/components/relatorios/leitura';
 import { Ajustes, alterados, type Ajuste, type GrupoDeAjustes, type Valores } from '@/components/ui/ajustes';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { texto2 } from '@/components/ui/lista';
+import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { handleApiError } from '@/lib/api';
 import { apiConferenciaFiscal } from '@/lib/api-conferencia-fiscal';
 import {
@@ -17,6 +18,7 @@ import {
   type RegrasDaConferencia,
 } from '@/lib/conferencia-fiscal';
 import { toast } from '@/lib/toast';
+import { useLevarOFoco } from '@/lib/use-levar-o-foco';
 import { Fontes } from './fontes';
 
 // NOTAS FISCAIS › AJUSTES (protótipo `mockups/regem-fiscal-do-restaurante.html`, FR-4, FR-11 e FR-12), só do presidente. No modelo de
@@ -58,6 +60,7 @@ function Formulario({ dados, regras, aoSalvo, aoMudarPendentes }: {
   const [valores, setValores] = useState<Valores>(salvos);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
+  const irPara = useLevarOFoco();
   const { contador, marco } = dados;
 
   const grupos: GrupoDeAjustes[] = [
@@ -159,14 +162,15 @@ function Formulario({ dados, regras, aoSalvo, aoMudarPendentes }: {
 
   const salvar = async () => {
     if (salvando || !pendentes) return;
+    const enviados = valores;
     setSalvando(true);
     setErro('');
     try {
       const novos = await apiConferenciaFiscal.salvarAjustes(corpoDosAjustes(valores, mudaram));
       aoSalvo(novos);
-      setValores(ajustesNaTela(novos.valores));
+      setValores((agora) => valoresDepoisDeSalvar(enviados, agora, ajustesNaTela(novos.valores)));
       toast.success('Ajustes salvos.');
-      document.getElementById(`${ID}-titulo`)?.focus();
+      irPara(`${ID}-titulo`, true); // a barra sai com o botão tocado; quem já está em outro ajuste continua nele
     } catch (e) {
       setErro(handleApiError(e, 'tente de novo.'));
     } finally {

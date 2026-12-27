@@ -2,9 +2,12 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { cnpjComMascara } from '@/lib/br';
+import { numeroDoWhatsapp } from '@/lib/endereco-do-caso';
 import { localizacaoAtual } from '@/lib/geo';
+import { ondePedirOsDados } from '@/lib/pedir-dados';
+import { CaminhosDosDados } from '@/components/loja/pedir-dados';
 import type { Cardapio } from './use-cardapio';
-import { brl, Foto, Ic, type NomeIcone } from './partes';
+import { brl, Foto, Ic, NomeDoPrato, type NomeIcone } from './partes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -39,7 +42,7 @@ export function Busca({ c }: { c: Cardapio }) {
                 <Foto src={p.imagemRef} />
               </span>
               <span>
-                <b>{p.nome}</b>
+                <b><NomeDoPrato p={p} /></b>
                 <small>{p.esgotado ? 'Esgotado' : brl(p.precoVenda)}</small>
               </span>
               <Ic n="chev" s={18} />
@@ -62,12 +65,14 @@ export function InfoLoja({ c }: { c: Cardapio }) {
   const horarios: any[] = (c.menu?.horarios ?? []).filter((h: any) => h.ativo && h.abre && h.fecha);
   const porDia = DIAS.map((nome, d) => ({ nome, janelas: horarios.filter((h) => Number(h.dia) === d).map((h) => `${h.abre} às ${h.fecha}`) })).filter((x) => x.janelas.length);
   const formas: string[] = loja.pagamentos ?? [];
-  const zap = String(loja.whatsapp ?? '').replace(/\D/g, '');
+  const zap = numeroDoWhatsapp(loja.whatsapp);
   const insta = String(loja.instagram ?? '').trim().replace(/^@/, '');
   const site = String(loja.site ?? '').trim();
   // Quem vende (Decreto 7.962/2013, art. 2º, I): a razão social e o CNPJ. O servidor só manda CNPJ — nunca o CPF do dono.
   const razaoSocial = String(loja.razaoSocial ?? '').trim();
   const cnpj = loja.documento ? cnpjComMascara(String(loja.documento)) : '';
+  // Por onde pedir os próprios dados: o que a loja escolheu em Configurações › Dados e câmeras.
+  const pedir = ondePedirOsDados(loja.pedirDados?.whatsapp ? loja.whatsapp : null, loja.pedirDados?.email);
   return (
     <>
       <div className="p-dim" onClick={c.voltar} />
@@ -127,6 +132,17 @@ export function InfoLoja({ c }: { c: Cardapio }) {
               <b>Quem vende</b>
               {razaoSocial && <small className="blk">{razaoSocial}</small>}
               {cnpj && <small className="blk">CNPJ {cnpj}</small>}
+            </div>
+          </div>
+        )}
+        {pedir.length > 0 && (
+          <div className="c-card">
+            <Ic n="user" />
+            <div>
+              <b>Seus dados</b>
+              <small>
+                Para pedir uma cópia, corrigir ou apagar: <CaminhosDosDados onde={pedir} />
+              </small>
             </div>
           </div>
         )}

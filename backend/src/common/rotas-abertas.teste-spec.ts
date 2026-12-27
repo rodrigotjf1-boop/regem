@@ -221,12 +221,13 @@ export const ROTAS_ABERTAS: readonly GrupoDeRotasAbertas[] = [
   },
   {
     motivo:
-      'Página aberta por link: o token, o código ou o id no endereço é sorteado e não dá para adivinhar (acompanhar o pedido, a nota, o prêmio, a saída do entregador, o link do Mister — autorizar pede o PIN —, a vaga, a admissão, a página do trabalhador, o clique da campanha), com limite por minuto.',
+      'Página aberta por link: o token, o código ou o id no endereço é sorteado e não dá para adivinhar (acompanhar o pedido, a nota, o prêmio, a saída do entregador, o link do Mister — autorizar pede o PIN —, a vaga, a admissão, a página do trabalhador, a cópia dos dados da pessoa — abrir pede o código —, o clique da campanha), com limite por minuto.',
     rotas: [
       'GET /api/v1/clube/premio/{codigo}',
       'GET /api/v1/publico/admissao/{codigo}',
       'GET /api/v1/publico/avaliacao/{id}',
       'GET /api/v1/publico/campanha/r/{id}',
+      'GET /api/v1/publico/dados/{endereco}',
       'GET /api/v1/publico/despacho/{token}',
       'GET /api/v1/publico/mister/link/{codigo}',
       'GET /api/v1/publico/mister/relatorio/{codigo}',
@@ -244,6 +245,7 @@ export const ROTAS_ABERTAS: readonly GrupoDeRotasAbertas[] = [
       'POST /api/v1/clube/premio/{codigo}/revelar',
       'POST /api/v1/publico/admissao/{codigo}',
       'POST /api/v1/publico/admissao/{codigo}/documento',
+      'POST /api/v1/publico/dados/{endereco}/abrir',
       'POST /api/v1/publico/despacho/{token}',
       'POST /api/v1/publico/mister/link/{codigo}/autorizar',
       'POST /api/v1/publico/mister/link/{codigo}/nao-autorizar',

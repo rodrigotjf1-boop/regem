@@ -43,9 +43,10 @@ export function folhasParaApagar(guardadas: { nome: string; gravadoEm: number | 
 
 /**
  * A legenda de cada folha: "Cardápio · Loja (1 de 2)"; a última leva o link (com as fotos), no cardápio enorme quantos
- * itens não couberam e, por fim, o aviso de que dá para pedir a foto de um produto pelo nome (`dicaDaFoto`).
+ * itens não couberam, o aviso de que dá para pedir a foto de um produto pelo nome (`dicaDaFoto`) e, no cardápio com algum
+ * prato cru ou mal passado, a frase do asterisco.
  */
-export function legendasDasFolhas(loja: string, n: number, link: string, fora: number, dica?: string | null): string[] {
+export function legendasDasFolhas(loja: string, n: number, link: string, fora: number, dica?: string | null, asterisco?: string | null): string[] {
   const nome = String(loja ?? '').trim();
   return Array.from({ length: n }, (_, i) => {
     const cabeca = `Cardápio${nome ? ` · ${nome}` : ''}${n > 1 ? ` (${i + 1} de ${n})` : ''}`;
@@ -54,6 +55,7 @@ export function legendasDasFolhas(loja: string, n: number, link: string, fora: n
     if (fora > 0) linhas.push(fora === 1 ? '1 item não coube nas imagens: está no link.' : `${fora} itens não couberam nas imagens: estão no link.`);
     if (link) linhas.push(`Com as fotos: ${link}`);
     if (dica) linhas.push(dica);
+    if (asterisco) linhas.push(`* ${asterisco}`);
     return linhas.join('\n');
   });
 }
@@ -146,7 +148,7 @@ export class CardapioEmImagemService implements CardapioEmImagem {
     }
     return {
       urls: await urls,
-      legendas: legendasDasFolhas(String(menu?.loja?.nome ?? '').trim() || folha.loja, plano.folhas, link, plano.fora, dicaDaFoto(menu)),
+      legendas: legendasDasFolhas(String(menu?.loja?.nome ?? '').trim() || folha.loja, plano.folhas, link, plano.fora, dicaDaFoto(menu), menu?.loja?.asterisco),
       itens: plano.itens,
       fora: plano.fora,
     };

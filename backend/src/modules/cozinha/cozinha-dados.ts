@@ -50,6 +50,12 @@ export interface AjustesDaCozinha {
   oleoInsumoId: string | null;
   /** A loja serve por quilo, self-service ou bufê. */
   amostra: boolean;
+  /** Avisar na hora de imprimir a etiqueta quando o prazo passa do máximo do estado (nunca trava a impressão). */
+  avisarEtiqueta: boolean;
+  /** O que o pacote da entrega contém e as frases do consumo imediato e do lacre. */
+  frasePacote: boolean;
+  /** A impressora da etiqueta do pacote; nula = o bloco sai na via do pedido. */
+  pacoteImpressoraId: string | null;
   mudadoPor: string | null;
   mudadoEm: number | null;
   /** A versão vista; '0' = a loja ainda não salvou nada. */
@@ -66,6 +72,9 @@ export const AJUSTES_DE_FABRICA: AjustesDaCozinha = {
   oleoProdutos: [],
   oleoInsumoId: null,
   amostra: false,
+  avisarEtiqueta: true,
+  frasePacote: false,
+  pacoteImpressoraId: null,
   mudadoPor: null,
   mudadoEm: null,
   versao: '0',
@@ -80,7 +89,8 @@ export async function lerAjustes(ex: Executor, tenantId: string, lojaId: string,
     await ex.execute(sql`
       select c.ligada, c.horas_frio as "horasFrio", c.exposto_minutos as "expostoMinutos", c.de_novo_minutos as "deNovoMinutos",
              c.frio_max::float8 as "frioMax", c.guardar_dias as "guardarDias", c.oleo_produtos as "oleoProdutos",
-             c.oleo_insumo_id::text as "oleoInsumoId", c.amostra, c.mudado_por_nome as "mudadoPor", ${emMs(sql`c.updated_at`)} as "mudadoEm",
+             c.oleo_insumo_id::text as "oleoInsumoId", c.amostra, c.avisar_etiqueta as "avisarEtiqueta", c.frase_pacote as "frasePacote",
+             c.pacote_impressora_id::text as "pacoteImpressoraId", c.mudado_por_nome as "mudadoPor", ${emMs(sql`c.updated_at`)} as "mudadoEm",
              ${versaoDe(sql`c.updated_at`)} as versao
         from cozinha_config c where c.tenant_id = ${tenantId}::uuid and c.unidade_id = ${lojaId}::uuid ${travar ? sql`for update` : sql``}`),
   );
@@ -95,6 +105,9 @@ export async function lerAjustes(ex: Executor, tenantId: string, lojaId: string,
     oleoProdutos: Array.isArray(l.oleoProdutos) ? l.oleoProdutos.filter((x: unknown) => typeof x === 'string' && UUID.test(x)) : [],
     oleoInsumoId: l.oleoInsumoId ?? null,
     amostra: l.amostra === true,
+    avisarEtiqueta: l.avisarEtiqueta !== false,
+    frasePacote: l.frasePacote === true,
+    pacoteImpressoraId: l.pacoteImpressoraId ?? null,
     mudadoPor: l.mudadoPor ?? null,
     mudadoEm: Number(l.mudadoEm),
     versao: String(l.versao),
