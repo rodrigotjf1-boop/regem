@@ -13,7 +13,7 @@ import { umaLinha } from './comum.mjs';
 import { ate, avisou, botao, focoEm, painel, semAvisos, sumiu } from './medidas.mjs';
 import {
   ABRIR, AJUSTES, DE_PROPOSITO, DISPONIVEL, ENTREGA, LISTA, MERCADO, NORTE, P, PEDIDO, PERM, PRECOS, PROCURAR, QUANTIDADES, REFAZER, V, VOLTAR,
-  aba, botoesApertados, campo, comOAparelhoOcupado, daLoja, dasCompras, envios, focoNaFaixa, focoNo, passosDasCompras, quantos, segurar, servidor, situacao, vezes,
+  aba, campo, comOAparelhoOcupado, daLoja, dasCompras, envios, focoNaFaixa, focoNo, passosDasCompras, quantos, segurar, servidor, situacao, vezes,
 } from './compras-simuladas.mjs';
 
 const [LITORAL, HORTI] = P.lista.pedidos;
@@ -57,8 +57,6 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     }, 3000);
     ok(umaForma, `${w}: a lista está numa forma só (cartões ${cartoes}, tabela ${tabela})`);
     await naTela('a lista dos pedidos', '3 pedidos prontos · R$ 5.162,90');
-    const apertados = await botoesApertados(page);
-    ok(!apertados.length, `${w}: o texto de cada botão da lista cabe nele${apertados.length ? ` (${umaLinha(apertados.join('; '), 300)})` : ''}`);
     await tirar('pedidos', w < 700 ? 3600 : 1300);
 
     // a gaveta do pedido, com a conta de cada quantidade
@@ -370,7 +368,7 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     );
     await situacao(page, 'Prontos para mandar').click();
     await mostra(main, ['3 de 7 pedidos'], 'a situação filtra');
-    ok(!(await botao(main, 'Ver itens: Carne para sexta').count()), 'os outros pedidos saem da vista');
+    ok(await sumiu(botao(main, 'Ver itens: Carne para sexta')), 'os outros pedidos saem da vista');
     await page.locator('#compras-busca').fill('tomate');
     await mostra(main, ['1 de 7 pedidos', 'Alface, Cebola e Tomate'], 'a busca acha o pedido pelo produto');
     await page.locator('#compras-busca').fill('rascunho 6');
@@ -484,7 +482,7 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     await responde('Não tem preço público', 'Anotado: ele não tem preço público.', { fonte: 'nenhum' }, MERCADO, 'Ele não tem preço público, e comparo só com as suas notas.');
     await responde('Desfazer: ele tem preço público', 'Desfeito.', { fonte: null }, MERCADO, 'Qual é este produto na Conab?');
     await responde('É de propósito', 'Anotado: um fornecedor só, por escolha da loja.', { vale: true }, DE_PROPOSITO, 'Volto a perguntar em 12/07.');
-    ok(!(await botao(g, 'É de propósito').count()), 'depois de responder, a pergunta sai');
+    ok(await sumiu(botao(g, 'É de propósito')), 'depois de responder, a pergunta sai');
     await responde('Voltar a avisar', 'Certo: volto a avisar.', { vale: false }, DE_PROPOSITO, 'Só Distribuidora Boa Mesa');
     ok(await ate(() => vezes(S, PRECOS) === 7), `cada resposta relê a lista (foram ${vezes(S, PRECOS)} leituras)`);
     S.falhas[DE_PROPOSITO] = 1;

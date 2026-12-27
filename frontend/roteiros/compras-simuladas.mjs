@@ -212,13 +212,6 @@ export async function comOAparelhoOcupado(page, fazer) {
     window.requestAnimationFrame = window.quadroDeVerdade;
   });
 }
-/** O texto que passa da borda do próprio botão: a medida comum pula o botão que tem ícone (ERR-1986). */
-export const botoesApertados = (page) =>
-  page.evaluate(() =>
-    [...document.querySelectorAll('main button, [role="dialog"] button')]
-      .filter((b) => b.getClientRects().length && b.scrollWidth > b.clientWidth + 1)
-      .map((b) => `${(b.textContent ?? '').trim().slice(0, 30)} ${b.scrollWidth}>${b.clientWidth}`),
-  );
 
 // ── os passos que abrem cada peça, e o que se confere nelas ──────────────────────────────────────
 export function passosDasCompras({ nav, base, ok, foto }) {

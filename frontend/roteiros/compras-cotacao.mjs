@@ -350,7 +350,7 @@ export default async function roteiroComprasCotacao({ nav, base, ok, foto, largu
     S.preparar = { ...C.preparar, quantidade: 10, unidade: 'caixa', embalagem: 'caixa de 4 kg', inteira: true };
     await botao(d, 'Escrever o texto').click();
     await mostra(d, ['Muçarela passou a ser comprado em caixa.', 'Nada foi mandado.', 'caixa de 4 kg'], 'a medida que mudou no cadastro é dita');
-    ok((await campo(d, 'Quanto você precisa').inputValue()) === '10', 'e a quantidade vem na medida de agora, não na de antes');
+    ok(await ate(async () => (await campo(d, 'Quanto você precisa').inputValue()) === '10'), 'e a quantidade vem na medida de agora, não na de antes');
     const soltar = segurar(S, COTAR);
     S.cotacoes = C['lista · vazia'];
     await botao(d, 'Escrever o texto').click();
@@ -425,7 +425,7 @@ export default async function roteiroComprasCotacao({ nav, base, ok, foto, largu
     foi(corpo, { enviar: 'Enviar 9, 8 e 7', itens: C.previa.mensagens.map((m) => ({ id: m.rascunhoId, versao: 1, canal: 'email', para: m.para, texto: meu })), pin: PIN }, 'o texto que a pessoa mudou vai igual para os três, a cada contato que ela viu');
     ok(!mais.length && MARCA_DO_TOQUE.test(tentativa), 'uma vez só');
     await mostra(g, ['Faltam 3 respostas'], 'a cotação relê');
-    ok(!(await botao(g, 'Mandar').count()) && (await focoNaFaixa(page, 'Centro · Aberta')), 'não há mais o que mandar, e o foco vai ao alto da gaveta');
+    ok((await sumiu(botao(g, 'Mandar'))) && (await focoNaFaixa(page, 'Centro · Aberta')), 'não há mais o que mandar, e o foco vai ao alto da gaveta');
     await semAvisos(page);
 
     S.previa = C['previa · um sem canal'];
@@ -536,7 +536,7 @@ export default async function roteiroComprasCotacao({ nav, base, ok, foto, largu
     await botao(d, 'Guardar o preço').click();
     ok(await sumiu(d), 'encerrada no meio, o diálogo fecha');
     await mostra(g, ['Renata encerrou esta cotação.'], 'e a cotação diz por quê');
-    ok(!(await g.getByRole('button', { name: /o preço:|Pedir com|Encerrar/ }).count()) && (await focoNaFaixa(page, 'Centro · Aberta')), 'sem nada mais a fazer nela, com o foco no alto');
+    ok((await sumiu(g.getByRole('button', { name: /o preço:|Pedir com|Encerrar/ }))) && (await focoNaFaixa(page, 'Centro · Aberta')), 'sem nada mais a fazer nela, com o foco no alto');
     await fim(t, 'anotar o preço');
   }
   {

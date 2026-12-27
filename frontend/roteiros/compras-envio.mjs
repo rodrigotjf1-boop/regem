@@ -290,7 +290,7 @@ export default async function roteiroComprasEnvio({ nav, base, ok, foto, largura
     const comRecado = `${DA_PREVIA.texto}\n\nDeixar na porta dos fundos.`;
     await campo(d, 'A mensagem').fill(comRecado);
     await fraseDe(d, 4).fill('Enviar 4');
-    ok(await mandar.isEnabled(), 'a frase certa libera o botão, com ou sem maiúscula');
+    ok(await ate(() => mandar.isEnabled()), 'a frase certa libera o botão, com ou sem maiúscula');
     const soltar = segurar(S, ENVIAR);
     await fraseDe(d, 4).press('Enter');
     await botao(d, 'Mandando…').click({ force: true });
@@ -300,7 +300,7 @@ export default async function roteiroComprasEnvio({ nav, base, ok, foto, largura
     foi(envios(S, ENVIAR).map(semTentativa), [{ ...DO_4, enviar: 'Enviar 4', itens: [{ ...DO_4.itens[0], texto: comRecado }] }], 'dois toques, uma mensagem só, com o contato que a pessoa viu e o texto que ela mudou');
     ok(/^[0-9a-f-]{36}$/.test(envios(S, ENVIAR)[0].tentativa), 'o toque leva a marca dele');
     await mostra(main, [NOME_DO_PEDIDO, 'esperando a resposta', '2 pedidos prontos'], 'o pronto vira pedido, com a mensagem dele');
-    ok(!(await page.getByRole('dialog').count()) && (await focoEm(page, 'compras-titulo')), 'tudo fecha, e o foco vai ao título da lista');
+    ok((await sumiu(page.getByRole('dialog'))) && (await focoEm(page, 'compras-titulo')), 'tudo fecha, e o foco vai ao título da lista');
     ok(await ate(async () => (await quantos(situacao(page, 'Prontos para mandar'))) === 2), 'a contagem dos prontos cai');
     await fim(t, 'mandar');
   }
@@ -473,7 +473,7 @@ export default async function roteiroComprasEnvio({ nav, base, ok, foto, largura
     soltar();
     await oPin(d).waitFor({ state: 'visible', timeout: 8000 });
     await page.keyboard.type(' 6');
-    ok((await fraseDe(d, 6).inputValue()) === 'enviar 6' && (await oPin(d).inputValue()) === '', 'o PIN que chega depois não leva o cursor embora da frase');
+    ok(await ate(async () => (await fraseDe(d, 6).inputValue()) === 'enviar 6' && (await oPin(d).inputValue()) === ''), 'o PIN que chega depois não leva o cursor embora da frase');
     ok(await focoNo(page, 'Para mandar, digite enviar 6'), 'e o foco continua nela');
     await fim(t, 'o PIN que chega depois');
   }
@@ -548,7 +548,7 @@ export default async function roteiroComprasEnvio({ nav, base, ok, foto, largura
     await botao(d, 'Pedir ao presidente').click();
     ok((await avisou(page, 'Pedido ao presidente.')) && (await sumiu(d)), 'pedir avisa e fecha');
     foi(S.envios.filter((e) => e.rota === PEDIR_AO_PRESIDENTE).map((e) => [e.id, e.corpo]), [[ID[6], { versao: 1 }], [ID[6], { versao: 1 }]], 'vai só a versão que a pessoa viu');
-    ok((await focoNaFaixa(page, 'Mande até amanhã')) && !(await botao(g, 'Pedir ao presidente').count()), 'pediu uma vez: o botão sai, e o foco vai ao alto do pedido');
+    ok((await focoNaFaixa(page, 'Mande até amanhã')) && (await sumiu(botao(g, 'Pedir ao presidente'))), 'pediu uma vez: o botão sai, e o foco vai ao alto do pedido');
     ok(!envios(S, ENVIAR).length, 'e nada foi mandado ao fornecedor');
     await fim(t, 'pedir ao presidente');
   }
@@ -575,7 +575,7 @@ export default async function roteiroComprasEnvio({ nav, base, ok, foto, largura
     await oPin(d).press('Enter');
     ok((await avisou(page, 'Ajustes salvos.')) && (await sumiu(d)), 'com o PIN certo, salva e fecha');
     foi(envios(S, AJUSTES), Array(3).fill({ tetoDiaCentavos: 100000, mandarPor: 'email', pin: PIN }), 'o teto e a outra alteração vão juntos, com o PIN');
-    ok((await ajuste(page, 'tetoDiaCentavos').inputValue()) === '100000' && (await focoEm(page, 'compras-ajustes-titulo')), 'a tela fica com o teto novo, e o foco vai ao título');
+    ok((await ate(async () => (await ajuste(page, 'tetoDiaCentavos').inputValue()) === '100000')) && (await focoEm(page, 'compras-ajustes-titulo')), 'a tela fica com o teto novo, e o foco vai ao título');
     await semAvisos(page);
     await ajuste(page, 'gerenteManda').click();
     await botao(main, 'Salvar alterações').click();
@@ -585,7 +585,7 @@ export default async function roteiroComprasEnvio({ nav, base, ok, foto, largura
     await botao(main, 'Salvar alterações').click();
     await mostra(d, ['Sem teto, todo pedido passa a pedir o seu PIN.', 'Hoje o teto é de R$ 1.000.'], 'tirar o teto diz o que muda');
     await botao(d, 'Voltar').click();
-    ok((await sumiu(d)) && envios(S, AJUSTES).length === 4 && (await botao(main, 'Salvar alterações').isVisible()), 'voltar não muda nada, e a alteração continua por salvar');
+    ok((await sumiu(d)) && envios(S, AJUSTES).length === 4 && (await ate(() => botao(main, 'Salvar alterações').isVisible())), 'voltar não muda nada, e a alteração continua por salvar');
     await fim(t, 'o teto do dia');
   }
   {
