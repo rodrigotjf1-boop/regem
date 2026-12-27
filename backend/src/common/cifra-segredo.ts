@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 
 // CIFRA DE SEGREDOS GUARDADOS NO BANCO (certificado A1, senha dele, CSC da NFC-e…).
 //
@@ -81,6 +81,14 @@ export function decifrarBytes(cifrado: string): Buffer {
     // propositalmente genérica: não ajuda quem estiver tentando adivinhar.
     throw new Error('Não foi possível abrir o segredo guardado (chave diferente ou dado alterado).');
   }
+}
+
+/**
+ * 32 bytes que só este servidor refaz: o mesmo rótulo dá sempre os mesmos, e sem a chave ninguém os acha. Para o endereço e o código de um link
+ * que o banco guarda só em resumo e que a repetição do mesmo toque precisa devolver iguais. Um rótulo por uso ("area:para-que:id").
+ */
+export function derivar(rotulo: string): Buffer {
+  return createHmac('sha256', chave()).update(rotulo, 'utf8').digest();
 }
 
 /** Decifra para texto UTF-8. */
