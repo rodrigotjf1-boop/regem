@@ -1,51 +1,10 @@
-import { inflateRawSync } from 'node:zlib';
 import { lerXlsx } from '../modules/cliente/ler-xlsx';
-import { escreverCsv, escreverXlsx } from './escrever-planilha';
+import { abrirZip, folhasDaPlanilha } from './abrir-zip.teste-spec';
+import { escreverCsv, escreverXlsx, escreverXlsxComFolhas } from './escrever-planilha';
 
 // Escritor de planilha (Excel e CSV). O .xlsx é conferido de três jeitos: o leitor do próprio
 // projeto lê de volta o que foi escrito; o ZIP é aberto à mão (assinaturas, tamanhos e CRC de
 // cada parte, como um descompactador faria); e as partes obrigatórias do formato estão lá.
-
-const crc32 = (b: Buffer) => {
-  let c = 0xffffffff;
-  for (const byte of b) {
-    c ^= byte;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  }
-  return (c ^ 0xffffffff) >>> 0;
-};
-
-/** Abre o ZIP como um descompactador: confere cada cabeçalho e devolve as partes em texto. */
-function abrirZip(buf: Buffer): Record<string, string> {
-  const fim = buf.length - 22;
-  expect(buf.readUInt32LE(fim)).toBe(0x06054b50);
-  const total = buf.readUInt16LE(fim + 10);
-  let p = buf.readUInt32LE(fim + 16);
-  expect(p + buf.readUInt32LE(fim + 12)).toBe(fim); // o diretório termina onde começa o fim
-  const partes: Record<string, string> = {};
-  for (let n = 0; n < total; n++) {
-    expect(buf.readUInt32LE(p)).toBe(0x02014b50);
-    const crc = buf.readUInt32LE(p + 16);
-    const comprimido = buf.readUInt32LE(p + 20);
-    const tamanho = buf.readUInt32LE(p + 24);
-    const lenNome = buf.readUInt16LE(p + 28);
-    const local = buf.readUInt32LE(p + 42);
-    const nome = buf.toString('utf8', p + 46, p + 46 + lenNome);
-    // o cabeçalho local repete nome, CRC e tamanhos
-    expect(buf.readUInt32LE(local)).toBe(0x04034b50);
-    expect(buf.readUInt32LE(local + 14)).toBe(crc);
-    expect(buf.readUInt32LE(local + 18)).toBe(comprimido);
-    expect(buf.readUInt32LE(local + 22)).toBe(tamanho);
-    expect(buf.toString('utf8', local + 30, local + 30 + lenNome)).toBe(nome);
-    const dados = inflateRawSync(buf.subarray(local + 30 + lenNome, local + 30 + lenNome + comprimido));
-    expect(dados.length).toBe(tamanho);
-    expect(crc32(dados)).toBe(crc);
-    partes[nome] = dados.toString('utf8');
-    p += 46 + lenNome;
-  }
-  expect(p).toBe(fim);
-  return partes;
-}
 
 describe('escrever planilha', () => {
   const LINHAS = [
@@ -108,6 +67,44 @@ describe('escrever planilha', () => {
 
   it('o mesmo conteúdo gera o mesmo arquivo, byte a byte', () => {
     expect(escreverXlsx(LINHAS).equals(escreverXlsx(LINHAS))).toBe(true);
+  });
+
+  it('várias folhas: uma por assunto, na ordem, cada uma com a sua largura e ligada ao arquivo certo', () => {
+    const buf = escreverXlsxComFolhas([
+      { nome: 'Por dia', linhas: [['Dia', 'Vendas'], ['31/12/2026', 3]], larguras: [12, 9] },
+      { nome: 'Por forma', linhas: [['Forma'], ['=1+1'], ['Dinheiro & Pix']] },
+    ]);
+    expect(folhasDaPlanilha(buf)).toEqual({
+      'Por dia': [['Dia', 'Vendas'], ['31/12/2026', '3']],
+      'Por forma': [['Forma'], ['=1+1'], ['Dinheiro & Pix']],
+    });
+    const partes = abrirZip(buf);
+    expect(partes['xl/worksheets/sheet1.xml']).toContain('<col min="1" max="1" width="12" customWidth="1"/>');
+    expect(partes['xl/worksheets/sheet2.xml']).not.toContain('<cols>');
+    expect(partes['xl/worksheets/sheet2.xml']).not.toContain('<f>'); // texto de outra pessoa nunca vira fórmula
+    // toda folha está no índice de tipos, e o estilo vem depois delas
+    for (const n of [1, 2]) expect(partes['[Content_Types].xml']).toContain(`PartName="/xl/worksheets/sheet${n}.xml"`);
+    expect(partes['xl/_rels/workbook.xml.rels']).toContain('Id="rId3"');
+    // e a de uma folha só é a mesma, por qualquer uma das duas portas
+    expect(escreverXlsx(LINHAS, { planilha: 'Produtos', larguras: [38] }).equals(escreverXlsxComFolhas([{ nome: 'Produtos', linhas: LINHAS, larguras: [38] }]))).toBe(true);
+  });
+
+  it('o nome da folha não se repete, nem trocando a caixa: o Excel recusa o arquivo', () => {
+    const comprido = 'Vendas da loja do centro da cidade';
+    const nomes = Object.keys(folhasDaPlanilha(escreverXlsxComFolhas(['Loja', 'loja', 'LOJA', comprido, comprido, "'Loja'"].map((nome) => ({ nome, linhas: [['a']] })))));
+    expect(nomes).toEqual(['Loja', 'loja (2)', 'LOJA (3)', 'Vendas da loja do centro da cid', 'Vendas da loja do centro da (2)', ' Loja ']);
+    expect(nomes.every((n) => n.length <= 31)).toBe(true);
+  });
+
+  it('dinheiro em centavos vira número com duas casas, sem erro de arredondamento; sem ele, os estilos são os de antes', () => {
+    const buf = escreverXlsx([['Valor'], [1]]);
+    expect(abrirZip(buf)['xl/styles.xml']).toContain('<cellXfs count="2">');
+    const comDinheiro = abrirZip(escreverXlsxComFolhas([{ nome: 'V', linhas: [['Valor'], [{ centavos: 1_234_567_89 }], [{ centavos: -5 }], [{ centavos: 0 }], [{ centavos: 29 }], [{ centavos: NaN }]] }]));
+    const folha = comDinheiro['xl/worksheets/sheet1.xml'];
+    for (const [ref, valor] of [['A2', '1234567.89'], ['A3', '-0.05'], ['A4', '0.00'], ['A5', '0.29']]) expect(folha).toContain(`<c r="${ref}" s="2"><v>${valor}</v></c>`);
+    expect(folha).not.toContain('r="A6"'); // o que não é número fica em branco, nunca zero
+    expect(comDinheiro['xl/styles.xml']).toContain('<cellXfs count="3">');
+    expect(comDinheiro['xl/styles.xml']).toContain('numFmtId="4"');
   });
 
   it('CSV: ponto e vírgula, vírgula decimal, BOM, CRLF e aspas onde precisa', () => {

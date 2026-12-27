@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { CABECALHO_SEGREDO_ROBO, segredoDaChamada, segredoDoRoboOk } from './segredo-robo';
 import { paginaParaLog, urlParaLog } from './url-para-log';
 
@@ -85,6 +87,25 @@ describe('endereço no log', () => {
     expect(paginaParaLog(`${app}/escala#${codigo}`)).toBe(`${app}/escala`);
     expect(paginaParaLog(null)).toBeNull();
     expect(paginaParaLog('')).toBeNull();
+  });
+
+  it('pacote do contador: a página do escritório (`/k/<endereço>`) e a API dela saem sem o endereço', () => {
+    const endereco = 'Q7kP2xZ9aB3cD4eF5gH6iJ7kL8mN9oP0';
+    const arquivo = '0b6f7a52-3c1d-4e8f-9a2b-5c6d7e8f9a0b';
+    expect(urlParaLog(`/api/v1/publico/pacote/${endereco}`)).toBe('/api/v1/publico/pacote/***');
+    expect(urlParaLog(`/api/v1/publico/pacote/${endereco}/arquivos/${arquivo}`)).toBe(`/api/v1/publico/pacote/***/arquivos/${arquivo}`);
+    expect(urlParaLog(`/api/v1/publico/pacote/${endereco}/tudo?x=1`)).toBe('/api/v1/publico/pacote/***/tudo?x=1');
+    const app = 'https://app.dmsregem.com';
+    expect(paginaParaLog(`${app}/k/${endereco}?x=1#topo`)).toBe(`${app}/k/***?x=1`);
+    expect(paginaParaLog(`/k/${endereco}`)).toBe('/k/***');
+    // as páginas que só começam por "k", e a tela do pacote, não mudam
+    for (const p of ['kds', 'kds/alertas', 'notas']) expect(paginaParaLog(`${app}/${p}`)).toBe(`${app}/${p}`);
+    expect(urlParaLog('/api/v1/pacote-contador/mes/2026-12/partes/ponto')).toBe('/api/v1/pacote-contador/mes/2026-12/partes/ponto');
+  });
+
+  it('a tela e o servidor escondem o código das mesmas páginas', () => {
+    const paginas = (arquivo: string) => readFileSync(join(__dirname, '..', '..', '..', arquivo), 'utf8').match(/CODIGO_NA_PAGINA = .*\(\?:(a\|[^)]+)\)/)![1].split('|');
+    expect(paginas('frontend/src/components/telemetria-cliente.tsx').sort()).toEqual(paginas('backend/src/common/url-para-log.ts').sort());
   });
 
   it('contratação, frente 3: a página do trabalhador (`/t/<código>`) e a API dela saem sem o código (ERR-1814)', () => {
