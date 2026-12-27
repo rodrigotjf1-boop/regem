@@ -54,8 +54,8 @@ export function cenasDoPacote(p: ReturnType<typeof montarPacote>) {
   const sairAs = ({ helena }: Pick<Cena, 'helena'>, dia: string, hora: string) =>
     q(`update ponto_marcacao set marcado_em = $4 where colaborador_id = $1 and tipo = 'saida' and marcado_em between $2 and $3`, [helena, as(dia, '00:00'), as(dia, '23:59'), as(dia, hora)]);
   /** O que a rotina da manhã faz com o mês que já foi. */
-  const comparar = async ({ casa }: Pick<Cena, 'casa'>): Promise<void> => {
-    expect(await comparacao.gravar(casa.t, await comparacao.comparar(casa.t, await guardado(casa)))).toBe(true);
+  const comparar = async ({ casa }: Pick<Cena, 'casa'>, oMes = DEZEMBRO): Promise<void> => {
+    expect(await comparacao.gravar(casa.t, await comparacao.comparar(casa.t, await guardado(casa, oMes)))).toBe(true);
   };
   const corrigir = ({ casa }: Pick<Cena, 'casa'>, corpo: unknown, u: AuthUser = casa.paulo) => correcao.mandar(u, DEZEMBRO, corpo);
   /** O que a tela manda: a marca do que ela mostrou e o PIN. */
