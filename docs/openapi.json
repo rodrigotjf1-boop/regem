@@ -33892,6 +33892,829 @@
         ]
       }
     },
+    "/api/v1/prazos-pessoas": {
+      "get": {
+        "operationId": "PrazosPessoasController_lista",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/disponivel": {
+      "get": {
+        "operationId": "PrazosPessoasController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/pin": {
+      "get": {
+        "operationId": "PrazosPessoasController_pin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/prazos/{id}": {
+      "get": {
+        "operationId": "PrazosPessoasController_gaveta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/prazos/{id}/papel": {
+      "get": {
+        "operationId": "PrazosPessoasController_papel",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/prazos/{id}/comprovante": {
+      "get": {
+        "operationId": "PrazosPessoasController_comprovante",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/prazos/{id}/anotar": {
+      "post": {
+        "operationId": "PrazosPessoasController_anotar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/prazos/{id}/adiar": {
+      "post": {
+        "operationId": "PrazosPessoasController_adiar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/prazos/{id}/decidir": {
+      "post": {
+        "operationId": "PrazosPessoasController_decidir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/prazos/{id}/pagamento": {
+      "post": {
+        "operationId": "PrazosPessoasController_pagamento",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/prazos/{id}/nasceu": {
+      "post": {
+        "operationId": "PrazosPessoasController_nasceu",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/prazos/{id}/desfazer-ferias": {
+      "post": {
+        "operationId": "PrazosPessoasController_desfazerFerias",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/eventos/{id}/desfazer": {
+      "post": {
+        "operationId": "PrazosPessoasController_desfazer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/dados": {
+      "get": {
+        "operationId": "PrazosPessoasController_dados",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      },
+      "post": {
+        "operationId": "PrazosPessoasController_gravarDados",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/dados/planilha/previa": {
+      "post": {
+        "operationId": "PrazosPessoasController_previaDaPlanilha",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/ferias/{pessoa}": {
+      "get": {
+        "operationId": "PrazosPessoasController_verFerias",
+        "parameters": [
+          {
+            "name": "pessoa",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/ferias/{pessoa}/meses": {
+      "get": {
+        "operationId": "PrazosPessoasController_meses",
+        "parameters": [
+          {
+            "name": "pessoa",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/ferias/{pessoa}/combinar": {
+      "post": {
+        "operationId": "PrazosPessoasController_combinar",
+        "parameters": [
+          {
+            "name": "pessoa",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/antes-de-desligar/pessoas": {
+      "get": {
+        "operationId": "PrazosPessoasController_pessoasDaSaida",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/antes-de-desligar/{pessoa}": {
+      "get": {
+        "operationId": "PrazosPessoasController_antesDeDesligar",
+        "parameters": [
+          {
+            "name": "pessoa",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/protecao/{pessoa}": {
+      "post": {
+        "operationId": "PrazosPessoasController_proteger",
+        "parameters": [
+          {
+            "name": "pessoa",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/licenca-pai": {
+      "get": {
+        "operationId": "PrazosPessoasController_licencas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/licenca-pai/{pessoa}": {
+      "post": {
+        "operationId": "PrazosPessoasController_anotarLicenca",
+        "parameters": [
+          {
+            "name": "pessoa",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/sindicato": {
+      "get": {
+        "operationId": "PrazosPessoasController_sindicato",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      },
+      "post": {
+        "operationId": "PrazosPessoasController_guardarConvencao",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/sindicato/{id}": {
+      "post": {
+        "operationId": "PrazosPessoasController_mudarConvencao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/sindicato/{id}/conferir": {
+      "post": {
+        "operationId": "PrazosPessoasController_conferirConvencao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/sindicato/{id}/confirmada": {
+      "post": {
+        "operationId": "PrazosPessoasController_convencaoConfirmada",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/sindicato/{id}/apagar": {
+      "post": {
+        "operationId": "PrazosPessoasController_apagarConvencao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/recado": {
+      "get": {
+        "operationId": "PrazosPessoasController_recado",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      },
+      "post": {
+        "operationId": "PrazosPessoasController_mandarRecado",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
+    "/api/v1/prazos-pessoas/ajustes": {
+      "get": {
+        "operationId": "PrazosPessoasController_ajustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      },
+      "post": {
+        "operationId": "PrazosPessoasController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "PrazosPessoas"
+        ]
+      }
+    },
     "/api/v1/vencimentos/leitor/ajustes": {
       "get": {
         "operationId": "LeitorController_ajustes",
