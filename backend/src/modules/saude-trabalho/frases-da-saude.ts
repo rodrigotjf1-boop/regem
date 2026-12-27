@@ -15,6 +15,12 @@ import { deQuantoEmQuanto, diasDeAviso, PALAVRAS_DO_TREINO, TREINOS, type Ajuste
 export { comMaiuscula, diaBr, diaComSemana, diaCurto, noDia, nomes, plural };
 export const minuscula = (t: string): string => t.charAt(0).toLowerCase() + t.slice(1);
 
+/** O caminho do menu, como a pessoa lê, e a rota dele. Quem confere contra o menu de verdade é o check da tela (V65). */
+export const ONDE_FICA = {
+  equipe: { texto: 'Pessoas › Saúde e segurança', rota: '/saude-trabalho' },
+  ajustes: { texto: 'Configurações › Saúde e segurança', rota: '/config/saude' },
+} as const;
+
 export type Tom = 'crit' | 'warn' | 'ok';
 
 /** "faltam 15 dias" · "vence amanhã" · "vence hoje" · "venceu há 3 dias". */

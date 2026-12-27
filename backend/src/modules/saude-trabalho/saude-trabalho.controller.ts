@@ -14,6 +14,7 @@ import { ENVIO_DO_PAPEL } from '../vencimentos/arquivo-do-papel';
 import { SaudeTrabalhoAjustesService } from './saude-trabalho-ajustes.service';
 import { SaudeTrabalhoAnotarService } from './saude-trabalho-anotar.service';
 import { SaudeTrabalhoCelularService } from './saude-trabalho-celular.service';
+import { SaudeTrabalhoClinicaService } from './saude-trabalho-clinica.service';
 import { SaudeTrabalhoDatasService } from './saude-trabalho-datas.service';
 import { SaudeTrabalhoEntregasService } from './saude-trabalho-entregas.service';
 import { SaudeTrabalhoGruposService } from './saude-trabalho-grupos.service';
@@ -45,6 +46,7 @@ export class SaudeTrabalhoController {
     private readonly entregas: SaudeTrabalhoEntregasService,
     private readonly papeis: SaudeTrabalhoPapelService,
     private readonly celular: SaudeTrabalhoCelularService,
+    private readonly clinica: SaudeTrabalhoClinicaService,
     private readonly dias: SaudeTrabalhoDatasService,
     private readonly grupos: SaudeTrabalhoGruposService,
     private readonly ajustes: SaudeTrabalhoAjustesService,
@@ -141,6 +143,20 @@ export class SaudeTrabalhoController {
     const a = await this.papeis.ver(user, unidade, id, papel);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     return new StreamableFile(a.bytes, { type: a.mime, disposition: disposicaoDoArquivo(a.nome), length: a.bytes.length });
+  }
+
+  // ─── Marcar na clínica ───────────────────────────────────────────────────
+
+  @Get('marcar')
+  @Header('Cache-Control', 'no-store')
+  verMensagem(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Query() q: any) {
+    return this.clinica.ver(user, unidade, q);
+  }
+
+  @Post('marcar')
+  @HttpCode(200)
+  marcar(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Body() dto: any) {
+    return this.clinica.mandar(user, unidade, dto);
   }
 
   // ─── Preencher as datas ──────────────────────────────────────────────────

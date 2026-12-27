@@ -5,6 +5,7 @@ import { MinhaSaudeService } from './minha-saude.service';
 import { SaudeTrabalhoAjustesService } from './saude-trabalho-ajustes.service';
 import { SaudeTrabalhoAnotarService } from './saude-trabalho-anotar.service';
 import { SaudeTrabalhoCelularService } from './saude-trabalho-celular.service';
+import { SaudeTrabalhoClinicaService } from './saude-trabalho-clinica.service';
 import { SaudeTrabalhoDatasService } from './saude-trabalho-datas.service';
 import { SaudeTrabalhoEntregasService } from './saude-trabalho-entregas.service';
 import { SaudeTrabalhoGruposService } from './saude-trabalho-grupos.service';
@@ -20,8 +21,8 @@ import { SaudeTrabalhoService } from './saude-trabalho.service';
   imports: [WhatsappModule],
   controllers: [SaudeTrabalhoController, MinhaSaudeController, SaudeDoTrabalhadorController],
   providers: [
-    SaudeTrabalhoService, SaudeTrabalhoAnotarService, SaudeTrabalhoEntregasService, SaudeTrabalhoPapelService, SaudeTrabalhoCelularService, SaudeTrabalhoDatasService,
-    SaudeTrabalhoGruposService, SaudeTrabalhoAjustesService, MinhaSaudeService,
+    SaudeTrabalhoService, SaudeTrabalhoAnotarService, SaudeTrabalhoEntregasService, SaudeTrabalhoPapelService, SaudeTrabalhoCelularService, SaudeTrabalhoClinicaService,
+    SaudeTrabalhoDatasService, SaudeTrabalhoGruposService, SaudeTrabalhoAjustesService, MinhaSaudeService,
   ],
 })
 export class SaudeTrabalhoModule {}

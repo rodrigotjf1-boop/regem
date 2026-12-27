@@ -1647,6 +1647,8 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/saude-trabalho/pessoas/{id}/pedir', marca: 'tela', frase: 'saúde e segurança: chamar a pessoa pelo WhatsApp da loja para confirmar os treinos e o equipamento' },
   { rota: 'POST /api/v1/saude-trabalho/pessoas/{id}/papel/{que}/{linha}', marca: 'tela', frase: 'saúde e segurança: guardar a foto do papel assinado de um treino ou de uma entrega' },
   { rota: 'GET /api/v1/saude-trabalho/pessoas/{id}/papel/{papel}', marca: 'tela', frase: 'saúde e segurança: baixar a foto guardada de um treino ou de uma entrega' },
+  { rota: 'GET /api/v1/saude-trabalho/marcar', marca: 'tela', frase: 'saúde e segurança: a mensagem pronta à clínica, com o nome e a função de cada pessoa e o dia mais calmo da loja' },
+  { rota: 'POST /api/v1/saude-trabalho/marcar', marca: 'tela', frase: 'saúde e segurança: pedir o horário dos exames à clínica, escrevendo "enviar" e o número (abre o WhatsApp ou o e-mail de quem pede)' },
   { rota: 'GET /api/v1/saude-trabalho/datas', marca: 'tela', frase: 'saúde e segurança: quem ainda não tem a data do último exame, para preencher numa tela só' },
   { rota: 'POST /api/v1/saude-trabalho/datas', marca: 'tela', frase: 'saúde e segurança: guardar de uma vez a data do último exame de várias pessoas' },
   { rota: 'GET /api/v1/saude-trabalho/funcoes', marca: 'tela', frase: 'saúde e segurança: o grupo de cada função e o que cada grupo pede, para mudar (só o presidente)' },

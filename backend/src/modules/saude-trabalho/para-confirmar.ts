@@ -1,7 +1,7 @@
 import type { EnvioAoTrabalhador } from '../convocacao/envio-ao-trabalhador';
 import { deFora } from '../fiscal-conferencia/fiscal-conferencia.textos';
 import { ONDE, primeiroNome } from '../prazos-pessoas/textos';
-import { minuscula, noDia, nomes } from './frases-da-saude';
+import { minuscula, noDia, nomes, ONDE_FICA } from './frases-da-saude';
 import { esperaPorEla } from './pessoa-na-tela';
 import { LICAO_DE_HOJE, LICOES, PALAVRAS_DO_TREINO, type ComoConfirma } from './regras-da-saude';
 import type { EntregaLida, PessoaLida, TreinoLido } from './saude-trabalho.leitura';
@@ -86,7 +86,7 @@ export function comoFoiOEnvio(nome: string, { resultado, porque }: Pick<EnvioAoT
     case 'sem_modelo':
       return naoSaiu(
         porque === 'qr' ? 'o WhatsApp da loja é por QR Code, e por ele o Regem não começa conversa' : 'a loja não tem o WhatsApp oficial ligado ao Regem',
-        `${EM_TAREFAS}. Para os outros, dá para assinar no papel: o presidente muda em Configurações › Saúde e segurança.`,
+        `${EM_TAREFAS}. Para os outros, dá para assinar no papel: o presidente muda em ${ONDE_FICA.ajustes.texto}.`,
       );
     case 'falhou': return { mandou: false, feito: `O WhatsApp da loja não confirmou o envio. Pergunte a ${nome} se chegou, antes de mandar de novo.` };
   }
