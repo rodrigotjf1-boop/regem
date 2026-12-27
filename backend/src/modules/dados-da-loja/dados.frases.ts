@@ -321,6 +321,8 @@ export function oQueVai(c: Contagem, daVagaPrimeiro: boolean, feito = false): It
 export function daEquipe(c: ContagemDaEquipe, quer: 'copia' | 'outro', contador: string | null, feito = false): Item[] {
   const [tom, destino]: [Tom, string] = quer === 'copia' ? ['ok', feito ? 'Foi' : 'Vai'] : ['neu', feito ? 'Ficou' : 'Fica'];
   const guardar = 'A lei manda guardar por 5 anos, e por mais 2 depois da saída';
+  const prova = 'A loja prova com isso que cumpriu a norma. Sai sozinho, anos depois da saída';
+  const comQuem = contador ?? 'a contabilidade';
   const periodo = c.pontoDe && c.pontoAte ? (c.pontoDe === c.pontoAte ? `Só ${deMesAMes(c.pontoDe, c.pontoAte)}` : `De ${deMesAMes(c.pontoDe, c.pontoAte)}`) : '';
   const copia = quer === 'copia';
   return [
@@ -328,7 +330,10 @@ export function daEquipe(c: ContagemDaEquipe, quer: 'copia' | 'outro', contador:
     ...(c.marcacoes ? [item('Ponto', copia ? periodo : guardar, tom, destino)] : []),
     ...(c.recibos ? [item('Recibos de pagamento', copia ? plural(c.recibos, 'mês', 'meses') : guardar, tom, destino)] : []),
     ...(c.fotos ? [item('Fotos do ponto', copia ? 'Só as dos últimos 90 dias. As outras já saíram' : 'Cada uma sai sozinha, 90 dias depois', tom, destino)] : []),
-    item('Exames', `O Regem não guarda. Estão com ${contador ?? 'a contabilidade'}`, 'info', 'Com a contabilidade'),
+    ...(c.treinos || c.entregas ? [item('Treinos e equipamento de proteção', copia ? '' : prova, tom, destino)] : []),
+    c.exames
+      ? item('Exames', copia ? `O dia e o tipo. O papel de cada um está com ${comQuem}` : prova, tom, destino)
+      : item('Exames', `O Regem não guarda. Estão com ${comQuem}`, 'info', 'Com a contabilidade'),
     ...(copia && c.escalas ? [item('Nome de colega', 'Aparece na escala. Sai coberto', 'neu', 'Fica de fora')] : []),
   ];
 }

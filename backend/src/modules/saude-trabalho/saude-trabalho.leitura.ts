@@ -173,6 +173,24 @@ export interface EquipeDaSaude {
 /** O que vale para as contas de uma loja. */
 export const oQueVale = (e: Pick<EquipeDaSaude, 'ajustes' | 'pede'>, loja: Pick<LojaDosPrazos, 'hoje'>): OQueVale => ({ hoje: loja.hoje, ajuste: e.ajustes, pede: e.pede });
 
+/**
+ * Os exames destas pessoas, do mais antigo ao mais novo, de onde quer que o dia tenha sido anotado: aqui, na admissão (o de entrada) ou na
+ * rescisão (o de saída).
+ */
+export const sqlDosExames = (t: SQL, pessoas: SQL): SQL => sql`
+  select x.colaborador_id::text as pessoa, x.id::text as id, 'aqui' as de_onde, to_char(x.dia, 'YYYY-MM-DD') as dia, x.tipo, x.pode, x.funcao_id::text as funcao, x.ordem,
+         x.anotado_por_nome as por, x.anotado_em as em
+    from sst_exame x where x.tenant_id = ${t} and x.colaborador_id = ${pessoas} and x.desfeito_em is null
+  union all
+  select a.colaborador_id::text, null, 'contratacao', to_char(a.aso_data, 'YYYY-MM-DD'), 'entrada', (a.aso_resultado = 'apto'), a.funcao_id::text, 0, null, null
+    from admissao a where a.tenant_id = ${t} and a.colaborador_id = ${pessoas} and a.situacao <> 'encerrada' and a.aso_data is not null
+  union all
+  select e.colaborador_id::text, null, 'rescisao', to_char(e.dia, 'YYYY-MM-DD'), 'saida', null, null, 0, e.quem_nome, e.criado_em
+    from prazo_pessoa_evento e
+   where e.tenant_id = ${t} and e.colaborador_id = ${pessoas} and e.tipo = 'rescisao' and e.acao = 'exame' and e.dia is not null
+     and not exists (select 1 from prazo_pessoa_evento d where d.desfaz = e.id)
+   order by 1, dia, ordem`;
+
 interface Linha { [coluna: string]: any }
 const instante = (v: unknown): Date | null => (v == null ? null : new Date(v as string));
 const anotado = (l: Linha): Anotado => ({ por: l.por ?? null, em: instante(l.em)! });
@@ -249,21 +267,7 @@ export async function lerEquipeDaSaude(ex: Executor, v: Visao, agora: Date, pess
   const grupoDe = (funcao: string | null): Grupo | null => (funcao ? (funcoes.get(funcao)?.grupo ?? null) : null);
 
   const exames = porPessoa(
-    linhas(
-      await ex.execute(sql`
-        select x.colaborador_id::text as pessoa, x.id::text as id, 'aqui' as de_onde, ${dia(sql`x.dia`)} as dia, x.tipo, x.pode, x.funcao_id::text as funcao, x.ordem,
-               x.anotado_por_nome as por, x.anotado_em as em
-          from sst_exame x where x.tenant_id = ${t} and x.colaborador_id = ${ids} and x.desfeito_em is null
-        union all
-        select a.colaborador_id::text, null, 'contratacao', ${dia(sql`a.aso_data`)}, 'entrada', (a.aso_resultado = 'apto'), a.funcao_id::text, 0, null, null
-          from admissao a where a.tenant_id = ${t} and a.colaborador_id = ${ids} and a.situacao <> 'encerrada' and a.aso_data is not null
-        union all
-        select e.colaborador_id::text, null, 'rescisao', ${dia(sql`e.dia`)}, 'saida', null, null, 0, e.quem_nome, e.criado_em
-          from prazo_pessoa_evento e
-         where e.tenant_id = ${t} and e.colaborador_id = ${ids} and e.tipo = 'rescisao' and e.acao = 'exame' and e.dia is not null
-           and not exists (select 1 from prazo_pessoa_evento d where d.desfaz = e.id)
-         order by 1, dia, ordem`),
-    ),
+    linhas(await ex.execute(sqlDosExames(t, ids))),
     (l): ExameLido => ({
       id: l.id ?? null, deOnde: l.de_onde, dia: l.dia, tipo: (l.tipo as TipoDeExame) ?? null, pode: l.pode ?? null, grupo: grupoDe(l.funcao), ordem: Number(l.ordem),
       por: l.por ?? null, em: instante(l.em),
