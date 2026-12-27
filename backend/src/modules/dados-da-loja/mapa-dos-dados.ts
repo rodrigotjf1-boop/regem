@@ -272,6 +272,8 @@ const OUTROS: LinhaDoMapa[] = [
   ...fica('outros', 'O papel da loja: alvará, contrato, seguro, conta, certidão, guia de imposto.',
     'vencimento_papel', 'vencimento_mandado', 'vencimento_ficha', 'taxa_combinada', 'obrigacao_guia', 'certidao_documento', 'certidao_pendencia', 'governo_evento'),
   ...fica('outros', 'O advogado e o contador da loja, com quem olhou cada caixa do governo.', 'advogado', 'governo_caixa_olhada'),
+  ...fica('outros', 'O papel do fiscal, a visita com o nome e a matrícula dele, o que ele apontou e as fotos: é com isto que a loja se defende.',
+    'fiscalizacao_visita', 'fiscalizacao_caso', 'fiscalizacao_ponto', 'fiscalizacao_foto', 'fiscalizacao_evento'),
   ...fica('outros', 'O que saiu no Diário da Justiça com o nome da empresa ou com um parecido: é público, traz gente de fora da loja e pode ser um processo dela.', 'diario_publicacao'),
   ...fica('outros', 'O entregador da plataforma, que não é cliente da loja.', 'pedido_logistica'),
   ...fica('outros', 'Quem trabalha na DMS.', 'usuario_distribuicao', 'distribuicao_auditoria', 'suporte_sessao', 'dependencia_vencida', 'revenda'),

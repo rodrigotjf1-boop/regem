@@ -4494,6 +4494,15 @@ const SO_NUVEM = new Set([
   'dados_codigo',
   'dados_arquivo',
   'dados_pin',
+  // Quando o fiscal chega (fases QF1 e QF2, mig 633): os ajustes, a visita, o caso de cada papel, o que ele apontou, as fotos e o que
+  // aconteceu. Só a nuvem grava e lê, como os Vencimentos: o papel é do presidente. O que ele apontou desce à loja como tarefa, pela
+  // `tarefa_def` e a `tarefa_instancia` de sempre.
+  'fiscalizacao_ajuste',
+  'fiscalizacao_visita',
+  'fiscalizacao_caso',
+  'fiscalizacao_ponto',
+  'fiscalizacao_foto',
+  'fiscalizacao_evento',
   // A conciliação de vendas, taxas e banco (fase CN1, mig 619, @cloud-only; CN-17): os ajustes, a taxa combinada com o contrato,
   // o que cada canal informou, e o que a pessoa decidiu (o casamento, o ajuste, a marca e o mês fechado). O extrato do banco só
   // existe na nuvem (mig 499), e só ela grava e lê.
