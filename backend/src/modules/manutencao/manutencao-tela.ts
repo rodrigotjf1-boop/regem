@@ -38,6 +38,7 @@ import {
   DO_APARELHO,
   DO_SERVICO,
   faltaDita,
+  folgaDita,
   garantiaDita,
   litros,
   maiuscula,
@@ -285,11 +286,13 @@ export interface ServicoNaConta {
   pelaVenda: number | null;
 }
 
+const folgaEscolhida = (s: ServicoLido, ajustes: AjustesDaManutencao): number => (s.empresa ? (s.folga ?? FOLGA_DA_EMPRESA) : ajustes.folgaEquipe || FOLGA_DA_EQUIPE);
+
 export const paraAConta = (s: ServicoLido, ajustes: AjustesDaManutencao, pelaVenda: number | null): ServicoDaAgenda => ({
   prazo: s.prazo,
   recipiente: s.quandoEncher ? { cabe: s.cabe, tem: s.tem, temNoDia: s.temNoDia, temEm: s.temEm, porDia: s.porDia ?? pelaVenda } : null,
   ultimaInformada: s.ultimaInformada,
-  folga: s.empresa ? (s.folga ?? FOLGA_DA_EMPRESA) : ajustes.folgaEquipe || FOLGA_DA_EQUIPE,
+  folga: folgaEscolhida(s, ajustes),
 });
 
 export function contar(servico: ServicoLido, registros: readonly RegistroLido[], loja: LojaDeAgora, pelaVenda: number | null): ServicoNaConta {
@@ -556,7 +559,7 @@ export function telaDoServico(p: {
       origem: s.quandoEncher ? origemNaLista(s, conta.pelaVenda) : (s.origemTexto ?? 'Ninguém disse ainda'),
       url: s.origemUrl,
       nota: s.origem === 'referencia' ? NAO_E_LEI : null,
-      aviso: s.empresa ? `Com ${plural(s.folga ?? FOLGA_DA_EMPRESA, 'dia', 'dias')} de folga: a empresa leva dias para marcar.` : `${plural(loja.ajustes.folgaEquipe, 'dia', 'dias')} antes: a equipe faz.`,
+      aviso: folgaDita(e.folga, folgaEscolhida(s, loja.ajustes), s),
     },
     ultima: ultima
       ? {

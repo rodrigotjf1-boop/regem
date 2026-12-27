@@ -325,6 +325,7 @@ function QuemFaz({ c, s, d, mudar }: Parte & { s: ServicoOferecido; d: TelaDasOp
           </div>
         </>
       )}
+      <p className={`break-words ${texto2}`}>Num prazo curto, chega a hora na metade dele.</p>
     </Secao>
   );
 }

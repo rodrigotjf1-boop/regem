@@ -379,7 +379,7 @@ export default async function roteiroManutencao({ nav, base, ok, foto, larguras 
             dentro: async (d) => ok(await ate(() => d.locator('img').evaluate((i) => i.naturalWidth > 0), 5000), `${w}: a foto da última vez abre`),
           });
           await olhar(page, botao(g, 'Desfazer: feito, sábado, 24/10/2026'), 'Desfazer esta anotação?', 'desfazer', ['Por que desfazer', 'Ela continua à vista, com este motivo, e a data volta ao que era antes dela.'], { embaixo });
-          await olhar(page, botao(g, 'Mudar'), 'Mudar a manutenção', 'mudar a manutenção', ['Caixa de gordura. Limpeza. Loja Centro.', 'O que vai ser cuidado', 'Referência dos bombeiros do Rio: até 3 meses. É referência, não lei.', 'Nome da empresa (opcional)', 'Quantos dias antes chamar', 'A última vez, antes da agenda (opcional)'], {
+          await olhar(page, botao(g, 'Mudar'), 'Mudar a manutenção', 'mudar a manutenção', ['Caixa de gordura. Limpeza. Loja Centro.', 'O que vai ser cuidado', 'Referência dos bombeiros do Rio: até 3 meses. É referência, não lei.', 'Nome da empresa (opcional)', 'Quantos dias antes chamar', 'Num prazo curto, chega a hora na metade dele.', 'A última vez, antes da agenda (opcional)'], {
             embaixo,
             dentro: async (f) => {
               await escolhaPeloNome(f, 'Outro prazo').check();

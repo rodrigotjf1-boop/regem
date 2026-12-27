@@ -205,6 +205,12 @@ export const FOLGAS_DA_EQUIPE = [1, 3, 7] as const;
 export const FOLGA_DA_EMPRESA = 15;
 export const FOLGA_MAXIMA = 90;
 
+/**
+ * A folga que vale: a escolhida, e no máximo metade do intervalo. Sem este limite, o que uma empresa faz toda semana, com os 10 dias de folga
+ * dela, estaria com a hora chegada logo depois de feito, e assim para sempre.
+ */
+export const folgaQueVale = (escolhida: number, intervalo: number): number => Math.min(escolhida, Math.max(0, Math.floor(intervalo / 2)));
+
 export interface EstadoDoServico<T extends Registro = Registro> {
   situacao: SituacaoDoServico;
   proxima: string | null;
@@ -213,25 +219,32 @@ export interface EstadoDoServico<T extends Registro = Registro> {
   ultima: UltimaVez<T> | null;
   /** Dias até a data (negativo = passou). */
   faltam: number | null;
+  /** Com quantos dias de folga chega a hora (`folgaQueVale`); sem data, a escolhida. */
+  folga: number;
 }
 
 /** A próxima data e a situação do serviço, no dia de hoje da loja. */
 export function estadoDoServico<T extends Registro>(s: ServicoDaAgenda, registros: readonly T[], hoje: string): EstadoDoServico<T> {
   const valem = registrosQueValem(registros);
   const ultima = ultimaVez(s, valem);
-  const semData = (motivo: MotivoSemData): EstadoDoServico<T> => ({ situacao: 'sem', proxima: null, motivo, ultima, faltam: null });
+  const semData = (motivo: MotivoSemData): EstadoDoServico<T> => ({ situacao: 'sem', proxima: null, motivo, ultima, faltam: null, folga: s.folga });
   let proxima: string;
+  let intervalo: number;
   if (s.recipiente) {
     const e = encheEm(s.recipiente, ultima ? { dia: ultima.dia, em: ultima.registro?.em ?? 0 } : null);
     if ('motivo' in e) return semData(e.motivo);
     proxima = e.dia;
+    // De vazio a cheio, e não do que já tem: com o recipiente quase cheio, a hora de chamar a coleta é agora.
+    intervalo = piso(s.recipiente.cabe! / s.recipiente.porDia!);
   } else {
     if (!s.prazo) return semData('sem_prazo');
     if (!ultima) return semData('sem_ultima');
     proxima = somarPrazo(ultima.dia, s.prazo);
+    intervalo = diasEntre(ultima.dia, proxima);
   }
-  const situacao = proxima < hoje ? 'atrasada' : hoje >= somarDias(proxima, -s.folga) ? 'hora' : 'dia';
-  return { situacao, proxima, motivo: null, ultima, faltam: diasEntre(hoje, proxima) };
+  const folga = folgaQueVale(s.folga, intervalo);
+  const situacao = proxima < hoje ? 'atrasada' : hoje >= somarDias(proxima, -folga) ? 'hora' : 'dia';
+  return { situacao, proxima, motivo: null, ultima, faltam: diasEntre(hoje, proxima), folga };
 }
 
 /** Pela data que vem primeiro; sem data por último. */

@@ -32,6 +32,7 @@ import {
   detalheDoAparelho,
   detalheDoServico,
   faltaDita,
+  folgaDita,
   garantiaDita,
   litros,
   origemCurta,
@@ -265,6 +266,43 @@ describe('o prazo e a próxima data', () => {
     expect([-6, -1, 0, 1, 2].map(faltaDita)).toEqual(['há 6 dias', 'há 1 dia', 'é hoje', 'é amanhã', 'faltam 2 dias']);
   });
 
+  it('num prazo curto a folga encolhe até a metade dele: o que acabou de ser feito não nasce com a hora chegada', () => {
+    const em = (prazo: Prazo, folga: number, hoje: string) => {
+      const e = estadoDoServico(servico({ prazo, folga }), [reg('feito', '2027-01-01')], hoje);
+      return [e.folga, e.situacao];
+    };
+    const semana: Prazo = { n: 7, u: 'dia' };
+    expect(['2027-01-01', '2027-01-04', '2027-01-05', '2027-01-08', '2027-01-09'].map((d) => em(semana, 10, d))).toEqual([
+      [3, 'dia'],
+      [3, 'dia'],
+      [3, 'hora'],
+      [3, 'hora'],
+      [3, 'atrasada'],
+    ]);
+    // O que se faz todo dia só chega a hora no próprio dia.
+    expect([em({ n: 1, u: 'dia' }, 3, '2027-01-01'), em({ n: 1, u: 'dia' }, 3, '2027-01-02')]).toEqual([
+      [0, 'dia'],
+      [0, 'hora'],
+    ]);
+    // Onde a folga cabe, nada muda: um mês (31 dias) com os 15 da empresa.
+    expect([em({ n: 1, u: 'mes' }, 15, '2027-01-16'), em({ n: 1, u: 'mes' }, 15, '2027-01-17')]).toEqual([
+      [15, 'dia'],
+      [15, 'hora'],
+    ]);
+    // Sem data não há intervalo: fica a escolhida.
+    expect(estadoDoServico(servico({ prazo: null, folga: 10 }), [], HOJE).folga).toBe(10);
+    const dita = (vale: number, escolhida: number, empresa: boolean, quandoEncher = false) => folgaDita(vale, escolhida, { empresa, quandoEncher });
+    expect([dita(10, 10, true), dita(3, 10, true), dita(2, 7, true, true), dita(0, 10, true), dita(3, 3, false), dita(1, 3, false), dita(0, 3, false)]).toEqual([
+      'Com 10 dias de folga: a empresa leva dias para marcar.',
+      'Com 3 dias de folga, porque o prazo é curto: a empresa leva dias para marcar.',
+      'Com 2 dias de folga, porque enche em poucos dias: a empresa leva dias para marcar.',
+      'No dia, porque o prazo é curto.',
+      '3 dias antes: a equipe faz.',
+      '1 dia antes, porque o prazo é curto: a equipe faz.',
+      'No dia, porque o prazo é curto.',
+    ]);
+  });
+
   it('o prazo tem de ser inteiro, de pelo menos 1, e até o máximo', () => {
     expect([{ n: 1, u: 'dia' }, { n: 1095, u: 'dia' }, { n: 120, u: 'mes' }].every((p) => prazoValido(p as Prazo))).toBe(true);
     expect([{ n: 0, u: 'dia' }, { n: 1.5, u: 'mes' }, { n: 1096, u: 'dia' }, { n: 121, u: 'mes' }, { n: 3, u: 'ano' }].some((p) => prazoValido(p as Prazo))).toBe(false);
@@ -314,6 +352,21 @@ describe('o óleo usado: "quando encher"', () => {
     const s = servico({ prazo: null, recipiente: r(), folga: 7 });
     expect(estadoDoServico(s, [], somarDias(HOJE, 5)).proxima).toBe('2027-02-02');
     expect(estadoDoServico(s, [], '2027-02-03').situacao).toBe('atrasada');
+  });
+
+  it('recipiente que enche em poucos dias: a folga é metade do caminho de vazio a cheio, e o quase cheio já é hora de chamar', () => {
+    const pequeno = (tem: number) => servico({ prazo: null, recipiente: r({ cabe: 50, tem, porDia: 5 }), folga: 7 });
+    const em = (tem: number, dias: number) => {
+      const e = estadoDoServico(pequeno(tem), [], somarDias(HOJE, dias));
+      return [e.faltam, e.folga, e.situacao];
+    };
+    // Vazio: 10 dias até encher. Com os 7 da empresa a hora chegaria no 3º; com metade do caminho, no 5º.
+    expect([em(0, 0), em(0, 4), em(0, 5)]).toEqual([
+      [10, 5, 'dia'],
+      [6, 5, 'dia'],
+      [5, 5, 'hora'],
+    ]);
+    expect(em(45, 0)).toEqual([1, 5, 'hora']);
   });
 
   it('a coleta esvazia: vale o que foi anotado por último', () => {

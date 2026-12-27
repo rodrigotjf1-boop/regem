@@ -92,6 +92,14 @@ export function topoDoServico(e: EstadoDoServico, empresa: boolean, hoje: string
   return { tom, titulo, texto: `${maiuscula(faltaDita(e.faltam))}.${e.situacao === 'hora' && empresa ? ' A empresa leva dias para marcar.' : ''}` };
 }
 
+/** Quando chega a hora, na gaveta. Num prazo curto a folga encolhe (`folgaQueVale`), e o texto diz por quê. */
+export function folgaDita(vale: number, escolhida: number, s: { empresa: boolean; quandoEncher: boolean }): string {
+  const porque = vale < escolhida ? `, porque ${s.quandoEncher ? 'enche em poucos dias' : 'o prazo é curto'}` : '';
+  if (!vale) return `No dia${porque}.`;
+  const dias = plural(vale, 'dia', 'dias');
+  return s.empresa ? `Com ${dias} de folga${porque}: a empresa leva dias para marcar.` : `${dias} antes${porque}: a equipe faz.`;
+}
+
 /** Embaixo da situação, na lista: "Faltam 5 dias. Empresa". */
 export const detalheDoServico = (e: EstadoDoServico, empresa: boolean): string =>
   [e.faltam === null ? '' : `${maiuscula(faltaDita(e.faltam))}.`, empresa ? 'Empresa' : 'A equipe'].filter(Boolean).join(' ');
