@@ -371,6 +371,9 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     'Pessoas › Prazos e sindicato': () => temNoMenu('Prazos e sindicato'),
     'Pessoas › Contratação': () => temNoMenu('Contratação'),
     'Pessoas › Contratação › Ajustes': () => temNoMenu('Contratação') && ler(join(front, 'app', 'contratacao', 'page.tsx')).includes("label: 'Ajustes'"),
+    // Onde cada um liga o próprio WhatsApp, que é por onde o aviso sai.
+    'Mister › Pessoas': () =>
+      temNoMenu('Mister') && ler(join(front, 'app', 'mister', 'page.tsx')).includes("pessoas: 'Pessoas'") && ler(join(front, 'components', 'mister', 'pessoas.tsx')).includes('Ligar o meu WhatsApp'),
   };
   const citados = new Set();
   for (const texto of [...telas, ...doModulo].map((t) => semComentario(ler(t))))
