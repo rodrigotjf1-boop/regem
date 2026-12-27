@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { PackageCheck } from 'lucide-react';
+import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { getCategoria, handleApiError } from '@/lib/api';
 import { apiCompras, perguntarPelasCompras } from '@/lib/api-compras-prontas';
 import {
@@ -9,6 +10,7 @@ import {
   type AjustesLidos,
 } from '@/lib/compras-prontas';
 import { toast } from '@/lib/toast';
+import { useLevarOFoco } from '@/lib/use-levar-o-foco';
 import { Ajustes, alterados, type GrupoDeAjustes, type Valores } from '@/components/ui/ajustes';
 import { EmptyState } from '@/components/ui/empty-state';
 import { SkeletonList } from '@/components/ui/skeleton';
@@ -134,13 +136,17 @@ function Formulario({ dados, aoSalvo }: { dados: AjustesLidos; aoSalvo: (d: Ajus
   const [comOPin, setComOPin] = useState(false);
   const [erro, setErro] = useState('');
   const mudaram = alterados(GRUPOS, valores, salvos);
-  const irParaOTitulo = () => document.getElementById(`${ID}-titulo`)?.focus();
+  // A barra sai com o botão tocado, e o foco vai ao título; quem já está em outro ajuste continua nele.
+  const irPara = useLevarOFoco();
+  const irParaOTitulo = () => irPara(`${ID}-titulo`, true);
   const corpo = corpoDosAjustes(valores, mudaram);
 
   const gravar = async (pin?: string) => {
+    const enviados = valores;
     const novos = await apiCompras.salvarAjustes(corpo, pin);
     aoSalvo(novos);
-    setValores(ajustesNaTela(novos.valores));
+    // O que a pessoa mudou enquanto salvava fica na tela, por salvar (V64).
+    setValores((agora) => valoresDepoisDeSalvar(enviados, agora, ajustesNaTela(novos.valores)));
     setComOPin(false);
     toast.success('Ajustes salvos.');
     irParaOTitulo();

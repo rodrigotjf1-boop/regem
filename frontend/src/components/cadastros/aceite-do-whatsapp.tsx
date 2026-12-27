@@ -77,7 +77,11 @@ export function AceiteDoWhatsapp({ fornecedorId, e, aoMudar }: {
             <div className="flex flex-wrap items-end gap-2">
               <div className="min-w-0 flex-1 basis-44 space-y-1">
                 <Label htmlFor={`${base}-dia`}>O dia em que ele aceitou</Label>
-                <Input id={`${base}-dia`} type="date" value={dia} max={hojeNaLoja()} aria-invalid={erro ? 'true' : undefined} aria-describedby={erro ? `${base}-erro` : undefined} onChange={(x) => setDia(x.target.value)} />
+                <Input id={`${base}-dia`} type="date" value={dia} max={hojeNaLoja()} aria-invalid={erro ? 'true' : undefined} aria-describedby={erro ? `${base}-erro` : undefined}
+                  onChange={(x) => {
+                    setDia(x.target.value);
+                    setErro('');
+                  }} />
               </div>
               <Button type="button" variant="outline" className={BOTAO_DO_PE} disabled={guardando} onClick={() => void guardar(dia)}>{guardando ? 'Guardando…' : 'Anotar que ele aceitou'}</Button>
             </div>

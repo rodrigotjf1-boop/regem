@@ -164,7 +164,10 @@ export function NovaCotacao({ itemId, nome, voltarPara, aoFechar, aoAbrir, aoCri
               <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <Input id={id('quantidade')} value={quantidade} inputMode={p.inteira ? 'numeric' : 'decimal'} autoComplete="off" maxLength={12} className="w-28 flex-none font-mono"
                   aria-invalid={erros.quantidade ? 'true' : undefined} aria-describedby={`${id('medida')} ${id('porque')}${erros.quantidade ? ` ${id('quantidade-erro')}` : ''}`}
-                  onChange={(e) => setQuantidade(e.target.value)} />
+                  onChange={(e) => {
+                    setQuantidade(e.target.value);
+                    setErros((x) => ({ ...x, quantidade: undefined }));
+                  }} />
                 <span id={id('medida')} className="min-w-0 break-words">{p.embalagem}</span>
               </span>
               {erros.quantidade && <Erro id={id('quantidade-erro')} texto={erros.quantidade} />}
@@ -172,7 +175,7 @@ export function NovaCotacao({ itemId, nome, voltarPara, aoFechar, aoAbrir, aoCri
             </div>
             <div id={id('fornecedores')} tabIndex={-1} role="group" aria-labelledby={id('quem')} aria-describedby={erros.fornecedores ? id('fornecedores-erro') : undefined} className="space-y-2 outline-none">
               <b id={id('quem')} className="block">A quem perguntar, até {p.ate}</b>
-              {p.fornecedores.length < 2 && (
+              {p.fornecedores.length < 2 && !deFora.length && (
                 <p className="break-words">
                   {p.fornecedores.length ? 'Nenhum outro fornecedor' : 'Nenhum fornecedor'} de {p.produto.nome} no cadastro. Indique um, e o texto sai pronto.
                 </p>

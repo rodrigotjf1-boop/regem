@@ -297,8 +297,10 @@ export default async function roteiroComprasCotacao({ nav, base, ok, foto, largu
       ok(await focoNo(page, 'Quanto você precisa'), `"${quanto}": o foco volta ao campo`);
     }
     await campo(d, 'Quanto você precisa').fill('42,5');
+    ok(await sumiu(d.getByRole('alert')), 'consertada a quantidade, o aviso sai');
     await outroFornecedor(d).selectOption({ label: nomeDe(IRMAOS) });
     ok(await focoNo(page, `${nomeDe(IRMAOS)}Você escolheu agora`), 'quem a pessoa acrescenta entra marcado, com o foco nele');
+    ok(await sumiu(d.getByText('Indique um, e o texto sai pronto.')), 'indicado um, a tela não pede mais para indicar');
     ok(!(await outroFornecedor(d).getByRole('option', { name: nomeDe(IRMAOS) }).count()), 'e sai da lista dos outros');
     await outroFornecedor(d).selectOption({ label: nomeDe(QUEIJOS) });
     await mostra(d, ['Já são 3. Para trocar, desmarque um.'], 'o limite é dito');
@@ -386,6 +388,7 @@ export default async function roteiroComprasCotacao({ nav, base, ok, foto, largu
     }
     ok(!envios(S, COTAR).length && !envios(S, FORNECEDOR).length, 'até aí, nada foi mandado');
     await campo(ficha, 'WhatsApp').fill('21900000001');
+    ok(await sumiu(ficha.getByRole('alert')), 'mexer na ficha tira o aviso');
     S.falhas[FORNECEDOR] = 1;
     await botao(ficha, 'Cadastrar').click();
     await mostra(ficha, ['Não consegui cadastrar o fornecedor agora.'], 'a falha é dita na ficha');

@@ -520,10 +520,21 @@ export default async function roteiroComprasProntas({ nav, base, ok, foto, largu
     foi(envios(S, AJUSTES).at(-1), { janelaSemanas: 8, avisarAcimaPontos: 10 }, 'só o que mudou vai à porta, em número');
     ok((await sumiu(botao(main, 'Salvar alterações'))) && (await focoEm(page, 'compras-ajustes-titulo')), 'a barra sai, e o foco vai ao título');
     foi(await Promise.all([muda('janelaSemanas').inputValue(), muda('avisarAcimaPontos').inputValue(), muda('altasSeguidas').inputValue()]), ['8', '10', '3'], 'a tela fica com o que foi gravado');
+    await semAvisos(page);
+    const soltar = segurar(S, AJUSTES);
     await muda('deixarPronto').click();
     await botao(main, 'Salvar alterações').click();
     ok(await ate(() => envios(S, AJUSTES).length === 3), 'desligar também se salva');
     foi(envios(S, AJUSTES).at(-1), { deixarPronto: false }, 'desligar vai como verdadeiro ou falso, e sozinho');
+    await muda('janelaSemanas').focus();
+    await muda('janelaSemanas').selectOption('4');
+    soltar();
+    ok(await avisou(page, 'Ajustes salvos.'), 'o que já ia ser salvo se salva');
+    await mostra(main, ['1 alteração ainda não salva'], 'o que a pessoa mudou enquanto salvava continua por salvar');
+    ok((await muda('janelaSemanas').inputValue()) === '4' && (await focoEm(page, 'compras-ajustes-janelaSemanas')), 'com o valor que ela pôs, e o foco onde ela está');
+    await botao(main, 'Salvar alterações').click();
+    ok(await ate(() => envios(S, AJUSTES).length === 4), 'e se salva depois');
+    foi(envios(S, AJUSTES).at(-1), { janelaSemanas: 4 }, 'sozinho, com o valor dela');
     await fim(t, 'os ajustes');
   }
   {

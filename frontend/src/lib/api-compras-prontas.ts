@@ -98,4 +98,9 @@ export const apiCompras = {
   /** O dia em que ele aceitou receber pelo WhatsApp, no telefone que a tela mostrou; `em` nulo desfaz. */
   anotarAceite: (fornecedorId: string, em: string | null, telefone: string | null) =>
     mandar<EntregaDoFornecedor>(`/fornecedores/${no(fornecedorId)}/aceite`, { em, telefone }),
+  /** A ficha nova em Cadastros › Fornecedores: a porta do cadastro, com a marca do toque (a ficha repetida não entra duas vezes). */
+  cadastrarFornecedor: (f: { nome: string; email: string; telefone: string; chave: string }) =>
+    pedir<{ id: string; nome: string }>(
+      api.post('/fornecedores', { nome: f.nome, email: f.email || undefined, telefone: f.telefone || undefined, chave: f.chave }),
+    ),
 };

@@ -337,7 +337,7 @@ export default async function roteiroComprasEnvio({ nav, base, ok, foto, largura
     ok(corpos.length === 3 && corpos.every((c) => igual(c, corpos[0])), `enquanto está saindo, só pergunta (foram ${corpos.length})`);
     S.rascunhos.set(ID[5], E['pedido · não saiu']);
     const leituras = vezes(S, PEDIDO);
-    await botao(d, 'Fechar').click();
+    await botao(d, 'Fechar').last().click();
     await mostra(g, ['A última mensagem', 'Não saiu'], 'fechar relê o pedido, que diz que a mensagem não saiu');
     ok(vezes(S, PEDIDO) > leituras && (await focoNaFaixa(page, 'Mande até')), 'com o foco no alto da gaveta');
 
@@ -626,6 +626,7 @@ export default async function roteiroComprasEnvio({ nav, base, ok, foto, largura
     ok((await focoNo(page, 'O dia em que ele aceitou')) && !envios(S, ACEITE).length, 'o foco volta ao dia, e nada foi mandado');
     await botao(g, 'sexta').click();
     await campo(g, 'O dia em que ele aceitou').fill('2026-10-05');
+    ok(await sumiu(g.getByRole('alert')), 'trocado o dia, o aviso sai');
     await botao(g, 'Anotar que ele aceitou').click();
     ok(await avisou(page, 'Anotado: ele aceita receber pelo WhatsApp da loja.'), 'anotar avisa');
     await mostra(g, ['Aceitou receber no (21) 90000-0000 em 05/10/2026.'], 'e o sim aparece, com o dia');

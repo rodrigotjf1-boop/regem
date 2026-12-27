@@ -1,7 +1,8 @@
 'use client';
 
 import { useId, useRef, useState } from 'react';
-import { api, handleApiError } from '@/lib/api';
+import { handleApiError } from '@/lib/api';
+import { apiCompras } from '@/lib/api-compras-prontas';
 import { emailValido, mascaraTelefone, telefoneValido } from '@/lib/br';
 import { toast } from '@/lib/toast';
 import { uuid } from '@/lib/uuid';
@@ -23,6 +24,12 @@ export function FornecedorNovo({ aoCadastrar, aoCancelar }: { aoCadastrar: (f: {
   const emCurso = useRef(false);
   const intencao = useRef({ ficha: '', chave: '' });
 
+  /** Mexeu na ficha: o aviso, que era do que estava escrito, sai. */
+  const mudar = (guardar: (valor: string) => void, valor: string) => {
+    guardar(valor);
+    setErro('');
+  };
+
   async function cadastrar() {
     if (emCurso.current) return;
     const ficha = { nome: nome.trim(), email: email.trim(), telefone: telefone.trim() };
@@ -38,9 +45,7 @@ export function FornecedorNovo({ aoCadastrar, aoCancelar }: { aoCadastrar: (f: {
     const assinatura = JSON.stringify(ficha);
     if (intencao.current.ficha !== assinatura) intencao.current = { ficha: assinatura, chave: uuid() };
     try {
-      const f = (await api.post('/fornecedores', {
-        nome: ficha.nome, email: ficha.email || undefined, telefone: ficha.telefone || undefined, chave: intencao.current.chave,
-      })) as { id: string; nome: string };
+      const f = await apiCompras.cadastrarFornecedor({ ...ficha, chave: intencao.current.chave });
       toast.success(`${f.nome} entrou em Cadastros › Fornecedores.`);
       aoCadastrar({ id: f.id, nome: f.nome });
     } catch (e) {
@@ -56,16 +61,16 @@ export function FornecedorNovo({ aoCadastrar, aoCancelar }: { aoCadastrar: (f: {
       <b id={`${base}-titulo`} className="block text-sm">Fornecedor novo</b>
       <div className="space-y-1.5">
         <Label htmlFor={`${base}-nome`}>Nome</Label>
-        <Input id={`${base}-nome`} value={nome} maxLength={120} autoFocus autoComplete="off" aria-describedby={erro ? `${base}-erro` : undefined} onChange={(e) => setNome(e.target.value)} />
+        <Input id={`${base}-nome`} value={nome} maxLength={120} autoFocus autoComplete="off" aria-describedby={erro ? `${base}-erro` : undefined} onChange={(e) => mudar(setNome, e.target.value)} />
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor={`${base}-email`}>E-mail</Label>
-          <Input id={`${base}-email`} type="email" inputMode="email" value={email} maxLength={160} autoComplete="off" onChange={(e) => setEmail(e.target.value)} />
+          <Input id={`${base}-email`} type="email" inputMode="email" value={email} maxLength={160} autoComplete="off" onChange={(e) => mudar(setEmail, e.target.value)} />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor={`${base}-telefone`}>WhatsApp</Label>
-          <Input id={`${base}-telefone`} inputMode="tel" value={telefone} placeholder="(00) 00000-0000" autoComplete="off" onChange={(e) => setTelefone(mascaraTelefone(e.target.value))} />
+          <Input id={`${base}-telefone`} inputMode="tel" value={telefone} placeholder="(00) 00000-0000" autoComplete="off" onChange={(e) => mudar(setTelefone, mascaraTelefone(e.target.value))} />
         </div>
       </div>
       <p className={`break-words text-xs ${texto2}`}>Sem o e-mail nem o WhatsApp, a mensagem não tem para onde ir.</p>
