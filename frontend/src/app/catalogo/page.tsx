@@ -25,8 +25,8 @@ import { UltimoEnvioIfood } from '@/components/produtos/ultimo-envio-ifood';
 import { AtalhoOrzuni } from '@/components/integracoes/orzuni-clique';
 import {
   agruparPorCategoria, aplicarPausaDoCanal, avisoDaLeituraDoTotemETv, avisoDoTodosSemLeitura, CANAL_DA_TV, CANAL_DO_TOTEM, destinosDoTodos, esgotadoNaTv, esgotado,
-  pausaNoRegem, pausadoEmAlgumCanal, pausadoNa99, pausadoNoIfood, pausadoNoTotem, precoDoCardapioDigitado, principalSeTambemAqui, semPrecoNa99, semPrecoNoIfood, totemETvDaLeitura, vaiAoTotem,
-  type CanalDoPrecoDaGestao, type CanalDoTodos, type CategoriaDaGestao, type TotemETv,
+  pausaNoRegem, pausadoEmAlgumCanal, pausadoNa99, pausadoNoIfood, pausadoNoTotem, naoFechamDaLeitura, precoDoCardapioDigitado, principalSeTambemAqui, semPrecoNa99, semPrecoNoIfood, totemETvDaLeitura, vaiAoTotem,
+  type CanalDoPrecoDaGestao, type CanalDoTodos, type CategoriaDaGestao, type EtapaQueTrava, type TotemETv,
 } from '@/lib/catalogo-gestao';
 import { fraseDosInativos, produtosQueVendem } from '@/lib/produto-varias-categorias';
 import { avisoDaLeituraDosApps, lerComFalha, ligadoDaLeitura, ligadoDepois, valorDepois, type Leitura, type OsTresApps } from '@/lib/leitura-dos-apps';
@@ -59,6 +59,8 @@ export default function CatalogoPage() {
   const [ligTotem, setLigTotem] = useState<boolean | null>(null);
   const [ligTv, setLigTv] = useState<boolean | null>(null);
   const [lidoTotemTv, setLidoTotemTv] = useState<TotemETv>({ totem: false, tv: false });
+  // Os produtos que o totem mostra como esgotado porque uma etapa não tem opções que bastem (TT-11).
+  const [naoFecham, setNaoFecham] = useState<Record<string, EtapaQueTrava>>({});
   const comTotem = ligTotem === true;
   const comTv = ligTv === true;
   // O que a publicação no totem fez em cada produto nesta visita (TT-3) e a hora do aviso à TV; `totemFalhou` = a frase da
@@ -134,6 +136,7 @@ export default function CatalogoPage() {
       setLigTotem((a) => ligadoDepois(a, tt.totem));
       setLigTv((a) => ligadoDepois(a, tt.tv));
       setLidoTotemTv(tt);
+      setNaoFecham((a) => naoFechamDaLeitura(canais) ?? a);
       setFotos((a) => valorDepois(a, fts));
       // A falha passageira mantém o aviso da última leitura; a recusa (sem acesso) o tira.
       setSemMarca((a) => (sm.ok ? (sm.valor as any)?.canais ?? null : sm.recusada ? null : a));
@@ -499,6 +502,7 @@ export default function CatalogoPage() {
     <CelulaTotem
       p={p}
       envio={envioTotem[p.id]}
+      naoFecha={naoFecham[p.id]}
       ocupado={ocupado.has(`${p.id}|${CANAL_DO_TOTEM}`)}
       aoPausar={(pz) => void pausar(p, CANAL_DO_TOTEM, pz)}
       aoTentarDeNovo={() => void publicarNoTotem([p.id])}

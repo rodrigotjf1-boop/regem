@@ -29,6 +29,11 @@
   mesa paga depois ainda saem. **Banco que já existia não muda nada** (a atualização pelo `.zip` não cria a marca). **Até a 1.30.25:** instalar
   o `.exe` com banco novo menos de 12 horas depois de a loja vender ainda reimprime; ou se espera, ou se desligam as impressoras durante a carga.
   Sem variável nova, sem APK.
+- **O combo que aparecia "Esgotado" no totem e "No ar" na Gestão do catálogo (27/12; sem migration) — depois do `.exe` 1.30.24; vale na nuvem com o deploy do
+  merge; no servidor da loja, com o `.zip`.** O catálogo do totem diz quais etapas deixam repetir a opção; a Gestão mostra "Aparece esgotado" com o motivo; e o
+  cardápio digital esgota o produto com etapa que não dá para completar. ⚠️ No totem, repetir a opção pede o app GoGeM 0.6.15; até lá, o combo que pede mais
+  escolhas do que tem opções segue "Esgotado". Sem `.exe` e sem APK do Regem.
+
 - **O que o prato avisa, o prazo da etiqueta e a frase do lacre no pacote da entrega (27/12; mig 628, das duas pontas, só colunas novas em
   tabelas que já sincronizam) — depois do `.exe` 1.30.24; PEDE `.zip`, e não pede `.exe`.** Na nuvem vale com o deploy do merge (a mig 628
   aplicada antes). **Quem não marcou nada não vê diferença nenhuma** no cardápio digital, no de papel, no em imagem, no PDF do WhatsApp, na

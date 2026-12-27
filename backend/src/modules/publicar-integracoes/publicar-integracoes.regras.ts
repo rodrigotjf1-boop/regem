@@ -1,3 +1,4 @@
+import type { EtapaQueTrava } from '../cardapio/etapas-sem-como-fechar';
 import { CLIENTES_INTEGRACAO } from '../integracao-api/escopos';
 import { fraseDaDispensa } from '../orzuni/envios-do-alvo';
 
@@ -259,7 +260,16 @@ export function resumoDoPublicar(linhas: LinhaIntegracao[]): string {
  * do "Publicar": o totem pelo registro dos avisos do GoGeM; a TV pelo token do RegeMBoard com a permissão da
  * disponibilidade. `null` = não deu para ler agora (a tela diz isso; nunca vira "não ligado" — V37).
  */
-export type CanaisDaLoja = { totem: boolean | null; tv: boolean | null; semConexao: boolean };
+export type CanaisDaLoja = {
+  totem: boolean | null;
+  tv: boolean | null;
+  semConexao: boolean;
+  /**
+   * Só com o totem ligado: os produtos que ele mostra como "Esgotado" porque uma etapa não tem como ser completada
+   * (`produtosQueNaoFecham`), pelo id do produto. Ausente = o totem não está ligado, ou não deu para ler agora.
+   */
+  naoFecham?: Record<string, EtapaQueTrava>;
+};
 
 /** O que a pausa (ou a edição) do totem fez ao ser publicada na hora (TT-3). `publicado: false` = a tela oferece "Tentar de novo". */
 export type PublicacaoNoTotem = { publicado: boolean; frase: string; semConexao: boolean };

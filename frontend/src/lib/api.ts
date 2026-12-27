@@ -1188,7 +1188,13 @@ export const api = {
   // Gestão do catálogo › o totem (GoGeM) e a TV (RegeMBoard) — protótipo `regem-catalogo-totem-tv.html`. TT-1: a ligação
   // viva NESTA loja (`null` = não deu para ler agora; no servidor da loja vem da nuvem). Só gestão.
   canaisDoCatalogo: () =>
-    req('/integracoes/publicar/canais') as Promise<{ totem: boolean | null; tv: boolean | null; semConexao: boolean }>,
+    req('/integracoes/publicar/canais') as Promise<{
+      totem: boolean | null;
+      tv: boolean | null;
+      semConexao: boolean;
+      /** Só com o totem ligado: a etapa que ninguém completa, pelo id do produto (TT-11). */
+      naoFecham?: Record<string, { etapa: string; pede: number; tem: number }>;
+    }>,
   // TT-3/TT-10: depois de pausar, reativar ou editar, publica no totem na hora (no servidor da loja, os produtos sobem antes
   // para a nuvem). `publicado: false` = ficou guardado no Regem; a frase diz por quê.
   publicarNoTotem: (produtoIds: string[]) =>
