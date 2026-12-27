@@ -66,9 +66,19 @@ export function oQueElaPega(texto: unknown): { pegaPorta: boolean; recusa: Lugar
   return soAPorta ? { pegaPorta: true, recusa: null } : { pegaPorta: false, recusa: onde };
 }
 
-/** O endereço de uma câmera ou a senha do gravador, escritos em qualquer texto daqui. O Regem não vê a imagem, e também não guarda por onde se chega nela. */
-const ENDERECO_OU_SENHA = /\b(rtsp|rtmp|https?|onvif):|\bwww\.|\b\d{1,3}(\.\d{1,3}){3}\b|\.(com|net|org|tv)\b|\b(senhas?|password|pwd)\b/;
-export const temEnderecoOuSenha = (texto: unknown): boolean => ENDERECO_OU_SENHA.test(semAcento(texto));
+/** O endereço de uma câmera ou a senha de entrar nela, escritos em qualquer texto daqui. O Regem não vê a imagem, e também não guarda por onde se chega nela. */
+const ENDERECO = /\b(rtsp|rtmp|https?|onvif):|\bwww\.|\b\d{1,3}(\.\d{1,3}){3}\b|\.(com|net|org|tv)\b/;
+/** Na loja, "senha" é também a de chamar o pedido: a TV e o painel dela são um lugar como outro, e saem do texto antes da conferência. */
+const CHAMA_O_PEDIDO = /\b(tv|televisao|telao|tela|painel|monitor|visor|totem|fila)\s+d[ae]s?\s+senhas?\b/g;
+/** A de entrar vem com o valor junto ("senha: 1234", "senha 1234abc") ou diz de que ela é ("senha do gravador"). */
+const SENHA_DE_ENTRAR =
+  /\b(password|pwd)\b|\bsenhas?\s*[:=]|\bsenhas?\s+(e\s+)?((?=\S{3})\S*\d|admin\b)|\bsenhas?\s+d[aeo]s?\s+(gravador|camera|dvr|nvr|app|aplicativo|wi-?\s?fi|internet|rede|roteador|acesso)/;
+/** "senha é…" só se conhece pelo acento: "chama a senha e entrega" é outra coisa, e "a senha é chamada ali" também. */
+const A_SENHA_E = /\bsenhas?\s+é\s+(?!chamad|mostrad|entreg|retirad)/;
+export function temEnderecoOuSenha(texto: unknown): boolean {
+  const t = semAcento(texto);
+  return ENDERECO.test(t) || SENHA_DE_ENTRAR.test(t.replace(CHAMA_O_PEDIDO, ' ')) || A_SENHA_E.test(String(texto ?? '').normalize('NFC').toLowerCase());
+}
 
 /** Por que a câmera não entra: o motivo, e o que fazer quando ela só pega a porta. */
 export const recusaDaCamera = (onde: LugarIntimo): string =>

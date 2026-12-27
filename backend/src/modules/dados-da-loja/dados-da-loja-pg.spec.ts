@@ -4,6 +4,7 @@ import { provaDosAvisos } from './avisos-pg.teste-spec';
 import { BancoDaNuvem, bancoDaNuvem } from './banco-da-nuvem.teste-spec';
 import { provaDasCameras } from './cameras-pg.teste-spec';
 import { provaDaCopia } from './copia-pg.teste-spec';
+import { provaDaFolha } from './folha-pg.teste-spec';
 import { provaDaGravacao } from './gravacao-pg.teste-spec';
 import { provaDosPedidos } from './pedidos-pg.teste-spec';
 import { provaDeQuemE } from './quem-e-pg.teste-spec';
@@ -33,5 +34,6 @@ descrever('dados da loja (Postgres com todas as migrations)', () => {
   provaDaGravacao(() => banco.url);
   provaDosAvisos(() => banco.url);
   provaDasCameras(() => banco.url);
+  provaDaFolha(() => banco.url);
   provaDasRespostas(() => banco.url);
 });

@@ -44,6 +44,7 @@ export const TEXTOS = {
   semFotoDoPedido: 'Este pedido não tem a foto do papel.',
   camerasDoPresidente: 'Nesta empresa, quem cuida das câmeras é o presidente.',
   camerasMudaram: 'As câmeras desta loja mudaram enquanto você olhava. Veja como estão agora e tente de novo.',
+  folhaMudou: 'A folha mudou enquanto você lia. Leia como está agora e confira de novo.',
   lojaSemCamera: 'Loja sem câmera não tem lugar, placa nem quem vê. Tire da lista, ou diga que ela tem câmera.',
   nomeDoLugar: 'Escreva como a loja chama esse lugar.',
   semEndereco: 'O Regem não guarda endereço de câmera nem senha de gravador. Tire isso do texto.',

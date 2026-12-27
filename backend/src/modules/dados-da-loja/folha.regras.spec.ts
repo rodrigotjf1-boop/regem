@@ -1,6 +1,8 @@
-import { perfilPadrao } from '../../auth/permissoes';
+import { PACOTE_SUPORTE, perfilPadrao } from '../../auth/permissoes';
 import { CopiaDaLoja, NotasDaLoja, linhaDaCopia, linhaDasNotas } from './copia-e-notas.frases';
-import { FatosDaFolha, LINHAS, LinhaDaFolha, O_QUE_NAO_SAI, confereDeNovo, faixaDaFolha, linhaDaTabela, montarFolha, situacaoDaFolha, tempo } from './folha.regras';
+import {
+  FatosDaFolha, LINHAS, LinhaDaFolha, O_QUE_NAO_SAI, avisoDaFolha, confereDeNovo, faixaDaFolha, linhaDaTabela, montarFolha, noPapel, oSuporteVe, situacaoDaFolha, tempo,
+} from './folha.regras';
 import { MAPA } from './mapa-dos-dados';
 import { faixaDoDesenho, listaDoDesenho, noDesenho, pecasDoDesenho, semMarcas } from './prototipo.teste-spec';
 
@@ -14,6 +16,7 @@ const TEM = Object.fromEntries(LINHAS.map((l) => [l, true])) as FatosDaFolha['te
 const fatos = (f: Partial<FatosDaFolha> = {}): FatosDaFolha => ({
   tem: TEM,
   conversas: [{ loja: 'Loja Centro', dias: 180 }, { loja: 'Loja Norte', dias: 180 }],
+  conversasSemPrazo: [],
   candidatos: [{ loja: 'Loja Centro', meses: 12 }, { loja: 'Loja Norte', meses: 12 }],
   candidatosSemFim: 90,
   fotos: { ponto: 90, vistoria: 90, tarefa: 30 },
@@ -24,6 +27,7 @@ const fatos = (f: Partial<FatosDaFolha> = {}): FatosDaFolha => ({
   combinado: 30,
   contador: 'Rita',
   perfis: [],
+  suporte: 'gerencia',
   ...f,
 });
 const linha = (id: LinhaDaFolha['id'], f: Partial<FatosDaFolha> = {}): LinhaDaFolha => montarFolha(fatos(f)).find((l) => l.id === id)!;
@@ -90,6 +94,35 @@ describe('a folha segue os ajustes e o que a loja tem', () => {
     expect(ate([{ loja: 'Loja Centro', dias: 180 }, { loja: 'Loja Norte', dias: 30 }, { loja: 'Loja Sul', dias: 180 }])).toBe('6 meses. Você escolheu. Na Loja Norte, 30 dias');
     expect(ate([{ loja: 'Loja Centro', dias: 90 }, { loja: 'Loja Norte', dias: null }, { loja: 'Loja Sul', dias: 90 }])).toBe('3 meses. Você escolheu. Na Loja Norte, sem prazo');
     expect(ate([])).toBe('Sem prazo. Escolha em Delivery › WhatsApp, no botão Config');
+  });
+
+  it('as conversas que nenhuma limpeza apaga são ditas, só as que a loja tem', () => {
+    const nota = (conversasSemPrazo: string[]) => linha('conversas', { conversasSemPrazo }).nota;
+    expect(nota([])).toBeNull();
+    expect(nota(['o Instagram'])).toBe('O Instagram fica sem prazo: o Regem ainda não apaga sozinho.');
+    expect(nota(['o chat do iFood', 'o chat da 99', 'o Messenger'])).toBe('O chat do iFood, o chat da 99 e o Messenger ficam sem prazo: o Regem ainda não apaga sozinho.');
+  });
+
+  it('no papel, "você" vira o presidente, e o que é recado para quem está na tela não sai', () => {
+    const papel = (id: LinhaDaFolha['id'], f: Partial<FatosDaFolha> = {}) => noPapel(linha(id, f));
+    expect(papel('notas')).toEqual({ quemVe: 'O presidente e Rita, da contabilidade', ateQuando: '5 anos', nota: 'O CPF fica com a nota mesmo quando a pessoa pede para apagar os dados.' });
+    expect(papel('cameras').quemVe).toBe('Quem cada loja escolheu');
+    expect(papel('conversas').ateQuando).toBe('6 meses');
+    expect(papel('conversas', { conversas: [{ loja: 'Loja Centro', dias: null }, { loja: 'Loja Norte', dias: 30 }] }).ateQuando).toBe('Sem prazo escolhido. Na Loja Norte, 30 dias');
+    expect(papel('equipe').nota).toBe('A data da licença e a da proteção também ficam.');
+    for (const l of montarFolha(fatos())) expect(JSON.stringify(noPapel(l))).not.toMatch(/[Vv]ocê|advogado ainda|Config/);
+  });
+
+  it('o suporte da DMS: o que a frase diz é o que o pacote dele abre', () => {
+    const [gerente, suporte] = [perfilPadrao('gerente').permissoes, PACOTE_SUPORTE] as unknown as Record<string, unknown>[];
+    expect(Object.keys({ ...gerente, ...suporte }).filter((k) => JSON.stringify(gerente[k]) !== JSON.stringify(suporte[k])).sort()).toEqual(['admissoes', 'candidatos']);
+    expect(oSuporteVe('gerencia').texto).toBe('O suporte da DMS, quando entra para ajudar, vê o que um gerente vê, menos candidatos e contratação. Cada entrada fica anotada.');
+    expect([oSuporteVe('total').texto, oSuporteVe('bloqueado').texto]).toEqual([expect.stringContaining('vê quase tudo'), 'O suporte da DMS está bloqueado nesta empresa: não abre nada.']);
+  });
+
+  it('o que ainda foge do combinado vai no diálogo de conferir, com as palavras do desenho', () => {
+    expect(avisoDaFolha(fatos())).toBe('Na Loja Norte, as imagens ainda ficam 90 dias.');
+    expect(avisoDaFolha(fatos({ combinado: 60, cameras: [{ loja: 'Loja Centro', dias: 60, situacao: 'certa', onde: [] }, { loja: 'Loja Norte', dias: null, situacao: 'sem_resposta', onde: [] }] }))).toBeNull();
   });
 
   it('as imagens das câmeras: o combinado, quem guarda mais e quem ainda não disse', () => {

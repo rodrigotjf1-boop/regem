@@ -31,6 +31,8 @@ export interface FatosDaFolha {
   tem: Record<IdDaLinha, boolean>;
   /** Por quantos dias as conversas ficam, loja a loja; nulo: sem prazo escolhido. */
   conversas: readonly { loja: string; dias: number | null }[];
+  /** As conversas que a loja tem e que nenhuma limpeza apaga hoje: "o chat do iFood", "o Instagram". */
+  conversasSemPrazo: readonly string[];
   /** Por quantos meses a ficha de quem entrou no banco de talentos fica, loja a loja. */
   candidatos: readonly { loja: string; meses: number }[];
   /** Por quantos dias a ficha que não terminou fica. */
@@ -42,7 +44,10 @@ export interface FatosDaFolha {
   contador: string | null;
   /** Os perfis da empresa, com o que cada um abre. */
   perfis: readonly { nome: string; nivel: string; permissoes: Permissoes | null }[];
+  /** O acesso do suporte da DMS, como o presidente deixou em Acessos & perfis. */
+  suporte: AcessoDoSuporte;
 }
+export type AcessoDoSuporte = 'bloqueado' | 'gerencia' | 'total';
 
 export interface LinhaDaFolha {
   id: IdDaLinha;
@@ -77,11 +82,15 @@ function porLoja(l: readonly { loja: string; valor: string }[], outra: (loja: st
 }
 
 const SEM_PRAZO = 'Sem prazo. Escolha em Delivery › WhatsApp, no botão Config';
+const O_ADVOGADO_VAI_DIZER = 'O advogado ainda vai dizer se elas saem depois que passam.';
 const quemEContador = (f: FatosDaFolha): string => (f.contador ? `Você e ${f.contador}, da contabilidade` : 'Você e a contabilidade');
 
 const ateDasConversas = (f: FatosDaFolha): string =>
   porLoja(f.conversas.map((c) => ({ loja: c.loja, valor: c.dias ? `${maiuscula(tempo(c.dias))}. Você escolheu` : SEM_PRAZO })), (loja, valor) =>
     `Na ${loja}, ${valor === SEM_PRAZO ? 'sem prazo' : valor.replace('. Você escolheu', '').toLowerCase()}`) || SEM_PRAZO;
+
+const asSemPrazo = (l: readonly string[]): string | null =>
+  l.length ? `${maiuscula(junta(l))} ${l.length === 1 ? 'fica' : 'ficam'} sem prazo: o Regem ainda não apaga sozinho.` : null;
 
 const ateDosCandidatos = (f: FatosDaFolha): string =>
   porLoja(f.candidatos.map((c) => ({ loja: c.loja, valor: `${c.meses} meses` })), (loja, valor) => `Na ${loja}, ${valor}`) || '12 meses';
@@ -110,7 +119,7 @@ export function montarFolha(f: FatosDaFolha): LinhaDaFolha[] {
       ateQuando: 'Até a pessoa pedir para apagar', nota: null,
     },
     conversas: {
-      titulo: 'Conversas', oQue: 'WhatsApp da loja e chat dos aplicativos', paraQue: 'Atender', quemVe: 'Quem atende', ateQuando: ateDasConversas(f), nota: null,
+      titulo: 'Conversas', oQue: 'WhatsApp da loja e chat dos aplicativos', paraQue: 'Atender', quemVe: 'Quem atende', ateQuando: ateDasConversas(f), nota: asSemPrazo(f.conversasSemPrazo),
     },
     notas: {
       titulo: 'Notas fiscais', oQue: 'Com CPF, quando a pessoa pede', paraQue: 'A lei manda', quemVe: quemEContador(f), ateQuando: DA_LEI,
@@ -122,7 +131,7 @@ export function montarFolha(f: FatosDaFolha): LinhaDaFolha[] {
     },
     equipe: {
       titulo: 'Equipe', oQue: 'Contrato, ponto, recibos, férias e salário', paraQue: 'Pagar e provar', quemVe: quemEContador(f), ateQuando: `${DA_LEI}, e mais 2 de quem saiu`,
-      nota: 'A data da licença e a da proteção também ficam. O advogado ainda vai dizer se elas saem depois que passam.',
+      nota: `A data da licença e a da proteção também ficam. ${O_ADVOGADO_VAI_DIZER}`,
     },
     fotos: {
       titulo: 'Fotos', oQue: 'Do ponto, da vistoria, do desperdício e das tarefas', paraQue: 'Conferir', quemVe: 'O gerente',
@@ -140,6 +149,25 @@ export function montarFolha(f: FatosDaFolha): LinhaDaFolha[] {
   };
   return LINHAS.map((id) => ({ id, ...linhas[id], perfis: perfisQueAbrem(id, f), tem: f.tem[id] }));
 }
+
+/** Quem não é da loja e também pode abrir: a folha que só fala da equipe não diz tudo. O pacote do suporte é o de `auth/permissoes.ts`. */
+const DO_SUPORTE: Record<AcessoDoSuporte, string> = {
+  bloqueado: 'O suporte da DMS está bloqueado nesta empresa: não abre nada.',
+  gerencia: 'O suporte da DMS, quando entra para ajudar, vê o que um gerente vê, menos candidatos e contratação. Cada entrada fica anotada.',
+  total: 'O suporte da DMS, quando entra para ajudar, vê quase tudo, porque o acesso total está liberado. Cada entrada fica anotada.',
+};
+export const oSuporteVe = (a: AcessoDoSuporte): { texto: string; onde: string } => ({ texto: DO_SUPORTE[a], onde: 'Configurações › Acessos & perfis, em Suporte' });
+
+/** No papel, que outra pessoa vai ler, "você" é o presidente, e o que só serve a quem está na tela não sai. */
+export const noPapel = (l: LinhaDaFolha): Pick<LinhaDaFolha, 'quemVe' | 'ateQuando' | 'nota'> => ({
+  quemVe: l.id === 'cameras' ? 'Quem cada loja escolheu' : l.quemVe.replace(/^Você /, 'O presidente '),
+  ateQuando: l.ateQuando.replace(SEM_PRAZO, 'Sem prazo escolhido').replace('. Você escolheu', ''),
+  nota: l.nota?.replace(` ${O_ADVOGADO_VAI_DIZER}`, '') ?? null,
+});
+
+/** O que ainda foge do combinado, dito a quem vai conferir. */
+export const avisoDaFolha = (f: Pick<FatosDaFolha, 'cameras' | 'combinado'>): string | null =>
+  f.cameras.filter((c) => c.dias !== null && c.dias > f.combinado).map((c) => `Na ${c.loja}, as imagens ainda ficam ${c.dias} dias.`).join(' ') || null;
 
 /** O que não sai quando alguém pede para apagar, com as palavras da loja. */
 export const O_QUE_NAO_SAI: readonly string[] = [

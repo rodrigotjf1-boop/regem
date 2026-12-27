@@ -109,6 +109,14 @@ describe('câmera em lugar íntimo', () => {
     '"%s" tem endereço ou senha, e não entra em texto nenhum',
     (texto) => expect(temEnderecoOuSenha(texto)).toBe(true),
   );
+  it.each([
+    'senha: 1234', 'senha=abc', 'a senha 1234abc', 'senha é admin', 'A senha é 1234', 'senha e 1234', 'Senha admin', 'senhas: 1234 e 5678', 'a senha da câmera', 'senhas das câmeras', 'senha do DVR', 'senha do app',
+    'senha do wi-fi', 'senha do Wi Fi', 'senha de acesso', 'Painel de senhas, senha: 1234', 'password', 'PWD=1',
+  ])('"%s" é a senha de entrar, e não entra', (texto) => expect(temEnderecoOuSenha(texto)).toBe(true));
+  it.each([
+    'TV de senhas', 'painel de senhas', 'Painel de senhas 2', 'Painel de senhas: canto do balcão', 'pega o balcão e a TV de senhas', 'Tela da senha', 'chama a senha do pedido', 'chama a senha e entrega', 'onde a senha é chamada',
+    'senhas do balcão', 'painel de senhas do app',
+  ])('"%s" fala da senha de chamar o pedido, e entra', (texto) => expect(temEnderecoOuSenha(texto)).toBe(false));
   it.each(['Mesas e entrada', 'Câmera 2.1', 'Salão 1, fundo', 'Balcão das 10.30', 'Vigia Boa Ltda.', null, undefined, ''])('"%s" não tem', (texto) => expect(temEnderecoOuSenha(texto)).toBe(false));
   it('a que pega a porta diz qual porta, quando a loja escreveu', () => {
     expect(portaQuePega({ mostra: 'Pega a porta do provador' })).toBe('Ela pega a porta do provador');

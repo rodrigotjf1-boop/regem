@@ -15,6 +15,7 @@ import { ApagarService } from './apagar.service';
 import { CamerasService } from './cameras.service';
 import { CopiaPublicaService } from './copia-publica.service';
 import { CopiaService } from './copia.service';
+import { FolhaService } from './folha.service';
 import { GravacaoService } from './gravacao.service';
 import { PapeisService } from './papeis.service';
 import { PedidosLeituraService } from './pedidos-leitura.service';
@@ -87,7 +88,7 @@ export function montarServicos(db: any, mandadas: Mandada[], envio: Record<Manda
     db, leitura, vez, pin, pedidos: new PedidosService(db, vez, recebe), quemE: new QuemEService(db, vez, cloud as any, whatsapp as any, clientes as any, recebe), ajustes: new AjustesDosDadosService(db, vez),
     apagar: new ApagarService(db, vez, leitura, pin, cloud as any, whatsapp as any),
     copia: new CopiaService(db, vez, leitura, pin, midia as any), copiaPublica: new CopiaPublicaService(db), gravacao: new GravacaoService(db, vez, pin), papeis: new PapeisService(db, leitura),
-    volta: new VoltaDosDadosService(db), cameras: new CamerasService(db, vez, new VencimentoRegrasService(db)),
+    volta: new VoltaDosDadosService(db), cameras: new CamerasService(db, vez, new VencimentoRegrasService(db)), folha: new FolhaService(db, vez, leitura),
   };
 }
 

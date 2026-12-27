@@ -13,6 +13,8 @@ import { CopiaPublicaService } from './copia-publica.service';
 import { CopiaService } from './copia.service';
 import { DadosDaLojaController } from './dados-da-loja.controller';
 import { DadosDaLojaRotina } from './dados-da-loja.rotina';
+import { FolhaController } from './folha.controller';
+import { FolhaService } from './folha.service';
 import { GravacaoService } from './gravacao.service';
 import { PapeisService } from './papeis.service';
 import { PedidosLeituraService } from './pedidos-leitura.service';
@@ -29,7 +31,7 @@ import { VoltaDosDadosService } from './volta-dos-dados.service';
 @Global()
 @Module({
   imports: [WhatsappModule, ClienteModule, MidiaModule, ModuloModule, VencimentoRegrasModule],
-  controllers: [DadosDaLojaController, CamerasController, CopiaPublicaController],
+  controllers: [DadosDaLojaController, CamerasController, FolhaController, CopiaPublicaController],
   providers: [
     PedidosLeituraService,
     VezDoPedidoService,
@@ -43,6 +45,7 @@ import { VoltaDosDadosService } from './volta-dos-dados.service';
     PapeisService,
     AjustesDosDadosService,
     CamerasService,
+    FolhaService,
     PinDosDadosService,
     VoltaDosDadosService,
     DadosDaLojaRotina,
