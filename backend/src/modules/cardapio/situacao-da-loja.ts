@@ -153,5 +153,5 @@ export function aplicarNoResumo<T extends Record<string, any>>(resumo: T, s: Sit
   if (s.veredito !== 'fechada') return { ...resumo, situacaoConferida: s };
   const atende = { ...(resumo.atende ?? {}) };
   for (const k of Object.keys(atende)) if (atende[k]) atende[k] = { ...atende[k], abertaAgora: false };
-  return { ...resumo, abertaAgora: false, proximaAbertura: null, atende, situacaoConferida: s };
+  return { ...resumo, abertaAgora: false, abertaAgoraPorTipo: null, proximaAbertura: null, atende, situacaoConferida: s };
 }

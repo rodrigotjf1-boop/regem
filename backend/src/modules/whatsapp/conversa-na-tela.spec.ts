@@ -46,6 +46,8 @@ describe('o que a caixa de conversas mostra', () => {
     expect(midiaNaTela('location', '[localização] -22.9,-43.1')).toBe('localizacao');
     expect(midiaNaTela('reaction', '👍')).toBe('reacao');
     expect(midiaNaTela('edit', null)).toBe('editada');
+    expect(midiaNaTela('edit', '✏️ 3 x-bacon')).toBeNull(); // com o texto novo é fala (ERR-2051)
+    expect(midiaNaTela('revoke', '🚫 (o cliente apagou uma mensagem)')).toBeNull();
     expect(midiaNaTela('unsupported', null)).toBe('nao_suportada');
     expect(midiaNaTela('contacts', null)).toBe('contato');
     // tipo que a tela não conhece: fala com texto, "outro" sem texto (nunca "[mídia]")
@@ -65,6 +67,8 @@ describe('o que a caixa de conversas mostra', () => {
     expect(previaNaLista('audio', '')).toBe('🎤 Áudio');
     expect(previaNaLista('unsupported', null)).toBe('⚠️ Mensagem que o WhatsApp não repassou');
     expect(previaNaLista('location', '[localização] -22.9,-43.1')).toBe('📍 Localização');
+    expect(previaNaLista('edit', '✏️ 3 x-bacon')).toBe('✏️ 3 x-bacon');
+    expect(previaNaLista('edit', null)).toBe('✏️ Mensagem editada');
     expect(previaNaLista('order', 'Pedido')).toBe('Pedido');
     expect(previaNaLista('order', null)).toBeNull();
   });

@@ -663,7 +663,7 @@ export function acharForma(
   tipo: 'entrega' | 'retirada' | null,
   pedido: unknown,
   soPix = false,
-): { ok: true; forma: string; porCartao: boolean; meio: Meio | null } | { ok: false; motivo: 'so_pelo_link' | 'nenhuma'; opcoes: string[] } {
+): { ok: true; forma: string; porCartao: boolean; meio: Meio | null } | { ok: false; motivo: 'so_pelo_link' | 'nenhuma' | 'qual'; opcoes: string[] } {
   const formasRobo = formasDoRobo(menu, tipo, soPix);
   const opcoes = opcoesDePagamento(menu, tipo, soPix).map((o) => o.titulo);
   // O botão tocado chega como "Dinheiro" ou "Dinheiro — pago na entrega": o detalhe não conta.
@@ -693,7 +693,20 @@ export function acharForma(
   if (generica && (temCartao || temDinheiro) && !parecidas.length)
     return { ok: true, forma: generica.forma, porCartao: cartao, meio: meioDe(generica.forma) };
   if (!parecidas.length && /pix|online|link/.test(q) && formasSoPeloLink(menu).length) return { ok: false, motivo: 'so_pelo_link', opcoes };
+  // Mais de uma serve ("cartão" na loja com crédito e débito): a forma EXISTE, falta dizer qual. Com o "não está no cardápio" o
+  // atendente disse ao cliente que a loja não divide o pagamento em duas formas (a noite de 26/12/2026 — ERR-2049).
+  if (parecidas.length > 1) return { ok: false, motivo: 'qual', opcoes: parecidas.map((f) => f.nome) };
   return { ok: false, motivo: 'nenhuma', opcoes };
+}
+
+/** O que a IA ouve quando a forma dita serve para mais de uma da loja ("cartão": crédito ou débito?). */
+export const perguntaDaForma = (quais: readonly string[]): string =>
+  `A loja aceita, só falta saber qual: pergunte ao cliente se é ${quais.join(' ou ')}.`;
+
+/** Só o Pix, sem valor e sem outra forma junto ("pix", "manda o pix de novo", "2ª via do pix"): o código do pedido que o espera. */
+export function soOPix(dito: unknown): boolean {
+  const t = normalizar(dito).replace(/\b2 ?a? via\b/g, ' ');
+  return /\bpix\b/.test(t) && !/\d|dinheiro|especie|cartao|debito|credito|maquin|vale|voucher|refeicao/.test(t);
 }
 
 /** As palavras que sobram em "R$ 30 no cartão" ou "o resto em dinheiro" e não são o nome da forma. */
@@ -714,7 +727,7 @@ export function formaDitaNaPorta(
   tipo: 'entrega' | 'retirada' | null,
   dito: unknown,
   o: { comPix?: boolean } = {},
-): { ok: true; partes: ParteDita[]; troco?: number | null } | { ok: false; motivo: 'nenhuma' | 'pix' | 'duas' | 'valor' | 'meio'; mensagem: string; opcoes: string[] } {
+): { ok: true; partes: ParteDita[]; troco?: number | null } | { ok: false; motivo: 'nenhuma' | 'pix' | 'duas' | 'valor' | 'meio' | 'qual'; mensagem: string; opcoes: string[] } {
   const opcoes = opcoesDePagamento(menu, tipo).map((o) => o.titulo).filter((t) => !/\bpix\b/i.test(t));
   const t = String(dito ?? '').replace(/\s+/g, ' ').trim().slice(0, 140);
   const nao = (motivo: 'nenhuma' | 'pix' | 'duas' | 'valor' | 'meio', mensagem: string) => ({ ok: false as const, motivo, mensagem, opcoes });
@@ -760,6 +773,11 @@ export function formaDitaNaPorta(
       .join(' ')
       .trim();
     const f = acharForma(menu, tipo, nome || p);
+    if (!f.ok && f.motivo === 'qual') {
+      const emDuas =
+        pedacos.length > 1 ? ` Pagar em duas formas dá: com a resposta, mande as duas de novo com o nome certo (ex.: "${f.opcoes[0]} 20 + dinheiro").` : '';
+      return { ok: false, motivo: 'qual', mensagem: perguntaDaForma(f.opcoes) + emDuas, opcoes: f.opcoes };
+    }
     if (!f.ok) return nao('nenhuma', 'Essa forma de pagamento não está no cardápio. Ofereça as da lista.');
     // "pagar na entrega" sem dizer dinheiro ou cartão não muda nada: pergunte qual.
     if (f.forma === 'entrega' && !f.meio) return nao('meio', 'Pergunte se vai pagar em dinheiro ou no cartão (na maquininha).');
