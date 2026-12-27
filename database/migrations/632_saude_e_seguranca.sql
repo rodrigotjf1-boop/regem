@@ -192,7 +192,8 @@ create table if not exists sst_treino (
 alter table sst_treino enable row level security;
 
 create index if not exists ix_sst_treino_pessoa on sst_treino (tenant_id, colaborador_id);
-create unique index if not exists uq_sst_treino_igual on sst_treino (colaborador_id, treino, dia) where desfeito_em is null and dia is not null;
+-- Ler no celular e ser ensinado por alguém são dois treinos, mesmo no mesmo dia.
+create unique index if not exists uq_sst_treino_igual on sst_treino (colaborador_id, treino, como, dia) where desfeito_em is null and dia is not null;
 -- A leitura que espera a pessoa é uma só, em quantos toques for.
 create unique index if not exists uq_sst_treino_para_ler on sst_treino (colaborador_id, treino) where desfeito_em is null and dia is null;
 create unique index if not exists uq_sst_treino_pedido on sst_treino (tenant_id, pedido);

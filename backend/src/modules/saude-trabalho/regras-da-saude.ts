@@ -82,6 +82,15 @@ export const PALAVRAS_DO_TREINO: Record<Treino, Palavras> = {
   amaciador: { nome: 'Amaciador de bife', curto: 'amaciador', comArtigo: 'o amaciador', de: 'do amaciador' },
 };
 
+/**
+ * O texto do treino do extintor que a pessoa lê no celular, por versão. O que ela leu fica guardado pelo número: mudar as palavras é pôr uma
+ * versão nova embaixo, nunca mexer numa que alguém já leu.
+ */
+export const LICOES: Record<number, readonly string[]> = {
+  1: ['Onde ficam os extintores e qual serve para o quê.', 'Por onde sair, e onde a equipe se encontra.', 'Nunca apagar fogo de óleo com água.'],
+};
+export const LICAO_DE_HOJE = Math.max(...Object.keys(LICOES).map(Number));
+
 // ─── O que cada função pede ──────────────────────────────────────────────────
 
 export const GRUPOS = ['cozinha', 'limpeza', 'moto', 'salao'] as const;
@@ -115,6 +124,9 @@ export const DE_FABRICA: Record<Grupo, OQueOGrupoPede> = {
   salao: { nome: 'Caixa e salão', meses: EXAME.mesesSemRisco, origem: 'seguro', treinos: ['extintor'], equipamento: ['Sapato antiderrapante'] },
 };
 
+/** O equipamento de proteção que só alguns usam: quem corta ou mói carne, quem entra na câmara fria. Grupo nenhum o pede de todos. */
+export const PECAS_DE_ALGUNS = ['Luva de aço', 'Casaco da câmara fria', 'Calça da câmara fria', 'Bota da câmara fria', 'Mangote térmico', 'Protetor de ouvido'] as const;
+
 /** Por que uma peça é trocada. É uma lista fechada: texto livre aqui viraria o relato de um acidente ou de um problema de saúde. */
 export const MOTIVOS_DA_TROCA = { furou: 'Furou', rasgou: 'Rasgou', quebrou: 'Quebrou', gastou: 'Gastou', perdeu: 'Perdeu', tamanho: 'O tamanho não serviu' } as const;
 export type MotivoDaTroca = keyof typeof MOTIVOS_DA_TROCA;
@@ -137,6 +149,21 @@ export interface AjusteDasContas {
   maquinas: PrazoDasMaquinas;
 }
 export const AJUSTE_DE_FABRICA: AjusteDasContas = { avisar: '45_15_3', exames: 'programa', maquinas: 'anual' };
+
+/** Como a pessoa confirma o que recebeu e o treino que fez: no celular dela, ou no papel que ela assinou, com a foto. */
+export type ComoConfirma = 'celular' | 'papel';
+/** Por quantos anos, depois da saída da pessoa, as datas dela ficam guardadas. */
+export const ANOS_GUARDADOS = [2, 5, 20] as const;
+export type AnosGuardados = (typeof ANOS_GUARDADOS)[number];
+
+export interface AjustesDaSaude extends AjusteDasContas {
+  /** O aviso pelo Mister. Nasce desligado: sem as datas preenchidas, ele só faria barulho. */
+  lembrar: boolean;
+  confirma: ComoConfirma;
+  guardarAnos: AnosGuardados;
+}
+/** Os mesmos `default` da mig 632. */
+export const AJUSTES_DE_FABRICA: AjustesDaSaude = { ...AJUSTE_DE_FABRICA, lembrar: false, confirma: 'celular', guardarAnos: 5 };
 
 /** A quantos dias do vencimento a pessoa passa a "Vence logo". */
 export const diasDeAviso = (a: AvisarAntes): number => AVISOS[a][0];

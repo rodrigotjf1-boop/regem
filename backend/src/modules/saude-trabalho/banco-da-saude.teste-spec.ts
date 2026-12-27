@@ -1,0 +1,118 @@
+import { randomUUID } from 'node:crypto';
+import type { AuthUser } from '../../auth/auth-user';
+import { BancoDosPrazos, type LinhaDaConferencia, type LojaDoTeste } from '../prazos-pessoas/banco-dos-prazos.teste-spec';
+import { mesmaPeca, type Exame, type PecaEntregue, type TreinoFeito } from './contas-da-saude';
+import { EQUIPE_DO_DESENHO } from './equipe-do-desenho.teste-spec';
+import type { Grupo, MotivoDaTroca } from './regras-da-saude';
+
+// O banco de verdade da saúde e segurança: o dos prazos das pessoas (schema próprio, as mesmas empresas, lojas e pessoas) com as tabelas
+// daqui por cima, a página da pessoa sem login (590) e o uniforme da loja (607).
+
+export { recusaDe, SCHEMA, SO_O_RELOGIO, URL_PG, type LojaDoTeste } from '../prazos-pessoas/banco-dos-prazos.teste-spec';
+
+export const DESTA_FRENTE = '632_saude_e_seguranca';
+
+/** Quem mexe na tela, com a equipe do desenho gravada pelo apelido dela. */
+export interface CenarioDaSaude {
+  gente: Record<string, string>;
+  presidente: AuthUser;
+  /** Da Loja Centro e da Loja Norte. São PJ: eles mesmos não entram na lista. */
+  gerente: AuthUser;
+  gerenteDoNorte: AuthUser;
+}
+
+export class BancoDaSaude extends BancoDosPrazos {
+  conferenciaDaSaude: LinhaDaConferencia[] = [];
+
+  override async montar(): Promise<void> {
+    await super.montar();
+    for (const nome of ['590_convocacao', '607_uniforme_da_loja', DESTA_FRENTE]) await this.aplicar(nome);
+    const r = await this.aplicar(DESTA_FRENTE);
+    this.conferenciaDaSaude = (Array.isArray(r) ? r[r.length - 1] : r).rows;
+  }
+
+  /** O que é de uma pessoa sai com ela; o que é da empresa e das funções, por aqui. */
+  override async limpar(): Promise<void> {
+    for (const t of ['sst_ajuste', 'sst_clinica', 'sst_grupo', 'sst_funcao_grupo', 'trabalhador_link', 'contratacao_ajuste'])
+      await this.q(`delete from ${t} where tenant_id = any($1::uuid[])`, [[this.T, this.T2]]);
+    await super.limpar();
+  }
+
+  // ─── O que está anotado, já gravado ────────────────────────────────────────────────
+
+  /** Diz o grupo de uma função. */
+  async grupoDa(t: string, funcaoId: string, grupo: Grupo): Promise<void> {
+    await this.q(`insert into sst_funcao_grupo (funcao_id, tenant_id, grupo) values ($1, $2, $3) on conflict (funcao_id) do update set grupo = excluded.grupo`, [funcaoId, t, grupo]);
+  }
+
+  /** O que entra em `sst_*` sem a loja dizer: a empresa da pessoa, quem anotou e o toque. */
+  private async daPessoa(colaboradorId: string): Promise<Record<string, unknown>> {
+    const [{ t }] = await this.q(`select tenant_id::text as t from colaborador where id = $1`, [colaboradorId]);
+    return { tenant_id: t, colaborador_id: colaboradorId, pedido: randomUUID(), anotado_por_nome: 'Paula Presidente' };
+  }
+  async exame(colaboradorId: string, e: Pick<Exame, 'dia'> & Partial<Pick<Exame, 'tipo' | 'pode'>>, funcaoId: string | null = null): Promise<string> {
+    const { tipo = 'rotina', pode = tipo === null ? null : true } = e;
+    return this.novo('sst_exame', { ...(await this.daPessoa(colaboradorId)), dia: e.dia, tipo, pode, funcao_id: funcaoId });
+  }
+  async treino(colaboradorId: string, t: Pick<TreinoFeito, 'treino' | 'dia'> & { confirmado?: boolean }): Promise<string> {
+    const { confirmado = true } = t;
+    const leitura = t.treino === 'extintor';
+    return this.novo('sst_treino', {
+      ...(await this.daPessoa(colaboradorId)), treino: t.treino, como: leitura ? 'leitura' : 'pratica', dia: leitura && !confirmado ? null : t.dia,
+      ensinou: leitura ? null : 'Sofia', licao: leitura ? 1 : null, confirmado_em: confirmado ? `${t.dia}T15:00:00Z` : null, confirmado_como: confirmado ? 'celular' : null,
+    });
+  }
+  async entrega(colaboradorId: string, x: Pick<PecaEntregue, 'peca' | 'dia'> & { confirmada?: boolean; trocar?: { desde: string; motivo: MotivoDaTroca } | null }): Promise<string> {
+    const { confirmada = true, trocar = null } = x;
+    return this.novo('sst_entrega', {
+      ...(await this.daPessoa(colaboradorId)), peca: x.peca, peca_chave: mesmaPeca(x.peca), protecao: true, dia: x.dia,
+      confirmado_em: confirmada ? `${x.dia}T15:00:00Z` : null, confirmado_como: confirmada ? 'celular' : null, trocar_desde: trocar?.desde ?? null, trocar_motivo: trocar?.motivo ?? null,
+    });
+  }
+  async mudanca(colaboradorId: string, dia: string, funcaoId: string): Promise<string> {
+    return this.novo('sst_mudanca', { ...(await this.daPessoa(colaboradorId)), dia, funcao_id: funcaoId });
+  }
+  async fora(t: string, colaboradorId: string, primeiroDia: string, dias: number): Promise<string> {
+    return this.novo('ponto_afastamento', { tenant_id: t, colaborador_id: colaboradorId, primeiro_dia: primeiroDia, dias });
+  }
+  async saiu(colaboradorId: string, dia: string): Promise<void> {
+    await this.q(`update colaborador set desligamento_data = $2, desligamento_tipo = 'sem_justa_causa', desligado_em = $2::date + time '20:00', deleted_at = $2::date + time '20:00' where id = $1`, [
+      colaboradorId, dia,
+    ]);
+  }
+  /** O exame de entrada, como a Contratação o guarda. */
+  async entrou(t: string, colaboradorId: string, o: { inicio: string; exame: string; pode?: boolean; funcaoId?: string }): Promise<string> {
+    const id = await this.contratada(t, colaboradorId, { inicio: o.inicio });
+    await this.q(`update admissao set aso_data = $2, aso_resultado = $3, funcao_id = $4 where id = $1`, [id, o.exame, o.pode === false ? 'inapto' : 'apto', o.funcaoId ?? null]);
+    return id;
+  }
+
+  /**
+   * As 16 pessoas do desenho, gravadas pelas tabelas de onde o servidor as lê. A Luana entrou há um mês: o exame de entrada dela vem da
+   * Contratação. "Usou o moedor sem o treino" ainda não tem de onde vir (SS2), e por isso o Téo aparece aqui sem isso.
+   */
+  async equipeDoDesenho(): Promise<CenarioDaSaude> {
+    const { T } = this;
+    const gente: Record<string, string> = {};
+    const chapa = await this.funcao(T, 'Chapeiro');
+    for (const x of EQUIPE_DO_DESENHO) {
+      const dela: LojaDoTeste = x.loja === 'centro' ? this.centro : this.norte;
+      const nivel = x.funcao === 'Gerente' ? 'gerente' : 'execucao';
+      const funcaoId = await this.funcao(T, x.funcao, nivel);
+      await this.grupoDa(T, funcaoId, x.grupo!);
+      const id = (gente[x.id] = await this.pessoa(T, x.nome, dela, { funcao: x.funcao, nivel }));
+      for (const e of x.exames) {
+        if (x.id === 'luana') await this.entrou(T, id, { inicio: '2027-01-22', exame: e.dia, funcaoId });
+        else await this.exame(id, e, funcaoId);
+      }
+      for (const t of x.treinos) await this.treino(id, t);
+      for (const e of x.pecas) await this.entrega(id, e);
+      for (const a of x.afastamentos) await this.fora(T, id, a.primeiroDia, a.dias);
+      if (x.mudanca) await this.mudanca(id, x.mudanca.dia, chapa);
+    }
+    return {
+      gente, presidente: await this.usuario(T, 'Paula Presidente', 'presidente', null), gerente: await this.usuario(T, 'Gil Gerente', 'gerente', this.centro),
+      gerenteDoNorte: await this.usuario(T, 'Nara Gerente', 'gerente', this.norte),
+    };
+  }
+}
