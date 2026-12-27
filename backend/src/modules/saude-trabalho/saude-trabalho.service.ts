@@ -95,7 +95,7 @@ function gruposNaTela(e: EquipeDaSaude): GrupoNaTela[] {
     const g = e.pede[grupo];
     const doAjuste = e.ajustes.exames === 'anual' && g.meses > EXAME.mesesComRisco;
     return {
-      grupo, nome: g.nome, selo: seloDoGrupo(mesesDoExame(grupo, v)), deOnde: doAjuste ? 'Pelo ajuste da empresa: todo ano para todos' : comMaiuscula(DE_ONDE_VEIO[g.origem]),
+      grupo, nome: g.nome, selo: seloDoGrupo(mesesDoExame(grupo, v)), deOnde: doAjuste ? 'Do ajuste da empresa, todo ano para todos' : comMaiuscula(DE_ONDE_VEIO[g.origem]),
       equipamento: g.equipamento, maquinas: g.treinos.filter(ehMaquina).map((t) => PALAVRAS_DO_TREINO[t].nome),
       funcoes: [...e.funcoes.values()].filter((f) => f.grupo === grupo && !f.excluida).map((f) => f.nome),
     };

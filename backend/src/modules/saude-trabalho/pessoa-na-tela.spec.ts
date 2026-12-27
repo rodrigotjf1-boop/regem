@@ -172,6 +172,11 @@ describe('a gaveta', () => {
     expect(linhaDe(gaveta('teo'), 'Moedor de carne')).toMatchObject({ texto: 'Usou no domingo, 21/02, sem o treino.', botoes: [{ fazer: 'treino', alvo: 'moedor', destaque: true }] });
   });
 
+  it('os diálogos dizem como a pessoa confirma, pelo ajuste da empresa', () => {
+    expect(gaveta('bia').dialogos!.confirma).toBe('celular');
+    expect(gaveta('bia', {}, { ajustes: { confirma: 'papel' } }).dialogos!.confirma).toBe('papel');
+  });
+
   it('o que falta entregar vem com o botão, e quem não tem grupo não ganha uma lista inventada', () => {
     const p = { ...doDesenho('bia'), pecas: [peca('Avental', '2026-11-04')] };
     const g = gavetaDaPessoa(lida(p), usa());

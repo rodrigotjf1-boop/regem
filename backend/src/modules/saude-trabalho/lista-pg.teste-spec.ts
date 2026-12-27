@@ -47,7 +47,7 @@ export function provaDaLista(banco: BancoDaSaude): void {
       });
       expect(salao).toMatchObject({ selo: 'Exame a cada 2 anos', deOnde: 'O caminho mais seguro, sem o programa', maquinas: [] });
       await banco.novo('sst_ajuste', { tenant_id: T, exames: 'anual' });
-      expect((await ler())[3]).toMatchObject({ selo: 'Exame todo ano', deOnde: 'Pelo ajuste da empresa: todo ano para todos' });
+      expect((await ler())[3]).toMatchObject({ selo: 'Exame todo ano', deOnde: 'Do ajuste da empresa, todo ano para todos' });
     });
 
     it('o gerente só vê a loja dele, sem o filtro de loja, e o exame de quem é do nível dele fica com o presidente', async () => {
@@ -107,6 +107,25 @@ export function provaDaLista(banco: BancoDaSaude): void {
       const semDatas = await servico().lista(presidente, null, {});
       expect(semDatas).toMatchObject({ faixa: null, contagem: { todos: 2, falta: 2 }, datas: { pessoas: 2, semNenhuma: 2 } });
       expect(semDatas.linhas[0].exame).toEqual({ vale: 'Falta a data', data: false, ultimo: '' });
+    });
+
+    it('quem está bloqueado sem a saída e quem tem o acesso de presidente ficam fora com o porquê e o caminho; o segundo, só o presidente sabe', async () => {
+      const presidente = await banco.usuario(T, 'Paula Presidente', 'presidente', null);
+      const gerente = await banco.usuario(T, 'Gil Gerente', 'gerente', banco.centro);
+      await q(`update colaborador set status = 'bloqueado' where id = $1`, [await banco.pessoa(T, 'Bento', banco.centro)]);
+      await banco.usuario(T, 'Sônia Sócia', 'presidente', banco.centro, 'clt');
+      const bento = {
+        motivo: 'bloqueado', quantos: 1, quem: 'Bento', texto: '1 pessoa está com o acesso bloqueado e sem a saída registrada: as datas dela não aparecem aqui.',
+        onde: { texto: 'Pessoas › Gerenciamento de ponto › Registrar desligamento', rota: '/pessoas' },
+      };
+      expect((await servico().lista(presidente, null, {})).foraDaLista).toEqual([
+        bento,
+        {
+          motivo: 'presidente', quantos: 1, quem: 'Sônia Sócia', texto: '1 pessoa fica fora por ter o acesso de presidente. Se ela é empregada, mude a função dela.',
+          onde: { texto: 'Cadastros › Colaboradores', rota: '/cadastros' },
+        },
+      ]);
+      expect((await servico().lista(gerente, banco.centro.id, {})).foraDaLista).toEqual([bento]);
     });
 
     it('o exame de saída que falta pede quem pode anotar; com os prazos ligados, só quem tem a tela deles', async () => {

@@ -77,6 +77,8 @@ export interface DadoDaGaveta {
   sub: string | null;
 }
 export interface DialogosDaPessoa {
+  /** Como a pessoa confirma o treino e o equipamento, pelo ajuste da empresa: no celular dela ou no papel assinado, com foto. */
+  confirma: ComoConfirma;
   exame: { de: string; ate: string; tipos: Array<{ tipo: TipoDeExame; nome: string; meses: number | null }> };
   mudanca: { de: string; ate: string; dia: string | null; funcaoId: string | null; funcoes: Array<{ id: string; nome: string; grupo: string | null }> };
   treino: { de: string; ate: string; treinos: Array<{ treino: Treino; nome: string }> };
@@ -344,6 +346,7 @@ function dialogosDa(x: PessoaLida, u: OQueAGavetaUsa): DialogosDaPessoa {
   const doMaisPerto = [...TREINOS].sort((a, b) => Number(pede.includes(b) && ehMaquina(b)) - Number(pede.includes(a) && ehMaquina(a)));
   const funcoes = [...u.funcoes.values()].filter((f) => !f.excluida && f.id !== x.funcaoId);
   return {
+    confirma: u.ajustes.confirma,
     exame: { ...dias, tipos: tiposDeExame(x, u.saidaNaRescisao).map((tipo) => ({ tipo, nome: comMaiuscula(NOME_DO_EXAME[tipo]), meses: mesesDoTipo(tipo, x, u.v) })) },
     mudanca: {
       ...diasDaMudanca(x), dia: x.mudanca?.dia ?? null, funcaoId: x.mudanca?.funcaoId ?? null, funcoes: funcoes.map((f) => ({ id: f.id, nome: f.nome, grupo: f.grupo ? u.v.pede[f.grupo].nome : null })),
@@ -419,6 +422,7 @@ export function gavetaDeQuemSaiu(s: QuemSaiu, soLe: string | null, naRescisao: b
     treinos: [], equipamento: [], esperando: null, pe: pode ? [botao('exame', 'Anotar o exame de saída', null, true)] : [],
     dialogos: pode
       ? {
+          confirma: 'celular',
           exame: { ...diasDaSaida(s.saiuEm, hoje), tipos: [{ tipo: 'saida', nome: comMaiuscula(NOME_DO_EXAME.saida), meses: null }] },
           mudanca: { de: hoje, ate: hoje, dia: null, funcaoId: null, funcoes: [] }, treino: { de: hoje, ate: hoje, treinos: [] }, entrega: { de: hoje, ate: hoje, pecas: [], motivos: [] },
           extintor: { linhas: LICOES[LICAO_DE_HOJE] },

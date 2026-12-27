@@ -257,17 +257,16 @@ export function oQuePedeVoce(lista: readonly PessoaNaTela[], saidas: readonly Ex
 
 // ─── Quem não aparece ────────────────────────────────────────────────────────
 
-/** Quem está no cadastro como empregado e fica fora da lista: quem é, por quê e onde se arruma. Ninguém some calado. */
-export function foraDaLista(e: { bloqueados: readonly string[]; presidentes: readonly string[] }): Array<{ motivo: 'bloqueado' | 'presidente'; quem: string; texto: string }> {
-  const { bloqueados: b, presidentes: p } = e;
+/** Quem está no cadastro como empregado e fica fora da lista: quem é, por quê e onde se arruma (a tela põe o link no fim da frase). Ninguém some calado. */
+export function foraDaLista({ bloqueados: b, presidentes: p }: { bloqueados: readonly string[]; presidentes: readonly string[] }) {
   return [
     {
-      motivo: 'bloqueado' as const, quantos: b.length, quem: nomes(b),
-      texto: `${plural(b.length, 'pessoa está', 'pessoas estão')} com o acesso bloqueado e sem a saída registrada. Registre em ${ONDE.desligamento.texto}.`,
+      motivo: 'bloqueado' as const, quantos: b.length, quem: nomes(b), onde: ONDE.desligamento,
+      texto: `${plural(b.length, 'pessoa está', 'pessoas estão')} com o acesso bloqueado e sem a saída registrada: as datas ${b.length === 1 ? 'dela' : 'delas'} não aparecem aqui.`,
     },
     {
-      motivo: 'presidente' as const, quantos: p.length, quem: nomes(p),
-      texto: `${plural(p.length, 'pessoa fica', 'pessoas ficam')} fora por ter o acesso de presidente. ${p.length === 1 ? 'Se é empregada, mude a função dela' : 'Se alguma é empregada, mude a função dela'} em ${ONDE.colaboradores.texto}.`,
+      motivo: 'presidente' as const, quantos: p.length, quem: nomes(p), onde: ONDE.colaboradores,
+      texto: `${plural(p.length, 'pessoa fica', 'pessoas ficam')} fora por ter o acesso de presidente. ${p.length === 1 ? 'Se ela é empregada, mude a função dela.' : 'Se alguma é empregada, mude a função dela.'}`,
     },
-  ].flatMap(({ quantos, ...x }) => (quantos ? [x] : []));
+  ].filter((x) => x.quantos > 0);
 }
