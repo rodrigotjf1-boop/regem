@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { TarefaInstanciaService } from '../tarefa/tarefa-instancia.service';
 import { FOTO, HOJE, LojaDoFiscal, abrirALoja, codigo, em, outraFoto, pararORelogio, soltarORelogio } from './a-loja-do-fiscal.teste-spec';
 import type { CasoAberto, ListaDoGerente, ListaDoPresidente } from './casos-leitura.service';
@@ -45,7 +46,7 @@ export function provaDosPontos(url: () => string): void {
       expect(await l.tarefaDe(borracha.id)).toMatchObject({ titulo: 'Trocar a borracha da porta', estado: 'pendente', data: '2027-04-09', prioridade: 'alta', colaborador_resolvido_id: l.marina.colaboradorId, apagada: false });
       const noDia = (await tarefas.findAll(l.T, '2027-04-09')).filter((t) => ['Trocar a borracha da porta', 'Etiquetar as carnes'].includes(t.titulo!));
       expect(noDia.map((t) => [t.colaboradorNome, t.estado])).toEqual([['Marina Alves', 'pendente'], ['Marina Alves', 'pendente']]);
-      expect(JSON.stringify([noDia, await l.tarefaDe(borracha.id)])).not.toMatch(/0112|420|Vigil|fiscal|auto|multa|prazo|defesa/i);
+      expect(semSorteio([noDia, await l.tarefaDe(borracha.id)])).not.toMatch(/0112|420|Vigil|fiscal|auto|multa|prazo|defesa/i);
       expect((await daMarina()).filter((p) => p.id === borracha.id)).toEqual([{ id: borracha.id, texto: 'Trocar a borracha da porta', detalhe: 'Com Marina', rotulo: 'Até sexta, 09/04', tom: 'warn', feito: false, semFoto: false, fotos: [] }]);
       // Quem põe na lista não mexe no papel: o que o presidente estava escrevendo continua valendo.
       expect((await l.caso(g.id)).versao).toBe(2);
