@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Pool } from 'pg';
-import { PAR_UNICO_NO_ENVIO } from './sync-config';
+import { PAR_UNICO_NO_ENVIO, TABELAS_DESDE_ZERO } from './sync-config';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -45,10 +45,29 @@ describe('o pull e a chave de negócio (edge/pull-chave-de-negocio.mjs)', () => 
     for (const [tabela, par] of Object.entries(PAR_UNICO_NO_ENVIO)) expect([tabela, m.CHAVES_DE_NEGOCIO[tabela]]).toEqual([tabela, par]);
   });
 
+  it('ERR-2034: a função da pessoa e o setor da função adotam pelo par, na descida e na subida', () => {
+    expect(m.sqlAdotarIdDaNuvem('colaborador_funcao', { id: 'n', colaborador_id: 'c', funcao_id: 'f' })).toEqual({
+      text: 'delete from colaborador_funcao where colaborador_id = $2 and funcao_id = $3 and id <> $1',
+      values: ['n', 'c', 'f'],
+    });
+    expect(m.sqlAdotarIdDaNuvem('funcao_setor', { id: 'n', funcao_id: 'f', setor_id: 's' })).toEqual({
+      text: 'delete from funcao_setor where funcao_id = $2 and setor_id = $3 and id <> $1',
+      values: ['n', 'f', 's'],
+    });
+    expect(PAR_UNICO_NO_ENVIO).toMatchObject({
+      colaborador_funcao: ['colaborador_id', 'funcao_id'],
+      funcao_setor: ['funcao_id', 'setor_id'],
+      produto_sugestao: ['produto_id', 'sugerido_id'],
+    });
+    // O que a loja já pulou desce de novo uma vez: sem cursor, a nuvem recomeça do zero (só as de TABELAS_DESDE_ZERO).
+    for (const t of ['colaborador_funcao', 'funcao_setor', 'produto_sugestao']) expect([t, TABELAS_DESDE_ZERO.has(t)]).toEqual([t, true]);
+  });
+
   it('o daemon usa a regra nos dois pontos do pull, rebobina a tabela uma vez e guarda o descartado (não some mais calado)', () => {
     const daemon = readFileSync(join(EDGE, 'sync-daemon.mjs'), 'utf8');
     expect(daemon.match(/else if \(await entrarPelaChave\(tabela, row, e\)\) aplicadas\+\+;/g)).toHaveLength(2);
     expect(daemon).toMatch(/\{ marca: 'reparo_item_fornecedor_chave_v1', tabelas: \['item_fornecedor'\] \}/);
+    expect(daemon).toMatch(/\{ marca: 'reparo_vinculos_de_funcao_v1', tabelas: \['colaborador_funcao', 'funcao_setor', 'produto_sugestao'\] \}/);
     // Em lote e sem o teto de 5.000 (EDGE-R2-05): `gravarNaFila(cli, 'descartado', …, 'on conflict … do nothing')`.
     expect(daemon).toMatch(/gravarNaFila\(cli, 'descartado', [\s\S]{0,200}'on conflict \(tipo, tabela, registro_id\) do nothing'\)/);
     expect(daemon).not.toMatch(/descartar\.slice\(0, 5000\)/);

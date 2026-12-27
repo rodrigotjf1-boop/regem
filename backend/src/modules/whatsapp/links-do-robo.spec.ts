@@ -54,10 +54,10 @@ describe('só o link da loja na resposta do robô', () => {
 // frases são respostas reais do robô no teste.
 describe('link do cardápio separado do texto (para o botão)', () => {
   const casos: [string, string][] = [
-    [`O X bacon custa R$ 26,00 e o TRIO X-BACON custa R$ 36,00. Você pode montar o seu pedido em ${LOJA}.`, 'O X bacon custa R$ 26,00 e o TRIO X-BACON custa R$ 36,00. Você pode montar o seu pedido.'],
-    [`Hoje nós fechamos às 03:00, Rodrigo! Se quiser dar uma olhada no nosso cardápio, acesse ${LOJA}.`, 'Hoje nós fechamos às 03:00, Rodrigo! Se quiser dar uma olhada no nosso cardápio.'],
-    [`Você pode conferir todas as delícias e fazer o seu pedido por aqui: ${LOJA}.`, 'Você pode conferir todas as delícias e fazer o seu pedido.'],
-    [`Acesse nosso cardápio online em ${LOJA} para montar e enviar o seu pedido rapidinho.`, 'Acesse nosso cardápio online para montar e enviar o seu pedido rapidinho.'],
+    [`O X bacon custa R$ 26,00 e o TRIO X-BACON custa R$ 36,00. Você pode montar o seu pedido em ${LOJA}.`, 'O X bacon custa R$ 26,00 e o TRIO X-BACON custa R$ 36,00. Você pode montar o seu pedido pelo botão abaixo.'],
+    [`Hoje nós fechamos às 03:00, Rodrigo! Se quiser dar uma olhada no nosso cardápio, acesse ${LOJA}.`, 'Hoje nós fechamos às 03:00, Rodrigo! Se quiser dar uma olhada no nosso cardápio, acesse pelo botão abaixo.'],
+    [`Você pode conferir todas as delícias e fazer o seu pedido por aqui: ${LOJA}.`, 'Você pode conferir todas as delícias e fazer o seu pedido pelo botão abaixo.'],
+    [`Acesse nosso cardápio online em ${LOJA} para montar e enviar o seu pedido rapidinho.`, 'Acesse nosso cardápio online pelo botão abaixo para montar e enviar o seu pedido rapidinho.'],
     [`Os cupons ativos aparecem no cardápio online! ${LOJA}`, 'Os cupons ativos aparecem no cardápio online!'],
   ];
   it.each(casos)('%s', (texto, corpo) => {
@@ -65,10 +65,41 @@ describe('link do cardápio separado do texto (para o botão)', () => {
   });
 
   it('o personalizado (mesmo site) vai inteiro no botão; sem link da loja, nada a separar', () => {
-    expect(separarLinkDoCardapio(`Monte o seu pedido aqui: ${LOJA}?cl=abc123`, LOJA)).toEqual({ corpo: 'Monte o seu pedido', url: `${LOJA}?cl=abc123` });
+    expect(separarLinkDoCardapio(`Monte o seu pedido aqui: ${LOJA}?cl=abc123`, LOJA)).toEqual({ corpo: 'Monte o seu pedido pelo botão abaixo.', url: `${LOJA}?cl=abc123` });
     expect(separarLinkDoCardapio('Siga a gente: https://instagram.com/mister', LOJA)).toBeNull();
     expect(separarLinkDoCardapio('Sem link nenhum.', LOJA)).toBeNull();
     expect(separarLinkDoCardapio(`Só o link: ${LOJA}`, LOJA)).toEqual({ corpo: 'Só o link', url: LOJA });
+  });
+
+  // 26/12/2026 (ERR-2041), a tela do dono: "Quer pedir pelo cardápio online? É só" e mais nada. As frases são as que o atendente
+  // escreveu na loja-piloto de 24 a 26/12; o link ia para o botão e levava junto as palavras que terminavam a frase.
+  const daLoja: [string, string][] = [
+    [`Quer pedir pelo cardápio online? É só pelo link: ${LOJA}\n\nOu, se preferir, eu monto o pedido.`, 'Quer pedir pelo cardápio online? É só pelo botão abaixo.\n\nOu, se preferir, eu monto o pedido.'],
+    [`Quando quiser pedir, o cardápio está no link:\n${LOJA}\nSe preferir, já deixo agendado.`, 'Quando quiser pedir, o cardápio está no botão abaixo.\nSe preferir, já deixo agendado.'],
+    [`😊\n\n👇 Acesse aqui: ${LOJA}\n\nO delivery vai até 00:30.`, '😊\n\n👇 Acesse pelo botão abaixo.\n\nO delivery vai até 00:30.'],
+    [`Se preferir, o cardápio está aqui: ${LOJA}`, 'Se preferir, o cardápio está no botão abaixo.'],
+    [`Pode acompanhar também pelo link: ${LOJA}`, 'Pode acompanhar também pelo botão abaixo.'],
+    [`Você pode acompanhar a situação por este link:\n${LOJA}\nSe quiser ver outro pedido, me envie o número.`, 'Você pode acompanhar a situação pelo botão abaixo.\nSe quiser ver outro pedido, me envie o número.'],
+    [`Por lá você acompanha o pedido.\n\nLINK: ${LOJA}`, 'Por lá você acompanha o pedido.'],
+    [`Use o botão abaixo para abrir.\nLINK: ${LOJA}`, 'Use o botão abaixo para abrir.'],
+    [`É só clicar aqui 👇\n${LOJA}`, 'É só clicar no botão abaixo 👇'],
+    [`Pelo link 👇\n${LOJA}\nQuer ajuda?`, 'Pelo botão abaixo 👇\nQuer ajuda?'],
+    [`Clique no link ${LOJA} e escolha.`, 'Clique no botão abaixo e escolha.'],
+    [`Para montar o pedido, acesse o link: ${LOJA}`, 'Para montar o pedido, acesse pelo botão abaixo.'],
+    [`Para acompanhar em tempo real, use este link:\n${LOJA}`, 'Para acompanhar em tempo real, use o botão abaixo.'],
+    [`Ele já saiu. Quer ver em tempo real? Pelo link: ${LOJA}`, 'Ele já saiu. Quer ver em tempo real? Pelo botão abaixo.'],
+    [`Você pode acompanhar pelo link abaixo.\n\n🔗 ${LOJA}`, 'Você pode acompanhar pelo link abaixo.'],
+    [`Veja o cardápio (${LOJA}).`, 'Veja o cardápio.'],
+    // O que já saía certo continua igual.
+    [`Aqui está o link do cardápio, já com os seus dados:\n${LOJA}\n\nPor ele você vê as fotos.`, 'Aqui está o link do cardápio, já com os seus dados\n\nPor ele você vê as fotos.'],
+    [`Aqui está o cardápio completo 🍔\n${LOJA}`, 'Aqui está o cardápio completo 🍔'],
+    [`Para acompanhar, é só abrir este link: ${LOJA}`, 'Para acompanhar, é só abrir este link'],
+    [`Quer pedir pelo link?\n${LOJA}`, 'Quer pedir pelo link?'],
+    // O "aqui" da linha de cima é a conversa, não o link.
+    [`Qualquer dúvida, me chama por aqui\n${LOJA}`, 'Qualquer dúvida, me chama por aqui'],
+  ];
+  it.each(daLoja)('a frase não fica pela metade: %s', (texto, corpo) => {
+    expect(separarLinkDoCardapio(texto, LOJA)).toEqual({ corpo, url: LOJA });
   });
 
   // B9 da 16ª rodada da avaliação (04/12/2026): "Se preferir, pode pedir pelo cardápio," com o botão embaixo — a vírgula que

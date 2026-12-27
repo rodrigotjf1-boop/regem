@@ -7,7 +7,7 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { agoraEmSaoPaulo, diaCurto, somarDias } from '../../common/horario-da-data';
 import { instanteDeSaoPaulo } from '../../common/pedido-agendado';
 import { eventosDaRegra, ocorrencias } from '../perfil-cliente/calendario-regra';
-import { conferirDiaEspecial, deLinha, DIAS_A_FRENTE, type DiaEspecialConferido } from './dias-especiais';
+import { conferirDiaEspecial, deLinha, DIAS_A_FRENTE, juntarOsPares, linhasDoDia, type DiaEspecialConferido } from './dias-especiais';
 import { diasDoPeriodo, feriadosSemResposta, normalDaSemana, type FeriadoSugerido, type RespostaDaLoja } from './feriados-sem-resposta';
 import { pausasDoDiaEspecial } from './pausa-do-dia-especial';
 import { ehServidorLocal } from '../../common/modo';
@@ -21,6 +21,8 @@ export const pausaAutomaticaLigada = (): boolean => process.env.DIAS_ESPECIAIS_P
 // Escrita com a TRAVA DA EMPRESA (`for no key update`, ERR-159) antes de conferir os dias que se cruzam — duas telas
 // salvando ao mesmo tempo não criam dois dias especiais para a mesma data. A tabela sincroniza: a nuvem e o servidor da
 // loja escrevem; o índice único do dia é a segunda trava (V24).
+// O dia com uma hora para o delivery e outra para a retirada (26/12/2026) grava DUAS linhas, uma para cada, e é UM dia na tela: a
+// lista junta (`juntarOsPares`), e editar ou excluir pelo id que ela mostra (o do delivery) muda os dois na mesma transação.
 
 const linhas = (r: any): any[] => (Array.isArray(r) ? r : (r?.rows ?? []));
 
@@ -71,11 +73,17 @@ export class DiasEspeciaisService {
          and ${situacao === 'passados' ? sql`coalesce(h.data_fim, h.data) < ${hoje}::date` : sql`coalesce(h.data_fim, h.data) >= ${hoje}::date`}
        order by ${situacao === 'passados' ? sql`h.data desc` : sql`h.data`}, h.updated_at desc, h.id desc
        limit 200`);
+    // A da retirada que faz par com a do delivery não conta: as duas são um dia só (a mesma regra do `juntarOsPares`).
     const c: any = await this.db.execute(sql`
-      select count(*) filter (where coalesce(data_fim, data) >= ${hoje}::date)::int as proximos,
-             count(*) filter (where coalesce(data_fim, data) < ${hoje}::date)::int as passados
-        from horario_especial
-       where tenant_id = ${tenantId}::uuid and unidade_id is not distinct from ${unidadeId}::uuid and deleted_at is null`);
+      select count(*) filter (where coalesce(h.data_fim, h.data) >= ${hoje}::date)::int as proximos,
+             count(*) filter (where coalesce(h.data_fim, h.data) < ${hoje}::date)::int as passados
+        from horario_especial h
+       where h.tenant_id = ${tenantId}::uuid and h.unidade_id is not distinct from ${unidadeId}::uuid and h.deleted_at is null
+         and not (h.conjunto = 'retirada' and h.funcionamento = 'horario' and exists (
+               select 1 from horario_especial e
+                where e.tenant_id = h.tenant_id and e.unidade_id is not distinct from h.unidade_id and e.deleted_at is null
+                  and e.conjunto = 'entrega' and e.funcionamento = 'horario'
+                  and e.data = h.data and e.data_fim is not distinct from h.data_fim and e.nome = h.nome))`);
     const cont = linhas(c)[0] ?? {};
     // H3: a pausa sozinha do iFood e da 99 só vale na nuvem e com a variável ligada (o dono liga) — sem ela, a tela não
     // mostra a chave nem o selo (não promete o que não acontece). As pausas de cada dia saem da MESMA regra da rotina.
@@ -93,7 +101,7 @@ export class DiasEspeciaisService {
       hoje,
       contagem: { proximos: Number(cont.proximos) || 0, passados: Number(cont.passados) || 0 },
       pausaAutomatica,
-      itens: linhas(r).map((x) => {
+      itens: juntarOsPares(linhas(r).map((x) => {
         const e = deLinha(x);
         return {
           ...e,
@@ -108,7 +116,7 @@ export class DiasEspeciaisService {
               ? pausasDoDiaEspecial(e, semana, e.data).map((j) => ({ canal: j.canal, desde: j.desde, ate: j.ateHora }))
               : [],
         };
-      }),
+      })),
     };
   }
 
@@ -189,11 +197,11 @@ export class DiasEspeciaisService {
   }
 
   /** Os dias da mesma loja que se cruzam com o período, no mesmo horário (o da empresa toda cruza com qualquer um). */
-  private async cruzamento(tx: any, tenantId: string, unidadeId: string | null, v: DiaEspecialConferido, exceto: string | null) {
+  private async cruzamento(tx: any, tenantId: string, unidadeId: string | null, v: DiaEspecialConferido, exceto: string[]) {
     const r: any = await tx.execute(sql`
       select to_char(data, 'YYYY-MM-DD') as data, nome from horario_especial
        where tenant_id = ${tenantId}::uuid and unidade_id is not distinct from ${unidadeId}::uuid and deleted_at is null
-         ${exceto ? sql`and id <> ${exceto}::uuid` : sql``}
+         ${exceto.length ? sql`and id not in (${sql.join(exceto.map((x) => sql`${x}::uuid`), sql`, `)})` : sql``}
          and data <= ${v.dataFim ?? v.data}::date and coalesce(data_fim, data) >= ${v.data}::date
          and (conjunto = 'todos' or ${v.conjunto} = 'todos' or conjunto = ${v.conjunto})
        order by data limit 1`);
@@ -209,24 +217,62 @@ export class DiasEspeciaisService {
     return { id: user.colaboradorId ?? null, nome: (user as any).nome ?? null };
   }
 
+  /** Uma linha nova (o dia inteiro, ou a metade dele: a do delivery ou a da retirada). */
+  private async inserir(tx: any, user: AuthUser, unidadeId: string | null, v: Omit<DiaEspecialConferido, 'retirada'>, origem: string): Promise<string> {
+    const quem = this.quem(user);
+    const r: any = await tx.execute(sql`
+      insert into horario_especial (tenant_id, unidade_id, data, data_fim, nome, funcionamento, abre, fecha, conjunto,
+                                    pausar_canais, aviso_antes, feriado_chave, origem, criado_por, criado_por_nome)
+      values (${user.tenantId}::uuid, ${unidadeId}::uuid, ${v.data}::date, ${v.dataFim}::date, ${v.nome}, ${v.funcionamento},
+              ${v.abre}, ${v.fecha}, ${v.conjunto}, ${v.pausarCanais}, ${v.avisoAntes}, ${v.feriadoChave}, ${origem},
+              ${quem.id}::uuid, ${quem.nome})
+      returning id`);
+    return String(linhas(r)[0].id);
+  }
+
+  private async atualizar(tx: any, tenantId: string, id: string, v: Omit<DiaEspecialConferido, 'retirada'>) {
+    await tx.execute(sql`
+      update horario_especial
+         set data = ${v.data}::date, data_fim = ${v.dataFim}::date, nome = ${v.nome}, funcionamento = ${v.funcionamento},
+             abre = ${v.abre}, fecha = ${v.fecha}, conjunto = ${v.conjunto}, pausar_canais = ${v.pausarCanais},
+             aviso_antes = ${v.avisoAntes}, feriado_chave = ${v.feriadoChave}
+       where id = ${id}::uuid and tenant_id = ${tenantId}::uuid and deleted_at is null`);
+  }
+
+  private async apagar(tx: any, tenantId: string, ids: string[]) {
+    await tx.execute(sql`
+      update horario_especial set deleted_at = now()
+       where id in (${sql.join(ids.map((x) => sql`${x}::uuid`), sql`, `)}) and tenant_id = ${tenantId}::uuid and deleted_at is null`);
+  }
+
+  /**
+   * A linha da retirada que forma UM dia com a do delivery — a mesma regra da lista (`juntarOsPares`). Só pelo id do delivery, que é
+   * o que a lista mostra: pelo id da retirada, muda só ela.
+   */
+  private async retiradaDoPar(tx: any, tenantId: string, entrega: any): Promise<any | null> {
+    if (entrega.conjunto !== 'entrega' || entrega.funcionamento !== 'horario') return null;
+    const r: any = await tx.execute(sql`
+      select id, abre, fecha from horario_especial
+       where tenant_id = ${tenantId}::uuid and unidade_id is not distinct from ${entrega.unidade_id ?? null}::uuid and deleted_at is null
+         and conjunto = 'retirada' and funcionamento = 'horario'
+         and data = ${entrega.data}::date and data_fim is not distinct from ${entrega.data_fim ?? null}::date and nome = ${entrega.nome}
+       order by updated_at desc, id desc
+       limit 1`);
+    return linhas(r)[0] ?? null;
+  }
+
   async criar(user: AuthUser, unidadeId: string | null, dto: any, origem: 'tela' | 'mister' | 'sugestao' = 'tela') {
     const c = conferirDiaEspecial(dto, this.hoje());
     if (!c.ok) throw new BadRequestException(c.erro);
     const v = c.v;
-    const quem = this.quem(user);
     let id: string;
     try {
       id = await this.db.transaction(async (tx) => {
         await this.travarEmpresa(tx, user.tenantId);
-        await this.cruzamento(tx, user.tenantId, unidadeId, v, null);
-        const r: any = await tx.execute(sql`
-          insert into horario_especial (tenant_id, unidade_id, data, data_fim, nome, funcionamento, abre, fecha, conjunto,
-                                        pausar_canais, aviso_antes, feriado_chave, origem, criado_por, criado_por_nome)
-          values (${user.tenantId}::uuid, ${unidadeId}::uuid, ${v.data}::date, ${v.dataFim}::date, ${v.nome}, ${v.funcionamento},
-                  ${v.abre}, ${v.fecha}, ${v.conjunto}, ${v.pausarCanais}, ${v.avisoAntes}, ${v.feriadoChave}, ${origem},
-                  ${quem.id}::uuid, ${quem.nome})
-          returning id`);
-        return String(linhas(r)[0].id);
+        await this.cruzamento(tx, user.tenantId, unidadeId, v, []);
+        const ids: string[] = [];
+        for (const l of linhasDoDia(v)) ids.push(await this.inserir(tx, user, unidadeId, l, origem));
+        return ids[0]; // o do delivery, quando são dois: é o id do dia na lista
       });
     } catch (e: any) {
       if (e?.code === '23505' || e?.cause?.code === '23505') throw new ConflictException('Já há um dia especial nesta data para este horário.');
@@ -249,7 +295,7 @@ export class DiasEspeciaisService {
   private async linhaDaEmpresa(tx: any, tenantId: string, id: string) {
     const r: any = await tx.execute(sql`
       select id, unidade_id, to_char(data, 'YYYY-MM-DD') as data, to_char(data_fim, 'YYYY-MM-DD') as data_fim, nome, funcionamento,
-             abre, fecha, conjunto, aviso_antes, pausar_canais, feriado_chave
+             abre, fecha, conjunto, aviso_antes, pausar_canais, feriado_chave, origem
         from horario_especial where id = ${id}::uuid and tenant_id = ${tenantId}::uuid and deleted_at is null`);
     const x = linhas(r)[0];
     if (!x) throw new NotFoundException('Dia especial não encontrado.');
@@ -265,6 +311,8 @@ export class DiasEspeciaisService {
       // Ausente mantém (V16): o que não vem no pedido fica como está — o Mister que muda só o nome não apaga o período, a
       // pausa dos canais, o aviso, o "vale para" nem o feriado ligado. A tela manda tudo; o Mister (C4) manda só o que muda.
       const atual = deLinha(antes);
+      // Uma hora para cada (duas linhas): para quem edita é um dia só, com as horas da retirada junto.
+      const par = await this.retiradaDoPar(tx, user.tenantId, antes);
       const base = {
         data: atual.data,
         dataFim: atual.dataFim,
@@ -272,7 +320,9 @@ export class DiasEspeciaisService {
         funcionamento: atual.funcionamento,
         abre: atual.abre,
         fecha: atual.fecha,
-        conjunto: atual.conjunto,
+        conjunto: par ? 'todos' : atual.conjunto,
+        abreRetirada: par?.abre ?? null,
+        fechaRetirada: par?.fecha ?? null,
         avisoAntes: atual.avisoAntes,
         pausarCanais: atual.pausarCanais,
         feriadoChave: antes.feriado_chave ?? null,
@@ -284,14 +334,17 @@ export class DiasEspeciaisService {
       if (!c.ok) throw new BadRequestException(c.erro);
       if (antes.data < hoje && c.v.data !== antes.data) throw new BadRequestException('Este período já começou: o primeiro dia não muda.');
       const v = c.v;
-      await this.cruzamento(tx, user.tenantId, antes.unidade_id ?? null, v, id);
-      await tx.execute(sql`
-        update horario_especial
-           set data = ${v.data}::date, data_fim = ${v.dataFim}::date, nome = ${v.nome}, funcionamento = ${v.funcionamento},
-               abre = ${v.abre}, fecha = ${v.fecha}, conjunto = ${v.conjunto}, pausar_canais = ${v.pausarCanais},
-               aviso_antes = ${v.avisoAntes}, feriado_chave = ${v.feriadoChave}
-         where id = ${id}::uuid and tenant_id = ${user.tenantId}::uuid and deleted_at is null`);
-      return { antes: deLinha(antes), depois: v, unidadeId: antes.unidade_id ?? null };
+      await this.cruzamento(tx, user.tenantId, antes.unidade_id ?? null, v, par ? [id, String(par.id)] : [id]);
+      const [principal, daRetirada] = linhasDoDia(v);
+      await this.atualizar(tx, user.tenantId, id, principal);
+      if (daRetirada && par) await this.atualizar(tx, user.tenantId, String(par.id), daRetirada);
+      else if (daRetirada) await this.inserir(tx, user, antes.unidade_id ?? null, daRetirada, antes.origem ?? 'tela');
+      else if (par) await this.apagar(tx, user.tenantId, [String(par.id)]);
+      return {
+        antes: { ...atual, ...(par ? { conjunto: 'todos', retirada: { abre: par.abre, fecha: par.fecha } } : {}) },
+        depois: v,
+        unidadeId: antes.unidade_id ?? null,
+      };
     }).catch((e: any) => {
       if (e?.code === '23505' || e?.cause?.code === '23505') throw new ConflictException('Já há um dia especial nesta data para este horário.');
       throw e;
@@ -311,11 +364,12 @@ export class DiasEspeciaisService {
   }
 
   async excluir(user: AuthUser, id: string) {
-    const antes = await this.db.transaction(async (tx) => {
+    const { antes, par } = await this.db.transaction(async (tx) => {
       await this.travarEmpresa(tx, user.tenantId);
       const x = await this.linhaDaEmpresa(tx, user.tenantId, id);
-      await tx.execute(sql`update horario_especial set deleted_at = now() where id = ${id}::uuid and tenant_id = ${user.tenantId}::uuid and deleted_at is null`);
-      return x;
+      const p = await this.retiradaDoPar(tx, user.tenantId, x);
+      await this.apagar(tx, user.tenantId, p ? [id, String(p.id)] : [id]);
+      return { antes: x, par: p };
     });
     await this.auditoria.registrar({
       tenantId: user.tenantId,
@@ -326,7 +380,7 @@ export class DiasEspeciaisService {
       acao: 'dia_especial_excluido',
       entidadeTipo: 'horario_especial',
       entidadeId: id,
-      detalhe: deLinha(antes),
+      detalhe: { ...deLinha(antes), ...(par ? { conjunto: 'todos', retirada: { abre: par.abre, fecha: par.fecha } } : {}) },
     });
     return { ok: true };
   }
