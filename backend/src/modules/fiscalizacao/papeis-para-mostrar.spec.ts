@@ -49,7 +49,7 @@ describe('a Loja Norte do desenho', () => {
     expect([dita('vigilancia', 'procedimentos'), dita('trabalho', 'riscos'), dita('trabalho', 'equipamento'), dita('trabalho', 'exames')]).toEqual(Array(4).fill(['info', 'Confira na loja', 'Ainda não está no Regem']));
     expect(dita('vigilancia', 'curso')).toEqual(['info', 'Confira na loja', 'O do responsável pela cozinha: vale até 01/02/2028. O da equipe ainda não está no Regem']);
     expect(dita('procon', 'codigo')).toEqual(['info', 'Confira na loja', 'Um exemplar à vista do cliente']);
-    expect(dita('trabalho', 'registro')).toEqual(['info', 'Com a contadora', 'Está com a contabilidade']);
+    expect(dita('trabalho', 'registro')).toEqual(['info', 'Com a contabilidade', 'Peça à contabilidade']);
     expect([dita('bombeiros', 'luz'), dita('bombeiros', 'saida'), dita('balanca', 'selo')]).toEqual([
       ['info', 'Confira na loja', 'Teste antes: ela acende sem a energia'], ['info', 'Confira na loja', 'Nada na frente da porta nem do corredor'], ['info', 'Confira na loja', 'O selo deste ano, colado nela'],
     ]);

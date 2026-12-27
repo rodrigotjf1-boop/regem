@@ -14,7 +14,7 @@ import { Campo, CampoDoDia, Escolhas, ligado } from '@/components/dados-da-loja/
 import { BOTAO_DO_PE } from '@/components/financeiro/contas/pecas';
 import { RecadoDoErro } from '../governo/pecas';
 import { abrirEmOutraAba } from '../pecas';
-import { CamposDoPrazo, useEnvio, useTentativa, type DaJanela } from './pecas';
+import { CamposDoPrazo, recadoDoPe, useEnvio, useTentativa, type DaJanela } from './pecas';
 
 // CONFERIR E CORRIGIR (protótipo `mockups/regem-quando-o-fiscal-chega.html`, QF-3): a pessoa olha a foto e diz o que está escrito. Vale o prazo do papel; a tabela das leis
 // só confere, no servidor. Quem não deixou papel tem só o órgão e o que ele falou.
@@ -62,7 +62,7 @@ export function DadosDoPapel({ g, voltarPara, aoGuardar, aoFechar, aoMudar }: Da
 
   const guardar = () => {
     tentar();
-    if (Object.keys(falta).length) return envio.setErro('Confira os campos marcados.');
+    if (Object.keys(falta).length) return;
     const corpo = corpoDoCaso(f, g.campos, g.versao, g.papel);
     if (!conferindo && !mudouAlgo(corpo)) {
       toast.info('Nada mudou.');
@@ -166,7 +166,7 @@ export function DadosDoPapel({ g, voltarPara, aoGuardar, aoFechar, aoMudar }: Da
             <p className={`text-xs ${texto2}`}>Vale o que está escrito no papel. O que você não sabe, deixe como está.</p>
           </>
         )}
-        <RecadoDoErro erro={envio.erro} />
+        <RecadoDoErro erro={recadoDoPe(erro, envio.erro)} />
       </form>
     </Gaveta>
   );

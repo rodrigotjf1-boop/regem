@@ -103,7 +103,8 @@ export class VisitasService {
       saiu: v.saiuEm ? quando(v.saiuEm) : null, faixas: faixasDaVisita(dita, { presidente: ehPresidente(u), aviso: aviso.estado, avisado }), aviso: aviso.estado,
       fiscal: v.fiscalNome || v.fiscalMatricula ? { nome: v.fiscalNome, matricula: v.fiscalMatricula } : null,
       fotos: tem.fotos.map((f) => ({ id: f.id, nome: `Foto, ${quando(f.em)}` })), perguntas: tem.perguntas.map((p) => ({ texto: p.texto, quando: quando(p.em) })),
-      ...(responde ? { advogado: mensagemPronta('advogado', responde.advogado, responde.whatsapp.advogado, recadoAoAdvogado(dita)) } : {}),
+      // O recado diz que ele está na loja agora: depois que ele saiu, não vale mais.
+      ...(responde && !v.saiuEm && !ficouAberta(dita) ? { advogado: mensagemPronta('advogado', responde.advogado, responde.whatsapp.advogado, recadoAoAdvogado(dita)) } : {}),
     };
   }
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { ApiError } from '@/lib/api';
 import { apiFiscal } from '@/lib/api-fiscalizacao';
 import { faltaNaChegada, primeiroDia, type LojaNaTela, type Orgao } from '@/lib/fiscalizacao';
 import { FOTO_NAO_ABRIU } from '@/lib/foto-para-mandar';
@@ -18,7 +19,7 @@ import { paginasParaMandar } from '../leitor/fotos';
 import { useOPapel, type OPapelNaMao } from '../leitor/usar-o-papel';
 import { ACEITA_O_ARQUIVO, mensagemDoErro } from '../partes';
 import { CampoDoOrgao } from './dados-do-papel';
-import { NaoMandou, useEnvio, useTentativa, type DaJanela } from './pecas';
+import { NaoMandou, recadoDoPe, useEnvio, useTentativa, type DaJanela } from './pecas';
 
 // O PAPEL NA MÃO (protótipo `mockups/regem-quando-o-fiscal-chega.html`, "O papel que ele deixou" e "Guardar um papel"): as fotos das páginas ou um PDF, e quando ele chegou. O
 // papel vai direto para o presidente: quem manda da loja não vê o prazo nem o valor, e a foto não fica com ele (QF-11). O prazo só entra na conta depois de conferido.
@@ -94,8 +95,8 @@ function AsFotosDoPapel({ papel, ocupado, erro }: { papel: OPapelNaMao; ocupado:
 export function GuardarOPapel({ presidente, lojas, visita, voltarPara, aoAbrir, aoFechar, aoMudar }: DaJanela & {
   presidente: boolean;
   lojas: readonly LojaNaTela[];
-  /** O papel que o fiscal deixou numa visita: a loja é a dela, e o papel acabou de chegar. */
-  visita?: { id: string; lojaId: string };
+  /** O papel que o fiscal deixou numa visita: a loja é a dela. Na de hoje, ele chegou até a hora em que o fiscal saiu; na que ficou aberta de outro dia, a pessoa diz. */
+  visita?: { id: string; lojaId: string; deHoje: boolean; saiu: string | null };
   voltarPara: string;
   /** Abre o papel guardado. Só o presidente abre. */
   aoAbrir: (id: string) => void;
@@ -103,12 +104,12 @@ export function GuardarOPapel({ presidente, lojas, visita, voltarPara, aoAbrir, 
   const envio = useEnvio({ aoFechar, aoMudar });
   const papel = useOPapel();
   const { caixa, tentou, tentar } = useTentativa<HTMLFormElement>();
-  const daVisita = visita && lojas.find((l) => l.id === visita.lojaId);
+  const deHoje = visita?.deHoje ? lojas.find((l) => l.id === visita.lojaId) : undefined;
   const [f, setF] = useState(() => ({
     lojaId: visita?.lojaId ?? (lojas.length === 1 ? lojas[0].id : ''),
     // O dia que decide o prazo não nasce preenchido: o papel que já estava na gaveta não chegou hoje.
-    recebidoDia: daVisita?.hoje ?? '',
-    recebidoHora: daVisita?.agora ?? '',
+    recebidoDia: deHoje?.hoje ?? '',
+    recebidoHora: (deHoje && (visita?.saiu ?? deHoje.agora)) || '',
     orgao: '' as Orgao | '',
     orgaoNome: '',
   }));
@@ -126,19 +127,20 @@ export function GuardarOPapel({ presidente, lojas, visita, voltarPara, aoAbrir, 
 
   const mandar = () => {
     tentar();
-    if (papel.abrindo) return;
-    if (Object.keys(falta).length) return envio.setErro('Confira os campos marcados.');
+    if (papel.abrindo || Object.keys(falta).length) return;
     void envio.mandar(
-      async () =>
-        apiFiscal.mandar(
-          {
-            recebidoDia: f.recebidoDia,
-            recebidoHora: f.recebidoHora || undefined,
-            ...(visita ? { visitaId: visita.id } : { lojaId: f.lojaId }),
-            ...(f.orgao ? { orgao: f.orgao, orgaoNome: f.orgao === 'outro' ? f.orgaoNome.trim() : undefined } : {}),
-          },
-          await paginasDe(papel),
-        ),
+      async () => {
+        const chegada = { recebidoDia: f.recebidoDia, recebidoHora: f.recebidoHora || undefined };
+        const paginas = await paginasDe(papel);
+        if (visita)
+          try {
+            return await apiFiscal.mandar({ ...chegada, visitaId: visita.id }, paginas);
+          } catch (e) {
+            // Outra pessoa já disse como a visita terminou: o papel vai do mesmo jeito, pela loja. Ele nunca se perde por causa dela.
+            if (!(e instanceof ApiError && (e.code === 'VISITA_ACABOU' || e.code === 'VISITA_NAO_ENCONTRADA'))) throw e;
+          }
+        return apiFiscal.mandar({ ...chegada, lojaId: f.lojaId, ...(f.orgao ? { orgao: f.orgao, orgaoNome: f.orgao === 'outro' ? f.orgaoNome.trim() : undefined } : {}) }, paginas);
+      },
       (r) => {
         aoMudar();
         aoFechar();
@@ -206,7 +208,7 @@ export function GuardarOPapel({ presidente, lojas, visita, voltarPara, aoAbrir, 
         </Campo>
         {!visita && <CampoDoOrgao id="fiscal-de-quem" orgao={f.orgao} nome={f.orgaoNome} erro={erro.orgaoNome} aoMudar={mudar} semEscolha="Não sei" />}
         <p className={`text-xs ${texto2}`}>{presidente ? 'Depois da foto, você confere o prazo que está escrito.' : 'A foto vai direto ao presidente. Ela não fica com você, nem na lista da loja.'}</p>
-        <RecadoDoErro erro={envio.erro} />
+        <RecadoDoErro erro={recadoDoPe(erro, envio.erro)} />
       </form>
     </Gaveta>
   );

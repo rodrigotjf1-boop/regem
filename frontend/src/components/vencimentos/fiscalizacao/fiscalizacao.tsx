@@ -3,31 +3,39 @@
 import { useRef, useState } from 'react';
 import { apiFiscal } from '@/lib/api-fiscalizacao';
 import type { OpcoesDeVencimentos } from '@/lib/api-vencimentos';
-import type { FiltroDaSituacao, ListaDoPresidente } from '@/lib/fiscalizacao';
+import type { FiltroDaSituacao, ListaDoPresidente, LojaNaTela } from '@/lib/fiscalizacao';
 import { cn } from '@/lib/utils';
+import { uuid } from '@/lib/uuid';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { FiltroBusca, Filtros, FiltroSelect } from '@/components/ui/lista';
 import { BOTAO_DO_PE } from '@/components/financeiro/contas/pecas';
 import { Carregando, DeAntes, NaoAbriu, useBusca, useLista } from '../governo/leitura';
+import { AbertasNoAlto } from './abertas';
+import type { Inicio } from './comeco-da-visita';
 import { GavetaDoCaso } from './gaveta-do-caso';
 import { GuardarOPapel } from './guardar-o-papel';
 import { PapeisDoFiscal } from './lista-do-presidente';
 import { ParteDoGerente } from './parte-do-gerente';
 import { useFocoDeVolta } from './pecas';
+import { QuemVeio } from './quem-veio';
+import { OFiscalEstaAqui, TITULO_DA_VISITA } from './visita';
 
 // VENCIMENTOS › FISCALIZAÇÃO (protótipo `mockups/regem-quando-o-fiscal-chega.html`, "Prazos"; QF-1 a QF-14; mig 633): os papéis que o fiscal deixou, cada um com o último dia
-// e o dia seguro. O servidor decide o que cada um vê: a resposta do gerente já vem só com a parte dele, e a tela mostra uma ou outra pelo `papel` que ele devolve.
+// e o dia seguro. O servidor decide o que cada um vê: a resposta do gerente já vem só com a parte dele, e a tela mostra uma ou outra pelo `papel` que ele devolve. Com o
+// fiscal na loja, "O fiscal está aqui" abre a tela da visita no lugar da lista, e não depende de a lista ter carregado.
 
 /** O título da parte: para cá volta o foco quando o que o tinha saiu da tela. */
 export const TITULO_DA_PARTE = 'fiscal-titulo';
 
-export function Fiscalizacao({ presidente, opcoes, inicial, aoMudarPapel, aoAjustar }: {
+export function Fiscalizacao({ presidente, opcoes, inicial, visitaInicial, aoMudarPapel, aoAjustar }: {
   presidente: boolean;
   /** Com o leitor de documentos ligado, é ele que lê o prazo no papel. */
   opcoes: OpcoesDeVencimentos | null;
   /** O papel que o endereço pediu para abrir. */
   inicial: string | null;
+  /** A visita que o endereço pediu para abrir. */
+  visitaInicial: string | null;
   /** Algo mudou num papel: a lista de Vencimentos lê de novo. */
   aoMudarPapel: () => void;
   aoAjustar: () => void;
@@ -38,6 +46,8 @@ export function Fiscalizacao({ presidente, opcoes, inicial, aoMudarPapel, aoAjus
   const [vez, setVez] = useState(0);
   const [aberto, setAberto] = useState<string | null>(presidente ? inicial : null);
   const [mandando, setMandando] = useState(false);
+  const [perguntando, setPerguntando] = useState(false);
+  const [visita, setVisita] = useState<Inicio | null>(visitaInicial ? { tipo: 'aberta', id: visitaInicial } : null);
   const { l, carregar } = useLista((f) => apiFiscal.listar(f), { situacao, busca: aplicada, lojaId }, vez);
   // Os filtros continuam na tela, com as lojas da última leitura boa, quando uma leitura falha.
   const ultima = useRef<ListaDoPresidente | null>(null);
@@ -49,6 +59,11 @@ export function Fiscalizacao({ presidente, opcoes, inicial, aoMudarPapel, aoAjus
     reler();
     aoMudarPapel();
   };
+  const irAVisita = (inicio: Inicio) => {
+    setPerguntando(false);
+    setVisita(inicio);
+  };
+  const verAVisita = (id: string) => irAVisita({ tipo: 'aberta', id });
   const limpar = () => {
     setSituacao('todos');
     setLojaId('');
@@ -60,7 +75,10 @@ export function Fiscalizacao({ presidente, opcoes, inicial, aoMudarPapel, aoAjus
   const doGerente = lida?.papel === 'gerente' ? lida : null;
   if (doPresidente) ultima.current = doPresidente;
   const conhecida = doPresidente ?? ultima.current;
-  const lojas = (doPresidente ?? doGerente ?? conhecida)?.lojas ?? [];
+  const lidas = doPresidente ?? doGerente ?? conhecida;
+  // Sem a lista, valem as lojas que Vencimentos já conhece: a visita e o papel não esperam por ela.
+  const lojas: readonly LojaNaTela[] = lidas?.lojas ?? opcoes?.lojas.map((x) => ({ id: x.id, nome: x.nome, hoje: x.hoje, agora: '' })) ?? [];
+  const abertas = lidas?.abertas ?? [];
   // A resposta que não é de nenhum dos dois não é lista vazia: ninguém pode achar que não há papel.
   const falhou = l.tipo === 'erro' || (l.tipo === 'ok' && !doPresidente && !doGerente);
 
@@ -73,15 +91,35 @@ export function Fiscalizacao({ presidente, opcoes, inicial, aoMudarPapel, aoAjus
     </Filtros>
   );
 
+  if (visita)
+    return (
+      <OFiscalEstaAqui
+        key={visita.tipo === 'nova' ? visita.chave : visita.id}
+        presidente={presidente}
+        inicio={visita}
+        lojas={lojas}
+        aoIr={setVisita}
+        aoAbrirOPapel={setAberto}
+        aoMudar={reler}
+        aoSair={() => {
+          setVisita(null);
+          mudou();
+        }}
+      />
+    );
+
   return (
     <div className="space-y-5">
       <h2 id={TITULO_DA_PARTE} tabIndex={-1} className="sr-only">
         Fiscalização
       </h2>
       <div className="flex flex-wrap gap-2">
+        <Button type="button" className={BOTAO_DO_PE} onClick={() => setPerguntando(true)}>
+          O fiscal está aqui
+        </Button>
         <Button
           type="button"
-          variant={presidente ? 'default' : 'outline'}
+          variant="outline"
           className={BOTAO_DO_PE}
           disabled={!lojas.length}
           onClick={() => {
@@ -113,17 +151,30 @@ export function Fiscalizacao({ presidente, opcoes, inicial, aoMudarPapel, aoAjus
       {l.tipo === 'ok' && !falhou && (
         <div className={cn('space-y-4', JSON.stringify(l.filtros) !== JSON.stringify({ situacao, busca: aplicada, lojaId }) && 'opacity-70')}>
           {l.velha && <DeAntes tentar={carregar} />}
+          <AbertasNoAlto abertas={abertas} aoVer={verAVisita} />
           {doPresidente &&
             (doPresidente.faixa ? (
               <PapeisDoFiscal d={doPresidente} situacao={situacao} filtros={filtros} aoEscolher={setSituacao} aoLimpar={limpar} aoAbrir={setAberto} />
             ) : (
-              <EmptyState title="Nenhum fiscal por aqui ainda" description="Já tem um papel guardado na gaveta? Fotografe, e eu conto o prazo." />
+              <EmptyState title="Nenhum fiscal por aqui ainda" description={'Quando ele chegar, toque em "O fiscal está aqui". Já tem um papel guardado na gaveta? Fotografe, e eu conto o prazo.'} />
             ))}
           {doGerente && <ParteDoGerente d={doGerente} voltarPara={TITULO_DA_PARTE} aoMudar={mudou} />}
         </div>
       )}
 
       {aberto && presidente && <GavetaDoCaso key={aberto} id={aberto} opcoes={opcoes} aoAbrir={setAberto} aoFechar={() => setAberto(null)} aoMudar={mudou} />}
+      {perguntando && (
+        <QuemVeio
+          titulo="Quem veio?"
+          aviso={presidente ? 'Toque em quem veio.' : 'Toque em quem veio. Na tela seguinte você vê se o presidente já foi avisado.'}
+          lojas={lojas}
+          abertas={abertas}
+          voltarPara={TITULO_DA_VISITA}
+          aoEscolher={(orgao, lojaId) => irAVisita({ tipo: 'nova', chave: uuid(), orgao, lojaId })}
+          aoVerAVisita={verAVisita}
+          aoFechar={() => setPerguntando(false)}
+        />
+      )}
       {mandando && (
         <GuardarOPapel presidente={presidente} lojas={lojas} voltarPara={TITULO_DA_PARTE} aoAbrir={setAberto} aoFechar={() => setMandando(false)} aoMudar={mudou} />
       )}

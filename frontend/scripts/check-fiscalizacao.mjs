@@ -1,7 +1,8 @@
 // Confere Vencimentos › Fiscalização (`src/lib/fiscalizacao.ts`, `api-fiscalizacao.ts` e as telas de `src/components/vencimentos/fiscalizacao/`; protótipo
 // `regem-quando-o-fiscal-chega`, mig 633): as listas, os rótulos e os limites da tela contra os da porta (V74); o formulário, que manda só o que a pessoa mudou; cada
 // resposta gravada do serviço contra o tipo que a tela lê (ERR-1919); que nada do papel do fiscal vai à gerência (QF-11); cada chamada do cliente contra a rota e o DTO
-// dela (V100, V158); o nome de cada ação na Auditoria; os códigos de recusa que a tela trata e os caminhos de menu dos textos (V65).
+// dela (V100, V158); o que fazer e o que não fazer com o fiscal ao lado, contra o que o protótipo escreve; o nome de cada ação na Auditoria; os códigos de recusa que a
+// tela trata; os caminhos de menu dos textos e as telas que os botões abrem (V65).
 // Uso: npm run check:fiscalizacao
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,6 +17,7 @@ const modulos = join(aqui, '..', '..', 'backend', 'src', 'modules');
 const porta = join(modulos, 'fiscalizacao');
 const dto = join(porta, 'dto', 'fiscalizacao.dto.ts');
 const regras = join(porta, 'fiscalizacao.regras.ts');
+const prototipo = join(aqui, '..', '..', 'mockups', 'regem-quando-o-fiscal-chega.html');
 const tmp = mkdtempSync(join(tmpdir(), 'check-fiscalizacao-'));
 
 const ler = (arquivo) => readFileSync(arquivo, 'utf8').replace(/\r\n/g, '\n');
@@ -99,6 +101,33 @@ function dtosDe(arquivo) {
   });
   return { dtos, textos };
 }
+/** O que o protótipo escreve em "Agora" e em "Não faça", com o fiscal e o momento escolhidos: roda o `renderAqui` dele numa página de mentira. */
+function visitaNoDesenho(quem, momento) {
+  const script = /<script>([\s\S]*?)<\/script>/.exec(ler(prototipo))[1];
+  const trecho = (de, ate) => {
+    const [ini, fim] = [script.indexOf(de), script.indexOf(ate)];
+    assert.ok(ini >= 0 && fim > ini, 'o script do protótipo mudou de forma: a conferência por ele precisa ser refeita');
+    return script.slice(ini, fim);
+  };
+  const pagina = new Function(
+    `${trecho("var HOJE = '", '/* ── a planilha de temperatura')}\n${trecho('var PAPEIS = {', '/* ── os prazos ── */')}
+    var pagina = {};
+    $ = function (id) { return pagina[id] || (pagina[id] = {}); };
+    estado['a-quem'] = '${quem}';
+    estado['a-mom'] = '${momento}';
+    renderAqui();
+    return pagina;`,
+  )();
+  // Os números de referência do plano ("AE-78") não vão para a tela.
+  const limpo = (t) => t.replace(/ ?<span class="ref">[^<]*<\/span>/g, '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+  const itens = (id, qual) => [...pagina[id].innerHTML.matchAll(qual)];
+  return {
+    agora: itens('a-agora', /<li><span class="p-nome">([\s\S]*?)<small>([\s\S]*?)<\/small><\/span><span class="p-lado">([\s\S]*?)<\/span><\/li>/g).map(([, titulo, texto, lado]) => ({
+      titulo: limpo(titulo), texto: limpo(texto), botoes: [...lado.matchAll(/<button[^>]*>([^<]+)</g)].map((m) => m[1]),
+    })),
+    nao: itens('a-nao', /<li>([\s\S]*?)<\/li>/g).map(([, t]) => limpo(t)),
+  };
+}
 /** As rotas do controlador, "MÉTODO /caminho". */
 function rotasDe(arquivo) {
   const texto = ler(arquivo);
@@ -108,6 +137,7 @@ function rotasDe(arquivo) {
 
 try {
   const lib = join(front, 'lib', 'fiscalizacao.ts');
+  const libDaVisita = join(front, 'lib', 'visita-do-fiscal.ts');
   // O `api.ts` de verdade lê o navegador inteiro: aqui basta o que o cliente usa dele.
   writeFileSync(
     join(tmp, 'api.mjs'),
@@ -116,13 +146,15 @@ export const MSG_MUITAS_CHAMADAS = 'muitas'; export const apiBase = () => ''; ex
 export const getUnidadeAtual = () => 'loja-do-topo';`,
   );
   writeFileSync(join(tmp, 'anexo-do-servidor.mjs'), `export const nomeDoAnexo = () => 'papel.pdf';`);
-  for (const nome of ['br', 'dados-da-loja', 'fiscalizacao', 'api-fiscalizacao', 'auditoria-fiscalizacao']) writeFileSync(join(tmp, `${nome}.mjs`), compilar(join(front, 'lib', `${nome}.ts`)));
+  for (const nome of ['br', 'dados-da-loja', 'fiscalizacao', 'visita-do-fiscal', 'api-fiscalizacao', 'auditoria-fiscalizacao']) writeFileSync(join(tmp, `${nome}.mjs`), compilar(join(front, 'lib', `${nome}.ts`)));
   const c = await abrir('fiscalizacao');
+  const v = await abrir('visita-do-fiscal');
   const { apiFiscal } = await abrir('api-fiscalizacao');
   const { ACOES_DA_FISCALIZACAO } = await abrir('auditoria-fiscalizacao');
   const R = JSON.parse(ler(join(aqui, '..', 'roteiros', 'fiscalizacao-respostas.json')));
   const { dtos: DTOS, textos: CLASSES } = dtosDe(dto);
   const { comparar, opcoes } = tiposDe(lib);
+  const tiposDaVisita = tiposDe(libDaVisita);
 
   // ── V74: as listas, os rótulos e os limites da tela são os da porta ──
   const daPorta = (nome) => declaradasEm(regras, nome);
@@ -207,22 +239,71 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   assert.deepEqual(c.corpoDosAjustes(naTela, [], 3), { versao: 3 });
   assert.deepEqual(c.corpoDosAjustes({ ...naTela, advogado: '7', gerenteVisitas: false }, chaves, 3), { versao: 3, advogado: 7, contadora: 3, avisarAdvogado: false, gerentePapeis: true, lembrarFotos: true, gerenteVisitas: false });
 
+  // ── Com o fiscal ao lado: o que fazer e o que não fazer são os do protótipo, em cada momento e para cada fiscal ──
+  const frases = join(porta, 'visita.frases.ts');
+  assert.deepEqual(tiposDaVisita.opcoes('Momento'), ordenada(uniaoDe(frases, 'MomentoDaVisita')), 'os momentos que o servidor conhece');
+  assert.deepEqual(tiposDaVisita.opcoes('EstadoDoAviso'), ordenada(uniaoDe(frases, 'EstadoDoAviso')), 'como vai o aviso ao presidente');
+  const NO_DESENHO = { chegou: 'chegou', olhando: 'olha', foi: 'foi' };
+  assert.deepEqual(
+    v.MOMENTOS.map((m) => [NO_DESENHO[m.v], m.rotulo]),
+    [...ler(prototipo).matchAll(/data-grupo="a-mom" data-valor="(\w+)"[^>]*>([^<]+)</g)].map((m) => [m[1], m[2]]),
+    'os três momentos',
+  );
+  const doQueFazer = ['o-que-fazer', 'fotos-da-visita'].map((a) => ler(join(front, 'components', 'vencimentos', 'fiscalizacao', `${a}.tsx`))).join('\n');
+  const DOS_QUATRO = { vigilancia: 'vigi', procon: 'procon', trabalho: 'trab', bombeiros: 'bomb' };
+  for (const [orgao, quem] of Object.entries(DOS_QUATRO))
+    for (const { v: momento } of v.MOMENTOS) {
+      const d = visitaNoDesenho(quem, NO_DESENHO[momento]);
+      const daTela = v.oQueFazer(momento, orgao).map((f) => {
+        if (f.id !== 'papeis') return [f.titulo, f.texto];
+        const [prontos, total] = d.agora.find((x) => x.titulo === f.titulo).texto.match(/\d+/g).map(Number);
+        return [f.titulo, v.quantosProntos({ prontos, total })];
+      });
+      assert.deepEqual(daTela, d.agora.map((x) => [x.titulo, x.texto]), `${orgao}, "${momento}": o que fazer`);
+      assert.deepEqual([...v.NAO_FACA], d.nao, 'o que não fazer');
+      for (const botao of d.agora.flatMap((x) => x.botoes)) assert.match(doQueFazer, new RegExp(`'${botao}'|>\\s*${botao}\\s*<`), `${orgao}, "${momento}": o botão "${botao}"`);
+    }
+  for (const orgao of daPorta('ORGAOS')) {
+    // Os outros três órgãos não têm um pedido de sempre, e o presidente pode desligar o lembrete das fotos.
+    const ids = (lembrar) => v.oQueFazer('olhando', orgao, lembrar).map((f) => f.id);
+    assert.deepEqual([ids(true).length, ids(true)[0], ids(true).at(-1)], [orgao in DOS_QUATRO ? 3 : 2, 'foto', 'pergunta'], `${orgao}: enquanto ele olha`);
+    assert.deepEqual(ids(false), ids(true).slice(1), `${orgao}: sem o lembrete das fotos`);
+  }
+  assert.deepEqual([[0, 5], [1, 5], [2, 5], [1, 1]].map(([prontos, total]) => v.quantosProntos({ prontos, total })), ['Nenhum está pronto por aqui. Mostre os da loja', '1 de 5 está pronto', '2 de 5 estão prontos', '1 de 1 está pronto']);
+  // Quem volta a uma visita entra no momento em que ela está.
+  const primeira = (nome) => R[`visitas · ${nome}`].visitas[0];
+  assert.deepEqual(['avisando', 'não saiu', 'olhando', 'saiu', 'ficou aberta'].map((nome) => v.momentoDe(primeira(nome))), ['chegou', 'chegou', 'olhando', 'foi', 'foi'], 'em que momento a tela abre');
+  // Quem é o fiscal: vai só o que a pessoa mudou, e o campo esvaziado vai nulo.
+  const { fiscal } = primeira('olhando');
+  assert.equal(v.oFiscal(fiscal), `${fiscal.nome}, matrícula ${fiscal.matricula}`);
+  assert.deepEqual(
+    [[' Ana  Prado ', 'VS-118', null], [fiscal.nome, fiscal.matricula, fiscal], [fiscal.nome, 'VS-119', fiscal], ['', fiscal.matricula, fiscal], ['', '', null]].map((x) => v.oFiscalQueVai(...x)),
+    [{ nome: 'Ana Prado', matricula: 'VS-118' }, {}, { matricula: 'VS-119' }, { nome: null }, {}],
+    'quem é o fiscal',
+  );
+
   // ── ERR-1919: cada resposta gravada do serviço cabe inteira no tipo que a tela lê, sem faltar nem sobrar campo ──
-  /** [os nomes, o tipo] */
+  /** [os nomes, o tipo, de que arquivo] */
   const DO_TIPO = [
     [/^lista · gerente/, 'ListaDoGerente'],
     [/^lista( ·|$)/, 'ListaDoPresidente'],
     [/^aberto · /, 'CasoAberto'],
     [/^ajustes( · salvos)?$/, 'AjustesDaFiscalizacao'],
     [/^mandar( · gerente(, já estava)?)?$/, 'Mandado'],
-    [/^(protocolo|decisao|desfazer|conferir|corrigir)$/, 'Guardado'],
+    [/^(protocolo|decisao|desfazer|conferir|corrigir|corrigir a visita|fiscal|saiu|orientou|engano)$/, 'Guardado'],
+    [/^visitas · /, 'VisitasNaTela', tiposDaVisita],
+    [/^mostrar · /, 'MostrarNaTela', tiposDaVisita],
   ];
   /** O que se confere aqui mesmo, sem um tipo com nome. */
   const SOLTAS = {
     disponivel: { ligada: true, papel: 'presidente' }, 'disponivel · gerente': { ligada: true, papel: 'gerente' }, pontos: { ok: true, novos: 2 }, feito: { ok: true }, descartar: { ok: true },
+    'foto da visita': { ok: true }, pergunta: { ok: true },
   };
-  /** As de "O fiscal está aqui" e as de outra tela. */
-  const DE_OUTRA_PARTE = /^(visitas|mostrar) · |^(leitor · mandados|engano|comecar|fiscal|foto da visita|pergunta|corrigir a visita|saiu|orientou)$/;
+  // O começo da visita devolve o que todo envio devolve, e se ela já estava aberta.
+  for (const [nome, ja] of [['comecar', false], ['comecar · já estava', true]]) {
+    const { jaEstava, ...comecou } = R[nome];
+    assert.deepEqual([comparar(comecou, 'Guardado', nome), jaEstava], [[], ja], nome);
+  }
   const sobraram = [];
   let comparadas = 0;
   for (const [nome, valor] of Object.entries(R)) {
@@ -231,13 +312,14 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
       continue;
     }
     if (nome in SOLTAS) assert.deepEqual(valor, SOLTAS[nome], nome);
-    else if (!DE_OUTRA_PARTE.test(nome)) {
+    // A caixa do leitor de documentos é de outra tela, e o começo da visita já foi conferido.
+    else if (nome !== 'leitor · mandados' && !nome.startsWith('comecar')) {
       const achado = DO_TIPO.find(([qual]) => qual.test(nome));
       if (!achado) {
         sobraram.push(nome);
         continue;
       }
-      assert.deepEqual(comparar(valor, achado[1], nome).slice(0, 5), [], `${nome}: a resposta do servidor e o tipo ${achado[1]} da tela`);
+      assert.deepEqual((achado[2]?.comparar ?? comparar)(valor, achado[1], nome).slice(0, 5), [], `${nome}: a resposta do servidor e o tipo ${achado[1]} da tela`);
     } else continue;
     comparadas++;
   }
@@ -245,6 +327,10 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   // Cada situação, cada ação e cada estado que o servidor devolve aparece em alguma resposta: a tela é vista com todos.
   const vistos = (campo) => ordenada(new Set(abertos.flatMap(([, g]) => g[campo])));
   assert.deepEqual([vistos('situacao'), vistos('acoes'), vistos('papel')], [opcoes('Situacao'), opcoes('AcaoDoCaso'), opcoes('EstadoDoPapel')], 'o que as respostas gravadas cobrem');
+  const osDaVisita = Object.entries(R).filter(([k]) => k.startsWith('visitas · ')).flatMap(([, x]) => x.visitas);
+  const osParaMostrar = Object.entries(R).filter(([k]) => k.startsWith('mostrar · ')).map(([, x]) => x);
+  assert.deepEqual(ordenada(new Set(osDaVisita.map((x) => x.aviso))), tiposDaVisita.opcoes('EstadoDoAviso'), 'o aviso em cada estado');
+  assert.deepEqual(ordenada(new Set(osParaMostrar.map((x) => x.orgao))), opcoes('Orgao'), 'os papéis de cada fiscal');
 
   // ── QF-11: a gerência não recebe nada do papel do fiscal, nem o que é da outra loja ──
   const daGerencia = Object.entries(R).filter(([k]) => /gerente/.test(k) || (/^(visitas|mostrar) · /.test(k) && !/presidente/.test(k)));
@@ -305,6 +391,20 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     [() => apiFiscal.desfazerFeito(id), `POST ${P}/pontos/:id/desfazer`],
     [() => apiFiscal.tirarDaLista(id), `POST ${P}/pontos/:id/tirar`],
     [() => apiFiscal.foto(id), `GET ${P}/fotos/:id`],
+    [() => apiFiscal.visitas(), `GET ${P}/visitas`],
+    [() => apiFiscal.mostrar('vigilancia', null), `GET ${P}/mostrar`, 'MostrarDto'],
+    [() => apiFiscal.mostrar('vigilancia', 'l1'), `GET ${P}/mostrar`, 'MostrarDto', ['lojaId']],
+    [() => apiFiscal.comecar({ chave: 'k', orgao: 'procon' }), `POST ${P}/visitas`, 'ComecarVisitaDto'],
+    [() => apiFiscal.comecar({ chave: 'k', orgao: 'procon', lojaId: 'l1' }), `POST ${P}/visitas`, 'ComecarVisitaDto', ['lojaId']],
+    [() => apiFiscal.corrigirQuemVeio(id, 1, 'procon'), `PUT ${P}/visitas/:id`, 'CorrigirVisitaDto'],
+    [() => apiFiscal.quemEOFiscal(id, { versao: 1, nome: 'x' }), `POST ${P}/visitas/:id/fiscal`, 'FiscalDto', ['nome']],
+    [() => apiFiscal.quemEOFiscal(id, { versao: 1, nome: null, matricula: 'x' }), `POST ${P}/visitas/:id/fiscal`, 'FiscalDto', ['nome', 'matricula']],
+    [() => apiFiscal.perguntou(id, { chave: 'k', texto: 'x' }), `POST ${P}/visitas/:id/perguntas`, 'PerguntaDto'],
+    [() => apiFiscal.fotoDaVisita(id, foto), `POST ${P}/visitas/:id/fotos`, null, [], ['arquivo']],
+    [() => apiFiscal.saiu(id, 1, true), `POST ${P}/visitas/:id/saiu`, 'SaiuDto'],
+    [() => apiFiscal.soOrientou(id, { versao: 1 }), `POST ${P}/visitas/:id/orientou`, 'OrientouDto'],
+    [() => apiFiscal.soOrientou(id, { versao: 1, texto: 'x', ate: '2027-05-08' }), `POST ${P}/visitas/:id/orientou`, 'OrientouDto', ['texto', 'ate']],
+    [() => apiFiscal.foiEngano(id, 1), `POST ${P}/visitas/:id/engano`, 'VersaoDto'],
     [() => apiFiscal.ajustes(), `GET ${P}/ajustes`],
     [() => apiFiscal.salvarAjustes(c.corpoDosAjustes(naTela, chaves, 1)), `PUT ${P}/ajustes`, 'SalvarAjustesDto', chaves],
   ];
@@ -326,9 +426,7 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     for (const k of opcionais) assert.equal(DTOS[classe][k], false, `${rota}: ${k} é opcional`);
     if (q.busca) assert.equal(q.busca.length, c.LETRAS.busca, 'a busca comprida é cortada no que a porta aceita');
   }
-  /** As portas de "O fiscal está aqui". */
-  const DA_VISITA = rotas.filter((r) => r.startsWith(`GET ${P}/visitas`) || r === `GET ${P}/mostrar` || r.includes(`${P}/visitas`));
-  assert.deepEqual(ordenada([...new Set(CASOS.map(([, rota]) => rota)), ...DA_VISITA]), ordenada(rotas), 'as rotas da porta e as desta tabela');
+  assert.deepEqual(ordenada(new Set(CASOS.map(([, rota]) => rota))), ordenada(rotas), 'as rotas da porta e as desta tabela');
   const conferidas = CASOS.map(([chamar]) => String(chamar)).join('\n');
   assert.deepEqual(Object.keys(apiFiscal).filter((f) => !conferidas.includes(`apiFiscal.${f}(`)), [], 'as chamadas do cliente que ninguém conferiu');
 
@@ -352,7 +450,7 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
 
   // ── Os arquivos das telas ──
   const pasta = join(front, 'components', 'vencimentos', 'fiscalizacao');
-  const telas = [lib, join(front, 'lib', 'api-fiscalizacao.ts'), join(front, 'components', 'vencimentos', 'vencimentos-em-partes.tsx'), ...readdirSync(pasta).map((a) => join(pasta, a))];
+  const telas = [lib, libDaVisita, join(front, 'lib', 'api-fiscalizacao.ts'), join(front, 'components', 'vencimentos', 'vencimentos-em-partes.tsx'), ...readdirSync(pasta).map((a) => join(pasta, a))];
   // Cada recusa que a tela trata pelo código é uma que o servidor manda.
   const daTela = new Set(['NETWORK', 'AUTH_UNAUTHENTICATED', 'MUITAS_CHAMADAS', 'NAO_MANDOU']);
   const codigos = new Set([...c.PEDE_RELER, ...telas.flatMap((t) => [...ler(t).matchAll(/code === '([A-Z_]+)'/g)].map((m) => m[1]))].filter((x) => !daTela.has(x)));
@@ -393,6 +491,15 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     const conhecido = Object.keys(ONDE).filter((k) => x === k || x.startsWith(`${k} `)).sort((a, b) => b.length - a.length)[0];
     assert.ok(conhecido, `"${x}" não está nos caminhos que esta conferência conhece`);
     assert.ok(ONDE[conhecido](), `"${conhecido}" existe na tela com esse nome`);
+  }
+  // Cada tela que um botão da visita abre existe, e conhece a aba que o endereço pede.
+  const queAbrem = new Set([...osParaMostrar.flatMap((x) => x.papeis.flatMap((p) => p.portas.filter((q) => q.tipo === 'tela').map((q) => q.caminho))), ...[...doQueFazer.matchAll(/href="(\/[^"]+)"/g)].map((m) => m[1])]);
+  assert.ok(queAbrem.size >= 3, 'achei as telas que a visita abre');
+  for (const endereco of queAbrem) {
+    const [caminho, consulta] = endereco.split('?');
+    const pagina = ler(join(front, 'app', caminho.slice(1), 'page.tsx'));
+    const aba = new URLSearchParams(consulta).get('aba');
+    if (aba) assert.ok(pagina.includes("get('aba')") && pagina.includes(`'${aba}'`), `${endereco}: a página conhece essa aba`);
   }
 
   console.log(`check:fiscalizacao ok (${CASOS.length} chamadas contra ${rotas.length} rotas, ${comparadas} respostas do servidor, ${daGerencia.length} da gerência sem nada do papel, ${codigos.size} recusas, ${Object.keys(ACOES_DA_FISCALIZACAO).length} ações na Auditoria, ${citados.size} caminhos de menu)`);

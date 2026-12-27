@@ -1,5 +1,6 @@
 // Roteiro de tela: Vencimentos › FISCALIZAÇÃO (fase QF1, mig 633 — `mockups/regem-quando-o-fiscal-chega.html`, QF-1 a QF-14): os papéis que o fiscal
-// deixou, cada um com o último dia e o dia seguro. O servidor é o de `fiscalizacao-simulada.mjs`, com as respostas gravadas da API.
+// deixou, cada um com o último dia e o dia seguro. O servidor é o de `fiscalizacao-simulada.mjs`, com as respostas gravadas da API. "O fiscal está aqui"
+// tem o roteiro dele, `fiscalizacao-visita.mjs`; o que os dois têm em comum mora em `fiscalizacao-comum.mjs`.
 //
 //  • Em cada largura, com CADA peça ABERTA: a lista, a gaveta de cada papel e cada janela dela, "Guardar um papel", o papel que espera na caixa (com e sem
 //    o leitor de documentos), o auto em Vencimentos, a parte da gerência, os ajustes e a tela sem nenhum papel — sem barra para o lado, nada fora da janela,
@@ -7,135 +8,22 @@
 //  • Numa largura: o corpo de cada envio, campo a campo (V100, V158); só a resposta da última leitura (V64); a falha que não vira "nenhum papel" (V37); o
 //    que outra pessoa já mudou (V141); a resposta que se perdeu e o toque repetido (V149); a peça desligada, com Vencimentos como sempre foi; e a gerência,
 //    que nunca lê nada do papel (QF-11).
-//
-// O relógio do aparelho fica em OUTRO dia de propósito: o dia e a hora da tela são os da loja, que o servidor diz.
-import { comALojaEscolhida, tokenFalso, umaLinha } from './comum.mjs';
-import { alerta, ate, avisou, botao, chega, conferencias, dormir, espacos, focoEm, igual, painel, relogioEm, semAcento, semAvisos, sumiu } from './medidas.mjs';
+import { tokenFalso } from './comum.mjs';
+import { alerta, ate, avisou, botao, dormir, focoEm, painel, semAvisos, sumiu } from './medidas.mjs';
+import { ajudantes, CAMINHO, daGerencia, DE_ANTES, doPapel, doPapelNaTela, FALTA, HOJE, naLista, PARTES, SEM_RESPOSTA, SO_DO_PRESIDENTE, W } from './fiscalizacao-comum.mjs';
 import {
-  ABRIR, AJUSTES, atender, CAIXA, CENTRO, comOConferido, comOQueChegou, consultas, CORRIGIR, envios, G, GUARDAR_NO_LEITOR, ID, imagem, L, LISTA, listar, MANDAR, NO_CASO, NO_PONTO,
-  NORTE, O_AUTO, pdf, PORTA, R, SALVAR, salvarAjustes, segurar, semChave, servidor, UUID,
+  ABRIR, AJUSTES, CAIXA, CENTRO, comOConferido, comOQueChegou, consultas, CORRIGIR, envios, G, GUARDAR_NO_LEITOR, ID, imagem, L, LISTA, listar, MANDAR, NO_CASO, NO_PONTO, NORTE, O_AUTO, pdf,
+  PORTA, R, SALVAR, salvarAjustes, segurar, semChave, servidor, UUID,
 } from './fiscalizacao-simulada.mjs';
 
-const AGORA = Date.parse('2027-02-27T23:50:00-03:00');
-const HOJE = R.lista.hoje;
-const LARGURAS_DA_FOTO = [320, 375, 1440];
-const alturaDe = (w) => (w < 700 ? 820 : 900);
-const CAMINHO = '/vencimentos?parte=fiscalizacao';
-const PARTES = '[aria-label="Partes de Vencimentos"]';
-const SEM_RESPOSTA = 'Não tive resposta do Regem. Confira a internet e toque de novo: o que já foi feito não se repete.';
-const FALTA = 'Confira os campos marcados.';
 const NENHUM = 'Nenhum fiscal por aqui ainda';
-const DE_ANTES = 'Não consegui atualizar agora. O que está na tela é da leitura anterior.';
-
-const PRESIDENTE = tokenFalso({ cat: 'presidente', perfil: 'presidente', nome: 'Sérgio Lima' });
-/** O gerente da Loja Norte. */
-const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', nome: 'Paulo Reis', uni: NORTE.id });
 const de = (cat) => tokenFalso({ cat, perfil: cat, nome: 'Ana Exemplo', uni: CENTRO.id });
-
-// ── o que cada resposta põe na tela ──────────────────────────────────────────────────────────
-const naLista = (l) =>
-  [
-    l.faixa.titulo, l.faixa.texto, 'O que pede você', ...l.pede.flatMap((x) => [x.titulo, x.texto]), 'Os próximos dias', ...l.proximos.flatMap((x) => [x.quando, x.texto, x.qual]), 'Papéis do fiscal',
-    ...l.itens.flatMap((x) => [x.orgao, `${x.que} · ${x.loja}`, x.assunto, x.chegou ?? 'Falta dizer', x.ultimo, x.seguro ?? 'Não tem', x.nome, x.nota]),
-  ].filter(Boolean);
-/** Tudo o que o servidor mandou do papel: a gaveta tem de mostrar cada pedaço. */
-const doPapel = (g) =>
-  [
-    g.sub, g.topo.titulo, g.topo.texto, g.diz.titulo, ...[...g.diz.linhas, ...g.prazo].flatMap((x) => [x.rotulo, x.valor, x.nota]), g.lei?.frase, g.lei?.lei, g.caixa,
-    ...(g.antesDePagar ? ['Antes de pagar', ...g.antesDePagar.itens.flatMap((x) => [x.titulo, x.detalhe, x.rotulo, x.fonte?.lei]), g.antesDePagar.dica] : []),
-    ...g.pontos.flatMap((x) => [x.texto, x.detalhe, x.rotulo]), ...g.fotos.map((x) => x.nome), ...g.historia.flatMap((x) => [x.quando, x.texto]),
-  ].filter(Boolean);
-const daGerencia = (l) =>
-  [
-    l.faixa.titulo, l.faixa.texto, 'A sua parte', ...l.pontos.flatMap((x) => [x.texto, x.detalhe, x.rotulo]),
-    ...(l.visitas ? ['As visitas da loja', ...l.visitas.flatMap((x) => [x.orgao, x.quando, x.soOrientou ? 'Só orientou' : 'Com o presidente'])] : []),
-  ].filter(Boolean);
 const BOTAO_DA_ACAO = {
   conferir: 'Conferir o papel', protocolo: 'Anotar o protocolo', decisao: 'Chegou a decisão', ponto: 'Pôr na lista da loja', editar: 'Corrigir', desfazer: 'Desfazer o último passo', descartar: /^(Descartar|Foi engano)$/,
 };
 
-/** Nada disto é da gerência: as palavras do papel, e cada valor que só a resposta do presidente tem. */
-const COM_PAPEL = ['procon', 'vigi', 'trab', 'bomb', 'dez'].map(G);
-const SO_DO_PRESIDENTE = [
-  ...['auto de infração', 'pedido de informação', 'último dia', 'dia seguro', 'prazo escrito', 'prazo correndo', 'esperando a decisão', 'a loja soube em', 'urgente', 'defesa', 'multa', 'protocolo'],
-  ...['advogado', 'contabilidade', 'dr. reis', 'rita', 'r$', '2026/88120', CENTRO.nome, R.lista.faixa.titulo, R.lista.faixa.texto],
-  ...COM_PAPEL.flatMap((g) => [g.campos.numero, g.campos.assunto, g.topo.titulo, g.topo.texto]),
-]
-  .filter(Boolean)
-  .map(semAcento);
-/** O que a pessoa lê, e o que o leitor de tela diz dos botões e dos campos. */
-const tudoNaTela = async (page) =>
-  espacos(
-    semAcento(
-      await page.evaluate(() =>
-        [...document.querySelectorAll('main, [role="dialog"], [role="alertdialog"], [aria-live]')]
-          .flatMap((raiz) => [
-            raiz.innerText,
-            ...[...raiz.querySelectorAll('[aria-label], [placeholder], [title], [alt]')].flatMap((el) => ['aria-label', 'placeholder', 'title', 'alt'].map((a) => el.getAttribute(a) ?? '')),
-          ])
-          .join('\n'),
-      ),
-    ),
-  );
-
 export default async function roteiroFiscalizacao({ nav, base, ok, foto, larguras }) {
-  const { conferir, esc } = conferencias(ok);
-  /** Os trechos na tela, até o prazo. */
-  const mostra = async (loc, trechos, rotulo, prazo) => {
-    const r = await chega(loc, trechos, prazo);
-    ok(r.ok, `${rotulo}${r.ok ? '' : ` (falta: ${umaLinha(r.faltam.join(' | '), 300)})`}`);
-  };
-  /** O corpo de um envio, campo a campo. */
-  const foi = (veio, esperado, rotulo) => ok(igual(veio, esperado), `${rotulo}${igual(veio, esperado) ? '' : ` (foi: ${umaLinha(JSON.stringify(veio), 420)})`}`);
-  /** Nenhum destes textos na tela, até o prazo: o que estava lá pode levar um instante para sair. */
-  const semNada = async (loc, textos, rotulo) => {
-    let achou = textos;
-    await ate(async () => {
-      const t = espacos(await loc.textContent().catch(() => null));
-      achou = textos.filter((x) => t.includes(x));
-      return !achou.length;
-    }, 4000);
-    ok(!achou.length, `${rotulo}${achou.length ? ` (apareceu: ${umaLinha(achou.join(' | '))})` : ''}`);
-  };
-
-  async function abrir(w, { S = servidor(), token = S.nivel === 'gerente' ? GERENTE : PRESIDENTE, loja, caminho = CAMINHO, espera = PARTES } = {}) {
-    const ctx = await nav.newContext({ viewport: { width: w, height: alturaDe(w) }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
-    await comALojaEscolhida(ctx, loja ?? (S.nivel === 'gerente' ? NORTE.id : 'todas'));
-    await relogioEm(ctx, AGORA);
-    await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), token);
-    const page = await ctx.newPage();
-    const erros = [];
-    page.on('pageerror', (e) => erros.push(String(e?.message ?? e)));
-    await page.route('**/socket.io/**', (r) => r.abort());
-    // Um erro aqui dentro deixaria a tela esperando para sempre: ele aparece no fim da parte.
-    await page.route('**/api/v1/**', (route) =>
-      atender(route, S).catch((e) => {
-        if (!/closed|handled/i.test(String(e?.message))) S.desconhecidos.push(umaLinha(e?.message, 120));
-      }),
-    );
-    await page.goto(base + caminho);
-    await page.locator(espera).first().waitFor({ state: 'visible', timeout: 20000 });
-    return { ctx, page, erros, S, main: page.locator('main') };
-  }
-  /** O fim de cada parte: nenhum erro na página e nada pedido fora do que o servidor tem. */
-  async function fim({ ctx, page, erros, S }, onde) {
-    ok(!erros.length, `${onde}: sem erro na página${erros.length ? ` (${umaLinha(erros.join(' | '), 300)})` : ''}`);
-    ok(!S.desconhecidos.length, `${onde}: nada pedido fora das rotas${S.desconhecidos.length ? ` (${umaLinha(S.desconhecidos.join(', '), 300)})` : ''}`);
-    await page.close();
-    await ctx.close();
-  }
-  /** Uma parte: o erro nela aparece como falha, e as outras seguem. */
-  async function parte(nome, abre, passos) {
-    let t;
-    try {
-      t = await abre();
-      await passos(t);
-      await fim(t, nome);
-    } catch (e) {
-      ok(false, `${nome}: parou no meio (${umaLinha(e?.message, 300)})`);
-      await t?.ctx.close().catch(() => {});
-    }
-  }
+  const { conferir, esc, mostra, foi, semNada, abrir, fim, parte, emCadaLargura, janela, escrever, paginas, abreAba, nadaDoPapel, tirarFotos } = ajudantes({ nav, base, ok, foto });
 
   /** A gaveta do papel está pronta quando aparece "O que aconteceu", a última parte dela. */
   async function aberta(page, g) {
@@ -152,17 +40,6 @@ export default async function roteiroFiscalizacao({ nav, base, ok, foto, largura
     const t = await abrir(w, { S, caminho: `${CAMINHO}&abrir=${id}` });
     return { ...t, peca: await aberta(t.page, g) };
   }
-  /** Abre uma janela pelo botão da gaveta. */
-  async function janela(page, g, acao, titulo = acao, qual = painel) {
-    await botao(g, acao).click();
-    const d = qual(page, titulo);
-    await d.waitFor({ state: 'visible', timeout: 8000 });
-    return d;
-  }
-  const escrever = async (d, id, texto) => {
-    await d.locator(`#${id}`).fill('');
-    await d.locator(`#${id}`).pressSequentially(texto);
-  };
   /** Marca uma das escolhas pela caixa dela: embaixo do rótulo pode haver uma dica. */
   const escolher = (peca, rotulo) => peca.getByRole('radio', { name: new RegExp(`^${rotulo}`) }).check();
   /** A foto escolhida só vale depois da prévia. */
@@ -170,17 +47,8 @@ export default async function roteiroFiscalizacao({ nav, base, ok, foto, largura
     await d.locator(`#${id}`).setInputFiles(imagem());
     await d.getByAltText(`Prévia: ${rotulo}`, { exact: true }).waitFor({ state: 'visible', timeout: 10000 });
   };
-  const paginas = async (g, arquivos) => {
-    await g.getByLabel('Arquivo do papel', { exact: true }).setInputFiles(arquivos);
-    await botao(g, arquivos[0].mimeType === 'application/pdf' ? 'Tirar o PDF' : 'Mais uma página').waitFor({ state: 'visible', timeout: 15000 });
-  };
   const naParte = (page, nome) => botao(page.locator(PARTES), nome);
   const doFiscal = (S) => S.pedidos.filter((x) => x.includes('/fiscalizacao'));
-  async function nadaDoPapel(page, onde) {
-    const t = await tudoNaTela(page);
-    const achou = SO_DO_PRESIDENTE.filter((x) => t.includes(x));
-    ok(!achou.length, `${onde}: nada do papel para a gerência${achou.length ? ` (apareceu: ${umaLinha(achou.join(' | '), 300)})` : ''}`);
-  }
 
   // ── o servidor simulado é fiel ao gravado ──
   for (const [nome, filtro] of [['lista', {}], ['lista · busca', { busca: 'camara' }], ['lista · Loja Centro', { lojaId: CENTRO.id }], ['lista · urgentes da Loja Norte', { situacao: 'urgente', lojaId: NORTE.id }]])
@@ -189,12 +57,7 @@ export default async function roteiroFiscalizacao({ nav, base, ok, foto, largura
 
   // ── em cada largura, cada peça aberta ──
   async function naLargura(w) {
-    const tirar = async (page, nome, altura) => {
-      if (!LARGURAS_DA_FOTO.includes(w)) return;
-      if (altura) await page.setViewportSize({ width: w, height: altura });
-      await page.screenshot({ path: foto(`${nome}-${w}.png`) });
-      if (altura) await page.setViewportSize({ width: w, height: alturaDe(w) });
-    };
+    const tirar = tirarFotos(w);
     const alta = (noCelular, noPc) => (w < 700 ? noCelular : noPc);
 
     // a lista
@@ -400,22 +263,15 @@ export default async function roteiroFiscalizacao({ nav, base, ok, foto, largura
     await tirar(n.page, 'nenhum');
     await fim(n, `${w}, nenhum papel ainda`);
   }
-  for (const w of larguras) await naLargura(w).catch((e) => ok(false, `${w}: parou no meio (${umaLinha(e?.message, 300)})`));
+  await emCadaLargura(larguras, naLargura);
 
   // ── daqui em diante, numa largura: o que vai em cada envio e o que a tela faz com cada resposta ──
-  const W = 1280;
   const DO_AUTO = `${NO_CASO}protocolo`;
   const situacao = (main, nome) => main.getByRole('group', { name: 'Situação', exact: true }).getByRole('button', { name: new RegExp(`^${nome}`) });
   const osPapeis = (main) => main.locator('section[aria-labelledby="fiscal-papeis"]');
   const desligado = async (b, rotulo) => ok(await ate(() => b.isDisabled(), 3000), rotulo);
   /** Quantas vezes a tela leu este papel. */
   const lidas = (S, id) => S.pedidos.filter((x) => x === `GET /fiscalizacao/casos/${id}`).length;
-  /** O toque que abre um arquivo em outra aba. */
-  async function abreAba(page, tocar, rotulo) {
-    const [aba] = await Promise.all([page.waitForEvent('popup', { timeout: 8000 }), tocar()]);
-    ok(await ate(() => /^blob:/.test(aba.url())), `${rotulo} (${umaLinha(aba.url(), 60)})`);
-    await aba.close();
-  }
   async function soOQueDa(peca, g, onde) {
     const tem = [];
     for (const [acao, nome] of Object.entries(BOTAO_DA_ACAO)) if (await peca.getByRole('button', { name: nome, exact: true }).count()) tem.push(acao);
@@ -451,7 +307,7 @@ export default async function roteiroFiscalizacao({ nav, base, ok, foto, largura
   const soltarALista = segurar(lento, LISTA);
   await parte('a lista que não carregou', () => abrir(W, { S: lento }), async ({ S, page, main }) => {
     await mostra(main, ['Carregando os papéis do fiscal…'], 'a lista, abrindo');
-    await desligado(botao(main, 'Guardar um papel'), 'sem as lojas, o papel espera');
+    ok((await botao(main, 'O fiscal está aqui').isEnabled()) && (await ate(() => botao(main, 'Guardar um papel').isEnabled(), 3000)), 'a visita e o papel não esperam a lista: valem as lojas de Vencimentos');
     soltarALista();
     await mostra(main, ['Não consegui carregar os papéis agora. Os prazos seguem contando, e o aviso do dia seguro sai do mesmo jeito.'], 'a lista que não carregou diz que não carregou');
     await semNada(main, [NENHUM, 'Carregando os papéis do fiscal…'], 'a falha não vira "nenhum papel"');
@@ -872,8 +728,7 @@ export default async function roteiroFiscalizacao({ nav, base, ok, foto, largura
   // a gerência: a parte dela, do começo ao fim, e nada do papel
   await parte('a procura que acha', () => abrir(W), async ({ page, main }) => {
     await mostra(main, [R.lista.faixa.titulo], 'a lista do presidente');
-    const t = await tudoNaTela(page);
-    const achou = SO_DO_PRESIDENTE.filter((x) => t.includes(x));
+    const achou = await doPapelNaTela(page);
     ok(achou.length > 12, `a mesma procura acha o papel na tela do presidente (${achou.length} de ${SO_DO_PRESIDENTE.length})`);
   });
   await parte('a gerência', () => abrir(W, { S: servidor({ nivel: 'gerente' }), caminho: `${CAMINHO}&abrir=${ID.vigi}` }), async ({ S, page, main }) => {

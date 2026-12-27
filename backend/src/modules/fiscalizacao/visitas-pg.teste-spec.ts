@@ -222,7 +222,7 @@ export function provaDasVisitas(url: () => string): void {
       });
 
       it('"Avisar também o advogado": o recado fica pronto para o presidente mandar, e a gerente nem recebe o campo', async () => {
-        await abrir(l.marina);
+        const { id } = await abrir(l.marina);
         expect('advogado' in (await ver(l.sergio)).visitas[0]).toBe(false);
         const { versao } = await l.ajustes.ver(l.sergio);
         await l.ajustes.salvar(l.sergio, { versao, avisarAdvogado: true, lembrarFotos: false });
@@ -231,6 +231,10 @@ export function provaDasVisitas(url: () => string): void {
           mensagem: expect.stringContaining('O fiscal da Vigilância está na loja agora (Loja Centro)'), link: expect.stringContaining('5511960000001'), para: { quem: 'advogado', nome: 'Dr. Reis', temWhatsapp: true },
         });
         expect(['advogado' in dela.visitas[0], dela.lembrarFotos]).toEqual([false, false]);
+        // "Está na loja agora" deixa de valer quando ele sai, e na visita que ficou aberta de um dia para o outro.
+        expect('advogado' in (await l.visitas.ver(l.sergio, null, em('2027-04-09', '09:00'))).visitas[0]).toBe(false);
+        await l.visitas.saiu(l.marina, l.CENTRO, id, { versao: 1, saiu: true });
+        expect('advogado' in (await ver(l.sergio)).visitas[0]).toBe(false);
         await l.ajustes.salvar(l.sergio, { versao: versao + 1, avisarAdvogado: false, lembrarFotos: true });
       });
     });

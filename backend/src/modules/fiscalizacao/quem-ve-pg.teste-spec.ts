@@ -70,16 +70,19 @@ export function provaDeQuemVe(url: () => string): void {
       const v = await l.noDia(HOJE, () => l.visitas.comecar(l.marina, l.CENTRO, { chave: randomUUID(), orgao: 'vigilancia' }));
       const respostas = [
         v, await l.visitas.fiscal(l.marina, l.CENTRO, v.id, { versao: 1, nome: 'Ana Prado' }), await l.visitas.pergunta(l.marina, l.CENTRO, v.id, { chave: randomUUID(), texto: 'Tem laudo?' }),
-        await l.visitas.foto(l.marina, l.CENTRO, v.id, outraFoto()), await l.visitas.ver(l.marina, l.CENTRO), await l.visitas.saiu(l.marina, l.CENTRO, v.id, { versao: 2, saiu: true }),
+        await l.visitas.foto(l.marina, l.CENTRO, v.id, outraFoto()), await l.visitas.ver(l.marina, l.CENTRO),
       ];
+      // O presidente recebe o recado ao advogado, que só vale enquanto o fiscal está na loja.
+      const recado = async (): Promise<string | undefined> => (await l.visitas.ver(l.sergio, null)).visitas[0].advogado?.para.nome;
+      expect(await recado()).toBe('Dr. Reis');
+      respostas.push(await l.visitas.saiu(l.marina, l.CENTRO, v.id, { versao: 2, saiu: true }), await l.visitas.ver(l.marina, l.CENTRO));
+      expect(await recado()).toBeUndefined();
       respostas.forEach(nadaDoPapel);
       for (const orgao of ORGAOS) {
         const { papeis, ...resto } = await l.mostrar.listar(l.marina, l.CENTRO, { orgao });
-        // "Está com a contabilidade" é onde o registro dos empregados mora: não é quem responde a papel nenhum.
+        // "Peça à contabilidade" é onde o registro dos empregados mora: não é quem responde a papel nenhum.
         nadaDoPapel([resto, papeis.filter((p) => p.id !== 'registro')]);
       }
-      // O presidente recebe o recado ao advogado, e continua vendo o papel na lista dele.
-      expect((await l.visitas.ver(l.sergio, null)).visitas[0].advogado?.para.nome).toBe('Dr. Reis');
       nadaDoPapel(await l.visitas.orientou(l.marina, l.CENTRO, v.id, { versao: 3, texto: 'Pôr a tampa no lixo' }));
       const lista = (await l.casos.listar(l.marina, l.CENTRO)) as ListaDoGerente;
       nadaDoPapel(lista);

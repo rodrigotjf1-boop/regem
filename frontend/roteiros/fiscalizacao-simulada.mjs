@@ -1,4 +1,5 @@
-// O servidor simulado da Fiscalização (`fiscalizacao.mjs`): Vencimentos com os papéis de fiscal ligados.
+// O servidor simulado da Fiscalização (`fiscalizacao.mjs`): Vencimentos com os papéis de fiscal ligados. "O fiscal está aqui" entra por cima dele
+// (`fiscalizacao-visita-simulada.mjs`), por `daVisita`.
 //
 // AS RESPOSTAS SÃO AS DO SERVIDOR: `fiscalizacao-respostas.json` guarda o que a API devolveu num banco de teste, gravado pela `fiscalizacao-pg.spec.ts`
 // (GRAVAR_RESPOSTAS=1), que também reprova se um campo mudar (V47, ERR-1919). O resto de Vencimentos é o do roteiro das certidões, com os papéis do leitor
@@ -97,6 +98,8 @@ export function servidor({ governo = false, leitor = false, ...mudou } = {}) {
     /** O que o "Guardar um papel" devolve. */
     mandar: gerente ? 'mandar · gerente' : 'mandar',
     ajustes: R.ajustes,
+    /** rota → quem responde por ela, antes deste aqui: `undefined` deixa seguir. */
+    daVisita: {},
     /** rota → a promessa que a PRÓXIMA chamada espera (`segurar`). */
     portoes: {},
     /** rota → quantas vezes ainda responde 500. */
@@ -198,12 +201,14 @@ function agir(S, rota, id, corpo) {
   const pedido = JSON.stringify([rota, id, corpo]);
   if (S.ultimo?.pedido === pedido) return S.ultimo.denovo;
   const r = passo(S, rota, id, corpo);
-  if (r && !r.code) S.ultimo = { pedido, denovo: rota === MANDAR ? { ...r, jaEstava: true } : r };
+  if (r && !r.code) S.ultimo = { pedido, denovo: 'jaEstava' in r ? { ...r, jaEstava: true } : r };
   return r;
 }
 
 /** Grava a ação e diz a resposta: a do servidor, com o id e a versão da gaveta seguinte. */
 function passo(S, rota, id, corpo) {
+  const daVisita = S.daVisita[rota]?.(S, id, corpo);
+  if (daVisita !== undefined || !EH_ACAO.has(rota)) return daVisita ?? null;
   if (S.nivel === 'gerente') {
     if (rota === MANDAR) return R[S.mandar];
     const seguinte = DA_GERENCIA[rota]?.(corpo);
@@ -246,6 +251,8 @@ const DE_VENCIMENTOS = {
   'GET /vencimentos/:id': (S, id) => (id === O_AUTO.id ? O_AUTO : R['recusa · não encontrado']),
   'GET /vencimentos/:id/arquivo': 'pdf',
   'GET /vencimentos/leitor/mandados/:id/arquivo': 'pdf',
+  // A planilha das medidas, que a visita mostra ao fiscal: ela é da cozinha.
+  'GET /cozinha/medidas/planilha.pdf': 'pdf',
   [CAIXA]: (S) => (S.gavetas[ID.chegou] === 'chegou, com o leitor' ? R['leitor · mandados'] : { total: 0, itens: [] }),
   'POST /vencimentos/leitor/mandados/:id/ler': () => L['mandado · lido'],
   'POST /vencimentos/leitor/conta': () => L['mandado · lido'].leitura,
@@ -281,7 +288,7 @@ export async function atender(route, S) {
 
   const id = p.match(UUID)?.[0];
   if (deLa) return deLa === 'pdf' ? arquivoPdf(route) : devolver(route, deLa(S, id));
-  if (EH_ACAO.has(rota)) {
+  if (corpo && (EH_ACAO.has(rota) || S.daVisita[rota])) {
     const r = agir(S, rota, id, corpo);
     if (r) {
       if (!(S.perdidas[rota] > 0)) return devolver(route, r);
@@ -289,6 +296,8 @@ export async function atender(route, S) {
       return route.abort('failed');
     }
   }
+  const lida = corpo ? undefined : S.daVisita[rota]?.(S, id, Object.fromEntries(u.searchParams));
+  if (lida !== undefined) return devolver(route, lida);
   switch (rota) {
     case PORTA:
       return devolver(route, S.disponivel);

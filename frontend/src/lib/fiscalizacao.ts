@@ -346,7 +346,8 @@ export const A_FOLGA_FICA_LA = 'Os dias de folga deste papel ficam em Fiscaliza�
 
 // ── as recusas ───────────────────────────────────────────────────────────────
 
-/** As recusas em que o papel já não está como a pessoa viu: a tela lê de novo e diz como ele ficou. */
+/** As recusas em que o papel ou a visita já não está como a pessoa viu: a tela lê de novo e diz como ficou. */
 export const PEDE_RELER: ReadonlySet<string> = new Set([
   'MUDOU', 'JA_CONFERIDO', 'FALTA_CONFERIR', 'JA_ENTREGUE', 'FALTA_ENTREGAR', 'JA_ENCERRADO', 'NADA_A_DESFAZER', 'NAO_CABE', 'SEM_PAPEL', 'PAPEL_NAO_ENCONTRADO', 'JA_FEITO', 'PONTO_NAO_ENCONTRADO',
+  'VISITA_ACABOU', 'VISITA_NAO_ENCONTRADA',
 ]);

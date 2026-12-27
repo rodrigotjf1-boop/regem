@@ -216,6 +216,7 @@ export function provaDoRoteiro(url: () => string): void {
       doRoteiro('visitas · avisado', await ver());
       doRoteiro('lista · gerente, com a visita', await lista(l.paulo));
       doRoteiro('lista · com a visita', await lista());
+      doRoteiro('comecar · já estava', await naHora('10:20', () => l.visitas.comecar(l.paulo, l.NORTE, { chave: randomUUID(), orgao: 'vigilancia' })));
       doRoteiro('visitas · presidente', await ver(l.sergio));
       const { versao: v } = await l.ajustes.ver(l.sergio);
       await l.ajustes.salvar(l.sergio, { versao: v, avisarAdvogado: true });
@@ -227,6 +228,7 @@ export function provaDoRoteiro(url: () => string): void {
       doRoteiro('visitas · olhando', await ver(l.paulo, '10:36'));
       const procon = await naHora('10:37', () => l.visitas.comecar(l.paulo, l.NORTE, { chave: randomUUID(), orgao: 'procon' }));
       doRoteiro('visitas · dois fiscais', await ver(l.paulo, '10:38'));
+      doRoteiro('recusa · já há uma dele', await recusa(() => l.visitas.corrigir(l.paulo, l.NORTE, procon.id, { versao: 1, orgao: 'vigilancia' })));
       doRoteiro('corrigir a visita', await naHora('10:38', async () => l.visitas.corrigir(l.paulo, l.NORTE, procon.id, { versao: 1, orgao: 'bombeiros' })));
       doRoteiro('visitas · corrigida', await ver(l.paulo, '10:39'));
       await l.visitas.engano(l.paulo, l.NORTE, procon.id, 2);
@@ -239,6 +241,11 @@ export function provaDoRoteiro(url: () => string): void {
       doRoteiro('orientou', await naHora('11:15', () => l.visitas.orientou(l.paulo, l.NORTE, id, { versao: naSaida, texto: 'Trocar o cesto de lixo da cozinha', ate: '2027-05-08' })));
       doRoteiro('lista · gerente, depois da visita', await lista(l.paulo));
       doRoteiro('recusa · a visita acabou', await recusa(() => l.visitas.pergunta(l.paulo, l.NORTE, id, { chave: randomUUID(), texto: 'E o alvará?' })));
+
+      // Quem abriu foi o próprio presidente: ninguém precisa avisá-lo.
+      const dele = await naHora('11:30', () => l.visitas.comecar(l.sergio, null, { chave: randomUUID(), orgao: 'vigilancia', lojaId: l.CENTRO }));
+      doRoteiro('visitas · o presidente abriu', await ver(l.sergio, '11:31'));
+      await l.visitas.engano(l.sergio, null, dele.id, 1);
     });
 
     it('nada do papel do fiscal está nas respostas guardadas para a gerência', async () => {

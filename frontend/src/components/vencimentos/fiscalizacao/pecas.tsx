@@ -25,11 +25,15 @@ export interface DaJanela {
 /** Não chegou a sair daqui: a foto não abriu, por exemplo. A frase vai inteira para a tela. */
 export class NaoMandou extends Error {}
 
+/** A resposta não chegou, ou o servidor caiu no meio: ninguém sabe se valeu. */
+export const semResposta = (e: unknown): boolean => !(e instanceof ApiError) || e.status === 0 || (e.status >= 500 && !e.code);
+
 /**
  * Manda a ação e trata cada resposta: deu certo, o papel já não está como a pessoa viu, ou a resposta não chegou. Todo toque daqui pode ser repetido: o servidor reconhece
- * o mesmo pedido e devolve o que já foi feito (V149). Por isso, sem resposta, a tela diz para tocar de novo (V142).
+ * o mesmo pedido e devolve o que já foi feito (V149). Por isso, sem resposta, a tela diz para tocar de novo (V142). `ficaSeMudou`: outra pessoa mexeu no meio, e o que esta
+ * escreveu continua na janela, para o toque seguinte valer sobre o de agora.
  */
-export function useEnvio({ aoFechar, aoMudar }: DaJanela) {
+export function useEnvio({ aoFechar, aoMudar, ficaSeMudou = false }: DaJanela & { ficaSeMudou?: boolean }) {
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState('');
   const mandar = async <T,>(chamar: () => Promise<T>, feito: (r: T) => void) => {
@@ -39,6 +43,10 @@ export function useEnvio({ aoFechar, aoMudar }: DaJanela) {
     try {
       feito(await chamar());
     } catch (e) {
+      if (ficaSeMudou && e instanceof ApiError && e.code === 'MUDOU') {
+        setErro(handleApiError(e));
+        return aoMudar();
+      }
       if (e instanceof ApiError && e.code && PEDE_RELER.has(e.code)) {
         toast.error(handleApiError(e), 9000);
         aoMudar();
@@ -46,13 +54,12 @@ export function useEnvio({ aoFechar, aoMudar }: DaJanela) {
         return;
       }
       if (e instanceof NaoMandou) return setErro(e.message);
-      const semResposta = !(e instanceof ApiError) || e.status === 0 || (e.status >= 500 && !e.code);
-      setErro(semResposta ? 'Não tive resposta do Regem. Confira a internet e toque de novo: o que já foi feito não se repete.' : handleApiError(e));
+      setErro(semResposta(e) ? 'Não tive resposta do Regem. Confira a internet e toque de novo: o que já foi feito não se repete.' : handleApiError(e));
     } finally {
       setEnviando(false);
     }
   };
-  return { enviando, erro, setErro, mandar };
+  return { enviando, erro, mandar };
 }
 
 /** Os erros só aparecem depois do primeiro toque em guardar, e o foco vai para o primeiro campo que falta: no celular, ele pode estar fora da tela. */
@@ -64,6 +71,9 @@ export function useTentativa<T extends HTMLElement>() {
   }, [vez]);
   return { caixa, tentou: vez > 0, tentar: () => setVez((n) => n + 1) };
 }
+
+/** O recado no pé do formulário: há campo marcado, ou o que o servidor respondeu. O dos campos sai sozinho quando a pessoa acerta o último. */
+export const recadoDoPe = (marcados: object, erro: string): string => (Object.keys(marcados).length ? 'Confira os campos marcados.' : erro);
 
 /**
  * O botão tocado pode sair da tela com a leitura nova: sem isto, quem usa o teclado ou o leitor de tela voltaria ao começo da página. O foco perdido vai para `id`, sem
@@ -96,7 +106,7 @@ export const NO_ALTO = 'fiscal-caso';
 /** O limite do servidor para uma foto ou um comprovante. */
 const LIMITE_DA_FOTO = 5 * 1024 * 1024;
 /** A foto vira um JPG menor; o PDF vai como está. */
-async function abrirAFoto(arquivo: File): Promise<{ arquivo: File; url: string | null }> {
+export async function abrirAFoto(arquivo: File): Promise<{ arquivo: File; url: string | null }> {
   if (ehPdf(arquivo)) {
     if (arquivo.size > LIMITE_DA_FOTO) throw new Error('O PDF passa de 5 MB. Mande uma foto do papel.');
     return { arquivo, url: null };

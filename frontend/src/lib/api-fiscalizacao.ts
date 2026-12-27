@@ -9,6 +9,7 @@ import { LETRAS } from './fiscalizacao';
 import type {
   AjustesDaFiscalizacao, CasoAberto, ComoDecidiu, ComoEntregou, ComoVemOPrazo, CorpoDoCaso, corpoDosAjustes, FiltroDaSituacao, Guardado, ListaDosPapeis, Mandado, Orgao, Responde,
 } from './fiscalizacao';
+import type { MostrarNaTela, VisitasNaTela } from './visita-do-fiscal';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -54,7 +55,7 @@ async function chamar(caminho: string, metodo: 'GET' | 'POST' | 'PUT' = 'GET', c
 }
 const ler = async <T>(caminho: string): Promise<T> => (await (await chamar(caminho)).json()) as T;
 const enviar = async <T>(metodo: 'POST' | 'PUT', caminho: string, corpo?: unknown): Promise<T> => (await (await chamar(caminho, metodo, corpo)).json()) as T;
-const no = (onde: 'casos' | 'pontos', id: string, acao = '') => `/${onde}/${encodeURIComponent(id)}${acao ? `/${acao}` : ''}`;
+const no = (onde: 'casos' | 'pontos' | 'visitas', id: string, acao = '') => `/${onde}/${encodeURIComponent(id)}${acao ? `/${acao}` : ''}`;
 
 /** O formulário: o campo que não veio não vai. */
 function formulario(campos: Readonly<Record<string, string | number | boolean | undefined>>, arquivos: readonly { campo: string; arquivo: File }[]): FormData {
@@ -112,6 +113,19 @@ export const apiFiscal = {
   desfazerFeito: (id: string) => enviar<{ ok: true }>('POST', no('pontos', id, 'desfazer')),
   tirarDaLista: (id: string) => enviar<{ ok: true }>('POST', no('pontos', id, 'tirar')),
   foto: (id: string) => anexo(`/fotos/${encodeURIComponent(id)}`, 'foto'),
+
+  // "O fiscal está aqui"
+  visitas: () => ler<VisitasNaTela>('/visitas'),
+  mostrar: (orgao: Orgao, lojaId: string | null) => ler<MostrarNaTela>(`/mostrar?${new URLSearchParams({ orgao, ...(lojaId ? { lojaId } : {}) })}`),
+  comecar: (c: { chave: string; orgao: Orgao; lojaId?: string }) => enviar<Guardado & { jaEstava: boolean }>('POST', '/visitas', { chave: c.chave, orgao: c.orgao, lojaId: c.lojaId }),
+  corrigirQuemVeio: (id: string, versao: number, orgao: Orgao) => enviar<Guardado>('PUT', no('visitas', id), { versao, orgao }),
+  quemEOFiscal: (id: string, c: { versao: number; nome?: string | null; matricula?: string | null }) =>
+    enviar<Guardado>('POST', no('visitas', id, 'fiscal'), { versao: c.versao, nome: c.nome, matricula: c.matricula }),
+  perguntou: (id: string, c: { chave: string; texto: string }) => enviar<{ ok: true }>('POST', no('visitas', id, 'perguntas'), { chave: c.chave, texto: c.texto }),
+  fotoDaVisita: (id: string, foto: File) => enviar<{ ok: true }>('POST', no('visitas', id, 'fotos'), formulario({}, comFoto(foto))),
+  saiu: (id: string, versao: number, saiu: boolean) => enviar<Guardado>('POST', no('visitas', id, 'saiu'), { versao, saiu }),
+  soOrientou: (id: string, c: { versao: number; texto?: string; ate?: string }) => enviar<Guardado>('POST', no('visitas', id, 'orientou'), { versao: c.versao, texto: c.texto, ate: c.ate }),
+  foiEngano: (id: string, versao: number) => enviar<Guardado>('POST', no('visitas', id, 'engano'), { versao }),
 
   ajustes: () => ler<AjustesDaFiscalizacao>('/ajustes'),
   salvarAjustes: (corpo: ReturnType<typeof corpoDosAjustes>) => enviar<AjustesDaFiscalizacao>('PUT', '/ajustes', corpo),

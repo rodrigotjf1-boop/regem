@@ -205,7 +205,7 @@ const DE_CADA_ORGAO: Record<Orgao, readonly ((t: OQueALojaTem, q: QuemMostra) =>
   procon: [cardapio, () => confira('codigo', 'Código do Consumidor', 'Um exemplar à vista do cliente'), taxaDeServico, notas],
   trabalho: [
     ponto,
-    () => ({ id: 'registro', nome: 'Registro dos empregados', sub: 'Está com a contabilidade', tom: 'info', rotulo: 'Com a contadora', portas: [] }),
+    () => ({ id: 'registro', nome: 'Registro dos empregados', sub: 'Peça à contabilidade', tom: 'info', rotulo: 'Com a contabilidade', portas: [] }),
     () => foraDoRegem('riscos', 'Programa de riscos'), () => foraDoRegem('equipamento', 'Entrega de equipamento'), () => foraDoRegem('exames', 'Datas dos exames'),
   ],
   bombeiros: [
