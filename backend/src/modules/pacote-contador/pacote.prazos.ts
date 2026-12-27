@@ -48,6 +48,11 @@ export const JORNADA_ATE = '2027-01-15';
 const COMPARA_ATE_O_DIA = 20;
 export const comparaAte = (mes: string): string => `${mesSeguinte(mes)}-${COMPARA_ATE_O_DIA}`;
 export const aindaCompara = (mes: string, hoje: string): boolean => hoje <= comparaAte(mes);
+/** O mês mais novo que já não se compara. */
+export function jaNaoCompara(hoje: string): string {
+  const ultimo = mesFechado(hoje);
+  return aindaCompara(ultimo, hoje) ? mesSeguinte(ultimo, -1) : ultimo;
+}
 
 // ─── O link ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 

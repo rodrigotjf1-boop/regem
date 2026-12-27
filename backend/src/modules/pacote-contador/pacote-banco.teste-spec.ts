@@ -10,6 +10,7 @@ import { PacoteBaixarService } from './pacote-baixar.service';
 import { PacoteComparacaoService } from './pacote-comparacao.service';
 import { PacoteCorrecaoService } from './pacote-correcao.service';
 import { correioDeMentira } from './pacote-correio.teste-spec';
+import { PacoteDiaService } from './pacote-dia.service';
 import { PacoteEnvioService } from './pacote-envio.service';
 import { PacoteFontesService } from './pacote-fontes.service';
 import { PacoteLojaService } from './pacote-loja.service';
@@ -50,13 +51,13 @@ const DO_CENARIO = [
 
 /** O que o banco carimba no pacote com o relógio dele, e a tela mostra como dia e hora. */
 const CARIMBOS: Readonly<Record<string, readonly string[]>> = {
-  pacote_pessoa: ['confirmado_em'], pacote_mes: ['mandado_em'], pacote_envio: ['criado_em', 'parado_em', 'pediu_outro_em'], pacote_arquivo: ['feito_em'], pacote_abertura: ['aberta_em'], pacote_recibo: ['recebido_em'],
+  pacote_pessoa: ['confirmado_em'], pacote_mes: ['lido_em', 'mandado_em'], pacote_parte: ['lida_em'], pacote_envio: ['criado_em', 'parado_em', 'pediu_outro_em'], pacote_arquivo: ['feito_em'], pacote_abertura: ['aberta_em'], pacote_recibo: ['recebido_em'],
   pacote_correcao: ['mandada_em'], pacote_mudanca: ['vista_em'], pacote_pergunta: ['criado_em', 'respondida_em'], pacote_pedido: ['criado_em', 'resolvido_em'], pacote_recado: ['criado_em'],
   pacote_evento: ['criado_em'],
 };
 /** Soma o primeiro argumento às outras colunas, quando elas acabaram de ser carimbadas (ou, no vencimento, sempre). */
 const ACERTAR_RELOGIO = `
-  create function acertar_relogio() returns trigger language plpgsql as $$
+  create or replace function acertar_relogio() returns trigger language plpgsql as $$
   declare nova jsonb := to_jsonb(new); valor timestamptz;
   begin
     for i in 2 .. tg_nargs - 1 loop
@@ -117,6 +118,7 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   const baixar = new PacoteBaixarService(c.db, fontes, arquivos);
   const pagina = new PacotePaginaService(c.db, mes, pessoas, whatsapp, baixar, c.auditoria);
   const meses = new PacoteMesesService(c.db, mes, envio, recados, arquivos, baixar);
+  const dia = new PacoteDiaService(c.db, mes, comparacao, envio, recados);
   let n = 0;
 
   /** Uma linha, com o id dela de volta. O objeto e a lista vão como JSON. */
@@ -324,11 +326,21 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
    * um link, que sai do dia do teste, passa ao relógio do banco, que é quem diz se ele ainda vale. Sem isto, a spec dependeria do dia em que roda.
    */
   const acertarRelogios = async (): Promise<void> => {
-    const [{ salto, volta }] = await q('select ($1::timestamptz - clock_timestamp())::text as salto, (clock_timestamp() - $1::timestamptz)::text as volta', [hoje]);
+    const [{ salto, volta }] = await q('select ($1::timestamptz - clock_timestamp())::text as salto, (clock_timestamp() - $1::timestamptz)::text as volta', [new Date().toISOString()]);
     await q(ACERTAR_RELOGIO);
     for (const [tabela, colunas] of Object.entries(CARIMBOS))
-      await q(`create trigger carimbo_no_dia_do_teste before insert or update on ${tabela} for each row execute function acertar_relogio('${salto}', 'agora', ${colunas.map((x) => `'${x}'`).join(', ')})`);
-    await q(`create trigger vence_no_relogio_do_banco before insert on pacote_envio for each row execute function acertar_relogio('${volta}', 'sempre', 'vence_em')`);
+      await q(`create or replace trigger carimbo_no_dia_do_teste before insert or update on ${tabela} for each row execute function acertar_relogio('${salto}', 'agora', ${colunas.map((x) => `'${x}'`).join(', ')})`);
+    await q(`create or replace trigger vence_no_relogio_do_banco before insert on pacote_envio for each row execute function acertar_relogio('${volta}', 'sempre', 'vence_em')`);
+  };
+
+  /** Passa a outro dia: o relógio do JavaScript, o que o banco carimba daqui em diante e, esse tanto mais perto, o que vence pelo relógio dele. */
+  const irPara = async (dia: string, hora = '09:00'): Promise<void> => {
+    const chega = new Date(as(dia, hora));
+    const passou = `${(chega.getTime() - Date.now()) / 1000} seconds`;
+    jest.setSystemTime(chega);
+    await acertarRelogios();
+    for (const [tabela, colunas] of [['pacote_envio', ['vence_em']], ['pacote_mes', ['proxima_em']], ['pacote_recado', ['proxima_em', 'pego_em']]] as const)
+      await q(`update ${tabela} set ${colunas.map((x) => `${x} = ${x} - $1::interval`).join(', ')}`, [passou]);
   };
 
   const subir = async (): Promise<void> => {
@@ -347,8 +359,8 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   };
   const { SCHEMA, pool, db, auditados, auditoria, relatorios, cruzar, auditou } = c;
   return {
-    SCHEMA, pool, db, q, auditados, auditoria, relatorios, cruzar, auditou, fontes, secullum, inserir, novaEmpresa, semearDezembro, subir, descer,
-    correio, pin, whatsapp, recados, pessoas, ajustes, mes, comparacao, envio, correcao, loja, fotos, arquivos, baixar, pagina, meses,
+    SCHEMA, pool, db, q, auditados, auditoria, relatorios, cruzar, auditou, fontes, secullum, inserir, novaEmpresa, semearDezembro, subir, descer, irPara,
+    correio, pin, whatsapp, recados, pessoas, ajustes, mes, comparacao, envio, correcao, loja, fotos, arquivos, baixar, pagina, meses, dia,
   };
 }
 export type CasaDoPacote = Awaited<ReturnType<ReturnType<typeof montarPacote>['novaEmpresa']>>;

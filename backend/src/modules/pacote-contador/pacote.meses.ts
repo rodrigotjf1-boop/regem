@@ -171,6 +171,7 @@ const FRASES: Readonly<Record<AcaoDoMes, (x: Dito) => string>> = {
   mudou: ({ d }) => `${quantos(d.linhas, 'linha mudou', 'linhas mudaram')} depois do envio: ${partesNaFrase(d.partes)}.`,
   correcao: ({ quem, d }) => `${quem} mandou a correção ${d.numero} a ${nomes(d.pessoas, 5)}, com ${quantos(d.linhas, 'linha', 'linhas')}.`,
   arquivos_apagados: ({ d }) => `Os links venceram, e os arquivos com dado da equipe se apagaram: ${partesNaFrase(d.partes)}.`,
+  ponto_resumido: () => 'A comparação deste mês acabou: do ponto, o Regem guardou só o total de cada pessoa.',
   abriu: ({ pessoa, d }) => `${pessoa} abriu o link${d.vez > 1 ? ` pela ${d.vez}ª vez` : ''}.`,
   recebido: ({ pessoa, d }) => `${pessoa} confirmou ${[...(d.mes ? ['o pacote'] : []), ...(d.correcoes ? [d.correcoes === 1 ? 'a correção' : `${d.correcoes} correções`] : [])].join(' e ')}.`,
   pergunta: ({ pessoa }) => `${pessoa} avisou que falta uma coisa.`,

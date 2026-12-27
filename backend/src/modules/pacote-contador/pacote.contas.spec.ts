@@ -1,7 +1,7 @@
 import { abaixoDeZero, comValor, leituraQueVale, naVirada, totalDaContagem, type Leitura, type Movimento } from './pacote.contagem';
 import { comACorrecao, efeitoDe, oQueMudou, type LinhaGuardada } from './pacote.correcao';
 import { filtrarPartes, O_QUE_VAI_DE_FABRICA, partesDe, partesDoMes, PARTES, semQuemReceba, situacaoDaParte, type LinhaDaLista } from './pacote.partes';
-import { aindaCompara, cobrancaDevida, dasVence, diaDeCobrar, diaDoAviso, folhaFecha, janelaDaContagem, mesAMontar, mesFechado, ultimoDiaDoMes, valeAte } from './pacote.prazos';
+import { aindaCompara, cobrancaDevida, dasVence, diaDeCobrar, diaDoAviso, folhaFecha, janelaDaContagem, jaNaoCompara, mesAMontar, mesFechado, ultimoDiaDoMes, valeAte } from './pacote.prazos';
 import { aSoma, type DoCanal } from './pacote.soma';
 import { comoChamarCada, diasJuntos, emQueDias, mesComAno, nomesDeArquivo, quandoFoi, quantos } from './pacote.textos';
 import { CANAIS, CENTRO, NORTE, SEM_NOTA } from './pacote.exemplo.teste-spec';
@@ -76,6 +76,7 @@ describe('os dias do pacote', () => {
     expect(valeAte('2027-01-05', 7)).toBe('2027-01-12');
     expect(aindaCompara('2026-12', '2027-01-20')).toBe(true);
     expect(aindaCompara('2026-12', '2027-01-21')).toBe(false);
+    expect(['2026-12-31', '2027-01-01', '2027-01-20', '2027-01-21', '2027-02-01'].map(jaNaoCompara)).toEqual(['2026-11', '2026-11', '2026-11', '2026-12', '2026-12']);
     expect(janelaDaContagem('2026-12')).toEqual({ de: '2026-12-31', ate: '2027-01-05' });
   });
   it('cobra em 3 e em 7 dias, uma vez cada; a que ficou para trás não se junta à de hoje', () => {

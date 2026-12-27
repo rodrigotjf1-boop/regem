@@ -151,12 +151,14 @@ describe('o que aconteceu, em frases', () => {
       linha('mandado', { partes: 1, pessoas: ['Ivo Braga'], faltas: 0, valeDias: 7 }), linha('outro_link', { partes: 4, novas: 0 }), linha('outro_link', { partes: 4, novas: 1 }),
       linha('cobrada', { de: 'mes' }), linha('cobrada', { de: 'correcao' }, null), linha('pedido', { para: ['Marina Costa'], coisas: 3 }), linha('respondida'),
       linha('mudou', { linhas: 2, partes: ['ponto', 'estoque'] }, null, null), linha('correcao', { numero: 1, linhas: 1, pessoas: ['Paulo Siqueira'] }), linha('arquivos_apagados', { partes: ['ponto', 'equipe'] }, null, null),
+      linha('ponto_resumido', {}, null, null),
     ]).toEqual([
       'O Regem montou o pacote, com 4 coisas por resolver.', 'O Regem montou o pacote, completo.', 'Lia Prado mandou o pacote a Rita Moraes e Paulo Siqueira: 10 partes, com 1 coisa faltando.',
       'Lia Prado mandou o pacote a Ivo Braga: 1 parte.', 'Lia Prado mandou outro link a Rita Moraes.', 'Lia Prado mandou outro link a Rita Moraes, com 1 parte pela primeira vez.',
       'Lia Prado cobrou de Rita Moraes o recibo.', 'O Regem cobrou de Rita Moraes o recibo da correção.', 'Lia Prado pediu 3 coisas a Marina Costa.', 'Lia Prado respondeu a pergunta de Rita Moraes.',
       '2 linhas mudaram depois do envio: ponto do mês e contagem de 31/12.', 'Lia Prado mandou a correção 1 a Paulo Siqueira, com 1 linha.',
       'Os links venceram, e os arquivos com dado da equipe se apagaram: ponto do mês e mudanças da equipe.',
+      'A comparação deste mês acabou: do ponto, o Regem guardou só o total de cada pessoa.',
     ]);
   });
   it('o que a pessoa do escritório fez', () => {

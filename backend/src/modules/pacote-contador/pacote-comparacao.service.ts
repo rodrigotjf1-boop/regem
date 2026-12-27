@@ -4,7 +4,7 @@ import type { Executor } from './fontes/comum';
 import { PacoteMesService, type AoVivo } from './pacote-mes.service';
 import { anotar, naVezDaEmpresa, O_REGEM } from './pacote.comum';
 import type { Mudanca } from './pacote.correcao';
-import { gravarMudancas, lerArquivos, lerMes, lerRetratos, type MesGuardado, type NovoArquivo } from './pacote.guardado';
+import { gravarMudancas, lerArquivos, lerMes, lerRetratos, marcarODia, type MesGuardado, type NovoArquivo } from './pacote.guardado';
 import { PARTES, type ParteId } from './pacote.partes';
 import { aMandar, type Historico, type Mudou } from './pacote.recebimento';
 import { mudancasDesde, type DeAgora, type Linhas } from './pacote.retrato';
@@ -63,13 +63,17 @@ export class PacoteComparacaoService {
     return c;
   }
 
-  /** O que a comparação achou passa a ser o que está por mandar. Falso: o mês mudou enquanto ela lia, e a próxima compara de novo. */
-  gravar(tenantId: string, c: Comparado): Promise<boolean> {
+  /**
+   * O que a comparação achou passa a ser o que está por mandar. Falso: o mês mudou enquanto ela lia, e a próxima compara de novo. `dia`: a da rotina, uma por dia; a de outra
+   * instância que chegou antes vale.
+   */
+  gravar(tenantId: string, c: Comparado, dia?: string): Promise<boolean> {
     return naVezDaEmpresa(this.db, tenantId, async (tx) => {
       const m = await lerMes(tx, tenantId, c.mes.mes, true);
-      if (m?.versao !== c.mes.versao) return false;
+      if (m?.versao !== c.mes.versao || (dia && m.lidoDia === dia)) return false;
       const novas = await gravarMudancas(tx, tenantId, m.id, c.partes.map((p) => p.id), mudancasDe(c));
       if (novas.length) await anotar(tx, tenantId, O_REGEM, { acao: 'mudou', mesId: m.id, detalhe: { linhas: novas.length, partes: PARTES.filter((p) => novas.includes(p)) } });
+      if (dia) await marcarODia(tx, tenantId, m.id, dia);
       return true;
     });
   }

@@ -6,7 +6,7 @@ import { noPeriodoDeDias } from '../../common/fuso-sql';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
-import { conflito, exigirPresidente, linhas, mudou, naoAchei, quemFaz, recusa, type Executor } from '../governo/governo.comum';
+import { conflito, exigirPresidente, linhas, mudou, naoAchei, quemFaz, recusa, type Executor, type QuemFaz } from '../governo/governo.comum';
 import { CobrarDto, MandarDto, OutroLinkDto } from './dto/pacote.dto';
 import { lerAjustes } from './pacote-ajustes.service';
 import { PacoteComparacaoService, type Refeitos } from './pacote-comparacao.service';
@@ -15,15 +15,15 @@ import { fraseDoRecado, PacotePessoasService, type PessoaNaTela } from './pacote
 import { PacotePinService } from './pacote-pin.service';
 import { PacoteRecadosService } from './pacote-recados.service';
 import { partesNaFrase, quantasFaltam } from './pacote.composicao';
-import { anotar, auditar, exigirDisponivel, naVezDaEmpresa, origemDe } from './pacote.comum';
+import { anotar, auditar, exigirDisponivel, naVezDaEmpresa, O_REGEM, origemDe } from './pacote.comum';
 import { asQueVao, conferidas, conferirOEnviar, semQuemRecebaEmPalavras, versaoDoMes } from './pacote.envio';
 import {
   gravarArquivos, gravarLeitura, gravarRetratos, gravarSoma, historicoDe, lerArquivos, lerMes, lerMeses, mesPara, resumosDasPartes, soEstasPartes, type MesGuardado,
 } from './pacote.guardado';
 import { mandarLink } from './pacote.links';
-import { cobradaNoDia, fraseDoQueSaiu, mudouDepoisDoEnvio, naoCobra, type LinkMandado } from './pacote.mandado';
+import { cobradaNoDia, cobrancaPara, fraseDoQueSaiu, mudouDepoisDoEnvio, naoCobra, type LinkMandado, type NaoCobra } from './pacote.mandado';
 import { PARTES, partesDe, partesDoMes, type ParteId } from './pacote.partes';
-import { partesDoLink, quemRecebeu, type Envio, type PartesDoLink } from './pacote.recebimento';
+import { partesDoLink, quemRecebeu, type Envio, type PartesDoLink, type QuemRecebeu } from './pacote.recebimento';
 import { retratar } from './pacote.retrato';
 import { comMaiuscula, daPessoa, mesEscrito, quandoFoi, soONome } from './pacote.textos';
 
@@ -158,7 +158,9 @@ export class PacoteEnvioService {
     return this.oQueSaiu(tenantId, m, d.chave);
   }
 
-  /** "Cobrar" (PC-10): o recibo que falta, por e-mail, uma vez por dia. Já faz parte do envio que o presidente aprovou, e não pede o PIN. */
+  // ─── A cobrança do recibo (PC-10) ─────────────────────────────────────────────────────────────────────────
+
+  /** "Cobrar": o recibo que falta, por e-mail, uma vez por dia. Já faz parte do envio que o presidente aprovou, e não pede o PIN. */
   async cobrar(u: AuthUser, mesPedido: string, corpo: unknown): Promise<Cobrada> {
     exigirDisponivel();
     exigirPresidente(u);
@@ -179,15 +181,10 @@ export class PacoteEnvioService {
         if (ja.mes !== m.id || ja.pessoaId !== d.pessoaId || ja.texto !== texto) throw chaveUsada();
         return { recado: ja.id as string, envioId: ja.envioId as string, nova: false };
       }
-      const h = (await historicoDe(tx, tenantId, [m.id])).get(m.id)!;
-      const q = quemRecebeu(h).find((x) => x.id === d.pessoaId);
-      if (!q) throw naoAchei('O pacote deste mês não foi a esta pessoa.', 'PESSOA_NAO_ENCONTRADA');
-      const recados = await this.recados.situacoes(tx, tenantId, 'envio_id', h.envios.map((e) => e.id));
-      const nao = naoCobra(q, { conferida: await aMesma(tx, tenantId, { id: q.id }), cobradaHoje: cobradaNoDia(recados, q.id, hojeISO()) });
-      if (nao) throw conflito(nao.frase, nao.code);
-      const recado = await this.recados.porNaFila(tx, tenantId, { canal: 'email', tipo: 'cobranca', pessoaId: q.id, envioId: q.envio.id, texto, chave });
-      await anotar(tx, tenantId, quem, { acao: 'cobrada', mesId: m.id, pessoaId: q.id, detalhe: { de: q.espera } });
-      return { recado, envioId: q.envio.id, nova: true };
+      const r = await this.quemSeCobra(tx, tenantId, m.id, d.pessoaId);
+      if (!r) throw naoAchei('O pacote deste mês não foi a esta pessoa.', 'PESSOA_NAO_ENCONTRADA');
+      if (r.nao) throw conflito(r.nao.frase, r.nao.code);
+      return { recado: await this.porACobranca(tx, tenantId, m.id, r.q, { quem, texto, chave }), envioId: r.q.envio.id, nova: true };
     });
     await this.recados.levarJa([feito.recado]);
     if (feito.nova) await auditar(this.auditoria, tenantId, quem, 'cobranca', m.id, { mes: m.mes }, origemDe(u));
@@ -195,6 +192,32 @@ export class PacoteEnvioService {
     const [p] = linhas(await this.db.execute(sql`select nome from pacote_pessoa where id = ${d.pessoaId}::uuid and tenant_id = ${tenantId}::uuid`));
     const recado = fraseDoRecado(r);
     return { mes: m.mes, frase: fraseDoQueSaiu(`Cobrança mandada a ${soONome(p.nome)}.`, [{ pessoaId: d.pessoaId, nome: p.nome, recado }]), recado };
+  }
+
+  /** A do dia certo, pela rotina: `dias` depois deste link. Falso: enquanto ela esperava a vez, deixou de ser preciso. */
+  async cobrarNoDia(tenantId: string, c: { mesId: string; mes: string; pessoaId: string; envioId: string; dias: number }): Promise<boolean> {
+    const recado = await naVezDaEmpresa(this.db, tenantId, async (tx) => {
+      const r = await this.quemSeCobra(tx, tenantId, c.mesId, c.pessoaId);
+      if (!r || r.nao || r.q.envio.id !== c.envioId) return null;
+      return this.porACobranca(tx, tenantId, c.mesId, r.q, { quem: O_REGEM, texto: cobrancaPara(r.q, c.mes), chave: `cobranca:${c.envioId}:${c.dias}` });
+    });
+    if (recado) await this.recados.levarJa([recado]);
+    return !!recado;
+  }
+
+  /** Em que pé esta pessoa está agora, e por que não se cobra dela. Nulo: o pacote deste mês não foi a ela. */
+  private async quemSeCobra(tx: Executor, tenantId: string, mesId: string, pessoaId: string): Promise<{ q: QuemRecebeu; nao: NaoCobra | null } | null> {
+    const h = (await historicoDe(tx, tenantId, [mesId])).get(mesId)!;
+    const q = quemRecebeu(h).find((x) => x.id === pessoaId);
+    if (!q) return null;
+    const recados = await this.recados.situacoes(tx, tenantId, 'envio_id', h.envios.map((e) => e.id));
+    return { q, nao: naoCobra(q, { conferida: await aMesma(tx, tenantId, { id: q.id }), cobradaHoje: cobradaNoDia(recados, q.id, hojeISO()) }) };
+  }
+
+  private async porACobranca(tx: Executor, tenantId: string, mesId: string, q: QuemRecebeu, c: { quem: QuemFaz; texto: string; chave: string }): Promise<string> {
+    const recado = await this.recados.porNaFila(tx, tenantId, { canal: 'email', tipo: 'cobranca', pessoaId: q.id, envioId: q.envio.id, texto: c.texto, chave: c.chave });
+    await anotar(tx, tenantId, c.quem, { acao: 'cobrada', mesId, pessoaId: q.id, detalhe: { de: q.espera } });
+    return recado;
   }
 
   // ─── As conferências ───────────────────────────────────────────────────────────────────────────────────────────────────

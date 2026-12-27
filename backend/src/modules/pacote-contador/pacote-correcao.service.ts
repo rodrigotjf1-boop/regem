@@ -16,7 +16,7 @@ import { PacoteRecadosService } from './pacote-recados.service';
 import { partesNaFrase } from './pacote.composicao';
 import { anotar, auditar, exigirDisponivel, naVezDaEmpresa, origemDe } from './pacote.comum';
 import { conferidas, versaoDaCorrecao } from './pacote.envio';
-import { gravarArquivos, gravarCorrecao, gravarLinhas, gravarMudancas, historicoDe, lerMes, resumosDasPartes, type MesGuardado } from './pacote.guardado';
+import { andarAVersao, gravarArquivos, gravarCorrecao, gravarLinhas, gravarMudancas, historicoDe, lerMes, resumosDasPartes, type MesGuardado } from './pacote.guardado';
 import { mandarLink } from './pacote.links';
 import { PARTE, PARTES, type ParteId } from './pacote.partes';
 import { aMandar, quemRecebeACorrecao, type Historico } from './pacote.recebimento';
@@ -93,7 +93,7 @@ export class PacoteCorrecaoService {
       const correcao = await gravarCorrecao(tx, tenantId, m.id, { partes: vao.map((p) => p.id), chave: d.chave, quem });
       for (const p of vao) await gravarLinhas(tx, tenantId, m.id, p.id, corrigidas(p.id, p.foi, p.agora, p.mudancas.map((x) => x.chave)));
       if (refeitos.partes.length) await gravarArquivos(tx, tenantId, m.id, refeitos.partes, refeitos.arquivos);
-      await tx.execute(sql`update pacote_mes set versao = versao + 1, atualizado_em = clock_timestamp() where id = ${m.id}::uuid and tenant_id = ${tenantId}::uuid`);
+      await andarAVersao(tx, tenantId, m.id);
       const recados: string[] = [];
       for (const r of recebem)
         recados.push(await mandarLink(tx, this.recados, {

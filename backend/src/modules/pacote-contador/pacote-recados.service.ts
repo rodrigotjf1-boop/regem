@@ -6,6 +6,7 @@ import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { codigoDoErro, linhas, listaPg, type Executor } from '../governo/governo.comum';
 import { PacoteWhatsappService } from './pacote-whatsapp.service';
 import { partesNaFrase } from './pacote.composicao';
+import { EM_DIA } from './pacote.guardado';
 import { codigoDoContato, enderecoDe, urlDoPacote } from './pacote.link';
 import { PARTES, partesDe, type Cuida, type ParteId } from './pacote.partes';
 import { avisoDaTroca, emailDaCobranca, emailDaCorrecao, emailDeOutroLink, emailDoContato, emailDoMes, whatsappDoContato, type Email } from './pacote.recados';
@@ -190,17 +191,13 @@ export class PacoteRecadosService {
     return r.canal === 'whatsapp' ? { para: r.para, whatsapp } : { para: r.para, email };
   }
 
-  /** O link do mês, o da correção, o outro link e a cobrança. `emDia`: a pessoa já confirmou o mês e cada correção das partes dela, e não há o que cobrar. */
+  /** O link do mês, o da correção, o outro link e a cobrança. */
   private async doEnvio(r: DaFila): Promise<Pronto | null> {
     const cobranca = r.tipo === 'cobranca';
     const [v] = linhas(await this.db.execute(sql`
       select v.nome, v.cuida, v.tipo, v.partes, to_char(v.vale_ate, 'YYYY-MM-DD') as "valeAte", v.vence_em > now() as vale, m.mes, p.email, right(p.whatsapp, 2) as final, e.nome as empresa,
              (select count(*)::int from pacote_mudanca x where x.correcao_id = v.correcao_id and x.parte = any(v.partes)) as linhas,
-             (select array_agg(q.parte) from pacote_parte q where q.mes_id = v.mes_id and not q.ligada) as "semLigar",
-             exists (select 1 from pacote_recibo b where b.mes_id = v.mes_id and b.pessoa_id = v.pessoa_id and b.correcao_id is null)
-               and not exists (
-                 select 1 from pacote_mudanca x where x.mes_id = v.mes_id and x.correcao_id is not null and x.parte = any(v.partes)
-                    and not exists (select 1 from pacote_recibo b where b.mes_id = v.mes_id and b.pessoa_id = v.pessoa_id and b.correcao_id = x.correcao_id)) as "emDia"
+             (select array_agg(q.parte) from pacote_parte q where q.mes_id = v.mes_id and not q.ligada) as "semLigar", ${EM_DIA} as "emDia"
         from pacote_envio v
         join pacote_mes m on m.id = v.mes_id and m.tenant_id = v.tenant_id
         join pacote_pessoa p on p.id = v.pessoa_id and p.tenant_id = v.tenant_id and p.removida_em is null and p.confirmado_em is not null

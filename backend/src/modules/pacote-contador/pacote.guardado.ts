@@ -10,7 +10,7 @@ import type { Mudanca } from './pacote.correcao';
 import type { ArquivoDoPacote, TipoDeArquivo } from './pacote.fatos';
 import { PARTES, type Cuida, type ParteId } from './pacote.partes';
 import type { Correcao, Envio, Historico, Mudou, PorQueParou, Recibo } from './pacote.recebimento';
-import { abrir, fechar, type Conteudo, type Linhas, type Retrato } from './pacote.retrato';
+import { abrir, fechar, resumidas, type Conteudo, type Linhas, type Retrato } from './pacote.retrato';
 import type { ASoma } from './pacote.soma';
 
 const data = (v: unknown): Date | null => (v ? new Date(v as string) : null);
@@ -18,7 +18,7 @@ const naOrdem = <T extends { parte: ParteId }>(L: T[]): T[] => L.sort((a, b) => 
 
 // ─── O mês ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** `soma` e `empresa` são do dia da última leitura guardada: num mês mandado, do dia do envio. */
+/** `soma` é da última leitura guardada: num mês mandado, do dia do envio. `empresa` é o nome dela no dia do envio, para os arquivos; antes dele, nulo. */
 export type MesGuardado = {
   id: string; mes: string; faltas: number; soma: ASoma | null; empresa: string | null; lidoEm: Date | null; lidoDia: string | null; mandadoEm: Date | null; mandadoPor: string | null;
   chave: string | null; versao: number;
@@ -44,12 +44,22 @@ export async function mesPara(tx: Executor, tenantId: string, mes: string): Prom
 }
 
 /** O que a última leitura disse do mês: quantas coisas faltam e a soma. `dia`: o da rotina, que lê uma vez por dia. */
-export async function gravarLeitura(tx: Executor, tenantId: string, mesId: string, l: { em: Date; dia: string | null; faltas: number; soma: ASoma | null; empresa: string }): Promise<void> {
+export async function gravarLeitura(tx: Executor, tenantId: string, mesId: string, l: { em: Date; dia: string | null; faltas: number; soma: ASoma | null; empresa: string | null }): Promise<void> {
   await tx.execute(sql`
     update pacote_mes
        set montado_em = coalesce(montado_em, clock_timestamp()), lido_em = ${l.em.toISOString()}::timestamptz, lido_dia = coalesce(${l.dia}::date, lido_dia), faltas = ${l.faltas},
            numeros = ${JSON.stringify({ soma: l.soma, empresa: l.empresa })}::jsonb, erros = 0, proxima_em = null, atualizado_em = clock_timestamp()
      where id = ${mesId}::uuid and tenant_id = ${tenantId}::uuid`);
+}
+
+/** A rotina olhou neste dia um mês que já foi. O que ele guarda do dia do envio fica como está. */
+export async function marcarODia(tx: Executor, tenantId: string, mesId: string, dia: string): Promise<void> {
+  await tx.execute(sql`
+    update pacote_mes set lido_dia = ${dia}::date, erros = 0, proxima_em = null, atualizado_em = clock_timestamp() where id = ${mesId}::uuid and tenant_id = ${tenantId}::uuid`);
+}
+/** "O que foi" mudou: quem comparava o mês neste instante compara de novo. */
+export async function andarAVersao(tx: Executor, tenantId: string, mesId: string): Promise<void> {
+  await tx.execute(sql`update pacote_mes set versao = versao + 1, atualizado_em = clock_timestamp() where id = ${mesId}::uuid and tenant_id = ${tenantId}::uuid`);
 }
 
 /** A soma acompanha as vendas: quando elas só vão ao escritório depois do envio do mês, a soma passa a ser a da leitura que foi. */
@@ -186,7 +196,37 @@ export async function gravarLinhas(tx: Executor, tenantId: string, mesId: string
   await tx.execute(sql`update pacote_parte set linhas = ${fechar(l)} where mes_id = ${mesId}::uuid and tenant_id = ${tenantId}::uuid and parte = ${parte}`);
 }
 
+// ─── O que não se guarda para sempre ─────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * De `pacote_arquivo a`: o que tem dado da equipe e nenhum link no prazo leva mais. O link que parou (cinco códigos errados, o contato trocado) conta até vencer:
+ * quem o recebeu ainda espera outro.
+ */
+export const A_APAGAR = sql`a.pessoal and a.conteudo is not null and not exists (
+  select 1 from pacote_envio v where v.mes_id = a.mes_id and v.tenant_id = a.tenant_id and a.parte = any(v.partes) and v.vence_em > clock_timestamp())`;
+/** Ficam o nome, o tamanho e o resumo de cada um. Devolve as partes que perderam o arquivo. */
+export async function apagarOsVencidos(tx: Executor, tenantId: string, mesId: string): Promise<ParteId[]> {
+  const r = linhas(await tx.execute(sql`
+    update pacote_arquivo a set conteudo = null, apagado_em = clock_timestamp() where a.mes_id = ${mesId}::uuid and a.tenant_id = ${tenantId}::uuid and ${A_APAGAR} returning a.parte`));
+  return PARTES.filter((p) => r.some((x) => x.parte === p));
+}
+
+/** Do ponto que foi, fica só o total de cada pessoa. A versão anda: quem comparava com as linhas de antes compara de novo. Falso: já estava resumido. */
+export async function resumirOPonto(tx: Executor, tenantId: string, mesId: string): Promise<boolean> {
+  const [ponto] = await lerRetratos(tx, tenantId, mesId, ['ponto']);
+  if (!ponto?.linhas || ponto.linhas.resumidas) return false;
+  await gravarLinhas(tx, tenantId, mesId, 'ponto', resumidas('ponto', ponto.linhas));
+  await andarAVersao(tx, tenantId, mesId);
+  return true;
+}
+
 // ─── A história dos links ────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** De `pacote_envio v`: a pessoa já confirmou o mês e cada correção das partes deste link, e não há o que cobrar dela. */
+export const EM_DIA = sql`(exists (select 1 from pacote_recibo b where b.mes_id = v.mes_id and b.pessoa_id = v.pessoa_id and b.correcao_id is null)
+  and not exists (
+    select 1 from pacote_mudanca x where x.mes_id = v.mes_id and x.correcao_id is not null and x.parte = any(v.partes)
+       and not exists (select 1 from pacote_recibo b where b.mes_id = v.mes_id and b.pessoa_id = v.pessoa_id and b.correcao_id = x.correcao_id)))`;
 
 /** Os links, os recibos, as correções e o que mudou, de um ou de vários meses. O nome de cada pessoa é o de agora. */
 export async function historicoDe(ex: Executor, tenantId: string, mesIds: readonly string[]): Promise<Map<string, Historico>> {
