@@ -116,6 +116,25 @@ descrever('robô calado numa conversa (Postgres)', () => {
     expect((await estadoDaPausa(db, T, CEL_LOCAL)).pausado).toBe(false);
   });
 
+  it('ERR-2057: o caso que ninguém pegou cala 15 min; o que alguém pegou, o prazo da loja — na conversa e na lista', async () => {
+    const [c] = await q(
+      `insert into atendimento_chamado (tenant_id, tipo, telefone, status, criado_em) values ($1, 'humano', $2, 'aberto', now() - interval '20 minutes') returning id`,
+      [T, CEL_55],
+    );
+    const daLista = async () => (await pausasDaLoja(db, T)).get('21987654321');
+    expect(await estadoDaPausa(db, T, CEL_SEM_9)).toMatchObject({ pausado: false, chamado: { id: c.id } });
+    expect(await daLista()).toMatchObject({ pausado: false, chamado: { id: c.id } });
+    const [pessoa] = await q(`insert into colaborador (tenant_id, nome) values ($1, 'Pessoa Teste') returning id`, [T]);
+    try {
+      await q(`update atendimento_chamado set responsavel_id = $2 where id = $1`, [c.id, pessoa.id]);
+      expect(await estadoDaPausa(db, T, CEL_SEM_9)).toMatchObject({ pausado: true, motivo: 'chamado', chamado: { assumido: true } });
+      expect(await daLista()).toMatchObject({ pausado: true, chamado: { assumido: true } });
+    } finally {
+      await q(`delete from atendimento_chamado where id = $1`, [c.id]);
+      await q(`delete from colaborador where id = $1`, [pessoa.id]);
+    }
+  });
+
   it('resolver o chamado encerra também a pausa do atendente que estava no prazo', async () => {
     await pausarPeloAtendente(db, { tenantId: T, telefone: CEL_LOCAL, motivo: 'atendente' });
     expect((await estadoDaPausa(db, T, CEL_55)).pausado).toBe(true);

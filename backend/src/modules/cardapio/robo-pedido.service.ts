@@ -46,6 +46,7 @@ export const RESPOSTA_DO_PEDIDO_NO_CHAT = {
     'No chat do iFood e da 99 o cliente já tem o pedido feito pela plataforma: não se monta, não se muda e não se cancela pedido aqui. Use o campo pedido da mensagem para dizer a situação; para mudar, trocar ou cancelar, chame a equipe (chamar_atendente).',
 };
 import { chaveTelefone, sqlChaveTelefone } from '../../common/telefone-chave';
+import { horaNoFuso } from '../../common/data';
 import { ehServidorLocal } from '../../common/modo';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { definirAnotadorDaConfirmacao } from '../whatsapp/juntar-mensagens';
@@ -114,6 +115,8 @@ import {
   primeiroDito,
   quandoEntraram,
   formaDitaNaPorta,
+  perguntaDaForma,
+  soOPix,
 } from './robo-pedido';
 import {
   ACAO_DO_RESUMO,
@@ -194,6 +197,7 @@ import {
   textoDaConferenciaPelaDevolucao,
   vaiPelaDevolucao,
   semPedidoFeitoPorAqui,
+  REFAZER_O_QUE_VENCEU,
   type PedidoDeOutroCanal,
 } from './robo-mudanca';
 import { DevolucaoPixService } from './devolucao-pix.service';
@@ -429,12 +433,28 @@ export const agendamentoDoCarrinho = (c: { entrega?: unknown } | null | undefine
  * 1x COMBO KIDS" —, e "o último que chegou a sair" quando os pedidos mais novos do cliente foram cancelados (sem isso, o
  * pedido de 2 meses atrás pareceu outro pedido).
  */
-export function comoFalarDoUltimo(u: { quando: string; itens: string[]; canceladosDepois?: number }): string {
+export function comoFalarDoUltimo(u: { numero?: string; quando: string; itens: string[]; canceladosDepois?: number; venceuNoPix?: boolean }): string {
   const itens = u.itens.join(', ');
+  if (u.venceuNoPix) return `O pedido nº ${u.numero ?? ''} (${itens}) foi cancelado porque o Pix não foi pago no prazo de 10 minutos. ${REFAZER_O_QUE_VENCEU}`;
   const de = u.quando ? `, de ${u.quando},` : '';
   return u.canceladosDepois
     ? `Diga a data e que é o último que chegou a sair (os mais novos foram cancelados): "O último pedido seu que chegou a sair${de} foi ${itens}. Quer repetir ou fazer outro?"`
     : `Diga a data: "O seu último pedido${de} foi ${itens}. Quer repetir ou fazer outro?"`;
+}
+
+/** O pedido que o prazo do Pix cancelou (`expirarPixNaoPagos` grava "…não recebido no prazo (10 min)") nas últimas 3 horas. */
+const VENCEU_NO_PIX = sql`coalesce(${pedidoExterno.status} = 'cancelado' and ${pedidoExterno.statusPagamento} = 'aguardando'
+  and ${pedidoExterno.motivoCancelamento} ilike '%no prazo%' and ${pedidoExterno.criadoEm} > now() - interval '3 hours', false)`;
+
+/**
+ * Até quando o Pix do pedido vale ("22h31"): os 10 minutos contam da criação do pedido (`expirarPixNaoPagos`). Faltando menos de
+ * 1 minuto, null — o cliente não chega a abrir o banco, e o código que ele pagasse depois cairia num pedido cancelado.
+ */
+export function pixDoPedidoValeAte(criadoEm: unknown, agora: Date = new Date()): string | null {
+  const c = criadoEm instanceof Date ? criadoEm : new Date(String(criadoEm ?? ''));
+  if (Number.isNaN(c.getTime())) return null;
+  const vence = new Date(c.getTime() + 10 * 60_000);
+  return vence.getTime() - agora.getTime() >= 60_000 ? horaNoFuso(vence).replace(':', 'h') : null;
 }
 
 /** "amanhã (sexta), 19:30" — o horário agendado do pedido em montagem como o cliente lê (ou nada, sem agendamento). */
@@ -1568,8 +1588,32 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     } catch (e: any) {
       this.logger.warn(`[robo-pedido] o pedido de outro canal não foi lido — vai o motivo de sempre (${e?.message ?? e})`);
     }
-    const m = semPedidoFeitoPorAqui(outro, quer);
+    const m = semPedidoFeitoPorAqui(outro, quer, outro ? null : await this.pedidoQueVenceuNoPix(ctx, cli));
     return quer === 'cancelar' && !m.chamaEquipe ? recusa(m.motivo, m.mensagem) : this.naoMuda(m);
+  }
+
+  /** O último pedido do cardápio deste cliente, quando foi o prazo do Pix que o cancelou há pouco (ERR-2050). Falhou a leitura: null. */
+  private async pedidoQueVenceuNoPix(ctx: Contexto, cli: ClienteDaConversa): Promise<{ numero: string | null } | null> {
+    try {
+      const peloTelefone = sql`${sqlChaveTelefone(sql`${pedidoExterno.clienteTelefone}`)} = ${ctx.conversa.chave}`;
+      const [p] = await this.db
+        .select({ displayId: pedidoExterno.displayId, numero: pedidoExterno.numero, venceu: sql<boolean>`${VENCEU_NO_PIX}` })
+        .from(pedidoExterno)
+        .where(
+          and(
+            eq(pedidoExterno.tenantId, ctx.cfg.tenantId),
+            eq(pedidoExterno.canal, 'cardapio'),
+            isNull(pedidoExterno.deletedAt),
+            cli?.id ? or(peloTelefone, eq(pedidoExterno.clienteId, cli.id)) : peloTelefone,
+          ),
+        )
+        .orderBy(desc(pedidoExterno.criadoEm))
+        .limit(1);
+      return p?.venceu === true ? { numero: String(p.displayId ?? p.numero ?? '').replace(/^#/, '').trim() || null } : null;
+    } catch (e: any) {
+      this.logger.warn(`[robo-pedido] o pedido que venceu no Pix não foi lido (${e?.message ?? e})`);
+      return null;
+    }
   }
 
   private async pedidoFeitoDaConversa(ctx: Contexto, cli: ClienteDaConversa): Promise<{ p: PedidoFeito; ped: any } | null> {
@@ -1657,6 +1701,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       // P1b-2 (FP-3): o Pix ainda não pago (o pedido espera o Pix para ir à loja) — a MESMA condição de `trocarPixPelaEntrega`.
       pixAguardando: ped.status === 'novo' && ped.statusPagamento === 'aguardando' && !ped.pago && (!ped.sinalStatus || ped.sinalStatus === 'nao'),
       pixCancelavel: !ped.gatewayPaymentId || ped.gatewayProvider === 'mercadopago',
+      pixValeAte: pixDoPedidoValeAte(ped.criadoEm),
       // Só com o servidor da loja ligado: sem ele, ou a nuvem aceita (e a situação daqui já é a verdadeira) ou o pedido está lá, sem
       // sinal (`lojaSemSinal`).
       aceitoNaLoja: ped.status === 'novo' && aceiteAvisado && quemAplica !== 'nuvem',
@@ -2971,6 +3016,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       return this.naoMuda({ motivo: 'indisponivel', mensagem: 'A mudança do pedido não está disponível agora.', chamaEquipe: true });
     const f = await this.pedidoFeitoDaConversa(ctx, await this.clienteDaConversa(ctx));
     if (!f) return this.semPedidoFeito(ctx, await this.clienteDaConversa(ctx), 'mudar'); // o de outro canal: o motivo certo (ERR-1892)
+    // O código de novo (ERR-2050): não muda nada no pedido — vale também com o ajuste desligado e no banco que não deixa cancelar.
+    if (f.p.pixAguardando && soOPix(dito)) return this.pixDeNovo(ctx, f);
     const motivo = motivoParaNaoMudar(f.p, null, 'forma');
     if (motivo) return this.naoMuda(motivo);
     // Quem só retira pagando antes (mig 629) não troca o Pix que ainda espera pelo pagamento no balcão.
@@ -2981,7 +3028,11 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     // P1b (FP-2, FP-7b): o Pix AGORA vale com o pedido na loja, "O robô cobra no Pix" ligado e o serviço do Pix do item novo.
     // P1b-2: o pedido que ainda espera o Pix dele não ganha outro — o código que já saiu vale.
     const semPix = f.p.pixAguardando
-      ? { motivo: 'pix_esperando', mensagem: `O Pix do ${noPedido(f.p.numero)} já está esperando o pagamento: o código que mandei vale 10 minutos.`, chamaEquipe: false }
+      ? {
+          motivo: 'pix_esperando',
+          mensagem: `O ${noPedido(f.p.numero)} já espera o Pix do valor inteiro (${reais(f.p.total)}): não dá para pagar só uma parte dele no Pix. As saídas: pagar esse Pix (observacao = "pix" manda o código de novo) ou passar tudo para a ${f.p.tipo === 'retirada' ? 'retirada' : 'entrega'}, em uma ou em duas formas (ex.: cartão e dinheiro).`,
+          chamaEquipe: false,
+        }
       : (motivoDoPixAgora(f.p) ?? (this.adicionalPix ? null : { motivo: 'pix_agora', mensagem: `O Pix agora do ${noPedido(f.p.numero)} é com a equipe da loja.`, chamaEquipe: true }));
     const lido = formaDitaNaPorta(menu, f.p.tipo === 'retirada' ? 'retirada' : 'entrega', dito, { comPix: !semPix });
     if (!lido.ok) {
@@ -3035,6 +3086,24 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       criadaEm: new Date().toISOString(),
     };
     return this.seguirForma(ctx, f, m, { nova: true });
+  }
+
+  /**
+   * O PIX DO PEDIDO DE NOVO (ERR-2050, a noite de 26/12/2026: um cliente pediu o código três vezes e o pedido venceu): o pedido
+   * ainda espera o pagamento → o MESMO código, pelo caminho da página do pedido (`pagarPedidoPublico`: a chave de idempotência é a
+   * do pedido, nunca uma segunda cobrança). Com o prazo acabado, o código não vai: as saídas que ainda valem.
+   */
+  private async pixDeNovo(ctx: Contexto, f: { p: PedidoFeito; ped: any }) {
+    const n = noPedido(f.p.numero);
+    if (!f.p.pixValeAte) {
+      const naPorta = !motivoParaNaoMudar(f.p, null, 'forma');
+      return recusa(
+        'pix_venceu',
+        `O prazo do Pix do ${n} acabou (10 minutos) e o sistema vai cancelar o pedido sozinho. ${naPorta ? `Ofereça pagar na ${f.p.tipo === 'retirada' ? 'retirada' : 'entrega'}, que o pedido segue para a loja (acao = pedido_pagamento com a forma), ou refazer o pedido.` : 'Ofereça refazer o pedido.'}`,
+      );
+    }
+    const pix = await this.mandarPixDoPedido(ctx, f.ped, f.p.pixValeAte);
+    return { ok: true, feito: pix?.pixEnviado ? 'o código do Pix foi mandado de novo' : 'o Pix do pedido', numero: f.p.numero, ...(pix ?? {}), orientacao: pix?.orientacaoDoPix ?? null };
   }
 
   /**
@@ -3884,6 +3953,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
    * O ÚLTIMO pedido do cliente, pronto para repetir (pedido do dono, 31/10/2026: "no primeiro contato, verificar se o
    * cliente já está no sistema e os últimos pedidos para indicar repetir"): o mais recente não cancelado. Só entra o que
    * ainda está à venda, com as opções que o produto ainda tem; o que saiu fica em `foraDoCardapio`. Sem nada: null.
+   * O que o prazo do Pix cancelou há pouco conta (ERR-2050): o cliente quis esse pedido — é ele que se refaz, não o de antes.
    */
   private async ultimoPedidoDoCliente(
     ctx: Contexto,
@@ -3896,12 +3966,19 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
     foraDoCardapio: string[];
     linhas: Omit<Linha, 'linha'>[];
     canceladosDepois: number;
+    venceuNoPix: boolean;
   } | null> {
     if (!cli?.id) return null;
     const [p] = await this.db
-      .select({ displayId: pedidoExterno.displayId, numero: pedidoExterno.numero, itens: pedidoExterno.itens, criadoEm: pedidoExterno.criadoEm })
+      .select({
+        displayId: pedidoExterno.displayId,
+        numero: pedidoExterno.numero,
+        itens: pedidoExterno.itens,
+        criadoEm: pedidoExterno.criadoEm,
+        venceuNoPix: sql<boolean>`${VENCEU_NO_PIX}`,
+      })
       .from(pedidoExterno)
-      .where(and(eq(pedidoExterno.tenantId, ctx.cfg.tenantId), eq(pedidoExterno.clienteId, cli.id), ne(pedidoExterno.status, 'cancelado')))
+      .where(and(eq(pedidoExterno.tenantId, ctx.cfg.tenantId), eq(pedidoExterno.clienteId, cli.id), or(ne(pedidoExterno.status, 'cancelado'), VENCEU_NO_PIX)))
       .orderBy(desc(pedidoExterno.criadoEm))
       .limit(1);
     // Teste do dono (19/11/2026): o último que chegou a sair era de 02/09 e os 58 depois dele, cancelados — o robô disse
@@ -3957,6 +4034,7 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       foraDoCardapio: fora,
       linhas,
       canceladosDepois: Number(depois?.n) || 0,
+      venceuNoPix: p!.venceuNoPix === true,
     };
   }
 
@@ -4368,6 +4446,8 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       const naRetirada = tipo === 'retirada' ? await this.recusaDaRetirada(ctx, false) : null;
       const f = acharForma(menu, tipo, dto?.forma, soPixNoPedido(menu, atual) || naRetirada?.code === 'RETIRADA_PAGAR_ANTES');
       if (!f.ok && naRetirada?.code === 'RETIRADA_PAGAR_ANTES') return this.semMudar(ctx, menu, recusa('forma', naRetirada.message, { formas: f.opcoes }));
+      // "Cartão" na loja com crédito e débito: a pergunta é qual, não "não está no cardápio" (ERR-2049).
+      if (!f.ok && f.motivo === 'qual') return this.semMudar(ctx, menu, recusa('qual_forma', perguntaDaForma(f.opcoes), { formas: f.opcoes }));
       if (!f.ok) {
         const link = this.cardapio.linkDoCardapio(ctx.token);
         return this.semMudar(
@@ -5352,10 +5432,12 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
    * aguardando o pagamento — gera a cobrança pelo MESMO caminho da página do pedido (`pagarPedidoPublico`: o gateway da
    * loja, 10 minutos, o cancelamento do não pago) e manda ao cliente o texto e, numa mensagem só, o código copia e cola
    * (como o Pix do adicional). Não saiu? O robô recebe o código para mandar; sem código, a orientação de chamar a equipe.
+   * `valeAte` ("22h31"): é a SEGUNDA vez do mesmo código — o prazo é o que resta, não outros 10 minutos.
    */
   private async mandarPixDoPedido(
     ctx: Contexto,
     ped: any,
+    valeAte?: string,
   ): Promise<{ pixEnviado: boolean; pixCopiaECola?: string; orientacaoDoPix: string } | null> {
     if (!ped?.id || ped.pago === true) return null;
     // O agendado fica GARANTIDO no horário; o normal SEGUE PARA A LOJA (o pedido Pix nasce "aguardando" o pagamento).
@@ -5367,13 +5449,13 @@ export class RoboPedidoService implements OnModuleInit, OnModuleDestroy {
       const codigo = String(r?.pix?.qrCode ?? '').trim();
       if (!codigo) throw new Error('a cobrança voltou sem o código');
       const texto = [
-        `Aqui está o Pix de ${reais(Number(ped.total ?? 0))} do pedido nº ${ped.displayId ?? ped.numero ?? ''} 👇`,
-        `Vale por 10 minutos. Assim que o pagamento cair, ${depoisDoPix}.`,
+        `Aqui está ${valeAte ? 'de novo ' : ''}o Pix de ${reais(Number(ped.total ?? 0))} do pedido nº ${ped.displayId ?? ped.numero ?? ''} 👇`,
+        `Vale ${valeAte ? `até ${valeAte}` : 'por 10 minutos'}. Assim que o pagamento cair, ${depoisDoPix}.`,
       ].join('\n');
       const ok = (await this.enviarResumo(ctx, texto)) && (await this.enviarResumo(ctx, codigo));
       return ok
-        ? { pixEnviado: true, orientacaoDoPix: `O código Pix JÁ FOI ENVIADO: diga só que ${depoisDoPix} quando o Pix entrar, em até 10 minutos.` }
-        : { pixEnviado: false, pixCopiaECola: codigo, orientacaoDoPix: 'Mande o pixCopiaECola numa mensagem só com ele e diga que vale por 10 minutos.' };
+        ? { pixEnviado: true, orientacaoDoPix: `O código Pix JÁ FOI ENVIADO: diga só que ${depoisDoPix} quando o Pix entrar, ${valeAte ? `até ${valeAte}` : 'em até 10 minutos'}.` }
+        : { pixEnviado: false, pixCopiaECola: codigo, orientacaoDoPix: `Mande o pixCopiaECola numa mensagem só com ele e diga que vale ${valeAte ? `até ${valeAte}` : 'por 10 minutos'}.` };
     } catch (e: any) {
       this.logger.warn(`Pix do pedido ${ped.id} não gerado: ${e?.message ?? e}`);
       return {

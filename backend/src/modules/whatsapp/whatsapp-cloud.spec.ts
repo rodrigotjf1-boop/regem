@@ -155,6 +155,55 @@ describe('WhatsappCloudService — portões do recebimento', () => {
     expect(enviados[0]).toMatchObject({ tipo: 'image', texto: 'esse aqui', midiaId: 'media-1' });
   });
 
+  // A noite de 26/12/2026 (ERR-2051): quem só consertava a mensagem ouvia "não consegui ler". O corpo é o da doc da Meta
+  // (webhooks/reference/messages/edit): o texto novo em `edit.message`, o id da que mudou em `edit.original_message_id`.
+  const corrigida = (texto: string | null, id = 'wamid.EDITADA') => {
+    const e: any = evento();
+    e.entry[0].changes[0].value.messages = [
+      {
+        from: DE,
+        id,
+        type: 'edit',
+        timestamp: '1756200000',
+        edit: { original_message_id: 'wamid.ANTES', message: texto === null ? { type: 'text' } : { type: 'text', text: { body: texto } } },
+      },
+    ];
+    return e;
+  };
+  it('a mensagem corrigida vai ao robô com o texto novo e o aviso de que é correção; na conversa fica com o lápis', async () => {
+    const { svc, enviados, gravadas } = comLoja(LOJA, [{ texto: 'quero 2 x-bacon' }]);
+    await svc.processar(corrigida('quero 3 x-bacon'));
+    expect(gravadas).toEqual([expect.objectContaining({ tipo: 'edit', texto: '✏️ quero 3 x-bacon' })]);
+    expect(enviados).toHaveLength(1);
+    expect(enviados[0].tipo).toBe('text'); // junta com as seguidas, como fala
+    expect(enviados[0].texto).toMatch(/^\[o cliente corrigiu uma mensagem que já tinha mandado[^\]]*\]\nquero 3 x-bacon$/);
+  });
+  it('a correção só de acento, vírgula ou maiúscula fica na conversa e não gera outra resposta', async () => {
+    const { svc, enviados, gravadas } = comLoja(LOJA, [{ texto: 'nao tem cebola ne' }]);
+    await svc.processar(corrigida('Não tem cebola, né?'));
+    expect(gravadas).toHaveLength(1);
+    expect(enviados).toHaveLength(0);
+  });
+  it('a correção sem o texto novo: o robô pede para escrever de novo o que mudou (nunca "não consegui ler")', async () => {
+    const { svc, enviados, gravadas } = comLoja(LOJA, [{ texto: 'oi' }]);
+    await svc.processar(corrigida(null));
+    expect(gravadas).toEqual([expect.objectContaining({ tipo: 'edit', texto: '' })]);
+    expect(enviados[0].texto).toContain('peça, em uma frase, para ele escrever de novo o que mudou');
+  });
+  it('a mensagem apagada e o aviso de troca de número ficam na conversa e param ali', async () => {
+    const { svc, enviados, gravadas } = comLoja(LOJA);
+    for (const [type, corpo] of [
+      ['revoke', { revoke: { original_message_id: 'wamid.ANTES' } }],
+      ['system', { system: { type: 'user_changed_number', body: 'aviso' } }],
+    ] as const) {
+      const e: any = evento();
+      e.entry[0].changes[0].value.messages = [{ from: DE, id: `wamid.${type}`, type, timestamp: '1756200000', ...corpo }];
+      await svc.processar(e);
+    }
+    expect(gravadas.map((g) => g.texto)).toEqual(['🚫 (o cliente apagou uma mensagem)', '(aviso do WhatsApp sobre este contato)']);
+    expect(enviados).toHaveLength(0);
+  });
+
   // ERR-319: a Meta reenvia o webhook quando não recebe 200 a tempo. O histórico já não duplicava,
   // mas o robô respondia de novo.
   it('mensagem reenviada pela Meta (mesmo wamid) não vai ao robô de novo', async () => {
