@@ -4068,6 +4068,8 @@ const VOLTA_DA_NUVEM = new Set([
   'pedido_chegada',
   // A espera do pedido de retirada pronto (mig 629): só a nuvem escreve, só desce.
   'retirada_espera',
+  // Os tipos de sangria e o tipo dito depois (mig 640): só a nuvem escreve, só descem.
+  'tipo_sangria', 'sangria_correcao',
   // O "Perdi o celular" (Mister v6, M6c, mig 473): o corte das sessões de uma pessoa — só a nuvem escreve, só desce.
   'sessao_corte',
   // O sinal da escala de cada pessoa (mig 577: o domingo a cada 2 semanas das empregadas, CLT art. 386) — só a nuvem escreve

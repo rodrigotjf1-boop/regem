@@ -4,6 +4,7 @@ import { brutoPedido, comandaEhDeCanal, descontoLojaProduto, faturamentoComanda,
 import { lerCustosMedios } from '../../common/custo-loja';
 import { sqlUnidade } from '../../common/filtro-unidade';
 import { FUSO_SQL, noPeriodo } from '../../common/fuso-sql';
+import { juntarTipoDaSangria, SANGRIA_E_GASTO } from '../../common/tipo-de-sangria';
 import { carregarEstruturaDasFichas } from '../fichas/fichas-carga';
 import { agruparProdutosDosCombos } from '../produto/custo-do-combo';
 import {
@@ -209,16 +210,20 @@ export async function lerPrazo(db: DrizzleDB, o: { tenantId: string; atual: stri
   return { titulos, mediaDias: titulos ? numero(l?.media) : null };
 }
 
-/** As saídas de um mês, da empresa inteira, por categoria. Fora o estorno e o lançamento que foi estornado. */
+/**
+ * As saídas de um mês, da empresa inteira, por categoria. Fora o estorno e o lançamento que foi estornado. A sangria de um tipo que é gasto
+ * (mig 640) entra pelo grupo dela, marcada `peloCaixa`; a guardada e a sem tipo seguem como "sangria".
+ */
 export async function lerSaidas(db: DrizzleDB, o: { tenantId: string; de: string; ate: string }): Promise<SaidaDoMes[]> {
   const r = await db.execute(sql`
-    select coalesce(c.categoria, '') as categoria, coalesce(sum(round(c.valor * 100)), 0)::bigint as centavos
-      from lancamento_caixa c
+    select case when ${SANGRIA_E_GASTO} then ts.grupo else coalesce(c.categoria, '') end as categoria, ${SANGRIA_E_GASTO} as pelo_caixa,
+           coalesce(sum(round(c.valor * 100)), 0)::bigint as centavos
+      from lancamento_caixa c ${juntarTipoDaSangria('c')}
      where c.tenant_id = ${o.tenantId}::uuid and c.tipo = 'saida' and c.estorno_de is null
        and c.data between ${o.de}::date and ${o.ate}::date
        and not exists (select 1 from lancamento_caixa e where e.tenant_id = c.tenant_id and e.estorno_de = c.id)
-     group by 1`);
-  return linhas(r).map((l) => ({ categoria: String(l.categoria), centavos: numero(l.centavos) }));
+     group by 1, 2`);
+  return linhas(r).map((l) => ({ categoria: String(l.categoria), centavos: numero(l.centavos), ...(l.pelo_caixa === true ? { peloCaixa: true } : {}) }));
 }
 
 // ───────────────────────────── a campanha ─────────────────────────────

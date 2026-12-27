@@ -9167,6 +9167,123 @@
         ]
       }
     },
+    "/api/v1/financeiro/sangrias": {
+      "get": {
+        "operationId": "SangriasController_listar",
+        "parameters": [
+          {
+            "name": "inicio",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fim",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Sangrias"
+        ]
+      }
+    },
+    "/api/v1/financeiro/sangrias/tipos": {
+      "get": {
+        "operationId": "SangriasController_tipos",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Sangrias"
+        ]
+      },
+      "post": {
+        "operationId": "SangriasController_criarTipo",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Sangrias"
+        ]
+      }
+    },
+    "/api/v1/financeiro/sangrias/tipos/sugeridos": {
+      "post": {
+        "operationId": "SangriasController_comecarComOsSugeridos",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Sangrias"
+        ]
+      }
+    },
+    "/api/v1/financeiro/sangrias/tipos/{id}": {
+      "patch": {
+        "operationId": "SangriasController_mudarTipo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Sangrias"
+        ]
+      }
+    },
+    "/api/v1/financeiro/sangrias/{id}/tipo": {
+      "post": {
+        "operationId": "SangriasController_dizerTipo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Sangrias"
+        ]
+      }
+    },
     "/api/v1/producao/fila": {
       "get": {
         "operationId": "ProducaoPedidoController_fila",

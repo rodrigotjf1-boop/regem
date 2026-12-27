@@ -73,19 +73,18 @@ export function esperadoNaoConferidoDoTurno(r: TurnoFechado): number {
   return formasNaoConferidas(r).reduce<number>((s, f) => s + centavos(esp[f]), 0);
 }
 
-/** Alguma forma com diferença — mesmo quando as diferenças se compensam no total (dinheiro +5, cartão −5). A não conferida não conta. */
+/** Alguma forma com diferença, mesmo com o total batendo: a venda entrou numa forma e foi paga na outra. A não conferida não conta. */
 export const temDiferencaNaForma = (r: TurnoFechado): boolean =>
   Object.values((r.diferencaPorForma as Record<string, unknown> | null) ?? {}).some((v) => v !== null && centavos(v) !== 0);
 
 /**
- * A situação do turno: "bateu" só quando NENHUMA forma tem diferença e todas foram contadas; o total decide entre faltou e
- * sobrou. Sem diferença nas contadas e com alguma forma em branco: "nao-conferido" — nunca "bateu" (o turno fechado sem
- * contar nada dava diferença zero).
+ * A situação do turno: quem decide é o TOTAL (FT-7, dono em 27/12/2026: "o importante é essa soma bater a soma das vendas"). A forma que
+ * cobre a outra (dinheiro −5, cartão +5) não é diferença do caixa. Com alguma forma em branco, "nao-conferido", nunca "bateu": o turno
+ * fechado sem contar nada dava diferença zero.
  */
-export function situacaoDoTurno(r: TurnoFechado): 'bateu' | 'faltou' | 'sobrou' | 'entre-formas' | 'nao-conferido' {
+export function situacaoDoTurno(r: TurnoFechado): 'bateu' | 'faltou' | 'sobrou' | 'nao-conferido' {
   const d = diferencaDoTurno(r);
   if (d < 0) return 'faltou';
   if (d > 0) return 'sobrou';
-  if (temDiferencaNaForma(r)) return 'entre-formas';
   return formasNaoConferidas(r).length ? 'nao-conferido' : 'bateu';
 }

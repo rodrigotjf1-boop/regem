@@ -247,7 +247,7 @@ descrever('pagar o entregador (Postgres)', () => {
     const saidasDaDre = async (t: string, l: string | null) => {
       const hoje = hojeISO();
       const dre: any = await financeiro.dreCaixa(t, hoje, hoje, l);
-      return dre.despesas.find((d: any) => d.categoria === 'pagamento_entregador')?.valor ?? 0;
+      return dre.despesas.find((d: any) => d.categoria === 'Entregadores')?.valor ?? 0; // o grupo dos gastos (mig 640), no lugar do nome técnico
     };
 
     it('a sessão com loja: grava a loja da sessão, mesmo com pedido de outra', async () => {

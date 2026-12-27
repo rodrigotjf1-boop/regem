@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Sangrias com tipo e gastos do caixa (protótipo)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (27/12/2026) — SANGRIAS COM TIPO E GASTOS DO CAIXA. Nada aqui fala com o Regem; a loja, as pessoas e os valores são
+   inventados (só as contagens de "O que achei" foram medidas). O estilo é o do regem-caixa-que-bate.html.
+   Vistas: (1) O que achei; (2) Na hora da sangria; (3) Sangrias e gastos; (4) Tipos de sangria; (5) No Mister; (6) Notas e
+   decisões (SG-1 a SG-10). */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* faixa do protótipo (fora do app) */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 96px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.mini{font-size:13px;color:var(--ink-2);margin:8px 0 0}
+
+/* ── celulares ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),420px));justify-content:center;gap:18px;align-items:start}
+.caso h2{font-family:var(--display);font-size:16px;margin:0 0 8px;display:flex;gap:8px;align-items:center}
+.caso h2 .n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--navy);color:var(--gold);font-size:13px;flex:none}
+.leg{font-size:13px;color:var(--ink-2);margin:10px 2px 0}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25)}
+.fone .vidro{border-radius:20px;background:#FAFAFA;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.wa-topo,.app-topo{background:#008069;color:#fff;padding:10px 14px;display:flex;align-items:center;gap:10px}
+.app-topo{background:var(--navy)}
+.av{width:34px;height:34px;border-radius:50%;background:#0F2230;color:var(--gold);display:grid;place-items:center;font-family:var(--display);font-weight:800;font-size:12px;flex:none}
+.app-topo .av{background:var(--gold);color:var(--on-gold)}
+.wa-topo b,.app-topo b{display:block;font-size:15px} .wa-topo small,.app-topo small{font-size:12px;color:#E9FBF6}
+.wa{background:#EFEAE2;padding:12px 10px;display:flex;flex-direction:column;gap:6px}
+.bolha{max-width:88%;background:#fff;color:#111B21;border-radius:10px;padding:7px 9px;font-size:14px;box-shadow:0 1px 1px rgba(0,0,0,.08);overflow-wrap:anywhere}
+.bolha.eu{align-self:flex-end;background:#D9FDD3}
+.bolha p{margin:0 0 6px} .bolha p:last-of-type{margin-bottom:0}
+.bolha small{display:block;text-align:right;font-size:11px;color:#54656F;margin-top:2px}
+.wa-bts{display:flex;flex-direction:column;gap:2px;width:88%;max-width:88%}
+.wa-bts span{background:#fff;border-radius:10px;text-align:center;color:#00719F;font-weight:600;font-size:14px;padding:8px;box-shadow:0 1px 1px rgba(0,0,0,.08);overflow-wrap:anywhere}
+.wa-dia{align-self:center;background:#fff;border-radius:8px;font-size:12px;color:#54656F;padding:3px 10px;text-align:center;max-width:92%}
+.wa-escrever{background:#F0F2F5;padding:8px 10px;display:flex;gap:8px;align-items:center}
+.wa-escrever span{flex:1;background:#fff;border-radius:999px;padding:9px 14px;color:#54656F;font-size:14px}
+
+/* ── painel da loja e Atendimento ── */
+.gav{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 30px rgba(15,34,48,.08);max-width:660px;margin:0 auto}
+.gav-cab{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.gav-cab h2{font-family:var(--display);font-size:20px;margin:0;flex:1 1 auto}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info)}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)}
+.gav-sec{padding:14px 18px;border-bottom:1px solid var(--line)}
+.gav-sec:last-child{border-bottom:0}
+.gav-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 8px;font-family:var(--display)}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink)}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.perigo{color:var(--crit);border-color:#E7B8B8}
+.travado{display:flex;flex-direction:column;gap:6px;background:var(--warn-bg);color:var(--warn);border-radius:12px;padding:12px 14px;font-weight:600}
+.travado b{font-size:15px}
+.cancelado{display:flex;flex-direction:column;gap:6px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.cancelado b{font-size:15px}
+.dlg-fixo{position:relative;background:rgba(15,34,48,.08);border-radius:16px;padding:16px;display:flex;justify-content:center}
+.dlg{background:#fff;border-radius:16px;padding:18px 16px 16px;width:100%;max-width:460px;box-shadow:0 10px 30px rgba(15,34,48,.25)}
+.dlg h3{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.dlg p{margin:0 0 10px;font-size:14.5px}
+.dlg .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:6px}
+.linha-tempo{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.linha-tempo li{display:grid;grid-template-columns:4.5ch minmax(0,1fr);gap:10px;font-size:14px}
+.linha-tempo time{font-family:var(--mono);font-weight:700;color:var(--ink-2)}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink)}
+.resumo{font-family:var(--body);font-size:14px;background:var(--bg);border-radius:10px;padding:10px 12px;margin:0}
+.resumo b{display:inline-block;min-width:6ch}
+.conv{display:grid;gap:6px;font-size:14px}
+.conv p{margin:0;padding:6px 10px;border-radius:9px;background:var(--bg);max-width:92%}
+.conv p.cli{justify-self:end;background:#E7F6E1}
+.conv time{font-family:var(--mono);font-size:12px;color:var(--ink-2);margin-right:6px}
+
+/* ── app do entregador ── */
+.app-corpo{padding:14px;background:#F6F7F9;display:flex;flex-direction:column;gap:10px}
+.cartao-av{background:#fff;border:1px solid var(--line);border-left:5px solid var(--crit);border-radius:12px;padding:12px}
+.cartao-av h3{font-family:var(--display);font-size:16px;margin:0 0 6px}
+.cartao-av p{margin:0 0 8px;font-size:14px}
+.cartao-pd{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;font-size:14px}
+.cartao-pd b{font-family:var(--display)}
+.app-bts{display:flex;flex-wrap:wrap;gap:8px}
+.app-bts button{flex:1 1 140px;min-height:46px;border-radius:10px;font-weight:800;border:1.5px solid var(--line-2);background:#fff}
+.app-bts button.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── ajustes ── */
+.aj{max-width:880px;margin:0 auto}
+.migalha{font-size:13px;color:var(--ink-2);margin:0 0 4px}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:0 0 10px;overflow:hidden}
+.g-cab{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;padding:12px 16px;font-family:var(--display);font-weight:800}
+.g-cab .cont{font-family:var(--mono);font-size:12.5px;color:var(--ink-2);font-weight:700}
+.novo-tag{font-family:var(--body);font-size:11px;background:var(--ouro-bg);color:var(--ouro);border-radius:999px;padding:2px 8px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;margin-left:6px;vertical-align:2px}
+.aj-linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;align-items:center;padding:12px 16px;border-top:1px solid var(--line)}
+.aj-linha p{margin:2px 0 0;font-size:13px;color:var(--ink-2)}
+.aj-linha b{font-weight:700}
+@media (max-width:560px){.aj-linha{grid-template-columns:minmax(0,1fr)}}
+.sw{width:52px;height:30px;border-radius:999px;background:var(--line-2);border:0;position:relative;flex:none}
+.sw::after{content:'';position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .15s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.sw[aria-checked="true"]{background:var(--ok)}
+.sw[aria-checked="true"]::after{left:25px}
+.sel{min-height:42px;border:1px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-weight:600;max-width:100%}
+
+/* ── plano e decisões ── */
+.notas{max-width:1000px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:920px}
+.notas ul{padding-left:22px}
+.medidas{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:10px;margin:8px 0}
+.medida{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.medida b{display:block;font-family:var(--display);font-size:14.5px;margin-bottom:4px}
+.medida .num{display:block;font-family:var(--mono);font-size:24px;font-weight:700}
+.medida p{margin:4px 0 0;font-size:13.5px;color:var(--ink-2)}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--warn-bg);color:var(--warn);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.zip{display:inline-block;background:var(--info-bg);color:var(--info);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec ol{margin:4px 0 0;padding-left:22px}
+.dec li{margin:3px 0}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.dono{display:inline-block;background:var(--ouro-bg);color:var(--ouro);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+.tabela-fluxo{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:14px}
+.tabela-fluxo th,.tabela-fluxo td{text-align:left;padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}
+.tabela-fluxo th{background:var(--bg);font-family:var(--display);font-size:13px}
+.rolavel{overflow-x:auto}
+@media (max-width:640px){
+  .tabela-fluxo thead{display:none}
+  .tabela-fluxo tr{display:grid;border-top:1px solid var(--line);padding:6px 0}
+  .tabela-fluxo td{border-top:0;padding:3px 12px}
+  .tabela-fluxo td::before{content:attr(data-rotulo);display:block;font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+/* ── retirada ── */
+.sub-t{font-family:var(--display);font-size:18px;margin:22px 0 8px}
+.lista{padding-left:22px;max-width:920px}
+.lista li{margin:4px 0}
+.filtros-r{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.fil{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-size:13.5px;font-weight:700}
+.fil b{font-family:var(--mono)}
+.fil.am{border-color:#D9A400;background:#FFF6D6;color:#5E4600}
+.fil.ve{border-color:#E7B8B8;background:var(--crit-bg);color:var(--crit)}
+.fil.on{box-shadow:inset 0 0 0 1.5px currentColor}
+.cartoes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),440px));gap:16px;align-items:start}
+.ped{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:14px;display:grid;gap:8px}
+.ped[data-cor="am"]{border-color:#D9A400;background:#FFFBEB}
+.ped[data-cor="ve"]{border-color:var(--crit);background:#FFF8F8}
+.ped[data-cor="ou"]{border-color:var(--gold);box-shadow:0 0 0 2px var(--gold)}
+.ped-l{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}
+.ped-n{font-family:var(--mono);font-size:20px;font-weight:700}
+.ped-c{margin:0;font-weight:700}
+.ped-i{list-style:none;margin:0;padding:0;font-size:14px;color:var(--ink-2);display:grid;gap:2px}
+.ped-v{font-family:var(--mono)}
+.ped .mini,.ped .acoes-l{margin:0}
+.conta{display:inline-flex;align-items:center;border-radius:999px;padding:4px 12px;font-size:13.5px;font-weight:800}
+.conta.neutro{background:#E9EEF3;color:var(--ink)}
+.conta.am{background:#F5C842;color:#2B2000}
+.conta.ve{background:var(--crit);color:#fff}
+.conta.ou{background:var(--ouro-bg);color:var(--ouro)}
+.opcoes{display:flex;flex-wrap:wrap;gap:6px}
+.op{border:1.5px solid var(--line-2);border-radius:10px;padding:8px 12px;font-size:14px;font-weight:600}
+.op.on{border-color:var(--navy);background:#F1F5F9}
+.linhas{display:grid;gap:8px}
+.lin{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:8px 16px;align-items:center;font-size:14.5px}
+.lin small{display:block;color:var(--ink-2);font-size:13px}
+.rot{display:block;font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+.linha-tempo li,.linha-tempo.dias li{grid-template-columns:auto minmax(0,1fr)}
+.vazio{background:var(--card);border:1.5px dashed var(--line-2);border-radius:14px;padding:28px 18px;text-align:center}
+.vazio p{margin:6px 0 12px;color:var(--ink-2)}
+.cartao-av.ouro{border-left-color:var(--gold)}
+.app-bts button:disabled{opacity:1;background:var(--line);color:var(--ink-2);text-decoration:line-through;cursor:not-allowed}
+.vista a{color:var(--info)}
+</style>
+<style>
+/* ── sangrias e gastos ── */
+.tipos{display:flex;flex-wrap:wrap;gap:8px}
+.tp{min-height:44px;padding:0 14px;border-radius:10px;border:1.5px solid var(--line-2);background:#fff;font-weight:600;font-size:14px;text-align:left}
+.tp[aria-pressed="true"]{border-color:var(--navy);background:#F1F5F9;box-shadow:inset 0 0 0 1px var(--navy)}
+.grupos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:12px;align-items:start}
+.gr{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.gr h3{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;margin:0 0 6px;font-family:var(--display);font-size:15.5px}
+.gr h3 span{font-family:var(--mono)}
+.gr button{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 10px;width:100%;min-height:40px;padding:6px 8px;border:0;border-top:1px solid var(--line);background:transparent;text-align:left;font-size:14px;align-items:center}
+.gr button[aria-pressed="true"]{background:#F1F5F9;font-weight:700}
+.gr button b{font-family:var(--mono);font-weight:600}
+.papel{font-family:var(--mono);font-size:13px;line-height:1.5;background:#fff;border:1px solid var(--line);border-radius:6px;padding:14px;max-width:320px;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · sangrias com tipo e gastos do caixa</strong>
+  <span class="obs">versão 1 · 27/12/2026 · segue com as recomendadas · nada aqui fala com o Regem</span>
+  <nav class="abas" aria-label="Vistas do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei">O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="hora">Na hora da sangria</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="gastos">Sangrias e gastos</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="tipos">Tipos de sangria</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="celular">No Mister</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+</header>
+
+<main>
+
+<!-- ═════════════ 1. O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" aria-labelledby="t-achei">
+  <h1 id="t-achei">O que achei</h1>
+  <p class="intro">O dinheiro sai do caixa todo dia para pagar coisas da loja, e o motivo é um texto livre. Medido na loja-piloto em 7 dias, só com contagens.</p>
+  <div class="medidas">
+    <div class="medida"><span class="num">39</span><b>sangrias em 7 dias</b><p>Quase todas eram gasto: diária de entregador, dobra da equipe, passagem, lixo.</p></div>
+    <div class="medida"><span class="num">5</span><b>sem motivo nenhum</b><p>O campo é opcional.</p></div>
+    <div class="medida"><span class="num">0</span><b>aparecem como gasto</b><p>O resultado do mês em Financeiro trata toda sangria como dinheiro guardado.</p></div>
+  </div>
+  <h2 class="sub-t">Hoje e como fica</h2>
+  <table class="tabela-fluxo">
+    <thead><tr><th>Assunto</th><th>Hoje</th><th>Como fica</th></tr></thead>
+    <tbody>
+      <tr><td data-rotulo="Assunto"><b>Quem retira</b></td><td data-rotulo="Hoje">escreve o motivo, se quiser</td><td data-rotulo="Como fica">toca no tipo, cadastrado por você no Financeiro</td></tr>
+      <tr><td data-rotulo="Assunto"><b>O comprovante</b></td><td data-rotulo="Hoje">sai com o texto digitado</td><td data-rotulo="Como fica">sai com o tipo e o texto</td></tr>
+      <tr><td data-rotulo="Assunto"><b>Quanto foi gasto</b></td><td data-rotulo="Hoje">ler sangria por sangria</td><td data-rotulo="Como fica">somado por grupo e por tipo, no período</td></tr>
+      <tr><td data-rotulo="Assunto"><b>Resultado do mês</b></td><td data-rotulo="Hoje">não conta a sangria</td><td data-rotulo="Como fica">conta a que é gasto; a que foi para o cofre, não</td></tr>
+      <tr><td data-rotulo="Assunto"><b>Conferência com o banco</b></td><td data-rotulo="Hoje">espera o depósito de toda sangria</td><td data-rotulo="Como fica">espera só o da que foi guardada</td></tr>
+    </tbody>
+  </table>
+  <h2 class="sub-t">O que já existe e é aproveitado</h2>
+  <ul class="lista">
+    <li>A sangria do caixa do balcão e do delivery, com a senha de quem libera e o comprovante.</li>
+    <li>"Pagar entregador", em Delivery › Entregadores: já sai do caixa como gasto e entra no grupo Entregadores.</li>
+    <li>O resultado do mês, em Financeiro.</li>
+  </ul>
+</section>
+
+<!-- ═════════════ 2. NA HORA ═════════════ -->
+<section class="vista" id="v-hora" aria-labelledby="t-hora" hidden>
+  <h1 id="t-hora">Na hora da sangria</h1>
+  <p class="intro">No caixa do balcão e no do delivery. Os botões são os tipos ligados em Financeiro › Sangrias e gastos.</p>
+  <div class="ctls">
+    <div class="ctl"><span>Tipo escolhido:</span>
+      <button type="button" data-grupo="esc" data-valor="nenhum">nenhum ainda</button>
+      <button type="button" data-grupo="esc" data-valor="feira">Feira</button>
+      <button type="button" data-grupo="esc" data-valor="compra">Compra de item</button></div>
+    <div class="ctl"><span>A loja:</span>
+      <button type="button" data-grupo="tem" data-valor="sim">tem tipos</button>
+      <button type="button" data-grupo="tem" data-valor="nao">ainda não cadastrou</button></div>
+  </div>
+  <div class="cartoes">
+    <div class="dlg" role="dialog" aria-labelledby="sg-t" style="max-width:none">
+      <h3 id="sg-t">Sangria (dinheiro)</h3>
+      <span class="campo">Valor</span><span class="inp" style="display:flex;align-items:center">60,00</span>
+      <div data-mostra="tem:sim">
+        <span class="campo" id="sg-tipo">Para quê?</span>
+        <div class="tipos" role="group" aria-labelledby="sg-tipo">
+          <button type="button" class="tp" aria-pressed="false">Diária de entregador</button>
+          <button type="button" class="tp" aria-pressed="false">Dobra ou hora extra</button>
+          <button type="button" class="tp" aria-pressed="false">Passagem</button>
+          <button type="button" class="tp" data-aperta="esc:feira">Feira</button>
+          <button type="button" class="tp" data-aperta="esc:compra">Compra de item ou utensílio</button>
+          <button type="button" class="tp" aria-pressed="false">Retirada do lixo</button>
+          <button type="button" class="tp" aria-pressed="false">Pagamento específico</button>
+          <button type="button" class="tp" aria-pressed="false">Retirada para o cofre</button>
+        </div>
+      </div>
+      <span class="campo"><span data-mostra="esc:compra tem:sim">O que foi? (obrigatório neste tipo)</span><span data-mostra="esc:nenhum|feira tem:sim">Detalhe (opcional)</span><span data-mostra="tem:nao">Motivo (opcional)</span></span>
+      <span class="inp" style="display:flex;align-items:center;color:var(--ink-2)"><span data-mostra="esc:compra tem:sim">Ex.: 2 potes e 1 espátula</span><span data-mostra="esc:nenhum|feira tem:sim">Ex.: tomate e alface</span><span data-mostra="tem:nao">Ex.: retirada para o cofre</span></span>
+      <p class="mini" data-mostra="esc:nenhum tem:sim" style="color:var(--crit);font-weight:700">Escolha para que é o dinheiro.</p>
+      <div class="bts" style="margin-top:12px"><button type="button" class="bt-a">Cancelar</button><button type="button" class="bt-a pri">Confirmar</button></div>
+    </div>
+    <div>
+      <p class="campo" style="margin-top:0">O comprovante</p>
+      <pre class="papel">          SANGRIA
+Valor: R$ 60,00
+Motivo: <span data-mostra="tem:sim esc:nenhum|feira">Feira - tomate e alface</span><span data-mostra="tem:sim esc:compra">Compra de item ou utensilio - 2 potes e 1 espatula</span><span data-mostra="tem:nao">retirada para o cofre</span>
+Operador: Bia
+Turno 01
+Autorizado por: Leo
+
+______________________
+Assinatura</pre>
+      <p class="mini">Sem nenhum tipo cadastrado, a sangria continua como hoje.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 3. SANGRIAS E GASTOS ═════════════ -->
+<section class="vista" id="v-gastos" aria-labelledby="t-gastos" hidden>
+  <h1 id="t-gastos">Financeiro › Sangrias e gastos</h1>
+  <p class="intro">Item novo do menu, para o presidente e para o gerente com a permissão Financeiro. O período e a loja são os de Relatórios.</p>
+  <div class="ctls">
+    <div class="ctl"><span>A tela:</span>
+      <button type="button" data-grupo="lst" data-valor="com">com sangrias</button>
+      <button type="button" data-grupo="lst" data-valor="vazia">período sem sangria</button>
+      <button type="button" data-grupo="lst" data-valor="erro">não carregou</button></div>
+    <div class="ctl" data-mostra="lst:com"><span>Filtro:</span>
+      <button type="button" data-grupo="fil" data-valor="todas">todas</button>
+      <button type="button" data-grupo="fil" data-valor="sem">sem tipo</button></div>
+  </div>
+  <div data-mostra="lst:com">
+    <div class="medidas" style="margin-bottom:14px">
+      <div class="medida"><b>Gastos pelo caixa</b><span class="num">R$ 1.284,00</span><p>26 retiradas, de 21/12 a 27/12</p></div>
+      <div class="medida"><b>Guardado</b><span class="num">R$ 900,00</span><p>2 retiradas para o cofre</p></div>
+      <div class="medida"><b>Sem tipo</b><span class="num">R$ 75,00</span><p>3 retiradas. Fora do resultado do mês até você dizer o tipo</p></div>
+    </div>
+    <div class="grupos">
+      <div class="gr"><h3>Entregadores <span>R$ 760,00</span></h3><button type="button">Diária de entregador <b>R$ 640,00 · 8</b></button><button type="button">Pagar entregador <b>R$ 120,00 · 2</b></button></div>
+      <div class="gr"><h3>Equipe <span>R$ 262,00</span></h3><button type="button">Dobra ou hora extra <b>R$ 200,00 · 2</b></button><button type="button">Passagem <b>R$ 62,00 · 6</b></button></div>
+      <div class="gr"><h3>Compras <span>R$ 222,00</span></h3><button type="button">Feira <b>R$ 160,00 · 3</b></button><button type="button">Compra de item ou utensílio <b>R$ 62,00 · 2</b></button></div>
+      <div class="gr"><h3>Serviços <span>R$ 40,00</span></h3><button type="button">Retirada do lixo <b>R$ 40,00 · 3</b></button></div>
+    </div>
+    <h2 class="sub-t">Cada retirada</h2>
+    <div class="filtros-r" role="group" aria-label="Situações"><span class="fil" data-on="fil:todas">Todas <b>31</b></span><span class="fil">Gastos <b>26</b></span><span class="fil">Guardado <b>2</b></span><span class="fil am" data-on="fil:sem">Sem tipo <b>3</b></span></div>
+    <div class="linhas">
+      <div class="lin" data-mostra="fil:todas"><div><b class="ped-v">R$ 60,00</b><small>27/12, 11:20 · Balcão</small></div><div>Feira<small>tomate e alface</small></div><div>Bia<small>quem retirou</small></div><div class="acoes-l" style="margin:0"><button type="button" class="bt-a">Mudar o tipo</button></div></div>
+      <div class="lin"><div><b class="ped-v">R$ 25,00</b><small>26/12, 23:41 · Balcão</small></div><div><span class="chip warn">Sem tipo</span><small>sem motivo escrito</small></div><div>Leo<small>quem retirou</small></div><div class="acoes-l" style="margin:0"><button type="button" class="bt-a pri">Dizer o tipo</button></div></div>
+      <div class="lin" data-mostra="fil:todas"><div><b class="ped-v">R$ 80,00</b><small>26/12, 23:10 · Delivery</small></div><div>Diária de entregador<small>Caio</small></div><div>Bia<small>quem retirou</small></div><div class="acoes-l" style="margin:0"><button type="button" class="bt-a">Mudar o tipo</button></div></div>
+      <div class="lin" data-mostra="fil:todas"><div><b class="ped-v">R$ 450,00</b><small>26/12, 05:32 · Balcão</small></div><div>Retirada para o cofre<small>não é gasto</small></div><div>Leo<small>quem retirou</small></div><div class="acoes-l" style="margin:0"><button type="button" class="bt-a">Mudar o tipo</button></div></div>
+    </div>
+    <p class="mini">Dizer ou mudar o tipo não mexe no caixa: o valor, a hora e o texto de quem retirou ficam como estão.</p>
+  </div>
+  <div class="vazio" data-mostra="lst:vazia"><b>Nenhuma sangria neste período</b><p>Escolha outro período, ou cadastre os tipos para a próxima.</p><button type="button" class="bt-a">Ver os tipos de sangria</button></div>
+  <div class="cancelado" data-mostra="lst:erro"><b>Não deu para ler as sangrias agora.</b><div class="acoes-l" style="margin:0"><button type="button" class="bt-a">Tentar de novo</button></div></div>
+</section>
+
+<!-- ═════════════ 4. TIPOS ═════════════ -->
+<section class="vista" id="v-tipos" aria-labelledby="t-tipos" hidden>
+  <h1 id="t-tipos">Financeiro › Sangrias e gastos › Tipos de sangria</h1>
+  <p class="intro">A lista vale para todas as lojas da empresa e chega ao caixa em segundos.</p>
+  <div class="ctls">
+    <div class="ctl"><span>A lista:</span>
+      <button type="button" data-grupo="lt" data-valor="vazia">primeira vez</button>
+      <button type="button" data-grupo="lt" data-valor="com">com tipos</button></div>
+  </div>
+  <div class="vazio" data-mostra="lt:vazia"><b>Nenhum tipo cadastrado</b><p>Enquanto não houver tipo, a sangria continua com o motivo escrito à mão.</p><div class="acoes-l" style="justify-content:center"><button type="button" class="bt-a pri">Começar com os 9 sugeridos</button><button type="button" class="bt-a">Criar o primeiro</button></div></div>
+  <div data-mostra="lt:com">
+    <div class="linhas">
+      <div class="lin"><div><b>Diária de entregador</b><small>Entregadores</small></div><div>Conta como gasto</div><div>Texto opcional</div><div class="acoes-l" style="margin:0"><button type="button" class="bt-a">Editar</button><button type="button" class="bt-a">Parar de usar</button></div></div>
+      <div class="lin"><div><b>Feira</b><small>Compras</small></div><div>Conta como gasto</div><div>Texto opcional</div><div class="acoes-l" style="margin:0"><button type="button" class="bt-a">Editar</button><button type="button" class="bt-a">Parar de usar</button></div></div>
+      <div class="lin"><div><b>Compra de item ou utensílio</b><small>Compras</small></div><div>Conta como gasto</div><div>Pede o texto</div><div class="acoes-l" style="margin:0"><button type="button" class="bt-a">Editar</button><button type="button" class="bt-a">Parar de usar</button></div></div>
+      <div class="lin"><div><b>Retirada para o cofre</b><small>Guardado</small></div><div>Não é gasto</div><div>Texto opcional</div><div class="acoes-l" style="margin:0"><button type="button" class="bt-a">Editar</button><button type="button" class="bt-a">Parar de usar</button></div></div>
+    </div>
+    <h2 class="sub-t">Editar um tipo (gaveta)</h2>
+    <div class="gav" style="margin:0;max-width:520px">
+      <div class="gav-cab"><h2>Feira</h2></div>
+      <div class="gav-sec">
+        <span class="campo" style="margin-top:0">Nome</span><span class="inp" style="display:flex;align-items:center">Feira</span>
+        <span class="campo">Este dinheiro é um gasto da loja?</span>
+        <div class="opcoes"><span class="op on">Sim, é gasto</span><span class="op">Não, foi guardado</span></div>
+        <span class="campo">Grupo</span><span class="inp" style="display:flex;align-items:center;justify-content:space-between">Compras <span>▾</span></span>
+        <p class="mini">Entregadores, Equipe, Compras, Serviços, Outros ou "＋ novo grupo".</p>
+        <div class="aj-linha" style="padding:12px 0 0;border:0"><div><b>Pedir o texto</b><p>Quem retira escreve o que foi antes de confirmar.</p></div><button type="button" class="sw" role="switch" aria-checked="false" aria-label="Pedir o texto"></button></div>
+        <p class="resumo" style="margin-top:12px">Vale também para as 3 sangrias já feitas com este tipo.</p>
+      </div>
+      <div class="gav-sec"><div class="acoes-l" style="margin:0"><button type="button" class="bt-a">Cancelar</button><button type="button" class="bt-a pri">Salvar tipo</button></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 5. MISTER ═════════════ -->
+<section class="vista" id="v-celular" aria-labelledby="t-celular" hidden>
+  <h1 id="t-celular">No Mister</h1>
+  <p class="intro">A sangria pela conversa segue a mesma lista, e a pergunta sobre gasto responde por grupo.</p>
+  <div class="fones">
+    <div class="caso"><h2><span class="n">1</span>A sangria pela conversa</h2><div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">R</span><div><b>Mister</b><small>Regem</small></div></div><div class="wa">
+      <div class="bolha eu"><p>tira 60 do caixa do balcão</p><small>11:18</small></div>
+      <div class="bolha"><p>Para quê? Os tipos da loja: Diária de entregador, Dobra ou hora extra, Passagem, Feira, Compra de item ou utensílio, Retirada do lixo, Pagamento específico ou Retirada para o cofre.</p><small>11:18</small></div>
+      <div class="bolha eu"><p>feira</p><small>11:19</small></div>
+      <div class="bolha"><p><b>Vou fazer:</b> sangria de R$ 60,00 no caixa do balcão. Tipo: Feira. Confirme com o seu PIN.</p><small>11:19</small></div>
+    </div></div></div></div>
+    <div class="caso"><h2><span class="n">2</span>Quanto saiu do caixa</h2><div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">R</span><div><b>Mister</b><small>Regem</small></div></div><div class="wa">
+      <div class="bolha eu"><p>quanto gastei pelo caixa essa semana?</p><small>09:02</small></div>
+      <div class="bolha"><p>De 21 a 27/12, R$ 1.284,00 em gastos pelo caixa: Entregadores R$ 760,00, Equipe R$ 262,00, Compras R$ 222,00 e Serviços R$ 40,00.</p><p>Foram para o cofre R$ 900,00. Três sangrias, de R$ 75,00 ao todo, estão sem tipo.</p><small>09:02</small></div>
+    </div></div></div></div>
+  </div>
+</section>
+
+<!-- ═════════════ 6. NOTAS ═════════════ -->
+<section class="vista" id="v-notas" aria-labelledby="t-notas" hidden>
+  <div class="notas">
+    <h1 id="t-notas">Notas e decisões</h1>
+    <p class="intro">O pedido do dono (27/12/2026): "dar opção no financeiro de cadastrar tipos de sangria pré-definidas, que no momento de registrar o usuário seleciona o campo, assim podemos ter um controle melhor do que é retirado (…) compra de algum item, utensílio, ou feira, ou pagamento de diária de entregador, ou pagamento específico, e depois entra agrupado em gastos".</p>
+    <h2>Decisões, com a recomendada primeiro</h2>
+    <div class="dec"><h3>SG-1 · Escolher o tipo</h3><ol><li>Obrigatório, quando a loja tem tipos cadastrados. <span class="rec">recomendada</span></li><li>Opcional. Volta a ter sangria sem explicação.</li></ol></div>
+    <div class="dec"><h3>SG-2 · A loja sem tipos</h3><ol><li>Nada muda no caixa. A tela oferece os 9 sugeridos com um toque. <span class="rec">recomendada</span></li><li>Criar os 9 em todas as empresas.</li></ol></div>
+    <div class="dec"><h3>SG-3 · Gasto ou dinheiro guardado</h3><ol><li>Cada tipo diz. "Retirada para o cofre" não é gasto. <span class="rec">recomendada</span></li><li>Toda sangria é gasto.</li></ol></div>
+    <div class="dec"><h3>SG-4 · O resultado do mês</h3><ol><li>A sangria que é gasto entra nas despesas, pelo grupo. <span class="rec">recomendada</span> <span class="dono">pedido do dono</span></li><li>Só na tela nova.</li></ol><p class="mini">A conta que já está em Contas a pagar recebe a baixa por lá. Lançada também como sangria de gasto, contaria duas vezes.</p></div>
+    <div class="dec"><h3>SG-5 · "Pagar entregador"</h3><ol><li>Aparece junto, no grupo Entregadores. <span class="rec">recomendada</span></li><li>Fica só no acerto.</li></ol></div>
+    <div class="dec"><h3>SG-6 · As sangrias de antes</h3><ol><li>Ficam "Sem tipo", e você diz o tipo na lista. O registro do caixa não muda. <span class="rec">recomendada</span></li><li>O Regem adivinha pelo texto.</li></ol></div>
+    <div class="dec"><h3>SG-7 · Mudar um tipo</h3><ol><li>Nome, grupo e "é gasto" valem também para as sangrias já feitas com ele. A gaveta avisa. <span class="rec">recomendada</span></li><li>Só para as próximas.</li></ol></div>
+    <div class="dec"><h3>SG-8 · Tirar um tipo</h3><ol><li>"Parar de usar": some do caixa e continua no histórico. <span class="rec">recomendada</span></li><li>Apagar.</li></ol></div>
+    <div class="dec"><h3>SG-9 · Quem cadastra e quem diz o tipo depois</h3><ol><li>O presidente e o gerente com a permissão Financeiro, pela nuvem. <span class="rec">recomendada</span></li><li>Também quem opera o caixa.</li></ol></div>
+    <div class="dec"><h3>SG-10 · A conferência com o banco</h3><ol><li>Só a sangria guardada ou sem tipo espera o depósito. <span class="rec">recomendada</span></li><li>Todas, como hoje.</li></ol></div>
+    <h2>Como entra</h2>
+    <div class="pr"><h3>Uma entrega só</h3><ul><li><b>Servidor:</b> a lista de tipos, o tipo na sangria, a soma por grupo, o resultado do mês, a conferência com o banco e o Mister.</li><li><b>Telas:</b> o caixa, Financeiro › Sangrias e gastos e o papel.</li></ul><span class="mig">1 migration, na nuvem e no servidor da loja</span> <span class="zip">pede o .zip e o .exe</span></div>
+    <h2>Fica de fora</h2>
+    <ul><li>Escolher o entregador numa lista na hora da sangria. Para a diária calculada, existe "Pagar entregador".</li><li>Tipos de suprimento.</li><li>A foto da nota da compra.</li></ul>
+  </div>
+</section>
+</main>
+<script>
+(() => {
+  const estado = { vista: 'achei', esc: 'feira', tem: 'sim', lst: 'com', fil: 'todas', lt: 'com' };
+  const vale = (cond) => cond.trim().split(/\s+/).every((c) => {
+    const [g, v] = c.split(':');
+    return v.split('|').includes(estado[g]);
+  });
+  function aplicar() {
+    for (const el of document.querySelectorAll('[data-mostra]')) el.hidden = !vale(el.dataset.mostra);
+    for (const el of document.querySelectorAll('[data-on]')) el.classList.toggle('on', vale(el.dataset.on));
+    for (const el of document.querySelectorAll('[data-aperta]')) el.setAttribute('aria-pressed', String(vale(el.dataset.aperta)));
+    for (const b of document.querySelectorAll('[data-grupo][data-valor]')) b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor));
+    for (const s of document.querySelectorAll('.vista')) s.hidden = s.id !== 'v-' + estado.vista;
+  }
+  document.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-grupo][data-valor]');
+    if (g) { estado[g.dataset.grupo] = g.dataset.valor; aplicar(); }
+  });
+  aplicar();
+})();
+</script>
+</body>
+</html>

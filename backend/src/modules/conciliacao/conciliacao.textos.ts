@@ -305,7 +305,7 @@ export function deOndeVem(l: Linha): OrigemDoNumero[] {
         caiu,
       ];
     case 'dep':
-      return [{ numero: 'Sangrias', origem: 'as sangrias do caixa em dinheiro' }, caiu];
+      return [{ numero: 'Sangrias', origem: 'as sangrias do caixa em dinheiro, sem as que foram gasto' }, caiu];
     case 'anota':
       return [{ numero: 'Vendas', origem: 'os pedidos do Anota AI pagos on-line, pela conta dos relatórios' }, semDado('Taxa', 'a planilha do portal do iFood Pago.'), caiu];
     default:
@@ -335,7 +335,7 @@ export function provaPronta(l: Linha): string[] {
     case 'vale':
       return ['As vendas no vale, dia por dia.', ...(r.prazo ? [`O combinado: ${prazoEmTexto(r.prazo.combinado)}.`] : []), doExtrato];
     case 'dep':
-      return ['As sangrias do caixa, dia por dia.', doExtrato];
+      return ['As sangrias do caixa que não foram gasto, dia por dia.', doExtrato];
     default:
       return [doExtrato];
   }

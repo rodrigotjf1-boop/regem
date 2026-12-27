@@ -1139,7 +1139,38 @@ export const lancamentoCaixa = pgTable('lancamento_caixa', {
   comandaId: uuid('comanda_id'), // venda que originou (p/ estorno no cancelamento)
   criadoPorId: uuid('criado_por_id'),
   conferencia: jsonb('conferencia'), // só no Pix transferido: { viuComprovante, donoConfirmou } (mig 638)
+  tipoSangriaId: uuid('tipo_sangria_id'), // só na sangria: o tipo escolhido no caixa (mig 640); a correção de `sangria_correcao` vence
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Os tipos de sangria da empresa (mig 640): gasto ou guardado, o grupo e se pede o texto. Só a nuvem escreve; desce para a loja.
+export const tipoSangria = pgTable('tipo_sangria', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  nome: text('nome').notNull(),
+  contaComoGasto: boolean('conta_como_gasto').notNull().default(true),
+  grupo: text('grupo').notNull().default(''),
+  pedeDescricao: boolean('pede_descricao').notNull().default(false),
+  ordem: integer('ordem').notNull().default(0),
+  ativo: boolean('ativo').notNull().default(true),
+  versao: integer('versao').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// O tipo dito depois para uma sangria (mig 640): o `id` É o do lançamento do caixa. Só a nuvem escreve; desce para a loja.
+export const sangriaCorrecao = pgTable('sangria_correcao', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  tipoSangriaId: uuid('tipo_sangria_id').notNull(),
+  versao: integer('versao').notNull().default(1),
+  porId: uuid('por_id'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 // Sessão de caixa (abertura → fechamento cego). Fase J/J5.

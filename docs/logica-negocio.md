@@ -215,7 +215,23 @@ Alimenta o comparativo da Visão C&O. Enquanto não há PDV, `Receita` pode ser 
 
 ### 2.5 Fechamento de caixa cego (quando houver PDV)
 
-Operador informa o contado SEM ver o esperado; sistema calcula `diferenca = contado − esperado` por meio de pagamento (dinheiro, cartão, Pix). Sangria/suprimento = lançamentos com motivo. Diferença acima do limite configurável → ocorrência automática (liga com a gamificação) + auditoria.
+Operador informa o contado SEM ver o esperado; sistema calcula `diferenca = contado − esperado` por meio de pagamento (dinheiro, cartão, Pix) e a do TURNO, que é a soma delas. **Quem decide é a do turno** (desde 27/12/2026): só ela, acima do limite configurável, abre ocorrência automática (liga com a gamificação) e avisa a gestão. A diferença de uma forma compensada em outra — a venda registrada em dinheiro e paga na maquininha — fica na auditoria. Forma sem contagem é "não conferida", nunca zero.
+
+```
+esperado do turno = abertura + vendas (− estornos) + suprimentos − sangrias − outras saídas     (contaDoCaixa)
+diferença do turno = Σ contado − Σ esperado, só das formas que foram contadas
+bateu             = diferença do turno = 0 e nenhuma forma com movimento ficou sem contar
+```
+
+**A sangria tem tipo** (mig 640, `backend/src/common/tipo-de-sangria.ts`), da lista que a empresa cadastra em Financeiro › Sangrias e gastos:
+
+```
+tipo de uma sangria = o dito depois (sangria_correcao), senão o gravado na hora (lancamento_caixa.tipo_sangria_id), senão "sem tipo"
+gasto               = sangria de tipo que conta como gasto + "Pagar entregador" (grupo Entregadores)
+guardado            = sangria de tipo que não conta como gasto (cofre, banco)
+resultado do mês    += os gastos, cada um na despesa do GRUPO dele; guardado e sem tipo ficam de fora
+espera o depósito   = só a sangria guardada ou sem tipo (conciliação)
+```
 
 **Apuração do turno — uma conta só (`backend/src/common/apuracao-do-caixa.ts`, REL-R1-02 da auditoria de Relatórios, 07/12/2026).** O fechamento, a reconciliação e o cupom do turno em Relatórios › Turnos leem a mesma função:
 
@@ -256,7 +272,7 @@ margem_bruta_R$    = venda_coberta − custo_teorico
 inadimplência_%    = vencido em aberto ÷ total em aberto a receber × 100        (nome de cliente nunca sai)
 prazo_de_pagamento = média(data do lançamento de caixa − data do recebimento ou da criação da conta)
                      (contas a pagar pagas no período, sem as estornadas; menos de 3 = pouco para concluir)
-despesas_do_mês    = saídas do último mês completo − sangria, estorno, devolução e folha lançada + folha informada
+despesas_do_mês    = saídas do último mês completo − sangria que não é gasto, estorno, devolução e folha lançada + folha informada
 dias_que_o_saldo_cobre = ⌊ saldo informado × dias do mês ÷ despesas_do_mês ⌋    (supõe a venda parada)
 roi_%              = (margem das vendas da campanha − custo informado) ÷ custo informado × 100
 sobra_do_mês       = entradas − saídas no extrato, sem transferência entre contas e sem "Não é da loja"

@@ -148,7 +148,7 @@ function CupomDoTurno({ turno, todas, aoFechar }: { turno: any; todas: boolean; 
                   <li key={i} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2 text-sm">
                     <span className="flex min-w-0 flex-wrap items-center gap-2">
                       <Selo tom={m.categoria === 'sangria' ? 'critico' : 'ok'}>{m.categoria}</Selo>
-                      <span className="min-w-0 break-words">{m.descricao ?? 'sem descrição'}</span>
+                      <span className="min-w-0 break-words">{[m.tipoDaSangria, m.descricao].filter(Boolean).join(' · ') || 'sem descrição'}</span>
                     </span>
                     <span className="font-mono">{rs(m.valor)}</span>
                   </li>
