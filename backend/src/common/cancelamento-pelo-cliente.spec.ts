@@ -3,6 +3,7 @@ import {
   caminhoDoCancelamento,
   ehCanceladoPeloCliente,
   ehTravaDeCancelar,
+  motivoDoCancelamentoNaTrilha,
   motivoDoCancelamentoPeloCliente,
   rotuloDoAvisoPeloTexto,
   textoDoNaoVaiReceber,
@@ -36,6 +37,13 @@ describe('o cancelamento pelo cliente', () => {
     expect(ehCanceladoPeloCliente('Cancelado pelo cliente (WhatsApp): tive um imprevisto')).toBe(true);
     expect(ehCanceladoPeloCliente('pedido cancelado')).toBe(false);
     expect(ehCanceladoPeloCliente(undefined)).toBe(false);
+  });
+
+  it('na trilha, do cancelamento pelo WhatsApp vai só o fato; o motivo de quem cancelou por outro caminho fica como está', () => {
+    expect(motivoDoCancelamentoNaTrilha('Cancelado pelo cliente (WhatsApp): mudei para a rua de cima')).toBe('Cancelado pelo cliente (WhatsApp)');
+    for (const motivo of ['Cancelado pelo cliente (WhatsApp)', 'Cancelado pelo cliente (encomenda)', 'Acabou o pão', '', null, undefined]) {
+      expect(motivoDoCancelamentoNaTrilha(motivo)).toBe(motivo);
+    }
   });
 
   it('a pausa se reconhece pelo "quer" da trava', () => {

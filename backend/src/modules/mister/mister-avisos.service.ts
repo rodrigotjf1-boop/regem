@@ -147,6 +147,8 @@ import { TIPOS_DAS_CONTAS, botoesDoAvisoDasContas, contaPelaConexao, contaPodeIr
 import { situacoesDasContas } from './mister-avisos-contas.leitura';
 import { AVISOS_DO_LEITOR, botoesDoAvisoDoLeitor, ehAvisoDoLeitor, guardouAConta, leitorPelaConexao, leitorPodeIrA } from './mister-avisos-leitor';
 import { situacoesDoLeitor } from './mister-avisos-leitor.leitura';
+import { AVISOS_DOS_DADOS, CHAVE_DOS_DADOS, dadosPodeIrA } from './mister-avisos-dados-da-loja';
+import { situacoesDosDados } from './mister-avisos-dados-da-loja.leitura';
 import { AgendaParaAvisarService } from '../agenda-obrigacoes/agenda-para-avisar.service';
 import { agendaPelaConexao, agendaPodeIrA, botoesDoAvisoDaAgenda, ehAvisoDaAgenda, TIPOS_DA_AGENDA } from './mister-avisos-agenda';
 import { situacoesDaAgenda } from './mister-avisos-agenda.leitura';
@@ -266,6 +268,8 @@ const SEM_RESOLVIDO: string[] = [
   ...TIPOS_DAS_CONTAS,
   // Leitor de documentos (LD3 e LD4): o papel que saiu da caixa já teve a resposta, e a conta do mês deixa de ser novidade.
   ...AVISOS_DO_LEITOR,
+  // Dados pessoais da loja (CD1): a parte feita e o pedido respondido saem calados — quem fez viu na tela.
+  ...AVISOS_DOS_DADOS,
   // Agenda de impostos e obrigações (O3): a guia que chegou, a paga e a data que passou, também.
   ...TIPOS_DA_AGENDA,
   // Notas de compra (N3): a nota respondida, a que mudou e a que chegou ao último dia seguro também saem caladas.
@@ -580,6 +584,8 @@ export class MisterAvisosService implements OnModuleInit {
     if (!notaPodeIrA(a, String(v!.nivel ?? ''))) return false;
     // Leitor de documentos (LD3): o papel mandado, também. A agenda de obrigações (O3), inteira.
     if (!leitorPodeIrA(a, v!) || !agendaPodeIrA(a, v!.nivel)) return false;
+    // Dados pessoais da loja (CD1): o pedido pronto, também.
+    if (!dadosPodeIrA(a, v!.nivel)) return false;
     // Conciliação (CN5): os repasses e o banco, também.
     if (!conciliacaoPodeIrA(a, String(v!.nivel ?? ''))) return false;
     // Certidões e caixas do governo (G3), também.
@@ -1029,6 +1035,9 @@ export class MisterAvisosService implements OnModuleInit {
     // 18b) O leitor de documentos (LD3 e LD4; protótipo `regem-leitor-de-documentos.html`): o papel que o gerente mandou ao presidente e
     //      o consumo de luz, água ou gás fora do normal. Só com `LEITOR_DE_PAPEIS` ligada.
     fora.push(...(await situacoesDoLeitor(this.db, so, (tenantId, unidadeId) => this.modulos.ativo(tenantId, unidadeId, MODULO).catch(() => false), agora)));
+    // 18c) Os pedidos de dados (CD1; protótipo `regem-dados-da-loja.html`): o último dia seguro (obrigatório), a parte da gerência e o
+    //      que está pronto para o presidente. Sem pedido aberto, nada; a leitura que falha não fecha o que está aberto.
+    fora.push(...(await situacoesDosDados(this.db, so, agora)));
     // 19) As notas de compra pela SEFAZ (N3; protótipo `regem-notas-de-compra-sefaz.html`): as que bateram, a diferença, o "não
     //     chegou", o fornecedor fora do cadastro e o último dia seguro. Só das lojas com a busca ligada.
     fora.push(...(await this.notasNasSituacoes(soEmpresas, agora)));
@@ -1196,7 +1205,9 @@ export class MisterAvisosService implements OnModuleInit {
           select tenant_id::text as "tenantId", unidade_id::text as "unidadeId", tipo, chave, titulo, detalhe,
                  coalesce(dados, '{}'::jsonb) - 'marcoAnterior' - 'cientes' as dados
             from mister_aviso
-           where situacao = 'aberto' and tipo in (${sql.join(TIPOS_DE_VENCIMENTO.map((t) => sql`${t}`), sql`, `)}) ${so('tenant_id')}`),
+           where situacao = 'aberto' and tipo in (${sql.join(TIPOS_DE_VENCIMENTO.map((t) => sql`${t}`), sql`, `)})
+             -- O do pedido de dados usa o mesmo tipo e tem leitura própria: duas vezes na mesma volta, a gravação recusaria todas.
+             and chave not like ${`${CHAVE_DOS_DADOS}%`} ${so('tenant_id')}`),
       );
       return abertos.map((a) => ({ ...a, unidadeId: a.unidadeId ?? null }) as Situacao);
     }
@@ -2427,7 +2438,7 @@ export class MisterAvisosService implements OnModuleInit {
       // só do presidente, e o nome de quem cobra vem de fora. Leitor de documentos (LD3): também — o papel mandado é só do presidente.
       // Conciliação (CN5): também — os repasses e o banco são só do presidente. Agenda de obrigações (O3): também, que é só dele.
       const sensiveis = [
-        ...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO, ...TIPOS_DE_NOTA_DE_COMPRA, ...TIPOS_DO_FISCAL, ...TIPOS_DAS_CONTAS, ...AVISOS_DO_LEITOR,
+        ...Object.keys(PERMISSAO_DO_AVISO), 'ponto_do_mes', ...TIPOS_DO_MARKETING, ...TIPOS_DA_DISTRIBUICAO, ...TIPOS_DE_VENCIMENTO, ...TIPOS_DE_NOTA_DE_COMPRA, ...TIPOS_DO_FISCAL, ...TIPOS_DAS_CONTAS, ...AVISOS_DO_LEITOR, ...AVISOS_DOS_DADOS,
         ...TIPOS_DA_CONCILIACAO, ...TIPOS_DA_AGENDA,
         // Certidões e caixas do governo (G3): também — é só do presidente, e o nome achado no Diário vem de fora.
         ...TIPOS_DO_GOVERNO,
@@ -2533,6 +2544,7 @@ export class MisterAvisosService implements OnModuleInit {
       fiscalPodeIrA(a, l.nivel) &&
       contaPodeIrA(a, l.nivel) &&
       leitorPodeIrA(a, l) &&
+      dadosPodeIrA(a, l.nivel) &&
       conciliacaoPodeIrA(a, l.nivel) &&
       agendaPodeIrA(a, l.nivel) &&
       governoPodeIrA(a, l.nivel);

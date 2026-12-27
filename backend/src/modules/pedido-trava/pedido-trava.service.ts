@@ -221,7 +221,8 @@ export class PedidoTravaService {
         acao: 'pedido.trava.liberar',
         entidadeTipo: 'pedido_externo',
         entidadeId: pedidoId,
-        detalhe: { numero: ped.numero ?? null, motivo, liberadoPor: autorizou.nome, liberadoPorId: autorizou.id, travas: rows.map((r: any) => r.id) },
+        // o motivo pode ser a mensagem ao cliente (CP-5): ele fica na trava, que o `travas` aponta; na trilha vai o tamanho
+        detalhe: { numero: ped.numero ?? null, letras: motivo.length, liberadoPor: autorizou.nome, liberadoPorId: autorizou.id, travas: rows.map((r: any) => r.id) },
         origem: 'web',
       })
       .catch((e: any) => this.logger.warn(`auditoria do "Liberar o pedido" ${pedidoId}: ${e?.message ?? e}`));
