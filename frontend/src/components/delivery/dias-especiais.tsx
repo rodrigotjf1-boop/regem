@@ -15,6 +15,7 @@ import {
   diaDaSemana,
   diasEntre,
   faixaDeHoras,
+  horasDeSempre,
   minusculo,
   normalDoDia,
   porExtenso,
@@ -63,6 +64,8 @@ export type DiaEspecial = {
   abre: string | null;
   fecha: string | null;
   conjunto: ConjuntoDoDia;
+  /** Uma hora para cada: `abre`/`fecha` são as do delivery e estas, as da retirada (o servidor junta as duas num dia só). */
+  retirada?: { abre: string; fecha: string } | null;
   avisoAntes: boolean;
   pausarCanais: boolean;
   feriadoChave: string | null;
@@ -97,19 +100,22 @@ function descricao(e: DiaEspecial, semana: SemanaDaLoja): string {
   if (e.funcionamento === 'fechada') partes.push(periodo ? `Fechada os ${diasEntre(e.data, e.dataFim!)} dias` : 'Fechada o dia todo');
   else if (e.funcionamento === 'horario') {
     const faixa = faixaDeHoras(String(e.abre), String(e.fecha));
-    partes.push(`${faixa.charAt(0).toUpperCase()}${faixa.slice(1)}${periodo ? ` nos ${diasEntre(e.data, e.dataFim!)} dias` : ''}`);
+    const horas = e.retirada
+      ? `Delivery das ${e.abre} às ${e.fecha} e retirada das ${e.retirada.abre} às ${e.retirada.fecha}`
+      : `${faixa.charAt(0).toUpperCase()}${faixa.slice(1)}`;
+    partes.push(`${horas}${periodo ? ` nos ${diasEntre(e.data, e.dataFim!)} dias` : ''}`);
     if (!periodo) partes.push(`o normal é ${textoDoNormal(semana, e.conjunto, e.data)}`);
-  } else partes.push('Horário normal da semana (confirmado)');
-  if (semana.horarioUnico === false || e.conjunto !== 'todos')
+  } else partes.push(`Horário normal da semana (confirmado)${periodo ? '' : `: ${textoDoNormal(semana, e.conjunto, e.data)}`}`);
+  if (!e.retirada && (semana.horarioUnico === false || e.conjunto !== 'todos'))
     partes.push(e.conjunto === 'entrega' ? 'só o delivery' : e.conjunto === 'retirada' ? 'só a retirada' : 'delivery e retirada');
   if (e.funcionamento !== 'normal' && e.avisoAntes) partes.push(`aviso no cardápio desde ${minusculo(porExtenso(somarDias(e.data, -3)))}`);
   if (e.origem === 'mister') partes.push(`cadastrado pelo Mister em ${dataBr(e.criadoEm)}`);
   return partes.join(' · ');
 }
 
-/** O "outro horário" que tira hora de só um dos dois (ERR-1980): o selo da lista, para quem salvou sem ver. */
+/** O "outro horário" que tira hora de só um dos dois (ERR-1980): o selo da lista, para quem salvou sem ver. Com uma hora para cada, a pessoa escolheu as duas. */
 function encurtaSoUm(e: DiaEspecial, semana: SemanaDaLoja): string {
-  const so = e.funcionamento === 'horario' ? avisoDosDoisHorarios(semana, e)?.encurta ?? [] : [];
+  const so = e.funcionamento === 'horario' && !e.retirada ? avisoDosDoisHorarios(semana, e)?.encurta ?? [] : [];
   return so.length !== 1 ? '' : so[0] === 'entrega' ? 'encurta o delivery' : 'encurta a retirada';
 }
 
@@ -402,18 +408,45 @@ function FeriadosSemResposta({
 }
 
 // ── a gaveta de criar e editar ───────────────────────────────────────────────────────────────────────────────────
-type Form = { data: string; dataFim: string; nome: string; funcionamento: Funcionamento; abre: string; fecha: string; conjunto: ConjuntoDoDia; avisoAntes: boolean; avisoMexido: boolean; pausarCanais: boolean };
+type Form = {
+  data: string;
+  dataFim: string;
+  nome: string;
+  funcionamento: Funcionamento;
+  /** As horas do delivery — ou da loja toda, quando ela tem um horário só. */
+  abre: string;
+  fecha: string;
+  /** As da retirada, na loja com um horário para cada (26/12/2026: as duas na mesma caixa). */
+  abreRetirada: string;
+  fechaRetirada: string;
+  /** A pessoa escolheu a hora: trocar o dia não põe mais a de sempre por cima. */
+  horasMexidas: boolean;
+  conjunto: ConjuntoDoDia;
+  avisoAntes: boolean;
+  avisoMexido: boolean;
+  pausarCanais: boolean;
+};
 
-function formDe(item: DiaEspecial | null): Form {
+function formDe(item: DiaEspecial | null, umaParaCada: boolean): Form {
   // A pausa do iFood e da 99 nasce LIGADA no dia novo (decisão 5).
-  if (!item) return { data: '', dataFim: '', nome: '', funcionamento: 'fechada', abre: '', fecha: '', conjunto: 'todos', avisoAntes: true, avisoMexido: false, pausarCanais: true };
+  if (!item)
+    return {
+      data: '', dataFim: '', nome: '', funcionamento: 'fechada', abre: '', fecha: '', abreRetirada: '', fechaRetirada: '', horasMexidas: false, conjunto: 'todos',
+      avisoAntes: true, avisoMexido: false, pausarCanais: true,
+    };
+  // O dia só da retirada guarda as horas dela; o só do delivery, as dele. O outro lado começa pelo de sempre se a pessoa o incluir.
+  const soDaRetirada = umaParaCada && item.conjunto === 'retirada';
+  const soDoDelivery = item.conjunto === 'entrega';
   return {
     data: item.data,
     dataFim: item.dataFim ?? '',
     nome: item.nome,
     funcionamento: item.funcionamento,
-    abre: item.abre ?? '',
-    fecha: item.fecha ?? '',
+    abre: soDaRetirada ? '' : item.abre ?? '',
+    fecha: soDaRetirada ? '' : item.fecha ?? '',
+    abreRetirada: soDoDelivery ? '' : item.retirada?.abre ?? item.abre ?? '',
+    fechaRetirada: soDoDelivery ? '' : item.retirada?.fecha ?? item.fecha ?? '',
+    horasMexidas: item.funcionamento === 'horario',
     conjunto: item.conjunto,
     avisoAntes: item.avisoAntes,
     avisoMexido: true,
@@ -421,13 +454,43 @@ function formDe(item: DiaEspecial | null): Form {
   };
 }
 
+/**
+ * O "outro horário" começa pelo que a loja já tem cadastrado naquele dia, o do delivery e o da retirada: a pessoa só ajusta. Preenche
+ * o que está em branco; trocar o dia refaz as horas enquanto ninguém mexeu nelas.
+ */
+function comAsHorasDoDia(f: Form, semana: SemanaDaLoja, trocouODia = false): Form {
+  if (f.funcionamento !== 'horario') return f;
+  const { entrega, retirada } = horasDeSempre(semana, f.data);
+  const refaz = trocouODia && !f.horasMexidas;
+  return {
+    ...f,
+    abre: refaz || !f.abre ? entrega.abre : f.abre,
+    fecha: refaz || !f.fecha ? entrega.fecha : f.fecha,
+    abreRetirada: refaz || !f.abreRetirada ? retirada.abre : f.abreRetirada,
+    fechaRetirada: refaz || !f.fechaRetirada ? retirada.fecha : f.fechaRetirada,
+  };
+}
+
+const umDiaSo = (f: Pick<Form, 'data' | 'dataFim'>) => dataValida(f.data) && !(f.dataFim && f.dataFim !== f.data);
+
 /** O que o cliente vê no cardápio no dia — o mesmo texto da faixa da vitrine (`AvisoLoja`). */
 function previaDoCardapio(f: Form, semana: SemanaDaLoja): string {
-  if (f.funcionamento === 'normal') return 'Nada muda: vale o horário da semana.';
   const conjunto = semana.horarioUnico !== false ? 'todos' : f.conjunto;
+  if (f.funcionamento === 'normal') {
+    const normal = umDiaSo(f) ? textoDoNormal(semana, conjunto, f.data) : 'o horário da semana';
+    return normal === 'fechada' ? 'Nada muda: a loja não abre nesse dia da semana.' : `Nada muda: vale ${umDiaSo(f) ? 'o de sempre, ' : ''}${normal}.`;
+  }
   if (f.funcionamento === 'horario') {
-    if (!f.abre || !f.fecha) return 'Escolha a hora em que abre e a hora em que fecha.';
-    const t = textosDoOutroHorario(f.nome || '…', f.abre, f.fecha, conjunto);
+    const doDelivery = { abre: f.abre, fecha: f.fecha };
+    const daRetirada = { abre: f.abreRetirada, fecha: f.fechaRetirada };
+    const h = semana.horarioUnico === false && conjunto === 'retirada' ? daRetirada : doDelivery;
+    const doisLados = semana.horarioUnico === false && conjunto === 'todos';
+    if (!h.abre || !h.fecha || (doisLados && (!daRetirada.abre || !daRetirada.fecha))) return 'Escolha a hora em que abre e a hora em que fecha.';
+    const nome = f.nome || '…';
+    const t =
+      doisLados && (daRetirada.abre !== h.abre || daRetirada.fecha !== h.fecha)
+        ? textosDoOutroHorario(nome, h.abre, h.fecha, 'entrega', { nome, funcionamento: 'horario', ...daRetirada })
+        : textosDoOutroHorario(nome, h.abre, h.fecha, conjunto);
     return `${t.titulo} · ${t.texto}`;
   }
   const fim = f.dataFim || f.data;
@@ -466,13 +529,12 @@ function GavetaDoDia({
   aoExcluir: (e: DiaEspecial) => void;
 }) {
   const id = useId();
+  // A loja com um horário para o delivery e outro para a retirada: cada um tem as suas horas na caixa.
+  const umaParaCada = semana.horarioUnico === false;
   const [f, setF] = useState<Form>(() => {
-    const base = { ...formDe(item), ...(item ? {} : inicial ?? {}) };
+    const base = { ...formDe(item, umaParaCada), ...(item ? {} : inicial ?? {}) };
     // "Outro horário" começa pelo horário normal daquele dia (a pessoa só ajusta), como ao escolher a opção.
-    if (base.funcionamento === 'horario' && !base.abre && dataValida(base.data)) {
-      const n = normalDoDia(semanaDe(semana, base.conjunto), base.data);
-      return { ...base, abre: n?.abre ?? '18:00', fecha: n?.fecha ?? '22:00', avisoAntes: base.avisoMexido ? base.avisoAntes : false };
-    }
+    if (base.funcionamento === 'horario') return comAsHorasDoDia({ ...base, avisoAntes: base.avisoMexido ? base.avisoAntes : false }, semana);
     return base;
   });
   const [salvando, setSalvando] = useState(false);
@@ -482,11 +544,25 @@ function GavetaDoDia({
   const leitura = useRef(0);
   const hoje = hojeNaLoja();
   const set = (patch: Partial<Form>) => setF((x) => ({ ...x, ...patch }));
-  const normal = dataValida(f.data) ? normalDoDia(semanaDe(semana, f.conjunto), f.data) : null;
   // A que horário o dia vale: com um só, o da loja toda.
-  const conjunto = semana.horarioUnico !== false ? 'todos' : f.conjunto;
+  const conjunto = umaParaCada ? f.conjunto : 'todos';
+  // As horas do "outro horário": uma linha só, ou a do delivery e a da retirada (as que o "Vale para" pede).
+  const linhasDeHoras = (
+    [
+      { quem: 'entrega', titulo: umaParaCada ? 'Delivery' : '', abre: f.abre, fecha: f.fecha, mudar: (h: { abre?: string; fecha?: string }) => set({ ...h, horasMexidas: true }) },
+      {
+        quem: 'retirada',
+        titulo: 'Retirada',
+        abre: f.abreRetirada,
+        fecha: f.fechaRetirada,
+        mudar: (h: { abre?: string; fecha?: string }) =>
+          set({ ...(h.abre !== undefined ? { abreRetirada: h.abre } : {}), ...(h.fecha !== undefined ? { fechaRetirada: h.fecha } : {}), horasMexidas: true }),
+      },
+    ] as const
+  ).filter((l) => (umaParaCada ? conjunto === 'todos' || conjunto === l.quem : l.quem === 'entrega'));
   // A loja com um horário para o delivery e outro para a retirada: o que o "outro horário" para os dois muda em cada um.
-  const doisHorarios = f.funcionamento === 'horario' ? avisoDosDoisHorarios(semana, f) : null;
+  const doisHorarios =
+    f.funcionamento === 'horario' ? avisoDosDoisHorarios(semana, { ...f, retirada: { abre: f.abreRetirada, fecha: f.fechaRetirada } }) : null;
 
   // Os pedidos agendados do dia (ou do período): lidos ao escolher a data, para avisar antes de salvar (decisão 7).
   useEffect(() => {
@@ -507,34 +583,41 @@ function GavetaDoDia({
   }, [f.data, f.dataFim, f.funcionamento]);
 
   function escolherFuncionamento(v: Funcionamento) {
-    setF((x) => ({
-      ...x,
-      funcionamento: v,
-      // O aviso segue a decisão 6 (ligado no dia fechado, desligado no de outro horário) até a pessoa mexer nele.
-      avisoAntes: x.avisoMexido ? x.avisoAntes : v === 'fechada',
-      // Outro horário começa pelo normal daquele dia (a pessoa só ajusta).
-      abre: v === 'horario' && !x.abre ? normal?.abre ?? '18:00' : x.abre,
-      fecha: v === 'horario' && !x.fecha ? normal?.fecha ?? '22:00' : x.fecha,
-    }));
+    // O aviso segue a decisão 6 (ligado no dia fechado, desligado no de outro horário) até a pessoa mexer nele.
+    setF((x) => comAsHorasDoDia({ ...x, funcionamento: v, avisoAntes: x.avisoMexido ? x.avisoAntes : v === 'fechada' }, semana));
   }
 
   const listaDeAgendados = agendados && 'itens' in agendados ? agendados.itens : [];
-  const falta = !dataValida(f.data) ? 'Escolha o dia.' : !f.nome.trim() ? 'Escreva o nome que o cliente vê.' : f.funcionamento === 'horario' && (!f.abre || !f.fecha) ? 'Escolha a hora em que abre e a hora em que fecha.' : '';
+  const falta = !dataValida(f.data)
+    ? 'Escolha o dia.'
+    : !f.nome.trim()
+      ? 'Escreva o nome que o cliente vê.'
+      : f.funcionamento === 'horario' && linhasDeHoras.some((l) => !l.abre || !l.fecha)
+        ? 'Escolha a hora em que abre e a hora em que fecha.'
+        : '';
 
   async function gravar() {
     if (salvando || falta) return;
     setSalvando(true);
     setErro('');
+    const outro = f.funcionamento === 'horario';
+    const [principal, segunda] = linhasDeHoras;
     const corpo: Record<string, unknown> = {
       data: f.data,
       dataFim: f.dataFim || null,
       nome: f.nome.trim(),
       funcionamento: f.funcionamento,
-      abre: f.funcionamento === 'horario' ? f.abre : null,
-      fecha: f.funcionamento === 'horario' ? f.fecha : null,
+      abre: outro ? principal.abre : null,
+      fecha: outro ? principal.fecha : null,
       conjunto,
       avisoAntes: f.funcionamento === 'normal' ? false : f.avisoAntes,
     };
+    // Uma hora para cada: a do delivery vai em `abre`/`fecha` e a da retirada aqui (iguais, o servidor grava um horário só). Sempre
+    // presente na loja com os dois horários: `null` desfaz a hora própria que o dia tinha.
+    if (umaParaCada) {
+      corpo.abreRetirada = outro && segunda ? segunda.abre : null;
+      corpo.fechaRetirada = outro && segunda ? segunda.fecha : null;
+    }
     // A pausa dos canais: a chave da gaveta quando a pausa sozinha está ligada (H3); sem ela, a edição leva o valor que já
     // estava (V16) e o dia novo vai sem o campo (o servidor usa o padrão da decisão 5). A ligação com um feriado também vai.
     if (pausaAutomatica) corpo.pausarCanais = f.funcionamento === 'normal' ? false : f.pausarCanais;
@@ -580,7 +663,7 @@ function GavetaDoDia({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1">
             <Label htmlFor={`${id}-dia`} className="text-xs">Dia</Label>
-            <Input id={`${id}-dia`} type="date" min={hoje} value={f.data} onChange={(e) => set({ data: e.target.value })} />
+            <Input id={`${id}-dia`} type="date" min={hoje} value={f.data} onChange={(e) => { const data = e.target.value; setF((x) => comAsHorasDoDia({ ...x, data }, semana, dataValida(data))); }} />
           </div>
           <div className="space-y-1">
             <Label htmlFor={`${id}-ate`} className="text-xs">Até (para um período)</Label>
@@ -615,22 +698,29 @@ function GavetaDoDia({
               <span className="min-w-0">
                 <b className="block text-sm">Outro horário</b>
                 <span className={`block text-xs ${texto2}`}>
-                  {dataValida(f.data) && !(f.dataFim && f.dataFim !== f.data)
-                    ? `O normal de ${minusculo(NOME_DO_DIA[diaDaSemana(f.data)])} é ${textoDoNormal(semana, f.conjunto, f.data)}.`
+                  {umDiaSo(f)
+                    ? `O normal de ${minusculo(NOME_DO_DIA[diaDaSemana(f.data)])} é ${textoDoNormal(semana, conjunto, f.data)}.`
                     : 'A loja abre e fecha nas horas que você escolher.'}
                 </span>
               </span>
             </label>
             {f.funcionamento === 'horario' && (
-              <div className="mt-2 flex flex-wrap gap-3 pl-7">
-                <div className="space-y-1">
-                  <Label htmlFor={`${id}-abre`} className="text-xs">Abre</Label>
-                  <Input id={`${id}-abre`} type="time" className="w-32" value={f.abre} onChange={(e) => set({ abre: e.target.value })} />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor={`${id}-fecha`} className="text-xs">Fecha</Label>
-                  <Input id={`${id}-fecha`} type="time" className="w-32" value={f.fecha} onChange={(e) => set({ fecha: e.target.value })} />
-                </div>
+              <div className="mt-2 space-y-3 pl-7">
+                {linhasDeHoras.map((l) => (
+                  <div key={l.quem} role={l.titulo ? 'group' : undefined} aria-labelledby={l.titulo ? `${id}-${l.quem}-titulo` : undefined}>
+                    {l.titulo && <p id={`${id}-${l.quem}-titulo`} className="mb-1 text-sm font-semibold">{l.titulo}</p>}
+                    <div className="flex flex-wrap gap-3">
+                      <div className="space-y-1">
+                        <Label htmlFor={`${id}-${l.quem}-abre`} className="text-xs">Abre</Label>
+                        <Input id={`${id}-${l.quem}-abre`} type="time" className="w-32" value={l.abre} onChange={(e) => l.mudar({ abre: e.target.value })} />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor={`${id}-${l.quem}-fecha`} className="text-xs">Fecha</Label>
+                        <Input id={`${id}-${l.quem}-fecha`} type="time" className="w-32" value={l.fecha} onChange={(e) => l.mudar({ fecha: e.target.value })} />
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
             {doisHorarios && (
@@ -643,7 +733,12 @@ function GavetaDoDia({
             <input type="radio" name={`${id}-como`} className="mt-1 h-4 w-4 accent-primary" checked={f.funcionamento === 'normal'} onChange={() => escolherFuncionamento('normal')} />
             <span className="min-w-0">
               <b className="block text-sm">Horário normal</b>
-              <span className={`block text-xs ${texto2}`}>Só confirma: nesse dia vale o horário da semana, e o Regem para de perguntar sobre o feriado.</span>
+              <span className={`block text-xs ${texto2}`}>
+                {umDiaSo(f)
+                  ? `Vale o que já está cadastrado para ${minusculo(NOME_DO_DIA[diaDaSemana(f.data)])}: ${textoDoNormal(semana, conjunto, f.data)}.`
+                  : 'Vale o que já está cadastrado para cada dia da semana.'}{' '}
+                O Regem para de perguntar sobre o feriado.
+              </span>
             </span>
           </label>
         </fieldset>
@@ -654,12 +749,14 @@ function GavetaDoDia({
             <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
               {([['todos', 'Delivery e retirada'], ['entrega', 'Só o delivery'], ['retirada', 'Só a retirada']] as const).map(([v, r]) => (
                 <label key={v} className="flex cursor-pointer items-center gap-2">
-                  <input type="radio" name={`${id}-vale`} className="h-4 w-4 accent-primary" checked={f.conjunto === v} onChange={() => set({ conjunto: v })} />
+                  <input type="radio" name={`${id}-vale`} className="h-4 w-4 accent-primary" checked={f.conjunto === v} onChange={() => setF((x) => comAsHorasDoDia({ ...x, conjunto: v }, semana))} />
                   {r}
                 </label>
               ))}
             </div>
-            <p className={`text-xs ${texto2}`}>Horas diferentes para cada um? Salve um dia especial para o delivery e outro para a retirada.</p>
+            {f.funcionamento === 'horario' && conjunto !== 'todos' && (
+              <p className={`text-xs ${texto2}`}>{conjunto === 'entrega' ? 'A retirada' : 'O delivery'} segue o horário de sempre.</p>
+            )}
           </fieldset>
         )}
 

@@ -28,6 +28,7 @@ descrever('direcionamento do catálogo em lote', () => {
 
   afterAll(async () => {
     if (empresas.length) {
+      await pool.query('delete from produto_sugestao where tenant_id = any($1::uuid[])', [empresas]);
       await pool.query('delete from produto_destino_producao where tenant_id = any($1::uuid[])', [empresas]);
       await pool.query('delete from produto where tenant_id = any($1::uuid[])', [empresas]);
       await pool.query('delete from equipamento where tenant_id = any($1::uuid[])', [empresas]);
@@ -75,6 +76,28 @@ descrever('direcionamento do catálogo em lote', () => {
     await svc.setDirecionamentoLote(c.t, [c.p1], [c.kds, c.imp2], 'substituir');
     expect(await q(`select id, created_at from produto_destino_producao where produto_id = $1 and equipamento_id = $2`, [c.p1, c.kds])).toEqual(antes);
     expect(await destinos(c.t)).toEqual({ [c.p1]: ordenado(c.kds, c.imp2) });
+  });
+
+  // ERR-2034: o "Peça também" apagava tudo e recriava a cada salvar — a linha de id novo chegava ao outro lado do sincronismo
+  // antes da exclusão da antiga, era recusada pelo índice, e a exclusão levava a que estava lá.
+  it('o "Peça também": salvar igual não regrava nada; tirar, pôr e trocar a ordem mexem só no que mudou', async () => {
+    const c = await cenario();
+    const p4 = await produto(c.t, 'Produto quatro');
+    const linhas = () => q(`select id, sugerido_id, ordem from produto_sugestao where produto_id = $1 order by ordem`, [c.p1]);
+    const ids = async () => (await linhas()).map((l) => l.sugerido_id);
+    await svc.setSugestoes(c.t, c.p1, [c.p2, c.p3]);
+    const antes = await linhas();
+    expect(antes.map((l) => l.sugerido_id)).toEqual([c.p2, c.p3]);
+    await svc.setSugestoes(c.t, c.p1, [c.p2, c.p3]);
+    expect(await linhas()).toEqual(antes);
+    await svc.setSugestoes(c.t, c.p1, [c.p2, c.p3, p4, c.p1, c.p2]); // ele mesmo e a repetida ficam de fora
+    expect((await linhas()).slice(0, 2)).toEqual(antes);
+    expect(await ids()).toEqual([c.p2, c.p3, p4]);
+    await svc.setSugestoes(c.t, c.p1, [c.p3, c.p2, p4]);
+    expect(await ids()).toEqual([c.p3, c.p2, p4]);
+    expect(await svc.sugestoesDe(c.t, c.p1)).toEqual([c.p3, c.p2, p4]);
+    await svc.setSugestoes(c.t, c.p1, []);
+    expect(await linhas()).toEqual([]);
   });
 
   it('adicionar: soma aos destinos atuais, sem duplicar o que já existe', async () => {

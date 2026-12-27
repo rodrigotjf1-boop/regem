@@ -14,6 +14,12 @@ describe('iFood — eventos que o Regem ainda não trata (regras)', () => {
     for (const c of ['DAR', 'OPA']) expect(deveAnotar({ code: c })).toBe(false);
     expect(deveAnotar({ fullCode: 'ORDER_PATCHED' })).toBe(false);
     for (const c of ['PLC', 'CFM', 'DSP', 'CON', 'CAN', 'HSD', 'HSS', 'ADR', 'CLT', 'PRS', 'KEEPALIVE']) expect(deveAnotar({ code: c })).toBe(false);
+    // ERR-2038: o código de entrega (pede o código, código validado) — 1.423 avisos na telemetria sem nada a tratar.
+    for (const [code, fullCode] of [['DDCR', 'DELIVERY_DROP_CODE_REQUESTED'], ['DDCS', 'DELIVERY_DROP_CODE_VALIDATION_SUCCESS']]) {
+      expect([code, deveAnotar({ code })]).toEqual([code, false]);
+      expect([code, deveAnotar({ code: 'novo', fullCode })]).toEqual([code, false]);
+    }
+    expect(deveAnotar({ code: 'DDCF', fullCode: 'DELIVERY_DROP_CODE_VALIDATION_FAILED' })).toBe(true); // o recusado continua aparecendo
     expect(deveAnotar({ code: 'x', fullCode: 'CONCLUDED' })).toBe(false);
     expect(deveAnotar({})).toBe(false);
   });

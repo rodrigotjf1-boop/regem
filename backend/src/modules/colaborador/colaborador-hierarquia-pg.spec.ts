@@ -3,6 +3,8 @@ import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../../db/schema';
+import { comEmpresaNoBanco } from '../../db/pool-com-empresa';
+import { FuncaoService } from '../funcao/funcao.service';
 import { ColaboradorService } from './colaborador.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -55,10 +57,11 @@ descrever('colaboradores: a hierarquia no cadastro e na exclusão (Postgres real
   });
 
   afterAll(async () => {
-    await q(`delete from colaborador_funcao where tenant_id = $1`, [T]).catch(() => {});
+    for (const t of ['colaborador_funcao', 'funcao_setor']) await q(`delete from ${t} where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from colaborador where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from perfil_acesso where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from funcao where tenant_id = $1`, [T]).catch(() => {});
+    await q(`delete from setor where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from unidade where tenant_id = $1`, [T]).catch(() => {});
     await q(`delete from empresa where id = $1`, [T]).catch(() => {});
     await pool.end();
@@ -69,6 +72,69 @@ descrever('colaboradores: a hierarquia no cadastro e na exclusão (Postgres real
   const novo = (perfil: string | undefined, sufixo: string) =>
     ({ nome: `Novo ${sufixo}`, funcaoId: funcoes.execucao, perfilAcessoId: perfil, usuario: `novo.${sufixo}`, senha: 'senha-de-teste' }) as any;
   const existe = async (usuario: string) => (await q(`select 1 from colaborador where tenant_id = $1 and usuario = $2`, [T, usuario])).length === 1;
+
+  // ERR-2034: salvar o cadastro apagava todos os vínculos de função e criava os mesmos com id novo — e a loja perdia a função.
+  it('editar a pessoa sem mudar as funções não toca nos vínculos; mudar troca só a diferença', async () => {
+    const vinculos = async () =>
+      (await q(`select id, funcao_id from colaborador_funcao where colaborador_id = $1 order by funcao_id`, [pessoas.atendente])).map(
+        (r: any) => [r.funcao_id, r.id] as [string, string],
+      );
+    const salvar = (funcaoIds: string[]) =>
+      svc.update(T, pessoas.atendente, { nome: 'Pessoa atendente', funcaoId: funcoes.execucao, funcaoIds } as any, comoPresidente());
+    await salvar([funcoes.execucao]);
+    const [[, original]] = await vinculos();
+    await salvar([funcoes.execucao]);
+    expect(await vinculos()).toEqual([[funcoes.execucao, original]]); // o MESMO vínculo, não um novo no lugar
+    await salvar([funcoes.execucao, funcoes.supervisao]);
+    const dois = new Map(await vinculos());
+    expect([dois.size, dois.get(funcoes.execucao), dois.has(funcoes.supervisao)]).toEqual([2, original, true]);
+    await salvar([funcoes.execucao]);
+    expect(await vinculos()).toEqual([[funcoes.execucao, original]]);
+  });
+
+  // O irmão do mesmo defeito: o setor de cada função.
+  it('editar a função sem mudar os setores não toca nos vínculos; mudar troca só a diferença', async () => {
+    const fsvc = new FuncaoService(drizzle(pool, { schema }) as any, { registrar: async () => undefined } as any);
+    const [{ id: U }] = await q(`select id from unidade where tenant_id = $1`, [T]);
+    const setor = async (nome: string) => (await q(`insert into setor (tenant_id, unidade_id, nome) values ($1,$2,$3) returning id`, [T, U, nome]))[0].id;
+    const salao = await setor('Salão');
+    const copa = await setor('Copa');
+    const vinculos = async () =>
+      new Map((await q(`select id, setor_id from funcao_setor where funcao_id = $1`, [funcoes.execucao])).map((r: any) => [r.setor_id, r.id]));
+    const salvar = (setorIds: string[]) =>
+      fsvc.update(T, funcoes.execucao, { nome: 'Função execucao', categoria: 'execucao', setorIds } as any, comoPresidente());
+    await salvar([salao]);
+    const original = (await vinculos()).get(salao);
+    await salvar([salao, copa]);
+    expect([(await vinculos()).size, (await vinculos()).get(salao)]).toEqual([2, original]);
+    await salvar([salao]);
+    expect([...(await vinculos())]).toEqual([[salao, original]]);
+  });
+
+  // ERR-2035: com a separação por empresa ligada, a conferência do e-mail usa outra conexão — dentro da transação do PIN, com o
+  // grupo de conexões no limite, as duas esperavam uma pela outra. O e-mail é conferido antes de a transação abrir.
+  it('cadastro com PIN e e-mail: a conferência do e-mail acontece fora da transação, e o repetido é recusado com a frase', async () => {
+    const um = new Pool({ connectionString: URL_PG, max: 1, connectionTimeoutMillis: 4_000 });
+    try {
+      const db = drizzle(um, { schema }) as any;
+      const s = new ColaboradorService(db, { registrar: async () => undefined } as any);
+      const email = `teste-${randomUUID()}@exemplo.test`;
+      const pessoa = (sufixo: string, pin: string) => ({ ...novo(undefined, sufixo), email, pin }) as any;
+      const criada = await comEmpresaNoBanco(T, () => s.create(T, pessoa('email1', '482913'), 'presidente', null, comoPresidente()));
+      expect(criada.email).toBe(email);
+      await expect(comEmpresaNoBanco(T, () => s.create(T, pessoa('email2', '593024'), 'presidente', null, comoPresidente()))).rejects.toThrow(
+        'Este e-mail já está em uso por outro colaborador.',
+      );
+      // Os dois ao mesmo tempo passam pela conferência; o índice único do e-mail decide, com a mesma frase.
+      jest.spyOn(s as any, 'emailLivre').mockResolvedValue(undefined);
+      await expect(s.create(T, pessoa('email3', '604135'), 'presidente', null, comoPresidente())).rejects.toThrow(
+        'Este e-mail já está em uso por outro colaborador.',
+      );
+      expect(await existe('novo.email3')).toBe(false);
+    } finally {
+      await um.end();
+    }
+  });
 
   it('gerente NÃO cria colaborador com o perfil do presidente, mesmo escolhendo uma função de execução', async () => {
     await expect(svc.create(T, novo(perfis.presidente, 'presidente'), 'gerente', null, comoGerente())).rejects.toBeInstanceOf(ForbiddenException);

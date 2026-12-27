@@ -909,9 +909,11 @@ async function upsertLote(tabela, rows, exec = pool) {
 // reparo_item_fornecedor_chave_v1 (ERR-616, 1.30.16): os vínculos produto × fornecedor recusados por 23505 foram pulados
 // e o cursor andou. Com a adoção do id da nuvem, a tabela desce de novo uma vez (está em TABELAS_DESDE_ZERO: sem cursor,
 // a nuvem recomeça do zero) — o que já está aqui é regravado igual e os que faltavam entram.
+// reparo_vinculos_de_funcao_v1 (ERR-2034): o mesmo com a função de cada pessoa, o setor de cada função e o "Peça também".
 const REPAROS_CURSOR = [
   { marca: 'reparo_ledger_completo_v1', tabelas: ['movimento_estoque'] },
   { marca: 'reparo_item_fornecedor_chave_v1', tabelas: ['item_fornecedor'] },
+  { marca: 'reparo_vinculos_de_funcao_v1', tabelas: ['colaborador_funcao', 'funcao_setor', 'produto_sugestao'] },
 ];
 
 async function repararCursores(cursores) {
