@@ -204,6 +204,8 @@ export function resumoDoCliente(c: any): string {
 export type DepoisDaUltimaResposta = {
   mensagens: { daLoja: boolean; texto: string | null; tipo: string; em: Date }[];
   resolvidoEm: Date | null;
+  /** O caso desta conversa que segue aberto (ERR-2057): desde quando, e se alguém da equipe o pegou. */
+  casoAberto?: { desde: Date; assumido: boolean } | null;
 };
 const MENSAGENS_DO_DEPOIS = 8;
 
@@ -212,6 +214,21 @@ const MENSAGENS_DO_DEPOIS = 8;
  * cliente escreveu depois dela é a pergunta de agora), e o caso que a equipe encerrou. Sem nada da loja, vazio.
  */
 export function blocoDoQueAconteceuDepois(d: DepoisDaUltimaResposta): string {
+  return [oQueALojaFez(d), d?.casoAberto ? blocoDoCasoAberto(d.casoAberto) : ''].filter(Boolean).join('\n\n');
+}
+
+/** O caso aberto: o atendente ajuda no que pode, sem abrir outro nem prometer hora (a equipe ainda não apareceu). */
+function blocoDoCasoAberto(c: { desde: Date; assumido: boolean }): string {
+  return (
+    `CASO ABERTO COM A EQUIPE (do sistema): a equipe foi chamada às ${horaEmBrasilia(c.desde)} nesta conversa e o caso continua na fila dela; ` +
+    `${c.assumido ? 'alguém já pegou o caso' : 'ninguém da equipe respondeu ainda'}. ` +
+    'Ajude agora em tudo o que você resolve sozinho (a situação do pedido, o cardápio, o horário, a taxa, um pedido novo). No que depende da equipe, diga com sinceridade que ' +
+    `${c.assumido ? 'o caso está com uma pessoa da equipe' : 'ela ainda não respondeu e que o caso dele segue na fila'}, peça desculpas pela espera uma vez só e nunca diga em quanto tempo ela responde. ` +
+    'Não chame a equipe de novo pelo mesmo assunto: só se o cliente trouxer algo novo ou mais grave.'
+  );
+}
+
+function oQueALojaFez(d: DepoisDaUltimaResposta): string {
   const mensagens = Array.isArray(d?.mensagens) ? d.mensagens : [];
   const ultimaDaLoja = mensagens.map((m) => m.daLoja).lastIndexOf(true);
   if (ultimaDaLoja < 0 && !d?.resolvidoEm) return '';
@@ -883,15 +900,19 @@ export function tirarOConviteRepetido(texto: string, anteriores: string[]): stri
  * de "corrigir o que disse antes". Com o `semAviso` lido NESTA vez (o `pedidos_do_cliente`), a frase que promete avisar quando o
  * entregador sair, chegar ou estiver perto sai; a que nega ("não consigo garantir aviso…") fica. Sobrando nada com palavra, a
  * resposta fica como veio.
+ * ERR-2055 (a noite de 26/12/2026): o mesmo com o aviso de PRONTO (ou de "saiu") no pedido feito em outro aplicativo — o Regem não manda
+ * nada por aqui (`acompanhar.avisaAqui` = false, `semAvisoDoPronto`).
  */
 const PROMETE_AVISO =
-  /(?<!\p{L})(?:(?:eu|te|lhe)\s+aviso|aviso\s+(?:por\s+aqui|aqui|voc[eê]|a\s+senhora|o\s+senhor|assim\s+que|quando)|avisarei|vou\s+(?:te\s+|lhe\s+)?avisar|(?:te\s+)?mando\s+(?:um\s+)?aviso|receb(?:e|er[aá]?)\s+(?:um\s+)?aviso)(?!\p{L})/iu;
+  /(?<!\p{L})(?:(?:eu|te|lhe)\s+aviso|(?:te|lhe)\s+avisamos|aviso\s+(?:por\s+aqui|aqui|voc[eê]|a\s+senhora|o\s+senhor|assim\s+que|quando)|avisarei|vou\s+(?:te\s+|lhe\s+)?avisar|(?:te\s+)?mando\s+(?:um\s+)?aviso|manda(?:mos)?\s+(?:as\s+)?atualiza[cç][oõ]es|receb(?:e|er[aá]?)\s+(?:um\s+|o\s+)?aviso)(?!\p{L})/iu;
 const DA_CHEGADA = /(?<!\p{L})(?:cheg\p{L}*|perto|sa(?:ir|indo|iu)|a\s+caminho|em\s+rota|na\s+(?:porta|portaria))(?!\p{L})/iu;
+const DO_PRONTO = /(?<!\p{L})(?:pront[oa]s?|atualiza[cç][oõ]es|sa(?:ir|indo|iu))(?!\p{L})/iu;
 const NEGA = /(?<!\p{L})(?:n[aã]o|nem|sem)(?!\p{L})/iu;
-export function tirarAPromessaDeAviso(texto: string, semAviso: boolean): string {
+export function tirarAPromessaDeAviso(texto: string, semAviso: boolean, semAvisoDoPronto = false): string {
   const t = String(texto ?? '');
-  if (!semAviso || !PROMETE_AVISO.test(t)) return t;
-  const promete = (f: string) => PROMETE_AVISO.test(f) && DA_CHEGADA.test(f) && !NEGA.test(f);
+  if (!(semAviso || semAvisoDoPronto) || !PROMETE_AVISO.test(t)) return t;
+  const doAssunto = (f: string) => (semAviso && DA_CHEGADA.test(f)) || (semAvisoDoPronto && (DO_PRONTO.test(f) || DA_CHEGADA.test(f)));
+  const promete = (f: string) => PROMETE_AVISO.test(f) && doAssunto(f) && !NEGA.test(f);
   const linhas = t.split('\n').map((linha) => {
     if (OPC.test(linha) || REA.test(linha) || !linha.trim()) return linha;
     return frasesDaLinha(linha)

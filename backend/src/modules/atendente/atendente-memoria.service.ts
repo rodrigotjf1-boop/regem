@@ -63,6 +63,10 @@ export class AtendenteMemoriaService {
    * caso, e o atendente voltou à conversa dizendo "a equipe já foi avisada, aguarda só um pouquinho" — a memória dele só tem as falas
    * dele. Aqui vão as mensagens que a loja mandou depois (a equipe e os avisos automáticos; as do próprio atendente ficam de fora) e
    * o caso encerrado. Nada aconteceu = vazio. Nunca lança: sem a leitura, o atendente responde como antes.
+   *
+   * E o caso que CONTINUA ABERTO (ERR-2057): o atendente volta à conversa quando ninguém da equipe aparece (`robo-pausa.ts`) — sem
+   * saber do caso, ele abriria outro ou diria que ia chamar alguém. O recado (para a abertura ou para o responsável) fica de fora: ali
+   * a conversa sempre seguiu com ele.
    */
   async oQueAconteceuDepois(tenantId: string, telefone: string, ultima: Date | null): Promise<string> {
     const tel = String(telefone ?? '').replace(/\D/g, '');
@@ -71,7 +75,7 @@ export class AtendenteMemoriaService {
     const desde = sql`greatest(clock_timestamp() - make_interval(hours => ${TETOS.memoriaHoras}), ${ultima ? ultima.toISOString() : null}::timestamptz)`;
     const emData = (v: any) => (v instanceof Date ? v : new Date(v));
     try {
-      const [mensagens, casos] = await Promise.all([
+      const [mensagens, casos, abertos] = await Promise.all([
         this.db.execute(sql`
           select m.direcao, m.tipo, left(m.texto, 400) as texto, m.criado_em
             from whatsapp_mensagem m
@@ -87,13 +91,24 @@ export class AtendenteMemoriaService {
              and ${sqlChaveTelefone(sql`a.telefone`)} = ${chave} and not ${naoCalaSql('a')}
            order by a.resolvido_em desc
            limit 1`),
+        this.db.execute(sql`
+          select a.criado_em, (a.responsavel_id is not null) as assumido
+            from atendimento_chamado a
+           where a.tenant_id = ${tenantId}::uuid and a.status = 'aberto'
+             and a.criado_em > clock_timestamp() - make_interval(hours => ${TETOS.memoriaHoras})
+             and ${sqlChaveTelefone(sql`a.telefone`)} = ${chave} and not ${naoCalaSql('a')}
+             and a.detalhe -> 'recado' is null and a.detalhe -> 'responsavel' is null
+           order by a.criado_em desc
+           limit 1`),
       ]);
       const resolvido = linhas(casos)[0]?.resolvido_em;
+      const aberto = linhas(abertos)[0];
       return blocoDoQueAconteceuDepois({
         mensagens: linhas(mensagens)
           .reverse()
           .map((l) => ({ daLoja: l.direcao === 'saida', texto: l.texto ?? null, tipo: String(l.tipo ?? 'text'), em: emData(l.criado_em) })),
         resolvidoEm: resolvido ? emData(resolvido) : null,
+        casoAberto: aberto ? { desde: emData(aberto.criado_em), assumido: aberto.assumido === true } : null,
       });
     } catch (e: any) {
       if (!semTabela(e)) this.logger.warn(`o que a equipe fez não foi lido (o atendente responde sem isso): ${e?.code ?? e?.message ?? e}`);

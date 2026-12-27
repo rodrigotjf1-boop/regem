@@ -7,6 +7,7 @@ import { linhasDeDesconto } from '../../common/desconto-da-fidelidade';
 import { nomeDaForma } from '../../common/via-paga-no-caixa';
 import { pedidoSemCusto } from '../delivery/valor-na-porta';
 import { linhasDoMeio } from '../delivery/via-do-delivery';
+import { motivoDoCancelamentoParaOCliente } from './motivo-do-cancelamento';
 
 // O RESUMO DO PEDIDO REGISTRADO PELO ROBÔ (Fase 5, F4 — pedido do dono de 30/10/2026): o texto que o cliente recebe no
 // WhatsApp quando o pedido entra no Regem. Sai do pedido GRAVADO (`pedido_externo`), nunca do que a IA lembra: número,
@@ -441,10 +442,12 @@ function situacaoDoPedidoFeito(ped: any, agendado: { quando: string; situacao: s
   const status = String(ped?.status ?? 'novo');
   const entrega = ped?.tipo === 'entrega';
   if (status === 'cancelado') {
+    // Por que (ERR-2054), sempre por uma frase da lista — nunca o texto da equipe.
+    const porque = motivoDoCancelamentoParaOCliente(ped?.motivoCancelamento) ?? '';
     // Só o Pix que o REGEM cobrou volta sozinho (`estorno-pix.service.ts`); o pago no aplicativo é com o aplicativo.
-    if (ped?.pago === true && ped?.statusPagamento === 'aprovado' && ped?.gatewayPaymentId) return 'cancelado — o valor pago no Pix volta sozinho para a mesma conta';
+    if (ped?.pago === true && ped?.statusPagamento === 'aprovado' && ped?.gatewayPaymentId) return `cancelado${porque} — o valor pago no Pix volta sozinho para a mesma conta`;
     // "No prazo" só quando foi o prazo do Pix que cancelou (`expirarPixNaoPagos` grava o motivo).
-    return esperaOPagamentoOnline(ped) && /no prazo/i.test(String(ped?.motivoCancelamento ?? '')) ? 'cancelado — o Pix não foi pago no prazo' : SITUACAO.cancelado.texto;
+    return esperaOPagamentoOnline(ped) && /no prazo/i.test(String(ped?.motivoCancelamento ?? '')) ? 'cancelado — o Pix não foi pago no prazo' : `${SITUACAO.cancelado.texto}${porque}`;
   }
   if (status === 'novo' && esperaOPagamentoOnline(ped)) {
     const oQue =

@@ -193,6 +193,25 @@ describe('consultas do robô — o que faltava no teste de 29/10', () => {
     const unico: any = resumoDaLoja(menu(null), 'x', agora);
     expect(unico.horariosDaRetirada).toBeNull();
     expect(unico.horariosValem).toBe('horariosDaSemana vale para a entrega e para a retirada (o mesmo horário)');
+    // Cada tipo agora, por escrito (a noite de 26/12/2026 — ERR-2052): às 01h53 a entrega já tinha fechado e a retirada recebia
+    // pedido até 02:30; o "abertaAgora: false" e o "Abre às 19:00" são da entrega, e o atendente disse que a retirada estava fechada.
+    const soARetirada: any = resumoDaLoja(
+      {
+        ...menu([dia(6, '02:30')]),
+        abertoPorTipo: { entrega: false, retirada: true },
+        horarioLabel: 'Abre às 19:00',
+        proximaAbertura: { entrega: '19:00', retirada: null },
+        fechaAs: { entrega: null, retirada: '02:30' },
+      },
+      'x',
+      new Date('2026-12-27T04:53:00Z'),
+    );
+    expect(soARetirada.abertaAgora).toBe(false); // a conferência com os aplicativos continua lendo a da entrega
+    expect(soARetirada.abertaAgoraPorTipo).toBe(
+      'Entrega: fechada agora, abre às 19:00. Retirada: ABERTA agora, recebe pedido até 02:30. O abertaAgora e o horario são só os da entrega.',
+    );
+    expect(soARetirada.horario).toBe('Abre às 19:00 (entrega)');
+    expect(unico.abertaAgoraPorTipo).toBeNull();
     // A loja sem retirada: nada de horário dela.
     const semRetirada: any = resumoDaLoja(menu([dia(4, '03:00')], false), 'x', agora);
     expect(semRetirada.horariosDaRetirada).toBeNull();
