@@ -424,8 +424,31 @@ descrever('os avisos do prato (Postgres)', () => {
       }
       // O "não" foi dito com o rótulo novo ainda por conferir: para o cliente, continua "não informado".
       expect((await e.conferencia()).de('Lanche').alcool.resposta).toBe('nao_informado');
-      await c.estoque.conferirRotulo(e.t, molho, { alergenos: conferido(['Trigo']) }, null, rafael);
+      await c.estoque.conferirRotulo(e.t, molho, { alergenos: conferido(['Trigo']), alcool: 'nao' }, null, rafael);
       expect((await e.conferencia()).de('Lanche')).toMatchObject({ aviso: 'ok', conferidoPor: 'Rafael Souza', alcool: { resposta: 'nao' } });
+    });
+
+    it('conferir só os alérgenos do rótulo novo não faz valer o "não contém álcool" do antigo', async () => {
+      const e = await c.empresa([{ nome: 'Loja Centro', uf: 'RJ' }]);
+      const conferir = async (alcool: 'sim' | 'nao', troca: 'carimbada' | 'sem carimbo') => {
+        const nome = `${alcool}, ${troca}`;
+        const molho = await e.insumo(`Molho ${nome}`, { alergenos: conferido(['Trigo']), alcool, marcas: ['Marca A'] });
+        await e.prato(`Lanche ${nome}`, { ficha: await e.ficha(`Lanche ${nome}`, [molho]) });
+        const resposta = async () => (await e.conferencia()).de(`Lanche ${nome}`).alcool.resposta;
+        const antes = await resposta();
+        // A troca que o cadastro carimba, e a que chegou por um caminho que não a carimba (a loja na versão anterior).
+        if (troca === 'carimbada') await e.mudarInsumo(molho, { marcas: ['Marca B'] });
+        else await c.q(`update item_estoque set marcas = '["Marca B"]'::jsonb where id = $1`, [molho]);
+        c.trilha.length = 0;
+        await c.estoque.conferirRotulo(e.t, molho, { alergenos: conferido(['Trigo']) }, null, e.marina);
+        const [gravado] = await c.q('select alcool, rotulo from item_estoque where id = $1', [molho]);
+        return [antes, gravado.alcool, gravado.rotulo.marcas, gravado.rotulo.mudou, await resposta(), (c.trilha[0] as any).detalhe.avisos];
+      };
+      const semOAlcool = { rotulo: 'conferido', alcool: { de: 'nao', para: null } };
+      expect(await conferir('nao', 'carimbada')).toEqual(['nao', null, ['Marca B'], null, 'nao_informado', semOAlcool]);
+      expect(await conferir('nao', 'sem carimbo')).toEqual(['nao', null, ['Marca B'], null, 'nao_informado', semOAlcool]);
+      // O "contém" nunca sai sozinho.
+      expect(await conferir('sim', 'carimbada')).toEqual(['sim', 'sim', ['Marca B'], null, 'sim', { rotulo: 'conferido' }]);
     });
 
     it('o "não" que é a única resposta se confere de novo pela mesma pergunta', async () => {

@@ -120,11 +120,16 @@ export async function avisosDoInsumoMudado(
   if (veio.conferiu === 'tudo' && !depois.marcacao?.conferido && !depois.alcool) throw semResposta();
   // Quem respondeu só do álcool não olhou os alérgenos: a conferência deles, se existe, continua sendo a que era.
   const conferiu = veio.conferiu === 'tudo' || (veio.conferiu === 'o_que_veio' && (!!veio.marcacao?.conferido || !depois.marcacao?.conferido));
+  // O "não contém álcool" que está gravado era do rótulo antigo. Quem conferiu só os alérgenos do novo não respondeu dele: volta a "ninguém
+  // disse", em vez de valer para uma embalagem que ninguém olhou.
+  const trocou = trocaDoInsumo({ marcacao: antes.marcacao, alcool: antes.alcool, rotulo: atual.rotulo, marcas: atual.marcas, fornecedorId: atual.fornecedorId });
+  const tiraONao = veio.conferiu === 'o_que_veio' && conferiu && veio.alcool === undefined && depois.alcool === 'nao' && trocou !== null;
+  if (tiraONao) depois.alcool = null;
   const em = new Date(Date.now()).toISOString();
   const rotulo = retratoAoGravar({ antes, depois, conferiu, em, por: autorId, porNome: null });
   if (rotulo?.em === em) rotulo.porNome = await nomeDaPessoa(tx, tenantId, autorId);
   return {
-    patch: { ...(veio.alcool !== undefined ? { alcool: veio.alcool } : {}), ...(rotulo !== undefined ? { rotulo } : {}) },
+    patch: { ...(veio.alcool !== undefined || tiraONao ? { alcool: depois.alcool } : {}), ...(rotulo !== undefined ? { rotulo } : {}) },
     mudou: comOQueMudou(antes.alcool, depois.alcool, rotulo, em),
   };
 }
