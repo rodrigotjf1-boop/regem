@@ -1,4 +1,5 @@
 import type { TaxaCombinada } from '../conciliacao/conciliacao.regras';
+import { formaEscrita } from './fontes/vendas';
 import { aReceber, type RepasseInformado, type VendidoPorForma } from './pacote.a-receber';
 import type { FatosAReceber } from './pacote.fatos';
 import { CENTRO, NORTE } from './pacote.exemplo.teste-spec';
@@ -41,6 +42,18 @@ describe('vendido e não recebido até 31/12', () => {
     expect(itens(conta(L, [], [...TAXAS, taxa('centro', 'pix_cardapio', 1)]))).toEqual([
       ['centro', 'Pix', 40, 'As vendas de 31/12'], ['centro', 'Pago online', 80, 'As vendas de 31/12'],
     ]);
+  });
+
+  it('o Pix transferido, como estiver gravado, é uma forma à parte e já entrou: não fica a receber nem com prazo combinado para o Pix da loja', () => {
+    const comPrazo = [...TAXAS, taxa('centro', 'pix_maquininha', 1)];
+    for (const gravada of ['Pix transferido', 'pix_transferido', 'PIX  TRANSFERIDO']) {
+      const escrita = formaEscrita(gravada, 'balcao');
+      expect(escrita).toEqual({ forma: 'pix_transferido', nome: 'Pix transferido, direto na conta do dono' });
+      expect(conta([venda(escrita.forma, '2026-12-31', 500)], [], comPrazo)).toMatchObject({ itens: [], fora: [] });
+    }
+    const daLoja = formaEscrita('Pix', 'balcao');
+    expect(daLoja).toEqual({ forma: 'pix', nome: 'Pix' });
+    expect(itens(conta([venda(daLoja.forma, '2026-12-31', 500)], [], comPrazo))).toEqual([['centro', 'Pix', 500, 'As vendas de 31/12']]);
   });
 
   it('o vale paga a quinzena junta, com o prazo da operadora', () => {

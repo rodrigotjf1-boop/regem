@@ -5,6 +5,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import { descontoLojaProduto, pedidoVale } from '../../../common/faturamento';
 import { normalizarFormaPagamento } from '../../../common/formas-pagamento-normaliza';
 import { noFuso } from '../../../common/fuso-sql';
+import { ehPixTransferido, NOME_DO_PIX_TRANSFERIDO, PIX_TRANSFERIDO } from '../../../common/pix-transferido';
 import { sqlVendasPorForma } from '../../../common/vendas-por-forma';
 import { vendasQueContam } from '../../../common/vendas-que-contam';
 import { ehDoTotem, rotuloDoCanal } from '../../../common/via-do-pedido';
@@ -46,11 +47,13 @@ const NOME_DO_GRUPO: Readonly<Record<GrupoDaForma, string>> = {
   dinheiro: 'Dinheiro', pix: 'Pix', credito: 'Cartão de crédito', debito: 'Cartão de débito', cartao: 'Cartão, sem dizer se é crédito ou débito',
   vr: 'Vale-refeição', va: 'Vale-alimentação', outro: 'A combinar',
 };
-const FORMAS_NA_ORDEM = ['dinheiro', 'pix', 'credito', 'debito', 'cartao', 'vr', 'va'];
+const FORMAS_NA_ORDEM = ['dinheiro', 'pix', PIX_TRANSFERIDO, 'credito', 'debito', 'cartao', 'vr', 'va'];
 
 /** A forma como o contador lê, nos grupos do acerto do entregador e da conciliação, com o que foi pago no aplicativo dito de qual deles. */
 export function formaEscrita(forma: unknown, canal: string): Pick<Forma, 'forma' | 'nome'> {
   if (!forma || forma === '—') return { forma: 'sem', nome: 'Sem a forma gravada' };
+  // Separado do Pix da loja: este não aparece no extrato dela, e o contador precisa saber por quê.
+  if (ehPixTransferido(forma)) return { forma: PIX_TRANSFERIDO, nome: `${NOME_DO_PIX_TRANSFERIDO}, direto na conta do dono` };
   if (normalizarFormaPagamento(String(forma)).tipo !== 'online') {
     const grupo = grupoDaForma(forma);
     return { forma: grupo, nome: NOME_DO_GRUPO[grupo] };

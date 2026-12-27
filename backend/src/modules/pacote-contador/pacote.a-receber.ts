@@ -2,6 +2,7 @@
 // o prazo combinado de cada forma (Financeiro › Formas de pagamento), o repasse que o iFood e a 99 informaram e o dia em que o banco paga.
 // O valor é o da venda, sem tirar a taxa. O que não dá para saber fica fora da conta e vai dito, com o valor: nunca vale zero (V133).
 import { diaCurto } from '../../common/horario-da-data';
+import { PIX_TRANSFERIDO } from '../../common/pix-transferido';
 import { diaDeBanco } from '../conciliacao/conciliacao.montagem';
 import { combinadaEm, segundaDe, type FormaCombinada, type TaxaCombinada } from '../conciliacao/conciliacao.regras';
 import type { AReceber, FatosAReceber, ForaDoAReceber, Loja } from './pacote.fatos';
@@ -75,7 +76,9 @@ function quandoCai(v: VendidoPorForma, c: RegrasDoReceber): Resposta {
     case 'online':
       if (v.canal === 'anotaai') return combinado('anota', 'anota');
       return v.canal === 'cardapio' ? combinado('online', 'pix_cardapio', true) : { grupo: 'online', prazo: null, naoSei: 'forma' };
-    case 'dinheiro': return { grupo: 'outro', prazo: 0, cai: v.dia };
+    // O dinheiro, e o Pix que o cliente mandou direto para a conta do dono: entraram na hora.
+    case 'dinheiro':
+    case PIX_TRANSFERIDO: return { grupo: 'outro', prazo: 0, cai: v.dia };
     default: return { grupo: v.forma === 'sem' ? 'sem' : 'outro', prazo: null, naoSei: 'forma' };
   }
 }
