@@ -90,6 +90,7 @@ import {
 } from './fora-do-assunto';
 import { desmarcarCalada, marcarCalada } from '../whatsapp/conversa-calada';
 import { chegadaDeQuemAcabouDePedir } from '../cardapio/robo-resumo';
+import { DICA_DO_PEDIDO_QUE_NAO_CHEGOU, ESPERA_DO_PEDIDO, querAcompanharOPedido, temPedidoParaAcompanhar } from './esperar-o-pedido';
 import { dicaDoResumoDaChegada, resumoDaChegadaAchou } from './resumo-da-chegada';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -395,6 +396,31 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     });
   }
 
+  /** A pausa entre uma procura e outra (o teste troca por uma que não espera). */
+  protected dormir(ms: number): Promise<void> {
+    return new Promise((r) => setTimeout(r, ms));
+  }
+
+  /**
+   * O pedido que ainda está entrando (`esperar-o-pedido.ts`): procura até ele aparecer ou até o fim da espera, com o "digitando" na
+   * tela. true = não apareceu; false = apareceu, ou não deu para saber (a consulta falhou — o atendente segue como sempre).
+   */
+  private async esperarOPedido(msg: any, c: any, inicio: number): Promise<boolean> {
+    let digitando = false;
+    for (;;) {
+      const tem = temPedidoParaAcompanhar(await this.ferramentas.executar('pedidos_do_cliente', {}, c));
+      if (tem !== false) return false;
+      const passou = Date.now() - inicio;
+      if (passou + ESPERA_DO_PEDIDO.cadaMs > ESPERA_DO_PEDIDO.totalMs) return true;
+      if (!digitando && passou >= ESPERA_DO_PEDIDO.digitandoMs) {
+        digitando = true;
+        const ids = idsDaMensagem(msg);
+        this.ferramentas.voltarODigitando(String(msg.tenantId), { instancia: msg.instancia, phoneNumberId: msg.phoneNumberId, para: msg.de, mensagemId: ids[ids.length - 1] });
+      }
+      await this.dormir(ESPERA_DO_PEDIDO.cadaMs);
+    }
+  }
+
   private async responderComMemo(msg: any, opcoes: OpcoesDaResposta): Promise<TrilhaDaResposta> {
     const inicio = Date.now();
     const fimDoPrazo = inicio + TETOS.prazoMs;
@@ -491,7 +517,12 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     // escreve depois, já sabendo que saiu — e a resposta dela pode ficar vazia (ERR-1213).
     const chegada = !delicada && !veioDeAudio && canal === 'whatsapp' ? chegadaDeQuemAcabouDePedir(lida.pergunta) : null;
     const resumoDaChegada = chegada ? await this.ferramentas.executar('resumo_do_pedido', { numero: chegada.numero, chegada: true }, c) : null;
-    const dicaDaChegada = dicaDoResumoDaChegada(resumoDaChegada);
+    // "Quero acompanhar meu pedido!" (o botão do Anota AI, ERR-2056): o pedido pode estar a segundos de entrar — procura de novo antes.
+    const naoChegou =
+      !delicada && !veioDeAudio && canal === 'whatsapp' && !opcoes.pedir && !opcoes.retomada && querAcompanharOPedido(lida.pergunta)
+        ? await this.esperarOPedido(msg, c, inicio)
+        : false;
+    const dicaDaChegada = naoChegou ? DICA_DO_PEDIDO_QUE_NAO_CHEGOU : dicaDoResumoDaChegada(resumoDaChegada);
     const dicaDelicada = delicada ? dicaDaFala(delicada, chamado) : menorNaConversa(falasDeAntes) ? DICA_DO_MENOR_ANTES : '';
     // O número sozinho depois de um menu vai à IA com a opção que ele escolhe (B10 da avaliação, 02/12/2026).
     const dicaDoNumero = veioDeAudio ? '' : dicaDoNumeroDoMenu(lida.pergunta, vezes[vezes.length - 1]);
@@ -554,6 +585,8 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
     let linkDeAcompanharDaVez: string | null = null;
     // C16 da 22ª rodada (ERR-1444): o aviso "chegando" do mesmo pedido — `semAviso` = nada garante o aviso.
     let semAvisoDaVez = false;
+    // ERR-2055: o pedido de outro aplicativo não recebe aviso nenhum por aqui (nem o de pronto).
+    let semAvisoDoProntoDaVez = false;
     // Os links que o Regem devolveu nesta conversa: um endereço do nosso site fora daqui a IA inventou (`trocarLinkInventado`).
     const linksDoRegem = paginasDosLinks(instrucoes, contexto, depois, resumoDaChegada?.dados, ...vezes.map((v) => v.resposta));
     const executarAFerramenta = async (nome: string, entrada: unknown) => {
@@ -584,6 +617,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
         if (doAcompanhar) {
           linkDeAcompanharDaVez = doAcompanhar.linkAcompanhar;
           semAvisoDaVez = doAcompanhar.avisoDeChegada?.situacao === 'semAviso';
+          semAvisoDoProntoDaVez = doAcompanhar.avisaAqui === false;
         }
       }
       return feito;
@@ -692,6 +726,7 @@ export class AtendenteService implements OnApplicationBootstrap, OnModuleDestroy
           vezes.map((v) => v.resposta),
         ),
         semAvisoDaVez,
+        semAvisoDoProntoDaVez,
       ),
       vezes[vezes.length - 1],
     );

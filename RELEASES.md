@@ -22,6 +22,11 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **O atendente depois da noite de 26 para 27/12 (ERR-2049 a ERR-2057; sem migration) — depois do `.exe` 1.30.24; só na nuvem, com o deploy do merge.** Dividir o
+  pagamento com "cartão", o Pix de novo, a mensagem corrigida, o horário por tipo, o motivo do cancelamento, o aviso de pronto, o pedido do Anota AI que ainda está
+  entrando e os 15 minutos de silêncio quando ninguém da equipe aparece. Rodar a avaliação do atendente no Console depois do deploy (instruções .f97). A tela do
+  servidor da loja leva o texto novo do ajuste com o `.zip`. Sem `.exe` e sem APK.
+
 - **Achados do vigia de código (26/12; ERR-2034 a ERR-2038; sem migration) — depois do `.exe` 1.30.24; PEDE `.zip` E `.exe`.** **No servidor
   da loja:** a função de cada pessoa, o setor de cada função e o "Peça também" deixam de sumir depois de salvar o cadastro na nuvem — a loja adota a
   linha recriada (`edge/pull-chave-de-negocio.mjs`) e relê as três tabelas do zero UMA vez na primeira partida (`reparo_vinculos_de_funcao_v1`, poucas

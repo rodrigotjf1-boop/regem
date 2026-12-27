@@ -4,6 +4,7 @@ import {
   acharBairro,
   acharForma,
   formaDitaNaPorta,
+  soOPix,
   acharProduto,
   acharVariacao,
   adicionaisDoItem,
@@ -35,7 +36,7 @@ import {
   ditoNaFerramenta,
   primeiroDito,
 } from './robo-pedido';
-import { comoFalarDoUltimo, estavel, formasDaChave, pareceHorarioDoPedido, respostaNegativa } from './robo-pedido.service';
+import { comoFalarDoUltimo, estavel, formasDaChave, pareceHorarioDoPedido, pixDoPedidoValeAte, respostaNegativa } from './robo-pedido.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -392,10 +393,43 @@ describe('o pagamento', () => {
     const m: any = { loja: { pagamentos: ['Dinheiro', 'Cartão de débito', 'Cartão de crédito', 'Pix'] } };
     expect(acharForma(m, 'entrega', 'pix')).toEqual({ ok: true, forma: 'Pix', porCartao: false, meio: null });
     expect(acharForma(m, 'entrega', 'débito')).toEqual({ ok: true, forma: 'Cartão de débito', porCartao: false, meio: null });
-    expect(acharForma(m, 'entrega', 'cartão')).toMatchObject({ ok: false, motivo: 'nenhuma', opcoes: ['Dinheiro', 'Cartão de débito', 'Cartão de crédito', 'Pix'] });
+    // só as que servem, e com o motivo próprio: "não está no cardápio" era falso (ERR-2049)
+    expect(acharForma(m, 'entrega', 'cartão')).toEqual({ ok: false, motivo: 'qual', opcoes: ['Cartão de débito', 'Cartão de crédito'] });
     expect(acharForma(m, 'entrega', 'dinheiro')).toMatchObject({ forma: 'Dinheiro', meio: 'dinheiro' });
     expect(formasDoRobo(m, 'entrega').find((f) => f.forma === 'Dinheiro')?.pedeTroco).toBe(true);
     expect(formasDoRobo(m, 'entrega').find((f) => f.forma === 'Pix')?.pedeTroco).toBe(false);
+  });
+  // A noite de 26/12/2026 (ERR-2049): "cartão 20 + dinheiro 25" na loja com crédito e débito voltava "essa forma de pagamento não
+  // está no cardápio", e o atendente disse à cliente que a loja não divide o pagamento.
+  it('duas formas com "cartão" na loja que tem crédito e débito: pergunta qual e diz que dividir dá; com o nome certo, divide', () => {
+    const m: any = { loja: { pagamentos: ['Dinheiro', 'Voucher', 'Cartão de crédito', 'Cartão de débito'] } };
+    const r: any = formaDitaNaPorta(m, 'entrega', 'cartão 20 + dinheiro 25');
+    expect(r).toMatchObject({ ok: false, motivo: 'qual', opcoes: ['Cartão de crédito', 'Cartão de débito'] });
+    expect(r.mensagem).toContain('pergunte ao cliente se é Cartão de crédito ou Cartão de débito');
+    expect(r.mensagem).toContain('Pagar em duas formas dá');
+    expect(r.mensagem).not.toContain('não está no cardápio');
+    // uma forma só: a mesma pergunta, sem falar de dividir
+    expect((formaDitaNaPorta(m, 'entrega', 'cartão') as any).mensagem).not.toContain('duas formas');
+    expect(formaDitaNaPorta(m, 'entrega', 'cartão de crédito 20 + dinheiro 25')).toMatchObject({
+      ok: true,
+      partes: [
+        { forma: 'Cartão de crédito', meio: 'cartao', valor: 20 },
+        { forma: 'Dinheiro', meio: 'dinheiro', valor: 25 },
+      ],
+    });
+    // o que não existe continua "não está no cardápio"
+    expect(formaDitaNaPorta(m, 'entrega', 'cheque')).toMatchObject({ ok: false, motivo: 'nenhuma' });
+  });
+  it('soOPix: o cliente quer o código do Pix; com valor ou com outra forma, é outra coisa', () => {
+    for (const t of ['pix', 'Pix de novo', 'manda o código do pix', '2ª via do pix', 'PIX COPIA E COLA']) expect([t, soOPix(t)]).toEqual([t, true]);
+    for (const t of ['pix 20 + dinheiro', 'pix 25', 'pix e cartão', 'cartão', 'dinheiro troco 50', '', null]) expect([t, soOPix(t)]).toEqual([t, false]);
+  });
+  it('pixDoPedidoValeAte: 10 minutos do pedido, na hora de São Paulo; faltando menos de 1 minuto (ou sem a data), não vale', () => {
+    const feito = new Date('2026-12-27T01:21:00Z'); // 22h21
+    expect(pixDoPedidoValeAte(feito, new Date('2026-12-27T01:24:00Z'))).toBe('22h31');
+    expect(pixDoPedidoValeAte(feito.toISOString(), new Date('2026-12-27T01:30:00Z'))).toBe('22h31');
+    expect(pixDoPedidoValeAte(feito, new Date('2026-12-27T01:30:01Z'))).toBeNull();
+    expect(pixDoPedidoValeAte(null)).toBeNull();
   });
   // C14 (FP-1, FP-7): a forma de pagar na porta dita para o pedido JÁ FEITO, no formato das instruções.
   it('C14: a forma na porta dita — uma forma, com troco, sem troco, duas formas com o resto; o Pix e o "pagar na entrega" sem meio não', () => {
@@ -795,6 +829,12 @@ describe('o último pedido para repetir: sempre com a data (teste do dono, 19/11
     const t = comoFalarDoUltimo({ quando: '02/09', itens: ['1x COMBO KIDS', '2x Coca lata'], canceladosDepois: 58 });
     expect(t).toContain('"O último pedido seu que chegou a sair, de 02/09, foi 1x COMBO KIDS, 2x Coca lata. Quer repetir ou fazer outro?"');
     expect(t).toContain('os mais novos foram cancelados');
+  });
+  it('o que o prazo do Pix cancelou há pouco: diz o que houve e oferece refazer igual com outra forma (ERR-2050)', () => {
+    const t = comoFalarDoUltimo({ numero: '57', quando: '26/12', itens: ['1x X-Bacon'], venceuNoPix: true });
+    expect(t).toContain('O pedido nº 57 (1x X-Bacon) foi cancelado porque o Pix não foi pago no prazo de 10 minutos.');
+    expect(t).toContain('acao = repetir');
+    expect(t).not.toContain('chegou a sair');
   });
   it('sem a data (pedido sem criado_em): a frase não fica com a vírgula sobrando', () => {
     expect(comoFalarDoUltimo({ quando: '', itens: ['1x X-Bacon'] })).toContain('"O seu último pedido foi 1x X-Bacon.');

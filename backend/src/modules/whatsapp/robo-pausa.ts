@@ -13,6 +13,10 @@ import { naoCalaSql } from '../../common/caso-que-nao-cala';
 //    loja escolheu em robo_config.pausa_minutos (0 = só quando alguém retomar);
 //  • e enquanto houver um CHAMADO ABERTO para o número (o robô chamou o atendente), pelo mesmo tempo, contado da abertura —
 //    o robô não fica falando por cima de quem vai atender, mas também não some para sempre se ninguém aparecer;
+//  • NINGUÉM DA EQUIPE APARECEU (a noite de 26/12/2026 — ERR-2057): o caso que ninguém pegou nem respondeu cala o robô por 15 min
+//    (`SEM_NINGUEM_MIN`), não pelo tempo todo da loja. Medido em 7 dias numa loja: 108 casos, 4 pegos pela tela e 19 em que o cliente
+//    seguiu escrevendo no vazio. O caso continua aberto na fila, e o robô volta sabendo disso (`oQueAconteceuDepois`). A loja que
+//    escolheu "só quando alguém retomar" (0) fica como escolheu;
 //  • RESOLVER o chamado devolve a conversa ao robô: chamado resolvido DEPOIS da pausa encerra a pausa. Vale também quando
 //    o chamado é resolvido no servidor da loja — a resolução chega à nuvem pelo sync e a regra a lê, sem aviso à parte;
 //  • "Retomar robô" vale contra tudo o que veio ANTES dele (pausa e chamado já aberto);
@@ -30,6 +34,8 @@ import { naoCalaSql } from '../../common/caso-que-nao-cala';
 // O número é comparado pela CHAVE do telefone (com/sem 55, com/sem o nono dígito — ERR-134).
 
 export const PAUSA_PADRAO_MINUTOS = 60;
+/** O caso que ninguém da equipe pegou nem respondeu cala o robô só por isto (ou pelo tempo da loja, se for menor). */
+export const SEM_NINGUEM_MIN = 15;
 export type MotivoPausa = 'manual' | 'atendente' | 'app';
 
 export type ChamadoAberto = {
@@ -45,6 +51,8 @@ export type ChamadoAberto = {
   recadoAte?: Date | null;
   /** Recado para o responsável esperando alguém (mig 381): não cala o robô. Ausente/false = chamado comum. */
   paraOResponsavel?: boolean;
+  /** Alguém da equipe pegou o caso ("Pegar" na Central). Ausente/false = ninguém ainda. */
+  assumido?: boolean;
 };
 const prioridadeDaLinha = (v: unknown): 'normal' | 'urgente' => (v === 'urgente' ? 'urgente' : 'normal');
 const mensagemDaLinha = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 500) : null);
@@ -70,6 +78,8 @@ const recadoDaLinha = (v: unknown): { recadoAte?: Date } => {
 };
 /** O `paraOResponsavel` do chamado (mig 381), só quando é verdade — o chamado comum fica como era. */
 const responsavelDaLinha = (v: unknown): { paraOResponsavel?: true } => (v === true ? { paraOResponsavel: true } : {});
+/** O `assumido` do chamado, só quando é verdade — o que ninguém pegou fica como era. */
+const assumidoDaLinha = (v: unknown): { assumido?: true } => (v === true ? { assumido: true } : {});
 /**
  * SQL (mig 381): o chamado `a` é um recado para o responsável que espera alguém — a coluna que a regra lê e a ORDEM da
  * escolha do "chamado aberto do número": o caso comum (o que manda na conversa) antes do recado; depois, o mais novo.
@@ -102,7 +112,12 @@ export function decidirPausa(e: {
   const recadoAte = chamado?.recadoAte && !Number.isNaN(chamado.recadoAte.getTime()) ? chamado.recadoAte : null;
   const recadoEsperando = !!recadoAte && recadoAte.getTime() > agora.getTime();
   const inicioDoChamado = chamado ? (recadoAte ?? chamado.criadoEm) : null;
-  const fimDoChamado = inicioDoChamado && minutos > 0 ? new Date(inicioDoChamado.getTime() + minutos * 60_000) : null;
+  // Alguém da equipe apareceu? Pegou o caso, ou falou na conversa (pela caixa, pelo app, "Pausar robô") depois de ele nascer.
+  const apareceu =
+    chamado?.assumido === true ||
+    (!!pausa && pausa.motivo !== 'retomado' && !!inicioDoChamado && pausa.atualizadoEm.getTime() >= inicioDoChamado.getTime());
+  const calaPor = apareceu ? minutos : Math.min(minutos, SEM_NINGUEM_MIN);
+  const fimDoChamado = inicioDoChamado && minutos > 0 ? new Date(inicioDoChamado.getTime() + calaPor * 60_000) : null;
   // O recado para o responsável que espera alguém (mig 381) também não cala: a conversa segue com o robô.
   const chamadoVale =
     !!chamado &&
@@ -145,7 +160,7 @@ export async function estadoDaPausa(db: any, tenantId: string, telefone: string)
          select rp.ate, rp.motivo, rp.atualizado_em from robo_pausa rp
           where rp.tenant_id = ${tenantId}::uuid and rp.telefone_chave = ${k}) p) as pausa,
       (select row_to_json(c) from (
-         select a.id, a.tipo, a.pedido_numero, a.criado_em, a.prioridade, a.mensagem,
+         select a.id, a.tipo, a.pedido_numero, a.criado_em, a.prioridade, a.mensagem, (a.responsavel_id is not null) as assumido,
                 a.detalhe -> 'recado' ->> 'ate' as recado_ate, ${RESPONSAVEL_ESPERANDO} as para_o_responsavel
            from atendimento_chamado a
           where a.tenant_id = ${tenantId}::uuid and a.status = 'aberto' and ${chaveDoChamado} = ${k} and not ${NAO_CALA}
@@ -170,6 +185,7 @@ export async function estadoDaPausa(db: any, tenantId: string, telefone: string)
           mensagem: mensagemDaLinha(c.mensagem),
           ...recadoDaLinha(c.recado_ate),
           ...responsavelDaLinha(c.para_o_responsavel),
+          ...assumidoDaLinha(c.assumido),
         }
       : null,
     minutos: Number(l.minutos),
@@ -189,7 +205,7 @@ export async function pausasDaLoja(db: any, tenantId: string): Promise<Map<strin
          select rp.telefone_chave, rp.ate, rp.motivo, rp.atualizado_em from robo_pausa rp
           where rp.tenant_id = ${tenantId}::uuid) p), '[]'::json) as pausas,
       coalesce((select json_agg(c) from (
-         select a.id, a.tipo, a.pedido_numero, a.criado_em, a.telefone, a.prioridade, a.mensagem,
+         select a.id, a.tipo, a.pedido_numero, a.criado_em, a.telefone, a.prioridade, a.mensagem, (a.responsavel_id is not null) as assumido,
                 a.detalhe -> 'recado' ->> 'ate' as recado_ate, ${RESPONSAVEL_ESPERANDO} as para_o_responsavel
            from atendimento_chamado a
           where a.tenant_id = ${tenantId}::uuid and a.status = 'aberto' and a.telefone is not null and not ${NAO_CALA}
@@ -223,6 +239,7 @@ export async function pausasDaLoja(db: any, tenantId: string): Promise<Map<strin
       mensagem: mensagemDaLinha(c.mensagem),
       ...recadoDaLinha(c.recado_ate),
       ...responsavelDaLinha(c.para_o_responsavel),
+      ...assumidoDaLinha(c.assumido),
     });
   }
   const resolvidos = new Map<string, Date>();
