@@ -18,8 +18,8 @@ import { Cartao, OCodigo, OContato, OLinkFechado, Titulo, type Recusar } from '.
 import { PaginaAberta } from './pagina-aberta';
 
 // A PÁGINA QUE O ESCRITÓRIO ABRE (`/k/<endereço>`; protótipo `mockups/regem-pacote-do-contador.html`, "A página do contador"; PC-3, PC-4, PC-9 e PC-10). Sem login, sem o menu
-// do Regem e sem outros meses: a pessoa vê só a parte dela, e nada além do nome da empresa e do mês aparece antes do código. O mesmo endereço serve ao contato novo, que
-// confirma os dois códigos.
+// do Regem e sem outros meses: a pessoa vê só a parte dela. Antes do código aparecem a empresa, o mês, para quem é o link, até quando vale e o final do WhatsApp que recebe o
+// código; dos arquivos, do que falta e dos avisos, nada. O mesmo endereço serve ao contato novo, que confirma os dois códigos.
 //
 // A SESSÃO que o código abre fica só aqui, na memória da aba: nem no endereço, nem no `localStorage`, nem no `sessionStorage`. Recarregar ou fechar pede outro código.
 
