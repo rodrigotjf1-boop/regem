@@ -61,9 +61,11 @@ export class ManutencaoLeituraService {
     const lojas = await this.lojas(u, unidade, agora);
     const contas = await this.contas(u.tenantId, lojas, await lerServicos(this.db, u.tenantId, idsDe(lojas)), NA_LISTA, false);
     const aparelhos = await lerAparelhos(this.db, u.tenantId, idsDe(lojas));
+    // Só quem traz de volta precisa achar o que saiu da agenda.
+    const tirados = podeMudar(u) ? await lerServicos(this.db, u.tenantId, idsDe(lojas), { tirados: true }) : [];
     const todoDia: ReturnType<typeof todoDiaNaTela> = [];
     for (const l of lojas) todoDia.push(...todoDiaNaTela(await lerTodoDia(this.db, u.tenantId, l.id, l.ajustes.tarefas, l.hoje), l, lojas));
-    return telaDaAgenda({ lojas, contas, aparelhos, todoDia, podeMudar: podeMudar(u) });
+    return telaDaAgenda({ lojas, contas, aparelhos, tirados, todoDia, podeMudar: podeMudar(u) });
   }
 
   /** O bloco de Tarefas: o que chegou a hora ou passou dela, nas lojas que ligaram o lembrete. */

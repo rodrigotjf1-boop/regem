@@ -63,7 +63,7 @@ export interface Comida {
   quemDecide: string;
   destinos: { id: string; nome: string }[];
 }
-/** O que vai para Tarefas › Pedidos de manutenção, já escrito. */
+/** O que vai para Tarefas › Manutenção, já escrito. */
 export interface PedidoDeConserto {
   titulo: string;
   descricao: string;

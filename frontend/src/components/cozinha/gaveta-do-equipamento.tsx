@@ -182,7 +182,7 @@ function Linha({ x, aoCorrigir, aoVerFoto }: { x: LinhaDeHoje; aoCorrigir: (l: L
 }
 
 /**
- * O pedido nasce em Tarefas › Pedidos de manutenção, com as medidas escritas, na loja do equipamento. Se já há um aberto, não se oferece outro. O
+ * O pedido nasce em Tarefas › Manutenção, com as medidas escritas, na loja do equipamento. Se já há um aberto, não se oferece outro. O
  * `id` é da gaveta: sem resposta, tentar de novo manda o mesmo, e nada entra duas vezes.
  */
 function Conserto({ conserto, lojaId, aoMudar }: { conserto: NonNullable<EquipamentoAberto['conserto']>; lojaId: string; aoMudar: () => void }) {
@@ -208,7 +208,7 @@ function Conserto({ conserto, lojaId, aoMudar }: { conserto: NonNullable<Equipam
       <div className="space-y-2 text-sm">
         <p className="break-words">{conserto.texto}</p>
         <Faixa tom="info" aoVivo={!!erro} titulo={conserto.aberto}>
-          {acompanha && 'Acompanhe em Tarefas › Pedidos de manutenção.'}
+          {acompanha && 'Acompanhe em Tarefas › Manutenção.'}
         </Faixa>
       </div>
     );
@@ -222,7 +222,7 @@ function Conserto({ conserto, lojaId, aoMudar }: { conserto: NonNullable<Equipam
       )}
       {estado === 'aberto' && (
         <Faixa tom="ok" aoVivo titulo="Pedido aberto">
-          Acompanhe em Tarefas › Pedidos de manutenção.
+          Acompanhe em Tarefas › Manutenção.
         </Faixa>
       )}
       {erro && (

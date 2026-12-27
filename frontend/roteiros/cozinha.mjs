@@ -692,7 +692,7 @@ export default async function roteiroCozinha({ nav, base, ok, foto, larguras }) 
     const doConserto = envios(S, CONSERTO)[0].id;
     await semAvisos(page);
     await botao(conserto, 'Abrir pedido de manutenção').click();
-    await mostra(conserto, ['Pedido aberto', 'Acompanhe em Tarefas › Pedidos de manutenção.'], 'o pedido de conserto abre');
+    await mostra(conserto, ['Pedido aberto', 'Acompanhe em Tarefas › Manutenção.'], 'o pedido de conserto abre');
     ok((await mandou(() => envios(S, CONSERTO), R['equipamento · molhos'].conserto.pedido, 'com as três medidas escritas e o equipamento', 2)) === doConserto, 'e com o mesmo id da tentativa de antes');
     ok(S.envios.filter((e) => e.rota === CONSERTO).every((e) => e.loja === CENTRO.id), 'na loja do equipamento');
     await page.keyboard.press('Escape');

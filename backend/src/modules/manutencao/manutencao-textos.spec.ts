@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { SERVICOS, TIPOS_DE_APARELHO } from './prazos-sugeridos';
 
@@ -11,7 +11,6 @@ const PASTAS = ['backend/src/modules/manutencao', 'frontend/src/components/manut
 const SOLTOS = ['frontend/src/lib/api-manutencao.ts', 'frontend/src/lib/manutencao.ts', 'frontend/src/components/tarefa/manutencao-do-turno.tsx'];
 
 function arquivos(pasta: string, serve: (nome: string) => boolean): string[] {
-  if (!existsSync(pasta)) return [];
   return readdirSync(pasta).flatMap((n) => {
     if (n === 'node_modules') return [];
     const p = join(pasta, n);
@@ -48,11 +47,13 @@ const PROIBIDOS: [RegExp, string][] = [
 ];
 
 describe('os textos da manutenção', () => {
-  const lidos = [...PASTAS.flatMap((p) => arquivos(join(RAIZ, p), ehCodigo)), ...SOLTOS.map((s) => join(RAIZ, s)).filter(existsSync)];
+  const lidos = [...PASTAS.flatMap((p) => arquivos(join(RAIZ, p), ehCodigo)), ...SOLTOS.map((s) => join(RAIZ, s))];
   const curto = (f: string): string => f.slice(RAIZ.length + 1).replace(/\\/g, '/');
 
   it('nenhum contrata, paga, aprova, regula, desliga, atesta nem manda trocar', () => {
-    expect(lidos.length).toBeGreaterThan(10);
+    // A pasta que sumiu ou ficou vazia não passa calada: a varredura lê cada uma.
+    expect(PASTAS.filter((p) => !arquivos(join(RAIZ, p), ehCodigo).length)).toEqual([]);
+    expect(lidos.length).toBeGreaterThan(25);
     const achados: string[] = [];
     for (const f of lidos) for (const t of textosDe(readFileSync(f, 'utf8'))) for (const [re, porque] of PROIBIDOS) if (re.test(t)) achados.push(`${curto(f)}: ${porque}: "${t.slice(0, 120)}"`);
     expect(achados).toEqual([]);

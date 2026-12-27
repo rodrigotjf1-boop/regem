@@ -683,7 +683,7 @@ export default async function roteiroVencimentos({ nav, base, ok, foto, larguras
     // "Abrir pedido de manutenção": vai ao servidor e o papel diz onde está o pedido.
     await botao(g, 'Abrir pedido de manutenção').click();
     ok(await chegaNoServidor(() => S.envios.some((e) => e.rota === 'POST /vencimentos/p-ext/manutencao')), '"Abrir pedido de manutenção" vai ao servidor');
-    r = await chega(g, ['Há um pedido de manutenção ligado a este papel (Tarefas › Pedidos de manutenção).']);
+    r = await chega(g, ['Há um pedido de manutenção ligado a este papel (Tarefas › Manutenção).']);
     ok(r.ok && (await botao(g, 'Abrir pedido de manutenção').count()) === 0, 'o pedido aparece na gaveta e o botão sai');
 
     // "Já renovei": a baixa só com o comprovante e a data nova.

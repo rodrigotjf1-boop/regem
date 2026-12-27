@@ -213,6 +213,8 @@ export function telaDoAparelho(p: {
     nomeDoTipo: NOME_DO_TIPO[a.tipo],
     loja: { id: loja.id, nome: loja.nome },
     emUso: a.emUso,
+    /** O dia da loja: "parou" e "voltou" valem até ele. */
+    hoje: loja.hoje,
     situacao: d.situacao,
     topo: a.emUso ? topoDoAparelho(d, loja.hoje) : FORA_DE_USO,
     ficha: [
@@ -265,7 +267,6 @@ export function telaDoAparelho(p: {
           tipoFixo: p.temMedidas ? 'Este aparelho já tem medidas anotadas na cozinha: o tipo não muda. Se ele virou outra coisa, tire de uso e cadastre outro.' : null,
           entraNasMedidas: p.comAsMedidas ? ENTRA_NAS_MEDIDAS : null,
           tipos: TIPOS_NA_TELA,
-          hoje: loja.hoje,
         }
       : null,
   };
@@ -342,6 +343,7 @@ export function servicoNaLista({ servico: s, estado: e, pelaVenda }: ServicoNaCo
 export interface ItemQuePede {
   chave: string;
   titulo: string;
+  loja: string | null;
   texto: string;
   /** O que abre: a gaveta da manutenção ou a do aparelho. */
   abre: { que: 'servico' | 'aparelho'; id: string };
@@ -356,9 +358,14 @@ const quemEh = (s: ServicoLido): string => (s.que ? `${s.nome}: ${minuscula(s.qu
  * O que pede alguém, na ordem: o que passou da data, o prazo que não dá, a hora de chamar a empresa, a garantia no fim e o que está sem data.
  * Quem não muda os prazos vê só o que dá para fazer: o que passou da data e o que é da equipe.
  */
-export function oQuePede(p: { contas: readonly { conta: ServicoNaConta; loja: LojaDeAgora }[]; aparelhos: readonly { aparelho: AparelhoLido; loja: LojaDeAgora }[]; podeMudar: boolean }): ItemQuePede[] {
+export function oQuePede(p: {
+  lojas: readonly LojaDeAgora[];
+  contas: readonly { conta: ServicoNaConta; loja: LojaDeAgora }[];
+  aparelhos: readonly { aparelho: AparelhoLido; loja: LojaDeAgora }[];
+  podeMudar: boolean;
+}): ItemQuePede[] {
   const contas = naOrdemDaAgenda(p.contas.map((x) => ({ ...x, id: x.conta.servico.id, nome: x.conta.servico.nome, proxima: x.conta.estado.proxima })));
-  const item = (c: (typeof contas)[number], texto: string): ItemQuePede => ({ chave: `s-${c.id}`, titulo: quemEh(c.conta.servico), texto, abre: { que: 'servico', id: c.id } });
+  const item = (c: (typeof contas)[number], texto: string): ItemQuePede => ({ chave: `s-${c.id}`, titulo: quemEh(c.conta.servico), loja: nomeDaLoja(p.lojas, c.loja.id), texto, abre: { que: 'servico', id: c.id } });
   const naoEstaDando = ({ conta }: (typeof contas)[number]) => (conta.naoDa && conta.servico.prazo ? `O prazo de ${minuscula(prazoDito(conta.servico.prazo)).replace(/^a cada /, '')} não está dando.` : '');
   const atrasadas = contas.filter((c) => c.conta.estado.situacao === 'atrasada');
   const pede = atrasadas.map((c) => item(c, [`Era em ${diaDito(c.conta.estado.proxima!, c.loja.hoje)}.`, p.podeMudar ? naoEstaDando(c) : ''].filter(Boolean).join(' ')));
@@ -376,6 +383,7 @@ export function oQuePede(p: { contas: readonly { conta: ServicoNaConta; loja: Lo
       pede.push({
         chave: `a-${a.id}`,
         titulo: `${a.nome}: a garantia acaba em ${diaDito(d.garantia.ate, loja.hoje)}`,
+        loja: nomeDaLoja(p.lojas, loja.id),
         texto: 'Se algo está estranho, peça a visita antes.',
         abre: { que: 'aparelho', id: a.id },
       });
@@ -384,13 +392,16 @@ export function oQuePede(p: { contas: readonly { conta: ServicoNaConta; loja: Lo
   return pede;
 }
 
-/** O alto da agenda, em uma frase. */
-export function faixaDaAgenda(contas: readonly { conta: ServicoNaConta; loja: LojaDeAgora }[]): Topo {
+/** O alto da agenda, em uma frase. Toda loja tem a sua caixa de gordura: para quem vê mais de uma, o nome vem com a loja. */
+export function faixaDaAgenda(contas: readonly { conta: ServicoNaConta; loja: LojaDeAgora }[], lojas: readonly LojaDeAgora[]): Topo {
   const em = (s: SituacaoDoServico) => contas.filter((c) => c.conta.estado.situacao === s);
   const atrasadas = naOrdemDaAgenda(em('atrasada').map((c) => ({ ...c, id: c.conta.servico.id, nome: c.conta.servico.nome, proxima: c.conta.estado.proxima })));
   const naHora = em('hora').length;
   if (atrasadas.length) {
-    const nomes = atrasadas.slice(0, 3).map((c) => `${c.nome}, ${faltaDita(c.conta.estado.faltam!)}`);
+    const nomes = atrasadas.slice(0, 3).map((c) => {
+      const loja = nomeDaLoja(lojas, c.loja.id);
+      return `${c.nome}${loja ? ` (${loja})` : ''}, ${faltaDita(c.conta.estado.faltam!)}`;
+    });
     const mais = atrasadas.length - nomes.length;
     return {
       tom: 'crit',
@@ -424,24 +435,27 @@ export function telaDaAgenda(p: {
   lojas: readonly LojaDeAgora[];
   contas: readonly ServicoNaConta[];
   aparelhos: readonly AparelhoLido[];
+  /** O que alguém tirou da agenda; vazio para quem não traz de volta. */
+  tirados: readonly ServicoLido[];
   todoDia: ReturnType<typeof todoDiaNaTela>;
   podeMudar: boolean;
 }) {
   const daLoja = (id: string) => p.lojas.find((l) => l.id === id)!;
   const contas = p.contas.map((conta) => ({ conta, loja: daLoja(conta.servico.lojaId) }));
   const emUso = p.aparelhos.filter((a) => a.emUso).map((aparelho) => ({ aparelho, loja: daLoja(aparelho.lojaId) }));
-  const pede = oQuePede({ contas, aparelhos: emUso, podeMudar: p.podeMudar });
+  const pede = oQuePede({ lojas: p.lojas, contas, aparelhos: emUso, podeMudar: p.podeMudar });
   return {
     lojas: p.lojas.map(({ id, nome }) => ({ id, nome })),
     podeMudar: p.podeMudar,
     /** Nada cadastrado: a tela mostra por onde começar. */
-    primeiraVez: !contas.length && !p.aparelhos.length,
-    faixa: contas.length ? faixaDaAgenda(contas) : null,
+    primeiraVez: !contas.length && !p.aparelhos.length && !p.tirados.length,
+    faixa: contas.length ? faixaDaAgenda(contas, p.lojas) : null,
     pede: pede.slice(0, PEDEM_ATE),
     mais: Math.max(0, pede.length - PEDEM_ATE),
     todoDia: p.todoDia,
     filtros: SITUACOES_DO_SERVICO.map((id) => ({ id, nome: DO_SERVICO[id].filtro })),
     servicos: naOrdemDaAgenda(contas.map((c) => ({ ...c, id: c.conta.servico.id, nome: c.conta.servico.nome, proxima: c.conta.estado.proxima }))).map((c) => servicoNaLista(c.conta, c.loja, p.lojas)),
+    foraDaAgenda: porNome(p.tirados).map((s) => ({ id: s.id, nome: s.nome, que: s.que, loja: nomeDaLoja(p.lojas, s.lojaId) })),
   };
 }
 export type TelaDaAgenda = ReturnType<typeof telaDaAgenda>;
@@ -602,7 +616,6 @@ export function telaDoServico(p: {
           porDia: s.porDia,
           papelId: p.escolhido,
           papeis: p.papeis,
-          hoje,
         }
       : null,
   };

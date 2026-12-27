@@ -530,6 +530,28 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'PUT /api/v1/cozinha/ajustes', marca: 'tela', frase: 'ajustes da cozinha: ligar a rotina e mudar as horas, a faixa e o tempo de guardar' },
   { rota: 'POST /api/v1/cozinha/equipamentos', marca: 'tela', frase: 'ajustes da cozinha: incluir um equipamento para medir' },
   { rota: 'PUT /api/v1/cozinha/equipamentos/{id}', marca: 'tela', frase: 'ajustes da cozinha: mudar um equipamento, as horas e a faixa dele, ou tirar de uso' },
+  // Tarefas › Manutenção, nas partes Agenda e Aparelhos, e Configurações › Manutenção (Manutenção preventiva, fase M1, mig 627), num bloco
+  // só. Tudo `tela`: pela conversa, a agenda chega na fase M4, por uma consulta e uma tarefa próprias. Os pedidos seguem com as marcas deles.
+  { rota: 'GET /api/v1/manutencao/agenda', marca: 'tela', frase: 'manutenção: a agenda das limpezas e revisões, com a data e de onde veio cada prazo' },
+  { rota: 'GET /api/v1/manutencao/agenda/turno', marca: 'tela', frase: 'manutenção: o que chegou a hora ou atrasou (o bloco de Tarefas)' },
+  { rota: 'GET /api/v1/manutencao/agenda/opcoes', marca: 'tela', frase: 'manutenção: as opções da gaveta de nova manutenção, com os prazos sugeridos e a origem de cada um' },
+  { rota: 'GET /api/v1/manutencao/agenda/{id}', marca: 'tela', frase: 'manutenção: uma limpeza ou revisão aberta, com o prazo, a última vez e o que foi anotado' },
+  { rota: 'POST /api/v1/manutencao/agenda', marca: 'tela', frase: 'manutenção: incluir uma limpeza ou revisão na agenda' },
+  { rota: 'PUT /api/v1/manutencao/agenda/{id}', marca: 'tela', frase: 'manutenção: mudar o prazo, quem faz ou quanto óleo tem, ou tirar da agenda' },
+  { rota: 'POST /api/v1/manutencao/agenda/{id}/feito', marca: 'tela', frase: 'manutenção: anotar que foi feito, com o dia e a foto' },
+  { rota: 'POST /api/v1/manutencao/agenda/{id}/falha', marca: 'tela', frase: 'manutenção: anotar que deu problema antes da hora' },
+  { rota: 'POST /api/v1/manutencao/agenda/{id}/desfazer', marca: 'tela', frase: 'manutenção: desfazer uma anotação, com o motivo (a de antes continua à vista)' },
+  { rota: 'GET /api/v1/manutencao/aparelhos', marca: 'tela', frase: 'manutenção: os aparelhos da loja, o que está parado, a garantia no fim e o que falta na ficha' },
+  { rota: 'GET /api/v1/manutencao/aparelhos/{id}', marca: 'tela', frase: 'manutenção: a ficha de um aparelho, com a garantia, as paradas e o que vem aí' },
+  { rota: 'POST /api/v1/manutencao/aparelhos', marca: 'tela', frase: 'manutenção: cadastrar um aparelho' },
+  { rota: 'PUT /api/v1/manutencao/aparelhos/{id}', marca: 'tela', frase: 'manutenção: mudar a ficha de um aparelho, tirar de uso ou voltar a usar' },
+  { rota: 'POST /api/v1/manutencao/aparelhos/{id}/parada', marca: 'tela', frase: 'manutenção: anotar que o aparelho parou ou voltou a funcionar' },
+  { rota: 'POST /api/v1/manutencao/aparelhos/{id}/loja', marca: 'tela', frase: 'manutenção: passar o aparelho para outra loja (só o presidente)' },
+  { rota: 'POST /api/v1/manutencao/aparelhos/etiqueta', marca: 'tela', frase: 'manutenção: guardar a foto da etiqueta e propor a marca, o modelo e a série' },
+  { rota: 'POST /api/v1/manutencao/aparelhos/etiqueta/da-loja', marca: 'interna', frase: 'manutenção: a leitura da etiqueta pedida pelo servidor da loja' },
+  { rota: 'GET /api/v1/manutencao/ajustes', marca: 'tela', frase: 'ajustes da manutenção: o lembrete, o prazo que não está dando, quem vê quanto custou e as tarefas de todo dia (só o presidente)' },
+  { rota: 'GET /api/v1/manutencao/ajustes/procurar', marca: 'tela', frase: 'ajustes da manutenção: procurar as tarefas de todo dia' },
+  { rota: 'PUT /api/v1/manutencao/ajustes', marca: 'tela', frase: 'ajustes da manutenção: ligar o lembrete e mudar os ajustes de uma loja (só o presidente)' },
   // Financeiro › Notas fiscais › Conferência (fase FR1, mig 614), num bloco só. As leituras ficam `tela`: na conversa, quem
   // responde é a consulta `conferencia_fiscal` (FR4), pelo mesmo serviço. O que corrige o cadastro é `pin` e fica fora das tarefas
   // abertas: a conversa corrige por `corrigir_fiscal` e `corrigir_confirmados`, com as recusas da tela.

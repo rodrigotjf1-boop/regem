@@ -280,7 +280,7 @@ export async function lerDecisoes(ex: Executor, tenantId: string, lojaId: string
 
 /**
  * Desde quando há um pedido de manutenção aberto para este equipamento (o mais antigo), ou nulo. O que liga um ao outro é o aparelho (mig 627);
- * no pedido que não diz qual é, o nome. A loja é a mesma da lista de Tarefas › Pedidos de manutenção: na empresa de uma loja só, o pedido
+ * no pedido que não diz qual é, o nome. A loja é a mesma da lista de Tarefas › Manutenção: na empresa de uma loja só, o pedido
  * aberto pela lista nasce sem ela.
  */
 export async function lerPedidoAberto(ex: Executor, tenantId: string, lojaId: string, e: { id: string; nome: string }): Promise<number | null> {

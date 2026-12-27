@@ -174,9 +174,14 @@ function prazoDaLinha(l: any): { prazo: Prazo | null; origem: OrigemDoPrazo | nu
 
 /**
  * O que está na agenda das lojas. O serviço de um aparelho tirado de uso sai da agenda sozinho, sem perder nada: volta quando ele volta.
- * `id` = só este, esteja em uso ou não; `aparelhoId` = só os deste aparelho.
+ * `id` = só este, esteja em uso ou não; `aparelhoId` = só os deste aparelho; `tirados` = os que alguém tirou da agenda.
  */
-export async function lerServicos(ex: Executor, tenantId: string, lojas: readonly string[], so: { id?: string; aparelhoId?: string; travar?: boolean } = {}): Promise<ServicoLido[]> {
+export async function lerServicos(
+  ex: Executor,
+  tenantId: string,
+  lojas: readonly string[],
+  so: { id?: string; aparelhoId?: string; travar?: boolean; tirados?: boolean } = {},
+): Promise<ServicoLido[]> {
   if (!lojas.length) return [];
   if (so.travar && so.id) await ex.execute(sql`select 1 from manutencao_servico where id = ${so.id}::uuid and tenant_id = ${tenantId}::uuid for update`);
   return linhas(
@@ -190,7 +195,7 @@ export async function lerServicos(ex: Executor, tenantId: string, lojas: readonl
         from manutencao_servico s
         left join aparelho a on a.id = s.aparelho_id and a.tenant_id = s.tenant_id
        where s.tenant_id = ${tenantId}::uuid and s.unidade_id = any(${listaPg(lojas)}::uuid[])
-         ${so.id ? sql`and s.id = ${so.id}::uuid` : sql`and s.em_uso and (s.aparelho_id is null or (a.em_uso and a.deleted_at is null))`}
+         ${so.id ? sql`and s.id = ${so.id}::uuid` : sql`and s.em_uso = ${!so.tirados} and (s.aparelho_id is null or (a.em_uso and a.deleted_at is null))`}
          ${so.aparelhoId ? sql`and s.aparelho_id = ${so.aparelhoId}::uuid` : sql``}
        order by s.id`),
   ).map((l) => ({

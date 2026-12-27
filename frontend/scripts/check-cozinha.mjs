@@ -758,7 +758,7 @@ export const getUnidadeFixa = () => globalThis.lojaFixa ?? null;`,
     'Configurações › Cozinha e alimentos': () => /label: 'Configurações'/.test(menu) && menu.includes("label: 'Cozinha e alimentos'"),
     'Checklist & registros › Cozinha': () => menu.includes("label: 'Checklist & registros'") && /label: 'Cozinha'/.test(ler(join(front, 'app', 'docs', 'page.tsx'))),
     'Configurações › Impressoras e cupons': () => /label: 'Configurações'/.test(menu) && menu.includes("label: 'Impressoras e cupons'"),
-    'Tarefas › Pedidos de manutenção': () => /label: 'Tarefas'/.test(menu) && menu.includes("label: 'Pedidos de manutenção'"),
+    'Tarefas › Manutenção': () => /label: 'Tarefas'[^\n]*\n\s*children: \[[\s\S]*?label: 'Manutenção'/.test(menu),
   };
   const citados = new Set();
   for (const texto of [...telas.map(ler), servidor]) for (const [achado] of semComentario(texto).matchAll(/(Configurações|Checklist & registros|Tarefas|Estoque|Cadastros) › [A-ZÀ-Ú][^."'`<>,;:()&{}|]*/g)) citados.add(achado.trim());

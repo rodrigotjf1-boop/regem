@@ -3,7 +3,8 @@
 // as suas respostas. Em cada tela: abrir, dar o passo (uma aba), marcar os lugares e conferir que cada marca está na tela,
 // inteira e na frente (`fotoDoComoFaco`), que não houve erro de script e que a tela não caiu no "Algo deu errado" (a
 // fronteira de erro do React segura a queda sem `pageerror`). Só grava a imagem com GERAR_COMO_FACO=1; sem a variável,
-// só confere. O assunto do guia (`mister-guia-de-uso.ts`) diz em `imagem` o que cada número marca.
+// só confere. O assunto do guia (`mister-guia-de-uso.ts`) diz em `imagem` o que cada número marca. Mudou uma tela só?
+// ROTEIRO_SO=<assunto>[,<assunto>] abre só ela, e as outras imagens ficam como estão.
 //
 // Fora daqui por enquanto: "Relatórios de vendas" (cai com a resposta genérica — as 11 abas leem formatos próprios).
 import { comALojaEscolhida, fotoDoComoFaco, responder, tokenFalso, umaLinha } from './comum.mjs';
@@ -999,7 +1000,8 @@ const TELAS = [
 ];
 
 export default async function roteiroComoFaco({ nav, base, ok, foto }) {
-  for (const t of TELAS) {
+  const so = (process.env.ROTEIRO_SO ?? '').split(',').filter(Boolean);
+  for (const t of TELAS.filter((x) => !so.length || so.includes(x.id))) {
     const ctx = await nav.newContext({ viewport: { width: 1280, height: 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo' });
     await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), TOKEN);
     await comALojaEscolhida(ctx);

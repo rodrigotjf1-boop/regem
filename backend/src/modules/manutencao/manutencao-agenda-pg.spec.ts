@@ -239,7 +239,9 @@ descrever('a agenda da manutenção (Postgres)', () => {
       const id = await m.novoServico(marina, { ...GORDURA, ultimaEm: '2026-10-24' });
       await m.anotar(rafael, 'feito', id, { dia: '2027-01-18' });
       expect(await marina.mudar(id, { versao: await m.versaoDoServico(marina, id), emUso: false })).toMatchObject({ texto: 'Fora da agenda. O que foi anotado continua guardado.' });
-      expect((await marina.agenda()).servicos).toEqual([]);
+      // Quem traz de volta acha o que saiu; a equipe, que não traz, nem recebe.
+      expect(await marina.agenda()).toMatchObject({ primeiraVez: false, servicos: [], foraDaAgenda: [{ id, nome: 'Caixa de gordura', que: 'Limpeza', loja: null }] });
+      expect(await rafael.agenda()).toMatchObject({ servicos: [], foraDaAgenda: [] });
       const fora = await marina.servico(id);
       expect(fora).toMatchObject({ naAgenda: false, topo: { titulo: 'Fora da agenda' }, pode: { mudar: false, voltar: true }, antes: [{ titulo: 'Feito', podeDesfazer: false }] });
       const { versao } = fora;
@@ -251,11 +253,13 @@ descrever('a agenda da manutenção (Postgres)', () => {
       await marina.mudar(nova, { versao: await m.versaoDoServico(marina, nova), emUso: false });
       expect(await marina.mudar(id, { versao, emUso: true })).toMatchObject({ texto: 'De volta à agenda.' });
       expect(linha(await marina.agenda(), 'Caixa de gordura')).toMatchObject({ ultima: 'Última: 18/01/2027' });
+      expect((await marina.agenda()).foraDaAgenda.map((s) => s.id)).toEqual([nova]);
 
       const freezer = await m.novoAparelho(marina, { nome: 'Freezer', tipo: 'gelo' });
       const degelo = await m.novoServico(marina, { chave: 'degelo', aparelhoId: freezer, origem: 'manual', prazoN: 1, prazoUnidade: 'mes', ultimaEm: '2026-12-10' });
       await marina.ficha(freezer, { versao: await m.versaoDoAparelho(marina, freezer), emUso: false });
       expect(linha(await marina.agenda(), 'Freezer')).toBeUndefined();
+      expect((await marina.agenda()).foraDaAgenda.map((s) => s.id)).toEqual([nova]);
       const gaveta = await marina.servico(degelo);
       expect(gaveta).toMatchObject({ naAgenda: false, topo: { titulo: 'O aparelho está fora de uso' }, pode: { mudar: false, voltar: false } });
       expect(await recusa(rafael.feito(degelo, { versao: gaveta.versao, dia: '2027-01-19' }))).toMatchObject({ status: 409, code: 'FORA_DA_AGENDA' });
@@ -666,6 +670,18 @@ descrever('a agenda da manutenção (Postgres)', () => {
         ['Caixa de gordura', 'Loja Norte'],
         ['Termômetro espeto', 'Loja Centro'],
       ]);
+      await m.novoServico(paulo, { chave: 'duto', empresa: true, origem: 'loja', prazoN: 30, prazoUnidade: 'dia', ultimaEm: '2026-12-10' });
+      const deTodas = await ana.agenda();
+      expect(deTodas.faixa.texto).toBe('Coifa e duto (Loja Norte), há 10 dias.');
+      expect(deTodas.pede.map((x: any) => [x.titulo, x.loja])).toEqual([
+        ['Coifa e duto: limpeza do duto, com laudo', 'Loja Norte'],
+        ['Caixa de gordura: limpeza', 'Loja Norte'],
+        ['Termômetro espeto: calibração, com certificado', 'Loja Centro'],
+      ]);
+      // Quem vê uma loja só não lê o nome dela em cada linha.
+      const doPaulo = await paulo.agenda();
+      expect(doPaulo.faixa.texto).toBe('Coifa e duto, há 10 dias.');
+      expect(doPaulo.pede.map((x: any) => x.loja)).toEqual([null, null]);
     });
 
     it('a porta lê campo a campo, também na consulta e no endereço', async () => {
