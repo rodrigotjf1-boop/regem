@@ -363,6 +363,21 @@ descrever('compras e fornecedores (Postgres)', () => {
     ]);
   });
 
+  it('o dia especial de loja fechada não tem venda; fechada só para a retirada, a loja vende', async () => {
+    const especial = async (data: string, conjunto: string, funcionamento = 'fechada', loja: string | null = p.centro) => {
+      const id = await inserir(q, 'horario_especial', { tenant_id: T, unidade_id: loja, data, nome: 'Dia de teste', funcionamento, conjunto, aviso_antes: true, pausar_canais: false });
+      desfazer.push(() => q('delete from horario_especial where id = $1', [id]));
+    };
+    await especial('2027-01-14', 'retirada');
+    await especial('2027-01-15', 'todos', 'fechada', p.norte);
+    // A empresa inteira fecha no sábado, dito em duas partes: a entrega e a retirada.
+    await especial('2027-01-16', 'entrega', 'fechada', null);
+    await especial('2027-01-16', 'retirada', 'fechada', null);
+    const refri = item(await pronto('litoral'), 'refri');
+    expect(refri.conta).toBe('usa 38 por dia, até terça, 19/01, são 266, sem 16/01 (a loja fica fechada), mais 40 do jogo, tem 96, mínimo 48 → 258, em fardo de 12: 264');
+    expect(refri.embalagens).toBe(22);
+  });
+
   // ─── Duas contas ao mesmo tempo ──────────────────────────────────────────
 
   it('quatro contas ao mesmo tempo dão os mesmos três pedidos, e a leitura mais velha não passa por cima', async () => {

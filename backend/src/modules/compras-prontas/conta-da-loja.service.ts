@@ -4,7 +4,7 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { lerAjuste, type Ajuste } from './compras-ajustes.service';
 import { agoraNaLoja, instanteNaLoja, linhas, naVezDaLoja, semOsDados, sqlInstante, type Executor, type Loja } from './compras-prontas.comum';
 import { lerUso, type UsoLido } from './consumo-do-insumo.leitura';
-import { lerEventosDaLoja, SEM_EVENTOS, type EventosDaLoja } from './eventos-da-loja.leitura';
+import { lerDiasFechados, lerEventosDaLoja, SEM_EVENTOS, type EventosDaLoja } from './eventos-da-loja.leitura';
 import { lerEstoqueEPedidos, lerIdsDosInsumos, lerQuemEntrega, type InsumoDaLoja } from './insumos-da-loja.leitura';
 import { planejar, proximaConta, type InsumoDaConta } from './pedidos-prontos';
 import { lerNotas, type NotaLida } from './precos-do-insumo.leitura';
@@ -15,14 +15,17 @@ import { gravarPlano, lerRascunhosAbertos, lerResolvidas } from './rascunhos.ban
 export const MINUTOS_VALENDO = 30;
 
 /** O que se lê fora da vez da loja, por ser demorado. */
-export type Lido = { ajuste: Ajuste; eventos: EventosDaLoja; uso: Map<string, UsoLido>; notas: Map<string, NotaLida[]> };
+export type Lido = { ajuste: Ajuste; eventos: EventosDaLoja; fechados: ReadonlySet<string>; uso: Map<string, UsoLido>; notas: Map<string, NotaLida[]> };
 
 /** Com `item`, só o que a conta dele pede. */
 export async function lerForaDaVez(db: DrizzleDB, tenantId: string, loja: Loja, agora: Date, item?: string): Promise<Lido> {
   const { dia: hoje } = agoraNaLoja(loja.fuso, agora);
   const ajuste = await lerAjuste(db, tenantId);
   const itens = item ? [item] : await lerIdsDosInsumos(db, tenantId);
-  const eventos = ajuste.contarEventos ? await lerEventosDaLoja(db, tenantId, loja, hoje) : SEM_EVENTOS;
+  const [eventos, fechados] = await Promise.all([
+    ajuste.contarEventos ? lerEventosDaLoja(db, tenantId, loja, hoje) : SEM_EVENTOS,
+    lerDiasFechados(db, tenantId, loja, hoje),
+  ]);
   const [uso, notas] = await Promise.all([
     lerUso(db, tenantId, loja, { hoje, semanas: ajuste.janelaSemanas, eventos: eventos.proximos, item }),
     lerNotas(db, tenantId, loja, itens, hoje),
@@ -30,10 +33,12 @@ export async function lerForaDaVez(db: DrizzleDB, tenantId: string, loja: Loja, 
   // O insumo que esta loja nunca comprou, e outra da empresa sim: valem as notas de lá.
   const faltam = itens.filter((id) => !notas.has(id));
   if (!loja.sozinha && faltam.length) for (const [id, n] of await lerNotas(db, tenantId, null, faltam, hoje)) notas.set(id, n);
-  return { ajuste, eventos, uso, notas };
+  return { ajuste, eventos, fechados, uso, notas };
 }
 
-export const baseDaConta = (hoje: string, lido: Lido): Base => ({ hoje, semanas: lido.ajuste.janelaSemanas, comEvento: lido.eventos.passados });
+export const baseDaConta = (hoje: string, lido: Lido): Base => ({
+  hoje, semanas: lido.ajuste.janelaSemanas, comEvento: lido.eventos.passados, fechados: lido.fechados,
+});
 
 /** A CONTA DE UMA LOJA: lê, planeja (`pedidos-prontos.ts`) e grava os rascunhos. Quem chama é a rotina e a própria lista. */
 @Injectable()

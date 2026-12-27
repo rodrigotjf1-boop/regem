@@ -25,16 +25,17 @@ const item = (chave: string): Item => {
   const i = DO_PEDIDO.find((x) => x.chave === chave) as InsumoDoPrototipo;
   return { ...i, de: FORNECEDORES[i.de].entrega as Entrega };
 };
-function conta(i: Item, o: { jaPedido?: number; saiuHoje?: number; hora?: string } = {}) {
+function conta(i: Item, o: { jaPedido?: number; saiuHoje?: number; hora?: string; fechados?: string[] } = {}) {
   const c = { ...consumo(i.usa, i.jogo ? { dias: JOGOS_PASSADOS, quanto: i.jogo } : undefined), hoje: o.saiuHoje ?? 0 };
-  const b = base(JOGOS_PASSADOS);
+  const b = { ...base(JOGOS_PASSADOS), fechados: new Set(o.fechados ?? []) };
   const uso = usoPorDia(c, b);
   const quando = quandoPedir(i.de, { dia: HOJE, hora: o.hora ?? AGORA.hora })!;
   const extras = uso ? extrasDosEventos(c, uso, quando.volta > JOGO ? [eventoDoJogo] : [], b) : [];
   const embalagem = embalagemDaCompra(i.un, [{ unidadeDe: i.emb, fator: i.por, unidadePara: i.un }]);
   return {
     ...contaDoInsumo({
-      hoje: HOJE, quando, consumo: c, uso, extras, saldo: i.tem, minimo: i.min, jaPedido: o.jaPedido ?? 0, embalagem, preco: i.preco / 100 / i.por,
+      hoje: HOJE, quando, consumo: c, uso, extras, fechados: b.fechados, saldo: i.tem, minimo: i.min, jaPedido: o.jaPedido ?? 0, embalagem,
+      preco: i.preco / 100 / i.por,
     }),
     extras,
   };
@@ -188,6 +189,41 @@ describe('o consumo de cada dia da semana', () => {
     expect(contaPorExtenso(r, [])).toBe('sem saída gravada, completa só o mínimo, tem 5, mínimo 12 → 7, em fardo de 12: 12');
     expect(acabaPorExtenso(r)).toBe('Sem saída gravada');
     expect(faltasDaConta(r, 0)).toEqual(['sem_saida', 'sem_preco']);
+  });
+});
+
+describe('o dia em que a loja não abre', () => {
+  const REFRI = item('refri');
+
+  it('nada sai naquele dia, e a conta diz qual foi', () => {
+    // 38 por dia em sete dias, e não em oito: 266 no lugar de 304.
+    const c = conta({ ...REFRI, jogo: undefined }, { fechados: ['2027-01-16'] });
+    expect([c.fechados, c.usaPorDia, c.usaAte, c.falta, c.embalagens]).toEqual([['2027-01-16'], 38, 266, 218, 19]);
+    expect(contaPorExtenso(c, [])).toBe('usa 38 por dia, até terça, 19/01, são 266, sem 16/01 (a loja fica fechada), tem 96, mínimo 48 → 218, em fardo de 12: 228');
+    // Fora do período do pedido, nem aparece.
+    expect(conta(REFRI, { fechados: ['2027-01-25'] })).not.toHaveProperty('fechados');
+  });
+
+  it('fechada no dia do jogo, o jogo não soma nada; o saldo dura um dia a mais', () => {
+    expect(conta(REFRI, { fechados: [JOGO] })).toMatchObject({ extras: [], extra: 0, usaAte: 266 });
+    expect([conta(REFRI).dura, conta(REFRI, { fechados: [somarDias(HOJE, 1)] }).dura]).toEqual([2, 3]);
+  });
+
+  it('nas férias coletivas a conta diz quantos dias, e a loja que não abre nenhum pede só o mínimo', () => {
+    const fechados = Array.from({ length: 8 }, (_, i) => somarDias(HOJE, i));
+    expect(contaPorExtenso(conta({ ...REFRI, jogo: undefined }, { fechados: fechados.slice(2, 6) }), [])).toContain('são 152, sem 4 dias de loja fechada, tem 96');
+    expect(conta({ ...REFRI, jogo: undefined, tem: 0 }, { fechados })).toMatchObject({ usaPorDia: 0, usaAte: 0, falta: 48 });
+  });
+
+  it('o que passou fechado não vira um dia de venda zero, nem na média nem na alta do jogo', () => {
+    const [sabado, domingo] = [somarDias(HOJE, -3), somarDias(HOJE, -9)];
+    const c = consumo(38, { dias: JOGOS_PASSADOS, quanto: 40 });
+    const fechou: Consumo = { porDia: new Map([...c.porDia].filter(([d]) => d !== sabado && d !== domingo)), hoje: 0 };
+    const [sem, com] = [base(JOGOS_PASSADOS), { ...base(JOGOS_PASSADOS), fechados: new Set([sabado, domingo]) }];
+    expect([usoPorDia(fechou, sem)!.porDia[6], usoPorDia(fechou, com)!.porDia[6], usoPorDia(fechou, com)!.dias]).toEqual([28.5, 38, usoPorDia(c, sem)!.dias - 2]);
+    expect(extrasDosEventos(fechou, usoPorDia(fechou, com)!, [eventoDoJogo], com)).toEqual([{ dia: JOGO, nome: 'Jogo', tipo: 'jogo', quanto: 40, vezes: 2 }]);
+    // Só saiu alguma coisa num dia de loja fechada: não dá para dizer quanto se usa.
+    expect(usoPorDia({ porDia: new Map([[somarDias(HOJE, -1), 5]]), hoje: 0 }, { ...base(), fechados: new Set([somarDias(HOJE, -1)]) })).toBeNull();
   });
 });
 

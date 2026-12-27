@@ -1,11 +1,13 @@
 import { sql } from 'drizzle-orm';
+import { especiaisDoTipo, especialDaData } from '../../common/horario-da-data';
 import type { DrizzleDB } from '../../db/drizzle.module';
+import { lerDiasEspeciais } from '../cardapio/dias-especiais';
 import { alcanceDoEvento, diaDoEvento } from '../mister/mister-clima-eventos';
 import { lerCalendarioDaLoja, lerCidadeDaLoja } from '../mister/mister-clima-eventos.leitura';
 import { somarDias } from '../perfil-cliente/calendario-regra';
 import { REFERENCIA } from '../perfil-cliente/efeito-do-evento';
 import { linhas, semTabela, type Loja } from './compras-prontas.comum';
-import type { Evento } from './quanto-pedir';
+import { HORIZONTE, type Evento } from './quanto-pedir';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -54,6 +56,21 @@ export async function lerEventosDaLoja(db: DrizzleDB, tenantId: string, loja: Pi
   const ate = somarDias(hoje, DIAS_A_FRENTE);
   const [calendario, jogos] = await Promise.all([lerCalendario(db, tenantId, loja.id, de, ate), lerJogos(db, tenantId, loja.id, de, ate)]);
   return montarEventos([...calendario, ...jogos], hoje);
+}
+
+/**
+ * Os dias especiais em que a loja não abre, nem para entrega nem para retirada (Delivery › Configurações › Horários). Valem também com os
+ * jogos e feriados desligados nos ajustes: não é previsão, é a loja que disse que não abre.
+ */
+export async function lerDiasFechados(db: DrizzleDB, tenantId: string, loja: Pick<Loja, 'id'>, hoje: string): Promise<ReadonlySet<string>> {
+  const de = somarDias(hoje, -7 * (SEMANAS_DE_PARECIDOS + REFERENCIA.semanas));
+  const ate = somarDias(hoje, HORIZONTE);
+  const especiais = await lerDiasEspeciais(db, tenantId, loja.id, de, ate);
+  const conjuntos = [especiaisDoTipo(especiais, 'entrega'), especiaisDoTipo(especiais, 'retirada')];
+  const fechados = new Set<string>();
+  if (!especiais.length) return fechados;
+  for (let dia = de; dia <= ate; dia = somarDias(dia, 1)) if (conjuntos.every((c) => especialDaData(c, dia)?.funcionamento === 'fechada')) fechados.add(dia);
+  return fechados;
 }
 
 async function lerCalendario(db: DrizzleDB, tenantId: string, lojaId: string, de: string, ate: string): Promise<Achado[]> {

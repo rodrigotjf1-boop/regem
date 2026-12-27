@@ -57,6 +57,8 @@ export type Base = {
   semanas: number;
   /** Os dias de jogo e de feriado que já passaram. */
   comEvento: ReadonlySet<string>;
+  /** Os dias de loja fechada que a loja cadastrou. O que passou não diz quanto se usa, e no que vem nada sai. */
+  fechados?: ReadonlySet<string>;
 };
 
 export type Uso = {
@@ -87,12 +89,14 @@ export function usoPorDia(c: Consumo, b: Base): Uso | null {
   const comum = Array.from({ length: 7 }, () => ({ soma: 0, dias: 0 }));
   const evento = Array.from({ length: 7 }, () => ({ soma: 0, dias: 0 }));
   for (let d = primeiro > inicio ? primeiro : inicio; d < b.hoje; d = somarDias(d, 1)) {
+    if (b.fechados?.has(d)) continue;
     const onde = (b.comEvento.has(d) ? evento : comum)[diaDaSemana(d)];
     onde.soma += c.porDia.get(d) ?? 0;
     onde.dias += 1;
   }
   const usados = comum.map((x, w) => (x.dias ? x : evento[w]));
   const dias = usados.reduce((n, x) => n + x.dias, 0);
+  if (!dias) return null;
   // Dia da semana que ainda não passou nenhuma vez (o insumo começou há pouco): vale a média dos que passaram.
   const geral = usados.reduce((n, x) => n + x.soma, 0) / dias;
   return {
@@ -127,11 +131,14 @@ const ALTA_MINIMA = 0.05;
  */
 export function extrasDosEventos(c: Consumo, uso: Uso, eventos: readonly Evento[], b: Base): Extra[] {
   const primeiro = [...c.porDia.keys()].sort()[0] ?? null;
+  const fechou = (dia: string) => !!b.fechados?.has(dia);
+  const foraDaMedia = new Set([...b.comEvento, ...(b.fechados ?? [])]);
   const doDia = new Map<string, Extra>();
   for (const e of eventos) {
     const semana = diaDaSemana(e.dia);
-    if (uso.jaTemEvento.has(semana)) continue;
-    const m = medirEfeito(ultimosParecidos(e.parecidos, b.hoje), c.porDia as Map<string, number>, b.comEvento as Set<string>, primeiro);
+    if (fechou(e.dia) || uso.jaTemEvento.has(semana)) continue;
+    const parecidos = ultimosParecidos(e.parecidos, b.hoje).filter((d) => !fechou(d));
+    const m = medirEfeito(parecidos, c.porDia as Map<string, number>, foraDaMedia, primeiro);
     if (m.vezes < VEZES_PARA_CONTAR || m.variacao === null || m.variacao < ALTA_MINIMA) continue;
     const quanto = arred(uso.porDia[semana] * m.variacao);
     if (quanto > (doDia.get(e.dia)?.quanto ?? 0)) doDia.set(e.dia, { dia: e.dia, nome: e.nome, tipo: e.tipo, quanto, vezes: m.vezes });
@@ -213,6 +220,8 @@ export type Entrada = {
   consumo: Consumo;
   uso: Uso | null;
   extras: readonly Extra[];
+  /** Os dias em que a loja não abre: neles, nada sai. */
+  fechados?: ReadonlySet<string>;
   saldo: number;
   minimo: number;
   /** Pedido em aberto, e o que outro rascunho mexido já promete: nada se pede duas vezes (V148). */
@@ -227,7 +236,9 @@ export type Conta = {
   dias: number;
   /** A véspera: o último dia que o pedido cobre. */
   ate: string;
-  /** A média dos dias do período (e não a da semana inteira): vezes os dias, é a soma de baixo. */
+  /** Os dias do período em que a loja não abre; sem nenhum, não vem. */
+  fechados?: string[];
+  /** A média dos dias do período em que a loja abre (e não a da semana inteira): vezes os dias, é a soma de baixo. */
   usaPorDia: number | null;
   /** O que já saiu hoje… */
   jaSaiuHoje: number;
@@ -262,7 +273,8 @@ export function contaDoInsumo(e: Entrada): Conta {
   const { hoje, uso, quando } = e;
   const dias = diasEntre(hoje, quando.volta);
   const extraDe = new Map(e.extras.map((x) => [x.dia, x.quanto]));
-  const base = (dia: string) => uso?.porDia[diaDaSemana(dia)] ?? 0;
+  const fechados = Array.from({ length: dias }, (_, i) => somarDias(hoje, i)).filter((dia) => e.fechados?.has(dia));
+  const base = (dia: string) => (e.fechados?.has(dia) ? 0 : (uso?.porDia[diaDaSemana(dia)] ?? 0));
   const jaSaiu = Math.max(0, e.consumo.hoje);
   /** O que ainda falta sair em cada dia. O de hoje desconta o que já saiu: a conta vale às 7h e às 17h. */
   const aindaSai = (dia: string) => {
@@ -300,7 +312,8 @@ export function contaDoInsumo(e: Entrada): Conta {
   return {
     dias,
     ate: somarDias(quando.volta, -1),
-    usaPorDia: uso ? arred(diaCheio / dias) : null,
+    ...(fechados.length ? { fechados } : {}),
+    usaPorDia: uso ? arred(diaCheio / Math.max(1, dias - fechados.length)) : null,
     jaSaiuHoje: arred(jaSaiu),
     usaAte,
     extra,

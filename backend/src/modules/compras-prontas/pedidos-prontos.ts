@@ -157,7 +157,8 @@ export function contarInsumo(h: Pick<OQueHa, 'agora' | 'base' | 'eventos'>, i: I
   const jaPedido = jaPedidoAte(i.pedidos, h.agora.dia, quando.volta);
   const extras = i.uso ? extrasDosEventos(i.consumo, i.uso, h.eventos.filter((e) => e.dia < quando.volta), h.base) : [];
   const conta = contaDoInsumo({
-    hoje: h.agora.dia, quando, consumo: i.consumo, uso: i.uso, extras, saldo: i.saldo, minimo: i.minimo, jaPedido: jaPedido.quanto, embalagem, preco: i.preco,
+    hoje: h.agora.dia, quando, consumo: i.consumo, uso: i.uso, extras, fechados: h.base.fechados, saldo: i.saldo, minimo: i.minimo, jaPedido: jaPedido.quanto,
+    embalagem, preco: i.preco,
   });
   return {
     itemId: i.id,
