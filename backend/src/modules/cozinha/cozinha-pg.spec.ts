@@ -329,7 +329,8 @@ descrever('as medidas da cozinha (Postgres)', () => {
       const noDia = (id: string, quando: string) => c.q(`update pedido_manutencao set created_at = $2::timestamptz where id = $1`, [id, quando]);
       const conserto = async () => (await rafael.gaveta(geladeira)).conserto;
       const pedido = (await conserto())!.pedido;
-      const passar = (id: string, status: string) => manutencao.mudarStatus(t, rafael.u.colaboradorId!, 'gerente', id, status);
+      const quem = { tenantId: t, atorId: rafael.u.colaboradorId, atorPerfil: 'gerente', loja: null };
+      const passar = (id: string, status: string) => manutencao.mudarStatus(quem, id, status);
 
       // O pedido nasce do que a gaveta escreveu. Na empresa de uma loja só, ele nasce sem a loja.
       const deAntes = await manutencao.criar(t, rafael.u.colaboradorId, pedido, null);
@@ -350,7 +351,7 @@ descrever('as medidas da cozinha (Postgres)', () => {
       // O de outro equipamento, o excluído, o de outra loja e o que não diz a loja (já com duas) não são deste.
       await manutencao.criar(t, rafael.u.colaboradorId, { ...pedido, equipamentoRef: 'Freezer da batata' }, loja);
       const excluido = await manutencao.criar(t, rafael.u.colaboradorId, pedido, loja);
-      await manutencao.excluir(t, rafael.u.colaboradorId!, 'gerente', excluido.id, 'Aberto em dobro');
+      await manutencao.excluir(quem, excluido.id, 'Aberto em dobro');
       const [norte] = await c.q(`insert into unidade (tenant_id, nome) values ($1, 'Loja Norte') returning id`, [t]);
       await manutencao.criar(t, rafael.u.colaboradorId, pedido, norte.id);
       await manutencao.criar(t, rafael.u.colaboradorId, pedido, null);
