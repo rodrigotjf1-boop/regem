@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { AuthUser } from '../../auth/auth-user';
 import { ESCOLHAS } from '../perfil-cliente/escolhas-do-cliente';
 import { cifrar } from '../../common/cifra-segredo';
+import { hojeISO } from '../../common/data';
 import { chaveTelefone } from '../../common/telefone-chave';
 import { comEmpresaNoBanco } from '../../db/pool-com-empresa';
 import { acharAPessoa } from './a-pessoa';
@@ -69,7 +70,7 @@ export function provaDaCopia(url: () => string): void {
         const g = await semearAPessoa(l.q, novaPessoa(l.T, l.CENTRO));
         await l.q(`update cashback_saldo set saldo = 30, expira_em = null where tenant_id = $1 and cliente_id = $2 and tipo = 'pontos'`, [l.T, g.clienteId]);
         await l.q(`update cashback_saldo set expira_em = null where tenant_id = $1 and cliente_id = $2`, [l.T, g.clienteId]);
-        await l.q(`update clube_direito set valido_ate = current_date + 30, revogado_em = null where tenant_id = $1 and cliente_id = $2`, [l.T, g.clienteId]);
+        await l.q(`update clube_direito set valido_ate = $3::date + 30, revogado_em = null where tenant_id = $1 and cliente_id = $2`, [l.T, g.clienteId, hojeISO()]);
         await l.q(`update candidato set comunicacao_aceita_em = now(), comunicacao_cancelada_em = null where id = $1`, [g.candidatoId]);
         await l.q(`update candidato_decisao set decisao = 'nao_seguir', motivo = 'horario', decidido_por_nome = 'Quem Decidiu' where candidato_id = $1`, [g.candidatoId]);
         await l.q(`update retirada_nao_buscada set por_nome = 'Quem Decidiu' where tenant_id = $1 and telefone_chave = $2`, [l.T, chaveTelefone(g.telefone)]);
