@@ -4502,6 +4502,17 @@ const SO_NUVEM = new Set([
   'dados_codigo',
   'dados_arquivo',
   'dados_pin',
+  // As câmeras da loja, a folha do que ela guarda e o caso de vazamento (fases CD2 e CD3, mig 634, @cloud-only): o que a loja combinou de
+  // cada câmera (nunca a imagem), a conferência da folha, o caso com o registro de 5 anos, os envios e as fotos cifradas.
+  'dados_camera_loja',
+  'dados_camera',
+  'dados_camera_quem',
+  'dados_camera_placa',
+  'dados_folha_conferida',
+  'dados_caso',
+  'dados_caso_evento',
+  'dados_caso_envio',
+  'dados_anexo',
   // O que o presidente respondeu de cada Pix transferido (mig 639, @cloud-only): a conta é dele, e a loja não tem esta tabela.
   'pix_transferido_resposta',
   // A conciliação de vendas, taxas e banco (fase CN1, mig 619, @cloud-only; CN-17): os ajustes, a taxa combinada com o contrato,

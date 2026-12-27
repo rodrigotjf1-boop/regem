@@ -7,6 +7,7 @@ import { provaDaGravacao } from './gravacao-pg.teste-spec';
 import { provaDosPedidos } from './pedidos-pg.teste-spec';
 import { provaDeQuemE } from './quem-e-pg.teste-spec';
 import { provaDasRespostas } from './respostas-pg.teste-spec';
+import { provaDasTabelas } from './tabelas-pg.teste-spec';
 
 // A área inteira com Postgres, num banco só: montar todas as migrations no modo da nuvem é o que leva tempo, e as tabelas daqui são `@cloud-only`.
 // Cada prova abre a própria empresa e não vê as das outras.
@@ -22,6 +23,7 @@ descrever('dados da loja (Postgres com todas as migrations)', () => {
   }, 300_000);
   afterAll(() => banco?.fechar(), 60_000);
 
+  provaDasTabelas(() => banco.url);
   provaDoApagarPeloMapa(() => banco.url);
   provaDosPedidos(() => banco.url);
   provaDeQuemE(() => banco.url);
