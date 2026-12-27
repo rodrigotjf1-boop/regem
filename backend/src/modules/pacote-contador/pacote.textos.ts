@@ -59,16 +59,21 @@ export function comoChamarCada<P extends { id: string; nome: string }>(pessoas: 
   return (id) => porId.get(id) ?? 'uma pessoa da equipe';
 }
 
+/** Os nomes que o Windows guarda para si: uma pasta "con" ou "aux" não abre lá. */
+const DO_WINDOWS = /^(con|prn|aux|nul|com\d|lpt\d)$/;
+
 /**
- * O pedaço do nome de cada loja que entra no nome do arquivo ("notas-emitidas-centro.zip"): sem acento, sem espaço e sem o "loja" da
- * frente. Duas lojas que dariam o mesmo pedaço ganham um número.
+ * O pedaço do nome de cada loja que entra no nome do arquivo ("notas-emitidas-centro.zip") e é a pasta dela no "Baixar tudo": só letras,
+ * números e hífen, sem o "loja" da frente. Nada que vire caminho (barra, dois-pontos, ponto) passa. Duas lojas que dariam o mesmo pedaço ganham
+ * um número: dois arquivos com o mesmo nome num zip são um só para quem abre.
  */
 export function nomesDeArquivo(lojas: readonly { id: string; nome: string }[]): Map<string, string> {
   const usados = new Set<string>();
   const saida = new Map<string, string>();
   for (const l of lojas) {
     const tudo = l.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-    const base = (tudo.replace(/^(loja|unidade|filial)-/, '') || 'loja').slice(0, 40).replace(/-+$/, '');
+    const curto = (tudo.replace(/^(loja|unidade|filial)-/, '') || 'loja').slice(0, 40).replace(/-+$/, '');
+    const base = DO_WINDOWS.test(curto) ? `loja-${curto}` : curto;
     let nome = base;
     for (let i = 2; usados.has(nome); i++) nome = `${base}-${i}`;
     usados.add(nome);

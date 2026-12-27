@@ -35,6 +35,26 @@ describe('escrever zip', () => {
     expect(quantos).toBe(ARQUIVOS.length + 1); // um pedaço por arquivo e o índice no fim
   });
 
+  it('com milhares de notas ou um PDF grande, o processo continua atendendo os outros, e o arquivo é o mesmo', async () => {
+    const muitos: NoZip[] = Array.from({ length: 1000 }, (_, i) => ({ nome: `centro/${i}.xml`, conteudo: `<nota numero="${i}"/>` }));
+    const grande: NoZip = { nome: 'cupons.pdf', conteudo: Buffer.concat(Array.from({ length: 1500 }, () => FOTO)) }; // 4,5 MB
+    let atendidos = 0;
+    const atender = (): void => { atendidos += 1; vez = setImmediate(atender); };
+    let vez = setImmediate(atender);
+    const daVez = async (arquivos: NoZip[]): Promise<number> => {
+      const antes = atendidos;
+      const { bytes } = await juntar(zipAosPoucos(arquivos));
+      expect(bytes.equals(zip(arquivos))).toBe(true);
+      return atendidos - antes;
+    };
+    try {
+      expect(await daVez(muitos)).toBeGreaterThanOrEqual(19); // um a cada 50
+      expect(await daVez([grande])).toBeGreaterThanOrEqual(3); // um a cada 2 MB da conta, e a compressão fora da linha principal
+    } finally {
+      clearImmediate(vez);
+    }
+  });
+
   it('mais arquivos do que o zip comum conta é erro antes de começar, nunca um arquivo que não abre', () => {
     const muitos = Array.from({ length: 0x10000 }, (_, i) => ({
       nome: String(i),

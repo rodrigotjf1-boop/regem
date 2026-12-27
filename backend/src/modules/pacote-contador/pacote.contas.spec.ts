@@ -113,6 +113,15 @@ describe('as palavras', () => {
     const m = nomesDeArquivo([{ id: '1', nome: 'Loja Centro' }, { id: '2', nome: 'Centro' }, { id: '3', nome: 'Praça São João / 2' }, { id: '4', nome: 'Loja' }]);
     expect([...m.values()]).toEqual(['centro', 'centro-2', 'praca-sao-joao-2', 'loja']);
   });
+  it('o nome da loja nunca vira caminho, nome que o Windows recusa nem a pasta de outra loja', () => {
+    const nomes = ['../../etc', 'C:\\Windows', 'Loja Con', 'aux', 'Centro 2', 'CENTRO', 'Centro.', ' centro ', 'Loja LPT1', '...', '寿司', 'x'.repeat(80), 'x'.repeat(90)];
+    const L = [...nomesDeArquivo(nomes.map((nome, i) => ({ id: String(i), nome }))).values()];
+    expect(L).toEqual([
+      'etc', 'c-windows', 'loja-con', 'loja-aux', 'centro-2', 'centro', 'centro-3', 'centro-4', 'loja-lpt1', 'loja', 'loja-2', 'x'.repeat(40), `${'x'.repeat(40)}-2`,
+    ]);
+    expect(L.every((x) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(x))).toBe(true);
+    expect(new Set(L).size).toBe(L.length);
+  });
 });
 
 describe('a soma bate?', () => {
