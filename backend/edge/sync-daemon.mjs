@@ -96,7 +96,7 @@ import {
   proximaConferencia, motivoParaEsperar, avisarFalha, listaDaNuvem,
   CHAVE_DA_POSICAO, posicaoDaLista, proximaPosicao, juntarListas, pagamentosDaLista,
 } from './sync-pedidos-rapido.mjs';
-import { SQL_CONTAGEM_DA_IMPRESSAO, SQL_TIPO_DO_ID, consultaDasLinhasPorId } from './sync-consultas.mjs';
+import { SQL_BANCO_DESDE, SQL_CONTAGEM_DA_IMPRESSAO, SQL_TIPO_DO_ID, consultaDasLinhasPorId } from './sync-consultas.mjs';
 carregarEnvLocal(import.meta.url);
 
 const EDGE_DB = req('EDGE_DATABASE_URL');
@@ -563,6 +563,7 @@ async function ensureState() {
   await pool.query(
     `create table if not exists sync_state (chave text primary key, valor text)`,
   );
+  await pool.query(SQL_BANCO_DESDE);
 }
 async function getState(k, d) {
   const r = await pool.query('select valor from sync_state where chave=$1', [k]);
@@ -3017,6 +3018,8 @@ async function restaurarSnapshot() {
   console.log('Restore (snapshot): baixando o arquivo da nuvem…');
   let total = 0, em = null, confirmada = false;
   try {
+    // O serviço que subiu com o banco fora não gravou quando ele nasceu (ERR-2060): grava aqui, antes de as vendas chegarem.
+    await pool.query(SQL_BANCO_DESDE);
     const res = await fetchT(`${CLOUD}/sync/snapshot`, { headers: { 'x-sync-token': TOKEN } }, SNAPSHOT_TIMEOUT_MS);
     if (!res.ok) throw new Error(`snapshot HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
     const gunzip = zlib.createGunzip();

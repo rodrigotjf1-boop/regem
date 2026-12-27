@@ -1,4 +1,5 @@
 import { ehServidorLocal } from '../../common/modo';
+import { bancoDaLojaDesde, FOLGA_DO_BANCO_NOVO_MIN } from '../../common/banco-da-loja';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { sql } from 'drizzle-orm';
@@ -19,7 +20,10 @@ import { VendasService } from './vendas.service';
  *  - piso curto (20s) desde a criação: o guard REAL contra reimprimir a venda local é o
  *    `not exists impressao_job` (o enfileiramento local pós-commit acontece em segundos); o
  *    piso é só folga p/ essa corrida. P1 — reduzido de 45s p/ cortar a latência da venda-nuvem;
- *  - exclui pedidos externos/delivery (o EdgePedidosProcessor já materializa esses).
+ *  - exclui pedidos externos/delivery (o EdgePedidosProcessor já materializa esses);
+ *  - banco NOVO (ERR-2060, 27/12/2026): a instalação traz as vendas da nuvem sem a memória do que já saiu no papel, e esta rotina
+ *    imprimia as das últimas 12 h de novo (335 cupons de uma noite). Só entra a venda fechada depois que o banco nasceu, com uma
+ *    folga de 20 min para a feita na nuvem durante a instalação. Vale a hora do FECHAMENTO: a mesa aberta antes e paga depois sai.
  */
 @Injectable()
 export class EdgeImpressaoProcessor {
@@ -39,6 +43,7 @@ export class EdgeImpressaoProcessor {
     if (!this.isEdge || this.rodando) return;
     this.rodando = true;
     try {
+      const desde = await bancoDaLojaDesde(this.db);
       const r: any = await this.db.execute(sql`
         select c.id, c.tenant_id as "tenantId", c.created_at as "createdAt"
         from comanda c
@@ -46,6 +51,7 @@ export class EdgeImpressaoProcessor {
           ${this.unidadeId ? sql`and c.unidade_id = ${this.unidadeId}` : sql``}
           and c.created_at > now() - interval '12 hours'
           and c.created_at < now() - interval '20 seconds'
+          ${desde ? sql`and coalesce(c.fechada_em, c.created_at) > ${desde}::timestamptz - make_interval(mins => ${FOLGA_DO_BANCO_NOVO_MIN})` : sql``}
           and not exists (select 1 from impressao_edge_feito f where f.comanda_id = c.id)
           and not exists (select 1 from impressao_job j where j.comanda_id = c.id)
           and not exists (select 1 from pedido_externo pe where pe.comanda_id = c.id)

@@ -7,6 +7,7 @@
 // A forma de saída foi conferida contra o consumidor real (kiosk,
 // `data/catalog/catalog_models.dart`): `MenuSnapshot.fromPublicadoJson` lê
 // `{versao, snapshot:{categorias,produtos}}`, e cada modelo tem o seu `fromJson`.
+import { etapaSemComoFechar, MAX_REPETICAO_SEM_LIMITE, REGRA_COM_REPETICAO } from '../../common/adicionais';
 import { paraCentavos } from '../../util/dinheiro';
 
 /** Canais que, pausados no Regem, tiram o item do totem. */
@@ -51,6 +52,8 @@ export type SnapshotGogem = {
         min: number;
         max: number;
         obrigatorio: boolean;
+        /** A mesma opção mais de uma vez (o − n + do totem). O app antigo ignora o campo. */
+        permiteRepetir: boolean;
         opcoes: {
           id: string;
           nome: string;
@@ -78,8 +81,9 @@ function refDoRegem(codigo: unknown) {
  *    sem ele o cliente montaria um pedido que o Regem recusaria na hora de lançar;
  *  • produto inativo ou fora do balcão fica de fora (o totem é autoatendimento de balcão);
  *  • esgotado ou com o canal do totem pausado ENTRA, mas como `disponivel:false` — o app
- *    mostra esgotado em vez de sumir com o item do cardápio; também o produto cuja etapa
- *    obrigatória ficou sem opção à venda;
+ *    mostra esgotado em vez de sumir com o item do cardápio; também o produto com uma etapa
+ *    que não dá para completar (`etapaSemComoFechar`): sem opção à venda ou, sem repetição,
+ *    com menos opções do que ela pede;
  *  • opção fora de venda no Regem (`disponivel:false`) fica de fora do grupo;
  *  • categoria inativa (e a que sobrou sem produto) fica de fora.
  */
@@ -107,21 +111,23 @@ export function catalogoParaGogem(
             imagemUrl: o.imagem ? String(o.imagem) : null,
             externalRefs: refDoRegem(o.codigoPdv),
           }));
+        const permiteRepetir = g.regra === REGRA_COM_REPETICAO;
         return {
           id: String(g.id),
           nome: String(g.nome ?? ''),
           min: Number(g.min) || 0,
-          // `max` nulo no Regem = sem limite. O totem espera um inteiro, então o teto
-          // real é o número de opções do grupo (nunca dá para escolher mais que isso).
-          max: g.max == null ? opcoes.length || 1 : Number(g.max),
+          // `max` nulo no Regem = sem limite. O totem espera um inteiro: sem repetição, o teto
+          // real é o número de opções do grupo; com ela, o mesmo teto da venda.
+          max: g.max != null ? Number(g.max) : permiteRepetir ? MAX_REPETICAO_SEM_LIMITE : opcoes.length || 1,
           obrigatorio: g.obrigatorio === true,
+          permiteRepetir,
           opcoes,
         };
       });
-      // Etapa obrigatória sem opções suficientes à venda = o produto não fecha: esgotado,
-      // como no cardápio digital (o mínimo do totem: `min`, ou 1 se obrigatória).
+      // Etapa que não dá para completar com as opções à venda = o produto não fecha: esgotado, pela mesma conta do
+      // cardápio digital. O app do totem refaz a conta com o que ele sabe fazer (o antigo, sem repetir a opção).
       const etapaSemOpcao = grupos.some(
-        (g: any) => g.opcoes.length < Math.max(g.min, g.obrigatorio ? 1 : 0),
+        (g: any) => etapaSemComoFechar({ min: g.min, obrigatorio: g.obrigatorio, regra: g.permiteRepetir ? REGRA_COM_REPETICAO : null }, g.opcoes.length) !== null,
       );
       const disponivel =
         p.pausadoEstoque !== true &&

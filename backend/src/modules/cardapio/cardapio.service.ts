@@ -90,7 +90,7 @@ import { conferirCupomDoGestor, cupomDeFreteSemEfeito, cupomForaDeVigor, descont
 import { lerPagamentoDaAlteracao, pagamentoNaPorta } from '../pedido-alterado/pedido-alterado';
 import { DESCONTO_DA_FIDELIDADE } from '../../common/desconto-da-fidelidade';
 import { ratearCentavos } from '../../common/rateio';
-import { conferirEtapasDaLinha, regraDaEtapa, rotuloDaEscolha } from '../../common/adicionais';
+import { conferirEtapasDaLinha, etapaSemComoFechar, regraDaEtapa, rotuloDaEscolha } from '../../common/adicionais';
 import { geocode, montarEndereco, pontoDoBairro, pontoDoEndereco } from '../../common/geocode';
 import { gravarEntitlement } from '../../common/gravar-entitlement';
 import { chaveTelefone, formasNoCadastro, sqlChaveTelefone, telefoneCadastro } from '../../common/telefone-chave';
@@ -3491,15 +3491,16 @@ export class CardapioService {
             p.atacadoAtivo === true ? faixasAtacado.get(p.id) ?? [] : [],
           // Esgotado = auto por estoque OU pausa manual OU auto-pausa por estoque DA LOJA
           // (sem loja definida, vale o campo antigo do produto).
-          // + etapa obrigatória cujas opções estão TODAS fora de venda (sem o que escolher, não dá para pedir).
+          // + etapa obrigatória que não dá para completar com as opções à venda (`etapaSemComoFechar`): todas fora de venda ou,
+          // sem repetição, menos opções do que ela pede (4 sanduíches diferentes com 3 à venda) — o cliente abria e não saía dela.
           esgotado:
             esgotados.has(p.id) ||
             p.disponivelCardapio === false ||
             (pausados ? pausados.has(p.id) : p.pausadoEstoque === true) ||
             (gruposDoProduto.get(p.id) ?? []).some((g) => {
-              if (!(g.obrigatorio || Number(g.min) > 0)) return false;
               const doGrupo = opcoesDoGrupo.get(g.id) ?? [];
-              return doGrupo.length > 0 && !doGrupo.some(opcaoEmVenda);
+              if (!doGrupo.length) return false;
+              return etapaSemComoFechar({ min: g.min, obrigatorio: g.obrigatorio, regra: regraDoGrupo(g) }, doGrupo.filter(opcaoEmVenda).length) !== null;
             }),
           variacoes: variacoesAtivas
             .map((v) => ({

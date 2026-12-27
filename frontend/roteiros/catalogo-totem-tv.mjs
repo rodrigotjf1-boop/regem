@@ -9,6 +9,8 @@
 //  • A leitura do totem e da TV que falha diz que não leu (sem as colunas); desligados, a frase de quem liga.
 //  • "Também aparece em" (mig 610): o produto da categoria de nome comprido também em Lanches leva a marca "também
 //    aqui · principal: …" na linha de Lanches, e a marca quebra a linha em cada largura (revisão 8).
+//  • TT-11: o produto no ar que o totem mostra como esgotado (a etapa pede mais opções do que há à venda) leva o selo e o
+//    motivo em cada largura; pausado no totem, ou sem a lista na resposta, nada disso aparece.
 import { responder, tokenFalso } from './comum.mjs';
 
 const CATEGORIA_COMPRIDA = 'Sobremesas geladas da casa com um nome bem comprido para conferir a quebra da marca';
@@ -21,6 +23,8 @@ const produto = (o) => ({
   categoriaId: 'c1', tipo: 'simples', precoVenda: '29.00', precoIfood: null, preco99: null, noIfood: false, na99: false,
   canaisPausados: [], disponivelBalcao: true, disponivelCardapio: true, ativo: true, pausadoEstoque: false, ...o,
 });
+// O que o servidor devolve com o totem ligado: a etapa que ninguém completa, pelo id do produto (TT-11).
+const NAO_FECHAM = { p1: { etapa: 'Pegue os seus quatro sanduíches da promoção de fim de ano', pede: 4, tem: 3 } };
 const novosProdutos = () => [
   produto({ id: 'p1', nome: 'X-Bacon', codigo: '2051', precoVenda: '39.90', noIfood: true, precoIfood: '45.00', na99: true, preco99: '44.00' }),
   produto({ id: 'p2', nome: 'Batata rústica G', codigo: '3002', precoVenda: '24.90', pausadoEstoque: true }),
@@ -58,7 +62,7 @@ const medir = (page) =>
   });
 
 export default async function roteiroCatalogoTotemTv({ nav, base, ok, foto, larguras }) {
-  async function abrir(w, { canais = { totem: true, tv: true, semConexao: false }, canaisFalha = false } = {}) {
+  async function abrir(w, { canais = { totem: true, tv: true, semConexao: false, naoFecham: NAO_FECHAM }, canaisFalha = false } = {}) {
     const ctx = await nav.newContext({ viewport: { width: w, height: w < 700 ? 820 : 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', hasTouch: w < 900 });
     await ctx.addInitScript((jwt) => localStorage.setItem('regen_token', jwt), TOKEN_PRESIDENTE);
     const page = await ctx.newPage();
@@ -121,6 +125,10 @@ export default async function roteiroCatalogoTotemTv({ nav, base, ok, foto, larg
     ok(t.includes('some do totem até repor') && t.includes('some da TV até repor'), `${w}: o esgotado do estoque nos dois, sem controle`);
     ok((await page.getByRole('button', { name: 'Esgotado na TV: X-Bacon' }).innerText()).includes('À venda na TV'), `${w}: o chip da TV diz "À venda na TV"`);
     ok(t.includes('nas TVs em que ele aparece'), `${w}: a nota da TV`);
+    // TT-11: só o produto da lista, visível, com o motivo inteiro.
+    const selo = page.getByText('Aparece esgotado', { exact: true });
+    const motivo = page.getByText(`a etapa “${NAO_FECHAM.p1.etapa}” pede 4 opções diferentes e só 3 estão à venda. Acerte em Cadastros › Cardápio.`, { exact: true });
+    ok((await selo.count()) === 1 && (await selo.isVisible()) && (await motivo.count()) === 1 && (await motivo.isVisible()), `${w}: o selo e o motivo do esgotado no totem (${await selo.count()}, ${await motivo.count()})`);
     ok((await page.getByRole('button', { name: 'Pausado no totem: Batata rústica G' }).count()) === 0, `${w}: o esgotado não tem o chip do totem`);
     // "Também aparece em": a marca com a principal de nome comprido, uma vez (só na linha de Lanches), visível.
     const marca = page.getByText(`também aqui · principal: ${CATEGORIA_COMPRIDA}`, { exact: true });
@@ -158,6 +166,7 @@ export default async function roteiroCatalogoTotemTv({ nav, base, ok, foto, larg
     ok(S.pausas.length === 1 && S.pausas[0].canal === 'gogem' && S.pausas[0].pausado === true, `${w}: a pausa vai pelo canal gogem (${JSON.stringify(S.pausas)})`);
     ok(S.publicacoes.length === 1 && JSON.stringify(S.publicacoes[0]) === JSON.stringify({ produtoIds: ['p1'] }), `${w}: publica só o produto (${JSON.stringify(S.publicacoes)})`);
     ok((await page.getByRole('button', { name: 'Pausado no totem: X-Bacon' }).getAttribute('aria-pressed')) === 'true', `${w}: o chip fica pausado`);
+    ok((await page.getByText('Aparece esgotado', { exact: true }).count()) === 0, `${w}: pausado no totem, o aviso da etapa não aparece`);
 
     // A publicação falha: o Regem guardou; a célula e a faixa dizem, e "Tentar de novo" publica.
     S.totemFalha = true;
@@ -206,8 +215,10 @@ export default async function roteiroCatalogoTotemTv({ nav, base, ok, foto, larg
 
   // ── As situações novas ──
   {
-    const { ctx, page } = await abrir(1024);
+    // A resposta sem a lista (servidor antigo, ou a conta que falhou): as colunas seguem, sem o aviso da etapa.
+    const { ctx, page } = await abrir(1024, { canais: { totem: true, tv: true, semConexao: false } });
     await colunaDoTotem(page).first().waitFor({ timeout: 15000 });
+    ok((await page.getByText('Aparece esgotado', { exact: true }).count()) === 0, 'sem a lista na resposta, nenhum aviso de etapa');
     ok((await page.getByRole('button', { name: /Pausados no totem/ }).count()) === 1, 'a situação "Pausados no totem"');
     ok((await page.getByRole('button', { name: /Esgotados na TV/ }).count()) === 1, 'a situação "Esgotados na TV"');
     await ctx.close();
