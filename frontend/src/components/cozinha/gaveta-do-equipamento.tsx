@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { AREA_DE_TEXTO, BOTAO_DO_PE, Faixa, Par, Pares, Secao } from '@/components/financeiro/contas/pecas';
 import { Falhou, useLeitura } from '@/components/financeiro/contas/leitura';
 import { Button } from '@/components/ui/button';
@@ -8,10 +8,11 @@ import { Label } from '@/components/ui/label';
 import { Selo, texto2 } from '@/components/ui/lista';
 import { SkeletonList } from '@/components/ui/skeleton';
 import { Dialogo, Gaveta } from '@/components/ui/sobreposto';
-import { ApiError, handleApiError } from '@/lib/api';
+import { handleApiError } from '@/lib/api';
 import { abrirConserto, apiCozinha, fotoNaTela } from '@/lib/api-cozinha';
 import { TOM_DA_FAIXA, TOM_DA_LINHA, emFrase, noCampo, type EquipamentoAberto, type EquipamentoNaTela, type LinhaDeHoje } from '@/lib/cozinha';
 import type { EstadoDaFila } from '@/lib/fila-do-aparelho';
+import { uuid } from '@/lib/uuid';
 import { CampoDoVisor } from './campo-do-visor';
 import { OQueFoiFeito } from './comida';
 import { grauGuardado, quandoFoi, useGrau } from './ganchos';
@@ -180,22 +181,25 @@ function Linha({ x, aoCorrigir, aoVerFoto }: { x: LinhaDeHoje; aoCorrigir: (l: L
   );
 }
 
-/** O pedido nasce em Tarefas › Pedidos de manutenção, com as medidas escritas, na loja do equipamento. Se já há um aberto, não se oferece outro. */
+/**
+ * O pedido nasce em Tarefas › Pedidos de manutenção, com as medidas escritas, na loja do equipamento. Se já há um aberto, não se oferece outro. O
+ * `id` é da gaveta: sem resposta, tentar de novo manda o mesmo, e nada entra duas vezes.
+ */
 function Conserto({ conserto, lojaId, aoMudar }: { conserto: NonNullable<EquipamentoAberto['conserto']>; lojaId: string; aoMudar: () => void }) {
-  const [estado, setEstado] = useState<'parado' | 'abrindo' | 'aberto' | 'duvida'>('parado');
+  const id = useRef('');
+  id.current ||= uuid();
+  const [estado, setEstado] = useState<'parado' | 'abrindo' | 'aberto'>('parado');
   const [erro, setErro] = useState('');
   async function abrir() {
     setEstado('abrindo');
     setErro('');
     try {
-      await abrirConserto(lojaId, conserto.pedido);
+      await abrirConserto(lojaId, { id: id.current, ...conserto.pedido });
       setEstado('aberto');
     } catch (e) {
-      // Este pedido não tem chave de repetição: sem resposta, ele pode ter entrado. A gaveta relê, e só a pessoa abre outro.
-      const semSaber = e instanceof ApiError && e.status === 0;
-      setEstado(semSaber ? 'duvida' : 'parado');
-      if (semSaber) aoMudar();
-      else setErro(handleApiError(e, 'Não consegui abrir o pedido agora. Tente de novo.'));
+      setEstado('parado');
+      setErro(handleApiError(e, 'Não consegui abrir o pedido agora. Tente de novo.'));
+      aoMudar(); // sem resposta, ele pode ter entrado: a gaveta relê
     }
   }
   const acompanha = temPermissao('manutencao');
@@ -203,7 +207,7 @@ function Conserto({ conserto, lojaId, aoMudar }: { conserto: NonNullable<Equipam
     return (
       <div className="space-y-2 text-sm">
         <p className="break-words">{conserto.texto}</p>
-        <Faixa tom="info" aoVivo={estado === 'duvida'} titulo={conserto.aberto}>
+        <Faixa tom="info" aoVivo={!!erro} titulo={conserto.aberto}>
           {acompanha && 'Acompanhe em Tarefas › Pedidos de manutenção.'}
         </Faixa>
       </div>
@@ -211,7 +215,7 @@ function Conserto({ conserto, lojaId, aoMudar }: { conserto: NonNullable<Equipam
   return (
     <div className="space-y-2 text-sm">
       <p className="break-words">{conserto.texto}</p>
-      {acompanha && (estado === 'parado' || estado === 'abrindo') && (
+      {acompanha && estado !== 'aberto' && (
         <Button type="button" variant="outline" className={BOTAO_DO_PE} disabled={estado === 'abrindo'} onClick={() => void abrir()}>
           {estado === 'abrindo' ? 'Um instante…' : 'Abrir pedido de manutenção'}
         </Button>
@@ -219,11 +223,6 @@ function Conserto({ conserto, lojaId, aoMudar }: { conserto: NonNullable<Equipam
       {estado === 'aberto' && (
         <Faixa tom="ok" aoVivo titulo="Pedido aberto">
           Acompanhe em Tarefas › Pedidos de manutenção.
-        </Faixa>
-      )}
-      {estado === 'duvida' && (
-        <Faixa tom="aviso" aoVivo titulo="Não deu para confirmar">
-          O pedido pode ter entrado. Veja em Tarefas › Pedidos de manutenção antes de abrir outro.
         </Faixa>
       )}
       {erro && (

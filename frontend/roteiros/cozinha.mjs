@@ -688,14 +688,12 @@ export default async function roteiroCozinha({ nav, base, ok, foto, larguras }) 
     const conserto = secao(g, 'A terceira vez');
     S.cortes[CONSERTO] = 1;
     await botao(conserto, 'Abrir pedido de manutenção').click();
-    await mostra(conserto, ['Não deu para confirmar', 'O pedido pode ter entrado.'], 'sem resposta, a tela não abre outro pedido sozinha');
-    ok(!(await botao(conserto, 'Abrir pedido de manutenção').count()), 'nem oferece o botão de novo');
+    await mostra(conserto, ['Sem conexão com o servidor. Não deu para confirmar: tente de novo, e nada entra duas vezes.'], 'sem resposta, a tela não diz que abriu');
+    const doConserto = envios(S, CONSERTO)[0].id;
     await semAvisos(page);
-    await page.keyboard.press('Escape');
-    await botao(main, 'Abrir: Geladeira dos molhos').click();
     await botao(conserto, 'Abrir pedido de manutenção').click();
     await mostra(conserto, ['Pedido aberto', 'Acompanhe em Tarefas › Pedidos de manutenção.'], 'o pedido de conserto abre');
-    await foi(() => envios(S, CONSERTO).at(-1), R['equipamento · molhos'].conserto.pedido, 'com as três medidas escritas e o equipamento');
+    ok((await mandou(() => envios(S, CONSERTO), R['equipamento · molhos'].conserto.pedido, 'com as três medidas escritas e o equipamento', 2)) === doConserto, 'e com o mesmo id da tentativa de antes');
     ok(S.envios.filter((e) => e.rota === CONSERTO).every((e) => e.loja === CENTRO.id), 'na loja do equipamento');
     await page.keyboard.press('Escape');
     await botao(main, 'Abrir: Geladeira dos molhos').click();

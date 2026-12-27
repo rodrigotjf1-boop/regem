@@ -279,16 +279,18 @@ export async function lerDecisoes(ex: Executor, tenantId: string, lojaId: string
 }
 
 /**
- * Desde quando há um pedido de manutenção aberto para este equipamento (o mais antigo), ou nulo. O que liga um ao outro é o nome, como a gaveta
- * o escreve no pedido. A loja é a mesma da lista de Tarefas › Pedidos de manutenção: na empresa de uma loja só, o pedido nasce sem ela.
+ * Desde quando há um pedido de manutenção aberto para este equipamento (o mais antigo), ou nulo. O que liga um ao outro é o aparelho (mig 627);
+ * no pedido que não diz qual é, o nome. A loja é a mesma da lista de Tarefas › Pedidos de manutenção: na empresa de uma loja só, o pedido
+ * aberto pela lista nasce sem ela.
  */
-export async function lerPedidoAberto(ex: Executor, tenantId: string, lojaId: string, nome: string): Promise<number | null> {
+export async function lerPedidoAberto(ex: Executor, tenantId: string, lojaId: string, e: { id: string; nome: string }): Promise<number | null> {
   const [l] = linhas(
     await ex.execute(sql`
       select ${emMs(sql`p.created_at`)} as desde
         from pedido_manutencao p
        where p.tenant_id = ${tenantId}::uuid and p.deleted_at is null and p.status not in ('concluido', 'cancelado')
-         and lower(btrim(p.equipamento_ref)) = lower(btrim(${nome}::text))
+         and (p.aparelho_id = ${e.id}::uuid
+              or (p.aparelho_id is null and lower(btrim(p.equipamento_ref)) = lower(btrim(${e.nome}::text))))
          and (p.unidade_id = ${lojaId}::uuid
               or (p.unidade_id is null
                   and not exists (select 1 from unidade u where u.tenant_id = ${tenantId}::uuid and u.id <> ${lojaId}::uuid and u.deleted_at is null)))

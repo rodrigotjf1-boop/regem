@@ -144,7 +144,7 @@ export class CozinhaLeituraService {
     if (!e) throw naoAcheiOEquipamento();
     const decisoes = await lerDecisoes(this.db, u.tenantId, loja.id, r.de, sql`and d.aparelho_id = ${id}::uuid`);
     const gaveta = gavetaDoEquipamento(e, r, decisoes, podeCorrigir(u));
-    const desde = gaveta.conserto && (await this.pedidoAberto(u.tenantId, loja.id, e.nome));
+    const desde = gaveta.conserto && (await this.pedidoAberto(u.tenantId, loja.id, e));
     return {
       ...gaveta,
       conserto: gaveta.conserto && desde ? comPedidoAberto(gaveta.conserto, desde, r) : gaveta.conserto,
@@ -158,9 +158,9 @@ export class CozinhaLeituraService {
   }
 
   /** O conserto já foi pedido? A leitura que falha não tira o botão da gaveta, nem a derruba. */
-  private async pedidoAberto(tenantId: string, lojaId: string, nome: string): Promise<number | null> {
+  private async pedidoAberto(tenantId: string, lojaId: string, e: { id: string; nome: string }): Promise<number | null> {
     try {
-      return await lerPedidoAberto(this.db, tenantId, lojaId, nome);
+      return await lerPedidoAberto(this.db, tenantId, lojaId, e);
     } catch (e) {
       const causa: any = (e as any)?.cause ?? e;
       this.log.warn(`gaveta da cozinha: não li os pedidos de manutenção (${causa?.code ?? causa?.name})`);
