@@ -1,7 +1,15 @@
+import { randomBytes } from 'node:crypto';
 import { montarConciliacao } from '../conciliacao/conciliacao-pg.teste-spec';
 import { PontoOficialConsultaService } from '../ponto-oficial/ponto-oficial-consulta.service';
 import { PontoService } from '../ponto/ponto.service';
+import { PacoteAjustesService } from './pacote-ajustes.service';
+import { correioDeMentira } from './pacote-correio.teste-spec';
 import { PacoteFontesService } from './pacote-fontes.service';
+import { PacotePessoasService } from './pacote-pessoas.service';
+import { PacotePinService } from './pacote-pin.service';
+import { PacoteRecadosService } from './pacote-recados.service';
+import { PacoteWhatsappService } from './pacote-whatsapp.service';
+import type { Cuida } from './pacote.partes';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -19,13 +27,14 @@ const DAS_OUTRAS_AREAS = [
   '580_pre_entrevista.sql', '581_vaga_clt.sql', '583_admissao.sql', '584_contrato.sql', '585_esocial.sql', '588_ponto_secullum.sql',
   '415_ia_por_empresa.sql', '602_vencimentos.sql', '617_leitor_de_documentos.sql',
   '439_mister_documento.sql', '441_mister_nota.sql', '518_mister_documento_codigo_unico.sql', '612_notas_compra_sefaz.sql',
+  '195_campanhas.sql', '215_whatsapp_mensagem.sql', '227_whatsapp_template.sql',
   '631_pacote_do_contador.sql', '631_pacote_do_contador.sql',
 ];
 /** Do servidor da loja também, e por isso no banco de todas as specs: a limpeza é daqui, da filha para a mãe. */
 const DO_CENARIO = [
   'fiscal_evento', 'nota_fiscal', 'fiscal_inutilizacao', 'fiscal_config', 'comanda_pagamento', 'pedido_externo', 'comanda_item', 'comanda', 'equipamento', 'produto',
   'movimento_estoque', 'estoque_snapshot', 'contagem_item', 'contagem_execucao', 'contagem_lista', 'item_estoque', 'ponto_ajuste', 'ponto_marcacao', 'escala_alocacao',
-  'escala_regra', 'etiqueta', 'turno', 'setor', 'dia_especial',
+  'escala_regra', 'etiqueta', 'turno', 'setor', 'dia_especial', 'cardapio_config',
 ];
 
 /** Uma hora no relógio da loja. */
@@ -38,7 +47,8 @@ export const chaveDa = (mes: string, numero: number, serie = 1): string =>
 export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   const c = montarConciliacao(nome, { hoje, mais: DAS_OUTRAS_AREAS });
   const { q } = c;
-  const env = { NOTAS_SEFAZ: process.env.NOTAS_SEFAZ };
+  const LIGADO = { NOTAS_SEFAZ: '1', PACOTE_DO_CONTADOR: '1', RESEND_API_KEY: 'chave-de-teste', SEGREDOS_CHAVE: randomBytes(32).toString('base64') };
+  const antes = Object.fromEntries(Object.keys(LIGADO).map((k) => [k, process.env[k]]));
   const empresas: string[] = [];
   /** O ponto oficial de mentira: a spec põe aqui o que a Secullum teria respondido. */
   const secullum: { mes: PontoOficialConsultaService['mes'] | null } = { mes: null };
@@ -46,6 +56,13 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   const oficial = { mes: (...p: Parameters<PontoOficialConsultaService['mes']>) => (secullum.mes ?? consulta.mes.bind(consulta))(...p) } as PontoOficialConsultaService;
   const ponto = new PontoService(c.db, c.auditoria, {} as any, {} as any, {} as any, {} as any);
   const fontes = new PacoteFontesService(c.db, c.relatorios, ponto, oficial);
+  const correio = correioDeMentira();
+  const pin = new PacotePinService(c.db, c.auditoria);
+  const whatsapp = new PacoteWhatsappService(c.db, correio.porQr, correio.oficial);
+  const recados = new PacoteRecadosService(c.db, whatsapp);
+  const pessoas = new PacotePessoasService(c.db, pin, recados, whatsapp, c.auditoria);
+  const ajustes = new PacoteAjustesService(c.db, pessoas, pin, c.auditoria);
+  let n = 0;
 
   /** Uma linha, com o id dela de volta. O objeto e a lista vão como JSON. */
   const inserir = async (tabela: string, linha: Record<string, unknown>): Promise<string> => {
@@ -62,6 +79,16 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
     empresas.push(t);
     const por = (tabela: string, linha: Record<string, unknown>) => inserir(tabela, { tenant_id: t, ...linha });
     const setor = await por('setor', { unidade_id: centro, nome: 'Salão' });
+    // O WhatsApp da loja ligado pela conexão por QR Code: `peloOficial` e `semWhatsapp` mudam.
+    await por('cardapio_config', { token: `pacote-${t}`, provedor: 'evolution', evolution_instancia: `loja-${t}` });
+    const peloOficial = () => q(`update cardapio_config set provedor = 'cloud', evolution_instancia = null, wa_cloud_phone_id = '5550100' where tenant_id = $1`, [t]);
+    const semWhatsapp = () => q(`update cardapio_config set provedor = 'evolution', evolution_instancia = null, wa_cloud_phone_id = null where tenant_id = $1`, [t]);
+    /** Uma pessoa do escritório já com o contato conferido, sem passar pelos códigos. */
+    const recebe = async (nomeDela: string, cuida: Cuida, em = as('2026-11-24', '10:00')): Promise<{ id: string; email: string; whatsapp: string }> => {
+      const [email, numero] = [`${nomeDela.split(' ')[0].toLowerCase()}.${++n}@contabilhorizonte.exemplo`, `55215555${String(100 + n).padStart(4, '0')}`];
+      const id = await por('pacote_pessoa', { nome: nomeDela, cuida, email, whatsapp: numero, confirmado_em: em, criado_em: em });
+      return { id, email, whatsapp: numero };
+    };
     let nsr = 0;
 
     const funcoes = new Map<string, string>();
@@ -96,7 +123,7 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
         unidade_id: centro, comanda_id: comanda, serie: 1, numero, valor_total: valor, ambiente: '1', status: 'autorizada', created_at: em, emitida_em: em,
         chave: chaveDa(em.slice(0, 7), numero), xml: `<nfeProc><NFe><infNFe Id="NFe${chaveDa(em.slice(0, 7), numero)}"/></NFe></nfeProc>`, ...x,
       });
-    return { t, centro, norte, paulo, pessoa, extrato, lancamento, combinado, contador, por, daEquipe, naEscala, etiquetaDe, bateu, noBalcao, nota };
+    return { t, centro, norte, paulo, pessoa, extrato, lancamento, combinado, contador, por, daEquipe, naEscala, etiquetaDe, bateu, noBalcao, nota, peloOficial, semWhatsapp, recebe };
   };
   type Casa = Awaited<ReturnType<typeof novaEmpresa>>;
 
@@ -236,17 +263,23 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   };
 
   const subir = async (): Promise<void> => {
-    process.env.NOTAS_SEFAZ = '1';
+    Object.assign(process.env, LIGADO);
+    correio.ligar();
     await c.subir();
   };
   const descer = async (): Promise<void> => {
-    if (env.NOTAS_SEFAZ === undefined) delete process.env.NOTAS_SEFAZ;
-    else process.env.NOTAS_SEFAZ = env.NOTAS_SEFAZ;
+    correio.desligar();
+    for (const [k, v] of Object.entries(antes))
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
     if (empresas.length) for (const tabela of DO_CENARIO) await q(`delete from ${tabela} where tenant_id = any($1::uuid[])`, [empresas]).catch(() => undefined);
     await c.descer();
   };
   const { SCHEMA, pool, db, auditados, auditoria, relatorios, cruzar, auditou } = c;
-  return { SCHEMA, pool, db, q, auditados, auditoria, relatorios, cruzar, auditou, fontes, secullum, inserir, novaEmpresa, semearDezembro, subir, descer };
+  return {
+    SCHEMA, pool, db, q, auditados, auditoria, relatorios, cruzar, auditou, fontes, secullum, inserir, novaEmpresa, semearDezembro, subir, descer,
+    correio, pin, whatsapp, recados, pessoas, ajustes,
+  };
 }
 export type CasaDoPacote = Awaited<ReturnType<ReturnType<typeof montarPacote>['novaEmpresa']>>;
 export type Dezembro = Awaited<ReturnType<ReturnType<typeof montarPacote>['semearDezembro']>>;
