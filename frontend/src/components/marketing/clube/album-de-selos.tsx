@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -38,7 +39,6 @@ export function AlbumDeSelos({
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
   const [gaveta, setGaveta] = useState(false);
-  useEffect(() => setValores(salvos), [salvos]);
 
   const escolhidos = String(valores.albumPremios ?? '').split(',').filter(Boolean);
   // Só os prêmios que o cliente pode escolher (o produto grátis gravado antes do A2 não entra na escolha).
@@ -104,10 +104,13 @@ export function AlbumDeSelos({
     const corpo: Record<string, unknown> = {};
     for (const k of mudou)
       corpo[k] = k === 'albumPremios' ? String(valores[k] ?? '').split(',').filter(Boolean) : Number(valores[k]);
+    const enviados = valores;
     setErro('');
     setSalvando(true);
     try {
-      aoMudar((await api.clubeSalvarConfig(corpo)) as PainelDoClube);
+      const novo = (await api.clubeSalvarConfig(corpo)) as PainelDoClube;
+      aoMudar(novo);
+      setValores((agora) => valoresDepoisDeSalvar(enviados, agora, valoresDe(novo)));
       toast.success('Álbum salvo.');
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Não foi possível salvar o álbum.';

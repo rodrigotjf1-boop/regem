@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Ajustes, type GrupoDeAjustes, type Valor, type Valores } from '@/components/ui/ajustes';
@@ -394,23 +395,26 @@ export function AvisosDoMister() {
   const [confirmandoCusto, setConfirmandoCusto] = useState(false);
   const [marketing, setMarketing] = useState<MarketingDaTela | null>(null);
 
-  // Cada parte (avisos e relatórios) troca só os SEUS valores: salvar uma e falhar a outra mantém a pendência da que falhou.
-  const aplicar = useCallback((d: DaTela) => {
+  // Cada parte (avisos e relatórios) troca só os SEUS valores: salvar uma e falhar a outra mantém a pendência da que falhou. Depois de um
+  // salvar (`enviados`), o que a pessoa mudou enquanto a resposta vinha continua na tela, por salvar.
+  const receber = useCallback((v: Valores, enviados?: Valores) => {
+    setSalvos((s) => ({ ...s, ...v }));
+    setValores((x) => valoresDepoisDeSalvar(enviados ?? x, x, { ...x, ...v }));
+  }, []);
+  const aplicar = useCallback((d: DaTela, enviados?: Valores) => {
     const v: Valores = {};
     for (const a of d.avisos) v[a.tipo] = paraValor(a.regra);
     setDados(d);
-    setSalvos((s) => ({ ...s, ...v }));
-    setValores((x) => ({ ...x, ...v }));
-  }, []);
-  const aplicarRelatorios = useCallback((rs: RelatorioNaTela[]) => {
+    receber(v, enviados);
+  }, [receber]);
+  const aplicarRelatorios = useCallback((rs: RelatorioNaTela[], enviados?: Valores) => {
     const v: Valores = {};
     for (const r of rs) v[REL + r.tipo] = paraValorDoRelatorio(r.regra);
     if (rs.some((r) => r.tipo === 'vespera')) v[AMANHA] = rs.find((r) => r.tipo === 'resumo_dia')?.regra.linhaAmanha ? '1' : '0';
     setRelatorios(rs);
-    setSalvos((s) => ({ ...s, ...v }));
-    setValores((x) => ({ ...x, ...v }));
-  }, []);
-  const aplicarConversa = useCallback((c: Conversa, disponivel?: { resumoEmArquivo?: boolean; imagem?: boolean }) => {
+    receber(v, enviados);
+  }, [receber]);
+  const aplicarConversa = useCallback((c: Conversa, disponivel?: { resumoEmArquivo?: boolean; imagem?: boolean }, enviados?: Valores) => {
     const v = paraValorDaConversa(c);
     const r = formaDoResumo(c.resumoEntrega);
     setConversa(c);
@@ -428,9 +432,8 @@ export function AvisosDoMister() {
     const mktGerente = c.marketingGerente === true ? '1' : '0';
     const mktResumo = c.marketingNoResumo === false ? '0' : '1';
     const deles = { [CONV]: v, [CONV_RESUMO]: r, [CONV_VOZ]: voz, [CONV_EMOCAO]: emocao, [CONV_ANALISES]: analises, [CONV_LIGAR]: ligar, [CONV_FORTE]: forte, [CONV_MODELOS]: modelos, [CONV_TAREFAS]: tarefas, [CONV_IMAGEM]: imagem, [CONV_MKT_GERENTE]: mktGerente, [CONV_MKT_RESUMO]: mktResumo };
-    setSalvos((s) => ({ ...s, ...deles }));
-    setValores((x) => ({ ...x, ...deles }));
-  }, []);
+    receber(deles, enviados);
+  }, [receber]);
 
   const ler = useCallback(async () => {
     setErroLeitura(false);
@@ -1047,6 +1050,7 @@ export function AvisosDoMister() {
 
   const salvar = async () => {
     if (!dados) return;
+    const enviados = valores;
     setSalvando(true);
     setErro('');
     try {
@@ -1073,11 +1077,11 @@ export function AvisosDoMister() {
         ...(conversa && valores[CONV_MKT_RESUMO] !== salvos[CONV_MKT_RESUMO] ? { marketingNoResumo: valores[CONV_MKT_RESUMO] === '1' } : {}),
       };
       const conv = Object.keys(partesDaConversa).length ? partesDaConversa : null;
-      if (regras.length) aplicar((await api.patch('/mister/avisos', { regras })) as DaTela);
-      if (rels.length) aplicarRelatorios(((await api.patch('/mister/relatorios', { relatorios: rels })) as { relatorios: RelatorioNaTela[] }).relatorios);
+      if (regras.length) aplicar((await api.patch('/mister/avisos', { regras })) as DaTela, enviados);
+      if (rels.length) aplicarRelatorios(((await api.patch('/mister/relatorios', { relatorios: rels })) as { relatorios: RelatorioNaTela[] }).relatorios, enviados);
       if (conv) {
         const r = (await api.patch('/mister/conversa', conv)) as { conversa: Conversa; disponivel?: { resumoEmArquivo?: boolean; imagem?: boolean } };
-        aplicarConversa(r.conversa, r.disponivel);
+        aplicarConversa(r.conversa, r.disponivel, enviados);
       }
       toast.success(
         regras.length ? 'Avisos do Mister salvos.' : rels.length ? 'Relatórios do Mister salvos.' : conv ? 'Ajustes da conversa salvos.' : 'Nada para salvar.',
