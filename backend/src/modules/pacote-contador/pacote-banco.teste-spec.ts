@@ -5,7 +5,7 @@ import { montarConciliacao } from '../conciliacao/conciliacao-pg.teste-spec';
 import { PontoOficialConsultaService } from '../ponto-oficial/ponto-oficial-consulta.service';
 import { PontoService } from '../ponto/ponto.service';
 import { PacoteAjustesService } from './pacote-ajustes.service';
-import { PacoteArquivosService } from './pacote-arquivos.service';
+import { PacoteArquivosService, type Baixa } from './pacote-arquivos.service';
 import { PacoteBaixarService } from './pacote-baixar.service';
 import { PacoteComparacaoService } from './pacote-comparacao.service';
 import { PacoteCorrecaoService } from './pacote-correcao.service';
@@ -14,6 +14,7 @@ import { PacoteEnvioService } from './pacote-envio.service';
 import { PacoteFontesService } from './pacote-fontes.service';
 import { PacoteLojaService } from './pacote-loja.service';
 import { PacoteMesService } from './pacote-mes.service';
+import { PacoteMesesService } from './pacote-meses.service';
 import { PacotePaginaService } from './pacote-pagina.service';
 import { PacotePessoasService } from './pacote-pessoas.service';
 import { PacotePinService } from './pacote-pin.service';
@@ -67,6 +68,14 @@ const ACERTAR_RELOGIO = `
     return jsonb_populate_record(new, nova);
   end $$`;
 
+/** O que uma pessoa recebe ao baixar, de uma vez ou aos pedaços. */
+export async function bytesDe(baixa: Baixa): Promise<Buffer> {
+  if ('bytes' in baixa) return baixa.bytes;
+  const pedacos: Buffer[] = [];
+  for await (const x of baixa.pedacos) pedacos.push(x);
+  return Buffer.concat(pedacos);
+}
+
 /** Uma hora no relógio da loja. */
 export const as = (dia: string, hora = '12:00'): string => `${dia}T${hora}:00-03:00`;
 const CNPJ = '12345678000195';
@@ -107,6 +116,7 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   });
   const baixar = new PacoteBaixarService(c.db, fontes, arquivos);
   const pagina = new PacotePaginaService(c.db, mes, pessoas, whatsapp, baixar, c.auditoria);
+  const meses = new PacoteMesesService(c.db, mes, envio, recados, arquivos, baixar);
   let n = 0;
 
   /** Uma linha, com o id dela de volta. O objeto e a lista vão como JSON. */
@@ -338,7 +348,7 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   const { SCHEMA, pool, db, auditados, auditoria, relatorios, cruzar, auditou } = c;
   return {
     SCHEMA, pool, db, q, auditados, auditoria, relatorios, cruzar, auditou, fontes, secullum, inserir, novaEmpresa, semearDezembro, subir, descer,
-    correio, pin, whatsapp, recados, pessoas, ajustes, mes, comparacao, envio, correcao, loja, fotos, arquivos, baixar, pagina,
+    correio, pin, whatsapp, recados, pessoas, ajustes, mes, comparacao, envio, correcao, loja, fotos, arquivos, baixar, pagina, meses,
   };
 }
 export type CasaDoPacote = Awaited<ReturnType<ReturnType<typeof montarPacote>['novaEmpresa']>>;

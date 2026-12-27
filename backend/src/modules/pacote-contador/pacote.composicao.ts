@@ -92,11 +92,15 @@ export function faixaAntesDeMandar(L: readonly Composta[], c: Pick<Contexto, 'me
   const semLigar = gerente ? '' : semLigarNaFrase(L);
   if (n) return { tom: 'ouro', titulo: gerente ? `${faltamCoisas(n)} da ${loja}` : `${faltamCoisas(n)} para ${doMes} fechar`, texto: semLigar || null, lista: listaDoQueFalta(L) };
   if (gerente) return { tom: 'ok', titulo: `A ${loja} está em dia`, texto: 'O envio é do presidente.', lista: [] };
-  const fecha = folhaFecha(c.mes);
   return {
-    tom: 'ok', titulo: `${comMaiuscula(doMes)} está completo`, lista: [],
-    texto: ['Confira a soma e mande com o PIN.', fecha >= c.hoje ? `A folha fecha no governo em ${diaEscrito(fecha, c.hoje)}.` : '', semLigar].filter(Boolean).join(' '),
+    tom: 'ok', titulo: `${comMaiuscula(doMes)} está completo`, lista: [], texto: ['Confira a soma e mande com o PIN.', folhaNoGoverno(c.mes, c.hoje), semLigar].filter(Boolean).join(' '),
   };
+}
+
+/** Até quando o pacote ainda serve para a folha. Passado o dia, não se diz nada. */
+export function folhaNoGoverno(mes: string, hoje: string): string {
+  const fecha = folhaFecha(mes);
+  return fecha >= hoje ? `A folha fecha no governo em ${diaEscrito(fecha, hoje)}.` : '';
 }
 
 /** As partes que ainda não têm de onde sair: a tela, o e-mail e a página dizem o mesmo, para ninguém esperar por elas. */

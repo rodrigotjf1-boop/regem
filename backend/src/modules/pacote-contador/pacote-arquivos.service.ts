@@ -21,8 +21,8 @@ export type Congelado = { mes: string; empresa: string; emitidas: OficiaisEmitid
 export const congelar = ({ recorte, detalhes }: MesLido): Congelado =>
   ({ mes: recorte.mes, empresa: detalhes.empresa, emitidas: detalhes.notas?.oficiais ?? null, compra: detalhes.compra });
 
-/** Um arquivo de uma lista a baixar. `abrir` traz os bytes na vez dele; nos que se refazem, é nulo. */
-export type ParaBaixar = Pick<ArquivoDoPacote, 'tipo' | 'alvo' | 'nome' | 'lojaId'> & { abrir: (() => Promise<Buffer>) | null };
+/** Um arquivo de uma lista a baixar. `abrir` traz os bytes na vez dele; nos que se refazem, é nulo. O 'aviso' é um texto do próprio zip, e não uma parte. */
+export type ParaBaixar = Pick<ArquivoDoPacote, 'alvo' | 'nome' | 'lojaId'> & { tipo: ArquivoDoPacote['tipo'] | 'aviso'; abrir: (() => Promise<Buffer>) | null };
 /** O que a porta manda a quem baixa: os bytes de uma vez, com o tamanho, ou aos poucos. */
 export type Baixa = { nome: string; mime: string; bytes: Buffer } | { nome: string; mime: string; pedacos: AsyncIterable<Buffer> };
 

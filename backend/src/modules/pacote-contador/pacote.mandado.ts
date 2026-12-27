@@ -9,7 +9,7 @@ import { textoDaCobranca } from './pacote.recados';
 import { situacaoDoLink, type Envio, type Mudou, type QuemRecebeu, type SituacaoDoLink } from './pacote.recebimento';
 import { comoChamarCada, diaEscrito, mesEscrito, noMeio, nomes, quandoFoi, soONome } from './pacote.textos';
 
-const noDia = (em: Date, hoje: string): string => diaEscrito(dataNoFuso(em), hoje);
+export const noDia = (em: Date, hoje: string): string => diaEscrito(dataNoFuso(em), hoje);
 
 // ─── O que mudou ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -27,6 +27,9 @@ export function mudancaNaTela(m: Mudou, valores: boolean): MudancaNaTela {
     parte: m.parte, oQue: m.quem ? `${m.quem}, ${m.oQue}` : m.oQue, antes: ve ? m.antes : null, depois: ve ? m.depois : null, efeito: ve ? m.efeito : null, em: m.vistaEm.toISOString(),
   };
 }
+/** A tabela de uma correção que já foi, na página do escritório e na gaveta do mês. */
+export type LinhaDaCorrecao = Pick<MudancaNaTela, 'oQue' | 'antes' | 'depois' | 'efeito'>;
+export const linhasDaCorrecao = (L: readonly Mudou[]): LinhaDaCorrecao[] => L.map((m) => mudancaNaTela(m, true)).map(({ oQue, antes, depois, efeito }) => ({ oQue, antes, depois, efeito }));
 const umaLinha = (m: MudancaNaTela): string => `${m.oQue}${m.efeito ? `: ${m.efeito}` : ''}.`;
 
 /** O que a lista diz de uma parte que mudou: a linha ou quantas são. */

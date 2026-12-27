@@ -1,4 +1,5 @@
 import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsBoolean, IsIn, IsInt, IsString, IsUUID, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
+import { FILTROS_DOS_MESES, type FiltroDosMeses } from '../pacote.meses';
 import { CUIDA, PARTES, REGIMES, SITUACOES, type Cuida, type Lado, type ParteId, type Regime, type Situacao } from '../pacote.partes';
 import { COBRANCAS, DIAS_DE_MONTAR, VALIDADES, type Cobranca } from '../pacote.prazos';
 
@@ -41,6 +42,7 @@ import { COBRANCAS, DIAS_DE_MONTAR, VALIDADES, type Cobranca } from '../pacote.p
 // | POST   /mes/:mes/pedir                    | "Pedir à gerência"                  | chave             | uuid da tentativa                       |
 // | POST   /mes/:mes/perguntas/:id/responder  | "Responder"                         | versao            | a da pergunta que a tela mostrou        |
 // |                                           |                                     | texto             | até 1.000                               |
+// | GET    /meses                             | os filtros dos meses                | situacao?         | um valor da lista                       |
 //
 // | Rota (sob /publico/pacote/:endereco)      | Quem manda                          | Campo             | Regra                                   |
 // |-------------------------------------------|-------------------------------------|-------------------|-----------------------------------------|
@@ -176,6 +178,12 @@ export class ConsultaDoMesDto {
   @Opcional()
   @IsIn(['fiscal', 'folha'], { message: 'lado: fiscal ou folha.' })
   lado?: Lado;
+}
+
+export class ConsultaDosMesesDto {
+  @Opcional()
+  @IsIn(lista(FILTROS_DOS_MESES), { message: `situacao: ${FILTROS_DOS_MESES.slice(0, -1).join(', ')} ou ${FILTROS_DOS_MESES[FILTROS_DOS_MESES.length - 1]}.` })
+  situacao?: FiltroDosMeses;
 }
 
 export class PaginaDto {

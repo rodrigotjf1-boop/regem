@@ -3,10 +3,11 @@ import { hojeISO } from '../../common/data';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { codigoDoErro, conflito, naoAchei, UUID } from '../governo/governo.comum';
 import type { DeQuem } from './fontes/oficiais';
-import { PacoteArquivosService, type Baixa, type Congelado } from './pacote-arquivos.service';
+import { PacoteArquivosService, type Baixa, type Congelado, type ParaBaixar } from './pacote-arquivos.service';
 import { PacoteFontesService } from './pacote-fontes.service';
 import { ehRefeito } from './pacote.arquivos';
 import { abrirArquivo, lerArquivos, lerConteudos, type MesGuardado } from './pacote.guardado';
+import { seApagaram } from './pacote.meses';
 import type { ParteId } from './pacote.partes';
 import { congeladoDe } from './pacote.retrato';
 import { mesNoArquivo } from './pacote.textos';
@@ -25,6 +26,7 @@ export type DoMes = Pick<MesGuardado, 'id' | 'mes' | 'empresa'>;
 const LEVE = 3 * 1024 * 1024;
 const NAO_BAIXOU = 'Não consegui montar o arquivo agora. Tente de novo daqui a pouco.';
 const semVaga = (): void => undefined;
+export const nomeDoZip = (mes: string): string => `pacote-de-${mesNoArquivo(mes)}.zip`;
 
 @Injectable()
 export class PacoteBaixarService {
@@ -49,18 +51,21 @@ export class PacoteBaixarService {
     return (a.bytes ?? 0) > LEVE ? this.naVaga(m.mes, de, guardado) : { baixa: await this.semFalhar(m.mes, guardado), soltar: semVaga };
   }
 
-  /** "Baixar tudo": os arquivos destas partes num zip, uma pasta por loja. */
+  /** "Baixar tudo" e "Baixar a cópia": os arquivos destas partes num zip, uma pasta por loja. O que já se apagou não está ali, e um texto dentro do zip diz isso. */
   tudo(tenantId: string, m: DoMes, partes: readonly ParteId[], de: string): Promise<Entrega> {
     return this.naVaga(m.mes, de, async () => {
-      const guardados = (await lerArquivos(this.db, tenantId, m.id, partes)).filter((a) => !a.apagado);
-      const lista = guardados.map(({ id, tipo, alvo, nome, lojaId }) => ({ tipo, alvo, nome, lojaId, abrir: ehRefeito(tipo) ? null : () => this.bytesDe(tenantId, id) }));
-      return this.arquivos.tudo(await this.deQuem(tenantId, m.mes), `pacote-de-${mesNoArquivo(m.mes)}.zip`, lista, await this.congelado(tenantId, m, partes));
+      const todos = await lerArquivos(this.db, tenantId, m.id, partes);
+      const guardados = todos.filter((a) => !a.apagado);
+      if (!guardados.length) throw todos.length ? apagaram() : naoAchei('Este pacote não tem arquivo.', 'ARQUIVO_NAO_ENCONTRADO');
+      const lista: ParaBaixar[] = guardados.map(({ id, tipo, alvo, nome, lojaId }) => ({ tipo, alvo, nome, lojaId, abrir: ehRefeito(tipo) ? null : () => this.bytesDe(tenantId, id) }));
+      const falta = seApagaram(todos);
+      if (falta) lista.push({ tipo: 'aviso', alvo: null, nome: 'o-que-nao-esta-aqui.txt', lojaId: null, abrir: async () => Buffer.from(`${falta}\r\n`, 'utf8') });
+      return this.arquivos.tudo(await this.deQuem(tenantId, m.mes), nomeDoZip(m.mes), lista, await this.congelado(tenantId, m, partes));
     });
   }
 
-  // ─── As peças ───────────────────────────────────────────────────────────────────────────
-
-  private async naVaga(mes: string, de: string, montar: () => Promise<Baixa>): Promise<Entrega> {
+  /** `montar` com uma vaga na mão. Se ele falhar, a vaga volta aqui; se der certo, quem entrega é que a solta. */
+  async naVaga(mes: string, de: string, montar: () => Promise<Baixa>): Promise<Entrega> {
     const soltar = this.vagas.tomar(de);
     try {
       return { baixa: await this.semFalhar(mes, montar), soltar };
@@ -69,6 +74,9 @@ export class PacoteBaixarService {
       throw e;
     }
   }
+
+  // ─── As peças ───────────────────────────────────────────────────────────────────────────
+
   /** O motivo vai ao log sem os valores da consulta. */
   private async semFalhar(mes: string, montar: () => Promise<Baixa>): Promise<Baixa> {
     try {
@@ -95,3 +103,4 @@ export class PacoteBaixarService {
 }
 
 const apagou = () => conflito('Este arquivo tinha dado da equipe e se apagou quando os links venceram. Peça outro à loja.', 'ARQUIVO_APAGADO');
+const apagaram = () => conflito('Os arquivos daqui tinham dado da equipe e se apagaram quando os links venceram.', 'ARQUIVO_APAGADO');

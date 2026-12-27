@@ -5,7 +5,7 @@
 //  • O que a loja sabe que falta vai dito em cada parte, e o que ainda não vai pelo Regem também: ninguém espera por um arquivo que não vem.
 import { dataNoFuso } from '../../common/data';
 import { partesNaFrase, semLigarNaFrase } from './pacote.composicao';
-import { mudancaNaTela, type MudancaNaTela, type Topo } from './pacote.mandado';
+import { linhasDaCorrecao, type LinhaDaCorrecao, type Topo } from './pacote.mandado';
 import { PARTE, type ParteId } from './pacote.partes';
 import { MINUTOS_DO_CODIGO } from './pacote.recados';
 import type { Mudou, QuemRecebeu, SituacaoDoLink } from './pacote.recebimento';
@@ -67,7 +67,7 @@ const topoDaPagina = (mes: string, nome: string, valeAte: string | null, hoje: s
 
 /** `id` nulo: a prévia do presidente, de onde não se baixa. `refeitoEm`: ele se apagou e foi feito de novo, depois de já ter ido. */
 export type ArquivoNaPagina = { id: string | null; parte: string; nome: string; detalhe: string; bytes: number | null; refeitoEm: string | null };
-export type CorrecaoNaPagina = { numero: number; em: string; confirmouEm: string | null; linhas: Pick<MudancaNaTela, 'oQue' | 'antes' | 'depois' | 'efeito'>[] };
+export type CorrecaoNaPagina = { numero: number; em: string; confirmouEm: string | null; linhas: LinhaDaCorrecao[] };
 export type PerguntaNaPagina = { texto: string; em: string; resposta: string | null; respondidaEm: string | null };
 export type PaginaDoEscritorio = {
   empresa: string;
@@ -116,7 +116,7 @@ export function paginaDoEscritorio(d: ParaAPagina): PaginaDoEscritorio {
     ],
     correcoes: correcoes.map((c) => ({
       numero: c.numero, em: c.em.toISOString(), confirmouEm: c.confirmouEm?.toISOString() ?? null,
-      linhas: daCorrecao(c.id).map((m) => mudancaNaTela(m, true)).map(({ oQue, antes, depois, efeito }) => ({ oQue, antes, depois, efeito })),
+      linhas: linhasDaCorrecao(daCorrecao(c.id)),
     })),
     partes: d.partes.map((p) => ({ id: p.id, nome: PARTE[p.id].nome, faltas: [...p.faltas.map((f) => f.texto), ...(p.seApagou ? [SE_APAGOU] : [])] })),
     naoVao: semLigarNaFrase(d.semLigar.map((id) => ({ id, ligada: false }))) || null,

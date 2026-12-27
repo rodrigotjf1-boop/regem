@@ -4,9 +4,8 @@ import type { AuthUser } from '../../auth/auth-user';
 import { abrirZip } from '../../common/abrir-zip.teste-spec';
 import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { codigo, PIN, recusou, URL_PG } from '../conciliacao/conciliacao-pg.teste-spec';
-import type { Baixa } from './pacote-arquivos.service';
 import type { Entrega } from './pacote-baixar.service';
-import { as, DEZEMBRO, montarPacote, SEGREDOS, type CasaDoPacote } from './pacote-banco.teste-spec';
+import { as, bytesDe, DEZEMBRO, montarPacote, SEGREDOS, type CasaDoPacote } from './pacote-banco.teste-spec';
 import type { MesDoPresidente } from './pacote-mes.service';
 import type { Aberta } from './pacote-pagina.service';
 import { resumoDe } from './pacote.link';
@@ -27,13 +26,6 @@ const SAIU = { saiu: true, frase: null, oi: null };
 const outroCodigo = (c: string): string => String((Number(c) + 1) % 1_000_000).padStart(6, '0');
 const sha = (b: Buffer): string => createHash('sha256').update(b).digest('hex');
 const recusaDe = (pedido: Promise<unknown>): Promise<any> => pedido.then(() => null, (e: any) => e.response);
-
-async function bytesDe({ baixa }: { baixa: Baixa }): Promise<Buffer> {
-  if ('bytes' in baixa) return baixa.bytes;
-  const pedacos: Buffer[] = [];
-  for await (const x of baixa.pedacos) pedacos.push(x);
-  return Buffer.concat(pedacos);
-}
 
 comBanco('a página do escritório (Postgres)', () => {
   const p = montarPacote('pacote_pagina');
@@ -253,7 +245,7 @@ comBanco('a página do escritório (Postgres)', () => {
     const inteiro = async (pedido: Promise<Entrega>): Promise<Buffer> => {
       const e = await pedido;
       try {
-        return await bytesDe(e);
+        return await bytesDe(e.baixa);
       } finally {
         e.soltar();
       }

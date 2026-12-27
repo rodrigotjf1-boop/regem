@@ -6,7 +6,7 @@ import { ehServidorLocal } from '../../common/modo';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import type { DrizzleDB } from '../../db/drizzle.module';
 import type { AuditoriaService } from '../auditoria/auditoria.service';
-import { conflito, instante, linhas, naoAchei, type Executor, type QuemFaz } from '../governo/governo.comum';
+import { conflito, linhas, naoAchei, type Executor, type QuemFaz } from '../governo/governo.comum';
 
 // AS PEÇAS QUE OS SERVIÇOS DO PACOTE DIVIDEM: a chave de ligar, a trilha, a vez de quem grava e o que se confere antes de tudo. As recusas com o
 // motivo em `code` e quem está pedindo são as das certidões (`governo.comum.ts`): a mesma regra, num lugar só.
@@ -42,7 +42,13 @@ export const O_REGEM: QuemFaz = { id: null, nome: null, perfil: 'regem' };
 
 // ─── A trilha ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export type Acontecimento = { acao: string; mesId?: string | null; pessoaId?: string | null; detalhe?: Record<string, unknown> };
+/** O que acontece com um mês. Cada um tem a sua frase em `pacote.meses.ts`: acontecimento novo sem frase não compila. */
+export type AcaoDoMes =
+  | 'montado' | 'mandado' | 'outro_link' | 'cobrada' | 'pedido' | 'respondida' | 'mudou' | 'correcao' | 'arquivos_apagados'
+  | 'abriu' | 'recebido' | 'pergunta' | 'link_parou' | 'pediu_outro_link';
+/** O que acontece com a lista de quem recebe e com os ajustes, fora de um mês. */
+type AcaoDaLista = 'ajustes' | 'pessoa_nova' | 'pessoa_mudou' | 'pessoa_saiu' | 'codigos_de_novo' | 'contato_conferido' | 'contato_mudou' | 'contato_parou';
+export type Acontecimento = ({ acao: AcaoDoMes; mesId: string } | { acao: AcaoDaLista; mesId?: undefined }) & { pessoaId?: string | null; detalhe?: Record<string, unknown> };
 
 /** "O que aconteceu", na mesma transação da mudança: sem ela, a mudança não entra. Nunca leva PIN, código, endereço nem contato. */
 export async function anotar(tx: Executor, tenantId: string, por: QuemFaz, a: Acontecimento): Promise<void> {
@@ -51,12 +57,15 @@ export async function anotar(tx: Executor, tenantId: string, por: QuemFaz, a: Ac
     values (${tenantId}::uuid, ${a.mesId ?? null}::uuid, ${a.pessoaId ?? null}::uuid, ${a.acao}, ${JSON.stringify(a.detalhe ?? {})}::jsonb, ${por.id}::uuid, ${por.nome}, ${por.perfil})`);
 }
 
-export type LinhaDaTrilha = { acao: string; detalhe: Record<string, unknown>; quem: string | null; em: string };
+/** `quem`: quem fez; nulo, o Regem. `pessoa`: de quem do escritório a linha fala, com o nome de agora. */
+export type LinhaDaTrilha = { acao: AcaoDoMes; detalhe: Record<string, unknown>; quem: string | null; pessoa: string | null; em: Date };
 /** Os últimos acontecimentos de um mês, do mais novo para o mais antigo. */
 export async function trilhaDoMes(ex: Executor, tenantId: string, mesId: string): Promise<LinhaDaTrilha[]> {
   const r = linhas(await ex.execute(sql`
-    select acao, detalhe, por_nome, criado_em from pacote_evento where tenant_id = ${tenantId}::uuid and mes_id = ${mesId}::uuid order by ordem desc limit 100`));
-  return r.map((l) => ({ acao: String(l.acao), detalhe: l.detalhe ?? {}, quem: l.por_nome ?? null, em: instante(l.criado_em)! }));
+    select e.acao, e.detalhe, e.por_nome as quem, p.nome as pessoa, e.criado_em as em
+      from pacote_evento e left join pacote_pessoa p on p.id = e.pessoa_id and p.tenant_id = e.tenant_id
+     where e.tenant_id = ${tenantId}::uuid and e.mes_id = ${mesId}::uuid order by e.ordem desc limit 100`));
+  return r.map((l) => ({ ...l, em: new Date(l.em) }) as LinhaDaTrilha);
 }
 
 /**

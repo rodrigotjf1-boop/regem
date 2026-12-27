@@ -3,8 +3,8 @@ import { paginasDoPdf } from '../../common/abrir-pdf.teste-spec';
 import { abrirZip, folhasDaPlanilha } from '../../common/abrir-zip.teste-spec';
 import { lerOfx } from '../banco-repasses/ofx';
 import { URL_PG } from '../conciliacao/conciliacao-pg.teste-spec';
-import { aoVivo, congelar, type Baixa, type Congelado } from './pacote-arquivos.service';
-import { as, chaveDa, DEZEMBRO, HOJE, montarPacote, SEGREDOS, type CasaDoPacote, type Dezembro } from './pacote-banco.teste-spec';
+import { aoVivo, congelar, type Congelado } from './pacote-arquivos.service';
+import { as, bytesDe, chaveDa, DEZEMBRO, HOJE, montarPacote, SEGREDOS, type CasaDoPacote, type Dezembro } from './pacote-banco.teste-spec';
 import type { MesLido } from './pacote-fontes.service';
 import { ehRefeito, gerarArquivo } from './pacote.arquivos';
 import { comporMes } from './pacote.composicao';
@@ -29,12 +29,6 @@ comBanco('os arquivos do pacote do mês (Postgres)', () => {
     const recorte = (await p.fontes.recorte({ tenantId: casa.t, mes: DEZEMBRO, hoje: HOJE, loja: null }))!;
     const lido = await p.fontes.ler(recorte, PARTES, true);
     return { casa, dez, lido, partes: comporMes(PARTES, lido.fatos, { mes: DEZEMBRO, hoje: HOJE, lojas: recorte.lojas, valores: true }), congelado: congelar(lido) };
-  };
-  const bytesDe = async (b: Baixa): Promise<Buffer> => {
-    if ('bytes' in b) return b.bytes;
-    const pedacos: Buffer[] = [];
-    for await (const x of b.pedacos) pedacos.push(x);
-    return Buffer.concat(pedacos);
   };
   const doMes = (m: Mes): Arquivo[] => m.partes.flatMap((composta) => composta.arquivos.map((a) => ({ ...a, composta })));
   const gerar = async (m: Mes, a: Arquivo): Promise<Buffer> =>
