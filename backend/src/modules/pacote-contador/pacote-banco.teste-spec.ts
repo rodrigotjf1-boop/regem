@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { jpegDe } from '../../common/abrir-pdf.teste-spec';
 import { montarConciliacao } from '../conciliacao/conciliacao-pg.teste-spec';
@@ -138,7 +138,8 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
     const setor = await por('setor', { unidade_id: centro, nome: 'Salão' });
     // O WhatsApp da loja ligado pela conexão por QR Code: `peloOficial` e `semWhatsapp` mudam.
     await por('cardapio_config', { token: `pacote-${t}`, provedor: 'evolution', evolution_instancia: `loja-${t}` });
-    const peloOficial = () => q(`update cardapio_config set provedor = 'cloud', evolution_instancia = null, wa_cloud_phone_id = '5550100' where tenant_id = $1`, [t]);
+    // O número do WhatsApp é único no banco inteiro, e os arquivos de teste dividem o banco: cada empresa com o seu (ERR-2066).
+    const peloOficial = () => q(`update cardapio_config set provedor = 'cloud', evolution_instancia = null, wa_cloud_phone_id = $2 where tenant_id = $1`, [t, String(randomInt(1e14))]);
     const semWhatsapp = () => q(`update cardapio_config set provedor = 'evolution', evolution_instancia = null, wa_cloud_phone_id = null where tenant_id = $1`, [t]);
     /** Uma pessoa do escritório já com o contato conferido, sem passar pelos códigos. */
     const recebe = async (nomeDela: string, cuida: Cuida, em = as('2026-11-24', '10:00')): Promise<{ id: string; email: string; whatsapp: string }> => {
