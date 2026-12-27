@@ -79,6 +79,7 @@ import {
   codigosDasEscolhasDoCanal,
   escolhasDoCanalQueFaltam,
   escolhasDoTexto,
+  MAX_REPETICAO_SEM_LIMITE,
   REGRA_COM_REPETICAO,
   SEPARADOR_ESCOLHAS,
   rotuloDaEscolha,
@@ -138,9 +139,6 @@ import { precoBaseDoCanal, type CanalDoPreco } from '../../common/preco-do-canal
 import { motivoDoCancelamentoNaTrilha } from '../../common/cancelamento-pelo-cliente';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-
-// Etapa sem máximo: até quantas vezes a mesma opção pode ser repetida num item.
-const MAX_REPETICAO_SEM_LIMITE = 99;
 
 /** O teto da quantidade de uma linha (unidade, quilo ou litro). */
 export const QUANTIDADE_MAXIMA_DA_LINHA = 100_000;
