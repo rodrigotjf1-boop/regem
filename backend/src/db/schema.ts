@@ -682,6 +682,10 @@ export const itemEstoque = pgTable('item_estoque', {
   // O retrato do rótulo conferido (mig 628): marcas, fornecedores, quando, quem e a troca que pede outra conferência
   // (`common/rotulo-do-insumo.ts`).
   rotulo: jsonb('rotulo'),
+  // Destilado (mig 635): 'sim' | 'nao' | null. null = ninguém disse, e o produto entra como sempre. 'sim' só entra no estoque com a chave da
+  // nota (`common/destilado.ts`). `destiladoEm`: desde quando.
+  destilado: text('destilado'),
+  destiladoEm: timestamp('destilado_em', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
@@ -888,7 +892,8 @@ export const compraItem = pgTable('compra_item', {
   custoPedido: numeric('custo_pedido'),
   // "De onde veio" (P2 de "Pedidos e recebimento", mig 505): o fornecedor ou o mercado desta linha. NULL = o do pedido.
   fornecedorId: uuid('fornecedor_id'),
-  divergencia: text('divergencia').notNull().default('ok'), // ok|parcial|nao_veio|danificado|excedente
+  divergencia: text('divergencia').notNull().default('ok'), // common/divergencia.ts
+  fotoRef: text('foto_ref'), // a foto do que veio diferente (mig 635)
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(), // mig 243
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(), // cursor do sync (mig 243)
 });
@@ -4743,6 +4748,32 @@ export const aparelhoParada = pgTable('aparelho_parada', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+// A prova da entrada de cada destilado (mig 635): a chave da nota, o lacre, o rótulo com o lote e as duas pessoas que abriram a caixa. Nasce onde
+// a mercadoria foi recebida e viaja nos dois sentidos. `movimento_id` é a primeira linha da entrada no razão, antes de qualquer correção.
+export const destiladoEntrada = pgTable('destilado_entrada', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id'),
+  itemId: uuid('item_id').notNull(),
+  movimentoId: uuid('movimento_id').notNull(),
+  origem: text('origem').notNull(), // compra | recebimento
+  origemId: uuid('origem_id').notNull(),
+  linhaId: uuid('linha_id').notNull(), // compra_item ou recebimento_item
+  chave: text('chave').notNull(),
+  lote: text('lote').notNull(),
+  fotoLacreRef: text('foto_lacre_ref').notNull(),
+  fotoRotuloRef: text('foto_rotulo_ref').notNull(),
+  pessoa1Id: uuid('pessoa1_id').notNull(),
+  pessoa2Id: uuid('pessoa2_id').notNull(),
+  conferidaEm: timestamp('conferida_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  conferidaPor: uuid('conferida_por'),
+  desfeitaEm: timestamp('desfeita_em', { withTimezone: true }), // o recebimento foi desfeito: a mesma nota pode entrar de novo
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
 // O cardápio de papel (mig 616): cada folha que a loja baixou, com as opções e os preços que ela escreveu. Só nuvem.
 export const cardapioPapel = pgTable('cardapio_papel', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -4905,6 +4936,8 @@ export const compraAjuste = pgTable('compra_ajuste', {
   mandarPor: text('mandar_por').notNull().default('email'), // email | whatsapp | so_email
   responderEm: text('responder_em').notNull().default('4h'), // 2h | 4h | 1d
   cotarCom: smallint('cotar_com').notNull().default(3), // 2 | 3
+  cobrarDeCentavos: integer('cobrar_de_centavos').notNull().default(2000), // 0 | 2000 | 5000: abaixo disso, a diferença espera a próxima (mig 635)
+  pedirLicenca: boolean('pedir_licenca').notNull().default(true),
   ultimoNumero: integer('ultimo_numero').notNull().default(0), // o contador dos rascunhos da empresa: só cresce
   versao: integer('versao').notNull().default(0), // 0 = ninguém salvou ajuste ainda
   quemId: uuid('quem_id'),
@@ -4930,6 +4963,10 @@ export const compraFornecedor = pgTable('compra_fornecedor', {
   aceiteChave: text('aceite_chave'), // em qual número (common/telefone-chave.ts)
   aceitePor: uuid('aceite_por'),
   aceitePorNome: text('aceite_por_nome'),
+  vende: text('vende'), // alimento | outro; vazio = ninguém disse (mig 635)
+  criterio: text('criterio'), // por que a loja compra dele
+  licencaPedidaEm: timestamp('licenca_pedida_em', { withTimezone: true }),
+  fichaVersao: integer('ficha_versao').notNull().default(0),
 });
 
 export const compraInsumo = pgTable('compra_insumo', {
@@ -5091,6 +5128,79 @@ export const compraEnvio = pgTable('compra_envio', {
   respostas: jsonb('respostas').notNull().default([]),
   quemId: uuid('quem_id'),
   quemNome: text('quem_nome'),
+});
+
+// O que chegou diferente do pedido ou da nota (mig 635, só nuvem), uma por linha recebida. O retrato do recebimento acompanha a correção enquanto
+// ninguém cobrou; a conta, a resposta e o abatimento são de quem conferiu. O que cada coluna quer dizer está no cabeçalho da migration.
+export const compraDiferenca = pgTable('compra_diferenca', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  unidadeId: uuid('unidade_id')
+    .notNull()
+    .references(() => unidade.id, { onDelete: 'cascade' }),
+  fornecedorId: uuid('fornecedor_id').references(() => fornecedor.id, { onDelete: 'cascade' }),
+  itemId: uuid('item_id')
+    .notNull()
+    .references(() => itemEstoque.id, { onDelete: 'cascade' }),
+  origem: text('origem').notNull(), // compra | recebimento
+  documentoId: uuid('documento_id').notNull(),
+  linhaId: uuid('linha_id').notNull(),
+  dia: date('dia').notNull(),
+  conferidaEm: timestamp('conferida_em', { withTimezone: true }).notNull(),
+  conferidaPor: uuid('conferida_por'),
+  notaRef: text('nota_ref'),
+  motivo: text('motivo').notNull(),
+  pedido: numeric('pedido'),
+  chegou: numeric('chegou').notNull(),
+  custo: numeric('custo'),
+  validade: date('validade'),
+  fotoRef: text('foto_ref'),
+  nota: numeric('nota'), // quanto a nota cobrou
+  notaDe: text('nota_de'), // recebimento | sefaz | pessoa
+  naoServe: numeric('nao_serve'),
+  quantidade: numeric('quantidade'),
+  valorCentavos: bigint('valor_centavos', { mode: 'number' }),
+  falta: text('falta'), // nota | quantas | preco
+  rascunhoId: uuid('rascunho_id').references(() => compraRascunho.id, { onDelete: 'set null' }), // a cobrança aberta que a leva
+  cobrancaId: uuid('cobranca_id').references(() => compraRascunho.id, { onDelete: 'set null' }), // a última que saiu
+  mudou: jsonb('mudou'),
+  falouEm: timestamp('falou_em', { withTimezone: true }),
+  falouPor: uuid('falou_por'),
+  respostaDiz: text('resposta_diz'), // desconto | proxima
+  respostaTexto: text('resposta_texto'),
+  respostaDia: date('resposta_dia'),
+  respostaLidaEm: timestamp('resposta_lida_em', { withTimezone: true }),
+  respostaPor: uuid('resposta_por'),
+  respostaDe: text('resposta_de'), // envio | colada
+  contaId: uuid('conta_id'),
+  abatidoCentavos: bigint('abatido_centavos', { mode: 'number' }),
+  acertadaEm: timestamp('acertada_em', { withTimezone: true }),
+  acertadaPor: uuid('acertada_por'),
+  acertadaComo: text('acertada_como'), // abatida | pessoa | so_o_que_chegou
+  acertadaTexto: text('acertada_texto'),
+  versao: integer('versao').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+});
+
+// A licença sanitária que o fornecedor mandou (mig 635, só nuvem). Vale a mais nova que ninguém tirou.
+export const compraLicenca = pgTable('compra_licenca', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => empresa.id, { onDelete: 'cascade' }),
+  fornecedorId: uuid('fornecedor_id')
+    .notNull()
+    .references(() => fornecedor.id, { onDelete: 'cascade' }),
+  numero: text('numero'),
+  validade: date('validade'), // vazio = sem prazo escrito
+  fotoRef: text('foto_ref').notNull(),
+  guardadaEm: timestamp('guardada_em', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  guardadaPor: uuid('guardada_por'),
+  tiradaEm: timestamp('tirada_em', { withTimezone: true }),
+  tiradaPor: uuid('tirada_por'),
 });
 
 export const compraPin = pgTable(

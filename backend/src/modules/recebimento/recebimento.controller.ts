@@ -15,8 +15,9 @@ import { RequirePerm } from '../../auth/require-perm.decorator';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { UnidadeAtual } from '../../auth/unidade-atual.decorator';
 import { AuthUser } from '../../auth/auth-user';
+import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import { RecebimentoService } from './recebimento.service';
-import { CreateRecebimentoDto } from './dto/create-recebimento.dto';
+import { ConfirmarRecebimentoDto, CreateRecebimentoDto } from './dto/create-recebimento.dto';
 
 @Controller('recebimentos')
 @UseGuards(JwtAuthGuard, RolesGuard, PermissoesGuard)
@@ -59,16 +60,19 @@ export class RecebimentoController {
     return this.service.create(user.tenantId, dto, atual);
   }
 
+  // O corpo só vem quando a nota traz destilado (mig 635): a prova de cada linha dele. As outras notas continuam confirmando sem corpo.
   @Post(':id/confirmar')
   @Roles('presidente', 'gerente')
   @RequirePerm('estoque', 'editar')
-  confirmar(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Param('id') id: string) {
+  confirmar(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Param('id') id: string, @Body() corpo?: unknown) {
+    const { destilados } = lerPelaPorta(ConfirmarRecebimentoDto, corpo ?? {});
     return this.service.confirmar(
       user.tenantId,
       user.colaboradorId,
       user.categoria,
       id,
       atual,
+      { destilados },
     );
   }
 }

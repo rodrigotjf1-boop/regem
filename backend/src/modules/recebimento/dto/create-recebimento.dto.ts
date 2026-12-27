@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsDateString,
@@ -13,6 +14,8 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { DIVERGENCIAS } from '../../../common/divergencia';
+import { ProvaDoDestiladoDto } from '../../../common/dto/prova-do-destilado.dto';
 
 export class RecebimentoItemDto {
   @IsUUID('loose')
@@ -37,7 +40,7 @@ export class RecebimentoItemDto {
   custoUnitario?: number;
 
   @IsOptional()
-  @IsIn(['ok', 'parcial', 'nao_veio', 'danificado', 'excedente'])
+  @IsIn(DIVERGENCIAS)
   divergencia?: string;
 
   @IsOptional()
@@ -112,4 +115,23 @@ export class CreateRecebimentoDto {
   @ValidateNested({ each: true })
   @Type(() => RecebimentoItemDto)
   itens!: RecebimentoItemDto[];
+}
+
+/** A prova de uma linha da nota: a linha é a do rascunho (`recebimento_item`). */
+export class DestiladoDaNotaDto extends ProvaDoDestiladoDto {
+  @IsUUID('loose')
+  linhaId!: string;
+}
+
+/**
+ * "Confirmar" da nota avulsa (POST /recebimentos/:id/confirmar). O corpo só existe quando a nota traz destilado (mig 635): cada linha dele leva a
+ * chave da nota, as fotos, o lote e as duas pessoas. Sem destilado, a rota continua aceitando o pedido sem corpo.
+ */
+export class ConfirmarRecebimentoDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => DestiladoDaNotaDto)
+  destilados?: DestiladoDaNotaDto[];
 }

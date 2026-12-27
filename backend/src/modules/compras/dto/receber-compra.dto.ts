@@ -13,6 +13,8 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { DIVERGENCIAS } from '../../../common/divergencia';
+import { ProvaDoDestiladoDto } from '../../../common/dto/prova-do-destilado.dto';
 
 // Conferência de UMA linha da compra: o que de fato chegou.
 export class ConferenciaItemDto {
@@ -71,10 +73,22 @@ export class ConferenciaItemDto {
   custoUnitario?: number;
 
   // Opcional: o servidor deduz de qtdRecebida × quantidade pedida. Vem do cliente
-  // só para o caso que a conta não enxerga (chegou tudo, mas danificado).
+  // só para o caso que a conta não enxerga (chegou tudo, mas danificado, com a validade curta demais, ou veio outro item).
   @IsOptional()
-  @IsIn(['ok', 'parcial', 'nao_veio', 'danificado', 'excedente'])
+  @IsIn(DIVERGENCIAS)
   divergencia?: string;
+
+  // A foto do que veio diferente (mig 635): opcional, a mesma da nota avulsa.
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  fotoRef?: string;
+
+  // Só no produto marcado como destilado (mig 635): a chave da nota, as fotos, o lote e as duas pessoas. Sem ela, ele não entra.
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ProvaDoDestiladoDto)
+  destilado?: ProvaDoDestiladoDto;
 }
 
 export class ReceberCompraDto {

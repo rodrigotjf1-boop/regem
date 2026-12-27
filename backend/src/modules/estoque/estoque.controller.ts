@@ -8,6 +8,7 @@ import {
   Patch,
   Post,
   Query,
+  StreamableFile,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -27,6 +28,8 @@ import { ProdutosPlanilhaService } from './produtos-planilha.service';
 import { lerPelaPorta } from '../convocacao/dto/oferta.dto';
 import { idDaRota } from '../cozinha/dto/cozinha.dto';
 import { MovimentacoesService } from './movimentacoes.service';
+import { DestiladosService } from './destilados.service';
+import { disposicaoDoArquivo } from '../contratacao/contratacao.controller';
 import { ConferirRotuloDto } from './dto/conferir-rotulo.dto';
 import { CreateItemDto } from './dto/create-item.dto';
 import { CreateMovimentoDto } from './dto/create-movimento.dto';
@@ -38,6 +41,7 @@ export class EstoqueController {
     private readonly service: EstoqueService,
     private readonly planilha: ProdutosPlanilhaService,
     private readonly movimentacoesSvc: MovimentacoesService,
+    private readonly destilados: DestiladosService,
   ) {}
 
   // Lista FECHADA de unidades de medida (cadastro, conversões e importação escolhem daqui).
@@ -152,6 +156,35 @@ export class EstoqueController {
     @Body() dto: { formato?: string; ids?: string[] },
   ) {
     return this.planilha.exportar(user.tenantId, !!user.permissoes?.ver_financeiro, atual, dto?.formato, dto?.ids);
+  }
+
+  // ----- Destilado: só entra com a chave da nota (mig 635; a trava mora em `common/destilado.ts`) -----
+  // O que a tela da entrada precisa: os destilados do pedido ou da nota, quem pode ter aberto a caixa e o vendedor. ANTES de `:id`.
+  @Get('destilados/entrada')
+  @RequirePerm('estoque', 'ver')
+  destiladosDaEntrada(
+    @CurrentUser() user: AuthUser,
+    @UnidadeAtual() atual: string | null,
+    @Query('tipo') tipo?: string,
+    @Query('id') id?: string,
+  ) {
+    return this.destilados.daEntrada(user, tipo, idDaRota(id ?? ''), atual);
+  }
+
+  // "Desconfiei desta bebida": o que já está junto, o que se vendeu desde a entrada e o que tirar do cardápio. `entrada`: qual delas.
+  @Get('destilados/:id')
+  @Roles('presidente', 'gerente', 'supervisao')
+  @RequirePerm('estoque', 'ver')
+  suspeita(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Param('id') id: string, @Query('entrada') entrada?: string) {
+    return this.destilados.suspeita(user, idDaRota(id), entrada ? idDaRota(entrada) : null, atual);
+  }
+
+  @Get('destilados/:id/pasta')
+  @Roles('presidente', 'gerente', 'supervisao')
+  @RequirePerm('estoque', 'ver')
+  async pastaDaSuspeita(@CurrentUser() user: AuthUser, @UnidadeAtual() atual: string | null, @Param('id') id: string, @Query('entrada') entrada?: string) {
+    const p = await this.destilados.pasta(user, idDaRota(id), entrada ? idDaRota(entrada) : null, atual);
+    return new StreamableFile(p.bytes, { type: 'application/pdf', disposition: disposicaoDoArquivo(p.nome), length: p.bytes.length });
   }
 
   // ----- Categorias de insumo (cadastro próprio) -----

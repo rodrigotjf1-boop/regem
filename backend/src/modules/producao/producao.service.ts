@@ -25,6 +25,7 @@ import { somarDias } from '../../common/data';
 import { consumirLotes } from '../../common/lotes';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { conferirInsumosVivos } from '../../common/insumo-vivo';
+import { recusarSemNota } from '../../common/destilado';
 import { normalizarUnidade } from '../estoque/unidades';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -243,6 +244,7 @@ export class ProducaoService {
         if (dto.itemSaidaId) {
           await travarInsumos(tx, tenantId, [dto.itemSaidaId]);
           await conferirInsumosVivos(tx, tenantId, [dto.itemSaidaId], 'dar entrada desta produção');
+          await recusarSemNota(tx, tenantId, dto.itemSaidaId, 'producao'); // destilado só entra com a chave da nota (mig 635)
         }
         // UMA DATA CIVIL PARA A PRODUÇÃO INTEIRA, A DA LOJA (EST-R1-101 da auditoria do Estoque): cada movimento gravava o seu
         // `hojeISO()` — o dia de São Paulo. A ordem concluída em Manaus às 23h30 de 06/12 (03h30 UTC de 07/12) entrava no razão

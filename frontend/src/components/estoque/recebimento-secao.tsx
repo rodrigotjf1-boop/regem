@@ -29,7 +29,9 @@ import {
 type Linha = LinhaDoRecebimento;
 const ORIGEM = { pedido: 'Pedido', nota: 'Nota avulsa' } as const;
 const SITUACOES: Situacao<Linha>[] = SITUACOES_DO_RECEBIMENTO;
-const DIVERGENCIA: Record<string, string> = { ok: 'ok', parcial: 'parcial / faltou', nao_veio: 'não veio', danificado: 'danificado', excedente: 'excedente' };
+const DIVERGENCIA: Record<string, string> = {
+  ok: 'ok', parcial: 'parcial / faltou', nao_veio: 'não veio', danificado: 'danificado', excedente: 'excedente', validade_curta: 'validade curta', item_trocado: 'veio outro produto',
+};
 const ID_TITULO = 'recebimento-titulo';
 
 // Aba Recebimento: TUDO o que chega na loja, numa lista só (decisão do dono, 10/10/2026) — os pedidos

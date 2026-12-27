@@ -9,7 +9,9 @@ const botao =
 const icone =
   'inline-grid h-10 w-10 place-items-center rounded-md border bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45';
 
-const DIVERGENCIA: Record<string, string> = { parcial: 'veio a menos', nao_veio: 'não veio', danificado: 'danificado', excedente: 'veio a mais' };
+const DIVERGENCIA: Record<string, string> = {
+  parcial: 'veio a menos', nao_veio: 'não veio', danificado: 'danificado', excedente: 'veio a mais', validade_curta: 'validade curta', item_trocado: 'veio outro produto',
+};
 
 /**
  * Um item da gaveta do documento (M3 — "Pela nota e pela contagem" do protótipo). No pedido e na nota: o que entrou (com o custo

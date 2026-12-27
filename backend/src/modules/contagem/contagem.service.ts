@@ -5,6 +5,7 @@ import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { consumirLotes } from '../../common/lotes';
 import { travarInsumos } from '../../common/trava-do-insumo';
+import { CONTOU_MAIS_DO_QUE_A_NOTA, cabeNoQueSaiu, quantoPodeSubir } from '../../common/destilado';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import {
   contagemLista,
@@ -31,9 +32,11 @@ import { sqlLeituraComDiferenca } from './diferenca-da-leitura';
 
 /**
  * Por que uma leitura ficou no histórico sem ajustar o estoque (EST-R2-12, EST-R2-13 e EST-R3-07; rodada 4: `movimento_sem_hora`
- * — a leitura sem a hora com movimento desde a abertura — e `ja_contado` — o produto que esta contagem já leu com outro número).
+ * — a leitura sem a hora com movimento desde a abertura — e `ja_contado` — o produto que esta contagem já leu com outro número;
+ * mig 635: `destilado_sem_nota` — contou mais garrafas do que as notas cobrem, e destilado só entra com a chave da nota).
  */
-export type MotivoDaRecontagem = 'leitura_mais_nova' | 'movimento_entre_marcas' | 'movimento_na_hora' | 'movimento_sem_hora' | 'ja_contado';
+export type MotivoDaRecontagem =
+  | 'leitura_mais_nova' | 'movimento_entre_marcas' | 'movimento_na_hora' | 'movimento_sem_hora' | 'ja_contado' | typeof CONTOU_MAIS_DO_QUE_A_NOTA;
 
 /**
  * A margem do relógio da leitura (EST-R3-07): a tela que corrige a hora pelo servidor manda a incerteza dela; sem isso (a tela
@@ -866,6 +869,10 @@ export class ContagemService {
       const recontarDe = dto.aplicarAjuste
         ? await this.leiturasQuePedemRecontagem(tx, tenantId, execId, abertura, lojaExec, instantes, dto.itens, porMarcaDe, margemDaLeitura(dto.margemRelogioMs))
         : new Map<string, MotivoDaRecontagem>();
+      // Até onde o saldo de cada DESTILADO pode subir por uma contagem (mig 635): lido antes da 1ª gravação, no instante de cada leitura.
+      const destilados = dto.aplicarAjuste
+        ? await quantoPodeSubir(tx, tenantId, lojaExec, [...instantes].map(([itemId, ate]) => ({ itemId, ate })))
+        : new Map<string, { cabe: number | null }>();
 
       let ajustados = 0;
       let contados = 0;
@@ -916,6 +923,12 @@ export class ContagemService {
             // (diferença zero) não há o que lançar nem o que reconferir.
             if (motivo === 'leitura_mais_nova') {
               recontar.push({ itemId: it.itemId, motivo });
+              continue;
+            }
+            // Mais garrafas do que as notas cobrem (mig 635): a leitura fica, o estoque não sobe, e a tela diz por onde elas entram.
+            const destilado = destilados.get(it.itemId);
+            if (destilado && !cabeNoQueSaiu(destilado.cabe, diff)) {
+              recontar.push({ itemId: it.itemId, motivo: CONTOU_MAIS_DO_QUE_A_NOTA });
               continue;
             }
             const [movAj] = await tx
@@ -999,6 +1012,7 @@ export class ContagemService {
     if (resumo.ajustados) this.events.emit('estoque.baixado', { tenantId });
     const nSusp = resumo.suspeitos.length;
     const nRec = resumo.recontar.length;
+    const nSemNota = resumo.recontar.filter((r) => r.motivo === CONTOU_MAIS_DO_QUE_A_NOTA).length;
     // Avisa dashboard/KDS que a contagem foi concluída. Item que se moveu durante a
     // contagem sobe a prioridade: é um ajuste que pode estar errado e alguém precisa ver.
     // Com a LOJA da lista (ERR-494): a contagem é de uma loja, e o aviso sem ela ia às telas de gestão de todas.
@@ -1009,7 +1023,8 @@ export class ContagemService {
         unidadeId: await this.lojaDaLista(tenantId, resumo.listaId),
         titulo: resumo.concluida ? (nSusp || nRec ? 'Contagem concluída — confira' : 'Contagem concluída') : 'Contagem em andamento — confira',
         detalhe: [
-          nRec ? `${nRec} item(ns) ficaram sem ajuste e pedem nova contagem.` : '',
+          nRec > nSemNota ? `${nRec - nSemNota} item(ns) ficaram sem ajuste e pedem nova contagem.` : '',
+          nSemNota ? `${nSemNota} destilado(s) com mais garrafas do que as notas: a entrada é em Estoque › Recebimento, com a chave.` : '',
           nSusp ? `${nSusp} item(ns) tiveram movimento durante a contagem; o ajuste desses pode estar errado.` : '',
           resumo.concluida && resumo.faltam ? `${resumo.faltam} item(ns) da lista ficaram sem contar.` : '',
         ].filter(Boolean).join(' ') || (dto.aplicarAjuste ? 'Estoque ajustado pela contagem.' : 'Contagem registrada.'),

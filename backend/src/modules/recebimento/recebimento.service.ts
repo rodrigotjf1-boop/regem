@@ -24,6 +24,7 @@ import { contasConferidasLigada, PORTA_DAS_CONTAS, type PortaDasContas } from '.
 import { ponderarCustoDaEntrada } from '../../common/custo-loja';
 import { travarInsumos } from '../../common/trava-do-insumo';
 import { conferirInsumosVivos } from '../../common/insumo-vivo';
+import { gravarProvas, provasDaEntrada, type ProvaParaGravar } from '../../common/destilado';
 import { travarEConferirUnidadesVistas } from '../../common/unidade-vista';
 import { lojaFisicaDaEntrada } from '../../common/loja-lancamento';
 import { linhasParaReceberDeNovo } from '../../common/cadeia-da-correcao';
@@ -34,7 +35,7 @@ import { uuidDeChave } from '../../common/id-deterministico';
 import { centavosDaLinha } from '../../common/total-da-venda';
 import { condUnidadeOuRede } from '../../common/filtro-unidade';
 import type { Periodo } from '../../common/periodo';
-import { CreateRecebimentoDto } from './dto/create-recebimento.dto';
+import { CreateRecebimentoDto, type DestiladoDaNotaDto } from './dto/create-recebimento.dto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -448,7 +449,8 @@ export class RecebimentoService {
                            where lt.tenant_id = ri.tenant_id and lt.recebimento_id = ri.recebimento_id and lt.item_id = ri.item_id
                              and lt.deleted_at is null and lt.validade is null and lt.validade_pendente))) as "validadePendente",
         (ri.validade is null and ri.validade_indefinida) as "validadeIndefinida",
-        ri.obs, i.nome as "itemNome", i.nome_comercial as "nomeComercial", i.unidade_medida as "unidade"
+        ri.obs, ri.foto_ref as "fotoRef", i.nome as "itemNome", i.nome_comercial as "nomeComercial", i.unidade_medida as "unidade",
+        coalesce(i.destilado = 'sim', false) as "destilado"
       from recebimento_item ri
       join recebimento r on r.id = ri.recebimento_id and r.tenant_id = ri.tenant_id
       join item_estoque i on i.id = ri.item_id and i.tenant_id = ri.tenant_id
@@ -461,13 +463,14 @@ export class RecebimentoService {
   // Confirma: lança as entradas no ledger, cria lotes (se validade) e fecha.
   // `semConta` (M3b, a nota do fornecedor pelo Mister): não cria a conta a pagar pela soma dos itens do estoque — quem
   // chama cria as contas pelo TOTAL da nota, uma por parcela (a nota tem item fora do estoque, frete e mais de uma parcela).
+  // `destilados` (mig 635): a prova de cada linha de produto marcado como destilado. Sem ela, a nota não entra.
   async confirmar(
     tenantId: string,
     atorId: string,
     atorPerfil: string,
     id: string,
     atual: string | null = null,
-    opcoes: { semConta?: boolean } = {},
+    opcoes: { semConta?: boolean; destilados?: readonly DestiladoDaNotaDto[] } = {},
   ) {
     const res = await this.db.transaction(async (tx) => {
       // TRAVA a linha antes de ler o status. Sem `for update` isto é check-then-act:
@@ -508,6 +511,15 @@ export class RecebimentoService {
       // O produto AINDA ATIVO, relido depois da trava (lateral do EST-R1-74): a exclusão que terminou com esta nota na fila da trava
       // não recebe estoque — 409 `PRODUTO_EXCLUIDO` com o nome, antes da 1ª gravação (a nota segue aberta).
       await conferirInsumosVivos(tx, tenantId, queEntram, 'confirmar a nota');
+      // DESTILADO SÓ COM A NOTA (mig 635): a mesma trava do pedido, antes do 1º movimento. A nota sem produto marcado passa direto.
+      const provaDaLinha = new Map((opcoes.destilados ?? []).map((d) => [d.linhaId, d]));
+      if ([...provaDaLinha.keys()].some((linha) => !itens.some((it) => it.id === linha)))
+        throw new BadRequestException({ statusCode: 400, code: 'LINHA_INVALIDA', message: 'Um dos produtos não é desta nota. Feche e abra a nota de novo.' });
+      const provas = await provasDaEntrada(
+        tx, tenantId, { origem: 'recebimento', id },
+        itens.filter((it) => Number(it.qtdRecebida) > 0).map((it) => ({ linhaId: it.id, itemId: it.itemId, prova: provaDaLinha.get(it.id) })),
+      );
+      const entraram: ProvaParaGravar[] = [];
       // CONFIRMAR DE NOVO (MV-9, frente "Movimentações do estoque"): a linha que já entrou e foi desfeita ("Desfazer o recebimento
       // inteiro") volta como o lançamento NOVO da cadeia dela (`ref_id` = o último estorno, `corrige_id` = a raiz), na posição da
       // raiz — a entrada solta bateria no índice único. O custo dela é refeito pelos movimentos e nenhuma conta nova nasce.
@@ -561,9 +573,12 @@ export class RecebimentoService {
             }).returning({ id: movimentoEstoque.id });
           }
           entradas++;
+          entraram.push({ linhaId: it.id, itemId: it.itemId, movimentoId: cadeia ? cadeia.raiz.id : mov.id });
 
-          // O lote também nasce com a validade PENDENTE ("não sei", EST-R3-01): ele recebe a data quando alguém informar.
-          if (it.validade || pendente) {
+          // O lote também nasce com a validade PENDENTE ("não sei", EST-R3-01): ele recebe a data quando alguém informar. O do destilado nasce
+          // sempre, com o número do rótulo: é por ele que se separa a garrafa numa suspeita.
+          const loteDoRotulo = provas.get(it.id)?.lote ?? null;
+          if (it.validade || pendente || loteDoRotulo) {
             // O lote é da MESMA loja do movimento (EST-D-02 da revisão de 25/11/2026): o gatilho da mig 253 gravou a loja
             // da nota no movimento, mas o lote saía sem loja — e lote sem loja serve a todas, então a venda da filial B
             // consumia o lote que estava na loja A.
@@ -576,7 +591,9 @@ export class RecebimentoService {
               unidadeId: mvLoja?.unidadeId ?? undefined,
               itemId: it.itemId,
               recebimentoId: id,
+              codigo: loteDoRotulo,
               validade: it.validade ?? null,
+              validadeIndefinida: !!it.validadeIndefinida,
               validadePendente: pendente,
               quantidade: String(qtd),
               custoUnitario: custo != null ? String(custo) : undefined,
@@ -592,6 +609,7 @@ export class RecebimentoService {
         }
       }
       for (const g of refazer.values()) await refazerCustoDaCorrecao(tx, tenantId, g.item, g.unidade, g.ids);
+      await gravarProvas(tx, tenantId, { origem: 'recebimento', id, unidadeId: loja }, atorId, provas, entraram);
       const contaMantida = deNovo.size > 0;
 
       // Contas a pagar nascem do recebimento (fornecedor + valor) — menos na nota confirmada de novo (a conta da 1ª vale).
