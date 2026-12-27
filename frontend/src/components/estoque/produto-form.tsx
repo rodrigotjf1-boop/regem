@@ -481,7 +481,7 @@ export function ProdutoForm({
               )}
               {item?.minimoDaLoja && (
                 <p className={ajuda}>
-                  Mínimo desta loja.{item?.unidadeId == null ? ' Cadastro compartilhado: nesta loja só o estoque mínimo é salvo.' : ''}
+                  Mínimo desta loja.{item?.unidadeId == null ? ' Cadastro compartilhado: nesta loja só são salvos o estoque mínimo e o que o rótulo diz.' : ''}
                 </p>
               )}
             </div>

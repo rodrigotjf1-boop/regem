@@ -62,8 +62,14 @@ descrever('as respostas que os roteiros dos avisos ao cliente usam (Postgres)', 
     guardar('produtos · categorias', await c.produtos.listarCategorias(r.t));
     guardar('produto · X-salada', await c.produtos.getOne(r.t, r.pratos.xsalada));
     const vinho = await r.insumo('Vinho tinto para cozinhar');
+    // O único só desta loja: os outros são de todas, e de dentro de uma loja a marca deles não muda.
+    await r.insumo('Pão de leite da casa', { unidadeId: r.centro, alergenos: conferido(['Trigo', 'Ovos', 'Leite']), marcas: ['Casa do Pão'] });
     guardar('estoque · itens', await c.estoque.listItens(r.t, false, r.centro));
     guardar('estoque · salvo', await r.mudarInsumo(vinho, { alcool: 'sim' }));
+    const comMarcaNova = { marcas: ['Casa do Pão', 'Forno Novo'], estoqueMinimo: 0, alcool: 'nao' } as any;
+    const deTodas = await recusa(c.estoque.updateItem(r.t, r.insumos.brioche, comMarcaNova, r.centro, r.marina as any));
+    expect(deTodas.code).toBe('CADASTRO_DE_TODAS_AS_LOJAS');
+    guardar('recusa · o cadastro é de todas as lojas', deTodas);
 
     // ── a foto do rótulo: o que ela lê, a que não mostra o aviso e a que não foi lida ──
     const foto = { buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16]), mimetype: 'image/jpeg', originalname: 'rotulo.jpg', size: 6 } as any;

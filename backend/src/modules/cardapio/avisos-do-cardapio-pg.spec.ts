@@ -445,6 +445,58 @@ descrever('os avisos do prato (Postgres)', () => {
       });
     });
 
+    it('no cadastro aberto de dentro de uma loja, o que o rótulo diz vai junto com o mínimo dela', async () => {
+      const e = await c.empresa([
+        { nome: 'Loja Centro', uf: 'RJ' },
+        { nome: 'Loja Norte', uf: 'SP' },
+      ]);
+      const [centro, norte] = e.lojas;
+      const sol = await e.pessoa('Sol Ferreira', 'supervisao', norte);
+      const [um, dois] = [await e.fornecedor('Distribuidora Um'), await e.fornecedor('Distribuidora Dois')];
+      const molho = await e.insumo('Molho inglês', { alergenos: conferido(['Trigo']), alcool: 'nao', marcas: ['Marca A'], fornecedorIds: [um] });
+      await e.prato('Lanche', { ficha: await e.ficha('Lanche', [molho]) });
+      /** O "Salvar alterações" da gaveta: o cadastro inteiro, com o mínimo desta loja. */
+      const salvar = (corpo: Record<string, unknown>) =>
+        c.estoque.updateItem(e.t, molho, { nome: 'Outro nome', marcas: ['Marca A'], fornecedorIds: [um], ...corpo } as any, norte, sol as any);
+      const doBanco = async () => (await c.q('select nome, marcas, fornecedor_id, alergenos, alcool, rotulo, updated_at from item_estoque where id = $1', [molho]))[0];
+      const minimo = async () => Number((await c.q('select estoque_minimo from item_estoque_unidade where item_id = $1 and unidade_id = $2', [molho, norte]))[0]?.estoque_minimo);
+
+      // Sem resposta do rótulo, é como sempre foi: do cadastro de todas as lojas, a loja só grava o mínimo dela.
+      const antes = await doBanco();
+      await salvar({ estoqueMinimo: 4 });
+      await salvar({ estoqueMinimo: 5, marcas: ['Marca A', 'Marca B'] });
+      expect([await doBanco(), await minimo()]).toEqual([antes, 5]);
+
+      c.trilha.length = 0;
+      await salvar({ estoqueMinimo: 6, alergenos: conferido(['Trigo', 'Soja']), alcool: 'sim' });
+      const depois = await doBanco();
+      expect(Object.keys(antes).filter((k) => JSON.stringify(antes[k]) !== JSON.stringify(depois[k])).sort()).toEqual(['alcool', 'alergenos', 'rotulo', 'updated_at']);
+      expect(depois.rotulo).toMatchObject({ marcas: ['Marca A'], fornecedores: [um], porNome: 'Sol Ferreira', mudou: null });
+      expect(await minimo()).toBe(6);
+      expect(c.trilha).toEqual([
+        expect.objectContaining({
+          acao: 'item_minimo_loja',
+          atorId: sol.colaboradorId,
+          detalhe: { unidadeId: norte, estoqueMinimo: 6, nome: 'Molho inglês', avisos: { alcool: { de: 'nao', para: 'sim' }, rotulo: 'conferido' } },
+        }),
+      ]);
+      expect((await e.conferencia(centro)).de('Lanche')).toMatchObject({ aviso: 'ok', contem: ['Trigo', 'Soja'], alcool: { resposta: 'sim' } });
+
+      // A marca e o fornecedor não mudam por aqui: a resposta que vem com um deles novo é de uma embalagem que o cadastro não tem, e nada é
+      // gravado, nem o mínimo.
+      for (const novo of [{ marcas: ['Marca A', 'Marca B'] }, { fornecedorIds: [um, dois] }])
+        for (const resposta of [{ alergenos: conferido() }, { alcool: 'nao' }, { rotuloConferido: true }])
+          expect(await recusa(salvar({ estoqueMinimo: 7, ...novo, ...resposta }))).toMatchObject({ status: 409, code: 'CADASTRO_DE_TODAS_AS_LOJAS' });
+      expect([await doBanco(), await minimo()]).toEqual([depois, 6]);
+
+      // A troca feita por quem vê todas as lojas, conferida por quem está com a embalagem na mão.
+      await e.mudarInsumo(molho, { marcas: ['Marca A', 'Marca B'] });
+      expect((await e.conferencia(norte)).de('Lanche').aviso).toBe('conferir');
+      await salvar({ estoqueMinimo: 7, marcas: ['Marca A', 'Marca B'], alergenos: conferido(['Trigo', 'Soja']), alcool: 'sim', rotuloConferido: true });
+      expect((await e.conferencia(norte)).de('Lanche')).toMatchObject({ aviso: 'ok', conferidoPor: 'Sol Ferreira' });
+      expect((await doBanco()).rotulo).toMatchObject({ marcas: ['Marca A', 'Marca B'], mudou: null });
+    });
+
     it('responder só do álcool não confere os alérgenos: a troca de marca continua esperando', async () => {
       const e = await c.empresa([{ nome: 'Loja Centro', uf: 'RJ' }]);
       const molho = await e.insumo('Molho inglês', { alergenos: conferido(['Trigo']), marcas: ['Marca A'] });

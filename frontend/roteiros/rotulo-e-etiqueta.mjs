@@ -5,8 +5,8 @@
 //  • Em cada largura, com CADA peça ABERTA: a aba das etiquetas com o aviso, a lista dos prazos inteira, o produto de nome comprido, o diálogo
 //    de mudar o prazo, a gaveta "Gerar etiqueta" com o aviso e com a pergunta do tipo, e o cadastro do insumo com o rótulo trocado e com o nome
 //    de bebida — sem barra para o lado, nada fora da janela, nenhum texto vazando nem esmagado; o Esc fecha só o painel de cima (V45).
-//  • Numa largura: o que o "Salvar" do cadastro manda do rótulo, que é só o que mudou (V100, V158); a marca nova que pede outra conferência; a
-//    cópia, que nasce sem ela; mudar o prazo, com a falha, a recusa e a lista relida (V141); o tipo da comida; o prazo do fabricante; a hora de
+//  • Numa largura: o que o "Salvar" do cadastro manda do rótulo, que é só o que mudou (V100, V158); a marca nova que pede outra conferência; o
+//    cadastro de todas as lojas, em que a marca não muda daqui; a cópia, que nasce sem ela; mudar o prazo, com a falha, a recusa e a lista relida (V141); o tipo da comida; o prazo do fabricante; a hora de
 //    imprimir, que avisa e nunca trava; quem não pode, com o motivo; e a leitura que falhou, que não atrapalha a lista nem o "Gerar" (V37).
 import { umaLinha } from './comum.mjs';
 import { comOFoco } from './cozinha.mjs';
@@ -102,7 +102,7 @@ export default async function roteiroRotuloEEtiqueta({ nav, base, ok, foto, larg
     ({ page, main } = t);
     let c = await abrirPainel(page, botao(main, 'Editar Cheddar'), 'Editar produto', `${w}: o rótulo que trocou`, [
       'Alérgenos, álcool e restrições', 'Olhe o rótulo novo', 'Entrou marca nova em 07/01/2027, depois da conferência do rótulo. Enquanto ninguém confere, o que o antigo diz que não contém deixa de valer.', 'Conferi com o rótulo novo', 'Contém álcool?',
-      'Em branco, fica "não informado".', 'Este insumo',
+      'Em branco, fica "não informado".', 'Este insumo', 'Cadastro compartilhado: nesta loja só são salvos o estoque mínimo e o que o rótulo diz.',
     ]);
     await tirar(page, w, 'rotulo', w < 700 ? 3700 : 2500);
     await esc(page, c, null, `${w}: o rótulo que trocou`);
@@ -140,9 +140,10 @@ export default async function roteiroRotuloEEtiqueta({ nav, base, ok, foto, larg
     await salvar('Cheddar', (c) => botao(parte(c), 'Soja').click(), { alergenos: { ...doCheddar, contem: ['Leite', 'Soja'] }, alcool: null }, 'marcar de novo os alérgenos do rótulo que trocou');
 
     const comMarca = await salvar(
-      'Pão brioche',
+      'Pão de leite da casa',
       async (c) => {
-        await mostra(parte(c), ['Rótulo conferido por Marina Lopes em 10/12/2026.'], 'o cadastro diz quem conferiu o rótulo');
+        await mostra(parte(c), ['Rótulo conferido por Marina Lopes em 19/01/2027.'], 'o cadastro diz quem conferiu o rótulo');
+        await semOTrecho(c, 'Cadastro compartilhado', 'o insumo é só desta loja: o cadastro dele muda inteiro daqui');
         const marca = c.locator('#marca-nova');
         await marca.fill('Forno Novo');
         await semOTrecho(c, 'Olhe o rótulo novo', 'a marca em digitação ainda não pergunta nada');
@@ -150,13 +151,36 @@ export default async function roteiroRotuloEEtiqueta({ nav, base, ok, foto, larg
         await mostra(parte(c), ['Olhe o rótulo novo', 'A marca Forno Novo entrou depois da conferência do rótulo.'], 'a marca nova pede outra conferência');
         ok(!(await conferiu(c).isChecked()), 'e ninguém conferiu por ela');
         await botao(c, 'Remover a marca Forno Novo').click();
-        await mostra(parte(c), ['Rótulo conferido por Marina Lopes em 10/12/2026.'], 'tirada a marca, a conferência volta a valer');
+        await mostra(parte(c), ['Rótulo conferido por Marina Lopes em 19/01/2027.'], 'tirada a marca, a conferência volta a valer');
         await marca.fill('Forno Novo');
       },
       {},
       'a marca nova sem a conferência',
     );
     await foi(() => comMarca.marcas, ['Casa do Pão', 'Forno Novo'], 'a marca só digitada entra ao salvar, e o servidor diz que falta conferir');
+
+    // o cadastro de todas as lojas: a resposta que vem com a marca nova é recusada com o motivo, e nada do que a pessoa pôs se perde
+    {
+      const recusada = R['recusa · o cadastro é de todas as lojas'];
+      S.proximas[MUDAR_ITEM] = [recusada];
+      await tocar(botao(main, 'Editar Pão brioche'));
+      const g = painel(page, 'Editar produto');
+      await g.locator('#marca-nova').fill('Forno Novo');
+      await botao(g, 'Adicionar').first().click();
+      await conferiu(g).check();
+      const naoContem = escolha(g, 'Contém álcool?', 'Não contém');
+      await naoContem.check();
+      await botao(g, 'Salvar alterações').click();
+      await mostra(g, [recusada.message], 'a marca nova num cadastro de todas as lojas: o motivo');
+      ok((await conferiu(g).isChecked()) && (await naoContem.isChecked()), 'e o que a pessoa respondeu continua na gaveta');
+      const antes = envios(S, MUDAR_ITEM).length;
+      await botao(g, 'Remover a marca Forno Novo').click();
+      await botao(g, 'Salvar alterações').click();
+      ok((await avisou(page, 'Produto atualizado.')) && (await sumiu(g)), 'tirada a marca, a resposta é salva');
+      await semAvisos(page);
+      const mandou = () => envios(S, MUDAR_ITEM).slice(antes).map(([id, corpo]) => [id, corpo.marcas, doRotulo(corpo)]);
+      await foi(mandou, [[doCadastro('Pão brioche').id, ['Casa do Pão'], { alcool: 'nao' }]], 'só com o que o rótulo diz');
+    }
 
     const emBranco = async (c) => (await escolha(c, 'Contém álcool?', 'Sim, contém').isChecked()) || (await escolha(c, 'Contém álcool?', 'Não contém').isChecked());
     await salvar('Vinho tinto para cozinhar', async (c) => ok(!(await emBranco(c)), 'o nome de bebida não responde sozinho'), {}, 'a pergunta do álcool sem resposta');

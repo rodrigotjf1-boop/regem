@@ -27,7 +27,7 @@ import {
 import { arredondarEstoque, CASAS_INFORMADO, chaveUnidade, fatorParaEstoque, type Conversao } from '../../common/conversao-unidade';
 import { chaveNome, limparMarcas, limparNome } from './produto-nome';
 import { lerMarcacaoDeAlergenos } from '../../common/alergenos';
-import { alcoolDoDto, avisosDaLinhaDoInsumo, avisosDoInsumoMudado, avisosDoInsumoNovo, type MudancaDosAvisos } from './avisos-do-insumo';
+import { alcoolDoDto, avisosDaLinhaDoInsumo, avisosDoInsumoMudado, avisosDoInsumoNovo, gravarRotuloPelaLoja, type MudancaDosAvisos } from './avisos-do-insumo';
 import { produtosComEntradaForaDoCusto } from '../../common/custo-fora-da-faixa';
 import { apelidosDeUnidade, conferirConversoes, exigirUnidade, normalizarUnidade, UNIDADES_ESTOQUE } from './unidades';
 import { ConferirRotuloDto } from './dto/conferir-rotulo.dto';
@@ -325,8 +325,27 @@ export class EstoqueService {
       // O mínimo do produto DA PRÓPRIA LOJA vai na MESMA transação do cadastro, depois das conferências (EST-R3-08 da auditoria do
       // Estoque, rodada 3): antes era gravado aqui, fora dela — a troca de kg para g era recusada (o produto tem histórico) e o
       // mínimo da filial já tinha ido de 1 para 50 kg. O produto compartilhado (sem loja) só grava o mínimo da loja e sai.
+      // O que o rótulo diz (mig 628) vai junto com ele: a embalagem está na mão de quem está na loja (como em `conferirRotulo`).
       if (alvo.unidadeId == null) {
-        await gravarEstoqueMinimoDaLoja(this.db, tenantId, id, atual!, Number(dto.estoqueMinimo));
+        const { row, avisos } = await this.db.transaction(async (tx) => {
+          const avisos = await gravarRotuloPelaLoja(
+            tx,
+            tenantId,
+            id,
+            {
+              marcacao: dto.alergenos === undefined ? undefined : alergenosDoDto(dto.alergenos),
+              alcool: alcoolDoDto(dto.alcool),
+              marcas: dto.marcas === undefined ? undefined : limparMarcas(dto.marcas),
+              fornecedorIds: dto.fornecedorIds,
+              fornecedorId: dto.fornecedorId,
+              conferiu: dto.rotuloConferido === true ? 'tudo' : undefined,
+            },
+            ator?.colaboradorId ?? null,
+          );
+          await gravarEstoqueMinimoDaLoja(tx, tenantId, id, atual!, Number(dto.estoqueMinimo));
+          const [row] = await tx.select().from(itemEstoque).where(eq(itemEstoque.id, id));
+          return { row, avisos };
+        });
         await this.auditoria.registrar({
           tenantId,
           atorId: ator?.colaboradorId,
@@ -335,10 +354,9 @@ export class EstoqueService {
           acao: 'item_minimo_loja',
           entidadeTipo: 'item_estoque',
           entidadeId: id,
-          detalhe: { unidadeId: atual, estoqueMinimo: Number(dto.estoqueMinimo) },
+          detalhe: { unidadeId: atual, estoqueMinimo: Number(dto.estoqueMinimo), ...(avisos ? { nome: row.nome, avisos } : {}) },
           origem: 'web',
         });
-        const [row] = await this.db.select().from(itemEstoque).where(eq(itemEstoque.id, id));
         return { ...row, estoqueMinimo: String(dto.estoqueMinimo) };
       }
     }

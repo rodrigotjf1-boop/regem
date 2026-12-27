@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { and, eq, isNull } from 'drizzle-orm';
 import { type MarcacaoDeAlergenos, marcacaoGravada } from '../../common/alergenos';
 import { type Alcool, lerAlcool } from '../../common/avisos-do-prato';
@@ -25,6 +25,8 @@ export interface AvisosQueVieram {
    * 'o_que_veio' = a tela dos avisos: vale só o que ela respondeu, e responder do álcool não confere os alérgenos.
    */
   conferiu?: 'tudo' | 'o_que_veio';
+  /** O cadastro é de todas as lojas e foi salvo de dentro de uma: a marca e o fornecedor não mudam por aqui. */
+  deTodasAsLojas?: boolean;
 }
 
 /** O que mudou, para a trilha de quem mexeu. */
@@ -49,6 +51,13 @@ async function nomeDaPessoa(tx: any, tenantId: string, id: string | null): Promi
 }
 
 const semResposta = () => new BadRequestException('Marque o que o rótulo diz antes de dizer que conferiu.');
+const cadastroDeTodasAsLojas = () =>
+  new ConflictException({
+    statusCode: 409,
+    code: 'CADASTRO_DE_TODAS_AS_LOJAS',
+    message:
+      'Este cadastro é de todas as lojas: daqui, a marca e o fornecedor não mudam. Tire o que você acrescentou e salve de novo só com o que o rótulo diz.',
+  });
 
 const comOQueMudou = (de: Alcool, para: Alcool, rotulo: RetratoDoRotulo | null | undefined, em: string): MudancaDosAvisos | null => {
   const m: MudancaDosAvisos = {};
@@ -117,6 +126,10 @@ export async function avisosDoInsumoMudado(
     marcas: veio.marcas ?? antes.marcas,
     fornecedores: veio.fornecedorIds !== undefined ? unicos(veio.fornecedorIds) : veio.fornecedorId !== undefined ? unicos([veio.fornecedorId]) : antes.fornecedores,
   };
+  if (veio.deTodasAsLojas) {
+    if (oQueTrocou(antes, depois)) throw cadastroDeTodasAsLojas(); // a resposta é de uma embalagem que o cadastro não tem
+    [depois.marcas, depois.fornecedores] = [antes.marcas, antes.fornecedores];
+  }
   if (veio.conferiu === 'tudo' && !depois.marcacao?.conferido && !depois.alcool) throw semResposta();
   // Quem respondeu só do álcool não olhou os alérgenos: a conferência deles, se existe, continua sendo a que era.
   const conferiu = veio.conferiu === 'tudo' || (veio.conferiu === 'o_que_veio' && (!!veio.marcacao?.conferido || !depois.marcacao?.conferido));
@@ -136,6 +149,20 @@ export async function avisosDoInsumoMudado(
     patch: { ...(veio.alcool !== undefined || tiraONao ? { alcool: depois.alcool } : {}), ...(rotulo !== undefined ? { rotulo } : {}) },
     mudou: comOQueMudou(antes.alcool, depois.alcool, rotulo, em),
   };
+}
+
+/**
+ * O insumo de TODAS as lojas salvo de dentro de uma: do cadastro, a loja só grava o mínimo dela, e o que o rótulo diz vai junto, porque quem
+ * está com a embalagem na mão é ela. Não veio resposta nenhuma? O insumo não é tocado.
+ */
+export async function gravarRotuloPelaLoja(tx: any, tenantId: string, itemId: string, veio: AvisosQueVieram, autorId: string | null): Promise<MudancaDosAvisos | null> {
+  if (veio.marcacao === undefined && veio.alcool === undefined && !veio.conferiu) return null;
+  const { patch, mudou } = await avisosDoInsumoMudado(tx, tenantId, itemId, { ...veio, deTodasAsLojas: true }, autorId);
+  await tx
+    .update(itemEstoque)
+    .set({ ...(veio.marcacao !== undefined ? { alergenos: veio.marcacao } : {}), ...patch, updatedAt: new Date() })
+    .where(and(eq(itemEstoque.id, itemId), eq(itemEstoque.tenantId, tenantId), isNull(itemEstoque.deletedAt)));
+  return mudou;
 }
 
 /** O que a tela do insumo mostra dos avisos: quem conferiu o rótulo, a troca que pede outra conferência e a pergunta do álcool. */
