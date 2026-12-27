@@ -364,7 +364,8 @@ export function GavetaDoPapel({
             Já entreguei a defesa
           </Button>,
         );
-      const naFiscalizacao = p.tipo === 'auto_infracao' ? aoAbrirNaFiscalizacao : undefined;
+      // O guardado como suspeito não é papel de fiscal: ele não está na lista de lá.
+      const naFiscalizacao = p.tipo === 'auto_infracao' && !lida?.suspeito ? aoAbrirNaFiscalizacao : undefined;
       if (naFiscalizacao)
         botoes.push(
           <Button key="fiscal" type="button" disabled={ocupado} onClick={() => naFiscalizacao(p.id)}>

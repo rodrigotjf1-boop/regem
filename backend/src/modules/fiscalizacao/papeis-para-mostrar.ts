@@ -75,6 +75,7 @@ type Estado = Pick<PapelParaMostrar, 'sub' | 'tom' | 'rotulo'>;
 const FALTA: Estado = { sub: 'Não está guardado no Regem', tom: 'warn', rotulo: 'Falta' };
 const confira = (id: string, nome: string, sub: string, portas: Porta[] = []): PapelParaMostrar => ({ id, nome, sub, tom: 'info', rotulo: 'Confira na loja', portas });
 const foraDoRegem = (id: string, nome: string): PapelParaMostrar => confira(id, nome, 'Ainda não está no Regem');
+const comAContabilidade = (id: string, nome: string): PapelParaMostrar => ({ id, nome, sub: 'Peça à contabilidade', tom: 'info', rotulo: 'Com a contabilidade', portas: [] });
 const naoLi = (id: string, nome: string): PapelParaMostrar => confira(id, nome, 'Não consegui ler isto agora. Mostre o papel da loja');
 
 const minuscula = (t: string): string => t.charAt(0).toLowerCase() + t.slice(1);
@@ -203,10 +204,10 @@ const bombeiros = papel('bombeiros', 'Licença dos bombeiros', ['avcb']);
 const DE_CADA_ORGAO: Record<Orgao, readonly ((t: OQueALojaTem, q: QuemMostra) => Linha)[]> = {
   vigilancia: [sanitaria, temperatura, () => foraDoRegem('procedimentos', 'Manual e procedimentos'), curso, papel('pragas', "Dedetização e caixa-d'água", ['pragas', 'caixa_dagua'])],
   procon: [cardapio, () => confira('codigo', 'Código do Consumidor', 'Um exemplar à vista do cliente'), taxaDeServico, notas],
+  // O equipamento e os exames podem estar em Pessoas › Saúde e segurança, que esta lista ainda não lê: a frase diz com quem está o papel, e não que o Regem não tem.
   trabalho: [
-    ponto,
-    () => ({ id: 'registro', nome: 'Registro dos empregados', sub: 'Peça à contabilidade', tom: 'info', rotulo: 'Com a contabilidade', portas: [] }),
-    () => foraDoRegem('riscos', 'Programa de riscos'), () => foraDoRegem('equipamento', 'Entrega de equipamento'), () => foraDoRegem('exames', 'Datas dos exames'),
+    ponto, () => comAContabilidade('registro', 'Registro dos empregados'), () => foraDoRegem('riscos', 'Programa de riscos'),
+    () => confira('equipamento', 'Entrega de equipamento', 'Mostre o papel assinado de cada pessoa'), () => comAContabilidade('exames', 'Datas dos exames'),
   ],
   bombeiros: [
     bombeiros, papel('extintores', 'Extintores', ['extintores']), () => confira('luz', 'Luz de emergência', 'Teste antes: ela acende sem a energia'),

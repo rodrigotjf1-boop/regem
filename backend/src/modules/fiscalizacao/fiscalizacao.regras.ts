@@ -205,6 +205,8 @@ export const faltaSoResponder = (c: Pick<CasoParaAConta, 'pontos' | 'entregueDia
   !c.entregueDia && !c.encerradoDia && c.pontos.total > 0 && c.pontos.feitos === c.pontos.total;
 
 export interface CasoContado extends CasoParaAConta {
+  /** Quando o papel entrou no Regem: só desempata a ordem da lista. */
+  entrouEm?: Date;
   ultimo: Momento | null;
   seguro: Momento | null;
   situacao: Situacao;
@@ -230,19 +232,24 @@ const PESO: Record<Situacao, number> = { urgente: 0, corre: 1, espera: 2, fim: 3
 /** A data que manda na ordem: o dia seguro; na visita que só orientou, até quando arrumar; sem nenhuma, vem na frente. */
 const chaveDoMomento = (m: Momento | null): string => (m ? m.dia + (m.hora ?? '') : '');
 
+/** O que põe um caso na frente do outro, do que mais pesa ao que só desempata: a data dele, quando chegou e quando entrou no Regem. */
+function naOrdem(c: CasoContado): string[] {
+  const chegou = [(c.recebidoDia ?? '') + (c.recebidoHora ?? ''), c.entrouEm?.toISOString() ?? ''];
+  if (c.situacao === 'fim') return [fimDe(c), ...chegou];
+  if (c.situacao === 'espera') return [c.entregueDia ?? '', ...chegou];
+  return [chaveDoMomento(c.seguro ?? c.ultimo), chaveDoMomento(c.ultimo), ...chegou];
+}
 /**
- * O que aperta primeiro em cima; quem espera a decisão há mais tempo antes; os encerrados, do mais novo ao mais antigo. O id desempata:
- * a ordem é sempre a mesma (V168).
+ * O que aperta primeiro em cima; quem espera a decisão há mais tempo antes; os encerrados, do mais novo ao mais antigo. Dois papéis com o mesmo dia seguro
+ * ficam pelo último dia, e depois pelo que chegou antes. O id só decide quando tudo empata (V168): ele é sorteado, e muda no dia em que alguém mexe pela
+ * primeira vez num papel que já estava em Vencimentos.
  */
 export function compararCasos(a: CasoContado, b: CasoContado): number {
   const peso = PESO[a.situacao] - PESO[b.situacao];
   if (peso) return peso;
-  let x = '';
-  let y = '';
-  if (a.situacao === 'fim') [x, y] = [fimDe(b), fimDe(a)];
-  else if (a.situacao === 'espera') [x, y] = [a.entregueDia ?? '', b.entregueDia ?? ''];
-  else [x, y] = [chaveDoMomento(a.seguro ?? a.ultimo), chaveDoMomento(b.seguro ?? b.ultimo)];
-  if (x !== y) return x < y ? -1 : 1;
+  const [x, y] = a.situacao === 'fim' ? [naOrdem(b), naOrdem(a)] : [naOrdem(a), naOrdem(b)];
+  const i = x.findIndex((v, n) => v !== y[n]);
+  if (i >= 0) return x[i] < y[i] ? -1 : 1;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 /** O dia em que o caso acabou: a decisão, ou o último ponto arrumado. */

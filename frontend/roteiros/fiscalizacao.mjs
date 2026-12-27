@@ -9,17 +9,29 @@
 //    que outra pessoa já mudou (V141); a resposta que se perdeu e o toque repetido (V149); a peça desligada, com Vencimentos como sempre foi; e a gerência,
 //    que nunca lê nada do papel (QF-11).
 import { tokenFalso } from './comum.mjs';
-import { alerta, ate, avisou, botao, dormir, focoEm, painel, semAvisos, sumiu } from './medidas.mjs';
+import { alerta, ate, avisou, botao, dormir, espacos, focoEm, painel, semAvisos, sumiu } from './medidas.mjs';
 import { ajudantes, CAMINHO, daGerencia, DE_ANTES, doPapel, doPapelNaTela, FALTA, HOJE, naLista, PARTES, SEM_RESPOSTA, SO_DO_PRESIDENTE, W } from './fiscalizacao-comum.mjs';
 import {
-  ABRIR, AJUSTES, CAIXA, CENTRO, comOConferido, comOQueChegou, consultas, CORRIGIR, envios, G, GUARDAR_NO_LEITOR, ID, imagem, L, LISTA, listar, MANDAR, NO_CASO, NO_PONTO, NORTE, O_AUTO, pdf,
-  PORTA, R, SALVAR, salvarAjustes, segurar, semChave, servidor, UUID,
+  ABRIR, AJUSTES, CAIXA, CENTRO, comOConferido, comOQueChegou, consultas, CORRIGIR, envios, G, GUARDAR_NO_LEITOR, ID, imagem, L, LISTA, listar, MANDAR, NO_CASO, NO_PONTO, NORTE, O_AUTO,
+  O_SUSPEITO, pdf, PORTA, R, SALVAR, salvarAjustes, segurar, semChave, servidor, UUID,
 } from './fiscalizacao-simulada.mjs';
 
 const NENHUM = 'Nenhum fiscal por aqui ainda';
 const de = (cat) => tokenFalso({ cat, perfil: cat, nome: 'Ana Exemplo', uni: CENTRO.id });
 const BOTAO_DA_ACAO = {
   conferir: 'Conferir o papel', protocolo: 'Anotar o protocolo', decisao: 'Chegou a decisão', ponto: 'Pôr na lista da loja', editar: 'Corrigir', desfazer: 'Desfazer o último passo', descartar: /^(Descartar|Foi engano)$/,
+};
+
+/** O que os ajustes dizem de cada um dos dois avisos, na linha dele: a ajuda e a palavra que fica no lugar do controle. */
+const NO_MISTER = 'Muda em Mister › Avisos e relatórios';
+const NAO_CHEGA = ['Quem avisa é o Mister: confira se ele está ligado em Visão C&O › Módulos do produto, e o seu WhatsApp em Mister › Pessoas.', 'Não chega a você'];
+const OS_AVISOS = {
+  ajustes: { chegada: [NO_MISTER, 'Ligado'], diaSeguro: [NO_MISTER, 'Ligado'] },
+  'ajustes · sem o Mister': { chegada: NAO_CHEGA, diaSeguro: NAO_CHEGA },
+  'ajustes · um aviso desligado': {
+    chegada: [NO_MISTER, 'Desligado'],
+    diaSeguro: ['Nas outras, o Mister está desligado. Ligue em Visão C&O › Módulos do produto.', 'Só de parte das lojas'],
+  },
 };
 
 export default async function roteiroFiscalizacao({ nav, base, ok, foto, larguras }) {
@@ -254,6 +266,23 @@ export default async function roteiroFiscalizacao({ nav, base, ok, foto, largura
     await botao(d, 'Continuar editando').click();
     ok((await a.page.locator('#fiscal-ajustes-advogado').inputValue()) === '7', `${w}: continuar editando guarda o que mudou`);
     await fim(a, `${w}, os ajustes`);
+    const s = await abrir(w);
+    /** A linha inteira de um ajuste. As chaves da mesma tela também escrevem "Ligado" e "Desligado", por isso a prova é linha por linha. */
+    const linhaDoAjuste = async (id) => espacos(await s.main.locator(`#fiscal-ajustes-${id}-rotulo`).locator('xpath=../..').textContent());
+    for (const [gravado, diz] of Object.entries(OS_AVISOS)) {
+      s.S.ajustes = R[gravado];
+      await botao(s.main, 'Ajustes').click();
+      await mostra(s.main, ['Avisar você quando o fiscal chegar', 'Aviso no dia seguro'], `${w}: ${gravado}`);
+      foi(
+        [await linhaDoAjuste('avisoDaVisita'), await linhaDoAjuste('avisoDoDiaSeguro')],
+        [['Avisar você quando o fiscal chegar', ...diz.chegada].join(''), ['Aviso no dia seguro', ...diz.diaSeguro].join('')],
+        `${w}: ${gravado}: a linha de cada aviso diz como ele está`,
+      );
+      await conferir(s.page, `${w}: ${gravado}`, s.page.locator('#fiscal-ajustes-titulo'), 'main');
+      await botao(s.main, 'Voltar à Fiscalização').click();
+      await mostra(s.main, [R.lista.faixa.titulo], `${w}: ${gravado}, de volta à lista`);
+    }
+    await fim(s, `${w}, os avisos nos ajustes`);
 
     // nenhum papel ainda, com as quatro partes de Vencimentos ligadas
     const n = await abrir(w, { S: servidor({ governo: true, lista: R['lista · nenhum papel'] }) });
@@ -692,6 +721,12 @@ export default async function roteiroFiscalizacao({ nav, base, ok, foto, largura
     await page.keyboard.press('Escape');
     await naParte(page, 'Papéis e prazos').click();
     await mostra(main, L.lista.itens.slice(0, 2).map((i) => i.nome), 'e a volta mostra os papéis');
+  });
+  await parte('o papel suspeito', () => abrir(W, { S: servidor({ leitor: true }), caminho: `/vencimentos?papel=${O_SUSPEITO.id}` }), async ({ S, page }) => {
+    const g = painel(page, O_SUSPEITO.nome);
+    await mostra(g, [O_SUSPEITO.leitura.conferir[0].titulo], 'o papel guardado como suspeito');
+    ok((await botao(g, 'Abrir em Fiscalização').count()) === 0, 'a gaveta dele não manda procurar na Fiscalização, que não o tem');
+    ok(!S.pedidos.some((x) => x.startsWith('GET /fiscalizacao/casos')), 'nem a tela pede');
   });
 
   // os ajustes: a falha, o que outra pessoa salvou no meio e sair sem salvar

@@ -31,13 +31,32 @@ export function provaComVencimentos(url: () => string): void {
     });
 
     describe('os ajustes', () => {
+      it('os dois avisos ao presidente, como estão no Mister: a tela nunca diz "Ligado" quando ninguém recebe', async () => {
+        const avisos = async () => Object.values((await l.ajustes.ver(l.sergio)).avisos);
+        expect(await avisos()).toEqual(['nao_chega', 'nao_chega']);
+        await l.comMister(async () => {
+          expect(await avisos()).toEqual(['ligado', 'ligado']);
+          // Desligar o Mister numa loja tira só aquela.
+          await insere(l.pool, 'modulo_ativacao', { tenant_id: l.T, unidade_id: l.NORTE, modulo: 'mister', ativo: false });
+          expect(await avisos()).toEqual(['em_parte', 'em_parte']);
+          await l.q(`delete from modulo_ativacao where tenant_id = $1 and unidade_id is not null`, [l.T]);
+          // Cada um tem a regra dele. Marcado só o gerente, o papel que ele não vê vai ao presidente do mesmo jeito.
+          await insere(l.pool, 'mister_aviso_regra', { tenant_id: l.T, tipo: 'fiscal_na_loja', ligado: false, destinos: ['presidente'] });
+          await insere(l.pool, 'mister_aviso_regra', { tenant_id: l.T, tipo: 'vencimento_dia_seguro', ligado: true, destinos: ['gerente'] });
+          expect(await avisos()).toEqual(['desligado', 'ligado']);
+          await l.q(`update mister_vinculo set pausado_em = now() where tenant_id = $1`, [l.T]);
+          expect(await avisos()).toEqual(['desligado', 'nao_chega']);
+        });
+        expect(await avisos()).toEqual(['nao_chega', 'nao_chega']);
+      });
+
       it('mudar os dias de quem responde muda o dia seguro aqui e lá, só dos papéis que ainda pedem resposta', async () => {
         // O último é terça, 20/04. Cinco dias antes, quinta, 15/04; três dias antes é sábado, e volta para sexta, 16/04.
         const doAdvogado = await l.guardar({ chegou: '2027-04-05' });
         const daContadora = await l.guardar({ chegou: '2027-04-05', responde: 'contadora' });
         const jaEntregue = await l.guardar({ chegou: '2027-04-05' });
         await entregar(jaEntregue.id, 2);
-        expect(await l.ajustes.ver(l.sergio)).toEqual({ advogado: 5, contadora: 3, avisarAdvogado: false, gerentePapeis: true, lembrarFotos: true, gerenteVisitas: true, versao: 1, quem: null, quando: null });
+        expect(await l.ajustes.ver(l.sergio)).toEqual({ advogado: 5, contadora: 3, avisarAdvogado: false, gerentePapeis: true, lembrarFotos: true, gerenteVisitas: true, versao: 1, quem: null, quando: null, avisos: { chegada: 'nao_chega', diaSeguro: 'nao_chega' } });
         expect([(await naLista(doAdvogado.id)).seguro, (await naLista(daContadora.id)).seguro]).toEqual(['15/04', '16/04']);
 
         expect(await l.ajustes.salvar(l.sonia, { versao: 1, advogado: 7, contadora: 5 })).toMatchObject({ advogado: 7, contadora: 5, versao: 2, quem: 'Sônia Prado' });

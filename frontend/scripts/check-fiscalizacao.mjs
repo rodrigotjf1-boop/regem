@@ -236,6 +236,10 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
   assert.deepEqual(ordenada(Object.keys(naTela)), ordenada(chaves), 'cada ajuste da porta tem o controle dele');
   const daTelaDosAjustes = ler(join(front, 'components', 'vencimentos', 'fiscalizacao', 'ajustes-da-fiscalizacao.tsx'));
   for (const k of chaves) assert.match(daTelaDosAjustes, new RegExp(`id: '${k}', rotulo: '[^']+',[\\s\\S]*?tipo: '(chave|selecao)'`), `${k}: o controle na tela`);
+  // Os dois avisos ao presidente se ligam no Mister. O roteiro vê cada estado, menos o "sempre": nenhum deles é obrigatório ainda.
+  assert.deepEqual(opcoes('ComoEstaOAviso'), ordenada(uniaoDe(join(porta, 'os-avisos.ts'), 'ComoEstaOAviso')), 'como está cada aviso');
+  const comoEstao = Object.entries(R).filter(([k]) => /^ajustes( ·|$)/.test(k)).flatMap(([, a]) => Object.values(a.avisos));
+  for (const x of opcoes('ComoEstaOAviso')) if (x !== 'sempre') assert.ok(comoEstao.includes(x), `"${x}": nenhuma resposta gravada mostra o aviso assim`);
   assert.deepEqual(c.corpoDosAjustes(naTela, [], 3), { versao: 3 });
   assert.deepEqual(c.corpoDosAjustes({ ...naTela, advogado: '7', gerenteVisitas: false }, chaves, 3), { versao: 3, advogado: 7, contadora: 3, avisarAdvogado: false, gerentePapeis: true, lembrarFotos: true, gerenteVisitas: false });
 
@@ -288,7 +292,7 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     [/^lista · gerente/, 'ListaDoGerente'],
     [/^lista( ·|$)/, 'ListaDoPresidente'],
     [/^aberto · /, 'CasoAberto'],
-    [/^ajustes( · salvos)?$/, 'AjustesDaFiscalizacao'],
+    [/^ajustes( ·|$)/, 'AjustesDaFiscalizacao'],
     [/^mandar( · gerente(, já estava)?)?$/, 'Mandado'],
     [/^(protocolo|decisao|desfazer|conferir|corrigir|corrigir a visita|fiscal|saiu|orientou|engano)$/, 'Guardado'],
     [/^visitas · /, 'VisitasNaTela', tiposDaVisita],
@@ -482,10 +486,12 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
     'Fiscalização › Ajustes': () => temAba && temAjustes,
     'Vencimentos › Fiscalização › Ajustes': () => temAba && temAjustes,
     'Mister › Avisos e relatórios': () => menu.includes("label: 'Mister'") && ler(join(front, 'app', 'mister', 'page.tsx')).includes("'Avisos e relatórios'"),
+    'Mister › Pessoas': () => menu.includes("label: 'Mister'") && ler(join(front, 'app', 'mister', 'page.tsx')).includes("pessoas: 'Pessoas'"),
+    'Visão C&O › Módulos do produto': () => menu.includes("label: 'Visão C&O'") && ler(join(front, 'app', 'diretoria', 'page.tsx')).includes('>Módulos do produto<'),
   };
   const citados = new Set();
   for (const texto of [...telas, ...doModulo].map((t) => semComentario(ler(t))))
-    for (const [achado] of texto.matchAll(/(Vencimentos|Fiscalização|Mister|Configurações|Cadastros|Pessoas|Financeiro|Estoque|Checklist & registros) › [A-ZÀ-Ú][^."'`<>,;:()&{}\n]*/g)) citados.add(achado.trim());
+    for (const [achado] of texto.matchAll(/(Vencimentos|Fiscalização|Mister|Visão C&O|Configurações|Cadastros|Pessoas|Financeiro|Estoque|Checklist & registros) › [A-ZÀ-Ú][^."'`<>,;:()&{}\n]*/g)) citados.add(achado.trim());
   assert.ok(citados.size >= 2, 'achei os caminhos citados');
   for (const x of citados) {
     const conhecido = Object.keys(ONDE).filter((k) => x === k || x.startsWith(`${k} `)).sort((a, b) => b.length - a.length)[0];

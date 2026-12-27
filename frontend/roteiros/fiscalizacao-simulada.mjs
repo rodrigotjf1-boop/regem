@@ -25,6 +25,8 @@ const DE_INICIO = ['procon', 'vigi', 'trab', 'bomb', 'dez', 'bal'];
 export const ID = Object.fromEntries([...DE_INICIO, 'chegou', 'guardado agora'].map((nome) => [nome, G(nome).id]));
 /** O auto que já estava em Vencimentos é o mesmo papel que a Fiscalização mostra com a defesa entregue. */
 export const O_AUTO = L['papel · auto'];
+/** O papel que pede Pix para uma pessoa, guardado como suspeito: não é de fiscal nenhum, e a Fiscalização não o conta. */
+export const O_SUSPEITO = L['papel · suspeito'];
 /** O papel que a gaveta do leitor de documentos guardou passa a valer por outro id. */
 const GUARDADO_PELO_LEITOR = L['guardar · da caixa'].id;
 
@@ -248,7 +250,7 @@ export const salvarAjustes = (de, { versao, ...mudou }) =>
 
 /** O que a gaveta do leitor de documentos e a do papel guardado pedem, e que o servidor simulado das certidões não tem. */
 const DE_VENCIMENTOS = {
-  'GET /vencimentos/:id': (S, id) => (id === O_AUTO.id ? O_AUTO : R['recusa · não encontrado']),
+  'GET /vencimentos/:id': (S, id) => [O_AUTO, O_SUSPEITO].find((x) => x.id === id) ?? R['recusa · não encontrado'],
   'GET /vencimentos/:id/arquivo': 'pdf',
   'GET /vencimentos/leitor/mandados/:id/arquivo': 'pdf',
   // A planilha das medidas, que a visita mostra ao fiscal: ela é da cozinha.

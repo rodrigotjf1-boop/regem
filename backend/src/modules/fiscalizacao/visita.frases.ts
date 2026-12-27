@@ -1,3 +1,4 @@
+import { daLoja, naLoja } from '../vencimentos/leitor/ao-guardar';
 import { diaCurto, type Faixa } from './fiscalizacao.frases';
 import { NOME_DO_ORGAO, type Orgao } from './fiscalizacao.regras';
 
@@ -34,14 +35,37 @@ export interface ComoVaiOAviso {
 }
 /**
  * O presidente já sabe? Só conta a mensagem que saiu para ele: a faixa na tela do Regem e o suporte da DMS não contam, porque ninguém garante que ele olhou.
- * Sem o Mister nesta loja, o aviso não sai, e a tela diz isso na hora: nunca que ele foi avisado.
+ * `sai`: o Mister leva este aviso a algum presidente agora (`presidenteRecebe`). Sem isso, a tela diz na hora que não saiu: nunca que ele foi avisado.
+ * `desde`: quando o Regem soube quem veio.
  */
-export function comoVaiOAviso(o: { comecouEm: Date; agora: Date; temMister: boolean; entregas: readonly EntregaDoAviso[] | null }): ComoVaiOAviso {
+export function comoVaiOAviso(o: { desde: Date; agora: Date; sai: boolean; entregas: readonly EntregaDoAviso[] | null }): ComoVaiOAviso {
   const dele = (o.entregas ?? []).filter((e) => e.destino === 'presidente');
   const chegou = dele.find((e) => e.ok === true && !!e.em);
   if (chegou) return { estado: 'avisado', em: new Date(chegou.em as string) };
-  const cedo = o.agora.getTime() - o.comecouEm.getTime() < ESPERA_DO_AVISO_MS;
-  return { estado: o.temMister && !dele.length && cedo ? 'avisando' : 'nao_saiu', em: null };
+  const cedo = o.agora.getTime() - o.desde.getTime() < ESPERA_DO_AVISO_MS;
+  return { estado: o.sai && !dele.length && cedo ? 'avisando' : 'nao_saiu', em: null };
+}
+
+/** `outroDia`: o dia virou, e ninguém disse como ela acabou. `corrigida`: trocaram quem veio depois do primeiro aviso. `soOrientou`: ela acabou antes de o aviso sair. */
+export interface MomentoDoAviso { outroDia: boolean; corrigida: boolean; soOrientou: boolean }
+/**
+ * O que o presidente lê no WhatsApp. Fora das 24 horas da conversa vai só o título: por isso é ele que diz quem veio e em qual loja. O nome do fiscal, o que ele
+ * perguntou e o que há no papel ficam na tela.
+ */
+export function avisoDaVisita(v: VisitaDita, o: MomentoDoAviso): { titulo: string; texto: string } {
+  const quem = quemVeio(v.orgao);
+  const avisou = `${v.quem} avisou ${quando(v.comecou, v.hoje)}.`;
+  if (o.soOrientou) return { titulo: `${quem} esteve ${naLoja(v.loja)}`, texto: `${avisou} A visita já acabou: foi só orientação, sem papel.` };
+  if (v.saiu) return { titulo: `${quem} já saiu ${daLoja(v.loja)}`, texto: `Ele saiu ${quando(v.saiu, v.hoje)}. Falta dizer se deixou papel: se deixou, o prazo já está correndo.` };
+  if (o.outroDia)
+    return {
+      titulo: `Uma visita ficou aberta ${naLoja(v.loja)}: ${NOME_DO_ORGAO[v.orgao]}`,
+      texto: `Ela começou ${quando(v.comecou, v.hoje)}. Falta dizer como terminou: se ele deixou papel, o prazo já está correndo.`,
+    };
+  return {
+    titulo: `${quem} está ${naLoja(v.loja)}`,
+    texto: `${avisou}${o.corrigida ? ' É a mesma visita de antes: quem veio foi corrigido.' : ''} Quem está na loja tem na tela o que fazer e o que não fazer.`,
+  };
 }
 
 // ── a visita ───────────────────────────────────────────────────────────────────────────────────────────────

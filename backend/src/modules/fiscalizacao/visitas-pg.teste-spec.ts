@@ -204,21 +204,58 @@ export function provaDasVisitas(url: () => string): void {
         const v = (await ver(l.marina, hora)).visitas.find((x) => x.id === id)!;
         return [v.aviso, v.faixas.chegou.tom, v.faixas.chegou.titulo];
       };
-      const entregou = (id: string, entregas: unknown[], loja = l.CENTRO) =>
-        insere(l.pool, 'mister_aviso', { tenant_id: l.T, unidade_id: loja, tipo: 'fiscal_na_loja', chave: `visita:${id}`, titulo: 'x', entregas: JSON.stringify(entregas) });
+      const entregou = (chave: string, entregas: unknown[], loja = l.CENTRO) =>
+        insere(l.pool, 'mister_aviso', { tenant_id: l.T, unidade_id: loja, tipo: 'fiscal_na_loja', chave: `visita:${chave}`, titulo: 'x', entregas: JSON.stringify(entregas) });
+      const NAO_SAIU = ['nao_saiu', 'crit', 'O aviso ao presidente não saiu'];
+      const AVISANDO = ['avisando', 'info', 'Estou avisando o presidente'];
+      const as = (hora: string) => ({ destino: 'presidente', ok: true, em: em(DIA, hora).toISOString() });
 
       it('a tela diz o que de fato saiu: avisando, avisado às tantas, ou não saiu', async () => {
         const { id } = await abrir(l.marina, 'vigilancia', '14:05');
-        expect(await oAviso(id, '14:06')).toEqual(['nao_saiu', 'crit', 'O aviso ao presidente não saiu']);
-        await insere(l.pool, 'modulo_ativacao', { tenant_id: l.T, unidade_id: null, modulo: 'mister', ativo: true });
-        expect([await oAviso(id, '14:06'), await oAviso(id, '14:09')]).toEqual([['avisando', 'info', 'Estou avisando o presidente'], ['nao_saiu', 'crit', 'O aviso ao presidente não saiu']]);
-        // O aviso de outra visita, e o de outro destino, não contam para esta.
-        await entregou(randomUUID(), [{ destino: 'presidente', ok: true, em: em(DIA, '14:05').toISOString() }]);
-        await entregou(id, [{ destino: 'tela', ok: true, em: em(DIA, '14:05').toISOString() }, { destino: 'presidente', ok: false, em: em(DIA, '14:05').toISOString(), motivo: 'ninguem_ligado' }]);
-        expect(await oAviso(id, '14:06')).toEqual(['nao_saiu', 'crit', 'O aviso ao presidente não saiu']);
-        await l.q(`update mister_aviso set entregas = entregas || $2::jsonb where tenant_id = $1 and chave = $3`, [l.T, JSON.stringify([{ destino: 'presidente', ok: true, em: em(DIA, '14:07').toISOString() }]), `visita:${id}`]);
-        expect(await oAviso(id, '14:30')).toEqual(['avisado', 'info', 'Avisei o presidente às 14:07']);
-        await l.q(`delete from modulo_ativacao where tenant_id = $1`, [l.T]);
+        expect(await oAviso(id, '14:06')).toEqual(NAO_SAIU);
+        await l.comMister(async () => {
+          expect([await oAviso(id, '14:06'), await oAviso(id, '14:09')]).toEqual([AVISANDO, NAO_SAIU]);
+          // O aviso de outra visita, e o de outro destino, não contam para esta.
+          await entregou(randomUUID(), [as('14:05')]);
+          await entregou(id, [{ ...as('14:05'), destino: 'tela' }, { ...as('14:05'), ok: false, motivo: 'ninguem_ligado' }]);
+          expect(await oAviso(id, '14:06')).toEqual(NAO_SAIU);
+          await l.q(`update mister_aviso set entregas = entregas || $2::jsonb where tenant_id = $1 and chave = $3`, [l.T, JSON.stringify([as('14:07')]), `visita:${id}`]);
+          expect(await oAviso(id, '14:30')).toEqual(['avisado', 'info', 'Avisei o presidente às 14:07']);
+        });
+      });
+
+      it('só promete quando alguém recebe: com o aviso desligado, os avisos em pausa ou o Mister fora desta loja, manda ligar na hora', async () => {
+        const { id } = await abrir(l.marina, 'vigilancia', '14:05');
+        const agora = () => oAviso(id, '14:06');
+        await l.comMister(async () => {
+          expect(await agora()).toEqual(AVISANDO);
+          await insere(l.pool, 'mister_aviso_regra', { tenant_id: l.T, tipo: 'fiscal_na_loja', ligado: false, destinos: ['presidente'] });
+          expect(await agora()).toEqual(NAO_SAIU);
+          await l.q(`delete from mister_aviso_regra where tenant_id = $1`, [l.T]);
+          await l.q(`update mister_vinculo set pausado_em = now() where tenant_id = $1`, [l.T]);
+          expect(await agora()).toEqual(NAO_SAIU);
+          await l.q(`update mister_vinculo set pausado_em = null where tenant_id = $1`, [l.T]);
+          expect(await agora()).toEqual(AVISANDO);
+          await insere(l.pool, 'modulo_ativacao', { tenant_id: l.T, unidade_id: l.CENTRO, modulo: 'mister', ativo: false });
+          expect(await agora()).toEqual(NAO_SAIU);
+        });
+        // Se não deu para ler, a tela também não promete, e o resto dela continua.
+        const quebrado = jest.spyOn(l.modulos, 'ativo').mockRejectedValue(new Error('sem conexão'));
+        await l.comMister(async () => expect(await agora()).toEqual(NAO_SAIU));
+        quebrado.mockRestore();
+      });
+
+      it('quem veio foi corrigido: o presidente que só soube do primeiro ainda não foi avisado deste', async () => {
+        const { id } = await abrir(l.marina, 'procon', '14:05');
+        await l.comMister(async () => {
+          await entregou(id, [as('14:06')]);
+          expect((await oAviso(id, '14:07'))[0]).toBe('avisado');
+          await l.noDia(em(DIA, '14:20'), () => l.visitas.corrigir(l.marina, l.CENTRO, id, { versao: 1, orgao: 'vigilancia' }));
+          // O tempo conta da correção, e não do começo da visita.
+          expect([await oAviso(id, '14:21'), await oAviso(id, '14:24')]).toEqual([AVISANDO, NAO_SAIU]);
+          await entregou(`${id}:1`, [as('14:22')]);
+          expect(await oAviso(id, '14:30')).toEqual(['avisado', 'info', 'Avisei o presidente às 14:22']);
+        });
       });
 
       it('"Avisar também o advogado": o recado fica pronto para o presidente mandar, e a gerente nem recebe o campo', async () => {

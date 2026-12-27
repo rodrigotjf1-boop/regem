@@ -173,6 +173,24 @@ describe('a situação', () => {
     expect(iguais.sort(compararCasos).map((c) => c.id)).toEqual(['a', 'b', 'c']);
   });
 
+  it('no mesmo dia seguro, manda o último dia; depois, o que chegou antes e o que entrou antes no Regem', () => {
+    const de = (id: string, mais: Partial<CasoContado> = {}) => ({ ...doDesenho('bomb'), id, ...mais }) as CasoContado;
+    const l = [
+      de('a', { recebidoDia: '2027-04-08', recebidoHora: '09:50', entrouEm: new Date('2027-04-08T13:20:00Z') }),
+      de('b', { recebidoDia: '2027-04-08', recebidoHora: '09:50', entrouEm: new Date('2027-04-08T12:55:00Z') }),
+      de('c', { recebidoDia: '2027-04-08', recebidoHora: null }),
+      de('d'),
+      de('e', { recebidoDia: '2027-04-09', ultimo: { dia: '2027-04-22', hora: null } }),
+    ];
+    const naLista = (mais: Partial<CasoContado> = {}) =>
+      [l, [...l].reverse()].map((x) => x.map((c) => ({ ...c, ...mais })).sort(compararCasos).map((c) => c.id).join(' '));
+    expect(new Set(l.map((c) => `${c.situacao} ${c.seguro?.dia}`))).toEqual(new Set(['corre 2027-04-16']));
+    expect(naLista()).toEqual(['e d c b a', 'e d c b a']);
+    // Entregues no mesmo dia: o que chegou antes. Encerrados no mesmo dia: o mais novo em cima.
+    expect(naLista({ situacao: 'espera', entregueDia: '2027-04-08' })).toEqual(['d c b a e', 'd c b a e']);
+    expect(naLista({ situacao: 'fim', encerradoDia: '2027-04-08' })).toEqual(['e a b c d', 'e a b c d']);
+  });
+
   it('o que já passou não volta em "Os próximos dias"', () => {
     const l = [doDesenho('procon', {}, { dia: '2027-04-08', hora: '15:01' })];
     expect(proximosDias(l, { dia: '2027-04-08', hora: '15:01' }).map((e) => e.qual)).toEqual(['ultimo']);

@@ -73,7 +73,7 @@ export function provaDeQuemVe(url: () => string): void {
         await l.visitas.foto(l.marina, l.CENTRO, v.id, outraFoto()), await l.visitas.ver(l.marina, l.CENTRO),
       ];
       // O presidente recebe o recado ao advogado, que só vale enquanto o fiscal está na loja.
-      const recado = async (): Promise<string | undefined> => (await l.visitas.ver(l.sergio, null)).visitas[0].advogado?.para.nome;
+      const recado = async (): Promise<string | null | undefined> => (await l.visitas.ver(l.sergio, null)).visitas[0].advogado?.para.nome;
       expect(await recado()).toBe('Dr. Reis');
       respostas.push(await l.visitas.saiu(l.marina, l.CENTRO, v.id, { versao: 2, saiu: true }), await l.visitas.ver(l.marina, l.CENTRO));
       expect(await recado()).toBeUndefined();

@@ -70,6 +70,9 @@ const DO_AVISO: Record<string, Area> = {
   // Dados pessoais da loja (CD1): a gerência faz a parte dela e não vê a área Jurídico.
   dados_parte_da_loja: 'Tecnologia e dados',
   dados_pedido_pronto: 'Tecnologia e dados',
+  // Quando o fiscal chega (QF1 e QF2).
+  fiscal_na_loja: 'Licenças e vistorias',
+  papel_do_fiscal: 'Licenças e vistorias',
   conta_aviso_de_corte: 'Financeiro',
   conta_fornecedor_mudou: 'Financeiro',
   conta_segurada: 'Financeiro',

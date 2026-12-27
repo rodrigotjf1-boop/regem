@@ -314,6 +314,8 @@ export function faltaNasCoisas(texto: string): string {
 
 export const FOLGAS_DO_ADVOGADO: readonly number[] = [3, 5, 7];
 export const FOLGAS_DA_CONTADORA: readonly number[] = [2, 3, 5];
+/** Como está um aviso que se liga no Mister: `em_parte` = só de algumas lojas; `nao_chega` = ligado, e nenhum presidente recebe. */
+export type ComoEstaOAviso = 'sempre' | 'ligado' | 'em_parte' | 'nao_chega' | 'desligado';
 export interface AjustesDaFiscalizacao {
   advogado: number;
   contadora: number;
@@ -324,6 +326,7 @@ export interface AjustesDaFiscalizacao {
   versao: number;
   quem: string | null;
   quando: string | null;
+  avisos: { chegada: ComoEstaOAviso; diaSeguro: ComoEstaOAviso };
 }
 /** Os ajustes como a tela edita: a lista mostra texto, e o servidor recebe o número. */
 export const ajustesNaTela = (a: AjustesDaFiscalizacao) => ({

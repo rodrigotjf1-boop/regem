@@ -1,4 +1,5 @@
 import { BancoDaNuvem, bancoDaNuvem } from '../dados-da-loja/banco-da-nuvem.teste-spec';
+import { provaDosAvisos } from './avisos-pg.teste-spec';
 import { provaDaLista } from './lista-pg.teste-spec';
 import { provaComVencimentos } from './com-vencimentos-pg.teste-spec';
 import { provaDosPapeis } from './papeis-pg.teste-spec';
@@ -31,5 +32,6 @@ descrever('quando o fiscal chega (Postgres com todas as migrations)', () => {
   provaDoQueMostrar(() => banco.url);
   provaDeQuemVe(() => banco.url);
   provaComVencimentos(() => banco.url);
+  provaDosAvisos(() => banco.url);
   provaDoRoteiro(() => banco.url);
 });

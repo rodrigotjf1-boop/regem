@@ -45,6 +45,7 @@ import { agendaPodeIrA, ehAvisoDaAgenda, jaNoObrigatorio, prazoDoAvisoDaAgenda, 
 import { recebeOAvisoDoMarketing } from './mister-avisos-marketing';
 import { adiarAteODiaSeguro, botaoSoDaConversa, ehAvisoDeNotaDeCompra, notaPodeIrA, notasDoAviso } from './mister-avisos-notas-compra';
 import { ehAvisoDeVencimento, semRespostaDasDatas, vencimentoPodeIrA } from './mister-avisos-vencimentos';
+import { fiscalizacaoPodeIrA, semRespostaNaFiscalizacao } from './mister-avisos-fiscalizacao';
 import { notasSefazDisponivel } from '../notas-compra/notas-compra.regras';
 import { ehAvisoDoFiscal, fiscalPodeIrA, prazoDoFiscal, semRespostaNoFiscal, soDaConversaNoFiscal } from './mister-avisos-fiscal';
 import { conciliacaoPodeIrA, prazoDaConciliacao, semRespostaNaConciliacao, soDaConversaNaConciliacao } from './mister-avisos-recebiveis';
@@ -315,6 +316,8 @@ export class MisterParaVoceService {
     if (ehAvisoDoMarketing(a.tipo) && !recebeOAvisoDoMarketing(a.tipo as any, e.nivel, marketingDoGerente)) return false;
     // Vencimentos (V1, VD-2): o papel reservado só para o presidente, nem pela trilha.
     if (!vencimentoPodeIrA(a, e.nivel)) return false;
+    // Quando o fiscal chega (QF1 e QF2): a visita e o papel dele são só do presidente.
+    if (!fiscalizacaoPodeIrA(a, e.nivel)) return false;
     // Notas de compra (N3): as que bateram, o "não chegou" e o fornecedor fora do cadastro, também.
     if (!notaPodeIrA(a, e.nivel)) return false;
     // O fiscal, só o presidente — nem pela trilha de quem mudou de perfil.
@@ -403,6 +406,9 @@ export class MisterParaVoceService {
       const quando = new Date(Date.parse(a.abertoEm) + r.escalaMin * 60_000);
       return `às ${horaNoFuso(quando)} vai também para ${r.escalaPara.map((d) => NOME_DO_DESTINO[d]).join(' e ')}`;
     }
+    // Quando o fiscal chega (QF1 e QF2): a visita e o papel continuam onde estão, até alguém mexer.
+    const doFiscal = semRespostaNaFiscalizacao(a);
+    if (doFiscal) return doFiscal;
     // Dados pessoais da loja (CD1): o prazo da lei, ou o dia em que o gravador apaga.
     const dosDados = semRespostaNosDados(a, hojeISO());
     if (dosDados) return dosDados;

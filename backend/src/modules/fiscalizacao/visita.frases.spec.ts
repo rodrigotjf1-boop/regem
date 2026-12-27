@@ -1,6 +1,8 @@
 import { ORGAOS } from './fiscalizacao.regras';
 import { visitaNoDesenho } from './prototipo.teste-spec';
-import { ESPERA_DO_AVISO_MS, EntregaDoAviso, VisitaDita, comoVaiOAviso, faixasDaVisita, oQueCostumaPedir, quemVeio, recadoAoAdvogado, visitaNoAlto } from './visita.frases';
+import {
+  ESPERA_DO_AVISO_MS, EntregaDoAviso, MomentoDoAviso, VisitaDita, avisoDaVisita, comoVaiOAviso, faixasDaVisita, oQueCostumaPedir, quemVeio, recadoAoAdvogado, visitaNoAlto,
+} from './visita.frases';
 
 // AS FRASES DE "O FISCAL ESTÁ AQUI" (QF2). As faixas de quem está na loja são as do protótipo, lidas do script dele. A do aviso só diz que o presidente sabe quando a
 // mensagem saiu para ele.
@@ -40,24 +42,24 @@ describe('as faixas da visita', () => {
 });
 
 describe('o que se sabe do aviso ao presidente', () => {
-  const comecouEm = new Date('2027-04-08T17:05:00Z');
-  const depois = (min: number): Date => new Date(comecouEm.getTime() + min * 60_000);
-  const como = (min: number, entregas: EntregaDoAviso[] | null = null, temMister = true) => comoVaiOAviso({ comecouEm, agora: depois(min), temMister, entregas }).estado;
+  const desde = new Date('2027-04-08T17:05:00Z');
+  const depois = (min: number): Date => new Date(desde.getTime() + min * 60_000);
+  const como = (min: number, entregas: EntregaDoAviso[] | null = null, sai = true) => comoVaiOAviso({ desde, agora: depois(min), sai, entregas }).estado;
   const saiu = { destino: 'presidente', ok: true, em: '2027-04-08T17:05:40.000Z' };
 
-  it('com o Mister, ele tem 3 minutos; sem entrega nenhuma depois disso, o aviso não saiu', () => {
+  it('se o presidente recebe, o Mister tem 3 minutos; sem entrega nenhuma depois disso, o aviso não saiu', () => {
     expect([como(0), como(2.9), como(3), como(60)]).toEqual(['avisando', 'avisando', 'nao_saiu', 'nao_saiu']);
     expect(ESPERA_DO_AVISO_MS).toBe(180_000);
   });
 
-  it('sem o Mister na loja, a tela diz na hora que ninguém foi avisado', () => {
+  it('se nenhum presidente recebe este aviso, a tela diz na hora que ninguém foi avisado', () => {
     expect(como(0, null, false)).toBe('nao_saiu');
   });
 
   it('só conta o que saiu para o presidente: a faixa na tela, a DMS e o gerente não contam', () => {
     const outros = [{ destino: 'tela', ok: true, em: saiu.em }, { destino: 'dms', ok: true, em: saiu.em }, { destino: 'gerente', ok: true, em: saiu.em }];
     expect([como(1, outros), como(5, outros)]).toEqual(['avisando', 'nao_saiu']);
-    expect(comoVaiOAviso({ comecouEm, agora: depois(5), temMister: true, entregas: [...outros, saiu] })).toEqual({ estado: 'avisado', em: new Date(saiu.em) });
+    expect(comoVaiOAviso({ desde, agora: depois(5), sai: true, entregas: [...outros, saiu] })).toEqual({ estado: 'avisado', em: new Date(saiu.em) });
   });
 
   it('a entrega que falhou diz na hora que não saiu; se a seguinte chegar, ele foi avisado', () => {
@@ -65,6 +67,51 @@ describe('o que se sabe do aviso ao presidente', () => {
     expect([como(0.5, [falhou]), como(10, [falhou, saiu]), como(10, [saiu], false)]).toEqual(['nao_saiu', 'avisado', 'avisado']);
     // Sem a hora, não se afirma nada.
     expect(como(10, [{ destino: 'presidente', ok: true }])).toBe('nao_saiu');
+  });
+});
+
+describe('o que o presidente lê no WhatsApp', () => {
+  const aviso = (mudar: Partial<VisitaDita> = {}, o: Partial<MomentoDoAviso> = {}) => avisoDaVisita(visita(mudar), { outroDia: false, corrigida: false, soOrientou: false, ...o });
+
+  it('o título sozinho já diz quem veio e em qual loja; o texto diz quem avisou e a que horas', () => {
+    expect(aviso()).toEqual({ titulo: 'O fiscal da Vigilância está na Loja Norte', texto: 'Paulo avisou às 14:05. Quem está na loja tem na tela o que fazer e o que não fazer.' });
+    // A loja sem "Loja" no nome, e quem abriu já saiu da equipe.
+    expect(aviso({ loja: 'Bar do Porto', orgao: 'bombeiros', quem: 'Alguém da equipe' })).toMatchObject({ titulo: 'O bombeiro está em Bar do Porto', texto: expect.stringMatching(/^Alguém da equipe avisou às 14:05\./) });
+  });
+
+  it('quem veio foi corrigido: diz que é a mesma visita, para ninguém achar que chegou outro', () => {
+    expect(aviso({ orgao: 'procon' }, { corrigida: true })).toEqual({
+      titulo: 'O fiscal do Procon está na Loja Norte',
+      texto: 'Paulo avisou às 14:05. É a mesma visita de antes: quem veio foi corrigido. Quem está na loja tem na tela o que fazer e o que não fazer.',
+    });
+  });
+
+  it('depois que ele sai, e na visita que ficou aberta, falta dizer se ficou papel', () => {
+    expect(aviso({ saiu: { dia: HOJE, hora: '14:42' } })).toEqual({
+      titulo: 'O fiscal da Vigilância já saiu da Loja Norte', texto: 'Ele saiu às 14:42. Falta dizer se deixou papel: se deixou, o prazo já está correndo.',
+    });
+    expect(aviso({ comecou: { dia: '2027-04-07', hora: '17:50' } }, { outroDia: true })).toEqual({
+      titulo: 'Uma visita ficou aberta na Loja Norte: Vigilância Sanitária', texto: 'Ela começou em 07/04, às 17:50. Falta dizer como terminou: se ele deixou papel, o prazo já está correndo.',
+    });
+  });
+
+  it('a que acabou em orientação antes de o aviso sair ainda é contada', () => {
+    expect(aviso({ saiu: { dia: HOJE, hora: '14:06' } }, { soOrientou: true })).toEqual({
+      titulo: 'O fiscal da Vigilância esteve na Loja Norte', texto: 'Paulo avisou às 14:05. A visita já acabou: foi só orientação, sem papel.',
+    });
+  });
+
+  it('em todo órgão e em todo momento: o título não termina em ponto nem em pergunta, porque o Mister põe o ponto', () => {
+    const momentos: [Partial<VisitaDita>, Partial<MomentoDoAviso>][] = [
+      [{}, {}], [{}, { corrigida: true }], [{}, { outroDia: true }], [{ saiu: { dia: HOJE, hora: '14:42' } }, {}], [{}, { soOrientou: true }],
+    ];
+    for (const orgao of ORGAOS)
+      for (const [mudar, o] of momentos) {
+        const { titulo, texto } = aviso({ orgao, ...mudar }, o);
+        expect(titulo).toMatch(/[^.?!:]$/);
+        expect(texto).toMatch(/\.$/);
+        expect(`${titulo} ${texto}`).not.toMatch(/undefined|null|—|–|\.\./);
+      }
   });
 });
 

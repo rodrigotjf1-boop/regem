@@ -24,19 +24,30 @@ export interface VisitaLida {
   saiuEm: Date | null;
   /** `null`: ainda não acabou. */
   acabou: ComoAcabou | null;
+  /** Quantas vezes corrigiram quem veio: cada uma é outro aviso ao presidente. */
+  correcoes: number;
+  /** Desde quando se sabe quem veio: a última correção; sem ela, o começo. */
+  sabidaEm: Date;
 }
+
+/** As correções de quem veio (alias `v`). A tela e a volta do Mister contam por aqui: é o que diz qual aviso é o desta visita. */
+const CORRECOES = `from fiscalizacao_evento e where e.tenant_id = v.tenant_id and e.visita_id = v.id and e.tipo = 'visita_mudou' and e.detalhe->>'orgao' is not null`;
+export const CORRECOES_DA_VISITA: SQL = sql.raw(`(select count(*)::int ${CORRECOES})`);
 
 /** As visitas que `onde` escolhe (alias `v`), da mais antiga para a mais nova. `travar`: segura as linhas até o fim da transação. */
 export async function lerVisitas(ex: Executor, tenantId: string, onde: SQL, travar = false): Promise<VisitaLida[]> {
   const r = linhas(
     await ex.execute(sql`
       select v.id::text as id, v.versao, v.unidade_id::text as "lojaId", v.orgao, ${iso('v.comecou_em')} as "comecouEm", v.comecou_por::text as "comecouPorId", v.comecou_por_nome as "comecouPor",
-             v.fiscal_nome as "fiscalNome", v.fiscal_matricula as "fiscalMatricula", ${iso('v.saiu_em')} as "saiuEm", v.terminou_como as acabou
+             v.fiscal_nome as "fiscalNome", v.fiscal_matricula as "fiscalMatricula", ${iso('v.saiu_em')} as "saiuEm", v.terminou_como as acabou,
+             ${CORRECOES_DA_VISITA} as correcoes, ${iso(`coalesce((select max(e.criado_em) ${CORRECOES}), v.comecou_em)`)} as "sabidaEm"
         from fiscalizacao_visita v
        where v.tenant_id = ${tenantId}::uuid and ${onde}
        order by v.comecou_em, v.id ${travar ? sql`for update` : sql``}`),
   );
-  return r.map((l) => ({ ...l, versao: Number(l.versao), comecouEm: new Date(l.comecouEm), saiuEm: l.saiuEm ? new Date(l.saiuEm) : null }));
+  return r.map((l) => ({
+    ...l, versao: Number(l.versao), comecouEm: new Date(l.comecouEm), saiuEm: l.saiuEm ? new Date(l.saiuEm) : null, correcoes: Number(l.correcoes), sabidaEm: new Date(l.sabidaEm),
+  }));
 }
 
 /** As que ainda não acabaram, nestas lojas. */

@@ -77,6 +77,7 @@ const CARIMBOS: Readonly<Record<string, readonly string[]>> = {
   vencimento_mandado: ['criado_em', 'resolvido_em'],
   vencimento_papel: ['criado_em', 'atualizado_em', 'encerrado_em'],
   tarefa_instancia: ['concluido_em'],
+  mister_aviso: ['aberto_em', 'visto_em', 'resolvido_em'],
 };
 
 /** A IA de mentira: responde o que o papel da vez diz. */
@@ -107,22 +108,24 @@ export function montarServicos(db: any, ia: any) {
   const caixa = new CaixaDoPresidenteService(db, auditoria);
   const leitor = new LeitorService(db, vencimentos, caixa, auditoria, leitura);
   const vez = new VezDoCasoService(db, auditoria);
+  const modulos = new ModuloService(db, auditoria);
   return {
-    db, auditoria, vencimentos, caixa, leitor, vez, acoes: new LeitorAcoesService(db, vencimentos, leitor), casos: new CasosLeituraService(db, vez, vencimentos, caixa, new VencimentoRegrasService(db)),
+    db, auditoria, modulos, vencimentos, caixa, leitor, vez, acoes: new LeitorAcoesService(db, vencimentos, leitor), casos: new CasosLeituraService(db, vez, vencimentos, caixa, new VencimentoRegrasService(db)),
     papeis: new PapeisDoFiscalService(db, vez, vencimentos, caixa), respostas: new RespostasDoFiscalService(vez, vencimentos), pontos: new PontosDaLojaService(db, vez),
-    fotos: new FotosDaFiscalizacaoService(db), ajustes: new AjustesDaFiscalizacaoService(db, vez), volta: new FiscalizacaoVoltaService(db),
-    visitas: new VisitasService(db, vez, new ModuloService(db, auditoria)), mostrar: new PapeisParaMostrarService(db, new CardapioPapelService(db, auditoria)),
+    fotos: new FotosDaFiscalizacaoService(db), ajustes: new AjustesDaFiscalizacaoService(db, vez, modulos), volta: new FiscalizacaoVoltaService(db),
+    visitas: new VisitasService(db, vez, modulos), mostrar: new PapeisParaMostrarService(db, new CardapioPapelService(db, auditoria)),
   };
 }
 
-const DO_AMBIENTE = ['FISCALIZACAO', 'LEITOR_DE_PAPEIS', 'EDGE_MODE'] as const;
+const DO_AMBIENTE = ['FISCALIZACAO', 'LEITOR_DE_PAPEIS', 'EDGE_MODE', 'MISTER_AVISOS_LIGADOS'] as const;
 
-/** Abre a loja num banco que já tem todas as migrations, com a peça ligada e o leitor de documentos desligado. */
+/** Abre a loja num banco que já tem todas as migrations, com a peça ligada, e o leitor de documentos e o Mister desligados. */
 export async function abrirALoja(url: string) {
   const deAntes = DO_AMBIENTE.map((k) => [k, process.env[k]] as const);
   process.env.FISCALIZACAO = '1';
   delete process.env.LEITOR_DE_PAPEIS;
   delete process.env.EDGE_MODE;
+  delete process.env.MISTER_AVISOS_LIGADOS;
   const NOME = `fiscalizacao-${process.pid}-${randomInt(1_000_000)}`;
   const pool = new Pool({ connectionString: url, max: 12, application_name: NOME });
   const q = (texto: string, valores: any[] = []): Promise<any[]> => pool.query(texto, valores).then((r) => r.rows);
@@ -224,6 +227,30 @@ export async function abrirALoja(url: string) {
       delete process.env.LEITOR_DE_PAPEIS;
     }
   };
+  /** O WhatsApp de uma pessoa ligado ao Mister. O telefone é inventado, e a prova nunca manda nada para fora. */
+  const noWhatsapp = async (u: AuthUser): Promise<string> => {
+    const telefone = `55119${randomInt(10_000_000, 100_000_000)}`;
+    await insere(pool, 'mister_vinculo', { tenant_id: u.tenantId, colaborador_id: u.colaboradorId, telefone, ligado_em: new Date('2026-01-01T12:00:00Z') });
+    return telefone;
+  };
+  /** Com o Mister ligado e o WhatsApp do presidente, os avisos chegam a ele. */
+  const ligarOMister = async (): Promise<void> => {
+    process.env.MISTER_AVISOS_LIGADOS = '1';
+    await insere(pool, 'modulo_ativacao', { tenant_id: T, unidade_id: null, modulo: 'mister', ativo: true });
+    await noWhatsapp(sergio);
+  };
+  const desligarOMister = async (): Promise<void> => {
+    delete process.env.MISTER_AVISOS_LIGADOS;
+    for (const tabela of ['modulo_ativacao', 'mister_vinculo', 'mister_aviso_regra', 'mister_aviso']) await q(`delete from ${tabela} where tenant_id = $1`, [T]);
+  };
+  const comMister = async <R>(fn: () => Promise<R>): Promise<R> => {
+    await ligarOMister();
+    try {
+      return await fn();
+    } finally {
+      await desligarOMister();
+    }
+  };
   /** O auto de exemplo do leitor (ciência em 21/12/2026, 15 dias, multa de R$ 4.200,00): a foto chega à caixa, e o presidente guarda com a ficha lida. */
   const peloLeitor = (quem: AuthUser = sergio, chegou = '2026-12-21'): Promise<{ id: string; papelId: string; lida: any; guardou: any }> =>
     comLeitor(async () => {
@@ -247,7 +274,7 @@ export async function abrirALoja(url: string) {
   };
 
   return {
-    ...s, url, pool, q, T, OUTRA, CENTRO, NORTE, DA_OUTRA, sergio, sonia, marina, paulo, vizinha, vizinho, suporte, ia, semTravas, noDia, juntas, presas, entra, caso, mandar, guardar, peloLeitor, comLeitor,
+    ...s, url, pool, q, T, OUTRA, CENTRO, NORTE, DA_OUTRA, sergio, sonia, marina, paulo, vizinha, vizinho, suporte, ia, semTravas, noDia, juntas, presas, entra, caso, mandar, guardar, peloLeitor, comLeitor, ligarOMister, desligarOMister, comMister, noWhatsapp,
     /** Os mesmos serviços, com a separação por empresa ligada no banco: chamar dentro de `comEmpresaNoBanco`. */
     comBarreira: montarServicos(drizzle(daEmpresa), ia.servico),
     /** Como no ar com a separação ligada: o pedido com empresa vai pelo banco dela; a rotina, sem empresa, pela conexão de sempre. */

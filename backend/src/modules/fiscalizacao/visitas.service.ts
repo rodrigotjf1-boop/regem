@@ -7,7 +7,8 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { lojasComARotina } from '../cozinha/cozinha.comum';
 import { naLoja, quandoFoi } from '../dados-da-loja/dados.frases';
 import { mensagemPronta, type MensagemPronta } from '../governo/governo.comum';
-import { AVISO_DA_VISITA, CHAVE_DA_VISITA } from '../mister/mister-avisos-fiscalizacao';
+import { AVISO_DA_VISITA, chaveDaVisita } from '../mister/mister-avisos-fiscalizacao';
+import { presidenteRecebe } from '../mister/presidente-recebe';
 import { ModuloService } from '../modulo/modulo.service';
 import { LojaNaTela, lojaNaTela } from './casos-leitura.service';
 import type { ComecarVisitaDto, CorrigirVisitaDto, FiscalDto, OrientouDto, PerguntaDto, SaiuDto } from './dto/fiscalizacao.dto';
@@ -30,7 +31,8 @@ import { DaVisita, VisitaLida, acabarAVisita, comoSeDiz, lerAbertas, lerDasVisit
 // "O FISCAL ESTÁ AQUI" (fase QF2; QF-1, QF-2, QF-12): quem abre é o gerente, com o fiscal ao lado. A visita começa num toque, e o que ele olhou, o que ele perguntou e a
 // hora em que ele saiu ficam anotados na hora de verdade. Ela acaba de três jeitos: ele deixou papel (`papeis.service.ts`), só orientou, ou foi engano.
 //
-// O presidente é avisado sempre: quem avisa é a volta do Mister, que acha a visita aberta a cada minuto. A tela mostra o que de fato saiu, e manda ligar quando não saiu.
+// Quem avisa o presidente é a volta do Mister, que acha a visita aberta a cada minuto. O aviso nasce ligado, e ele pode desligar ou pausar os dele: por isso a tela mostra o
+// que de fato saiu, e manda ligar para ele quando não saiu.
 
 /** Quantas fotos e quantas perguntas cabem numa visita. */
 export const MAX_NA_VISITA = 40;
@@ -111,15 +113,26 @@ export class VisitasService {
   /** O que aconteceu com o aviso de cada visita, lido do que o Mister gravou ao entregar. */
   private async osAvisos(tenantId: string, visitas: readonly VisitaLida[], agora: Date): Promise<Map<string, ComoVaiOAviso>> {
     if (!visitas.length) return new Map();
-    const temMister = await this.modulos.ativoNasLojas(tenantId, visitas.map((v) => v.lojaId), 'mister');
-    const chaves = sql.join(visitas.map((v) => sql`${`${CHAVE_DA_VISITA}${v.id}`}`), sql`, `);
+    const sai = new Map(await Promise.all([...new Set(visitas.map((v) => v.lojaId))].map(async (id) => [id, await this.oPresidenteRecebe(tenantId, id)] as const)));
+    const chaveDe = (v: VisitaLida): string => chaveDaVisita(v.id, v.correcoes);
+    const chaves = sql.join(visitas.map((v) => sql`${chaveDe(v)}`), sql`, `);
     const lidos = linhas(await this.db.execute(sql`select m.chave, m.entregas from mister_aviso m where m.tenant_id = ${tenantId}::uuid and m.tipo = ${AVISO_DA_VISITA} and m.chave in (${chaves}) order by m.aberto_em`));
     return new Map(
       visitas.map((v) => {
-        const entregas = lidos.filter((l) => l.chave === `${CHAVE_DA_VISITA}${v.id}`).flatMap((l): EntregaDoAviso[] => (Array.isArray(l.entregas) ? l.entregas : []));
-        return [v.id, comoVaiOAviso({ comecouEm: v.comecouEm, agora, temMister: temMister.get(v.lojaId) === true, entregas })];
+        const entregas = lidos.filter((l) => l.chave === chaveDe(v)).flatMap((l): EntregaDoAviso[] => (Array.isArray(l.entregas) ? l.entregas : []));
+        return [v.id, comoVaiOAviso({ desde: v.sabidaEm, agora, sai: sai.get(v.lojaId) === true, entregas })];
       }),
     );
+  }
+
+  /** O Mister leva este aviso a algum presidente agora? Sem conseguir ler, a tela não promete: manda ligar. */
+  private async oPresidenteRecebe(tenantId: string, lojaId: string): Promise<boolean> {
+    try {
+      return await presidenteRecebe(this.db, this.modulos, tenantId, lojaId, AVISO_DA_VISITA);
+    } catch (e) {
+      this.log.error(`Não li se o presidente recebe o aviso da visita: ${emUmaLinha(e)}`);
+      return false;
+    }
   }
 
   /** É só um atalho da tela: se a cozinha não responder, a visita abre do mesmo jeito, sem ele. */

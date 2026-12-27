@@ -4,8 +4,8 @@ import { FOLGAS_DA_CONTADORA, FOLGAS_DO_ADVOGADO, FOLGA_DE_FABRICA, type DiasDeF
 
 // OS AJUSTES que valem agora, um por empresa (mig 633). A lista, a gaveta, o papel em Vencimentos e o aviso leem por aqui.
 //
-// O que não tem ajuste, por decisão: avisar o presidente quando o fiscal chega, o aviso do dia seguro, o prazo que vale (o do papel) e o que o gerente
-// nunca recebe (o auto, o valor da multa e a defesa).
+// O que não se muda por aqui: os dois avisos ao presidente, que se ligam em Mister › Avisos e relatórios (`os-avisos.ts` diz como estão); o prazo que vale, que é sempre o
+// do papel; e o que o gerente nunca recebe: o auto, o valor da multa e a defesa.
 
 export interface OsAjustes extends DiasDeFolga {
   /** Deixar pronta a mensagem ao advogado quando o fiscal chega. Quem manda é a pessoa. */

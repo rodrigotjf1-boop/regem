@@ -69,7 +69,13 @@ export function provaDoRoteiro(url: () => string): void {
       doRoteiro('recusa · só da loja', await recusa(() => l.casos.disponivel(l.suporte)));
       doRoteiro('lista · nenhum papel', await lista());
       doRoteiro('lista · gerente, nada', await lista(l.paulo));
-      doRoteiro('ajustes', await l.ajustes.ver(l.sergio));
+      doRoteiro('ajustes · sem o Mister', await l.ajustes.ver(l.sergio));
+      await l.comMister(async () => {
+        doRoteiro('ajustes', await l.ajustes.ver(l.sergio));
+        await insere(l.pool, 'mister_aviso_regra', { tenant_id: l.T, tipo: 'fiscal_na_loja', ligado: false, destinos: ['presidente'] });
+        await insere(l.pool, 'modulo_ativacao', { tenant_id: l.T, unidade_id: l.CENTRO, modulo: 'mister', ativo: false });
+        doRoteiro('ajustes · um aviso desligado', await l.ajustes.ver(l.sergio));
+      });
       doRoteiro('visitas · nenhuma', await l.visitas.ver(l.paulo, l.NORTE));
       doRoteiro('visitas · presidente, nenhuma', await l.visitas.ver(l.sergio, null));
     });
@@ -142,7 +148,8 @@ export function provaDoRoteiro(url: () => string): void {
     });
 
     it('o papel que a gerência manda e o que o presidente guarda: na caixa, conferido e descartado', async () => {
-      const papel = umPapel();
+      // O texto é fixo porque o tamanho do arquivo vai na resposta gravada, e muda com o texto.
+      const papel = umPapel('O papel que a gerente mandou');
       const mandar = (u: AuthUser, d: Record<string, unknown>, p = papel) => hoje(() => l.papeis.mandar(u, u.unidadeId ?? null, { recebidoDia: DIA, ...d } as any, [p]));
       doRoteiro('mandar · gerente', await mandar(l.paulo, { recebidoHora: '09:50', orgao: 'prefeitura' }));
       const chegou = await naCaixa();
@@ -183,7 +190,7 @@ export function provaDoRoteiro(url: () => string): void {
       doRoteiro('lista · sem a balança', await lista());
 
       const { versao: v } = await l.ajustes.ver(l.sergio);
-      doRoteiro('ajustes · salvos', await l.ajustes.salvar(l.sergio, { versao: v, advogado: 7, gerenteVisitas: false }));
+      doRoteiro('ajustes · salvos', await l.comMister(() => l.ajustes.salvar(l.sergio, { versao: v, advogado: 7, gerenteVisitas: false })));
       doRoteiro('lista · gerente, sem as visitas', await lista(l.paulo));
       doRoteiro('recusa · ajustes mudaram', await recusa(() => l.ajustes.salvar(l.sergio, { versao: v, advogado: 3 })));
       await l.ajustes.salvar(l.sergio, { versao: v + 1, advogado: 5, gerenteVisitas: true });
@@ -204,7 +211,7 @@ export function provaDoRoteiro(url: () => string): void {
       doRoteiro('lista · gerente, ficou aberta', await lista(l.paulo));
       doRoteiro('engano', await l.visitas.engano(l.paulo, l.NORTE, deOntem.id, 1));
 
-      await insere(l.pool, 'modulo_ativacao', { tenant_id: l.T, unidade_id: null, modulo: 'mister', ativo: true });
+      await l.ligarOMister();
       const comecou = await naHora('10:19', () => l.visitas.comecar(l.paulo, l.NORTE, { chave: randomUUID(), orgao: 'vigilancia' }));
       const { id } = comecou;
       doRoteiro('comecar', comecou);
@@ -246,6 +253,7 @@ export function provaDoRoteiro(url: () => string): void {
       const dele = await naHora('11:30', () => l.visitas.comecar(l.sergio, null, { chave: randomUUID(), orgao: 'vigilancia', lojaId: l.CENTRO }));
       doRoteiro('visitas · o presidente abriu', await ver(l.sergio, '11:31'));
       await l.visitas.engano(l.sergio, null, dele.id, 1);
+      await l.desligarOMister();
     });
 
     it('nada do papel do fiscal está nas respostas guardadas para a gerência', async () => {

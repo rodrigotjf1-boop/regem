@@ -149,6 +149,14 @@ export interface CasoDoBanco extends Caso {
 const numero = (v: unknown): number | null => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 /** Como se chama o papel de que ninguém disse o órgão. */
 const SEM_ORGAO = 'Papel de fiscal';
+/**
+ * O órgão sem repetir o que só está escrito no papel: o que alguém da empresa disse, ou o que a lista do Regem reconhece no nome dele. É como ele vai ao gerente e ao
+ * WhatsApp.
+ */
+export function orgaoSemOPapel(l: { orgao: Orgao | null; orgaoNome: string | null; orgaoNoPapel: string | null }): string {
+  const orgao = l.orgao ?? orgaoPeloNome(l.orgaoNoPapel);
+  return !orgao ? SEM_ORGAO : orgao === 'outro' && l.orgaoNome ? l.orgaoNome : NOME_DO_ORGAO[orgao];
+}
 
 function montar(l: any, loja: string, agora: Agora, feriados: readonly string[], pontos: OsPontos, folga: DiasDeFolga): CasoDoBanco {
   const parte = (chave: string): Record<string, any> => (Array.isArray(l.campos) ? l.campos.find((x: any) => x?.chave === chave)?.partes : null) ?? {};
@@ -295,11 +303,10 @@ export async function lerVisitasDaLoja(ex: Executor, tenantId: string, lojas: re
        order by coalesce(w.criado_em, p.criado_em, c.criado_em) desc, v.id`),
   );
   return r
-    .map((l) => {
-      const orgao: Orgao | null = l.orgao ?? orgaoPeloNome(l.orgaoNoPapel);
-      const nome = !orgao ? SEM_ORGAO : orgao === 'outro' && l.orgaoNome ? String(l.orgaoNome) : NOME_DO_ORGAO[orgao];
-      return { orgao: nome, dia: l.dia ?? naLoja(new Date(l.entrouEm), l.fuso).dia, pelaCaixa: l.pelaCaixa === true, soOrientou: l.soOrientou === true };
-    })
+    .map((l) => ({
+      orgao: orgaoSemOPapel({ orgao: l.orgao, orgaoNome: l.orgaoNome, orgaoNoPapel: l.orgaoNoPapel }),
+      dia: l.dia ?? naLoja(new Date(l.entrouEm), l.fuso).dia, pelaCaixa: l.pelaCaixa === true, soOrientou: l.soOrientou === true,
+    }))
     .sort((a, b) => (a.dia === b.dia ? 0 : a.dia < b.dia ? 1 : -1));
 }
 

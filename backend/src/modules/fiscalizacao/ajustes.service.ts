@@ -4,11 +4,13 @@ import type { AuthUser } from '../../auth/auth-user';
 import { dataNoFuso } from '../../common/data';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
+import { ModuloService } from '../modulo/modulo.service';
 import { alinharAsDatas } from './alinhar';
 import type { SalvarAjustesDto } from './dto/fiscalizacao.dto';
-import { TEXTOS, conflito, exigirLigada, exigirPresidente, nomeDoAutor } from './fiscalizacao.comum';
+import { TEXTOS, conflito, exigirLigada, exigirPresidente, lojasVisiveis, nomeDoAutor } from './fiscalizacao.comum';
 import { diaCurto } from './fiscalizacao.frases';
 import { OsAjustes, lerAjustes } from './os-ajustes';
+import { OsAvisos, comoEstaoOsAvisos } from './os-avisos';
 import { VezDoCasoService } from './vez-do-caso.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -17,23 +19,27 @@ export interface AjustesNaTela extends OsAjustes {
   versao: number;
   quem: string | null;
   quando: string | null;
+  /** Os dois avisos ao presidente, como estão no Mister: esta tela só mostra. */
+  avisos: OsAvisos;
 }
 
 const CAMPOS = ['advogado', 'contadora', 'avisarAdvogado', 'gerentePapeis', 'lembrarFotos', 'gerenteVisitas'] as const;
 
-/** Os ajustes, só do presidente e do C&O. O que é obrigatório (avisar o presidente, o aviso do dia seguro, o prazo do papel) não passa por aqui. */
+/** Os ajustes, só do presidente e do C&O. */
 @Injectable()
 export class AjustesDaFiscalizacaoService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly vez: VezDoCasoService,
+    private readonly modulos: ModuloService,
   ) {}
 
   async ver(u: AuthUser, agora = new Date()): Promise<AjustesNaTela> {
     exigirLigada();
     exigirPresidente(u);
     const { em, ...a } = await lerAjustes(this.db, u.tenantId);
-    return { ...a, quando: em ? diaCurto(dataNoFuso(em), dataNoFuso(agora)) : null };
+    const lojas = (await lojasVisiveis(this.db, u, null)).map((l) => l.id);
+    return { ...a, quando: em ? diaCurto(dataNoFuso(em), dataNoFuso(agora)) : null, avisos: await comoEstaoOsAvisos(this.db, this.modulos, u.tenantId, lojas) };
   }
 
   /**
