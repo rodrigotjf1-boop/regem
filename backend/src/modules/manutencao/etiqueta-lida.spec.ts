@@ -1,11 +1,15 @@
-import { daNuvem, etiquetaLida, textoDaEtiqueta } from './etiqueta-lida';
+import { daNuvem, etiquetaLida, textoDaEtiqueta, type EtiquetaLida } from './etiqueta-lida';
 
 /** A resposta da leitura, na forma da porta do DMS Graph (`analisar_arquivo`). */
 const lida = (d: { transcricao?: string; secoes?: string[]; titulo?: string }) => ({
   tipoArquivo: 'imagem',
   resultados: [{ tipo: 'Fotografia', titulo: d.titulo ?? 'Etiqueta de um aparelho', contexto: '', secoes: (d.secoes ?? []).map((texto) => ({ texto })), transcricao: d.transcricao ?? '' }],
 });
-const escrito = (transcricao: string) => etiquetaLida(lida({ transcricao }));
+const escrito = (transcricao: string): EtiquetaLida => {
+  const e = etiquetaLida(lida({ transcricao }));
+  if (!e) throw new Error('a resposta estava na forma combinada e não foi lida');
+  return e;
+};
 
 describe('a etiqueta do aparelho na foto', () => {
   it('acha a marca, o modelo e o número de série pelo nome que está ao lado', () => {

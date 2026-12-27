@@ -52,6 +52,9 @@ const OuNulo = () => ValidateIf((_o, v) => v !== undefined && v !== null);
 const UM_ID = { message: 'id: a anotação vem com o id dela.' };
 const DA_LOJA = { message: 'lojaId: a loja vem pelo id dela.' };
 const SEM_TEXTO = /\S/;
+/** O mínimo conta as letras: o espaço das pontas não vale. */
+const DUAS_LETRAS = /\S[\s\S]*\S/;
+const TRES_LETRAS = /\S[\s\S]+\S/;
 const VERSAO = /^\d{1,20}-\d{1,9}$/;
 const A_VERSAO = { message: 'versao: a versão que a tela leu.' };
 const DIA = /^\d{4}-\d{2}-\d{2}$/;
@@ -69,13 +72,13 @@ const DA_EMPRESA = { message: 'empresaNome: de 2 a 60 letras.' };
 const PRAZO_GRANDE = Math.max(...Object.values(PRAZO_MAXIMO));
 
 class DoServico {
-  @SeVier() @IsString(UM_NOME) @Length(2, 60, UM_NOME) @Matches(SEM_TEXTO, UM_NOME) nome?: string;
-  @SeVier() @IsString(UM_SERVICO) @Length(2, 80, UM_SERVICO) @Matches(SEM_TEXTO, UM_SERVICO) que?: string;
+  @SeVier() @IsString(UM_NOME) @Length(2, 60, UM_NOME) @Matches(DUAS_LETRAS, UM_NOME) nome?: string;
+  @SeVier() @IsString(UM_SERVICO) @Length(2, 80, UM_SERVICO) @Matches(DUAS_LETRAS, UM_SERVICO) que?: string;
   /** Nulo = tira o prazo: a manutenção fica sem data. */
   @OuNulo() @IsIn([...ORIGENS_DO_PRAZO], { message: `origem: ${ORIGENS_DO_PRAZO.join(', ')}.` }) origem?: OrigemDoPrazo | null;
   @SeVier() @IsInt({ message: 'prazoN: número inteiro.' }) @Min(1, { message: 'prazoN: de 1 para cima.' }) @Max(PRAZO_GRANDE, { message: 'prazoN: confira o número.' }) prazoN?: number;
   @SeVier() @IsIn(['dia', 'mes'], { message: 'prazoUnidade: "dia" ou "mes".' }) prazoUnidade?: UnidadeDoPrazo;
-  @OuNulo() @IsString(DA_EMPRESA) @Length(2, 60, DA_EMPRESA) @Matches(SEM_TEXTO, DA_EMPRESA) empresaNome?: string | null;
+  @OuNulo() @IsString(DA_EMPRESA) @Length(2, 60, DA_EMPRESA) @Matches(DUAS_LETRAS, DA_EMPRESA) empresaNome?: string | null;
   @SeVier() @IsInt({ message: 'folga: dias inteiros.' }) @Min(1, { message: `folga: de 1 a ${FOLGA_MAXIMA} dias.` }) @Max(FOLGA_MAXIMA, { message: `folga: de 1 a ${FOLGA_MAXIMA} dias.` }) folga?: number;
   @OuNulo() @Matches(DIA, { message: 'ultimaEm: use AAAA-MM-DD.' }) ultimaEm?: string | null;
   @OuNulo() @IsNumber({ maxDecimalPlaces: 2 }, { message: 'cabe: número com até 2 casas.' }) @Min(0.01, { message: 'cabe: maior que zero.' }) @Max(LITROS_NO_MAXIMO, { message: 'cabe: confira o número.' }) cabe?: number | null;
@@ -108,20 +111,20 @@ const QUEM_FEZ = { message: 'quemFez: de 2 a 60 letras.' };
 
 export class FeitoDto extends DaAnotacao {
   @Matches(DIA, { message: 'dia: use AAAA-MM-DD.' }) dia!: string;
-  @SeVier() @IsString(QUEM_FEZ) @Length(2, 60, QUEM_FEZ) @Matches(SEM_TEXTO, QUEM_FEZ) quemFez?: string;
+  @SeVier() @IsString(QUEM_FEZ) @Length(2, 60, QUEM_FEZ) @Matches(DUAS_LETRAS, QUEM_FEZ) quemFez?: string;
   @SeVier() @IsInt({ message: 'valorCentavos: centavos inteiros.' }) @Min(0, { message: 'valorCentavos: de zero para cima.' }) @Max(100_000_000, { message: 'valorCentavos: confira o valor.' }) valorCentavos?: number;
   @SeVier() @IsString({ message: 'fotoRef: a foto vem pelo endereço dela.' }) @MaxLength(500, { message: 'fotoRef: endereço comprido demais.' }) fotoRef?: string;
-  @SeVier() @IsString(UMA_NOTA) @Length(2, 300, UMA_NOTA) @Matches(SEM_TEXTO, UMA_NOTA) nota?: string;
+  @SeVier() @IsString(UMA_NOTA) @Length(2, 300, UMA_NOTA) @Matches(DUAS_LETRAS, UMA_NOTA) nota?: string;
 }
 
 export class FalhaDto extends DaAnotacao {
   @Matches(DIA, { message: 'dia: use AAAA-MM-DD.' }) dia!: string;
-  @SeVier() @IsString(UMA_NOTA) @Length(2, 300, UMA_NOTA) @Matches(SEM_TEXTO, UMA_NOTA) nota?: string;
+  @SeVier() @IsString(UMA_NOTA) @Length(2, 300, UMA_NOTA) @Matches(DUAS_LETRAS, UMA_NOTA) nota?: string;
 }
 
 export class DesfazerDto extends DaAnotacao {
   @IsUUID('loose', { message: 'registroId: a anotação a desfazer vem pelo id dela.' }) registroId!: string;
-  @IsString({ message: 'motivo: escreva o que aconteceu.' }) @Length(3, 200, { message: 'motivo: de 3 a 200 letras.' }) @Matches(SEM_TEXTO, { message: 'motivo: escreva o que aconteceu.' }) motivo!: string;
+  @IsString({ message: 'motivo: escreva o que aconteceu.' }) @Length(3, 200, { message: 'motivo: de 3 a 200 letras.' }) @Matches(TRES_LETRAS, { message: 'motivo: escreva o que aconteceu.' }) motivo!: string;
 }
 
 // ───────────────────────────────────────────── os aparelhos ─────────────────────────────────
@@ -131,8 +134,8 @@ const DA_SERIE = { message: `serie: de 2 a ${SERIE_ATE} letras.` };
 const DA_POTENCIA = { message: `btu: de ${BTU_MINIMO} a ${BTU_MAXIMO}.` };
 
 class DaFicha {
-  @OuNulo() @IsString(DA_MARCA) @Length(2, MARCA_ATE, DA_MARCA) @Matches(SEM_TEXTO, DA_MARCA) marcaModelo?: string | null;
-  @OuNulo() @IsString(DA_SERIE) @Length(2, SERIE_ATE, DA_SERIE) @Matches(SEM_TEXTO, DA_SERIE) serie?: string | null;
+  @OuNulo() @IsString(DA_MARCA) @Length(2, MARCA_ATE, DA_MARCA) @Matches(DUAS_LETRAS, DA_MARCA) marcaModelo?: string | null;
+  @OuNulo() @IsString(DA_SERIE) @Length(2, SERIE_ATE, DA_SERIE) @Matches(DUAS_LETRAS, DA_SERIE) serie?: string | null;
   @OuNulo() @Matches(DIA, { message: 'compradoEm: use AAAA-MM-DD.' }) compradoEm?: string | null;
   /** Zero = comprado sem garantia. */
   @OuNulo() @IsInt({ message: 'garantiaMeses: meses inteiros.' }) @Min(0, { message: 'garantiaMeses: de 0 a 120.' }) @Max(120, { message: 'garantiaMeses: de 0 a 120.' }) garantiaMeses?: number | null;
@@ -144,13 +147,13 @@ const OS_TIPOS = { message: `tipo: ${TIPOS_DE_APARELHO.join(', ')}.` };
 export class AparelhoNovoDto extends DaFicha {
   @IsUUID('loose', UM_ID) id!: string;
   @SeVier() @IsUUID('loose', DA_LOJA) lojaId?: string;
-  @IsString(UM_NOME) @Length(2, 60, UM_NOME) @Matches(SEM_TEXTO, UM_NOME) nome!: string;
+  @IsString(UM_NOME) @Length(2, 60, UM_NOME) @Matches(DUAS_LETRAS, UM_NOME) nome!: string;
   @IsIn([...TIPOS_DE_APARELHO], OS_TIPOS) tipo!: TipoDeAparelho;
 }
 
 export class AparelhoMudadoDto extends DaFicha {
   @Matches(VERSAO, A_VERSAO) versao!: string;
-  @SeVier() @IsString(UM_NOME) @Length(2, 60, UM_NOME) @Matches(SEM_TEXTO, UM_NOME) nome?: string;
+  @SeVier() @IsString(UM_NOME) @Length(2, 60, UM_NOME) @Matches(DUAS_LETRAS, UM_NOME) nome?: string;
   @SeVier() @IsIn([...TIPOS_DE_APARELHO], OS_TIPOS) tipo?: TipoDeAparelho;
   @SeVier() @IsBoolean({ message: 'emUso: true ou false.' }) emUso?: boolean;
 }
@@ -158,13 +161,13 @@ export class AparelhoMudadoDto extends DaFicha {
 export class ParadaDto extends DaAnotacao {
   @IsIn(['parou', 'voltou'], { message: 'tipo: "parou" ou "voltou".' }) tipo!: 'parou' | 'voltou';
   @Matches(DIA, { message: 'dia: use AAAA-MM-DD.' }) dia!: string;
-  @SeVier() @IsString(UMA_NOTA) @Length(2, 300, UMA_NOTA) @Matches(SEM_TEXTO, UMA_NOTA) nota?: string;
+  @SeVier() @IsString(UMA_NOTA) @Length(2, 300, UMA_NOTA) @Matches(DUAS_LETRAS, UMA_NOTA) nota?: string;
 }
 
 export class MudarDeLojaDto extends DaAnotacao {
   @IsUUID('loose', DA_LOJA) lojaId!: string;
   /** Só quando a outra loja já tem um aparelho com este nome. */
-  @SeVier() @IsString(UM_NOME) @Length(2, 60, UM_NOME) @Matches(SEM_TEXTO, UM_NOME) nome?: string;
+  @SeVier() @IsString(UM_NOME) @Length(2, 60, UM_NOME) @Matches(DUAS_LETRAS, UM_NOME) nome?: string;
 }
 
 // ───────────────────────────────────────────── os ajustes ─────────────────────────────────

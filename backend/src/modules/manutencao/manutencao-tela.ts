@@ -490,6 +490,7 @@ export function telaDoServico(p: {
   papel: PapelNaTela | null;
   /** Os papéis do mesmo tipo, quando a loja guarda mais de um: a pessoa diz qual é o deste serviço. */
   papeis: readonly { id: string; nome: string }[];
+  escolhido: string | null;
   pessoa: { id: string | null; nome: string | null };
   podeMudar: boolean;
   veValor: boolean;
@@ -599,7 +600,7 @@ export function telaDoServico(p: {
           cabe: s.cabe,
           tem: s.tem,
           porDia: s.porDia,
-          papelId: s.papelId,
+          papelId: p.escolhido,
           papeis: p.papeis,
           hoje,
         }

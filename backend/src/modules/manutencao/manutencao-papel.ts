@@ -14,8 +14,10 @@ export interface PapelDoServico {
   papel: PapelNaTela | null;
   /** Só com dois ou mais do mesmo tipo: a pessoa diz qual é o deste serviço. */
   papeis: { id: string; nome: string }[];
+  /** O que alguém escolheu, como ele está hoje (o renovado vale no lugar do antigo). Nulo: ninguém escolheu, ou esta pessoa não o abre. */
+  escolhido: string | null;
 }
-const NENHUM: PapelDoServico = { papel: null, papeis: [] };
+const NENHUM: PapelDoServico = { papel: null, papeis: [], escolhido: null };
 
 /** Os papéis guardados deste tipo na loja, do que vence por último ao que vence antes. */
 async function guardados(ex: Executor, tenantId: string, s: Pick<ServicoLido, 'lojaId' | 'papelTipo'>) {
@@ -41,9 +43,9 @@ async function renovacoesDe(ex: Executor, tenantId: string, papelId: string): Pr
 
 export async function papelDoServico(ex: Executor, u: Pick<AuthUser, 'tenantId' | 'categoria'>, s: Pick<ServicoLido, 'lojaId' | 'papelTipo' | 'papelId'>): Promise<PapelDoServico> {
   if (!s.papelTipo || !podeMudar(u)) return NENHUM;
-  if (ehServidorLocal()) return { papel: { texto: 'O papel fica em Vencimentos, na nuvem', detalhe: null, abrir: null, botao: null }, papeis: [] };
+  if (ehServidorLocal()) return { ...NENHUM, papel: { texto: 'O papel fica em Vencimentos, na nuvem', detalhe: null, abrir: null, botao: null } };
   const todos = await guardados(ex, u.tenantId, s);
-  if (!todos.length) return { papel: { texto: 'Ainda não está em Vencimentos', detalhe: 'Sem ele, o fiscal não tem o que ver', abrir: '/vencimentos', botao: 'Guardar em Vencimentos' }, papeis: [] };
+  if (!todos.length) return { ...NENHUM, papel: { texto: 'Ainda não está em Vencimentos', detalhe: 'Sem ele, o fiscal não tem o que ver', abrir: '/vencimentos', botao: 'Guardar em Vencimentos' } };
   // O que só o presidente abre não aparece para o gerente, nem como "falta".
   const abre = u.categoria === 'presidente' ? todos : todos.filter(gerenteVe);
   if (!abre.length) return NENHUM;
@@ -57,6 +59,7 @@ export async function papelDoServico(ex: Executor, u: Pick<AuthUser, 'tenantId' 
       botao: 'Abrir o papel',
     },
     papeis: abre.length > 1 ? abre.map((p) => ({ id: p.id, nome: p.venceEm ? `${p.nome}, até ${diaInteiro(p.venceEm)}` : p.nome })) : [],
+    escolhido: dele?.id ?? null,
   };
 }
 

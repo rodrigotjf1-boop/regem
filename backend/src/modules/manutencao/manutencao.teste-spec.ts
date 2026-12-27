@@ -1,7 +1,10 @@
 // SÓ PARA SPECS — a manutenção de verdade num Postgres de teste, em cima do apoio da cozinha: o cadastro de aparelhos é um só. Toda chamada
 // passa pela ROTA (`pelaRota`): a loja sai do `@UnidadeAtual()` e o corpo passa pela porta, como na API. O relógio é parado onde o teste quer.
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { AuthUser } from '../../auth/auth-user';
+import { repetirNaCorridaDeCatalogo, TRAVA_DA_EMPRESA } from '../../common/corrida-de-catalogo';
 import { pelaRota, type PedidoDeTeste } from '../../common/pela-rota.teste-spec';
 import { abrirACozinha } from '../cozinha/cozinha.teste-spec';
 import { type CozinhaMudou, EVENTO_DA_COZINHA } from '../cozinha/cozinha.comum';
@@ -127,6 +130,24 @@ export async function abrirAManutencao(url: string) {
   const anotar = async (p: Portas, que: 'feito' | 'falha' | 'desfazer', id: string, corpo: any) => p[que](id, { versao: await versaoDoServico(p, id), ...corpo });
   const mudarOsAjustes = async (p: Portas, corpo: any) => p.mudarAjustes({ versao: (await p.ajustes(corpo.lojaId ? { lojaId: corpo.lojaId } : {})).ajustes.versao, ...corpo });
 
+  /** Os papéis de Vencimentos são só da nuvem, e o banco do CI é montado como o de uma loja: quem testa como nuvem cria a tabela (ERR-329). */
+  const comOsPapeis = () =>
+    repetirNaCorridaDeCatalogo(async () => {
+      const cliente = await c.pool.connect();
+      try {
+        await cliente.query('begin');
+        await cliente.query(TRAVA_DA_EMPRESA);
+        const { rows } = await cliente.query(`select to_regclass('vencimento_papel') is not null as existe`);
+        if (!rows[0].existe) await cliente.query(readFileSync(join(__dirname, '../../../../database/migrations/602_vencimentos.sql'), 'utf8'));
+        await cliente.query('commit');
+      } catch (e) {
+        await cliente.query('rollback').catch(() => undefined);
+        throw e;
+      } finally {
+        cliente.release();
+      }
+    });
+
   /** Quantas linhas cada tabela da manutenção, e a do cadastro, tem nesta empresa. */
   const quantas = async (t: string): Promise<Record<string, number>> => {
     const achadas: Record<string, number> = {};
@@ -148,10 +169,11 @@ export async function abrirAManutencao(url: string) {
     versaoDoServico,
     anotar,
     mudarOsAjustes,
+    comOsPapeis,
     quantas,
     fechar: async () => {
       for (const t of empresas)
-        for (const tabela of [...TABELAS_DA_MANUTENCAO, 'pedido_manutencao', 'tarefa_instancia', 'tarefa_def']) await c.q(`delete from ${tabela} where tenant_id = $1`, [t]).catch(() => undefined);
+        for (const tabela of [...TABELAS_DA_MANUTENCAO, 'pedido_manutencao', 'tarefa_instancia', 'tarefa_def', 'vencimento_papel']) await c.q(`delete from ${tabela} where tenant_id = $1`, [t]).catch(() => undefined);
       await c.fechar();
     },
   };
