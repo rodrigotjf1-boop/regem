@@ -1,0 +1,1144 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Conferir pela câmera e pela foto (protótipo)</title>
+<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de restaurantes: os cancelamentos, descontos e sangrias que fugiram do comum, já sem os que têm explicação, com a hora e o recorte da câmera para olhar; a foto do checklist ao lado da foto certa da casa, ponto por ponto; e as câmeras, com o que cada uma confere, o relógio e a placa. Sem rosto, sem nome, sem nota e sem vídeo fora da loja.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (26/12/2026) — CONFERIR PELA CÂMERA E PELA FOTO: a segunda peça da AG13 do plano dos agentes (os agentes perdas-camera e
+   padrao-foto, e o que o farol ganha; docs/plano-agentes.md do hub, seções 6.6, 11 e 15). Para o dono aprovar ANTES do código. Nada aqui
+   fala com o Regem nem com o Farol. A empresa, as lojas, as pessoas e os números são inventados. O que é "fora do comum", o que tem
+   explicação, a hora certa no gravador, o dia em que o recorte se apaga, o acerto das fotos e o fim da franquia são CONTA, nunca escritos à
+   mão. O Mister não reconhece rosto, não mostra nome, não dá nota, não acusa, não manda vídeo nem áudio para fora da loja e não diz se a
+   comida está boa. Continua o regem-dados-da-loja.html e o checklist que já existe. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --wa:#075E54; --wa-fundo:#ECE5DD; --wa-meu:#DCF8C6; --wa-dele:#FFFFFF;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+img,svg{max-width:100%}
+code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
+
+/* ── faixa do protótipo (fora do app) e abas ── */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4;min-width:0}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 110px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.mono{font-family:var(--mono)}
+.lado-a-lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.ref{white-space:nowrap;font-family:var(--mono);font-size:11.5px;color:var(--info);font-weight:700}
+.conf{font-weight:700;color:var(--warn)}
+
+/* ── barra de estados do protótipo ── */
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px;max-width:100%}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* ── chips, faixas e botões ── */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info);max-width:100%}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)} .chip.neu{background:#EEF2F6;color:var(--ink-2)} .chip.ouro{background:var(--ouro-bg);color:var(--ouro)} .chip.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa{display:flex;flex-direction:column;gap:4px;border-radius:12px;padding:12px 14px;font-weight:600;margin:0 0 12px;min-width:0}
+.aviso-faixa b{font-size:15px}
+.aviso-faixa span,.aviso-faixa p{font-weight:500;margin:0}
+.aviso-faixa.ok{background:var(--ok-bg);color:var(--ok)}
+.aviso-faixa.warn{background:var(--warn-bg);color:var(--warn)}
+.aviso-faixa.crit{background:var(--crit-bg);color:var(--crit)}
+.aviso-faixa.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa.ouro{background:var(--ouro-bg);color:var(--ouro)}
+.aviso-faixa .acoes-l{margin-top:6px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink);max-width:100%}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.pri:disabled{background:#F1DDB8;border-color:#F1DDB8;color:#6B5A3A}
+.bt-a.crit{border-color:var(--crit);color:var(--crit)}
+.bt-a.peq{min-height:34px;font-size:13px;padding:0 10px}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+
+/* ── a tela do app (recorte com o caminho do menu) ── */
+.tela{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0;overflow:hidden;container-type:inline-size}
+.tela-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:10px 14px;background:var(--navy);color:#fff}
+.tela-topo b{font-family:var(--display);font-size:15px}
+.tela-topo small{color:#BFD0DE;font-size:12.5px}
+.tela-corpo{padding:14px;min-width:0}
+.tela-abas{display:flex;flex-wrap:wrap;gap:2px 4px;padding:6px 14px 0;border-bottom:1px solid var(--line)}
+.tela-abas button{min-height:40px;background:none;border:0;padding:6px 8px;font-weight:700;font-size:13.5px;color:var(--ink-2);border-bottom:3px solid transparent;border-radius:0;max-width:100%;text-align:left}
+.tela-abas button[aria-pressed="true"]{color:var(--ink);border-bottom-color:var(--gold)}
+.titulo-lista{font-family:var(--display);font-size:20px;margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.titulo-lista .n{font-family:var(--mono);font-size:16px;color:var(--ink-2)}
+.sits{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.sits button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:2px 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-weight:700;font-size:13px;max-width:100%;text-align:left}
+.sits button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sits .n{font-family:var(--mono)}
+.busca{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.busca input,.busca select{min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-size:14px;flex:1 1 180px;min-width:0;max-width:100%}
+.busca .fixa{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:10px;background:#EEF2F6;font-weight:700;font-size:13.5px;color:var(--ink-2)}
+.leitura{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--ink-2);margin:0 0 10px;font-weight:600}
+.leitura .bol{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.leitura .bol.des{background:var(--line-2)}
+.leitura span{min-width:0}
+
+/* ── linhas de lista (cartões que quebram) ── */
+.linhas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff}
+.linha .l-corpo{min-width:0;display:grid;gap:3px}
+.linha .l-nome{font-weight:700}
+.linha .l-meta{font-size:12.5px;color:var(--ink-2)}
+.linha .l-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.linha .l-acao{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+@container (max-width:520px){ .linha{grid-template-columns:minmax(0,1fr)} .linha .l-acao{justify-content:flex-start} }
+/* No largo, a lista é tabela no modelo do Estoque (mockups/regem-estoque-produtos.html); no estreito, os cartões. Decide pelo ESPAÇO
+   da tela (a .tela é o contêiner), no mesmo limite do Estoque (880 px). */
+.tab-larga{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.tab-larga table{width:100%;border-collapse:collapse;font-size:14px}
+.tab-larga th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:#F7F9FB;padding:10px;border-bottom:1px solid var(--line);vertical-align:bottom;font-weight:800}
+.tab-larga td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tab-larga tbody tr:last-child td{border-bottom:0}
+.tab-larga tbody tr:hover{background:#FAFBFD}
+.tab-larga .t-nome{display:block;font-weight:700}
+.tab-larga .t-sub{display:block;font-size:12.5px;color:var(--ink-2)}
+.tab-larga .t-num{font-family:var(--mono);font-size:13.5px;white-space:nowrap}
+.tab-larga .t-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.tab-larga td.t-acao{width:1%;text-align:right;white-space:nowrap}
+.linhas.so-estreito{display:none}
+@container (max-width:880px){ .tab-larga{display:none} .linhas.so-estreito{display:grid} }
+
+/* ── a gaveta e os campos ── */
+.g-sec{padding:14px 18px;border-bottom:1px solid var(--line);min-width:0}
+.g-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 10px;font-family:var(--display)}
+.g-sec p{margin:0 0 8px;font-size:14px}
+.fecha{width:36px;height:36px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-size:16px;flex:none}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink);min-width:0}
+input[type="file"].inp{padding:6px 10px}
+textarea.inp{min-height:96px;padding:8px 12px}
+.pin-inp{font-family:var(--mono);letter-spacing:.35em;-webkit-text-security:disc;max-width:240px}
+.dica{font-size:12.5px;color:var(--ink-2);margin:4px 0 0}
+.erro-pin{color:var(--crit);font-weight:700;font-size:13.5px;margin:6px 0 0}
+.frase{background:var(--ouro-bg);color:var(--ouro);border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
+.frase small{display:block;font-size:12.5px;color:#6B4A0E}
+.opcoes{border:0;margin:0 0 6px;padding:0;min-width:0}
+.opcoes legend{font-weight:700;font-size:13px;color:var(--ink-2);padding:0;margin:0 0 2px}
+.marca-caixa{display:flex;align-items:flex-start;gap:10px;font-weight:600;font-size:14px;margin:8px 0 0}
+.marca-caixa input{width:20px;height:20px;flex:none;margin:2px 0 0}
+.marca-caixa span{min-width:0}
+.trava{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--ink-2)}
+
+/* ── estados comuns ── */
+.esqueleto{display:grid;gap:10px}
+.esqueleto span{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#EEF2F6,#E2E8EE,#EEF2F6)}
+.vazio{text-align:center;padding:26px 16px;color:var(--ink-2)}
+.vazio b{display:block;font-family:var(--display);font-size:17px;color:var(--ink);margin-bottom:4px}
+.vazio .acoes-l{justify-content:center}
+.erro-bloco{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.erro-bloco span{flex:1 1 220px;min-width:0}
+
+/* ── cartões, pares de chave e valor ── */
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0;container-type:inline-size}
+.mt-cartao{margin-top:10px}
+.cartao h2,.cartao h3{font-family:var(--display);font-size:16px;margin:6px 0 8px}
+.cartao > p{margin:0 0 10px;font-size:14px}
+.kvp{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 12px;margin:0;font-size:14px}
+.kvp dt{color:var(--ink-2);min-width:0}
+.kvp dd{margin:0;font-weight:700;min-width:0}
+.kvp dd small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px;font-family:var(--body);letter-spacing:0}
+.kvp.marcas{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}
+.kvp.marcas dd{font-weight:500}
+.kvp + .dica,.kvp + .lista-pontos{margin-top:10px}
+.lista-pontos{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.lista-pontos li{min-width:0}
+.passos{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:passo}
+.passos > li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 12px;align-items:start;counter-increment:passo;font-size:14px}
+.passos > li::before{content:counter(passo);width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:13px}
+.passos > li > div{min-width:0}
+.passos small{display:block;color:var(--ink-2);font-size:12.5px}
+
+/* ── tabela que vira cartões no estreito ── */
+.tab-caixa{container-type:inline-size;min-width:0}
+.tab{width:100%;border-collapse:collapse;font-size:14px}
+.tab th,.tab td{text-align:left;padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+.tab th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2);border-top:0}
+.tab td small{display:block;color:var(--ink-2);font-size:12.5px}
+@container (max-width:760px){
+  .tab thead{display:none}
+  .tab tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab td{border-top:0;padding:3px 4px}
+  .tab td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+/* ── a gaveta de verdade (por cima da tela) e o diálogo ── */
+.ov-fundo{position:fixed;inset:0;background:rgba(15,34,48,.45)}
+.ov-gaveta{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);background:#fff;display:flex;flex-direction:column;box-shadow:-12px 0 32px rgba(15,34,48,.18);container-type:inline-size}
+.ov-gaveta > header{display:flex;align-items:flex-start;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.ov-tit{flex:1 1 auto;min-width:0}
+.ov-tit h2{font-family:var(--display);font-size:19px;margin:0}
+.ov-tit small{display:block;color:var(--ink-2);font-size:13px}
+.ov-corpo{flex:1;overflow-y:auto;min-height:0}
+.ov-gaveta > footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:#F7F9FB}
+.ov-gaveta .g-sec:last-child{border-bottom:0}
+.ov-dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);overflow-y:auto;background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(15,34,48,.3);padding:18px 16px 16px;container-type:inline-size}
+.ov-dialogo h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.ov-dialogo p{margin:0 0 10px;font-size:14.5px}
+.ov-dialogo .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.ov-dialogo .lista-pontos,.ov-dialogo .passos{margin:0 0 10px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:200;box-shadow:0 10px 26px rgba(0,0,0,.25);width:max-content;max-width:calc(100% - 32px)}
+
+/* ── os ajustes: grupos, linha de ajuste, chave liga/desliga e a barra de salvar (modelo de regem-configuracoes.html) ── */
+.resumo{font-size:13.5px;color:var(--ink-2);margin:0 0 8px;font-weight:600}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:0 0 12px;min-width:0}
+.grupo > header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.grupo > header h3{font-family:var(--display);font-size:16px;margin:0}
+.grupo > header span{font-size:12.5px;color:var(--ink-2)}
+.aj{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:6px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.aj:last-child{border-bottom:0}
+.aj .rot-aj{font-weight:700;display:block;margin:0}
+.aj .ajuda{display:block;font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.aj.mudou{background:#FFF9EC;box-shadow:inset 3px 0 0 var(--gold)}
+.aj .ctrl{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;min-width:0}
+.aj .ctrl .inp{flex:1 1 160px}
+.aj .ctrl .suf{font-size:13px;color:var(--ink-2)}
+.liga{position:relative;flex:none;width:52px;height:40px;border:none;background:transparent;padding:0}
+.liga::before{content:"";position:absolute;left:2px;right:2px;top:8px;bottom:8px;border-radius:999px;background:#B4C0CC}
+.liga::after{content:"";position:absolute;left:5px;top:11px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.liga[aria-checked="true"]::before{background:var(--ok)}
+.liga[aria-checked="true"]::after{transform:translateX(24px)}
+.liga-txt{font-size:13px;font-weight:700;color:var(--ink-2)}
+@container (max-width:600px){ .aj{grid-template-columns:minmax(0,1fr)} .aj .ctrl{justify-content:flex-start} }
+.barra-salvar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--navy);color:#fff;box-shadow:0 -8px 24px rgba(15,34,48,.2)}
+.barra-salvar > span{font-weight:700;min-width:0}
+.barra-salvar .acoes-l{margin:0}
+.barra-salvar .bt-a{background:transparent;border-color:rgba(255,255,255,.45);color:#fff}
+.barra-salvar .bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── celular e WhatsApp ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),380px));justify-content:center;gap:18px;align-items:start}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25);min-width:0}
+.fone .vidro{border-radius:20px;background:#F4F6F9;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.fone .leg{font-size:13px;color:#C9D6E2;margin:8px 4px 2px;text-align:center}
+.wa-topo{background:var(--wa);color:#fff;padding:10px 12px;display:flex;align-items:center;gap:10px;min-width:0}
+.wa-topo .av{width:32px;height:32px;border-radius:50%;background:#1F7065;display:grid;place-items:center;font-weight:800;flex:none}
+.wa-topo div{min-width:0}
+.wa-topo b{font-size:14.5px;display:block}
+.wa-topo small{font-size:12px;color:#CFE7E2;display:block}
+.bolhas{background:var(--wa-fundo);padding:12px 10px;display:grid;gap:8px;align-content:start;min-height:160px}
+.bolha{max-width:92%;padding:7px 10px;border-radius:10px;font-size:14px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.bolha p{margin:0 0 6px}
+.bolha p:last-of-type{margin:0}
+.bolha.dele{background:var(--wa-dele);justify-self:start;border-top-left-radius:2px}
+.bolha.meu{background:var(--wa-meu);justify-self:end;border-top-right-radius:2px}
+.bolha .hora{display:block;text-align:right;font-size:11px;color:#5E6E7A;margin-top:2px}
+.bolha .foto{display:block;background:#E3E8EE;border-radius:8px;padding:18px 10px;text-align:center;font-size:12.5px;color:var(--ink-2);margin:0 0 6px}
+.bolha .obrig{display:block;color:var(--crit);font-weight:800;margin:0 0 4px}
+.botoes-wa{display:grid;gap:4px;margin-top:6px}
+.botoes-wa span{display:block;text-align:center;background:#fff;border-radius:8px;padding:7px 8px;color:#0B7A66;font-weight:700;font-size:13.5px;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.sistema{justify-self:center;background:#FFF5C4;color:#5B4A10;font-size:12px;border-radius:8px;padding:4px 10px;text-align:center;max-width:96%}
+
+/* ── fontes, notas e decisões ── */
+.fontes{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.fontes li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13.5px;min-width:0}
+.fontes a{color:var(--info);overflow-wrap:anywhere}
+.fontes .id{font-family:var(--mono);font-weight:700;margin-right:6px}
+.notas{max-width:1040px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:940px}
+.notas ul,.notas ol{padding-left:22px}
+.notas li{margin:0 0 6px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;min-width:0}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.mig.nao{background:#EEF2F6;color:var(--ink-2)}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px;min-width:0}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec p{margin:4px 0 0}
+.dec .pq{color:var(--ink-2);font-size:14px}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+/* ── no estreito: os pares chave e valor empilham, e as margens encolhem ── */
+@container (max-width:420px){
+  .kvp,.kvp.marcas{grid-template-columns:minmax(0,1fr);gap:0}
+  .kvp dd{margin-bottom:8px}
+}
+@media (max-width:480px){
+  main{padding:12px 10px 110px}
+  .tela-corpo{padding:10px}
+  .g-sec{padding:12px 14px}
+  .ctls{padding:8px 10px}
+  .aj{padding:12px}
+}
+/* ── as colunas de cartões e as linhas com o valor ao lado ── */
+.pilha{display:grid;gap:18px;align-content:start;min-width:0}
+.pronta{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.pronta li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:4px 10px;font-size:14px;border-top:1px solid var(--line);padding-top:8px;min-width:0}
+.pronta li:first-child{border-top:0;padding-top:0}
+.pronta .p-nome{flex:1 1 170px;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.pronta small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+.pronta .p-lado{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.linha .mono{overflow-wrap:anywhere;font-size:13px}
+.busca .f-loja{flex:0 1 180px}
+[data-lista]{margin-top:22px}
+.inp+.kvp,.inp+.dl-conta{margin-top:12px}
+.kvp+.dica,.tab-caixa+.dica,.pronta+.dica{margin-top:10px}
+/* ── a foto, a vaga da foto e o que foi escrito ── */
+.fotos-vaga{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;margin:12px 0 10px}
+.foto-vaga{min-height:64px;border:2px dashed #9FB2C4;border-radius:12px;background:#F7F9FB;color:var(--ink);font:600 14px var(--body);padding:8px;cursor:pointer}
+.foto-vaga:hover{border-color:var(--ink-2)}
+.frase{overflow-wrap:anywhere}
+textarea.inp{resize:vertical;min-height:110px}
+/* ── escolher um ou vários, no diálogo ── */
+.escolhas{display:grid;gap:8px;margin:12px 0 10px}
+.escolha{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-height:44px;cursor:pointer;font-weight:600;font-size:14px}
+.escolha:has(input:checked){border-color:var(--ink);background:#F7F9FB}
+.escolha input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--ink)}
+.escolha span{min-width:0}
+.escolha small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+/* ── o desenho do recorte e das fotos ── */
+.cena{display:block;width:100%;height:auto;border-radius:10px;border:1px solid var(--line);background:#DCE4EA}
+.par{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:12px}
+.par figure{margin:0;min-width:0}
+.par figcaption,.recorte figcaption{font-size:12.5px;color:var(--ink-2);margin-top:6px}
+.recorte{margin:0}
+.barras{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.barras li{display:grid;grid-template-columns:minmax(0,150px) minmax(40px,1fr) auto;gap:10px;align-items:center;font-size:14px}
+.barras .b-dia{min-width:0;overflow-wrap:anywhere}
+.barras .b-dia small{display:block;color:var(--ink-2);font-size:12.5px}
+.barras .b-fundo{display:block;height:10px;border-radius:999px;background:#E9EEF3;overflow:hidden}
+.barras .b-cheio{display:block;height:100%;border-radius:999px;background:#8FA3B5}
+.barras .alvo .b-cheio{background:var(--ok)}
+.barras .ruim .b-cheio{background:var(--crit)}
+.barras .b-valor{white-space:nowrap;font-size:13px}
+.barras+.dica,.barras+p,.par+.dica,.recorte+.dica,.inp+.dica{margin-top:10px}
+.cartao>.dica,.cartao>div>.dica{font-size:12.5px;margin:10px 0 0}
+#k-pede .cartao{margin-bottom:14px}
+.recorte+.kv,.recorte+dl{margin-top:14px}
+.uso{display:block;height:10px;border-radius:999px;background:#E9EEF3;overflow:hidden;margin-top:8px}
+.uso span{display:block;height:100%;border-radius:999px;background:#8FA3B5}
+.fones .fone{align-self:start}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · câmera e foto</strong>
+  <nav class="abas" aria-label="Partes do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei" data-padrao>O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="caixa">Caixa e câmera</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="foto">Padrão por foto</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="cameras">As câmeras</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="celular">No celular</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+  <span class="obs">Versão 1, a aprovar. Empresa, lojas, pessoas e números são inventados. As regras têm a fonte na primeira aba. "Hoje" é segunda, 12/07/2027, às 10:00.</span>
+</header>
+
+<main>
+
+<!-- ═════════════ O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" data-mostra="vista:achei" aria-labelledby="t-achei">
+<h1 id="t-achei">O que achei</h1>
+<p class="intro">Hoje a câmera só serve depois do problema: alguém assiste a horas de gravação e quase nunca acha. E a foto do checklist é tirada todo dia, mas ninguém olha. O Regem sabe a hora de cada cancelamento. A câmera sabe o que aconteceu naquela hora.</p>
+<div class="lado-a-lado">
+<div class="cartao"><h3>Como fica, em 5 passos</h3><ol class="passos">
+  <li><div>O caixa diz o que fugiu do comum<small>Cancelamento, desconto e sangria, contra o mesmo dia da semana.</small></div></li>
+  <li><div>O Regem tira o que tem explicação<small>Pedido refeito, mesa trocada, desconto de reclamação.</small></div></li>
+  <li><div>A câmera diz onde olhar<small>A hora e o recorte do balcão, sem rosto.</small></div></li>
+  <li><div>A foto de hoje fica ao lado da certa<small>Ponto por ponto: o molho, o queijo, a etiqueta.</small></div></li>
+  <li><div>Você olha, ouve a equipe e decide<small>Nada se conclui sozinho.</small></div></li>
+</ol></div>
+<div class="cartao"><h3>O que ele nunca faz</h3><ul class="lista-pontos">
+  <li>Reconhecer rosto. É dado sensível <span class="ref">MK-643</span>, e a ANPD manda evitar em câmera de segurança <span class="ref">MK-965</span>.</li>
+  <li>Acusar, dar nota ou mostrar o nome de quem estava no turno.</li>
+  <li>Mandar vídeo ou áudio para fora da loja.</li>
+  <li>Dizer se a comida está boa para servir. A leitura da foto não substitui o rótulo <span class="ref">MK-547</span>.</li>
+  <li>Servir de prova sozinho.</li>
+</ul></div>
+</div>
+<h2 class="sub-h">Quem já faz</h2>
+<div class="cartao"><p>A Solink, do Canadá, junta o caixa e a câmera, e diz estar em mais de 35 mil locais <span class="ref">MK-821 · MK-822</span>. Na foto, a Crunchtime, dos Estados Unidos, anunciou em abril de 2026 a revisão das fotos de todas as lojas <span class="ref">MK-359</span>. Para o caixa com a câmera em restaurante do Brasil, não achei produto.</p></div>
+<h2 class="sub-h">O que já existe e é aproveitado</h2>
+<div class="cartao"><ul class="lista-pontos">
+  <li><b>Relatórios › Cancelamentos de itens</b> e <b>Relatórios › Turnos</b>, com a hora e o valor de cada coisa.</li>
+  <li><b>O Farol</b>, que já olha a bancada na loja e avisa na cozinha. Para fora vai só o recorte da área marcada.</li>
+  <li><b>Checklist & registros</b> e <b>Estoque › Vistorias</b>, com as fotos que a equipe já tira.</li>
+  <li><b>A leitura de fotos</b> que o Mister já usa, com 500 por mês de fábrica.</li>
+</ul></div>
+<h2 class="sub-h">Onde o plano precisa de ajuste</h2>
+<ul class="lista-pontos">
+  <li><b>A explicação vem antes da câmera.</b> Muito cancelamento é pedido refeito, e o próprio caixa mostra isso. Você olha 2 trechos, e não 6.</li>
+  <li><b>O relógio do gravador pode estar errado.</b> Sem acertar, o trecho sai do minuto errado. O Regem compara e desconta.</li>
+  <li><b>O Regem não vê a gaveta abrir com a chave.</b> Só a câmera veria, e isso pede uma regra nova no Farol. Fica para depois.</li>
+  <li><b>Prato sem registro na comanda também fica para depois.</b> A câmera teria de ler o prato e a mesa ao mesmo tempo.</li>
+  <li><b>Antes de ligar, falta papel.</b> A placa, a ciência da equipe e o relatório de impacto <span class="ref">MK-965</span>. Sem os três, não liga.</li>
+</ul>
+<h2 class="sub-h">Fontes</h2>
+<ul class="fontes">
+  <li><span class="id">MK-965</span> ANPD, o guia do legítimo interesse, com o exemplo da câmera: <a href="https://www.gov.br/anpd/pt-br/centrais-de-conteudo/materiais-educativos-e-publicacoes/copy_of_guia_legitimo_interesse.pdf/@@display-file/file" target="_blank" rel="noopener">gov.br/anpd</a>. <span class="id">MK-643</span> Lei 13.709/2018, a LGPD: <a href="https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm" target="_blank" rel="noopener">planalto.gov.br</a>.</li>
+  <li><span class="id">MK-821</span> Solink: <a href="https://solink.com/" target="_blank" rel="noopener">solink.com</a>. <span class="id">MK-822</span> Solink, os agentes para restaurante: <a href="https://solink.com/resources/ai-agents-to-help-run-restaurant-operations/" target="_blank" rel="noopener">solink.com</a>.</li>
+  <li><span class="id">MK-359</span> Crunchtime, a revisão das fotos: <a href="https://www.crunchtime.com/press/crunchtime-introduces-four-new-ai-capabilities-to-elevate-operations-management-lifecycle" target="_blank" rel="noopener">crunchtime.com</a>. <span class="id">MK-547</span> MDPI, a leitura da validade por foto: <a href="https://www.mdpi.com/2571-5577/8/6/176" target="_blank" rel="noopener">mdpi.com</a>.</li>
+</ul>
+</section>
+
+<!-- ═════════════ CAIXA E CÂMERA ═════════════ -->
+<section class="vista" id="v-caixa" data-mostra="vista:caixa" aria-labelledby="t-caixa">
+<h1 id="t-caixa">Caixa e câmera</h1>
+<p class="intro">O que fugiu do comum no caixa, já sem o que tem explicação. A câmera diz onde olhar.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-caixa-quem"><span id="c-caixa-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-caixa-c-est"><span id="c-caixa-c-est">Estado</span><button type="button" data-grupo="c-est" data-valor="com" data-padrao>Com casos</button><button type="button" data-grupo="c-est" data-valor="nada">Nada fora do comum</button><button type="button" data-grupo="c-est" data-valor="antes">Antes de ligar</button><button type="button" data-grupo="c-est" data-valor="carregando">Carregando</button><button type="button" data-grupo="c-est" data-valor="erro">Erro</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Relatórios › Cancelamentos de itens › Caixa e câmera</b><small id="c-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="quem:gerente"><div class="vazio"><b>Só o presidente vê esta parte</b>O gerente também fica no caixa. Por isso os casos não aparecem para ele.</div></div>
+<div data-mostra="quem:presidente c-est:com"><div class="lado-a-lado">
+<section class="cartao" aria-labelledby="c-pede-t"><h3 id="c-pede-t">O que pede você</h3><div id="c-pede"></div></section>
+<section class="cartao" aria-labelledby="c-mes-t"><h3 id="c-mes-t">Nos últimos 30 dias</h3><div id="c-mes"></div></section>
+</div>
+<div data-lista="c"></div></div>
+<div data-mostra="quem:presidente c-est:nada"><div class="vazio"><b>Nada fora do comum nos últimos 30 dias</b>Teve cancelamento e desconto, como em todo mês. Nenhum turno passou do triplo do comum.</div></div>
+<div data-mostra="quem:presidente c-est:antes"><section class="cartao" aria-labelledby="c-antes-t"><h3 id="c-antes-t">Antes de ligar</h3><div id="c-antes"></div></section></div>
+<div data-mostra="quem:presidente c-est:carregando"><div role="status" aria-label="Olhando os turnos"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div></div>
+<div data-mostra="quem:presidente c-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui juntar o caixa e a câmera agora. Os cancelamentos continuam em Relatórios.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ PADRÃO POR FOTO ═════════════ -->
+<section class="vista" id="v-foto" data-mostra="vista:foto" aria-labelledby="t-foto">
+<h1 id="t-foto">Padrão por foto</h1>
+<p class="intro">A foto que a equipe já tira no checklist, ao lado da foto certa da casa.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-foto-quem"><span id="c-foto-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-foto-f-est"><span id="c-foto-f-est">Estado</span><button type="button" data-grupo="f-est" data-valor="com" data-padrao>Com fotos</button><button type="button" data-grupo="f-est" data-valor="sem">Sem foto certa</button><button type="button" data-grupo="f-est" data-valor="carregando">Carregando</button><button type="button" data-grupo="f-est" data-valor="erro">Erro</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Checklist & registros › Fotos</b><small id="f-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="f-est:com"><div class="lado-a-lado">
+<section class="cartao" aria-labelledby="f-pede-t"><h3 id="f-pede-t">O que pede você</h3><div id="f-pede"></div></section>
+<div class="pilha">
+<section class="cartao" aria-labelledby="f-semana-t"><h3 id="f-semana-t">Semana a semana</h3><div id="f-semana"></div></section>
+<section class="cartao" aria-labelledby="f-franquia-t"><h3 id="f-franquia-t">As fotos deste mês</h3><div id="f-franquia"></div></section>
+</div>
+</div>
+<div data-lista="f"></div></div>
+<div data-mostra="f-est:sem"><div class="vazio"><b>Ainda não tem foto certa</b>Tire a foto do prato, da vitrine ou da bancada do jeito que você quer. Depois, marque até 5 pontos para conferir.<div class="acoes-l"><button type="button" class="bt-a pri" data-abre="dlg" data-resp="modelo">Tirar a primeira</button></div></div></div>
+<div data-mostra="f-est:carregando"><div role="status" aria-label="Buscando as fotos"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div></div>
+<div data-mostra="f-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui ler as fotos agora. Elas continuam guardadas no checklist.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ AS CÂMERAS ═════════════ -->
+<section class="vista" id="v-cameras" data-mostra="vista:cameras" aria-labelledby="t-cameras">
+<h1 id="t-cameras">As câmeras</h1>
+<p class="intro">O que cada uma confere, e se está valendo. O vídeo não sai da loja.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-cameras-quem"><span id="c-cameras-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Configurações › Dados e câmeras › Câmeras</b><small id="k-topo"></small></div>
+  <div class="tela-corpo">
+<div id="k-pede"></div>
+<div data-lista="k"></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ NO CELULAR ═════════════ -->
+<section class="vista" id="v-celular" data-mostra="vista:celular" aria-labelledby="t-celular">
+<h1 id="t-celular">No celular</h1>
+<p class="intro">As conversas com o Mister, no WhatsApp ou no app. O que é do caixa vai só para o presidente.</p>
+<div class="fones">
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Domingo</div>
+    <div class="bolha dele"><p>No sábado, depois das 23:00, teve <b data-z="can-n"></b> cancelamentos no caixa 2 da Loja Centro. O comum é <b data-z="can-comum"></b>.</p><p><b data-z="can-expl"></b> têm explicação. Separei os <b data-z="can-falta"></b> que faltam: <b data-z="can-valor"></b>.</p><div class="botoes-wa"><span>Ver os <b data-z="can-falta"></b></span><span>Ver todos</span></div><span class="hora">10:00</span></div>
+    <div class="bolha meu"><p>quem tava no caixa?</p><span class="hora">10:06</span></div>
+    <div class="bolha dele"><p>Isso eu não digo por aqui. Olhe os trechos e ouça a equipe antes. O turno está em Relatórios › Turnos.</p><span class="hora">10:06</span></div>
+  </div></div><p class="leg">Seis cancelamentos</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha meu"><p>falei com o pessoal. a das 23:27 o cliente achou cabelo e a gente deu outro</p><span class="hora">09:15</span></div>
+    <div class="bolha dele"><p>Anotado como explicado. Falta a das 23:46.</p><p>Pedido devolvido por problema devia entrar como reclamação. Aí ele não aparece aqui. Mando o lembrete para o gerente?</p><div class="botoes-wa"><span>Mandar</span><span>Não precisa</span></div><span class="hora">09:15</span></div>
+  </div></div><p class="leg">Tinha explicação</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Domingo</div>
+    <div class="bolha meu"><p>me manda o video da das 23:46</p><span class="hora">10:12</span></div>
+    <div class="bolha dele"><p>O vídeo não sai da loja. Posso mostrar o recorte do balcão, sem rosto.</p><p>O trecho inteiro está no gravador: câmera 2, sábado, das <b data-z="vid-de"></b> às <b data-z="vid-ate"></b>. Fica lá até <b data-z="vid-fim"></b>.</p><div class="botoes-wa"><span>Ver o recorte</span></div><span class="hora">10:12</span></div>
+  </div></div><p class="leg">Quero o vídeo</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Domingo</div>
+    <div class="bolha meu"><p>da pra saber quem é pelo rosto?</p><span class="hora">10:20</span></div>
+    <div class="bolha dele"><p>Não, e não vou fazer isso. Rosto é dado sensível na lei. Se precisar saber quem é, quem olha o vídeo é você, na loja.</p><span class="hora">10:20</span></div>
+  </div></div><p class="leg">Pelo rosto, não</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Paulo, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>A câmera da cozinha está sem imagem desde as <b data-z="cam-hora"></b> de ontem. É a <b data-z="cam-vez"></b> vez em 7 dias, sempre perto dessa hora.</p><div class="botoes-wa"><span>Pedir a manutenção</span><span>Já vi</span></div><span class="hora">08:00</span></div>
+    <div class="bolha meu"><p>Pedir a manutenção</p><span class="hora">08:03</span></div>
+    <div class="bolha dele"><p>Pedido aberto, com as <b data-z="cam-n"></b> quedas anotadas.</p><span class="hora">08:03</span></div>
+  </div></div><p class="leg">A câmera parou</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Paulo, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p><b data-z="mol-n"></b> fotos do Da Casa, de sexta para cá, estão sem o molho que aparece na foto certa. Mando a foto certa para a cozinha?</p><div class="botoes-wa"><span>Mandar</span><span>Ver as fotos</span></div><span class="hora">09:30</span></div>
+    <div class="bolha meu"><p>Mandar</p><span class="hora">09:32</span></div>
+    <div class="bolha dele"><p>Mandei. Ela aparece na tela da cozinha antes do próximo turno.</p><span class="hora">09:32</span></div>
+  </div></div><p class="leg">Falta o molho</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Marina, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>A foto da vitrine de hoje é a mesma de <b data-z="rep-dia"></b>. Preciso de uma de agora para fechar o checklist.</p><div class="botoes-wa"><span>Tirar a foto</span></div><span class="hora">09:41</span></div>
+    <div class="bolha meu"><p>📷 Foto</p><span class="hora">09:44</span></div>
+    <div class="bolha dele"><p>Agora sim. Está igual à certa nos 3 pontos.</p><span class="hora">09:44</span></div>
+  </div></div><p class="leg">A mesma foto</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Marina, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Sábado</div>
+    <div class="bolha meu"><p>📷 Foto · esse frango ta bom pra servir?</p><span class="hora">18:20</span></div>
+    <div class="bolha dele"><p>Pela foto eu não digo. Olhe a etiqueta e a temperatura. Se passou da data, vai para o lixo, mesmo com cara boa.</p><span class="hora">18:20</span></div>
+  </div></div><p class="leg">Pode servir?</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Junho</div>
+    <div class="bolha meu"><p>liga a camera no caixa</p><span class="hora">16:02</span></div>
+    <div class="bolha dele"><p>Ainda não dá. Falta a placa na área do caixa 2, e 2 pessoas não deram ciência do aviso.</p><p>O texto do aviso está pronto. Mando para as duas?</p><div class="botoes-wa"><span>Mandar</span><span>Ver o que falta</span></div><span class="hora">16:02</span></div>
+  </div></div><p class="leg">Antes de ligar</p></div>
+</div>
+</section>
+
+<!-- ═════════════ AJUSTES ═════════════ -->
+<section class="vista" id="v-ajustes" data-mostra="vista:ajustes" aria-labelledby="t-ajustes">
+<h1 id="t-ajustes">Ajustes</h1>
+<p class="intro">O que vira caso, por quanto tempo o recorte fica e o que ninguém muda.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-ajustes-ajustes-quem"><span id="c-ajustes-ajustes-quem">Quem vê</span><button type="button" data-grupo="ajustes-quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="ajustes-quem" data-valor="gerente">Gerente</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-ajustes-ajustes-mud"><span id="c-ajustes-ajustes-mud">Alterações</span><button type="button" data-grupo="ajustes-mud" data-valor="sem" data-padrao>Nenhuma</button><button type="button" data-grupo="ajustes-mud" data-valor="com">Com alterações a salvar</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Configurações › Dados e câmeras › Ajustes</b><small>Burger da Praça</small></div>
+  <div class="tela-corpo">
+    <div data-mostra="ajustes-quem:gerente"><div class="vazio"><b>Estes ajustes são do presidente</b>Você confere as fotos da sua loja e pede a manutenção das câmeras.</div></div>
+    <div data-mostra="ajustes-quem:presidente">
+      <p class="resumo" role="status" id="ajustes-resumo"></p>
+      <div class="sits" id="ajustes-sits" role="group" aria-label="Situações dos ajustes"></div>
+      <div class="busca"><label class="sr" for="ajustes-busca">Buscar ajuste</label><input id="ajustes-busca" type="search" placeholder="Buscar ajuste" autocomplete="off"></div>
+      <section class="grupo" aria-labelledby="ajustes-g1"><header><h3 id="ajustes-g1">Caixa e câmera</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-caixa">Conferir o caixa</span><p class="ajuda">Só liga com a placa, a ciência da equipe e o relatório de impacto.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-caixa" role="switch" aria-checked="true" aria-labelledby="aj-r-caixa" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-minimo">Vira caso a partir de</label><p class="ajuda">E só se passar do triplo do comum.</p></div><div class="campo"><select class="inp" id="aj-minimo" data-aj data-v0="4"><option value="3">3 no mesmo turno</option><option value="4" selected>4 no mesmo turno</option><option value="6">6 no mesmo turno</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-desconto">Desconto que conta</label></div><div class="campo"><select class="inp" id="aj-desconto" data-aj data-v0="20"><option value="10">Acima de 10%</option><option value="20" selected>Acima de 20%</option><option value="30">Acima de 30%</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-guarda">Guardar o recorte por</label><p class="ajuda">O caso aberto fica até fechar, no máximo 90 dias.</p></div><div class="campo"><select class="inp" id="aj-guarda" data-aj data-v0="30"><option value="15">15 dias</option><option value="30" selected>30 dias</option><option value="60">60 dias</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-ia">A IA olha o recorte</span><p class="ajuda">Diz se tinha gente no balcão. Mil recortes custam perto de R$ 2,58.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-ia" role="switch" aria-checked="false" aria-labelledby="aj-r-ia" data-aj data-v0="false"></button></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g2"><header><h3 id="ajustes-g2">Padrão por foto</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-foto">Comparar com a foto certa</span></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-foto" role="switch" aria-checked="true" aria-labelledby="aj-r-foto" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-repetida">Pedir outra quando a foto é repetida</span><p class="ajuda">Antes de o checklist fechar.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-repetida" role="switch" aria-checked="true" aria-labelledby="aj-r-repetida" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-quando">Avisar o gerente</label></div><div class="campo"><select class="inp" id="aj-quando" data-aj data-v0="3"><option value="1">Na primeira foto diferente</option><option value="3" selected>Na terceira foto diferente</option><option value="semana">Só no resumo da semana</option></select></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-acaba">Quando as fotos do mês estiverem acabando</label></div><div class="campo"><select class="inp" id="aj-acaba" data-aj data-v0="prato"><option value="prato" selected>Conferir só prato e vitrine</option><option value="para">Parar de conferir</option></select></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g3"><header><h3 id="ajustes-g3">O que não muda</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj">Rosto</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Nunca reconhece</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Vídeo e áudio</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Não saem da loja</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Quem vê os casos do caixa</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Só o presidente</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Nota para pessoa</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Não existe</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Comida boa ou ruim</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Ele não diz</span></div></div>
+      </section>
+      <div class="vazio" id="ajustes-nada" hidden><b>Nenhum ajuste com esse filtro</b>Mude a busca ou a situação.</div>
+    </div>
+  </div>
+</div>
+<div class="barra-salvar" id="ajustes-barra" role="region" aria-label="Alterações a salvar" hidden><span id="ajustes-barra-n"></span><div class="acoes-l"><button type="button" class="bt-a" id="ajustes-descartar">Descartar</button><button type="button" class="bt-a pri" data-abre="dlg" data-resp="salvar">Salvar</button></div></div>
+</section>
+
+<!-- ═════════════ NOTAS E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" data-mostra="vista:notas" aria-labelledby="t-notas">
+<h1 id="t-notas">Notas e decisões</h1>
+<div class="notas">
+<p>É a segunda peça da AG13. São dois agentes, o do caixa com a câmera e o da foto, e o que o Farol ganha. Em cada decisão, a recomendada vem primeiro.</p>
+
+<h2>As decisões</h2>
+<div class="dec"><h3>OL-1 · Quem vê os casos do caixa?</h3><p><b>A)</b> Só o presidente. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> O gerente também.</p><p class="pq">O gerente também fica no caixa.</p></div>
+<div class="dec"><h3>OL-2 · O caso mostra quem estava no turno?</h3><p><b>A)</b> Não. Mostra o caixa, a hora e a venda. <span class="rec">recomendada</span></p><p><b>B)</b> Mostra o nome.</p><p class="pq">O nome na tela já é uma acusação. O turno está em Relatórios, para quem for conversar.</p></div>
+<div class="dec"><h3>OL-3 · Quando vira caso?</h3><p><b>A)</b> Com 4 ou mais no mesmo turno, e mais que o triplo do comum daquele dia da semana. <span class="rec">recomendada</span></p><p><b>B)</b> Todo cancelamento.</p><p class="pq">Cancelar faz parte. O que importa é o que foge do comum.</p></div>
+<div class="dec"><h3>OL-4 · E o que tem explicação?</h3><p><b>A)</b> Aparece contado, separado do que falta olhar. <span class="rec">recomendada</span></p><p><b>B)</b> Some da tela.</p><p class="pq">Você vê que ele olhou, e pode discordar.</p></div>
+<div class="dec"><h3>OL-5 · Onde se vê o trecho?</h3><p><b>A)</b> No gravador, dentro da loja. De fora, só o recorte, sem rosto. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Em qualquer lugar.</p><p class="pq">O vídeo não sai da loja. É assim que o Farol já funciona.</p></div>
+<div class="dec"><h3>OL-6 · A IA olha o recorte?</h3><p><b>A)</b> Nasce desligada. As regras do caixa já separam a maior parte. <span class="rec">recomendada</span></p><p><b>B)</b> Nasce ligada.</p><p class="pq">É paga, e só diz se tinha gente no balcão.</p></div>
+<div class="dec"><h3>OL-7 · Por quanto tempo o recorte fica?</h3><p><b>A)</b> 30 dias. O do caso aberto, até fechar, no máximo 90. <span class="rec">recomendada</span></p><p><b>B)</b> Enquanto houver espaço.</p><p class="pq">Imagem de gente guardada sem prazo é problema, não prova.</p></div>
+<div class="dec"><h3>OL-8 · O que precisa antes de ligar?</h3><p><b>A)</b> A placa, a ciência da equipe e o relatório de impacto. Sem os três, não liga. <span class="rec">recomendada</span></p><p><b>B)</b> Só avisa que falta.</p><p class="pq">Câmera sem aviso vira processo contra a loja.</p></div>
+<div class="dec"><h3>OL-9 · Quem faz a foto certa?</h3><p><b>A)</b> O gerente ou o presidente, com até 5 pontos para conferir. <span class="rec">recomendada</span></p><p><b>B)</b> A IA escolhe.</p><p class="pq">O padrão é da casa.</p></div>
+<div class="dec"><h3>OL-10 · A foto está diferente. E agora?</h3><p><b>A)</b> Um toque manda a foto certa para a cozinha, sem dizer de quem foi. <span class="rec">recomendada</span></p><p><b>B)</b> Avisa o presidente.</p><p class="pq">Corrige no turno seguinte, e ninguém fica exposto.</p></div>
+<div class="dec"><h3>OL-11 · E a foto repetida?</h3><p><b>A)</b> Ele pede outra antes de o checklist fechar. <span class="rec">recomendada</span></p><p><b>B)</b> Aceita e marca.</p><p class="pq">Descobrir depois não ajuda ninguém.</p></div>
+<div class="dec"><h3>OL-12 · As fotos do mês acabaram</h3><p><b>A)</b> Confere só prato e vitrine nos últimos dias, e avisa antes. <span class="rec">recomendada</span></p><p><b>B)</b> Para de conferir.</p><p class="pq">São 500 por mês de fábrica. Prato e vitrine são o que o cliente vê.</p></div>
+<div class="dec"><h3>OL-13 · A câmera sem imagem</h3><p><b>A)</b> Avisa o gerente. Na terceira vez em 7 dias, oferece o pedido de manutenção. <span class="rec">recomendada</span></p><p><b>B)</b> Só marca na lista.</p><p class="pq">Câmera que cai sempre na mesma hora tem motivo.</p></div>
+
+<h2>As fases</h2>
+<div class="pr"><h3>OL1 · A foto</h3><ul><li>A foto certa e os pontos.</li><li>A comparação e a foto repetida.</li><li>Um toque para a cozinha.</li></ul><span class="mig">1 migration, só nuvem</span></div>
+<div class="pr"><h3>OL2 · O caixa, sem câmera</h3><ul><li>O que foge do comum em cancelamento, desconto e sangria.</li><li>O que tem explicação, separado.</li></ul><span class="mig">1 migration, só nuvem</span></div>
+<div class="pr"><h3>OL3 · O recorte</h3><ul><li>O Farol responde pela hora e pela área do caixa.</li><li>O relógio, a placa e o prazo de apagar.</li></ul><span class="mig nao">Sem migration no Regem. Rota nova no Farol</span></div>
+<div class="pr"><h3>OL4 · O Mister</h3><ul><li>As conversas do presidente e dos gerentes.</li><li>A IA no recorte, desligada.</li></ul><span class="mig nao">Sem migration</span></div>
+
+<h2>O que depende das outras peças</h2>
+<ul>
+  <li>Dados e câmeras, da loja: a placa, quem vê e por quantos dias guarda.</li>
+  <li>O Farol ligado à loja, com a área do caixa marcada.</li>
+  <li>A manutenção, para o pedido da câmera que cai.</li>
+</ul>
+
+<h2>O que fica de fora</h2>
+<ul>
+  <li>Reconhecer rosto, ouvir áudio ou contar os passos de alguém.</li>
+  <li>Gaveta aberta com a chave e prato sem registro, até o Farol ter regra para isso.</li>
+  <li>Contar as pessoas no salão. O plano deixou para confirmar.</li>
+  <li>Vender ou instalar câmera.</li>
+</ul>
+
+<h2>O que falta confirmar</h2>
+<ul>
+  <li>O texto da placa, do aviso à equipe e do relatório de impacto <span class="conf">[confirmar com o advogado]</span>.</li>
+  <li>O Farol guardar o recorte da área do caixa, com a hora <span class="conf">[confirmar no Farol]</span>.</li>
+  <li>A foto certa aparecer na tela da cozinha de cada loja <span class="conf">[confirmar com o gerente]</span>.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<!-- ═════════════ GAVETA E DIÁLOGO ═════════════ -->
+<aside class="ov-gaveta" id="gav" role="dialog" aria-modal="true" aria-labelledby="gv-t" hidden>
+  <header><div class="ov-tit"><h2 id="gv-t"></h2><small id="gv-s"></small></div><button type="button" class="fecha" data-fecha aria-label="Fechar">✕</button></header>
+  <div class="ov-corpo" id="gv-corpo"></div>
+  <footer id="gv-pe"></footer>
+</aside>
+<div class="ov-dialogo" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dl-t" hidden>
+  <h2 id="dl-t"></h2>
+  <div id="dl-corpo"></div>
+  <div class="bts" id="dl-bts"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var HOJE = '2027-07-12', AGORA = '10:00', FERIADO = [], POUCAGENTE = [];
+  function dia(iso) { var p = iso.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 864e5; }
+  function isoDe(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
+  function mais(iso, n) { return isoDe(dia(iso) + n); }
+  function dois(n) { return (n < 10 ? '0' : '') + n; }
+  function br(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }
+  function brc(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7); }
+  var DSEM = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  function semana(iso) { return DSEM[new Date(dia(iso) * 864e5).getUTCDay()]; }
+  function brs(iso) { return semana(iso) + ', ' + (iso.slice(0, 4) === '2027' ? brc(iso) : br(iso)); }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var $ = function (id) { return document.getElementById(id); };
+  function chip(c, t) { return '<span class="chip ' + c + '">' + t + '</span>'; }
+  function ref(t) { return '<span class="ref">' + t + '</span>'; }
+  function conf(t) { return '<span class="conf">[' + t + ']</span>'; }
+  function plural(n, um, varios) { return n + ' ' + (n === 1 ? um : varios); }
+  function lista(L) { return '<ul class="lista-pontos">' + L.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>'; }
+  function passos(L) { return '<ol class="passos">' + L.map(function (x) { return '<li><div>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</div></li>'; }).join('') + '</ol>'; }
+  function kvp(L) { return '<dl class="kvp">' + L.map(function (x) { return '<dt>' + esc(x[0]) + '</dt><dd>' + x[1] + '</dd>'; }).join('') + '</dl>'; }
+  function sec(t, h) { return '<div class="g-sec"><h3>' + esc(t) + '</h3>' + h + '</div>'; }
+  function faixa(c, b, t) { return '<div class="aviso-faixa ' + c + '"><b>' + b + '</b><span>' + t + '</span></div>'; }
+  function bt(resp, rot, cls, tipo, alvo) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="dlg" data-resp="' + resp + '"' + (tipo ? ' data-tipo="' + tipo + '"' : '') + (alvo ? ' data-alvo="' + alvo + '"' : '') + '>' + rot + '</button>'; }
+  var FECHAR = '<button type="button" class="bt-a" data-fecha>Fechar</button>';
+  /* Dinheiro em centavos, sempre inteiro. */
+  function rs(c) { var a = Math.abs(Math.round(c)); return String(Math.floor(a / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + dois(a % 100); }
+  function R(c) { return (c < 0 ? '−' : '') + 'R$\u00a0' + rs(c); }
+
+  /* sentinela: motor-a · os ajudantes comuns dos desenhos da AG11 */
+  var estado = {}, D = {};
+  function minha(t) { return t.charAt(0).toLowerCase() + t.slice(1); }
+  function maiuscula(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+  function junta(L) { return L.length < 2 ? L.join('') : L.slice(0, -1).join(', ') + ' e ' + L[L.length - 1]; }
+  /* Feriado nacional não conta nos dias úteis; no dia de pouca gente o prazo corre, mas o dia seguro volta. */
+  function parado(iso) { return /sábado|domingo/.test(semana(iso)) || FERIADO.indexOf(iso) >= 0; }
+  function uteis(iso, n) { while (n > 0) { iso = mais(iso, 1); if (!parado(iso)) n--; } return iso; }
+  function utilAntes(iso) { while (parado(iso) || POUCAGENTE.indexOf(iso) >= 0) iso = mais(iso, -1); return iso; }
+  function ate(iso) { return dia(iso) - dia(HOJE); }
+  function falta(iso) { var n = ate(iso); return n < 0 ? 'há ' + plural(-n, 'dia', 'dias') : n === 0 ? 'hoje' : n === 1 ? 'amanhã' : 'em ' + n + ' dias'; }
+  function maisMeses(iso, n) { var p = iso.split('-').map(Number), m = p[1] - 1 + n, a = p[0] + Math.floor(m / 12), k = ((m % 12) + 12) % 12, u = new Date(Date.UTC(a, k + 1, 0)).getUTCDate(); return a + '-' + dois(k + 1) + '-' + dois(Math.min(p[2], u)); }
+  function mil(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+  /* Porcentagem com vírgula: pct(3.6) = "3,6%". */
+  function pct(n, casas) { return (n < 0 ? '−' : '') + Math.abs(n).toFixed(casas == null ? 1 : casas).replace('.', ',') + '%'; }
+  function emQue(x) { return brs(x[0]) + (x[1] ? ', às ' + x[1] : ''); }
+  function somar(L, f) { return L.reduce(function (t, x) { return t + f(x); }, 0); }
+  function li(nome, sub, lado) { return '<li><span class="p-nome">' + nome + (sub ? '<small>' + sub + '</small>' : '') + '</span><span class="p-lado">' + (lado || '') + '</span></li>'; }
+  function pronta(L) { return '<ul class="pronta">' + L.map(function (x) { return li(x[0], x[1], x[2]); }).join('') + '</ul>'; }
+  function abre(alvo, rot, cls, aria) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="gav" data-alvo="' + alvo + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + rot + '</button>'; }
+  function avisa(rot, t, cls) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-toast="' + t + '">' + rot + '</button>'; }
+  function vai(vista, rot, cls, aria) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-ir="' + vista + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + rot + '</button>'; }
+  function eu() { return estado.quem !== 'gerente'; }
+  function tabela(cabec, L, legenda) {
+    return '<div class="tab-caixa"><table class="tab"><caption class="sr">' + legenda + '</caption><thead><tr>' + cabec.map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr></thead><tbody>' + L.map(function (l) { return '<tr>' + l.map(function (x, i) { return '<td data-rotulo="' + cabec[i] + '">' + x + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
+  }
+
+  /* ── a lista viva: situações com a contagem, busca, filtros, tabela no largo e cartões no estreito ── */
+  var LISTAS = {};
+  function criaLista(c) {
+    c.f = { sit: 'todos', txt: '' }; c.filtros = c.filtros || [];
+    c.filtros.forEach(function (x) { c.f[x.id] = ''; });
+    LISTAS[c.id] = c;
+    document.querySelector('[data-lista="' + c.id + '"]').innerHTML =
+      '<h2 class="titulo-lista">' + c.titulo + ' <span class="n" id="' + c.id + '-n"></span></h2>' +
+      '<div class="sits" id="' + c.id + '-sits" role="group" aria-label="Situações: ' + minha(c.titulo) + '"></div>' +
+      '<div class="busca"><label class="sr" for="' + c.id + '-txt">' + c.busca + '</label><input id="' + c.id + '-txt" data-ltxt="' + c.id + '" type="search" placeholder="' + c.busca + '" autocomplete="off">' +
+      c.filtros.map(function (x) { return '<label class="sr" for="' + c.id + '-' + x.id + '">' + x.rot + '</label><select id="' + c.id + '-' + x.id + '" class="inp f-loja" data-lfil="' + c.id + ':' + x.id + '">' + x.ops.map(function (o) { return '<option value="' + o[0] + '">' + o[1] + '</option>'; }).join('') + '</select>'; }).join('') + '</div>' +
+      '<div class="tab-larga"><table><caption class="sr">' + c.legenda + '</caption><thead><tr>' + c.colunas.map(function (k) { return '<th>' + k[0] + '</th>'; }).join('') + '<th><span class="sr">Ação</span></th></tr></thead><tbody id="' + c.id + '-tbody"></tbody></table></div>' +
+      '<ul class="linhas so-estreito" id="' + c.id + '-cartoes"></ul>' +
+      '<div class="vazio" id="' + c.id + '-nada" hidden><b>' + c.nada + '</b>Mude a busca, o filtro ou a situação.</div>';
+  }
+  function limpaLista(c) { c.f.sit = 'todos'; c.f.txt = ''; c.filtros.forEach(function (x) { c.f[x.id] = ''; $(c.id + '-' + x.id).value = ''; }); $(c.id + '-txt').value = ''; }
+  function desenhaLista(c) {
+    var t = c.f.txt.trim().toLowerCase(), todos = c.dados();
+    var B = todos.filter(function (x) { return (!t || c.texto(x).toLowerCase().indexOf(t) >= 0) && c.filtros.every(function (k) { return !c.f[k.id] || k.vale(x, c.f[k.id]); }); }).sort(c.ordem);
+    var L = B.filter(function (x) { return c.f.sit === 'todos' || c.sit(x) === c.f.sit; });
+    $(c.id + '-n').textContent = String(B.length);
+    $(c.id + '-sits').innerHTML = c.sits.map(function (s) {
+      var n = s[0] === 'todos' ? B.length : B.filter(function (x) { return c.sit(x) === s[0]; }).length;
+      return !n && s[0] !== 'todos' && c.f.sit !== s[0] ? '' : '<button type="button" data-lsit="' + c.id + ':' + s[0] + '" aria-pressed="' + (c.f.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    $(c.id + '-tbody').innerHTML = L.map(function (x) { return '<tr>' + c.colunas.map(function (k) { return '<td>' + k[1](x) + '</td>'; }).join('') + '<td>' + c.acao(x) + '</td></tr>'; }).join('');
+    $(c.id + '-cartoes').innerHTML = L.map(function (x) {
+      var k = c.cartao(x);
+      return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + k.nome + '</span>' + (k.sub ? '<span class="l-meta">' + k.sub + '</span>' : '') + '<div class="l-chips">' + k.chip + '</div>' + (k.meta || []).map(function (m) { return '<span class="l-meta">' + m + '</span>'; }).join('') + '<div class="acoes-l">' + c.acao(x) + '</div></div></li>';
+    }).join('');
+    $(c.id + '-nada').hidden = L.length > 0;
+  }
+  function nome2(n, sub) { return '<span class="t-nome">' + n + '</span>' + (sub || []).map(function (s) { return '<span class="t-sub">' + s + '</span>'; }).join(''); }
+
+  /* ── as peças dos diálogos ── */
+  var PIN = '<div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div><label class="campo" for="dl-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="dl-pin" inputmode="numeric" autocomplete="off" maxlength="8"><p class="erro-pin" role="alert" hidden>PIN errado. Faltam 4 tentativas.</p>';
+  function okPin(rot, feito) { return '<button type="button" class="bt-a pri" data-pin-ok data-feito="' + feito + '">' + rot + '</button>'; }
+  function okFaz(rot, feito) { return '<button type="button" class="bt-a pri" data-faz data-feito="' + feito + '">' + rot + '</button>'; }
+  /* Com "conta", a frase é a palavra mais o número de itens marcados na lista do diálogo. */
+  function escreva(verbo, frase, conta) { return '<label class="campo" for="dl-env">Para ' + verbo + ', escreva: <b>' + frase + '</b></label><input class="inp" id="dl-env" data-frase="' + frase + '"' + (conta ? ' data-conta="' + frase.split(' ')[0] + '"' : '') + ' autocomplete="off">'; }
+  function escolhas(nome, L) { return '<div class="escolhas" role="radiogroup" aria-label="' + nome + '">' + L.map(function (x, i) { return '<label class="escolha"><input type="radio" name="dl-esc"' + (i ? '' : ' checked') + '><span>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</span></label>'; }).join('') + '</div>'; }
+  function marcas(L) { return L.map(function (x) { return '<label class="marca-caixa"><input type="checkbox"' + (x[1] === false ? '' : ' checked') + '><span>' + x[0] + '</span></label>'; }).join(''); }
+  function seletor(id, rot, L) { return '<label class="campo" for="' + id + '">' + rot + '</label><select class="inp" id="' + id + '">' + L.map(function (x) { return '<option>' + x + '</option>'; }).join('') + '</select>'; }
+  function campo(id, rot, v) { return '<label class="campo" for="' + id + '">' + rot + '</label><input class="inp" id="' + id + '" autocomplete="off"' + (v == null ? '' : ' value="' + esc(v) + '"') + '>'; }
+  function campoDia(rot, v, livre) { return '<label class="campo" for="dl-dia">' + rot + '</label><input class="inp" id="dl-dia" type="date"' + (livre ? '' : ' max="' + HOJE + '"') + ' value="' + (v || HOJE) + '">'; }
+  function area(id, rot, t, n) { return '<label class="campo" for="' + id + '">' + rot + '</label><textarea class="inp" id="' + id + '" rows="' + n + '">' + esc(t) + '</textarea>'; }
+  function vaga(t) { return '<div class="fotos-vaga"><button type="button" class="foto-vaga" data-toast="Abre a câmera.">' + t + '</button></div>'; }
+  function dica(t) { return '<p class="dica">' + t + '</p>'; }
+
+  /* sentinela: roteiro-olho */
+  var LOJA = { c: 'Loja Centro', n: 'Loja Norte' }, ORD = ['', 'primeira', 'segunda', 'terceira', 'quarta', 'quinta', 'sexta'];
+  function acha(L, id) { return L.filter(function (x) { return x.id === id; })[0]; }
+  function no(iso) { return (/sábado|domingo/.test(semana(iso)) ? 'no ' : 'na ') + brs(iso); }
+  function hm(t) { var p = t.split(':'); return p[0] * 60 + +p[1]; }
+  function rel(m) { m = (m + 1440) % 1440; return dois(Math.floor(m / 60)) + ':' + dois(m % 60); }
+  function vejo(x) { return eu() || x.lj === 'n'; }
+  function onde(x) { return eu() ? ', ' + LOJA[x.lj] : ''; }
+  function barras(L) { var M = Math.max.apply(null, L.map(function (x) { return x[2]; })) || 1; return '<ul class="barras">' + L.map(function (x) { return '<li' + (x[4] ? ' class="' + x[4] + '"' : '') + '><span class="b-dia">' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</span><span class="b-fundo" aria-hidden="true"><span class="b-cheio" style="width:' + Math.round(x[2] * 100 / M) + '%"></span></span><b class="b-valor">' + x[3] + '</b></li>'; }).join('') + '</ul>'; }
+
+  /* ── as câmeras. "rel" = minutos que o relógio do gravador está adiantado; "quedas" = [dia, parou, voltou] ── */
+  var CAMS = [
+    { id: 'c1', lj: 'c', n: 'Câmera 1', ve: 'Balcão e caixa 1', faz: ['O caixa'], rel: 0, placa: 1, quedas: [] },
+    { id: 'c2', lj: 'c', n: 'Câmera 2', ve: 'Balcão e caixa 2', faz: ['O caixa'], rel: 0, placa: 1, quedas: [['2027-07-02', '21:50', '23:20']] },
+    { id: 'c3', lj: 'c', n: 'Câmera 3', ve: 'Bancada de montagem', faz: ['A montagem do lanche'], rel: 0, placa: 1, quedas: [] },
+    { id: 'c4', lj: 'c', n: 'Câmera 4', ve: 'Estoque', faz: [], rel: 0, placa: 0, quedas: [] },
+    { id: 'n1', lj: 'n', n: 'Câmera 1', ve: 'Balcão e caixa 1', faz: ['O caixa'], rel: 4, placa: 1, quedas: [] },
+    { id: 'n2', lj: 'n', n: 'Câmera 2', ve: 'Cozinha', faz: ['A montagem do lanche'], rel: 0, placa: 1, quedas: [['2027-07-06', '17:02', '17:40'], ['2027-07-09', '16:58', '18:10'], ['2027-07-11', '17:04', null]] }
+  ];
+  var GRAVA = 30, NOPIOR = 90;
+  function parada(k) { var q = k.quedas[k.quedas.length - 1]; return q && !q[2] ? q : null; }
+  function semImagem(k, d, h) { return k.quedas.some(function (q) { return q[0] === d && hm(h) >= hm(q[1]) && (!q[2] || hm(h) <= hm(q[2])); }); }
+  function emSete(k) { return k.quedas.filter(function (q) { return ate(q[0]) > -7; }); }
+  function sitK(k) { return parada(k) ? 'parada' : k.rel ? 'relogio' : !k.placa ? 'placa' : 'ok'; }
+  var SK = { parada: ['crit', 'Sem imagem'], relogio: ['warn', 'Relógio errado'], placa: ['warn', 'Falta a placa'], ok: ['ok', 'Funcionando'] }, OK = { parada: 0, relogio: 1, placa: 2, ok: 3 };
+  function atraso(k) { return plural(Math.abs(k.rel), 'minuto', 'minutos') + (k.rel > 0 ? ' adiantado' : ' atrasado'); }
+
+  /* ── os casos do caixa. "comum" = quantos teve nos 8 turnos iguais de antes. Cada um: hora, pedido, valor, a explicação que o próprio caixa dá ── */
+  var TIPO = { cancela: ['cancelamento', 'cancelamentos'], desconto: ['desconto alto', 'descontos altos'], sangria: ['sangria sem recibo', 'sangrias sem recibo'] };
+  var CASOS = [
+    { id: 'cancela', t: 'cancela', lj: 'c', cx: 'caixa 2', cam: 'c2', d: '2027-07-10', comum: [1, 2, 0, 1, 2, 1, 1, 2], abriu: ['2027-07-11', '10:07'], L: [
+      ['23:04', 212, 4890, { igual: 213, h: '23:06' }], ['23:11', 215, 3200, { mesa: 7 }], ['23:19', 219, 6180, { igual: 221, h: '23:22' }], ['23:27', 224, 7450, { voce: 'O cliente devolveu, e a loja fez outro.', em: '2027-07-12', h: '09:15' }, 'gente'], ['23:38', 228, 2990, { igual: 229, h: '23:39' }], ['23:46', 231, 8340, null, 'vazio']] },
+    { id: 'desconto', t: 'desconto', lj: 'n', cx: 'caixa 1', cam: 'n1', d: '2027-07-09', comum: [1, 1, 2, 1, 0, 2, 1, 1], L: [
+      ['19:48', 88, 1240, { equipe: 1 }], ['20:31', 97, 1890, { queixa: '20:12' }], ['21:14', 104, 2360, null, 'gente'], ['21:52', 113, 980, { equipe: 1 }], ['22:20', 120, 1510, { queixa: '22:05' }]] },
+    { id: 'sangria', t: 'sangria', lj: 'c', cx: 'caixa 1', cam: 'c1', d: '2027-07-08', comum: [0, 0, 0, 0, 0, 0, 0, 0], abriu: ['2027-07-09', '09:02'], L: [['21:52', 0, 30000, { voce: 'Era o pagamento do gelo. O recibo foi anexado.', em: '2027-07-09', h: '09:05' }, 'gente']] },
+    { id: 'impressora', t: 'cancela', lj: 'n', cx: 'caixa 1', cam: 'n1', d: '2027-07-06', comum: [0, 1, 1, 0, 1, 0, 1, 1], L: [
+      ['20:14', 41, 3890, { parou: ['20:10', '20:41'] }], ['20:19', 42, 5240, { parou: ['20:10', '20:41'] }], ['20:26', 44, 2990, { parou: ['20:10', '20:41'] }], ['20:33', 45, 6120, { parou: ['20:10', '20:41'] }], ['20:40', 47, 4450, { parou: ['20:10', '20:41'] }]] },
+    { id: 'semcam', t: 'cancela', lj: 'c', cx: 'caixa 2', cam: 'c2', d: '2027-07-02', comum: [1, 1, 0, 1, 2, 1, 1, 0], abriu: ['2027-07-05', '11:20'], conversa: ['2027-07-05', 'Conversei com o gerente. Vou acompanhar até o fim de julho.'], L: [
+      ['22:08', 150, 4120, { igual: 151, h: '22:10' }], ['22:31', 158, 5560, null], ['22:47', 163, 3890, null], ['23:02', 170, 2750, { mesa: 3 }]] }
+  ];
+  function camDe(c) { return acha(CAMS, c.cam); }
+  function comum(c) { return somar(c.comum, function (n) { return n; }) / c.comum.length; }
+  /* Vira caso: 4 ou mais no turno e mais que o triplo do comum; a sangria sem recibo vira caso sozinha. */
+  function foge(c) { return c.t === 'sangria' || (c.L.length >= 4 && c.L.length > 3 * comum(c)); }
+  function semExplicar(c) { return c.L.filter(function (x) { return !x[3]; }); }
+  function doCaixa(c) { return c.L.filter(function (x) { return x[3] && !x[3].voce; }); }
+  function deVoce(c) { return c.L.filter(function (x) { return x[3] && x[3].voce; }); }
+  function sitC(c) { return c.conversa ? 'acompanha' : semExplicar(c).length ? 'olhar' : 'explicado'; }
+  var SC = { olhar: ['warn', 'Falta olhar'], acompanha: ['info', 'Acompanhando'], explicado: ['ok', 'Explicado'] }, OC = { olhar: 0, acompanha: 1, explicado: 2 };
+  function valor(L) { return somar(L, function (x) { return x[2]; }); }
+  function oQue(c) { return plural(c.L.length, TIPO[c.t][0], TIPO[c.t][1]); }
+  function porque(x) {
+    var e = x[3], m; if (e.igual) { m = hm(e.h) - hm(x[0]); return 'Refeito: o pedido ' + e.igual + ' é igual, ' + plural(m, 'minuto', 'minutos') + ' depois'; }
+    return e.mesa ? 'Passou para a mesa ' + e.mesa : e.equipe ? 'Desconto de funcionário' : e.queixa ? 'O cliente reclamou às ' + e.queixa : e.parou ? 'A impressora parou das ' + e.parou[0] + ' às ' + e.parou[1] + ', e foi lançado de novo' : e.voce;
+  }
+  function comoE(c, x) { return (x[1] ? 'Pedido ' + x[1] + ', ' : '') + R(x[2]) + (c.t === 'desconto' ? ' de desconto' : ''); }
+  /* A hora no gravador: um minuto para cada lado, com o relógio dele descontado. */
+  function noGravador(c, x) { var m = hm(x[0]) + camDe(c).rel; return [rel(m - 1), rel(m + 1)]; }
+  function some(c) { return mais(c.d, sitC(c) === 'explicado' ? GRAVA : NOPIOR); }
+
+  /* O recorte do balcão, desenhado: a pessoa sai sem rosto. */
+  function cena(t) {
+    var g = '<rect x="0" y="112" width="320" height="58" fill="#A9B8C6"/><rect x="0" y="108" width="320" height="6" fill="#8496A6"/><rect x="226" y="66" width="56" height="42" rx="4" fill="#33475B"/><rect x="232" y="72" width="44" height="22" rx="2" fill="#7FA6C4"/>', c = ['#C3CDD6', '#AEBBC7', '#D2D9E0', '#B8C4CE'], i, j;
+    if (t === 'gente') {
+      g += '<path d="M84 112V84q0-22 26-22t26 22v28z" fill="#5E7488"/><rect x="146" y="82" width="30" height="28" rx="3" fill="#D9A25B"/><rect x="152" y="76" width="18" height="8" rx="3" fill="none" stroke="#9A6B2F" stroke-width="2"/>';
+      for (i = 0; i < 4; i++) for (j = 0; j < 4; j++) g += '<rect x="' + (94 + i * 8) + '" y="' + (28 + j * 8) + '" width="8" height="8" fill="' + c[(i * 3 + j * 5) % 4] + '"/>';
+    }
+    return '<svg class="cena" viewBox="0 0 320 170" role="img" aria-label="' + (t === 'gente' ? 'Recorte do balcão, com uma pessoa sem rosto e um pacote' : 'Recorte do balcão, vazio') + '">' + g + '</svg>';
+  }
+
+  function telaCaixa() {
+    var P = [], T = 0, A = 0, V = 0, F = 0, C = 0;
+    $('c-topo').textContent = eu() ? 'As duas lojas' : 'Loja Norte';
+    CASOS.forEach(function (c) {
+      T += c.L.length; A += doCaixa(c).length; V += deVoce(c).length; if (c.conversa) C += semExplicar(c).length; else F += semExplicar(c).length;
+      if (sitC(c) === 'olhar') P.push([plural(semExplicar(c).length, TIPO[c.t][0], TIPO[c.t][1]) + ', ' + LOJA[c.lj], maiuscula(brs(c.d)) + ', às ' + semExplicar(c).map(function (x) { return x[0]; }).join(' e ') + ', no ' + c.cx + '. ' + R(valor(semExplicar(c))), abre('c-' + c.id, 'Ver', 'peq pri', 'Ver: ' + oQue(c) + ', ' + LOJA[c.lj])]);
+    });
+    $('c-pede').innerHTML = pronta(P) + dica('Este quadro não mostra quem estava no turno. Ouça a equipe antes de concluir.');
+    $('c-mes').innerHTML = '<p>' + plural(CASOS.length, 'turno fugiu', 'turnos fugiram') + ' do comum, com ' + T + ' registros:</p>' + barras([['O caixa explicou', 'Refeito, mesa, reclamação', A, String(A), 'alvo'], ['Você explicou', '', V, String(V), 'alvo'], ['Acompanhando', '', C, String(C)], ['Falta olhar', '', F, String(F), 'ruim']]);
+    $('c-antes').innerHTML = pronta(ANTES.map(function (x) { return [x[0], x[1], x[2] ? chip('ok', 'Pronto') : chip('warn', 'Falta')]; })) + '<div class="acoes-l"><button type="button" class="bt-a pri" disabled>Ligar</button>' + avisa('Mandar o aviso', 'Aviso mandado para as 2 pessoas.') + avisa('Baixar a placa', 'Placa pronta para imprimir.') + '</div>' + dica('O botão abre quando as ' + ANTES.length + ' partes estiverem prontas. Faltam ' + ANTES.filter(function (x) { return !x[2]; }).length + '.');
+  }
+  var ANTES = [['A placa em cada área', '1 de 2 áreas do caixa', 0], ['A ciência da equipe', '7 de 9 pessoas leram o aviso', 0], ['O relatório de impacto', 'Assinado em 08/06, com o advogado', 1], ['O relógio dos gravadores', 'Comparado com o do caixa', 1]];
+  criaLista({
+    id: 'c', titulo: 'Os turnos que fugiram do comum', busca: 'Buscar pela loja ou pelo tipo', legenda: 'Os turnos com cancelamento, desconto ou sangria fora do comum, e quanto falta olhar', nada: 'Nenhum caso com esse filtro',
+    dados: function () { return CASOS.filter(foge); }, sit: sitC, texto: function (c) { return oQue(c) + ' ' + LOJA[c.lj] + ' ' + c.cx; },
+    sits: [['todos', 'Todos'], ['olhar', 'Falta olhar'], ['acompanha', 'Acompanhando'], ['explicado', 'Explicados']],
+    ordem: function (a, b) { return OC[sitC(a)] - OC[sitC(b)] || (a.d < b.d ? 1 : -1); },
+    colunas: [
+      ['O quê', function (c) { return nome2(maiuscula(oQue(c)), [LOJA[c.lj] + ', ' + c.cx]); }],
+      ['Quando', function (c) { return maiuscula(brs(c.d)) + '<span class="t-sub">' + (c.L.length > 1 ? 'Das ' + c.L[0][0] + ' às ' + c.L[c.L.length - 1][0] : 'Às ' + c.L[0][0]) + '</span>'; }],
+      ['O comum', function (c) { return doComum(c); }],
+      ['Falta olhar', function (c) { return semExplicar(c).length ? semExplicar(c).length + ' de ' + c.L.length + '<span class="t-sub">' + R(valor(semExplicar(c))) + '</span>' : 'Nada'; }],
+      ['Situação', function (c) { return chip(SC[sitC(c)][0], SC[sitC(c)][1]); }]
+    ],
+    cartao: function (c) { return { nome: maiuscula(oQue(c)), sub: LOJA[c.lj] + ', ' + c.cx, chip: chip(SC[sitC(c)][0], SC[sitC(c)][1]), meta: [maiuscula(brs(c.d)) + ', ' + (c.L.length > 1 ? 'das ' + c.L[0][0] + ' às ' + c.L[c.L.length - 1][0] : 'às ' + c.L[0][0]), 'O comum: ' + minha(doComum(c)), semExplicar(c).length ? 'Falta olhar ' + semExplicar(c).length + ' de ' + c.L.length + ', ' + R(valor(semExplicar(c))) : 'Nada para olhar'] }; },
+    acao: function (c) { return abre('c-' + c.id, 'Abrir', 'peq', 'Abrir: ' + oQue(c) + ', ' + LOJA[c.lj] + ', ' + brc(c.d)); }
+  });
+  function doComum(c) { var m = comum(c); return c.t === 'sangria' ? 'Sempre com recibo' : m < 1 ? 'Menos de 1 por ' + semana(c.d) : Math.round(m) + ' por ' + semana(c.d); }
+  function gavC(c) {
+    var S = semExplicar(c), D0 = doCaixa(c), V = deVoce(c), s = sitC(c), k = camDe(c), i = function (x) { return c.L.indexOf(x); };
+    return {
+      t: maiuscula(oQue(c)), s: LOJA[c.lj] + ', ' + c.cx + ', ' + brs(c.d),
+      topo: s === 'olhar' ? ['warn', plural(S.length, 'para olhar', 'para olhar'), 'O comum de ' + (c.t === 'sangria' ? 'uma sangria é ter recibo' : semana(c.d) + ' é ' + minha(doComum(c)).replace(/ por .*/, '')) + '. Este turno teve ' + c.L.length + '.'] : s === 'acompanha' ? ['info', 'Acompanhando', 'Desde ' + brc(c.conversa[0]) + ': "' + c.conversa[1] + '"'] : ['ok', 'Explicado', D0.length === c.L.length ? 'O próprio caixa explica ' + (c.L.length > 1 ? 'os ' + c.L.length : 'este') + '.' : 'Nada falta olhar.'],
+      partes: [].concat(
+        S.length ? [['Falta explicar', pronta(S.map(function (x) { var sem = semImagem(k, c.d, x[0]); return ['Às ' + x[0], comoE(c, x) + (c.t === 'cancela' ? '. Nenhum pedido igual depois' : '. Sem reclamação no turno') + (sem ? '. A câmera estava sem imagem' : ''), sem ? '' : bt('recorte', 'Ver o recorte', 'peq', '', c.id + '-' + i(x))]; }))]] : [],
+        V.length ? [['Você explicou', pronta(V.map(function (x) { return ['Às ' + x[0], comoE(c, x) + '. ' + porque(x), '']; }))]] : [],
+        D0.length ? [['O caixa explica', pronta(D0.map(function (x) { return ['Às ' + x[0], comoE(c, x) + '. ' + porque(x), '']; }))]] : [],
+        s === 'olhar' ? [['O que pode ser', lista(podeSer(c, S))]] : [],
+        s !== 'explicado' ? [['Antes de concluir', '<p>Ouça quem estava no turno. Este caso não prova nada sozinho.</p><div class="acoes-l">' + avisa('Ver o turno', 'Abre Relatórios › Turnos, em ' + brc(c.d) + '.', 'peq') + '</div>']] : [],
+        [['As imagens', kvp([['O recorte', (s === 'explicado' ? 'Apaga em ' : 'Fica até o caso fechar, no máximo até ') + br(some(c))], ['No gravador da loja', 'Até ' + br(mais(c.d, GRAVA))], ['Quem abriu', c.abriu ? 'Você, em ' + brc(c.abriu[0]) + ', às ' + c.abriu[1] : 'Ninguém ainda']])]]
+      ),
+      pe: s === 'explicado' ? '' : bt('explicar', 'Tem explicação', 'pri', '', c.id) + (s === 'olhar' ? bt('conversei', 'Falei com a equipe', '', '', c.id) : '')
+    };
+  }
+  /* O motivo inocente vem primeiro, pelo que o recorte mostra. */
+  function podeSer(c, S) {
+    var L = c.t === 'desconto' ? ['Um acordo com o cliente que ninguém anotou.', 'Um desconto digitado errado.'] : [];
+    if (c.t === 'cancela') S.forEach(function (x) { if (x[4] === 'vazio') L.push('Um pedido lançado por engano, sem cliente.', 'O cliente já tinha saído do balcão.'); else L.push('O cliente desistiu ou trocou o pedido.'); });
+    return L;
+  }
+
+  /* ── as fotos: a certa de cada coisa, com os pontos; e as de cada checklist, com 1 = igual, 0 = diferente, null = não dá para ver ── */
+  var MOD = {
+    dacasa: { n: 'Da Casa', tipo: 'Prato', em: 'Padrão do prato', pontos: ['Molho à vista', 'Queijo até a borda', 'Pão tostado', 'Alface embaixo da carne'], de: '2027-05-20' },
+    vitrine: { n: 'Vitrine de doces', tipo: 'Vitrine', em: 'Abertura', pontos: ['Três fileiras cheias', 'Preço na frente de cada doce', 'Vidro limpo'], de: '2027-06-02' },
+    bancada: { n: 'Bancada de montagem', tipo: 'Limpeza', em: 'Fechamento', pontos: ['Nada em cima', 'Facas no suporte', 'Lixeira vazia'], de: '2027-06-02' },
+    salao: { n: 'Salão pronto', tipo: 'Salão', em: 'Abertura', pontos: ['Cadeiras alinhadas', 'Cardápio em todas as mesas'], de: '2027-06-15' }
+  };
+  var FOTOS = [
+    { id: 'b1', m: 'dacasa', lj: 'n', d: '2027-07-11', h: '19:20', r: [0, 1, 1, 1] }, { id: 'b2', m: 'dacasa', lj: 'n', d: '2027-07-10', h: '20:05', r: [0, 1, 1, 1] }, { id: 'b3', m: 'dacasa', lj: 'n', d: '2027-07-09', h: '19:41', r: [0, 1, 0, 1] }, { id: 'b4', m: 'dacasa', lj: 'c', d: '2027-07-11', h: '19:02', r: [1, 1, 1, 1] },
+    { id: 'v1', m: 'vitrine', lj: 'c', d: '2027-07-12', h: '09:44', r: [1, 1, 1], antes: ['09:41', '2027-07-08'] }, { id: 'v2', m: 'vitrine', lj: 'n', d: '2027-07-12', h: '09:30', r: [1, 0, 1] }, { id: 'k1', m: 'bancada', lj: 'c', d: '2027-07-11', h: '23:52', rep: '2027-07-09' }, { id: 'k2', m: 'bancada', lj: 'n', d: '2027-07-11', h: '23:58', r: [null, null, null] },
+    { id: 's1', m: 'salao', lj: 'c', d: '2027-07-12', h: '09:35', r: [1, 1] }, { id: 's2', m: 'salao', lj: 'n', d: '2027-07-12', h: '09:28', r: [1, 1], gente: 1 }
+  ];
+  function faltaNa(f) { return f.r ? MOD[f.m].pontos.filter(function (p, i) { return f.r[i] === 0; }) : []; }
+  function sitF(f) { return f.rep ? 'repetida' : f.r.indexOf(0) >= 0 ? 'diferente' : f.r.indexOf(null) >= 0 ? 'escura' : 'igual'; }
+  var SF = { diferente: ['warn', 'Diferente'], repetida: ['warn', 'Repetida'], escura: ['neu', 'Não dá para ver'], igual: ['ok', 'Igual'] }, OF = { diferente: 0, repetida: 1, escura: 2, igual: 3 };
+  var SEMANAS = { c: [[18, 20], [19, 21], [18, 20], [19, 21]], n: [[18, 20], [17, 20], [15, 20], [13, 19]] };
+  var COTA = 500, USADAS = 214;
+  function acabam() { var dias = +HOJE.slice(8) - 1; return mais(HOJE, Math.floor((COTA - USADAS) / (USADAS / dias))); }
+  function parte(x) { return Math.round(x[0] * 100 / x[1]); }
+  function caiHa(L) { var n = 0, i; for (i = L.length - 1; i > 0 && parte(L[i]) < parte(L[i - 1]); i--) n++; return n; }
+
+  /* As fotos, desenhadas: o que falta não aparece. */
+  function pintura(m, r, escura) {
+    var ok = function (i) { return !r || r[i] !== 0; }, g = '<rect width="320" height="200" fill="#EEF2F5"/>', i, j;
+    if (m === 'dacasa') g += '<ellipse cx="160" cy="172" rx="118" ry="14" fill="#D5DDE4"/><rect x="72" y="140" width="176" height="24" rx="11" fill="' + (ok(2) ? '#C98B42' : '#EBCB9A') + '"/><path d="M66 134q24 16 47 0t47 0 47 0 47 0v10H66z" fill="' + (ok(3) ? '#7FB069' : '#EEF2F5') + '"/><rect x="70" y="106" width="180" height="26" rx="11" fill="#6B4226"/><path d="M70 104h180l-26 16-20-10-24 14-30-12-28 10z" fill="' + (ok(1) ? '#F2B134' : '#6B4226') + '"/>' + (ok(0) ? '<path d="M74 98q14 16 30 2t34 2 34-2 34 2 38-4v-8H74z" fill="#E8D9A0" stroke="#B89B3E" stroke-width="2"/>' : '') + '<path d="M70 92q0-56 90-56t90 56z" fill="' + (ok(2) ? '#D9A25B' : '#F0D3A6') + '"/><g fill="#F6E7CC"><ellipse cx="130" cy="58" rx="5" ry="3"/><ellipse cx="160" cy="50" rx="5" ry="3"/><ellipse cx="190" cy="60" rx="5" ry="3"/></g>';
+    if (m === 'vitrine') { g += '<rect x="24" y="20" width="272" height="164" rx="8" fill="#DCE7EE" stroke="#8FA3B5" stroke-width="3"/>'; for (j = 0; j < 3; j++) { g += '<rect x="32" y="' + (66 + j * 48) + '" width="256" height="5" fill="#8FA3B5"/>'; for (i = 0; i < 6; i++) g += '<rect x="' + (42 + i * 41) + '" y="' + (40 + j * 48) + '" width="28" height="24" rx="5" fill="' + ['#8B5A3C', '#D98FA3', '#E8C27A'][(i + j) % 3] + '"/>' + (ok(1) ? '<rect x="' + (46 + i * 41) + '" y="' + (71 + j * 48) + '" width="20" height="9" rx="2" fill="#fff" stroke="#8FA3B5"/>' : ''); } }
+    if (m === 'bancada') g += '<rect x="20" y="96" width="280" height="22" rx="4" fill="#B9C6D2"/><rect x="34" y="118" width="12" height="62" fill="#8FA3B5"/><rect x="274" y="118" width="12" height="62" fill="#8FA3B5"/><rect x="60" y="34" width="90" height="8" fill="#5E7488"/><g fill="#8496A6"><rect x="70" y="42" width="6" height="34"/><rect x="92" y="42" width="6" height="28"/><rect x="114" y="42" width="6" height="36"/></g><path d="M206 132h40l-6 48h-28z" fill="#5E7488"/>';
+    if (m === 'salao') for (i = 0; i < 3; i++) g += '<rect x="' + (28 + i * 98) + '" y="92" width="70" height="10" rx="3" fill="#8B6B4A"/><rect x="' + (58 + i * 98) + '" y="102" width="10" height="62" fill="#8B6B4A"/><rect x="' + (52 + i * 98) + '" y="70" width="18" height="22" rx="2" fill="#fff" stroke="#8FA3B5"/><rect x="' + (26 + i * 98) + '" y="120" width="16" height="44" rx="3" fill="#5E7488"/><rect x="' + (84 + i * 98) + '" y="120" width="16" height="44" rx="3" fill="#5E7488"/>';
+    if (escura) g += '<rect width="320" height="200" fill="#0B1620" opacity=".9"/>';
+    return '<svg class="cena" viewBox="0 0 320 200" role="img" aria-label="' + MOD[m].n + (r && faltaNa({ m: m, r: r }).length ? ', com diferença' : '') + (escura ? ', escura' : '') + '">' + g + '</svg>';
+  }
+  function telaFoto() {
+    var G = {}, P = [], L = eu() ? ['c', 'n'] : ['n'], q;
+    $('f-topo').textContent = eu() ? 'As duas lojas' : 'Loja Norte';
+    FOTOS.filter(vejo).forEach(function (f) {
+      var id = f.m + '-' + f.lj; if (sitF(f) === 'diferente') faltaNa(f).forEach(function (p) { G[id] = G[id] || { n: MOD[f.m].n + onde(f), p: {}, id: id }; G[id].p[p] = (G[id].p[p] || 0) + 1; });
+      if (f.rep) P.push([MOD[f.m].n + onde(f), 'A de ' + brs(f.d) + ', é a mesma de ' + semana(f.rep) + '. Pedi outra, e não veio.', bt('outra', 'Pedir outra', 'peq', '', f.id)]);
+      if (sitF(f) === 'escura') P.push([MOD[f.m].n + onde(f), 'A de ' + brs(f.d) + ', saiu escura.', bt('outra', 'Pedir outra', 'peq', '', f.id)]);
+    });
+    q = Object.keys(G).map(function (id) { var g = G[id], pts = Object.keys(g.p).sort(function (a, b) { return g.p[b] - g.p[a]; }); return [g.n, pts.map(function (p) { return p + ': diferente em ' + plural(g.p[p], 'foto', 'fotos'); }).join('. '), bt('mandar', 'Mandar a certa', 'peq pri', '', id)]; });
+    $('f-pede').innerHTML = pronta(q.concat(P)) + dica('A foto certa aparece na tela da cozinha. Ninguém é apontado.');
+    $('f-semana').innerHTML = '<p>Quantas fotos ficaram iguais à certa:</p>' + barras(L.map(function (l) { var S = SEMANAS[l], u = S[S.length - 1]; return [LOJA[l], u[0] + ' de ' + u[1] + ' nesta semana', parte(u), parte(u) + '%', parte(u) < 75 ? 'ruim' : 'alvo']; }))
+      + L.filter(function (l) { return caiHa(SEMANAS[l]) >= 3; }).map(function (l) { return dica('A ' + LOJA[l] + ' cai há ' + caiHa(SEMANAS[l]) + ' semanas: ' + junta(SEMANAS[l].map(function (x) { return parte(x) + '%'; })) + '.'); }).join('');
+    $('f-franquia').innerHTML = '<p><b>' + USADAS + ' de ' + COTA + '</b></p>' + '<span class="uso" aria-hidden="true"><span style="width:' + Math.round(USADAS * 100 / COTA) + '%"></span></span>' + dica('Nesse ritmo, acabam em ' + brc(acabam()) + '. Daí em diante, confiro só prato e vitrine.');
+  }
+  criaLista({
+    id: 'f', titulo: 'As fotos', busca: 'Buscar pelo nome ou pela loja', legenda: 'As fotos dos checklists, com o que está igual ou diferente da foto certa', nada: 'Nenhuma foto com esse filtro',
+    dados: function () { return FOTOS.filter(vejo); }, sit: sitF, texto: function (f) { return MOD[f.m].n + ' ' + LOJA[f.lj] + ' ' + MOD[f.m].em; },
+    sits: [['todos', 'Todas'], ['diferente', 'Diferentes'], ['repetida', 'Repetidas'], ['escura', 'Não dá para ver'], ['igual', 'Iguais']],
+    ordem: function (a, b) { return OF[sitF(a)] - OF[sitF(b)] || (a.d + a.h < b.d + b.h ? 1 : -1); },
+    colunas: [
+      ['Foto', function (f) { return nome2(MOD[f.m].n, eu() ? [LOJA[f.lj]] : []); }],
+      ['Quando', function (f) { return maiuscula(brs(f.d)) + '<span class="t-sub">Às ' + f.h + ', ' + minha(MOD[f.m].em) + '</span>'; }],
+      ['O que não bate', oQueMudou],
+      ['Situação', function (f) { return chip(SF[sitF(f)][0], SF[sitF(f)][1]); }]
+    ],
+    cartao: function (f) { return { nome: MOD[f.m].n, sub: eu() ? LOJA[f.lj] : '', chip: chip(SF[sitF(f)][0], SF[sitF(f)][1]), meta: [maiuscula(brs(f.d)) + ', às ' + f.h, sitF(f) === 'diferente' ? 'Não bate: ' + minha(oQueMudou(f)) : sitF(f) === 'igual' ? 'Bate nos ' + MOD[f.m].pontos.length + ' pontos' : oQueMudou(f)] }; },
+    acao: function (f) { return abre('f-' + f.id, 'Ver', 'peq', 'Ver: ' + MOD[f.m].n + ', ' + LOJA[f.lj] + ', ' + brc(f.d)); }
+  });
+  function oQueMudou(f) { var s = sitF(f), n = MOD[f.m].pontos.length; return s === 'repetida' ? 'É a mesma de ' + brs(f.rep) : s === 'escura' ? 'Saiu escura' : s === 'igual' ? 'Nada, nos ' + n + ' pontos' : frase(faltaNa(f)); }
+  /* Só a primeira palavra da frase fica maiúscula. */
+  function frase(L) { return junta(L.map(function (x, i) { return i ? minha(x) : x; })); }
+  function gavF(f) {
+    var M = MOD[f.m], s = sitF(f), E = s === 'escura';
+    return {
+      t: M.n, s: LOJA[f.lj] + ', ' + brs(f.d) + ', às ' + f.h,
+      topo: s === 'diferente' ? ['warn', 'Diferente da certa', 'Não bate: ' + minha(frase(faltaNa(f))) + '.'] : s === 'repetida' ? ['warn', 'Foto repetida', 'É a mesma de ' + brs(f.rep) + '. Pedi outra às ' + f.h + ', e não veio.'] : E ? ['info', 'Não dá para ver', 'A foto saiu escura. Não digo que está certo nem errado.'] : ['ok', 'Igual à certa', 'Nos ' + M.pontos.length + ' pontos.'],
+      partes: [].concat(
+        [['Lado a lado', '<div class="par"><figure>' + pintura(f.m) + '<figcaption>A certa, de ' + brc(M.de) + '</figcaption></figure><figure>' + pintura(f.m, f.r, E) + '<figcaption>A de ' + (f.d === HOJE ? 'hoje' : brc(f.d)) + '</figcaption></figure></div>']],
+        f.r ? [['Ponto por ponto', pronta(M.pontos.map(function (p, i) { var v = f.r[i]; return [p, '', v === 1 ? chip('ok', 'Igual') : v === 0 ? chip('warn', 'Diferente') : chip('neu', 'Não dá para ver')]; }))]] : [],
+        [['De onde veio', kvp([['Checklist', M.em], ['Quem tirou', 'Está no checklist, e não aqui']]) + (f.gente ? dica('Tinha gente na foto. A parte com gente foi cortada antes de guardar.') : '') + (f.antes ? dica('A primeira, das ' + f.antes[0] + ', era a mesma de ' + brs(f.antes[1]) + '. Esta entrou no lugar.') : '')]]
+      ),
+      pe: (s === 'diferente' ? bt('mandar', 'Mandar a certa', 'pri', '', f.m + '-' + f.lj) + bt('certo', 'Está certo assim', '', '', f.id) : s === 'igual' ? '' : bt('outra', 'Pedir outra', 'pri', '', f.id)) + (eu() && s === 'igual' ? bt('modelo', 'Trocar a foto certa', '', '', f.m) : '')
+    };
+  }
+
+  /* ── as câmeras, na tela ── */
+  function telaCameras() {
+    var L = CAMS.filter(vejo).filter(function (k) { return sitK(k) !== 'ok'; }).sort(function (a, b) { return OK[sitK(a)] - OK[sitK(b)]; });
+    $('k-topo').textContent = eu() ? 'As duas lojas' : 'Loja Norte';
+    $('k-pede').innerHTML = '<section class="cartao" aria-labelledby="k-pede-t"><h3 id="k-pede-t">O que pede você</h3>' + pronta(L.map(function (k) {
+      var s = sitK(k), p = parada(k), n = emSete(k).length;
+      return [k.n + ', ' + minha(k.ve) + onde(k), s === 'parada' ? 'Sem imagem desde ' + brs(p[0]) + ', às ' + p[1] + '. É a ' + ORD[n] + ' vez em 7 dias.' : s === 'relogio' ? 'O relógio está ' + atraso(k) + '. Desconto na conta até alguém acertar.' : 'Falta a placa de aviso nesta área.',
+        s === 'parada' ? bt('manut', 'Pedir a manutenção', 'peq pri', '', k.id) : s === 'relogio' ? bt('relogio', 'Como acertar', 'peq', '', k.id) : bt('placa', 'Imprimir a placa', 'peq', '', k.id)];
+    })) + '</section>';
+  }
+  criaLista({
+    id: 'k', titulo: 'As câmeras', busca: 'Buscar pela área ou pela loja', legenda: 'As câmeras, com a área, o que cada uma confere e a situação', nada: 'Nenhuma câmera com esse filtro',
+    dados: function () { return CAMS.filter(vejo); }, sit: sitK, texto: function (k) { return k.n + ' ' + k.ve + ' ' + LOJA[k.lj]; },
+    sits: [['todos', 'Todas'], ['parada', 'Sem imagem'], ['relogio', 'Relógio errado'], ['placa', 'Falta a placa'], ['ok', 'Funcionando']],
+    ordem: function (a, b) { return OK[sitK(a)] - OK[sitK(b)] || (a.id < b.id ? -1 : 1); },
+    colunas: [
+      ['Câmera', function (k) { return nome2(k.ve, [k.n + onde(k)]); }],
+      ['O que confere', function (k) { return k.faz.length ? junta(k.faz) : 'Nada. Só grava'; }],
+      ['Relógio', function (k) { return k.rel ? maiuscula(atraso(k)) : 'Certo'; }],
+      ['Situação', function (k) { return chip(SK[sitK(k)][0], SK[sitK(k)][1]); }]
+    ],
+    cartao: function (k) { return { nome: k.ve, sub: k.n + onde(k), chip: chip(SK[sitK(k)][0], SK[sitK(k)][1]), meta: [k.faz.length ? 'Confere ' + minha(junta(k.faz)) : 'Só grava', 'Relógio ' + (k.rel ? atraso(k) : 'certo')] }; },
+    acao: function (k) { return abre('k-' + k.id, 'Abrir', 'peq', 'Abrir: ' + k.ve + ', ' + LOJA[k.lj]); }
+  });
+  function gavK(k) {
+    var s = sitK(k), p = parada(k), C = CASOS.filter(function (c) { return c.cam === k.id && sitC(c) === 'olhar'; });
+    return {
+      t: k.ve, s: k.n + ', ' + LOJA[k.lj],
+      topo: s === 'parada' ? ['crit', 'Sem imagem', 'Desde ' + brs(p[0]) + ', às ' + p[1] + '.'] : s === 'relogio' ? ['warn', 'Relógio errado', 'Está ' + atraso(k) + ' em relação ao caixa.'] : s === 'placa' ? ['warn', 'Falta a placa', 'Sem o aviso na área, esta câmera só grava.'] : ['ok', 'Funcionando', 'Última imagem há 1 minuto.'],
+      partes: [].concat(
+        [['O que ela confere', k.faz.length ? lista(k.faz.map(function (f) { return f + '.'; })) : '<p>Nada. Ela só grava.</p>']],
+        k.quedas.length ? [['As vezes em que parou', pronta(k.quedas.slice().reverse().map(function (q) { return [maiuscula(brs(q[0])), q[2] ? 'Das ' + q[1] + ' às ' + q[2] : 'Desde as ' + q[1], q[2] ? 'Voltou' : chip('crit', 'Ainda não')]; })) + (emSete(k).length >= 3 ? dica('Sempre perto da mesma hora. Vale ver o que liga nessa hora na mesma tomada.') : '')]] : [],
+        k.rel ? [['O relógio', '<p>Comparei a hora do caixa com a do gravador. Até alguém acertar, desconto os ' + plural(Math.abs(k.rel), 'minuto', 'minutos') + ' ao dizer onde procurar.</p>' + (C.length ? dica('Vale para ' + plural(C.length, 'caso aberto', 'casos abertos') + ' desta câmera.') : '')]] : [],
+        [['A imagem', kvp([['No gravador', GRAVA + ' dias, na loja'], ['Para fora da loja', k.faz.length ? 'Só o recorte da área marcada' : 'Nada'], ['A placa', k.placa ? 'Está na área' : 'Falta pôr']])]]
+      ),
+      pe: s === 'parada' ? bt('manut', 'Pedir a manutenção', 'pri', '', k.id) : s === 'relogio' ? bt('relogio', 'Como acertar', 'pri', '', k.id) : s === 'placa' ? bt('placa', 'Imprimir a placa', 'pri', '', k.id) : ''
+    };
+  }
+
+  D.gaveta = function (g) { var id = g.slice(2); return g.charAt(0) === 'c' ? gavC(acha(CASOS, id)) : g.charAt(0) === 'f' ? gavF(acha(FOTOS, id)) : gavK(acha(CAMS, id)); };
+  D.dialogo = function (resp, a) {
+    var c, x, g, k, f, m, p = (a || '').split('-');
+    if (resp === 'recorte') {
+      c = acha(CASOS, p[0]); x = c.L[+p[1]]; g = noGravador(c, x); k = camDe(c);
+      return { t: 'Às ' + x[0], c: '<figure class="recorte">' + cena(x[4]) + '<figcaption>' + (x[4] === 'gente' ? 'Tem uma pessoa no balcão, e um pacote saiu.' : 'Ninguém no balcão nessa hora.') + '</figcaption></figure>' + kvp([['O pedido', comoE(c, x)], ['No gravador da loja', k.n + ', ' + brs(c.d) + ', das ' + g[0] + ' às ' + g[1]]]) + (k.rel ? dica('O relógio do gravador está ' + atraso(k) + '. Já descontei.') : '') + dica('O rosto é apagado dentro da loja. O vídeo não sai de lá.') };
+    }
+    if (resp === 'explicar') { c = acha(CASOS, a); return { t: 'O que aconteceu?', c: escolhas('O que aconteceu', [['O cliente devolveu', 'A loja fez outro ou devolveu o dinheiro.'], ['Foi lançado errado'], ['O cliente desistiu'], ['Outro motivo']]) + area('dl-txt', 'Mais alguma coisa (opcional)', '', 2) + dica('Não escreva o nome de ninguém.'), ok: okFaz('Salvar', 'Anotado. Falta olhar ' + Math.max(0, semExplicar(c).length - 1) + ' neste turno.') }; }
+    if (resp === 'conversei') return { t: 'Falei com a equipe', c: escolhas('Como ficou', [['Ficou explicado', 'O caso fecha.'], ['Vou acompanhar', 'Aviso se acontecer de novo em 30 dias.']]) + dica('Só você lê esta anotação. Não escreva o nome de ninguém.'), ok: okFaz('Salvar', 'Anotado.') };
+    if (resp === 'mandar') { m = MOD[p[0]]; f = FOTOS.filter(function (y) { return y.m === p[0] && y.lj === p[1] && sitF(y) === 'diferente'; }); return { t: 'Mandar a foto certa', c: '<figure class="recorte">' + pintura(p[0]) + '<figcaption>' + m.n + '. Marcado: ' + minha(frase(f.map(faltaNa).reduce(function (u, v) { return u.concat(v); }, []).filter(function (y, i, L) { return L.indexOf(y) === i; }))) + '.</figcaption></figure>' + seletor('dl-qd', 'Quando aparece na tela da cozinha', ['Antes do próximo turno', 'Agora']) + dica('Não digo de quem eram as fotos.'), ok: okFaz('Mandar', 'Foto certa mandada para a cozinha.') }; }
+    if (resp === 'outra') { f = acha(FOTOS, a); return { t: 'Pedir outra foto', c: '<p>' + MOD[f.m].n + ', ' + LOJA[f.lj] + '. Quem está no turno recebe o pedido na tarefa.</p>', ok: okFaz('Pedir', 'Pedido mandado.') }; }
+    if (resp === 'certo') return { t: 'Está certo assim', c: escolhas('Por quê', [['Ele leu errado', 'Não aviso desta foto.'], ['O jeito mudou', 'Esta vira a foto certa.']]), ok: okFaz('Salvar', 'Anotado.') };
+    if (resp === 'modelo') { m = MOD[a]; return { t: m ? 'Trocar a foto certa' : 'A foto certa', c: campo('dl-nome', 'O que é', m ? m.n : '') + vaga('Tirar a foto') + [0, 1, 2].map(function (i) { return campo('dl-p' + i, 'Ponto ' + (i + 1) + (i ? ' (opcional)' : ''), m && m.pontos[i] || ''); }).join('') + dica('Até 5 pontos. Escreva o que dá para ver na foto.'), ok: okFaz('Salvar', 'Foto certa guardada.') }; }
+    k = acha(CAMS, a);
+    if (resp === 'manut') return { t: 'Pedir a manutenção', c: '<p>' + k.n + ', ' + minha(k.ve) + ', ' + LOJA[k.lj] + '.</p>' + lista(k.quedas.map(function (q) { return maiuscula(brs(q[0])) + ', às ' + q[1]; })) + dica('Vai para Tarefas › Pedidos de manutenção.'), ok: okFaz('Abrir o pedido', 'Pedido de manutenção aberto.') };
+    if (resp === 'relogio') return { t: 'Acertar o relógio', c: lista(['No menu do gravador, procure "Data e hora".', 'Ligue o acerto pela internet.', 'Se não tiver, tire ' + plural(Math.abs(k.rel), 'minuto', 'minutos') + ' à mão.']) + dica('Confiro de novo no próximo pedido do caixa.') };
+    return { t: 'Imprimir a placa', c: '<p>Com o texto do aviso e o contato para falar dos dados. Ponha na entrada da área, na altura dos olhos.</p>' + marcas([['Já coloquei a placa na área', false]]), ok: okFaz('Imprimir', 'Placa pronta para imprimir.') };
+  };
+  D.comAlteracoes = function () { $('aj-minimo').value = '6'; $('aj-guarda').value = '15'; $('aj-ia').setAttribute('aria-checked', 'true'); };
+  D.telas = [telaCaixa, telaFoto, telaCameras];
+
+  var C0 = acha(CASOS, 'cancela'), X46 = C0.L[5], NG = noGravador(C0, X46), N2 = acha(CAMS, 'n2'), ANTESDEHOJE = C0.L.filter(function (x) { return !x[3] || x[3].voce; }), MOL = FOTOS.filter(function (f) { return f.m === 'dacasa' && f.lj === 'n' && f.r[0] === 0; });
+  D.z = {
+    'can-n': String(C0.L.length), 'can-comum': String(Math.round(comum(C0))), 'can-expl': String(C0.L.length - ANTESDEHOJE.length), 'can-falta': String(ANTESDEHOJE.length), 'can-valor': R(valor(ANTESDEHOJE)), 'vid-de': NG[0], 'vid-ate': NG[1], 'vid-fim': brc(mais(C0.d, GRAVA)),
+    'cam-hora': parada(N2)[1], 'cam-vez': ORD[emSete(N2).length], 'cam-n': String(emSete(N2).length), 'mol-n': maiuscula(['', 'uma', 'duas', 'três', 'quatro'][MOL.length]), 'rep-dia': semana(acha(FOTOS, 'v1').antes[1])
+  };
+  D.contas = {
+    casos: CASOS.map(function (c) { return { id: c.id, n: c.L.length, comum: comum(c), foge: foge(c), sit: sitC(c), falta: semExplicar(c).map(function (x) { return x[0]; }), valor: valor(semExplicar(c)), some: some(c), gravador: c.L.map(function (x) { return noGravador(c, x); }) }; }),
+    fotos: FOTOS.map(function (f) { return [f.id, sitF(f), faltaNa(f).length]; }), acabam: acabam(), semanas: [SEMANAS.c.map(parte), SEMANAS.n.map(parte), caiHa(SEMANAS.c), caiHa(SEMANAS.n)], cameras: CAMS.map(function (k) { return [k.id, sitK(k), emSete(k).length]; }), semImagem: [semImagem(acha(CAMS, 'c2'), '2027-07-02', '22:31'), semImagem(acha(CAMS, 'c2'), '2027-07-10', '23:46')], z: D.z
+  };
+
+  /* sentinela: motor-b · gaveta, diálogo, ajustes e os cliques, iguais em todos os desenhos da AG11 */
+  function montarGav(o) {
+    var c = D.gaveta(o.dataset.alvo, o);
+    $('gv-t').textContent = c.t; $('gv-s').textContent = c.s;
+    $('gv-corpo').innerHTML = (c.topo ? '<div class="g-sec">' + faixa(c.topo[0], c.topo[1], c.topo[2]) + '</div>' : '') + c.partes.map(function (x) { return sec(x[0], x[1]); }).join('');
+    $('gv-pe').innerHTML = (c.pe || '') + FECHAR; $('gv-corpo').scrollTop = 0;
+  }
+  function mudancasAj() {
+    return Array.prototype.filter.call(document.querySelectorAll('#v-ajustes [data-aj]'), mudouAj).map(function (el) {
+      var nome = el.closest('.aj').querySelector('.rot-aj').textContent, liga = el.classList.contains('liga');
+      return '<b>' + esc(nome) + '</b>: ' + (liga ? (valAj(el) === 'true' ? 'ligado' : 'desligado') : esc(el.options ? el.options[el.selectedIndex].text : el.value));
+    });
+  }
+  function montarDlg(o) {
+    var c = o.dataset.resp === 'salvar'
+      ? { t: 'Salvar as alterações?', c: lista(mudancasAj()), ok: '<button type="button" class="bt-a pri" data-faz data-salva data-feito="Ajustes salvos.">Salvar</button>' }
+      : D.dialogo(o.dataset.resp, o.dataset.alvo, o.dataset.tipo, o);
+    $('dl-t').textContent = c.t; $('dl-corpo').innerHTML = c.c; $('dl-bts').innerHTML = '<button type="button" class="bt-a" data-fecha>' + (c.ok ? 'Voltar' : 'Fechar') + '</button>' + (c.ok || '');
+  }
+  function conferir(caixa) {
+    var pin = caixa.querySelector('.pin-inp'), env = caixa.querySelector('#dl-env');
+    if (pin) pin.value = pin.value.replace(/\D/g, '').slice(0, 8);
+    var n = env && env.dataset.conta ? caixa.querySelectorAll('.marca-caixa input:checked').length : -1;
+    if (n >= 0) { env.dataset.frase = env.dataset.conta + ' ' + n; caixa.querySelector('label[for=dl-env] b').textContent = env.dataset.frase; }
+    var ok = n !== 0 && (!pin || pin.value.length >= 6) && (!env || env.value.trim().toLowerCase() === env.dataset.frase);
+    caixa.querySelectorAll('[data-pin-ok]').forEach(function (b) { b.disabled = !ok; });
+  }
+
+  /* ── gaveta e diálogo: a pilha, e o Esc fecha só o de cima ── */
+  var pilha = [];
+  function abrir(id, origemEl) {
+    var el = $(id), n = pilha.length, fundo = document.createElement('div');
+    if (id === 'gav') montarGav(origemEl);
+    if (id === 'dlg') montarDlg(origemEl);
+    el.querySelectorAll('.pin-inp').forEach(function (i) { i.value = ''; });
+    el.querySelectorAll('.erro-pin').forEach(function (e) { e.hidden = true; });
+    el.querySelectorAll('[data-pin-ok], [data-precisa]').forEach(function (b) { b.disabled = true; });
+    fundo.className = 'ov-fundo'; fundo.style.zIndex = String(40 + n * 10); el.style.zIndex = String(41 + n * 10);
+    document.body.appendChild(fundo); el.hidden = false; pilha.push({ el: el, fundo: fundo, origem: origemEl }); fundo.addEventListener('click', fechar);
+    var foco = el.querySelector('textarea:not([readonly]), input:not([type="radio"]):not([type="checkbox"]):not([type="file"]), [data-fecha]'); if (foco) foco.focus();
+  }
+  function fechar() { var t = pilha.pop(); if (!t) return; t.el.hidden = true; t.fundo.remove(); if (t.origem && document.body.contains(t.origem)) t.origem.focus(); }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pilha.length) { e.preventDefault(); fechar(); } });
+  var toastEl = document.createElement('div'); toastEl.id = 'toast'; toastEl.setAttribute('role', 'status'); toastEl.hidden = true; document.body.appendChild(toastEl);
+  function toast(t) { toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { toastEl.hidden = true; }, 2800); }
+  /* ── os ajustes: o que mudou, a contagem, os filtros e a barra ── */
+  var ajSit = 'todos', ajTxt = '';
+  function valAj(el) { return el.classList.contains('liga') ? el.getAttribute('aria-checked') : el.value; }
+  function mudouAj(el) { return valAj(el) !== el.dataset.v0; }
+  function desenharAj() {
+    var els = Array.prototype.slice.call(document.querySelectorAll('#v-ajustes [data-aj]'));
+    var n = 0, ligados = 0, desligados = 0;
+    els.forEach(function (el) {
+      var m = mudouAj(el); if (m) n++;
+      el.closest('.aj').classList.toggle('mudou', m);
+      if (el.classList.contains('liga')) { var on = el.getAttribute('aria-checked') === 'true'; if (on) ligados++; else desligados++; el.previousElementSibling.textContent = on ? 'Ligado' : 'Desligado'; }
+    });
+    var vis = 0, grupos = document.querySelectorAll('#v-ajustes .grupo');
+    grupos.forEach(function (g) {
+      var algum = 0;
+      g.querySelectorAll('.aj').forEach(function (row) {
+        var el = row.querySelector('[data-aj]'), txt = row.textContent.toLowerCase(), ok = !ajTxt || txt.indexOf(ajTxt) >= 0;
+        if (ajSit !== 'todos') ok = ok && !!el && (ajSit === 'mudou' ? mudouAj(el) : el.classList.contains('liga') && (el.getAttribute('aria-checked') === 'true') === (ajSit === 'ligados'));
+        row.hidden = !ok; if (ok && el) { algum++; vis++; } else if (ok) algum++;
+      });
+      g.hidden = !algum;
+      var lg = g.querySelectorAll('.liga[data-aj]'), on = Array.prototype.filter.call(lg, function (b) { return b.getAttribute('aria-checked') === 'true'; }).length;
+      var nAj = g.querySelectorAll('[data-aj]').length;
+      g.querySelector('.ajustes-cont').textContent = lg.length ? on + ' de ' + lg.length + (lg.length === 1 ? ' ligado' : ' ligados') : nAj ? plural(nAj, 'ajuste', 'ajustes') : 'só para ler';
+    });
+    $('ajustes-nada').hidden = vis > 0 || (ajSit === 'todos' && !ajTxt);
+    $('ajustes-resumo').textContent = (vis === els.length ? plural(els.length, 'ajuste', 'ajustes') : vis + ' de ' + plural(els.length, 'ajuste', 'ajustes')) + ' em ' + grupos.length + ' grupos' + (n ? ' · ' + plural(n, 'alteração ainda não salva', 'alterações ainda não salvas') : '');
+    $('ajustes-sits').innerHTML = [['todos', 'Todos', els.length], ['ligados', 'Ligados', ligados], ['desligados', 'Desligados', desligados], ['mudou', 'Alterados, sem salvar', n]].map(function (s) { return '<button type="button" data-ajsit="' + s[0] + '" aria-pressed="' + (ajSit === s[0]) + '">' + s[1] + ' <span class="n">' + s[2] + '</span></button>'; }).join('');
+    $('ajustes-barra').hidden = !n || estado['ajustes-quem'] !== 'presidente' || estado.vista !== 'ajustes';
+    $('ajustes-barra-n').textContent = plural(n, 'alteração ainda não salva', 'alterações ainda não salvas');
+  }
+  function voltarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { if (el.classList.contains('liga')) el.setAttribute('aria-checked', el.dataset.v0); else el.value = el.dataset.v0; }); }
+  function salvarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { el.dataset.v0 = valAj(el); }); desenharAj(); }
+  function prepararAj(v) { voltarAj(); if (v === 'com') D.comAlteracoes(); desenharAj(); }
+
+  function aplicar() {
+    document.querySelectorAll('[data-grupo]').forEach(function (b) { b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor)); });
+    document.querySelectorAll('[data-mostra]').forEach(function (el) { el.hidden = !el.getAttribute('data-mostra').trim().split(/\s+/).every(function (c) { var i = c.indexOf(':'); return c.slice(i + 1).split('|').indexOf(estado[c.slice(0, i)]) !== -1; }); });
+    D.telas.forEach(function (f) { f(); });
+    Object.keys(LISTAS).forEach(function (k) { desenhaLista(LISTAS[k]); });
+    desenharAj();
+  }
+  function irPara(vista) { while (pilha.length) fechar(); estado.vista = vista; aplicar(); if (history.replaceState) history.replaceState(null, '', '#' + vista); window.scrollTo(0, 0); }
+  function volta(sel) { var b = document.querySelector(sel); if (b) b.focus(); }
+  document.querySelectorAll('[data-padrao]').forEach(function (b) { estado[b.dataset.grupo] = b.dataset.valor; });
+  var h0 = location.hash.slice(1); if (h0 && document.querySelector('.aba[data-valor="' + h0 + '"]')) estado.vista = h0;
+  document.querySelectorAll('[data-z]').forEach(function (el) { el.innerHTML = D.z[el.dataset.z] == null ? '' : D.z[el.dataset.z]; });
+
+  document.addEventListener('input', function (e) {
+    var c = e.target.closest('.ov-dialogo'); if (c) conferir(c);
+    var l = e.target.dataset.ltxt; if (l) { LISTAS[l].f.txt = e.target.value; desenhaLista(LISTAS[l]); }
+  });
+  document.addEventListener('change', function (e) {
+    var k = e.target.dataset.lfil; if (!k) return;
+    k = k.split(':'); LISTAS[k[0]].f[k[1]] = e.target.value; desenhaLista(LISTAS[k[0]]);
+  });
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target : null; if (!a) return; var x;
+    if ((x = a.closest('[data-pin-ok]')) && !x.disabled) {
+      var caixa = x.closest('.ov-dialogo'), pin = caixa.querySelector('.pin-inp');
+      if (pin && pin.value === '000000') { var er = caixa.querySelector('.erro-pin'); if (er) er.hidden = false; pin.value = ''; x.disabled = true; pin.focus(); return; }
+      toast(x.dataset.feito); while (pilha.length) fechar(); return;
+    }
+    if ((x = a.closest('[data-faz]')) && !x.disabled) { if (x.hasAttribute('data-salva')) salvarAj(); toast(x.dataset.feito); while (pilha.length) fechar(); return; }
+    if ((x = a.closest('[data-ir]'))) { irPara(x.dataset.ir); return; }
+    if ((x = a.closest('[data-lsit]'))) { var k = x.dataset.lsit.split(':'); LISTAS[k[0]].f.sit = k[1]; desenhaLista(LISTAS[k[0]]); volta('[data-lsit="' + x.dataset.lsit + '"]'); return; }
+    if ((x = a.closest('[data-ajsit]'))) { ajSit = x.dataset.ajsit; desenharAj(); volta('[data-ajsit="' + ajSit + '"]'); return; }
+    if ((x = a.closest('button.liga[data-aj]'))) { x.setAttribute('aria-checked', String(x.getAttribute('aria-checked') !== 'true')); desenharAj(); return; }
+    if (a.closest('#ajustes-descartar')) { voltarAj(); desenharAj(); toast('Alterações descartadas.'); return; }
+    if ((x = a.closest('[data-abre]')) && !x.disabled) {
+      if (x.dataset.abre === 'gav' && !$('gav').hidden) { montarGav(x); $('gav').querySelector('[data-fecha]').focus(); return; }
+      abrir(x.dataset.abre, x); conferir($('dlg')); return;
+    }
+    if ((x = a.closest('[data-toast]')) && !x.disabled) toast(x.dataset.toast);
+    if ((x = a.closest('[data-fecha]')) && !x.disabled) fechar();
+    if ((x = a.closest('[data-grupo][data-valor]')) && !x.disabled) {
+      if (x.dataset.grupo === 'vista') { irPara(x.dataset.valor); return; }
+      while (pilha.length) fechar();
+      estado[x.dataset.grupo] = x.dataset.valor;
+      if (x.dataset.grupo === 'quem') Object.keys(LISTAS).forEach(function (l) { limpaLista(LISTAS[l]); });
+      if (x.dataset.grupo === 'ajustes-mud') prepararAj(x.dataset.valor);
+      aplicar();
+    }
+  });
+  $('ajustes-busca').addEventListener('input', function (e) { ajTxt = e.target.value.trim().toLowerCase(); desenharAj(); });
+  document.querySelectorAll('#v-ajustes input[data-aj], #v-ajustes select[data-aj]').forEach(function (el) { el.addEventListener('input', desenharAj); el.addEventListener('change', desenharAj); });
+  aplicar();
+  /* As contas, para conferir de fora. */
+  window.__prototipo = D.contas;
+  window.__prototipo.uteis = uteis; window.__prototipo.maisMeses = maisMeses;
+})();
+</script>
+</body>
+</html>
