@@ -1,9 +1,9 @@
-// O PACOTE DA ENTREGA NA TELA (fase S2 da "Segurança dos alimentos"; protótipo `mockups/regem-seguranca-dos-alimentos.html`, SA-9): o cartão
+// O PACOTE DA ENTREGA NA TELA (fase S2 da "Segurança dos alimentos"; protótipo `mockups/regem-seguranca-dos-alimentos.html`): o cartão
 // de Cadastros › Cardápio › Avisos ao cliente. A regra do estado, o exemplo e as linhas do papel vêm prontos do servidor
 // (`modules/delivery/bloco-do-pacote.ts`); quem liga a frase é Configurações › Cozinha e alimentos. Sem importar nada.
 
 export interface RegraDoPacote {
-  /** O estado da loja pede o lacre e a frase, hoje ou numa data já marcada. */
+  /** O estado da loja já pede o lacre e a frase hoje. A data marcada para depois vem só no texto. */
   obrigatoria: boolean;
   texto: string;
   ajuda: string;

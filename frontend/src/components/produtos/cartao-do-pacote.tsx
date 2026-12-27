@@ -15,7 +15,7 @@ import { apiAlimentos } from '@/lib/api-alimentos';
 import { comoEsta, testeMandado, type PacoteDaEntrega } from '@/lib/pacote-da-entrega';
 import { toast } from '@/lib/toast';
 
-// O PACOTE DA ENTREGA (protótipo `mockups/regem-seguranca-dos-alimentos.html`, SA-9): a frase do consumo imediato, o que o pacote contém e o
+// O PACOTE DA ENTREGA (protótipo `mockups/regem-seguranca-dos-alimentos.html`): a frase do consumo imediato, o que o pacote contém e o
 // lacre. Aqui se vê como sai e se imprime um teste; quem liga é Configurações › Cozinha e alimentos, loja por loja.
 
 const FALHA = 'Não consegui ler o pacote da entrega agora.';

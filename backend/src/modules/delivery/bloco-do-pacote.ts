@@ -4,7 +4,7 @@ import { textoNaVia } from '../../common/texto-na-via';
 import { exigencia, nomeDoEstadoDaNorma } from '../cozinha/regras-da-cozinha';
 import type { LinguagemDaImpressora } from '../producao-pedido/documento-da-impressora';
 
-// O QUE O PACOTE DA ENTREGA DIZ (fase S2 da "Segurança dos alimentos"; protótipo `mockups/regem-seguranca-dos-alimentos.html`, SA-13): o
+// O QUE O PACOTE DA ENTREGA DIZ (fase S2 da "Segurança dos alimentos"; protótipo `mockups/regem-seguranca-dos-alimentos.html`, "O pacote da entrega"): o
 // que os pratos dele contêm, a frase do consumo imediato e a do lacre. Em São Paulo as duas frases são obrigatórias a partir de 01/02/2027
 // (Portaria CVS 3/2026, arts. 112 e 113, página 23). Sai na via que já vai no pacote ou, na loja que preferir, numa etiqueta à parte.
 //
