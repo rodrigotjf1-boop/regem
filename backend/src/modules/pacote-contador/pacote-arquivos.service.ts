@@ -56,7 +56,8 @@ async function* zipado(arquivos: AsyncIterable<NoZip>): AsyncGenerator<Buffer> {
 export class PacoteArquivosService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
-    private readonly midia: Pick<MidiaService, 'lerDaEmpresa'>,
+    // O tipo só diz o que daqui se usa: sem o `@Inject`, o Nest não teria o que procurar.
+    @Inject(MidiaService) private readonly midia: Pick<MidiaService, 'lerDaEmpresa'>,
   ) {}
 
   /** Um arquivo dos que não se guardam, da lista do dia do envio. */

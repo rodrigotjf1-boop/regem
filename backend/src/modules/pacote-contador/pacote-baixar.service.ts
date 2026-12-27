@@ -26,6 +26,20 @@ export type DoMes = Pick<MesGuardado, 'id' | 'mes' | 'empresa'>;
 const LEVE = 3 * 1024 * 1024;
 const NAO_BAIXOU = 'Não consegui montar o arquivo agora. Tente de novo daqui a pouco.';
 const semVaga = (): void => undefined;
+
+/** Já com o primeiro pedaço na mão: a leitura que falha logo de saída ainda é uma recusa com motivo. */
+async function comecado(pedacos: AsyncIterable<Buffer>): Promise<AsyncIterable<Buffer>> {
+  const it = pedacos[Symbol.asyncIterator]();
+  const primeiro = await it.next();
+  return (async function* () {
+    try {
+      for (let p = primeiro; !p.done; p = await it.next()) yield p.value;
+    } finally {
+      await it.return?.();
+    }
+  })();
+}
+
 export const nomeDoZip = (mes: string): string => `pacote-de-${mesNoArquivo(mes)}.zip`;
 
 @Injectable()
@@ -80,7 +94,8 @@ export class PacoteBaixarService {
   /** O motivo vai ao log sem os valores da consulta. */
   private async semFalhar(mes: string, montar: () => Promise<Baixa>): Promise<Baixa> {
     try {
-      return await montar();
+      const b = await montar();
+      return 'bytes' in b ? b : { ...b, pedacos: await comecado(b.pedacos) };
     } catch (e) {
       if (e instanceof HttpException) throw e;
       this.log.error(`Um arquivo do pacote de ${mes} não saiu: ${codigoDoErro(e)}`);

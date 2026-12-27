@@ -25,14 +25,15 @@ const PESSOAIS = new Set(['telefone', 'para', 'numero', 'cpf', 'documento']);
 // Num 500, o log e a telemetria guardavam o código, e quem os lê abria a página. O token do cardápio é público: fica.
 // Contratação, frente 2 (18/12/2026): a página da admissão por link (`/publico/admissao/<código>`) entra junto. Frente 3
 // (19/12/2026): a página do trabalhador (`/publico/trabalhador/<código>` e `/publico/trabalhador/<código>/ofertas/<id>`).
-const CODIGO_NO_CAMINHO = /(\/(?:publico\/mister\/(?:relatorio|link)|publico\/admissao|publico\/trabalhador|rastreio)\/)[^/?#]+/gi;
+// Pacote do contador (27/12/2026): a página do escritório (`/publico/pacote/<endereço>` e o que vem depois dele).
+const CODIGO_NO_CAMINHO = /(\/(?:publico\/mister\/(?:relatorio|link)|publico\/admissao|publico\/trabalhador|publico\/pacote|rastreio)\/)[^/?#]+/gi;
 
 // As PÁGINAS da tela abertas por um código no caminho (`frontend/src/app/<x>/[codigo]`): a admissão (`/a/`), o link e o
 // relatório do Mister (`/m/`, `/m/r/`), o PIN (`/p/`), a visualização (`/v/`), o entregador (`/e/`), o acompanhamento do
-// pedido (`/r/`) e a página do trabalhador (`/t/`, frente 3). A telemetria do navegador manda o endereço da página: sem isto,
-// quem lê a telemetria abria a página da pessoa (contratação, frente 2). O cardápio (`/c/<token>`) é público e fica. O `m\/r`
-// vem antes do `m`.
-const CODIGO_NA_PAGINA = /^((?:https?:\/\/[^/?#]+)?\/(?:a|m\/r|m|p|v|e|r|t)\/)[^/?#]+/i;
+// pedido (`/r/`), a página do trabalhador (`/t/`, frente 3) e a do escritório do contador (`/k/`). A telemetria do navegador manda
+// o endereço da página: sem isto, quem lê a telemetria abria a página da pessoa (contratação, frente 2). O cardápio (`/c/<token>`)
+// é público e fica. O `m\/r` vem antes do `m`.
+const CODIGO_NA_PAGINA = /^((?:https?:\/\/[^/?#]+)?\/(?:a|m\/r|m|p|v|e|r|t|k)\/)[^/?#]+/i;
 
 /** O endereço de uma PÁGINA da tela pronto para a telemetria: sem o código do caminho, sem o `#…` e com a consulta pela
  *  {@link urlParaLog}. */
