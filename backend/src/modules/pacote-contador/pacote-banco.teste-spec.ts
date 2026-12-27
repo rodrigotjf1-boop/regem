@@ -1,13 +1,18 @@
 import { randomBytes } from 'node:crypto';
+import { ServiceUnavailableException } from '@nestjs/common';
+import { jpegDe } from '../../common/abrir-pdf.teste-spec';
 import { montarConciliacao } from '../conciliacao/conciliacao-pg.teste-spec';
 import { PontoOficialConsultaService } from '../ponto-oficial/ponto-oficial-consulta.service';
 import { PontoService } from '../ponto/ponto.service';
 import { PacoteAjustesService } from './pacote-ajustes.service';
+import { PacoteArquivosService } from './pacote-arquivos.service';
+import { PacoteBaixarService } from './pacote-baixar.service';
 import { correioDeMentira } from './pacote-correio.teste-spec';
 import { PacoteEnvioService } from './pacote-envio.service';
 import { PacoteFontesService } from './pacote-fontes.service';
 import { PacoteLojaService } from './pacote-loja.service';
 import { PacoteMesService } from './pacote-mes.service';
+import { PacotePaginaService } from './pacote-pagina.service';
 import { PacotePessoasService } from './pacote-pessoas.service';
 import { PacotePinService } from './pacote-pin.service';
 import { PacoteRecadosService } from './pacote-recados.service';
@@ -42,7 +47,7 @@ const DO_CENARIO = [
 
 /** O que o banco carimba no pacote com o relógio dele, e a tela mostra como dia e hora. */
 const CARIMBOS: Readonly<Record<string, readonly string[]>> = {
-  pacote_mes: ['mandado_em'], pacote_envio: ['criado_em', 'parado_em', 'pediu_outro_em'], pacote_arquivo: ['feito_em'], pacote_abertura: ['aberta_em'], pacote_recibo: ['recebido_em'],
+  pacote_pessoa: ['confirmado_em'], pacote_mes: ['mandado_em'], pacote_envio: ['criado_em', 'parado_em', 'pediu_outro_em'], pacote_arquivo: ['feito_em'], pacote_abertura: ['aberta_em'], pacote_recibo: ['recebido_em'],
   pacote_correcao: ['mandada_em'], pacote_mudanca: ['vista_em'], pacote_pergunta: ['criado_em', 'respondida_em'], pacote_pedido: ['criado_em', 'resolvido_em'], pacote_recado: ['criado_em'],
   pacote_evento: ['criado_em'],
 };
@@ -88,6 +93,16 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   const mes = new PacoteMesService(c.db, fontes, pessoas, recados, pin);
   const envio = new PacoteEnvioService(c.db, mes, pessoas, pin, recados, c.auditoria);
   const loja = new PacoteLojaService(c.db, mes, c.auditoria);
+  /** O lugar das fotos, de mentira: cada empresa só abre a dela. */
+  const fotos = { foraDoAr: false };
+  const arquivos = new PacoteArquivosService(c.db, {
+    lerDaEmpresa: async (tenantId, endereco) => {
+      if (fotos.foraDoAr) throw new ServiceUnavailableException('Não deu para ler a imagem agora. Tente de novo.');
+      return String(endereco).includes(tenantId) ? { buffer: jpegDe(900, 1600), mime: 'image/jpeg' } : null;
+    },
+  });
+  const baixar = new PacoteBaixarService(c.db, fontes, arquivos);
+  const pagina = new PacotePaginaService(c.db, mes, pessoas, whatsapp, baixar, c.auditoria);
   let n = 0;
 
   /** Uma linha, com o id dela de volta. O objeto e a lista vão como JSON. */
@@ -319,7 +334,7 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   const { SCHEMA, pool, db, auditados, auditoria, relatorios, cruzar, auditou } = c;
   return {
     SCHEMA, pool, db, q, auditados, auditoria, relatorios, cruzar, auditou, fontes, secullum, inserir, novaEmpresa, semearDezembro, subir, descer,
-    correio, pin, whatsapp, recados, pessoas, ajustes, mes, envio, loja,
+    correio, pin, whatsapp, recados, pessoas, ajustes, mes, envio, loja, fotos, arquivos, baixar, pagina,
   };
 }
 export type CasaDoPacote = Awaited<ReturnType<ReturnType<typeof montarPacote>['novaEmpresa']>>;

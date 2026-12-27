@@ -64,7 +64,7 @@ export async function trilhaDoMes(ex: Executor, tenantId: string, mesId: string)
  * foi mexido e o id. Quem recebeu, o contato e os valores ficam em `pacote_evento`, que só o presidente lê.
  */
 export async function auditar(
-  auditoria: Pick<AuditoriaService, 'registrar'>, tenantId: string, por: QuemFaz, oQue: 'pessoa' | 'contato' | 'ajustes' | 'envio' | 'correcao' | 'link' | 'cobranca' | 'pergunta' | 'pedido',
+  auditoria: Pick<AuditoriaService, 'registrar'>, tenantId: string, por: QuemFaz, oQue: 'pessoa' | 'contato' | 'ajustes' | 'envio' | 'correcao' | 'link' | 'cobranca' | 'recibo' | 'pergunta' | 'pedido',
   id: string | null = null, detalhe: Record<string, unknown> = {}, origem = 'web',
 ): Promise<void> {
   await auditoria.registrar({

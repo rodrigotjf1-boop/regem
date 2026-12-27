@@ -166,7 +166,8 @@ export function avisosDoMandado(quem: readonly QuemRecebeu[], hoje: string): Avi
     const situacao = situacaoDoLink(e);
     if (situacao === 'parou')
       return [{ pessoaId: q.id, tom: 'erro', titulo: `O link de ${n} parou`, texto: [`O código foi errado 5 vezes, em ${quandoFoi(e.paradoEm!, hoje)}. Fale com ${n} antes de mandar outro.`, pediu].filter(Boolean).join(' ') }];
-    if (situacao === 'vale' || (!pediu && !q.espera)) return [];
+    // O pedido dela vale por si: o link que já mandou códigos demais ainda não venceu, e ela não consegue abrir.
+    if (!pediu && (situacao === 'vale' || !q.espera)) return [];
     const { frase } = linkNaTela(e, hoje);
     return [{ pessoaId: q.id, tom: 'aviso', titulo: pediu ? `${n} pediu outro link` : `O link de ${n} não abre mais`, texto: [`${frase.replace(/^Venceu/, 'O de antes venceu')}.`, pediu].filter(Boolean).join(' ') }];
   });

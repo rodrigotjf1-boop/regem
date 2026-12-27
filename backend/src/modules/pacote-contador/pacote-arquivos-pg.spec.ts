@@ -1,9 +1,9 @@
 import { ServiceUnavailableException } from '@nestjs/common';
-import { jpegDe, paginasDoPdf } from '../../common/abrir-pdf.teste-spec';
+import { paginasDoPdf } from '../../common/abrir-pdf.teste-spec';
 import { abrirZip, folhasDaPlanilha } from '../../common/abrir-zip.teste-spec';
 import { lerOfx } from '../banco-repasses/ofx';
 import { URL_PG } from '../conciliacao/conciliacao-pg.teste-spec';
-import { aoVivo, congelar, PacoteArquivosService, type Baixa, type Congelado } from './pacote-arquivos.service';
+import { aoVivo, congelar, type Baixa, type Congelado } from './pacote-arquivos.service';
 import { as, chaveDa, DEZEMBRO, HOJE, montarPacote, SEGREDOS, type CasaDoPacote, type Dezembro } from './pacote-banco.teste-spec';
 import type { MesLido } from './pacote-fontes.service';
 import { ehRefeito, gerarArquivo } from './pacote.arquivos';
@@ -21,15 +21,7 @@ type Arquivo = ArquivoDoPacote & { composta: Composta };
 
 comBanco('os arquivos do pacote do mês (Postgres)', () => {
   const p = montarPacote('pacote_arquivos');
-  /** O lugar das fotos, de mentira: cada empresa só abre a dela. */
-  const fotos = { foraDoAr: false };
-  const midia = {
-    lerDaEmpresa: async (tenantId: string, endereco: unknown) => {
-      if (fotos.foraDoAr) throw new ServiceUnavailableException('Não deu para ler a imagem agora. Tente de novo.');
-      return String(endereco).includes(tenantId) ? { buffer: jpegDe(900, 1600), mime: 'image/jpeg' } : null;
-    },
-  };
-  let arquivos: PacoteArquivosService;
+  const { fotos, arquivos } = p;
   let nosso: Mes;
   let daVizinha: Mes;
 
@@ -64,7 +56,6 @@ comBanco('os arquivos do pacote do mês (Postgres)', () => {
 
   beforeAll(async () => {
     await p.subir();
-    arquivos = new PacoteArquivosService(p.db, midia);
     const [casa, outra] = [await p.novaEmpresa(), await p.novaEmpresa()];
     const [dez, doLado] = [await p.semearDezembro(casa), await p.semearDezembro(outra, '11444777000161')];
     // A outra empresa assina tudo o que é dela: se algo dela sair num arquivo nosso, a varredura acha.

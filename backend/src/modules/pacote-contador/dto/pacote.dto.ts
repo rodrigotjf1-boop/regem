@@ -39,9 +39,14 @@ import { COBRANCAS, DIAS_DE_MONTAR, VALIDADES, type Cobranca } from '../pacote.p
 // | POST   /mes/:mes/perguntas/:id/responder  | "Responder"                         | versao            | a da pergunta que a tela mostrou        |
 // |                                           |                                     | texto             | até 1.000                               |
 //
-// | Rota (sob /publico/pacote)                | Quem manda                          | Campo             | Regra                                   |
+// | Rota (sob /publico/pacote/:endereco)      | Quem manda                          | Campo             | Regra                                   |
 // |-------------------------------------------|-------------------------------------|-------------------|-----------------------------------------|
-// | POST   /:endereco/contato                 | "Confirmar", na página do contato   | codigoEmail, codigoWhatsapp | seis números cada             |
+// | POST   /contato                           | "Confirmar", na página do contato   | codigoEmail, codigoWhatsapp | seis números cada             |
+// | POST   /abrir                             | "Abrir", com o código               | codigo            | seis números                            |
+// | POST   /pergunta                          | "Falta uma coisa"                   | chave             | uuid da tentativa                       |
+// |                                           |                                     | texto             | até 1.000                               |
+//
+// Sem corpo: POST /codigo, /recebi e /outro-link. Com a página aberta, todo pedido leva a sessão no cabeçalho `x-pacote-sessao`: nunca no endereço.
 
 const VERSAO = 'versao: a que a tela mostrou.';
 const CHAVE = 'chave: o id desta tentativa.';
@@ -49,6 +54,7 @@ const PIN = 'pin: o seu PIN de aprovação.';
 const CONFIRMACAO = 'confirmacao: "enviar" e o número de partes.';
 const PESSOA = 'pessoaId: quem recebe.';
 const AS_PARTES = 'partes: as que a tela mostrou.';
+const SEIS_NUMEROS = 'codigo: os seis números.';
 const lista = <T>(l: readonly T[]): T[] => l as T[];
 const simOuNao = (campo: string) => ({ message: `${campo}: sim ou não.` });
 /** Sem o campo, nada a conferir. Mandado em branco (`null`), é recusado: ele chegaria a uma coluna que não aceita vazio. */
@@ -221,6 +227,18 @@ export class CobrarDto extends ChaveDto {
 
 export class ResponderDto extends VersaoDto {
   @IsString({ message: 'texto: a resposta.' })
+  @MaxLength(1000, { message: 'texto: até 1.000 letras.' })
+  texto!: string;
+}
+
+export class AbrirDto {
+  @IsString({ message: SEIS_NUMEROS })
+  @MaxLength(20, { message: SEIS_NUMEROS })
+  codigo!: string;
+}
+
+export class PerguntarDto extends ChaveDto {
+  @IsString({ message: 'texto: o que falta.' })
   @MaxLength(1000, { message: 'texto: até 1.000 letras.' })
   texto!: string;
 }
