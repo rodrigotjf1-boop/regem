@@ -19,7 +19,7 @@ import { conferidas, envioPrevisto, versaoDaCorrecao, versaoDoMes, type Previsto
 import type { Composta, Falta, Loja, Secao } from './pacote.fatos';
 import { EM_NOTAS } from './pacote.fiscal';
 import { lerGerentes, pedidoDePe, pedirNaTela, ultimosPedidos, type PedirAGerencia } from './pacote.gerencia';
-import { historicoDe, lerArquivos, lerMes, lerRetratos, paraGuardar, resumosDasPartes, type MesGuardado, type NovoArquivo } from './pacote.guardado';
+import { historicoDe, lerArquivos, lerConteudos, lerMes, paraGuardar, resumosDasPartes, type MesGuardado, type NovoArquivo } from './pacote.guardado';
 import {
   avisosDoMandado, cobradaNoDia, cobrancaPara, faixasDoMandado, linkNaTela, mudancaNaTela, naoCobra, oQueMudouNaParte, topoDaParte, type Aviso, type MudancaNaTela, type Topo,
 } from './pacote.mandado';
@@ -326,7 +326,7 @@ export class PacoteMesService {
   }
   /** Do que já foi não se corrige nada por aqui: o botão de resolver sai, menos o de ver as vendas sem nota. */
   private async doRetrato(tenantId: string, mesId: string, parte: ParteId): Promise<Pick<Composta, 'ligada' | 'vai' | 'faltas' | 'secoes' | 'arquivos' | 'acao'> | null> {
-    const [r] = await lerRetratos(this.db, tenantId, mesId, [parte]);
+    const [r] = await lerConteudos(this.db, tenantId, mesId, [parte]);
     return r ? { ...r.conteudo, ligada: r.ligada, vai: r.vai, arquivos: await lerArquivos(this.db, tenantId, mesId, [parte]), acao: parte === 'emitidas' ? r.conteudo.acao : null } : null;
   }
 
@@ -337,7 +337,7 @@ export class PacoteMesService {
     exigirPresidente(u);
     const pagina = Number(lerPelaPorta(PaginaDto, consulta ?? {}).pagina ?? 1);
     const { mes, guardado } = await this.oMes(u.tenantId, mesPedido);
-    const [foi] = guardado?.mandadoEm ? await lerRetratos(this.db, u.tenantId, guardado.id, ['emitidas']) : [];
+    const [foi] = guardado?.mandadoEm ? await lerConteudos(this.db, u.tenantId, guardado.id, ['emitidas']) : [];
     const lidas = !foi ? await this.asSemNota(u.tenantId, mes) : foi.ligada ? { grupos: foi.conteudo.semNota, vendas: null } : null;
     if (!lidas) throw naoAchei('A emissão de notas não está ligada, e não há venda sem nota para mostrar.', 'PARTE_NAO_ENCONTRADA');
     const [n, centavos] = [lidas.grupos.reduce((s, g) => s + g.vendas, 0), lidas.grupos.reduce((s, g) => s + g.centavos, 0)];

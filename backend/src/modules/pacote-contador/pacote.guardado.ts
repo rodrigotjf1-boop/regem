@@ -2,7 +2,7 @@
 // chama decide a transação. Uma lista nunca lê o conteúdo de uma parte nem os bytes de um arquivo: só a gaveta, a comparação e quem baixa os abrem.
 import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
-import { cifrar } from '../../common/cifra-segredo';
+import { cifrar, decifrarBytes } from '../../common/cifra-segredo';
 import { conflito } from '../governo/governo.comum';
 import { idDaLoja, linhas, listaDeTexto, listaPg, type Executor } from './fontes/comum';
 import { ehPessoal, ehRefeito, MIME } from './pacote.arquivos';
@@ -68,9 +68,14 @@ export async function resumosDasPartes(ex: Executor, tenantId: string, mesId: st
 }
 
 export type RetratoGuardado = Retrato & { parte: ParteId; lidaEm: Date };
-export async function lerRetratos(ex: Executor, tenantId: string, mesId: string, quais: readonly ParteId[] = PARTES): Promise<RetratoGuardado[]> {
+/** Com as linhas, para comparar. Quem só mostra ou baixa usa `lerConteudos`: as do ponto são quase o espelho inteiro. */
+export const lerRetratos = (ex: Executor, tenantId: string, mesId: string, quais: readonly ParteId[] = PARTES): Promise<RetratoGuardado[]> => lerAsPartes(ex, tenantId, mesId, quais, true);
+export const lerConteudos = (ex: Executor, tenantId: string, mesId: string, quais: readonly ParteId[] = PARTES): Promise<Omit<RetratoGuardado, 'linhas'>[]> =>
+  lerAsPartes(ex, tenantId, mesId, quais, false);
+
+async function lerAsPartes(ex: Executor, tenantId: string, mesId: string, quais: readonly ParteId[], comLinhas: boolean): Promise<RetratoGuardado[]> {
   const r = linhas(await ex.execute(sql`
-    select parte, ligada, vai, faltas, conteudo, linhas, notas::text[] as notas, lida_em as "lidaEm" from pacote_parte
+    select parte, ligada, vai, faltas, conteudo, ${comLinhas ? sql`linhas` : sql`null as linhas`}, notas::text[] as notas, lida_em as "lidaEm" from pacote_parte
      where mes_id = ${mesId}::uuid and tenant_id = ${tenantId}::uuid and parte = any(${listaDeTexto(quais)}::text[])`));
   return naOrdem(r.map((p): RetratoGuardado => ({
     id: p.parte, parte: p.parte, ligada: p.ligada, vai: p.vai, quantasFaltas: Number(p.faltas), conteudo: abrir<Conteudo>(p.conteudo), linhas: p.linhas ? abrir<Linhas>(p.linhas) : null,
@@ -118,6 +123,12 @@ export function paraGuardar(parte: ParteId, { tipo, alvo, lojaId, nome, detalhe 
   const conteudo = original && Buffer.from(cifrar(original), 'utf8');
   if (conteudo && conteudo.length > CABE) throw conflito(`O arquivo ${nome} ficou grande demais para o pacote. Fale com o suporte do Regem.`, 'ARQUIVO_GRANDE');
   return { parte, tipo, alvo, lojaId: idDaLoja(lojaId), nome, detalhe, guardado: original && conteudo ? { conteudo, bytes: original.length, sha256: createHash('sha256').update(original).digest('hex') } : null };
+}
+
+/** Os bytes de um dos que se guardam. Nulo: já se apagou. */
+export async function abrirArquivo(ex: Executor, tenantId: string, id: string): Promise<Buffer | null> {
+  const [r] = linhas(await ex.execute(sql`select conteudo from pacote_arquivo where id = ${id}::uuid and tenant_id = ${tenantId}::uuid and conteudo is not null`));
+  return r ? decifrarBytes((r.conteudo as Buffer).toString('utf8')) : null;
 }
 
 /** Os arquivos destas partes passam a ser estes. */

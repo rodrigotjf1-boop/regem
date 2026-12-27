@@ -56,8 +56,8 @@ export const fechar = (v: Conteudo | Linhas): string => cifrar(JSON.stringify(v)
 export const abrir = <T extends Conteudo | Linhas>(guardado: string): T => JSON.parse(decifrar(guardado)) as T;
 
 /** As listas do dia do envio, de volta como quem refaz os arquivos as pede. */
-export function congeladoDe(mes: string, empresa: string, partes: readonly Retrato[]): Congelado {
-  const de = (id: ParteId): Retrato | undefined => partes.find((p) => p.id === id && p.ligada);
+export function congeladoDe(mes: string, empresa: string, partes: readonly Omit<Retrato, 'linhas'>[]): Congelado {
+  const de = (id: ParteId): Omit<Retrato, 'linhas'> | undefined => partes.find((p) => p.id === id && p.ligada);
   const [nf, compra] = [de('emitidas'), de('compra')];
   return {
     mes, empresa,
