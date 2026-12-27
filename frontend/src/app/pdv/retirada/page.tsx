@@ -818,9 +818,10 @@ function CobrarModal({
     >
       <p className="text-sm text-muted-foreground">
         Total <span className="font-mono font-bold text-foreground">{brl(Number(pedido.total))}</span> —
-        {modo === 'receber'
-          ? ' o valor entra no seu caixa e o pedido vai pra produção.'
-          : ' o valor entra no turno aberto do seu caixa.'}
+        {r.temPix
+          ? r.dividir ? ' a parte em Pix transferido fica fora do seu caixa' : ' vai direto para a conta do dono, fora do seu caixa'
+          : modo === 'receber' ? ' o valor entra no seu caixa' : ' o valor entra no turno aberto do seu caixa'}
+        {modo === 'receber' ? ' e o pedido vai pra produção.' : '.'}
       </p>
       {!temCaixa && (
         <p className="mt-2 rounded-lg bg-danger/10 p-2 text-xs text-danger">

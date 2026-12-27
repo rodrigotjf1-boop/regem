@@ -151,6 +151,10 @@ descrever('o caixa que bate e o Pix transferido (Postgres)', () => {
     await expect(financeiro.setFormaPagamentoAtiva(T, f.id, true, 'gerente')).rejects.toMatchObject({ status: 403 });
     await expect(financeiro.atualizarFormaPagamento(T, f.id, { ativo: true }, 'gerente')).rejects.toMatchObject({ status: 403 });
     expect(await financeiro.setFormaPagamentoAtiva(T, f.id, true, 'presidente')).toMatchObject({ ativo: true });
+    // Remover levaria junto a aba com o que o dono ainda precisa conferir: desliga-se, não se remove. A outra empresa nem fica sabendo dela.
+    await expect(financeiro.removerFormaPagamento(T, f.id)).rejects.toMatchObject({ status: 400, message: expect.stringContaining('Desative a forma.') });
+    await expect(financeiro.removerFormaPagamento(OUTRA, f.id)).rejects.toMatchObject({ status: 400, message: 'Forma não encontrada.' });
+    expect(await financeiro.listarFormasPagamento(T)).toContainEqual(expect.objectContaining({ id: f.id, ativo: true }));
   });
 
   // ── Receber ───────────────────────────────────────────────────────────────────────────────────────────────────────────────

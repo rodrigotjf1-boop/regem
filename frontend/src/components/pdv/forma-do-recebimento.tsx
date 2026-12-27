@@ -147,7 +147,7 @@ export function FormaDoRecebimento({ r, comValor = false }: { r: Recebimento; co
           {linhas.map((l, i) => (
             <div key={i} className="flex flex-wrap items-center gap-2">
               <select
-                className="h-11 min-w-0 flex-1 basis-40 rounded-md border border-input bg-card px-2 text-sm"
+                className="h-11 min-w-0 flex-[2] basis-40 rounded-md border border-input bg-card px-2 text-sm"
                 value={l.forma}
                 onChange={(e) => mudarLinha(i, { forma: e.target.value })}
                 aria-label={`Forma da parte ${i + 1}`}
@@ -155,10 +155,13 @@ export function FormaDoRecebimento({ r, comValor = false }: { r: Recebimento; co
                 <option value="">Escolha a forma…</option>
                 {formas.map((f) => <option key={f.nome} value={f.nome}>{f.nome}</option>)}
               </select>
-              <Input className="w-28 flex-none text-right" inputMode="decimal" placeholder="0,00" value={l.valor} onChange={(e) => mudarLinha(i, { valor: e.target.value })} aria-label={`Valor da parte ${i + 1}`} />
-              {linhas.length > 1 && (
-                <button type="button" onClick={() => setLinhas(linhas.filter((_, j) => j !== i))} className="grid h-11 w-11 flex-none place-items-center rounded-md text-destructive hover:bg-secondary" aria-label={`Tirar a parte ${i + 1}`}>×</button>
-              )}
+              {/* O valor e o "×" quebram juntos: no celular, os dois ficam embaixo da forma. */}
+              <div className="flex min-w-0 flex-1 basis-40 items-center gap-2">
+                <Input className="min-w-0 flex-1 text-right" inputMode="decimal" placeholder="0,00" value={l.valor} onChange={(e) => mudarLinha(i, { valor: e.target.value })} aria-label={`Valor da parte ${i + 1}`} />
+                {linhas.length > 1 && (
+                  <button type="button" onClick={() => setLinhas(linhas.filter((_, j) => j !== i))} className="grid h-11 w-11 flex-none place-items-center rounded-md text-destructive hover:bg-secondary" aria-label={`Tirar a parte ${i + 1}`}>×</button>
+                )}
+              </div>
             </div>
           ))}
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
