@@ -3,6 +3,7 @@ import { horaNoFuso } from '../../common/data';
 import type { PrazoDoPedido } from '../../common/prazo-do-pedido';
 import { modoEntrega } from '../entregador/modo-entrega';
 import type { AvisoDeChegada } from '../../common/aviso-de-chegada';
+import { canalAvisaPeloWhatsapp } from '../../common/grupo-do-canal';
 
 // "CADÊ MEU PEDIDO?" COM A PREVISÃO REAL (item 1 do plano das leituras do Mister para o atendente — aprovado pelo dono em
 // 26/11/2026). A rota dos pedidos do robô dava só o texto da situação ("saiu para entrega"), e a descrição da ferramenta no
@@ -108,6 +109,13 @@ export type Acompanhar = {
    * null = não se sabe (não prometer).
    */
   avisoDeChegada: AvisoDeChegada | null;
+  /**
+   * O Regem avisa o cliente SOZINHO, nesta conversa, na próxima mudança do pedido — pronto para retirar, ou saiu para a entrega? Só o
+   * do canal do Regem (`canalAvisaPeloWhatsapp`): o do Anota AI e o de outro aplicativo não recebem nada por aqui. ERR-2055 (a noite
+   * de 26/12/2026): sem o campo, o atendente prometeu "quando estiver pronto, você recebe o aviso aqui" a quem pediu pelo Anota AI,
+   * e disse "não consigo te mandar um aviso" a quem ia receber. null = esse aviso já passou, ou a entrega é da plataforma.
+   */
+  avisaAqui: boolean | null;
 };
 
 const ENCERRADOS = new Set(['entregue', 'concluido', 'cancelado']);
@@ -194,6 +202,8 @@ export function acompanharPedido(
     // O "chegando" é do entregador da loja: a plataforma avisa pelo app dela; na retirada não há entregador. Um aviso que diz
     // "já saiu"/"vai avisar" num pedido que ainda não saiu (ou o contrário) não vale — confere com a situação de agora.
     avisoDeChegada: avisoDoAcompanhar(extra.avisoDeChegada ?? null, quemEntrega, saiu),
+    avisaAqui:
+      !canal || quemEntrega === 'plataforma' || status === 'despachado' || (status === 'pronto' && quemEntrega === 'retirada') ? null : canalAvisaPeloWhatsapp(canal),
   };
 }
 
