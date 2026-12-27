@@ -449,6 +449,67 @@ describe('a resposta que é só uma reação', () => {
   });
 });
 
+// ERR-2056 (a noite de 26/12/2026): o botão do Anota AI manda "Quero acompanhar meu pedido!" segundos antes de o pedido entrar no Regem.
+describe('"Quero acompanhar meu pedido!" com o pedido ainda entrando', () => {
+  const FRASE = 'Quero acompanhar meu pedido!';
+  const falaParaAIa = (p: any) => String(p.messages[p.messages.length - 1].content[0].text);
+  /** A lista vazia até a volta `chegaNa`; a pausa entre as procuras anda o relógio, sem esperar de verdade. */
+  const comEspera = (respostas: any[], chegaNa: number) => {
+    let procuras = 0;
+    const pedido = { displayId: '1234', status: 'novo', acompanhar: { quemEntrega: 'retirada', avisaAqui: false, linkAcompanhar: 'https://app.dmsregem.com/r/t1' } };
+    const m = montar(respostas, { dados: (nome) => (nome === 'pedidos_do_cliente' ? (++procuras >= chegaNa ? [pedido] : []) : { de: nome }) });
+    let agora = Date.now();
+    const relogio = jest.spyOn(Date, 'now').mockImplementation(() => agora);
+    const pausas: number[] = [];
+    (m.servico as any).dormir = async (ms: number) => {
+      pausas.push(ms);
+      agora += ms;
+    };
+    return { m, pausas, fim: () => relogio.mockRestore() };
+  };
+
+  it('procura de novo até o pedido aparecer e só então a IA responde, sem o aviso de "não achei"', async () => {
+    const { m, pausas, fim } = comEspera([usar('pedidos_do_cliente', {}), texto('Achei o seu pedido nº 1234! Quando estiver pronto, você recebe o aviso aqui.')], 7);
+    try {
+      await m.servico.responder({ ...msg, texto: FRASE });
+    } finally {
+      fim();
+    }
+    expect(pausas).toEqual([5000, 5000, 5000, 5000, 5000, 5000]);
+    expect(m.digitandoDeVolta).toHaveLength(1); // o "digitando" volta uma vez, aos 20 s
+    expect(falaParaAIa(m.perguntas[0])).not.toContain('nenhum pedido recente apareceu');
+    // ERR-2055: o pedido do Anota AI não recebe o aviso de pronto por aqui — a promessa sai da resposta.
+    expect(m.respondidos.map((d: any) => d.texto)).toEqual(['Achei o seu pedido nº 1234!']);
+  });
+
+  it('não apareceu nem esperando: a IA fica sabendo, e a espera acaba no teto', async () => {
+    const { m, pausas, fim } = comEspera([texto('O pedido ainda não apareceu aqui. Me diz o número dele e o seu nome?')], 99);
+    try {
+      await m.servico.responder({ ...msg, texto: FRASE });
+    } finally {
+      fim();
+    }
+    expect(pausas).toHaveLength(8);
+    expect(falaParaAIa(m.perguntas[0])).toContain('nenhum pedido recente apareceu neste telefone');
+    expect(m.respondidos).toHaveLength(1);
+  });
+
+  it('com o pedido já na lista, nada espera; outra pergunta nem procura antes', async () => {
+    const pronto = comEspera([texto('Está em preparo.')], 1);
+    const outra = comEspera([texto('Está em preparo.')], 99);
+    try {
+      await pronto.m.servico.responder({ ...msg, texto: FRASE });
+      await outra.m.servico.responder({ ...msg, texto: 'meu pedido demora?' });
+    } finally {
+      outra.fim();
+      pronto.fim();
+    }
+    expect(pronto.pausas).toEqual([]);
+    expect(outra.pausas).toEqual([]);
+    expect(outra.m.executadas).toEqual([]);
+  });
+});
+
 // Pedido do dono de 24/12/2026: "assim que o cliente faz o pedido e vem para o whatsapp, enviar o resumo do pedido dele". O botão
 // da confirmação do cardápio abre a conversa com a frase pronta: o Regem manda o resumo ANTES da IA, pela ferramenta dela.
 describe('o resumo na chegada: quem acabou de pedir no cardápio recebe o resumo antes da resposta da IA', () => {

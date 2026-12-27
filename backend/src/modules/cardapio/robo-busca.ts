@@ -77,6 +77,14 @@ export const palavrasComNumero = (s: unknown): string[] => {
     if (NUMERO_FALADO[w]) w = NUMERO_FALADO[w];
     else if ((w === 'um' || w === 'uma') && ANTES_DE_NUMERO.has(saida[saida.length - 1] ?? '')) w = '1';
     const seguinte = ws[i + 1] ?? '';
+    // "n6", "n06" = "número 6", como o cardápio escreve (noite de 26/12/2026: "não achei um produto chamado n6" — ERR-2053). O "nº 8"
+    // separado segue como estava: acha o lanche e o trio.
+    const abreviado = /^n(\d{1,3})$/.exec(w);
+    if (abreviado) {
+      saida.push('numero', semZeroNaFrente(abreviado[1]));
+      continue;
+    }
+
     if (w === 'zero' && (ehNumero(seguinte) || !!NUMERO_FALADO[seguinte] || seguinte === 'um')) continue; // "zero oito" = 8
     saida.push(ehNumero(w) ? semZeroNaFrente(w) : w);
   }

@@ -9,6 +9,7 @@ import { ecoDeAvisoAutomatico } from '../../common/avisos-automaticos';
 import { dentroDaAvaliacao, enderecoDaGraph, enderecoDaGraphDaAvaliacao, responderPelaGraphDaAvaliacao } from '../../common/avaliacao-do-atendente';
 import { estadoDaPausa, pausaDaConversa, pausarPeloAtendente, pausasDaLojaOuVazio } from './robo-pausa';
 import { ehReacao, entregarJuntando } from './juntar-mensagens';
+import { correcaoParaOAtendente, ehAvisoSemFala, lerCorrecao, mudouSoAEscrita, textoNaConversa } from './mensagem-corrigida';
 import { renovarDigitando } from './digitando-renovado';
 import { estaCalada } from './conversa-calada';
 import { conversaRecenteOficial, portaoDoRoboDoOutroLado, type MensagemDaConversa } from './robo-do-outro-lado';
@@ -699,6 +700,8 @@ export class WhatsappCloudService {
     for (const k of ['image', 'video', 'document', 'audio']) {
       if (m?.[k]?.caption) return String(m[k].caption);
     }
+    // A mensagem que o cliente corrigiu (ERR-2051): o texto novo.
+    if (m?.type === 'edit') return lerCorrecao(m).texto;
     // A localização que o cliente mandou (o endereço de entrega por distância — F3): o mesmo texto da Evolution.
     if (m?.location && Number.isFinite(Number(m.location.latitude)) && Number.isFinite(Number(m.location.longitude)))
       return `[localização] ${Number(m.location.latitude)},${Number(m.location.longitude)}`;
@@ -759,6 +762,23 @@ export class WhatsappCloudService {
     } catch (e: any) {
       this.logger.error(`falha ao gravar historico: ${e?.message ?? e}`);
       return null;
+    }
+  }
+
+  /** A correção só mexeu na escrita (acento, vírgula, maiúscula)? Compara com a mensagem gravada; sem ela, segue ao atendente. */
+  private async correcaoSoDeEscrita(tenantId: string, m: any): Promise<boolean> {
+    const { originalId, texto } = lerCorrecao(m);
+    if (!originalId || !texto) return false;
+    try {
+      const [antes] = await this.db
+        .select({ texto: whatsappMensagem.texto })
+        .from(whatsappMensagem)
+        .where(and(eq(whatsappMensagem.tenantId, tenantId), eq(whatsappMensagem.wamid, originalId)))
+        .limit(1);
+      return mudouSoAEscrita(antes?.texto, texto);
+    } catch (e: any) {
+      this.logger.warn(`a mensagem corrigida não foi comparada com a de antes (segue ao atendente): ${e?.message ?? e}`);
+      return false;
     }
   }
 
@@ -1282,7 +1302,7 @@ export class WhatsappCloudService {
             telefone: de,
             direcao: 'entrada',
             tipo: String(m?.type ?? 'text'),
-            texto: this.textoDe(m),
+            texto: textoNaConversa(m?.type, this.textoDe(m)),
             midiaId: this.midiaDe(m),
             wamid: String(m?.id ?? '') || null,
             nomeContato: nome,
@@ -1296,6 +1316,9 @@ export class WhatsappCloudService {
           // A reação (👍, ❤️) fica gravada na conversa e para aqui (ERR-1910, `ehReacao`): nem atendente, nem "digitando", nem
           // resposta do cliente para a fila do caso e a triagem.
           if (ehReacao({ tipo: m?.type })) continue;
+          // A mensagem apagada e o aviso de troca de número também param aqui; a corrigida só segue se mudou o que ela diz (ERR-2051).
+          if (ehAvisoSemFala(m?.type)) continue;
+          if (m?.type === 'edit' && (await this.correcaoSoDeEscrita(cfg.tenantId, m))) continue;
 
           // Opt-out por palavra-chave: cliente responde SAIR/PARAR → entra na lista de
           // exclusão de marketing (LGPD) + AVISO de confirmação. VOLTAR desfaz. Não
@@ -1420,8 +1443,9 @@ export class WhatsappCloudService {
             loja: { nome: cfg.nomePublico ?? null, aberto: !!cfg.aberto },
             de,
             nome,
-            tipo: String(m?.type ?? 'text'),
-            texto: this.textoDe(m),
+            // A corrigida vai como fala, com o aviso do que ela é: junta com as seguidas e não vira "não consegui ler" (ERR-2051).
+            tipo: m?.type === 'edit' ? 'text' : String(m?.type ?? 'text'),
+            texto: m?.type === 'edit' ? correcaoParaOAtendente(this.textoDe(m)) : this.textoDe(m),
             mensagemId: String(m?.id ?? ''),
             timestamp: Number(m?.timestamp ?? 0),
             midiaId: this.midiaDe(m),

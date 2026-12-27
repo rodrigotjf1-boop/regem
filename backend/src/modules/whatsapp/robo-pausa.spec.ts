@@ -1,4 +1,4 @@
-import { decidirPausa, pausaDaConversa } from './robo-pausa';
+import { SEM_NINGUEM_MIN, decidirPausa, pausaDaConversa } from './robo-pausa';
 
 // A REGRA do robô calado numa conversa (Fase 1 do robô, mig 342), caso a caso e sem banco. As consultas que alimentam
 // esta decisão estão em robo-pausa-pg.spec.ts (Postgres real).
@@ -28,8 +28,8 @@ describe('robô calado numa conversa — a decisão', () => {
     expect(e).toMatchObject({ pausado: true, ate: null, motivo: 'manual' });
   });
 
-  it('o robô chamou o atendente: fica calado pelo prazo da loja, contado da abertura do chamado', () => {
-    const c = chamado(T0);
+  it('o robô chamou o atendente e alguém pegou o caso: fica calado pelo prazo da loja, contado da abertura do chamado', () => {
+    const c = { ...chamado(T0), assumido: true };
     expect(decidirPausa({ pausa: null, chamado: c, minutos: 30, resolvidoEm: null, agora: min(10) })).toMatchObject({
       pausado: true,
       ate: min(30),
@@ -41,6 +41,22 @@ describe('robô calado numa conversa — a decisão', () => {
       pausado: false,
       chamado: c,
     });
+  });
+
+  // ERR-2057 (a noite de 26/12/2026): em 7 dias, 19 clientes seguiram escrevendo num caso que ninguém pegou nem respondeu.
+  it('ninguém da equipe apareceu: o robô volta em 15 min (ou no prazo da loja, se for menor), com o caso ainda aberto', () => {
+    const c = chamado(T0);
+    const e = (minutos: number, agora: Date, pausa: any = null) => decidirPausa({ pausa, chamado: c, minutos, resolvidoEm: null, agora });
+    expect(SEM_NINGUEM_MIN).toBe(15);
+    expect(e(60, min(14))).toMatchObject({ pausado: true, ate: min(15), motivo: 'chamado' });
+    expect(e(60, min(16))).toEqual({ pausado: false, ate: null, motivo: null, chamado: c });
+    expect(e(10, min(11)).pausado).toBe(false);
+    // A equipe falou depois do caso (pela caixa ou pelo app): vale o prazo da loja, mesmo com a pausa dela já vencida.
+    const falou = { ate: min(20), motivo: 'app', atualizadoEm: min(10) };
+    expect(e(60, min(30), falou)).toMatchObject({ pausado: true, ate: min(60), motivo: 'chamado' });
+    // Falou ANTES de o caso nascer: é outra conversa, ninguém apareceu para este caso.
+    const antes = { ate: min(-5), motivo: 'atendente', atualizadoEm: min(-65) };
+    expect(e(60, min(16), antes).pausado).toBe(false);
   });
 
   it('loja com prazo 0 ("até alguém retomar"): chamado aberto cala até ser resolvido', () => {
@@ -89,13 +105,15 @@ describe('robô calado numa conversa — a decisão', () => {
     expect(esperando).toEqual({ pausado: false, ate: null, motivo: null, chamado: recado });
     // "0 = até alguém retomar" também não cala o recado
     expect(decidirPausa({ pausa: null, chamado: recado, minutos: 0, resolvidoEm: null, agora: min(5) }).pausado).toBe(false);
-    // a equipe chegou: chamado comum, calado do `ate` até `ate` + o prazo
-    expect(decidirPausa({ pausa: null, chamado: recado, minutos: 60, resolvidoEm: null, agora: min(610) })).toMatchObject({
+    // a equipe chegou: chamado comum, calado do `ate` até `ate` + o prazo (com alguém nele; sem ninguém, 15 min)
+    const pego = { ...recado, assumido: true };
+    expect(decidirPausa({ pausa: null, chamado: pego, minutos: 60, resolvidoEm: null, agora: min(610) })).toMatchObject({
       pausado: true,
       ate: min(660),
       motivo: 'chamado',
     });
-    expect(decidirPausa({ pausa: null, chamado: recado, minutos: 60, resolvidoEm: null, agora: min(661) }).pausado).toBe(false);
+    expect(decidirPausa({ pausa: null, chamado: pego, minutos: 60, resolvidoEm: null, agora: min(661) }).pausado).toBe(false);
+    expect(decidirPausa({ pausa: null, chamado: recado, minutos: 60, resolvidoEm: null, agora: min(610) })).toMatchObject({ pausado: true, ate: min(615) });
     // a pausa do atendente vale sobre o recado (alguém respondeu de madrugada)
     const pausa = { ate: min(65), motivo: 'atendente', atualizadoEm: min(5) };
     expect(decidirPausa({ pausa, chamado: recado, minutos: 60, resolvidoEm: null, agora: min(10) })).toMatchObject({ pausado: true, motivo: 'atendente', ate: min(65) });

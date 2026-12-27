@@ -1125,6 +1125,20 @@ descrever('"Corrigir no WhatsApp": a marca da fala do robô (Postgres + Meta e E
       // sem resposta anterior, valem as últimas horas
       expect(await memoria.oQueAconteceuDepois(TC, FONE, null)).toContain('antes da última resposta');
       expect(await memoria.oQueAconteceuDepois(TC, '', null)).toBe('');
+      // ERR-2057: o caso que segue aberto vai junto (o telefone em outro formato), mesmo sem nada de novo da loja; o recado e o aviso
+      // que não cala ficam de fora — ali a conversa sempre seguiu com o atendente.
+      await q(
+        `insert into atendimento_chamado (tenant_id, telefone, tipo, status, detalhe) values
+           ($1, $2, 'humano', 'aberto', '{"recado": {"ate": "2099-01-01T00:00:00Z"}}'::jsonb),
+           ($1, $2, 'humano', 'aberto', '{"responsavel": {"assunto": "vaga"}}'::jsonb),
+           ($1, $2, 'outro', 'aberto', '{"naoCala": true}'::jsonb)`,
+        [TC, FONE],
+      );
+      expect(await memoria.oQueAconteceuDepois(TC, FONE, new Date())).toBe('');
+      await q(`insert into atendimento_chamado (tenant_id, telefone, tipo, status, criado_em) values ($1, '(21) 95555-0385', 'humano', 'aberto', now() - interval '20 minutes')`, [TC]);
+      t = await memoria.oQueAconteceuDepois(TC, FONE, new Date());
+      expect(t).toMatch(/^CASO ABERTO COM A EQUIPE .*a equipe foi chamada às \d{2}:\d{2}/);
+      expect(t).toContain('ninguém da equipe respondeu ainda');
     } finally {
       await q(`delete from whatsapp_mensagem where wamid like 'wamid.dep%'`);
       await q(`delete from whatsapp_do_robo where mensagem_id like 'wamid.dep%'`);
