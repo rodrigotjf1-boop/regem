@@ -5,10 +5,9 @@ import { folhasDaPlanilha } from '../../common/abrir-zip.teste-spec';
 import { semSorteio } from '../../common/sem-sorteio.teste-spec';
 import { codigo, PIN, PIN_ERRADO, recusou, URL_PG } from '../conciliacao/conciliacao-pg.teste-spec';
 import { as, DEZEMBRO, montarPacote, type CasaDoPacote } from './pacote-banco.teste-spec';
-import type { MesDoGerente, MesDoPresidente } from './pacote-mes.service';
-import type { Aberta } from './pacote-pagina.service';
-import { abrirArquivo, gravarLinhas, lerMes, lerRetratos } from './pacote.guardado';
-import type { Cuida } from './pacote.partes';
+import { A_SAIDA, cenasDoPacote, FOLHA, OS_ARQUIVOS_DA_FOLHA as OS_ARQUIVOS, OS_DOIS, type Cena, type Pessoa } from './pacote-cena.teste-spec';
+import type { MesDoGerente } from './pacote-mes.service';
+import { abrirArquivo, gravarLinhas, lerRetratos } from './pacote.guardado';
 import { resumidas } from './pacote.retrato';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -19,75 +18,18 @@ import { resumidas } from './pacote.retrato';
 const comBanco = URL_PG ? describe : describe.skip;
 jest.setTimeout(240_000);
 
-type Pessoa = { id: string; email: string; whatsapp: string; endereco: string };
-type Cena = { casa: CasaDoPacote; helena: string; quem: Pessoa[] };
-const FOLHA = ['ponto', 'equipe', 'jornada'];
-/** Ninguém entrou nem saiu em dezembro: a parte da equipe vai sem arquivo. */
-const OS_ARQUIVOS = ['horas-e-faltas.xlsx', 'jornada-nova.xlsx', 'ponto-centro.pdf'];
-const OS_DOIS: [string, Cuida][] = [['Rita Moraes', 'fiscal'], ['Paulo Siqueira', 'folha']];
-const A_SAIDA = { oQue: 'Helena Castro, segunda, 21/12', antes: 'Saída às 22:00', depois: 'Saída às 23:00', efeito: '1 hora extra a mais, no horário da noite' };
-
 comBanco('a correção do que mudou depois do envio (Postgres)', () => {
   const p = montarPacote('pacote_correcao');
-  const { q, mes, envio, correcao, comparacao, pagina, correio } = p;
+  const { q, mes, envio, comparacao, pagina, correio } = p;
+  const { naTela, guardado, cena, sairAs, comparar, corrigir, toque, corrigida, abrir, doEmail, daTrilha, apagarAFolha } = cenasDoPacote(p);
   const logs: string[] = [];
 
-  const naTela = async (casa: CasaDoPacote): Promise<MesDoPresidente> => (await mes.ver(casa.paulo, null, {})) as MesDoPresidente;
   const um = async (texto: string, ...params: unknown[]): Promise<any> => (await q(texto, params))[0];
   const naVez = (casa: CasaDoPacote) => (c: any) => c.query('select pg_advisory_xact_lock(hashtext($1), 0)', [`pacote:${casa.t}`]);
-  const guardado = async (casa: CasaDoPacote) => (await lerMes(p.db, casa.t, DEZEMBRO))!;
-
-  /** Dezembro já foi ao escritório: a Helena bateu em dois dias, e o balcão vendeu uma vez. */
-  const cena = async (quem = OS_DOIS, antes?: (c: { casa: CasaDoPacote; helena: string }) => Promise<unknown>): Promise<Cena> => {
-    const casa = await p.novaEmpresa();
-    const L: Pessoa[] = [];
-    for (const [nome, cuida] of quem) L.push({ ...(await casa.recebe(nome, cuida)), endereco: '' });
-    const tarde = await casa.por('turno', { unidade_id: casa.centro, nome: 'Tarde', hora_inicio: '16:00', hora_fim: '22:00' });
-    const helena = await casa.daEquipe('Helena Castro', casa.centro, 'Atendente');
-    for (const dia of ['2026-12-21', '2026-12-22']) {
-      await casa.naEscala(helena, casa.centro, tarde, dia);
-      await casa.bateu(helena, casa.centro, dia, [['16:00', 'entrada'], ['22:00', 'saida']]);
-    }
-    await casa.noBalcao(casa.centro, '2026-12-10', '12:00', 40, 'dinheiro');
-    await antes?.({ casa, helena });
-    const { envio: previsto } = await naTela(casa);
-    await envio.mandar(casa.paulo, DEZEMBRO, { chave: randomUUID(), versao: previsto!.versao, pin: PIN, confirmacao: previsto!.digite });
-    for (const x of L) x.endereco = correio.enderecoPara(x.email);
-    correio.limpar();
-    return { casa, helena, quem: L };
-  };
-
-  /** A loja arruma a hora de uma saída. */
-  const sairAs = ({ helena }: Pick<Cena, 'helena'>, dia: string, hora: string) =>
-    q(`update ponto_marcacao set marcado_em = $4 where colaborador_id = $1 and tipo = 'saida' and marcado_em between $2 and $3`, [helena, as(dia, '00:00'), as(dia, '23:59'), as(dia, hora)]);
-  /** O que a rotina da manhã faz com o mês que já foi. */
-  const comparar = async ({ casa }: Cena): Promise<void> => {
-    expect(await comparacao.gravar(casa.t, await comparacao.comparar(casa.t, await guardado(casa)))).toBe(true);
-  };
-  const corrigir = ({ casa }: Cena, corpo: unknown, u: AuthUser = casa.paulo) => correcao.mandar(u, DEZEMBRO, corpo);
-  /** O que a tela manda: a marca do que ela mostrou e o PIN. */
-  const toque = async ({ casa }: Cena, x: Record<string, unknown> = {}) => ({ chave: randomUUID(), versao: (await naTela(casa)).correcao!.versao, pin: PIN, ...x });
-  /** Muda uma saída, compara e manda. */
-  const corrigida = async (c: Cena, dia = '2026-12-21', hora = '23:00') => {
-    await sairAs(c, dia, hora);
-    await comparar(c);
-    return corrigir(c, await toque(c));
-  };
-
-  const abrir = async (x: Pessoa): Promise<Aberta> => {
-    await pagina.codigo(x.endereco);
-    return pagina.abrir(x.endereco, { codigo: correio.codigoPara(x.whatsapp) });
-  };
-  /** A pessoa, com o endereço que acabou de chegar no e-mail. */
-  const doEmail = (x: Pessoa): Pessoa => ({ ...x, endereco: correio.enderecoPara(x.email) });
   const links = (casa: CasaDoPacote, x: Pick<Pessoa, 'id'>): Promise<any[]> =>
     q('select tipo, partes, parado_porque as parado from pacote_envio where tenant_id = $1 and pessoa_id = $2 order by criado_em, id', [casa.t, x.id]);
   const correcoes = async (casa: CasaDoPacote): Promise<number> => (await q('select 1 from pacote_correcao where tenant_id = $1', [casa.t])).length;
-  const daTrilha = async (casa: CasaDoPacote, acao: string): Promise<any[]> =>
-    q('select detalhe, por_id is null as sozinho from pacote_evento where tenant_id = $1 and acao = $2 order by ordem', [casa.t, acao]);
   const osArquivos = (casa: CasaDoPacote): Promise<any[]> => q('select id::text as id, nome, sha256, feito_em from pacote_arquivo where tenant_id = $1 order by id', [casa.t]);
-  /** O que a rotina faz com o que tem dado da equipe, quando os links vencem. */
-  const apagarAFolha = (casa: CasaDoPacote) => q('update pacote_arquivo set conteudo = null, apagado_em = clock_timestamp() where tenant_id = $1 and pessoal', [casa.t]);
 
   beforeAll(async () => {
     for (const nivel of ['log', 'warn', 'error'] as const) jest.spyOn(Logger.prototype, nivel).mockImplementation((...a: unknown[]) => void logs.push(JSON.stringify(a)));
@@ -220,9 +162,10 @@ comBanco('a correção do que mudou depois do envio (Postgres)', () => {
       const doMes = await um('select chave::text as chave from pacote_mes where tenant_id = $1', casa.t);
       await expect(corrigir(c, { ...corpo, chave: doMes.chave })).rejects.toMatchObject(codigo('CHAVE_USADA'));
 
-      const [a, b] = await p.cruzar(naVez(casa), [() => corrigir(c, corpo), () => corrigir(c, corpo)]);
-      expect([a.status, b]).toEqual(['fulfilled', a]);
-      expect(await corrigir(c, corpo)).toEqual((a as PromiseFulfilledResult<unknown>).value);
+      const juntos = (await p.cruzar(naVez(casa), [() => corrigir(c, corpo), () => corrigir(c, corpo)])) as any[];
+      expect(juntos.map((r) => [r.status, r.value?.links.map((l: any) => l.pessoaId)])).toEqual([['fulfilled', [paulo.id]], ['fulfilled', [paulo.id]]]);
+      // Quem não mandou pode ter respondido com o e-mail ainda a caminho. Depois que ele sai, a repetição diz o que o primeiro toque fez.
+      expect(await corrigir(c, corpo)).toEqual({ mes: DEZEMBRO, frase: 'Correção mandada. Fica no mês de dezembro.', links: [{ pessoaId: paulo.id, nome: 'Paulo Siqueira', recado: null }] });
       expect([await correcoes(casa), correio.emails.length, p.auditou(casa.t, 'pacote_contador_correcao').length]).toEqual([1, 1, 1]);
       const { outro: link } = (await naTela(casa)).mandado!.pessoas.find((x) => x.id === paulo.id)!;
       await expect(envio.outroLink(casa.paulo, DEZEMBRO, { chave: corpo.chave, pessoaId: paulo.id, partes: link!.partes })).rejects.toMatchObject(codigo('CHAVE_USADA'));

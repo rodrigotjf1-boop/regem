@@ -156,6 +156,10 @@ describe('por que a mensagem não saiu', () => {
     expect(fraseDoRecado({ canal: 'email', situacao: 'mandado', porque: null })).toBeNull();
     expect(fraseDoRecado({ canal: 'email', situacao: 'na_fila', porque: 'nao_respondeu' })).toBe('O e-mail ainda não saiu. O Regem tenta de novo sozinho.');
     expect(fraseDoRecado({ canal: 'email', situacao: 'desistiu', porque: 'recusado' })).toBe('O e-mail não saiu. Confira o endereço e mande de novo.');
+    // A caminho, na primeira vez ou na seguinte: ainda não é uma falha.
+    for (const x of [{ situacao: 'na_fila', porque: null }, { situacao: 'mandando', porque: null }, { situacao: 'mandando', porque: 'nao_respondeu' }] as const) {
+      expect([fraseDoRecado({ canal: 'email', ...x }), fraseDoRecado({ canal: 'whatsapp', ...x })]).toEqual(['O e-mail está saindo.', 'O WhatsApp está saindo.']);
+    }
     expect(fraseDoRecado({ canal: 'whatsapp', situacao: 'desistiu', porque: 'numero' })).toBe(NAO_SAIU.numero);
     expect(fraseDoRecado({ canal: 'whatsapp', situacao: 'nao_se_sabe', porque: 'nao_respondeu' })).toBe(NAO_SAIU.nao_respondeu);
     const saiu = [{ canal: 'email', situacao: 'mandado', frase: null }, { canal: 'whatsapp', situacao: 'mandado', frase: null }] as const;

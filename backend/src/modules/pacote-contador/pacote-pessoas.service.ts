@@ -437,8 +437,11 @@ const EMAIL_NAO_SAIU = 'O e-mail ainda não saiu. O Regem tenta de novo sozinho.
 /** Nulo: saiu. */
 export function fraseDoRecado(r: Pick<Levado, 'canal' | 'situacao' | 'porque'>): string | null {
   if (r.situacao === 'mandado') return null;
-  if (r.canal === 'email') return r.situacao === 'desistiu' || r.situacao === 'nao_se_sabe' ? 'O e-mail não saiu. Confira o endereço e mande de novo.' : EMAIL_NAO_SAIU;
-  if (r.situacao === 'mandando' || !r.porque) return 'O WhatsApp está saindo.';
+  const email = r.canal === 'email';
+  if (email && (r.situacao === 'desistiu' || r.situacao === 'nao_se_sabe')) return 'O e-mail não saiu. Confira o endereço e mande de novo.';
+  // Quem tocou duas vezes pergunta com o recado do primeiro toque ainda a caminho.
+  if (r.situacao === 'mandando' || !r.porque) return email ? 'O e-mail está saindo.' : 'O WhatsApp está saindo.';
+  if (email) return EMAIL_NAO_SAIU;
   return NAO_SAIU[r.porque as PorQueNao] ?? NAO_SAIU.recusado;
 }
 /** O que saiu e o que não saiu, sem prometer o que não aconteceu. */
