@@ -88,13 +88,20 @@ export function faixaAntesDeMandar(L: readonly Composta[], c: Pick<Contexto, 'me
   const n = quantasFaltam(L);
   const loja = nomes(c.lojas.map((l) => l.nome));
   const doMes = mesEscrito(c.mes);
-  if (n) return { tom: 'ouro', titulo: gerente ? `${faltamCoisas(n)} da ${loja}` : `${faltamCoisas(n)} para ${doMes} fechar`, texto: null, lista: listaDoQueFalta(L) };
+  const semLigar = gerente ? '' : semLigarNaFrase(L);
+  if (n) return { tom: 'ouro', titulo: gerente ? `${faltamCoisas(n)} da ${loja}` : `${faltamCoisas(n)} para ${doMes} fechar`, texto: semLigar || null, lista: listaDoQueFalta(L) };
   if (gerente) return { tom: 'ok', titulo: `A ${loja} está em dia`, texto: 'O envio é do presidente.', lista: [] };
   const fecha = folhaFecha(c.mes);
   return {
     tom: 'ok', titulo: `${comMaiuscula(doMes)} está completo`, lista: [],
-    texto: `Confira a soma e mande com o PIN.${fecha >= c.hoje ? ` A folha fecha no governo em ${diaEscrito(fecha, c.hoje)}.` : ''}`,
+    texto: ['Confira a soma e mande com o PIN.', fecha >= c.hoje ? `A folha fecha no governo em ${diaEscrito(fecha, c.hoje)}.` : '', semLigar].filter(Boolean).join(' '),
   };
+}
+
+/** As partes que ainda não têm de onde sair: a tela, o e-mail e a página dizem o mesmo, para ninguém esperar por elas. */
+export function semLigarNaFrase(L: readonly Pick<Composta, 'id' | 'ligada'>[]): string {
+  const sem = L.filter((p) => !p.ligada).map((p) => p.id);
+  return sem.length ? `Ainda não vai pelo Regem: ${partesNaFrase(sem)}.` : '';
 }
 
 // ─── Para cada pessoa do escritório ──────────────────────────────────────────────────────────────────────────────────────

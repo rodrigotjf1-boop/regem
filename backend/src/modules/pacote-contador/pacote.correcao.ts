@@ -23,12 +23,15 @@ export type LinhaGuardada = {
   n?: Numeros;
   /** As marcações do dia, quando a linha é um dia do ponto: só o que mudou nelas aparece. */
   b?: Batida[];
+  /** No resumo do mês de uma pessoa: a marca do que estava escrito dia por dia. Diferente, alguma coisa mudou, mesmo com o total igual. */
+  m?: string;
 };
 
 export type Mudanca = {
   parte: ParteId;
   chave: string;
   lojaId: string | null;
+  /** De quem é a linha. O nome se lê na hora de mostrar, e não vai junto. */
   pessoaId: string | null;
   oQue: string;
   antes: string;
@@ -88,18 +91,10 @@ export function efeitoDe(antes: Numeros = {}, depois: Numeros = {}): string | nu
 const mesmosNumeros = (a: Numeros = {}, b: Numeros = {}): boolean => NUMEROS.every((k) => (a[k] ?? 0) === (b[k] ?? 0));
 const mesmasBatidas = (a: readonly Batida[] = [], b: readonly Batida[] = []): boolean =>
   a.length === b.length && a.every((x, i) => x[0] === b[i][0] && x[1] === b[i][1]);
-const igual = (a: LinhaGuardada, b: LinhaGuardada): boolean => a.v === b.v && mesmasBatidas(a.b, b.b) && mesmosNumeros(a.n, b.n);
+const igual = (a: LinhaGuardada, b: LinhaGuardada): boolean => a.v === b.v && a.m === b.m && mesmasBatidas(a.b, b.b) && mesmosNumeros(a.n, b.n);
 
-/**
- * As diferenças entre o que foi e o que está, na ordem das linhas de agora; as que saíram ficam no fim. `nomeDe` dá o nome da pessoa pelo
- * id, lido na hora.
- */
-export function oQueMudou(
-  parte: ParteId,
-  foram: readonly LinhaGuardada[],
-  agora: readonly LinhaGuardada[],
-  nomeDe: (id: string) => string,
-): Mudanca[] {
+/** As diferenças entre o que foi e o que está, na ordem das linhas de agora; as que saíram ficam no fim. */
+export function oQueMudou(parte: ParteId, foram: readonly LinhaGuardada[], agora: readonly LinhaGuardada[]): Mudanca[] {
   const antes = new Map(foram.map((l) => [l.c, l]));
   const depois = new Map(agora.map((l) => [l.c, l]));
   const mudanca = (a: LinhaGuardada | undefined, d: LinhaGuardada | undefined): Mudanca => {
@@ -110,11 +105,12 @@ export function oQueMudou(
       : { antes: a?.v ?? 'Não estava no pacote', depois: d?.v ?? 'Não está mais' };
     // O dia em que as marcações são as mesmas e mudou o que ele vale (uma falta abonada): as palavras do dia.
     const semDiferenca = lados.antes === lados.depois || !lados.antes;
+    const soAMarca = !!a && !!d && a.m !== d.m && a.v === d.v;
     return {
       parte, chave: l.c, lojaId: l.l ?? null, pessoaId: l.p ?? null,
-      oQue: l.p ? `${nomeDe(l.p)}, ${l.o}` : l.o,
+      oQue: l.o,
       antes: semDiferenca ? (a?.v ?? SEM_BATIDA) : lados.antes,
-      depois: semDiferenca ? (d?.v ?? SEM_BATIDA) : lados.depois,
+      depois: soAMarca ? `${d.v}, com outras marcações` : semDiferenca ? (d?.v ?? SEM_BATIDA) : lados.depois,
       efeito: efeitoDe(a?.n, d?.n),
     };
   };

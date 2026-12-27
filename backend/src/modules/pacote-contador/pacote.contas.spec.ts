@@ -200,26 +200,25 @@ describe('a contagem de 31/12 feita depois da virada', () => {
 });
 
 describe('a correção: só a linha que mudou, com o antes, o depois e o efeito', () => {
-  const nome = (id: string): string => ({ helena: 'Helena Castro', bruno: 'Bruno Nunes' })[id] ?? 'uma pessoa da equipe';
   const dia = (p: string, d: string, o: string, saida: string | null, n: LinhaGuardada['n'] = {}, v = 'Dia trabalhado'): LinhaGuardada =>
     ({ c: `${p}|${d}`, p, l: CENTRO.id, o, v, n, b: [['entrada', '13:58'], ...(saida ? [['saida', saida] as [string, string]] : [])] });
 
   it('a saída da Helena: 22:00 virou 23:00, 1 hora extra a mais, no horário da noite', () => {
     const foi = [dia('helena', '2026-12-20', 'domingo, 20/12', '22:00'), dia('helena', '2026-12-21', 'segunda, 21/12', '22:00', { extra: 0, noite: 0 })];
     const agora = [foi[0], dia('helena', '2026-12-21', 'segunda, 21/12', '23:00', { extra: 60, noite: 60 })];
-    expect(oQueMudou('ponto', foi, agora, nome)).toEqual([{
+    expect(oQueMudou('ponto', foi, agora)).toEqual([{
       parte: 'ponto', chave: 'helena|2026-12-21', lojaId: 'centro', pessoaId: 'helena',
-      oQue: 'Helena Castro, segunda, 21/12', antes: 'Saída às 22:00', depois: 'Saída às 23:00', efeito: '1 hora extra a mais, no horário da noite',
+      oQue: 'segunda, 21/12', antes: 'Saída às 22:00', depois: 'Saída às 23:00', efeito: '1 hora extra a mais, no horário da noite',
     }]);
   });
   it('a do Bruno, em novembro: 1 hora extra a menos', () => {
-    const [m] = oQueMudou('ponto', [dia('bruno', '2026-11-28', 'sábado, 28/11', '23:10', { extra: 60 })], [dia('bruno', '2026-11-28', 'sábado, 28/11', '22:10', { extra: 0 })], nome);
-    expect([m.oQue, m.antes, m.depois, m.efeito]).toEqual(['Bruno Nunes, sábado, 28/11', 'Saída às 23:10', 'Saída às 22:10', '1 hora extra a menos']);
+    const [m] = oQueMudou('ponto', [dia('bruno', '2026-11-28', 'sábado, 28/11', '23:10', { extra: 60 })], [dia('bruno', '2026-11-28', 'sábado, 28/11', '22:10', { extra: 0 })]);
+    expect([m.pessoaId, m.oQue, m.antes, m.depois, m.efeito]).toEqual(['bruno', 'sábado, 28/11', 'Saída às 23:10', 'Saída às 22:10', '1 hora extra a menos']);
   });
   it('a batida que faltava, o dia que não tinha marcação e a falta abonada', () => {
     const foi = [dia('helena', '2026-12-14', 'segunda, 14/12', null, { falta: 0 }), { ...dia('helena', '2026-12-15', 'terça, 15/12', null, { falta: 1 }, 'Falta'), b: [] }];
     const agora = [dia('helena', '2026-12-14', 'segunda, 14/12', '22:00', { extra: 30 }), { ...foi[1], v: 'Dia abonado', n: { falta: 0 } }, dia('bruno', '2026-12-16', 'quarta, 16/12', '20:00', {})];
-    expect(oQueMudou('ponto', foi, agora, nome).map((m) => [m.antes, m.depois, m.efeito])).toEqual([
+    expect(oQueMudou('ponto', foi, agora).map((m) => [m.antes, m.depois, m.efeito])).toEqual([
       ['Sem a saída', 'Saída às 22:00', '30 min extras a mais'],
       ['Falta', 'Dia abonado', '1 falta a menos'],
       ['Sem marcação', 'Entrada às 13:58 e Saída às 20:00', null],
@@ -228,7 +227,7 @@ describe('a correção: só a linha que mudou, com o antes, o depois e o efeito'
   it('a linha que entrou, a que saiu e o dinheiro que mudou', () => {
     const foi: LinhaGuardada[] = [{ c: 'a', o: 'Loja Centro, iFood', v: 'R$ 10,00', n: { centavos: 1000 } }, { c: 'b', o: 'Loja Norte, iFood', v: 'R$ 5,00', n: { centavos: 500 } }];
     const agora: LinhaGuardada[] = [{ c: 'a', o: 'Loja Centro, iFood', v: 'R$ 12,50', n: { centavos: 1250 } }, { c: 'z', o: 'Loja Norte, 99', v: 'R$ 1,00', n: { centavos: 100 } }];
-    expect(oQueMudou('vendas', foi, agora, nome).map((m) => [m.oQue, m.antes, m.depois, m.efeito])).toEqual([
+    expect(oQueMudou('vendas', foi, agora).map((m) => [m.oQue, m.antes, m.depois, m.efeito])).toEqual([
       ['Loja Centro, iFood', 'R$ 10,00', 'R$ 12,50', 'R$ 2,50 a mais'],
       ['Loja Norte, 99', 'Não estava no pacote', 'R$ 1,00', 'R$ 1,00 a mais'],
       ['Loja Norte, iFood', 'R$ 5,00', 'Não está mais', 'R$ 5,00 a menos'],
@@ -236,7 +235,7 @@ describe('a correção: só a linha que mudou, com o antes, o depois e o efeito'
   });
   it('nada mudou: nenhuma linha', () => {
     const L = [dia('helena', '2026-12-21', 'segunda, 21/12', '22:00', { extra: 10 })];
-    expect(oQueMudou('ponto', L, [{ ...L[0], n: { extra: 10, noite: 0 } }], nome)).toEqual([]);
+    expect(oQueMudou('ponto', L, [{ ...L[0], n: { extra: 10, noite: 0 } }])).toEqual([]);
   });
   it('os efeitos juntos e os que não mexem na conta', () => {
     expect(efeitoDe({ extra: 0, noite: 0 }, { extra: 90, noite: 30 })).toBe('1 h 30 min extras a mais e 30 min da noite a mais');
@@ -249,7 +248,7 @@ describe('a correção: só a linha que mudou, com o antes, o depois e o efeito'
     const foi: LinhaGuardada[] = [{ c: 'a', o: 'A', v: '1' }, { c: 'b', o: 'B', v: '1' }, { c: 's', o: 'S', v: '1' }];
     const agora: LinhaGuardada[] = [{ c: 'a', o: 'A', v: '2' }, { c: 'b', o: 'B', v: '2' }, { c: 'n', o: 'N', v: '1' }];
     expect(comACorrecao(foi, agora, ['a', 's', 'n']).map((l) => `${l.c}${l.v}`)).toEqual(['a2', 'b1', 'n1']);
-    expect(oQueMudou('vendas', comACorrecao(foi, agora, ['a', 's', 'n']), agora, nome).map((m) => m.chave)).toEqual(['b']);
+    expect(oQueMudou('vendas', comACorrecao(foi, agora, ['a', 's', 'n']), agora).map((m) => m.chave)).toEqual(['b']);
   });
   it('a pessoa vai só pelo id: a linha guardada não tem o nome', () => {
     const L = [dia('helena', '2026-12-21', 'segunda, 21/12', '22:00')];
