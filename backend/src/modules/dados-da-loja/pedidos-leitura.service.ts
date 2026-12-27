@@ -17,7 +17,7 @@ import type { ListarPedidosDto } from './dto/dados-da-loja.dto';
 import { CadastroDoPedido, cadastrosDosPedidos, nomeDiferente, porQuem } from './o-cadastro';
 import { AjustesLidos, lerAjustes } from './os-ajustes';
 import { Contagem, contarDaEquipe, contarDaPessoa } from './o-que-tem';
-import { PedidoComConta, bateNoPedido, lerPedidos, limparBusca, paraAConta, pedidosComConta, sqlBateComABusca, umPedido } from './pedido-lido';
+import { PedidoComConta, bateNoPedido, lerPedidos, limparBusca, paraAConta, pedidaPelaGerencia, pedidosComConta, sqlBateComABusca, umPedido } from './pedido-lido';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -370,7 +370,8 @@ export class PedidosLeituraService {
     }
     if (p.colaboradorId) {
       if (p.quer === 'corrigir') return nada(f.ondeCorrige(null, true));
-      return nada(f.daEquipe(await contarDaEquipe(this.db, p.tenantId, p.colaboradorId, p.fuso), p.quer === 'copia' ? 'copia' : 'outro', await this.contador(p.tenantId)));
+      const comValores = !(await pedidaPelaGerencia(this.db, p));
+      return nada(f.daEquipe(await contarDaEquipe(this.db, p.tenantId, p.colaboradorId, { fuso: p.fuso, comValores }), p.quer === 'copia' ? 'copia' : 'outro', await this.contador(p.tenantId)));
     }
     const quem = porQuem(p);
     const pessoa = quem ? await acharAPessoa(this.db, p.tenantId, quem, { comVaga: true }) : null;

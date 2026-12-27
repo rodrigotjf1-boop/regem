@@ -144,11 +144,18 @@ export function provaDosPedidos(url: () => string): void {
     it('a de quem trabalhou na loja: o que vai na cópia, o que está com a contabilidade, e o contrato assinado no papel conta', async () => {
       const g = await gaveta(s.ids.caio);
       expect([g.topo.tom, g.topo.titulo, g.topo.texto]).toEqual(noDesenho(`topoPed(pedido('caio'))`));
-      expect(g.tem.itens.map((i) => [i.titulo, i.tom, i.destino])).toEqual(
+      // Marina é gerente e anotou o pedido: o salário e a proteção ficam de fora, e a gaveta diz (DP-4, depois do desenho). O resto é o do desenho.
+      const dos = (x: { titulo: string }) => x.titulo === 'Salário e proteção';
+      expect(g.tem.itens.filter(dos)).toEqual([
+        { titulo: 'Salário e proteção', detalhe: 'Quem anotou o pedido foi a gerência. Se a pessoa quiser, é você quem entrega', tom: 'info', destino: 'Fica de fora' },
+      ]);
+      const doDesenho = g.tem.itens.filter((x) => !dos(x));
+      expect(doDesenho.map((i) => [i.titulo, i.tom, i.destino])).toEqual(
         noDesenho<string[][]>(`temDe(pedido('caio')).map(function (x) { return [x[0], x[2], x[3]]; })`).map((x) => [x[0], x[1], x[2].replace('contadora', 'contabilidade')]),
       );
-      expect(g.tem.itens.map((i) => i.detalhe)).toEqual([
-        '', 'De agosto de 2026 a abril de 2027', '9 meses', 'Só as dos últimos 90 dias. As outras já saíram', 'O Regem não guarda. Estão com Rita', 'Aparece na escala. Sai coberto',
+      expect(doDesenho.map((i) => i.detalhe)).toEqual([
+        'Sem o texto do contrato, que traz o salário', 'De agosto de 2026 a abril de 2027', '9 meses', 'Só as dos últimos 90 dias. As outras já saíram', 'O Regem não guarda. Estão com Rita',
+        'Aparece na escala. Sai coberto',
       ]);
       expect(g.acoes).toEqual(['lembrar', 'codigo', 'documento', 'cadastro', 'responder', 'fechar']);
       expect(g).toMatchObject({ quem: 'equipe', quer: 'copia', contagem: null, quemE: { estado: 'falta' }, tem: { titulo: 'O que vai na cópia' } });

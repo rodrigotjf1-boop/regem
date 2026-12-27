@@ -11,7 +11,7 @@ import { Contagem, ContagemDaEquipe, daPessoa, linhaDo } from './o-que-tem';
 // blocos em texto pronto; quem desenha (`copia-pdf.ts`) não sabe de quem é nem de onde veio.
 
 /** A linha da lista "O que vai na cópia" que o bloco mostra. A prova confere: contou, está no papel. */
-export type ChaveDaCopia = keyof Contagem | 'contratos' | 'marcacoes' | 'recibos' | 'fotos' | 'escalas';
+export type ChaveDaCopia = keyof Contagem | 'contratos' | 'marcacoes' | 'recibos' | 'fotos' | 'escalas' | 'ferias' | 'comprovantes';
 export interface Linha { forte?: string; texto: string }
 export interface Bloco {
   chave?: ChaveDaCopia;

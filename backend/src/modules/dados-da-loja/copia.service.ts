@@ -17,7 +17,7 @@ import { DIAS_DA_COPIA, HORAS_DA_IMPRESSA, confirmouEscrevendo, fraseQueConfirma
 import type { EntregarCopiaDto } from './dto/dados-da-loja.dto';
 import { porQuem } from './o-cadastro';
 import { contarDaEquipe, contarDaPessoa } from './o-que-tem';
-import type { PedidoComConta, PedidoLido } from './pedido-lido';
+import { pedidaPelaGerencia, type PedidoComConta, type PedidoLido } from './pedido-lido';
 import { PedidosLeituraService } from './pedidos-leitura.service';
 import { PinDosDadosService } from './pin-dos-dados.service';
 import { Guardado, VezDoPedidoService, oGuardado } from './vez-do-pedido.service';
@@ -111,11 +111,12 @@ export class CopiaService {
     const mudou = () => conflito(TEXTOS.mudou, 'MUDOU', { versao: p.versao });
     return this.db.transaction(async (tx: any): Promise<CopiaLida> => {
       if (p.colaboradorId) {
-        const secoes = await lerACopiaDaEquipe(tx, p.tenantId, p.colaboradorId, { fuso: p.fuso });
+        const o = { fuso: p.fuso, comValores: !(await pedidaPelaGerencia(tx, p)) };
+        const secoes = await lerACopiaDaEquipe(tx, p.tenantId, p.colaboradorId, { ...o, hoje: p.hoje });
         if (!secoes) throw mudou();
         const contador = await this.leitura.contador(p.tenantId, tx);
         const exames = secao('Exames', { linhas: [{ texto: `O Regem não guarda. Estão com ${contador ?? 'a contabilidade da loja'}: peça lá.` }] });
-        return { secoes: [...secoes, ...exames], resultado: { equipe: await contarDaEquipe(tx, p.tenantId, p.colaboradorId, p.fuso), contador } };
+        return { secoes: [...secoes, ...exames], resultado: { equipe: await contarDaEquipe(tx, p.tenantId, p.colaboradorId, o), contador } };
       }
       const quem = porQuem(p);
       const pessoa = quem ? await acharAPessoa(tx, p.tenantId, quem, { comVaga: true }) : null;

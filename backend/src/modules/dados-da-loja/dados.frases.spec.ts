@@ -304,6 +304,20 @@ describe('o que a loja tem', () => {
     expect(curto(f.daEquipe(novo, 'copia', null)).map((x) => `${x[0]}: ${x[1]}`)).toEqual(['Cadastro: ', 'Ponto: Só maio', 'Exames: O Regem não guarda. Estão com a contabilidade']);
   });
 
+  it('as férias, a rescisão e o que a cópia pedida pela gerência não leva', () => {
+    const k: ContagemDaEquipe = { contratos: 1, marcacoes: 0, pontoDe: null, pontoAte: null, recibos: 0, fotos: 0, escalas: 0, ferias: 2, comprovantes: 1, semValores: true };
+    expect(curto(f.daEquipe(k, 'copia', 'Rita')).slice(0, 4)).toEqual([
+      ['Cadastro e contrato', 'Sem o texto do contrato, que traz o salário', 'ok', 'Vai'],
+      ['Férias e licença', '', 'ok', 'Vai'],
+      ['Salário e proteção', 'Quem anotou o pedido foi a gerência. Se a pessoa quiser, é você quem entrega', 'info', 'Fica de fora'],
+      ['Comprovante da rescisão', 'A cópia diz que ele existe. A pessoa vê na loja', 'info', 'Na loja'],
+    ]);
+    // Anotado pelo presidente, ou pela própria pessoa, vai tudo; e no pedido de apagar nada disto muda: o que a lei manda guardar fica.
+    const titulos = (c: ContagemDaEquipe, quer: 'copia' | 'outro') => f.daEquipe(c, quer, null).map((x) => x.titulo);
+    expect(titulos({ ...k, semValores: false, comprovantes: 0 }, 'copia')).toEqual(['Cadastro e contrato', 'Férias e licença', 'Exames']);
+    expect(titulos(k, 'outro')).toEqual(['Cadastro e contrato', 'Férias e licença', 'Exames']);
+  });
+
   it('a gravação: o trecho, e onde ele está', () => {
     expect(curto(f.daGravacao(fabiana()))).toEqual([
       ['Câmera: salão', 'Sábado, 15/05, das 20h às 21h', 'warn', 'Falta separar'], ['Cadastro', 'Nenhum ligado a este pedido', 'neu', 'Nada'],
