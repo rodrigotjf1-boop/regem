@@ -49,6 +49,7 @@ export const CLOUD_ONLY_MODULES = [
   'ContasAPagarModule', // Financeiro › Contas a pagar com a conferência de quem recebe, e como cada fornecedor recebe (tabelas só-nuvem, mig 613)
   'DadosDaLojaModule', // Configurações › Dados e câmeras: os pedidos de dados, a gravação entregue e a página `/d/` da cópia (tabelas só-nuvem, mig 624)
   'AgendaObrigacoesModule', // Financeiro › Impostos e obrigações: as datas, a guia, o contador, o 13º e o caixa (tabelas só-nuvem, mig 620)
+  'PacoteContadorModule', // Financeiro › Pacote do contador: o mês em 11 partes, o envio e a página `/k/` do escritório (tabelas só-nuvem, mig 631)
   'TempoEstimadoModule', // o tempo estimado automático: a rotina que mede cada loja em modo sombra (tabelas só-nuvem, mig 560)
   'CardapioPapelModule', // o cardápio de papel: a folha da mesa, a lista da porta e o texto da gráfica de braile (tabela só-nuvem, mig 616)
   'RelatoDaTelaModule', // os relatos da política de segurança da tela: só a contagem do que sairia dela (tabela só-nuvem, mig 587)

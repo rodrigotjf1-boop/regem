@@ -4418,6 +4418,26 @@ const SO_NUVEM = new Set([
   'obrigacao_evento',
   'obrigacao_pergunta',
   'obrigacao_mes',
+  // O pacote do contador (fase P1, mig 631, @cloud-only): quem recebe no escritório, o retrato de cada mês, os links, os recibos, a
+  // correção, os arquivos cifrados e a fila dos recados. Só a nuvem monta, manda e lê: os dados da equipe e o contato do escritório não
+  // descem ao computador da loja.
+  'pacote_ajuste',
+  'pacote_pessoa',
+  'pacote_contato',
+  'pacote_mes',
+  'pacote_parte',
+  'pacote_correcao',
+  'pacote_mudanca',
+  'pacote_envio',
+  'pacote_abertura',
+  'pacote_recibo',
+  'pacote_pergunta',
+  'pacote_arquivo',
+  'pacote_recado',
+  'pacote_pedido',
+  'pacote_volta',
+  'pacote_evento',
+  'pacote_pin',
   // Os repasses da 99 pela Financial API (R4a da versão 8 do Mister, mig 549, @cloud-only): a fatura de cada pedido, os
   // repasses semanais e a situação da leitura. Quem lê a 99 é a nuvem — a loja não tem estas tabelas.
   'repasse_99_pedido',

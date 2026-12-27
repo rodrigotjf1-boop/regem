@@ -1,6 +1,7 @@
 import { Controller, Get, Module, Res, type INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { readFileSync, readdirSync } from 'node:fs';
+import { request, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join, relative } from 'node:path';
 import { CABECALHOS_QUE_A_TELA_LE, opcoesDeCors } from './cors';
@@ -31,12 +32,16 @@ describe('o que a tela lê da resposta da API', () => {
   const abertos: INestApplication[] = [];
   afterAll(() => Promise.all(abertos.map((a) => a.close())));
 
-  async function pedir(corsOrigin: string | undefined, origem: string) {
+  async function subir(corsOrigin: string | undefined) {
     const app = await NestFactory.create(SoAPorta, { logger: false });
     abertos.push(app);
     app.enableCors(opcoesDeCors(corsOrigin));
     await app.listen(0, '127.0.0.1');
-    const porta = (app.getHttpServer().address() as AddressInfo).port;
+    return (app.getHttpServer().address() as AddressInfo).port;
+  }
+
+  async function pedir(corsOrigin: string | undefined, origem: string) {
+    const porta = await subir(corsOrigin);
     const r = await fetch(`http://127.0.0.1:${porta}/arquivo`, { headers: { Origin: origem } });
     await r.arrayBuffer();
     return ['access-control-allow-origin', 'access-control-allow-credentials', 'access-control-expose-headers'].map((c) => r.headers.get(c));
@@ -50,6 +55,17 @@ describe('o que a tela lê da resposta da API', () => {
 
   it('a origem que não está na lista continua sem liberação', async () => {
     expect((await pedir(TELA, 'https://de-fora.exemplo.com'))[0]).toBeNull();
+  });
+
+  // O pedido prévio vai pelo `node:http`: o `fetch` não é o lugar de escrever os cabeçalhos que são do navegador.
+  it('o cabeçalho que a tela manda passa no pedido prévio: a sessão da página do contador, na nuvem, na loja e no PC de quem desenvolve', async () => {
+    for (const [corsOrigin, origem] of [[`${TELA}, https://outra.exemplo.com`, TELA], ['*', 'https://192.168.0.10:3001'], [undefined, 'http://localhost:3001']] as const) {
+      const port = await subir(corsOrigin);
+      const headers = { Origin: origem, 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'x-pacote-sessao' };
+      const r = await new Promise<IncomingMessage>((ok, falhou) => request({ host: '127.0.0.1', port, path: '/arquivo', method: 'OPTIONS', headers }, ok).on('error', falhou).end());
+      r.resume();
+      expect([corsOrigin, r.statusCode, r.headers['access-control-allow-origin'], r.headers['access-control-allow-headers']]).toEqual([corsOrigin, 204, origem, 'x-pacote-sessao']);
+    }
   });
 
   it('todo cabeçalho que a tela lê está liberado, e a API sobe com esta regra', () => {

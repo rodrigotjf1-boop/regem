@@ -131,6 +131,7 @@ import { BancoRepassesModule } from './modules/banco-repasses/banco-repasses.mod
 import { ContasAPagarModule } from './modules/contas-a-pagar/contas-a-pagar.module';
 import { DadosDaLojaModule } from './modules/dados-da-loja/dados-da-loja.module';
 import { AgendaObrigacoesModule } from './modules/agenda-obrigacoes/agenda-obrigacoes.module';
+import { PacoteContadorModule } from './modules/pacote-contador/pacote-contador.module';
 import { AvaliacaoPedidoModule } from './modules/avaliacao-pedido/avaliacao-pedido.module';
 import { AtendenteModule } from './modules/atendente/atendente.module';
 import { TempoEstimadoModule } from './modules/tempo-estimado/tempo-estimado.module';
@@ -220,6 +221,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // Financeiro › Impostos e obrigações (fase O1, mig 620): o que a empresa deve e quando, a guia e o mês que o contador confere —
       // tabelas só da nuvem; nasce desligada (`AGENDA_OBRIGACOES`).
       AgendaObrigacoesModule,
+      // Financeiro › Pacote do contador (fase P1, mig 631): o mês em 11 partes, o envio com o PIN e a página do escritório (`/k/`) —
+      // tabelas só da nuvem; nasce desligado (`PACOTE_DO_CONTADOR`).
+      PacoteContadorModule,
       // O vigia do servidor da loja (mig 414): a nuvem recebe o sinal de todos os servidores; nasce desligado.
       VigiaModule,
       // O agente de IA do Mister (mig 418): responde às perguntas que chegam pelo número da distribuição. Só na nuvem.
