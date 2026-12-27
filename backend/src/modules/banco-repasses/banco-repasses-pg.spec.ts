@@ -1000,7 +1000,7 @@ descrever('Banco e repasses (Postgres)', () => {
     const [conta] = await q(`select final, identidade from banco_conta where tenant_id = $1`, [t]);
     expect(conta.final).toBe('7654');
     expect(conta.identidade).toMatch(/^[0-9a-f]{64}(:[0-9a-f]{64})?$/); // o resumo, nunca o número
-    expect(JSON.stringify(conta)).not.toContain('98765');
+    expect(semHexa(conta)).not.toContain('98765'); // sem o resumo: ele é sorteado, e um dia trouxe "98765" (ERR-590)
   });
 
   it('a conta de antes (sem identidade) ganha a dela no próximo extrato que casa; depois, a outra de mesmo final é recusada', async () => {

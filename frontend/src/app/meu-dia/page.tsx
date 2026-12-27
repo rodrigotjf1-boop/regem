@@ -13,6 +13,7 @@ import { temPermissao } from '@/components/cozinha/pecas';
 import { ManutencaoDoTurno } from '@/components/tarefa/manutencao-do-turno';
 import { MedidasDoTurno } from '@/components/tarefa/medidas-do-turno';
 import { NovaTarefaForm } from '@/components/tarefa/nova-tarefa-form';
+import { SaudeParaConfirmar } from '@/components/tarefa/saude-para-confirmar';
 import { TarefaModal } from '@/components/tarefa/tarefa-modal';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -124,6 +125,8 @@ export default function MeuDiaPage() {
       {temPermissao('checklist') && <MedidasDoTurno />}
       {/* A limpeza ou a revisão que passou da data ou chegou a hora. Com o lembrete da loja desligado, nada aparece. */}
       {temPermissao('manutencao') && <ManutencaoDoTurno />}
+      {/* O treino e o equipamento que só quem entrou confirma. Sem nada esperando por ela, nada aparece aqui. */}
+      <SaudeParaConfirmar />
       {erro && (
         <p role="alert" className="mb-4 text-destructive">
           {erro}

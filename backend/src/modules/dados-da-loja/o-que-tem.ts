@@ -1,6 +1,7 @@
 import { SQL, sql } from 'drizzle-orm';
 import { hojeISO } from '../../common/data';
 import { fusoValido } from '../../common/dia-util';
+import { lerOQueEDela } from '../saude-trabalho/o-que-e-dela';
 import { Pessoa, linhas } from './a-pessoa';
 import { condicaoDaLinha } from './apagar-pelo-mapa';
 import type { Executor } from './dados.comum';
@@ -35,6 +36,10 @@ export interface ContagemDaEquipe {
   comprovantes?: number;
   /** Quem anotou o pedido foi a gerência: a cópia sai sem o salário, sem a proteção e sem o texto do contrato, que traz o salário. */
   semValores?: boolean;
+  /** Da saúde e segurança: os dias de exame, os treinos e o equipamento entregue. Só quando há (o pedido respondido antes dela não tem). */
+  exames?: number;
+  treinos?: number;
+  entregas?: number;
 }
 
 export const linhaDo = (tabela: string): LinhaDoMapa => {
@@ -126,8 +131,12 @@ export async function contarDaEquipe(ex: Executor, tenantId: string, colaborador
                      count(foto_ref)::int as fotos
                 from ponto_marcacao where ${dela}) m`),
   );
+  // A mesma leitura que escreve a cópia: o que a tela conta é o que vai no papel.
+  const saude = await lerOQueEDela(ex, tenantId, colaboradorId, o.fuso);
+  const soSeHa = (chave: 'exames' | 'treinos' | 'entregas') => (saude[chave].length ? { [chave]: saude[chave].length } : {});
   return {
     contratos: Number(l.contratos), marcacoes: Number(l.marcacoes), pontoDe: l.ponto_de, pontoAte: l.ponto_ate, recibos: Number(l.recibos), fotos: Number(l.fotos), escalas: Number(l.escalas),
     ferias: Number(l.ferias), comprovantes: Number(l.comprovantes), semValores: !o.comValores,
+    ...soSeHa('exames'), ...soSeHa('treinos'), ...soSeHa('entregas'),
   };
 }

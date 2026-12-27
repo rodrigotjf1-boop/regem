@@ -325,6 +325,8 @@ export function oQueVai(c: Contagem, daVagaPrimeiro: boolean, feito = false): It
 export function daEquipe(c: ContagemDaEquipe, quer: 'copia' | 'outro', contador: string | null, feito = false): Item[] {
   const [tom, destino]: [Tom, string] = quer === 'copia' ? ['ok', feito ? 'Foi' : 'Vai'] : ['neu', feito ? 'Ficou' : 'Fica'];
   const guardar = 'A lei manda guardar por 5 anos, e por mais 2 depois da saída';
+  const prova = 'A loja prova com isso que cumpriu a norma. Sai sozinho, anos depois da saída';
+  const comQuem = contador ?? 'a contabilidade';
   const periodo = c.pontoDe && c.pontoAte ? (c.pontoDe === c.pontoAte ? `Só ${deMesAMes(c.pontoDe, c.pontoAte)}` : `De ${deMesAMes(c.pontoDe, c.pontoAte)}`) : '';
   const copia = quer === 'copia';
   const semOTexto = c.contratos && c.semValores ? 'Sem o texto do contrato, que traz o salário' : '';
@@ -334,10 +336,13 @@ export function daEquipe(c: ContagemDaEquipe, quer: 'copia' | 'outro', contador:
     ...(c.marcacoes ? [item('Ponto', copia ? periodo : guardar, tom, destino)] : []),
     ...(c.recibos ? [item('Recibos de pagamento', copia ? plural(c.recibos, 'mês', 'meses') : guardar, tom, destino)] : []),
     ...(c.fotos ? [item('Fotos do ponto', copia ? 'Só as dos últimos 90 dias. As outras já saíram' : 'Cada uma sai sozinha, 90 dias depois', tom, destino)] : []),
+    ...(c.treinos || c.entregas ? [item('Treinos e equipamento de proteção', copia ? '' : prova, tom, destino)] : []),
+    c.exames
+      ? item('Exames', copia ? `O dia e o tipo. O papel de cada um está com ${comQuem}` : prova, tom, destino)
+      : item('Exames', `O Regem não guarda. Estão com ${comQuem}`, 'info', 'Com a contabilidade'),
     // O que a gerência não vê não vai na cópia que ela pediu: o presidente entrega (DP-4).
     ...(copia && c.semValores ? [item('Salário e proteção', 'Quem anotou o pedido foi a gerência. Se a pessoa quiser, é você quem entrega', 'info', 'Fica de fora')] : []),
     ...(copia && c.comprovantes ? [item('Comprovante da rescisão', 'A cópia diz que ele existe. A pessoa vê na loja', 'info', 'Na loja')] : []),
-    item('Exames', `O Regem não guarda. Estão com ${contador ?? 'a contabilidade'}`, 'info', 'Com a contabilidade'),
     ...(copia && c.escalas ? [item('Nome de colega', 'Aparece na escala. Sai coberto', 'neu', 'Fica de fora')] : []),
   ];
 }
@@ -461,7 +466,7 @@ export function respostaDepoisDeApagar(nome: string | null, numero: number, c: C
 /** A primeira linha da cópia: de onde os dados vieram e para que servem. */
 export const DE_ONDE_VEM =
   'Os dados vieram de você: dos seus pedidos, do cardápio, das mensagens e da ficha da vaga. A loja usa para preparar e entregar o pedido, emitir a nota e responder a você.';
-export const DE_ONDE_VEM_DA_EQUIPE = 'Os dados vieram da sua admissão, do ponto, da escala e do que a loja anotou do contrato e das férias. A loja usa para registrar o trabalho, pagar e cuidar dos prazos.';
+export const DE_ONDE_VEM_DA_EQUIPE = 'Os dados vieram da sua admissão, do ponto, da escala e do que a loja anotou do contrato, das férias, dos exames e dos treinos. A loja usa para registrar o trabalho, pagar, cuidar dos prazos e da segurança.';
 /** A mensagem com o link, para o presidente copiar e mandar. O código não vai nela. */
 export const textoDoLink = (nome: string | null, url: string, ate: string, assinatura: string): string =>
   [

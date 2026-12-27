@@ -39,6 +39,7 @@ import {
 import { MisterAvisosConfigService } from './mister-avisos-config.service';
 import { contaPodeIrA, contaSoNaConversa, ehAvisoDasContas, ehDeUmaConta, paraEstaPessoa, prazoDoAvisoDaConta, seNinguemResponderAConta } from './mister-avisos-contas';
 import { dadosPodeIrA, ehDoPedidoDeDados, prazoDoAvisoDosDados, semRespostaNosDados } from './mister-avisos-dados-da-loja';
+import { ehAvisoDaSaude, prazoDoAvisoDaSaude, saudePodeIrA, semRespostaNaSaude } from './mister-avisos-saude';
 import { ehAvisoDoLeitor, leitorPodeIrA, prazoDoAvisoDoLeitor, semRespostaDoLeitor } from './mister-avisos-leitor';
 import { agendaObrigacoesLigada } from '../../common/agenda-obrigacoes';
 import { agendaPodeIrA, ehAvisoDaAgenda, jaNoObrigatorio, prazoDoAvisoDaAgenda, seNinguemResponderDaAgenda } from './mister-avisos-agenda';
@@ -326,6 +327,8 @@ export class MisterParaVoceService {
     if (!leitorPodeIrA(a, e)) return false;
     // Dados pessoais da loja (CD1): o que já é do presidente, também.
     if (!dadosPodeIrA(a, e.nivel)) return false;
+    // Saúde e segurança (SS1): o de quem é gerente, também.
+    if (!saudePodeIrA(a, e.nivel)) return false;
     // Conciliação (CN5): os repasses e o banco, também.
     if (!conciliacaoPodeIrA(a, e.nivel)) return false;
     // Agenda de obrigações (O3): o imposto da empresa é só do presidente.
@@ -407,6 +410,9 @@ export class MisterParaVoceService {
     // Dados pessoais da loja (CD1): o prazo da lei, ou o dia em que o gravador apaga.
     const dosDados = semRespostaNosDados(a, hojeISO());
     if (dosDados) return dosDados;
+    // Saúde e segurança (SS1): o Regem não marca o exame nem anota a data sozinho.
+    const daSaude = semRespostaNaSaude(a);
+    if (daSaude) return daSaude;
     // Vencimentos (fase V2): o prazo do papel é a proposta — o que acontece sem resposta é o vencimento dele.
     if (ehAvisoDeVencimento(a.tipo) && typeof a.dados?.venceEm === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(a.dados.venceEm)) {
       const dasDatas = semRespostaDasDatas(a.dados);
@@ -955,6 +961,7 @@ function diaDoPrazo(a: AvisoDoBanco): string | null {
   if (ehAvisoDasContas(a.tipo)) return prazoDoAvisoDaConta(a);
   if (ehAvisoDoLeitor(a.tipo)) return prazoDoAvisoDoLeitor(a);
   if (ehDoPedidoDeDados(a)) return prazoDoAvisoDosDados(a);
+  if (ehAvisoDaSaude(a.tipo)) return prazoDoAvisoDaSaude(a);
   if (ehAvisoDaAgenda(a.tipo)) return prazoDoAvisoDaAgenda(a);
   const d = a.tipo === 'boleto_vencendo' ? a.dados?.vencimento : a.tipo === 'feriado_chegando' || ehAvisoDaManutencao(a.tipo) ? a.dados?.data : ehAvisoDeNotaDeCompra(a.tipo) ? a.dados?.ultimoDiaSeguro : (prazoDoFiscal(a) ?? prazoDaConciliacao(a) ?? prazoDoGoverno(a));
   return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;

@@ -4418,6 +4418,26 @@ const SO_NUVEM = new Set([
   'obrigacao_evento',
   'obrigacao_pergunta',
   'obrigacao_mes',
+  // O pacote do contador (fase P1, mig 631, @cloud-only): quem recebe no escritório, o retrato de cada mês, os links, os recibos, a
+  // correção, os arquivos cifrados e a fila dos recados. Só a nuvem monta, manda e lê: os dados da equipe e o contato do escritório não
+  // descem ao computador da loja.
+  'pacote_ajuste',
+  'pacote_pessoa',
+  'pacote_contato',
+  'pacote_mes',
+  'pacote_parte',
+  'pacote_correcao',
+  'pacote_mudanca',
+  'pacote_envio',
+  'pacote_abertura',
+  'pacote_recibo',
+  'pacote_pergunta',
+  'pacote_arquivo',
+  'pacote_recado',
+  'pacote_pedido',
+  'pacote_volta',
+  'pacote_evento',
+  'pacote_pin',
   // Os repasses da 99 pela Financial API (R4a da versão 8 do Mister, mig 549, @cloud-only): a fatura de cada pedido, os
   // repasses semanais e a situação da leitura. Quem lê a 99 é a nuvem — a loja não tem estas tabelas.
   'repasse_99_pedido',
@@ -4540,6 +4560,19 @@ const SO_NUVEM = new Set([
   'prazo_pessoa_convencao_loja',
   'prazo_pessoa_ajuste',
   'prazo_pessoa_pin',
+  // Saúde e segurança do trabalho (fase SS1, mig 632): os ajustes, a clínica de cada loja, o que cada grupo de funções pede, o grupo de
+  // cada função, e de cada pessoa o exame (só a data), a mudança de função marcada, os treinos, o equipamento entregue, a foto do papel
+  // assinado e a mensagem à clínica. Só a nuvem grava e lê: a pessoa confirma pelo Meu Dia ou pela página dela, também na nuvem.
+  'sst_ajuste',
+  'sst_clinica',
+  'sst_grupo',
+  'sst_funcao_grupo',
+  'sst_exame',
+  'sst_mudanca',
+  'sst_treino',
+  'sst_entrega',
+  'sst_papel',
+  'sst_marcacao',
   // O pedido pronto, o preço, o envio e a cotação (Compras e fornecedores, mig 623, @cloud-only): os ajustes, os dias de entrega de
   // cada fornecedor (fora de `fornecedor`, que sincroniza), o que a pessoa disse de cada insumo, os rascunhos, o que saiu a cada
   // fornecedor e o preço público da Conab. Só a nuvem faz a conta e manda; o pedido vira `compra_lista`, que desce para a loja como sempre.

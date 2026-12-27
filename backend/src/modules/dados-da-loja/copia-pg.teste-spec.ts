@@ -343,7 +343,7 @@ export function provaDaCopia(url: () => string): void {
     describe('quem trabalhou na loja', () => {
       const PIX = 'caio@exemplo.com.br';
       /** Cada pessoa da empresa tem o seu CPF: o banco não aceita repetido. */
-      const CPFS = ['52998224725', '11144477735', '39053344705', '86288366757'];
+      const CPFS = ['52998224725', '11144477735', '39053344705', '86288366757', '12345678909'];
       /** Caio, com o cadastro da admissão, o contrato com os textos, os prazos, o ponto com quatro fotos e um colega no mesmo turno. `anotou`: quem abriu o pedido. */
       const oCaio = async (fotosGuardadas: number, anotou = l.paulo) => {
         const telefone = celular();
@@ -405,18 +405,24 @@ export function provaDaCopia(url: () => string): void {
         for (const x of ['Caio', 'Rita', 'Sigiloso']) expect(trilha).not.toContain(x);
       });
 
-      it('pedida pela gerência, a cópia sai sem o salário, sem a proteção e sem o texto do contrato, e diz quem entrega', async () => {
+      it('pedida pela gerência, a cópia sai sem o salário, sem a proteção e sem o texto do contrato, e diz quem entrega; o dia do exame e o treino vão', async () => {
         const p = await oCaio(4, l.marina);
+        const anotado = { tenant_id: l.T, colaborador_id: p.caio, anotado_por_nome: 'Quem Anotou' };
+        await insere(l.pool, 'sst_exame', { ...anotado, pedido: randomUUID(), dia: '2027-02-08', tipo: 'volta', pode: true });
+        await insere(l.pool, 'sst_treino', { ...anotado, pedido: randomUUID(), treino: 'moedor', como: 'pratica', dia: '2027-03-05', ensinou: 'Sofia' });
         const naTela = await aGaveta(p.id);
-        expect(naTela.tem.itens.map((x: any) => [x.titulo, x.destino])).toEqual(expect.arrayContaining([['Salário e proteção', 'Fica de fora'], ['Férias e licença', 'Vai'], ['Comprovante da rescisão', 'Na loja']]));
+        expect(naTela.tem.itens.map((x: any) => [x.titulo, x.destino])).toEqual(
+          expect.arrayContaining([['Salário e proteção', 'Fica de fora'], ['Férias e licença', 'Vai'], ['Comprovante da rescisão', 'Na loja'], ['Exames', 'Vai'], ['Treinos e equipamento de proteção', 'Vai']]),
+        );
         await entregar(p.id, await corpo(p.id, 'impressa'));
         const texto = textoDoPdf((await l.papeis.impressa(l.paulo, null, p.id)).bytes);
         for (const x of [
           'O salário, a data de proteção no emprego e o texto do que você assinou não estão nesta cópia. Quem entrega é o presidente da empresa: peça a ele.',
           'Entrou em', '02/08/2026', 'De 02/08/2027 a 31/08/2027.', 'A partir de 09/02/2027.', 'Recebeu R$ 111,00.', 'O comprovante do pagamento está guardado na loja.',
+          'Exame da volta. No papel: pode trabalhar na função.', 'Moedor de carne. Falta você confirmar.',
         ]) expect(texto).toContain(semEspacos(x));
         for (const x of ['2.345,67', '30/09/2027', 'Das 9h às 17h20.', 'Salário por mês', 'Tem proteção no emprego até']) expect(texto).not.toContain(semEspacos(x));
-        expect((await l.pedido(p.id)).resultado.equipe).toMatchObject({ ferias: 3, comprovantes: 1, semValores: true });
+        expect((await l.pedido(p.id)).resultado.equipe).toMatchObject({ ferias: 3, comprovantes: 1, semValores: true, exames: 1, treinos: 1 });
         // Entregue, a gaveta continua dizendo o que ficou de fora.
         expect((await aGaveta(p.id)).tem.itens.map((x: any) => x.titulo)).toEqual(naTela.tem.itens.map((x: any) => x.titulo));
       });
@@ -430,6 +436,32 @@ export function provaDaCopia(url: () => string): void {
         }
         expect(await pedidaPelaGerencia(l.db, { ...p, criadoPor: null })).toBe(false);
         expect(await pedidaPelaGerencia(l.db, { ...p, criadoPor: randomUUID() })).toBe(true);
+      });
+
+      it('vão também o dia de cada exame, os treinos e o equipamento, ditos a ele, e a tela conta o mesmo; o que foi desfeito, não', async () => {
+        const p = await oCaio(3);
+        const dele = { tenant_id: l.T, colaborador_id: p.caio };
+        const anotado = () => ({ ...dele, pedido: randomUUID(), anotado_por_nome: 'Quem Anotou' });
+        const confirmado = { confirmado_em: em('2027-03-05', '22:30'), confirmado_como: 'celular' };
+        const treino = await insere(l.pool, 'sst_treino', { ...anotado(), treino: 'moedor', como: 'pratica', dia: '2027-03-05', ensinou: 'Sofia', ...confirmado });
+        await insere(l.pool, 'sst_papel', { tenant_id: l.T, treino_id: treino.id, arquivo: FOTO, arquivo_mime: 'image/png', arquivo_bytes: FOTO.length, arquivo_sha256: 'x' });
+        await insere(l.pool, 'sst_exame', { ...anotado(), dia: '2026-08-04', tipo: null, pode: null });
+        await insere(l.pool, 'sst_exame', { ...anotado(), dia: '2027-02-08', tipo: 'volta', pode: true });
+        await insere(l.pool, 'sst_exame', { ...anotado(), dia: '2027-02-27', tipo: 'rotina', pode: false, desfeito_em: new Date(), desfeito_por_nome: 'Quem Anotou' });
+        await insere(l.pool, 'sst_entrega', { ...anotado(), peca: 'Luva de aço', peca_chave: 'luva de aco', protecao: true, ca: '12345', dia: '2027-03-06', quantidade: 2 });
+        await insere(l.pool, 'sst_marcacao', { ...dele, numero: 1, unidade_id: l.CENTRO, exame: 'rotina', para_o_dia: '2027-04-07', clinica: 'Clínica da Praça', por_onde: 'whatsapp', pedido: randomUUID(), mandado_em: em('2027-04-01', '21:30') });
+        const conta = { exames: 2, treinos: 1, entregas: 1 };
+        const naTela = (await l.leitura.abrir(l.paulo, null, p.id, HOJE)) as any;
+        expect(JSON.stringify(naTela)).toContain('O dia e o tipo. O papel de cada um está com Rita');
+
+        await entregar(p.id, await corpo(p.id, 'impressa'));
+        const texto = textoDoPdf((await l.papeis.impressa(l.paulo, null, p.id)).bytes);
+        for (const x of [
+          '04/08/2026', 'Exame.', '08/02/2027', 'Exame da volta. No papel: pode trabalhar na função.', 'O papel de cada um está com Rita: peça lá.', '01/04/2027', 'Horário pedido à Clínica da Praça, para 07/04/2027.',
+          'Treinos e equipamento de proteção', 'Moedor de carne. Você confirmou em 05/03/2027.', 'Luva de aço, 2 unidades. CA 12345. Falta você confirmar.', 'A foto do papel que você assinou também está guardada.',
+        ]) expect(texto).toContain(semEspacos(x));
+        for (const x of ['27/02/2027', 'não pode trabalhar', 'O Regem não guarda. Estão', 'Quem Anotou', 'Sofia']) expect(texto).not.toContain(semEspacos(x));
+        expect((await l.pedido(p.id)).resultado.equipe).toMatchObject(conta);
       });
 
       it('sem rede para buscar as fotos, a entrega para antes de qualquer efeito; depois, a mesma tela serve', async () => {

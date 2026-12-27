@@ -174,12 +174,12 @@ export default async function roteiroContratacaoTrabalhador({ nav, base, ok, fot
   for (const w of larguras) {
     const { ctx, page, erros, S } = await abrir(w);
     let r = await chega(page.locator('body'), [
-      'Burger da Praça · Centro', 'Seus turnos e suas contas · link seguro', 'Olá, Ana', 'Seus turnos e suas contas nesta loja. Só você vê esta página.',
+      'Burger da Praça · Centro', 'Página só sua · link seguro', 'Olá, Ana', 'Seus turnos, suas contas e o que falta você confirmar nesta loja. Só você vê esta página.',
       'Convocação para responder', 'sáb., 23/01, 19h às 3h', 'atendente de salão', 'Intervalo das 21h às 22h · hora de R$ 50,00',
       'Responda até o fim de qui., 21/01. Sem resposta, vale como recusa.', 'Aceito', 'Não aceito',
       'Turnos oferecidos', 'sáb., 30/01, 19h às 3h', 'Isso ainda não é a convocação.', 'Posso', 'Não posso',
       'Suas contas', 'qua., 20/01 · a loja está conferindo', 'ter., 19/01 · R$ 515,60 · pago em 20/01', 'sáb., 16/01 · R$ 570,85 · recibo confirmado', 'Ver a conta do dia',
-      'Não repasse este link: ele abre só os seus turnos e as suas contas.',
+      'Não repasse este link: ele abre só o que é seu.',
     ], 8000);
     ok(r.ok, `${w}: a página abre com a convocação para responder e o turno oferecido (falta: ${r.faltam.join(' | ')})`);
     await medirTudo(page, w, 'a convocação e o turno oferecido', 'aberta');
@@ -257,7 +257,7 @@ export default async function roteiroContratacaoTrabalhador({ nav, base, ok, fot
     // vencido: a mesma resposta para todo código que não abre
     S.vencido = true;
     await page.reload();
-    r = await chega(main(page), ['Este link venceu', 'Peça um novo à loja pelo WhatsApp.', 'Nenhum turno nem conta aparece sem o link certo.'], 8000);
+    r = await chega(main(page), ['Este link venceu', 'Peça um novo à loja pelo WhatsApp.', 'Nada aparece sem o link certo.'], 8000);
     ok(r.ok && (await main(page).getAttribute('data-estado')) === 'vencido', `${w}: o link vencido não mostra turno nenhum (${umaLinha(r.t)})`);
     await medirTudo(page, w, 'vencido', 'vencido');
     ok(S.recusas === 0, `${w}: nenhuma resposta 401/429 (${S.recusas})`);
@@ -291,7 +291,7 @@ export default async function roteiroContratacaoTrabalhador({ nav, base, ok, fot
     await medirTudo(page, w, 'prazo encerrado e turno encerrado', 'encerrados');
     S.vazia = true;
     await page.reload();
-    r = await chega(main(page), ['Nada para responder agora', 'Quando a loja oferecer um turno ou convocar você, ele aparece aqui e chega no seu WhatsApp.'], 8000);
+    r = await chega(main(page), ['Nada para responder agora', 'Quando a loja oferecer um turno, convocar você ou pedir uma confirmação, aparece aqui e chega no seu WhatsApp.'], 8000);
     ok(r.ok, `vazia: a página diz que não há nada para responder (${umaLinha(r.t)})`);
     await medirTudo(page, w, 'vazia', 'vazia');
     ok(erros.length === 0, `blocos: sem erro (${erros.join(' | ')})`);

@@ -3,7 +3,11 @@
 // API não libera pelo nome: sem `Content-Disposition` aqui, o arquivo que a pessoa baixa perde o nome que o servidor deu (ERR-1994).
 import type { CorsOptions } from '@nestjs/common/interfaces/external/cors-options.interface';
 
-/** Os cabeçalhos da resposta que a tela lê. Tela que passar a ler outro entra aqui: o `cors.spec.ts` compara com o código dela. */
+/**
+ * Os cabeçalhos da resposta que a tela lê. Tela que passar a ler outro entra aqui: o `cors.spec.ts` compara com o código dela. O que a tela
+ * MANDA (`Authorization`, `x-unidade-id`, a sessão da página do contador em `x-pacote-sessao`) não tem lista: sem `allowedHeaders`, a API
+ * libera o que o navegador perguntar no pedido prévio. Quem puser a lista um dia tem de pôr todos.
+ */
 export const CABECALHOS_QUE_A_TELA_LE = ['Content-Disposition'];
 
 /**

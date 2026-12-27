@@ -22,6 +22,42 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Pacote do contador, fases P1 a P3: o mês junto em onze partes, mandado por um link com código, com o recibo de cada pessoa e o que mudou
+  depois (27/12; mig 631, só nuvem) — depois do `.exe` 1.30.24; PEDE `.exe` só pela lista do `backend/edge/sync-daemon.mjs` (as 17 tabelas
+  novas entram no `SO_NUVEM`); não pede `.zip`.** Vale na nuvem com o deploy do merge (a mig 631 aplicada antes: a conferência dela devolve 80
+  linhas, e as 17 de `tabela` com `rls=true`). **Nasce desligado:** sem `PACOTE_DO_CONTADOR=1` no serviço `regem-api`, a aba não aparece, as
+  portas respondem que a peça ainda não está disponível, a rotina não monta mês nenhum e o ponto do mês continua indo como hoje.
+  **O que muda para todos, sem ligar nada:** Financeiro › Contas a pagar pergunta, ao abrir, se a peça está ligada; a Auditoria sabe o nome de
+  onze ações novas; e, nas telas de ajustes, uma palavra comprida na explicação (um e-mail) quebra a linha em vez de passar da caixa.
+  **Para ligar (o dono):** a variável `PACOTE_DO_CONTADOR=1` no `regem-api`, que já precisa ter a `SEGREDOS_CHAVE` (a mesma dos certificados:
+  sem ela, a peça diz que não tem como guardar o pacote). Cada empresa precisa do PIN de aprovação do presidente e do WhatsApp da loja ligado,
+  porque o código da página sai por ele. Daí, Financeiro › Contas a pagar › Pacote do contador: escolher quem recebe no escritório, e a própria
+  pessoa confirma o contato com os dois códigos. O envio só abre depois disso. O gerente sem a permissão "Financeiro (DRE)", que é o de fábrica,
+  ganha com a peça ligada o item Financeiro › Pacote do contador, com o que falta da loja dele.
+  **O que ainda não faz:** receber as guias pela página (P4) e conversar sobre o pacote com o Mister (P5). Até a P5, quem ligar a peça continua
+  recebendo no Mister o aviso "Arquivo do ponto do mês", além de o ponto ir no pacote: para não mandar duas vezes, desligar esse aviso em Mister ›
+  Avisos e relatórios, ou o ajuste "O ponto vai dentro do pacote".
+  No servidor da loja a peça não existe, e nada muda lá, nem na versão anterior. Sem APK. A instrução e as ferramentas do Mister e do atendente
+  não mudaram: entram no mapa do Mister as 29 rotas novas.
+
+- **Saúde e segurança do trabalho, fase SS1: o que cada função pede, o exame, os treinos e o equipamento de proteção de cada pessoa (27/12;
+  mig 632, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, desligada até `SAUDE_E_SEGURANCA=1` no serviço
+  `regem-api`, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja ela não existe: nem as tabelas, nem as rotas, nem o item
+  do menu, nem o bloco de Tarefas. O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as dez tabelas
+  novas (V21): vai junto no próximo `.exe`, sem pressa, porque a loja não cria tabela `@cloud-only`.
+  Com ela ligada: Pessoas › Saúde e segurança, para o presidente e para o gerente da loja que tem "Gerenciamento de ponto" no perfil,
+  com a lista da equipe (Exame antes, Vence logo, Falta algo, Em dia), a gaveta de cada pessoa, o grupo de cada função, "Preencher as datas" e
+  "Marcar o exame" — a mensagem à clínica abre no WhatsApp ou no e-mail de quem pede, e quem manda é a pessoa —; Configurações › Saúde e segurança, só do
+  presidente; e, em Tarefas e na página do link da pessoa, o que só ela confirma: que leu o texto do extintor, fez o treino ou recebeu o equipamento.
+  **Para começar:** (1) dizer o grupo de cada função e, se houver o programa de riscos, de quantos em quantos meses é o exame; (2) "Preencher as
+  datas" do último exame de cada um (quem entrou pela Contratação já vem); (3) a clínica de cada loja, em Configurações › Saúde e segurança; (4) por
+  último, ligar "Lembrar dos exames, treinos e equipamentos", que nasce desligado. Ao ligar, o que já venceu ou está perto avisa de uma vez, uma
+  mensagem por pessoa, até o limite de mensagens do Mister; recebe quem já ligou o WhatsApp em Mister › Pessoas.
+  **O pedido de confirmação no celular da pessoa** sai pelo WhatsApp oficial da loja, com o modelo que a convocação já usa (`convocacao_aviso`):
+  nenhum modelo novo na Meta. Quem entra no Regem confirma em Tarefas, sem mensagem nenhuma.
+  **Vale já no deploy, com a frente desligada:** só as frases gerais da página do link do trabalhador ("Página só sua · link seguro"), que passa a
+  servir também a quem não é intermitente. Sem outra variável, sem APK, sem IA e sem custo fixo (a mensagem de modelo da Meta é cobrada por ela).
+
 - **Manutenção preventiva, fase M1: a ficha de cada aparelho, a agenda das limpezas e revisões e o "já foi feito" (27/12; mig 627, das duas
   pontas, sincroniza nos dois sentidos) — depois do `.exe` 1.30.24; PEDE `.zip` E `.exe`.** Na nuvem vale com o deploy do merge (a mig 627
   aplicada antes: a conferência dela devolve seis linhas com `ok = true`). A agenda nasce vazia e o lembrete nasce desligado em toda loja:

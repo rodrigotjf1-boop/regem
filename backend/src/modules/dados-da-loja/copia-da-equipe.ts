@@ -4,6 +4,7 @@ import { fusoValido } from '../../common/dia-util';
 import type { DocumentoMontado } from '../contrato/textos/comum';
 import { cpfComMascara, telefoneComMascara } from '../contrato/textos/comum';
 import { contratoDeHoje } from '../prazos-pessoas/prazos-pessoas.leitura';
+import { lerOQueEDela } from '../saude-trabalho/o-que-e-dela';
 import { linhas } from './a-pessoa';
 import { Bloco, Linha, Secao, campos, cepComTraco, comVirgula, dinheiro, emFrases, limpo, maiuscula, naHora, noDia, secao, soODia } from './copia-blocos';
 import type { Executor } from './dados.comum';
@@ -13,11 +14,13 @@ import { CONTRATO_ASSINADO, FERIAS_NA_ESCALA, LICENCA_DO_PAI } from './o-que-tem
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // O QUE VAI NA CÓPIA DE QUEM TRABALHA OU TRABALHOU NA LOJA (CD1): o cadastro, o contrato, as férias e a licença, o ponto, os recibos, a escala (só a
-// parte dela) e as fotos do ponto. O exame não está aqui porque o Regem não guarda. O nome de colega não aparece: a escala sai pela alocação dela, e o
-// motivo que a loja escreveu num ajuste do ponto (que pode citar outra pessoa) fica de fora, com o aviso de que ele existe.
+// parte dela), as fotos do ponto e o que a saúde e segurança anotou (o dia do exame, os treinos e o equipamento). O papel do exame não está aqui
+// porque o Regem não guarda. O nome de colega não aparece: a escala sai pela alocação dela, e o motivo que a loja escreveu num ajuste do ponto (que
+// pode citar outra pessoa) fica de fora, com o aviso de que ele existe.
 //
 // Sem `comValores` (o pedido foi anotado pela gerência), o salário e a proteção nem são lidos, e o texto do contrato, que traz o salário escrito, fica
-// de fora: o papel diz o que falta e quem entrega. Os recibos seguem, porque a gerência já vê esses valores nas Contas do dia.
+// de fora: o papel diz o que falta e quem entrega. O resto segue igual, porque a gerência já vê: os recibos nas Contas do dia, e o dia do exame e os
+// treinos em Pessoas › Saúde e segurança.
 
 const VINCULO: Readonly<Record<string, string>> = { clt: 'CLT', horista: 'Horista', diarista: 'Diarista', pj: 'Pessoa jurídica', autonomo: 'Autônomo', intermitente: 'Intermitente', mei: 'MEI' };
 const MARCACAO: Readonly<Record<string, string>> = { entrada: 'entrada', saida: 'saída', intervalo_inicio: 'saída para o intervalo', intervalo_fim: 'volta do intervalo' };
@@ -59,9 +62,12 @@ const osDocumentos = (conteudo: any): Bloco[] =>
     ],
   }));
 
-/** Tudo o que a loja tem de quem trabalha ou trabalhou nela. Pessoa que não existe mais: `null`. `comValores`: com o salário e a proteção. */
+/**
+ * Tudo o que a loja tem de quem trabalha ou trabalhou nela. Pessoa que não existe mais: `null`. `contador`: com quem estão os papéis dos exames.
+ * `comValores`: com o salário e a proteção.
+ */
 export async function lerACopiaDaEquipe(
-  ex: Executor, tenantId: string, colaboradorId: string, o: { fuso: string | null; comValores: boolean; hoje: string },
+  ex: Executor, tenantId: string, colaboradorId: string, o: { fuso: string | null; contador: string | null; comValores: boolean; hoje: string },
 ): Promise<Secao[] | null> {
   const z = fusoValido(o.fuso);
   const soComValores = (coluna: string) => (o.comValores ? sql.raw(coluna) : sql`null`);
@@ -109,6 +115,7 @@ export async function lerACopiaDaEquipe(
     select ${soODia('e.data')} as dia, t.nome as turno, to_char(coalesce(e.hora_inicio_override, t.hora_inicio), 'HH24:MI') as de, to_char(coalesce(e.hora_fim_override, t.hora_fim), 'HH24:MI') as ate
       from escala_alocacao e left join turno t on t.id = e.turno_id and t.tenant_id = e.tenant_id
      where e.tenant_id = ${tenantId}::uuid and e.colaborador_id = ${colaboradorId}::uuid and e.deleted_at is null order by e.data, de, e.id`);
+  const saude = await lerOQueEDela(ex, tenantId, colaboradorId, o.fuso);
   const fotos = await ler(sql`select foto_ref as endereco, ${naHora('marcado_em', z)} as quando from ponto_marcacao where ${dela} and foto_ref is not null order by marcado_em desc, nsr desc`);
 
   const porDia = new Map<string, string[]>();
@@ -167,5 +174,18 @@ export async function lerACopiaDaEquipe(
       nota: 'Só os seus dias. O nome dos colegas não aparece.',
     }),
     ...secao('Fotos do ponto', { chave: 'fotos', fotos: fotos.map((x) => ({ quando: x.quando, endereco: String(x.endereco) })) }),
+    ...secao(
+      'Exames',
+      { chave: 'exames', linhas: saude.exames },
+      { linhas: [{ texto: `${saude.exames.length ? 'O papel de cada um está' : 'O Regem não guarda. Estão'} com ${o.contador ?? 'a contabilidade da loja'}: peça lá.` }] },
+      { titulo: 'Horário pedido à clínica', linhas: saude.pedidos },
+      { titulo: 'Mudança de função', linhas: saude.mudancas },
+    ),
+    ...secao(
+      'Treinos e equipamento de proteção',
+      { chave: 'treinos', titulo: 'Treinos', linhas: saude.treinos },
+      { chave: 'entregas', titulo: 'Equipamento que você recebeu', linhas: saude.entregas },
+      { linhas: saude.fotos ? [{ texto: 'A foto do papel que você assinou também está guardada. Para conferir, peça na loja.' }] : [] },
+    ),
   ];
 }
