@@ -4,6 +4,8 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { buscarCep, localizacaoAtual } from '@/lib/geo';
 import { getClienteToken, limparCliente, setClienteToken } from '@/components/loja/tipos';
+import { ondePedirOsDados } from '@/lib/pedir-dados';
+import { CaminhosDosDados } from '@/components/loja/pedir-dados';
 import { chaveDaIntencao, donoDaIntencao, liberarIntencao, respostaDecidiu, sessaoDoNavegador } from '@/lib/intencao-pendente';
 import type { Cardapio } from './use-cardapio';
 import { brl, Ic } from './partes';
@@ -1036,6 +1038,8 @@ function AbaPerfil({
   // na hora. `acabouDeDesligar` troca o texto pela confirmação.
   const [busyPromo, setBusyPromo] = useState(false);
   const [acabouDeDesligar, setAcabouDeDesligar] = useState(false);
+  // Por onde pedir uma cópia ou uma correção: o que a loja escolheu em Configurações › Dados e câmeras.
+  const pedir = ondePedirOsDados(c.loja?.pedirDados?.whatsapp ? c.loja.whatsapp : null, c.loja?.pedirDados?.email);
 
   async function cepBlur(cep: string) {
     const d = await buscarCep(cep);
@@ -1312,6 +1316,11 @@ function AbaPerfil({
             Excluir conta
           </button>
         </div>
+        {pedir.length > 0 && (
+          <p className="c-note">
+            Quer uma cópia dos seus dados, ou corrigir alguma coisa? Peça à loja: <CaminhosDosDados onde={pedir} />
+          </p>
+        )}
       </div>
 
       {/* Excluir conta — confirmação + código */}
@@ -1323,7 +1332,8 @@ function AbaPerfil({
             {excluir === 'aviso' ? (
               <>
                 <p>
-                  Você perde todo o histórico de pedidos, seus dados, os endereços salvos e os pontos de fidelidade desta loja. Não dá para desfazer.
+                  Saem desta loja o seu nome, o telefone, os endereços, o histórico de pedidos, os pontos, o cashback e a conversa no WhatsApp. A nota
+                  fiscal fica, porque a lei pede. Não dá para desfazer.
                 </p>
                 <p className="c-note">Para confirmar, enviamos um código pelo WhatsApp.</p>
                 {erroExc && <p className="c-msg err" role="alert">{erroExc}</p>}

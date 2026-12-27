@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Ajustes, alterados, type GrupoDeAjustes, type Valor, type Valores } from '@/components/ui/ajustes';
 import { texto2 } from '@/components/ui/lista';
+import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { apiContratacao, dataCurta, LIMITE_DAS_REGRAS, type AjustesDaContratacao, type MudancaDosAjustes } from '@/lib/api-contratacao';
 import { toast } from '@/lib/toast';
 import { LIMITE_DO_TEXTO, MODELO, PRAZOS_DO_UNIFORME, faltaNasPecas, linhasDoEditor, uniformeParaSalvar, valoresDoUniforme } from '@/lib/uniforme-da-loja';
@@ -298,11 +299,12 @@ export function AjustesDaContratacaoTela({ dados, aoSalvo }: { dados: AjustesDaC
       else if (k.startsWith('uniforme')) corpo.uniforme = uniformeParaSalvar(valores);
     }
     if (!Object.keys(corpo).length) return;
+    const enviados = valores;
     setSalvando(true);
     setErro('');
     try {
       const d = await apiContratacao.salvarAjustes(corpo);
-      setValores(valoresDe(d));
+      setValores((agora) => valoresDepoisDeSalvar(enviados, agora, valoresDe(d)));
       aoSalvo(d);
       if ('assinaturaEletronica' in corpo) {
         toast.success(

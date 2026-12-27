@@ -1,0 +1,172 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { Lock } from 'lucide-react';
+import { ApiError, handleApiError } from '@/lib/api';
+import { apiDados } from '@/lib/api-dados-da-loja';
+import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
+import { ajustesNaTela, corpoDosAjustes, faltaOEmail, FOLGAS, POR_ONDE_PEDEM, type AjustesDosDados } from '@/lib/dados-da-loja';
+import { toast } from '@/lib/toast';
+import { Parte } from '@/components/relatorios/bloco';
+import { useLeitura } from '@/components/relatorios/leitura';
+import { Ajustes, alterados, type Ajuste, type GrupoDeAjustes, type Valores } from '@/components/ui/ajustes';
+import { Button } from '@/components/ui/button';
+import { texto2 } from '@/components/ui/lista';
+import { Dialogo } from '@/components/ui/sobreposto';
+
+// OS AJUSTES (protótipo `mockups/regem-dados-da-loja.html`, "Ajustes"), só do presidente: por onde as pessoas pedem, o cardápio oferecido primeiro e os
+// dias de folga. O que é da lei e o que é de quem decide aparece com o cadeado. No modelo de Configurações, com a barra do que ainda não foi salvo.
+
+const ID = 'dados-ajustes';
+
+/** O que não muda por aqui: a frase no lugar do controle. */
+const fixo = (id: string, rotulo: string, valor: string, ajuda?: string): Ajuste => ({
+  id,
+  rotulo,
+  ajuda,
+  tipo: 'livre',
+  desenhar: () => (
+    <span className="flex items-center gap-2 text-sm font-semibold">
+      <Lock className="h-4 w-4 flex-none" aria-hidden="true" />
+      <span className="min-w-0">{valor}</span>
+    </span>
+  ),
+});
+
+const gruposDe = (a: AjustesDosDados, porOnde: string): GrupoDeAjustes[] => [
+  {
+    titulo: 'Pedidos',
+    itens: [
+      {
+        id: 'porOnde',
+        rotulo: 'Por onde as pessoas pedem',
+        ajuda: 'Aparece no cardápio e na página de vagas. O WhatsApp é o de Configurações › Loja.',
+        tipo: 'selecao',
+        opcoes: POR_ONDE_PEDEM.map((o) => ({ v: o.v, rotulo: o.rotulo })),
+      },
+      ...(porOnde === 'whatsapp' ? [] : [{ id: 'email', rotulo: 'O e-mail da loja', ajuda: 'Quem pede vê este endereço.', tipo: 'texto', entrada: 'email', maximo: 120 } satisfies Ajuste]),
+      {
+        id: 'oferecerCardapio',
+        rotulo: 'Oferecer primeiro o cardápio',
+        ajuda: 'O cliente apaga sozinho, na hora. Se não quiser, vira pedido.',
+        tipo: 'chave',
+      },
+      {
+        id: 'folgaDias',
+        rotulo: 'Dias de folga antes do último',
+        ajuda: 'É o dia seguro: o aviso sai nele.',
+        tipo: 'selecao',
+        opcoes: FOLGAS.map((n) => ({ v: String(n), rotulo: `${n} dias` })),
+      },
+      fixo('diasDaLei', 'Prazo que ele conta', `${a.diasDaLei} dias`, 'Mesmo que a empresa pequena possa ter o dobro.'),
+    ],
+  },
+  { titulo: 'Gerente', itens: [fixo('quemDecide', 'Ver, entregar ou apagar dado de alguém', 'Só presidente e C&O')] },
+];
+
+export function AjustesDosDados({ aoMudarPendentes }: { aoMudarPendentes: (n: number) => void }) {
+  const leitura = useLeitura<AjustesDosDados>(() => apiDados.ajustes(), 'ajustes');
+  const [gravados, setGravados] = useState<AjustesDosDados | null>(null);
+  return (
+    <Parte leitura={leitura} oQue="os ajustes dos pedidos de dados">
+      {(lidos) => <Formulario dados={gravados ?? lidos} aoGravar={setGravados} aoMudarPendentes={aoMudarPendentes} />}
+    </Parte>
+  );
+}
+
+function Formulario({ dados, aoGravar, aoMudarPendentes }: { dados: AjustesDosDados; aoGravar: (d: AjustesDosDados) => void; aoMudarPendentes: (n: number) => void }) {
+  const salvos: Valores = ajustesNaTela(dados);
+  const [valores, setValores] = useState<Valores>(salvos);
+  const [conferindo, setConferindo] = useState(false);
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState('');
+  const grupos = gruposDe(dados, String(valores.porOnde));
+  const mudaram = alterados(grupos, valores, salvos);
+  const pendentes = mudaram.length;
+  useEffect(() => aoMudarPendentes(pendentes), [pendentes, aoMudarPendentes]);
+
+  const aoTitulo = () => document.getElementById(`${ID}-titulo`)?.focus();
+  /** Outra pessoa salvou no meio: os de agora entram, e o que esta pessoa mexeu continua na tela para ela conferir e salvar de novo. */
+  const relerOsDeAgora = async () => {
+    const novos = await apiDados.ajustes();
+    aoGravar(novos);
+    setValores((agora) => valoresDepoisDeSalvar(salvos, agora, ajustesNaTela(novos)));
+  };
+  const salvar = async () => {
+    if (salvando || !pendentes) return;
+    const enviados = valores;
+    setSalvando(true);
+    setErro('');
+    try {
+      const novos = await apiDados.salvarAjustes(corpoDosAjustes(valores, mudaram, dados.versao));
+      aoGravar(novos);
+      setValores((agora) => valoresDepoisDeSalvar(enviados, agora, ajustesNaTela(novos)));
+      toast.success('Ajustes salvos.');
+      setTimeout(aoTitulo, 0);
+    } catch (e) {
+      setErro(handleApiError(e, 'Não consegui salvar os ajustes agora. Tente de novo.'));
+      if (e instanceof ApiError && e.code === 'MUDOU') await relerOsDeAgora().catch(() => undefined);
+    } finally {
+      setConferindo(false);
+      setSalvando(false);
+    }
+  };
+  const itens = grupos.flatMap((g) => g.itens);
+  const mudancas = mudaram.map((id) => {
+    const it = itens.find((x) => x.id === id)!;
+    const v = valores[id];
+    return { id, rotulo: it.rotulo, para: typeof v === 'boolean' ? (v ? 'ligado' : 'desligado') : (it.opcoes?.find((o) => o.v === v)?.rotulo ?? String(v)) };
+  });
+
+  return (
+    <>
+      <Ajustes
+        id={ID}
+        titulo="Ajustes"
+        grupos={grupos}
+        valores={valores}
+        salvos={salvos}
+        aoMudar={(chave, valor) => setValores((v) => ({ ...v, [chave]: valor }))}
+        aoSalvar={() => setConferindo(true)}
+        aoDescartar={() => {
+          setValores(salvos);
+          setErro('');
+          aoTitulo();
+        }}
+        salvando={salvando}
+        erro={erro}
+        erros={{ email: faltaOEmail(valores) || undefined }}
+      />
+      {dados.quem && dados.quando && (
+        <p className={`mt-3 text-xs ${texto2}`}>
+          Última mudança: {dados.quem}, em {dados.quando}.
+        </p>
+      )}
+      {conferindo && (
+        <Dialogo
+          titulo="Salvar as alterações?"
+          aoFechar={() => setConferindo(false)}
+          rodape={
+            <>
+              <Button type="button" variant="outline" onClick={() => setConferindo(false)}>
+                Voltar
+              </Button>
+              <Button type="button" data-foco-inicial disabled={salvando} onClick={() => void salvar()}>
+                {salvando ? 'Salvando…' : 'Salvar'}
+              </Button>
+            </>
+          }
+        >
+          <ul className="space-y-2 text-sm">
+            {mudancas.map((m) => (
+              <li key={m.id}>
+                <b>{m.rotulo}</b>: {m.para}
+              </li>
+            ))}
+          </ul>
+          {mudaram.includes('folgaDias') && <p className={`mt-3 text-sm ${texto2}`}>Vale também para os pedidos que já chegaram, menos os de gravação.</p>}
+        </Dialogo>
+      )}
+    </>
+  );
+}

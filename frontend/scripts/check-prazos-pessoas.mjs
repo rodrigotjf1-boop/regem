@@ -425,7 +425,7 @@ export const getUnidadeAtual = () => 'loja-do-topo';`,
 
   // ── O menu ──
   const menu = ler(join(front, 'components', 'app-shell', 'shell.tsx'));
-  assert.match(menu, /href: '\/prazos-pessoas', label: 'Prazos e sindicato'[^}]*soComAChave: 'prazos_pessoas'/, 'o item do menu espera a chave do servidor');
+  assert.match(menu, /href: '\/prazos-pessoas', label: 'Prazos e sindicato'[^}]*soLigado: 'prazos_pessoas'/, 'o item do menu espera a chave do servidor');
   assert.match(ler(join(modulos, 'modulo', 'modulo.service.ts')), /out\.prazos_pessoas = true/, 'o servidor manda a chave');
   // V65: cada caminho de menu escrito nos textos, da tela e do servidor, existe com esse nome.
   const temNoMenu = (...nomes) => nomes.every((n) => menu.includes(`label: '${n}'`));

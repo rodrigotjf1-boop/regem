@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { ApiError, handleApiError } from '@/lib/api';
 import { apiGoverno, type RespostaDosAjustes } from '@/lib/api-governo';
 import { OPCOES_DO_MODO, PEDEM_O_PIN, ajustesNaTela, corpoDosAjustes, diaBr, nomesParaEscolher, opcoesEm, plural } from '@/lib/governo';
@@ -249,13 +250,14 @@ function Formulario({ lidos, aoSalvar, aoMudarPendentes }: { lidos: RespostaDosA
 
   const salvar = async (p?: PinAberto) => {
     if (salvando || !pendentes) return;
+    const enviados = valores;
     setSalvando(true);
     setErro('');
     p?.setAviso('');
     try {
       const novos = await apiGoverno.salvarAjustes({ versao: dados.versao, ...corpoDosAjustes(valores, mudaram), ...(p && { pin: p.pin }) });
       setDados(novos);
-      setValores(ajustesNaTela(novos));
+      setValores((agora) => valoresDepoisDeSalvar(enviados, agora, ajustesNaTela(novos)));
       toast.success(p ? 'Salvo com o PIN.' : 'Salvo.');
       setConferindo(false);
       aoSalvar();

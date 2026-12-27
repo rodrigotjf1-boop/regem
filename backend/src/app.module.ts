@@ -79,6 +79,7 @@ import { VencimentosModule } from './modules/vencimentos/vencimentos.module';
 import { GovernoModule } from './modules/governo/governo.module';
 import { CardapioPapelModule } from './modules/cardapio-papel/cardapio-papel.module';
 import { NotasCompraModule } from './modules/notas-compra/notas-compra.module';
+import { ComprasProntasModule } from './modules/compras-prontas/compras-prontas.module';
 import { AdmissaoModule } from './modules/admissao/admissao.module';
 import { ContratoModule } from './modules/contrato/contrato.module';
 import { EsocialModule } from './modules/esocial/esocial.module';
@@ -125,6 +126,7 @@ import { TempoAgoraModule } from './modules/tempo-estimado/tempo-agora.module';
 import { NoticiasRamoModule } from './modules/noticias-ramo/noticias-ramo.module';
 import { BancoRepassesModule } from './modules/banco-repasses/banco-repasses.module';
 import { ContasAPagarModule } from './modules/contas-a-pagar/contas-a-pagar.module';
+import { DadosDaLojaModule } from './modules/dados-da-loja/dados-da-loja.module';
 import { AgendaObrigacoesModule } from './modules/agenda-obrigacoes/agenda-obrigacoes.module';
 import { AvaliacaoPedidoModule } from './modules/avaliacao-pedido/avaliacao-pedido.module';
 import { AtendenteModule } from './modules/atendente/atendente.module';
@@ -182,6 +184,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // As notas de compra pela SEFAZ (fase N1, mig 612): a busca no Ambiente Nacional e as respostas — tabelas só da nuvem;
       // a rotina nasce desligada (`NOTAS_SEFAZ=1`).
       NotasCompraModule,
+      // O pedido pronto por fornecedor e o preço de cada insumo (fase F1, mig 623) — tabelas só da nuvem; nasce desligado
+      // (`COMPRAS_PRONTAS=1`).
+      ComprasProntasModule,
       // A admissão, o contrato e o registro no eSocial (frente 2 da contratação, migs 582 a 585) — tabelas só da nuvem.
       AdmissaoModule,
       ContratoModule,
@@ -203,6 +208,9 @@ const CLOUD_ONLY_IMPORTS = IS_EDGE
       // Financeiro › Contas a pagar com a conferência de quem recebe (fase C1, mig 613): tabelas só da nuvem; nasce desligada
       // (`CONTAS_CONFERIDAS`). Global: o Recebimento e os Pedidos leem pelo símbolo PORTA_DAS_CONTAS.
       ContasAPagarModule,
+      // Configurações › Dados e câmeras (fase CD1, mig 624): o pedido de quem quer ver, apagar ou corrigir os dados, a gravação da câmera e a
+      // página da cópia (`/d/`). Tabelas só da nuvem. Global: o Mister e o atendente recebem os mesmos serviços da tela.
+      DadosDaLojaModule,
       // Financeiro › Impostos e obrigações (fase O1, mig 620): o que a empresa deve e quando, a guia e o mês que o contador confere —
       // tabelas só da nuvem; nasce desligada (`AGENDA_OBRIGACOES`).
       AgendaObrigacoesModule,

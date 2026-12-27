@@ -145,6 +145,10 @@ descrever('pedidos do cliente da 99 na central (Postgres)', () => {
         corpo: '{"order_id":1152921654762996500,"apply_id":2002,"agree":false,"base_reason_id":"430005","base_reason":"User misunderstands","custom_reason":"conferido na sacola"}',
       },
     ]);
+    // O que a loja escreveu fica no caso; a trilha leva o motivo da lista e o tamanho do texto.
+    expect((await casos())[0].detalhe.resposta).toMatchObject({ explicacao: 'conferido na sacola' });
+    expect(auditoria[0].detalhe).toMatchObject({ tipo: 'reembolso', acao: 'recusar', motivoId: '430005', letras: 'conferido na sacola'.length });
+    expect(JSON.stringify(auditoria)).not.toContain('conferido na sacola');
   });
 
   it('cancelamento depois dos 5 min: não responde (a 99 já recusou sozinha) e nada vai à 99', async () => {

@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { valoresDepoisDeSalvar } from '@/lib/ajustes-depois-de-salvar';
 import { api } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -34,7 +35,6 @@ export function VisaoDoClube({ painel, podeMudar, aoMudar }: { painel: PainelDoC
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
   const [verRegras, setVerRegras] = useState(false);
-  useEffect(() => setValores(salvos), [salvos]);
 
   const grupos: GrupoDeAjustes[] = [
     {
@@ -116,10 +116,13 @@ export function VisaoDoClube({ painel, podeMudar, aoMudar }: { painel: PainelDoC
     if (!mudou.length) return;
     const corpo: Record<string, unknown> = {};
     for (const k of mudou) corpo[k] = k === 'minimo' ? (String(valores[k] ?? '').trim() === '' ? NaN : Number(String(valores[k]).replace(',', '.'))) : valores[k] === true;
+    const enviados = valores;
     setErro('');
     setSalvando(true);
     try {
-      aoMudar((await api.clubeSalvarConfig(corpo)) as PainelDoClube);
+      const novo = (await api.clubeSalvarConfig(corpo)) as PainelDoClube;
+      aoMudar(novo);
+      setValores((agora) => valoresDepoisDeSalvar(enviados, agora, valoresDe(novo)));
       toast.success('Clube salvo.');
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Não foi possível salvar o clube.';
