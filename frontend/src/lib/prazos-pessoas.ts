@@ -385,7 +385,6 @@ const ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
 export const diaBr = (iso: string): string => iso.replace(ISO, '$3/$2/$1');
 /** "2026-12-30" → "30/12". */
 export const diaCurto = (iso: string): string => iso.replace(ISO, '$3/$2');
-export const ehDiaInteiro = (iso: string): boolean => ISO.test(iso);
 
 export const reais = (centavos: number): string => (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 /** O campo de dinheiro guarda "1907.62"; o servidor lê centavos inteiros. */

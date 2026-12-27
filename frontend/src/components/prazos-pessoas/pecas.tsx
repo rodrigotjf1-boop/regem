@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { diaBr, type DataDaGaveta, type Fonte, type Historico, type OndeFica, type ParNaTela, type PassoDoHistorico, type Tom } from '@/lib/prazos-pessoas';
@@ -175,11 +175,4 @@ export function LinkDoRegem({ onde, children }: { onde: OndeFica; children?: Rea
       {children ?? onde.texto}
     </Link>
   );
-}
-
-/** O dia de hoje na loja só existe depois de a tela montar: nada de data no primeiro desenho. */
-export function useDepoisDeMontar(): boolean {
-  const [pronto, setPronto] = useState(false);
-  useEffect(() => setPronto(true), []);
-  return pronto;
 }

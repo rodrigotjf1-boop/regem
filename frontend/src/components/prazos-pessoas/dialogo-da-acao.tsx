@@ -26,7 +26,8 @@ interface Props {
   prazo: GavetaDoPrazo;
   voltarPara: string;
   aoFechar: () => void;
-  aoGravar: (f: Feito, frase: string) => void;
+  /** `saiDaLista` falso: sem gaveta para mostrar, mas o prazo volta a pedir na lista (as férias desfeitas). */
+  aoGravar: (f: Feito, frase: string, saiDaLista: boolean) => void;
   aoMudar: AoMudar;
 }
 
@@ -65,7 +66,7 @@ function Corpo({ acao, prazo, voltarPara, aoFechar, aoGravar, aoMudar, p }: Prop
     void envio.mandar(
       { acao: acao.chave, dia, versao: prazo.versao, arquivo: arquivo ? [arquivo.name, arquivo.size, arquivo.lastModified] : null },
       (pedido) => gravar(acao.chave, prazo, { dia, pin: p?.pin ?? '', arquivo, pedido }),
-      (f) => aoGravar(f, fraseDoFeito(acao.chave, dia)),
+      (f) => aoGravar(f, fraseDoFeito(acao.chave, dia), acao.chave !== 'desfazer_ferias'),
       (e) => prazoMudou(e, aoMudar),
     );
   };

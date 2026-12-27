@@ -140,7 +140,7 @@ export function GavetaDoPrazo({
     }
     aoMudar();
   };
-  const gravou = (f: Feito, frase: string) => {
+  const gravou = (f: Feito, frase: string, saiDaLista: boolean) => {
     setAberto(null);
     aoMudar();
     if (f.gaveta) {
@@ -149,8 +149,9 @@ export function GavetaDoPrazo({
       toast.success(frase);
       return;
     }
-    if (f.evento.podeDesfazer) toast.comAcao('success', `${frase} O prazo saiu da lista.`, { rotulo: 'Desfazer', aoClicar: () => void desfazerPeloAviso(f.evento.id) });
-    else toast.success(`${frase} O prazo saiu da lista.`);
+    const dito = saiDaLista ? `${frase} O prazo saiu da lista.` : frase;
+    if (f.evento.podeDesfazer) toast.comAcao('success', dito, { rotulo: 'Desfazer', aoClicar: () => void desfazerPeloAviso(f.evento.id) });
+    else toast.success(dito);
     aoFechar();
   };
   const mudouNoMeio = (agora: Prazo | null, frase: string) => {
