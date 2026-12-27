@@ -100,9 +100,13 @@ describe('exportação de clientes: o nome não vira fórmula (B-03)', () => {
     const arquivo = Buffer.from(r.base64, 'base64');
     expect(arquivo.subarray(0, 2).toString('latin1')).toBe('PK');
     expect(arquivo.toString('latin1')).not.toContain('<html');
-    const csv = await s.exportar({ tenantId: 't', colaboradorId: 'c', categoria: 'presidente' }, { formato: 'csv' });
+    const csv = await s.exportar({ tenantId: 't', colaboradorId: 'c', categoria: 'presidente' }, { formato: 'csv', busca: ' 21999990001 ', canal: 'ifood' });
     expect(Buffer.from(csv.base64, 'base64').toString('utf8')).toContain(`'=1+1;21999990001;1;`);
     expect(auditados.map((a) => a.acao)).toEqual(['clientes.exportar', 'clientes.exportar']);
+    // a trilha diz os filtros e SE houve busca, nunca o que foi digitado (pode ser o nome ou o telefone de alguém)
+    expect(auditados.map((a) => a.detalhe.filtros.comBusca)).toEqual([false, true]);
+    expect(auditados[1].detalhe.filtros).toMatchObject({ canal: 'ifood' });
+    expect(JSON.stringify(auditados)).not.toContain('21999990001');
   });
 
   // ERR-1829: `import PDFDocument from 'pdfkit'` compilava e virava `undefined` — o PDF da base respondia erro.

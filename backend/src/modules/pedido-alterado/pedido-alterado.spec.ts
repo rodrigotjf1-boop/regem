@@ -235,7 +235,7 @@ describe('pedido alterado — a via e o resumo', () => {
   it('resumo: a troca numa frase; o que entra e o que sai; o endereço; a cozinha só quando os itens mudam', () => {
     expect(resumoDaMudanca(troca)).toBe('troca de 1 Coca-Cola lata por 1 Guaraná Antarctica lata');
     expect(resumoDaMudanca(m({ itens: [{ acao: 'por', descricao: 'Batata', quantidade: 2, valor: 28 }] }))).toBe('+ 2 Batata');
-    expect(resumoDaMudanca(m({ endereco: { de: null, para: 'Rua Ipê, 45', referencia: null } }))).toBe('endereço novo: Rua Ipê, 45');
+    expect(resumoDaMudanca(m({ endereco: { de: null, para: 'Rua Ipê, 45', referencia: null } }))).toBe('endereço novo');
     expect(resumoDaMudanca(m({ troco: { de: 50, para: 100 } }))).toBe('troco para R$ 100,00');
     expect(mudaACozinha(troca)).toBe(true);
     expect(mudaACozinha(m({ endereco: { de: null, para: 'x', referencia: null } }))).toBe(false);
@@ -261,7 +261,7 @@ describe('pedido alterado — a via e o resumo', () => {
     for (const l of ['AGORA E ENTREGA', 'AGORA E RETIRADA']) expect(l.length).toBeLessThanOrEqual(16);
     const virouRetirada = m({ tipo: { de: 'entrega', para: 'retirada' }, taxa: { de: 8, para: 0 } });
     expect(linhasDoAlteradoNoEntregador(virouRetirada, '19:48')).toContain('@CBD AGORA E RETIRADA\n');
-    expect(resumoDaMudanca(virouEntrega)).toBe('agora é entrega · endereço novo: Rua Ipê, 45 · Jardim América');
+    expect(resumoDaMudanca(virouEntrega)).toBe('agora é entrega · endereço novo');
     expect(resumoDaMudanca(m({ tipo: { de: 'entrega', para: 'retirada' }, troco: { de: 50, para: null } }))).toBe('agora é retirada');
     expect(mudaACozinha(virouEntrega)).toBe(false);
   });
@@ -275,7 +275,7 @@ describe('pedido alterado — a via e o resumo', () => {
     expect(observacaoDepois('troco em notas pequenas', 'não buzinar')).toBe('troco em notas pequenas · não buzinar');
     const comObs = m({ observacao: { de: null, nova: 'não buzinar', para: 'não buzinar' } });
     expect(linhasDoAlteradoNoEntregador(comObs, '19:50')).toContain('@B OBS PARA O ENTREGADOR:\n@B não buzinar\n');
-    expect(resumoDaMudanca(comObs)).toBe('para o entregador: não buzinar');
+    expect(resumoDaMudanca(comObs)).toBe('recado para o entregador');
     expect(mudaACozinha(comObs)).toBe(false);
   });
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { horarioTexto, type PaginaPublica } from '@/lib/vagas-ficha';
+import { PedirDados } from './pedir-dados';
 
 // A capa da página de vagas (mockups/regem-vagas-moderno.html): a logo da LOJA (a de Configurações › Loja › "Logo da
 // loja") sob a luz da cor principal, o título com a última palavra em destaque, os números rápidos, as vagas abertas em
@@ -141,6 +142,7 @@ export function Capa({ p, aoComecar }: { p: PaginaPublica; aoComecar: () => void
             </span>
           </li>
         </ol>
+        <PedirDados p={p} />
       </div>
       <div className="vg-cta-barra">
         <button type="button" className="vg-cta" onClick={aoComecar}>

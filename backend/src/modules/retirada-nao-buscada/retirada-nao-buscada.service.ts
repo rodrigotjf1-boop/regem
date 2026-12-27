@@ -455,7 +455,8 @@ export class RetiradaNaoBuscadaService {
       origem: 'clientes',
       entidadeTipo: 'retirada_cliente',
       entidadeId: id,
-      detalhe: { motivo, telefoneFinal: chave.slice(-4) },
+      // O motivo e o telefone ficam na decisão (`entidadeId`), que sai quando a pessoa pede: a trilha, que não se apaga, leva só o tamanho.
+      detalhe: { letras: motivo.length },
     });
     return { ok: true, situacao };
   }

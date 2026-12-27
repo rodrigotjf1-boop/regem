@@ -142,6 +142,15 @@ descrever('disputas do iFood na central (Postgres)', () => {
     await expect(svc.responder(usuario(), id!, { acao: 'recusar', motivo: 'INVENTORY_CHECK', senha: 'senha-gerente' })).rejects.toThrow('Esta disputa já foi respondida.');
   });
 
+  it('o texto que a loja escreve ao aceitar vai ao iFood e fica no caso; a trilha leva só o tamanho dele', async () => {
+    const { id } = await registrarDisputa(db, emitir, ig, evento('disp-texto', 'ord-texto'));
+    const escrito = 'O lanche da Ana P. saiu trocado.';
+    await svc.responder(usuario(), id!, { acao: 'aceitar', motivo: 'WRONG_ORDER', detalhe: escrito, senha: 'senha-gerente' });
+    expect(chamadasIfood).toEqual([[ig, 'disp-texto', 'accept', { reason: 'WRONG_ORDER', detailReason: escrito }]]);
+    expect((await q(`select detalhe -> 'resposta' ->> 'detalhe' as t from atendimento_chamado where id = $1`, [id]))[0].t).toBe(escrito);
+    expect(auditoria[0].detalhe).toEqual({ acao: 'aceitar', motivo: 'WRONG_ORDER', letras: escrito.length, liberadoPor: gerente, disputa: 'disp-texto' });
+  });
+
   it('a senha da SUPERVISÃO não responde disputa (só gerente e presidente — decisão do dono)', async () => {
     const { id } = await registrarDisputa(db, emitir, ig, evento('disp-4', 'ord-4'));
     await expect(svc.responder(usuario(), id!, { acao: 'aceitar', motivo: 'WRONG_ORDER', senha: 'senha-supervisao' })).rejects.toThrow('Senha de gestor inválida.');

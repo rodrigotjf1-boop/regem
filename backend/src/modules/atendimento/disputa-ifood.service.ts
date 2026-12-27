@@ -191,6 +191,8 @@ export class DisputaIfoodService {
              status = 'resolvido', decisao = ${DECISAO[pedido.resumo.acao as keyof typeof DECISAO]},
              resolvido_por_id = ${quem.id || null}, resolvido_em = now(), prazo_em = null, aguardando_desde = null
        where tenant_id = ${tenantId} and id = ${c.id}`);
+    // o que a loja escreveu ao iFood fica no caso: a trilha, que não se apaga, leva só o tamanho
+    const { detalhe: escrito, ...resumoDaTrilha } = pedido.resumo;
     await this.auditoria?.registrar({
       tenantId,
       unidadeId: c.unidadeId ?? null,
@@ -200,7 +202,7 @@ export class DisputaIfoodService {
       acao: 'respondeu_disputa_ifood',
       entidadeTipo: 'atendimento_chamado',
       entidadeId: c.id,
-      detalhe: { ...pedido.resumo, liberadoPor: quem.id || null, disputa: c.externoId },
+      detalhe: { ...resumoDaTrilha, ...(escrito ? { letras: String(escrito).length } : {}), liberadoPor: quem.id || null, disputa: c.externoId },
       origem,
     });
     this.events.emit('atendimento.mudou', { tenantId, id: c.id, motivo: 'respondeu_disputa' });

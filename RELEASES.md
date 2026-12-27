@@ -22,6 +22,16 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Dados pessoais da loja, fase CD1: o pedido, o prazo, quem é a pessoa, o apagar e a cópia (27/12; mig 624, só nuvem) — depois do
+  `.exe` 1.30.24; vale na nuvem com o deploy do merge. PEDE `.zip` E `.exe`, os da versão seguinte à 1.30.24.** Configurações › Dados e
+  câmeras só existe na nuvem; no servidor da loja o item não aparece no menu. **Só com o `.zip`, no servidor da loja:** a trilha dos pedidos
+  passa a guardar o fato da mudança ("endereço novo") no lugar do texto, e a da decisão sobre a retirada (mig 629), só o tamanho do motivo;
+  o Painel segue mostrando a alteração inteira. **Com o `.exe`:** o `sync-daemon` conhece as seis tabelas novas (`SO_NUVEM`, V21), que nunca
+  descem. O que alguém pede para apagar na nuvem desce à loja pelas tabelas de sempre, sem esperar versão nova.
+  **Da sua parte:** com o deploy, o cardápio e a página de vagas de toda loja com WhatsApp em Configurações › Loja
+  passam a dizer com quem falar para ver, corrigir ou apagar os dados; o caminho (WhatsApp, e-mail ou os dois) se escolhe em Dados e câmeras ›
+  Ajustes. Sem variável nova no serviço. Sem APK.
+
 - **Certidões, caixas do governo e o Diário da Justiça, fases G1 a G3 (26/12; mig 621, só nuvem) — depois do `.exe` 1.30.23; vale na
   nuvem com o deploy do merge, desligada até `CERTIDOES_E_CAIXAS=1` no serviço `regem-api`; no servidor da loja não existe. ⚠️ Pede
   `.exe`: as tabelas novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21).** Antes de ligar: a avaliação do Mister no

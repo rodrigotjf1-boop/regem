@@ -420,7 +420,8 @@ descrever('fila da central de atendimento (Postgres)', () => {
     // a execução SOBE
     const subiu: any = await svc.mudarNivel({ ...atendente(), nome: 'Bruno' }, id, { nivel: 1, motivo: 'falou de alergia', visto: 2 });
     expect(subiu.triagem).toMatchObject({ nivel: 1, manual: { de: 2, para: 1, motivo: 'falou de alergia', porNome: 'Bruno' } });
-    expect(auditoria.at(-1)).toMatchObject({ acao: 'subiu_nivel_do_caso', entidadeId: id, detalhe: { de: 2, para: 1 } });
+    expect(auditoria.at(-1)).toMatchObject({ acao: 'subiu_nivel_do_caso', entidadeId: id, detalhe: { de: 2, para: 1, letras: 'falou de alergia'.length } });
+    expect(auditoria.at(-1).detalhe).not.toHaveProperty('motivo'); // o que a pessoa escreveu fica no caso (`nivel_manual`)
     // o gerente DESCE abaixo dos sinais; a marca guarda os sinais que ele viu
     const desceu: any = await svc.mudarNivel(comNome(gerente(), 'Ana'), id, { nivel: 4, motivo: 'era dúvida do cardápio', visto: 1 });
     expect(desceu.triagem.nivel).toBe(4);
