@@ -22,6 +22,12 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **O ajuste que a pessoa muda enquanto outro salva não se perde mais (27/12; ERR-2043) — depois do `.exe` 1.30.24; vale na nuvem com o
+  deploy do merge; na tela do servidor da loja, com o próximo `.zip`.** Em 14 telas de ajustes (Atendimento, Contratação, Tempo estimado,
+  Conferência fiscal, Certidões e caixas, Leitor de documentos, Mister, Clube, Página de vagas, Loja, Produção & KDS e Contas a pagar), a
+  mudança feita antes de o "Salvar alterações" terminar voltava ao que era, sem aviso. Agora ela fica na tela, por salvar. Sem migration, sem
+  `.exe` e sem APK.
+
 - **Compras e fornecedores, fases F1 a F3: o pedido pronto por fornecedor, o preço de cada insumo, mandar o pedido pelo Regem e a cotação
   (27/12; mig 623, só nuvem) — depois do `.exe` 1.30.24; vale na nuvem com o deploy do merge, desligada até `COMPRAS_PRONTAS=1` no serviço
   `regem-api`; no servidor da loja não existe, e Estoque › Pedidos lá segue como hoje. ⚠️ Pede `.exe`: as 11 tabelas novas entram no
