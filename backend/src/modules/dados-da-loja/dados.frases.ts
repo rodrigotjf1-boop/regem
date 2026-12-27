@@ -24,9 +24,13 @@ const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julh
 
 /** "19/05", com o ano quando não é o de `hoje`. */
 export const diaCurto = (iso: string, hoje: string): string => `${iso.slice(8, 10)}/${iso.slice(5, 7)}${iso.slice(0, 4) === hoje.slice(0, 4) ? '' : `/${iso.slice(0, 4)}`}`;
+/** "18/05/2027", com o ano sempre: a data que fica no papel. */
+export const dataInteira = (iso: string): string => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 /** "quarta, 19/05". */
 export const diaComSemana = (iso: string, hoje: string): string => `${SEMANA[diaDaSemana(iso)]}, ${diaCurto(iso, hoje)}`;
 export const plural = (n: number, um: string, varios: string): string => `${n} ${n === 1 ? um : varios}`;
+/** "1.204". */
+export const mil = (n: number): string => n.toLocaleString('pt-BR');
 /** "há 5 dias", "hoje", "amanhã", "em 6 dias". */
 export function quandoCai(dia: string, hoje: string): string {
   const n = diasEntre(hoje, dia);

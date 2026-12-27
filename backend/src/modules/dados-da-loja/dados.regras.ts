@@ -197,6 +197,10 @@ export interface EventoDoPrazo {
   faltam: number;
 }
 
+/** Do dia mais perto ao mais longe; no mesmo dia, o último antes do seguro. O caso de vazamento entra na mesma lista (`juntarEventos`). */
+export const compararEventos = (a: Pick<EventoDoPrazo, 'dia' | 'qual'>, b: Pick<EventoDoPrazo, 'dia' | 'qual'>): number =>
+  a.dia < b.dia ? -1 : a.dia > b.dia ? 1 : a.qual === b.qual ? 0 : a.qual === 'ultimo' ? -1 : 1;
+
 /** "Os próximos dias": o dia seguro e o último de cada pedido aberto, de hoje até 14 dias à frente; no mesmo dia, o último antes. */
 export function proximosDias(l: readonly PedidoContado[], hoje: string): EventoDoPrazo[] {
   const e: EventoDoPrazo[] = [];
@@ -207,7 +211,7 @@ export function proximosDias(l: readonly PedidoContado[], hoje: string): EventoD
     }
   }
   // O `sort` é estável: no mesmo dia e no mesmo tipo, segue a ordem da lista.
-  return e.sort((a, b) => (a.dia < b.dia ? -1 : a.dia > b.dia ? 1 : a.qual === b.qual ? 0 : a.qual === 'ultimo' ? -1 : 1));
+  return e.sort(compararEventos);
 }
 
 /** Como o pedido se fecha pela mão do presidente. Apagar, entregar a cópia e entregar a gravação têm o caminho deles, e fecham sozinhos. */
