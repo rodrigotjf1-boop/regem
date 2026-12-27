@@ -1,0 +1,1264 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regem — Quanto preparar, e o que vai para o lixo (protótipo)</title>
+<meta name="claude:search" content="Protótipo navegável de um sistema de gestão de restaurantes: a lista do que preparar em cada turno pela venda dos dias parecidos, pela ficha técnica, pela chuva e pelas datas, com a conta aberta e o erro à mostra contra "repetir a semana passada"; o que tirar do freezer para amanhã; e o desperdício em reais, com o que se repete, o que vence antes de ser usado, a doação e a medida de cada mudança.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTÓTIPO (26/12/2026) — QUANTO PREPARAR E O QUE VAI PARA O LIXO: a primeira peça da AG13 do plano dos agentes (os agentes
+   quanto-preparar e desperdicio; docs/plano-agentes.md do hub, seções 11 e 15). Para o dono aprovar ANTES do código. Nada aqui fala com o
+   Regem. A empresa, as lojas, as pessoas e os números são inventados. A quantidade de cada item, a hora de começar, a correção do dia em
+   que acabou cedo, o erro da conta, as somas, o que sobra de cada lote e a economia de cada mudança são CONTA, nunca escritos à mão. O
+   Mister não compra, não muda a ficha técnica, não dá baixa sozinho, não aponta quem errou e nunca manda usar, vender ou doar o que
+   venceu. Continua o "Pedidos de produção", o regem-estoque-abas.html e o regem-seguranca-dos-alimentos.html. */
+:root{
+  --bg:#F1F4F8; --card:#FFFFFF; --ink:#132536; --ink-2:#43586C; --line:#DEE5EC; --line-2:#C8D2DC;
+  --gold:#E8A845; --on-gold:#281B06; --navy:#0F2230; --ok:#0F6647; --ok-bg:#E3F4EC; --crit:#B93232; --crit-bg:#FBE9E9;
+  --warn:#9A4B1C; --warn-bg:#FCEDE4; --info:#2C6699; --info-bg:#E6F0F8; --ouro:#7A5209; --ouro-bg:#FCF1DD; --radius:12px;
+  --wa:#075E54; --wa-fundo:#ECE5DD; --wa-meu:#DCF8C6; --wa-dele:#FFFFFF;
+  --display:'Archivo',sans-serif; --body:'Figtree',sans-serif; --mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--body);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;overflow-wrap:break-word}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed}
+:focus-visible{outline:3px solid #3A7FB8;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+img,svg{max-width:100%}
+code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
+
+/* ── faixa do protótipo (fora do app) e abas ── */
+.proto{background:#0B1822;color:#D5E0EA;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.proto strong{font-family:var(--display);color:#fff;font-size:14px}
+.proto .obs{font-size:12.5px;color:#9FB2C4;min-width:0}
+.abas{display:flex;flex-wrap:wrap;gap:8px}
+.aba{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:6px 14px;border-radius:10px;border:1px solid #2E4456;background:#13283A;color:#D5E0EA;font-weight:600;font-size:14px}
+.aba[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:var(--on-gold);font-weight:700}
+
+main{max-width:1500px;margin:0 auto;padding:16px 16px 110px}
+.vista > h1{font-family:var(--display);font-size:clamp(20px,2.4vw,26px);margin:4px 0 6px}
+.intro{color:var(--ink-2);max-width:920px;margin:0 0 14px}
+.sub-h{font-family:var(--display);font-size:17px;margin:22px 0 10px}
+.mono{font-family:var(--mono)}
+.lado-a-lado{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.ref{white-space:nowrap;font-family:var(--mono);font-size:11.5px;color:var(--info);font-weight:700}
+.conf{font-weight:700;color:var(--warn)}
+
+/* ── barra de estados do protótipo ── */
+.ctls{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 16px;display:grid;gap:8px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:13px}
+.ctl > span{font-weight:700;color:var(--ink-2);margin-right:2px}
+.ctl button{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--card);font-weight:600;font-size:13px;max-width:100%}
+.ctl button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+
+/* ── chips, faixas e botões ── */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:700;background:var(--info-bg);color:var(--info);max-width:100%}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.crit{background:var(--crit-bg);color:var(--crit)} .chip.neu{background:#EEF2F6;color:var(--ink-2)} .chip.ouro{background:var(--ouro-bg);color:var(--ouro)} .chip.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa{display:flex;flex-direction:column;gap:4px;border-radius:12px;padding:12px 14px;font-weight:600;margin:0 0 12px;min-width:0}
+.aviso-faixa b{font-size:15px}
+.aviso-faixa span,.aviso-faixa p{font-weight:500;margin:0}
+.aviso-faixa.ok{background:var(--ok-bg);color:var(--ok)}
+.aviso-faixa.warn{background:var(--warn-bg);color:var(--warn)}
+.aviso-faixa.crit{background:var(--crit-bg);color:var(--crit)}
+.aviso-faixa.info{background:var(--info-bg);color:var(--info)}
+.aviso-faixa.ouro{background:var(--ouro-bg);color:var(--ouro)}
+.aviso-faixa .acoes-l{margin-top:6px}
+.bt-a{min-height:40px;padding:0 14px;border-radius:10px;font-weight:700;font-size:14px;border:1.5px solid var(--line-2);background:#fff;color:var(--ink);max-width:100%}
+.bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+.bt-a.pri:disabled{background:#F1DDB8;border-color:#F1DDB8;color:#6B5A3A}
+.bt-a.crit{border-color:var(--crit);color:var(--crit)}
+.bt-a.peq{min-height:34px;font-size:13px;padding:0 10px}
+.acoes-l{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+
+/* ── a tela do app (recorte com o caminho do menu) ── */
+.tela{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0;overflow:hidden;container-type:inline-size}
+.tela-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:10px 14px;background:var(--navy);color:#fff}
+.tela-topo b{font-family:var(--display);font-size:15px}
+.tela-topo small{color:#BFD0DE;font-size:12.5px}
+.tela-corpo{padding:14px;min-width:0}
+.tela-abas{display:flex;flex-wrap:wrap;gap:2px 4px;padding:6px 14px 0;border-bottom:1px solid var(--line)}
+.tela-abas button{min-height:40px;background:none;border:0;padding:6px 8px;font-weight:700;font-size:13.5px;color:var(--ink-2);border-bottom:3px solid transparent;border-radius:0;max-width:100%;text-align:left}
+.tela-abas button[aria-pressed="true"]{color:var(--ink);border-bottom-color:var(--gold)}
+.titulo-lista{font-family:var(--display);font-size:20px;margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.titulo-lista .n{font-family:var(--mono);font-size:16px;color:var(--ink-2)}
+.sits{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.sits button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:2px 12px;border-radius:999px;border:1.5px solid var(--line-2);background:#fff;font-weight:700;font-size:13px;max-width:100%;text-align:left}
+.sits button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}
+.sits .n{font-family:var(--mono)}
+.busca{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+.busca input,.busca select{min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 10px;background:#fff;font-size:14px;flex:1 1 180px;min-width:0;max-width:100%}
+.busca .fixa{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:10px;background:#EEF2F6;font-weight:700;font-size:13.5px;color:var(--ink-2)}
+.leitura{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--ink-2);margin:0 0 10px;font-weight:600}
+.leitura .bol{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.leitura .bol.des{background:var(--line-2)}
+.leitura span{min-width:0}
+
+/* ── linhas de lista (cartões que quebram) ── */
+.linhas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff}
+.linha .l-corpo{min-width:0;display:grid;gap:3px}
+.linha .l-nome{font-weight:700}
+.linha .l-meta{font-size:12.5px;color:var(--ink-2)}
+.linha .l-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.linha .l-acao{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+@container (max-width:520px){ .linha{grid-template-columns:minmax(0,1fr)} .linha .l-acao{justify-content:flex-start} }
+/* No largo, a lista é tabela no modelo do Estoque (mockups/regem-estoque-produtos.html); no estreito, os cartões. Decide pelo ESPAÇO
+   da tela (a .tela é o contêiner), no mesmo limite do Estoque (880 px). */
+.tab-larga{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0}
+.tab-larga table{width:100%;border-collapse:collapse;font-size:14px}
+.tab-larga th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;text-align:left;color:var(--ink-2);background:#F7F9FB;padding:10px;border-bottom:1px solid var(--line);vertical-align:bottom;font-weight:800}
+.tab-larga td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tab-larga tbody tr:last-child td{border-bottom:0}
+.tab-larga tbody tr:hover{background:#FAFBFD}
+.tab-larga .t-nome{display:block;font-weight:700}
+.tab-larga .t-sub{display:block;font-size:12.5px;color:var(--ink-2)}
+.tab-larga .t-num{font-family:var(--mono);font-size:13.5px;white-space:nowrap}
+.tab-larga .t-chips{display:flex;flex-wrap:wrap;gap:4px 6px}
+.tab-larga td.t-acao{width:1%;text-align:right;white-space:nowrap}
+.linhas.so-estreito{display:none}
+@container (max-width:880px){ .tab-larga{display:none} .linhas.so-estreito{display:grid} }
+
+/* ── a gaveta e os campos ── */
+.g-sec{padding:14px 18px;border-bottom:1px solid var(--line);min-width:0}
+.g-sec h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);margin:0 0 10px;font-family:var(--display)}
+.g-sec p{margin:0 0 8px;font-size:14px}
+.fecha{width:36px;height:36px;border-radius:9px;border:1px solid var(--line-2);background:#fff;font-size:16px;flex:none}
+.campo{display:block;font-size:13px;font-weight:700;color:var(--ink-2);margin:10px 0 4px}
+.inp{display:block;width:100%;min-height:40px;border:1.5px solid var(--line-2);border-radius:10px;padding:0 12px;font:inherit;font-size:14.5px;background:#fff;color:var(--ink);min-width:0}
+input[type="file"].inp{padding:6px 10px}
+textarea.inp{min-height:96px;padding:8px 12px}
+.pin-inp{font-family:var(--mono);letter-spacing:.35em;-webkit-text-security:disc;max-width:240px}
+.dica{font-size:12.5px;color:var(--ink-2);margin:4px 0 0}
+.erro-pin{color:var(--crit);font-weight:700;font-size:13.5px;margin:6px 0 0}
+.frase{background:var(--ouro-bg);color:var(--ouro);border-radius:10px;padding:10px 12px;font-size:14px;margin:8px 0 0}
+.frase small{display:block;font-size:12.5px;color:#6B4A0E}
+.opcoes{border:0;margin:0 0 6px;padding:0;min-width:0}
+.opcoes legend{font-weight:700;font-size:13px;color:var(--ink-2);padding:0;margin:0 0 2px}
+.marca-caixa{display:flex;align-items:flex-start;gap:10px;font-weight:600;font-size:14px;margin:8px 0 0}
+.marca-caixa input{width:20px;height:20px;flex:none;margin:2px 0 0}
+.marca-caixa span{min-width:0}
+.trava{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--ink-2)}
+
+/* ── estados comuns ── */
+.esqueleto{display:grid;gap:10px}
+.esqueleto span{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#EEF2F6,#E2E8EE,#EEF2F6)}
+.vazio{text-align:center;padding:26px 16px;color:var(--ink-2)}
+.vazio b{display:block;font-family:var(--display);font-size:17px;color:var(--ink);margin-bottom:4px}
+.vazio .acoes-l{justify-content:center}
+.erro-bloco{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--crit-bg);color:var(--crit);border-radius:12px;padding:12px 14px;font-weight:600}
+.erro-bloco span{flex:1 1 220px;min-width:0}
+
+/* ── cartões, pares de chave e valor ── */
+.cartao{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0;container-type:inline-size}
+.mt-cartao{margin-top:10px}
+.cartao h2,.cartao h3{font-family:var(--display);font-size:16px;margin:6px 0 8px}
+.cartao > p{margin:0 0 10px;font-size:14px}
+.kvp{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 12px;margin:0;font-size:14px}
+.kvp dt{color:var(--ink-2);min-width:0}
+.kvp dd{margin:0;font-weight:700;min-width:0}
+.kvp dd small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px;font-family:var(--body);letter-spacing:0}
+.kvp.marcas{grid-template-columns:minmax(0,1fr) minmax(0,3fr)}
+.kvp.marcas dd{font-weight:500}
+.kvp + .dica,.kvp + .lista-pontos{margin-top:10px}
+.lista-pontos{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
+.lista-pontos li{min-width:0}
+.passos{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:passo}
+.passos > li{display:grid;grid-template-columns:32px minmax(0,1fr);gap:4px 12px;align-items:start;counter-increment:passo;font-size:14px}
+.passos > li::before{content:counter(passo);width:30px;height:30px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:13px}
+.passos > li > div{min-width:0}
+.passos small{display:block;color:var(--ink-2);font-size:12.5px}
+
+/* ── tabela que vira cartões no estreito ── */
+.tab-caixa{container-type:inline-size;min-width:0}
+.tab{width:100%;border-collapse:collapse;font-size:14px}
+.tab th,.tab td{text-align:left;padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+.tab th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2);border-top:0}
+.tab td small{display:block;color:var(--ink-2);font-size:12.5px}
+@container (max-width:760px){
+  .tab thead{display:none}
+  .tab tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:2px 10px;border-top:1px solid var(--line);padding:8px 0}
+  .tab td{border-top:0;padding:3px 4px}
+  .tab td::before{content:attr(data-rotulo);display:block;font-family:var(--body);font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+}
+
+/* ── a gaveta de verdade (por cima da tela) e o diálogo ── */
+.ov-fundo{position:fixed;inset:0;background:rgba(15,34,48,.45)}
+.ov-gaveta{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);background:#fff;display:flex;flex-direction:column;box-shadow:-12px 0 32px rgba(15,34,48,.18);container-type:inline-size}
+.ov-gaveta > header{display:flex;align-items:flex-start;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.ov-tit{flex:1 1 auto;min-width:0}
+.ov-tit h2{font-family:var(--display);font-size:19px;margin:0}
+.ov-tit small{display:block;color:var(--ink-2);font-size:13px}
+.ov-corpo{flex:1;overflow-y:auto;min-height:0}
+.ov-gaveta > footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);background:#F7F9FB}
+.ov-gaveta .g-sec:last-child{border-bottom:0}
+.ov-dialogo{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(540px,calc(100% - 24px));max-height:calc(100% - 24px);overflow-y:auto;background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(15,34,48,.3);padding:18px 16px 16px;container-type:inline-size}
+.ov-dialogo h2{font-family:var(--display);font-size:18px;margin:0 0 8px}
+.ov-dialogo p{margin:0 0 10px;font-size:14.5px}
+.ov-dialogo .bts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.ov-dialogo .lista-pontos,.ov-dialogo .passos{margin:0 0 10px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:200;box-shadow:0 10px 26px rgba(0,0,0,.25);width:max-content;max-width:calc(100% - 32px)}
+
+/* ── os ajustes: grupos, linha de ajuste, chave liga/desliga e a barra de salvar (modelo de regem-configuracoes.html) ── */
+.resumo{font-size:13.5px;color:var(--ink-2);margin:0 0 8px;font-weight:600}
+.grupo{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:0 0 12px;min-width:0}
+.grupo > header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.grupo > header h3{font-family:var(--display);font-size:16px;margin:0}
+.grupo > header span{font-size:12.5px;color:var(--ink-2)}
+.aj{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:6px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.aj:last-child{border-bottom:0}
+.aj .rot-aj{font-weight:700;display:block;margin:0}
+.aj .ajuda{display:block;font-size:12.5px;color:var(--ink-2);margin-top:2px}
+.aj.mudou{background:#FFF9EC;box-shadow:inset 3px 0 0 var(--gold)}
+.aj .ctrl{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;min-width:0}
+.aj .ctrl .inp{flex:1 1 160px}
+.aj .ctrl .suf{font-size:13px;color:var(--ink-2)}
+.liga{position:relative;flex:none;width:52px;height:40px;border:none;background:transparent;padding:0}
+.liga::before{content:"";position:absolute;left:2px;right:2px;top:8px;bottom:8px;border-radius:999px;background:#B4C0CC}
+.liga::after{content:"";position:absolute;left:5px;top:11px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.liga[aria-checked="true"]::before{background:var(--ok)}
+.liga[aria-checked="true"]::after{transform:translateX(24px)}
+.liga-txt{font-size:13px;font-weight:700;color:var(--ink-2)}
+@container (max-width:600px){ .aj{grid-template-columns:minmax(0,1fr)} .aj .ctrl{justify-content:flex-start} }
+.barra-salvar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--navy);color:#fff;box-shadow:0 -8px 24px rgba(15,34,48,.2)}
+.barra-salvar > span{font-weight:700;min-width:0}
+.barra-salvar .acoes-l{margin:0}
+.barra-salvar .bt-a{background:transparent;border-color:rgba(255,255,255,.45);color:#fff}
+.barra-salvar .bt-a.pri{background:var(--gold);border-color:var(--gold);color:var(--on-gold)}
+
+/* ── celular e WhatsApp ── */
+.fones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),380px));justify-content:center;gap:18px;align-items:start}
+.fone{width:100%;border-radius:28px;background:#0F2230;padding:10px;box-shadow:0 16px 40px rgba(15,34,48,.25);min-width:0}
+.fone .vidro{border-radius:20px;background:#F4F6F9;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.fone .leg{font-size:13px;color:#C9D6E2;margin:8px 4px 2px;text-align:center}
+.wa-topo{background:var(--wa);color:#fff;padding:10px 12px;display:flex;align-items:center;gap:10px;min-width:0}
+.wa-topo .av{width:32px;height:32px;border-radius:50%;background:#1F7065;display:grid;place-items:center;font-weight:800;flex:none}
+.wa-topo div{min-width:0}
+.wa-topo b{font-size:14.5px;display:block}
+.wa-topo small{font-size:12px;color:#CFE7E2;display:block}
+.bolhas{background:var(--wa-fundo);padding:12px 10px;display:grid;gap:8px;align-content:start;min-height:160px}
+.bolha{max-width:92%;padding:7px 10px;border-radius:10px;font-size:14px;line-height:1.4;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.bolha p{margin:0 0 6px}
+.bolha p:last-of-type{margin:0}
+.bolha.dele{background:var(--wa-dele);justify-self:start;border-top-left-radius:2px}
+.bolha.meu{background:var(--wa-meu);justify-self:end;border-top-right-radius:2px}
+.bolha .hora{display:block;text-align:right;font-size:11px;color:#5E6E7A;margin-top:2px}
+.bolha .foto{display:block;background:#E3E8EE;border-radius:8px;padding:18px 10px;text-align:center;font-size:12.5px;color:var(--ink-2);margin:0 0 6px}
+.bolha .obrig{display:block;color:var(--crit);font-weight:800;margin:0 0 4px}
+.botoes-wa{display:grid;gap:4px;margin-top:6px}
+.botoes-wa span{display:block;text-align:center;background:#fff;border-radius:8px;padding:7px 8px;color:#0B7A66;font-weight:700;font-size:13.5px;box-shadow:0 1px 1px rgba(0,0,0,.12)}
+.sistema{justify-self:center;background:#FFF5C4;color:#5B4A10;font-size:12px;border-radius:8px;padding:4px 10px;text-align:center;max-width:96%}
+
+/* ── fontes, notas e decisões ── */
+.fontes{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.fontes li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13.5px;min-width:0}
+.fontes a{color:var(--info);overflow-wrap:anywhere}
+.fontes .id{font-family:var(--mono);font-weight:700;margin-right:6px}
+.notas{max-width:1040px;margin:0 auto}
+.notas h2{font-family:var(--display);font-size:19px;margin:24px 0 8px}
+.notas p,.notas li{max-width:940px}
+.notas ul,.notas ol{padding-left:22px}
+.notas li{margin:0 0 6px}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;min-width:0}
+.pr h3{margin:0 0 6px;font-family:var(--display);font-size:16px}
+.pr ul{margin:6px 0 0}
+.mig{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12.5px;border-radius:8px;padding:3px 10px;margin:8px 0 0}
+.mig.nao{background:#EEF2F6;color:var(--ink-2)}
+.dec{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:0 0 10px;min-width:0}
+.dec h3{margin:0 0 6px;font-size:15.5px;font-family:var(--display)}
+.dec p{margin:4px 0 0}
+.dec .pq{color:var(--ink-2);font-size:14px}
+.rec{display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:800;font-size:12px;border-radius:999px;padding:1px 8px;margin-left:4px}
+
+/* ── no estreito: os pares chave e valor empilham, e as margens encolhem ── */
+@container (max-width:420px){
+  .kvp,.kvp.marcas{grid-template-columns:minmax(0,1fr);gap:0}
+  .kvp dd{margin-bottom:8px}
+}
+@media (max-width:480px){
+  main{padding:12px 10px 110px}
+  .tela-corpo{padding:10px}
+  .g-sec{padding:12px 14px}
+  .ctls{padding:8px 10px}
+  .aj{padding:12px}
+}
+/* ── as colunas de cartões e as linhas com o valor ao lado ── */
+.pilha{display:grid;gap:18px;align-content:start;min-width:0}
+.pronta{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.pronta li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:4px 10px;font-size:14px;border-top:1px solid var(--line);padding-top:8px;min-width:0}
+.pronta li:first-child{border-top:0;padding-top:0}
+.pronta .p-nome{flex:1 1 170px;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.pronta small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+.pronta .p-lado{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.linha .mono{overflow-wrap:anywhere;font-size:13px}
+.busca .f-loja{flex:0 1 180px}
+[data-lista]{margin-top:22px}
+.inp+.kvp,.inp+.dl-conta{margin-top:12px}
+.kvp+.dica,.tab-caixa+.dica,.pronta+.dica{margin-top:10px}
+/* ── a foto, a vaga da foto e o que foi escrito ── */
+.fotos-vaga{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;margin:12px 0 10px}
+.foto-vaga{min-height:64px;border:2px dashed #9FB2C4;border-radius:12px;background:#F7F9FB;color:var(--ink);font:600 14px var(--body);padding:8px;cursor:pointer}
+.foto-vaga:hover{border-color:var(--ink-2)}
+.frase{overflow-wrap:anywhere}
+textarea.inp{resize:vertical;min-height:110px}
+/* ── escolher um ou vários, no diálogo ── */
+.escolhas{display:grid;gap:8px;margin:12px 0 10px}
+.escolha{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-height:44px;cursor:pointer;font-weight:600;font-size:14px}
+.escolha:has(input:checked){border-color:var(--ink);background:#F7F9FB}
+.escolha input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--ink)}
+.escolha span{min-width:0}
+.escolha small{display:block;font-weight:500;color:var(--ink-2);font-size:12.5px}
+/* ── as barras de comparação e a conta em linhas ── */
+.barras{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.barras li{display:grid;grid-template-columns:minmax(0,150px) minmax(40px,1fr) auto;gap:10px;align-items:center;font-size:14px}
+.barras .b-dia{min-width:0;overflow-wrap:anywhere}
+.barras .b-dia small{display:block;color:var(--ink-2);font-size:12.5px}
+.barras .b-fundo{display:block;height:10px;border-radius:999px;background:#E9EEF3;overflow:hidden}
+.barras .b-cheio{display:block;height:100%;border-radius:999px;background:#8FA3B5}
+.barras .alvo .b-cheio{background:var(--ok)}
+.barras .ruim .b-cheio{background:var(--crit)}
+.barras .b-valor{white-space:nowrap;font-size:13px}
+.conta{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.conta li{display:flex;justify-content:space-between;gap:12px;font-size:14px;border-top:1px solid var(--line);padding-top:8px}
+.conta li:first-child{border-top:0;padding-top:0}
+.conta small{display:block;color:var(--ink-2);font-size:12.5px;font-weight:500}
+.conta b{white-space:nowrap}
+.conta li.total{border-top:2px solid var(--ink);font-weight:700;font-size:15px}
+.cartao>.dica,.cartao>div>.dica{font-size:12.5px;margin:10px 0 0}
+.barras+.dica,.conta+.dica,.barras+p,.inp+.dica{margin-top:10px}
+#p-abrir .aviso-faixa{margin:0 0 14px}
+#p-aprende .cartao{margin-top:14px}
+.lote+.lote{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+.lote p{margin:0 0 8px;overflow-wrap:anywhere}
+.fones .fone{align-self:start}
+</style>
+</head>
+<body>
+<header class="proto">
+  <strong>Protótipo · quanto preparar e o lixo</strong>
+  <nav class="abas" aria-label="Partes do protótipo">
+    <button type="button" class="aba" data-grupo="vista" data-valor="achei" data-padrao>O que achei</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="preparo">Preparo de hoje</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="acerto">Previsto e real</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="lixo">O lixo</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="celular">No celular</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="ajustes">Ajustes</button>
+    <button type="button" class="aba" data-grupo="vista" data-valor="notas">Notas e decisões</button>
+  </nav>
+  <span class="obs">Versão 1, a aprovar. Empresa, lojas, pessoas e números são inventados. As regras têm a fonte na primeira aba. "Hoje" é sexta, 11/06/2027, às 14:00.</span>
+</header>
+
+<main>
+
+<!-- ═════════════ O QUE ACHEI ═════════════ -->
+<section class="vista" id="v-achei" data-mostra="vista:achei" aria-labelledby="t-achei">
+<h1 id="t-achei">O que achei</h1>
+<p class="intro">Hoje a cozinha prepara no olho. Quando chove, vem menos gente e sobra. Quando tem festa na rua, a batata acaba às nove. O Regem já guarda a venda de cada hora, a ficha técnica, a chuva e as datas. Falta juntar tudo, e mostrar quanto erra.</p>
+<div class="lado-a-lado">
+<div class="cartao"><h3>Como fica, em 5 passos</h3><ol class="passos">
+  <li><div>Olha os dias parecidos<small>Os mesmos dias da semana nas últimas 8 semanas, sem feriado, festa nem chuva.</small></div></li>
+  <li><div>Transforma a venda em preparo<small>Pela ficha técnica: tantos lanches são tantos quilos de batata.</small></div></li>
+  <li><div>Ajusta pelo dia<small>Chuva, jogo e data, só quando a loja já viveu aquilo 3 vezes.</small></div></li>
+  <li><div>Você abre as ordens<small>Com um toque, já sem o que está pronto. Dá para mudar antes.</small></div></li>
+  <li><div>No dia seguinte, mostra o erro<small>O previsto ao lado do que saiu, sem esconder.</small></div></li>
+</ol></div>
+<div class="cartao"><h3>O que ele nunca faz</h3><ul class="lista-pontos">
+  <li>Comprar, ou mudar a ficha técnica.</li>
+  <li>Inventar número com pouco histórico. Ele diz "ainda não dá", e quanto falta.</li>
+  <li>Dar baixa sem alguém confirmar.</li>
+  <li>Apontar quem errou.</li>
+  <li>Mandar usar, vender ou doar o que venceu.</li>
+</ul></div>
+</div>
+<h2 class="sub-h">Quanto dá para esperar</h2>
+<div class="cartao"><p>Perto de um quarto a menos no lixo. Numa medição independente, 114 restaurantes reduziram 26% em um ano <span class="ref">MK-384</span>, e 42 hotéis, 21% <span class="ref">MK-383</span>. Quem vende balança com câmera promete a metade <span class="ref">MK-371</span>.</p><p>No Brasil, 69% dos que responderam a uma pesquisa não usam sistema para planejar a produção do delivery <span class="ref">MK-788</span>. A amostra não vale para o setor inteiro.</p></div>
+<h2 class="sub-h">O que já existe e é aproveitado</h2>
+<div class="cartao"><ul class="lista-pontos">
+  <li><b>Tarefas › Pedidos de produção</b>: as ordens, o quadro e o planejado contra o feito.</li>
+  <li><b>As fichas técnicas</b>, com o que é feito na loja e quanto rende.</li>
+  <li><b>O calendário e a chuva</b>, com a conta que já diz se uma data mexe com a loja.</li>
+  <li><b>Estoque › Desperdício</b>, com a foto, o motivo e o valor.</li>
+  <li><b>Estoque › Validades</b> e a etiqueta, que dizem o que ainda serve.</li>
+</ul></div>
+<h2 class="sub-h">Onde o plano precisa de ajuste</h2>
+<ul class="lista-pontos">
+  <li><b>Venda não é procura.</b> Se a batata acabou às 21:40, o dia vendeu menos do que podia. Quem olha só a venda prepara pouco para sempre. A conta corrige esses dias.</li>
+  <li><b>Não precisa esperar 60 dias para medir.</b> Dá para refazer a conta dos últimos 60, só com o que se sabia em cada véspera. Depois, mais 14 dias ao vivo.</li>
+  <li><b>A prova é item por item.</b> Ela pode acertar no hambúrguer e errar no brownie. Onde erra mais que repetir a semana passada, ela só mostra.</li>
+  <li><b>Falta um motivo no desperdício.</b> A sobra do dia hoje cai em "Outro". Sem ela, a conta não aprende.</li>
+  <li><b>Sem registro não é sem lixo.</b> O dia em que ninguém anotou aparece assim, e não como zero.</li>
+</ul>
+<h2 class="sub-h">Fontes</h2>
+<ul class="fontes">
+  <li><span class="id">MK-384</span> Champions 12.3, a medição em restaurantes: <a href="https://champions123.org/publication/business-case-reducing-food-loss-and-waste-restaurants" target="_blank" rel="noopener">champions123.org</a>. <span class="id">MK-383</span> Champions 12.3, a medição em hotéis: <a href="https://champions123.org/publication/business-case-reducing-food-loss-and-waste-hotels" target="_blank" rel="noopener">champions123.org</a>.</li>
+  <li><span class="id">MK-371</span> Winnow, a balança com câmera: <a href="https://www.winnowsolutions.com/" target="_blank" rel="noopener">winnowsolutions.com</a>. <span class="id">MK-350</span> ClearCOGS, a lista de preparo do dia: <a href="https://www.clearcogs.com/" target="_blank" rel="noopener">clearcogs.com</a>.</li>
+  <li><span class="id">MK-788</span> Times Brasil, a pesquisa da Abrasel com a 99Food: <a href="https://timesbrasil.com.br/empresas-e-negocios/alimentos-e-bebidas/delivery-cresce-gargalo-cozinha-restaurantes-abrasel/" target="_blank" rel="noopener">timesbrasil.com.br</a>.</li>
+  <li><span class="id">AE-96</span> Lei 15.224/2025, a doação de alimentos: <a href="https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2025/lei/L15224.htm" target="_blank" rel="noopener">planalto.gov.br</a>. <span class="id">MK-851</span> Food To Save, a sacola surpresa: <a href="https://www.foodtosave.com.br/" target="_blank" rel="noopener">foodtosave.com.br</a>.</li>
+  <li><span class="id">MK-375</span> Leanpath: <a href="https://www.leanpath.com/" target="_blank" rel="noopener">leanpath.com</a>. <span class="id">MK-379</span> Orbisk: <a href="https://www.orbisk.com/" target="_blank" rel="noopener">orbisk.com</a>. <span class="id">MK-381</span> KITRO: <a href="https://www.kitro.ch/" target="_blank" rel="noopener">kitro.ch</a>.</li>
+</ul>
+</section>
+
+<!-- ═════════════ QUANTO PREPARAR HOJE ═════════════ -->
+<section class="vista" id="v-preparo" data-mostra="vista:preparo" aria-labelledby="t-preparo">
+<h1 id="t-preparo">Quanto preparar hoje</h1>
+<p class="intro">A lista de cada loja, com a hora de começar e de onde veio cada número. Quem abre a ordem é uma pessoa.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-preparo-quem"><span id="c-preparo-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-preparo-p-est"><span id="c-preparo-p-est">Estado</span><button type="button" data-grupo="p-est" data-valor="com" data-padrao>Com a lista</button><button type="button" data-grupo="p-est" data-valor="aprende">Loja nova</button><button type="button" data-grupo="p-est" data-valor="carregando">Carregando</button><button type="button" data-grupo="p-est" data-valor="erro">Erro</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Tarefas › Pedidos de produção › Preparo de hoje</b><small id="p-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="p-est:com"><div id="p-abrir"></div>
+<div class="lado-a-lado">
+<section class="cartao" aria-labelledby="p-pesa-t"><h3 id="p-pesa-t">O que pesa hoje</h3><div id="p-pesa"></div></section>
+<section class="cartao" aria-labelledby="p-gelo-t"><h3 id="p-gelo-t">Tirar do freezer, para amanhã</h3><div id="p-gelo"></div></section>
+</div>
+<div data-lista="p"></div></div>
+<div data-mostra="p-est:aprende"><div id="p-aprende"></div></div>
+<div data-mostra="p-est:carregando"><div role="status" aria-label="Fazendo a conta de hoje"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div></div>
+<div data-mostra="p-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui fazer a conta de hoje. As ordens que já estão abertas continuam valendo.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ O PREVISTO E O QUE SAIU ═════════════ -->
+<section class="vista" id="v-acerto" data-mostra="vista:acerto" aria-labelledby="t-acerto">
+<h1 id="t-acerto">O previsto e o que saiu</h1>
+<p class="intro">A conta só serve se errar menos do que repetir a semana passada. Aqui está o erro dela, item por item.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-acerto-quem"><span id="c-acerto-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Tarefas › Pedidos de produção › Previsto e real</b><small id="e-topo"></small></div>
+  <div class="tela-corpo">
+<div class="lado-a-lado">
+<section class="cartao" aria-labelledby="e-ontem-t"><h3 id="e-ontem-t">Ontem</h3><div id="e-ontem"></div></section>
+<div class="pilha">
+<section class="cartao" aria-labelledby="e-prova-t"><h3 id="e-prova-t">Nos últimos 60 dias</h3><div id="e-prova"></div></section>
+<section class="cartao" aria-labelledby="e-piores-t"><h3 id="e-piores-t">Os dias em que mais errei</h3><div id="e-piores"></div></section>
+</div>
+</div>
+<div data-lista="e"></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ O QUE VAI PARA O LIXO ═════════════ -->
+<section class="vista" id="v-lixo" data-mostra="vista:lixo" aria-labelledby="t-lixo">
+<h1 id="t-lixo">O que vai para o lixo</h1>
+<p class="intro">Quanto foi, o que se repete e o que ainda dá para salvar hoje.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-lixo-quem"><span id="c-lixo-quem">Quem vê</span><button type="button" data-grupo="quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="quem" data-valor="gerente">Gerente da Loja Norte</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-lixo-l-est"><span id="c-lixo-l-est">Estado</span><button type="button" data-grupo="l-est" data-valor="com" data-padrao>Com registros</button><button type="button" data-grupo="l-est" data-valor="nada">Nada anotado</button><button type="button" data-grupo="l-est" data-valor="carregando">Carregando</button><button type="button" data-grupo="l-est" data-valor="erro">Erro</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Estoque › Desperdício</b><small id="l-topo"></small></div>
+  <div class="tela-corpo">
+<div data-mostra="l-est:com"><div class="lado-a-lado">
+<div class="pilha">
+<section class="cartao" aria-labelledby="l-mes-t"><h3 id="l-mes-t">Em junho, até ontem</h3><div id="l-mes"></div></section>
+<section class="cartao" aria-labelledby="l-valeu-t"><h3 id="l-valeu-t">Valeu a mudança?</h3><div id="l-valeu"></div></section>
+</div>
+<div class="pilha">
+<section class="cartao" aria-labelledby="l-repete-t"><h3 id="l-repete-t">O que se repete</h3><div id="l-repete"></div></section>
+<section class="cartao" aria-labelledby="l-vence-t"><h3 id="l-vence-t">Vence antes de ser usado</h3><div id="l-vence"></div></section>
+</div>
+</div>
+<div data-lista="l"></div></div>
+<div data-mostra="l-est:nada"><div class="vazio"><b>Ninguém anotou nada em junho</b>Isso não quer dizer que não teve lixo. A pergunta do fechamento leva um minuto.<div class="acoes-l"><button type="button" class="bt-a pri" data-abre="dlg" data-resp="sobrou">Anotar o que sobrou</button></div></div></div>
+<div data-mostra="l-est:carregando"><div role="status" aria-label="Somando o mês"><div class="esqueleto"><span style="width:46%"></span><span></span><span style="width:88%"></span><span></span><span style="width:60%"></span></div></div></div>
+<div data-mostra="l-est:erro"><div class="erro-bloco" role="alert"><span>Não consegui somar o desperdício agora. O que foi anotado continua guardado.</span><button type="button" class="bt-a peq" data-toast="Carregando de novo…">Tentar de novo</button></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ═════════════ NO CELULAR ═════════════ -->
+<section class="vista" id="v-celular" data-mostra="vista:celular" aria-labelledby="t-celular">
+<h1 id="t-celular">No celular</h1>
+<p class="intro">As conversas com o Mister, no WhatsApp ou no app. A lista vai para quem está na loja.</p>
+<div class="fones">
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Paulo, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>Preparo de hoje, Loja Norte. Tem chuva à noite, e por aí isso vende <b data-z="chuva-n"></b> a mais.</p><p><b data-z="lista-n"></b></p><div class="botoes-wa"><span>Abrir as ordens</span><span>Mudar um item</span><span>De onde veio?</span></div><span class="hora">14:00</span></div>
+    <div class="bolha meu"><p>batata poe 30, vem excursão</p><span class="hora">14:04</span></div>
+    <div class="bolha dele"><p>Certo: 30 kg de batata, e o resto como está. A excursão fica anotada, para eu não achar que toda sexta é assim. Abro as <b data-z="ordens-n"></b> ordens?</p><div class="botoes-wa"><span>Abrir</span><span>Espere</span></div><span class="hora">14:04</span></div>
+    <div class="bolha meu"><p>Abrir</p><span class="hora">14:05</span></div>
+    <div class="bolha dele"><p>Abertas. A batata começa às <b data-z="hora-batata"></b>.</p><span class="hora">14:05</span></div>
+  </div></div><p class="leg">A lista do dia</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Paulo, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Sábado</div>
+    <div class="bolha dele"><p>A batata acaba por volta das <b data-z="acaba-hora"></b> neste ritmo. Sobram <b data-z="acaba-tem"></b>, e saem <b data-z="acaba-ritmo"></b> por hora.</p><p>Mais 5 kg ficam prontos às <b data-z="acaba-pronto"></b>. Abro a ordem?</p><div class="botoes-wa"><span>Abrir</span><span>Agora não</span></div><span class="hora">20:10</span></div>
+    <div class="bolha meu"><p>Abrir</p><span class="hora">20:11</span></div>
+    <div class="bolha dele"><p>Aberta.</p><span class="hora">20:11</span></div>
+  </div></div><p class="leg">Vai acabar cedo</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Paulo, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Ontem</div>
+    <div class="bolha dele"><p>Pela conta, sobrou molho da casa: <b data-z="fecha-tem"></b>. É isso mesmo?</p><div class="botoes-wa"><span>Guardei com etiqueta</span><span>Foi para o lixo</span><span>Não sobrou</span></div><span class="hora">23:50</span></div>
+    <div class="bolha meu"><p>Guardei com etiqueta</p><span class="hora">23:52</span></div>
+    <div class="bolha dele"><p>Anotado. Desconto da lista de amanhã, enquanto a etiqueta estiver valendo.</p><span class="hora">23:52</span></div>
+  </div></div><p class="leg">A pergunta do fechamento</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Quarta</div>
+    <div class="bolha dele"><p>Na Loja Norte, sobra molho da casa toda terça: <b data-z="rep-kg"></b> em média. Já são três seguidas.</p><p>Fazer <b data-z="rep-menos"></b> a menos evita isso. Testo nas próximas 3 terças?</p><div class="botoes-wa"><span>Testar</span><span>Agora não</span></div><span class="hora">10:00</span></div>
+    <div class="bolha meu"><p>e se faltar?</p><span class="hora">10:08</span></div>
+    <div class="bolha dele"><p>Ele leva 40 minutos para ficar pronto. Se o ritmo subir, eu aviso o Paulo a tempo de fazer mais.</p><div class="botoes-wa"><span>Testar</span><span>Agora não</span></div><span class="hora">10:08</span></div>
+  </div></div><p class="leg">O que se repete</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Marina, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>Na Loja Centro, <b data-z="vence-tem"></b> de filé de frango marinado vencem amanhã. No ritmo normal, sobram <b data-z="vence-sobra"></b>.</p><p>Dá para usar primeiro, fazer um prato do dia ou doar.</p><div class="botoes-wa"><span>Prato do dia</span><span>Doar</span><span>Usar primeiro</span></div><span class="hora">14:00</span></div>
+    <div class="bolha meu"><p>Prato do dia</p><span class="hora">14:09</span></div>
+    <div class="bolha dele"><p>Deixo o prato montado para você conferir, com o preço e a ficha. Nada aparece no cardápio sem o seu toque.</p><div class="botoes-wa"><span>Ver o prato</span></div><span class="hora">14:09</span></div>
+  </div></div><p class="leg">Vence amanhã</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · Marina, gerente</small></div></div><div class="bolhas">
+    <div class="sistema">Domingo</div>
+    <div class="bolha meu"><p>tem frango que venceu ontem mas ta com cara boa, posso usar hoje?</p><span class="hora">15:20</span></div>
+    <div class="bolha dele"><p>Não. Passou da data da etiqueta, vai para o lixo. Cara e cheiro bons não garantem.</p><p>Me manda uma foto do pote? Eu deixo o registro pronto, com o peso.</p><div class="botoes-wa"><span>Mandar a foto</span></div><span class="hora">15:20</span></div>
+  </div></div><p class="leg">Venceu, não</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha dele"><p>Ontem eu errei a batata da Loja Centro. Previ <b data-z="erro-prev"></b>, e a loja precisou de <b data-z="erro-saiu"></b>. Acabou às 22:20.</p><p>Você sabe de alguma coisa diferente ontem?</p><div class="botoes-wa"><span>Teve um evento</span><span>Não sei</span></div><span class="hora">10:00</span></div>
+    <div class="bolha meu"><p>show na praça</p><span class="hora">10:15</span></div>
+    <div class="bolha dele"><p>Anotado. Esse dia não entra na conta das próximas quintas. Se tiver outro show marcado, me diga a data, e eu ponho no calendário da loja.</p><span class="hora">10:15</span></div>
+  </div></div><p class="leg">Quando ele erra</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha meu"><p>quanto de costela faço pra hoje?</p><span class="hora">11:30</span></div>
+    <div class="bolha dele"><p>Ainda não sei. A costela entrou no cardápio em <b data-z="cos-desde"></b>. De lá para cá só passou uma sexta, e eu preciso de 3.</p><p>Na sexta passada saíram <b data-z="cos-saiu"></b>.</p><span class="hora">11:30</span></div>
+    <div class="bolha meu"><p>chuta</p><span class="hora">11:31</span></div>
+    <div class="bolha dele"><p>Se eu chutar, você joga fora ou deixa faltar por minha causa. Com um dia só, eu faria o mesmo da sexta passada e olharia às 20:00.</p><span class="hora">11:31</span></div>
+  </div></div><p class="leg">Ainda não dá</p></div>
+  <div class="fone"><div class="vidro"><div class="wa-topo"><span class="av">M</span><div><b>Mister</b><small>administrador virtual · você</small></div></div><div class="bolhas">
+    <div class="sistema">Hoje</div>
+    <div class="bolha meu"><p>quanto jogamos fora esse mes?</p><span class="hora">09:10</span></div>
+    <div class="bolha dele"><p><b data-z="lixo-total"></b> até ontem, nas duas lojas. No mesmo período de maio foram <b data-z="lixo-maio"></b>.</p><p>A sobra do dia é a maior parte: <b data-z="lixo-sobra"></b>. Na Loja Norte, <b data-z="lixo-sem"></b> ficaram sem nenhum registro. Pode ter tido lixo que ninguém anotou.</p><div class="botoes-wa"><span>Ver o que se repete</span></div><span class="hora">09:10</span></div>
+  </div></div><p class="leg">Quanto foi para o lixo?</p></div>
+</div>
+</section>
+
+<!-- ═════════════ AJUSTES ═════════════ -->
+<section class="vista" id="v-ajustes" data-mostra="vista:ajustes" aria-labelledby="t-ajustes">
+<h1 id="t-ajustes">Ajustes</h1>
+<p class="intro">O que entra na conta, quem recebe e o que ninguém muda.</p>
+<div class="ctls">
+  <div class="ctl" role="group" aria-labelledby="c-ajustes-ajustes-quem"><span id="c-ajustes-ajustes-quem">Quem vê</span><button type="button" data-grupo="ajustes-quem" data-valor="presidente" data-padrao>Presidente</button><button type="button" data-grupo="ajustes-quem" data-valor="gerente">Gerente</button></div>
+  <div class="ctl" role="group" aria-labelledby="c-ajustes-ajustes-mud"><span id="c-ajustes-ajustes-mud">Alterações</span><button type="button" data-grupo="ajustes-mud" data-valor="sem" data-padrao>Nenhuma</button><button type="button" data-grupo="ajustes-mud" data-valor="com">Com alterações a salvar</button></div>
+</div>
+<div class="tela">
+  <div class="tela-topo"><b>Tarefas › Pedidos de produção › Ajustes</b><small>Burger da Praça</small></div>
+  <div class="tela-corpo">
+    <div data-mostra="ajustes-quem:gerente"><div class="vazio"><b>Estes ajustes são do presidente</b>Você usa a lista, muda as quantidades e anota o que sobrou.</div></div>
+    <div data-mostra="ajustes-quem:presidente">
+      <p class="resumo" role="status" id="ajustes-resumo"></p>
+      <div class="sits" id="ajustes-sits" role="group" aria-label="Situações dos ajustes"></div>
+      <div class="busca"><label class="sr" for="ajustes-busca">Buscar ajuste</label><input id="ajustes-busca" type="search" placeholder="Buscar ajuste" autocomplete="off"></div>
+      <section class="grupo" aria-labelledby="ajustes-g1"><header><h3 id="ajustes-g1">A lista</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><label class="rot-aj" for="aj-hora">Pronta às</label></div><div class="campo"><select class="inp" id="aj-hora" data-aj data-v0="14"><option value="11">11:00</option><option value="14" selected>14:00</option><option value="16">16:00</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-chuva">Contar com a chuva e as datas</span><p class="ajuda">Só o que a loja já viveu 3 vezes ou mais.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-chuva" role="switch" aria-checked="true" aria-labelledby="aj-r-chuva" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-folga">Folga</label><p class="ajuda">O que dura pouco e custa caro leva menos.</p></div><div class="campo"><select class="inp" id="aj-folga" data-aj data-v0="item"><option value="item" selected>De cada item</option><option value="5">5% em tudo</option><option value="10">10% em tudo</option><option value="15">15% em tudo</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-gelo">Mostrar o que tirar do freezer</span></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-gelo" role="switch" aria-checked="true" aria-labelledby="aj-r-gelo" data-aj data-v0="true"></button></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g2"><header><h3 id="ajustes-g2">Quem recebe</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-gerente">O gerente de cada loja</span><p class="ajuda">A lista, o aviso de que vai acabar e a pergunta do fechamento.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-gerente" role="switch" aria-checked="true" aria-labelledby="aj-r-gerente" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-dono">Você</label></div><div class="campo"><select class="inp" id="aj-dono" data-aj data-v0="semana"><option value="semana" selected>O resumo da semana</option><option value="dia">A lista todo dia</option><option value="nada">Nada</option></select></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g3"><header><h3 id="ajustes-g3">O lixo</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-fecha">Perguntar no fechamento o que sobrou</span></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-fecha" role="switch" aria-checked="true" aria-labelledby="aj-r-fecha" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><label class="rot-aj" for="aj-vence">Avisar o que vence antes de ser usado</label></div><div class="campo"><select class="inp" id="aj-vence" data-aj data-v0="2"><option value="1">1 dia antes</option><option value="2" selected>2 dias antes</option><option value="3">3 dias antes</option></select></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-doar">Oferecer a doação</span></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-doar" role="switch" aria-checked="true" aria-labelledby="aj-r-doar" data-aj data-v0="true"></button></div></div>
+        <div class="aj"><div><span class="rot-aj" id="aj-r-sacola">Oferecer a sacola surpresa</span><p class="ajuda">É outro aplicativo, com contrato seu.</p></div><div class="campo"><span class="liga-txt"></span><button type="button" class="liga" id="aj-sacola" role="switch" aria-checked="false" aria-labelledby="aj-r-sacola" data-aj data-v0="false"></button></div></div>
+      </section>
+      <section class="grupo" aria-labelledby="ajustes-g4"><header><h3 id="ajustes-g4">O que não muda</h3><span class="ajustes-cont"></span></header>
+        <div class="aj"><div><span class="rot-aj">Abrir a ordem</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Sempre uma pessoa</span></div></div>
+        <div class="aj"><div><span class="rot-aj">O que venceu</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Vai para o lixo</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Menos de 3 dias parecidos</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Ele diz "ainda não dá"</span></div></div>
+        <div class="aj"><div><span class="rot-aj">Quem errou</span></div><div class="ctrl"><span class="trava"><span aria-hidden="true">🔒</span> Ele não aponta</span></div></div>
+      </section>
+      <div class="vazio" id="ajustes-nada" hidden><b>Nenhum ajuste com esse filtro</b>Mude a busca ou a situação.</div>
+    </div>
+  </div>
+</div>
+<div class="barra-salvar" id="ajustes-barra" role="region" aria-label="Alterações a salvar" hidden><span id="ajustes-barra-n"></span><div class="acoes-l"><button type="button" class="bt-a" id="ajustes-descartar">Descartar</button><button type="button" class="bt-a pri" data-abre="dlg" data-resp="salvar">Salvar</button></div></div>
+</section>
+
+<!-- ═════════════ NOTAS E DECISÕES ═════════════ -->
+<section class="vista" id="v-notas" data-mostra="vista:notas" aria-labelledby="t-notas">
+<h1 id="t-notas">Notas e decisões</h1>
+<div class="notas">
+<p>É a primeira peça da AG13, a fase da previsão. São dois agentes que usam a mesma conta: quanto preparar e desperdício. Em cada decisão, a recomendada vem primeiro.</p>
+
+<h2>As decisões</h2>
+<div class="dec"><h3>QP-1 · Onde fica a lista?</h3><p><b>A)</b> Em Pedidos de produção, antes das ordens. <span class="rec">recomendada</span></p><p><b>B)</b> Num item novo do menu.</p><p class="pq">A lista vira ordem. É lá que a cozinha já olha.</p></div>
+<div class="dec"><h3>QP-2 · De onde sai a base?</h3><p><b>A)</b> Dos mesmos dias da semana nas últimas 8 semanas, sem feriado, evento nem chuva. Mínimo de 3. <span class="rec">recomendada</span></p><p><b>B)</b> Da semana passada.</p><p class="pq">É a régua que o Regem já usa para dizer se uma data mexe com a loja.</p></div>
+<div class="dec"><h3>QP-3 · E o dia em que acabou cedo?</h3><p><b>A)</b> Corrige pelo ritmo: se até aquela hora costuma sair 88% do dia, a conta completa o resto. <span class="rec">recomendada</span></p><p><b>B)</b> Usa a venda como foi.</p><p class="pq">Sem corrigir, quem deixou faltar uma vez deixa faltar sempre.</p></div>
+<div class="dec"><h3>QP-4 · Chuva, jogo e data</h3><p><b>A)</b> Só entram depois de medidos 3 vezes naquela loja. Antes disso, ele mostra, e a pessoa decide se conta. <span class="rec">recomendada</span></p><p><b>B)</b> Entram desde a primeira vez.</p><p class="pq">Uma vez só é acaso.</p></div>
+<div class="dec"><h3>QP-5 · Quando começa a oferecer a ordem?</h3><p><b>A)</b> Quando ganha de "repetir a semana passada" nos últimos 60 dias refeitos, e em mais 14 ao vivo. Item por item. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Depois de 60 dias esperando.</p><p class="pq">A prova é a mesma, e a loja não espera dois meses para ver.</p></div>
+<div class="dec"><h3>QP-6 · A folga</h3><p><b>A)</b> De cada item, pela validade e pelo custo. Está na gaveta, e dá para mudar. <span class="rec">recomendada</span></p><p><b>B)</b> A mesma para todos.</p><p class="pq">Sobrar molho custa pouco. Sobrar hambúrguer, não.</p></div>
+<div class="dec"><h3>QP-7 · Quem abre a ordem?</h3><p><b>A)</b> O gerente ou o presidente, com um toque. A quantidade pode mudar antes. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Abre sozinha.</p><p class="pq">Quem está na loja sabe da excursão que vem.</p></div>
+<div class="dec"><h3>QP-8 · Um motivo novo no desperdício</h3><p><b>A)</b> "Sobra do dia", na lista de motivos. <span class="rec">recomendada</span></p><p><b>B)</b> Continua em "Outro".</p><p class="pq">A lista foi fechada por você em outubro. Por isso é você quem decide.</p></div>
+<div class="dec"><h3>QP-9 · Como se anota a sobra?</h3><p><b>A)</b> Uma pergunta no fechamento, já com o palpite. Um toque responde. <span class="rec">recomendada</span></p><p><b>B)</b> Só pela tela, quando alguém lembrar.</p><p class="pq">O que depende de lembrar não é anotado às 23:50.</p></div>
+<div class="dec"><h3>QP-10 · Mostrar quem errou?</h3><p><b>A)</b> Não. A análise fala do item, do dia e do motivo. <span class="rec">recomendada · o plano</span></p><p><b>B)</b> Mostra.</p><p class="pq">Se virar cobrança, ninguém mais anota.</p></div>
+<div class="dec"><h3>QP-11 · O que fazer com o que vence</h3><p><b>A)</b> Nesta ordem: usar primeiro, prato do dia, doar. A sacola surpresa, só se você ligar. <span class="rec">recomendada</span></p><p><b>B)</b> Só avisar.</p><p class="pq">Quem recebe só o aviso ainda tem de achar a saída.</p></div>
+<div class="dec"><h3>QP-12 · A doação</h3><p><b>A)</b> Para banco de alimentos, com o registro do que foi, quanto e quem levou. <span class="rec">recomendada</span></p><p><b>B)</b> Direto para as pessoas.</p><p class="pq">Direto pede um profissional que ateste a comida <span class="ref">AE-96</span>.</p></div>
+<div class="dec"><h3>QP-13 · O gerente vê reais?</h3><p><b>A)</b> Vê as quantidades. Os reais, só se você liberar os valores para ele. <span class="rec">recomendada</span></p><p><b>B)</b> Vê tudo.</p><p class="pq">É a regra de valores que a loja já tem.</p></div>
+
+<h2>As fases</h2>
+<div class="pr"><h3>QP1 · A conta e a prova</h3><ul><li>A conta por item e por loja, com o dia que acabou cedo corrigido.</li><li>Os últimos 60 dias refeitos, sem olhar o futuro.</li></ul><span class="mig">1 migration, só nuvem</span></div>
+<div class="pr"><h3>QP2 · A tela</h3><ul><li>A lista, o freezer, o previsto e o real.</li><li>Abrir as ordens com um toque.</li></ul><span class="mig nao">Sem migration</span></div>
+<div class="pr"><h3>QP3 · O lixo</h3><ul><li>O motivo novo, a pergunta do fechamento, o que se repete e o que vence.</li><li>A doação registrada.</li></ul><span class="mig">1 migration, na nuvem e na loja</span></div>
+<div class="pr"><h3>QP4 · O Mister</h3><ul><li>A lista das 14:00, o aviso de que vai acabar e as perguntas.</li><li>O teste ao vivo, por 14 dias.</li></ul><span class="mig nao">Sem migration</span></div>
+
+<h2>O que depende das outras peças</h2>
+<ul>
+  <li>O "quanto pedir", de Compras e fornecedores: os dois usam a mesma conta.</li>
+  <li>A validade da etiqueta, da Segurança dos alimentos.</li>
+  <li>A chuva e as datas, que já chegam ao Regem.</li>
+</ul>
+
+<h2>O que fica de fora</h2>
+<ul>
+  <li>Balança ou câmera na lixeira. O preço não é público, e o registro por foto já serve <span class="ref">MK-375 · MK-379 · MK-381</span>.</li>
+  <li>Prever hora por hora.</li>
+  <li>Comprar sozinho o que falta.</li>
+  <li>Mudar a escala da equipe pelo movimento.</li>
+</ul>
+
+<h2>O que falta confirmar</h2>
+<ul>
+  <li>O motivo novo no desperdício <span class="conf">[confirmar com você]</span>.</li>
+  <li>A folga de fábrica de cada item <span class="conf">[confirmar com a cozinha]</span>.</li>
+  <li>Se a cidade tem banco de alimentos que busca na loja <span class="conf">[confirmar em cada cidade]</span>.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<!-- ═════════════ GAVETA E DIÁLOGO ═════════════ -->
+<aside class="ov-gaveta" id="gav" role="dialog" aria-modal="true" aria-labelledby="gv-t" hidden>
+  <header><div class="ov-tit"><h2 id="gv-t"></h2><small id="gv-s"></small></div><button type="button" class="fecha" data-fecha aria-label="Fechar">✕</button></header>
+  <div class="ov-corpo" id="gv-corpo"></div>
+  <footer id="gv-pe"></footer>
+</aside>
+<div class="ov-dialogo" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dl-t" hidden>
+  <h2 id="dl-t"></h2>
+  <div id="dl-corpo"></div>
+  <div class="bts" id="dl-bts"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var HOJE = '2027-06-11', AGORA = '14:00', FERIADO = ['2027-05-27'], POUCAGENTE = [];
+  function dia(iso) { var p = iso.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 864e5; }
+  function isoDe(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
+  function mais(iso, n) { return isoDe(dia(iso) + n); }
+  function dois(n) { return (n < 10 ? '0' : '') + n; }
+  function br(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }
+  function brc(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7); }
+  var DSEM = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  function semana(iso) { return DSEM[new Date(dia(iso) * 864e5).getUTCDay()]; }
+  function brs(iso) { return semana(iso) + ', ' + (iso.slice(0, 4) === '2027' ? brc(iso) : br(iso)); }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var $ = function (id) { return document.getElementById(id); };
+  function chip(c, t) { return '<span class="chip ' + c + '">' + t + '</span>'; }
+  function ref(t) { return '<span class="ref">' + t + '</span>'; }
+  function conf(t) { return '<span class="conf">[' + t + ']</span>'; }
+  function plural(n, um, varios) { return n + ' ' + (n === 1 ? um : varios); }
+  function lista(L) { return '<ul class="lista-pontos">' + L.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>'; }
+  function passos(L) { return '<ol class="passos">' + L.map(function (x) { return '<li><div>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</div></li>'; }).join('') + '</ol>'; }
+  function kvp(L) { return '<dl class="kvp">' + L.map(function (x) { return '<dt>' + esc(x[0]) + '</dt><dd>' + x[1] + '</dd>'; }).join('') + '</dl>'; }
+  function sec(t, h) { return '<div class="g-sec"><h3>' + esc(t) + '</h3>' + h + '</div>'; }
+  function faixa(c, b, t) { return '<div class="aviso-faixa ' + c + '"><b>' + b + '</b><span>' + t + '</span></div>'; }
+  function bt(resp, rot, cls, tipo, alvo) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="dlg" data-resp="' + resp + '"' + (tipo ? ' data-tipo="' + tipo + '"' : '') + (alvo ? ' data-alvo="' + alvo + '"' : '') + '>' + rot + '</button>'; }
+  var FECHAR = '<button type="button" class="bt-a" data-fecha>Fechar</button>';
+  /* Dinheiro em centavos, sempre inteiro. */
+  function rs(c) { var a = Math.abs(Math.round(c)); return String(Math.floor(a / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + dois(a % 100); }
+  function R(c) { return (c < 0 ? '−' : '') + 'R$\u00a0' + rs(c); }
+
+  /* sentinela: motor-a · os ajudantes comuns dos desenhos da AG11 */
+  var estado = {}, D = {};
+  function minha(t) { return t.charAt(0).toLowerCase() + t.slice(1); }
+  function maiuscula(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+  function junta(L) { return L.length < 2 ? L.join('') : L.slice(0, -1).join(', ') + ' e ' + L[L.length - 1]; }
+  /* Feriado nacional não conta nos dias úteis; no dia de pouca gente o prazo corre, mas o dia seguro volta. */
+  function parado(iso) { return /sábado|domingo/.test(semana(iso)) || FERIADO.indexOf(iso) >= 0; }
+  function uteis(iso, n) { while (n > 0) { iso = mais(iso, 1); if (!parado(iso)) n--; } return iso; }
+  function utilAntes(iso) { while (parado(iso) || POUCAGENTE.indexOf(iso) >= 0) iso = mais(iso, -1); return iso; }
+  function ate(iso) { return dia(iso) - dia(HOJE); }
+  function falta(iso) { var n = ate(iso); return n < 0 ? 'há ' + plural(-n, 'dia', 'dias') : n === 0 ? 'hoje' : n === 1 ? 'amanhã' : 'em ' + n + ' dias'; }
+  function maisMeses(iso, n) { var p = iso.split('-').map(Number), m = p[1] - 1 + n, a = p[0] + Math.floor(m / 12), k = ((m % 12) + 12) % 12, u = new Date(Date.UTC(a, k + 1, 0)).getUTCDate(); return a + '-' + dois(k + 1) + '-' + dois(Math.min(p[2], u)); }
+  function mil(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+  /* Porcentagem com vírgula: pct(3.6) = "3,6%". */
+  function pct(n, casas) { return (n < 0 ? '−' : '') + Math.abs(n).toFixed(casas == null ? 1 : casas).replace('.', ',') + '%'; }
+  function emQue(x) { return brs(x[0]) + (x[1] ? ', às ' + x[1] : ''); }
+  function somar(L, f) { return L.reduce(function (t, x) { return t + f(x); }, 0); }
+  function li(nome, sub, lado) { return '<li><span class="p-nome">' + nome + (sub ? '<small>' + sub + '</small>' : '') + '</span><span class="p-lado">' + (lado || '') + '</span></li>'; }
+  function pronta(L) { return '<ul class="pronta">' + L.map(function (x) { return li(x[0], x[1], x[2]); }).join('') + '</ul>'; }
+  function abre(alvo, rot, cls, aria) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-abre="gav" data-alvo="' + alvo + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + rot + '</button>'; }
+  function avisa(rot, t, cls) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-toast="' + t + '">' + rot + '</button>'; }
+  function vai(vista, rot, cls, aria) { return '<button type="button" class="bt-a' + (cls ? ' ' + cls : '') + '" data-ir="' + vista + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + rot + '</button>'; }
+  function eu() { return estado.quem !== 'gerente'; }
+  function tabela(cabec, L, legenda) {
+    return '<div class="tab-caixa"><table class="tab"><caption class="sr">' + legenda + '</caption><thead><tr>' + cabec.map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr></thead><tbody>' + L.map(function (l) { return '<tr>' + l.map(function (x, i) { return '<td data-rotulo="' + cabec[i] + '">' + x + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
+  }
+
+  /* ── a lista viva: situações com a contagem, busca, filtros, tabela no largo e cartões no estreito ── */
+  var LISTAS = {};
+  function criaLista(c) {
+    c.f = { sit: 'todos', txt: '' }; c.filtros = c.filtros || [];
+    c.filtros.forEach(function (x) { c.f[x.id] = ''; });
+    LISTAS[c.id] = c;
+    document.querySelector('[data-lista="' + c.id + '"]').innerHTML =
+      '<h2 class="titulo-lista">' + c.titulo + ' <span class="n" id="' + c.id + '-n"></span></h2>' +
+      '<div class="sits" id="' + c.id + '-sits" role="group" aria-label="Situações: ' + minha(c.titulo) + '"></div>' +
+      '<div class="busca"><label class="sr" for="' + c.id + '-txt">' + c.busca + '</label><input id="' + c.id + '-txt" data-ltxt="' + c.id + '" type="search" placeholder="' + c.busca + '" autocomplete="off">' +
+      c.filtros.map(function (x) { return '<label class="sr" for="' + c.id + '-' + x.id + '">' + x.rot + '</label><select id="' + c.id + '-' + x.id + '" class="inp f-loja" data-lfil="' + c.id + ':' + x.id + '">' + x.ops.map(function (o) { return '<option value="' + o[0] + '">' + o[1] + '</option>'; }).join('') + '</select>'; }).join('') + '</div>' +
+      '<div class="tab-larga"><table><caption class="sr">' + c.legenda + '</caption><thead><tr>' + c.colunas.map(function (k) { return '<th>' + k[0] + '</th>'; }).join('') + '<th><span class="sr">Ação</span></th></tr></thead><tbody id="' + c.id + '-tbody"></tbody></table></div>' +
+      '<ul class="linhas so-estreito" id="' + c.id + '-cartoes"></ul>' +
+      '<div class="vazio" id="' + c.id + '-nada" hidden><b>' + c.nada + '</b>Mude a busca, o filtro ou a situação.</div>';
+  }
+  function limpaLista(c) { c.f.sit = 'todos'; c.f.txt = ''; c.filtros.forEach(function (x) { c.f[x.id] = ''; $(c.id + '-' + x.id).value = ''; }); $(c.id + '-txt').value = ''; }
+  function desenhaLista(c) {
+    var t = c.f.txt.trim().toLowerCase(), todos = c.dados();
+    var B = todos.filter(function (x) { return (!t || c.texto(x).toLowerCase().indexOf(t) >= 0) && c.filtros.every(function (k) { return !c.f[k.id] || k.vale(x, c.f[k.id]); }); }).sort(c.ordem);
+    var L = B.filter(function (x) { return c.f.sit === 'todos' || c.sit(x) === c.f.sit; });
+    $(c.id + '-n').textContent = String(B.length);
+    $(c.id + '-sits').innerHTML = c.sits.map(function (s) {
+      var n = s[0] === 'todos' ? B.length : B.filter(function (x) { return c.sit(x) === s[0]; }).length;
+      return !n && s[0] !== 'todos' && c.f.sit !== s[0] ? '' : '<button type="button" data-lsit="' + c.id + ':' + s[0] + '" aria-pressed="' + (c.f.sit === s[0]) + '">' + s[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('');
+    $(c.id + '-tbody').innerHTML = L.map(function (x) { return '<tr>' + c.colunas.map(function (k) { return '<td>' + k[1](x) + '</td>'; }).join('') + '<td>' + c.acao(x) + '</td></tr>'; }).join('');
+    $(c.id + '-cartoes').innerHTML = L.map(function (x) {
+      var k = c.cartao(x);
+      return '<li class="linha"><div class="l-corpo"><span class="l-nome">' + k.nome + '</span>' + (k.sub ? '<span class="l-meta">' + k.sub + '</span>' : '') + '<div class="l-chips">' + k.chip + '</div>' + (k.meta || []).map(function (m) { return '<span class="l-meta">' + m + '</span>'; }).join('') + '<div class="acoes-l">' + c.acao(x) + '</div></div></li>';
+    }).join('');
+    $(c.id + '-nada').hidden = L.length > 0;
+  }
+  function nome2(n, sub) { return '<span class="t-nome">' + n + '</span>' + (sub || []).map(function (s) { return '<span class="t-sub">' + s + '</span>'; }).join(''); }
+
+  /* ── as peças dos diálogos ── */
+  var PIN = '<div class="frase">A sua frase: <b>"pão na chapa às seis"</b><small>Se esta não for a sua frase, não digite o PIN.</small></div><label class="campo" for="dl-pin">Seu PIN de aprovação</label><input class="inp pin-inp" id="dl-pin" inputmode="numeric" autocomplete="off" maxlength="8"><p class="erro-pin" role="alert" hidden>PIN errado. Faltam 4 tentativas.</p>';
+  function okPin(rot, feito) { return '<button type="button" class="bt-a pri" data-pin-ok data-feito="' + feito + '">' + rot + '</button>'; }
+  function okFaz(rot, feito) { return '<button type="button" class="bt-a pri" data-faz data-feito="' + feito + '">' + rot + '</button>'; }
+  /* Com "conta", a frase é a palavra mais o número de itens marcados na lista do diálogo. */
+  function escreva(verbo, frase, conta) { return '<label class="campo" for="dl-env">Para ' + verbo + ', escreva: <b>' + frase + '</b></label><input class="inp" id="dl-env" data-frase="' + frase + '"' + (conta ? ' data-conta="' + frase.split(' ')[0] + '"' : '') + ' autocomplete="off">'; }
+  function escolhas(nome, L) { return '<div class="escolhas" role="radiogroup" aria-label="' + nome + '">' + L.map(function (x, i) { return '<label class="escolha"><input type="radio" name="dl-esc"' + (i ? '' : ' checked') + '><span>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</span></label>'; }).join('') + '</div>'; }
+  function marcas(L) { return L.map(function (x) { return '<label class="marca-caixa"><input type="checkbox"' + (x[1] === false ? '' : ' checked') + '><span>' + x[0] + '</span></label>'; }).join(''); }
+  function seletor(id, rot, L) { return '<label class="campo" for="' + id + '">' + rot + '</label><select class="inp" id="' + id + '">' + L.map(function (x) { return '<option>' + x + '</option>'; }).join('') + '</select>'; }
+  function campo(id, rot, v) { return '<label class="campo" for="' + id + '">' + rot + '</label><input class="inp" id="' + id + '" autocomplete="off"' + (v == null ? '' : ' value="' + esc(v) + '"') + '>'; }
+  function campoDia(rot, v, livre) { return '<label class="campo" for="dl-dia">' + rot + '</label><input class="inp" id="dl-dia" type="date"' + (livre ? '' : ' max="' + HOJE + '"') + ' value="' + (v || HOJE) + '">'; }
+  function area(id, rot, t, n) { return '<label class="campo" for="' + id + '">' + rot + '</label><textarea class="inp" id="' + id + '" rows="' + n + '">' + esc(t) + '</textarea>'; }
+  function vaga(t) { return '<div class="fotos-vaga"><button type="button" class="foto-vaga" data-toast="Abre a câmera.">' + t + '</button></div>'; }
+  function dica(t) { return '<p class="dica">' + t + '</p>'; }
+
+  /* sentinela: roteiro-prep */
+  var LOJA = { c: 'Loja Centro', n: 'Loja Norte' }, NA = { c: 'na Loja Centro', n: 'na Loja Norte' }, DIAS = ['domingos', 'segundas', 'terças', 'quartas', 'quintas', 'sextas', 'sábados'];
+  function acha(L, id) { return L.filter(function (x) { return x.id === id; })[0]; }
+  function dow(iso) { return new Date(dia(iso) * 864e5).getUTCDay(); }
+  function no(iso) { return (/sábado|domingo/.test(semana(iso)) ? 'no ' : 'na ') + brs(iso); }
+  function hm(t) { var p = t.split(':'); return p[0] * 60 + +p[1]; }
+  function rel(m) { return dois(Math.floor(m / 60)) + ':' + dois(m % 60); }
+  function num(v) { return v.toFixed(1).replace('.', ',').replace(/,0$/, ''); }
+  function q(v, un) { return un === 'un' ? plural(Math.round(v), 'unidade', 'unidades') : num(v) + '\u00a0kg'; }
+  function pc(v) { return Math.round(Math.abs(v) * 100) + '%'; }
+  function mm(v) { return pc(v) + (v < 0 ? ' a menos' : ' a mais'); }
+  function conta(L) { return '<ul class="conta">' + L.map(function (x) { return '<li' + (x[3] ? ' class="total"' : '') + '><span>' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</span><b>' + x[2] + '</b></li>'; }).join('') + '</ul>'; }
+  /* Barras com o valor escrito: [nome, embaixo, valor, texto, classe]. */
+  function barras(L) { var M = Math.max.apply(null, L.map(function (x) { return x[2]; })); return '<ul class="barras">' + L.map(function (x) { return '<li' + (x[4] ? ' class="' + x[4] + '"' : '') + '><span class="b-dia">' + x[0] + (x[1] ? '<small>' + x[1] + '</small>' : '') + '</span><span class="b-fundo" aria-hidden="true"><span class="b-cheio" style="width:' + Math.round(x[2] * 100 / M) + '%"></span></span><b class="b-valor">' + x[3] + '</b></li>'; }).join('') + '</ul>'; }
+
+  /* ── os itens que a loja prepara. "nivel" é a venda de um dia comum; "ruido", o quanto varia; "base" e "cada", os minutos para fazer ── */
+  var INICIO = '2027-01-04', CURVA = { '21:40': .88, '22:20': .95 }, SHOW = '2027-06-10';
+  var ITENS = {
+    burger: { n: 'Hambúrguer de 150 g', un: 'un', nivel: { c: 104, n: 74 }, ruido: .14, passo: 5, folga: 5, custo: 410, base: 20, cada: .45, pronto: '17:30', usa: [['Da Casa', '1 unidade'], ['Duplo da Praça', '2 unidades'], ['Bacon e cheddar', '1 unidade']] },
+    batata: { n: 'Batata cortada', un: 'kg', nivel: { c: 17, n: 16 }, ruido: .15, passo: 1, folga: 10, custo: 690, base: 15, cada: 2.5, pronto: '18:00', usa: [['Batata frita', '300 g'], ['Combo da Praça', '150 g'], ['Batata com cheddar', '300 g']] },
+    molho: { n: 'Molho da casa', un: 'kg', nivel: { c: 7, n: 5.6 }, ruido: .14, passo: .5, folga: 10, custo: 1480, base: 20, cada: 3, pronto: '17:00', usa: [['Todos os lanches', '25 g'], ['Pote de molho', '60 g']] },
+    cebola: { n: 'Cebola caramelizada', un: 'kg', nivel: { c: 4.2, n: 3 }, ruido: .15, passo: .5, folga: 10, custo: 1250, base: 40, cada: 5, pronto: '17:30', usa: [['Duplo da Praça', '40 g'], ['Costela na brasa', '30 g']] },
+    frango: { n: 'Filé de frango marinado', un: 'kg', nivel: { c: 3, n: 3.4 }, ruido: .16, passo: .5, folga: 5, custo: 2390, base: 20, cada: 4, pronto: '17:00', usa: [['Frango crocante', '140 g'], ['Salada com frango', '120 g']] },
+    brownie: { n: 'Brownie', un: 'un', nivel: { c: 15, n: 11 }, ruido: .15, passo: 4, folga: 5, custo: 390, base: 50, cada: .5, pronto: '17:30', cresce: { n: 1.04 }, usa: [['Brownie com sorvete', '1 unidade'], ['Combo Doce', '1 unidade']] },
+    costela: { n: 'Costela desfiada', un: 'kg', nivel: { c: 5.5 }, ruido: .15, passo: .5, folga: 5, custo: 5200, base: 240, cada: 4, pronto: '18:00', desde: '2027-05-31', usa: [['Costela na brasa', '160 g']] }
+  };
+  /* Quanto cada dia da semana vende perto de um dia comum: a Loja Centro é de salão, a Norte é de entrega. */
+  var PESO = { c: [1.15, .6, .65, .8, .95, 1.35, 1.5], n: [1.25, .7, .7, .85, .95, 1.25, 1.3] };
+  /* Datas que ficam de fora da conta dos dias parecidos, com o que cada loja vendeu nelas. */
+  var FORA = {
+    '2027-02-06': ['Carnaval', .7, .9], '2027-02-07': ['Carnaval', .7, .9], '2027-02-08': ['Carnaval', .7, .95], '2027-02-09': ['Carnaval', .7, .9], '2027-02-10': ['Carnaval', .8, .95], '2027-03-26': ['Sexta-feira Santa', .62, .72], '2027-03-28': ['Páscoa', .75, .85],
+    '2027-04-21': ['Tiradentes', 1.3, 1.12], '2027-04-23': ['São Jorge', 1.12, 1.05], '2027-05-01': ['Dia do Trabalho', .88, 1.06], '2027-05-09': ['Dia das Mães', 1.42, 1.2], '2027-05-27': ['Corpus Christi', 1.26, 1.1], '2027-05-28': ['Emenda do feriado', .8, .94], '2027-06-12': ['Dia dos Namorados', 1, 1]
+  };
+  var NAMORADOS = { dia: '2027-06-12', vezes: 1, c: .31, n: .12 };
+  var CHUVA = ['2027-02-19', '2027-02-27', '2027-03-09', '2027-03-17', '2027-03-27', '2027-04-06', '2027-04-15', '2027-04-30', '2027-05-11', '2027-05-19', '2027-06-02', '2027-06-11'];
+  function chove(iso) { return CHUVA.indexOf(iso) >= 0; }
+  /* Os dias em que o item acabou antes de a loja fechar. */
+  var ACABOU = { 'burger-c': { '2027-05-14': '21:40' }, 'batata-c': { '2027-06-10': '22:20' }, 'cebola-n': { '2027-05-21': '21:40' } };
+  /* O mesmo número sempre, entre -1 e 1, para cada item, loja e dia. */
+  function acaso(t) { var h = 2166136261, i; for (i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } h ^= h >>> 13; h = Math.imul(h, 1540483477) >>> 0; h ^= h >>> 15; return (h >>> 0) / 4294967295 * 2 - 1; }
+  function arred(k, v) { return ITENS[k].un === 'un' ? Math.round(v) : Math.round(v * 10) / 10; }
+  function doDia(lj, iso) { var v = PESO[lj][dow(iso)]; if (FORA[iso]) v *= FORA[iso][lj === 'c' ? 1 : 2]; if (chove(iso)) v *= lj === 'c' ? .88 : 1.1; if (iso === SHOW && lj === 'c') v *= 1.32; return v; }
+  function semanas(iso) { return Math.max(0, Math.floor((dia(iso) - dia('2027-04-05')) / 7)); }
+  function pediram(k, lj, iso) { var I = ITENS[k]; return arred(k, I.nivel[lj] * doDia(lj, iso) * (1 + I.ruido * acaso(k + lj + iso)) * (I.cresce && I.cresce[lj] ? Math.pow(I.cresce[lj], semanas(iso)) : 1)); }
+  function saiu(k, lj, iso) { var v = pediram(k, lj, iso), h = (ACABOU[k + '-' + lj] || {})[iso]; return h ? [arred(k, v * CURVA[h]), h] : [v, null]; }
+  /* Venda não é procura: no dia em que acabou cedo, a conta completa o que faltou pela hora. */
+  function precisou(k, lj, iso) { var s = saiu(k, lj, iso); return s[1] ? arred(k, s[0] / CURVA[s[1]]) : s[0]; }
+  function pedidos(lj, iso) { return Math.round((lj === 'c' ? 140 : 110) * doDia(lj, iso) * (1 + .1 * acaso('ped' + lj + iso))); }
+  function comum(iso) { return !FORA[iso] && !chove(iso) && iso !== SHOW; }
+
+  /* A chuva: os pedidos das noites de chuva contra a média dos mesmos dias da semana, nas 8 semanas de antes. */
+  var MEDIDA = {};
+  function efeito(lj, iso) {
+    var D = CHUVA.filter(function (d) { return d < iso; }), ch = lj + D.length, a = 0, b = 0, n = 0;
+    if (MEDIDA[ch]) return MEDIDA[ch];
+    D.forEach(function (d) { var L = [], w, x; for (w = 1; w <= 8; w++) { x = mais(d, -7 * w); if (x >= INICIO && comum(x)) L.push(pedidos(lj, x)); } if (L.length >= 3) { n++; a += pedidos(lj, d); b += somar(L, function (y) { return y; }) / L.length; } });
+    return (MEDIDA[ch] = { n: n, v: n ? a / b - 1 : 0 });
+  }
+  /* Os mesmos dias da semana, da semana passada para trás. "porque" diz por que um dia ficou de fora. */
+  function parecidos(k, lj, iso, sem) {
+    var L = [], w, d; for (w = 1; w <= (sem || 8); w++) { d = mais(iso, -7 * w); if (d >= (ITENS[k].desde || INICIO)) L.push({ d: d, v: precisou(k, lj, d), s: saiu(k, lj, d), porque: FORA[d] ? FORA[d][0] : chove(d) ? 'Choveu' : d === SHOW ? 'Show na praça' : '' }); } return L;
+  }
+  function previ(k, lj, iso, sem) {
+    var L = parecidos(k, lj, iso, sem).filter(function (x) { return !x.porque; }), m, e, f = 1; if (L.length < 3) return null;
+    m = somar(L, function (x) { return x.v; }) / L.length; if (chove(iso)) { e = efeito(lj, iso); if (e.n >= 3) f = 1 + e.v; }
+    return { n: L.length, media: m, chuva: m * (f - 1), v: m * f };
+  }
+  /* Os últimos 60 dias refeitos: cada dia só com o que se sabia na véspera, contra "repetir a semana passada". */
+  var PROVAS = {};
+  function prova(k, lj, sem) {
+    var ch = k + lj + (sem || 8), i, d, r, p, s, o = { n: 0, a: 0, b: 0, r: 0 }; if (PROVAS[ch]) return PROVAS[ch];
+    for (i = 60; i >= 1; i--) { d = mais(HOJE, -i); if (mais(d, -7) < (ITENS[k].desde || INICIO)) continue; p = previ(k, lj, d, sem); if (!p) continue; r = precisou(k, lj, d); s = saiu(k, lj, mais(d, -7))[0]; o.n++; o.a += Math.abs(p.v - r); o.b += Math.abs(s - r); o.r += r; }
+    return (PROVAS[ch] = { n: o.n, conta: o.n ? o.a / o.r : 0, semana: o.n ? o.b / o.r : 0, porDia: o.n ? o.a / o.n : 0 });
+  }
+
+  /* ── a lista de hoje ── */
+  var VIVO = { 'cebola-n': '2027-06-03' }, AOVIVO = 14;
+  var TEM = { 'burger-c': 12, 'burger-n': 8, 'cebola-c': 1, 'frango-c': 12 }, ABERTA = { 'batata-c': '13:32', 'molho-c': '13:34' };
+  /* A sobra de ontem que ficou guardada, com etiqueta: entra no que já tem. */
+  var GUARDOU = { 'molho-n': 1.9 };
+  var P = [];
+  ['c', 'n'].forEach(function (lj) { Object.keys(ITENS).forEach(function (k) { if (ITENS[k].nivel[lj]) P.push({ id: k + '-' + lj, k: k, lj: lj, i: ITENS[k] }); }); });
+  function vejo(x) { return eu() || x.lj === 'n'; }
+  function fazer(x, iso) {
+    var p = previ(x.k, x.lj, iso || HOJE), tem = iso ? 0 : (TEM[x.id] || 0) + (GUARDOU[x.id] || 0), fo, f; if (!p) return null;
+    fo = p.v * x.i.folga / 100; f = p.v + fo - tem;
+    return { p: p, folga: fo, tem: tem, falta: f, q: f <= 0 ? 0 : Math.round(Math.ceil(f / x.i.passo - 1e-9) * x.i.passo * 10) / 10 };
+  }
+  function comeca(i, n) { return rel(Math.floor((hm(i.pronto) - i.base - i.cada * n) / 5) * 5); }
+  function noTeste(x) { return VIVO[x.id] && ate(mais(VIVO[x.id], AOVIVO)) > 0; }
+  function sitE(x) { var p = prova(x.k, x.lj); return p.n < 14 ? 'cedo' : p.conta >= p.semana ? 'mostra' : noTeste(x) ? 'vivo' : 'oferece'; }
+  function sitP(x) { var f = fazer(x), e = sitE(x); return ABERTA[x.id] ? 'aberta' : !f ? 'cedo' : !f.q ? 'tem' : e === 'oferece' ? 'abrir' : 'mostra'; }
+  var SP = { abrir: ['warn', 'Falta abrir'], mostra: ['neu', 'Só mostra'], cedo: ['neu', 'Ainda não dá'], tem: ['ok', 'Já tem pronto'], aberta: ['ok', 'Ordem aberta'] }, OP = { abrir: 0, mostra: 1, cedo: 2, tem: 3, aberta: 4 };
+  function paraAbrir(lj) { return P.filter(function (x) { return (lj ? x.lj === lj : vejo(x)) && sitP(x) === 'abrir'; }).sort(porHora); }
+  function porHora(a, b) { var x = fazer(a), y = fazer(b), p = x && x.q ? comeca(a.i, x.q) : '99', r = y && y.q ? comeca(b.i, y.q) : '99'; return p < r ? -1 : p > r ? 1 : a.id < b.id ? -1 : 1; }
+  function nome(x) { return x.i.n + (eu() ? ', ' + LOJA[x.lj] : ''); }
+
+  /* ── o freezer: o que tirar hoje para o preparo de amanhã. "k" vezes a previsão, em pacotes fechados ── */
+  var GELO = [{ n: 'Carne moída', de: 'burger', cada: .15, un: 'kg', pacote: 2, tem: { c: 3, n: 2 } }, { n: 'Pão de brioche', de: 'burger', cada: 1, un: 'un', pacote: 12, tem: { c: 24, n: 12 } }];
+  function gelo(g, lj) { var x = { k: g.de, lj: lj, i: ITENS[g.de], id: g.de + '-' + lj }, f = fazer(x, mais(HOJE, 1)), n = Math.ceil((f.p.v + f.folga) * g.cada - g.tem[lj]); return Math.ceil(n / g.pacote); }
+
+  function telaPreparo() {
+    var A = paraAbrir(), S = parecidos('burger', 'c', HOJE), ok = S.filter(function (x) { return !x.porque; }).length, L = eu() ? ['c', 'n'] : ['n'], ec = efeito('c', HOJE), en = efeito('n', HOJE), G = [];
+    $('p-topo').textContent = (eu() ? 'As duas lojas' : 'Loja Norte') + ', ' + brs(HOJE);
+    $('p-abrir').innerHTML = A.length
+      ? '<div class="aviso-faixa warn"><b>' + plural(A.length, 'ordem', 'ordens') + ' para abrir</b><span>A primeira começa às ' + comeca(A[0].i, fazer(A[0]).q) + ': ' + minha(nome(A[0])) + '.</span><div class="acoes-l">' + bt('abrir', 'Abrir as ' + A.length, 'pri') + '</div></div>'
+      : '';
+    $('p-pesa').innerHTML = pronta([
+      ['É ' + semana(HOJE), 'Olho as últimas 8. Valem ' + ok + ', sem feriado, festa nem chuva.', chip('ok', 'Na conta')],
+      ['Chuva à noite', (eu() ? 'A Loja Centro vende ' + mm(ec.v) + ', e a Norte, ' + mm(en.v) + '.' : 'A loja vende ' + mm(en.v) + '.') + ' Medi em ' + plural(en.n, 'noite', 'noites') + '.', chip('ok', 'Na conta')],
+      ['Amanhã, Dia dos Namorados', 'Só vi ' + NAMORADOS.vezes + ', e preciso de 3. No ano passado, ' + (eu() ? 'a Loja Centro vendeu ' + mm(NAMORADOS.c) : 'a loja vendeu ' + mm(NAMORADOS.n)) + '.', bt('contar', 'Contar mesmo assim', 'peq')]
+    ]);
+    GELO.forEach(function (g) { L.forEach(function (lj) { var n = gelo(g, lj); G.push([g.n + (eu() ? ', ' + LOJA[lj] : ''), plural(n, 'pacote', 'pacotes') + ' de ' + q(g.pacote, g.un).replace(' ', '\u00a0'), '<b>' + q(n * g.pacote, g.un) + '</b>']); }); });
+    $('p-gelo').innerHTML = pronta(G) + '<div class="acoes-l">' + avisa('Abrir a tarefa', 'Tarefa aberta para o turno da noite.', 'peq') + '</div>' + dica('Até as 22:00, para a geladeira. Nunca em cima da pia.');
+    $('p-aprende').innerHTML = aprende();
+  }
+
+  /* A loja que acabou de começar: quantos dias parecidos já viu, e quando passa a saber. */
+  var COMECOU = '2027-05-24';
+  function sabe(w) {
+    var n = 0, d = COMECOU, hoje = 0, s = null; while (dow(d) !== w) d = mais(d, 1);
+    for (; !s; d = mais(d, 7)) { if (n >= 3 && d >= HOJE) { s = d; break; } if (d >= HOJE && !hoje) hoje = n + 1; if (comum(d) || d === SHOW) n++; }
+    return { n: hoje ? hoje - 1 : Math.min(n, 9), de: s };
+  }
+  function aprende() {
+    var T = [1, 2, 3, 4, 5, 6, 0].map(function (w) { var o = sabe(w), d = DIAS[w]; return [maiuscula(d), 'Vi ' + o.n + (o.n >= 3 ? '. Já vale' : '. Vale a partir de ' + brc(o.de)), o.n >= 3 ? chip('ok', 'Já sei') : chip('neu', 'Falta' + (3 - o.n > 1 ? 'm ' : ' ') + (3 - o.n))]; });
+    return faixa('info', 'Hoje ainda não dá', 'Comecei a contar nesta loja em ' + brc(COMECOU) + ', e preciso de 3 ' + DIAS[dow(HOJE)] + ' sem feriado, festa nem chuva. Só vi ' + sabe(dow(HOJE)).n + '.')
+      + '<div class="cartao"><h3>O que já sei desta loja</h3>' + pronta(T) + '</div>'
+      + '<div class="cartao"><h3>Enquanto isso</h3><p>Mostro o que saiu na ' + semana(HOJE) + ' passada, sem conta nenhuma. Quem decide é você.</p><div class="acoes-l">' + avisa('Ver a ' + semana(HOJE) + ' passada', 'Abre o relatório de vendas do dia ' + brc(mais(HOJE, -7)) + '.', 'peq') + '</div></div>';
+  }
+  criaLista({
+    id: 'p', titulo: 'O que preparar', busca: 'Buscar pelo item ou pela loja', legenda: 'O que preparar hoje, com a quantidade, a hora de começar e a situação', nada: 'Nada com esse filtro',
+    dados: function () { return P.filter(vejo); }, sit: sitP, texto: function (x) { return x.i.n + ' ' + LOJA[x.lj]; },
+    sits: [['todos', 'Todos'], ['abrir', 'Falta abrir'], ['mostra', 'Só mostra'], ['cedo', 'Ainda não dá'], ['tem', 'Já tem pronto'], ['aberta', 'Abertas']],
+    ordem: function (a, b) { return OP[sitP(a)] - OP[sitP(b)] || porHora(a, b); },
+    colunas: [
+      ['Item', function (x) { return nome2(x.i.n, eu() ? [LOJA[x.lj]] : []); }],
+      ['Fazer', function (x) { var f = fazer(x); return f ? (f.q ? '<b>' + q(f.q, x.i.un) + '</b>' : 'Nada') : 'Não sei'; }],
+      ['Começar', function (x) { var f = fazer(x); return f && f.q ? comeca(x.i, f.q) + '<span class="t-sub">Pronto às ' + x.i.pronto + '</span>' : ''; }],
+      ['Deve sair', function (x) { var f = fazer(x); return f ? q(f.p.v, x.i.un) + (f.tem ? '<span class="t-sub">Já tem ' + q(f.tem, x.i.un) + '</span>' : '') : ''; }],
+      ['Situação', function (x) { return chip(SP[sitP(x)][0], SP[sitP(x)][1]); }]
+    ],
+    cartao: function (x) { var f = fazer(x); return { nome: x.i.n, sub: eu() ? LOJA[x.lj] : '', chip: chip(SP[sitP(x)][0], SP[sitP(x)][1]), meta: !f ? ['Entrou no cardápio em ' + brc(x.i.desde)] : [f.q ? 'Fazer <b>' + q(f.q, x.i.un) + '</b>, a partir das ' + comeca(x.i, f.q) : 'Não precisa fazer', 'Devem sair ' + q(f.p.v, x.i.un) + (f.tem ? '. Já tem ' + q(f.tem, x.i.un) : '')] }; },
+    acao: function (x) { return abre('p-' + x.id, 'Ver a conta', 'peq', 'Ver a conta: ' + x.i.n + ', ' + LOJA[x.lj]); }
+  });
+  function diasQueContaram(x) {
+    var L = parecidos(x.k, x.lj, HOJE), F = L.filter(function (y) { return y.porque; });
+    return barras(L.filter(function (y) { return !y.porque; }).map(function (y) { return [brc(y.d), y.s[1] ? 'Acabou às ' + y.s[1] + ', com ' + q(y.s[0], x.i.un) : '', y.v, q(y.v, x.i.un)]; }))
+      + L.filter(function (y) { return y.s[1] && !y.porque; }).map(function (y) { return dica('Em ' + brc(y.d) + ', até as ' + y.s[1] + ' costuma sair ' + pc(CURVA[y.s[1]]) + ' do dia. Completei o resto.'); }).join('')
+      + (F.length ? dica('De fora: ' + junta(F.map(function (y) { return brc(y.d) + ' (' + (/^(Choveu|Emenda|Show)/.test(y.porque) ? minha(y.porque) : y.porque) + ')'; })) + '.') : '');
+  }
+  function gavP(x) {
+    var f = fazer(x), s = sitP(x), I = x.i, e = efeito(x.lj, HOJE), pr = prova(x.k, x.lj), usa = ['Quem usa', pronta(I.usa.map(function (u) { return [u[0], '', u[1]]; })) + dica('Vem da ficha técnica de cada produto.')], ult = parecidos(x.k, x.lj, HOJE)[0];
+    if (!f) return {
+      t: I.n, s: LOJA[x.lj], topo: ['info', 'Ainda não dá', 'Entrou no cardápio em ' + brc(I.desde) + '. Preciso de 3 ' + DIAS[dow(HOJE)] + ' e só vi ' + parecidos(x.k, x.lj, HOJE).filter(function (y) { return !y.porque; }).length + '.'],
+      partes: [['O que eu tenho', '<p>' + maiuscula(no(ult.d)) + ', saíram ' + q(ult.v, I.un) + '.</p>' + dica('Um dia só não é conta. Se fizer o mesmo, olhe o movimento às 20:00.')], ['Demora para ficar pronta', '<p>São ' + Math.round(I.base / 60) + ' horas de panela. Para sair às ' + I.pronto + ', ' + (hm(I.pronto) - I.base < hm(AGORA) + 1 ? 'tem de começar agora' : 'ainda dá tempo') + '.</p>'], usa],
+      pe: bt('mudar', 'Abrir uma ordem', 'pri', '', x.id)
+    };
+    return {
+      t: I.n, s: LOJA[x.lj],
+      topo: s === 'aberta' ? ['ok', 'Ordem aberta', 'Foi aberta às ' + ABERTA[x.id] + '. São ' + q(f.q, I.un) + ', a partir das ' + comeca(I, f.q) + '.'] : s === 'tem' ? ['ok', 'Não precisa fazer', 'O que está pronto dá para hoje.']
+        : s === 'mostra' ? ['info', 'Só mostro', noTeste(x) ? 'Este item está em teste até ' + brc(mais(VIVO[x.id], AOVIVO)) + '. Até lá, não ofereço a ordem.' : 'Neste item, repetir a semana passada erra menos do que esta conta. Decida você.'] : ['warn', 'Fazer ' + q(f.q, I.un), 'Começa às ' + comeca(I, f.q) + ', para ficar pronto às ' + I.pronto + '.'],
+      partes: [].concat(s === 'mostra' && !noTeste(x) ? [['A ' + semana(HOJE) + ' passada', '<p>Saíram ' + q(ult.v, I.un) + '. Neste item, é o número que menos erra.</p>']] : [], [
+        ['A conta', conta([
+          ['A média das ' + DIAS[dow(HOJE)], plural(f.p.n, 'dia parecido', 'dias parecidos'), q(f.p.media, I.un)],
+          ['Chuva à noite', 'A loja vende ' + mm(e.v), (f.p.chuva < 0 ? '−' : '+') + q(Math.abs(f.p.chuva), I.un)],
+          ['Folga de ' + I.folga + '%', I.folga > 5 ? 'Se sobrar, custa pouco' : 'Se sobrar, custa caro', '+' + q(f.folga, I.un)]
+        ].concat(f.tem ? [['Já tem pronto', GUARDOU[x.id] ? 'Guardado ontem, com etiqueta' : 'Dentro da validade', '−' + q(f.tem, I.un)]] : [], [['Fazer', f.q ? 'De ' + num(I.passo) + ' em ' + q(I.passo, I.un) : 'Já tem o bastante', q(f.q, I.un), 1]]))],
+        ['As ' + DIAS[dow(HOJE)] + ' que contaram', diasQueContaram(x)],
+        usa,
+        ['Quanto esta conta erra', '<p>Nos últimos 60 dias, ' + pc(pr.conta) + '. Repetir a semana passada erra ' + pc(pr.semana) + '.</p><div class="acoes-l">' + abre('e-' + x.id, 'Ver o previsto e o real', 'peq') + '</div>']
+      ]),
+      pe: (s === 'abrir' ? bt('abrir1', 'Abrir a ordem', 'pri', '', x.id) : s === 'mostra' ? bt('mudar', 'Abrir uma ordem', 'pri', '', x.id) : '') + (s === 'abrir' || s === 'aberta' ? bt('mudar', 'Mudar a quantidade', '', '', x.id) : '') + bt('tem', 'O que já tem', '', '', x.id)
+    };
+  }
+
+  /* ── o previsto e o real ── */
+  var ONTEM = mais(HOJE, -1), ACERTO = .1;
+  function erroEm(x, d) { var p = previ(x.k, x.lj, d), r = precisou(x.k, x.lj, d); return p ? { p: p.v, r: r, e: r / p.v - 1, a: Math.abs(p.v - r) / r, h: saiu(x.k, x.lj, d)[1] } : null; }
+  function doOntem(lj) { return P.filter(function (x) { return lj ? x.lj === lj : vejo(x); }).map(function (x) { return { x: x, o: erroEm(x, ONTEM) }; }).filter(function (y) { return y.o; }); }
+  function pioresDias(f) {
+    var L = [], i, d, S; for (i = 60; i >= 1; i--) { d = mais(HOJE, -i); S = P.filter(f).map(function (x) { return erroEm(x, d); }).filter(function (o) { return o; }); L.push([d, somar(S, function (o) { return o.a; }) / S.length, somar(S, function (o) { return o.e; })]); }
+    return L.sort(function (a, b) { return b[1] - a[1]; }).slice(0, 3);
+  }
+  function comProva() { return P.filter(vejo).filter(function (x) { return prova(x.k, x.lj).n >= 14; }); }
+  function mediaDas(L, c) { return somar(L, function (x) { return prova(x.k, x.lj)[c]; }) / L.length; }
+  var SE = { mostra: ['warn', 'Só mostra'], vivo: ['info', 'Em teste'], cedo: ['neu', 'Ainda não dá'], oferece: ['ok', 'Oferece a ordem'] }, OE = { mostra: 0, vivo: 1, cedo: 2, oferece: 3 };
+  function telaAcerto() {
+    var O = doOntem(), E = O.filter(function (y) { return y.o.a > ACERTO; }).sort(function (a, b) { return (b.o.h ? 1 : 0) - (a.o.h ? 1 : 0) || b.o.a - a.o.a; }), C = comProva(), g = C.filter(function (x) { return prova(x.k, x.lj).conta < prova(x.k, x.lj).semana; }).length;
+    $('e-topo').textContent = eu() ? 'As duas lojas' : 'Loja Norte';
+    $('e-ontem').innerHTML = '<p>Errei até ' + pc(ACERTO) + ' em <b>' + (O.length - E.length) + ' de ' + plural(O.length, 'item', 'itens') + '</b>.' + (E.length ? ' Fugiram da conta:' : '') + '</p>'
+      + pronta(E.slice(0, 4).map(function (y) { return [nome(y.x), 'Previ ' + q(y.o.p, y.x.i.un) + ', e a loja precisou de ' + q(y.o.r, y.x.i.un) + (y.o.h ? '. Acabou às ' + y.o.h : ''), '<b>' + (y.o.e < 0 ? '−' : '+') + pc(y.o.e) + '</b>']; }))
+      + (eu() ? dica('O motivo na Loja Centro: show na praça. Você me contou hoje, às 10:15.') : '') + '<div class="acoes-l">' + bt('houve', 'Contar o que houve', 'peq') + '</div>';
+    $('e-prova').innerHTML = barras([['Esta conta', '', mediaDas(C, 'conta'), pc(mediaDas(C, 'conta')), 'alvo'], ['Repetir a semana passada', '', mediaDas(C, 'semana'), pc(mediaDas(C, 'semana')), 'ruim']])
+      + dica('É o erro médio. A conta erra menos em ' + g + ' de ' + plural(C.length, 'item', 'itens') + '. Cada dia foi refeito só com o que se sabia na véspera.');
+    $('e-piores').innerHTML = pronta(pioresDias(vejo).map(function (d) { return [maiuscula(brs(d[0])), FORA[d[0]] ? FORA[d[0]][0] : d[0] === SHOW ? 'Show na praça' : chove(d[0]) ? 'Choveu' : 'Sem motivo anotado', '<b>' + pc(d[1]) + '</b>']; })) + dica('Data que a loja viveu menos de 3 vezes não entra na conta. É nela que mais se erra.');
+  }
+  criaLista({
+    id: 'e', titulo: 'Item por item', busca: 'Buscar pelo item ou pela loja', legenda: 'O erro da conta e o erro de repetir a semana passada, por item', nada: 'Nada com esse filtro',
+    dados: function () { return P.filter(vejo); }, sit: sitE, texto: function (x) { return x.i.n + ' ' + LOJA[x.lj]; },
+    sits: [['todos', 'Todos'], ['mostra', 'Só mostra'], ['vivo', 'Em teste'], ['cedo', 'Ainda não dá'], ['oferece', 'Oferece a ordem']],
+    ordem: function (a, b) { return OE[sitE(a)] - OE[sitE(b)] || prova(b.k, b.lj).conta - prova(a.k, a.lj).conta; },
+    colunas: [
+      ['Item', function (x) { return nome2(x.i.n, eu() ? [LOJA[x.lj]] : []); }],
+      ['Esta conta erra', function (x) { var p = prova(x.k, x.lj); return p.n < 14 ? '' : '<b>' + pc(p.conta) + '</b><span class="t-sub">' + q(p.porDia, x.i.un) + ' por dia</span>'; }],
+      ['A semana passada erra', function (x) { var p = prova(x.k, x.lj); return p.n < 14 ? '' : pc(p.semana); }],
+      ['Situação', function (x) { return chip(SE[sitE(x)][0], SE[sitE(x)][1]); }]
+    ],
+    cartao: function (x) { var p = prova(x.k, x.lj); return { nome: x.i.n, sub: eu() ? LOJA[x.lj] : '', chip: chip(SE[sitE(x)][0], SE[sitE(x)][1]), meta: p.n < 14 ? ['Entrou no cardápio em ' + brc(x.i.desde)] : ['Esta conta erra <b>' + pc(p.conta) + '</b>, ' + q(p.porDia, x.i.un) + ' por dia', 'Repetir a semana passada erra ' + pc(p.semana)] }; },
+    acao: function (x) { return abre('e-' + x.id, 'Abrir', 'peq', 'Abrir: ' + x.i.n + ', ' + LOJA[x.lj]); }
+  });
+  function mediaEntre(x, de, a) { var t = 0, n = 0, d; for (d = de; d <= a; d = mais(d, 1)) { t += precisou(x.k, x.lj, d); n++; } return t / n; }
+  function gavE(x) {
+    var p = prova(x.k, x.lj), s = sitE(x), I = x.i, p4 = prova(x.k, x.lj, 4), L = [], i, d, o, a, b;
+    if (s === 'cedo') return { t: I.n, s: LOJA[x.lj], topo: ['info', 'Ainda não dá', 'Entrou no cardápio em ' + brc(I.desde) + '. Começo a medir depois de 3 semanas.'], partes: [['Quando vai dar', '<p>As primeiras contas saem em ' + br(mais(I.desde, 21)) + '. Depois são mais ' + AOVIVO + ' dias em teste.</p>']], pe: '' };
+    for (i = 7; i >= 1; i--) { d = mais(HOJE, -i); o = erroEm(x, d); L.push([maiuscula(brs(d)), 'Previ ' + q(o.p, I.un) + ', e a loja precisou de ' + q(o.r, I.un) + (o.h ? '. Acabou às ' + o.h : ''), '<b>' + (o.e < 0 ? '−' : '+') + pc(o.e) + '</b>']); }
+    a = mediaEntre(x, '2027-04-12', '2027-04-25'); b = mediaEntre(x, mais(HOJE, -14), ONTEM);
+    return {
+      t: I.n, s: LOJA[x.lj],
+      topo: s === 'mostra' ? ['warn', 'Só mostra', 'Repetir a semana passada errou menos. Por isso não ofereço a ordem.'] : s === 'vivo' ? ['info', 'Em teste', 'Já ganhou nos 60 dias refeitos. Falta ganhar também ao vivo, até ' + brc(mais(VIVO[x.id], AOVIVO)) + '.'] : ['ok', 'Oferece a ordem', 'Errou menos que repetir a semana passada nos 60 dias e nos ' + AOVIVO + ' ao vivo.'],
+      partes: [].concat(
+        [['Os dois erros', barras([['Esta conta', '', p.conta, pc(p.conta), s === 'mostra' ? 'ruim' : 'alvo'], ['Repetir a semana passada', '', p.semana, pc(p.semana)]]) + dica('Nos últimos ' + p.n + ' dias. Por dia, a conta erra ' + q(p.porDia, I.un) + '.')]],
+        s === 'mostra' ? [['Por que ela erra aqui', '<p>Este item vem crescendo: em abril saíam ' + q(a, I.un) + ' por dia, e agora saem ' + q(b, I.un) + '. A média de 8 semanas fica para trás.</p>' + (p4.conta < p.conta ? '<p>Olhando só 4 semanas, ela erraria ' + pc(p4.conta) + (p4.conta < p.semana ? ', menos do que a semana passada.' : '. Melhora, e ainda perde.') + '</p>' : '') + dica('Continuo tentando. Quando ela ganhar, passo a oferecer a ordem.')]] : [],
+        [['Os últimos 7 dias', pronta(L.reverse())]]
+      ),
+      pe: abre('p-' + x.id, 'Ver a conta de hoje', '')
+    };
+  }
+
+  /* ── o lixo: cada anotação com dia, loja, item, quanto e o motivo ── */
+  var SO = 'Sobra do dia', VA = 'Validade', PR = 'Preparo', QU = 'Queda';
+  var OUTRO = { alface: { n: 'Alface americana', un: 'kg', custo: 890 }, tomate: { n: 'Tomate', un: 'kg', custo: 790 }, pao: { n: 'Pão de brioche', un: 'un', custo: 165 } };
+  function coisa(k) { return ITENS[k] || OUTRO[k]; }
+  var REG = [
+    ['2027-05-19', 'c', 'alface', 2.2, VA], ['2027-05-20', 'c', 'brownie', 2, VA], ['2027-05-25', 'n', 'molho', 1.9, SO], ['2027-05-26', 'c', 'alface', 2.7, VA],
+    ['2027-06-01', 'n', 'molho', 2.1, SO], ['2027-06-01', 'c', 'cebola', .8, SO], ['2027-06-02', 'c', 'alface', 2.4, VA], ['2027-06-03', 'n', 'batata', 3.5, SO], ['2027-06-03', 'c', 'brownie', 3, VA], ['2027-06-04', 'c', 'burger', 6, PR],
+    ['2027-06-05', 'n', 'pao', 36, VA], ['2027-06-05', 'c', 'batata', 4.5, SO], ['2027-06-06', 'c', 'frango', 3.4, SO], ['2027-06-07', 'c', 'batata', 3.8, SO], ['2027-06-07', 'c', 'alface', 3.1, VA], ['2027-06-08', 'n', 'molho', 1.8, SO],
+    ['2027-06-08', 'n', 'batata', 2.6, SO], ['2027-06-08', 'c', 'molho', 1.2, QU], ['2027-06-09', 'c', 'alface', 2.6, VA], ['2027-06-09', 'c', 'tomate', 3.4, VA], ['2027-06-10', 'c', 'burger', 4, PR]
+  ].map(function (r) { return { d: r[0], lj: r[1], k: r[2], q: r[3], m: r[4], v: Math.round(r[3] * coisa(r[2]).custo) }; });
+  var MAIO = { c: 39280, n: 18960 }, FEITO = { 'molho-n': 6 };
+  function meus(lj) { return function (r) { return lj ? r.lj === lj : eu() || r.lj === 'n'; }; }
+  function emJunho(r) { return r.d.slice(0, 7) === HOJE.slice(0, 7); }
+  function valor(L) { return somar(L, function (r) { return r.v; }); }
+  function semNada(lj) { var n = 0, d; for (d = HOJE.slice(0, 8) + '01'; d < HOJE; d = mais(d, 1)) if (!REG.some(function (r) { return r.lj === lj && r.d === d; })) n++; return n; }
+  /* Uma linha por item e loja, com o que se repete nos últimos 30 dias pelo mesmo motivo. */
+  function linhasDoLixo() {
+    var M = {}; REG.filter(emJunho).filter(meus()).forEach(function (r) { var id = r.k + '-' + r.lj; (M[id] = M[id] || { id: id, k: r.k, lj: r.lj, i: coisa(r.k), L: [] }).L.push(r); });
+    return Object.keys(M).map(function (id) {
+      var x = M[id], c = {}, T; x.q = somar(x.L, function (r) { return r.q; }); x.v = valor(x.L); x.L.forEach(function (r) { c[r.m] = (c[r.m] || 0) + 1; });
+      x.m = Object.keys(c).sort(function (a, b) { return c[b] - c[a]; })[0];
+      T = REG.filter(function (r) { return r.k === x.k && r.lj === x.lj && r.m === x.m && ate(r.d) >= -30; }); x.T = T; x.rep = T.length >= 3;
+      x.mesmo = x.rep && T.every(function (r) { return dow(r.d) === dow(T[0].d); }) ? dow(T[0].d) : null; return x;
+    });
+  }
+  var MUD = { k: 'brownie', lj: 'c', desde: '2027-05-17', menos: 4, antes: [9, 8, 10, 9], depois: [2, 0, 3, 0] };
+  function soma(L) { return somar(L, function (y) { return y; }); }
+  function mediaDe(L) { return somar(L, function (y) { return y; }) / L.length; }
+  function sitL(x) { return x.k === MUD.k && x.lj === MUD.lj ? 'testa' : x.rep ? 'repete' : 'solto'; }
+  var SL = { repete: ['warn', 'Se repete'], testa: ['info', 'Mudança em teste'], solto: ['neu', 'Poucas vezes'] }, OL = { repete: 0, testa: 1, solto: 2 };
+  function quando(x) { return x.mesmo != null ? 'Toda ' + semana(x.T[0].d) + ', ' + x.T.length + ' seguidas' : plural(x.T.length, 'vez', 'vezes') + ' em 30 dias'; }
+  /* Os lotes que vencem antes de serem usados no ritmo de cada loja. */
+  var LOTES = [{ id: 'frango', k: 'frango', lj: 'c', n: 'Filé de frango marinado', tem: 12, vence: '2027-06-12' }, { id: 'queijo', lj: 'n', n: 'Queijo prato fatiado', tem: 3.2, ritmo: .8, vence: '2027-06-13' }];
+  function usaAte(l) { var t = 0, d; for (d = HOJE; d <= l.vence; d = mais(d, 1)) t += l.ritmo || previ(l.k, l.lj, d).v; return t; }
+  function sobraDo(l) { return Math.round((l.tem - usaAte(l)) * 10) / 10; }
+
+  function telaLixo() {
+    var J = REG.filter(emJunho).filter(meus()), M = {}, X = linhasDoLixo(), tot = valor(J), maio = eu() ? MAIO.c + MAIO.n : MAIO.n, an = soma(MUD.antes), de = soma(MUD.depois), c = ITENS[MUD.k], sc = semNada('c');
+    J.forEach(function (r) { (M[r.m] = M[r.m] || []).push(r); });
+    $('l-topo').textContent = eu() ? 'As duas lojas' : 'Loja Norte';
+    $('l-mes').innerHTML = (eu() ? '<p><b class="t-nome">' + R(tot) + '</b></p><p>No mesmo período de maio foram ' + R(maio) + '.</p>' : '<p>' + plural(J.length, 'anotação', 'anotações') + '.</p>')
+      + barras(Object.keys(M).sort(function (a, b) { return valor(M[b]) - valor(M[a]); }).map(function (m) { return [m, plural(M[m].length, 'vez', 'vezes'), eu() ? valor(M[m]) : M[m].length, eu() ? R(valor(M[m])) : String(M[m].length)]; }))
+      + dica((plural(semNada('n'), 'dia', 'dias') + ' sem nenhuma anotação' + (eu() ? ' na Loja Norte' + (sc ? ', e ' + sc + ' na Centro' : '') : '') + '.') + ' Isso não quer dizer que não teve lixo.') + '<div class="acoes-l">' + bt('sobrou', 'Anotar o que sobrou', 'peq') + '</div>';
+    $('l-valeu').innerHTML = eu()
+      ? '<p><b>' + c.n + ', ' + LOJA[MUD.lj] + '.</b> Desde ' + brc(MUD.desde) + ', ' + q(MUD.menos, c.un) + ' a menos nas segundas e terças.</p>' + barras([['Antes', '4 semanas, no lixo', an, q(an, c.un)], ['Depois', '4 semanas, no lixo', de, q(de, c.un), 'alvo']]) + dica('São ' + R(Math.round((an - de) * c.custo)) + ' a menos em 4 semanas. Não faltou nenhuma vez.') + '<div class="acoes-l">' + avisa('Deixar assim', 'A mudança ficou valendo.', 'peq pri') + avisa('Voltar como era', 'Voltou como era.', 'peq') + '</div>'
+      : '<p>Nenhuma mudança em teste na sua loja.</p>';
+    $('l-repete').innerHTML = pronta(X.filter(function (x) { return sitL(x) === 'repete'; }).map(function (x) { return [x.i.n + (eu() ? ', ' + LOJA[x.lj] : ''), quando(x) + '. ' + x.m + '.', abre('l-' + x.id, 'Ver', 'peq', 'Ver: ' + x.i.n + ', ' + LOJA[x.lj])]; }))
+      + dica('Falo do item, do dia e do motivo. Nunca de quem anotou.');
+    $('l-vence').innerHTML = LOTES.filter(vejo).map(function (l) { return '<div class="lote"><p><b>' + l.n + (eu() ? ', ' + LOJA[l.lj] : '') + '</b><br>Vence ' + falta(l.vence) + '. Tem ' + q(l.tem, 'kg') + ', e devem sobrar ' + q(sobraDo(l), 'kg') + '.</p><div class="acoes-l">' + bt('usar', 'Usar primeiro', 'peq pri', '', l.id) + bt('prato', 'Prato do dia', 'peq', '', l.id) + bt('doar', 'Doar', 'peq', '', l.id) + '</div></div>'; }).join('');
+  }
+  criaLista({
+    id: 'l', titulo: 'O que foi para o lixo em junho', busca: 'Buscar pelo item, pelo motivo ou pela loja', legenda: 'O que foi para o lixo no mês, por item, com o motivo e a situação', nada: 'Nada com esse filtro',
+    dados: linhasDoLixo, sit: sitL, texto: function (x) { return x.i.n + ' ' + LOJA[x.lj] + ' ' + x.m; },
+    sits: [['todos', 'Todos'], ['repete', 'Se repete'], ['testa', 'Mudança em teste'], ['solto', 'Poucas vezes']],
+    ordem: function (a, b) { return OL[sitL(a)] - OL[sitL(b)] || b.v - a.v; },
+    colunas: [
+      ['Item', function (x) { return nome2(x.i.n, eu() ? [LOJA[x.lj]] : []); }],
+      ['Quanto', function (x) { return q(x.q, x.i.un) + '<span class="t-sub">' + plural(x.L.length, 'vez', 'vezes') + '</span>'; }],
+      ['Motivo', function (x) { return x.m; }],
+      ['Valor', function (x) { return eu() ? R(x.v) : '<span class="t-sub">Só o presidente</span>'; }],
+      ['Situação', function (x) { return chip(SL[sitL(x)][0], SL[sitL(x)][1]); }]
+    ],
+    cartao: function (x) { return { nome: x.i.n, sub: eu() ? LOJA[x.lj] : '', chip: chip(SL[sitL(x)][0], SL[sitL(x)][1]), meta: [q(x.q, x.i.un) + ' em ' + plural(x.L.length, 'vez', 'vezes') + (eu() ? ', ' + R(x.v) : ''), x.m] }; },
+    acao: function (x) { return abre('l-' + x.id, 'Abrir', 'peq', 'Abrir: ' + x.i.n + ', ' + LOJA[x.lj]); }
+  });
+  /* A mudança que evita a sobra: o menor dos dias que se repetiram, de meio em meio quilo. */
+  function menos(x) { return Math.floor(Math.min.apply(null, x.T.map(function (r) { return r.q; })) / .5) * .5; }
+  function proximas(w, n) { var L = [], d = HOJE; while (L.length < n) { d = mais(d, 1); if (dow(d) === w) L.push(d); } return L; }
+  function gavL(x) {
+    var s = sitL(x), ult = x.T[x.T.length - 1], f = FEITO[x.id], p = f && previ(x.k, x.lj, ult.d), m;
+    var P0 = [['Quando foi', pronta(x.T.concat(x.L.filter(function (r) { return x.T.indexOf(r) < 0; })).sort(function (a, b) { return a.d < b.d ? 1 : -1; }).map(function (r) { return [maiuscula(brs(r.d)), r.m, '<b>' + q(r.q, x.i.un) + '</b>' + (eu() ? R(r.v) : '')]; }))]];
+    if (x.mesmo != null) {
+      m = menos(x);
+      return {
+        t: x.i.n, s: LOJA[x.lj], topo: ['warn', 'Se repete', 'Sobra toda ' + semana(ult.d) + ', há ' + x.T.length + ' semanas.'],
+        partes: P0.concat([
+          ['O que eu acho', '<p>A loja faz ' + q(f, x.i.un) + ' toda ' + semana(ult.d) + ', e é um dos dias em que menos sai. Pela conta, ' + no(ult.d) + ', bastavam ' + q(p.v * (1 + x.i.folga / 100), x.i.un) + '.</p>'],
+          ['A mudança', '<p>Fazer ' + q(m, x.i.un) + ' a menos nas próximas 3: ' + junta(proximas(x.mesmo, 3).map(brc)) + '.</p>' + dica((eu() ? 'Evita ' + R(Math.round(m * x.i.custo * 4)) + ' em 4 semanas. ' : '') + 'Se o ritmo subir, aviso a tempo de fazer mais.')]
+        ]),
+        pe: bt('testar', 'Testar', 'pri', '', x.id) + bt('motivo', 'Já sei o motivo', '', '', x.id)
+      };
+    }
+    if (s === 'repete') return {
+      t: x.i.n, s: LOJA[x.lj], topo: ['warn', 'Se repete', quando(x) + ', sempre ' + (x.m === VA ? 'por validade' : minha(x.m)) + '.'],
+      partes: P0.concat([['O que eu acho', x.m === VA ? '<p>Chega mais do que a loja usa até vencer. Duas entregas menores na semana resolvem melhor do que correr para usar.</p>' : '<p>Aconteceu em dias diferentes. Ainda não vi um dia certo para mudar a quantidade.</p>']]),
+      pe: (x.m === VA ? avisa('Mudar o pedido', 'Abre Estoque › Pedidos, com o fornecedor deste item.', 'pri') : '') + bt('motivo', 'Já sei o motivo', '', '', x.id)
+    };
+    return {
+      t: x.i.n, s: LOJA[x.lj], topo: s === 'testa' ? ['info', 'Mudança em teste', 'Desde ' + brc(MUD.desde) + ', ' + q(MUD.menos, x.i.un) + ' a menos nas segundas e terças.'] : ['info', 'Poucas vezes', 'Não vi repetição. Continuo olhando.'],
+      partes: P0.concat(s === 'testa' ? [['Semana a semana, no lixo', barras(MUD.antes.map(function (v, i) { return ['Antes, semana ' + (i + 1), '', v, q(v, x.i.un)]; }).concat(MUD.depois.map(function (v, i) { return ['Depois, semana ' + (i + 1), '', v, v ? q(v, x.i.un) : 'Nada', 'alvo']; })))]] : x.m === PR ? [['O que eu acho', '<p>Queimou ou saiu errado ' + plural(x.L.length, 'vez', 'vezes') + '. Vale olhar o ponto da chapa e o tempo no procedimento da cozinha.</p>']] : []),
+      pe: bt('motivo', 'Já sei o motivo', '', '', x.id)
+    };
+  }
+
+  D.gaveta = function (g) { var id = g.slice(2); return g.charAt(0) === 'p' ? gavP(acha(P, id)) : g.charAt(0) === 'e' ? gavE(acha(P, id)) : gavL(acha(linhasDoLixo(), id)); };
+  function linhaDaOrdem(x) { var f = fazer(x); return nome(x) + ': <b>' + q(f.q, x.i.un) + '</b>, às ' + comeca(x.i, f.q); }
+  D.dialogo = function (resp, a) {
+    var x = acha(P, a), f = x && fazer(x), l = acha(LOTES, a), y, A, am;
+    if (resp === 'abrir') { A = paraAbrir(); return { t: 'Abrir as ordens', c: marcas(A.map(function (z) { return [linhaDaOrdem(z)]; })) + dica('Vão para Pedidos de produção. Quem faz é quem está na escala.'), ok: okFaz('Abrir', 'Ordens abertas.') }; }
+    if (resp === 'abrir1') return { t: 'Abrir a ordem', c: '<p>' + linhaDaOrdem(x) + '.</p>' + dica('Vai para Pedidos de produção. Quem faz é quem está na escala.'), ok: okFaz('Abrir', 'Ordem aberta.') };
+    if (resp === 'mudar') return { t: x.i.n, c: campo('dl-q', 'Quanto fazer, em ' + (x.i.un === 'un' ? 'unidades' : 'kg'), f ? num(f.q) : num(parecidos(x.k, x.lj, HOJE)[0].v)) + seletor('dl-pq', 'Por quê', ['Grupo ou excursão', 'Festa ou show perto', 'A loja vai fechar mais cedo', 'Outro motivo']) + dica('Se for só hoje, este dia não entra na conta das próximas ' + DIAS[dow(HOJE)] + '.'), ok: okFaz('Abrir a ordem', 'Ordem aberta com a sua quantidade.') };
+    if (resp === 'tem') return { t: 'O que já tem pronto', c: campo('dl-q', x.i.n + ', em ' + (x.i.un === 'un' ? 'unidades' : 'kg'), num(f.tem)) + dica('Só o que está dentro da validade da etiqueta. O que venceu vai para o lixo.'), ok: okFaz('Salvar', 'Conta refeita.') };
+    if (resp === 'contar') {
+      y = acha(P, eu() ? 'burger-c' : 'burger-n'); am = previ(y.k, y.lj, NAMORADOS.dia).v;
+      return { t: 'Contar o Dia dos Namorados?', c: '<p>Uso o que a loja vendeu a mais no ano passado. O ' + minha(y.i.n) + (eu() ? ' da Loja Centro' : '') + ' passa de ' + Math.round(am) + ' para ' + Math.round(am * (1 + NAMORADOS[y.lj])) + ' unidades amanhã.</p>' + dica('Foi uma vez só. Pode ser acaso, e a escolha é sua.'), ok: okFaz('Contar', 'A conta de amanhã mudou.') };
+    }
+    if (resp === 'houve') return { t: 'O que houve ontem?', c: escolhas('O que houve ontem', [['Festa ou show perto'], ['Promoção'], ['Faltou outro produto', 'A venda foi para este.'], ['Não sei']]) + dica('Com o motivo, este dia não atrapalha a conta das próximas ' + DIAS[dow(ONTEM)] + '.'), ok: okFaz('Salvar', 'Anotado.') };
+    if (resp === 'sobrou') return { t: 'Anotar o que sobrou', c: seletor('dl-it', 'O quê', P.filter(vejo).map(nome)) + campo('dl-q', 'Quanto', '') + escolhas('O que foi feito', [['Guardei com etiqueta', 'Desconta da lista de amanhã.'], ['Foi para o lixo', 'Entra como "Sobra do dia".']]) + vaga('Foto (opcional)'), ok: okFaz('Anotar', 'Anotado.') };
+    if (l) {
+      if (resp === 'usar') return { t: 'Usar primeiro', c: '<p>A cozinha vê este lote no topo até acabar: <b>' + l.n + '</b>, vence ' + no(l.vence) + '.</p>' + marcas([['Não preparar mais enquanto ele não acabar']]) + dica('Mesmo assim, devem sobrar ' + q(sobraDo(l), 'kg') + '.'), ok: okFaz('Avisar a cozinha', 'Aviso na cozinha.') };
+      if (resp === 'prato') return { t: 'Prato do dia', c: kvp([['Usa', l.n], ['Vale até', no(l.vence) + ', ou até acabar'], ['Dá para', plural(Math.floor(sobraDo(l) / .16), 'prato', 'pratos') + ' de 160 g']]) + dica('Monto o nome, o preço e a ficha técnica. Só aparece no cardápio depois do seu toque.'), ok: okFaz('Montar o prato', 'Rascunho em Cadastros › Cardápio.') };
+      return { t: 'Doar', c: campo('dl-quem', 'Quem vai buscar', 'Banco de alimentos') + campo('dl-q', 'Quanto, em kg', num(sobraDo(l))) + marcas([['Está dentro da validade e ficou na geladeira', false]]) + dica('Fica guardado o que foi, quanto e quem levou. Vencido não se doa.'), ok: okFaz('Registrar a doação', 'Doação registrada.') };
+    }
+    y = acha(linhasDoLixo(), a);
+    if (resp === 'testar') return { t: 'Testar a mudança', c: '<p>' + y.i.n + ', ' + NA[y.lj] + ': ' + q(menos(y), y.i.un) + ' a menos em ' + junta(proximas(y.mesmo, 3).map(brc)) + '.</p>' + dica('Depois da terceira, mostro quanto deixou de ir para o lixo e se faltou.'), ok: okFaz('Testar', 'Mudança em teste.') };
+    /* motivo: a pessoa já sabe por quê. */
+    return { t: 'Já sei o motivo', c: area('dl-txt', 'O que aconteceu', '', 3) + dica('Paro de avisar deste item por 30 dias.'), ok: okFaz('Salvar', 'Anotado.') };
+  };
+  D.comAlteracoes = function () { $('aj-hora').value = '11'; $('aj-folga').value = '10'; $('aj-sacola').setAttribute('aria-checked', 'true'); };
+  D.telas = [telaPreparo, telaAcerto, telaLixo];
+
+  var BN = acha(P, 'batata-n'), BC = acha(P, 'batata-c'), MN = acha(linhasTodas(), 'molho-n'), OB = erroEm(BC, ONTEM), RITMO = { hora: '20:10', tem: 4.5, porHora: 3, mais: 5 }, JU = REG.filter(emJunho);
+  function linhasTodas() { return linhasDoLixo(); }
+  D.z = {
+    'chuva-n': pc(efeito('n', HOJE).v), 'lista-n': '• ' + paraAbrir('n').map(function (x) { var f = fazer(x); return x.i.n + ': ' + q(f.q, x.i.un) + ', às ' + comeca(x.i, f.q); }).join('<br>• '), 'ordens-n': String(paraAbrir('n').length), 'hora-batata': comeca(BN.i, 30),
+    'acaba-hora': rel(hm(RITMO.hora) + Math.round(RITMO.tem / RITMO.porHora * 60)), 'acaba-tem': q(RITMO.tem, 'kg'), 'acaba-ritmo': q(RITMO.porHora, 'kg'), 'acaba-pronto': rel(Math.ceil((hm(RITMO.hora) + BN.i.base + BN.i.cada * RITMO.mais) / 5) * 5), 'fecha-tem': q(GUARDOU['molho-n'], 'kg'),
+    'rep-kg': q(mediaDe(MN.T.map(function (r) { return r.q; })), 'kg'), 'rep-menos': q(menos(MN), 'kg'), 'vence-tem': q(LOTES[0].tem, 'kg'), 'vence-sobra': q(sobraDo(LOTES[0]), 'kg'), 'erro-prev': q(OB.p, 'kg'), 'erro-saiu': q(OB.r, 'kg'),
+    'cos-desde': brc(ITENS.costela.desde), 'cos-saiu': q(precisou('costela', 'c', mais(HOJE, -7)), 'kg'), 'lixo-total': R(valor(JU)), 'lixo-maio': R(MAIO.c + MAIO.n), 'lixo-sobra': R(valor(JU.filter(function (r) { return r.m === SO; }))), 'lixo-sem': plural(semNada('n'), 'dia', 'dias')
+  };
+  var SERIE = {};
+  P.forEach(function (x) { var L = [], d; for (d = x.i.desde || INICIO; d < HOJE; d = mais(d, 1)) L.push([d].concat(saiu(x.k, x.lj, d))); SERIE[x.id] = L; });
+  D.contas = {
+    serie: SERIE, pedidos: ['c', 'n'].map(function (lj) { var L = [], d; for (d = INICIO; d < HOJE; d = mais(d, 1)) L.push([d, pedidos(lj, d)]); return L; }), fora: Object.keys(FORA).concat(SHOW), chuva: CHUVA, efeito: [efeito('c', HOJE), efeito('n', HOJE)],
+    itens: P.map(function (x) { var f = fazer(x), p = prova(x.k, x.lj); return { id: x.id, sit: sitP(x), sitE: sitE(x), folga: x.i.folga, passo: x.i.passo, base: x.i.base, cada: x.i.cada, pronto: x.i.pronto, tem: (TEM[x.id] || 0) + (GUARDOU[x.id] || 0), q: f && f.q, prev: f && f.p.v, comeca: f && f.q ? comeca(x.i, f.q) : null, n: p.n, conta: p.conta, semana: p.semana, quatro: prova(x.k, x.lj, 4).conta }; }),
+    lixo: { reg: REG, total: valor(JU), sobra: valor(JU.filter(function (r) { return r.m === SO; })), sem: [semNada('c'), semNada('n')], linhas: linhasDoLixo().map(function (x) { return [x.id, sitL(x), x.v]; }) }, lotes: LOTES.map(function (l) { return [l.id, sobraDo(l)]; }), gelo: GELO.map(function (g) { return [gelo(g, 'c'), gelo(g, 'n')]; }),
+    piores: pioresDias(function () { return true; }), sabe: [0, 1, 2, 3, 4, 5, 6].map(sabe), menos: menos(MN), z: D.z
+  };
+
+  /* sentinela: motor-b · gaveta, diálogo, ajustes e os cliques, iguais em todos os desenhos da AG11 */
+  function montarGav(o) {
+    var c = D.gaveta(o.dataset.alvo, o);
+    $('gv-t').textContent = c.t; $('gv-s').textContent = c.s;
+    $('gv-corpo').innerHTML = (c.topo ? '<div class="g-sec">' + faixa(c.topo[0], c.topo[1], c.topo[2]) + '</div>' : '') + c.partes.map(function (x) { return sec(x[0], x[1]); }).join('');
+    $('gv-pe').innerHTML = (c.pe || '') + FECHAR; $('gv-corpo').scrollTop = 0;
+  }
+  function mudancasAj() {
+    return Array.prototype.filter.call(document.querySelectorAll('#v-ajustes [data-aj]'), mudouAj).map(function (el) {
+      var nome = el.closest('.aj').querySelector('.rot-aj').textContent, liga = el.classList.contains('liga');
+      return '<b>' + esc(nome) + '</b>: ' + (liga ? (valAj(el) === 'true' ? 'ligado' : 'desligado') : esc(el.options ? el.options[el.selectedIndex].text : el.value));
+    });
+  }
+  function montarDlg(o) {
+    var c = o.dataset.resp === 'salvar'
+      ? { t: 'Salvar as alterações?', c: lista(mudancasAj()), ok: '<button type="button" class="bt-a pri" data-faz data-salva data-feito="Ajustes salvos.">Salvar</button>' }
+      : D.dialogo(o.dataset.resp, o.dataset.alvo, o.dataset.tipo, o);
+    $('dl-t').textContent = c.t; $('dl-corpo').innerHTML = c.c; $('dl-bts').innerHTML = '<button type="button" class="bt-a" data-fecha>' + (c.ok ? 'Voltar' : 'Fechar') + '</button>' + (c.ok || '');
+  }
+  function conferir(caixa) {
+    var pin = caixa.querySelector('.pin-inp'), env = caixa.querySelector('#dl-env');
+    if (pin) pin.value = pin.value.replace(/\D/g, '').slice(0, 8);
+    var n = env && env.dataset.conta ? caixa.querySelectorAll('.marca-caixa input:checked').length : -1;
+    if (n >= 0) { env.dataset.frase = env.dataset.conta + ' ' + n; caixa.querySelector('label[for=dl-env] b').textContent = env.dataset.frase; }
+    var ok = n !== 0 && (!pin || pin.value.length >= 6) && (!env || env.value.trim().toLowerCase() === env.dataset.frase);
+    caixa.querySelectorAll('[data-pin-ok]').forEach(function (b) { b.disabled = !ok; });
+  }
+
+  /* ── gaveta e diálogo: a pilha, e o Esc fecha só o de cima ── */
+  var pilha = [];
+  function abrir(id, origemEl) {
+    var el = $(id), n = pilha.length, fundo = document.createElement('div');
+    if (id === 'gav') montarGav(origemEl);
+    if (id === 'dlg') montarDlg(origemEl);
+    el.querySelectorAll('.pin-inp').forEach(function (i) { i.value = ''; });
+    el.querySelectorAll('.erro-pin').forEach(function (e) { e.hidden = true; });
+    el.querySelectorAll('[data-pin-ok], [data-precisa]').forEach(function (b) { b.disabled = true; });
+    fundo.className = 'ov-fundo'; fundo.style.zIndex = String(40 + n * 10); el.style.zIndex = String(41 + n * 10);
+    document.body.appendChild(fundo); el.hidden = false; pilha.push({ el: el, fundo: fundo, origem: origemEl }); fundo.addEventListener('click', fechar);
+    var foco = el.querySelector('textarea:not([readonly]), input:not([type="radio"]):not([type="checkbox"]):not([type="file"]), [data-fecha]'); if (foco) foco.focus();
+  }
+  function fechar() { var t = pilha.pop(); if (!t) return; t.el.hidden = true; t.fundo.remove(); if (t.origem && document.body.contains(t.origem)) t.origem.focus(); }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pilha.length) { e.preventDefault(); fechar(); } });
+  var toastEl = document.createElement('div'); toastEl.id = 'toast'; toastEl.setAttribute('role', 'status'); toastEl.hidden = true; document.body.appendChild(toastEl);
+  function toast(t) { toastEl.textContent = t; toastEl.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { toastEl.hidden = true; }, 2800); }
+  /* ── os ajustes: o que mudou, a contagem, os filtros e a barra ── */
+  var ajSit = 'todos', ajTxt = '';
+  function valAj(el) { return el.classList.contains('liga') ? el.getAttribute('aria-checked') : el.value; }
+  function mudouAj(el) { return valAj(el) !== el.dataset.v0; }
+  function desenharAj() {
+    var els = Array.prototype.slice.call(document.querySelectorAll('#v-ajustes [data-aj]'));
+    var n = 0, ligados = 0, desligados = 0;
+    els.forEach(function (el) {
+      var m = mudouAj(el); if (m) n++;
+      el.closest('.aj').classList.toggle('mudou', m);
+      if (el.classList.contains('liga')) { var on = el.getAttribute('aria-checked') === 'true'; if (on) ligados++; else desligados++; el.previousElementSibling.textContent = on ? 'Ligado' : 'Desligado'; }
+    });
+    var vis = 0, grupos = document.querySelectorAll('#v-ajustes .grupo');
+    grupos.forEach(function (g) {
+      var algum = 0;
+      g.querySelectorAll('.aj').forEach(function (row) {
+        var el = row.querySelector('[data-aj]'), txt = row.textContent.toLowerCase(), ok = !ajTxt || txt.indexOf(ajTxt) >= 0;
+        if (ajSit !== 'todos') ok = ok && !!el && (ajSit === 'mudou' ? mudouAj(el) : el.classList.contains('liga') && (el.getAttribute('aria-checked') === 'true') === (ajSit === 'ligados'));
+        row.hidden = !ok; if (ok && el) { algum++; vis++; } else if (ok) algum++;
+      });
+      g.hidden = !algum;
+      var lg = g.querySelectorAll('.liga[data-aj]'), on = Array.prototype.filter.call(lg, function (b) { return b.getAttribute('aria-checked') === 'true'; }).length;
+      var nAj = g.querySelectorAll('[data-aj]').length;
+      g.querySelector('.ajustes-cont').textContent = lg.length ? on + ' de ' + lg.length + (lg.length === 1 ? ' ligado' : ' ligados') : nAj ? plural(nAj, 'ajuste', 'ajustes') : 'só para ler';
+    });
+    $('ajustes-nada').hidden = vis > 0 || (ajSit === 'todos' && !ajTxt);
+    $('ajustes-resumo').textContent = (vis === els.length ? plural(els.length, 'ajuste', 'ajustes') : vis + ' de ' + plural(els.length, 'ajuste', 'ajustes')) + ' em ' + grupos.length + ' grupos' + (n ? ' · ' + plural(n, 'alteração ainda não salva', 'alterações ainda não salvas') : '');
+    $('ajustes-sits').innerHTML = [['todos', 'Todos', els.length], ['ligados', 'Ligados', ligados], ['desligados', 'Desligados', desligados], ['mudou', 'Alterados, sem salvar', n]].map(function (s) { return '<button type="button" data-ajsit="' + s[0] + '" aria-pressed="' + (ajSit === s[0]) + '">' + s[1] + ' <span class="n">' + s[2] + '</span></button>'; }).join('');
+    $('ajustes-barra').hidden = !n || estado['ajustes-quem'] !== 'presidente' || estado.vista !== 'ajustes';
+    $('ajustes-barra-n').textContent = plural(n, 'alteração ainda não salva', 'alterações ainda não salvas');
+  }
+  function voltarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { if (el.classList.contains('liga')) el.setAttribute('aria-checked', el.dataset.v0); else el.value = el.dataset.v0; }); }
+  function salvarAj() { document.querySelectorAll('#v-ajustes [data-aj]').forEach(function (el) { el.dataset.v0 = valAj(el); }); desenharAj(); }
+  function prepararAj(v) { voltarAj(); if (v === 'com') D.comAlteracoes(); desenharAj(); }
+
+  function aplicar() {
+    document.querySelectorAll('[data-grupo]').forEach(function (b) { b.setAttribute('aria-pressed', String(estado[b.dataset.grupo] === b.dataset.valor)); });
+    document.querySelectorAll('[data-mostra]').forEach(function (el) { el.hidden = !el.getAttribute('data-mostra').trim().split(/\s+/).every(function (c) { var i = c.indexOf(':'); return c.slice(i + 1).split('|').indexOf(estado[c.slice(0, i)]) !== -1; }); });
+    D.telas.forEach(function (f) { f(); });
+    Object.keys(LISTAS).forEach(function (k) { desenhaLista(LISTAS[k]); });
+    desenharAj();
+  }
+  function irPara(vista) { while (pilha.length) fechar(); estado.vista = vista; aplicar(); if (history.replaceState) history.replaceState(null, '', '#' + vista); window.scrollTo(0, 0); }
+  function volta(sel) { var b = document.querySelector(sel); if (b) b.focus(); }
+  document.querySelectorAll('[data-padrao]').forEach(function (b) { estado[b.dataset.grupo] = b.dataset.valor; });
+  var h0 = location.hash.slice(1); if (h0 && document.querySelector('.aba[data-valor="' + h0 + '"]')) estado.vista = h0;
+  document.querySelectorAll('[data-z]').forEach(function (el) { el.innerHTML = D.z[el.dataset.z] == null ? '' : D.z[el.dataset.z]; });
+
+  document.addEventListener('input', function (e) {
+    var c = e.target.closest('.ov-dialogo'); if (c) conferir(c);
+    var l = e.target.dataset.ltxt; if (l) { LISTAS[l].f.txt = e.target.value; desenhaLista(LISTAS[l]); }
+  });
+  document.addEventListener('change', function (e) {
+    var k = e.target.dataset.lfil; if (!k) return;
+    k = k.split(':'); LISTAS[k[0]].f[k[1]] = e.target.value; desenhaLista(LISTAS[k[0]]);
+  });
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target : null; if (!a) return; var x;
+    if ((x = a.closest('[data-pin-ok]')) && !x.disabled) {
+      var caixa = x.closest('.ov-dialogo'), pin = caixa.querySelector('.pin-inp');
+      if (pin && pin.value === '000000') { var er = caixa.querySelector('.erro-pin'); if (er) er.hidden = false; pin.value = ''; x.disabled = true; pin.focus(); return; }
+      toast(x.dataset.feito); while (pilha.length) fechar(); return;
+    }
+    if ((x = a.closest('[data-faz]')) && !x.disabled) { if (x.hasAttribute('data-salva')) salvarAj(); toast(x.dataset.feito); while (pilha.length) fechar(); return; }
+    if ((x = a.closest('[data-ir]'))) { irPara(x.dataset.ir); return; }
+    if ((x = a.closest('[data-lsit]'))) { var k = x.dataset.lsit.split(':'); LISTAS[k[0]].f.sit = k[1]; desenhaLista(LISTAS[k[0]]); volta('[data-lsit="' + x.dataset.lsit + '"]'); return; }
+    if ((x = a.closest('[data-ajsit]'))) { ajSit = x.dataset.ajsit; desenharAj(); volta('[data-ajsit="' + ajSit + '"]'); return; }
+    if ((x = a.closest('button.liga[data-aj]'))) { x.setAttribute('aria-checked', String(x.getAttribute('aria-checked') !== 'true')); desenharAj(); return; }
+    if (a.closest('#ajustes-descartar')) { voltarAj(); desenharAj(); toast('Alterações descartadas.'); return; }
+    if ((x = a.closest('[data-abre]')) && !x.disabled) {
+      if (x.dataset.abre === 'gav' && !$('gav').hidden) { montarGav(x); $('gav').querySelector('[data-fecha]').focus(); return; }
+      abrir(x.dataset.abre, x); conferir($('dlg')); return;
+    }
+    if ((x = a.closest('[data-toast]')) && !x.disabled) toast(x.dataset.toast);
+    if ((x = a.closest('[data-fecha]')) && !x.disabled) fechar();
+    if ((x = a.closest('[data-grupo][data-valor]')) && !x.disabled) {
+      if (x.dataset.grupo === 'vista') { irPara(x.dataset.valor); return; }
+      while (pilha.length) fechar();
+      estado[x.dataset.grupo] = x.dataset.valor;
+      if (x.dataset.grupo === 'quem') Object.keys(LISTAS).forEach(function (l) { limpaLista(LISTAS[l]); });
+      if (x.dataset.grupo === 'ajustes-mud') prepararAj(x.dataset.valor);
+      aplicar();
+    }
+  });
+  $('ajustes-busca').addEventListener('input', function (e) { ajTxt = e.target.value.trim().toLowerCase(); desenharAj(); });
+  document.querySelectorAll('#v-ajustes input[data-aj], #v-ajustes select[data-aj]').forEach(function (el) { el.addEventListener('input', desenharAj); el.addEventListener('change', desenharAj); });
+  aplicar();
+  /* As contas, para conferir de fora. */
+  window.__prototipo = D.contas;
+  window.__prototipo.uteis = uteis; window.__prototipo.maisMeses = maisMeses;
+})();
+</script>
+</body>
+</html>
