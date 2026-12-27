@@ -29,6 +29,9 @@ import { arredondarEstoque, chaveUnidade, fatorParaEstoque, unidadesDoProduto } 
 import { exigirBooleano } from '../../common/exigir';
 import { alergenosDoProduto, lerMarcacaoDeAlergenos, seloQueContradiz, type MarcacaoDeAlergenos } from '../../common/alergenos';
 import { lerAlergenosDoCardapio } from '../cardapio/alergenos-do-cardapio';
+import { linhaDaConferencia } from '../cardapio/conferencia-dos-avisos';
+import { type EstadoDaConferencia, estadoDaConferencia } from '../cardapio/estado-da-conferencia';
+import { mudancaDasMarcas, marcasGravadas, recusarNaoPelosInsumos } from './avisos-do-produto';
 import { origensForaDeVenda } from '../cardapio/opcao-fora-de-venda';
 import { ifoodPeloOrzuniLigado, precoIfoodDoPedido } from '../../common/ifood-pelo-orzuni';
 import { VERSAO_MINIMA_PRECOS_NA_99, preco99DoPedido, precosNa99Ligado } from '../../common/precos-na-99';
@@ -2804,6 +2807,7 @@ export class ProdutoService {
       dto.setorProducaoId !== undefined || dto.vaiParaProducao === false
         ? dto.setorProducaoId
         : await this.setorDosOutrosProdutos(tenantId, dto.categoriaId);
+    recusarNaoPelosInsumos(dto.alcool, !!dto.fichaId || !!dto.itemId || !!dto.combo?.length);
     const row = await this.db.transaction(async (tx) => {
       const [p] = await tx
         .insert(produto)
@@ -2843,6 +2847,8 @@ export class ProdutoService {
           precoPromocional: promocional ?? undefined,
           selos: dto.selos ?? [],
           alergenosAjuste: ajusteDeAlergenos(dto.alergenosAjuste) ?? null,
+          alcool: dto.alcool ?? null, // null = ninguém disse (mig 628)
+          cru: dto.cru ?? null,
           canaisPausados: dto.canaisPausados ?? [],
           disponivelCardapio: dto.disponivelCardapio ?? true,
           disponivelBalcao: dto.disponivelBalcao ?? true,
@@ -2928,15 +2934,16 @@ export class ProdutoService {
   }
 
   /**
-   * A conferência dos alérgenos (Cadastros › Cardápio › Alérgenos, A8) e a gaveta do produto: cada produto ativo com a
-   * situação, de onde vem, o que contém, pode conter e não se sabe, glúten e lactose, o que falta conferir e as folhas
-   * (o insumo e a marcação dele) — set-based, uma leitura por empresa. Mais a frase de cautela da loja.
+   * A conferência dos avisos ao cliente (Cadastros › Cardápio › Avisos ao cliente) e a gaveta do produto: cada produto ativo com a
+   * situação, de onde vem, o que contém, pode conter e não se sabe, glúten, lactose, álcool e prato cru, o que falta, o texto que o
+   * cliente lê e as folhas (o insumo e a marcação dele) — set-based, uma leitura por empresa. Mais a frase de cautela da loja e a faixa
+   * com a regra do estado dela.
    */
   async alergenosDoCardapio(tenantId: string, unidadeAtual: string | null, produtoId?: string) {
-    const [lidos, prods, cautela] = await Promise.all([
+    const [lidos, prods, cautela, estado] = await Promise.all([
       lerAlergenosDoCardapio(this.db, tenantId, { sempre: true, ...(produtoId ? { produtoIds: [produtoId] } : {}) }),
       this.db.execute(sql`
-        select p.id, p.nome, p.selos, p.ficha_id as "fichaId", p.item_id as "itemId", p.tipo, c.nome as categoria,
+        select p.id, p.nome, p.selos, p.ncm, p.ficha_id as "fichaId", p.item_id as "itemId", p.tipo, c.nome as categoria,
                p.preco_venda as "precoVenda"
           from produto p left join categoria_produto c on c.id = p.categoria_id
          where p.tenant_id = ${tenantId}::uuid and p.deleted_at is null and p.ativo = true
@@ -2946,6 +2953,7 @@ export class ProdutoService {
         select alergenos_cautela from cardapio_config
          where tenant_id = ${tenantId}::uuid ${unidadeAtual ? sql`and (unidade_id = ${unidadeAtual}::uuid or unidade_id is null)` : sql``}
          order by (unidade_id is null) limit 1`),
+      estadoDaConferencia(this.db, tenantId, unidadeAtual),
     ]);
     const linhas = (r: any): any[] => (Array.isArray(r) ? r : (r?.rows ?? []));
     const produtos = linhas(prods).map((p: any) => {
@@ -2958,20 +2966,22 @@ export class ProdutoService {
         tipo: p.tipo,
         temFicha: !!p.fichaId,
         revenda: !p.fichaId && !!p.itemId,
-        situacao: a?.situacao ?? 'nao_informado',
-        origem: a?.origem ?? 'nenhuma',
-        contem: a?.contem ?? [],
-        podeConter: a?.podeConter ?? [],
-        naoInformados: a?.naoInformados ?? [],
-        gluten: a?.gluten ?? null,
-        lactose: a?.lactose ?? null,
-        faltaConferir: a?.faltaConferir ?? [],
-        folhas: (a?.folhas ?? []).map((f) => ({ nome: f.nome, itemId: f.itemId, marcacao: f.marcacao })),
-        ajuste: a?.ajuste ?? null,
+        ...linhaDaConferencia({ nome: String(p.nome ?? ''), ncm: p.ncm ?? null }, a, estado.dia),
         seloContradiz: a ? seloQueContradiz(p.selos, a) : null,
       };
     });
-    return { produtos, fraseDeCautela: linhas(cautela)[0]?.alergenos_cautela ?? null };
+    return {
+      produtos,
+      fraseDeCautela: linhas(cautela)[0]?.alergenos_cautela ?? null,
+      // A faixa conta a lista inteira: na leitura de um prato só ela não tem o que dizer.
+      faixa: produtoId ? null : this.faixaDaConferencia(estado, produtos),
+      ...estado.paraATela,
+    };
+  }
+
+  private faixaDaConferencia(estado: EstadoDaConferencia, produtos: { aviso: string }[]) {
+    const quantos = (aviso: string) => produtos.filter((p) => p.aviso === aviso).length;
+    return estado.faixa({ sem: quantos('sem'), conferir: quantos('conferir') });
   }
 
   /**
@@ -3061,6 +3071,12 @@ export class ProdutoService {
     if (dto.alergenosAjuste !== undefined) patch.alergenosAjuste = ajusteDeAlergenos(dto.alergenosAjuste);
     if (dto.selos !== undefined || dto.alergenosAjuste !== undefined)
       await this.conferirSelosComAlergenos(tenantId, id, dto.selos, dto.alergenosAjuste !== undefined ? (patch.alergenosAjuste as MarcacaoDeAlergenos | null) : undefined);
+    // Contém álcool e cru ou mal passado (mig 628): ausente mantém, null = ninguém disse. O "não" do prato que responde pelos insumos
+    // é recusado, com a ligação como ela vai ficar.
+    set('alcool', dto.alcool);
+    set('cru', dto.cru);
+    if (dto.alcool === 'nao') recusarNaoPelosInsumos(dto.alcool, await this.respondePelosInsumos(tenantId, id, dto));
+    const mudaAvisos = dto.alcool !== undefined || dto.cru !== undefined || dto.alergenosAjuste !== undefined;
     set('canaisPausados', dto.canaisPausados);
     set('disponivelCardapio', dto.disponivelCardapio);
     set('disponivelBalcao', dto.disponivelBalcao);
@@ -3111,7 +3127,16 @@ export class ProdutoService {
     // a 1ª e gravava por cima sem avisar — a composição que a 1ª pessoa salvou sumia. Com a versão, o `update` só acha o produto
     // que ainda está como a tela leu (o carimbo grava com milissegundos; a tela recebe o mesmo valor em JSON); mudou no meio = 409.
     const conferirVersao = !!dto.versao && dto.combo !== undefined;
+    let marcasAntes: ReturnType<typeof marcasGravadas> | null = null;
     const { row, pausasLiberadas, precosAntes, precosDasVariacoes } = await this.db.transaction(async (tx: any) => {
+      if (mudaAvisos) {
+        const [m] = await tx
+          .select({ alcool: produto.alcool, cru: produto.cru, alergenosAjuste: produto.alergenosAjuste })
+          .from(produto)
+          .where(and(eq(produto.id, id), eq(produto.tenantId, tenantId)))
+          .for('update');
+        marcasAntes = m ? marcasGravadas(m) : null;
+      }
       // Os preços de antes, com a linha travada (mig 609, P-6): a mudança de preço por aqui ganha a MESMA auditoria de → para da
       // Gestão do catálogo (`mudou_preco_do_canal`).
       const [antes] = mudaPreco
@@ -3195,6 +3220,19 @@ export class ProdutoService {
           detalhe: { nome: row.nome, canal: m.canal, de: m.de, para: m.para, origem: 'cadastros' },
         });
     }
+    // A trilha dos avisos ao cliente (mig 628): quem mudou o quê, só quando mudou de verdade.
+    const avisosMudados = marcasAntes ? mudancaDasMarcas(marcasAntes, marcasGravadas(row)) : null;
+    if (avisosMudados)
+      await this.auditoria.registrar({
+        tenantId,
+        atorId: ator?.id ?? null,
+        atorPerfil: ator?.perfil ?? null,
+        tipo: 'cadastro',
+        acao: 'mudou_avisos_do_prato',
+        entidadeTipo: 'produto',
+        entidadeId: id,
+        detalhe: { nome: row.nome, ...avisosMudados },
+      });
     // E o de cada variação que casou e mudou de preço (achados 3 e 7 da revisão): o mesmo registro, com a variação.
     for (const m of precosDasVariacoes)
       await this.auditoria.registrar({
@@ -3209,6 +3247,17 @@ export class ProdutoService {
       });
     if (dto.sugestoes !== undefined) await this.setSugestoes(tenantId, id, dto.sugestoes);
     return row;
+  }
+
+  /** Depois desta edição, este prato responde sobre o álcool pelos insumos (ficha, item de revenda) ou pelos produtos do combo? */
+  private async respondePelosInsumos(tenantId: string, id: string, dto: { fichaId?: string | null; itemId?: string | null; combo?: unknown[] }): Promise<boolean> {
+    const r: any = await this.db.execute(sql`
+      select p.ficha_id is not null as ficha, p.item_id is not null as item,
+             exists (select 1 from produto_combo_item x where x.tenant_id = p.tenant_id and x.combo_produto_id = p.id and x.deleted_at is null) as combo
+        from produto p where p.id = ${id}::uuid and p.tenant_id = ${tenantId}::uuid`);
+    const g = (r.rows ?? r)[0] ?? {};
+    const vai = (veio: unknown, gravado: unknown) => (veio !== undefined ? !!veio : gravado === true);
+    return vai(dto.fichaId, g.ficha) || vai(dto.itemId, g.item) || vai(dto.combo ? dto.combo.length : undefined, g.combo);
   }
 
   /**

@@ -1,4 +1,4 @@
-import type { MarcacaoDeAlergenos } from './alergenos';
+import type { MarcacaoDeAlergenos, SimNao } from './alergenos';
 
 // O RÓTULO QUE FOI CONFERIDO, E A HORA EM QUE ELE DEIXA DE VALER (fase S2 da "Segurança dos alimentos"; protótipo
 // `mockups/regem-seguranca-dos-alimentos.html`, SA-8 e SA-9; mig 628).
@@ -9,7 +9,8 @@ import type { MarcacaoDeAlergenos } from './alergenos';
 // também. Tirar uma marca não pede (o rótulo que sobrou foi conferido).
 //
 // O QUE CONTINUA VALENDO ENQUANTO NINGUÉM CONFERE: o que a marcação diz que CONTÉM. O que ela diz que NÃO contém vira "não se sabe"
-// (`marcacaoComRotuloTrocado`), porque o "não" era do rótulo antigo.
+// (`marcacaoComRotuloTrocado`), porque o "não" era do rótulo antigo. O "não contém álcool" segue a mesma regra, também no insumo em que
+// ninguém conferiu os alérgenos.
 //
 // O insumo conferido antes desta mudança não tem retrato: nada muda para ele até a primeira troca, que é comparada com as marcas e os
 // fornecedores que ele tinha naquela hora.
@@ -32,6 +33,15 @@ export interface RetratoDoRotulo {
   porNome: string | null;
   mudou: TrocaDoRotulo | null;
 }
+
+/** O que uma pessoa respondeu olhando o rótulo deste insumo. */
+export interface RespostaDoRotulo {
+  marcacao: MarcacaoDeAlergenos | null;
+  /** "Contém álcool": nulo = ninguém disse. */
+  alcool: SimNao | null;
+}
+/** Há uma resposta que o rótulo novo pode desmentir? O "contém álcool" sozinho não pede retrato: ele continua valendo. */
+const temConferencia = (r: RespostaDoRotulo): boolean => !!r.marcacao?.conferido || r.alcool === 'nao';
 
 /** O que a comparação precisa saber do insumo. */
 export interface OrigemDoInsumo {
@@ -87,12 +97,13 @@ const mesmaMarcacao = (a: MarcacaoDeAlergenos | null, b: MarcacaoDeAlergenos | n
  * O retrato que se grava junto do insumo. `undefined` = não mexer na coluna.
  *
  * Um retrato NOVO (a conferência vale para as marcas e os fornecedores de agora) nasce de três jeitos, e só deles: a pessoa disse
- * "conferi com o rótulo novo" (`conferiu`); é a primeira conferência deste insumo; ou a marcação mudou de conteúdo já conferida. A tela
- * manda a marcação inteira em todo salvar: a que volta igual NÃO renova nada, senão bastaria salvar o preço para "conferir" o rótulo.
+ * "conferi com o rótulo novo" (`conferiu`); é a primeira resposta deste insumo; ou a marcação dos alérgenos mudou de conteúdo já
+ * conferida. A tela manda a marcação inteira em todo salvar: a que volta igual NÃO renova nada, senão bastaria salvar o preço para
+ * "conferir" o rótulo. Responder só do álcool também não renova a conferência dos alérgenos.
  */
 export function retratoAoGravar(p: {
-  antes: { marcacao: MarcacaoDeAlergenos | null; retrato: RetratoDoRotulo | null } & OrigemDoInsumo;
-  depois: { marcacao: MarcacaoDeAlergenos | null } & OrigemDoInsumo;
+  antes: { retrato: RetratoDoRotulo | null } & RespostaDoRotulo & OrigemDoInsumo;
+  depois: RespostaDoRotulo & OrigemDoInsumo;
   conferiu: boolean;
   /** O instante de agora (ISO) e quem está gravando. */
   em: string;
@@ -101,9 +112,10 @@ export function retratoAoGravar(p: {
 }): RetratoDoRotulo | null | undefined {
   const { antes, depois } = p;
   // Sem conferência não há rótulo conferido para guardar.
-  if (!depois.marcacao?.conferido) return antes.retrato ? null : undefined;
+  if (!temConferencia(depois)) return antes.retrato ? null : undefined;
   const novo: RetratoDoRotulo = { marcas: [...depois.marcas], fornecedores: [...depois.fornecedores], em: p.em, por: p.por, porNome: p.porNome, mudou: null };
-  if (p.conferiu || !antes.marcacao?.conferido || !mesmaMarcacao(antes.marcacao, depois.marcacao)) return novo;
+  const conferiuOsAlergenos = !!depois.marcacao?.conferido && !mesmaMarcacao(antes.marcacao, depois.marcacao);
+  if (p.conferiu || !temConferencia(antes) || conferiuOsAlergenos) return novo;
   // Conferido antes do retrato existir: compara com o que o insumo tinha até aqui.
   const base = antes.retrato ?? { marcas: [...antes.marcas], fornecedores: [...antes.fornecedores], em: null, por: null, porNome: null, mudou: null };
   const oQue = oQueTrocou(base, depois);
@@ -117,13 +129,8 @@ export function retratoAoGravar(p: {
  * O rótulo deste insumo trocou depois da conferência? Vale a troca carimbada e, sem ela, a comparação das marcas e do fornecedor
  * principal com o retrato: é o que pega a troca feita por um caminho que não carimba (a loja com a versão antiga, por exemplo).
  */
-export function trocaDoInsumo(i: {
-  marcacao: MarcacaoDeAlergenos | null;
-  rotulo: unknown;
-  marcas: unknown;
-  fornecedorId: unknown;
-}): TrocaDoRotulo | null {
-  if (!i.marcacao?.conferido) return null;
+export function trocaDoInsumo(i: RespostaDoRotulo & { rotulo: unknown; marcas: unknown; fornecedorId: unknown }): TrocaDoRotulo | null {
+  if (!temConferencia(i)) return null;
   const retrato = retratoGravado(i.rotulo);
   if (!retrato) return null;
   if (retrato.mudou) return retrato.mudou;

@@ -13,8 +13,8 @@ const gravar = (o: {
   conferiu?: boolean;
 }) =>
   retratoAoGravar({
-    antes: { marcacao: m(['Trigo']), retrato: retrato(), marcas: ['Panco'], fornecedores: ['f1'], ...o.antes },
-    depois: { marcacao: m(['Trigo']), marcas: ['Panco'], fornecedores: ['f1'], ...o.depois },
+    antes: { marcacao: m(['Trigo']), alcool: null, retrato: retrato(), marcas: ['Panco'], fornecedores: ['f1'], ...o.antes },
+    depois: { marcacao: m(['Trigo']), alcool: null, marcas: ['Panco'], fornecedores: ['f1'], ...o.depois },
     conferiu: o.conferiu ?? false,
     ...quem,
   });
@@ -85,8 +85,36 @@ describe('a troca', () => {
   });
 });
 
+describe('o "não contém álcool" também é do rótulo', () => {
+  const nada = { marcacao: null, retrato: null } as const;
+  const soOAlcool = { marcacao: null, alcool: 'nao' } as const;
+
+  it('respondido sozinho, sem os alérgenos, guarda o retrato; e a troca de marca o põe em dúvida', () => {
+    const novo = { marcas: ['Panco'], fornecedores: ['f1'], em: EM, por: 'p1', porNome: 'Marina', mudou: null };
+    expect(gravar({ antes: nada, depois: soOAlcool })).toEqual(novo);
+    expect(gravar({ antes: { ...soOAlcool, retrato: retrato() }, depois: { ...soOAlcool, marcas: ['Outra'] } })).toEqual(retrato({ mudou: { oQue: 'marca', em: EM } }));
+    expect(trocaDoInsumo({ ...soOAlcool, rotulo: retrato(), marcas: ['Outra'], fornecedorId: 'f1' })).toEqual({ oQue: 'marca', em: null });
+  });
+
+  it('o "contém álcool" não pede retrato: ele continua valendo com qualquer rótulo', () => {
+    expect(gravar({ antes: nada, depois: { marcacao: null, alcool: 'sim' } })).toBeUndefined();
+    expect(gravar({ antes: { ...soOAlcool, retrato: retrato() }, depois: { marcacao: null, alcool: 'sim' } })).toBeNull();
+    expect(trocaDoInsumo({ marcacao: null, alcool: 'sim', rotulo: retrato(), marcas: ['Outra'], fornecedorId: 'f1' })).toBeNull();
+  });
+
+  it('responder só do álcool não renova a conferência dos alérgenos com o rótulo trocado; conferir os alérgenos renova', () => {
+    const trocado = retrato({ mudou: { oQue: 'marca', em: EM } });
+    expect(gravar({ antes: { retrato: trocado, marcas: ['Outra'] }, depois: { alcool: 'nao', marcas: ['Outra'] } })).toBeUndefined();
+    expect(gravar({ antes: { ...soOAlcool, retrato: trocado }, depois: { alcool: 'nao' } })).toMatchObject({ em: EM, mudou: null });
+  });
+
+  it('tirar a conferência dos alérgenos e manter o "não contém álcool" mantém o retrato', () => {
+    expect(gravar({ antes: { alcool: 'nao' }, depois: soOAlcool })).toBeUndefined();
+  });
+});
+
 describe('a leitura', () => {
-  const insumo = (o: Partial<Parameters<typeof trocaDoInsumo>[0]> = {}) => trocaDoInsumo({ marcacao: m(['Trigo']), rotulo: retrato(), marcas: ['Panco'], fornecedorId: 'f1', ...o });
+  const insumo = (o: Partial<Parameters<typeof trocaDoInsumo>[0]> = {}) => trocaDoInsumo({ marcacao: m(['Trigo']), alcool: null, rotulo: retrato(), marcas: ['Panco'], fornecedorId: 'f1', ...o });
 
   it('vale a troca carimbada; sem ela, a comparação pega a troca que veio por outro caminho', () => {
     expect(insumo()).toBeNull();

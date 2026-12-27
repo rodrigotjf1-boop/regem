@@ -27,8 +27,10 @@ import {
 import { arredondarEstoque, CASAS_INFORMADO, chaveUnidade, fatorParaEstoque, type Conversao } from '../../common/conversao-unidade';
 import { chaveNome, limparMarcas, limparNome } from './produto-nome';
 import { lerMarcacaoDeAlergenos } from '../../common/alergenos';
+import { alcoolDoDto, avisosDaLinhaDoInsumo, avisosDoInsumoMudado, avisosDoInsumoNovo, type MudancaDosAvisos } from './avisos-do-insumo';
 import { produtosComEntradaForaDoCusto } from '../../common/custo-fora-da-faixa';
 import { apelidosDeUnidade, conferirConversoes, exigirUnidade, normalizarUnidade, UNIDADES_ESTOQUE } from './unidades';
+import { ConferirRotuloDto } from './dto/conferir-rotulo.dto';
 import { CreateItemDto } from './dto/create-item.dto';
 import { CreateMovimentoDto } from './dto/create-movimento.dto';
 import { furoCmv } from '../../common/regras-negocio';
@@ -152,6 +154,9 @@ export class EstoqueService {
     const unidadeId = atual ?? dto.unidadeId ?? null;
     // Fornecedor principal: 1º da lista N:N, ou o campo legado.
     const principal = dto.fornecedorIds?.length ? dto.fornecedorIds[0] : dto.fornecedorId;
+    const marcas = limparMarcas(dto.marcas);
+    const alergenos = alergenosDoDto(dto.alergenos) ?? null;
+    const alcool = alcoolDoDto(dto.alcool) ?? null;
     const row = await this.db.transaction(async (tx) => {
       await this.travarNomes(tx, tenantId);
       await this.exigirNomeLivre(tx, tenantId, nome, unidadeId);
@@ -162,6 +167,7 @@ export class EstoqueService {
         : null;
       await exigirCategoriaAtiva(tx, tenantId, dto.categoriaItemId); // H2: só a categoria ativa desta empresa, travada
       await exigirFornecedoresDaEmpresa(tx, tenantId, [principal, ...(dto.fornecedorIds ?? [])]); // V130: só fornecedor desta empresa
+      const avisos = await avisosDoInsumoNovo(tx, tenantId, { marcacao: alergenos, alcool, marcas, fornecedores: [principal, ...(dto.fornecedorIds ?? [])] }, ator?.colaboradorId ?? null);
       const [novo] = await tx
         .insert(itemEstoque)
         .values({
@@ -169,8 +175,9 @@ export class EstoqueService {
           unidadeId: unidadeId ?? undefined,
           nome,
           nomeComercial: limparNome(dto.nomeComercial) || null,
-          marcas: limparMarcas(dto.marcas),
-          alergenos: alergenosDoDto(dto.alergenos) ?? null,
+          marcas,
+          alergenos,
+          ...avisos, // contém álcool e o retrato do rótulo conferido (mig 628)
           fichaId,
           unidadeMedida,
           estoqueMinimo:
@@ -369,6 +376,8 @@ export class EstoqueService {
     );
     let fichasAjustadas = 0;
     let vinculosAjustados = 0;
+    const alcool = alcoolDoDto(dto.alcool);
+    let mudancaDosAvisos: MudancaDosAvisos | null = null;
     const row = await this.db.transaction(async (tx) => {
       // A TROCA DA UNIDADE PRINCIPAL e o movimento do mesmo insumo em FILA (EST-R1-23 da auditoria do Estoque, 04/12/2026): a
       // conferência do histórico (abaixo) era feita sem trava — a entrada de 10 kg gravada entre ela e a gravação da troca virava
@@ -499,6 +508,24 @@ export class EstoqueService {
         patch.setorId = setores.setorId;
         if (setores.setoresExtras !== undefined) patch.setoresExtras = setores.setoresExtras;
       }
+      // CONTÉM ÁLCOOL e O RÓTULO CONFERIDO (mig 628): entrou marca ou fornecedor que ninguém conferiu, e os pratos que usam este insumo
+      // voltam para "falta conferir". Lido com a linha travada, depois das conferências.
+      const avisos = await avisosDoInsumoMudado(
+        tx,
+        tenantId,
+        id,
+        {
+          marcacao: patch.alergenos as ReturnType<typeof alergenosDoDto> | undefined,
+          alcool,
+          marcas: patch.marcas as string[] | undefined,
+          fornecedorIds: dto.fornecedorIds,
+          fornecedorId: dto.fornecedorId,
+          conferiu: dto.rotuloConferido === true,
+        },
+        ator?.colaboradorId ?? null,
+      );
+      Object.assign(patch, avisos.patch);
+      mudancaDosAvisos = avisos.mudou;
       const [salvo] = await tx.update(itemEstoque).set(patch).where(doItem).returning();
       if (!salvo) throw new NotFoundException('Item não encontrado');
       if (minimoDaLoja) await gravarEstoqueMinimoDaLoja(tx, tenantId, id, atual!, Number(dto.estoqueMinimo)); // EST-R3-08
@@ -527,9 +554,42 @@ export class EstoqueService {
       acao: 'item_editado',
       entidadeTipo: 'item_estoque',
       entidadeId: id,
+      ...(mudancaDosAvisos ? { detalhe: { nome: row.nome, avisos: mudancaDosAvisos } } : {}),
       origem: 'web',
     });
     return { ...row, fichasAjustadas, vinculosAjustados };
+  }
+
+  /**
+   * "Conferi o rótulo" (mig 628), da tela Avisos ao cliente: só os avisos do insumo, e a conferência passa a valer para as marcas e os
+   * fornecedores de agora. O insumo compartilhado pela rede também se confere com uma loja escolhida: quem tem a embalagem na mão está
+   * na loja. O resto do cadastro dele continua como em `updateItem`.
+   */
+  async conferirRotulo(tenantId: string, id: string, dto: ConferirRotuloDto, atual: string | null, ator: Ator) {
+    const marcacao = dto.alergenos === undefined ? undefined : alergenosDoDto(dto.alergenos);
+    const alcool = alcoolDoDto(dto.alcool);
+    const { item, mudou } = await this.db.transaction(async (tx) => {
+      const avisos = await avisosDoInsumoMudado(tx, tenantId, id, { marcacao, alcool, conferiu: true }, ator.colaboradorId ?? null);
+      const [salvo] = await tx
+        .update(itemEstoque)
+        .set({ ...(marcacao !== undefined ? { alergenos: marcacao } : {}), ...avisos.patch, updatedAt: new Date() })
+        .where(and(eq(itemEstoque.id, id), eq(itemEstoque.tenantId, tenantId), condUnidadeOuRede(itemEstoque.unidadeId, atual), isNull(itemEstoque.deletedAt)))
+        .returning({ id: itemEstoque.id, nome: itemEstoque.nome });
+      if (!salvo) throw new NotFoundException('Item não encontrado');
+      return { item: salvo, mudou: avisos.mudou };
+    });
+    await this.auditoria.registrar({
+      tenantId,
+      atorId: ator.colaboradorId,
+      atorPerfil: ator.categoria,
+      tipo: 'estoque',
+      acao: 'rotulo_conferido',
+      entidadeTipo: 'item_estoque',
+      entidadeId: id,
+      detalhe: { nome: item.nome, avisos: mudou },
+      origem: 'web',
+    });
+    return item;
   }
 
   // A linha de ficha guarda a quantidade JÁ na unidade do estoque (2 fatias de um bacon em kg
@@ -904,8 +964,9 @@ export class EstoqueService {
       select i.id, i.nome, i.unidade_medida as "unidadeMedida", i.unidade_id as "unidadeId",
              -- Como o produto é comprado e as marcas dele (mig 311); o nome continua o da ficha.
              i.nome_comercial as "nomeComercial", i.marcas,
-             -- Alérgenos pelo rótulo (mig 454): a gaveta mostra e edita; null = ninguém conferiu.
-             i.alergenos,
+             -- Alérgenos pelo rótulo (mig 454): a gaveta mostra e edita; null = ninguém conferiu. Contém álcool e o retrato da
+             -- conferência (mig 628): o retrato não vai à tela, só o que ele diz.
+             i.alergenos, i.alcool, i.rotulo,
              -- Feito na loja (mig 314): a ficha que o produz — só a que ainda existe.
              ft.id as "fichaId", ft.nome as "fichaNome",
              sum(${sqlMinimoDaLoja}) as "estoqueMinimo",
@@ -1004,7 +1065,7 @@ export class EstoqueService {
     const lojas = await contarLojas(this.db, tenantId);
     // Valor em estoque = Σ saldo × custo médio de cada loja (derivado, nunca armazenado).
     // Valores em R$ (custo médio e valor) são financeiros → só presidente/C&O.
-    return rows.map((r: any) => {
+    return rows.map(({ rotulo, ...r }: any) => {
       // Lista completa de fornecedores, o principal primeiro; cai nele quando ainda não há N:N.
       const fornecedorIds = [
         ...new Set([r.fornecedorId, ...(fornPorItem.get(r.id) ?? [])].filter((f): f is string => !!f)),
@@ -1012,6 +1073,7 @@ export class EstoqueService {
       const setorIds = setoresDe(r);
       return {
         ...r,
+        ...avisosDaLinhaDoInsumo({ ...r, rotulo }),
         unidadeLista: normalizarUnidade(r.unidadeMedida), // idem conversões: "L" → litro
         custoFicha: custoPelaFicha.get(r.id) ?? null,
         custoMedio: verFin ? r.custoMedio : null,

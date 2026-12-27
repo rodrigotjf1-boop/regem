@@ -172,6 +172,9 @@ export class CreateProdutoDto {
   @IsOptional() @IsArray() @IsString({ each: true }) selos?: string[];
   // Ajuste à mão dos alérgenos (mig 454, A3): só soma ao que vem da ficha; null limpa, ausente mantém.
   @IsOptional() @IsObject() alergenosAjuste?: Record<string, unknown> | null;
+  // As duas marcas do próprio prato (mig 628): ausente mantém; null = ninguém disse (e nunca "sem álcool").
+  @IsOptional() @IsIn(['sim', 'nao'], { message: 'Contém álcool: responda sim, não ou deixe sem resposta.' }) alcool?: 'sim' | 'nao' | null;
+  @IsOptional() @IsBoolean({ message: 'Cru ou mal passado: responda sim, não ou deixe sem resposta.' }) cru?: boolean | null;
   // Canais de integração (delivery) em que o produto está pausado (mig 150).
   @IsOptional() @IsArray() @IsString({ each: true }) canaisPausados?: string[];
   // iFood pelo Orzuni (mig 369). Conferidos no serviço, com o motivo em pt-BR (`precoIfoodDoPedido`,

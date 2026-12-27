@@ -530,6 +530,10 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'PUT /api/v1/cozinha/ajustes', marca: 'tela', frase: 'ajustes da cozinha: ligar a rotina e mudar as horas, a faixa e o tempo de guardar' },
   { rota: 'POST /api/v1/cozinha/equipamentos', marca: 'tela', frase: 'ajustes da cozinha: incluir um equipamento para medir' },
   { rota: 'PUT /api/v1/cozinha/equipamentos/{id}', marca: 'tela', frase: 'ajustes da cozinha: mudar um equipamento, as horas e a faixa dele, ou tirar de uso' },
+  // Cadastros › Cardápio › Avisos ao cliente (Segurança dos alimentos, fase S2, mig 628). `tela`: o rótulo se confere com ele na mão.
+  { rota: 'POST /api/v1/rotulos/foto', marca: 'tela', frase: 'avisos ao cliente: ler a foto do rótulo e propor o que marcar' },
+  { rota: 'POST /api/v1/rotulos/foto/da-loja', marca: 'interna', frase: 'avisos ao cliente: a leitura da foto pedida pelo servidor da loja' },
+  { rota: 'POST /api/v1/estoque/itens/{id}/rotulo', marca: 'tela', frase: 'avisos ao cliente: gravar o que o rótulo de um insumo diz (alérgenos e álcool), conferido por uma pessoa' },
   // Financeiro › Notas fiscais › Conferência (fase FR1, mig 614), num bloco só. As leituras ficam `tela`: na conversa, quem
   // responde é a consulta `conferencia_fiscal` (FR4), pelo mesmo serviço. O que corrige o cadastro é `pin` e fica fora das tarefas
   // abertas: a conversa corrige por `corrigir_fiscal` e `corrigir_confirmados`, com as recusas da tela.
