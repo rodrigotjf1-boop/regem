@@ -368,6 +368,8 @@ const PUSH_TABLES = [
   { tabela: 'manutencao_servico', cursor: 'updated_at' },
   { tabela: 'manutencao_registro', cursor: 'updated_at' },
   { tabela: 'aparelho_parada', cursor: 'updated_at' },
+  // A prova da entrada de cada destilado (mig 635): a chave da nota, as fotos, o lote e as duas pessoas, anotados aqui no recebimento.
+  { tabela: 'destilado_entrada', cursor: 'updated_at' },
   { tabela: 'atendimento_chamado', cursor: 'atualizado_em' },
   // O "São dois pedidos" do pedido igual (mig 360): confirmado aqui, sobe; a linha tem o id pela chave do pedido.
   { tabela: 'pedido_repetido_ok', cursor: 'updated_at' },
@@ -4553,6 +4555,9 @@ const SO_NUVEM = new Set([
   'compra_rascunho_item',
   'compra_rascunho_loja',
   'compra_envio',
+  // O que chegou diferente e a licença de cada fornecedor (mig 635, no bloco que só roda na nuvem): saem dos recebimentos que a loja manda.
+  'compra_diferenca',
+  'compra_licenca',
   'compra_pin',
   'conab_preco',
   'conab_leitura',

@@ -175,6 +175,9 @@ export const TABELAS_SYNC: TabelaSync[] = [
   { tabela: 'manutencao_servico', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'manutencao_registro', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'aparelho_parada', direcao: 'ambos', cursor: 'updated_at' },
+  // A prova da entrada de cada destilado (mig 635): nasce onde a mercadoria foi recebida, na loja ou na nuvem, e a mesma nota não pode
+  // entrar duas vezes por pontas diferentes → SOBE E DESCE. O id vem de quem recebeu; só muda quando o recebimento é desfeito.
+  { tabela: 'destilado_entrada', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'atendimento_chamado', direcao: 'ambos', cursor: 'atualizado_em' },
   { tabela: 'alerta_estoque', direcao: 'ambos', cursor: 'atualizado_em' },
   // Cupom: criado na nuvem (campanha/marketing) e precisa ser honrado no PDV local —
@@ -600,6 +603,8 @@ export const TABELAS_DESDE_ZERO = new Set<string>([
   'cozinha_amostra',
   // A manutenção preventiva (mig 627): idem (poucas linhas; a última limpeza pode ser de um ano atrás, fora da janela do espelho).
   'manutencao_config', 'manutencao_servico', 'manutencao_registro', 'aparelho_parada',
+  // A prova dos destilados (mig 635): idem (uma linha por entrada de destilado; a garrafa pode ficar meses na prateleira).
+  'destilado_entrada',
 ]);
 
 // RESTAURAÇÃO (nuvem → edge, SÓ sob demanda): tabelas TRANSACIONAIS que podem ter
@@ -721,6 +726,8 @@ export const LOJA_COLUNA = new Set<string>([
   'cozinha_amostra',
   // A manutenção preventiva (mig 627): idem.
   'manutencao_config', 'manutencao_servico', 'manutencao_registro', 'aparelho_parada',
+  // A prova dos destilados (mig 635): acompanha o recebimento da loja.
+  'destilado_entrada',
 ]);
 
 export const LOJA_PELO_PAI: Record<string, (uid: string) => SQL> = {
