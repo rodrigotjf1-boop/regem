@@ -38996,6 +38996,645 @@
         ]
       }
     },
+    "/api/v1/dados-da-loja/pedidos": {
+      "get": {
+        "operationId": "DadosDaLojaController_listar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      },
+      "post": {
+        "operationId": "DadosDaLojaController_criar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}": {
+      "get": {
+        "operationId": "DadosDaLojaController_abrir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/saidas/{id}": {
+      "get": {
+        "operationId": "DadosDaLojaController_abrirSaida",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/no-atendimento": {
+      "get": {
+        "operationId": "DadosDaLojaController_noAtendimento",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/equipe": {
+      "get": {
+        "operationId": "DadosDaLojaController_equipe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pin": {
+      "get": {
+        "operationId": "DadosDaLojaController_comoPedirOPin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/cadastro": {
+      "post": {
+        "operationId": "DadosDaLojaController_ligar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/fechar": {
+      "post": {
+        "operationId": "DadosDaLojaController_fechar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/codigo": {
+      "post": {
+        "operationId": "DadosDaLojaController_mandarOCodigo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/conferir-codigo": {
+      "post": {
+        "operationId": "DadosDaLojaController_conferirOCodigo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/documento": {
+      "post": {
+        "operationId": "DadosDaLojaController_documento",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/separei": {
+      "post": {
+        "operationId": "DadosDaLojaController_separei",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/lembrar": {
+      "post": {
+        "operationId": "DadosDaLojaController_lembrar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/entregar-gravacao": {
+      "post": {
+        "operationId": "DadosDaLojaController_entregarAGravacao",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/pedido-assinado": {
+      "get": {
+        "operationId": "DadosDaLojaController_pedidoAssinado",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/cashback": {
+      "post": {
+        "operationId": "DadosDaLojaController_avisarDoCashback",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/apagar": {
+      "post": {
+        "operationId": "DadosDaLojaController_apagar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/copia": {
+      "post": {
+        "operationId": "DadosDaLojaController_entregarACopia",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      },
+      "get": {
+        "operationId": "DadosDaLojaController_copiaImpressa",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/pedidos/{id}/prova": {
+      "get": {
+        "operationId": "DadosDaLojaController_prova",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/dados-da-loja/ajustes": {
+      "get": {
+        "operationId": "DadosDaLojaController_verAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      },
+      "put": {
+        "operationId": "DadosDaLojaController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "DadosDaLoja"
+        ]
+      }
+    },
+    "/api/v1/publico/dados/{endereco}": {
+      "get": {
+        "operationId": "CopiaPublicaController_ver",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "CopiaPublica"
+        ]
+      }
+    },
+    "/api/v1/publico/dados/{endereco}/abrir": {
+      "post": {
+        "operationId": "CopiaPublicaController_abrir",
+        "parameters": [
+          {
+            "name": "endereco",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "CopiaPublica"
+        ]
+      }
+    },
     "/api/v1/agenda-obrigacoes": {
       "get": {
         "operationId": "AgendaObrigacoesController_listar",
