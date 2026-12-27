@@ -131,7 +131,7 @@ const ABRE = 8 * 60;
 const FECHA = 18 * 60;
 /** "1 dia" é um dia comercial inteiro: a mesma hora do dia útil seguinte. */
 const MINUTOS: Readonly<Record<ResponderEm, number>> = { '2h': 120, '4h': 240, '1d': FECHA - ABRE };
-const minutosDe = (hora: string): number => Number(hora.slice(0, 2)) * 60 + Number(hora.slice(3, 5));
+export const minutosDe = (hora: string): number => Number(hora.slice(0, 2)) * 60 + Number(hora.slice(3, 5));
 const horaDe = (m: number): string => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 
 /** Até quando esperar a resposta, contando só das 8h às 18h de segunda a sexta. `feriados`: os dias em que o comércio não atende. */
