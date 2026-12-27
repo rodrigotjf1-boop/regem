@@ -6,6 +6,7 @@ import { provaDasRespostas } from './respostas-pg.teste-spec';
 import { provaDosPontos } from './pontos-pg.teste-spec';
 import { provaDoQueMostrar } from './mostrar-pg.teste-spec';
 import { provaDeQuemVe } from './quem-ve-pg.teste-spec';
+import { provaDoRoteiro } from './do-roteiro-pg.teste-spec';
 import { provaDasVisitas } from './visitas-pg.teste-spec';
 
 // A área inteira com Postgres, num banco só: montar todas as migrations no modo da nuvem é o que leva tempo, e as tabelas daqui são `@cloud-only`.
@@ -30,4 +31,5 @@ descrever('quando o fiscal chega (Postgres com todas as migrations)', () => {
   provaDoQueMostrar(() => banco.url);
   provaDeQuemVe(() => banco.url);
   provaComVencimentos(() => banco.url);
+  provaDoRoteiro(() => banco.url);
 });

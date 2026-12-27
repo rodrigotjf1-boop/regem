@@ -126,6 +126,7 @@ export async function abrirALoja(url: string) {
   const NOME = `fiscalizacao-${process.pid}-${randomInt(1_000_000)}`;
   const pool = new Pool({ connectionString: url, max: 12, application_name: NOME });
   const q = (texto: string, valores: any[] = []): Promise<any[]> => pool.query(texto, valores).then((r) => r.rows);
+  const [{ aberta }] = await q(`select clock_timestamp()::text as aberta`);
   const [T, OUTRA] = [randomUUID(), randomUUID()];
   const [CENTRO, NORTE, DA_OUTRA] = [randomUUID(), randomUUID(), randomUUID()];
   await q(`insert into empresa (id, nome) values ($1, 'Teste fiscalização'), ($2, 'Outra empresa')`, [T, OUTRA]);
@@ -165,7 +166,10 @@ export async function abrirALoja(url: string) {
       await c.query(`set local session_replication_role = 'replica'`);
       await fn(c);
     });
-  /** O relógio do Regem vai para `quando`, e o que o banco carimbar com o de hoje vai junto: a história de dezembro a abril de 2027 cabe num teste. */
+  /**
+   * O relógio do Regem vai para `quando`, e o que o banco carimbar com o de hoje vai junto: a história de dezembro a abril de 2027 cabe num teste. Dois passos na mesma
+   * hora continuam na ordem em que aconteceram: o tempo desde que a loja abriu entra encolhido, em milésimos.
+   */
   const noDia = async <R>(quando: Date, fn: () => Promise<R>): Promise<R> => {
     const antes = new Date();
     const [{ desde }] = await q(`select clock_timestamp()::text as desde`);
@@ -177,8 +181,8 @@ export async function abrirALoja(url: string) {
         for (const [tabela, colunas] of Object.entries(CARIMBOS))
           for (const col of colunas)
             await c.query(
-              `update ${tabela} set ${col} = $2::timestamptz + (${col} - $3::timestamptz) where tenant_id = any($1::uuid[]) and ${col} between $3::timestamptz and clock_timestamp()`,
-              [[T, OUTRA], quando, desde],
+              `update ${tabela} set ${col} = $2::timestamptz + (${col} - $4::timestamptz) / 50 where tenant_id = any($1::uuid[]) and ${col} between $3::timestamptz and clock_timestamp()`,
+              [[T, OUTRA], quando, desde, aberta],
             );
       });
       jest.setSystemTime(antes);
@@ -221,14 +225,14 @@ export async function abrirALoja(url: string) {
     }
   };
   /** O auto de exemplo do leitor (ciência em 21/12/2026, 15 dias, multa de R$ 4.200,00): a foto chega à caixa, e o presidente guarda com a ficha lida. */
-  const peloLeitor = (quem: AuthUser = sergio, chegou = '2026-12-21'): Promise<{ id: string; papelId: string }> =>
+  const peloLeitor = (quem: AuthUser = sergio, chegou = '2026-12-21'): Promise<{ id: string; papelId: string; lida: any; guardou: any }> =>
     comLeitor(async () => {
       ia.papel = AUTO;
       const folhas = [AUTO.paginas[0], [...AUTO.paginas[1], `Via ${randomUUID()}`]];
       const id = await mandar(quem, { recebidoDia: chegou, orgao: 'vigilancia', lojaId: quem.unidadeId ?? CENTRO }, { buffer: pdfDeTeste(folhas), originalname: 'auto.pdf' });
       const lida: any = await s.leitor.lerMandado(sergio, null, id, {});
-      const { id: papelId } = await s.leitor.guardar(sergio, null, { mandadoId: id, tipo: lida.tipo, ficha: JSON.stringify(lida.leitura.ficha) } as any);
-      return { id, papelId };
+      const guardou: any = await s.leitor.guardar(sergio, null, { mandadoId: id, tipo: lida.tipo, ficha: JSON.stringify(lida.leitura.ficha) } as any);
+      return { id, papelId: guardou.id, lida: lida.leitura, guardou };
     });
   /** A loja manda a foto e o presidente confere, cada um pela porta dele. */
   const guardar = async (o: PapelDeProva): Promise<Guardado & { papelId: string }> => {

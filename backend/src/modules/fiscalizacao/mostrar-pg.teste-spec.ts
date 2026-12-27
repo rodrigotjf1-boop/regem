@@ -4,55 +4,29 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type { AuthUser } from '../../auth/auth-user';
 import { CardapioPapelService } from '../cardapio-papel/cardapio-papel.service';
-import { LojaDoFiscal, abrirALoja, codigo, em, insere, pararORelogio, soltarORelogio, umPapel } from './a-loja-do-fiscal.teste-spec';
+import { LojaDoFiscal, abrirALoja, codigo, insere, pararORelogio, soltarORelogio } from './a-loja-do-fiscal.teste-spec';
 import { ORGAOS, type Orgao } from './fiscalizacao.regras';
 import { PapeisParaMostrarService } from './mostrar.service';
+import { OQueALojaTem, semearOQueALojaTem } from './o-que-a-loja-tem.teste-spec';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // OS PAPÉIS PARA MOSTRAR com o banco (QF2): cada linha lida de onde o papel já mora. A Loja Norte é a do protótipo; a do Centro não tem nada guardado.
 
-const FOLHA = { tipo: 'mesa', letra: 'normal', descricao: false, adicionais: false, alergenos: false, taxaServico: true, pausados: false, categorias: null };
-
 export function provaDoQueMostrar(url: () => string): void {
   describe('os papéis para mostrar', () => {
     let l: LojaDoFiscal;
     let alvara: string;
+    let guardar: OQueALojaTem['guardar'];
     const doOrgao = (u: AuthUser, orgao: Orgao, lojaId?: string) => l.mostrar.listar(u, u.unidadeId ?? null, { orgao, ...(lojaId ? { lojaId } : {}) });
     const linhas = async (u: AuthUser, orgao: Orgao, lojaId?: string) => (await doOrgao(u, orgao, lojaId)).papeis.map((p) => [p.id, p.rotulo, p.sub]);
-    const guardar = async (tipo: string, nome: string, venceEm: string, mudar: Record<string, unknown> = {}): Promise<string> =>
-      (await l.vencimentos.guardar(l.sergio, null, { unidadeId: l.NORTE, tipo, nome, venceEm, folgaDias: 30, ...mudar } as any, umPapel())).id;
 
     beforeAll(async () => {
       pararORelogio();
       l = await abrirALoja(url());
-      await guardar('licenca_sanitaria', 'Licença sanitária', '2027-09-30');
-      await guardar('pragas', 'Dedetização', '2027-06-01');
-      await guardar('caixa_dagua', "Caixa-d'água", '2027-07-10');
-      await guardar('avcb', 'AVCB', '2028-11-12');
-      await guardar('extintores', 'Extintores', '2027-10-20');
-      alvara = await guardar('alvara', 'Alvará', '2027-12-10');
+      ({ alvara, guardar } = await semearOQueALojaTem(l));
       // Os que nunca se mostram: nem buscados eles são.
       for (const [tipo, nome] of [['seguro', 'SEGURO-DA-LOJA'], ['aluguel', 'CONTRATO-DO-PONTO'], ['socio', 'CONTRATO-SOCIAL'], ['auto_infracao', 'AUTO-DA-VIGILANCIA']]) await guardar(tipo, nome, '2027-12-01');
-
-      // A cozinha: 30 e 31/03 com uma medida só das quatro; abril, todas as que já passaram.
-      const camara = randomUUID();
-      await insere(l.pool, 'aparelho', { id: camara, tenant_id: l.T, unidade_id: l.NORTE, nome: 'Câmara fria', tipo: 'frio' });
-      await insere(l.pool, 'cozinha_config', { id: randomUUID(), tenant_id: l.T, unidade_id: l.NORTE, ligada: true });
-      await insere(l.pool, 'cozinha_rotina', { id: randomUUID(), tenant_id: l.T, unidade_id: l.NORTE, aparelho_id: camara, desde: em('2027-03-30', '00:00'), horas: JSON.stringify(['10:00', '17:00']), limite: 5 });
-      await l.q(
-        `insert into cozinha_medida (id, tenant_id, unidade_id, aparelho_id, valor, limite, medido_em)
-         select gen_random_uuid(), $1, $2, $3, 3.4, 5, (d::date::text || ' ' || h || ':00-03')::timestamptz
-           from generate_series('2027-03-30'::date, '2027-04-07'::date, interval '1 day') d, unnest(array['10:00', '17:00']) h where d::date <> '2027-03-31' and not (d::date = '2027-03-30' and h = '17:00')`,
-        [l.T, l.NORTE, camara],
-      );
-
-      await insere(l.pool, 'cardapio_papel', { tenant_id: l.T, tipo: 'mesa', chave: 'mesa|todas', opcoes: JSON.stringify(FOLHA), precos: '[]', criado_em: em('2027-03-02', '23:30') });
-      await insere(l.pool, 'comanda', { tenant_id: l.T, unidade_id: l.NORTE, status: 'fechada', taxa_servico_pct: 10, fechada_em: em('2027-04-01', '22:00') });
-      for (const [loja, data] of [[l.NORTE, '2027-03-01'], [l.NORTE, '2027-04-05'], [l.NORTE, '2027-02-28'], [l.CENTRO, '2027-04-05']]) await insere(l.pool, 'recebimento', { tenant_id: l.T, unidade_id: loja, data });
-      let nsr = 0;
-      for (const [quem, quando] of [[l.paulo, em('2027-03-01', '00:10')], [l.paulo, em('2027-04-02')], [l.marina, em('2027-04-02')], [l.sonia, em('2027-02-28', '23:50')]] as [AuthUser, Date][])
-        await insere(l.pool, 'ponto_marcacao', { tenant_id: l.T, unidade_id: l.NORTE, colaborador_id: quem.colaboradorId, nsr: ++nsr, tipo: 'entrada', marcado_em: quando });
     }, 60_000);
     afterAll(async () => {
       await l?.fechar();

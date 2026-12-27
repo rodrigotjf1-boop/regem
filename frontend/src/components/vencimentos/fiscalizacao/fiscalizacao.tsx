@@ -1,0 +1,132 @@
+'use client';
+
+import { useRef, useState } from 'react';
+import { apiFiscal } from '@/lib/api-fiscalizacao';
+import type { OpcoesDeVencimentos } from '@/lib/api-vencimentos';
+import type { FiltroDaSituacao, ListaDoPresidente } from '@/lib/fiscalizacao';
+import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
+import { EmptyState } from '@/components/ui/empty-state';
+import { FiltroBusca, Filtros, FiltroSelect } from '@/components/ui/lista';
+import { BOTAO_DO_PE } from '@/components/financeiro/contas/pecas';
+import { Carregando, DeAntes, NaoAbriu, useBusca, useLista } from '../governo/leitura';
+import { GavetaDoCaso } from './gaveta-do-caso';
+import { GuardarOPapel } from './guardar-o-papel';
+import { PapeisDoFiscal } from './lista-do-presidente';
+import { ParteDoGerente } from './parte-do-gerente';
+import { useFocoDeVolta } from './pecas';
+
+// VENCIMENTOS › FISCALIZAÇÃO (protótipo `mockups/regem-quando-o-fiscal-chega.html`, "Prazos"; QF-1 a QF-14; mig 633): os papéis que o fiscal deixou, cada um com o último dia
+// e o dia seguro. O servidor decide o que cada um vê: a resposta do gerente já vem só com a parte dele, e a tela mostra uma ou outra pelo `papel` que ele devolve.
+
+/** O título da parte: para cá volta o foco quando o que o tinha saiu da tela. */
+export const TITULO_DA_PARTE = 'fiscal-titulo';
+
+export function Fiscalizacao({ presidente, opcoes, inicial, aoMudarPapel, aoAjustar }: {
+  presidente: boolean;
+  /** Com o leitor de documentos ligado, é ele que lê o prazo no papel. */
+  opcoes: OpcoesDeVencimentos | null;
+  /** O papel que o endereço pediu para abrir. */
+  inicial: string | null;
+  /** Algo mudou num papel: a lista de Vencimentos lê de novo. */
+  aoMudarPapel: () => void;
+  aoAjustar: () => void;
+}) {
+  const [situacao, setSituacao] = useState<FiltroDaSituacao>('todos');
+  const [lojaId, setLojaId] = useState('');
+  const { busca, setBusca, aplicada, limpar: limparBusca } = useBusca();
+  const [vez, setVez] = useState(0);
+  const [aberto, setAberto] = useState<string | null>(presidente ? inicial : null);
+  const [mandando, setMandando] = useState(false);
+  const { l, carregar } = useLista((f) => apiFiscal.listar(f), { situacao, busca: aplicada, lojaId }, vez);
+  // Os filtros continuam na tela, com as lojas da última leitura boa, quando uma leitura falha.
+  const ultima = useRef<ListaDoPresidente | null>(null);
+
+  const reler = () => setVez((n) => n + 1);
+  const vouAgir = useFocoDeVolta(TITULO_DA_PARTE, l);
+  const mudou = () => {
+    vouAgir();
+    reler();
+    aoMudarPapel();
+  };
+  const limpar = () => {
+    setSituacao('todos');
+    setLojaId('');
+    limparBusca();
+  };
+
+  const lida = l.tipo === 'ok' ? l.v : null;
+  const doPresidente = lida?.papel === 'presidente' ? lida : null;
+  const doGerente = lida?.papel === 'gerente' ? lida : null;
+  if (doPresidente) ultima.current = doPresidente;
+  const conhecida = doPresidente ?? ultima.current;
+  const lojas = (doPresidente ?? doGerente ?? conhecida)?.lojas ?? [];
+  // A resposta que não é de nenhum dos dois não é lista vazia: ninguém pode achar que não há papel.
+  const falhou = l.tipo === 'erro' || (l.tipo === 'ok' && !doPresidente && !doGerente);
+
+  const filtros = conhecida && (
+    <Filtros>
+      <FiltroBusca id="fiscal-busca" valor={busca} aoMudar={setBusca} placeholder="Buscar órgão, número ou assunto" />
+      {conhecida.lojas.length > 1 && (
+        <FiltroSelect id="fiscal-filtro-loja" rotulo="Loja" todos="Todas as lojas" opcoes={conhecida.lojas.map((x) => ({ v: x.id, rotulo: x.nome }))} valor={lojaId} aoMudar={setLojaId} />
+      )}
+    </Filtros>
+  );
+
+  return (
+    <div className="space-y-5">
+      <h2 id={TITULO_DA_PARTE} tabIndex={-1} className="sr-only">
+        Fiscalização
+      </h2>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant={presidente ? 'default' : 'outline'}
+          className={BOTAO_DO_PE}
+          disabled={!lojas.length}
+          onClick={() => {
+            // O dia e a hora da loja são os da última leitura: ela é refeita aqui.
+            reler();
+            setMandando(true);
+          }}
+        >
+          {presidente ? 'Guardar um papel' : 'Mandar um papel ao presidente'}
+        </Button>
+        {presidente && (
+          <Button type="button" variant="outline" onClick={aoAjustar}>
+            Ajustes
+          </Button>
+        )}
+      </div>
+
+      {l.tipo === 'lendo' && <Carregando oQue={presidente ? 'Carregando os papéis do fiscal…' : 'Carregando a sua parte…'} />}
+      {falhou && (
+        <div className="space-y-3">
+          {filtros}
+          <NaoAbriu tentar={carregar}>
+            {presidente
+              ? 'Não consegui carregar os papéis agora. Os prazos seguem contando, e o aviso do dia seguro sai do mesmo jeito.'
+              : 'Não consegui carregar a sua parte agora. Tente de novo em um minuto.'}
+          </NaoAbriu>
+        </div>
+      )}
+      {l.tipo === 'ok' && !falhou && (
+        <div className={cn('space-y-4', JSON.stringify(l.filtros) !== JSON.stringify({ situacao, busca: aplicada, lojaId }) && 'opacity-70')}>
+          {l.velha && <DeAntes tentar={carregar} />}
+          {doPresidente &&
+            (doPresidente.faixa ? (
+              <PapeisDoFiscal d={doPresidente} situacao={situacao} filtros={filtros} aoEscolher={setSituacao} aoLimpar={limpar} aoAbrir={setAberto} />
+            ) : (
+              <EmptyState title="Nenhum fiscal por aqui ainda" description="Já tem um papel guardado na gaveta? Fotografe, e eu conto o prazo." />
+            ))}
+          {doGerente && <ParteDoGerente d={doGerente} voltarPara={TITULO_DA_PARTE} aoMudar={mudou} />}
+        </div>
+      )}
+
+      {aberto && presidente && <GavetaDoCaso key={aberto} id={aberto} opcoes={opcoes} aoAbrir={setAberto} aoFechar={() => setAberto(null)} aoMudar={mudou} />}
+      {mandando && (
+        <GuardarOPapel presidente={presidente} lojas={lojas} voltarPara={TITULO_DA_PARTE} aoAbrir={setAberto} aoFechar={() => setMandando(false)} aoMudar={mudou} />
+      )}
+    </div>
+  );
+}

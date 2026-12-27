@@ -1,12 +1,14 @@
 import { SQL, sql } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
 import { idDoAutor, nomeDoAutor as nomeEscrito } from '../../common/autor-da-acao';
+import { somarDias } from '../../common/data';
+import { feriadosDaLoja } from '../../common/dia-util';
 import { fiscalizacaoLigada } from '../../common/fiscalizacao-ligada';
 import { SO_O_PRESIDENTE_LE } from '../auditoria/auditoria.service';
 import { diasEntre } from '../perfil-cliente/calendario-regra';
 import { CasoDoBanco, lerCasos, lerPontos } from './casos.leitura';
 import { Autor, anotar, linhas, lojasVisiveis, nomeDoAutor, type Executor } from './fiscalizacao.comum';
-import { orgaoPeloNome, soArruma } from './fiscalizacao.regras';
+import { momentoSeguro, orgaoPeloNome, soArruma, type Momento } from './fiscalizacao.regras';
 import { tirarDaLista } from './na-lista-da-loja';
 import { lerAjustes } from './os-ajustes';
 
@@ -25,7 +27,35 @@ const autorDe = (u: AuthUser): Autor => ({ tenantId: u.tenantId, colaboradorId: 
 /** A data e a folga do papel, pela conta da peça. O que a loja tem de arrumar não é a validade do papel. */
 export function noPapel(c: CasoDoBanco): { venceEm: string | null; folgaDias: number | null } {
   if (soArruma(c) || !c.ultimo || !c.seguro) return { venceEm: null, folgaDias: c.folgaDias };
-  return { venceEm: c.ultimo.dia, folgaDias: Math.min(365, Math.max(0, diasEntre(c.seguro.dia, c.ultimo.dia))) };
+  return { venceEm: c.ultimo.dia, folgaDias: diasAntes(c.seguro, c.ultimo) };
+}
+const diasAntes = (seguro: Momento, ultimo: Momento): number => Math.min(365, Math.max(0, diasEntre(seguro.dia, ultimo.dia)));
+
+/**
+ * O dia seguro de um auto que ainda está sendo lido: a conta é a daqui, a mesma que vale depois de guardar. O papel que já está na lista traz de lá quem
+ * responde e a hora do prazo. `null` = a peça está desligada, e vale a folga de Vencimentos.
+ */
+export async function diaSeguroDoAuto(
+  ex: Executor,
+  tenantId: string,
+  lojaId: string,
+  lido: { ultimoDia: string; chegou: string | null; papelId: string | null },
+  agora = new Date(),
+): Promise<{ diaSeguro: string; folgaDias: number } | null> {
+  if (!fiscalizacaoLigada()) return null;
+  const folga = await lerAjustes(ex, tenantId);
+  const lojas = lido.papelId ? await lojasVisiveis(ex, { tenantId, categoria: 'presidente' }, null) : [];
+  const caso = lido.papelId ? (await lerCasos(ex, tenantId, { lojas, folga, agora, id: lido.papelId })).casos[0] : undefined;
+  const daHora = caso?.ultimo?.dia === lido.ultimoDia ? caso : undefined;
+  const ultimo: Momento = { dia: lido.ultimoDia, hora: daHora?.ultimo?.hora ?? null };
+  const feriados = await feriadosDaLoja(ex, tenantId, lojaId, somarDias(lido.ultimoDia, -60), lido.ultimoDia);
+  const seguro = momentoSeguro(
+    { responde: caso?.responde ?? 'advogado', recebidoDia: lido.chegou ?? caso?.recebidoDia ?? null, recebidoHora: daHora?.recebidoHora ?? null, prazo: { ate: lido.ultimoDia } },
+    ultimo,
+    folga,
+    feriados,
+  );
+  return seguro && { diaSeguro: seguro.dia, folgaDias: diasAntes(seguro, ultimo) };
 }
 
 /**
@@ -85,10 +115,11 @@ async function mudarOCaso(tx: Executor, tenantId: string, id: string, campos: re
 
 /**
  * O papel foi guardado, ou a ficha dele foi conferida (Vencimentos e o leitor). O caso que esperava na caixa passa a ser deste papel, e o que a pessoa conferiu
- * na ficha vale daqui em diante: o dia em que chegou e o prazo. A ficha vazia não apaga o que já disseram.
+ * na ficha vale daqui em diante: o dia em que chegou e o prazo. A ficha vazia não apaga o que já disseram. Devolve as datas que ficaram no papel, para quem
+ * guardou dizer a mesma coisa que a lista; `null` = a peça está desligada.
  */
-export async function aFichaMudou(tx: Executor, user: AuthUser, papelId: string, agora = new Date()): Promise<void> {
-  if (!fiscalizacaoLigada()) return;
+export async function aFichaMudou(tx: Executor, user: AuthUser, papelId: string, agora = new Date()): Promise<{ venceEm: string | null; folgaDias: number } | null> {
+  if (!fiscalizacaoLigada()) return null;
   const quem = autorDe(user);
   const ligou =
     linhas(
@@ -123,6 +154,8 @@ export async function aFichaMudou(tx: Executor, user: AuthUser, papelId: string,
     if (ligou) await anotar(tx, quem, { casoId: f.id }, 'conferiu');
   }
   await alinharAsDatas(tx, quem.tenantId, agora, papelId);
+  const [p] = linhas(await tx.execute(sql`select vence_em::text as "venceEm", folga_dias as "folgaDias" from vencimento_papel where id = ${papelId}::uuid and tenant_id = ${quem.tenantId}::uuid`));
+  return p ? { venceEm: p.venceEm ?? null, folgaDias: Number(p.folgaDias) || 0 } : null;
 }
 
 /** A data do papel foi mudada à mão em Vencimentos: é ela que vale. A folga de lá volta à conta daqui. */

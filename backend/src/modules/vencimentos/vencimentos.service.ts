@@ -713,7 +713,7 @@ export class VencimentosService {
     if (!c.doArquivo && !c.venceEm) throw erro('Anote a data do papel ou mande a foto.', 'VENCIMENTO_SEM_DATA');
     const loja = await this.lojaDaEscrita(user, unidade, idOpcional(dto.unidadeId, 'Loja'));
     const folga = c.folgaDita ?? (await this.folgaSugerida(user, loja, c.t.tipo));
-    const { id, jaGuardado } = await this.db.transaction(async (tx: any): Promise<{ id: string; jaGuardado?: PapelDoArquivo }> => {
+    const { id, jaGuardado, ficou } = await this.db.transaction(async (tx: any): Promise<{ id: string; jaGuardado?: PapelDoArquivo; ficou?: { venceEm: string | null; folgaDias: number } | null }> => {
       // A mesma trava de "O que esta loja precisa ter" (loja + tipo): a marca e o papel guardado não se cruzam.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`vencimento:${loja.id}:${c.t.tipo}`}))`);
       // O papel que estava em "Faltando" (ou "Não se aplica") neste tipo e nesta loja vira este: a marca sai da conta.
@@ -756,22 +756,23 @@ export class VencimentosService {
       }
       await this.anotar(tx, user, papelId, marca ? 'guardou_a_marca' : 'guardou', { comArquivo: !!arq, venceEm: c.venceEm });
       if (junto) await junto.dentro(tx, papelId, loja);
-      if (c.t.tipo === 'auto_infracao') await aFichaMudou(tx, user, papelId);
-      return { id: papelId };
+      // Com a Fiscalização ligada, a data e a folga do auto são as da conta dela, e a resposta diz o que ficou no papel.
+      return { id: papelId, ficou: c.t.tipo === 'auto_infracao' ? await aFichaMudou(tx, user, papelId) : null };
     });
     if (jaGuardado) {
       const seguro = diaSeguro(jaGuardado.venceEm, jaGuardado.folgaDias);
       return { id, venceEm: jaGuardado.venceEm, diaSeguro: seguro, folgaDias: jaGuardado.folgaDias, nome: jaGuardado.nome, avisoEm: seguro, jaGuardado: true };
     }
-    await this.auditar(user, loja.id, 'vencimento.guardar', id, { tipo: c.t.tipo, venceEm: c.venceEm, folgaDias: folga, comArquivo: !!c.doArquivo });
+    const { venceEm, folgaDias } = ficou ?? { venceEm: c.venceEm, folgaDias: folga };
+    await this.auditar(user, loja.id, 'vencimento.guardar', id, { tipo: c.t.tipo, venceEm, folgaDias, comArquivo: !!c.doArquivo });
     return {
       id,
-      venceEm: c.venceEm,
-      diaSeguro: diaSeguro(c.venceEm, folga),
-      folgaDias: folga,
+      venceEm,
+      diaSeguro: diaSeguro(venceEm, folgaDias),
+      folgaDias,
       nome: c.nome,
       // "Se ninguém resolver, o aviso sai em …" (o último dia seguro, às 9h da loja).
-      avisoEm: diaSeguro(c.venceEm, folga),
+      avisoEm: diaSeguro(venceEm, folgaDias),
     };
   }
 

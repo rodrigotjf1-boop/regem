@@ -150,6 +150,35 @@ export function provaComVencimentos(url: () => string): void {
         expect([b.campos.prazoQuantos, (await l.papel(g.papelId)).vence_em]).toEqual([15, '2027-01-05']);
       });
 
+      it('o dia seguro que Vencimentos e o leitor dizem, antes e depois de guardar, é o da lista daqui', async () => {
+        const { versao } = await l.ajustes.ver(l.sergio);
+        await l.ajustes.salvar(l.sergio, { versao, advogado: 7, contadora: 3 });
+        try {
+          // Sem ler: sete dias antes de quinta, 10/06. Os dez digitados lá não valem.
+          const semLer = await guardarLa({ venceEm: '2027-06-10' });
+          expect(semLer).toMatchObject({ venceEm: '2027-06-10', diaSeguro: '2027-06-03', folgaDias: 7, avisoEm: '2027-06-03' });
+          expect([(await naLista(semLer.id)).seguro, (await la(semLer.id)).diaSeguro]).toEqual(['03/06', semLer.avisoEm]);
+
+          // Lido: sete dias antes de terça, 05/01.
+          const { id, papelId, lida, guardou } = await l.peloLeitor();
+          expect([lida.ultimoDiaSeguro, lida.folgaDias, lida.datas.find((d: any) => d.decide).diaSeguro]).toEqual(['2026-12-29', 7, '2026-12-29']);
+          expect(guardou).toMatchObject({ venceEm: '2027-01-05', diaSeguro: '2026-12-29', folgaDias: 7, avisoEm: '2026-12-29' });
+          expect((await la(papelId)).diaSeguro).toBe('2026-12-29');
+
+          // Com a contabilidade são três dias: sábado, 02/01, volta para quinta, porque sexta é feriado.
+          await l.papeis.editar(l.sergio, null, id, { versao: (await abrir(id)).versao, responde: 'contadora' });
+          await l.comLeitor(async () => {
+            const { sha256, versaoLida, ficha } = ((await l.leitor.detalhe(l.sergio, null, papelId)) as any).leitura;
+            const conta = await l.leitor.conta(l.sergio, null, { papelId, ficha });
+            expect([conta.ultimoDiaSeguro, conta.folgaDias]).toEqual(['2026-12-31', 5]);
+            expect(await l.leitor.gravarFicha(l.sergio, null, papelId, { sha256, versaoLida, ficha })).toMatchObject({ venceEm: '2027-01-05', diaSeguro: '2026-12-31', folgaDias: 5 });
+          });
+          expect((await la(papelId)).diaSeguro).toBe('2026-12-31');
+        } finally {
+          await l.ajustes.salvar(l.sergio, { versao: versao + 1, advogado: 5, contadora: 3 });
+        }
+      });
+
       it('guardado direto pelo leitor, sem passar pela caixa, o papel também entra na lista', async () => {
         const [antes] = await l.q(`select count(*)::int as n from fiscalizacao_caso where tenant_id = $1`, [l.T]);
         const { id } = await guardarLa({ orgao: 'Corpo de Bombeiros' });
@@ -191,7 +220,8 @@ export function provaComVencimentos(url: () => string): void {
       it('Vencimentos é o de sempre: a folga digitada fica, nada nasce aqui, e a trilha tem o nome de sempre', async () => {
         const antes = await contar();
         await l.desligada(async () => {
-          const { id } = await guardarLa({ folgaDias: 3 });
+          const { id, ...disse } = await guardarLa({ folgaDias: 3 });
+          expect(disse).toEqual({ venceEm: '2027-05-10', diaSeguro: '2027-05-07', folgaDias: 3, nome: 'Auto de infração', avisoEm: '2027-05-07' });
           expect(await l.papel(id)).toMatchObject({ vence_em: '2027-05-10', folga_dias: 3 });
           await l.vencimentos.editar(l.sergio, null, id, { venceEm: '2027-05-11', folgaDias: 4 } as any);
           expect(await l.papel(id)).toMatchObject({ vence_em: '2027-05-11', folga_dias: 4 });

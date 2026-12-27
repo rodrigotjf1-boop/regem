@@ -38,6 +38,7 @@ export function GavetaDoPapel({
   aoEditar,
   aoGuardarAMarca,
   aoLer,
+  aoAbrirNaFiscalizacao,
 }: {
   id: string;
   /** `null` = as opções ainda não vieram (ou a leitura falhou): o papel abre, e "Editar" e "Guardar" ficam travados. */
@@ -49,6 +50,8 @@ export function GavetaDoPapel({
   aoGuardarAMarca: (p: Preenchido) => void;
   /** Com o leitor de documentos ligado: "Ler agora", corrigir os campos, o papel novo e o aditivo abrem na gaveta dele. */
   aoLer: (o: OrigemDaLeitura) => void;
+  /** Só com a Fiscalização ligada: o prazo, a entrega e a decisão do auto ficam lá. */
+  aoAbrirNaFiscalizacao?: (id: string) => void;
 }) {
   const [estado, setEstado] = useState<Estado>({ tipo: 'carregando' });
   const [fazendo, setFazendo] = useState<string | null>(null);
@@ -195,7 +198,7 @@ export function GavetaDoPapel({
                 {p.diaSeguro ? (
                   <>
                     <span className="font-mono">{dataCheia(p.diaSeguro)}</span> · {p.folgaDias} {p.folgaDias === 1 ? 'dia' : 'dias'} antes
-                    {p.folgaDaDms !== null && p.folgaDaDms !== p.folgaDias && <span className={texto2}> (a DMS sugere {p.folgaDaDms})</span>}
+                    {p.folgaDaDms !== null && p.folgaDaDms !== p.folgaDias && !(aoAbrirNaFiscalizacao && p.tipo === 'auto_infracao') && <span className={texto2}> (a DMS sugere {p.folgaDaDms})</span>}
                   </>
                 ) : (
                   '—'
@@ -361,8 +364,15 @@ export function GavetaDoPapel({
             Já entreguei a defesa
           </Button>,
         );
+      const naFiscalizacao = p.tipo === 'auto_infracao' ? aoAbrirNaFiscalizacao : undefined;
+      if (naFiscalizacao)
+        botoes.push(
+          <Button key="fiscal" type="button" disabled={ocupado} onClick={() => naFiscalizacao(p.id)}>
+            Abrir em Fiscalização
+          </Button>,
+        );
       // Com o leitor ligado, o auto e a conta não têm papel novo, e o que se renova é o contrato, não o aditivo dele.
-      const renova = !leitor || (!semPapelNovo(p.tipo) && !p.aditivoDe);
+      const renova = !naFiscalizacao && (!leitor || (!semPapelNovo(p.tipo) && !p.aditivoDe));
       if (p.venceEm && renova)
         botoes.push(
           <Button

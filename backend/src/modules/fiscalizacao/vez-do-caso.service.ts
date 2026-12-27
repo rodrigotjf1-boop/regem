@@ -123,7 +123,7 @@ export class VezDoCasoService {
    * dela, levam a marca de "só o presidente lê" (QF-11); o que a loja arruma, não. Nunca leva o que o papel escreve, a pergunta do fiscal nem o nome dele.
    */
   async trilha(
-    tx: any, quem: Autor, acao: TipoDoEvento | 'abriu_papel' | 'ajustes', de: { lojaId: string | null; id: string | null; oQue?: 'fiscalizacao_caso' | 'fiscalizacao_ponto' | 'fiscalizacao_visita' },
+    tx: any, quem: Autor, acao: TipoDoEvento | 'ajustes', de: { lojaId: string | null; id: string | null; oQue?: 'fiscalizacao_caso' | 'fiscalizacao_ponto' | 'fiscalizacao_visita' },
     detalhe: Record<string, unknown> = {}, quemLe: 'presidente' | 'gerencia' = 'presidente',
   ): Promise<void> {
     await this.auditoria.registrarNaTransacao(tx, {
