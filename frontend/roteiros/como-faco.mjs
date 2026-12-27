@@ -42,6 +42,19 @@ const CONFIG_DO_ROBO = {
     textoPadrao: 'Oi, {nome}! Gostou do pedido? Conta pra gente: {link}',
   },
 };
+// Os tipos de sangria da empresa (mig 640), como `GET financeiro/sangrias/tipos` manda, e um período sem nenhuma retirada.
+const tipoDeSangria = (id, nome, grupo, pedeDescricao, usos) => ({ id, nome, contaComoGasto: !!grupo, grupo, pedeDescricao, ativo: true, versao: 1, usos });
+const TIPOS_DE_SANGRIA = {
+  tipos: [
+    tipoDeSangria('t1', 'Diária de entregador', 'Entregadores', false, 12),
+    tipoDeSangria('t2', 'Feira', 'Compras', false, 8),
+    tipoDeSangria('t3', 'Compra de item ou utensílio', 'Compras', true, 5),
+    tipoDeSangria('t4', 'Retirada para o cofre', '', false, 3),
+  ],
+  grupos: ['Entregadores', 'Equipe', 'Compras', 'Serviços', 'Outros'], sugeridos: 9, maximo: 20,
+};
+const nada = { centavos: 0, n: 0 };
+const SEM_SANGRIA = { periodo: { inicio: '2026-12-01', fim: '2026-12-27' }, verValores: true, gastos: nada, guardado: nada, semTipo: nada, grupos: [], linhas: [] };
 // A caixa de conversas do WhatsApp: o número conectado, duas conversas de exemplo e as mensagens da primeira (o horário
 // das mensagens em segundos, como a API manda).
 const agoraS = () => Math.floor(Date.now() / 1000);
@@ -704,6 +717,14 @@ const TELAS = [
       await p.waitForTimeout(300);
     },
     marcas: (p) => [menu(p, '/financeiro'), rotulado(p, 'Descrição'), rotulado(p, 'Valor (R$)'), botao(p, 'Cadastrar conta')],
+  },
+  {
+    id: 'tipos-de-sangria', caminho: '/financeiro/sangrias', respostas: { '/financeiro/sangrias': SEM_SANGRIA, '/financeiro/sangrias/tipos': TIPOS_DE_SANGRIA },
+    passo: async (p) => {
+      await em(p, 'button:has-text("Tipos de sangria")').click();
+      await botao(p, '＋ Novo tipo').waitFor({ timeout: 8000 }).catch(() => {});
+    },
+    marcas: (p) => [menu(p, '/financeiro/sangrias'), botao(p, 'Gastos'), em(p, 'button:has-text("Tipos de sangria")'), botao(p, '＋ Novo tipo'), em(p, 'button[aria-label^="Parar de usar"]')],
   },
   {
     id: 'dados-da-loja', caminho: '/loja', respostas: { '/cardapio/config': DADOS_DA_LOJA },

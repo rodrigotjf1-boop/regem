@@ -512,6 +512,7 @@ export const GUIA_DE_USO: SecaoDoGuia[] = [
       'Para tirar um tipo do caixa, "Parar de usar". O que já foi lançado com ele continua contado.',
     ],
     botoes: ['Gastos', 'Dizer o tipo', 'Tipos de sangria', '＋ Novo tipo', 'Parar de usar'],
+    imagem: ['Financeiro › Sangrias e gastos, no menu', 'a parte "Gastos"', 'a parte "Tipos de sangria"', 'o botão "＋ Novo tipo"', 'o botão "Parar de usar" do tipo'],
     notas: ['Só o presidente e o gerente abrem.', 'O que foi só guardado no cofre não entra nos gastos.'],
     veja: ['sangria'],
   },
