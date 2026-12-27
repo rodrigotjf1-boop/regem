@@ -588,7 +588,7 @@ export class EstoqueService {
     const marcacao = dto.alergenos === undefined ? undefined : alergenosDoDto(dto.alergenos);
     const alcool = alcoolDoDto(dto.alcool);
     const { item, mudou } = await this.db.transaction(async (tx) => {
-      const avisos = await avisosDoInsumoMudado(tx, tenantId, id, { marcacao, alcool, conferiu: 'o_que_veio' }, ator.colaboradorId ?? null);
+      const avisos = await avisosDoInsumoMudado(tx, tenantId, id, { marcacao, alcool, conferiu: 'o_que_veio', vistas: dto.marcas }, ator.colaboradorId ?? null);
       const [salvo] = await tx
         .update(itemEstoque)
         .set({ ...(marcacao !== undefined ? { alergenos: marcacao } : {}), ...avisos.patch, updatedAt: new Date() })

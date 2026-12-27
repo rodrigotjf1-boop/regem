@@ -72,6 +72,7 @@ export function linhaDaConferencia(produto: { nome: string; ncm: string | null }
       troca: daTroca(f.troca, dia),
       conferidoPor: f.conferidoPor,
       conferidoEm: f.conferidoEm ? dia(f.conferidoEm) : null,
+      marcas: f.marcas,
     })),
     aviso,
     falta: oQueFalta(a, { temFolhas: a.folhas.length > 0, dia }) ?? (aviso === 'conferir' ? `${pareceAlcool[0]} parece ter álcool: confirme` : null),
@@ -84,7 +85,7 @@ export function linhaDaConferencia(produto: { nome: string; ncm: string | null }
       /** A marca do próprio prato e se ele responde por si (sem ficha, sem revenda e sem combo). */
       proprio: marcaEscrita(a.proprio.alcool),
       respondePorSi: !a.respostasDoAlcool.length,
-      insumos: a.respostasDoAlcool.map((r) => ({ nome: r.nome, itemId: r.itemId, resposta: marcaEscrita(r.troca && r.alcool === 'nao' ? null : r.alcool) })),
+      insumos: a.respostasDoAlcool.map((r) => ({ nome: r.nome, itemId: r.itemId, resposta: marcaEscrita(r.troca && r.alcool === 'nao' ? null : r.alcool), marcas: r.marcas })),
     },
     cru: { resposta: marcaEscrita(a.cru), proprio: marcaEscrita(a.proprio.cru) },
     /** O que o cliente lê, no mesmo texto em todo lugar; e as linhas que acompanham. */

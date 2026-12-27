@@ -26,11 +26,14 @@ export type FolhaDoProduto = FolhaDoPrato & {
   /** Quem conferiu o rótulo deste insumo, e quando (nulo na conferência de antes da mig 628). */
   conferidoPor: string | null;
   conferidoEm: string | null;
+  marcas: string[];
 };
+/** Quem responde pelo álcool, com as marcas do insumo no cadastro: a resposta volta com elas, e diz de qual rótulo é a conferência. */
+export type RespostaDoInsumo = RespostaDoAlcool & { marcas: string[] };
 export type AlergenosLidos = AvisosDoPrato & {
   folhas: FolhaDoProduto[];
   ajuste: MarcacaoDeAlergenos | null;
-  respostasDoAlcool: RespostaDoAlcool[];
+  respostasDoAlcool: RespostaDoInsumo[];
   /** As duas marcas do PRÓPRIO produto, como estão gravadas (a resposta do prato é `alcool` e `cru`). */
   proprio: { alcool: Alcool; cru: boolean | null };
   /** A empresa já marcou o álcool em algum lugar? Só aí o "não informado" dele faz sentido para quem responde ao cliente. */
@@ -150,17 +153,18 @@ export async function lerAlergenosDoCardapio(
   ]);
   const folhas = new Map<string, FolhaDoProduto[]>();
   const por = (produtoId: string, f: FolhaDoProduto) => folhas.set(produtoId, [...(folhas.get(produtoId) ?? []), f]);
-  const respostas = new Map<string, RespostaDoAlcool[]>();
-  const responde = (produtoId: string, r: RespostaDoAlcool) => respostas.set(produtoId, [...(respostas.get(produtoId) ?? []), r]);
+  const respostas = new Map<string, RespostaDoInsumo[]>();
+  const responde = (produtoId: string, r: RespostaDoInsumo) => respostas.set(produtoId, [...(respostas.get(produtoId) ?? []), r]);
   /** O insumo como folha dos alérgenos e como resposta do álcool. */
-  const doInsumo = (r: any, nome: string, itemId: string | null): { folha: FolhaDoProduto; resposta: RespostaDoAlcool } => {
+  const doInsumo = (r: any, nome: string, itemId: string | null): { folha: FolhaDoProduto; resposta: RespostaDoInsumo } => {
     const marcacao = marcacaoGravada(r.alergenos);
     const alcool = lerAlcool(r.alcool);
     const troca = trocaDoInsumo({ marcacao, alcool, rotulo: r.rotulo, marcas: r.marcas, fornecedorId: r.fornecedor_id });
     const retrato = marcacao?.conferido ? retratoGravado(r.rotulo) : null;
+    const marcas = Array.isArray(r.marcas) ? r.marcas.map(String) : [];
     return {
-      folha: { nome, itemId, marcacao, troca, conferidoPor: retrato?.porNome ?? null, conferidoEm: retrato?.em ?? null },
-      resposta: { nome, itemId, alcool, troca },
+      folha: { nome, itemId, marcacao, troca, conferidoPor: retrato?.porNome ?? null, conferidoEm: retrato?.em ?? null, marcas },
+      resposta: { nome, itemId, alcool, troca, marcas },
     };
   };
   for (const r of linhasDe(folhasR)) {
@@ -172,7 +176,7 @@ export async function lerAlergenosDoCardapio(
     if (r.pelo_alergeno === true && (r.abre !== true || noLimite))
       por(produtoId, r.abre === true ? { ...folha, marcacao: null, troca: null, conferidoPor: null, conferidoEm: null } : folha);
     if (r.pelo_alcool === true && (r.abre_alcool !== true || noLimite)) {
-      const dela: RespostaDoAlcool = r.abre_alcool === true ? { ...resposta, alcool: null, troca: null } : resposta;
+      const dela: RespostaDoInsumo = r.abre_alcool === true ? { ...resposta, alcool: null, troca: null } : resposta;
       if (r.sob_um_nao !== true || desmenteONao(dela)) responde(produtoId, dela);
     }
   }
@@ -201,7 +205,7 @@ export async function lerAlergenosDoCardapio(
       doProduto = (componentes.get(id) ?? []).flatMap((c) => {
         const ajusteDoComponente = ajustes.get(c.id) ?? null;
         const dele = folhas.get(c.id);
-        const doProprio = { nome: c.nome, itemId: null, troca: null, conferidoPor: null, conferidoEm: null };
+        const doProprio = { nome: c.nome, itemId: null, troca: null, conferidoPor: null, conferidoEm: null, marcas: [] };
         if (!dele?.length) return [{ ...doProprio, marcacao: ajusteDoComponente }];
         // Componente com folhas: o ajuste dele só soma — entra como folha conferida só pelo que diz (contém/pode conter).
         return ajusteDoComponente
@@ -213,7 +217,7 @@ export async function lerAlergenosDoCardapio(
     const proprio = proprios.get(id)!;
     // As duas marcas novas passam pelo combo também quando ele tem ficha própria: a bebida que ele leva não está na ficha dele.
     const leva = componentes.get(id) ?? [];
-    const respostasDoAlcool = [...(respostas.get(id) ?? []), ...leva.map((c) => ({ nome: c.nome, itemId: null, alcool: alcoolDoComponente(c.id), troca: null }))];
+    const respostasDoAlcool = [...(respostas.get(id) ?? []), ...leva.map((c) => ({ nome: c.nome, itemId: null, alcool: alcoolDoComponente(c.id), troca: null, marcas: [] }))];
     const avisos = avisosDoPrato({ folhas: doProduto, ajuste, respostasDoAlcool, ...proprio, cruNoCombo: leva.some((c) => proprios.get(c.id)?.cru === true) });
     resultado.set(id, { ...avisos, folhas: doProduto, ajuste, respostasDoAlcool, proprio, usaAlcool });
   }

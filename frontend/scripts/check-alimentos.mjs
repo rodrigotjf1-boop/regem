@@ -289,17 +289,18 @@ export const ida: Tela = {} as Linha; export const campos: [keyof Linha, keyof T
 
   // ───────────────────────────── o que cada "Guardar" manda ─────────────────────────────
   const CONFERIR_ROTULO = Object.keys(camposDoDto(doServidor('modules/estoque/dto/conferir-rotulo.dto'), 'ConferirRotuloDto'));
-  const alvo = (mais) => ({ itemId: 'i1', nome: 'Pão', marcacao: nada, conferidoPor: null, conferidoEm: null, troca: null, alcool: 'nao_informado', respondeDoAlcool: true, parece: false, falta: 'rotulo', ...mais });
+  const marcas = ['Forno Norte'];
+  const alvo = (mais) => ({ itemId: 'i1', nome: 'Pão', marcacao: nada, conferidoPor: null, conferidoEm: null, troca: null, alcool: 'nao_informado', respondeDoAlcool: true, parece: false, marcas, falta: 'rotulo', ...mais });
   const doDialogo = (a, muda = {}) => A.corpoDoRotulo(a, { ...A.formularioDoRotulo(a), ...muda }).corpo;
   const trocado = alvo({ marcacao: conferida, troca: { oQue: 'marca', dia: '2027-01-08' }, falta: 'troca' });
   const soOAlcool = alvo({ marcacao: conferida, falta: 'alcool' });
   assert.deepEqual([A.formularioDoRotulo(alvo()).marcacao.conferido, A.formularioDoRotulo(trocado).marcacao.conferido, A.formularioDoRotulo(soOAlcool).marcacao], [false, false, null], 'o "conferi" é sempre de quem está olhando agora');
   assert.equal(doDialogo(alvo()), null, 'abrir e guardar não confere nada');
-  assert.deepEqual(doDialogo(alvo(), { marcacao: conferida }), { alergenos: conferida, alcool: null }, 'o álcool em branco vai em branco');
-  assert.deepEqual(doDialogo(alvo(), { marcacao: { ...conferida, conferido: false }, alcool: 'nao' }), { alcool: 'nao' }, 'sem o "conferi", os alérgenos não vão');
+  assert.deepEqual(doDialogo(alvo(), { marcacao: conferida }), { alergenos: conferida, alcool: null, marcas }, 'o álcool em branco vai em branco, com as marcas que a tela tinha');
+  assert.deepEqual(doDialogo(alvo(), { marcacao: { ...conferida, conferido: false }, alcool: 'nao' }), { alcool: 'nao', marcas }, 'sem o "conferi", os alérgenos não vão');
   assert.equal(doDialogo(trocado, { alcool: 'nao' }), null, 'o rótulo trocou: só o álcool não basta');
-  assert.deepEqual(doDialogo(trocado, { marcacao: conferida, alcool: 'nao' }), { alergenos: conferida, alcool: 'nao' });
-  assert.deepEqual([doDialogo(soOAlcool), doDialogo(soOAlcool, { alcool: 'sim' })], [null, { alcool: 'sim' }]);
+  assert.deepEqual(doDialogo(trocado, { marcacao: conferida, alcool: 'nao' }), { alergenos: conferida, alcool: 'nao', marcas });
+  assert.deepEqual([doDialogo(soOAlcool), doDialogo(soOAlcool, { alcool: 'sim' })], [null, { alcool: 'sim', marcas }]);
   assert.equal(doDialogo({ ...soOAlcool, alcool: 'sim' }, { alcool: 'sim' }), null, 'a mesma resposta não vai de novo');
   for (const corpo of [doDialogo(alvo(), { marcacao: conferida }), doDialogo(soOAlcool, { alcool: 'sim' })]) for (const k of Object.keys(corpo)) assert.ok(CONFERIR_ROTULO.includes(k), `${k} está no DTO do rótulo`);
   // A diferença entre a foto e a tela é o que a pessoa olha de novo.
@@ -360,7 +361,7 @@ export const ida: Tela = {} as Linha; export const campos: [keyof Linha, keyof T
   const CASOS = [
     [() => apiAlimentos.avisos(), 'GET /produtos/alergenos', de('avisos · Loja Norte')],
     [() => apiAlimentos.avisosDoPrato('p1'), 'GET /produtos/:id/alergenos', de('prato · X-salada')],
-    [() => apiAlimentos.conferirInsumo('i1', doDialogo(alvo(), { marcacao: conferida, alcool: 'nao' })), 'POST /estoque/itens/:id/rotulo', de('rótulo · guardado'), { alergenos: conferida, alcool: 'nao' }, ROTULO],
+    [() => apiAlimentos.conferirInsumo('i1', doDialogo(alvo(), { marcacao: conferida, alcool: 'nao' })), 'POST /estoque/itens/:id/rotulo', de('rótulo · guardado'), { alergenos: conferida, alcool: 'nao', marcas }, ROTULO],
     [() => apiAlimentos.mudarPrato('p1', doPrato(porSi, { ajuste: conferida, alcool: 'nao', cru: 'nao' })), 'PATCH /produtos/:id', {}, { alergenosAjuste: conferida, alcool: 'nao', cru: false }, PRODUTO],
     [() => apiAlimentos.pacote(), 'GET /pacote-da-entrega', de('pacote · Loja Norte' in gravadas ? 'pacote · Loja Norte' : 'pacote · Loja Centro')],
     [() => apiAlimentos.testarPacote('l1'), 'POST /pacote-da-entrega/teste', umTeste, { lojaId: 'l1' }, LOJA],

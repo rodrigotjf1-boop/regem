@@ -23,6 +23,8 @@ export interface InsumoDoPrato {
   troca: TrocaNaTela | null;
   conferidoPor: string | null;
   conferidoEm: string | null;
+  /** As marcas do insumo no cadastro. A tela não as mostra: elas voltam com a resposta, e dizem de qual rótulo ela é. */
+  marcas: string[];
 }
 export interface PratoDosAvisos {
   id: string;
@@ -53,7 +55,7 @@ export interface PratoDosAvisos {
     /** A marca do próprio prato, e se é ele quem responde (sem ficha, sem revenda e sem combo). */
     proprio: MarcaEscrita;
     respondePorSi: boolean;
-    insumos: { nome: string; itemId: string | null; resposta: MarcaEscrita }[];
+    insumos: { nome: string; itemId: string | null; resposta: MarcaEscrita; marcas: string[] }[];
   };
   cru: { resposta: MarcaEscrita; proprio: MarcaEscrita };
   /** O que o cliente lê, no mesmo texto em todo lugar, e a linha do rótulo que trocou. */
@@ -195,6 +197,7 @@ export interface AlvoDoRotulo {
   /** Falso no insumo feito na loja que só responde pelos alérgenos: o álcool é dos ingredientes dele, que aparecem na lista. */
   respondeDoAlcool: boolean;
   parece: boolean;
+  marcas: string[];
   /** Nulo = nada em aberto. */
   falta: 'troca' | 'rotulo' | 'alcool' | null;
 }
@@ -220,6 +223,7 @@ export function alvosDoRotulo(p: PratoDosAvisos): AlvoDoRotulo[] {
       alcool,
       respondeDoAlcool: alcoolDe.has(f.itemId),
       parece,
+      marcas: f.marcas,
       falta: f.troca ? 'troca' : !marcacao.conferido ? 'rotulo' : faltaAlcool ? 'alcool' : null,
     });
   }
@@ -236,6 +240,7 @@ export function alvosDoRotulo(p: PratoDosAvisos): AlvoDoRotulo[] {
       alcool: i.resposta,
       respondeDoAlcool: true,
       parece,
+      marcas: i.marcas,
       falta: i.resposta === 'nao_informado' ? 'alcool' : null,
     });
   }
@@ -394,16 +399,20 @@ export function diferencasDaFoto(f: FormularioDoRotulo, lidas: readonly LeituraD
 export interface CorpoDoRotulo {
   alergenos?: MarcacaoDeAlergenos;
   alcool?: SimNao | null;
+  marcas: string[];
 }
 /**
  * O rótulo de um insumo. Os alérgenos só vão depois do "conferi", e com eles vai a resposta do álcool como está na tela, também em branco:
  * a que valia para o rótulo antigo não passa para o novo. Sem o "conferi", vai só o álcool. Com o rótulo trocado e os alérgenos
  * conferidos antes, a resposta do álcool sozinha não valeria nada: ela continuaria sendo a do rótulo antigo.
+ *
+ * As marcas que a tela recebeu vão junto: a que entrar no cadastro com o diálogo aberto ninguém olhou, e continua pedindo conferência.
  */
 export function corpoDoRotulo(a: AlvoDoRotulo, f: FormularioDoRotulo): { corpo: CorpoDoRotulo | null; dica: string } {
+  const { marcas } = a;
   if (f.marcacao?.conferido)
-    return { corpo: { alergenos: f.marcacao, alcool: f.alcool }, dica: f.alcool === null ? 'Guardo os alérgenos. O álcool fica "não informado".' : 'Guardo os alérgenos e a resposta do álcool.' };
-  const soOAlcool: CorpoDoRotulo | null = f.alcool !== null && f.alcool !== respostaDita(a.alcool) ? { alcool: f.alcool } : null;
+    return { corpo: { alergenos: f.marcacao, alcool: f.alcool, marcas }, dica: f.alcool === null ? 'Guardo os alérgenos. O álcool fica "não informado".' : 'Guardo os alérgenos e a resposta do álcool.' };
+  const soOAlcool: CorpoDoRotulo | null = f.alcool !== null && f.alcool !== respostaDita(a.alcool) ? { alcool: f.alcool, marcas } : null;
   if (!f.marcacao) return { corpo: soOAlcool, dica: soOAlcool ? 'Guardo a resposta do álcool.' : 'Responda se este insumo tem álcool.' };
   if (a.troca && a.marcacao?.conferido) return { corpo: null, dica: 'O rótulo trocou: olhe o novo e marque "Conferi o rótulo".' };
   return soOAlcool

@@ -25,6 +25,8 @@ export interface AvisosQueVieram {
    * 'o_que_veio' = a tela dos avisos: vale só o que ela respondeu, e responder do álcool não confere os alérgenos.
    */
   conferiu?: 'tudo' | 'o_que_veio';
+  /** As marcas que a tela mostrava quando a pessoa respondeu, se não são as que ficam gravadas. */
+  vistas?: string[];
   /** O cadastro é de todas as lojas e foi salvo de dentro de uma: a marca e o fornecedor não mudam por aqui. */
   deTodasAsLojas?: boolean;
 }
@@ -134,7 +136,7 @@ export async function avisosDoInsumoMudado(
   // Quem respondeu só do álcool não olhou os alérgenos: a conferência deles, se existe, continua sendo a que era.
   const conferiu = veio.conferiu === 'tudo' || (veio.conferiu === 'o_que_veio' && (!!veio.marcacao?.conferido || !depois.marcacao?.conferido));
   const em = new Date(Date.now()).toISOString();
-  const rotulo = retratoAoGravar({ antes, depois, conferiu, em, por: autorId, porNome: null });
+  const rotulo = retratoAoGravar({ antes, depois, conferiu, vistas: veio.vistas, em, por: autorId, porNome: null });
   const conferidoAgora = rotulo?.em === em && !rotulo.mudou;
   if (rotulo && conferidoAgora) rotulo.porNome = await nomeDaPessoa(tx, tenantId, autorId);
   // O "não contém álcool" que está gravado era do rótulo antigo. Quem conferiu só os alérgenos do novo, aqui ou no cadastro, não respondeu
@@ -157,7 +159,7 @@ export async function avisosDoInsumoMudado(
  */
 export async function gravarRotuloPelaLoja(tx: any, tenantId: string, itemId: string, veio: AvisosQueVieram, autorId: string | null): Promise<MudancaDosAvisos | null> {
   if (veio.marcacao === undefined && veio.alcool === undefined && !veio.conferiu) return null;
-  const { patch, mudou } = await avisosDoInsumoMudado(tx, tenantId, itemId, { ...veio, deTodasAsLojas: true }, autorId);
+  const { patch, mudou } = await avisosDoInsumoMudado(tx, tenantId, itemId, { ...veio, vistas: veio.marcas, deTodasAsLojas: true }, autorId);
   await tx
     .update(itemEstoque)
     .set({ ...(veio.marcacao !== undefined ? { alergenos: veio.marcacao } : {}), ...patch, updatedAt: new Date() })

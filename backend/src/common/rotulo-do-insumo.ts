@@ -100,11 +100,16 @@ const mesmaMarcacao = (a: MarcacaoDeAlergenos | null, b: MarcacaoDeAlergenos | n
  * "conferi com o rótulo novo" (`conferiu`); é a primeira resposta deste insumo; ou a marcação dos alérgenos mudou de conteúdo já
  * conferida. A tela manda a marcação inteira em todo salvar: a que volta igual NÃO renova nada, senão bastaria salvar o preço para
  * "conferir" o rótulo. Responder só do álcool também não renova a conferência dos alérgenos.
+ *
+ * Ele guarda as marcas que a tela MOSTRAVA (`vistas`): a que outra pessoa pôs no cadastro enquanto esta respondia, ninguém olhou. Fica
+ * fora do retrato, e a comparação com o cadastro continua pedindo a conferência dela.
  */
 export function retratoAoGravar(p: {
   antes: { retrato: RetratoDoRotulo | null } & RespostaDoRotulo & OrigemDoInsumo;
   depois: RespostaDoRotulo & OrigemDoInsumo;
   conferiu: boolean;
+  /** Sem isso, valem as marcas que ficam gravadas. */
+  vistas?: readonly string[];
   /** O instante de agora (ISO) e quem está gravando. */
   em: string;
   por: string | null;
@@ -113,7 +118,8 @@ export function retratoAoGravar(p: {
   const { antes, depois } = p;
   // Sem conferência não há rótulo conferido para guardar.
   if (!temConferencia(depois)) return antes.retrato ? null : undefined;
-  const novo: RetratoDoRotulo = { marcas: [...depois.marcas], fornecedores: [...depois.fornecedores], em: p.em, por: p.por, porNome: p.porNome, mudou: null };
+  const vista = (marca: string) => !p.vistas || oQueTrocou({ marcas: p.vistas, fornecedores: [] }, { marcas: [marca], fornecedores: [] }) === null;
+  const novo: RetratoDoRotulo = { marcas: depois.marcas.filter(vista), fornecedores: [...depois.fornecedores], em: p.em, por: p.por, porNome: p.porNome, mudou: null };
   const conferiuOsAlergenos = !!depois.marcacao?.conferido && !mesmaMarcacao(antes.marcacao, depois.marcacao);
   if (p.conferiu || !temConferencia(antes) || conferiuOsAlergenos) return novo;
   // Conferido antes do retrato existir: compara com o que o insumo tinha até aqui.

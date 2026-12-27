@@ -212,7 +212,7 @@ export default async function roteiroAvisosAoCliente({ nav, base, ok, foto, larg
     await mostra(d, ['Guardo os alérgenos e a resposta do álcool.'], `${w}: a tela diz o que vai guardar`);
     await guardar(d).click();
     ok((await avisou(page, 'Rótulo conferido: Pão com gergelim.')) && (await sumiu(d)), `${w}: guardado, o diálogo fecha`);
-    await foi(() => envios(S, ROTULO), [[PAO.itemId, { alergenos: { conferido: true, contem: ['Trigo', 'Ovos', 'Leite'], podeConter: [], gluten: 'sim', lactose: null }, alcool: 'nao' }]], `${w}: o corpo do rótulo, uma vez só`);
+    await foi(() => envios(S, ROTULO), [[PAO.itemId, { alergenos: { conferido: true, contem: ['Trigo', 'Ovos', 'Leite'], podeConter: [], gluten: 'sim', lactose: null }, alcool: 'nao', marcas: ['Pão da Vila'] }]], `${w}: o corpo do rótulo, uma vez só`);
     await mostra(g, ['Conferido por Marina Lopes', 'Volta para "Falta conferir" sozinho se um insumo trocar de marca ou de fornecedor.', 'Contém trigo, ovos e leite. Não contém álcool.', 'Conferido por Marina Lopes em 19/01.'], `${w}: a gaveta continua aberta e relida`);
     ok(await comOFoco(g.locator('[tabindex="-1"]').first()), `${w}: o botão tocado sumiu, e o foco foi para o alto da gaveta`);
     await foi(() => vezes(S, AVISOS), 2, `${w}: a lista foi lida ao abrir e depois de guardar`);
@@ -285,7 +285,7 @@ export default async function roteiroAvisosAoCliente({ nav, base, ok, foto, larg
     S.proximas[AVISOS] = ['falha'];
     await guardar(d).click();
     ok((await avisou(page, 'Resposta guardada: Rum envelhecido.')) && (await sumiu(d)), 'a resposta do álcool guardada');
-    await foi(() => envios(S, ROTULO), [[rum.itemId, { alcool: 'sim' }]], 'só o álcool vai, sem os alérgenos');
+    await foi(() => envios(S, ROTULO), [[rum.itemId, { alcool: 'sim', marcas: rum.marcas }]], 'só o álcool vai, sem os alérgenos');
     await mostra(main, [`${NAO_LEU} Mostrando a última leitura.`, `${CHEIO.produtos.length} pratos`], 'a releitura que falhou não esvazia a lista');
 
     d = await abrirRotulo(page, g, 'Responder: Doce de leite');
@@ -312,7 +312,7 @@ export default async function roteiroAvisosAoCliente({ nav, base, ok, foto, larg
     ok((await avisou(page, 'Rótulo conferido: Doce de leite.')) && (await sumiu(d)), 'guardado na tentativa seguinte');
     await foi(
       () => envios(S, ROTULO).at(-1),
-      [doce.itemId, { alergenos: { conferido: true, contem: ['Leite', 'Soja'], podeConter: [], gluten: null, lactose: null }, alcool: 'nao' }],
+      [doce.itemId, { alergenos: { conferido: true, contem: ['Leite', 'Soja'], podeConter: [], gluten: null, lactose: null }, alcool: 'nao', marcas: doce.marcas }],
       'os alérgenos revistos e o álcool vão juntos',
     );
     await fim(t, 'só o álcool');

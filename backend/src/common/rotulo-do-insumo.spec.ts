@@ -11,11 +11,13 @@ const gravar = (o: {
   antes?: Partial<Parameters<typeof retratoAoGravar>[0]['antes']>;
   depois?: Partial<Parameters<typeof retratoAoGravar>[0]['depois']>;
   conferiu?: boolean;
+  vistas?: string[];
 }) =>
   retratoAoGravar({
     antes: { marcacao: m(['Trigo']), alcool: null, retrato: retrato(), marcas: ['Panco'], fornecedores: ['f1'], ...o.antes },
     depois: { marcacao: m(['Trigo']), alcool: null, marcas: ['Panco'], fornecedores: ['f1'], ...o.depois },
     conferiu: o.conferiu ?? false,
+    vistas: o.vistas,
     ...quem,
   });
 
@@ -41,6 +43,17 @@ describe('quando o retrato nasce e se renova', () => {
       porNome: 'Marina',
       mudou: null,
     });
+  });
+
+  it('a conferência é das marcas que a tela mostrava: a que entrou no meio fica de fora, e continua pedindo outra', () => {
+    const duas = { marcas: ['Panco', 'Wickbold'] };
+    const conferido = gravar({ antes: duas, depois: duas, conferiu: true, vistas: [' PANCO', 'A que saiu'] })!;
+    expect(conferido).toEqual(retrato({ ...quem, marcas: ['Panco'] }));
+    expect(trocaDoInsumo({ marcacao: m(['Trigo']), alcool: null, rotulo: conferido, marcas: duas.marcas, fornecedorId: 'f1' })).toEqual({ oQue: 'marca', em: null });
+    expect(gravar({ antes: duas, depois: duas, conferiu: true, vistas: duas.marcas })!.marcas).toEqual(duas.marcas);
+    expect(gravar({ antes: duas, depois: duas, conferiu: true })!.marcas).toEqual(duas.marcas);
+    // Sem conferência nova, o que a tela mostrava não mexe no retrato que existe.
+    expect(gravar({ vistas: [] })).toBeUndefined();
   });
 
   it('desmarcar o "conferi" apaga o retrato; quem nunca conferiu segue sem nada', () => {

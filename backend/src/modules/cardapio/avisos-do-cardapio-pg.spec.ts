@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { ALERGENOS } from '../../common/alergenos';
 import { ASTERISCO, NAO_INFORMADO } from '../../common/avisos-do-prato';
 import { doPrototipoDaSeguranca, semMarcas } from '../../common/prototipo-da-seguranca.teste-spec';
+import { lerPelaPorta } from '../cozinha/dto/cozinha.dto';
+import { ConferirRotuloDto } from '../estoque/dto/conferir-rotulo.dto';
 import { SyncService } from '../sync/sync.service';
 import { CardapioPapelService } from '../cardapio-papel/cardapio-papel.service';
 import { lerOpcoesDaFolha, montarFolha, peDoAsterisco, peDosAlergenos, textoParaBraile } from '../cardapio-papel/folha';
@@ -495,6 +497,46 @@ descrever('os avisos do prato (Postgres)', () => {
       await salvar({ estoqueMinimo: 7, marcas: ['Marca A', 'Marca B'], alergenos: conferido(['Trigo', 'Soja']), alcool: 'sim', rotuloConferido: true });
       expect((await e.conferencia(norte)).de('Lanche')).toMatchObject({ aviso: 'ok', conferidoPor: 'Sol Ferreira' });
       expect((await doBanco()).rotulo).toMatchObject({ marcas: ['Marca A', 'Marca B'], mudou: null });
+    });
+
+    it('a marca que entrou no cadastro enquanto a pessoa respondia continua pedindo conferência', async () => {
+      const e = await c.empresa([
+        { nome: 'Loja Centro', uf: 'RJ' },
+        { nome: 'Loja Norte', uf: 'SP' },
+      ]);
+      const norte = e.lojas[1];
+      const sol = await e.pessoa('Sol Ferreira', 'gerente', norte);
+      const resposta = { alergenos: conferido(['Trigo']), alcool: 'nao' };
+      const conferir = (id: string, corpo: Record<string, unknown>) => c.estoque.conferirRotulo(e.t, id, lerPelaPorta(ConferirRotuloDto, corpo), norte, sol);
+      const comoFicou = async (nome: string, id: string) => {
+        const l = (await e.conferencia(norte)).de(`Lanche ${nome}`);
+        const [g] = await c.q('select marcas, alcool, rotulo from item_estoque where id = $1', [id]);
+        return [l.aviso, l.falta, l.alcool.resposta, g.alcool, g.marcas, g.rotulo.marcas, g.rotulo.porNome];
+      };
+      /** A tela abre com a Marca A, a Marca B entra pelo cadastro, e só então a pessoa guarda. */
+      const abrirEGuardar = async (nome: string, guardar: (id: string, marcas: string[]) => Promise<unknown>) => {
+        const molho = await e.insumo(nome, { marcas: ['Marca A'] });
+        await e.prato(`Lanche ${nome}`, { ficha: await e.ficha(`Lanche ${nome}`, [molho]) });
+        const daTela = () => e.conferencia(norte).then((l) => l.de(`Lanche ${nome}`));
+        const vistas = (await daTela()).folhas[0].marcas;
+        await e.mudarInsumo(molho, { marcas: ['Marca A', 'Marca B'] });
+        await guardar(molho, vistas);
+        expect(await comoFicou(nome, molho)).toEqual(['conferir', `${nome} trocou de marca`, 'nao_informado', 'nao', ['Marca A', 'Marca B'], ['Marca A'], 'Sol Ferreira']);
+        // Aberta de novo, com as duas marcas à vista, a mesma resposta vale para as duas.
+        const agora = await daTela();
+        expect([agora.folhas[0].marcas, agora.alcool.insumos[0].marcas]).toEqual([['Marca A', 'Marca B'], ['Marca A', 'Marca B']]);
+        await guardar(molho, agora.folhas[0].marcas);
+        expect(await comoFicou(nome, molho)).toEqual(['ok', null, 'nao', 'nao', ['Marca A', 'Marca B'], ['Marca A', 'Marca B'], 'Sol Ferreira']);
+      };
+      await abrirEGuardar('Molho dos avisos', (id, marcas) => conferir(id, { ...resposta, marcas }));
+      await abrirEGuardar('Molho do cadastro', (id, marcas) =>
+        c.estoque.updateItem(e.t, id, { nome: 'Molho do cadastro', estoqueMinimo: 1, marcas, ...resposta, rotuloConferido: true } as any, norte, sol as any),
+      );
+      // Só o "não" do álcool também é uma conferência, e vale do mesmo jeito.
+      const extrato = await e.insumo('Extrato', { marcas: ['Marca A', 'Marca B'] });
+      await e.prato('Lanche Extrato', { ficha: await e.ficha('Lanche Extrato', [extrato]) });
+      await conferir(extrato, { alcool: 'nao', marcas: ['MARCA A', 'Marca que saiu'] });
+      expect((await comoFicou('Extrato', extrato)).slice(2)).toEqual(['nao_informado', 'nao', ['Marca A', 'Marca B'], ['Marca A'], 'Sol Ferreira']);
     });
 
     it('responder só do álcool não confere os alérgenos: a troca de marca continua esperando', async () => {
