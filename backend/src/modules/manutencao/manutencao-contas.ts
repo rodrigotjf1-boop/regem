@@ -146,7 +146,7 @@ export interface Recipiente {
   porDia: number | null;
 }
 
-/** Os servicos podem não ter data, e a tela diz por quê. */
+/** Os serviços podem não ter data, e a tela diz por quê. */
 export type MotivoSemData = 'sem_prazo' | 'sem_ultima' | 'sem_quanto_cabe' | 'sem_quanto_tem' | 'sem_quanto_entra';
 
 /** O piso de um quociente decimal, sem o erro do binário: 16 ÷ 3,2 = 5, e não 4,999… (V157; a folga é a de `unidadesQueCabem`). */

@@ -88,16 +88,20 @@ descrever('reinstalação simulada do servidor da loja: pareamentos e configura�
   // As medidas da cozinha (mig 622): os equipamentos, as horas combinadas e o que a equipe anotou voltam com TODAS as colunas (só o
   // carimbo do sincronismo fica de fora) — a planilha do mês de uma loja reinstalada tem de ser a mesma.
   const DA_COZINHA = ['aparelho', 'cozinha_config', 'cozinha_rotina', 'cozinha_medida', 'cozinha_decisao', 'cozinha_oleo', 'cozinha_esfriamento', 'cozinha_amostra'];
-  const aCozinha = async (pool: Pool) => {
+  // A manutenção preventiva (mig 627): a agenda, o que foi feito, o que foi desfeito e as paradas voltam inteiros, também a limpeza de
+  // um ano atrás.
+  const DA_MANUTENCAO = ['manutencao_config', 'manutencao_servico', 'manutencao_registro', 'aparelho_parada'];
+  const inteiras = async (pool: Pool, tabelas: readonly string[]) => {
     const linhas: Record<string, any[]> = {};
-    for (const t of DA_COZINHA) linhas[t] = (await pool.query(`select to_jsonb(x) - 'updated_at' as l from ${t} x where tenant_id = $1 order by id`, [T])).rows.map((r) => r.l);
+    for (const t of tabelas) linhas[t] = (await pool.query(`select to_jsonb(x) - 'updated_at' as l from ${t} x where tenant_id = $1 order by id`, [T])).rows.map((r) => r.l);
     return linhas;
   };
   const fotografia = async (pool: Pool) => ({
     equipamento: (await pool.query(`select ${COLUNAS_EQUIPAMENTO.join(', ')} from equipamento where tenant_id = $1 and tipo <> 'servidor_local' order by id`, [T])).rows,
     delivery_config: (await pool.query(`select id, unidade_id, cupom_layout, cupom_perfis, impressao_regras, auto_aceitar from delivery_config where tenant_id = $1 order by id`, [T])).rows,
     kds_cor_config: (await pool.query(`select id, unidade_id, verde_ate_min, amarelo_ate_min, usa_preparo, usa_entregue from kds_cor_config where tenant_id = $1 order by id`, [T])).rows,
-    cozinha: await aCozinha(pool),
+    cozinha: await inteiras(pool, DA_COZINHA),
+    manutencao: await inteiras(pool, DA_MANUTENCAO),
   });
 
   beforeAll(async () => {
@@ -163,7 +167,7 @@ descrever('reinstalação simulada do servidor da loja: pareamentos e configura�
       await loja.query(`insert into ${tabela} (${nomes.join(', ')}) values (${nomes.map((_, i) => `$${i + 1}`).join(', ')})`, Object.values(linha));
       return linha.id as string;
     };
-    const geladeira = await daCozinha('aparelho', { nome: 'Geladeira dos molhos', tipo: 'frio' });
+    const geladeira = await daCozinha('aparelho', { nome: 'Geladeira dos molhos', tipo: 'frio', marca_modelo: 'Metalfrio VF50', comprado_em: '2025-08-31', garantia_meses: 12 });
     await daCozinha('aparelho', { nome: 'Freezer antigo', tipo: 'gelo', em_uso: false });
     await daCozinha('cozinha_config', { id: idConfigDaLoja('cozinha_config', T, LOJA), ligada: true, horas_frio: JSON.stringify(['09:00', '16:00']), frio_max: 4, amostra: true });
     await daCozinha('cozinha_rotina', { aparelho_id: geladeira, desde: umaHoraAtras, horas: JSON.stringify(['09:00', '16:00']), limite: 4, folgas: JSON.stringify([1]) });
@@ -175,6 +179,17 @@ descrever('reinstalação simulada do servidor da loja: pareamentos e configura�
     await daCozinha('cozinha_medida', { esfriamento_id: feijao, valor: 41.5, medido_em: umaHoraAtras, origem: 'tela', por_nome: 'Téo', hora_do_aparelho: true, margem_ms: 1200 });
     await daCozinha('cozinha_oleo', { tipo: 'trocou', em: umaHoraAtras, porcoes: 214, por_nome: 'Téo' });
     await daCozinha('cozinha_amostra', { colhida_em: umaHoraAtras, guardar_ate: new Date(Date.now() + 95 * 3600_000).toISOString(), gramas: 100, pratos: JSON.stringify(['Arroz', 'Feijão']), por_nome: 'Bia' });
+    // A manutenção preventiva: o ajuste, um serviço de aparelho e um que não é de aparelho, o que foi feito há um ano, o que foi desfeito,
+    // e a geladeira que parou e voltou.
+    await daCozinha('manutencao_config', { id: idConfigDaLoja('manutencao_config', T, LOJA), lembrar: true, folga_equipe: 7 });
+    const gordura = await daCozinha('manutencao_servico', { chave: 'gordura', nome: 'Caixa de gordura', que: 'Limpeza', prazo_n: 90, prazo_unidade: 'dia', origem: 'loja', origem_texto: 'A loja escolheu', empresa: true });
+    await daCozinha('manutencao_servico', { chave: 'degelo', nome: 'Geladeira dos molhos', que: 'Tirar o gelo', aparelho_id: geladeira, em_uso: false });
+    const haUmAno = { servico_id: gordura, dia: '2025-12-20', em: '2025-12-20T18:00:00Z', quem_fez: 'Desentupidora', valor_centavos: 45000 };
+    await daCozinha('manutencao_registro', { ...haUmAno, tipo: 'feito', foto_ref: '/api/v1/upload/arquivo/recibo.png', por_nome: 'Rafael S.' });
+    const engano = await daCozinha('manutencao_registro', { servico_id: gordura, tipo: 'feito', dia: '2026-03-10', em: umaHoraAtras, por_nome: 'Bia' });
+    await daCozinha('manutencao_registro', { servico_id: gordura, tipo: 'desfez', dia: '2026-03-10', em: umaHoraAtras, desfaz_id: engano, nota: 'Foi na outra loja', por_nome: 'Marina' });
+    await daCozinha('aparelho_parada', { aparelho_id: geladeira, tipo: 'parou', dia: '2026-02-01', em: '2026-02-01T12:00:00Z', por_nome: 'Bia' });
+    await daCozinha('aparelho_parada', { aparelho_id: geladeira, tipo: 'voltou', dia: '2026-02-04', em: '2026-02-04T12:00:00Z', por_nome: 'Bia' });
 
     // A NUVEM DE TESTE: as rotas do sincronismo no SyncService DE VERDADE (sobre o banco do teste); as rotas de saúde
     // do servidor da loja respondem vazio.
@@ -229,7 +244,7 @@ descrever('reinstalação simulada do servidor da loja: pareamentos e configura�
     await loja?.end().catch(() => undefined);
     if (nuvem) {
       await nuvem.query('delete from sync_push_lock where equipamento_id = $1', [SERVIDOR]).catch(() => undefined);
-      for (const t of ['kds_cor_config', 'delivery_config', ...DA_COZINHA, 'sync_exclusao'])
+      for (const t of ['kds_cor_config', 'delivery_config', ...DA_COZINHA, ...DA_MANUTENCAO, 'sync_exclusao'])
         await nuvem.query(`delete from ${t} where tenant_id = $1`, [T]).catch(() => undefined);
       await nuvem.query('update equipamento set estacao_id = null, pdv_main_id = null, impressora_padrao_id = null, impressora_destino_id = null where tenant_id = $1', [T]).catch(() => undefined);
       await nuvem.query('delete from equipamento where tenant_id = $1', [T]).catch(() => undefined);
@@ -244,6 +259,7 @@ descrever('reinstalação simulada do servidor da loja: pareamentos e configura�
     const antes = await fotografia(loja);
     expect(antes.equipamento).toHaveLength(8);
     expect(DA_COZINHA.map((t) => antes.cozinha[t].length)).toEqual([2, 1, 1, 3, 1, 1, 1, 1]);
+    expect(DA_MANUTENCAO.map((t) => antes.manutencao[t].length)).toEqual([1, 2, 3, 2]);
 
     // 1. O --descarregar do instalador: sai 0 (tudo na nuvem; nada que só exista aqui).
     const desc = await daemon('--descarregar');
@@ -251,6 +267,7 @@ descrever('reinstalação simulada do servidor da loja: pareamentos e configura�
     const naNuvem = await fotografia(nuvem);
     expect(naNuvem.equipamento.map((e: any) => e.id)).toEqual(antes.equipamento.map((e: any) => e.id));
     expect(naNuvem.cozinha).toEqual(antes.cozinha); // o que a equipe anotou na loja está inteiro na nuvem antes de apagar
+    expect(naNuvem.manutencao).toEqual(antes.manutencao);
     // EDGE-R3-01: a conferência final pelo id, na nuvem de verdade, achou tudo (a versão que o envio gravou bate com a daqui —
     // nada é reenviado à toa).
     expect(conferencias).toContain('equipamento');
@@ -264,6 +281,7 @@ descrever('reinstalação simulada do servidor da loja: pareamentos e configura�
     await loja.query(`truncate table sync_state`);
     expect((await fotografia(loja)).equipamento).toHaveLength(0);
     expect(Object.values((await fotografia(loja)).cozinha).flat()).toEqual([]);
+    expect(Object.values((await fotografia(loja)).manutencao).flat()).toEqual([]);
 
     // 3. O sincronismo traz de volta (alguns ciclos: as tabelas descem em ordem, pais antes dos filhos).
     let depois = await fotografia(loja);
@@ -278,6 +296,7 @@ descrever('reinstalação simulada do servidor da loja: pareamentos e configura�
     expect(depois.delivery_config).toEqual(antes.delivery_config);
     expect(depois.kds_cor_config).toEqual(antes.kds_cor_config);
     expect(depois.cozinha).toEqual(antes.cozinha);
+    expect(depois.manutencao).toEqual(antes.manutencao);
     expect(errosDaNuvem).toEqual([]);
     expect(rotasDesconhecidas).toEqual([]);
   });

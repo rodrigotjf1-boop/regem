@@ -168,6 +168,13 @@ export const TABELAS_SYNC: TabelaSync[] = [
   { tabela: 'cozinha_decisao', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'cozinha_oleo', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'cozinha_amostra', direcao: 'ambos', cursor: 'updated_at' },
+  // A manutenção preventiva (mig 627): a equipe anota o que foi feito no servidor da loja, com ou sem internet, e o presidente vê e
+  // muda de fora → SOBE E DESCE. O id vem de quem anota (o do ajuste, da chave da loja). O registro e a parada só se acrescentam;
+  // o ajuste e o serviço mudam: o mais novo vence.
+  { tabela: 'manutencao_config', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'manutencao_servico', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'manutencao_registro', direcao: 'ambos', cursor: 'updated_at' },
+  { tabela: 'aparelho_parada', direcao: 'ambos', cursor: 'updated_at' },
   { tabela: 'atendimento_chamado', direcao: 'ambos', cursor: 'atualizado_em' },
   { tabela: 'alerta_estoque', direcao: 'ambos', cursor: 'atualizado_em' },
   // Cupom: criado na nuvem (campanha/marketing) e precisa ser honrado no PDV local —
@@ -591,6 +598,8 @@ export const TABELAS_DESDE_ZERO = new Set<string>([
   // histórico inteiro de volta (a planilha se guarda por meses, e fora da janela do espelho).
   'aparelho', 'cozinha_config', 'cozinha_rotina', 'cozinha_esfriamento', 'cozinha_medida', 'cozinha_decisao', 'cozinha_oleo',
   'cozinha_amostra',
+  // A manutenção preventiva (mig 627): idem (poucas linhas; a última limpeza pode ser de um ano atrás, fora da janela do espelho).
+  'manutencao_config', 'manutencao_servico', 'manutencao_registro', 'aparelho_parada',
 ]);
 
 // RESTAURAÇÃO (nuvem → edge, SÓ sob demanda): tabelas TRANSACIONAIS que podem ter
@@ -705,6 +714,8 @@ export const LOJA_COLUNA = new Set<string>([
   // As medidas da cozinha (mig 622): tudo é de uma loja só.
   'aparelho', 'cozinha_config', 'cozinha_rotina', 'cozinha_esfriamento', 'cozinha_medida', 'cozinha_decisao', 'cozinha_oleo',
   'cozinha_amostra',
+  // A manutenção preventiva (mig 627): idem.
+  'manutencao_config', 'manutencao_servico', 'manutencao_registro', 'aparelho_parada',
 ]);
 
 export const LOJA_PELO_PAI: Record<string, (uid: string) => SQL> = {
