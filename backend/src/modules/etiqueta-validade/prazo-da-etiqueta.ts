@@ -49,6 +49,8 @@ export function etiquetaGravada(v: unknown): EtiquetaDoCadastro {
   const f = (d.fabricante && typeof d.fabricante === 'object' ? d.fabricante : {}) as Record<string, unknown>;
   return { tipo: ehTipoDeComida(d.tipo) ? d.tipo : null, fabricante: { fechado: dias(f.fechado), aberto: dias(f.aberto) } };
 }
+/** O que vai para a coluna: vazio quando ninguém disse nada. */
+export const etiquetaParaGravar = (e: EtiquetaDoCadastro): EtiquetaDoCadastro | null => (e.tipo === null && e.fabricante.fechado === null && e.fabricante.aberto === null ? null : e);
 
 // ───────────────────────── o tipo que o nome sugere ─────────────────────────
 
@@ -130,7 +132,7 @@ export interface PrazoConferido {
   mudarPara: number | null;
 }
 
-export function conferirPrazo(p: {
+export interface PrazoAConferir {
   dias: number | null;
   uso: UsoDaEtiqueta;
   etiqueta: EtiquetaDoCadastro;
@@ -138,7 +140,8 @@ export function conferirPrazo(p: {
   hoje: string;
   /** Produto comprado pronto (sem ficha, ligado a um item do estoque): fechado, a data é a do fabricante. */
   compradoPronto?: boolean;
-}): PrazoConferido {
+}
+export function conferirPrazo(p: PrazoAConferir): PrazoConferido {
   const tipo = p.etiqueta.tipo ?? 'pronta';
   const base = { dias: p.dias, tipo, presumido: p.etiqueta.tipo === null };
   const limite = limiteDaEtiqueta(tipo, p.uf, p.hoje);
@@ -187,6 +190,67 @@ export function avisoAoImprimir(c: PrazoConferido): string | null {
   const onde = l.estado ? `de ${l.estado}` : 'nacional';
   const quando = c.situacao === 'passou' ? `é de ${emDias(l.dias)}` : `passa a ser de ${emDias(l.dias)} em ${ddmmaaaa(l.desde)}`;
   return `Esta etiqueta sai com ${emDias(c.dias)}. O máximo ${onde} para ${nomeDoTipo(c.tipo).toLowerCase()} ${quando}.${c.presumido ? ' O tipo da comida não foi escolhido: comparei com comida pronta.' : ''}`;
+}
+
+/** Houve um número da regra com que comparar. */
+const comparouPrazo = (c: PrazoConferido): boolean => c.situacao === 'passou' || c.situacao === 'vai_passar' || c.situacao === 'dentro';
+/** As normas dos números com que se comparou, a que vale hoje e a que vem. */
+export const fontesDosPrazos = (conferidos: readonly PrazoConferido[]): string[] => [
+  ...new Set(conferidos.filter(comparouPrazo).flatMap((c) => [c.limite?.fonte, c.depois?.fonte]).filter((f): f is string => !!f)),
+];
+
+/** Um prazo como a tela mostra, na lista e na gaveta de gerar: tudo em texto, e nenhuma conta fica para ela. */
+export interface LinhaDoPrazo {
+  uso: UsoDaEtiqueta;
+  dias: number | null;
+  situacao: SituacaoDoPrazo;
+  pedeAtencao: boolean;
+  /** O tipo que a pessoa escolheu; nulo = ninguém escolheu, e a conta foi com a comida pronta. */
+  tipo: TipoDeComida | null;
+  /** O que o nome lembra, enquanto ninguém escolheu. `passa` = nesse tipo, o prazo passaria do máximo. */
+  sugestao: { tipo: TipoDeComida; texto: string; passa: boolean } | null;
+  texto: string;
+  /** O prazo que "Mudar para N dias" grava, e de onde vem o máximo. */
+  mudarPara: number | null;
+  maximo: string | null;
+  /** O aviso da hora de imprimir; nulo = não há o que avisar. */
+  aviso: string | null;
+  /** A norma do máximo que a tela mostra. */
+  regra: string | null;
+}
+export function linhaDoPrazo(nome: string, p: PrazoAConferir): { conferido: PrazoConferido; linha: LinhaDoPrazo } {
+  const c = conferirPrazo(p);
+  const usado = c.situacao === 'vai_passar' || !c.limite ? c.depois : c.limite;
+  const lembra = c.presumido && c.situacao !== 'sem_prazo' && c.situacao !== 'fabricante' ? sugerirTipo(nome) : null;
+  let sugestao: LinhaDoPrazo['sugestao'] = null;
+  if (lembra) {
+    const seFosse = conferirPrazo({ ...p, etiqueta: { ...p.etiqueta, tipo: lembra } });
+    const l = seFosse.situacao === 'vai_passar' || !seFosse.limite ? seFosse.depois : seFosse.limite;
+    const quanto = !l
+      ? ' Nesse tipo, siga o prazo do fabricante.'
+      : l === seFosse.depois
+        ? ` Nesse tipo, o máximo será ${l.dias}, a partir de ${ddmm(l.desde)}.`
+        : l.dias !== usado?.dias
+          ? ` Nesse tipo, o máximo é ${l.dias}.`
+          : '';
+    sugestao = { tipo: lembra, texto: `Parece ${nomeDoTipo(lembra).toLowerCase()}.${quanto}`, passa: prazoPedeAtencao(seFosse) };
+  }
+  return {
+    conferido: c,
+    linha: {
+      uso: p.uso,
+      dias: c.dias,
+      situacao: c.situacao,
+      pedeAtencao: prazoPedeAtencao(c),
+      tipo: p.etiqueta.tipo,
+      sugestao,
+      texto: textoDoPrazo(c),
+      mudarPara: c.mudarPara,
+      maximo: textoDoMaximo(c),
+      aviso: avisoAoImprimir(c),
+      regra: comparouPrazo(c) ? ((c.mudarPara !== null && c.depois?.dias === c.mudarPara ? c.depois : usado)?.fonte ?? null) : null,
+    },
+  };
 }
 
 /** A frase no alto da lista: quantas passam, do que, e o que o Regem não sabe daquela loja. */

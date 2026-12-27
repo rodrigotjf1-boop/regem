@@ -4,8 +4,11 @@ import {
   avisoAoImprimir,
   conferirPrazo,
   etiquetaGravada,
+  etiquetaParaGravar,
   faixaDaEtiqueta,
+  fontesDosPrazos,
   limiteDaEtiqueta,
+  linhaDoPrazo,
   OPCOES_DE_TIPO,
   type PrazoConferido,
   prazoPedeAtencao,
@@ -131,6 +134,62 @@ describe('o que não é da regra', () => {
   it('sem prazo cadastrado não há o que comparar; zero dia é prazo', () => {
     expect(conferir(null, null, 'SP', DEPOIS).situacao).toBe('sem_prazo');
     expect(conferir(0, null, 'SP', DEPOIS).situacao).toBe('dentro');
+  });
+});
+
+describe('a linha da tela', () => {
+  const linha = (nome: string, dias: number, tipo: TipoDeComida | null, uf: string | null, hoje: string, extra: Partial<Parameters<typeof conferirPrazo>[0]> = {}) =>
+    linhaDoPrazo(nome, { dias, uso: 'fechado', etiqueta: { tipo, fabricante: { fechado: null, aberto: null } }, uf, hoje, ...extra }).linha;
+
+  it('traz tudo em texto: o prazo, o máximo com a temperatura, a troca, o aviso e a fonte', () => {
+    expect(linha('Arroz cozido', 5, 'pronta', 'SP', DEPOIS)).toEqual({
+      uso: 'fechado',
+      dias: 5,
+      situacao: 'passou',
+      pedeAtencao: true,
+      tipo: 'pronta',
+      sugestao: null,
+      texto: 'Hoje, 5 dias. O máximo é 3.',
+      mudarPara: 3,
+      maximo: 'O máximo em São Paulo, a até 4 °C',
+      aviso: 'Esta etiqueta sai com 5 dias. O máximo de São Paulo para comida pronta é de 3 dias.',
+      regra: 'Portaria CVS 3/2026, de São Paulo, art. 44, II, página 13',
+    });
+    const dentro = linha('Arroz cozido', 5, 'pronta', 'RJ', DEPOIS);
+    expect([dentro.pedeAtencao, dentro.mudarPara, dentro.maximo, dentro.aviso, dentro.regra]).toEqual([false, null, null, null, 'RDC 216/2004, da Anvisa, item 4.8.17']);
+  });
+
+  it('enquanto ninguém escolhe o tipo, diz o que o nome lembra e quanto seria', () => {
+    const maionese = linha('Maionese da casa', 3, null, 'SP', DEPOIS);
+    expect([maionese.situacao, maionese.sugestao]).toEqual(['dentro', { tipo: 'maionese', texto: 'Parece maionese da casa. Nesse tipo, o máximo é 2.', passa: true }]);
+    // Antes de a regra começar, o que vem.
+    expect(linha('Maionese da casa', 3, null, 'SP', '2027-01-19').sugestao).toEqual({ tipo: 'maionese', texto: 'Parece maionese da casa. Nesse tipo, o máximo será 2, a partir de 01/02.', passa: true });
+    // O congelado guardado como comida pronta: a troca para 3 dias seria errada, e a sugestão diz por quê.
+    const gelo = linha('Hambúrguer congelado', 60, null, 'SP', DEPOIS);
+    expect([gelo.mudarPara, gelo.sugestao]).toEqual([3, { tipo: 'congelado', texto: 'Parece congelado. Nesse tipo, o máximo é 90.', passa: false }]);
+    expect(linha('Hambúrguer congelado', 60, null, 'RJ', DEPOIS).sugestao).toEqual({ tipo: 'congelado', texto: 'Parece congelado. Nesse tipo, siga o prazo do fabricante.', passa: false });
+    // O mesmo máximo nos dois tipos: só a pergunta.
+    expect(linha('Alface higienizada', 3, null, 'SP', DEPOIS).sugestao).toEqual({ tipo: 'verdura', texto: 'Parece verdura, fruta ou suco.', passa: false });
+    // Quem já escolheu, quem é comida pronta mesmo e quem segue o fabricante não recebem sugestão.
+    expect(linha('Maionese da casa', 3, 'pronta', 'SP', DEPOIS).sugestao).toBeNull();
+    expect(linha('Arroz cozido', 5, null, 'SP', DEPOIS).sugestao).toBeNull();
+    expect(linha('Maionese pronta', 90, null, 'SP', DEPOIS, { compradoPronto: true })).toMatchObject({ situacao: 'fabricante', sugestao: null, pedeAtencao: false, regra: null, texto: 'Hoje, 90 dias. É o prazo do fabricante.' });
+  });
+
+  it('as fontes citadas são as dos números com que se comparou, a de hoje e a que vem', () => {
+    const c = (dias: number | null, tipo: TipoDeComida, uf: string, hoje: string) => conferir(dias, tipo, uf, hoje);
+    expect(fontesDosPrazos([c(5, 'pronta', 'SP', '2027-01-19'), c(null, 'pronta', 'SP', '2027-01-19')])).toEqual([
+      'RDC 216/2004, da Anvisa, item 4.8.17',
+      'Portaria CVS 3/2026, de São Paulo, art. 44, II, página 13',
+    ]);
+    expect(fontesDosPrazos([c(60, 'congelado', 'RJ', DEPOIS)])).toEqual([]);
+  });
+
+  it('só vai para a coluna o que alguém disse', () => {
+    const nada = { tipo: null, fabricante: { fechado: null, aberto: null } };
+    expect(etiquetaParaGravar(nada)).toBeNull();
+    expect(etiquetaParaGravar({ ...nada, tipo: 'doce' })).toEqual({ ...nada, tipo: 'doce' });
+    expect(etiquetaGravada(etiquetaParaGravar({ tipo: null, fabricante: { fechado: 0, aberto: null } }))).toEqual({ tipo: null, fabricante: { fechado: 0, aberto: null } });
   });
 });
 
