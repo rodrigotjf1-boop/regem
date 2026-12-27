@@ -38,6 +38,7 @@ import { MidiaDoMister, MisterEntradaService, QuemMandou, QuemTocou } from './mi
 import { MisterConversaConfigService } from './mister-conversa-config.service';
 import { MisterNotasService } from './mister-notas.service';
 import type { EscopoDoMister, ResultadoDaFerramenta } from './mister-ferramentas.service';
+import { pareceGuia } from './mister-agenda';
 import type { ContasDoMister } from './mister-contas';
 import { DOCUMENTO_ABERTO_H, lerInformado } from './mister-documento-conversa';
 import { PdfDoDocumento, gerarPdfDoDocumento, nomeDoPdf } from './documento-pdf';
@@ -181,6 +182,12 @@ export class MisterDocumentosService implements OnModuleInit {
   private pelaConversa: ContasDoMister | null = null;
   registrarContas(f: ContasDoMister): void {
     this.pelaConversa = f;
+  }
+
+  // A guia de imposto (fase O3) é da agenda: devolve se ela respondeu. O que ela não reconhece segue como conta a pagar.
+  private agenda: ((quem: QuemMandou, midia: MidiaDoMister, bytes: Buffer) => Promise<boolean>) | null = null;
+  registrarAgenda(f: (quem: QuemMandou, midia: MidiaDoMister, bytes: Buffer) => Promise<boolean>): void {
+    this.agenda = f;
   }
 
   /** A pessoa pela régua das contas: o nível, a loja e se vê valores. Nulo = ela não manda conta (o gerente sem "Financeiro"). */
@@ -337,6 +344,7 @@ export class MisterDocumentosService implements OnModuleInit {
       if (id !== null) await this.falar(quem.telefone, await this.pelaConversa.comprovante(pessoa, leitura.comprovante, id));
       return true;
     }
+    if (this.agenda && pareceGuia(leitura) && (await this.agenda(quem, midia, arquivo.buffer))) return true;
     const achado = await this.fornecedorDe(quem.tenantId, leitura.cnpj, leitura.beneficiario);
     // MIS-F-06: com o CNPJ lido diferente do cadastrado, o fornecedor achado pelo nome NÃO é ligado ao documento.
     const fornecedor = achado && achado.como !== 'cnpj_diferente' ? achado.id : null;

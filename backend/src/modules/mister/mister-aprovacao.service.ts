@@ -88,6 +88,8 @@ export const ACAO_PIN_ERRADO_NO_FISCAL = 'fiscal_conferencia_pin_errado';
 export const ACAO_PIN_ERRADO_NA_CONCILIACAO = 'conciliacao_pin_errado';
 /** E nos prazos das pessoas (mig 625). */
 export const ACAO_PIN_ERRADO_NOS_PRAZOS = 'prazos_pessoas_pin_errado';
+/** E ao mudar o contato do advogado da empresa (mig 621). */
+export const ACAO_PIN_ERRADO_NO_GOVERNO = 'governo_pin_errado';
 
 /**
  * Rodada 7, MIS-D-04 (ERR-655): o teto de PIN errado POR PESSOA nas últimas 24 horas, somando todo lugar em que ela digita o PIN de
@@ -101,7 +103,7 @@ export async function pinTravadoNoDia(db: any, tenantId: string, colaboradorId: 
        where tenant_id = ${tenantId}::uuid and created_at > now() - interval '24 hours'
          and actor_id = ${colaboradorId}::uuid
          and acao in ('mister_proposta_pin_errado', ${ACAO_PIN_ERRADO_NA_ESCALA}, ${ACAO_PIN_ERRADO_NA_CONTA}, ${ACAO_PIN_ERRADO_NA_NOTA},
-                      ${ACAO_PIN_ERRADO_NO_FISCAL}, ${ACAO_PIN_ERRADO_NA_CONCILIACAO}, ${ACAO_PIN_ERRADO_NOS_PRAZOS})`),
+                      ${ACAO_PIN_ERRADO_NO_FISCAL}, ${ACAO_PIN_ERRADO_NA_CONCILIACAO}, ${ACAO_PIN_ERRADO_NO_GOVERNO}, ${ACAO_PIN_ERRADO_NOS_PRAZOS})`),
   );
   return Number(l?.n ?? 0) >= PIN_ERRADOS_NO_DIA;
 }

@@ -13,10 +13,11 @@ import { AuthUser } from '../../auth/auth-user';
 import { ehIdDeColaborador } from '../colaborador/dados-pessoais';
 import { exigirAcimaDaPessoa } from '../colaborador/nivel-do-colaborador';
 
+import { agendaObrigacoesLigada, exigirContatoComPin } from '../../common/agenda-obrigacoes';
 import { hojeISO } from '../../common/data';
 import { repetirNoImpasse } from '../../common/repetir-no-impasse';
 import { fetchNoIpConferido, urlPublicaSegura } from '../../common/ssrf-guard';
-import { encerraNoRegistro, lerDesligamento, type PedidoDeDesligamento } from './desligamento.regras';
+import { encerraNoRegistro, lerDesligamento, mudaOContato, type PedidoDeDesligamento } from './desligamento.regras';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -69,13 +70,21 @@ export class DesligamentoService {
     if (!nome || !whatsapp)
       throw new BadRequestException('Informe nome e WhatsApp do contador.');
     if (dto?.id) {
+      const dele = and(eq(contador.id, dto.id), eq(contador.tenantId, tenantId));
+      const contato = { whatsapp, email: dto.email ?? null, ativo: dto.ativo !== false };
+      if (agendaObrigacoesLigada()) {
+        const [antes] = await this.db.select({ whatsapp: contador.whatsapp, email: contador.email, ativo: contador.ativo }).from(contador).where(dele);
+        exigirContatoComPin(!!antes && mudaOContato(antes, contato));
+      }
       const [row] = await this.db
         .update(contador)
-        .set({ nome, whatsapp, email: dto.email ?? null, ativo: dto.ativo !== false, updatedAt: new Date() })
-        .where(and(eq(contador.id, dto.id), eq(contador.tenantId, tenantId)))
+        .set({ nome, ...contato, updatedAt: new Date() })
+        .where(dele)
         .returning();
       return row;
     }
+    // O mais novo é o que vale: outro cadastro é outro contato.
+    exigirContatoComPin(true);
     const [row] = await this.db
       .insert(contador)
       .values({ tenantId, nome, whatsapp, email: dto.email ?? null, cadastradoPorId: atorId ?? null })

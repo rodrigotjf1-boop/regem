@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { ehServidorLocal } from '../../common/modo';
+import { agendaObrigacoesLigada } from '../../common/agenda-obrigacoes';
 import { contasConferidasLigada } from '../../common/contas-conferidas';
 import { FalhaDaIa, IaEmpresaService } from '../ia/ia-empresa.service';
 import { GraphFotoService } from '../graph/graph-foto.service';
@@ -12,7 +13,9 @@ import { TEXTOS_DO_PIN_FALADO, pareceSoUmPin } from './mister-pin-falado';
 import { FERRAMENTA_OUVIR, MOTIVO_ARGUMENTO_RECUSADO } from '../graph/graph.regras';
 import { MisterConversaConfigService } from './mister-conversa-config.service';
 import { ehDeConsumo } from './mister-leitor';
+import { MisterAgendaService } from './mister-agenda.service';
 import { MisterLeitorService, type FotoDoPapel, type RespostaDoLeitor } from './mister-leitor.service';
+import { MisterGovernoPapelService } from './mister-governo-papel.service';
 import { MisterVencimentosService } from './mister-vencimentos.service';
 import { FRASES_DO_PAPEL_DE_SAUDE } from '../vencimentos/leitura-do-papel';
 import { ListaLida, NOTA_DA_LISTA_INCOMPLETA, instrucoesDaListaLida, lerListaLida, notaDaListaLida, pareceListaDeCompras } from './mister-lista';
@@ -81,6 +84,7 @@ async function dentroDoPrazo<T>(promessa: Promise<T>, ms: number): Promise<T | n
  *  • com a ligação: baixa a mídia, a IA da empresa (Anthropic) lê e, se ela não ler (sem acesso, prazo, resposta cortada), o
  *    Graph lê no que sobrar do prazo total (V106). Nenhum dos dois: "não consegui ver a foto";
  *  • boleto ou nota: vai aos documentos (que leem e lançam como sempre); se eles não estiverem ligados, vira pergunta;
+ *  • com `CERTIDOES_E_CAIXAS`, a certidão da empresa e o relatório do Banco Central são com o `MisterGovernoPapelService`;
  *  • com o leitor de documentos ligado, o papel da loja é com o `MisterLeitorService`: ele lê e responde com o cartão. O PDF comprido vai
  *    a ele antes da leitura geral, que sairia cara; e a conta de luz, água ou gás, depois dos documentos;
  *  • o resto: vira a pergunta (o que a foto mostra + a legenda), que a entrada põe na fila do agente.
@@ -110,6 +114,10 @@ export class MisterMidiaService implements OnModuleInit {
     @Optional() private readonly papeis?: MisterVencimentosService,
     // O leitor de documentos (fase LD3). Sem ele, ou desligado, o papel segue pelo caminho da fase V2.
     @Optional() private readonly leitor?: MisterLeitorService,
+    // A agenda de impostos (fase O3). Sem ela, ou desligada, a guia segue como a foto de sempre.
+    @Optional() private readonly agenda?: MisterAgendaService,
+    // A certidão, a tela do órgão e o relatório do Banco Central (fase G3). Sem ele, ou desligado, seguem como arquivo comum.
+    @Optional() private readonly governo?: MisterGovernoPapelService,
   ) {}
 
   /** A foto chega pela entrada do WhatsApp, que mora no módulo de baixo. */
@@ -213,6 +221,7 @@ export class MisterMidiaService implements OnModuleInit {
     // A hora em que a foto chegou, antes de baixar: é a ordem das páginas de um papel.
     const em = new Date();
     const leitor = this.leitor?.ligado() ? this.leitor : null;
+    const comGoverno = this.governo?.ligado() === true;
     try {
       const lig = await this.graph.ligacaoParaFoto(quem.tenantId);
       if (!lig) return 'sem_graph';
@@ -221,6 +230,9 @@ export class MisterMidiaService implements OnModuleInit {
       const arquivo = await this.numero.baixarMidia(midia.id);
       const mime = tipoAceito(arquivo?.mime ?? midia.mime, MIMES_DO_MISTER_NA_IA);
       const foto: FotoDoPapel | null = arquivo?.buffer?.length ? { id: midia.id, buffer: arquivo.buffer, em, legenda: midia.legenda ?? null, encaminhada: midia.encaminhada === true } : null;
+      // O PDF da certidão e o do relatório do Banco Central se conhecem pelo próprio texto, sem IA.
+      const doGoverno = foto && comGoverno ? await this.governo!.antesDeLer(quem, foto) : null;
+      if (doGoverno) return this.oQueOLeitorFez(doGoverno, midia);
       const comprido = foto && leitor ? await leitor.antesDeLer(quem, foto) : null;
       if (comprido) return this.oQueOLeitorFez(comprido, midia);
       if (!arquivo?.buffer?.length || arquivo.buffer.length > MAX_BYTES_DA_MIDIA || !mime) {
@@ -245,7 +257,7 @@ export class MisterMidiaService implements OnModuleInit {
           lig,
           { buffer: arquivo.buffer, mime, mensagemId: wamid ?? undefined },
           Math.min(this.prazos.graphMs, fim - Date.now()),
-          (dados) => oQueOGraphViu(dados, contasConferidasLigada(), !!leitor),
+          (dados) => oQueOGraphViu(dados, contasConferidasLigada(), !!leitor, this.comAgenda(), comGoverno),
           { mimes: MIMES_DO_MISTER_NO_GRAPH, prefixoDaChave: PREFIXO_DA_CHAVE_DO_MISTER },
         );
       }
@@ -261,6 +273,13 @@ export class MisterMidiaService implements OnModuleInit {
         await this.falar(quem.telefone, FRASES_DO_PAPEL_DE_SAUDE.conversa);
         return 'tratada';
       }
+      if (visto.governo) {
+        const r = await this.governo!.daFoto(quem, foto!, visto.governo);
+        if (r) return this.oQueOLeitorFez(r, midia);
+      }
+      // Agenda de impostos (O3): a guia é dela. A que ela não reconhece segue como conta a pagar, ou como foto.
+      const daAgenda = visto.guia ? await this.agenda!.daFoto(quem, midia, arquivo.buffer) : null;
+      if (daAgenda) return this.oQueOLeitorFez(daAgenda, midia);
       const deConsumo = !!leitor && ehDeConsumo(visto);
       if (leitor && !visto.financeiro && (visto.papel || deConsumo)) {
         const r = await leitor.daFoto(quem, foto!);
@@ -289,6 +308,11 @@ export class MisterMidiaService implements OnModuleInit {
       await this.falar(quem.telefone, TEXTOS_DA_MIDIA.naoViu);
       return 'tratada';
     }
+  }
+
+  /** Só com a agenda ligada a guia de imposto tem nome próprio na leitura. */
+  private comAgenda(): boolean {
+    return !!this.agenda && agendaObrigacoesLigada();
   }
 
   /** O leitor de papéis já respondeu à foto. Se a pessoa escreveu mais alguma coisa junto, ela vai à IA, sem o texto do papel. */
@@ -400,6 +424,8 @@ export class MisterMidiaService implements OnModuleInit {
     if (!(await this.ia.temAcesso(tenantId))) return null;
     const bloco = this.blocoDoArquivo(buffer, mime);
     const comContas = contasConferidasLigada();
+    const comAgenda = this.comAgenda();
+    const comGoverno = this.governo?.ligado() === true;
     // O `prazoMs` vale por tentativa do provedor: o relógio daqui garante o prazo TOTAL (V106).
     const r = await dentroDoPrazo(
       this.ia.pedir(tenantId, {
@@ -407,7 +433,7 @@ export class MisterMidiaService implements OnModuleInit {
         unidadeId,
         modelo: this.modelo(),
         maxTokens: MAX_TOKENS_DA_FOTO,
-        system: instrucoesDaFotoDoMister(comContas, this.leitor?.ligado() === true),
+        system: instrucoesDaFotoDoMister(comContas, this.leitor?.ligado() === true, comAgenda, comGoverno),
         messages: [{ role: 'user', content: [bloco, { type: 'text', text: 'Descreva esta imagem no formato pedido.' }] }],
         prazoMs: resta,
       }),
@@ -423,7 +449,7 @@ export class MisterMidiaService implements OnModuleInit {
       this.logger.warn(`foto do Mister: a leitura parou no teto de ${MAX_TOKENS_DA_FOTO} tokens`);
       return null;
     }
-    const visto = lerOQueAIaViu(r.texto, comContas);
+    const visto = lerOQueAIaViu(r.texto, comContas, comAgenda, comGoverno);
     if (!visto) this.logger.warn('a leitura da foto do Mister voltou fora do formato');
     return visto;
   }

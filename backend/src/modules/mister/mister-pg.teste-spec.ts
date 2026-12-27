@@ -4912,6 +4912,31 @@ export function testesDoMisterComPostgres(): void {
         c199: { acao: 'fechar_conciliacao', mesDaConciliacao: '2026-10' },
         c200: { acao: 'aceitar_diferenca', recebivelDaConciliacao: '2026-11|99:00000000-0000-4000-8000-000020261102', motivoDaDiferenca: 'a comissão subiu e eu já tinha combinado com eles' },
         c203: { canalDaConciliacao: 'vale' },
+        // O3: a agenda de impostos. O caixa e o 13º são assuntos próprios: sem dizer qual, vem a lista, e o número da resposta fica sem origem.
+        c220: { obrigacao: 'das' },
+        c221: { vence: 'esta_semana' },
+        c222: { obrigacao: 'fgts' },
+        c223: { assunto: 'caixa' },
+        c224: { assunto: 'decimo' },
+        c225: { assunto: 'contador', obrigacao: 'fgts' },
+        c227: { vence: 'este_mes' },
+        c229: { obrigacao: 'salario' },
+        c230: { obrigacao: 'fgts' },
+        c231: { obrigacao: 'janela_ibs_cbs' },
+        // G3: as certidões, as caixas do governo e o Diário. O c268 consulta e propõe com a mesma entrada; o c265 (sem o prazo) e o c267 (sem o motivo) são recusados, e ao gerente, c272, a do FGTS não vem.
+        c260: { certidaoDoGoverno: 'federal' },
+        c261: { certidaoDoGoverno: 'fgts' },
+        c262: { assuntoDoGoverno: 'caixas' },
+        c264: { acao: 'caixa_olhada', caixaDoGoverno: 'justica', resultadoDaOlhada: 'nada' },
+        c265: { acao: 'caixa_olhada', caixaDoGoverno: 'simples', resultadoDaOlhada: 'abri' },
+        c266: { acao: 'caixa_olhada', caixaDoGoverno: 'simples', resultadoDaOlhada: 'abri', prazoDaMensagem: '2026-11-27', quemOlhou: 'contador' },
+        c267: { acao: 'publicacao_nao_e', publicacaoDoDiario: '00000000-0000-4000-8000-0000000000b1', motivoDoNaoE: '' },
+        c268: { assuntoDoGoverno: 'diario', acao: 'publicacao_da_empresa', publicacaoDoDiario: '00000000-0000-4000-8000-0000000000b1' },
+        c269: { assuntoDoGoverno: 'diario' },
+        c271: { assuntoDoGoverno: 'certidoes' },
+        c272: { certidaoDoGoverno: 'fgts' },
+        c273: { acao: 'caixa_olhada', caixaDoGoverno: 'banco_central', resultadoDaOlhada: 'estranho' },
+        c274: { assuntoDoGoverno: 'tarefas' },
         // AG2, passo 5: os avisos da própria pessoa.
         c149: { acao: 'por_que', trecho: 'impressora' },
         c150: { acao: 'por_que_nao', trecho: 'iFood fora do ar' },
@@ -4919,8 +4944,8 @@ export function testesDoMisterComPostgres(): void {
         c152: { acao: 'horario', ligado: true, das: '22:00', ate: '07:00' },
         c54: { acao: 'criar_imagem', proporcao: '9:16', pedidoDaImagem: "Cartaz vertical da terça do smash. Foto de um smash duplo com batata, fundo escuro, luz quente. Texto exato: \"TERÇA DO SMASH\" e \"Smash duplo + batata · R$ 29,90\"." },
       };
-      // O c165 e o c176 chamam o propor_acao e recebem a RECUSA (o "no Regem" com dois preços; todos sem o "enviar 3"): não conta como consulta, mas passa pelo Regem.
-      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'], c176: ['propor_acao'] };
+      // O c165, o c176, o c265 e o c267 chamam o propor_acao e recebem a RECUSA (o "no Regem" com dois preços; todos sem o "enviar 3"; a mensagem sem o prazo; o "não é" sem o motivo): não conta como consulta, mas passa pelo Regem. O c272, também, na consulta.
+      const EXTRAS: Record<string, string[]> = { c37: ['produtos_mais_vendidos'], c38: ['servidor_e_incidentes'], c165: ['propor_acao'], c176: ['propor_acao'], c265: ['propor_acao'], c267: ['propor_acao'], c272: ['certidoes_e_caixas'] };
       const entradaDe = (c: CasoDaAvaliacao, nome: string): Record<string, unknown> =>
         nome === FERRAMENTA_DO_QUE_FALTA ? { tema: c.anotar![0] } : nome === 'historia_do_pedido' ? { numero: '284' } : nome === 'como_usar_o_regem' ? { assunto: 'pausar o iFood' } : (ENTRADA[c.id] ?? {});
       const textoCerto = (c: CasoDaAvaliacao) =>

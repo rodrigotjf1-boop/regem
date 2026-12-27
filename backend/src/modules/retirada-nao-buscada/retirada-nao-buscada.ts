@@ -43,7 +43,7 @@ export const AJUSTE_DA_RETIRADA_PADRAO: AjusteDaRetirada = {
   contaDe: 'prometida',
   bloqueia: false,
   bloqueiaCom: 3,
-  bloqueadoPagaAntes: true,
+  bloqueadoPagaAntes: false, // decisão do dono, 26/12/2026 (mig 630): bloqueado não retira, nem pagando antes
 };
 
 /** Campo do ajuste → a coluna de `cardapio_config` (mig 629). */
@@ -100,7 +100,7 @@ export function ajusteDaLinha(row: any): AjusteDaRetirada {
     contaDe: row.retirada_conta_de === 'pronto' ? 'pronto' : 'prometida',
     bloqueia: row.retirada_bloqueia === true,
     bloqueiaCom: (BLOQUEIA_COM as readonly number[]).includes(com) ? com : x.bloqueiaCom,
-    bloqueadoPagaAntes: row.retirada_bloqueado_paga_antes !== false,
+    bloqueadoPagaAntes: row.retirada_bloqueado_paga_antes === true,
   };
 }
 
@@ -195,7 +195,7 @@ export function situacaoDe(pedidos: number, d: Decisao | null, a: AjusteDaRetira
 export type Recusa = { code: 'RETIRADA_PAGAR_ANTES' | 'RETIRADA_INDISPONIVEL'; message: string };
 
 /**
- * O bloqueado pede para retirar (RS-1). Pagando antes no Pix, o ajuste da loja diz se pode. `provado` = o telefone é mesmo de quem
+ * O bloqueado pede para retirar (RS-1): não retira, nem pagando antes no Pix — só na loja que ligou o ajuste. `provado` = o telefone é mesmo de quem
  * pede (o WhatsApp do atendente): só aí a mensagem conta o motivo — no site, qualquer um digita um telefone (V79).
  */
 export function recusaDaRetirada(

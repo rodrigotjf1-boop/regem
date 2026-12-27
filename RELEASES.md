@@ -22,6 +22,27 @@
 > inclusive o marcado "depois do `.exe` 1.30.22" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1888 vai marcado "**depois do `.exe` 1.30.23**".
 
+- **Certidões, caixas do governo e o Diário da Justiça, fases G1 a G3 (26/12; mig 621, só nuvem) — depois do `.exe` 1.30.23; vale na
+  nuvem com o deploy do merge, desligada até `CERTIDOES_E_CAIXAS=1` no serviço `regem-api`; no servidor da loja não existe. ⚠️ Pede
+  `.exe`: as tabelas novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs` (V21).** Antes de ligar: a avaliação do Mister no
+  Console (quinze perguntas novas). **Sem a chave, nada muda** em Vencimentos nem no Mister. O `.zip` não acrescenta nada no servidor da
+  loja. Sem APK.
+
+- **As listas que passavam 1 a 3 px do cartão viram cartões, em vez de rolar para o lado (26/12; ERR-2031) — depois do `.exe` 1.30.23.**
+  Só a tela mudou: na nuvem vale com o deploy, e a tela do servidor da loja, com o `.zip`. Sem migration, sem `.exe` e sem APK.
+
+- **Agenda de impostos e obrigações, fases O1 a O3 (26/12; mig 620, só nuvem) — depois do `.exe` 1.30.23; vale na nuvem com o
+  deploy do merge, desligada até `AGENDA_OBRIGACOES=1` no serviço `regem-api` (com `CONTAS_CONFERIDAS=1` ligada ANTES dela); no
+  servidor da loja não existe. ⚠️ Pede `.exe`: as seis tabelas novas entram no `SO_NUVEM` do `backend/edge/sync-daemon.mjs`
+  (V21).** Com ela ligada: a aba Financeiro › Impostos e obrigações, com a guia lida da foto ou do PDF e lançada com o PIN de
+  aprovação, os números por dentro × por fora na janela do IBS e da CBS, o caixa dia a dia e o 13º ("Me lembrar todo dia 5"); a
+  mesma guia e as perguntas pela conversa com o Mister; os oito avisos dele ao presidente, com o do último dia seguro obrigatório;
+  "Mandar ao contador", pelo WhatsApp da loja; e "Avisar o presidente", para o gerente. O telefone e o e-mail do contador passam a
+  mudar só nos ajustes da agenda, com o PIN. Vale já no deploy, com a agenda desligada: o calendário da loja (Delivery › Clientes ›
+  Calendário de eventos) passa a contar o feriado da cidade no dia do salário e traz as parcelas do 13º no último dia com banco (a
+  2ª parcela de 2026 em 18/12, e não no domingo, 20/12; ERR-1982). Não pede `.zip`: no servidor da loja nada muda. Sem APK.
+  Antes de ligar: a avaliação do Mister no Console (12 casos novos).
+
 - **A retirada que ninguém busca: o contador, o lembrete, o caso e o bloqueio de quem não vem (26/12; mig 629, das duas pontas) — depois do
   `.exe` 1.30.23; PEDE `.zip` E `.exe`.** Pedido do dono de 26/12. **Na nuvem, com o deploy (a mig 629 aplicada antes):** o lembrete ao
   cliente no primeiro prazo, o caso em Atendimento no segundo, o bloqueio no cardápio online e no atendente do WhatsApp, Delivery ›
@@ -33,6 +54,8 @@
   `retirada_cliente` no envio (`PUSH_TABLES`) e `retirada_espera` na descida: sem ele, o que for marcado no servidor da loja não sobe.
   App de atendimento: o tipo "Retirada não buscada" e as respostas prontas vão no próximo APK (sem ele, o caso aparece com o nome
   genérico).
+  **Decisão do dono de 26/12 (mig 630, das duas pontas):** o cliente bloqueado não retira, nem pagando antes no Pix; o ajuste nasce
+  desligado. Na nuvem vale com o deploy; no servidor da loja a migration vai junto no `.zip` e no `.exe`.
 - **O pedido de cancelamento da venda e as vias depois da noite de Natal (26/12; mig 626, das duas pontas; ERR-2018 a ERR-2026) — depois
   do `.exe` 1.30.23; quase tudo só vale na loja com o `.zip`; pede também o próximo `.exe`.** Dez pedidos do dono de 26/12. **Só com o `.zip`, no servidor da loja,
   onde o caixa e as impressoras trabalham:** a Execução pede o cancelamento em Cupons ou no Balcão, e quem libera responde (a migration 626
