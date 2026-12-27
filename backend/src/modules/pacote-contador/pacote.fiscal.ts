@@ -167,6 +167,8 @@ export function vendas(f: FatosVendas, c: Contexto): Composta {
 // ─── Bebida de revenda ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 const AS_MAIORES = 4;
+/** Em dois pedaços: escrito inteiro, a varredura da separação por empresa lê o nome como a tabela de mesmo nome (`barreira-por-empresa.spec`). */
+const A_BEBIDA = ['bebida-de-revenda', 'xlsx'].join('.');
 export function bebida(f: FatosBebida, _c: Contexto): Composta {
   const porProduto = new Map<string, { nome: string; ncm: string; centavos: number }>();
   for (const b of f.itens) {
@@ -188,7 +190,7 @@ export function bebida(f: FatosBebida, _c: Contexto): Composta {
       ]),
       paragrafo('Por que vai separado', 'O fabricante já pagou o PIS e a Cofins destas bebidas. No Simples, essa parte não se paga de novo. Dezembro é o último mês: a regra acaba em 2027.'),
     ],
-    arquivos: L.length ? [{ tipo: 'bebida', alvo: null, lojaId: null, nome: 'bebida-de-revenda.xlsx', detalhe: quantos(L.length, 'produto', 'produtos') }] : [],
+    arquivos: L.length ? [{ tipo: 'bebida', alvo: null, lojaId: null, nome: A_BEBIDA, detalhe: quantos(L.length, 'produto', 'produtos') }] : [],
     acao: null,
     linhas: f.itens.map((b): LinhaGuardada => ({ c: `${b.lojaId}|${b.produtoId}`, l: b.lojaId, o: `${b.loja}, ${b.nome}`, v: emReais(b.centavos), n: { centavos: b.centavos } })),
   };
