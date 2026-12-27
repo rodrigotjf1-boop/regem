@@ -51,7 +51,11 @@ function servirPaginas() {
   return new Promise((r) => servidor.listen(0, '127.0.0.1', () => r({ servidor, base: `http://127.0.0.1:${servidor.address().port}` })));
 }
 
-/** Uma ligação do depurador (WebSocket do próprio Node): `mandar(método, parâmetros, sessão)`. */
+/**
+ * Uma ligação do depurador (WebSocket do próprio Node): `mandar(método, parâmetros, sessão)`. O Chrome que fecha no meio
+ * REJEITA na hora o que esperava resposta e o que for pedido depois: sem isso, a limpeza do teste ("feche a página", que não
+ * tem prazo) esperava para sempre, e o corte do instalador ficou uma hora parado (ERR-2042).
+ */
 async function ligar(endereco) {
   const ws = new WebSocket(endereco);
   await new Promise((ok, erro) => {
@@ -59,8 +63,18 @@ async function ligar(endereco) {
     ws.addEventListener('error', () => erro(new Error('o Chrome não aceitou a ligação do depurador')), { once: true });
   });
   let n = 0;
+  let caiu = null;
   const esperando = new Map();
   const ouvintes = new Set();
+  let avisarQueda;
+  const queda = new Promise((_, erro) => (avisarQueda = erro));
+  queda.catch(() => null); // só quem espera por ela trata
+  ws.addEventListener('close', () => {
+    caiu = new Error('o Chrome de teste fechou no meio (a ligação do depurador caiu)');
+    for (const { erro } of esperando.values()) erro(caiu);
+    esperando.clear();
+    avisarQueda(caiu);
+  });
   ws.addEventListener('message', (e) => {
     const m = JSON.parse(e.data);
     if (m.id && esperando.has(m.id)) {
@@ -74,11 +88,12 @@ async function ligar(endereco) {
   });
   const mandar = (method, params = {}, sessionId) =>
     new Promise((ok, erro) => {
+      if (caiu) return erro(caiu);
       const id = ++n;
       esperando.set(id, { ok, erro });
       ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
-  return { mandar, ouvintes, fechar: () => ws.close() };
+  return { mandar, ouvintes, queda, fechar: () => ws.close() };
 }
 
 /**
@@ -108,7 +123,7 @@ async function abrirNavegador() {
     { stdio: 'ignore' },
   );
   const fecharTudo = async () => {
-    const fim = new Promise((r) => (processo.exitCode !== null ? r() : processo.once('exit', r)));
+    const fim = new Promise((r) => (processo.exitCode !== null || processo.signalCode !== null ? r() : processo.once('exit', r)));
     processo.kill();
     await Promise.race([fim, esperar(5000)]);
     await new Promise((r) => servidor.close(r));
@@ -128,7 +143,7 @@ async function abrirNavegador() {
     let caminho = null;
     const limite = performance.now() + PRAZO_PARA_ABRIR;
     while (!porta) {
-      if (processo.exitCode !== null) throw new Error(`o Chrome fechou ao abrir (código ${processo.exitCode})`);
+      if (processo.exitCode !== null || processo.signalCode !== null) throw new Error(`o Chrome fechou ao abrir (código ${processo.exitCode ?? processo.signalCode})`);
       const linhas = fs.existsSync(marca) ? fs.readFileSync(marca, 'utf8').trim().split('\n') : [];
       if (linhas.length >= 2) [porta, caminho] = linhas;
       else if (performance.now() > limite) throw new Error(`o Chrome não abriu o depurador em ${PRAZO_PARA_ABRIR / 1000} s`);
@@ -152,7 +167,7 @@ async function abrirNavegador() {
         nav.ouvintes.add(f);
       });
       await cdp('Page.navigate', { url: `${base}/${endereco}` });
-      await carregou;
+      await Promise.race([carregou, nav.queda]);
       const executeJavaScript = async (s) => {
         const r = await cdp('Runtime.evaluate', { expression: s, returnByValue: true, awaitPromise: true });
         if (r.exceptionDetails) throw new Error(`na página: ${(r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text}`);
@@ -162,6 +177,12 @@ async function abrirNavegador() {
     };
     return {
       abrir,
+      /** Só para o teste do próprio apoio: mata o Chrome sem avisar a ligação. */
+      derrubar: async () => {
+        const fim = new Promise((r) => processo.once('exit', r));
+        processo.kill('SIGKILL');
+        await fim;
+      },
       fechar: async () => {
         nav.fechar();
         await fecharTudo();
