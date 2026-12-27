@@ -29,6 +29,8 @@ export type NovoRecado = {
 };
 export type SituacaoDoRecado = 'na_fila' | 'mandando' | 'mandado' | 'nao_se_sabe' | 'desistiu';
 export type Levado = { id: string; canal: Canal; pessoaId: string; situacao: SituacaoDoRecado; porque: string | null };
+/** `de`: o contato ou o envio de que ele fala. */
+export type RecadoGuardado = Levado & { de: string; tipo: NovoRecado['tipo']; em: Date };
 
 type DaFila = Omit<NovoRecado, 'chave'> & { id: string; tenantId: string; tentativas: number; pegoEm: string; criadoEm: Date };
 type Desfecho = { situacao: 'mandado' } | { situacao: 'recusado' | 'nao_sei'; porque: string };
@@ -213,12 +215,13 @@ export class PacoteRecadosService {
   }
 
   /** Em que pé está cada recado de um contato ou de um envio, para a tela. */
-  async situacoes(ex: Executor, tenantId: string, de: 'contato_id' | 'envio_id', ids: readonly string[]): Promise<(Levado & { de: string; tipo: NovoRecado['tipo'] })[]> {
+  async situacoes(ex: Executor, tenantId: string, de: 'contato_id' | 'envio_id', ids: readonly string[]): Promise<RecadoGuardado[]> {
     if (!ids.length) return [];
     const coluna = sql.raw(de);
-    return linhas(await ex.execute(sql`
-      select id::text as id, ${coluna}::text as de, tipo, canal, pessoa_id::text as "pessoaId", situacao, erro as porque from pacote_recado
+    const r = linhas(await ex.execute(sql`
+      select id::text as id, ${coluna}::text as de, tipo, canal, pessoa_id::text as "pessoaId", situacao, erro as porque, criado_em as em from pacote_recado
        where tenant_id = ${tenantId}::uuid and ${coluna} = any(${listaPg(ids)}::uuid[]) order by criado_em, id`));
+    return r.map((x) => ({ ...x, em: new Date(x.em) }));
   }
 }
 

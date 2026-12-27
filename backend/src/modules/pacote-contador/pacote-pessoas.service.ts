@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { AuthUser } from '../../auth/auth-user';
+import { chaveSegredosDisponivel } from '../../common/cifra-segredo';
 import { emailLigado } from '../../common/mailer';
 import { DRIZZLE, type DrizzleDB } from '../../db/drizzle.module';
 import { lerContador, marcaDoContato } from '../agenda-obrigacoes/contador-e-mes';
@@ -13,7 +14,8 @@ import { ConfirmarContatoDto, MudarPessoaDto, PessoaNovaDto, VersaoDto } from '.
 import { PacotePinService } from './pacote-pin.service';
 import { PacoteRecadosService, type Canal, type Levado, type SituacaoDoRecado } from './pacote-recados.service';
 import { NAO_SAIU, PacoteWhatsappService, type CodigoNaPagina, type PorQueNao } from './pacote-whatsapp.service';
-import { anotar, auditar, doEscritorio, exigirChave, exigirDisponivel, linkVencido, naVezDaEmpresa, origemDe } from './pacote.comum';
+import { anotar, auditar, doEscritorio, exigirChave, exigirDisponivel, linkVencido, naVezDaEmpresa, origemDe, SEM_CHAVE } from './pacote.comum';
+import type { Impede } from './pacote.envio';
 import { codigoDigitado, codigoDoContato, ehEndereco, enderecoDe, mesmoResumo, resumoDe, resumoDoCodigo } from './pacote.link';
 import type { Cuida } from './pacote.partes';
 import {
@@ -38,6 +40,7 @@ export type PessoaNaTela = {
 };
 /** O contador que a loja já tem no cadastro (`contador`): aproveitar pede os dois códigos e o PIN, como qualquer contato. */
 export type Sugestao = { nome: string; email: string | null; finalDoWhatsapp: string | null; falta: ('email' | 'whatsapp')[]; marca: string };
+export type Canais = { email: boolean; whatsapp: 'cloud' | 'qr' | 'sem_whatsapp' };
 /** O aviso ao endereço que deixou de valer. Nulo: não havia ninguém conferido para avisar. */
 export type AvisoAoAntigo = 'avisado' | 'ainda_nao' | null;
 export type RespostaDaPessoa = { pessoa: PessoaNaTela; frase: string; antigo: AvisoAoAntigo };
@@ -74,8 +77,13 @@ export class PacotePessoasService {
   }
 
   /** Por onde o Regem consegue falar com o escritório hoje. */
-  async canais(tenantId: string): Promise<{ email: boolean; whatsapp: 'cloud' | 'qr' | 'sem_whatsapp' }> {
+  async canais(tenantId: string): Promise<Canais> {
     return { email: emailLigado(), whatsapp: await this.whatsapp.canal(tenantId) };
+  }
+  /** Sem por onde mandar o link e o código, nada começa: o PIN não se gasta à toa. */
+  async exigirCanais(tenantId: string): Promise<void> {
+    const falta = semCanal(await this.canais(tenantId));
+    if (falta) throw conflito(falta.frase, falta.code);
   }
 
   // ─── Escolher, mudar e tirar ───────────────────────────────────────────────────────────────────────────────────────────
@@ -334,12 +342,6 @@ export class PacotePessoasService {
       select 1 from pacote_pessoa where tenant_id = ${tenantId}::uuid and removida_em is null and lower(email) = ${email} and id is distinct from ${menos}::uuid limit 1`));
     if (outra.length) throw conflito('Outra pessoa da lista já recebe neste e-mail.', 'EMAIL_REPETIDO');
   }
-  /** Sem por onde mandar os dois códigos, nada começa: o PIN não se gasta à toa. */
-  private async exigirCanais(tenantId: string): Promise<void> {
-    const c = await this.canais(tenantId);
-    if (!c.email) throw conflito('O Regem ainda não manda e-mail neste servidor. Fale com o suporte.', 'SEM_EMAIL');
-    if (c.whatsapp === 'sem_whatsapp') throw conflito(NAO_SAIU.sem_whatsapp, 'SEM_WHATSAPP');
-  }
   private async exigirVersao(tenantId: string, p: Linha, versao: number): Promise<void> {
     if (p.versao !== versao) throw mudou((await this.naTela(tenantId, [p]))[0]);
   }
@@ -421,6 +423,13 @@ export class PacotePessoasService {
 
 const escrito = (d: PessoaNovaDto): Contato => ({ nome: lerNome(d.nome), cuida: d.cuida, email: lerEmail(d.email), whatsapp: lerWhatsapp(d.whatsapp) });
 const oQueMudou = (m: OQueMuda): string[] => Object.keys(m).filter((k) => m[k as keyof OQueMuda]);
+
+/** O que falta para o Regem falar com o escritório: a tela diz antes de alguém digitar o PIN. Nulo: nada. */
+export function semCanal(c: Canais): Impede | null {
+  if (!chaveSegredosDisponivel()) return { code: 'SEM_CHAVE', frase: SEM_CHAVE };
+  if (!c.email) return { code: 'SEM_EMAIL', frase: 'O Regem ainda não manda e-mail neste servidor. Fale com o suporte.' };
+  return c.whatsapp === 'sem_whatsapp' ? { code: 'SEM_WHATSAPP', frase: NAO_SAIU.sem_whatsapp } : null;
+}
 
 // ─── O que a pessoa lê ───────────────────────────────────────────────────────────────────────────────────────────────────
 

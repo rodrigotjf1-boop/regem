@@ -5,6 +5,7 @@ import { PontoService } from '../ponto/ponto.service';
 import { PacoteAjustesService } from './pacote-ajustes.service';
 import { correioDeMentira } from './pacote-correio.teste-spec';
 import { PacoteFontesService } from './pacote-fontes.service';
+import { PacoteMesService } from './pacote-mes.service';
 import { PacotePessoasService } from './pacote-pessoas.service';
 import { PacotePinService } from './pacote-pin.service';
 import { PacoteRecadosService } from './pacote-recados.service';
@@ -62,6 +63,7 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   const recados = new PacoteRecadosService(c.db, whatsapp);
   const pessoas = new PacotePessoasService(c.db, pin, recados, whatsapp, c.auditoria);
   const ajustes = new PacoteAjustesService(c.db, pessoas, pin, c.auditoria);
+  const mes = new PacoteMesService(c.db, fontes, pessoas, recados, pin);
   let n = 0;
 
   /** Uma linha, com o id dela de volta. O objeto e a lista vão como JSON. */
@@ -86,7 +88,9 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
     /** Uma pessoa do escritório já com o contato conferido, sem passar pelos códigos. */
     const recebe = async (nomeDela: string, cuida: Cuida, em = as('2026-11-24', '10:00')): Promise<{ id: string; email: string; whatsapp: string }> => {
       const [email, numero] = [`${nomeDela.split(' ')[0].toLowerCase()}.${++n}@contabilhorizonte.exemplo`, `55215555${String(100 + n).padStart(4, '0')}`];
-      const id = await por('pacote_pessoa', { nome: nomeDela, cuida, email, whatsapp: numero, confirmado_em: em, criado_em: em });
+      // Uma por segundo: a lista vai na ordem em que cada uma entrou.
+      const quando = new Date(Date.parse(em) + n * 1000).toISOString();
+      const id = await por('pacote_pessoa', { nome: nomeDela, cuida, email, whatsapp: numero, confirmado_em: quando, criado_em: quando });
       return { id, email, whatsapp: numero };
     };
     let nsr = 0;
@@ -278,7 +282,7 @@ export function montarPacote(nome: string, hoje = as(HOJE, '09:00')) {
   const { SCHEMA, pool, db, auditados, auditoria, relatorios, cruzar, auditou } = c;
   return {
     SCHEMA, pool, db, q, auditados, auditoria, relatorios, cruzar, auditou, fontes, secullum, inserir, novaEmpresa, semearDezembro, subir, descer,
-    correio, pin, whatsapp, recados, pessoas, ajustes,
+    correio, pin, whatsapp, recados, pessoas, ajustes, mes,
   };
 }
 export type CasaDoPacote = Awaited<ReturnType<ReturnType<typeof montarPacote>['novaEmpresa']>>;

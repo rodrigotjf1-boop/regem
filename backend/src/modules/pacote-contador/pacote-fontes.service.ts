@@ -23,6 +23,7 @@ import { lerCartoes, lerPonto, type EspelhoDaPessoa } from './fontes/ponto';
 import { lerVendas, type DiasDeVenda } from './fontes/vendas';
 import type { Fatos } from './pacote.composicao';
 import type { ParteId } from './pacote.partes';
+import type { SemNota } from './pacote.soma';
 import type { OndeFica } from './pacote.textos';
 
 const EM_CONFIGURACAO: OndeFica = { texto: 'Financeiro › Configuração', rota: '/fiscal-config' };
@@ -124,5 +125,14 @@ export class PacoteFontesService {
 
     if (quer('bebida')) lido.fatos.bebida = (await lerBebida(this.relatorios, this.db, recorte, temSemLoja)).parte;
     return { recorte, ...lido };
+  }
+
+  /** As vendas sem nota, pelo motivo e uma a uma, sem ler a relação inteira das notas. Nulo: a emissão não está ligada. */
+  async semNota(recorte: Recorte): Promise<{ grupos: SemNota[]; vendas: VendaSemNota[] } | null> {
+    return this.db.transaction(async (tx) => {
+      const agora = new Date(linhas(await tx.execute(sql`select now() as em`))[0].em);
+      const notas = await lerEmitidas(tx, recorte, 0, agora);
+      return notas.ligada ? { grupos: notas.fatos.semNota, vendas: await listarSemNota(tx, recorte, agora) } : null;
+    }, RETRATO);
   }
 }

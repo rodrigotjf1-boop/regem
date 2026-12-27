@@ -1,5 +1,5 @@
 import { IsBoolean, IsIn, IsInt, IsString, IsUUID, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
-import { CUIDA, REGIMES, type Cuida, type Regime } from '../pacote.partes';
+import { CUIDA, REGIMES, SITUACOES, type Cuida, type Lado, type Regime, type Situacao } from '../pacote.partes';
 import { COBRANCAS, DIAS_DE_MONTAR, VALIDADES, type Cobranca } from '../pacote.prazos';
 
 // AS PORTAS DO PACOTE DO CONTADOR (fase P1) — V100 e V158: o corpo e a consulta chegam crus e são conferidos pela classe, que recusa o campo de fora
@@ -22,6 +22,10 @@ import { COBRANCAS, DIAS_DE_MONTAR, VALIDADES, type Cobranca } from '../pacote.p
 // |                                           |                                     | pin?              | menos quando só o nome muda             |
 // | POST   /pessoas/:id/codigos               | "Mandar os códigos de novo"         | versao            | a que a tela mostrou                    |
 // | POST   /pessoas/:id/remover               | "Tirar da lista"                    | versao            | a que a tela mostrou                    |
+// | GET    /mes                               | a lista das partes                  | mes?              | ano e mês; sem ele, o último que fechou |
+// |                                           | os filtros                          | situacao?, lado?  | um valor da lista de cada um            |
+// |                                           | a busca                             | busca?            | até 60                                  |
+// | GET    /mes/:mes/sem-nota                 | "Ver quais"                         | pagina?           | a partir de 1                           |
 //
 // | Rota (sob /publico/pacote)                | Quem manda                          | Campo             | Regra                                   |
 // |-------------------------------------------|-------------------------------------|-------------------|-----------------------------------------|
@@ -127,6 +131,31 @@ export class MudarPessoaDto extends DaPessoaDto {
   @IsString({ message: 'pin: o seu PIN de aprovação.' })
   @MaxLength(20, { message: 'pin: o seu PIN de aprovação.' })
   pin?: string;
+}
+
+export class ConsultaDoMesDto {
+  @Opcional()
+  @Matches(/^20\d{2}-(0[1-9]|1[0-2])$/, { message: 'mes: o ano e o mês, como em 2026-12.' })
+  mes?: string;
+
+  @Opcional()
+  @IsIn(['todas', ...SITUACOES], { message: `situacao: todas, ${SITUACOES.slice(0, -1).join(', ')} ou ${SITUACOES[SITUACOES.length - 1]}.` })
+  situacao?: Situacao | 'todas';
+
+  @Opcional()
+  @IsString({ message: 'busca: texto.' })
+  @MaxLength(60, { message: 'busca: até 60 letras.' })
+  busca?: string;
+
+  @Opcional()
+  @IsIn(['fiscal', 'folha'], { message: 'lado: fiscal ou folha.' })
+  lado?: Lado;
+}
+
+export class PaginaDto {
+  @Opcional()
+  @Matches(/^[1-9]\d{0,3}$/, { message: 'pagina: um número, a partir de 1.' })
+  pagina?: string;
 }
 
 export class ConfirmarContatoDto {

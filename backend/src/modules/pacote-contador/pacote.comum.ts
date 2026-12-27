@@ -24,10 +24,10 @@ export function exigirDisponivel(): void {
   if (!pacoteDisponivel()) throw conflito('O pacote do contador ainda não está disponível.', 'PACOTE_INDISPONIVEL');
 }
 
+export const SEM_CHAVE = 'Este servidor ainda não tem como guardar o pacote. Fale com o suporte do Regem.';
 /** O conteúdo do pacote se guarda cifrado e os endereços saem da mesma chave: sem ela, nada começa. */
 export function exigirChave(): void {
-  if (!chaveSegredosDisponivel())
-    throw new ServiceUnavailableException({ message: 'Este servidor ainda não tem como guardar o pacote. Fale com o suporte do Regem.', code: 'SEM_CHAVE' });
+  if (!chaveSegredosDisponivel()) throw new ServiceUnavailableException({ message: SEM_CHAVE, code: 'SEM_CHAVE' });
 }
 
 /** A mesma resposta para o link que não existe, o que venceu, o que parou e o já usado: quem tenta endereços não aprende nada (V79). */
