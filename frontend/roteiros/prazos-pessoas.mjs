@@ -10,7 +10,7 @@
 // - o gerente: só as datas da loja dele, sem um valor em reais e sem um pedido que seja do presidente; o menu com e sem a frente ligada;
 // - as duas datas do Espelho de ponto, em Pessoas › Gerenciamento de ponto, que cabem inteiras e quebram a linha no estreito;
 // - o layout nas 16 larguras: nada rola para o lado, nenhum texto vaza nem fica esmagado, com CADA gaveta e CADA diálogo aberto (V45), e trocar
-//   de largura não fecha o diálogo (ERR-347).
+//   de largura não fecha o diálogo (ERR-347); em volta da largura em que a tabela vira cartões, 1 px por vez, nenhuma barra (ERR-2031).
 // `ROTEIRO_SO=aRescisao,asFerias`: só esses blocos (para acertar uma tela).
 import { isDeepStrictEqual } from 'node:util';
 import { comALojaEscolhida, umaLinha } from './comum.mjs';
@@ -406,8 +406,8 @@ async function aExperiencia({ abrir, fim, ok }) {
   // renovar pede o PIN: errado, e certo
   d = await dialogo(page, g, 'Renovar', 'Renovar a experiência de Ana?', '#prazo-pin');
   const frase = ana.acoes.find((x) => x.chave === 'renovar').dialogo;
-  const t = await chega(d, [...frase.pares.flatMap((p) => [p.nome, p.valor]), ...frase.textos]);
-  ok(t.ok, `renovar: o que acontece, como o servidor escreveu — faltou ${t.faltam.join(' | ')}`);
+  const t = await chega(d, [...frase.pares.flatMap((p) => [p.nome, p.valor]), ...frase.textos, R.pin.frase]);
+  ok(t.ok, `renovar: o que acontece, como o servidor escreveu, e a frase secreta da pessoa — faltou ${t.faltam.join(' | ')}`);
   ok(await ate(() => page.evaluate(() => document.activeElement?.hasAttribute('data-foco-inicial') ?? false)), 'renovar: o cursor começa no texto, não no PIN que chega depois (ERR-2028)');
   await d.locator('#prazo-pin').fill('111111');
   await botao(d, 'Renovar').click();
@@ -1352,12 +1352,54 @@ async function oLayout({ abrir, fim, ok, foto, larguras }) {
     await page.waitForTimeout(400);
     ok((await d.isVisible()) && (await d.locator('#recado-texto').inputValue()) === 'Consegue mandar hoje?', `de 1440 para ${w}px: o diálogo continua aberto, com o que foi digitado`);
   }
-  // a tabela vira cartões quando não cabe, e nunca rola para o lado, também na virada (ERR-2031)
-  await page.keyboard.press('Escape');
-  await sumiu(d);
-  await page.keyboard.press('Escape');
-  await sumiu(g);
   await fim('trocar de largura', a);
+}
+
+// ── a virada da tabela para os cartões, 1 px por vez (ERR-2031) ──────────────────────────
+/** Dois quadros depois: a lista está em tabela? E que caixas rolam para o lado, nem que seja 1 px? */
+const formaDaLista = (page) =>
+  page.evaluate(
+    () =>
+      new Promise((pronto) => {
+        const ver = () =>
+          pronto({
+            tabela: !!document.querySelector('main table'),
+            rolam: [...document.querySelectorAll('main *')]
+              .filter((el) => el.scrollWidth > el.clientWidth && ['auto', 'scroll'].includes(getComputedStyle(el).overflowX))
+              .map((el) => `${el.tagName.toLowerCase()} ${el.scrollWidth}>${el.clientWidth}`),
+          });
+        requestAnimationFrame(() => requestAnimationFrame(ver));
+      }),
+  );
+async function aVirada({ abrir, fim, ok }) {
+  for (const [nome, caminho, espera] of [['prazos', TELA, TITULO], ['sindicato', `${TELA}?parte=sindicato`, SINDICATO]]) {
+    const a = await abrir(1720, { caminho, espera });
+    const { page } = a;
+    await aparece(page.locator('main table'));
+    const rolaram = [];
+    const em = async (w) => {
+      await page.setViewportSize({ width: w, height: 900 });
+      let f = await formaDaLista(page);
+      // A barra do instante antes da medida não conta: ela tem de sumir.
+      for (let i = 0; i < 20 && f.rolam.length; i++) {
+        await page.waitForTimeout(25);
+        f = await formaDaLista(page);
+      }
+      if (f.rolam.length) rolaram.push(`${w}: ${f.rolam[0]}`);
+      return f.tabela;
+    };
+    const viradas = [];
+    let antes = await em(1720);
+    for (let w = 1712; w >= 320; w -= 8) {
+      const agora = await em(w);
+      if (agora !== antes) viradas.push(w);
+      antes = agora;
+    }
+    for (const v of viradas) for (let w = v + 10; w >= v - 2; w--) await em(w);
+    ok(viradas.length > 0, `virada, ${nome}: a tabela vira cartões (em ${viradas.join(', ') || 'nenhuma largura'})`);
+    ok(!rolaram.length, `virada, ${nome}: em volta da mudança, 1 px por vez, nenhuma barra ${rolaram.slice(0, 5).join(' | ')}`);
+    await fim(`virada, ${nome}`, a);
+  }
 }
 
 export default async function roteiroDosPrazos({ nav, base, ok, foto, larguras }) {
@@ -1391,7 +1433,7 @@ export default async function roteiroDosPrazos({ nav, base, ok, foto, larguras }
   const pecas = { abrir, fim, ok, foto, larguras };
   const so = (process.env.ROTEIRO_SO ?? '').split(',').filter(Boolean);
   // O bloco que para vira falha dele e não esconde os outros.
-  for (const bloco of [aSimulacao, aLista, osEstados, asGavetas, aRescisao, aExperiencia, oQueFecha, asFerias, aLicenca, osDados, antesDeDesligar, osAjustes, oSindicato, oPapelEOPiso, oGerente, oMenu, oEspelho, oLayout]) {
+  for (const bloco of [aSimulacao, aLista, osEstados, asGavetas, aRescisao, aExperiencia, oQueFecha, asFerias, aLicenca, osDados, antesDeDesligar, osAjustes, oSindicato, oPapelEOPiso, oGerente, oMenu, oEspelho, aVirada, oLayout]) {
     if (so.length && !so.includes(bloco.name)) continue;
     await bloco(pecas).catch((e) => ok(false, `${bloco.name}: o bloco parou — ${umaLinha(e?.message ?? e, 420)}`));
   }

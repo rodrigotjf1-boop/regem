@@ -8,6 +8,7 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 import { Pool, type PoolClient } from 'pg';
 import type { AuthUser } from '../../auth/auth-user';
 import { perfilPadrao } from '../../auth/permissoes';
+import { cifrar } from '../../common/cifra-segredo';
 import { apagarEsquemaDeTeste, comTravaDaEmpresa, repetirNaCorridaDeCatalogo } from '../../common/corrida-de-catalogo';
 import * as schema from '../../db/schema';
 import { itensDaConvencao, resumoDaConvencao, type ItemDigitado } from './convencao';
@@ -161,9 +162,10 @@ export class BancoDosPrazos {
     } as AuthUser;
   }
 
-  /** O PIN de aprovação dela. */
+  /** O PIN de aprovação dela, com a frase secreta cifrada (a chave é só deste teste). */
   async comPin(u: AuthUser, pin: string): Promise<void> {
-    await this.novo('mister_aprovacao', { tenant_id: u.tenantId, colaborador_id: u.colaboradorId, pin_hash: await bcrypt.hash(pin, 4), frase: 'v1:teste' });
+    process.env.SEGREDOS_CHAVE ||= Buffer.alloc(32, 7).toString('base64');
+    await this.novo('mister_aprovacao', { tenant_id: u.tenantId, colaborador_id: u.colaboradorId, pin_hash: await bcrypt.hash(pin, 4), frase: cifrar('Lua cheia no quintal') });
   }
 
   /** Um turno dela na Escala, já com a presença. */

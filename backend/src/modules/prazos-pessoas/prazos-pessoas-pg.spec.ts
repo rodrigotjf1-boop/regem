@@ -611,7 +611,7 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       const papel = await prazos.papel(c.gerente, c.gerente.unidadeId ?? null, `papel_${de}`);
       expect(papel).toMatchObject({ titulo: 'Aviso de férias', vias: 2, assinaturas: ['Bar do Teste', 'Bruno Nunes'] });
       expect(papel.linhas.map((l) => l.valor)).toEqual(expect.arrayContaining(['Loja Centro', 'Quarta, 27/01/2027', 'Quinta, 25/02/2027', 'Segunda, 25/01/2027']));
-      expect(JSON.stringify(papel)).not.toMatch(VALORES);
+      expect(semSorteio(papel)).not.toMatch(VALORES);
       await recusaDe(prazos.papel(c.presidente, null, `pagar_${de}`), 'SEM_PAPEL');
       await recusaDe(prazos.papel(c.presidente, null, idDa(c, 'exper_ana')), 'SEM_PAPEL');
     });
@@ -1069,7 +1069,7 @@ descrever('prazos das pessoas e sindicato (Postgres real)', () => {
       expect(r.semDado).toBeNull();
       expect(r.meses.map((m) => [m.nome, m.indice, m.nota])).toEqual([['janeiro', 80, null], ['fevereiro', 60, 'O de menos movimento'], ['março', 106, null], ['abril', 106, null]]);
       // O número do mês é uma proporção: a venda em reais não vai para a tela.
-      expect(JSON.stringify(r)).not.toMatch(/R\$|800|1060/);
+      expect(semSorteio(r)).not.toMatch(/R\$|800|1060/);
       expect((await ferias.meses(c.presidente, null, c.gente.davi)).meses.map((m) => m.nome)).toEqual(['janeiro']);
       await banco.novo('prazo_pessoa_ajuste', { tenant_id: T, mostrar_meses: false });
       expect(await ferias.meses(c.presidente, null, c.gente.bruno)).toMatchObject({ mostrar: false, meses: [] });
