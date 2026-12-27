@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Copy } from 'lucide-react';
 import { MarcarAlergenos, SimNaoGrupo } from '@/components/alergenos/marcar-alergenos';
 import { PerguntaDoAlcool } from '@/components/alergenos/pergunta-do-alcool';
@@ -70,6 +70,11 @@ export function GavetaDoPrato({
   const emAberto = alvos.filter((a) => a.falta !== null);
   const topo = topoDoPrato(p);
   const corpo = corpoDoPrato(antes, f);
+
+  // O "Conferir" que abriu o diálogo some com a releitura: o foco não se perde, vai para o alto da gaveta.
+  useEffect(() => {
+    if (document.activeElement === document.body) document.getElementById(alto)?.focus();
+  }, [p, alto]);
 
   const salvar = async () => {
     if (!corpo || salvando) return;

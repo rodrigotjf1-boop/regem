@@ -47,7 +47,7 @@ const PESSOAS = {
 };
 
 /** A "foto" do visor (PNG cinza com uma faixa clara): a tela a reduz de verdade antes de mandar. */
-function fotoDoVisor(nome = 'visor.png') {
+export function fotoDoVisor(nome = 'visor.png') {
   const [larg, alt] = [640, 480];
   const linhas = Buffer.alloc((larg + 1) * alt, 60);
   for (let y = 0; y < alt; y++) {
@@ -139,7 +139,7 @@ function segurar(S, rota) {
 }
 
 /** O corpo do envio: o arquivo pelo nome dele, ou o JSON. */
-function corpoDo(req) {
+export function corpoDo(req) {
   const cru = req.postDataBuffer();
   if (!cru?.length) return {};
   const fronteira = /boundary=(.+)$/.exec(req.headers()['content-type'] ?? '')?.[1];

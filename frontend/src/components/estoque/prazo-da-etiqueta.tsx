@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Falhou, useLeitura } from '@/components/financeiro/contas/leitura';
 import { BOTAO_DO_PE, Faixa, Par, Pares, Secao } from '@/components/financeiro/contas/pecas';
 import { Button } from '@/components/ui/button';
@@ -301,10 +301,16 @@ function GavetaDoPrazo({
   const { mudando, mudar } = leitura;
   const sugestao = linhas.find((p) => p.sugestao)?.sugestao ?? null;
   const exemplo = d.opcoesDeTipo.find((o) => o.id === (tipo ?? 'pronta'))?.exemplo;
-  // O botão tocado some com a resposta: o foco volta ao primeiro campo da gaveta.
+  // O botão tocado some com a resposta: o foco volta ao primeiro campo da gaveta, que só o aceita depois de ligado de novo.
+  const [voltarAoCampo, setVoltarAoCampo] = useState(false);
+  useEffect(() => {
+    if (!voltarAoCampo || mudando) return;
+    document.getElementById(campo)?.focus();
+    setVoltarAoCampo(false);
+  }, [voltarAoCampo, mudando, campo]);
   const gravar = async (p: PrazoDaEtiqueta, corpo: MudancaDoPrazo, feito: string): Promise<boolean> => {
     const deu = (await mudar(p, corpo, feito)) === 'feito';
-    if (deu) document.getElementById(campo)?.focus();
+    if (deu) setVoltarAoCampo(true);
     return deu;
   };
   const guardar = async (novo: string | null) => {
