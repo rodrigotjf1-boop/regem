@@ -107,7 +107,7 @@ describe('a gaveta', () => {
       id: 'l1', treino: 'extintor', como: 'leitura', dia: null, ensinou: null, licao: 1, ordem: 90, por: 'Marina', em: EM, confirmadoEm: null, confirmadoComo: null, papel: null,
     };
     const depois = gaveta('luana', { treinos: [mandado] });
-    expect(linhaDe(depois, 'Extintor e saída').texto).toBe('Mandado em 22/01/2027. Ainda não leu.');
+    expect(linhaDe(depois, 'Extintor e saída').texto).toBe('Para ler desde 22/01/2027. Ainda não leu.');
     expect(depois.esperando).toMatchObject({ quantos: 2, texto: '2 coisas esperam Luana confirmar no celular.' });
   });
 

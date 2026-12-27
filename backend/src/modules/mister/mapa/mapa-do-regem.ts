@@ -333,6 +333,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/contas-do-dia/{id}/comprovante', marca: 'tela', frase: 'contratação: baixar o comprovante do Pix' },
   { rota: 'GET /api/v1/publico/trabalhador/{codigo}/contas/{id}', marca: 'interna', frase: 'página do trabalhador (link público): ver a conta do dia' },
   { rota: 'GET /api/v1/publico/trabalhador/{codigo}/contas/{id}/recibo', marca: 'interna', frase: 'página do trabalhador (link público): baixar o recibo' },
+  { rota: 'GET /api/v1/publico/trabalhador/{codigo}/saude', marca: 'interna', frase: 'página do trabalhador (link público): ver o treino e o equipamento que falta ele confirmar' },
   // Dados pessoais da loja (fase CD1, mig 624): o pedido de quem quer ver, apagar ou corrigir os dados, e a gravação da câmera. A resposta traz o
   // nome de quem pediu (`pessoal`); a gaveta, os papéis e tudo o que apaga ou entrega são só da tela, com o PIN de aprovação.
   { rota: 'GET /api/v1/dados-da-loja/ajustes', marca: 'tela', frase: 'dados e câmeras: os ajustes dos pedidos de dados (por onde se pede e os dias de folga; só o presidente)' },
@@ -1262,6 +1263,7 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/contas-do-dia/{id}/duvida/responder', marca: 'tela', frase: 'contratação: responder a dúvida da pessoa sobre o recibo' },
   { rota: 'POST /api/v1/publico/trabalhador/{codigo}/contas/{id}/confirmar', marca: 'interna', frase: 'página do trabalhador (link público): confirmar o recibo' },
   { rota: 'POST /api/v1/publico/trabalhador/{codigo}/contas/{id}/duvida', marca: 'interna', frase: 'página do trabalhador (link público): mandar uma dúvida' },
+  { rota: 'POST /api/v1/publico/trabalhador/{codigo}/saude/{que}/{id}/confirmar', marca: 'interna', frase: 'página do trabalhador (link público): confirmar que leu, que fez o treino ou que recebeu o equipamento' },
   { rota: 'POST /api/v1/csp/relato', marca: 'interna', frase: 'seguranca da tela: relato do navegador (so contagem)' },
   { rota: 'POST /api/v1/dados-da-loja/pedidos', marca: 'tela', frase: 'dados e câmeras: anotar que alguém pediu os dados, para apagar, para corrigir ou uma gravação' },
   { rota: 'POST /api/v1/dados-da-loja/pedidos/{id}/apagar', marca: 'tela', frase: 'dados e câmeras: apagar os dados da pessoa, com o PIN de aprovação (só o presidente; não tem volta)' },
@@ -1641,6 +1643,8 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'POST /api/v1/saude-trabalho/pessoas/{id}/treino', marca: 'tela', frase: 'saúde e segurança: registrar o treino que alguém ensinou (quem confirma é a pessoa)' },
   { rota: 'POST /api/v1/saude-trabalho/pessoas/{id}/entrega', marca: 'tela', frase: 'saúde e segurança: anotar o equipamento de proteção entregue, com o CA (quem confirma é a pessoa)' },
   { rota: 'POST /api/v1/saude-trabalho/pessoas/{id}/trocar', marca: 'tela', frase: 'saúde e segurança: marcar que uma peça do equipamento precisa de outra, ou que não precisa mais' },
+  { rota: 'POST /api/v1/saude-trabalho/pessoas/{id}/extintor', marca: 'tela', frase: 'saúde e segurança: mandar para o celular da pessoa o texto do extintor, para ela ler e confirmar' },
+  { rota: 'POST /api/v1/saude-trabalho/pessoas/{id}/pedir', marca: 'tela', frase: 'saúde e segurança: chamar a pessoa pelo WhatsApp da loja para confirmar os treinos e o equipamento' },
   { rota: 'POST /api/v1/saude-trabalho/pessoas/{id}/papel/{que}/{linha}', marca: 'tela', frase: 'saúde e segurança: guardar a foto do papel assinado de um treino ou de uma entrega' },
   { rota: 'GET /api/v1/saude-trabalho/pessoas/{id}/papel/{papel}', marca: 'tela', frase: 'saúde e segurança: baixar a foto guardada de um treino ou de uma entrega' },
   { rota: 'GET /api/v1/saude-trabalho/datas', marca: 'tela', frase: 'saúde e segurança: quem ainda não tem a data do último exame, para preencher numa tela só' },
@@ -1651,6 +1655,8 @@ export const MAPA_DO_REGEM: readonly FuncaoDoMapa[] = [
   { rota: 'GET /api/v1/saude-trabalho/ajustes', marca: 'tela', frase: 'saúde e segurança: os ajustes dos exames, dos treinos e do equipamento, e a clínica de cada loja (só o presidente)' },
   { rota: 'POST /api/v1/saude-trabalho/ajustes', marca: 'tela', frase: 'saúde e segurança: mudar os ajustes (só o presidente)' },
   { rota: 'POST /api/v1/saude-trabalho/clinicas/{loja}', marca: 'tela', frase: 'saúde e segurança: guardar a clínica que faz os exames de uma loja (só o presidente)' },
+  { rota: 'GET /api/v1/minha-saude', marca: 'tela', frase: 'tarefas: o treino e o equipamento que a própria pessoa ainda não confirmou' },
+  { rota: 'POST /api/v1/minha-saude/{que}/{id}/confirmar', marca: 'tela', frase: 'tarefas: a própria pessoa confirma que leu, que fez o treino ou que recebeu o equipamento' },
   { rota: 'GET /api/v1/conciliacao', marca: 'tela', frase: 'conciliação: o mês com o que devia cair, o que caiu e de que é feita a diferença, por canal e por recebível (só o presidente)' },
   { rota: 'GET /api/v1/conciliacao/disponivel', marca: 'interna', frase: 'conciliação: se ela existe nesta conta (a aba de Banco e repasses e as taxas do mês só aparecem com ela)' },
   { rota: 'GET /api/v1/conciliacao/pin', marca: 'interna', frase: 'conciliação: qual PIN os diálogos pedem' },

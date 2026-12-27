@@ -226,14 +226,14 @@ function linhaDoTreino(t: Treino, x: PessoaLida, u: OQueAGavetaUsa): LinhaDaGave
     if (ehMaquina(t)) return { ...base, texto: 'Falta fazer. É antes de usar.', selo: null, botoes: [registrar(true)] };
     if (!aLer) return { ...base, texto: 'Ainda não leu.', selo: null, botoes: [botao('extintor', 'Mandar', null, true), botao('treino', 'Alguém ensinou', t)] };
     return {
-      ...base, texto: `Mandado em ${diaBr(dataNoFusoDaLoja(aLer.em, fuso))}. Ainda não leu.`, selo: null, botoes: [botao('pedir', 'Mandar de novo', null, true), botao('treino', 'Alguém ensinou', t)],
+      ...base, texto: `Para ler desde ${diaBr(dataNoFusoDaLoja(aLer.em, fuso))}. Ainda não leu.`, selo: null, botoes: [botao('pedir', 'Mandar de novo', null, true), botao('treino', 'Alguém ensinou', t)],
     };
   }
   const ate = refazerAte({ treino: t, dia: feito.dia!, confirmado: feito.confirmadoEm !== null, ordem: feito.ordem }, u.v.ajuste);
   const chegou = ate !== null && diasEntre(hoje, ate) <= diasDeAviso(u.v.ajuste.avisar);
   const texto = [
     feito.como === 'leitura' ? `Leu e confirmou em ${diaBr(feito.dia!)}` : `Feito em ${diaBr(feito.dia!)}, com ${feito.ensinou}`, ate ? `Refazer até ${diaBr(ate)}` : '',
-    feito.como === 'pratica' ? confirmouEm(feito, fuso) || `Falta ${p.nome} confirmar` : '', aLer ? 'Mandado de novo, e ainda não leu' : '',
+    feito.como === 'pratica' ? confirmouEm(feito, fuso) || `Falta ${p.nome} confirmar` : '', aLer ? 'Está de novo para ler, e ainda não leu' : '',
   ].filter(Boolean);
   const selo: Selo = chegou
     ? { tom: ate! < hoje ? 'crit' : 'warn', texto: comMaiuscula(quantoFalta(ate!, hoje)) }

@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Header, HttpCode, Param, Post, Query, Res, StreamableFile, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { AuthUser } from '../../auth/auth-user';
 import { CurrentUser } from '../../auth/current-user.decorator';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
@@ -12,6 +13,7 @@ import { disposicaoDoArquivo } from '../contratacao/contratacao.controller';
 import { ENVIO_DO_PAPEL } from '../vencimentos/arquivo-do-papel';
 import { SaudeTrabalhoAjustesService } from './saude-trabalho-ajustes.service';
 import { SaudeTrabalhoAnotarService } from './saude-trabalho-anotar.service';
+import { SaudeTrabalhoCelularService } from './saude-trabalho-celular.service';
 import { SaudeTrabalhoDatasService } from './saude-trabalho-datas.service';
 import { SaudeTrabalhoEntregasService } from './saude-trabalho-entregas.service';
 import { SaudeTrabalhoGruposService } from './saude-trabalho-grupos.service';
@@ -19,6 +21,9 @@ import { SaudeTrabalhoPapelService } from './saude-trabalho-papel.service';
 import { SaudeTrabalhoService } from './saude-trabalho.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+/** As que mandam mensagem. */
+const POUCAS = { default: { ttl: 60000, limit: 10 } };
 
 // Pessoas › Saúde e segurança (fase SS1; protótipo `mockups/regem-saude-e-seguranca.html`, SST-1 a SST-14; mig 632). Só NUVEM: registrado
 // em CLOUD_ONLY_IMPORTS do `app.module.ts`, no servidor da loja a rota nem existe. Sem `SAUDE_E_SEGURANCA=1` todas respondem 409
@@ -39,6 +44,7 @@ export class SaudeTrabalhoController {
     private readonly anotacoes: SaudeTrabalhoAnotarService,
     private readonly entregas: SaudeTrabalhoEntregasService,
     private readonly papeis: SaudeTrabalhoPapelService,
+    private readonly celular: SaudeTrabalhoCelularService,
     private readonly dias: SaudeTrabalhoDatasService,
     private readonly grupos: SaudeTrabalhoGruposService,
     private readonly ajustes: SaudeTrabalhoAjustesService,
@@ -98,6 +104,22 @@ export class SaudeTrabalhoController {
   @HttpCode(200)
   trocar(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
     return this.entregas.trocar(user, unidade, id, dto);
+  }
+
+  // Para o celular da pessoa. Quem confirma é ela (`minha-saude.controller.ts`): aqui só se manda, e a resposta nunca traz o link.
+
+  @Post('pessoas/:id/extintor')
+  @HttpCode(200)
+  @Throttle(POUCAS)
+  extintor(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.celular.extintor(user, unidade, id, dto);
+  }
+
+  @Post('pessoas/:id/pedir')
+  @HttpCode(200)
+  @Throttle(POUCAS)
+  pedir(@CurrentUser() user: AuthUser, @UnidadeAtual() unidade: string | null, @Param('id') id: string, @Body() dto: any) {
+    return this.celular.pedir(user, unidade, id, dto);
   }
 
   // A foto do papel assinado de um treino ou de uma entrega (multipart, campo `arquivo`). O papel do exame não tem onde entrar.

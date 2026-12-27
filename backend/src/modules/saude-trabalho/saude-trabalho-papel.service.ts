@@ -5,9 +5,8 @@ import { DRIZZLE, DrizzleDB } from '../../db/drizzle.module';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { exigirCorpoVazio } from '../conta-do-dia/acesso-da-conta';
 import { mimeDoPapel, nomeDoArquivoDoPapel, sha256, type MimeDoPapel } from '../vencimentos/arquivo-do-papel';
-import { minuscula } from './frases-da-saude';
+import { nomeDaAnotacao } from './frases-da-saude';
 import { naPessoa, quemTrabalha, type Anotado } from './gravacao-na-pessoa';
-import { PALAVRAS_DO_TREINO } from './regras-da-saude';
 import { anotar, conflito, exigirDisponivel, exigirQueGrave, idDaPessoa, linhas, naoAchei, quemFaz, recusa } from './saude-trabalho.comum';
 import type { EntregaLida, PessoaLida, TreinoLido } from './saude-trabalho.leitura';
 import { abrirPessoa } from './saude-trabalho.service';
@@ -18,8 +17,6 @@ import { abrirPessoa } from './saude-trabalho.service';
 const naoAcheiALinha = () => naoAchei('Esta anotação não está mais aqui. Abra de novo.', 'ANOTACAO_NAO_ENCONTRADA');
 const naoAcheiAFoto = () => naoAchei('Esta foto não está mais aqui. Abra de novo.', 'FOTO_NAO_ENCONTRADA');
 
-/** "treino do moedor" · "entrega de luva de aço". */
-const doQue = (l: TreinoLido | EntregaLida): string => ('treino' in l ? `treino ${PALAVRAS_DO_TREINO[l.treino].de}` : `entrega de ${minuscula(l.peca)}`);
 const asLinhas = (x: PessoaLida, que: string): ReadonlyArray<TreinoLido | EntregaLida> => (que === 'treino' ? x.treinos : que === 'entrega' ? x.entregas : []);
 
 @Injectable()
@@ -62,7 +59,7 @@ export class SaudeTrabalhoPapelService {
         await tx.execute(sql`
           update ${sql.identifier(que === 'treino' ? 'sst_treino' : 'sst_entrega')} set confirmado_em = clock_timestamp(), confirmado_como = 'papel'
            where id = ${l.id}::uuid and tenant_id = ${u.tenantId}::uuid and confirmado_em is null and desfeito_em is null`);
-      await anotar(this.auditoria, tx, u, 'papel', { pessoa: x.p.nome, papel: doQue(l), dia: l.dia }, { colaboradorId: id, unidadeId: x.loja.id });
+      await anotar(this.auditoria, tx, u, 'papel', { pessoa: x.p.nome, papel: nomeDaAnotacao(l), dia: l.dia }, { colaboradorId: id, unidadeId: x.loja.id });
       return { feito: confirma ? 'Foto guardada. Está confirmado.' : 'Foto guardada.', anotacao };
     });
   }
@@ -76,6 +73,6 @@ export class SaudeTrabalhoPapelService {
     if (!l) throw naoAcheiAFoto();
     const [g] = linhas(await this.db.execute(sql`select arquivo, arquivo_mime from sst_papel where id = ${foto}::uuid and tenant_id = ${u.tenantId}::uuid`));
     if (!g) throw naoAcheiAFoto();
-    return { bytes: g.arquivo, mime: g.arquivo_mime, nome: nomeDoArquivoDoPapel(`${doQue(l)} ${l.dia}`, g.arquivo_mime) };
+    return { bytes: g.arquivo, mime: g.arquivo_mime, nome: nomeDoArquivoDoPapel(`${nomeDaAnotacao(l)} ${l.dia}`, g.arquivo_mime) };
   }
 }

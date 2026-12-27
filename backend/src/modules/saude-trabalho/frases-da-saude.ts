@@ -28,6 +28,9 @@ export function quantoFalta(dia: string, hoje: string): string {
 // ─── A linha da lista ────────────────────────────────────────────────────────
 
 const treinoDe = (t: keyof typeof PALAVRAS_DO_TREINO): string => PALAVRAS_DO_TREINO[t].de;
+/** De qual anotação se fala, na trilha e no nome da foto: "treino do moedor" · "entrega de luva de aço". */
+export const nomeDaAnotacao = (l: { treino: keyof typeof PALAVRAS_DO_TREINO } | { peca: string }): string =>
+  'treino' in l ? `treino ${treinoDe(l.treino)}` : `entrega de ${minuscula(l.peca)}`;
 
 export function fraseDaFalta(f: Falta): string {
   switch (f.tipo) {
