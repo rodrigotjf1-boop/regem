@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 import { ACOES_EQUIPAMENTO } from '@/lib/auditoria-equipamentos';
 import { ACOES_KDS } from '@/lib/auditoria-kds';
 import { ACOES_DOS_PRAZOS } from '@/lib/auditoria-prazos';
+import { ACOES_DA_SAUDE } from '@/lib/auditoria-saude';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -81,6 +82,8 @@ const ACAO_LABEL: Record<string, string> = {
   ...ACOES_KDS,
   // prazos das pessoas e sindicato
   ...ACOES_DOS_PRAZOS,
+  // saúde e segurança do trabalho
+  ...ACOES_DA_SAUDE,
 };
 const acaoLabel = (a: string) => ACAO_LABEL[a] ?? a.replace(/_/g, ' ');
 

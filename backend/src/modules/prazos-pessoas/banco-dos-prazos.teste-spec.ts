@@ -109,7 +109,7 @@ export class BancoDosPrazos {
     for (const t of ENTRE_UM_E_OUTRO) await this.q(`delete from ${t} where tenant_id = any($1::uuid[])`, [[this.T, this.T2]]);
   }
 
-  private aplicar(nome: string): Promise<any> {
+  protected aplicar(nome: string): Promise<any> {
     const texto = comTravaDaEmpresa(readFileSync(join(PASTA, `${nome}.sql`), 'utf8'));
     return repetirNaCorridaDeCatalogo(async () => {
       const c = await this.pool.connect();

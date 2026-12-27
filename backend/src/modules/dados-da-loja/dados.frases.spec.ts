@@ -304,6 +304,15 @@ describe('o que a loja tem', () => {
     expect(curto(f.daEquipe(novo, 'copia', null)).map((x) => `${x[0]}: ${x[1]}`)).toEqual(['Cadastro: ', 'Ponto: Só maio', 'Exames: O Regem não guarda. Estão com a contabilidade']);
   });
 
+  it('com a saúde e segurança em uso, o dia dos exames, os treinos e o equipamento vão na cópia; o papel do exame segue com a contabilidade', () => {
+    const k: ContagemDaEquipe = { contratos: 0, marcacoes: 0, pontoDe: null, pontoAte: null, recibos: 0, fotos: 0, escalas: 0, exames: 2, treinos: 1, entregas: 3 };
+    expect(curto(f.daEquipe(k, 'copia', 'Rita'))).toEqual([
+      ['Cadastro', '', 'ok', 'Vai'], ['Treinos e equipamento de proteção', '', 'ok', 'Vai'], ['Exames', 'O dia e o tipo. O papel de cada um está com Rita', 'ok', 'Vai'],
+    ]);
+    const prova = 'A loja prova com isso que cumpriu a norma. Sai sozinho, anos depois da saída';
+    expect(curto(f.daEquipe({ ...k, treinos: undefined }, 'outro', null)).slice(1)).toEqual([['Treinos e equipamento de proteção', prova, 'neu', 'Fica'], ['Exames', prova, 'neu', 'Fica']]);
+  });
+
   it('a gravação: o trecho, e onde ele está', () => {
     expect(curto(f.daGravacao(fabiana()))).toEqual([
       ['Câmera: salão', 'Sábado, 15/05, das 20h às 21h', 'warn', 'Falta separar'], ['Cadastro', 'Nenhum ligado a este pedido', 'neu', 'Nada'],

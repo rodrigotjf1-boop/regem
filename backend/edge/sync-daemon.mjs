@@ -4529,6 +4529,19 @@ const SO_NUVEM = new Set([
   'prazo_pessoa_convencao_loja',
   'prazo_pessoa_ajuste',
   'prazo_pessoa_pin',
+  // Saúde e segurança do trabalho (fase SS1, mig 632): os ajustes, a clínica de cada loja, o que cada grupo de funções pede, o grupo de
+  // cada função, e de cada pessoa o exame (só a data), a mudança de função marcada, os treinos, o equipamento entregue, a foto do papel
+  // assinado e a mensagem à clínica. Só a nuvem grava e lê: a pessoa confirma pelo Meu Dia ou pela página dela, também na nuvem.
+  'sst_ajuste',
+  'sst_clinica',
+  'sst_grupo',
+  'sst_funcao_grupo',
+  'sst_exame',
+  'sst_mudanca',
+  'sst_treino',
+  'sst_entrega',
+  'sst_papel',
+  'sst_marcacao',
   // O pedido pronto, o preço, o envio e a cotação (Compras e fornecedores, mig 623, @cloud-only): os ajustes, os dias de entrega de
   // cada fornecedor (fora de `fornecedor`, que sincroniza), o que a pessoa disse de cada insumo, os rascunhos, o que saiu a cada
   // fornecedor e o preço público da Conab. Só a nuvem faz a conta e manda; o pedido vira `compra_lista`, que desce para a loja como sempre.

@@ -8,6 +8,7 @@ import { RAMO_DA_EMPRESA_COM_BOLETIM } from '../pulso/pulso.regras';
 import { MARCA_DO_PONTO_OFICIAL } from '../../common/ponto-na-secullum';
 import { comprasProntasLigada } from '../../common/compras-prontas';
 import { prazosParaEla } from '../prazos-pessoas/prazos-pessoas.comum';
+import { saudeESegurancaDisponivel } from '../saude-trabalho/saude-trabalho.comum';
 
 // Módulos ativáveis do produto. `padrao` = estado quando nada foi configurado (sem `padrao`, o módulo nasce LIGADO).
 export const MODULOS: { chave: string; label: string; emoji: string; padrao?: boolean }[] = [
@@ -215,6 +216,8 @@ export class ModuloService {
     // Prazos das pessoas (mig 625) não é módulo: a chave só vem com a frente ligada e para quem tem o item no menu. Sem isso, a resposta
     // é a de sempre, sem chave nova.
     if (['presidente', 'gerente'].includes(user.categoria) && (await prazosParaEla(this.db, user))) out.prazos_pessoas = true;
+    // A saúde e segurança (mig 632), do mesmo jeito.
+    if (['presidente', 'gerente'].includes(user.categoria) && saudeESegurancaDisponivel()) out.saude_seguranca = true;
     return out;
   }
 

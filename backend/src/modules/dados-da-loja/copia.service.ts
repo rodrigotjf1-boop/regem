@@ -7,7 +7,7 @@ import { nomeDaLoja } from '../admissao/link-da-admissao';
 import { MidiaService } from '../midia/midia.service';
 import { acharAPessoa } from './a-pessoa';
 import { cifrarArquivo, emDoisGrupos, guardarArquivo, linkDaCopia, oLinkDoArquivo } from './arquivo-guardado';
-import { Bloco, CopiaLida, Secao, secao } from './copia-blocos';
+import { Bloco, CopiaLida, Secao } from './copia-blocos';
 import { lerACopia } from './copia';
 import { lerACopiaDaEquipe } from './copia-da-equipe';
 import { gerarFolha } from './copia-pdf';
@@ -111,11 +111,10 @@ export class CopiaService {
     const mudou = () => conflito(TEXTOS.mudou, 'MUDOU', { versao: p.versao });
     return this.db.transaction(async (tx: any): Promise<CopiaLida> => {
       if (p.colaboradorId) {
-        const secoes = await lerACopiaDaEquipe(tx, p.tenantId, p.colaboradorId, { fuso: p.fuso });
-        if (!secoes) throw mudou();
         const contador = await this.leitura.contador(p.tenantId, tx);
-        const exames = secao('Exames', { linhas: [{ texto: `O Regem não guarda. Estão com ${contador ?? 'a contabilidade da loja'}: peça lá.` }] });
-        return { secoes: [...secoes, ...exames], resultado: { equipe: await contarDaEquipe(tx, p.tenantId, p.colaboradorId, p.fuso), contador } };
+        const secoes = await lerACopiaDaEquipe(tx, p.tenantId, p.colaboradorId, { fuso: p.fuso, contador });
+        if (!secoes) throw mudou();
+        return { secoes, resultado: { equipe: await contarDaEquipe(tx, p.tenantId, p.colaboradorId, p.fuso), contador } };
       }
       const quem = porQuem(p);
       const pessoa = quem ? await acharAPessoa(tx, p.tenantId, quem, { comVaga: true }) : null;

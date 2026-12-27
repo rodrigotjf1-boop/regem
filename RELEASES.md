@@ -22,6 +22,24 @@
 > inclusive o marcado "depois do `.exe` 1.30.23" — a loja que só atualiza pelo ícone não tem nada disto. O que entrar depois do
 > #1931 vai marcado "**depois do `.exe` 1.30.24**".
 
+- **Saúde e segurança do trabalho, fase SS1: o que cada função pede, o exame, os treinos e o equipamento de proteção de cada pessoa (27/12;
+  mig 632, só nuvem) — depois do `.exe` 1.30.24; SÓ DA NUVEM: vale com o deploy do merge, desligada até `SAUDE_E_SEGURANCA=1` no serviço
+  `regem-api`, e a loja não instala nada, nem `.zip` nem `.exe`.** No servidor da loja ela não existe: nem as tabelas, nem as rotas, nem o item
+  do menu, nem o bloco de Tarefas. O único arquivo de lá que mudou é a lista `SO_NUVEM` do `backend/edge/sync-daemon.mjs`, com as dez tabelas
+  novas (V21): vai junto no próximo `.exe`, sem pressa, porque a loja não cria tabela `@cloud-only`.
+  Com ela ligada: Pessoas › Saúde e segurança, para o presidente e para o gerente da loja que tem "Gerenciamento de ponto" no perfil,
+  com a lista da equipe (Exame antes, Vence logo, Falta algo, Em dia), a gaveta de cada pessoa, o grupo de cada função, "Preencher as datas" e
+  "Marcar o exame" — a mensagem à clínica abre no WhatsApp ou no e-mail de quem pede, e quem manda é a pessoa —; Configurações › Saúde e segurança, só do
+  presidente; e, em Tarefas e na página do link da pessoa, o que só ela confirma: que leu o texto do extintor, fez o treino ou recebeu o equipamento.
+  **Para começar:** (1) dizer o grupo de cada função e, se houver o programa de riscos, de quantos em quantos meses é o exame; (2) "Preencher as
+  datas" do último exame de cada um (quem entrou pela Contratação já vem); (3) a clínica de cada loja, em Configurações › Saúde e segurança; (4) por
+  último, ligar "Lembrar dos exames, treinos e equipamentos", que nasce desligado. Ao ligar, o que já venceu ou está perto avisa de uma vez, uma
+  mensagem por pessoa, até o limite de mensagens do Mister; recebe quem já ligou o WhatsApp em Mister › Pessoas.
+  **O pedido de confirmação no celular da pessoa** sai pelo WhatsApp oficial da loja, com o modelo que a convocação já usa (`convocacao_aviso`):
+  nenhum modelo novo na Meta. Quem entra no Regem confirma em Tarefas, sem mensagem nenhuma.
+  **Vale já no deploy, com a frente desligada:** só as frases gerais da página do link do trabalhador ("Página só sua · link seguro"), que passa a
+  servir também a quem não é intermitente. Sem outra variável, sem APK, sem IA e sem custo fixo (a mensagem de modelo da Meta é cobrada por ela).
+
 - **Manutenção preventiva, fase M1: a ficha de cada aparelho, a agenda das limpezas e revisões e o "já foi feito" (27/12; mig 627, das duas
   pontas, sincroniza nos dois sentidos) — depois do `.exe` 1.30.24; PEDE `.zip` E `.exe`.** Na nuvem vale com o deploy do merge (a mig 627
   aplicada antes: a conferência dela devolve seis linhas com `ok = true`). A agenda nasce vazia e o lembrete nasce desligado em toda loja:

@@ -35318,6 +35318,722 @@
         ]
       }
     },
+    "/api/v1/saude-trabalho": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_lista",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/disponivel": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_disponivel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_gaveta",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/exame": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_exame",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/mudanca": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_mudanca",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/desfazer": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_desfazer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/treino": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_treino",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/entrega": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_entrega",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/trocar": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_trocar",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/extintor": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_extintor",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/pedir": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_pedir",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/papel/{que}/{linha}": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_guardarPapel",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "que",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "linha",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/pessoas/{id}/papel/{papel}": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_verPapel",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "papel",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/marcar": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_verMensagem",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      },
+      "post": {
+        "operationId": "SaudeTrabalhoController_marcar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/datas": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_verDatas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      },
+      "post": {
+        "operationId": "SaudeTrabalhoController_salvarDatas",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/funcoes": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_verFuncoes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      },
+      "post": {
+        "operationId": "SaudeTrabalhoController_dizerOGrupo",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/grupos/{grupo}": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_mudarGrupo",
+        "parameters": [
+          {
+            "name": "grupo",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/ajustes": {
+      "get": {
+        "operationId": "SaudeTrabalhoController_verAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      },
+      "post": {
+        "operationId": "SaudeTrabalhoController_salvarAjustes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/saude-trabalho/clinicas/{loja}": {
+      "post": {
+        "operationId": "SaudeTrabalhoController_salvarClinica",
+        "parameters": [
+          {
+            "name": "loja",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SaudeTrabalho"
+        ]
+      }
+    },
+    "/api/v1/minha-saude": {
+      "get": {
+        "operationId": "MinhaSaudeController_ver",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MinhaSaude"
+        ]
+      }
+    },
+    "/api/v1/minha-saude/{que}/{id}/confirmar": {
+      "post": {
+        "operationId": "MinhaSaudeController_confirmar",
+        "parameters": [
+          {
+            "name": "que",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "MinhaSaude"
+        ]
+      }
+    },
+    "/api/v1/publico/trabalhador/{codigo}/saude": {
+      "get": {
+        "operationId": "SaudeDoTrabalhadorController_ver",
+        "parameters": [
+          {
+            "name": "codigo",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeDoTrabalhador"
+        ]
+      }
+    },
+    "/api/v1/publico/trabalhador/{codigo}/saude/{que}/{id}/confirmar": {
+      "post": {
+        "operationId": "SaudeDoTrabalhadorController_confirmar",
+        "parameters": [
+          {
+            "name": "codigo",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "que",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "SaudeDoTrabalhador"
+        ]
+      }
+    },
     "/api/v1/vencimentos/leitor/ajustes": {
       "get": {
         "operationId": "LeitorController_ajustes",

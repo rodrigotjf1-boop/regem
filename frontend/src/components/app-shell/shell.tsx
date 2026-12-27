@@ -25,6 +25,7 @@ import {
   FileText,
   Flame,
   HardDrive,
+  HardHat,
   Headset,
   Printer,
   History,
@@ -205,6 +206,8 @@ const NAV: NavNode[] = [
       { href: '/contratacao', label: 'Contratação', icon: Briefcase, perm: 'candidatos', modulo: 'vagas', soNuvem: true, soGestao: true },
       // Os prazos de cada pessoa e a convenção do sindicato (mig 625, `mockups/regem-prazos-das-pessoas.html`). A gerência, se o presidente deixa.
       { href: '/prazos-pessoas', label: 'Prazos e sindicato', icon: CalendarClock, perm: 'ponto_gerencial', soNuvem: true, soGestao: true, soLigado: 'prazos_pessoas' },
+      // O exame, os treinos e o equipamento de cada pessoa (mig 632, `mockups/regem-saude-e-seguranca.html`). A gerência vê a loja dela.
+      { href: '/saude-trabalho', label: 'Saúde e segurança', icon: HardHat, perm: 'ponto_gerencial', soNuvem: true, soGestao: true, soLigado: 'saude_seguranca' },
     ],
   },
   {
@@ -227,6 +230,8 @@ const NAV: NavNode[] = [
       { href: '/config/manutencao', label: 'Manutenção', icon: Wrench, perm: 'manutencao', soPres: true },
       // Os ajustes do pedido pronto e do aviso de preço (compras prontas, mig 623).
       { href: '/compras-config', label: 'Compras', icon: PackageCheck, perm: 'estoque', soPres: true, soNuvem: true, soLigado: 'compras_prontas' },
+      // O aviso, a clínica de cada loja e como a pessoa confirma (saúde e segurança, mig 632). A equipe fica em Pessoas.
+      { href: '/config/saude', label: 'Saúde e segurança', icon: HardHat, perm: 'ponto_gerencial', soPres: true, soNuvem: true, soLigado: 'saude_seguranca' },
       // Ordens de produção fica só em Tarefas → "Pedidos de produção" (decisão do dono, 07/10/2026):
       // aparecia aqui de novo, com outro nome, apontando para a mesma tela.
       { href: '/wizard', label: 'Config. por ramo', icon: Wand2, perm: 'config_ramo' },
