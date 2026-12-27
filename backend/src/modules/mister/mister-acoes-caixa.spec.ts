@@ -54,8 +54,8 @@ describe('o caixa à distância pela conversa (etapa 1 de 24/11)', () => {
     // "sangria de 50 para a diaria de entregador": o nome veio no motivo, sem acento, e não se repete como texto.
     expect(escolherTipo(p(null, 'diaria de entregador'), tipos)).toEqual({ valor: 50, tipo: 'Diária de entregador', tipoSangriaId: 't-diaria', motivo: '' });
     expect(escolherTipo(p('Feira', 'tomate e alface'), tipos)).toMatchObject({ tipo: 'Feira', motivo: 'tomate e alface' });
-    expect(escolherTipo(p('gás', 'pagar o gás'), tipos)).toEqual({ erro: 'Para quê? Os tipos da loja: Feira, Utensílio e Diária de entregador.' });
-    expect(escolherTipo(p(null), tipos)).toEqual({ erro: 'Para quê? Os tipos da loja: Feira, Utensílio e Diária de entregador.' });
+    expect(escolherTipo(p('gás', 'pagar o gás'), tipos)).toEqual({ erro: 'Para quê? Os tipos da loja: Feira, Utensílio ou Diária de entregador.' });
+    expect(escolherTipo(p(null), tipos)).toEqual({ erro: 'Para quê? Os tipos da loja: Feira, Utensílio ou Diária de entregador.' });
     // O tipo que pede o detalhe: só o nome dele não serve de detalhe.
     expect(escolherTipo(p('utensilio', 'utensílio'), tipos)).toEqual({ erro: 'O que foi? O tipo "Utensílio" pede o detalhe (ex.: "2 potes e 1 espátula").' });
     expect(escolherTipo(p('utensilio', '2 potes'), tipos)).toMatchObject({ tipoSangriaId: 't-utensilio', motivo: '2 potes' });

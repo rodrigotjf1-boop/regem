@@ -59,7 +59,7 @@ export function DizerOTipo({ sangria, valor, tipos, gravar, aoVerTipos, aoFechar
     >
       <div className="space-y-3 text-sm">
         <p>
-          {valor && <b className="mr-1 whitespace-nowrap font-mono">{valor}</b>}
+          {valor && <><b className="whitespace-nowrap font-mono">{valor}</b>{' '}</>}
           {[dataHoraNaLoja(sangria.em), sangria.caixa, sangria.quem].filter(Boolean).join(' · ')}
         </p>
         <p className={texto2}>{sangria.texto ? <>Quem retirou escreveu: <b className="break-words text-foreground">{sangria.texto}</b></> : 'Quem retirou não escreveu o motivo.'}</p>

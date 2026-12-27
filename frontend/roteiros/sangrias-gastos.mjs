@@ -6,7 +6,7 @@
 //  • Tipos de sangria: começar com os sugeridos, criar com um grupo novo, mudar, parar e voltar a usar;
 //  • cada janela aberta nas larguras: nada rola para o lado, nenhum texto vaza nem fica esmagado (V45).
 import { comALojaEscolhida, responder, tokenFalso } from './comum.mjs';
-import { ate, avisou, botao, conferencias, espacos, igual, painel, semAvisos, sumiu } from './medidas.mjs';
+import { ate, avisou, botao, conferencias, espacos, igual, painel, semAvisos, sumiu, valoresPartidos } from './medidas.mjs';
 
 const PERM = { delivery: { ver: true, editar: true }, pedidos: { ver: true }, pdv: true, financeiro: { ver: true, editar: true } };
 const token = (cat) => tokenFalso({ cat, perfil: cat, perm: PERM });
@@ -103,6 +103,8 @@ export default async function roteiroSangriasEGastos({ nav, base, ok, foto, larg
     for (const w of larguras) {
       await page.setViewportSize({ width: w, height: w < 700 ? 820 : 900 });
       await conferir(page, `${nome} ${w}`, peca, sel);
+      const partidos = await valoresPartidos(page, sel ?? '[role="dialog"]');
+      ok(!partidos.length, `${nome} ${w}: nenhum valor em reais parte no meio (${partidos.join('; ')})`);
       if (w === 320 || w === 375 || w === 1280) await page.screenshot({ path: foto(`${nome}-${w}.png`), fullPage: sel === 'main' });
     }
     await page.setViewportSize({ width: 1280, height: 900 });

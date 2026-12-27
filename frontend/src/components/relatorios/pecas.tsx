@@ -16,18 +16,31 @@ export interface Indicador {
   largo?: boolean;
 }
 
-/** Indicadores do período: rótulo, número e uma linha de apoio. */
+/** O texto em volta quebra a linha e não conta na largura que a caixa pede: quem pede largura é só o número. */
+const SEM_PEDIR_LARGURA = 'w-0 min-w-full lg:w-auto lg:min-w-0';
+
+/**
+ * Indicadores do período: rótulo, número e uma linha de apoio. O número nunca parte no meio (ERR-2065): no estreito são dois por linha, e
+ * a caixa cujo número não cabe na metade ocupa a linha inteira; no largo a coluna cabe "R$ 123.456,78" e cresce quando há um maior.
+ */
 export function Indicadores({ itens }: { itens: (Indicador | null | false | undefined)[] }) {
   const lista = itens.filter((x): x is Indicador => !!x);
   if (!lista.length) return null;
+  const comMilhao = lista.some((k) => typeof k.valor === 'string' && k.valor.length > 13);
   return (
-    <dl className="grid grid-cols-2 gap-2 lg:grid-cols-[repeat(auto-fit,minmax(170px,1fr))]">
+    <dl
+      data-indicadores
+      className={`flex flex-wrap gap-2 lg:grid ${comMilhao ? 'lg:grid-cols-[repeat(auto-fit,minmax(14rem,1fr))]' : 'lg:grid-cols-[repeat(auto-fit,minmax(11.5rem,1fr))]'}`}
+    >
       {lista.map((k) => (
-        <div key={k.rotulo} className={`min-w-0 rounded-md border border-border bg-card p-3${k.largo ? ' col-span-2 lg:col-span-1' : ''}`}>
-          <dt className={`text-xs font-bold ${texto2}`}>{k.rotulo}</dt>
+        <div
+          key={k.rotulo}
+          className={`flex-auto rounded-md border border-border bg-card p-3 lg:min-w-0 ${k.largo ? 'min-w-full' : 'min-w-[calc(50%-0.25rem)]'}`}
+        >
+          <dt className={`text-xs font-bold ${texto2} ${SEM_PEDIR_LARGURA}`}>{k.rotulo}</dt>
           <dd className="break-words font-mono text-xl font-semibold">{k.valor}</dd>
-          {k.apoio && <dd className={`text-xs ${texto2}`}>{k.apoio}</dd>}
-          {k.acao && <dd className="mt-2">{k.acao}</dd>}
+          {k.apoio && <dd className={`text-xs ${texto2} ${SEM_PEDIR_LARGURA}`}>{k.apoio}</dd>}
+          {k.acao && <dd className={`mt-2 ${SEM_PEDIR_LARGURA}`}>{k.acao}</dd>}
         </div>
       ))}
     </dl>

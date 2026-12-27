@@ -10,7 +10,7 @@
 //  • cada janela aberta nas larguras: nada rola para o lado, nenhum texto vaza nem fica esmagado (V45).
 import { isDeepStrictEqual } from 'node:util';
 import { comALojaEscolhida, responder, tokenFalso, umaLinha } from './comum.mjs';
-import { ate, avisou, botao, conferencias, espacos, painel, semAvisos, sumiu } from './medidas.mjs';
+import { ate, avisou, botao, conferencias, espacos, painel, semAvisos, sumiu, valoresPartidos } from './medidas.mjs';
 
 const PERM = { delivery: { ver: true, editar: true }, pedidos: { ver: true }, pdv: true, mesas: { ver: true, editar: true }, financeiro: { ver: true, editar: true } };
 const GERENTE = tokenFalso({ cat: 'gerente', perfil: 'gerente', perm: PERM });
@@ -159,6 +159,8 @@ export default async function roteiroCaixaQueBate({ nav, base, ok, foto, largura
     for (const w of larguras) {
       await page.setViewportSize({ width: w, height: w < 700 ? 820 : 900 });
       await conferir(page, `${nome} ${w}`, peca, sel);
+      const partidos = await valoresPartidos(page, sel ?? '[role="dialog"], .fixed.inset-0');
+      ok(!partidos.length, `${nome} ${w}: nenhum valor em reais parte no meio (${partidos.join('; ')})`);
       if (w === 320 || w === 375 || w === 1280) await page.screenshot({ path: foto(`${nome.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${w}.png`) });
     }
     await page.setViewportSize({ width: 1280, height: 900 });
